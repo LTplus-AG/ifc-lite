@@ -24,7 +24,7 @@ import { speculativeConflictTitle } from './plan-conflict.js';
 import { PlanContext } from './plan-context.js';
 import { pendingFailureDecisions } from './plan-failure.js';
 import { compareQueued, isQueueLabelled, isReleaseTrain, isSingleton } from './order.js';
-import { readiness, waitingTitle } from './readiness.js';
+import { frozenDisplay, readiness, waitingTitle } from './readiness.js';
 import type { HookPolicy } from './policy.js';
 import {
   activePause,
@@ -43,6 +43,8 @@ export const HIGH_RISK_LABEL = 'risk:high';
 export interface StepResult {
   actions: Action[];
   memory: DoMemory;
+  deferred: number[]; // command comment ids left unseen: a later tick reads them again
+  refused: number[]; // accepted command ids refused at execution time (#13786)
 }
 
 type Display = { status: QueueCheckStatus; title: string };
@@ -75,8 +77,9 @@ export function step(world: World): StepResult {
   for (const pr of [...ctx.prs.values()].sort((a, b) => a.number - b.number)) {
     if (!isQueueLabelled(pr, ctx.policy)) continue;
     const slot = inBatch.get(pr.number);
-    if (slot && slot.batch.entries.some((e) => e.pr === pr.number && e.headSha === pr.headSha)) {
-      display.set(pr.number, testingDisplay(ctx, slot.batch, slot.ahead, pr.number));
+    const frozen = slot && ctx.batchFrozen(slot.batch); // keeps every member, a moved head included (#13704 review)
+    if (slot && (frozen || slot.batch.entries.some((e) => e.pr === pr.number && e.headSha === pr.headSha))) {
+      display.set(pr.number, frozen ? frozenDisplay(readiness(pr, ctx.policy, ctx.world.base.sha), slot.batch.ref) : testingDisplay(ctx, slot.batch, slot.ahead, pr.number));
       continue;
     }
     const d = candidate(ctx, pr);
@@ -106,7 +109,7 @@ export function step(world: World): StepResult {
 
   postChecks(ctx, display);
   cleanup(ctx);
-  return { actions: ctx.actions, memory: mem };
+  return { actions: ctx.actions, memory: mem, deferred: ctx.deferred, refused: ctx.refused };
 }
 
 /**
@@ -169,14 +172,14 @@ function candidate(ctx: PlanContext, pr: PrState): Display | 'queued' {
   }
   const note = ctx.notes.get(pr.number);
 
-  const r = readiness(pr, policy);
+  const r = readiness(pr, policy, ctx.world.base.sha);
   // GitHub resets `mergeable` to UNKNOWN for every open PR after each merge on main.
   // Preserve readiness time, admission, and bisect group across that transient recompute;
   // an already-admitted non-ejected PR stays queued (buildBatch rejects genuine conflicts via 409).
   const transientMergeable = !r.ready && r.pending && r.rule === 'mergeable';
   if (!r.ready && !(transientMergeable && e.admitted && e.ejectedHead !== pr.headSha)) {
     // A queue label whose provenance the GitHub layer could not verify this tick keeps its place but is not batched.
-    if (!transientMergeable && r.rule !== 'label-provenance') {
+    if (!transientMergeable && r.rule !== 'label-provenance' && r.rule !== 'read-incomplete') {
       e.readySince = null;
       e.admitted = false;
       e.admitDecisionId = null;
@@ -248,7 +251,7 @@ function admission(ctx: PlanContext, pr: PrState, e: EntryMemory): Verdict | nul
   const d = mem.decisions.find((x) => x.id === e.admitDecisionId);
   if (!d) return hp.default;
   if (d.answer !== null) return d.answer;
-  if (d.deadline !== null && world.now >= d.deadline) return d.default;
+  if (d.deadline !== null && world.now >= d.deadline) return (d.answer = d.default); // recorded: a later answer is late (#13724)
   return null;
 }
 
@@ -363,7 +366,7 @@ function postChecks(ctx: PlanContext, display: Map<number, Display>): void {
   }
   // PRs that left the queue get one closing check.
   for (const key of Object.keys(mem.lastCheck)) {
-    if (display.has(Number(key))) continue;
+    if (display.has(Number(key)) || ctx.readInPart(Number(key))) continue;
     const last = mem.lastCheck[key];
     delete mem.lastCheck[key];
     const title = 'Not queued: removed from the queue';
@@ -381,11 +384,12 @@ function cleanup(ctx: PlanContext): void {
   const live = new Set<number>();
   for (const pr of ctx.world.prs) if (isQueueLabelled(pr, ctx.policy)) live.add(pr.number);
   for (const b of mem.batches) for (const e of b.entries) live.add(e.pr);
-  for (const key of Object.keys(mem.entries)) if (!live.has(Number(key))) delete mem.entries[key];
+  const keep = (key: string) => live.has(Number(key)) || ctx.readInPart(Number(key)); // a PR read in part may still be queued (#13700)
+  for (const key of Object.keys(mem.entries)) if (!keep(key)) delete mem.entries[key];
   const g = mem.grok;
   if (g) {
     for (const m of [g.budgetHolds, g.budgetAcks, g.retries]) {
-      for (const key of Object.keys(m)) if (!live.has(Number(key))) delete m[key];
+      for (const key of Object.keys(m)) if (!keep(key)) delete m[key];
     }
   }
   const referenced = new Set<string | null>([...Object.values(mem.entries).map((e) => e.admitDecisionId), ...pendingFailureDecisions(mem.batches)]);

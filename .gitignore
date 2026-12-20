@@ -190,7 +190,7 @@ packages/*/tsconfig.tests.json
 apps/*/tsconfig.tests.json
 examples/*/tsconfig.tests.json
 # The ROOT path is here for a different reason: `audit()` only writes for
-# `packages/*` (typecheck-tests.mjs, `rel.startsWith('packages/')`), so
+# `packages/*` (lib/typecheck-tests-audit.mjs, `rel.startsWith('packages/')`), so
 # `pnpm typecheck` never produces this one. It appears from the bare-cwd mode
 # the script's own header calls a misuse (#2664). Untracked it is harmless;
 # tracked, every branch that adds or removes a test file carries a spurious
@@ -240,3 +240,6 @@ rust/wasm-bindings/retained-test/
 
 # MCP Registry server.json and .mcpb bundle built by packages/mcp/release/build.mjs
 packages/mcp/release-out/
+
+# Ref src extracted by packages/lca/scripts/sample-names-baseline.mjs
+packages/lca/.baseline-src-*/

@@ -5,7 +5,6 @@
 /** Websocket sync server entry point. */
 
 import * as http from 'node:http';
-import { createHash, timingSafeEqual } from 'node:crypto';
 import { WebSocketServer } from 'ws';
 import { RoomManager, type VerifyMessageFn } from './room-manager.js';
 import { handleConnection } from './connection.js';
@@ -29,67 +28,11 @@ import { defaultMetrics, MetricsRegistry } from './metrics.js';
 import { parseRequestUrl } from './request-target.js';
 import { makeBlobAuthorizer, makeRegistryAuthorizer } from './http-authorizers.js';
 import { createStop } from './shutdown.js';
+import { applyCors, type CorsOptions } from './cors.js';
+import { resolveKeepaliveMs } from './keepalive.js';
+import { isMetricsAuthorized } from './metrics-auth.js';
 
-/**
- * Cross-origin policy for the HTTP routes (`/blobs`, `/collab/*`, `/healthz`,
- * `/metrics`). The viewer is typically served from a different origin than the
- * collab-server, so a browser `fetch()`/`PUT` to the blob route needs
- * `Access-Control-Allow-*` headers and an `OPTIONS` preflight response —
- * without them the WebSocket doc syncs but geometry blobs are blocked, so
- * recipients see an empty model.
- */
-export interface CorsOptions {
-  /**
-   * Allowed origin(s). `'*'` or omitted reflects whatever `Origin` the
-   * request carries (permissive — fine for dev and same-trust deployments).
-   * An explicit string or array restricts to those origins; a non-matching
-   * origin gets no CORS headers (and the browser blocks the request).
-   */
-  origin?: '*' | string | string[];
-}
-
-/** Headers a browser blob client (`HttpBlobStore`) sends; allowed on preflight. */
-const CORS_ALLOW_HEADERS = 'Content-Type, Authorization, Accept, X-Blob-Hash';
-const CORS_ALLOW_METHODS = 'GET, HEAD, PUT, POST, DELETE, OPTIONS';
-const CORS_EXPOSE_HEADERS = 'X-Blob-Hash, Content-Length';
-
-/**
- * Resolve the `Access-Control-Allow-Origin` value for a request, or `null`
- * when the origin isn't allowed (no CORS headers are then written).
- */
-function resolveAllowedOrigin(
-  cors: CorsOptions | false | undefined,
-  requestOrigin: string | undefined,
-): string | null {
-  if (cors === false) return null;
-  const origin = cors?.origin;
-  // Permissive default: reflect the caller's Origin so credentialed and
-  // credentialless (COEP) browser requests both work. Falls back to '*' for
-  // non-browser callers that send no Origin header.
-  if (origin === undefined || origin === '*') return requestOrigin ?? '*';
-  const allow = Array.isArray(origin) ? origin : [origin];
-  if (requestOrigin && allow.includes(requestOrigin)) return requestOrigin;
-  return null;
-}
-
-/** Write CORS headers onto a response. Returns true if cross-origin is allowed. */
-function applyCors(
-  req: http.IncomingMessage,
-  res: http.ServerResponse,
-  cors: CorsOptions | false | undefined,
-): boolean {
-  const allowed = resolveAllowedOrigin(cors, req.headers.origin);
-  if (allowed === null) return false;
-  res.setHeader('Access-Control-Allow-Origin', allowed);
-  res.setHeader('Vary', 'Origin');
-  res.setHeader('Access-Control-Allow-Methods', CORS_ALLOW_METHODS);
-  res.setHeader('Access-Control-Allow-Headers', CORS_ALLOW_HEADERS);
-  res.setHeader('Access-Control-Expose-Headers', CORS_EXPOSE_HEADERS);
-  res.setHeader('Access-Control-Max-Age', '86400');
-  // Lets the blob bytes be read by a COEP `credentialless`/`require-corp` page.
-  res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
-  return true;
-}
+export type { CorsOptions } from './cors.js';
 
 export interface StartCollabServerOptions {
   port?: number;
@@ -128,12 +71,12 @@ export interface StartCollabServerOptions {
    */
   authorizeBlob?: BlobAuthorizeFn | null;
   /**
-   * Registry authorizer override. The default adapts `authenticate` with a
-   * pseudo-room, which room-BOUND token schemes can never satisfy — those
-   * deployments supply their own (see `createRoomTokenRegistryAuthorizer`).
-   * `null` disables auth (anonymous registry).
+   * Registry authorizer. Omission denies access. Pass an independent
+   * authorizer, 'authenticate' to explicitly adapt the websocket hook for
+   * the registry pseudo-room, or null to explicitly allow anonymous access.
+   * Room-link authentication is scoped to individual rooms.
    */
-  authorizeRegistry?: RegistryAuthorizeFn | null;
+  authorizeRegistry?: RegistryAuthorizeFn | 'authenticate' | null;
   /**
    * Require a bearer token (compared against this shared secret) for the
    * `/metrics` diagnostics endpoint, which labels gauges with raw room
@@ -189,10 +132,8 @@ export interface StartCollabServerOptions {
    * 10-registry.md): push/pull content-addressed layers, refs with
    * server-side merge-policy enforcement, and review objects. Off by
    * default. Pass `true` for an in-memory registry, or supply a store.
-   * Authorization derives from `authenticate` exactly like the blob
-   * route: any authenticated principal may read, writes require write
-   * capability, and the principal's userId becomes the acting resolver
-   * for merges and waivers.
+   * Set `authorizeRegistry` independently to grant access. The returned
+   * principal's userId becomes the acting resolver for merges and waivers.
    */
   layerRegistry?: boolean | { store?: LayerRegistryStore; maxBytes?: number; webhooks?: RegistryWebhook[] };
 }
@@ -205,63 +146,11 @@ export interface CollabServerHandle {
   stop(): Promise<void>;
 }
 
-/**
- * Application-level keepalive period. Must stay comfortably under
- * y-websocket's hardcoded 30s `messageReconnectTimeout`; 15s matches the
- * awareness renewal cadence the client's watchdog was written around.
- * See `Room.sendKeepalive`.
- */
-const KEEPALIVE_INTERVAL_MS = 15_000;
-
-/**
- * The watchdog this keepalive exists to feed. y-websocket closes a connection
- * after this long with no inbound message, and it is a module-level const there
- * with no per-provider override, so we cannot widen it.
- */
-const CLIENT_RECONNECT_TIMEOUT_MS = 30_000;
-
-/**
- * Largest keepalive period that can actually keep a connection alive.
- *
- * Merely being under {@link CLIENT_RECONNECT_TIMEOUT_MS} is not enough. A
- * period of 29_999ms against a 30_000ms watchdog leaves 1ms for timer
- * scheduling, serialisation and network transit, so the frame routinely lands
- * after the deadline and the client disconnects anyway. The margin below has
- * to cover a slow hop and an event loop that is busy, or the keepalive is
- * configured and still useless.
- */
-const MAX_KEEPALIVE_INTERVAL_MS = 25_000;
-
-/**
- * Validate a configured keepalive period, rejecting values that would silently
- * defeat it in EITHER direction.
- *
- * Too small is the classic footgun: `setInterval` coerces 0, negative and
- * non-finite delays to about 1ms, so a typo turns the keepalive into a flood.
- * Too large is the subtler one and is specific to this feature: a period that
- * does not clear the client's watchdog with margin leaves the server looking
- * correctly configured while the disconnect loop it exists to prevent comes
- * back. Both fail loudly instead.
- */
-function resolveKeepaliveMs(configured: number | undefined): number {
-  if (configured === undefined) return KEEPALIVE_INTERVAL_MS;
-  if (
-    !Number.isFinite(configured) ||
-    configured <= 0 ||
-    configured > MAX_KEEPALIVE_INTERVAL_MS
-  ) {
-    throw new Error(
-      `[collab-server] keepaliveIntervalMs must be a finite number in (0, ${MAX_KEEPALIVE_INTERVAL_MS}]; ` +
-        `got ${configured}. The client closes after ${CLIENT_RECONNECT_TIMEOUT_MS}ms of silence, ` +
-        'so the period must clear that with margin for transit and scheduling.',
-    );
-  }
-  return configured;
-}
-
 export async function startCollabServer(
   opts: StartCollabServerOptions = {},
 ): Promise<CollabServerHandle> {
+  // Reject invalid intervals before allocating the room manager and its expiry sweep.
+  const keepaliveIntervalMs = resolveKeepaliveMs(opts.keepaliveIntervalMs);
   const persistence = opts.persistence ?? new MemoryPersistence();
   const authenticate = opts.authenticate ?? allowAnonymousEditor;
   const roomManager = new RoomManager({
@@ -282,22 +171,15 @@ export async function startCollabServer(
     opts.authorizeBlob === null
       ? undefined
       : opts.authorizeBlob ?? makeBlobAuthorizer(authenticate);
-  // Registry: opt-in; authorization derives from `authenticate` like the
-  // blob route (anonymous default stays anonymous, real auth gates writes).
+  // Mounting the registry does not grant access to it.
   const layerRegistry: LayerRegistryStore | undefined = opts.layerRegistry
     ? typeof opts.layerRegistry === 'object' && opts.layerRegistry.store
       ? opts.layerRegistry.store
       : new MemoryLayerRegistry()
     : undefined;
-  const authorizeRegistry: RegistryAuthorizeFn | undefined = !layerRegistry
-    ? undefined
-    : opts.authorizeRegistry === null
-      ? undefined
-      : opts.authorizeRegistry ?? makeRegistryAuthorizer(authenticate);
-  // Validate at STARTUP, not per connection: a throw inside the connection
-  // handler is swallowed by its own .catch, so a misconfigured server would
-  // come up healthy and only misbehave once someone connected.
-  const keepaliveIntervalMs = resolveKeepaliveMs(opts.keepaliveIntervalMs);
+  const authorizeRegistry = opts.authorizeRegistry === 'authenticate'
+    ? opts.authenticate && makeRegistryAuthorizer(opts.authenticate)
+    : opts.authorizeRegistry;
   const metricsToken = opts.metricsToken ?? process.env.COLLAB_METRICS_TOKEN;
   const metrics = opts.metrics ?? defaultMetrics;
   const peersGauge = metrics.gauge(
@@ -464,7 +346,7 @@ export async function startCollabServer(
             ws.close(1011, 'connection setup failed');
           }
         } catch {
-          // ignore close errors
+          // swallow-ok: setup failure was logged above and the peer may already be gone.
         }
       });
     });
@@ -501,41 +383,6 @@ export async function startCollabServer(
       stopTimers: () => expirySweep.stop(),
     }),
   };
-}
-
-/**
- * Lift the bearer credential from a diagnostics request — `Authorization`
- * header only. Plain-HTTP diagnostics endpoints (`/metrics`) deliberately do
- * NOT accept `?token=`: a query-string secret leaks via access logs, reverse
- * proxies, traces, and copied URLs. (The WebSocket path keeps its `?token=`
- * fallback because browsers can't set custom handshake headers.)
- */
-function extractDiagToken(req: http.IncomingMessage): string | undefined {
-  const header = req.headers['authorization'];
-  if (typeof header === 'string') {
-    const m = /^Bearer\s+(.+)$/i.exec(header.trim());
-    if (m) return m[1];
-  }
-  return undefined;
-}
-
-/**
- * Constant-time check that the request carries the configured metrics
- * token. Callers gate this on `metricsToken` being set.
- */
-function isMetricsAuthorized(
-  req: http.IncomingMessage,
-  metricsToken: string,
-): boolean {
-  const presented = extractDiagToken(req);
-  if (typeof presented !== 'string') return false;
-  // Compare in constant time WITHOUT branching on length first: returning early
-  // on a length mismatch is a timing/length oracle. Hash both sides to a fixed
-  // 32-byte digest so `timingSafeEqual` always runs on equal-length buffers and
-  // the comparison time is independent of the presented token's length/content.
-  const a = createHash('sha256').update(presented).digest();
-  const b = createHash('sha256').update(metricsToken).digest();
-  return timingSafeEqual(a, b);
 }
 
 export { FilePersistence, MemoryPersistence } from './persistence.js';

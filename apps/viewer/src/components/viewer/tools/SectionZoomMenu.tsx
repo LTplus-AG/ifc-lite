@@ -11,6 +11,9 @@
  * menu frames the cut area instead, rather than opening on a button that cannot be pressed.
  */
 
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { sectionAction, sectionField, sectionFieldKey } from './sectionControls';
 import { useState } from 'react';
 import { ChevronDown, ZoomIn } from 'lucide-react';
 import { useViewerStore } from '@/store';
@@ -64,17 +67,19 @@ export function SectionZoomMenu({ compact = false }: { compact?: boolean }) {
   return (
     <HudPopover open={open} onOpenChange={(v) => { setOpen(v); if (v) setNothing(false); }}>
       <HudPopoverTrigger asChild>
-        <button
+        <Button
+          variant="ghost"
+          size="sm"
           type="button"
           title={t('sectionPlanes.zoom.title')}
           aria-label={t('sectionPlanes.zoom.label')}
           data-testid={triggerTestId}
-          className="inline-flex items-center gap-1 whitespace-nowrap rounded-sm px-1.5 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground data-[state=open]:bg-accent"
+          className={sectionAction}
         >
           <ZoomIn aria-hidden className="h-3.5 w-3.5" />
           {!compact && t('sectionPlanes.zoom.label')}
           <ChevronDown aria-hidden className="h-3 w-3 opacity-70" />
-        </button>
+        </Button>
       </HudPopoverTrigger>
       <HudPopoverContent align="center" side="bottom" className="w-60 space-y-2 p-2" data-testid="section-zoom-menu" aria-label={t('sectionPlanes.zoom.label')}>
         <fieldset className="m-0 flex flex-col gap-0.5 border-0 p-0">
@@ -88,13 +93,13 @@ export function SectionZoomMenu({ compact = false }: { compact?: boolean }) {
                 className={cn(
                   'rounded-sm px-2 py-1 text-left text-xs has-[:focus-visible]:ring-1 has-[:focus-visible]:ring-ring',
                   unavailable ? 'cursor-not-allowed text-muted-foreground opacity-60' : 'cursor-pointer',
-                  target === option ? 'bg-overlay-accent-soft text-overlay-accent' : !unavailable && 'hover:bg-accent hover:text-accent-foreground',
+                  target === option ? 'bg-overlay-accent-soft text-overlay-accent hover:bg-overlay-accent-soft hover:text-overlay-accent' : !unavailable && 'hover:bg-accent hover:text-accent-foreground',
                 )}
               >
-                <input
+                <Input
                   type="radio"
                   name="section-zoom-target"
-                  className="sr-only"
+                  className="sr-only h-px w-px border-0 p-0"
                   checked={target === option}
                   disabled={unavailable}
                   onChange={() => { setSpec({ ...spec, target: option }); setNothing(false); }}
@@ -105,41 +110,47 @@ export function SectionZoomMenu({ compact = false }: { compact?: boolean }) {
             );
           })}
         </fieldset>
-        <label className="flex items-center gap-1 text-2xs text-muted-foreground">
-          {t('sectionPlanes.zoom.margin')}
-          <input
-            type="text"
-            inputMode="decimal"
-            value={text}
-            aria-label={t('sectionPlanes.zoom.marginAria')}
-            aria-invalid={!valid}
-            onChange={(e) => setText(e.target.value)}
-            onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') void apply(); }}
-            className="h-5 w-14 rounded-sm border border-border bg-background px-1 text-right text-xs tabular-nums text-foreground"
-          />
+        <div className="flex items-center gap-1 text-2xs text-muted-foreground">
+          <label className="flex items-center gap-1">
+            {t('sectionPlanes.zoom.margin')}
+            <Input
+              type="text"
+              inputMode="decimal"
+              value={text}
+              aria-label={t('sectionPlanes.zoom.marginAria')}
+              aria-invalid={!valid}
+              onChange={(e) => setText(e.target.value)}
+              onKeyDown={(e) => sectionFieldKey(e, () => void apply())}
+              className={cn(sectionField, 'w-14 text-right')}
+            />
+          </label>
           <fieldset className="m-0 inline-flex overflow-hidden rounded-sm border border-border p-0">
             <legend className="sr-only">{t('sectionPlanes.zoom.unitAria')}</legend>
             {(['fraction', 'metres'] as const).map((kind) => (
-              <button
+              <Button
+                variant="ghost"
+                size="sm"
                 key={kind}
                 type="button"
                 aria-pressed={spec.margin.kind === kind}
                 onClick={() => setKind(kind)}
-                className={cn('px-1.5 text-xs', spec.margin.kind === kind ? 'bg-overlay-accent-soft text-overlay-accent' : 'hover:bg-accent hover:text-accent-foreground')}
+                className={cn('h-6 min-w-6 rounded-none px-1.5 font-normal', spec.margin.kind === kind ? 'bg-overlay-accent-soft text-overlay-accent hover:bg-overlay-accent-soft hover:text-overlay-accent' : 'hover:bg-accent hover:text-accent-foreground')}
               >
                 {t(kind === 'fraction' ? 'sectionTool.distance.percentUnit' : 'sectionTool.distance.unit')}
-              </button>
+              </Button>
             ))}
           </fieldset>
-        </label>
-        <button
+        </div>
+        <Button
+          variant="ghost"
+          size="sm"
           type="button"
           disabled={!valid}
           onClick={() => void apply()}
-          className="w-full rounded-sm bg-overlay-accent-soft px-2 py-1 text-xs font-medium text-overlay-accent disabled:cursor-not-allowed disabled:opacity-50"
+          className="h-auto min-h-6 w-full whitespace-normal rounded-sm bg-overlay-accent-soft px-2 py-1 text-overlay-accent hover:bg-accent hover:text-accent-foreground"
         >
           {t('sectionPlanes.zoom.apply')}
-        </button>
+        </Button>
         {nothing && <output className="block text-2xs text-muted-foreground">{t('sectionPlanes.zoom.nothing')}</output>}
       </HudPopoverContent>
     </HudPopover>

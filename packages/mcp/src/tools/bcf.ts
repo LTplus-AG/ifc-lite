@@ -11,7 +11,6 @@
  * single .bcfzip via `bcf_export`.
  */
 
-import { writeFile } from 'node:fs/promises';
 import {
   addCommentToTopic,
   addTopicToProject,
@@ -28,6 +27,7 @@ import type { Tool } from './types.js';
 import { fmtInt, okResult } from './util.js';
 import { ToolErrorCode, ToolExecutionError } from '../errors.js';
 import { resolveSafePath } from '../safe-path.js';
+import { writeOutputFile } from '../safe-write.js';
 import { DESTRUCTIVE, DESTRUCTIVE_NOT_IDEMPOTENT, EDIT, FILE_WRITE, READ_ONLY } from './annotations.js';
 
 // One project per server instance. We keep it on a module-level Map keyed by
@@ -193,10 +193,10 @@ const bcfViewpointCreate: Tool = {
     const viewpoint = {
       guid: cryptoRandomUuid(),
       components: {
-        selection: selection.map((g) => ({ ifcGuid: g, OriginatingSystem: 'ifc-lite-mcp' })),
+        selection: selection.map((g) => ({ ifcGuid: g, originatingSystem: 'ifc-lite-mcp' })),
       },
     };
-    addViewpointToTopic(topic, viewpoint as unknown as Parameters<typeof addViewpointToTopic>[1]);
+    addViewpointToTopic(topic, viewpoint);
     return okResult(`Viewpoint added (${selection.length} selected).`, { viewpointGuid: viewpoint.guid, selection: selection.length });
   },
 };
@@ -214,9 +214,9 @@ const bcfExport: Tool = {
   async handler(input, ctx) {
     const project = getProject(ctx.registry);
     const filePath = await resolveSafePath(input.file_path, ctx, 'write');
-    const blob = (await writeBCF(project)) as unknown as Blob;
+    const blob = await writeBCF(project);
     const buffer = Buffer.from(await blob.arrayBuffer());
-    await writeFile(filePath, buffer);
+    await writeOutputFile(filePath, buffer, ctx);
     return okResult(`Wrote BCF (${fmtInt(buffer.length)} bytes, ${project.topics.size} topic(s)) to ${filePath}.`, {
       filePath,
       bytes: buffer.length,

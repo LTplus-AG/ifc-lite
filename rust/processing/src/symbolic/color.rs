@@ -3,17 +3,33 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 use crate::style::fill::extract_color_from_fill_area_style;
-use ifc_lite_core::{keyword_eq, DecodedEntity, EntityDecoder, EntityScanner, IfcType};
+use ifc_lite_core::{keyword_eq, slot, DecodedEntity, EntityDecoder, EntityScanner, IfcType};
 use std::collections::HashMap;
 
 // ────────────────────────────────────────────────────────────────────────────
 // IfcStyledItem reverse index + colour resolution.
 // ────────────────────────────────────────────────────────────────────────────
 
+fn span_selected_by_decoder(
+    content: &[u8],
+    decoder: &mut EntityDecoder,
+    id: u32,
+    start: usize,
+    end: usize,
+) -> bool {
+    let Some(expected) = content.get(start..end) else {
+        return false;
+    };
+    decoder
+        .get_raw_bytes(id)
+        .is_some_and(|raw| std::ptr::eq(raw.as_ptr(), expected.as_ptr()) && raw.len() == expected.len())
+}
+
 pub(super) fn build_styled_item_index(content: &[u8], decoder: &mut EntityDecoder) -> HashMap<u32, Vec<u32>> {
-    // One scan finds both record kinds (PROCESSING-SYM-18). Decoding still
-    // runs every wrapper before any styled item, in file order, so the
-    // decoder cache sees the same sequence as the former two scans.
+    // One scan finds both record kinds (PROCESSING-SYM-18). Each scanned record
+    // is decoded only at the exact occurrence selected by `decoder`'s active
+    // index so overwritten records are skipped and surviving duplicates stay in
+    // the file order of the selected occurrences.
     let mut assignments: Vec<(u32, usize, usize)> = Vec::new();
     let mut styled_items: Vec<(u32, usize, usize)> = Vec::new();
     let mut scanner = EntityScanner::new(content);
@@ -25,21 +41,33 @@ pub(super) fn build_styled_item_index(content: &[u8], decoder: &mut EntityDecode
         }
     }
 
-    // Presentation-style-assignment wrapper map.
+    // Presentation-style-assignment wrapper map (active-index records only).
     let mut wrappers: HashMap<u32, Vec<u32>> = HashMap::new();
     for (id, start, end) in assignments {
-        let Ok(entity) = decoder.decode_at_with_id(id, start, end) else { continue };
-        if let Some(inner_refs) = entity.get_refs(0) {
+        if !span_selected_by_decoder(content, decoder, id, start, end) {
+            continue;
+        }
+        let Ok(entity) = decoder.decode_by_id(id) else { continue };
+        if entity.ifc_type != IfcType::IfcPresentationStyleAssignment {
+            continue;
+        }
+        if let Some(inner_refs) = entity.get_refs(slot::IfcPresentationStyleAssignment::STYLES.index()) {
             wrappers.insert(id, inner_refs);
         }
     }
 
-    // Item → style index, unwrapping wrappers transparently.
+    // Item → style index, unwrapping active-index wrappers transparently.
     let mut out: HashMap<u32, Vec<u32>> = HashMap::new();
     for (id, start, end) in styled_items {
-        let Ok(entity) = decoder.decode_at_with_id(id, start, end) else { continue };
-        let Some(item_ref) = entity.get_ref(0) else { continue };
-        let Some(styles) = entity.get_refs(1) else { continue };
+        if !span_selected_by_decoder(content, decoder, id, start, end) {
+            continue;
+        }
+        let Ok(entity) = decoder.decode_by_id(id) else { continue };
+        if entity.ifc_type != IfcType::IfcStyledItem {
+            continue;
+        }
+        let Some(item_ref) = entity.ref_at(slot::IfcStyledItem::ITEM) else { continue };
+        let Some(styles) = entity.ref_list_at(slot::IfcStyledItem::STYLES) else { continue };
         let mut final_refs: Vec<u32> = Vec::new();
         for raw_ref in styles {
             if let Some(inner) = wrappers.get(&raw_ref) {
@@ -82,17 +110,17 @@ fn extract_color_from_text_style(
     style: &DecodedEntity,
     decoder: &mut EntityDecoder,
 ) -> Option<[f32; 4]> {
-    let appearance = decoder.decode_by_id(style.get_ref(1)?).ok()?;
+    let appearance = decoder.decode_by_id(style.ref_at(slot::IfcTextStyle::TEXT_CHARACTER_APPEARANCE)?).ok()?;
     if appearance.ifc_type != IfcType::IfcTextStyleForDefinedFont {
         return None;
     }
-    let colour = decoder.decode_by_id(appearance.get_ref(0)?).ok()?;
+    let colour = decoder.decode_by_id(appearance.ref_at(slot::IfcTextStyleForDefinedFont::COLOUR)?).ok()?;
     if colour.ifc_type != IfcType::IfcColourRgb {
         return None;
     }
-    let r = colour.get(1)?.as_float()? as f32;
-    let g = colour.get(2)?.as_float()? as f32;
-    let b = colour.get(3)?.as_float()? as f32;
+    let r = colour.real_at(slot::IfcColourRgb::RED)? as f32;
+    let g = colour.real_at(slot::IfcColourRgb::GREEN)? as f32;
+    let b = colour.real_at(slot::IfcColourRgb::BLUE)? as f32;
     Some([r, g, b, 1.0])
 }
 

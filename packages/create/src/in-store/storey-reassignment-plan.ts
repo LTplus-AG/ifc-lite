@@ -12,7 +12,7 @@ import { placementInAncestor, placementRelativeTo, refId, type Frame3 } from './
 
 const OP = 'reassignElementsToStoreyInStore';
 const fail = (message: string): never => { throw new Error(`${OP}: ${message}`); };
-export type ReassignmentRelationship = { id: number; type: string; parent: number; children: number[]; listIndex: number; parentIndex: number; attributes: readonly unknown[] };
+type ReassignmentRelationship = { id: number; type: string; parent: number; children: number[]; listIndex: number; parentIndex: number; attributes: readonly unknown[] };
 export type StoreyReassignmentPlan = {
   sourceStorey: { expressId: number; GlobalId: string }; destinationStorey: { expressId: number; GlobalId: string };
   sourceStoreyId: number; destinationStoreyId: number; destinationPlacementId: number;

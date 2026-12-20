@@ -7,6 +7,9 @@ import { loadIfcModel } from '../loader.ts';
 import { DEFAULT_CONFIG, InMemoryModelRegistry, NOOP_PROGRESS, SILENT_LOGGER } from '../context.ts';
 import { fullScope } from '../auth/scope.ts';
 import { buildDefaultToolRegistry } from '../tools/index.ts';
+import { graphDigest } from '@ifc-lite/flow/checkpoint';
+import { createStandardRegistry } from '@ifc-lite/flow-nodes';
+import { aiNodes } from '@ifc-lite/flow-nodes/ai';
 
 const config = JSON.parse(process.argv[2]);
 const realFetch = globalThis.fetch;
@@ -23,8 +26,17 @@ globalThis.fetch = async (input, init) => {
 const registry = new InMemoryModelRegistry();
 registry.add(await loadIfcModel(config.model, { modelId: 'sample' }));
 const scope = { ...fullScope(), ...(config.principal ? { user: config.principal } : {}) };
+const serverConfig = { ...DEFAULT_CONFIG, bcfPublicationGrants: config.bcfGrants ?? [] };
+if ((config.tool ?? 'run_flow') === 'run_flow' && config.input.flow) {
+  const digest = graphDigest(
+    config.input.flow,
+    config.input.inputs ?? {},
+    createStandardRegistry().registerAll(aiNodes),
+  );
+  serverConfig.flowGrants = { [digest]: config.input.flow.capabilities ?? [] };
+}
 const context = { registry, scope, progress: NOOP_PROGRESS, log: SILENT_LOGGER,
-  signal: new AbortController().signal, config: DEFAULT_CONFIG,
+  signal: new AbortController().signal, config: serverConfig,
   ...(config.principal ? { session: { id: crypto.randomUUID(), principal: config.principal } }
     : config.remoteUnidentified ? { session: { id: crypto.randomUUID() } } : {}) };
 const tools = buildDefaultToolRegistry();

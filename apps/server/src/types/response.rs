@@ -43,8 +43,11 @@ pub struct MetadataResponse {
 /// Server-Sent Event types for streaming.
 // Variant sizes differ because the payload events carry buffers; boxing them
 // would complicate the SSE serialization path for no runtime benefit here.
+//
+// `Deserialize` reads a non-batch event back off the parse worker's wire;
+// batches cross as `parse_worker::mesh_codec`, which keeps `baked_basis`.
 #[allow(clippy::large_enum_variant)]
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum StreamEvent {
     /// Initial event with estimated totals.
@@ -104,7 +107,22 @@ pub enum StreamEvent {
     Error {
         /// Error message.
         message: String,
+        /// The error's stable code when the parse itself failed, as the
+        /// envelope's `code` (`PARSE_MEMORY_LIMIT`, `PARSE_WORKER_DIED`, ...):
+        /// a stream has answered `200` before the parse can fail.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        code: Option<String>,
     },
+}
+
+impl StreamEvent {
+    /// The error event for a failed parse, carrying its code.
+    pub fn failed(error: &crate::error::ApiError) -> Self {
+        StreamEvent::Error {
+            message: error.to_string(),
+            code: Some(error.status_and_code().1.to_string()),
+        }
+    }
 }
 
 #[cfg(test)]

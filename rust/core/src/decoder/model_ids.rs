@@ -36,13 +36,28 @@ impl EntityDecoder<'_> {
     /// an entity scan decides, as for the project. A file without a site
     /// answers false for every id.
     pub fn is_site_placement(&mut self, placement_id: u32) -> bool {
-        // Kept beside the grid axes in the source-scoped index, so decoders
-        // recreated per batch over one source locate the sites once.
-        if self.grid_axis_index.site_placements.get().is_none() {
-            let placements = self.locate_site_placements();
-            let _ = self.grid_axis_index.site_placements.set(placements);
+        // Isolate override-backed decoders from the shared GridAxisIndex cache
+        // so injected IfcSite overrides neither contaminate clean decoders
+        // sharing the same index nor read another decoder's canonical answer.
+        if self.has_injected_overrides() {
+            return self.locate_site_placements().contains(&placement_id);
         }
-        self.grid_axis_index.site_placements.get().is_some_and(|ids| ids.contains(&placement_id))
+        // Kept beside the grid axes in the source-scoped index, so decoders
+        // recreated per batch over one source locate the sites once — scoped to
+        // the exact entity-index Arc that produced the cached placements.
+        if let Some((owner, ids)) = self.grid_axis_index.site_placements.get() {
+            if self.entity_index.as_ref().is_some_and(|idx| owner.matches(idx)) {
+                return ids.contains(&placement_id);
+            }
+            return self.locate_site_placements().contains(&placement_id);
+        }
+        let placements = self.locate_site_placements();
+        let result = placements.contains(&placement_id);
+        if let Some(index) = self.entity_index.as_ref() {
+            let owner = super::schema_layout::SitePlacementOwner::from_store(index);
+            let _ = self.grid_axis_index.site_placements.set((owner, placements));
+        }
+        result
     }
 
     fn locate_site_placements(&mut self) -> Vec<u32> {
@@ -50,9 +65,34 @@ impl EntityDecoder<'_> {
         sites.retain(|&id| self.record_is(id, "IFCSITE"));
         if sites.is_empty() {
             sites = crate::project_locator::scan_for_site_ids(self.content);
+            sites.retain(|&id| self.record_is(id, "IFCSITE"));
         }
         let placement = slot::IfcProduct::OBJECT_PLACEMENT.index();
-        sites.into_iter().filter_map(|id| self.decode_by_id(id).ok()?.get_ref(placement)).collect()
+        let mut placements = Vec::new();
+        for id in sites {
+            if self.is_injected_override(id) {
+                continue;
+            }
+            if let Ok(entity) = self.decode_by_id(id) {
+                if entity.ifc_type == crate::IfcType::IfcSite {
+                    if let Some(p) = entity.get_ref(placement) {
+                        placements.push(p);
+                    }
+                }
+            }
+        }
+        if let Some(prov) = self.cache_provenance.as_deref() {
+            for &id in &prov.injected_ids {
+                if let Some(entity) = self.cache.get(&id) {
+                    if entity.ifc_type == crate::IfcType::IfcSite {
+                        if let Some(p) = entity.get_ref(placement) {
+                            placements.push(p);
+                        }
+                    }
+                }
+            }
+        }
+        placements
     }
 
     /// Whether the index holds `id` as a `keyword` record: the check that

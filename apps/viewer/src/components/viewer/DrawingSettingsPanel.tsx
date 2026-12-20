@@ -12,52 +12,18 @@
  */
 
 import { useCallback, useState, useMemo } from 'react';
-import { Palette, Plus, Trash2, ChevronDown, ChevronRight, GripVertical, Eye, EyeOff, Check, Copy, PenTool, Flame, Building2, Wrench, Printer, type LucideIcon } from 'lucide-react';
+import { Palette, Plus, Check, Copy, PenTool, Flame, Building2, Wrench, Printer, type LucideIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { IconButton } from '@/components/ui/icon-button';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
 import {
   Collapsible,
   CollapsibleContent,
-  CollapsibleTrigger,
 } from '@/components/ui/collapsible';
+import { PlainButton } from '@/components/ui/plain-button';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
-import type { GraphicOverrideRule, GraphicStyle } from '@ifc-lite/drawing-2d';
-
-// Common IFC types for the dropdown
-const COMMON_IFC_TYPES = [
-  'IfcWall',
-  'IfcWallStandardCase',
-  'IfcSlab',
-  'IfcColumn',
-  'IfcBeam',
-  'IfcDoor',
-  'IfcWindow',
-  'IfcStair',
-  'IfcRoof',
-  'IfcRailing',
-  'IfcCovering',
-  'IfcFurnishingElement',
-  'IfcSpace',
-  'IfcBuildingElementProxy',
-];
-
-// Line weight presets
-const LINE_WEIGHTS = [
-  { value: 'heavy', label: 'Heavy (0.5mm)' },
-  { value: 'medium', label: 'Medium (0.35mm)' },
-  { value: 'light', label: 'Light (0.25mm)' },
-  { value: 'hairline', label: 'Hairline (0.18mm)' },
-];
+import type { GraphicOverrideRule } from '@ifc-lite/drawing-2d';
+import { CustomRuleItem, PresetRuleItem } from './DrawingRuleItems';
+import { CollapsibleSectionHeader } from './CollapsibleSectionHeader';
 
 // Icon mapping for presets
 const PRESET_ICONS: Record<string, LucideIcon> = {
@@ -157,23 +123,14 @@ export function DrawingSettingsPanel() {
       <div className="flex-1 overflow-y-auto">
         {/* Presets Section */}
         <Collapsible open={presetsOpen} onOpenChange={setPresetsOpen}>
-          <CollapsibleTrigger asChild>
-            <button className="w-full flex items-center justify-between px-4 py-2 hover:bg-muted/50 transition-colors">
-              <span className="text-sm font-medium">{t('drawingUnderlay.settings.presetsHeading')}</span>
-              {presetsOpen ? (
-                <ChevronDown className="h-4 w-4 text-muted-foreground" />
-              ) : (
-                <ChevronRight className="h-4 w-4 text-muted-foreground" />
-              )}
-            </button>
-          </CollapsibleTrigger>
+          <CollapsibleSectionHeader title={t('drawingUnderlay.settings.presetsHeading')} />
           <CollapsibleContent>
             <div className="px-4 pb-3 space-y-1">
               {/* Built-in presets */}
               {graphicOverridePresets.map((preset) => (
-                <button
+                <PlainButton row
                   key={preset.id}
-                  className={`w-full flex items-center gap-2 px-2 py-1.5 rounded transition-colors text-sm ${
+                  className={`flex items-center gap-2 px-2 py-1.5 rounded text-sm ${
                     activePresetId === preset.id
                       ? 'bg-primary/10 text-primary'
                       : 'hover:bg-muted text-foreground'
@@ -185,7 +142,7 @@ export function DrawingSettingsPanel() {
                   </div>
                   <span className="flex-1 text-left font-medium">{preset.name}</span>
                   {activePresetId === preset.id && <Check className="h-3.5 w-3.5" />}
-                </button>
+                </PlainButton>
               ))}
             </div>
           </CollapsibleContent>
@@ -218,21 +175,8 @@ export function DrawingSettingsPanel() {
         {/* Custom Rules Section */}
         <Collapsible open={customRulesOpen} onOpenChange={setCustomRulesOpen}>
           <div className="border-t">
-            <CollapsibleTrigger asChild>
-              <button className="w-full flex items-center justify-between px-4 py-2 hover:bg-muted/50 transition-colors">
-                <span className="text-sm font-medium">{t('drawingUnderlay.settings.customRulesHeading')}</span>
-                <div className="flex items-center gap-2">
-                  <span className="text-xs text-muted-foreground">
-                    {t('drawingUnderlay.settings.customRulesCount', { count: customOverrideRules.length })}
-                  </span>
-                  {customRulesOpen ? (
-                    <ChevronDown className="h-4 w-4 text-muted-foreground" />
-                  ) : (
-                    <ChevronRight className="h-4 w-4 text-muted-foreground" />
-                  )}
-                </div>
-              </button>
-            </CollapsibleTrigger>
+            <CollapsibleSectionHeader title={t('drawingUnderlay.settings.customRulesHeading')}
+          meta={t('drawingUnderlay.settings.customRulesCount', { count: customOverrideRules.length })} />
             <CollapsibleContent>
               <div className="px-4 pb-4 space-y-2">
                 {customOverrideRules.length === 0 ? (
@@ -266,264 +210,6 @@ export function DrawingSettingsPanel() {
             </CollapsibleContent>
           </div>
         </Collapsible>
-      </div>
-    </div>
-  );
-}
-
-// Read-only preset rule display
-function PresetRuleItem({ rule }: { rule: GraphicOverrideRule }) {
-  // Extract IFC types from criteria
-  const ifcTypes = useMemo(() => {
-    if ('ifcTypes' in rule.criteria && rule.criteria.ifcTypes) {
-      return rule.criteria.ifcTypes.join(', ');
-    }
-    if ('conditions' in rule.criteria) {
-      // Find ifcType criteria in conditions
-      for (const condition of rule.criteria.conditions) {
-        if ('ifcTypes' in condition && condition.ifcTypes) {
-          return condition.ifcTypes.join(', ');
-        }
-      }
-    }
-    return 'All';
-  }, [rule.criteria]);
-
-  return (
-    <div className="flex items-center gap-2 px-2 py-1.5 bg-muted/30 rounded text-xs">
-      {rule.style.fillColor && (
-        <div
-          className="w-4 h-4 rounded border border-foreground/20"
-          style={{ backgroundColor: rule.style.fillColor }}
-        />
-      )}
-      <div className="flex-1 min-w-0">
-        <div className="font-medium truncate">{rule.name}</div>
-        <div className="text-muted-foreground truncate">{ifcTypes}</div>
-      </div>
-    </div>
-  );
-}
-
-// Editable custom rule
-interface CustomRuleItemProps {
-  rule: GraphicOverrideRule;
-  isEditing: boolean;
-  onEdit: () => void;
-  onSave: () => void;
-  onUpdate: (updates: Partial<GraphicOverrideRule>) => void;
-  onRemove: () => void;
-}
-
-function CustomRuleItem({
-  rule,
-  isEditing,
-  onEdit,
-  onSave,
-  onUpdate,
-  onRemove,
-}: CustomRuleItemProps) {
-  const { t } = useTranslation(); // Extract IFC types
-  const ifcTypes = useMemo(() => {
-    if ('ifcTypes' in rule.criteria && rule.criteria.ifcTypes) {
-      return rule.criteria.ifcTypes;
-    }
-    return [];
-  }, [rule.criteria]);
-
-  const handleIfcTypeChange = useCallback(
-    (type: string) => {
-      onUpdate({
-        criteria: {
-          type: 'ifcType',
-          ifcTypes: [type],
-          includeSubtypes: true,
-        },
-      });
-    },
-    [onUpdate]
-  );
-
-  const handleStyleChange = useCallback(
-    (key: keyof GraphicStyle, value: string | number | undefined) => {
-      onUpdate({
-        style: {
-          ...rule.style,
-          [key]: value,
-        },
-      });
-    },
-    [rule.style, onUpdate]
-  );
-
-  if (!isEditing) {
-    return (
-      <div
-        className="group flex items-center gap-2 px-2 py-1.5 bg-muted/30 rounded text-xs hover:bg-muted/50"
-      >
-        <button type="button" className="flex flex-1 min-w-0 items-center gap-2 text-left" onClick={onEdit}>
-          <GripVertical className="h-3 w-3 text-muted-foreground" />
-          {rule.style.fillColor && (
-            <span className="w-4 h-4 rounded border border-foreground/20" style={{ backgroundColor: rule.style.fillColor }} />
-          )}
-          <span className="flex-1 min-w-0">
-            <span className="block font-medium truncate">{rule.name}</span>
-            <span className="block text-muted-foreground truncate">
-              {ifcTypes.join(', ') || t('drawingUnderlay.settings.clickToEditPlaceholder')}
-            </span>
-          </span>
-        </button>
-        <IconButton
-          label={t(rule.enabled ? 'drawingUnderlay.settings.disableRule' : 'drawingUnderlay.settings.enableRule', { name: rule.name })}
-          variant="ghost"
-          size="icon-sm"
-          className="h-6 w-6 opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
-          onClick={(e) => {
-            e.stopPropagation();
-            onUpdate({ enabled: !rule.enabled });
-          }}
-        >
-          {rule.enabled ? (
-            <Eye className="h-3 w-3" />
-          ) : (
-            <EyeOff className="h-3 w-3 text-muted-foreground" />
-          )}
-        </IconButton>
-      </div>
-    );
-  }
-
-  return (
-    <div className="p-3 bg-muted/30 rounded-lg border space-y-3">
-      {/* Name */}
-      <div>
-        <Label className="text-xs">{t('drawingUnderlay.settings.ruleNameLabel')}</Label>
-        <Input
-          aria-label={t('drawingUnderlay.settings.ruleNameLabel')}
-          value={rule.name}
-          onChange={(e) => onUpdate({ name: e.target.value })}
-          className="h-8 text-sm mt-1"
-        />
-      </div>
-
-      {/* IFC Class */}
-      <div>
-        <Label className="text-xs">{t('drawingUnderlay.settings.ifcClassLabel')}</Label>
-        <Select
-          value={ifcTypes[0] || ''}
-          onValueChange={handleIfcTypeChange}
-        >
-          <SelectTrigger className="h-8 text-sm mt-1" aria-label={t('drawingUnderlay.settings.ifcClassLabel')}>
-            <SelectValue placeholder={t('drawingUnderlay.settings.selectClassPlaceholder')} />
-          </SelectTrigger>
-          <SelectContent>
-            {COMMON_IFC_TYPES.map((type) => (
-              <SelectItem key={type} value={type}>
-                {type}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      </div>
-
-      {/* Colors */}
-      <div className="grid grid-cols-2 gap-2">
-        <div>
-          <Label className="text-xs">{t('drawingUnderlay.settings.fillColorLabel')}</Label>
-          <div className="flex gap-1 mt-1">
-            <input
-              type="color"
-              aria-label={t('drawingUnderlay.settings.fillColorPickerLabel')}
-              value={rule.style.fillColor || '#808080'}
-              onChange={(e) => handleStyleChange('fillColor', e.target.value)}
-              className="w-8 h-8 rounded border cursor-pointer"
-            />
-            <Input
-              aria-label={t('drawingUnderlay.settings.fillColorHexLabel')}
-              value={rule.style.fillColor || '#808080'}
-              onChange={(e) => handleStyleChange('fillColor', e.target.value)}
-              className="h-8 text-xs font-mono flex-1"
-            />
-          </div>
-        </div>
-        <div>
-          <Label className="text-xs">{t('drawingUnderlay.settings.strokeColorLabel')}</Label>
-          <div className="flex gap-1 mt-1">
-            <input
-              type="color"
-              aria-label={t('drawingUnderlay.settings.strokeColorPickerLabel')}
-              value={rule.style.strokeColor || '#000000'}
-              onChange={(e) => handleStyleChange('strokeColor', e.target.value)}
-              className="w-8 h-8 rounded border cursor-pointer"
-            />
-            <Input
-              aria-label={t('drawingUnderlay.settings.strokeColorHexLabel')}
-              value={rule.style.strokeColor || '#000000'}
-              onChange={(e) => handleStyleChange('strokeColor', e.target.value)}
-              className="h-8 text-xs font-mono flex-1"
-            />
-          </div>
-        </div>
-      </div>
-
-      {/* Line Weight - preset or custom mm value */}
-      <div>
-        <Label className="text-xs">{t('drawingUnderlay.settings.lineWeightLabel')}</Label>
-        <div className="flex gap-2 mt-1">
-          <Select
-            value={typeof rule.style.lineWeight === 'string' ? rule.style.lineWeight : 'custom'}
-            onValueChange={(v) => {
-              if (v === 'custom') {
-                handleStyleChange('lineWeight', 0.35); // Default to 0.35mm
-              } else {
-                handleStyleChange('lineWeight', v);
-              }
-            }}
-          >
-            <SelectTrigger className="h-8 text-sm flex-1" aria-label={t('drawingUnderlay.settings.lineWeightLabel')}>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {LINE_WEIGHTS.map((w) => (
-                <SelectItem key={w.value} value={w.value}>
-                  {w.label}
-                </SelectItem>
-              ))}
-              <SelectItem value="custom">{t('drawingUnderlay.settings.customLineWeightOption')}</SelectItem>
-            </SelectContent>
-          </Select>
-          {typeof rule.style.lineWeight === 'number' && (
-            <div className="flex items-center gap-1">
-              <Input
-                type="number"
-                aria-label={t('drawingUnderlay.settings.customLineWeightInputLabel')}
-                min={0.05}
-                max={2}
-                step={0.05}
-                value={rule.style.lineWeight}
-                onChange={(e) => handleStyleChange('lineWeight', parseFloat(e.target.value) || 0.35)}
-                className="h-8 w-16 text-xs"
-              />
-              <span className="text-xs text-muted-foreground">{t('drawingUnderlay.settings.millimetersUnit')}</span>
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Actions */}
-      <div className="flex items-center justify-between pt-2 border-t">
-        <Button
-          variant="ghost"
-          size="sm"
-          className="text-destructive hover:text-destructive"
-          onClick={onRemove}
-        >
-          <Trash2 className="h-4 w-4 mr-1" />
-          {t('common.delete')}
-        </Button>
-        <Button size="sm" onClick={onSave}>
-          {t('common.done')}
-        </Button>
       </div>
     </div>
   );

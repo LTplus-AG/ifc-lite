@@ -68,8 +68,8 @@ fn a_duplicate_id_job_reads_its_own_span() {
         let decoder = split.next_job(job);
         let entity = decoder.decode_at(job.start, job.end).expect("decodes");
         assert_eq!(entity.get_string(2), Some(name));
-        // Within the job, its own id resolves to its own record, as with
-        // the fresh per-job decoder this replaced.
-        assert_eq!(decoder.decode_by_id(1).expect("resolves").get_string(2), Some(name));
+        // `decode_by_id` always follows the index's last-occurrence-wins rule
+        // (#13690), even after an earlier duplicate span was decoded.
+        assert_eq!(decoder.decode_by_id(1).expect("resolves").get_string(2), Some("Last"));
     }
 }

@@ -17,6 +17,7 @@
  * `CompactEntityIndex` whose backing typed arrays are immutable.
  */
 
+import { OVERLAY_BYTE_OFFSET } from './overlay-constants.js';
 import { prepareEntityOperations } from './prepare-entity-operations.js';
 import { highestExistingExpressId, rescanHighestExpressId } from './express-id-watermark.js';
 import { sourceEntityData, sourceEntityRef, storeHasSourceEntity } from './source-entity-index.js';
@@ -29,9 +30,6 @@ import type {
   MutationStoreShape as IfcDataStore,
   NewEntity,
 } from './types.js';
-
-/** Sentinel byteOffset that flags an `EntityRef` as overlay-only (no source bytes). */
-export const OVERLAY_BYTE_OFFSET = -1;
 
 /** Quantity kinds accepted by {@link StoreEditor.addQuantitySet}. */
 export type QuantityKind = 'LENGTH' | 'AREA' | 'VOLUME' | 'COUNT' | 'WEIGHT' | 'TIME';
@@ -140,6 +138,9 @@ export class StoreEditor {
     // unit tests) that don't go through that path.
     if (typeof type !== 'string') {
       throw new TypeError(`StoreEditor.addEntity: type must be a string, got ${typeof type}`);
+    }
+    if (!Array.isArray(attributes)) {
+      throw new TypeError(`StoreEditor.addEntity: attributes must be an array, got ${attributes === null ? 'null' : typeof attributes}`);
     }
     const trimmed = type.trim();
     if (trimmed.length === 0) {
@@ -307,6 +308,10 @@ export class StoreEditor {
   /** One source record's bytes and rebased span for read-only integrity checks. */
   getSourceEntityData(expressId: number): { source: Uint8Array; ref: EntityRef } | null {
     return sourceEntityData(this.store, expressId);
+  }
+
+  isForStore(store: IfcDataStore): boolean {
+    return this.store === store;
   }
 
   /** The schema declared by the loaded model, if the store exposes it. */

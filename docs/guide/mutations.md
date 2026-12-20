@@ -44,6 +44,24 @@ const value = view.getPropertyValue(entityId, 'Pset_WallCommon', 'FireRating');
 // Returns 'REI 120'
 ```
 
+### Renaming sets and moving properties
+
+`MutablePropertyView.renameProperty(entityIds, from, to)` takes two `PropertyPath` objects. Omit `propName` from both to rename a set. Include it on both to rename a property or move it to a different set. Each call is one operation for `undoRecordedMutationOperations`, even across multiple owners.
+
+```typescript
+import { MutablePropertyView } from '@ifc-lite/mutations';
+
+const view = new MutablePropertyView(propertyTable, 'my-model');
+view.renameProperty([42, 43], { psetName: 'Specs' }, { psetName: 'Safety' });
+view.renameProperty([42, 43],
+  { psetName: 'Safety', propName: 'Rating' },
+  { psetName: 'Compliance', propName: 'FireRating' });
+```
+
+Use `view.propertyPathStatus(entityId, from)` to filter owners before a rename. It returns `present`, `missing-property-set`, or `missing-property` and throws if the path is ambiguous. Empty sets and properties with null values count as present.
+
+The operation reads effective values, including earlier edits. It creates a missing destination set and removes an emptied source. A missing or ambiguous source or an occupied destination aborts the whole selection. STEP export separates selected owners from others sharing the set. For type properties, supply the type object's express ID and an extractor that reads its directly owned sets.
+
 ### Changing a property's declared IFC type
 
 The fifth argument is the property's `PropertyValueType`. Most of its members
@@ -270,6 +288,10 @@ const asyncStats = await connector.importAsync(csvString, mapping, (progress) =>
 });
 ```
 
+`parse` reads RFC 4180 CSV: a quoted cell may hold the delimiter, a doubled quote or a line break, and a quote that never closes throws. A repeated header becomes `Name_2`, and a cell past the header width is kept as `col<N>`.
+
+A `targetPset` may hold a `{Class}` token, resolved per element: `Pset_{Class}Common` writes `Pset_WallCommon` on a wall (or wall type) and `Pset_DoorCommon` on a door. `connector.autoDetectMappings(headers)` maps common columns such as `Fire Rating` this way. An element with no known class is skipped with a warning.
+
 The importer writes straight to the view. `stats.mutations` lists every write that landed, including those applied before an error ended the import (`stats.errors`), so a host with undo history can revert them. `onApplied` lets it record that history batch by batch as the import goes.
 
 ## Viewer Integration
@@ -409,6 +431,18 @@ editor.removeEntity(unwantedExpressId);
 ```
 
 Edits accumulate in the same overlay used by `setProperty` / `setAttribute`. They land in the exported file the next time you call `exportToStep(store, { applyMutations: true })` from `@ifc-lite/export`.
+
+### Reading and writing STEP edit values
+
+`@ifc-lite/parser` provides two decoders for pending edits. Use `namedMetadataValue(value, type, name, schema)` for a named string edit. It uses the declared attribute type to decode enums and numeric values. Use `positionalMetadataValue(value)` for a positional edit or a created attribute. It reads `$` as an omission, converts reference tokens to IDs and keeps explicit literal markers until the effective record unwraps them.
+
+Decoding a pending edit does not tell you whether export will accept it. For example, a nonnumeric edit to a REAL attribute leaves the previous value in the file. For the actual STEP record and any rejected edits, use `effectiveSourceRecord` or `effectiveCreatedRecord` from `@ifc-lite/export` and check `notWritten` (plus `unreadable` on `effectiveSourceRecord`, which is `true` when pending edits were dropped because the source argument list does not scan).
+
+To use `effectiveSourceRecord`, `effectiveCreatedRecord`, `effectiveReferencers` and `serializeStepValue` without loading geometry or WASM, import them from `@ifc-lite/export/step-records`.
+
+With no edit session, import `sourceReferencers` from `@ifc-lite/export`. Call `const referencing = sourceReferencers(store)` once, then `referencing(id)` for each entity. Each call returns a fresh array of IDs that reference the entity in the original STEP file. Use `effectiveReferencers(store, view)` to include pending edits, creations and deletions.
+
+`serializeStepValue(value, forceReal?)` from `@ifc-lite/export` or `@ifc-lite/export/step-records` writes one STEP token without looking up an attribute's schema. It recognises references, enums, omissions and derived values in strings. Use `stepString` from `@ifc-lite/data` to quote token-like text, or pass `true` for `forceReal` to write whole numbers as REAL literals.
 
 ### Atomic overlay edits
 
@@ -689,6 +723,10 @@ The SDK and sandbox expose `bim.store.joinWalls(modelId, aExpressId, bExpressId,
 
 `recordCompoundMutation(view, draft => ...)` and `undoRecordedMutationOperations(view, count, revertRaw)` from `@ifc-lite/mutations` provide this shared compound history. Write through the supplied draft; the undo dispatcher handles unrecorded journal entries through `revertRaw`. Each compound is one operation, and a failed inverse publishes no partial undo. Retained inverses contain changed overlay entries and removed journal records, without a copy of each unchanged graph or journal prefix. Both callbacks must be synchronous. The journal and earlier overlay graph are restored together; allocated express IDs remain monotonic.
 
+#### Connecting two elements
+
+`addRelConnectsElementsToStore(editor, dataStore, anchor, { RelatingElement, RelatedElement, Name?, Description? })` writes an `IfcRelConnectsElements` between two live `IfcElement`s and returns its express id. It refuses when any live `IfcRelConnectsElements` or subtype already links the pair in either direction, including one authored earlier in the session. `dataStore` must be the editor's own store. It rejects an anchor naming another schema or an owner history that is not a live `IfcOwnerHistory`. IFC2X3 requires the owner history; IFC4 and IFC4X3 limit `Name` to 255 characters.
+
 #### Type objects and materials
 
 `addElementTypeToStore` writes any `IfcElementType` subtype (`IfcWallType`, `IfcSlabType`, `IfcDoorType`, `IfcWindowType`, ...). Its attribute layout comes from the model's schema: IFC2X3 has no `IfcDoorType`, and IFC4 adds `OperationType`, so the same call writes a valid record in each schema or refuses the class by name. Enumeration values are checked against the schema. `assignTypeInStore` links occurrences through `IfcRelDefinesByType`. It extends the type's existing relationship, and it moves an occurrence off any other type, because an occurrence has one type.
@@ -723,6 +761,69 @@ assignMaterialInStore(editor, anchor, usageId, [wallExpressId], associations());
 ```
 
 Layer thicknesses and offsets are metres, converted to the file's length unit. Through the SDK these are `bim.store.addElementType`, `assignType`, `addMaterial`, `addMaterialLayerSet`, `addMaterialLayerSetUsage` and `assignMaterial`. The two `assign*` methods read the model's existing relationships themselves. Layer and layer-set schema fields are validated before creating any helpers: an unsupported field, including IFC2X3 layer or set `Description`, leaves the saved records, mutation journal and express-ID allocator unchanged. The loaded MCP model's `bim.store` adapter delegates the same six methods to this factory and records each call as one operation for `mutation_undo`, preserving earlier source and overlay edits. Required IFC2X3 `OwnerHistory` references resolve against that call's live mutation view.
+
+#### Recolour existing materials from a JSON map
+
+Use `setMaterialColorInStore` with the express ID of an existing `IfcMaterial`. The edit changes the material for all its users and keeps its associations. Other materials that shared the old style keep their appearance.
+
+**Geometry styles take precedence.** An `IfcStyledItem` attached directly to geometry overrides the material colour. This is common in Revit and Archicad exports, so recolouring a material may cause no visible change.
+
+Pass a hex string or channels from 0 to 1. With `#rgb`, `#rrggbb` or RGB channels alone, the edit keeps the old transparency. Use `#rrggbbaa` or an explicit `alpha` to replace it. An unstyled material starts opaque with `Side` set to `BOTH`.
+
+The edit groups replaced representations by effective context, layer set and effective appearance, and within each representation groups replaced styled items by layer set and effective appearance, reusing one surface style whenever groups have matching appearance. Each styled item keeps `Side`, rendering and (unless alpha is explicit) transparency from its first surface style with shading or rendering, falling back to `Side` from its first side-only style when it has none. For `IfcSurfaceStyleRendering`, it also keeps the diffuse, transmission, diffuse transmission, reflection and specular colours or factors, the specular highlight and the reflectance method. The new colour changes `SurfaceColour` only. The operation keeps separate non-surface styles such as curve styles. It does not copy other surface components such as textures.
+
+Save a list like this in `MaterialColorMapping.json`. Each channel is an integer from 0 to 255.
+
+```json
+[
+  { "Material": "Brick", "Color": [155, 111, 90] },
+  { "Material": "Glass", "Color": [135, 206, 235] }
+]
+```
+
+This recipe matches `Name` exactly and updates every match, including duplicate names in the model. The last row for a name wins. Unlisted materials keep their colours. The example reports map entries with no matching material.
+
+```typescript
+import { setMaterialColorInStore, type SurfaceStyleColor } from '@ifc-lite/create';
+import { StepExporter } from '@ifc-lite/export';
+import { iterateEffectiveEntityIds, StoreEditor } from '@ifc-lite/mutations';
+import { effectiveMetadataRecord } from '@ifc-lite/parser';
+
+const response = await fetch('MaterialColorMapping.json');
+if (!response.ok) throw new Error(`Cannot load colour map (${response.status})`);
+const rows: unknown = await response.json();
+if (!Array.isArray(rows)) throw new Error('Expected a list of material colours');
+const colors = new Map<string, SurfaceStyleColor>();
+for (const row of rows) {
+  const { Material, Color } = row ?? {};
+  if (typeof Material !== 'string' || !Array.isArray(Color) || Color.length !== 3 ||
+      !Color.every(channel => Number.isInteger(channel) && channel >= 0 && channel <= 255)) {
+    throw new Error('Expected a material name and three RGB bytes');
+  }
+  colors.set(Material, { red: Color[0] / 255, green: Color[1] / 255, blue: Color[2] / 255 });
+}
+
+const editor = new StoreEditor(dataStore, view);
+const unmatched = new Set(colors.keys());
+const matches: { expressId: number; color: SurfaceStyleColor }[] = [];
+for (const { expressId } of iterateEffectiveEntityIds(dataStore, view, ['IfcMaterial'])) {
+  const name = effectiveMetadataRecord(dataStore, expressId, view)?.attributes[0];
+  if (typeof name !== 'string') continue;
+  const color = colors.get(name);
+  if (!color) continue;
+  matches.push({ expressId, color });
+  unmatched.delete(name);
+}
+for (const { expressId, color } of matches) {
+  setMaterialColorInStore(editor, dataStore, expressId, color);
+}
+for (const name of unmatched) console.warn(`No IfcMaterial named ${name}`);
+const step = new StepExporter(dataStore, view).export({
+  schema: dataStore.schemaVersion, applyMutations: true,
+}).content;
+```
+
+The operation refuses a missing or deleted material, a different entity type, invalid colour channels, a missing geometric representation context or multiple definitions for one material. Replaced styled items are grouped by their presentation layer set across IFC2X3, IFC4 and IFC4X3, with one new `IfcStyledItem` per distinct layer set sharing the new surface style: single-layer items keep their own layer without joining layers they were never on, and an item that already belongs to multiple presentation layers keeps that same multi-layer membership without refusing. In IFC4 and IFC4X3, `IfcRepresentationItem.LayerAssignment` is `SET [0:1]`, so keeping a multi-layer item in every source layer intentionally carries that existing cardinality violation forward. If a source presentation layer becomes empty because all of its assigned style records were broken or deleted, it is removed so `AssignedItems` stays valid (`SET [1:?]`), and its express ID is reported in `removedSourceLayerIds`. IFC2X3 uses `IfcPresentationStyleAssignment` and stores transparency on `IfcSurfaceStyleRendering`. IFC4 and IFC4X3 link directly to `IfcSurfaceStyle`.
 
 #### Generate spaces — IfcSpace from a storey's walls
 

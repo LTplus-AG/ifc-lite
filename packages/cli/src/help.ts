@@ -68,7 +68,13 @@ export function buildHelp(version: string): string {
     validate  <file.ifc>                          Structural validation checks
     bsdd      <class|search|psets|qsets> <arg>     buildingSMART Data Dictionary lookup
     stats     <file.ifc>                          Model KPIs and health check (areas m2, volumes m3, in SI; unreadable units left out)
-    mutate    <file.ifc> --id N --set P=V --out F  Modify properties/attributes and save
+    lca       <file.ifc> [--json|--csv|--format table|json|csv]  Life cycle assessment (GWP, UBP, primary energy) via KBOB from lcadata.ch
+              [--mass-range min|mean|max] [--separator CHAR] [--out F]  Per-material breakdown, totals, and uncalculated shares by reason
+              [--assign MATERIAL=CODE ...] [--min-score N]  Replace an automatic KBOB match (2.002 from a spreadsheet = 02.002);
+                                                  leave matches scoring below N unassigned (default 0.5)
+              [--dataset FILE | --edition E [--refresh]]  KBOB data (default 2009-1-2022-v9.0): fetched from lcadata.ch once and cached, or a file
+    mutate    <file.ifc> --id N --out F           Modify properties or attributes and save
+              --set P=V | --rename Old=New        Rename a set or use Set.Old=Set.New or Source.Prop=Target.Prop
     generate-spaces <file.ifc> --out F           Derive IfcSpace from walls (slab/roof-aware height)
     derive-structural <file.ifc> --out F         Derive a linked structural analysis model from beams, columns, slabs, walls
     storey    <file.ifc> list|add|rename|edit|delete|constrain|copy  Author storeys; geometry follows ("storey --help" for actions)
@@ -85,7 +91,7 @@ export function buildHelp(version: string): string {
               check [--json] [--fail-on L] [--allow-network]  Diagnose: finding codes, fixes, LoGeoRef; exit 1 on errors
               fix --out F [--apply ID] [--value PATH=V] [--dry-run]  Apply the safe fixes, write F, check it again
     site-context <file.ifc> --out F             Swiss terrain, parcel + neighbouring buildings around a georeferenced model as one GLB ("site-context --help")
-              [--centre E,N | --egrid CH...] [--radius M] [--layers terrain,parcel,buildings] [--resolution auto|M] [--json] [--offline] [--cache-dir D]
+              [--centre E,N | --egrid CH...] [--radius M] [--layers terrain,parcel,buildings,vegetation] [--resolution auto|M] [--json] [--offline] [--cache-dir D]
     ask       <file.ifc> "<question>"            Natural language BIM queries
     view      <file.ifc> [--port N]              Interactive 3D viewer in browser
     analyze   <file.ifc> --viewer <port>        Query + visualize analysis results
@@ -108,7 +114,7 @@ export function buildHelp(version: string): string {
               query --endpoint URL --host HOST [--query F] [--kind json|select|construct] [--bearer-env NAME] [--relay-provider ID] [--allow-loopback-http]
               serve --config F --cert F --key F [--port N]  Authenticated HTTPS relay (env credential references only)
               assets [--profile F] [--artifact schema|context|shapes|vocabulary|profile]  Generate profile artifacts
-    flow      <run|resume|review|describe|validate> <graph.flow.json> [<file.ifc>] [--input k=v] [--out F] [--checkpoint F]  Evaluate a node graph headlessly; pause and resume reviewed AI proposals
+    flow      <run|resume|review|describe|validate|digest> <graph.flow.json> [<file.ifc>] [--input k=v] [--grant capability] [--out F] [--checkpoint F]  Evaluate a node graph headlessly; pause and resume reviewed AI proposals
               bcf list [--page-size N] [--after CURSOR] | check <entryId> --allow-host HOST [--token-env NAME] [--confirm-owner-stopped] [--confirm-full-read-access] | reconcile <entryId> --guid GUID | confirm-absent <entryId>  Inspect and reconcile durable BCF writes
 
   Options:
@@ -177,6 +183,10 @@ export function buildHelp(version: string): string {
     ifc-lite diff model-v1.ifc model-v2.ifc --key-from Pset_Asset.AssetId --lineage-out lineage.json
     ifc-lite rekey costs.csv --lineage lineage.json --key-column GlobalId --out costs-v2.csv
     ifc-lite validate model.ifc --json
+    ifc-lite lca model.ifc
+    ifc-lite lca model.ifc --json
+    ifc-lite lca model.ifc --csv --out lca.csv
+    ifc-lite lca model.ifc --assign "Mauerwerk=02.002"
     ifc-lite bsdd class IfcWall
     ifc-lite bsdd search "concrete wall"
     ifc-lite bsdd psets IfcWall
@@ -274,11 +284,6 @@ function parseCommandBlock(help: string): Map<string, string[]> {
     }
   }
   return commands;
-}
-
-/** Every command name the help text documents. */
-export function helpCommandNames(version = '0.0.0'): string[] {
-  return [...parseCommandBlock(buildHelp(version)).keys()];
 }
 
 /**

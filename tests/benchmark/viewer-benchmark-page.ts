@@ -400,9 +400,14 @@ export class ViewerBenchmarkPage {
    * cold A/B calls only this, so its tracing setup (`setup()`) and readiness
    * logic (`waitForMetadataRenderReadiness`) are this page's own, never a copy (#7032).
    */
-  async loadUntilReady(filePath: string, timeoutMs: number) {
+  async loadUntilReady(filePath: string, timeoutMs: number, attachFile?: (path: string) => Promise<void>) {
     requireTimingUploads({ environment: { uploadMode: this.uploadMode } });
-    await this.loadFile(filePath, false);
+    if (attachFile) {
+      this.loadStartTime = Date.now();
+      await attachFile(filePath);
+    } else {
+      await this.loadFile(filePath, false);
+    }
     await this.waitForCompletion(timeoutMs, true);
     requireTimingUploads({ environment: { uploadMode: this.getUploadMode() } });
   }

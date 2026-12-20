@@ -137,6 +137,8 @@ export const pack12En = {
   'shellChrome.floatingPanel.snapBottom': 'Snap bottom (overlay)',
   'shellChrome.floatingPanel.snapRight': 'Snap right (overlay)',
   'shellChrome.floatingPanel.freeFloat': 'Free float',
+  'shellChrome.floatingPanel.maximize': 'Maximize',
+  'shellChrome.floatingPanel.restore': 'Restore',
   'shellChrome.floatingPanel.dockTitle': 'Dock into sidebar (reserves space)',
   'shellChrome.floatingPanel.dockAriaLabel': 'Dock into sidebar (reserves space beside the model)',
   // PanelWindowHost.tsx

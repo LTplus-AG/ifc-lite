@@ -327,6 +327,7 @@ export const pack05Fr = {
   "cesiumGeo.overlay.noCustomBasemapWarning": "Aucun fond de carte personnalisé n’est configuré. Ajoutez une URL de tuiles dans Environnement > Fond de carte.",
   "cesiumGeo.overlay.customBasemapUnavailable": "Cette URL de tuiles n’a pas pu être utilisée comme fond de carte.",
   "cesiumGeo.overlay.noCustomTilesetWarning": "Aucune URL 3D Tiles personnalisée n’est configurée. Ajoutez-en une dans Environnement > Fond de carte.",
+  "cesiumGeo.overlay.osmUnavailable": "Les bâtiments OSM peuvent être incomplets. Certaines ombres des bâtiments voisins peuvent manquer.",
   "cesiumGeo.overlay.initFailed": "Échec de l’initialisation de Cesium",
   "cesiumGeo.axisHelper.labelX": "X",
   "cesiumGeo.axisHelper.labelY": "Y",

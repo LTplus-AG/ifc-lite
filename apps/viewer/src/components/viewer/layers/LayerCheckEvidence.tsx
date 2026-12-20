@@ -18,8 +18,9 @@ import { useChanged } from '@/hooks/useChanged';
 import { Download } from 'lucide-react';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
-import { LayerRegistryClient } from '@/lib/layers/registry-client';
+import { LayerRegistryClient, RegistryError } from '@/lib/layers/registry-client';
 import { downloadBlob } from '@/lib/export/download';
+import { PlainButton } from '@/components/ui/plain-button';
 
 interface ReportEntity {
   entityType: string;
@@ -55,6 +56,7 @@ export function LayerCheckEvidence({ digest }: { digest: string }) {
   const [state, setState] = useState<
     | { kind: 'loading' }
     | { kind: 'offline' }
+    | { kind: 'registry-unavailable' }
     | { kind: 'missing' }
     | { kind: 'error'; message: string }
     | { kind: 'loaded'; raw: string; parsed: IdsReportJson | null }
@@ -81,7 +83,12 @@ export function LayerCheckEvidence({ digest }: { digest: string }) {
         setState({ kind: 'loaded', raw, parsed });
       })
       .catch((err: unknown) => {
-        if (!cancelled) setState({ kind: 'error', message: err instanceof Error ? err.message : String(err) });
+        if (cancelled) return;
+        if (err instanceof RegistryError && err.status === 401) {
+          setState({ kind: 'registry-unavailable' });
+        } else {
+          setState({ kind: 'error', message: err instanceof Error ? err.message : String(err) });
+        }
       });
     return () => {
       cancelled = true;
@@ -110,6 +117,9 @@ export function LayerCheckEvidence({ digest }: { digest: string }) {
   if (state.kind === 'offline') {
     return <p className="text-2xs text-muted-foreground">{t('layersPanel.checkEvidence.offline')}</p>;
   }
+  if (state.kind === 'registry-unavailable') {
+    return <p className="text-2xs text-muted-foreground">{t('layersPanel.registryUnavailable')}</p>;
+  }
   if (state.kind === 'missing') {
     return <p className="text-2xs text-muted-foreground">{t('layersPanel.checkEvidence.missing')}</p>;
   }
@@ -137,27 +147,25 @@ export function LayerCheckEvidence({ digest }: { digest: string }) {
         ) : (
           <span>{t('layersPanel.checkEvidence.notIdsReport')}</span>
         )}
-        <button
-          type="button"
+        <PlainButton
           onClick={download}
           className="ml-auto inline-flex items-center gap-0.5 rounded px-1 hover:bg-muted/60"
           aria-label={t('layersPanel.checkEvidence.downloadAriaLabel')}
         >
           <Download className="size-2.5" aria-hidden />
           {t('layersPanel.checkEvidence.downloadLabel')}
-        </button>
+        </PlainButton>
       </div>
       {shown.map(({ spec, entity }, i) => {
         const linkable = entity.globalId !== undefined && pathToId?.has(entity.globalId);
         const reason = failureReasonOf(entity);
         return (
-          <button
+          <PlainButton
             key={`${entity.globalId ?? entity.entityName ?? 'entity'}-${i}`}
-            type="button"
             disabled={!linkable}
             onClick={() => entity.globalId && selectEntity(entity.globalId)}
             className={`rounded border bg-card/40 px-1 py-0.5 text-left text-2xs ${
-              linkable ? 'hover:bg-muted/60' : 'cursor-default opacity-70'
+              linkable ? 'hover:bg-muted/60' : 'disabled:cursor-default opacity-70'
             }`}
             title={
               linkable
@@ -169,7 +177,7 @@ export function LayerCheckEvidence({ digest }: { digest: string }) {
             <span className="text-muted-foreground"> · {entity.entityType}</span>
             {spec && <span className="text-muted-foreground"> · {spec}</span>}
             {reason && <span className="block truncate text-muted-foreground">{reason}</span>}
-          </button>
+          </PlainButton>
         );
       })}
       {failures.length > shown.length && (

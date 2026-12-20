@@ -41,12 +41,21 @@ node dist/cli.js schemas/IFC4X3.exp --rust \
 ```
 
 To also emit the typed attribute slots (`slots.rs`, consumed as `ifc_lite_core::slot`), pass
-every other bundled release with `--rust-slot-schema` and the same-position rename table with
+every other bundled release with `--rust-slot-schema` and the rename table with
 `--rust-slot-renames`. Slots are named by the canonical attribute name, stable positions become
 `Slot<Kind>` consts and positions that move between releases become `SchemaSlot<Kind>`; every
-row of `schemas/attribute-renames.json` is validated against the schemas and a rename whose names
-sit at different positions fails generation. `scripts/check-codegen-sync.mjs` regenerates the
-committed file:
+row of `schemas/attribute-renames.json` is validated against the raw EXPRESS declarations.
+List the older spellings directly under the canonical name. Separate rows may share a canonical
+name. Within overlapping entity or subtype scopes, an alias must be unique and cannot
+also be a canonical name. Scope follows the hierarchy in each release.
+Subtypes that never declared the canonical name
+retain their own spelling, such as `IfcExternallyDefinedSymbol.ITEM_REFERENCE`.
+Use `renames` when all spellings have the same position. Use `moves` when at least one older
+spelling has a different position at each named root. `scripts/check-codegen-sync.mjs`
+regenerates the committed file. When both Rust spellings have already shipped as
+`SchemaSlot`, set `publishedSchemaSlots` on the row to preserve their names and types.
+The older constant refers to the canonical one. Both resolve the same positions and
+only one logical slot appears in the generated test index.
 
 ```bash
 node dist/cli.js schemas/IFC4X3.exp --rust \

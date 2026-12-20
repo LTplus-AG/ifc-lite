@@ -38,8 +38,22 @@ Environment variables:
 | `COLLAB_BLOB_GC_INTERVAL_MS` | `21600000` (6 h) | Blob sweep interval |
 | `COLLAB_BLOB_GC_GRACE_MS` | `86400000` (24 h) | Minimum age before an unreferenced blob is deleted (at least `60000`) |
 | `COLLAB_LAYER_REGISTRY` | off | `1`/`true` mounts the layer registry (`/api/v1/layers\|refs\|reviews`), disk-backed under `COLLAB_DATA_DIR/layer-registry` |
+| `COLLAB_REGISTRY_TOKEN` | unset | Operator bearer credential for the enabled registry. Use a separate secret from `COLLAB_TOKEN_SECRET`. |
 | `COLLAB_REGISTRY_WEBHOOK_URL` | off | POST registry events (layer pushed, ref moved/merged, review opened/updated/commented) to this URL |
 | `COLLAB_REGISTRY_WEBHOOK_SECRET` | none | HMAC-SHA256 signing secret for webhook payloads (`x-ifclite-signature`) |
+
+The standalone server denies registry requests until `COLLAB_REGISTRY_TOKEN`
+is configured. Give trusted operators a separate random secret and send it as
+an `Authorization: Bearer <token>` header. Keep it server-side or in trusted
+operator tooling. Room links cannot authorize the registry.
+
+For an embedded server, pass `authorizeRegistry` when mounting the registry.
+Spread `accessControl.serverOptions` before an independently trusted registry
+authorizer. Existing embedders can opt back into their configured WebSocket
+authenticator with `authorizeRegistry: 'authenticate'` if it grants
+`__layer_registry__` only to trusted project members. Pass `null` to allow
+anonymous registry traffic explicitly in a local setup. Direct callers of
+`handleLayerRegistryRequest` use `authorize: null` for the same opt-in.
 
 ## Programmatic use
 

@@ -5,7 +5,7 @@ import '@/test/setup-dom.js';
 import { settleReportWork as settle } from '@/test/error-report-timing.js';
 import { afterEach, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cleanup, click, render } from '@/test/render.js';
+import { cleanup, click, press, render } from '@/test/render.js';
 import type { PublicSharingConsent, ReportSession } from '@ifc-lite/report-contract';
 import { ReportClient } from '@/services/error-reports/client';
 import * as reportLinks from '@/services/error-reports/client';
@@ -61,6 +61,37 @@ test('#7495 public opt-in needs distinct permissions, preserves private default,
   assert.ok(!JSON.stringify(draft).includes('private-project.ifc'), 'filename remains outside public issue content');
   assert.deepEqual(calls[2]!.body!.publicSharingConsent, consent);
   assert.equal(calls[2]!.body!.confidentiality, 'none');
+});
+
+test('#13381 keyboard consent applies only to the selected model and removal restores private defaults', async () => {
+  const client = new ReportClient(async () => Response.json(session));
+  const sourceFile = new File(['ifc'], 'source.ifc');
+  render(<ErrorReportDialog context={{ errorCode: 'load_failed', sourceFile }} client={client} onClose={() => {}} />);
+  await settle();
+  const source = input('Use the model from this failed load');
+  press(source, ' ');
+  const privateChoice = input('Maintainer-only model access');
+  const publicChoice = input('Allow public model sharing');
+  assert.equal(privateChoice.type, 'radio');
+  assert.equal(publicChoice.type, 'radio');
+  assert.ok(privateChoice.name);
+  assert.equal(publicChoice.name, privateChoice.name);
+  assert.equal(privateChoice.checked, true);
+  const consent = input('I have permission to share this model with');
+  assert.equal(button('Review report').disabled, true);
+  press(consent, ' ');
+  assert.equal(button('Review report').disabled, false);
+  press(consent, ' ', { repeat: true });
+  assert.equal(consent.checked, true, 'holding space must not toggle consent repeatedly');
+  click(publicChoice);
+  assert.equal(privateChoice.checked, false);
+  assert.equal(button('Review report').disabled, true);
+  click(button('Remove model attachment'));
+  assert.equal(source.checked, false);
+  press(source, ' ');
+  assert.equal(input('Maintainer-only model access').checked, true);
+  assert.equal(input('I have permission to share this model with').checked, false);
+  assert.equal(button('Review report').disabled, true);
 });
 
 test('#7495 changing the selected model resets every public permission and public format limits fail closed', async () => {

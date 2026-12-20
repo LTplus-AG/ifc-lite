@@ -5,6 +5,7 @@
 import type { TranslationValue } from '../types';
 
 export const pack27En = {
+  'flowPanel.approveHost': 'Allow this Flow to send data, including model data, to {host} over HTTPS on any port for this run only?',
   'flowPanel.title': 'Flow',
   'flowPanel.graphAriaLabel': 'Flow graph',
   'flowPanel.noGraphs': 'No graphs yet',
@@ -175,6 +176,9 @@ export const pack27En = {
   'assistant.evidence': 'Inspect evidence sent to the model',
   'assistant.you': 'You',
   'assistant.missingKey': 'Add an API key for the selected model, then send again.',
+  'assistant.modelHint': 'Models with a key icon need your API key.',
+  'assistant.addProviderKey': 'Add {provider} API key',
+  'assistant.providerKeySaved': '{provider} API key saved',
   'assistant.missingModel': 'No AI model is configured. Add an API key and select a model, or configure models for the server proxy.',
   'assistant.contextLimit': 'Conversation limit reached. Refresh evidence to start a new conversation.',
   'assistant.prompt': 'Ask about these results',
@@ -270,6 +274,7 @@ export const pack27En = {
   'chat.codeBlock.fixThis': 'Fix this',
   'chat.codeBlock.rerun': 'Re-run',
   // ── ModelSelector.tsx ──
+  'chat.modelSelector.choose': 'Choose AI model',
   'chat.modelSelector.free': 'Free',
   'chat.modelSelector.anthropic': 'Anthropic',
   'chat.modelSelector.openai': 'OpenAI',
@@ -346,5 +351,6 @@ export const pack27En = {
   'assistantSources.boundaryEnvironment': 'Sky, lighting and sun-time display settings. No solar analysis is recorded, and display settings are not daylight performance.',
   "assistantSources.boundaryRender": "Render settings control image appearance. They provide no analysis results for the Assistant.",
   'assistantSources.boundaryIdsStudio': 'IDS authoring. Editing a requirement document produces no analysis result; run it in Validation to discuss what it finds.',
+  'assistantSources.boundaryLca': 'Life cycle assessment. Its impacts are not shared with the assistant yet.',
   'assistantSources.boundaryInflux': 'Experimental InfluxDB telemetry. Readings are fetched with a session-only token and are not shared with the assistant.',
 } as const satisfies Record<string, TranslationValue>;

@@ -12,6 +12,14 @@
 export const PULL_REQUEST_CHANNEL = 'pull-request';
 export const ORACLE_CHANNEL = 'oracle';
 
+// Exit codes. 0 is reserved for OBSERVED and nothing else.
+export const EXIT_OBSERVED = 0;
+export const EXIT_UNOBSERVED = 1;
+export const EXIT_NOTHING_CHECKED = 2;
+export const EXIT_INCONCLUSIVE = 3;
+export const EXIT_REVERT_FAILED = 4;
+export const EXIT_RESTORE_FAILED = 5;
+
 export function resultRecord({
   channel,
   verdict,

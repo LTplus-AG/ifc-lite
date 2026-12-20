@@ -12,25 +12,13 @@
 //! is only evidence if the same harness stays silent on an intact file: a
 //! sink that fired on every scan would pass a one-directional check.
 
+#[path = "support/report_sink.rs"]
+mod report_sink;
+
 use futures_util::StreamExt;
 use ifc_lite_core::{parse_stream, ParseEvent, StreamConfig};
-use std::sync::Mutex;
+use report_sink::{expect_none, expect_one, install, MALFORMED, OVERSIZED, WITH_OVERSIZED};
 
-/// Captured reports. A `fn(&str)` sink cannot close over state, so the buffer
-/// is a static — fine here because this integration test is its own binary.
-static REPORTS: Mutex<Vec<String>> = Mutex::new(Vec::new());
-
-fn capture(message: &str) {
-    REPORTS.lock().unwrap().push(message.to_string());
-}
-
-fn drain() -> Vec<String> {
-    std::mem::take(&mut *REPORTS.lock().unwrap())
-}
-
-/// `#4294967297` is `u32::MAX + 2`: a regression that wraps yields `1` and
-/// collides with a real entity rather than merely erroring.
-const WITH_OVERSIZED: &str = "#1=IFCWALL('a');\n#4294967297=IFCWALL('b');\n#2=IFCDOOR('c');\n";
 /// `#2`'s string literal never closes, so `find_entity_end` runs off the end
 /// of the buffer and the scan stops there — #3 is never seen.
 const WITH_UNTERMINATED_STRING: &str = "#1=IFCWALL('a');\n#2=IFCWALL('b);\n#3=IFCDOOR('c');\n";
@@ -54,10 +42,7 @@ async fn stream_entity_count(content: &str) -> usize {
 /// have to share a binary and run in a fixed order rather than race for it.
 #[tokio::test]
 async fn parse_stream_reports_both_ways_a_scan_comes_back_short() {
-    assert!(
-        ifc_lite_core::set_report_sink(capture),
-        "this test binary must own the sink; another test installed one first"
-    );
+    install();
 
     // ── A refused oversized instance name (#3395) ──
     assert_eq!(
@@ -65,17 +50,7 @@ async fn parse_stream_reports_both_ways_a_scan_comes_back_short() {
         2,
         "the oversized record is skipped, so the stream really is one short"
     );
-    let reports = drain();
-    assert_eq!(
-        reports.len(),
-        1,
-        "parse_stream must report the refusal exactly once, got {reports:?}"
-    );
-    assert!(
-        reports[0].contains("skipped 1 record"),
-        "the report must name how many records went missing: {}",
-        reports[0]
-    );
+    expect_one(OVERSIZED, "parse_stream, refused id");
 
     // ── A record with no terminator (#3695) ──
     assert_eq!(
@@ -83,17 +58,7 @@ async fn parse_stream_reports_both_ways_a_scan_comes_back_short() {
         1,
         "the scan stops at the unterminated string, so #3 never arrives"
     );
-    let reports = drain();
-    assert_eq!(
-        reports.len(),
-        1,
-        "parse_stream must report the malformed stop exactly once, got {reports:?}"
-    );
-    assert!(
-        reports[0].contains("incomplete"),
-        "the report must warn the stream may be short: {}",
-        reports[0]
-    );
+    expect_one(MALFORMED, "parse_stream, malformed stop");
 
     // ── The other direction, through the same sink ──
     assert_eq!(
@@ -101,9 +66,5 @@ async fn parse_stream_reports_both_ways_a_scan_comes_back_short() {
         3,
         "u32::MAX must load and nothing may be dropped"
     );
-    assert_eq!(
-        drain(),
-        Vec::<String>::new(),
-        "an intact file must report nothing"
-    );
+    expect_none("an intact file");
 }

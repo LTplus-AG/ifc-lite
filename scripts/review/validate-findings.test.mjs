@@ -13,13 +13,13 @@
  * been seen to work at all. Every fatal class below has a sibling test proving the
  * same fixture passes once the one bad thing is fixed.
  *
- * THE FORGED-MARKER TEST DOES NOT HARDCODE THE PATTERN IT DEFEATS. It extracts
- * MARKER_RE from the shipped text of scripts/check-review-posted.mjs, so the claim
- * under test is "the sanitiser defeats THE GATE", not "the sanitiser defeats a
- * copy of the gate's regex that this file happens to carry". Two copies held
- * together only by prose drift apart silently; this one goes red. It also asserts
- * the UNSANITISED body matches -- a "does not match" assertion is trivially true
- * on a fixture that was never a forgery.
+ * THE FORGED-MARKER TEST DOES NOT HARDCODE THE PATTERN IT DEFEATS. It imports
+ * MARKER_RE from scripts/lib/review-marker.mjs, the module the gate reads it
+ * from, so the claim under test is "the sanitiser defeats THE GATE", not "the
+ * sanitiser defeats a copy of the gate's regex that this file happens to
+ * carry". Two copies held together only by prose drift apart silently; this
+ * one goes red. It also asserts the UNSANITISED body matches -- a "does not
+ * match" assertion is trivially true on a fixture that was never a forgery.
  */
 
 import { test } from 'node:test';
@@ -29,7 +29,7 @@ import { mkdtempSync, writeFileSync, readFileSync, existsSync, mkdirSync, statSy
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { MARKER_RE as GATE_MARKER_RE } from '../check-review-posted.mjs';
+import { MARKER_RE as GATE_MARKER_RE } from '../lib/review-marker.mjs';
 import {
   MAX_BODY_CHARS,
   MAX_FINDINGS,
@@ -48,17 +48,18 @@ import {
   siblingVerifies,
   DROPPED_LOG_PREFIX,
 } from './validate-findings.mjs';
-import { addedLineRanges, OMITTED_FOR_PROMPT_REASON } from './build-review-input.mjs';
+import { OMITTED_FOR_PROMPT_REASON } from './lib/unreviewable-rows.mjs';
+import { addedLineRanges } from './lib/patch-lines.mjs';
 // #3652: the retry prompt this file's own tests exercise below.
-import { buildPrompt } from './run-reviewer.mjs';
+import { buildPrompt } from './review-prompt.mjs';
 import { RETRYABLE_VALIDATION_REASONS } from './retry-prompt.mjs'; // #3777
 import { DEFECT_CLASSES, CLASS_VERDICTS } from './lib/defect-classes.mjs'; // #3831
 import { APPLIES, applicableClasses } from './lib/class-applicability.mjs'; // #3831 round 2
-import { checkClassPass } from './lib/defect-classes.mjs';
+import { checkClassPass, notApplicableClasses } from './lib/defect-classes.mjs';
+import { mergeClassPass } from './lib/merge-class-pass.mjs'; // #13758
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SCRIPT = join(HERE, 'validate-findings.mjs');
-const GATE = join(HERE, '..', 'check-review-posted.mjs');
 
 const TMP = mkdtempSync(join(tmpdir(), 'validate-findings-'));
 let seq = 0;
@@ -316,7 +317,7 @@ test('JSON that is not an OBJECT is a classified refusal, not a stack trace', ()
 // ============================================================ 2. the sentinel
 
 test('FAIL: valid JSON with NO sentinel is RESPONSE_TRUNCATED', () => {
-  const { end, ...noEnd } = response();
+  const { end: _end, ...noEnd } = response();
   const r = run(noEnd);
   assert.equal(r.code, 1, r.out);
   assert.match(r.out, /RESPONSE_TRUNCATED/);
@@ -350,7 +351,7 @@ test('riskiest_change is required ON A CLEAN VERDICT TOO', () => {
   // A clean verdict has no findings to prove the work with, so this is the ONLY
   // evidence the model read anything. Making it optional here would remove the
   // proof exactly where it is most needed.
-  const { riskiest_change, ...without } = response();
+  const { riskiest_change: _riskiestChange, ...without } = response();
   const r = run(without);
   assert.equal(r.code, 1, r.out);
   assert.match(r.out, /SCHEMA_INVALID/);
@@ -776,7 +777,7 @@ test('THE LITERAL TOKEN IS BROKEN EVEN WHEN IT IS NOT IN AN HTML COMMENT', () =>
   // no test of its own until this one.
   //
   // The case it covers is concrete and it is THIS LANE'S OWN CODE: the literal
-  // token lives in check-review-posted.mjs's MARKER_RE and in this file, so a
+  // token lives in review-marker.mjs's MARKER_RE and in this file, so a
   // model reviewing that diff quotes it verbatim and a reviewer writing about it
   // types it in prose. Neither is inside a `<!-- -->`, so nothing else here
   // touches it -- and it is the only step still standing if the gate's pattern is
@@ -1305,7 +1306,7 @@ test('PROOF_OF_WORK_FAILED names a remedy the model can actually carry out', () 
 // reverted or never landed. What #3652 actually reported was that a model
 // gets exactly ONE chance to nominate a quotable line, and a re-run of the
 // SAME prompt reliably repeats the SAME bad choice -- so the fix here is
-// `run-reviewer.mjs`'s retry block (`buildPrompt`'s `retryNote` option) and
+// `retry-prompt.mjs`'s `buildRetrySection` (`buildPrompt`'s `retryNote` option) and
 // `claude-review.yml`'s one-retry-on-this-reason step, not a looser check.
 // These tests prove the check still rejects every one of the three measured
 // shapes, and that recovery comes from a corrected SECOND answer -- never
@@ -1877,7 +1878,7 @@ test('THE COUPLING: the prefix the retry decision selects on is the one the vali
 test('#3831 FAIL: a clean verdict with NO per-class pass is CLASS_PASS_INCOMPLETE', () => {
   // The exact shape the eval measured 13-14 times out of 18: a well-formed clean
   // answer, real proof of work, and no evidence the classes were ever walked.
-  const { class_pass, ...noPass } = response();
+  const { class_pass: _classPass, ...noPass } = response();
   const r = run(noPass);
   assert.equal(r.code, 1, r.out);
   assert.match(r.out, /CLASS_PASS_INCOMPLETE/);
@@ -1920,6 +1921,106 @@ test('#3831 FAIL: a verdict of "checked" or a one-word reason is not a verdict o
   assert.equal(r2.code, 1, r2.out);
   assert.match(r2.out, /CLASS_PASS_INCOMPLETE/);
   assert.match(r2.out, /checkbox/);
+});
+
+// #13758: the Claude CLI fallback wrote every `class_pass` row with a real `why`
+// and no `verdict` key, so a clean review was refused on both attempts and
+// nothing posted. A missing verdict is inferred from the reason: a dismissal
+// reads as `not-applicable` (refused on a sited class), anything else as
+// `clear`. Everything else about the pass is still checked, and a refused pass
+// never logs a row as read.
+const withoutVerdicts = (rows) => rows.map(({ verdict: _drop, ...row }) => row);
+const READ_AS = /no `verdict`/;
+const SITED = FIXTURE_APPLICABLE[0];
+const UNSITED = DEFECT_CLASSES.find((c) => !FIXTURE_APPLICABLE.includes(c));
+const DISMISSALS = [
+  'not applicable here', 'Not-applicable: no bound', 'inapplicable to this diff', 'n/a, nothing numeric',
+  'this class does not apply', 'it doesn’t apply',
+];
+/** The first class twice: once with no verdict, then with an explicit one. */
+const MISSING_THEN_EXPLICIT = [...withoutVerdicts(classPass()).slice(0, 1), ...classPass()];
+/** classPass() with `cls`'s row replaced by a verdict-less row carrying `why`. */
+const withUnlabelled = (cls, why) => classPass().map((row) => (row.class === cls ? { class: cls, why } : row));
+
+test('#13758 PASS: class_pass rows with no verdict key read as clear, with a warning', () => {
+  const r = run(response({ class_pass: withoutVerdicts(classPass()) }));
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /VALIDATED: verdict=clean/);
+  assert.match(r.out, /::warning::class-pass: .*no `verdict`/);
+});
+
+test('#13758 FAIL: a verdict-less dismissal on a sited class is a wave-off, and logs no inference', () => {
+  for (const why of DISMISSALS) {
+    const r = run(response({ class_pass: withUnlabelled(SITED, `${why} (${SITED})`) }));
+    assert.equal(r.code, 1, `${why}: ${r.out}`);
+    assert.match(r.out, /CLASS_PASS_INCOMPLETE/);
+    assert.match(r.out, new RegExp(`\`${SITED}\` was declared not-applicable`));
+    assert.doesNotMatch(r.out, READ_AS);
+  }
+});
+
+test('#13758 PASS: a verdict-less dismissal on an unsited class reads as not-applicable', () => {
+  const r = run(response({ class_pass: withUnlabelled(UNSITED, 'this class does not apply to a constant') }));
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, new RegExp(`no \`verdict\`.*${UNSITED}=not-applicable`));
+});
+
+test('#13758 the eval counts an inferred not-applicable as a declared skip', () => {
+  const rows = withUnlabelled(UNSITED, 'this class does not apply to a constant');
+  assert.ok(notApplicableClasses({ verdict: 'clean', class_pass: rows }).includes(UNSITED));
+});
+
+test('#13758 FAIL: a missing verdict does not excuse the rest of the pass', () => {
+  const repeated = DEFECT_CLASSES.map((c) => ({ class: c, why: 'nothing of this kind in the diff' }));
+  const r1 = run(response({ class_pass: repeated }));
+  assert.equal(r1.code, 1, r1.out);
+  assert.match(r1.out, /SAME reason/);
+  assert.doesNotMatch(r1.out, READ_AS);
+
+  const nullVerdict = classPass();
+  nullVerdict[0] = { ...nullVerdict[0], verdict: null };
+  const r2 = run(response({ class_pass: nullVerdict }));
+  assert.equal(r2.code, 1, r2.out);
+  assert.match(r2.out, /CLASS_PASS_INCOMPLETE/);
+
+  // Missing first, explicit second: still a duplicate, refused before any verdict is chosen.
+  const r3 = run(response({ class_pass: MISSING_THEN_EXPLICIT }));
+  assert.equal(r3.code, 1, r3.out);
+  assert.match(r3.out, /appears twice/);
+  assert.doesNotMatch(r3.out, READ_AS);
+});
+
+test('#13758 ensemble: an all-inferred merge keeps its provenance, so the validator still warns', () => {
+  const merged = mergeClassPass([{ model: 'm', obj: { class_pass: withoutVerdicts(classPass()) } }]);
+  assert.deepEqual(merged.map((r) => r.class), DEFECT_CLASSES);
+  assert.ok(merged.every((r) => !('verdict' in r)), JSON.stringify(merged));
+  const r = run(response({ class_pass: merged }));
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, READ_AS);
+});
+
+test('#13758 ensemble: an explicit verdict beats an inferred clear, including not-applicable', () => {
+  const explicit = classPass().map((row) => (row.class === UNSITED ? { ...row, verdict: 'not-applicable' } : row));
+  const inferred = withoutVerdicts(classPass()).map((row) => ({ ...row, why: `${row.why}, second model` }));
+  const merged = mergeClassPass([
+    { model: 'a', obj: { class_pass: inferred } },
+    { model: 'b', obj: { class_pass: explicit } },
+  ]);
+  const row = merged.find((r) => r.class === UNSITED);
+  assert.equal(row.verdict, 'not-applicable', JSON.stringify(row));
+});
+
+test('#13758 ensemble: a verdict-less dismissal on a sited class is still refused after the merge', () => {
+  const merged = mergeClassPass([{ model: 'm', obj: { class_pass: withUnlabelled(SITED, 'does not apply to this diff at all') } }]);
+  const r = run(response({ class_pass: merged }));
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, new RegExp(`\`${SITED}\` was declared not-applicable`));
+  assert.doesNotMatch(r.out, READ_AS);
+});
+
+test('#13758 ensemble: a model naming one class twice contributes no row for it', () => {
+  const merged = mergeClassPass([{ model: 'm', obj: { class_pass: MISSING_THEN_EXPLICIT } }]);
+  assert.ok(!merged.some((r) => r.class === DEFECT_CLASSES[0]), JSON.stringify(merged[0]));
 });
 
 test('#3831 FAIL: a class named twice cannot stand in for the class it displaced', () => {
@@ -2137,7 +2238,7 @@ test('#3831 round 2: EVERY class has an applicability predicate, and no predicat
   // A class in `DEFECT_CLASSES` with no entry in `APPLIES` would be permanently
   // waveable-off with no way to notice; a predicate keyed to a class that no
   // longer exists would never run. Neither is visible from either file alone.
-  assert.deepEqual([...Object.keys(APPLIES)].sort(), [...DEFECT_CLASSES].sort());
+  assert.deepEqual(Object.keys(APPLIES).sort(), [...DEFECT_CLASSES].sort());
 });
 
 test('#3831 round 2: the fixture\'s hand-written applicable set is what the predicates really say', () => {
@@ -2211,7 +2312,7 @@ test('#3831 PASS: a FINDINGS verdict needs no per-class pass', () => {
   // engaged with the diff, and twelve more paragraphs beside it spend the output
   // budget RESPONSE_TRUNCATED already fires on. Exercised, not argued: the
   // fixture below has no `class_pass` at all.
-  const { class_pass, ...noPass } = response({ verdict: 'findings', findings: [finding()] });
+  const { class_pass: _classPass, ...noPass } = response({ verdict: 'findings', findings: [finding()] });
   const r = run(noPass);
   assert.equal(r.code, 0, r.out);
   assert.equal(r.doc.findings.length, 1);

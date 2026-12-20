@@ -29,7 +29,7 @@ pub(super) struct Retype {
     /// The later relation, which keeps the occurrence.
     rel: u32,
     /// The earlier relation it is taken from.
-    from: u32,
+    pub(super) from: u32,
     /// False once the later relation, its type or the occurrence is not written.
     live: bool,
 }

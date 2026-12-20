@@ -99,6 +99,11 @@ export class GitHubClient {
     return this.apiBase;
   }
 
+  /** Most requests one GET can send: the first try, `maxRetries` retries and one token-refresh resend (App auth only, so an upper bound for token auth). */
+  get maxSendsPerGet(): number {
+    return this.maxRetries + 2;
+  }
+
   get remainingBudget(): number {
     return Math.max(0, this.budget - this.spent);
   }
@@ -135,6 +140,11 @@ export class GitHubClient {
 
   /** GET every page of a response-wrapped endpoint (e.g. `{ workflow_runs }`), following `Link: rel="next"`. */
   async paginatePages<P>(path: string, options: Omit<RequestOptions, 'body'> = {}, maxPages = 10): Promise<P[]> {
+    return (await this.paginateChecked<P>(path, options, maxPages)).pages;
+  }
+
+  /** `paginatePages`, saying whether a `next` page was left unread after `maxPages`. */
+  async paginateChecked<P>(path: string, options: Omit<RequestOptions, 'body'>, maxPages: number): Promise<{ pages: P[]; truncated: boolean }> {
     const out: P[] = [];
     let next: string | undefined = path;
     let query: RequestOptions['query'] = { per_page: 100, ...options.query };
@@ -144,11 +154,11 @@ export class GitHubClient {
       next = nextLink(res.headers.get('link'), this.apiBase);
       query = undefined; // the next link carries its own query
     }
-    return out;
+    return { pages: out, truncated: next !== undefined };
   }
 
-  /** POST /graphql. Throws `GitHubGraphQLError` when the response has `errors`. */
-  async graphql<T>(query: string, variables: Record<string, unknown> = {}): Promise<T> {
+  /** POST /graphql, returning data and the HTTP `Date` header (ms) when present. */
+  async graphqlWithDate<T>(query: string, variables: Record<string, unknown> = {}): Promise<{ data: T; date: number | null }> {
     const res = await this.request<{ data?: T; errors?: GitHubGraphQLError['errors'] }>('POST', '/graphql', {
       body: { query, variables },
     });
@@ -156,7 +166,13 @@ export class GitHubClient {
       throw new GitHubGraphQLError(res.data.errors, res.data.data);
     }
     if (res.data.data === undefined) throw new GitHubGraphQLError([{ message: 'response had no data' }], undefined);
-    return res.data.data;
+    const parsed = Date.parse(res.headers.get('date') ?? '');
+    return { data: res.data.data, date: Number.isFinite(parsed) ? parsed : null };
+  }
+
+  /** POST /graphql. Rate limits stop the tick. Other errors throw `GitHubGraphQLError`. */
+  async graphql<T>(query: string, variables: Record<string, unknown> = {}): Promise<T> {
+    return (await this.graphqlWithDate<T>(query, variables)).data;
   }
 
   async request<T>(method: HttpMethod, path: string, options: RequestOptions = {}): Promise<GitHubResponse<T>> {
@@ -224,10 +240,11 @@ export class GitHubClient {
         continue;
       }
 
-      const limit = rateLimitSignal(res, body, this.now(), attempt);
+      const limit = rateLimitSignal(res, body, this.now(), attempt, path);
       if (limit) {
         if (limit.kind === 'primary') this.primaryBlockedUntil = Math.max(this.primaryBlockedUntil, this.now() + limit.waitMs);
-        if (!retry || attempt >= this.maxRetries || limit.waitMs > this.maxRateLimitWaitMs) {
+        // A partial GraphQL response can include successful mutations. Never replay it.
+        if (res.ok || !retry || attempt >= this.maxRetries || limit.waitMs > this.maxRateLimitWaitMs) {
           throw new RateLimitError({ kind: limit.kind, retryAfterMs: limit.waitMs, method, path: displayPath });
         }
         this.counters.rateLimitWaits++;
@@ -339,7 +356,7 @@ export class GitHubClient {
     const jwt = await signAppJwt(await this.keyPromise, appId, fetchedAt);
     const path = `/app/installations/${installationId}/access_tokens`;
     this.counters.tokenRequests++;
-    let res: Response;
+    let res: Response, text: string;
     try {
       res = await this.fetchImpl(`${this.apiBase}${path}`, {
         method: 'POST',
@@ -350,10 +367,11 @@ export class GitHubClient {
           'x-github-api-version': API_VERSION,
         },
       });
+      text = await res.text();
     } catch (error) {
       throw new GitHubTransportError('POST', path, error);
     }
-    const body = parseJson(await res.text());
+    const body = parseJson(text);
     if (!res.ok) throw new GitHubApiError({ status: res.status, method: 'POST', path, githubMessage: messageOf(body) });
     const token = isRecord(body) && typeof body.token === 'string' ? body.token : undefined;
     if (!token) throw new GitHubApiError({ status: res.status, method: 'POST', path, githubMessage: 'response carried no token' });

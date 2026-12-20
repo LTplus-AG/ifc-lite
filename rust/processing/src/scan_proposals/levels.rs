@@ -29,13 +29,24 @@ pub(crate) struct Level {
 }
 
 /// Whether plan point `xy` lies within `margin` of the face's plan outline
-/// (a convex quad; either winding).
+/// (a convex quad; either winding). An outline without area (coincident or
+/// collinear corners) has no inside: the point must lie within `margin` of
+/// its edges.
 pub(crate) fn plan_contains(face: &Face, xy: [f64; 2], margin: f64) -> bool {
-    let c = face.corners.map(|p| [p[0], p[1]]);
+    // Relative to the first corner, so the area keeps its precision far
+    // from the origin.
+    let origin = [face.corners[0][0], face.corners[0][1]];
+    let c = face.corners.map(|p| [p[0] - origin[0], p[1] - origin[1]]);
+    let xy = [xy[0] - origin[0], xy[1] - origin[1]];
     let mut twice_area = 0.;
+    let mut longest_squared: f64 = 0.;
     for i in 0..4 {
         let (a, b) = (c[i], c[(i + 1) % 4]);
         twice_area += a[0] * b[1] - b[0] * a[1];
+        longest_squared = longest_squared.max((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2));
+    }
+    if !(twice_area.abs() > DEGENERATE_AREA_SHARE * longest_squared) {
+        return (0..4).any(|i| segment_distance(c[i], c[(i + 1) % 4], xy) <= margin);
     }
     let winding = if twice_area < 0. { -1. } else { 1. };
     (0..4).all(|i| {
@@ -49,6 +60,18 @@ pub(crate) fn plan_contains(face: &Face, xy: [f64; 2], margin: f64) -> bool {
         let inside = winding * (edge[0] * (xy[1] - a[1]) - edge[1] * (xy[0] - a[0])) / length;
         inside >= -margin
     })
+}
+
+/// An outline whose area is below this share of its longest edge squared
+/// has no inside (rounding leaves a collinear quad a few ulps of area).
+const DEGENERATE_AREA_SHARE: f64 = 1e-9;
+
+/// Distance from `p` to the segment `a`..`b`.
+fn segment_distance(a: [f64; 2], b: [f64; 2], p: [f64; 2]) -> f64 {
+    let (ab, ap) = ([b[0] - a[0], b[1] - a[1]], [p[0] - a[0], p[1] - a[1]]);
+    let length_squared = ab[0] * ab[0] + ab[1] * ab[1];
+    let t = if length_squared > 0. { ((ap[0] * ab[0] + ap[1] * ab[1]) / length_squared).clamp(0., 1.) } else { 0. };
+    (ap[0] - t * ab[0]).hypot(ap[1] - t * ab[1])
 }
 
 /// Plan points along a vertical face's base: both ends and the middle.
@@ -104,4 +127,19 @@ pub(crate) fn snap_to(levels: &[Level], faces: &[Face], role: Role, xy: [f64; 2]
         .filter(|l| l.role == role && (l.z - z).abs() <= snap && plan_contains(&faces[l.face], xy, margin))
         .min_by(|a, b| (a.z - z).abs().total_cmp(&(b.z - z).abs()))
         .map_or(z, |l| l.z)
+}
+
+/// Bottom and top of a vertical element spanning `z`, each end snapped as
+/// `snap_to` does (bottom to a floor, top to a ceiling). Snapping that would
+/// put the top at or below the bottom (a floor above the ceiling it is
+/// paired with, within `snap`) is dropped for the measured span; None when
+/// that span is empty too.
+pub(crate) fn snap_span(levels: &[Level], faces: &[Face], xy: [f64; 2], z: (f64, f64), snap: f64, margin: f64) -> Option<(f64, f64)> {
+    let bottom = snap_to(levels, faces, Role::Floor, xy, z.0, snap, margin);
+    let top = snap_to(levels, faces, Role::Ceiling, xy, z.1, snap, margin);
+    if top > bottom {
+        Some((bottom, top))
+    } else {
+        (z.1 > z.0).then_some(z)
+    }
 }

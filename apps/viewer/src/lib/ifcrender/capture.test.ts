@@ -1,0 +1,255 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import '@/test/setup-dom.js';
+import assert from 'node:assert/strict';
+import { it } from 'node:test';
+import { setImmediate } from 'node:timers/promises';
+import { act } from 'react';
+import { useViewerStore } from '@/store';
+import { captureLifecycle } from '@/test/capture-lifecycle';
+import { MODEL_ID, seedModelingSession } from '@/test/modeling-session-fixture';
+import { fixtureModel, fixtureModels } from '@/test/store-fixture';
+import { DEFAULT_PHOTOREAL_SETTINGS } from '../photoreal/photoreal-settings';
+import { captureBlocker, captureShot, restoreShotCamera, shotStatus } from './capture';
+import { describeLight } from './guide';
+
+const options = { trace: false, selection: false, framing: 'current' } as const;
+
+it('compares Live grids by replacement without serializing their pixels', async () => {
+  const h = await captureLifecycle(1);
+  const restore = installCopy();
+  try {
+    await act(async () => { await seedModelingSession(); });
+    const light = new Uint8Array(96 ** 3 * 4);
+    Object.defineProperty(light, 'toJSON', { value: () => assert.fail('read the light grid') });
+    const grid = { origin: [0, 0, 0], size: 1, light };
+    h.params.environmentRef.current = { daylightVolume: grid };
+    h.step();
+    const pending = captureShot(new AbortController().signal, options);
+    await h.flush();
+    h.step();
+    const shot = await pending;
+    assert.equal(shotStatus(shot), 'ready');
+    h.params.environmentRef.current = { daylightVolume: { ...grid } };
+    h.step();
+    assert.equal(shotStatus(shot), 'changed');
+  } finally {
+    restore();
+    await h.dispose();
+  }
+});
+
+it('refuses World, provider clipping remaining after exit, and site layers even outside World', async () => {
+  const h = await captureLifecycle(1);
+  try {
+    act(() => useViewerStore.setState({ ...fixtureModels(fixtureModel('A')), cesiumEnabled: true }));
+    assert.match(captureBlocker() ?? '', /World/);
+    act(() => useViewerStore.setState({ cesiumEnabled: false }));
+    h.params.terrainClipYRef.current = 0;
+    assert.match(captureBlocker() ?? '', /terrain imagery/);
+    h.params.terrainClipYRef.current = null;
+    assert.equal(captureBlocker(), null);
+    await assert.rejects(captureShot(new AbortController().signal, { ...options, trace: true }), /Start Render/);
+    act(() => useViewerStore.setState({ siteContextModels: new Map([['terrain', {
+      kind: 'terrain', attribution: [], issues: [], complete: true, origin: [0, 0, 0],
+    }]]) }));
+    await assert.rejects(captureShot(new AbortController().signal, options), /site context/);
+    assert.equal(h.captures.length, 0);
+  } finally { await h.dispose(); }
+});
+
+function installCopy() {
+  const saved = Object.getOwnPropertyDescriptor(globalThis, 'OffscreenCanvas');
+  // Exercise the renderer and presentation lifecycle. Stub only the offscreen copy
+  // boundary, recording its source before the GPU test harness discards the frame.
+  class Copy {
+    constructor(readonly width: number, readonly height: number) {}
+    getContext() { return { fillRect() {}, drawImage(canvas: HTMLCanvasElement) { canvas.toDataURL(); } }; }
+    async convertToBlob() { return new Blob(['copy']); }
+  }
+  Object.defineProperty(globalThis, 'OffscreenCanvas', { configurable: true, value: Copy });
+  return () => {
+    if (saved) Object.defineProperty(globalThis, 'OffscreenCanvas', saved);
+    else Reflect.deleteProperty(globalThis, 'OffscreenCanvas');
+  };
+}
+
+it('a failed visibility pick is distinct from a successful empty pick (#13352)', async t => {
+  const h = await captureLifecycle(1);
+  const restore = installCopy();
+  try {
+    act(() => useViewerStore.setState(fixtureModels(fixtureModel('A'))));
+    h.params.selectedEntityIdRef.current = 7;
+    h.step();
+    let fail = true;
+    t.mock.method(h.renderer, 'pickRect', async () => {
+      if (fail) throw new Error('device readback failed');
+      return new Set<number>();
+    });
+    const take = async (selection: boolean) => {
+      const pending = captureShot(new AbortController().signal, { ...options, selection });
+      await h.flush();
+      h.step();
+      return pending;
+    };
+    await assert.rejects(take(true), /could not check visibility/i);
+    const degraded = await take(false);
+    assert.equal(degraded.materialPickFailed, true);
+    assert.deepEqual(degraded.materials, []);
+    fail = false;
+    await assert.rejects(take(true), /Bring the selection into view/);
+    assert.equal((await take(false)).materialPickFailed, false);
+  } finally {
+    restore();
+    await h.dispose();
+  }
+});
+
+it('refuses subject bounds containing a fully transparent object even without a guide (#13352)', async () => {
+  const h = await captureLifecycle(1);
+  const restore = installCopy();
+  try {
+    let boundsReads = 0;
+    act(() => useViewerStore.setState({
+      ...fixtureModels(fixtureModel('A')),
+      elementOpacity: new Map([[7, 0]]),
+      cameraCallbacks: { selectionBounds() {
+        boundsReads++;
+        return { min: { x: -1, y: -1, z: -1 }, max: { x: 1, y: 1, z: 1 } };
+      } },
+    }));
+    h.params.selectedEntityIdRef.current = 7;
+    h.step();
+    const take = async () => {
+      const pending = captureShot(new AbortController().signal, { ...options, framing: 'subject' });
+      await h.flush();
+      h.step();
+      return pending;
+    };
+    await assert.rejects(take(), /Select visible objects/);
+    h.params.selectedEntityIdsRef.current = new Set([7, 8]);
+    await assert.rejects(take(), /Select visible objects/);
+    assert.equal(boundsReads, 0);
+    act(() => useViewerStore.setState({ elementOpacity: new Map([[7, 0.5]]) }));
+    const shot = await take();
+    assert.equal(boundsReads, 1);
+    assert.equal(shotStatus(shot), 'ready');
+  } finally {
+    restore();
+    await h.dispose();
+  }
+});
+
+it('blocks a stale guide when only a secondary selection changes in place (#13352)', async t => {
+  const h = await captureLifecycle(1);
+  const restore = installCopy();
+  try {
+    act(() => useViewerStore.setState(fixtureModels(fixtureModel('A'))));
+    const ids = new Set([7, 8]);
+    h.params.selectedEntityIdRef.current = 7;
+    h.params.selectedEntityIdsRef.current = ids;
+    t.mock.method(h.renderer, 'pickRect', async () => new Set([7, 8, 9]));
+    h.step();
+    const pending = captureShot(new AbortController().signal, { ...options, selection: true });
+    // Present the clean image and the highlighted guide on separate frames.
+    await h.flush();
+    h.step();
+    await setImmediate();
+    h.step();
+    const shot = await pending;
+    assert.ok(shot.guide);
+    assert.equal(shotStatus(shot), 'ready');
+    ids.delete(8);
+    ids.add(9);
+    assert.equal(shotStatus(shot), 'blocked');
+    h.params.selectedEntityIdsRef.current = new Set([8, 7]);
+    assert.equal(shotStatus(shot), 'ready');
+  } finally {
+    restore();
+    await h.dispose();
+  }
+});
+
+it('blocks reuse and camera restore after a same-ID model replacement (#13352)', async () => {
+  const h = await captureLifecycle(1);
+  const restore = installCopy();
+  try {
+    await act(async () => { await seedModelingSession(); });
+    const { models, updateModel } = useViewerStore.getState();
+    const original = models.get(MODEL_ID)!;
+    const geometry = original.geometryResult;
+    assert.ok(geometry);
+    const second = { ...fixtureModel('B'), loadedAt: 123 };
+    act(() => useViewerStore.setState({
+      ...fixtureModels(original, second),
+      cameraCallbacks: { applyViewpoint: () => assert.fail('camera applied to a replacement') },
+    }));
+    h.step();
+    const pending = captureShot(new AbortController().signal, options);
+    await h.flush();
+    h.step();
+    const shot = await pending;
+    act(() => updateModel('B', { name: 'Renamed' }));
+    assert.equal(shotStatus(shot), 'ready');
+    act(() => updateModel('B', { ifcDataStore: fixtureModel('B').ifcDataStore }));
+    assert.equal(shotStatus(shot), 'blocked');
+    assert.equal(restoreShotCamera(shot), false);
+    act(() => updateModel('B', { ifcDataStore: second.ifcDataStore }));
+    assert.equal(shotStatus(shot), 'ready');
+    act(() => updateModel(MODEL_ID, { geometryResult: { ...geometry } }));
+    assert.equal(shotStatus(shot), 'blocked');
+    assert.equal(restoreShotCamera(shot), false);
+  } finally {
+    restore();
+    await h.dispose();
+  }
+});
+
+it('captures a wider margin without moving the live camera, and rejects changed scenes', async () => {
+  const h = await captureLifecycle(1);
+  const restore = installCopy();
+  try {
+    act(() => useViewerStore.setState(fixtureModels(fixtureModel('A'))));
+    h.params.selectedEntityIdRef.current = 7;
+    h.params.hiddenEntitiesRef.current = new Set([33]);
+    h.step();
+    const camera = h.renderer.getCamera();
+    camera.setTarget(0, 0, 0);
+    camera.setPosition(0, 0, 10);
+    const pending = captureShot(new AbortController().signal, { ...options, framing: 'context' });
+    await h.flush();
+    const owned = h.frames.at(-1);
+    h.step();
+    const shot = await pending;
+    assert.equal(owned?.selectedId, null);
+    assert.deepEqual([...(owned?.hiddenIds ?? [])], [33]);
+    assert.equal(h.captures[0]?.camera.z, 13);
+    assert.equal(shot.camera.p.z, 13);
+    assert.equal(shot.camera.aspect, shot.width / shot.height);
+    assert.equal(camera.getPosition().z, 10);
+    assert.equal(shotStatus(shot), 'ready');
+    const env = { sunDirection: [1, 1, 0] as [number, number, number] };
+    assert.match(describeLight(shot.camera, { environment: env }), /right/);
+    assert.match(describeLight({ ...shot.camera, p: { x: 0, y: 0, z: -10 } }, { environment: env }), /left/);
+    assert.doesNotMatch(describeLight(shot.camera, { environment: env }, {
+      ...DEFAULT_PHOTOREAL_SETTINGS, environment: 'hdri',
+    }), /right|left/);
+    camera.setPosition(2, 0, 10);
+    assert.equal(shotStatus(shot), 'changed');
+    assert.equal(shotStatus({ ...shot, guide: new Blob(['guide']) }), 'blocked');
+    h.params.terrainClipYRef.current = 0;
+    assert.equal(shotStatus(shot), 'blocked');
+    h.params.terrainClipYRef.current = null;
+    camera.setPosition(0, 0, 10);
+    h.params.hiddenEntitiesRef.current = new Set([33, 34]);
+    assert.equal(shotStatus(shot), 'changed');
+    act(() => useViewerStore.setState({ ...fixtureModels(fixtureModel('B')), cameraCallbacks: { applyViewpoint: () => assert.fail('wrong model') } }));
+    assert.equal(shotStatus(shot), 'blocked');
+    assert.equal(restoreShotCamera(shot), false);
+  } finally {
+    restore();
+    await h.dispose();
+  }
+});

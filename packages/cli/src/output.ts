@@ -10,8 +10,6 @@ import { writeFile } from 'node:fs/promises';
 import { format } from 'node:util';
 import { logger } from './logger.js';
 
-export type OutputFormat = 'json' | 'table' | 'csv';
-
 let consoleRoutedToStderr = false;
 
 /**
@@ -135,6 +133,15 @@ export function fatal(message: string): never {
  * A bare `--` ends the flags; what follows it is passed through untouched.
  */
 export function splitInlineOut(args: readonly string[]): string[] {
+  return splitInlineValues(args, ['--out']);
+}
+
+/**
+ * `--flag=value` as `--flag value` for each of `flags`, which must all take a
+ * value (see `splitInlineOut` for why not every `--name=value`). Splits at the
+ * first `=`, so the value keeps any later ones. Stops at a bare `--`.
+ */
+export function splitInlineValues(args: readonly string[], flags: readonly string[]): string[] {
   const out: string[] = [];
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
@@ -142,7 +149,8 @@ export function splitInlineOut(args: readonly string[]): string[] {
       out.push(...args.slice(i));
       break;
     }
-    if (arg.startsWith('--out=')) out.push('--out', arg.slice('--out='.length));
+    const eq = arg.indexOf('=');
+    if (eq > 0 && flags.includes(arg.slice(0, eq))) out.push(arg.slice(0, eq), arg.slice(eq + 1));
     else out.push(arg);
   }
   return out;
@@ -250,22 +258,4 @@ export function positionals(args: readonly string[], valueFlags: ReadonlySet<str
     out.push(arg);
   }
   return out;
-}
-
-/**
- * Get positional arguments (non-flag arguments).
- */
-export function getPositionalArgs(args: string[]): string[] {
-  const result: string[] = [];
-  for (let i = 0; i < args.length; i++) {
-    if (args[i].startsWith('-')) {
-      // Skip flag and its value
-      if (!args[i].startsWith('--no-') && i + 1 < args.length && !args[i + 1].startsWith('-')) {
-        i++;
-      }
-      continue;
-    }
-    result.push(args[i]);
-  }
-  return result;
 }

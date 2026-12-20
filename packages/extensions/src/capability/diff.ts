@@ -61,5 +61,6 @@ export function requiresReconsent(diff: CapabilityDiff): boolean {
 
 function keyOf(cap: Capability): string {
   const targetKey = cap.target ? `:${cap.target.raw}` : '';
-  return `${cap.scope}.${cap.action}${targetKey}`;
+  const key = cap.scope === 'network' && cap.action === 'fetch' ? targetKey.toLowerCase() : targetKey;
+  return `${cap.scope}.${cap.action}${key}`;
 }

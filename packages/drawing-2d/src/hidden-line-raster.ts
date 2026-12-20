@@ -111,7 +111,7 @@ export interface DepthRasterSizing {
 }
 
 /** Width and height of a depth raster over a `boundsWidth` x `boundsHeight` extent. */
-export function depthRasterSize(
+function depthRasterSize(
   boundsWidth: number,
   boundsHeight: number,
   { resolution, maxPixelSize, maxPixels }: DepthRasterSizing,

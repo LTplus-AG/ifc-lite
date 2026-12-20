@@ -45,6 +45,7 @@
  * without `--group-by` it emits only the grand total.
  */
 
+import { localModelPath } from '../model-input.js';
 import { createReadContext } from '../type-inherited-values.js';
 import { getFlag, fatal, printJson, positionals } from '../output.js';
 import { normalizeTypeName, parseWhereFilter, applyWhereFilter } from './query.js';
@@ -62,6 +63,7 @@ import { renderScheduleHtml, renderScheduleHtmlWithSubtotals } from './schedule-
 import { parseSortSpec, parseGroupBySpec, orderRows } from './schedule-group.js';
 import { parseSubtotalsSpec, buildSubtotalPlan } from './schedule-aggregate.js';
 import { resolvePreset } from './schedule-presets.js';
+import { guardOutputs } from '../same-file.js';
 import { loadScheduleSpec, saveScheduleSpec, type ScheduleSpec } from './schedule-spec.js';
 import { resolveMaterialName, type CliEntityLike, type CliEntityRef, type CliScheduleBim } from './cli-bim-types.js';
 
@@ -216,6 +218,7 @@ export async function scheduleCommand(args: string[]): Promise<void> {
   // front, same as every other flag) but the file is written only once this
   // run has actually succeeded — see below.
   const savePath = getFlag(args, '--save');
+  guardOutputs([localModelPath(filePath)], { '--save': savePath });
 
   const { bim } = await createReadContext(filePath);
 

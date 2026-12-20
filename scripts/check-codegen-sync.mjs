@@ -169,21 +169,20 @@ export function diffDirs(generatedDir, committedDir) {
   return { ok: missing.length === 0 && extra.length === 0 && differing.length === 0, missing, extra, differing };
 }
 
-/** Build `@ifc-lite/codegen` (and its workspace deps) so `dist/cli.js` exists. */
+/** Build `@ifc-lite/codegen` (and its workspace deps) unless prebuilt dists are selected. */
 export function buildCodegen(root) {
-  execFileSync('pnpm', ['--filter', '@ifc-lite/codegen...', 'build'], {
-    cwd: root,
-    stdio: 'pipe',
-    encoding: 'utf8',
-  });
+  if (process.env.IFCLITE_USE_PREBUILT_DIST === '1') {
+    const missing = ['packages/codegen/dist/cli.js', 'packages/data/dist/index.js', 'packages/encoding/dist/index.js'].find((r) => !existsSync(join(root, r)));
+    if (missing) throw new Error(`Missing prebuilt ${missing} under IFCLITE_USE_PREBUILT_DIST=1`);
+    return;
+  }
+  execFileSync('pnpm', ['--filter', '@ifc-lite/codegen...', 'build'], { cwd: root, stdio: 'pipe', encoding: 'utf8' });
 }
 
 /** Run the built codegen CLI against `schemaPath`, writing into `outDir`. */
 export function runCodegenCli(root, schemaPath, outDir, rustDir, options = {}) {
   const cliPath = join(root, 'packages/codegen/dist/cli.js');
-  if (!existsSync(cliPath)) {
-    throw new Error(`packages/codegen/dist/cli.js not found after build — cannot regenerate ${schemaPath}`);
-  }
+  if (!existsSync(cliPath)) throw new Error(`packages/codegen/dist/cli.js not found after build — cannot regenerate ${schemaPath}`);
   const args = [cliPath, schemaPath, '-o', outDir];
   if (rustDir) {
     args.push('--rust', '--rust-dir', rustDir);
@@ -233,9 +232,8 @@ export function runDataGenerator(root, workDir) {
   mkdirSync(upstreamDir, { recursive: true });
   mkdirSync(join(workDir, 'src/ifc-schema/generated'), { recursive: true });
 
-  for (const rel of ['scripts/generate-ifc-schema.ts', 'scripts/emit-entity-names.ts', 'scripts/schema-table-module.ts', 'src/ifc-schema/table-codec.ts']) {
-    writeFileSync(join(workDir, rel), readFileSync(join(root, 'packages/data', rel)));
-  }
+  for (const name of readdirSync(srcScripts).filter((n) => n.endsWith('.ts') && !n.endsWith('.test.ts'))) writeFileSync(join(scriptsDir, name), readFileSync(join(srcScripts, name)));
+  writeFileSync(join(workDir, 'src/ifc-schema/table-codec.ts'), readFileSync(join(root, 'packages/data/src/ifc-schema/table-codec.ts')));
   for (const name of readdirSync(join(srcScripts, 'upstream')).filter((n) => n.endsWith('.g.cs'))) {
     writeFileSync(join(upstreamDir, name), readFileSync(join(srcScripts, 'upstream', name)));
   }

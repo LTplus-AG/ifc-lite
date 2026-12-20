@@ -151,7 +151,7 @@ function existingRecords(facts: GeorefModelFacts): Array<{ id: number; label: st
 }
 
 /** Deleting every copy of the convention sets, by identity: a delete per host and name, and the unattached ones tombstoned. */
-export function deleteCopyOps(sets: readonly EPSetLocation[]): { ops: PropertySetOp[]; tombstone: number[] } {
+function deleteCopyOps(sets: readonly EPSetLocation[]): { ops: PropertySetOp[]; tombstone: number[] } {
   const hosted = new Map(sets.filter((p) => p.orphan === undefined).map((p) => [`${p.hostId}|${p.name}`, p]));
   return {
     ops: [...hosted.values()].map((p) => ({ op: 'deleteSet' as const, hostId: p.hostId, pset: p.name })),
@@ -222,7 +222,7 @@ export function restatesUnnamedEPSet(current: GeoreferencingState, name: unknown
 }
 
 /** Validated, complete attribute sets for a `set`. */
-export function resolveFullInput(
+function resolveFullInput(
   input: Pick<GeoreferencingSetInput, 'ProjectedCRS' | 'MapConversion' | 'rotationDegrees'>,
   ctx: PlanContext,
 ): { crs: GeorefProjectedCRSAttributes; mc: GeorefMapConversionAttributes; mapUnit: GeorefMapUnitDecision; notes: string[] } {
@@ -289,13 +289,13 @@ export function stateAfter(
   return state;
 }
 
-export const EPSET_DATA_TYPES: Readonly<Record<string, EPSetDataType>> = Object.freeze({
+const EPSET_DATA_TYPES: Readonly<Record<string, EPSetDataType>> = Object.freeze({
   Eastings: 'IfcLengthMeasure', Northings: 'IfcLengthMeasure', OrthogonalHeight: 'IfcLengthMeasure',
   XAxisAbscissa: 'IfcReal', XAxisOrdinate: 'IfcReal', Scale: 'IfcReal',
   Description: 'IfcText',
 });
 
-export function ePSetValues(src: Record<string, unknown>, fields: readonly string[]): Array<[string, string | number, EPSetDataType]> {
+export function ePSetValues<T extends object>(src: T, fields: readonly (keyof T & string)[]): Array<[string, string | number, EPSetDataType]> {
   return fields
     .filter((f) => src[f] !== undefined)
     .map((f) => [f, src[f] as string | number, EPSET_DATA_TYPES[f] ?? 'IfcLabel']);
@@ -362,8 +362,8 @@ export function planSet(input: GeoreferencingSetInput, ctx: PlanContext): Georef
     georefMutations: null,
     propertySetOps: [
       ...gone.ops,
-      ...write(EPSET_MAP_CONVERSION, keep[0], ePSetValues(mc as unknown as Record<string, unknown>, MC_FIELDS)),
-      ...write(EPSET_PROJECTED_CRS, keep[1], ePSetValues(crs as unknown as Record<string, unknown>, crs.Name ? CRS_FIELDS : CRS_FIELDS.slice(1))),
+      ...write(EPSET_MAP_CONVERSION, keep[0], ePSetValues(mc, MC_FIELDS)),
+      ...write(EPSET_PROJECTED_CRS, keep[1], ePSetValues(crs, crs.Name ? CRS_FIELDS : CRS_FIELDS.slice(1))),
     ],
   };
 }

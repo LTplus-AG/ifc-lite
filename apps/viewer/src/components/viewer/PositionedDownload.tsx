@@ -8,6 +8,7 @@ import { isFeatureEnabled } from '@/lib/features';
 import { useTranslation } from '@/i18n';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { PlainButton } from '@/components/ui/plain-button';
 import { downloadBlob, buildExportFilename } from '@/lib/export/download';
 import { positionedExportSnapshot, hasUnappliedPositionedMove } from '@/lib/export/positioned/frame';
 
@@ -46,8 +47,8 @@ export function PositionedDownload({ modelId }: { modelId: string }) {
     } finally { controller.current = null; setBusy(false); }
   };
   return <span role="presentation" className="contents" onClick={event => event.stopPropagation()}>
-    <button type="button" className="p-[5px]" aria-label={t('positionedDownload.open')} title={t('positionedDownload.open')}
-      onClick={event => { event.stopPropagation(); setOpen(true); }}><Download className="h-3.5 w-3.5" /></button>
+    <PlainButton className="p-1.25" aria-label={t('positionedDownload.open')} title={t('positionedDownload.open')}
+      onClick={event => { event.stopPropagation(); setOpen(true); }}><Download className="h-3.5 w-3.5" /></PlainButton>
     <Dialog open={open} onOpenChange={value => { if (!value) controller.current?.abort(); setOpen(value); }}>
       <DialogContent onClick={event => event.stopPropagation()}>
         <DialogHeader><DialogTitle>{t('positionedDownload.open')}</DialogTitle>

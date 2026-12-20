@@ -119,7 +119,7 @@ describe('graphqlHistoryComplete', () => {
     expect(graphqlHistoryComplete(prev, ['queue'])).toBe(false);
     const next = rawPr(1, { timelineItems: { filteredCount: 1, pageInfo: { hasPreviousPage: false, hasNextPage: true }, nodes: [gql('labeled', 'louistrue')] } });
     expect(graphqlHistoryComplete(next, ['queue'])).toBe(false);
-    expect(graphqlHistoryComplete(full, ['queue', 'mergify-trial'])).toBe(false);
+    expect(graphqlHistoryComplete(full, ['queue', 'alternate'])).toBe(false);
   });
 });
 
@@ -157,18 +157,19 @@ describe('LabelProvenance', () => {
   it('walks back from the last page along prev and stops once every applied queue label is resolved', async () => {
     const { gh, client } = harness();
     const pr = rawPr(3, {
-      labels: { nodes: [{ name: 'queue' }, { name: 'mergify-trial' }, { name: 'area:viewer' }] },
+      labels: { nodes: [{ name: 'queue' }, { name: 'alternate' }, { name: 'area:viewer' }] },
       timelineItems: slice(450, []),
     });
     serveEvents(gh, 3, [
       [rest('labeled', 'other-writer'), ...noise(99)],
-      [...noise(99), rest('labeled', 'louistrue', 'mergify-trial')],
+      [...noise(99), rest('labeled', 'louistrue', 'alternate')],
       [rest('unlabeled', 'louistrue'), rest('labeled', 'louistrue'), ...noise(98)],
       noise(100),
       noise(50),
     ]);
-    expect(await labelsOf(client, pr)).toEqual(['queue', 'mergify-trial', 'area:viewer']);
-    // page one, then last (5) -> 4 -> 3 resolves `queue` -> 2 resolves `mergify-trial`; page one is not re-read.
+    const policy = { ...POLICY, labels: { ...POLICY.labels, queue: ['queue', 'alternate'] } };
+    expect(await labelsOf(client, pr, { policy })).toEqual(['queue', 'alternate', 'area:viewer']);
+    // page one, then last (5) -> 4 -> 3 resolves `queue` -> 2 resolves `alternate`; page one is not re-read.
     expect(eventPages(gh, 3)).toEqual([1, 5, 4, 3, 2]);
   });
 
@@ -464,6 +465,100 @@ describe('readWorld label provenance budget (#13196)', () => {
   });
 });
 
+describe('release PR admission (automation-applied queue label)', () => {
+  // Release automation labels the version PR as `github-actions` (#13017, 2026-12-13 22:47 UTC).
+  const botLabel = slice(1, [gql('labeled', 'github-actions')]);
+  type Commit = NonNullable<RawPr['commits']['nodes'][number]>;
+  const HEAD = rawPr(13017).headRefOid;
+  const commit = (oid: string, over: Partial<NonNullable<Commit['commit']>> = {}): Commit => ({
+    commit: {
+      oid,
+      message: 'chore: version packages',
+      author: { user: { login: 'ifc-lite-release-bot' } },
+      signature: { isValid: true, wasSignedByGitHub: true },
+      ...over,
+    },
+  });
+  const versionCommit = commit(HEAD);
+  const release = (over: Partial<RawPr> = {}): RawPr =>
+    rawPr(13017, {
+      headRefName: 'changeset-release/main',
+      author: { login: 'ifc-lite-release-bot' },
+      commits: { totalCount: 1, nodes: [versionCommit] },
+      timelineItems: botLabel,
+      ...over,
+    });
+  /** The tip stays the valid head commit, so only `earlier` can fail the check. */
+  const withEarlier = (earlier: Commit): Partial<RawPr> => ({ commits: { totalCount: 2, nodes: [earlier, versionCommit] } });
+
+  it('refuses a bot-applied queue label on a non-release PR', async () => {
+    const { gh, client } = harness();
+    const pr = rawPr(41, { author: { login: 'ifc-lite-release-bot' }, timelineItems: botLabel });
+    expect(await labelsOf(client, pr)).toEqual([]);
+    expect(gh.requests).toEqual([]);
+  });
+
+  // Each case changes one thing from the admitted release PR.
+  it.each<[string, Partial<RawPr>]>([
+    ['another author', { author: { login: 'dev' } }],
+    ['an author login with a [bot] suffix', { author: { login: 'ifc-lite-release-bot[bot]' } }],
+    ['no author', { author: null }],
+    ['a fork', { isCrossRepository: true }],
+    ['no repo identity', { isCrossRepository: undefined as unknown as boolean }],
+    ['another changeset-release branch', { headRefName: 'changeset-release/experiment' }],
+    ['another base', { baseRefName: 'next' }],
+    ['no base', { baseRefName: undefined }],
+    ['an earlier commit by another author', withEarlier(commit('d'.repeat(40), { author: { user: { login: 'dev' } } }))],
+    ['an earlier commit with an invalid signature', withEarlier(commit('e'.repeat(40), { signature: { isValid: false, wasSignedByGitHub: true } }))],
+    ['an earlier commit not signed by GitHub', withEarlier(commit('f'.repeat(40), { signature: { isValid: true, wasSignedByGitHub: false } }))],
+    ['an earlier unsigned commit', withEarlier(commit('a'.repeat(40), { signature: null }))],
+    ['a head commit by another author', { commits: { totalCount: 1, nodes: [commit(HEAD, { author: { user: { login: 'dev' } } })] } }],
+    ['a head commit not signed by GitHub', { commits: { totalCount: 1, nodes: [commit(HEAD, { signature: { isValid: true, wasSignedByGitHub: false } })] } }],
+    ['a signed release commit that is not the head', { commits: { totalCount: 1, nodes: [commit('b'.repeat(40))] } }],
+    ['a commit with no id', { commits: { totalCount: 1, nodes: [commit(undefined as unknown as string)] } }],
+    // GitHub can return a null node: the rule cannot verify it, so it refuses (#13681).
+    ['a null commit node (#13681)', { commits: { totalCount: 2, nodes: [null, versionCommit] } }],
+    ['a node with no commit (#13681)', { commits: { totalCount: 2, nodes: [{ commit: null }, versionCommit] } }],
+    ['a null commit node after the head (#13681)', { commits: { totalCount: 2, nodes: [versionCommit, null] } }],
+    ['a node with no commit after the head (#13681)', { commits: { totalCount: 2, nodes: [versionCommit, { commit: null }] } }],
+    // Missing ids must fail closed (#13672 review).
+    ['an earlier commit with no id', withEarlier(commit(undefined as unknown as string))],
+    ['no head id and a commit with no id', { headRefOid: undefined as unknown as string, commits: { totalCount: 1, nodes: [commit(undefined as unknown as string)] } }],
+    ['an empty head id and an empty commit id', { headRefOid: '', commits: { totalCount: 1, nodes: [commit('')] } }],
+    ['more than 50 commits', { commits: { totalCount: 51, nodes: [versionCommit] } }],
+    ['no commit count', { commits: { nodes: [versionCommit] } }],
+    ['no commits', { commits: { totalCount: 0, nodes: [] } }],
+  ])('refuses the release PR with %s', async (_, over) => {
+    const { client } = harness();
+    expect(await labelsOf(client, release(over))).toEqual([]);
+  });
+
+  it('finds the head by id, not by its place in the commit list (#13672)', async () => {
+    const { client } = harness();
+    const older = commit('c'.repeat(40));
+    expect(await labelsOf(client, release({ commits: { totalCount: 2, nodes: [versionCommit, older] } }))).toEqual(['queue']);
+    expect(await labelsOf(client, release({ commits: { totalCount: 2, nodes: [older, versionCommit] } }))).toEqual(['queue']);
+  });
+
+  it('matches the release login case-insensitively', async () => {
+    const { client } = harness();
+    const upper = commit(HEAD, { author: { user: { login: 'IFC-Lite-Release-Bot' } } });
+    const pr = release({ author: { login: 'IFC-Lite-Release-Bot' }, commits: { totalCount: 1, nodes: [upper] } });
+    expect(await labelsOf(client, pr)).toEqual(['queue']);
+  });
+
+  it('admits the release PR with a bot-applied label, reading no label history', async () => {
+    const { gh, client } = harness();
+    expect(await labelsOf(client, release())).toEqual(['queue']);
+    // #13017's shape: 281 label events, the GraphQL slice incomplete and REST unable to reach the newest.
+    const long = release({ timelineItems: slice(281, [gql('labeled', 'github-actions')]) });
+    const r = (await tick(client, [long], { memory: queuedMemory(13017) })).get(13017)!;
+    expect(r.labels).toEqual(['queue']);
+    expect(r.unverified).toBe(false);
+    expect(gh.requests).toEqual([]);
+  });
+});
+
 describe('linkRel', () => {
   const header = `<${BASE}/x?page=2>; rel="next", <${BASE}/x?page=9>; rel="last", <${BASE}/x?page=1>; rel="prev first"`;
   it('reads each relation and rejects links outside the API origin', () => {
@@ -474,5 +569,26 @@ describe('linkRel', () => {
     expect(linkRel(null, 'last', BASE)).toBeUndefined();
     expect(linkRel('<https://evil.example/x>; rel="last"', 'last', BASE)).toBeUndefined();
     expect(linkRel('<https://api.github.com.evil.example/x>; rel="last"', 'last', BASE)).toBeUndefined();
+  });
+});
+
+describe('a null label node (#13700)', () => {
+  const partial = () => rawPr(1, { labels: { nodes: [null, { name: 'queue' }] } });
+
+  it('never verifies a partial label list: an unread label may be the hold label', async () => {
+    const { client } = harness();
+    expect((await tick(client, [partial()])).get(1)).toMatchObject({ labels: [], unverified: false });
+  });
+
+  it('marks a queue entry unverified even when the null node may be its queue label (the planner holds it as readIncomplete)', async () => {
+    const { client } = harness();
+    const pr = rawPr(1, { labels: { nodes: [null] } });
+    expect((await tick(client, [pr], { memory: queuedMemory(1) })).get(1)).toMatchObject({ labels: [], unverified: true });
+  });
+
+  it('keeps a queue entry\'s readable labels and holds it pending', async () => {
+    const { client } = harness();
+    const r = (await tick(client, [partial()], { memory: queuedMemory(1) })).get(1)!;
+    expect(r).toMatchObject({ labels: ['queue'], unverified: true });
   });
 });

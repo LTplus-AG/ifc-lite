@@ -9,27 +9,19 @@
 //! Pre-fix: `has_geometry_by_name("IFCSOLIDSTRATUM")` returned `false`,
 //! and the wasm geometry pipeline silently skipped every stratum element
 //! in the user's UT_Tin_in_MGA_56 terrain fixture.
+//!
+//! The three keywords are not EXPRESS entities, so `IfcType::from_str` keeps
+//! them as `Unknown` (#4203): a keyword round-trip proves nothing, since any
+//! unknown name round-trips. What #860 needs is the geometry predicate, for
+//! exactly these aliases and not for every unknown `…STRATUM` keyword.
 
-use ifc_lite_core::{has_geometry_by_name, ifc_type_from_keyword};
-
-#[test]
-fn solid_stratum_recognised_as_geotechnical_stratum() {
-    assert_eq!(
-        ifc_type_from_keyword("IFCSOLIDSTRATUM").as_str(),
-        "IFCSOLIDSTRATUM"
-    );
-}
-
-#[test]
-fn void_and_water_strata_are_also_geotechnical_stratum() {
-    for name in &["IFCVOIDSTRATUM", "IFCWATERSTRATUM"] {
-        assert_eq!(ifc_type_from_keyword(name).as_str(), *name);
-    }
-}
+use ifc_lite_core::{has_geometry_by_name, is_exporter_stratum_alias};
 
 #[test]
 fn has_geometry_by_name_passes_for_all_stratum_subtypes() {
-    for name in &["IFCSOLIDSTRATUM", "IFCVOIDSTRATUM", "IFCWATERSTRATUM"] {
+    // Uppercase as the scanner hands most keywords over, and in the mixed
+    // case an exporter may write.
+    for name in ["IFCSOLIDSTRATUM", "IFCVOIDSTRATUM", "IFCWATERSTRATUM", "IfcSolidStratum"] {
         assert!(
             has_geometry_by_name(name),
             "{name} must report has_geometry=true; pre-fix it returned false \
@@ -37,4 +29,11 @@ fn has_geometry_by_name_passes_for_all_stratum_subtypes() {
              from the spatial tree (issue #860)."
         );
     }
+}
+
+#[test]
+fn an_unknown_stratum_keyword_is_not_geometry() {
+    // The control: the override is the three aliases, not a name pattern.
+    assert!(!is_exporter_stratum_alias("IFCVENDORSTRATUM"));
+    assert!(!has_geometry_by_name("IFCVENDORSTRATUM"));
 }

@@ -71,6 +71,9 @@ export function captureUiSnapshot(store: ViewerStoreApi): UiSnapshot {
     activeLensId: s.activeLensId,
     ribbonTab: s.ribbonTab,
     ribbonCollapsed: s.ribbonCollapsed,
+    clashListOnly: s.clashListOnly,
+    clashListOnlyRevision: s.clashListOnlyChoice?.revision ?? 0,
+    clashOpenSection: s.clashOpenSection,
     camera: s.cameraCallbacks.getViewpoint?.() ?? null,
     modelIdsAtStart: [...s.models.keys()],
   };
@@ -242,6 +245,17 @@ export function restoreUiSnapshot(
   // someone who keeps it collapsed.
   if (!keep.has('ribbonCollapsed') && store.getState().ribbonCollapsed !== snapshot.ribbonCollapsed) {
     store.setState({ ribbonCollapsed: snapshot.ribbonCollapsed });
+  }
+  // A later step can temporarily expand the panel again after a user toggle.
+  // Restore the latest explicit choice even if the browser rejected its write.
+  const { clashListOnly, clashListOnlyChoice: choice } = store.getState();
+  const restoreListOnly = choice && choice.revision > snapshot.clashListOnlyRevision
+    ? choice.value : snapshot.clashListOnly;
+  if (!keep.has('clashListOnly') && clashListOnly !== restoreListOnly) {
+    s.setClashListOnly(restoreListOnly, { persist: false });
+  }
+  if (!keep.has('clashOpenSection') && store.getState().clashOpenSection !== snapshot.clashOpenSection) {
+    s.setClashOpenSection(snapshot.clashOpenSection);
   }
 
   // Sidebar mode + collapse flags LAST, after showWorkspacePanel and the

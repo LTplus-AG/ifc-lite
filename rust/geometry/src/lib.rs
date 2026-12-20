@@ -83,6 +83,7 @@ mod alignment_sampling_placement;
 pub mod analytic;
 mod axis_projection;
 mod curve_source;
+mod grid_axis;
 mod trimmed_curve;
 mod sweep_range;
 pub(crate) mod gradient;
@@ -136,6 +137,7 @@ pub(crate) mod geom_hash;
 /// apart on the same tolerance).
 pub(crate) mod grid;
 pub(crate) mod extrusion;
+mod extrusion_loft;
 pub(crate) mod instancing;
 /// Pure-Rust exact mesh-arrangement CSG kernel — the only CSG kernel, on
 /// every target (see docs/architecture/geometry-pipeline.md).
@@ -239,6 +241,7 @@ pub use csg::{calculate_normals, ClippingProcessor, GroupCut, GroupReject, Plane
 pub use diagnostics::{BoolFailure, BoolFailureReason, BoolOp, PendingDiagnosticState};
 pub use error::{Error, Result};
 pub use float_order::cmp_f64_nan_last;
+pub use grid_axis::grid_axis_endpoints;
 pub use geom_hash::{
     hash_mesh_world, GeometryClosure, GeometryHasher, DEFAULT_GEOM_HASH_TOLERANCE,
     MIN_GEOM_HASH_TOLERANCE,
@@ -317,6 +320,10 @@ pub use void_index::{
     propagate_voids_via_aggregates, VoidIndex,
 };
 pub use void_rels::{compute_parts_to_skip_with_index, fold_aggregate_rels, resolve_void_index, void_index_from_content};
+
+mod gpu_parametric;
+mod gpu_parametric_wire;
+pub use gpu_parametric_wire::GpuParametricWriter;
 
 mod exact_topology;
 

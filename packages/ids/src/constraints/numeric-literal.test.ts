@@ -146,11 +146,11 @@ const hostile = (n: number): string => `-${'9'.repeat(n)}X`;
  * the file. One ladder means one budget and one retry policy, so a hardening
  * applied here cannot miss a caller.
  *
- * Budget, rungs and retry policy come from @ifc-lite/timing-ladder, shared with
- * the twin suite in @ifc-lite/encoding, which used to carry a line-for-line
- * copy of them (#3224). It refuses -- loudly -- any decision that ACCEPTS the
- * hostile fixture, so the early-ACCEPT path -- the one that would make a
- * reading meaningless -- cannot pass silently.
+ * Budget, rungs and retry policy come from @ifc-lite/timing-ladder. A twin
+ * suite in @ifc-lite/encoding used to carry a line-for-line copy of them
+ * (#3224); that suite was deleted in #12921. The ladder refuses -- loudly --
+ * any decision that ACCEPTS the hostile fixture, so the early-ACCEPT path --
+ * the one that would make a reading meaningless -- cannot pass silently.
  */
 const firstBlownRung = (decide: (v: string) => boolean): number | null =>
   ladderFirstBlownRung(decide, { hostile });
@@ -200,10 +200,11 @@ describe('deciding it is linear, not backtracking (#3113)', () => {
    * PRs.
    *
    * The ladder itself -- budget, rungs, retry policy and the CPU-clock reading
-   * -- lives in @ifc-lite/timing-ladder and is shared with the twin suite in
-   * @ifc-lite/encoding, which used to carry a line-for-line copy of it (#3224).
-   * Its own tests pin that it still blows a rung on a quadratic decision, still
-   * refuses a decision that accepts the fixture, and still reads the CPU clock.
+   * -- lives in @ifc-lite/timing-ladder, which replaced a line-for-line copy in
+   * a twin @ifc-lite/encoding suite (#3224); that suite was deleted in #12921.
+   * The ladder's own tests pin that it still blows a rung on a quadratic
+   * decision, still refuses a decision that accepts the fixture, and still
+   * reads the CPU clock.
    *
    * The bound the old test used is not carried over and not raised; the
    * quantity it bounded is simply not measured any more.
@@ -451,7 +452,7 @@ describe('the same shape elsewhere in @ifc-lite/ids', () => {
       const out = new Set<string>();
       for (const a of alpha) for (const b of alpha) for (const c of alpha) out.add(a + b + c);
       for (const w of ['NaN', '+INF', '-INF', 'INF', 'nan', '1.2e3', '1e+', '12,0']) out.add(w);
-      out.delete(''); // the empty entry is a different check (E_RESTRICTION_EMPTY)
+      out.delete(''); // the empty entry is a different check (W_RESTRICTION_EMPTY_ENTRY)
       return [...out];
     })();
 

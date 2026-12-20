@@ -59,14 +59,14 @@ const BRAND_TOKENS = 'packages/brand/tokens.css';
 // it is scoped the way it is.
 const FILE_ALLOWLIST = [
   {
-    file: 'apps/viewer/src/hooks/ids/idsExportService.ts',
+    file: 'apps/viewer/src/hooks/ids/idsReportAssets.ts',
     names: ['--pass', '--pass-bg', '--pass-border', '--fail', '--fail-bg', '--fail-border', '--warn', '--muted', '--border', '--bg', '--card', '--hover'],
-    reason: 'Standalone IDS validation HTML report: the template string declares its own `:root { --pass: ...; --fail: ...; ... }` block (see the `:root {` line in this file) for the exported document, which never shares a DOM with the live viewer page. These tokens are not, and should not be, declared in apps/viewer/src/**/*.css.',
+    reason: 'Standalone IDS validation HTML report: IDS_REPORT_STYLES declares its own `:root { --pass: ...; --fail: ...; ... }` block (see the `:root {` line in this file) for the exported document, which never shares a DOM with the live viewer page. These tokens are not, and should not be, declared in apps/viewer/src/**/*.css.',
   },
   {
-    file: 'apps/viewer/src/components/mcp/McpLanding.tsx',
-    names: ['--accent', '--paper', '--p'],
-    reason: "Set via inline style on the referencing (or an ancestor) element, e.g. `style={{ ['--accent' as never]: ACCENT }}`, immediately before the matching `var(--accent)` read — a runtime style-prop writer, not a CSS-defined token.",
+    file: 'apps/viewer/src/hooks/ids/idsExportService.ts',
+    names: ['--pass', '--fail', '--muted'],
+    reason: 'Inline `style="... var(--pass|--fail|--muted) ..."` attributes in the standalone IDS HTML report body; the same exported document declares these in the `:root {` block of IDS_REPORT_STYLES (apps/viewer/src/hooks/ids/idsReportAssets.ts), never in the live viewer page.',
   },
   {
     file: 'apps/viewer/src/components/viewer/properties/location-map-ink.ts',

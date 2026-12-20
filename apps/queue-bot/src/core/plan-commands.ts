@@ -30,8 +30,13 @@ export function safeReply(text: string): string {
     .join('\n');
 }
 
+/** Appends a hidden comment-id tag so crash recovery verifies reply delivery uniquely (#13786). */
+export function tagReply(body: string, inReplyTo: number): string {
+  return `${body}\n<!-- queue-bot:reply-to=${inReplyTo} -->`;
+}
+
 function reply(ctx: PlanContext, cmd: Command, text: string, confirms?: Extract<Action, { kind: 'comment' }>['confirms']): void {
-  ctx.emit({ kind: 'comment', target: cmd.target, inReplyTo: cmd.commentId, body: safeReply(text), confirms });
+  ctx.emit({ kind: 'comment', target: cmd.target, inReplyTo: cmd.commentId, body: tagReply(safeReply(text), cmd.commentId), confirms });
 }
 
 function setHoldLabel(ctx: PlanContext, pr: PrState, on: boolean): void {
@@ -43,6 +48,7 @@ function setHoldLabel(ctx: PlanContext, pr: PrState, on: boolean): void {
 
 /** Applies every unprocessed command, oldest first. Each gets at most one reply. */
 export function applyCommands(ctx: PlanContext): void {
+  const lastHoldRange = new Map<number, { from: number; to: number }>();
   for (const cmd of orderCommands(ctx.world.commands)) {
     const auth = authorize(cmd, { policy: ctx.policy, killSwitchOn: !ctx.grokAvailable });
     if (auth.kind === 'ignore') continue;
@@ -50,13 +56,30 @@ export function applyCommands(ctx: PlanContext): void {
       reply(ctx, cmd, auth.reply);
       continue;
     }
+    // A PR read in part may hide the label a command acts on (`/queue release` would answer "not on hold"): its
+    // commands wait, unapplied and unseen, until it reads in full. `decide` reads only memory, so it applies now,
+    // in time (#13704 review).
+    if (auth.command.verb !== 'decide' && typeof cmd.target === 'number' && ctx.readInPart(cmd.target)) {
+      ctx.deferred.push(cmd.commentId);
+      continue;
+    }
     const from = ctx.actions.length;
     let text = run(ctx, cmd, auth.command, auth.grokRun);
     if (!ctx.enabled && auth.command.verb !== 'status') text += '\n\n(Report-only mode: the queue bot is not acting yet.)';
     if (auth.note) text += `\n\n${auth.note}`;
-    // The reply reports what this command changed; if a change fails, the runtime says so instead.
+    // The reply reports what this command changed; if a change (or an earlier hold write a no-op depends on) fails, the runtime says so instead.
     const to = ctx.actions.length;
-    reply(ctx, cmd, text, to > from ? { from, to, command: commandLabel(auth.command) } : undefined);
+    const isHoldVerb = auth.command.verb === 'hold' || auth.command.verb === 'release';
+    let confirms = to > from ? { from, to, command: commandLabel(auth.command) } : undefined;
+    const refused = ctx.refused.includes(cmd.commentId);
+    if (isHoldVerb && typeof cmd.target === 'number') {
+      if (to > from) lastHoldRange.set(cmd.target, { from, to });
+      else if (ctx.prs.has(cmd.target) && !cmd.holdLabelUnproven && !refused) {
+        const dep = lastHoldRange.get(cmd.target);
+        if (dep) confirms = { ...dep, command: commandLabel(auth.command) };
+      }
+    }
+    reply(ctx, cmd, text, confirms);
   }
 }
 
@@ -83,9 +106,18 @@ function run(ctx: PlanContext, cmd: Command, c: QueueCommand, grokRun: string | 
       const g = grokMem(ctx);
       const key = String(pr.number);
       if (g.budgetHolds[key]) {
-        if (grokRun !== null) return `#${pr.number} is on a Grok Bot budget hold; only a comment without the Grok Bot marker can release it.`;
+        if (grokRun !== null) {
+          ctx.refused.push(cmd.commentId);
+          return `#${pr.number} is on a Grok Bot budget hold; only a comment without the Grok Bot marker can release it.`;
+        }
         delete g.budgetHolds[key];
         g.budgetAcks[key] = world.now;
+        if (cmd.holdLabelUnproven) {
+          return `#${pr.number} Grok Bot budget hold acknowledged, but the hold label was not removed because GitHub's label history could not verify when it was applied. Remove the hold label directly to release.`;
+        }
+      }
+      if (cmd.holdLabelUnproven) {
+        return `No action was taken: could not verify when the hold label was applied from GitHub's label history. Remove the hold label directly to release.`;
       }
       if (!pr.labels.includes(policy.labels.hold)) return `#${pr.number} is not on hold.`;
       setHoldLabel(ctx, pr, false);
@@ -115,7 +147,8 @@ function run(ctx: PlanContext, cmd: Command, c: QueueCommand, grokRun: string | 
       if (!HOOK_VERDICTS[d.hook].includes(c.verdict)) {
         return `\`${c.verdict}\` is not a valid answer to \`${d.hook}\`; use one of ${HOOK_VERDICTS[d.hook].join(', ')}.`;
       }
-      if (d.answer !== null || (d.deadline !== null && world.now >= d.deadline)) {
+      // Judged by when it was written, so a stopped tick does not make it late; a default the plan took is recorded (#13724).
+      if (d.answer !== null || (d.deadline !== null && (cmd.updatedAt ?? world.now) >= d.deadline)) {
         return `Decision \`${d.id}\` is already settled; this late answer was logged and ignored.`;
       }
       d.answer = c.verdict;
@@ -132,11 +165,16 @@ function run(ctx: PlanContext, cmd: Command, c: QueueCommand, grokRun: string | 
       return c.scope === 'safety' ? resumeSafety(ctx, cmd) : resumeManual(ctx, cmd);
     case 'approve-workflows': {
       if (!pr) return `\`${label}\`: this PR is not in the queue.`;
+      if (cmd.updatedAt !== undefined && cmd.updatedAt > cmd.createdAt) {
+        return 'Not approved: edited comments cannot approve workflow changes. Post a fresh `/queue approve-workflows` comment.';
+      }
       if (!cmd.prHeadSha) return 'Not approved: could not tell which head this comment was made on. Comment again.';
+      if (pr.approvalUnread) return 'Not approved: a later comment on this PR could not be read and may be a newer approval. Comment again.';
       if (cmd.prHeadSha !== pr.headSha) {
         return `Not approved: the comment was made at ${cmd.prHeadSha.slice(0, 7)}, the PR is now at ${pr.headSha.slice(0, 7)}. Review the new commits and comment again.`;
       }
-      ctx.patchPr(pr.number, (p) => ({ ...p, workflowApproval: { by: cmd.author, atHeadSha: cmd.prHeadSha ?? '', grokRun: null } }));
+      // The PR's approval is its latest approval comment, read with this check (read-world.ts): an older one never replaces it (#13768 review).
+      if (pr.workflowApproval?.commentId !== cmd.commentId) return 'Not approved: a newer `/queue approve-workflows` comment on this PR decides, or this one is no longer among the comments the queue reads. Comment again.';
       return `Workflow changes in #${pr.number} approved at ${pr.headSha.slice(0, 7)}. This approval carries forward when the queue can verify that the workflow files are unchanged.`;
     }
     case 'train':
@@ -212,8 +250,8 @@ export function applyBudgets(ctx: PlanContext): void {
     const breach = breaches.get(pr.number);
     const held = g.budgetHolds[key];
     if (!breach) {
-      // Over budget no more and someone removed the label: the hold is over.
-      if (held && !pr.labels.includes(ctx.policy.labels.hold)) delete g.budgetHolds[key];
+      // Over budget no more and someone removed the label: the hold is over. A label read in part may hide it (#13704 review).
+      if (held && !ctx.readInPart(pr.number) && !pr.labels.includes(ctx.policy.labels.hold)) delete g.budgetHolds[key];
       continue;
     }
     if (!held) {

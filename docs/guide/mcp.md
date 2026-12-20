@@ -85,7 +85,7 @@ By default the server binds `127.0.0.1`. Binding a non-loopback host requires ei
 | `--bridge` | Also serve a paired ifc-lite browser tab's tools, as `tab_*` (see [Bridge to a browser tab](#bridge-to-a-browser-tab)) |
 | `--bridge-port <N>` | Bridge WebSocket port on 127.0.0.1 (default 21517; when taken, the next nine ports and then any free one; an explicit port does not fall back; 0 = auto) |
 | `--bridge-viewer-url <url>` | Base of the pairing link (default `https://ifclite.com`). Its origin replaces the default in the allowlist |
-| `--allow-origin <origin>` | HTTP: let a browser origin read responses. Bridge: an extra origin that may connect (repeatable) |
+| `--allow-origin <origin>` | HTTP: let a browser origin make requests and read responses. Bridge: an extra origin that may connect (repeatable) |
 | `--channel` | With `--bridge` (stdio only; `--channel` without `--bridge` is a usage error): also push clicks on agent surfaces into a Claude Code session as channel messages. Claude Code must also be started with a channel flag naming this server (research preview; see [Interactive result surfaces](#interactive-result-surfaces) and the Claude Code setup below) |
 | `--version`, `-v` / `--help`, `-h` | Print the version / the usage text and exit |
 
@@ -134,6 +134,7 @@ Tools are grouped by capability. Everything below is registered in the default t
 | Clash | `clash_check`, `clash_matrix` |
 | Validation | `ids_validate`, `ids_explain`, `model_audit`, `check_rules`, `review_findings` |
 | IDS authoring | `ids_audit`, `ids_lint`, `ids_read`, `ids_apply_ops`, `ids_write`, `ids_schema_search`, `ids_schema_entity`, `ids_schema_pset`, `ids_diff`, `ids_preview` *(planned)*, `ids_infer` *(planned)*, `ids_coverage` *(planned)*, `ids_test` *(planned)* |
+| Parametric definitions | `param_examples`, `param_check`, `param_edit`, `param_flex`, `param_cases`, `param_preview`, `param_explain`, `param_print`, `param_pin`: the read-only authoring tools of [`ifcx-param`](https://www.npmjs.com/package/ifcx-param) |
 | Mutation | `entity_set_property`, `entity_delete_property`, `entity_set_attribute`, `entity_create`, `entity_delete`, `georeferencing_write`, `georeferencing_fix`, `mutation_batch`, `mutation_undo`, `mutation_diff`, `model_save` |
 | Hosted modelling | `place_opening`, `place_door`, `place_window` |
 | Physical edits | `edit_hosted_element`, `edit_element_geometry`, `copy_elements`, `duplicate_element`, `array_elements`, `mirror_elements` |
@@ -435,6 +436,26 @@ For an `IfcSlab` host, `place_opening` accepts `Position: [x, y]` (opening centr
     output downstream of it comes back with no data rather than reporting the
     half-applied model as a success.
 
+    `secret.read:<NAME>` and `network.fetch:<host>` declarations are requests,
+    not grants. `run_flow` refuses them before reading the environment or
+    starting a request unless the MCP host was started with matching
+    `--flow-grant <digest>=<capability>` entries. Compute the digest yourself
+    from the graph file you reviewed, with the same Player inputs the run will
+    use: `ifc-lite flow digest graph.flow.json [--input nodeId.param=value]...`.
+    Do not copy a digest an MCP client reports back: the client can show you
+    one graph and send another. Changing the graph or an input invalidates the
+    configured grant. Repeat the flag for every approved external request.
+    `describe_flow` applies `run_flow`'s capability authorization without
+    Player inputs: a malformed capability, an ungranted external request or a
+    malformed host grant comes back as `ok: false` with `grantError` saying
+    which. Secret availability reads the environment: a secret node is
+    available only when the host granted the secret for this graph and the
+    secret's variable is set. It does not validate `{{secret:NAME}}` param
+    references; `run_flow` does. `describe_flow` takes no inputs, so for a
+    graph approved with Player inputs it reports `grantError` and the secret
+    nodes as unavailable even though `run_flow` with those inputs is
+    authorized.
+
     AI nodes are opt-in through `IFC_LITE_AI_MODEL`, `IFC_LITE_AI_API_KEY`
     and optional `IFC_LITE_AI_BASE_URL`, using the CLI's shared compatible
     transport and root budget. A review-capable `run_flow` requires a new
@@ -470,6 +491,35 @@ For an `IfcSlab` host, `place_opening` accepts `Position: [x, y]` (opening centr
     return an `UNSUPPORTED_OPERATION` result rather than data. `geometry_get`
     and `raycast` need the WASM geometry pipeline; the IDS four wait for their
     engines.
+
+### Parametric definitions
+
+The `param_*` tools write and check parametric object definitions. They come
+unchanged from the [`ifcx-param`](https://www.npmjs.com/package/ifcx-param)
+package and need no model. A definition travels in the call as `doc`, a JSON
+object or its JSON text, and nothing is saved.
+
+`param_check` and `param_cases` need the `validate` scope, the other seven
+`read`. None needs `mutate`, so all work under `--read-only`.
+
+- Start from `param_examples`, change a document with `param_edit` (JSON
+  Patch), and look a code up with `param_explain`.
+- A document that fails its check is a normal result with `ok: false` and its
+  `diagnostics`. `isError` with `INVALID_INPUT` means a wrong argument or a
+  patch that does not apply; `details.problems` gives each path.
+- A document holds at most 4 MiB, and a result at most 1 MiB besides its
+  `doc`. A longer result is cut and lists the places in `truncated`.
+- No tool takes a path or opens a file. The server has no bundle of pinned
+  documents, so a pinned definition, data package or mesh is reported as
+  `unresolved`, by `param_pin` too.
+
+The evaluator loads on the first call, in a worker thread. Calls run one at a
+time for the whole server process and do not hold up other tools. `param_check`,
+`param_cases` and `param_edit` may take up to 120 seconds. Raise your client's
+request timeout for large definitions; a call with a progress token reports
+progress every 10 seconds. Cancelling a call stops it and frees its place at once. A call that runs
+for 180 seconds ends with `TIMEOUT`; time spent waiting for earlier calls does not count. With 16 calls waiting or running a new one gets
+`RATE_LIMITED`.
 
 ### Interactive result surfaces
 
@@ -1073,7 +1123,9 @@ intent, state and any receipt. Recovery requires mutate permission:
 
 1. Call `bcf_publication_check` with `entry_id`, current `capabilities` such as
    `network.fetch:bcf.example.com`, and optional `token_env`. Reading that token
-   requires its exact `secret.read:<NAME>` capability. The check reads the
+   requires its exact `secret.read:<NAME>` capability in `capabilities`, which
+   is only a request: the server reads the variable only if it was started with
+   `--bcf-grant secret.read:<NAME>`. The check reads the
    original server target and durably records manual candidate GUIDs, including
    trim-equivalent free text. Rewritten or omitted payload fields make unmatched
    objects unavailable rather than proving absence. Revoked
@@ -1115,7 +1167,8 @@ If a sending process cannot be identified on this machine, `bcf_publication_chec
 requires an operator to establish that the old process has stopped and explicitly
 pass `confirm_owner_stopped: true`. This assertion is persisted, never overrides
 an observed live sender, and does not send or retry a create. `token_env` requires
-its exact `secret.read:<NAME>` grant and may contain a short nonempty bearer.
+its exact `secret.read:<NAME>` request and the host's `--bcf-grant` for it, and
+may contain a short nonempty bearer.
 
 An empty read without this explicit full-scope confirmation is `unavailable`,
 even with a bearer token. Tokens never imply full visibility. Filtered, partial

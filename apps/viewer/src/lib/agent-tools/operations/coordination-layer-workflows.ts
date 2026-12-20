@@ -5,7 +5,7 @@ import { useViewerStore } from '@/store';
 import { resolveEntityRef } from '@/store/resolveEntityRef';
 import { getBrowserLayerStore } from '@/lib/layers/browser-store';
 import { coordinationComposition } from '@/services/coordination-loader';
-import { coordination, idSchema } from './coordination-common';
+import { coordination, idSchema, withLayerRegistry } from './coordination-common';
 import { emptySchema } from './contract';
 import type { ResolutionInput } from '@ifc-lite/merge';
 import { internal, invalidInput, parseJsonInput, stale, unavailable } from './refusals';
@@ -76,14 +76,21 @@ export const coordinationLayerWorkflowOperations = [
     });
   }),
   coordination('layers.registry', 'Inspect the configured native IFCX registry refs, layers and review list using its existing account token, without disclosing credentials or publishing a candidate.', ['read', 'network'], emptySchema, async (_, c) => {
-    const { LayerRegistryClient } = await import('@/lib/layers/registry-client'); const client = LayerRegistryClient.fromCollabConfig(useViewerStore.getState().collabSelfToken ?? undefined); if (!client) throw unavailable('Native layer registry is not configured.');
-    const [layers, refs, reviews] = await Promise.all([client.listLayers(), client.listRefs(), client.listReviews()]); c.checkpoint?.(); return { ...layers, ...refs, ...reviews };
+    return withLayerRegistry(async (client) => {
+      const [layers, refs, reviews] = await Promise.all([client.listLayers(), client.listRefs(), client.listReviews()]);
+      c.checkpoint?.();
+      return { ...layers, ...refs, ...reviews };
+    });
   }),
   coordination<{ candidate_id: string; ref_name: string; action: 'merge' | 'review' | 'comment'; entity: string; title: string; description: string; with_viewpoint: boolean }>('layers.prepareRegistryAction', 'Stage an exact immutable layer/ref and optional entity-bound review comment in the real native Layers approval controls. Preview/open-review may upload the candidate, so no remote mutation is dispatched here.', ['configuration', 'view', 'selection'], {
     type: 'object', properties: { candidate_id: short, ref_name: short, action: { type: 'string', enum: ['merge', 'review', 'comment'] }, entity: { type: 'string', maxLength: 1000 }, title: { type: 'string', maxLength: 1000 }, description: { type: 'string', maxLength: 100000 }, with_viewpoint: { type: 'boolean' } }, required: ['candidate_id', 'ref_name', 'action', 'entity', 'title', 'description', 'with_viewpoint'], additionalProperties: false,
   }, async (i, c) => {
-    const [{ useLayerAutomationReview }, { LayerRegistryClient }, store] = await Promise.all([import('@/lib/layers/automation-review'), import('@/lib/layers/registry-client'), getBrowserLayerStore()]); requireLayer(store, i.candidate_id);
-    if (!LayerRegistryClient.fromCollabConfig(useViewerStore.getState().collabSelfToken ?? undefined)) throw unavailable('Native layer registry is not configured.');
+    const [{ useLayerAutomationReview }, { LayerRegistryClient }, store] = await Promise.all([
+      import('@/lib/layers/automation-review'), import('@/lib/layers/registry-client'), getBrowserLayerStore(),
+    ]);
+    requireLayer(store, i.candidate_id);
+    const client = LayerRegistryClient.fromCollabConfig(useViewerStore.getState().collabSelfToken ?? undefined);
+    if (!client || client.authorizationDenied) throw unavailable('Native layer registry is unavailable.');
     return c.commit(() => {
       if (i.action === 'comment') { const entity = useViewerStore.getState().layerStackPathToId?.get(i.entity); if (entity === undefined || !i.title.trim()) throw invalidInput('invalid-value', 'A loaded native composition path and nonempty comment title are required.'); // Both selection channels, as focusLoadReportEntity sets them, so Properties and the highlight agree.
         const state = useViewerStore.getState(); state.setSelectedEntityIds([]); state.setSelectedEntityId(entity); state.setSelectedEntity(resolveEntityRef(entity)); }

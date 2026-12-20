@@ -16,6 +16,16 @@ Or run directly with npx:
 npx @ifc-lite/cli info model.ifc
 ```
 
+## Choosing output files
+
+Give each report, model and sidecar its own path. A model pulled from an `oci://` reference has no local input path. The CLI still checks local files and sidecars against each other. The CLI refuses an output that would overwrite an input, including through a symlink or hard link. This includes implicit outputs such as LOD1 metadata and the orphan rows from `rekey`. Choose a separate destination even when editing a model with `mutate`, `storey`, `georef` or `flow run`. Saving writes a new model and can change the original encoding or discard data from an IFCZIP archive.
+
+On volumes that generate DOS short names, avoid output names such as `LONGFI~1.IFC` alongside long filenames with matching DOS extensions. The CLI refuses ambiguous pairs because the short name assigned at creation depends on other directory entries.
+
+When converting valid IFCX to IFC5 with the same input and output file, `convert` validates the model and leaves its bytes untouched. Other conversions require a separate output.
+
+Some workflows deliberately update a file in place. `schedule --save` can replace the loaded `--spec`, but must leave the IFC model intact. `ext sign --force` can replace the input bundle. `ext pack` always requires a separate output archive, including with `--force`. Neither `ext pack` nor `ext sign` can overwrite the signing key or a file loaded from the bundle directory. `bcf add-comment` can save back to the same BCF file. With `diff --by-content`, an identity map or lineage file can be read and updated using the corresponding input and output flags. Keep identity and lineage in separate files.
+
 ## Quick Start
 
 ```bash
@@ -296,6 +306,45 @@ ifc-lite stats model.ifc --json
 | Flag | Description |
 |------|-------------|
 | `--json` | Full report as JSON |
+
+---
+
+### `lca` - Life Cycle Assessment
+
+Calculate per-material and model-wide embodied impacts (GWP, UBP 2021, and primary energy) against KBOB data from [lcadata.ch](https://www.lcadata.ch) (`@ifc-lite/lca` ships no KBOB data). Physical elements (`IfcElement`, excluding `IfcFeatureElement` and `IfcVirtualElement`) are split into material shares via `extractMaterialVolumes` and `sharesFromVolumes`, matched lexically with `matchMaterials`, and summed with `calculate`.
+
+Any share that cannot be quantified, matched, or unit-converted is omitted from the totals rather than counted as zero, and all uncalculated shares are listed by reason (`unresolved`, `incomplete`, `no-quantity`, `unassigned`, `unknown-code`, `unit-mismatch`, `mass-range`, `invalid-quantity`, `overflow`) so partial totals are clearly marked.
+
+The first run fetches KBOB 2009/1:2022 v9.0 (edition key `2009-1-2022-v9.0`) from lcadata.ch and caches it in `$XDG_CACHE_HOME/ifc-lite/lca` (default `~/.cache/ifc-lite/lca`). Later runs use the cached copy and work offline; `--refresh` fetches it again, and `--edition` picks another edition (`8.02`, `9.0` for any v9.0 edition, or `current` for whatever KBOB publishes last), cached separately. Without network access or a cached copy the command exits with an error; pass `--dataset <file>` (a `lcadata/dataset@1` document) to work fully offline. `IFC_LITE_LCADATA_URL` points the fetch at another host, such as a mirror or proxy.
+
+Automatic matches are lexical guesses that nobody has reviewed, and some are wrong. Each material shows where its KBOB code came from: `auto` with the match score, or `assigned` when you set it with `--assign`. When the totals rest on any automatic match, the table says so, the CSV `Total` row carries `auto:N` in `MatchSource`, and the JSON `summary.autoMatchedMaterials` counts them. Check each `auto` code and correct wrong ones with `--assign`. The CSV ends with a `dataset` row naming the KBOB edition and its attribution.
+
+```bash
+ifc-lite lca model.ifc
+ifc-lite lca model.ifc --json
+ifc-lite lca model.ifc --csv --out lca.csv
+ifc-lite lca model.ifc --format csv --separator ';'
+ifc-lite lca model.ifc --mass-range mean --json
+ifc-lite lca model.ifc --assign "Mauerwerk=02.002" --min-score 0.7
+ifc-lite lca model.ifc --edition current --refresh
+ifc-lite lca model.ifc --dataset kbob-9.0.json
+```
+
+**Flags:**
+
+| Flag | Description |
+|------|-------------|
+| `--json` | Output full LCA report as JSON (`--format json`) |
+| `--csv` | Output RFC-4180 CSV breakdown, total, and uncalculated rows (`--format csv`) |
+| `--format <mode>` | Output format: `table` (default), `json`, or `csv` |
+| `--mass-range <mode>` | Density choice (`min`, `mean`, `max`) for KBOB entries published with a density range |
+| `--assign <material>=<code>` | Use this KBOB code for the material instead of the automatic match (repeatable). A code a spreadsheet stripped of its leading zero (`2.002`) resolves to `02.002` when only one code has that value. Refused if the code is not in the loaded dataset or the material is not in the model |
+| `--min-score <n>` | Leave automatic matches scoring below `n` (0 to 1, default 0.5) unassigned, so they count as not calculated |
+| `--dataset <file>` | Read the KBOB dataset from this `lcadata/dataset@1` file instead of lcadata.ch |
+| `--edition <e>` | KBOB edition to fetch: a full key such as `2009-1-2022-v9.0` (default), a label such as `9.0` or `8.02` (any edition with that version), or `current` |
+| `--refresh` | Fetch the edition again even when it is cached |
+| `--separator <char>` | CSV delimiter (default `,`; supports `\t` for TSV) |
+| `--out <file>` | Write output to a file instead of stdout |
 
 ---
 
@@ -957,6 +1006,11 @@ ifc-lite mutate model.ifc --id 42 --set Pset_WallCommon.IsExternal=true --out ou
 # Set an attribute (no dot = attribute)
 ifc-lite mutate model.ifc --id 42 --set Name=TestWall --out out.ifc
 
+# Rename a set, rename a member, then move it to another set
+ifc-lite mutate model.ifc --id 42 --rename Specs=Safety \
+  --rename Safety.Rating=Safety.FireRating \
+  --rename Safety.FireRating=Compliance.FireRating --out out.ifc
+
 # Bulk: all walls matching a filter
 ifc-lite mutate model.ifc --type IfcWall --where "Pset_WallCommon.IsExternal=true" \
   --set Pset_WallCommon.FireRating=REI60 --out out.ifc
@@ -969,9 +1023,16 @@ ifc-lite mutate model.ifc --type IfcWall --where "Pset_WallCommon.IsExternal=tru
 | `--id <N>` | Target a single entity by express ID |
 | `--type <T>` | Target all entities of a type |
 | `--where <filter>` | Narrow `--type` targets: `Pset.Prop<op>Value` (`=`, `!=`, `>`, `<`, `>=`, `<=`, `contains`) |
-| `--set <P=V>` | Property (`Pset.Prop=Value`) or attribute (`Name=Value`) to set; repeatable (required) |
+| `--set <P=V>` | Set a property (`Pset.Prop=Value`) or attribute (`Name=Value`). Repeatable. |
+| `--rename <old=new>` | Rename a set (`A=B`), rename a member (`A.X=A.Y`), or move a member (`A.X=B.X`). Repeatable. |
 | `--out <file>` | Output file (required) |
 | `--json` | Mutation stats as JSON |
+
+Supply at least one `--rename` or `--set`. Renames run in order before value edits. The first dot separates the set name from the member name. Spaces around each name are trimmed. Select the type object itself to edit its directly owned sets. Other owners of a shared set keep their original data.
+
+A move creates a missing destination set and removes an emptied source set. With `--type`, each rename skips owners missing its source set or property. The command reports each skip on stderr or in the JSON `skipped` array with the express ID and reason. The JSON `mutated` count includes each changed owner once. Later edits still apply to the full selection.
+
+With `--id`, a missing source is an error. Ambiguous sources, predefined sets and occupied destinations still stop the command before it writes output.
 
 ---
 
@@ -1583,10 +1644,12 @@ ifc-lite mcp install --client claude-desktop ./model.ifc   # add it to a client'
 | `--read-only` | Hide mutation tools. Loading and unloading models still works, and export and flow-checkpoint tools still write files under the allowed roots (`--allow`, or the working, temp and model directories without it) |
 | `--bsdd <url>` | Override the bSDD endpoint |
 | `--allow <path>` | Restrict file-system access (repeatable) |
+| `--flow-grant <digest>=<capability>` | Grant one exact Flow `secret.read` or `network.fetch` request to one graph-and-input digest (repeatable). Compute the digest from the reviewed graph with `ifc-lite flow digest <graph.flow.json> [--input nodeId.param=value]...` (from `@ifc-lite/cli`, e.g. via `npx @ifc-lite/cli`), passing the same inputs the client sends; `--input` values parse as JSON, so a string that looks like a number needs quotes (`--input 'a.code="5"'`). Never copy the digest a client's `run_flow` refusal reports, since the client chose what it sent |
+| `--bcf-grant <secret.read:NAME>` | Let `bcf_publication_check` read the `token_env` variable NAME from the environment (repeatable). The caller's `secret.read:NAME` is only a request; without this grant the tool refuses |
 | `--viewer` | Auto-open the 3D viewer |
 | `--viewer-port <N>` | Preferred viewer port (0 = auto) |
 | `--open` | Auto-open the viewer and open the URL in the browser |
-| `--allow-origin <origin>` | Let a browser origin read HTTP responses (repeatable) |
+| `--allow-origin <origin>` | Let a browser origin make HTTP requests and read responses (repeatable) |
 | `--bridge`, `--bridge-port`, `--bridge-viewer-url`, `--channel` | Serve the model open in a browser tab; see the [MCP guide](mcp.md#bridge-to-a-browser-tab) |
 
 `ifc-lite mcp` and the standalone `ifc-lite-mcp` binary run the same code and take the same flags. Run `ifc-lite mcp --help` for the full list.
@@ -1785,12 +1848,17 @@ ifc-lite flow validate audit.flow.json
 
 | Subcommand | Purpose |
 |------------|---------|
-| `run <graph> <file.ifc>` | Evaluate the graph. `--input <nodeId.param=value>` (repeatable; JSON values parse, others are strings), `--out <file>` (IFC with the run's mutations applied), `--tracking <file>` / `--no-tracking` (element sets of tracked creation nodes; default `<graph>.tracking.json` beside the graph), `--json` |
+| `run <graph> <file.ifc>` | Evaluate the graph. `--input <nodeId.param=value>` (repeatable; JSON values parse, others are strings), `--grant <capability>` (repeatable and required for each requested `secret.read` / `network.fetch` capability), `--out <file>` (IFC with the run's mutations applied), `--tracking <file>` / `--no-tracking` (element sets of tracked creation nodes; default `<graph>.tracking.json` beside the graph), `--json` |
 | `describe <graph>` | Print declared inputs (with param defaults) and outputs (with value kind and access). `--json` |
+| `digest <graph>` | Print the graph-and-input digest an MCP operator approves with `--flow-grant <digest>=<capability>`. Pass the same `--input` values the run will use. `--json` |
 | `run ... --checkpoint <file>` | A graph with AI nodes pauses for review: the run saves a review checkpoint to `<file>`, prints the proposal and its digest, and exits **3**. A run that wrote to the model or opened a different model before pausing also needs `--out`; the resume must start from that file. `--ai-max-requests` / `--ai-max-output-tokens` set the run's AI root budget (default 12 requests, 24,000 output tokens) |
 | `review <checkpoint> --approve <digest>` / `--reject` | Approve exactly the proposal that was shown (the digest must match) or decline it. Without a flag it prints the checkpoint. `--json` |
 | `resume <graph> <file.ifc> --checkpoint <file>` | Claim an approved checkpoint once, check that the graph, `--input` values and model are the ones the pause recorded, restore every completed node without running it again (no AI request is sent for the reviewed proposal), and run what was paused. `--out`, `--next-checkpoint <file>` when the graph pauses again |
-| `validate <graph>` | Validate the document's wiring against the node registry (unknown types, missing ports, type-incompatible edges, unconnected required inputs, `inputs`/`outputs` markers that name nothing) and report each node as `ok`, `noop`, `unavailable` or `unknown` on this host. Exit 2 on any wiring problem or unrunnable node. `--json` |
+| `validate <graph>` | Validate the document's wiring against the node registry (unknown types, missing ports, type-incompatible edges, unconnected required inputs, `inputs`/`outputs` markers that name nothing) and report each node as `ok`, `noop`, `unavailable` or `unknown` on this host. `--grant <capability>` (repeatable) approves requested `secret.read` / `network.fetch` capabilities as for `run`. Exit 2 on any wiring problem, unrunnable node, malformed capability (`capabilityErrors`) or ungranted request (`ungranted`). `--json` |
+
+Graph capabilities are requests. A CLI `run` or `resume` that requests
+`secret.read:<NAME>` or `network.fetch:<host>` must receive matching explicit
+`--grant` values on that invocation; model-only flows need no additional flag.
 
 BCF API create-topic and create-comment nodes save a credential-free native publication intent
 before sending. CLI stores its outbox at `IFCLITE_BCF_OUTBOX_DIR`, defaulting to
@@ -1973,6 +2041,7 @@ Add this to your project's `CLAUDE.md` to help Claude Code use ifc-lite:
 Use `ifc-lite` CLI for BIM/IFC file operations:
 - `ifc-lite info <file>` - model summary
 - `ifc-lite stats <file>` - model KPIs and health check
+- `ifc-lite lca <file> --json` - life cycle assessment (KBOB from lcadata.ch, default edition 2009-1-2022-v9.0; `--dataset <file>` offline)
 - `ifc-lite query <file> --type <T> --json` - query entities
 - `ifc-lite query <file> --type <T> --all --json` - full entity data
 - `ifc-lite props <file> --id <N>` - single entity details
@@ -2043,7 +2112,8 @@ The `semantic` command reads JSON/SPARQL providers, generates shared profile art
 | `validate` | Structural validation checks |
 | `bsdd` | buildingSMART Data Dictionary lookup |
 | `stats` | Model KPIs and health check (areas m2, volumes m3, in SI; unreadable units left out) |
-| `mutate` | Modify properties/attributes and save |
+| `lca` | Life cycle assessment (GWP, UBP, primary energy) via KBOB from lcadata.ch |
+| `mutate` | Modify properties or attributes and save |
 | `generate-spaces` | Derive IfcSpace from walls (slab/roof-aware height) |
 | `derive-structural` | Derive a linked structural analysis model from beams, columns, slabs, walls |
 | `storey` | Author storeys; geometry follows ("storey --help" for actions) |

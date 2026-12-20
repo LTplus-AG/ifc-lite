@@ -9,7 +9,7 @@ import { nonEmptyString, orUndefined } from './mapping.js';
 import { commitTimestamp } from './version-sets.js';
 
 /** Names of the coordination packages that pin this revision. */
-export function commitMessage(commit: DaluxModelCommit): string {
+function commitMessage(commit: DaluxModelCommit): string {
   const names = commit.versionSets.map((set) => set.name);
   return names.length <= 1 ? names[0] ?? '' : `${names[0]} (also in ${names.slice(1).join(', ')})`;
 }

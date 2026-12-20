@@ -42,13 +42,9 @@ use adjacency::EdgeAdjacency;
 #[cfg(test)]
 use adjacency::EdgeInc;
 
-/// Vertex weld grid scale (reciprocal of a 10 µm grid, i.e. positions are
-/// quantized to `round(v * WELD_SCALE)`): fine enough not to merge distinct
-/// mm-scale features, coarse enough to weld the (usually bit-equal) coincident
-/// flat-shaded duplicates so shared edges are found. Under-welding only splits
-/// a body into more components (each still oriented); over-welding would fuse
-/// distinct vertices and is the dangerous direction, so the grid stays fine.
-const WELD_SCALE: f64 = 1.0e5;
+mod weld;
+#[cfg(test)]
+use weld::WELD_SCALE;
 
 /// Per-worker reusable scratch for [`orient_mesh_outward`], cleared (never freed)
 /// between meshes. The pass runs once per assembled submesh (~109k times on a
@@ -151,16 +147,6 @@ impl OrientVerdict {
     }
 }
 
-/// A coordinate's weld-grid key: `(v * WELD_SCALE).round() as i64`, bit for
-/// bit, via `grid::round_i64` instead of a libm `round` call per coordinate.
-#[inline(always)]
-fn grid_key(v: f32) -> i64 {
-    // Test builds count the coordinates quantised without libm.
-    #[cfg(test)]
-    tests::note_inline_round();
-    crate::grid::round_i64(v as f64 * WELD_SCALE)
-}
-
 /// Orient every connected component of `mesh` consistently and outward, in place.
 /// Returns `true` iff any triangle's winding was flipped (the caller must then
 /// recompute normals — the existing ones were baked with the old winding).
@@ -201,47 +187,7 @@ pub fn orient_mesh_outward_verdict(mesh: &mut Mesh) -> OrientVerdict {
     // is mutated.
     let mut scratch = ORIENT_SCRATCH.with(|c| c.borrow_mut().take()).unwrap_or_default();
     let OrientScratch { vid_of, vpos, corner, edge_tris, flip, visited, comp, stack, closed_tris, closed_spans } = &mut scratch;
-    // Empty before use so no stale data leaks in; the reserves restore the
-    // original `with_capacity` sizing. `reset_for` keeps the reset O(this mesh)
-    // after an outsized one (the map is never iterated, so its size is unseen).
-    crate::scratch_map::reset_for(vid_of, vertex_count);
-    vpos.clear();
-    corner.clear();
-    corner.reserve(mesh.indices.len());
-
-    // #3988: indexed corners repeatedly use the SAME source vertex. Reuse its
-    // welded id, keeping the original first-corner insertion order. Sparse meshes
-    // use corner slots instead, so scratch never exceeds the old corner budget.
-    let indexed = vertex_count < mesh.indices.len();
-    if indexed { corner.resize(vertex_count, u32::MAX); }
-    let q = grid_key;
-    for &idx in &mesh.indices {
-        if indexed && corner[idx as usize] != u32::MAX { continue; }
-        let b = idx as usize * 3;
-        let key = (
-            q(mesh.positions[b]),
-            q(mesh.positions[b + 1]),
-            q(mesh.positions[b + 2]),
-        );
-        let vid = *vid_of.entry(key).or_insert_with(|| {
-            let id = vpos.len() as u32;
-            vpos.push([
-                key.0 as f64 / WELD_SCALE,
-                key.1 as f64 / WELD_SCALE,
-                key.2 as f64 / WELD_SCALE,
-            ]);
-            id
-        });
-        if indexed { corner[idx as usize] = vid; } else { corner.push(vid); }
-    }
-    let tv = |t: usize| {
-        let b = 3 * t;
-        if indexed {
-            [corner[mesh.indices[b] as usize], corner[mesh.indices[b + 1] as usize], corner[mesh.indices[b + 2] as usize]]
-        } else {
-            [corner[b], corner[b + 1], corner[b + 2]]
-        }
-    };
+    let tv = weld::triangle_vertices(mesh, vertex_count, vid_of, vpos, corner);
 
     // A triangle's welded corners, wound as `flipped` says.
     let corners = |t: usize, flipped: bool| {

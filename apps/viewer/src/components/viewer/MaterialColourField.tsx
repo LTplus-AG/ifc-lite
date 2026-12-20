@@ -5,6 +5,7 @@
 import { DEFAULT_MATERIAL_COLOUR } from '@/lib/authoring/material-colour';
 import { useId } from 'react';
 import { Input } from '@/components/ui/input';
+import { ColorInput } from '@/components/ui/color-input';
 import { useTranslation } from '@/i18n';
 
 export function MaterialColourField({ value, onChange }: { value: string; onChange: (value: string) => void }) {
@@ -14,7 +15,7 @@ export function MaterialColourField({ value, onChange }: { value: string; onChan
   return <div className="space-y-1">
     <div className="flex items-center gap-2">
     <label htmlFor={id} className="text-xs">{label}</label>
-    <Input aria-label={label} type="color" className="h-7 w-10 cursor-pointer p-0" value={/^#[0-9a-f]{6}$/i.test(value) ? value : DEFAULT_MATERIAL_COLOUR} onChange={e => onChange(e.target.value)} />
+    <ColorInput aria-label={label} className="h-7 w-10" value={/^#[0-9a-f]{6}$/i.test(value) ? value : DEFAULT_MATERIAL_COLOUR} onChange={e => onChange(e.target.value)} />
     <Input id={id} aria-label={t('propertyEditor.material.colourHex')} value={value} onChange={e => onChange(e.target.value)} pattern="#[0-9a-fA-F]{6}" className="h-7 font-mono text-xs" />
     </div>
     <p className="text-xs text-muted-foreground">{t('propertyEditor.material.colourHint')}</p>

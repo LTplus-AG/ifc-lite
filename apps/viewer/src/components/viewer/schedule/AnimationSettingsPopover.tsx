@@ -19,11 +19,11 @@
  * 20 px clickable preview bound to a native `<input type="color">`.
  */
 
-import { useCallback, useId } from 'react';
+import { useCallback } from 'react';
 import { RotateCcw, Paintbrush, Palette, Eye, Film } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { IconButton } from '@/components/ui/icon-button';
-import { ACTIVE_BORDERED_STATE_CLASS, ACTIVE_STATE_CLASS } from '@/components/ui/active-state';
+import { ACTIVE_STATE_CLASS } from '@/components/ui/active-state';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -32,65 +32,30 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { Switch } from '@/components/ui/switch';
 import { Label } from '@/components/ui/label';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { PlainButton } from '@/components/ui/plain-button';
+import { RangeInput } from '@/components/ui/range-input';
 import { cn } from '@/lib/utils';
 import { useViewerStore } from '@/store';
-import { useTranslation, type TranslationKey } from '@/i18n';
+import { useTranslation } from '@/i18n';
 import { formatLocaleNumber } from '@/i18n/intlFormat';
 import {
   DEFAULT_PALETTE,
   type TaskPaletteKey,
   type RGBA,
 } from './schedule-animator';
+import {
+  PALETTE_LEGEND,
+  PaletteRow,
+  PaletteSwatch,
+  StyleTile,
+  ToggleRow,
+  hexToRgb,
+  rgbEquals,
+} from './AnimationSettingsControls';
 
 interface AnimationSettingsPopoverProps {
   animationEnabled: boolean;
   onToggleAnimation: () => void;
-}
-
-/** Palette entries surfaced in the customizer — every IfcTaskTypeEnum
- *  value the animator uses. Ordered by expected real-world frequency. */
-const PALETTE_LEGEND: { key: TaskPaletteKey; labelKey: TranslationKey }[] = [
-  { key: 'CONSTRUCTION', labelKey: 'schedule.animation.taskType.construction' },
-  { key: 'INSTALLATION', labelKey: 'schedule.animation.taskType.installation' },
-  { key: 'RENOVATION', labelKey: 'schedule.animation.taskType.renovation' },
-  { key: 'MAINTENANCE', labelKey: 'schedule.animation.taskType.maintenance' },
-  { key: 'LOGISTIC', labelKey: 'schedule.animation.taskType.logistic' },
-  { key: 'OPERATION', labelKey: 'schedule.animation.taskType.operation' },
-  { key: 'MOVE', labelKey: 'schedule.animation.taskType.move' },
-  { key: 'ATTENDANCE', labelKey: 'schedule.animation.taskType.attendance' },
-  { key: 'DEMOLITION', labelKey: 'schedule.animation.taskType.demolition' },
-  { key: 'DISMANTLE', labelKey: 'schedule.animation.taskType.dismantle' },
-  { key: 'REMOVAL', labelKey: 'schedule.animation.taskType.removal' },
-  { key: 'DISPOSAL', labelKey: 'schedule.animation.taskType.disposal' },
-  { key: 'USERDEFINED', labelKey: 'schedule.animation.taskType.userDefined' },
-  { key: 'NOTDEFINED', labelKey: 'schedule.animation.taskType.notDefined' },
-];
-
-function rgbaToCss(rgba: RGBA): string {
-  const r = Math.round(rgba[0] * 255);
-  const g = Math.round(rgba[1] * 255);
-  const b = Math.round(rgba[2] * 255);
-  return `rgba(${r},${g},${b},${rgba[3]})`;
-}
-
-function rgbaToHex(rgba: RGBA): string {
-  const toHex = (v: number) => Math.round(Math.min(1, Math.max(0, v)) * 255).toString(16).padStart(2, '0');
-  return `#${toHex(rgba[0])}${toHex(rgba[1])}${toHex(rgba[2])}`;
-}
-
-/** Parse `#RRGGBB` into [r,g,b] floats 0-1 (alpha left to caller). */
-function hexToRgb(hex: string): [number, number, number] | null {
-  const m = hex.match(/^#?([0-9a-f]{6})$/i);
-  if (!m) return null;
-  const v = parseInt(m[1], 16);
-  return [((v >> 16) & 0xff) / 255, ((v >> 8) & 0xff) / 255, (v & 0xff) / 255];
-}
-
-/** Colour-equal within 1/255 — used to spot user-customised entries. */
-function rgbEquals(a: RGBA, b: RGBA): boolean {
-  const eps = 1 / 512;
-  return Math.abs(a[0] - b[0]) < eps && Math.abs(a[1] - b[1]) < eps && Math.abs(a[2] - b[2]) < eps;
 }
 
 export function AnimationSettingsPopover({
@@ -157,7 +122,7 @@ export function AnimationSettingsPopover({
           <Film className="h-4 w-4" />
         </IconButton>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-[360px] p-3 max-h-[min(80vh,700px)] overflow-y-auto">
+      <DropdownMenuContent align="end" className="w-90 p-3 max-h-[min(80vh,700px)] overflow-y-auto">
         {/* ── Master toggle ────────────────────────────────────────── */}
         <div className="flex items-center justify-between gap-3 pb-2">
           <div className="grid gap-0.5">
@@ -224,10 +189,9 @@ export function AnimationSettingsPopover({
         {!phased && (
           <>
             <DropdownMenuSeparator />
-            <button
-              type="button"
+            <PlainButton row
               onClick={() => applyPhasedPreset()}
-              className="w-full rounded-md border border-primary/40 bg-primary/5 hover:bg-primary/10 transition-colors px-3 py-2 text-left my-1"
+              className="rounded-md border border-primary/40 bg-primary/5 hover:bg-primary/10 px-3 py-2 my-1"
             >
               <div className="flex items-center gap-1.5">
                 <Palette className="h-3.5 w-3.5 text-primary" />
@@ -236,7 +200,7 @@ export function AnimationSettingsPopover({
               <span className="text-2xs text-muted-foreground">
                 {t('schedule.animation.switchToPhasedHint')}
               </span>
-            </button>
+            </PlainButton>
           </>
         )}
 
@@ -338,15 +302,13 @@ export function AnimationSettingsPopover({
                   <Label htmlFor="prep-days" className="text-xs">{t('schedule.animation.lookAheadWindowLabel')}</Label>
                   <span className="text-xs font-mono text-muted-foreground">{t('schedule.animation.lookAheadWindowValue', { count: settings.preparationDays, days: formatLocaleNumber(locale, settings.preparationDays) })}</span>
                 </div>
-                <input
+                <RangeInput
                   id="prep-days"
-                  type="range"
                   min={0}
                   max={14}
                   step={1}
                   value={settings.preparationDays}
                   onChange={(e) => patch({ preparationDays: Number(e.target.value) })}
-                  className="w-full accent-primary"
                 />
               </div>
 
@@ -357,15 +319,13 @@ export function AnimationSettingsPopover({
                     {formatLocaleNumber(locale, settings.paletteIntensity, { style: 'percent', maximumFractionDigits: 0 })}
                   </span>
                 </div>
-                <input
+                <RangeInput
                   id="palette-intensity"
-                  type="range"
                   min={0}
                   max={100}
                   step={5}
                   value={Math.round(settings.paletteIntensity * 100)}
                   onChange={(e) => patch({ paletteIntensity: Number(e.target.value) / 100 })}
-                  className="w-full accent-primary"
                 />
                 <span className="text-2xs text-muted-foreground">
                   {t('schedule.animation.colourIntensityHint')}
@@ -385,149 +345,5 @@ export function AnimationSettingsPopover({
         </div>
       </DropdownMenuContent>
     </DropdownMenu>
-  );
-}
-
-interface StyleTileProps {
-  icon: React.ReactNode;
-  label: string;
-  description: string;
-  active: boolean;
-  onSelect: () => void;
-}
-
-function StyleTile({ icon, label, description, active, onSelect }: StyleTileProps) {
-  return (
-    <button
-      type="button"
-      onClick={onSelect}
-      className={cn('flex flex-col gap-0.5 rounded-md border p-2 text-left transition-colors', active ? ACTIVE_BORDERED_STATE_CLASS : 'border-input hover:bg-muted/40')}
-      aria-pressed={active}
-    >
-      <span className="flex items-center gap-1.5">
-        <span className={active ? 'text-active' : 'text-muted-foreground'}>{icon}</span>
-        <span className="text-xs font-medium">{label}</span>
-      </span>
-      <span className="text-2xs text-muted-foreground">{description}</span>
-    </button>
-  );
-}
-
-interface ToggleRowProps {
-  label: string;
-  description: string;
-  checked: boolean;
-  onChange: (next: boolean) => void;
-}
-function ToggleRow({ label, description, checked, onChange }: ToggleRowProps) {
-  const switchId = useId();
-  return (
-    <label htmlFor={switchId} className="flex items-center justify-between gap-3 cursor-pointer">
-      <span className="grid gap-0.5 min-w-0">
-        <span className="text-xs font-medium truncate">{label}</span>
-        <span className="text-2xs text-muted-foreground">{description}</span>
-      </span>
-      <Switch id={switchId} checked={checked} onCheckedChange={onChange} />
-    </label>
-  );
-}
-
-interface PaletteRowProps {
-  label: string;
-  colorKey: TaskPaletteKey;
-  rgba: RGBA;
-  onChange: (key: TaskPaletteKey, hex: string) => void;
-  onResetEntry: (key: TaskPaletteKey) => void;
-  isDefault: boolean;
-}
-
-/**
- * Full-width palette row — 20 px clickable swatch + friendly label + hex
- * code + per-entry reset on hover when modified. Larger than the old 14 px
- * swatches so the interactive affordance actually reads as a button.
- */
-function PaletteRow({ label, colorKey, rgba, onChange, onResetEntry, isDefault }: PaletteRowProps) {
-  const { t } = useTranslation();
-  return (
-    <div className="group flex items-center gap-2 px-1.5 py-1 rounded hover:bg-muted/40 transition-colors">
-      <PaletteSwatch
-        colorKey={colorKey}
-        rgba={rgba}
-        onChange={onChange}
-        isDefault={isDefault}
-      />
-      <div className="flex flex-col min-w-0 flex-1">
-        <span className="text-xs font-medium truncate" title={colorKey}>
-          {label}
-        </span>
-        <span className="text-2xs font-mono text-muted-foreground">
-          {rgbaToHex(rgba).toUpperCase()}
-          {!isDefault && <span className="ml-1 text-primary">• {t('schedule.animation.modifiedTag')}</span>}
-        </span>
-      </div>
-      {!isDefault && (
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <button
-              type="button"
-              onClick={() => onResetEntry(colorKey)}
-              className="opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity h-5 w-5 flex items-center justify-center rounded hover:bg-muted text-muted-foreground hover:text-foreground shrink-0"
-              aria-label={t('schedule.animation.resetEntryAriaLabel', { label })}
-            >
-              <RotateCcw className="h-3 w-3" />
-            </button>
-          </TooltipTrigger>
-          <TooltipContent>{t('schedule.animation.resetToDefault')}</TooltipContent>
-        </Tooltip>
-      )}
-    </div>
-  );
-}
-
-interface PaletteSwatchProps {
-  colorKey: TaskPaletteKey;
-  rgba: RGBA;
-  onChange: (key: TaskPaletteKey, hex: string) => void;
-  /** Kept for parent-side rendering; not used inside the swatch. */
-  isDefault?: boolean;
-}
-
-/**
- * 20 × 20 px swatch that doubles as a `<input type="color">`. A subtle
- * checker pattern behind the colour communicates alpha (useful for the
- * PREPARATION ghost which has baked low alpha), and a ring on
- * hover/focus confirms it's interactive.
- */
-function PaletteSwatch({ colorKey, rgba, onChange }: PaletteSwatchProps) {
-  const { t } = useTranslation();
-  return (
-    <label
-      className={cn(
-        'relative h-5 w-5 rounded border-2 border-border shrink-0 cursor-pointer overflow-hidden',
-        'hover:ring-2 hover:ring-primary/50 focus-within:ring-2 focus-within:ring-primary/60',
-        'transition-shadow',
-      )}
-      style={{
-        // Checkerboard showing through low-alpha colours.
-        backgroundImage:
-          'linear-gradient(45deg, #ccc 25%, transparent 25%), linear-gradient(-45deg, #ccc 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #ccc 75%), linear-gradient(-45deg, transparent 75%, #ccc 75%)',
-        backgroundSize: '6px 6px',
-        backgroundPosition: '0 0, 0 3px, 3px -3px, -3px 0px',
-      }}
-      title={t('schedule.animation.swatchTitle', { colorKey })}
-      aria-label={t('schedule.animation.swatchAriaLabel', { colorKey })}
-    >
-      <span
-        className="absolute inset-0 rounded-sm"
-        style={{ backgroundColor: rgbaToCss(rgba) }}
-        aria-hidden
-      />
-      <input
-        type="color"
-        value={rgbaToHex(rgba)}
-        onChange={(e) => onChange(colorKey, e.target.value)}
-        className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
-      />
-    </label>
   );
 }

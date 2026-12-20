@@ -26,6 +26,7 @@ export const COMMAND_FEATURE: Readonly<Partial<Record<SurfaceCommandId, FeatureI
   'tool:walkFromPoint': 'tools.walk',
 
   // Panel commands without a `panelId` take their panel's feature from PANEL_FEATURE.
+  'view:sun-study': PANEL_FEATURE.environment,
   'view:lighting': PANEL_FEATURE.environment,
   'view:render': 'view.render',
   'vis:save-view': PANEL_FEATURE.presentation,
@@ -58,6 +59,7 @@ export const COMMAND_FEATURE: Readonly<Partial<Record<SurfaceCommandId, FeatureI
   'panel:agentBridge': 'ai.assistant',
   'file:share': 'collab.sessions',
   'settings:collaboration': 'collab.sessions',
+  'settings:api-keys': 'ai.assistant',
   'settings:feature-flags': ['files.sources', 'files.oci-registry'],
   'context:export-anonymized': 'export.files',
   // 3D world context streams imagery and terrain from an outside service.

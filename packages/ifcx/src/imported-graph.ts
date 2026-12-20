@@ -14,6 +14,7 @@ import { ImportReader, ImportWriter } from './imported-wire.js';
 import { sourceGraph, writeNodeSource, resolveImportedColor } from './imported-graph-source.js';
 import { IFCX_APPEARANCE, IFCX_IMAGE, createIfcxImageDecoder, decodeIfcxAppearance } from './appearance-wire.js';
 import type { EvaluatedScene } from './param/evaluator.js';
+import { typeNodes } from './param/type-node.js';
 
 /**
  * The host supplies reached source/asset replies. Rust owns traversal, pass
@@ -27,6 +28,7 @@ export function executeImportedGraph(
   evaluated?: EvaluatedScene,
 ) {
   const { nodes, indices } = sourceGraph(composed, evaluated?.edges);
+  const types = typeNodes(composed);
   const source = new ImportedSourceDocument();
   const open = new ImportWriter(100).u64(source.store).u64(source.revision).u32(mode).u32(composed.size).u32(nodes.length);
   for (const node of nodes) {
@@ -57,7 +59,7 @@ export function executeImportedGraph(
       if (kind === 1) {
         ({ frame, transforms } = readFrame(event, nodes));
         const reply = new ImportWriter(102).u32(handle).u32(sequence);
-        writeNodeSource(reply, node, pathToId, evaluated?.meshes.has(node));
+        writeNodeSource(reply, frame, pathToId, types, evaluated?.meshes.has(node));
         reply.run();
         continue;
       }

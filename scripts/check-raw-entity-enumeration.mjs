@@ -30,7 +30,14 @@ import { fileURLToPath } from 'node:url';
 import { canonicalMainRefIn } from './lib/canonical-remote.mjs';
 import { scanRawEntityAccess, excessRawAccess, changedPathBaselines } from './lib/raw-entity-enumeration.mjs';
 
-const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
+function parseRoot(argv) {
+  const index = argv.indexOf('--root');
+  if (index === -1) return resolve(fileURLToPath(new URL('..', import.meta.url)));
+  if (!argv[index + 1]) throw new Error('--root requires a directory path');
+  return resolve(argv[index + 1]);
+}
+
+const ROOT = parseRoot(process.argv.slice(2));
 const REVIEWED_PATH = join(ROOT, 'scripts/raw-entity-enumeration-reviewed-files.txt');
 const SCAN_ROOTS = [
   ...readdirSync(join(ROOT, 'packages'), { withFileTypes: true })
@@ -62,7 +69,7 @@ function main() {
     reviewedFiles.add(path);
   }
   const seenReviewed = new Set();
-  const base = git('merge-base', canonicalMainRefIn(ROOT), 'HEAD');
+  const base = git('merge-base', `refs/remotes/${canonicalMainRefIn(ROOT)}`, 'HEAD');
   // A rename preserves the site's old budget. Read its old content through
   // the source path, but fingerprint it under the destination path.
   const changedFiles = changedPathBaselines(git('diff', '--name-status', '-M', base, '--', ...SCAN_ROOTS));

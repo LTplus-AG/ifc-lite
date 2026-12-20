@@ -1,0 +1,128 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import { EntityBlockIndex } from './entity-block-index.js';
+import { scoutLookup, sparseReads } from './sparse-tile-closure.js';
+
+const MiB = 1024 * 1024;
+const base = 53 * 2 ** 30 + 17;
+
+function blocks(rows: [number, number, number, number][]) {
+  const index = new EntityBlockIndex();
+  for (const [low, high, start, bytes] of rows) {
+    index.appendBatch(Uint32Array.of(low), Uint32Array.of(high),
+      Uint32Array.of(start >>> 0), Uint32Array.of(Math.floor(start / 2 ** 32)), Uint32Array.of(bytes));
+  }
+  index.finalize();
+  return index;
+}
+
+describe('sparse tile reads (#13165)', () => {
+  it('retains complete source records across 2 MiB and coalesces only within 4 MiB', () => {
+    const index = blocks([
+      [4, 4, base, 3 * MiB],
+      [1, 3, base + 3 * MiB + 20, MiB - 20],
+      [7, 9, base + 4 * MiB, 256],
+    ]);
+    const budget = { bytes: 5 * MiB, probes: { remaining: 100 } };
+    assert.deepEqual(sparseReads(index, Uint32Array.of(1, 2, 4, 6, 9), budget), [
+      { start: base, byteLength: 4 * MiB },
+      { start: base + 4 * MiB, byteLength: 256 },
+    ]);
+    assert.equal(budget.bytes, MiB - 256);
+  });
+
+  it('charges overlap, oversized records and cumulative read work before file I/O', () => {
+    const index = blocks([[1, 8, base, 20], [3, 14, base + 40, 12], [20, 20, base + 100, 4 * MiB + 1]]);
+    const budget = { bytes: 64, probes: { remaining: 1 } };
+    assert.throws(() => sparseReads(index, Uint32Array.of(5), budget), /lookup budget/);
+    budget.probes.remaining = 100;
+    assert.throws(() => sparseReads(index, Uint32Array.of(20), budget), /4 MiB/);
+    assert.deepEqual(sparseReads(index, Uint32Array.of(5), budget), [{ start: base, byteLength: 52 }]);
+    assert.throws(() => sparseReads(index, Uint32Array.of(1), budget), /read budget/);
+  });
+
+  it('keeps overlapping hits for unordered IDs without changing the input (#13165)', () => {
+    const index = blocks([[1, 2, base, 12], [2, 3, base + MiB, 20]]);
+    for (const batch of [[10, 1], [4, 1], [1, 10, 2, 2]]) {
+      const ids = Uint32Array.from(batch);
+      const expected = [{ start: base, byteLength: 12 }];
+      if (batch.includes(2)) expected.push({ start: base + MiB, byteLength: 20 });
+      const budget = { bytes: batch.includes(2) ? 32 : 12, probes: { remaining: 3 } };
+      assert.deepEqual(sparseReads(index, ids, budget), expected);
+      assert.deepEqual([...ids], batch);
+      assert.equal(budget.bytes, 0);
+    }
+  });
+
+  it('charges only candidate blocks for sparse IDs in a mostly disjoint index (#13884)', () => {
+    const count = 262_144;
+    const index = new EntityBlockIndex(count);
+    const mins = Uint32Array.from({ length: count }, (_, i) => i + 1);
+    const maxes = mins.slice();
+    maxes[0] = 2;
+    index.appendBatch(mins, maxes, Uint32Array.from(mins, id => (id - 1) * 256),
+      new Uint32Array(count), new Uint32Array(count).fill(256));
+    index.finalize();
+    const ids = Uint32Array.from({ length: count / 8 }, (_, i) => i * 8 + 1);
+    const budget = { bytes: 64 * MiB, probes: { remaining: count } };
+    assert.deepEqual(sparseReads(index, ids, budget), Array.from({ length: 16 }, (_, i) => ({
+      start: i * 4 * MiB, byteLength: 4 * MiB - 7 * 256,
+    })));
+    assert.equal(budget.probes.remaining, count - ids.length);
+    assert.equal(budget.bytes, 16 * 7 * 256);
+
+    // A single wide window selects the tree. Its other leaves are still sparse.
+    const mixed = new EntityBlockIndex(count);
+    maxes[0] = 21;
+    mixed.appendBatch(mins, maxes, Uint32Array.from(mins, id => (id - 1) * 256),
+      new Uint32Array(count), new Uint32Array(count).fill(256));
+    mixed.finalize();
+    const fresh = () => ({ bytes: 64 * MiB, probes: { remaining: count } });
+    assert.deepEqual(sparseReads(mixed, ids, fresh()), sparseReads(index, ids, fresh()));
+  });
+
+  it('visits overlapping blocks once for a batch of high express IDs (#13165)', () => {
+    // The Holter fixture has wide ranges followed by thousands of narrower
+    // ranges. A prefix scan for each requested ID exhausts the lookup budget.
+    const rows: [number, number, number, number][] = [[1, 90_000, base, 20]];
+    for (let i = 2; i < 4096; i++) rows.push([i, i, base + 100 * i, 20]);
+    rows.push([70_000, 71_000, base + MiB, 20], [70_100, 70_200, base + MiB + 100_000, 20]);
+    const index = EntityBlockIndex.fromSerialized(blocks(rows).serialize());
+    const ids = Uint32Array.from({ length: 201 }, (_, i) => 70_000 + i);
+    const budget = { bytes: 60, probes: { remaining: 128 } };
+
+    assert.deepEqual(sparseReads(index, ids, budget), [
+      { start: base, byteLength: 20 },
+      { start: base + MiB, byteLength: 20 },
+      { start: base + MiB + 100_000, byteLength: 20 },
+    ]);
+    assert.equal(budget.bytes, 0);
+    assert.deepEqual(index.findSpansForId(70_050), [
+      { start: base + MiB, byteLength: 20 },
+      { start: base, byteLength: 20 },
+    ]);
+    assert.deepEqual(index.findSpansForId(90_001), []);
+  });
+
+  it('does not detach the scout index or confuse a material selection with its association', async () => {
+    const lookup = scoutLookup({
+      typeKeys: Uint32Array.of(24, 11), typeVals: Uint32Array.of(60, 61),
+      matKeys: Uint32Array.of(24), matVals: Uint32Array.of(40),
+      styleKeys: Uint32Array.of(25, 24, 11), styleVals: Uint32Array.of(31, 32, 15),
+      voidKeys: Uint32Array.of(8), voidVals: Uint32Array.of(48),
+    });
+    const first = await lookup(Uint32Array.of(24));
+    assert.deepEqual(first.typeVals, Uint32Array.of(60));
+    assert.deepEqual(first.styleVals, Uint32Array.of(32));
+    assert.deepEqual(first.matVals, Uint32Array.of(40));
+    structuredClone(first, { transfer: [first.styleVals.buffer, first.matKeys.buffer] });
+    const second = await lookup(Uint32Array.of(8, 24, 25));
+    assert.deepEqual(second.styleVals, Uint32Array.of(31, 32));
+    assert.deepEqual(second.matKeys, Uint32Array.of(24));
+    assert.deepEqual(second.voidVals, Uint32Array.of(48));
+  });
+});

@@ -52,10 +52,13 @@ fn process(path: &str, host_id: u32) -> Option<Mesh> {
     let mut decoder = EntityDecoder::with_index(&content, entity_index);
     let router = GeometryRouter::with_units(&content, &mut decoder);
     let void_index = build_void_index(&content);
-    let entity = decoder.decode_by_id(host_id).ok()?;
-    router
+    let entity = decoder
+        .decode_by_id(host_id)
+        .unwrap_or_else(|err| panic!("{path}: failed to decode #{host_id}: {err:?}"));
+    let mesh = router
         .process_element_with_voids(&entity, &mut decoder, &void_index)
-        .ok()
+        .unwrap_or_else(|err| panic!("{path}: failed to mesh #{host_id}: {err:?}"));
+    Some(mesh)
 }
 
 fn vtx(m: &Mesh, i: u32) -> [f64; 3] {

@@ -97,14 +97,14 @@ export interface FingerprintAdapterOptions {
 }
 
 /** Prefix on a fingerprint key taken from an authored property rather than a GlobalId. */
-export const AUTHORED_KEY_PREFIX = 'prop:';
+const AUTHORED_KEY_PREFIX = 'prop:';
 
 /**
  * Resolve every entity's key under an authored-key spec: `prop:<value>` where
  * the value is present and unique, GlobalId otherwise. Duplicates are reported
  * to the caller rather than silently collapsed by `indexByKey`.
  */
-export function resolveAuthoredKeys(
+function resolveAuthoredKeys(
   store: IfcDataStore,
   entities: readonly { expressId: number; globalId: string }[],
   options: FingerprintAdapterOptions,

@@ -3,6 +3,56 @@ use super::*;
 fn bounded(limits: ResourceLimits) -> ExecutionAccount {
     ExecutionAccount::new(ExecutionPolicy::Bounded(limits))
 }
+
+#[test]
+fn live_limit_refusal_preserves_all_prior_usage_and_peak() {
+    let account = bounded(ResourceLimits {
+        live_bytes: Some(8),
+        ..ResourceLimits::default()
+    });
+    account.scope(|| {
+        let prior = charge(Cost {
+            work: 2,
+            live_bytes: 4,
+            ..Cost::default()
+        })
+        .unwrap();
+        let before = Usage {
+            work: 2,
+            live_bytes: 4,
+            peak_live_bytes: 4,
+            ..Usage::default()
+        };
+        let error = charge(Cost {
+            work: 5,
+            copy_bytes: 7,
+            output_bytes: 9,
+            occurrences: 1,
+            live_bytes: 5,
+        })
+        .unwrap_err();
+        assert_eq!(
+            error,
+            ProgramStop::ResourceRefused(ResourceFailure {
+                dimension: Dimension::LiveBytes,
+                requested: 5,
+                remaining: 4,
+                reason: RefusalReason::Limit,
+            })
+        );
+        assert_eq!(account.usage(), before);
+        drop(prior);
+        assert_eq!(
+            account.usage(),
+            Usage {
+                live_bytes: 0,
+                ..before
+            }
+        );
+        assert_eq!(charge(Cost::default()).unwrap_err(), error);
+    });
+}
+
 #[test]
 fn zero_is_zero_and_refusal_is_sticky_without_refunding_prior_work() {
     let account = bounded(ResourceLimits {
@@ -138,6 +188,24 @@ fn cumulative_overflow_is_typed_and_cancellation_survives_catching_it() {
         let _caught = charge(Cost::default());
     });
     assert_eq!(cancelled.check(), Err(ProgramStop::Cancelled));
+}
+
+/// Security finding acf_8d4e6f00fe2504cb1ed1f0782585637f.
+#[test]
+fn request_cancellation_is_scoped_and_does_not_poison_later_work() {
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    };
+
+    let cancel = Arc::new(AtomicBool::new(false));
+    with_cancellation(Some(Arc::clone(&cancel)), || {
+        assert!(!is_stopped());
+        cancel.store(true, Ordering::Release);
+        assert!(is_stopped());
+    });
+
+    assert!(!is_stopped());
 }
 
 #[test]

@@ -12,7 +12,7 @@
  * emits the ambient TypeScript declarations for the `bim` global.
  *
  * The other two consumers of NAMESPACE_SCHEMAS read it live — the script
- * editor's completions (`CodeEditor.tsx`) and the LLM system prompt — so this
+ * editor's completions (`script-language.ts`) and the LLM system prompt — so this
  * file is the only one that can drift, and it did: `bim.clash` was absent from
  * the moment the namespace landed (#891, 2026-05-31) until #2418, and two
  * `create` signatures had been missing a parameter since #598 (2026-04-29).
@@ -26,7 +26,7 @@
  * rewriting in the middle of the import graph.
  *
  * Types the schema names rather than spells out are EXTRACTED from their
- * defining sources here (see `derivedTypeLines` and `BIM_DERIVED_TYPE_GROUPS`):
+ * defining sources (see `lib/bim-derived-types.mjs` and `BIM_DERIVED_TYPE_GROUPS`):
  * the `BimClash.*` clash-engine types and `BimCost.*` / `BimSdk.*` SDK types.
  * The sandbox `console` is likewise derived. Transcribing any of them would put a
  * hand-maintained copy of another package's
@@ -46,8 +46,8 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import ts from 'typescript';
 import { BIM_DERIVED_TYPE_GROUPS } from './lib/bim-derived-type-groups.mjs';
+import { BimDerivedTypeError, derivedTypeLines } from './lib/bim-derived-types.mjs';
 
 const CHECK = process.argv.includes('--check');
 
@@ -81,169 +81,6 @@ if (!Array.isArray(SANDBOX_CONSOLE_LEVELS) || SANDBOX_CONSOLE_LEVELS.length === 
       '   Rebuild with `pnpm turbo build --filter=@ifc-lite/sandbox` and retry.',
   );
   process.exit(1);
-}
-
-// ── Derived type declarations ─────────────────────────────────────────────
-//
-// Some `tsReturn` / `tsParamTypes` values name real engine types rather than
-// spelling a shape inline (`Promise<BimClash.ClashResult>`). Those declarations
-// are EXTRACTED from the defining sources below, never transcribed here: a
-// hand-written copy of `packages/clash`'s types in this file would be a fresh
-// ungated drift surface, in a generator that exists because an ungated surface
-// rotted (#2418, #2422).
-//
-// Emitted inside each group's `declare namespace` so that (a) cross-references
-// between the extracted declarations resolve verbatim, with no identifier
-// rewriting, and (b) exactly one name enters the ambient global scope —
-// names at top level cannot collide with a script author's own declarations.
-
-/** Sources searched for extracted declarations, in resolution order. */
-/**
- * Type names that resolve without a declaration of ours: TypeScript keywords
- * and the `lib` globals the templates tsconfig loads (ES2022, no DOM).
- */
-const AMBIENT_TYPE_NAMES = new Set([
-  'Array', 'ReadonlyArray', 'Record', 'Readonly', 'Partial', 'Required', 'Pick',
-  'Omit', 'Exclude', 'Extract', 'NonNullable', 'Map', 'ReadonlyMap', 'Set',
-  'ReadonlySet', 'Promise', 'Date', 'RegExp', 'Error', 'Function', 'Object',
-]);
-
-/**
- * Collect top-level types and string tuples used by typeof type aliases,
- * keyed by name. Later files do not override earlier ones — a duplicate name
- * across sources is ambiguous, so it is refused rather than silently resolved.
- */
-function collectDeclarations(sources) {
-  const byName = new Map();
-  for (const rel of sources) {
-    const path = join(ROOT, rel);
-    const text = readFileSync(path, 'utf-8');
-    const sourceFile = ts.createSourceFile(path, text, ts.ScriptTarget.ES2022, true);
-    const candidates = sourceFile.statements.flatMap(statement => {
-      if (ts.isInterfaceDeclaration(statement) || ts.isTypeAliasDeclaration(statement)) {
-        return [{ name: statement.name.text, node: statement, sourceFile, source: rel }];
-      }
-      if (!ts.isVariableStatement(statement) || !(statement.declarationList.flags & ts.NodeFlags.Const)) return [];
-      return statement.declarationList.declarations.flatMap(node => {
-        const init = node.initializer;
-        if (!ts.isIdentifier(node.name) || !init || !ts.isAsExpression(init) ||
-            init.type.getText(sourceFile) !== 'const' || !ts.isArrayLiteralExpression(init.expression) ||
-            !init.expression.elements.every(ts.isStringLiteral)) return [];
-        const name = node.name.text;
-        return [{ name, node, sourceFile, source: rel, text: `const ${name}: readonly ${init.expression.getText(sourceFile)};` }];
-      });
-    });
-    for (const entry of candidates) {
-      const { name } = entry;
-      const existing = byName.get(name);
-      if (existing && existing.source !== rel) {
-        console.error(
-          `❌ Type '${name}' is declared in both ${existing.source} and ${rel}. ` +
-            'BIM_DERIVED_TYPE_GROUPS must resolve every name unambiguously.',
-        );
-        process.exit(1);
-      }
-      byName.set(name, entry);
-    }
-  }
-  return byName;
-}
-
-/** Every identifier used in a type position inside `node`. */
-function referencedTypeNames(node) {
-  const names = new Set();
-  const typeParameters = new Set(node.typeParameters?.map(parameter => parameter.name.text));
-  const visit = n => {
-    if (ts.isTypeReferenceNode(n)) {
-      // Only the leftmost identifier of a qualified name matters; the extracted
-      // sources use none, but a `ns.Type` must not be read as `Type`.
-      const root = ts.isQualifiedName(n.typeName) ? undefined : n.typeName.text;
-      if (root && !typeParameters.has(root)) names.add(root);
-    } else if (ts.isTypeQueryNode(n) && ts.isIdentifier(n.exprName)) {
-      names.add(n.exprName.text);
-    }
-    ts.forEachChild(n, visit);
-  };
-  ts.forEachChild(node, visit);
-  return names;
-}
-
-/**
- * The declaration's own text plus its JSDoc.
- *
- * `getFullText()` would drag in every preceding comment — for the first
- * declaration in a file that includes the MPL licence header — so take only the
- * LAST leading comment block, and only when it is JSDoc.
- */
-function declarationText(entry) {
-  if (entry.text) return entry.text;
-  const { node, sourceFile } = entry;
-  const full = sourceFile.getFullText();
-  const body = node.getText(sourceFile);
-  const ranges = ts.getLeadingCommentRanges(full, node.getFullStart()) ?? [];
-  const last = ranges[ranges.length - 1];
-  if (!last) return body;
-  const comment = full.slice(last.pos, last.end);
-  if (!comment.startsWith('/**')) return body;
-  return `${comment}\n${body}`;
-}
-
-/**
- * Emit the transitive closure of DERIVED_TYPE_ROOTS as a `declare namespace`
- * body. Roots come first, in declared order, then dependencies in discovery
- * order — deterministic, which the `--check` gate depends on.
- */
-function derivedTypeGroupLines(group) {
-  const declarations = collectDeclarations(group.sources);
-  const emitted = [];
-  const seen = new Set();
-  const queue = [...group.roots];
-
-  while (queue.length > 0) {
-    const name = queue.shift();
-    if (seen.has(name)) continue;
-    seen.add(name);
-    const entry = declarations.get(name);
-    if (!entry) {
-      console.error(
-        `❌ Cannot extract type '${name}': it is referenced by the sandbox bim type surface ` +
-          `but declared in none of:\n${group.sources.map(s => `     ${s}`).join('\n')}\n` +
-          '   Add the file that declares it to this group\'s sources in scripts/lib/bim-derived-type-groups.mjs.',
-      );
-      process.exit(1);
-    }
-    emitted.push(entry);
-    for (const ref of entry.text ? [] : referencedTypeNames(entry.node)) {
-      if (AMBIENT_TYPE_NAMES.has(ref) || seen.has(ref)) continue;
-      queue.push(ref);
-    }
-  }
-
-  const lines = [
-    `// ── ${group.title} ${'─'.repeat(Math.max(1, 66 - group.title.length))}`,
-    '//',
-    '// Extracted by the generator from the sources below — these declarations are',
-    '// the engine\'s own text, not a copy maintained in the generator:',
-    ...group.sources.map(source => `//   ${source}`),
-    '',
-    `declare namespace ${group.namespace} {`,
-  ];
-  for (const entry of emitted) {
-    for (const line of declarationText(entry).split('\n')) {
-      lines.push(line === '' ? '' : `  ${line}`);
-    }
-    lines.push('');
-  }
-  // Drop the trailing blank line before the closing brace.
-  lines.pop();
-  lines.push('}');
-  return lines;
-}
-
-function derivedTypeLines() {
-  return BIM_DERIVED_TYPE_GROUPS.flatMap((group, index) => [
-    ...(index === 0 ? [] : ['']), ...derivedTypeGroupLines(group),
-  ]);
 }
 
 /** Map an ArgType to a TypeScript type string */
@@ -299,6 +136,15 @@ function methodSignature(m) {
   }
 
   return `    /** ${m.doc} */\n    ${m.name}(${params.join(', ')}): ${returnType};`;
+}
+
+let derivedLines;
+try {
+  derivedLines = derivedTypeLines(ROOT, BIM_DERIVED_TYPE_GROUPS);
+} catch (err) {
+  if (!(err instanceof BimDerivedTypeError)) throw err;
+  console.error(err.message);
+  process.exit(1);
 }
 
 // ── Generate ──────────────────────────────────────────────────────────────
@@ -432,7 +278,7 @@ const lines = [
   '  hasTextContent: boolean;',
   '}',
   '',
-  ...derivedTypeLines(), ...NAMESPACE_SCHEMAS.flatMap(ns => ns.ambientDeclarations ?? []),
+  ...derivedLines, ...NAMESPACE_SCHEMAS.flatMap(ns => ns.ambientDeclarations ?? []),
   '',
   '// ── Sandbox globals ─────────────────────────────────────────────────────',
   '',

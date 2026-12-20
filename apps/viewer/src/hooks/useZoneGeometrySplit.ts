@@ -68,7 +68,9 @@ import { gatherProvedVolumes } from './useZoneApportionment.js';
  * make this module fail to load wherever the bundle is older than this source
  * (the deployment-skew class of #2079) instead of degrading to a message.
  */
-const splitFn = (IfcWasm as unknown as { splitMeshByZones?: SplitMeshByZonesFn }).splitMeshByZones;
+const splitFn: SplitMeshByZonesFn | undefined = typeof IfcWasm.splitMeshByZones === 'function'
+  ? IfcWasm.splitMeshByZones
+  : undefined;
 
 export interface ZoneGeometryExport {
   /** Elements written whole (their home zone, no straddle). */

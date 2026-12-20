@@ -21,8 +21,8 @@ export const RETRYABLE_VALIDATION_REASONS = new Set(['PROOF_OF_WORK_FAILED', 'RE
 
 /**
  * THE RETRY BLOCK (#3652, generalized by #3777 and #3775). Sibling-extracted
- * out of `run-reviewer.mjs`, which is pinned at zero headroom in
- * `scripts/module-size-allowlist.txt`.
+ * out of `run-reviewer.mjs` for module size; `review-prompt.mjs`'s
+ * `buildUserPrompt` splices it in.
  *
  * Present only on a second attempt, after `claude-review.yml`'s "Validate the
  * findings" step failed for one of the five reasons it retries. `reason`

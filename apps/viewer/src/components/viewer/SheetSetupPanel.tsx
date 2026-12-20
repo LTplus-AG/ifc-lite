@@ -14,21 +14,10 @@
  */
 
 import React, { useCallback, useState, useMemo } from 'react';
-import {
-  ChevronDown,
-  ChevronRight,
-  Ruler,
-  Compass,
-  Edit3,
-  Save,
-  Trash2,
-  Plus,
-} from 'lucide-react';
+import { Ruler } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { IconButton } from '@/components/ui/icon-button';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
-import { Input } from '@/components/ui/input';
 import {
   Select,
   SelectContent,
@@ -39,7 +28,6 @@ import {
 import {
   Collapsible,
   CollapsibleContent,
-  CollapsibleTrigger,
 } from '@/components/ui/collapsible';
 import { useViewerStore } from '@/store';
 import { useTranslation, type TranslationKey } from '@/i18n';
@@ -49,6 +37,13 @@ import {
   type FrameStyle,
   type TitleBlockLayout,
 } from '@ifc-lite/drawing-2d';
+import {
+  findPaperSizeId,
+  SheetScaleBarSection,
+  SheetTemplatesSection,
+  SheetTitleBlockSection,
+} from './SheetSetupSections';
+import { CollapsibleSectionHeader } from './CollapsibleSectionHeader';
 
 interface SheetSetupPanelProps {
   onOpenTitleBlockEditor?: () => void;
@@ -66,12 +61,6 @@ const FRAME_STYLE_OPTIONS: { value: FrameStyle; labelKey: TranslationKey }[] = [
   { value: 'professional', labelKey: 'sheetsPdf.sheetSetup.frameStyleProfessional' },
   { value: 'minimal', labelKey: 'sheetsPdf.sheetSetup.frameStyleMinimal' },
   { value: 'iso', labelKey: 'sheetsPdf.sheetSetup.frameStyleIso' },
-];
-
-const TITLE_BLOCK_LAYOUT_OPTIONS: { value: TitleBlockLayout; labelKey: TranslationKey }[] = [
-  { value: 'standard', labelKey: 'sheetsPdf.sheetSetup.layoutStandard' },
-  { value: 'extended', labelKey: 'sheetsPdf.sheetSetup.layoutExtended' },
-  { value: 'compact', labelKey: 'sheetsPdf.sheetSetup.layoutCompact' },
 ];
 
 export function SheetSetupPanel({ onOpenTitleBlockEditor }: SheetSetupPanelProps): React.ReactElement {
@@ -102,17 +91,7 @@ export function SheetSetupPanel({ onOpenTitleBlockEditor }: SheetSetupPanelProps
   const templateNameLabel = t('sheetsPdf.sheetSetup.templateNamePlaceholder');
 
   // Get current paper size ID
-  const currentPaperId = useMemo(() => {
-    if (!activeSheet) return 'A3_LANDSCAPE';
-    const paper = activeSheet.paper;
-    // Find matching paper in registry
-    for (const [id, def] of Object.entries(PAPER_SIZE_REGISTRY)) {
-      if (def.widthMm === paper.widthMm && def.heightMm === paper.heightMm) {
-        return id;
-      }
-    }
-    return 'A3_LANDSCAPE';
-  }, [activeSheet]);
+  const currentPaperId = useMemo(() => findPaperSizeId(activeSheet?.paper), [activeSheet]);
 
   // Initialize sheet if needed
   const handleEnableSheet = useCallback((enabled: boolean) => {
@@ -178,16 +157,7 @@ export function SheetSetupPanel({ onOpenTitleBlockEditor }: SheetSetupPanelProps
           <>
             {/* Paper Size Section */}
             <Collapsible open={paperSizeOpen} onOpenChange={setPaperSizeOpen}>
-              <CollapsibleTrigger asChild>
-                <button className="w-full flex items-center justify-between px-4 py-2 hover:bg-muted/50 transition-colors border-b">
-                  <span className="text-sm font-medium">{t('sheetsPdf.sheetSetup.paperSizeHeading')}</span>
-                  {paperSizeOpen ? (
-                    <ChevronDown className="h-4 w-4 text-muted-foreground" />
-                  ) : (
-                    <ChevronRight className="h-4 w-4 text-muted-foreground" />
-                  )}
-                </button>
-              </CollapsibleTrigger>
+              <CollapsibleSectionHeader className="border-b" title={t('sheetsPdf.sheetSetup.paperSizeHeading')} />
               <CollapsibleContent>
                 <div className="px-4 py-3 space-y-3">
                   <Select value={currentPaperId} onValueChange={handlePaperSizeChange}>
@@ -224,16 +194,7 @@ export function SheetSetupPanel({ onOpenTitleBlockEditor }: SheetSetupPanelProps
 
             {/* Frame Section */}
             <Collapsible open={frameOpen} onOpenChange={setFrameOpen}>
-              <CollapsibleTrigger asChild>
-                <button className="w-full flex items-center justify-between px-4 py-2 hover:bg-muted/50 transition-colors border-b">
-                  <span className="text-sm font-medium">{t('sheetsPdf.sheetSetup.frameStyleHeading')}</span>
-                  {frameOpen ? (
-                    <ChevronDown className="h-4 w-4 text-muted-foreground" />
-                  ) : (
-                    <ChevronRight className="h-4 w-4 text-muted-foreground" />
-                  )}
-                </button>
-              </CollapsibleTrigger>
+              <CollapsibleSectionHeader className="border-b" title={t('sheetsPdf.sheetSetup.frameStyleHeading')} />
               <CollapsibleContent>
                 <div className="px-4 py-3 space-y-3">
                   <Select
@@ -263,19 +224,7 @@ export function SheetSetupPanel({ onOpenTitleBlockEditor }: SheetSetupPanelProps
 
             {/* Scale Section */}
             <Collapsible open={scaleOpen} onOpenChange={setScaleOpen}>
-              <CollapsibleTrigger asChild>
-                <button className="w-full flex items-center justify-between px-4 py-2 hover:bg-muted/50 transition-colors border-b">
-                  <div className="flex items-center gap-2">
-                    <Ruler className="h-4 w-4 text-muted-foreground" />
-                    <span className="text-sm font-medium">{t('sheetsPdf.sheetSetup.drawingScaleHeading')}</span>
-                  </div>
-                  {scaleOpen ? (
-                    <ChevronDown className="h-4 w-4 text-muted-foreground" />
-                  ) : (
-                    <ChevronRight className="h-4 w-4 text-muted-foreground" />
-                  )}
-                </button>
-              </CollapsibleTrigger>
+              <CollapsibleSectionHeader className="border-b" icon={Ruler} title={t('sheetsPdf.sheetSetup.drawingScaleHeading')} />
               <CollapsibleContent>
                 <div className="px-4 py-3 space-y-3">
                   <Select
@@ -297,172 +246,34 @@ export function SheetSetupPanel({ onOpenTitleBlockEditor }: SheetSetupPanelProps
               </CollapsibleContent>
             </Collapsible>
 
-            {/* Title Block Section */}
-            <Collapsible open={titleBlockOpen} onOpenChange={setTitleBlockOpen}>
-              <CollapsibleTrigger asChild>
-                <button className="w-full flex items-center justify-between px-4 py-2 hover:bg-muted/50 transition-colors border-b">
-                  <span className="text-sm font-medium">{t('sheetsPdf.sheetSetup.titleBlockHeading')}</span>
-                  {titleBlockOpen ? (
-                    <ChevronDown className="h-4 w-4 text-muted-foreground" />
-                  ) : (
-                    <ChevronRight className="h-4 w-4 text-muted-foreground" />
-                  )}
-                </button>
-              </CollapsibleTrigger>
-              <CollapsibleContent>
-                <div className="px-4 py-3 space-y-3">
-                  <div>
-                    <Label className="text-xs">{t('sheetsPdf.sheetSetup.layoutLabel')}</Label>
-                    <Select
-                      value={activeSheet?.titleBlock.layout || 'standard'}
-                      onValueChange={handleTitleBlockLayoutChange}
-                    >
-                      <SelectTrigger className="h-8 text-sm mt-1">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {TITLE_BLOCK_LAYOUT_OPTIONS.map((opt) => (
-                          <SelectItem key={opt.value} value={opt.value}>
-                            {t(opt.labelKey)}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
+            <SheetTitleBlockSection
+              open={titleBlockOpen}
+              onOpenChange={setTitleBlockOpen}
+              activeSheet={activeSheet}
+              onLayoutChange={handleTitleBlockLayoutChange}
+              onOpenTitleBlockEditor={onOpenTitleBlockEditor}
+            />
 
-                  {activeSheet && (
-                    <div className="text-xs text-muted-foreground">
-                      {t('sheetsPdf.sheetSetup.titleBlockDimensions', { width: activeSheet.titleBlock.widthMm, height: activeSheet.titleBlock.heightMm })}
-                      <br />
-                      {t('sheetsPdf.sheetSetup.fieldsConfigured', { count: activeSheet.titleBlock.fields.length })}
-                    </div>
-                  )}
+            <SheetScaleBarSection
+              open={scaleBarOpen}
+              onOpenChange={setScaleBarOpen}
+              activeSheet={activeSheet}
+              onToggleScaleBar={toggleScaleBar}
+              onToggleNorthArrow={toggleNorthArrow}
+            />
 
-                  <Button variant="outline" size="sm" className="w-full" onClick={onOpenTitleBlockEditor}>
-                    <Edit3 className="h-4 w-4 mr-2" />
-                    {t('sheetsPdf.sheetSetup.editTitleBlockFieldsButton')}
-                  </Button>
-                </div>
-              </CollapsibleContent>
-            </Collapsible>
-
-            {/* Scale Bar & North Arrow Section */}
-            <Collapsible open={scaleBarOpen} onOpenChange={setScaleBarOpen}>
-              <CollapsibleTrigger asChild>
-                <button className="w-full flex items-center justify-between px-4 py-2 hover:bg-muted/50 transition-colors border-b">
-                  <div className="flex items-center gap-2">
-                    <Compass className="h-4 w-4 text-muted-foreground" />
-                    <span className="text-sm font-medium">{t('sheetsPdf.sheetSetup.scaleBarNorthArrowHeading')}</span>
-                  </div>
-                  {scaleBarOpen ? (
-                    <ChevronDown className="h-4 w-4 text-muted-foreground" />
-                  ) : (
-                    <ChevronRight className="h-4 w-4 text-muted-foreground" />
-                  )}
-                </button>
-              </CollapsibleTrigger>
-              <CollapsibleContent>
-                <div className="px-4 py-3 space-y-3">
-                  {/* Scale Bar Toggle */}
-                  <div className="flex items-center justify-between">
-                    <Label className="text-xs">{t('sheetsPdf.sheetSetup.scaleBarLabel')}</Label>
-                    <Switch
-                      checked={activeSheet?.scaleBar.visible ?? true}
-                      onCheckedChange={toggleScaleBar}
-                    />
-                  </div>
-
-                  {/* North Arrow Toggle */}
-                  <div className="flex items-center justify-between">
-                    <Label className="text-xs">{t('sheetsPdf.sheetSetup.northArrowLabel')}</Label>
-                    <Switch
-                      checked={(activeSheet?.northArrow.style ?? 'simple') !== 'none'}
-                      onCheckedChange={toggleNorthArrow}
-                    />
-                  </div>
-                </div>
-              </CollapsibleContent>
-            </Collapsible>
-
-            {/* Templates Section */}
-            <Collapsible open={templatesOpen} onOpenChange={setTemplatesOpen}>
-              <CollapsibleTrigger asChild>
-                <button className="w-full flex items-center justify-between px-4 py-2 hover:bg-muted/50 transition-colors border-b">
-                  <span className="text-sm font-medium">{t('sheetsPdf.sheetSetup.savedTemplatesHeading')}</span>
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs text-muted-foreground">
-                      {savedSheetTemplates.length}
-                    </span>
-                    {templatesOpen ? (
-                      <ChevronDown className="h-4 w-4 text-muted-foreground" />
-                    ) : (
-                      <ChevronRight className="h-4 w-4 text-muted-foreground" />
-                    )}
-                  </div>
-                </button>
-              </CollapsibleTrigger>
-              <CollapsibleContent>
-                <div className="px-4 py-3 space-y-3">
-                  {/* Save current as template */}
-                  <div className="flex gap-2">
-                    <Input
-                      placeholder={templateNameLabel}
-                      aria-label={templateNameLabel}
-                      value={newTemplateName}
-                      onChange={(e) => setNewTemplateName(e.target.value)}
-                      className="h-8 text-sm flex-1"
-                    />
-                    <IconButton
-                      label={t('sheetsPdf.sheetSetup.saveTemplate')}
-                      variant="outline"
-                      size="sm"
-                      onClick={handleSaveTemplate}
-                      disabled={!newTemplateName.trim() || !activeSheet}
-                    >
-                      <Save className="h-4 w-4" />
-                    </IconButton>
-                  </div>
-
-                  {/* Template list */}
-                  {savedSheetTemplates.length === 0 ? (
-                    <div className="text-xs text-muted-foreground text-center py-2">
-                      {t('sheetsPdf.sheetSetup.noSavedTemplates')}
-                    </div>
-                  ) : (
-                    <div className="space-y-1">
-                      {savedSheetTemplates.map((template) => (
-                        <div
-                          key={template.id}
-                          className="flex items-center justify-between px-2 py-1.5 bg-muted/30 rounded text-xs"
-                        >
-                          <span className="truncate flex-1">{template.name}</span>
-                          <div className="flex gap-1">
-                            <IconButton
-                              label={t('sheetsPdf.sheetSetup.loadTemplate', { name: template.name })}
-                              variant="ghost"
-                              size="icon-sm"
-                              className="h-6 w-6"
-                              onClick={() => loadTemplate(template.id)}
-                            >
-                              <Plus className="h-3 w-3" />
-                            </IconButton>
-                            <IconButton
-                              label={t('sheetsPdf.sheetSetup.deleteTemplate', { name: template.name })}
-                              variant="ghost"
-                              size="icon-sm"
-                              className="h-6 w-6 text-destructive hover:text-destructive"
-                              onClick={() => deleteTemplate(template.id)}
-                            >
-                              <Trash2 className="h-3 w-3" />
-                            </IconButton>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              </CollapsibleContent>
-            </Collapsible>
+            <SheetTemplatesSection
+              open={templatesOpen}
+              onOpenChange={setTemplatesOpen}
+              activeSheet={activeSheet}
+              templateNameLabel={templateNameLabel}
+              newTemplateName={newTemplateName}
+              onNewTemplateNameChange={setNewTemplateName}
+              onSaveTemplate={handleSaveTemplate}
+              savedSheetTemplates={savedSheetTemplates}
+              onLoadTemplate={loadTemplate}
+              onDeleteTemplate={deleteTemplate}
+            />
 
             {/* Viewport Info */}
             {activeSheet && (

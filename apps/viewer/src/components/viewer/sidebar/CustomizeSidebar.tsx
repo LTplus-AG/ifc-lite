@@ -20,14 +20,19 @@
 
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type Ref } from 'react';
 import { GripVertical, EyeOff, RotateCcw, Lock, ChevronUp, ChevronDown, Plus, Pin, PinOff } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { IconButton } from '@/components/ui/icon-button';
 import { cn } from '@/lib/utils';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
 import { getPanelDef, type WorkspacePanelId } from '@/lib/panels/registry';
 import { isPanelOffered } from '@/lib/panels/availability';
 import { resetLayout } from '@/store/layoutReset';
-import { registerKeyboardCommand } from '@/lib/commands/dispatcher';
+import { dispatchKeyboardDown, registerKeyboardCommand } from '@/lib/commands/dispatcher';
 import { LayoutPresetSection } from './LayoutPresetSection';
+
+const iconClass = 'h-6 w-6 shrink-0 rounded text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-25';
+const textClass = 'h-6 shrink-0 gap-1 rounded px-1.5 text-muted-foreground hover:bg-muted hover:text-foreground';
 
 export function CustomizeSidebar({ onClose, pendingFocusPinIdRef: sharedFocusPinIdRef }: { onClose: () => void; pendingFocusPinIdRef?: { current: WorkspacePanelId | null } }) {
   const { t } = useTranslation();
@@ -93,6 +98,8 @@ export function CustomizeSidebar({ onClose, pendingFocusPinIdRef: sharedFocusPin
         onClose();
       }
     };
+    // Radix consumes Escape even when a tooltip opens by hover with focus
+    // elsewhere. Each IconButton forwards the original event to this dispatcher.
     const removeEscape = registerKeyboardCommand('ui.closeOverlay', () => { onClose(); }, {
       layer: 'popover', allowInTextEntry: true, ignoreModifiers: true,
     });
@@ -116,14 +123,13 @@ export function CustomizeSidebar({ onClose, pendingFocusPinIdRef: sharedFocusPin
         <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
           {t('shellChrome.shared.customizeSidebar')}
         </span>
-        <button
-          type="button"
+        <Button type="button" variant="ghost" size="sm"
           onClick={() => resetLayout()}
           title={t('shellChrome.customizeSidebar.resetTitle')}
-          className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground transition-colors"
+          className={textClass}
         >
-          <RotateCcw className="h-3 w-3" /> {t('common.reset')}
-        </button>
+          <RotateCcw /> {t('common.reset')}
+        </Button>
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto py-1">
@@ -182,26 +188,24 @@ export function CustomizeSidebar({ onClose, pendingFocusPinIdRef: sharedFocusPin
                       <span className="w-3.5 shrink-0" aria-hidden />
                       <Icon className="h-4 w-4 text-muted-foreground shrink-0" aria-hidden />
                       <span className="text-xs flex-1 truncate">{title}</span>
-                      <button
-                        type="button"
+                      <Button type="button" variant="ghost" size="sm"
                         ref={focusMovedToggle(id)}
                         onClick={(e) => togglePin(id, true, e.currentTarget)}
                         aria-label={t('shellChrome.customizeSidebar.pinAriaLabel', { title })}
                         title={t('shellChrome.customizeSidebar.pinTitle')}
-                        className="h-6 inline-flex items-center gap-1 rounded px-1.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+                        className={textClass}
                       >
-                        <Pin className="h-3.5 w-3.5" />
+                        <Pin />
                         {t('shellChrome.customizeSidebar.pinLabel')}
-                      </button>
-                      <button
-                        type="button"
+                      </Button>
+                      <IconButton size="icon-xs" onTooltipEscapeKeyDown={dispatchKeyboardDown}
                         onClick={() => setShown(id, false)}
-                        aria-label={t('shellChrome.customizeSidebar.hideAriaLabel', { title })}
-                        title={t('shellChrome.customizeSidebar.hideFromSidebarTitle')}
-                        className="h-6 w-6 inline-flex items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+                        label={t('shellChrome.customizeSidebar.hideAriaLabel', { title })}
+                        tooltip={t('shellChrome.customizeSidebar.hideFromSidebarTitle')}
+                        className={iconClass}
                       >
-                        <EyeOff className="h-3.5 w-3.5" />
-                      </button>
+                        <EyeOff />
+                      </IconButton>
                     </div>
                   );
                 })}
@@ -261,16 +265,15 @@ export function CustomizeSidebar({ onClose, pendingFocusPinIdRef: sharedFocusPin
                   <span className="w-3.5 shrink-0" aria-hidden />
                   <Icon className="h-4 w-4 shrink-0 opacity-60" aria-hidden />
                   <span className="text-xs flex-1 truncate opacity-70">{title}</span>
-                  <button
-                    type="button"
+                  <Button type="button" variant="ghost" size="sm"
                     onClick={() => setShown(id, true)}
                     aria-label={t('shellChrome.customizeSidebar.showAriaLabel', { title })}
                     title={t('shellChrome.customizeSidebar.showInSidebarTitle')}
-                    className="h-6 inline-flex items-center gap-1 rounded px-1.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+                    className={textClass}
                   >
-                    <Plus className="h-3.5 w-3.5" />
+                    <Plus />
                     {t('shellChrome.customizeSidebar.showLabel')}
-                  </button>
+                  </Button>
                 </div>
               );
             })}
@@ -329,53 +332,50 @@ function CustomizeReorderRow({
       <GripVertical className="h-3.5 w-3.5 text-muted-foreground/60 shrink-0" aria-hidden />
       <Icon className="h-4 w-4 text-muted-foreground shrink-0" aria-hidden />
       <span className="text-xs flex-1 truncate">{title}</span>
-      <button
-        type="button"
+      <IconButton size="icon-xs" onTooltipEscapeKeyDown={dispatchKeyboardDown}
         disabled={index === 0}
         onClick={() => prevId && onMove(prevId)}
-        aria-label={t('shellChrome.customizeSidebar.moveUp', { title })}
-        className="h-6 w-5 inline-flex items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-25 disabled:pointer-events-none transition-colors"
+        label={t('shellChrome.customizeSidebar.moveUp', { title })}
+        className={iconClass}
       >
-        <ChevronUp className="h-3.5 w-3.5" />
-      </button>
-      <button
-        type="button"
+        <ChevronUp />
+      </IconButton>
+      <IconButton size="icon-xs" onTooltipEscapeKeyDown={dispatchKeyboardDown}
         disabled={index === total - 1}
         onClick={() => nextId && onMove(nextId)}
-        aria-label={t('shellChrome.customizeSidebar.moveDown', { title })}
-        className="h-6 w-5 inline-flex items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-25 disabled:pointer-events-none transition-colors"
+        label={t('shellChrome.customizeSidebar.moveDown', { title })}
+        className={iconClass}
       >
-        <ChevronDown className="h-3.5 w-3.5" />
-      </button>
+        <ChevronDown />
+      </IconButton>
       {!locked && !unpin && onUnpin && (
-        <button type="button" onClick={onUnpin} aria-label={t('shellChrome.customizeSidebar.unpinAriaLabel', { title })}
-          title={t('shellChrome.customizeSidebar.unpinTitle')}
-          className="h-6 w-6 inline-flex items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground transition-colors">
-          <PinOff className="h-3.5 w-3.5" />
-        </button>
+        <IconButton size="icon-xs" onTooltipEscapeKeyDown={dispatchKeyboardDown}
+          onClick={onUnpin}
+          label={t('shellChrome.customizeSidebar.unpinAriaLabel', { title })}
+          tooltip={t('shellChrome.customizeSidebar.unpinTitle')}
+          className={iconClass}
+        >
+          <PinOff />
+        </IconButton>
       )}
-      <button
-        type="button"
+      <IconButton size="icon-xs" onTooltipEscapeKeyDown={dispatchKeyboardDown}
         ref={removeButtonRef}
         disabled={locked}
         onClick={onRemove}
-        aria-label={
+        label={
           locked
             ? t(unpin ? 'shellChrome.customizeSidebar.alwaysPinnedAriaLabel' : 'shellChrome.customizeSidebar.alwaysShownAriaLabel', { title })
             : t(unpin ? 'shellChrome.customizeSidebar.unpinAriaLabel' : 'shellChrome.customizeSidebar.hideAriaLabel', { title })
         }
-        title={t(
+        tooltip={t(
           locked
             ? (unpin ? 'shellChrome.customizeSidebar.alwaysPinnedTitle' : 'shellChrome.customizeSidebar.alwaysShownTitle')
             : (unpin ? 'shellChrome.customizeSidebar.unpinTitle' : 'shellChrome.customizeSidebar.hideFromSidebarTitle'),
         )}
-        className={cn(
-          'h-6 w-6 inline-flex items-center justify-center rounded transition-colors',
-          locked ? 'opacity-30' : 'text-muted-foreground hover:bg-muted hover:text-foreground',
-        )}
+        className={iconClass}
       >
-        {locked ? <Lock className="h-3.5 w-3.5" /> : unpin ? <PinOff className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
-      </button>
+        {locked ? <Lock /> : unpin ? <PinOff /> : <EyeOff />}
+      </IconButton>
     </div>
   );
 }

@@ -280,7 +280,7 @@ impl<'a> ProductControl<'a> {
             Action::Texture(item) => {
                 let map = texture(styled, item).ok_or(ProgramError::StaleRequest)?;
                 let textured = router.element_frame_rtc(element, decoder)
-                    .map(|offset| router.textured_face_set(item, decoder, map, offset));
+                    .map(|offset| router.textured_face_set(item, decoder, map, offset, false));
                 return Ok(ProductReply::Texture(textured));
             }
             Action::Cache { item, .. } | Action::StyledCache { item } => {

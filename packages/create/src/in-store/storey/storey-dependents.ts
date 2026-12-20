@@ -35,9 +35,9 @@ import { storeyFloorWorld } from './storey-floor-frame.js';
 import { describeLength, storeyDeltasDiffer, type StoreyNotice, type StoreyRefusal } from './storey-validation.js';
 
 /** A storey's top tread lands on a storey when the two agree to this, metres. */
-export const LANDING_TOLERANCE = 0.001;
+const LANDING_TOLERANCE = 0.001;
 /** Below this rise no flight is built (the stair tool's own floor). */
-export const MIN_FLIGHT_RISE = 0.3;
+const MIN_FLIGHT_RISE = 0.3;
 
 export interface WallHeightChange {
   readonly wallId: number;

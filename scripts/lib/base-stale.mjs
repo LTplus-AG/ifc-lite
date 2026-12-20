@@ -50,8 +50,8 @@ const SEVERITY = [STALE, UNKNOWN, FRESH, NOT_RELEVANT];
 /** The legacy commit status context used for rollback. */
 export const STATUS_CONTEXT = 'PR base staleness';
 
-/** The labels that queue a PR (`mergify-trial` until Mergify is removed); the sweep evaluates PRs that carry any. */
-export const QUEUE_LABELS = ['queue', 'mergify-trial'];
+/** The sweep evaluates PRs carrying the production admission label. */
+export const QUEUE_LABELS = ['queue'];
 
 /**
  * Which of the two gates the PR's diff can move, from the PR's file list and

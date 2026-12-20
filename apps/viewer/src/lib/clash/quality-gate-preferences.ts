@@ -26,16 +26,25 @@ export function loadQualityGateConfig(): QualityGateConfig {
 }
 export const useQualityGatePreferences = create<{
   config: QualityGateConfig;
+  /**
+   * The unsaved edit, kept here rather than in the editor so it survives the
+   * editor unmounting: list-only mode, another strip section, or the first run
+   * replacing the pre-run editor. Never persisted; null when nothing is pending.
+   */
+  draft: QualityGateConfig | null;
+  setDraft: (draft: QualityGateConfig | null) => void;
   save: (config: QualityGateConfig) => boolean;
 }>((set) => ({
   config: loadQualityGateConfig(),
+  draft: null,
+  setDraft: (draft) => set({ draft }),
   save: (config) => {
     if (!writable || !isQualityGateConfig(config)) return false;
     try {
       const storage = optionalLocalStorage();
       if (!storage) return false;
       storage.setItem(KEY, JSON.stringify(config));
-      set({ config: structuredClone(config) });
+      set({ config: structuredClone(config), draft: null });
       return true;
     } catch (error) {
       console.warn('[clash] Quality gate preferences could not be saved', error);

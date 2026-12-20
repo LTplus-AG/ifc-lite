@@ -10,8 +10,8 @@
  * ratchets down by default.
  *
  * `savedSheetTemplates` MUST SURVIVE and is absent from both `owns` and the
- * body. That is confirmed bug #1 in `scripts/check-whole-state-reset.mjs`'s
- * header (issue #2802): `clearSheet` did `set(getDefaultState())` and
+ * body. That is confirmed bug #1 in issue #2802: `clearSheet` did
+ * `set(getDefaultState())` and
  * destroyed the user's template library on every "clear" click. The values
  * below come from {@link getClearedSheetState}, the one explicit field list
  * `clearSheet` now also uses, so the two paths cannot drift apart again.

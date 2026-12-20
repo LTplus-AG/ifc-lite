@@ -14,12 +14,15 @@ import { isPhysicalObjectType } from '@/lib/physical-objects';
  * decides what a badge labelled "objects" may count, and it stays the single
  * definition of that; see `lib/physical-objects.ts`.
  *
- * Two classes are shown without being counted as objects, each for a reason
- * the user would give back if we removed the row:
+ * Three kinds of class are shown without being counted as objects, each for a
+ * reason the user would give back if we removed the row:
  *
  * - `IfcAnnotation` — a dimension line or tag the user can see in 3D and must
  *   be able to select and hide (issue #1480). It is a drafting aid, never an
  *   object.
+ * - `IfcGrid` — drawn as axis lines and bubbles by the same overlay, so it must
+ *   be findable and hideable here too (issue #14108). Its `IfcGridAxis` curves
+ *   are not products; they nest under their grid (`classMemberRows.ts`).
  * - Space-like spatial containers — an `IfcSpace` renders, and an authored one
  *   is deliberately folded into this tree, so it must remain findable. It is a
  *   spatial element by schema, so it is not an object either.
@@ -34,5 +37,6 @@ export function isProductTreeClass(typeName: string): boolean {
   if (isPhysicalObjectType(typeName)) return true;
   const enumType = IfcTypeEnumFromString(typeName);
   if (isSpaceLikeSpatialType(enumType)) return true;
-  return typeName.toUpperCase() === 'IFCANNOTATION';
+  const upper = typeName.toUpperCase();
+  return upper === 'IFCANNOTATION' || upper === 'IFCGRID';
 }

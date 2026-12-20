@@ -23,6 +23,7 @@ import { existsSync, readFileSync, writeFileSync, mkdirSync, renameSync, rmSync 
 import { spawnSync } from 'node:child_process';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { checkReferenceLaunchMode, checkResumeLaunchMode, measuredFixturePaths, runLaunch, stageHandDown } from './load-scoreboard-launch.mjs';
 import { isMainEntry } from '../lib/is-main-entry.mjs';
 import { isIfcxPath } from './viewer-load-probe-ifcx.mjs';
 import { loadPlan } from './load-scoreboard.mjs';
@@ -54,12 +55,14 @@ export function ifcxPlan(template, { baseDist, branchDist, aa = false, rounds, a
     sides: { base: { label: base, dist: resolve(baseDist) }, branch: { label: branch, dist: resolve(branchDist) } } };
 }
 
-/** The floor must be an A/A report with a floor for every fixture and lane of the plan, or the verdicts would fall back to own floors. */
-function checkAaReference(plan, selected) {
+/** The floor must be an A/A report of this run's launch with a floor for every fixture and lane of the plan, or the verdicts would fall back to own floors. */
+function checkAaReference(plan, selected, launch) {
   let ref;
   try { ref = JSON.parse(readFileSync(plan.aaReference, 'utf8')); } catch (err) { throw new Error(`--aa-reference is not a readable JSON report: ${plan.aaReference} (${err.message})`); }
   if (ref?.kind !== 'aa' || typeof ref.floors !== 'object' || ref.floors === null) throw new Error(`--aa-reference is not an A/A report with floors: ${plan.aaReference}`);
   if (ref.host?.timedEvidence !== true) throw new Error(`--aa-reference was a dry run, not timed evidence from the benchmark host: ${plan.aaReference}`);
+  // Before the plan lands, so a reference of another launch never strands the out dir (load-scoreboard checks it again).
+  checkReferenceLaunchMode(ref.host, launch.provenance, plan.aaReference);
   // Only the fixtures this run measures (--fixtures): an A/A run over a subset has no floors for the rest.
   const fixtures = selected ? plan.fixtures.filter((f) => selected.includes(f.name)) : plan.fixtures;
   for (const f of fixtures) for (const lane of plan.lanes) for (const key of new Set(['interactiveMs', primaryKey(lane, plan.reopenVerdictMark)])) {
@@ -87,13 +90,20 @@ function main(opt) {
   if (opt.command !== 'run' || !opt.out) throw new Error('usage: load-scoreboard-ifcx.mjs run --out DIR --base-dist DIST --branch-dist DIST [--aa] [--rounds N] [--plan FILE] [--resume] [--fixtures a,b] [--aa-reference FILE]');
   const out = resolve(opt.out);
   const planPath = join(out, 'ifcx-plan.json');
+  // Once, ignoring any inherited hand-down: the child gets this stage dir, so the check and the rows see one launch.
+  const { stageDir } = runLaunch(true, { ...process.env, IFC_SCOREBOARD_STAGE_DIR: undefined });
+  const handDown = stageHandDown(stageDir); // from wslpath: trusted where no mount table can check it, with no second lookup
+  const selected = opt.fixtures?.split(',');
+  const launchOf = (plan) => runLaunch(true, { ...process.env, ...handDown }, undefined,
+    measuredFixturePaths(plan.fixtures, selected, resolve(HERE, '../..'))); // the measured fixtures decide 9P or not
   if (opt.resume) {
     // The run reuses its order.json, sides and floor: resume exactly the plan it started with.
     if (!existsSync(planPath)) throw new Error(`--resume needs ${planPath}; start a new run without --resume`);
     const changed = ['plan', 'rounds', 'aa', 'base-dist', 'branch-dist', 'aa-reference'].filter((key) => opt[key] !== undefined);
     if (changed.length) throw new Error(`--resume takes the plan already in ${planPath}; drop ${changed.map((k) => `--${k}`).join(', ')}`);
     const saved = JSON.parse(readFileSync(planPath, 'utf8'));
-    if (saved.aaReference) checkAaReference(saved, opt.fixtures?.split(','));
+    checkResumeLaunchMode([], launchOf(saved).provenance); // a mixed or unknown fixture read: refused here, not in the child
+    if (saved.aaReference) checkAaReference(saved, selected, launchOf(saved));
   } else {
     for (const f of ['ifcx-plan.json', 'samples.jsonl', 'order.json']) if (existsSync(join(out, f))) throw new Error(`${join(out, f)} exists; pass --resume or use a new --out`);
     const template = JSON.parse(readFileSync(resolve(opt.plan ?? join(HERE, 'ifcx-load-plan.json')), 'utf8'));
@@ -101,7 +111,8 @@ function main(opt) {
       rounds: opt.rounds === undefined ? undefined : Number(opt.rounds), aaReference: opt['aa-reference'] });
     for (const side of Object.values(plan.sides)) if (!existsSync(join(side.dist, 'index.html'))) throw new Error(`dist has no index.html: ${side.dist}`);
     for (const name of opt.fixtures?.split(',') ?? []) if (!plan.fixtures.some((f) => f.name === name)) throw new Error(`--fixtures: ${name} is not in the plan`);
-    if (plan.aaReference) checkAaReference(plan, opt.fixtures?.split(','));
+    checkResumeLaunchMode([], launchOf(plan).provenance); // before the plan lands, so the out dir stays reusable
+    if (plan.aaReference) checkAaReference(plan, selected, launchOf(plan));
     // Run load-scoreboard's own plan checks (fixture files, unique names) from the repo root before the plan lands,
     // so a plan the child would refuse never strands the out dir.
     mkdirSync(out, { recursive: true });
@@ -115,7 +126,8 @@ function main(opt) {
   if (opt.resume) args.push('--resume');
   if (opt.fixtures) args.push('--fixtures', opt.fixtures);
   // Fixture paths in the plan are relative to the repository root; the floor travels in the plan.
-  const child = spawnSync(process.execPath, args, { stdio: 'inherit', cwd: resolve(HERE, '../..') });
+  const child = spawnSync(process.execPath, args, { stdio: 'inherit', cwd: resolve(HERE, '../..'),
+    env: { ...process.env, ...handDown } });
   if (child.error) throw child.error;
   if (child.signal) throw new Error(`load-scoreboard.mjs was killed by ${child.signal}`);
   return child.status ?? 1;

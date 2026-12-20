@@ -5,7 +5,7 @@ use super::{
     annotation_types::AnnotationPlaneFrame, mapping, reference, source::Source, AppearancePlan,
     Mapping, MappingFrame,
 };
-use ifc_lite_core::{AttributeValue as A, DecodedEntity, IfcType};
+use ifc_lite_core::{slot, AttributeValue as A, DecodedEntity, IfcType};
 use rustc_hash::FxHashMap;
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -154,7 +154,7 @@ pub(super) fn prepare<'a>(
     for id in ids {
         let entity = source.entity(id)?;
         if entity
-            .get_string(0)
+            .get_string(slot::IfcRoot::GLOBAL_ID.index())
             .is_some_and(|guid| all_global_ids(r).any(|ours| ours == guid))
         {
             return Err("Annotation GlobalId already exists in the effective model".into());
@@ -176,10 +176,10 @@ pub(super) fn prepare<'a>(
     }
     let project = source.entity(projects[0])?;
     let mut contexts = Vec::new();
-    for id in super::source::refs(project.get(7))? {
+    for id in super::source::refs(project.get(slot::IfcProject::REPRESENTATION_CONTEXTS.index()))? {
         let context = source.entity(id)?;
         if context.ifc_type == IfcType::IfcGeometricRepresentationContext
-            && context.get(2).and_then(A::as_int) == Some(3)
+            && context.get(slot::IfcGeometricRepresentationContext::COORDINATE_SPACE_DIMENSION.index()).and_then(A::as_int) == Some(3)
         {
             contexts.push(id);
         }
@@ -200,6 +200,25 @@ pub(super) fn prepare<'a>(
         .router()
         .resolve_scaled_placement(&container, &mut source.decoder)
         .map_err(|e| e.to_string())?;
+    let (author, placement) = build_local_placement(r, f, &container, scale, transform)?;
+    Ok(Authoring {
+        author,
+        source,
+        placement,
+        context_id: contexts[0],
+        owner: project.get_ref(slot::IfcProject::OWNER_HISTORY.index()).map_or(A::Null, A::EntityRef),
+        scale,
+        rtc_offset,
+    })
+}
+
+fn build_local_placement(
+    r: &Metadata<'_>,
+    f: &AnnotationPlaneFrame,
+    container: &DecodedEntity,
+    scale: f64,
+    transform: [f64; 16],
+) -> Result<(Author, u32), String> {
     let columns: [[f64; 3]; 3] =
         std::array::from_fn(|i| std::array::from_fn(|j| transform[i * 4 + j]));
     if transform.iter().any(|v| !v.is_finite())
@@ -245,17 +264,9 @@ pub(super) fn prepare<'a>(
     let placement = author.add(
         IfcType::IfcLocalPlacement,
         vec![
-            container.get_ref(5).map_or(A::Null, A::EntityRef),
+            container.get_ref(slot::IfcSpatialElement::OBJECT_PLACEMENT.index()).map_or(A::Null, A::EntityRef),
             A::EntityRef(axes),
         ],
     );
-    Ok(Authoring {
-        author,
-        source,
-        placement,
-        context_id: contexts[0],
-        owner: project.get_ref(1).map_or(A::Null, A::EntityRef),
-        scale,
-        rtc_offset,
-    })
+    Ok((author, placement))
 }

@@ -9,7 +9,8 @@
 //! comma inside the literal, shifting every later attribute slot.
 
 use ifc_lite_core::{
-    nth_attribute_is_present, parse_entity, EntityDecoder, EntityScanner, StepListItems, Token,
+    nth_attribute_is_present, parse_entity, AttributeValue, EntityDecoder, EntityScanner,
+    StepListItems, Token,
 };
 
 fn vectors() -> Vec<(String, String)> {
@@ -17,7 +18,7 @@ fn vectors() -> Vec<(String, String)> {
         "fixtures/step-page-directive.json"
     ))
     .unwrap();
-    parsed
+    let vectors: Vec<(String, String)> = parsed
         .as_array()
         .unwrap()
         .iter()
@@ -27,7 +28,30 @@ fn vectors() -> Vec<(String, String)> {
                 v["literal"].as_str().unwrap().to_owned(),
             )
         })
-        .collect()
+        .collect();
+    assert!(vectors.len() >= 11, "the page fixture shrank to {} vectors", vectors.len());
+    vectors
+}
+
+/// Each vector's text, hand-decoded per ISO 10303-21: `\S\c` is `c + 0x80`
+/// (`'` is U+00A7, `\` is U+00DC), `\X\A7` is U+00A7, `''` is one quote and
+/// `\\` one backslash. Not read from the fixture, which carries only the
+/// literal, so a decoder that drops or shifts a character cannot agree.
+fn decoded(name: &str) -> &'static str {
+    match name {
+        "page-apostrophe" => "Para \u{A7} 5",
+        "page-leading-apostrophe" => "\u{A7} 7",
+        "page-next-to-closing-quote" => "5\u{A7}",
+        "escaped-backslash-before-page" => "a\\S\u{A7}",
+        "page-backslash-operand" => "x\u{DC}",
+        "hex-control" => "Para \u{A7} 5",
+        "doubled-quote-control" => "John's Wall",
+        "structure-is-text" => "\u{A7} #999=IFCWALL($); /* DATA; ) */",
+        "page-and-doubled-quote" => "\u{A7}'tail",
+        "multiline-page" => "Para \u{A7}\nnext",
+        "ordinary-control" => "Wall",
+        other => panic!("new page vector {other:?}: add its decoded text here"),
+    }
 }
 
 const WALL: &str =
@@ -44,6 +68,7 @@ fn tokenizer_hands_the_whole_page_literal_to_the_decoder_7589() {
             [Token::String(inner), Token::EntityRef(5), Token::Null],
             "{name}"
         );
+        assert_eq!(AttributeValue::from_token(&args[0]).as_string(), Some(decoded(&name)), "{name}");
     }
 }
 

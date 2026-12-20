@@ -144,4 +144,28 @@ describe('federationLoadGate', () => {
     assert.strictEqual(__getFederationLoadGateStats().activeCount, 1);
     releaseFederationLoadSlot(id);
   });
+
+  it('falls back to the default memory budget when navigator.deviceMemory is non-finite', async () => {
+    const original = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: { deviceMemory: Number.POSITIVE_INFINITY },
+    });
+    try {
+      const a = await acquireFederationLoadSlot(50);
+      let secondAdmitted = false;
+      const bPromise = acquireFederationLoadSlot(50).then((id) => {
+        secondAdmitted = true;
+        return id;
+      });
+      await new Promise((r) => setTimeout(r, 10));
+      assert.strictEqual(secondAdmitted, true, 'non-finite deviceMemory must not turn the budget into NaN');
+      const b = await bPromise;
+      releaseFederationLoadSlot(a);
+      releaseFederationLoadSlot(b);
+    } finally {
+      if (original) Object.defineProperty(globalThis, 'navigator', original);
+      else Reflect.deleteProperty(globalThis, 'navigator');
+    }
+  });
 });

@@ -129,6 +129,7 @@ export const pack17En = {
   'keyboardShortcuts.shortcuts.docsLink': 'docs',
   'settings.description': 'Saved in this browser.',
   'settings.sections.general': 'General',
+  "settings.sections.api-keys": "API keys",
   'settings.sections.display': 'Display',
   'settings.sections.performance': 'Performance',
   'settings.sections.privacy': 'Privacy',

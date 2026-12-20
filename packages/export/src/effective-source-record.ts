@@ -16,8 +16,7 @@
 
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { applySourceLineMutations } from './step-attribute-mutations.js';
-import { serializeEntityArgs } from './attribute-real-slots.js';
-import { splitTopLevelStepArguments } from './step-argument-parser.js';
+import { serializeAttributeSlot, serializeEntityArgs } from './attribute-real-slots.js';
 import { retypeArgTokens } from './retype.js';
 import { applyOverlayEntityOverrides } from './step-overlay-attribute-overrides.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
@@ -33,6 +32,11 @@ export interface EffectiveSourceRecord {
    * value as if no edit were pending.
    */
   notWritten: string[];
+  /**
+   * True when the source record had pending edits that the exporter dropped
+   * because the record's argument list does not scan (`undefined` means `false`).
+   */
+  unreadable?: boolean;
 }
 
 export function effectiveSourceRecord(
@@ -55,7 +59,7 @@ export function effectiveSourceRecord(
     (name, value) => notWritten.push(`${name} = ${JSON.stringify(value)} is not a number and the slot is REAL-typed`),
   );
   if (result.unreadable) notWritten.push('the record\'s argument list does not scan, so no pending edit can be placed');
-  return { text: result.text, notWritten };
+  return { text: result.text, notWritten, unreadable: result.unreadable };
 }
 
 /**
@@ -71,12 +75,9 @@ export function effectiveSourceRecord(
  * re-implementation of retype + override layering.
  *
  * Returns `null` when `expressId` names no overlay-created entity (nothing to
- * report — the caller falls back to the source-record path). Throws when the
- * created entity's authored argument list does not scan for a pending retype:
- * the same condition `effectiveAppearanceRecord` throws on, since neither
- * caller can hand back a well-formed record. A `created()` caller in a read
- * model (as opposed to export, which must fail loudly) should catch this and
- * report a diagnostic instead of propagating it.
+ * report — the caller falls back to the source-record path). Throws when an
+ * authored argument list with post-create overrides does not scan into slots,
+ * matching `writeOverlayCreatedEntities`.
  */
 export function effectiveCreatedRecord(
   view: MutablePropertyView,
@@ -87,21 +88,29 @@ export function effectiveCreatedRecord(
   if (!created) return null;
   const schema = (schemaVersion as IfcSchemaVersion | undefined) || 'IFC4';
   const named = new Map(view.getAttributeMutationsForEntity(expressId).map(({ name, value }) => [name, value]));
+  const positional = typeof view.getPositionalMutationsForEntity === 'function'
+    ? view.getPositionalMutationsForEntity(expressId)
+    : null;
   const retype = view.getEntityTypeMutation(expressId);
   const type = retype?.newType ?? created.type;
-  let args = serializeEntityArgs(created.type, created.attributes, schema);
+  let args: string;
   if (retype) {
-    const slots = splitTopLevelStepArguments(args);
-    if (slots === null) {
-      throw new Error(`#${expressId}: the authored argument list does not scan, so the pending retype cannot be laid out`);
-    }
+    // Match writeOverlayCreatedEntities: serialize each slot against the authored
+    // class before retypeArgTokens so discarded excess tokens do not break scanning.
+    const slots = created.attributes.map(
+      (value, i) => serializeAttributeSlot(created.type, i, value, schema),
+    );
     args = retypeArgTokens(slots, created.type, type, retype.predefinedType, schema).tokens.join(',');
+  } else {
+    args = serializeEntityArgs(created.type, created.attributes, schema);
   }
   const notWritten: string[] = [];
-  args = applyOverlayEntityOverrides(
-    args, type, named, view.getPositionalMutationsForEntity(expressId), schema,
-    (name, value) => notWritten.push(`${name} = ${JSON.stringify(value)} is not a number and the slot is REAL-typed`),
-  );
+  if (named.size > 0 || (positional && positional.size > 0)) {
+    args = applyOverlayEntityOverrides(
+      args, type, named, positional, schema,
+      (name, value) => notWritten.push(`${name} = ${JSON.stringify(value)} is not a number and the slot is REAL-typed`),
+    );
+  }
   const upper = type.toUpperCase();
   return { type: upper, text: `#${expressId}=${upper}(${args});`, notWritten };
 }

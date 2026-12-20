@@ -1,0 +1,48 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import type { Catalogue } from '../../registry';
+
+export const paramDefinitionDe = {
+  'paramDefinition.mode': 'Zu bearbeitender Code',
+  'paramDefinition.mode.script': 'Skript',
+  'paramDefinition.mode.definition': 'Parametrische Definition',
+  'paramDefinition.open': 'Definitionsdatei öffnen',
+  'paramDefinition.fromModel': 'Aus Modell kopieren',
+  'paramDefinition.fromModel.reading': 'Modell wird gelesen …',
+  'paramDefinition.fromModel.none': 'Die geladenen IFCX-Modelle enthalten keine Definitionen.',
+  'paramDefinition.fromModel.failed': 'Definitionen konnten nicht gelesen werden: {reason}',
+  'paramDefinition.save': 'Als Datei speichern',
+  'paramDefinition.unsaved': 'nicht gespeicherte Änderungen',
+  'paramDefinition.editor': 'Definitionstext',
+  'paramDefinition.empty.title': 'Keine Definition geöffnet',
+  'paramDefinition.empty.description': 'Eine ifcx-param-Definition (JSON) öffnen, um ihren Text zu bearbeiten und Fehler zu sehen. Das geladene Modell bleibt unverändert.',
+  'paramDefinition.replace.description': '{name} enthält nicht gespeicherte Änderungen. Beim Öffnen einer anderen Definition gehen sie verloren.',
+  'paramDefinition.replace.confirm': 'Verwerfen und öffnen',
+  'paramDefinition.tooLarge': 'Die Definition ist größer als 4 MiB; mehr lässt sich nicht prüfen.',
+  'paramDefinition.fileTooLarge': '{name} wurde nicht geöffnet: Die Datei ist größer als 4 MiB.',
+  'paramDefinition.unreadable': '{name} wurde nicht geöffnet: Die Datei ist kein UTF-8-Text.',
+  'paramDefinition.status.checking': 'Prüfung läuft …',
+  'paramDefinition.status.clean': 'Keine Fehler',
+  'paramDefinition.status.errors': { one: '{count} Fehler', other: '{count} Fehler' },
+  'paramDefinition.status.notes': { one: '{count} Hinweis', other: '{count} Hinweise' },
+  'paramDefinition.status.listed': 'Die ersten {count} sind aufgeführt.',
+  'paramDefinition.status.pending': 'Die Prüfung endete bei {path}, weil sie zu viel Zeit oder Speicher brauchte. Das Ergebnis ist daher offen.',
+  'paramDefinition.status.failed': 'Die Prüfung konnte nicht ausgeführt werden: {reason}',
+  'paramDefinition.messages': 'Meldungen',
+  'paramDefinition.severity.info': 'Hinweis',
+  'paramDefinition.position': 'Zeile {line}, Spalte {column}',
+  'paramDefinition.unsupported': 'Wird von diesem Auswerter noch nicht unterstützt: {detail}',
+  'paramDefinition.problem.end': 'Der JSON-Text endet zu früh',
+  'paramDefinition.problem.member': 'Name eines Eintrags in doppelten Anführungszeichen erwartet',
+  'paramDefinition.problem.colon': '":" nach dem Namen erwartet',
+  'paramDefinition.problem.comma': '"," oder die schließende Klammer erwartet',
+  'paramDefinition.problem.value': 'JSON-Wert erwartet',
+  'paramDefinition.problem.trailing': 'Unerwarteter Text nach dem Ende des Dokuments',
+  'paramDefinition.problem.control': 'Zeilenumbrüche und Steuerzeichen müssen in einer Zeichenfolge maskiert sein',
+  'paramDefinition.problem.escape': 'Ungültige Escape-Sequenz in einer Zeichenfolge',
+  'paramDefinition.problem.number': 'Die Zahl ist zu groß',
+  'paramDefinition.problem.duplicate': 'Dieser Name kommt im selben Objekt zweimal vor',
+  'paramDefinition.problem.depth': 'Das Dokument ist tiefer als 600 Ebenen verschachtelt',
+} satisfies Catalogue;

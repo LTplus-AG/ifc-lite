@@ -38,3 +38,101 @@ fn wrappers_unwrap_in_either_file_order_and_items_keep_file_order() {
     assert_eq!(styled.get(&103), None);
     assert_eq!(styled.len(), 3);
 }
+
+/// A malformed file that authors `#1` twice resolves each id canonically
+/// through the active index (#13690), so the typed slot accessors in
+/// `build_styled_item_index` read the canonical `IfcStyledItem` without
+/// tripping the debug-build slot owner assertion (#13659) and never index
+/// overwritten styled items or overwritten style-assignment wrappers.
+#[test]
+fn a_duplicate_id_styled_item_is_skipped_without_panicking_13659() {
+    const STEP: &str = concat!(
+        "#1=IFCPRESENTATIONSTYLEASSIGNMENT((#2));",
+        "#1=IFCSTYLEDITEM($,(#2),$);",
+    );
+    assert!(index(STEP).is_empty(), "the null-item styled item contributes no styles");
+    let data = crate::symbolic::extract_symbolic_data(STEP)
+        .expect("a duplicate-id file still completes symbolic extraction");
+    assert!(data.is_empty(), "nothing is drawn from the skipped item");
+
+    // When the duplicate-id styled item is canonical and names a real item, it is indexed cleanly.
+    const STEP_WITH_ITEM: &str = concat!(
+        "#1=IFCPRESENTATIONSTYLEASSIGNMENT((#2));",
+        "#1=IFCSTYLEDITEM(#100,(#2),$);",
+    );
+    assert_eq!(index(STEP_WITH_ITEM).get(&100), Some(&vec![2]));
+
+    // Overwritten styled item: canonical #1 is IfcWall, so the earlier IfcStyledItem must not be indexed
+    // (both with a fresh decoder and when the canonical wall is already cached).
+    const OVERWRITTEN_STYLED: &str = concat!(
+        "#1=IFCSTYLEDITEM(#100,(#2),$);",
+        "#1=IFCWALL('w',$,'Wall',$,$,$,$,$,$);",
+    );
+    assert!(
+        index(OVERWRITTEN_STYLED).is_empty(),
+        "overwritten IfcStyledItem must not be indexed"
+    );
+    let content = OVERWRITTEN_STYLED.as_bytes();
+    let mut cached_wall = EntityDecoder::with_index(content, build_entity_index(content));
+    assert_eq!(cached_wall.decode_by_id(1).unwrap().ifc_type, ifc_lite_core::IfcType::IfcWall);
+    assert!(
+        build_styled_item_index(content, &mut cached_wall).is_empty(),
+        "overwritten IfcStyledItem must not be indexed when canonical IfcWall is cached"
+    );
+
+    // Overwritten wrapper: canonical #2 is IfcFillAreaStyle, so #1 must keep direct ref #2
+    // rather than expanding the overwritten wrapper's #10.
+    const OVERWRITTEN_WRAPPER: &str = concat!(
+        "#2=IFCPRESENTATIONSTYLEASSIGNMENT((#10));",
+        "#2=IFCFILLAREASTYLE('s',(#11));",
+        "#1=IFCSTYLEDITEM(#100,(#2),$);",
+    );
+    assert_eq!(
+        index(OVERWRITTEN_WRAPPER).get(&100),
+        Some(&vec![2]),
+        "overwritten wrapper must not expand stale inner refs"
+    );
+
+    // Duplicate IfcStyledItem ids index only the canonical record once.
+    const DUP_STYLED: &str = concat!(
+        "#1=IFCSTYLEDITEM(#100,(#2),$);",
+        "#1=IFCSTYLEDITEM(#100,(#3),$);",
+    );
+    assert_eq!(
+        index(DUP_STYLED).get(&100),
+        Some(&vec![3]),
+        "duplicate IfcStyledItem id must index only the canonical record once"
+    );
+}
+
+/// Regression for #13690 (`PRRT_kwDOQ3UF-87FlwwL`): styled items must be ordered
+/// by the occurrence selected by the decoder's active index rather than always
+/// by the last scanned occurrence in the file.
+#[test]
+fn duplicate_styled_items_order_follows_active_index_occurrence_13690() {
+    const STEP: &str = concat!(
+        "#1=IFCSTYLEDITEM(#100,(#2),$);",
+        "#3=IFCSTYLEDITEM(#100,(#4),$);",
+        "#1=IFCSTYLEDITEM(#100,(#5),$);",
+    );
+    let content = STEP.as_bytes();
+    let mut scanner = ifc_lite_core::EntityScanner::new(content);
+    let (_, _, first_1_s, first_1_e) = scanner.next_entity().unwrap();
+    let (_, _, item_3_s, item_3_e) = scanner.next_entity().unwrap();
+    let (_, _, _last_1_s, _last_1_e) = scanner.next_entity().unwrap();
+
+    // Default last-wins index selects #3 then the second #1 -> [#4, #5].
+    assert_eq!(index(STEP).get(&100), Some(&vec![4, 5]));
+
+    // Custom index selecting the FIRST #1 before #3 -> [#2, #4].
+    let mut first_wins_index = ifc_lite_core::EntityIndex::default();
+    first_wins_index.insert(1, (first_1_s, first_1_e));
+    first_wins_index.insert(3, (item_3_s, item_3_e));
+    let mut decoder = EntityDecoder::with_index(content, first_wins_index);
+    let styled = build_styled_item_index(content, &mut decoder);
+    assert_eq!(
+        styled.get(&100),
+        Some(&vec![2, 4]),
+        "styled items must follow the file order of the index-selected occurrences"
+    );
+}

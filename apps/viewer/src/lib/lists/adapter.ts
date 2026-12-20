@@ -23,15 +23,15 @@ import {
 } from '@ifc-lite/parser';
 import type { PropertySet, QuantitySet } from '@ifc-lite/data';
 import { RelationshipType, exactTypeName } from '@ifc-lite/data';
-import { ENTITY_ATTRIBUTES } from '@ifc-lite/lists';
 import type { ListDataProvider, ListClassificationRef, DiscoveredColumns } from '@ifc-lite/lists';
+import { discoverListColumns } from './adapter-columns.js';
 import { resolveEntityPredefinedType, typePropertySetsFor } from '@ifc-lite/rules';
 import { buildSpatialAncestryIndex, type SpatialAncestryIndex } from '../../utils/spatialHierarchy.js';
 import { validEntry } from '../zones/index.js';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { effectiveListEntitySets, effectiveListNumberAttribute, effectiveListStringAttribute, effectiveListTypeName, effectiveOccurrenceQuantitySets, effectiveTypeQuantitySets } from './effective-provider-entities.js';
 import type { ZoneListContext } from './zone-list-context.js';
-import { materialNamesOf } from './list-material-names.js';
+import { componentSets, layerSets, materialNamesOf } from './list-material-names.js';
 export type { ZoneListContext } from './zone-list-context.js';
 
 /**
@@ -236,13 +236,10 @@ export function createListDataProvider(
     },
 
     getMaterialNames(entityId: number): string[] {
-      // Union across ALL associations (elements may carry several).
-      const seen = new Set<string>();
-      for (const info of extractAllMaterialsOnDemand(store, entityId)) {
-        for (const n of materialNamesOf(info)) seen.add(n);
-      }
-      return [...seen];
+      return [...new Set(extractAllMaterialsOnDemand(store, entityId, view).flatMap(materialNamesOf))];
     },
+    getMaterialComponentSets: id => extractAllMaterialsOnDemand(store, id, view).flatMap(componentSets),
+    getMaterialLayerSets: id => extractAllMaterialsOnDemand(store, id, view).flatMap(layerSets),
 
     getClassifications(entityId: number): ListClassificationRef[] {
       return extractClassificationsOnDemand(store, entityId, view).map((c) => ({
@@ -286,96 +283,18 @@ export function createListDataProvider(
 
     discoverAllColumns(): DiscoveredColumns {
       if (columnsCache) return columnsCache;
-
-      const properties = new Map<string, Set<string>>();
-      const quantities = new Map<string, Set<string>>();
-      const seenProps = new Set<number>();
-      const seenQtos = new Set<number>();
-
-      const ingestProps = (id: number) => {
-        if (view?.isDeleted(id) || seenProps.has(id)) return;
-        seenProps.add(id);
-        for (const set of getPropertySetsFor(id)) {
-          if (!set.name) continue;
-          let bucket = properties.get(set.name);
-          if (!bucket) { bucket = new Set(); properties.set(set.name, bucket); }
-          for (const p of set.properties) if (p.name) bucket.add(p.name);
-        }
-      };
-      const ingestQtos = (id: number) => {
-        if (view?.isDeleted(id) || seenQtos.has(id)) return;
-        seenQtos.add(id);
-        for (const set of getQuantitySetsFor(id)) {
-          if (!set.name) continue;
-          let bucket = quantities.get(set.name);
-          if (!bucket) { bucket = new Set(); quantities.set(set.name, bucket); }
-          for (const q of set.quantities) if (q.name) bucket.add(q.name);
-        }
-      };
-
-      // On-demand path: scan exactly the entities that declare a pset/qto —
-      // the minimal complete set (every distinct set/property in the model).
-      if (usesOnDemandProps && store.onDemandPropertyMap) {
-        for (const id of store.onDemandPropertyMap.keys()) ingestProps(id);
-      }
-      if (usesOnDemandQtos && store.onDemandQuantityMap) {
-        for (const id of store.onDemandQuantityMap.keys()) ingestQtos(id);
-      }
-      // Table path (e.g. server-loaded models): scan the entity column using
-      // the pre-built tables. Capped so it can't run away on huge models.
-      if (!usesOnDemandProps || !usesOnDemandQtos) {
-        const col = store.entities.expressId;
-        const CAP = 100_000;
-        for (let i = 0, seen = 0; i < col.length && seen < CAP; i++) {
-          const id = col[i];
-          if (!id) continue;
-          seen++;
-          if (!usesOnDemandProps) ingestProps(id);
-          if (!usesOnDemandQtos) ingestQtos(id);
-        }
-      }
-      // Property/quantity edits and overlay creations may have no entry in
-      // either parsed index. Always include them; a tombstone is skipped above.
-      if (view) {
-        const editedIds = new Set(view.getEffectiveChanges().map((change) => change.entityId));
-        for (const entity of view.getNewEntities()) editedIds.add(entity.expressId);
-        for (const id of editedIds) { ingestProps(id); ingestQtos(id); }
-      }
-
-      // Type-level sets (#1745): a pset/qto that lives ONLY on an element's
-      // IfcTypeProduct must also be offered by the picker — otherwise the
-      // fallback resolves values (e.g. a type-only Manufacturer) the user has
-      // no way to select. Enumerate each selectable element's type once
-      // (deduped by type id; getType*SetsFor caches the extraction per type).
-      const seenTypeIds = new Set<number>();
-      for (const id of selectableIds()) {
-        const typeId = definingTypeId(id);
-        if (typeId < 0 || seenTypeIds.has(typeId)) continue;
-        seenTypeIds.add(typeId);
-        for (const set of getTypePropertySetsFor(id)) {
-          if (!set.name) continue;
-          let bucket = properties.get(set.name);
-          if (!bucket) { bucket = new Set(); properties.set(set.name, bucket); }
-          for (const p of set.properties) if (p.name) bucket.add(p.name);
-        }
-        for (const set of getTypeQuantitySetsFor(id)) {
-          if (!set.name) continue;
-          let bucket = quantities.get(set.name);
-          if (!bucket) { bucket = new Set(); quantities.set(set.name, bucket); }
-          for (const q of set.quantities) if (q.name) bucket.add(q.name);
-        }
-      }
-
-      const toSorted = (m: Map<string, Set<string>>) => {
-        const out = new Map<string, string[]>();
-        for (const [k, s] of m) out.set(k, Array.from(s).sort());
-        return out;
-      };
-      columnsCache = {
-        attributes: [...ENTITY_ATTRIBUTES],
-        properties: toSorted(properties),
-        quantities: toSorted(quantities),
-      };
+      columnsCache = discoverListColumns({
+        store,
+        view,
+        usesOnDemandProps,
+        usesOnDemandQtos,
+        selectableIds,
+        definingTypeId,
+        getPropertySetsFor,
+        getQuantitySetsFor,
+        getTypePropertySetsFor,
+        getTypeQuantitySetsFor,
+      });
       return columnsCache;
     },
 

@@ -68,6 +68,8 @@ export const pack35Ru = {
   "ribbon.view.cameraGroup": "Камера",
   "ribbon.view.viewGroup": "Вид",
   "ribbon.view.contextGroup": "Контекст",
+  'ribbon.view.ifcrender': 'IFCRender',
+  'ribbon.view.ifcrenderTooltip': 'Создать архитектурное изображение с Google Gemini',
   "ribbon.view.render": "Рендер",
   "ribbon.view.renderTooltip": "Рендер текущего вида с трассировкой путей: глобальное освещение, мягкие тени от солнца и отражения, с солнцем из освещения. Обновляется в реальном времени при навигации. Нажмите ещё раз, чтобы остановить.",
   "ribbon.view.renderFailed": "Ошибка режима рендера: {reason}",

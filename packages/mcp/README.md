@@ -40,7 +40,7 @@ Other server options (`npx @ifc-lite/mcp --help` lists them all):
 | `--read-only-token <t>` | Bearer token with the `--read-only` preset (repeatable). |
 | `--insecure` | Allow a non-loopback bind without a token. Never use it in production. |
 | `--allow <path>` | Restrict file access to this directory or file (repeatable, stdio and HTTP). |
-| `--allow-origin <origin>` | Let a browser origin read HTTP responses (repeatable). Default: none. |
+| `--allow-origin <origin>` | Let a browser origin make HTTP requests and read responses (repeatable). Default: none. |
 | `--bsdd <url>` | Override the bSDD endpoint. |
 | `--viewer-port <n>` | Preferred viewer port (`0` = any free port). |
 
@@ -183,6 +183,7 @@ The same `npx` command works as a stdio server in any MCP-aware client.
 | Geometry | `geometry_bbox`, `geometry_volume`, `geometry_area`, `geometry_get`, `raycast`, `clash_check`, `clash_matrix` |
 | Validation | `ids_validate`, `ids_explain`, `model_audit`, `check_rules` (a `.rules.json` rule set), `review_findings` |
 | IDS authoring | `ids_audit`, `ids_lint`, `ids_read`, `ids_apply_ops` (grounding-gated), `ids_write`, `ids_schema_search`, `ids_schema_entity`, `ids_schema_pset`, `ids_diff`, `ids_preview`, `ids_infer`, `ids_coverage`, `ids_test` |
+| Parametric definitions | `param_examples`, `param_check`, `param_edit`, `param_flex`, `param_cases`, `param_preview`, `param_explain`, `param_print`, `param_pin`: the read-only authoring tools of [`ifcx-param`](https://www.npmjs.com/package/ifcx-param) |
 | Mutation | `entity_set_property`, `entity_delete_property`, `entity_set_attribute`, `entity_create`, `entity_delete`, `georeferencing_write`, `georeferencing_fix`, `add_classification`, `assign_classification`, `mutation_batch`, `mutation_undo`, `mutation_diff`, `model_save` |
 | Hosted modelling | `place_opening`, `place_door`, `place_window` |
 | Design modelling | `place_curtain_wall`, `place_grid`, `place_grid_column` |
@@ -635,6 +636,14 @@ a new allowed `checkpoint_path` and return a pending artifact. A separate
 current scope, restores the original budget and consumes one durable disk claim.
 See the [MCP guide](../../docs/guide/mcp.md) for further pauses and refusals.
 
+Flow `secret.read:<NAME>` and `network.fetch:<host>` declarations are requests,
+not authority. After reviewing the exact graph and Player input set, compute
+its digest with `ifc-lite flow digest <graph.flow.json> [--input k=v]...` and
+restart with repeatable `--flow-grant <digest>=<capability>` options. Do not
+take the digest from a client's `run_flow` refusal: the client chooses what it
+sends. No Flow
+environment value is read before the digest-bound grant succeeds.
+
 `propose_flow` lets a read-only MCP caller run a native read/AI-only graph to
 a pending artifact. It rejects declared or node-defined effects and permits
 only `model.read` and `network.ai`. The current read scope and model allowlist
@@ -669,6 +678,8 @@ Use `bcf_publications_list` to inspect intents and receipts. With mutate
 permission, `bcf_publication_check` reads the original target and stores actual
 matching candidates; supply current `capabilities`, including the target's
 `network.fetch:<host>` and exact `secret.read:<NAME>` when using `token_env`.
+That `secret.read` is only a request: the server reads the variable only when
+started with `--bcf-grant secret.read:<NAME>`.
 A separate `bcf_publication_reconcile` binds `entry_id` to one checked
 `candidate_guid` without sending a write. Neither command retries an uncertain
 create, and reconciliation refuses arbitrary GUIDs or live send ownership.
@@ -699,7 +710,8 @@ If a sending process cannot be identified on this machine, `bcf_publication_chec
 requires an operator to establish that the old process has stopped and explicitly
 pass `confirm_owner_stopped: true`. This assertion is persisted, never overrides
 an observed live sender, and does not send or retry a create. `token_env` requires
-its exact `secret.read:<NAME>` grant and may contain a short nonempty bearer.
+its exact `secret.read:<NAME>` request and the host's `--bcf-grant` for it, and
+may contain a short nonempty bearer.
 
 An empty read without this explicit full-scope confirmation is `unavailable`,
 even with a bearer token. Tokens never imply full visibility. Filtered, partial

@@ -22,10 +22,11 @@ import { visibilityProbe, withScreenCorner } from './raycast-screen-corner.js';
 import type { SourceSnapCurve } from './source-curve-snap.js';
 import { querySourceCurves } from './raycast-source-curve-query.js';
 import type { CpuGeometryVisitor } from './cpu-geometry-visit.js';
-import { releasedEdgeLock, type PointCloudRayProvider } from './raycast-point-cloud-query.js';
+import type { PointCloudRayProvider } from './raycast-point-cloud-query.js';
+import { releasedEdgeLock } from './snap-magnetic.js';
 import { withPointCloudSnap } from './raycast-point-cloud-snap.js';
 import { pushInstancedPiecesOnRay } from './raycast-instanced-pieces.js';
-export type { PointCloudRaySource, PointCloudRayProvider } from './raycast-point-cloud-query.js';
+export type { PointCloudRayProvider } from './raycast-point-cloud-query.js';
 /** Below this many flat pieces a BVH costs more than testing them all. */
 const BVH_THRESHOLD = 100;
 

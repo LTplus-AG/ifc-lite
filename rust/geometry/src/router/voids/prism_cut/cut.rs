@@ -262,8 +262,17 @@ fn reconstruct_caps(
     // Caps: one CDT per face, constrained by that face's seams, classified by
     // ray parity against the PRE-CUT host.
     let mut caps: Vec<PTri> = Vec::new();
+    // `existing_floors` is indexed by stack END (0 = bottom cap `j = 0`,
+    // 1 = top cap `j = planes.len() - 1`), never by cap-plane index: an
+    // interior step cap of a multi-slab stack has no retained floor.
+    let last = pf.planes.len() - 1;
+    let retained = |j: usize| match j {
+        0 => existing_floors[0].is_some(),
+        j if j == last => existing_floors[1].is_some(),
+        _ => false,
+    };
     for (fi, &face) in faces.iter().enumerate() {
-        if matches!(face, Face::Cap { j } if existing_floors.get(j).is_some_and(Option::is_some)) {
+        if matches!(face, Face::Cap { j } if retained(j)) {
             continue;
         }
         if !build_face_cap(pf, face, &seams[fi], &plane_pts, tris, aabbs, &mut caps) {

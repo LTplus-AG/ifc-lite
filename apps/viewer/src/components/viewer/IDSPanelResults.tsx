@@ -9,12 +9,8 @@
  * `UseValidationResults` (`hooks/validation/useValidationResults.ts`) so the
  * exact same component renders an IDS report and a rule-set report alike.
  *
- * The federation per-model switcher (`multiModel`/`models`/`pendingModelId`)
- * and auto-correct (`onCorrect`/`correctableSpecIds`) stay IDS-only —
- * validating one federated model at a time and writing a scalar property
- * correction both assume an `IDSDocument`, which a rule-set report has none
- * of. A rule-set report instead shows a read-only summary of every model it
- * targeted (it already ran across all of them in one pass).
+ * The IDS panel supplies its model picker in summaryControls and owns
+ * single-model validation. Only IDS reports support property correction.
  */
 
 import { useMemo, type ReactNode } from 'react';
@@ -25,7 +21,7 @@ import { ValidationResultCoverage, ValidationResultSource, validationSourceName 
 import { ResultView } from './result/ResultView';
 import { isUnmatchedSpecification, validationReportSummary } from '@/lib/validation/report-summary';
 import { Boxes, Eye, EyeOff, Filter, Focus, Layers, Palette } from 'lucide-react';
-import type { ValidationReport, IDSAuditReport } from '@ifc-lite/ids';
+import type { IDSAuditReport } from '@ifc-lite/ids';
 import type { UseValidationResults } from '@/hooks/validation/useValidationResults';
 import type { IDSFocusMode } from '@/store/slices/idsSlice';
 import { Button } from '@/components/ui/button';
@@ -48,17 +44,9 @@ interface IDSPanelResultsProps {
   results: UseValidationResults;
   /** Growing definition/editor controls scroll with the summary (#6690). */
   summaryControls?: ReactNode;
-  /** IDS-only: re-run against a different federated model. Unused (never
-   *  called) for a rule-set report — its switcher does not render. */
-  runValidation: (targetModelId?: string) => Promise<ValidationReport | null>;
   /** IDS-only authoring-issue banner. */
   auditReport?: IDSAuditReport | null;
-  /** IDS-only federation model switcher. */
-  multiModel?: boolean;
-  models?: readonly { id: string; name: string }[];
-  pendingModelId?: string | null;
-  setPendingModelId?: (modelId: string | null) => void;
-  /** IDS-only: disables the switcher while a re-run is in flight. */
+  /** Prevent saving the previous report during a re-run. */
   validating?: boolean;
   onEntityClick: (modelId: string, expressId: number) => void;
   /** IDS-only auto-correct (#3929); absent hides the action for every card. */
@@ -69,12 +57,7 @@ interface IDSPanelResultsProps {
 export function IDSPanelResults({
   results,
   summaryControls,
-  runValidation,
   auditReport = null,
-  multiModel: idsMultiModel = false,
-  models: idsModelList = [],
-  pendingModelId = null,
-  setPendingModelId,
   validating = false,
   onEntityClick: handleEntityClick,
   onCorrect,
@@ -127,26 +110,6 @@ export function IDSPanelResults({
         summaryProps={tourAnchor(TOUR_ANCHORS.idsSummary)}
         summary={<>
         {report.targetScope && <p className="mb-2 text-xs font-medium" role="note">{t('idsPanel.targetFilter.result', { countDisplay: formatLocaleNumber(locale, report.targetScope.entityCount) })}</p>}
-        {idsMultiModel && !isRules && (
-          <div className="flex items-center gap-1.5 mb-2 text-xs text-muted-foreground min-w-0">
-            <span className="shrink-0">{t('idsPanel.validate')}</span>
-            <select
-              value={pendingModelId ?? report.modelInfo[0]?.modelId}
-              onChange={(e) => {
-                clearIsolation();
-                setPendingModelId?.(e.target.value);
-                void runValidation(e.target.value);
-              }}
-              disabled={validating}
-              aria-label={t('idsPanel.modelToValidate')}
-              className="min-w-0 flex-1 rounded border border-border bg-transparent px-1.5 py-0.5 text-xs text-foreground disabled:opacity-50"
-            >
-              {idsModelList.map((m) => (
-                <option key={m.id} value={m.id}>{m.name}</option>
-              ))}
-            </select>
-          </div>
-        )}
         <div className="flex items-center gap-2 mb-2">
           <StatusIcon status={report.summary.failedSpecifications > 0 ? 'fail' : 'pass'} />
           <span className="font-medium text-sm">
@@ -202,7 +165,7 @@ export function IDSPanelResults({
         </Select>
 
         <Select value={isolationScope} onValueChange={(v) => setIsolationScope(v as 'ids' | 'spec')}>
-          <SelectTrigger className="h-8 w-[112px]" aria-label={t('idsPanel.isolateScope')}>
+          <SelectTrigger className="h-8 w-28" aria-label={t('idsPanel.isolateScope')}>
             <Layers className="h-3 w-3 mr-1" />
             <SelectValue />
           </SelectTrigger>

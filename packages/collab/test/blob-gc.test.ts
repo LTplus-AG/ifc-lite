@@ -60,7 +60,7 @@ describe('blob GC', () => {
 
   it('respects the epoch grace window', async () => {
     const store = new MemoryBlobStore();
-    const orphan = await store.put(new Uint8Array([0, 0, 0]));
+    await store.put(new Uint8Array([0, 0, 0]));
 
     const decision = await planBlobSweep(store, new Set(), {
       epochMs: 60_000,
@@ -71,7 +71,7 @@ describe('blob GC', () => {
 
   it('fails safe when uploadedAt is unknown (does not sweep)', async () => {
     const store = new MemoryBlobStore();
-    const orphan = await store.put(new Uint8Array([7, 7, 7]));
+    await store.put(new Uint8Array([7, 7, 7]));
 
     // Backend that can't recover uploadedAt (e.g. raw-bytes fallback).
     const metaProvider = async (hash: string) => ({ hash, byteLength: 3 });

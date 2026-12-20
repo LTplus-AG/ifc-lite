@@ -97,11 +97,15 @@ terrain) implements the same interfaces. Only Switzerland is implemented here.
   bilinear from the coarsest internal level that is no coarser than the
   requested spacing: 2 m product with its 4 m overview for spacings of 2 m or
   more, otherwise the 0.5 m product (0.5/1/2/4 m). By default each tile uses
-  its newest acquisition year; pass `year` to pin one. A node that sits on a
-  pixel corner of the source raster averages the four surrounding source
-  pixels at native resolution with equal weight, so a finer spacing than the
-  source is interpolation, not new detail. `sources[].gsd` is the real
-  resolution of the raster level that was read.
+  its newest acquisition year; pass `year` to pin one. Read at full
+  resolution, a node that sits on a pixel corner of the source raster averages
+  the four surrounding source pixels with equal weight, so a finer spacing
+  than the source is interpolation, not new detail. `sources[].gsd` is the real
+  resolution of the raster level that was read. swissALTI3D's overviews are
+  nearest neighbour: each overview pixel holds the upper-left source pixel of
+  its block, so its value is placed at that source pixel's centre, not at the
+  overview pixel's own centre. An overview is a sparser set of the same
+  samples, not an average.
 - **WGS84 only for query boxes and tile extents.** The STAC API wants a WGS84
   `bbox`, so swisstopo's published *approximate* LV95↔WGS84 formulas build a
   padded box, and the extent of a swissBUILDINGS3D tile
@@ -130,7 +134,7 @@ terrain) implements the same interfaces. Only Switzerland is implemented here.
   preflight (Node, Deno, Bun), never from a browser or web worker. No
   identifying header is ever sent.
 
-## Services used (checked live 2026-11-15)
+## Services used (checked live 2026-11-15; later additions carry their own date)
 
 | Purpose | Endpoint |
 |---|---|
@@ -148,6 +152,7 @@ Findings from that check:
 - `identify` paging with `offset` returned overlapping pages, so the client splits cells instead of paging.
 - SearchServer drops `x`/`y` when `returnGeometry=false`. With `sr=2056` it also puts the northing in `x` and the easting in `y`; the client assigns them by value range.
 - The overland-flow hazard map (`ch.bafu.gefaehrdungskarte-oberflaechenabfluss`) is raster only: WMTS and WMS, no `identify`.
+- Checked again 2026-12-13: the MeteoSwiss hail hazard maps (`ch.meteoschweiz.hagelgefaehrdung-korngroesse_{10,20,50,100}_jahre`) and FOEN flood statistics (`ch.bafu.hydrologie-hochwasserstatistik`) are in both capabilities documents and answer GetMap and WMTS tiles. `ch.bafu.gefahren-basiskarte` is not in either, so it has no descriptor.
 
 ## ÖREB service table
 
@@ -162,18 +167,33 @@ ZG, SH and JU, so it is not used. 25 cantons are **verified** on 2026-11-15.
 but it timed out from the checking host. Every entry carries its own
 verification state and date.
 
+## Zurich zoning
+
+`zurichZoningAtPoint(x, y)` reads the canton of Zurich's ÖREB cadastre WFS
+(`ms:nutzungsplanung`, `ms:laermempfindlichkeitsstufen`, checked 2026-12-13)
+and returns every zone and noise sensitivity level whose polygon contains the
+point: code, name, cantonal type, legal status, and the limits the
+municipality recorded. The cadastre also stores 0 where a zone sets no value,
+so 0 means "0 or not set". Features it cannot test against the point are
+counted in `untestedFeatures`. A truncated WFS answer throws, and so does one
+in another CRS. This is cadastre content, not a legally binding extract.
+
 ## Licence and attribution
 
-Read on 2026-11-15. `attributionFor(id)` / `DATASETS` expose the same data at
+Read on 2026-11-15 unless a row gives another date. `attributionFor(id)` / `DATASETS` expose the same data at
 runtime, and each result carries its entries in `attribution`.
 
 | Dataset | Show | Terms | Source |
 |---|---|---|---|
 | swissALTI3D, swissBUILDINGS3D 3.0, swissTLM3D, national map, hillshade, search | `© swisstopo` | swisstopo OGD: use, distribute, process and use commercially; a source reference is mandatory | [swisstopo OGD terms](https://www.swisstopo.admin.ch/en/terms-of-use-free-geodata-and-geoservices); swissALTI3D geocat "Opendata BY"; swissTLM3D geocat "Freie Nutzung. Quellenangabe ist Pflicht." |
 | SWISSIMAGE | `© CNES, Spot Image, swisstopo, NPOC`: the **layer-level** text from the api3 layer configuration. The product page gives the source line per vintage and is authoritative: <https://www.swisstopo.admin.ch/en/orthoimage-swissimage-10> | swisstopo OGD as above | same |
+| VECTOR25 hedges and trees (`ch.swisstopo.vec25-heckenbaeume`) | `© swisstopo` | swisstopo OGD as above. Geocat states only the restriction code "license"; data status 1998-2006 (api3 legend, read 2026-12-13) | geocat 664aacf5-91f8-43b1-a6b4-f01eca6cc082 |
 | Building register (GWR, `ch.bfs.gebaeude_wohnungs_register`) | `© FSO, ...` | Opendata BY: open use, must provide the source. Only access-level A attributes are public (Art. 16 VGWR) | geocat 56553efe-4a2c-449d-93ba-cf7edd518d56 |
 | Overland-flow hazard map (FOEN) | `© FOEN` | Opendata OPEN: open use | geocat 6b59f9ee-9e5f-4b12-86cf-f8afb539ae5d |
+| Hail hazard maps (MeteoSwiss), read 2026-12-13 | `© MeteoSwiss` | Opendata OPEN: open use. The SIA 261/1 (2020) hail-zone map stays normative | geocat [10-year](https://www.geocat.ch/geonetwork/srv/eng/catalog.search#/metadata/57bfd8dd-5385-4bab-956d-3757d53027f5), [20-year](https://www.geocat.ch/geonetwork/srv/eng/catalog.search#/metadata/ef2ec7f4-0c37-4fa0-8794-aac151342ed2), [50-year](https://www.geocat.ch/geonetwork/srv/eng/catalog.search#/metadata/6a87d3b6-aec7-4905-94b9-894fb20bb6af), [100-year](https://www.geocat.ch/geonetwork/srv/eng/catalog.search#/metadata/f4339ba8-1421-4fb9-8d41-3650bb873a84) |
+| Flood statistics (FOEN), read 2026-12-13 | `© FOEN` | Opendata OPEN: open use | geocat 74936192-7935-4686-86ad-c7c795d31b44 |
 | ÖREB availability register | `© swisstopo` | "Keine Einschränkung" | geocat fb60594e-2b16-45af-9bc0-b444035070f5 |
+| Zurich ÖREB cadastre WFS | `© Geoinformation Kanton Zürich (GIS-ZH)` | **Not verified.** The WFS capabilities say Fees `none` and AccessConstraints `none`; no terms page was read | WFS capabilities, 2026-12-13 |
 | Cadastral web map (parcels) | `© Cadastral surveying (CS) and the cantons` | **Not verified.** Geocat points to `http://www.cadastre.ch/cwm`, which returned 404. The cantons own the data; check the canton's terms before redistributing parcel geometry | geocat cf93dfb6-ffff-43ce-bd9b-271baba2d217 |
 
 The swisstopo terms also name datasets that need a different source line than

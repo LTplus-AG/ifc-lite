@@ -11,11 +11,12 @@
  * what did or didn't change. `verifyCertificate` never trusts the
  * certificate's own numbers — it re-derives every referenced hash from a
  * caller-supplied `resolver` (an async `nodeId -> payload` lookup) via
- * {@link hashResolvedNode} and fails on any mismatch, tampered claim, or
- * trust-root mismatch.
+ * `hashResolvedNode` (node-hash.ts) and fails on any mismatch, tampered
+ * claim, or trust-root mismatch.
  */
 
-import { hashResolvedNode, type ResolvedNode } from './node-hash.js';
+import type { ResolvedNode } from './node-hash.js';
+import { fail, verifyClaim, verifyNodeRef } from './certificate-claims.js';
 
 export const CERTIFICATE_VERSION = 'node-hash-v0';
 
@@ -48,11 +49,6 @@ export interface HashEqualityClaim {
  *  `net-volume` and `element-count` read fixed property names (`NetVolume`,
  *  `ElementCount`); `property-numeric` reads the claim's own `property`. */
 export type ScalarMetric = 'net-volume' | 'element-count' | 'property-numeric';
-
-const METRIC_PROPERTY_NAME: Record<Exclude<ScalarMetric, 'property-numeric'>, string> = {
-  'net-volume': 'NetVolume',
-  'element-count': 'ElementCount',
-};
 
 /** A registered scalar metric moved from `before` to `after` by exactly
  *  `delta`. Per decision Q3 (2026-07-24) the node bindings are MANDATORY: a
@@ -88,7 +84,7 @@ export type Claim = SubtreeUntouchedClaim | HashEqualityClaim | ScalarDeltaClaim
  *  that accepts `[{alg: 'not-ed25519'}, {}, null]` today is a field M4 inherits
  *  full of garbage, and "the verifier ignores it" is exactly the reasoning that
  *  makes a downgrade look harmless. */
-export interface CertificateSignature {
+interface CertificateSignature {
   alg: 'ed25519';
   key: string;
   sig: string;
@@ -258,108 +254,6 @@ export interface VerificationFailure {
 }
 
 export type VerificationResult = VerificationOk | VerificationFailure;
-
-function fail(reason: string, details?: unknown): VerificationFailure {
-  return { ok: false, reason, details };
-}
-
-async function verifyNodeRef(
-  ref: NodeRef,
-  resolver: NodeResolver,
-  where: string,
-): Promise<VerificationFailure | undefined> {
-  const resolved = await resolver(ref.nodeId);
-  if (!resolved) return fail(`unresolvable-node`, { where, nodeId: ref.nodeId });
-  const recomputed = await hashResolvedNode(resolved);
-  if (recomputed !== ref.hash) {
-    return fail('hash-mismatch', { where, nodeId: ref.nodeId, expected: ref.hash, actual: recomputed });
-  }
-  return undefined;
-}
-
-function extractMetric(resolved: ResolvedNode, claim: ScalarDeltaClaim): number | undefined {
-  if (resolved.kind !== 'property-set') return undefined;
-  const propertyName =
-    claim.metric === 'property-numeric'
-      ? claim.property
-      : METRIC_PROPERTY_NAME[claim.metric];
-  if (!propertyName) return undefined;
-  const prop = resolved.payload.properties.find((p) => p.name === propertyName);
-  // Non-finite resolved values are rejected the same way as non-numeric ones:
-  // a NaN metric would make every |actual - expected| comparison false.
-  return typeof prop?.value === 'number' && Number.isFinite(prop.value) ? prop.value : undefined;
-}
-
-async function verifyClaim(claim: Claim, resolver: NodeResolver): Promise<VerificationFailure | undefined> {
-  if (claim.type === 'subtree-untouched') {
-    for (const ref of claim.nodes) {
-      const failure = await verifyNodeRef(ref, resolver, 'claim:subtree-untouched');
-      if (failure) return failure;
-    }
-    return undefined;
-  }
-
-  if (claim.type === 'hash-equality') {
-    if (claim.a.hash !== claim.b.hash) {
-      return fail('claim-hash-equality-not-equal', { a: claim.a, b: claim.b });
-    }
-    const failureA = await verifyNodeRef(claim.a, resolver, 'claim:hash-equality:a');
-    if (failureA) return failureA;
-    const failureB = await verifyNodeRef(claim.b, resolver, 'claim:hash-equality:b');
-    if (failureB) return failureB;
-    return undefined;
-  }
-
-  // scalar-delta
-  // Deserialized certificates bypass createCertificate's validation, so the
-  // verifier re-checks finiteness itself: with NaN (or Infinity - Infinity)
-  // every `> 1e-9` tolerance below evaluates false and a meaningless claim
-  // would verify.
-  if (
-    !Number.isFinite(claim.before) ||
-    !Number.isFinite(claim.after) ||
-    !Number.isFinite(claim.delta)
-  ) {
-    return fail('claim-scalar-delta-non-finite', {
-      before: claim.before,
-      after: claim.after,
-      delta: claim.delta,
-    });
-  }
-  const expectedDelta = claim.after - claim.before;
-  if (Math.abs(expectedDelta - claim.delta) > 1e-9) {
-    return fail('claim-scalar-delta-arithmetic', {
-      before: claim.before,
-      after: claim.after,
-      delta: claim.delta,
-      expectedDelta,
-    });
-  }
-  // Bindings are mandatory (decision Q3) — no branch for their absence.
-  const before = await resolver(claim.beforeNodeId);
-  if (!before) return fail('unresolvable-node', { where: 'claim:scalar-delta:before', nodeId: claim.beforeNodeId });
-  const beforeValue = extractMetric(before, claim);
-  if (beforeValue === undefined || Math.abs(beforeValue - claim.before) > 1e-9) {
-    return fail('claim-scalar-delta-before-mismatch', {
-      nodeId: claim.beforeNodeId,
-      metric: claim.metric,
-      expected: claim.before,
-      actual: beforeValue,
-    });
-  }
-  const after = await resolver(claim.afterNodeId);
-  if (!after) return fail('unresolvable-node', { where: 'claim:scalar-delta:after', nodeId: claim.afterNodeId });
-  const afterValue = extractMetric(after, claim);
-  if (afterValue === undefined || Math.abs(afterValue - claim.after) > 1e-9) {
-    return fail('claim-scalar-delta-after-mismatch', {
-      nodeId: claim.afterNodeId,
-      metric: claim.metric,
-      expected: claim.after,
-      actual: afterValue,
-    });
-  }
-  return undefined;
-}
 
 /**
  * Verify a certificate against a live `resolver`. Fails on:

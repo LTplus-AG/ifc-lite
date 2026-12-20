@@ -3,6 +3,11 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { PublicSharingConsent, ReportSession, UploadInput } from '@ifc-lite/report-contract';
+import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Input } from '@/components/ui/input';
+import { Radio } from '@/components/ui/radio';
+import { Textarea } from '@/components/ui/textarea';
 import { useTranslation } from '@/i18n';
 import type { ReportContext } from '@/lib/error-reports/context';
 export interface AttachmentChoice {
@@ -42,23 +47,30 @@ export function validAttachment(choice: AttachmentChoice, session: ReportSession
 export function ReportAttachment({ context, session, value, onChange }: { context: ReportContext; session: ReportSession; value: AttachmentChoice; onChange: (next: AttachmentChoice) => void }) {
   const { t } = useTranslation();
   const patch = (next: Partial<AttachmentChoice>) => onChange({ ...value, ...next });
+  const chooseFile = (file: File | undefined) => patch({
+    file,
+    uploadConsent: false,
+    publicConfirmed: false,
+    publicPrivacyConfirmed: false,
+    publicCopiesConfirmed: false,
+  });
   return <fieldset className="space-y-3 rounded border p-3">
     <legend>{t('errorReport.attachment')}</legend>
-    {context.sourceFile && <label className="block"><input type="checkbox" checked={value.file === context.sourceFile} onChange={event => patch({ file: event.target.checked ? context.sourceFile : undefined, uploadConsent: false, publicConfirmed: false, publicPrivacyConfirmed: false, publicCopiesConfirmed: false })} /> {t('errorReport.useSource')}</label>}
-    <label className="block">{t('errorReport.chooseFile')}<input className="block w-full" type="file" accept=".ifc,.ifczip,.ifcx" onChange={event => patch({ file: event.target.files?.[0], uploadConsent: false, publicConfirmed: false, publicPrivacyConfirmed: false, publicCopiesConfirmed: false })} /></label>
+    {context.sourceFile && <Checkbox label={t('errorReport.useSource')} checked={value.file === context.sourceFile} onCheckedChange={checked => chooseFile(checked ? context.sourceFile : undefined)} />}
+    <label className="block">{t('errorReport.chooseFile')}<Input className="min-w-0" type="file" accept=".ifc,.ifczip,.ifcx" onChange={event => chooseFile(event.target.files?.[0])} /></label>
     {value.file && (value.file.size < 1 || value.file.size > session.limits.maxFileBytes || !/\.(ifc|ifczip|ifcx)$/i.test(value.file.name)) && <p role="alert">{t('errorReport.invalidFile', { bytes: session.limits.maxFileBytes })}</p>}
     {value.file && <>
       <p className="break-all">{t('errorReport.source', { name: value.file.name, size: value.file.size })}</p>
-      <button type="button" className="rounded border px-2 py-1" onClick={() => onChange({ ...emptyAttachment })}>{t('errorReport.removeModel')}</button>
-      <label className="block"><input type="radio" name="model-visibility" checked={value.visibility === 'private'} onChange={() => patch({ visibility: 'private', publicConfirmed: false, publicPrivacyConfirmed: false, publicCopiesConfirmed: false })} /> {t('errorReport.private')}</label>
-      <label className="block"><input type="radio" name="model-visibility" disabled={!session.storage.publicSharingEnabled} checked={value.visibility === 'public'} onChange={() => patch({ visibility: 'public', confidentiality: 'none', accepted: false, publicConfirmed: false, publicPrivacyConfirmed: false, publicCopiesConfirmed: false })} /> {t('errorReport.public')}</label>
+      <Button type="button" variant="outline" size="sm" className="h-auto min-h-8 whitespace-normal" onClick={() => onChange({ ...emptyAttachment })}>{t('errorReport.removeModel')}</Button>
+      <label className="block"><Radio name="model-visibility" checked={value.visibility === 'private'} onChange={() => patch({ visibility: 'private', publicConfirmed: false, publicPrivacyConfirmed: false, publicCopiesConfirmed: false })} /> {t('errorReport.private')}</label>
+      <label className="block"><Radio name="model-visibility" disabled={!session.storage.publicSharingEnabled} checked={value.visibility === 'public'} onChange={() => patch({ visibility: 'public', confidentiality: 'none', accepted: false, publicConfirmed: false, publicPrivacyConfirmed: false, publicCopiesConfirmed: false })} /> {t('errorReport.public')}</label>
       {!session.storage.publicSharingEnabled && <p>{t('errorReport.publicUnavailable')}</p>}
       <p>{t(value.visibility === 'private' ? 'errorReport.privateHelp' : 'errorReport.publicHelp')}</p>
       {value.visibility === 'public' && <>
         {!validPublicFile(value.file, session) && <p role="alert">{t('errorReport.publicFileLimit')}</p>}
-        <label className="block"><input type="checkbox" checked={value.publicConfirmed} onChange={event => patch({ publicConfirmed: event.target.checked })} /> {t('errorReport.publicConsent')}</label>
-        <label className="block"><input type="checkbox" checked={value.publicPrivacyConfirmed} onChange={event => patch({ publicPrivacyConfirmed: event.target.checked })} /> {t('errorReport.publicPrivacyConsent')}</label>
-        <label className="block"><input type="checkbox" checked={value.publicCopiesConfirmed} onChange={event => patch({ publicCopiesConfirmed: event.target.checked })} /> {t('errorReport.publicCopiesConsent')}</label>
+        <Checkbox label={t('errorReport.publicConsent')} checked={value.publicConfirmed} onCheckedChange={checked => patch({ publicConfirmed: checked })} />
+        <Checkbox label={t('errorReport.publicPrivacyConsent')} checked={value.publicPrivacyConfirmed} onCheckedChange={checked => patch({ publicPrivacyConfirmed: checked })} />
+        <Checkbox label={t('errorReport.publicCopiesConsent')} checked={value.publicCopiesConfirmed} onCheckedChange={checked => patch({ publicCopiesConfirmed: checked })} />
       </>}
       {value.visibility === 'private' && <>
         <label className="block">{t('errorReport.nda')}<select className="block w-full border bg-background" value={value.confidentiality} onChange={event => {
@@ -73,12 +85,16 @@ export function ReportAttachment({ context, session, value, onChange }: { contex
       </>}
       {value.confidentiality === 'standard' && <>
         <pre className="max-h-48 overflow-auto whitespace-pre-wrap border p-2">{session.agreement.text}</pre>
-        <label className="block">{t('errorReport.signer')}<input className="block w-full border bg-background" maxLength={200} autoComplete="name" value={value.signerName} onChange={event => patch({ signerName: event.target.value })} /></label>
-        <label className="block">{t('errorReport.email')}<input className="block w-full border bg-background" type="email" maxLength={254} autoComplete="email" value={value.signerEmail} onChange={event => patch({ signerEmail: event.target.value })} /></label>
-        <label className="block">{t('errorReport.organization')}<input className="block w-full border bg-background" maxLength={200} autoComplete="organization" value={value.organization} onChange={event => patch({ organization: event.target.value })} /></label>
-        <label className="block"><input type="checkbox" checked={value.accepted} onChange={event => patch({ accepted: event.target.checked })} /> {t('errorReport.accept')}</label>
+        <label className="block">{t('errorReport.signer')}<Input className="bg-background" maxLength={200} autoComplete="name" value={value.signerName} onChange={event => patch({ signerName: event.target.value })} /></label>
+        <label className="block">{t('errorReport.email')}<Input className="bg-background" type="email" maxLength={254} autoComplete="email" value={value.signerEmail} onChange={event => patch({ signerEmail: event.target.value })} /></label>
+        <label className="block">{t('errorReport.organization')}<Input className="bg-background" maxLength={200} autoComplete="organization" value={value.organization} onChange={event => patch({ organization: event.target.value })} /></label>
+        <Checkbox label={t('errorReport.accept')} checked={value.accepted} onCheckedChange={checked => patch({ accepted: checked })} />
       </>}
-      {value.confidentiality === 'custom' ? <label className="block">{t('errorReport.customContact')}<textarea className="block w-full border bg-background" maxLength={4000} value={value.customMessage} onChange={event => patch({ customMessage: event.target.value })} /></label> : <label className="block"><input type="checkbox" checked={value.uploadConsent} onChange={event => patch({ uploadConsent: event.target.checked })} /> {t('errorReport.uploadConsent')}</label>}
+      {value.confidentiality === 'custom' ? (
+        <label className="block">{t('errorReport.customContact')}<Textarea className="bg-background" maxLength={4000} value={value.customMessage} onChange={event => patch({ customMessage: event.target.value })} /></label>
+      ) : (
+        <Checkbox label={t('errorReport.uploadConsent')} checked={value.uploadConsent} onCheckedChange={checked => patch({ uploadConsent: checked })} />
+      )}
       <p>{t('errorReport.hosting', { provider: session.storage.provider, location: session.storage.location })}</p>
       <p>{session.storage.backupDisclosure}</p>
       <p>{t('errorReport.deletion', { days: session.storage.deletionDays })}</p>

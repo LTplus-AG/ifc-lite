@@ -252,7 +252,7 @@ pub(super) fn resolve_object_placement(
     decoder: &mut EntityDecoder,
     unit_scale: f64,
 ) -> Transform2D {
-    let Some(attr) = entity.get(5) else {
+    let Some(attr) = entity.get(slot::IfcProduct::OBJECT_PLACEMENT.index()) else {
         return Transform2D::identity();
     };
     if attr.is_null() {

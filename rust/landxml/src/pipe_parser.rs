@@ -3,12 +3,12 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 use crate::{
-    xml::{attr, drive, error, normalize_encoding, Attributes, Budget, Cx, Element, FamilyHandler, Meter, Result},
+    xml::{attr, drive, error, normalize_encoding, properties, Attributes, Budget, Cx, Element, FamilyHandler, Meter, Result},
     LandXmlCancellation, LandXmlDiagnosticCode as Code, LandXmlLimits, LandXmlPipeNetworkDocument,
     LandXmlSourceId,
 };
 pub(crate) use state::PipeHandler;
-use state::{properties, FeatureBuilder, NetworkBuilder};
+use state::{FeatureBuilder, NetworkBuilder};
 use std::collections::{HashMap, HashSet};
 mod convert;
 mod driver;

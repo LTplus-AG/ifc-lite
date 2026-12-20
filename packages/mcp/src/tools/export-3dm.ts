@@ -8,7 +8,8 @@ import { validateInput } from '../validate.js';
 import type { Tool } from './types.js';
 import { withIfcBytes, refusingEmpty } from './export-source.js';
 import { okResult, resolveModel, fmtInt } from './util.js';
-import { resolveSafePath, writeOutputFile } from '../safe-path.js';
+import { resolveSafePath } from '../safe-path.js';
+import { writeOutputFile } from '../safe-write.js';
 import { FILE_WRITE } from './annotations.js';
 
 const EMPTY_3DM = '3DM export produced 0 meshes - the model has no exportable render geometry.';
@@ -51,7 +52,7 @@ export const export3dmTool: Tool = {
       const scene = await withIfcBytes(m, bytes => exportRhinoScene(bytes, options as RhinoSceneExportOptions));
       return writeRhino3dm(scene, { version: version as Rhino3dmVersion | undefined });
     }, r => r.objectCount, EMPTY_3DM);
-    await writeOutputFile(filePath, data);
+    await writeOutputFile(filePath, data, ctx);
     return okResult(`Wrote ${fmtInt(data.length)} bytes to ${filePath}.`, {
       filePath, bytes: data.length, objects: objectCount, warnings,
     });

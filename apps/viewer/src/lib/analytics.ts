@@ -15,6 +15,7 @@ import {
 import { scrubEvent } from './analytics-scrub.js';
 import { createAnalyticsStarter, createHeldAnalytics, listenForUncaught, posthogInitConfig, sendAsUnhandled } from './analytics-start.js';
 import { scrubUiEvent, type UiEventName, type UiEventProperties } from './analytics-ui-events.js';
+import { scrubRenderEvent } from './analytics-render-events.js';
 import { scrubExportEvent, type ExportCompletedProperties } from './analytics-export-events.js';
 import { CAPTURE_DEVICE_EVENT, CAPTURE_LOAD_EVENT, scrubCaptureEvent, type CaptureDeviceProperties, type CaptureLoadProperties } from './analytics-capture-events.js';
 import { shouldSuppressWasmSkewNoise } from './wasm-version-skew.js';
@@ -30,8 +31,7 @@ export const beforeSend = <
   if (shouldSuppressWasmSkewNoise(event)) return null;
   if (shouldSuppressChunkSkewNoise(event)) return null;
   if (shouldSuppressForeignScriptNoise(event)) return null;
-  // UI interaction (#5618) and Gaussian capture (#8568) events keep only their declared properties.
-  return scrubEvent(scrubExportEvent(scrubCaptureEvent(scrubUiEvent(event))));
+  return scrubEvent(scrubRenderEvent(scrubExportEvent(scrubCaptureEvent(scrubUiEvent(event)))));
 };
 
 // PostHog's own `DOMExceptionCoercer` (posthog-js -> @posthog/core) does
@@ -78,8 +78,8 @@ export function ensureCapturableStack(err: unknown): unknown {
   // V8 only: drops this function's own frame so the top of the synthesized
   // stack is the real caller. A no-op (and harmless) everywhere else — those
   // engines already excluded native-call frames from `new Error()`'s capture.
-  const capture = (Error as unknown as { captureStackTrace?: (target: object, ctor: unknown) => void }).captureStackTrace;
-  if (typeof capture === 'function') capture(withStack, ensureCapturableStack);
+  const capture: unknown = Reflect.get(Error, 'captureStackTrace');
+  if (typeof capture === 'function') Reflect.apply(capture, Error, [withStack, ensureCapturableStack]);
   return withStack;
 }
 

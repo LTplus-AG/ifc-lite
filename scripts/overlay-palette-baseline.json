@@ -1,11 +1,1 @@
-{
-  "hexOrRgb:apps/viewer/src/components/viewer/BasepointOverlay.tsx": 6,
-  "hexOrRgb:apps/viewer/src/components/viewer/tools/ZoneOverlay.tsx": 11,
-  "hexOrRgb:apps/viewer/src/components/viewer/ViewportContainer.tsx": 1,
-  "purpleFamily:apps/viewer/src/components/viewer/layers/LayersPanel.tsx": 5,
-  "purpleFamily:apps/viewer/src/components/viewer/PropertyEditor.tsx": 12,
-  "zIndex:apps/viewer/src/components/viewer/tools/GizmoOverlay.tsx": 1,
-  "zIndex:apps/viewer/src/components/viewer/tools/WallEndpointOverlay.tsx": 1,
-  "zIndex:apps/viewer/src/components/viewer/tools/ZoneOverlay.tsx": 1,
-  "zIndex:apps/viewer/src/components/viewer/ViewportContainer.tsx": 4
-}
+{}

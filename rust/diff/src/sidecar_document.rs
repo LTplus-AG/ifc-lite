@@ -4,6 +4,7 @@
 //! Creation, parsing, validation and serialization of lossless sidecar documents.
 use std::collections::HashSet;
 use std::fmt;
+mod claims;
 use crate::sidecar_value::{DocumentValue as Value, JsString};
 use crate::sidecar_json;
 pub use crate::sidecar_parse::parse_ordered_json;
@@ -52,8 +53,63 @@ fn select(value: &Value, required: &[&str], optional: &[&str]) -> Value {
     Value::Object(fields)
 }
 fn key(value: &Value) -> &[u16] { value.as_string().map(JsString::units).unwrap_or(&[]) }
-fn keys(value: &Value) -> Vec<Vec<u16>> {
-    value.as_array().into_iter().flatten().map(|item| key(item).to_vec()).collect()
+/// JavaScript truthiness, as the creators test `if (entry.shares)`.
+fn truthy(value: &Value) -> bool {
+    match value {
+        Value::Null | Value::Bool(false) => false,
+        Value::Number(n) => *n != 0.0 && !n.is_nan(),
+        Value::String(s) => !s.is_empty(),
+        _ => true,
+    }
+}
+/// The items `[...value]` yields: array elements, or a string's code points
+/// (a lone surrogate is one item). `None` where spread would throw; callers
+/// keep such a value for validation to reject.
+fn spread(value: &Value) -> Option<Vec<Value>> {
+    match value {
+        Value::Array(items) => Some(items.clone()),
+        Value::String(text) => {
+            let units = text.units();
+            let mut items = vec![];
+            let mut at = 0;
+            while at < units.len() {
+                let pair = (0xd800..0xdc00).contains(&units[at])
+                    && units.get(at + 1).is_some_and(|next| (0xdc00..0xe000).contains(next));
+                let end = at + if pair { 2 } else { 1 };
+                items.push(Value::String(JsString::from_units(units[at..end].to_vec())));
+                at = end;
+            }
+            Some(items)
+        }
+        _ => None,
+    }
+}
+fn spread_or_keep(value: &Value) -> Value { spread(value).map_or_else(|| value.clone(), Value::Array) }
+/// The creators' entry projection: lineage copies its lists by spread and
+/// keeps `shares` only when truthy, as `diffCreateSidecarValue` does (#14048).
+fn normalize_entry(entry: &Value, lineage: bool) -> Value {
+    if !lineage { return select(entry, &["base", "here", "reason"], &[]); }
+    let mut fields = vec![
+        ("base".into(), spread_or_keep(&entry["base"])),
+        ("head".into(), spread_or_keep(&entry["head"])),
+        ("relation".into(), entry["relation"].clone()),
+        ("reason".into(), entry["reason"].clone()),
+    ];
+    if truthy(&entry["shares"]) { fields.push(("shares".into(), spread_or_keep(&entry["shares"]))); }
+    Value::Object(fields)
+}
+/// `[...new Set(init.deleted ?? [])]` before sorting: strings are unique by
+/// code units. A value spread cannot iterate is kept for validation to reject.
+fn deleted_keys(value: &Value) -> Value {
+    let items = match value {
+        Value::Null => vec![],
+        _ => match spread(value) { Some(items) => items, None => return value.clone() },
+    };
+    let mut seen = HashSet::new();
+    let mut deleted: Vec<_> = items.into_iter()
+        .filter(|v| v.as_string().is_none_or(|s| seen.insert(s.clone()))).collect();
+    deleted.sort_by(|a, b| key(a).cmp(key(b)));
+    Value::Array(deleted)
 }
 /// Native scalar callers retain the existing input and error types.
 pub fn create_sidecar(init: &serde_json::Value, kind: SidecarKind, valid_date: impl Fn(&str) -> bool) -> Result<Value, String> {
@@ -65,20 +121,7 @@ pub fn create_sidecar_document(init: &Value, kind: SidecarKind, valid_date: impl
     let Some(input) = init["entries"].as_array() else {
         return Err(SidecarDocumentError { message: format!("Invalid {} sidecar: entries must be an array", kind.label()).into() });
     };
-    let mut seen = HashSet::new();
-    let mut entries = vec![];
-    for entry in input {
-        // Structural tuples retain field/array boundaries and lossless UTF-16
-        // keys, including delimiter code units (#8088). Provenance is first-wins.
-        let signature = if lineage {
-            (key(&entry["relation"]).to_vec(), keys(&entry["base"]), keys(&entry["head"]))
-        } else {
-            (key(&entry["base"]).to_vec(), vec![key(&entry["here"]).to_vec()], vec![])
-        };
-        if !seen.insert(signature) { continue; }
-        entries.push(if lineage { select(entry, &["base", "head", "relation", "reason"], &["shares"]) }
-            else { select(entry, &["base", "here", "reason"], &[]) });
-    }
+    let mut entries = claims::unique_entries(input, lineage);
     entries.sort_by(|a, b| {
         let (ab, bb, ah, bh) = if lineage { (&a["base"][0], &b["base"][0], &a["head"][0], &b["head"][0]) }
             else { (&a["base"], &b["base"], &a["here"], &b["here"]) };
@@ -91,13 +134,7 @@ pub fn create_sidecar_document(init: &Value, kind: SidecarKind, valid_date: impl
         ("head".into(), select(&init["head"], &["hash"], &["path"])),
         ("entries".into(), Value::Array(entries)),
     ];
-    if lineage {
-        let mut seen = HashSet::new();
-        let mut deleted: Vec<_> = init["deleted"].as_array().into_iter().flatten()
-            .filter(|v| v.as_string().is_none_or(|s| seen.insert(s.clone()))).cloned().collect();
-        deleted.sort_by(|a, b| key(a).cmp(key(b)));
-        fields.push(("deleted".into(), Value::Array(deleted)));
-    }
+    if lineage { fields.push(("deleted".into(), deleted_keys(&init["deleted"]))); }
     for field in ["created", "keyProperty"] { if let Some(value) = init.get(field) { fields.push((field.into(), value.clone())); } }
     let result = Value::Object(fields);
     validate(&result, kind, valid_date)?;

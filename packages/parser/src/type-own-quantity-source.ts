@@ -2,13 +2,15 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { EntityExtractor } from './entity-extractor.js';
-import { extractCurrentTypeQuantities } from './current-type-quantities.js';
-import { effectiveMetadataRecord, type MetadataReadView } from './effective-metadata-record.js';
 import { RelationshipType } from '@ifc-lite/data';
+import { hasDanglingDefinedTarget, relatedQuantitySetIds } from './defined-set-order.js';
+import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
+import { EntityExtractor } from './entity-extractor.js';
+import { readCurrentTypeQuantities } from './current-type-quantities.js';
+import { effectiveMetadataRecord, type MetadataReadView } from './effective-metadata-record.js';
 import type { IfcDataStore } from './columnar-parser.js';
-import { readQuantitySet, readQuantitySetRecord, type CollectedQuantity, type QuantityEntityReader } from './quantity-collect.js';
-import { appendSetsFromSecondSource, setIdentityKey } from './property-set-merge.js';
+import { sourceQuantityRead, type QuantityReadContext, MissingQuantityChild, type GroupReader, readQuantitySet, readQuantitySetRecord, type CollectedQuantity, type QuantityEntityReader } from './quantity-collect.js';
+import { appendRelatedQuantitySets, ownedGroupReader, setIdentityKey } from './property-set-merge.js';
 import type { TypeQuantityInfo } from './on-demand-extractors.js';
 import { getInheritanceChain } from './ifc-schema.js';
 import { resolveUnitByRef } from './project-units.js';
@@ -23,14 +25,15 @@ import { positionalMetadataValue } from './metadata-edit-value.js';
 export function extractQsetsFromIds(
     store: IfcDataStore,
     extractor: EntityExtractor,
-    qsetIds: number[]
+    qsetIds: number[],
+    onComplex?: GroupReader,
+    context?: QuantityReadContext,
 ): Array<{ name: string; globalId?: string; quantities: CollectedQuantity[] }> {
     const result: Array<{ name: string; globalId?: string; quantities: Array<CollectedQuantity & { explicitUnitType?: string }> }> = [];
 
     for (const qsetId of qsetIds) {
-        // @raw-entity-enumeration-ok one requested quantity-set id is decoded from its source STEP span
-        const qsetRef = store.entityIndex.byId.get(qsetId);
-        if (!qsetRef) continue;
+        const qsetRef = getEntityRefFromStore(store, qsetId);
+        if (!qsetRef) { context?.onMissingMember?.(qsetId); continue; }
 
         // Only extract IFCELEMENTQUANTITY entities (skip property sets etc.)
         if (qsetRef.type.toUpperCase() !== 'IFCELEMENTQUANTITY') continue;
@@ -40,7 +43,7 @@ export function extractQsetsFromIds(
         // source suppressing a populated same-identity set from another, since
         // `extractTypeQuantitiesOnDemand` still dedups NAMED sets by
         // `(name, globalId)` identity (see {@link appendSetsFromSecondSource}).
-        const qset = readQuantitySet(store, extractor, qsetRef);
+        const qset = readQuantitySet(store, extractor, qsetRef, onComplex, context);
         if (qset) result.push(qset);
     }
 
@@ -63,21 +66,27 @@ export function extractTypeQuantitiesOnDemand(
     entityId: number,
     view?: MetadataReadView,
 ): TypeQuantityInfo | null {
-    if (view && store.source?.length) return extractCurrentTypeQuantities(store, entityId, view);
-    if (!store.relationships) return null;
+    return readTypeQuantitiesForElement(store, entityId, view).quantities;
+}
 
-    const typeIds = store.relationships.getRelated(entityId, RelationshipType.DefinesByType, 'inverse');
-    if (typeIds.length === 0) return null;
-
-    const typeId = typeIds[0];
-    // @raw-entity-enumeration-ok the assigned source type comes from this relationship lookup
-    const typeRef = store.entityIndex.byId.get(typeId);
-    if (!typeRef || !store.source?.length) return null;
-    const typeEntity = new EntityExtractor(store.source).extractEntity(typeRef);
-    const typeName = typeEntity && typeof typeEntity.attributes?.[2] === 'string'
-        ? typeEntity.attributes[2] : typeRef.type;
-    const quantities = extractTypeEntityOwnQuantities(store, typeId);
-    return quantities.length ? { typeName, typeId, quantities } : null;
+/** Read type-level quantities for an element; `refused` reports a read that could not establish the type's quantities. */
+export function readTypeQuantitiesForElement(
+    store: IfcDataStore, entityId: number, view?: MetadataReadView,
+): { quantities: TypeQuantityInfo | null; refused: boolean } {
+    if (view && store.source?.length) {
+        const result = readCurrentTypeQuantities(store, entityId, view);
+        return { quantities: result.value, refused: result.status !== 'available' };
+    }
+    const typeId = store.relationships?.getRelated(entityId, RelationshipType.DefinesByType, 'inverse')[0];
+    if (typeId === undefined) return { quantities: null, refused: false };
+    let refused = false;
+    try {
+        const quantities = sourceTypeQuantities(store, typeId, () => { refused = true; });
+        return { quantities, refused };
+    } catch (error) {
+        if (!(error instanceof MissingQuantityChild)) throw error;
+        return { quantities: sourceTypeQuantities(store, typeId), refused: true };
+    }
 }
 
 /** Canonical source quantity sets for a selected type object or a native writer's base (#7355). */
@@ -87,36 +96,56 @@ export function extractTypeEntityOwnQuantities(
     view?: MetadataReadView,
 ): Array<{ name: string; globalId?: string; quantities: Array<CollectedQuantity & { explicitUnitType?: string }> }> {
     if (view) return currentTypeOwnQuantities(store, typeId, view);
-    // @raw-entity-enumeration-ok point lookup for the caller's selected source type
-    const typeRef = store.entityIndex.byId.get(typeId);
-    if (!typeRef || !store.source?.length || !getInheritanceChain(typeRef.type).includes('IfcTypeObject')) return [];
+    return sourceTypeQuantities(store, typeId)?.quantities ?? [];
+}
+
+function sourceTypeQuantities(
+    store: IfcDataStore, typeId: number, onMissingMember?: () => void,
+): TypeQuantityInfo | null {
+    const typeRef = getEntityRefFromStore(store, typeId);
+    if (!store.source?.length) return null;
+    if (!typeRef || !getInheritanceChain(typeRef.type).includes('IfcTypeObject')) {
+        onMissingMember?.();
+        return null;
+    }
     const extractor = new EntityExtractor(store.source);
     const typeEntity = extractor.extractEntity(typeRef);
     const allQsets: Array<{ name: string; globalId?: string; quantities: CollectedQuantity[] }> = [];
     const seenQsetKeys = new Set<string>();
+    const { ownedGroups, visitOwn } = ownedGroupReader(undefined, Boolean(onMissingMember));
     const ownSetIds = new Set<number>();
+    const context = sourceQuantityRead(onMissingMember);
 
     // Source 1: HasPropertySets attribute on the type (index 5) — quantity sets
     // live alongside property sets in this IfcPropertySetDefinition list.
-    if (typeEntity) {
+    if (!typeEntity) {
+        onMissingMember?.();
+    } else {
         const hasPropertySets = typeEntity.attributes?.[5];
         if (Array.isArray(hasPropertySets)) {
-            for (const id of hasPropertySets) if (typeof id === 'number') ownSetIds.add(id);
-            for (const qset of extractQsetsFromIds(store, extractor, [...ownSetIds])) {
+            for (const id of hasPropertySets) {
+                if (typeof id === 'number' && Number.isSafeInteger(id) && id > 0) ownSetIds.add(id);
+                else onMissingMember?.();
+            }
+            for (const qset of extractQsetsFromIds(store, extractor, [...ownSetIds], visitOwn, context)) {
                 seenQsetKeys.add(setIdentityKey(qset));
                 allQsets.push(qset);
             }
+        } else if (hasPropertySets !== null) {
+            onMissingMember?.();
         }
     }
 
-    // Source 2: onDemandQuantityMap for the type entity (IFC4 IfcRelDefinesByProperties).
-    const typeQsetIds = store.onDemandQuantityMap?.get(typeId);
-    if (typeQsetIds && typeQsetIds.length > 0) {
-        appendSetsFromSecondSource(allQsets, ownSetIds, seenQsetKeys, typeQsetIds,
-            (ids) => extractQsetsFromIds(store, extractor, ids));
+    if (hasDanglingDefinedTarget(store, typeId)) onMissingMember?.();
+    const typeQsetIds = relatedQuantitySetIds(store, typeId);
+    if (typeQsetIds.length > 0) {
+        appendRelatedQuantitySets(allQsets, ownSetIds, seenQsetKeys, typeQsetIds,
+            (ids, visit, onIncompleteSet) => extractQsetsFromIds(store, extractor, ids, visit, { ...context, onIncompleteSet }),
+            undefined, ownedGroups, onMissingMember);
     }
 
-    return allQsets;
+    const typeName = typeof typeEntity?.attributes[2] === 'string' ? typeEntity.attributes[2] : typeRef.type;
+    return allQsets.length ? { typeName, typeId, quantities: allQsets } : null;
 }
 
 /** Native writer bases use canonical quantity decoding without losing opaque source atoms. */

@@ -31,6 +31,7 @@ use std::time::Duration;
 
 mod door_topology;
 mod frame;
+mod cancellation;
 use door_topology::collect_door_topology;
 use frame::placement_phase;
 
@@ -125,19 +126,17 @@ pub(super) fn resolve<'c>(
     scan_span.record("geometry_entities", scanned.jobs.len() as u64);
     scan_span.record("phase_ms", entity_scan_time.as_millis() as u64);
     drop(scan_guard);
-    if !scanned.omitted_type_records.is_empty() {
+    if !req.is_cancelled() && !scanned.omitted_type_records.is_empty() {
         tracing::warn!(target: "ifc_lite_processing::processor",
             omitted_type_records = scanned.omitted_type_records.len(),
             "type records the full decoder rejects: their type geometry is omitted (#8341)");
         sink.on_omitted_type_records(&scanned.omitted_type_records);
     }
 
-    let lookup_time = lookup_phase(req, &mut scanned);
-
-    let (skipped_entity_ids, filtered_void_index) = filter_phase(req, &mut scanned);
-    let schema_version = detect_schema_version(content).to_string();
-    let unit_scales = unit_phase(content, &mut scanned);
-    if let Some(quick) = scanned.quick.take() {
+    let cancellation::Prepared {
+        lookup_time, skipped_entity_ids, filtered_void_index, schema_version, unit_scales,
+    } = cancellation::prepare(content, req, &mut scanned);
+    if let Some(quick) = scanned.quick.take().filter(|_| !req.is_cancelled()) {
         let length_unit_scale = unit_scales.geometry_length_scale();
         sink.on_bootstrap(&quick.finish(
             length_unit_scale,
@@ -150,7 +149,7 @@ pub(super) fn resolve<'c>(
     let preprocess_span =
         tracing::debug_span!(target: "ifc_lite_processing::processor", "preprocess", phase_ms = tracing::field::Empty).entered();
     // #7782 D66: no index work for the default unsliced native pass.
-    let material_layers = req.layer_slicing.then(|| {
+    let material_layers = (req.layer_slicing && !req.is_cancelled()).then(|| {
         std::sync::Arc::new(ifc_lite_geometry::MaterialLayerIndex::from_spans(
             &scanned.spans.rel_associates_material,
             &mut scanned.decoder,
@@ -164,14 +163,17 @@ pub(super) fn resolve<'c>(
         && req.door_topology
         && !req.spatial_topology
         && unit_scales.length_unit_refused.is_none();
-    if req.door_topology && !filter_nearby {
+    if req.door_topology && !filter_nearby && !req.is_cancelled() {
         collect_door_topology(content, &mut scanned, sink, None, req.spatial_topology);
     }
     let mut geometry_entity_count = scanned.jobs.len();
     let refused_unit_jobs = diagnostics::refuse_jobs_for_unit(&unit_scales, &mut scanned.jobs);
+    if req.is_cancelled() {
+        scanned.jobs.clear();
+    }
     let (router, site_transform, building_transform, frame) =
         placement_phase(content, req, sink, &mut scanned, &unit_scales);
-    if filter_nearby {
+    if filter_nearby && !req.is_cancelled() {
         collect_door_topology(content, &mut scanned, sink, Some((&router, &frame)), false);
         geometry_entity_count = scanned.jobs.len();
     }
@@ -183,7 +185,7 @@ pub(super) fn resolve<'c>(
         "Entity scanning complete"
     );
 
-    if req.features.model_structure {
+    if req.features.model_structure && !req.is_cancelled() {
         let s = &mut scanned;
         let materials = &s.spans.rel_associates_material;
         let structure = super::model_structure::collect(content, &s.entity_index, materials, &mut s.decoder, &router, &unit_scales);
@@ -204,10 +206,15 @@ pub(super) fn resolve<'c>(
 
     let total_entities = scanned.total_entities;
     let Scanned {
-        decoder, entity_index, jobs, spans, layers, georef_candidates,
+        decoder, entity_index, mut jobs, spans, layers, mut georef_candidates,
         rel_defines_spans, mapped_item_plan, defer_style_updates,
-        mut prepass, has_texture_maps, ..
+        mut prepass, mut has_texture_maps, ..
     } = scanned;
+    if req.is_cancelled() {
+        jobs.clear();
+        georef_candidates.clear();
+        has_texture_maps = Some(false);
+    }
     Resolved {
         geometry_style_index: std::mem::take(&mut prepass.geometry_style_index),
         indexed_colour_index: std::mem::take(&mut prepass.indexed_colour_index),
@@ -285,12 +292,17 @@ fn scan_phase<'c>(content: &'c [u8], req: &ProcessingRequest) -> Scanned<'c> {
         && !req.features.presentation_layers;
 
     let mut prepass_spans = prepass_spans;
-    let prepass = crate::prepass_styled::resolve_prepass_native(
-        &mut prepass_spans,
-        &mut decoder,
-        defer_style_updates,
-        || entity_index.decoder(content).with_strict_reals(),
-    );
+    let prepass = if req.is_cancelled() {
+        ResolvedPrepass::default()
+    } else {
+        decoder.reserve_cache((total_entities / 16).min(32_768)); // avoid phase-boundary rehashes
+        crate::prepass_styled::resolve_prepass_native(
+            &mut prepass_spans,
+            &mut decoder,
+            defer_style_updates,
+            || entity_index.decoder(content).with_strict_reals(),
+        )
+    };
     Scanned {
         decoder,
         entity_index,

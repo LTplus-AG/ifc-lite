@@ -31,21 +31,6 @@ pub(super) trait ParcelProbeWork {
     ) -> std::result::Result<Option<LandXmlPlanPoint>, crate::LandXmlError>;
 }
 
-impl ParcelProbeWork for LandXmlPlanResolver<'_> {
-    fn check(&mut self) -> std::result::Result<(), crate::LandXmlError> {
-        self.check_work()
-    }
-
-    fn resolve(
-        &mut self,
-        _document: &LandXmlPlanDocument,
-        scope: Option<&crate::LandXmlSourceId>,
-        location: &LandXmlPlanPointLocation,
-    ) -> std::result::Result<Option<LandXmlPlanPoint>, crate::LandXmlError> {
-        LandXmlPlanResolver::resolve(self, scope, location)
-    }
-}
-
 impl LandXmlPlanDocument {
     /// Partition plan-source identities without coupling semantic records to a
     /// renderer allocation or introducing a second model-load path.

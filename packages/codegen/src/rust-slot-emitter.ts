@@ -16,7 +16,8 @@
  *             there yields None either way);
  *   moving    everything else.
  *
- * A stable or trailing attribute becomes a `Slot<Kind>` const. A moving one
+ * Stable or trailing attributes use `Slot<Kind>` unless they already shipped
+ * as `SchemaSlot<Kind>` under two spellings (#13806). A moving one
  * becomes a `SchemaSlot<Kind>`, which has no `index()` and can only be read
  * after it is resolved against a `SchemaVersion`.
  *
@@ -24,18 +25,21 @@
  * IFC4X3 does not declare uses the newest schema that does). Same-position
  * renames between releases are listed in `schemas/attribute-renames.json`;
  * every row is validated here, and a row whose names sit at different
- * positions fails generation, so a rename can never cover a move. A semantic
- * replacement (CompositionType -> PredefinedType, ...) is not a rename: it
- * stays a moving slot and reads as absent in the older schema.
+ * positions fails generation, so a rename can never cover a move. A spelling
+ * that did move (UrlReference 4 -> URLReference 5 on IfcImageTexture) is a
+ * `moves` row instead: both spellings become one moving slot (#13678), and a
+ * `moves` row that never moves fails generation. A semantic replacement
+ * (CompositionType -> PredefinedType, ...) is neither: it stays a moving slot
+ * and reads as absent in the older schema.
  */
 
 import type { EntityDefinition, ExpressSchema } from './generator-schema.js';
 import { getAllAttributes } from './generator-schema.js';
 import { AttributeKindResolver, KIND } from './rust-attribute-flags.js';
-import type { AttributeRenameRow, RenameTable } from './rust-slot-renames.js';
+import { slotSpellings, type RenameTable } from './rust-slot-renames.js';
 
 /** Mirrors `SchemaVersion` (declaration order) in rust/core/src/generated/schema_registry.rs. */
-export const SLOT_SCHEMAS = ['Ifc2x3', 'Ifc4', 'Ifc4x1', 'Ifc4x2', 'Ifc4x3'] as const;
+const SLOT_SCHEMAS = ['Ifc2x3', 'Ifc4', 'Ifc4x1', 'Ifc4x2', 'Ifc4x3'] as const;
 export type SlotSchema = (typeof SLOT_SCHEMAS)[number];
 
 /** Value of an absent `by_schema` entry (`ABSENT` in rust/core/src/slot.rs). */
@@ -48,9 +52,11 @@ export interface SlotSchemaInput {
   readonly schema: ExpressSchema;
 }
 
-export interface SlotAttribute {
+interface SlotAttribute {
   /** SCREAMING_SNAKE const name. */
   readonly constName: string;
+  /** Published Rust names for the same logical slot. */
+  readonly publishedAliases?: readonly string[];
   /** Canonical attribute name. */
   readonly name: string;
   readonly kind: string;
@@ -109,24 +115,6 @@ function layoutOf(input: SlotSchemaInput): PerSchema {
   return { version: input.version, names, kinds, parent };
 }
 
-/** The set of entities (with subtypes, across every schema) a rename row covers. */
-function renameScope(row: AttributeRenameRow, schemas: readonly PerSchema[]): Set<string> {
-  const scope = new Set<string>();
-  const roots = new Set(row.entities);
-  for (const schema of schemas) {
-    for (const entity of schema.names.keys()) {
-      for (let current: string | undefined = entity, depth = 0; current && depth < 64; depth++) {
-        if (roots.has(current)) {
-          scope.add(entity);
-          break;
-        }
-        current = schema.parent.get(current);
-      }
-    }
-  }
-  return scope;
-}
-
 /**
  * Classify every (entity, attribute) of `entities` across the schemas.
  * `canonical` is the IFC4X3 input; `others` are the older releases.
@@ -137,10 +125,7 @@ export function classifySlots(
   table: RenameTable,
   entityFilter: (name: string) => boolean,
 ): SlotEntity[] {
-  const { renames, omit } = table;
   const inputs = [canonical, ...others];
-  const omitted = new Set(omit.map((o) => `${o.entity}.${o.attribute}`));
-  const omitUsed = new Set<string>();
   const seenVersions = new Set<string>();
   for (const input of inputs) {
     if (seenVersions.has(input.version)) throw new Error(`slot schema ${input.version} given twice`);
@@ -152,14 +137,7 @@ export function classifySlots(
     (a, b) => SLOT_SCHEMAS.indexOf(b.version) - SLOT_SCHEMAS.indexOf(a.version),
   );
 
-  const scopes = renames.map((row) => ({ row, scope: renameScope(row, schemas) }));
-  const resolveName = (entity: string, name: string): string => {
-    for (const { row, scope } of scopes) {
-      if (scope.has(entity) && row.aliases.includes(name)) return row.name;
-    }
-    return name;
-  };
-
+  const spellings = slotSpellings(table, byAge);
   const allNames = new Set<string>();
   for (const schema of schemas) for (const name of schema.names.keys()) allNames.add(name);
 
@@ -168,36 +146,25 @@ export function classifySlots(
     if (!entityFilter(entity)) continue;
     const declaring = byAge.filter((s) => s.names.has(entity));
     const home = declaring[0];
-    const homeRaw = home.names.get(entity)!;
     const homeKinds = home.kinds.get(entity)!;
-    const homeNames = homeRaw.map((n) => resolveName(entity, n));
-    assertUnique(entity, home.version, homeNames);
-
-    // Each declaring schema's normalised names, with alias positions validated.
+    const published = new Map<string, Set<string>>();
     const normalised = new Map<SlotSchema, string[]>();
     for (const schema of declaring) {
+      const aliases = spellings(schema, entity);
       const raw = schema.names.get(entity)!;
-      const names = raw.map((n) => resolveName(entity, n));
+      const names = raw.map((n) => {
+        const row = aliases?.get(n);
+        if (row?.publishedSchemaSlots) {
+          const prior = published.get(row.name) ?? new Set<string>();
+          prior.add(screamingSnake(n));
+          published.set(row.name, prior);
+        }
+        return row?.name ?? n;
+      });
       assertUnique(entity, schema.version, names);
       normalised.set(schema.version, names);
     }
-    for (const { row, scope } of scopes) {
-      if (!scope.has(entity)) continue;
-      for (const alias of row.aliases) {
-        for (const schema of declaring) {
-          const raw = schema.names.get(entity)!;
-          const at = raw.indexOf(alias);
-          if (at < 0) continue;
-          const canonicalAt = homeNames.indexOf(row.name);
-          if (canonicalAt >= 0 && canonicalAt !== at) {
-            throw new Error(
-              `rename ${alias} -> ${row.name} on ${entity}: ${alias} is at ${at} in ${schema.version} ` +
-                `but ${row.name} is at ${canonicalAt} in ${home.version}; a rename must keep the position`,
-            );
-          }
-        }
-      }
-    }
+    const homeNames = normalised.get(home.version)!;
 
     // Every attribute any schema declares: the home schema's, then names only
     // an older release has (IfcAlignment.Axis exists in IFC4X1/4X2 alone), each
@@ -209,9 +176,7 @@ export function classifySlots(
     }));
     for (const schema of declaring.slice(1)) {
       normalised.get(schema.version)!.forEach((name, index) => {
-        if (omitted.has(`${entity}.${name}`)) {
-          omitUsed.add(`${entity}.${name}`);
-        } else if (!slotNames.some((s) => s.name === name)) {
+        if (!slotNames.some((s) => s.name === name)) {
           slotNames.push({ name, index, kind: schema.kinds.get(entity)![index] });
         }
       });
@@ -244,10 +209,19 @@ export function classifySlots(
       const clash = used.get(constName);
       if (clash) throw new Error(`${entity}: ${name} and ${clash} both name the slot ${constName}`);
       used.set(constName, name);
+      const publishedAliases = published.get(name);
+      if (publishedAliases && kinds.size !== 1) {
+        throw new Error(`${entity}.${name}: published aliases must share the same slot kind`);
+      }
+      for (const alias of publishedAliases ?? []) {
+        if (used.has(alias)) throw new Error(`${entity}: published alias ${alias} conflicts with another slot`);
+        used.set(alias, name);
+      }
       // A kind that differs between schemas is only safely read as Select.
       const kind = kinds.size === 1 ? homeKind : KIND.Select;
       attributes.push({
         constName,
+        ...(publishedAliases && { publishedAliases: [...publishedAliases] }),
         name,
         kind: KIND_NAMES[kind],
         index,
@@ -259,9 +233,6 @@ export function classifySlots(
       declaredMask |= 1 << SLOT_SCHEMAS.indexOf(schema.version);
     }
     out.push({ name: entity, declaredMask, attributes });
-  }
-  for (const key of omitted) {
-    if (!omitUsed.has(key)) throw new Error(`attribute-renames.json: omit row ${key} matches no older-release attribute`);
   }
   return out;
 }
@@ -284,8 +255,9 @@ function slotsSource(entities: readonly SlotEntity[], canonicalName: string): st
 //! Generated from the bundled EXPRESS schemas (canonical: ${canonicalName}).
 //! One zero-sized struct per entity, inherited attributes flattened in:
 //! \`slot::IfcWall::OBJECT_PLACEMENT\`. A \`Slot\` has the same position in every
-//! bundled schema that declares the entity; a \`SchemaSlot\` moves and must be
-//! resolved against a \`SchemaVersion\` before it can be read.
+//! bundled schema that declares the entity; a \`SchemaSlot\` must be
+//! resolved against a \`SchemaVersion\` before it can be read. Published
+//! schema slots keep that type even when joined spellings agree on position.
 //!
 //! DO NOT EDIT - This file is auto-generated by @ifc-lite/codegen
 
@@ -302,13 +274,19 @@ use crate::slot::{SchemaSlot, Slot, ABSENT};
     .map((entity) => {
       const owner = `ids::${entity.name.toUpperCase()}`;
       const consts = entity.attributes
-        .map((a) =>
-          a.bySchema === null
-            ? `    pub const ${a.constName}: Slot<${a.kind}> = Slot::new(${a.index}, ${owner});`
-            : `    pub const ${a.constName}: SchemaSlot<${a.kind}> = SchemaSlot::with_declared_mask([${a.bySchema
-                .map((v) => (v === ABSENT ? 'ABSENT' : String(v)))
-                .join(', ')}], ${entity.declaredMask ?? 0b1_1111}, ${owner});`,
-        )
+        .flatMap((a) => {
+          if (!a.bySchema && !a.publishedAliases) {
+            return [`    pub const ${a.constName}: Slot<${a.kind}> = Slot::new(${a.index}, ${owner});`];
+          }
+          const mask = entity.declaredMask ?? 0b1_1111;
+          const positions = a.bySchema ?? SLOT_SCHEMAS.map((_, i) => mask & (1 << i) ? a.index : ABSENT);
+          const values = positions.map((v) => v === ABSENT ? 'ABSENT' : String(v)).join(', ');
+          return [
+            `    pub const ${a.constName}: SchemaSlot<${a.kind}> = SchemaSlot::with_declared_mask([${values}], ${mask}, ${owner});`,
+            ...(a.publishedAliases ?? []).map((alias) =>
+              `    pub const ${alias}: SchemaSlot<${a.kind}> = Self::${a.constName};`),
+          ];
+        })
         .join('\n');
       return `/// \`${entity.name}\` attribute slots.
 pub struct ${entity.name};
@@ -335,7 +313,7 @@ function tableSource(entities: readonly SlotEntity[], canonicalName: string): st
     .flatMap((entity) =>
       entity.attributes.map(
         (a) =>
-          `        ${a.bySchema === null ? 'fixed' : 'moving'}("${entity.name}", "${a.name}", ${entity.name}::${a.constName}),`,
+          `        ${a.bySchema ? 'moving' : a.publishedAliases ? 'published_fixed' : 'fixed'}("${entity.name}", "${a.name}", ${entity.name}::${a.constName}),`,
       ),
     )
     .join('\n');
@@ -350,7 +328,7 @@ function tableSource(entities: readonly SlotEntity[], canonicalName: string): st
 //! DO NOT EDIT - This file is auto-generated by @ifc-lite/codegen
 
 use super::slots::*;
-use crate::slot::tests::{fixed, moving, Row};
+use crate::slot::tests::{fixed, moving, published_fixed, Row};
 
 /// Every generated slot, for the tests that re-derive the classification.
 pub(crate) fn table() -> Vec<Row> {

@@ -5,17 +5,17 @@
 use super::output_cap::SymbolicAccumulator;
 use super::output_cap_types::SymbolicTruncationReason;
 use super::rebase::RenderFrameRebase;
-use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcType};
+use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
 use std::collections::HashMap;
 
-use super::conic::Conic;
 use super::fill::extract_annotation_fill_area;
 use super::item_walk::{extract_symbolic_item_at, ItemWalk};
-use super::primitives::{SymbolicCircle, SymbolicPolyline};
+use super::items_curves::{
+    extract_conic, extract_indexed_poly_curve, extract_polyline, CurveContext,
+};
 use super::text::extract_text_literal;
 use super::transform::{
-    compose_transforms, parse_axis2_placement_2d, push_finite_point, resolve_mapping_target,
-    Transform2D,
+    compose_transforms, parse_axis2_placement_2d, resolve_mapping_target, Transform2D,
 };
 use super::trimmed_curve::extract_trimmed_curve;
 
@@ -41,66 +41,39 @@ pub(super) fn extract_symbolic_item_inner(
 ) {
     match item.ifc_type {
         IfcType::IfcGeometricSet | IfcType::IfcGeometricCurveSet => {
-            if let Some(elements_attr) = item.get(0) {
+            if let Some(elements_attr) = item.get(slot::IfcGeometricSet::ELEMENTS.index()) {
                 if let Ok(elements) = decoder.resolve_ref_list(elements_attr) {
                     for element in elements {
                         extract_symbolic_item_at(
-                            &element,
-                            decoder,
-                            express_id,
-                            ifc_type,
-                            rep_identifier,
-                            unit_scale,
-                            transform,
-                            rebase,
-                            styled_items,
-                            out,
-                            depth + 1,
-                            walk,
+                            &element, decoder, express_id, ifc_type, rep_identifier,
+                            unit_scale, transform, rebase, styled_items, out, depth + 1, walk,
                         );
                     }
                 }
             }
         }
         IfcType::IfcMappedItem => {
-            let Some(source_id) = item.get_ref(0) else { return };
-            let Ok(rep_map) = decoder.decode_by_id(source_id) else { return };
-
-            let mapping_origin_transform = resolve_mapping_origin(&rep_map, decoder, unit_scale);
-            // MappingTarget (item attr 1) is likewise MANDATORY on
-            // IfcMappedItem — same failure/absence treatment as above.
-            let mapping_target_transform = match item.get_ref(1) {
-                Some(target_ref) => match decoder.decode_by_id(target_ref) {
-                    Ok(target)
-                        if matches!(
-                            target.ifc_type,
-                            IfcType::IfcCartesianTransformationOperator
-                                | IfcType::IfcCartesianTransformationOperator2D
-                                | IfcType::IfcCartesianTransformationOperator2DnonUniform
-                                | IfcType::IfcCartesianTransformationOperator3D
-                                | IfcType::IfcCartesianTransformationOperator3DnonUniform
-                        ) =>
-                    {
-                        resolve_mapping_target(item, decoder, out.mapping_router(unit_scale))
-                    }
-                    Ok(_) => Transform2D::unresolved(), // wrong type (#2355)
-                    Err(e) => Transform2D::undecodable(&e), // refused (#7678), or dangling (#2256)
-                },
-                None => Transform2D::unresolved(), // mandatory attr absent (#2256)
+            let Some(source_id) = item.get_ref(slot::IfcMappedItem::MAPPING_SOURCE.index()) else {
+                return;
             };
-            let origin_with_target =
-                compose_transforms(&mapping_target_transform, &mapping_origin_transform);
-            let composed_transform = compose_transforms(transform, &origin_with_target);
-
+            let Ok(rep_map) = decoder.decode_by_id(source_id) else { return };
+            let composed_transform = resolve_mapped_item_transform(
+                item, &rep_map, decoder, unit_scale, transform, out,
+            );
             // Everything that can fail is resolved BEFORE the node goes on
             // the path, so there is no early return between enter and exit --
             // a leaked id would silently skip every later occurrence of this
             // representation for the rest of the walk.
-            let Some(mapped_rep_id) = rep_map.get_ref(1) else { return };
+            let Some(mapped_rep_id) =
+                rep_map.get_ref(slot::IfcRepresentationMap::MAPPED_REPRESENTATION.index())
+            else {
+                return;
+            };
             let Ok(mapped_rep) = decoder.decode_by_id(mapped_rep_id) else { return };
-            let Some(items_attr) = mapped_rep.get(3) else { return };
+            let Some(items_attr) = mapped_rep.get(slot::IfcRepresentation::ITEMS.index()) else {
+                return;
+            };
             let Ok(items) = decoder.resolve_ref_list(items_attr) else { return };
-
             // The representation itself is a node on the path: this chain
             // re-enters the walk through something that is not an item, so the
             // item ids alone cannot see the cycle it closes.
@@ -110,157 +83,38 @@ pub(super) fn extract_symbolic_item_inner(
             }
             for sub_item in items {
                 extract_symbolic_item_at(
-                    &sub_item,
-                    decoder,
-                    express_id,
-                    ifc_type,
-                    rep_identifier,
-                    unit_scale,
-                    &composed_transform,
-                    rebase,
-                    styled_items,
-                    out,
-                    depth + 1,
-                    walk,
+                    &sub_item, decoder, express_id, ifc_type, rep_identifier, unit_scale,
+                    &composed_transform, rebase, styled_items, out, depth + 1, walk,
                 );
             }
             walk.exit_node(mapped_rep_id);
         }
         IfcType::IfcPolyline => {
-            if let Some(points_attr) = item.get(0) {
-                if let Ok(point_entities) = decoder.resolve_ref_list(points_attr) {
-                    let mut points: Vec<f32> = Vec::with_capacity(point_entities.len() * 2);
-                    let mut first_z: Option<f64> = None;
-                    for pe in point_entities.iter() {
-                        if pe.ifc_type != IfcType::IfcCartesianPoint {
-                            continue;
-                        }
-                        let coords = match pe.get(0).and_then(|a| a.as_list()) {
-                            Some(c) => c,
-                            None => continue,
-                        };
-                        let (wx, wy, wz) = transform.transform_coordinates(coords, unit_scale);
-                        if first_z.is_none() {
-                            first_z = Some(wz);
-                        }
-                        // Plan pair incl. the Y-flip to match section-cut handedness.
-                        let (x, y) = rebase.plan(wx, wy);
-                        push_finite_point(&mut points, x, y);
-                    }
-                    if points.len() >= 4 {
-                        let n = points.len();
-                        let is_closed = n >= 4
-                            && (points[0] - points[n - 2]).abs() < 0.001
-                            && (points[1] - points[n - 1]).abs() < 0.001;
-                        let world_y = rebase.elevation(first_z.unwrap_or(transform.tz));
-                        out.push_polyline(SymbolicPolyline {
-                            express_id,
-                            ifc_type: ifc_type.to_string(),
-                            points,
-                            closed: is_closed,
-                            world_y,
-                            representation: rep_identifier.to_string(),
-                        });
-                    }
-                }
-            }
+            let ctx = CurveContext { express_id, ifc_type, rep_identifier, unit_scale, transform, rebase };
+            extract_polyline(item, decoder, &ctx, out);
         }
         IfcType::IfcIndexedPolyCurve => {
-            let Some(points_ref) = item.get_ref(0) else { return };
-            let Ok(points_list) = decoder.decode_by_id(points_ref) else { return };
-            let Some(coord_list_attr) = points_list.get(0) else { return };
-            let Some(coord_list) = coord_list_attr.as_list() else { return };
-            let mut points: Vec<f32> = Vec::with_capacity(coord_list.len() * 2);
-            let mut first_z: Option<f64> = None;
-            for coord in coord_list {
-                let Some(coords) = coord.as_list() else { continue };
-                let (wx, wy, wz) = transform.transform_coordinates(coords, unit_scale);
-                if first_z.is_none() {
-                    first_z = Some(wz);
-                }
-                let (x, y) = rebase.plan(wx, wy);
-                push_finite_point(&mut points, x, y);
-            }
-            if points.len() >= 4 {
-                let n = points.len();
-                let is_closed = n >= 4
-                    && (points[0] - points[n - 2]).abs() < 0.001
-                    && (points[1] - points[n - 1]).abs() < 0.001;
-                let world_y = rebase.elevation(first_z.unwrap_or(transform.tz));
-                out.push_polyline(SymbolicPolyline {
-                    express_id,
-                    ifc_type: ifc_type.to_string(),
-                    points,
-                    closed: is_closed,
-                    world_y,
-                    representation: rep_identifier.to_string(),
-                });
-            }
+            let ctx = CurveContext { express_id, ifc_type, rep_identifier, unit_scale, transform, rebase };
+            extract_indexed_poly_curve(item, decoder, &ctx, out);
         }
         IfcType::IfcCircle | IfcType::IfcEllipse => {
-            let Some(conic) = Conic::read(item, decoder, unit_scale) else { return };
-            let basis = compose_transforms(transform, &conic.basis);
-            // Only a similarity maps a circle to a circle. A tilted frame can
-            // project to an ellipse or even a nontrivial line (#7779 P2).
-            if item.ifc_type == IfcType::IfcCircle && basis.is_similarity() {
-                let radius = conic.semi_a * basis.scale();
-                if !(radius.is_finite() && radius > 0.0) { return; }
-                let (px, py) = rebase.plan(basis.tx, basis.ty);
-                out.push_circle(SymbolicCircle::full(
-                    express_id, ifc_type.to_string(), px, py, radius as f32,
-                    rebase.elevation(basis.tz), rep_identifier.to_string(),
-                ));
-                return;
-            }
-            // The existing bounded ellipse representation preserves both axis
-            // images and survives rank-one projection. Include all quadrants.
-            const SEGMENTS: usize = 64;
-            let mut points = Vec::with_capacity((SEGMENTS + 1) * 2);
-            for i in 0..=SEGMENTS {
-                let t = (i as f64) * std::f64::consts::TAU / (SEGMENTS as f64);
-                let (wx, wy) = basis.transform_point(conic.semi_a * t.cos(), conic.semi_b * t.sin());
-                let (x, y) = rebase.plan(wx, wy);
-                push_finite_point(&mut points, x, y);
-            }
-            if points.len() >= 4 {
-                out.push_polyline(SymbolicPolyline {
-                    express_id, ifc_type: ifc_type.to_string(), points, closed: true,
-                    world_y: rebase.elevation(basis.tz), representation: rep_identifier.to_string(),
-                });
-            }
+            let ctx = CurveContext { express_id, ifc_type, rep_identifier, unit_scale, transform, rebase };
+            extract_conic(item, decoder, &ctx, out);
         }
-        IfcType::IfcTrimmedCurve => {
-            extract_trimmed_curve(
-                item,
-                decoder,
-                express_id,
-                ifc_type,
-                rep_identifier,
-                unit_scale,
-                transform,
-                rebase,
-                out,
-            );
-        }
+        IfcType::IfcTrimmedCurve => extract_trimmed_curve(
+            item, decoder, express_id, ifc_type, rep_identifier, unit_scale, transform, rebase, out,
+        ),
         IfcType::IfcCompositeCurve => {
-            if let Some(segments_attr) = item.get(0) {
+            if let Some(segments_attr) = item.get(slot::IfcCompositeCurve::SEGMENTS.index()) {
                 if let Ok(segments) = decoder.resolve_ref_list(segments_attr) {
                     for segment in segments {
-                        if let Some(curve_ref) = segment.get_ref(2) {
+                        if let Some(curve_ref) =
+                            segment.get_ref(slot::IfcCompositeCurveSegment::PARENT_CURVE.index())
+                        {
                             if let Ok(parent_curve) = decoder.decode_by_id(curve_ref) {
                                 extract_symbolic_item_at(
-                                    &parent_curve,
-                                    decoder,
-                                    express_id,
-                                    ifc_type,
-                                    rep_identifier,
-                                    unit_scale,
-                                    transform,
-                                    rebase,
-                                    styled_items,
-                                    out,
-                                    depth + 1,
-                                    walk,
+                                    &parent_curve, decoder, express_id, ifc_type, rep_identifier,
+                                    unit_scale, transform, rebase, styled_items, out, depth + 1, walk,
                                 );
                             }
                         }
@@ -271,39 +125,53 @@ pub(super) fn extract_symbolic_item_inner(
         IfcType::IfcLine => {
             // Infinite — no sensible 2D segment to emit.
         }
-        IfcType::IfcTextLiteral | IfcType::IfcTextLiteralWithExtent => {
-            extract_text_literal(
-                item,
-                decoder,
-                express_id,
-                ifc_type,
-                rep_identifier,
-                unit_scale,
-                transform,
-                rebase,
-                styled_items,
-                out,
-            );
-        }
-        IfcType::IfcAnnotationFillArea => {
-            extract_annotation_fill_area(
-                item,
-                decoder,
-                express_id,
-                ifc_type,
-                rep_identifier,
-                unit_scale,
-                transform,
-                rebase,
-                styled_items,
-                out,
-                walk.direct_item_id.filter(|id| depth == 0 && *id == item.id),
-            );
-        }
+        IfcType::IfcTextLiteral | IfcType::IfcTextLiteralWithExtent => extract_text_literal(
+            item, decoder, express_id, ifc_type, rep_identifier, unit_scale, transform, rebase,
+            styled_items, out,
+        ),
+        IfcType::IfcAnnotationFillArea => extract_annotation_fill_area(
+            item, decoder, express_id, ifc_type, rep_identifier, unit_scale, transform, rebase,
+            styled_items, out, walk.direct_item_id.filter(|id| depth == 0 && *id == item.id),
+        ),
         _ => {
             // Unknown / unsupported curve type — skip silently.
         }
     }
+}
+
+fn resolve_mapped_item_transform(
+    item: &DecodedEntity,
+    rep_map: &DecodedEntity,
+    decoder: &mut EntityDecoder,
+    unit_scale: f64,
+    transform: &Transform2D,
+    out: &mut SymbolicAccumulator,
+) -> Transform2D {
+    let mapping_origin_transform = resolve_mapping_origin(rep_map, decoder, unit_scale);
+    // MappingTarget (item attr 1) is likewise MANDATORY on
+    // IfcMappedItem — same failure/absence treatment as above.
+    let mapping_target_transform = match item.get_ref(slot::IfcMappedItem::MAPPING_TARGET.index()) {
+        Some(target_ref) => match decoder.decode_by_id(target_ref) {
+            Ok(target)
+                if matches!(
+                    target.ifc_type,
+                    IfcType::IfcCartesianTransformationOperator
+                        | IfcType::IfcCartesianTransformationOperator2D
+                        | IfcType::IfcCartesianTransformationOperator2DnonUniform
+                        | IfcType::IfcCartesianTransformationOperator3D
+                        | IfcType::IfcCartesianTransformationOperator3DnonUniform
+                ) =>
+            {
+                resolve_mapping_target(item, decoder, out.mapping_router(unit_scale))
+            }
+            Ok(_) => Transform2D::unresolved(), // wrong type (#2355)
+            Err(e) => Transform2D::undecodable(&e), // refused (#7678), or dangling (#2256)
+        },
+        None => Transform2D::unresolved(), // mandatory attr absent (#2256)
+    };
+    let origin_with_target =
+        compose_transforms(&mapping_target_transform, &mapping_origin_transform);
+    compose_transforms(transform, &origin_with_target)
 }
 
 /// `IfcRepresentationMap.MappingOrigin` as a transform. Shared by the
@@ -319,7 +187,7 @@ pub(super) fn resolve_mapping_origin(
     decoder: &mut EntityDecoder,
     unit_scale: f64,
 ) -> Transform2D {
-    match rep_map.get_ref(0) {
+    match rep_map.get_ref(slot::IfcRepresentationMap::MAPPING_ORIGIN.index()) {
         Some(origin_id) => match decoder.decode_by_id(origin_id) {
             Ok(origin)
                 if origin.ifc_type == IfcType::IfcAxis2Placement2D

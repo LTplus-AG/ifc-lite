@@ -7,18 +7,22 @@
 
 use std::collections::{HashMap, HashSet};
 
+use ifc_lite_core::slot;
+
 use crate::generated::step_log_tables::TYPE_OBJECT_CLASSES;
 
 use super::base::{BaseSets, PSet, QSet};
-use super::cow::{retain_reused_source_members, ReuseByName, SharedSetDetachments, SourceSets};
+use super::cow::{attribute_edit, retain_reused_source_members, ReuseByName, SharedSetDetachments, SourceSets};
 use super::effective::{psets_for, qsets_for};
+use super::extract::extract_entity;
 use super::jsval::JsVal;
 use super::ledger::Kind;
+use super::live_members::{current_line, current_set_name, live_set_members, refuse_unwritable_members};
 use super::pass::Pass;
 use super::readers;
 use super::record::effective_record;
 use super::refs::{authored_refs, record_refs, Slot};
-use super::live_members::{live_set_members, refuse_unwritable_members};
+use super::values::Unwritable;
 
 /// What the generation phase consumes.
 #[derive(Default)]
@@ -61,10 +65,7 @@ fn rel_index(pass: &Pass<'_, '_>) -> (RelsByEntity, Vec<(u32, Vec<u32>)>) {
     let mut by_entity: HashMap<u32, Vec<(u32, u32)>> = HashMap::new();
     let mut related_by_rel = Vec::new();
     for rel in pass.of_type("IFCRELDEFINESBYPROPERTIES") {
-        let edited = pass.is_overlay_created(rel)
-            || pass.attribute_edits(rel).is_some()
-            || !pass.overlay.positionals(rel).is_empty();
-        let (set, related) = if edited {
+        let (set, related) = if pass.overlay.has_record_edits(rel) {
             let Some(record) = effective_record(pass, rel) else { continue };
             let (Some(related), Some(set)) = (record.named("RelatedObjects"), record.named("RelatingPropertyDefinition")) else {
                 continue;
@@ -85,7 +86,7 @@ fn rel_index(pass: &Pass<'_, '_>) -> (RelsByEntity, Vec<(u32, Vec<u32>)>) {
 
 /// An edit of a regenerated set that the writer cannot spell is an error, as
 /// `getPropertyIdsInSet` throws on it.
-pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> Result<Collected, super::values::Unwritable> {
+pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> Result<Collected, Unwritable> {
     let mut out = Collected::default();
     let attributes: Vec<(u32, Vec<(String, String)>)> =
         pass.overlay.attribute_order.iter().map(|e| (*e, pass.overlay.attributes[e].clone())).collect();
@@ -117,7 +118,7 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> R
         // Each edited set name's source sets and the relations that reach them, in the order the reuse below reads them.
         let mut offers: Vec<(String, u32, Option<u32>)> = Vec::new();
         for &(rel, set) in rels.get(&entity).map(Vec::as_slice).unwrap_or(&[]) {
-            let name = pass.src.line(set).and_then(|l| readers::property_set_name(&l));
+            let name = current_set_name(pass, set);
             let Some(name) = name.filter(|n| !n.is_empty()) else { continue };
             rel_defined.insert(name.clone());
             if names.contains(&name) {
@@ -127,10 +128,10 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> R
             }
         }
         if pass.type_of(entity).is_some_and(|t| is_type_class(&t)) {
-            let owned = type_owned_ids(pass, entity);
+            let owned = type_owned_ids(pass, entity)?;
             let mut affected: Vec<String> = Vec::new();
             for &set in &owned {
-                let name = pass.src.line(set).and_then(|l| readers::property_set_name(&l));
+                let name = current_set_name(pass, set);
                 let Some(name) = name.filter(|n| !n.is_empty()) else { continue };
                 if !names.contains(&name) {
                     continue;
@@ -153,7 +154,7 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> R
             }
         }
         // Each regenerated row and what it reuses come from one live source member, by id (#12585).
-        let sets = base.psets(entity);
+        let sets = base.psets(&pass.overlay, entity);
         let (base_sets, live, unwritable) = live_set_members(pass, base, entity, sets, &offers);
         let relevant: Vec<PSet> =
             psets_for(&pass.overlay, base_sets, entity).into_iter().filter(|s| names.contains(&s.name)).collect();
@@ -199,7 +200,7 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> R
         }
     }
 
-    detachments.settle(pass, &related_by_rel, &rels);
+    detachments.settle(pass, &related_by_rel, &rels)?;
     retain_reused_source_members(pass, out.new_psets.iter().map(|(_, _, reuse)| reuse));
 
     for (entity, _) in &attributes {
@@ -211,18 +212,33 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> R
     Ok(out)
 }
 
-/// `getTypeOwnedHasPropertySetIds`: the numeric members of slot 5, or a
-/// created type object's authored (and positionally overridden) slot 5.
-pub(crate) fn type_owned_ids(pass: &Pass<'_, '_>, entity: u32) -> Vec<u32> {
-    if let Some(created) = pass.overlay.created(entity) {
-        let authored = created.attributes.get(5).cloned().unwrap_or(serde_json::Value::Null);
-        return authored_refs(&pass.overlay_slot(entity, 5, authored));
+/// `getTypeOwnedHasPropertySetIds`: use the same list for replacement and
+/// for the surviving-owner check. Never restore a removed owner on rewrite.
+pub(crate) fn type_owned_ids(pass: &Pass<'_, '_>, entity: u32) -> Result<Vec<u32>, Unwritable> {
+    let slot = slot::IfcTypeObject::HAS_PROPERTY_SETS.index();
+    if attribute_edit(pass, entity, slot, "HasPropertySets").is_some() {
+        let unreadable = || Unwritable("Current native HasPropertySets references are unreadable".into());
+        let (_, _, attrs) = current_line(pass, entity)?.and_then(|line| extract_entity(&line)).ok_or_else(unreadable)?;
+        return match attrs.get(slot) {
+            Some(JsVal::Null) => Ok(Vec::new()),
+            Some(JsVal::Arr(items)) => items.iter().map(|item| {
+                let id = item.as_num().ok_or_else(unreadable)?;
+                if id.fract() != 0.0 || !(1.0..=u32::MAX as f64).contains(&id) {
+                    return Err(unreadable());
+                }
+                Ok(id as u32)
+            }).collect(),
+            _ => Err(unreadable()),
+        };
     }
-    let Some((_, attrs)) = pass.src.entity(entity) else { return Vec::new() };
-    match attrs.get(5) {
+    if let Some(created) = pass.overlay.created(entity) {
+        return Ok(created.attributes.get(slot).map(authored_refs).unwrap_or_default());
+    }
+    let Some((_, attrs)) = pass.src.entity(entity) else { return Ok(Vec::new()) };
+    Ok(match attrs.get(slot) {
         Some(JsVal::Arr(items)) => items.iter().filter_map(|v| v.as_num().map(|n| n as u32)).collect(),
         _ => Vec::new(),
-    }
+    })
 }
 
 /// The members a KEPT container names, as `retainSharedAtoms`' `memberIds`

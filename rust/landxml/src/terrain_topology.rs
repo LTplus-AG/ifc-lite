@@ -49,10 +49,13 @@ fn bits(value: f64) -> u64 {
     }
 }
 
+/// Add `candidate` as a vertex, or as a contributor to the vertex already at
+/// its location. A retained candidate is also staged in `added_points`, which
+/// the caller commits to the surface only with the generated faces.
 pub(super) fn add_vertex(
     vertices: &mut Vec<Vertex>,
     locations: &mut BTreeMap<(u64, u64), (usize, f64)>,
-    surface: &mut crate::parser::state::SurfaceBuilder,
+    added_points: &mut Vec<LandXmlPoint>,
     candidate: CandidateVertex,
     retain_point: bool,
 ) -> Result<usize, LandXmlTerrainDiagnostic> {
@@ -68,7 +71,7 @@ pub(super) fn add_vertex(
             .contributors
             .push(candidate.source_id.clone());
         if retain_point {
-            surface.points.push(LandXmlPoint {
+            added_points.push(LandXmlPoint {
                 source_id: candidate.source_id,
                 id: candidate.id,
                 northing: candidate.northing,
@@ -87,9 +90,8 @@ pub(super) fn add_vertex(
         elevation: candidate.elevation,
         contributors: vec![candidate.source_id.clone()],
     });
-    surface.ids.insert(candidate.id.clone());
     if retain_point {
-        surface.points.push(LandXmlPoint {
+        added_points.push(LandXmlPoint {
             source_id: candidate.source_id,
             id: candidate.id,
             northing: candidate.northing,
@@ -104,7 +106,7 @@ pub(super) fn line_vertices(
     line: &LandXmlPolyline,
     vertices: &mut Vec<Vertex>,
     locations: &mut BTreeMap<(u64, u64), (usize, f64)>,
-    surface: &mut crate::parser::state::SurfaceBuilder,
+    added_points: &mut Vec<LandXmlPoint>,
 ) -> Result<Vec<usize>, LandXmlTerrainDiagnostic> {
     if line.coordinate_dimension != 3 {
         return Err(diagnostic(
@@ -125,7 +127,7 @@ pub(super) fn line_vertices(
         indexes.push(add_vertex(
             vertices,
             locations,
-            surface,
+            added_points,
             CandidateVertex {
                 northing,
                 easting,

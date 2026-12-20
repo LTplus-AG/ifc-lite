@@ -4,6 +4,8 @@
 
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
+import { remeshOnApi } from '../../packages/geometry/dist/remesh/remesh-core.js';
+import { extractGeometryFingerprints } from '../../packages/geometry/dist/geometry-fingerprints.js';
 
 function meshFingerprint(collection) {
   const meshes = [];
@@ -35,6 +37,83 @@ function partitionedArgs(pre) {
     pre.voidKeys, pre.voidCounts, pre.voidValues, pre.styleIds, pre.styleColors,
     pre.planeAngleToRadians, pre.materialElementIds, pre.materialColorCounts, pre.materialColors,
   ];
+}
+
+/** #13176: exercise the generated JS bindings and the viewer's actual wire reader. */
+export function runGpuParametricContract({ IfcAPI, test, decodeGpuParametricBlob }) {
+  test('#13176: a GPU batch transfers the extrusion once and disabling restores CPU geometry', () => {
+    const bytes = new Uint8Array(readFileSync(new URL(
+      '../../tests/fixtures/synthetic-retained/f-c-extrusion.ifc', import.meta.url)));
+    const api = new IfcAPI();
+    try {
+      const args = [bytes, ...partitionedArgs(api.buildPrePassOnce(bytes))];
+      const flat = () => {
+        const meshes = api.processGeometryBatch(...args);
+        try {
+          const blob = meshes.takeGpuParametric();
+          assert.equal(meshes.takeGpuParametric().length, 0);
+          return { blob, meshes: meshFingerprint(meshes), fingerprints: extractGeometryFingerprints(meshes) };
+        } finally {
+          meshes.free();
+        }
+      };
+      const baseline = flat();
+      assert.equal(baseline.blob.length, 0);
+      assert.deepEqual(baseline.meshes.map(mesh => mesh.expressId), [27]);
+      api.setGpuParametricClassMask(1 << 3); // Only revolved solids; this extrusion stays in the CPU load batch.
+      assert.deepEqual(flat(), baseline);
+      api.setGpuParametricClassMask(1); // Analytic extrusions only.
+      assert.equal(flat().meshes.length, 0);
+      api.setGpuParametricEnabled(true);
+      const enabled = flat();
+      assert.equal(enabled.meshes.length, 0);
+      const buckets = decodeGpuParametricBlob(enabled.blob);
+      assert.equal(buckets.length, 1);
+      const [box] = buckets[0].parametric;
+      assert.equal(buckets[0].parametric.length, 1);
+      assert.equal(box.entityId, 27);
+      assert.deepEqual(box.params.slice(0, 2), [2, 1]);
+      assert.equal(box.depth, 3);
+      const batch = api.processGeometryBatchPartitioned(...args);
+      try {
+        assert.deepEqual(batch.takeGpuParametric(), enabled.blob);
+        assert.equal(batch.takeGpuParametric().length, 0);
+        const meshes = batch.takeMeshes();
+        try { assert.equal(meshes.length, 0); } finally { meshes?.free(); }
+      } finally {
+        batch.free();
+      }
+      api.setGpuParametricEnabled(false);
+      assert.deepEqual(flat(), baseline);
+
+      api.setComputeGeometryHashes(1e-3);
+      api.setGpuParametricEnabled(true);
+      const eager = flat();
+      assert.equal(eager.blob.length, 0, 'callers that requested eager fingerprints keep the CPU path');
+      assert.ok(eager.fingerprints.has(27));
+
+      api.setGpuParametricClassMask(1 | (1 << 5));
+      const deferred = flat();
+      assert.deepEqual(deferred.blob, enabled.blob, 'the viewer can defer the CPU fingerprint and dispatch the solid');
+      assert.equal(deferred.fingerprints.size, 0);
+      api.setGpuParametricEnabled(false);
+      const [, , , x, y, z, needsShift] = args;
+      const target = {
+        buffer: bytes, targets: Uint32Array.of(27), frame: { x, y, z, needsShift },
+        styleIds: new Uint32Array(), styleColors: new Uint8Array(),
+      };
+      const evidence = remeshOnApi(api, { ...target, geometryEvidence: 'only' });
+      assert.deepEqual(evidence.meshes, []);
+      assert.deepEqual(evidence.fingerprints, eager.fingerprints, 'Compare receives canonical CPU evidence');
+      const framed = remeshOnApi(api, { ...target, geometryEvidence: 'source-meshes' });
+      assert.deepEqual(framed.meshes.map((mesh) => ({ hash: mesh.geometryHash, aabb: mesh.geometryAabb, volume: mesh.geometryVolume })),
+        [eager.fingerprints.get(27)], 'federated Compare receives the eager evidence with vertices for tight aligned bounds');
+      assert.ok(framed.meshes[0].positions.length > 0);
+    } finally {
+      api.clearPrePassCache();
+      api.free();
+    }
+  });
 }
 
 /**

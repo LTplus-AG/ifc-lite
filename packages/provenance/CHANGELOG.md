@@ -1,5 +1,21 @@
 # @ifc-lite/provenance
 
+## 0.2.2
+
+### Patch Changes
+
+- [#13736](https://github.com/LTplus-AG/ifc-lite/pull/13736) [`55eb18e`](https://github.com/LTplus-AG/ifc-lite/commit/55eb18e8fc199d2dd61d24b0b29ac1fdb37a2d47) Thanks [@louistrue](https://github.com/louistrue)! - Move the merge battery's seeded workload (the mulberry32 PRNG, `buildBaseModel` and `generateClientOps`) out of `merge-battery.ts` into an internal `merge-battery-workload.ts`. `merge-battery.ts` re-exports them, so the package's exports and the battery's results are unchanged.
+
+- [#13784](https://github.com/LTplus-AG/ifc-lite/pull/13784) [`23ddc4f`](https://github.com/LTplus-AG/ifc-lite/commit/23ddc4f220b9fd0e2908a881cbace65372bf97bf) Thanks [@louistrue](https://github.com/louistrue)! - `canonicalStateBytes` now agrees with `hashModelState` on whether two merge-model states converged: property sets use their node-hash encoding (NFC names, duplicate names rejected, NaN, Infinity and null kept distinct), storeys are sorted, mesh coordinates keep the sign of -0, and states the hash rejects are rejected too, which `attemptBothOrders` reports as `apply-failed`. `attr-set` matches and stores property names in NFC, and `property-numeric` claims match names under NFC; a property set holding two NFC-equal names resolves no value.
+
+## 0.2.1
+
+### Patch Changes
+
+- [#13625](https://github.com/LTplus-AG/ifc-lite/pull/13625) [`ef5d9a9`](https://github.com/LTplus-AG/ifc-lite/commit/ef5d9a9dc3be07abe5d0c5fcbc3f4d6eebf6bde4) Thanks [@louistrue](https://github.com/louistrue)! - Stop exporting internal helpers, constants and types that nothing outside their module uses, and delete drawing-2d helpers that became unreferenced. The public API surface is unchanged.
+
+- [#13735](https://github.com/LTplus-AG/ifc-lite/pull/13735) [`c9a8ed0`](https://github.com/LTplus-AG/ifc-lite/commit/c9a8ed0cd22bbdc61cc459cecbb82d9f37b5b510) Thanks [@louistrue](https://github.com/louistrue)! - Move the merge model's canonical state bytes and Merkle DAG (`canonicalStateBytes`, `buildStateDag`, `hashModelState`, `MERGE_MODEL_ROOT_NODE_ID`) out of `merge-model.ts` into an internal `merge-model-dag.ts`. `merge-model.ts` re-exports them, so the package's exports, the canonical bytes and the root hashes are unchanged.
+
 ## 0.2.0
 
 ### Minor Changes

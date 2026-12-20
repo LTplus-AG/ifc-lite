@@ -157,7 +157,7 @@ function resolve(ctx: Context, row: AuthoringRow): void {
         row.before.size = current;
         if (!sameNativeDimensions(current, sizeInMetres(op.expected, ctx.batch.units))) throw new Refusal('conflict', 'The current native dimensions differ from the expected dimensions');
         const next = sizeInMetres(op.size, ctx.batch.units);
-        const currentValues = current as unknown as Record<string, unknown>;
+        const currentValues: Readonly<Record<string, unknown>> = current;
         if (Object.entries(next).filter(([, value]) => typeof value === 'number').every(([key, value]) =>
           Math.abs(Number(currentValues[key]) - Number(value)) <= 1e-9)) throw new Refusal('unchanged', 'Already these dimensions');
       } else {

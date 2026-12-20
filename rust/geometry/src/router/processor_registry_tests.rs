@@ -181,3 +181,50 @@ fn issue_4560_every_router_builtin_is_a_boolean_operand() {
         "router built-ins the boolean operand path rejects as UnsupportedOperand: {forgotten:?}"
     );
 }
+
+/// A registration that reports one tagged failure on its first drain.
+struct TaggedFailure {
+    types: Vec<IfcType>,
+    tag: usize,
+    pending: Cell<bool>,
+}
+
+impl GeometryProcessor for TaggedFailure {
+    fn process(&self, _: &DecodedEntity, _: &mut EntityDecoder, _: &IfcSchema, _: TessellationQuality) -> Result<Mesh> {
+        Ok(Mesh::new())
+    }
+    fn supported_types(&self) -> Vec<IfcType> { self.types.clone() }
+    fn take_bool_failures(&self) -> Vec<BoolFailure> {
+        let reason = BoolFailureReason::OperandTooLarge { polys_a: self.tag, polys_b: 0 };
+        if self.pending.replace(false) { vec![BoolFailure::new(crate::BoolOp::Difference, reason)] } else { Vec::new() }
+    }
+}
+
+fn tagged(types: Vec<IfcType>, tag: usize) -> Box<TaggedFailure> {
+    Box::new(TaggedFailure { types, tag, pending: Cell::new(true) })
+}
+
+/// #14048 (A089): the overrides were a `HashMap`, so `take_csg_failures`
+/// listed registered processors' records in a per-process random order.
+/// They now drain in registration order, on every run.
+#[test]
+fn issue_14048_registered_processor_failures_drain_in_registration_order() {
+    let types = [
+        IfcType::IfcSphere, IfcType::IfcBlock, IfcType::IfcSweptDiskSolid, IfcType::IfcFacetedBrep,
+        IfcType::IfcAdvancedBrep, IfcType::IfcPolygonalFaceSet, IfcType::IfcRevolvedAreaSolid,
+        IfcType::IfcExtrudedAreaSolid,
+    ];
+    for _ in 0..4 {
+        let mut router = GeometryRouter::new();
+        for (tag, ifc_type) in types.iter().enumerate() {
+            router.register(tagged(vec![ifc_type.clone()], tag));
+        }
+        let drained: Vec<usize> = router.take_csg_failures().into_values().flatten()
+            .map(|failure| match failure.reason {
+                BoolFailureReason::OperandTooLarge { polys_a, .. } => polys_a,
+                other => panic!("unexpected failure {other:?}"),
+            })
+            .collect();
+        assert_eq!(drained, (0..types.len()).collect::<Vec<_>>());
+    }
+}

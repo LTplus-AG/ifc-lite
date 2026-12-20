@@ -5,6 +5,7 @@
 import { QuantityType } from '@ifc-lite/data';
 import { ProjectUnits } from '@ifc-lite/parser';
 import type { SweptDiskDescriptions } from '@ifc-lite/geometry';
+import { PlainButton } from '@/components/ui/plain-button';
 import { useTranslation } from '@/i18n';
 import { useViewerStore } from '@/store';
 import { useSelectedSweptDisks } from '@/hooks/useSelectedSweptDisks';
@@ -67,8 +68,7 @@ export function SweptDiskRecord({ occurrence, occurrenceIndex, modelId, expressI
             const target: SelectedDirectrixSegment = { modelId, expressId, occurrenceIndex, segmentIndex: metric.segment_index };
             const isSelected = sameDirectrixSegment(selected, target);
             return <li key={metric.segment_index}>
-              <button
-                type="button"
+              <PlainButton row
                 aria-pressed={isSelected}
                 disabled={occurrence.source_modified}
                 title={occurrence.source_modified ? t('properties.sweptDisk.modifiedHighlightHint') : undefined}
@@ -76,13 +76,13 @@ export function SweptDiskRecord({ occurrence, occurrenceIndex, modelId, expressI
                   select(isSelected ? null : target);
                   if (!isSelected) showOverlay(true);
                 }}
-                className={`w-full text-left rounded px-1 py-1 border disabled:cursor-not-allowed disabled:opacity-60 ${isSelected ? 'border-foreground bg-muted' : 'border-transparent hover:bg-muted'}`}
+                className={`rounded border px-1 py-1 disabled:opacity-60 ${isSelected ? 'border-foreground bg-muted' : 'border-transparent hover:bg-muted'}`}
               >
                 {t('properties.sweptDisk.segment', { index: metric.segment_index + 1 })} · {segment.type} · {formatAnalyticLength(metric.length, overrides)}
                 {segment.type === 'arc' && <span className="block pl-2">
                   {t('properties.sweptDisk.bend')}: {formatRadians(metric.bend_angle ?? Math.abs(segment.sweep_angle))} · {t('properties.sweptDisk.signedSweep')}: {formatRadians(segment.sweep_angle)}
                 </span>}
-              </button>
+              </PlainButton>
             </li>;
           })}
         </ol>

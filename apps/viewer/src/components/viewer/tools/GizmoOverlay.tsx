@@ -255,7 +255,7 @@ export function GizmoOverlay() {
 
   return (
     <svg
-      className="absolute inset-0 pointer-events-none z-30"
+      className="absolute inset-0 pointer-events-none z-(--z-hud-popover)"
       style={{ overflow: 'visible' }}
     >
       <defs>

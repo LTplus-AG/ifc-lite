@@ -63,7 +63,7 @@ const ACTION_FLAGS = new Map<string, 'help' | 'version'>([
 ]);
 
 /** `--max-file-size-mb` for `MAX_FILE_SIZE_MB`. */
-export function flagForEnvVar(name: string): string {
+function flagForEnvVar(name: string): string {
   return `--${name.toLowerCase().replace(/_/g, '-')}`;
 }
 

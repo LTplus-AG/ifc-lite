@@ -179,7 +179,7 @@ export function withWktExtent(wkt: string, definition: string): string {
     proj4.defs(`${name}${METRES_SUFFIX}`, geographic
       ? definition
       : `${definition.replace(/(?:^|\s)\+(?:units|to_meter)=\S+/g, '').trim()} +units=m`);
-    registered.set(name, { parsed: proj4.defs(name) as unknown as ParsedWktDefinition, extent });
+    registered.set(name, { parsed: proj4.defs(name), extent });
   }
   return name;
 }

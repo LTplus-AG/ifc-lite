@@ -171,7 +171,7 @@ impl<'a> VoidControl<'a> {
             }
             // Accept the geometry and publish its diagnostics once; a stop
             // keeps only the reached kernel failures, an unwind resumes.
-            (Phase::Cuts { context, parts, id, .. }, VoidReply::Cut(outcome)) => match outcome.publish(router) {
+            (Phase::Cuts { context, parts, id, .. }, VoidReply::Cut(outcome)) => match outcome.accept(router, host_id) {
                 Ok(mesh) => {
                     if let Some((bounds, recorded)) = restate {
                         router.restate_host_bounds(host_id, recorded, bounds);
@@ -211,6 +211,10 @@ impl<'a> VoidControl<'a> {
     fn run_in_frame(&mut self, router: &GeometryRouter, decoder: &mut EntityDecoder)
         -> std::result::Result<(), ProgramError> {
         let (id, styled) = (self.host.id, self.styled);
+        // A step the stepped driver still holds is refused with the phase intact.
+        if matches!(self.phase, Phase::Openings { poll: None, .. } | Phase::Cuts { step: Cutting::Clean(_) | Cutting::Taken, .. }) {
+            return Err(ProgramError::StaleRequest);
+        }
         if let Phase::Host(product, _) = &mut self.phase {
             product.run(router, decoder)?;
             let result = product.take_result().ok_or(ProgramError::Outstanding)?;
@@ -227,6 +231,7 @@ impl<'a> VoidControl<'a> {
             else {
                 return Err(ProgramError::StaleRequest);
             };
+            let owner = decoder.execution_identity();
             self.phase = loop {
                 let reply = match poll.take() {
                     Some(OpeningPoll::Source(source)) => control.source(source, router, decoder),
@@ -236,6 +241,8 @@ impl<'a> VoidControl<'a> {
                     }
                     _ => return Err(ProgramError::StaleRequest),
                 };
+                // As the stepped `execute`: a replaced decoder refuses before the reply publishes.
+                if !owner.same_instance(&decoder.execution_identity()) { return Err(ProgramError::WrongOwner); }
                 control.resume(reply, router);
                 if let Err(stop) = crate::resource::check_current() {
                     break Phase::Complete(Err(stop.into()));
@@ -258,9 +265,7 @@ impl<'a> VoidControl<'a> {
                 // keeps only the reached kernel failures, an unwind resumes.
                 let restate = self.frame.outer_bounds(&mesh).map(|b| (b, router.recorded_host_bounds(id)));
                 let outcome = execute(mesh, &context, id, router.tessellation_quality());
-                #[cfg(not(target_arch = "wasm32"))]
-                router.observe_cut_part(id, || outcome.complete_cut());
-                let mut cut = match outcome.publish(router) {
+                let mut cut = match outcome.accept(router, id) {
                     Ok(cut) => cut,
                     Err(error) => break Phase::Complete(Err(error)),
                 };

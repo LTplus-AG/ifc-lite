@@ -14,7 +14,7 @@ import { signedArea, type FootprintRoofPlan } from './roof-footprint-plan.js';
 import type { FootprintRoofBody } from './roof-footprint.js';
 
 export const PART_TYPE = 'IfcLite_RoofPlane';
-export const RELATION_NAME = 'Footprint roof planes';
+const RELATION_NAME = 'Footprint roof planes';
 type MeasureAnchor = Pick<SpatialAnchor, 'lengthUnitScale' | 'getMeasureUnitScales' | 'guidRandom'>;
 
 /** Validate before emitting a roof; other builders need not resolve unrelated measure units. */

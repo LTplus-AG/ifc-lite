@@ -31,7 +31,7 @@ export const BULK_WRITABLE_ATTRIBUTES: readonly string[] = Object.freeze(['Name'
  * `effective-entities`: `setEntityType` on a created entity records the
  * retype beside it and leaves `NewEntity.type` as authored.
  */
-function effectiveClass(entities: EntityTable, view: MutablePropertyView, entityId: number): string {
+export function effectiveClass(entities: EntityTable, view: MutablePropertyView, entityId: number): string {
   return view.getEntityTypeMutation(entityId)?.newType
     ?? view.getNewEntity(entityId)?.type
     ?? exactTypeName(entities, entityId);

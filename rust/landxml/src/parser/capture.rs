@@ -5,13 +5,40 @@
 use super::*;
 
 impl TinHandler<'_> {
+    fn parse_coordinate_values(
+        &mut self,
+        text: &str,
+        coordinate_dimension: u8,
+        min_points: usize,
+        shape_error: &'static str,
+        parse_error: &'static str,
+    ) -> Result<Vec<f64>> {
+        let dim = usize::from(coordinate_dimension);
+        let coordinate_count = text.split_ascii_whitespace().count();
+        if coordinate_count < dim * min_points || !coordinate_count.is_multiple_of(dim) {
+            return Err(error(Code::InvalidSemantic, shape_error));
+        }
+        let point_count = coordinate_count / dim;
+        self.reserve_points(point_count)?;
+        let values: Vec<f64> = text
+            .split_ascii_whitespace()
+            .map(|part| part.parse::<f64>().ok())
+            .collect::<Option<_>>()
+            .ok_or_else(|| error(Code::InvalidSemantic, parse_error))?;
+        if values.iter().any(|value| !value.is_finite()) {
+            return Err(error(Code::InvalidSemantic, shape_error));
+        }
+        Ok(values)
+    }
+
     pub(super) fn finish_capture(&mut self) -> Result<()> {
         let capture = self.capture.take().expect("capture checked");
-        if self.finish_road_capture(capture)? {
-            return Ok(());
-        }
-        let capture = self.capture.take().expect("non-road capture restored");
         match capture {
+            Capture::ProfilePoint { text, curve, .. } => self.finish_profile_point(&text, curve)?,
+            Capture::PairList { text, target, .. } => self.finish_pair_list(&text, target)?,
+            Capture::CrossSectionPoint { text, point, .. } => {
+                self.finish_cross_section_point(&text, point)?
+            }
             Capture::Point { id, text, .. } => {
                 self.reserve_points(1)?;
                 let values = triple(&text, "point")?;
@@ -50,31 +77,13 @@ impl TinHandler<'_> {
                 coordinate_dimension,
                 ..
             } => {
-                let coordinate_count = text.split_ascii_whitespace().count();
-                if coordinate_count % usize::from(coordinate_dimension) != 0 {
-                    return Err(error(
-                        Code::InvalidSemantic,
-                        "source data has an invalid coordinate list",
-                    ));
-                }
-                let point_count = coordinate_count / usize::from(coordinate_dimension);
-                self.reserve_points(point_count)?;
-                let values: Vec<f64> = text
-                    .split_ascii_whitespace()
-                    .map(|part| part.parse::<f64>().ok())
-                    .collect::<Option<_>>()
-                    .ok_or_else(|| {
-                        error(
-                            Code::InvalidSemantic,
-                            "source data contains non-numeric coordinate",
-                        )
-                    })?;
-                if values.iter().any(|value| !value.is_finite()) {
-                    return Err(error(
-                        Code::InvalidSemantic,
-                        "source data has an invalid coordinate list",
-                    ));
-                }
+                let values = self.parse_coordinate_values(
+                    &text,
+                    coordinate_dimension,
+                    0,
+                    "source data has an invalid coordinate list",
+                    "source data contains non-numeric coordinate",
+                )?;
                 let surface = self
                     .surface
                     .as_mut()
@@ -100,33 +109,13 @@ impl TinHandler<'_> {
                 coordinate_dimension,
                 ..
             } => {
-                let coordinate_count = text.split_ascii_whitespace().count();
-                if coordinate_count < usize::from(coordinate_dimension) * 2
-                    || coordinate_count % usize::from(coordinate_dimension) != 0
-                {
-                    return Err(error(
-                        Code::InvalidSemantic,
-                        "terrain overlay must contain two or more finite coordinates",
-                    ));
-                }
-                let point_count = coordinate_count / usize::from(coordinate_dimension);
-                self.reserve_points(point_count)?;
-                let values: Vec<f64> = text
-                    .split_ascii_whitespace()
-                    .map(|part| part.parse::<f64>().ok())
-                    .collect::<Option<_>>()
-                    .ok_or_else(|| {
-                        error(
-                            Code::InvalidSemantic,
-                            "terrain overlay contains non-numeric coordinate",
-                        )
-                    })?;
-                if values.iter().any(|value| !value.is_finite()) {
-                    return Err(error(
-                        Code::InvalidSemantic,
-                        "terrain overlay must contain two or more finite coordinates",
-                    ));
-                }
+                let values = self.parse_coordinate_values(
+                    &text,
+                    coordinate_dimension,
+                    2,
+                    "terrain overlay must contain two or more finite coordinates",
+                    "terrain overlay contains non-numeric coordinate",
+                )?;
                 let points = values
                     .chunks_exact(usize::from(coordinate_dimension))
                     .map(|value| value.to_vec())
@@ -151,14 +140,6 @@ impl TinHandler<'_> {
                     points,
                     point_source_ids: Vec::new(),
                 });
-            }
-            Capture::ProfilePoint { .. }
-            | Capture::PairList { .. }
-            | Capture::CrossSectionPoint { .. } => {
-                return Err(error(
-                    Code::InvalidSemantic,
-                    "profile/section capture was not finalized",
-                ));
             }
         }
         Ok(())

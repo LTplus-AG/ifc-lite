@@ -1,0 +1,234 @@
+{
+  "schema": "lcadata/dataset@1",
+  "source": "kbob",
+  "version": "synthetic-test-1",
+  "attribution": "Synthetic LCA fixture. Codes and factors are invented.",
+  "materials": [
+    {
+      "code": "01.901",
+      "uuid": "00000000-0000-4000-8000-000000000001",
+      "group": {
+        "de": "Testmaterialien",
+        "fr": "Matériaux de démonstration"
+      },
+      "name": {
+        "de": "Beton Testmischung",
+        "fr": "Béton de démonstration"
+      },
+      "unit": "kg",
+      "massPer": {
+        "unit": "kg/m3",
+        "value": 2200
+      },
+      "impacts": {
+        "gwp": {
+          "total": 0.12,
+          "production": 0.09,
+          "disposal": 0.03
+        },
+        "ubp21": {
+          "total": 160,
+          "production": 130,
+          "disposal": 30
+        },
+        "pe": {
+          "total": 0.25,
+          "production": 0.2,
+          "disposal": 0.05
+        },
+        "peRenewable": {
+          "total": 0,
+          "production": 0,
+          "disposal": 0
+        },
+        "peNonRenewable": {
+          "total": 0.25,
+          "production": 0.2,
+          "disposal": 0.05
+        }
+      },
+      "biogenicCarbon": 0
+    },
+    {
+      "code": "02.901",
+      "uuid": "00000000-0000-4000-8000-000000000002",
+      "group": {
+        "de": "Testmaterialien",
+        "fr": "Matériaux de démonstration"
+      },
+      "name": {
+        "de": "Backstein Testbrand",
+        "fr": "Brique de démonstration"
+      },
+      "unit": "kg",
+      "massPer": {
+        "unit": "kg/m3",
+        "value": 1000
+      },
+      "impacts": {
+        "gwp": {
+          "total": 0.3,
+          "production": 0.24,
+          "disposal": 0.06
+        },
+        "ubp21": {
+          "total": 400,
+          "production": 350,
+          "disposal": 50
+        },
+        "pe": {
+          "total": 0.8,
+          "production": 0.7,
+          "disposal": 0.1
+        },
+        "peRenewable": {
+          "total": 0,
+          "production": 0,
+          "disposal": 0
+        },
+        "peNonRenewable": {
+          "total": 0.8,
+          "production": 0.7,
+          "disposal": 0.1
+        }
+      },
+      "biogenicCarbon": 0
+    },
+    {
+      "code": "02.902",
+      "uuid": "00000000-0000-4000-8000-000000000003",
+      "group": {
+        "de": "Testmaterialien",
+        "fr": "Matériaux de démonstration"
+      },
+      "name": {
+        "de": "Kalksandstein Testblock",
+        "fr": "Silico-calcaire de démonstration"
+      },
+      "unit": "kg",
+      "massPer": {
+        "unit": "kg/m3",
+        "value": 1500
+      },
+      "impacts": {
+        "gwp": {
+          "total": 0.2,
+          "production": 0.15,
+          "disposal": 0.05
+        },
+        "ubp21": {
+          "total": 250,
+          "production": 200,
+          "disposal": 50
+        },
+        "pe": {
+          "total": 0.4,
+          "production": 0.3,
+          "disposal": 0.1
+        },
+        "peRenewable": {
+          "total": 0,
+          "production": 0,
+          "disposal": 0
+        },
+        "peNonRenewable": {
+          "total": 0.4,
+          "production": 0.3,
+          "disposal": 0.1
+        }
+      },
+      "biogenicCarbon": 0
+    },
+    {
+      "code": "03.901",
+      "uuid": "00000000-0000-4000-8000-000000000004",
+      "group": {
+        "de": "Testmaterialien",
+        "fr": "Matériaux de démonstration"
+      },
+      "name": {
+        "de": "Sand",
+        "fr": "Sable"
+      },
+      "unit": "kg",
+      "massPer": {
+        "unit": "kg/m3",
+        "value": 1600
+      },
+      "impacts": {
+        "gwp": {
+          "total": 0.01,
+          "production": 0.008,
+          "disposal": 0.002
+        },
+        "ubp21": {
+          "total": 15,
+          "production": 12,
+          "disposal": 3
+        },
+        "pe": {
+          "total": 0.08,
+          "production": 0.06,
+          "disposal": 0.02
+        },
+        "peRenewable": {
+          "total": 0,
+          "production": 0,
+          "disposal": 0
+        },
+        "peNonRenewable": {
+          "total": 0.08,
+          "production": 0.06,
+          "disposal": 0.02
+        }
+      },
+      "biogenicCarbon": 0
+    },
+    {
+      "code": "10.901",
+      "uuid": "00000000-0000-4000-8000-000000000005",
+      "group": {
+        "de": "Testmaterialien",
+        "fr": "Matériaux de démonstration"
+      },
+      "name": {
+        "de": "Steinwolle Testplatte",
+        "fr": "Laine de roche de démonstration"
+      },
+      "unit": "kg",
+      "massPer": {
+        "unit": "kg/m3",
+        "min": 40,
+        "max": 120
+      },
+      "impacts": {
+        "gwp": {
+          "total": 0.75,
+          "production": 0.6,
+          "disposal": 0.15
+        },
+        "ubp21": {
+          "total": 750,
+          "production": 600,
+          "disposal": 150
+        },
+        "pe": {
+          "total": 2,
+          "production": 1.5,
+          "disposal": 0.5
+        },
+        "peRenewable": {
+          "total": 0,
+          "production": 0,
+          "disposal": 0
+        },
+        "peNonRenewable": {
+          "total": 2,
+          "production": 1.5,
+          "disposal": 0.5
+        }
+      },
+      "biogenicCarbon": 0
+    }
+  ]
+}

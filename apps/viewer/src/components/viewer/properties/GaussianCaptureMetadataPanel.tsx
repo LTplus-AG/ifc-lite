@@ -10,6 +10,7 @@
 
 import { useState, type ReactNode } from 'react';
 import { Clock, HardDrive, Info, Move3D, Ruler, RotateCw, ScanLine, ShieldAlert, Camera, CircleDot } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import type { FederatedModel } from '@/store/types';
 import type { GaussianSplatModel } from '@/hooks/ingest/gaussianIngest';
@@ -41,7 +42,7 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <div className="border-b border-border">
       <div className="p-3 bg-muted">
-        <h4 className="font-bold text-xs uppercase tracking-wide text-muted-foreground">{title}</h4>
+        <h3 className="font-bold text-xs uppercase tracking-wide text-muted-foreground">{title}</h3>
       </div>
       <div className="divide-y divide-border">{children}</div>
     </div>
@@ -64,7 +65,7 @@ export function GaussianCaptureMetadataPanel({ model, capture }: { model: Federa
             <Camera className="h-5 w-5 text-primary" />
           </div>
           <div className="flex-1 min-w-0 pt-0.5">
-            <h3 className="font-bold text-sm truncate uppercase tracking-tight text-foreground">{model.name}</h3>
+            <h2 className="font-bold text-sm truncate uppercase tracking-tight text-foreground">{model.name}</h2>
             <p className="text-xs font-mono text-muted-foreground">{t('gaussianCapture.kind')}</p>
           </div>
         </div>
@@ -104,12 +105,12 @@ export function GaussianCaptureMetadataPanel({ model, capture }: { model: Federa
           </Row>
           {gaussianNeedsReload(state) && (
             <div className="px-3 py-2">
-              <button type="button" className="inline-flex items-center gap-1 border border-border px-2 py-1 text-xs"
+              <Button type="button" variant="outline" size="sm" className="h-7 gap-1 px-2 [&_svg]:size-3.5"
                 onClick={() => void reload(model.id).then((result) => {
                   if (!result.ok) toast.error(t(result.reason === 'source-unavailable' ? 'gaussianCapture.reload.sourceUnavailable' : 'gaussianCapture.reload.notLoaded'));
                 })}>
-                <RotateCw className="h-3.5 w-3.5" aria-hidden />{t('gaussianCapture.row.reload')}
-              </button>
+                <RotateCw aria-hidden />{t('gaussianCapture.row.reload')}
+              </Button>
             </div>
           )}
           {capture.attribution && <Row icon={icon(Info)} label={t('gaussianCapture.attribution')}>{capture.attribution}</Row>}

@@ -132,7 +132,7 @@ function isTilesetUri(url: string): boolean {
   return new URL(url).pathname.toLowerCase().endsWith('.json');
 }
 
-export function parseTilesetJson(bytes: Uint8Array, url: string): TilesetJson {
+function parseTilesetJson(bytes: Uint8Array, url: string): TilesetJson {
   const json = JSON.parse(decodeUtf8(bytes)) as TilesetJson;
   if (!json || typeof json !== 'object' || !json.root || typeof json.root !== 'object' || !json.asset || typeof json.asset !== 'object') {
     throw new Error(`${url} is not a 3D Tiles tileset (missing asset or root)`);

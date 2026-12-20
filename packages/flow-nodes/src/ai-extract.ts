@@ -41,7 +41,7 @@ function fieldsOf(value: unknown): Field[] {
 }
 
 /** One reply's records, checked against their passages. */
-export function readRecords(value: Record<string, unknown>, passages: ReadonlyMap<number, string>, fields: readonly Field[]): Record<string, Cell>[] {
+function readRecords(value: Record<string, unknown>, passages: ReadonlyMap<number, string>, fields: readonly Field[]): Record<string, Cell>[] {
   const records = Array.isArray(value.records) ? value.records : [];
   return records.flatMap((raw) => {
     if (!raw || typeof raw !== 'object') return [];

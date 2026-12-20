@@ -34,8 +34,11 @@
  *    of the record.
  */
 
-import { readRefId } from './columnar-parser-attributes.js';
-import { isSpaceByte, opensComment, skipGap as skipTrivia, skipStringLiteral } from './step-lexing.js';
+import { readRefId, skipCommas } from './columnar-parser-attributes.js';
+import { findArgumentListOpen } from './step-record-boundary.js';
+import { isKeywordByte, isSpaceByte, opensComment, skipGap as skipTrivia, skipStringLiteral } from './step-lexing.js';
+import type { IfcSourceBytes } from './source-bytes.js';
+import type { EntityRef } from './types.js';
 
 /** Same bound as `MAX_NESTING_DEPTH` in rust/core/src/parser/tokenizer.rs. */
 const MAX_NESTING_DEPTH = 256;
@@ -49,10 +52,6 @@ const NULL = -2;
 interface Typed { definitionSet: boolean; args: Value[] }
 /** An entity id (>= 0), `OTHER`, `NULL`, a list, or a typed value. */
 type Value = number | Value[] | Typed;
-
-function isKeywordByte(b: number): boolean {
-    return (b >= 0x30 && b <= 0x39) || (b >= 0x41 && b <= 0x5a) || (b >= 0x61 && b <= 0x7a) || b === 0x5f;
-}
 
 function isDefinitionSetName(buffer: Uint8Array, start: number, stop: number): boolean {
     if (stop - start !== KEYWORD.length) return false;
@@ -236,4 +235,13 @@ export function propertyDefinitionRefsOfValue(
         if (id !== null) ids.push(id);
     }
     return ids;
+}
+
+/** Read raw `RelatingPropertyDefinition` references from one source `IfcRelDefinesByProperties` record. */
+export function readSourcePropertyDefinitionValue(source: IfcSourceBytes | Uint8Array, ref: EntityRef) {
+    const rec = source.slice(ref.byteOffset, ref.byteOffset + ref.byteLength);
+    const open = findArgumentListOpen(rec, 0, rec.byteLength);
+    if (open < 0) return null;
+    const pos = skipCommas(rec, open + 1, rec.byteLength, 5);
+    return readPropertyDefinitionValue(rec, pos, rec.byteLength);
 }

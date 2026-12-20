@@ -7,7 +7,7 @@
 //! while its `IfcProductDefinitionShape`, representations, items and
 //! `IfcLocalPlacement` were still emitted with nothing owning them.
 //!
-//! [`withhold_orphaned_shapes`] runs once on the finished DATA section:
+//! [`prune_body`] runs once on the finished DATA section:
 //! 1. The forward closure of the dropped products' placement and representation
 //!    roots forms `candidates`.
 //! 2. Any non-pointer record outside `candidates` that names a candidate keeps
@@ -140,7 +140,7 @@ fn without_targets(line: &str, gone: &HashSet<u32>) -> Option<Option<String>> {
 
 struct Scanned {
     id: u32,
-    keyword: String,
+    pointer: bool,
     start: usize,
     end: usize,
     refs: Vec<u32>,
@@ -172,29 +172,17 @@ fn closure<'a>(
     seen
 }
 
-/// Remove, in place, the records in `&out[data..]` only dropped products
-/// reached, and repair pointer records naming them. Returns the count of
-/// removed records (pointers that dropped included).
-pub(super) fn withhold_orphaned_shapes(out: &mut String, data: usize, roots: &HashSet<u32>) -> usize {
-    if roots.is_empty() {
-        return 0;
-    }
-    let mut records: Vec<Scanned> = Vec::new();
-    let mut at: HashMap<u32, usize> = HashMap::new();
-    {
-        let mut scanner = EntityScanner::new_at(out.as_bytes(), data);
-        while let Some((id, keyword, start, end)) = scanner.next_entity() {
-            let mut refs = Vec::new();
-            arg_refs(&out.as_bytes()[start..end], &mut refs);
-            let idx = records.len();
-            at.insert(id, idx);
-            records.push(Scanned { id, keyword: keyword.to_owned(), start, end, refs });
-        }
-    }
-
-    let candidates = closure(&records, &at, roots, None);
+/// The same ownership graph for contiguous conversion text and replayable records.
+/// Only pointer records that lose targets need to be read a second time.
+fn prune<'a>(
+    records: &mut [Scanned],
+    at: &HashMap<u32, usize>,
+    roots: &HashSet<u32>,
+    read: impl Fn(&Scanned) -> std::borrow::Cow<'a, str>,
+) -> Option<(Vec<bool>, Vec<Option<String>>)> {
+    let candidates = closure(records, at, roots, None);
     if candidates.is_empty() {
-        return 0;
+        return None;
     }
 
     let mut named: HashSet<u32> = HashSet::new();
@@ -203,7 +191,7 @@ pub(super) fn withhold_orphaned_shapes(out: &mut String, data: usize, roots: &Ha
         if candidates.contains(&rec.id) {
             continue;
         }
-        if points_into(&rec.keyword) {
+        if rec.pointer {
             if rec.refs.iter().any(|id| candidates.contains(id)) {
                 pointers.push(idx);
             }
@@ -216,10 +204,10 @@ pub(super) fn withhold_orphaned_shapes(out: &mut String, data: usize, roots: &Ha
         }
     }
 
-    let kept = closure(&records, &at, &named, Some(&candidates));
+    let kept = closure(records, at, &named, Some(&candidates));
     let gone: HashSet<u32> = candidates.difference(&kept).copied().collect();
     if gone.is_empty() {
-        return 0;
+        return None;
     }
 
     let mut removed: HashSet<u32> = gone.clone();
@@ -233,7 +221,14 @@ pub(super) fn withhold_orphaned_shapes(out: &mut String, data: usize, roots: &Ha
             if !alive[idx] {
                 continue;
             }
-            let current = rewrites[idx].as_deref().unwrap_or(&out[records[idx].start..records[idx].end]);
+            let original;
+            let current = match rewrites[idx].as_deref() {
+                Some(text) => text,
+                None => {
+                    original = read(&records[idx]);
+                    &original
+                }
+            };
             match without_targets(current, &removed) {
                 None => {
                     alive[idx] = false;
@@ -263,6 +258,62 @@ pub(super) fn withhold_orphaned_shapes(out: &mut String, data: usize, roots: &Ha
     for &id in &gone {
         alive[at[&id]] = false;
     }
+
+    Some((alive, rewrites))
+}
+
+pub(super) fn prune_body(body: &mut super::output::Body<'_>, roots: &HashSet<u32>) -> usize {
+    if roots.is_empty() {
+        return 0;
+    }
+    let mut records = Vec::new();
+    let mut at = HashMap::new();
+    for ((model, row), line) in body.rows() {
+        let Some((id, keyword, _, _)) = EntityScanner::new_at(line.as_bytes(), 0).next_entity() else { continue };
+        let mut refs = Vec::new();
+        arg_refs(line.as_bytes(), &mut refs);
+        at.insert(id, records.len());
+        records.push(Scanned { id, pointer: points_into(keyword), start: model, end: row, refs });
+    }
+    let Some((alive, rewrites)) = prune(&mut records, &at, roots, |r| body.line(r.start, r.end)) else {
+        return 0;
+    };
+    let mut count = 0;
+    for ((r, keep), text) in records.into_iter().zip(alive).zip(rewrites) {
+        if !keep {
+            body.replace(r.start, r.end, String::new());
+            count += 1;
+        } else if let Some(text) = text {
+            body.replace(r.start, r.end, text);
+        }
+    }
+    count
+}
+
+/// Remove, in place, the records in `&out[data..]` only dropped products
+/// reached, and repair pointer records naming them. Returns the count of
+/// removed records (pointers that dropped included).
+#[cfg(test)]
+pub(super) fn withhold_orphaned_shapes(out: &mut String, data: usize, roots: &HashSet<u32>) -> usize {
+    if roots.is_empty() {
+        return 0;
+    }
+    let mut records: Vec<Scanned> = Vec::new();
+    let mut at: HashMap<u32, usize> = HashMap::new();
+    {
+        let mut scanner = EntityScanner::new_at(out.as_bytes(), data);
+        while let Some((id, keyword, start, end)) = scanner.next_entity() {
+            let mut refs = Vec::new();
+            arg_refs(&out.as_bytes()[start..end], &mut refs);
+            let idx = records.len();
+            at.insert(id, idx);
+            records.push(Scanned { id, pointer: points_into(keyword), start, end, refs });
+        }
+    }
+
+    let Some((alive, rewrites)) = prune(&mut records, &at, roots, |r| std::borrow::Cow::Borrowed(&out[r.start..r.end])) else {
+        return 0;
+    };
 
     let bytes = out.as_bytes();
     let mut rebuilt = String::with_capacity(out.len());

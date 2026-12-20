@@ -1,5 +1,46 @@
 # @ifc-lite/lists
 
+## 3.4.2
+
+### Patch Changes
+
+- Updated dependencies [[`2565347`](https://github.com/LTplus-AG/ifc-lite/commit/2565347f6097543a7f91f2b6b182a131127c7db1)]:
+  - @ifc-lite/data@7.3.1
+  - @ifc-lite/rules@0.8.17
+
+## 3.4.1
+
+### Patch Changes
+
+- [#13821](https://github.com/LTplus-AG/ifc-lite/pull/13821) [`7c61001`](https://github.com/LTplus-AG/ifc-lite/commit/7c610010cf6183bb7478928465fb8eb038235b85) Thanks [@louistrue](https://github.com/louistrue)! - A list definition that repeats a column id now loads with unique ids: each repeat after the first gets `<id>-<n>`, and the first keeps its id, so the list's grouping and sort still name the same column. In the viewer, grouping, sums, the schedule sort, the export and the results table's sort and colour-by now act on the column you pick, not on the first column with that id.
+- Updated dependencies [[`9a692a9`](https://github.com/LTplus-AG/ifc-lite/commit/9a692a91503697bed8e25f31df784bd29c6db480)]:
+  - @ifc-lite/data@7.3.0
+  - @ifc-lite/rules@0.8.16
+
+## 3.4.0
+
+### Minor Changes
+
+- [#13351](https://github.com/LTplus-AG/ifc-lite/pull/13351) [`331e9f3`](https://github.com/LTplus-AG/ifc-lite/commit/331e9f33702e1b932f31ea019a57bbc6578e9a9c) Thanks [@louistrue](https://github.com/louistrue)! - List definitions can opt into ordered layer rows or material component schedules. Single materials, lists, profiles and constituents retain the source element for selection. The parser reads direct assignments, tapered profile endpoints and explicit constituent widths from matching layer quantities.
+
+### Patch Changes
+
+- [#13557](https://github.com/LTplus-AG/ifc-lite/pull/13557) [`29297f0`](https://github.com/LTplus-AG/ifc-lite/commit/29297f05a72ecf6c078119a65ac92c0007f12196) Thanks [@louistrue](https://github.com/louistrue)! - Stop exporting internal helpers, constants and types that nothing outside their module uses, and delete the few helpers with no callers. The public API surface is unchanged.
+
+- [#12974](https://github.com/LTplus-AG/ifc-lite/pull/12974) [`93a1eca`](https://github.com/LTplus-AG/ifc-lite/commit/93a1ecaf4d2a8d115299dda99694d161168cc9c1) Thanks [@louistrue](https://github.com/louistrue)! - Enable package tree-shaking metadata and lazy loaders:
+  - Export `isRenderablePointCloud` and `loadCompactPages` from `@ifc-lite/renderer/core`, lazily upgrade point-cloud/deviation collaborators when the root entry is imported, and declare `sideEffects` metadata.
+  - Load generated IFC schema tables on demand through the async `@ifc-lite/data` getters. Synchronous descendant queries retain the compressed entity tables and decode them on first use.
+  - Dynamically import `jszip` in `@ifc-lite/parser`'s `.ifczip` reader only when zip archives are opened.
+  - Split `emptyFilterGroup` into a pure leaf module in `@ifc-lite/rules`.
+  - Declare `"sideEffects"` metadata across published workspace packages so bundlers can tree-shake unused re-exports.
+
+- [#13461](https://github.com/LTplus-AG/ifc-lite/pull/13461) [`c50783b`](https://github.com/LTplus-AG/ifc-lite/commit/c50783b32f84fe8d0747a4e07ef74f287033696a) Thanks [@louistrue](https://github.com/louistrue)! - Decompose grouping/schedule aggregation, column value extraction, and condition matching out of `engine.ts` into `grouping.ts`, `column-values.ts`, and `conditions.ts` (no public API or behavior changes).
+- Updated dependencies [[`e302532`](https://github.com/LTplus-AG/ifc-lite/commit/e302532b2eeeecb87988eafcc8a24d33724ce6ca), [`29297f0`](https://github.com/LTplus-AG/ifc-lite/commit/29297f05a72ecf6c078119a65ac92c0007f12196), [`bff0800`](https://github.com/LTplus-AG/ifc-lite/commit/bff0800b95581ee5845a7a75d2659cecfdf72969), [`da541c6`](https://github.com/LTplus-AG/ifc-lite/commit/da541c688eab844da905585e256757ba95fd0df4), [`93a1eca`](https://github.com/LTplus-AG/ifc-lite/commit/93a1ecaf4d2a8d115299dda99694d161168cc9c1), [`717dd96`](https://github.com/LTplus-AG/ifc-lite/commit/717dd968dec141894f2ff9872ebd21114e34f1d7), [`331e9f3`](https://github.com/LTplus-AG/ifc-lite/commit/331e9f33702e1b932f31ea019a57bbc6578e9a9c), [`a44716c`](https://github.com/LTplus-AG/ifc-lite/commit/a44716c3ec0aed90b2dec4f60728578a865add10), [`b6fb54f`](https://github.com/LTplus-AG/ifc-lite/commit/b6fb54f4b368af9da1e9eb130ab889c2847a2309), [`dfee76a`](https://github.com/LTplus-AG/ifc-lite/commit/dfee76a6d44f81b6c69bbc6c6a568e6c8d798393), [`b762f15`](https://github.com/LTplus-AG/ifc-lite/commit/b762f15a12192ee176a7fcee62e02400ba04da3c)]:
+  - @ifc-lite/data@7.2.1
+  - @ifc-lite/rules@0.8.15
+  - @ifc-lite/encoding@2.5.1
+  - @ifc-lite/regex-guard@0.3.1
+
 ## 3.3.13
 
 ### Patch Changes

@@ -129,3 +129,181 @@ fn past_the_cap_emits_the_jobs_exactly_as_off() {
     assert!(matches!(planned.first(), Some(Emitted::Plan(..))) && matches!(planned.last(), Some(Emitted::Complete(..))));
     assert!(planned[1..planned.len() - 1].iter().all(|e| matches!(e, Emitted::Jobs(_, _, Some(_)))), "every planned chunk carries its plan");
 }
+
+/// The pre-pass's keys over `content`, and a decoder for the reference path.
+fn prepass_keys(content: &[u8]) -> PrepassKeys<'_> {
+    let index = Arc::new(ColumnarEntityIndex::from_scan(content).expect("index"));
+    PrepassKeys { content, decoder: EntityDecoder::with_arc_columnar_index(content, index), router: GeometryRouter::new() }
+}
+
+/// The decoded key of product `id`, as the pre-pass computed it before it
+/// read raw records (`GeometryRouter::geometry_item_key`).
+fn decoded_key(router: &GeometryRouter, decoder: &mut EntityDecoder, id: u32) -> Option<u128> {
+    let entity = decoder.decode_by_id(id).ok()?;
+    router.geometry_item_key(&entity, decoder)
+}
+
+/// Every pre-pass job of every geometry fixture keys as decoded, and the
+/// key reads the product, its shape and its representations without
+/// decoding them (nothing lands in the decoder's cache) for nearly all jobs.
+#[test]
+fn prepass_keys_equal_the_decoded_keys_without_decoding_on_every_fixture() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut files: Vec<_> = std::fs::read_dir(root.join("../geometry/tests/fixtures"))
+        .expect("fixtures dir")
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.extension().is_some_and(|x| x == "ifc"))
+        .collect();
+    files.push(root.join("../../apps/viewer/public/_fixtures/AC20-FZK-Haus.ifc"));
+    files.sort();
+    let (mut jobs_seen, mut undecoded) = (0usize, 0usize);
+    for file in &files {
+        let content = std::fs::read(file).unwrap_or_else(|e| panic!("read {}: {e}", file.display()));
+        let pre = crate::api::IfcAPI::new().build_prepass_once_data(&content);
+        let mut keys = prepass_keys(&content);
+        let (reference, mut reference_decoder) = (GeometryRouter::new(), EntityDecoder::new(&content).with_strict_reals());
+        for job in pre.simple_jobs.iter().chain(&pre.complex_jobs) {
+            if super::super::batch_partition::is_class_toggled(job.3.name()) {
+                continue;
+            }
+            let key = keys.item_key(job);
+            undecoded += usize::from(keys.decoder.get_cached(job.0).is_none());
+            jobs_seen += 1;
+            assert_eq!(key, decoded_key(&reference, &mut reference_decoder, job.0), "{}: #{}", file.display(), job.0);
+        }
+    }
+    assert!(files.len() > 30 && jobs_seen > 100, "{} files, {jobs_seen} jobs", files.len());
+    assert!(undecoded * 10 >= jobs_seen * 9, "keys read raw records: {undecoded} of {jobs_seen} jobs left undecoded");
+}
+
+/// One product (`#12`) after `records`, keyed by the pre-pass: its key, the
+/// decoded key, and whether keying left the product undecoded.
+fn key_one(records: &str) -> (Option<u128>, Option<u128>, bool) {
+    let content = format!(
+        "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('','',(''),(''),'','','');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n\
+         #1=IFCCARTESIANPOINT((0.,0.,0.));\n#2=IFCCARTESIANPOINT((1.,0.,0.));\n#3=IFCPOLYLINE((#1,#2));\n#4=IFCCARTESIANPOINT((2.,0.,0.));\n#5=IFCPOLYLINE((#1,#4));\n\
+         #6=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,$,$);\n{records}ENDSEC;\nEND-ISO-10303-21;\n"
+    );
+    let bytes = content.as_bytes();
+    let start = content.find("#12=").expect("product record");
+    let end = start + content[start..].find(";\n").expect("record end") + 1;
+    let mut keys = prepass_keys(bytes);
+    let key = keys.item_key(&(12, start, end, IfcType::IfcProxy));
+    let mut reference = EntityDecoder::new(bytes).with_strict_reals();
+    (key, decoded_key(&GeometryRouter::new(), &mut reference, 12), keys.decoder.get_cached(12).is_none())
+}
+
+/// Records the strict raw readers settle key without decoding the product;
+/// the rest decode it. Either way the key is the decoded key.
+#[test]
+fn prepass_keys_fall_back_to_the_decoded_key() {
+    let proxy = "#12=IFCPROXY('g',$,$,$,$,$,#11,.PRODUCT.,$);\n";
+    let cases: &[(&str, String, bool)] = &[
+        ("plain", format!("#10=IFCSHAPEREPRESENTATION(#6,'Body','Curve',(#3,#5));\n#11=IFCPRODUCTDEFINITIONSHAPE($,$,(#10));\n{proxy}"), true),
+        ("two reps", format!("#10=IFCSHAPEREPRESENTATION(#6,'Body','Curve',(#5));\n#13=IFCSHAPEREPRESENTATION(#6,'Axis','Curve',(#3));\n#11=IFCPRODUCTDEFINITIONSHAPE($,$,(#10,#13));\n{proxy}"), true),
+        ("empty reps", format!("#11=IFCPRODUCTDEFINITIONSHAPE($,$,());\n{proxy}"), true),
+        ("comments in lists", format!("#10=IFCSHAPEREPRESENTATION(#6,'Body','Curve',(#3 /* c */ ,#5));\n#11=IFCPRODUCTDEFINITIONSHAPE($,$,(/*#7*/#10));\n{proxy}"), true),
+        ("no representation", "#12=IFCPROXY('g',$,$,$,$,$,$,.PRODUCT.,$);\n".into(), true),
+        ("short record", "#12=IFCPROXY('g',$,$,$,$,$);\n".into(), false),
+        ("dangling shape", "#12=IFCPROXY('g',$,$,$,$,$,#99,.PRODUCT.,$);\n".into(), false),
+        ("dangling rep", format!("#10=IFCSHAPEREPRESENTATION(#6,'Body','Curve',(#3));\n#11=IFCPRODUCTDEFINITIONSHAPE($,$,(#10,#98));\n{proxy}"), false),
+        ("items not a list", format!("#10=IFCSHAPEREPRESENTATION(#6,'Body','Curve',$);\n#11=IFCPRODUCTDEFINITIONSHAPE($,$,(#10));\n{proxy}"), false),
+        ("non-ref item", format!("#10=IFCSHAPEREPRESENTATION(#6,'Body','Curve',(#3,1.0));\n#11=IFCPRODUCTDEFINITIONSHAPE($,$,(#10));\n{proxy}"), false),
+    ];
+    for (name, records, raw) in cases {
+        let (key, decoded, undecoded) = key_one(records);
+        assert_eq!(key, decoded, "{name}: key");
+        assert_eq!(undecoded, *raw, "{name}: read raw");
+    }
+}
+
+// #13295: seven valid products must not gain an eighth match from a record
+// rejected by the decoder, even when the offending field is outside Items.
+#[test]
+fn prepass_keys_reject_malformed_gate_members() {
+    let records = |context: &str, items: &str, reps: &str, guid: &str| {
+        format!("#10=IFCSHAPEREPRESENTATION({context},'Body','Curve',{items});\n#11=IFCPRODUCTDEFINITIONSHAPE($,$,{reps});\n#12=IFCPROXY({guid},$,$,$,$,$,#11,.PRODUCT.,$);\n")
+    };
+    let valid = key_one(&records("#6", "(#3)", "(#10)", "'g'")).0.unwrap();
+    let ids: Vec<_> = (1..=GLOBAL_INSTANCE_GATE).collect();
+    let mut keys = vec![Some(valid); ids.len()];
+    let plan = |keys: &[Option<u128>]| build_key_plan(&ids, keys, &FxHashSet::default(), GLOBAL_INSTANCE_GATE, usize::MAX);
+    assert_eq!(plan(&keys).keys, 1);
+    for bad in [
+        records("#4294967296", "(#3)", "(#10)", "'g'"),
+        records("1.E400", "(#3)", "(#10)", "'g'"),
+        records("#6", "(#3)(#5)", "(#10)", "'g'"),
+        records("#6", "(#3)", "(#10)(#10)", "'g'"),
+        records("#6", "(#3)", "(#10)", "#4294967296"),
+    ] {
+        let (actual, decoded, _) = key_one(&bad);
+        assert_eq!(decoded, None);
+        *keys.last_mut().unwrap() = actual;
+        assert_eq!(plan(&keys).keys, 0, "malformed record tipped the gate: {bad}");
+        assert_eq!(actual, decoded, "{bad}");
+    }
+}
+
+// #13295: aggregate the bytes of ALL wrappers before parsing them. Both
+// records fit separately, but a shared path over budget must use the cache.
+#[test]
+fn prepass_keys_bound_shared_wrapper_scans() {
+    let padding = " ".repeat(700);
+    let content = format!(
+        "ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\n#3=IFCCARTESIANPOINT((0.,0.));\n\
+         #10=IFCSHAPEREPRESENTATION($,'Body','Curve',({padding}#3));\n\
+         #11=IFCPRODUCTDEFINITIONSHAPE($,$,({padding}#10));\n\
+         #12=IFCPROXY('a',$,$,$,$,$,#11,.PRODUCT.,$);\n#13=IFCPROXY('b',$,$,$,$,$,#11,.PRODUCT.,$);\nENDSEC;\nEND-ISO-10303-21;"
+    );
+    let mut keys = prepass_keys(content.as_bytes());
+    for id in [12, 13] {
+        let start = content.find(&format!("#{id}=")).unwrap();
+        let end = start + content[start..].find(';').unwrap() + 1;
+        let actual = keys.item_key(&(id, start, end, IfcType::IfcProxy));
+        assert!(actual.is_some());
+        assert_eq!(actual, decoded_key(&GeometryRouter::new(), &mut EntityDecoder::new(content.as_bytes()).with_strict_reals(), id));
+        assert!(keys.decoder.get_cached(10).is_some() && keys.decoder.get_cached(11).is_some(), "shared wrappers must be cached");
+    }
+}
+
+// #13748: compare a warm planner with a cold decoded router per occurrence.
+// Share one failed representation, repeat items, and cross a wave boundary.
+#[test]
+fn prepass_keys_shared_shapes_preserve_eligibility_and_multiplicity() {
+    use super::super::global_key_plan::KEY_PLAN_NONE;
+    use std::fmt::Write;
+
+    let mut data = format!(
+        "ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\n#1=IFCCARTESIANPOINT((1.,0.));\n\
+         #2=IFCSHAPEREPRESENTATION($,'Body','Curve',(#1));\n\
+         #3=IFCSHAPEREPRESENTATION(1.E400,'Body','Curve',({}#1));\n\
+         #4=IFCPRODUCTDEFINITIONSHAPE($,$,(#2,#3));\n\
+         #5=IFCPRODUCTDEFINITIONSHAPE($,$,(#2,#2));\n", " ".repeat(1200));
+    let ids: Vec<_> = (10..50).collect();
+    for &id in &ids {
+        let shape = if id % 2 == 0 { 4 } else { 5 };
+        let guid = if id == 36 { "#4294967296" } else { "'g'" };
+        writeln!(data, "#{id}=IFCPROXY({guid},$,$,$,$,$,#{shape},.PRODUCT.,$);").unwrap();
+    }
+    data.push_str("ENDSEC;\nEND-ISO-10303-21;");
+    let mut keys = prepass_keys(data.as_bytes());
+    let mut reference = EntityDecoder::new(&data).with_strict_reals();
+    let mut actual = Vec::new();
+    let mut expected = Vec::new();
+    for &id in &ids {
+        let class = if id == 34 { IfcType::IfcSpace } else { IfcType::IfcProxy };
+        actual.push(keys.item_key(&(id, 0, 0, class)));
+        expected.push(if id == 34 { None } else { decoded_key(&GeometryRouter::new(), &mut reference, id) });
+    }
+    assert_eq!(actual, expected);
+    assert_ne!(actual[0], actual[1], "repeated representation counts twice");
+    let voided = FxHashSet::from_iter([32]);
+    for first in [20, usize::MAX] {
+        let plan = build_key_plan(&ids, &actual, &voided, GLOBAL_INSTANCE_GATE, first);
+        assert_eq!(plan, build_key_plan(&ids, &expected, &voided, GLOBAL_INSTANCE_GATE, first));
+        assert_eq!(plan.keys, 2);
+        for id in [32, 34, 36] {
+            assert_eq!(plan.job_plan[id - 10], KEY_PLAN_NONE);
+        }
+    }
+}

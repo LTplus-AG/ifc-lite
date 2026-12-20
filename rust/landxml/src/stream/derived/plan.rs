@@ -5,6 +5,7 @@
 //! One-at-a-time plan adapter derivation held behind stream credit.
 
 use super::super::{event, LandXmlMetadataRecord};
+use crate::plan::LandXmlPlanResolverState;
 use crate::{
     LandXmlError, LandXmlPlanDocument, LandXmlPlanGeometry, LandXmlPlanPointLocation,
     LandXmlPlanResolver, LandXmlSourceId,
@@ -45,10 +46,16 @@ pub(crate) struct PlanDerivedCursor {
     geometry_parcel_index: usize,
     geometry_parcel_loop_index: usize,
     geometry_parcel_item_index: usize,
+    /// One document-wide resolver, as the whole-document plan adapter uses:
+    /// its alias cache and work bound span every probe, monument and geometry
+    /// record instead of restarting per record. Parcel topology keeps its own
+    /// per-parcel bound inside `probe_parcels_with_resolver`.
+    resolver: LandXmlPlanResolverState,
 }
 
 impl PlanDerivedCursor {
     pub(crate) fn new(plan: LandXmlPlanDocument) -> Self {
+        let resolver = LandXmlPlanResolver::for_document(&plan).suspend();
         Self {
             plan: Some(plan),
             phase: Phase::SourceBatches,
@@ -66,6 +73,7 @@ impl PlanDerivedCursor {
             geometry_parcel_index: 0,
             geometry_parcel_loop_index: 0,
             geometry_parcel_item_index: 0,
+            resolver,
         }
     }
 
@@ -79,7 +87,9 @@ impl PlanDerivedCursor {
         let Some(plan) = self.plan.take() else {
             return Ok(None);
         };
-        let result = self.next_record_with(&plan);
+        let mut resolver = LandXmlPlanResolver::resume(&plan, std::mem::take(&mut self.resolver));
+        let result = self.next_record_with(&plan, &mut resolver);
+        self.resolver = resolver.suspend();
         self.plan = Some(plan);
         result
     }
@@ -87,6 +97,7 @@ impl PlanDerivedCursor {
     fn next_record_with(
         &mut self,
         plan: &LandXmlPlanDocument,
+        resolver: &mut LandXmlPlanResolver<'_>,
     ) -> Result<Option<LandXmlMetadataRecord>, LandXmlError> {
         loop {
             match self.phase {
@@ -111,10 +122,8 @@ impl PlanDerivedCursor {
                         continue;
                     };
                     self.parcel_probe_index += 1;
-                    let max_work = plan_resolution_work_limit(plan);
-                    let mut resolver = LandXmlPlanResolver::new(plan, max_work);
                     let probe = plan
-                        .probe_parcels_with_resolver(std::slice::from_ref(parcel), &mut resolver)?
+                        .probe_parcels_with_resolver(std::slice::from_ref(parcel), resolver)?
                         .into_iter()
                         .next()
                         .expect("one parcel produces one probe");
@@ -133,15 +142,12 @@ impl PlanDerivedCursor {
                     self.monument_index += 1;
                     let point = match (&monument.point, &monument.pnt_ref) {
                         (Some(point), _) => Some(*point),
-                        (None, Some(reference)) => {
-                            LandXmlPlanResolver::new(plan, plan_resolution_work_limit(plan))
-                                .resolve(
-                                    monument.point_scope_id.as_ref(),
-                                    &LandXmlPlanPointLocation::PointReference {
-                                        pnt_ref: reference.clone(),
-                                    },
-                                )?
-                        }
+                        (None, Some(reference)) => resolver.resolve(
+                            monument.point_scope_id.as_ref(),
+                            &LandXmlPlanPointLocation::PointReference {
+                                pnt_ref: reference.clone(),
+                            },
+                        )?,
                         (None, None) => None,
                     };
                     return Ok(Some(LandXmlMetadataRecord::PlanResolvedMonument(
@@ -157,7 +163,7 @@ impl PlanDerivedCursor {
                         continue;
                     };
                     return Ok(Some(LandXmlMetadataRecord::PlanResolvedGeometry(
-                        resolve_geometry(plan, geometry)?,
+                        resolve_geometry(geometry, resolver)?,
                     )));
                 }
                 Phase::Complete => return Ok(None),
@@ -239,57 +245,27 @@ impl PlanDerivedCursor {
     }
 }
 
-fn plan_resolution_work_limit(plan: &LandXmlPlanDocument) -> usize {
-    let requests = plan
-        .monuments
-        .len()
-        .saturating_add(
-            plan.plan_features
-                .iter()
-                .map(|feature| feature.geometry.len().saturating_mul(4))
-                .sum::<usize>(),
-        )
-        .saturating_add(
-            plan.parcels
-                .iter()
-                .map(|parcel| {
-                    parcel
-                        .loops
-                        .iter()
-                        .map(|loop_geometry| loop_geometry.len().saturating_mul(4))
-                        .sum::<usize>()
-                })
-                .sum::<usize>(),
-        );
-    plan.cogo_points()
-        .len()
-        .saturating_mul(8)
-        .saturating_add(requests.saturating_mul(8))
-        .saturating_add(1_000)
-}
-
 fn resolve_geometry(
-    plan: &LandXmlPlanDocument,
     geometry: &LandXmlPlanGeometry,
+    resolver: &mut LandXmlPlanResolver<'_>,
 ) -> Result<event::LandXmlPlanResolvedGeometry, LandXmlError> {
-    let mut resolver = LandXmlPlanResolver::new(plan, plan_resolution_work_limit(plan));
-    let resolve = |location: &LandXmlPlanPointLocation, resolver: &mut LandXmlPlanResolver<'_>| {
+    let mut resolve = |location: &LandXmlPlanPointLocation| {
         resolver.resolve(geometry.point_scope_id.as_ref(), location)
     };
     Ok(event::LandXmlPlanResolvedGeometry {
         source_id: geometry.source_id.clone(),
-        start: resolve(&geometry.start, &mut resolver)?,
-        end: resolve(&geometry.end, &mut resolver)?,
+        start: resolve(&geometry.start)?,
+        end: resolve(&geometry.end)?,
         center: geometry
             .center
             .as_ref()
-            .map(|point| resolve(point, &mut resolver))
+            .map(&mut resolve)
             .transpose()?
             .flatten(),
         pi: geometry
             .pi
             .as_ref()
-            .map(|point| resolve(point, &mut resolver))
+            .map(&mut resolve)
             .transpose()?
             .flatten(),
     })

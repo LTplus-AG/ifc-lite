@@ -45,13 +45,13 @@ pub(super) fn positive_frame(part: &ShapePart) -> Result<bool, RetainedExecution
     Ok(determinant > 0.)
 }
 
+/// Corner normals in a new buffer charged to `storage`, seeded from any verified
+/// plane normals the part already carries.
 pub(super) fn corner_normals(part: &ShapePart, angle_degrees: f64,
     resources: &OwnedResourceContext, storage: &mut Storage) -> Result<Vec<f64>, RetainedExecutionError> {
     validate(part)?;
-    if !angle_degrees.is_finite() || angle_degrees <= 0. || angle_degrees > 180. { return Err(invalid()); }
-    let mut scratch = Storage::default();
-    let count = part.indices.len().checked_mul(3)
-        .ok_or_else(|| RetainedExecutionError::Stopped(resource::overflow()))?;
+    check_angle(angle_degrees)?;
+    let count = corner_count(part)?;
     let mut normals = Vec::new();
     storage.reserve(resources, &mut normals, count)?;
     normals.resize(count, 0.);
@@ -59,6 +59,26 @@ pub(super) fn corner_normals(part: &ShapePart, angle_degrees: f64,
         if planes.len() != count { return Err(invalid()); }
         normals.copy_from_slice(planes);
     }
+    fill_corner_normals(part, normals, angle_degrees, resources)
+}
+
+fn check_angle(angle_degrees: f64) -> Result<(), RetainedExecutionError> {
+    if !angle_degrees.is_finite() || angle_degrees <= 0. || angle_degrees > 180. { return Err(invalid()); }
+    Ok(())
+}
+
+fn corner_count(part: &ShapePart) -> Result<usize, RetainedExecutionError> {
+    part.indices.len().checked_mul(3).ok_or_else(|| RetainedExecutionError::Stopped(resource::overflow()))
+}
+
+/// Fill every zero corner of an already charged buffer. A non-zero corner is a
+/// verified plane normal and is kept.
+pub(super) fn fill_corner_normals(part: &ShapePart, mut normals: Vec<f64>, angle_degrees: f64,
+    resources: &OwnedResourceContext) -> Result<Vec<f64>, RetainedExecutionError> {
+    validate(part)?;
+    check_angle(angle_degrees)?;
+    if normals.len() != corner_count(part)? { return Err(invalid()); }
+    let mut scratch = Storage::default();
     let mut corners = Vec::new();
     let mut order = Vec::new();
     scratch.reserve(resources, &mut corners, part.indices.len())?;

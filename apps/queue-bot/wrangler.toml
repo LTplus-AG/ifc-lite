@@ -46,6 +46,7 @@ GITHUB_REPOSITORY = "LTplus-AG/grok-queue-sandbox"
 # GitHub App `ltplus-queue-bot` (bot login `ltplus-queue-bot[bot]`), installed on the sandbox only.
 GITHUB_APP_ID = "6010683"
 GITHUB_INSTALLATION_ID = "187912239"
+GITHUB_BOT_LOGIN = "ltplus-queue-bot"
 GROK_MANAGER_ENABLED = "false"
 REQUEST_BUDGET = "150"
 
@@ -72,10 +73,11 @@ GITHUB_REPOSITORY = "LTplus-AG/ifc-lite"
 # GitHub App `ltplus-queue-bot-prod` (bot login `ltplus-queue-bot-prod[bot]`), installed on ifc-lite only.
 GITHUB_APP_ID = "6011664"
 GITHUB_INSTALLATION_ID = "187934062"
+GITHUB_BOT_LOGIN = "ltplus-queue-bot-prod"
 GROK_MANAGER_ENABLED = "false"
 REQUEST_BUDGET = "150"
 # Webhook filter: the queue labels of .github/queue-bot.yml `labels` (a test keeps them equal).
-WEBHOOK_LABELS = "queue,mergify-trial,queue:hold,queue:hotfix,grok-bot:halt"
+WEBHOOK_LABELS = "queue,queue:hold,queue:hotfix,grok-bot:halt"
 
 [[env.prod.durable_objects.bindings]]
 name = "QUEUE_DO"

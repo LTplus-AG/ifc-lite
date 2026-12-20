@@ -16,6 +16,7 @@ import { Mountain } from 'lucide-react';
 import { useTranslation } from '@/i18n';
 import { formatLocaleNumber } from '@/i18n/intlFormat';
 import { useViewerStore, type FederatedModel } from '@/store';
+import type { SiteContextLayerKind } from '@ifc-lite/site-context';
 import type { SiteContextModelInfo } from '@/store/slices/siteContextSlice';
 import { Button } from '@/components/ui/button';
 import { toast } from '@/components/ui/toast';
@@ -34,7 +35,8 @@ const CATEGORY_KEY = {
   terrain: 'siteContext.category.terrain',
   parcel: 'siteContext.category.parcel',
   buildings: 'siteContext.category.buildings',
-} as const;
+  vegetation: 'siteContext.category.vegetation',
+} as const satisfies Record<SiteContextLayerKind, string>;
 
 /** The model's own building found among the neighbours: hidden at load; show or hide it again. */
 function SubjectNotice({ modelId, subject }: { modelId: string; subject: NonNullable<SiteContextModelInfo['hiddenSubject']> }) {
@@ -83,7 +85,7 @@ export function SiteContextCard({ model }: { model: FederatedModel }) {
     <section className="border-b border-border" aria-labelledby={`site-context-card-${model.id}`}>
       <div className="flex items-center gap-2 px-3 py-2">
         <Mountain className="h-3 w-3 text-muted-foreground" />
-        <h4 id={`site-context-card-${model.id}`} className="text-xs font-semibold">{t('siteContext.card.title')}</h4>
+        <h3 id={`site-context-card-${model.id}`} className="text-xs font-semibold">{t('siteContext.card.title')}</h3>
       </div>
       <div className="divide-y divide-border">
         <Row label={t('siteContext.card.category')} value={`${t(CATEGORY_KEY[info.kind])} · ${t(info.complete ? 'siteContext.card.complete' : 'siteContext.card.incomplete')}`} />

@@ -77,14 +77,14 @@ export interface LodSelection {
   capped: boolean;
 }
 
-export const DEFAULT_PIXEL_THRESHOLD = 96;
+const DEFAULT_PIXEL_THRESHOLD = 96;
 
 export function defaultMaxNodes(pointBudget: number): number {
   return Math.min(1024, Math.max(8, Math.floor(pointBudget / 128)));
 }
 
 /** Projected diameter in pixels of the node's bounding sphere. */
-export function screenSpan(bounds: PointCloudBBox, camera: LodCamera): number {
+function screenSpan(bounds: PointCloudBBox, camera: LodCamera): number {
   const dx = bounds.max[0] - bounds.min[0];
   const dy = bounds.max[1] - bounds.min[1];
   const dz = bounds.max[2] - bounds.min[2];

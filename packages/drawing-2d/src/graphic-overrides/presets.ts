@@ -10,6 +10,7 @@
 
 import type { GraphicOverridePreset, GraphicOverrideRule } from './types.js';
 import { ifcTypeCriterion, propertyCriterion, andCriteria } from './rule-engine.js';
+import { createDisciplinePresets } from './discipline-presets.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // HELPER FUNCTIONS
@@ -216,182 +217,12 @@ export const FIRE_SAFETY_PRESET: GraphicOverridePreset = {
   category: 'Safety',
 };
 
-// ═══════════════════════════════════════════════════════════════════════════
-// STRUCTURAL PRESET
-// ═══════════════════════════════════════════════════════════════════════════
+const {
+  structuralPreset: STRUCTURAL_PRESET,
+  mepPreset: MEP_PRESET,
+} = createDisciplinePresets(createRule);
 
-const STRUCTURAL_RULES: GraphicOverrideRule[] = [
-  // Highlight all structural elements
-  createRule(
-    'Load-bearing Walls - Blue',
-    andCriteria(
-      ifcTypeCriterion(['IfcWall']),
-      propertyCriterion('LoadBearing', 'equals', true)
-    ),
-    {
-      fillColor: '#BBDEFB',
-      strokeColor: '#1565C0',
-      lineWeight: 'heavy',
-      hatchPattern: 'diagonal',
-      hatchColor: '#1565C0',
-    },
-    200
-  ),
-  createRule(
-    'Columns - Blue heavy',
-    ifcTypeCriterion(['IfcColumn']),
-    {
-      fillColor: '#90CAF9',
-      strokeColor: '#0D47A1',
-      lineWeight: 'heavy',
-      hatchPattern: 'cross-hatch',
-      hatchColor: '#0D47A1',
-    },
-    190
-  ),
-  createRule(
-    'Beams - Blue medium',
-    ifcTypeCriterion(['IfcBeam']),
-    {
-      fillColor: '#64B5F6',
-      strokeColor: '#1976D2',
-      lineWeight: 'medium',
-      hatchPattern: 'diagonal',
-    },
-    180
-  ),
-  createRule(
-    'Slabs - Light blue',
-    ifcTypeCriterion(['IfcSlab']),
-    {
-      fillColor: '#E3F2FD',
-      strokeColor: '#42A5F5',
-      lineWeight: 'medium',
-    },
-    170
-  ),
-  createRule(
-    'Footings - Dark blue',
-    ifcTypeCriterion(['IfcFooting', 'IfcPile']),
-    {
-      fillColor: '#1976D2',
-      strokeColor: '#0D47A1',
-      lineWeight: 'heavy',
-      hatchPattern: 'concrete',
-    },
-    200
-  ),
-  // Fade non-structural
-  createRule(
-    'Non-structural - Faded',
-    ifcTypeCriterion(['IfcFurnishingElement', 'IfcFurniture', 'IfcCovering']),
-    {
-      opacity: 0.3,
-      lineWeight: 'hairline',
-    },
-    50
-  ),
-];
-
-export const STRUCTURAL_PRESET: GraphicOverridePreset = {
-  id: 'preset-structural',
-  name: 'Structural Highlight',
-  description: 'Emphasize structural elements, fade non-structural',
-  icon: 'Building2',
-  rules: STRUCTURAL_RULES,
-  builtIn: true,
-  category: 'Discipline',
-};
-
-// ═══════════════════════════════════════════════════════════════════════════
-// MEP (MECHANICAL, ELECTRICAL, PLUMBING) PRESET
-// ═══════════════════════════════════════════════════════════════════════════
-
-const MEP_RULES: GraphicOverrideRule[] = [
-  // HVAC - Blue
-  createRule(
-    'HVAC Ducts - Blue',
-    ifcTypeCriterion(['IfcDuctSegment', 'IfcDuctFitting']),
-    {
-      fillColor: '#E3F2FD',
-      strokeColor: '#1976D2',
-      lineWeight: 'medium',
-    },
-    150
-  ),
-  createRule(
-    'Air Terminals - Blue',
-    ifcTypeCriterion(['IfcAirTerminal', 'IfcAirTerminalBox']),
-    {
-      fillColor: '#BBDEFB',
-      strokeColor: '#1565C0',
-      lineWeight: 'light',
-    },
-    140
-  ),
-  // Plumbing - Green
-  createRule(
-    'Pipes - Green',
-    ifcTypeCriterion(['IfcPipeSegment', 'IfcPipeFitting']),
-    {
-      fillColor: '#E8F5E9',
-      strokeColor: '#388E3C',
-      lineWeight: 'medium',
-    },
-    150
-  ),
-  createRule(
-    'Plumbing Fixtures - Green',
-    ifcTypeCriterion(['IfcSanitaryTerminal', 'IfcWasteTerminal']),
-    {
-      fillColor: '#C8E6C9',
-      strokeColor: '#2E7D32',
-      lineWeight: 'light',
-    },
-    140
-  ),
-  // Electrical - Yellow/Orange
-  createRule(
-    'Cable Trays - Orange',
-    ifcTypeCriterion(['IfcCableCarrierSegment', 'IfcCableCarrierFitting']),
-    {
-      fillColor: '#FFF3E0',
-      strokeColor: '#E65100',
-      lineWeight: 'light',
-    },
-    150
-  ),
-  createRule(
-    'Electrical Equipment - Yellow',
-    ifcTypeCriterion(['IfcElectricDistributionBoard', 'IfcSwitchingDevice', 'IfcOutlet']),
-    {
-      fillColor: '#FFFDE7',
-      strokeColor: '#F9A825',
-      lineWeight: 'light',
-    },
-    140
-  ),
-  // Fade architectural
-  createRule(
-    'Architectural - Faded',
-    ifcTypeCriterion(['IfcWall', 'IfcSlab', 'IfcDoor', 'IfcWindow']),
-    {
-      opacity: 0.4,
-      strokeColor: '#9E9E9E',
-    },
-    50
-  ),
-];
-
-export const MEP_PRESET: GraphicOverridePreset = {
-  id: 'preset-mep',
-  name: 'MEP Highlight',
-  description: 'Color-code mechanical, electrical, and plumbing systems',
-  icon: 'Wrench',
-  rules: MEP_RULES,
-  builtIn: true,
-  category: 'Discipline',
-};
+export { STRUCTURAL_PRESET, MEP_PRESET };
 
 // ═══════════════════════════════════════════════════════════════════════════
 // IFC MATERIALS PRESET (default - uses actual colors from IFC file)

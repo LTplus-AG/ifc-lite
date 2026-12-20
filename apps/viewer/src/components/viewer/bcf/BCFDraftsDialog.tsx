@@ -14,6 +14,7 @@ import { useAsyncRun } from '@/hooks/useAsyncRun';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { toast } from '@/components/ui/toast';
+import { HiddenFileInput } from '@/components/ui/hidden-file-input';
 import { useTranslation } from '@/i18n';
 import { useViewerStore } from '@/store';
 import { bcfExportFilename } from '@/lib/export/download';
@@ -136,7 +137,7 @@ export function BCFDraftsDialog({ open, onOpenChange }: { open: boolean; onOpenC
               onClick={() => batch && onEdit(mergeDraftTopics(batch, batch.topics.filter(topic => mergeSet.has(topic.guid)).map(topic => topic.guid)))}>
               {t('bcfDrafts.dialog.merge', { count: mergeSet.size })}
             </Button>
-            <input ref={fileInput} type="file" accept=".bcf,.bcfzip" className="hidden" aria-label={t('bcfDrafts.archive.import')}
+            <HiddenFileInput ref={fileInput} accept=".bcf,.bcfzip" aria-label={t('bcfDrafts.archive.import')}
               onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void importArchive(file); }} />
           </div>
           <ContentStorageNotice status={library.status} retry={bcfDraftLibrary.retry} restore={bcfDraftLibrary.restore} />

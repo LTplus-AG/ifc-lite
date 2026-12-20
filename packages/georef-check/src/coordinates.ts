@@ -38,9 +38,9 @@ export interface EntityReader {
 }
 
 /** PlacementRelTo chains longer than this are treated as cycles or abuse and not composed. */
-export const MAX_PLACEMENT_DEPTH = 32;
+const MAX_PLACEMENT_DEPTH = 32;
 /** Coordinate tuples sampled at most, per family. */
-export const DEFAULT_MAX_SAMPLED_POINTS = 2048;
+const DEFAULT_MAX_SAMPLED_POINTS = 2048;
 /**
  * Point lists read at most (evenly strided over all of them). Each costs one
  * bounded read, so 64 caps the probe at about 64 x {@link POINT_LIST_PREFIX_BYTES}
@@ -54,9 +54,9 @@ export const MAX_SAMPLED_POINT_LISTS = 64;
  */
 export const POINT_LIST_PREFIX_BYTES = 8 * 1024;
 /** Root spatial placements reported at most. */
-export const MAX_ROOT_SPATIAL_PLACEMENTS = 16;
+const MAX_ROOT_SPATIAL_PLACEMENTS = 16;
 
-export interface Frame {
+interface Frame {
   x: Vec3;
   y: Vec3;
   z: Vec3;
@@ -105,14 +105,14 @@ function readPoint(reader: EntityReader, id: number | undefined): Vec3 | undefin
   return vec(numbers(entity.attributes[0]));
 }
 
-export function readDirection(reader: EntityReader, id: number | undefined): Vec3 | undefined {
+function readDirection(reader: EntityReader, id: number | undefined): Vec3 | undefined {
   const entity = id === undefined ? undefined : reader.get(id);
   if (entity?.type !== 'IFCDIRECTION') return undefined;
   return vec(numbers(entity.attributes[0]));
 }
 
 /** IfcAxis2Placement3D / 2D as an orthonormal frame. */
-export function readAxisPlacement(reader: EntityReader, id: number | undefined): Frame | undefined {
+function readAxisPlacement(reader: EntityReader, id: number | undefined): Frame | undefined {
   const entity = id === undefined ? undefined : reader.get(id);
   if (!entity) return undefined;
   const t = readPoint(reader, ref(entity.attributes[0])) ?? { x: 0, y: 0, z: 0 };
@@ -145,7 +145,7 @@ function compose(parent: Frame, child: Frame): Frame {
  * IfcGridPlacement), unreadable entries, and chains beyond
  * {@link MAX_PLACEMENT_DEPTH}.
  */
-export function placementFrame(reader: EntityReader, placementId: number | undefined): Frame | undefined {
+function placementFrame(reader: EntityReader, placementId: number | undefined): Frame | undefined {
   let frame: Frame | undefined;
   let id = placementId;
   for (let depth = 0; id !== undefined; depth++) {

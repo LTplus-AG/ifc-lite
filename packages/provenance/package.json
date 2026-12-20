@@ -1,6 +1,6 @@
 {
   "name": "@ifc-lite/provenance",
-  "version": "0.2.0",
+  "version": "0.2.2",
   "private": true,
   "description": "Canonical node-hash specification and certificate library for proof-carrying model changes.",
   "type": "module",

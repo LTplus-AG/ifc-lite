@@ -37,7 +37,7 @@ import {
 import { inv, type StepResult } from './spec-ops.js';
 
 /** Constraint ids for `facet`: keep `previous` ids, else take `given`, else derive. */
-export function constraintIdsFor(
+function constraintIdsFor(
   facet: IDSFacet,
   opId: Uuid,
   given: ConstraintIds | undefined,
@@ -194,7 +194,7 @@ export function applyFacetPatch(doc: StudioDocument, forward: { opId: Uuid }, fa
       requirement = withKey(requirement, key, patch[key]);
     }
   }
-  if (patch.relation !== undefined || patch.rawRelation !== undefined) {
+  if (patch.relation !== undefined || patch.rawRelation !== undefined || patch.anyRelation !== undefined) {
     if (facet.type !== 'partOf') throw new OpApplyError('GATE-STR-002', 'relation only exists on partOf facets');
     if (patch.relation !== undefined) {
       undo.relation = facet.relation;
@@ -203,6 +203,12 @@ export function applyFacetPatch(doc: StudioDocument, forward: { opId: Uuid }, fa
     if (patch.rawRelation !== undefined) {
       undo.rawRelation = item.facet.type === 'partOf' ? (item.facet.rawRelation ?? null) : null;
       facet = withKey(facet, 'rawRelation', patch.rawRelation);
+    }
+    // Choosing a relation ends "any relation" (the writer omits the relation while it is set); undo brings it back.
+    const anyRelation = patch.anyRelation ?? (patch.relation !== undefined ? false : undefined);
+    if (anyRelation !== undefined) {
+      undo.anyRelation = item.facet.type === 'partOf' && item.facet.anyRelation === true;
+      facet = withKey(facet, 'anyRelation', anyRelation || undefined);
     }
   }
   if (patch.uri !== undefined) {

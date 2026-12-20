@@ -39,11 +39,12 @@
  *   does a name with no check run and no status (`missing`).
  */
 
+import { RELEASE_FRESHNESS } from '../core/readiness.js';
 import type { CheckState } from '../core/world.js';
 
 export type RawContext =
   | { __typename: 'CheckRun'; name: string; status: string; conclusion: string | null; databaseId?: number | null; startedAt?: string | null; completedAt?: string | null }
-  | { __typename: 'StatusContext'; context: string; state: string };
+  | { __typename: 'StatusContext'; context: string; state: string; description?: string | null; creator?: { login: string; __typename?: string; databaseId?: number | null } | null };
 
 const RANK: Record<CheckState, number> = { skipped: 0, success: 1, missing: 2, pending: 3, failure: 4 };
 
@@ -118,18 +119,36 @@ export function supersededCancel(run: RawCheckRun, all: readonly RawCheckRun[]):
 }
 
 /** One head's rollup nodes (check runs and commit statuses) → state per name. */
-export function foldContexts(raw: ReadonlyArray<RawContext | Record<string, never>>): Record<string, CheckState> {
+export function foldContexts(raw: ReadonlyArray<RawContext | Record<string, never> | null>): Record<string, CheckState> {
   const runs: Record<string, CheckState> = {};
   const statuses: Record<string, CheckState> = {};
-  const nodes = raw.filter((n): n is RawContext => '__typename' in n);
+  const nodes = raw.filter((n): n is RawContext => n !== null && '__typename' in n);
   const checkRuns = nodes.filter((n): n is RawCheckRun => n.__typename === 'CheckRun');
   for (const node of nodes) {
     if (node.__typename === 'CheckRun') {
+      // Only the fence-aware workflow commit status can certify a release train.
+      if (node.name === RELEASE_FRESHNESS) continue;
       if (supersededCancel(node, checkRuns)) continue;
       runs[node.name] = worst(runs[node.name], checkRunState(node.status, node.conclusion));
-    } else statuses[node.context] = worst(statuses[node.context], statusContextState(node.state));
+    } else {
+      const untrusted = node.context === RELEASE_FRESHNESS && (node.creator?.__typename !== 'Bot' ||
+        node.creator.login !== 'github-actions' || node.creator.databaseId !== 41898282);
+      statuses[node.context] = worst(statuses[node.context], untrusted ? 'failure' : statusContextState(node.state));
+    }
   }
   const out: Record<string, CheckState> = {};
   for (const name of new Set([...Object.keys(runs), ...Object.keys(statuses)])) out[name] = combineSources(runs[name], statuses[name]);
   return out;
+}
+
+// foldChecks already verified the head and creator. Reject ambiguous or abbreviated bindings.
+export function freshnessBase(nodes: ReadonlyArray<RawContext | Record<string, never> | null>): string | null {
+  let base: string | null = null;
+  for (const node of nodes) {
+    if (node?.__typename !== 'StatusContext' || node.context !== RELEASE_FRESHNESS) continue;
+    const match = /^Base ([0-9a-f]{40})$/.exec(node.description ?? '');
+    if (base || !match) return null;
+    base = match[1];
+  }
+  return base;
 }

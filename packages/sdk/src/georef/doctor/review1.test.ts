@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { readFileSync } from 'node:fs';
-import { expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { openModel } from '../../headless.js';
 import { planGeorefFixes } from './plan.js';
 import type { GeorefCheckReport, GeorefPlannedFix } from './types.js';
@@ -51,14 +51,22 @@ it('cannot derive a site position from a dangling ObjectPlacement (#10537)', asy
   } finally { m.close(); }
 });
 
+// The export header's FILE_NAME carries a wall-clock timestamp, so two exports
+// a second apart differ by that alone: restore Date after any fake-timer test.
+afterEach(() => { vi.useRealTimers(); });
+
 it.each([{ rotationDegrees: 30 }, { replace: true }])('refuses top-level options it cannot apply: %j (#10537)', async (input) => {
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-11-17T07:24:02Z') });
   const m = await openModel(fixture('clean-lv95-mm'), { disableWorkerScan: true });
   try {
     const before = String(m.bim.export.ifc());
     const f: GeorefPlannedFix = { id: 'manual', code: 'NO_GEOREFERENCE', severity: 'warning', summary: '', reason: '', status: 'ready', changes: [], write: { via: 'georef.update', input: { ...input, MapConversion: { Eastings: 2600000 } } } };
     expect(() => m.bim.georef.fix({ fixes: [f] })).toThrow(/Fix manual.*(rotationDegrees|replace)/);
     expect(String(m.bim.export.ifc())).toBe(before);
-  } finally { m.close(); }
+  } finally {
+    m.close();
+    vi.useRealTimers();
+  }
 });
 
 it('marks slightly different numeric writes conflicting before apply (#10537)', async () => {

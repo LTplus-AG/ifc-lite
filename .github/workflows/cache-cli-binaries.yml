@@ -24,7 +24,10 @@ concurrency:
 jobs:
   build:
     name: Build Cache CLI (${{ matrix.target }})
-    if: github.event_name == 'workflow_dispatch' || startsWith(github.event.release.tag_name, 'cache-cli-v')
+    if: >-
+      github.actor_id == '78563314' && github.actor == 'louistrue' && github.triggering_actor == 'louistrue' &&
+      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'release' && startsWith(github.event.release.tag_name, 'cache-cli-v')))
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     strategy:
@@ -42,6 +45,9 @@ jobs:
           - target: linux-x64-musl
             os: ubuntu-latest
             rust-target: x86_64-unknown-linux-musl
+          - target: linux-arm64-musl
+            os: ubuntu-24.04-arm
+            rust-target: aarch64-unknown-linux-musl
           - target: darwin-x64
             # Like Server Binaries, cross-build x64 on the hosted ARM64 image.
             os: macos-15
@@ -60,7 +66,7 @@ jobs:
 
       - name: Set Up Rust
         # Cargo selects the pinned nightly in rust-toolchain.toml.
-        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-05
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master 2026-05
         with:
           toolchain: stable
           targets: ${{ matrix.rust-target }}
@@ -89,7 +95,7 @@ jobs:
         uses: taiki-e/install-action@b47b3b9ab771927700bcf4ef8a4f79e1d7c9a8cd # cross (snapshot pinned 2026-05)
 
       - name: Install musl Tools
-        if: matrix.target == 'linux-x64-musl'
+        if: endsWith(matrix.rust-target, '-linux-musl')
         run: |
           sudo apt-get update
           sudo apt-get install -y musl-tools musl-dev
@@ -102,9 +108,26 @@ jobs:
         run: |
           if [[ "$RUST_TARGET" == x86_64-unknown-linux-musl ]]; then
             cross build --locked --release -p ifc-lite-cache --bin ifc-build-cache --target "$RUST_TARGET"
+          elif [[ "$RUST_TARGET" == aarch64-unknown-linux-musl ]]; then
+            # Install std for the repository nightly selected by cargo on native ARM64.
+            rustup target add "$RUST_TARGET"
+            CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=musl-gcc cargo build --locked --release -p ifc-lite-cache --bin ifc-build-cache --target "$RUST_TARGET"
           else
             CARGO_UNSTABLE_BUILD_STD=std,panic_abort cargo build --locked --release -p ifc-lite-cache --bin ifc-build-cache --target "$RUST_TARGET"
           fi
+
+      - name: Verify static ARM64 musl executable
+        if: matrix.target == 'linux-arm64-musl'
+        shell: bash
+        run: |
+          binary=target/aarch64-unknown-linux-musl/release/ifc-build-cache
+          headers=$(readelf -hlW -d "$binary")
+          grep -Eq 'Machine: +AArch64' <<< "$headers"
+          if grep -Eq 'INTERP|[(]NEEDED[)]' <<< "$headers"; then
+            echo "::error::ARM64 musl must run without a dynamic loader or shared libraries"
+            exit 1
+          fi
+          "$binary" --help
 
       - name: Check the glibc baseline
         # Fails when the binary needs a GLIBC symbol version above
@@ -167,7 +190,10 @@ jobs:
 
   publish:
     name: Attach Cache CLI Assets
-    if: github.event_name == 'release' && startsWith(github.event.release.tag_name, 'cache-cli-v')
+    if: >-
+      github.actor_id == '78563314' && github.actor == 'louistrue' && github.triggering_actor == 'louistrue' &&
+      github.event_name == 'release' && startsWith(github.event.release.tag_name, 'cache-cli-v') &&
+      github.event.release.author.id == 78563314
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -197,12 +223,14 @@ jobs:
           shopt -s nullglob
           archives=(ifc-build-cache-*.tar.gz)
           sidecars=(ifc-build-cache-*.tar.gz.sha256)
-          if (( ${#archives[@]} != 6 || ${#sidecars[@]} != 6 )); then
-            echo "::error::Expected six Cache CLI archives and six checksum sidecars"
+          targets=(linux-x64 linux-arm64 linux-x64-musl linux-arm64-musl darwin-x64 darwin-arm64 win32-x64)
+          if (( ${#archives[@]} != ${#targets[@]} || ${#sidecars[@]} != ${#targets[@]} )); then
+            echo "::error::Expected one Cache CLI archive and checksum per target"
             exit 1
           fi
-          for archive in "${archives[@]}"; do
-            sha256sum --strict --check -- "$archive.sha256"
+          for target in "${targets[@]}"; do
+            archive="ifc-build-cache-$target.tar.gz"
+            sha256sum "$archive" | cmp - "$archive.sha256"
           done
           existing=$(gh api --paginate --slurp "repos/$GH_REPO/releases/$RELEASE_ID/assets")
 

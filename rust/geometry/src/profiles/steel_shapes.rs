@@ -9,7 +9,7 @@ use super::outline::{fillet_outline, push_arc};
 use super::ProfileProcessor;
 use crate::profile::Profile2D;
 use crate::{Error, Point2, Result};
-use ifc_lite_core::DecodedEntity;
+use ifc_lite_core::{slot, DecodedEntity};
 
 /// Reject a non-finite or non-positive required profile dimension
 /// (`IfcPositiveLengthMeasure`). A negative value both makes a fillet-radius
@@ -31,18 +31,16 @@ impl ProfileProcessor {
     /// Process L-shape profile (angle)
     /// IfcLShapeProfileDef: ProfileType, ProfileName, Position, Depth, Width, Thickness, ...
     pub(super) fn process_l_shape(&self, profile: &DecodedEntity) -> Result<Profile2D> {
-        // IfcLShapeProfileDef: Depth(3), Width(4), Thickness(5), FilletRadius(6),
-        // EdgeRadius(7), LegSlope(8). Built corner-at-origin (heel at (0,0),
-        // horizontal leg along +X, vertical leg along +Y); `center_on_bbox`
-        // re-centres it. LegSlope (tapered legs) is rare and not modelled.
+        // Start at the heel (0, 0) with legs along +X and +Y. `center_on_bbox`
+        // re-centres the outline. LegSlope (tapered legs) is ignored.
         let depth = profile
-            .get_float(3)
+            .real_at(slot::IfcLShapeProfileDef::DEPTH)
             .ok_or_else(|| Error::geometry("L-Shape missing Depth".to_string()))?;
         let width = profile
-            .get_float(4)
+            .real_at(slot::IfcLShapeProfileDef::WIDTH)
             .ok_or_else(|| Error::geometry("L-Shape missing Width".to_string()))?;
         let t = profile
-            .get_float(5)
+            .real_at(slot::IfcLShapeProfileDef::THICKNESS)
             .ok_or_else(|| Error::geometry("L-Shape missing Thickness".to_string()))?;
         require_positive(depth, "L-Shape Depth")?;
         require_positive(width, "L-Shape Width")?;
@@ -55,12 +53,15 @@ impl ProfileProcessor {
         let q = self.quality();
         let rf = q.profile_fillet_radius(
             profile
-                .get_float(6)
+                .real_at(slot::IfcLShapeProfileDef::FILLET_RADIUS)
                 .unwrap_or(0.0)
                 .clamp(0.0, (width - t).min(depth - t).max(0.0)),
         );
         let re = q.profile_fillet_radius(
-            profile.get_float(7).unwrap_or(0.0).clamp(0.0, (t * 0.999).max(0.0)),
+            profile
+                .real_at(slot::IfcLShapeProfileDef::EDGE_RADIUS)
+                .unwrap_or(0.0)
+                .clamp(0.0, (t * 0.999).max(0.0)),
         );
         // Root-fillet segments per corner: 6 at Medium+, coarser below.
         let seg = q.profile_arc_segments(6, 2);
@@ -98,37 +99,39 @@ impl ProfileProcessor {
     /// IfcUShapeProfileDef: ProfileType, ProfileName, Position, Depth, FlangeWidth, WebThickness, FlangeThickness, ...
     pub(super) fn process_u_shape(&self, profile: &DecodedEntity) -> Result<Profile2D> {
         let depth = profile
-            .get_float(3)
+            .real_at(slot::IfcUShapeProfileDef::DEPTH)
             .ok_or_else(|| Error::geometry("U-Shape missing Depth".to_string()))?;
         let flange_width = profile
-            .get_float(4)
+            .real_at(slot::IfcUShapeProfileDef::FLANGE_WIDTH)
             .ok_or_else(|| Error::geometry("U-Shape missing FlangeWidth".to_string()))?;
         let web_thickness = profile
-            .get_float(5)
+            .real_at(slot::IfcUShapeProfileDef::WEB_THICKNESS)
             .ok_or_else(|| Error::geometry("U-Shape missing WebThickness".to_string()))?;
         let flange_thickness = profile
-            .get_float(6)
+            .real_at(slot::IfcUShapeProfileDef::FLANGE_THICKNESS)
             .ok_or_else(|| Error::geometry("U-Shape missing FlangeThickness".to_string()))?;
         require_positive(depth, "U-Shape Depth")?;
         require_positive(flange_width, "U-Shape FlangeWidth")?;
         require_positive(web_thickness, "U-Shape WebThickness")?;
         require_positive(flange_thickness, "U-Shape FlangeThickness")?;
 
-        // FilletRadius (attr 7) rounds the two inner web↔flange junctions
-        // (concave); EdgeRadius (attr 8) rounds the two flange toes (convex).
-        // FlangeSlope (9) not modelled.
+        // FilletRadius rounds the two concave web↔flange junctions.
+        // EdgeRadius rounds the two convex flange toes. FlangeSlope is ignored.
         // Below Medium both collapse to 0 — sharp corners only (issue #1809).
         let half_depth = depth / 2.0;
         let ft = flange_thickness;
         let q = self.quality();
         let rf = q.profile_fillet_radius(
             profile
-                .get_float(7)
+                .real_at(slot::IfcUShapeProfileDef::FILLET_RADIUS)
                 .unwrap_or(0.0)
                 .clamp(0.0, (flange_width - web_thickness).min(half_depth - ft).max(0.0)),
         );
         let re = q.profile_fillet_radius(
-            profile.get_float(8).unwrap_or(0.0).clamp(0.0, (ft * 0.999).max(0.0)),
+            profile
+                .real_at(slot::IfcUShapeProfileDef::EDGE_RADIUS)
+                .unwrap_or(0.0)
+                .clamp(0.0, (ft * 0.999).max(0.0)),
         );
 
         // Sharp outline (counter-clockwise). 2,5 = flange toes; 3,4 = junctions.
@@ -152,25 +155,25 @@ impl ProfileProcessor {
     /// IfcTShapeProfileDef: ProfileType, ProfileName, Position, Depth, FlangeWidth, WebThickness, FlangeThickness, ...
     pub(super) fn process_t_shape(&self, profile: &DecodedEntity) -> Result<Profile2D> {
         let depth = profile
-            .get_float(3)
+            .real_at(slot::IfcTShapeProfileDef::DEPTH)
             .ok_or_else(|| Error::geometry("T-Shape missing Depth".to_string()))?;
         let flange_width = profile
-            .get_float(4)
+            .real_at(slot::IfcTShapeProfileDef::FLANGE_WIDTH)
             .ok_or_else(|| Error::geometry("T-Shape missing FlangeWidth".to_string()))?;
         let web_thickness = profile
-            .get_float(5)
+            .real_at(slot::IfcTShapeProfileDef::WEB_THICKNESS)
             .ok_or_else(|| Error::geometry("T-Shape missing WebThickness".to_string()))?;
         let flange_thickness = profile
-            .get_float(6)
+            .real_at(slot::IfcTShapeProfileDef::FLANGE_THICKNESS)
             .ok_or_else(|| Error::geometry("T-Shape missing FlangeThickness".to_string()))?;
         require_positive(depth, "T-Shape Depth")?;
         require_positive(flange_width, "T-Shape FlangeWidth")?;
         require_positive(web_thickness, "T-Shape WebThickness")?;
         require_positive(flange_thickness, "T-Shape FlangeThickness")?;
 
-        // FilletRadius (attr 7) rounds the two web↔flange junctions (concave);
-        // FlangeEdgeRadius (8) rounds the flange toes; WebEdgeRadius (9) rounds
-        // the web's free end. Flange/Web slopes (10/11) not modelled.
+        // FilletRadius rounds the two concave web↔flange junctions.
+        // FlangeEdgeRadius rounds the flange toes and WebEdgeRadius rounds
+        // the web's free end. FlangeSlope and WebSlope are ignored.
         let half_flange = flange_width / 2.0;
         let half_web = web_thickness / 2.0;
         let ft = flange_thickness;
@@ -179,15 +182,21 @@ impl ProfileProcessor {
         let q = self.quality();
         let rf = q.profile_fillet_radius(
             profile
-                .get_float(7)
+                .real_at(slot::IfcTShapeProfileDef::FILLET_RADIUS)
                 .unwrap_or(0.0)
                 .clamp(0.0, (half_flange - half_web).min(ftf).max(0.0)),
         );
         let r_fl = q.profile_fillet_radius(
-            profile.get_float(8).unwrap_or(0.0).clamp(0.0, (ft * 0.999).max(0.0)),
+            profile
+                .real_at(slot::IfcTShapeProfileDef::FLANGE_EDGE_RADIUS)
+                .unwrap_or(0.0)
+                .clamp(0.0, (ft * 0.999).max(0.0)),
         );
         let r_web = q.profile_fillet_radius(
-            profile.get_float(9).unwrap_or(0.0).clamp(0.0, (half_web * 0.999).max(0.0)),
+            profile
+                .real_at(slot::IfcTShapeProfileDef::WEB_EDGE_RADIUS)
+                .unwrap_or(0.0)
+                .clamp(0.0, (half_web * 0.999).max(0.0)),
         );
 
         // Sharp outline, listed clockwise (`process_parametric` reverses it to
@@ -218,23 +227,23 @@ impl ProfileProcessor {
     /// Process C-shape profile (channel with lips)
     /// IfcCShapeProfileDef: ProfileType, ProfileName, Position, Depth, Width, WallThickness, Girth, ...
     pub(super) fn process_c_shape(&self, profile: &DecodedEntity) -> Result<Profile2D> {
-        // IfcCShapeProfileDef: Depth(3), Width(4), WallThickness(5), Girth(6),
-        // InternalFilletRadius(7). A lipped channel symmetric about its X-axis:
-        // a web on the left, top/bottom flanges spanning the full Width, and
-        // return lips of length Girth at the flange tips.
+        // The web is on the left. Each flange spans the full Width and
+        // turns inward by Girth at the tip, symmetrically about the X-axis.
         let depth = profile
-            .get_float(3)
+            .real_at(slot::IfcCShapeProfileDef::DEPTH)
             .ok_or_else(|| Error::geometry("C-Shape missing Depth".to_string()))?;
         let width = profile
-            .get_float(4)
+            .real_at(slot::IfcCShapeProfileDef::WIDTH)
             .ok_or_else(|| Error::geometry("C-Shape missing Width".to_string()))?;
         let wall_thickness = profile
-            .get_float(5)
+            .real_at(slot::IfcCShapeProfileDef::WALL_THICKNESS)
             .ok_or_else(|| Error::geometry("C-Shape missing WallThickness".to_string()))?;
         require_positive(depth, "C-Shape Depth")?;
         require_positive(width, "C-Shape Width")?;
         require_positive(wall_thickness, "C-Shape WallThickness")?;
-        let girth = profile.get_float(6).unwrap_or(wall_thickness * 2.0); // Lip length
+        let girth = profile
+            .real_at(slot::IfcCShapeProfileDef::GIRTH)
+            .unwrap_or(wall_thickness * 2.0);
 
         let half_depth = depth / 2.0;
         let t = wall_thickness;
@@ -265,16 +274,16 @@ impl ProfileProcessor {
     /// IfcZShapeProfileDef: ProfileType, ProfileName, Position, Depth, FlangeWidth, WebThickness, FlangeThickness, ...
     pub(super) fn process_z_shape(&self, profile: &DecodedEntity) -> Result<Profile2D> {
         let depth = profile
-            .get_float(3)
+            .real_at(slot::IfcZShapeProfileDef::DEPTH)
             .ok_or_else(|| Error::geometry("Z-Shape missing Depth".to_string()))?;
         let flange_width = profile
-            .get_float(4)
+            .real_at(slot::IfcZShapeProfileDef::FLANGE_WIDTH)
             .ok_or_else(|| Error::geometry("Z-Shape missing FlangeWidth".to_string()))?;
         let web_thickness = profile
-            .get_float(5)
+            .real_at(slot::IfcZShapeProfileDef::WEB_THICKNESS)
             .ok_or_else(|| Error::geometry("Z-Shape missing WebThickness".to_string()))?;
         let flange_thickness = profile
-            .get_float(6)
+            .real_at(slot::IfcZShapeProfileDef::FLANGE_THICKNESS)
             .ok_or_else(|| Error::geometry("Z-Shape missing FlangeThickness".to_string()))?;
         require_positive(depth, "Z-Shape Depth")?;
         require_positive(flange_width, "Z-Shape FlangeWidth")?;

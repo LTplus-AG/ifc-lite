@@ -33,6 +33,7 @@ const PINNED_SESSION_RESET_KEYS: readonly string[] = [
   'appearanceReferenceEntry', // #6615 unopened section requests cannot outlive their live model session
   'siteContextAbort', 'siteContextCategories', 'siteContextError', 'siteContextLastChoice', 'siteContextModels', 'siteContextProgress', 'siteContextRequest', 'siteContextStats', // site context: the fetch and its context models belong to the session
   'floodCheck', 'floodColoursShown', // flood check: the screening result belongs to the session's checked model
+  'lcaOverrides', 'lcaColoursShown', // #13356 LCA: overrides name the assessed models' materials
   'workspaceMode', 'session', // #6232 authoring session: it names one model and storey
   'documentPanelVisible', // #4594 documents: templates survive, the panel closes
   'flowPanelVisible', 'flowLastRun', 'flowLastError', 'flowLastRunWindow', // #5167 flow: graphs survive, the last run holds handles of the outgoing model
@@ -111,6 +112,7 @@ const PINNED_ALL_MODELS_CLEARED_KEYS: readonly string[] = [
   'structuralViewMode',
   'siteContextAbort', 'siteContextCategories', 'siteContextModels', 'siteContextProgress', 'siteContextRequest', // site context: every context-model record goes with the models, no category stays reported loaded, and a running fetch ends (#10481 review)
   'floodCheck', // flood check: the result and its verdict colours go with the checked model
+  'lcaOverrides', 'lcaColoursShown', // #13356 LCA: overrides name the cleared models' materials
   'serverPropertiesRuns', // #9538 model-owned optional property polling
   'pendingPresentationLayerReveal', // #9273 one-shot layer reveal belongs to the outgoing model
   'appearanceReferenceEntry', // #6615 unopened section requests cannot outlive their live model session
@@ -248,6 +250,7 @@ const PINNED_OWNED_KEYS: readonly string[] = [
   'appearanceReferenceEntry', // #6615 unopened section requests cannot outlive their live model session
   'siteContextAbort', 'siteContextCategories', 'siteContextError', 'siteContextLastChoice', 'siteContextModels', 'siteContextProgress', 'siteContextRequest', 'siteContextStats', // site context: the fetch and its context models belong to the session
   'floodCheck', 'floodColoursShown', // flood check: the screening result belongs to the session's checked model
+  'lcaOverrides', 'lcaColoursShown', 'overlayLayers', // #13356 LCA: overrides name the assessed models' materials; the impact layer goes with them
   'workspaceMode', 'session', // #6232 authoring session: it names one model and storey
   'authoringDefaults', // #6232 M2: type / layer-set picks name one model's entities; dimensions survive
   'documentPanelVisible', // #4594 documents
@@ -344,7 +347,7 @@ function isSliceTeardown(value: unknown): boolean {
  *
  * The pins fail in BOTH directions. A key leaving means something stopped being
  * torn down; a key arriving means a slice started destroying state it did not
- * before, which is Trap A and the class `check-whole-state-reset.mjs` records as
+ * before, which is Trap A and the class issue #2802 records as
  * three real shipped bugs. Neither direction throws, fails to compile, or
  * breaks another test on its own.
  *
@@ -383,7 +386,7 @@ describe('the teardown registry stays complete', () => {
         `${kind} used to write these keys and does not any more: ${dropped.join(', ')}`,
       );
       // Fails too, and that is the point. An `added` key is Trap A: the slice
-      // now destroys something it did not before. `check-whole-state-reset.mjs`
+      // now destroys something it did not before. Issue #2802
       // records three of those shipping in one day - sheetSlice.clearSheet
       // wiping savedSheetTemplates, drawing2DSlice.clearDrawing2D wiping
       // override rules, DXF underlays and text annotations. Ownership stays

@@ -343,7 +343,6 @@ describe('CoordinateHandler', () => {
         }),
       ];
 
-      const originalPositions = new Float32Array(meshes[0].positions);
       const info = handler.processMeshes(meshes);
 
       expect(info.hasLargeCoordinates).toBe(true);

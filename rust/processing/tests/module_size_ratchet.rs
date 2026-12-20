@@ -57,12 +57,7 @@ const ALLOWLIST: &str = include_str!("module_size_allowlist.txt");
 /// explicitly NOT guaranteed stable across Rust releases - a toolchain bump
 /// would rewrite the digest and fail CI for no reason.
 const ALLOWLIST_DIGESTS: &[(&str, u64)] = &[
-    ("apps/server", 4104424009168246343),
-    ("rust/core", 12047162731621104476),
-    ("rust/export", 10001806295860525734),
-    ("rust/geometry", 8376382208198987428),
-    ("rust/processing", 17280176202079189016),
-    ("rust/wasm-bindings", 2938203718511825757),
+    ("rust/geometry", 13593567874652083424),
 ];
 
 /// Lower bound on how many non-exempt `.rs` files the walk must reach before

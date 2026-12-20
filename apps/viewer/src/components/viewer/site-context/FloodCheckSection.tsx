@@ -73,7 +73,7 @@ export function FloodCheckSection({ modelId }: { modelId: string }) {
       <section ref={sectionRef} aria-labelledby={`flood-check-${modelId}`} className={`border-t border-border px-3 py-2 space-y-1 ${GEOREF_FOCUS_CLASS}`} data-testid="flood-check-section">
         <div className="flex items-center gap-2">
           <Droplets className="h-3 w-3 text-muted-foreground shrink-0" />
-          <h4 id={`flood-check-${modelId}`} className="text-xs font-semibold text-foreground">{t('floodCheck.section.title')}</h4>
+          <h3 id={`flood-check-${modelId}`} className="text-xs font-semibold text-foreground">{t('floodCheck.section.title')}</h3>
         </div>
         <p className="text-xs text-muted-foreground" data-testid="flood-check-unavailable">{t('floodCheck.section.needsSwissGeoref')}</p>
       </section>
@@ -105,7 +105,7 @@ export function FloodCheckSection({ modelId }: { modelId: string }) {
     <section ref={sectionRef} aria-labelledby={`flood-check-${modelId}`} className={`border-t border-border px-3 py-2 space-y-2 ${GEOREF_FOCUS_CLASS}`} data-testid="flood-check-section">
       <div className="flex items-center gap-2">
         <Droplets className="h-3 w-3 text-muted-foreground shrink-0" />
-        <h4 id={`flood-check-${modelId}`} className="text-xs font-semibold text-foreground">{t('floodCheck.section.title')}</h4>
+        <h3 id={`flood-check-${modelId}`} className="text-xs font-semibold text-foreground">{t('floodCheck.section.title')}</h3>
       </div>
       <p className="text-xs text-muted-foreground">{t('floodCheck.section.intro')}</p>
       <p className="text-xs text-warn" data-testid="flood-check-screening-only">{t('floodCheck.section.screeningOnly')}</p>

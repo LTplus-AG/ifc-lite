@@ -83,9 +83,9 @@ export function WebGpuTroubleshootingDetails({
     <div className="mt-4 p-4 bg-muted border border-border text-xs font-mono space-y-4">
       {category === 'insecure-context' ? (
         <div>
-          <h4 className="font-bold text-status-warn uppercase tracking-wide mb-2">
+          <h3 className="font-bold text-status-warn uppercase tracking-wide mb-2">
             {t('webgpuTroubleshooting.insecureOrigin.heading')}
-          </h4>
+          </h3>
           <p className="text-muted-foreground">
             {t('webgpuTroubleshooting.insecureOrigin.textStart')}{' '}
             <code className="bg-background px-1.5 py-0.5">
@@ -104,9 +104,9 @@ export function WebGpuTroubleshootingDetails({
         </div>
       ) : category === 'no-api' ? (
         <div>
-          <h4 className="font-bold text-status-warn uppercase tracking-wide mb-2">
+          <h3 className="font-bold text-status-warn uppercase tracking-wide mb-2">
             {t('webgpuTroubleshooting.noApi.heading')}
-          </h4>
+          </h3>
           <p className="text-muted-foreground mb-2">
             {t('webgpuTroubleshooting.noApi.textStart')}{' '}
             <code className="bg-background px-1.5 py-0.5">
@@ -133,9 +133,9 @@ export function WebGpuTroubleshootingDetails({
       ) : (
         <>
           <div>
-            <h4 className="font-bold text-status-warn uppercase tracking-wide mb-2">
+            <h3 className="font-bold text-status-warn uppercase tracking-wide mb-2">
               {t('webgpuTroubleshooting.noGpu.blocklistHeading')}
-            </h4>
+            </h3>
             <p className="text-muted-foreground mb-2">{t('webgpuTroubleshooting.noGpu.blocklistIntro')}</p>
             <div className="space-y-1 text-status-info">
               <p>
@@ -154,9 +154,9 @@ export function WebGpuTroubleshootingDetails({
           </div>
 
           <div>
-            <h4 className="font-bold text-primary uppercase tracking-wide mb-2">
+            <h3 className="font-bold text-primary uppercase tracking-wide mb-2">
               {t('webgpuTroubleshooting.firefox.heading')}
-            </h4>
+            </h3>
             <p className="text-muted-foreground mb-2">{t('webgpuTroubleshooting.firefox.intro')}</p>
             <p className="text-status-info">
               <code className="bg-background px-1.5 py-0.5">
@@ -171,16 +171,16 @@ export function WebGpuTroubleshootingDetails({
           </div>
 
           <div>
-            <h4 className="font-bold text-status-ok uppercase tracking-wide mb-2">
+            <h3 className="font-bold text-status-ok uppercase tracking-wide mb-2">
               {t('webgpuTroubleshooting.safari.heading')}
-            </h4>
+            </h3>
             <p className="text-muted-foreground">{t('webgpuTroubleshooting.safari.instructions')}</p>
           </div>
 
           <div>
-            <h4 className="font-bold text-primary uppercase tracking-wide mb-2">
+            <h3 className="font-bold text-primary uppercase tracking-wide mb-2">
               {t('webgpuTroubleshooting.verifyStatus.heading')}
-            </h4>
+            </h3>
             <p className="text-muted-foreground mb-2">{t('webgpuTroubleshooting.verifyStatus.intro')}</p>
             <div className="space-y-1 text-status-info">
               <p>
@@ -232,9 +232,9 @@ function WebGpuFallbackNotice({ category }: { category: WebGPUUnavailableReason 
       : t('webgpuTroubleshooting.restOfToolkit.introOther');
   return (
     <div className="mt-4 pt-4 border-t border-border text-xs font-mono space-y-2">
-      <h4 className="font-bold text-status-ok uppercase tracking-wide">
+      <h3 className="font-bold text-status-ok uppercase tracking-wide">
         {t('webgpuTroubleshooting.restOfToolkit.heading')}
-      </h4>
+      </h3>
       <p className="text-muted-foreground">
         {intro} {t('webgpuTroubleshooting.restOfToolkit.cpuLine')}
       </p>

@@ -21,7 +21,7 @@ pub(crate) fn is_unrepresentable_numeric(value: &JsVal) -> bool {
     let unsigned = s.strip_prefix(['+', '-']).unwrap_or(s);
     let b = unsigned.as_bytes();
     let numeric_attempt = b.first().is_some_and(u8::is_ascii_digit)
-        || (b.first() == Some(&b'.') && b.get(1).is_some_and(u8::is_ascii_digit));
+        || matches!(b, [b'.', c, ..] if c.is_ascii_digit());
     if numeric_attempt {
         // Not one complete literal (`1.52.3`), or one `f64` cannot hold
         // (`1.E400`): core's one numeric reader refuses both.

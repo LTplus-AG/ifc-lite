@@ -38,6 +38,10 @@ export interface MergeEntryInput {
   baseBranch?: string;
   /** Overrides commit-author discovery; `Name <email>` strings. */
   coAuthors?: readonly string[];
+  /** When set, defer before the merge PUT if the final PR read is draft, carries `holdLabel`, or has truncated labels (>=100) (#13786). */
+  deferOnHoldOrDraft?: { holdLabel?: string };
+  /** Other unmerged batch members to revalidate on REST before starting a multi-PR merge (#13786). */
+  siblingPrs?: ReadonlyArray<{ pr: number; headSha: string }>;
 }
 
 export type MergeResult =
@@ -48,6 +52,8 @@ export type MergeResult =
   | { kind: 'mainMoved'; pr: number; expectedSha: string; actualSha: string }
   /** The PR changed since it was tested (new head, closed, retargeted). Nothing was sent. */
   | { kind: 'prChanged'; pr: number; reason: 'head' | 'closed' | 'base'; detail: string }
+  /** The PR is draft, held, or has truncated labels on the final read. Nothing was sent; defer to fresh planning (#13786). */
+  | { kind: 'deferred'; pr: number; detail: string }
   /** GitHub refused the merge (405 not mergeable, 409 head moved, 422, rate limit). Not merged. */
   | { kind: 'rejected'; pr: number; status: number; message: string }
   /** The merge may or may not have happened, or happened but could not be verified. Pause + page; re-read state. */
@@ -62,6 +68,8 @@ interface PullRequest {
   user: { login: string } | null;
   head: { sha: string };
   base: { ref: string };
+  draft?: boolean;
+  labels?: Array<{ name?: string } | null>;
 }
 
 interface GitRef {
@@ -84,6 +92,13 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+function holdOrDraftReason(pull: PullRequest, holdLabel: string | undefined): string | null {
+  if (pull.draft === true) return 'draft';
+  if (holdLabel !== undefined && pull.labels?.some((l) => l?.name === holdLabel) === true) return `label ${holdLabel}`;
+  if (pull.labels !== undefined && pull.labels.length >= 100) return 'truncated labels';
+  return null;
+}
+
 export async function mergeEntry(client: GitHubClient, input: MergeEntryInput): Promise<MergeResult> {
   const base = `/repos/${input.repo.owner}/${input.repo.repo}`;
   const baseBranch = input.baseBranch ?? 'main';
@@ -99,6 +114,23 @@ export async function mergeEntry(client: GitHubClient, input: MergeEntryInput): 
   }
   if (pull.head.sha !== input.headSha) {
     return { kind: 'prChanged', pr, reason: 'head', detail: `head is ${pull.head.sha}, tested ${input.headSha}` };
+  }
+  if (input.deferOnHoldOrDraft) {
+    const hold = input.deferOnHoldOrDraft.holdLabel;
+    const reason = holdOrDraftReason(pull, hold);
+    if (reason !== null) return { kind: 'deferred', pr, detail: `PR #${pr} is ${reason}; deferred to fresh planning` };
+    for (const sib of input.siblingPrs ?? []) {
+      const sibPull = (await client.get<PullRequest>(`${base}/pulls/${sib.pr}`, { cache: false })).data;
+      const sibReason =
+        sibPull.state !== 'open'
+          ? sibPull.merged ? 'already merged' : 'closed'
+          : sibPull.base.ref !== baseBranch
+            ? `targets ${sibPull.base.ref}`
+            : sibPull.head.sha !== sib.headSha
+              ? 'head moved'
+              : holdOrDraftReason(sibPull, hold);
+      if (sibReason !== null) return { kind: 'deferred', pr, detail: `batch sibling #${sib.pr} is ${sibReason}; deferred to fresh planning` };
+    }
   }
 
   const coAuthors = input.coAuthors ?? (await collectCoAuthors(client, input.repo, pr, pull.user?.login));

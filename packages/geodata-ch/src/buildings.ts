@@ -21,7 +21,7 @@ import type { HttpClient } from './http.js';
 import { approxLv95FromWgs84BBox, assertLv95BBox, bboxIntersects, LN02, LV95 } from './lv95.js';
 import { itemYear, stacItems, type StacAsset } from './stac.js';
 
-export const SWISSBUILDINGS3D_COLLECTION = 'ch.swisstopo.swissbuildings3d_3_0';
+const SWISSBUILDINGS3D_COLLECTION = 'ch.swisstopo.swissbuildings3d_3_0';
 
 const ITEM_ID = /^swissbuildings3d_3_0_(\d{4})_(.+)$/;
 
@@ -34,7 +34,7 @@ export interface BuildingTileOptions {
 }
 
 /** `swissbuildings3d_3_0_2021_1166-42_2056_5728.citygml.zip` → `citygml`. */
-export function assetFormat(href: string): string | null {
+function assetFormat(href: string): string | null {
   const m = /\.([a-z0-9]+)\.zip$/i.exec(href);
   return m ? m[1].toLowerCase() : null;
 }

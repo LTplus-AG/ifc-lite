@@ -237,7 +237,7 @@ test('a shrunk or vanished row is advisory when the shrink is not this change\'s
   assert.equal(code, 0, out);
   assert.match(out, /note: packages\/a\/big\.ts: now 300 lines <= 400; delete its allowlist row/);
   assert.match(out, /note:\s+packages\/a\/gone\.ts \(budget 700\) no longer matches a tracked file/);
-  assert.match(out, /vs merge-base origin\/main \([0-9a-f]{9}\): \+0 added, \^0 raised, v0 lowered, -0 deleted/);
+  assert.match(out, /vs merge-base refs\/remotes\/origin\/main \([0-9a-f]{9}\): \+0 added, \^0 raised, v0 lowered, -0 deleted/);
 });
 
 // ---------------------------------------------------------------------------
@@ -479,7 +479,7 @@ test('--update re-records the changed file and leaves the untouched row alone', 
   // The count is the population scoping can ACT on, not every changed path:
   // this fixture changes 2 paths and exactly 1 of them is an allowlistable
   // module, so a bare "2 changed file(s)" would have overstated the scope.
-  assert.match(out, /scoped to 1 changed module\(s\) \(of 2 changed path\(s\)\) vs main \([0-9a-f]{9}\)/);
+  assert.match(out, /scoped to 1 changed module\(s\) \(of 2 changed path\(s\)\) vs refs\/heads\/main \([0-9a-f]{9}\)/);
   assert.match(out, /pass --all to re-record every row/);
 });
 
@@ -603,18 +603,18 @@ test('the local-main fallback warns, and an origin/main base does not', () => {
   git('checkout', '-q', '-b', 'feature');
   writeSource(dir, 'packages/a/big.ts', 480);
 
-  // No `origin/main` ref: the merge base comes from local `main`.
+  // No `refs/remotes/origin/main` ref: the merge base comes from local `refs/heads/main`.
   const fell = run(dir, SCOPED_BEFORE, { extra: ['--update'] });
   assert.equal(fell.code, 0, fell.out);
-  assert.match(fell.out, /WARNING -- no merge base with origin\/main/);
-  assert.match(fell.out, /fell back to local 'main'/);
+  assert.match(fell.out, /WARNING -- no merge base with refs\/remotes\/origin\/main/);
+  assert.match(fell.out, /fell back to local 'refs\/heads\/main'/);
 
   // Same tree with the remote-tracking ref present: no warning.
   git('update-ref', 'refs/remotes/origin/main', 'main');
   const clean = run(dir, SCOPED_BEFORE, { extra: ['--update'] });
   assert.equal(clean.code, 0, clean.out);
   assert.doesNotMatch(clean.out, /WARNING/);
-  assert.match(clean.out, /vs origin\/main \(/);
+  assert.match(clean.out, /vs refs\/remotes\/origin\/main \(/);
 });
 
 // The docstring's remedy for growth inherited from main has been wrong three
@@ -798,7 +798,12 @@ test('no merge base: CI fails closed, a developer gets a loud skip, --base names
   git('checkout', '-q', '-b', 'feature');
   const fellBack = run(dir, null, { allowlistPath });
   assert.equal(fellBack.code, 0, fellBack.out);
-  assert.match(fellBack.out, /WARNING -- no merge base with origin\/main; fell back to local 'main'/);
+  assert.match(fellBack.out, /WARNING -- no merge base with refs\/remotes\/origin\/main; fell back to local 'refs\/heads\/main'/);
+  // Under CI, a missing remote-tracking ref fails closed rather than falling back to local `refs/heads/main`.
+  const ciNoRemote = run(dir, null, { allowlistPath, env: { CI: 'true' } });
+  assert.equal(ciNoRemote.code, 1, ciNoRemote.out);
+  assert.match(ciNoRemote.out, /no merge base with refs\/remotes\/origin\/main/);
+  assert.match(ciNoRemote.out, /CI is set, so this is a failure, not a skip/);
   const named = run(dir, null, { allowlistPath, extra: ['--base', 'upstream/main'] });
   assert.equal(named.code, 0, named.out);
   assert.doesNotMatch(named.out, /WARNING/);
@@ -828,7 +833,7 @@ test('the Rust allowlist is audited by the same rules from here (#4388)', () => 
   assert.equal(code, 1, out);
   assert.match(
     out,
-    /rust\/processing\/tests\/module_size_allowlist\.txt vs merge-base origin\/main \([0-9a-f]{9}\): \+0 added, \^1 raised/,
+    /rust\/processing\/tests\/module_size_allowlist\.txt vs merge-base refs\/remotes\/origin\/main \([0-9a-f]{9}\): \+0 added, \^1 raised/,
   );
   assert.match(out, /rust\/core\/src\/big\.rs: row raised 500 -> 520, but the file measures 500: 20 line\(s\) of headroom/);
   // The remedy is the Rust file's own: `--update` rewrites only the TS
@@ -840,4 +845,22 @@ test('the Rust allowlist is audited by the same rules from here (#4388)', () => 
   const dup = run(dir, null, { allowlistPath });
   assert.equal(dup.code, 1, dup.out);
   assert.match(dup.out, /module_size_allowlist\.txt: duplicate row for rust\/core\/src\/big\.rs/);
+});
+
+test('a tag or local branch named origin/main cannot shadow refs/remotes/origin/main in the audit', () => {
+  const { dir, git, allowlistPath } = auditTree(
+    { 'packages/a/big.ts': 500, 'packages/x/x.ts': 765 },
+    `${AUDIT_BASE}   765 packages/x/x.ts\n`,
+  );
+  writeFileSync(allowlistPath, `${AUDIT_BASE}   766 packages/x/x.ts\n`);
+  git('add', 'allowlist.txt');
+  git('commit', '-qm', 'unjustified raise');
+  // An abbreviated `origin/main` would resolve to these refs, which already carry the raise.
+  git('tag', 'origin/main', 'HEAD');
+  git('branch', 'origin/main', 'HEAD');
+
+  const { code, out } = run(dir, null, { allowlistPath });
+  assert.equal(code, 1, out);
+  assert.match(out, /vs merge-base refs\/remotes\/origin\/main \([0-9a-f]{9}\)/);
+  assert.match(out, /packages\/x\/x\.ts: row raised 765 -> 766, but the file measures 765: 1 line\(s\) of headroom/);
 });

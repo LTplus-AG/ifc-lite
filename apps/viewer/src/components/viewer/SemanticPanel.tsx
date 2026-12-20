@@ -29,6 +29,8 @@ import { provideSemanticEvidence } from '@/lib/assistant/adapters/semantic-acces
 import '@/i18n/catalogues/semantic-assist.register';
 import { AssistantAction } from './assistant/AssistantAction';
 import { assistProvider } from '@/lib/semantic/assist/evidence';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Textarea } from '@/components/ui/textarea';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 
@@ -120,14 +122,14 @@ export function SemanticPanel({ validationExecutor }: { validationExecutor?: Val
     <label className="block text-sm">{t('semantic.mode')}<select className={control} value={mode} onChange={e => { revokeSource(); setMode(e.target.value); }}>
       {(['local', 'turtle', 'nquads', 'jsonld', 'json', 'sparql', 'construct'] as const).map(value => <option key={value} value={value}>{t(`semantic.${value}`)}</option>)}
     </select></label>
-    {['local', 'turtle', 'nquads', 'jsonld'].includes(mode) ? <label className="block text-sm">{t('semantic.payload')}<textarea className={control} rows={7} value={payload} onChange={e => setPayload(e.target.value)} /></label>
+    {['local', 'turtle', 'nquads', 'jsonld'].includes(mode) ? <label className="block text-sm">{t('semantic.payload')}<Textarea className="bg-background p-2" rows={7} value={payload} onChange={e => setPayload(e.target.value)} /></label>
       : <><label className="block text-sm">{t('semantic.endpoint')}<Input type="url" value={endpoint} onChange={e => { revokeSource(); setEndpoint(e.target.value); }} /></label>
         <label className="block text-sm">{t('semantic.host')}<Input value={host} onChange={e => { revokeSource(); setHost(e.target.value); }} /></label>
-        {eligibleLoopbackOrigin && <><label className="flex gap-2 text-sm"><input type="checkbox" checked={loopbackGrant === eligibleLoopbackOrigin}
-          onChange={e => { pilot.cancel(); revokeEndpointGrant(); setLoopbackGrant(e.target.checked ? eligibleLoopbackOrigin : undefined); }} />{t('semantic.loopbackGrant', { origin: eligibleLoopbackOrigin })}</label>
+        {eligibleLoopbackOrigin && <><label className="flex gap-2 text-sm"><Checkbox className="mt-0.5" checked={loopbackGrant === eligibleLoopbackOrigin}
+          onCheckedChange={checked => { pilot.cancel(); revokeEndpointGrant(); setLoopbackGrant(checked ? eligibleLoopbackOrigin : undefined); }} />{t('semantic.loopbackGrant', { origin: eligibleLoopbackOrigin })}</label>
           <p className="text-sm text-muted-foreground">{t('semantic.loopbackHelp')}</p></>}
       </>}
-    {(mode === 'sparql' || mode === 'construct') && <><label className="block text-sm">{t('semantic.query')}<textarea className={control} rows={7} value={query} onChange={e => setQuery(e.target.value)} /></label>
+    {(mode === 'sparql' || mode === 'construct') && <><label className="block text-sm">{t('semantic.query')}<Textarea className="bg-background p-2" rows={7} value={query} onChange={e => setQuery(e.target.value)} /></label>
       <label className="block text-sm">{t('semantic.resourceBinding')}<Input value={mapping.id ?? 'id'} onChange={e => setMapping({ ...mapping, id: e.target.value })} /></label>
       <p className="text-xs text-muted-foreground">{t('semantic.resourceBindingHelp')}</p>
       <details><summary>{t('semantic.advancedBindings')}</summary><p className="text-xs text-muted-foreground">{t('semantic.optionalBindings')}</p>
@@ -157,7 +159,7 @@ export function SemanticPanel({ validationExecutor }: { validationExecutor?: Val
     {pilot.error && <p role="alert" className="text-sm text-destructive">{pilot.error}</p>}
     {pilot.graph && !pilot.document && <details open><summary>{t('semantic.graph')}</summary>
       <SemanticValidationSummary report={pilot.report} />
-      <label className="block text-sm">{t('semantic.graph')}<textarea className={control} rows={10} value={pilot.graph} onChange={e => pilot.setGraph(e.target.value)} /></label>
+      <label className="block text-sm">{t('semantic.graph')}<Textarea className="bg-background p-2" rows={10} value={pilot.graph} onChange={e => pilot.setGraph(e.target.value)} /></label>
       <Button type="button" variant="outline" size="sm" disabled={pilot.busy} onClick={() => void pilot.validate(true)}>{t('semantic.validateGraph')}</Button>
       <ul>{pilot.findings.map((finding, index) => <li key={index} className="text-xs break-all">{finding.engine}: {finding.resourceId} — {finding.path}: {finding.message}</li>)}</ul>
     </details>}
@@ -184,7 +186,7 @@ export function SemanticPanel({ validationExecutor }: { validationExecutor?: Val
         <Button type="button" variant="outline" size="sm" disabled={pilot.busy} onClick={() => void pilot.validate()}>{t('semantic.validate')}</Button>
         <Button type="button" variant="outline" size="sm" disabled={pilot.busy} onClick={() => void pilot.exportBundle()}>{t('semantic.export')}</Button>
       </div>
-      <label className="flex gap-2 text-sm"><input type="checkbox" checked={onlySelected} onChange={e => { setOnlySelected(e.target.checked); setRecordPage(0); }} />{t('semantic.selected')}</label>
+      <label className="flex gap-2 text-sm"><Checkbox className="mt-0.5" checked={onlySelected} onCheckedChange={checked => { setOnlySelected(checked); setRecordPage(0); }} />{t('semantic.selected')}</label>
       <table className="w-full text-sm"><thead><tr><th className="text-left">{t('semantic.label')}</th><th>{t('semantic.type')}</th><th>{t('semantic.status')}</th></tr></thead>
         <tbody>{visible.slice(recordPage * 50, recordPage * 50 + 50).map(resource => <tr key={resource.id} className={active === resource.id ? 'bg-muted' : ''}>
           <td><Button type="button" variant="link" className="h-auto p-2 whitespace-normal text-left justify-start text-sm underline" aria-label={t('semantic.selectRecord', { label: resource.label })} onClick={() => choose(resource)}>{resource.label}</Button></td>
@@ -216,7 +218,7 @@ export function SemanticPanel({ validationExecutor }: { validationExecutor?: Val
         <li key={index}><Button type="button" variant="link" className="h-auto p-0 text-left justify-start break-all whitespace-normal text-sm underline" onClick={() => {
           const resource = resources.find(record => record.id === finding.resourceId); if (resource) choose(resource);
         }}>{finding.engine}: {finding.resourceId} — {finding.path}: {finding.message}</Button></li>)}</ul>
-      <details><summary>{t('semantic.graph')}</summary><label className="block text-sm">{t('semantic.graph')}<textarea className={control} rows={10} value={pilot.graph} onChange={e => pilot.setGraph(e.target.value)} /></label>
+      <details><summary>{t('semantic.graph')}</summary><label className="block text-sm">{t('semantic.graph')}<Textarea className="bg-background p-2" rows={10} value={pilot.graph} onChange={e => pilot.setGraph(e.target.value)} /></label>
         <Button type="button" variant="outline" size="sm" disabled={pilot.busy} onClick={() => void pilot.validate(true)}>{t('semantic.validateGraph')}</Button></details>
 
     </> : <p className="text-sm">{t('semantic.noRecords')}</p>}

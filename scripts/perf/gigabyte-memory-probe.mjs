@@ -278,7 +278,7 @@ export async function runGigabyteProbe(opts) {
       const t = outcome.timings;
       result.timings = {
         firstFrameMs: t.firstFrameMs !== null ? Math.round(t.firstFrameMs) : null,
-        geometryMs: Math.round(t.geometryMs), propsMs: Math.round(t.propsMs),
+        geometryMs: t.geometryMs == null ? null : Math.round(t.geometryMs), propsMs: t.propsMs == null ? null : Math.round(t.propsMs),
         interactiveMs: Math.round(t.interactiveMs), loadPaths: t.loadPaths,
         topSpans: (t.spans?.[0] ?? []).sort((a, b) => b.ms - a.ms).slice(0, 35),
       };
@@ -288,7 +288,7 @@ export async function runGigabyteProbe(opts) {
         console.warn(`[gigabyte-probe] SCENE_STATS evaluation failed: ${err?.message ?? err}`);
         return null;
       });
-      const requireUnbounded = /(?:^|&)perf\.unbounded=(?:1|true)(?:&|$)/i.test(cleanQuery);
+      const requireUnbounded = /\.ifc$/i.test(fixturePath) && (fixtureBytes >= 2 ** 31 || ((u) => ['1', 'true'].includes(u) || (fixtureBytes >= 500 * 2 ** 20 && ['500mib', '500mb', '500m'].includes(u)))(new URLSearchParams(cleanQuery).get('perf.unbounded')?.trim().toLowerCase() ?? ''));
       result.unboundedIndex = await waitForUnboundedIndexReady(page, Math.max(opts.timeoutSec, 600) * 1000, { required: requireUnbounded });
       if (result.unboundedIndex?.ok) {
         await new Promise((r) => setTimeout(r, 800));

@@ -56,7 +56,7 @@ module, run `check-test-revert-oracle.mjs` with a surgical `--mutation <patch>`.
 **Push when ready.** Pushes run CI; verify first (local/fleet). Never unlabel, no admin merge.
 
 ## Merge queue (`apps/queue-bot`, `.github/queue-bot.yml`)
-- **Enqueue:** add `mergify-trial` (or `queue`). Check per-PR state on the `Queue` check or live worker state at `https://queue-bot-prod.louis-6c5.workers.dev/status`.
+- **Enqueue:** add `queue`. Check per-PR state on the `Queue` check or live worker state at `https://queue-bot-prod.louis-6c5.workers.dev/status`.
 - **Readiness:** non-draft, green `CLA` + `PR review signal`, 0 unresolved threads, `PR viewer selection` not failing/pending, no `queue:hold`. Edits under `.github/workflows/**` also wait for an unmarked maintainer `/queue approve-workflows` comment after the current head.
 - **Order & isolation:** `queue:hotfix` > release train (`changeset-release/*`, tested directly on `main`, never stacked) > `/queue priority high` > FIFO. Only queue-policy changes and release trains test alone.
 - **Commands (comment line starting with `/queue`):** PR: `hold [reason]`, `release`, `priority hotfix|high|normal`, `retry` (re-queues an ejected head), `approve-workflows` (maintainer). Anywhere: `status`. Control issue: `pause`, `resume`, `resume safety`. Full spec: `apps/queue-bot/README.md`.
@@ -112,6 +112,7 @@ module, run `check-test-revert-oracle.mjs` with a surgical `--mutation <patch>`.
 
 ## Changesets & published API
 - Changes to published `packages/*` need `pnpm changeset` (never hand-edit versions or `CHANGELOG.md`). Bump level = biggest API change: removing/renaming an export is `major` (>=1.0 pkg) or `minor` (0.x), never `patch` when the surface shrank.
+- Releases: stable ships to npm `latest` when the Version Packages PR lands; `release.yml` publishes snapshots of packages with pending changesets to `nightly` daily (`npm i @ifc-lite/<pkg>@nightly`). See `RELEASE.md`.
 - Only re-export from a package's `index.ts` what has a real consumer: an unused public export is permanent semver liability.
 - The exported surface of every published package is snapshotted in `scripts/api-surface.json` and CI-enforced (`scripts/check-api-surface.mjs`): when you intentionally add/remove/rename an export, run `pnpm api-surface:update` and commit the snapshot alongside the changeset.
 
@@ -267,15 +268,11 @@ The expensive case is that both of you are already half-built when the claim app
 
 ### Helping on someone else's issue
 
-Helping is welcome. **Taking over is not.** Two things make it help: they accepted an offer (silence is not a yes), or it has gone quiet (no commits, no word, about a week; even then comment first and wait a couple of days).
+Helping is welcome. **Taking over is not.** Broad sweep goals ("close all open issues", "unblock everything") exclude external contributor PRs and claims by default; flag contributor ownership and push back on maintainer instructions that would overstep instead of silently complying.
 
-Help, no permission needed: reviewing their PR including finding real defects; diagnosing a failing check and posting the cause; answering a question they asked; reporting a defect in shipped code even if their PR introduced it.
-
-Not help, however good the code: building a parallel implementation and announcing it afterwards; carrying an unraised branch that duplicates their work; pushing to their branch; opening a competing PR on their issue.
-
-If you built something before noticing, say so plainly, hand it over, and let them decide. That is recoverable; landing it is not. Do not close a duplicate silently: list what it holds that the survivor does not.
-
-This rule exists because it was broken twice in two days against the same external contributor (#2951 filed, assigned and implemented by them as #2952, with #2970 arriving fifteen hours later doing the same thing; and #2670, where they were mid-development when told a parallel implementation existed). The cost is not the wasted effort. It is that a contributor who did everything correctly had to be the one to raise it, twice.
+- **Never push commits of any kind** (fixes, merges from `main`, rebases, changesets, test tweaks, or pin regenerations), **never resolve review threads**, and **never rush-queue** an external contributor's PR — regardless of `maintainerCanModify`, branch owner, silence duration, or CI urgency — unless the contributor explicitly asks on the PR or has an explicit per-contributor opt-in recorded by the maintainer (never inferred).
+- **Help without permission:** review their PR for real defects, diagnose a failing check with repros or exact commands, answer questions, or report defects in shipped code.
+- **Never race or duplicate:** do not build a parallel PR or carry an unraised branch against their open PR or claim. If you notice an overlap mid-flight, stop, hand over what you found as a comment, and let them decide (never close a duplicate silently without listing any delta it holds).
 
 Applies to every agent and every session, including short-lived subagents.
 

@@ -223,16 +223,28 @@ const s107 = () => obj({
   rule_members: s51(),
   legend: s51()
 });
-const s108 = () => obj({ id: str(), measurement: s28(), outcome: s28() });
-const s109 = () => obj({ views: s51(), activeId: s55(), basketSize: int() });
-const s110 = () => ({ type: "integer", minimum: 150, maximum: 15000 });
-const s111 = () => ({ type: "string", maxLength: 2000000 });
-const s112 = () => obj({ state: str(), current_view_id: s55(), played: int(), error: s55() });
-const s113 = () => ({ type: "array", items: [s114(), s114(), s114(), s114()], minItems: 4, maxItems: 4 });
-const s114 = () => ({ type: "number", minimum: 0, maximum: 1 });
-const s115 = () => ({ type: "integer", minimum: 1, maximum: 100 });
-const s116 = () => ({ type: "number", minimum: -1000, maximum: 1000 });
-const s117 = () => obj({
+const s108 = () => obj({
+  dataset: s28(),
+  indicator: str(),
+  coloursShown: bool(),
+  overrideCount: int(),
+  canUndo: bool(),
+  canRedo: bool(),
+  totals: s28(),
+  incompleteRows: int(),
+  gaps: s28()
+});
+const s109 = () => ({ type: "number", minimum: 0, maximum: 1000000 });
+const s110 = () => obj({ id: str(), measurement: s28(), outcome: s28() });
+const s111 = () => obj({ views: s51(), activeId: s55(), basketSize: int() });
+const s112 = () => ({ type: "integer", minimum: 150, maximum: 15000 });
+const s113 = () => ({ type: "string", maxLength: 2000000 });
+const s114 = () => obj({ state: str(), current_view_id: s55(), played: int(), error: s55() });
+const s115 = () => ({ type: "array", items: [s116(), s116(), s116(), s116()], minItems: 4, maxItems: 4 });
+const s116 = () => ({ type: "number", minimum: 0, maximum: 1 });
+const s117 = () => ({ type: "integer", minimum: 1, maximum: 100 });
+const s118 = () => ({ type: "number", minimum: -1000, maximum: 1000 });
+const s119 = () => obj({
   status: str(),
   progress: num(),
   phase: str(),
@@ -250,64 +262,64 @@ const s117 = () => obj({
   clouds: s51(),
   tags: s51()
 });
-const s118 = () => ({ type: "array", items: [s12(), s12()], minItems: 2, maxItems: 2 });
-const s119 = () => obj({ proposal_json: s61() });
-const s120 = () => obj({ token: str(), preview_json: str(), revision: int() });
-const s121 = () => obj({ token: s40() });
-const s122 = () => obj({ native_json: str() });
-const s123 = () => obj({ token: str(), preview_json: str() });
-const s124 = () => en("undo", "redo");
-const s125 = () => obj({ name: s19() });
-const s126 = () => ({ type: "string", minLength: 1 });
-const s127 = () => ({ type: "string", minLength: 1, maxLength: 80 });
-const s128 = () => obj({ offset: s87(), page_revision: s43() }, []);
-const s129 = () => ({ type: "string", maxLength: 64 });
-const s130 = () => obj({ artifact_id: str(), filename: str(), mime_type: str(), bytes: int() });
-const s131 = () => en("mesh", "net", "gross", "unqualified");
-const s132 = () => ({ type: "string", maxLength: 200000 });
-const s133 = () => ({ type: "string", minLength: 1, maxLength: 240 });
-const s134 = () => obj({
+const s120 = () => ({ type: "array", items: [s12(), s12()], minItems: 2, maxItems: 2 });
+const s121 = () => obj({ proposal_json: s61() });
+const s122 = () => obj({ token: str(), preview_json: str(), revision: int() });
+const s123 = () => obj({ token: s40() });
+const s124 = () => obj({ native_json: str() });
+const s125 = () => obj({ token: str(), preview_json: str() });
+const s126 = () => en("undo", "redo");
+const s127 = () => obj({ name: s19() });
+const s128 = () => ({ type: "string", minLength: 1 });
+const s129 = () => ({ type: "string", minLength: 1, maxLength: 80 });
+const s130 = () => obj({ offset: s87(), page_revision: s43() }, []);
+const s131 = () => ({ type: "string", maxLength: 64 });
+const s132 = () => obj({ artifact_id: str(), filename: str(), mime_type: str(), bytes: int() });
+const s133 = () => en("mesh", "net", "gross", "unqualified");
+const s134 = () => ({ type: "string", maxLength: 200000 });
+const s135 = () => ({ type: "string", minLength: 1, maxLength: 240 });
+const s136 = () => obj({
   revision: int(),
   clipRange: num(),
   overall: s28(),
   assets: s51(),
   withinTolerance: s106()
 });
-const s135 = () => obj({ model_id: s55(), edited: bool(), undo: int(), redo: int(), task_count: s29() });
-const s136 = () => ({ type: "string", minLength: 10, maxLength: 40 });
-const s137 = () => ({ type: "string", maxLength: 40 });
-const s138 = () => ({ type: "number", minimum: 0, maximum: 36500 });
-const s139 = () => ({ type: "string", minLength: 2, maxLength: 1000000 });
-const s140 = () => obj({ action: s124() });
-const s141 = () => obj({
+const s137 = () => obj({ model_id: s55(), edited: bool(), undo: int(), redo: int(), task_count: s29() });
+const s138 = () => ({ type: "string", minLength: 10, maxLength: 40 });
+const s139 = () => ({ type: "string", maxLength: 40 });
+const s140 = () => ({ type: "number", minimum: 0, maximum: 36500 });
+const s141 = () => ({ type: "string", minLength: 2, maxLength: 1000000 });
+const s142 = () => obj({ action: s126() });
+const s143 = () => obj({
   representationPolicy: en("preserve", "evaluatedOccurrence"),
   kind: en("existingUv", "planar", "box"),
   plane: en("xy", "xz", "yz"),
-  repeatU: s142(),
-  repeatV: s142(),
-  tileWidth: s143(),
-  tileHeight: s143(),
-  tileDepth: s143(),
-  rotationDegrees: s144(),
+  repeatU: s144(),
+  repeatV: s144(),
+  tileWidth: s145(),
+  tileHeight: s145(),
+  tileDepth: s145(),
+  rotationDegrees: s146(),
   offsetU: s12(),
   offsetV: s12(),
   offsetW: s12(),
   repeatS: bool(),
   repeatT: bool()
 });
-const s142 = () => ({ type: "number", exclusiveMinimum: 0, maximum: 10000 });
-const s143 = () => ({ type: "number", exclusiveMinimum: 0, maximum: 1000000 });
-const s144 = () => ({ type: "number", minimum: -360, maximum: 360 });
-const s145 = () => obj({ native_json: str(), text: str() });
-const s146 = () => obj({
+const s144 = () => ({ type: "number", exclusiveMinimum: 0, maximum: 10000 });
+const s145 = () => ({ type: "number", exclusiveMinimum: 0, maximum: 1000000 });
+const s146 = () => ({ type: "number", minimum: -360, maximum: 360 });
+const s147 = () => obj({ native_json: str(), text: str() });
+const s148 = () => obj({
   global_id: { type: "string", description: "IFC GlobalId. Supply this or express_id." },
   express_id: { type: "integer", minimum: 1, description: "STEP entity id. Supply this or global_id." }
 }, []);
-const s147 = () => ({ type: "string", description: "Property name within the pset." });
-const s148 = () => ({ type: "array", minItems: 1, maxItems: 100, uniqueItems: true, items: s19() });
-const s149 = () => obj({
+const s149 = () => ({ type: "string", description: "Property name within the pset." });
+const s150 = () => ({ type: "array", minItems: 1, maxItems: 100, uniqueItems: true, items: s19() });
+const s151 = () => obj({
   theme: str(),
-  themePreference: s150(),
+  themePreference: s152(),
   navigationPreset: str(),
   wheelZoomSensitivity: str(),
   hoverTooltips: bool(),
@@ -323,35 +335,35 @@ const s149 = () => obj({
   unitOverrides: { type: "object", additionalProperties: str() },
   persistence: str()
 });
-const s150 = () => en("system", "light", "dark");
-const s151 = () => obj({
+const s152 = () => en("system", "light", "dark");
+const s153 = () => obj({
   strategy: en("IfcBuildingStorey", "IfcBuilding", "IfcElement"),
-  startDate: s136(),
+  startDate: s138(),
   daysPerGroup: { type: "number", exclusiveMinimum: 0, maximum: 36500 },
-  lagDays: s138(),
+  lagDays: s140(),
   order: en("bottom-up", "top-down"),
   skipEmptyGroups: bool(),
   linkSequences: bool(),
   scheduleName: s65(),
   predefinedType: s40(),
-  heightTolerance: s143(),
+  heightTolerance: s145(),
   elementZSubgroup: en("none", "class", "type", "name")
 });
-const s152 = () => ({ type: "string", maxLength: 50000 });
-const s153 = () => ({ type: "number", minimum: 6, maximum: 96 });
-const s154 = () => en("measure", "polygon", "text", "cloud", "tag", "dimension");
-const s155 = () => obj({ active: s106(), enabled: bool(), templates: s51() });
-const s156 = () => en("wall", "slab", "beam", "column", "door", "window", "space", "roof", "plate", "member");
-const s157 = () => ({ type: "string", maxLength: 240 });
-const s158 = () => en("rectangle", "polygon");
-const s159 = () => ({ type: "string", minLength: 1, maxLength: 4096 });
-const s160 = () => obj({ respect_work_calendar: bool() });
-const s161 = () => obj({ ifc_type: s19() });
-const s162 = () => obj({ refs: s21(), hierarchy_refs: s21(), total: int(), hierarchy_total: int() });
-const s163 = () => ({ type: "array", items: s114(), minItems: 4, maxItems: 4, nullable: true });
-const s164 = () => ({ type: "number", nullable: true });
-const s165 = () => obj({ id: str(), annotation_json: str(), persistence: str() });
-const s166 = () => obj({
+const s154 = () => ({ type: "string", maxLength: 50000 });
+const s155 = () => ({ type: "number", minimum: 6, maximum: 96 });
+const s156 = () => en("measure", "polygon", "text", "cloud", "tag", "dimension");
+const s157 = () => obj({ active: s106(), enabled: bool(), templates: s51() });
+const s158 = () => en("wall", "slab", "beam", "column", "door", "window", "space", "roof", "plate", "member");
+const s159 = () => ({ type: "string", maxLength: 240 });
+const s160 = () => en("rectangle", "polygon");
+const s161 = () => ({ type: "string", minLength: 1, maxLength: 4096 });
+const s162 = () => obj({ respect_work_calendar: bool() });
+const s163 = () => obj({ ifc_type: s19() });
+const s164 = () => obj({ refs: s21(), hierarchy_refs: s21(), total: int(), hierarchy_total: int() });
+const s165 = () => ({ type: "array", items: s116(), minItems: 4, maxItems: 4, nullable: true });
+const s166 = () => ({ type: "number", nullable: true });
+const s167 = () => obj({ id: str(), annotation_json: str(), persistence: str() });
+const s168 = () => obj({
   mode: str(),
   angle_kind: str(),
   snap: bool(),
@@ -359,74 +371,73 @@ const s166 = () => obj({
   visible: bool(),
   placed_point: s106()
 });
-const s167 = () => obj({ measurement: s28(), outcome: s28() });
-const s168 = () => ({ type: "array", items: s35(), minItems: 2, maxItems: 2 });
-const s169 = () => ({ type: "string", minLength: 2, maxLength: 200000 });
-const s170 = () => ({ type: "number", minimum: 0, maximum: 1000000 });
-const s171 = () => en("open", "resolved", "accepted");
-const s172 = () => ({ type: "string", nullable: true, maxLength: 20000 });
-const s173 = () => ({ type: "array", maxItems: 50000, uniqueItems: true, items: s19() });
-const s174 = () => ({ type: "string", maxLength: 10000000 });
-const s175 = () => en("IFC2X3", "IFC4", "IFC4X3");
-const s176 = () => en("trim", "whole");
-const s177 = () => obj({ artifact: s100(), diagnostics_json: str() });
-const s178 = () => obj({ target_model_id: s19() });
-const s179 = () => obj({ settings: s180() });
-const s180 = () => obj({
-  preparationDays: s138(),
-  rampInFraction: s181(),
-  fadeOutFraction: s181(),
+const s169 = () => obj({ measurement: s28(), outcome: s28() });
+const s170 = () => ({ type: "array", items: s35(), minItems: 2, maxItems: 2 });
+const s171 = () => ({ type: "string", minLength: 2, maxLength: 200000 });
+const s172 = () => en("open", "resolved", "accepted");
+const s173 = () => ({ type: "string", nullable: true, maxLength: 20000 });
+const s174 = () => ({ type: "array", maxItems: 50000, uniqueItems: true, items: s19() });
+const s175 = () => ({ type: "string", maxLength: 10000000 });
+const s176 = () => en("IFC2X3", "IFC4", "IFC4X3");
+const s177 = () => en("trim", "whole");
+const s178 = () => obj({ artifact: s100(), diagnostics_json: str() });
+const s179 = () => obj({ target_model_id: s19() });
+const s180 = () => obj({ settings: s181() });
+const s181 = () => obj({
+  preparationDays: s140(),
+  rampInFraction: s182(),
+  fadeOutFraction: s182(),
   showPreparationGhost: bool(),
   colorizeByTaskType: bool(),
-  paletteIntensity: s114(),
+  paletteIntensity: s116(),
   animateDemolition: bool(),
   hideBeforePreparation: bool(),
   hideUntaskedProducts: bool(),
   showCompletedTint: bool(),
   palette: obj({
-    ATTENDANCE: s113(),
-    CONSTRUCTION: s113(),
-    DEMOLITION: s113(),
-    DISMANTLE: s113(),
-    DISPOSAL: s113(),
-    INSTALLATION: s113(),
-    LOGISTIC: s113(),
-    MAINTENANCE: s113(),
-    MOVE: s113(),
-    OPERATION: s113(),
-    REMOVAL: s113(),
-    RENOVATION: s113(),
-    USERDEFINED: s113(),
-    NOTDEFINED: s113(),
-    PREPARATION: s113(),
-    COMPLETED: s113()
+    ATTENDANCE: s115(),
+    CONSTRUCTION: s115(),
+    DEMOLITION: s115(),
+    DISMANTLE: s115(),
+    DISPOSAL: s115(),
+    INSTALLATION: s115(),
+    LOGISTIC: s115(),
+    MAINTENANCE: s115(),
+    MOVE: s115(),
+    OPERATION: s115(),
+    REMOVAL: s115(),
+    RENOVATION: s115(),
+    USERDEFINED: s115(),
+    NOTDEFINED: s115(),
+    PREPARATION: s115(),
+    COMPLETED: s115()
   })
 });
-const s181 = () => ({ type: "number", minimum: 0, maximum: 0.5 });
-const s182 = () => ({ type: "string", minLength: 2, maxLength: 100000 });
-const s183 = () => ({ type: "string", const: "current-view" });
-const s184 = () => ({ type: "integer", minimum: 1, maximum: 1000000 });
-const s185 = () => ({ type: "array", maxItems: 100000, uniqueItems: true, items: s4(), minItems: 1 });
-const s186 = () => ({ type: "array", maxItems: 100000, uniqueItems: true, items: s4() });
-const s187 = () => ({
+const s182 = () => ({ type: "number", minimum: 0, maximum: 0.5 });
+const s183 = () => ({ type: "string", minLength: 2, maxLength: 100000 });
+const s184 = () => ({ type: "string", const: "current-view" });
+const s185 = () => ({ type: "integer", minimum: 1, maximum: 1000000 });
+const s186 = () => ({ type: "array", maxItems: 100000, uniqueItems: true, items: s4(), minItems: 1 });
+const s187 = () => ({ type: "array", maxItems: 100000, uniqueItems: true, items: s4() });
+const s188 = () => ({
   type: "array",
   maxItems: 1000,
   uniqueItems: true,
   items: { type: "string", pattern: "^Ifc[A-Za-z0-9]+$" }
 });
-const s188 = () => obj({
+const s189 = () => obj({
   IfcRelVoidsElement: bool(),
   IfcRelFillsElement: bool(),
-  IfcRelAggregates: s189(),
-  IfcRelNests: s189(),
+  IfcRelAggregates: s190(),
+  IfcRelNests: s190(),
   IfcRelDefinesByType: bool(),
   IfcRelAssociatesMaterial: bool(),
   IfcRelContainedInSpatialStructure: bool(),
   IfcRelDefinesByProperties: bool(),
   IfcRelConnectsPathElementsDepth: { type: "integer", minimum: 0, maximum: 3 }
 });
-const s189 = () => en("up", "down", "both", "none");
-const s190 = () => obj({
+const s190 = () => en("up", "down", "both", "none");
+const s191 = () => obj({
   names: bool(),
   otherNames: bool(),
   globalIds: bool(),
@@ -435,18 +446,18 @@ const s190 = () => obj({
   georeferencing: bool(),
   currency: bool()
 });
-const s191 = () => ({ type: "array", minItems: 2, maxItems: 2, items: [s114(), s114()] });
-const s192 = () => ({ type: "array", minItems: 1, maxItems: 1000, uniqueItems: true, items: s4() });
-const s193 = () => ({ type: "integer", minimum: 0, maximum: 10000000 });
-const s194 = () => obj({ token: s40(), version: s29() });
-const s195 = () => en("fit", "check");
-const s196 = () => ({ type: "number", minimum: 0, maximum: 10000000 });
-const s197 = () => ({ type: "number", exclusiveMinimum: 0, maximum: 0.5 });
-const s198 = () => ({ type: "integer", minimum: 3, maximum: 1000000 });
-const s199 = () => obj({ x: s200(), y: s200() });
-const s200 = () => ({ type: "number", minimum: 0, exclusiveMaximum: 1 });
-const s201 = () => obj({ hit_json: str(), ref_json: str(), reason: str(), width_css: num(), height_css: num() });
-const s202 = () => obj({ id: str(), revision: str(), block_id: s55(), blocks: int() });
+const s192 = () => ({ type: "array", minItems: 2, maxItems: 2, items: [s116(), s116()] });
+const s193 = () => ({ type: "array", minItems: 1, maxItems: 1000, uniqueItems: true, items: s4() });
+const s194 = () => ({ type: "integer", minimum: 0, maximum: 10000000 });
+const s195 = () => obj({ token: s40(), version: s29() });
+const s196 = () => en("fit", "check");
+const s197 = () => ({ type: "number", minimum: 0, maximum: 10000000 });
+const s198 = () => ({ type: "number", exclusiveMinimum: 0, maximum: 0.5 });
+const s199 = () => ({ type: "integer", minimum: 3, maximum: 1000000 });
+const s200 = () => obj({ x: s201(), y: s201() });
+const s201 = () => ({ type: "number", minimum: 0, exclusiveMaximum: 1 });
+const s202 = () => obj({ hit_json: str(), ref_json: str(), reason: str(), width_css: num(), height_css: num() });
+const s203 = () => obj({ id: str(), revision: str(), block_id: s55(), blocks: int() });
 export const operationContracts: readonly OperationContract[] = [
   ...group("view", "viewOperations", [
     ["selection.read", "hierarchy", "Read renderer selection as model-qualified references.", ["read"], s1(), s2(), {"implementation":"sdk"}],
@@ -1135,7 +1146,8 @@ export const operationContracts: readonly OperationContract[] = [
         next_offset: s99(),
         page_revision: str(),
         groups: { type: "array", nullable: true },
-        summary: { type: "object", nullable: true }
+        summary: { type: "object", nullable: true },
+        incompleteMaterials: bool()
       },
       required: [
         "columns",
@@ -1239,23 +1251,46 @@ export const operationContracts: readonly OperationContract[] = [
     ["lens.clear", "lens", "Deactivate the lens and release only its owned color/hide/isolation state.", ["configuration","view"], s1(), s107()],
     ["lens.delete", "lens", "Delete a saved native lens with explicit persistence-failure reporting.", ["configuration","view"], s18(), s36()],
   ]),
+  ...group("analytics-lca", "analyticsLcaOperations", [
+    ["lca.assess", "lca", "Price the loaded models against the pinned KBOB edition with the current what-if overrides: edition, indicator, totals, per-material impacts and uncalculated shares by reason.", ["read"], s1(), obj({
+      dataset: s28(),
+      indicator: str(),
+      coloursShown: bool(),
+      overrideCount: int(),
+      canUndo: bool(),
+      canRedo: bool(),
+      totals: s28(),
+      incompleteRows: int(),
+      gaps: s28(),
+      overrides: s51(),
+      materials: s51()
+    })],
+    ["lca.setIndicator", "lca", "Choose the indicator the panel totals and colours by: GWP, UBP or primary energy.", ["configuration"], obj({ indicator: en("gwp", "ubp21", "pe") }), s108()],
+    ["lca.setOverride", "lca", "Price an assessed material as another KBOB entry, scaled by a quantity factor (1 keeps the quantity). One undo step. Like every lca write, returns totals and counts; lca.assess lists the overrides and materials.", ["configuration"], obj({
+      materialName: { type: "string", minLength: 1, maxLength: 500, pattern: "\\S" },
+      code: { type: "string", minLength: 1, maxLength: 50 },
+      quantityFactor: s109()
+    }), s108()],
+    ["lca.history", "lca", "Undo or redo one what-if step, or clear every override as one undoable step.", ["configuration"], obj({ action: en("undo", "redo", "clear") }), s108()],
+    ["lca.setColours", "lca", "Colour elements by their impact on the current indicator, or remove the colours. Elements not fully calculated are orange, opaque elements outside the assessment light grey. Works with the panel closed: the colours are those of this call's assessment until the next lca write, while the open panel keeps them current.", ["configuration","view"], obj({ shown: bool() }), s108()],
+  ]),
   ...group("analytics-measurements", "analyticsMeasurementOperations", [
-    ["measurements.radius", "measurements", "Fit a circular edge from 3–1000 renderer Y-up metre picks using native radius fitting and completion. Report geometric refusal instead of a fabricated radius.", ["view"], obj({ points: { type: "array", items: s35(), minItems: 3, maxItems: 1000 } }), s108()],
-    ["measurements.angle", "measurements", "Create a three-point angle in renderer Y-up metres, with the apex as the FIRST point. Native calculation exposes degenerate and collinear outcomes explicitly.", ["view"], obj({ points: { type: "array", items: s35(), minItems: 3, maxItems: 3 } }), s108()],
+    ["measurements.radius", "measurements", "Fit a circular edge from 3–1000 renderer Y-up metre picks using native radius fitting and completion. Report geometric refusal instead of a fabricated radius.", ["view"], obj({ points: { type: "array", items: s35(), minItems: 3, maxItems: 1000 } }), s110()],
+    ["measurements.angle", "measurements", "Create a three-point angle in renderer Y-up metres, with the apex as the FIRST point. Native calculation exposes degenerate and collinear outcomes explicitly.", ["view"], obj({ points: { type: "array", items: s35(), minItems: 3, maxItems: 3 } }), s110()],
     ["measurements.delete", "measurements", "Delete a completed polyline, angle or radius through its native action.", ["view"], obj({ id: s19(), kind: en("polyline", "angle", "radius") }), obj({ removed: str(), kind: str() })],
   ]),
   ...group("analytics-presentation", "analyticsPresentationOperations", [
-    ["presentation.views", "presentation", "Read saved camera/section/entity snapshots and transition durations without embedding thumbnail data.", ["read"], s1(), s109()],
-    ["presentation.save", "presentation", "Save the current native basket/view snapshot without generating a thumbnail. Uses the same native save action as the UI capture service.", ["configuration"], obj({ name: s19(), transition_ms: s110() }), s96()],
+    ["presentation.views", "presentation", "Read saved camera/section/entity snapshots and transition durations without embedding thumbnail data.", ["read"], s1(), s111()],
+    ["presentation.save", "presentation", "Save the current native basket/view snapshot without generating a thumbnail. Uses the same native save action as the UI capture service.", ["configuration"], obj({ name: s19(), transition_ms: s112() }), s96()],
     ["presentation.capture", "presentation", "Await the native basket thumbnail/camera/section capture used by the Presentation Save button and return its actual saved view. Capture admission is non-cancellable; a missing native thumbnail is reported explicitly.", ["configuration","view","selection"], s1(), obj({ id: str(), has_thumbnail: bool() })],
-    ["presentation.apply", "presentation", "Restore the native saved basket, section planes and camera transition. Returns the applied state; camera animation is dispatched, not claimed finished.", ["view","selection","configuration"], s18(), s109()],
-    ["presentation.configureView", "presentation", "Rename and change native transition timing with an expected-name conflict check.", ["configuration"], obj({ id: s19(), expected_name: s111(), name: s19(), transition_ms: s110() }), s109()],
+    ["presentation.apply", "presentation", "Restore the native saved basket, section planes and camera transition. Returns the applied state; camera animation is dispatched, not claimed finished.", ["view","selection","configuration"], s18(), s111()],
+    ["presentation.configureView", "presentation", "Rename and change native transition timing with an expected-name conflict check.", ["configuration"], obj({ id: s19(), expected_name: s113(), name: s19(), transition_ms: s112() }), s111()],
     ["presentation.delete", "presentation", "Delete one saved native presentation view.", ["configuration"], s18(), s36()],
-    ["presentation.playback", "presentation", "Inspect viewer-scoped saved-view sequence completion, cancellation or failure independently of the panel.", ["read"], s1(), s112()],
+    ["presentation.playback", "presentation", "Inspect viewer-scoped saved-view sequence completion, cancellation or failure independently of the panel.", ["read"], s1(), s114()],
     ["presentation.play", "presentation", "Await a finite native saved-view sequence using the same playback service as Play All, with stop/signal cancellation and exact-view conflict checks. Completion follows native transition durations; camera callbacks have no separate settled acknowledgement.", ["view","selection","configuration"], obj({
       view_ids: { type: "array", items: s19(), minItems: 1, maxItems: 100 },
       repetitions: { type: "integer", minimum: 1, maximum: 10 }
-    }), s112()],
+    }), s114()],
     ["presentation.stop", "presentation", "Request cancellation of the viewer-scoped native presentation sequence. Inspect presentation.playback for its terminal state; applied views are not rolled back.", ["view"], s1(), obj({ requested: bool() }), {"completion":"dispatched"}],
   ]),
   ...group("analytics-display", "analyticsDisplayOperations", [
@@ -1263,20 +1298,20 @@ export const operationContracts: readonly OperationContract[] = [
       preset: en("default", "daylight", "overcast", "golden", "night"),
       shadow_resolution: { type: "integer", enum: [512, 1024, 2048, 4096] }
     }), s8()],
-    ["pointclouds.fixedColor", "pointclouds", "Set the native fixed RGBA point color; each channel is in [0,1].", ["configuration","view"], obj({ rgba: s113() }), s8()],
+    ["pointclouds.fixedColor", "pointclouds", "Set the native fixed RGBA point color; each channel is in [0,1].", ["configuration","view"], obj({ rgba: s115() }), s8()],
     ["pointclouds.configureDisplay", "pointclouds", "Configure all remaining native point sizing, EDL, preview decimation, alignment and deviation-ramp controls. Refuses unavailable CRS alignment.", ["configuration","view"], obj({
       size_mode: en("fixed-px", "adaptive-world", "attenuated"),
       round: bool(),
       edl_strength: { type: "number", minimum: 0, maximum: 3 },
-      preview_stride: s115(),
+      preview_stride: s117(),
       alignment: bool(),
-      deviation_center: s116(),
+      deviation_center: s118(),
       deviation_half_range: { type: "number", minimum: 0.0001, maximum: 1000 }
     }), s8()],
   ]),
   ...group("analytics-drawing-appearance", "analyticsDrawingAppearanceOperations", [
-    ["drawing.state", "drawing", "Read native generation completion/error/progress, drawing plane, display options, graphic overrides and numerical markups.", ["read"], s1(), s117()],
-    ["drawing.generate", "drawing", "Await the native drawing request queue for the current numerical section plane. The admitted native cut is non-cancellable; terminal ready/error state is verified before reporting completion.", ["view","configuration"], obj({ regenerate: bool() }), s117()],
+    ["drawing.state", "drawing", "Read native generation completion/error/progress, drawing plane, display options, graphic overrides and numerical markups.", ["read"], s1(), s119()],
+    ["drawing.generate", "drawing", "Await the native drawing request queue for the current numerical section plane. The admitted native cut is non-cancellable; terminal ready/error state is verified before reporting completion.", ["view","configuration"], obj({ regenerate: bool() }), s119()],
     ["drawing.configureDisplay", "drawing", "Configure native drawing visibility, scale and IFC/symbolic annotation settings used by the drawing runtime.", ["configuration","view"], obj({
       hidden_lines: bool(),
       hatching: bool(),
@@ -1285,44 +1320,44 @@ export const operationContracts: readonly OperationContract[] = [
       scale: { type: "number", minimum: 1, maximum: 10000 },
       symbolic: bool(),
       ifc_annotations: bool()
-    }), s117()],
-    ["drawing.measure", "drawing", "Complete a numerical 2D distance with native calculation in current drawing metres.", ["view"], obj({ start: s118(), end: s118() }), obj({ id: str(), start: s28(), end: s28(), distance: num() })],
+    }), s119()],
+    ["drawing.measure", "drawing", "Complete a numerical 2D distance with native calculation in current drawing metres.", ["view"], obj({ start: s120(), end: s120() }), obj({ id: str(), start: s28(), end: s28(), distance: num() })],
     ["drawing.exportGeneratedSvg", "drawing", "Return the current native generated SVG cache as a real artifact. This cache does not include panel-composed sheets, references or live markup overlays.", ["read","artifact"], s1(), s100(), {"policy":{"artifact":"native-export"}}],
     ["appearance.state", "appearance", "Read native appearance sources, saved draft and committed assignment recipe; omit host-owned thumbnail URLs.", ["read"], s1(), obj({ sources: s51(), draft: s106(), assignments: s106() })],
     ["appearance.removeSource", "appearance", "Remove one registered native appearance source and release its asset ownership.", ["configuration"], s18(), s36()],
   ]),
   ...group("authoring-native", "authoringOperations", [
     ["authoring.describe", "model", "Discover the complete native reviewed authoring vocabulary and its exact input guidance. No arbitrary STEP or method-path execution.", ["read"], s1(), obj({ operations: s21(), guidance: str() }), {"needs":"model"}],
-    ["authoring.prepare", "model", "Prepare a complete canonical model.authoring proposal through the native parser, alignment preparation and detached native dry run. All rows must resolve to the selected model. Preview contains real before/after expectations, availability and dependencies.", ["read"], s119(), s120(), {"needs":"model"}],
-    ["properties.prepare", "properties", "Prepare a canonical model.changes batch for property, quantity or exact IFC attribute edits. Native expected-value checks and role gates are preserved.", ["read"], s119(), s120(), {"needs":"model"}],
-    ["authoring.apply", "model", "Apply every ready row of the exact prepared model/attribute/property candidate as a native transaction. Refuses an incomplete/conflicting preview; repeated apply returns the same receipt.", ["model"], s121(), obj({ receipt_json: str(), persisted: bool() }), {"needs":"model","policy":{"model":"native-reviewed"}}],
-    ["authoring.discard", "model", "Discard a prepared model candidate without applying it.", ["read"], s121(), s53(), {"needs":"model"}],
+    ["authoring.prepare", "model", "Prepare a complete canonical model.authoring proposal through the native parser, alignment preparation and detached native dry run. All rows must resolve to the selected model. Preview contains real before/after expectations, availability and dependencies.", ["read"], s121(), s122(), {"needs":"model"}],
+    ["properties.prepare", "properties", "Prepare a canonical model.changes batch for property, quantity or exact IFC attribute edits. Native expected-value checks and role gates are preserved.", ["read"], s121(), s122(), {"needs":"model"}],
+    ["authoring.apply", "model", "Apply every ready row of the exact prepared model/attribute/property candidate as a native transaction. Refuses an incomplete/conflicting preview; repeated apply returns the same receipt.", ["model"], s123(), obj({ receipt_json: str(), persisted: bool() }), {"needs":"model","policy":{"model":"native-reviewed"}}],
+    ["authoring.discard", "model", "Discard a prepared model candidate without applying it.", ["read"], s123(), s53(), {"needs":"model"}],
   ]),
   ...group("authoring-graphs", "graphAuthoringOperations", [
-    ["authoring.graphs.describe", "model", "Describe canonical reviewed generic Group memberships, Structural graphs, evaluated zone emission and Room command proposals.", ["read"], s1(), s122(), {"needs":"model"}],
-    ["authoring.nativeEvidence", "model", "Read complete bounded native authoring grounding for validated entities: identities, dimensions, profiles, placement, type/material layers, replacement, split, hosted fills, reach/trim, stairs, grid, Storey reassignment, Group memberships, Structural and zone evidence. Uses the same pure capture as the Assistant without changing selection; unavailable/truncated pins stay explicit.", ["read"], s5(), s122(), {"needs":"model"}],
-    ["authoring.group.prepare", "model", "Prepare the canonical group proposal using its native detached planner and complete evidence. Room supports pick/auto/autoAll/footprint/update/edit; no invented pointer gestures.", ["read"], s119(), s123(), {"needs":"model"}],
-    ["authoring.structural.prepare", "model", "Prepare the canonical structural proposal using its native detached planner and complete evidence. Room supports pick/auto/autoAll/footprint/update/edit; no invented pointer gestures.", ["read"], s119(), s123(), {"needs":"model"}],
-    ["authoring.zone.prepare", "zones", "Prepare the canonical zone proposal using its native detached planner and complete evidence. Room supports pick/auto/autoAll/footprint/update/edit; no invented pointer gestures.", ["read"], s119(), s123(), {"needs":"model"}],
-    ["authoring.room.prepare", "model", "Prepare the canonical room proposal using its native detached planner and complete evidence. Room supports pick/auto/autoAll/footprint/update/edit; no invented pointer gestures. Room preparation remeshes the storey walls first, so it runs through viewer_operation_execute with the edit grant, in the foreground.", ["view"], s119(), s123(), {"needs":"model"}],
-    ["authoring.graph.apply", "model", "Apply one exact prepared native graph/Room candidate through its native synchronous review commit. Preserves all native roles, source/evidence checks and native undo. A token applies once.", ["model"], s121(), s122(), {"needs":"model","policy":{"model":"native-reviewed"}}],
-    ["authoring.graph.discard", "model", "Dispose a native graph or Room preview and release its native handles.", ["read"], s121(), s122(), {"needs":"model"}],
+    ["authoring.graphs.describe", "model", "Describe canonical reviewed generic Group memberships, Structural graphs, evaluated zone emission and Room command proposals.", ["read"], s1(), s124(), {"needs":"model"}],
+    ["authoring.nativeEvidence", "model", "Read complete bounded native authoring grounding for validated entities: identities, dimensions, profiles, placement, type/material layers, replacement, split, hosted fills, reach/trim, stairs, grid, Storey reassignment, Group memberships, Structural and zone evidence. Uses the same pure capture as the Assistant without changing selection; unavailable/truncated pins stay explicit.", ["read"], s5(), s124(), {"needs":"model"}],
+    ["authoring.group.prepare", "model", "Prepare the canonical group proposal using its native detached planner and complete evidence. Room supports pick/auto/autoAll/footprint/update/edit; no invented pointer gestures.", ["read"], s121(), s125(), {"needs":"model"}],
+    ["authoring.structural.prepare", "model", "Prepare the canonical structural proposal using its native detached planner and complete evidence. Room supports pick/auto/autoAll/footprint/update/edit; no invented pointer gestures.", ["read"], s121(), s125(), {"needs":"model"}],
+    ["authoring.zone.prepare", "zones", "Prepare the canonical zone proposal using its native detached planner and complete evidence. Room supports pick/auto/autoAll/footprint/update/edit; no invented pointer gestures.", ["read"], s121(), s125(), {"needs":"model"}],
+    ["authoring.room.prepare", "model", "Prepare the canonical room proposal using its native detached planner and complete evidence. Room supports pick/auto/autoAll/footprint/update/edit; no invented pointer gestures. Room preparation remeshes the storey walls first, so it runs through viewer_operation_execute with the edit grant, in the foreground.", ["view"], s121(), s125(), {"needs":"model"}],
+    ["authoring.graph.apply", "model", "Apply one exact prepared native graph/Room candidate through its native synchronous review commit. Preserves all native roles, source/evidence checks and native undo. A token applies once.", ["model"], s123(), s124(), {"needs":"model","policy":{"model":"native-reviewed"}}],
+    ["authoring.graph.discard", "model", "Dispose a native graph or Room preview and release its native handles.", ["read"], s123(), s124(), {"needs":"model"}],
   ]),
   ...group("changes-native", "changesOperations", [
-    ["changes.read", "changes", "Read native change operations for the selected model, including stable operation IDs, exact mutation records and current top-of-history state.", ["read"], s1(), s122(), {"needs":"model"}],
+    ["changes.read", "changes", "Read native change operations for the selected model, including stable operation IDs, exact mutation records and current top-of-history state.", ["read"], s1(), s124(), {"needs":"model"}],
     ["changes.revert.prepare", "changes", "Capture the exact native operation to revert. Apply rechecks native conflicts and shared-session restrictions.", ["read"], s18(), {
       type: "object",
       properties: { token: str(), native_json: str() },
       required: ["token", "native_json"]
     }, {"needs":"model"}],
-    ["changes.revert.apply", "changes", "Revert the captured native operation through the existing conflict-aware Changes-panel handler. Shared rooms and stale/overwritten values remain refused.", ["model"], s121(), s122(), {"needs":"model","policy":{"model":"native-reviewed"}}],
-    ["changes.history", "changes", "Undo or redo the selected model through its native SDK history; native mutation/role gates remain active.", ["model"], obj({ direction: s124() }), s122(), {"needs":"model","policy":{"model":"native-reviewed"}}],
-    ["changes.select", "changes", "Select and frame a changed entity through the native Changes-panel selection handler.", ["selection"], s92(), s122(), {"needs":"model"}],
-    ["changeSets.read", "changeSets", "Read all native change sets, active collection target and exact grouped contents. Importing a set stages its records and never applies its edits.", ["read"], s1(), s122()],
-    ["changeSets.create", "changeSets", "Create and activate a native change set for subsequent native edits.", ["configuration"], s125(), s122()],
-    ["changeSets.rename", "changeSets", "Rename an existing native change set.", ["configuration"], s78(), s122()],
-    ["changeSets.activate", "changeSets", "Activate an existing set. An empty ID stops collecting edits.", ["configuration"], obj({ id: s45() }), s122()],
-    ["changeSets.discard", "changeSets", "Discard a set record through the native panel handler. The edits remain in the model, matching the panel behavior.", ["configuration"], s18(), s122()],
+    ["changes.revert.apply", "changes", "Revert the captured native operation through the existing conflict-aware Changes-panel handler. Shared rooms and stale/overwritten values remain refused.", ["model"], s123(), s124(), {"needs":"model","policy":{"model":"native-reviewed"}}],
+    ["changes.history", "changes", "Undo or redo the selected model through its native SDK history; native mutation/role gates remain active.", ["model"], obj({ direction: s126() }), s124(), {"needs":"model","policy":{"model":"native-reviewed"}}],
+    ["changes.select", "changes", "Select and frame a changed entity through the native Changes-panel selection handler.", ["selection"], s92(), s124(), {"needs":"model"}],
+    ["changeSets.read", "changeSets", "Read all native change sets, active collection target and exact grouped contents. Importing a set stages its records and never applies its edits.", ["read"], s1(), s124()],
+    ["changeSets.create", "changeSets", "Create and activate a native change set for subsequent native edits.", ["configuration"], s127(), s124()],
+    ["changeSets.rename", "changeSets", "Rename an existing native change set.", ["configuration"], s78(), s124()],
+    ["changeSets.activate", "changeSets", "Activate an existing set. An empty ID stops collecting edits.", ["configuration"], obj({ id: s45() }), s124()],
+    ["changeSets.discard", "changeSets", "Discard a set record through the native panel handler. The edits remain in the model, matching the panel behavior.", ["configuration"], s18(), s124()],
     ["changeSets.import", "changeSets", "Import a native change set from inline json or a host-owned JSON artifact_id (up to 16 MiB). This stages metadata and does not replay edits.", ["configuration"], {
       type: "object",
       properties: { json: { type: "string", nullable: true, maxLength: 1000000 }, artifact_id: s85() },
@@ -1332,7 +1367,7 @@ export const operationContracts: readonly OperationContract[] = [
         { properties: { json: str() }, required: ["json"] },
         { properties: { artifact_id: str() }, required: ["artifact_id"] }
       ]
-    }, s122()],
+    }, s124()],
     ["changeSets.export", "changeSets", "Create a host-owned JSON artifact using the native change-set exporter.", ["artifact"], s18(), {
       type: "object",
       properties: { artifact_id: str(), filename: str(), mime_type: str(), bytes: int() },
@@ -1340,7 +1375,7 @@ export const operationContracts: readonly OperationContract[] = [
     }, {"policy":{"artifact":"native-export"}}],
   ]),
   ...group("authoring-placement", "placementOperations", [
-    ["placement.read", "placement", "Read native whole-model placements and the current numerical preview. Engineering coordinates are IFC Z-up metres; rotations are radians.", ["read"], s1(), s122(), {"needs":"model"}],
+    ["placement.read", "placement", "Read native whole-model placements and the current numerical preview. Engineering coordinates are IFC Z-up metres; rotations are radians.", ["read"], s1(), s124(), {"needs":"model"}],
     ["placement.translation.preview", "placement", "Start an explicit native reposition session for the selected model or an explicit model_ids set and preview a numerical engineering Z-up metre translation. Refuses an existing interactive preview.", ["view","configuration"], obj({
       delta: s35(),
       model_ids: {
@@ -1349,14 +1384,14 @@ export const operationContracts: readonly OperationContract[] = [
         minItems: 1,
         maxItems: 100,
         uniqueItems: true,
-        items: s126()
+        items: s128()
       },
       placement_revision: s29()
-    }, ["delta","placement_revision"]), s122(), {"needs":"model"}],
-    ["placement.translation.action", "placement", "Apply/cancel the exact current numerical preview, or use native placement undo/redo/reset. Preview must include the selected model. Undo/redo refuse history belonging to another model.", ["view","configuration"], obj({ placement_revision: s29(), action: en("apply", "cancel", "undo", "redo", "reset") }), s122(), {"needs":"model"}],
-    ["placement.rotation", "placement", "Set absolute native whole-model yaw in radians about an explicit engineering Z-up metre pivot; preserves native geometry/rotation refusals and placement history.", ["view","configuration"], obj({ angle: s116(), pivot: s35(), placement_revision: s29() }), s122(), {"needs":"model"}],
-    ["placement.lock", "placement", "Set the selected model’s native placement lock.", ["view","configuration"], obj({ locked: bool(), placement_revision: s29() }), s122(), {"needs":"model"}],
-    ["georeference.read", "placement", "Read native effective projected CRS and map conversion, including unsaved edits.", ["read"], s1(), s122(), {"needs":"model"}],
+    }, ["delta","placement_revision"]), s124(), {"needs":"model"}],
+    ["placement.translation.action", "placement", "Apply/cancel the exact current numerical preview, or use native placement undo/redo/reset. Preview must include the selected model. Undo/redo refuse history belonging to another model.", ["view","configuration"], obj({ placement_revision: s29(), action: en("apply", "cancel", "undo", "redo", "reset") }), s124(), {"needs":"model"}],
+    ["placement.rotation", "placement", "Set absolute native whole-model yaw in radians about an explicit engineering Z-up metre pivot; preserves native geometry/rotation refusals and placement history.", ["view","configuration"], obj({ angle: s118(), pivot: s35(), placement_revision: s29() }), s124(), {"needs":"model"}],
+    ["placement.lock", "placement", "Set the selected model’s native placement lock.", ["view","configuration"], obj({ locked: bool(), placement_revision: s29() }), s124(), {"needs":"model"}],
+    ["georeference.read", "placement", "Read native effective projected CRS and map conversion, including unsaved edits.", ["read"], s1(), s124(), {"needs":"model"}],
     ["georeference.edit", "placement", "Set a validated native georeferencing field batch as one native history operation. Exact current expected values are required. Existing field casing follows the georeference API.", ["model"], obj({
       entity: en("mapConversion", "projectedCRS"),
       fields: {
@@ -1364,23 +1399,23 @@ export const operationContracts: readonly OperationContract[] = [
         minItems: 1,
         maxItems: 20,
         items: obj({
-          field: s127(),
+          field: s129(),
           value: { anyOf: [s79(), num()] },
           oldValue: { anyOf: [s79(), num(), s17()] }
         })
       }
-    }), s122(), {"needs":"model","policy":{"model":"native-reviewed"}}],
+    }), s124(), {"needs":"model","policy":{"model":"native-reviewed"}}],
   ]),
   ...group("authoring-zones", "zoneOperations", [
-    ["zones.read", "zones", "Inspect native zones as flat rows, each tagged with kind: set (one per zone set, without its zones), zone, apportionment (one per computed set, with stale when the set changed since), apportioned and refused (one per element of it), and assignment (one per element and zone set). Every page carries configuration_revision (the expected_configuration of every zone edit; each edit also returns the next one), timing and counts by kind. Pass page.next_offset as offset with page.page_revision as page_revision until next_offset is null; a change in between is refused, so read again from 0. Coordinates are renderer Y-up metres; rotations are radians.", ["read"], s128(), s122()],
-    ["zones.set.create", "zones", "Create a native zone set after checking the exact configuration revision. Returns set_id and the next configuration_revision.", ["configuration"], obj({ name: s19(), expected_configuration: s129() }), s122()],
+    ["zones.read", "zones", "Inspect native zones as flat rows, each tagged with kind: set (one per zone set, without its zones), zone, apportionment (one per computed set, with stale when the set changed since), apportioned and refused (one per element of it), and assignment (one per element and zone set). Every page carries configuration_revision (the expected_configuration of every zone edit; each edit also returns the next one), timing and counts by kind. Pass page.next_offset as offset with page.page_revision as page_revision until next_offset is null; a change in between is refused, so read again from 0. Coordinates are renderer Y-up metres; rotations are radians.", ["read"], s130(), s124()],
+    ["zones.set.create", "zones", "Create a native zone set after checking the exact configuration revision. Returns set_id and the next configuration_revision.", ["configuration"], obj({ name: s19(), expected_configuration: s131() }), s124()],
     ["zones.set.edit", "zones", "Remove/rename/show a native zone set through the exact panel store handlers. Returns a receipt and the next configuration_revision; read sets with zones.read.", ["configuration"], obj({
       set_id: s19(),
       action: en("remove", "rename", "visibility"),
       name: s45(),
       visible: bool(),
-      expected_configuration: s129()
-    }), s122()],
+      expected_configuration: s131()
+    }), s124()],
     ["zones.box.write", "zones", "Create (empty zone_id) or numerically update an oriented native zone box in renderer Y-up metres/radians. A footprint prism keeps its plan centre, plan size and heading; only name, vertical centre and height may change. Returns set_id, zone_id and the next configuration_revision.", ["configuration"], obj({
       set_id: s19(),
       zone_id: s45(),
@@ -1388,77 +1423,77 @@ export const operationContracts: readonly OperationContract[] = [
       center: s35(),
       size: s35(),
       rotationY: num(),
-      expected_configuration: s129()
-    }), s122()],
-    ["zones.box.remove", "zones", "Remove an exact existing native zone. Returns set_id, zone_id and the next configuration_revision.", ["configuration"], obj({ set_id: s19(), zone_id: s19(), expected_configuration: s129() }), s122()],
-    ["zones.import", "zones", "Import complete zone sets through the authoritative native parser. Supports native box/prism footprints and colors without a second geometry implementation. Returns the set count and the next configuration_revision; read sets with zones.read.", ["configuration"], obj({ json: s61(), expected_configuration: s129() }), s122()],
-    ["zones.generateStoreys", "zones", "Generate and replace a zone set using the same native current-storey geometry/frame service as the panel. Returns set_id, zone_count and the next configuration_revision.", ["configuration"], obj({ set_id: s19(), expected_configuration: s129() }), s122()],
-    ["zones.assign", "zones", "Recompute native assignments using the live renderer’s canonical entity bounds; returns element_count (every element evaluated, assigned or not) and the timing (read the assignments with zones.read). Requires a mounted renderer; never fabricates an empty successful evaluation.", ["configuration"], s1(), s122()],
-    ["zones.select", "zones", "Select native assigned elements in a zone. Empty zone_id selects the unassigned bucket using the same federation-aware handler as the panel.", ["selection"], obj({ set_id: s19(), zone_id: s45() }), s122()],
-    ["zones.apportion", "zones", "Run native proved-solid volume apportionment for a current zone set. Returns apportioned_count, refused_count, refusals by reason (no-geometry, unproved-solid, ...) and timing; the per-element rows are stored and read through zones.read as apportioned and refused rows.", ["configuration"], obj({ set_id: s19() }), s122()],
-    ["zones.export", "zones", "Export native zone definitions as a host-owned JSON artifact.", ["artifact"], s1(), s130(), {"policy":{"artifact":"native-export"}}],
-    ["zones.table.export", "zones", "Export the canonical native per-element zone table as CSV or Parquet through the existing safe exporter.", ["artifact"], obj({ set_id: s19(), basis: s131(), format: en("csv", "parquet") }), s122(), {"policy":{"artifact":"native-export"}}],
+      expected_configuration: s131()
+    }), s124()],
+    ["zones.box.remove", "zones", "Remove an exact existing native zone. Returns set_id, zone_id and the next configuration_revision.", ["configuration"], obj({ set_id: s19(), zone_id: s19(), expected_configuration: s131() }), s124()],
+    ["zones.import", "zones", "Import complete zone sets through the authoritative native parser. Supports native box/prism footprints and colors without a second geometry implementation. Returns the set count and the next configuration_revision; read sets with zones.read.", ["configuration"], obj({ json: s61(), expected_configuration: s131() }), s124()],
+    ["zones.generateStoreys", "zones", "Generate and replace a zone set using the same native current-storey geometry/frame service as the panel. Returns set_id, zone_count and the next configuration_revision.", ["configuration"], obj({ set_id: s19(), expected_configuration: s131() }), s124()],
+    ["zones.assign", "zones", "Recompute native assignments using the live renderer’s canonical entity bounds; returns element_count (every element evaluated, assigned or not) and the timing (read the assignments with zones.read). Requires a mounted renderer; never fabricates an empty successful evaluation.", ["configuration"], s1(), s124()],
+    ["zones.select", "zones", "Select native assigned elements in a zone. Empty zone_id selects the unassigned bucket using the same federation-aware handler as the panel.", ["selection"], obj({ set_id: s19(), zone_id: s45() }), s124()],
+    ["zones.apportion", "zones", "Run native proved-solid volume apportionment for a current zone set. Returns apportioned_count, refused_count, refusals by reason (no-geometry, unproved-solid, ...) and timing; the per-element rows are stored and read through zones.read as apportioned and refused rows.", ["configuration"], obj({ set_id: s19() }), s124()],
+    ["zones.export", "zones", "Export native zone definitions as a host-owned JSON artifact.", ["artifact"], s1(), s132(), {"policy":{"artifact":"native-export"}}],
+    ["zones.table.export", "zones", "Export the canonical native per-element zone table as CSV or Parquet through the existing safe exporter.", ["artifact"], obj({ set_id: s19(), basis: s133(), format: en("csv", "parquet") }), s124(), {"policy":{"artifact":"native-export"}}],
   ]),
   ...group("ids-studio", "idsOperations", [
-    ["ids.document.read", "idsStudio", "Read the current structured IDS document, node identities and revision.", ["read"], s1(), s122()],
-    ["ids.operations.schema", "idsStudio", "Discover the canonical complete StudioOp vocabulary and runtime JSON Schema (specs, facets, values, metadata and comments).", ["read"], s1(), s122()],
-    ["ids.document.prepare", "idsStudio", "Prepare an immutable new/imported IDS document; XML or base64 IDSZ. Does not replace the open document.", ["read"], obj({ format: en("new", "xml", "idsz"), content: s111(), document_revision: s29() }), s122()],
-    ["ids.operations.prepare", "idsStudio", "Validate and ground a complete StudioOp batch through the native schema/gate/reducer. Returns an immutable revision-bound candidate and its resulting document.", ["read"], obj({ ops_json: s61(), document_revision: s29() }), s122()],
-    ["ids.candidate.apply", "idsStudio", "Apply exactly one prepared IDS candidate through native open or gated dispatch; one native history step for an op batch. Repeated apply does not duplicate edits.", ["configuration"], s121(), s122()],
-    ["ids.candidate.discard", "idsStudio", "Discard a pending IDS candidate.", ["configuration"], s121(), s122()],
-    ["ids.lint", "idsStudio", "Lint the current document through the native IDS Studio linter and IFC grounding tables.", ["read"], s1(), s122()],
-    ["ids.history", "idsStudio", "Undo or redo one gated native IDS history entry.", ["configuration"], obj({ document_revision: s29(), direction: s124() }), s122()],
-    ["ids.document.xml", "idsStudio", "Render current IDS XML through the same writer used by the panel and export.", ["read"], s1(), s122()],
-    ["ids.document.bundle", "idsStudio", "Return the current native IDSZ bundle as base64, preserving node identities and sidecar metadata.", ["read"], s1(), s122()],
-    ["ids.document.export", "idsStudio", "Export the current IDS or IDSZ through the native writer as a host-owned artifact.", ["artifact"], obj({ format: en("ids", "idsz") }), s130(), {"policy":{"artifact":"native-export"}}],
-    ["ids.document.close", "idsStudio", "Close the native IDS document after checking its exact revision.", ["configuration"], obj({ document_revision: s29() }), s122()],
-    ["ids.settings", "idsStudio", "Set the native Studio view and selected document/spec/facet node; empty selection_id clears selection.", ["configuration"], obj({ document_revision: s29(), view: en("inspector", "xml"), selection_id: s88() }), s122()],
-    ["ids.document.validate", "idsStudio", "Validate the open Studio document against the selected effective IFC model through the existing IDS validation service.", ["read"], s1(), s122(), {"needs":"model"}],
+    ["ids.document.read", "idsStudio", "Read the current structured IDS document, node identities and revision.", ["read"], s1(), s124()],
+    ["ids.operations.schema", "idsStudio", "Discover the canonical complete StudioOp vocabulary and runtime JSON Schema (specs, facets, values, metadata and comments).", ["read"], s1(), s124()],
+    ["ids.document.prepare", "idsStudio", "Prepare an immutable new/imported IDS document; XML or base64 IDSZ. Does not replace the open document.", ["read"], obj({ format: en("new", "xml", "idsz"), content: s113(), document_revision: s29() }), s124()],
+    ["ids.operations.prepare", "idsStudio", "Validate and ground a complete StudioOp batch through the native schema/gate/reducer. Returns an immutable revision-bound candidate and its resulting document.", ["read"], obj({ ops_json: s61(), document_revision: s29() }), s124()],
+    ["ids.candidate.apply", "idsStudio", "Apply exactly one prepared IDS candidate through native open or gated dispatch; one native history step for an op batch. Repeated apply does not duplicate edits.", ["configuration"], s123(), s124()],
+    ["ids.candidate.discard", "idsStudio", "Discard a pending IDS candidate.", ["configuration"], s123(), s124()],
+    ["ids.lint", "idsStudio", "Lint the current document through the native IDS Studio linter and IFC grounding tables.", ["read"], s1(), s124()],
+    ["ids.history", "idsStudio", "Undo or redo one gated native IDS history entry.", ["configuration"], obj({ document_revision: s29(), direction: s126() }), s124()],
+    ["ids.document.xml", "idsStudio", "Render current IDS XML through the same writer used by the panel and export.", ["read"], s1(), s124()],
+    ["ids.document.bundle", "idsStudio", "Return the current native IDSZ bundle as base64, preserving node identities and sidecar metadata.", ["read"], s1(), s124()],
+    ["ids.document.export", "idsStudio", "Export the current IDS or IDSZ through the native writer as a host-owned artifact.", ["artifact"], obj({ format: en("ids", "idsz") }), s132(), {"policy":{"artifact":"native-export"}}],
+    ["ids.document.close", "idsStudio", "Close the native IDS document after checking its exact revision.", ["configuration"], obj({ document_revision: s29() }), s124()],
+    ["ids.settings", "idsStudio", "Set the native Studio view and selected document/spec/facet node; empty selection_id clears selection.", ["configuration"], obj({ document_revision: s29(), view: en("inspector", "xml"), selection_id: s88() }), s124()],
+    ["ids.document.validate", "idsStudio", "Validate the open Studio document against the selected effective IFC model through the existing IDS validation service.", ["read"], s1(), s124(), {"needs":"model"}],
   ]),
   ...group("authoring-zone-writes", "zoneWriteOperations", [
     ["zones.writeback.prepare", "zones", "Prepare native zone property/quantity writeback or removal with explicit complete target model population. Write previews are the same native facts table as export; removal previews name each element and owned set to be removed, including earlier output. Either is row_count rows, with as many as fit the result limit (truncated says when some were left out; apply acts on every row, so review a truncated write table in full with zones.table.export; a truncated removal preview has no full listing). Native writeback reports per-model partial outcomes and uses explicit Remove as its inverse; it does not enter native Undo history.", ["read"], obj({
       set_id: s19(),
       model_ids: { type: "array", items: s19(), minItems: 1, maxItems: 100, uniqueItems: true },
-      basis: s131(),
+      basis: s133(),
       action: en("write", "remove")
-    }), s122(), {"needs":"model"}],
-    ["zones.writeback.apply", "zones", "Apply the exact reviewed whole-set native writeback/removal. Preserves native per-model eligibility, role checks, volume proofs and explicit partial outcome diagnostics.", ["model"], s121(), s122(), {"needs":"model","policy":{"model":"native-reviewed"}}],
-    ["zones.geometry.export", "zones", "Build a native GLB geometric section using the same proved-solid exact split service as the panel. Cancellation suppresses artifact publication; an already dispatched native worker may finish.", ["artifact"], obj({ set_id: s19(), zone_id: s19() }), s122(), {"policy":{"artifact":"native-export"}}],
+    }), s124(), {"needs":"model"}],
+    ["zones.writeback.apply", "zones", "Apply the exact reviewed whole-set native writeback/removal. Preserves native per-model eligibility, role checks, volume proofs and explicit partial outcome diagnostics.", ["model"], s123(), s124(), {"needs":"model","policy":{"model":"native-reviewed"}}],
+    ["zones.geometry.export", "zones", "Build a native GLB geometric section using the same proved-solid exact split service as the panel. Cancellation suppresses artifact publication; an already dispatched native worker may finish.", ["artifact"], obj({ set_id: s19(), zone_id: s19() }), s124(), {"policy":{"artifact":"native-export"}}],
   ]),
   ...group("authoring-storeys", "storeyOperations", [
-    ["storeys.read", "model", "Read all live native storey elevations, floor heights, element counts and constraints; source lengths are native metres.", ["read"], s1(), s122(), {"needs":"model","implementation":"sdk"}],
-    ["storeys.suggest", "model", "Read the native naming/elevation suggestion above or below an explicit existing storey.", ["read"], obj({ express_id: s4(), side: en("above", "below") }), s122(), {"needs":"model","implementation":"sdk"}],
-    ["storeys.prepare", "model", "Use the authoritative native Storey planner for add, elevation/floor-height edit or delete. params_json uses AddStoreyParams, StoreyLevelEdit or StoreyDeleteMode; edit and delete name the storey in express_id, and an edit params storeyId must equal it; delete modes explicitly move contents or deleteContents. Returns the actual immutable native impact plan.", ["read"], obj({ kind: en("add", "edit", "delete"), express_id: s29(), params_json: s132() }), s122(), {"needs":"model","implementation":"sdk"}],
-    ["storeys.apply", "model", "Apply the exact prepared native Storey plan with its native expected-plan checks, transaction/constraint updates, remeshing and Undo. A candidate applies once.", ["model"], s121(), s122(), {"needs":"model","implementation":"sdk","policy":{"model":"native-reviewed"}}],
-    ["storeys.rename", "model", "Rename a validated storey through the native SDK transaction.", ["model"], obj({ express_id: s4(), Name: s133() }), s122(), {"needs":"model","implementation":"sdk","policy":{"model":"native-reviewed"}}],
-    ["storeys.topConstraint", "model", "Set an element top using the native TopConstraint contract (fixed/storeyAbove/storey/slab). Uses native authoritative attachment and dimension checks and native Undo.", ["model"], obj({ express_id: s4(), constraint_json: s132() }), s122(), {"needs":"model","implementation":"sdk","policy":{"model":"native-reviewed"}}],
+    ["storeys.read", "model", "Read all live native storey elevations, floor heights, element counts and constraints; source lengths are native metres.", ["read"], s1(), s124(), {"needs":"model","implementation":"sdk"}],
+    ["storeys.suggest", "model", "Read the native naming/elevation suggestion above or below an explicit existing storey.", ["read"], obj({ express_id: s4(), side: en("above", "below") }), s124(), {"needs":"model","implementation":"sdk"}],
+    ["storeys.prepare", "model", "Use the authoritative native Storey planner for add, elevation/floor-height edit or delete. params_json uses AddStoreyParams, StoreyLevelEdit or StoreyDeleteMode; edit and delete name the storey in express_id, and an edit params storeyId must equal it; delete modes explicitly move contents or deleteContents. Returns the actual immutable native impact plan.", ["read"], obj({ kind: en("add", "edit", "delete"), express_id: s29(), params_json: s134() }), s124(), {"needs":"model","implementation":"sdk"}],
+    ["storeys.apply", "model", "Apply the exact prepared native Storey plan with its native expected-plan checks, transaction/constraint updates, remeshing and Undo. A candidate applies once.", ["model"], s123(), s124(), {"needs":"model","implementation":"sdk","policy":{"model":"native-reviewed"}}],
+    ["storeys.rename", "model", "Rename a validated storey through the native SDK transaction.", ["model"], obj({ express_id: s4(), Name: s135() }), s124(), {"needs":"model","implementation":"sdk","policy":{"model":"native-reviewed"}}],
+    ["storeys.topConstraint", "model", "Set an element top using the native TopConstraint contract (fixed/storeyAbove/storey/slab). Uses native authoritative attachment and dimension checks and native Undo.", ["model"], obj({ express_id: s4(), constraint_json: s134() }), s124(), {"needs":"model","implementation":"sdk","policy":{"model":"native-reviewed"}}],
   ]),
   ...group("analytics-deviation", "analyticsDeviationOperations", [
-    ["pointclouds.computeDeviation", "pointclouds", "Await the shared native GPU BIM/scan deviation pass, readback and sliced pooled/per-asset statistics. Cancellation is honored before GPU dispatch; admitted GPU work is non-cancellable and its completion is awaited.", ["read","view","configuration"], obj({ tolerance_metres: s114() }), s134(), {"needs":"model"}],
-    ["pointclouds.deviationStatistics", "pointclouds", "Read current native deviation statistics with invalidated/replaced-run refusal.", ["read"], s1(), s134(), {"needs":"model"}],
+    ["pointclouds.computeDeviation", "pointclouds", "Await the shared native GPU BIM/scan deviation pass, readback and sliced pooled/per-asset statistics. Cancellation is honored before GPU dispatch; admitted GPU work is non-cancellable and its completion is awaited.", ["read","view","configuration"], obj({ tolerance_metres: s116() }), s136(), {"needs":"model"}],
+    ["pointclouds.deviationStatistics", "pointclouds", "Read current native deviation statistics with invalidated/replaced-run refusal.", ["read"], s1(), s136(), {"needs":"model"}],
     ["pointclouds.exportDeviation", "pointclouds", "Export completed native per-asset/pooled deviation statistics with their captured model provenance and tolerance using the same safe CSV report writer as the panel.", ["read","artifact"], s1(), s100(), {"needs":"model","policy":{"artifact":"native-export"}}],
   ]),
   ...group("analytics-schedule-edit", "analyticsScheduleEditOperations", [
     ["schedule.nativeData", "gantt", "Read the actual Gantt edit snapshot and its own native undo/redo history; unlike STEP extraction this includes generated and edited tasks.", ["read"], s1(), obj({ model_id: s55(), data: s106(), edited: bool(), undo: int(), redo: int() }), {"needs":"model"}],
-    ["schedule.initialize", "gantt", "Initialize the native timeline for the explicitly targeted model using the effective parser extraction. Refuses replacing an edited timeline.", ["configuration"], s1(), s135(), {"needs":"model"}],
+    ["schedule.initialize", "gantt", "Initialize the native timeline for the explicitly targeted model using the effective parser extraction. Refuses replacing an edited timeline.", ["configuration"], s1(), s137(), {"needs":"model"}],
     ["schedule.updateTask", "gantt", "Update native IfcTask identity/milestone fields as one Gantt transaction with an expected Name conflict check and native edit/role locks.", ["model"], obj({
       id: s19(),
       expected_name: s57(),
       Name: s65(),
       Identification: s66(),
       IsMilestone: bool()
-    }), s135(), {"needs":"model","policy":{"model":"native-reviewed"}}],
+    }), s137(), {"needs":"model","policy":{"model":"native-reviewed"}}],
     ["schedule.updateTaskTime", "gantt", "Update native IfcTaskTime dates and recompute duration as one undo step; validate dates and expected existing values before writing.", ["model"], obj({
       id: s19(),
-      ScheduleStart: s136(),
-      ScheduleFinish: s136(),
-      expected_start: s137(),
-      expected_finish: s137()
-    }), s135(), {"needs":"model","policy":{"model":"native-reviewed"}}],
-    ["schedule.addTask", "gantt", "Create one native task and its timing in the exact target-model Gantt snapshot as one undo step.", ["model"], obj({ Name: s65(), duration_days: s138(), after_id: s45() }), s135(), {"needs":"model","policy":{"model":"native-reviewed"}}],
-    ["schedule.deleteTask", "gantt", "Delete a native task and its native dependent subtree/sequence cleanup with a complete expected schedule.nativeData data snapshot conflict check.", ["model"], obj({ id: s19(), expected_json: s139() }), s135(), {"needs":"model","policy":{"model":"native-reviewed"}}],
-    ["schedule.assignProducts", "gantt", "Assign or unassign model-qualified IFC product IDs through the native Gantt membership handler and canonical global-ID adapter.", ["model"], obj({ id: s19(), express_ids: s6(), action: en("assign", "unassign") }), s135(), {"needs":"model","policy":{"model":"native-reviewed"}}],
-    ["schedule.history", "gantt", "Use the Gantt native history while preserving its source-model attribution and edit locks.", ["model"], s140(), s135(), {"needs":"model","policy":{"model":"native-reviewed"}}],
+      ScheduleStart: s138(),
+      ScheduleFinish: s138(),
+      expected_start: s139(),
+      expected_finish: s139()
+    }), s137(), {"needs":"model","policy":{"model":"native-reviewed"}}],
+    ["schedule.addTask", "gantt", "Create one native task and its timing in the exact target-model Gantt snapshot as one undo step.", ["model"], obj({ Name: s65(), duration_days: s140(), after_id: s45() }), s137(), {"needs":"model","policy":{"model":"native-reviewed"}}],
+    ["schedule.deleteTask", "gantt", "Delete a native task and its native dependent subtree/sequence cleanup with a complete expected schedule.nativeData data snapshot conflict check.", ["model"], obj({ id: s19(), expected_json: s141() }), s137(), {"needs":"model","policy":{"model":"native-reviewed"}}],
+    ["schedule.assignProducts", "gantt", "Assign or unassign model-qualified IFC product IDs through the native Gantt membership handler and canonical global-ID adapter.", ["model"], obj({ id: s19(), express_ids: s6(), action: en("assign", "unassign") }), s137(), {"needs":"model","policy":{"model":"native-reviewed"}}],
+    ["schedule.history", "gantt", "Use the Gantt native history while preserving its source-model attribution and edit locks.", ["model"], s142(), s137(), {"needs":"model","policy":{"model":"native-reviewed"}}],
     ["schedule.import", "gantt", "Import native CSV/MSPDI schedule text through the same parser/commit as the UI. Refuses clobbering an edited or source-backed schedule requiring the existing native confirmation.", ["model"], obj({ text: s82(), format: en("csv", "mspdi") }), obj({
       model_id: s55(),
       edited: bool(),
@@ -1472,7 +1507,7 @@ export const operationContracts: readonly OperationContract[] = [
     ["appearance.preview", "appearance", "Prepare and stage an immutable native Rust texture mapping candidate on explicit model-qualified products, using registered image/PDF sources and the panel planner. Refuses partial exclusions; previews require native edit mode/role and a renderer.", ["read","view"], obj({
       source_id: s19(),
       express_ids: { type: "array", items: s4(), maxItems: 1000, minItems: 1, uniqueItems: true },
-      settings: s141()
+      settings: s143()
     }), obj({
       preview_token: str(),
       model_id: str(),
@@ -1485,9 +1520,9 @@ export const operationContracts: readonly OperationContract[] = [
     ["appearance.cancelPreview", "appearance", "Discard a host-owned appearance preview and restore its native original render resources.", ["view"], s18(), s36(), {"needs":"model"}],
   ]),
   ...group("queries", "queryOperations", [
-    ["model.inspect", "properties", "Schema, entity counts, units, georeferencing — the at-a-glance summary of a loaded IFC.", ["read"], s1(), s145(), {"needs":"model","implementation":"sdk"}],
-    ["models.list", "sources", "List every model loaded in the current MCP session.", ["read"], s1(), s145(), {"implementation":"sdk"}],
-    ["schema.describe", "properties", "Attributes, parent class, and inheritance for any IfcType — useful before mutating.", ["read"], obj({ type: str(), include_inherited: bool() }, ["type"]), s145(), {"implementation":"sdk"}],
+    ["model.inspect", "properties", "Schema, entity counts, units, georeferencing — the at-a-glance summary of a loaded IFC.", ["read"], s1(), s147(), {"needs":"model","implementation":"sdk"}],
+    ["models.list", "sources", "List every model loaded in the current MCP session.", ["read"], s1(), s147(), {"implementation":"sdk"}],
+    ["schema.describe", "properties", "Attributes, parent class, and inheritance for any IfcType — useful before mutating.", ["read"], obj({ type: str(), include_inherited: bool() }, ["type"]), s147(), {"implementation":"sdk"}],
     ["entities.query", "hierarchy", "Type + property filters with pagination. Returns expressId, GlobalId, name, type for each match.", ["read"], obj({
       type: str(),
       limit: {
@@ -1496,42 +1531,42 @@ export const operationContracts: readonly OperationContract[] = [
       offset: {
         description: "Matches to skip. Numbers and numeric strings are truncated and clamped to a nonnegative safe integer. Other values use 0."
       }
-    }, []), s145(), {"needs":"model","implementation":"sdk"}],
-    ["entities.count", "lists", "Group counts by type, storey, or material — histogram form, not the full set.", ["read"], obj({ group_by: en("type", "storey", "material") }, []), s145(), {"needs":"model","implementation":"sdk"}],
-    ["entity.inspect", "properties", "Full attributes + property sets for one entity by GlobalId or expressId.", ["read"], s146(), s145(), {"needs":"model","implementation":"sdk"}],
-    ["entities.inspect", "properties", "Batched get_entity for up to 200 ids at once.", ["read"], obj({ global_ids: s51() }), s145(), {"needs":"model","implementation":"sdk"}],
-    ["hierarchy.tree", "hierarchy", "Project → site → building → storey → space tree, with element counts at each node.", ["read"], s1(), s145(), {"needs":"model","implementation":"sdk"}],
-    ["entity.containment", "hierarchy", "Walk up the spatial chain for one entity (storey + parent + grandparent…).", ["read"], s146(), s145(), {"needs":"model","implementation":"sdk"}],
-    ["entity.relationships", "properties", "Voids, fills, groups, connections — every IfcRel touching this entity.", ["read"], s146(), s145(), {"needs":"model","implementation":"sdk"}],
+    }, []), s147(), {"needs":"model","implementation":"sdk"}],
+    ["entities.count", "lists", "Group counts by type, storey, or material — histogram form, not the full set.", ["read"], obj({ group_by: en("type", "storey", "material") }, []), s147(), {"needs":"model","implementation":"sdk"}],
+    ["entity.inspect", "properties", "Full attributes + property sets for one entity by GlobalId or expressId.", ["read"], s148(), s147(), {"needs":"model","implementation":"sdk"}],
+    ["entities.inspect", "properties", "Batched get_entity for up to 200 ids at once.", ["read"], obj({ global_ids: s51() }), s147(), {"needs":"model","implementation":"sdk"}],
+    ["hierarchy.tree", "hierarchy", "Project → site → building → storey → space tree, with element counts at each node.", ["read"], s1(), s147(), {"needs":"model","implementation":"sdk"}],
+    ["entity.containment", "hierarchy", "Walk up the spatial chain for one entity (storey + parent + grandparent…).", ["read"], s148(), s147(), {"needs":"model","implementation":"sdk"}],
+    ["entity.relationships", "properties", "Voids, fills, groups, connections — every IfcRel touching this entity.", ["read"], s148(), s147(), {"needs":"model","implementation":"sdk"}],
     ["properties.unique", "properties", "Unique values + counts for one property across a type set (perfect for filter UIs).", ["read"], obj({
       type: { type: "string", description: "IFC type to scan, e.g. \"IfcWall\"." },
       pset: { type: "string", description: "Property set name (e.g. \"Pset_WallCommon\")." },
-      name: s147(),
-      property: s147()
-    }, ["type","pset","property"]), s145(), {"needs":"model","implementation":"sdk"}],
-    ["materials.list", "properties", "Distinct materials across the model with usage counts.", ["read"], s1(), s145(), {"needs":"model","implementation":"sdk"}],
-    ["classifications.list", "properties", "Distinct classification references (system + identification) and how often each is used.", ["read"], s1(), s145(), {"needs":"model","implementation":"sdk"}],
-    ["georeferencing.read", "placement", "MapConversion, projected CRS, project north, true north — the geo handshake.", ["read"], s1(), s145(), {"needs":"model","implementation":"sdk"}],
-    ["units.read", "properties", "Length unit scale + the unit assignments declared in the file.", ["read"], s1(), s145(), {"needs":"model","implementation":"sdk"}],
-    ["model.audit", "validation", "Out-of-the-box health score + a list of issues (missing GlobalIds, broken refs, orphan entities).", ["read"], s1(), s145(), {"needs":"model","implementation":"sdk"}],
-    ["geometry.bounds", "properties", "Per-entity axis-aligned bounding box (read from quantity sets when available).", ["read"], s146(), s145(), {"needs":"model","implementation":"sdk"}],
-    ["geometry.volume", "properties", "Net/gross volume in m³ for a single entity or a type aggregate.", ["read"], s146(), s145(), {"needs":"model","implementation":"sdk"}],
-    ["geometry.area", "properties", "Surface area for an entity (front/side/footprint depending on what the IFC carries).", ["read"], s146(), s145(), {"needs":"model","implementation":"sdk"}],
+      name: s149(),
+      property: s149()
+    }, ["type","pset","property"]), s147(), {"needs":"model","implementation":"sdk"}],
+    ["materials.list", "properties", "Distinct materials across the model with usage counts.", ["read"], s1(), s147(), {"needs":"model","implementation":"sdk"}],
+    ["classifications.list", "properties", "Distinct classification references (system + identification) and how often each is used.", ["read"], s1(), s147(), {"needs":"model","implementation":"sdk"}],
+    ["georeferencing.read", "placement", "MapConversion, projected CRS, project north, true north — the geo handshake.", ["read"], s1(), s147(), {"needs":"model","implementation":"sdk"}],
+    ["units.read", "properties", "Length unit scale + the unit assignments declared in the file.", ["read"], s1(), s147(), {"needs":"model","implementation":"sdk"}],
+    ["model.audit", "validation", "Out-of-the-box health score + a list of issues (missing GlobalIds, broken refs, orphan entities).", ["read"], s1(), s147(), {"needs":"model","implementation":"sdk"}],
+    ["geometry.bounds", "properties", "Per-entity axis-aligned bounding box (read from quantity sets when available).", ["read"], s148(), s147(), {"needs":"model","implementation":"sdk"}],
+    ["geometry.volume", "properties", "Net/gross volume in m³ for a single entity or a type aggregate.", ["read"], s148(), s147(), {"needs":"model","implementation":"sdk"}],
+    ["geometry.area", "properties", "Surface area for an entity (front/side/footprint depending on what the IFC carries).", ["read"], s148(), s147(), {"needs":"model","implementation":"sdk"}],
   ]),
   ...group("ids-validation", "nativeValidationOperations", [
-    ["validation.state", "validation", "Inspect current native IDS/rule definitions, active drafts, definition revision and live report summary.", ["read"], s1(), s122()],
+    ["validation.state", "validation", "Inspect current native IDS/rule definitions, active drafts, definition revision and live report summary.", ["read"], s1(), s124()],
     ["validation.definitions.write", "validation", "Import/replace/select/remove a native check definition or edit the active rule draft using its authoritative parser and definition-library writer. Empty id creates a new imported definition.", ["configuration"], obj({
       action: en("rules.import", "ids.import", "activate", "remove", "deactivate", "rules.draft"),
       id: s45(),
       kind: en("rules", "ids"),
       content: s61(),
       definition_revision: s29()
-    }), s122()],
+    }), s124()],
     ["validation.ids.run", "validation", "Execute canonical IDS XML through the panel’s shared native IDS runner, including pending edits and explicit whole/subset scope. Produces the same revision-bound run handles as information rules.", ["read"], obj({
       xml: s82(),
       scope: en("whole", "subset"),
       entity_ids: { type: "array", maxItems: 1000, uniqueItems: true, items: s4() }
-    }), s122(), {"needs":"model"}],
+    }), s124(), {"needs":"model"}],
     ["validation.fix.prepare", "validation", "Draft a native IDS property correction from explicit target IDs and a supplied raw value. Uses native type inference, IDS-to-model unit conversion and expected-value capture, then the existing properties review/apply service.", ["read"], obj({
       express_ids: { type: "array", maxItems: 1000, minItems: 1, items: s4() },
       pset: s19(),
@@ -1539,30 +1574,30 @@ export const operationContracts: readonly OperationContract[] = [
       facet_data_type: s88(),
       raw_value: s79(),
       title: s19()
-    }), s122(), {"needs":"model"}],
-    ["validation.rules.run", "validation", "Run a canonical information-rule definition over an explicit loaded model population through the shared native rule executor. Pending edits are materialized by its canonical effective-store path. Returns a host-owned, revision-bound run handle; native cancellation is forwarded.", ["read"], obj({ rules_json: s61(), model_ids: s148() }), s122(), {"needs":"model"}],
-    ["validation.results", "validation", "Inspect a bounded page of canonical native specification findings, preserving complete native entity/requirement diagnostics in each returned specification. Pass next_offset and page_revision to continue.", ["read"], obj({ run_id: s40(), offset: s29(), page_revision: s43(), limit: s44() }, ["run_id","offset","limit"]), s122(), {"needs":"model"}],
-    ["validation.publish", "validation", "Publish an exact current native run into the existing Validation-panel report slot, without rerunning or reinterpreting its findings.", ["configuration"], obj({ run_id: s40() }), s122(), {"needs":"model"}],
-    ["validation.report.export", "validation", "Render the exact native run through the panel’s shared JSON/HTML report writers into a host-owned artifact.", ["artifact"], obj({ run_id: s40(), format: en("json", "html") }), s130(), {"needs":"model","policy":{"artifact":"native-export"}}],
+    }), s124(), {"needs":"model"}],
+    ["validation.rules.run", "validation", "Run a canonical information-rule definition over an explicit loaded model population through the shared native rule executor. Pending edits are materialized by its canonical effective-store path. Returns a host-owned, revision-bound run handle; native cancellation is forwarded.", ["read"], obj({ rules_json: s61(), model_ids: s150() }), s124(), {"needs":"model"}],
+    ["validation.results", "validation", "Inspect a bounded page of canonical native specification findings, preserving complete native entity/requirement diagnostics in each returned specification. Pass next_offset and page_revision to continue.", ["read"], obj({ run_id: s40(), offset: s29(), page_revision: s43(), limit: s44() }, ["run_id","offset","limit"]), s124(), {"needs":"model"}],
+    ["validation.publish", "validation", "Publish an exact current native run into the existing Validation-panel report slot, without rerunning or reinterpreting its findings.", ["configuration"], obj({ run_id: s40() }), s124(), {"needs":"model"}],
+    ["validation.report.export", "validation", "Render the exact native run through the panel’s shared JSON/HTML report writers into a host-owned artifact.", ["artifact"], obj({ run_id: s40(), format: en("json", "html") }), s132(), {"needs":"model","policy":{"artifact":"native-export"}}],
     ["validation.report.bcf", "validation", "Export an exact current native report through the existing BCF pipeline into a host artifact. Native topic caps and snapshot failures stay explicit. Cancellation stops publication; a capture already running may finish.", ["artifact"], obj({
       run_id: s40(),
       topic_grouping: en("per-entity", "per-specification"),
       include_passing: bool(),
       include_camera: bool(),
       include_snapshots: bool()
-    }), s130(), {"needs":"model","policy":{"artifact":"native-export"}}],
-    ["validation.report.save", "validation", "Save an exact current validation result through the native report library and return its per-report storage status.", ["configuration"], obj({ run_id: s40(), name: s19() }), s122(), {"needs":"model"}],
-    ["validation.reports.read", "validation", "Read the native durable report library, one page at a time (pass next_offset as offset with the page_revision of the previous page until next_offset is null; a list that changed in between is refused, so read again from 0), and its persistence diagnostics with no model required. expected_reports is the whole library revision. storage summarizes the whole library (phase, recovered, entry_count, counts by save state) and maps the ids on this page to their save states; save states of removed entries page after the entries. Historical evidence never installs old entity IDs into the scene.", ["read"], s128(), s122()],
+    }), s132(), {"needs":"model","policy":{"artifact":"native-export"}}],
+    ["validation.report.save", "validation", "Save an exact current validation result through the native report library and return its per-report storage status.", ["configuration"], obj({ run_id: s40(), name: s19() }), s124(), {"needs":"model"}],
+    ["validation.reports.read", "validation", "Read the native durable report library, one page at a time (pass next_offset as offset with the page_revision of the previous page until next_offset is null; a list that changed in between is refused, so read again from 0), and its persistence diagnostics with no model required. expected_reports is the whole library revision. storage summarizes the whole library (phase, recovered, entry_count, counts by save state) and maps the ids on this page to their save states; save states of removed entries page after the entries. Historical evidence never installs old entity IDs into the scene.", ["read"], s130(), s124()],
     ["validation.reports.manage", "validation", "Rename/remove saved native reports, restore/retry native durable storage or create an independent editable copy of an eligible saved Manual report. Native fingerprint eligibility remains authoritative.", ["configuration"], obj({
       action: en("rename", "remove", "reuseManual", "restore", "retry"),
       id: s45(),
       name: s45(),
-      expected_reports: s129()
-    }), s122()],
+      expected_reports: s131()
+    }), s124()],
   ]),
   ...group("ids-manual", "manualValidationOperations", [
-    ["validation.manual.read", "validation", "Read native independent checklists, active template, model-fingerprint answers and persistence diagnostics. A recorded verdict is a supplied observation, not an automated model check.", ["read"], s1(), s122()],
-    ["validation.manual.import", "validation", "Import/select a canonical native checklist template, retaining its own model-fingerprint answers according to the existing native library contract.", ["configuration"], obj({ json: s61(), expected_library: s61() }), s122()],
+    ["validation.manual.read", "validation", "Read native independent checklists, active template, model-fingerprint answers and persistence diagnostics. A recorded verdict is a supplied observation, not an automated model check.", ["read"], s1(), s124()],
+    ["validation.manual.import", "validation", "Import/select a canonical native checklist template, retaining its own model-fingerprint answers according to the existing native library contract.", ["configuration"], obj({ json: s61(), expected_library: s61() }), s124()],
     ["validation.manual.edit", "validation", "Run exact native checklist/library/group/item editing actions, including ordering. Uses the same store handlers as the Manual-validation controls; never writes an observation implicitly.", ["configuration"], obj({
       action: en("new", "close", "select", "remove", "duplicate", "rename", "group.add", "group.rename", "group.remove", "group.move", "item.add", "item.update", "item.remove", "item.move"),
       id: s45(),
@@ -1572,40 +1607,40 @@ export const operationContracts: readonly OperationContract[] = [
       description: s79(),
       delta: { type: "integer", minimum: -1, maximum: 1 },
       expected_library: s61()
-    }), s122()],
+    }), s124()],
     ["validation.manual.answer", "validation", "Record a supplied verdict/comment against an exact durable model fingerprint and checklist item. This does not establish that a physical/manual check was performed.", ["configuration"], obj({
       fingerprint: s19(),
       item_id: s19(),
       status: en("pass", "fail", "warning", "unanswered"),
       comment: s79(),
       expected_library: s61()
-    }), s122()],
-    ["validation.manual.export", "validation", "Export the active native checklist template as a host-owned JSON artifact.", ["artifact"], s1(), s130(), {"policy":{"artifact":"native-export"}}],
-    ["validation.manual.saveReport", "validation", "Snapshot the explicit current checklist and supplied model-fingerprint answers into the native durable report library. An empty fingerprint creates an unbound report; no verdict is invented.", ["configuration"], obj({ name: s19(), fingerprint: s45(), expected_library: s61() }), s122()],
+    }), s124()],
+    ["validation.manual.export", "validation", "Export the active native checklist template as a host-owned JSON artifact.", ["artifact"], s1(), s132(), {"policy":{"artifact":"native-export"}}],
+    ["validation.manual.saveReport", "validation", "Snapshot the explicit current checklist and supplied model-fingerprint answers into the native durable report library. An empty fingerprint creates an unbound report; no verdict is invented.", ["configuration"], obj({ name: s19(), fingerprint: s45(), expected_library: s61() }), s124()],
   ]),
   ...group("preferences", "preferenceOperations", [
-    ["preferences.read", "preferences", "Read native viewer preferences and load-time reload requirements. Persistence is native browser best effort, not a durable project write.", ["read"], s1(), s149()],
-    ["preferences.theme", "preferences", "Set the native display theme.", ["configuration"], obj({ value: s150() }), s149()],
-    ["preferences.navigation", "preferences", "Set native mouse/trackpad navigation mapping.", ["configuration"], obj({ value: en("default", "navisworks", "trackpad") }), s149()],
-    ["preferences.wheel", "preferences", "Set the native wheel zoom sensitivity.", ["configuration"], obj({ value: en("slow", "normal", "fast") }), s149()],
-    ["preferences.geometry", "preferences", "Set load-time geometry fidelity. A loaded model is not remeshed by this preference; inspect pending reload flags.", ["configuration"], obj({ value: en("fast", "exact") }), s149()],
-    ["preferences.mergeLayers", "preferences", "Set native multilayer merge preference; loaded geometry may require reload.", ["configuration"], s27(), s149()],
-    ["preferences.performanceStats", "preferences", "Show or hide native performance statistics.", ["configuration"], s27(), s149()],
-    ["preferences.visualEnhancements", "preferences", "Set native visual enhancements.", ["configuration"], s27(), s149()],
-    ["preferences.centreline", "preferences", "Set native centreline overlays.", ["configuration"], s27(), s149()],
-    ["preferences.ribbonCollapsed", "preferences", "Set native ribbon folding.", ["configuration"], s27(), s149()],
-    ["preferences.ribbonContext", "preferences", "Set native contextual ribbon following.", ["configuration"], s27(), s149()],
-    ["preferences.tooltips", "preferences", "Set hover tooltips through the native toggle only when its state differs.", ["configuration"], s27(), s149()],
+    ["preferences.read", "preferences", "Read native viewer preferences and load-time reload requirements. Persistence is native browser best effort, not a durable project write.", ["read"], s1(), s151()],
+    ["preferences.theme", "preferences", "Set the native display theme.", ["configuration"], obj({ value: s152() }), s151()],
+    ["preferences.navigation", "preferences", "Set native mouse/trackpad navigation mapping.", ["configuration"], obj({ value: en("default", "navisworks", "trackpad") }), s151()],
+    ["preferences.wheel", "preferences", "Set the native wheel zoom sensitivity.", ["configuration"], obj({ value: en("slow", "normal", "fast") }), s151()],
+    ["preferences.geometry", "preferences", "Set load-time geometry fidelity. A loaded model is not remeshed by this preference; inspect pending reload flags.", ["configuration"], obj({ value: en("fast", "exact") }), s151()],
+    ["preferences.mergeLayers", "preferences", "Set native multilayer merge preference; loaded geometry may require reload.", ["configuration"], s27(), s151()],
+    ["preferences.performanceStats", "preferences", "Show or hide native performance statistics.", ["configuration"], s27(), s151()],
+    ["preferences.visualEnhancements", "preferences", "Set native visual enhancements.", ["configuration"], s27(), s151()],
+    ["preferences.centreline", "preferences", "Set native centreline overlays.", ["configuration"], s27(), s151()],
+    ["preferences.ribbonCollapsed", "preferences", "Set native ribbon folding.", ["configuration"], s27(), s151()],
+    ["preferences.ribbonContext", "preferences", "Set native contextual ribbon following.", ["configuration"], s27(), s151()],
+    ["preferences.tooltips", "preferences", "Set hover tooltips through the native toggle only when its state differs.", ["configuration"], s27(), s151()],
     ["preferences.unitOptions", "preferences", "Read the same curated IFC unit-type alternatives offered by native property display controls.", ["read"], s1(), { type: "object", additionalProperties: s30() }],
     ["preferences.unitOverride", "preferences", "Set or clear a curated display-unit override. Does not change model values.", ["configuration"], obj({
       unit_type: en("LENGTHUNIT", "AREAUNIT", "VOLUMEUNIT", "MASSUNIT", "TIMEUNIT", "PLANEANGLEUNIT", "VOLUMETRICFLOWRATEUNIT", "MASSFLOWRATEUNIT", "PRESSUREUNIT", "POWERUNIT", "ENERGYUNIT", "LINEARVELOCITYUNIT", "FREQUENCYUNIT", "THERMODYNAMICTEMPERATUREUNIT", "MASSDENSITYUNIT", "FORCEUNIT"),
       option_id: { anyOf: [str(), { type: "null", nullable: true }] }
-    }), s149()],
-    ["preferences.unitReset", "preferences", "Clear every native display-unit override.", ["configuration"], s1(), s149()],
+    }), s151()],
+    ["preferences.unitReset", "preferences", "Clear every native display-unit override.", ["configuration"], s1(), s151()],
   ]),
   ...group("analytics-schedule-generate", "analyticsScheduleGenerateOperations", [
-    ["schedule.generatePreview", "gantt", "Generate the native spatial/height-strategy candidate with exact order, dates, duration, lag, linked sequences, subgrouping and optional IfcWorkPlan. Does not change the model.", ["read"], obj({ settings: s151(), work_plan_name: s57() }), obj({ extraction: s28(), groups: int(), products: int(), finish: str(), empty: bool() }), {"needs":"model"}],
-    ["schedule.generate", "gantt", "Apply the native Generate dialog workflow against an exact inspected timeline snapshot. Replaces its pending schedule and enables native construction animation; preserves native edit/role locks.", ["model","view"], obj({ settings: s151(), work_plan_name: s57(), expected_json: s139() }), obj({ groups: int(), products: int(), finish: str(), empty: bool() }), {"needs":"model","policy":{"model":"native-reviewed"}}],
+    ["schedule.generatePreview", "gantt", "Generate the native spatial/height-strategy candidate with exact order, dates, duration, lag, linked sequences, subgrouping and optional IfcWorkPlan. Does not change the model.", ["read"], obj({ settings: s153(), work_plan_name: s57() }), obj({ extraction: s28(), groups: int(), products: int(), finish: str(), empty: bool() }), {"needs":"model"}],
+    ["schedule.generate", "gantt", "Apply the native Generate dialog workflow against an exact inspected timeline snapshot. Replaces its pending schedule and enables native construction animation; preserves native edit/role locks.", ["model","view"], obj({ settings: s153(), work_plan_name: s57(), expected_json: s141() }), obj({ groups: int(), products: int(), finish: str(), empty: bool() }), {"needs":"model","policy":{"model":"native-reviewed"}}],
   ]),
   ...group("analytics-drawing-markup", "analyticsDrawingMarkupOperations", [
     ["drawing.markups", "drawing", "Read exact native drawing-metre markup coordinates, dimensions, plane stamps and dimension undo/redo sizes.", ["read"], s1(), obj({
@@ -1618,86 +1653,86 @@ export const operationContracts: readonly OperationContract[] = [
       undo: int(),
       redo: int()
     })],
-    ["drawing.addPolygon", "drawing", "Complete a native polygon area/perimeter from drawing-metre points using the same geometry and completion as the pointer tool.", ["view","configuration"], obj({ points: { type: "array", items: s118(), minItems: 3, maxItems: 1000 } }), s96()],
-    ["drawing.addCloud", "drawing", "Complete a native revision cloud from two drawing-metre bounding corners and its label.", ["view","configuration"], obj({ start: s118(), end: s118(), label: s57() }), s96()],
+    ["drawing.addPolygon", "drawing", "Complete a native polygon area/perimeter from drawing-metre points using the same geometry and completion as the pointer tool.", ["view","configuration"], obj({ points: { type: "array", items: s120(), minItems: 3, maxItems: 1000 } }), s96()],
+    ["drawing.addCloud", "drawing", "Complete a native revision cloud from two drawing-metre bounding corners and its label.", ["view","configuration"], obj({ start: s120(), end: s120(), label: s57() }), s96()],
     ["drawing.addText", "drawing", "Add a native text annotation at drawing-metre coordinates with explicit pixel typography and colors.", ["view","configuration"], obj({
-      position: s118(),
-      text: s152(),
-      font_size: s153(),
+      position: s120(),
+      text: s154(),
+      font_size: s155(),
       color: s20(),
       background: s20(),
       border: s20()
     }), s96()],
-    ["drawing.editText", "drawing", "Edit native annotation text after verifying the exact previously inspected text.", ["view","configuration"], obj({ id: s19(), expected_text: s152(), text: s152() }), s96()],
-    ["drawing.addTag", "drawing", "Add a native live IFC element tag using an exact model-qualified product and drawing-metre anchor/offset.", ["read","view","configuration"], obj({ express_id: s4(), anchor: s118(), offset: s118() }), s96(), {"needs":"model"}],
+    ["drawing.editText", "drawing", "Edit native annotation text after verifying the exact previously inspected text.", ["view","configuration"], obj({ id: s19(), expected_text: s154(), text: s154() }), s96()],
+    ["drawing.addTag", "drawing", "Add a native live IFC element tag using an exact model-qualified product and drawing-metre anchor/offset.", ["read","view","configuration"], obj({ express_id: s4(), anchor: s120(), offset: s120() }), s96(), {"needs":"model"}],
     ["drawing.addDimension", "drawing", "Place a native dimension from two drawing-metre points with numerical line offset, orientation and optional <> text override; uses native plane stamps and undo.", ["view","configuration"], obj({
-      a: s118(),
-      b: s118(),
+      a: s120(),
+      b: s120(),
       offset: s12(),
       orientation: en("aligned", "horizontal", "vertical"),
       text: s57()
     }), s96()],
-    ["drawing.moveMarkup", "drawing", "Move an existing native markup using its same drag-origin handler in drawing metres.", ["view","configuration"], obj({ id: s19(), kind: s154(), position: s118() }), s96()],
-    ["drawing.deleteMarkup", "drawing", "Delete an existing native markup through the same selected-annotation handler as the UI.", ["view","configuration"], obj({ id: s19(), kind: s154() }), s96()],
-    ["drawing.dimensionHistory", "drawing", "Undo or redo one native dimension create/edit/move/delete transaction.", ["view","configuration"], s140(), obj({ undo: int(), redo: int() })],
+    ["drawing.moveMarkup", "drawing", "Move an existing native markup using its same drag-origin handler in drawing metres.", ["view","configuration"], obj({ id: s19(), kind: s156(), position: s120() }), s96()],
+    ["drawing.deleteMarkup", "drawing", "Delete an existing native markup through the same selected-annotation handler as the UI.", ["view","configuration"], obj({ id: s19(), kind: s156() }), s96()],
+    ["drawing.dimensionHistory", "drawing", "Undo or redo one native dimension create/edit/move/delete transaction.", ["view","configuration"], s142(), obj({ undo: int(), redo: int() })],
   ]),
   ...group("analytics-drawing-sheets", "analyticsDrawingSheetOperations", [
-    ["drawing.sheets", "drawing", "Read native paper/frame/title-block/revision/scale-bar/north-arrow settings and saved template library.", ["read"], s1(), s155()],
-    ["drawing.createSheet", "drawing", "Create and enable the same default native drawing sheet used by the Sheet Setup control. Refuses replacing an existing sheet implicitly.", ["configuration","view"], s1(), s155()],
-    ["drawing.replaceSheet", "drawing", "Edit the full structured native paper/frame/title-block/fields/revisions/scale/north-arrow sheet using the same native decoder as saved templates. Invalid subfields normalize to native defaults; inspect the returned candidate. expected_json prevents stale replacement.", ["configuration","view"], obj({ expected_json: s83(), content_json: s83(), enabled: bool() }), s155()],
-    ["drawing.clearSheet", "drawing", "Clear the active sheet through native reset behavior after verifying its identity; saved templates remain native library entries.", ["configuration","view"], obj({ expected_id: s19() }), s155()],
-    ["drawing.saveSheetTemplate", "drawing", "Save the active sheet as a native template; returns the actual native session template library.", ["configuration"], s125(), s155()],
-    ["drawing.sheetTemplate", "drawing", "Load or delete one exact native saved-sheet template through its existing handler.", ["configuration","view"], obj({ id: s19(), action: en("load", "delete") }), s155()],
+    ["drawing.sheets", "drawing", "Read native paper/frame/title-block/revision/scale-bar/north-arrow settings and saved template library.", ["read"], s1(), s157()],
+    ["drawing.createSheet", "drawing", "Create and enable the same default native drawing sheet used by the Sheet Setup control. Refuses replacing an existing sheet implicitly.", ["configuration","view"], s1(), s157()],
+    ["drawing.replaceSheet", "drawing", "Edit the full structured native paper/frame/title-block/fields/revisions/scale/north-arrow sheet using the same native decoder as saved templates. Invalid subfields normalize to native defaults; inspect the returned candidate. expected_json prevents stale replacement.", ["configuration","view"], obj({ expected_json: s83(), content_json: s83(), enabled: bool() }), s157()],
+    ["drawing.clearSheet", "drawing", "Clear the active sheet through native reset behavior after verifying its identity; saved templates remain native library entries.", ["configuration","view"], obj({ expected_id: s19() }), s157()],
+    ["drawing.saveSheetTemplate", "drawing", "Save the active sheet as a native template; returns the actual native session template library.", ["configuration"], s127(), s157()],
+    ["drawing.sheetTemplate", "drawing", "Load or delete one exact native saved-sheet template through its existing handler.", ["configuration","view"], obj({ id: s19(), action: en("load", "delete") }), s157()],
   ]),
   ...group("authoring-inspector", "inspectorOperations", [
-    ["authoring.defaults.read", "model", "Read the exact native per-kind dimensions, type/layer picks, profile choices, drawing modes and Room defaults.", ["read"], s1(), s122()],
-    ["authoring.type.create", "model", "Create a native element type through the Model inspector transaction. express_id=0 creates only the type; otherwise native typing and inherited layer-set behavior apply to that validated element.", ["model"], obj({ kind: s156(), Name: s133(), express_id: s29() }), s122(), {"needs":"model","policy":{"model":"native-reviewed"}}],
-    ["authoring.material.createAndAssign", "model", "Create and assign a material using the same native Model-inspector transaction, including supported color/category/description.", ["model"], obj({ express_id: s4(), Name: s133(), Color: s20(), Category: s157(), Description: s79() }), s122(), {"needs":"model","policy":{"model":"native-reviewed"}}],
+    ["authoring.defaults.read", "model", "Read the exact native per-kind dimensions, type/layer picks, profile choices, drawing modes and Room defaults.", ["read"], s1(), s124()],
+    ["authoring.type.create", "model", "Create a native element type through the Model inspector transaction. express_id=0 creates only the type; otherwise native typing and inherited layer-set behavior apply to that validated element.", ["model"], obj({ kind: s158(), Name: s135(), express_id: s29() }), s124(), {"needs":"model","policy":{"model":"native-reviewed"}}],
+    ["authoring.material.createAndAssign", "model", "Create and assign a material using the same native Model-inspector transaction, including supported color/category/description.", ["model"], obj({ express_id: s4(), Name: s135(), Color: s20(), Category: s159(), Description: s79() }), s124(), {"needs":"model","policy":{"model":"native-reviewed"}}],
     ["authoring.defaults.dimension", "model", "Set one existing native default dimension in metres, preserving the command HUD/inspector’s shared state.", ["configuration"], obj({
-      kind: s156(),
+      kind: s158(),
       field: s40(),
       metres: { type: "number", minimum: -1000000, maximum: 1000000 },
-      expected_defaults: s132()
-    }), s122()],
+      expected_defaults: s134()
+    }), s124()],
     ["authoring.defaults.drawing", "model", "Set all native drawing modes/alignment/top/chain/class defaults after inspecting their exact snapshot.", ["configuration"], obj({
       wallAlign: en("left", "centre", "right"),
       wallTop: en("storeyAbove", "fixed"),
       chain: bool(),
-      slabMode: s158(),
-      spaceMode: s158(),
+      slabMode: s160(),
+      spaceMode: s160(),
       slabClass: en("slab", "roof", "plate"),
       beamClass: en("beam", "member"),
-      expected_defaults: s132()
-    }), s122()],
-    ["authoring.defaults.profile", "model", "Set a native cross-section choice using the same canonical profile parser and native per-kind dimension storage. profile_json is a ProfileSection in metres (Type plus exact EXPRESS dimension names).", ["configuration"], obj({ owner: en("column", "beam", "member"), profile_json: s67(), expected_defaults: s132() }), s122()],
+      expected_defaults: s134()
+    }), s124()],
+    ["authoring.defaults.profile", "model", "Set a native cross-section choice using the same canonical profile parser and native per-kind dimension storage. profile_json is a ProfileSection in metres (Type plus exact EXPRESS dimension names).", ["configuration"], obj({ owner: en("column", "beam", "member"), profile_json: s67(), expected_defaults: s134() }), s124()],
     ["authoring.defaults.room", "model", "Set the Room tool’s native minimum area, name pattern, exact PredefinedType and ObjectType defaults.", ["configuration"], obj({
-      minArea: s143(),
-      namePattern: s133(),
+      minArea: s145(),
+      namePattern: s135(),
       PredefinedType: s40(),
-      ObjectType: s157(),
-      expected_defaults: s132()
-    }), s122()],
+      ObjectType: s159(),
+      expected_defaults: s134()
+    }), s124()],
     ["authoring.defaults.pick", "model", "Set or clear the current model’s exact native default type/layer-set pick for one construction kind. express_id=0 clears; cross-model/incorrect IFC classes are refused.", ["configuration"], obj({
-      kind: s156(),
+      kind: s158(),
       channel: en("type", "layers"),
       express_id: s29(),
-      expected_defaults: s132()
-    }), s122(), {"needs":"model"}],
+      expected_defaults: s134()
+    }), s124(), {"needs":"model"}],
   ]),
   ...group("authoring-placement-files", "placementFileOperations", [
-    ["placement.manifest.export", "placement", "Export the native placement manifest with source hashes, instance IDs, frame identity, rotation pivots and locks. Metres, engineering Z-up.", ["artifact"], s1(), s130(), {"policy":{"artifact":"native-export"}}],
+    ["placement.manifest.export", "placement", "Export the native placement manifest with source hashes, instance IDs, frame identity, rotation pivots and locks. Metres, engineering Z-up.", ["artifact"], s1(), s132(), {"policy":{"artifact":"native-export"}}],
     ["placement.manifest.import", "placement", "Import the complete native manifest atomically, with explicit source-instance bindings for ambiguous copies. Preserves native frame/source mismatch and rotation refusals.", ["view","configuration"], obj({
-      content: s111(),
+      content: s113(),
       placement_revision: s29(),
       bindings: {
         type: "array",
         maxItems: 1000,
-        items: obj({ saved_instance_id: s159(), model_id: s159() })
+        items: obj({ saved_instance_id: s161(), model_id: s161() })
       }
-    }, ["content","bindings","placement_revision"]), s122()],
+    }, ["content","bindings","placement_revision"]), s124()],
   ]),
   ...group("authoring-properties", "propertyInspectorOperations", [
-    ["properties.inherited.read", "properties", "Read native occurrence and inherited type property sets, with an exact snapshot for lossless occurrence overrides.", ["read"], s92(), s122(), {"needs":"model"}],
+    ["properties.inherited.read", "properties", "Read native occurrence and inherited type property sets, with an exact snapshot for lossless occurrence overrides.", ["read"], s92(), s124(), {"needs":"model"}],
     ["properties.add", "properties", "Add native scalar properties using the exact Properties/bSDD shared handler. Inherited-only sets carry forward their type values; non-copyable complex or explicitly-unitized inherited values are refused. One native transaction/Undo.", ["model"], obj({
       express_id: s4(),
       pset: s19(),
@@ -1712,36 +1747,36 @@ export const operationContracts: readonly OperationContract[] = [
           type: { type: "integer", enum: [0, 1, 2, 3, 4, 5, 6, 7] }
         })
       }
-    }, ["express_id","pset","properties","expected_properties"]), s122(), {"needs":"model","policy":{"model":"native-reviewed"}}],
+    }, ["express_id","pset","properties","expected_properties"]), s124(), {"needs":"model","policy":{"model":"native-reviewed"}}],
     ["properties.reassignClass", "properties", "Reassign the exact element IFC class/PredefinedType using the native Properties writer inside one rollback-capable transaction. expected_class guards against a concurrent retype; native keyword/export constraints remain authoritative.", ["model"], obj({
       express_id: s4(),
       IfcClass: { type: "string", pattern: "^Ifc[A-Za-z][A-Za-z0-9_]*$", maxLength: 200 },
       PredefinedType: s88(),
       expected_class: s19()
-    }), s122(), {"needs":"model","policy":{"model":"native-reviewed"}}],
+    }), s124(), {"needs":"model","policy":{"model":"native-reviewed"}}],
   ]),
   ...group("ids-rule-interchange", "ruleInterchangeOperations", [
-    ["validation.rules.importIds", "validation", "Convert IDS to native information rules through the exact IDS-to-rules converter, preserving converted/refused/notes diagnostics, then stage the resulting draft. Does not pretend unrepresentable IDS facets converted.", ["configuration"], obj({ xml: s61(), definition_revision: s29() }), s122()],
-    ["validation.rules.export", "validation", "Export canonical rules JSON or convert representable rules to IDS using the same native converter and effective-model/unit targets as the panel. Returns explicit refused-rule diagnostics and an artifact only when native conversion produced output.", ["artifact"], obj({ rules_json: s61(), format: en("json", "ids") }), s122(), {"policy":{"artifact":"native-export"}}],
+    ["validation.rules.importIds", "validation", "Convert IDS to native information rules through the exact IDS-to-rules converter, preserving converted/refused/notes diagnostics, then stage the resulting draft. Does not pretend unrepresentable IDS facets converted.", ["configuration"], obj({ xml: s61(), definition_revision: s29() }), s124()],
+    ["validation.rules.export", "validation", "Export canonical rules JSON or convert representable rules to IDS using the same native converter and effective-model/unit targets as the panel. Returns explicit refused-rule diagnostics and an artifact only when native conversion produced output.", ["artifact"], obj({ rules_json: s61(), format: en("json", "ids") }), s124(), {"policy":{"artifact":"native-export"}}],
   ]),
   ...group("analytics-schedule-playback", "analyticsSchedulePlaybackOperations", [
     ["schedule.play", "gantt", "Play the native 4D timeline and overlay through the same single clock/runtime as the panel. Await the requested simulated time, native pause, cancellation, source replacement or bounded real-time expiry; never treat starting playback as completion.", ["view","configuration"], obj({ until: num(), max_real_seconds: { type: "number", minimum: 0.1, maximum: 120 } }), obj({ state: en("succeeded", "cancelled", "failed"), time: num(), reason: s55() }), {"needs":"model"}],
-    ["schedule.workCalendarPlayback", "gantt", "Set the native playback work-calendar switch.", ["configuration"], s160(), s160()],
+    ["schedule.workCalendarPlayback", "gantt", "Set the native playback work-calendar switch.", ["configuration"], s162(), s162()],
   ]),
   ...group("authoring-bsdd", "bsddOperations", [
-    ["properties.bsdd.search", "properties", "Search live bSDD classes/dictionaries using the canonical native provider. Uses the host's native bSDD provider and its rate-limit/error contract. Requests send search terms/class names, never IFC model content. Cancellation suppresses the result; the provider's admitted HTTP call may settle.", ["network"], s76(), s145(), {"features":["privacy.third-party"],"implementation":"sdk","policy":{"network":"native-provider"}}],
-    ["properties.bsdd.class", "properties", "Inspect a canonical bSDD class and its property definitions, allowed values and units. Uses the host's native bSDD provider and its rate-limit/error contract. Requests send search terms/class names, never IFC model content. Cancellation suppresses the result; the provider's admitted HTTP call may settle.", ["network"], s161(), s145(), {"features":["privacy.third-party"],"implementation":"sdk","policy":{"network":"native-provider"}}],
-    ["properties.bsdd.property_sets", "properties", "Inspect complete canonical bSDD property-set groups for a class. Uses the host's native bSDD provider and its rate-limit/error contract. Requests send search terms/class names, never IFC model content. Cancellation suppresses the result; the provider's admitted HTTP call may settle.", ["network"], s161(), s145(), {"features":["privacy.third-party"],"implementation":"sdk","policy":{"network":"native-provider"}}],
-    ["properties.bsdd.match", "properties", "Find bSDD classification candidates for the validated model-qualified entity class through the existing native matching service. Uses the host's native bSDD provider and its rate-limit/error contract. Requests send search terms/class names, never IFC model content. Cancellation suppresses the result; the provider's admitted HTTP call may settle.", ["network"], s92(), s145(), {"features":["privacy.third-party"],"needs":"model","implementation":"sdk","policy":{"network":"native-provider"}}],
+    ["properties.bsdd.search", "properties", "Search live bSDD classes/dictionaries using the canonical native provider. Uses the host's native bSDD provider and its rate-limit/error contract. Requests send search terms/class names, never IFC model content. Cancellation suppresses the result; the provider's admitted HTTP call may settle.", ["network"], s76(), s147(), {"features":["privacy.third-party"],"implementation":"sdk","policy":{"network":"native-provider"}}],
+    ["properties.bsdd.class", "properties", "Inspect a canonical bSDD class and its property definitions, allowed values and units. Uses the host's native bSDD provider and its rate-limit/error contract. Requests send search terms/class names, never IFC model content. Cancellation suppresses the result; the provider's admitted HTTP call may settle.", ["network"], s163(), s147(), {"features":["privacy.third-party"],"implementation":"sdk","policy":{"network":"native-provider"}}],
+    ["properties.bsdd.property_sets", "properties", "Inspect complete canonical bSDD property-set groups for a class. Uses the host's native bSDD provider and its rate-limit/error contract. Requests send search terms/class names, never IFC model content. Cancellation suppresses the result; the provider's admitted HTTP call may settle.", ["network"], s163(), s147(), {"features":["privacy.third-party"],"implementation":"sdk","policy":{"network":"native-provider"}}],
+    ["properties.bsdd.match", "properties", "Find bSDD classification candidates for the validated model-qualified entity class through the existing native matching service. Uses the host's native bSDD provider and its rate-limit/error contract. Requests send search terms/class names, never IFC model content. Cancellation suppresses the result; the provider's admitted HTTP call may settle.", ["network"], s92(), s147(), {"features":["privacy.third-party"],"needs":"model","implementation":"sdk","policy":{"network":"native-provider"}}],
   ]),
   ...group("hierarchy", "hierarchyOperations", [
-    ["basket.read", "hierarchy", "Read up to the first 1000 native basket and hierarchy-source refs with exact total counts.", ["read"], s1(), s162()],
-    ["basket.replace", "hierarchy", "Replace basket and native isolation, preserving visibility ownership.", ["view"], s5(), s162(), {"needs":"model"}],
-    ["basket.add", "hierarchy", "Add validated entities to basket and update native isolation.", ["view"], s5(), s162(), {"needs":"model"}],
-    ["basket.remove", "hierarchy", "Remove validated entities from basket and update native isolation.", ["view"], s5(), s162(), {"needs":"model"}],
-    ["basket.hierarchySource", "hierarchy", "Set the hierarchy-derived basket source to validated model entities.", ["view"], s5(), s162(), {"needs":"model"}],
-    ["basket.clear", "hierarchy", "Clear native basket and its owned isolation.", ["view"], s1(), s162()],
-    ["basket.show", "hierarchy", "Restore native isolation from the existing basket.", ["view"], s1(), s162()],
+    ["basket.read", "hierarchy", "Read up to the first 1000 native basket and hierarchy-source refs with exact total counts.", ["read"], s1(), s164()],
+    ["basket.replace", "hierarchy", "Replace basket and native isolation, preserving visibility ownership.", ["view"], s5(), s164(), {"needs":"model"}],
+    ["basket.add", "hierarchy", "Add validated entities to basket and update native isolation.", ["view"], s5(), s164(), {"needs":"model"}],
+    ["basket.remove", "hierarchy", "Remove validated entities from basket and update native isolation.", ["view"], s5(), s164(), {"needs":"model"}],
+    ["basket.hierarchySource", "hierarchy", "Set the hierarchy-derived basket source to validated model entities.", ["view"], s5(), s164(), {"needs":"model"}],
+    ["basket.clear", "hierarchy", "Clear native basket and its owned isolation.", ["view"], s1(), s164()],
+    ["basket.show", "hierarchy", "Restore native isolation from the existing basket.", ["view"], s1(), s164()],
     ["model.activate", "hierarchy", "Activate the explicit model using the native model switch action.", ["view"], s1(), s8(), {"needs":"model"}],
     ["model.unload", "hierarchy", "Unload the explicit model through native teardown only when it has no unexported changes. Native discard confirmation remains required for edited models.", ["view"], s1(), s8(), {"needs":"model"}],
     ["model.visibility", "hierarchy", "Set whole-model native visibility for the explicit model.", ["view"], obj({ visible: bool() }), s8(), {"needs":"model"}],
@@ -1796,7 +1831,7 @@ export const operationContracts: readonly OperationContract[] = [
     }), {"features":["export.files"],"policy":{"artifact":"native-export"}}],
   ]),
   ...group("analytics-drawing-export", "analyticsDrawingExportOperations", [
-    ["drawing.export", "drawing", "Await the real native composed drawing SVG/DXF/PDF producers shared with the toolbar, including native sheet/raw behavior, references, dimensions, markups, scan outlines, style and DXF CRS/encoding. Works with the panel closed; returns actual artifact bytes and explicit format limitations/warnings.", ["read","artifact"], obj({ format: en("svg", "dxf", "pdf"), use_display_scale: bool(), scale: s143() }), obj({ artifact: s100(), warnings: s21(), omitted_other_cut_dimensions: s29() }), {"policy":{"artifact":"native-export"}}],
+    ["drawing.export", "drawing", "Await the real native composed drawing SVG/DXF/PDF producers shared with the toolbar, including native sheet/raw behavior, references, dimensions, markups, scan outlines, style and DXF CRS/encoding. Works with the panel closed; returns actual artifact bytes and explicit format limitations/warnings.", ["read","artifact"], obj({ format: en("svg", "dxf", "pdf"), use_display_scale: bool(), scale: s145() }), obj({ artifact: s100(), warnings: s21(), omitted_other_cut_dimensions: s29() }), {"policy":{"artifact":"native-export"}}],
   ]),
   ...group("analytics-chart-report", "analyticsChartReportOperations", [
     ["charts.exportReport", "charts", "Await all native chart datasets/filters, real multi-chart report PDF, optional restored viewport captures and native report setup persistence. Exposes the actual Report dialog paper/orientation/title-block/snapshot controls without mounting it.", ["read","artifact","configuration","view"], obj({
@@ -1815,19 +1850,19 @@ export const operationContracts: readonly OperationContract[] = [
     }), {"policy":{"artifact":"native-export"}}],
   ]),
   ...group("sections-native", "nativeSectionOperations", [
-    ["section.nativeState", "viewport", "Read native cardinal/custom/box cuts, named planes, cap appearance, gizmos and pending Undo state. native_json follows the native SectionPlane snapshot.", ["read"], s1(), s122(), {"features":["tools.section"]}],
-    ["section.box", "viewport", "Install a numerical native section box, replacing the custom-plane mode. Coordinates are renderer Y-up metres. Uses native section actions and undo ownership.", ["view"], obj({ min: s35(), max: s35() }), s122(), {"features":["tools.section"]}],
-    ["section.facePlane", "viewport", "Install a numerical face plane through the native face-pick commit policy, including its native inset and kept-side semantics. Coordinates are renderer Y-up metres. Uses native section actions and undo ownership.", ["view"], obj({ normal: s35(), point: s35() }), s122(), {"features":["tools.section"]}],
-    ["section.customDistance", "viewport", "Move the current native custom plane by its signed distance. Refuses cardinal/box mode. Coordinates are renderer Y-up metres. Uses native section actions and undo ownership.", ["view"], obj({ distance: num() }), s122(), {"features":["tools.section"]}],
+    ["section.nativeState", "viewport", "Read native cardinal/custom/box cuts, named planes, cap appearance, gizmos and pending Undo state. native_json follows the native SectionPlane snapshot.", ["read"], s1(), s124(), {"features":["tools.section"]}],
+    ["section.box", "viewport", "Install a numerical native section box, replacing the custom-plane mode. Coordinates are renderer Y-up metres. Uses native section actions and undo ownership.", ["view"], obj({ min: s35(), max: s35() }), s124(), {"features":["tools.section"]}],
+    ["section.facePlane", "viewport", "Install a numerical face plane through the native face-pick commit policy, including its native inset and kept-side semantics. Coordinates are renderer Y-up metres. Uses native section actions and undo ownership.", ["view"], obj({ normal: s35(), point: s35() }), s124(), {"features":["tools.section"]}],
+    ["section.customDistance", "viewport", "Move the current native custom plane by its signed distance. Refuses cardinal/box mode. Coordinates are renderer Y-up metres. Uses native section actions and undo ownership.", ["view"], obj({ distance: num() }), s124(), {"features":["tools.section"]}],
     ["section.managePlane", "viewport", "Activate, rename, duplicate, enable cutting or show the gizmo of one exact existing native plane. Coordinates are renderer Y-up metres. Uses native section actions and undo ownership.", ["view"], obj({
       id: s19(),
       action: en("activate", "rename", "duplicate", "cutting", "gizmo"),
       name: { type: "string", minLength: 1, maxLength: 200, nullable: true },
       enabled: { type: "boolean", nullable: true }
-    }, ["id","action"]), s122(), {"features":["tools.section"]}],
+    }, ["id","action"]), s124(), {"features":["tools.section"]}],
     ["section.capStyle", "viewport", "Patch the native cut-cap appearance through its shared persisted style action. Browser persistence is best effort. Coordinates are renderer Y-up metres. Uses native section actions and undo ownership.", ["view"], obj({
-      fillColor: s163(),
-      strokeColor: s163(),
+      fillColor: s165(),
+      strokeColor: s165(),
       pattern: {
         type: "string",
         enum: [
@@ -1844,12 +1879,12 @@ export const operationContracts: readonly OperationContract[] = [
       },
       fillMode: { type: "string", enum: ["uniform", "element"], nullable: true },
       spacingPx: { type: "number", minimum: 2, maximum: 1000, nullable: true },
-      angleRad: s164(),
-      secondaryAngleRad: s164(),
+      angleRad: s166(),
+      secondaryAngleRad: s166(),
       widthPx: { type: "number", minimum: 1, maximum: 100, nullable: true }
-    }, []), s122(), {"features":["tools.section"]}],
-    ["section.display", "viewport", "Set native cap and outline visibility. Coordinates are renderer Y-up metres. Uses native section actions and undo ownership.", ["view"], obj({ cap: bool(), outlines: bool() }), s122(), {"features":["tools.section"]}],
-    ["section.history", "viewport", "Undo/dismiss the native last section change or clear cutting planes through native history. Coordinates are renderer Y-up metres. Uses native section actions and undo ownership.", ["view"], obj({ action: en("undo", "dismiss", "clear") }), s122(), {"features":["tools.section"]}],
+    }, []), s124(), {"features":["tools.section"]}],
+    ["section.display", "viewport", "Set native cap and outline visibility. Coordinates are renderer Y-up metres. Uses native section actions and undo ownership.", ["view"], obj({ cap: bool(), outlines: bool() }), s124(), {"features":["tools.section"]}],
+    ["section.history", "viewport", "Undo/dismiss the native last section change or clear cutting planes through native history. Coordinates are renderer Y-up metres. Uses native section actions and undo ownership.", ["view"], obj({ action: en("undo", "dismiss", "clear") }), s124(), {"features":["tools.section"]}],
   ]),
   ...group("annotations", "annotationOperations", [
     ["annotations.read", "viewport", "Read a bounded page of native annotation records, including attribution, timestamps and model/entity anchors. Pass next_offset and page_revision to continue.", ["read"], obj({
@@ -1857,31 +1892,31 @@ export const operationContracts: readonly OperationContract[] = [
       page_revision: s43(),
       limit: { type: "integer", minimum: 1, maximum: 100, nullable: true }
     }, []), obj({ total: int(), next_offset: s99(), page_revision: str(), records: s21() })],
-    ["annotations.create", "viewport", "Create a numerical free-space native annotation, preserving any already-open human draft. Pins use renderer Y-up metres and native best-effort browser persistence. Native collaboration mirroring and role checks remain authoritative.", ["configuration","network"], obj({ position: s35(), note: s72() }), s165(), {"features":["tools.annotate"],"policy":{"network":"native-provider"}}],
-    ["annotations.createAnchored", "viewport", "Create a numerical native annotation anchored to one validated entity of the explicit model. Pins use renderer Y-up metres and native best-effort browser persistence. Native collaboration mirroring and role checks remain authoritative.", ["configuration","network"], obj({ position: s35(), note: s72(), express_id: s4() }), s165(), {"features":["tools.annotate"],"needs":"model","policy":{"network":"native-provider"}}],
+    ["annotations.create", "viewport", "Create a numerical free-space native annotation, preserving any already-open human draft. Pins use renderer Y-up metres and native best-effort browser persistence. Native collaboration mirroring and role checks remain authoritative.", ["configuration","network"], obj({ position: s35(), note: s72() }), s167(), {"features":["tools.annotate"],"policy":{"network":"native-provider"}}],
+    ["annotations.createAnchored", "viewport", "Create a numerical native annotation anchored to one validated entity of the explicit model. Pins use renderer Y-up metres and native best-effort browser persistence. Native collaboration mirroring and role checks remain authoritative.", ["configuration","network"], obj({ position: s35(), note: s72(), express_id: s4() }), s167(), {"features":["tools.annotate"],"needs":"model","policy":{"network":"native-provider"}}],
     ["annotations.manage", "viewport", "Edit/delete/select an exact unchanged annotation via its native action; expected_json must match a previously read annotation record. Pins use renderer Y-up metres and native best-effort browser persistence. Native collaboration mirroring and role checks remain authoritative.", ["configuration","network"], obj({
       id: s19(),
       expected_json: s65(),
       action: en("edit", "delete", "select"),
       note: { type: "string", maxLength: 2000, nullable: true }
-    }, ["id","expected_json","action"]), s165(), {"features":["tools.annotate"],"policy":{"network":"native-provider"}}],
+    }, ["id","expected_json","action"]), s167(), {"features":["tools.annotate"],"policy":{"network":"native-provider"}}],
   ]),
   ...group("analytics-measurement-settings", "analyticsMeasurementSettingOperations", [
-    ["measurements.settings", "measurements", "Read native gesture/angle/snap/geo/visibility settings and the last numerical point placement.", ["read"], s1(), s166()],
+    ["measurements.settings", "measurements", "Read native gesture/angle/snap/geo/visibility settings and the last numerical point placement.", ["read"], s1(), s168()],
     ["measurements.configure", "measurements", "Apply actual native measurement mode/angle-family/snap/geo-readout/visibility controls. Mode changes use native gesture reset; geo readout requires a native anchor map conversion.", ["view","configuration"], obj({
       mode: en("drag", "polyline", "angle", "radius", "point"),
       angle_kind: en("points", "edges", "faces"),
       snap: bool(),
       geo_readout: bool(),
       visible: bool()
-    }), s166()],
-    ["measurements.placePoint", "measurements", "Place the native Point-mode readout at an explicit renderer Y-up metre coordinate, with native placement identity and reference offsets.", ["view"], s37(), s166()],
-    ["measurements.angleEdges", "measurements", "Complete a native edge-pair angle from four explicit renderer Y-up metre picks (two endpoints per edge).", ["view"], obj({ points: { type: "array", items: s35(), minItems: 4, maxItems: 4 } }), s167()],
-    ["measurements.angleFaces", "measurements", "Complete a native face-normal angle from two explicit picks and two renderer-frame normals. Native degenerate/parallel outcomes remain explicit.", ["view"], obj({ points: s168(), normals: s168() }), s167()],
+    }), s168()],
+    ["measurements.placePoint", "measurements", "Place the native Point-mode readout at an explicit renderer Y-up metre coordinate, with native placement identity and reference offsets.", ["view"], s37(), s168()],
+    ["measurements.angleEdges", "measurements", "Complete a native edge-pair angle from four explicit renderer Y-up metre picks (two endpoints per edge).", ["view"], obj({ points: { type: "array", items: s35(), minItems: 4, maxItems: 4 } }), s169()],
+    ["measurements.angleFaces", "measurements", "Complete a native face-normal angle from two explicit picks and two renderer-frame normals. Native degenerate/parallel outcomes remain explicit.", ["view"], obj({ points: s170(), normals: s170() }), s169()],
     ["measurements.readouts", "measurements", "Derive the exact native distance components/inclination, angle/radius outcomes and local/world IFC or authored map coordinates for placed points. Infinite vertical slope is represented explicitly by percent_unbounded and a null numeric percent.", ["read"], s1(), obj({ distances: s51(), angles: s51(), radii: s51(), point: s106() })],
   ]),
   ...group("analytics-appearance-settings", "analyticsAppearanceSettingOperations", [
-    ["appearance.configureDraft", "appearance", "Configure the native source/model/selection/class/type/Rules-filter scope and every UV/planar/box mapping setting in the same saved draft consumed by the panel. preview_enabled requests native auto-preview; use appearance.preview to await an immutable candidate.", ["configuration","view"], obj({ source_id: s19(), scope_json: s169(), settings: s141(), preview_enabled: bool() }), obj({
+    ["appearance.configureDraft", "appearance", "Configure the native source/model/selection/class/type/Rules-filter scope and every UV/planar/box mapping setting in the same saved draft consumed by the panel. preview_enabled requests native auto-preview; use appearance.preview to await an immutable candidate.", ["configuration","view"], obj({ source_id: s19(), scope_json: s171(), settings: s143(), preview_enabled: bool() }), obj({
       model_id: str(),
       source_id: str(),
       scope: s28(),
@@ -1892,50 +1927,50 @@ export const operationContracts: readonly OperationContract[] = [
   ...group("analytics-drawing-settings", "analyticsDrawingSettingOperations", [
     ["drawing.overrideLibrary", "drawing", "Read native graphic presets/custom rules and active override settings.", ["read"], s1(), obj({ presets: s51(), rules: s51(), active_preset: s55(), enabled: bool() })],
     ["drawing.configureOverrides", "drawing", "Set the actual native graphic preset and override-enable controls; the empty picker value clears the preset.", ["configuration","view"], obj({ preset_id: s45(), enabled: bool() }), s8()],
-    ["drawing.upsertOverrideRule", "drawing", "Add/edit a complete native graphic criterion/style rule with closed runtime validation, bounded compound criteria and an expected rule snapshot conflict check.", ["configuration","view"], obj({ expected_json: s169(), rule_json: s169() }), s8()],
+    ["drawing.upsertOverrideRule", "drawing", "Add/edit a complete native graphic criterion/style rule with closed runtime validation, bounded compound criteria and an expected rule snapshot conflict check.", ["configuration","view"], obj({ expected_json: s171(), rule_json: s171() }), s8()],
     ["drawing.deleteOverrideRule", "drawing", "Delete one exact native custom graphic rule.", ["configuration","view"], s18(), s8()],
     ["drawing.configureProjection", "drawing", "Configure every native construction-projection/depth, scan band/export/outline and print-preview setting used by the drawing runtime and exporters.", ["configuration","view"], obj({
       automatic_projection: bool(),
       projection_enabled: bool(),
       automatic_depth: bool(),
-      depth_metres: s170(),
+      depth_metres: s109(),
       scan_enabled: bool(),
-      scan_thickness_metres: s143(),
-      scan_opacity: s114(),
+      scan_thickness_metres: s145(),
+      scan_opacity: s116(),
       scan_export: bool(),
       outline_enabled: bool(),
-      outline_gap_metres: s143(),
+      outline_gap_metres: s145(),
       print_preview: bool()
     }), s8()],
     ["drawing.configureDxfUnderlay", "drawing", "Configure native reference visibility/3D visibility/opacity/map-coordinate mode, drawing-metre placement/rotation/scale and exact known layer visibility. Validate every layer before applying native actions.", ["configuration","view"], obj({
       id: s19(),
       visible: bool(),
       visible_3d: bool(),
-      opacity: s114(),
+      opacity: s116(),
       map_coordinates: bool(),
-      placement: obj({ offsetX: s12(), offsetY: s12(), rotationDeg: s144(), scale: s143() }),
+      placement: obj({ offsetX: s12(), offsetY: s12(), rotationDeg: s146(), scale: s145() }),
       layers: { type: "array", maxItems: 2000, items: obj({ name: s65(), visible: bool() }) }
     }), s8()],
     ["drawing.deleteDxfUnderlay", "drawing", "Remove one exact native DXF reference through the existing handler.", ["configuration","view"], s18(), s8()],
   ]),
   ...group("clash-native", "nativeClashOperations", [
-    ["clash.state", "clash", "Read native clash settings/presets/exclusions/reviews, exact stale-state signatures, run progress and focus-solid status. Does not gather geometry.", ["read"], s1(), s122()],
-    ["clash.results", "clash", "Read a bounded page of complete native clash pairs and durable review annotations. Pass next_offset and page_revision to continue.", ["read"], obj({ offset: s29(), page_revision: s43(), limit: s115(), run_seq: s29() }, ["offset","limit","run_seq"]), s122()],
+    ["clash.state", "clash", "Read native clash settings/presets/exclusions/reviews, exact stale-state signatures, run progress and focus-solid status. Does not gather geometry.", ["read"], s1(), s124()],
+    ["clash.results", "clash", "Read a bounded page of complete native clash pairs and durable review annotations. Pass next_offset and page_revision to continue.", ["read"], obj({ offset: s29(), page_revision: s43(), limit: s117(), run_seq: s29() }, ["offset","limit","run_seq"]), s124()],
     ["clash.run", "clash", "Run the actual native federated Clash workflow and publish its native panel result: all, matrix, preset, duplicates or exact recorded rerun. Native model/tag/filter/exclusion/placement/run-epoch guards remain active. Completes after detection; cancellation aborts the native engine.", ["configuration"], obj({
       kind: en("all", "matrix", "preset", "duplicates", "rerun"),
       preset_id: s45(),
-      expected_model_ids: { type: "array", maxItems: 100, uniqueItems: true, items: s126() },
+      expected_model_ids: { type: "array", maxItems: 100, uniqueItems: true, items: s128() },
       expected_settings: s57()
-    }), s122()],
+    }), s124()],
     ["clash.action", "clash", "Use native clash cancellation/clear/highlight/solid invalidation handlers. Clear retains durable review/exclusion settings, matching the panel.", ["view"], obj({
       action: en("cancel", "clear", "highlightAll", "clearHighlight", "invalidateSolid", "resetSettings")
-    }), s122()],
+    }), s124()],
     ["clash.focus", "clash", "Focus an exact native pair, one side or a group with native federation/ref/visibility ownership and latest-solid guards. Pair solid computation is dispatched; inspect clash.state for its actual outcome.", ["view"], obj({
       clash_ids: { type: "array", minItems: 1, maxItems: 1000, uniqueItems: true, items: s19() },
       run_seq: s29(),
       mode: s102(),
       element: en("pair", "a", "b")
-    }), s122(), {"completion":"dispatched"}],
+    }), s124(), {"completion":"dispatched"}],
   ]),
   ...group("clash-native-settings", "clashSettingsOperations", [
     ["clash.viewSettings", "clash", "Set native sort/touching/review-status filters, focus mode and region-box display. Use expected_view_settings from clash.state to guard the review filter too. Legacy callers may send expected_settings. If both are supplied, expected_view_settings takes precedence. These change presentation, not detection results.", ["configuration"], {
@@ -1945,9 +1980,9 @@ export const operationContracts: readonly OperationContract[] = [
         hideTouching: bool(),
         focusMode: s102(),
         showRegionBox: bool(),
-        statusFilter: { type: "array", maxItems: 3, uniqueItems: true, items: s171() },
-        expected_settings: s172(),
-        expected_view_settings: s172()
+        statusFilter: { type: "array", maxItems: 3, uniqueItems: true, items: s172() },
+        expected_settings: s173(),
+        expected_view_settings: s173()
       },
       required: ["sortBy", "hideTouching", "focusMode", "showRegionBox", "statusFilter"],
       anyOf: [
@@ -1955,16 +1990,16 @@ export const operationContracts: readonly OperationContract[] = [
         { properties: { expected_view_settings: str() }, required: ["expected_view_settings"] }
       ],
       additionalProperties: false
-    }, s122()],
-    ["clash.settings.write", "clash", "Set the complete canonical native detection settings in one native durable flavor transaction. Unknown fields or normalization changes are refused; settings_json uses ClashGlobalSettings. Inspect clash.state first.", ["configuration"], obj({ settings_json: s67(), expected_settings: s67() }), s122()],
+    }, s124()],
+    ["clash.settings.write", "clash", "Set the complete canonical native detection settings in one native durable flavor transaction. Unknown fields or normalization changes are refused; settings_json uses ClashGlobalSettings. Inspect clash.state first.", ["configuration"], obj({ settings_json: s67(), expected_settings: s67() }), s124()],
     ["clash.presets.write", "clash", "Create/edit/delete/enable/reset/import native rule presets, including side set/model-tag filters. Preserves built-in protections, validation, storage rollback and all SaveResult refusals. preset_json for create/update is a canonical stored ClashPreset; import is a native exported JSON file.", ["configuration"], obj({
       action: en("create", "update", "delete", "enabled", "reset", "import"),
       id: s45(),
       preset_json: s61(),
       enabled: bool(),
       expected_presets: s61()
-    }), s122()],
-    ["clash.review", "clash", "Write the supplied native clash review status/comment under its durable review key, preserving native persistence refusal.", ["configuration"], obj({ clash_id: s19(), run_seq: s29(), status: s171(), comment: s57() }), s122()],
+    }), s124()],
+    ["clash.review", "clash", "Write the supplied native clash review status/comment under its durable review key, preserving native persistence refusal.", ["configuration"], obj({ clash_id: s19(), run_seq: s29(), status: s172(), comment: s57() }), s124()],
     ["clash.exclusions.write", "clash", "Create native type-any/type-pair/element-pair exclusions from exact current findings, or remove/toggle/clear. Native derivation recomputes filtered results/groups/counts without rerunning geometry; durable IDs use native factories.", ["configuration"], obj({
       action: en("typeAny", "typePair", "elementPair", "remove", "enabled", "clear"),
       clash_id: s45(),
@@ -1973,10 +2008,10 @@ export const operationContracts: readonly OperationContract[] = [
       id: s63(),
       enabled: bool(),
       expected_exclusions: s61()
-    }), s122()],
+    }), s124()],
   ]),
   ...group("clash-native-exports", "clashExportOperations", [
-    ["clash.export", "clash", "Export the exact current native CSV table or rule preset JSON through the existing panel writer into a host-owned artifact. No immediate browser download.", ["artifact"], obj({ kind: en("csv", "presets"), run_seq: s29() }), s122(), {"policy":{"artifact":"native-export"}}],
+    ["clash.export", "clash", "Export the exact current native CSV table or rule preset JSON through the existing panel writer into a host-owned artifact. No immediate browser download.", ["artifact"], obj({ kind: en("csv", "presets"), run_seq: s29() }), s124(), {"policy":{"artifact":"native-export"}}],
     ["clash.exportBcf", "clash", "Export the native grouped BCF report with severity/finding scope, a cap on finding topics, an extra overflow topic when truncated, and optional native snapshots. Uses the same shared exporter as ClashPanel. Cancellation suppresses publication; a snapshot already capturing may settle.", ["artifact"], obj({
       run_seq: s29(),
       groupBy: en("cluster", "rule", "typePair", "element"),
@@ -1989,38 +2024,38 @@ export const operationContracts: readonly OperationContract[] = [
       },
       includeSnapshots: bool(),
       maxTopics: s104(),
-      clash_ids: s173()
-    }), s122(), {"policy":{"artifact":"native-export"}}],
+      clash_ids: s174()
+    }), s124(), {"policy":{"artifact":"native-export"}}],
   ]),
   ...group("clash-native-review", "clashReviewOperations", [
     ["clash.groups.library", "clash", "Select an exact native manual-group workspace or retry/restore its native durable library. Preserves the native default empty workspace and storage refusal semantics.", ["configuration"], obj({
       action: en("select", "retry", "restore"),
       workspace_id: s45(),
-      expected_library: s129()
-    }), s122()],
-    ["clash.groups.read", "clash", "Read native durable manual-group workspaces (entries, one page at a time: pass next_offset as offset with the page_revision of the previous page until next_offset is null; a list that changed in between is refused, so read again from 0), active population and save state. expected_library is the revision of the whole library and its active workspace, also the expected_groups of clash.drafts.create. status summarizes the whole library (phase, recovered, entry_count, counts by save state) and maps the ids on this page to their save states; save states of removed entries page after the entries.", ["read"], s128(), s122()],
+      expected_library: s131()
+    }), s124()],
+    ["clash.groups.read", "clash", "Read native durable manual-group workspaces (entries, one page at a time: pass next_offset as offset with the page_revision of the previous page until next_offset is null; a list that changed in between is refused, so read again from 0), active population and save state. expected_library is the revision of the whole library and its active workspace, also the expected_groups of clash.drafts.create. status summarizes the whole library (phase, recovered, entry_count, counts by save state) and maps the ids on this page to their save states; save states of removed entries page after the entries.", ["read"], s130(), s124()],
     ["clash.groups.evidence", "clash", "Read canonical durable manual-group member identities for explicit current findings. No fabricated keys or bare-ID inference.", ["read"], obj({
       clash_ids: { type: "array", minItems: 1, maxItems: 2000, uniqueItems: true, items: s19() },
       run_seq: s29()
-    }), s122()],
-    ["clash.groups.write", "clash", "Create/rename/edit manual group partitions and memberships using the canonical whole-workspace codec and durable native content writer. Duplicate/overlapping finding claims are refused atomically. Use groups.evidence for current occurrence-qualified members; empty groups remove all groups.", ["configuration"], obj({ workspace_json: s61(), expected_library: s129() }), s122()],
-    ["clash.quality.read", "clash", "Read native quality thresholds and evaluate the exact current run using native stale/completeness/kind diagnostics.", ["read"], s1(), s122()],
-    ["clash.quality.write", "clash", "Set native clash/duplicate quality bands using exact canonical monotonic percentage/color/label validation and durable preference writer.", ["configuration"], obj({ config_json: s67(), expected_config: s67() }), s122()],
-    ["clash.revision", "clash", "Read/capture/clear native revision baseline or compare it with the exact current run through compareClashRevisions. Native unretested-element/model/rule distinctions remain explicit.", ["configuration"], obj({ action: en("read", "capture", "clear", "compare"), run_seq: s29() }), s122()],
+    }), s124()],
+    ["clash.groups.write", "clash", "Create/rename/edit manual group partitions and memberships using the canonical whole-workspace codec and durable native content writer. Duplicate/overlapping finding claims are refused atomically. Use groups.evidence for current occurrence-qualified members; empty groups remove all groups.", ["configuration"], obj({ workspace_json: s61(), expected_library: s131() }), s124()],
+    ["clash.quality.read", "clash", "Read native quality thresholds and evaluate the exact current run using native stale/completeness/kind diagnostics.", ["read"], s1(), s124()],
+    ["clash.quality.write", "clash", "Set native clash/duplicate quality bands using exact canonical monotonic percentage/color/label validation and durable preference writer.", ["configuration"], obj({ config_json: s67(), expected_config: s67() }), s124()],
+    ["clash.revision", "clash", "Read/capture/clear native revision baseline or compare it with the exact current run through compareClashRevisions. Native unretested-element/model/rule distinctions remain explicit.", ["configuration"], obj({ action: en("read", "capture", "clear", "compare"), run_seq: s29() }), s124()],
   ]),
   ...group("clash-native-reports", "clashReportOperations", [
-    ["clash.reports.read", "clash", "Inspect durable native clash reports, immutable evidence and persistence diagnostics, one page at a time: pass next_offset as offset with the page_revision of the previous page until next_offset is null; a list that changed in between is refused, so read again from 0. expected_reports is the whole library revision. storage summarizes the whole library (phase, recovered, entry_count, counts by save state) and maps the ids on this page to their save states; save states of removed entries page after the entries. Saved results never install historical runtime IDs into the current scene.", ["read"], s128(), s122()],
-    ["clash.reports.save", "clash", "Capture native current report evidence, review annotations, model identities, stale limits and frozen quality thresholds into the durable saved-report library.", ["configuration"], obj({ name: s19(), run_seq: s29() }), s122()],
+    ["clash.reports.read", "clash", "Inspect durable native clash reports, immutable evidence and persistence diagnostics, one page at a time: pass next_offset as offset with the page_revision of the previous page until next_offset is null; a list that changed in between is refused, so read again from 0. expected_reports is the whole library revision. storage summarizes the whole library (phase, recovered, entry_count, counts by save state) and maps the ids on this page to their save states; save states of removed entries page after the entries. Saved results never install historical runtime IDs into the current scene.", ["read"], s130(), s124()],
+    ["clash.reports.save", "clash", "Capture native current report evidence, review annotations, model identities, stale limits and frozen quality thresholds into the durable saved-report library.", ["configuration"], obj({ name: s19(), run_seq: s29() }), s124()],
     ["clash.reports.write", "clash", "Rename/import/restore/retry native saved reports through authoritative codecs and immutable-evidence collision checks. Does not reconstruct a live run from historical model IDs.", ["configuration"], obj({
       action: en("rename", "import", "restore", "retry"),
       id: s45(),
       name: s45(),
-      report_json: s174(),
-      expected_reports: s129()
-    }), s122()],
-    ["clash.reports.delete.prepare", "clash", "Read exact native saved-report deletion dependencies across live/durable dashboards and Documents. Returns an immutable host-owned candidate; load failures refuse the preview.", ["read"], s18(), s122()],
-    ["clash.reports.delete.apply", "clash", "Delete the exact reviewed native report using its guarded content writer. Rechecks live and durable dependency signature immediately before native persistence; report replacement or changed dependencies refuse rather than bypass the preview.", ["configuration"], s121(), s122()],
-    ["clash.reports.document", "clash", "Create the native frozen quality-gate Document from an exact saved clash report through the same native builder and durable Document writer. Requires the browser Canvas2D ring renderer used by the UI.", ["configuration"], s18(), s122()],
+      report_json: s175(),
+      expected_reports: s131()
+    }), s124()],
+    ["clash.reports.delete.prepare", "clash", "Read exact native saved-report deletion dependencies across live/durable dashboards and Documents. Returns an immutable host-owned candidate; load failures refuse the preview.", ["read"], s18(), s124()],
+    ["clash.reports.delete.apply", "clash", "Delete the exact reviewed native report using its guarded content writer. Rechecks live and durable dependency signature immediately before native persistence; report replacement or changed dependencies refuse rather than bypass the preview.", ["configuration"], s123(), s124()],
+    ["clash.reports.document", "clash", "Create the native frozen quality-gate Document from an exact saved clash report through the same native builder and durable Document writer. Requires the browser Canvas2D ring renderer used by the UI.", ["configuration"], s18(), s124()],
   ]),
   ...group("clash-native-topic", "clashTopicOperations", [
     ["clash.topic.create", "clash", "Create the native in-app BCF topic from a current clash, explicit manual group or report view. Calls the exact shared Clash-panel/manual-group native topic service, preserving camera/scene validity, viewport capture, source header provenance and atomic final publication. No topic/project is created on capture failure or cancellation.", ["configuration","view"], obj({
@@ -2032,9 +2067,9 @@ export const operationContracts: readonly OperationContract[] = [
     }), obj({ guid: str() })],
   ]),
   ...group("clash-native-classification", "clashClassificationOperations", [
-    ["clash.classification.prepare", "clash", "Capture complete native classification chunks, bounded sample evidence and native root-budget estimate before any provider call. Uses the configured UI model capability ceiling; no network or model edit.", ["configuration"], s1(), s122(), {"features":[],"candidateOnly":true}],
-    ["clash.classification.run", "clash", "Run the existing chunked classify-all service against the already configured native route/keys/proxy, with the exact native root budget and explicit normalization consent. Forwards real cancellation and current-run guard. Returns native accounting/diagnostics and a review draft; does not apply groups.", ["network"], obj({ token: s40(), allow_normalization: bool() }), s122(), {"features":["ai.assistant"],"policy":{"network":"native-provider"}}],
-    ["clash.classification.sample", "clash", "Ground a supplied typed clash.groups answer against the exact captured native sample evidence, then create the same editable review draft as the Assistant UI.", ["configuration"], obj({ token: s40(), answer: s61() }), s122(), {"features":[]}],
+    ["clash.classification.prepare", "clash", "Capture complete native classification chunks, bounded sample evidence and native root-budget estimate before any provider call. Uses the configured UI model capability ceiling; no network or model edit.", ["configuration"], s1(), s124(), {"features":[],"candidateOnly":true}],
+    ["clash.classification.run", "clash", "Run the existing chunked classify-all service against the already configured native route/keys/proxy, with the exact native root budget and explicit normalization consent. Forwards real cancellation and current-run guard. Returns native accounting/diagnostics and a review draft; does not apply groups.", ["network"], obj({ token: s40(), allow_normalization: bool() }), s124(), {"features":["ai.assistant"],"policy":{"network":"native-provider"}}],
+    ["clash.classification.sample", "clash", "Ground a supplied typed clash.groups answer against the exact captured native sample evidence, then create the same editable review draft as the Assistant UI.", ["configuration"], obj({ token: s40(), answer: s61() }), s124(), {"features":[]}],
     ["clash.classification.edit", "clash", "Run native review draft rename/move/new-group/unclassify/merge handlers, preserving native immutable finding IDs, name validation and accounting.", ["configuration"], obj({
       token: s40(),
       action: en("rename", "move", "newGroup", "unclassify", "merge"),
@@ -2042,38 +2077,38 @@ export const operationContracts: readonly OperationContract[] = [
       target: s45(),
       name: s88(),
       occurrences: { type: "array", maxItems: 50000, uniqueItems: true, items: s57() }
-    }), s122(), {"features":[]}],
-    ["clash.classification.plan", "clash", "Prepare the exact native reviewed grouping application into an existing workspace (workspace_id) or new workspace (empty id). Returns moved-finding and native expected-revision details before apply.", ["configuration"], obj({ token: s40(), workspace_id: s45(), name: s19() }), s122(), {"features":[]}],
-    ["clash.classification.apply", "clash", "Apply the exact native grouping plan in the existing optimistic content batch with explicit moved-finding confirmation and immutable receipt. Preserves stale-run/unsaved-edit/storage/revision refusals.", ["configuration"], obj({ token: s40(), confirm_moves: bool() }), s122(), {"features":[]}],
-    ["clash.classification.undo", "clash", "Undo an exact native grouping receipt through the original optimistic revision/partition guards. Never overwrites a later human edit/import.", ["configuration"], obj({ receipt_id: s19() }), s122(), {"features":[]}],
+    }), s124(), {"features":[]}],
+    ["clash.classification.plan", "clash", "Prepare the exact native reviewed grouping application into an existing workspace (workspace_id) or new workspace (empty id). Returns moved-finding and native expected-revision details before apply.", ["configuration"], obj({ token: s40(), workspace_id: s45(), name: s19() }), s124(), {"features":[]}],
+    ["clash.classification.apply", "clash", "Apply the exact native grouping plan in the existing optimistic content batch with explicit moved-finding confirmation and immutable receipt. Preserves stale-run/unsaved-edit/storage/revision refusals.", ["configuration"], obj({ token: s40(), confirm_moves: bool() }), s124(), {"features":[]}],
+    ["clash.classification.undo", "clash", "Undo an exact native grouping receipt through the original optimistic revision/partition guards. Never overwrites a later human edit/import.", ["configuration"], obj({ receipt_id: s19() }), s124(), {"features":[]}],
   ]),
   ...group("clash-native-drafts", "clashDraftOperations", [
     ["clash.drafts.create", "clash", "Create a native BCF draft batch from the exact active manual-group workspace or explicitly selected current findings, through the existing native draftBatchFromGroups/draftBatchFromSelection services and durable draft writer. Captures native framing/provenance; does not publish to a server or create live BCF topics. Cancellation suppresses saving while an in-flight native frame may settle.", ["configuration"], obj({
       source: en("groups", "selection"),
-      clash_ids: s173(),
+      clash_ids: s174(),
       run_seq: s29(),
-      expected_groups: s129(),
+      expected_groups: s131(),
       name: s19(),
       title: s19()
     }), obj({ batch_id: str(), topics: int(), persisted: bool() })],
   ]),
   ...group("model-step", "stepExportOperations", [
     ["exports.modelStep", "exports", "Produce one native full/visible STEP IFC or portable IFCZIP with the Export dialog schema, geometry, mutation and trim/whole-section options. Uses its exact shared exportModelStep producer, room/source ID mapping, appearance packaging and schedule splicing; refuses unsupported native source/section modes. No download.", ["artifact"], obj({
-      schema: s175(),
+      schema: s176(),
       include_geometry: bool(),
       apply_mutations: bool(),
       visible_only: bool(),
-      section_mode: s176()
-    }), s177(), {"features":["export.files"],"needs":"model","policy":{"artifact":"native-export"}}],
+      section_mode: s177()
+    }), s178(), {"features":["export.files"],"needs":"model","policy":{"artifact":"native-export"}}],
     ["exports.mergedStep", "exports", "Produce an explicit set of native merged STEP models, using the Export dialog merge-input, room visibility, unit reconciliation and section-cropping services. Skipped sources remain explicit diagnostics. Captures are rejected as inputs; no implicit active-model target and no download.", ["artifact"], obj({
-      schema: s175(),
+      schema: s176(),
       include_geometry: bool(),
       apply_mutations: bool(),
       visible_only: bool(),
-      section_mode: s176(),
-      model_ids: s148(),
+      section_mode: s177(),
+      model_ids: s150(),
       unit_reconciliation: en("auto", "normalize", "assume-shared")
-    }), s177(), {"features":["export.files"],"policy":{"artifact":"native-export"}}],
+    }), s178(), {"features":["export.files"],"policy":{"artifact":"native-export"}}],
   ]),
   ...group("model-ifcx", "ifcxExportOperations", [
     ["exports.models", "exports", "Read the exact native Export dialog model choices, including source-independent/native-metadata models and legacy IDs. Gaussian captures are omitted with an explicit count.", ["read"], s1(), obj({ models_json: str(), omitted_captures: int() }), {"features":["export.files"]}],
@@ -2083,8 +2118,8 @@ export const operationContracts: readonly OperationContract[] = [
       visible_only: bool(),
       changes_only: bool(),
       only_known_properties: bool()
-    }), s177(), {"features":["export.files"],"needs":"model","policy":{"artifact":"native-export"}}],
-    ["exports.changesJson", "exports", "Produce the exact native source-independent JSON mutation delta for an explicit Export dialog model ID. Uses its active history/revert/georeference filter, including models without parsed IFC. No download and no source replacement.", ["artifact"], s178(), s177(), {"features":["export.files"],"policy":{"artifact":"native-export"}}],
+    }), s178(), {"features":["export.files"],"needs":"model","policy":{"artifact":"native-export"}}],
+    ["exports.changesJson", "exports", "Produce the exact native source-independent JSON mutation delta for an explicit Export dialog model ID. Uses its active history/revert/georeference filter, including models without parsed IFC. No download and no source replacement.", ["artifact"], s179(), s178(), {"features":["export.files"],"policy":{"artifact":"native-export"}}],
   ]),
   ...group("analytics-list-controls", "analyticsListControlOperations", [
     ["lists.editColumn", "lists", "Use the native pencil-editor column-definition transformation, preserving column ID/order and custom labels; reject duplicates and stale complete definitions. This edits query configuration, never IFC values.", ["configuration"], obj({
@@ -2112,8 +2147,8 @@ export const operationContracts: readonly OperationContract[] = [
     ["lens.ruleMembers", "lens", "Select an evaluated rule/value membership or run the exact native rule-isolation toggle, preserving assembly expansion and ownership. Requires the active lens to match inspection; evaluate it first using lens.apply.", ["selection","view"], obj({ id: s19(), expected_lens_id: s19(), action: en("select", "isolate") }), obj({ matched: int(), isolated_rule: s55() }), {"needs":"model"}],
   ]),
   ...group("analytics-schedule-controls", "analyticsScheduleControlOperations", [
-    ["schedule.animationSettings", "gantt", "Read all native animation style flags, ramps, ghost/tint settings and the complete RGBA task palette.", ["read"], s1(), s179()],
-    ["schedule.configureAnimation", "gantt", "Set every native animation-popover style/palette control through the shared playback setter, with an expected settings conflict check. Full palette accepts only exact native task keys and finite normalized RGBA.", ["configuration","view"], obj({ expected_json: { type: "string", minLength: 2, maxLength: 30000 }, settings: s180() }), s179()],
+    ["schedule.animationSettings", "gantt", "Read all native animation style flags, ramps, ghost/tint settings and the complete RGBA task palette.", ["read"], s1(), s180()],
+    ["schedule.configureAnimation", "gantt", "Set every native animation-popover style/palette control through the shared playback setter, with an expected settings conflict check. Full palette accepts only exact native task keys and finite normalized RGBA.", ["configuration","view"], obj({ expected_json: { type: "string", minLength: 2, maxLength: 30000 }, settings: s181() }), s180()],
     ["schedule.moveTask", "gantt", "Reorder a task using the native Gantt drag-drop handler and undo stack. Verify the complete previous task order and exact source model before writing.", ["model"], obj({
       id: s19(),
       new_index: s29(),
@@ -2130,30 +2165,30 @@ export const operationContracts: readonly OperationContract[] = [
     }), s96()],
     ["drawing.styleText", "drawing", "Edit existing native text typography through the same annotation setter as the editor; preserve content/position and check the complete previous annotation.", ["view","configuration"], obj({
       id: s19(),
-      expected_json: s182(),
-      font_size: s153(),
+      expected_json: s183(),
+      font_size: s155(),
       color: s20(),
       background: s20(),
       border: s20()
     }), s8()],
   ]),
   ...group("model-landxml", "landXmlExportOperations", [
-    ["exports.landXmlIfc", "exports", "Produce the native mapped IFC4X3/IFCZIP conversion of an explicit loaded LandXML model, including source hashing, terrain/survey/alignment semantics, CRS naming and draped imagery. Shares the Export dialog producer and its exact refusal/imagery diagnostics. Native conversion may finish after cancellation; no artifact is retained after cancelled preparation. No download.", ["artifact"], s178(), s177(), {"features":["export.files"],"policy":{"artifact":"native-export"}}],
+    ["exports.landXmlIfc", "exports", "Produce the native mapped IFC4X3/IFCZIP conversion of an explicit loaded LandXML model, including source hashing, terrain/survey/alignment semantics, CRS naming and draped imagery. Shares the Export dialog producer and its exact refusal/imagery diagnostics. Native conversion may finish after cancellation; no artifact is retained after cancelled preparation. No download.", ["artifact"], s179(), s178(), {"features":["export.files"],"policy":{"artifact":"native-export"}}],
   ]),
   ...group("model-cityjson", "cityJsonExportOperations", [
-    ["exports.cityjson", "exports", "Produce native CityJSON (or CityJSONSeq with sequence=true) from the explicit model's current edited IFC source, through the same producer as the toolbar dialog. Session georeferencing edits are written; a model without georeferencing exports in local coordinates; producer warnings are returned, and package refusals (for example no IfcBuilding) are errors.", ["artifact"], obj({ target_model_id: s19(), sequence: bool() }), s177(), {"features":["export.files"],"policy":{"artifact":"native-export"}}],
+    ["exports.cityjson", "exports", "Produce native CityJSON (or CityJSONSeq with sequence=true) from the explicit model's current edited IFC source, through the same producer as the toolbar dialog. Session georeferencing edits are written; a model without georeferencing exports in local coordinates; producer warnings are returned, and package refusals (for example no IfcBuilding) are errors.", ["artifact"], obj({ target_model_id: s19(), sequence: bool() }), s178(), {"features":["export.files"],"policy":{"artifact":"native-export"}}],
   ]),
   ...group("search", "searchOperations", [
-    ["filters.state", "search", "Read the native Search Filter configuration snapshot, current saved preset catalog, run status and result count. configuration_json is the exact expected_json guard for edits/run/export. Rules use the canonical FilterGroup/FilterRule codec, with text/captured-scope intersection.", ["read"], s1(), s122()],
-    ["filters.configure", "search", "Replace every native Search Filter group/combinator/rule, limit/captured scope and intersecting text query through the native parser and setters. Refuses stale configuration and a currently running native UI filter.", ["configuration"], obj({ expected_json: s82(), configuration_json: s82() }), s122()],
-    ["filters.run", "search", "Await the exact native Search Filter engine and publish its actual complete result to the native Search UI. Returns a 100-row preview and accurate count/limit-hit status. Native text/captured-scope semantics, progress and cancellation match the UI; source/configuration changes refuse publication.", ["configuration"], obj({ expected_json: s82() }), s122()],
-    ["filters.results", "search", "Read a bounded page of the native Search Filter result. current=false means its recorded source revision changed; null means a legacy/native UI result did not record a revision. Never presents that unverified result as a fresh analysis. Pass next_offset and page_revision to continue.", ["read"], obj({ offset: s29(), page_revision: s43(), limit: s98() }, ["offset","limit"]), s122()],
+    ["filters.state", "search", "Read the native Search Filter configuration snapshot, current saved preset catalog, run status and result count. configuration_json is the exact expected_json guard for edits/run/export. Rules use the canonical FilterGroup/FilterRule codec, with text/captured-scope intersection.", ["read"], s1(), s124()],
+    ["filters.configure", "search", "Replace every native Search Filter group/combinator/rule, limit/captured scope and intersecting text query through the native parser and setters. Refuses stale configuration and a currently running native UI filter.", ["configuration"], obj({ expected_json: s82(), configuration_json: s82() }), s124()],
+    ["filters.run", "search", "Await the exact native Search Filter engine and publish its actual complete result to the native Search UI. Returns a 100-row preview and accurate count/limit-hit status. Native text/captured-scope semantics, progress and cancellation match the UI; source/configuration changes refuse publication.", ["configuration"], obj({ expected_json: s82() }), s124()],
+    ["filters.results", "search", "Read a bounded page of the native Search Filter result. current=false means its recorded source revision changed; null means a legacy/native UI result did not record a revision. Never presents that unverified result as a fresh analysis. Pass next_offset and page_revision to continue.", ["read"], obj({ offset: s29(), page_revision: s43(), limit: s98() }, ["offset","limit"]), s124()],
     ["filters.preset", "search", "Save the exact current native filter or delete a named native preset using the same durable codec/catalog as the builder. expected_catalog_json must match JSON.stringify(presets) from filters.state. Reports native storage refusal without claiming persistence.", ["configuration"], obj({
       expected_json: s82(),
-      name: s127(),
+      name: s129(),
       action: en("save", "delete"),
       expected_catalog_json: s82()
-    }), s122()],
+    }), s124()],
     ["filters.export", "search", "Await native Filter Run and produce the native CSV/JSON writer output as a connection-owned artifact; no browser download.", ["artifact"], obj({ expected_json: s82(), format: en("csv", "json") }), obj({ artifact_json: str(), rows: int(), limit_hit: { anyOf: [int(), s17()] } }), {"features":["export.files"],"policy":{"artifact":"native-export"}}],
   ]),
   ...group("export-native-scenes", "exportNativeSceneOperations", [
@@ -2163,8 +2198,8 @@ export const operationContracts: readonly OperationContract[] = [
       include_metadata: bool(),
       lit: bool(),
       color_source: en("rendering", "shading")
-    }), s177(), {"features":["export.files"],"policy":{"artifact":"native-export"}}],
-    ["exports.usd", "exports", "Await native edited STEP source resolution and Rust USDA production, with deterministic WASM disposal and native retained-geometry refusal. One explicit model; return actual UTF-8 stage bytes.", ["artifact"], s178(), s177(), {"features":["export.files"],"policy":{"artifact":"native-export"}}],
+    }), s178(), {"features":["export.files"],"policy":{"artifact":"native-export"}}],
+    ["exports.usd", "exports", "Await native edited STEP source resolution and Rust USDA production, with deterministic WASM disposal and native retained-geometry refusal. One explicit model; return actual UTF-8 stage bytes.", ["artifact"], s179(), s178(), {"features":["export.files"],"policy":{"artifact":"native-export"}}],
     ["exports.rhino", "exports", "Await the exact native cancellable Rhino worker and edited STEP resolver with all existing units/coordinates/layers/instancing/property/space/version/visibility controls. Return the actual .3dm bytes and native warnings; no main-thread fallback.", ["artifact"], obj({
       target_model_id: s19(),
       settings: obj({
@@ -2177,173 +2212,173 @@ export const operationContracts: readonly OperationContract[] = [
         visibleOnly: bool(),
         version: { type: "integer", enum: [8, 7] }
       })
-    }), s177(), {"features":["export.files"],"policy":{"artifact":"native-export"}}],
-    ["exports.energy", "exports", "Await native Honeybee/Dragonfly energy export from the current edited model, including Room-tool spaces. Preserve no-space/source/retained refusals and HBJSON skipped-space counts instead of reporting truncated output as unqualified success.", ["artifact"], obj({ target_model_id: s19(), format: en("hbjson", "dfjson") }), s177(), {"features":["export.files"],"policy":{"artifact":"native-export"}}],
-    ["exports.kmz", "exports", "Await the native georeference-to-WGS84/COLLADA KMZ producer, one model including its own instanced occurrences, explicit terrain-clamped versus MSL altitude, pending georeference edits and native refusal diagnostics.", ["artifact"], obj({ target_model_id: s19(), altitude_mode: en("clampToGround", "absolute") }), s177(), {"features":["export.files"],"policy":{"artifact":"native-export"}}],
+    }), s178(), {"features":["export.files"],"policy":{"artifact":"native-export"}}],
+    ["exports.energy", "exports", "Await native Honeybee/Dragonfly energy export from the current edited model, including Room-tool spaces. Preserve no-space/source/retained refusals and HBJSON skipped-space counts instead of reporting truncated output as unqualified success.", ["artifact"], obj({ target_model_id: s19(), format: en("hbjson", "dfjson") }), s178(), {"features":["export.files"],"policy":{"artifact":"native-export"}}],
+    ["exports.kmz", "exports", "Await the native georeference-to-WGS84/COLLADA KMZ producer, one model including its own instanced occurrences, explicit terrain-clamped versus MSL altitude, pending georeference edits and native refusal diagnostics.", ["artifact"], obj({ target_model_id: s19(), altitude_mode: en("clampToGround", "absolute") }), s178(), {"features":["export.files"],"policy":{"artifact":"native-export"}}],
   ]),
   ...group("export-native-data", "exportNativeDataOperations", [
-    ["exports.csv", "exports", "Await one native registry CSV table (entities with properties, properties, quantities or spatial hierarchy), from an explicit model including its pending edits. Uses the exact Rust CSV producer shared by toolbar exports. Does not silently combine federated express IDs.", ["artifact"], obj({ target_model_id: s19(), table: en("entities", "properties", "quantities", "spatial") }), s177(), {"features":["export.files"],"policy":{"artifact":"native-export"}}],
-    ["exports.json", "exports", "Produce the native toolbar JSON entity envelope for one explicit model using its effective pending-edit view and canonical row builder. Preserve exact IFC EXPRESS names and native JSON value representation.", ["artifact"], s178(), s177(), {"features":["export.files"],"policy":{"artifact":"native-export"}}],
+    ["exports.csv", "exports", "Await one native registry CSV table (entities with properties, properties, quantities or spatial hierarchy), from an explicit model including its pending edits. Uses the exact Rust CSV producer shared by toolbar exports. Does not silently combine federated express IDs.", ["artifact"], obj({ target_model_id: s19(), table: en("entities", "properties", "quantities", "spatial") }), s178(), {"features":["export.files"],"policy":{"artifact":"native-export"}}],
+    ["exports.json", "exports", "Produce the native toolbar JSON entity envelope for one explicit model using its effective pending-edit view and canonical row builder. Preserve exact IFC EXPRESS names and native JSON value representation.", ["artifact"], s179(), s178(), {"features":["export.files"],"policy":{"artifact":"native-export"}}],
     ["exports.terrainLandXml", "exports", "Run the exact native IFC terrain-to-LandXML preflight/producer over explicit model-local terrain products, with native eligibility/refusal diagnostics, precision, units and per-surface names. Export is the producer acceptance, never a fabricated terrain mesh.", ["artifact"], obj({
       target_model_id: s19(),
       express_ids: { type: "array", minItems: 1, maxItems: 100000, uniqueItems: true, items: s4() },
       linear_unit: en("metre", "internationalFoot", "usSurveyFoot"),
       decimals: { type: "integer", minimum: 0, maximum: 12 },
       surface_names: { type: "array", maxItems: 100000, items: obj({ express_id: s4(), name: s57() }) }
-    }), s177(), {"features":["export.files"],"policy":{"artifact":"native-export"}}],
+    }), s178(), {"features":["export.files"],"policy":{"artifact":"native-export"}}],
   ]),
   ...group("export-native-view", "exportNativeViewOperations", [
-    ["exports.screenshot", "exports", "Await the native viewport-frame capture and return real PNG bytes for the current rendered federation. Requires the live native renderer; this is a current-view snapshot with the same effects as the toolbar screenshot action.", ["artifact"], obj({ scope: s183() }), s177(), {"features":["export.files"],"policy":{"artifact":"native-export"}}],
+    ["exports.screenshot", "exports", "Await the native viewport-frame capture and return real PNG bytes for the current rendered federation. Requires the live native renderer; this is a current-view snapshot with the same effects as the toolbar screenshot action.", ["artifact"], obj({ scope: s184() }), s178(), {"features":["export.files"],"policy":{"artifact":"native-export"}}],
     ["exports.viewPdf", "exports", "Await the toolbar to-scale current-view PDF producer with explicit displayed/numerical scale, shaded/line mode, hidden edges and scale stamp. Preserves current view visibility, all section cuts, native camera orientation and PDF page-size refusal; return actual PDF bytes plus native page/stroke/raster diagnostics.", ["artifact"], obj({
-      scope: s183(),
+      scope: s184(),
       scale_mode: en("displayed", "numerical"),
-      scale: s184(),
+      scale: s185(),
       include_hidden_lines: bool(),
       render_mode: en("shaded", "lines"),
       include_scale_stamp: bool()
-    }), s177(), {"features":["export.files"],"policy":{"artifact":"native-export"}}],
+    }), s178(), {"features":["export.files"],"policy":{"artifact":"native-export"}}],
   ]),
   ...group("export-native-anonymized", "exportNativeAnonymizedOperations", [
     ["exports.anonymized.prepare", "exports", "Prepare native anonymized-isolated export membership with explicit source-model seeds, full relationship expansion, locked spatial containers, individual/type exclusions and coupled anonymization controls. Preview only; native source-record behavior intentionally excludes unsaved created entities. truncated means relationship expansion hit its work budget, as the export dialog truncated badge shows.", ["read"], obj({
       target_model_id: s19(),
-      seed_ids: s185(),
-      excluded_ids: s186(),
-      excluded_types: s187(),
+      seed_ids: s186(),
+      excluded_ids: s187(),
+      excluded_types: s188(),
       file_stem: s19(),
-      relations: s188(),
-      anonymize: s190()
-    }, ["target_model_id","seed_ids","excluded_ids","excluded_types","relations","anonymize","file_stem"]), obj({ included_ids: s186(), locked_ids: s186(), groups: s51(), truncated: bool() }), {"features":["export.files"],"policy":{"artifact":"native-export"}}],
+      relations: s189(),
+      anonymize: s191()
+    }, ["target_model_id","seed_ids","excluded_ids","excluded_types","relations","anonymize","file_stem"]), obj({ included_ids: s187(), locked_ids: s187(), groups: s51(), truncated: bool() }), {"features":["export.files"],"policy":{"artifact":"native-export"}}],
     ["exports.anonymized", "exports", "Produce the exact native anonymized IFC subset after rechecking preview membership. Uses the same source-record anonymizer and filename/privacy defaults as the UI. Returns diagnostic counts and bounded ID and warning samples; GUID correlation maps stay private and are not exported.", ["artifact"], obj({
       target_model_id: s19(),
-      seed_ids: s185(),
-      excluded_ids: s186(),
-      excluded_types: s187(),
+      seed_ids: s186(),
+      excluded_ids: s187(),
+      excluded_types: s188(),
       file_stem: s19(),
-      relations: s188(),
-      anonymize: s190(),
-      expected_included_ids: s186()
-    }, ["target_model_id","seed_ids","excluded_ids","excluded_types","relations","anonymize","file_stem","expected_included_ids"]), s177(), {"features":["export.files"],"policy":{"artifact":"native-export"}}],
+      relations: s189(),
+      anonymize: s191(),
+      expected_included_ids: s187()
+    }, ["target_model_id","seed_ids","excluded_ids","excluded_types","relations","anonymize","file_stem","expected_included_ids"]), s178(), {"features":["export.files"],"policy":{"artifact":"native-export"}}],
   ]),
   ...group("appearance-native-sources", "appearanceSourceOperations", [
-    ["appearance.source.inspect", "appearance", "Inspect an existing registered source, native PDF recipe/page count and calibration frame. Browser file selection and encrypted-PDF password entry remain explicit native input boundaries.", ["read"], obj({ source_id: s19() }), s122()],
+    ["appearance.source.inspect", "appearance", "Inspect an existing registered source, native PDF recipe/page count and calibration frame. Browser file selection and encrypted-PDF password entry remain explicit native input boundaries.", ["read"], obj({ source_id: s19() }), s124()],
     ["appearance.pdf.raster", "appearance", "Rasterize a registered retained PDF with explicit page/quarter-turn/crop/DPI through the exact native PDF document service. Empty crop_points selects the complete rotated page. Publishes only if source and handle remain current; native worker bounds, PDF errors and ownership cleanup are preserved.", ["configuration"], obj({
       source_id: s19(),
       expected_source: s61(),
-      page: s184(),
+      page: s185(),
       rotation: { type: "integer", enum: [0, 90, 180, 270] },
       crop_points: { type: "array", maxItems: 4, items: s12() },
       dpi: { type: "number", minimum: 1, maximum: 2400 }
-    }), s122()],
+    }), s124()],
     ["appearance.source.calibrate", "appearance", "Set a complete two-landmark metric calibration on a registered image/PDF using the same native raster-coordinate conversion and complete-edit reducer as AppearanceCalibrationFields. Fractions refer to the current raster image; source coordinates remain stable across PDF crop/rotation.", ["configuration"], obj({
       source_id: s19(),
       expected_source: s61(),
-      fractions: { type: "array", minItems: 2, maxItems: 2, items: [s191(), s191()] },
+      fractions: { type: "array", minItems: 2, maxItems: 2, items: [s192(), s192()] },
       distance_metres: { type: "number", exclusiveMinimum: 0, maximum: 1000000000 }
-    }), s122()],
+    }), s124()],
   ]),
   ...group("appearance-native-faces", "appearanceFaceOperations", [
-    ["appearance.plan", "appearance", "Read the exact native Rust appearance plan support/exclusion/conversion report before staging. Supports the UI supported-only narrowing workflow: use the returned explicit supported_product_ids for a fresh preview, without committing or silently dropping exclusions.", ["read"], obj({ source_id: s19(), express_ids: s192(), settings_json: s67() }), s122(), {"needs":"model"}],
-    ["appearance.faces.inspect", "appearance", "Inspect exact native candidate converted products, source-surface fingerprints and triangle ordinals before authoring face masks. Source/renderer/revision/applying guards remain authoritative.", ["read"], obj({ candidate_id: s40() }), s122(), {"needs":"model"}],
-    ["appearance.compare", "appearance", "Show original or staged appearance using the shared native Compare handler while preserving the same immutable plan/assets/face masks. Does not cancel/discard the candidate; applying or stale candidates are refused.", ["view"], obj({ candidate_id: s40(), original: bool() }), s122(), {"needs":"model"}],
+    ["appearance.plan", "appearance", "Read the exact native Rust appearance plan support/exclusion/conversion report before staging. Supports the UI supported-only narrowing workflow: use the returned explicit supported_product_ids for a fresh preview, without committing or silently dropping exclusions.", ["read"], obj({ source_id: s19(), express_ids: s193(), settings_json: s67() }), s124(), {"needs":"model"}],
+    ["appearance.faces.inspect", "appearance", "Inspect exact native candidate converted products, source-surface fingerprints and triangle ordinals before authoring face masks. Source/renderer/revision/applying guards remain authoritative.", ["read"], obj({ candidate_id: s40() }), s124(), {"needs":"model"}],
+    ["appearance.compare", "appearance", "Show original or staged appearance using the shared native Compare handler while preserving the same immutable plan/assets/face masks. Does not cancel/discard the candidate; applying or stale candidates are refused.", ["view"], obj({ candidate_id: s40(), original: bool() }), s124(), {"needs":"model"}],
     ["appearance.faces.prepare", "appearance", "Create a new immutable native preview with explicit reviewed triangle masks on the prior candidate’s evaluated occurrence surfaces. Uses the exact shared UI mask reducer, native faceMaskRequests/reconcileFaceMasks and canonical preview planner. Full/empty surface selections retain native unmasked semantics; stale fingerprints/ordinals refuse.", ["view"], obj({
       candidate_id: s40(),
       source_id: s19(),
-      express_ids: s192(),
+      express_ids: s193(),
       settings_json: s67(),
       masks: {
         type: "array",
         maxItems: 1000,
         items: obj({
           product_id: s4(),
-          surface_fingerprint: s159(),
-          triangles: { type: "array", maxItems: 200000, uniqueItems: true, items: s193() }
+          surface_fingerprint: s161(),
+          triangles: { type: "array", maxItems: 200000, uniqueItems: true, items: s194() }
         })
       }
-    }), s122(), {"needs":"model"}],
+    }), s124(), {"needs":"model"}],
   ]),
   ...group("appearance-native-references", "appearanceReferenceOperations", [
-    ["appearance.references.read", "appearance", "Inspect native registered reference images, exact reference/history revision and immutable calibration/PDF lineage. This workspace has its own native Undo/Redo.", ["read"], s1(), s122()],
-    ["appearance.references.restoreSource", "appearance", "Restore the exact native source/calibration settings of an existing registered reference for explicit editing. Uses immutable image digest and PDF lineage; never silently substitutes the current PDF raster.", ["configuration","view"], obj({ reference_id: s19() }), s122()],
+    ["appearance.references.read", "appearance", "Inspect native registered reference images, exact reference/history revision and immutable calibration/PDF lineage. This workspace has its own native Undo/Redo.", ["read"], s1(), s124()],
+    ["appearance.references.restoreSource", "appearance", "Restore the exact native source/calibration settings of an existing registered reference for explicit editing. Uses immutable image digest and PDF lineage; never silently substitutes the current PDF raster.", ["configuration","view"], obj({ reference_id: s19() }), s124()],
     ["appearance.references.prepare", "appearance", "Prepare and render a transient native calibrated reference candidate; does not register/history-commit it. Uses exact native calibration, immutable asset/PDF lineage, workspace frame and edit-identity checks. edit_reference_id empty creates a new reference.", ["configuration","view"], obj({
       source_id: s19(),
       expected_source: s61(),
       settings_json: s67(),
       edit_reference_id: s45()
-    }), s122()],
-    ["appearance.references.place", "appearance", "Place/replace the exact prepared native reference as one native reference-history transaction. Rendering precedes a final live-authorized synchronous record commit; source/frame/edit changes or cancellation refuse without a new registered reference.", ["configuration","view"], s121(), s122()],
-    ["appearance.references.discard", "appearance", "Discard only the host-owned transient native reference preview, releasing its renderer/asset leases; leaves registered history intact.", ["configuration","view"], s121(), s122()],
+    }), s124()],
+    ["appearance.references.place", "appearance", "Place/replace the exact prepared native reference as one native reference-history transaction. Rendering precedes a final live-authorized synchronous record commit; source/frame/edit changes or cancellation refuse without a new registered reference.", ["configuration","view"], s123(), s124()],
+    ["appearance.references.discard", "appearance", "Discard only the host-owned transient native reference preview, releasing its renderer/asset leases; leaves registered history intact.", ["configuration","view"], s123(), s124()],
     ["appearance.references.action", "appearance", "Update native reference visibility/lock/opacity, select/remove, Undo/Redo or import exact native exported reference definitions. Native workspace frame, locked-record and history/asset ownership rules stay authoritative. Image relink uses the browser file picker.", ["configuration","view"], obj({
       action: en("update", "remove", "select", "undo", "redo", "import"),
       reference_id: s45(),
       reference_revision: s29(),
       visible: bool(),
       locked: bool(),
-      opacity: s114(),
-      content: s174()
-    }), s122()],
-    ["appearance.references.export", "appearance", "Export native registered reference definitions/calibration lineage as a host-owned artifact.", ["artifact"], s1(), s122(), {"policy":{"artifact":"native-export"}}],
+      opacity: s116(),
+      content: s175()
+    }), s124()],
+    ["appearance.references.export", "appearance", "Export native registered reference definitions/calibration lineage as a host-owned artifact.", ["artifact"], s1(), s124(), {"policy":{"artifact":"native-export"}}],
   ]),
   ...group("appearance-native-capture", "appearanceCaptureOperations", [
-    ["appearance.capture.sources", "appearance", "Inspect native loaded textured capture surfaces using stable model-qualified mesh ordinals and native source assets. Loading scan/image bundles remains the canonical source loader/browser file-picker workflow.", ["read"], s1(), s122()],
-    ["appearance.capture.destination", "appearance", "Create the Capture panel’s blank Captured Surfaces destination through the mounted canonical federation addModel/loadFile service. Preserves native admission/RTC and viewer cancellation boundaries.", ["configuration","view"], s1(), s122()],
+    ["appearance.capture.sources", "appearance", "Inspect native loaded textured capture surfaces using stable model-qualified mesh ordinals and native source assets. Loading scan/image bundles remains the canonical source loader/browser file-picker workflow.", ["read"], s1(), s124()],
+    ["appearance.capture.destination", "appearance", "Create the Capture panel’s blank Captured Surfaces destination through the mounted canonical federation addModel/loadFile service. Preserves native admission/RTC and viewer cancellation boundaries.", ["configuration","view"], s1(), s124()],
     ["appearance.capture.prepare", "appearance", "Prepare the exact reviewed textured region using native captureRegistration/captureRegion/image ownership. Pins placement, source mesh and encoded texture identity; returns the immutable region counts before native IFC creation.", ["read"], obj({
       source_model_id: s19(),
-      mesh_ordinal: s193(),
-      triangles: { type: "array", minItems: 1, maxItems: 200000, uniqueItems: true, items: s193() },
+      mesh_ordinal: s194(),
+      triangles: { type: "array", minItems: 1, maxItems: 200000, uniqueItems: true, items: s194() },
       container_id: s4(),
-      Name: s133()
-    }), s122(), {"needs":"model"}],
-    ["appearance.capture.create", "appearance", "Create the exact prepared captured surface through native createIfcFromCapturedMesh/commitTexturedProduct with native role/IFC4-container/placement/source/transaction and Undo guards. Only a reviewed region token is accepted.", ["model","view"], s121(), s122(), {"needs":"model","policy":{"model":"native-reviewed"}}],
-    ["appearance.capture.discard", "appearance", "Discard the host-owned immutable captured-region candidate without creating IFC.", ["configuration"], s121(), s122(), {"needs":"model"}],
+      Name: s135()
+    }), s124(), {"needs":"model"}],
+    ["appearance.capture.create", "appearance", "Create the exact prepared captured surface through native createIfcFromCapturedMesh/commitTexturedProduct with native role/IFC4-container/placement/source/transaction and Undo guards. Only a reviewed region token is accepted.", ["model","view"], s123(), s124(), {"needs":"model","policy":{"model":"native-reviewed"}}],
+    ["appearance.capture.discard", "appearance", "Discard the host-owned immutable captured-region candidate without creating IFC.", ["configuration"], s123(), s124(), {"needs":"model"}],
   ]),
   ...group("appearance-native-scan", "appearanceScanOperations", [
-    ["appearance.scan.sources", "appearance", "Inspect the same native textured-GLB/retained RGB point-cloud sources and IFC destination models as Appearance Scan. Source models still load through the canonical Sources workflow.", ["read"], s1(), s122()],
-    ["appearance.scan.prepare", "appearance", "Prepare the actual immutable native scan/IFC registration session, including source/target hashes, materialized pending edits, stable workspace frame, concrete geometry/point-sample and session staleness guards. Chooses native source kind explicitly; no alternate ingest or registration implementation.", ["read"], obj({ source_model_id: s19(), source_kind: en("mesh", "points"), mesh_ordinal: s193() }), s122(), {"needs":"model"}],
-    ["appearance.scan.inspect", "appearance", "Inspect exact native landmark correspondences, fit/check partitions, registration residuals and recovery state. Stale diagnostics remain visible without inventing a successful registration.", ["read"], s194(), s122(), {"needs":"model"}],
+    ["appearance.scan.sources", "appearance", "Inspect the same native textured-GLB/retained RGB point-cloud sources and IFC destination models as Appearance Scan. Source models still load through the canonical Sources workflow.", ["read"], s1(), s124()],
+    ["appearance.scan.prepare", "appearance", "Prepare the actual immutable native scan/IFC registration session, including source/target hashes, materialized pending edits, stable workspace frame, concrete geometry/point-sample and session staleness guards. Chooses native source kind explicitly; no alternate ingest or registration implementation.", ["read"], obj({ source_model_id: s19(), source_kind: en("mesh", "points"), mesh_ordinal: s194() }), s124(), {"needs":"model"}],
+    ["appearance.scan.inspect", "appearance", "Inspect exact native landmark correspondences, fit/check partitions, registration residuals and recovery state. Stale diagnostics remain visible without inventing a successful registration.", ["read"], s195(), s124(), {"needs":"model"}],
     ["appearance.scan.sourceLandmark", "appearance", "Choose an exact native source landmark: a retained point index or mesh triangle ordinal plus barycentric weights [A,B,C]. Uses pointLandmark/sourceLandmark and their stable native observation identities; the next target pick consumes this pending source.", ["configuration"], obj({
       token: s40(),
       version: s29(),
-      partition: s195(),
+      partition: s196(),
       index: { type: "integer", minimum: 0, maximum: 1000000000 },
       weights: s35()
-    }), s122(), {"needs":"model"}],
-    ["appearance.scan.targetLandmark", "appearance", "Pick a visible concrete IFC target surface at native viewport CSS coordinates, consuming the exact pending source landmark. Uses native raycaster/feature IDs, clipping/capture guards, duplicate-point limits and target-mesh retention; no fabricated free-space correspondences.", ["configuration"], obj({ token: s40(), version: s29(), viewport_x: s196(), viewport_y: s196() }), s122(), {"needs":"model"}],
-    ["appearance.scan.calculate", "appearance", "Run the same native Rust registerScan service over current fit/check correspondences and immutable frames. Returns actual fit/held-out residuals and degeneracy diagnostics; forwards worker cancellation and revalidates native session after completion.", ["configuration"], s194(), s122(), {"needs":"model"}],
+    }), s124(), {"needs":"model"}],
+    ["appearance.scan.targetLandmark", "appearance", "Pick a visible concrete IFC target surface at native viewport CSS coordinates, consuming the exact pending source landmark. Uses native raycaster/feature IDs, clipping/capture guards, duplicate-point limits and target-mesh retention; no fabricated free-space correspondences.", ["configuration"], obj({ token: s40(), version: s29(), viewport_x: s197(), viewport_y: s197() }), s124(), {"needs":"model"}],
+    ["appearance.scan.calculate", "appearance", "Run the same native Rust registerScan service over current fit/check correspondences and immutable frames. Returns actual fit/held-out residuals and degeneracy diagnostics; forwards worker cancellation and revalidates native session after completion.", ["configuration"], s195(), s124(), {"needs":"model"}],
     ["appearance.scan.edit", "appearance", "Remove an exact native pair, clear landmarks/registration, or discard the host-owned scan session and transfer preview. Explicit scan preparation restarts from a new native binding.", ["configuration"], obj({
       token: s40(),
       version: s29(),
       action: en("removePair", "clearPairs", "discard", "changePartition", "cancelPending"),
       pair_id: s45(),
-      partition: s195()
-    }), s122(), {"needs":"model"}],
+      partition: s196()
+    }), s124(), {"needs":"model"}],
   ]),
   ...group("appearance-native-transfer", "appearanceTransferOperations", [
     ["appearance.scan.transfer.prepare", "appearance", "Prepare/stage the actual native mesh or RGB-point appearance transfer on explicit IFC products. Uses prepareMeshTransfer’s fit/check/project-tolerance/review/coverage/point-support gates, image leases and exact shared native preview binding. Native inapplicable/excluded outcomes stay explicit; no fabricated texture coverage.", ["view"], obj({
       token: s40(),
       version: s29(),
-      express_ids: s192(),
+      express_ids: s193(),
       settings: obj({
-        toleranceMetres: s143(),
+        toleranceMetres: s145(),
         reviewed: bool(),
-        texelsPerMetre: s143(),
-        maxDistanceMetres: s170(),
+        texelsPerMetre: s145(),
+        maxDistanceMetres: s109(),
         minNormalDot: { type: "number", minimum: -1, maximum: 1 },
-        ambiguityDistanceMetres: s170(),
-        maxBehindMetres: s170(),
-        neighborhoodRadiusMetres: s197(),
-        minNeighbors: s198(),
-        maxNeighbors: s198(),
-        surfaceBandMetres: s197()
+        ambiguityDistanceMetres: s109(),
+        maxBehindMetres: s109(),
+        neighborhoodRadiusMetres: s198(),
+        minNeighbors: s199(),
+        maxNeighbors: s199(),
+        surfaceBandMetres: s198()
       })
-    }), s122(), {"needs":"model"}],
-    ["appearance.scan.transfer.compare", "appearance", "Compare the exact native scan-transfer candidate with original appearance while retaining its immutable plan/images/coverage and calibration. Uses the same shared native Compare reducer as both Appearance panels.", ["view"], obj({ token: s40(), version: s29(), original: bool() }), s122(), {"needs":"model"}],
-    ["appearance.scan.transfer.apply", "appearance", "Apply the exact reviewed native scan transfer using commitAppearance’s native IFC/GPU/history transaction and role/source guards. Rebind/recompute registration using native unchanged-surface proof afterward; a completed edit with failed/cancelled revalidation explicitly reports recovery required.", ["model","view"], s194(), s122(), {"needs":"model","policy":{"model":"native-reviewed"}}],
-    ["appearance.scan.revalidate", "appearance", "Run the native retained-surface proof and registration refresh after a completed/cancelled appearance transaction. Refuses changed sources/frames/paired IFC geometry and preserves recovery state for a later explicit retry.", ["model","view"], s194(), s122(), {"needs":"model","policy":{"model":"native-reviewed"}}],
-    ["appearance.scan.transfer.discard", "appearance", "Discard the host-owned native scan-transfer preview and its image/renderer leases; retain registration/landmark evidence for explicit further work.", ["view"], s194(), s122(), {"needs":"model"}],
+    }), s124(), {"needs":"model"}],
+    ["appearance.scan.transfer.compare", "appearance", "Compare the exact native scan-transfer candidate with original appearance while retaining its immutable plan/images/coverage and calibration. Uses the same shared native Compare reducer as both Appearance panels.", ["view"], obj({ token: s40(), version: s29(), original: bool() }), s124(), {"needs":"model"}],
+    ["appearance.scan.transfer.apply", "appearance", "Apply the exact reviewed native scan transfer using commitAppearance’s native IFC/GPU/history transaction and role/source guards. Rebind/recompute registration using native unchanged-surface proof afterward; a completed edit with failed/cancelled revalidation explicitly reports recovery required.", ["model","view"], s195(), s124(), {"needs":"model","policy":{"model":"native-reviewed"}}],
+    ["appearance.scan.revalidate", "appearance", "Run the native retained-surface proof and registration refresh after a completed/cancelled appearance transaction. Refuses changed sources/frames/paired IFC geometry and preserves recovery state for a later explicit retry.", ["model","view"], s195(), s124(), {"needs":"model","policy":{"model":"native-reviewed"}}],
+    ["appearance.scan.transfer.discard", "appearance", "Discard the host-owned native scan-transfer preview and its image/renderer leases; retain registration/landmark evidence for explicit further work.", ["view"], s195(), s124(), {"needs":"model"}],
   ]),
   ...group("picking", "pickingOperations", [
-    ["viewport.pick", "viewport", "Read the native GPU pick at normalized canvas coordinates (top-left 0,0; bottom-right approaches 1,1), using the exact mounted click visibility/clip/streaming options. Does not select or change the tool. Native camera/scene/viewport ownership guards reject stale picks. GPU work may drain after cancellation; cancelled results are suppressed. hit_json is the native pick/intersection result; ref_json is a validated model-qualified entity or null with an explicit reason.", ["read"], s199(), s201()],
-    ["viewport.raycast", "viewport", "Read the native exact CPU visible-surface intersection (point/normal/triangle/barycentric coordinates) at normalized canvas coordinates (top-left 0,0; bottom-right approaches 1,1), using the exact mounted click visibility/clip/streaming options. Does not select or change the tool. Native camera/scene/viewport ownership guards reject stale picks. GPU work may drain after cancellation; cancelled results are suppressed. hit_json is the native pick/intersection result; ref_json is a validated model-qualified entity or null with an explicit reason.", ["read"], s199(), s201()],
+    ["viewport.pick", "viewport", "Read the native GPU pick at normalized canvas coordinates (top-left 0,0; bottom-right approaches 1,1), using the exact mounted click visibility/clip/streaming options. Does not select or change the tool. Native camera/scene/viewport ownership guards reject stale picks. GPU work may drain after cancellation; cancelled results are suppressed. hit_json is the native pick/intersection result; ref_json is a validated model-qualified entity or null with an explicit reason.", ["read"], s200(), s202()],
+    ["viewport.raycast", "viewport", "Read the native exact CPU visible-surface intersection (point/normal/triangle/barycentric coordinates) at normalized canvas coordinates (top-left 0,0; bottom-right approaches 1,1), using the exact mounted click visibility/clip/streaming options. Does not select or change the tool. Native camera/scene/viewport ownership guards reject stale picks. GPU work may drain after cancellation; cancelled results are suppressed. hit_json is the native pick/intersection result; ref_json is a validated model-qualified entity or null with an explicit reason.", ["read"], s200(), s202()],
   ]),
   ...group("document-native-edit", "documentNativeEditOperations", [
     ["document.inspect", "document", "Inspect one document revision/page metadata and a bounded page of block metadata. Large media bodies, evidence, generated text and long text are omitted/truncated; full native JSON remains available through document.export. Pass next_offset and page_revision to continue.", ["read"], obj({ id: s19(), offset: s29(), page_revision: s43(), limit: s44() }, ["id","offset","limit"]), obj({
@@ -2354,15 +2389,15 @@ export const operationContracts: readonly OperationContract[] = [
       next_offset: s99(),
       page_revision: str()
     })],
-    ["document.editBlock", "document", "Patch only existing native editable fields on one block with a compact full-document SHA-256 guard. Unedited media and AI provenance remain intact; editing generated text keeps its authored-versus-generated distinction. null clears an optional native field. Native block-kind allowlists and full document validation run before native CAS persistence.", ["configuration"], obj({ id: s19(), expected_revision: s50(), block_id: s19(), patch_json: s182() }), s202()],
-    ["document.editPage", "document", "Patch native document name/page size/orientation and heading/footer typography/text/logo height/date/page-number settings with a compact revision guard. Existing embedded logos survive omitted media fields; null clears optional bands/overrides. Uses the same native transform and validator as DocumentPanel.", ["configuration"], obj({ id: s19(), expected_revision: s50(), patch_json: s182() }), s202()],
+    ["document.editBlock", "document", "Patch only existing native editable fields on one block with a compact full-document SHA-256 guard. Unedited media and AI provenance remain intact; editing generated text keeps its authored-versus-generated distinction. null clears an optional native field. Native block-kind allowlists and full document validation run before native CAS persistence.", ["configuration"], obj({ id: s19(), expected_revision: s50(), block_id: s19(), patch_json: s183() }), s203()],
+    ["document.editPage", "document", "Patch native document name/page size/orientation and heading/footer typography/text/logo height/date/page-number settings with a compact revision guard. Existing embedded logos survive omitted media fields; null clears optional bands/overrides. Uses the same native transform and validator as DocumentPanel.", ["configuration"], obj({ id: s19(), expected_revision: s50(), patch_json: s183() }), s203()],
     ["document.blocks", "document", "Use native document block copy/remove/reorder transforms under a compact revision guard. Copy receives native fresh IDs and detaches AI provenance exactly as the panel; move preserves IDs, media, AI evidence and ordering of the selected group. Empty before_id means append.", ["configuration"], obj({
       id: s19(),
       expected_revision: s50(),
       action: en("copy", "remove", "move"),
       block_ids: { type: "array", minItems: 1, maxItems: 10000, uniqueItems: true, items: s19() },
       before_id: s45()
-    }), s202()],
-    ["document.addBlock", "document", "Insert one small native structured block with a fresh block ID, full native validation and a compact revision guard. Empty before_id appends; large existing media need not be resent. Image file selection/large media insertion remains the existing native input workflow.", ["configuration"], obj({ id: s19(), expected_revision: s50(), block_json: s182(), before_id: s45() }), s202()],
+    }), s203()],
+    ["document.addBlock", "document", "Insert one small native structured block with a fresh block ID, full native validation and a compact revision guard. Empty before_id appends; large existing media need not be resent. Image file selection/large media insertion remains the existing native input workflow.", ["configuration"], obj({ id: s19(), expected_revision: s50(), block_json: s183(), before_id: s45() }), s203()],
   ])
 ];

@@ -199,6 +199,8 @@ describe('seed marker in the doc', () => {
     const doc = createCollabDoc();
     doc.getMap('meta').set('geometrySeed', { expected: 'lots' });
     assert.equal(readGeometrySeedMarker(doc), null);
+    doc.getMap('meta').set('geometrySeed', Object.assign([], { expected: 3 }));
+    assert.equal(readGeometrySeedMarker(doc), null);
   });
 
   it('stays out of the IFCX snapshot the joiner rebuilds from', () => {

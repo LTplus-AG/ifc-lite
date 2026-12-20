@@ -87,7 +87,7 @@ const MAX_FOCUS_LEVEL = 6;
 /** A coarse site-wide map must not lift receivers beyond local BIM geometry. */
 export const MAX_SHADOW_NORMAL_BIAS_METRES = 0.25;
 /** Receiver depth bias cap in metres, before the shader's slope and kernel factors. */
-export const MAX_SHADOW_DEPTH_BIAS_METRES = 0.03;
+const MAX_SHADOW_DEPTH_BIAS_METRES = 0.03;
 
 /**
  * Scales normal bias with the shadow-map texel at ordinary resolutions while

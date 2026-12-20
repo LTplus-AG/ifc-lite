@@ -35,15 +35,16 @@ export interface BuildReportDocumentOptions {
 }
 
 /** Validate the saved template against enabled jobs before any model loading starts. */
-export function validateReportDocumentTemplate(saved: DocumentSpec,
+export function validateReportDocumentTemplate(saved: unknown,
   mappings: readonly DocumentResultMapping[], jobs: readonly DocumentMappingJob[],
 ): string[] {
   // A workflow carries its template as it was saved, so an older format version is upgraded
   // here exactly as a saved document is on load (#6548); validating it as-is refused every
   // template saved before a format bump.
-  const template = migrateDocumentSpec(saved) as DocumentSpec;
-  const errors = validateDocumentSpec(template).map((error) => `${error.path} ${error.message}`);
+  const migrated = migrateDocumentSpec(saved);
+  const errors = validateDocumentSpec(migrated).map((error) => `${error.path} ${error.message}`);
   if (errors.length) return errors;
+  const template = migrated as DocumentSpec;
   const byJob = new Map<string, DocumentMappingJob>();
   for (const job of jobs) {
     if (byJob.has(job.jobId)) errors.push(`Duplicate document job ${job.jobId}`);

@@ -195,6 +195,11 @@ impl<'a> FileIndex<'a> {
         self.spans.len()
     }
 
+    /// The first IfcProject a plan that removes `removed` keeps.
+    pub(crate) fn live_project(&self, removed: &HashSet<u32>) -> Option<u32> {
+        self.projects.iter().copied().find(|id| !removed.contains(id))
+    }
+
     pub(crate) fn contains(&self, id: u32) -> bool {
         self.spans.lookup(id).is_some()
     }

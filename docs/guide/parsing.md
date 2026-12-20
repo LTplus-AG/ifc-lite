@@ -1,6 +1,6 @@
 # Parsing IFC Files
 
-The browser geometry engine requires each IFC source to be smaller than 2 GiB
+The whole-file WebAssembly API requires each IFC source to be smaller than 2 GiB
 (2,147,483,648 bytes). Smaller sources may still exhaust available memory.
 `assertWasmSourceSize(byteLength)` throws `WasmSourceSizeError` at or above
 `WASM_SOURCE_BYTE_LIMIT`; all three are exported by `@ifc-lite/parser`.
@@ -8,8 +8,40 @@ The parser skips whole-source WASM scans at that same boundary. Compact entity
 indexes reject byte offsets or lengths outside the unsigned 32-bit range instead
 of wrapping them. These checks do not raise the browser engine's capacity.
 
+## Opening large IFC files in the web viewer
 
-Complete guide to parsing IFC files with IFClite, covering both IFC4 (STEP) and IFC5 (IFCX) formats.
+With the default **exact geometry engine**, the web viewer automatically
+streams a standalone local STEP `.ifc` file at **2 GiB (2,147,483,648 bytes)
+or larger**. If you selected the experimental retained engine, it refuses
+files at this size before reading them. Choose **Retry** to reopen the file
+with the exact engine.
+
+A preview can appear while the viewer indexes
+the rest of the file. Reopening uses a cached index while the viewer checks
+the file for changes. If it detects a change, it rebuilds the index.
+
+Use a regular browser window with WebGPU and allow persistent storage for
+the viewer site. The viewer checks the estimated quota and tests synchronous
+file access in the browser's origin private file system (OPFS) before
+replacing the current model. It also requires the browser to grant persistent
+storage for files at or above the threshold. A browser can deny this even in
+a regular window. If that happens, check site permissions or use the native
+CLI. If space is low, clear unneeded cached models and free disk space.
+Quota estimates cannot guarantee that later writes will succeed.
+
+The **read-only streaming** banner identifies this mode. You can navigate,
+pick elements, inspect properties on demand, hide or isolate elements, and
+use sections or the clip box. Editing, clash detection, model export,
+measurement snapping, and adding federated models are unavailable.
+Open an extracted STEP file directly. Archives, IFCX overlays, and layer
+merges do not use this route.
+
+Smaller files keep their normal loading behavior. To try streaming a
+smaller standalone IFC, add `?perf.unbounded=1` to the viewer URL before
+opening it, or `?perf.unbounded=500mib` to enable streaming only for files
+at or above 500 MiB. The `perf-unbounded` rollout flag supports the same
+boolean and `500mib` variants. Neither flag changes the selected engine or
+disables automatic streaming at the threshold for the exact engine.
 
 ## Overview
 
@@ -387,19 +419,50 @@ const ifcBuffer = await unwrapIfcZip(zipBuffer);
 `unwrapIfcZip` returns only model bytes. `unwrapIfcZipView(view)` does the same
 for a `Uint8Array` or Node `Buffer` view. A non-zip view that spans its whole
 backing buffer is returned without a copy; a non-zip sub-range view is copied
-into a buffer of exactly its length. For textured archives, call
-`unwrapIfcZipWithResources`: its `resources` map resolves PNG/JPEG images by
+into a buffer of exactly its length. Generic extraction rejects models over
+4 GiB and, before loading ZIP metadata, refuses more than 4096 entries, a
+central directory over 16 MiB, central-directory extra fields or local file
+names over their 1 MiB and 16 MiB totals, and ZIP64 sizes or offsets of 4 GiB
+or more. It also refuses entries whose declared size disagrees with their
+data, entries of 2 GiB or more, offsets of 2 GiB or more, multi-volume ZIP64
+archives and ZIP64 extensible data, none of which the ZIP reader can extract.
+For textured archives, call `unwrapIfcZipWithResources`: its `resources` map resolves PNG/JPEG images by
 lowercased basename (first entry wins), while `originalResources` preserves
 each archive path using the same byte arrays. `modelPath` identifies the IFC
 entry; keep that path and the original image paths when repackaging a model
 whose texture references are relative. Non-zip input returns empty resource
 maps and no `modelPath`. Image extraction applies per-entry and aggregate
 size/count limits. `resourcesIncomplete` is true when those budgets omit at
-least one image; a portable exporter must report this rather than claim all
+least one image, or when an image is skipped because its size metadata is
+unreadable, its data does not match its declared size, or its buffer cannot be
+allocated; a portable exporter must report this rather than claim all
 resources were preserved. Other resource formats are not extracted.
 
 An archive with zero or more than one `.ifc`/`.ifcxml` entry throws rather
 than guessing which one to load.
+
+### Federated path aliases
+
+The federated path index caches hierarchical aliases across all roots up to
+65,536 child edge attempts or 4,194,304 UTF-16 code units of path text.
+When `pathIndex.getStats().hierarchicalTruncated` is true, reading an entry’s
+`hierarchicalPaths` computes its complete alias list on demand. To bound
+expansion, a request exceeding 262,144 reverse edge attempts or 16,777,216
+UTF-16 code units raises a `RangeError` instead of returning a partial list.
+Direct lookup with `pathIndex.resolvePath(path)` remains available.
+
+Composition follows explicit child names iteratively, bounded by the number
+of segments in the input. Repeated inherited steps reuse the resolved child.
+Both standalone and federated readers recheck inheritance aliases before
+resolving child links. Federation checks the children available after
+depth-limited inheritance and removal masks, rebuilding inherited fields
+from the authored layers when a target changes. If the aliases do not
+stabilize within 16 passes, either reader raises a `RangeError` with `IFCX inheritance alias reconciliation limit exceeded`.
+
+Each uncached target separately allows 65,536
+template edge inspections and nested alias expansions combined. Exceeding
+that budget raises a `RangeError` with `IFCX path resolution work limit exceeded`
+so callers can distinguish exhaustion from an explicit child removal.
 
 ### Direct IFCX Parsing
 
@@ -427,6 +490,30 @@ console.log(`Schema: ${result.schemaVersion}`);  // 'IFC5'
 console.log(`Parse time: ${result.parseTime}ms`);
 ```
 
+A node is read as a type, such as `IfcValveType`, and not as an occurrence when
+its class has a type class in the IFC schema and one of these holds:
+
+- another node of that class inherits it through the matching edge (`valveType`
+  for `IfcValve`),
+- it states `ifcxparam::row` or `ifcxparam::catalog` of its own and no type, as a
+  catalog entry nothing uses yet does.
+
+A node whose class already is a type class is a type too. Types are related to
+their occurrences by `IfcRelDefinesByType` and are not in the spatial tree.
+
+The stored inputs of a parametric object are read as one property set,
+`IfcxParam_Values`, on the type and on each occurrence. The occurrence shows the
+type's values with its own over them. Numbers are SI and carry an IFC measure
+type when the file embeds the pinned definition; a temperature difference has
+none, because IFC's temperature measure is absolute. Other `ifcxparam::` keys
+are not properties. The set is read-only: `MutablePropertyView` and the MCP
+draft layer tools refuse to change it, since a changed input needs the object to
+be evaluated again. If a layer states the same set itself, in any form, the
+stored inputs win. The IFCX exporters (`Ifc5Exporter` with
+`onlyKnownProperties: false`, and `IfcxWriter`) write no parametric data and put
+these values under a `user::` prefix, so their file reopens with an ordinary,
+editable `User IfcxParam_Values` set.
+
 To refresh stale parametric bodies in a browser, pass an evaluator to
 `parseIfcx`, `parseFederatedIfcx`, or `addIfcxOverlay`:
 
@@ -452,6 +539,89 @@ keeps the stored geometry. Reuse the evaluator across parses to reuse its
 worker. A worker that times out or crashes is replaced on the next request. A
 failed worker start, or a definition whose evaluation killed the worker, fails
 at once for `retryAfterMs` (default 30 seconds) and is retried after that.
+
+For typed parametric occurrences, the reader checks authored input ownership
+before comparing input hashes. After those checks, a derived stamp that is
+present but is not a JSON object reports `invalidStamp`. With a valid pin,
+an empty stamp (`ifcxparam::derived` set to `{}`) reports `outputDigest` because
+the digest map is missing. A valid stamp with `outputDigest: {}` can describe
+a conditional bake that emitted no children. Required envelopes still apply.
+An inheritance cycle or a truncated inherited input reports `unverified` with
+that code and keeps the stored geometry without dispatching an evaluator.
+Two inheritance branches carrying a single ancestor’s input share one
+authored opinion. Separate authors conflict even when their values match.
+A forbidden type override or conflicting inherited
+input produces an invalid diagnostic and keeps the stored geometry. The reader
+also checks v1 output markers, content digests and node paths. Unlisted meshes in the
+occurrence’s geometry, including meshes nested below a listed output, produce
+an `outputDigest` diagnostic. This includes a mesh on the occurrence itself.
+A baked child's digest covers its authored template reference and its own
+null attribute masks, even though those masks disappear from the visible
+attribute map. If the template
+supplies or masks the mesh, transform, visibility, diffuse color or opacity, the digest
+cannot verify those inherited values. The reader reports `unverified` with that
+code and keeps the stored geometry without evaluation.
+The same applies to inherited USD removal masks and missing or cyclic
+baked templates, even when the child
+owns its mesh. The missing information could affect placement or visibility.
+A child IfcProduct owns its own geometry. A representation entity remains
+part of its owner's geometry. Stamps without a language still undergo output
+and profile checks. They may also have separate unmarked, unclassified leaf
+details outside Body and Clearance. The evaluator receives the
+authored representation list. The effective profile includes Body even when
+omitted and includes requested Clearance only when declared. A stored bake
+can omit Body or a conditional envelope that emitted no geometry. The stamp
+lists emitted children only, so their absence alone cannot establish a
+profile change. Each requested unconditional envelope needs its own named mesh.
+If two projects request different effective profiles for a shared occurrence,
+the reader reports `profileConflict`
+and retains its stored geometry without evaluation. The same applies when
+a refresh requires choosing between distinct authored lists, even if both
+resolve to the same effective profile. A changed definition
+dependency reports stale. A detected profile change triggers evaluation
+when an evaluator is available and reports stale otherwise. Before replacing
+geometry for either an input or a profile change, the reader compares the
+returned representation identifiers with the effective profile. When the
+evaluator supplies records, the reader also checks each named envelope and
+each representation’s material partition against the returned meshes.
+An envelope list excludes extra clearance meshes even when representation
+records are unavailable. A mismatch reports `failed` with code `profile`
+and keeps the stored meshes. An empty
+mesh list can clear the bake when the evaluator explicitly returns an empty
+`records.representations` object and omits `records.envelopes`. An explicit
+empty envelope map is invalid. For input-only refreshes with a changed source
+hash, evaluators may omit both fields and return an empty mesh list for either
+v1 or unversioned stamps. Evaluators can also express an empty Body or Body part
+(such as `Body.frame`) with zero-length position and index arrays. A matching stored Body with empty points
+and indices stays current on reopen. An empty mesh cannot satisfy a
+required clearance envelope. Non-type edges
+contribute to the stored input hash but cannot supply typed values for
+evaluation. A stale template-only value reports `stale` instead of dispatching
+an incomplete request. An explicitly unsupported stamp language reports
+`unverified` and prevents evaluation. In both cases the reader keeps the
+stored geometry.
+
+Each occurrence reports at most one status. An occurrence whose stamps and
+digests match its inputs reports `unverified` without a code, because matching
+stamps do not show that the geometry follows from the inputs. With a code, a
+check could not finish: `unverified` for the cases above, or `limitMesh` for a
+baked mesh of more than 1,000,000 points (50,000,000 in one file). An occurrence
+the evaluator refreshed is current and reports nothing. If the evaluator finds
+the same source hash but other geometry, the stored geometry stays and the
+occurrence reports `unverified` with code `outputDigest`. A bake whose digests do
+not match is `invalid`, also when the file does not hold its definition or
+another check could not finish. Baked geometry without a derived record is
+checked against its own marker, and is `invalid` on a node with a pin.
+
+Type nodes are not placed objects, so the reader does not draw their geometry.
+A type node is a node with an IFC type class (`IfcValveType`), a node that an
+occurrence inherits through the edge named after its class (`valveType` for
+`IfcValve`), a classless node that another classless node inherits through a
+`*Type` edge, or a node with its own `ifcxparam::row` or `ifcxparam::catalog` and
+no `*Type` edge. An element whose class has no type class in IFC stays an
+element. This holds for files without `ifcxparam::` keys too. Occurrences still
+draw the geometry they inherit, also when only their type lists them. A type node
+that carries a derived record or baked children is `invalid`.
 
 ### IFC5 Features
 
@@ -823,6 +993,60 @@ groups.forEach((elementIds, code) => {
   console.log(`${code}: ${elementIds.length} elements`);
 });
 ```
+
+### Volume by material member
+
+Use `extractMaterialVolumes(store, entityId, view?)` to get an element's volume in
+cubic metres and a share for each material member. It tries `NetVolume`, then
+`GrossVolume` on the occurrence before checking the type. Missing or
+unconvertible volumes return `null`. Measured zero stays zero.
+
+Each association splits the **same** element volume. Choose the association
+you need before summing its shares. Repeated materials keep their original
+positions. Layer thicknesses and constituent widths are in metres.
+If every constituent has a `Fraction` and the sum is below one, each keeps
+its declared share and the remainder stays unallocated. Totals above one
+are normalized to one. A `Fraction` outside `[0, 1]` (or otherwise invalid when
+present) is ignored by the panel and makes volumes incomplete (`unresolved: true`,
+`complete: false`). Constituents with no `Fraction` share the remainder
+by matching `IfcPhysicalComplexQuantity` groups with `Discrimination` `'Layer'`,
+a unique constituent name within the definition (or `IfcMaterial.Name` when unnamed),
+and a single `'Width'` or `'Thickness'` `IfcQuantityLength` child; duplicate
+constituent names in the same definition, distinct duplicate `'Layer'` groups, or
+multiple matching width children do not attach a width. If the occurrence declares any matching width
+for a name, including an unusable one (missing value, negative value, duplicate
+width, or unresolved explicit unit), it stays on the occurrence. The type
+supplies only the names the occurrence lacks. Without widths for every such
+member, they split equally. Width and volume inheritance are independent.
+Widths from a quantity set the journal deletes, or from a duplicate set the
+type merge rejects, do not count.
+Profiles and lists split equally. For `IfcMaterialProfileSetUsageTapering`,
+the reader reads both `ForProfileSet` and `ForProfileEndSet` and marks the
+association `unresolved` (`complete: false`) because endpoint profile sets
+do not define volume proportions along the taper.
+A single material receives the whole volume.
+
+Check both `complete` and `elementVolume !== null` before using the result
+for totals. `complete` is about the material split; an element with no
+volume quantity can still be complete. A measured zero counts.
+
+An association is `unresolved` if it lacks or skips member records, if a
+usage names something other than a set, if any constituent has a present
+invalid `Fraction`, if all fractions are explicit
+and sum to less than one, or if explicit fractions leave nothing for members
+with no fraction. A layer set with any unusable thickness is unresolved.
+If none are usable, its layers receive equal shares.
+
+`complete` is also false while relationships are still loading or when the
+view attaches or detaches an occurrence quantity set. The reader reports
+the same gap for a refused type read, a complex width read over its limit,
+an edited quantity whose unit cannot be converted, an unresolved explicit
+unit on a volume candidate, or an unusable required constituent width.
+
+A material-only view may combine edited materials with source quantities,
+so `complete` is false. Server-parsed stores without source bytes provide
+raw quantity values without the unit references needed to convert them.
+Their volumes are `null` and `complete` is false.
 
 ### Other on-demand readers
 

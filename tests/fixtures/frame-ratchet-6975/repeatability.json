@@ -29,6 +29,23 @@
         "gpu_draws",
         "gpu_write_kib"
       ]
+    },
+    "diagnostic": {
+      "scenarios": [
+        "streaming-load",
+        "orbit",
+        "hover"
+      ],
+      "metrics": [
+        "gpu_write_vertex_kib",
+        "gpu_write_index_kib",
+        "gpu_write_uniform_kib",
+        "gpu_write_storage_kib",
+        "gpu_write_other_kib",
+        "gpu_texture_write_kib",
+        "gpu_write_calls",
+        "gpu_write_largest_kib"
+      ]
     }
   },
   "artifacts": [

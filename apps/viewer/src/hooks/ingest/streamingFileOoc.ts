@@ -28,7 +28,7 @@ export const STREAMING_FILE_OOC_MIN_BYTES = 200 * 1024 * 1024;
 
 /** `WorkerParser.isSupported()` without importing the lazily loaded `@ifc-lite/parser/browser` chunk. */
 const parserWorkerAvailable = (): boolean =>
-  (globalThis as { crossOriginIsolated?: boolean }).crossOriginIsolated !== false;
+  typeof SharedArrayBuffer !== 'undefined' && globalThis.crossOriginIsolated !== false;
 
 export interface StreamingFileOocCheck {
   fileSize: number;

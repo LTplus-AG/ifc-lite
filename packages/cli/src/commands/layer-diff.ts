@@ -17,9 +17,6 @@ import { resolveSide, storeFromArgs } from './layer-store.js';
 // Re-exported under the historical CLI names for existing imports.
 export {
   diffLayerStacks,
-  diffStackStates as diffStates,
-  type ModifiedEntity,
-  type StackDiff as LayerDiffResult,
 } from '@ifc-lite/merge';
 
 export async function layerDiffCommand(args: string[]): Promise<void> {

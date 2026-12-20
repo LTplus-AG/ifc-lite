@@ -8,6 +8,41 @@ use super::IfcAPI;
 use ifc_lite_core::EntityScanner;
 use wasm_bindgen::prelude::*;
 
+/// The scanner's records, each with the 1-based line of its first byte.
+///
+/// The count resumes at each record's START, so the window to the next one
+/// includes this record's own body and a newline inside a multi-line record
+/// still advances it. Resuming at the record's END skipped those newlines
+/// and every later `lineNumber` drifted low. The TypeScript tokenizer counts
+/// every newline it walks (`packages/parser/src/tokenizer.ts`); the two
+/// scans must agree on the same bytes.
+struct NumberedRecords<'a> {
+    scanner: EntityScanner<'a>,
+    bytes: &'a [u8],
+    counted_to: usize,
+    line: usize,
+}
+
+impl<'a> NumberedRecords<'a> {
+    fn new(bytes: &'a [u8]) -> Self {
+        Self { scanner: EntityScanner::new(bytes), bytes, counted_to: 0, line: 1 }
+    }
+}
+
+impl<'a> Iterator for NumberedRecords<'a> {
+    /// `(id, type, start, end, line)`.
+    type Item = (u32, &'a str, usize, usize, usize);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let (id, type_name, start, end) = self.scanner.next_entity()?;
+        if start > self.counted_to {
+            self.line += self.bytes[self.counted_to..start].iter().filter(|&&b| b == b'\n').count();
+            self.counted_to = start;
+        }
+        Some((id, type_name, start, end, self.line))
+    }
+}
+
 #[wasm_bindgen]
 impl IfcAPI {
     /// Fast entity scanning using SIMD-accelerated Rust scanner
@@ -35,13 +70,8 @@ impl IfcAPI {
     }
 
     fn scan_entities_fast_inner(content: &[u8]) -> JsValue {
-        let mut scanner = EntityScanner::new(content);
+        let mut records = NumberedRecords::new(content);
         let arr = js_sys::Array::new();
-        let bytes = content;
-
-        // Track line numbers efficiently: count newlines up to each entity start
-        let mut last_position = 0;
-        let mut line_count = 1; // Start at line 1
 
         // Cache JS string handles for unique type names (~776 types repeated across 8M+ entities)
         let mut type_cache: rustc_hash::FxHashMap<&str, JsValue> = rustc_hash::FxHashMap::default();
@@ -51,15 +81,7 @@ impl IfcAPI {
         let k_byte_length = JsValue::from_str("byteLength");
         let k_line_number = JsValue::from_str("lineNumber");
 
-        while let Some((id, type_name, start, end)) = scanner.next_entity() {
-            // Count newlines between last position and current start
-            if start > last_position {
-                line_count += bytes[last_position..start]
-                    .iter()
-                    .filter(|&&b| b == b'\n')
-                    .count();
-            }
-
+        for (id, type_name, start, end, line_count) in records.by_ref() {
             let entity_type = type_cache
                 .entry(type_name)
                 .or_insert_with(|| JsValue::from_str(type_name));
@@ -71,8 +93,6 @@ impl IfcAPI {
             let _ = js_sys::Reflect::set(&obj, &k_byte_length, &JsValue::from_f64((end - start) as f64));
             let _ = js_sys::Reflect::set(&obj, &k_line_number, &JsValue::from_f64(line_count as f64));
             arr.push(&obj);
-
-            last_position = end;
         }
 
         // The scanner drops records whose instance name does not fit `u32`
@@ -81,6 +101,7 @@ impl IfcAPI {
         // `EntityScanResult.malformedRecordCount`. Either way `refs` can come
         // back quietly short, so say it: the message and its destination are
         // core's (the module's `init` bound the sink to the browser console).
+        let scanner = &records.scanner;
         let oversized_id_count = scanner.skipped_oversized_ids();
         let malformed_record_found = scanner.malformed_record_start().is_some();
         ifc_lite_core::report_scan_diagnostics(oversized_id_count, malformed_record_found);
@@ -147,3 +168,7 @@ impl IfcAPI {
     }
 
 }
+
+#[cfg(test)]
+#[path = "parsing_tests.rs"]
+mod tests;

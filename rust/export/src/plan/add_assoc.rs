@@ -208,7 +208,8 @@ pub(super) fn build_material(emit: &mut Emit, shared: &mut Shared, checked: &Che
     };
     let mut resolved = Vec::with_capacity(layers.len());
     for (m, thickness) in layers {
-        resolved.push((m.as_ref().map(|m| material(emit, shared, m)).transpose()?, thickness.to_bits()));
+        // `+ 0.0` folds -0.0 into 0.0, so an identical layer set shares a key.
+        resolved.push((m.as_ref().map(|m| material(emit, shared, m)).transpose()?, (thickness + 0.0).to_bits()));
     }
     shared.get_or(SharedKey::LayerSet(name.clone(), resolved.clone()), || {
         let mut layer_ids = Vec::with_capacity(resolved.len());

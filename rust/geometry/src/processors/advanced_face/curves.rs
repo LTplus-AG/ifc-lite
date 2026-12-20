@@ -7,7 +7,7 @@
 
 use crate::math::tol;
 use crate::{scale_segments, Point3, TessellationQuality};
-use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcType};
+use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
 
 use super::bspline::evaluate_bspline_curve;
 use super::bspline_budget::{MAX_BSPLINE_CURVE_CONTROL_POINTS, MAX_BSPLINE_DEGREE, MAX_BSPLINE_EDGE_SEGMENTS};
@@ -15,7 +15,7 @@ use super::bspline_parse::expand_knots;
 
 /// Extract a CartesianPoint's coordinates from a VertexPoint entity.
 pub(super) fn extract_vertex_coords(vertex: &DecodedEntity, decoder: &mut EntityDecoder) -> Option<Point3<f64>> {
-    let point_attr = vertex.get(0)?;
+    let point_attr = vertex.get(slot::IfcVertexPoint::VERTEX_GEOMETRY.index())?;
     let point = decoder.resolve_ref(point_attr).ok().flatten()?;
     let [x, y, z] = decoder.point3(point.id).ok()?;
     Some(Point3::new(x, y, z))
@@ -34,10 +34,11 @@ pub(super) fn extract_vertex_coords(vertex: &DecodedEntity, decoder: &mut Entity
 /// An entry of the matched layout that is not a number refuses the curve
 /// (#7687): it used to be dropped, shifting every later knot.
 pub(super) fn parse_curve_knots(curve: &DecodedEntity) -> Result<Option<(Vec<i64>, Vec<f64>)>, Refused> {
-    for (mi, ki) in [(5usize, 6usize), (6, 7)] {
+    use slot::IfcBSplineCurveWithKnots as Spline;
+    for shift in 0..=1 {
         let (Some(mults), Some(knots)) = (
-            curve.get(mi).and_then(|a| a.as_list()),
-            curve.get(ki).and_then(|a| a.as_list()),
+            curve.get_list(Spline::KNOT_MULTIPLICITIES.index() + shift),
+            curve.get_list(Spline::KNOTS.index() + shift),
         ) else {
             continue;
         };
@@ -57,8 +58,7 @@ pub(super) fn parse_curve_knots(curve: &DecodedEntity) -> Result<Option<(Vec<i64
 /// refuses the curve (#7750): sampling it unweighted drew a different curve.
 fn parse_curve_weights(curve: &DecodedEntity, control_points: usize) -> Result<Vec<f64>, Refused> {
     let weights = curve
-        .get(8)
-        .and_then(|a| a.as_list())
+        .list_at(slot::IfcRationalBSplineCurveWithKnots::WEIGHTS_DATA)
         .ok_or(Refused)?
         .iter()
         .map(|v| v.as_float().filter(|w| w.is_finite() && *w > 0.0))
@@ -98,9 +98,9 @@ pub(super) fn read_trim_parameter(attr: &ifc_lite_core::AttributeValue) -> Optio
 /// trims carry a parameter: the subspan a B-spline basis is sampled over.
 pub(super) fn trim_parameter_range(trimmed: &DecodedEntity) -> Option<(f64, f64)> {
     trimmed
-        .get(1)
+        .attr(slot::IfcTrimmedCurve::TRIM1)
         .and_then(read_trim_parameter)
-        .zip(trimmed.get(2).and_then(read_trim_parameter))
+        .zip(trimmed.attr(slot::IfcTrimmedCurve::TRIM2).and_then(read_trim_parameter))
 }
 
 /// A curve whose authored data does not resolve (#7687, PROC-S21): a
@@ -158,8 +158,11 @@ fn parse_bspline_curve(
     curve: &DecodedEntity,
     decoder: &mut EntityDecoder,
 ) -> Result<Option<BSplineCurve>, Refused> {
-    // Parse B-spline curve: degree(0), control_points(1), ..., knot_mults(5), knots(6)
-    let degree = curve.get_float(0).unwrap_or(3.0) as usize;
+    // The schema declares an integer, but the sampler also accepts real tokens.
+    let degree = curve
+        .attr(slot::IfcBSplineCurve::DEGREE)
+        .and_then(|a| a.as_float())
+        .unwrap_or(3.0) as usize;
     // Same bound as the surface path (#4901): `evaluate_bspline_curve`'s table
     // build is safe at any degree (internally clamped too), but a huge
     // file-supplied degree is never legitimate, so reject it the same way
@@ -170,8 +173,11 @@ fn parse_bspline_curve(
         return Ok(None);
     }
 
-    // Parse control points (attribute 1: LIST of IfcCartesianPoint)
-    let Some(cp_list) = curve.get(1).and_then(|a| a.as_list()) else {
+    // Count raw members before resolving any point, including malformed entries.
+    let Some(cp_list) = curve
+        .attr(slot::IfcBSplineCurve::CONTROL_POINTS_LIST)
+        .and_then(|a| a.as_list())
+    else {
         return Ok(None);
     };
     // Bound the point count too (#4901): the table build is `O(degree * (n +

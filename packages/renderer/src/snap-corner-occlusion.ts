@@ -48,7 +48,7 @@ export type VisibilityProbe = (point: Vec3) => { hit: number | null; depth: numb
 /** A plane seen this close to edge-on gives no reliable side: the base rule alone decides. */
 const MIN_FACING = 1e-3;
 /** Most visibility rays one pick (and its markers) may cast. */
-export const MAX_PROBES = 4;
+const MAX_PROBES = 4;
 
 export function cornerOcclusion(ray: Ray, hit: CursorHit | null | undefined, options: CornerOcclusionOptions,
   probe?: VisibilityProbe): CornerOccluded {

@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use super::super::{LandXmlGeometryKind, LandXmlPlanGeometry, LandXmlPlanPointLocation};
-use super::state::properties;
+use crate::xml::properties;
 use super::value::{optional_finite, optional_positive, point, points_limited, source_id};
 use super::*;
 
@@ -224,6 +224,9 @@ impl PlanHandler {
                     self.vertices.remaining(),
                 ) {
                     Ok(points) => points,
+                    // A resource limit is not malformed geometry: it must not
+                    // be preserved inside a parcel or recoded in a feature.
+                    Err(error) if error.code == Code::LimitExceeded => return Err(error),
                     Err(error) => return self.reject_malformed_geometry(&error.message),
                 };
                 self.reserve_vertices(points.len())?;

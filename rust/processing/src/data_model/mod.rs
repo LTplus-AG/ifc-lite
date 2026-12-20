@@ -30,13 +30,14 @@ mod spatial;
 mod types;
 
 pub(crate) use material_rows::extract_materials_from_spans;
+pub(crate) use property_value::property_reference_label;
 pub use rooted::DataModelEntities;
 pub use spatial::extract_elevation_if_storey;
 pub use types::*;
 
 use classifications::extract_classifications;
 use documents::extract_documents;
-use ifc_lite_core::{build_entity_index, DecodedEntity, EntityDecoder, EntityIndex};
+use ifc_lite_core::{build_entity_index, slot, DecodedEntity, EntityDecoder, EntityIndex};
 use jobs::JobBuckets;
 use material_rows::extract_materials;
 use material_units::MaterialUnitContext;
@@ -309,7 +310,7 @@ fn extract_associations(
 
 /// Collect the `RelatedObjects` (attribute 4) entity ids of an `IfcRelAssociates*`.
 pub(super) fn related_object_ids(rel: &DecodedEntity) -> Vec<u32> {
-    rel.get_list(4)
+    rel.get_list(slot::IfcRelAssociates::RELATED_OBJECTS.index())
         .map(|list| list.iter().filter_map(|v| v.as_entity_ref()).collect())
         .unwrap_or_default()
 }

@@ -30,6 +30,11 @@ export const pack32En = {
     'results sit at ≈0 m — coincident faces such as a wall meeting a slab. Hide them to focus on genuine overlaps.',
   // Detection controls
   'clashPanel.detectionSectionLabel': 'Detection',
+  'clashPanel.viewSectionLabel': 'View and export',
+  'clashPanel.listOnly.enter': 'List only',
+  'clashPanel.listOnly.exit': 'Show summary and filters',
+  'clashPanel.listOnly.noStatuses': 'No statuses selected',
+  'clashPanel.listOnly.excluded': { one: '{count} excluded', other: '{count} excluded' },
   'clashPanel.rerunTooltip': 'Re-run detection on the whole model',
   'clashPanel.rerunTooltipMatrix': 'Re-run the enabled rule set',
   'clashPanel.rerunTooltipPreset': 'Re-run rule "{name}"',

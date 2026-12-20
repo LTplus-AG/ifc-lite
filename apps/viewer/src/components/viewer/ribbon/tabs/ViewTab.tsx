@@ -14,6 +14,7 @@ import {
   Viewpoint,
   TopView,
   Lighting,
+  SunStudy,
   World,
   Move,
   FollowWork,
@@ -160,8 +161,9 @@ export function ViewTab() {
         <RibbonCommandLargeButton
           commandId="view:lighting"
           icon={Lighting}
-          active={activeWorkspacePanels.has('environment') || solarEnabled || envSkyEnabled || envPreset !== 'default'}
+          active={activeWorkspacePanels.has('environment') || envSkyEnabled || envPreset !== 'default'}
         />
+        <RibbonCommandLargeButton commandId="view:sun-study" icon={SunStudy} active={solarEnabled} />
         <RibbonCommandLargeButton
           commandId="view:render"
           icon={Render}

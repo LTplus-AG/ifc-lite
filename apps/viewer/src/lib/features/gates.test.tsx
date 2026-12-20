@@ -29,11 +29,13 @@ import { KEY_COMMAND_FEATURE, KEY_CONTEXT_FEATURE } from '@/lib/commands/keyboar
 import { PANEL_FEATURE, isPanelAvailable } from '@/lib/panels/availability';
 import { renderPanelBody } from '@/lib/panels/renderPanelBody';
 import { WORKSPACE_PANELS } from '@/lib/panels/registry';
+import { RenderPanel } from '@/components/viewer/RenderPanel';
 import { HomeTab } from '@/components/viewer/ribbon/tabs/HomeTab';
 import { COMMAND_FEATURE, COMMAND_PREFIX_FEATURE } from '@/components/viewer/surface-command-features';
 import { paletteSurfaceCommands } from '@/components/viewer/surface-commands';
 import { dataMutationPermission, mutationPermission } from '@/store/mutation-permission';
 import { isCollabEnabled } from '@/lib/collab/config';
+import { ViewportWelcome } from '@/components/viewer/welcome/ViewportWelcome';
 import { ViewportWelcomeCard } from '@/components/viewer/ViewportWelcomeCard';
 import { WelcomeFooterChips } from '@/components/viewer/WelcomeFooterChips';
 import { buildExportCommands } from '@/components/viewer/commandPaletteExports';
@@ -77,12 +79,13 @@ const GATE_TABLES: readonly FeatureId[] = [
   ...named(TOOL_FEATURE),
 ];
 
-function welcomeCard() {
-  return render(
-    <ViewportWelcomeCard webgpu={{ supported: true, checking: false }} onOpenClick={() => {}} onStartBlank={() => {}}
-      recentFiles={[]} loadFile={async () => {}} />,
-  );
-}
+const welcomeProps = {
+  webgpu: { supported: true, checking: false },
+  onOpenClick: () => {},
+  onStartBlank: () => {},
+  recentFiles: [],
+  loadFile: async () => {},
+};
 
 const NOTHING = { default: 'none' } as const;
 const PALETTE_STATE = { canEditInSession: true, cesiumAvailable: true, collabEnabled: true };
@@ -97,8 +100,8 @@ function runGatedSurfaces(): void {
   render(<HostingAnalytics />);
   render(<PrivacyNoticeHost />);
   render(<AnalyticsConsentSection />);
-  welcomeCard();
-  render(<WelcomeFooterChips tourAvailable />);
+  render(<ViewportWelcome {...welcomeProps} />);
+  render(<RenderPanel />);
   linkIconFont(document.implementation.createHTMLDocument('font'));
 }
 
@@ -110,8 +113,8 @@ afterEach(() => {
 
 describe('every catalogue feature has a gate behind it', () => {
   it('is named by a gate table or asked about by a surface that renders', () => {
-    // Switched off, so asking is all the surfaces do (no analytics start, no script tag).
-    resetFeaturesForTest({ default: 'none' });
+    // Enable only the parent panel so it reaches the AI tab gate (#13352).
+    resetFeaturesForTest({ default: 'none', enable: ['view.render'] });
     runGatedSurfaces();
     const gated = new Set<FeatureId>([...GATE_TABLES, ...featuresAskedForTest()]);
     const ungated = FEATURE_CATALOGUE.map((feature) => feature.id).filter((id) => !gated.has(id));
@@ -396,7 +399,7 @@ describe('one tool table, and what follows from it', () => {
 describe('files, editing, AI, collaboration, export and help switched off', () => {
   it('the start screen offers only what is on, and says where a model comes from', () => {
     resetFeaturesForTest(NOTHING);
-    const card = welcomeCard();
+    const card = render(<ViewportWelcomeCard {...welcomeProps} />);
     assert.equal(card.querySelectorAll('button').length, 0, 'no open, cloud, blank or sample actions, and no local-files footnote');
     assert.match(card.textContent ?? '', /No model open/);
     cleanup();

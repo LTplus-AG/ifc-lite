@@ -1,0 +1,123 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   /mcp "STAGE" TOKENS (#13381)
+   The /mcp pages keep their own fixed dark identity, apart from the viewer's
+   paper/ink shell. The colour utilities read variables on their nearest
+   `.mcp-stage` root. Portals using those utilities also need a Stage root.
+   Keep `--stage-night` in sync with STAGE_NIGHT_HEX (use-mcp-page.ts) for
+   the meta theme-color and WebGL clear colour.
+   ═══════════════════════════════════════════════════════════════════════════ */
+.mcp-stage {
+  /* Surfaces, darkest first. */
+  --stage-night: #0a0a0c;
+  --stage-canvas: #0e0e12;
+  --stage-well: #0f0f12;
+  --stage-panel: #101014;
+  --stage-raised: #121215;
+  --stage-example: #070709;
+  /* Warm paper ink and hairlines. The catalog divider preserves the
+     original light-theme line on the Stage in either viewer theme. */
+  --stage-paper: #ede4d3;
+  --stage-paper-dim: #9c9486;
+  --stage-rule: rgba(237, 228, 211, 0.10);
+  --stage-catalog-divider: #dcdbd4;
+  --stage-paper-muted: rgba(237, 228, 211, 0.55);
+  /* Pure white and black. The Stage washes them with opacity modifiers for its
+     hairlines (`border-stage-light/10`), hover fills (`bg-stage-light/5`),
+     secondary text (`text-stage-light/40`) and code wells (`bg-stage-shade/40`). */
+  --stage-light: #fff;
+  --stage-shade: #000;
+  /* Hi-vis chartreuse and its hover. */
+  --stage-accent-rgb: 214 255 63;
+  --stage-accent: rgb(var(--stage-accent-rgb));
+  --stage-accent-hover: #e6ff66;
+  /* Recipe families and tool scopes. */
+  --stage-magenta: #ff5cdc;
+  --stage-visualize-rgb: 122 162 247;
+  --stage-visualize: rgb(var(--stage-visualize-rgb));
+  --stage-validate-rgb: 115 218 202;
+  --stage-validate: rgb(var(--stage-validate-rgb));
+  --stage-author-rgb: 255 158 100;
+  --stage-author: rgb(var(--stage-author-rgb));
+  --stage-compare-rgb: 187 154 247;
+  --stage-compare: rgb(var(--stage-compare-rgb));
+  --stage-discover-rgb: 158 206 106;
+  --stage-discover: rgb(var(--stage-discover-rgb));
+  /* Hero overlays. */
+  --stage-pset-wash: rgba(46, 95, 199, 0.18);
+  --stage-pin-outline: #ff3a3a55;
+  --stage-pin-wash: rgba(40, 12, 12, 0.86);
+  --stage-pin-ink: #ffb6b6;
+  /* Errors and warnings: Tailwind's red and orange steps the Stage used, held
+     here so the Stage reads its own names rather than the shell palette. */
+  --stage-danger: oklch(63.7% 0.237 25.331);
+  --stage-danger-400: oklch(70.4% 0.191 22.216);
+  --stage-danger-300: oklch(80.8% 0.114 19.571);
+  --stage-danger-200: oklch(88.5% 0.062 18.334);
+  --stage-danger-text: #ff8d8d;
+  --stage-warn: oklch(75% 0.183 55.934);
+  --stage-warn-300: oklch(83.7% 0.128 66.29);
+}
+
+@theme inline {
+  --color-stage-night: var(--stage-night);
+  --color-stage-well: var(--stage-well);
+  --color-stage-panel: var(--stage-panel);
+  --color-stage-catalog-divider: var(--stage-catalog-divider);
+  --color-stage-paper: var(--stage-paper);
+  --color-stage-paper-muted: var(--stage-paper-muted);
+  --color-stage-light: var(--stage-light);
+  --color-stage-shade: var(--stage-shade);
+  --color-stage-accent: var(--stage-accent);
+  --color-stage-accent-hover: var(--stage-accent-hover);
+  --color-stage-danger: var(--stage-danger);
+  --color-stage-danger-400: var(--stage-danger-400);
+  --color-stage-danger-300: var(--stage-danger-300);
+  --color-stage-danger-200: var(--stage-danger-200);
+  --color-stage-warn: var(--stage-warn);
+  --color-stage-warn-300: var(--stage-warn-300);
+}
+
+/* Letter-spacing of the Stage's mono small caps, named by their em value. They
+   are not colours and never flip, so they are plain theme values. */
+@theme {
+  --tracking-stage-caps-24: 0.24em;
+  --tracking-stage-caps-22: 0.22em;
+  --tracking-stage-caps-20: 0.2em;
+  --tracking-stage-caps-18: 0.18em;
+  --tracking-stage-caps-15: 0.15em;
+}
+
+@theme {
+  --tracking-stage-note: 0.08em;
+  --tracking-stage-title: -0.01em;
+  --tracking-stage-section: -0.015em;
+  --tracking-stage-hero: -0.022em;
+  --leading-stage-hero: 0.92;
+  --leading-stage-display: 0.95;
+  --leading-stage-section: 1.02;
+  --leading-stage-card: 1.05;
+  --leading-stage-table: 1.45;
+  --leading-stage-reading: 1.55;
+  --container-stage-content: 1280px;
+  --container-stage-intro: 34rem;
+  --container-stage-heading: 40rem;
+  --spacing-stage-psets: 260px;
+  --spacing-stage-meter: 2px;
+  --spacing-stage-recipe: 360px;
+}
+
+@utility grid-cols-stage-counts {
+  grid-template-columns: 1fr auto;
+}
+
+@utility stage-hide-scrollbar {
+  scrollbar-width: none;
+
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}

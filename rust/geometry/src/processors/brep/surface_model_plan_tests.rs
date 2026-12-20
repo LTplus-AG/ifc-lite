@@ -213,10 +213,12 @@ fn plain_ifcface_records_are_lowered_without_a_full_decode() {
     assert_eq!(mesh.indices.len(), 12, "both quads still mesh");
 }
 
-/// Independent review (#9632), as a lowering: under a supplied index that maps
-/// face id 9 onto a record declaring `#2`, while `#2` is memoised as an
-/// `IfcAdvancedFace`, lowering must take the advanced-face path exactly as the
-/// canonical decode does, never mesh the plain-looking record's polyloop.
+/// Independent review (#9632) + #13690, as a lowering:
+/// - when face id 9 is indexed onto a plain `#2=IFCFACE` span while `#2` was
+///   previously decoded from a different `#2=IFCADVANCEDFACE` span, `decode_by_id(9)`
+///   honors the indexed span (`IfcFace`), so lowering matches it;
+/// - when face id 9 itself is memoised as an `IfcAdvancedFace`, lowering must
+///   take the advanced-face path and never mesh the plain-looking record's polyloop.
 #[test]
 fn an_aliased_face_id_is_classified_by_the_canonical_decode() {
     let source = "#1=IFCCARTESIANPOINT((0.,0.,0.));#3=IFCCARTESIANPOINT((1.,0.,0.));\
@@ -230,14 +232,28 @@ fn an_aliased_face_id_is_classified_by_the_canonical_decode() {
     let mut index = ifc_lite_core::build_entity_index(source);
     index.insert(9, (plain, plain_end));
     let mut decoder = EntityDecoder::new(source);
-    decoder.decode_at(advanced, advanced_end).unwrap();
-    decoder.set_entity_index(std::sync::Arc::new(index));
+    let advanced_entity = decoder.decode_at(advanced, advanced_end).unwrap();
+    decoder.set_entity_index(std::sync::Arc::new(index.clone()));
     let entity = decoder.decode_by_id(30).unwrap();
     let names = ("FaceBasedSurfaceModel missing FbsmFaces", "face set");
     let plan = lower(&entity, &mut decoder, TessellationQuality::Medium, None, names, 0).unwrap();
     assert_eq!(plan.faces.len(), 1);
     assert!(
+        matches!(plan.faces[0].face, Some(SurfaceFace::Simple { .. })),
+        "face 9's indexed span is #2=IFCFACE and must not be shadowed by #2's earlier span"
+    );
+
+    // When face id 9 itself is memoised as an IfcAdvancedFace, lowering must defer to it.
+    let mut memo_decoder = EntityDecoder::new(source);
+    memo_decoder.set_entity_index(std::sync::Arc::new(index));
+    let mut injected = rustc_hash::FxHashMap::default();
+    injected.insert(9, std::sync::Arc::new(advanced_entity));
+    memo_decoder.inject_shared_cache(&injected);
+    let entity = memo_decoder.decode_by_id(30).unwrap();
+    let plan = lower(&entity, &mut memo_decoder, TessellationQuality::Medium, None, names, 0).unwrap();
+    assert_eq!(plan.faces.len(), 1);
+    assert!(
         !matches!(plan.faces[0].face, Some(SurfaceFace::Simple { .. })),
-        "the aliased advanced face was meshed as a plain polyloop face"
+        "the memoised advanced face was meshed as a plain polyloop face"
     );
 }

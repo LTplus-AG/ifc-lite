@@ -4,6 +4,7 @@
 
 /** Raw-byte bridge to the bounded Rust LandXML parser. */
 
+import { freeWasmInstanceQuietly } from '@ifc-lite/geometry';
 import { IfcAPI } from '@ifc-lite/wasm';
 import type { LandXmlSourceBuffer } from './landXmlIngest.js';
 import { initLandXmlWasm } from './landXmlWasmInit.js';
@@ -311,7 +312,7 @@ export async function parseLandXmlTinInCurrentRealm(buffer: LandXmlSourceBuffer)
   try {
     return parseLandXmlTinWithApi(api, buffer);
   } finally {
-    api.free();
+    freeWasmInstanceQuietly(api);
   }
 }
 
@@ -321,6 +322,6 @@ export async function parseLandXmlSourceInCurrentRealm(buffer: LandXmlSourceBuff
   try {
     return parseLandXmlSourceWithApi(api, buffer);
   } finally {
-    api.free();
+    freeWasmInstanceQuietly(api);
   }
 }

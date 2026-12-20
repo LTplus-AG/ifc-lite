@@ -156,7 +156,7 @@ export function ValidationPanel({ onClose }: ValidationPanelProps) {
     // Native keyboard scrolling requires this scroll region to receive focus.
     // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
     <section aria-label={t('validationPanel.title')} tabIndex={0}
-      className="min-h-0 max-h-[35%] shrink-0 overflow-auto focus-visible:outline-2 focus-visible:outline-primary">
+      className="min-h-0 max-h-7/20 shrink-0 overflow-auto focus-visible:outline-2 focus-visible:outline-primary">
       <PanelHeader icon={<ClipboardCheck />} title={t('validationPanel.title')} actions={[assistant]} onClose={handleClose} />
       {effectiveSource !== null && <SourceToggle />}
       <SavedValidationReports />
@@ -217,7 +217,6 @@ export function ValidationPanel({ onClose }: ValidationPanelProps) {
               </div>
             </>}
             results={results}
-            runValidation={async () => null}
             onEntityClick={(modelId, expressId) => results.focusEntity(modelId, expressId)}
           />
         </div>

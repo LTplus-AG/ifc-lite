@@ -9,12 +9,13 @@
  * grouped sections with per-group count + subtotals, plus grand totals.
  */
 
+import { resolve } from '@/i18n/registry';
 import { guardSpreadsheetFormula } from '@ifc-lite/export';
 import { groupingColumnIds, type CellValue, type ColumnDefinition, type ListRow, type ListGrouping } from '@ifc-lite/lists';
 import type { ProjectUnits } from '@ifc-lite/parser';
 import type { GroupSort, GroupOrder } from '@/lib/lists/group-sort';
 import { buildGroupedExport, sumColumnIndices } from './grouping';
-import { resolveListColumnUnits } from '@/lib/units/list-column-units';
+import { isLayerThickness, resolveListColumnUnits } from '@/lib/units/list-column-units';
 
 export interface ExportColumn {
   id: string;
@@ -46,7 +47,13 @@ export interface ExportGroup {
   path: string[];
 }
 
+export function exportMetadata(model: ExportModel): string {
+  const coverage = model.warning ? model.warning + ' · ' : '';
+  return `${coverage}${model.totals.count.toLocaleString()} rows · ${model.generatedAt}`;
+}
+
 export interface ExportModel {
+  warning?: string;
   title: string;
   generatedAt: string;
   columns: ExportColumn[];
@@ -74,6 +81,7 @@ export interface ExportModel {
 }
 
 export interface BuildModelInput {
+  incompleteMaterials?: boolean;
   title: string;
   columns: ColumnDefinition[];
   /** Rows already filtered + sorted exactly as shown on screen. */
@@ -86,20 +94,19 @@ export interface BuildModelInput {
   generatedAt: string;
   /**
    * Per-model declared units (issue #1573 follow-up), keyed by the same
-   * `modelId` every `ListRow` carries — when provided alongside
-   * `unitDisplayOverrides`, quantity columns (`ColumnDefinition.quantityType`)
+   * `modelId` every `ListRow` carries. Quantity columns (`ColumnDefinition.quantityType`)
    * and measure property columns (`ColumnDefinition.dataType`, both populated
    * by `executeList`) export CONVERTED into ONE resolved target unit (see
    * `resolveListColumnUnits`), with the resolved symbol folded into the
-   * column label. Omitted (or empty) keeps the legacy raw-value, no-unit
-   * export. This is the SAME resolver the on-screen table
+   * column label. Without model units only layer thickness has a known
+   * source unit (metres). This is the same resolver the on-screen table
    * (`ListResultsTable`) uses, so the two can never disagree.
    */
   modelUnits?: Map<string, ProjectUnits>;
   /** Per-unit-type display-unit overrides — see `unitDisplayOverrides` in the
    *  viewer store's `unitDisplaySlice`. `{}` (or omitted) exports every
-   *  measure column in the file's declared (first-contributing model's) unit
-   *  (still labelled), with no values converted. */
+   *  measure in the first contributing model's declared unit, converting
+   *  from source units as needed. Layer thickness defaults to metres. */
   unitDisplayOverrides?: Record<string, string>;
 }
 
@@ -165,7 +172,7 @@ export function neutralizeSpreadsheetFormula(s: string): string {
   return guardSpreadsheetFormula(s);
 }
 
-export function buildExportModel(input: BuildModelInput): ExportModel {
+export function buildExportModel(input: BuildModelInput, translate = resolve): ExportModel {
   const { columns, rows, grouping, sort, numericCols, columnWidths, title, generatedAt, modelUnits, unitDisplayOverrides } = input;
   const sumColumnIds = grouping?.sumColumnIds ?? [];
   const exportCols: ExportColumn[] = columns.map((c, i) => ({
@@ -183,12 +190,13 @@ export function buildExportModel(input: BuildModelInput): ExportModel {
   // built rather than mutating `rows[i].values` in place — those arrays are
   // the live on-screen `ListRow`s (shared with sort/group/colour-by), so
   // converting for export must never leak back into them.
-  const resolver = modelUnits && modelUnits.size > 0 && unitDisplayOverrides
-    ? resolveListColumnUnits(columns, modelUnits, unitDisplayOverrides)
+  const resolver = modelUnits?.size || columns.some(isLayerThickness)
+    ? resolveListColumnUnits(columns, modelUnits ?? new Map(), unitDisplayOverrides ?? {})
     : null;
 
   if (resolver) {
-    columns.forEach((_, i) => {
+    columns.forEach((column, i) => {
+      if (!modelUnits?.size && !isLayerThickness(column)) return;
       const unit = resolver.unitSymbol(i);
       if (unit) {
         exportCols[i].unit = unit;
@@ -219,7 +227,8 @@ export function buildExportModel(input: BuildModelInput): ExportModel {
 
   const { groups, schedule } = buildGroupedExport({ columns: exportCols, rows: flatRows, groupColumnIds, sumColumnIds, formatLabel: displayCell, sort: sort ?? null, scheduleView: grouping?.view === 'schedule' });
 
-  return { title, generatedAt, columns: exportCols, groups, rows: flatRows, groupColumnId, groupColumnIds, sumColumnIds, totals, schedule };
+  const warning = input.incompleteMaterials ? translate('lists.resultChrome.incompleteMaterials') : undefined;
+  return { title, generatedAt, warning, columns: exportCols, groups, rows: flatRows, groupColumnId, groupColumnIds, sumColumnIds, totals, schedule };
 }
 
 /** Document-only group ordering (#6489), using cached converted rows without rerunning IFC evaluation. */

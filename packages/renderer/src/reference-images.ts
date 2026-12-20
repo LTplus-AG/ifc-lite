@@ -8,6 +8,7 @@ import { ReferenceImagePipeline, type ReferenceGpuImage } from './reference-imag
 import { referenceImageHit } from './reference-image-hit.js';
 
 export interface ReferenceImageHost {
+  onInstalled?(): void;
   requestRender(): void;
   ray(x: number, y: number): Ray | null;
   sceneDistance(x: number, y: number, ray: Ray, options?: PickOptions): Promise<number>;
@@ -77,6 +78,7 @@ export class ReferenceImageManager implements ReferenceImages {
     if (!candidate) throw new Error('Reference image upload produced no resource.');
     this.images.get(input.id)?.destroy();
     this.images.set(input.id, candidate);
+    this.host.onInstalled?.();
     this.host.requestRender();
   }
   remove(id: string): void {

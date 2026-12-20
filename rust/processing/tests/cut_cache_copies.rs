@@ -210,6 +210,35 @@ fn copies_of_a_voided_plate_match_their_fresh_cuts() {
     }
 }
 
+/// #13741: a pass cancelled after its frame, before meshing, does not build
+/// the model-wide cut cache the same model builds when it runs to the end.
+#[test]
+fn issue_13741_a_pass_cancelled_before_meshing_builds_no_cut_cache() {
+    use ifc_lite_processing::{FrameEvent, ProcessingSink};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+
+    struct CancelAtFrame(Arc<AtomicBool>);
+    impl ProcessingSink for CancelAtFrame {
+        fn on_frame(&mut self, _: &FrameEvent) { self.0.store(true, Ordering::Release); }
+    }
+    let _switch = SWITCH.lock().unwrap_or_else(|e| e.into_inner());
+    let bytes = model().into_bytes();
+    cut_cache_set_enabled_override(Some(true));
+    let _ = take_cut_cache_stats();
+    let cancel = Arc::new(AtomicBool::new(false));
+    let request = ProcessingRequest::full_pass().quality(TessellationQuality::Low).cancel(cancel.clone());
+    let stopped = process(&bytes, &request, &mut CancelAtFrame(cancel.clone()));
+    let cancelled = take_cut_cache_stats();
+    meshes(&bytes, true);
+    let complete = take_cut_cache_stats();
+    cut_cache_set_enabled_override(None);
+    assert!(cancel.load(Ordering::Acquire), "the pass never announced its frame");
+    assert!(stopped.meshes.is_empty());
+    assert_eq!(complete.groups, 1, "the complete pass builds the cache: {complete:?}");
+    assert_eq!(cancelled.groups, 0, "the cancelled pass built the cache: {cancelled:?}");
+}
+
 /// The representative (lowest id) 36 km from the others, stored absolute: at
 /// that distance an f32 coordinate is rounded to ~4 mm steps. Its copies near
 /// the RTC origin must be cut afresh, not handed that rounding.

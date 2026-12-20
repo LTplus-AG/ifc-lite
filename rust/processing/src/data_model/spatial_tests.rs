@@ -129,6 +129,92 @@ fn applies_the_length_unit_scale() {
     );
 }
 
+struct SubprocessRun {
+    status: std::process::ExitStatus,
+    stdout: String,
+    stderr: String,
+    timed_out: bool,
+}
+
+fn run_test_subprocess(
+    test_name: &str,
+    env_var: &str,
+    timeout: std::time::Duration,
+) -> SubprocessRun {
+    let exe = std::env::current_exe().expect("current test exe");
+    let mut child = std::process::Command::new(exe)
+        .args([test_name, "--exact", "--nocapture"])
+        .env(env_var, "1")
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("failed to spawn child test process");
+
+    let mut stdout_pipe = child.stdout.take().expect("child stdout pipe");
+    let mut stderr_pipe = child.stderr.take().expect("child stderr pipe");
+    let stdout_reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = std::io::Read::read_to_end(&mut stdout_pipe, &mut buf);
+        String::from_utf8_lossy(&buf).into_owned()
+    });
+    let stderr_reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = std::io::Read::read_to_end(&mut stderr_pipe, &mut buf);
+        String::from_utf8_lossy(&buf).into_owned()
+    });
+
+    let deadline = std::time::Instant::now() + timeout;
+    let mut timed_out = false;
+    let status = loop {
+        if let Some(status) = child.try_wait().expect("poll child") {
+            break status;
+        }
+        if std::time::Instant::now() >= deadline {
+            timed_out = true;
+            let _ = child.kill();
+            break child.wait().expect("reap timed-out child");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    };
+
+    let stdout = stdout_reader.join().expect("join stdout reader");
+    let stderr = stderr_reader.join().expect("join stderr reader");
+    SubprocessRun {
+        status,
+        stdout,
+        stderr,
+        timed_out,
+    }
+}
+
+fn verify_child_completed(run: &SubprocessRun, completed_marker: &str) -> Result<(), String> {
+    if run.timed_out {
+        return Err(format!(
+            "child test process timed out\n--- child stdout ---\n{}\n--- child stderr ---\n{}",
+            run.stdout, run.stderr
+        ));
+    }
+    if !run.status.success() {
+        return Err(format!(
+            "child exited unsuccessfully: {:?}\n--- child stdout ---\n{}\n--- child stderr ---\n{}",
+            run.status, run.stdout, run.stderr
+        ));
+    }
+    if !run.stdout.contains("running 1 test") {
+        return Err(format!(
+            "stale test filter: child did not run 1 test\n--- child stdout ---\n{}\n--- child stderr ---\n{}",
+            run.stdout, run.stderr
+        ));
+    }
+    if !run.stderr.contains(completed_marker) {
+        return Err(format!(
+            "child did not emit completion marker {:?}\n--- child stdout ---\n{}\n--- child stderr ---\n{}",
+            completed_marker, run.stdout, run.stderr
+        ));
+    }
+    Ok(())
+}
+
 /// Direct unit test of `build_spatial_nodes_recursive` itself, independent of
 /// how `spatial_children_map` gets built: entity #2 lists #3 as a child and
 /// entity #3 lists #2 right back - a hand-built cycle, the same shape
@@ -139,10 +225,14 @@ fn applies_the_length_unit_scale() {
 /// catchable panic. A normal `#[test]` can't observe that (it would kill the
 /// test runner too), so this spawns the reproduction - on a small dedicated
 /// thread stack, so it overflows fast rather than eating gigabytes first - in
-/// a fresh child process and asserts the child exits successfully.
+/// a fresh child process and asserts the child runs the repro branch to
+/// completion within a bounded timeout and preserves reciprocal links.
 #[test]
 fn build_spatial_nodes_recursive_does_not_abort_on_a_cyclic_children_map() {
     const REPRO_ENV_VAR: &str = "IFC_LITE_SPATIAL_NODE_CYCLE_REPRO";
+    const COMPLETED: &str = "verified spatial cycle #2 -> #3 -> #2";
+    // libtest omits the crate name. A stale filter exits successfully with zero tests.
+    const TEST_NAME: &str = "data_model::spatial::spatial_tests::build_spatial_nodes_recursive_does_not_abort_on_a_cyclic_children_map";
 
     if std::env::var(REPRO_ENV_VAR).is_ok() {
         let handle = std::thread::Builder::new()
@@ -198,31 +288,232 @@ fn build_spatial_nodes_recursive_does_not_abort_on_a_cyclic_children_map() {
                     &mut visited,
                     1.0,
                 );
-                nodes_map.len()
+                assert_eq!(nodes_map.len(), 2);
+                assert_eq!((nodes_map[&2].parent_id, nodes_map[&2].level), (0, 0));
+                assert_eq!(nodes_map[&2].children_ids, [3]);
+                assert_eq!((nodes_map[&3].parent_id, nodes_map[&3].level), (2, 1));
+                assert!(
+                    nodes_map[&3].children_ids.is_empty(),
+                    "cycle back-edge #3 -> #2 must not stay in #3.children_ids: {:?}",
+                    nodes_map[&3].children_ids
+                );
+                let node_refs: Vec<&SpatialNode> = nodes_map.values().collect();
+                let violations = spatial_hierarchy_consistency_violations(&node_refs);
+                assert!(
+                    violations.is_empty(),
+                    "cyclic walk must keep reciprocal parent/child links: {violations:?}"
+                );
             })
             .expect("failed to spawn repro thread");
-        let node_count = handle.join().expect("repro thread panicked/aborted");
-        eprintln!("cyclic children-map repro produced {node_count} nodes without aborting");
-        std::process::exit(0);
+        handle.join().expect("repro thread panicked/aborted");
+        eprintln!("{COMPLETED}");
+        return;
     }
 
-    let exe = std::env::current_exe().expect("current test exe");
-    // NOT `module_path!()` - it is crate-qualified (`ifc_lite_server::...`),
-    // while libtest's own `--exact` names are not (confirmed via `--list`).
-    let test_name = "services::data_model::spatial::spatial_tests::build_spatial_nodes_recursive_does_not_abort_on_a_cyclic_children_map";
-    let output = std::process::Command::new(exe)
-        .args([test_name, "--exact", "--nocapture"])
-        .env(REPRO_ENV_VAR, "1")
-        .output()
-        .expect("failed to spawn child test process");
+    let run = run_test_subprocess(TEST_NAME, REPRO_ENV_VAR, std::time::Duration::from_secs(30));
+    if let Err(err) = verify_child_completed(&run, COMPLETED) {
+        panic!(
+            "a hand-built cyclic spatial_children_map ({{2: [3], 3: [2]}}) must \
+             finish and verify reciprocal links in the child process:\n{err}"
+        );
+    }
+}
 
-    assert!(
-        output.status.success(),
-        "a hand-built cyclic spatial_children_map ({{2: [3], 3: [2]}}) must not \
-         abort the process when walked by build_spatial_nodes_recursive; \
-         child exit status = {:?}\n--- child stdout ---\n{}\n--- child stderr ---\n{}",
-        output.status,
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
+#[test]
+fn cycle_repro_subprocess_verifier_rejects_stale_test_filter() {
+    const STALE_TEST_NAME: &str = "services::data_model::spatial::spatial_tests::build_spatial_nodes_recursive_does_not_abort_on_a_cyclic_children_map";
+    const COMPLETED: &str = "verified spatial cycle #2 -> #3 -> #2";
+
+    let run = run_test_subprocess(
+        STALE_TEST_NAME,
+        "IFC_LITE_SPATIAL_NODE_CYCLE_REPRO",
+        std::time::Duration::from_secs(10),
     );
+    assert!(!run.timed_out, "stale filter check should exit immediately");
+    assert!(
+        run.status.success() && run.stdout.contains("running 0 tests"),
+        "libtest exits 0 with 0 tests on a stale filter; stdout:\n{}",
+        run.stdout
+    );
+    let err = verify_child_completed(&run, COMPLETED)
+        .expect_err("stale filter running 0 tests must fail verification");
+    assert!(
+        err.contains("stale test filter"),
+        "expected stale filter diagnostic, got:\n{err}"
+    );
+}
+
+#[test]
+fn cycle_repro_subprocess_enforces_bounded_timeout() {
+    const TIMEOUT_ENV_VAR: &str = "IFC_LITE_SPATIAL_CYCLE_TIMEOUT_PROBE";
+    const TEST_NAME: &str =
+        "data_model::spatial::spatial_tests::cycle_repro_subprocess_enforces_bounded_timeout";
+
+    if std::env::var(TIMEOUT_ENV_VAR).is_ok() {
+        std::thread::sleep(std::time::Duration::from_secs(30));
+        return;
+    }
+
+    let started = std::time::Instant::now();
+    let run = run_test_subprocess(
+        TEST_NAME,
+        TIMEOUT_ENV_VAR,
+        std::time::Duration::from_millis(200),
+    );
+    let elapsed = started.elapsed();
+
+    assert!(run.timed_out, "stalled child must trigger bounded timeout");
+    assert!(
+        elapsed < std::time::Duration::from_secs(15),
+        "bounded timeout must kill stalled child promptly (elapsed {elapsed:?})"
+    );
+    let err = verify_child_completed(&run, "never-emitted")
+        .expect_err("timed-out child must fail verification");
+    assert!(
+        err.contains("timed out"),
+        "expected timeout diagnostic, got:\n{err}"
+    );
+}
+
+fn minimal_spatial_entity(entity_id: u32, type_name: &str, name: &str) -> EntityMetadata {
+    EntityMetadata {
+        entity_id,
+        type_name: type_name.to_string(),
+        global_id: None,
+        name: Some(name.to_string()),
+        description: None,
+        object_type: None,
+        tag: None,
+        predefined_type: None,
+        has_geometry: false,
+    }
+}
+
+#[test]
+fn build_spatial_nodes_recursive_dedups_repeated_children_and_preserves_first_order() {
+    let project = minimal_spatial_entity(1, "IFCPROJECT", "Project");
+    let building_a = minimal_spatial_entity(2, "IFCBUILDING", "A");
+    let building_b = minimal_spatial_entity(3, "IFCBUILDING", "B");
+    let mut entity_map: FxHashMap<u32, &EntityMetadata> = FxHashMap::default();
+    entity_map.insert(1, &project);
+    entity_map.insert(2, &building_a);
+    entity_map.insert(3, &building_b);
+
+    let mut spatial_children_map: FxHashMap<u32, Vec<u32>> = FxHashMap::default();
+    spatial_children_map.insert(1, vec![3, 2, 3, 999]);
+    let element_containment_map: FxHashMap<u32, Vec<u32>> = FxHashMap::default();
+
+    let mut decoder = EntityDecoder::new(
+        b"ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\nENDSEC;\nEND-ISO-10303-21;\n",
+    );
+    let mut nodes_map: FxHashMap<u32, SpatialNode> = FxHashMap::default();
+    let mut visited: FxHashSet<u32> = FxHashSet::default();
+
+    build_spatial_nodes_recursive(
+        1,
+        0,
+        0,
+        "",
+        &spatial_children_map,
+        &element_containment_map,
+        &entity_map,
+        &mut decoder,
+        &mut nodes_map,
+        &mut visited,
+        1.0,
+    );
+    // A second call on the already-visited root must be a no-op.
+    build_spatial_nodes_recursive(
+        1,
+        99,
+        5,
+        "stale",
+        &spatial_children_map,
+        &element_containment_map,
+        &entity_map,
+        &mut decoder,
+        &mut nodes_map,
+        &mut visited,
+        1.0,
+    );
+    assert_eq!(nodes_map.len(), 3);
+    assert_eq!((nodes_map[&1].parent_id, nodes_map[&1].level), (0, 0));
+    assert_eq!(nodes_map[&1].children_ids, [3, 2]);
+    assert_eq!((nodes_map[&3].parent_id, nodes_map[&3].level), (1, 1));
+    assert_eq!((nodes_map[&2].parent_id, nodes_map[&2].level), (1, 1));
+    assert!(!nodes_map.contains_key(&999));
+    let node_refs: Vec<&SpatialNode> = nodes_map.values().collect();
+    assert_eq!(spatial_hierarchy_consistency_violations(&node_refs), Vec::<String>::new());
+}
+
+#[test]
+fn depth_cap_chain_completes_on_256kib_stack_and_trims_at_depth_100() {
+    const DEPTH_ENV_VAR: &str = "IFC_LITE_SPATIAL_DEPTH_100_REPRO";
+    const COMPLETED: &str = "verified spatial depth-100 chain on 256KiB stack";
+    const TEST_NAME: &str =
+        "data_model::spatial::spatial_tests::depth_cap_chain_completes_on_256kib_stack_and_trims_at_depth_100";
+
+    if std::env::var(DEPTH_ENV_VAR).is_ok() {
+        let handle = std::thread::Builder::new()
+            .stack_size(256 * 1024)
+            .spawn(|| {
+                let chain_len = u32::from(spatial_tree::MAX_SPATIAL_TREE_DEPTH) + 6;
+                let entities: Vec<EntityMetadata> = (1..=chain_len)
+                    .map(|id| {
+                        let ty = if id == 1 { "IFCPROJECT" } else { "IFCBUILDINGSTOREY" };
+                        minimal_spatial_entity(id, ty, &format!("N{id}"))
+                    })
+                    .collect();
+                let entity_map: FxHashMap<u32, &EntityMetadata> =
+                    entities.iter().map(|e| (e.entity_id, e)).collect();
+                let mut spatial_children_map: FxHashMap<u32, Vec<u32>> = FxHashMap::default();
+                for id in 1..chain_len {
+                    spatial_children_map.insert(id, vec![id + 1]);
+                }
+                let element_containment_map: FxHashMap<u32, Vec<u32>> = FxHashMap::default();
+
+                let mut decoder = EntityDecoder::new(
+                    b"ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\nENDSEC;\nEND-ISO-10303-21;\n",
+                );
+                let mut nodes_map: FxHashMap<u32, SpatialNode> = FxHashMap::default();
+                let mut visited: FxHashSet<u32> = FxHashSet::default();
+
+                build_spatial_nodes_recursive(
+                    1,
+                    0,
+                    0,
+                    "",
+                    &spatial_children_map,
+                    &element_containment_map,
+                    &entity_map,
+                    &mut decoder,
+                    &mut nodes_map,
+                    &mut visited,
+                    1.0,
+                );
+
+                let last_kept_id = u32::from(spatial_tree::MAX_SPATIAL_TREE_DEPTH) + 1;
+                let first_dropped_id = last_kept_id + 1;
+                assert_eq!(nodes_map.len(), last_kept_id as usize);
+                assert_eq!(nodes_map[&last_kept_id].level, spatial_tree::MAX_SPATIAL_TREE_DEPTH);
+                assert!(nodes_map[&last_kept_id].children_ids.is_empty());
+                assert!(!nodes_map.contains_key(&first_dropped_id));
+                assert!(
+                    visited.contains(&first_dropped_id),
+                    "depth-capped node must remain in visited so rescue_orphans skips it"
+                );
+                let node_refs: Vec<&SpatialNode> = nodes_map.values().collect();
+                let violations = spatial_hierarchy_consistency_violations(&node_refs);
+                assert!(violations.is_empty(), "depth-capped tree must be consistent: {violations:?}");
+            })
+            .expect("failed to spawn depth-100 thread");
+        handle.join().expect("depth-100 thread panicked/aborted");
+        eprintln!("{COMPLETED}");
+        return;
+    }
+
+    let run = run_test_subprocess(TEST_NAME, DEPTH_ENV_VAR, std::time::Duration::from_secs(30));
+    if let Err(err) = verify_child_completed(&run, COMPLETED) {
+        panic!("depth-100 chain on a 256KiB stack must complete cleanly:\n{err}");
+    }
 }

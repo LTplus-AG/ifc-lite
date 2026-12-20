@@ -15,7 +15,7 @@ import { deterministicGlobalId, getInheritanceChainAcrossSchemas } from '@ifc-li
 import type { IfcSourceBytes } from '@ifc-lite/parser';
 import { asSourceBytes } from '@ifc-lite/parser';
 import type { ExportEntityRef } from './entity-iteration.js';
-import { stepRecordHead } from './step-record-frame.js';
+import { stepArgumentListOpen, stepRecordHead } from './step-record-frame.js';
 import { skipStepTrivia } from './step-slot-grammar.js';
 
 /**
@@ -89,8 +89,7 @@ export function isRootedType(type: string): boolean {
 }
 
 function leadingGuidStart(entityText: string): number {
-  let open = entityText.indexOf('(');
-  if (open >= 0 && entityText.slice(0, open).includes('/*')) open = stepRecordHead(entityText)?.open ?? -1;
+  const open = stepArgumentListOpen(entityText);
   if (open === -1) return -1;
   const quote = skipStepTrivia(entityText, open + 1);
   return entityText[quote] === "'" ? quote + 1 : -1;
@@ -149,7 +148,7 @@ export function mintUniqueGuid(
  * Returns the 22-char id for a rooted entity, or `null` for any entity whose
  * first attribute is not a GlobalId (geometry, lists, property atoms, …).
  */
-export function extractGlobalIdFast(
+function extractGlobalIdFast(
   ref: ExportEntityRef,
   source: Uint8Array | IfcSourceBytes,
 ): string | null {

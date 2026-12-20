@@ -43,15 +43,17 @@
  *     written rather than the day someone updates this file;
  *   - each one must both TAKE a `modelId` and resolve through the single call
  *     that binds the store to it, so the gate cannot be half-performed;
- *   - every call site is checked, not just one, and the per-action counts are
- *     floored so a deletion is a deliberate diff.
+ *   - every call site is checked, not just one, and the counts are floored per
+ *     (module, action) so a deletion is a deliberate diff, and a call added in
+ *     one module cannot stand in for one lost from another.
  *
  * Run via `node scripts/check-collab-room-model-target.mjs` (CI node-test job).
  */
 
-import { readFileSync } from 'node:fs';
+import { readdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import * as scan from './lib/collab-room-region-scan.mjs';
 
 const rootArgIndex = process.argv.indexOf('--root');
 const ROOT =
@@ -60,127 +62,19 @@ const ROOT =
     : join(dirname(fileURLToPath(import.meta.url)), '..');
 
 const COLLAB_SLICE = 'apps/viewer/src/store/slices/collabSlice.ts';
-const MUTATION_SLICE = 'apps/viewer/src/store/slices/mutationSlice.ts';
+const SLICES_DIR = 'apps/viewer/src/store/slices';
+// The mutation slice is mutationSlice.ts plus every `mutationSlice.*.ts` split
+// out of it (#13379), tests aside. The list is read from the directory rather
+// than spelled here, so a module extracted later is scanned the day it lands,
+// not the day someone remembers to add it.
+const MUTATION_SLICE_FILES = readdirSync(join(ROOT, SLICES_DIR))
+  .filter((name) => /^mutationSlice(\..+)?\.ts$/.test(name) && !/\.test\.ts$/.test(name))
+  .sort()
+  .map((name) => `${SLICES_DIR}/${name}`);
 const MUTATION_WALL_RESIZE = 'apps/viewer/src/store/slices/mutation-wall-resize.ts';
 const REMESH_SERVICE = 'apps/viewer/src/lib/remesh/remesh-service.ts'; // re-meshed geometry is mirrored here (#6232)
 const MUTATION_ROTATE_ENTITY = 'apps/viewer/src/store/slices/mutation-rotate-entity.ts'; // the shared STEP rotate tail (#8446)
 const ROOM_RECONSTRUCT = 'apps/viewer/src/lib/collab/room-reconstruct.ts'; // the recipient's reconstruct, since #4444
-
-/**
- * Blank out comments and quoted-string contents so they can't desync or
- * falsely satisfy the region scan below, WITHOUT blanking real code.
- *
- * Template literals get the same treatment, but they need their own state:
- * the QUASI text (everything between backticks, outside `${...}`) is prose —
- * a backtick string can spell `roomStoreFor(get(), modelId)` with no real
- * call anywhere, which would satisfy the REQUIRED-call half of a check
- * vacuously — so quasi text is blanked exactly like a plain string. But an
- * `${...}` interpolation is a real, executable expression: it can itself
- * contain the BANNED shapes (`` `${get().activeModelId}` ``), so it must be
- * scanned as code, not blanked away — blanking it would open a hole in the
- * other half of the same check. So: blank the quasi text, recurse into `${…}`
- * as ordinary code (comments/strings/nested templates and all), and track
- * brace depth per-interpolation so a `{`/`}` inside `${ foo({a:1}) }` doesn't
- * get mistaken for the interpolation's own closing brace.
- */
-function blankNoise(source) {
-  let out = '';
-  let i = 0;
-  // Stack of open template-literal interpolations, each tracking the brace
-  // depth opened INSIDE that interpolation (so nested `{`/`}` in real code
-  // doesn't prematurely close it). Empty stack / top !== 'quasi' means "code".
-  const stack = [];
-  const inQuasi = () => stack.length > 0 && stack[stack.length - 1].mode === 'quasi';
-  while (i < source.length) {
-    if (inQuasi()) {
-      const two = source.slice(i, i + 2);
-      if (two === '${') {
-        stack.push({ mode: 'code', depth: 0 });
-        out += two;
-        i += 2;
-        continue;
-      }
-      if (source[i] === '`') {
-        stack.pop();
-        out += '`';
-        i += 1;
-        continue;
-      }
-      if (source[i] === '\\') {
-        out += '  ';
-        i += 2;
-        continue;
-      }
-      out += source[i] === '\n' ? '\n' : ' ';
-      i += 1;
-      continue;
-    }
-    // Code mode (top-level, or inside a `${...}` interpolation).
-    const two = source.slice(i, i + 2);
-    if (two === '//') {
-      while (i < source.length && source[i] !== '\n') {
-        out += ' ';
-        i += 1;
-      }
-      continue;
-    }
-    if (two === '/*') {
-      while (i < source.length && source.slice(i, i + 2) !== '*/') {
-        out += source[i] === '\n' ? '\n' : ' ';
-        i += 1;
-      }
-      out += '  ';
-      i += 2;
-      continue;
-    }
-    if (source[i] === "'" || source[i] === '"') {
-      const quote = source[i];
-      out += quote;
-      i += 1;
-      while (i < source.length && source[i] !== quote) {
-        if (source[i] === '\\') {
-          out += '  ';
-          i += 2;
-          continue;
-        }
-        out += source[i] === '\n' ? '\n' : ' ';
-        i += 1;
-      }
-      out += quote;
-      i += 1;
-      continue;
-    }
-    if (source[i] === '`') {
-      stack.push({ mode: 'quasi' });
-      out += '`';
-      i += 1;
-      continue;
-    }
-    if (stack.length > 0) {
-      // Inside a `${...}` interpolation: track this interpolation's own
-      // brace depth so its real `{`/`}` code doesn't get miscounted as the
-      // interpolation boundary.
-      if (source[i] === '{') {
-        stack[stack.length - 1].depth += 1;
-      } else if (source[i] === '}') {
-        const top = stack[stack.length - 1];
-        if (top.depth > 0) {
-          top.depth -= 1;
-        } else {
-          // Closes the interpolation itself; back to quasi mode (or another
-          // interpolation/quasi frame further down the stack).
-          stack.pop();
-          out += '}';
-          i += 1;
-          continue;
-        }
-      }
-    }
-    out += source[i];
-    i += 1;
-  }
-  return out;
-}
 
 const failures = [];
 
@@ -189,126 +83,12 @@ function fail(lines) {
   failures.push(lines);
 }
 
-/** Load a file once, comment/string-blanked, with a raw copy for line numbers. */
-function load(rel) {
-  const raw = readFileSync(join(ROOT, rel), 'utf8');
-  return {
-    rel,
-    raw,
-    clean: blankNoise(raw),
-    lineOf(offset) {
-      return raw.slice(0, offset).split('\n').length;
-    },
-  };
-}
-
-/**
- * Delimit a brace-balanced region starting at `marker`. Returns `null` after
- * recording the failure, so a renamed region breaks the build rather than
- * quietly shrinking the scan to nothing.
- */
-function region(file, marker, label) {
-  const start = file.clean.indexOf(marker);
-  if (start === -1) {
-    fail([
-      `${label}: could not find \`${marker.split('\n')[0]}\` in ${file.rel}.`,
-      '',
-      'The region this guard pins was renamed or removed, so nothing was checked.',
-      'Re-point the guard at whatever replaced it.',
-    ]);
-    return null;
-  }
-  const bodyStart = file.clean.indexOf('{', start);
-  let depth = 0;
-  for (let i = bodyStart; i < file.clean.length; i += 1) {
-    if (file.clean[i] === '{') depth += 1;
-    else if (file.clean[i] === '}') {
-      depth -= 1;
-      if (depth === 0) {
-        return {
-          label,
-          text: file.clean.slice(start, i + 1),
-          offset: start,
-          first: file.lineOf(start),
-          last: file.lineOf(i),
-          file,
-        };
-      }
-    }
-  }
-  fail([
-    `${label}: unbalanced braces after \`${marker.split('\n')[0]}\` in ${file.rel}.`,
-    '',
-    'Could not delimit the region, so nothing was checked.',
-  ]);
-  return null;
-}
-
-/**
- * A banned entry is either a plain substring, or `{ needle, exceptOn }` — the
- * same substring with a short list of receivers that are NOT the store.
- *
- * The exception list exists for exactly one shape: a member name that a LOCAL
- * also carries. `.geometryResult` is banned in the reconstruct region because
- * reading the ACTIVE model's meshes there is the defect; but that region's
- * freshly-parsed `payload` legitimately carries a `geometryResult` of its own,
- * and it is a parse result, not a store read. Naming the allowed RECEIVER (and
- * only within one region) keeps the ban bare — `const s = get(); s.geometryResult`
- * still trips it — which is the property check 2b's comment relies on.
- *
- * Receivers are matched as whole identifiers, so `notPayload.geometryResult`
- * is not silently excused by an `exceptOn: ['payload']`.
- */
-function bannedHitsFor(reg, entry) {
-  const needle = typeof entry === 'string' ? entry : entry.needle;
-  const exceptOn = typeof entry === 'string' ? [] : (entry.exceptOn ?? []);
-  const hits = [];
-  let at = reg.text.indexOf(needle);
-  while (at !== -1) {
-    // The identifier immediately left of the leading `.`, if any.
-    const before = reg.text.slice(0, at);
-    const receiver = /([A-Za-z0-9_$]+)$/.exec(before)?.[1] ?? '';
-    if (!exceptOn.includes(receiver)) {
-      // Show a little of what precedes it, so `get().x` and `s.x` are told apart
-      // in the report even though only the identifier drives `exceptOn`.
-      const context = before.slice(-12).replace(/\s+/g, ' ').trimStart();
-      hits.push(`${reg.file.rel}:${reg.file.lineOf(reg.offset + at)}: …${context}${needle}…`);
-    }
-    at = reg.text.indexOf(needle, at + 1);
-  }
-  return hits;
-}
-
-/**
- * The two halves of every check: the banned shapes must be absent, and at least
- * one by-id call must be present. The second half is what stops the first from
- * being satisfied by deleting the code.
- */
-function assertRegion(reg, { banned, required, consequence }) {
-  if (!reg) return;
-  const hits = [];
-  for (const entry of banned) {
-    hits.push(...bannedHitsFor(reg, entry));
-  }
-  if (hits.length > 0) {
-    fail([`${reg.label} resolves the room's model as the ACTIVE model:`, '', ...hits.map((h) => `  ${h}`), '', consequence]);
-    return;
-  }
-  for (const needle of required) {
-    if (!reg.text.includes(needle)) {
-      fail([
-        `${reg.label}: no \`${needle}\` in ${reg.file.rel}:${reg.first}-${reg.last}.`,
-        '',
-        'The region no longer routes through the by-id resolver, so "does not use',
-        'the active model" is satisfied vacuously. Restore the call, or re-point',
-        'this guard at whatever replaced it.',
-      ]);
-    }
-  }
-}
+const load = (rel) => scan.load(ROOT, rel);
+const region = (file, marker, label) => scan.region(file, marker, label, fail);
+const assertRegion = (reg, spec) => scan.assertRegion(reg, spec, fail);
 
 const collab = load(COLLAB_SLICE);
-const mutation = load(MUTATION_SLICE);
+const mutationSlice = MUTATION_SLICE_FILES.map(load);
 const mutationWallResize = load(MUTATION_WALL_RESIZE);
 const remeshService = load(REMESH_SERVICE);
 const mutationRotateEntity = load(MUTATION_ROTATE_ENTITY);
@@ -340,7 +120,8 @@ assertRegion(region(reconstruct, 'export function createRoomReconstructor(', 'co
     '.ifcDataStore',
     '.mutationViews',
     // `payload` is this region's freshly-parsed model, not a store read — see
-    // `bannedHitsFor`. Every other receiver is banned, `get()` included.
+    // `bannedHitsFor` in lib/collab-room-region-scan.mjs. Every other receiver
+    // is banned, `get()` included.
     { needle: '.geometryResult', exceptOn: ['payload'] },
   ],
   required: ['applyRoomModelData(', 'registerModelOffset('],
@@ -508,30 +289,42 @@ is the dangerous half.`,
 // getting it wrong re-opens the corruption one level up: passing
 // `activeModelId` would make the gate approve a private model's edit. Every
 // call is checked (not "at least one"), and the counts are floored so deleting
-// a call site is a deliberate, visible diff rather than a free pass.
+// a call site is a deliberate, visible diff rather than a free pass. Floors are
+// pinned per module, so a call added in one module cannot hide one lost from
+// another.
 //
 // `mutationSlice.collab-gate.test.ts` also pins the three property/attribute mirrors.
 const CALL_SITE_FLOOR = {
-  mirrorPropertyEdit: 1,
-  mirrorPropertyDelete: 1,
-  mirrorAttributeEdit: 1,
-  mirrorPlacementEdit: 5, // four moves' `publishMove(state, modelId, …)`, which mirrors and records them, and one rotate (#10810)
-  mirrorEntityRemove: 1,
-  mirrorEntityCreate: 1, // runInStoreElementBuilder: every add*, addColumn included
-  mirrorEntityGeometry: 1, // requestRemesh: every re-mesh (add*, resize, their undo / redo), one call per re-meshed element (#6232)
-  readCollabPlacement: 3,
-  collabTranslateEntity: 2,
-  collabRotateEntity: 1,
+  'apps/viewer/src/store/slices/mutationSlice.placementActions.ts': {
+    mirrorPlacementEdit: 4, // the four moves' `publishMove(state, modelId, …)`, which mirrors and records them (#10810)
+    readCollabPlacement: 3,
+    collabTranslateEntity: 2,
+    collabRotateEntity: 1,
+  },
+  'apps/viewer/src/store/slices/mutationSlice.dataActions.ts': {
+    mirrorPropertyEdit: 1,
+    mirrorPropertyDelete: 1,
+    mirrorAttributeEdit: 1,
+  },
+  'apps/viewer/src/store/slices/mutationSlice.authoringActions.ts': {
+    mirrorEntityRemove: 1,
+    mirrorEntityCreate: 1, // runInStoreElementBuilder: every add*, addColumn included
+  },
+  [MUTATION_ROTATE_ENTITY]: { mirrorPlacementEdit: 1 }, // the rotate (#10810)
+  [REMESH_SERVICE]: { mirrorEntityGeometry: 1 }, // requestRemesh: every re-mesh (add*, resize, their undo / redo), one call per re-meshed element (#6232)
 };
 {
   const entityActionNames = new Set(entityActions.map((a) => a.name));
-  const seen = new Map();
+  const seen = new Map(); // file → (action → count)
+  const scanned = [...mutationSlice, mutationWallResize, remeshService, mutationRotateEntity];
   const CALL_RE = /(?:get\(\)\.((?:mirror|collab|readCollab)[A-Za-z]*)\(|\bpublishMove\([^,]*,)\s*([A-Za-z0-9_.()!]*)/g;
-  for (const file of [mutation, mutationWallResize, remeshService, mutationRotateEntity]) {
+  for (const file of scanned) {
+    const counts = new Map();
+    seen.set(file.rel, counts);
     for (const m of file.clean.matchAll(CALL_RE)) {
       const [, name = 'mirrorPlacementEdit', firstArg] = m;
       if (!entityActionNames.has(name)) continue;
-      seen.set(name, (seen.get(name) ?? 0) + 1);
+      counts.set(name, (counts.get(name) ?? 0) + 1);
       if (firstArg !== 'modelId') {
         fail([
           `${file.rel}:${file.lineOf(m.index)}: \`${name}\` is handed \`${firstArg}\`, not \`modelId\`.`,
@@ -544,16 +337,28 @@ defect this guard exists to prevent.`,
       }
     }
   }
-  for (const [name, floor] of Object.entries(CALL_SITE_FLOOR)) {
-    const count = seen.get(name) ?? 0;
-    if (count < floor) {
+  for (const [rel, floors] of Object.entries(CALL_SITE_FLOOR)) {
+    const counts = seen.get(rel);
+    if (!counts) {
       fail([
-        `collab call sites: \`${name}\` is called ${count}× across ${MUTATION_SLICE}, ${MUTATION_WALL_RESIZE}, ${REMESH_SERVICE} and ${MUTATION_ROTATE_ENTITY}, expected at least ${floor}.`,
+        `collab call sites: ${rel} has floors in this guard but is not a file it scans.`,
         '',
-        'A call site was removed or renamed. If the removal is deliberate, lower the',
-        'floor in this guard in the same commit; otherwise an edit path silently',
-        'stopped syncing to the room.',
+        'The module was renamed or removed. Move its floors to the module that now',
+        'makes those calls, in the same commit.',
       ]);
+      continue;
+    }
+    for (const [name, floor] of Object.entries(floors)) {
+      const count = counts.get(name) ?? 0;
+      if (count < floor) {
+        fail([
+          `collab call sites: \`${name}\` is called ${count}× in ${rel}, expected at least ${floor}.`,
+          '',
+          'A call site was removed, renamed or moved. If that is deliberate, move or',
+          'lower its floor in this guard in the same commit; otherwise an edit path',
+          'silently stopped syncing to the room.',
+        ]);
+      }
     }
   }
 }
@@ -566,7 +371,9 @@ if (failures.length > 0) {
   process.exit(1);
 }
 
-const callSiteTotal = Object.values(CALL_SITE_FLOOR).reduce((a, b) => a + b, 0);
+const callSiteTotal = Object.values(CALL_SITE_FLOOR)
+  .flatMap((floors) => Object.values(floors))
+  .reduce((a, b) => a + b, 0);
 console.log(
-  `check-collab-room-model-target: OK (3 regions across 2 files, call sites across 4, ${entityActions.length} entity actions self-gated, ${callSiteTotal} call sites bound to modelId)`,
+  `check-collab-room-model-target: OK (3 regions across 2 files, call sites across ${3 + MUTATION_SLICE_FILES.length} files, ${entityActions.length} entity actions self-gated, ${callSiteTotal} call sites bound to modelId)`,
 );

@@ -414,6 +414,30 @@ function singleOccShard(entityId: number, tx: number): DecodedInstancedShard {
   };
 }
 
+it('CPU selection prefers flat ties and expands only visible ray candidates (#13378)', (t) => {
+  const { device } = fakeDevice();
+  const origin = { x: 0.25, y: 5, z: -0.25 };
+  const direction = { x: 0, y: -1, z: 0 };
+  for (const y of [0, -1]) {
+    const scene = new Scene();
+    scene.addMeshData({
+      expressId: 30, modelIndex: 7, color: [1, 1, 1, 1],
+      positions: new Float32Array([0, y, 0, 1, y, 0, 0, y, -1]),
+      normals: new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0]),
+      indices: new Uint32Array([0, 1, 2]),
+    });
+    scene.addInstancedShard(device, singleOccShard(10, 0), 3);
+    scene.addInstancedShard(device, singleOccShard(20, 100), 4);
+    const expand = t.mock.method(scene, 'getInstancedMeshDataPieces');
+    const hit = scene.raycast(origin, direction);
+    assert.equal(hit?.expressId, y === 0 ? 30 : 10);
+    assert.equal(hit?.modelIndex, y === 0 ? 7 : 3);
+    assert.equal(scene.raycast(origin, direction, new Set([10]))?.expressId, 30);
+    assert.equal(scene.raycast(origin, direction, undefined, new Set([20])), null);
+    assert.deepEqual(expand.mock.calls.map(call => call.arguments[0]), [10]);
+  }
+});
+
 describe('Scene.removeInstancedTemplatesForModel — bounding-box teardown (#2073)', () => {
   it('drops the cached world AABB for an instanced-only id once its last occurrence is freed', () => {
     const { scene } = twoModelScene();

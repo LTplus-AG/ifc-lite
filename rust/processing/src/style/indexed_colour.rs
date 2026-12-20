@@ -18,7 +18,7 @@
 //!   triangles renders correctly (issue #858).
 
 use super::Rgba;
-use ifc_lite_core::{DecodedEntity, EntityDecoder};
+use ifc_lite_core::{slot, DecodedEntity, EntityDecoder};
 use ifc_lite_geometry::Mesh;
 
 /// A fully resolved `IfcIndexedColourMap`: the palette plus a per-triangle
@@ -146,22 +146,22 @@ pub fn resolve_indexed_colour_map_full(
     entity: &DecodedEntity,
     decoder: &mut EntityDecoder,
 ) -> Option<FullIndexedColourMap> {
-    let geometry_id = entity.get_ref(0)?;
+    let geometry_id = entity.get_ref(slot::IfcIndexedColourMap::MAPPED_TO.index())?;
     let opacity = entity
-        .get(1)
+        .get(slot::IfcIndexedColourMap::OPACITY.index())
         .and_then(|a| a.as_float())
         .map(|v| v as f32)
         .unwrap_or(1.0)
         .clamp(0.0, 1.0);
-    let colours_id = entity.get_ref(2)?;
-    let index_attr = entity.get(3)?;
+    let colours_id = entity.get_ref(slot::IfcIndexedColourMap::COLOURS.index())?;
+    let index_attr = entity.get(slot::IfcIndexedColourMap::COLOUR_INDEX.index())?;
     let index_list = index_attr.as_list()?;
     if index_list.is_empty() {
         return None;
     }
 
     let colours_entity = decoder.decode_by_id(colours_id).ok()?;
-    let colour_list = colours_entity.get(0)?.as_list()?;
+    let colour_list = colours_entity.get(slot::IfcColourRgbList::COLOUR_LIST.index())?.as_list()?;
     let mut authentic = true;
     let colours: Vec<Rgba> = colour_list
         .iter()

@@ -59,7 +59,7 @@ function specName(doc: StudioDocument, specId: string | undefined): string | nul
 }
 
 /** One row per failing element, phrased for an issue tracker. */
-export function failureRows(report: IDSValidationReport): Row[] {
+function failureRows(report: IDSValidationReport): Row[] {
   const rows: Row[] = [];
   for (const spec of report.specificationResults) {
     for (const entity of spec.entityResults) {

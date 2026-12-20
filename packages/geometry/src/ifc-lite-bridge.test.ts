@@ -127,6 +127,37 @@ describe('IfcLiteBridge', () => {
     expect(wasmMocks.parseGridAxes).not.toHaveBeenCalled();
   });
 
+  it('retains the overlay handle on parse errors but frees and rebuilds it after a grid trap (#13378)', async () => {
+    using bridge = new IfcLiteBridge();
+    await bridge.init();
+    const initial = bridge.getApi();
+    wasmMocks.parseGridLines.mockImplementationOnce(() => { throw new Error('invalid grid'); });
+    expect(() => bridge.parseGridLines('invalid')).toThrow('invalid grid');
+    expect(bridge.getApi()).toBe(initial);
+    expect(wasmMocks.free).not.toHaveBeenCalled();
+
+    const trap = new WebAssembly.RuntimeError('unreachable');
+    wasmMocks.parseGridLinesInFrame.mockImplementationOnce(() => { throw trap; });
+    const frame = { x: 1, y: 2, z: 3, needsShift: true };
+    let caught: unknown;
+    try {
+      bridge.parseGridLines('broken', frame);
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBe(trap);
+    expect(bridge.isInitialized()).toBe(false);
+    expect(wasmMocks.free).toHaveBeenCalledTimes(1);
+    expect(() => bridge.parseGridLines('stale')).toThrow('not initialized');
+
+    await bridge.init();
+    expect(bridge.getApi()).not.toBe(initial);
+    const lines = new Float32Array([0, 1, 2, 3, 4, 5]);
+    wasmMocks.parseGridLines.mockReturnValueOnce(lines);
+    expect(bridge.parseGridLines('recovered')).toBe(lines);
+    expect(wasmMocks.parseGridLines).toHaveBeenLastCalledWith('recovered');
+  });
+
   it('forwards setMergeLayers to the WASM API after init', async () => {
     const bridge = new IfcLiteBridge();
     await bridge.init();
@@ -306,42 +337,52 @@ describe('IfcLiteBridge', () => {
     expect(() => bridge.getApi()).not.toThrow();
   });
 
-  it('reports a secondary free() failure via log.error instead of swallowing it silently', async () => {
-    const bridge = new IfcLiteBridge();
+  it('leaves a debug trace of a failed free() instead of swallowing it silently', async () => {
+    // Logged once per realm, so load a module graph that has not logged yet.
+    vi.resetModules();
+    const { IfcLiteBridge: FreshBridge } = await import('./ifc-lite-bridge.js');
+    const bridge = new FreshBridge();
     await bridge.init();
 
-    const trap = new WebAssembly.RuntimeError('unreachable');
-    wasmMocks.exportGlb.mockImplementationOnce(() => {
-      throw trap;
-    });
     const secondaryFailure = new WebAssembly.RuntimeError('double fault');
     wasmMocks.free.mockImplementationOnce(() => {
       throw secondaryFailure;
     });
 
-    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const debugSpy = vi.spyOn(console, 'debug').mockImplementation(() => undefined);
     try {
-      let caught: unknown;
+      bridge.dispose();
+      expect(debugSpy).toHaveBeenCalledWith(expect.any(String), secondaryFailure);
+    } finally {
+      debugSpy.mockRestore();
+    }
+  });
+
+  it('dispose() in a finally does not replace the error being unwound (#14132)', async () => {
+    const bridge = new IfcLiteBridge();
+    await bridge.init();
+
+    // Not a RuntimeError, so the handle is kept, and its borrow is still held.
+    const failure = new Error('exportGlb: refused');
+    wasmMocks.exportGlb.mockImplementationOnce(() => {
+      throw failure;
+    });
+    wasmMocks.free.mockImplementationOnce(() => {
+      throw new Error('attempted to take ownership of Rust value while it was borrowed');
+    });
+
+    let caught: unknown;
+    try {
       try {
         bridge.exportGlb(new Uint8Array([1]));
-      } catch (err) {
-        caught = err;
+      } finally {
+        bridge.dispose();
       }
-      // The original trap must still be what the caller sees...
-      expect(caught).toBe(trap);
-      // ...but the secondary free() failure must not vanish without a trace:
-      // some console.error call must have been made carrying it.
-      const reportedSecondary = errorSpy.mock.calls.some((call) =>
-        call.some(
-          (arg) =>
-            arg === secondaryFailure ||
-            (typeof arg === 'string' && arg.includes('double fault')),
-        ),
-      );
-      expect(reportedSecondary).toBe(true);
-    } finally {
-      errorSpy.mockRestore();
+    } catch (err) {
+      caught = err;
     }
+    expect(caught).toBe(failure);
+    await expect(bridge.init()).resolves.toBeUndefined();
   });
 
   it('propagates the ORIGINAL trap from an operation, not a stored guard error (#1898)', async () => {
@@ -368,8 +409,8 @@ describe('IfcLiteBridge', () => {
 
   // ── init() failing AFTER `new IfcAPI()` must free the handle it built ──
   //
-  // `init()` constructs `this.ifcApi = new IfcAPI()` and THEN replays four
-  // cached settings onto it (`applyMergeLayers` and friends) before marking
+  // `init()` constructs a `new IfcAPI()` and THEN replays five cached
+  // switches onto it (the engine-config-replay helpers) before marking
   // itself initialized. If one of those throws, the handle already exists
   // but is about to be abandoned — the regression is `reset()` nulling the
   // reference without ever calling `free()` on it, which leaks the

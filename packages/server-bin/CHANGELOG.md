@@ -1,5 +1,37 @@
 # @ifc-lite/server-bin
 
+## 5.0.0
+
+### Major Changes
+
+- [#13710](https://github.com/LTplus-AG/ifc-lite/pull/13710) [`ddffeb2`](https://github.com/LTplus-AG/ifc-lite/commit/ddffeb23f7d2277c53a68d9bccdf286ca44b3702) Thanks [@louistrue](https://github.com/louistrue)! - Run every parse in a memory-limited child process, so one upload whose parse outgrows memory fails alone (`413 PARSE_MEMORY_LIMIT`, or `503 PARSE_WORKER_DIED` if the kernel kills it) instead of taking the server down. The worker has no cap when there is no budget: `IFC_MEM_BUDGET_MB=0`, or no memory limit detected (the usual case on macOS), so set `IFC_MEM_BUDGET_MB` there. On macOS and Windows the cap counts the heap only; on Linux it also counts the worker's resident set. Admission now charges a parse for its model plus its parse limit and refuses a request larger than the whole budget with `413 MEMORY_BUDGET_EXCEEDED` rather than clamping it. Upload ceilings are unchanged. A stream's `error` event now carries the envelope `code`, a new optional field on `@ifc-lite/server-client`'s `StreamErrorEvent` and `ParquetStreamErrorEvent`. A stream's worker is killed when it writes nothing for `IFC_STREAM_IDLE_TIMEOUT_SECS`, and exits on its own when the server stops waiting for it or dies. New knobs: `IFC_PARSE_MEM_FACTOR` (default 128; `/parse/metadata` uses at most 4) and `IFC_PARSE_MEM_MIN_MB` (default 1024; `/parse/metadata` at most 256). A stream reads one frame from its worker at a time, so a client that stops reading parks the worker instead of the server buffering its output; a stream's charge keeps a reserve (30% of its limit, at least 64 MiB, at most half the limit) for the server's copies of the frame in flight and the parquet stream's cache fill. Geometry batches go out in frames of at most a sixteenth of the reserve or 8 MiB, whichever is smaller; a single mesh past a sixteenth of the reserve ends the stream in an `error` event with code `PARSE_MEMORY_LIMIT`. A parquet stream whose geometry cache would pass a quarter of the reserve is not cached.
+  
+  Breaking for callers:
+  
+  - A request the budget cannot hold beside its model is refused with `413 MEMORY_BUDGET_EXCEEDED`; before, it was clamped to the budget and ran.
+  - `IFC_MEM_BUDGET_MB` now admits each parse at its model plus its worker's memory limit. Before, every parse was charged the whole upload ceiling (`MAX_FILE_SIZE_MB`, default 500). A geometry parse is now charged its model plus at least 1 GiB (`/parse/metadata`: 256 MiB) when the budget has that much room beside the model, else what is left, so fewer run at once (3 on a 4 GiB budget for models up to 8 MB); larger ones queue or answer `503 OVERLOADED`.
+  - A full route's result larger than the whole budget is refused with `413 MEMORY_BUDGET_EXCEEDED` before it is read into the server.
+  - A parse whose memory passes `IFC_PARSE_MEM_FACTOR` (default 128) times its model (at least `IFC_PARSE_MEM_MIN_MB`, at most the budget's room) fails with `413 PARSE_MEMORY_LIMIT` (on a stream, an `error` event with that `code`); before, there was no per-parse cap.
+  - On a stream, a single mesh that encodes larger than the stream's frame cap (a sixteenth of its reserve: about 19 MiB on a 1 GiB limit, 4 MiB on 200 MiB) ends the stream in an `error` event with code `PARSE_MEMORY_LIMIT`; before, it went out in one frame. A stream's worker also gets its limit less the reserve (about 70% of it, less on small limits), so a model a full route parses can fail on a stream.
+
+## 4.2.4
+
+### Patch Changes
+
+- [#13749](https://github.com/LTplus-AG/ifc-lite/pull/13749) [`4086c14`](https://github.com/LTplus-AG/ifc-lite/commit/4086c1463c4cc787a5cfdfaf87849f4a56c4b7b7) Thanks [@louistrue](https://github.com/louistrue)! - The `properties` map on IfcSpace/IfcZone meshes now writes an `IfcPropertyBoundedValue` range lower bound first (`10..30`, where it wrote `30..10`) and an `IfcPropertyReferenceValue` as the referenced object's name (else its identification, else `#id`) instead of its usage name, as the data model and the TypeScript parser already do. A reference with no target is now left out. The server's JSON response cache moves to `-json-v9`, so each file is parsed once more on its next `POST /api/v1/parse`.
+
+## 4.2.3
+
+### Patch Changes
+
+- [#13475](https://github.com/LTplus-AG/ifc-lite/pull/13475) [`0cdbb9f`](https://github.com/LTplus-AG/ifc-lite/commit/0cdbb9ff2d01d10511543741301b1f2d6bd4395d) Thanks [@louistrue](https://github.com/louistrue)! - Stop exporting internal helpers, constants and types that nothing outside their module uses, and delete the few helpers with no callers. The public API surface is unchanged.
+
+- [#12313](https://github.com/LTplus-AG/ifc-lite/pull/12313) [`3675878`](https://github.com/LTplus-AG/ifc-lite/commit/36758783765eabc6389c2a5c899c78ce2aa255d8) Thanks [@vulevukusej](https://github.com/vulevukusej)! - Voided elements that are exact copies of each other (the same body and the same openings, placed relative to the element) now have their openings cut once per group of three or more. A pair of copies is still cut twice. Each copy gets the first one's cut, moved by its own placement, instead of repeating the boolean. A model with 8,000 identical perforated plates meshes in 0.28 s instead of 8.7 s. Copies keep their own ids, colours and mapped items. Set `IFC_LITE_CUT_CACHE=off` to cut every element separately.
+  
+  This is native only. The wasm build (the viewer, and the CLI and exports that run on `@ifc-lite/wasm`) does not include it yet.
+
+- [#12555](https://github.com/LTplus-AG/ifc-lite/pull/12555) [`9ce555c`](https://github.com/LTplus-AG/ifc-lite/commit/9ce555c823bff035e286d2e70847c715db5ba26a) Thanks [@petruconduraru](https://github.com/petruconduraru)! - Plan symbols that accompany a selected 3D product body (on either the occurrence or its type representation maps) no longer apply the representation context's WorldCoordinateSystem, matching the 3D mesher so floor-plan symbols stay aligned with rotated or offset bodies. Standalone annotations without a selected product body continue to apply the resolved WCS, and a dangling, absent, or malformed context or WCS reference still marks the symbol unresolved.
+
 ## 4.2.2
 
 ### Patch Changes

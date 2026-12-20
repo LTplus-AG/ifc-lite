@@ -10,6 +10,7 @@
  * and schema conversion on export.
  */
 
+import { localModelPath } from '../model-input.js';
 import { writeFile } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { escapeCsvCell, StepExporter } from '@ifc-lite/export';
@@ -17,6 +18,7 @@ import { resolveCsvDelimiter } from '../csv-separator.js';
 import { findPropertyInSets, findQuantityInSets } from '@ifc-lite/query';
 import { createReadContext } from '../type-inherited-values.js';
 import { getFlag, fatal, writeOutput, validateLimit } from '../output.js';
+import { outputOverInput } from '../same-file.js';
 import { exportKernel, exportRetained } from './export-retained.js';
 import { resolveStoreyIds } from './query-storey.js';
 import { export3dm, validateRhinoArgs } from './export-3dm.js';
@@ -26,9 +28,7 @@ import { exportGeoParquet, geoParquetOutPath } from './export-geoparquet.js';
 import type { ComparisonOp } from '@ifc-lite/sdk';
 import type { CliColumnBim, CliEntityLike, CliPropertyItem, CliQuantityItem } from './cli-bim-types.js';
 
-/**
- * Parse a --where filter string into psetName, propName, operator, value.
- */
+/** Parse a --where filter string into psetName, propName, operator, value. */
 export function parseWhereFilter(filter: string): { psetName: string; propName: string; operator: string; value?: string } {
   const dotIdx = filter.indexOf('.');
   if (dotIdx <= 0) {
@@ -162,6 +162,9 @@ export function exportFilePath(args: string[]): string | undefined {
 
 export async function exportCommand(args: string[], internal?: { retainedChild: true }): Promise<void> {
   const filePath = exportFilePath(args);
+  const local = localModelPath(filePath);
+  const overInput = local && outputOverInput(args, ['--out', '--retained-report'], local);
+  if (overInput) fatal(`${overInput} is the input model; pass a different output path`);
   const format = getFlag(args, '--format') ?? 'csv';
   const rhinoArgs = format === '3dm' ? validateRhinoArgs(args) : undefined;
   const retainedEngine = await exportKernel(args, format);

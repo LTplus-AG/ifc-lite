@@ -83,6 +83,8 @@ export const pack42Ru = {
   "shellChrome.floatingPanel.snapBottom": "Закрепить снизу (поверх вида)",
   "shellChrome.floatingPanel.snapRight": "Закрепить справа (поверх вида)",
   "shellChrome.floatingPanel.freeFloat": "Свободное плавающее размещение",
+  "shellChrome.floatingPanel.maximize": "Максимизировать",
+  "shellChrome.floatingPanel.restore": "Восстановить",
   "shellChrome.floatingPanel.dockTitle": "Встроить в боковую панель (зарезервирует место)",
   "shellChrome.floatingPanel.dockAriaLabel": "Встроить в боковую панель (зарезервирует место рядом с моделью)",
   "shellChrome.panelWindowHost.kindPip": "Картинка в картинке",

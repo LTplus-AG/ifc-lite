@@ -20,6 +20,8 @@ describe('Autodesk deployment configuration', () => {
     }
     for (const maxSessions of [0, -1, Infinity, NaN, 1.5]) expect(() => validateConfig({ ...base, maxSessions })).toThrow('positive safe integers');
     expect(() => validateConfig({ ...base, maxArtifactBytes: -1 })).toThrow('positive safe integers');
+    expect(() => validateConfig({ ...base, maxConcurrentImports: 1 })).toThrow('reserve space');
+    expect(() => validateConfig({ ...base, maxConcurrentStorageStreams: 1 })).toThrow('reserve space');
     expect(() => validateConfig({ ...base, clientSecret: '' })).toThrow('server-side');
   });
 });

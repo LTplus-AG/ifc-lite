@@ -2,7 +2,7 @@
 //! Root-frame edits must not silently move a placement in an unknown coordinate
 //! consumer. Connection geometry is retained only in known endpoint-local slots.
 use super::Record;
-use ifc_lite_core::{AttributeValue, EntityDecoder, IfcType};
+use ifc_lite_core::{slot, AttributeValue, EntityDecoder, IfcType};
 use std::collections::{HashMap, HashSet};
 
 pub(super) fn validate(
@@ -16,6 +16,7 @@ pub(super) fn validate(
         .filter(|record| record.kind.is_subtype_of(IfcType::IfcConnectionGeometry))
         .map(|record| record.id)
         .collect();
+    let moved = moved_placements(records, placements, decoder)?;
     for record in records {
         let node = decoder
             .decode_by_id(record.id)
@@ -37,7 +38,7 @@ pub(super) fn validate(
                         pending.extend(values.iter().map(|value| (value, false)))
                     }
                     AttributeValue::Typed { value, .. } => pending.push((value, false)),
-                    AttributeValue::EntityRef(id) if placements.contains_key(id) => {
+                    AttributeValue::EntityRef(id) if moved.contains(id) => {
                         let allowed = direct
                             && ((record.kind.is_subtype_of(IfcType::IfcProduct) && slot == 5)
                                 || (matches!(
@@ -89,4 +90,39 @@ pub(super) fn validate(
         }
     }
     Ok(())
+}
+
+/// Every placement that moves with an edited root: the placements products
+/// reach, plus their descendants no product reaches. Those still move, so any
+/// consumer of theirs is checked like a product placement's (an unconsumed
+/// leftover placement is harmless).
+fn moved_placements(
+    records: &[Record<'_>],
+    placements: &HashMap<u32, u32>,
+    decoder: &mut EntityDecoder,
+) -> Result<HashSet<u32>, String> {
+    let mut children: HashMap<u32, Vec<u32>> = HashMap::new();
+    for record in records.iter().filter(|record| {
+        matches!(
+            record.kind,
+            IfcType::IfcLocalPlacement | IfcType::IfcLinearPlacement
+        )
+    }) {
+        let node = decoder
+            .decode_by_id(record.id)
+            .map_err(|error| error.to_string())?;
+        if let Some(parent) = node.ref_at(slot::IfcObjectPlacement::PLACEMENT_REL_TO) {
+            children.entry(parent).or_default().push(record.id);
+        }
+    }
+    let mut moved: HashSet<u32> = placements.keys().copied().collect();
+    let mut pending: Vec<u32> = moved.iter().copied().collect();
+    while let Some(id) = pending.pop() {
+        for child in children.get(&id).into_iter().flatten() {
+            if moved.insert(*child) {
+                pending.push(*child);
+            }
+        }
+    }
+    Ok(moved)
 }

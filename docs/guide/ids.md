@@ -20,6 +20,87 @@ Drafts live in this browser's user-content library and are included when you exp
 a library backup. Import that backup to recover drafts in another browser or
 profile. Clearing site data can remove local drafts.
 
+## Opening IDS-Light and requirement sheets
+
+IDS Studio also opens two formats that are not IDS:
+
+- **IDS-Light** (`.yaml`, `.yml`, `.json`): one `rule` per specification. The
+  rule's `entity`, `partOf`, `classifications` and `materials` are the
+  applicability; `attributes`, `properties`, `quantities` and the
+  `required*` lists are the requirements. Properties are written
+  `PropertySet.Name`.
+- **Requirement sheets** (`.xlsx` first worksheet, `.csv`): one row per
+  requirement, columns recognised by header (`Entity`, `PropertySet`,
+  `Property`, `DataType`, `Value`, `Cardinality`, and optionally
+  `Specification`, `Facet`, `System`, `URI`, `Instructions`, `IFC Version`).
+  Rows group into specifications by the specification column, or by entity;
+  a name shared by several entities or predefined types gives one
+  specification each. A
+  specification takes the first IFC version its rows give, IFC4 when none.
+  With no `PropertySet` cell, a `Property` cell may hold `Set.Name`. It is
+  split on a `property` row, or on a row with no `Facet` cell; there, beside a
+  system, only when both parts start with a letter, so a code like `C02.01`
+  stays whole. With no `Facet` cell, or a word it does not know (which splits
+  nothing), a row with a property set is a property, else one with a system a
+  classification, else an attribute. A placeholder (`-`, `?`, `n/a`,
+  `TBD`) counts as blank, except that in the `Property`, `Specification`,
+  description and instructions cells only a no-value mark (`-`, `.`, `n/a`,
+  `TBD`, ...) or bare punctuation does, so a name like `NA` is kept; a
+  `Value` cell reads each value's no-value marks, keeping `?` or `NA`, except
+  on a row that names only its entity, where bare punctuation is no value too. Cardinality
+  reads words, check marks and multiplicities (`0..1`, `1..*`). A `DataType` must name an IFC type
+  the schema knows (`Label`, `Length`, `IfcPositiveLengthMeasure`); any other
+  is noted and ignored. A `URI` must be an `http`, `https`, `ftp` or `urn`
+  URI that `xs:anyURI` accepts (no space, stray `%`, second `#` or bracket
+  outside an IPv6 host).
+  Rows that name the same requirement merge (prohibited rows apart from the
+  others, required and optional ones as required, keeping the required rows'
+  data type, URI and instructions; a blank cardinality never reads as
+  prohibited), and their values decide its constraint (one value, a range, a list
+  or a pattern), read under the data type. Numbers listed several to a
+  cell are taken as that list, never a range; prohibited values, or values
+  where no row gives a single example, are that list, never a range or
+  pattern. List several values in one cell
+  with `;` or a line break; a comma stays part of the value, since numbers
+  may use a decimal comma. A title or legend above the header row is skipped.
+  Only the first worksheet listed is read (a chart sheet before it is
+  passed over, one stored under an unusual name such as `sheet1.xml.bak`
+  refused); the others are not opened. An `.xlsx` that unpacks to more
+  than 32 MB, holds more than 1,000 parts, 250,000 cells, 200,000 merged
+  cells, 2,000 merged ranges or 8,000,000 characters of cell text, is
+  refused, as is a part whose local header and directory give different
+  names, a part name with a `.`, `..` or empty segment, any entry
+  with a Unicode path field or a name that is not UTF-8, a file entry
+  marked as a Unix directory, a row or cell past `XFD1048576`, more than 65,490
+  number formats or 65,490 cell formats, 1,000 relationships, an element with more
+  than 100 attributes, or more than 400,000 elements read (rows, cells,
+  values, strings, formats) and merged cells together. A filled cell costs
+  at least two of those (the cell and its value, more for strings and rich
+  text), so a filled sheet stops well before 250,000 cells. Only cell
+  values, merges and number formats are read.
+
+It opens as a new document, like an `.ids` file, and one undo empties it.
+Anything the import changed, left out or flagged is listed as notes: what
+IDS 1.0 holds only on requirements (instructions, URIs) is dropped from the
+applicability, and a requirement the IDS audit refuses (an optional
+property without a `datatype`) is left out. Files over 1 MB, 2,000 facets or 20,000 values
+are refused.
+
+`allowed_values` are read under their rule's `datatype`: `True` is a boolean
+for a boolean or missing datatype and the text "True" for any other. YAML
+anchors and aliases inside `allowed_values` are refused, since they would
+share one field's reading with another.
+
+```ts
+import { createGateContext, importIdsLight } from '@ifc-lite/ids-authoring';
+
+const outcome = importIdsLight(
+  'ids:\n  ifcVersion: IFC4\n  rules:\n    - entity: IfcDoor\n      properties:\n        - name: Pset_DoorCommon.FireRating\n',
+  { gate: await createGateContext() },
+);
+if (outcome.ok) console.log(outcome.state.doc.ids.specifications.length, outcome.notes);
+```
+
 ## What is IDS?
 
 IDS allows you to define **specifications** that describe what information an IFC model should contain. Each specification has:
@@ -159,13 +240,19 @@ const report = await validateIDS(idsDocument, accessor, modelInfo, { translator:
 Beyond validating models, the package can audit the IDS document itself for structural and semantic problems:
 
 ```typescript
-import { auditIDSDocument } from '@ifc-lite/ids';
+import { auditIDSDocument, createTranslationService } from '@ifc-lite/ids';
 
 // Takes the raw IDS XML (string or ArrayBuffer); parse errors become structured issues
 const auditReport = await auditIDSDocument(idsXml);
+
+// Localise audit messages via a locale code or a shared TranslationService
+const auditReportDe = await auditIDSDocument(idsXml, { locale: 'de' });
+const auditReportFr = await auditIDSDocument(idsXml, {
+  translator: createTranslationService('fr'),
+});
 ```
 
-Use `auditIDSStructure(idsDocument)` to audit an already-parsed document.
+Use `auditIDSStructure(idsDocument)` to audit an already-parsed document. Each returned `IDSAuditIssue` carries a stable `detail.key` (`IDSAuditMessageKey`) and every interpolated parameter in `detail` so callers can also render custom translations without parsing `message`.
 
 Against the vendored buildingSMART IDS corpus, the audit reports an error on
 all 27 `invalid-` cases and on none of the 307 pass and fail cases. Among
@@ -185,6 +272,21 @@ other things it checks:
 - a prohibited specification (`maxOccurs="0"`) with requirements.
 
 The audit checks that an IDS is valid IDS 1.0. To check that it means what you intend (abstract entities that match nothing, `^` in XSD patterns, millimetres where metres are expected, requirements that can never fail or never pass), lint it with `@ifc-lite/ids-authoring`; see [IDS lint rules](ids-lint/index.md).
+
+### Audit codes and severity
+
+Every emitted `IDSAuditIssue.code` uses a prefix that matches `issue.severity`: `E_*` for `error`, `W_*` for `warning`, and `I_*` for `info`.
+
+If you upgrade from `@ifc-lite/ids` 4.x and dispatch on `issue.code`, update these six codes:
+
+| Previous code | New code | Severity | Meaning |
+| --- | --- | --- | --- |
+| `W_IFC_DATATYPE_MISMATCH` | `E_IFC_DATATYPE_MISMATCH` | `error` | Declared `@dataType` disagrees with the standard property type (`W_IFC_DATATYPE_MISMATCH` remains in `IDSAuditCode` as a deprecated alias for type compatibility, but is no longer emitted) |
+| `E_IFC_PROP_NOT_IN_PSET` (on `*.propertySet`) | `E_IFC_PSET_NOT_APPLICABLE` | `error` | Standard property set does not apply to the target entity (`E_IFC_PROP_NOT_IN_PSET` now refers only to a missing property on `*.baseName`) |
+| `E_XSD_REQUIRED_ATTR` (on `info.title`) | `W_XSD_MISSING_TITLE` | `warning` | Document is missing a non-empty `<info><title>` |
+| `E_XSD_STRUCTURE` (on `*.requirements`) | `W_XSD_NO_REQUIREMENTS` | `warning` | Specification has no `<requirements>` |
+| `E_RESTRICTION_EMPTY` (blank entry) | `W_RESTRICTION_EMPTY_ENTRY` | `warning` | `xs:enumeration` contains a blank entry |
+| `E_RESTRICTION_RANGE` (`xs:length` conflict) | `W_RESTRICTION_LENGTH_CONFLICT` | `warning` | `xs:length` is combined with `xs:minLength` / `xs:maxLength` |
 
 ## What `.rules.json` rule sets cover that IDS 1.0 cannot
 

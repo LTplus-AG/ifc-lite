@@ -15,6 +15,7 @@ import { useTranslation } from '@/i18n';
 import { shortcutLabel } from '@/lib/commands/shortcut-label';
 import { selectorYieldsRules } from '@/lib/search/selector-to-rules';
 import type { SearchResult } from '@/lib/search/tier0-scan';
+import { PlainButton } from '@/components/ui/plain-button';
 
 interface VimCycleHintProps {
   query: string;
@@ -41,15 +42,14 @@ export function VimCycleHint({ query, index, total, onExit }: VimCycleHintProps)
         <span className="opacity-70"> / </span>
         <kbd className="rounded border border-border bg-muted px-1 font-mono text-2xs">{t('searchModal.inline.cyclePrevKey')}</kbd>
       </span>
-      <button
-        type="button"
+      <PlainButton
         className="ml-auto rounded p-0.5 hover:bg-muted"
         aria-label={t('searchModal.inline.exitCycleAriaLabel')}
         onMouseDown={(e) => e.preventDefault()}
         onClick={onExit}
       >
         <X className="h-3 w-3" />
-      </button>
+      </PlainButton>
     </output>
   );
 }
@@ -72,30 +72,28 @@ export function RecentsPopoverBody({ recents, onPick, onClear }: RecentsPopoverP
           <Clock className="h-3 w-3" />
           {t('searchModal.inline.recentSearches')}
         </span>
-        <button
-          type="button"
+        <PlainButton
           className="text-2xs normal-case hover:underline"
           onMouseDown={(e) => e.preventDefault()}
           onClick={onClear}
         >
           {t('common.clear')}
-        </button>
+        </PlainButton>
       </div>
       {recents.map((q) => (
-        <button
+        <PlainButton row
           key={q}
-          type="button"
           // WAI-ARIA listbox option inside Radix PopoverContent[role="listbox"].
           // eslint-disable-next-line jsx-a11y/prefer-tag-over-role
           role="option"
           aria-selected={false}
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => onPick(q)}
-          className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs hover:bg-muted"
+          className="flex items-center gap-2 px-3 py-1.5 text-xs hover:bg-muted"
         >
           <Search className="h-3 w-3 text-muted-foreground" />
           <span className="truncate font-mono">{q}</span>
-        </button>
+        </PlainButton>
       ))}
     </div>
   );
@@ -139,9 +137,8 @@ export function SearchPopoverBody({
   return (
     <div className="max-h-96 overflow-y-auto py-1">
       {results.map((r, i) => (
-        <button
+        <PlainButton row
           key={`${r.modelId}:${r.expressId}`}
-          type="button"
           // WAI-ARIA listbox option inside Radix PopoverContent[role="listbox"].
           // eslint-disable-next-line jsx-a11y/prefer-tag-over-role
           role="option"
@@ -150,13 +147,11 @@ export function SearchPopoverBody({
           onMouseDown={(e) => e.preventDefault()}
           onClick={(e) => onSelect(r, i, e.shiftKey)}
           className={cn(
-            'flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs transition-colors',
-            i === highlightIndex
-              ? 'bg-zinc-100 dark:bg-zinc-800'
-              : 'hover:bg-muted',
+            'flex items-center gap-2 px-3 py-1.5 text-xs',
+            i === highlightIndex ? 'bg-active-surface' : 'hover:bg-muted',
           )}
         >
-          <span className="shrink-0 rounded bg-zinc-200 px-1.5 py-0.5 font-mono text-2xs uppercase text-muted-foreground dark:bg-zinc-800">
+          <span className="shrink-0 rounded bg-border ring-1 ring-inset ring-line-strong px-1.5 py-0.5 font-mono text-2xs uppercase text-muted-foreground">
             {r.typeName}
           </span>
           <span className="min-w-0 flex-1 truncate font-medium">
@@ -172,21 +167,20 @@ export function SearchPopoverBody({
               {r.modelId.slice(0, 6)}
             </span>
           )}
-        </button>
+        </PlainButton>
       ))}
       <div className="flex items-center gap-2 border-t border-border px-3 py-1 text-2xs text-muted-foreground">
         <span>
           {t('searchModal.inline.resultCountHint', { count: results.length })}
           {indexingCount > 0 && <span className="ml-2 opacity-80">{t('searchModal.inline.indexingCountHint', { count: indexingCount })}</span>}
         </span>
-        <button
-          type="button"
+        <PlainButton
           className="ml-auto hover:underline"
           onMouseDown={(e) => e.preventDefault()}
           onClick={onOpenAdvanced}
         >
           {t('searchModal.inline.advanced')} <kbd className="ml-0.5 rounded border border-border bg-muted px-1 font-mono text-2xs">{shortcutLabel('search.openAdvancedFromField')}</kbd>
-        </button>
+        </PlainButton>
       </div>
     </div>
   );

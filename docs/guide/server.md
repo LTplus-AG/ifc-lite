@@ -181,7 +181,7 @@ JSON/SSE endpoints it's on `metadata`; for the Parquet endpoints it's in the
     `layer_slicing=true`, e.g. `71c9…34c9-default` or `71c9…34c9-ignore_all-qhigh`.
     Both resolve it through the same function, so a key one accepts the other
     accepts, and anything else (a bare SHA-256, an internal storage key with a
-    `-json-v8` or `-parquet-v8` suffix) is a `400 BAD_REQUEST` from both.
+    `-json-v9` or `-parquet-v8` suffix) is a `400 BAD_REQUEST` from both.
     `GET` returns the entry for that exact variant. `DELETE` removes every
     variant of that source file (all opening filters, quality levels and
     transports), since they are all derived from one file. Before #5750
@@ -832,7 +832,7 @@ Cache keys are derived from file content:
 # {filter} is the opening filter (e.g. "default"); a non-default tessellation
 # quality appends a "-q{level}" suffix after it, and layer_slicing=true a
 # "-layers" suffix after that
-{SHA256}-{filter}-json-v8             # POST /parse JSON response
+{SHA256}-{filter}-json-v9             # POST /parse JSON response
 {SHA256}-{filter}-parquet-v8          # Geometry (default layout)
 {SHA256}-{filter}-parquet-v9          # Geometry (parquet_layout=shared-shapes)
 {SHA256}-{filter}-parquet-metadata-v6 # Metadata header
@@ -929,17 +929,19 @@ plus network transfer, so repeat loads are much faster than the first load.
 | `PORT` | 8080 | Server port |
 | `RUST_LOG` | info (+ debug for server/http spans) | Log filter (error, warn, info, debug, trace) |
 | `MAX_FILE_SIZE_MB` | 500 | Maximum upload size in MB |
-| `WORKER_THREADS` | CPU cores (`4` in the Docker image) | Parallel processing threads |
+| `WORKER_THREADS` | CPU cores (`4` in the Docker image) | Server pool size and parallelism budget for parse workers. Each worker gets this divided by `IFC_MAX_CONCURRENT_PARSES`, rounded down to at least one thread |
 | `CACHE_DIR` | `./.cache` (`/app/cache` in Docker) | Cache directory path |
 | `REQUEST_TIMEOUT_SECS` | 300 | Request timeout in seconds |
-| `IFC_STREAM_IDLE_TIMEOUT_SECS` | 600 | Close a streaming connection after this many seconds with no socket-write progress; `0` disables |
+| `IFC_STREAM_IDLE_TIMEOUT_SECS` | 600 | Seconds without socket-write progress before closing a connection. Even with this idle timer disabled (`0`), live parse streams allow 30 seconds of blocked writes, replenished by one second per 8 KiB written up to 30 seconds. This limit applies through the final socket flush, even after the worker exits. Expiry closes the connection and can truncate the stream |
 | `INITIAL_BATCH_SIZE` | 100 | Geometry jobs in the first streamed batch |
 | `MAX_BATCH_SIZE` | 1000 | Geometry jobs in every later streamed batch |
 | `CACHE_MAX_AGE_DAYS` | 7 | Days after it was written that a cache entry expires: expired entries are misses on read and are deleted by a sweep at startup and then hourly. `0` keeps entries until deleted |
 | `CORS_ORIGINS` | localhost dev origins | Allowed CORS origins (comma-separated, `*` for all) |
 | `IFC_SERVER_API_TOKEN` | unset | Optional bearer token for parse/cache routes (falls back to `API_TOKEN`) |
 | `IFC_MAX_CONCURRENT_PARSES` | `WORKER_THREADS` | Parse jobs admitted at once (CPU gate) |
-| `IFC_MEM_BUDGET_MB` | 70% of detected memory limit | Upload bytes admitted at once; `0` disables the memory gate |
+| `IFC_MEM_BUDGET_MB` | 70% of detected memory limit | Bytes admitted at once (models plus their parse limits); `0` disables the memory gate and the parse worker's memory cap (its heap; on Linux also its resident set) |
+| `IFC_PARSE_MEM_FACTOR` | 128 | Parse worker memory limit as a multiple of the model size, at least `IFC_PARSE_MEM_MIN_MB`, at most what the budget has left beside the model (which can be below the floor) |
+| `IFC_PARSE_MEM_MIN_MB` | 1024 | Smallest parse worker memory limit, unless the budget has less left |
 | `IFC_ADMISSION_QUEUE_DEPTH` | 2 x `WORKER_THREADS` | Requests allowed to queue for an admission permit |
 | `IFC_ADMISSION_QUEUE_TIMEOUT_SECS` | 5 | Longest a queued request waits for a permit |
 | `IFC_MEM_SHED_PCT` | 85 | RSS percentage of the budget above which new parses are shed |
@@ -1238,7 +1240,10 @@ Before #5750 those used a `text/plain` body or no body at all.
 | `METHOD_NOT_ALLOWED` | 405 | Route exists, method does not (`Allow` lists the valid ones) |
 | `REQUEST_TIMEOUT` | 408 | The request ran past `REQUEST_TIMEOUT_SECS`, or its upload went 30 s without a byte or fell below 8 KiB/s on average after its first 15 s |
 | `FILE_TOO_LARGE` | 413 | Upload above `MAX_FILE_SIZE_MB` |
+| `MEMORY_BUDGET_EXCEEDED` | 413 | The request needs more memory than the whole budget |
+| `PARSE_MEMORY_LIMIT` | 413 | The parse passed its memory limit, or on a stream one mesh encodes larger than the frame the server reads (a sixteenth of the stream's reserve, see `OPERATIONS.md`); the server keeps serving. A stream ends in an `error` event instead |
 | `OVERLOADED` | 503 | Admission queue full or memory breaker shedding; retry after `Retry-After` seconds |
+| `PARSE_WORKER_DIED` | 503 | The parse worker could not initialize its large-stack geometry pool, was killed (for example by the OOM killer) or, on a stream, sent nothing for `IFC_STREAM_IDLE_TIMEOUT_SECS` |
 | `PROCESSING_ERROR`, `PARQUET_ERROR`, `CACHE_ERROR`, `TASK_ERROR`, `INTERNAL_ERROR` | 500 | Server-side failure |
 
 Two bodies are deliberately not the envelope: `GET /api/v1/ready` answers its
@@ -1278,7 +1283,9 @@ still produces an `IfcServerError`, with `code` set to `HTTP_<status>`.
 
 A stream can fail in two different ways, and they surface differently.
 
-The server can **report** a failure, which arrives as an `error` event:
+The server can **report** a failure, which arrives as an `error` event. Its
+`code`, when present, is the envelope code the same failure would have had
+before the stream started (`PARSE_MEMORY_LIMIT`, `PARSE_WORKER_DIED`, ...):
 
 ```typescript
 for await (const event of client.parseStream(file)) {
@@ -1340,7 +1347,8 @@ try {
 - [Architecture](../architecture/overview.md) - System design details
 
 Symbolic sidecars are cached under `-symbolic-v5` and full JSON responses under
-`-json-v8`, which carry direct fill provenance and each fill's authored `style`. Existing Parquet geometry keys stay valid;
+`-json-v9`, which carry direct fill provenance, each fill's authored `style` and lower-first
+space/zone bounded ranges with labelled reference values (#13749). Existing Parquet geometry keys stay valid;
 a replay needs current symbolic metadata, so stale sidecars trigger a reparse.
 Older symbol JSON remains decodable with unknown item provenance.
 

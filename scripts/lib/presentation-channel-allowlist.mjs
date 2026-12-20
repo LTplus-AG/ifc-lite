@@ -9,10 +9,11 @@
  *
  * Split out of the gate when widening it from the two isolation actions to
  * hide/show/colour tripled the allowlist prose and pushed the single file past
- * its module-size budget. The gate keeps the LOGIC (how a call site is
- * classified); this file keeps the JUDGEMENTS (which call sites are fine, and
- * why) -- the half a reviewer actually has to read and check, and the half
- * that grows every time a channel is added.
+ * its module-size budget. The LOGIC lives in presentation-channel-call-sites.mjs
+ * (how a call site is judged routed) and presentation-channel-classify.mjs (how
+ * a file is classified against these lists); this file keeps the JUDGEMENTS
+ * (which call sites are fine, and why) -- the half a reviewer actually has to
+ * read and check, and the half that grows every time a channel is added.
  */
 
 /**
@@ -61,7 +62,7 @@ export const REQUIRES_ROUTING_MARKER = new Set([
   'apps/viewer/src/components/viewer/properties/SiteContextCard.tsx',
   'apps/viewer/src/components/viewer/PropertiesPanel.tsx',
   'apps/viewer/src/components/viewer/SearchModal.filter.tsx',
-  'apps/viewer-embed/src/bridge/handler.ts',
+  'apps/viewer-embed/src/bridge/commands.ts',
   // A SEVENTH channel found by widening CALL_PATTERN to setIsolatedEntities
   // (a real bug, not hypothetical): `?isolate=` named a geometry-less
   // assembly and blanked the viewport, because this hook calls the
@@ -116,13 +117,22 @@ export const NO_MARKER_REQUIRED = new Map([
     'corrupts it; routing both is a behaviour change that needs its own test.',
   ],
   [
-    'apps/viewer/src/components/viewer/HierarchyPanel.tsx',
+    // Visibility/isolation actions moved from HierarchyPanel.tsx into useHierarchyActions.ts (#13380).
+    'apps/viewer/src/components/viewer/hierarchy/useHierarchyActions.ts',
     "isolates ids from getNodeElements()/node.globalIds, which treeDataBuilder.ts already " +
     'resolved to geometry-bearing members at tree-build time via hasAggregatedGeometry / ' +
     'collectAggregatedDescendants (issue #1133) -- a different, non-renderer-dependent path ' +
     'to the same correctness property, not a raw ref. The same getNodeElements() ids drive this ' +
     "file's hideEntities/showEntities visibility toggle, so they are covered by the same " +
     'argument.',
+  ],
+  [
+    // The grid-aware hidden set and Show shared by the hierarchy rows and the Properties header (#14108).
+    'apps/viewer/src/components/viewer/hierarchy/useEffectiveHidden.ts',
+    'showIds receives either useHierarchyActions getNodeElements() ids (covered by that entry) or the ' +
+    'Properties header\'s selected grid/axis id. gridShowPlan only ever adds an IfcGrid or its own ' +
+    'IfcGridAxis ids to show, and hides only sibling axes of a grid the user did not ask for, so every ' +
+    'id it hides or shows is a grid or axis by construction, never an assembly needing expansion.',
   ],
   [
     'apps/viewer/src/hooks/useClash.ts',

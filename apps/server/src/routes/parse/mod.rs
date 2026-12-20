@@ -7,13 +7,16 @@
 pub(crate) mod cache_keys;
 pub(crate) mod cache_read;
 mod cached_replay;
+pub(crate) mod cancellation;
 mod stream_batch;
-mod stream_data_model;
+pub(crate) mod stream_data_model;
 mod stream_event;
 mod stream_progress;
 mod fetch;
+pub(crate) mod jobs;
 mod json;
 mod parquet;
+mod parquet_jobs;
 mod parquet_optimized;
 mod parquet_optimized_replay;
 mod parquet_stream;
@@ -21,18 +24,23 @@ mod replay_header;
 mod upload;
 
 pub use fetch::{check_cache, get_cached_geometry, get_data_model, get_symbolic};
+pub(crate) use jobs::run_job;
 pub use json::{parse_full, parse_metadata, parse_stream};
 pub use parquet::parse_parquet;
 pub use parquet_optimized::parse_parquet_optimized;
 pub use parquet_stream::parse_parquet_stream;
-use upload::{admit_upload, request_cache_key_off_runtime};
+pub(crate) use stream_data_model::DataModelFill;
+use upload::{admit_upload, charge_parse, request_cache_key_off_runtime};
 
 use crate::error::ApiError;
+use crate::in_flight::InFlightGuard;
+use crate::admission::AdmissionGuard;
+use crate::parse_worker::{run_full, Job, JobKind};
 use crate::services::cache::DiskCache;
 use crate::services::{DataModelEntities, OpeningFilterMode, ParquetLayout, StreamShapes};
-use crate::in_flight::InFlightGuard;
 use crate::AppState;
 use ifc_lite_processing::{SymbolicDataWithProvenance, TessellationQuality};
+use bytes::Bytes;
 use std::sync::Arc;
 
 /// Query parameters shared by all parse endpoints.
@@ -103,6 +111,20 @@ impl ParseQuery {
         Ok(self.stream_shapes)
     }
 
+    /// `base` with this query's opening filter, tessellation quality and layer
+    /// slicing: the settings every parse of an upload runs with.
+    pub(crate) fn processing_request(
+        &self,
+        base: ifc_lite_processing::ProcessingRequest,
+        cancel: &Arc<std::sync::atomic::AtomicBool>,
+    ) -> Result<ifc_lite_processing::ProcessingRequest, ApiError> {
+        Ok(base
+            .opening_filter(self.opening_filter)
+            .quality(self.resolved_tessellation_quality()?)
+            .layer_slicing(self.layer_slicing)
+            .cancel(Arc::clone(cancel)))
+    }
+
     /// Resolve and validate the requested tessellation level.
     fn resolved_tessellation_quality(&self) -> Result<TessellationQuality, ApiError> {
         match self.tessellation_quality.as_deref() {
@@ -114,6 +136,60 @@ impl ParseQuery {
             }),
         }
     }
+}
+
+/// Charge `admission` for this request's parse and build its worker job,
+/// with the limit the charge paid for (see [`charge_parse`]). `raw_query` is
+/// the request's query string, which the worker parses as the route did.
+async fn charged_job(
+    state: &AppState,
+    admission: &mut AdmissionGuard,
+    kind: JobKind,
+    raw_query: Option<String>,
+    cache_key: &str,
+    model_bytes: u64,
+) -> Result<(Job, u64), ApiError> {
+    let limit = charge_parse(state, admission, kind, model_bytes).await?;
+    let job = Job {
+        kind,
+        query: raw_query.unwrap_or_default(),
+        cache_key: cache_key.to_string(),
+        // #13750: concurrent workers share the thread budget. Never pass
+        // zero, which would let Rayon choose a full machine-sized pool.
+        worker_threads: (state.config.worker_threads / state.config.max_concurrent_parses.max(1)).max(1),
+        initial_batch_size: state.config.initial_batch_size,
+        max_batch_size: state.config.max_batch_size,
+        frame_bytes: crate::parse_worker::stream_limits(limit).frame_cut(),
+    };
+    Ok((job, limit))
+}
+
+/// Parse `data` in a memory-limited worker (see `crate::parse_worker`) for a
+/// route that answers once: its `N` outputs (`jobs.rs`) and the admission,
+/// cut to them. The admission rides the worker; a cancelled handler kills it
+/// and frees the slot once it is gone.
+async fn parse_in_worker<const N: usize>(
+    state: &AppState,
+    kind: JobKind,
+    raw_query: Option<String>,
+    cache_key: &str,
+    data: Bytes,
+    mut admission: AdmissionGuard,
+) -> Result<([Bytes; N], AdmissionGuard), ApiError> {
+    let (job, limit) =
+        charged_job(state, &mut admission, kind, raw_query, cache_key, data.len() as u64).await?;
+    let (blobs, admission) = run_full(
+        &state.config.parse_worker,
+        std::path::Path::new(&state.config.cache_dir),
+        job,
+        data,
+        admission,
+        limit,
+    )
+    .await?;
+    let outputs = <[Bytes; N]>::try_from(blobs)
+        .map_err(|_| ApiError::Internal("parse worker sent the wrong outputs".into()))?;
+    Ok((outputs, admission))
 }
 
 /// Mark the symbolic sidecar for `cache_key` as being written, so
@@ -154,6 +230,16 @@ async fn cache_symbolic_data_off_runtime(
     drop(fill);
 }
 
+/// Write the symbolic sidecar a worker already encoded (`jobs.rs`), clearing
+/// `fill` once the write has resolved either way. No encode, so no blocking
+/// pool, unlike [`cache_symbolic_data_off_runtime`].
+async fn cache_symbolic_json(cache: &DiskCache, fill: InFlightGuard, cache_key: &str, json: &[u8]) {
+    if let Err(e) = cache.set_bytes(&cache_keys::symbolic_cache_key(cache_key), json).await {
+        tracing::error!(error = %e, cache_key = %cache_key, "Failed to cache symbolic data");
+    }
+    drop(fill);
+}
+
 #[cfg(test)]
 mod parquet_tests;
 
@@ -162,6 +248,12 @@ mod parquet_optimized_tests;
 
 #[cfg(test)]
 mod json_tests;
+
+#[cfg(test)]
+mod json_cache_version_tests;
+
+#[cfg(test)]
+mod cancellation_tests;
 
 #[cfg(test)]
 mod geometry_count_8341_tests;

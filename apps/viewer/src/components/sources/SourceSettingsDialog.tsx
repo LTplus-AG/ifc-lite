@@ -206,7 +206,7 @@ function PreferenceField({
           `aria-labelledby` pointing back here instead. */}
       <Label id={labelId} htmlFor={pref.type === 'checkbox' || pref.type === 'dropdown' ? undefined : id}>
         {pref.title}
-        {pref.required && <span className="ml-1 text-red-500">*</span>}
+        {pref.required && <span className="ml-1 text-destructive">*</span>}
       </Label>
       {pref.description && (
         <p className="text-xs text-muted-foreground">{pref.description}</p>

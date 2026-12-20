@@ -31,7 +31,7 @@ export interface SolveOptions {
 const NUMBER = /^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$/;
 
 /** Does `v` satisfy `c`, as a string or (when numeric) as a number? */
-export function member(c: IDSConstraint, v: string, opts: SolveOptions = {}): boolean {
+function member(c: IDSConstraint, v: string, opts: SolveOptions = {}): boolean {
   const o = { caseInsensitive: opts.caseInsensitive ?? false };
   if (matchConstraint(c, v, o)) return true;
   return NUMBER.test(v.trim()) && matchConstraint(c, Number(v), o);

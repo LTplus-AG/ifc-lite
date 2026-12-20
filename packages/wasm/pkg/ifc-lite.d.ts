@@ -11,6 +11,56 @@ export interface RtcFrame {
 
 
 
+/** Owned columns returned by UnboundedStreamScanner.pushChunk and finish. */
+export interface UnboundedScanChunk {
+    entityCount: number;
+    oversizedIdCount: number;
+    truncatedRecordCount: number;
+    truncatedEof: boolean;
+    blockMinIds: Uint32Array;
+    blockMaxIds: Uint32Array;
+    blockStartLo: Uint32Array;
+    blockStartHi: Uint32Array;
+    blockLens: Uint32Array;
+    guidHashLo: Uint32Array;
+    guidHashHi: Uint32Array;
+    guidIds: Uint32Array;
+    propKeys: Uint32Array;
+    propVals: Uint32Array;
+    typeKeys: Uint32Array;
+    typeVals: Uint32Array;
+    voidKeys: Uint32Array;
+    voidVals: Uint32Array;
+    styleKeys: Uint32Array;
+    styleVals: Uint32Array;
+    matKeys: Uint32Array;
+    matVals: Uint32Array;
+    repMapIds: Uint32Array;
+    projectIds: Uint32Array;
+    unitAssignIds: Uint32Array;
+    prodIds: Uint32Array;
+    prodRgba8: Uint32Array;
+    prodUnresolvedParent: Uint32Array;
+    prodRepMapIds: Uint32Array;
+    prodStartLo: Uint32Array;
+    prodStartHi: Uint32Array;
+    prodLens: Uint32Array;
+    sharedPlaceIds: Uint32Array;
+    sharedPlaceParents: Uint32Array;
+    spatialNodeIds: Uint32Array;
+    aggParents: Uint32Array;
+    aggChildren: Uint32Array;
+    spatialContainIds: Uint32Array;
+    spatialContainCounts: Uint32Array;
+    prodWorldXyz: Float32Array;
+    sharedPlaceMats: Float64Array;
+    spatialNodeKinds: Uint8Array;
+    spatialNodeElevations: Float64Array;
+    spatialNodeNames: string[];
+}
+
+
+
 export class AlignmentAxisJs {
     free(): void;
     [Symbol.dispose](): void;
@@ -266,6 +316,13 @@ export class IfcAPI {
      * the degenerate-backstop drop count, and the CSG failure aggregates.
      */
     getPipelineDiagnostics(): any;
+    /**
+     * Mesh one leaf tile (`<= 256` products) from the active `SparseSource` arena.
+     * When `plane_angle_to_radians` is omitted, resolves from installed
+     * `IfcProject`/`IfcUnitAssignment` records (defaulting to `1.0` rad if absent,
+     * so degree models without installed unit records must pass it explicitly).
+     */
+    meshUnboundedTileSparse(product_ids: Uint32Array | number[], unit_scale: number, rtc_x: number, rtc_y: number, rtc_z: number, needs_shift: boolean, tile_origin_yup_x: number, tile_origin_yup_y: number, tile_origin_yup_z: number, void_keys: Uint32Array | number[], void_counts: Uint32Array | number[], void_values: Uint32Array | number[], style_ids: Uint32Array | number[], style_colors: Uint8Array | number[], plane_angle_to_radians: number | null | undefined, known_rep_map_ids: Uint32Array | number[], built_proto_hashes: Uint32Array | number[]): any;
     /**
      * Create and initialize the IFC API
      */
@@ -566,6 +623,18 @@ export class IfcAPI {
      */
     setGlobalKeyPlanning(on: boolean): void;
     /**
+     * Select GPU tessellation classes by IFGP v1 kind bit. An element with any
+     * excluded solid stays on the normal CPU load path in its entirety.
+     */
+    setGpuParametricClassMask(mask: number): void;
+    /**
+     * Enable or disable opt-in `IFGP` binary GPU parametric descriptor emission
+     * for standalone extrusions and sweeps (`IfcExtrudedAreaSolid`,
+     * `IfcSweptDiskSolid`, `IfcRevolvedAreaSolid`, `IfcSurfaceCurveSweptAreaSolid`).
+     * Default is `false` (CPU meshing byte-identical to prior releases).
+     */
+    setGpuParametricEnabled(enabled: boolean): void;
+    /**
      * Install the pre-computed set of type ids that an `IfcRelDefinesByType`
      * instantiates (#957 follow-up), so the worker's first type-product batch
      * skips the full-file walk once both precomputed sets are installed. Same injection contract as [`Self::set_referenced_repmaps`].
@@ -723,6 +792,11 @@ export class IfcAPI {
      */
     sparseBegin(preamble: Uint8Array | number[], reserve_bytes: number): void;
     /**
+     * Complete per-tile cleanup for unbounded tile meshers: drops ALL derived
+     * content slots and diagnostics while keeping only the sparse arena preamble.
+     */
+    sparseEndTile(): void;
+    /**
      * End the session and free the arena.
      */
     sparseEnd(): void;
@@ -731,6 +805,13 @@ export class IfcAPI {
      * full closure) that are not installed yet, ascending.
      */
     sparseExpand(ids: Uint32Array | number[], max_depth: number): Uint32Array;
+    /**
+     * Install matching records from a complete STEP slice (at most 4 MiB).
+     * Pass the absolute byte offset of chunk[0] as low and high u32 words.
+     * Both ends must be record boundaries. A cut or oversized slice throws
+     * before installation. Returns the number of new records, excluding duplicates.
+     */
+    sparseInstallFiltered(chunk: Uint8Array | number[], wanted_ids: Uint32Array | number[], offset_lo: number, offset_hi: number): number;
     /**
      * Install records from one contiguous read. `spans` is flat
      * `[id, offset, length]` triples into `chunk`.
@@ -1268,6 +1349,10 @@ export class MeshCollection {
      */
     hasRtcOffset(): boolean;
     /**
+     * Take the batch's compact `IFGP` binary GPU parametric descriptor blob (empty when disabled).
+     */
+    takeGpuParametric(): Uint8Array;
+    /**
      * #1097 perf: MOVE the mesh at `index` out of the collection (the Vec
      * buffers are `std::mem::take`-n, leaving an empty stub). The streaming
      * worker reads each mesh exactly once, so moving avoids the full vertex-
@@ -1528,6 +1613,10 @@ export class PartitionedBatch {
     private constructor();
     free(): void;
     [Symbol.dispose](): void;
+    /**
+     * Compact `IFGP` binary GPU parametric descriptors emitted this batch. Moves out.
+     */
+    takeGpuParametric(): Uint8Array;
     /**
      * The flat MeshCollection (transparent glass + type-product geometry).
      * Moves out — call once.
@@ -1847,6 +1936,22 @@ export class SymbolicText {
 }
 
 /**
+ * Stateful streaming STEP lexer & index extractor for unbounded IFC files.
+ */
+export class UnboundedStreamScanner {
+    free(): void;
+    [Symbol.dispose](): void;
+    finish(): UnboundedScanChunk;
+    constructor(start_in_data: boolean);
+    pushChunk(chunk: Uint8Array | number[], offset_lo: number, offset_hi: number): UnboundedScanChunk;
+    /**
+     * A successful seed overrides any previously scanned placement with the
+     * same ID until a later STEP definition or successful seed replaces it.
+     */
+    seedSharedPlacements(ids: Uint32Array | number[], parents: Uint32Array | number[], mats: Float64Array | number[]): void;
+}
+
+/**
  * Get WASM memory to allow JavaScript to create TypedArray views
  */
 export function get_memory(): any;
@@ -1902,6 +2007,7 @@ export interface InitOutput {
     readonly __wbg_symbolicpolyline_free: (a: number, b: number) => void;
     readonly __wbg_symbolicrepresentationcollection_free: (a: number, b: number) => void;
     readonly __wbg_symbolictext_free: (a: number, b: number) => void;
+    readonly __wbg_unboundedstreamscanner_free: (a: number, b: number) => void;
     readonly alignmentaxisjs_GlobalId: (a: number, b: number) => void;
     readonly alignmentaxisjs_Name: (a: number, b: number) => void;
     readonly alignmentaxisjs_approximate: (a: number) => number;
@@ -1943,6 +2049,7 @@ export interface InitOutput {
     readonly ifcapi_getMemory: (a: number) => any;
     readonly ifcapi_getPipelineDiagnostics: (a: number) => any;
     readonly ifcapi_is_ready: (a: number) => number;
+    readonly ifcapi_meshUnboundedTileSparse: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number, q: number, r: number, s: number, t: number, u: number, v: number, w: number, x: number, y: number, z: number, a1: number, b1: number) => void;
     readonly ifcapi_new: () => number;
     readonly ifcapi_parseAlignmentLines: (a: number, b: number, c: number) => any;
     readonly ifcapi_parseAlignmentLinesInFrame: (a: number, b: number, c: number, d: number, e: any) => void;
@@ -1971,6 +2078,8 @@ export interface InitOutput {
     readonly ifcapi_setEntityIndex: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => void;
     readonly ifcapi_setGlobalInstancePlan: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly ifcapi_setGlobalKeyPlanning: (a: number, b: number) => void;
+    readonly ifcapi_setGpuParametricClassMask: (a: number, b: number) => void;
+    readonly ifcapi_setGpuParametricEnabled: (a: number, b: number) => void;
     readonly ifcapi_setInstantiatedTypeIds: (a: number, b: number, c: number) => void;
     readonly ifcapi_setMappedInstancePlan: (a: number, b: number, c: number) => void;
     readonly ifcapi_setMaterialLayerIndex: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number) => void;
@@ -1985,8 +2094,10 @@ export interface InitOutput {
     readonly ifcapi_setTessellationQuality: (a: number, b: number, c: number, d: number) => void;
     readonly ifcapi_sparseBegin: (a: number, b: number, c: number, d: number) => void;
     readonly ifcapi_sparseEnd: (a: number) => void;
+    readonly ifcapi_sparseEndTile: (a: number) => void;
     readonly ifcapi_sparseExpand: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly ifcapi_sparseInstall: (a: number, b: number, c: number, d: number, e: number) => void;
+    readonly ifcapi_sparseInstallFiltered: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => void;
     readonly ifcapi_sparseInvalidateDerived: (a: number) => void;
     readonly ifcapi_sparseMarkAbsent: (a: number, b: number, c: number) => void;
     readonly ifcapi_sparsePrepass: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
@@ -2011,6 +2122,7 @@ export interface InitOutput {
     readonly meshcollection_rtcOffsetX: (a: number) => number;
     readonly meshcollection_rtcOffsetY: (a: number) => number;
     readonly meshcollection_rtcOffsetZ: (a: number) => number;
+    readonly meshcollection_takeGpuParametric: (a: number, b: number) => void;
     readonly meshcollection_takeMesh: (a: number, b: number) => number;
     readonly meshcollection_totalTriangles: (a: number) => number;
     readonly meshcollection_totalVertices: (a: number) => number;
@@ -2042,6 +2154,7 @@ export interface InitOutput {
     readonly meshdatajs_uvs: (a: number) => any;
     readonly meshdatajs_vertexCount: (a: number) => number;
     readonly partitionedbatch_instancedOccurrences: (a: number) => number;
+    readonly partitionedbatch_takeGpuParametric: (a: number, b: number) => void;
     readonly partitionedbatch_takeMeshes: (a: number) => number;
     readonly partitionedbatch_takeShard: (a: number, b: number) => void;
     readonly profilecollection_get: (a: number, b: number) => number;
@@ -2128,6 +2241,10 @@ export interface InitOutput {
     readonly symbolictext_worldY: (a: number) => number;
     readonly symbolictext_x: (a: number) => number;
     readonly symbolictext_y: (a: number) => number;
+    readonly unboundedstreamscanner_finish: (a: number) => any;
+    readonly unboundedstreamscanner_new: (a: number) => number;
+    readonly unboundedstreamscanner_pushChunk: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
+    readonly unboundedstreamscanner_seedSharedPlacements: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
     readonly version: (a: number) => void;
     readonly __wbindgen_export: (a: number, b: number) => number;
     readonly __wbindgen_export2: (a: number, b: number, c: number, d: number) => number;

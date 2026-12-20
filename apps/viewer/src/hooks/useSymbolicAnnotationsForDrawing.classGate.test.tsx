@@ -97,7 +97,7 @@ after(() => {
 
 // ─── Fixture: a real IfcAnnotation text literal ────────────────────────────
 //
-// Structure mirrors `rust/processing/tests/issue_843_symbolic_parity.rs`'s
+// Structure mirrors `rust/processing/tests/issue_843_symbolic_data.rs`'s
 // `RICH_IFC` text-literal block (proven to parse through the same
 // `extract_symbolic_data` the WASM binding calls). Everything sits at the
 // ground plane (Z=0 throughout the placement chain). The parser groups the

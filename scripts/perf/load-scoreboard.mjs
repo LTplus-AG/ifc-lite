@@ -35,6 +35,7 @@ import { nativeSample } from './load-scoreboard-native.mjs';
 import { BOOT_FIXTURE, BROWSER_LANES, DEFAULT_LANES, LANES, elementDiffVerdict, elementsFileFor, renderMarkdown, summarize } from './load-scoreboard-report.mjs';
 import { browserShares, diffElements, uiQuietValue } from './load-scoreboard-stats.mjs';
 import { identityRow, identityRowReopens, identityWanted } from './load-scoreboard-identity.mjs';
+import { checkReferenceLaunchMode, checkResumeLaunchMode, exitAfterDrain, measuredFixturePaths, privateDisplay, referenceFloors, runLaunch } from './load-scoreboard-launch.mjs';
 
 const ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
@@ -191,28 +192,31 @@ async function run(opt) {
   const out = resolve(opt.out);
   mkdirSync(join(out, 'traces'), { recursive: true });
   const samplesPath = join(out, 'samples.jsonl');
-  let done = new Set();
+  let done = new Set(), earlier = [];
   if (existsSync(samplesPath)) {
     if (!opt.resume) throw new Error(`${samplesPath} exists; pass --resume to continue it, or choose a new --out`);
-    done = doneLaneKeys(readFileSync(samplesPath, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)));
+    done = doneLaneKeys(earlier = readFileSync(samplesPath, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)));
   }
   const order = existsSync(join(out, 'order.json')) ? JSON.parse(readFileSync(join(out, 'order.json'), 'utf8')) : buildOrder(plan);
+  const launch = runLaunch(Boolean(order.browser), process.env, undefined, measuredFixturePaths(plan.fixtures, opt.fixtures?.split(','), process.cwd())), aaRef = opt['aa-reference'] ?? plan.aaReference; // once per run: every row stages alike
+  if (aaRef && order.browser) checkReferenceLaunchMode(JSON.parse(readFileSync(aaRef, 'utf8')).host, launch.provenance, aaRef); // floors of another launch never apply
+  const hostPath = join(out, 'host.json'), previous = existsSync(hostPath) ? JSON.parse(readFileSync(hostPath, 'utf8')) : null;
+  checkResumeLaunchMode([...(previous?.segments ?? []), ...earlier], launch.provenance); // rows too: host.json may be missing
   writeFileSync(join(out, 'plan.json'), JSON.stringify(plan, null, 2) + '\n');
   writeFileSync(join(out, 'order.json'), JSON.stringify(order, null, 2) + '\n');
   const host = { start: hostSnapshot(), workerKind: process.env.IFC_WORKER_KIND ?? null, workerJobId: process.env.IFC_WORKER_JOB_ID ?? null,
-    node: process.version, resumed: Boolean(opt.resume) };
+    node: process.version, resumed: Boolean(opt.resume), ...launch.provenance };
   host.timedEvidence = host.workerKind === 'benchmark';
   if (!host.timedEvidence) log('WARNING: not inside exclusive benchmark admission; timings are a dry run, not evidence');
-  const hostPath = join(out, 'host.json');
-  const previous = existsSync(hostPath) ? JSON.parse(readFileSync(hostPath, 'utf8')) : null;
-  host.segments = [...(previous?.segments ?? []), { start: host.start, workerKind: host.workerKind, workerJobId: host.workerJobId, fixtures: opt.fixtures ?? 'all' }];
+  host.segments = [...(previous?.segments ?? []), { start: host.start, workerKind: host.workerKind, workerJobId: host.workerJobId, fixtures: opt.fixtures ?? 'all', ...launch.provenance }];
   host.timedEvidence = host.segments.every((seg) => seg.workerKind === 'benchmark');
   writeFileSync(hostPath, JSON.stringify(host, null, 2) + '\n');
 
   let browser = null;
-  if (order.browser || order.boot) browser = await startBrowserLane(plan, out);
+  if (order.browser || order.boot) browser = await startBrowserLane(plan, out, launch.stageDir);
   const record = (row, trace) => {
     settleRowHost(row);
+    if (row.group === 'browser') Object.assign(row, launch.provenance); // a CDP context is not a fully cold browser
     done.add(laneKey(row));
     if (trace) { writeFileSync(join(out, 'traces', `${row.fixture}-${row.lane}-${row.side}-r${row.round}.json`), JSON.stringify(trace)); }
     appendFileSync(samplesPath, JSON.stringify(row) + '\n');
@@ -264,7 +268,7 @@ async function run(opt) {
               const s = await browser.sample({ side: plan.sides[side], fixture, tag: sampleTag, warmOpens: plan.warmOpens, pass: 'timing', cpuTrace: plan.sides[side].cpuTrace ?? plan.cpuTrace ?? false, instructions: plan.sides[side].instructions ?? plan.instructions ?? false });
               settleHostLoad(host, { ownOutside: s.meta.browserOutside }); // the timed opens only, not the memory pass that follows
               // H3: peak memory comes from a separate pass with the sampler on, never from the timed opens.
-              const m = plan.memoryPass === false ? null : await browser.sample({ side: plan.sides[side], fixture, tag: `${sampleTag}-mem`, warmOpens: plan.warmOpens, pass: 'memory' });
+              const m = plan.memoryPass === false || process.env.IFC_GPU_CDP_URL ? null : await browser.sample({ side: plan.sides[side], fixture, tag: `${sampleTag}-mem`, warmOpens: plan.warmOpens, pass: 'memory' });
               const adapter = s.meta.adapter ? JSON.stringify(s.meta.adapter) : null;
               for (const [lane, r] of Object.entries(s.lanes)) {
                 // Only lanes still missing: a resumed cell must not get a second row for a lane it already has.
@@ -301,9 +305,11 @@ async function run(opt) {
   return report({ ...opt, plan: join(out, 'plan.json') });
 }
 
-async function startBrowserLane(plan, out) {
-  const display = process.env.DISPLAY;
-  if (!display || display === ':0' || display === ':1') throw new Error('browser lanes run headed: set DISPLAY to a private Xvfb (e.g. :97), never the desktop');
+async function startBrowserLane(plan, out, cdpStageDir) {
+  const display = process.env.DISPLAY, cdp = process.env.IFC_GPU_CDP_URL;
+  // Only browserSample attaches over CDP; the boot lane launches its own local Chrome.
+  if (cdp && plan.lanes.includes('boot')) throw new Error('the boot lane launches a local Chrome; it cannot run with IFC_GPU_CDP_URL set');
+  if (!cdp && !privateDisplay(display)) throw new Error('browser lanes run headed: set DISPLAY to a private Xvfb (e.g. :97), never the desktop (or set IFC_GPU_CDP_URL)');
   const { CHROME_ARGS, NVIDIA_ICD, browserSample, loadPlaywright } = await import('./load-scoreboard-browser.mjs');
   const { COUNT_FRAMES, openViewerPage, startViewerServer } = await import('./viewer-load-probe.mjs');
   const { BOOT_OBSERVERS } = await import('./viewer-load-boot.mjs');
@@ -313,7 +319,7 @@ async function startBrowserLane(plan, out) {
   let root = plan.sides.base.dist;
   const { server, baseUrl } = await startViewerServer(() => root, log);
   return {
-    sample: (args) => browserSample({ chromium, executablePath, baseUrl, setRoot: (r) => { root = resolve(r); }, outDir: join(out, 'traces'), log, ...args }),
+    sample: (args) => browserSample({ chromium, executablePath, baseUrl, setRoot: (r) => { root = resolve(r); }, outDir: join(out, 'traces'), log, cdpStageDir, ...args }),
     // Same Chrome, flags, init scripts and shell readiness as the timed lanes; no file is opened.
     boot: ({ side, tag }) => {
       root = resolve(side.dist);
@@ -364,8 +370,8 @@ function report(opt) {
     }
   }
   const aaPath = opt['aa-reference'] ?? plan.aaReference ?? null;
-  const floors = aaPath ? JSON.parse(readFileSync(aaPath, 'utf8')).floors : null;
   const host = existsSync(join(out, 'host.json')) ? JSON.parse(readFileSync(join(out, 'host.json'), 'utf8')) : null;
+  const floors = referenceFloors(aaPath, samples, host); // the rows are one launch, host.json's, and the reference's
   const summary = summarize(plan, samples, { floors });
   // Second and third measures never cost the wall report: their failure only makes them unavailable (review #10138).
   try {
@@ -389,5 +395,6 @@ if (isMainEntry(import.meta.url)) {
     console.error('usage: load-scoreboard.mjs run --plan plan.json --out DIR [--resume] [--aa-reference report.json]\n       load-scoreboard.mjs report --out DIR [--plan plan.json] [--aa-reference report.json]');
     process.exit(2);
   }
-  Promise.resolve(commands[opt.command](opt)).catch((err) => { console.error(err?.stack ?? err); process.exit(1); });
+  // On success an attached Chrome's socket that never closed must not keep the process alive: armed once stdout drained.
+  Promise.resolve(commands[opt.command](opt)).then(() => exitAfterDrain(), (err) => { console.error(err?.stack ?? err); process.exit(1); });
 }

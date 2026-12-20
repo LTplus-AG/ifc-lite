@@ -166,7 +166,7 @@ fn parquet_cache_key_default_filter_uses_default_suffix() {
 fn json_response_cache_key_is_versioned_and_distinct() {
     let request_key = "0ab20f4e4014-default";
     let json_key = json_response_cache_key(request_key);
-    assert_eq!(json_key, format!("{request_key}-json-v8"));
+    assert_eq!(json_key, format!("{request_key}-json-v9"));
     assert_ne!(json_key, request_key, "must retire the unversioned entries");
     assert_ne!(json_key, symbolic_cache_key(request_key));
 }
@@ -329,8 +329,8 @@ fn request_cache_key_separates_content_filter_and_quality() {
 fn data_model_cache_key_is_versioned_and_retires_the_previous_payload() {
     let request_key = "0ab20f4e4014-default";
     let key = data_model_cache_key(request_key, crate::services::DataModelEntities::All);
-    assert_eq!(key, format!("{request_key}-datamodel-v9"));
-    assert_ne!(key, format!("{request_key}-datamodel-v8"));
+    assert_eq!(key, format!("{request_key}-datamodel-v10"));
+    assert_ne!(key, format!("{request_key}-datamodel-v9"));
     assert_ne!(
         key,
         format!("{request_key}-datamodel-v5"),
@@ -348,8 +348,8 @@ fn issue_6034_data_model_variants_are_separate_entries_under_one_version() {
     let request_key = "0ab20f4e4014-default";
     let all = data_model_cache_key(request_key, DataModelEntities::All);
     let rooted = data_model_cache_key(request_key, DataModelEntities::Rooted);
-    assert_eq!(all, format!("{request_key}-datamodel-v9"));
-    assert_eq!(rooted, format!("{request_key}-datamodel-rooted-v9"));
+    assert_eq!(all, format!("{request_key}-datamodel-v10"));
+    assert_eq!(rooted, format!("{request_key}-datamodel-rooted-v10"));
     assert_ne!(all, rooted);
 }
 

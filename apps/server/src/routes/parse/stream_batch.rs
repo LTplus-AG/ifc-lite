@@ -24,8 +24,12 @@ pub(super) type EncodedBatch = (Bytes, Option<(u32, u32)>);
 /// Cross-batch (`planner` is `Some`): ONE plan feeds both the client blob and
 /// the cache row group, so the two cannot disagree on a range. Batch-local:
 /// the cache writer plans whole-stream offsets and the client blob stays
-/// batch-local, as before. A cache-writer error drops the cache fill (the slot
-/// goes `None`) and never the client's batch.
+/// batch-local, as before. A cache-writer error, or a fill past the budget
+/// its writer was made with (`stream_limits`' fill share), drops the
+/// cache fill (the slot goes `None`) and never the client's batch.
+/// Logged when the cache fill is dropped for passing its share.
+pub(super) const FILL_DROPPED: &str = "Streamed geometry passed the server's share for the cache fill; skipping cache fill";
+
 pub(super) fn encode_batch(
     meshes: &[MeshData],
     layout: ParquetLayout,
@@ -40,7 +44,10 @@ pub(super) fn encode_batch(
                 Some(batch) => writer.append_planned(batch),
                 None => writer.append(meshes),
             };
-            if let Err(e) = appended {
+            if writer.past_cap() {
+                tracing::warn!("{FILL_DROPPED}");
+                *slot = None;
+            } else if let Err(e) = appended {
                 tracing::error!(error = %e, "Streaming cache writer failed; skipping cache fill");
                 *slot = None;
             }

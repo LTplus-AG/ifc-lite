@@ -152,7 +152,7 @@ export interface LocalFrameRay {
  * tolerances in the right ballpark rather than exact. Returns 1 for a
  * degenerate (~zero) matrix so callers never divide by zero.
  */
-export function matrixUniformScale(m: Float32Array | Float64Array): number {
+function matrixUniformScale(m: Float32Array | Float64Array): number {
   const cx = Math.hypot(m[0], m[1], m[2]);
   const cy = Math.hypot(m[4], m[5], m[6]);
   const cz = Math.hypot(m[8], m[9], m[10]);
@@ -165,7 +165,7 @@ export function matrixUniformScale(m: Float32Array | Float64Array): number {
  * it is pure overhead. The overwhelmingly common case is an unaligned
  * scan, and this keeps that path allocation-free.
  */
-export function isIdentityMatrix(m: Float32Array | Float64Array): boolean {
+function isIdentityMatrix(m: Float32Array | Float64Array): boolean {
   const EPS = 1e-6;
   for (let i = 0; i < 16; i++) {
     const expected = i % 5 === 0 ? 1 : 0;

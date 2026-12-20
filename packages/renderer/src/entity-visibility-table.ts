@@ -19,7 +19,7 @@
  * "nothing hidden" image.
  */
 
-export const ENTITY_VISIBILITY_HEADER_WORDS = 4;
+const ENTITY_VISIBILITY_HEADER_WORDS = 4;
 
 /**
  * Mesh uniform `flags.x` bit: this flat draw tests every fragment against the

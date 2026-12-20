@@ -256,6 +256,7 @@ export const pack37De = {
   "semantic.dictionaryRetention": "Nicht unterstützte Wörterbuchbeziehungen bleiben in der Quelleingabe erhalten. Diese zur Aufbewahrung exportieren; erzeugte Profile enthalten nur den unterstützten Teil.",
   "settings.description": "In diesem Browser gespeichert.",
   "settings.sections.general": "Allgemein",
+  "settings.sections.api-keys": "API-Schlüssel",
   "settings.sections.display": "Darstellung",
   "settings.sections.performance": "Leistung",
   "settings.sections.privacy": "Datenschutz",

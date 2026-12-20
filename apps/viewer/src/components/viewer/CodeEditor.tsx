@@ -3,30 +3,32 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * CodeEditor — CodeMirror 6 wrapper for the script panel.
- *
- * Provides JavaScript/TypeScript editing with autocomplete for the bim.* API
- * surface. Completions are auto-generated from the bridge-schema so they
- * stay in sync with the sandbox API automatically.
+ * CodeEditor — CodeMirror 6 wrapper for the script panel: the theme, history
+ * and keys shared by scripts (`script-language.ts`) and parametric
+ * definitions (`definition/definition-language.ts`).
  */
 
 import { useRef, useEffect } from 'react';
 import { EditorView, keymap, lineNumbers, highlightActiveLine, highlightActiveLineGutter, drawSelection } from '@codemirror/view';
-import { EditorState, Compartment, Transaction } from '@codemirror/state';
-import { javascript } from '@codemirror/lang-javascript';
-import { autocompletion, type CompletionContext, type CompletionResult, type Completion } from '@codemirror/autocomplete';
+import { EditorState, Compartment, Transaction, type Extension } from '@codemirror/state';
 import { defaultKeymap, history, historyKeymap, indentWithTab, undo, redo, undoDepth, redoDepth } from '@codemirror/commands';
 import { syntaxHighlighting, defaultHighlightStyle, bracketMatching, indentOnInput } from '@codemirror/language';
 import { highlightSelectionMatches } from '@codemirror/search';
-import { NAMESPACE_SCHEMAS } from '@ifc-lite/sandbox/schema';
 import type { ScriptEditorSelection, ScriptEditorTextChange } from '@/lib/llm/types';
 import { planScriptEditorChanges } from '@/lib/llm/script-editor-changes';
 import { posthog } from '@/lib/analytics';
+import { scriptLanguage } from './script-language';
 
-/** Shared structural styles (mode-agnostic) */
+/**
+ * Shared styles. Colours come from the semantic `--color-*` tokens (and
+ * `--ifl-ink-3` / `--ifl-line-strong`, whose `@theme inline` aliases are not
+ * emitted), which flip with the theme, so only the translucent fills differ
+ * between the two themes below.
+ */
 const baseTheme = EditorView.theme({
   '&': {
     backgroundColor: 'transparent',
+    color: 'var(--color-foreground)',
     fontSize: '13px',
     height: '100%',
   },
@@ -37,60 +39,49 @@ const baseTheme = EditorView.theme({
   },
   '.cm-content': {
     padding: '8px 0',
+    caretColor: 'var(--color-foreground)',
   },
   '.cm-gutters': {
     backgroundColor: 'transparent',
+    color: 'var(--ifl-ink-3)',
     border: 'none',
     paddingRight: '4px',
   },
   '.cm-activeLineGutter': {
     backgroundColor: 'transparent',
   },
+  '.cm-cursor': { borderLeftColor: 'var(--color-foreground)' },
+  '.cm-tooltip': {
+    backgroundColor: 'var(--color-popover)',
+    color: 'var(--color-foreground)',
+    border: '1px solid var(--ifl-line-strong)',
+    borderRadius: '6px',
+  },
   '.cm-completionIcon': {
     display: 'none',
   },
 });
 
-/** Dark mode colors */
+/** Dark mode fills */
 const darkTheme = EditorView.theme({
-  '&': { color: '#e4e4e7' },
-  '.cm-content': { caretColor: '#e4e4e7' },
-  '.cm-gutters': { color: '#71717a' },
-  '.cm-activeLineGutter': { color: '#e4e4e7' },
+  '.cm-activeLineGutter': { color: 'var(--color-foreground)' },
   '.cm-activeLine': { backgroundColor: 'rgba(255,255,255,0.04)' },
   '.cm-selectionMatch': { backgroundColor: 'rgba(255,255,255,0.1)' },
   '&.cm-focused .cm-selectionBackground, .cm-selectionBackground': {
     backgroundColor: 'rgba(99,102,241,0.3)',
-  },
-  '.cm-cursor': { borderLeftColor: '#e4e4e7' },
-  '.cm-tooltip': {
-    backgroundColor: '#1c1c22',
-    color: '#e4e4e7',
-    border: '1px solid #27272a',
-    borderRadius: '6px',
   },
   '.cm-tooltip-autocomplete': {
     '& > ul > li[aria-selected]': { backgroundColor: 'rgba(99,102,241,0.2)' },
   },
 }, { dark: true });
 
-/** Light mode colors */
+/** Light mode fills */
 const lightTheme = EditorView.theme({
-  '&': { color: '#18181b' },
-  '.cm-content': { caretColor: '#18181b' },
-  '.cm-gutters': { color: '#a1a1aa' },
-  '.cm-activeLineGutter': { color: '#52525b' },
+  '.cm-activeLineGutter': { color: 'var(--color-muted-foreground)' },
   '.cm-activeLine': { backgroundColor: 'rgba(0,0,0,0.03)' },
   '.cm-selectionMatch': { backgroundColor: 'rgba(99,102,241,0.15)' },
   '&.cm-focused .cm-selectionBackground, .cm-selectionBackground': {
     backgroundColor: 'rgba(99,102,241,0.2)',
-  },
-  '.cm-cursor': { borderLeftColor: '#18181b' },
-  '.cm-tooltip': {
-    backgroundColor: '#ffffff',
-    color: '#18181b',
-    border: '1px solid #e4e4e7',
-    borderRadius: '6px',
   },
   '.cm-tooltip-autocomplete': {
     '& > ul > li[aria-selected]': { backgroundColor: 'rgba(99,102,241,0.12)' },
@@ -106,95 +97,6 @@ function isDarkMode(): boolean {
 
 function getColorTheme() {
   return isDarkMode() ? darkTheme : lightTheme;
-}
-
-// ============================================================================
-// Completion Generation (auto-generated from bridge-schema)
-// ============================================================================
-
-/** Namespace → method completions derived from NAMESPACE_SCHEMAS */
-interface NamespaceCompletions {
-  namespace: string;
-  detail: string;
-  methods: Completion[];
-}
-
-/**
- * Build completions for bim.* SDK methods from the bridge schema.
- * Lazily initialized once, then cached for all CodeEditor instances.
- */
-let cachedCompletionMap: Map<string, NamespaceCompletions> | null = null;
-
-function getCompletionMap(): Map<string, NamespaceCompletions> {
-  if (cachedCompletionMap) return cachedCompletionMap;
-
-  const map = new Map<string, NamespaceCompletions>();
-
-  for (const ns of NAMESPACE_SCHEMAS) {
-    const methods: Completion[] = ns.methods.map(m => ({
-      label: m.args.length === 0
-        ? `bim.${ns.name}.${m.name}()`   // no-arg methods get ()
-        : `bim.${ns.name}.${m.name}(`,    // methods with args get (
-      type: 'function',
-      detail: m.doc,
-    }));
-    map.set(ns.name, { namespace: ns.name, detail: ns.doc, methods });
-  }
-
-  cachedCompletionMap = map;
-  return map;
-}
-
-/** bim.* API completions — generated from node registry */
-function bimCompletions(context: CompletionContext): CompletionResult | null {
-  const word = context.matchBefore(/[\w.]*$/);
-  if (!word || (word.from === word.to && !context.explicit)) return null;
-
-  const text = word.text;
-  const completionMap = getCompletionMap();
-
-  // Top-level bim completions
-  if (text === 'bim' || text === 'bim.') {
-    return {
-      from: word.from,
-      options: Array.from(completionMap.values()).map(ns => ({
-        label: `bim.${ns.namespace}`,
-        type: 'variable',
-        detail: ns.detail,
-      })),
-    };
-  }
-
-  // Namespace method completions
-  for (const [ns, data] of completionMap) {
-    if (text.startsWith(`bim.${ns}`)) {
-      return {
-        from: word.from,
-        options: data.methods,
-      };
-    }
-  }
-
-  // Entity data field completions — IFC attribute names (both PascalCase and camelCase work)
-  if (text.endsWith('.Name') || text.endsWith('.Type') || text.endsWith('.GlobalId')
-    || text.endsWith('.name') || text.endsWith('.type') || text.endsWith('.ref')) {
-    return {
-      from: word.from + text.lastIndexOf('.') + 1,
-      options: [
-        { label: 'Name', type: 'property', detail: 'IFC Name attribute (IfcLabel)' },
-        { label: 'Type', type: 'property', detail: 'IFC entity type (e.g. IfcWall)' },
-        { label: 'GlobalId', type: 'property', detail: 'IFC GlobalId (IfcGloballyUniqueId)' },
-        { label: 'Description', type: 'property', detail: 'IFC Description attribute (IfcText)' },
-        { label: 'ObjectType', type: 'property', detail: 'IFC ObjectType attribute (IfcLabel)' },
-        { label: 'ref', type: 'property', detail: 'Entity reference { modelId, expressId }' },
-        { label: 'name', type: 'property', detail: 'IFC Name (camelCase alias)' },
-        { label: 'type', type: 'property', detail: 'IFC type (camelCase alias)' },
-        { label: 'globalId', type: 'property', detail: 'IFC GlobalId (camelCase alias)' },
-      ],
-    };
-  }
-
-  return null;
 }
 
 // ============================================================================
@@ -217,6 +119,8 @@ interface CodeEditorProps {
   } | null) => void);
   onRun?: () => void;
   onSave?: () => void;
+  /** What the text is: highlighting, completions, checks. A bim.* script unless given; read once, at mount. */
+  language?: Extension;
   className?: string;
 }
 
@@ -228,6 +132,7 @@ export function CodeEditor({
   registerApplyAdapter,
   onRun,
   onSave,
+  language,
   className,
 }: CodeEditorProps) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -290,12 +195,7 @@ export function CodeEditor({
         history(),
         highlightSelectionMatches(),
         syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
-        javascript({ typescript: true }),
-        autocompletion({
-          override: [bimCompletions],
-          activateOnTyping: true,
-          maxRenderedOptions: 15,
-        }),
+        language ?? scriptLanguage(),
         runKeymap,
         keymap.of([indentWithTab, ...defaultKeymap, ...historyKeymap]),
         updateListener,

@@ -11,6 +11,8 @@ import {
 } from 'lucide-react';
 import { resolve as t, resolveEnglish } from '@/i18n/registry';
 import { panelTitleKey } from '@/lib/panels/registry';
+import { setStudyEnabled } from '@/lib/solar-enable';
+import { toggleWorldContext } from '@/lib/geo/toggle-world';
 import { useViewerStore } from '@/store';
 import { goHomeFromStore } from '@/store/homeView';
 import { applyLevelDisplayMode } from '@/store/levelDisplay';
@@ -33,6 +35,11 @@ import { CONTEXT_SURFACE_COMMANDS, runContextOr } from './surface-commands-conte
 import { runSurfaceCommand } from './surface-command-run';
 export type { CommandSurface, SurfaceCommandContext, SurfaceCommandDefinition, SurfaceCommandState } from './surface-command-types';
 import type { CommandSurface, SurfaceCommandContext, SurfaceCommandDefinition, SurfaceCommandState } from './surface-command-types';
+
+// Both the welcome screen and the registry must reach the picker in the click gesture.
+export function openFederationSetup(): void {
+  window.dispatchEvent(new CustomEvent('ifc-lite:open-federation-setup'));
+}
 
 const alwaysEnabled = (_state: SurfaceCommandState): boolean => true;
 const paletteAndRibbon = ['palette', 'ribbon'] as const;
@@ -60,7 +67,7 @@ const FILE_AND_VIEW_SURFACE_COMMANDS = [
     keywords: 'federation setup restore reopen import portable models order alignment anchor',
     category: 'File', icon: FolderOpen, surfaces: paletteAndRibbon, enabled: alwaysEnabled,
     immediate: true,
-    run: () => { window.dispatchEvent(new CustomEvent('ifc-lite:open-federation-setup')); },
+    run: openFederationSetup,
   },
   {
     id: 'file:model-tags', labelKey: 'commandPalette.file.modelTags.label',
@@ -161,14 +168,16 @@ const FILE_AND_VIEW_SURFACE_COMMANDS = [
     keywords: 'cesium globe earth satellite terrain georeference basemap context site',
     category: 'View', icon: Building2, surfaces: paletteAndRibbon,
     enabled: (state: SurfaceCommandState) => state.cesiumAvailable === true,
-    run: () => {
+    run: toggleWorldContext,
+  },
+  {
+    id: 'view:sun-study', labelKey: 'viewportLighting.sunSkyPanel.sunStudy.title',
+    searchLabel: 'Sun study', keywords: 'sunlight shadows solar date time daylight roof',
+    category: 'View', icon: Sun, surfaces: paletteAndRibbon, enabled: alwaysEnabled,
+    run: ({ surface }: SurfaceCommandContext) => {
       const state = useViewerStore.getState();
-      const wasEnabled = state.cesiumEnabled;
-      state.toggleCesium();
-      if (wasEnabled) {
-        state.setCesiumPlacementEditMode(false);
-        if (state.activeTool === 'cesium-placement') state.setActiveTool('select');
-      }
+      setStudyEnabled(true);
+      state.openWorkspacePanel('environment', surface);
     },
   },
   {

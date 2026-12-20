@@ -44,12 +44,12 @@ const BYTES_PER_TEXEL: Partial<Record<GPUTextureFormat, number>> = {
 };
 
 /** Allocation estimate for one texture; unknown formats count 4 B/texel. */
-export function textureBytes(texture: TextureLike): number {
+function textureBytes(texture: TextureLike): number {
   const perTexel = BYTES_PER_TEXEL[texture.format] ?? 4;
   return texture.width * texture.height * texture.depthOrArrayLayers * texture.sampleCount * perTexel;
 }
 
-export function sumTextureBytes(textures: Iterable<TextureLike | null | undefined> | undefined): number {
+function sumTextureBytes(textures: Iterable<TextureLike | null | undefined> | undefined): number {
   let bytes = 0;
   for (const texture of textures ?? []) if (texture) bytes += textureBytes(texture);
   return bytes;

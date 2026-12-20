@@ -141,8 +141,9 @@ impl TerrainStreamParts {
     }
 }
 
+/// Authored plan records, moved out only after the derived plan cursor has
+/// completed. The plan header is emitted earlier, from [`Self::header`].
 pub(crate) struct PlanStreamParts {
-    header: Option<LandXmlPlanDocument>,
     cogo_points: std::vec::IntoIter<crate::LandXmlCgPoint>,
     monuments: std::vec::IntoIter<crate::LandXmlMonument>,
     features: std::vec::IntoIter<crate::LandXmlPlanFeature>,
@@ -168,48 +169,14 @@ impl PlanStreamParts {
         }
     }
 
-    pub(crate) fn new(document: LandXmlPlanDocument) -> Self {
-        let LandXmlPlanDocument {
-            schema,
-            version,
-            capability_diagnostics,
-            units,
-            area_unit,
-            area_scale_to_square_meters,
-            cogo_points,
-            monuments,
-            plan_features,
-            parcels,
-            warnings,
-            reference_index,
-        } = document;
+    pub(crate) fn records(document: LandXmlPlanDocument) -> Self {
         Self {
-            header: Some(LandXmlPlanDocument {
-                schema,
-                version,
-                capability_diagnostics,
-                units,
-                area_unit,
-                area_scale_to_square_meters,
-                cogo_points: Vec::new(),
-                monuments: Vec::new(),
-                plan_features: Vec::new(),
-                parcels: Vec::new(),
-                warnings: Vec::new(),
-                reference_index,
-            }),
-            cogo_points: cogo_points.into_iter(),
-            monuments: monuments.into_iter(),
-            features: plan_features.into_iter(),
-            parcels: parcels.into_iter(),
-            warnings: warnings.into_iter(),
+            cogo_points: document.cogo_points.into_iter(),
+            monuments: document.monuments.into_iter(),
+            features: document.plan_features.into_iter(),
+            parcels: document.parcels.into_iter(),
+            warnings: document.warnings.into_iter(),
         }
-    }
-
-    pub(crate) fn without_header(document: LandXmlPlanDocument) -> Self {
-        let mut parts = Self::new(document);
-        parts.header = None;
-        parts
     }
 
     fn next_record(&mut self) -> Option<LandXmlMetadataRecord> {
@@ -227,8 +194,9 @@ impl PlanStreamParts {
     }
 }
 
+/// Authored alignment records, moved out only after the derived alignment
+/// cursor has completed. The header is emitted earlier, from [`Self::header`].
 pub(crate) struct AlignmentStreamParts {
-    header: Option<LandXmlAlignmentDocument>,
     alignments: std::vec::IntoIter<crate::alignment::LandXmlAlignment>,
     warnings: std::vec::IntoIter<String>,
 }
@@ -245,33 +213,11 @@ impl AlignmentStreamParts {
         }
     }
 
-    pub(crate) fn new(document: LandXmlAlignmentDocument) -> Self {
-        let LandXmlAlignmentDocument {
-            schema,
-            version,
-            capability_diagnostics,
-            units,
-            alignments,
-            warnings,
-        } = document;
+    pub(crate) fn records(document: LandXmlAlignmentDocument) -> Self {
         Self {
-            header: Some(LandXmlAlignmentDocument {
-                schema,
-                version,
-                capability_diagnostics,
-                units,
-                alignments: Vec::new(),
-                warnings: Vec::new(),
-            }),
-            alignments: alignments.into_iter(),
-            warnings: warnings.into_iter(),
+            alignments: document.alignments.into_iter(),
+            warnings: document.warnings.into_iter(),
         }
-    }
-
-    pub(crate) fn without_header(document: LandXmlAlignmentDocument) -> Self {
-        let mut parts = Self::new(document);
-        parts.header = None;
-        parts
     }
 
     fn next_record(&mut self) -> Option<LandXmlMetadataRecord> {

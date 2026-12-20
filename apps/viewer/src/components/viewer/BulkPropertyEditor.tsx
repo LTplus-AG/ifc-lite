@@ -2,7 +2,6 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { getOrCreateMutationView } from '@/sdk/adapters/mutation-view';
 import { useBulkExecutionScroll } from './useBulkExecutionScroll';
 import { useDialogOperation } from './authoring-operation';
 import { bulkDraftKey, useBulkCompletedDraft, useBulkTargetSource } from './useBulkDraft';
@@ -13,64 +12,45 @@ import { useToolDialog, type ToolDialogProps } from './useToolDialog';
  * Full integration with BulkQueryEngine
  */
 
-import { useState, useCallback, useMemo, useEffect, useRef, useId } from 'react';
+import { useState, useCallback, useMemo, useEffect, useRef } from 'react';
 import { useChanged } from '@/hooks/useChanged';
-import { Play, Eye, Filter, Tag, ListChecks } from 'lucide-react';
+import { Filter, Tag } from 'lucide-react';
 
-import { Spinner } from '@/components/ui/spinner';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
-import { Badge } from '@/components/ui/badge';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
 import {
   Dialog,
   DialogContent,
   DialogDescription,
-  DialogFooter,
   DialogHeader,
   DialogTitle,
   DialogTrigger,
 } from '@/components/ui/dialog';
-import {
-  Alert,
-  AlertDescription,
-  AlertTitle,
-} from '@/components/ui/alert';
 import { Separator } from '@/components/ui/separator';
 import { useViewerStore } from '@/store';
-import { canMutateData, mutationDenialKey } from '@/store/mutation-permission';
 import { useMutationDenialReason } from '@/hooks/useMutationDenialReason';
 import { PropertyValueType, yieldForPaint } from '@ifc-lite/data';
 import {
-  BulkQueryEngine,
   type BulkAction,
   type BulkQueryPreview,
   type BulkQueryResult,
 } from '@ifc-lite/mutations';
 import { useTranslation } from '@/i18n';
-import { formatLocaleNumber } from '@/i18n/intlFormat';
-import { FilterGroupEditor, type FilterGroupEditorState } from './FilterGroupEditor';
+import type { FilterGroupEditorState } from './FilterGroupEditor';
+import { BulkTargetSection } from './BulkTargetSection';
+import { BulkEditorFooter } from './BulkEditorFooter';
+import { BulkPreviewAlert } from './BulkPreviewAlert';
 import { emptyFilterGroup } from '@ifc-lite/rules';
 import { resolveBulkQueryIds, useBulkQueryTargets } from './useBulkQueryTargets';
 
-import { defaultAuthoringModelId } from '@/lib/model-placement/history';
-import { effectiveSpatialMembers } from '@/lib/effective-spatial-members';
 import { parseBulkSetPropertyValue, type BulkParseResult } from './bulk-property-value';
 import { BulkExecutionResult, type BulkRuntimeFailure } from './BulkExecutionResult';
 import { BulkExecutionProgress } from './BulkExecutionProgress';
 import { BulkActionConfig } from './bulk-property-editor-action-config';
-import { Field } from '@/components/ui/field';
 import { useBulkTargets } from './useBulkTargets';
-import type { BulkTargetSource } from './bulk-targets';
+import { useBulkEditorEngines } from './useBulkEditorEngines';
 import { startBulkOperationActivity } from './bulk-operation-activity';
 import { runBulkTargetBatches } from './bulk-target-run';
-import { captureBulkTargetEngines } from './bulk-target-lifetime';
 import { useBulkPropertySuggestions } from './useBulkPropertySuggestions';
 import { bulkActionToModelChanges } from '@/lib/actions/bulk-changes';
 import type { ChangeConversion } from '@/lib/actions/change-conversion';
@@ -81,25 +61,22 @@ export { parseBulkSetPropertyValue } from './bulk-property-value';
 type ActionType = 'SET_PROPERTY' | 'DELETE_PROPERTY' | 'SET_ATTRIBUTE';
 
 export function BulkPropertyEditor(props: ToolDialogProps) {
-  const { t, locale, revision } = useTranslation();
+  const { t } = useTranslation();
   const models = useViewerStore(s => s.models);
-  const mutationViews = useViewerStore((s) => s.mutationViews);
-  // Also get legacy single-model state for backward compatibility
-  const legacyIfcDataStore = useViewerStore((s) => s.ifcDataStore);
-  const legacyGeometryResult = useViewerStore((s) => s.geometryResult);
 
   const { trigger } = props;
   const [open, setOpen] = useToolDialog(props);
-  const activeModelId = useViewerStore(s => s.activeModelId);
-  const [selectedModelId, setSelectedModelId] = useState<string>('');
   const [targetSource, setTargetSource] = useBulkTargetSource(open);
   const targetGroups = useBulkTargets(open, targetSource, models);
+  // Resolved at render so a locale switch (stable `t`, new string) invalidates the model memos.
+  const {
+    modelList, selectedModelId, setSelectedModelId, selectedModel, queryEngine, targetEngines, captureTargets,
+  } = useBulkEditorEngines(open, targetSource, targetGroups, models, t('bulkPropertyEditor.currentModel'));
   // The engine writes directly to a mutation view, so its live callback and the Execute affordance
   // both consult the same viewer permission policy. Read reactively: a transient gate (a layer
   // publish, #12340) clears without another change to the model.
   const editDenialReason = useMutationDenialReason(targetSource === 'query' ? [selectedModelId] : [...targetGroups.keys()], 'data');
   const canEditInSession = editDenialReason === null;
-  const denialId = useId();
 
   const [queryFilterState, setQueryFilterState] = useState<FilterGroupEditorState>({
     groups: [emptyFilterGroup()], activeGroup: 0,
@@ -126,52 +103,6 @@ export function BulkPropertyEditor(props: ToolDialogProps) {
   const [runtimeFailures, setRuntimeFailures] = useState<BulkRuntimeFailure[]>([]);
   useBulkExecutionScroll(scrollAreaRef, executeResult, executeProgress);
 
-  // --- All expensive computation is gated behind `open` so IFC loading is never impacted ---
-
-  // Get list of models - only when dialog is open
-  const modelList = useMemo(() => {
-    if (!open) return [];
-    const list = Array.from(models.values()).map((m) => ({
-      id: m.id,
-      name: m.name,
-      sourceFingerprint: m.sourceFingerprint,
-    }));
-
-    // If no models in Map but legacy data exists, add a synthetic entry
-    if (list.length === 0 && legacyIfcDataStore) {
-      list.push({
-        id: '__legacy__',
-        name: t('bulkPropertyEditor.currentModel'),
-        sourceFingerprint: undefined,
-      });
-    }
-
-    return list;
-  }, [open, models, legacyIfcDataStore, t, locale, revision]);
-
-  // Default to the active model: Undo replays the active model's history (#5958).
-  if (open && !modelList.some(model => model.id === selectedModelId)) {
-    const fallbackId = defaultAuthoringModelId(modelList, activeModelId);
-    if (fallbackId !== selectedModelId) setSelectedModelId(fallbackId);
-  }
-
-  // Get selected model's data - supports both federated and legacy mode
-  const selectedModel = useMemo(() => {
-    if (!open) return undefined;
-    if (selectedModelId === '__legacy__' && legacyIfcDataStore && legacyGeometryResult) {
-      // Return a synthetic FederatedModel-like object for legacy mode
-      return {
-        id: '__legacy__',
-        name: t('bulkPropertyEditor.currentModel'),
-        ifcDataStore: legacyIfcDataStore,
-        geometryResult: legacyGeometryResult,
-        visible: true,
-        collapsed: false,
-      };
-    }
-    return models.get(selectedModelId);
-  }, [open, models, selectedModelId, legacyIfcDataStore, legacyGeometryResult, t, locale, revision]);
-
   const isCurrent = useDialogOperation(open, targetSource === 'query' ? `query:${selectedModelId}` : targetSource);
   if (useChanged([isCurrent])) {
     setIsExecuting(false);
@@ -180,50 +111,6 @@ export function BulkPropertyEditor(props: ToolDialogProps) {
     setRuntimeFailures([]);
   }
   useEffect(() => () => { executeAbortRef.current?.abort(); executeAbortRef.current = null; }, [isCurrent]);
-
-  // Ensure mutation view exists for selected model — only when dialog is open
-  useEffect(() => {
-    if (!open || !selectedModel?.ifcDataStore || !selectedModelId) return;
-    getOrCreateMutationView(useViewerStore, selectedModelId);
-  }, [open, selectedModel?.ifcDataStore, selectedModelId]);
-
-  // Create BulkQueryEngine instance — only when dialog is open
-  const queryEngine = useMemo(() => {
-    if (!open || !selectedModel?.ifcDataStore) return null;
-    const mutationView = mutationViews.get(selectedModelId);
-    if (!mutationView) return null;
-
-    const dataStore = selectedModel.ifcDataStore;
-    return new BulkQueryEngine(
-      dataStore.entities, mutationView, dataStore.spatialHierarchy || null, dataStore.strings || null,
-      () => canMutateData(useViewerStore.getState(), selectedModelId),
-      dataStore.schemaVersion,
-      (containerId) => effectiveSpatialMembers(dataStore, mutationView, containerId),
-    );
-  }, [open, selectedModel, selectedModelId, mutationViews]);
-
-  // Non-query sources can span models; each must write through its own overlay.
-  useEffect(() => {
-    if (!open || targetSource === 'query') return;
-    for (const modelId of targetGroups.keys()) {
-      getOrCreateMutationView(useViewerStore, modelId);
-    }
-  }, [open, targetSource, targetGroups, models]);
-
-  const targetEngines = useMemo(() => {
-    const engines = new Map<string, BulkQueryEngine>();
-    if (!open || targetSource === 'query') return engines;
-    for (const modelId of targetGroups.keys()) {
-      const dataStore = models.get(modelId)?.ifcDataStore;
-      const view = mutationViews.get(modelId);
-      if (!dataStore || !view) continue;
-      engines.set(modelId, new BulkQueryEngine(dataStore.entities, view,
-        dataStore.spatialHierarchy || null,
-        dataStore.strings || null, () => canMutateData(useViewerStore.getState(), modelId), dataStore.schemaVersion,
-        (containerId) => effectiveSpatialMembers(dataStore, view, containerId)));
-    }
-    return engines;
-  }, [open, targetSource, targetGroups, models, mutationViews]);
 
   const { ids: queryIds, computing: isComputing, error: queryError } = useBulkQueryTargets(
     open && targetSource === 'query', isExecuting, selectedModelId, queryGroups,
@@ -251,10 +138,6 @@ export function BulkPropertyEditor(props: ToolDialogProps) {
     return { ok: true, action };
   }, [actionType, targetPset, targetProp, targetValue, valueType, t]);
 
-  const captureTargets = useCallback(() => captureBulkTargetEngines(
-    targetSource === 'query' ? new Map([[selectedModelId, queryEngine]]) : targetEngines,
-    id => id === '__legacy__' ? legacyIfcDataStore : models.get(id)?.ifcDataStore, mutationViews),
-  [targetSource, selectedModelId, queryEngine, targetEngines, legacyIfcDataStore, models, mutationViews]);
   const draftKey = useMemo(() => bulkDraftKey(targetSource, selectedModelId, queryGroups, targetGroups, buildAction()),
     [targetSource, selectedModelId, queryGroups, targetGroups, buildAction]);
   const { executeDirty, completeDraft, resetDraft } = useBulkCompletedDraft(draftKey);
@@ -362,7 +245,7 @@ export function BulkPropertyEditor(props: ToolDialogProps) {
         executeAbortRef.current = null; setIsExecuting(false); setExecuteProgress(null);
       }
     }
-  }, [queryEngine, targetEngines, targetGroups, targetSource, targetsReady,
+  }, [targetGroups, targetSource, targetsReady,
     liveMatchCount, canEditInSession, queryGroups, buildAction, selectedModelId, t, isCurrent, captureTargets, draftKey, completeDraft]);
 
   // Review as changes (P15): the same targets and action as a checked batch with current values expected.
@@ -426,56 +309,20 @@ export function BulkPropertyEditor(props: ToolDialogProps) {
 
         <div ref={scrollAreaRef} className="flex-1 overflow-y-auto px-6 py-4">
         <div className="space-y-6">
-          <div className="space-y-2">
-            <Label className="text-sm font-medium">{t('bulkPropertyEditor.targetSource')}</Label>
-            <Select value={targetSource} onValueChange={(value) => setTargetSource(value as BulkTargetSource)}>
-              <SelectTrigger aria-label={t('bulkPropertyEditor.targetSource')}><SelectValue /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="selection">{t('bulkPropertyEditor.sourceSelection')}</SelectItem>
-                <SelectItem value="search">{t('bulkPropertyEditor.sourceSearch')}</SelectItem>
-                <SelectItem value="query">{t('bulkPropertyEditor.sourceQuery')}</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-
-          {/* Model selector */}
-          {targetSource === 'query' && <Field label={t('common.model')}>
-            <Select value={selectedModelId} onValueChange={setSelectedModelId}>
-              <SelectTrigger>
-                <SelectValue placeholder={t('bulkPropertyEditor.selectModel')} />
-              </SelectTrigger>
-              <SelectContent>
-                {modelList.map((m) => (
-                  <SelectItem key={m.id} value={m.id}>{m.name}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </Field>}
-
-
-          <Separator />
-
-          {targetSource === 'query' && <div className="space-y-3">
-            <div className="flex items-center gap-2">
-              <Badge variant={liveMatchCount ? 'default' : 'secondary'}>
-                {isComputing && <Spinner size="xs" className="mr-1" />}
-                {t('bulkPropertyEditor.matched', { count: liveMatchCount, countDisplay: formatLocaleNumber(locale, liveMatchCount) })}
-              </Badge>
-              {queryError && <span role="alert" className="text-sm text-destructive">{queryError}</span>}
-            </div>
-            {isExecuting ? <p className="text-xs text-muted-foreground">{t('bulkPropertyEditor.applying')}</p> : <FilterGroupEditor
-              groups={queryGroups}
-              activeGroup={queryFilterState.activeGroup}
-              onChange={setQueryFilterState}
-              models={modelList}
-              optionModelId={selectedModelId === '__legacy__' ? undefined : selectedModelId}
-              schemaVersion={selectedModel?.ifcDataStore?.schemaVersion}
-            />}
-          </div>}
-
-          {targetSource !== 'query' && <Badge variant={liveMatchCount ? 'default' : 'secondary'}>
-            {t('bulkPropertyEditor.matched', { count: liveMatchCount, countDisplay: formatLocaleNumber(locale, liveMatchCount) })}
-          </Badge>}
+          <BulkTargetSection
+            targetSource={targetSource}
+            onTargetSourceChange={setTargetSource}
+            selectedModelId={selectedModelId}
+            onSelectedModelChange={setSelectedModelId}
+            modelList={modelList}
+            liveMatchCount={liveMatchCount}
+            isComputing={isComputing}
+            queryError={queryError}
+            isExecuting={isExecuting}
+            queryFilterState={queryFilterState}
+            onQueryFilterChange={setQueryFilterState}
+            schemaVersion={selectedModel?.ifcDataStore?.schemaVersion}
+          />
 
 
           <Separator />
@@ -505,21 +352,7 @@ export function BulkPropertyEditor(props: ToolDialogProps) {
           </div>
 
           {/* Preview Result */}
-          {previewResult && (
-            <Alert variant={previewResult.matchedCount > 0 ? 'default' : 'destructive'}>
-              <Eye className="h-4 w-4" />
-              <AlertTitle>{t('bulkPropertyEditor.previewResult')}</AlertTitle>
-              <AlertDescription>
-                {previewResult.matchedCount > 0
-                  ? t('bulkPropertyEditor.previewMatches', {
-                      count: previewResult.matchedCount,
-                      matches: formatLocaleNumber(locale, previewResult.matchedCount),
-                      mutations: formatLocaleNumber(locale, previewResult.estimatedMutations),
-                    })
-                  : t('bulkPropertyEditor.previewNoMatches')}
-              </AlertDescription>
-            </Alert>
-          )}
+          {previewResult && <BulkPreviewAlert preview={previewResult} />}
 
           {/* Execute Progress */}
           {isExecuting && executeProgress && <BulkExecutionProgress {...executeProgress} />}
@@ -533,40 +366,19 @@ export function BulkPropertyEditor(props: ToolDialogProps) {
         </div>
         </div>
 
-        <DialogFooter className="px-6 py-4 border-t shrink-0 gap-2">
-          {editDenialReason && <output id={denialId} className="mr-auto text-xs text-muted-foreground">{t(mutationDenialKey(editDenialReason))}</output>}
-          {isExecuting ? (
-            <Button variant="destructive" onClick={() => { executeCancelRef.current = true; executeAbortRef.current?.abort(); }}>
-              {t('common.cancel')}
-            </Button>
-          ) : (
-            <>
-              <Button variant="outline" onClick={handleReset}>
-                {t('common.reset')}
-              </Button>
-              <Button variant="secondary" onClick={handlePreview} disabled={!targetsReady}>
-                <Eye className="h-4 w-4 mr-2" />
-                {t('common.preview')}
-              </Button>
-              <Button disabled={!targetsReady || liveMatchCount === 0 || !targetProp || (actionType !== 'SET_ATTRIBUTE' && !targetPset)}
-                onClick={() => void handleReview()}>
-                <ListChecks className="h-4 w-4 mr-2" />{t('tableChanges.reviewButton')}
-              </Button>
-              <Button
-                variant="outline"
-                onClick={handleExecute}
-                disabled={!canEditInSession || !targetsReady || liveMatchCount === 0 || !targetProp || (actionType !== 'SET_ATTRIBUTE' && !targetPset) || !executeDirty}
-                aria-describedby={editDenialReason ? denialId : undefined}
-              >
-                <Play className="h-4 w-4 mr-2" />
-                {t('bulkPropertyEditor.apply', {
-                  count: liveMatchCount,
-                  countDisplay: formatLocaleNumber(locale, liveMatchCount),
-                })}
-              </Button>
-            </>
-          )}
-        </DialogFooter>
+        <BulkEditorFooter
+          editDenialReason={editDenialReason}
+          isExecuting={isExecuting}
+          targetsReady={targetsReady}
+          actionReady={liveMatchCount > 0 && !!targetProp && (actionType === 'SET_ATTRIBUTE' || !!targetPset)}
+          executeDirty={executeDirty}
+          liveMatchCount={liveMatchCount}
+          onCancel={() => { executeCancelRef.current = true; executeAbortRef.current?.abort(); }}
+          onReset={handleReset}
+          onPreview={handlePreview}
+          onReview={() => void handleReview()}
+          onExecute={() => void handleExecute()}
+        />
         <ChangeReviewDialog conversion={review} origin="bulk-editor" onClose={() => setReview(null)} />
       </DialogContent>
     </Dialog>

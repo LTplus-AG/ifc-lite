@@ -287,7 +287,7 @@ impl<'a> Capture<'a> {
             OpeningReply::SolidHost(None) | OpeningReply::PlanarHost(None) => self.decline(),
             // A non-opening (or undecodable) id goes to the exact kernel.
             OpeningReply::Decoded(reply) => match source_option(reply)? {
-                Some(opening) if opening.ifc_type == IfcType::IfcOpeningElement => {
+                Some(opening) if opening.ifc_type.is_subtype_of(IfcType::IfcOpeningElement) => {
                     self.current = Some(opening);
                     self.next = Some(OpeningPoll::Source(OpeningSource::Solids));
                 }

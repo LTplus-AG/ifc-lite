@@ -200,21 +200,26 @@ export function collectNextUnitHopRefs(unitRecs: ReadonlyMap<number, DecodedStep
   return Array.from(ids);
 }
 
-function scanTailUnitRecords(tailBytes: Uint8Array, out: Map<number, DecodedStepRecord>): void {
+function scanTailUnitRecords(
+  tailBytes: Uint8Array, out: Map<number, DecodedStepRecord>, precedingBytes: Uint8Array,
+): void {
   const firstPass = new Map<number, DecodedStepRecord>();
   const st = scanStepRecordsBytesWithState(tailBytes, {
+    initialPagePrefix: precedingBytes,
     targetTypes: UNIT_RECORD_TYPES,
     onRecord: (rec) => { firstPass.set(rec.expressId, rec); },
   });
-  if (!st.endedInQuote) {
+  // A PAGE operand mistaken for an opening quote can balance the closing
+  // quote at EOF, leaving records from inside the literal in the first pass.
+  if (!st.endedInQuote && !st.unquotedPageOperand) {
     for (const [k, v] of firstPass) out.set(k, v);
     return;
   }
-  // Tail slice began inside a quoted STEP string (odd apostrophe parity to EOF); rescan from inQuote=true.
   const retry = new Map<number, DecodedStepRecord>();
   const st2 = scanStepRecordsBytesWithState(tailBytes, {
     targetTypes: UNIT_RECORD_TYPES,
     initialInQuote: true,
+    initialPagePrefix: precedingBytes,
     initialAtRecordBoundary: false,
     onRecord: (rec) => { retry.set(rec.expressId, rec); },
   });
@@ -222,7 +227,9 @@ function scanTailUnitRecords(tailBytes: Uint8Array, out: Map<number, DecodedStep
 }
 
 /** Fast lexical unit-scale detection from head+tail STEP slices (handles Revit head & IfcOpenShell tail). */
-export function detectUnitsFromHeadTail(headBytes: Uint8Array, tailBytes: Uint8Array): {
+export function detectUnitsFromHeadTail(
+  headBytes: Uint8Array, tailBytes: Uint8Array, precedingBytes: Uint8Array = new Uint8Array(),
+): {
   lengthScale: number;
   planeAngleToRadians: number;
   schema: string;
@@ -233,7 +240,7 @@ export function detectUnitsFromHeadTail(headBytes: Uint8Array, tailBytes: Uint8A
     captureHeaderSchema: true,
     onRecord: (rec) => { unitRecs.set(rec.expressId, rec); },
   }) ?? 'IFC4';
-  if (tailBytes.byteLength > 0) scanTailUnitRecords(tailBytes, unitRecs);
+  if (tailBytes.byteLength > 0) scanTailUnitRecords(tailBytes, unitRecs, precedingBytes);
 
   // Prefer the IFCUNITASSIGNMENT explicitly referenced by IfcProject.UnitsInContext (arg[8]).
   let projectAssignId: number | null = null;

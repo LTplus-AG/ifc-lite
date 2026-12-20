@@ -4,6 +4,7 @@
 
 import { memo, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { BarChart3, Bot, ClipboardCheck, Crosshair, Eye, FileText, Filter, GitBranch, Hammer, Layers, ListChecks, Network, Palette, PencilLine, Table, Table2, User, X } from 'lucide-react';
+import { PlainButton } from '@/components/ui/plain-button';
 import { Button } from '@/components/ui/button';
 import { IconButton } from '@/components/ui/icon-button';
 import { cn } from '@/lib/utils';
@@ -229,10 +230,10 @@ export function AssistantConversation({ source, messages, pendingPrompt, output,
       <p className="font-semibold">{t('assistant.conversationTitle')}</p>
       <p className="text-muted-foreground">{t('assistant.conversationHint')}</p>
       {canAsk && <fieldset aria-label={t('assistant.suggestions')} className="flex flex-col items-start gap-1.5 pt-1">
-        {adapterFor(source).suggestionKeys.map(key => <button key={key} type="button" onClick={() => onSuggest(t(key), artifactPresetForSuggestion(key))}
-          className="max-w-full rounded-full border border-border px-2.5 py-1 text-left hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+        {adapterFor(source).suggestionKeys.map(key => <PlainButton key={key} onClick={() => onSuggest(t(key), artifactPresetForSuggestion(key))}
+          className="max-w-full rounded-full border border-border px-2.5 py-1 text-left hover:bg-muted">
           {t(key)}
-        </button>)}
+        </PlainButton>)}
       </fieldset>}
     </div>}
     {messages.map((message, index) => <div key={index} data-message-index={index}>

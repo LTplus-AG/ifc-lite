@@ -184,7 +184,7 @@ export interface PhysicalElementFact {
 }
 
 /** An IfcStructuralAnalysisModel already in the file. */
-export interface ExistingAnalysisModel {
+interface ExistingAnalysisModel {
   expressId: number;
   name: string | null;
   /** Written by an earlier derivation. */
@@ -256,7 +256,7 @@ export interface PlannedSurfaceMember {
   loadBearing: MemberLoadBearing;
 }
 
-export interface PlannedSupport {
+interface PlannedSupport {
   type: SupportType;
   basis: 'footing' | 'lowest-level';
   /** The footing or pile that carries it, for basis 'footing'. */
@@ -275,7 +275,7 @@ export interface PlannedNode {
   support?: PlannedSupport;
 }
 
-export type DerivationSkipReason =
+type DerivationSkipReason =
   | 'already-idealised'
   | 'not-load-bearing'
   | 'load-bearing-unknown'

@@ -12,6 +12,8 @@
  * Shared between the ribbon's file commands (writes) and CommandPalette (reads).
  */
 
+import { useMemo, useSyncExternalStore } from 'react';
+import { rememberInitialHistory } from './model-load-history.js';
 import { markLocalModelFiles } from './reload-resume.js';
 
 const KEY = 'ifc-lite:recent-files';
@@ -22,6 +24,7 @@ const DB_VERSION = 2;
 const STORE_NAME = 'files';
 const TIMESTAMP_INDEX = 'timestamp';
 const MAX_CACHED_FILES = 5;
+const MAX_RECENT_FILES = 10;
 /** Max file size to cache (150 MB) — avoids filling IndexedDB quota */
 const MAX_CACHE_SIZE = 150 * 1024 * 1024;
 
@@ -51,15 +54,54 @@ export type RecentFileInput = {
 
 // ── localStorage (metadata) ─────────────────────────────────────────────
 
-export function getRecentFiles(): RecentFileEntry[] {
+const listeners = new Set<() => void>();
+
+function subscribeRecentFiles(notify: () => void) {
+  const changed = (event: StorageEvent) => {
+    if (event.key === KEY || event.key === null) notify();
+  };
+  listeners.add(notify);
+  window.addEventListener('storage', changed);
+  return () => {
+    listeners.delete(notify);
+    window.removeEventListener('storage', changed);
+  };
+}
+
+function recentSnapshot(): string | null {
   try {
-    // The catch only covers a PARSE failure. A payload that parses to a
-    // non-array (`{}`, `"5"`, `null`) sails past it and reaches the callers,
-    // which `.map` / `.slice` it during render (CommandPalette, ViewportContainer)
-    // — a corrupt key would take the whole viewport down. Shape-check here.
-    const parsed: unknown = JSON.parse(localStorage.getItem(KEY) ?? '[]');
-    return Array.isArray(parsed) ? parsed as RecentFileEntry[] : [];
+    return localStorage.getItem(KEY);
+  } catch {
+    // swallow-ok: the optional recent list is unavailable when storage is blocked.
+    return null;
+  }
+}
+
+function isRecentFile(entry: unknown): entry is RecentFileEntry {
+  if (!entry || typeof entry !== 'object') return false;
+  return 'name' in entry && typeof entry.name === 'string' && entry.name.trim().length > 0
+    && 'size' in entry && typeof entry.size === 'number' && Number.isSafeInteger(entry.size) && entry.size >= 0
+    && 'timestamp' in entry && typeof entry.timestamp === 'number' && Number.isFinite(new Date(entry.timestamp).getTime());
+}
+
+function parseRecentFiles(value: string | null): RecentFileEntry[] {
+  try {
+    // Only usable rows count as load history for browsers predating the
+    // completion marker. A corrupt row must not hide its valid siblings, and a
+    // tampered or legacy value is capped like a write.
+    const parsed: unknown = JSON.parse(value ?? '[]');
+    return Array.isArray(parsed) ? parsed.filter(isRecentFile).slice(0, MAX_RECENT_FILES) : [];
   } catch { return []; }
+}
+
+export function getRecentFiles(): RecentFileEntry[] {
+  return parseRecentFiles(recentSnapshot());
+}
+
+/** Keep the displayed rows and the pre-marker onboarding fallback in sync. */
+export function useRecentFiles(): RecentFileEntry[] {
+  const snapshot = useSyncExternalStore(subscribeRecentFiles, recentSnapshot, () => null);
+  return useMemo(() => parseRecentFiles(snapshot), [snapshot]);
 }
 
 // Browser uploads don't expose filesystem paths, so the file name is the
@@ -71,16 +113,21 @@ function recentKey(f: { name: string }): string {
 export function recordRecentFiles(files: RecentFileInput[]) {
   try {
     const incomingKeys = new Set(files.map(recentKey));
-    const existing = getRecentFiles().filter(f => !incomingKeys.has(recentKey(f)));
+    const previous = getRecentFiles();
+    if (files.length) rememberInitialHistory(previous.length > 0);
+    const existing = previous.filter(f => !incomingKeys.has(recentKey(f)));
     const entries: RecentFileEntry[] = files.map(f => ({
       name: f.name,
       size: f.size,
       timestamp: Date.now(),
     }));
-    localStorage.setItem(KEY, JSON.stringify([...entries, ...existing].slice(0, 10)));
+    localStorage.setItem(KEY, JSON.stringify([...entries, ...existing].slice(0, MAX_RECENT_FILES)));
   } catch (err) {
     console.warn('[recent-files] failed to persist recent files metadata', err);
+    return;
   }
+  // The browser only sends storage events to other tabs.
+  for (const notify of listeners) notify();
 }
 
 /** Format bytes into human-readable size */

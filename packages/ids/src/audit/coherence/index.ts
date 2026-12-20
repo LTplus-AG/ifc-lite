@@ -17,7 +17,8 @@ import type {
   IDSFacet,
   IDSSpecification,
 } from '../../types.js';
-import type { IDSAuditIssue } from '../types.js';
+import { formatAuditMessage } from '../messages.js';
+import type { IDSAuditIssue, IDSAuditMessageKey } from '../types.js';
 import { isValidLexicalForXsType } from '../../constraints/xsd-lexical.js';
 import { compareOrdered } from '../../constraints/xsd-order.js';
 import { compileXsdRegex } from './regex.js';
@@ -41,37 +42,18 @@ function auditSpec(
   const min = spec.minOccurs;
   const max = spec.maxOccurs;
   if (min !== undefined && (!Number.isInteger(min) || min < 0)) {
-    issues.push({
-      severity: 'error',
-      code: 'E_CARDINALITY_INVALID',
-      message: `minOccurs must be a non-negative integer; got ${min}`,
-      path: `${path}.minOccurs`,
-      detail: { value: String(min) },
-    });
+    const detail = { key: 'minOccursInvalid', value: String(min) };
+    issues.push({ severity: 'error', code: 'E_CARDINALITY_INVALID', message: formatAuditMessage('minOccursInvalid', detail), path: `${path}.minOccurs`, detail });
   }
   if (max !== undefined && max !== 'unbounded') {
     if (!Number.isInteger(max) || max < 0) {
-      issues.push({
-        severity: 'error',
-        code: 'E_CARDINALITY_INVALID',
-        message: `maxOccurs must be a non-negative integer or "unbounded"; got ${max}`,
-        path: `${path}.maxOccurs`,
-        detail: { value: String(max) },
-      });
+      const detail = { key: 'maxOccursInvalid', value: String(max) };
+      issues.push({ severity: 'error', code: 'E_CARDINALITY_INVALID', message: formatAuditMessage('maxOccursInvalid', detail), path: `${path}.maxOccurs`, detail });
     }
   }
-  if (
-    typeof min === 'number' &&
-    typeof max === 'number' &&
-    min > max
-  ) {
-    issues.push({
-      severity: 'error',
-      code: 'E_CARDINALITY_INVALID',
-      message: `minOccurs (${min}) is greater than maxOccurs (${max})`,
-      path: `${path}.minOccurs`,
-      detail: { min: min, max: max },
-    });
+  if (typeof min === 'number' && typeof max === 'number' && min > max) {
+    const detail = { key: 'occursInverted', min, max };
+    issues.push({ severity: 'error', code: 'E_CARDINALITY_INVALID', message: formatAuditMessage('occursInverted', detail), path: `${path}.minOccurs`, detail });
   }
 
   // A prohibited specification (maxOccurs="0") says "no element may be
@@ -79,24 +61,15 @@ function auditSpec(
   // meaningless, and the IDS corpus treats them as invalid (IDS-008;
   // ids/invalid-prohibited_specifications_invalid_if_requirements_are_specified).
   if (max === 0 && spec.requirements.length > 0) {
-    issues.push({
-      severity: 'error',
-      code: 'E_CARDINALITY_INVALID',
-      message: `a prohibited specification (maxOccurs="0") cannot have requirements; it has ${spec.requirements.length}`,
-      path: `${path}.requirements`,
-      detail: { requirements: spec.requirements.length },
-    });
+    const detail = { key: 'prohibitedWithRequirements', requirements: spec.requirements.length };
+    issues.push({ severity: 'error', code: 'E_CARDINALITY_INVALID', message: formatAuditMessage('prohibitedWithRequirements', detail), path: `${path}.requirements`, detail });
   }
 
   // Upstream IDS-Audit-tool flags `cardinality` on `<applicability>` —
   // it's meaningless there. (Report 202)
   if (spec.applicability.cardinality) {
-    issues.push({
-      severity: 'warning',
-      code: 'W_CARDINALITY_PROHIBITED_APPLICABILITY',
-      message: `cardinality="${spec.applicability.cardinality}" has no effect on <applicability>`,
-      path: `${path}.applicability.cardinality`,
-    });
+    const detail = { key: 'cardinalityOnApplicability', value: spec.applicability.cardinality };
+    issues.push({ severity: 'warning', code: 'W_CARDINALITY_PROHIBITED_APPLICABILITY', message: formatAuditMessage('cardinalityOnApplicability', detail), path: `${path}.applicability.cardinality`, detail });
   }
 
   spec.applicability.facets.forEach((facet, fi) => {
@@ -163,21 +136,9 @@ function check(
   switch (c.type) {
     case 'enumeration':
       if (c.values.length === 0) {
-        issues.push({
-          severity: 'error',
-          code: 'E_RESTRICTION_EMPTY',
-          message: 'xs:enumeration must have at least one value',
-          path,
-          facetType,
-        });
+        issues.push({ severity: 'error', code: 'E_RESTRICTION_EMPTY', message: formatAuditMessage('enumerationEmpty'), path, facetType, detail: { key: 'enumerationEmpty' } });
       } else if (c.values.some((v) => v === '' || v == null)) {
-        issues.push({
-          severity: 'warning',
-          code: 'E_RESTRICTION_EMPTY',
-          message: 'xs:enumeration has an empty entry',
-          path,
-          facetType,
-        });
+        issues.push({ severity: 'warning', code: 'W_RESTRICTION_EMPTY_ENTRY', message: formatAuditMessage('enumerationBlankEntry'), path, facetType, detail: { key: 'enumerationBlankEntry' } });
       }
       // When the restriction base is a typed primitive
       // (`xs:double`/`xs:integer`/`xs:boolean`/…), every enumeration
@@ -189,14 +150,8 @@ function check(
         for (const v of c.values) {
           if (v == null || v === '') continue;
           if (!isValidLexicalForXsType(v, c.base)) {
-            issues.push({
-              severity: 'error',
-              code: 'E_RESTRICTION_VALUE_MISMATCH',
-              message: `xs:enumeration value "${v}" is not valid for xs:restriction @base="${c.base}"`,
-              path,
-              facetType,
-              detail: { value: v, base: c.base },
-            });
+            const detail = { key: 'enumerationInvalidValue', value: v, base: c.base };
+            issues.push({ severity: 'error', code: 'E_RESTRICTION_VALUE_MISMATCH', message: formatAuditMessage('enumerationInvalidValue', detail), path, facetType, detail });
           }
         }
       }
@@ -228,19 +183,9 @@ function checkBounds(
 ): void {
   const lo = c.minInclusive ?? c.minExclusive;
   const hi = c.maxInclusive ?? c.maxExclusive;
-  if (
-    typeof lo === 'number' &&
-    typeof hi === 'number' &&
-    lo > hi
-  ) {
-    issues.push({
-      severity: 'error',
-      code: 'E_RESTRICTION_RANGE',
-      message: `xs:restriction bounds inverted: lower (${lo}) > upper (${hi})`,
-      path,
-      facetType,
-      detail: { min: lo, max: hi },
-    });
+  if (typeof lo === 'number' && typeof hi === 'number' && lo > hi) {
+    const detail = { key: 'boundsInverted', min: lo, max: hi };
+    issues.push({ severity: 'error', code: 'E_RESTRICTION_RANGE', message: formatAuditMessage('boundsInverted', detail), path, facetType, detail });
   }
   // Date, time and duration bounds order in their base's own value space
   // (#7399); an unordered pair (`P1Y` vs `P365D`) is not reported.
@@ -248,51 +193,29 @@ function checkBounds(
   const tLo = t?.minInclusive ?? t?.minExclusive;
   const tHi = t?.maxInclusive ?? t?.maxExclusive;
   if (tLo !== undefined && tHi !== undefined && compareOrdered(tLo, tHi, c.base) === 1) {
-    issues.push({
-      severity: 'error',
-      code: 'E_RESTRICTION_RANGE',
-      message: `xs:restriction bounds inverted: lower (${tLo}) > upper (${tHi})`,
-      path,
-      facetType,
-      detail: { min: tLo, max: tHi },
-    });
+    const detail = { key: 'boundsInverted', min: tLo, max: tHi };
+    issues.push({ severity: 'error', code: 'E_RESTRICTION_RANGE', message: formatAuditMessage('boundsInverted', detail), path, facetType, detail });
   }
-  if (
-    typeof c.minLength === 'number' &&
-    typeof c.maxLength === 'number' &&
-    c.minLength > c.maxLength
-  ) {
-    issues.push({
-      severity: 'error',
-      code: 'E_RESTRICTION_RANGE',
-      message: `xs:restriction lengths inverted: minLength (${c.minLength}) > maxLength (${c.maxLength})`,
-      path,
-      facetType,
-      detail: { min: c.minLength, max: c.maxLength },
-    });
+  if (typeof c.minLength === 'number' && typeof c.maxLength === 'number' && c.minLength > c.maxLength) {
+    const detail = { key: 'lengthsInverted', min: c.minLength, max: c.maxLength };
+    issues.push({ severity: 'error', code: 'E_RESTRICTION_RANGE', message: formatAuditMessage('lengthsInverted', detail), path, facetType, detail });
   }
-  if (
-    typeof c.length === 'number' &&
-    (typeof c.minLength === 'number' || typeof c.maxLength === 'number')
-  ) {
-    issues.push({
-      severity: 'warning',
-      code: 'E_RESTRICTION_RANGE',
-      message: 'xs:length is mutually exclusive with xs:minLength/xs:maxLength',
-      path,
-      facetType,
-    });
+  if (typeof c.length === 'number' && (typeof c.minLength === 'number' || typeof c.maxLength === 'number')) {
+    issues.push({ severity: 'warning', code: 'W_RESTRICTION_LENGTH_CONFLICT', message: formatAuditMessage('lengthMutuallyExclusive'), path, facetType, detail: { key: 'lengthMutuallyExclusive' } });
   }
   if (c.unparseableFacets !== undefined && c.unparseableFacets.length > 0) {
     for (const f of c.unparseableFacets) {
-      issues.push({
-        severity: 'error',
-        code: 'E_RESTRICTION_FACET_UNPARSEABLE',
-        message: `xs:${f.facet} @value="${f.rawValue}" ${unparseableReason(f.facet, c.base)} — this facet is dropped and, until fixed, the whole restriction rejects every value (it does not fall back to unbounded)`,
-        path,
-        facetType,
-        detail: { facet: f.facet, rawValue: f.rawValue },
-      });
+      // A min/max bound must be in the lexical space of `@base` (#7399); a
+      // length or digit count is a non-negative integer.
+      const key: IDSAuditMessageKey = !/^(min|max)(In|Ex)clusive$/.test(f.facet)
+        ? 'facetNotNonNegativeInt'
+        : c.base
+          ? 'facetInvalidForBase'
+          : 'facetNotNumber';
+      const detail = c.base
+        ? { key, facet: f.facet, rawValue: f.rawValue, base: c.base }
+        : { key, facet: f.facet, rawValue: f.rawValue };
+      issues.push({ severity: 'error', code: 'E_RESTRICTION_FACET_UNPARSEABLE', message: formatAuditMessage(key, detail), path, facetType, detail });
     }
   }
   // A facet that failed to parse already produced the more precise
@@ -312,26 +235,8 @@ function checkBounds(
     c.totalDigits === undefined &&
     c.fractionDigits === undefined;
   if (empty) {
-    issues.push({
-      severity: 'error',
-      code: 'E_RESTRICTION_EMPTY',
-      message: 'xs:restriction has no min/max bounds, length or digit facets',
-      path,
-      facetType,
-    });
+    issues.push({ severity: 'error', code: 'E_RESTRICTION_EMPTY', message: formatAuditMessage('restrictionEmpty'), path, facetType, detail: { key: 'restrictionEmpty' } });
   }
-}
-
-/**
- * Why a facet's `@value` was not read: a min/max bound must be in the
- * lexical space of the restriction's `@base` (#7399), a length or digit
- * count is a non-negative integer.
- */
-function unparseableReason(facet: string, base: string | undefined): string {
-  if (!/^(min|max)(In|Ex)clusive$/.test(facet)) return 'is not a non-negative integer';
-  return base
-    ? `is not a valid value for xs:restriction @base="${base}"`
-    : 'could not be parsed as a number';
 }
 
 /**
@@ -354,25 +259,11 @@ function checkPattern(
   const result = compileXsdRegex(pattern);
   if (result.ok) return;
   if (result.severity === 'error') {
-    issues.push({
-      severity: 'error',
-      code: pattern === '' ? 'E_RESTRICTION_EMPTY' : 'E_RESTRICTION_EMPTY',
-      message:
-        pattern === ''
-          ? 'xs:pattern @value is empty'
-          : `xs:pattern is not a valid regular expression: ${result.reason}`,
-      path,
-      facetType,
-      detail: pattern === '' ? undefined : { pattern },
-    });
+    const key: IDSAuditMessageKey = pattern === '' ? 'patternEmpty' : 'patternInvalid';
+    const detail = pattern === '' ? { key } : { key, pattern, reason: result.reason };
+    issues.push({ severity: 'error', code: 'E_RESTRICTION_EMPTY', message: formatAuditMessage(key, detail), path, facetType, detail });
     return;
   }
-  issues.push({
-    severity: 'warning',
-    code: 'W_REGEX_UNVERIFIED',
-    message: `xs:pattern cannot be evaluated exactly, so validation will refuse it: ${result.reason}`,
-    path,
-    facetType,
-    detail: { pattern },
-  });
+  const detail = { key: 'patternUnverified', pattern, reason: result.reason };
+  issues.push({ severity: 'warning', code: 'W_REGEX_UNVERIFIED', message: formatAuditMessage('patternUnverified', detail), path, facetType, detail });
 }

@@ -7,207 +7,16 @@
  */
 
 import { ensureParquetInit } from './parquet-decoder.js';
-import { nullableFloat64Column } from './parquet-nullable.js';
-import { decodeMaterialAssociations } from './material-association-decoder.js';
+import { flagColumn } from './parquet-nullable.js';
+import { decodeDataModelTail, readLengthPrefixedSection, readRequiredSection } from './data-model-tail.js';
 import { readParquetToArrow } from './parquet-row-groups.js';
+import { ServerEntityIndex } from './server-entity-index.js';
 
-export interface EntityMetadata {
-  entity_id: number;
-  type_name: string;
-  global_id?: string;
-  name?: string;
-  description?: string;
-  object_type?: string;
-  /** Element Tag — data-model v4 (issue #1765); absent on older servers. */
-  tag?: string;
-  /** PredefinedType enum token, dots stripped — data-model v4. */
-  predefined_type?: string;
-  has_geometry: boolean;
-}
+// `DataModel.entities` is a `ServerEntityIndex`: re-exported with its row types so
+// this module stays the one import for a decoded payload (and for the index's tests).
+export { ServerEntityIndex, type EntityMetadata, type ServerEntityColumns } from './server-entity-index.js';
 
-/**
- * Raw entity columns as decoded from the server's Parquet entity table.
- * Optional columns (`description`…`predefinedType`) are `undefined` when the
- * payload predates them (older servers / caches).
- */
-export interface ServerEntityColumns {
-  readonly count: number;
-  readonly expressId: Uint32Array;
-  readonly typeName: readonly (string | null)[];
-  readonly globalId: readonly (string | null)[];
-  readonly name: readonly (string | null)[];
-  readonly description: readonly (string | null)[] | undefined;
-  readonly objectType: readonly (string | null)[] | undefined;
-  readonly tag: readonly (string | null)[] | undefined;
-  readonly predefinedType: readonly (string | null)[] | undefined;
-  readonly hasGeometry: Uint8Array;
-}
-
-/**
- * Columnar entity index for the server data model (issue #1841).
- *
- * Replaces the previous `Map<number, EntityMetadata>`: V8 caps Map/Set at
- * 2^24 (~16.7M) entries, so huge models hit a hard ceiling the canonical
- * parser path (CompactEntityIndex) avoids. This mirrors that design — the
- * decoded columns are kept as-is, lookups binary-search a sorted expressId
- * view, and `EntityMetadata` rows are materialized lazily on access.
- *
- * The read surface is Map-compatible (`size`/`get`/`has`/iteration/`keys`/
- * `values`/`entries`/`forEach`) so existing consumers keep working; columnar
- * consumers should iterate `columns` by index instead.
- */
-export class ServerEntityIndex {
-  /** Raw decoded columns; iterate these by index for bulk consumption. */
-  readonly columns: ServerEntityColumns;
-  /** Number of entities (Map-compatible). */
-  readonly size: number;
-  /** expressIds sorted ascending (aliases `columns.expressId` when already sorted). */
-  private readonly sortedIds: Uint32Array;
-  /** Sorted position -> row index; null when the input was already sorted. */
-  private readonly sortedRows: Uint32Array | null;
-
-  constructor(columns: ServerEntityColumns) {
-    this.columns = columns;
-    this.size = columns.count;
-
-    // The server emits entities roughly in id order, but do not assume it:
-    // build a sorted view for binary search when needed.
-    const ids = columns.expressId;
-    const n = columns.count;
-    let isSorted = true;
-    for (let i = 1; i < n; i++) {
-      if (ids[i] < ids[i - 1]) {
-        isSorted = false;
-        break;
-      }
-    }
-    if (isSorted) {
-      this.sortedIds = ids;
-      this.sortedRows = null;
-    } else {
-      // Argsort: permutation of row indices ordered by expressId.
-      const perm = new Uint32Array(n);
-      for (let i = 0; i < n; i++) perm[i] = i;
-      perm.sort((a, b) => ids[a] - ids[b]);
-      const sortedIds = new Uint32Array(n);
-      for (let i = 0; i < n; i++) sortedIds[i] = ids[perm[i]];
-      this.sortedIds = sortedIds;
-      this.sortedRows = perm;
-    }
-  }
-
-  /** Row index into `columns` for an expressId, or -1 when absent. */
-  rowIndexOf(expressId: number): number {
-    const ids = this.sortedIds;
-    let lo = 0;
-    let hi = ids.length - 1;
-    while (lo <= hi) {
-      const mid = (lo + hi) >>> 1;
-      const v = ids[mid];
-      if (v === expressId) return this.sortedRows ? this.sortedRows[mid] : mid;
-      if (v < expressId) lo = mid + 1;
-      else hi = mid - 1;
-    }
-    return -1;
-  }
-
-  private materializeRow(row: number): EntityMetadata {
-    const c = this.columns;
-    return {
-      entity_id: c.expressId[row],
-      type_name: c.typeName[row] ?? '',
-      global_id: c.globalId[row] || undefined,
-      name: c.name[row] || undefined,
-      description: c.description?.[row] || undefined,
-      object_type: c.objectType?.[row] || undefined,
-      tag: c.tag?.[row] || undefined,
-      predefined_type: c.predefinedType?.[row] || undefined,
-      has_geometry: c.hasGeometry[row] !== 0,
-    };
-  }
-
-  /** Map-compatible lookup; materializes the row object lazily. */
-  get(expressId: number): EntityMetadata | undefined {
-    const row = this.rowIndexOf(expressId);
-    return row < 0 ? undefined : this.materializeRow(row);
-  }
-
-  /** Map-compatible existence check. */
-  has(expressId: number): boolean {
-    return this.rowIndexOf(expressId) >= 0;
-  }
-
-  /** Map-compatible iteration, in row (server emission) order. */
-  *[Symbol.iterator](): IterableIterator<[number, EntityMetadata]> {
-    for (let row = 0; row < this.size; row++) {
-      yield [this.columns.expressId[row], this.materializeRow(row)];
-    }
-  }
-
-  entries(): IterableIterator<[number, EntityMetadata]> {
-    return this[Symbol.iterator]();
-  }
-
-  *keys(): IterableIterator<number> {
-    for (let row = 0; row < this.size; row++) yield this.columns.expressId[row];
-  }
-
-  *values(): IterableIterator<EntityMetadata> {
-    for (let row = 0; row < this.size; row++) yield this.materializeRow(row);
-  }
-
-  /**
-   * Map-compatible `forEach`, including the third `(value, key, collection)`
-   * argument — consumers written against a `Map` may destructure it.
-   */
-  forEach(
-    callback: (value: EntityMetadata, key: number, index: ServerEntityIndex) => void
-  ): void {
-    for (let row = 0; row < this.size; row++) {
-      callback(this.materializeRow(row), this.columns.expressId[row], this);
-    }
-  }
-
-  /** Build from row objects (tests / small in-memory models). */
-  static fromRows(rows: readonly EntityMetadata[]): ServerEntityIndex {
-    const n = rows.length;
-    const expressId = new Uint32Array(n);
-    const hasGeometry = new Uint8Array(n);
-    const typeName: (string | null)[] = new Array(n);
-    const globalId: (string | null)[] = new Array(n);
-    const name: (string | null)[] = new Array(n);
-    const description: (string | null)[] = new Array(n);
-    const objectType: (string | null)[] = new Array(n);
-    const tag: (string | null)[] = new Array(n);
-    const predefinedType: (string | null)[] = new Array(n);
-    for (let i = 0; i < n; i++) {
-      const r = rows[i];
-      expressId[i] = r.entity_id;
-      hasGeometry[i] = r.has_geometry ? 1 : 0;
-      typeName[i] = r.type_name;
-      globalId[i] = r.global_id ?? null;
-      name[i] = r.name ?? null;
-      description[i] = r.description ?? null;
-      objectType[i] = r.object_type ?? null;
-      tag[i] = r.tag ?? null;
-      predefinedType[i] = r.predefined_type ?? null;
-    }
-    return new ServerEntityIndex({
-      count: n,
-      expressId,
-      typeName,
-      globalId,
-      name,
-      description,
-      objectType,
-      tag,
-      predefinedType,
-      hasGeometry,
-    });
-  }
-}
-
-export interface Property {
+interface Property {
   property_name: string;
   property_value: string;
   property_type: string;
@@ -221,7 +30,7 @@ export interface Property {
   values?: string[];
 }
 
-export interface PropertySet {
+interface PropertySet {
   pset_id: number;
   pset_name: string;
   properties: Property[];
@@ -240,7 +49,7 @@ export interface QuantitySet {
   quantities: Quantity[];
 }
 
-export interface Relationship {
+interface Relationship {
   rel_type: string;
   relating_id: number;
   related_id: number;
@@ -250,7 +59,7 @@ export interface Relationship {
   rel_id?: number;
 }
 
-export interface SpatialNode {
+interface SpatialNode {
   entity_id: number;
   parent_id: number;
   level: number;
@@ -262,7 +71,7 @@ export interface SpatialNode {
   element_ids: number[];
 }
 
-export interface SpatialHierarchy {
+interface SpatialHierarchy {
   nodes: SpatialNode[];
   project_id: number;
   element_to_storey: Map<number, number>;
@@ -298,6 +107,11 @@ export interface MaterialAssociation {
   set_name?: string;
   /** 0-based member index within its set or list (0 for a single material). */
   layer_index: number;
+  /** Tapered profiles retain an independent member index at each endpoint. */
+  profile_position?: 'Start' | 'End';
+  profile_id?: number;
+  profile_type?: string;
+  profile_name?: string;
   material_name: string;
   /** Whether IfcMaterial.Name was present, including an authored empty string. */
   material_name_present?: boolean;
@@ -345,73 +159,6 @@ export interface DataModel {
  *
  * Format: [entities_len][entities_data][properties_len][properties_data][quantities_len][quantities_data][relationships_len][relationships_data][spatial_len][spatial_data]
  */
-/**
- * Read one length-prefixed section: a little-endian u32 byte length followed
- * by that many bytes of data. Shared by every length-prefixed read in this
- * module (top-level entities/properties/quantities/relationships/spatial,
- * the nested spatial sub-sections, and the optional appended tables) so the
- * bounds check can't drift between call sites the way it did before (issue:
- * only the optional-section reader validated its length prefix — a
- * truncated *required* section instead surfaced as a raw `RangeError` from
- * `DataView.getUint32`/the `Uint8Array` constructor, deep inside
- * `decodeDataModel`, rather than this module's own clear error).
- *
- * `required: false` additionally tolerates the length prefix itself being
- * entirely absent (fewer than 4 bytes remaining) — that means an older
- * server/cache that predates this section, so it returns `null` rather than
- * throwing. `required: true` treats that same "prefix absent" condition as
- * truncation, since a required section must always be present.
- *
- * Once a length prefix IS present (either mode), `len === 0` is always
- * treated as malformed: a Parquet-encoded table carries file magic + schema
- * + footer bytes even with zero rows, so a genuine payload's length is never
- * zero (verified: an empty 6-column Arrow table written via
- * `parquet-wasm`'s `writeParquet` serializes to >900 bytes) — a zero-length
- * prefix only happens when the buffer was truncated exactly at the prefix.
- */
-function readLengthPrefixedSection(
-  view: DataView,
-  srcBuffer: ArrayBuffer,
-  srcByteOffset: number,
-  totalLength: number,
-  offset: number,
-  label: string,
-  required: boolean
-): { data: Uint8Array<ArrayBuffer> | null; offset: number } {
-  if (offset + 4 > totalLength) {
-    // An optional section is "absent" only when the buffer ends exactly here —
-    // that is the older-payload shape. One to three trailing bytes is not an
-    // absent section, it is a truncated length prefix, and reporting it as
-    // absent would silently drop every optional section that follows.
-    if (!required && offset === totalLength) return { data: null, offset };
-    throw new Error(
-      `Malformed data model: truncated ${label} section length prefix (remaining=${totalLength - offset})`
-    );
-  }
-  const len = view.getUint32(offset, true);
-  const next = offset + 4;
-  if (len === 0 || next + len > totalLength) {
-    throw new Error(
-      `Malformed data model: truncated ${label} section (len=${len}, remaining=${totalLength - next})`
-    );
-  }
-  return { data: new Uint8Array(srcBuffer, srcByteOffset + next, len), offset: next + len };
-}
-
-/** Required-section wrapper: `data` is guaranteed non-null (the shared
- *  helper throws rather than returning null when `required` is true). */
-function readRequiredSection(
-  view: DataView,
-  srcBuffer: ArrayBuffer,
-  srcByteOffset: number,
-  totalLength: number,
-  offset: number,
-  label: string
-): { data: Uint8Array<ArrayBuffer>; offset: number } {
-  const r = readLengthPrefixedSection(view, srcBuffer, srcByteOffset, totalLength, offset, label, true);
-  return { data: r.data as Uint8Array<ArrayBuffer>, offset: r.offset };
-}
-
 export async function decodeDataModel(data: ArrayBuffer): Promise<DataModel> {
   // Initialize WASM module (only runs once)
   const parquet = await ensureParquetInit();
@@ -470,7 +217,7 @@ export async function decodeDataModel(data: ArrayBuffer): Promise<DataModel> {
   // This is MUCH faster than calling .get(i) millions of times
   // toArray() decodes all strings in one pass vs per-element offset lookup + UTF-8 decode
   const entityIds = entitiesArrow.getChild('entity_id')?.toArray() as Uint32Array;
-  const hasGeometry = entitiesArrow.getChild('has_geometry')?.toArray() as Uint8Array;
+  const hasGeometry = flagColumn(entitiesArrow, 'has_geometry');
   const typeNames = entitiesArrow.getChild('type_name')?.toArray() as string[];
   const globalIds = entitiesArrow.getChild('global_id')?.toArray() as (string | null)[];
   const names = entitiesArrow.getChild('name')?.toArray() as (string | null)[];
@@ -579,174 +326,14 @@ export async function decodeDataModel(data: ArrayBuffer): Promise<DataModel> {
     if (relIds !== undefined) relationships[i].rel_id = relIds[i];
   }
 
-  // Parse spatial hierarchy - format: [nodes_len][nodes_data][element_to_storey_len][element_to_storey_data]...
-  const spatialView = new DataView(spatialData.buffer, spatialData.byteOffset, spatialData.byteLength);
-  let spatialOffset = 0;
-
-  // Read nodes table
-  let spatialSection = readRequiredSection(
-    spatialView, spatialData.buffer, spatialData.byteOffset, spatialData.byteLength, spatialOffset, 'spatial nodes'
-  );
-  const nodesData = spatialSection.data;
-  spatialOffset = spatialSection.offset;
-
-  // Read lookup tables
-  spatialSection = readRequiredSection(
-    spatialView, spatialData.buffer, spatialData.byteOffset, spatialData.byteLength, spatialOffset, 'element-to-storey lookup'
-  );
-  const elementToStoreyData = spatialSection.data;
-  spatialOffset = spatialSection.offset;
-
-  spatialSection = readRequiredSection(
-    spatialView, spatialData.buffer, spatialData.byteOffset, spatialData.byteLength, spatialOffset, 'element-to-building lookup'
-  );
-  const elementToBuildingData = spatialSection.data;
-  spatialOffset = spatialSection.offset;
-
-  spatialSection = readRequiredSection(
-    spatialView, spatialData.buffer, spatialData.byteOffset, spatialData.byteLength, spatialOffset, 'element-to-site lookup'
-  );
-  const elementToSiteData = spatialSection.data;
-  spatialOffset = spatialSection.offset;
-
-  spatialSection = readRequiredSection(
-    spatialView, spatialData.buffer, spatialData.byteOffset, spatialData.byteLength, spatialOffset, 'element-to-space lookup'
-  );
-  const elementToSpaceData = spatialSection.data;
-  spatialOffset = spatialSection.offset;
-
-  // Read project_id (final u32)
-  const projectId = spatialView.getUint32(spatialOffset, true);
-
-  // OPTIMIZED: Parse nodes Parquet table with bulk array extraction
-  const nodesArrow = await readTable(nodesData);
-
-  // Extract ALL columns as arrays upfront (same optimization as entities)
-  const spatialEntityIds = nodesArrow.getChild('entity_id')?.toArray() as Uint32Array;
-  const parentIdsArr = nodesArrow.getChild('parent_id')?.toArray() as Uint32Array;
-  const levels = nodesArrow.getChild('level')?.toArray() as Uint16Array;
-  const pathsArr = nodesArrow.getChild('path')?.toArray() as string[];
-  const spatialTypeNamesArr = nodesArrow.getChild('type_name')?.toArray() as string[];
-  const spatialNamesArr = nodesArrow.getChild('name')?.toArray() as (string | null)[];
-  const elevationsArr = nullableFloat64Column(nodesArrow, 'elevation');
-  const childrenIdsList = nodesArrow.getChild('children_ids');
-  const elementIdsList = nodesArrow.getChild('element_ids');
-
-  // Pre-allocate array for spatial nodes
-  const nodeCount = spatialEntityIds.length;
-  const spatialNodes: SpatialNode[] = new Array(nodeCount);
-
-  for (let i = 0; i < nodeCount; i++) {
-    // For list arrays, we still need .get(i) but use spread for faster copy
-    let childrenIds: number[] = [];
-    let elementIds: number[] = [];
-
-    if (childrenIdsList) {
-      const childrenVector = childrenIdsList.get(i) as { toArray(): Uint32Array } | null;
-      if (childrenVector) {
-        // Use spread operator - slightly faster than Array.from for small arrays
-        childrenIds = [...childrenVector.toArray()];
-      }
-    }
-
-    if (elementIdsList) {
-      const elementVector = elementIdsList.get(i) as { toArray(): Uint32Array } | null;
-      if (elementVector) {
-        elementIds = [...elementVector.toArray()];
-      }
-    }
-
-    spatialNodes[i] = {
-      entity_id: spatialEntityIds[i],
-      parent_id: parentIdsArr[i] ?? 0,
-      level: levels[i],
-      path: pathsArr[i] ?? '',
-      type_name: spatialTypeNamesArr[i] ?? '',
-      name: spatialNamesArr[i] || undefined,
-      elevation: elevationsArr?.[i] ?? undefined,
-      children_ids: childrenIds,
-      element_ids: elementIds,
-    };
-  }
-
-  const parseLookupTable = async (tableData: Uint8Array<ArrayBuffer>): Promise<Map<number, number>> => {
-    const arrowTable = await readTable(tableData);
-    const elemIds = arrowTable.getChild('element_id')?.toArray() as Uint32Array;
-    const spatIds = arrowTable.getChild('spatial_id')?.toArray() as Uint32Array;
-    const map = new Map<number, number>();
-    for (let i = 0; i < elemIds.length; i++) {
-      map.set(elemIds[i], spatIds[i]);
-    }
-    return map;
-  };
-
-  // One at a time: each lookup table can hold a row per element, and
-  // interleaved reads would keep several decoded row groups in wasm at once.
-  const elementToStorey = await parseLookupTable(elementToStoreyData);
-  const elementToBuilding = await parseLookupTable(elementToBuildingData);
-  const elementToSite = await parseLookupTable(elementToSiteData);
-  const elementToSpace = await parseLookupTable(elementToSpaceData);
-
-  // Classification associations (issue #900). Absent on older caches.
-  const classifications: ClassificationAssociation[] = [];
-  if (classificationsData) {
-    const t = await readTable(classificationsData);
-    const elementIds = t.getChild('element_id')?.toArray() as Uint32Array;
-    const systemNames = t.getChild('system_name')?.toArray() as (string | null)[];
-    const identifications = t.getChild('identification')?.toArray() as (string | null)[];
-    const namesArr = t.getChild('name')?.toArray() as (string | null)[];
-    const locations = t.getChild('location')?.toArray() as (string | null)[];
-    for (let i = 0; i < elementIds.length; i++) {
-      classifications.push({
-        element_id: elementIds[i],
-        system_name: systemNames?.[i] || undefined,
-        identification: identifications?.[i] || undefined,
-        name: namesArr?.[i] || undefined,
-        location: locations?.[i] || undefined,
-      });
-    }
-  }
-
-  const materials = materialsData
-    ? decodeMaterialAssociations(await readTable(materialsData))
-    : [];
-
-  // Document associations (issue #900).
-  const documents: DocumentAssociation[] = [];
-  if (documentsData) {
-    const t = await readTable(documentsData);
-    const elementIds = t.getChild('element_id')?.toArray() as Uint32Array;
-    const identifications = t.getChild('identification')?.toArray() as (string | null)[];
-    const namesArr = t.getChild('name')?.toArray() as (string | null)[];
-    const locations = t.getChild('location')?.toArray() as (string | null)[];
-    const descriptions = t.getChild('description')?.toArray() as (string | null)[];
-    for (let i = 0; i < elementIds.length; i++) {
-      documents.push({
-        element_id: elementIds[i],
-        identification: identifications?.[i] || undefined,
-        name: namesArr?.[i] || undefined,
-        location: locations?.[i] || undefined,
-        description: descriptions?.[i] || undefined,
-      });
-    }
-  }
+  const tail = await decodeDataModelTail(spatialData, classificationsData, materialsData, documentsData, readTable);
 
   return {
     entities,
     propertySets,
     quantitySets,
     relationships,
-    classifications,
-    materials,
-    documents,
-    spatialHierarchy: {
-      nodes: spatialNodes,
-      project_id: projectId,
-      element_to_storey: elementToStorey,
-      element_to_building: elementToBuilding,
-      element_to_site: elementToSite,
-      element_to_space: elementToSpace,
-    },
+    ...tail,
   };
 }
 

@@ -82,7 +82,11 @@ for (const issue of audit.issues) {
 `status` (`valid`, `warning` or `error`), `issues` and, when parsing salvaged
 anything, `parsedDocument`. Options: `xsdValidation`, `ifcSchemaChecks` and
 `coherenceChecks` (each default `true`), `ifcVersion` (override each
-specification's declared version for the IFC schema checks) and `preview`.
+specification's declared version for the IFC schema checks), `locale` /
+`translator` (localise issue messages via the built-in `en`, `de`, `fr`, `it`,
+`ru` catalogues or a custom `TranslationService`), and `preview`. Each issue
+also carries `detail.key` (`IDSAuditMessageKey`) and all interpolated values in
+`detail`.
 
 ## Inspect an IDS specification
 

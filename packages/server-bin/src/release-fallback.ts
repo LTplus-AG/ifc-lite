@@ -52,7 +52,7 @@ export class HttpStatusError extends Error {
   }
 }
 
-export interface FallbackRelease {
+interface FallbackRelease {
   /** Semver of the release, without the leading `v`. */
   version: string;
   /** Browser download URL of this platform's archive in that release. */

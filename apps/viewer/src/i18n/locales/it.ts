@@ -2,7 +2,11 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { solarReviewIt } from './it/solar-review';
 import type { Catalogue } from '../registry';
+import { paramDefinitionIt } from './it/param-definition';
+import { productEditorIt } from './it/product-editor';
+import { ifcrenderIt } from './it/ifcrender';
 import { pack01It } from './it/pack-01';
 import { pack02It } from './it/pack-02';
 import { appearanceWorkflowsIt } from './it/appearance-workflows';
@@ -57,8 +61,12 @@ import { viewportLightingIt } from './it/viewport-lighting';
 import { pack48It } from './it/pack-48';
 import { pack49It } from './it/pack-49';
 import { storeyManagerIt } from './it/storey-manager';
+import { lcaPanelIt } from './it/lca-panel';
 
 export default {
+  ...solarReviewIt,
+  ...productEditorIt,
+  ...ifcrenderIt,
   ...pack01It,
   ...pack02It,
   ...appearanceWorkflowsIt,
@@ -113,4 +121,6 @@ export default {
   ...pack48It,
   ...pack49It,
   ...storeyManagerIt,
+  ...lcaPanelIt,
+  ...paramDefinitionIt,
 } satisfies Catalogue;

@@ -25,6 +25,7 @@ import { evaluate } from './check-pr-review-signal.mjs';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = join(HERE, '..');
 const GATE = join(HERE, 'check-pr-review-signal.mjs');
+const GITHUB_READS = join(HERE, 'lib/review-signal-github.mjs');
 const CONFIG = join(HERE, 'pr-review-signal.config.json');
 const TEST_YML = join(REPO_ROOT, '.github/workflows/test.yml');
 
@@ -63,7 +64,7 @@ function runRaw(state, extra = []) {
  * Run the gate over a synthetic rollup.
  *
  * The part 3 inputs are defaulted HERE, in the harness, and NOT in the gate:
- * `main()` passes `state.reviews` and `state.headSha` straight through, so a
+ * `readStateFile` passes `state.reviews` and `state.headSha` straight through, so a
  * state file that omits them fails closed with NO_REVIEWS / NO_HEAD_SHA. That
  * refusal is asserted by `runRaw` below; defaulting inside the gate would have
  * made it print a part 3 success line over a question nobody answered.
@@ -642,7 +643,7 @@ test('the shipped config only excludes the aggregate and the advisory shadow job
   // The last NON-aggregate lane appeared at 161..845 s over the same runs: 0 of
   // 68 past the budget. Full numbers in scripts/lib/pr-review-signal.test.mjs.
   const cfg = JSON.parse(readFileSync(CONFIG, 'utf8'));
-  assert.deepEqual(cfg.excludeJobKeys, ['test', 'node-tests-selected', 'viewer-e2e-selected']);
+  assert.deepEqual(cfg.excludeJobKeys, ['test', 'node-tests-selected', 'viewer-e2e-selected', 'sdk-canary']);
 });
 
 test('the shipped exclusions preserve every other required lane', () => {
@@ -656,6 +657,7 @@ test('the shipped exclusions preserve every other required lane', () => {
     [
       'Build + WASM + Rust + Node',
       'Node package tests, advisory (selected for this PR)',
+      'SDK canary bundles',
       'Viewer E2E shadow (selected for this PR)',
     ],
   );
@@ -761,7 +763,8 @@ function fakeGh(tag) {
       // THE HEAD COMMIT READ (#3729), projected exactly as the gate's `--jq`
       // asks: a stub answering `[]` here is the shape that let
       // `fetchHeadCommittedAt` sit in the file unreached. `git/commits`, not
-      // `commits` — see the gate for the 242,817-vs-2,585-byte measurement.
+      // `commits` — see `fetchHeadCommittedAt` in lib/review-signal-github.mjs
+      // for the 242,817-vs-2,585-byte measurement.
       `  *"/git/commits/${sha} "*) printf '%s' '{"committedAt":"${COMMITTED_AT}"}' ;;`,
       "  *) printf '%s' '[]' ;;",
       'esac',
@@ -1231,7 +1234,7 @@ test('WIRING: both API walks are paginated AND flattened through the refusing he
   // with an inline `pages.flatMap((p) => p.check_runs ?? [])` survived the
   // whole suite: the helper's refusal is tested, its USE was not. Both walks
   // are covered, because the same hole existed on the reviews side.
-  const src = readFileSync(GATE, 'utf8');
+  const src = readFileSync(GITHUB_READS, 'utf8');
   const fn = (name) => {
     const at = src.indexOf(`function ${name}(`);
     assert.ok(at > 0, `${name} exists`);

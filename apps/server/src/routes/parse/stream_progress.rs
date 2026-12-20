@@ -44,24 +44,23 @@ pub(super) struct StreamProgress {
 /// batch's checkpoint is the value of the NEXT progress event. Progress
 /// events with no batch before them (the leading `processed: 0`, and any
 /// chunk that produced no meshes) carry no batch to attach to and are only
-/// used for `total_jobs`.
+/// used for `total_jobs`. A pipeline batch past the frame bound goes out as
+/// several `Batch` events before its one `Progress`; each gets its value.
 #[derive(Default)]
 pub(super) struct StreamProgressRecorder {
     progress: StreamProgress,
-    batch_pending: bool,
+    batches_pending: usize,
 }
 
 impl StreamProgressRecorder {
     pub(super) fn on_batch(&mut self) {
-        self.batch_pending = true;
+        self.batches_pending += 1;
     }
 
     pub(super) fn on_progress(&mut self, processed: usize, total: usize) {
         self.progress.total_jobs = total;
-        if self.batch_pending {
-            self.progress.after_batch.push(processed);
-            self.batch_pending = false;
-        }
+        let pending = std::mem::take(&mut self.batches_pending);
+        self.progress.after_batch.extend(std::iter::repeat_n(processed, pending));
     }
 
     /// Take what was recorded, leaving the recorder empty.

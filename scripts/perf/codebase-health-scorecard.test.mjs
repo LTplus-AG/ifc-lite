@@ -3,6 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import test from 'node:test';
+// Namespace import for the UI drift helpers: a reverted change must fail their test, not the file's link.
+import * as scorecard from './codebase-health-scorecard.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -207,4 +209,18 @@ test('workspace graph scope, oxlint target check, knip exit status, allowlist pr
     assert.deepEqual(g.includedRoots, ['packages', 'apps']);
     assert.deepEqual(g.excludedRoots, ['examples']);
   } finally { rmSync(tmp, { recursive: true, force: true }); }
+});
+
+test('UI drift section keeps #13381 preserved sites out of the score and names raw = preserved + counted', () => {
+  const counts = (native, hex) => ({ 'arbitrary-value': 1, 'bw-class': 0, 'hex-literal': hex, 'native-control': native, 'palette-class': 2 });
+  const scan = {
+    totals: counts(5, 3),
+    files: { 'b.tsx': counts(5, 3), 'a.tsx': { ...counts(0, 0), 'arbitrary-value': 0, 'palette-class': 0 } },
+    preserved: { totals: { ...counts(4, 1), 'arbitrary-value': 0, 'palette-class': 0 }, files: {} },
+  };
+  const summary = scorecard.uiDriftSummary(scan, { 'native-control': 9 });
+  assert.equal(summary.grandTotal, 11, 'counted drift only');
+  assert.deepEqual(summary.preserved, { totals: scan.preserved.totals, total: 5 });
+  assert.deepEqual(summary.topFiles.map((r) => r.path), ['b.tsx'], 'files with no drift are dropped');
+  assert.match(scorecard.formatUiDriftLine(summary), /11 total \(native=5, palette=2, arb=1, hex=3, bw=0\); raw 16 = 5 preserved \+ 11 counted$/);
 });

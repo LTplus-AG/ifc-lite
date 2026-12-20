@@ -49,7 +49,10 @@ import {
   type OpfsStorageHost,
   type UnboundedManifest,
 } from './opfs-storage-session.js';
-import { createSerializedOpfsDispatcher } from './opfs-worker-dispatch.js';
+import type { ScanReply } from './unbounded-scan-protocol.js';
+import { driveFullBackgroundScan } from './unbounded-scan-driver.js';
+import { OpfsStorageClient } from './opfs-storage-client.js';
+import { createSerializedOpfsDispatcher, type OpfsWorkerRequest } from './opfs-worker-dispatch.js';
 import {
   UnboundedDataStore,
   isUnboundedDataStore,
@@ -122,6 +125,7 @@ class MemoryOpfsHost implements OpfsStorageHost {
   failRemoveOnName: Error | null = null;
   failGetKeyDirError: Error | null = null;
   gateGetKeyDir: Promise<void> | null = null;
+  afterManifestWrite?: () => Promise<void>;
   syncSupported = true;
 
   async getKeyDir(key: string, create: boolean): Promise<OpfsDirLike> {
@@ -163,6 +167,7 @@ class MemoryOpfsHost implements OpfsStorageHost {
         this.opLog.push(`writeSmall:${name}`);
         const bytes = data instanceof Uint8Array ? data.slice() : new Uint8Array(data).slice();
         dirFiles.set(name, bytes);
+        if (name === 'manifest.json') await this.afterManifestWrite?.();
       },
       removeEntry: async (name: string): Promise<void> => {
         if (this.failRemoveOnName) throw this.failRemoveOnName;
@@ -496,6 +501,202 @@ describe('step-record-decode & unbounded-hydration-extract (#13165, #13194)', ()
   });
 });
 
+// Exercise the production command queue and controller with browser-style structured clones.
+function storageTransport(host: MemoryOpfsHost) {
+  const dispatch = createSerializedOpfsDispatcher(new OpfsStorageController(host), (reply, transfer) => {
+    const data = structuredClone(reply, { transfer });
+    worker.onmessage?.(new MessageEvent('message', { data }));
+  });
+  const worker: NonNullable<ConstructorParameters<typeof OpfsStorageClient>[1]> = {
+    onmessage: null, onerror: null, onmessageerror: null,
+    postMessage(message: OpfsWorkerRequest, transfer: Transferable[]) {
+      void dispatch(structuredClone(message, { transfer }));
+    },
+    terminate() { host.opLog.push('terminate'); },
+  };
+  return worker;
+}
+
+describe('OpfsStorageClient (#13165)', () => {
+  function publishEmptyScan(host: MemoryOpfsHost, controller: AbortController, opfs: OpfsStorageClient, key: string) {
+    const blocks = new EntityBlockIndex().finalize();
+    const empty = new Uint32Array();
+    const file = new File(['DATA;ENDSEC;END-ISO-10303-21;'], 'empty.ifc');
+    const worker: Parameters<typeof driveFullBackgroundScan>[0]['worker'] = {
+      onmessage: null, onmessageerror: null, onerror: null,
+      postMessage(msg) {
+        if (msg.kind !== 'scanFull') return;
+        this.onmessage?.(new MessageEvent<ScanReply>('message', { data: {
+          kind: 'scanBatch', batch: {}, bytesScanned: file.size, totalEntities: 0,
+        } }));
+        this.onmessage?.(new MessageEvent<ScanReply>('message', { data: {
+          kind: 'scanComplete', result: {
+            totalEntities: 0, totalProducts: 0, truncatedRecordCount: 0, oversizedIdCount: 0,
+            stripeHashes: ['0000000000000000'], knownRepMapIds: empty,
+            blocks, tiles: [], boundsMinYup: [0, 0, 0], boundsMaxYup: [0, 0, 0],
+            spatialTree: { nodes: [], truncated: false },
+          },
+        } }));
+      },
+      terminate() { host.opLog.push('scanner terminated'); },
+    };
+    return driveFullBackgroundScan({
+      file, worker, opfs, rollbackTimeoutMs: 250, signal: controller.signal, fingerprint: key,
+      scout: {
+        schema: 'IFC4', lengthScale: 1, planeAngleToRadians: 1, rtcZup: [0, 0, 0], needsShift: false,
+        blocks, preamble: new TextEncoder().encode('DATA;'), firstProductIds: empty, repMapIds: empty,
+        voidKeys: empty, voidVals: empty, styleKeys: empty, styleVals: empty,
+        matKeys: empty, matVals: empty, typeKeys: empty, typeVals: empty,
+        window0BoundsMin: [0, 0, 0], window0BoundsMax: [0, 0, 0],
+      },
+    });
+  }
+
+  it('terminates the scanner and reports unconfirmed rollback behind a stalled finalize (#13434)', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const host = new MemoryOpfsHost();
+    const controller = new AbortController();
+    const storage = storageTransport(host);
+    const opfs = new OpfsStorageClient(controller.signal, storage);
+    host.afterManifestWrite = () => {
+      controller.abort();
+      return new Promise<void>(() => { /* Stall the real dispatcher's finalize before its ACK. */ });
+    };
+    let queued!: () => void;
+    const invalidating = new Promise<void>(resolve => { queued = resolve; });
+    const post = storage.postMessage;
+    storage.postMessage = (message, transfers) => {
+      post(message, transfers);
+      if (message.kind === 'invalidate') queued();
+    };
+    const scan = publishEmptyScan(host, controller, opfs, 'stalled');
+    await invalidating;
+    assert.equal(host.opLog.filter(event => event === 'scanner terminated').length, 1);
+    t.mock.timers.tick(249);
+    assert.ok(!host.opLog.includes('terminate'));
+    t.mock.timers.tick(1);
+    assert.equal(host.opLog.at(-1), 'terminate');
+    await assert.rejects(scan, (error: unknown) => {
+      assert.ok(error instanceof AggregateError);
+      assert.equal(error.errors[0], controller.signal.reason);
+      assert.equal(error.errors[1].name, 'TimeoutError');
+      assert.match(error.errors[1].message, /rollback unconfirmed/i);
+      return true;
+    });
+    assert.equal(host.opLog.filter(event => event === 'terminate').length, 1);
+    await assert.rejects(opfs.beginCold('other'), { name: 'TimeoutError' });
+  });
+
+  it('invalidates a published manifest before cancellation shuts down storage (#13165 r4906046461)', async () => {
+    const host = new MemoryOpfsHost();
+    const controller = new AbortController();
+    const key = 'abort-at-publication';
+    const storage = storageTransport(host);
+    const opfs = new OpfsStorageClient(controller.signal, storage);
+    const deliver = storage.onmessage!;
+    storage.onmessage = event => {
+      // The real dispatcher has committed, but the driver has not received its ACK.
+      if (!controller.signal.aborted && host.dirs.get(key)?.has('manifest.json')) {
+        controller.abort();
+        return; // The driver must not depend on a late finalize reply for cleanup.
+      }
+      deliver(event);
+    };
+    await assert.rejects(publishEmptyScan(host, controller, opfs, key), { name: 'AbortError' });
+    assert.ok(host.opLog.includes('writeSmall:manifest.json'));
+    assert.equal(host.dirs.get(key)?.has('manifest.json'), false);
+    assert.ok(host.openHandles.every(handle => handle.closed));
+    assert.equal(host.opLog.filter(event => event === 'terminate').length, 1);
+    assert.ok(host.opLog.includes('scanner terminated'));
+  });
+
+  it('round-trips transferred batches, GUIDs, relationships and tile data through a cold and warm session', async () => {
+    const host = new MemoryOpfsHost();
+    const client = new OpfsStorageClient(undefined, storageTransport(host));
+    const size = 55 * 1024 ** 3;
+    const key = 'fp-test';
+    const id = 0x80000042;
+    const { hi, lo } = fnv1a64Ascii('2O2Fr$t4X7Zf8NOew3FNr2');
+    assert.equal((await client.probeSyncAccessHandle()).supported, true);
+    assert.equal((await client.checkWarm(key, size, 123)).hit, false);
+    const ids = Uint32Array.of(id);
+    const opening = client.beginCold(key);
+    const bad = client.appendScan({ guidIds: ids });
+    const good = client.appendScan({
+      guidIds: ids, guidHashHi: Uint32Array.of(hi), guidHashLo: Uint32Array.of(lo),
+      propKeys: ids, propVals: Uint32Array.of(11), typeKeys: ids, typeVals: Uint32Array.of(12),
+      tileKeys: Uint32Array.of(1), tileProductIds: ids, matKeys: ids, matVals: Uint32Array.of(13),
+    }, [ids.buffer]);
+    assert.equal(ids.byteLength, 0);
+    await Promise.all([opening, assert.rejects(bad, /mismatched guid array lengths/), good]);
+    const blocksBuf = Uint8Array.of(1, 2, 3).buffer;
+    await client.finalizeCold({
+      manifestBase: makeManifestBase(size, 123), blocksBuf, tilesMetaBuf: Uint8Array.of(4).buffer,
+    }, [blocksBuf]);
+    assert.equal(blocksBuf.byteLength, 0);
+    const tile = Uint8Array.of(5, 6).buffer;
+    assert.equal(await client.writeCachedTile(1, tile), true);
+    assert.equal(tile.byteLength, 0);
+    await client.flushManifest();
+    const warm = await client.checkWarm(key, size, 123);
+    assert.equal(warm.hit, true);
+    assert.equal(warm.manifest?.fileSize, size);
+    assert.deepEqual(warm.blocksBuf, Uint8Array.of(1, 2, 3).buffer);
+    assert.deepEqual(await client.lookupGuid(hi, lo), [id]);
+    assert.deepEqual(await client.lookupEntityRels(id), { psetIds: [11], typeIds: [12] });
+    assert.deepEqual(await client.readTileProducts(1), Uint32Array.of(id));
+    assert.equal(await client.findTileForProduct(id, 999), 1);
+    assert.equal(await client.findTileForProduct(17), null);
+    assert.deepEqual((await client.lookupTileSideData(Uint32Array.of(id))).matVals, Uint32Array.of(13));
+    assert.deepEqual(await client.readCachedTile(1), Uint8Array.of(5, 6).buffer);
+    await client.invalidate(key);
+    assert.equal((await client.checkWarm(key, size, 123)).hit, false);
+    await assert.rejects(client.lookupGuid(hi, lo), /no ready session/);
+    await client.close();
+  });
+
+  it('drains a queued open before closing handles and rejects further work', async () => {
+    const host = new MemoryOpfsHost();
+    const client = new OpfsStorageClient(undefined, storageTransport(host));
+    const opening = client.beginCold('cold');
+    const closing = client.close();
+    assert.equal(client.close(), closing);
+    await assert.rejects(client.flushManifest(), /closing/);
+    await Promise.all([opening, closing]);
+    assert.ok(host.openHandles.length && host.openHandles.every(handle => handle.closed));
+    await assert.rejects(client.beginCold('other'), /closed/);
+  });
+
+  it('cancels blocked requests and a queued close, including when already aborted', async () => {
+    const host = new MemoryOpfsHost();
+    host.gateGetKeyDir = new Promise(() => { /* Deliberately never opens. */ });
+    const abort = new AbortController();
+    const client = new OpfsStorageClient(abort.signal, storageTransport(host));
+    const calls = [client.beginCold('blocked'), client.lookupEntityRels(1), client.close()];
+    await Promise.resolve();
+    abort.abort();
+    assert.deepEqual(host.opLog, ['terminate']);
+    await Promise.all(calls.map(call => assert.rejects(call, { name: 'AbortError' })));
+    client.dispose();
+    assert.deepEqual(host.opLog, ['terminate']);
+    const cancelled = new OpfsStorageClient(abort.signal, storageTransport(host));
+    await assert.rejects(cancelled.beginCold('other'), { name: 'AbortError' });
+  });
+
+  it('isolates clone failures but rejects all outstanding calls on a fatal worker error', async () => {
+    const host = new MemoryOpfsHost();
+    const worker = storageTransport(host);
+    const client = new OpfsStorageClient(undefined, worker);
+    const buf = new ArrayBuffer(4);
+    await assert.rejects(client.appendScan({}, [buf, buf]), { name: 'DataCloneError' });
+    await assert.rejects(client.lookupEntityRels(42), /no ready session/);
+    const calls = [client.lookupGuid(1, 2), client.readCachedTile(3)];
+    worker.onmessageerror?.(new MessageEvent('messageerror'));
+    await Promise.all(calls.map(call => assert.rejects(call, /deserialize/)));
+    await assert.rejects(client.close(), /deserialize/);
+  });
+});
+
 describe('OpfsStorageController cold/warm lifecycle (#13165, #13194)', () => {
   it('persists tables, SPT2 spatial tree, materials, and flushed cached tiles across warm reopen', async () => {
     const host = new MemoryOpfsHost();
@@ -582,6 +783,8 @@ describe('OpfsStorageController cold/warm lifecycle (#13165, #13194)', () => {
     assert.deepEqual(Array.from(side.voidVals), [7000]);
     assert.deepEqual(Array.from(side.styleVals), [8000]);
     assert.deepEqual(Array.from(side.matVals), [9000]);
+    assert.deepEqual(Array.from(side.typeKeys), [4200]);
+    assert.deepEqual(Array.from(side.typeVals), [6000]);
     const cached = ctrl.readCachedTile(1);
     assert.equal(new TextDecoder().decode(cached!), 'TILE-PAYLOAD-1');
 

@@ -66,4 +66,20 @@ describe('#5896 saved Lens rule migration', () => {
     assert.equal(result?.groups?.length, 0);
     assert.ok(result?.unreadableLegacy);
   });
+
+  it('#13379 flags non-string v1 criterion fields as unreadable instead of emitting corrupt filter rules', async () => {
+    const migrateSavedLensRule = await loadMigration();
+    for (const criteria of [
+      { type: 'ifcType', ifcType: 123 },
+      { type: 'property', propertySet: 42, propertyName: 'FireRating' },
+      { type: 'attribute', attributeName: 'Description', attributeValue: 99 },
+      { type: 'quantity', quantitySet: 'Qto_WallBaseQuantities', quantityName: 'Height', operator: 'gt', quantityValue: 2 },
+      { type: 'group', groupName: ['Fire crew'] },
+    ]) {
+      const result = migrateSavedLensRule({ ...core, criteria });
+      assert.deepEqual(result?.groups, [], JSON.stringify(criteria));
+      assert.equal(result?.unreadableLegacy?.reason, 'Malformed lens criterion', JSON.stringify(criteria));
+      assert.deepEqual(result?.unreadableLegacy?.criteria, criteria);
+    }
+  });
 });

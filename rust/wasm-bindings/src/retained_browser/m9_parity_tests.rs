@@ -32,11 +32,14 @@ const MIXED: &[u8] = include_bytes!("../../../geometry/tests/fixtures/issue_6446
 #[wasm_bindgen_test(async)]
 async fn retained_browser_m9_type_product_parity() {
     let native: Reference = serde_wasm_bindgen::from_value(reference().await.unwrap()).unwrap();
-    assert_eq!(native.mixed.len(), 1);
-    assert_eq!(native.tessellated.len(), 3);
-    for (bytes, rows) in [(MIXED, native.mixed),
-        (include_bytes!("../../../geometry/tests/fixtures/issue_4560_wall_roof_polygonal_cutters.ifc").as_slice(), native.tessellated)] {
-        let mut run = crate::api::IfcAPI::new().retained_model(bytes, Some(rows.iter().map(|r| r.id).collect())).await.unwrap();
+    // Identity, not just counts: the orphan type #105 and the three tessellated types.
+    for (bytes, rows, ids) in [(MIXED, native.mixed, &[105][..]),
+        (include_bytes!("../../../geometry/tests/fixtures/issue_4560_wall_roof_polygonal_cutters.ifc").as_slice(), native.tessellated,
+            &[360, 456, 1215][..])] {
+        let mut staged: Vec<u32> = rows.iter().map(|r| r.id).collect();
+        staged.sort_unstable();
+        assert_eq!(staged, ids, "staged native M9 rows");
+        let mut run = crate::api::IfcAPI::new().retained_model(bytes, Some(ids.to_vec())).await.unwrap();
         for expected in rows {
             let actual: Row = serde_wasm_bindgen::from_value(measure(&run.next_outcome()).unwrap()).unwrap();
             assert_eq!((actual.id, actual.code.as_str()), (expected.id, expected.code.as_str()));

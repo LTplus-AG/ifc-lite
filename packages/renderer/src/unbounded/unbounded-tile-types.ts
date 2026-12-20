@@ -87,6 +87,7 @@ export interface SharedPrototypeGpu {
   ib: GpuPageSlice;
   indexCount: number;
   triangles: number;
+  localBounds: readonly [number, number, number, number, number, number];
   refCount: number;
   lastUsedFrame: number;
 }
@@ -97,6 +98,9 @@ export interface ResidentUnboundedTile {
   originYup: readonly [number, number, number];
   boundsMin: readonly [number, number, number];
   boundsMax: readonly [number, number, number];
+  /** Conservative world-space AABB for HLOD occlusion guards (expands instanced transforms for GPU FMA rounding). */
+  hlodBoundsMin?: readonly [number, number, number];
+  hlodBoundsMax?: readonly [number, number, number];
   opaquePages: ResidentFlatPageGpu[];
   transparentPages: ResidentFlatPageGpu[];
   productBuffer: GPUBuffer | null;

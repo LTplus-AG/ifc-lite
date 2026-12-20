@@ -64,6 +64,14 @@ export interface ApplyOutcome {
   haltMerges?: boolean;
   /** Failed without a side effect and may be planned again: the ledger does not keep the key. */
   retryable?: boolean;
+  /** Next `prev` comments URL to resume scanning on the next tick when reply recovery hits its per-tick page cap (#13786). */
+  recoveryResumeUrl?: string;
+  /** Distinct comment IDs already matched during an interrupted legacy untagged reply recovery scan (#13786). */
+  recoveryMatchedIds?: number[];
+  /** True when an in-flight write's outcome could not be verified after restart, so confirming replies report unknown rather than unapplied (#13786). */
+  outcomeUnknown?: true;
+  /** Labels from `remove` that returned 404 (already absent on GitHub, so no `UnlabeledEvent` was created, #13786). */
+  absentRemovals?: string[];
 }
 
 export function applyEffect(memory: DoMemory, effect: MemoryEffect, now: Millis): DoMemory {

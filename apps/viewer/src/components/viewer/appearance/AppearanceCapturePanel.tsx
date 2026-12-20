@@ -17,6 +17,7 @@ import { useIfcAuthoringTarget } from './useIfcAuthoringTarget';
 import { AppearanceMeshPreview } from './AppearanceMeshPreview';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { HiddenFileInput } from '@/components/ui/hidden-file-input';
 import { appearanceSelectClass } from './AppearanceSourceFields';
 import { useIfc } from '@/hooks/useIfc';
 import { createBlankIfcFile } from '@/utils/createBlankIfc';
@@ -196,7 +197,7 @@ export function AppearanceCapturePanel() {
     <div className="space-y-2 rounded-md border bg-muted/20 p-3">
       <div className="flex items-center justify-between gap-2"><h3 className="text-xs font-medium">{t('appearance.capture.step1Heading')}</h3>
         <Button type="button" size="sm" variant="outline" disabled={busy || loading} onClick={() => scanInput.current?.click()}>{t('appearance.capture.addScan')}</Button></div>
-      <input ref={scanInput} type="file" multiple accept={CAPTURE_ACCEPT} className="hidden" aria-label={t('appearance.capture.addScanFilesAriaLabel')} onChange={event => {
+      <HiddenFileInput ref={scanInput} multiple accept={CAPTURE_ACCEPT} aria-label={t('appearance.capture.addScanFilesAriaLabel')} onChange={event => {
         const files = Array.from(event.target.files ?? []); if (files.length) prepareAndLoadScan(files); event.target.value = '';
       }}/>
     <label className="block text-2xs">{t('appearance.capture.sourceSurfaceLabel')}<select className={appearanceSelectClass} aria-label={t('appearance.capture.sourceSurfaceAriaLabel')} value={candidate?.id ?? ''} disabled={busy || loading}

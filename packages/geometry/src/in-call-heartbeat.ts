@@ -23,13 +23,12 @@
  */
 
 import type { GeometryWorkerProgressMessage } from './geometry.worker.js';
+import { postWorkerMessage } from './worker-post.js';
 
 /** Liveness ping without slice context: the in-call heartbeat, and the
  *  recovery paths that recurse or re-init inside one batch. */
 export function postWorkerHeartbeat(): void {
-  (self as unknown as Worker).postMessage(
-    { type: 'progress', processedJobs: 0, totalJobs: 0 } satisfies GeometryWorkerProgressMessage,
-  );
+  postWorkerMessage({ type: 'progress', processedJobs: 0, totalJobs: 0 } satisfies GeometryWorkerProgressMessage);
 }
 
 export interface InCallHeartbeat {

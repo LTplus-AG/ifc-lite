@@ -68,8 +68,11 @@ export function validateManifest(input: unknown): ValidationResult<ExtensionMani
     ctx.add('', 'type_mismatch', 'Manifest must be a JSON object.');
     return ctx.result<ExtensionManifest>();
   }
-  const obj = input;
+  if (!manifestFields(input, ctx)) return ctx.result<ExtensionManifest>();
+  return { ok: true, value: input };
+}
 
+function manifestFields(obj: Record<string, unknown>, ctx: ValidationContext): obj is Record<string, unknown> & ExtensionManifest {
   for (const key of Object.keys(obj)) {
     if (!ALLOWED_TOPLEVEL_FIELDS.has(key)) {
       ctx.add(key, 'unknown_field', `Unknown top-level field "${key}".`,
@@ -96,11 +99,9 @@ export function validateManifest(input: unknown): ValidationResult<ExtensionMani
   if (obj.readme !== undefined) optionalString(ctx, obj, 'readme');
 
   if (ctx.errors.length === 0) {
-    crossReferenceCommands(ctx, obj as Record<string, unknown>, entry);
+    crossReferenceCommands(ctx, obj, entry);
   }
-
-  if (ctx.errors.length > 0) return ctx.result<ExtensionManifest>();
-  return { ok: true, value: obj as unknown as ExtensionManifest };
+  return ctx.errors.length === 0;
 }
 
 function validateManifestVersion(ctx: ValidationContext, obj: Record<string, unknown>): void {
@@ -224,13 +225,18 @@ function validateEntry(
     ctx.add(path, 'required', 'entry is required and must be an object.');
     return undefined;
   }
-  for (const field of ['activate', 'deactivate']) {
-    if (field in raw && raw[field] !== undefined && typeof raw[field] !== 'string') {
-      ctx.add(`${path}.${field}`, 'type_mismatch',
-        `entry.${field} must be a relative path string.`);
+  const entry: ManifestEntry = {};
+  for (const field of ['activate', 'deactivate'] as const) {
+    if (field in raw && raw[field] !== undefined) {
+      if (typeof raw[field] !== 'string') {
+        ctx.add(`${path}.${field}`, 'type_mismatch',
+          `entry.${field} must be a relative path string.`);
+      } else {
+        entry[field] = raw[field];
+      }
     }
   }
-  for (const field of ['commands', 'triggers']) {
+  for (const field of ['commands', 'triggers'] as const) {
     if (!(field in raw) || raw[field] === undefined) continue;
     const map = raw[field];
     if (!isPlainObject(map)) {
@@ -238,14 +244,18 @@ function validateEntry(
         `entry.${field} must be a map of id → relative path.`);
       continue;
     }
+    const validEntries: Array<[string, string]> = [];
     for (const [k, v] of Object.entries(map)) {
       if (typeof v !== 'string') {
         ctx.add(`${path}.${field}.${k}`, 'type_mismatch',
           `entry.${field}.${k} must be a string.`);
+      } else {
+        validEntries.push([k, v]);
       }
     }
+    entry[field] = Object.fromEntries(validEntries);
   }
-  return raw as unknown as ManifestEntry;
+  return entry;
 }
 
 function validateTests(ctx: ValidationContext, raw: unknown, path: string): void {

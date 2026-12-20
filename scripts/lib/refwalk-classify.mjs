@@ -3,7 +3,16 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { findRecursionCycles } from './refwalk-cycles.mjs';
+import {
+  chaseLoops,
+  DECODE_CALL_RE,
+  escapeRe,
+  findChaseLoopFunctions,
+} from './refwalk-chase-loop.mjs';
+import { extractFunctions, extractLoopBodies } from './refwalk-rust-extract.mjs';
 export { findRecursionCycles } from './refwalk-cycles.mjs';
+export { extractFunctions, extractLoopBodies } from './refwalk-rust-extract.mjs';
+export { findChaseLoopFunctions } from './refwalk-chase-loop.mjs';
 
 /**
  * Pure classification step for the refwalk gate (issue #2944). The gate that
@@ -37,140 +46,10 @@ export { findRecursionCycles } from './refwalk-cycles.mjs';
  * `classifyFile`, `findRecursiveFunctions` and `findChaseLoopFunctions` are
  * the measurement API the feasibility study was built on, kept because their
  * tests are what pin the shared internals (`callSitePresent`'s cross-struct
- * name-collision rule, `chaseLoopBodyMatches`' fixed point) that
- * `findWalkCandidates` sits on top of. Editing one of them does not change
- * what CI enforces.
+ * name-collision rule, and `chaseLoopBodyMatches`' fixed point in
+ * refwalk-chase-loop.mjs) that `findWalkCandidates` sits on top of. Editing
+ * one of them does not change what CI enforces.
  */
-
-const DECODE_CALL_RE = /\b(decode_by_id|resolve_ref_list|resolve_ref)\s*\(/;
-
-// A plain (non-`let`) reassignment `IDENT = <rhs up to first top-level ';'>`.
-// The `(let\s+(?:mut\s+)?)?` capture lets us tell apart a fresh per-iteration
-// binding (`let x = ...`, ordinary bounded iteration) from a mutation of a
-// cursor variable declared BEFORE the loop (`x = ...`, the chase-loop shape)
-// -- the same distinction as `for edge_ref in edges { let oriented_edge =
-// decoder.decode_by_id(...); }` (bounded, edge_loop.rs) vs `current =
-// decoder.resolve_ref(...);` (chase, probe.rs).
-const REASSIGN_RE = /(let\s+(?:mut\s+)?)?\b([A-Za-z_][A-Za-z0-9_]*)\s*=\s*([\s\S]*?);/g;
-
-// Heuristics for "this loop is guarded" reporting only -- NOT part of the
-// flag/no-flag decision (see chaseLoopFunctions' docstring for why guarded
-// chase loops are still flagged, same policy as findRecursiveFunctions).
-const GUARD_RE = /\bvisited\b[\s\S]{0,60}?\.insert\(|\.insert\(\s*[\w.]*\bid\b\s*\)|\bdepth\s*(>=|>|<=|<)|0\s*\.\.\s*[A-Z_][A-Z0-9_]*|\bMAX_[A-Z0-9_]*\b/;
-
-// Matches `fn name` at any indentation, capturing the name. Does not require
-// `pub`/`pub(crate)` etc. prefixes to be absent.
-//
-// The generic parameter list is NOT matched here. It used to be, as
-// `(?:<[^>]*>)?`, and that spelling stops at the FIRST `>`, so a nested bound
-// -- `fn extrude_rings_into<S: GeomScalar, M: MeshSink<S>>(` -- failed to match
-// at all and the function vanished from the file's parse. Such functions exist
-// in the scan roots (e.g. rust/geometry/src/extrusion_generic.rs,
-// rust/geometry/src/math/frame.rs). The vacuity check in
-// check-refwalk-guards.mjs only fires when a file parses to ZERO functions, so
-// losing SOME of a file's functions was silent -- the same shape as the
-// `-> Option<[f32; 4]>` defect this classifier already had to fix once.
-// `skipGenericParams` below does it with bracket balancing instead.
-const FN_HEADER_RE = /\bfn\s+([A-Za-z_][A-Za-z0-9_]*)\s*/g;
-
-/**
- * If `text[i]` opens a generic parameter list, return the index just past its
- * closing `>`; otherwise return `i` unchanged. Returns -1 if the list never
- * closes.
- *
- * `->` is stepped over as a unit: a bound may contain a function type
- * (`fn f<F: Fn(u32) -> u32>(`), and counting that `>` as a closer would end
- * the list one bracket early.
- */
-function skipGenericParams(text, i) {
-  if (text[i] !== '<') return i;
-  let depth = 0;
-  while (i < text.length) {
-    const c = text[i];
-    if (c === '-' && text[i + 1] === '>') {
-      i += 2;
-      continue;
-    }
-    if (c === '<') depth++;
-    else if (c === '>') {
-      depth--;
-      if (depth === 0) return i + 1;
-    } else if (c === '{' || c === ';') return -1; // ran past the header
-    i++;
-  }
-  return -1;
-}
-
-/**
- * Split `text` into top-level function definitions by brace-matching from
- * each `fn name(` header to the closing `}` of its body. Skips function
- * signatures with no body (trait declarations ending in `;`). Nested
- * functions are included in the outer function's body text (and are also
- * separately extracted as their own top-level entries when scanning
- * continues past them), which is conservative for this classifier: a
- * decode call physically inside an outer function's braces is attributed to
- * that outer function even if it lexically belongs to a nested closure.
- *
- * @param {string} text
- * @returns {Array<{ name: string, body: string, sig: string, start: number }>}
- */
-export function extractFunctions(text) {
-  const fns = [];
-  FN_HEADER_RE.lastIndex = 0;
-  let m;
-  while ((m = FN_HEADER_RE.exec(text))) {
-    const name = m[1];
-    // Step over the generic parameter list, if any, then require the value
-    // parameter list. Anything else after `fn name` is not a definition we can
-    // parse, so skip it rather than mis-attributing a body to it.
-    let i = skipGenericParams(text, FN_HEADER_RE.lastIndex);
-    if (i === -1 || text[i] !== '(') continue;
-    FN_HEADER_RE.lastIndex = i + 1;
-    // Find the matching closing paren of the parameter list first, so a
-    // `-> Result<T>` return type's angle brackets don't confuse brace
-    // matching before the body even starts.
-    let depth = 1;
-    i++;
-    while (i < text.length && depth > 0) {
-      if (text[i] === '(') depth++;
-      else if (text[i] === ')') depth--;
-      i++;
-    }
-    // Skip forward to the first `{` or `;` (return type / where-clause may
-    // sit between the params and the body), ignoring anything inside `[...]`.
-    // The bracket tracking is load-bearing, not defensive: an array return
-    // type `-> Option<[f32; 4]>` contains a `;`, and stopping on it read all
-    // three functions of `rust/processing/src/style/surface.rs` as bodyless
-    // trait declarations, so the file classified as having zero functions.
-    // Found by this classifier's own gate (scripts/check-refwalk-guards.mjs),
-    // which fails when a file containing `fn` parses to none, rather than
-    // reporting the file clean.
-    let bracket = 0;
-    while (i < text.length) {
-      const c = text[i];
-      if (c === '[') bracket++;
-      else if (c === ']') bracket--;
-      else if (bracket === 0 && (c === '{' || c === ';')) break;
-      i++;
-    }
-    if (text[i] !== '{') continue; // declaration only, no body
-    const bodyStart = i;
-    depth = 1;
-    i++;
-    while (i < text.length && depth > 0) {
-      if (text[i] === '{') depth++;
-      else if (text[i] === '}') depth--;
-      i++;
-    }
-    const body = text.slice(bodyStart, i);
-    // `sig` is the header text from the `fn` keyword up to the body's `{`,
-    // kept because the guard scan must see `visited: &mut OperandPath` /
-    // `depth: u32` PARAMETERS, not just statements in the body.
-    const sig = text.slice(m.index, bodyStart);
-    fns.push({ name, body, sig, start: m.index });
-  }
-  return fns;
-}
 
 /**
  * Build a local call graph (function name -> set of local function names it
@@ -281,185 +160,6 @@ function callSitePresent(body, name) {
 }
 
 /**
- * Extract the bodies of top-level `for`/`while`/`loop` constructs in `text`
- * (typically one function's body), by brace-matching from each loop
- * keyword's opening `{` to its closing `}`. A loop nested inside another
- * loop is extracted both as part of the outer loop's body text AND as its
- * own separate entry -- harmless here since chase-loop detection only cares
- * whether the SHAPE occurs somewhere in the text, not which entry it was
- * found via.
- *
- * The opening `{` is located by scanning forward from the keyword, tracking
- * `()`/`[]` nesting depth so a `for x in v.iter().filter(|y| ...)` condition
- * doesn't stop early on a bracket, but NOT tracking `{}` depth in the
- * condition -- a `while let Some(Foo { field }) = ...` destructuring
- * pattern would defeat that. Not observed in rust/geometry/src's chase-loop
- * or bounded-loop call sites; worth naming as a residual gap.
- *
- * @param {string} text
- * @returns {string[]} loop body texts (braces excluded)
- */
-export function extractLoopBodies(text) {
-  const bodies = [];
-  const re = /\b(for|while|loop)\b/g;
-  while (re.exec(text)) {
-    let i = re.lastIndex;
-    let depth = 0;
-    while (i < text.length) {
-      const c = text[i];
-      if (c === '(' || c === '[') depth++;
-      else if (c === ')' || c === ']') depth--;
-      else if (c === '{' && depth <= 0) break;
-      i++;
-    }
-    if (text[i] !== '{') continue;
-    const bodyStart = i + 1;
-    let braceDepth = 1;
-    i++;
-    while (i < text.length && braceDepth > 0) {
-      if (text[i] === '{') braceDepth++;
-      else if (text[i] === '}') braceDepth--;
-      i++;
-    }
-    bodies.push(text.slice(bodyStart, i - 1));
-  }
-  return bodies;
-}
-
-/**
- * The "chase loop" signal (the gap named in issue #2944's follow-up): a
- * `for`/`while`/`loop` whose body reassigns an EXISTING variable (no `let`)
- * from `decode_by_id`/`resolve_ref`/`resolve_ref_list`, where that same
- * variable also appears elsewhere in the loop body as the receiver of a
- * `.get(`/`.get_ref(` attribute access -- i.e. the next id chased comes from
- * an attribute OF the thing the loop just decoded, not from a list bound
- * before the loop started.
- *
- * True positive shape (probe.rs's `extract_extrusion_direction_recursive`,
- * despite its `_recursive` name):
- *   for _depth in 0..MAX_EXTRUSION_EXTRACT_DEPTH {
- *       let source_attr = current.get(0)?;               // current.get(
- *       let source = decoder.resolve_ref(source_attr)...; // current = decoder...(
- *       ...
- *       current = decoder.resolve_ref(source_attr).ok()??;
- *   }
- *
- * Rejected shape (edge_loop.rs's bounded iteration over a pre-bound list):
- *   for edge_ref in edges {
- *       let edge_id = edge_ref.as_entity_ref().unwrap();
- *       let oriented_edge = decoder.decode_by_id(edge_id).unwrap();  // `let`, not reassignment
- *   }
- * The `let` there creates a FRESH binding each iteration; the loop variable
- * `edge_ref` itself is never reassigned. Requiring the decode-driven
- * assignment to be a plain (non-`let`) mutation of a pre-existing variable
- * is what rejects this shape.
- *
- * The decode call feeding the cursor reassignment is often not in the SAME
- * statement -- `processors/boolean/mod.rs`'s `collect_polygonal_chain` does
- * `let Ok(Some(first)) = decoder.resolve_ref(first_attr) else { break };`
- * then, as a separate statement, `current = first;`. To catch that, this
- * builds a small transitive "decoded" set: any `let PATTERN = RHS;` (or
- * `let PATTERN = RHS else { ... };`) binding whose RHS either directly
- * contains a decode call, OR references a variable already in the set, adds
- * every identifier in PATTERN to the set (fixed-point iteration, so a
- * 3-deep chain like `items` <- decode call, `first` <- `items.next()`,
- * `current` <- `first` all resolve). A bare (non-`let`) reassignment
- * `X = RHS;` is then flagged as the chase step when RHS either directly
- * contains a decode call or references a decoded-set variable, AND `X`
- * separately appears in the loop body as `X.get(...)`/`X.get_ref(...)`.
- *
- * This is deliberately lexical/co-occurrence based -- it does not verify
- * that the SPECIFIC id passed to the decode call was produced by the
- * SPECIFIC `.get(...)` access on the same variable earlier in the body,
- * only that both happen somewhere in the same loop. Not observed to
- * misfire over rust/geometry/src (see the feasibility report), but a loop
- * that reassigns a cursor from a decode call for one reason while
- * separately, coincidentally, reading a `.get(...)` attribute off the same
- * variable name for an unrelated reason would be a false positive under
- * this rule.
- *
- * Guardedness (a `visited` set, a depth counter comparison, or a bounded
- * `0..MAX_*` / `0..CONST` range) is measured and reported separately
- * (`guarded` field) but does NOT gate whether a function is flagged --
- * same policy `findRecursiveFunctions` already uses for guarded recursive
- * walks (`sample_curve_polyline_guarded` is flagged in this file's tests
- * despite carrying both a depth AND a visited guard). A "flag" here means
- * "candidate reference-following walk, worth an allowlist entry / review",
- * not "confirmed unguarded bug" -- the maintainer's literal Option 1
- * wording ("without a visited or depth binding in scope") is answered by
- * the `guarded` field, not by suppressing the flag.
- *
- * @param {Array<{ name: string, body: string }>} fns
- * @returns {Map<string, { guarded: boolean }>} map of flagged function name
- *   to whether a guard was detected somewhere in its chase loop
- */
-export function findChaseLoopFunctions(fns) {
-  const result = new Map();
-  for (const fn of fns) {
-    const loopBodies = extractLoopBodies(fn.body);
-    for (const loopBody of loopBodies) {
-      if (!chaseLoopBodyMatches(loopBody)) continue;
-      const existing = result.get(fn.name);
-      const guarded = GUARD_RE.test(loopBody) || Boolean(existing?.guarded);
-      result.set(fn.name, { guarded });
-    }
-  }
-  return result;
-}
-
-// `let PATTERN = RHS;` and `let PATTERN = RHS else { ... };` -- the
-// non-greedy RHS capture stops at the first top-level `;`, which for the
-// `let-else` form lands right after the `else { ... }` block's closing
-// brace as long as that block has no internal `;` (true for every chase
-// call site measured: `else { break }` / `else { return false }`, no
-// explicit statement semicolon before the brace closes).
-const LET_BINDING_RE = /\blet\s+(?:mut\s+)?([^=;{]+?)=\s*([\s\S]*?);/g;
-
-/**
- * @param {string} loopBody
- * @returns {boolean} true if `loopBody` matches the chase-loop shape
- */
-function chaseLoopBodyMatches(loopBody) {
-  const bindings = [];
-  LET_BINDING_RE.lastIndex = 0;
-  let m;
-  while ((m = LET_BINDING_RE.exec(loopBody))) {
-    const patternVars = (m[1].match(/[a-z_][A-Za-z0-9_]*/g) || []).filter((v) => v !== 'mut' && v !== 'ref');
-    bindings.push({ vars: patternVars, rhs: m[2] });
-  }
-
-  // Fixed-point closure: a bound variable is "decoded" if its own RHS
-  // directly calls decode_by_id/resolve_ref/resolve_ref_list, or if its RHS
-  // references a variable already known to be decoded.
-  const decodedVars = new Set();
-  let changed = true;
-  while (changed) {
-    changed = false;
-    for (const { vars, rhs } of bindings) {
-      if (vars.every((v) => decodedVars.has(v))) continue;
-      const decodedByCall = DECODE_CALL_RE.test(rhs);
-      const decodedByReference = [...decodedVars].some((v) => new RegExp(`\\b${escapeRe(v)}\\b`).test(rhs));
-      if (decodedByCall || decodedByReference) {
-        for (const v of vars) decodedVars.add(v);
-        changed = true;
-      }
-    }
-  }
-
-  REASSIGN_RE.lastIndex = 0;
-  while ((m = REASSIGN_RE.exec(loopBody))) {
-    const [, letPrefix, varName, rhs] = m;
-    if (letPrefix) continue; // fresh per-iteration binding, not a cursor mutation
-    const rhsIsDecodeDerived =
-      DECODE_CALL_RE.test(rhs) || [...decodedVars].some((v) => new RegExp(`\\b${escapeRe(v)}\\b`).test(rhs));
-    if (!rhsIsDecodeDerived) continue;
-    const attrAccessRe = new RegExp(`\\b${escapeRe(varName)}\\.get(?:_ref)?\\s*\\(`);
-    if (attrAccessRe.test(loopBody)) return true;
-  }
-  return false;
-}
-
-/**
  * Classify one file's text against the shape the maintainer proposed for
  * issue #2944 Option 1 -- "a loop or recursion reaching decode_by_id /
  * resolve_ref / resolve_ref_list" -- refined to require CYCLE membership
@@ -518,10 +218,6 @@ export function classifyFile(text) {
   return { flagged, bounded, chaseFlagged, chaseGuarded };
 }
 
-function escapeRe(s) {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
 /* ------------------------------------------------------------------ */
 /* Guard detection (added when this feasibility study became the gate  */
 /* for issue #2944 -- scripts/check-refwalk-guards.mjs).               */
@@ -537,7 +233,7 @@ function escapeRe(s) {
  *
  *  - `processors/boolean/mod.rs` threads an `OperandPath` and writes
  *    `visited.insert(...)`; matching only the bare word `visited` sufficed.
- *  - `processors/surface.rs` threads a `CurveWalk` and writes
+ *  - `processors/surface/profile_curve.rs` threads a `CurveWalk` and writes
  *    `walk.seen.insert(curve_id)`, so the receiver is a FIELD path, not a
  *    plain identifier.
  *  - `rust/processing/src/processor/color_layer.rs`'s
@@ -650,8 +346,7 @@ export function findWalkCandidates(text) {
         hasWorkBudget: WORK_BUDGET_RE.test(scope),
       });
     }
-    for (const loopBody of extractLoopBodies(fn.body)) {
-      if (!chaseLoopBodyMatches(loopBody)) continue;
+    for (const loopBody of chaseLoops(fn.body)) {
       const existing = out.find((c) => c.name === fn.name && c.signal === 'chase');
       const guard = guardKindOf(loopBody);
       if (existing) existing.guard = existing.guard ?? guard;

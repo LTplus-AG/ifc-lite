@@ -31,7 +31,7 @@
 /** WebGPU guarantees `minUniformBufferOffsetAlignment <= 256`. */
 const UNIFORM_OFFSET_ALIGNMENT = 256;
 /** Slots per page: 512 x 512 B = 256 KiB pages. */
-export const MESH_UNIFORM_SLOTS_PER_PAGE = 512;
+const MESH_UNIFORM_SLOTS_PER_PAGE = 512;
 
 /** One draw's uniform block: an aligned slice of a shared arena page. */
 export interface MeshUniformSlot {
@@ -243,10 +243,4 @@ export function flushMeshUniforms(device: GPUDevice): number {
 export function stageMeshUniforms(slot: MeshUniformSlot, data: Float32Array): void {
   if (!(slot instanceof Slot)) throw new Error('Not a mesh uniform arena slot.');
   slot.arena.stage(slot, data);
-}
-
-/** A copy of the bytes `slot` holds once the frame's flush has run (diagnostics and tests). */
-export function readMeshUniforms(slot: MeshUniformSlot): Float32Array {
-  if (!(slot instanceof Slot)) throw new Error('Not a mesh uniform arena slot.');
-  return new Float32Array(slot.page.mirror.buffer.slice(slot.offset, slot.offset + slot.size));
 }

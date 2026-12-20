@@ -167,12 +167,12 @@ fn core_attributes(input: &DataFingerprintInput) -> Vec<(JsString, JsonValue)> {
 
 /// A set's canonical JSON form: `{ name, <members-key>: [...] }`, in that
 /// order, because the key order is part of the hashed format.
-fn set_to_json(name: &JsString, members_key: &str, members: &[JsonValue]) -> JsonValue {
+fn set_to_json(name: &JsString, members_key: &str, members: Vec<JsonValue>) -> JsonValue {
     JsonValue::Object(vec![
         ("name".into(), JsonValue::String(name.clone())),
         (
             members_key.into(),
-            JsonValue::Array(members.to_vec()),
+            JsonValue::Array(members),
         ),
     ])
 }
@@ -183,7 +183,7 @@ fn sorted_property_sets(input: &DataFingerprintInput) -> Vec<(JsString, JsonValu
         .present()
         .map(|set| {
             let members = sorted_entries(&set.properties);
-            (set.name.clone(), set_to_json(&set.name, "properties", &members))
+            (set.name.clone(), set_to_json(&set.name, "properties", members))
         })
         .collect();
     sets.sort_by(|a, b| cmp_name_then_content((&a.0, &a.1), (&b.0, &b.1)));
@@ -196,7 +196,7 @@ fn sorted_quantity_sets(input: &DataFingerprintInput) -> Vec<(JsString, JsonValu
         .present()
         .map(|set| {
             let members = sorted_entries(&set.quantities);
-            (set.name.clone(), set_to_json(&set.name, "quantities", &members))
+            (set.name.clone(), set_to_json(&set.name, "quantities", members))
         })
         .collect();
     sets.sort_by(|a, b| cmp_name_then_content((&a.0, &a.1), (&b.0, &b.1)));

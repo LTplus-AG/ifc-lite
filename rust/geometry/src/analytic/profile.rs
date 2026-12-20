@@ -7,7 +7,7 @@
 use super::walk_error::WalkError;
 use super::{curve::CurveWalk, AnalyticCurveSegment, AnalyticPoint, AnalyticStatus};
 use crate::placement::Axis2Placement;
-use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcType};
+use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
 use serde::Serialize;
 use std::f64::consts::TAU;
 
@@ -95,9 +95,9 @@ fn extract_profile(
     let mut result = AnalyticProfile {
         profile_id: profile.id,
         ifc_type_name: profile.ifc_type.name().to_string(),
+        // Unsupported input still carries its original enum before type dispatch.
         profile_type: profile
-            .get(0)
-            .and_then(|value| value.as_enum())
+            .enum_at(slot::IfcProfileDef::PROFILE_TYPE.index())
             .map(str::to_owned),
         position_id: None,
         profile_position: None,
@@ -135,8 +135,8 @@ fn parse_profile(
     result.loops = match profile.ifc_type {
         IfcType::IfcRectangleProfileDef => {
             parse_profile_position(profile, decoder, result)?;
-            let x = positive(profile.get_float(3), "XDim")? / 2.0;
-            let y = positive(profile.get_float(4), "YDim")? / 2.0;
+            let x = positive(profile.real_at(slot::IfcRectangleProfileDef::X_DIM), "XDim")? / 2.0;
+            let y = positive(profile.real_at(slot::IfcRectangleProfileDef::Y_DIM), "YDim")? / 2.0;
             let points = [[-x, -y, 0.0], [x, -y, 0.0], [x, y, 0.0], [-x, y, 0.0]];
             vec![loop_from_segments(
                 ProfileLoopKind::Outer,
@@ -150,7 +150,7 @@ fn parse_profile(
         }
         IfcType::IfcCircleProfileDef => {
             parse_profile_position(profile, decoder, result)?;
-            let radius = positive(profile.get_float(3), "Radius")?;
+            let radius = positive(profile.real_at(slot::IfcCircleProfileDef::RADIUS), "Radius")?;
             vec![loop_from_segments(
                 ProfileLoopKind::Outer,
                 vec![AnalyticCurveSegment::Arc {
@@ -192,7 +192,10 @@ fn parse_profile_position(
     decoder: &mut EntityDecoder,
     result: &mut AnalyticProfile,
 ) -> Result<(), WalkError> {
-    let Some(position) = profile.get(2).filter(|value| !value.is_null()) else {
+    let Some(position) = profile
+        .attr(slot::IfcParameterizedProfileDef::POSITION)
+        .filter(|value| !value.is_null())
+    else {
         return Ok(());
     };
     let id = position
@@ -219,12 +222,14 @@ fn arbitrary_loops(
     profile: &DecodedEntity,
     decoder: &mut EntityDecoder,
 ) -> Result<Vec<AnalyticProfileLoop>, WalkError> {
-    let outer = profile.get_ref(2).ok_or("missing OuterCurve")?;
+    let outer = profile
+        .ref_at(slot::IfcArbitraryClosedProfileDef::OUTER_CURVE)
+        .ok_or("missing OuterCurve")?;
     let mut loops = vec![curve_loop(outer, ProfileLoopKind::Outer, decoder)?];
     let mut emitted_segments = loops[0].segments.len();
     if profile.ifc_type == IfcType::IfcArbitraryProfileDefWithVoids {
         let references = profile
-            .get(3)
+            .attr(slot::IfcArbitraryProfileDefWithVoids::INNER_CURVES)
             .and_then(|value| value.as_list())
             .ok_or("missing or malformed InnerCurves")?;
         if references.len() > MAX_LOOPS {

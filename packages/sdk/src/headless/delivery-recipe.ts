@@ -40,7 +40,7 @@ import { readFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 
 /** The recipe fields as declared in the JSON file (paths not yet resolved). */
-export interface DeliveryRecipe {
+interface DeliveryRecipe {
   models: string[];
   structural: boolean;
   ids: string[];

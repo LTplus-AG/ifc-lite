@@ -5,7 +5,10 @@
 //! Fast STEP list decoding into caller-owned scratch (#3988). The owned-return
 //! accessors use the same fill routines; only scratch ownership differs.
 
-use super::{parse_cartesian_point_inline, EntityDecoder};
+use super::{
+    extract_cartesian_point_entity, extract_ref_list_entity, parse_cartesian_point_inline,
+    EntityDecoder,
+};
 use crate::parser::StepRecord;
 
 impl EntityDecoder<'_> {
@@ -26,6 +29,11 @@ impl EntityDecoder<'_> {
     pub fn get_entity_ref_list_fast_into(&mut self, entity_id: u32, ids: &mut Vec<u32>) -> Option<()> {
         // Pattern: IFCTYPE((#id1,#id2,...)); or IFCTYPE((#id1,#id2,...),other);
         ids.clear();
+        if self.cache_provenance.is_some() {
+            if let Some(res) = self.try_entity_ref_list_override_into(entity_id, ids) {
+                return res;
+            }
+        }
         ids.reserve(32);
         StepRecord::parse(self.get_raw_bytes(entity_id)?)?.ref_list_at(0, ids)?;
         if ids.is_empty() {
@@ -52,10 +60,25 @@ impl EntityDecoder<'_> {
         &mut self, entity_id: u32, coords: &mut Vec<(f64, f64, f64)>,
     ) -> Option<()> {
         coords.clear();
+        if self.cache_provenance.is_some() {
+            if let Some(res) = self.try_polyloop_coords_with_overrides_into(entity_id, coords) {
+                return res;
+            }
+        }
         // Builds the index once and refuses a span outside the content (#4697).
-        let bytes = self.get_raw_bytes(entity_id)?;
-        let index = self.entity_index.as_ref()?;
+        let index = match self.entity_index.as_ref() {
+            Some(index) => index,
+            None => {
+                self.build_index();
+                self.entity_index.as_ref()?
+            }
+        };
         let bytes_full = self.content;
+        let Some((start, end)) = index.lookup(entity_id) else {
+            self.note_missing(entity_id);
+            return None;
+        };
+        let bytes = bytes_full.get(start..end)?;
 
         // IFCPOLYLOOP((#id1,#id2,#id3,...)); every item must be one reference
         // that names a point, or the whole loop is refused.
@@ -94,6 +117,100 @@ impl EntityDecoder<'_> {
             None
         }
     }
+
+    #[cold]
+    #[inline(never)]
+    fn try_entity_ref_list_override_into(
+        &self,
+        entity_id: u32,
+        ids: &mut Vec<u32>,
+    ) -> Option<Option<()>> {
+        if !self.is_injected_override_slow(entity_id) {
+            return None;
+        }
+        Some(self.cache.get(&entity_id).and_then(|e| extract_ref_list_entity(e, ids)))
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn try_polyloop_coords_with_overrides_into(
+        &mut self,
+        entity_id: u32,
+        coords: &mut Vec<(f64, f64, f64)>,
+    ) -> Option<Option<()>> {
+        if !self.has_injected_overrides_slow() {
+            return None;
+        }
+        let mut point_ids = Vec::with_capacity(8);
+        if self.is_injected_override_slow(entity_id) {
+            let Some(entity) = self.cache.get(&entity_id) else {
+                return Some(None);
+            };
+            if entity.ifc_type != crate::IfcType::IfcPolyLoop
+                || extract_ref_list_entity(entity, &mut point_ids).is_none()
+            {
+                return Some(None);
+            }
+        } else {
+            let Some(bytes) = self.get_raw_bytes(entity_id) else {
+                return Some(None);
+            };
+            if StepRecord::parse(bytes).and_then(|r| r.ref_list_at(0, &mut point_ids)).is_none() {
+                return Some(None);
+            }
+        }
+        if point_ids.iter().any(|&pid| !self.is_injected_override_slow(pid)) {
+            self.build_index();
+        }
+        coords.reserve(point_ids.len());
+        for point_id in point_ids {
+            if let Some(&coord) = self.point_cache.get(&point_id) {
+                self.point_cache_hits += 1;
+                coords.push(coord);
+                continue;
+            }
+            let coord = if self.is_injected_override_slow(point_id) {
+                self.cache
+                    .get(&point_id)
+                    .and_then(|entity| extract_cartesian_point_entity(entity))
+            } else {
+                let Some(index) = self.entity_index.as_ref() else {
+                    coords.clear();
+                    return Some(None);
+                };
+                match index
+                    .lookup(point_id)
+                    .and_then(|(start, end)| self.content.get(start..end))
+                    .and_then(parse_cartesian_point_inline)
+                {
+                    Some(c) => Some(c),
+                    None => {
+                        if let Some(sink) = self
+                            .sparse_misses
+                            .as_deref()
+                            .filter(|_| index.lookup(point_id).is_none())
+                        {
+                            sink.record_miss(point_id);
+                        }
+                        None
+                    }
+                }
+            };
+            let Some(coord) = coord else {
+                coords.clear();
+                return Some(None);
+            };
+            self.point_cache_misses += 1;
+            self.point_cache.insert(point_id, coord);
+            coords.push(coord);
+        }
+        if coords.len() >= 3 {
+            Some(Some(()))
+        } else {
+            coords.clear();
+            Some(None)
+        }
+    }
 }
 
 impl EntityDecoder<'_> {
@@ -106,7 +223,10 @@ impl EntityDecoder<'_> {
     pub fn polyloop_refusal(&mut self, loop_id: u32) -> Option<crate::Error> {
         for point_id in self.get_polyloop_point_ids_fast(loop_id)? {
             let Ok(point) = self.decode_by_id_lossless(point_id) else { continue };
-            let holds_overflow = point.get(0).and_then(|a| a.as_list()).is_some_and(|coords| {
+            let holds_overflow = point
+                .get(crate::slot::IfcCartesianPoint::COORDINATES.index())
+                .and_then(|a| a.as_list())
+                .is_some_and(|coords| {
                 coords.iter().any(|v| v.as_float().is_some_and(|f| !f.is_finite()))
             });
             if holds_overflow {
@@ -125,14 +245,12 @@ impl EntityDecoder<'_> {
     /// caller that decodes a face only to learn whether it is an
     /// `IfcAdvancedFace` may skip that decode on `true`. The skipped decode would
     /// only have filled the entity memo. `false` for anything else (a comment,
-    /// another keyword or spelling, an empty list) and for an id this decoder
-    /// already holds decoded, whose memo the decode would have returned: those
-    /// decode as before.
+    /// another keyword or spelling, an empty list) and conservatively for any id
+    /// present in this decoder's entity cache, so callers fall back to `decode_by_id`.
     ///
     /// The record must also DECLARE `id`. Under a supplied index that maps `id`
-    /// onto a record declaring another id, the decode answers from that other
-    /// id's memo (`decode_at`), so only when the two ids agree is the memo slot
-    /// the decode would consult the one checked empty here.
+    /// onto a record declaring another id, returning `false` keeps the fast path
+    /// conservative and delegates to `decode_by_id`.
     pub fn is_plain_face(&mut self, id: u32) -> bool {
         !self.cache.contains_key(&id) && self.get_raw_bytes(id).and_then(plain_face_declared_id) == Some(id)
     }
@@ -190,22 +308,30 @@ mod plain_face_tests {
     /// The byte proof behind skipping a face decode: every record it accepts
     /// decodes, uncached, to an `IfcFace`; every variant it refuses still decodes
     /// (or fails) exactly as before because the caller then decodes it.
-    /// Independent review (#9632): with a supplied index that maps a requested
-    /// id onto a record DECLARING another id, `decode_by_id` answers from the
-    /// memo of the declared id (`decode_at`). The proof must never disagree:
-    /// here `#2` is memoised as an `IfcAdvancedFace` while id 9 is indexed onto
-    /// a plain-looking `#2=IFCFACE((#10));` record.
+    /// Independent review (#9632) + #13690: under a supplied index that maps a
+    /// requested id onto a record declaring another id, `is_plain_face` stays
+    /// conservative (`false`), and `decode_by_id` decodes the indexed span
+    /// rather than returning a different span's cached entry for the declared id.
+    /// An injected cache override for the requested id itself still defers to
+    /// the memo.
     #[test]
     fn plain_face_proof_must_preserve_parsed_id_cache_precedence() {
         let source = "#2=IFCADVANCEDFACE((#10),#99,.T.);#2=IFCFACE((#10));";
         let split = source.find(';').unwrap() + 1;
         let mut decoder = EntityDecoder::new(source);
-        decoder.decode_at(0, split).unwrap();
+        let advanced = decoder.decode_at(0, split).unwrap();
         let mut index = crate::EntityIndex::default();
         index.insert(9, (split, source.len()));
         decoder.set_entity_index(std::sync::Arc::new(index));
         assert!(decoder.get_cached(9).is_none());
-        assert!(!decoder.is_plain_face(9), "the proof must defer to the declared id's memo");
+        assert!(!decoder.is_plain_face(9), "mismatched declared id stays conservative");
+        assert_eq!(decoder.decode_by_id(9).unwrap().ifc_type, crate::IfcType::IfcFace);
+
+        // An injected memo entry for the requested id itself still takes precedence.
+        let mut injected = rustc_hash::FxHashMap::default();
+        injected.insert(9, std::sync::Arc::new(advanced));
+        decoder.inject_shared_cache(&injected);
+        assert!(!decoder.is_plain_face(9), "the proof must defer to the requested id's memo");
         assert_eq!(decoder.decode_by_id(9).unwrap().ifc_type, crate::IfcType::IfcAdvancedFace);
     }
 

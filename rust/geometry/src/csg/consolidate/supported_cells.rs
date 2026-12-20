@@ -12,7 +12,8 @@ use std::collections::BTreeMap;
 type Bucket = (i64, i64, i64, i64);
 type Point = [u64; 3];
 type Cell = [Point; 3];
-fn point_key(p: &Point3<f64>) -> Point {
+/// Exact bit key of a point, with `-0.0` folded onto `0.0`.
+pub(super) fn point_key(p: &Point3<f64>) -> Point {
     [p.x, p.y, p.z].map(|v| if v == 0.0 { 0 } else { v.to_bits() })
 }
 pub(super) fn cell_key(t: &[Point3<f64>; 3]) -> Cell {
@@ -47,10 +48,12 @@ pub(super) fn find_with_policy(buckets: &BTreeMap<Bucket, Vec<PlaneTri>>, preser
         .iter()
         .flat_map(|(&key, ts)| ts.iter().map(move |t| (key, t)))
         .collect::<Vec<_>>();
-    let needles = faces
-        .iter()
-        .map(|(_, t)| tri_is_needle(&t.v))
-        .collect::<Vec<_>>();
+    // Without a needle the scan above already answered every cell.
+    let needles = if has_needle {
+        faces.iter().map(|(_, t)| tri_is_needle(&t.v)).collect::<Vec<_>>()
+    } else {
+        vec![false; faces.len()]
+    };
     let mut out = Supported::default();
     // These tables only answer lookups; source/output traversal keeps the
     // caller's ordered bucket map and the original triangle/edge order.
@@ -94,6 +97,10 @@ pub(super) fn find_with_policy(buckets: &BTreeMap<Bucket, Vec<PlaneTri>>, preser
             out.fold_support_buckets.extend(neighbors.map(|j| faces[j].0));
         }
     }
+    // Adjacent folds, and the anchored pair of one fold, share support
+    // buckets; keep each once, first occurrence first.
+    let mut seen = FxHashSet::default();
+    out.fold_support_buckets.retain(|key| seen.insert(*key));
     out.buckets.extend(folded.iter().copied());
     out.buckets.extend(out.fold_support_buckets.iter().copied());
     out.folded_buckets = folded;
@@ -181,16 +188,16 @@ fn retain_supported_patches(
     }
 }
 
+/// The healthy cell across edge `a`-`b` from `own`, given that edge's two
+/// `incident` uses.
 fn healthy_neighbor(
     own: usize,
     a: Point,
     b: Point,
+    incident: &[(usize, bool)],
     needles: &[bool],
-    edges: &FxHashMap<(Point, Point), Vec<(usize, bool)>>,
 ) -> Option<usize> {
     if a == b { return None; }
-    let incident = edges.get(&(a.min(b), a.max(b)))?;
-    if incident.len() != 2 { return None; }
     let &(j, forward) = incident.iter().find(|&&(j, _)| j != own)?;
     (forward != (a < b) && !needles[j]).then_some(j)
 }
@@ -240,7 +247,7 @@ fn supported_fold_neighbors(
         if incident.len() != 2 || incident.iter().filter(|&&(j, _)| j == own).count() != 1 {
             return None;
         }
-        let j = healthy_neighbor(own, a, b, needles, edges)?;
+        let j = healthy_neighbor(own, a, b, incident, needles)?;
         if j == first || j == first + 1 || faces[j].0 == key {
             return None;
         }
@@ -323,37 +330,43 @@ pub(super) fn nonoverlapping(tris: &[PlaneTri]) -> bool {
     {
         return false;
     }
-    let n = tris[0].normal.map(f64::abs);
-    let (x, y) = if n.x >= n.y && n.x >= n.z {
-        (1, 2)
-    } else if n.y >= n.z {
-        (2, 0)
-    } else {
-        (0, 1)
-    };
-    let project = |t: &PlaneTri| t.v.map(|p| [p[x], p[y]]);
+    let (x, y) = projection_axes(&tris[0].normal);
     let orient = crate::math::geom2d::orientation;
-    for (i, a) in tris.iter().enumerate() {
-        let a = project(a);
-        let wa = orient(a[0], a[1], a[2]);
-        if wa == 0 {
+    // Project and orient each cell once, not once per pair. Any degenerate
+    // cell fails the certificate whichever pair it would first appear in.
+    let mut projected = Vec::with_capacity(tris.len());
+    for t in tris {
+        let p = t.v.map(|p| [p[x], p[y]]);
+        let w = orient(p[0], p[1], p[2]);
+        if w == 0 {
             return false;
         }
-        for b in &tris[i + 1..] {
-            let b = project(b);
-            let wb = orient(b[0], b[1], b[2]);
-            if wb == 0 {
-                return false;
-            }
-            let separated = |a: [[f64; 2]; 3], b: [[f64; 2]; 3], w: i32| {
-                (0..3).any(|k| b.iter().all(|&p| orient(a[k], a[(k + 1) % 3], p) != w))
-            };
-            if !separated(a, b, wa) && !separated(b, a, wb) {
+        projected.push((p, w));
+    }
+    let separated = |a: &[[f64; 2]; 3], b: &[[f64; 2]; 3], w: i32| {
+        (0..3).any(|k| b.iter().all(|&p| orient(a[k], a[(k + 1) % 3], p) != w))
+    };
+    for (i, (a, wa)) in projected.iter().enumerate() {
+        for (b, wb) in &projected[i + 1..] {
+            if !separated(a, b, *wa) && !separated(b, a, *wb) {
                 return false;
             }
         }
     }
     true
+}
+
+/// The two coordinates kept when projecting a plane with this normal along
+/// its dominant axis, in the order that keeps a positive normal's winding.
+pub(super) fn projection_axes(normal: &Vector3<f64>) -> (usize, usize) {
+    let n = normal.map(f64::abs);
+    if n.x >= n.y && n.x >= n.z {
+        (1, 2)
+    } else if n.y >= n.z {
+        (2, 0)
+    } else {
+        (0, 1)
+    }
 }
 #[cfg(test)]
 #[path = "supported_cells_tests.rs"]

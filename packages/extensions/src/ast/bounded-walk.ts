@@ -148,11 +148,6 @@ export function walkBounded(
 ): BoundedWalkResult {
   if (!isAstNode(root)) return { depthExceeded: false, unwalkableTypes: [] };
 
-  const baseVisitor = walk.base as unknown as Record<
-    string,
-    ((node: unknown, state: unknown, c: (child: unknown, state: unknown, override?: string) => void) => void) | undefined
-  >;
-
   const stack: Frame[] = [{ node: root, depth: 0, expanded: false }];
   const unwalkable = new Set<string>();
 
@@ -169,20 +164,9 @@ export function walkBounded(
       return { depthExceeded: true, unwalkableTypes: [...unwalkable] };
     }
 
-    const baseFn = baseVisitor[type];
-    if (!baseFn) {
-      // No base for this type: we cannot enumerate its children, so its
-      // whole subtree goes uninspected. Report the node itself and keep
-      // walking its siblings — the rest of the tree is still worth
-      // scanning — but record the type so the caller fails instead of
-      // reading the visitor's silence as "nothing found".
-      unwalkable.add(type);
-      visit(frame.node, type);
-      continue;
-    }
-
     const children: Frame[] = [];
-    baseFn(frame.node, null, (child, _state, override) => {
+    // Dynamic lookup against acorn-walk's base visitor table without an unchecked cast.
+    const walked = invokeBaseVisitor(type, frame.node, (child, _state, override) => {
       if (!isAstNode(child)) return;
       children.push({
         node: child,
@@ -194,6 +178,16 @@ export function walkBounded(
         expanded: false,
       });
     });
+    if (!walked) {
+      // No base for this type: we cannot enumerate its children, so its
+      // whole subtree goes uninspected. Report the node itself and keep
+      // walking its siblings — the rest of the tree is still worth
+      // scanning — but record the type so the caller fails instead of
+      // reading the visitor's silence as "nothing found".
+      unwalkable.add(type);
+      visit(frame.node, type);
+      continue;
+    }
 
     // Report-after-children, matching walk.simple's post-order: push
     // the report frame first so it pops last, then the children in
@@ -205,4 +199,16 @@ export function walkBounded(
   }
 
   return { depthExceeded: false, unwalkableTypes: [...unwalkable] };
+}
+
+function invokeBaseVisitor(
+  type: string,
+  node: unknown,
+  onChild: (child: unknown, state: unknown, override?: string) => void,
+): boolean {
+  if (!Object.prototype.hasOwnProperty.call(walk.base, type)) return false;
+  const baseFn: unknown = Reflect.get(walk.base, type);
+  if (typeof baseFn !== 'function') return false;
+  Reflect.apply(baseFn, walk.base, [node, null, onChild]);
+  return true;
 }

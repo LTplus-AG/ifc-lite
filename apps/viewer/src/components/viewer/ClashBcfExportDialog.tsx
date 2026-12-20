@@ -15,6 +15,9 @@
 
 import { useCallback, useId, useMemo, useState } from 'react';
 import { Download, Crosshair, ArrowRight, Camera, Layers } from 'lucide-react';
+import { SEVERITY, SEVERITY_ORDER } from '@/components/viewer/clash/severity';
+import { PlainButton } from '@/components/ui/plain-button';
+import { Input } from '@/components/ui/input';
 import { Spinner } from '@/components/ui/spinner';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
@@ -59,13 +62,6 @@ interface ClashBcfExportDialogProps {
   scopeIds: ClashBcfScopeIds;
 }
 
-const SEVERITIES: { key: ClashSeverity; labelKey: TranslationKey; color: string }[] = [
-  { key: 'critical', labelKey: 'clashPanel.severity.critical', color: '#f7768e' },
-  { key: 'major', labelKey: 'clashPanel.severity.major', color: '#ff9e64' },
-  { key: 'minor', labelKey: 'clashPanel.severity.minor', color: '#e0af68' },
-  { key: 'info', labelKey: 'clashPanel.severity.info', color: '#7aa2f7' },
-];
-
 const GROUPINGS: { key: ClashBcfGroupBy; labelKey: TranslationKey; hintKey: TranslationKey }[] = [
   { key: 'cluster', labelKey: 'clashTools.bcfExport.groupCluster', hintKey: 'clashTools.bcfExport.groupClusterHint' },
   { key: 'rule', labelKey: 'clashTools.bcfExport.groupRule', hintKey: 'clashTools.bcfExport.groupRuleHint' },
@@ -75,7 +71,7 @@ const GROUPINGS: { key: ClashBcfGroupBy; labelKey: TranslationKey; hintKey: Tran
 
 const DEFAULT_CONFIG: ClashBcfConfig = {
   groupBy: 'cluster',
-  severities: ['critical', 'major', 'minor', 'info'],
+  severities: [...SEVERITY_ORDER],
   includeSnapshots: false,
   maxTopics: 500,
 };
@@ -127,7 +123,7 @@ export function ClashBcfExportDialog({ open, onOpenChange: setOpen, scope, onSco
       setExporting(false);
       setProgress(null);
     }
-  }, [config, exportBcf, preview.topics, t]);
+  }, [config, exportBcf, preview.topics, setOpen, t]);
 
   // The snapshot loop drives the live renderer (camera + isolation), and there's
   // no UI to resume into if the dialog vanishes mid-export.
@@ -135,10 +131,10 @@ export function ClashBcfExportDialog({ open, onOpenChange: setOpen, scope, onSco
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent className="sm:max-w-[460px] overflow-hidden">
+      <DialogContent className="sm:max-w-md overflow-hidden">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
-            <Crosshair className="h-4 w-4 text-[#f7768e]" />
+            <Crosshair className="h-4 w-4" />
             {t('clashTools.bcfExport.dialogTitle')}
           </DialogTitle>
           <DialogDescription>
@@ -146,7 +142,7 @@ export function ClashBcfExportDialog({ open, onOpenChange: setOpen, scope, onSco
           </DialogDescription>
         </DialogHeader>
 
-        <div className="grid gap-4 py-1 max-h-[62vh] overflow-y-auto pr-1">
+        <div className="grid gap-4 py-1 max-h-dialog-body overflow-y-auto pr-1">
           {/* Which findings: pinned at open, so a later filter change cannot alter this export. */}
           <ScopeControl
             value={scope}
@@ -181,24 +177,25 @@ export function ClashBcfExportDialog({ open, onOpenChange: setOpen, scope, onSco
               {t('clashTools.bcfExport.severitiesLabel')}
             </Label>
             <div className="flex flex-wrap gap-1.5">
-              {SEVERITIES.map((s) => {
-                const on = config.severities.includes(s.key);
-                const count = bySeverity?.[s.key] ?? 0;
+              {SEVERITY_ORDER.map((key) => {
+                const { labelKey, color } = SEVERITY[key];
+                const on = config.severities.includes(key);
+                const count = bySeverity?.[key] ?? 0;
                 return (
-                  <button
-                    key={s.key}
-                    type="button"
-                    onClick={() => toggleSeverity(s.key)}
+                  <PlainButton
+                    key={key}
+                    aria-pressed={on}
+                    onClick={() => toggleSeverity(key)}
                     className={cn(
-                      'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition-colors',
+                      'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs',
                       on ? 'border-transparent text-foreground' : 'border-border text-muted-foreground opacity-60 hover:opacity-100',
                     )}
-                    style={on ? { background: `${s.color}1f`, borderColor: `${s.color}66` } : undefined}
+                    style={on ? { background: `${color}1f`, borderColor: `${color}66` } : undefined}
                   >
-                    <span className="h-2 w-2 rounded-full" style={{ background: s.color }} />
-                    {t(s.labelKey)}
+                    <span className="h-2 w-2 rounded-full" style={{ background: color }} />
+                    {t(labelKey)}
                     <span className="tabular-nums opacity-70">{count}</span>
-                  </button>
+                  </PlainButton>
                 );
               })}
             </div>
@@ -212,7 +209,7 @@ export function ClashBcfExportDialog({ open, onOpenChange: setOpen, scope, onSco
             </div>
             <ArrowRight className="h-4 w-4 text-muted-foreground shrink-0" />
             <div className="text-center">
-              <div className="text-2xl font-semibold tabular-nums leading-none text-[#f7768e]">{preview.topics}</div>
+              <div className="text-2xl font-semibold tabular-nums leading-none">{preview.topics}</div>
               <div className="mt-1 text-2xs uppercase tracking-wide text-muted-foreground">
                 {t('clashTools.bcfExport.topicsLabel', { count: preview.topics })}
               </div>
@@ -222,14 +219,14 @@ export function ClashBcfExportDialog({ open, onOpenChange: setOpen, scope, onSco
           {/* Cap + status note */}
           <div className="space-y-1.5">
             <Label htmlFor={maxTopicsId} className="text-2xs uppercase tracking-wide text-muted-foreground">{t('clashTools.bcfExport.maxTopicsLabel')}</Label>
-            <input
+            <Input
               id={maxTopicsId}
               type="number"
               min={1}
               step={50}
               value={config.maxTopics}
               onChange={(e) => setConfig((p) => ({ ...p, maxTopics: Math.max(1, Number(e.target.value) || 1) }))}
-              className="h-8 w-full rounded-md border border-border bg-transparent px-2.5 text-sm tabular-nums"
+              className="h-8 px-2.5 tabular-nums"
             />
             <p className="text-xs text-muted-foreground leading-snug">
               {t('clashTools.bcfExport.topicStatusNote')}

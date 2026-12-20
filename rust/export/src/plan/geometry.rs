@@ -27,7 +27,7 @@ use crate::step_ids::IdAllocator;
 
 use super::attrs::attribute_index;
 use super::index::FileIndex;
-use super::tessellation::{body_shape, find_body_context, mesh_item, synthesize_context, validate_colour, validate_mesh, Emit};
+use super::tessellation::{body_shape, context_owner, find_body_context, mesh_item, synthesize_context, validate_colour, validate_mesh, ContextOwner, Emit};
 use super::types::GeometryPatch;
 
 /// The body context every geometry patch in one plan writes into: found once,
@@ -35,9 +35,10 @@ use super::types::GeometryPatch;
 #[derive(Default)]
 pub(crate) struct BodyContext {
     chosen: Option<u32>,
-    /// Set when [`resolve_geometry`] created the context; the caller attaches
-    /// it to the project.
-    pub(crate) synthesized: Option<u32>,
+    /// Set when [`resolve_geometry`] created the context, with the project
+    /// that lists it; the caller attaches it there. A file with no live
+    /// project gets no context: the patch is refused instead.
+    pub(crate) synthesized: Option<(u32, ContextOwner)>,
 }
 
 impl BodyContext {
@@ -90,14 +91,15 @@ pub(crate) fn resolve_geometry(
     let (ctx, synthesized) = match context.chosen {
         Some(ctx) => (ctx, None),
         None => {
+            let owner = context_owner(index, schema, removed)?;
             let ctx = synthesize_context(&mut emit)?;
-            (ctx, Some(ctx))
+            (ctx, Some((ctx, owner)))
         }
     };
     let (item, rep_type) = mesh_item(&mut emit, &patch.mesh)?;
     let shape = body_shape(&mut emit, ctx, &[item], rep_type, patch.colour.as_ref())?;
-    if synthesized.is_some() {
-        context.chosen = synthesized;
+    if let Some((ctx, _)) = synthesized {
+        context.chosen = Some(ctx);
         context.synthesized = synthesized;
     }
 

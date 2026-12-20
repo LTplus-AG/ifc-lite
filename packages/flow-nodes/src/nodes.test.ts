@@ -267,6 +267,16 @@ describe('table.readCsv / table.writeCsv', () => {
     expect(out.text).toBe('GlobalId,FireRating,IsExternal\nW1,60,true\nW2,,false\nW3,90,true\n');
   });
 
+  it('opens a quoted cell after spaces and fails on a quote that never closes (#13761)', async () => {
+    const readReg = registry.get('table.readCsv')!;
+    const read = async (text: string) => (await readReg.run(testCtx(), { text }, { delimiter: ',' })) as { table: Table; problems: string[] };
+
+    const spaced = await read('GlobalId,Note\nW1, "a,b"\n');
+    expect(spaced.table.rows).toEqual([{ GlobalId: 'W1', Note: 'a,b' }]);
+    expect(spaced.problems).toEqual([]);
+    await expect(async () => read('GlobalId,Note\nW1,"oops\nW2,ok\n')).rejects.toThrow(/unclosed/i);
+  });
+
   it('escapes CWE-1236 formula-injection triggers (=, +, -, @) in the actual output bytes', () => {
     const reg = registry.get('table.writeCsv')!;
     const table: Table = {

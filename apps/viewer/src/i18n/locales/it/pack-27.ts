@@ -7,6 +7,7 @@ import type { Catalogue } from '../../registry';
 export const pack27It = {
   'layersPanel.checkEvidence.loading': 'Recupero delle evidenze…',
   'layersPanel.checkEvidence.offline': 'Connetti un server di collaborazione per recuperare le evidenze.',
+  'layersPanel.registryUnavailable': 'Il registro dei livelli non è disponibile.',
   'layersPanel.checkEvidence.missing': 'Evidenze non presenti nel registro (l’impronta resta verificabile).',
   'layersPanel.checkEvidence.summary': {
     one: '{failed}/{total} specifiche non superate, {count} esito negativo per entità',

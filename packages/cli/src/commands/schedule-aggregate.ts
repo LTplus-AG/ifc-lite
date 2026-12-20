@@ -28,7 +28,7 @@ import type { ScheduleColumn } from './schedule-columns.js';
 import type { ScheduleRow } from './schedule-render.js';
 import { cellToNumber, cellCanonicalKey, columnMode, type CellMode, type GroupKey } from './schedule-group.js';
 
-export type SubtotalMode = 'count' | NumericAggMode;
+type SubtotalMode = 'count' | NumericAggMode;
 
 /** One parsed `--subtotals` aggregation. `header`/`index` are null for `count`. */
 export interface SubtotalAgg {

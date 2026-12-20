@@ -2,7 +2,11 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { solarReviewDe } from './de/solar-review';
 import type { Catalogue } from '../registry';
+import { paramDefinitionDe } from './de/param-definition';
+import { productEditorDe } from './de/product-editor';
+import { ifcrenderDe } from './de/ifcrender';
 import { pack01De } from './de/pack-01';
 import { pack02De } from './de/pack-02';
 import { appearanceWorkflowsDe } from './de/appearance-workflows';
@@ -46,6 +50,7 @@ import { pack37De } from './de/pack-37';
 import { pack38De } from './de/pack-38';
 import { pack39De } from './de/pack-39';
 import { storeyManagerDe } from './de/storey-manager';
+import { lcaPanelDe } from './de/lca-panel';
 import { pack40De } from './de/pack-40';
 import { pack41De } from './de/pack-41';
 import { pack42De } from './de/pack-42';
@@ -53,6 +58,9 @@ import { viewportLightingDe } from './de/viewport-lighting';
 import { pack43De } from './de/pack-43';
 
 export default {
+  ...solarReviewDe,
+  ...productEditorDe,
+  ...ifcrenderDe,
   ...pack01De,
   ...pack02De,
   ...appearanceWorkflowsDe,
@@ -96,9 +104,11 @@ export default {
   ...pack38De,
   ...pack39De,
   ...storeyManagerDe,
+  ...lcaPanelDe,
   ...pack40De,
   ...pack41De,
   ...pack42De,
   ...viewportLightingDe,
   ...pack43De,
+  ...paramDefinitionDe,
 } satisfies Catalogue;

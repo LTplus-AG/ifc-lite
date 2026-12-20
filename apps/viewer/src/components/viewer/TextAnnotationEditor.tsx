@@ -10,6 +10,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { TextAnnotation2D } from '@/store/slices/drawing2DSlice';
 import { useTranslation } from '@/i18n';
+import { Textarea } from '@/components/ui/textarea';
 
 interface TextAnnotationEditorProps {
   /** The text annotation being edited */
@@ -92,7 +93,7 @@ export function TextAnnotationEditor({
       onMouseDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
     >
-      <textarea
+      <Textarea
         ref={textareaRef}
         value={text}
         onChange={(e) => setText(e.target.value)}
@@ -100,7 +101,7 @@ export function TextAnnotationEditor({
         onBlur={handleBlur}
         placeholder={t('textAnnotationEditor.placeholder')}
         aria-label={t('textAnnotationEditor.inputLabel')}
-        className="min-w-[120px] max-w-[300px] min-h-[32px] px-2 py-1 text-sm border-2 border-blue-500 rounded resize shadow-lg outline-none"
+        className="min-h-8 w-auto min-w-30 max-w-75 resize rounded border-2 border-line-strong px-2 py-1 shadow-lg placeholder:text-current/50 focus-visible:ring-0"
         rows={2}
         style={{
           fontSize: annotation.fontSize,

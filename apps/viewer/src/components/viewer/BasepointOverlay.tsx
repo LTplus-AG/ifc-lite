@@ -20,14 +20,13 @@
  *
  * Before the kernel this ran its own `requestAnimationFrame` +
  * `Camera.projectToScreen` poll (unconditional, every frame, forever) and
- * built the marker SVG by hand via `svg.innerHTML`. `Pin`'s `fill` override
- * carries the per-model status colour (data, not a theme token — roadmap
- * §3), same pattern `PeerPresenceLayer` uses for a collab peer's colour.
+ * built the marker SVG by hand via `svg.innerHTML`. `Pin`'s `status` and
+ * overlay semantic classes style each marker using the shared overlay tokens.
  */
 
 import { useEffect, useMemo, useState } from 'react';
 import { useViewerStore } from '@/store';
-import { Pin, WorldLabel } from '@/components/viewport-ui/scene';
+import { Pin, WorldLabel, type PinStatus } from '@/components/viewport-ui/scene';
 import {
   computeIfcOriginViewerPosition,
   type IfcOriginPlacement,
@@ -45,13 +44,19 @@ interface BasepointDot {
   viewer: { x: number; y: number; z: number };
 }
 
-const STATUS_COLOUR: Record<NonNullable<FederatedModel['federationAlignmentStatus']> | 'none', string> = {
-  anchor: '#f59e0b', // amber
-  'same-crs': '#10b981', // emerald
-  reprojected: '#10b981', // emerald
-  identity: '#10b981', // emerald
-  failed: '#ef4444', // red
-  none: '#a1a1aa', // zinc
+interface BasepointAppearance {
+  pinStatus?: PinStatus;
+  pinClassName?: string;
+  labelClassName: string;
+}
+
+const STATUS_APPEARANCE: Record<NonNullable<FederatedModel['federationAlignmentStatus']> | 'none', BasepointAppearance> = {
+  anchor: { pinStatus: 'warn', labelClassName: 'text-status-warn' },
+  'same-crs': { pinStatus: 'ok', labelClassName: 'text-status-ok' },
+  reprojected: { pinStatus: 'ok', labelClassName: 'text-status-ok' },
+  identity: { pinStatus: 'ok', labelClassName: 'text-status-ok' },
+  failed: { pinStatus: 'danger', labelClassName: 'text-status-danger' },
+  none: { pinClassName: 'fill-overlay-ink-muted', labelClassName: 'text-overlay-ink-muted' },
 };
 
 export function BasepointOverlay() {
@@ -59,8 +64,6 @@ export function BasepointOverlay() {
   const models = useViewerStore((s) => s.models);
   const anchorModelIdOverride = useViewerStore((s) => s.anchorModelIdOverride);
   const georefMutations = useViewerStore((s) => s.georefMutations);
-  // Re-derive origins when any georef edit lands.
-  useViewerStore((s) => s.mutationVersion);
 
   const [dots, setDots] = useState<BasepointDot[]>([]);
 
@@ -68,7 +71,7 @@ export function BasepointOverlay() {
   // federation. A display label is not a CRS identity and must not become one
   // merely because a diagnostic overlay happened to read it.
   const anchorInput = useMemo((): { id: string | null; input: IfcOriginFrame | null } => {
-    const selection = findReferenceSpatialModel();
+    const selection = findReferenceSpatialModel({ models, anchorModelIdOverride, georefMutations });
     return selection ? { id: selection.modelId, input: selection.placement } : { id: null, input: null };
   }, [models, anchorModelIdOverride, georefMutations]);
 
@@ -91,7 +94,7 @@ export function BasepointOverlay() {
           georefMutations.get(modelId),
         );
         const modelInput: IfcOriginFrame = {
-          ...(ownPlacement ?? {}),
+          ...ownPlacement,
           coordinateInfo: model.geometryResult?.coordinateInfo,
           preAlignmentCoordinateInfo: model.preAlignment?.coordinateInfo,
         };
@@ -120,9 +123,9 @@ export function BasepointOverlay() {
   return (
     <>
       {dots.map((dot) => {
-        const colour = STATUS_COLOUR[dot.status ?? 'none'];
+        const appearance = STATUS_APPEARANCE[dot.status ?? 'none'];
         return (
-          <BasepointMarker key={dot.modelId} dot={dot} colour={colour} />
+          <BasepointMarker key={dot.modelId} dot={dot} appearance={appearance} />
         );
       })}
     </>
@@ -132,12 +135,17 @@ export function BasepointOverlay() {
 /** One model's origin marker + name label, kept as its own component so
  *  each dot owns a stable set of hook calls independent of how many other
  *  models are loaded. */
-function BasepointMarker({ dot, colour }: { dot: BasepointDot; colour: string }) {
+function BasepointMarker({ dot, appearance }: { dot: BasepointDot; appearance: BasepointAppearance }) {
   return (
     <>
-      <Pin worldPoint={dot.viewer} fill={colour} title={dot.modelName} />
+      <Pin
+        worldPoint={dot.viewer}
+        status={appearance.pinStatus}
+        className={appearance.pinClassName}
+        title={dot.modelName}
+      />
       <WorldLabel worldPoint={dot.viewer} offset={{ dx: 14, dy: -28 }}>
-        <span className="font-mono" style={{ color: colour }}>
+        <span className={`font-mono ${appearance.labelClassName}`}>
           {dot.modelName}
         </span>
       </WorldLabel>

@@ -45,9 +45,12 @@ fn axis_aligned_leaf_stays_closed_5635() {
     assert_frame_cut_keeps_leaf_closed(0.0);
 }
 
+/// One plan angle end to end through `process_geometry`. The sweep over every
+/// plan angle in BOTH vertex frames runs once, in
+/// `issue_5739_local_frame_voided_wall.rs`, through the same production path
+/// (`produce_element_meshes`) with an explicit frame policy; repeating its
+/// world-frame half here re-ran eight identical 13-opening cuts.
 #[test]
 fn plan_rotated_leaf_stays_closed_5635() {
-    for deg in [-34.3, -12.0, 17.0, 29.0, 41.0, 61.0, 73.3, 133.0] {
-        assert_frame_cut_keeps_leaf_closed(deg);
-    }
+    assert_frame_cut_keeps_leaf_closed(-34.3);
 }

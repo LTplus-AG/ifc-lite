@@ -15,7 +15,7 @@ use super::quick_metadata::{
 };
 use crate::types::response::{QuickMetadataBootstrap, QuickMetadataEntitySummary};
 use ifc_lite_core::keyword_eq;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// Collects the bootstrap's inputs during the entity scan.
 pub(super) struct QuickCollector {
@@ -47,10 +47,11 @@ impl QuickCollector {
     /// relationship becomes a link; anything else is ignored.
     pub(super) fn observe(&mut self, content: &[u8], id: u32, type_name: &str, start: usize, end: usize) {
         // Case-insensitive check without allocating a new uppercase string.
+        // A reused express id keeps its last record, as the entity index
+        // and `element_summaries` do (#14048).
         if is_quick_spatial_type_ci(type_name) {
             self.nodes
-                .entry(id)
-                .or_insert_with(|| spatial_node_entry(&content[start..end], type_name, id));
+                .insert(id, spatial_node_entry(&content[start..end], type_name, id));
         } else if keyword_eq(type_name, "IFCRELAGGREGATES") {
             if let Some(link) = rel_links(&content[start..end], 4, 5) {
                 self.aggregate_links.push(link);
@@ -90,6 +91,10 @@ impl QuickCollector {
         } = self;
         // A refused unit has no metre scale; its elevation stays in file units.
         spatial_nodes.values_mut().for_each(|n| n.finish_elevation(length_unit_scale));
+        // `(parent, element)` rows already written: an element named twice
+        // under one structure, by one link or by containment and reference
+        // together, is one row and counts once in `element_count` (#14048).
+        let mut element_rows: HashSet<(u32, u32)> = HashSet::new();
         for (parent_id, child_ids) in quick_aggregate_links {
             if !spatial_nodes.contains_key(&parent_id) {
                 continue;
@@ -130,8 +135,10 @@ impl QuickCollector {
                     if let Some(child) = spatial_nodes.get_mut(&child_id) {
                         child.named_as_child = true;
                     }
-                } else if let Some(parent) = spatial_nodes.get_mut(&parent_id) {
-                    parent.elements.push(child_id);
+                } else if element_rows.insert((parent_id, child_id)) {
+                    if let Some(parent) = spatial_nodes.get_mut(&parent_id) {
+                        parent.elements.push(child_id);
+                    }
                 }
             }
         }
@@ -145,7 +152,7 @@ impl QuickCollector {
             for child_id in element_ids {
                 // A child that is itself a spatial node keeps the ownership it
                 // got from its IfcRelContainedInSpatialStructure/aggregate link.
-                if spatial_nodes.contains_key(&child_id) {
+                if spatial_nodes.contains_key(&child_id) || !element_rows.insert((parent_id, child_id)) {
                     continue;
                 }
                 if let Some(parent) = spatial_nodes.get_mut(&parent_id) {

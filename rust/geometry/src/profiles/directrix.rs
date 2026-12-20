@@ -14,7 +14,7 @@ mod gradient;
 pub(crate) use gradient::CurveMeasure;
 use crate::tessellation::TessellationQuality;
 use crate::{Error, Point3, Result, Vector3};
-use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcType};
+use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
 use std::f64::consts::TAU;
 
 // Relative parameter tolerance when mapping a trim window onto one segment.
@@ -113,11 +113,16 @@ impl ProfileProcessor {
         {
             return self.process_circle_3d(conic, decoder);
         }
+        let first_radius = if conic.ifc_type == IfcType::IfcEllipse {
+            slot::IfcEllipse::SEMI_AXIS1
+        } else {
+            slot::IfcCircle::RADIUS
+        };
         let radius = conic
-            .get_float(1)
+            .real_at(first_radius)
             .ok_or_else(|| Error::geometry("Conic missing radius".to_string()))?;
         let radius2 = if conic.ifc_type == IfcType::IfcEllipse {
-            conic.get_float(2).unwrap_or(radius)
+            conic.real_at(slot::IfcEllipse::SEMI_AXIS2).unwrap_or(radius)
         } else {
             radius
         };
@@ -147,8 +152,9 @@ impl ProfileProcessor {
         start_param: Option<f64>,
         end_param: Option<f64>,
     ) -> Result<Vec<Point3<f64>>> {
+        // This public sampler can be called without IFC type dispatch.
         let segments_attr = curve
-            .get(0)
+            .attr(slot::IfcCompositeCurve::SEGMENTS.index())
             .ok_or_else(|| Error::geometry("CompositeCurve missing Segments".to_string()))?;
         let segments = decoder.resolve_ref_list(segments_attr)?;
         if segments.is_empty() {
@@ -158,13 +164,18 @@ impl ProfileProcessor {
         let mut parts = Vec::with_capacity(segments.len());
         let mut spans_known = true;
         for segment in segments {
-            let parent_curve_attr = segment.get(2).ok_or_else(|| {
-                Error::geometry("CompositeCurveSegment missing ParentCurve".to_string())
-            })?;
+            // The list can contain malformed references or other segment types.
+            let parent_curve_attr = segment
+                .attr(slot::IfcCompositeCurveSegment::PARENT_CURVE.index())
+                .ok_or_else(|| {
+                    Error::geometry("CompositeCurveSegment missing ParentCurve".to_string())
+                })?;
             let parent_curve = decoder
                 .resolve_ref(parent_curve_attr)?
                 .ok_or_else(|| Error::geometry("Failed to resolve ParentCurve".to_string()))?;
-            let same_sense = segment.get_bool(1).unwrap_or(true);
+            let same_sense = segment
+                .logical_at(slot::IfcCompositeCurveSegment::SAME_SENSE.index())
+                .unwrap_or(true);
             // The analytic reader is stricter than the sampler (it rejects,
             // e.g., a negative radius the sampler still draws). A parent it
             // cannot read has no known span; it must not fail the solid.

@@ -21,7 +21,7 @@ it('reads real section boundaries and reports trailing tokens (#11560)', async (
 it('enforces OF UNIQUE on references by instance identity (#11560)', async () => {
   const points = '#1=IFCCARTESIANPOINT((0.,0.)); #2=IFCCARTESIANPOINT((1.,0.)); #3=IFCCARTESIANPOINT((0.,1.));';
   const report = await validateStepText(file(points + '#4=IFCPOLYLOOP((#1,#2,#1)); #5=IFCPOLYLOOP((#1,#2,#3));'));
-  expect(report.findings.some(f => f.instance === 4 && f.attribute?.includes('Polygon'))).toBe(true);
+  expect(report.findings.find(f => f.instance === 4 && f.attribute?.includes('Polygon'))?.message).toContain('OF UNIQUE IfcCartesianPoint');
   expect(report.findings.filter(f => f.instance === 5)).toEqual([]);
 });
 

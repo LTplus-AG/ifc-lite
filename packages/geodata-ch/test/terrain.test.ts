@@ -8,28 +8,32 @@ import type { BBox } from '../src/contracts.js';
 import type { StacItem } from '../src/stac.js';
 import { elevationGrid, selectTiles } from '../src/terrain.js';
 import { fixture, json, mockFetch, rangeResponse, testClient } from './helpers/mock-fetch.js';
-import { writeTiledGeoTiff, type GeoTiffLevel } from './helpers/tiled-geotiff.js';
+import { writeTiledGeoTiff } from './helpers/tiled-geotiff.js';
 
 /** The test terrain: an inclined plane, so bilinear interpolation of pixel-centre samples is exact. */
 const plane = (x: number, y: number): number => 500 + 0.01 * (x - 2_600_000) + 0.02 * (y - 1_199_000);
 
-/** A 1 km tile at 62.5 m (16 px) with a 125 m overview (8 px), values = `f` at pixel centres. */
-function tile(e: number, n: number, f: (x: number, y: number) => number, holes: Array<[number, number]> = []): ArrayBuffer {
-  const level = (px: number): GeoTiffLevel => {
-    const size = 1000 / px;
-    const values = new Float32Array(size * size);
-    for (let r = 0; r < size; r++) {
-      for (let c = 0; c < size; c++) values[r * size + c] = f(e + (c + 0.5) * px, n + 1000 - (r + 0.5) * px);
-    }
-    if (px === 62.5) for (const [c, r] of holes) values[r * size + c] = -9999;
-    return { width: size, height: size, values };
-  };
+/**
+ * A 1 km tile at 62.5 m (16 px), values = `f` at pixel centres, with a 125 m overview (8 px) built as
+ * swissALTI3D's are: nearest neighbour, each overview pixel the upper-left source pixel of its 2 × 2 block
+ * (live tiles at every level match this exactly, #13371).
+ */
+function tile(e: number, n: number, f: (x: number, y: number) => number, holes: Array<[number, number]> = [], px = 62.5): ArrayBuffer {
+  const size = 1000 / px;
+  const full = new Float32Array(size * size);
+  for (let r = 0; r < size; r++) {
+    for (let c = 0; c < size; c++) full[r * size + c] = f(e + (c + 0.5) * px, n + 1000 - (r + 0.5) * px);
+  }
+  for (const [c, r] of holes) full[r * size + c] = -9999;
+  const half = size / 2;
+  const overview = new Float32Array(half * half);
+  for (let r = 0; r < half; r++) for (let c = 0; c < half; c++) overview[r * half + c] = full[2 * r * size + 2 * c];
   return writeTiledGeoTiff({
-    levels: [level(62.5), level(125)],
-    tileSize: 16,
+    levels: [{ width: size, height: size, values: full }, { width: half, height: half, values: overview }],
+    tileSize: Math.min(128, size),
     originX: e,
     originY: n + 1000,
-    pixelSize: 62.5,
+    pixelSize: px,
     noData: -9999,
     epsg: 2056,
   });
@@ -126,7 +130,94 @@ describe('elevationGrid', () => {
     );
     const grid = await elevationGrid(testClient(server.fetch), BOX, { resolution: 250 });
     expect(grid.sources.every((s) => s.gsd === 125)).toBe(true);
-    expect(grid.values[0]).toBeCloseTo(plane(BOX.minX, BOX.maxY), 3);
+    // An overview pixel holds its upper-left source pixel, not its own centre: read as the centre, every
+    // node lands 31.25 m off on both axes, about 0.9 m on this plane (#13371).
+    expect(grid.noDataCount).toBe(0);
+    for (let row = 0; row < grid.height; row++) {
+      for (let col = 0; col < grid.width; col++) {
+        const x = grid.origin.x + col * grid.resolution;
+        const y = grid.origin.y - row * grid.resolution;
+        expect(grid.values[row * grid.width + col], `node ${x},${y}`).toBeCloseTo(plane(x, y), 3);
+      }
+    }
+  });
+
+  it('fetches the neighbouring tile an overview node near the edge reads from (#13371)', async () => {
+    const server = terrainServer(
+      {
+        'https://cog.test/swissalti3d_2025_2600-1199_2.tif': tile(2_600_000, 1_199_000, plane),
+        'https://cog.test/swissalti3d_2025_2601-1199_2.tif': tile(2_601_000, 1_199_000, plane),
+      },
+      [item(2025, 2600, 1199), item(2025, 2601, 1199)],
+    );
+    // At 125 m an overview sample sits 31.25 m in from its pixel's corner, so the east edge node at
+    // x = 2_600_950 reads the sample at 2_601_031.25, in tile 2601, 50 m past the box.
+    const edge: BBox = { minX: 2_600_200, minY: 1_199_200, maxX: 2_600_950, maxY: 1_199_825 };
+    const grid = await elevationGrid(testClient(server.fetch), edge, { resolution: 125 });
+    expect(grid.sources.map((s) => s.id).sort()).toEqual(['swissalti3d_2025_2600-1199', 'swissalti3d_2025_2601-1199']);
+    expect(grid.noDataCount).toBe(0);
+    const last = grid.width - 1;
+    expect(grid.values[last]).toBeCloseTo(plane(edge.maxX, edge.maxY), 3);
+  });
+
+  it('opens only the tiles the samples come from, however coarse the spacing (#13371)', async () => {
+    const far = 'https://cog.test/swissalti3d_2025_2601-1199_2.tif';
+    const server = terrainServer(
+      { 'https://cog.test/swissalti3d_2025_2600-1199_2.tif': tile(2_600_000, 1_199_000, plane), [far]: tile(2_601_000, 1_199_000, plane) },
+      [item(2025, 2600, 1199), item(2025, 2601, 1199)],
+    );
+    // 750 m spacing, 125 m level, every node on an overview sample (31.25 m in from a pixel corner), all in tile 2600.
+    const box: BBox = { minX: 2_600_031.25, minY: 1_199_218.75, maxX: 2_600_781.25, maxY: 1_199_968.75 };
+    const grid = await elevationGrid(testClient(server.fetch), box, { resolution: 750 });
+    expect(grid.noDataCount).toBe(0);
+    expect(grid.missingTiles).toEqual([]);
+    expect(grid.sources.map((s) => s.id)).toEqual(['swissalti3d_2025_2600-1199']);
+    expect(server.calls.some((u) => u.href === far)).toBe(false);
+  });
+
+  it('excludes zero-weight adjacent tiles when a single node lands on an overview sample near a tile edge (#13371)', async () => {
+    // Only sampled node (2_600_906.25, 1_199_093.75) is the bottom-right 125 m overview sample of 2600-1199,
+    // while bbox maxX/minY include a trailing partial step crossing into 2601-1199 / 2600-1198 without a node.
+    const box: BBox = { minX: 2_600_906.25, minY: 1_198_980, maxX: 2_601_010, maxY: 1_199_093.75 };
+    const ownUrl = 'https://cog.test/swissalti3d_2025_2600-1199_2.tif';
+
+    // Case A: adjacent tiles absent from STAC must not appear in missingTiles.
+    const serverA = terrainServer({ [ownUrl]: tile(2_600_000, 1_199_000, plane) }, [item(2025, 2600, 1199)]);
+    const gridA = await elevationGrid(testClient(serverA.fetch), box, { resolution: 125 });
+    expect(gridA.missingTiles).toEqual([]);
+    expect(gridA.noDataCount).toBe(0);
+    expect(gridA.values[0]).toBeCloseTo(plane(2_600_906.25, 1_199_093.75), 3);
+
+    // Case B: adjacent tiles listed before 2600-1199 in STAC with no COG served must neither hijack the probe nor fail.
+    const serverB = terrainServer(
+      { [ownUrl]: tile(2_600_000, 1_199_000, plane) },
+      [item(2025, 2601, 1199), item(2025, 2600, 1198), item(2025, 2600, 1199)],
+    );
+    const gridB = await elevationGrid(testClient(serverB.fetch), box, { resolution: 125 });
+    expect(gridB.missingTiles).toEqual([]);
+    expect(gridB.noDataCount).toBe(0);
+    expect(gridB.sources.map((s) => s.id)).toEqual(['swissalti3d_2025_2600-1199']);
+    expect(gridB.values[0]).toBeCloseTo(plane(2_600_906.25, 1_199_093.75), 3);
+    expect(serverB.calls.some((u) => u.href.includes('2601-1199') || u.href.includes('2600-1198'))).toBe(false);
+  });
+
+  it('does not probe an unserved northern tile for a single-node seam south of it (#13371)', async () => {
+    // Node (2_601_000, 1_199_999) sits on the 2600/2601 seam and on the northernmost 4 m overview sample
+    // of the 2 m tiles south of y = 1_200_000 (1_199_999 = 1_200_000 - 2 / 2); 2600-1200 has no weight.
+    const box: BBox = { minX: 2_601_000, minY: 1_199_998.5, maxX: 2_601_000.5, maxY: 1_199_999 };
+    const server = terrainServer(
+      {
+        'https://cog.test/swissalti3d_2025_2600-1199_2.tif': tile(2_600_000, 1_199_000, plane, [], 2),
+        'https://cog.test/swissalti3d_2025_2601-1199_2.tif': tile(2_601_000, 1_199_000, plane, [], 2),
+      },
+      [item(2025, 2600, 1200), item(2025, 2600, 1199), item(2025, 2601, 1199)],
+    );
+    const grid = await elevationGrid(testClient(server.fetch), box, { resolution: 4 });
+    expect(grid.missingTiles).toEqual([]);
+    expect(grid.noDataCount).toBe(0);
+    expect(grid.sources.map((s) => s.id).sort()).toEqual(['swissalti3d_2025_2600-1199', 'swissalti3d_2025_2601-1199']);
+    expect(grid.values[0]).toBeCloseTo(plane(2_601_000, 1_199_999), 3);
+    expect(server.calls.some((u) => u.href.includes('2600-1200'))).toBe(false);
   });
 
   it('pins an acquisition year when asked', async () => {
@@ -169,6 +260,54 @@ describe('elevationGrid', () => {
     expect(Array.from(grid.values).every(Number.isNaN)).toBe(true);
     expect(grid.hasData).toBe(false);
     expect(grid.sources).toEqual([]);
+  });
+
+  it('lists every absent tile in an uncovered box even at coarse spacing (#13371)', async () => {
+    const server = terrainServer({}, []);
+    const grid = await elevationGrid(
+      testClient(server.fetch),
+      { minX: 2_700_100, minY: 1_100_100, maxX: 2_702_100, maxY: 1_100_200 },
+      { resolution: 5000 },
+    );
+    expect(grid.width).toBe(1);
+    expect(grid.height).toBe(1);
+    expect(grid.missingTiles).toEqual(['2700-1100', '2701-1100', '2702-1100']);
+    expect(grid.noDataCount).toBe(1);
+    expect(grid.hasData).toBe(false);
+    expect(grid.sources).toEqual([]);
+  });
+
+  it('lists every absent tile in an uncovered coarse box bordering a covered outside tile or missing-gsd item (#13371)', async () => {
+    const onlyHalfMetre = item(2025, 2701, 1100);
+    delete onlyHalfMetre.assets['swissalti3d_2025_2701-1100_2_2056_5728.tif'];
+    const server = terrainServer(
+      { 'https://cog.test/swissalti3d_2025_2699-1100_2.tif': tile(2_699_000, 1_100_000, plane) },
+      [item(2025, 2699, 1100), onlyHalfMetre],
+    );
+    const grid = await elevationGrid(
+      testClient(server.fetch),
+      { minX: 2_700_000, minY: 1_100_100, maxX: 2_702_100, maxY: 1_100_200 },
+      { resolution: 5000 },
+    );
+    expect(grid.width).toBe(1);
+    expect(grid.height).toBe(1);
+    expect(grid.missingTiles).toEqual(['2700-1100', '2701-1100', '2702-1100']);
+    expect(grid.noDataCount).toBe(1);
+    expect(grid.hasData).toBe(false);
+  });
+
+  it('does not overflow call arguments when an uncovered coarse box spans the full LV95 envelope (#13371)', async () => {
+    const server = terrainServer({}, []);
+    const grid = await elevationGrid(
+      testClient(server.fetch),
+      { minX: 2_420_100, minY: 1_030_100, maxX: 2_899_900, maxY: 1_349_900 },
+      { resolution: 1_000_000 },
+    );
+    expect(grid.width).toBe(1);
+    expect(grid.height).toBe(1);
+    expect(grid.missingTiles.length).toBe(480 * 320);
+    expect(grid.hasData).toBe(false);
+    expect(grid.noDataCount).toBe(1);
   });
 
   it('turns NoData pixels into NaN only where they contribute', async () => {

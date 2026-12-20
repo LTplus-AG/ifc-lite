@@ -4,8 +4,8 @@
 
 /**
  * Minimal deterministic op model for the merge-soundness contract
- * (packages/provenance/README.md Phase 2): "soundness property test, 1,000 randomized two-client op schedules,
- * zero unsound auto-merges").
+ * (packages/provenance/README.md Phase 2): "soundness property test, 1,000
+ * randomized two-client op schedules, zero unsound auto-merges").
  *
  * footprint.ts declares WHAT an op touches (`EditOp`: target node ids plus an
  * optional world-space region) but deliberately has no semantics -- nothing
@@ -13,20 +13,22 @@
  * concrete, deterministic model state plus four op kinds (entity add/remove,
  * attr-set, geometry-replace, per the task brief) whose application is a pure
  * function of (state, op). "Byte-identical under the deterministic kernel
- * model" is made literal by {@link canonicalStateBytes}: a canonical,
- * order-insensitive serialization of the state, standing in for the kernel's
- * deterministic output bytes (the real kernel is deterministic by the
- * mesh-determinism manifest; this model inherits the property by
+ * model" is made literal by `canonicalStateBytes` (merge-model-dag.ts): a
+ * canonical, order-insensitive serialization of the state, standing in for
+ * the kernel's deterministic output bytes (the real kernel is deterministic
+ * by the mesh-determinism manifest; this model inherits the property by
  * construction). Two replicas converge iff their canonical bytes are equal;
- * the Merkle commitment for certificates is {@link hashModelState}, the
- * node-hash-v0 root hash of the state's DAG (same leaf -> element -> storey
- * relationship -> root layer shape as g1/g2 and dag-engine.test.ts).
+ * the Merkle commitment for certificates is `hashModelState`
+ * (merge-model-dag.ts), the node-hash-v0 root hash of the state's DAG (same
+ * leaf -> element -> storey relationship -> root layer shape as g1/g2 and
+ * dag-engine.test.ts).
  *
  * Footprints reuse footprint.ts verbatim for ops whose targets exist in the
  * base DAG (remove/attr-set/geometry-replace); `entity-add` targets ids that
- * do not exist yet, so {@link computeMergeOpFootprint} builds its footprint
- * directly from the op's own fresh node ids (two adds conflict iff they claim
- * the same ids or their regions collide -- exactly the right semantics).
+ * do not exist yet, so `computeMergeOpFootprint` (merge-model-footprint.ts)
+ * builds its footprint directly from the op's own fresh node ids (two adds
+ * conflict iff they claim the same ids or their regions collide -- exactly
+ * the right semantics).
  *
  * ## Spatially coupled semantics (spatial-rule ablation)
  *
@@ -55,8 +57,8 @@
  * 2. **`geometry-replace` on a host re-cuts its openings.** The host's stored
  *    mesh becomes `proposed base geometry` + a deterministic record of the
  *    voids actually subtracted (each hosted opening's bounds clipped to the
- *    host's, appended to the mesh's vertex list -- see
- *    {@link stripVoidMarkers}). The cut is therefore a function of BOTH the
+ *    host's, appended to the mesh's vertex list -- see `stripVoidMarkers`
+ *    (merge-model-hosting.ts)). The cut is therefore a function of BOTH the
  *    host's new geometry and the openings' geometry *at re-cut time*.
  * 3. **Cuts are lazy.** Moving, adding or removing an opening does NOT re-cut
  *    the host; the host's recorded cut goes stale until the host is next
@@ -97,10 +99,10 @@
  * which nothing couples is the v0 model the G2 review already refuted -- but
  * they are now switchable ({@link MergeSemantics}), and the sensitivity of the
  * B4.2 headline to switching them is measured and published rather than
- * argued. See `merge-battery.ts`'s `runDerivedCutSensitivity`.
+ * argued. See `runDerivedCutSensitivity` (merge-battery-sensitivity.ts).
  *
  * Wire format: nothing here changes node-hash-v0 serialization. Hosting lives
- * in the model state and in {@link canonicalStateBytes}; the cut is recorded
+ * in the model state and in `canonicalStateBytes`; the cut is recorded
  * inside the existing `GeometryMeshPayload` vertex arrays, so the frozen
  * `geometry-mesh` encoding hashes it unchanged (a different cut is a
  * different mesh, which is correct). A v1 spec would model hosting as its own
@@ -108,23 +110,17 @@
  * change this module is allowed to make.
  */
 
-import { ProvenanceDag, type AnyNodeSpec } from './dag-engine.js';
-import type {
-  ElementPayload,
-  GeometryMeshPayload,
-  LayerPayload,
-  PropertySetPayload,
-  PropertyValue,
-  RelationshipPayload,
-} from './node-hash.js';
+import type { GeometryMeshPayload, PropertySetPayload, PropertyValue } from './node-hash.js';
+import type { Aabb } from './footprint.js';
 import {
-  aabbFromMesh,
-  computeFootprint,
-  unionAabb,
-  type Aabb,
-  type EditOp,
-  type Footprint,
-} from './footprint.js';
+  OpApplicationError, SpatialRejectionError, assertInsideHost, assertOpeningsContained,
+  deriveAllCuts, findMeshOwner, hostedOpenings, recutHost,
+} from './merge-model-hosting.js';
+
+export { OpApplicationError, SpatialRejectionError };
+export { HOST_CONTAINMENT_TOLERANCE_M, stripVoidMarkers } from './merge-model-hosting.js';
+export { computeMergeOpFootprint } from './merge-model-footprint.js';
+export { buildStateDag, canonicalStateBytes, hashModelState, MERGE_MODEL_ROOT_NODE_ID } from './merge-model-dag.js';
 
 /* ------------------------------------------------------------------ */
 /* Semantics knobs (G4 item 7: the sensitivity of the B4.2 headline)     */
@@ -237,279 +233,9 @@ export type MergeOp =
   | { opId: string; type: 'attr-set'; psetNodeId: string; property: string; value: PropertyValue }
   | { opId: string; type: 'geometry-replace'; meshNodeId: string; payload: GeometryMeshPayload; region?: Aabb };
 
-/** Thrown when an op cannot be applied to the given state (missing target,
- *  duplicate id). During auto-merge of a predicate-approved pair this must
- *  never fire -- if it does, the merge was unsound and the battery counts it. */
-export class OpApplicationError extends Error {
-  readonly opId: string;
-  constructor(opId: string, message: string) {
-    super(`@ifc-lite/provenance: op "${opId}": ${message}`);
-    this.name = 'OpApplicationError';
-    this.opId = opId;
-  }
-}
-
-/**
- * An op refused on SPATIAL grounds: it would have broken the host/opening
- * containment invariant. A subclass of {@link OpApplicationError} so every
- * existing caller (replay, `attemptBothOrders`, the battery) treats it as a
- * clean, typed "this op does not apply here" -- but distinguishable, because
- * a spatial rejection is the whole point of spatial-rule ablation: it is an op failing
- * because of state it does not write.
- */
-export class SpatialRejectionError extends OpApplicationError {
-  constructor(opId: string, message: string) {
-    super(opId, message);
-    this.name = 'SpatialRejectionError';
-  }
-}
-
-/* ------------------------------------------------------------------ */
-/* Hosting: containment, void re-cut                                     */
-/* ------------------------------------------------------------------ */
-
-/** Slack (metres) allowed on the host-containment test, so an opening that is
- *  exactly flush with a host face (the normal case for a window reveal) is
- *  contained rather than a floating-point coin flip. */
-export const HOST_CONTAINMENT_TOLERANCE_M = 1e-9;
-
-/** Floats of `positions`/`normals` that the mesh's own `indices` actually
- *  reference. Anything past this is a void marker appended by
- *  {@link recutHost} -- see {@link stripVoidMarkers}. */
-function baseVertexFloatCount(mesh: GeometryMeshPayload): number {
-  const indices = mesh.indices;
-  // No indices means no index-referenced vertex, so there is no marker
-  // boundary to infer: the whole vertex list is base geometry. (Taking the
-  // maxIndex path here would return 0 and let stripVoidMarkers hand
-  // aabbFromMesh an empty positions array, turning an unindexed mesh into a
-  // bare throw rather than a typed OpApplicationError.)
-  if (indices.length === 0) return mesh.positions.length;
-  let maxIndex = -1;
-  for (let i = 0; i < indices.length; i++) {
-    const v = indices[i];
-    if (v > maxIndex) maxIndex = v;
-  }
-  const floats = (maxIndex + 1) * 3;
-  return Math.min(floats, mesh.positions.length);
-}
-
-/**
- * The uncut geometry of a (possibly re-cut) host mesh.
- *
- * A re-cut host records the voids it subtracted as extra, unindexed vertex
- * pairs appended to `positions`/`normals` (min corner, max corner of each
- * clipped void, in the mesh's local frame, ordered by opening node id). The
- * model does not tessellate the cut -- it records it -- which keeps the whole
- * thing inside the FROZEN `geometry-mesh` payload shape while still making a
- * different cut a different mesh hash. Everything past the last
- * index-referenced vertex is such a marker, so stripping is exact and
- * idempotent.
- */
-export function stripVoidMarkers(mesh: GeometryMeshPayload): GeometryMeshPayload {
-  const keep = baseVertexFloatCount(mesh);
-  if (keep === mesh.positions.length) return mesh;
-  return {
-    ...mesh,
-    positions: Array.from(mesh.positions).slice(0, keep),
-    normals: Array.from(mesh.normals).slice(0, keep),
-  };
-}
-
-/** World-space bounds of an entity's UNCUT geometry (void markers stripped),
- *  or undefined when the entity carries no geometry at all. */
-function baseAabbOfEntity(entity: EntityState): Aabb | undefined {
-  const boxes: Aabb[] = [];
-  for (const mesh of entity.meshes.values()) boxes.push(aabbFromMesh(stripVoidMarkers(mesh)));
-  return boxes.length > 0 ? unionAabb(boxes) : undefined;
-}
-
-function aabbContains(outer: Aabb, inner: Aabb, tolerance = HOST_CONTAINMENT_TOLERANCE_M): boolean {
-  for (let i = 0; i < 3; i++) {
-    if (inner.min[i] < outer.min[i] - tolerance) return false;
-    if (inner.max[i] > outer.max[i] + tolerance) return false;
-  }
-  return true;
-}
-
-/** `box` clipped to `clip`. Under `containment: 'enforced'` the two always
- *  overlap (the invariant guarantees it) and the result is `box` itself; under
- *  `containment: 'off'` an opening may sit partly or wholly outside its host,
- *  so an axis can clip empty -- collapsed to a degenerate (zero-width) extent
- *  rather than an inverted box, which keeps the marker a deterministic
- *  function of the two inputs. */
-function clipAabb(box: Aabb, clip: Aabb): Aabb {
-  const min: [number, number, number] = [0, 0, 0];
-  const max: [number, number, number] = [0, 0, 0];
-  for (let i = 0; i < 3; i++) {
-    min[i] = Math.max(box.min[i], clip.min[i]);
-    max[i] = Math.min(box.max[i], clip.max[i]);
-    if (max[i] < min[i]) max[i] = min[i];
-  }
-  return { min, max };
-}
-
-/** Every entity hosted in `hostEntityId`, sorted by node id (determinism:
- *  the re-cut record's order must not depend on Map insertion order). */
-function hostedOpenings(state: ModelState, hostEntityId: string): [string, EntityState][] {
-  const found: [string, EntityState][] = [];
-  for (const [id, entity] of state.entities) {
-    if (entity.hostId === hostEntityId) found.push([id, entity]);
-  }
-  found.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
-  return found;
-}
-
-/**
- * Re-cut a host: rewrite every one of its meshes as `uncut geometry` + the
- * void markers for `openings` (each opening's bounds clipped to the host's,
- * expressed in that mesh's local frame). Idempotent -- the previous cut is
- * stripped first -- and a pure function of (host geometry, opening geometry),
- * which is exactly why the ORDER in which a host edit and an opening edit are
- * applied is observable.
- */
-function recutHost(host: EntityState, openings: readonly [string, EntityState][]): void {
-  const stripped = new Map<string, GeometryMeshPayload>();
-  for (const [id, mesh] of host.meshes) stripped.set(id, stripVoidMarkers(mesh));
-  if (stripped.size === 0) return;
-  const hostBox = unionAabb([...stripped.values()].map(aabbFromMesh));
-
-  const markers: number[] = [];
-  for (const [, opening] of openings) {
-    const box = baseAabbOfEntity(opening);
-    if (!box) continue;
-    const cut = clipAabb(box, hostBox);
-    markers.push(cut.min[0], cut.min[1], cut.min[2], cut.max[0], cut.max[1], cut.max[2]);
-  }
-
-  for (const [meshId, base] of stripped) {
-    if (markers.length === 0) {
-      host.meshes.set(meshId, base);
-      continue;
-    }
-    const origin = base.origin;
-    const local = markers.map((value, i) => value - origin[i % 3]);
-    host.meshes.set(meshId, {
-      ...base,
-      positions: [...Array.from(base.positions), ...local],
-      normals: [...Array.from(base.normals), ...local.map(() => 0)],
-    });
-  }
-}
-
-/** True when any of `entity`'s meshes carries a void marker appended by
- *  {@link recutHost} (i.e. a stored cut). */
-function hasStoredCut(entity: EntityState): boolean {
-  for (const mesh of entity.meshes.values()) {
-    if (baseVertexFloatCount(mesh) !== mesh.positions.length) return true;
-  }
-  return false;
-}
-
-/**
- * Re-materialize EVERY host's cut from the current state -- the `'derived'`
- * cut semantics ({@link CutSemantics}). Called after each op, so the stored
- * bytes are always `cut(host_now, openings_now)` and never a stale record.
- *
- * Equivalent to deriving the cut at read time (the shipping pipeline's
- * behaviour: uncut `Body` in the file, subtraction at load), and equivalent to
- * eager re-cutting, since all three make the cut a pure function of the
- * current logical state. Idempotent -- {@link recutHost} strips the previous
- * cut first -- so applying it after every op is safe and order-independent.
- */
-function deriveAllCuts(state: ModelState): void {
-  const openingsByHost = new Map<string, [string, EntityState][]>();
-  for (const [id, entity] of state.entities) {
-    if (entity.hostId === undefined) continue;
-    let list = openingsByHost.get(entity.hostId);
-    if (!list) {
-      list = [];
-      openingsByHost.set(entity.hostId, list);
-    }
-    list.push([id, entity]);
-  }
-  for (const list of openingsByHost.values()) {
-    list.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
-  }
-  for (const [id, entity] of state.entities) {
-    if (entity.hostId !== undefined) continue;
-    const openings = openingsByHost.get(id);
-    // Nothing to cut and nothing stale to strip: leave the mesh objects
-    // untouched so identity-comparisons upstream stay meaningful.
-    if (!openings && !hasStoredCut(entity)) continue;
-    recutHost(entity, openings ?? []);
-  }
-}
-
-/** Throw unless every opening hosted in `hostEntityId` is inside the host's
- *  (uncut) bounds. The host's read set: an edit to ANY of these openings can
- *  flip this verdict, which is what makes host and opening edits fail to
- *  commute.
- *
- *  Geometry-less openings are unconstrained, exactly as in
- *  {@link assertInsideHost} -- and, for the same reason, as in
- *  {@link recutHost}, which skips them because they subtract nothing. The
- *  boxes are therefore resolved BEFORE the host's geometry is demanded: a host
- *  that carries only geometry-less openings has nothing to contain, and must
- *  not be rejected here when the opening-side entry point would accept it. */
-function assertOpeningsContained(
-  opId: string,
-  hostEntityId: string,
-  host: EntityState,
-  openings: readonly [string, EntityState][],
-): void {
-  const boxed: [string, Aabb][] = [];
-  for (const [openingId, opening] of openings) {
-    const box = baseAabbOfEntity(opening);
-    if (box) boxed.push([openingId, box]);
-  }
-  if (boxed.length === 0) return;
-  const hostBox = baseAabbOfEntity(host);
-  if (!hostBox) {
-    throw new SpatialRejectionError(opId, `host "${hostEntityId}" has no geometry but hosts ${boxed.length} opening(s) with geometry`);
-  }
-  for (const [openingId, box] of boxed) {
-    if (!aabbContains(hostBox, box)) {
-      throw new SpatialRejectionError(
-        opId,
-        `opening "${openingId}" would fall outside its host "${hostEntityId}" (hosted openings must stay inside the host)`,
-      );
-    }
-  }
-}
-
-/** Throw unless `opening` is inside its host's (uncut) bounds. The opening's
- *  read set: an edit to the HOST can flip this verdict. */
-function assertInsideHost(state: ModelState, opId: string, openingId: string, opening: EntityState): void {
-  const hostId = opening.hostId;
-  if (hostId === undefined) return;
-  const host = state.entities.get(hostId);
-  if (!host) {
-    throw new SpatialRejectionError(opId, `opening "${openingId}" references host "${hostId}", which does not exist`);
-  }
-  const box = baseAabbOfEntity(opening);
-  if (!box) return;
-  const hostBox = baseAabbOfEntity(host);
-  if (!hostBox) {
-    throw new SpatialRejectionError(opId, `host "${hostId}" of opening "${openingId}" has no geometry`);
-  }
-  if (!aabbContains(hostBox, box)) {
-    throw new SpatialRejectionError(
-      opId,
-      `opening "${openingId}" would fall outside its host "${hostId}" (hosted openings must stay inside the host)`,
-    );
-  }
-}
-
 function findPsetOwner(state: ModelState, psetNodeId: string): [string, EntityState] | undefined {
   for (const [id, entity] of state.entities) {
     if (entity.psets.has(psetNodeId)) return [id, entity];
-  }
-  return undefined;
-}
-
-function findMeshOwner(state: ModelState, meshNodeId: string): [string, EntityState] | undefined {
-  for (const [id, entity] of state.entities) {
-    if (entity.meshes.has(meshNodeId)) return [id, entity];
   }
   return undefined;
 }
@@ -611,8 +337,8 @@ export function applyOp(
       }
       const [, entity] = owner;
       const old = entity.psets.get(op.psetNodeId) as PropertySetPayload;
-      const properties = old.properties.filter((p) => p.name !== op.property);
-      properties.push({ name: op.property, value: op.value });
+      const properties = old.properties.filter((p) => p.name.normalize('NFC') !== op.property.normalize('NFC'));
+      properties.push({ name: op.property.normalize('NFC'), value: op.value });
       entity.psets.set(op.psetNodeId, { name: old.name, properties });
       return next;
     }
@@ -653,380 +379,4 @@ export function applyOps(
   let current = state;
   for (const op of ops) current = applyOp(current, op, semantics);
   return current;
-}
-
-/* ------------------------------------------------------------------ */
-/* Canonical bytes ("the deterministic kernel model")                    */
-/* ------------------------------------------------------------------ */
-
-function sortByName<T extends { name: string }>(items: readonly T[]): T[] {
-  return [...items].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-}
-
-function canonicalMesh(payload: GeometryMeshPayload): unknown {
-  return {
-    expressId: payload.expressId,
-    geometryClass: payload.geometryClass,
-    positions: Array.from(payload.positions as ArrayLike<number>),
-    normals: Array.from(payload.normals as ArrayLike<number>),
-    indices: Array.from(payload.indices as ArrayLike<number>),
-    origin: [...payload.origin],
-  };
-}
-
-/**
- * Canonical serialization of the whole state: entities sorted by node id,
- * psets/meshes sorted by node id, properties sorted by name. Insertion order
- * never leaks into the output, so two replicas that hold the same logical
- * state produce byte-identical output regardless of the order edits arrived
- * in -- this string (UTF-8) IS the "model bytes" the merge-soundness contract quantifies
- * over in this prototype. (JSON.stringify normalizes -0 to "0", matching
- * node-hash.ts's own -0 normalization.)
- */
-export function canonicalStateBytes(state: ModelState): string {
-  const entityIds = [...state.entities.keys()].sort();
-  const entities = entityIds.map((id) => {
-    const entity = state.entities.get(id) as EntityState;
-    const psetIds = [...entity.psets.keys()].sort();
-    const meshIds = [...entity.meshes.keys()].sort();
-    return {
-      id,
-      key: entity.key,
-      ifcType: entity.ifcType,
-      storeyId: entity.storeyId,
-      // Hosting is part of the logical state (an opening cut into a different
-      // wall is a different model), so the convergence oracle sees it.
-      hostId: entity.hostId ?? null,
-      psets: psetIds.map((pid) => {
-        const p = entity.psets.get(pid) as PropertySetPayload;
-        return { id: pid, name: p.name, properties: sortByName(p.properties) };
-      }),
-      meshes: meshIds.map((mid) => ({ id: mid, ...(canonicalMesh(entity.meshes.get(mid) as GeometryMeshPayload) as object) })),
-    };
-  });
-  return JSON.stringify({ storeys: [...state.storeyIds], entities });
-}
-
-/* ------------------------------------------------------------------ */
-/* DAG construction and Merkle root                                      */
-/* ------------------------------------------------------------------ */
-
-function storeyNodeId(storeyId: string): string {
-  return `storey-rel:${storeyId}`;
-}
-
-export const MERGE_MODEL_ROOT_NODE_ID = 'root';
-
-/**
- * Build the (unhashed) node-hash-v0 DAG for a state: mesh/pset leaves ->
- * element nodes -> one `relationship` node per storey -> one root `layer`
- * node. Same shape and kinds as g1/g2 and the fixed test fixture, so
- * footprint.ts's container-kind crux rule applies unchanged. Call
- * `await dag.build()` to hash it; structure-only uses (footprints) don't
- * need to.
- */
-export function buildStateDag(state: ModelState): ProvenanceDag {
-  const dag = new ProvenanceDag();
-  const specs: AnyNodeSpec[] = [];
-  const elementsByStorey = new Map<string, string[]>();
-  for (const storeyId of state.storeyIds) elementsByStorey.set(storeyId, []);
-
-  const entityIds = [...state.entities.keys()].sort();
-  for (const entityId of entityIds) {
-    const entity = state.entities.get(entityId) as EntityState;
-    const byStorey = elementsByStorey.get(entity.storeyId);
-    if (!byStorey) {
-      throw new Error(`@ifc-lite/provenance: buildStateDag: entity "${entityId}" references unknown storey "${entity.storeyId}"`);
-    }
-    byStorey.push(entityId);
-
-    const psetIds = [...entity.psets.keys()].sort();
-    const meshIds = [...entity.meshes.keys()].sort();
-    for (const pid of psetIds) {
-      specs.push({ id: pid, kind: 'property-set', payload: entity.psets.get(pid) as PropertySetPayload });
-    }
-    for (const mid of meshIds) {
-      specs.push({ id: mid, kind: 'geometry-mesh', payload: entity.meshes.get(mid) as GeometryMeshPayload });
-    }
-    const children = [...meshIds, ...psetIds];
-    specs.push({
-      id: entityId,
-      kind: 'element',
-      children,
-      buildPayload: (h): ElementPayload => ({
-        key: entity.key,
-        ifcType: entity.ifcType,
-        components: [
-          ...meshIds.map((mid) => ({ componentKey: `geometry-mesh:${mid}`, hash: h.get(mid) as string })),
-          ...psetIds.map((pid) => ({ componentKey: `pset:${pid}`, hash: h.get(pid) as string })),
-        ],
-      }),
-    });
-  }
-
-  for (const storeyId of state.storeyIds) {
-    const elementIds = elementsByStorey.get(storeyId) as string[];
-    specs.push({
-      id: storeyNodeId(storeyId),
-      kind: 'relationship',
-      children: elementIds,
-      buildPayload: (h): RelationshipPayload => ({
-        relType: 'IfcRelContainedInSpatialStructure',
-        roles: [{ roleName: 'RelatedElements', refs: elementIds.map((id) => h.get(id) as string) }],
-      }),
-    });
-  }
-
-  const storeyNodeIds = state.storeyIds.map(storeyNodeId);
-  specs.push({
-    id: MERGE_MODEL_ROOT_NODE_ID,
-    kind: 'layer',
-    children: storeyNodeIds,
-    buildPayload: (h): LayerPayload => ({
-      layerId: 'blake3:merge-model-v0-root',
-      childHashes: storeyNodeIds.map((id) => h.get(id) as string),
-    }),
-  });
-
-  for (const spec of specs) dag.addNode(spec);
-  return dag;
-}
-
-/** node-hash-v0 Merkle root of the state -- the commitment commutation
- *  certificates carry. Deterministic: same logical state, same root hash
- *  (child sets are sorted both here and inside the composite encodings). */
-export async function hashModelState(state: ModelState): Promise<string> {
-  const dag = buildStateDag(state);
-  await dag.build();
-  return dag.getHash(MERGE_MODEL_ROOT_NODE_ID) as string;
-}
-
-/* ------------------------------------------------------------------ */
-/* Footprints                                                            */
-/* ------------------------------------------------------------------ */
-
-function regionOfMeshes(meshes: Iterable<GeometryMeshPayload>): Aabb | undefined {
-  // No silent catch here: a mesh aabbFromMesh cannot box (e.g. zero
-  // vertices) is a malformed input to THIS op model -- every mesh the
-  // merge model authors carries geometry -- and swallowing the throw
-  // would silently shrink an op's spatial footprint, weakening the very
-  // conflict predicate the certificates rely on.
-  const boxes: Aabb[] = [];
-  for (const mesh of meshes) {
-    boxes.push(aabbFromMesh(mesh));
-  }
-  return boxes.length > 0 ? unionAabb(boxes) : undefined;
-}
-
-/** Union `own` with the (uncut) bounds of `hostId`'s host, when the op's
- *  subject is a hosted opening -- the read set that the containment rule and
- *  the lazy re-cut make load-bearing (see {@link computeMergeOpFootprint}). */
-function withHostRegion(state: ModelState, hostId: string | undefined, own: Aabb | undefined): Aabb | undefined {
-  if (hostId === undefined) return own;
-  const host = state.entities.get(hostId);
-  if (!host) return own;
-  const hostBox = baseAabbOfEntity(host);
-  if (!hostBox) return own;
-  return own ? unionAabb([own, hostBox]) : hostBox;
-}
-
-/**
- * Footprint of a {@link MergeOp} against a base state and its structure DAG
- * (`dag` must be `buildStateDag(state)` -- hashes not required).
- *
- * - `attr-set` / `geometry-replace` / `entity-remove` targets exist in the
- *   base DAG, so this delegates to footprint.ts's `computeFootprint`
- *   unchanged (the crux ancestor rule included). `geometry-replace` derives
- *   its region as OLD union NEW mesh bounds (the op touches both where the
- *   geometry was and where it goes); `entity-remove` uses the entity's mesh
- *   bounds.
- * - `entity-add` targets fresh ids the base DAG has never seen, so the
- *   footprint is built directly: writtenNodes = the op's own new node ids
- *   (entity + psets + meshes), region = union of the new meshes' bounds.
- *   Sound by construction: another op can only interact with the add by
- *   claiming one of those very ids (structural intersection) or by touching
- *   space the new geometry occupies (spatial intersection).
- *
- * Hosting (B4.2) adds three rules, which together keep the predicate SOUND
- * under the coupled semantics:
- *
- * - `entity-add` of a hosted opening unions its HOST's current bounds into
- *   its region. Every other opening op is covered without widening, because
- *   the containment invariant puts the opening's CURRENT bounds inside its
- *   host, and every opening op's region already contains those (a move is
- *   old-union-new; a remove is the entity's own bounds) -- so it necessarily
- *   intersects any host op's region, which (by the next rule) always covers
- *   the host's whole box. An `entity-add` has no "old" bounds to lean on: its
- *   geometry is inside the host only if the add is valid, and an add that is
- *   invalid against the base is exactly the case where a missed conflict would
- *   be unsound. The host's box closes that hole and nothing else needs it.
- * - `geometry-replace` on a mesh whose owner HOSTS OPENINGS declares all of
- *   the owner's mesh ids, and unions the owner's whole (uncut) bounds into its
- *   region. Both are needed because {@link recutHost} rewrites every mesh of
- *   the host, with markers derived from every opening the host carries: the
- *   op's writes are not confined to the named mesh, and neither is the state
- *   it reads. The mesh-id half is subsumed by the ancestor closure (all of an
- *   element's meshes share that element node, so two ops on sibling meshes
- *   conflict structurally either way) and is declared for honesty; the REGION
- *   half is load-bearing. Without it, a host with two spatially separated
- *   meshes admits a genuine unsound auto-merge: `geometry-replace` on the far
- *   mesh looks disjoint from an op on an opening sitting next to the near one,
- *   yet the two orders record different cuts. (Not reachable from
- *   `merge-battery.ts`, whose entities carry exactly one mesh each -- so this
- *   rule leaves every published B4.2 number unchanged -- but reachable from
- *   the model's own API, which is what soundness has to be stated over.)
- * - `entity-remove` of a HOST declares its hosted openings' element ids as
- *   additional targets, because applying it deletes them (the cascade in
- *   {@link applyOp}). A write is never left undeclared.
- *
- * ### Scope of the soundness argument: `cuts: 'lazy'` + `containment: 'enforced'`
- *
- * TWO independent preconditions, and each fails for its own reason. Both are
- * stated because the sensitivity grid deliberately runs outside them, and a
- * cell of that grid must never be read as a soundness measurement of the
- * shipping predicate.
- *
- * FIRST, `cuts: 'lazy'`. Under `cuts: 'derived'` {@link applyOp} calls
- * {@link deriveAllCuts} after `entity-add`, `entity-remove` and
- * `geometry-replace`, and that walks EVERY host in the state and rewrites its
- * meshes. So an `entity-add` -- whose footprint declares only the fresh ids
- * the op mints -- writes host mesh nodes it never names, and two adds against
- * different hosts can be judged structurally disjoint while both rewrite
- * geometry. The write set and the declared set part company for the whole
- * state, not for one host, which is why this is a precondition rather than a
- * rule that could be patched the way the `geometry-replace` region was: making
- * `derived` sound would mean every op declaring every host, i.e. abandoning
- * the footprint predicate. `lazy` has no such call, so a write is never left
- * undeclared under the shipping semantics. The grid's `derived` cells score 3
- * unsound auto-merges (matched) against 0 for the lazy baseline, which is this
- * precondition being visible in the data rather than a defect in the bet.
- *
- * SECOND, `containment: 'enforced'`.
- * The argument above leans on the containment invariant in one specific place:
- * "the opening's CURRENT bounds are inside its host", which is what makes an
- * opening op's region necessarily meet a host op's region. That is true under
- * {@link DEFAULT_MERGE_SEMANTICS} because {@link applyOp} rejects every op
- * that would break it. It is NOT true under `containment: 'off'`, where an
- * opening may overhang or sit entirely outside its host: the host op's region
- * (host bounds) and the opening op's region (the opening's own bounds) can
- * then be disjoint while a host re-cut still reads the opening's geometry, so
- * the predicate under-approximates and can clear a pair that does not commute.
- * Making it sound there would mean widening every hosted-opening op's region by
- * its host's bounds as well (the mirror of the `entity-add` rule), which is a
- * different model and is deliberately not what the B4.2 numbers were measured
- * under.
- *
- * So: the footprint rules here are claimed sound for `cuts: 'lazy'` +
- * `containment: 'enforced'`, and for nothing else. Every OTHER cell of
- * `runDerivedCutSensitivity`'s grid -- `derived` by the first precondition,
- * `containment: 'off'` by the second -- is a measurement of the OP MODEL under
- * a predicate that is not sound for it, and must not be read as a soundness
- * measurement of the shipping predicate -- the committed data says as much
- * (`lazyNoContainment` scores 9 unsound auto-merges with the spatial rule
- * ablated, 13 when the schedules are regenerated, against 0 for the enforced
- * baseline).
- */
-export function computeMergeOpFootprint(dag: ProvenanceDag, state: ModelState, op: MergeOp): Footprint {
-  switch (op.type) {
-    case 'entity-add': {
-      const writtenNodes = new Set<string>([op.entity.entityNodeId]);
-      for (const p of op.entity.psets) writtenNodes.add(p.psetNodeId);
-      for (const m of op.entity.meshes) writtenNodes.add(m.meshNodeId);
-      const own = regionOfMeshes(op.entity.meshes.map((m) => m.payload));
-      // A caller-supplied region AUGMENTS the host-aware one, it does not
-      // replace it. `op.region ?? withHostRegion(...)` let an override bypass
-      // the host bounds entirely, and those bounds are not a hint: the rule
-      // above requires them because an `entity-add` has no "old" geometry to
-      // lean on, so its region is the only thing that can meet a concurrent
-      // host op. With a disjoint override, a valid opening add and a host move
-      // that invalidates it are reported non-conflicting -- an unsound
-      // auto-merge reachable purely by passing a region, i.e. through the
-      // model's own API, which is where soundness has to hold. Same defect
-      // shape as the multi-mesh region gap fixed above, and the same fix:
-      // union, never substitute.
-      const hostAware = withHostRegion(state, op.entity.hostId, own);
-      const region =
-        op.region === undefined
-          ? hostAware
-          : hostAware === undefined
-            ? op.region
-            : unionAabb([op.region, hostAware]);
-      return { opId: op.opId, writtenNodes, region: region ?? null };
-    }
-    case 'entity-remove': {
-      const entity = state.entities.get(op.entityNodeId);
-      if (!entity) {
-        throw new Error(`@ifc-lite/provenance: computeMergeOpFootprint: unknown entity "${op.entityNodeId}"`);
-      }
-      const openings = hostedOpenings(state, op.entityNodeId);
-      const boxes: Aabb[] = [];
-      const own = regionOfMeshes(entity.meshes.values());
-      if (own) boxes.push(own);
-      for (const [, opening] of openings) {
-        const box = regionOfMeshes(opening.meshes.values());
-        if (box) boxes.push(box);
-      }
-      // `op.region` AUGMENTS the computed (own + hosted-openings) region, it
-      // does not replace it -- same rule as `entity-add` above ("union,
-      // never substitute"): the computed region is what makes this op's
-      // footprint necessarily meet a concurrent op on one of the removed
-      // entity's hosted openings or on the host itself; a disjoint override
-      // would silently drop that coverage.
-      const computed = boxes.length > 0 ? unionAabb(boxes) : undefined;
-      const region =
-        op.region === undefined ? computed : computed === undefined ? op.region : unionAabb([op.region, computed]);
-      const editOp: EditOp = {
-        opId: op.opId,
-        kind: 'geometry-edit',
-        targetNodeIds: [op.entityNodeId, ...openings.map(([id]) => id)],
-        region,
-      };
-      return computeFootprint(dag, editOp);
-    }
-    case 'attr-set': {
-      const editOp: EditOp = { opId: op.opId, kind: 'property-edit', targetNodeIds: [op.psetNodeId] };
-      return computeFootprint(dag, editOp);
-    }
-    case 'geometry-replace': {
-      const owner = findMeshOwner(state, op.meshNodeId);
-      if (!owner) {
-        throw new Error(`@ifc-lite/provenance: computeMergeOpFootprint: unknown mesh "${op.meshNodeId}"`);
-      }
-      const [ownerId, ownerEntity] = owner;
-      // A geometry-replace on a HOST is not a single-mesh write: applyOp calls
-      // recutHost, which rewrites EVERY one of the host's meshes (each gets the
-      // void markers for every opening the host carries). Both halves of the
-      // footprint have to say so.
-      const openings = hostedOpenings(state, ownerId);
-      const targetNodeIds = openings.length > 0 ? [...ownerEntity.meshes.keys()] : [op.meshNodeId];
-      const boxes: Aabb[] = [
-        aabbFromMesh(ownerEntity.meshes.get(op.meshNodeId) as GeometryMeshPayload),
-        aabbFromMesh(op.payload),
-      ];
-      // ...and the bytes it writes are a function of EVERY opening in the
-      // host, which can sit anywhere inside the host's bounds -- not just
-      // inside the named mesh's. On a single-mesh host the two coincide (the
-      // named mesh IS the host), which is why this was invisible; on a host
-      // whose meshes are spatially separated, omitting the host box lets an
-      // op on a far-away opening look disjoint from the re-cut it changes.
-      if (openings.length > 0) {
-        const hostBox = baseAabbOfEntity(ownerEntity);
-        if (hostBox) boxes.push(hostBox);
-      }
-      const computed = unionAabb(boxes);
-      // `op.region` AUGMENTS the computed region, it does not replace it --
-      // same "union, never substitute" rule as `entity-add`/`entity-remove`
-      // above. A caller-supplied region is a hint the footprint may widen
-      // with, never a narrower box it may shrink to: substituting it let a
-      // disjoint override hide the exact host/opening coupling this function
-      // exists to declare (the B4.2 headline non-commuting pair).
-      const region = op.region === undefined ? computed : unionAabb([op.region, computed]);
-      const editOp: EditOp = { opId: op.opId, kind: 'geometry-edit', targetNodeIds, region };
-      return computeFootprint(dag, editOp);
-    }
-    default: {
-      const exhaustive: never = op;
-      throw new Error(`@ifc-lite/provenance: unknown op type: ${JSON.stringify(exhaustive)}`);
-    }
-  }
 }

@@ -6,7 +6,11 @@
 //! the `_tests.rs` suffix convention.
 
 use super::*;
+use crate::schema_detect::detect_schema;
+use crate::schema_enum::ConversionChecks;
+use crate::schema_ifc2x3_slots::Ifc2x3SlotFill;
 use ifc_lite_core::{express_id::parse_express_id, EntityScanner};
+use std::collections::HashSet;
 
 fn scan_ids(step: &str) -> Vec<u32> {
     let bytes = step.as_bytes();
@@ -1594,4 +1598,91 @@ ENDSEC;\nEND-ISO-10303-21;\n"
     assert_eq!(type_count(&merged, "=IFCRELCONTAINEDINSPATIALSTRUCTURE("), 1);
     assert_eq!(stats.dropped_container_count, 1);
     assert_no_dangling(&merged);
+}
+
+// #13837: a short-writing sink must still receive complete records, including
+// remapped references and wrapped strings, and exactly one final flush.
+#[test]
+fn merged_writer_replays_filtered_models_and_reports_coverage() {
+    use std::io::{self, Write};
+    #[derive(Default)]
+    struct Short {
+        bytes: Vec<u8>,
+        flushes: usize,
+    }
+    impl Write for Short {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            let n = buf.len().min(7);
+            self.bytes.extend_from_slice(&buf[..n]);
+            Ok(n)
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            self.flushes += 1;
+            Ok(())
+        }
+    }
+    let first = b"DATA;\n#1=IFCCARTESIANPOINT((1.,2.,3.));\nENDSEC;";
+    let second = b"DATA;\n#1=IFCCARTESIANPOINT((4.,5.,6.));\n#2=IFCAXIS2PLACEMENT3D(\n#1,$,$);\n#3=IFCDIRECTION((1.,0.,0.));\nENDSEC;";
+    let mut selected = MergedModel::new(second);
+    selected.included = Some(vec![2]);
+    let models = [MergedModel::new(first), selected];
+    let mut out = Short::default();
+    let stats = export_merged_models_to_writer(&models, &Default::default(), &mut out).unwrap();
+    assert_eq!(out.flushes, 1);
+    assert_eq!((stats.models, stats.written), (2, 3));
+    let text = String::from_utf8(out.bytes).unwrap();
+    assert!(text.contains("IFCAXIS2PLACEMENT3D(\n#2,$,$);"), "{text}");
+    assert!(!text.contains("IFCDIRECTION"));
+    assert_no_dangling(&text);
+    assert!(text.ends_with("ENDSEC;\nEND-ISO-10303-21;\n"));
+}
+
+#[test]
+fn merged_writer_propagates_io_errors_and_refuses_before_writing_13837() {
+    use std::io::{self, Write};
+    struct Fail(bool);
+    impl Write for Fail {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            if self.0 { return Err(io::ErrorKind::BrokenPipe.into()); }
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Err(io::ErrorKind::PermissionDenied.into())
+        }
+    }
+    for (write, kind) in [(true, io::ErrorKind::BrokenPipe), (false, io::ErrorKind::PermissionDenied)] {
+        let result = export_merged_models_to_writer(&[], &Default::default(), &mut Fail(write));
+        assert_eq!(result.err().unwrap().kind(), kind);
+    }
+    let source = b"ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n#5=IFCPROPERTYBOUNDEDVALUE('Dates',$,IFCDATE('2026-12-01'),$,$,$);\nENDSEC;\nEND-ISO-10303-21;\n";
+    let mut out = Vec::new();
+    let opts = MergedOptions { schema: Some("IFC2X3".into()), ..Default::default() };
+    let err = export_merged_models_to_writer(&[MergedModel::new(source)], &opts, &mut out).err().unwrap();
+    assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+    assert!(err.to_string().contains("WR22"));
+    assert!(out.is_empty());
+}
+
+// Keep this witness reachable even when the production changes are reverted.
+#[test]
+fn deferred_calendar_conversion_uses_bounded_writes_13905() {
+    #[derive(Default)]
+    struct Writes { largest: usize, total: usize }
+    impl std::io::Write for Writes {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.largest = self.largest.max(buf.len());
+            self.total += buf.len();
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> { Ok(()) }
+    }
+    let payload = "x".repeat(48 * 1024);
+    let padding: String = (1000..1024).map(|id| format!("#{id}=IFCMATERIAL('{payload}');\n")).collect();
+    let source = include_str!("../../tests/fixtures/schema_calendar_dates.ifc")
+        .replace("DATA;\n", &format!("DATA;\n{padding}"));
+    let mut sink = Writes::default();
+    let opts = MergedOptions { schema: Some("IFC4".into()), ..Default::default() };
+    export_merged_models_to_writer(&[MergedModel::new(source.as_bytes())], &opts, &mut sink).unwrap();
+    assert!(sink.total > 1 << 20);
+    assert!(sink.largest <= 1 << 20, "whole DATA section in one write");
 }

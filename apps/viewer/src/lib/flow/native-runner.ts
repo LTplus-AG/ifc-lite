@@ -7,7 +7,7 @@ import { resumeOutputs, type FlowCheckpoint } from '@ifc-lite/flow/checkpoint';
 import { useViewerStore } from '@/store';
 import { captureAnalysisStamp, stampAnalysisReport } from '@/hooks/useAnalysisStaleness';
 import type { FlowRunWindow } from '@/store/slices/flowSlice';
-import { invalidateForExternalChange, runFlowInViewer, viewerFlowFeatures, flowRegistry } from '@/lib/flow/runner';
+import { approveFlowHosts, type ConfirmFlowHost, invalidateForExternalChange, runFlowInViewer, viewerFlowFeatures, flowRegistry } from '@/lib/flow/runner';
 import { viewerTableAccess } from '@/lib/flow/viewer-tables';
 import { openBackendWriteCapture } from '@/sdk/adapters/backend-write-capture';
 import { createViewerOpenModel } from '@/lib/flow/open-model';
@@ -31,7 +31,7 @@ function pendingMutationIds(): Set<string> {
 export class NativeFlowRunner {
   private readonly caches = new Map<string, MemoCache>();
   private running = false;
-  constructor(private readonly bim: BimContext, private readonly addModel: NativeModelAdder) {}
+  constructor(private readonly bim: BimContext, private readonly addModel: NativeModelAdder, private readonly confirmHost?: ConfirmFlowHost) {}
   invalidate(): void { if (!this.running) for (const cache of this.caches.values()) invalidateForExternalChange(this.bim, cache); }
   async run(inputs?: Record<string, unknown>, options: FlowRunOptions = {}, signal?: AbortSignal): Promise<NativeFlowOutcome> {
     const { bim, addModel } = this;
@@ -100,9 +100,9 @@ export class NativeFlowRunner {
     // ...and the session it started in is still the one on screen: a drained
     // run must not land its result or its AbortError in the next session (A2).
     const owned = (): boolean => stillOpen() && guard.isCurrent();
-    const { resume, expectedDefaultModelId } = options;
-    const defaultModelChanged = () =>
-      expectedDefaultModelId !== undefined && useViewerStore.getState().activeModelId !== expectedDefaultModelId;
+    // Panel runs omit the explicit expectation. Keep their tracking pin and execution model aligned.
+    const { resume, expectedDefaultModelId = activeModelId } = options;
+    const defaultModelChanged = () => useViewerStore.getState().activeModelId !== expectedDefaultModelId;
     let finalized: FlowCheckpoint | null = null, paused: FlowCheckpoint | null = null, finalizeFailed = false;
     let claimed: FlowCheckpoint | null = null, terminal: RunResult | null = null, failure: string | null = null;
     try {
@@ -117,6 +117,9 @@ export class NativeFlowRunner {
       if (defaultModelChanged()) {
         throw new Error('The default model changed during workflow preflight. Inspect Flow state before running again.');
       }
+      const networkGrants = await approveFlowHosts(doc, session.controller.signal, this.confirmHost);
+      session.check();
+      if (defaultModelChanged()) throw new Error('The default model changed during network approval.');
       if (resume) {
         const reserved = await claimReview(doc, preparedInputs, resume.id);
         if (!reserved) throw new Error('the reviewed proposal could not be resumed');
@@ -142,7 +145,7 @@ export class NativeFlowRunner {
         if (owned()) state.setFlowArtifacts([...state.flowArtifacts, artifact]);
       });
       const result = await runFlowInViewer({
-        doc, bim, pin, cache, inputs: preparedInputs, signal: session.controller.signal, automation, tables: viewerTableAccess(useViewerStore),
+        doc, bim, pin, cache, networkGrants, inputs: preparedInputs, signal: session.controller.signal, automation, tables: viewerTableAccess(useViewerStore),
         openModel: createViewerOpenModel(ownedAddModel),
         ...(ai ? { ai: ai.service } : {}),
         ...(claimed ? { resume: resumeOutputs(claimed) } : {}),

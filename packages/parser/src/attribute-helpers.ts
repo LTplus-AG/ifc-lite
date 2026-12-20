@@ -166,6 +166,17 @@ export function getReference(value: unknown): number | undefined {
   return undefined;
 }
 
+/**
+ * A STEP reference as a positive safe integer, or null. Only schema reference
+ * lists from view edits or created rows admit public StoreEditor '#id' tokens
+ * (`allowTokens = true`); partial tokens are rejected before {@link getReference}.
+ */
+export function strictRef(value: unknown, allowTokens = true): number | null {
+  const id = typeof value === 'number' ? value
+    : allowTokens && typeof value === 'string' && /^#\d+$/.test(value) ? getReference(value) : undefined;
+  return id !== undefined && Number.isSafeInteger(id) && id > 0 ? id : null;
+}
+
 export function getReferences(value: unknown): number[] | undefined {
   if (!Array.isArray(value)) return undefined;
   return value

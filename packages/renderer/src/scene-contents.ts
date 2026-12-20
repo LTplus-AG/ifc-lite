@@ -55,7 +55,6 @@ import type { LoadTrace } from '@ifc-lite/load-trace';
 import type { CompactSceneStats } from './scene-compact.js';
 import type { GpuInstancingStats } from './scene-gpu-instancing.js';
 import type { InstancedClashSnapshot } from './scene-instance-materialization.js';
-export type { InstancedClashOccurrence, InstancedClashSnapshot, InstancedClashTemplate } from './scene-instance-materialization.js';
 
 /** The measured external scene surface. See the module doc before widening. */
 /**
@@ -95,6 +94,9 @@ export interface SceneContents {
     device: GPUDevice,
     pipeline: RenderPipeline,
     isStreaming?: boolean,
+    /** True when these meshes are not model geometry (an authoring preview) or are
+     * already counted: they neither join nor reset `getTriangleCounts` (#14111). */
+    sourceCounted?: boolean,
   ): void;
   hasPendingBatches(): boolean;
   rebuildPendingBatches(device: GPUDevice, pipeline: RenderPipeline): void;

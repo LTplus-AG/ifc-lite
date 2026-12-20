@@ -12,14 +12,14 @@ import { fetchFollowing, sendOnce, type FollowResult } from './transport.js';
 import type { OciPushedBlob, OciPushedManifest, OciPushManifestOptions, OciReference, OciRepositoryRef } from './types.js';
 
 /** Accepts only a `Uint8Array` (a Node `Buffer` is one) and returns ArrayBuffer-backed bytes. */
-export function requireBytes(value: unknown, what: string): Uint8Array<ArrayBuffer> {
+function requireBytes(value: unknown, what: string): Uint8Array<ArrayBuffer> {
   if (!(value instanceof Uint8Array)) throw new TypeError(`@ifc-lite/oci: ${what} must be a Uint8Array`);
   // A view over a SharedArrayBuffer is copied: WebCrypto and fetch bodies take ArrayBuffer views.
   return value.buffer instanceof ArrayBuffer ? new Uint8Array(value.buffer, value.byteOffset, value.byteLength) : new Uint8Array(value);
 }
 
 /** `sha256:<hex>` of a complete buffer, through `createHasher` when the client has one. */
-export async function digestOf(session: Session, bytes: Uint8Array<ArrayBuffer>): Promise<string> {
+async function digestOf(session: Session, bytes: Uint8Array<ArrayBuffer>): Promise<string> {
   const hasher = session.createHasher?.();
   hasher?.update(bytes);
   return finishDigest(bytes, hasher);
@@ -31,7 +31,7 @@ export async function digestOf(session: Session, bytes: Uint8Array<ArrayBuffer>)
  * registry), and appends `digest` while keeping the registry's own query
  * (`_state` and friends) byte for byte.
  */
-export function uploadTarget(location: string, requestUrl: string, origin: string, digest: string, what: string): string {
+function uploadTarget(location: string, requestUrl: string, origin: string, digest: string, what: string): string {
   let url: URL;
   try {
     url = new URL(location, requestUrl);

@@ -44,13 +44,18 @@ fn check_sets<S, E>(sets: &SparseCollection<S>, part: impl Fn(&S) -> (&JsString,
     let shared = |name: &JsString| names.partition_point(|other| *other < name) + 1 < names.partition_point(|other| *other <= name);
     let (mut tiebreak, mut members) = (None::<u64>, None::<u64>);
     for (name, entries) in sets.present().map(&part).filter(|(_, entries)| entries.holes() > 0) {
+        let is_shared = shared(name);
+        if !is_shared && !components { continue; }
         let entries = sorted_entries(entries);
-        if shared(name) {
-            tiebreak = tiebreak.max(Some(utf16_length(&set_to_json(name, key, &entries), true)));
-        }
-        if components {
-            members = members.max(Some(utf16_length(&JsonValue::Array(entries), false)));
-        }
+        let array = if is_shared {
+            let set = set_to_json(name, key, entries);
+            tiebreak = tiebreak.max(Some(utf16_length(&set, true)));
+            if !components { continue; }
+            member_array(set, key)
+        } else {
+            JsonValue::Array(entries)
+        };
+        members = members.max(Some(utf16_length(&array, false)));
     }
     tiebreak.map_or(Ok(()), &mut *check)?;
     members.map_or(Ok(()), check)

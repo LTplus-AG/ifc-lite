@@ -11,6 +11,7 @@
  */
 
 import { IfcAPI } from '@ifc-lite/wasm';
+import { freeWasmInstanceQuietly } from '@ifc-lite/geometry';
 import {
   segmentScan,
   type ScanCylinder,
@@ -58,6 +59,6 @@ export function runScanDetectJob(job: ScanDetectJob, onStage?: (stage: ScanDetec
       proposals,
     };
   } finally {
-    api.free();
+    freeWasmInstanceQuietly(api);
   }
 }

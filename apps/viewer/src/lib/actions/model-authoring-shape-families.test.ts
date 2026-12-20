@@ -84,6 +84,8 @@ test('#7215 excessive/invalid native shape proposals refuse atomically with a re
   assert.throws(() => batch(Array.from({ length: 5 }, (_, i) => ({ ...polygon(large), ref: `bounded-${i}` }))), /polygon preview work exceeds 262144.*split this proposal/);
   assert.throws(() => batch([create('IfcBeam', { start: [0, 0, 0], end: [4, 0, 0], Profile: { Type: 'Circle', Radius: .2, InventedDimension: .1 } })]), /unsupported native Profile dimension InventedDimension/);
   assert.throws(() => batch([create('IfcBeam', { start: [0, 0, 0], end: [4, 0, 0], Profile: { Type: 'CircleHollow', Radius: .1, WallThickness: .2 } })]), /WallThickness must be less than Radius/);
+  // #13379: a section missing a required dimension is refused as such, not cast to a complete one.
+  assert.throws(() => batch([create('IfcBeam', { start: [0, 0, 0], end: [4, 0, 0], Profile: { Type: 'I', OverallWidth: .2, OverallDepth: .4 } })]), /native I Profile needs OverallWidth, OverallDepth, WebThickness, FlangeThickness/);
   assert.throws(() => batch([polygon([[0, 0], [1, Number.POSITIVE_INFINITY], [0, 1]])]), /must be a number/);
   assert.equal(view.getNewEntities().length, 0, 'invalid shape dry-run leaves no published native writes');
 });

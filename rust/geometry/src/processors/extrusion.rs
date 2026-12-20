@@ -112,6 +112,7 @@ impl ExtrudedAreaSolidProcessor {
     /// Decode the admitted production profile and parameters into owned data.
     /// Region boundaries may already approximate curves at `quality`; this
     /// preserves current construction semantics rather than analytic source data.
+    #[inline(never)]
     pub(crate) fn lower(
         &self,
         entity: &DecodedEntity,

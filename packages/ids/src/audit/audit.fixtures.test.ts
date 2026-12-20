@@ -107,7 +107,7 @@ const INVALID: FixtureExpectation[] = [
   {
     file: 'InvalidMeasureForStandardPsetProperty.ids',
     status: 'error',
-    expectAny: ['W_IFC_DATATYPE_MISMATCH', 'E_IFC_DATATYPE_UNKNOWN'],
+    expectAny: ['E_IFC_DATATYPE_MISMATCH', 'E_IFC_DATATYPE_UNKNOWN'],
   },
   { file: 'InvalidPropertyCardinality.ids', status: 'error' },
   { file: 'InvalidRestriction.ids', status: 'error' },
@@ -164,13 +164,13 @@ const ISSUES: FixtureExpectation[] = [
   // form in IFC2X3) and requires `Pset_ManufacturerTypeInformation`, which
   // the schema declares applicable to `IfcElement`. The pset attaches
   // validly to the companion type, so post-#1441 this IDS is clean — no
-  // false `E_IFC_PROP_NOT_IN_PSET`. `expectNot` pins that specific code,
-  // since the `valid` status alone is the lowest rank and cannot catch a
-  // regression on its own.
+  // false `E_IFC_PSET_NOT_APPLICABLE` / `E_IFC_PROP_NOT_IN_PSET`. `expectNot`
+  // pins those specific codes, since the `valid` status alone is the lowest
+  // rank and cannot catch a regression on its own.
   {
     file: 'Issue 39 - IfcTypeObjects allowed.ids',
     status: 'valid',
-    expectNot: ['E_IFC_PROP_NOT_IN_PSET'],
+    expectNot: ['E_IFC_PSET_NOT_APPLICABLE', 'E_IFC_PROP_NOT_IN_PSET'],
   },
   // Issue 41 ships a clean spec — the issue was about whether IDS-Audit
   // matched it, not invalid content. We accept it.
@@ -226,6 +226,14 @@ function runFixtureTable(bucket: string, table: FixtureExpectation[]): void {
         for (const c of fx.expectNot) {
           expect(codes).not.toContain(c);
         }
+      }
+      // Every emitted issue code prefix must agree with its severity (#13919).
+      const prefixBySeverity = { error: 'E_', warning: 'W_', info: 'I_' } as const;
+      for (const issue of r.issues) {
+        expect(
+          issue.code.startsWith(prefixBySeverity[issue.severity]),
+          `${fx.file}: severity "${issue.severity}" disagrees with code "${issue.code}"`
+        ).toBe(true);
       }
     });
   }

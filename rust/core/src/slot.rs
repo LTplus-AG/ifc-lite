@@ -45,6 +45,11 @@ use std::marker::PhantomData;
 
 pub use crate::generated::slots::*;
 
+impl IfcExternallyDefinedSymbol {
+    /// Published name for this IFC2X3-only subtype's inherited ItemReference (#13806).
+    pub const IDENTIFICATION: Slot<kind::Text> = Self::ITEM_REFERENCE;
+}
+
 /// Value kinds a [`Slot`] can carry. Mirrors [`crate::AttrKind`].
 pub mod kind {
     macro_rules! kinds {

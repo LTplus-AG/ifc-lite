@@ -897,3 +897,41 @@ fn a_t_junction_vertex_is_still_reported_as_a_change() {
     let split = hash_mesh_world(&with_mid, &[0, 4, 2, 4, 1, 2, 0, 2, 3], [0.0; 3], TOL);
     assert_ne!(plain, split, "a new T-junction vertex is outside the invariance");
 }
+
+/// #14048: quantized corners far enough apart overflow an `i128` edge cross
+/// product (here every corner saturates `i64`), and a huge triangle far up an
+/// axis overflows the `i128` plane offset `n·point` even when its normal fits.
+/// Both debug-panicked and release-wrapped; the plane is now exact in 256 bits.
+#[test]
+fn issue_14048_extreme_triangles_hash_without_overflow() {
+    let saturating: Vec<f32> = vec![-1e20, -1e20, 0.0, 1e20, -1e20, 0.0, -1e20, 1e20, 0.0];
+    let far_plane: Vec<f32> = vec![0.0, 0.0, 0.0, 1e10, 0.001, 0.0, 0.001, 1e10, 1e10];
+    for (positions, rtc) in [(&saturating, [0.0; 3]), (&far_plane, [0.0, 0.0, 1e12])] {
+        let forward = hash_mesh_world(positions, &[0, 1, 2], rtc, DEFAULT_GEOM_HASH_TOLERANCE);
+        // The surface hash keeps its winding / start-vertex invariance there.
+        assert_eq!(forward, hash_mesh_world(positions, &[2, 1, 0], rtc, DEFAULT_GEOM_HASH_TOLERANCE));
+        assert_eq!(forward, hash_mesh_world(positions, &[1, 2, 0], rtc, DEFAULT_GEOM_HASH_TOLERANCE));
+        // And still tells a different surface apart (a corner moved off the
+        // saturated grid row, so it quantizes differently).
+        let mut moved = positions.clone();
+        moved[7] = 0.0;
+        assert_ne!(forward, hash_mesh_world(&moved, &[0, 1, 2], rtc, DEFAULT_GEOM_HASH_TOLERANCE));
+    }
+}
+
+/// #14048: a closed, orientable verdict says nothing about the coordinates.
+/// A NaN corner made `volume()` report `Some(NaN)` while `world_aabb()` already
+/// refused the same buffer.
+#[test]
+fn issue_14048_volume_of_a_non_finite_closed_buffer_is_none() {
+    let (mut positions, indices) = watertight_unit_cube([0.0, 0.0, 0.0]);
+    let mut finite = GeometryHasher::new(DEFAULT_GEOM_HASH_TOLERANCE, [0.0; 3]);
+    finite.add_oriented_mesh(&positions, &indices, [0.0; 3], closed_solid_verdict());
+    assert_eq!(finite.volume(), Some(1.0));
+
+    positions[0] = f32::NAN;
+    let mut h = GeometryHasher::new(DEFAULT_GEOM_HASH_TOLERANCE, [0.0; 3]);
+    h.add_oriented_mesh(&positions, &indices, [0.0; 3], closed_solid_verdict());
+    assert!(h.closure().is_trustworthy_solid(), "the verdict alone still claims a solid");
+    assert_eq!(h.volume(), None);
+}

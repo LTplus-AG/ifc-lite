@@ -117,7 +117,7 @@ const ACCESS_SITES: &[(&str, usize)] = &[
     ("rust/geometry/src/processors/boolean/cut_heuristics.rs", 1),
     ("rust/geometry/src/processors/boolean/halfspace_cap.rs", 1),
     ("rust/geometry/src/rect_fast.rs", 3),
-    ("rust/geometry/src/router/mod.rs", 1),
+    ("rust/geometry/src/router/dedup.rs", 1),
     ("rust/geometry/src/router/transforms/mod.rs", 1),
     ("rust/geometry/src/router/voids/bool2d_path.rs", 1),
     ("rust/geometry/src/router/voids/coaxial_union.rs", 1),

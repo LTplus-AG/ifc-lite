@@ -24,7 +24,7 @@ enum State {
 
 pub(super) enum CacheReply {
     Begin(Result<CacheAdmission>),
-    Item(ItemStep),
+    Item { step: ItemStep, discard_mapped: bool },
     Hash(Mesh, Option<u128>),
 }
 
@@ -32,7 +32,7 @@ impl CacheReply {
     pub(super) fn tag(&self) -> u8 {
         match self {
             Self::Begin(_) => 0,
-            Self::Item(_) => 1,
+            Self::Item { .. } => 1,
             Self::Hash(..) => 2,
         }
     }
@@ -44,6 +44,7 @@ pub(super) struct CacheControl {
     offset: (f64, f64, f64),
     /// Passed on to the item: see `ItemControl::in_mapped_source`.
     mapped_source: bool,
+    share_leaf: bool,
     /// Passed on to the item: see `ItemControl::member`.
     member: Option<StructuralMemberItem>,
     state: State,
@@ -51,11 +52,12 @@ pub(super) struct CacheControl {
 
 impl CacheControl {
     pub(super) fn new(offset: (f64, f64, f64)) -> Self {
-        Self { offset, mapped_source: false, member: None, state: State::Begin }
+        Self { offset, mapped_source: false, share_leaf: false, member: None, state: State::Begin }
     }
 
     /// See `ItemControl::in_mapped_source`.
-    pub(super) fn in_mapped_source(mut self) -> Self {
+    pub(super) fn in_mapped_source(mut self, share_leaf: bool) -> Self {
+        self.share_leaf = share_leaf;
         self.mapped_source = true;
         self
     }
@@ -80,10 +82,13 @@ impl CacheControl {
         decoder: &mut EntityDecoder) -> std::result::Result<CacheReply, ProgramError> {
         match &mut self.state {
             State::Begin => {
-                return Ok(CacheReply::Begin(router.admit_item_cache(item, decoder, self.offset)));
+                return Ok(CacheReply::Begin(router.admit_item_cache(item, decoder, self.offset, self.share_leaf)));
             }
-            State::Child(_, control) => {
-                return control.execute(item, router, decoder).map(CacheReply::Item);
+            State::Child(context, control) => {
+                let step = control.execute(item, router, decoder)?;
+                let discard_mapped = matches!(context, CacheContext::Mapped { .. })
+                    && !step.clean_mapped_step(decoder);
+                return Ok(CacheReply::Item { step, discard_mapped });
             }
             _ => {}
         }
@@ -108,11 +113,14 @@ impl CacheControl {
                 let control = ItemControl::new(self.offset).member(self.member);
                 State::Child(context, if self.mapped_source { control.in_mapped_source() } else { control })
             }
-            (State::Child(context, mut item), CacheReply::Item(step)) => {
+            (State::Child(mut context, mut item), CacheReply::Item { step, discard_mapped }) => {
+                if discard_mapped {
+                    context = CacheContext::Uncached;
+                }
                 item.accept(step, router);
                 match item.take_result() {
                     None => State::Child(context, item),
-                    Some(Ok(mesh)) => match router.accept_local_item_cache(mesh) {
+                    Some(Ok(mesh)) => match router.accept_local_item_cache(mesh, &mut context) {
                         Ok(mesh) => State::Hash(context, mesh),
                         Err(error) => State::Complete(Err(error)),
                     },

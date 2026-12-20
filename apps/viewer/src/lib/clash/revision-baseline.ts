@@ -13,7 +13,20 @@
  * preserve-on-unreadable machinery.
  */
 
-import type { ClashResult } from '@ifc-lite/clash';
+import type {
+  AABB,
+  Clash,
+  ClashDistanceKind,
+  ClashElementRef,
+  ClashMode,
+  ClashResult,
+  ClashRule,
+  ClashRuleCoverage,
+  ClashSeverity,
+  ClashStatus,
+  ClashSummary,
+  Vec3,
+} from '@ifc-lite/clash';
 import { optionalLocalStorage } from '../storage/unreadable-entry.js';
 import type { SaveResult } from './persistence.js';
 
@@ -54,32 +67,224 @@ export function captureModelNames(
 }
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
-  return typeof v === 'object' && v !== null && !Array.isArray(v);
+  if (typeof v !== 'object' || v === null || Array.isArray(v)) return false;
+  const proto = Object.getPrototypeOf(v);
+  return proto === Object.prototype || proto === null;
 }
 
-function isStoredBaseline(v: unknown): v is { result: Record<string, unknown> & { clashes: unknown[] }; modelNames: unknown; takenAt: number } {
-  if (!isPlainObject(v)) return false;
-  if (!isPlainObject(v.result) || !Array.isArray(v.result.clashes)) return false;
-  return isPlainObject(v.modelNames) && typeof v.takenAt === 'number';
+const isFiniteNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+
+function parseClashStatus(v: unknown): ClashStatus | null {
+  return v === 'hard' || v === 'clearance' || v === 'touch' ? v : null;
+}
+
+function parseClashSeverity(v: unknown): ClashSeverity | null {
+  return v === 'critical' || v === 'major' || v === 'minor' || v === 'info' ? v : null;
+}
+
+function parseClashMode(v: unknown): ClashMode | null {
+  return v === 'hard' || v === 'clearance' ? v : null;
+}
+
+function parseDistanceKind(v: unknown): ClashDistanceKind | null {
+  return v === 'mesh' || v === 'estimate' ? v : null;
+}
+
+function parseVec3(v: unknown): Vec3 | null {
+  if (!Array.isArray(v) || v.length !== 3 || !isFiniteNum(v[0]) || !isFiniteNum(v[1]) || !isFiniteNum(v[2])) return null;
+  return [v[0], v[1], v[2]];
+}
+
+function parseAabb(v: unknown): AABB | null {
+  if (!isPlainObject(v)) return null;
+  const min = parseVec3(v.min);
+  const max = parseVec3(v.max);
+  return min && max ? { min, max } : null;
+}
+
+function parseArray<T>(v: unknown, parseItem: (item: unknown) => T | null): T[] | null {
+  if (!Array.isArray(v)) return null;
+  const out: T[] = [];
+  for (let i = 0; i < v.length; i++) {
+    const parsed = parseItem(v[i]);
+    if (parsed === null) return null;
+    out.push(parsed);
+  }
+  return out;
+}
+
+function parseOptional<T>(v: unknown, parse: (value: unknown) => T | null): { ok: true; value: T | undefined } | { ok: false } {
+  if (v === undefined) return { ok: true, value: undefined };
+  const parsed = parse(v);
+  return parsed === null ? { ok: false } : { ok: true, value: parsed };
+}
+
+const parseString = (v: unknown): string | null => (typeof v === 'string' ? v : null);
+const parseStringArray = (v: unknown): string[] | null => parseArray(v, parseString);
+
+function parseStringRecord(v: unknown): Record<string, string> | null {
+  if (!isPlainObject(v)) return null;
+  const entries: Array<[string, string]> = [];
+  for (const key of Object.keys(v)) {
+    const entry = v[key];
+    if (typeof entry !== 'string') return null;
+    entries.push([key, entry]);
+  }
+  return Object.fromEntries(entries);
+}
+
+function parseNumberRecord(v: unknown): Record<string, number> | null {
+  if (!isPlainObject(v)) return null;
+  const entries: Array<[string, number]> = [];
+  for (const key of Object.keys(v)) {
+    const entry = v[key];
+    if (!isFiniteNum(entry)) return null;
+    entries.push([key, entry]);
+  }
+  return Object.fromEntries(entries);
+}
+
+function parseElementRef(v: unknown): ClashElementRef | null {
+  if (!isPlainObject(v) || typeof v.key !== 'string' || !isFiniteNum(v.ref)
+    || typeof v.model !== 'string' || typeof v.tag !== 'string') return null;
+  if (v.keyAmbiguous !== undefined && v.keyAmbiguous !== true) return null;
+  if (v.name !== undefined && typeof v.name !== 'string') return null;
+  return {
+    key: v.key, ref: v.ref, model: v.model, tag: v.tag,
+    ...(v.keyAmbiguous === true ? { keyAmbiguous: true } : {}),
+    ...(v.name !== undefined ? { name: v.name } : {}),
+  };
+}
+
+function parseClash(v: unknown): Clash | null {
+  if (!isPlainObject(v) || typeof v.id !== 'string' || typeof v.rule !== 'string' || !isFiniteNum(v.distance)) return null;
+  const status = parseClashStatus(v.status);
+  const severity = parseClashSeverity(v.severity);
+  const a = parseElementRef(v.a);
+  const b = parseElementRef(v.b);
+  const point = parseVec3(v.point);
+  const bounds = parseAabb(v.bounds);
+  const distanceKind = parseOptional(v.distanceKind, parseDistanceKind);
+  if (!status || !severity || !a || !b || !point || !bounds || !distanceKind.ok) return null;
+  if (v.depthFloor !== undefined && !isFiniteNum(v.depthFloor)) return null;
+  return {
+    id: v.id, a, b, rule: v.rule, status, distance: v.distance,
+    ...(distanceKind.value !== undefined ? { distanceKind: distanceKind.value } : {}),
+    ...(v.depthFloor !== undefined ? { depthFloor: v.depthFloor } : {}),
+    point, bounds, severity,
+  };
+}
+
+function parseSummary(v: unknown): ClashSummary | null {
+  if (!isPlainObject(v) || !isFiniteNum(v.total) || !isPlainObject(v.bySeverity)) return null;
+  const byRule = parseNumberRecord(v.byRule);
+  const byTypePair = parseNumberRecord(v.byTypePair);
+  const byStorey = parseOptional(v.byStorey, parseNumberRecord);
+  const s = v.bySeverity;
+  if (!byRule || !byTypePair || !byStorey.ok
+    || !isFiniteNum(s.critical) || !isFiniteNum(s.major) || !isFiniteNum(s.minor) || !isFiniteNum(s.info)) {
+    return null;
+  }
+  return {
+    total: v.total, byRule, byTypePair,
+    bySeverity: { critical: s.critical, major: s.major, minor: s.minor, info: s.info },
+    ...(byStorey.value !== undefined ? { byStorey: byStorey.value } : {}),
+  };
+}
+
+function parseRule(v: unknown): ClashRule | null {
+  if (!isPlainObject(v) || typeof v.id !== 'string' || typeof v.name !== 'string' || typeof v.a !== 'string') return null;
+  const mode = parseClashMode(v.mode);
+  const severity = parseOptional(v.severity, parseClashSeverity);
+  const membersA = parseOptional(v.membersA, parseStringArray);
+  const membersB = parseOptional(v.membersB, parseStringArray);
+  if (!mode || !severity.ok || !membersA.ok || !membersB.ok) return null;
+  if (v.b !== undefined && typeof v.b !== 'string') return null;
+  if (v.tolerance !== undefined && !isFiniteNum(v.tolerance)) return null;
+  if (v.clearance !== undefined && !isFiniteNum(v.clearance)) return null;
+  if (v.reportTouch !== undefined && typeof v.reportTouch !== 'boolean') return null;
+  return {
+    id: v.id, name: v.name, a: v.a,
+    ...(v.b !== undefined ? { b: v.b } : {}),
+    ...(membersA.value !== undefined ? { membersA: membersA.value } : {}),
+    ...(membersB.value !== undefined ? { membersB: membersB.value } : {}),
+    mode,
+    ...(v.tolerance !== undefined ? { tolerance: v.tolerance } : {}),
+    ...(v.clearance !== undefined ? { clearance: v.clearance } : {}),
+    ...(severity.value !== undefined ? { severity: severity.value } : {}),
+    ...(v.reportTouch !== undefined ? { reportTouch: v.reportTouch } : {}),
+  };
+}
+
+function parseMatchedElement(v: unknown): { model: string; key: string; ref: number } | null {
+  if (!isPlainObject(v) || typeof v.model !== 'string' || typeof v.key !== 'string' || !isFiniteNum(v.ref)) return null;
+  return { model: v.model, key: v.key, ref: v.ref };
+}
+
+function parseRuleCoverage(v: unknown): ClashRuleCoverage | null {
+  if (!isPlainObject(v) || typeof v.rule !== 'string' || !isFiniteNum(v.matchedA)
+    || !(v.matchedB === null || isFiniteNum(v.matchedB))) return null;
+  if (v.fromMembersA !== undefined && typeof v.fromMembersA !== 'boolean') return null;
+  if (v.fromMembersB !== undefined && typeof v.fromMembersB !== 'boolean') return null;
+  if (v.candidatesExamined !== undefined && !isFiniteNum(v.candidatesExamined)) return null;
+  const matchedKeysA = parseOptional(v.matchedKeysA, parseStringArray);
+  const matchedElements = parseOptional(v.matchedElements, (arr) => parseArray(arr, parseMatchedElement));
+  if (!matchedKeysA.ok || !matchedElements.ok) return null;
+  let matchedKeysB: string[] | null | undefined;
+  if (v.matchedKeysB !== undefined) {
+    if (v.matchedKeysB === null) matchedKeysB = null;
+    else {
+      const parsed = parseStringArray(v.matchedKeysB);
+      if (!parsed) return null;
+      matchedKeysB = parsed;
+    }
+  }
+  return {
+    rule: v.rule, matchedA: v.matchedA, matchedB: v.matchedB,
+    ...(v.fromMembersA !== undefined ? { fromMembersA: v.fromMembersA } : {}),
+    ...(v.fromMembersB !== undefined ? { fromMembersB: v.fromMembersB } : {}),
+    ...(matchedKeysA.value !== undefined ? { matchedKeysA: matchedKeysA.value } : {}),
+    ...(matchedKeysB !== undefined ? { matchedKeysB } : {}),
+    ...(matchedElements.value !== undefined ? { matchedElements: matchedElements.value } : {}),
+    ...(v.candidatesExamined !== undefined ? { candidatesExamined: v.candidatesExamined } : {}),
+  };
+}
+
+function parseClashResult(v: unknown): ClashResult | null {
+  if (!isPlainObject(v) || !isPlainObject(v.settings)) return null;
+  if (!isFiniteNum(v.settings.tolerance) || typeof v.settings.excludeVoidsAndHosts !== 'boolean') return null;
+  const summary = parseSummary(v.summary);
+  const clashes = parseArray(v.clashes, parseClash);
+  const rulesRun = parseArray(v.rulesRun, parseRule);
+  const ruleCoverage = parseOptional(v.ruleCoverage, (arr) => parseArray(arr, parseRuleCoverage));
+  if (!summary || !clashes || !rulesRun || !ruleCoverage.ok) return null;
+  let truncated: ClashResult['truncated'];
+  if (v.truncated !== undefined) {
+    if (!isPlainObject(v.truncated) || typeof v.truncated.reason !== 'string' || !isFiniteNum(v.truncated.droppedPairs)) return null;
+    truncated = { reason: v.truncated.reason, droppedPairs: v.truncated.droppedPairs };
+  }
+  return {
+    clashes, summary,
+    ...(truncated !== undefined ? { truncated } : {}),
+    rulesRun,
+    ...(ruleCoverage.value !== undefined ? { ruleCoverage: ruleCoverage.value } : {}),
+    settings: { tolerance: v.settings.tolerance, excludeVoidsAndHosts: v.settings.excludeVoidsAndHosts },
+  };
 }
 
 /** The native baseline format also serves as the portable backup codec. */
 export function decodeRevisionBaseline(text: string): ClashRevisionBaseline {
   const parsed: unknown = JSON.parse(text);
-  if (!isPlainObject(parsed) || parsed.schemaVersion !== SCHEMA_VERSION || !isStoredBaseline(parsed.baseline)) {
+  if (!isPlainObject(parsed) || parsed.schemaVersion !== SCHEMA_VERSION || !isPlainObject(parsed.baseline)) {
     throw new Error('Invalid or unsupported saved clash baseline');
   }
-  const { result, modelNames, takenAt } = parsed.baseline;
-  const isRef = (ref: unknown) => isPlainObject(ref) && typeof ref.model === 'string' && typeof ref.key === 'string';
-  if (!Number.isFinite(takenAt) || !isPlainObject(modelNames) || Object.values(modelNames).some(name => typeof name !== 'string')
-    || !Array.isArray(result.rulesRun) || !result.rulesRun.every(rule => isPlainObject(rule) && typeof rule.id === 'string')
-    || !result.clashes.every(clash => isPlainObject(clash) && typeof clash.id === 'string' && typeof clash.rule === 'string'
-      && typeof clash.status === 'string' && typeof clash.severity === 'string'
-      && (typeof clash.distance === 'number' || clash.distance === null) && isRef(clash.a) && isRef(clash.b))
-    || (result.ruleCoverage !== undefined && (!Array.isArray(result.ruleCoverage) || !result.ruleCoverage.every(isPlainObject)))) {
+  const { result: rawResult, modelNames: rawModelNames, takenAt } = parsed.baseline;
+  const result = parseClashResult(rawResult);
+  const modelNames = parseStringRecord(rawModelNames);
+  if (!isFiniteNum(takenAt) || !result || !modelNames) {
     throw new Error('Invalid saved clash baseline result');
   }
-  return { result: result as unknown as ClashResult, modelNames: modelNames as Record<string, string>, takenAt };
+  return { result, modelNames, takenAt };
 }
 
 /** Read the saved baseline, or `null` when none is stored / it fails to parse

@@ -6,9 +6,9 @@ use crate::{Mesh, Point3, Vector3};
 #[derive(Debug, Clone)]
 pub(crate) struct SweptDiskPlan {
     pub(super) curve_points: Vec<Point3<f64>>,
-    pub(super) radius: f64,
-    pub(super) inner_radius: Option<f64>,
-    pub(super) segments: usize,
+    pub(crate) radius: f64,
+    pub(crate) inner_radius: Option<f64>,
+    pub(crate) segments: usize,
     /// The directrix's own unit tangents, when it has them.
     pub(super) tangents: Option<Vec<Vector3<f64>>>,
     pub(super) miter_chords: bool,
@@ -54,6 +54,55 @@ impl SweptDiskPlan {
         crate::calculate_normals(&mut mesh);
 
         mesh
+    }
+
+    #[inline(never)]
+    pub(crate) fn extract_gpu_runs(&self) -> Vec<(Vec<f32>, Vec<f32>, Vec<f32>, bool)> {
+        #[inline(never)]
+        fn push_xyz(out: &mut Vec<f32>, x: f64, y: f64, z: f64) {
+            out.extend_from_slice(&[x as f32, y as f32, z as f32]);
+        }
+        if self.miter_chords && self.curve_points.len() > 2 {
+            let sections = super::miter::MiterSections::build(
+                &self.curve_points,
+                self.radius,
+                &self.arc_tangents,
+                self.segments,
+            );
+            let mut out = Vec::with_capacity(sections.len());
+            for run in sections {
+                let (mut pts, mut ua, mut va) = (
+                    Vec::with_capacity(run.points.len() * 3),
+                    Vec::with_capacity(run.axes.len() * 3),
+                    Vec::with_capacity(run.axes.len() * 3),
+                );
+                for p in &run.points {
+                    push_xyz(&mut pts, p.x, p.y, p.z);
+                }
+                for (u, v) in &run.axes {
+                    push_xyz(&mut ua, u.x, u.y, u.z);
+                    push_xyz(&mut va, v.x, v.y, v.z);
+                }
+                out.push((pts, ua, va, run.closed));
+            }
+            return out;
+        }
+        let mut pts = Vec::with_capacity(self.curve_points.len() * 3);
+        for p in &self.curve_points {
+            push_xyz(&mut pts, p.x, p.y, p.z);
+        }
+        let (us, vs) = match &self.tangents {
+            Some(t) if t.len() == self.curve_points.len() => super::curve_frames(t, &Vector3::z()),
+            _ => super::rmf_along(&super::tube_tangents(&self.curve_points)),
+        };
+        let (mut ua, mut va) = (Vec::with_capacity(us.len() * 3), Vec::with_capacity(vs.len() * 3));
+        for u in &us {
+            push_xyz(&mut ua, u.x, u.y, u.z);
+        }
+        for v in &vs {
+            push_xyz(&mut va, v.x, v.y, v.z);
+        }
+        vec![(pts, ua, va, false)]
     }
 }
 

@@ -190,7 +190,7 @@ export function checkFloodExposure(
   return checkWith(facts, raster, terrain, options, []);
 }
 
-export const DEFAULT_ANCHOR_TOLERANCE = 1;
+const DEFAULT_ANCHOR_TOLERANCE = 1;
 
 /**
  * {@link checkFloodExposure} plus building-level reasons, found while

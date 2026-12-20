@@ -23,7 +23,7 @@ export const SKIRT_DEPTH = 5;
 
 export type TerrainGrid = Pick<ElevationGrid, 'origin' | 'resolution' | 'width' | 'height' | 'values'>;
 
-export interface TerrainChunk {
+interface TerrainChunk {
   row: number;
   col: number;
   origin: [number, number, number];

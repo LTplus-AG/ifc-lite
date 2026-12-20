@@ -34,6 +34,9 @@ mod bounded_tests;
 #[cfg(test)]
 #[path = "compare/checks/face_sets_tests.rs"]
 mod face_sets_tests;
+#[cfg(test)]
+#[path = "compare/harness_tests.rs"]
+mod harness_tests;
 use ifc_lite_core::SourceBundle;
 use ifc_lite_processing::element::retained_runtime::{canonical_element_jobs, canonical_type_maps};
 use ifc_lite_processing::element::retained_runtime::RetainedProductRefusal;
@@ -71,22 +74,17 @@ fn main() -> Result<(), Error> {
         compare(path, &mut driver, &tolerances, &mut report, &mut hand)?;
         write_report(&options, &mut report, false)?;
     }
-    if let Err(error) = hand.finish() { report.violations.push(error); }
+    let finished = if options.committed { hand.finish_committed() } else { hand.finish() };
+    if let Err(error) = finished { report.violations.push(error); }
     report.rows.sort();
     report.coverage.sort();
     if options.bless && (!report.violations.is_empty() || !report.universe_mismatch.is_empty() || !report.skipped.is_empty()) {
         return Err("refusing to bless a run with violations, universe mismatch or missing fixtures".into());
     }
-    registry::coverage(&report.coverage, options.bless, options.gate, &mut report.violations)?;
+    registry::coverage(std::path::Path::new("."), &report.coverage, options.bless, options.gate, &mut report.violations)?;
     write_report(&options, &mut report, true)?;
-    if options.gate
-        && (!report.violations.is_empty()
-            || !report.universe_mismatch.is_empty()
-            || !report.skipped.is_empty())
-    {
-        return Err("native comparison gate failed; see summary.json".into());
-    }
-    Ok(())
+    let require_fixtures = std::env::var_os("IFC_LITE_REQUIRE_FIXTURES").is_some_and(|v| v == "1");
+    match report.failure(options.gate, require_fixtures) { Some(failure) => Err(failure.into()), None => Ok(()) }
 }
 // Checkpoint completed models so a corpus interruption preserves honest partial evidence.
 fn write_report(
@@ -167,7 +165,7 @@ fn compare(
         ifc_lite_retained_native::oracle::type_maps::expected_with(model_source.decoder(), &sources, maps).map(|value| (id, value))
     }).collect::<Result<_, _>>()?;
     let retraced = source::retraced(path, &sources, &mut source.decoder(), tolerances)?;
-    let (mut opening_expectations, opening_gaps) = openings::expectations_and_gaps(&bytes, &sources)?;
+    let (mut opening_expectations, opening_gaps) = openings::expectations_and_gaps(&model_source, &sources)?;
     report.opening_gaps = opening_gaps;
     let retraced_opening = source::retraced_opening(path, &sources, &mut source.decoder(), tolerances)?;
     let has_retraced_opening = retraced_opening.is_some();
@@ -304,11 +302,7 @@ fn compare(
     report.retained_ms += retained_ms;
     report.startup_ms += timings.startup_and_qualification_ms;
     report.product_ms += timings.product_ms;
-    if candidates != seen {
-        report
-            .universe_mismatch
-            .push(format!("{model}: scheduler/outcome universe differs"));
-    }
+    report.check_universe(&model, &candidates, &seen);
     report.models.push(json!({"model":model,"exact":{"milliseconds":exact_ms,"processMaxRssKiB":exact_rss,"phases":exact.stats},
         "retained":{"milliseconds":retained_ms,"productMilliseconds":timings.product_ms,"acquireMilliseconds":summary.acquire_ms,"phasesMs":{"startupAndQualification":timings.startup_and_qualification_ms,"construction":timings.construction_ms,"affine":timings.affine_ms,"boolean":timings.boolean_ms,"controllerAndPublication":timings.controller_and_publication_ms},"processMaxRssKiB":report::rss(false)?,"childrenMaxRssKiB":report::rss(true)?,"restarts":summary.restarts},
         "openingSources":{"supportedExtrusions":opening_inventory.supported_extrusions,"noAnalyticQuantities":opening_inventory.no_analytic_quantities},

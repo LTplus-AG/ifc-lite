@@ -123,7 +123,7 @@ function mix(a: number, b: number, t: number): number {
  */
 export function sunLightingForAltitude(altitudeDeg: number): SunLighting {
   // Direct sun: none below the horizon, ramping in over the first ~10°.
-  const dayness = smooth(altitudeDeg, -1, 10);
+  const dayness = smooth(altitudeDeg, 0, 10);
   // Twilight ambient: holds through −6° (civil twilight), then night floor.
   const twilight = smooth(altitudeDeg, -10, 2);
 

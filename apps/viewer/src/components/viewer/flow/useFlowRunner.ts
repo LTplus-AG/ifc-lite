@@ -2,6 +2,9 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { useMemo, useEffect, useCallback } from 'react';
+import { confirmDialog } from '@/components/ui/confirm-dialog';
+import { usePortalContainer } from '@/components/ui/portal-container';
+import { resolve } from '@/i18n/registry';
 import { useBim } from '@/sdk/BimProvider';
 import { useIfc } from '@/hooks/useIfc';
 import { useViewerStore } from '@/store';
@@ -12,7 +15,10 @@ export type { FlowRunOptions } from '@/lib/flow/native-runner';
 /** React subscribes to the same viewer-owned state the native runner publishes. */
 export function useFlowRunner(): { run: (inputs?: Record<string, unknown>, options?: FlowRunOptions) => Promise<void>; canRun: boolean; cancel: () => void } {
   const bim = useBim(), { addModel } = useIfc();
-  const runner = useMemo(() => new NativeFlowRunner(bim, addModel), [bim, addModel]);
+  const container = usePortalContainer();
+  const runner = useMemo(() => new NativeFlowRunner(bim, addModel, (host, signal) =>
+    confirmDialog({ description: resolve('flowPanel.approveHost', { host }), signal, destructive: true }, container)),
+  [bim, addModel, container]);
   const flowDoc = useViewerStore(state => state.flowDoc), running = useViewerStore(state => state.flowRunning), activeModelId = useViewerStore(state => state.activeModelId);
   useEffect(() => {
     const invalidate = () => runner.invalidate();

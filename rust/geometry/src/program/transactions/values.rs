@@ -29,7 +29,7 @@ impl<'a> ValueRef<'a> {
             return None;
         }
         let bindings = self.0.presentation();
-        if bindings.iter().any(|p| p.texture_pending.is_some() || p.indexed_palette_pending || p.type_product.is_some()) {
+        if bindings.iter().any(|p| p.texture_pending || p.indexed_palette_pending || p.type_product.is_some()) {
             return None;
         }
         let mut maps = bindings.iter().filter_map(|p| p.representation_map);
@@ -50,7 +50,7 @@ impl<'a> ValueRef<'a> {
             type_product: p.type_product,
             fallback_color: p.fallback_color,
             indexed_palette_pending: p.indexed_palette_pending,
-            texture_pending: p.texture_pending.is_some(),
+            texture_pending: p.texture_pending,
         })
     }
     pub fn definition(self) -> Definition { Definition(self.0.definition().clone()) }

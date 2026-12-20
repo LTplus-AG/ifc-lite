@@ -62,7 +62,9 @@ impl IfcAPI {
         self.reset_pipeline_diagnostics();
         self.content.production_model.invalidate_source();
         self.invalidate_brep_signatures();
-        // Source-keyed like the brep signatures: a new file must not reuse old mapped meshes.
+        // Both flat leaves and merged maps use source-local STEP ids. Keep
+        // the index and columns a worker may already have installed.
+        super::super::content_lifetime::discard(&self.content.cached_item_dedup);
         super::super::content_lifetime::discard(&self.content.cached_mapped_item);
         let mut slot = self.content.cached_source_bytes
             .lock()

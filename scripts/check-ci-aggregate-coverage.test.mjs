@@ -152,8 +152,10 @@ test('CI redesign step 5: the CSG accept gates are JUDGED, not exempt, and advis
   assert.ok(!('csg-accept-gates' in UNJUDGED_BY_DESIGN), 'a judged job must not also be exempt');
   // Fast PRs sample the Node, viewer unit, and viewer E2E suites. The queue
   // runs the full suites, and the viewer status reporter posts a separate verdict.
+  // The SDK canary was an optional workflow of its own before it moved into
+  // test.yml to reuse build-output (#13305).
   assert.deepEqual(Object.keys(UNJUDGED_BY_DESIGN), [
-    'node-tests-selected', 'viewer-tests-selected', 'viewer-e2e-selected', 'viewer-shards-status', 'native-adapter-reuse-dry', 'native-adapter-reuse-shadow',
+    'node-tests-selected', 'viewer-tests-selected', 'viewer-e2e-selected', 'viewer-shards-status', 'native-adapter-reuse-dry', 'native-adapter-reuse-shadow', 'sdk-canary',
   ]);
 });
 

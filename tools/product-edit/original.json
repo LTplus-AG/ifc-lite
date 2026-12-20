@@ -1,0 +1,132 @@
+{
+  "form": "source",
+  "kind": "definition",
+  "id": "example.org/hvac/splitter-silencer",
+  "version": "0.1.0",
+  "language": "ifcx-param/1.0",
+  "class": "IfcDuctSilencer",
+  "manufacturer": "Example Air Ltd",
+  "uri": "https://example.org/ifcx-param/hvac/splitter-silencer/0.1.0.json",
+  "licence": "Apache-2.0",
+  "outputGrant": "ifcx-param-output-1.0",
+  "description": { "en": "Synthetic. A rectangular splitter silencer with the structure of a VDI 3805 Part 14 product: size lists, casing, frames, splitters, ports, and article number and weight functions. Every name, size list, formula and coefficient is invented; it is not any manufacturer's product. See docs/research/10-iso-16757-comparison.md." },
+
+  "enums": {
+    "Connection": [ {"id": "flange25", "code": "A", "label": {"en": "Flange 25 mm"}},
+                    {"id": "flange40", "code": "B", "label": {"en": "Flange 40 mm"}} ],
+    "Lining": [ {"id": "fleece", "code": "N", "label": {"en": "Fleece facing"}},
+                {"id": "covered", "code": "C", "label": {"en": "Fleece facing under perforated cover"}} ]
+  },
+
+  "inputs": {
+    "width": { "type": "length", "default": {"q": "800", "u": "mm"}, "displayUnit": "mm",
+               "range": [{"q": "200", "u": "mm"}, {"q": "3000", "u": "mm"}], "step": {"q": "100", "u": "mm"},
+               "label": {"en": "Width B"} },
+    "height": { "type": "length", "default": {"q": "600", "u": "mm"}, "displayUnit": "mm",
+                "range": [{"q": "200", "u": "mm"}, {"q": "2000", "u": "mm"}], "step": {"q": "100", "u": "mm"},
+                "label": {"en": "Height H"} },
+    "length": { "type": "length", "default": {"q": "1200", "u": "mm"}, "displayUnit": "mm",
+                "range": [{"q": "600", "u": "mm"}, {"q": "2400", "u": "mm"}], "step": {"q": "300", "u": "mm"},
+                "label": {"en": "Length L"} },
+    "splitterThickness": { "type": "length", "default": {"q": "80", "u": "mm"}, "displayUnit": "mm",
+                           "range": [{"q": "80", "u": "mm"}, {"q": "160", "u": "mm"}], "step": {"q": "80", "u": "mm"},
+                           "label": {"en": "Splitter thickness"} },
+    "splitters": { "type": "integer", "default": 4, "range": [1, 20], "label": {"en": "Number of splitters n"} },
+    "connection": { "type": {"enum": "Connection"}, "default": {"enum": "Connection", "member": "flange25"},
+                    "label": {"en": "Connection"} },
+    "lining": { "type": {"enum": "Lining"}, "default": {"enum": "Lining", "member": "fleece"},
+                "label": {"en": "Splitter lining"} }
+  },
+
+  "derived": {
+    "pitch": { "type": "length", "expr": "= width / splitters" },
+    "gap": { "type": "length", "expr": "= pitch - splitterThickness" },
+    "firstSplitter": { "type": "length", "expr": "= -width / 2 + gap / 2" },
+    "frameWidth": { "type": "length", "expr": "= if(connection == Connection.flange40, 40 mm, 25 mm)" },
+    "frameThickness": { "type": "length", "expr": "= if(connection == Connection.flange40, 4 mm, 1.5 mm)" },
+    "wall": { "type": "length", "expr": "= 1.2 mm" },
+    "widthMm": { "type": "integer", "expr": "= round(width / 1 mm)" },
+    "heightMm": { "type": "integer", "expr": "= round(height / 1 mm)" },
+    "lengthMm": { "type": "integer", "expr": "= round(length / 1 mm)" },
+    "thicknessMm": { "type": "integer", "expr": "= round(splitterThickness / 1 mm)" },
+    "gapMinMm": { "type": "integer", "expr": "= if(thicknessMm < 120, 50, 80)" },
+    "gapMaxMm": { "type": "integer", "expr": "= if(thicknessMm < 120, 150, 240)" },
+    "sizeLabel": { "type": "string", "expr": "= concat(format(widthMm, \"0\"), \" x \", format(heightMm, \"0\"))" },
+    "articleNumber": { "type": "string",
+                       "expr": "= concat(\"SPL\", format(thicknessMm, \"0\"), \"-\", format(splitters, \"00\"), \"-\", if(connection == Connection.flange40, \"B\", \"A\"), if(lining == Lining.covered, \"C\", \"N\"), \"-\", format(widthMm, \"0\"), \"x\", format(heightMm, \"0\"), \"x\", format(lengthMm, \"0\"))" },
+
+    "sections": { "type": "integer", "expr": "= floor(width / 2.001 m) + 1" },
+    "casingMass": { "type": "mass", "expr": "= 2 * (width + height) * length * 9.4 kg / 1 m2" },
+    "flangeMass": { "type": "mass",
+                    "expr": "= 2 * sections * 2 * (width / sections + height + 2 * frameWidth) * if(connection == Connection.flange40, 2.4 kg, 0.8 kg) / 1 m" },
+    "splitterMass": { "type": "mass",
+                      "expr": "= splitters * height * length * (splitterThickness * 48 kg / 1 m3 + if(lining == Lining.covered, 2 * 5.5 kg / 1 m2, 0 kg / 1 m2))" },
+    "mass": { "type": "mass", "expr": "= casingMass + flangeMass + splitterMass" }
+  },
+
+  "checks": {
+    "widthListed": { "expr": "= mod(widthMm, if(widthMm <= 1200, 100, 200)) == 0",
+                     "severity": "error", "message": {"en": "Width not in the size list"} },
+    "splittersListed": { "expr": "= thicknessMm < 120 || splitters <= 12",
+                         "severity": "error", "message": {"en": "More than 12 splitters of 160 mm"} },
+    "gapOpen": { "expr": "= widthMm > splitters * thicknessMm", "severity": "error", "message": {"en": "Splitters fill the width"} },
+    "gapInRange": { "expr": "= widthMm >= splitters * (thicknessMm + gapMinMm) && widthMm <= splitters * (thicknessMm + gapMaxMm)",
+                    "severity": "warning", "message": {"en": "Gap outside the range with acoustic data"} }
+  },
+
+  "representations": [
+    { "identifier": "Body", "ops": [
+      { "id": "casing", "op": "extrude",
+        "profile": { "op": "rectangleHollow", "x": "= width + 2 * wall", "y": "= height + 2 * wall", "wall": "= wall",
+                     "origin": ["= -width / 2 - wall", "= -height / 2 - wall"] },
+        "at": { "origin": [{"q": "0", "u": "m"}, {"q": "0", "u": "m"}, {"q": "0", "u": "m"}], "axis": [1, 0, 0], "refDirection": [0, 1, 0] },
+        "depth": "= length" },
+      { "id": "frames", "op": "repeat", "count": 2, "max": 2, "index": "k",
+        "body": { "id": "frame", "op": "extrude",
+                  "profile": { "op": "rectangleHollow", "x": "= width + 2 * frameWidth", "y": "= height + 2 * frameWidth", "wall": "= frameWidth",
+                               "origin": ["= -width / 2 - frameWidth", "= -height / 2 - frameWidth"] },
+                  "at": { "origin": ["= k * (length - frameThickness)", {"q": "0", "u": "m"}, {"q": "0", "u": "m"}], "axis": [1, 0, 0], "refDirection": [0, 1, 0] },
+                  "depth": "= frameThickness" } },
+      { "id": "splitters", "op": "repeat", "count": "= splitters", "max": 20, "index": "i",
+        "body": { "id": "splitter", "op": "block",
+                  "x": [{"q": "0", "u": "m"}, "= length"],
+                  "y": ["= firstSplitter + i * pitch", "= firstSplitter + i * pitch + splitterThickness"],
+                  "z": ["= -height / 2", "= height / 2"] } }
+    ] }
+  ],
+
+  "interface": {
+    "ports": {
+      "inlet": { "frame": { "origin": [{"q": "0", "u": "m"}, {"q": "0", "u": "m"}, {"q": "0", "u": "m"}],
+                            "axis": [-1, 0, 0], "refDirection": [0, 1, 0] },
+                 "domain": "DUCT", "flow": "SOURCEANDSINK", "code": "1", "nominalSize": "= sizeLabel", "size": "= width" },
+      "outlet": { "frame": { "origin": ["= length", {"q": "0", "u": "m"}, {"q": "0", "u": "m"}],
+                             "axis": [1, 0, 0], "refDirection": [0, 1, 0] },
+                  "domain": "DUCT", "flow": "SOURCEANDSINK", "code": "2", "nominalSize": "= sizeLabel", "size": "= width" }
+    }
+  },
+
+  "properties": { "bsi::ifc::prop::Width": "= width", "bsi::ifc::prop::Height": "= height", "bsi::ifc::prop::Length": "= length" },
+
+  "flex": [
+    { "values": {},
+      "expect": { "derived": { "gap": {"q": "0.12000000000000001", "u": "m"}, "articleNumber": "SPL80-04-AN-800x600x1200",
+                               "mass": {"q": "47.283199999999994", "u": "kg"} },
+                  "checks": { "widthListed": "pass", "splittersListed": "pass", "gapOpen": "pass", "gapInRange": "pass" } } },
+    { "values": { "width": {"q": "1600", "u": "mm"}, "height": {"q": "900", "u": "mm"}, "length": {"q": "1800", "u": "mm"},
+                  "splitterThickness": {"q": "160", "u": "mm"}, "splitters": 6,
+                  "connection": {"enum": "Connection", "member": "flange40"}, "lining": {"enum": "Lining", "member": "covered"} },
+      "expect": { "derived": { "articleNumber": "SPL160-06-BC-1600x900x1800", "mass": {"q": "290.93760000000003", "u": "kg"} },
+                  "checks": { "gapInRange": "pass" } } },
+    { "values": { "width": {"q": "3000", "u": "mm"}, "height": {"q": "2000", "u": "mm"}, "length": {"q": "2400", "u": "mm"},
+                  "splitters": 20, "lining": {"enum": "Lining", "member": "covered"} },
+      "expect": { "derived": { "sections": 2, "mass": {"q": "1672.9599999999998", "u": "kg"} }, "checks": { "gapInRange": "pass" } } },
+    { "values": { "width": {"q": "2400", "u": "mm"}, "height": {"q": "1000", "u": "mm"}, "length": {"q": "600", "u": "mm"},
+                  "splitterThickness": {"q": "160", "u": "mm"}, "splitters": 10, "connection": {"enum": "Connection", "member": "flange40"} },
+      "expect": { "derived": { "mass": {"q": "128.20800000000003", "u": "kg"} }, "checks": { "gapInRange": "pass" } } },
+    { "values": { "width": {"q": "1300", "u": "mm"} }, "expect": { "checks": { "widthListed": "fail" }, "geometry": "none" } },
+    { "values": { "width": {"q": "3000", "u": "mm"}, "splitterThickness": {"q": "160", "u": "mm"}, "splitters": 13 },
+      "expect": { "checks": { "splittersListed": "fail" }, "geometry": "none" } },
+    { "values": { "splitters": 10 }, "expect": { "checks": { "gapOpen": "fail" }, "geometry": "none" } }
+  ]
+}

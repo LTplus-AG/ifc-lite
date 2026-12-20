@@ -12,4 +12,6 @@ export const unboundedStreamingEn = {
   'unboundedStreaming.chip.title': 'Large local IFC streaming mode (bounded RAM/VRAM). Editing, model export, clash detection, measurement snapping, and federation are disabled.',
   'unboundedStreaming.chip.aria': 'Read-only large-file streaming mode',
   'unboundedStreaming.chip.ariaWithSize': 'Read-only large-file streaming mode ({size})',
+  'unboundedStreaming.error.webgpu': 'Streaming large IFC models needs the WebGPU 3D view, which is not available in this browser. The model was not opened.',
+  'unboundedStreaming.error.rendererUnavailable': 'The WebGPU 3D view could not start, so this large IFC model could not be streamed. The model was not opened.',
 } as const;

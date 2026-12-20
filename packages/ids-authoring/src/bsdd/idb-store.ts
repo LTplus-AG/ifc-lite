@@ -10,7 +10,7 @@
 
 import type { BsddCacheStore } from './cache.js';
 
-export const BSDD_IDB_NAME = 'ifc-lite-bsdd';
+const BSDD_IDB_NAME = 'ifc-lite-bsdd';
 const STORE = 'entries';
 
 export interface IndexedDbBsddStoreOptions {

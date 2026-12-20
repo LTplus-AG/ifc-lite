@@ -19,10 +19,12 @@ import { jsonResponse } from '@/test/fetch-stub.js';
 import { resolve } from '@/i18n/registry';
 import { useViewerStore } from '@/store';
 import { dismiss, getToasts } from '@/components/ui/toast-store';
+import { LayerRegistryClient } from '@/lib/layers/registry-client';
 import { getBrowserLayerStore } from '@/lib/layers/browser-store';
 import { useLayerAutomationReview, type LayerAutomationReview } from '@/lib/layers/automation-review';
 import { computeLayerId, setProvenance } from '@ifc-lite/ifcx';
 import type { IfcxFile } from '@ifc-lite/ifcx';
+import type { MergeConflict } from '@ifc-lite/merge';
 import { LayerMergeSection } from './LayerMergeSection.js';
 
 function layer(intent: string): IfcxFile {
@@ -35,6 +37,17 @@ function layer(intent: string): IfcxFile {
     base: null, parents: [], scope_claim: [], identity_map: [], checks: [], merge: null, signatures: [],
   });
   return { ...withProvenance, header: { ...withProvenance.header, id: computeLayerId(withProvenance) } };
+}
+
+/** One conflict on `path`, in the shape the merge service returns (`MergeConflict`). */
+function conflictAt(path: string): MergeConflict {
+  return {
+    kind: 'concurrent-edit',
+    path,
+    componentKey: 'pset:x',
+    ours: { hash: 'h-ours', attributes: { A: 1 } },
+    theirs: { hash: 'h-theirs', attributes: { A: 2 } },
+  };
 }
 
 function review(id: string, candidateId: string, refName: string): LayerAutomationReview {
@@ -62,6 +75,7 @@ afterEach(() => {
 interface Sent { url: string; body: { candidate?: string; preview?: boolean; resolutions?: unknown[] } }
 
 interface SetupOptions {
+  listRefs?: Array<Promise<Response>>;
   /** Merge request responses by call index; an index with no entry answers 'merged'. */
   merge?: Array<Promise<Response>>;
   /** Answers of the GETs of a ref (the required-checks lookup) by call index; later ones answer without a policy. */
@@ -86,7 +100,10 @@ async function setup(options: SetupOptions = {}) {
       const planned = (options.merge ?? [held.promise])[merges.length - 1];
       return planned ?? jsonResponse({ status: 'merged', merge_layer: 'm' });
     }
-    if (url.endsWith('/refs')) { listRefsCalls++; return jsonResponse({ refs: { main: { layers: [] }, dev: { layers: [] } } }); }
+    if (url.endsWith('/refs')) {
+      const index = listRefsCalls++;
+      return options.listRefs?.[index] ?? jsonResponse({ refs: { main: { layers: [] }, dev: { layers: [] } } });
+    }
     if (/\/refs\/(main|dev)$/.test(url)) return options.getRef?.[getRefCalls++] ?? jsonResponse({ ref: 'main', layers: [] });
     return jsonResponse({ id: 'x' });
   }) as typeof globalThis.fetch;
@@ -109,7 +126,7 @@ async function setup(options: SetupOptions = {}) {
   await select(a.header.id);
   await press(button('layersPanel.merge.previewButton'), 'the Preview button is rendered');
   const release = async () => {
-    held.resolve(jsonResponse({ status: 'conflicts', conflicts: [{ kind: 'modify-modify', path: STALE_PATH, componentKey: 'pset:x' }] }));
+    held.resolve(jsonResponse({ status: 'conflicts', conflicts: [conflictAt(STALE_PATH)] }));
     await settle();
   };
   return { ui, a, b, merges, select, button, press, release, settle, listRefsCalls: () => listRefsCalls };
@@ -202,10 +219,10 @@ describe('LayerMergeSection: a late merge preview', () => {
     assert.equal(previewButton()?.hasAttribute('disabled'), false, 'a new pair is not held up by the abandoned preview');
     await t.press(previewButton(), 'Preview the new pair');
     assert.equal(t.merges.length, 2);
-    first.resolve(jsonResponse({ status: 'conflicts', conflicts: [{ kind: 'modify-modify', path: STALE_PATH, componentKey: 'pset:x' }] }));
+    first.resolve(jsonResponse({ status: 'conflicts', conflicts: [conflictAt(STALE_PATH)] }));
     await t.settle();
     assert.equal(previewButton()?.hasAttribute('disabled'), true, 'the abandoned preview did not clear the newer one\'s busy');
-    second.resolve(jsonResponse({ status: 'conflicts', conflicts: [{ kind: 'modify-modify', path: '/fresh/slab', componentKey: 'pset:x' }] }));
+    second.resolve(jsonResponse({ status: 'conflicts', conflicts: [conflictAt('/fresh/slab')] }));
     await t.settle();
     assert.equal(previewButton()?.hasAttribute('disabled'), false, 'busy ends with the newest preview');
     assert.equal(t.ui.querySelector('[title="/fresh/slab"]') !== null, true, 'the new pair\'s own plan is shown');
@@ -214,7 +231,7 @@ describe('LayerMergeSection: a late merge preview', () => {
 
   it('an execute whose pair changed still reports and refreshes, but does not show its outcome', async () => {
     const execution = deferred<Response>();
-    const t = await setup({ merge: [Promise.resolve(jsonResponse({ status: 'conflicts', conflicts: [{ kind: 'modify-modify', path: STALE_PATH, componentKey: 'pset:x' }] })), execution.promise] });
+    const t = await setup({ merge: [Promise.resolve(jsonResponse({ status: 'conflicts', conflicts: [conflictAt(STALE_PATH)] })), execution.promise] });
     await t.settle();
     await resolveAndExecute(t);
     assert.equal(t.merges.filter((m) => m.body.preview !== true).length, 1, 'the merge was requested');
@@ -243,7 +260,7 @@ describe('LayerMergeSection: a late merge preview', () => {
     const t = await setup({ merge: [held.promise], onCommit: () => { onNextCommit?.(); } });
     onNextCommit = () => {
       onNextCommit = null;
-      held.resolve(jsonResponse({ status: 'conflicts', conflicts: [{ kind: 'modify-modify', path: STALE_PATH, componentKey: 'pset:x' }] }));
+      held.resolve(jsonResponse({ status: 'conflicts', conflicts: [conflictAt(STALE_PATH)] }));
       yieldFrame();
     };
     g.IS_REACT_ACT_ENVIRONMENT = false;
@@ -306,4 +323,84 @@ describe('LayerMergeSection: a late merge preview', () => {
     assert.equal(onNextCommit3, null, 'commit callback 3 fired');
     assert.equal(errorToasts(), 0, 'stale preview error toast must not fire after pair change');
   });
+});
+
+it('retains the current registry target when an older token is refused (#13705)', async () => {
+  const store = await getBrowserLayerStore();
+  const candidate = layer('late registry refusal');
+  store.storeLayer(candidate);
+  const staleRefs = deferred<Response>();
+  const freshRefs = deferred<Response>();
+  const requests: string[] = [];
+  const previews: string[] = [];
+  globalThis.fetch = async (input, init) => {
+    const url = String(input);
+    if (url.endsWith('/refs')) {
+      const token = new Headers(init?.headers).get('authorization');
+      requests.push(token ?? '');
+      return token === 'Bearer old' ? staleRefs.promise : freshRefs.promise;
+    }
+    if (url.endsWith('/merge')) previews.push(url);
+    return jsonResponse({ status: 'preview', layers: [] });
+  };
+
+  useViewerStore.setState({ collabSelfToken: 'old' });
+  const ui = render(<LayerMergeSection />);
+  await settle();
+  act(() => useViewerStore.setState({ collabSelfToken: 'new' }));
+  await settle();
+  assert.deepEqual(requests, ['Bearer old', 'Bearer new']);
+  freshRefs.resolve(jsonResponse({ refs: { main: { layers: [] } } }));
+  await settle();
+  act(() => useLayerAutomationReview.setState({ candidate: review(`r${reviewSeq++}`, candidate.header.id, 'main') }));
+  await settle();
+  staleRefs.resolve(new Response('Unauthorized', { status: 401 }));
+  await settle();
+
+  const preview = [...ui.querySelectorAll('button')].find(
+    (button) => button.textContent?.trim() === resolve('layersPanel.merge.previewButton').trim(),
+  );
+  assert.ok(preview);
+  act(() => preview.click());
+  await settle();
+  assert.deepEqual(previews, ['http://registry.test/api/v1/refs/main/merge']);
+  assert.equal(ui.textContent?.includes(resolve('layersPanel.registryUnavailable')), false);
+});
+
+it('drops the selected registry plan when another consumer receives a read denial (#13705)', async () => {
+  useViewerStore.setState({ collabSelfToken: 'external-denial' });
+  const t = await setup();
+  await t.release();
+  assert.ok(t.ui.querySelector(`[title="${STALE_PATH}"]`));
+  const client = LayerRegistryClient.fromCollabConfig('external-denial');
+  assert.ok(client);
+  globalThis.fetch = async () => new Response('Unauthorized', { status: 401 });
+  await act(async () => {
+    await assert.rejects(client.listLayers(), { status: 401 });
+  });
+  await settle();
+  assert.ok(t.ui.textContent?.includes(resolve('layersPanel.registryUnavailable')));
+  assert.equal(t.ui.querySelector(`[title="${STALE_PATH}"]`), null);
+  assert.equal(t.button('layersPanel.merge.previewButton')?.hasAttribute('disabled'), false,
+    'the candidate now has a usable local target');
+  assert.equal(t.listRefsCalls(), 1);
+});
+
+it('ignores a successful refs refresh after a concurrent request denies the same client (#13705)', async () => {
+  useViewerStore.setState({ collabSelfToken: 'concurrent-denial' });
+  const late = deferred<Response>();
+  const denied = deferred<Response>();
+  let commits = 0;
+  const t = await setup({ listRefs: [late.promise, denied.promise], onCommit: () => { commits++; } });
+  await t.release();
+  const refresh = t.ui.querySelector(`[aria-label="${resolve('layersPanel.merge.refreshAriaLabel')}"]`);
+  await t.press(refresh ?? undefined, 'refresh refs while the first request is pending');
+  assert.equal(t.listRefsCalls(), 2);
+  denied.resolve(new Response('Unauthorized', { status: 401 }));
+  await settle();
+  assert.ok(t.ui.textContent?.includes(resolve('layersPanel.registryUnavailable')));
+  const afterDenial = commits;
+  late.resolve(jsonResponse({ refs: { obsolete: { layers: [] } } }));
+  await settle();
+  assert.equal(commits, afterDenial, 'late refs must not trigger a registry options update');
 });

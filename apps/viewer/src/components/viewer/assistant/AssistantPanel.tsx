@@ -2,12 +2,13 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { Suspense, useEffect, useRef, useState } from 'react';
+import { Suspense, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { lazyChunk } from '@/lib/lazy-chunk';
 import '@/i18n/catalogues/semantic-assist.register';
 import { History, Key, ListChecks, RefreshCw, Send, SlidersHorizontal, Square, MessageSquare } from 'lucide-react';
 import { ConversationLibrary } from './ConversationLibrary';
 import { SourcePicker } from './SourcePicker';
+import { Textarea } from '@/components/ui/textarea';
 import { useDialogs } from '@/components/ui/confirm-dialog';
 import { Button } from '@/components/ui/button';
 import { IconButton } from '@/components/ui/icon-button';
@@ -15,7 +16,9 @@ import { useTranslation } from '@/i18n';
 import { useViewerStore } from '@/store';
 import { usePanelControls } from '@/hooks/usePanelControls';
 import { ModelSelector } from '../chat/ModelSelector';
-import { ByokKeyModal } from '../chat/ByokKeyModal';
+import { openApiKeys } from '@/lib/settings/open-settings';
+import { getModelById } from '@/lib/llm/models';
+import { hasAnthropicKey, hasOpenaiKey, subscribeApiKeys } from '@/services/api-keys';
 import { useAssistant, cancelAssistant, replaceEvidence } from '@/lib/assistant/conversation';
 import { captureEvidence, evidenceIsCurrent, type AssistantSource } from '@/lib/assistant/evidence';
 import { ASSISTANT_PROXY_URL, sendAssistant } from '@/lib/assistant/request';
@@ -58,6 +61,13 @@ export function AssistantPanel() {
   const state = useAssistant();
   const evidence = state.snapshot ?? state.archived?.evidence;
   const model = useViewerStore(s => s.chatActiveModel);
+  const selected = getModelById(model);
+  const provider = selected?.source === 'proxy' ? undefined : selected?.source;
+  // Only presence belongs in the composer. The request still checks credentials at send time.
+  const hasKey = useSyncExternalStore(subscribeApiKeys, () =>
+    provider === 'anthropic' ? hasAnthropicKey() : provider === 'openai' ? hasOpenaiKey() : false);
+  const needsModel = !selected;
+  const needsKey = !!provider && !hasKey;
   const stale = useViewerStore(() => state.snapshot ? !evidenceIsCurrent(state.snapshot) : true);
   // Held outside the panel so a draft survives the narrow-layout sheet and host switches.
   const prompt = useAssistantDraft(s => s.text);
@@ -65,7 +75,6 @@ export function AssistantPanel() {
     const draft = useAssistantDraft.getState();
     if (draft.intent && draft.intent.evidenceId !== state.snapshot?.id) useAssistantDraft.setState({ intent: null });
   }, [state.snapshot?.id]);
-  const [keysOpen, setKeysOpen] = useState(false);
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [picking, setPicking] = useState(false);
   const [attachments, setAttachments] = useState(NO_ATTACHMENTS);
@@ -93,6 +102,7 @@ export function AssistantPanel() {
   useAnswerFocus(scrollRef);
   const busy = state.status === 'streaming';
   const canAsk = !!state.snapshot && !busy && !stale;
+  const canSend = canAsk && !!prompt.trim() && !needsModel && !needsKey;
   const errors = { 'missing-model': t('assistant.missingModel'), 'missing-key': t('assistant.missingKey'), 'context-limit': t('assistant.contextLimit'),
     'stale-evidence': t('assistant.stale'), 'truncated-output': t('assistant.truncated'), 'empty-output': t('assistant.emptyOutput'), 'request-timeout': t('assistant.timeout'),
     'budget-exhausted': t('assistantUsage.budgetExhausted'), 'image-unsupported': t('sceneActions.imageUnsupported'),
@@ -101,7 +111,7 @@ export function AssistantPanel() {
   // Follow the newest turn without stealing focus from the composer.
   useEffect(() => { endRef.current?.scrollIntoView?.({ block: 'end' }); }, [state.messages.length, state.pendingPrompt, state.output, state.error]);
   const submit = () => {
-    if (!prompt.trim() || !canAsk) return;
+    if (!canSend) return;
     const text = prompt;
     // Attachments go with this one message only, and only because the user attached them. A sent message
     // clears them and counts the send, so a capture still running then is dropped (one that landed meanwhile
@@ -147,7 +157,7 @@ export function AssistantPanel() {
           onClick={() => setRecipesOpen(open => !open)}><ListChecks className="h-4 w-4" /></IconButton>
         <IconButton label={t('assistantReuse.prefsTitle')} className="h-7 w-7" aria-pressed={prefsOpen}
           onClick={() => setPrefsOpen(open => !open)}><SlidersHorizontal className="h-4 w-4" /></IconButton>
-        <IconButton label={t('assistant.keys')} className="h-7 w-7" onClick={() => setKeysOpen(true)}><Key className="h-4 w-4" /></IconButton>
+        <IconButton label={t('assistant.keys')} className="h-7 w-7" onClick={() => openApiKeys(provider ?? 'anthropic')}><Key className="h-4 w-4" /></IconButton>
       </div>
     </div>
     {/* Short hosts scroll the whole panel; reserve readable space for evidence above the composer. */}
@@ -190,10 +200,11 @@ export function AssistantPanel() {
       <GenerationLanguagePicker disabled={busy} />
       <ComposerAttachments model={model} value={attachments} onChange={setAttachments} disabled={!canAsk} sent={sent} />
       <label className="sr-only" htmlFor="assistant-prompt">{t('assistant.prompt')}</label>
-      {/* Stays editable while an answer streams, so typing the next question never loses focus; sending waits for canAsk. */}
-      <textarea id="assistant-prompt" ref={promptRef} rows={2} maxLength={8000} disabled={!state.snapshot || stale} value={prompt}
+      {/* A draft stays editable during provider setup and while an answer streams. */}
+      <Textarea id="assistant-prompt" ref={promptRef} rows={2} maxLength={8000} disabled={!state.snapshot || stale} value={prompt}
+        aria-describedby={needsModel || needsKey ? 'assistant-model-setup' : undefined}
         placeholder={t('assistant.placeholder')}
-        className="w-full resize-none rounded border border-input bg-background p-2 text-xs placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-60"
+        className="min-h-0 resize-none p-2 text-xs"
         onChange={event => setAssistantDraft(event.target.value)}
         onKeyDown={event => {
           if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
@@ -202,11 +213,19 @@ export function AssistantPanel() {
       <div className="flex items-center gap-2 min-w-0">
         <div className="min-w-0 flex-1 overflow-hidden"><ModelSelector /></div>
         {busy ? <Button type="button" size="sm" variant="outline" className="h-7 shrink-0" onClick={cancelAssistant}><Square className="h-3 w-3 mr-1" />{t('assistant.cancel')}</Button>
-          : <Button type="submit" size="sm" className="h-7 shrink-0" disabled={!canAsk || !prompt.trim()}><Send className="h-3 w-3 mr-1" />{t('assistant.send')}</Button>}
+          : <Button type="submit" size="sm" className="h-7 shrink-0" disabled={!canSend}><Send className="h-3 w-3 mr-1" />{t('assistant.send')}</Button>}
+      </div>
+      <div id="assistant-model-setup" aria-live="polite" className="text-xs text-muted-foreground empty:hidden">
+        {needsModel && t('assistant.modelHint')}
+        {selected && provider && (needsKey
+          ? <Button type="button" variant="outline" size="sm" className="min-h-7 h-auto w-full whitespace-normal text-xs text-foreground"
+              onClick={() => openApiKeys(provider ?? 'anthropic')}>
+              <Key className="h-3 w-3" aria-hidden="true" />{t('assistant.addProviderKey', { provider: selected.provider })}
+            </Button>
+          : t('assistant.providerKeySaved', { provider: selected.provider }))}
       </div>
       <FreeQuotaNote model={model} proxyUrl={ASSISTANT_PROXY_URL} />
     </form>
     <AssistantAnnouncer />
-    <ByokKeyModal open={keysOpen} onOpenChange={setKeysOpen} />
   </section>;
 }

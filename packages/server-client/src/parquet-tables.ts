@@ -14,7 +14,7 @@
  * this logic. See `parquet-tables.test.ts`.
  */
 
-import type { MeshData } from './types.js';
+import type { MeshData } from './core-types.js';
 import { meshColumns, numericColumn, transformFields } from './parquet-columns.js';
 import { applyInstanceRotation, readRotationColumns } from './parquet-rotation.js';
 import { buildFlatMesh, readFlatColumns } from './parquet-flat-rows.js';
@@ -271,7 +271,7 @@ export function buildMeshesFromOptimizedTables(tables: OptimizedTables): MeshDat
  * Compute flat normals for a mesh from positions and indices.
  * Each triangle face gets a uniform normal.
  */
-export function computeFlatNormals(
+function computeFlatNormals(
   positions: Float32Array,
   indices: number[] | Uint32Array
 ): Float32Array {

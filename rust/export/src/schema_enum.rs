@@ -20,6 +20,7 @@ use crate::generated::enum_reconciliation::{
 };
 use crate::schema_ifc4_slots::Ifc4SlotCheck;
 use crate::schema_userdefined_label::is_unset;
+use crate::step_record_frame::record_frame;
 use crate::step_slot::split_top_level_args;
 use std::collections::BTreeMap;
 
@@ -130,13 +131,13 @@ impl EnumReconciliation {
             "IFC4X3" => IFC4X3_ENUM_SLOTS,
             _ => return None,
         };
-        let open = line.find('(')?;
-        let close = line.rfind(')').filter(|&c| c > open)?;
-        let eq = line.find('=').filter(|&e| e < open)?;
-        let entity_type = line[eq + 1..open].trim().to_ascii_uppercase();
+        // Framed by the shared reader: a comment before the `=` (which the
+        // converter keeps) may hold a `(` or `=` (#14048).
+        let frame = record_frame(line)?;
+        let entity_type = frame.head.type_name(line).to_ascii_uppercase();
         let row = table.binary_search_by(|row| row.0.cmp(entity_type.as_str())).ok()?;
         let (_, arity, slots) = table[row];
-        let mut values = split_top_level_args(&line[open + 1..close])?;
+        let mut values = split_top_level_args(frame.args(line))?;
         if values.len() != usize::from(arity) {
             return None;
         }
@@ -144,13 +145,7 @@ impl EnumReconciliation {
         for &(index, attribute, members, outcome) in slots {
             let index = usize::from(index);
             let proxy_composition = to == "IFC2X3" && entity_type == "IFCBUILDINGELEMENTPROXY" && index == 8;
-            let token = &values[index];
-            let member = if proxy_composition && token.contains("/*") {
-                enum_member(&crate::step_slot::without_comments(token))
-            } else {
-                enum_member(token)
-            };
-            let Some(member) = member else { continue };
+            let Some(member) = enum_member(&values[index]) else { continue };
             if members.iter().any(|m| m.eq_ignore_ascii_case(&member)) {
                 continue;
             }
@@ -184,7 +179,7 @@ impl EnumReconciliation {
                 EnumOutcome::Refuse => self.record(Loss::Refuse, where_),
             }
         }
-        changed.then(|| format!("{}{}{}", &line[..=open], values.join(","), &line[close..]))
+        changed.then(|| frame.with_args(line, &values.join(",")))
     }
 }
 
@@ -196,9 +191,17 @@ fn proxy_classification_source(source: Option<(&str, &str)>) -> Option<String> {
     (attrs.len() == 9 && attrs[8] == "PredefinedType").then_some(original)
 }
 
-/// The member of an enum token `.X.`, uppercased; `None` for anything else.
+/// The member of an enum token `.X.`, uppercased, comments around it read as
+/// trivia in every enum slot (#14048); `None` for anything else.
 fn enum_member(slot: &str) -> Option<String> {
-    let inner = slot.trim().strip_prefix('.')?.strip_suffix('.')?;
+    let uncommented;
+    let slot = if slot.contains("/*") {
+        uncommented = crate::step_slot::without_comments(slot);
+        uncommented.as_str()
+    } else {
+        slot.trim()
+    };
+    let inner = slot.strip_prefix('.')?.strip_suffix('.')?;
     (!inner.is_empty() && inner.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
         .then(|| inner.to_ascii_uppercase())
 }
@@ -312,7 +315,7 @@ impl ConversionChecks {
                 .map(|(text, ids)| { varying_ids.replace(ids); text });
             let added = varying_ids.borrow().len() as isize;
             let source = varying.as_deref().unwrap_or(text);
-            Ok(match self.forms.finish_temporal_values(source, &mut self.attribute_values_dropped, &mut |ty| self.plans.forget_verbatim(ty)) {
+            Ok(match self.forms.finish_temporal_values(source, 0, &mut self.attribute_values_dropped, &mut |ty| self.plans.forget_verbatim(ty)) {
                 Some((body, delta)) => Some((body, added + delta)),
                 None => varying.map(|body| (body, added)),
             })
@@ -333,8 +336,8 @@ impl ConversionChecks {
     }
 
     /// Rewrite the DATA section of `text`, a whole file whose records start at `data`.
-    pub(crate) fn finish_temporal_values(&mut self, text: &mut String, data: usize) -> isize {
-        if let Some((rewritten, delta)) = self.forms.finish_temporal_values(&text[data..], &mut self.attribute_values_dropped, &mut |ty| self.plans.forget_verbatim(ty)) {
+    pub(crate) fn finish_temporal_values(&mut self, text: &mut String, data: usize, id_floor: u32) -> isize {
+        if let Some((rewritten, delta)) = self.forms.finish_temporal_values(&text[data..], id_floor, &mut self.attribute_values_dropped, &mut |ty| self.plans.forget_verbatim(ty)) {
             crate::step_text::put_data_section(text, data, rewritten);
             delta
         } else {

@@ -80,6 +80,9 @@ fn arrange_scoped(a: &[Tri], b: &[Tri], parent_component_b: &[usize], bands: Vec
         mixed::propagate_prepared(a, &mut ca, &prepared, &mut pt_a);
         mixed::propagate_prepared(b, &mut cb, &prepared, &mut pt_b);
     }
+    // Both operands have finished propagation, the last reader of the raw and
+    // coplanar accumulators, so release them before retriangulation's peak.
+    drop((raw_a, raw_b, cop_a, cop_b, generated));
     // 3. re-triangulate each operand over the SHARED interner ⇒ conforming surfaces
     let mut interner = Interner::new();
     let mut unrecovered = 0usize;

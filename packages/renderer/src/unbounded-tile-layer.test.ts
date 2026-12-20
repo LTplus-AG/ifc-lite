@@ -18,7 +18,7 @@ import {
   VIS_FLAG_SELECTED,
 } from './unbounded/unbounded-clip.js';
 import { GPU_PAGE_BYTES, pageRoundedBytes, UnboundedGpuPagePool } from './unbounded/unbounded-gpu-pool.js';
-import type { ExternalTileLayer } from './external-tile-layer.js';
+import type { ExternalTileEncodeInput, ExternalTileLayer } from './external-tile-layer.js';
 import type { RelativeToEyeFrame, RelativeToEyeSnapshot } from './relative-to-eye.js';
 
 const g = globalThis as Record<string, unknown>;
@@ -44,6 +44,10 @@ interface FakeTexture extends GPUTexture {
   destroyed: boolean;
 }
 
+function attachmentView(label: string): GPUTextureView {
+  return { __brand: 'GPUTextureView', label };
+}
+
 interface FakeTextureView {
   readonly label: string;
   readonly texture?: FakeTexture;
@@ -58,6 +62,8 @@ interface FakeRenderPassRecord {
   colorAttachments: ReadonlyArray<{ view: unknown; resolveTarget?: unknown; loadOp: string; storeOp: string }>;
   depthStoreOp?: string;
   depthLoadOp?: string;
+  stencilLoadOp?: string;
+  stencilStoreOp?: string;
   scissor?: { x: number; y: number; width: number; height: number };
   pipelines: string[];
   vertexBuffers: Array<{ slot: number; buffer: FakeBuffer; offset: number; size: number }>;
@@ -218,6 +224,8 @@ function createFakeGpuDevice(opts?: {
             })),
             depthStoreOp: desc.depthStencilAttachment?.depthStoreOp,
             depthLoadOp: desc.depthStencilAttachment?.depthLoadOp,
+            stencilLoadOp: desc.depthStencilAttachment?.stencilLoadOp,
+            stencilStoreOp: desc.depthStencilAttachment?.stencilStoreOp,
             pipelines: [],
             vertexBuffers: [],
             draws: [],
@@ -603,6 +611,41 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
     assert.equal(isPointClipped([-5.01, 3, 0], f32, u32, true), true);
   });
 
+  it('resolves the original colour attachment and preserves depth and stencil without tile draws (#13378)', () => {
+    const fake = createFakeGpuDevice();
+    const layer = new UnboundedTileLayer(fake.device, { tilePoolBytes: 8 * GPU_PAGE_BYTES, protoPoolBytes: 8 * GPU_PAGE_BYTES });
+    const input: ExternalTileEncodeInput = {
+      device: fake.device, encoder: fake.device.createCommandEncoder(),
+      colorView: attachmentView('msaa'), depthView: attachmentView('depth'),
+      colorFormat: 'bgra8unorm', depthFormat: 'depth24plus-stencil8', sampleCount: 4,
+      width: 800, height: 600, frame: makeCameraFrame([0, 0, 10]),
+      fovYRadians: 1, ortho: false, orthoHalfHeight: 10, selectedExpressId: null,
+    };
+    const target = attachmentView('resolve');
+    function checkResolve(format: GPUTextureFormat) {
+      const before = fake.passes.length;
+      assert.equal(layer.encode(input).resolved, false);
+      assert.equal(fake.passes.length, before, 'no pass needed without a resolve');
+      const result = layer.encode({ ...input, depthFormat: format, resolveTarget: target });
+      assert.deepEqual(result, { drawCalls: 0, triangles: 0, resolved: true });
+      assert.equal(fake.passes.length, before + 1);
+      const pass = fake.passes[before]!;
+      const color = pass.colorAttachments[0]!;
+      assert.equal(color.view, input.colorView);
+      assert.equal(color.resolveTarget, target);
+      assert.equal(color.loadOp, 'load');
+      assert.equal(color.storeOp, 'discard');
+      assert.equal(pass.depthLoadOp, 'load');
+      assert.equal(pass.depthStoreOp, 'store');
+      assert.equal(pass.stencilLoadOp, format === 'depth32float' ? undefined : 'load');
+      assert.equal(pass.stencilStoreOp, format === 'depth32float' ? undefined : 'store');
+      assert.equal(pass.ended, true);
+    }
+    checkResolve('depth24plus-stencil8');
+    layer.destroy();
+    checkResolve('depth32float');
+  });
+
   it('deduplicates prototypes by 64-bit content hash, enforces proactive LRU eviction with GPU retirement, and resolves MSAA on empty frames', async () => {
     const fake = createFakeGpuDevice({ deferredWorkDone: true });
     const layer = new UnboundedTileLayer(fake.device, { tilePoolBytes: 10 * GPU_PAGE_BYTES, protoPoolBytes: 8 * GPU_PAGE_BYTES });
@@ -612,9 +655,9 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
     const emptyDraw = layer.encode({
       device: fake.device,
       encoder: emptyEnc,
-      colorView: { label: 'msaa' } as unknown as GPUTextureView,
-      resolveTarget: { label: 'resolve' } as unknown as GPUTextureView,
-      depthView: { label: 'depth' } as unknown as GPUTextureView,
+      colorView: attachmentView('msaa'),
+      resolveTarget: attachmentView('resolve'),
+      depthView: attachmentView('depth'),
       colorFormat: 'bgra8unorm',
       depthFormat: 'depth32float',
       sampleCount: 4,
@@ -674,7 +717,7 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
     fake.passes.length = 0;
     drawLayer.encode({
       device: fake.device, encoder: fake.device.createCommandEncoder(),
-      colorView: { label: 'c' } as unknown as GPUTextureView, depthView: { label: 'd' } as unknown as GPUTextureView,
+      colorView: attachmentView('c'), depthView: attachmentView('d'),
       colorFormat: 'bgra8unorm', depthFormat: 'depth32float', sampleCount: 1, width: 800, height: 600,
       frame: makeCameraFrame([0, 0, 20]), fovYRadians: 1, ortho: false, orthoHalfHeight: 10, selectedExpressId: null,
     });
@@ -746,8 +789,8 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
       layer.encode({
         device: fake.device,
         encoder: fake.device.createCommandEncoder(),
-        colorView: { label: 'color' } as unknown as GPUTextureView,
-        depthView: { label: 'depth' } as unknown as GPUTextureView,
+        colorView: attachmentView('color'),
+        depthView: attachmentView('depth'),
         colorFormat: 'bgra8unorm',
         depthFormat: 'depth32float',
         sampleCount: 1,
@@ -791,13 +834,13 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
     // Renderer.render bridge (encodeExternalTileLayer) clears omitted visibility sets so external tiles mirror the native pass (#13178).
     const camera = new Camera();
     const fakePipe = {
-      getDepthTextureView: () => ({ label: 'd' }) as unknown as GPUTextureView,
+      getDepthTextureView: () => attachmentView('d'),
       getDepthFormat: () => 'depth32float' as GPUTextureFormat,
       getSampleCount: () => 4,
     };
     const fakeCanvas = { width: 800, height: 600 } as HTMLCanvasElement;
-    const msaaView = { label: 'msaa' } as unknown as GPUTextureView;
-    const resolveView = { label: 'resolve' } as unknown as GPUTextureView;
+    const msaaView = attachmentView('msaa');
+    const resolveView = attachmentView('resolve');
     encodeExternalTileLayer(
       layer, fake.device, fake.device.createCommandEncoder(), msaaView, resolveView,
       fakePipe as never, 'bgra8unorm', fakeCanvas, camera, makeCameraFrame([0, 0, 20]),
@@ -1051,8 +1094,8 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
       return layer.encode({
         device: fake.device,
         encoder: fake.device.createCommandEncoder(),
-        colorView: { label: 'c' } as unknown as GPUTextureView,
-        depthView: { label: 'd' } as unknown as GPUTextureView,
+        colorView: attachmentView('c'),
+        depthView: attachmentView('d'),
         colorFormat: 'bgra8unorm',
         depthFormat: 'depth32float',
         sampleCount: 1,
@@ -1272,7 +1315,7 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
     } as unknown as GPURenderPassEncoder;
     let resumedDesc: GPURenderPassDescriptor | null = null;
     const fakePipeline = {
-      getDepthTextureView: () => ({ label: 'scene-depth' }) as unknown as GPUTextureView,
+      getDepthTextureView: () => attachmentView('scene-depth'),
       getDepthFormat: () => 'depth32float' as GPUTextureFormat,
       getSampleCount: () => 4,
       getEnvironmentBindGroup: () => ({ label: 'env-bg' }) as unknown as GPUBindGroup,
@@ -1295,11 +1338,11 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
     camera.setTarget(0, 0, 0);
     camera.setAspect(64 / 48);
     const frame = makeCameraFrame([0, 0, 20]);
-    const colorView = { label: 'msaa-color' } as unknown as GPUTextureView;
-    const resolveView = { label: 'scene-resolve' } as unknown as GPUTextureView;
+    const colorView = attachmentView('msaa-color');
+    const resolveView = attachmentView('scene-resolve');
     const colorAttachments: GPURenderPassColorAttachment[] = [
       { view: colorView, loadOp: 'clear', storeOp: 'store' },
-      { view: { label: 'obj-id' } as unknown as GPUTextureView, loadOp: 'clear', storeOp: 'discard' },
+      { view: attachmentView('obj-id'), loadOp: 'clear', storeOp: 'discard' },
     ];
 
     const spliced = spliceExternalOpaqueBeforeTransparent(
@@ -1340,7 +1383,7 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
     // Transparent follow-up stage draws only transparent external pages and resolves MSAA without clobbering opaque draw counts.
     const transRes = layer.encode({
       device: fake.device, encoder, colorView, resolveTarget: resolveView,
-      depthView: { label: 'scene-depth' } as unknown as GPUTextureView,
+      depthView: attachmentView('scene-depth'),
       colorFormat: 'bgra8unorm', depthFormat: 'depth32float', sampleCount: 4,
       width: 64, height: 48, frame, fovYRadians: Math.PI / 4, ortho: false, orthoHalfHeight: 10,
       selectedExpressId: null, stage: 'transparent',
@@ -1427,8 +1470,8 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
     const enc = fake.device.createCommandEncoder();
     layer.encode({
       device: fake.device, encoder: enc,
-      colorView: { label: 'c' } as unknown as GPUTextureView,
-      depthView: { label: 'd' } as unknown as GPUTextureView,
+      colorView: attachmentView('c'),
+      depthView: attachmentView('d'),
       colorFormat: 'bgra8unorm', depthFormat: 'depth32float', sampleCount: 1,
       width: 64, height: 48, frame: makeCameraFrame([0, 0, 20]),
       fovYRadians: Math.PI / 4, ortho: false, orthoHalfHeight: 10, selectedExpressId: null,
@@ -1827,7 +1870,7 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
       const dummyPass = { end: () => {}, setPipeline: () => {}, setBindGroup: () => {} } as unknown as GPURenderPassEncoder;
       const fakePipe = {
         getDepthFormat: () => depthFormat,
-        getDepthTextureView: () => ({ label: 'depth-view' }) as unknown as GPUTextureView,
+        getDepthTextureView: () => attachmentView('depth-view'),
         getSampleCount: () => 1,
         getEnvironmentBindGroup: () => ({}) as unknown as GPUBindGroup,
         visibility: {
@@ -1850,8 +1893,8 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
       cam.setTarget(0, 0, 0);
       spliceExternalOpaqueBeforeTransparent(
         dummyPass, stageLayer, fake.device, fake.device.createCommandEncoder(),
-        ({ label: 'color' }) as unknown as GPUTextureView,
-        [{ view: ({ label: 'color' }) as unknown as GPUTextureView, loadOp: 'load', storeOp: 'store' }],
+        attachmentView('color'),
+        [{ view: attachmentView('color'), loadOp: 'load', storeOp: 'store' }],
         ({}) as unknown as GPURenderPipeline, fakePipe as never, 'bgra8unorm',
         ({ width: 64, height: 48 }) as unknown as HTMLCanvasElement, cam, makeCameraFrame([0, 0, 20]), {}, {},
       );
@@ -1987,8 +2030,8 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
     const fake = createFakeGpuDevice({ deferredWorkDone: true });
     const layer = new UnboundedTileLayer(fake.device, { tilePoolBytes: 128 * 1024 * 1024, protoPoolBytes: 8 * GPU_PAGE_BYTES });
     const snap = makeCameraFrame([0, 0, 20]);
-    const colorView = ({ label: 'c' }) as unknown as GPUTextureView;
-    const depthView = ({ label: 'd' }) as unknown as GPUTextureView;
+    const colorView = attachmentView('c');
+    const depthView = attachmentView('d');
     const encInput = () => ({
       device: fake.device, encoder: fake.device.createCommandEncoder(), colorView, depthView,
       colorFormat: 'bgra8unorm' as GPUTextureFormat, depthFormat: 'depth32float' as GPUTextureFormat,
@@ -2185,8 +2228,8 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
     const passesBefore = tFake.passes.length;
     tLayer.encode({
       device: tFake.device, encoder: tFake.device.createCommandEncoder(),
-      colorView: ({ label: 'c' }) as unknown as GPUTextureView,
-      depthView: ({ label: 'd' }) as unknown as GPUTextureView,
+      colorView: attachmentView('c'),
+      depthView: attachmentView('d'),
       colorFormat: 'bgra8unorm', depthFormat: 'depth32float',
       sampleCount: 1, width: 64, height: 48, frame: snap, fovYRadians: Math.PI / 3, ortho: false, orthoHalfHeight: 10,
       selectedExpressId: null,
@@ -2295,8 +2338,8 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
     const snap = makeCameraFrame([0, 0, 20]);
     const baseEnc = (stage: 'opaque' | 'transparent' | 'all') => ({
       device: fake.device, encoder: fake.device.createCommandEncoder(),
-      colorView: { label: 'c' } as unknown as GPUTextureView,
-      depthView: { label: 'd' } as unknown as GPUTextureView,
+      colorView: attachmentView('c'),
+      depthView: attachmentView('d'),
       colorFormat: 'bgra8unorm' as GPUTextureFormat, depthFormat: 'depth32float' as GPUTextureFormat,
       sampleCount: 1, width: 64, height: 48, frame: snap, fovYRadians: Math.PI / 3, ortho: false, orthoHalfHeight: 10,
       selectedExpressId: null, stage,
@@ -2448,7 +2491,7 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
       visibility: { resume: () => { order.push('native-glass-resume'); return resumedPass; } },
     } as unknown as Parameters<typeof spliceExternalOpaqueBeforeTransparent>[7];
     const fakeCanvas = { width: 64, height: 48 } as unknown as HTMLCanvasElement;
-    const colorView = { label: 'c' } as unknown as GPUTextureView;
+    const colorView = attachmentView('c');
 
     const passesBefore = fake.passes.length;
     const spliced = spliceExternalOpaqueBeforeTransparent(
@@ -2508,8 +2551,8 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
     ], [0, 0, 0]);
     const runColor = (hiddenIds?: Set<number> | null, isolatedIds?: Set<number> | null) => layer.encode({
       device: fake.device, encoder: fake.device.createCommandEncoder(),
-      colorView: { label: 'c' } as unknown as GPUTextureView,
-      depthView: { label: 'd' } as unknown as GPUTextureView,
+      colorView: attachmentView('c'),
+      depthView: attachmentView('d'),
       colorFormat: 'bgra8unorm', depthFormat: 'depth32float',
       sampleCount: 1, width: 64, height: 48, frame: snap, fovYRadians: Math.PI / 3, ortho: false, orthoHalfHeight: 10,
       selectedExpressId: null,
@@ -2693,5 +2736,873 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
     camera.setPosition(5, 0, 20); // Move camera mid-readback
     resolveExt(new Set([88]));
     assert.deepEqual([...await pending], [], 'moving camera during fallback pickRect must return empty set, not stale nativeIds');
+  });
+
+  it('collapses distant leaf tiles into multi-level octree HLOD proxies while descending around resident and hidden tiles (#13627)', async () => {
+    const fake = createFakeGpuDevice();
+    const layer = new UnboundedTileLayer(fake.device, {
+      tilePoolBytes: 8 * GPU_PAGE_BYTES,
+      protoPoolBytes: 4 * GPU_PAGE_BYTES,
+    });
+    try {
+      // Build a 4x4x4 spatial grid (64 leaf boxes, each 10m cube spaced 20m apart across 0..70m).
+      const boxes: Array<{ tileId: number; min: [number, number, number]; max: [number, number, number]; rgba8: number; sampleProductId: number }> = [];
+      let tileId = 1;
+      for (let gx = 0; gx < 4; gx++) {
+        for (let gy = 0; gy < 4; gy++) {
+          for (let gz = 0; gz < 4; gz++) {
+            boxes.push({
+              tileId,
+              min: [gx * 20, gy * 20, gz * 20],
+              max: [gx * 20 + 10, gy * 20 + 10, gz * 20 + 10],
+              rgba8: 0x8090a0ff,
+              sampleProductId: 10_000 + tileId,
+            });
+            tileId++;
+          }
+        }
+      }
+      layer.setHlodBoxes(boxes, [35, 35, 35]);
+
+      const makePerspectiveRteFrame = (
+        eye: readonly [number, number, number],
+        target: readonly [number, number, number],
+        fovY = Math.PI / 4,
+        aspect = 800 / 600,
+        near = 0.1,
+      ): RelativeToEyeFrame & RelativeToEyeSnapshot => {
+        let fx = target[0] - eye[0], fy = target[1] - eye[1], fz = target[2] - eye[2];
+        const fl = Math.hypot(fx, fy, fz) || 1;
+        fx /= fl; fy /= fl; fz /= fl;
+        const upX = 0, upY = Math.abs(fy) > 0.99 ? 0 : 1, upZ = Math.abs(fy) > 0.99 ? 1 : 0;
+        let rx = fy * upZ - fz * upY, ry = fz * upX - fx * upZ, rz = fx * upY - fy * upX;
+        const rl = Math.hypot(rx, ry, rz) || 1;
+        rx /= rl; ry /= rl; rz /= rl;
+        const ux = ry * fz - rz * fy, uy = rz * fx - rx * fz, uz = rx * fy - ry * fx;
+        const f = 1 / Math.tan(fovY * 0.5);
+        // Column-major WebGPU reverse-Z infinite-far RTE view-projection: clipZ = near, clipW = -eyeZ.
+        const vp = new Float32Array([
+          (f / aspect) * rx, f * ux, 0, fx,
+          (f / aspect) * ry, f * uy, 0, fy,
+          (f / aspect) * rz, f * uz, 0, fz,
+          0, 0, near, 0,
+        ]);
+        return {
+          getCameraWorld: () => [eye[0], eye[1], eye[2]],
+          getViewProjection: () => ({ m: vp }),
+        } as unknown as RelativeToEyeFrame & RelativeToEyeSnapshot;
+      };
+      const makeOrthoRteFrame = (
+        eye: readonly [number, number, number],
+        orthoHalfHeight: number,
+        aspect = 800 / 600,
+        near = 0.1,
+        far = 20_000,
+      ): RelativeToEyeFrame & RelativeToEyeSnapshot => {
+        // Looking down -Z with reverse-Z [near, far] -> [1, 0]: ndcZ = (far + eyeZ) / (far - near).
+        const invSpan = 1 / (far - near);
+        const vp = new Float32Array([
+          1 / (orthoHalfHeight * aspect), 0, 0, 0,
+          0, 1 / orthoHalfHeight, 0, 0,
+          0, 0, invSpan, 0,
+          0, 0, far * invSpan, 1,
+        ]);
+        return {
+          getCameraWorld: () => [eye[0], eye[1], eye[2]],
+          getViewProjection: () => ({ m: vp }),
+        } as unknown as RelativeToEyeFrame & RelativeToEyeSnapshot;
+      };
+
+      const colorTex = fake.device.createTexture({ size: { width: 800, height: 600 }, format: 'bgra8unorm', usage: GPUTextureUsage.RENDER_ATTACHMENT });
+      const depthTex = fake.device.createTexture({ size: { width: 800, height: 600 }, format: 'depth32float', usage: GPUTextureUsage.RENDER_ATTACHMENT });
+      const runEncode = (
+        eye: readonly [number, number, number],
+        opts: { hiddenIds?: ReadonlySet<number> | null; isolatedIds?: ReadonlySet<number> | null; ortho?: boolean; orthoHalfHeight?: number; target?: readonly [number, number, number] } = {},
+      ) => {
+        const ortho = opts.ortho ?? false;
+        const orthoHalfHeight = opts.orthoHalfHeight ?? 1;
+        const frame = ortho
+          ? makeOrthoRteFrame(eye, orthoHalfHeight)
+          : makePerspectiveRteFrame(eye, opts.target ?? [35, 35, 35]);
+        return layer.encode({
+          device: fake.device,
+          encoder: fake.device.createCommandEncoder(),
+          colorView: colorTex.createView(),
+          depthView: depthTex.createView(),
+          colorFormat: 'bgra8unorm',
+          depthFormat: 'depth32float',
+          sampleCount: 1,
+          width: 800,
+          height: 600,
+          fovYRadians: Math.PI / 4,
+          ortho,
+          orthoHalfHeight,
+          selectedExpressId: null,
+          frame,
+          ...(opts.hiddenIds !== undefined ? { hiddenIds: opts.hiddenIds } : {}),
+          ...(opts.isolatedIds !== undefined ? { isolatedIds: opts.isolatedIds } : {}),
+        });
+      };
+
+      // 1. Far overview camera (8 km away): all 64 boxes collapse to coarse octree proxies (<< 64).
+      const farDraw = runEncode([35, 35, 8_000]);
+      const farStats = layer.getStats();
+      assert.equal(farStats.hlodBoxCount, 64);
+      assert.ok((farStats.hlodOctreeLevels ?? 0) >= 3, `expected >= 3 octree levels, got ${farStats.hlodOctreeLevels}`);
+      assert.ok(
+        (farStats.hlodDrawnBoxes ?? 64) < 16,
+        `far camera should collapse 64 leaves to coarse octree nodes, drew ${farStats.hlodDrawnBoxes}`,
+      );
+      assert.equal(farDraw.triangles, (farStats.hlodDrawnBoxes ?? 0) * 12);
+
+      // 2. Orthographic camera at the same 8 km distance: wide orthoHalfHeight collapses,
+      //    tight orthoHalfHeight subdivides to full leaf resolution and invalidates hysteresis.
+      runEncode([35, 35, 8_000], { ortho: true, orthoHalfHeight: 5_000 });
+      const orthoFarStats = layer.getStats();
+      assert.ok(
+        (orthoFarStats.hlodDrawnBoxes ?? 64) < 16,
+        `wide orthographic view should collapse distant clusters, drew ${orthoFarStats.hlodDrawnBoxes}`,
+      );
+      runEncode([35, 35, 8_000], { ortho: true, orthoHalfHeight: 15 });
+      const orthoZoomStats = layer.getStats();
+      assert.equal(
+        orthoZoomStats.hlodDrawnBoxes,
+        64,
+        'tight orthographic zoom at far eye distance must subdivide to full leaves',
+      );
+
+      // 3. Close perspective camera inside the campus: high projected screen bounds subdivide to full leaf resolution (64 boxes).
+      runEncode([35, 35, 100]);
+      const nearStats = layer.getStats();
+      assert.equal(nearStats.hlodDrawnBoxes, 64);
+
+      // 4. Making leaf tile #1 resident forces descent along its ancestor chain so no collapsed box overlaps its 3D AABB.
+      assert.equal(layer.uploadTile(makeTilePayload(1, { originYup: [5, 5, 5], productIds: [10_001] })), true);
+      runEncode([35, 35, 8_000]);
+      const resStats = layer.getStats();
+      assert.ok(
+        (resStats.hlodDrawnBoxes ?? 0) > (farStats.hlodDrawnBoxes ?? 0) && (resStats.hlodDrawnBoxes ?? 64) < 63,
+        `resident leaf #1 must descend only its branch while keeping sibling octants collapsed (drawn=${resStats.hlodDrawnBoxes})`,
+      );
+
+      // 5. Hiding leaf #64's sampleProductId forces descent along its branch without hiding sibling octants.
+      runEncode([35, 35, 8_000], { hiddenIds: new Set([10_064]) });
+      const hiddenStats = layer.getStats();
+      assert.ok(
+        (hiddenStats.hlodDrawnBoxes ?? 0) > (resStats.hlodDrawnBoxes ?? 0) && (hiddenStats.hlodDrawnBoxes ?? 64) < 62,
+        `hidden leaf #64 must descend only its branch (drawn=${hiddenStats.hlodDrawnBoxes})`,
+      );
+
+      // 6. Isolation suppresses HLOD drawing and updates hlodDrawnBoxes telemetry to 0 (no stale count).
+      runEncode([35, 35, 8_000], { hiddenIds: null, isolatedIds: new Set([10_001]) });
+      assert.equal(layer.getStats().hlodDrawnBoxes, 0, 'isolation must report 0 drawn HLOD boxes');
+      runEncode([35, 35, 8_000], { hiddenIds: null, isolatedIds: null });
+      assert.ok((layer.getStats().hlodDrawnBoxes ?? 0) > 0, 'clearing isolation restores HLOD drawing telemetry');
+
+      // 7. Infinite bounds are rejected, duplicate tileIds all suppress when resident,
+      //    and replacing boxes with mixed models invalidates cached color/pick cuts cleanly.
+      layer.setHlodBoxes([
+        { tileId: 1, min: [0, 0, 0], max: [10, 10, 10], rgba8: 0x8090a0ff, sampleProductId: 20_001, modelIndex: 0 },
+        { tileId: 1, min: [20, 0, 0], max: [30, 10, 10], rgba8: 0x8090a0ff, sampleProductId: 20_002, modelIndex: 1 },
+        { tileId: 2, min: [40, 0, 0], max: [50, 10, 10], rgba8: 0x8090a0ff, sampleProductId: 20_003, modelIndex: 1 },
+        { tileId: 3, min: [0, 0, 0], max: [Infinity, 10, 10], rgba8: 0x8090a0ff, sampleProductId: 20_004, modelIndex: 0 },
+      ], [25, 5, 5]);
+      runEncode([25, 5, 500], { hiddenIds: null, isolatedIds: null });
+      // Tile #1 is still resident so BOTH duplicate tileId=1 leaves are suppressed, leaving only finite tile #2.
+      assert.equal(layer.getStats().hlodDrawnBoxes, 1, 'infinite box rejected and both duplicate resident tile #1 leaves suppressed');
+    } finally {
+      layer.destroy();
+    }
+  });
+
+  it('descends collapsed HLOD clusters to individual leaf proxies for point & rect picks without mutating high-DPI color state (#13627)', async () => {
+    const fake = createFakeGpuDevice();
+    const layer = new UnboundedTileLayer(fake.device, { tilePoolBytes: 4 * GPU_PAGE_BYTES, protoPoolBytes: 4 * GPU_PAGE_BYTES });
+    const colorTex = fake.device.createTexture({ size: { width: 1600, height: 1200 }, format: 'bgra8unorm', usage: GPUTextureUsage.RENDER_ATTACHMENT });
+    const depthTex = fake.device.createTexture({ size: { width: 1600, height: 1200 }, format: 'depth32float', usage: GPUTextureUsage.RENDER_ATTACHMENT });
+    try {
+      // 5 spatially distinct tiles inside the [-2, +2] ortho view with empty gaps and distinct product IDs on the same model (> MIN_SPLIT_LEAVES so color collapses).
+      layer.setHlodBoxes([
+        { tileId: 1, min: [-1.75, -0.2, 11], max: [-1.45, 0.2, 13], rgba8: 0xff224466, sampleProductId: 501, modelIndex: 0 },
+        { tileId: 2, min: [-0.95, -0.2, 11], max: [-0.65, 0.2, 13], rgba8: 0xff224466, sampleProductId: 502, modelIndex: 0 },
+        { tileId: 3, min: [0.35, -0.2, 11], max: [0.65, 0.2, 13], rgba8: 0xff224466, sampleProductId: 503, modelIndex: 0 },
+        { tileId: 4, min: [0.95, -0.2, 11], max: [1.25, 0.2, 13], rgba8: 0xff224466, sampleProductId: 504, modelIndex: 0 },
+        { tileId: 5, min: [1.45, -0.2, 11], max: [1.75, 0.2, 13], rgba8: 0xff224466, sampleProductId: 505, modelIndex: 0 },
+      ], [0, 0, 0]);
+
+      // Render at high-DPI drawing-buffer height (1200 px) where a far camera collapses all 5 leaves into 1 coarse color box.
+      const farSnap = {
+        getCameraWorld: () => [0, 0, 2_000] as [number, number, number],
+        getViewProjection: () => ({ m: new Float32Array([1.81066, 0, 0, 0, 0, 2.41421, 0, 0, 0, 0, 0, -1, 0, 0, 0.1, 0]) }),
+      } as unknown as RelativeToEyeFrame & RelativeToEyeSnapshot;
+      layer.encode({
+        device: fake.device,
+        encoder: fake.device.createCommandEncoder(),
+        colorView: colorTex.createView(),
+        depthView: depthTex.createView(),
+        colorFormat: 'bgra8unorm',
+        depthFormat: 'depth32float',
+        sampleCount: 1,
+        width: 1600,
+        height: 1200,
+        fovYRadians: Math.PI / 4,
+        ortho: false,
+        orthoHalfHeight: 1,
+        selectedExpressId: null,
+        frame: farSnap,
+      });
+      assert.equal(layer.getStats().hlodDrawnBoxes, 1, 'far color pass must collapse the 5-leaf cluster to 1 coarse box');
+      const colorTrisBeforePick = layer.getTriangleCount();
+
+      // Close pick snapshot at CSS viewport height (600 px, simulating DPR=2 vs 1200 px drawing buffer):
+      // center (x=0 -> px=400) lies inside the empty gap between tile #2 (x=-0.65) and tile #3 (x=+0.35).
+      const closeSnap = makeCameraFrame([0, 0, 20]);
+      const gapHit = await layer.pick({ device: fake.device, x: 400, y: 300, width: 800, height: 600, snapshot: closeSnap });
+      assert.equal(gapHit, null, 'point pick in empty gap between collapsed tiles must miss instead of returning surrogate ID');
+
+      // Point pick over tile #3 (x=+0.5 -> ndcX=+0.25 -> px=500) must return #503, NOT first-descendant #501.
+      const rightHit = await layer.pick({ device: fake.device, x: 500, y: 300, width: 800, height: 600, snapshot: closeSnap });
+      assert.equal(rightHit?.expressId, 503, 'point pick on individual leaf must return that leaf product ID');
+
+      // Rectangle pick across the whole view must return all 5 distinct leaf product IDs (never collapsed to 1 surrogate ID).
+      const rectHits = await layer.pickRect({ device: fake.device, x0: 0, y0: 0, x1: 800, y1: 600, width: 800, height: 600, snapshot: closeSnap });
+      assert.deepEqual([...rectHits].sort((a, b) => a - b), [501, 502, 503, 504, 505], 'rect pick must return every distinct leaf product ID');
+
+      // Neither DPR=2 CSS-height pick nor rect pick may overwrite the cached collapsed color HLOD cut.
+      assert.equal(layer.getStats().hlodDrawnBoxes, 1, 'picking must preserve collapsed color HLOD draw telemetry');
+      assert.equal(layer.getTriangleCount(), colorTrisBeforePick, 'picking must not mutate cached color HLOD drawCount');
+    } finally {
+      layer.destroy();
+    }
+  });
+
+  it('blends collapsed octree RGBA8 channels in little-endian r|g<<8|b<<16|a<<24 order and keeps >131,072-leaf color/pick coverage consistent (#13627)', async () => {
+    const fake = createFakeGpuDevice();
+    const layer = new UnboundedTileLayer(fake.device, { tilePoolBytes: 28 * GPU_PAGE_BYTES, protoPoolBytes: 4 * GPU_PAGE_BYTES });
+    const colorTex = fake.device.createTexture({ size: { width: 800, height: 600 }, format: 'bgra8unorm', usage: GPUTextureUsage.RENDER_ATTACHMENT });
+    const depthTex = fake.device.createTexture({ size: { width: 800, height: 600 }, format: 'depth32float', usage: GPUTextureUsage.RENDER_ATTACHMENT });
+    try {
+      // 1. Mixed colors in little-endian RGBA8 (r | g<<8 | b<<16 | a<<24):
+      //    3 red leaves (R=255, G=0, B=0, A=128 -> 0x800000ff) + 2 blue leaves (R=0, G=0, B=255, A=192 -> 0xc0ff0000).
+      //    Expected blended coarse color: R=153, G=0, B=102, A=192 (max alpha, NOT max red!).
+      layer.setHlodBoxes([
+        { tileId: 1, min: [-1.75, -0.2, 11], max: [-1.45, 0.2, 13], rgba8: 0x800000ff, sampleProductId: 601, modelIndex: 0 },
+        { tileId: 2, min: [-0.95, -0.2, 11], max: [-0.65, 0.2, 13], rgba8: 0x800000ff, sampleProductId: 602, modelIndex: 0 },
+        { tileId: 3, min: [-0.15, -0.2, 11], max: [0.15, 0.2, 13], rgba8: 0x800000ff, sampleProductId: 603, modelIndex: 0 },
+        { tileId: 4, min: [0.65, -0.2, 11], max: [0.95, 0.2, 13], rgba8: 0xc0ff0000, sampleProductId: 604, modelIndex: 0 },
+        { tileId: 5, min: [1.45, -0.2, 11], max: [1.75, 0.2, 13], rgba8: 0xc0ff0000, sampleProductId: 605, modelIndex: 0 },
+      ], [0, 0, 0]);
+      layer.encode({
+        device: fake.device,
+        encoder: fake.device.createCommandEncoder(),
+        colorView: colorTex.createView(),
+        depthView: depthTex.createView(),
+        colorFormat: 'bgra8unorm',
+        depthFormat: 'depth32float',
+        sampleCount: 1,
+        width: 800,
+        height: 600,
+        fovYRadians: Math.PI / 4,
+        ortho: false,
+        orthoHalfHeight: 1,
+        selectedExpressId: null,
+        frame: {
+          getCameraWorld: () => [0, 0, 2_000] as [number, number, number],
+          getViewProjection: () => ({ m: new Float32Array([1.81066, 0, 0, 0, 0, 2.41421, 0, 0, 0, 0, 0, -1, 0, 0, 0.1, 0]) }),
+        } as unknown as RelativeToEyeFrame & RelativeToEyeSnapshot,
+      });
+      assert.equal(layer.getStats().hlodDrawnBoxes, 1, '5 mixed-color leaves must collapse to 1 coarse box');
+      const hlodBuf = fake.buffers.find((b) => b.label === 'unbounded-hlod-boxes');
+      assert.ok(hlodBuf, 'expected unbounded-hlod-boxes GPU buffer');
+      const packed = new DataView(hlodBuf.bytes.buffer, hlodBuf.bytes.byteOffset, 32).getUint32(24, true);
+      assert.equal(packed & 0xff, 153, 'red channel (low byte) must be weighted average 153, not max');
+      assert.equal((packed >>> 8) & 0xff, 0, 'green channel must be 0');
+      assert.equal((packed >>> 16) & 0xff, 102, 'blue channel must be weighted average 102');
+      assert.equal((packed >>> 24) & 0xff, 192, 'alpha channel (high byte) must be max(128, 192) = 192');
+
+      // 2. Over-limit (> MAX_HLOD_BOXES = 131,072) leaves: admitted set is capped identically for color and pick,
+      //    so the last admitted leaf (#131,072) remains pickable while overflow leaves (#131,073+) are excluded from both.
+      const totalOver = 131_075;
+      const huge = new Array(totalOver);
+      for (let i = 0; i < totalOver - 4; i++) {
+        huge[i] = {
+          tileId: i + 1,
+          min: [-500 - (i % 100), -500, -50],
+          max: [-499 - (i % 100), -499, -49],
+          rgba8: 0xff808080,
+          sampleProductId: 10_000 + i,
+          modelIndex: 0,
+        };
+      }
+      // Last admitted leaf (index 131,071 -> tileId 131,072) sits at center (0, 0, 12); overflow leaves (131,072..131,074) sit beside it at x=+1.
+      huge[131_071] = { tileId: 131_072, min: [-0.3, -0.3, 11], max: [0.3, 0.3, 13], rgba8: 0xff808080, sampleProductId: 900_000, modelIndex: 0 };
+      huge[131_072] = { tileId: 131_073, min: [0.8, -0.3, 11], max: [1.4, 0.3, 13], rgba8: 0xff808080, sampleProductId: 900_001, modelIndex: 0 };
+      huge[131_073] = { tileId: 131_074, min: [0.8, -0.3, 11], max: [1.4, 0.3, 13], rgba8: 0xff808080, sampleProductId: 900_002, modelIndex: 0 };
+      huge[131_074] = { tileId: 131_075, min: [0.8, -0.3, 11], max: [1.4, 0.3, 13], rgba8: 0xff808080, sampleProductId: 900_003, modelIndex: 0 };
+      layer.setHlodBoxes(huge, [0, 0, 0]);
+      assert.equal(layer.getStats().hlodBoxCount, 131_072, 'admitted HLOD leaves must be capped at MAX_HLOD_BOXES');
+
+      const snap = makeCameraFrame([0, 0, 20]);
+      const lastAdmittedHit = await layer.pick({ device: fake.device, x: 400, y: 300, width: 800, height: 600, snapshot: snap });
+      assert.equal(lastAdmittedHit?.expressId, 900_000, 'last admitted leaf (#131,072) must remain pickable');
+      const overflowHit = await layer.pick({ device: fake.device, x: 620, y: 300, width: 800, height: 600, snapshot: snap });
+      assert.equal(overflowHit, null, 'overflow leaves past MAX_HLOD_BOXES must be excluded consistently from color and pick');
+
+      // 3. Sparse multi-kilometer distribution: 5 leaves in a 1 m cluster + 1 outlier 10 km away.
+      //    Moving from 40 m to 2 m (38 m << 0.5% of 10 km = 50 m) must immediately subdivide the 1 m cluster instead of retaining an oversized collapsed proxy.
+      layer.setHlodBoxes([
+        { tileId: 1, min: [0.0, 0.0, 0.0], max: [0.2, 0.2, 0.2], rgba8: 0xff808080, sampleProductId: 701, modelIndex: 0 },
+        { tileId: 2, min: [0.2, 0.0, 0.0], max: [0.4, 0.2, 0.2], rgba8: 0xff808080, sampleProductId: 702, modelIndex: 0 },
+        { tileId: 3, min: [0.4, 0.0, 0.0], max: [0.6, 0.2, 0.2], rgba8: 0xff808080, sampleProductId: 703, modelIndex: 0 },
+        { tileId: 4, min: [0.6, 0.0, 0.0], max: [0.8, 0.2, 0.2], rgba8: 0xff808080, sampleProductId: 704, modelIndex: 0 },
+        { tileId: 5, min: [0.8, 0.0, 0.0], max: [1.0, 0.2, 0.2], rgba8: 0xff808080, sampleProductId: 705, modelIndex: 0 },
+        { tileId: 6, min: [10_000, 0, 0], max: [10_001, 1, 1], rgba8: 0xff808080, sampleProductId: 706, modelIndex: 0 },
+      ], [0, 0, 0]);
+      const makePerspFrame = (
+        eye: readonly [number, number, number],
+        target: readonly [number, number, number],
+        near = 0.1,
+      ): RelativeToEyeFrame & RelativeToEyeSnapshot => {
+        let fx = target[0] - eye[0], fy = target[1] - eye[1], fz = target[2] - eye[2];
+        const fl = Math.hypot(fx, fy, fz) || 1;
+        fx /= fl; fy /= fl; fz /= fl;
+        const upX = 0, upY = Math.abs(fy) > 0.99 ? 0 : 1, upZ = Math.abs(fy) > 0.99 ? 1 : 0;
+        let rx = fy * upZ - fz * upY, ry = fz * upX - fx * upZ, rz = fx * upY - fy * upX;
+        const rl = Math.hypot(rx, ry, rz) || 1;
+        rx /= rl; ry /= rl; rz /= rl;
+        const ux = ry * fz - rz * fy, uy = rz * fx - rx * fz, uz = rx * fy - ry * fx;
+        const f = 1 / Math.tan(Math.PI / 8);
+        const aspect = 800 / 600;
+        const vp = new Float32Array([
+          (f / aspect) * rx, f * ux, 0, fx,
+          (f / aspect) * ry, f * uy, 0, fy,
+          (f / aspect) * rz, f * uz, 0, fz,
+          0, 0, near, 0,
+        ]);
+        return {
+          getCameraWorld: () => [eye[0], eye[1], eye[2]],
+          getViewProjection: () => ({ m: vp }),
+        } as unknown as RelativeToEyeFrame & RelativeToEyeSnapshot;
+      };
+      const encodePersp = (eye: readonly [number, number, number], target: readonly [number, number, number], near = 0.1) => layer.encode({
+        device: fake.device,
+        encoder: fake.device.createCommandEncoder(),
+        colorView: colorTex.createView(),
+        depthView: depthTex.createView(),
+        colorFormat: 'bgra8unorm',
+        depthFormat: 'depth32float',
+        sampleCount: 1,
+        width: 800,
+        height: 600,
+        fovYRadians: Math.PI / 4,
+        ortho: false,
+        orthoHalfHeight: 1,
+        selectedExpressId: null,
+        frame: makePerspFrame(eye, target, near),
+      });
+      const encodeAt = (z: number) => encodePersp([0.5, 0.1, z], [0.5, 0.1, 0]);
+      encodeAt(40);
+      assert.equal(layer.getStats().hlodDrawnBoxes, 2, 'at 40 m, the 1 m cluster collapses to 1 box plus the 10 km outlier');
+      const writesAt40 = fake.buffers.find((b) => b.label === 'unbounded-hlod-boxes')?.writes.length ?? 0;
+      encodeAt(40.5);
+      assert.equal(layer.getStats().hlodDrawnBoxes, 2, 'tiny move with unchanged cut keeps 2 boxes');
+      assert.equal(
+        fake.buffers.find((b) => b.label === 'unbounded-hlod-boxes')?.writes.length ?? 0,
+        writesAt40,
+        'unchanged octree cut after camera movement must not re-upload GPU buffer',
+      );
+      encodeAt(2);
+      assert.equal(layer.getStats().hlodDrawnBoxes, 6, 'moving from 40 m to 2 m must immediately subdivide the 1 m cluster to all 5 leaves + outlier');
+
+      // 4. Cross-subtree / gap overlap guard (PR #14039 review):
+      layer.setHlodBoxes([
+        { tileId: 11, min: [16.0, 0, 0], max: [16.2, 0.2, 0.2], rgba8: 0xff808080, sampleProductId: 801, modelIndex: 0 },
+        { tileId: 12, min: [17.0, 0, 0], max: [17.2, 0.2, 0.2], rgba8: 0xff808080, sampleProductId: 802, modelIndex: 0 },
+        { tileId: 13, min: [18.0, 0, 0], max: [18.2, 0.2, 0.2], rgba8: 0xff808080, sampleProductId: 803, modelIndex: 0 },
+        { tileId: 14, min: [19.0, 0, 0], max: [19.2, 0.2, 0.2], rgba8: 0xff808080, sampleProductId: 804, modelIndex: 0 },
+        { tileId: 15, min: [20.0, 0, 0], max: [20.2, 0.2, 0.2], rgba8: 0xff808080, sampleProductId: 805, modelIndex: 0 },
+        { tileId: 21, min: [200.0, 0, 0], max: [200.2, 0.2, 0.2], rgba8: 0xff808080, sampleProductId: 811, modelIndex: 0 },
+        { tileId: 22, min: [201.0, 0, 0], max: [201.2, 0.2, 0.2], rgba8: 0xff808080, sampleProductId: 812, modelIndex: 0 },
+        { tileId: 23, min: [202.0, 0, 0], max: [202.2, 0.2, 0.2], rgba8: 0xff808080, sampleProductId: 813, modelIndex: 0 },
+        { tileId: 24, min: [203.0, 0, 0], max: [203.2, 0.2, 0.2], rgba8: 0xff808080, sampleProductId: 814, modelIndex: 0 },
+        { tileId: 25, min: [204.0, 0, 0], max: [204.2, 0.2, 0.2], rgba8: 0xff808080, sampleProductId: 815, modelIndex: 0 },
+      ], [0, 0, 0]);
+      const encodeGapOverview = () => encodePersp([100, 0, 1_500], [100, 0, 0]);
+      encodeGapOverview();
+      assert.equal(layer.getStats().hlodDrawnBoxes, 2, 'without resident geometry, both distant clusters collapse to 1 box each');
+
+      // Upload a resident tile whose geometry sits in the gap at x=16.5 (bounds [16.4, 16.6]), not matching any HLOD tileId in [11..15].
+      assert.equal(layer.uploadTile({
+        ...makeTilePayload(99, { originYup: [16.5, 0.1, 0.1], productIds: [899] }),
+        boundsMin: [16.4, 0, 0],
+        boundsMax: [16.6, 0.2, 0.2],
+      }), true);
+      encodeGapOverview();
+      assert.equal(
+        layer.getStats().hlodDrawnBoxes,
+        6,
+        'resident geometry at x=16.5 must subdivide the [16..20] cluster into 5 leaves so no collapsed box overlaps its 3D AABB, while [200..204] stays collapsed',
+      );
+
+      // Also verify a resident HLOD leaf in a DIFFERENT octree subtree (centroid at x=-40, AABB reaching x=16.5) prevents [16..20] from collapsing.
+      layer.evictTile(99);
+      layer.setHlodBoxes([
+        { tileId: 10, min: [-96.5, 0, 0], max: [16.5, 0.2, 0.2], rgba8: 0xff808080, sampleProductId: 800, modelIndex: 0 },
+        { tileId: 11, min: [16.0, 0, 0], max: [16.2, 0.2, 0.2], rgba8: 0xff808080, sampleProductId: 801, modelIndex: 0 },
+        { tileId: 12, min: [17.0, 0, 0], max: [17.2, 0.2, 0.2], rgba8: 0xff808080, sampleProductId: 802, modelIndex: 0 },
+        { tileId: 13, min: [18.0, 0, 0], max: [18.2, 0.2, 0.2], rgba8: 0xff808080, sampleProductId: 803, modelIndex: 0 },
+        { tileId: 14, min: [19.0, 0, 0], max: [19.2, 0.2, 0.2], rgba8: 0xff808080, sampleProductId: 804, modelIndex: 0 },
+        { tileId: 15, min: [20.0, 0, 0], max: [20.2, 0.2, 0.2], rgba8: 0xff808080, sampleProductId: 805, modelIndex: 0 },
+        { tileId: 21, min: [200.0, 0, 0], max: [200.2, 0.2, 0.2], rgba8: 0xff808080, sampleProductId: 811, modelIndex: 0 },
+        { tileId: 22, min: [201.0, 0, 0], max: [201.2, 0.2, 0.2], rgba8: 0xff808080, sampleProductId: 812, modelIndex: 0 },
+        { tileId: 23, min: [202.0, 0, 0], max: [202.2, 0.2, 0.2], rgba8: 0xff808080, sampleProductId: 813, modelIndex: 0 },
+        { tileId: 24, min: [203.0, 0, 0], max: [203.2, 0.2, 0.2], rgba8: 0xff808080, sampleProductId: 814, modelIndex: 0 },
+        { tileId: 25, min: [204.0, 0, 0], max: [204.2, 0.2, 0.2], rgba8: 0xff808080, sampleProductId: 815, modelIndex: 0 },
+      ], [0, 0, 0]);
+      assert.equal(layer.uploadTile({
+        ...makeTilePayload(10, { originYup: [-40, 0.1, 0.1], productIds: [800] }),
+        boundsMin: [-96.5, 0, 0],
+        boundsMax: [16.5, 0.2, 0.2],
+      }), true);
+      encodeGapOverview();
+      assert.equal(
+        layer.getStats().hlodDrawnBoxes,
+        6,
+        'resident HLOD leaf #10 in another octree subtree reaching x=16.5 must subdivide [16..20] into 5 leaves while [200..204] stays collapsed',
+      );
+
+      // 5. Camera-ray projected-footprint + depth occlusion guard without 3D AABB intersection (PR #14039 CodeRabbit #1):
+      //    Camera at z=1000 looking at origin; resident geometry at x=y=z=0;
+      //    foreground cluster at z=10..11 spanning x/y=-1..1 with gap at x=y=0 (disjoint 3D AABB from resident);
+      //    background cluster at z=-20..-19 (behind resident) and side cluster at x=200 (disjoint screen footprint).
+      layer.evictTile(10);
+      layer.setHlodBoxes([
+        // Foreground cluster (z=10..11) in front of origin with a gap at (0,0)
+        { tileId: 31, min: [-1.0, -1.0, 10], max: [-0.6, -0.6, 11], rgba8: 0xff808080, sampleProductId: 931, modelIndex: 0 },
+        { tileId: 32, min: [0.6, -1.0, 10], max: [1.0, -0.6, 11], rgba8: 0xff808080, sampleProductId: 932, modelIndex: 0 },
+        { tileId: 33, min: [-1.0, 0.6, 10], max: [-0.6, 1.0, 11], rgba8: 0xff808080, sampleProductId: 933, modelIndex: 0 },
+        { tileId: 34, min: [0.6, 0.6, 10], max: [1.0, 1.0, 11], rgba8: 0xff808080, sampleProductId: 934, modelIndex: 0 },
+        { tileId: 35, min: [0.7, 0.7, 10], max: [0.95, 0.95, 11], rgba8: 0xff808080, sampleProductId: 935, modelIndex: 0 },
+        // Background cluster (z=-20..-19) behind origin
+        { tileId: 41, min: [-1.0, -1.0, -20], max: [-0.6, -0.6, -19], rgba8: 0xff808080, sampleProductId: 941, modelIndex: 0 },
+        { tileId: 42, min: [0.6, -1.0, -20], max: [1.0, -0.6, -19], rgba8: 0xff808080, sampleProductId: 942, modelIndex: 0 },
+        { tileId: 43, min: [-1.0, 0.6, -20], max: [-0.6, 1.0, -19], rgba8: 0xff808080, sampleProductId: 943, modelIndex: 0 },
+        { tileId: 44, min: [0.6, 0.6, -20], max: [1.0, 1.0, -19], rgba8: 0xff808080, sampleProductId: 944, modelIndex: 0 },
+        { tileId: 45, min: [0.7, 0.7, -20], max: [0.95, 0.95, -19], rgba8: 0xff808080, sampleProductId: 945, modelIndex: 0 },
+        // Side cluster (x=200..202, y=100..102) disjoint on screen & keeps midY=50 so foreground/background stay intact 5-leaf octants
+        { tileId: 51, min: [200.0, 100.0, 10], max: [200.4, 100.4, 11], rgba8: 0xff808080, sampleProductId: 951, modelIndex: 0 },
+        { tileId: 52, min: [201.6, 100.0, 10], max: [202.0, 100.4, 11], rgba8: 0xff808080, sampleProductId: 952, modelIndex: 0 },
+        { tileId: 53, min: [200.0, 101.6, 10], max: [200.4, 102.0, 11], rgba8: 0xff808080, sampleProductId: 953, modelIndex: 0 },
+        { tileId: 54, min: [201.6, 101.6, 10], max: [202.0, 102.0, 11], rgba8: 0xff808080, sampleProductId: 954, modelIndex: 0 },
+        { tileId: 55, min: [201.7, 101.7, 10], max: [201.95, 101.95, 11], rgba8: 0xff808080, sampleProductId: 955, modelIndex: 0 },
+      ], [0, 0, 0]);
+      encodePersp([0, 0, 1_000], [0, 0, 0]);
+      assert.ok((layer.getStats().hlodDrawnBoxes ?? 15) <= 3, 'without resident tile, all 3 distant clusters collapse');
+      assert.equal(layer.uploadTile({
+        ...makeTilePayload(98, { originYup: [0, 0, 0], productIds: [998] }),
+        boundsMin: [-0.2, -0.2, -0.2],
+        boundsMax: [0.2, 0.2, 0.2],
+      }), true);
+      encodePersp([0, 0, 1_000], [0, 0, 0]);
+      assert.equal(
+        layer.getStats().hlodDrawnBoxes,
+        7,
+        'foreground z=10..11 cluster must descend to 5 leaves to avoid hiding resident origin through gap, while behind & side clusters stay collapsed (5+1+1=7)',
+      );
+
+      // 6. Near-plane crossing & in-place camera rotation invalidation (PR #14039 CodeRabbit #2):
+      layer.evictTile(98);
+      layer.setHlodBoxes([
+        { tileId: 61, min: [-2, -2, -20], max: [-1, -1, -18], rgba8: 0xff808080, sampleProductId: 961, modelIndex: 0 },
+        { tileId: 62, min: [1, -2, -20], max: [2, -1, -18], rgba8: 0xff808080, sampleProductId: 962, modelIndex: 0 },
+        { tileId: 63, min: [-2, 1, -20], max: [-1, 2, -18], rgba8: 0xff808080, sampleProductId: 963, modelIndex: 0 },
+        { tileId: 64, min: [1, 1, -20], max: [2, 2, -18], rgba8: 0xff808080, sampleProductId: 964, modelIndex: 0 },
+        { tileId: 65, min: [-0.2, -0.2, -0.05], max: [0.2, 0.2, 0.05], rgba8: 0xff808080, sampleProductId: 965, modelIndex: 0 },
+      ], [0, 0, -10]);
+      // Cluster spans z=-20..+0.05 across near plane z=-0.1 from eye=(0,0,0) looking down -Z -> MUST descend to all 5 leaves!
+      encodePersp([0, 0, 0], [0, 0, -10], 0.1);
+      assert.equal(layer.getStats().hlodDrawnBoxes, 5, 'cluster crossing the near plane must descend to leaves');
+
+      // In-place rotation at fixed eye=(0,0,60): looking away (+Z) collapses off-screen cluster to 1 box;
+      // rotating in place to look at the cluster (-Z) without moving eye must invalidate cache and subdivide to 5 leaves.
+      encodePersp([0, 0, 60], [0, 0, 120]);
+      assert.equal(layer.getStats().hlodDrawnBoxes, 1, 'off-screen cluster behind rotated camera collapses to 1 box');
+      encodePersp([0, 0, 60], [0, 0, -10]);
+      assert.equal(layer.getStats().hlodDrawnBoxes, 5, 'in-place camera rotation toward cluster must invalidate cached cut and subdivide to 5 leaves');
+
+      // 7. Reverse-Z depth32float tie under orthographic near/far -8192/+8192:
+      //    resident surface at z=-128 vs proxy front at z=-128.0001220703125 round to the same f32 GPU depth,
+      //    so the collapsed proxy must descend instead of winning the strict `greater` depth test.
+      layer.setHlodBoxes([
+        { tileId: 71, min: [-1.0, -1.0, -129], max: [-0.6, -0.6, -128.0001220703125], rgba8: 0xff808080, sampleProductId: 971, modelIndex: 0 },
+        { tileId: 72, min: [0.6, -1.0, -129], max: [1.0, -0.6, -128.0001220703125], rgba8: 0xff808080, sampleProductId: 972, modelIndex: 0 },
+        { tileId: 73, min: [-1.0, 0.6, -129], max: [-0.6, 1.0, -128.0001220703125], rgba8: 0xff808080, sampleProductId: 973, modelIndex: 0 },
+        { tileId: 74, min: [0.6, 0.6, -129], max: [1.0, 1.0, -128.0001220703125], rgba8: 0xff808080, sampleProductId: 974, modelIndex: 0 },
+        { tileId: 75, min: [0.7, 0.7, -129], max: [0.95, 0.95, -128.0001220703125], rgba8: 0xff808080, sampleProductId: 975, modelIndex: 0 },
+      ], [0, 0, -128]);
+      assert.equal(layer.uploadTile({
+        ...makeTilePayload(97, { originYup: [0, 0, -128], productIds: [997] }),
+        boundsMin: [-0.2, -0.2, -128],
+        boundsMax: [0.2, 0.2, -128],
+      }), true);
+      const orthoTieHalf = 200;
+      const orthoTieSpan = 16_384; // near=-8192, far=+8192 -> reverse-Z ndcZ = (8192 + eyeZ) / 16384
+      const orthoTieFrame = {
+        getCameraWorld: () => [0, 0, 0] as [number, number, number],
+        getViewProjection: () => ({
+          m: new Float32Array([
+            1 / (orthoTieHalf * (800 / 600)), 0, 0, 0,
+            0, 1 / orthoTieHalf, 0, 0,
+            0, 0, 1 / orthoTieSpan, 0,
+            0, 0, 8192 / orthoTieSpan, 1,
+          ]),
+        }),
+      } as unknown as RelativeToEyeFrame & RelativeToEyeSnapshot;
+      layer.encode({
+        device: fake.device,
+        encoder: fake.device.createCommandEncoder(),
+        colorView: colorTex.createView(),
+        depthView: depthTex.createView(),
+        colorFormat: 'bgra8unorm',
+        depthFormat: 'depth32float',
+        sampleCount: 1,
+        width: 800,
+        height: 600,
+        fovYRadians: Math.PI / 4,
+        ortho: true,
+        orthoHalfHeight: orthoTieHalf,
+        selectedExpressId: null,
+        frame: orthoTieFrame,
+      });
+      assert.equal(
+        layer.getStats().hlodDrawnBoxes,
+        5,
+        'collapsed proxy tying resident surface in depth32float must descend to 5 leaves',
+      );
+
+      // 8. Origin-relative f32 vertex packing tie (proxy side) with STRICTLY DISJOINT packed 3D AABBs (overlaps3D === false):
+      //    Sheared ortho `clipX = x - (z + 1)`, `clipY = y`, `clipZ = 0.5 + 0.05 * z` (near=+10, far=-10).
+      //    Proxy X in [-0.005, +0.005] and resident X in [+0.006, +0.008] never touch in 3D, while overlapping in clipX ([-0.005, +0.015] vs +0.006).
+      //    Unpacked Δz = 0.0001220703125 -> ΔclipZ = 6.1e-6 (>> 24-bit depth pad), while HLOD origin Z=4096 packs proxy front to Z=-1, tying resident depth.
+      layer.evictTile(97);
+      const shearedOrthoFrame = {
+        getCameraWorld: () => [0, 0, 0] as [number, number, number],
+        getViewProjection: () => ({
+          m: new Float32Array([
+            1, 0, 0, 0,
+            0, 1, 0, 0,
+            -1, 0, 0.05, 0,
+            -1, 0, 0.5, 1,
+          ]),
+        }),
+      } as unknown as RelativeToEyeFrame & RelativeToEyeSnapshot;
+      const encodeShearedOrtho = () => layer.encode({
+        device: fake.device,
+        encoder: fake.device.createCommandEncoder(),
+        colorView: colorTex.createView(),
+        depthView: depthTex.createView(),
+        colorFormat: 'bgra8unorm',
+        depthFormat: 'depth32float',
+        sampleCount: 1,
+        width: 800,
+        height: 600,
+        fovYRadians: Math.PI / 4,
+        ortho: true,
+        orthoHalfHeight: 1,
+        selectedExpressId: null,
+        frame: shearedOrthoFrame,
+      });
+      layer.setHlodBoxes([
+        { tileId: 81, min: [-0.005, -0.005, -1.01], max: [-0.003, -0.003, -1.0001220703125], rgba8: 0xff808080, sampleProductId: 981, modelIndex: 0 },
+        { tileId: 82, min: [0.003, -0.005, -1.01], max: [0.005, -0.003, -1.0001220703125], rgba8: 0xff808080, sampleProductId: 982, modelIndex: 0 },
+        { tileId: 83, min: [-0.005, 0.003, -1.01], max: [-0.003, 0.005, -1.0001220703125], rgba8: 0xff808080, sampleProductId: 983, modelIndex: 0 },
+        { tileId: 84, min: [0.003, 0.003, -1.01], max: [0.005, 0.005, -1.0001220703125], rgba8: 0xff808080, sampleProductId: 984, modelIndex: 0 },
+        { tileId: 85, min: [0.0035, 0.0035, -1.01], max: [0.0045, 0.0045, -1.0001220703125], rgba8: 0xff808080, sampleProductId: 985, modelIndex: 0 },
+      ], [0, 0, 4096]);
+      encodeShearedOrtho();
+      assert.equal(layer.getStats().hlodDrawnBoxes, 1, '0.01 m cluster (~8.5 px diagonal) must collapse to 1 box before uploading resident tile');
+      assert.equal(layer.uploadTile({
+        ...makeTilePayload(96, { originYup: [0, 0, -1], productIds: [996] }),
+        boundsMin: [0.006, -0.002, -1],
+        boundsMax: [0.008, 0.002, -1],
+      }), true);
+      encodeShearedOrtho();
+      assert.equal(
+        layer.getStats().hlodDrawnBoxes,
+        5,
+        'origin-relative f32 vertex quantization rounding proxy front onto resident Z=-1 (with disjoint 3D X) must descend to 5 leaves',
+      );
+
+      // 9. Origin-relative RTE projection tie (resident side) with STRICTLY DISJOINT packed 3D AABBs (overlaps3D === false):
+      //    HLOD origin Z=0, proxy front Z=-1, resident X in [+0.006, +0.008], Z=-0.9998779296875 with resident tile origin Z=4096+2^-13:
+      //    local v = -4097 exact (so addWorldBox keeps qMinZ = -0.9998779296875, ΔclipZ = 6.1e-6), while projectRteAabb reassociation maps it to -1.0, tying proxy front.
+      layer.evictTile(96);
+      layer.setHlodBoxes([
+        { tileId: 86, min: [-0.005, -0.005, -1.01], max: [-0.003, -0.003, -1], rgba8: 0xff808080, sampleProductId: 986, modelIndex: 0 },
+        { tileId: 87, min: [0.003, -0.005, -1.01], max: [0.005, -0.003, -1], rgba8: 0xff808080, sampleProductId: 987, modelIndex: 0 },
+        { tileId: 88, min: [-0.005, 0.003, -1.01], max: [-0.003, 0.005, -1], rgba8: 0xff808080, sampleProductId: 988, modelIndex: 0 },
+        { tileId: 89, min: [0.003, 0.003, -1.01], max: [0.005, 0.005, -1], rgba8: 0xff808080, sampleProductId: 989, modelIndex: 0 },
+        { tileId: 90, min: [0.0035, 0.0035, -1.01], max: [0.0045, 0.0045, -1], rgba8: 0xff808080, sampleProductId: 990, modelIndex: 0 },
+      ], [0, 0, 0]);
+      encodeShearedOrtho();
+      assert.equal(layer.getStats().hlodDrawnBoxes, 1, '0.01 m cluster must collapse to 1 box before uploading resident tile');
+      assert.equal(layer.uploadTile({
+        ...makeTilePayload(95, { originYup: [0, 0, 4096.0001220703125], productIds: [995] }),
+        boundsMin: [0.006, -0.002, -0.9998779296875],
+        boundsMax: [0.008, 0.002, -0.9998779296875],
+      }), true);
+      encodeShearedOrtho();
+      assert.equal(
+        layer.getStats().hlodDrawnBoxes,
+        5,
+        'resident origin-aware projectRteAabb rounding resident Z onto proxy front Z=-1 (with disjoint 3D X) must descend to 5 leaves',
+      );
+
+      // 10. Uncertain near-plane boundary under orthographic near/far -500/+500:
+      //     box spanning eye-space Z [500, 501] has min CPU clip Z ~ 1.00000002375 which rounds to 1.0 on GPU;
+      //     conservative near-plane tolerance must treat it as straddling and descend to 5 leaves instead of collapsing as clipped.
+      layer.evictTile(95);
+      layer.setHlodBoxes([
+        { tileId: 91, min: [-1.0, -1.0, 500], max: [-0.6, -0.6, 501], rgba8: 0xff808080, sampleProductId: 991, modelIndex: 0 },
+        { tileId: 92, min: [0.6, -1.0, 500], max: [1.0, -0.6, 501], rgba8: 0xff808080, sampleProductId: 992, modelIndex: 0 },
+        { tileId: 93, min: [-1.0, 0.6, 500], max: [-0.6, 1.0, 501], rgba8: 0xff808080, sampleProductId: 993, modelIndex: 0 },
+        { tileId: 94, min: [0.6, 0.6, 500], max: [1.0, 1.0, 501], rgba8: 0xff808080, sampleProductId: 994, modelIndex: 0 },
+        { tileId: 95, min: [0.7, 0.7, 500], max: [0.95, 0.95, 501], rgba8: 0xff808080, sampleProductId: 995, modelIndex: 0 },
+      ], [0, 0, 0]);
+      const orthoNearFrame = {
+        getCameraWorld: () => [0, 0, 0] as [number, number, number],
+        getViewProjection: () => ({
+          m: new Float32Array([
+            1 / (200 * (800 / 600)), 0, 0, 0,
+            0, 1 / 200, 0, 0,
+            0, 0, 1 / 1000, 0,
+            0, 0, 0.5, 1,
+          ]),
+        }),
+      } as unknown as RelativeToEyeFrame & RelativeToEyeSnapshot;
+      layer.encode({
+        device: fake.device,
+        encoder: fake.device.createCommandEncoder(),
+        colorView: colorTex.createView(),
+        depthView: depthTex.createView(),
+        colorFormat: 'bgra8unorm',
+        depthFormat: 'depth32float',
+        sampleCount: 1,
+        width: 800,
+        height: 600,
+        fovYRadians: Math.PI / 4,
+        ortho: true,
+        orthoHalfHeight: 200,
+        selectedExpressId: null,
+        frame: orthoNearFrame,
+      });
+      assert.equal(
+        layer.getStats().hlodDrawnBoxes,
+        5,
+        'box within f32 rounding tolerance of near plane (clip Z ~ 1.00000002375) must descend to 5 leaves instead of collapsing as clipped',
+      );
+
+      // 11. GPU f32 matrix-multiply cancellation in projected XY bounds (rotated orthographic clipX = 2.5x - 2.5z):
+      //     resident at (-7000.00244140625, 0, -7000.0029296875) has CPU f64 clipX = 0.001220703125 but GPU f32 clipX = 0.001953125;
+      //     foreground cluster starting at clipX = 0.00128 (~4.8 px diagonal at width 2240) must collapse before resident upload and descend to 5 leaves after.
+      layer.setHlodBoxes([
+        { tileId: 101, min: [-99.999488, -0.002, -100.0001], max: [-99.9991, -0.001, -100], rgba8: 0xff808080, sampleProductId: 1001, modelIndex: 0 },
+        { tileId: 102, min: [-99.9989, -0.002, -100.0001], max: [-99.9985, -0.001, -100], rgba8: 0xff808080, sampleProductId: 1002, modelIndex: 0 },
+        { tileId: 103, min: [-99.999488, 0.001, -100.0001], max: [-99.9991, 0.002, -100], rgba8: 0xff808080, sampleProductId: 1003, modelIndex: 0 },
+        { tileId: 104, min: [-99.9989, 0.001, -100.0001], max: [-99.9985, 0.002, -100], rgba8: 0xff808080, sampleProductId: 1004, modelIndex: 0 },
+        { tileId: 105, min: [-99.9988, 0.0012, -100.0001], max: [-99.9986, 0.0018, -100], rgba8: 0xff808080, sampleProductId: 1005, modelIndex: 0 },
+      ], [-100, 0, -100]);
+      const rotOrthoFrame = {
+        getCameraWorld: () => [0, 0, 0] as [number, number, number],
+        getViewProjection: () => ({
+          m: new Float32Array([
+            2.5, 0, 0.00005, 0,
+            0, 2.5, 0, 0,
+            -2.5, 0, 0.00005, 0,
+            0, 0, 1, 1,
+          ]),
+        }),
+      } as unknown as RelativeToEyeFrame & RelativeToEyeSnapshot;
+      const encodeRotOrtho = () => layer.encode({
+        device: fake.device,
+        encoder: fake.device.createCommandEncoder(),
+        colorView: colorTex.createView(),
+        depthView: depthTex.createView(),
+        colorFormat: 'bgra8unorm',
+        depthFormat: 'depth32float',
+        sampleCount: 1,
+        width: 2240,
+        height: 600,
+        fovYRadians: Math.PI / 4,
+        ortho: true,
+        orthoHalfHeight: 0.4,
+        selectedExpressId: null,
+        frame: rotOrthoFrame,
+      });
+      encodeRotOrtho();
+      assert.equal(layer.getStats().hlodDrawnBoxes, 1, 'rotated-ortho foreground cluster must collapse to 1 box before uploading resident tile');
+      assert.equal(layer.uploadTile({
+        ...makeTilePayload(94, { originYup: [-7000.00244140625, 0, -7000.0029296875], productIds: [994] }),
+        boundsMin: [-7000.00244140625, 0, -7000.0029296875],
+        boundsMax: [-7000.00244140625, 0, -7000.0029296875],
+      }), true);
+      encodeRotOrtho();
+      assert.equal(
+        layer.getStats().hlodDrawnBoxes,
+        5,
+        'magnitude-aware f32 matrix-multiply rounding allowance must catch resident GPU clipX=0.001953125 overlapping foreground proxy at clipX>=0.00128',
+      );
+
+      // 12. Instanced resident FMA vs separate f32 transform rounding (PR #14039 review):
+      //     a = f32(sqrt(0.5)), depth row [a, 0, a, -0.02], prototype vertex [4096, 0, -4096.00048828125].
+      //     Separate f32 rounding gives z ≈ -0.02024414 (in front of proxy front -0.02030 from eye +Z),
+      //     while GPU FMA can give z ≈ -0.02034527 (behind proxy front -0.02030). Conservative instanced bounds must catch it.
+      layer.evictTile(94);
+      layer.setHlodBoxes([
+        { tileId: 111, min: [-0.05, -0.05, -0.021], max: [-0.03, -0.03, -0.0203], rgba8: 0xff808080, sampleProductId: 1011, modelIndex: 0 },
+        { tileId: 112, min: [0.03, -0.05, -0.021], max: [0.05, -0.03, -0.0203], rgba8: 0xff808080, sampleProductId: 1012, modelIndex: 0 },
+        { tileId: 113, min: [-0.05, 0.03, -0.021], max: [-0.03, 0.05, -0.0203], rgba8: 0xff808080, sampleProductId: 1013, modelIndex: 0 },
+        { tileId: 114, min: [0.03, 0.03, -0.021], max: [0.05, 0.05, -0.0203], rgba8: 0xff808080, sampleProductId: 1014, modelIndex: 0 },
+        { tileId: 115, min: [0.035, 0.035, -0.021], max: [0.045, 0.045, -0.0203], rgba8: 0xff808080, sampleProductId: 1015, modelIndex: 0 },
+      ], [0, 0, 0]);
+      encodePersp([0, 0, 5], [0, 0, 0], 1);
+      assert.equal(layer.getStats().hlodDrawnBoxes, 1, '0.1 m cluster at 5 m (~14 px) must collapse to 1 box before uploading instanced resident tile');
+      const fmaA = Math.fround(Math.SQRT1_2);
+      const sepZ = Math.fround(Math.fround(Math.fround(fmaA * 4096) + Math.fround(fmaA * -4096.00048828125)) + Math.fround(-0.02));
+      const protoVerts = new Uint8Array(16 * 3);
+      const pv = new DataView(protoVerts.buffer);
+      for (let v = 0; v < 3; v++) {
+        pv.setFloat32(v * 16, 4096, true);
+        pv.setFloat32(v * 16 + 4, 0, true);
+        pv.setFloat32(v * 16 + 8, -4096.00048828125, true);
+        pv.setUint32(v * 16 + 12, 0, true);
+      }
+      const instBytes = new Uint8Array(56);
+      const iv = new DataView(instBytes.buffer);
+      // row0 = [0,0,0,0], row1 = [0,0,0,0], row2 = [fmaA, 0, fmaA, -0.02], rgba8 = opaque white, expressId = 993
+      iv.setFloat32(32, fmaA, true);
+      iv.setFloat32(40, fmaA, true);
+      iv.setFloat32(44, -0.02, true);
+      iv.setUint32(48, 0xffffffff, true);
+      iv.setUint32(52, 993, true);
+      assert.equal(layer.uploadTile({
+        tileId: 93,
+        originYup: [0, 0, 0],
+        boundsMin: [0, 0, sepZ],
+        boundsMax: [0, 0, sepZ],
+        opaquePages: [],
+        transparentPages: [],
+        productIds: new Uint32Array(0),
+        productColors: new Uint32Array(0),
+        prototypes: [{
+          repMapId: 777,
+          hashLo: 0x77770001,
+          hashHi: 0x77770002,
+          vertices: protoVerts,
+          indices: new Uint32Array([0, 1, 2]),
+          localBounds: new Float32Array([4096, 0, -4096.00048828125, 4096, 0, -4096.00048828125]),
+        }],
+        instancedGroups: [{
+          repMapId: 777,
+          protoKey: 0,
+          hashLo: 0x77770001,
+          hashHi: 0x77770002,
+          instances: instBytes,
+        }],
+        flatTriangles: 0,
+        instanceCount: 1,
+      }), true);
+      encodePersp([0, 0, 5], [0, 0, 0], 1);
+      assert.equal(
+        layer.getStats().hlodDrawnBoxes,
+        5,
+        'conservative instanced bounds must catch GPU FMA z ≈ -0.02034527 behind proxy front -0.02030 despite separate f32 bounds z ≈ -0.02024414',
+      );
+
+      // 13. 24-bit UNORM depth quantization (depth24plus-stencil8, step ~5.96e-8 NDC):
+      //     eye Z=100, near=0.1 -> resident at Z=0 has ndcZ=0.00100000, proxy front at Z=-0.004 has ndcZ=0.00099996 (Δ=4.0e-8 < 1 LSB of 24-bit UNORM).
+      layer.evictTile(93);
+      layer.setHlodBoxes([
+        { tileId: 121, min: [-0.5, -0.5, -0.5], max: [-0.3, -0.3, -0.004], rgba8: 0xff808080, sampleProductId: 1021, modelIndex: 0 },
+        { tileId: 122, min: [0.3, -0.5, -0.5], max: [0.5, -0.3, -0.004], rgba8: 0xff808080, sampleProductId: 1022, modelIndex: 0 },
+        { tileId: 123, min: [-0.5, 0.3, -0.5], max: [-0.3, 0.5, -0.004], rgba8: 0xff808080, sampleProductId: 1023, modelIndex: 0 },
+        { tileId: 124, min: [0.3, 0.3, -0.5], max: [0.5, 0.5, -0.004], rgba8: 0xff808080, sampleProductId: 1024, modelIndex: 0 },
+        { tileId: 125, min: [0.35, 0.35, -0.5], max: [0.45, 0.45, -0.004], rgba8: 0xff808080, sampleProductId: 1025, modelIndex: 0 },
+      ], [0, 0, 0]);
+      encodePersp([0, 0, 100], [0, 0, 0], 0.1);
+      assert.equal(layer.getStats().hlodDrawnBoxes, 1, '1 m cluster at 100 m must collapse to 1 box before resident upload');
+      assert.equal(layer.uploadTile({
+        ...makeTilePayload(92, { originYup: [0, 0, 0], productIds: [992] }),
+        boundsMin: [-0.2, -0.2, 0],
+        boundsMax: [0.2, 0.2, 0],
+      }), true);
+      encodePersp([0, 0, 100], [0, 0, 0], 0.1);
+      assert.equal(
+        layer.getStats().hlodDrawnBoxes,
+        5,
+        '24-bit UNORM depth quantization tie (ΔndcZ = 4.0e-8 < 5.96e-8) must descend to 5 leaves',
+      );
+
+      // 14. WGSL RTE floating-point reassociation: `(v.pos + dHi) + dLo` vs `v.pos + (dHi + dLo)`:
+      //     origin Z = 4095.9998779296875 -> dHi = 4096, dLo = -2^-13; proxy maxZ = -1.0001220703125 -> v = -4097 exact.
+      //     Sequential eyeZ = -1.0001220703125 (ΔclipZ = 6.1e-6 behind resident), while reassociated v + (dHi + dLo) = -1.0 ties resident at Z=-1.
+      layer.evictTile(92);
+      layer.setHlodBoxes([
+        { tileId: 131, min: [-0.005, -0.005, -1.01], max: [-0.003, -0.003, -1.0001220703125], rgba8: 0xff808080, sampleProductId: 1031, modelIndex: 0 },
+        { tileId: 132, min: [0.003, -0.005, -1.01], max: [0.005, -0.003, -1.0001220703125], rgba8: 0xff808080, sampleProductId: 1032, modelIndex: 0 },
+        { tileId: 133, min: [-0.005, 0.003, -1.01], max: [-0.003, 0.005, -1.0001220703125], rgba8: 0xff808080, sampleProductId: 1033, modelIndex: 0 },
+        { tileId: 134, min: [0.003, 0.003, -1.01], max: [0.005, 0.005, -1.0001220703125], rgba8: 0xff808080, sampleProductId: 1034, modelIndex: 0 },
+        { tileId: 135, min: [0.0035, 0.0035, -1.01], max: [0.0045, 0.0045, -1.0001220703125], rgba8: 0xff808080, sampleProductId: 1035, modelIndex: 0 },
+      ], [0, 0, 4095.9998779296875]);
+      encodeShearedOrtho();
+      assert.equal(layer.getStats().hlodDrawnBoxes, 1, 'reassociation fixture must collapse to 1 box before resident upload');
+      assert.equal(layer.uploadTile({
+        ...makeTilePayload(91, { originYup: [0, 0, -1], productIds: [991] }),
+        boundsMin: [0.006, -0.002, -1],
+        boundsMax: [0.008, 0.002, -1],
+      }), true);
+      encodeShearedOrtho();
+      assert.equal(
+        layer.getStats().hlodDrawnBoxes,
+        5,
+        'WGSL reassociation of `(v + dHi) + dLo` into `v + (dHi + dLo)` must be enclosed so proxy descends to 5 leaves',
+      );
+
+      // 15. Active clip box disables coarse color collapse and invalidates cached color cut when toggled:
+      //     A clip box [0..1]^3 inside a [-10..10]^3 cluster would clip all 6 faces of a collapsed box while keeping an interior leaf visible.
+      layer.evictTile(91);
+      layer.setHlodBoxes([
+        { tileId: 141, min: [0.2, 0.2, 0.2], max: [0.8, 0.8, 0.8], rgba8: 0xff808080, sampleProductId: 1041, modelIndex: 0 },
+        { tileId: 142, min: [-10, -10, -10], max: [-9, -9, -9], rgba8: 0xff808080, sampleProductId: 1042, modelIndex: 0 },
+        { tileId: 143, min: [9, -10, -10], max: [10, -9, -9], rgba8: 0xff808080, sampleProductId: 1043, modelIndex: 0 },
+        { tileId: 144, min: [-10, 9, 9], max: [-9, 10, 10], rgba8: 0xff808080, sampleProductId: 1044, modelIndex: 0 },
+        { tileId: 145, min: [9, 9, 9], max: [10, 10, 10], rgba8: 0xff808080, sampleProductId: 1045, modelIndex: 0 },
+      ], [0, 0, 0]);
+      const encodeClipBox = (clipBox?: { enabled: boolean; min: [number, number, number]; max: [number, number, number] }) => layer.encode({
+        device: fake.device,
+        encoder: fake.device.createCommandEncoder(),
+        colorView: colorTex.createView(),
+        depthView: depthTex.createView(),
+        colorFormat: 'bgra8unorm',
+        depthFormat: 'depth24plus-stencil8',
+        sampleCount: 1,
+        width: 800,
+        height: 600,
+        fovYRadians: Math.PI / 4,
+        ortho: false,
+        orthoHalfHeight: 1,
+        selectedExpressId: null,
+        clip: clipBox ? { sectionPlane: null, extraPlanes: [], clipBox } : undefined,
+        frame: makePerspFrame([0, 0, 2_000], [0, 0, 0]),
+      });
+      encodeClipBox(undefined);
+      assert.equal(layer.getStats().hlodDrawnBoxes, 1, 'distant [-10..10] cluster collapses to 1 box when clip box is inactive');
+      encodeClipBox({ enabled: true, min: [0, 0, 0], max: [1, 1, 1] });
+      assert.equal(layer.getStats().hlodDrawnBoxes, 5, 'enabling clip box at fixed camera must invalidate cache and descend to 5 leaves');
+      encodeClipBox({ enabled: false, min: [0, 0, 0], max: [1, 1, 1] });
+      assert.equal(layer.getStats().hlodDrawnBoxes, 1, 'disabling clip box at fixed camera must invalidate cache and re-collapse to 1 box');
+    } finally {
+      layer.destroy();
+    }
   });
 });

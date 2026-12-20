@@ -16,6 +16,7 @@
 
 import { Building2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { IconButton } from '@/components/ui/icon-button';
 import { useViewerStore } from '@/store';
@@ -79,7 +80,7 @@ export function StoreyDisplayControls() {
       {isExploded && (
         <label className="mt-1.5 flex items-center gap-2 text-2xs text-muted-foreground">
           <span>{t('hierarchy.storeyControls.gapLabel')}</span>
-          <input
+          <Input
             type="number"
             min={0}
             max={100}
@@ -89,7 +90,7 @@ export function StoreyDisplayControls() {
               const next = e.currentTarget.valueAsNumber;
               if (Number.isFinite(next)) setExplodedGap(next);
             }}
-            className="w-16 rounded border border-input bg-background px-1.5 py-0.5 font-mono text-2xs focus:outline-none focus:ring-1 focus:ring-primary"
+            className="h-auto w-16 rounded border-input bg-background px-1.5 py-0.5 font-mono text-2xs shadow-none focus-visible:ring-primary"
           />
           <span>{t('hierarchy.storeyControls.gapUnitLabel')}</span>
         </label>

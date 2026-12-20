@@ -5,11 +5,12 @@
 //! Canonical face-bound extraction shared by advanced and standalone face surfaces.
 
 use crate::{Error, Point3, Result, TessellationQuality};
-use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcType};
+use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
 
 use super::super::helpers::read_loop_points_by_id;
 use super::curves::Refused;
 use super::edge_loop::extract_edge_loop_points;
+use crate::math::v2;
 use crate::triangulation::{calculate_polygon_normal, project_to_2d, project_to_2d_with_basis};
 use nalgebra::Point2;
 
@@ -80,8 +81,10 @@ fn resolve_bound_loop_unnoted(
         Error::geometry(format!("face #{} has a bound that is not a reference (D14)", face.id))
     })?;
     let bound_entity = decoder.decode_by_id(bound_id)?;
+    // File references can resolve to unrelated types. Use named indices
+    // until the target is known, without asserting the slot owner in debug.
     let loop_attr = bound_entity
-        .get(0)
+        .get(slot::IfcFaceBound::BOUND.index())
         .ok_or_else(|| Error::geometry("FaceBound missing Bound".to_string()))?;
     let loop_entity = decoder
         .resolve_ref(loop_attr)?
@@ -167,29 +170,15 @@ pub(super) fn face_regions(
     Ok(vec![classify_bounds(bounds)])
 }
 
-/// Even-odd point-in-polygon in 2D.
+/// Even-odd point-in-polygon in 2D ([`v2::point_in_ring_by`]); `false` for a ring of under three points.
 pub(super) fn inside_2d(p: &Point2<f64>, ring: &[Point2<f64>]) -> bool {
-    let mut hit = false;
-    let mut j = ring.len() - 1;
-    for i in 0..ring.len() {
-        let (a, b) = (ring[i], ring[j]);
-        if (a.y > p.y) != (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x {
-            hit = !hit;
-        }
-        j = i;
-    }
-    hit
+    v2::point_in_ring_by([p.x, p.y], ring.len(), |i| [ring[i].x, ring[i].y])
 }
 
-/// Distance from `p` to the nearest edge of `ring`.
+/// Distance from `p` to the nearest edge of `ring`; infinite for an empty ring.
 pub(super) fn edge_distance_2d(p: &Point2<f64>, ring: &[Point2<f64>]) -> f64 {
-    let mut best = f64::INFINITY;
-    let mut j = ring.len() - 1;
-    for i in 0..ring.len() {
-        best = best.min(segment_distance_2d(p, ring[j], ring[i]));
-        j = i;
-    }
-    best
+    let n = ring.len();
+    (0..n).fold(f64::INFINITY, |best, i| best.min(segment_distance_2d(p, ring[(i + n - 1) % n], ring[i])))
 }
 
 /// Distance from `p` to the segment `ab`.
@@ -241,6 +230,7 @@ fn outer_clear_of(outer: &[Point2<f64>], ring: &[Point2<f64>], tolerance: f64) -
 /// scanline halfway between two vertex heights (even-odd). The first vertex
 /// when no span has width, a ring of no area.
 fn interior_point_2d(ring: &[Point2<f64>]) -> Point2<f64> {
+    let width = ring.iter().map(|p| p.x).fold(f64::NEG_INFINITY, f64::max) - ring.iter().map(|p| p.x).fold(f64::INFINITY, f64::min);
     let mut heights: Vec<f64> = ring.iter().map(|p| p.y).collect();
     heights.sort_by(f64::total_cmp);
     heights.dedup();
@@ -256,7 +246,9 @@ fn interior_point_2d(ring: &[Point2<f64>]) -> Point2<f64> {
             j = i;
         }
         xs.sort_by(f64::total_cmp);
-        if xs.len() >= 2 && xs[1] - xs[0] > 1e-12 {
+        // Width judged against the ring's own x extent below one unit, so a tiny ring finds its interior as a large one
+        // does; a ring at least a unit wide along the projected x axis keeps the absolute floor.
+        if xs.len() >= 2 && xs[1] - xs[0] > 1e-12 * width.min(1.0) {
             return Point2::new((xs[0] + xs[1]) / 2.0, y);
         }
     }
@@ -272,23 +264,22 @@ fn interior_point_2d(ring: &[Point2<f64>]) -> Point2<f64> {
 /// reading. Mirrors `faceRegionsOfOuterBounds` in `structural-face-regions.ts`.
 fn outer_bound_regions(rings: &[&Vec<Point3<f64>>]) -> Option<Vec<FaceBounds>> {
     // A ring with no area (collinear points) bounds nothing; judged against its own extent, so a tiny ring is still a ring.
-    let has_area = |ring: &Vec<Point3<f64>>| {
+    let has_area = |ring: &Vec<Point3<f64>>, area: f64| {
         let Some(first) = ring.first() else { return false };
         let (mut lo, mut hi) = (first.coords, first.coords);
         for p in ring.iter() {
             lo = lo.inf(&p.coords);
             hi = hi.sup(&p.coords);
         }
-        projected_area(ring) > 1e-9 * (hi - lo).norm_squared()
+        area > 1e-9 * (hi - lo).norm_squared()
     };
-    let live: Vec<&Vec<Point3<f64>>> = rings.iter().copied().filter(|ring| has_area(ring)).collect();
-    if live.is_empty() {
-        return None;
-    }
+    // Each ring's area, measured once.
+    let (live, areas): (Vec<&Vec<Point3<f64>>>, Vec<f64>) =
+        rings.iter().map(|ring| (*ring, projected_area(ring))).filter(|(ring, area)| has_area(ring, *area)).unzip();
     if live.len() == 1 {
         return Some(vec![FaceBounds { outer: Some(live[0].clone()), holes: Vec::new() }]);
     }
-    let reference = live.iter().copied().max_by(|a, b| projected_area(a).total_cmp(&projected_area(b))).unwrap();
+    let reference = live[(0..live.len()).max_by(|&a, &b| areas[a].total_cmp(&areas[b]))?];
     let normal = calculate_polygon_normal(reference);
     let extent = reference.iter().map(|p| (p - reference[0]).norm()).fold(1e-9, f64::max);
     if live.iter().any(|ring| ring.iter().any(|p| (p - reference[0]).dot(&normal).abs() > 1e-6 * extent + 1e-9)) {
@@ -296,7 +287,6 @@ fn outer_bound_regions(rings: &[&Vec<Point3<f64>>]) -> Option<Vec<FaceBounds>> {
     }
     let (_, u, v, origin) = project_to_2d(reference, &normal);
     let flat: Vec<Vec<Point2<f64>>> = live.iter().map(|ring| project_to_2d_with_basis(ring, &u, &v, &origin)).collect();
-    let areas: Vec<f64> = live.iter().map(|ring| projected_area(ring)).collect();
     let tolerance = 1e-9 * extent.max(1.0);
     let containers: Vec<Vec<usize>> = (0..flat.len())
         .map(|i| {
@@ -321,8 +311,8 @@ fn outer_bound_regions(rings: &[&Vec<Point3<f64>>]) -> Option<Vec<FaceBounds>> {
     for i in 0..live.len() {
         if containers[i].len() % 2 == 1 {
             // An opening belongs to the smallest loop around it.
-            let owner = *containers[i].iter().min_by(|&&a, &&b| areas[a].total_cmp(&areas[b])).unwrap();
-            if let Some((_, region)) = regions.iter_mut().find(|(index, _)| *index == owner) {
+            let owner = containers[i].iter().min_by(|&&a, &&b| areas[a].total_cmp(&areas[b]));
+            if let Some((_, region)) = regions.iter_mut().find(|(index, _)| Some(index) == owner) {
                 region.holes.push(live[i].clone());
             }
         }
@@ -338,7 +328,7 @@ pub(super) fn read_bounds(
     quality: TessellationQuality,
 ) -> Result<Vec<(bool, Vec<Point3<f64>>)>> {
     let bounds = face
-        .get(0)
+        .get(slot::IfcFace::BOUNDS.index())
         .ok_or_else(|| Error::geometry("FaceSurface missing Bounds".to_string()))?
         .as_list()
         .ok_or_else(|| Error::geometry("Expected bounds list".to_string()))?;
@@ -356,7 +346,7 @@ pub(super) fn read_bounds(
         if points.len() < 3 {
             continue;
         }
-        if !bound_entity.get_bool(1).unwrap_or(true) {
+        if !bound_entity.get_bool(slot::IfcFaceBound::ORIENTATION.index()).unwrap_or(true) {
             points.reverse();
         }
         out.push((bound_entity.ifc_type == IfcType::IfcFaceOuterBound, points));

@@ -156,7 +156,7 @@
 import { isMainEntry } from '../lib/is-main-entry.mjs';
 import { GhError } from '../lib/gh.mjs';
 import { ReviewProvenanceError } from '../lib/review-provenance.mjs';
-import { normaliseLogin, readConfig, ReviewPostedError } from '../check-review-posted.mjs';
+import { normaliseLogin, readConfig, ReviewPostedError } from '../lib/review-posted-verdict.mjs';
 import { PostReviewError } from './lib/post-review-error.mjs';
 import { parseArgs } from './lib/review-args.mjs';
 // readFindingsDoc/readFindings/readOmitted/marker/MAX_POSTED_FINDINGS moved to

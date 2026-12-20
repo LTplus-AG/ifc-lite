@@ -1,6 +1,6 @@
 {
   "format": 2,
-  "manifestSha256": "615c59566c0d861c53ae8890f22e1c41d23f56df6382d2bb3ec19027820956c3",
+  "manifestSha256": "604ecccf0c1e7da58598cdb0d4c6836f311aecb1207e7b3176bd37d156533d5c",
   "inputs": {
     "cargoClosures": {
       "ifc-lite-wasm": [
@@ -353,6 +353,12 @@
           "checksum": "d9c4f5dac5e15c24eb999c26181a6ca40b39fe946cbe4c263c7209467bc83af2"
         },
         {
+          "name": "foldhash",
+          "version": "0.2.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
+        },
+        {
           "name": "futures-channel",
           "version": "0.3.34",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -486,9 +492,9 @@
         },
         {
           "name": "i_overlay",
-          "version": "9.2.1",
+          "version": "9.3.0",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "c72f9301c5ab9d2c207a4bdfefbc0b22b7a9750816e49585d4e44904b76390c9"
+          "checksum": "a30d80d539888b17422f35c3a7d9ab85d535975860c91cca17d01d24616bc363"
         },
         {
           "name": "i_shape",
@@ -522,9 +528,9 @@
         },
         {
           "name": "ifcx-param",
-          "version": "0.3.0",
+          "version": "0.4.0",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "21d7176291adca72e66938a1622b1d334676137c8d8f2d8f1937c1cf18e9ac45"
+          "checksum": "d04b4b8e90ee7793e8bd24ea58f2a36c25f8bdae2c3e4d497680cdfb31c109da"
         },
         {
           "name": "indexmap",
@@ -642,9 +648,9 @@
         },
         {
           "name": "memchr",
-          "version": "2.8.3",
+          "version": "2.8.4",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
+          "checksum": "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
         },
         {
           "name": "minimal-lexical",
@@ -852,9 +858,9 @@
         },
         {
           "name": "rustc-hash",
-          "version": "2.1.4",
+          "version": "2.1.5",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "ca420ddf5554e546a707e0ecb8bd311d505ee00b40982a7064b8bdc48aa59336"
+          "checksum": "2af34bff64b5830c0d8e220b4e63492bc310b6abc7a97cd7dd4e28899b98ffbf"
         },
         {
           "name": "rustc_version",
@@ -900,9 +906,9 @@
         },
         {
           "name": "serde",
-          "version": "1.0.229",
+          "version": "1.0.230",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "4148590afebada386688f18773da617792bf2ef03ffc1e4cbd2b1d45b023e0ba"
+          "checksum": "8437a8b4601ee770ce0c773480d21c760ee62f8fd64acfa662c4ab70a984f7a9"
         },
         {
           "name": "serde-wasm-bindgen",
@@ -912,21 +918,21 @@
         },
         {
           "name": "serde_core",
-          "version": "1.0.229",
+          "version": "1.0.230",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "67dca2c9c51e58a4791a4b1ed58308b39c64224d349a935ab5039aa360942a48"
+          "checksum": "10d1b8f4d9b0d838d1d99669695e4f1624eee663c864b8082bf19e9ee97d9d28"
         },
         {
           "name": "serde_derive",
-          "version": "1.0.229",
+          "version": "1.0.230",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "e7a5d71263a5a7d47b41f6b3f06ba276f10cc18b0931f1799f710578e2309348"
+          "checksum": "b0ae7ca74a3d1f19b1f0505dd53c9be96d8f4b54175516764124da7422cfb85e"
         },
         {
           "name": "serde_json",
-          "version": "1.0.154",
+          "version": "1.0.157",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "e7e9cc8b1b85264074fbcc02a88680c4096b1e47df8f739dceb03bf482f04bd6"
+          "checksum": "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
         },
         {
           "name": "sha2",
@@ -1014,9 +1020,9 @@
         },
         {
           "name": "tokio",
-          "version": "1.54.1",
+          "version": "1.54.2",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "b52fd3255258d26fac7264ab5a76b53c13367136dc011d3d6ad4f8ed070396a3"
+          "checksum": "f7702d3d4e86c25d85d951165f46c3ca888d603a63ed730268bec62f60d67312"
         },
         {
           "name": "tokio-macros",
@@ -1406,9 +1412,9 @@
         },
         {
           "name": "memchr",
-          "version": "2.8.3",
+          "version": "2.8.4",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
+          "checksum": "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
         },
         {
           "name": "pin-project-lite",
@@ -1442,9 +1448,9 @@
         },
         {
           "name": "serde",
-          "version": "1.0.229",
+          "version": "1.0.230",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "4148590afebada386688f18773da617792bf2ef03ffc1e4cbd2b1d45b023e0ba"
+          "checksum": "8437a8b4601ee770ce0c773480d21c760ee62f8fd64acfa662c4ab70a984f7a9"
         },
         {
           "name": "serde-wasm-bindgen",
@@ -1454,21 +1460,21 @@
         },
         {
           "name": "serde_core",
-          "version": "1.0.229",
+          "version": "1.0.230",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "67dca2c9c51e58a4791a4b1ed58308b39c64224d349a935ab5039aa360942a48"
+          "checksum": "10d1b8f4d9b0d838d1d99669695e4f1624eee663c864b8082bf19e9ee97d9d28"
         },
         {
           "name": "serde_derive",
-          "version": "1.0.229",
+          "version": "1.0.230",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "e7a5d71263a5a7d47b41f6b3f06ba276f10cc18b0931f1799f710578e2309348"
+          "checksum": "b0ae7ca74a3d1f19b1f0505dd53c9be96d8f4b54175516764124da7422cfb85e"
         },
         {
           "name": "serde_json",
-          "version": "1.0.154",
+          "version": "1.0.157",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "e7e9cc8b1b85264074fbcc02a88680c4096b1e47df8f739dceb03bf482f04bd6"
+          "checksum": "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
         },
         {
           "name": "slab",
@@ -1851,6 +1857,12 @@
           "checksum": "d9c4f5dac5e15c24eb999c26181a6ca40b39fe946cbe4c263c7209467bc83af2"
         },
         {
+          "name": "foldhash",
+          "version": "0.2.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
+        },
+        {
           "name": "futures-channel",
           "version": "0.3.34",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -1984,9 +1996,9 @@
         },
         {
           "name": "i_overlay",
-          "version": "9.2.1",
+          "version": "9.3.0",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "c72f9301c5ab9d2c207a4bdfefbc0b22b7a9750816e49585d4e44904b76390c9"
+          "checksum": "a30d80d539888b17422f35c3a7d9ab85d535975860c91cca17d01d24616bc363"
         },
         {
           "name": "i_shape",
@@ -2128,9 +2140,9 @@
         },
         {
           "name": "memchr",
-          "version": "2.8.3",
+          "version": "2.8.4",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
+          "checksum": "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
         },
         {
           "name": "minimal-lexical",
@@ -2308,9 +2320,9 @@
         },
         {
           "name": "rustc-hash",
-          "version": "2.1.4",
+          "version": "2.1.5",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "ca420ddf5554e546a707e0ecb8bd311d505ee00b40982a7064b8bdc48aa59336"
+          "checksum": "2af34bff64b5830c0d8e220b4e63492bc310b6abc7a97cd7dd4e28899b98ffbf"
         },
         {
           "name": "rustc_version",
@@ -2350,27 +2362,27 @@
         },
         {
           "name": "serde",
-          "version": "1.0.229",
+          "version": "1.0.230",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "4148590afebada386688f18773da617792bf2ef03ffc1e4cbd2b1d45b023e0ba"
+          "checksum": "8437a8b4601ee770ce0c773480d21c760ee62f8fd64acfa662c4ab70a984f7a9"
         },
         {
           "name": "serde_core",
-          "version": "1.0.229",
+          "version": "1.0.230",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "67dca2c9c51e58a4791a4b1ed58308b39c64224d349a935ab5039aa360942a48"
+          "checksum": "10d1b8f4d9b0d838d1d99669695e4f1624eee663c864b8082bf19e9ee97d9d28"
         },
         {
           "name": "serde_derive",
-          "version": "1.0.229",
+          "version": "1.0.230",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "e7a5d71263a5a7d47b41f6b3f06ba276f10cc18b0931f1799f710578e2309348"
+          "checksum": "b0ae7ca74a3d1f19b1f0505dd53c9be96d8f4b54175516764124da7422cfb85e"
         },
         {
           "name": "serde_json",
-          "version": "1.0.154",
+          "version": "1.0.157",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "e7e9cc8b1b85264074fbcc02a88680c4096b1e47df8f739dceb03bf482f04bd6"
+          "checksum": "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
         },
         {
           "name": "sha2",
@@ -3065,6 +3077,12 @@
           "checksum": "d9c4f5dac5e15c24eb999c26181a6ca40b39fe946cbe4c263c7209467bc83af2"
         },
         {
+          "name": "foldhash",
+          "version": "0.2.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
+        },
+        {
           "name": "futures-channel",
           "version": "0.3.34",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -3198,9 +3216,9 @@
         },
         {
           "name": "i_overlay",
-          "version": "9.2.1",
+          "version": "9.3.0",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "c72f9301c5ab9d2c207a4bdfefbc0b22b7a9750816e49585d4e44904b76390c9"
+          "checksum": "a30d80d539888b17422f35c3a7d9ab85d535975860c91cca17d01d24616bc363"
         },
         {
           "name": "i_shape",
@@ -3342,9 +3360,9 @@
         },
         {
           "name": "memchr",
-          "version": "2.8.3",
+          "version": "2.8.4",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
+          "checksum": "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
         },
         {
           "name": "minimal-lexical",
@@ -3522,9 +3540,9 @@
         },
         {
           "name": "rustc-hash",
-          "version": "2.1.4",
+          "version": "2.1.5",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "ca420ddf5554e546a707e0ecb8bd311d505ee00b40982a7064b8bdc48aa59336"
+          "checksum": "2af34bff64b5830c0d8e220b4e63492bc310b6abc7a97cd7dd4e28899b98ffbf"
         },
         {
           "name": "rustc_version",
@@ -3564,27 +3582,27 @@
         },
         {
           "name": "serde",
-          "version": "1.0.229",
+          "version": "1.0.230",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "4148590afebada386688f18773da617792bf2ef03ffc1e4cbd2b1d45b023e0ba"
+          "checksum": "8437a8b4601ee770ce0c773480d21c760ee62f8fd64acfa662c4ab70a984f7a9"
         },
         {
           "name": "serde_core",
-          "version": "1.0.229",
+          "version": "1.0.230",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "67dca2c9c51e58a4791a4b1ed58308b39c64224d349a935ab5039aa360942a48"
+          "checksum": "10d1b8f4d9b0d838d1d99669695e4f1624eee663c864b8082bf19e9ee97d9d28"
         },
         {
           "name": "serde_derive",
-          "version": "1.0.229",
+          "version": "1.0.230",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "e7a5d71263a5a7d47b41f6b3f06ba276f10cc18b0931f1799f710578e2309348"
+          "checksum": "b0ae7ca74a3d1f19b1f0505dd53c9be96d8f4b54175516764124da7422cfb85e"
         },
         {
           "name": "serde_json",
-          "version": "1.0.154",
+          "version": "1.0.157",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "e7e9cc8b1b85264074fbcc02a88680c4096b1e47df8f739dceb03bf482f04bd6"
+          "checksum": "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
         },
         {
           "name": "sha2",
@@ -3955,6 +3973,12 @@
           "checksum": "ddd31a130427c27518df266943a5308ed92d4b226cc639f5a8f1002816174301"
         },
         {
+          "name": "anyhow",
+          "version": "1.0.105",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
+        },
+        {
           "name": "bitflags",
           "version": "2.11.1",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -3979,10 +4003,22 @@
           "checksum": "9330f8b2ff13f34540b44e946ef35111825727b38d33286ef986142615121801"
         },
         {
+          "name": "chacha20",
+          "version": "0.10.2",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "65c35e4b699c7e15ccbe7ee35c005e4fc0a278d22238a2857e6ce2dadeda1b06"
+        },
+        {
           "name": "cpufeatures",
           "version": "0.2.17",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
           "checksum": "59ed5838eebb26a2bb2e58f6d5b5316989ae9d08bab10e0e6d103e656d1b0280"
+        },
+        {
+          "name": "cpufeatures",
+          "version": "0.3.1",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "5ca28b0ae3115b884660db4118d803791fd6756b6e88f39c0f3f7859060d7566"
         },
         {
           "name": "crossbeam-utils",
@@ -4019,6 +4055,12 @@
           "version": "0.1.5",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
           "checksum": "d9c4f5dac5e15c24eb999c26181a6ca40b39fe946cbe4c263c7209467bc83af2"
+        },
+        {
+          "name": "foldhash",
+          "version": "0.2.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
         },
         {
           "name": "futures-channel",
@@ -4070,9 +4112,9 @@
         },
         {
           "name": "getrandom",
-          "version": "0.3.4",
+          "version": "0.4.2",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "899def5c37c4fd7b2664648c28120ecec138e4d395b459e5ca34f9cce2dd77fd"
+          "checksum": "0de51e6874e94e7bf76d726fc5d13ba782deca734ff60d5bb2fb2607c7406555"
         },
         {
           "name": "hashbrown",
@@ -4093,10 +4135,22 @@
           "checksum": "ed5909b6e89a2db4456e54cd5f673791d7eca6732202bbf2a9cc504fe2f9b84a"
         },
         {
+          "name": "heck",
+          "version": "0.5.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
+        },
+        {
           "name": "hex",
           "version": "0.4.3",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
           "checksum": "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
+        },
+        {
+          "name": "id-arena",
+          "version": "2.3.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "3d3067d79b975e8844ca9eb072e16b31c3c1c36928edf9c6789548c524d0d954"
         },
         {
           "name": "indexmap",
@@ -4141,6 +4195,12 @@
           "checksum": "224399e74b87b5f3557511d98dff8b14089b3dadafcab6bb93eab67d3aace965"
         },
         {
+          "name": "log",
+          "version": "0.4.29",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "5e5032e24019045c762d3c0f28f5b6b8bbf38563a65908389bf7978758920897"
+        },
+        {
           "name": "md-5",
           "version": "0.10.6",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -4148,9 +4208,9 @@
         },
         {
           "name": "memchr",
-          "version": "2.8.3",
+          "version": "2.8.4",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
+          "checksum": "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
         },
         {
           "name": "once_cell",
@@ -4160,9 +4220,9 @@
         },
         {
           "name": "oxigraph",
-          "version": "0.5.13",
+          "version": "0.5.14",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "9b993c12c391a7733c93171f9d07fbd80e4b99060ce3e4c76e0875cb3e63d0a8"
+          "checksum": "b505081fd0e3308e8039558559ca5b1b7f4c4e295ca1fcb7e02de95db2a306cb"
         },
         {
           "name": "oxilangtag",
@@ -4178,39 +4238,39 @@
         },
         {
           "name": "oxjsonld",
-          "version": "0.2.7",
+          "version": "0.2.8",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "f1554d73123a75723a4e0a4d400a3fb19ca09673563a2557090267729622fcb2"
+          "checksum": "bbcaf58b44e2e7504c77e7f7eeddf4322e446227d1cd8b6d2c5d7e5ac6d12a8b"
         },
         {
           "name": "oxrdf",
-          "version": "0.3.5",
+          "version": "0.3.6",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "08037a3c3cf580d065caec6a864cf97f51be219862d95c691a48c7543406d675"
+          "checksum": "f3a1681aaa613089987db2e2c0c8b7bc1737030f08ebe9c6df9669427f53d9d1"
         },
         {
           "name": "oxrdfio",
-          "version": "0.2.7",
+          "version": "0.2.8",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "e8e92599fc40510b01a1fa55548dffcc7160dde5cf1776e14b150a5cbcc607b4"
+          "checksum": "608e8a1cb7816c5724a04f12a253600c2207ebf15d99150611e8dadae52a2e90"
         },
         {
           "name": "oxrdfxml",
-          "version": "0.2.5",
+          "version": "0.2.6",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "b69a81d41e2ee7d0d296980e6e44d3d2282f558cd82a8b3b4988c2eb06a6e07d"
+          "checksum": "93567f2369bcdead8aed39e0607546d5a113bc88d0203cf9f8446bf0fddd2b20"
         },
         {
           "name": "oxsdatatypes",
-          "version": "0.2.4",
+          "version": "0.2.5",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "034779b2d182d5069cd28b1f921ba334cad708ab1340db9776312464b6874b78"
+          "checksum": "b1be10653cd3233084af84f5c13956751749187bcc23893fb6a6648450b31700"
         },
         {
           "name": "oxttl",
-          "version": "0.2.5",
+          "version": "0.2.6",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "c2f5a5c0e82734bb66c9e2a82839bafca5cc129531c51b92f428a4f43405793d"
+          "checksum": "3acab3e0e26d4b8d7be38711d45be935491db9592386422179033188d2766221"
         },
         {
           "name": "parking_lot_core",
@@ -4243,10 +4303,10 @@
           "checksum": "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd"
         },
         {
-          "name": "ppv-lite86",
-          "version": "0.2.21",
+          "name": "prettyplease",
+          "version": "0.2.37",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "85eae3c4ed2f50dcfe72643da4befc30deadb458a9b590d720cde2f2b1e97da9"
+          "checksum": "479ca8adacdd7ce8f1fb39ce9ecccbfe93a3f1344b3d0d97f20bc0196208f62b"
         },
         {
           "name": "proc-macro2",
@@ -4256,9 +4316,9 @@
         },
         {
           "name": "quick-xml",
-          "version": "0.37.5",
+          "version": "0.42.0",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "331e97a1af0bf59823e6eadffe373d7b27f485be8748f71471c662c1f269b7fb"
+          "checksum": "41b1177fdf999d2321d3fb46ff47159d9c1fb9ad66a4879f8c50a0b504615e9b"
         },
         {
           "name": "quote",
@@ -4268,27 +4328,21 @@
         },
         {
           "name": "r-efi",
-          "version": "5.3.0",
+          "version": "6.0.0",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "69cdb34c158ceb288df11e18b4bd39de994f6657d83847bdffdbd7f346754b0f"
+          "checksum": "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
         },
         {
           "name": "rand",
-          "version": "0.9.5",
+          "version": "0.10.3",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "b9ef1d0d795eb7d84685bca4f72f3649f064e6641543d3a8c415898726a57b41"
-        },
-        {
-          "name": "rand_chacha",
-          "version": "0.9.0",
-          "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "d3022b5f1df60f26e1ffddd6c66e8aa15de382ae63b3a0c1bfc0e4d3e3f325cb"
+          "checksum": "65c9fb96cbc91e3478eaae79a69fcd3f1ae4ad052e471fe6732fff548984b4af"
         },
         {
           "name": "rand_core",
-          "version": "0.9.5",
+          "version": "0.10.1",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "76afc826de14238e6e8c374ddcc1fa19e374fd8dd986b0d2af0d02377261d83c"
+          "checksum": "63b8176103e19a2643978565ca18b50549f6101881c443590420e4dc998a3c69"
         },
         {
           "name": "redox_syscall",
@@ -4316,9 +4370,9 @@
         },
         {
           "name": "rustc-hash",
-          "version": "2.1.4",
+          "version": "2.1.5",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "ca420ddf5554e546a707e0ecb8bd311d505ee00b40982a7064b8bdc48aa59336"
+          "checksum": "2af34bff64b5830c0d8e220b4e63492bc310b6abc7a97cd7dd4e28899b98ffbf"
         },
         {
           "name": "rustversion",
@@ -4346,27 +4400,27 @@
         },
         {
           "name": "serde",
-          "version": "1.0.229",
+          "version": "1.0.230",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "4148590afebada386688f18773da617792bf2ef03ffc1e4cbd2b1d45b023e0ba"
+          "checksum": "8437a8b4601ee770ce0c773480d21c760ee62f8fd64acfa662c4ab70a984f7a9"
         },
         {
           "name": "serde_core",
-          "version": "1.0.229",
+          "version": "1.0.230",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "67dca2c9c51e58a4791a4b1ed58308b39c64224d349a935ab5039aa360942a48"
+          "checksum": "10d1b8f4d9b0d838d1d99669695e4f1624eee663c864b8082bf19e9ee97d9d28"
         },
         {
           "name": "serde_derive",
-          "version": "1.0.229",
+          "version": "1.0.230",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "e7a5d71263a5a7d47b41f6b3f06ba276f10cc18b0931f1799f710578e2309348"
+          "checksum": "b0ae7ca74a3d1f19b1f0505dd53c9be96d8f4b54175516764124da7422cfb85e"
         },
         {
           "name": "serde_json",
-          "version": "1.0.154",
+          "version": "1.0.157",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "e7e9cc8b1b85264074fbcc02a88680c4096b1e47df8f739dceb03bf482f04bd6"
+          "checksum": "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
         },
         {
           "name": "sha1",
@@ -4400,27 +4454,27 @@
         },
         {
           "name": "sparesults",
-          "version": "0.3.5",
+          "version": "0.3.6",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "dd0fd25bd7e7eb2af56a45bc65ca768a246a50163db9215fc26da002135f6ece"
+          "checksum": "c55e88191c738d82672b35c0ff1765b4e780535e5628ae537e9a75bd06788c77"
         },
         {
           "name": "spareval",
-          "version": "0.2.9",
+          "version": "0.2.10",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "072b1b44c9003e54a7b0817b65ce156d94ab46250dcefe0f24a9b3cc4020c1c6"
+          "checksum": "642c4f8b24f2a043fd304758a471556de482c5f29a508aac846d1c6128c3df48"
         },
         {
           "name": "spargebra",
-          "version": "0.4.8",
+          "version": "0.4.9",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "43d5fd4ba16eea5586aa54227ca2c0a394794a0f82e39c6c98a57cc6877f0230"
+          "checksum": "b33c4c9b6b90e291cf689f16f2a84a8208017eb5456d74a78cb554d201b1ecb7"
         },
         {
           "name": "sparopt",
-          "version": "0.3.9",
+          "version": "0.3.10",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "8c1d1327a49bef5f6f294a2ddcf01635c5449a0654e9a35d3f50d7a45e4ecc78"
+          "checksum": "6dc0ffced43ecf3ae04233ff01ad6cde4a4286fb03c3195883e936f049ab0cb8"
         },
         {
           "name": "syn",
@@ -4436,15 +4490,15 @@
         },
         {
           "name": "thiserror",
-          "version": "1.0.69",
+          "version": "2.0.21",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "b6aaf5339b578ea85b50e080feb250a3e8ae8cfcdff9a461c9ec2904bc923f52"
+          "checksum": "09e52cb86a36cede5cb101bf8908837b3e4c6e5e59fe7fd85c23fb56200d189e"
         },
         {
           "name": "thiserror-impl",
-          "version": "1.0.69",
+          "version": "2.0.21",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "4fee6c4efc90059e10f81e6d42c60a18f76588c3d74cb83a0b242a2b6c7504c1"
+          "checksum": "fe5197923287db20a58125f0bc85c062f7f2c892de97b18c356f9efb14b28524"
         },
         {
           "name": "typenum",
@@ -4459,6 +4513,18 @@
           "checksum": "e6e4313cd5fcd3dad5cafa179702e2b244f760991f45397d14d4ebf38247da75"
         },
         {
+          "name": "unicode-xid",
+          "version": "0.2.6",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "ebc1c04c71510c7f702b52b7c350734c9ff1295c464a03335b00bb84fc54f853"
+        },
+        {
+          "name": "value-bag",
+          "version": "1.12.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "7ba6f5989077681266825251a52748b8c1d8a4ad098cc37e440103d0ea717fc0"
+        },
+        {
           "name": "version_check",
           "version": "0.9.5",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -4469,6 +4535,12 @@
           "version": "1.0.3+wasi-0.2.9",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
           "checksum": "20064672db26d7cdc89c7798c48a0fdfac8213434a1186e5ef29fd560ae223d6"
+        },
+        {
+          "name": "wasip3",
+          "version": "0.4.0+wasi-0.3.0-rc-2026-01-06",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "5428f8bf88ea5ddc08faddef2ac4a67e390b88186c703ce6dbd955e1c145aca5"
         },
         {
           "name": "wasm-bindgen",
@@ -4501,10 +4573,28 @@
           "checksum": "990065f2fe63003fe337b932cfb5e3b80e0b4d0f5ff650e6985b1048f62c8319"
         },
         {
+          "name": "wasm-encoder",
+          "version": "0.264.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "574848c680febb315739f766586b322da8ef271572c495ff5504c780d5de40ad"
+        },
+        {
+          "name": "wasm-metadata",
+          "version": "0.244.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "bb0e353e6a2fbdc176932bbaab493762eb1255a7900fe0fea1a2f96c296cc909"
+        },
+        {
           "name": "wasmparser",
           "version": "0.244.0",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
           "checksum": "47b807c72e1bac69382b3a6fb3dbe8ea4c0ed87ff5629b8685ae6b9a611028fe"
+        },
+        {
+          "name": "wasmparser",
+          "version": "0.264.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "fef67d509e777f18cd3854c71b8ed194dec928860e306f620077d9b7c9b32224"
         },
         {
           "name": "windows-link",
@@ -4514,21 +4604,45 @@
         },
         {
           "name": "wit-bindgen",
+          "version": "0.51.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "d7249219f66ced02969388cf2bb044a09756a083d0fab1e566056b04d9fbcaa5"
+        },
+        {
+          "name": "wit-bindgen",
           "version": "0.57.1",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
           "checksum": "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
         },
         {
-          "name": "zerocopy",
-          "version": "0.8.48",
+          "name": "wit-bindgen-core",
+          "version": "0.51.0",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "eed437bf9d6692032087e337407a86f04cd8d6a16a37199ed57949d415bd68e9"
+          "checksum": "ea61de684c3ea68cb082b7a88508a8b27fcc8b797d738bfc99a82facf1d752dc"
         },
         {
-          "name": "zerocopy-derive",
-          "version": "0.8.48",
+          "name": "wit-bindgen-rust",
+          "version": "0.51.0",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "70e3cd084b1788766f53af483dd21f93881ff30d7320490ec3ef7526d203bad4"
+          "checksum": "b7c566e0f4b284dd6561c786d9cb0142da491f46a9fbed79ea69cdad5db17f21"
+        },
+        {
+          "name": "wit-bindgen-rust-macro",
+          "version": "0.51.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "0c0f9bfd77e6a48eccf51359e3ae77140a7f50b1e2ebfe62422d8afdaffab17a"
+        },
+        {
+          "name": "wit-component",
+          "version": "0.244.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "9d66ea20e9553b30172b5e831994e35fbde2d165325bec84fc43dbf6f4eb9cb2"
+        },
+        {
+          "name": "wit-parser",
+          "version": "0.244.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "ecc8ac4bc1dc3381b7f59c34f00b67e18f910c2c0f50015669dde7def656a736"
         },
         {
           "name": "zmij",
@@ -4556,15 +4670,15 @@
       },
       {
         "name": "i_overlay",
-        "version": "9.2.1",
+        "version": "9.3.0",
         "notices": [
           {
-            "origin": "https://raw.githubusercontent.com/iShape-Rust/iOverlay/1fd27d48bfc891e54872c7b8b54b807df0ec983e/LICENSE-APACHE",
+            "origin": "https://raw.githubusercontent.com/iShape-Rust/iOverlay/5fc87dfa69706b65dadb3779c2a78cedd1ce762b/LICENSE-APACHE",
             "file": "texts/59899c6091b540582ed617e8eeaac4919dc985ccfc35459ee9752b699be5205b.txt",
             "sha256": "59899c6091b540582ed617e8eeaac4919dc985ccfc35459ee9752b699be5205b"
           },
           {
-            "origin": "https://raw.githubusercontent.com/iShape-Rust/iOverlay/1fd27d48bfc891e54872c7b8b54b807df0ec983e/LICENSE-MIT",
+            "origin": "https://raw.githubusercontent.com/iShape-Rust/iOverlay/5fc87dfa69706b65dadb3779c2a78cedd1ce762b/LICENSE-MIT",
             "file": "texts/260cc580f53a756821a0f35475e2cd6da790f8fed0efc058252fe1bed8f2689e.txt",
             "sha256": "260cc580f53a756821a0f35475e2cd6da790f8fed0efc058252fe1bed8f2689e"
           }
@@ -4803,15 +4917,15 @@
       },
       {
         "name": "oxigraph",
-        "version": "0.5.13",
+        "version": "0.5.14",
         "notices": [
           {
-            "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/2837810c8993da671d496eabf7677d7573c5c522/LICENSE-APACHE",
+            "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/7b54ff749c51baa729f7a733a2f02917823ff4a9/LICENSE-APACHE",
             "file": "texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
             "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
           },
           {
-            "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/2837810c8993da671d496eabf7677d7573c5c522/LICENSE-MIT",
+            "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/7b54ff749c51baa729f7a733a2f02917823ff4a9/LICENSE-MIT",
             "file": "texts/1f4f6736adc52ebfda18bb84947e0ef492bd86a408c0e83872efb75ed5e02838.txt",
             "sha256": "1f4f6736adc52ebfda18bb84947e0ef492bd86a408c0e83872efb75ed5e02838"
           }
@@ -4819,15 +4933,15 @@
       },
       {
         "name": "oxjsonld",
-        "version": "0.2.7",
+        "version": "0.2.8",
         "notices": [
           {
-            "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/14813bfd1d41926af97875692ca46c3f97ed6d80/LICENSE-APACHE",
+            "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/7b54ff749c51baa729f7a733a2f02917823ff4a9/LICENSE-APACHE",
             "file": "texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
             "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
           },
           {
-            "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/14813bfd1d41926af97875692ca46c3f97ed6d80/LICENSE-MIT",
+            "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/7b54ff749c51baa729f7a733a2f02917823ff4a9/LICENSE-MIT",
             "file": "texts/1f4f6736adc52ebfda18bb84947e0ef492bd86a408c0e83872efb75ed5e02838.txt",
             "sha256": "1f4f6736adc52ebfda18bb84947e0ef492bd86a408c0e83872efb75ed5e02838"
           }
@@ -4835,15 +4949,15 @@
       },
       {
         "name": "oxrdf",
-        "version": "0.3.5",
+        "version": "0.3.6",
         "notices": [
           {
-            "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/14813bfd1d41926af97875692ca46c3f97ed6d80/LICENSE-APACHE",
+            "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/7b54ff749c51baa729f7a733a2f02917823ff4a9/LICENSE-APACHE",
             "file": "texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
             "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
           },
           {
-            "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/14813bfd1d41926af97875692ca46c3f97ed6d80/LICENSE-MIT",
+            "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/7b54ff749c51baa729f7a733a2f02917823ff4a9/LICENSE-MIT",
             "file": "texts/1f4f6736adc52ebfda18bb84947e0ef492bd86a408c0e83872efb75ed5e02838.txt",
             "sha256": "1f4f6736adc52ebfda18bb84947e0ef492bd86a408c0e83872efb75ed5e02838"
           }
@@ -4851,15 +4965,15 @@
       },
       {
         "name": "oxrdfio",
-        "version": "0.2.7",
+        "version": "0.2.8",
         "notices": [
           {
-            "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/14813bfd1d41926af97875692ca46c3f97ed6d80/LICENSE-APACHE",
+            "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/7b54ff749c51baa729f7a733a2f02917823ff4a9/LICENSE-APACHE",
             "file": "texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
             "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
           },
           {
-            "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/14813bfd1d41926af97875692ca46c3f97ed6d80/LICENSE-MIT",
+            "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/7b54ff749c51baa729f7a733a2f02917823ff4a9/LICENSE-MIT",
             "file": "texts/1f4f6736adc52ebfda18bb84947e0ef492bd86a408c0e83872efb75ed5e02838.txt",
             "sha256": "1f4f6736adc52ebfda18bb84947e0ef492bd86a408c0e83872efb75ed5e02838"
           }
@@ -4867,15 +4981,15 @@
       },
       {
         "name": "oxrdfxml",
-        "version": "0.2.5",
+        "version": "0.2.6",
         "notices": [
           {
-            "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/14813bfd1d41926af97875692ca46c3f97ed6d80/LICENSE-APACHE",
+            "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/7b54ff749c51baa729f7a733a2f02917823ff4a9/LICENSE-APACHE",
             "file": "texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
             "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
           },
           {
-            "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/14813bfd1d41926af97875692ca46c3f97ed6d80/LICENSE-MIT",
+            "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/7b54ff749c51baa729f7a733a2f02917823ff4a9/LICENSE-MIT",
             "file": "texts/1f4f6736adc52ebfda18bb84947e0ef492bd86a408c0e83872efb75ed5e02838.txt",
             "sha256": "1f4f6736adc52ebfda18bb84947e0ef492bd86a408c0e83872efb75ed5e02838"
           }
@@ -4883,15 +4997,15 @@
       },
       {
         "name": "oxsdatatypes",
-        "version": "0.2.4",
+        "version": "0.2.5",
         "notices": [
           {
-            "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/14813bfd1d41926af97875692ca46c3f97ed6d80/LICENSE-APACHE",
+            "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/7b54ff749c51baa729f7a733a2f02917823ff4a9/LICENSE-APACHE",
             "file": "texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
             "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
           },
           {
-            "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/14813bfd1d41926af97875692ca46c3f97ed6d80/LICENSE-MIT",
+            "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/7b54ff749c51baa729f7a733a2f02917823ff4a9/LICENSE-MIT",
             "file": "texts/1f4f6736adc52ebfda18bb84947e0ef492bd86a408c0e83872efb75ed5e02838.txt",
             "sha256": "1f4f6736adc52ebfda18bb84947e0ef492bd86a408c0e83872efb75ed5e02838"
           }
@@ -4899,15 +5013,15 @@
       },
       {
         "name": "oxttl",
-        "version": "0.2.5",
+        "version": "0.2.6",
         "notices": [
           {
-            "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/14813bfd1d41926af97875692ca46c3f97ed6d80/LICENSE-APACHE",
+            "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/7b54ff749c51baa729f7a733a2f02917823ff4a9/LICENSE-APACHE",
             "file": "texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
             "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
           },
           {
-            "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/14813bfd1d41926af97875692ca46c3f97ed6d80/LICENSE-MIT",
+            "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/7b54ff749c51baa729f7a733a2f02917823ff4a9/LICENSE-MIT",
             "file": "texts/1f4f6736adc52ebfda18bb84947e0ef492bd86a408c0e83872efb75ed5e02838.txt",
             "sha256": "1f4f6736adc52ebfda18bb84947e0ef492bd86a408c0e83872efb75ed5e02838"
           }
@@ -4915,15 +5029,15 @@
       },
       {
         "name": "sparesults",
-        "version": "0.3.5",
+        "version": "0.3.6",
         "notices": [
           {
-            "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/14813bfd1d41926af97875692ca46c3f97ed6d80/LICENSE-APACHE",
+            "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/7b54ff749c51baa729f7a733a2f02917823ff4a9/LICENSE-APACHE",
             "file": "texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
             "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
           },
           {
-            "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/14813bfd1d41926af97875692ca46c3f97ed6d80/LICENSE-MIT",
+            "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/7b54ff749c51baa729f7a733a2f02917823ff4a9/LICENSE-MIT",
             "file": "texts/1f4f6736adc52ebfda18bb84947e0ef492bd86a408c0e83872efb75ed5e02838.txt",
             "sha256": "1f4f6736adc52ebfda18bb84947e0ef492bd86a408c0e83872efb75ed5e02838"
           }
@@ -4931,15 +5045,15 @@
       },
       {
         "name": "spareval",
-        "version": "0.2.9",
+        "version": "0.2.10",
         "notices": [
           {
-            "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/2837810c8993da671d496eabf7677d7573c5c522/LICENSE-APACHE",
+            "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/7b54ff749c51baa729f7a733a2f02917823ff4a9/LICENSE-APACHE",
             "file": "texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
             "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
           },
           {
-            "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/2837810c8993da671d496eabf7677d7573c5c522/LICENSE-MIT",
+            "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/7b54ff749c51baa729f7a733a2f02917823ff4a9/LICENSE-MIT",
             "file": "texts/1f4f6736adc52ebfda18bb84947e0ef492bd86a408c0e83872efb75ed5e02838.txt",
             "sha256": "1f4f6736adc52ebfda18bb84947e0ef492bd86a408c0e83872efb75ed5e02838"
           }
@@ -4947,15 +5061,15 @@
       },
       {
         "name": "spargebra",
-        "version": "0.4.8",
+        "version": "0.4.9",
         "notices": [
           {
-            "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/14813bfd1d41926af97875692ca46c3f97ed6d80/LICENSE-APACHE",
+            "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/7b54ff749c51baa729f7a733a2f02917823ff4a9/LICENSE-APACHE",
             "file": "texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
             "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
           },
           {
-            "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/14813bfd1d41926af97875692ca46c3f97ed6d80/LICENSE-MIT",
+            "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/7b54ff749c51baa729f7a733a2f02917823ff4a9/LICENSE-MIT",
             "file": "texts/1f4f6736adc52ebfda18bb84947e0ef492bd86a408c0e83872efb75ed5e02838.txt",
             "sha256": "1f4f6736adc52ebfda18bb84947e0ef492bd86a408c0e83872efb75ed5e02838"
           }
@@ -4963,15 +5077,15 @@
       },
       {
         "name": "sparopt",
-        "version": "0.3.9",
+        "version": "0.3.10",
         "notices": [
           {
-            "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/2837810c8993da671d496eabf7677d7573c5c522/LICENSE-APACHE",
+            "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/7b54ff749c51baa729f7a733a2f02917823ff4a9/LICENSE-APACHE",
             "file": "texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
             "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
           },
           {
-            "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/2837810c8993da671d496eabf7677d7573c5c522/LICENSE-MIT",
+            "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/7b54ff749c51baa729f7a733a2f02917823ff4a9/LICENSE-MIT",
             "file": "texts/1f4f6736adc52ebfda18bb84947e0ef492bd86a408c0e83872efb75ed5e02838.txt",
             "sha256": "1f4f6736adc52ebfda18bb84947e0ef492bd86a408c0e83872efb75ed5e02838"
           }
@@ -5203,7 +5317,7 @@
       "version": "1.0.105",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet; pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -5736,6 +5850,25 @@
       ]
     },
     {
+      "name": "chacha20",
+      "version": "0.10.2",
+      "license": "MIT OR Apache-2.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "scope": "pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "notices": [
+        {
+          "origin": "LICENSE-APACHE",
+          "file": "texts/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5.txt",
+          "sha256": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5"
+        },
+        {
+          "origin": "LICENSE-MIT",
+          "file": "texts/b8c6939380a400f53e11923d50fcc4dd2fa1ba8339fd9d04cda38a0251b6c9b0.txt",
+          "sha256": "b8c6939380a400f53e11923d50fcc4dd2fa1ba8339fd9d04cda38a0251b6c9b0"
+        }
+      ]
+    },
+    {
       "name": "chrono",
       "version": "0.4.44",
       "license": "MIT OR Apache-2.0",
@@ -5894,7 +6027,7 @@
       "version": "0.3.1",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet; pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -6312,6 +6445,20 @@
       ]
     },
     {
+      "name": "foldhash",
+      "version": "0.2.0",
+      "license": "Zlib",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet; pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "notices": [
+        {
+          "origin": "LICENSE",
+          "file": "texts/b1181a40b2a7b25cf66fd01481713bc1005df082c53ef73e851e55071b102744.txt",
+          "sha256": "b1181a40b2a7b25cf66fd01481713bc1005df082c53ef73e851e55071b102744"
+        }
+      ]
+    },
+    {
       "name": "futures-channel",
       "version": "0.3.34",
       "license": "MIT OR Apache-2.0",
@@ -6496,7 +6643,7 @@
       "version": "0.3.4",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet; pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -6515,7 +6662,7 @@
       "version": "0.4.2",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet; pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -6686,7 +6833,7 @@
       "version": "0.5.0",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet; pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -6768,18 +6915,18 @@
     },
     {
       "name": "i_overlay",
-      "version": "9.2.1",
+      "version": "9.3.0",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
-          "origin": "https://raw.githubusercontent.com/iShape-Rust/iOverlay/1fd27d48bfc891e54872c7b8b54b807df0ec983e/LICENSE-APACHE",
+          "origin": "https://raw.githubusercontent.com/iShape-Rust/iOverlay/5fc87dfa69706b65dadb3779c2a78cedd1ce762b/LICENSE-APACHE",
           "file": "texts/59899c6091b540582ed617e8eeaac4919dc985ccfc35459ee9752b699be5205b.txt",
           "sha256": "59899c6091b540582ed617e8eeaac4919dc985ccfc35459ee9752b699be5205b"
         },
         {
-          "origin": "https://raw.githubusercontent.com/iShape-Rust/iOverlay/1fd27d48bfc891e54872c7b8b54b807df0ec983e/LICENSE-MIT",
+          "origin": "https://raw.githubusercontent.com/iShape-Rust/iOverlay/5fc87dfa69706b65dadb3779c2a78cedd1ce762b/LICENSE-MIT",
           "file": "texts/260cc580f53a756821a0f35475e2cd6da790f8fed0efc058252fe1bed8f2689e.txt",
           "sha256": "260cc580f53a756821a0f35475e2cd6da790f8fed0efc058252fe1bed8f2689e"
         }
@@ -6856,7 +7003,7 @@
       "version": "2.3.0",
       "license": "MIT/Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet; pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -6872,7 +7019,7 @@
     },
     {
       "name": "ifcx-param",
-      "version": "0.3.0",
+      "version": "0.4.0",
       "license": "MPL-2.0 AND MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "scope": "default pkg + pkg-retained (locked production closure, includes optional/target-specific dependencies and build tools)",
@@ -6889,8 +7036,8 @@
         },
         {
           "origin": "src/math/NOTICE.md",
-          "file": "texts/b4628d8edc5963ffd51c061a2493d34167d85cd369c6138a533d5ba35569d104.txt",
-          "sha256": "b4628d8edc5963ffd51c061a2493d34167d85cd369c6138a533d5ba35569d104"
+          "file": "texts/011f69d6954ca6030917a65dafca60923e52b94d7d11dc34337afb797fdbf200.txt",
+          "sha256": "011f69d6954ca6030917a65dafca60923e52b94d7d11dc34337afb797fdbf200"
         }
       ]
     },
@@ -7242,7 +7389,7 @@
       "version": "0.4.29",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet; pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -7310,7 +7457,7 @@
     },
     {
       "name": "memchr",
-      "version": "2.8.3",
+      "version": "2.8.4",
       "license": "Unlicense OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "scope": "default pkg + pkg-retained; pkg-diff; pkg-rhino; pkg-geoparquet; pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)",
@@ -7600,18 +7747,18 @@
     },
     {
       "name": "oxigraph",
-      "version": "0.5.13",
+      "version": "0.5.14",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "scope": "pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
-          "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/2837810c8993da671d496eabf7677d7573c5c522/LICENSE-APACHE",
+          "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/7b54ff749c51baa729f7a733a2f02917823ff4a9/LICENSE-APACHE",
           "file": "texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
           "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
         },
         {
-          "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/2837810c8993da671d496eabf7677d7573c5c522/LICENSE-MIT",
+          "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/7b54ff749c51baa729f7a733a2f02917823ff4a9/LICENSE-MIT",
           "file": "texts/1f4f6736adc52ebfda18bb84947e0ef492bd86a408c0e83872efb75ed5e02838.txt",
           "sha256": "1f4f6736adc52ebfda18bb84947e0ef492bd86a408c0e83872efb75ed5e02838"
         }
@@ -7652,18 +7799,18 @@
     },
     {
       "name": "oxjsonld",
-      "version": "0.2.7",
+      "version": "0.2.8",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "scope": "pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
-          "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/14813bfd1d41926af97875692ca46c3f97ed6d80/LICENSE-APACHE",
+          "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/7b54ff749c51baa729f7a733a2f02917823ff4a9/LICENSE-APACHE",
           "file": "texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
           "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
         },
         {
-          "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/14813bfd1d41926af97875692ca46c3f97ed6d80/LICENSE-MIT",
+          "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/7b54ff749c51baa729f7a733a2f02917823ff4a9/LICENSE-MIT",
           "file": "texts/1f4f6736adc52ebfda18bb84947e0ef492bd86a408c0e83872efb75ed5e02838.txt",
           "sha256": "1f4f6736adc52ebfda18bb84947e0ef492bd86a408c0e83872efb75ed5e02838"
         }
@@ -7671,18 +7818,18 @@
     },
     {
       "name": "oxrdf",
-      "version": "0.3.5",
+      "version": "0.3.6",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "scope": "pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
-          "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/14813bfd1d41926af97875692ca46c3f97ed6d80/LICENSE-APACHE",
+          "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/7b54ff749c51baa729f7a733a2f02917823ff4a9/LICENSE-APACHE",
           "file": "texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
           "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
         },
         {
-          "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/14813bfd1d41926af97875692ca46c3f97ed6d80/LICENSE-MIT",
+          "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/7b54ff749c51baa729f7a733a2f02917823ff4a9/LICENSE-MIT",
           "file": "texts/1f4f6736adc52ebfda18bb84947e0ef492bd86a408c0e83872efb75ed5e02838.txt",
           "sha256": "1f4f6736adc52ebfda18bb84947e0ef492bd86a408c0e83872efb75ed5e02838"
         }
@@ -7690,18 +7837,18 @@
     },
     {
       "name": "oxrdfio",
-      "version": "0.2.7",
+      "version": "0.2.8",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "scope": "pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
-          "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/14813bfd1d41926af97875692ca46c3f97ed6d80/LICENSE-APACHE",
+          "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/7b54ff749c51baa729f7a733a2f02917823ff4a9/LICENSE-APACHE",
           "file": "texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
           "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
         },
         {
-          "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/14813bfd1d41926af97875692ca46c3f97ed6d80/LICENSE-MIT",
+          "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/7b54ff749c51baa729f7a733a2f02917823ff4a9/LICENSE-MIT",
           "file": "texts/1f4f6736adc52ebfda18bb84947e0ef492bd86a408c0e83872efb75ed5e02838.txt",
           "sha256": "1f4f6736adc52ebfda18bb84947e0ef492bd86a408c0e83872efb75ed5e02838"
         }
@@ -7709,18 +7856,18 @@
     },
     {
       "name": "oxrdfxml",
-      "version": "0.2.5",
+      "version": "0.2.6",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "scope": "pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
-          "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/14813bfd1d41926af97875692ca46c3f97ed6d80/LICENSE-APACHE",
+          "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/7b54ff749c51baa729f7a733a2f02917823ff4a9/LICENSE-APACHE",
           "file": "texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
           "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
         },
         {
-          "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/14813bfd1d41926af97875692ca46c3f97ed6d80/LICENSE-MIT",
+          "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/7b54ff749c51baa729f7a733a2f02917823ff4a9/LICENSE-MIT",
           "file": "texts/1f4f6736adc52ebfda18bb84947e0ef492bd86a408c0e83872efb75ed5e02838.txt",
           "sha256": "1f4f6736adc52ebfda18bb84947e0ef492bd86a408c0e83872efb75ed5e02838"
         }
@@ -7728,18 +7875,18 @@
     },
     {
       "name": "oxsdatatypes",
-      "version": "0.2.4",
+      "version": "0.2.5",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "scope": "pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
-          "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/14813bfd1d41926af97875692ca46c3f97ed6d80/LICENSE-APACHE",
+          "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/7b54ff749c51baa729f7a733a2f02917823ff4a9/LICENSE-APACHE",
           "file": "texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
           "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
         },
         {
-          "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/14813bfd1d41926af97875692ca46c3f97ed6d80/LICENSE-MIT",
+          "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/7b54ff749c51baa729f7a733a2f02917823ff4a9/LICENSE-MIT",
           "file": "texts/1f4f6736adc52ebfda18bb84947e0ef492bd86a408c0e83872efb75ed5e02838.txt",
           "sha256": "1f4f6736adc52ebfda18bb84947e0ef492bd86a408c0e83872efb75ed5e02838"
         }
@@ -7747,18 +7894,18 @@
     },
     {
       "name": "oxttl",
-      "version": "0.2.5",
+      "version": "0.2.6",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "scope": "pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
-          "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/14813bfd1d41926af97875692ca46c3f97ed6d80/LICENSE-APACHE",
+          "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/7b54ff749c51baa729f7a733a2f02917823ff4a9/LICENSE-APACHE",
           "file": "texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
           "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
         },
         {
-          "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/14813bfd1d41926af97875692ca46c3f97ed6d80/LICENSE-MIT",
+          "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/7b54ff749c51baa729f7a733a2f02917823ff4a9/LICENSE-MIT",
           "file": "texts/1f4f6736adc52ebfda18bb84947e0ef492bd86a408c0e83872efb75ed5e02838.txt",
           "sha256": "1f4f6736adc52ebfda18bb84947e0ef492bd86a408c0e83872efb75ed5e02838"
         }
@@ -7921,30 +8068,11 @@
       ]
     },
     {
-      "name": "ppv-lite86",
-      "version": "0.2.21",
-      "license": "MIT OR Apache-2.0",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)",
-      "notices": [
-        {
-          "origin": "LICENSE-APACHE",
-          "file": "texts/0218327e7a480793ffdd4eb792379a9709e5c135c7ba267f709d6f6d4d70af0a.txt",
-          "sha256": "0218327e7a480793ffdd4eb792379a9709e5c135c7ba267f709d6f6d4d70af0a"
-        },
-        {
-          "origin": "LICENSE-MIT",
-          "file": "texts/4cada0bd02ea3692eee6f16400d86c6508bbd3bafb2b65fed0419f36d4f83e8f.txt",
-          "sha256": "4cada0bd02ea3692eee6f16400d86c6508bbd3bafb2b65fed0419f36d4f83e8f"
-        }
-      ]
-    },
-    {
       "name": "prettyplease",
       "version": "0.2.37",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet; pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -7979,24 +8107,10 @@
     },
     {
       "name": "quick-xml",
-      "version": "0.37.5",
-      "license": "MIT",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)",
-      "notices": [
-        {
-          "origin": "LICENSE-MIT.md",
-          "file": "texts/5b2c207dcf571267ebe0bbdd5bf321f561ddc22ff597e7b363e96f4539507a29.txt",
-          "sha256": "5b2c207dcf571267ebe0bbdd5bf321f561ddc22ff597e7b363e96f4539507a29"
-        }
-      ]
-    },
-    {
-      "name": "quick-xml",
       "version": "0.42.0",
       "license": "MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-MIT.md",
@@ -8029,7 +8143,7 @@
       "version": "5.3.0",
       "license": "MIT OR Apache-2.0 OR LGPL-2.1-or-later",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet; pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "AUTHORS",
@@ -8045,7 +8159,7 @@
       "version": "6.0.0",
       "license": "MIT OR Apache-2.0 OR LGPL-2.1-or-later",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet; pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "AUTHORS",
@@ -8055,35 +8169,11 @@
       ]
     },
     {
-      "name": "rand_chacha",
-      "version": "0.9.0",
-      "license": "MIT OR Apache-2.0",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)",
-      "notices": [
-        {
-          "origin": "COPYRIGHT",
-          "file": "texts/90eb64f0279b0d9432accfa6023ff803bc4965212383697eee27a0f426d5f8d5.txt",
-          "sha256": "90eb64f0279b0d9432accfa6023ff803bc4965212383697eee27a0f426d5f8d5"
-        },
-        {
-          "origin": "LICENSE-APACHE",
-          "file": "texts/35242e7a83f69875e6edeff02291e688c97caafe2f8902e4e19b49d3e78b4cab.txt",
-          "sha256": "35242e7a83f69875e6edeff02291e688c97caafe2f8902e4e19b49d3e78b4cab"
-        },
-        {
-          "origin": "LICENSE-MIT",
-          "file": "texts/209fbbe0ad52d9235e37badf9cadfe4dbdc87203179c0899e738b39ade42177b.txt",
-          "sha256": "209fbbe0ad52d9235e37badf9cadfe4dbdc87203179c0899e738b39ade42177b"
-        }
-      ]
-    },
-    {
       "name": "rand_core",
       "version": "0.10.1",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet; pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "COPYRIGHT",
@@ -8103,32 +8193,8 @@
       ]
     },
     {
-      "name": "rand_core",
-      "version": "0.9.5",
-      "license": "MIT OR Apache-2.0",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)",
-      "notices": [
-        {
-          "origin": "COPYRIGHT",
-          "file": "texts/90eb64f0279b0d9432accfa6023ff803bc4965212383697eee27a0f426d5f8d5.txt",
-          "sha256": "90eb64f0279b0d9432accfa6023ff803bc4965212383697eee27a0f426d5f8d5"
-        },
-        {
-          "origin": "LICENSE-APACHE",
-          "file": "texts/6df43f6f4b5d4587f3d8d71e45532c688fd168afa5fe89d571cb32fa09c4ef51.txt",
-          "sha256": "6df43f6f4b5d4587f3d8d71e45532c688fd168afa5fe89d571cb32fa09c4ef51"
-        },
-        {
-          "origin": "LICENSE-MIT",
-          "file": "texts/209fbbe0ad52d9235e37badf9cadfe4dbdc87203179c0899e738b39ade42177b.txt",
-          "sha256": "209fbbe0ad52d9235e37badf9cadfe4dbdc87203179c0899e738b39ade42177b"
-        }
-      ]
-    },
-    {
       "name": "rand",
-      "version": "0.9.5",
+      "version": "0.10.3",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "scope": "pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)",
@@ -8304,7 +8370,7 @@
     },
     {
       "name": "rustc-hash",
-      "version": "2.1.4",
+      "version": "2.1.5",
       "license": "Apache-2.0 OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet; pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)",
@@ -8475,7 +8541,7 @@
     },
     {
       "name": "serde_core",
-      "version": "1.0.229",
+      "version": "1.0.230",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "scope": "default pkg + pkg-retained; pkg-diff; pkg-rhino; pkg-geoparquet; pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)",
@@ -8494,7 +8560,7 @@
     },
     {
       "name": "serde_derive",
-      "version": "1.0.229",
+      "version": "1.0.230",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "scope": "default pkg + pkg-retained; pkg-diff; pkg-rhino; pkg-geoparquet; pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)",
@@ -8513,7 +8579,7 @@
     },
     {
       "name": "serde_json",
-      "version": "1.0.154",
+      "version": "1.0.157",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "scope": "default pkg + pkg-retained; pkg-diff; pkg-rhino; pkg-geoparquet; pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)",
@@ -8546,7 +8612,7 @@
     },
     {
       "name": "serde",
-      "version": "1.0.229",
+      "version": "1.0.230",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "scope": "default pkg + pkg-retained; pkg-diff; pkg-rhino; pkg-geoparquet; pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)",
@@ -8764,18 +8830,18 @@
     },
     {
       "name": "sparesults",
-      "version": "0.3.5",
+      "version": "0.3.6",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "scope": "pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
-          "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/14813bfd1d41926af97875692ca46c3f97ed6d80/LICENSE-APACHE",
+          "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/7b54ff749c51baa729f7a733a2f02917823ff4a9/LICENSE-APACHE",
           "file": "texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
           "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
         },
         {
-          "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/14813bfd1d41926af97875692ca46c3f97ed6d80/LICENSE-MIT",
+          "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/7b54ff749c51baa729f7a733a2f02917823ff4a9/LICENSE-MIT",
           "file": "texts/1f4f6736adc52ebfda18bb84947e0ef492bd86a408c0e83872efb75ed5e02838.txt",
           "sha256": "1f4f6736adc52ebfda18bb84947e0ef492bd86a408c0e83872efb75ed5e02838"
         }
@@ -8783,18 +8849,18 @@
     },
     {
       "name": "spareval",
-      "version": "0.2.9",
+      "version": "0.2.10",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "scope": "pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
-          "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/2837810c8993da671d496eabf7677d7573c5c522/LICENSE-APACHE",
+          "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/7b54ff749c51baa729f7a733a2f02917823ff4a9/LICENSE-APACHE",
           "file": "texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
           "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
         },
         {
-          "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/2837810c8993da671d496eabf7677d7573c5c522/LICENSE-MIT",
+          "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/7b54ff749c51baa729f7a733a2f02917823ff4a9/LICENSE-MIT",
           "file": "texts/1f4f6736adc52ebfda18bb84947e0ef492bd86a408c0e83872efb75ed5e02838.txt",
           "sha256": "1f4f6736adc52ebfda18bb84947e0ef492bd86a408c0e83872efb75ed5e02838"
         }
@@ -8802,18 +8868,18 @@
     },
     {
       "name": "spargebra",
-      "version": "0.4.8",
+      "version": "0.4.9",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "scope": "pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
-          "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/14813bfd1d41926af97875692ca46c3f97ed6d80/LICENSE-APACHE",
+          "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/7b54ff749c51baa729f7a733a2f02917823ff4a9/LICENSE-APACHE",
           "file": "texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
           "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
         },
         {
-          "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/14813bfd1d41926af97875692ca46c3f97ed6d80/LICENSE-MIT",
+          "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/7b54ff749c51baa729f7a733a2f02917823ff4a9/LICENSE-MIT",
           "file": "texts/1f4f6736adc52ebfda18bb84947e0ef492bd86a408c0e83872efb75ed5e02838.txt",
           "sha256": "1f4f6736adc52ebfda18bb84947e0ef492bd86a408c0e83872efb75ed5e02838"
         }
@@ -8821,18 +8887,18 @@
     },
     {
       "name": "sparopt",
-      "version": "0.3.9",
+      "version": "0.3.10",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "scope": "pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
-          "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/2837810c8993da671d496eabf7677d7573c5c522/LICENSE-APACHE",
+          "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/7b54ff749c51baa729f7a733a2f02917823ff4a9/LICENSE-APACHE",
           "file": "texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
           "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
         },
         {
-          "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/2837810c8993da671d496eabf7677d7573c5c522/LICENSE-MIT",
+          "origin": "https://raw.githubusercontent.com/oxigraph/oxigraph/7b54ff749c51baa729f7a733a2f02917823ff4a9/LICENSE-MIT",
           "file": "texts/1f4f6736adc52ebfda18bb84947e0ef492bd86a408c0e83872efb75ed5e02838.txt",
           "sha256": "1f4f6736adc52ebfda18bb84947e0ef492bd86a408c0e83872efb75ed5e02838"
         }
@@ -8878,48 +8944,10 @@
     },
     {
       "name": "thiserror-impl",
-      "version": "1.0.69",
-      "license": "MIT OR Apache-2.0",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)",
-      "notices": [
-        {
-          "origin": "LICENSE-APACHE",
-          "file": "texts/62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a.txt",
-          "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
-        },
-        {
-          "origin": "LICENSE-MIT",
-          "file": "texts/23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3.txt",
-          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
-        }
-      ]
-    },
-    {
-      "name": "thiserror-impl",
       "version": "2.0.21",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
-      "notices": [
-        {
-          "origin": "LICENSE-APACHE",
-          "file": "texts/62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a.txt",
-          "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
-        },
-        {
-          "origin": "LICENSE-MIT",
-          "file": "texts/23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3.txt",
-          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
-        }
-      ]
-    },
-    {
-      "name": "thiserror",
-      "version": "1.0.69",
-      "license": "MIT OR Apache-2.0",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet; pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -8938,7 +8966,7 @@
       "version": "2.0.21",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet; pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -9006,7 +9034,7 @@
     },
     {
       "name": "tokio",
-      "version": "1.54.1",
+      "version": "1.54.2",
       "license": "MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "scope": "default pkg + pkg-retained (locked production closure, includes optional/target-specific dependencies and build tools)",
@@ -9175,7 +9203,7 @@
       "version": "0.2.6",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet; pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "COPYRIGHT",
@@ -9213,7 +9241,7 @@
       "version": "1.12.0",
       "license": "Apache-2.0 OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet; pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -9299,7 +9327,7 @@
       "version": "0.4.0+wasi-0.3.0-rc-2026-01-06",
       "license": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet; pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "https://raw.githubusercontent.com/bytecodealliance/wasi-rs/06ce201370fcde0d1b0d47cac8ecb1b0b312c9f9/LICENSE-APACHE",
@@ -9468,11 +9496,35 @@
       ]
     },
     {
+      "name": "wasm-encoder",
+      "version": "0.264.0",
+      "license": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "scope": "pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "notices": [
+        {
+          "origin": "LICENSE-APACHE",
+          "file": "texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+        },
+        {
+          "origin": "LICENSE-Apache-2.0_WITH_LLVM-exception",
+          "file": "texts/268872b9816f90fd8e85db5a28d33f8150ebb8dd016653fb39ef1f94f2686bc5.txt",
+          "sha256": "268872b9816f90fd8e85db5a28d33f8150ebb8dd016653fb39ef1f94f2686bc5"
+        },
+        {
+          "origin": "LICENSE-MIT",
+          "file": "texts/23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3.txt",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+        }
+      ]
+    },
+    {
       "name": "wasm-metadata",
       "version": "0.244.0",
       "license": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet; pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "src/oci_annotations/authors.rs",
@@ -9520,6 +9572,30 @@
         },
         {
           "origin": "https://raw.githubusercontent.com/bytecodealliance/wasm-tools/d4e317f22c3bace76cb3205003bcc34b4929037d/LICENSE-MIT",
+          "file": "texts/23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3.txt",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+        }
+      ]
+    },
+    {
+      "name": "wasmparser",
+      "version": "0.264.0",
+      "license": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "scope": "pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "notices": [
+        {
+          "origin": "LICENSE-APACHE",
+          "file": "texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+        },
+        {
+          "origin": "LICENSE-Apache-2.0_WITH_LLVM-exception",
+          "file": "texts/268872b9816f90fd8e85db5a28d33f8150ebb8dd016653fb39ef1f94f2686bc5.txt",
+          "sha256": "268872b9816f90fd8e85db5a28d33f8150ebb8dd016653fb39ef1f94f2686bc5"
+        },
+        {
+          "origin": "LICENSE-MIT",
           "file": "texts/23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3.txt",
           "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
         }
@@ -9698,7 +9774,7 @@
       "version": "0.51.0",
       "license": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet; pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -9722,7 +9798,7 @@
       "version": "0.51.0",
       "license": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet; pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -9746,7 +9822,7 @@
       "version": "0.51.0",
       "license": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet; pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -9770,7 +9846,7 @@
       "version": "0.51.0",
       "license": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet; pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -9818,7 +9894,7 @@
       "version": "0.244.0",
       "license": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet; pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "https://raw.githubusercontent.com/bytecodealliance/wasm-tools/d4e317f22c3bace76cb3205003bcc34b4929037d/LICENSE-APACHE",
@@ -9842,7 +9918,7 @@
       "version": "0.244.0",
       "license": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet; pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "https://raw.githubusercontent.com/bytecodealliance/wasm-tools/d4e317f22c3bace76cb3205003bcc34b4929037d/LICENSE-APACHE",
@@ -9866,7 +9942,7 @@
       "version": "0.8.48",
       "license": "BSD-2-Clause OR Apache-2.0 OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet; pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -9890,7 +9966,7 @@
       "version": "0.8.48",
       "license": "BSD-2-Clause OR Apache-2.0 OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet; pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",

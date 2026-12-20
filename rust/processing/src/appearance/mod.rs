@@ -15,6 +15,7 @@ mod annotation;
 mod authored;
 mod pdf_fill;
 mod pdf_fill_provenance;
+mod pdf_fill_regions;
 mod pdf_fill_types;
 pub use pdf_fill::{plan_pdf_fill_annotation, plan_pdf_fill_annotation_with_clip};
 pub use pdf_fill_types::{PdfFillAnnotationRequest,PdfFillAnnotationPlan,PdfFillRegion};
@@ -57,7 +58,7 @@ mod page_material;
 mod source;
 mod texture_budget;
 mod types;
-use ifc_lite_core::IfcType;
+use ifc_lite_core::{slot, IfcType};
 use serde_json::{json, Value};
 use source::{refs, Source};
 use std::collections::BTreeSet;
@@ -114,19 +115,30 @@ pub fn plan_appearance(
     if request.product_ids.is_empty() { return Err("Appearance scope must contain 1..10000 products".into()); }
     let mut source=Source::new(bytes)?;
     if request.representation_policy==RepresentationPolicy::EvaluatedOccurrence {
+        // `prepare` validated this request and the source texture budget; its
+        // normalized request narrows scope and advances the watermark only.
         let normalized=evaluated::prepare(bytes,request,&mut source)?;
-        let plan=plan_with_source(bytes,normalized.request(),&mut source)?;
+        let plan=plan_validated(bytes,normalized.request(),&mut source)?;
         return Ok(normalized.compose(plan,&source)?.0);
     }
     plan_with_source(bytes,request,&mut source)
 }
 
 fn plan_with_source(bytes:&[u8], request:&AppearanceRequest, source:&mut Source<'_>) -> Result<AppearancePlan,String> {
+    validate_request(request, source)?;
+    plan_validated(bytes, request, source)
+}
+
+fn validate_request(request:&AppearanceRequest, source:&mut Source<'_>) -> Result<(),String> {
     if request.schema != "IFC4" && request.schema != "IFC4X3" {
         return Err("Appearance authoring requires IFC4 or IFC4X3".into());
     }
     if request.product_ids.len() > 10_000 {
         return Err("Appearance scope must contain 1..10000 products".into());
+    }
+    // The plan echoes the revision; every other planner bounds it (#14048).
+    if request.source_revision.len() > 4096 {
+        return Err("Appearance source revision exceeds 4096 bytes".into());
     }
     // Normalization consumes its masks and clears them; a mask reaching the
     // direct pass means the caller never permitted conversion.
@@ -137,7 +149,6 @@ fn plan_with_source(bytes:&[u8], request:&AppearanceRequest, source:&mut Source<
     validate_image_uri(uri)?;
     mapping::validate(&request.mapping)?;
     texture_budget::preflight(source)?;
-    let textures = source.texture_index(bytes);
     let max_id = source
         .types
         .last_key_value()
@@ -146,6 +157,11 @@ fn plan_with_source(bytes:&[u8], request:&AppearanceRequest, source:&mut Source<
     if request.next_express_id <= max_id {
         return Err("Stale allocator watermark overlaps effective IFC source".into());
     }
+    Ok(())
+}
+
+fn plan_validated(bytes:&[u8], request:&AppearanceRequest, source:&mut Source<'_>) -> Result<AppearancePlan,String> {
+    let textures = source.texture_index(bytes);
     let mut plan = AppearancePlan {
         source_revision: request.source_revision.clone(),
         next_express_id: request.next_express_id,
@@ -158,34 +174,7 @@ fn plan_with_source(bytes:&[u8], request:&AppearanceRequest, source:&mut Source<
         if !seen.insert(product) {
             continue;
         }
-        let prepared = (|| {
-            let ids = source.product_items(product)?;
-            let mut items = Vec::new();
-            for id in ids {
-                // Existing non-surface styles remain on their StyledItem. An
-                // old style definition is never mutated: other owners may use it.
-                if let Some(styled) = source
-                    .styled_items
-                    .get(&id)
-                    .and_then(|ids| ids.first())
-                    .copied()
-                {
-                    let entity = source.entity(styled)?;
-                    for style in refs(entity.get(1))? {
-                        if !source
-                            .types
-                            .get(&style)
-                            .is_some_and(|t| t.is_subtype_of(IfcType::IfcPresentationStyle))
-                        {
-                            return Err("Indirect or invalid presentation style assignment".into());
-                        }
-                    }
-                }
-                items.push(mapping::map_item(source, request, product, id, &mut budget)?);
-            }
-            canonical::align_source_corners(source, product, &mut items, &textures, request)?;
-            Ok::<_, String>(items)
-        })();
+        let prepared = prepare_product_items(source, request, product, &textures, &mut budget);
         // Resource refusal invalidates the whole command, never a partial success.
         if budget.exhausted { return Err(budget::BUDGET_ERROR.into()); }
         match prepared {
@@ -208,8 +197,52 @@ fn plan_with_source(bytes:&[u8], request:&AppearanceRequest, source:&mut Source<
     if u64::from(plan.next_express_id) + needed as u64 >= u64::from(u32::MAX) {
         return Err("Appearance entity id capacity exceeded".into());
     }
+    author_surface_style_and_maps(source, request, &mut plan)?;
+    Ok(plan)
+}
+
+fn prepare_product_items(
+    source: &mut Source<'_>,
+    request: &AppearanceRequest,
+    product: u32,
+    textures: &std::sync::Arc<rustc_hash::FxHashMap<u32, ifc_lite_geometry::ResolvedTextureMap>>,
+    budget: &mut budget::PlanBudget,
+) -> Result<Vec<AppearanceItem>, String> {
+    let ids = source.product_items(product)?;
+    let mut items = Vec::new();
+    for id in ids {
+        // Existing non-surface styles remain on their StyledItem. An
+        // old style definition is never mutated: other owners may use it.
+        if let Some(styled) = source
+            .styled_items
+            .get(&id)
+            .and_then(|ids| ids.first())
+            .copied()
+        {
+            let entity = source.entity(styled)?;
+            for style in refs(entity.get(slot::IfcStyledItem::STYLES.index()))? {
+                if !source
+                    .types
+                    .get(&style)
+                    .is_some_and(|t| t.is_subtype_of(IfcType::IfcPresentationStyle))
+                {
+                    return Err("Indirect or invalid presentation style assignment".into());
+                }
+            }
+        }
+        items.push(mapping::map_item(source, request, product, id, budget)?);
+    }
+    canonical::align_source_corners(source, product, &mut items, textures, request)?;
+    Ok(items)
+}
+
+fn author_surface_style_and_maps(
+    source: &mut Source<'_>,
+    request: &AppearanceRequest,
+    plan: &mut AppearancePlan,
+) -> Result<(), String> {
     let image = add(
-        &mut plan,
+        plan,
         "IfcImageTexture",
         vec![
             json!(if request.repeat_s { ".T." } else { ".F." }),
@@ -217,26 +250,26 @@ fn plan_with_source(bytes:&[u8], request:&AppearanceRequest, source:&mut Source<
             Value::Null,
             Value::Null,
             Value::Null,
-            json!(uri),
+            json!(request.image_uri),
         ],
     );
     let colour = add(
-        &mut plan,
+        plan,
         "IfcColourRgb",
         vec![Value::Null, json!(1.0), json!(1.0), json!(1.0)],
     );
     let shading = add(
-        &mut plan,
+        plan,
         "IfcSurfaceStyleShading",
         vec![reference(colour), json!(0.0)],
     );
     let texture_style = add(
-        &mut plan,
+        plan,
         "IfcSurfaceStyleWithTextures",
         vec![json!([reference(image)])],
     );
     let surface_style = add(
-        &mut plan,
+        plan,
         "IfcSurfaceStyle",
         vec![
             json!("Image appearance"),
@@ -249,12 +282,12 @@ fn plan_with_source(bytes:&[u8], request:&AppearanceRequest, source:&mut Source<
     let items = std::mem::take(&mut plan.items);
     for item in &items {
         let list = add(
-            &mut plan,
+            plan,
             "IfcTextureVertexList",
             vec![json!(item.tex_coords)],
         );
         add(
-            &mut plan,
+            plan,
             "IfcIndexedTriangleTextureMap",
             vec![
                 json!([reference(image)]),
@@ -273,7 +306,7 @@ fn plan_with_source(bytes:&[u8], request:&AppearanceRequest, source:&mut Source<
             .copied()
         {
             let old = source.entity(styled)?;
-            let mut styles: Vec<Value> = refs(old.get(1))?
+            let mut styles: Vec<Value> = refs(old.get(slot::IfcStyledItem::STYLES.index()))?
                 .into_iter()
                 .filter(|id| source.types.get(id) != Some(&IfcType::IfcSurfaceStyle))
                 .map(reference)
@@ -286,7 +319,7 @@ fn plan_with_source(bytes:&[u8], request:&AppearanceRequest, source:&mut Source<
             });
         } else {
             add(
-                &mut plan,
+                plan,
                 "IfcStyledItem",
                 vec![
                     reference(item.geometry_item_id),
@@ -299,7 +332,7 @@ fn plan_with_source(bytes:&[u8], request:&AppearanceRequest, source:&mut Source<
     plan.items = items;
     plan.removed.sort_unstable();
     plan.removed.dedup();
-    Ok(plan)
+    Ok(())
 }
 
 #[cfg(test)]

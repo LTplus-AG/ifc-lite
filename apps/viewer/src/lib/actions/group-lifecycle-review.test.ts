@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import { RelationshipType } from '@ifc-lite/data';
 import { MutablePropertyView } from '@ifc-lite/mutations';
-import { addGroupToStore, readGroupCreateEvidenceInStore, readGroupInStore, readGroupEvidenceInStore } from '@ifc-lite/create';
+import { addGroupToStore, readGroupCreateEvidenceInStore, readGroupInStore, readGroupEvidenceInStore, type GroupNativeEvidence } from '@ifc-lite/create';
 import { asSourceBytes } from '@ifc-lite/parser';
 import { assertSameNativeIfcGraph } from '@/test/native-ifc-graph';
 import { useViewerStore } from '@/store';
@@ -31,9 +31,10 @@ async function unchangedExports(actual: Uint8Array[], expected: Uint8Array[]) {
   assert.equal(actual.length, expected.length);
   await Promise.all(actual.map((bytes, index) => assertSameNativeIfcGraph(bytes, expected[index])));
 }
-function proposal(selected: number[], operations: GroupOperation[]) {
+function proposal(selected: number[], operations: GroupOperation[], stale?: (expected: GroupNativeEvidence) => void) {
   const target = readOnlyModelEditTarget(useViewerStore.getState(), SAMPLE_MODEL)!;
   const expected = readGroupEvidenceInStore({ store: target.dataStore, mutationView: target.view, ownerHistoryId: null }, selected);
+  stale?.(expected);
   return parseGroupProposal(JSON.stringify({ version: 1, kind: 'group.lifecycle', title: 'Review current groups', modelId: SAMPLE_MODEL, expected, operations }));
 }
 test('#7329 public viewer Group adapter records creation, replacement and deletion as separate compound Undo steps', async () => {
@@ -124,8 +125,7 @@ test('#7329 changed source, selected approvals, current metadata, native graph o
   useViewerStore.setState({ models: new Map([[SAMPLE_MODEL, { ...model }]]) });
   assert.throws(() => review.commit(), /source population changed/);
   before = editedModelBytes(dataStore, view);
-  const current = proposal([member.expressId], [create]);
-  current.expected.members[0].GlobalId = '0000000000000000000000';
+  const current = proposal([member.expressId], [create], expected => { expected.members[0].GlobalId = '0000000000000000000000'; });
   assert.throws(() => prepareGroupReview(useViewerStore, current), /differs/);
   await unchangedExports([editedModelBytes(dataStore, view)], [before]);
   dataStore.source = asSourceBytes(new Uint8Array());

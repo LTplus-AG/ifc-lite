@@ -24,6 +24,7 @@ export function groupPropertySetsByInstance(
   propType: Uint8Array,
   strings: StringTable,
   getValue: (idx: number) => PropertyValue,
+  dataType?: Uint32Array,
 ): PropertySet[] {
   const psets = new Map<string, PropertySet>();
   for (const idx of rowIndices) {
@@ -38,6 +39,7 @@ export function groupPropertySetsByInstance(
       name: propNameStr,
       type: propType[idx],
       value: getValue(idx),
+      ...(dataType?.[idx] ? { dataType: strings.get(dataType[idx]) } : {}),
     });
   }
   return Array.from(psets.values());

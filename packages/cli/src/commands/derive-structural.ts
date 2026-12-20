@@ -10,6 +10,8 @@
  * `structural-derive-types.ts`.
  */
 
+import { localModelPath } from '../model-input.js';
+import { guardOutputs } from '../same-file.js';
 import { StepExporter } from '@ifc-lite/export';
 import type { StructuralDerivationOptions, StructuralDerivationReport } from '@ifc-lite/create';
 import { createHeadlessContext } from '../loader.js';
@@ -48,6 +50,7 @@ export async function deriveStructuralCommand(args: string[]): Promise<void> {
   const dryRun = hasFlag(args, '--dry-run');
   const json = hasFlag(args, '--json');
   if (!out && !dryRun) fatal('--out <file.ifc> is required (or use --dry-run to report only)');
+  if (!dryRun) guardOutputs([localModelPath(filePath)], { '--out': out });
   const metres = (flag: string) => {
     const value = getFlag(args, flag);
     // An empty value is not 0 metres.

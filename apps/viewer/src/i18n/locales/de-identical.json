@@ -1,4 +1,36 @@
 {
+  "solarAnalysis.acUnit": {
+    "value": "kWh AC",
+    "reason": "The German solar study retains the international unit notation kWh AC."
+  },
+  "solarAnalysis.metreUnit": {
+    "value": "m",
+    "reason": "The German solar study retains the international unit notation m."
+  },
+  "solarAnalysis.minuteUnit": {
+    "value": "min",
+    "reason": "The German solar study retains the international unit notation min."
+  },
+  "solarAnalysis.reviewNorth": {
+    "value": "N",
+    "reason": "The German compass uses N for this cardinal direction."
+  },
+  "solarAnalysis.reviewSouth": {
+    "value": "S",
+    "reason": "The German compass uses S for this cardinal direction."
+  },
+  "solarAnalysis.reviewWest": {
+    "value": "W",
+    "reason": "The German compass uses W for this cardinal direction."
+  },
+  "solarAnalysis.stationUnit": {
+    "value": "km · UTC",
+    "reason": "The German solar study retains the international unit notation km · UTC."
+  },
+  "ribbon.view.ifcrender": {
+    "value": "IFCRender",
+    "reason": "IFCRender is the product name in all locales."
+  },
   "renderPanel.scene.background.transparent": {
     "value": "Transparent",
     "reason": "renderPanel.scene.background.transparent: „Transparent“ is the German adjective for a see-through background, spelled the same as in English."
@@ -994,6 +1026,10 @@
   "lensPanel.type.material": {
     "value": "Material",
     "reason": "Same-spelling German label or established UI term (Material); placeholders retain runtime content."
+  },
+  "lists.builder.layerMaterial": {
+    "value": "Material",
+    "reason": "Material is the German noun for the material of a layer, consistent with the material source label."
   },
   "lists.builder.operatorAriaLabel": {
     "value": "Operator",
@@ -2002,5 +2038,21 @@
   "ribbon.elements.transparent": {
     "value": "Transparent",
     "reason": "Same word in this language: the ribbon button for per-element transparency (#13179)."
+  },
+  "lcaPanel.indicator.ubp21": {
+    "value": "UBP",
+    "reason": "UBP (Umweltbelastungspunkte) is the method name KBOB publishes in every language."
+  },
+  "lcaPanel.total": {
+    "value": "Total",
+    "reason": "\"Total\" is the standard word for a sum in this language too."
+  },
+  "lcaPanel.col.material": {
+    "value": "Material",
+    "reason": "\"Material\" is the same word in this language."
+  },
+  "siteContext.category.vegetation": {
+    "value": "Vegetation",
+    "reason": "siteContext.category.vegetation: „Vegetation“ is the German noun, spelled the same as in English."
   }
 }

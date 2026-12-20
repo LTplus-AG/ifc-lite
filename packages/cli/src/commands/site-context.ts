@@ -10,7 +10,9 @@
  * summary. Network on by default (rate-limited, cached on disk).
  */
 
-import { readFile, writeFile } from 'node:fs/promises';
+import { localModelPath, readModelInput } from '../model-input.js';
+import { guardOutputs } from '../same-file.js';
+import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createSwissGeodata, type FetchLike } from '@ifc-lite/geodata-ch';
 import {
@@ -24,7 +26,7 @@ import {
   type SiteContextGeodata,
   type SiteContextLayerKind,
 } from '@ifc-lite/site-context';
-import { loadIfcFile } from '../loader.js';
+import { loadIfcBytes } from '../loader.js';
 import { fatal, printJson } from '../output.js';
 import { defaultCacheDir, diskCache, offlineFetch, offlineTilesFetch, tilesDiskCache } from './site-context-cache.js';
 import { modelFootprint, type ModelFootprint } from './site-context-footprint.js';
@@ -47,7 +49,7 @@ export const SITE_CONTEXT_HELP = `
 
   Options:
     --radius M          Half the side of the square site in metres (default 150, max 5000)
-    --layers L,...      Any of terrain,parcel,buildings (default terrain,parcel)
+    --layers L,...      Any of terrain,parcel,buildings,vegetation (default terrain,parcel)
     --subject-egid N    The model's own building in the buildings layer, by its EGID
     --tile-requests N   Request budget of the buildings tile read (default 64; cache hits are free)
     --resolution R|auto Terrain node spacing in metres (default auto: max(0.5, 2·radius/500))
@@ -62,7 +64,10 @@ export const SITE_CONTEXT_HELP = `
   --subject-egid, else by overlap with the plan rectangle spanned by the model's element placements);
   it is kept, not removed.
 
-  Data: swissALTI3D and swissBUILDINGS3D (© swisstopo) and the cantonal cadastral web map
+  Vegetation: VECTOR25 hedges and tree rows as 1 m ribbons draped on the terrain. VECTOR25 records
+  lines without width or species, and its data status is 1998-2006.
+
+  Data: swissALTI3D, swissBUILDINGS3D and VECTOR25 (© swisstopo) and the cantonal cadastral web map
   (© Cadastral surveying and the cantons; terms unverified: check the canton's terms before
   redistributing). Show the attribution printed for each layer wherever the context is shown.
 `;
@@ -104,7 +109,9 @@ function number(flag: string, raw: string | undefined, fallback: number): number
 function parseLayers(raw: string | undefined): SiteContextLayerKind[] {
   const layers = (raw ?? 'terrain,parcel').split(',').map((s) => s.trim()).filter(Boolean);
   for (const l of layers) {
-    if (l !== 'terrain' && l !== 'parcel' && l !== 'buildings') throw new SiteContextUsageError(`unknown layer "${l}"; expected terrain, parcel or buildings`);
+    if (l !== 'terrain' && l !== 'parcel' && l !== 'buildings' && l !== 'vegetation') {
+      throw new SiteContextUsageError(`unknown layer "${l}"; expected terrain, parcel, buildings or vegetation`);
+    }
   }
   return layers as SiteContextLayerKind[];
 }
@@ -149,6 +156,7 @@ async function run(args: string[], deps: SiteContextDeps): Promise<void> {
   if (!out) throw new SiteContextUsageError('site-context writes a GLB: pass --out context.glb');
   if (p.positionals.length > 1) throw new SiteContextUsageError('site-context takes at most one model file');
   const file = p.positionals[0];
+  guardOutputs([localModelPath(file)], { '--out': out });
   const centreArg = p.values.get('--centre');
   const egrid = p.values.get('--egrid')?.trim().toUpperCase();
   if ([file, centreArg, egrid].filter(Boolean).length !== 1) {
@@ -182,12 +190,13 @@ async function run(args: string[], deps: SiteContextDeps): Promise<void> {
   let centreSource: 'model' | '--centre' | '--egrid';
   let footprint: ModelFootprint | null = null;
   if (file) {
-    const store = await loadIfcFile(file);
+    const input = await readModelInput(file);
+    const store = await loadIfcBytes(input.bytes, input.label);
     model = await siteCentreFromModel(store);
     centre = model.centre;
     centreSource = 'model';
     if (layers.includes('buildings')) {
-      footprint = await modelFootprint(new Uint8Array(await readFile(file)), model, store.lengthUnitScale ?? 1);
+      footprint = await modelFootprint(input.bytes, model, store.lengthUnitScale ?? 1);
       if (!footprint) model.warnings.push('the model gives no footprint (no placed element, or a corner that could not be converted) to find its own building by');
       else model.warnings.push(...footprint.warnings);
     }

@@ -300,3 +300,31 @@ fn planar_sheets_keep_their_authored_winding_7689() {
         assert_eq!(triangles(&mesh(&closed, 2)), triangles(&mesh(&open, 2)), "{faces}");
     }
 }
+
+/// #13373. Preserve the winding of an open polygon in a vertical plane,
+/// including when the planar triangulator uses the opposite convention.
+#[test]
+fn vertical_window_winds_every_triangle_like_the_outer_ring_13373() {
+    let points = [
+        [3., 0., 0.], [3., 4., 0.], [3., 4., 5.], [3., 0., 5.],
+        [3., 1., 1.], [3., 1., 3.], [3., 3., 3.], [3., 3., 1.],
+    ];
+    for (outer, sign) in [([1, 2, 3, 4], 1.), ([4, 3, 2, 1], -1.)] {
+        let mut output = Vec::new();
+        PolygonalFaceSetProcessor::triangulate_polygon(
+            &ifc_lite_core::IfcType::IfcIndexedPolygonalFaceWithVoids,
+            &outer,
+            &[vec![5, 6, 7, 8]],
+            points.as_flattened(),
+            &mut output,
+        );
+        let mut area = 0.;
+        for tri in output.chunks_exact(3) {
+            let [a, b, c] = [tri[0], tri[1], tri[2]].map(|id| points[id as usize]);
+            let twice_area = (b[1] - a[1]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[1] - a[1]);
+            assert!(twice_area * sign > 0., "unexpected winding for {tri:?}");
+            area += twice_area * 0.5;
+        }
+        assert_eq!(area, sign * (4. * 5. - 2. * 2.));
+    }
+}

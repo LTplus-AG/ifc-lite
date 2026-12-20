@@ -51,7 +51,11 @@ impl Climb {
     }
 }
 
-fn kind_of(ifc_type: &IfcType) -> Option<LinkKind> {
+/// The chain link a record is, or `None` for a record that is not a placement.
+/// Every read of the placement memo is gated on this: the memo also holds
+/// owning-grid frames keyed by `IfcGridAxis` id (`grid_frame`), and a
+/// non-placement id must never be answered from it.
+pub(super) fn kind_of(ifc_type: &IfcType) -> Option<LinkKind> {
     match *ifc_type {
         IfcType::IfcLocalPlacement => Some(LinkKind::Local),
         IfcType::IfcLinearPlacement => Some(LinkKind::Linear),
@@ -107,6 +111,13 @@ pub(super) fn climb(
             out.verified_root = Some(*root);
             break;
         }
+        // Typed before the memo is read: a `PlacementRelTo` naming a record that
+        // is not a placement (an `IfcGridAxis` whose owning-grid frame the memo
+        // holds) is refused whether or not the memo is warm.
+        let Some(kind) = kind_of(&current.ifc_type) else {
+            out.stopped_at = Some((current.id, current.ifc_type.clone()));
+            break;
+        };
         if memo && !skip_lookup {
             if let Some(m) = decoder.get_placement_transform_cached(current.id) {
                 out.base = Matrix4::from_column_slice(&m);
@@ -114,10 +125,6 @@ pub(super) fn climb(
             }
         }
         skip_lookup = false;
-        let Some(kind) = kind_of(&current.ifc_type) else {
-            out.stopped_at = Some((current.id, current.ifc_type.clone()));
-            break;
-        };
         if !seen.first_visit(current.id, &out.frames) {
             return Err(cyclic(decoder, current.id));
         }
@@ -127,13 +134,17 @@ pub(super) fn climb(
             LinkKind::Local | LinkKind::Linear => rel_to(&current, slot::IfcObjectPlacement::PLACEMENT_REL_TO.index(), decoder)?,
             LinkKind::Grid => {
                 let layout = GridPlacementLayout::of(decoder);
+                // Kept whatever its type: a wrong-type location is refused as
+                // `Unsupported` when the frame is read (`grid::local_frame`), as
+                // `validate` does, never turned into a missing attribute.
                 let location = match layout.location {
                     Some(i) => decoder.resolve_optional(&current, i)?,
                     None => None,
-                }.filter(|loc| loc.ifc_type == IfcType::IfcVirtualGridIntersection);
+                };
+                let intersection = location.as_ref().filter(|loc| loc.ifc_type == IfcType::IfcVirtualGridIntersection);
                 let parent = match layout.rel_to {
                     Some(i) => rel_to(&current, i, decoder)?,
-                    None => match location.as_ref().map(|loc| owning_grid_frame(loc, decoder, memo)) {
+                    None => match intersection.map(|loc| owning_grid_frame(loc, decoder, memo)) {
                         None | Some(Ok(OwningFrame::Identity)) => None,
                         Some(Ok(OwningFrame::Cached(m))) => {
                             out.base = m;

@@ -219,8 +219,9 @@ export function useTreeKeyboard({
 
   // Type-ahead buffer's timer must not fire (or leak) after the tree unmounts.
   useEffect(() => {
+    const typeahead = typeaheadRef.current;
     return () => {
-      if (typeaheadRef.current.timeout) clearTimeout(typeaheadRef.current.timeout);
+      if (typeahead.timeout) clearTimeout(typeahead.timeout);
     };
   }, []);
 

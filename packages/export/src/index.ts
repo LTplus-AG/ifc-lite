@@ -128,10 +128,13 @@ export { serializeEntityArgs } from './attribute-real-slots.js';
 export { validatePropertyDataType } from './declared-property-type.js';
 
 export { expandAffectedSet, type RemeshCause } from './affected-set.js';
-export { editOwnershipRefusal, effectiveReferencers } from './edit-ownership.js';
+export { serializeStepValue } from './step-serialization.js';
+export { editOwnershipRefusal, effectiveReferencers, sourceReferencers } from './edit-ownership.js';
 
 export { exportSectionedStep, type SectionExportPlane, type SectionExportOptions } from './section-export-entry.js';
 
 export { readGeometryDiagnostics, filterWorstHosts } from './geometry-diagnostics.js';
 export { exportEnergyArtifact } from './energy-artifact.js';
 export { exportRustArtifact } from './rust-artifact.js';
+export { skipStepTrivia } from './step-slot-grammar.js';
+export { frameArgs, literalClosedCleanly, stepArgumentListOpenInBytes, stepRecordFrame } from './step-record-frame.js';

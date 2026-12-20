@@ -3,8 +3,8 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! Traversal policy for composite-curve sampling: what a walk is allowed to
-//! do, independent of any IFC type. `surface.rs` is the per-type dispatch and
-//! the sampling itself; nothing here knows what an `IfcPolyline` is.
+//! do, independent of any IFC type. `surface/profile_curve.rs` is the per-type
+//! dispatch and the sampling itself; nothing here knows what an `IfcPolyline` is.
 
 use crate::{Error, Result};
 

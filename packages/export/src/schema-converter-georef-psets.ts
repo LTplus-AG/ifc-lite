@@ -26,10 +26,10 @@ const CONVERSIONS = ['IFCMAPCONVERSION', 'IFCMAPCONVERSIONSCALED'] as const;
 const ifc4Like = (s: string) => s === 'IFC4' || s === 'IFC4X3';
 
 /** Whether a conversion between the schemas can write the georeference as property sets. */
-export const georefPsetsApply = (from: string, to: string): boolean => to === 'IFC2X3' && ifc4Like(from);
+const georefPsetsApply = (from: string, to: string): boolean => to === 'IFC2X3' && ifc4Like(from);
 
 /** The source types this carries; the loss preview uses them to leave a carried record out. */
-export const GEOREF_PSET_SOURCE_TYPES: ReadonlySet<string> = new Set([CRS, ...CONVERSIONS]);
+const GEOREF_PSET_SOURCE_TYPES: ReadonlySet<string> = new Set([CRS, ...CONVERSIONS]);
 
 /** The lengths of an IfcMapConversion; every other number on it is an IfcReal. */
 const LENGTHS = new Set(['Eastings', 'Northings', 'OrthogonalHeight']);
@@ -42,12 +42,17 @@ const literal = (inner: string): string => `'${inner}'`;
 
 /** The metres one unit of the `IfcMeasureWithUnit` a conversion based unit gives as its ConversionFactor makes, or null when it is not a length in a (prefixed) SI metre. */
 function conversionScale(source: SourceRecords, token: string | undefined): number | null {
-  const measure = source.slots(slotRef(token) ?? -1);
+  const measureId = slotRef(token);
+  if (measureId === null || source.type(measureId) !== 'IFCMEASUREWITHUNIT') return null;
+  const measure = source.slots(measureId);
   const unitId = measure?.length === 2 ? slotRef(measure[1]) : null;
   const unit = unitId === null ? undefined : source.slots(unitId);
   if (!measure || !unit || unit.length !== 4 || source.type(unitId) !== 'IFCSIUNIT' || enumName(unit[1]) !== 'LENGTHUNIT' || enumName(unit[3]) !== 'METRE') return null;
   const prefix = slotUnset(unit[2]) ? 1 : SI_PREFIX_MULTIPLIERS[enumName(unit[2]) ?? ''];
-  const value = bareMeasure(measure[0], 'IFCLENGTHMEASURE') ?? bareMeasure(measure[0], 'IFCPOSITIVELENGTHMEASURE');
+  // Only the value is read here, so comments and line breaks in the slot are
+  // read as trivia, as Rust `bare_measure` reads them (#14048).
+  const factor = withoutComments(measure[0]).replace(/[\r\n]+/g, ' ');
+  const value = bareMeasure(factor, 'IFCLENGTHMEASURE') ?? bareMeasure(factor, 'IFCPOSITIVELENGTHMEASURE');
   const scale = prefix === undefined || value === null ? null : Number(value) * prefix;
   return scale !== null && Number.isFinite(scale) && scale > 0 ? scale : null;
 }

@@ -71,8 +71,8 @@ impl GeometryRouter {
         // real large-coordinate solids would fill the window with abstentions,
         // sample zero positions, and miss the re-basing the solids need.
         let translations: Vec<(f64, f64, f64)> = file_geometry_spans(content)
-            .filter_map(|(id, start, end)| {
-                let entity = decoder.decode_at_with_id(id, start, end).ok()?;
+            .filter_map(|(_id, start, end)| {
+                let entity = decoder.decode_at_uncached(start, end).ok()?;
                 self.sample_element_translation(&entity, decoder)
             })
             .take(MAX_SAMPLES)

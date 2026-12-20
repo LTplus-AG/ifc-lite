@@ -13,7 +13,7 @@
 import type { IfcxFile, IfcxNode, MergeRecord, MergeResolution, ProvenanceAuthor, ProvenanceBase, ProvenanceCheck, WaivedCheck } from '@ifc-lite/ifcx';
 import { IFCLITE_ATTR, computeLayerId, createProvenanceManifest, setProvenance, IFCX_VERSION } from '@ifc-lite/ifcx';
 import type { ComponentAttributes, MergeConflict, MergeOp, MergePlan, ResolutionInput } from './types.js';
-import { opsForComponentChange } from './three-way.js';
+import { opsForComponentChange } from './component-ops.js';
 
 export interface AppliedResolutions {
   /** Ops produced by `theirs`/`edited` choices, in conflict order. */

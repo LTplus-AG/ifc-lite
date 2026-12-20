@@ -137,3 +137,18 @@ describe('authored appearance graph cleanup #4243', () => {
     expect(f.collect().size).toBe(3);
   });
 });
+
+it.each([
+  ['IFC2X3', ".T.,.F.,.NOTDEFINED.,$,'oak.png'"],
+  ['IFC4', ".T.,.F.,'DIFFUSE',$,('scale'),'oak.png'"],
+  ['IFC4X3', ".T.,.F.,'DIFFUSE',$,$,'oak.png'"],
+])('retains the source texture URL in %s during appearance cleanup (#13807)', async (schema, attributes) => {
+  const source = `ISO-10303-21;
+HEADER;FILE_DESCRIPTION(('Texture'),'2;1');FILE_NAME('texture.ifc','',(''),(''),'','','');FILE_SCHEMA(('${schema}'));ENDSEC;
+DATA;
+#1=IFCIMAGETEXTURE(${attributes});
+ENDSEC;END-ISO-10303-21;`;
+  const store = await new IfcParser().parseColumnar(new TextEncoder().encode(source).buffer);
+  const view = new MutablePropertyView(store.properties, 'texture');
+  expect(planAuthoredResourceCleanup(store, view, new Set()).retainedImageUris).toEqual(new Set(['oak.png']));
+});

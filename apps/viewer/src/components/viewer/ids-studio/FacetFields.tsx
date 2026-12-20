@@ -11,8 +11,9 @@
 import { useMemo, useState } from 'react';
 import type { IDSFacet, IFCVersion, PartOfRelation } from '@ifc-lite/ids';
 import { type FacetFieldName, type GateContext, type StudioOp, type Uuid, type ValueInput } from '@ifc-lite/ids-authoring';
+import { Checkbox } from '@/components/ui/checkbox';
 import { useTranslation } from '@/i18n';
-import { addEnumValueOp, dataTypeOps, removeEnumValueOp, setFieldOp, setRelationOp } from '@/lib/ids-studio/ops';
+import { addEnumValueOp, anyRelationOp, dataTypeOps, removeEnumValueOp, setFieldOp, setRelationOp } from '@/lib/ids-studio/ops';
 import {
   attributeOptions, dataTypeBase, dataTypeOptions, entityOptions, findEntity, propertyOptions, psetOptions,
 } from '@/lib/ids-studio/schema-pickers';
@@ -35,6 +36,9 @@ const PART_OF_RELATIONS: readonly PartOfRelation[] = [
   'IfcRelAggregates', 'IfcRelAssignsToGroup', 'IfcRelContainedInSpatialStructure', 'IfcRelNests',
   'IfcRelVoidsElement', 'IfcRelFillsElement', 'IfcRelVoidsElement IfcRelFillsElement',
 ];
+
+/** The select value for a partOf that names no relation. */
+const ANY_RELATION = '';
 
 const equals = (value: string): ValueInput => ({ kind: 'equals', value });
 
@@ -63,7 +67,7 @@ function EntityFields({ facet, facetId, gate, versions, dispatch, prefix }: Face
     <NameField label={t('idsStudio.field.entity')} required constraint={entityFacet?.name} options={options}
       display={entityDisplay(gate, versions)} onPick={(v) => set(`${prefix}.name` as FacetFieldName, equals(v))}
       onCommit={(input) => set(`${prefix}.name` as FacetFieldName, input)} />
-    {entity?.abstract && <p className="text-2xs text-amber-700 dark:text-amber-400">{t('idsStudio.field.abstractHint', { entity: entity.name })}</p>}
+    {entity?.abstract && <p className="text-2xs text-warn">{t('idsStudio.field.abstractHint', { entity: entity.name })}</p>}
     <NameField label={t('idsStudio.field.predefinedType')} constraint={entityFacet?.predefinedType} options={predefined}
       onPick={(v) => set(`${prefix}.predefinedType` as FacetFieldName, equals(v))}
       onCommit={(input) => set(`${prefix}.predefinedType` as FacetFieldName, input)} />
@@ -94,7 +98,7 @@ function PropertyFields({ facet, facetId, gate, versions, entities, dispatch }: 
     dispatch([setFieldOp(facetId, 'property.baseName', equals(name)), ...extra]);
   };
   const showAllToggle = entities.length > 0 && <label className="flex items-center gap-1 text-2xs text-muted-foreground">
-    <input type="checkbox" checked={showAll} onChange={(event) => setShowAll(event.target.checked)} />{t('common.showAll')}
+    <Checkbox checked={showAll} onCheckedChange={setShowAll} />{t('common.showAll')}
   </label>;
   return <>
     <NameField label={t('idsStudio.field.propertySet')} required constraint={facet.propertySet} options={psets} labelAction={showAllToggle}
@@ -137,8 +141,9 @@ export function FacetFields(props: FacetFieldsProps) {
     case 'partOf': return <>
       <div className="space-y-0.5">
         <label htmlFor={`${facetId}-relation`} className="block text-2xs text-muted-foreground">{t('idsStudio.field.relation')}</label>
-        <select id={`${facetId}-relation`} className="h-7 w-full rounded border border-input bg-background px-1 text-xs" value={facet.relation}
-          onChange={(event) => dispatch([setRelationOp(facetId, event.target.value as PartOfRelation)])}>
+        <select id={`${facetId}-relation`} className="h-7 w-full rounded border border-input bg-background px-1 text-xs" value={facet.anyRelation ? ANY_RELATION : facet.relation}
+          onChange={(event) => dispatch([event.target.value === ANY_RELATION ? anyRelationOp(facetId) : setRelationOp(facetId, event.target.value as PartOfRelation)])}>
+          <option value={ANY_RELATION}>{t('idsStudio.field.anyRelation')}</option>
           {PART_OF_RELATIONS.map((r) => <option key={r} value={r}>{r}</option>)}
         </select>
       </div>

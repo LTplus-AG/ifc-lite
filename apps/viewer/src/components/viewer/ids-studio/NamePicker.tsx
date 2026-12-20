@@ -9,6 +9,7 @@
  * submits the typed text (the gate then grounds it and suggests candidates).
  */
 
+import { Input } from '@/components/ui/input';
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { cn } from '@/lib/utils';
@@ -90,8 +91,11 @@ export function NamePicker({ label, value, options, onPick, placeholder, labelAc
       <label htmlFor={id} className="flex-1 text-2xs text-muted-foreground">{label}</label>
       {labelAction}
     </div>
-    <input id={id} role="combobox" aria-expanded={open} aria-controls={listId} aria-autocomplete="list" aria-activedescendant={activeId}
-      className="h-7 w-full rounded border border-input bg-background px-2 text-xs font-mono focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50"
+    <Input id={id}
+      // Virtualised rich-row combobox (see the listbox note below); a native select or datalist cannot render it.
+      // eslint-disable-next-line jsx-a11y/prefer-tag-over-role
+      role="combobox" aria-expanded={open} aria-controls={listId} aria-autocomplete="list" aria-activedescendant={activeId}
+      className="h-7 px-2 font-mono text-xs"
       value={query} placeholder={placeholder} disabled={disabled} autoComplete="off" spellCheck={false}
       onChange={(event) => { setQuery(event.target.value); setOpen(true); setHighlight(-1); }}
       onFocus={() => setOpen(true)}

@@ -17,6 +17,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Download, MessageSquarePlus, RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { toast } from '@/components/ui/toast';
+import { PlainButton } from '@/components/ui/plain-button';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Input } from '@/components/ui/input';
+import { Textarea } from '@/components/ui/textarea';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
 import { useBCF } from '@/hooks/useBCF';
@@ -53,8 +57,7 @@ function TopicRow({ topic, onSelect }: { topic: RegistryReviewTopic; onSelect: (
       ? 'layersPanel.review.topicMetaViewpoint'
       : 'layersPanel.review.topicMeta';
   return (
-    <button
-      type="button"
+    <PlainButton
       onClick={() => onSelect(topic.entity)}
       className="rounded border bg-card/40 px-1.5 py-1 text-left hover:bg-muted/60"
       title={t('layersPanel.review.selectEntityTitle')}
@@ -66,7 +69,7 @@ function TopicRow({ topic, onSelect }: { topic: RegistryReviewTopic; onSelect: (
       <span className="block text-2xs text-muted-foreground">
         {t(metaKey, { tail, author, date, ...(topic.componentKey ? { componentKey: topic.componentKey } : {}) })}
       </span>
-    </button>
+    </PlainButton>
   );
 }
 
@@ -280,8 +283,7 @@ function CandidateReview({
           {(review.topics ?? []).map((topic) => (
             <TopicRow key={topic.guid} topic={topic} onSelect={selectEntity} />
           ))}
-          <input
-            type="text"
+          <Input
             value={title}
             onChange={(e) => { editDraft(); setTitle(e.target.value); }}
             placeholder={
@@ -290,22 +292,21 @@ function CandidateReview({
                 : t('layersPanel.review.commentPlaceholderNoEntity')
             }
             aria-label={t('layersPanel.review.commentTitleAriaLabel')}
-            className="h-6 rounded border bg-background px-1.5 text-2xs placeholder:text-muted-foreground/60"
+            className="h-6 rounded bg-background px-1.5 text-2xs shadow-none"
           />
-          <textarea
+          <Textarea
             value={description}
             onChange={(e) => { editDraft(); setDescription(e.target.value); }}
             rows={2}
             placeholder={t('layersPanel.review.descriptionPlaceholder')}
             aria-label={t('layersPanel.review.descriptionAriaLabel')}
-            className="resize-y rounded border bg-background px-1.5 py-1 text-2xs placeholder:text-muted-foreground/60"
+            className="min-h-0 resize-y rounded bg-background px-1.5 py-1 text-2xs shadow-none"
           />
           <div className="flex items-center gap-1.5">
             <label className="flex items-center gap-1 text-2xs text-muted-foreground">
-              <input
-                type="checkbox"
+              <Checkbox
                 checked={withViewpoint}
-                onChange={(e) => setWithViewpoint(e.target.checked)}
+                onCheckedChange={setWithViewpoint}
               />
               {t('layersPanel.review.viewpointLabel')}
             </label>

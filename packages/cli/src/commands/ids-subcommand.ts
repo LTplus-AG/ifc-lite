@@ -21,7 +21,7 @@ import { IDSParseError, parseIDS, type IDSDocument } from '@ifc-lite/ids';
 
 export const EXIT_CLEAN = 0;
 export const EXIT_FINDINGS = 1;
-export const EXIT_UNUSABLE = 2;
+const EXIT_UNUSABLE = 2;
 
 /** Thrown for a condition that ends the command with exit code 2. */
 export class IdsUsageError extends Error {

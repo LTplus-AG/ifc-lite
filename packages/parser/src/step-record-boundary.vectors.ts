@@ -13,7 +13,7 @@
  */
 
 /** What a scan returned: each record as `[expressId, source text]`. */
-export type ScanSpans = { spans: (readonly [number, string])[]; malformed: number };
+type ScanSpans = { spans: (readonly [number, string])[]; malformed: number };
 
 /** Drives one scan implementation over `text`. */
 export type ScanDriver = (text: string) => ScanSpans;

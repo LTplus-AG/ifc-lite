@@ -16,7 +16,7 @@ use super::job::EntityJob;
 use super::pass::PassContext;
 use crate::style::GeometryStyleInfo;
 use ifc_lite_core::decoder::RepresentationContextCache;
-use ifc_lite_core::EntityDecoder;
+use ifc_lite_core::{slot, EntityDecoder};
 use ifc_lite_geometry::{GeometryRouter, RouterConfig};
 use rustc_hash::FxHashMap;
 
@@ -133,9 +133,17 @@ pub(super) fn run_job(job: &EntityJob, ctx: &PassContext<'_>) -> Vec<crate::elem
     if ifc_lite_geometry::resource::ambient_scope_active() {
         ctx.foreign_resource_scope.store(true, std::sync::atomic::Ordering::Relaxed);
     }
-    with_worker_caches(&ctx.worker_point_caches, &ctx.worker_decoder_caches, |points, decoder| {
-        mesh_job(job, ctx, points, decoder)
-    })
+    let run = || {
+        with_worker_caches(&ctx.worker_point_caches, &ctx.worker_decoder_caches, |points, decoder| {
+            mesh_job(job, ctx, points, decoder)
+        })
+    };
+    // Request cancellation reaches the worker explicitly: a job not yet started
+    // is skipped, and one already meshing stops at its product's resource checkpoints.
+    if ctx.cancel.as_ref().is_some_and(|cancel| cancel.load(std::sync::atomic::Ordering::Acquire)) {
+        return Vec::new();
+    }
+    ifc_lite_geometry::resource::with_cancellation(ctx.cancel.clone(), run)
 }
 
 fn with_worker_caches<'c, T>(
@@ -331,10 +339,10 @@ pub(super) fn build_color_updates_for_jobs(
             }
             continue;
         }
-        let Ok(entity) = decoder.decode_at(job.start, job.end) else {
+        let Ok(entity) = decoder.decode_at_uncached(job.start, job.end) else {
             continue;
         };
-        let Some(product_definition_shape_id) = entity.get_ref(6) else {
+        let Some(product_definition_shape_id) = entity.get_ref(slot::IfcProduct::REPRESENTATION.index()) else {
             continue;
         };
         // The element-level walk ignores operand styles so they cannot reach a

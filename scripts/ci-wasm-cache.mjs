@@ -71,6 +71,7 @@ const WASM_BUNDLES = [
   ['packages/wasm/pkg-ifcx-param', 'ifc-lite-ifcx-param'],
   ['packages/wasm/pkg-semantic', 'ifc-lite-semantic'],
   ['packages/wasm/pkg-render-optics', 'ifc-lite-render-optics'],
+  ['packages/wasm/pkg-solar', 'ifc-lite-solar'],
 ];
 export const OUTPUT_DIRS = [...WASM_BUNDLES.map(([dir]) => dir), 'packages/wasm/pkg-diff-decode-test'];
 const MANIFEST_DIR = '.ci-wasm-cache';

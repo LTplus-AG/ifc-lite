@@ -9,8 +9,8 @@
  * Given a base state and two concurrent op sets A and B (one per client),
  * {@link createCommutationCertificate}:
  *
- * 1. computes every op's footprint against the base (merge-model.ts /
- *    footprint.ts) and runs `conflictPredicate` over every cross pair
+ * 1. computes every op's footprint against the base (merge-model-footprint.ts
+ *    / footprint.ts) and runs `conflictPredicate` over every cross pair
  *    (one op from A, one from B) -- any conflict means NO certificate, the
  *    pair goes to conflict resolution instead;
  * 2. replays BOTH orders (base + A + B and base + B + A) through the
@@ -32,8 +32,11 @@
 
 import { checkEpsilonPin } from './commutation-epsilon-pin.js';
 import {
-  conflictPredicate,
-  unionAabb,
+  analyzeCrossPairs,
+  attemptBothOrders,
+  summarize,
+} from './commutation-analysis.js';
+import {
   DEFAULT_EPSILON_MM,
   type Aabb,
   type ConflictResult,
@@ -41,17 +44,14 @@ import {
   type SpatialRuleMode,
 } from './footprint.js';
 import {
-  applyOps,
-  buildStateDag,
-  canonicalStateBytes,
-  computeMergeOpFootprint,
   DEFAULT_MERGE_SEMANTICS,
   hashModelState,
-  OpApplicationError,
   type MergeOp,
   type MergeSemantics,
   type ModelState,
 } from './merge-model.js';
+
+export { attemptBothOrders, findCrossConflicts, type ReplayOutcome } from './commutation-analysis.js';
 
 export const COMMUTATION_CERTIFICATE_VERSION = 'commutation-v0';
 
@@ -127,98 +127,6 @@ export interface CommutationInput {
   semantics?: MergeSemantics;
 }
 
-interface CrossAnalysis {
-  fpsA: Footprint[];
-  fpsB: Footprint[];
-  conflicts: OpConflict[];
-}
-
-/** One structure-DAG build, both op sets footprinted, every cross pair (one
- *  op from A, one from B) run through `conflictPredicate`. Ops within a
- *  single client's set are sequenced by that client and never checked
- *  against each other. */
-function analyzeCrossPairs(
-  base: ModelState,
-  opsA: readonly MergeOp[],
-  opsB: readonly MergeOp[],
-  epsilonMm: number,
-  spatialRule: SpatialRuleMode,
-): CrossAnalysis {
-  const dag = buildStateDag(base);
-  const fpsA = opsA.map((op) => computeMergeOpFootprint(dag, base, op));
-  const fpsB = opsB.map((op) => computeMergeOpFootprint(dag, base, op));
-  const conflicts: OpConflict[] = [];
-  for (const fpA of fpsA) {
-    for (const fpB of fpsB) {
-      const result = conflictPredicate(fpA, fpB, { epsilonMm, spatialRule });
-      if (result.conflict) conflicts.push({ aOpId: fpA.opId, bOpId: fpB.opId, result });
-    }
-  }
-  return { fpsA, fpsB, conflicts };
-}
-
-/** Cross-pair conflict scan (see {@link analyzeCrossPairs}), conflicts only.
- *  `spatialRule` defaults to `'enabled'`; `'disabled'` is the spatial-rule ablation
- *  (structural overlap only). */
-export function findCrossConflicts(
-  base: ModelState,
-  opsA: readonly MergeOp[],
-  opsB: readonly MergeOp[],
-  epsilonMm: number = DEFAULT_EPSILON_MM,
-  spatialRule: SpatialRuleMode = 'enabled',
-): OpConflict[] {
-  return analyzeCrossPairs(base, opsA, opsB, epsilonMm, spatialRule).conflicts;
-}
-
-export type ReplayOutcome =
-  | { status: 'converged'; merged: ModelState }
-  | { status: 'diverged' }
-  | { status: 'apply-failed'; order: 'ab' | 'ba'; message: string };
-
-/** Replay base+A+B and base+B+A; report convergence. This is the computable
- *  ground truth the battery scores false conflicts against. `semantics`
- *  selects the op model (default {@link DEFAULT_MERGE_SEMANTICS}); the G4
- *  item 7 sensitivity variants replay the SAME schedules under a different
- *  one. */
-export function attemptBothOrders(
-  base: ModelState,
-  opsA: readonly MergeOp[],
-  opsB: readonly MergeOp[],
-  semantics: MergeSemantics = DEFAULT_MERGE_SEMANTICS,
-): ReplayOutcome {
-  let ab: ModelState;
-  try {
-    ab = applyOps(applyOps(base, opsA, semantics), opsB, semantics);
-  } catch (err) {
-    if (err instanceof OpApplicationError) return { status: 'apply-failed', order: 'ab', message: err.message };
-    throw err;
-  }
-  let ba: ModelState;
-  try {
-    ba = applyOps(applyOps(base, opsB, semantics), opsA, semantics);
-  } catch (err) {
-    if (err instanceof OpApplicationError) return { status: 'apply-failed', order: 'ba', message: err.message };
-    throw err;
-  }
-  if (canonicalStateBytes(ab) !== canonicalStateBytes(ba)) return { status: 'diverged' };
-  return { status: 'converged', merged: ab };
-}
-
-function summarize(client: string, ops: readonly MergeOp[], fps: readonly Footprint[]): OpSetSummary {
-  const written = new Set<string>();
-  const regions: Aabb[] = [];
-  for (const fp of fps) {
-    for (const id of fp.writtenNodes) written.add(id);
-    if (fp.region) regions.push(fp.region);
-  }
-  return {
-    client,
-    opIds: ops.map((op) => op.opId),
-    writtenNodes: [...written].sort(),
-    region: regions.length > 0 ? unionAabb(regions) : null,
-  };
-}
-
 /**
  * Emit a commutation certificate for two concurrent op sets, or a typed
  * refusal. `ok: false, reason: 'conflict'` is the normal negative outcome;
@@ -268,11 +176,11 @@ export async function createCommutationCertificate(input: CommutationInput): Pro
   };
 }
 
-export interface CommutationVerificationOk {
+interface CommutationVerificationOk {
   ok: true;
 }
 
-export interface CommutationVerificationFailure {
+interface CommutationVerificationFailure {
   ok: false;
   reason: string;
   details?: unknown;
@@ -293,9 +201,9 @@ export interface CommutationVerifyOptions {
    * sound choice for a real certificate -- verifier-supplied for the same
    * reason the client labels are: the certificate does not record it (see
    * {@link CommutationInput.spatialRule}), so deriving it from the artifact
-   * would let the artifact choose its own weaker rule. Only the spatial-rule ablation
-   * harness passes `'disabled'`, to re-check certificates it knowingly issued
-   * under the ablated predicate.
+   * would let the artifact choose its own weaker rule. Only the spatial-rule
+   * ablation harness passes `'disabled'`, to re-check certificates it
+   * knowingly issued under the ablated predicate.
    */
   spatialRule?: SpatialRuleMode;
   /**
@@ -303,7 +211,8 @@ export interface CommutationVerifyOptions {
    * (not recorded on the certificate). Default {@link DEFAULT_MERGE_SEMANTICS}.
    */
   semantics?: MergeSemantics;
-  // `expectedEpsilonMm` is declared via module augmentation in ./commutation-epsilon-pin.ts.
+  // `expectedEpsilonMm` is declared via module augmentation in
+  // ./commutation-epsilon-pin.ts.
 }
 
 function fail(reason: string, details?: unknown): CommutationVerificationFailure {
@@ -331,7 +240,7 @@ function checkSummary(
 ): CommutationVerificationFailure | undefined {
   // `client` is never fed back into `summarize` as its own expectation: that
   // would make the check a tautology. It is only checkable against a
-  // caller-owned identity (see {@link CommutationVerifyOptions}).
+  // caller-owned identity (see `CommutationVerifyOptions`).
   if (expectedClient !== undefined && summary.client !== expectedClient) {
     return fail('client-mismatch', { which, expected: expectedClient, actual: summary.client });
   }

@@ -20,9 +20,21 @@
 //! and unit scales resolve here once, avoiding the historic #858/#913 drift.
 
 use crate::scan::ScanClass;
-use crate::style::{FullIndexedColourMap, GeometryStyleInfo, SpecularMaterial};
-use ifc_lite_core::{DecodedEntity, EntityDecoder};
+use crate::style::{FullIndexedColourMap, GeometryStyleInfo};
+use ifc_lite_core::{slot, EntityDecoder};
 use rustc_hash::FxHashMap;
+
+mod style_extract;
+mod styles_wire;
+
+pub(crate) use style_extract::{
+    collect_geometry_style_info, extract_style_info_from_styled_item,
+    surface_style_from_styled_item,
+};
+pub use styles_wire::{
+    finish_from_wire, finish_to_wire, flat_styles_rgba8, flat_styles_with_finishes,
+    style_finishes_for_ids,
+};
 
 /// One stashed entity span: `(express_id, start, end)`.
 pub type Span = (u32, usize, usize);
@@ -196,9 +208,12 @@ pub fn resolve_prepass_with_style_seeds(
     // ── Material chain inputs (#407) ──
     for &(id, start, end) in &spans.material_def_reprs {
         if let Ok(entity) = decoder.decode_at_with_id(id, start, end) {
-            // RepresentedMaterial (attr 3) → Representations (attr 2).
-            if let Some(material_id) = entity.get_ref(3) {
-                if let Some(reprs) = entity.get_refs(2) {
+            if let Some(material_id) = entity.get_ref(
+                slot::IfcMaterialDefinitionRepresentation::REPRESENTED_MATERIAL.index(),
+            ) {
+                if let Some(reprs) =
+                    entity.get_refs(slot::IfcMaterialDefinitionRepresentation::REPRESENTATIONS.index())
+                {
                     out.material_def_reprs
                         .entry(material_id)
                         .or_default()
@@ -209,9 +224,12 @@ pub fn resolve_prepass_with_style_seeds(
     }
     for &(id, start, end) in &spans.rel_associates_material {
         if let Ok(entity) = decoder.decode_at_with_id(id, start, end) {
-            // RelatingMaterial (attr 5) ← RelatedObjects (attr 4).
-            if let Some(material_select_id) = entity.get_ref(5) {
-                if let Some(related) = entity.get_refs(4) {
+            if let Some(material_select_id) =
+                entity.get_ref(slot::IfcRelAssociatesMaterial::RELATING_MATERIAL.index())
+            {
+                if let Some(related) =
+                    entity.get_refs(slot::IfcRelAssociatesMaterial::RELATED_OBJECTS.index())
+                {
                     for element_id in related {
                         out.element_to_material.insert(element_id, material_select_id);
                     }
@@ -224,8 +242,10 @@ pub fn resolve_prepass_with_style_seeds(
     // ── Fills + voids with aggregate propagation (#845) ──
     for &(id, start, end) in &spans.fills_rels {
         if let Ok(entity) = decoder.decode_at_with_id(id, start, end) {
-            // attr 4 = RelatingOpeningElement, attr 5 = RelatedBuildingElement.
-            if let (Some(opening_id), Some(filling_id)) = (entity.get_ref(4), entity.get_ref(5)) {
+            if let (Some(opening_id), Some(filling_id)) = (
+                entity.get_ref(slot::IfcRelFillsElement::RELATING_OPENING_ELEMENT.index()),
+                entity.get_ref(slot::IfcRelFillsElement::RELATED_BUILDING_ELEMENT.index()),
+            ) {
                 out.filling_by_opening.insert(opening_id, filling_id);
             }
         }
@@ -256,7 +276,7 @@ pub fn resolve_styled_item_spans(
     let mut styles: FxHashMap<u32, GeometryStyleInfo> = FxHashMap::default();
     for &(start, end) in spans {
         if let Ok(styled_item) = decoder.decode_at(start, end) {
-            if styled_item.get_ref(0).is_some() {
+            if styled_item.get_ref(slot::IfcStyledItem::ITEM.index()).is_some() {
                 collect_geometry_style_info(&mut styles, &styled_item, decoder);
             }
         }
@@ -306,175 +326,8 @@ pub use crate::prepass_wire::{
     voids_from_flat,
 };
 
-/// Flat wire encodings of the resolved styles for the browser's
-/// `styleIds`/`styleColors` arrays: the rich style index flattened to
-/// `(ids, rgba8)`, with IfcIndexedColourMap dominants, flat material colours,
-/// and each element's material fallback colour
-/// ([`crate::style::element_material_fallback_color`], the native rule)
-/// filling the gaps — the layered precedence the browser prepasses ship.
-/// Inverse: [`style_colors_from_flat`].
-pub fn flat_styles_rgba8(resolved: &ResolvedPrepass, decoder: &mut EntityDecoder) -> (Vec<u32>, Vec<u8>) {
-    let mut merged: FxHashMap<u32, [f32; 4]> = resolved
-        .geometry_style_index
-        .iter()
-        .map(|(&id, info)| (id, info.color))
-        .collect();
-    for (&geometry_id, &color) in &resolved.indexed_colour_index {
-        merged.entry(geometry_id).or_insert(color);
-    }
-    // Flat material_id → colour, then element id → its material fallback
-    // colour, so `processGeometryBatch`'s per-element fallback picks up the
-    // colour the native pipeline uses (PROCESSING-4, #7691).
-    let material_styles = crate::style::build_material_style_index(
-        &resolved.material_def_reprs,
-        &resolved.orphan_styled_items,
-        decoder,
-    );
-    for (&mat_id, &color) in crate::style::flatten_material_color_index(&material_styles).iter() {
-        merged.entry(mat_id).or_insert(color);
-    }
-    for (&element_id, colors) in &resolved.element_material_colors {
-        if let Some(color) = crate::style::element_material_fallback_color(colors) {
-            merged.entry(element_id).or_insert(color);
-        }
-    }
-
-    // Emit id-ascending: hashmap iteration order is an implementation detail,
-    // and these arrays are wire output. Consumers rebuild a map (see the sort
-    // rationale on `flat_voids`), so the order is free to pin.
-    let mut entries: Vec<(u32, [f32; 4])> = merged.into_iter().collect();
-    entries.sort_unstable_by_key(|&(id, _)| id);
-    let mut ids: Vec<u32> = Vec::with_capacity(entries.len());
-    let mut rgba: Vec<u8> = Vec::with_capacity(entries.len() * 4);
-    for (id, color) in entries {
-        ids.push(id);
-        rgba.extend_from_slice(&crate::style::Rgba::from_array(color).to_rgba8());
-    }
-    (ids, rgba)
-}
-
-/// [`flat_styles_rgba8`] plus the parallel `styleFinishes` wire (#5582): two
-/// `f32` per style id, `[metallic, roughness]`, in the SAME order as `ids`,
-/// `f32::NAN` for an unauthored field. The id order is decided once, by the
-/// rgba8 flatten; the finishes are a per-id lookup over it into
-/// `geometry_finishes` ([`crate::prepass_styled::resolve_geometry_finishes`]
-/// over the same styled items). A geometry style always wins its id in that
-/// flatten, so only geometry-style entries can carry a finish; the
-/// indexed-colour, material and element-colour fallbacks are colour-only and
-/// get `[NAN, NAN]`.
-pub fn flat_styles_with_finishes(
-    resolved: &ResolvedPrepass,
-    geometry_finishes: &FxHashMap<u32, SpecularMaterial>,
-    decoder: &mut EntityDecoder,
-) -> (Vec<u32>, Vec<u8>, Vec<f32>) {
-    let (ids, rgba) = flat_styles_rgba8(resolved, decoder);
-    let finishes = style_finishes_for_ids(&ids, |id| geometry_finishes.get(&id).copied());
-    (ids, rgba, finishes)
-}
-
-/// The `styleFinishes` wire for an already-ordered id list: `finish_of(id)`'s
-/// [`finish_to_wire`] pair per id, in `ids` order. Shared by the serial
-/// flatten and the sharded finalize so both encode identically.
-pub fn style_finishes_for_ids(
-    ids: &[u32],
-    mut finish_of: impl FnMut(u32) -> Option<SpecularMaterial>,
-) -> Vec<f32> {
-    let mut out = Vec::with_capacity(ids.len() * 2);
-    for &id in ids {
-        out.extend_from_slice(&finish_to_wire(finish_of(id)));
-    }
-    out
-}
-
-/// One style's `[metallic, roughness]` wire pair; `f32::NAN` marks a field the
-/// file did not author. Inverse: [`finish_from_wire`].
-pub fn finish_to_wire(finish: Option<SpecularMaterial>) -> [f32; 2] {
-    let f = finish.unwrap_or_default();
-    [f.metallic.unwrap_or(f32::NAN), f.roughness.unwrap_or(f32::NAN)]
-}
-
-/// Decode one `[metallic, roughness]` wire pair. A non-finite field is
-/// unauthored; a pair with neither field authored is no finish at all.
-pub fn finish_from_wire(pair: [f32; 2]) -> Option<SpecularMaterial> {
-    let field = |v: f32| v.is_finite().then_some(v);
-    let (metallic, roughness) = (field(pair[0]), field(pair[1]));
-    (metallic.is_some() || roughness.is_some()).then_some(SpecularMaterial { metallic, roughness })
-}
-
-// ── Styled-item resolution chain (moved from processor.rs — shared) ──
-
-/// Resolve a geometry-attached `IfcStyledItem` into the style index with
-/// first-wins precedence per geometry id (file order = authored intent).
-pub(crate) fn collect_geometry_style_info(
-    geometry_styles: &mut FxHashMap<u32, GeometryStyleInfo>,
-    styled_item: &DecodedEntity,
-    decoder: &mut EntityDecoder,
-) {
-    let Some(geometry_id) = styled_item.get_ref(0) else {
-        return;
-    };
-    if geometry_styles.contains_key(&geometry_id) {
-        return;
-    }
-    if let Some(style_info) = extract_style_info_from_styled_item(styled_item, decoder) {
-        geometry_styles.insert(geometry_id, style_info);
-    }
-}
-
-/// Extract colour + name from an `IfcStyledItem` by traversing its style
-/// references (directly or through `IfcPresentationStyleAssignment`).
-pub(crate) fn extract_style_info_from_styled_item(
-    styled_item: &DecodedEntity,
-    decoder: &mut EntityDecoder,
-) -> Option<GeometryStyleInfo> {
-    surface_style_from_styled_item(styled_item, decoder).map(|(_, info)| info)
-        .or_else(|| crate::style::fill::fill_style_from_styled_item(styled_item, decoder))
-}
-
-/// Canonical first valid rendering style, also used when authoring clones its
-/// non-albedo properties instead of discarding them (#4260).
-pub(crate) fn surface_style_from_styled_item(
-    styled_item: &DecodedEntity,
-    decoder: &mut EntityDecoder,
-) -> Option<(u32, GeometryStyleInfo)> {
-    for style_id in styled_item.get_refs(1)? {
-        if let Ok(style) = decoder.decode_by_id(style_id) {
-            if let Some(inner_refs) = style.get_refs(0) {
-                for inner_id in inner_refs {
-                    if let Some(info) = extract_surface_style_info(inner_id, decoder) { return Some((inner_id, info)); }
-                }
-            }
-            if let Some(info) = extract_surface_style_info(style_id, decoder) { return Some((style_id, info)); }
-        }
-    }
-    None
-}
-
-/// Extract colour + style name from an `IfcSurfaceStyle`. Colour resolution is
-/// the canonical [`crate::style::extract_surface_style_colors`], shared with
-/// the browser pre-pass so the server and viewer can't disagree on
-/// `SurfaceColour` vs `DiffuseColour` precedence (#997).
-fn extract_surface_style_info(
-    style_id: u32,
-    decoder: &mut EntityDecoder,
-) -> Option<GeometryStyleInfo> {
-    let style = decoder.decode_by_id(style_id).ok()?;
-    let material_name = normalize_style_name(style.get_string(0));
-    let (color, shading_color) = crate::style::extract_surface_style_colors(style_id, decoder)?;
-    Some(GeometryStyleInfo {
-        color,
-        shading_color,
-        material_name,
-    })
-}
-
-fn normalize_style_name(raw: Option<&str>) -> Option<String> {
-    let name = ifc_lite_core::optional_text(raw)?;
-    if name.eq_ignore_ascii_case("<unnamed>") || name.eq_ignore_ascii_case("unnamed") {
-        return None;
-    }
-    Some(name.to_string())
-}
+#[cfg(test)]
+use crate::style::SpecularMaterial;
 
 #[cfg(test)]
 #[path = "prepass_tests.rs"]

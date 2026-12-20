@@ -8,17 +8,23 @@
 
 use crate::columnar_index::EntityIndexStore;
 use crate::error::{Error, Result};
-use crate::parser::StepRecord;
-use crate::parser::{
-    parse_entity, parse_step_numeric, report_scan_diagnostics, skip_step_trivia,
-    EntityScanner,
-};
-use crate::schema_gen::{AttributeValue, DecodedEntity};
+use crate::parser::{parse_entity, report_scan_diagnostics, EntityScanner};
+use crate::schema_gen::DecodedEntity;
 use rustc_hash::FxHashMap;
 use std::sync::Arc;
 
+#[path = "decoder/fast_read.rs"]
+mod fast_read;
+pub(crate) use fast_read::parse_point_coordinates_end;
+use fast_read::{
+    extract_cartesian_point_entity, extract_ref_list_entity, parse_cartesian_point_inline,
+};
 #[path = "decoder/caches.rs"]
 mod caches;
+#[path = "decoder/admission.rs"]
+mod admission;
+#[path = "decoder/units_and_cache.rs"]
+mod units_and_cache;
 pub(crate) mod source_caches;
 #[path = "decoder/execution.rs"]
 mod execution;
@@ -67,6 +73,19 @@ where
     index
 }
 
+/// Side-table provenance allocated only while a decoder caches entries without
+/// an entity index (`unverified_spans`) or holds explicit spanless overrides
+/// (`injected_ids`, installed via `inject_shared_cache` or a spanless
+/// `inject_source_cache` entry).
+///
+/// On normal indexed decoders without overrides this remains `None`, keeping
+/// hot-path lookup, insertion, construction, and drop free of secondary maps.
+#[derive(Default)]
+pub(crate) struct CacheProvenance {
+    pub(crate) unverified_spans: FxHashMap<u32, (usize, usize)>,
+    pub(crate) injected_ids: rustc_hash::FxHashSet<u32>,
+}
+
 /// Entity decoder for lazy parsing from raw IFC bytes.
 ///
 /// String attributes are decoded lossily when tokens become `AttributeValue`s;
@@ -76,9 +95,14 @@ pub struct EntityDecoder<'a> {
     pub(crate) content: &'a [u8],
     pub(crate) source_bundle: Option<Arc<crate::SourceBundle>>,
     pub(crate) cache_revision: u64,
+    pub(crate) derived_cache_revision: u64,
     /// Cache of decoded entities (entity_id -> `Arc<DecodedEntity>`)
-    /// Using Arc avoids expensive clones on cache hits
+    /// Using Arc avoids expensive clones on cache hits and allows zero-copy `drain_cache`.
     cache: FxHashMap<u32, Arc<DecodedEntity>>,
+    /// Side-table provenance for unindexed span-backed entries and explicit
+    /// spanless `inject_shared_cache` overrides. Always `None` on normal
+    /// indexed decoders (canonical spans live in `entity_index`).
+    cache_provenance: Option<Box<CacheProvenance>>,
     /// Entity offsets (entity_id -> (start, end)): legacy `FxHashMap` or compact
     /// columnar index. `pub(crate)` for `crate::columnar_index`'s constructors.
     pub(crate) entity_index: Option<EntityIndexStore>,
@@ -108,6 +132,15 @@ pub struct EntityDecoder<'a> {
     /// files, 0.001 for millimetre files, etc. Used to express absolute
     /// tolerances (e.g. curve-tessellation chord deviation) in file units.
     length_unit_scale_cache: Option<f64>,
+    /// The `strict_reals` modes `length_unit_scale_cache` and
+    /// `plane_angle_to_radians_cache` were resolved under: a unit record a
+    /// strict decoder refuses resolves differently in each mode.
+    length_unit_scale_strict: bool,
+    plane_angle_strict: bool,
+    /// True when `length_unit_scale_cache` / `plane_angle_to_radians_cache`
+    /// were explicitly provided by the caller via `seed_unit_scales`, so index
+    /// installation/replacement and override changes must not discard them.
+    unit_scales_seeded: bool,
     /// Smallest and largest declared geometric-context Precision in file units.
     /// Errors are cached too, so malformed input cannot trigger repeated scans.
     geometric_precision_cache: Option<std::result::Result<Option<(f64, f64)>, String>>,
@@ -131,11 +164,11 @@ pub struct EntityDecoder<'a> {
     /// Context id -> can carry 3D geometry; cleared when the shared cache is injected.
     pub(crate) representation_contexts: FxHashMap<u32, bool>,
     sharing_representation_contexts: bool,
-    pub(crate) check_record_spans: bool,
     styled_item_index: std::sync::OnceLock<StyledItemIndexResult>,
     /// Declared `FILE_SCHEMA`, resolved on first use (see `schema_layout`).
     schema_version_cache: Option<Option<crate::generated::schema_registry::SchemaVersion>>,
     grid_axis_index: Arc<GridAxisIndex>,
+    pub(crate) trusted_prepopulated_grid_axis_index: bool,
     /// Input admission (#7678): `false` (the default) reads a record that
     /// holds a REAL `f64` cannot represent as before, the literal as a signed
     /// infinity, which every data-model reader relies on; `true` (geometry
@@ -161,7 +194,9 @@ impl<'a> EntityDecoder<'a> {
             content,
             source_bundle: None,
             cache_revision: 0,
+            derived_cache_revision: 0,
             cache: FxHashMap::default(),
+            cache_provenance: None,
             entity_index: None,
             sparse_misses: None,
             point_cache: FxHashMap::default(),
@@ -170,16 +205,19 @@ impl<'a> EntityDecoder<'a> {
             plane_angle_to_radians_cache: None,
             project_id_cache: None,
             length_unit_scale_cache: None,
+            length_unit_scale_strict: false,
+            plane_angle_strict: false,
+            unit_scales_seeded: false,
             geometric_precision_cache: None,
             uniform_precision_cache: Default::default(),
             placement_transform_cache: FxHashMap::default(),
             linear_basis_cache: FxHashMap::default(),
             representation_contexts: FxHashMap::default(),
             sharing_representation_contexts: false,
-            check_record_spans: false,
             styled_item_index: std::sync::OnceLock::new(),
             schema_version_cache: None,
             grid_axis_index: Arc::default(),
+            trusted_prepopulated_grid_axis_index: false,
             strict_reals: false,
             refused_records: std::sync::Mutex::default(),
         }
@@ -206,105 +244,13 @@ impl<'a> EntityDecoder<'a> {
 
     /// Build entity index for O(1) lookups
     /// This scans the file once and maps entity IDs to byte offsets
-    fn build_index(&mut self) {
+    #[cold]
+    pub(super) fn build_index(&mut self) {
         if self.entity_index.is_some() {
             return; // Already built
         }
         self.entity_index = Some(EntityIndexStore::Hash(Arc::new(build_entity_index(self.content))));
-    }
-
-    /// Convert a parsed record's tokens and apply input admission (#7678):
-    /// a strict decoder refuses a record holding a
-    /// [`crate::parser::Token::UnrepresentableReal`]. Returns whether it held
-    /// one, so the caller keeps such a record out of the cache and a strict
-    /// read of the same id on another path still refuses it.
-    ///
-    /// An object definition (a product, a type, a spatial element) is admitted
-    /// even when strict: it carries references and descriptive measures (a
-    /// door's `OverallHeight`, a site's `RefElevation`), never geometry, so
-    /// refusing it would lose a finite mesh for a value nothing draws.
-    #[inline]
-    fn admit(
-        &self, id: u32, ifc_type: crate::IfcType, tokens: &[crate::parser::Token<'_>],
-    ) -> Result<(DecodedEntity, bool)> {
-        let mut unrepresentable = false;
-        let attributes = tokens
-            .iter()
-            .map(|token| AttributeValue::from_token_noting(token, &mut unrepresentable))
-            .collect();
-        if unrepresentable
-            && self.strict_reals
-            && !ifc_type.is_subtype_of(crate::IfcType::IfcObjectDefinition)
-        {
-            return Err(self.refuse_record(id));
-        }
-        Ok((DecodedEntity::new(id, ifc_type, attributes), unrepresentable))
-    }
-
-    /// Refuse geometry input (#7678): a geometry decoder (the native
-    /// pipeline's jobs, the wasm mesh pre-pass, symbolic extraction) refuses
-    /// every record that holds a REAL `f64` cannot represent, with
-    /// [`Error::UnrepresentableReal`], instead of reading it as an infinity.
-    /// The default stays lossless, so a decoder that is missed behaves as
-    /// before rather than silently losing data.
-    pub fn with_strict_reals(mut self) -> Self {
-        self.execution_owner.changed();
-        self.strict_reals = true;
-        self
-    }
-
-    /// Whether this decoder refuses unrepresentable reals.
-    pub fn strict_reals(&self) -> bool {
-        self.strict_reals
-    }
-
-    /// Whether this decoder is backed by a sparse-arena index that records misses.
-    pub fn is_sparse(&self) -> bool {
-        self.sparse_misses.is_some()
-    }
-
-    /// Temporarily toggle `strict_reals`, returning the previous setting (internal unit-resolution helper).
-    pub(crate) fn replace_strict_reals(&mut self, strict: bool) -> bool {
-        std::mem::replace(&mut self.strict_reals, strict)
-    }
-
-    /// [`Self::decode_by_id`] read losslessly whatever the mode, for the one
-    /// geometry seam that must still see the infinity (D14, see
-    /// `ifc_lite_geometry::processors::helpers`). Not cached when it holds one.
-    pub fn decode_by_id_lossless(&mut self, entity_id: u32) -> Result<DecodedEntity> {
-        let strict = std::mem::replace(&mut self.strict_reals, false);
-        let entity = self.decode_by_id(entity_id);
-        self.strict_reals = strict;
-        entity
-    }
-
-    /// Count and return the refusal of record `id` (#7678). For a geometry
-    /// reader that refuses a value outside the decoder, such as an `f32`
-    /// coordinate-list fast path or a value that narrows to infinity, so the
-    /// refusal reaches the refused-element counter like a decode refusal.
-    #[cfg_attr(target_arch = "wasm32", inline(never))]
-    pub fn refuse_record(&self, id: u32) -> Error {
-        self.refused_records.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(id);
-        Error::UnrepresentableReal(id)
-    }
-
-    /// Distinct input-admission refusals since the last diagnostic drain:
-    /// unrepresentable REALs or malformed point/direction leaves (#7678, F3b).
-    pub fn refused_records(&self) -> u64 {
-        self.refused_record_ids().len() as u64
-    }
-
-    /// Distinct input-admission refusals (#7678).
-    pub fn refused_record_ids(&self) -> Vec<u32> {
-        let ids = self.refused_records.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        ids.iter().copied().collect()
-    }
-
-    /// Drain diagnostic refusals at an element boundary without changing decoded
-    /// entities. Re-reading a refused record in another job counts that job too.
-    pub fn take_refused_record_ids(&self) -> Vec<u32> {
-        self.refused_records.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
-            .drain().collect()
+        self.invalidate_on_lazy_index_build();
     }
 
     /// Decode the entity in `[start, end)` **without** touching the cache.
@@ -324,11 +270,12 @@ impl<'a> EntityDecoder<'a> {
 
     /// Shared full-record validation and existing error context. The returned
     /// tokens borrow immutable source bytes, not the decoder's entity cache.
-    #[inline]
-    fn parse_at(
-        &self, start: usize, end: usize, method: &str,
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub(super) fn parse_at_bytes(
+        content: &'a [u8], start: usize, end: usize, method: &str,
     ) -> Result<(u32, crate::IfcType, Vec<crate::parser::Token<'a>>)> {
-        let content_len = self.content.len();
+        let content_len = content.len();
         if start > end || end > content_len {
             return Err(Error::parse(
                 0,
@@ -338,7 +285,7 @@ impl<'a> EntityDecoder<'a> {
                 ),
             ));
         }
-        let line = &self.content[start..end];
+        let line = &content[start..end];
         parse_entity(line).map_err(|e| {
             // `e` is already bounded (offset, nom kind and a short context, see
             // `entity_parse_error`, #7675). Add the record's head, lossily, so
@@ -348,332 +295,86 @@ impl<'a> EntityDecoder<'a> {
         })
     }
 
-    /// Decode entity at byte offset with known ID (faster - checks cache before parsing)
-    /// Use this when the scanner provides the entity ID to avoid re-parsing cached entities
     #[inline]
-    pub fn decode_at_with_id(
-        &mut self,
-        id: u32,
-        start: usize,
-        end: usize,
-    ) -> Result<DecodedEntity> {
-        // Check cache first - avoid parsing if already decoded
-        if let Some(entity_arc) = self.cache.get(&id) {
-            return Ok(entity_arc.as_ref().clone());
-        }
+    fn parse_at(
+        &self, start: usize, end: usize, method: &str,
+    ) -> Result<(u32, crate::IfcType, Vec<crate::parser::Token<'a>>)> {
+        Self::parse_at_bytes(self.content, start, end, method)
+    }
 
-        // Not in cache, parse and cache
-        self.decode_at(start, end)
+    #[cold]
+    #[inline(never)]
+    fn missing_entity_error(
+        sparse_misses: &Option<Arc<crate::SparseIndex>>,
+        entity_id: u32,
+    ) -> Error {
+        if let Some(sink) = sparse_misses {
+            sink.record_miss(entity_id);
+        }
+        Error::parse(0, format!("Entity #{} not found", entity_id))
     }
 
     /// Decode entity by ID - O(1) lookup using entity index
-    #[inline]
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub fn decode_by_id(&mut self, entity_id: u32) -> Result<DecodedEntity> {
-        // Check cache first - return clone of inner DecodedEntity
-        if let Some(entity_arc) = self.cache.get(&entity_id) {
-            return Ok(entity_arc.as_ref().clone());
+        if self.entity_index.is_some() {
+            self.decode_by_id_indexed(entity_id)
+        } else {
+            self.decode_by_id_unindexed(entity_id)
         }
-
-        // Build index if not already built
-        self.build_index();
-
-        // O(1) lookup in index
-        let (start, end) = self
-            .entity_index
-            .as_ref()
-            .and_then(|idx| idx.lookup(entity_id))
-            .ok_or_else(|| {
-                self.note_missing(entity_id);
-                Error::parse(0, format!("Entity #{} not found", entity_id))
-            })?;
-
-        self.decode_at(start, end)
     }
 
-    /// Multiplier that converts file plane-angle units to radians.
-    ///
-    /// Lazy-resolved on first call by locating IFCPROJECT and reading
-    /// its IFCUNITASSIGNMENT. Cached for subsequent calls. Returns `1.0`
-    /// when no plane-angle unit is declared (IFC spec default = RADIAN).
-    ///
-    /// Use this at curve-sampling time wherever an `IfcParameterValue` is
-    /// interpreted as an angle (IfcCircle / IfcEllipse trim parameters).
-    /// Without it, `value.to_radians()` is correct only for DEGREE files
-    /// and silently shrinks arcs on RADIAN files (issue #820).
-    pub fn plane_angle_to_radians(&mut self) -> f64 {
-        if let Some(cached) = self.plane_angle_to_radians_cache {
-            return cached;
-        }
-
-        let project_id = self.project_id();
-
-        let scale = match project_id {
-            Some(pid) => crate::units::extract_plane_angle_to_radians(self, pid).unwrap_or(1.0),
-            None => 1.0,
-        };
-        self.plane_angle_to_radians_cache = Some(scale);
-        scale
-    }
-
-    /// Multiplier that converts file length units to metres (1.0 for metre
-    /// files, 0.001 for millimetre files, …). Lazy-resolved on first call by
-    /// locating IFCPROJECT and reading its IFCUNITASSIGNMENT, then cached.
-    /// Returns `1.0` when no length unit is declared.
-    ///
-    /// Use this to express an *absolute* metric tolerance in file units —
-    /// e.g. a curve-tessellation chord-deviation budget that stays constant in
-    /// millimetres whether the file is authored in mm or m.
-    pub fn length_unit_scale(&mut self) -> f64 {
-        if let Some(cached) = self.length_unit_scale_cache {
-            return cached;
-        }
-
-        let project_id = self.project_id();
-
-        // #7678: a lossless (data) decoder keeps main's value; a strict
-        // (geometry) one counts an unusable declared factor and returns 1.0
-        // only as a tolerance basis: every geometry path that meshes refuses
-        // the unit itself (`LengthUnit::for_geometry`).
-        let scale = match project_id.map(|pid| crate::units::resolve_length_unit(self, pid)) {
-            Some(Ok(unit)) => match unit.unusable_factor {
-                Some(factor) if self.strict_reals => {
-                    let _counted = self.refuse_record(factor);
-                    1.0
+    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn decode_by_id_indexed(&mut self, entity_id: u32) -> Result<DecodedEntity> {
+        // Every entry in `self.cache` is guaranteed canonical for
+        // `entity_index` or an explicit injected override. Holding the entry
+        // slot across parse + admission turns a cold miss into a single cache
+        // probe instead of separate `get` + `insert`.
+        match self.cache.entry(entity_id) {
+            std::collections::hash_map::Entry::Occupied(entry) => {
+                Ok(entry.get().as_ref().clone())
+            }
+            std::collections::hash_map::Entry::Vacant(slot) => {
+                let Some((start, end)) = self
+                    .entity_index
+                    .as_ref()
+                    .and_then(|idx| idx.lookup(entity_id))
+                else {
+                    return Err(Self::missing_entity_error(&self.sparse_misses, entity_id));
+                };
+                let (id, ifc_type, tokens) =
+                    Self::parse_at_bytes(self.content, start, end, "decode_at")?;
+                if id != entity_id {
+                    return self.decode_parsed_at(id, ifc_type, &tokens, start, end);
                 }
-                _ => unit.scale,
-            },
-            _ => 1.0,
-        };
-        self.length_unit_scale_cache = Some(scale);
-        scale
-    }
-
-    /// Pre-seed the unit-scale caches so [`Self::length_unit_scale`] and
-    /// [`Self::plane_angle_to_radians`] return immediately without the full-file
-    /// `IFCPROJECT` scan.
-    ///
-    /// Both lazy resolvers search the whole DATA section for the (singleton)
-    /// `IFCPROJECT`. That search is `O(file size)` and `IFCPROJECT` legally sits
-    /// anywhere — IfcOpenShell emits it near the *end*, so on a large model the
-    /// scan touches tens of MB. The cache is per-decoder, and the parallel
-    /// geometry pipeline builds a fresh decoder per element, so without seeding
-    /// every arc-bearing element re-pays the scan (≈135 ms each on a 75 MB
-    /// file). The orchestrator resolves both scales once on a warm shared
-    /// decoder and seeds each worker decoder here.
-    /// Seeded scales are caller-supplied inputs, so seeding revokes coherent
-    /// source authority like the other raw cache importers.
-    pub fn seed_unit_scales(&mut self, length_unit_scale: f64, plane_angle_to_radians: f64) {
-        self.revoke_cache_authority();
-        self.execution_owner.changed();
-        if self.length_unit_scale_cache != Some(length_unit_scale)
-            || self.plane_angle_to_radians_cache != Some(plane_angle_to_radians)
-        {
-            // Length scale controls sample density and angles shape the curve.
-            self.linear_basis_cache.clear();
-            // World transforms can include a sampled linear placement.
-            self.placement_transform_cache.clear();
-        }
-        self.length_unit_scale_cache = Some(length_unit_scale);
-        self.plane_angle_to_radians_cache = Some(plane_angle_to_radians);
-    }
-
-    /// Resolve entity reference (follow #ID)
-    /// Returns None for null/derived values
-    #[inline]
-    pub fn resolve_ref(&mut self, attr: &AttributeValue) -> Result<Option<DecodedEntity>> {
-        match attr.as_entity_ref() {
-            Some(id) => Ok(Some(self.decode_by_id(id)?)),
-            None => Ok(None),
-        }
-    }
-
-    /// Resolve list of entity references
-    pub fn resolve_ref_list(&mut self, attr: &AttributeValue) -> Result<Vec<DecodedEntity>> {
-        let list = attr
-            .as_list()
-            .ok_or_else(|| Error::parse(0, "Expected list".to_string()))?;
-
-        let mut entities = Vec::with_capacity(list.len());
-        for item in list {
-            if let Some(id) = item.as_entity_ref() {
-                entities.push(self.decode_by_id(id)?);
+                let (entity, unrepresentable) = Self::admit_tokens(
+                    self.strict_reals,
+                    &self.refused_records,
+                    id,
+                    ifc_type,
+                    &tokens,
+                )?;
+                if !unrepresentable {
+                    slot.insert(Arc::new(entity.clone()));
+                }
+                Ok(entity)
             }
         }
-        Ok(entities)
     }
 
-    /// Get cached entity (without decoding)
-    pub fn get_cached(&self, entity_id: u32) -> Option<DecodedEntity> {
-        self.cache.get(&entity_id).map(|arc| arc.as_ref().clone())
-    }
-
-    /// Reserve cache capacity to avoid HashMap resizing during processing.
-    /// For a 487 MB file with 208 K building elements, the cache can grow to
-    /// 300 K+ entries (elements + representation chains + placements).
-    /// Pre-allocating avoids ~6 resize-and-rehash operations that each copy
-    /// all entries, reducing both peak memory spikes and timing variance.
-    pub fn reserve_cache(&mut self, additional: usize) {
-        self.cache.reserve(additional);
-    }
-
-    /// Inject a pre-warmed Arc-shared cache into this decoder's local cache.
-    /// Trusted-input compatibility API: entries must belong to this source.
-    /// Revokes coherent authority; use `inject_source_cache` for checked reuse.
-    ///
-    /// Used by the de-normalized parallel path: a serial pre-pass builds a
-    /// shared `Arc<FxHashMap<u32, Arc<DecodedEntity>>>` containing all
-    /// entities reachable from the jobs. Each rayon task then injects
-    /// that shared cache into its own decoder via this method, so the
-    /// per-task hot path hits in-WASM-heap Arc handles instead of
-    /// SAB-imported atomic memory.
-    ///
-    /// Cost: one Arc::clone per cached entry (atomic refcount bump).
-    /// For a typical 100K-entry cache × 9 rayon tasks = 900K atomics
-    /// total, ~90 ms wall (incurred ONCE at task setup; the parallel
-    /// hot path then runs lock-free against the populated cache).
-    pub fn inject_shared_cache(&mut self, shared: &FxHashMap<u32, Arc<DecodedEntity>>) {
-        self.revoke_cache_authority();
-        self.execution_owner.changed();
-        self.clear_derived_state();
-        self.cache.reserve(shared.len());
-        for (&id, entity) in shared.iter() {
-            self.cache.insert(id, Arc::clone(entity));
+    #[cold]
+    #[inline(never)]
+    fn decode_by_id_unindexed(&mut self, entity_id: u32) -> Result<DecodedEntity> {
+        if self.is_injected_override(entity_id) {
+            if let Some(entity_arc) = self.cache.get(&entity_id) {
+                return Ok(entity_arc.as_ref().clone());
+            }
         }
-    }
-
-    /// Decode + cache without returning. Used by the pre-warm pass to
-    /// populate a shared cache. Returns the cached Arc so the caller
-    /// can chase references without re-decoding.
-    pub fn decode_and_cache(
-        &mut self,
-        id: u32,
-        start: usize,
-        end: usize,
-    ) -> Result<Arc<DecodedEntity>> {
-        if let Some(arc) = self.cache.get(&id) {
-            return Ok(Arc::clone(arc));
-        }
-        let entity = self.decode_at(start, end)?;
-        // A lossless read of a refused record is deliberately left uncached.
-        Ok(self.cache.get(&id).map(Arc::clone).unwrap_or_else(|| Arc::new(entity)))
-    }
-    /// Get raw bytes for an entity (for direct/fast parsing)
-    /// The miss path of an index lookup: one test, unless this decoder reads a sparse arena.
-    #[inline]
-    pub(crate) fn note_missing(&self, id: u32) {
-        if let Some(sink) = &self.sparse_misses {
-            sink.record_miss(id);
-        }
-    }
-
-    /// Returns the full entity line including type and attributes
-    #[inline]
-    pub fn get_raw_bytes(&mut self, entity_id: u32) -> Option<&'a [u8]> {
         self.build_index();
-        let Some((start, end)) = self.entity_index.as_ref()?.lookup(entity_id) else {
-            self.note_missing(entity_id);
-            return None;
-        };
-        // An installed index's spans are caller data never checked against
-        // these bytes (#4697); a span outside them is absent, not a panic.
-        self.content.get(start..end)
+        self.decode_by_id_indexed(entity_id)
     }
-
-    /// Fast extraction of PolyLoop point IDs directly from raw bytes
-    /// Bypasses full entity decoding for BREP optimization
-    /// Returns list of entity IDs for CartesianPoints
-    ///
-    /// `None` when ANY `#<digits>` in the list is unrepresentable, not just when
-    /// none of them is. A reference above `u32::MAX` is refused rather than
-    /// wrapped (#3421), and dropping only that vertex would hand the caller a
-    /// polygon one corner SHORTER than the file's: a different face, meshed
-    /// and rendered as if it were the authored one.
-    ///
-    /// This accessor sees ids, not entities, so a reference that fits `u32`
-    /// but names no record in the file is returned as written. Whether that
-    /// id RESOLVES is the caller's half of the same rule, and every caller
-    /// must refuse the whole loop on a miss rather than skip the point
-    /// (`processors::helpers::extract_loop_points_by_id` and
-    /// `processors::surface` both do). The coordinate sibling
-    /// [`Self::get_polyloop_coords_cached_into`] enforces both halves itself
-    /// because it resolves the points too.
-    #[inline]
-    pub fn get_polyloop_point_ids_fast(&mut self, entity_id: u32) -> Option<Vec<u32>> {
-        // IFCPOLYLOOP((#id1,#id2,#id3,...)); every item one reference, or the
-        // whole loop is refused (D3).
-        let mut point_ids = Vec::with_capacity(8); // Most faces have 3-8 vertices
-        StepRecord::parse(self.get_raw_bytes(entity_id)?)?.ref_list_at(0, &mut point_ids)?;
-        (!point_ids.is_empty()).then_some(point_ids)
-    }
-
-    /// Fast extraction of CartesianPoint coordinates directly from raw bytes
-    /// Bypasses full entity decoding for ~3x speedup on BREP-heavy files
-    /// Returns (x, y, z) as f64 tuple
-    #[inline]
-    pub fn get_cartesian_point_fast(&mut self, entity_id: u32) -> Option<(f64, f64, f64)> {
-        parse_cartesian_point_inline(self.get_raw_bytes(entity_id)?)
-    }
-
-    /// Fast extraction of FaceBound info directly from raw bytes
-    /// Returns (loop_id, orientation, is_outer_bound)
-    /// Bypasses full entity decoding for BREP optimization
-    #[inline]
-    pub fn get_face_bound_fast(&mut self, entity_id: u32) -> Option<(u32, bool, bool)> {
-        let record = StepRecord::parse(self.get_raw_bytes(entity_id)?)?;
-        // IFCFACEOUTERBOUND vs IFCFACEBOUND, under STEP's case-insensitive
-        // keyword rule (#4497): a CamelCase `IfcFaceOuterBound` is an outer
-        // bound too (#7689, CORE-11).
-        let is_outer = record.keyword_is(b"IFCFACEOUTERBOUND");
-        // An oversized or malformed loop ref fails this lookup outright, like
-        // any other unresolvable reference (#3421). Orientation defaults to
-        // true (.T.) when it is absent, `$` or not an enumeration; only `.F.`
-        // flips it.
-        let (loop_id, orientation) = record.ref_and_enum()?;
-        let orientation = orientation.is_none_or(|e| !e.eq_ignore_ascii_case(b"F"));
-        Some((loop_id, orientation, is_outer))
-    }
-}
-
-/// Parse cartesian point coordinates inline from raw bytes
-/// Used by the cached polyloop coordinate readers for maximum performance
-#[inline]
-fn parse_cartesian_point_inline(bytes: &[u8]) -> Option<(f64, f64, f64)> {
-    StepRecord::parse(bytes)?.point_at(0)
-}
-
-/// `x,y)` or `x,y,z)`, starting just inside the coordinate list's `(`. Every
-/// value goes through the shared STEP literal grammar and every separator is
-/// checked, so a corrupted literal (`1.52.3`), a non-STEP spelling (`nan`) or a
-/// corrupt last value (`3.x`) refuses the whole point instead of splitting it,
-/// reading it as its prefix, or defaulting it to 0, which is what the full
-/// tokenizer does with the same record (#5266). Comments are trivia here as
-/// everywhere else (`3./* c */)` is a legal z). z defaults to 0 only for a
-/// genuine 2D point, whose list closes right after y.
-/// The same, also returning the index just past the
-/// closing `)`, for a reader that checks what follows the list, and refuses
-/// the point when `accept` refuses a literal's bytes.
-#[inline]
-pub(crate) fn parse_point_coordinates_end(
-    bytes: &[u8], accept: impl Fn(&[u8]) -> bool,
-) -> Option<((f64, f64, f64), usize)> {
-    let value_at = |i: usize| -> Option<(f64, usize)> {
-        let start = skip_step_trivia(bytes, i)?;
-        let (value, len) = parse_step_numeric::<f64>(&bytes[start..])?;
-        accept(&bytes[start..start + len]).then_some(())?;
-        Some((value, skip_step_trivia(bytes, start + len)?))
-    };
-    let (x, i) = value_at(0)?;
-    if bytes.get(i) != Some(&b',') {
-        return None;
-    }
-    let (y, i) = value_at(i + 1)?;
-    match bytes.get(i)? {
-        b')' => return Some(((x, y, 0.0), i + 1)),
-        b',' => {}
-        _ => return None,
-    }
-    let (z, i) = value_at(i + 1)?;
-    (bytes.get(i) == Some(&b')')).then_some(((x, y, z), i + 1))
 }
 
 #[cfg(test)]

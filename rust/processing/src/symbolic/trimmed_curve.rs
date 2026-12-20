@@ -7,7 +7,7 @@
 
 use super::output_cap::SymbolicAccumulator;
 use super::rebase::RenderFrameRebase;
-use ifc_lite_core::{AttributeValue, DecodedEntity, EntityDecoder, IfcType};
+use ifc_lite_core::{slot, AttributeValue, DecodedEntity, EntityDecoder, IfcType};
 
 use super::conic::Conic;
 use super::primitives::SymbolicPolyline;
@@ -35,7 +35,7 @@ pub(super) fn extract_trimmed_curve(
     rebase: RenderFrameRebase,
     out: &mut SymbolicAccumulator,
 ) {
-    let Some(basis_ref) = item.get_ref(0) else { return };
+    let Some(basis_ref) = item.get_ref(slot::IfcTrimmedCurve::BASIS_CURVE.index()) else { return };
     let Ok(basis_curve) = decoder.decode_by_id(basis_ref) else { return };
     if basis_curve.ifc_type != IfcType::IfcCircle {
         return;
@@ -53,11 +53,11 @@ pub(super) fn extract_trimmed_curve(
     let angle_scale = decoder.plane_angle_to_radians();
     // MasterRepresentation (attr 4) picks the form when the SET carries both.
     let prefer_cartesian = item
-        .get(4)
+        .get(slot::IfcTrimmedCurve::MASTER_REPRESENTATION.index())
         .and_then(|v| v.as_enum())
         .is_some_and(|s| s.trim_matches('.').eq_ignore_ascii_case("CARTESIAN"));
     let raw_trim1 = resolve_trim(
-        item.get(1),
+        item.get(slot::IfcTrimmedCurve::TRIM1.index()),
         decoder,
         basis,
         unit_scale,
@@ -65,14 +65,16 @@ pub(super) fn extract_trimmed_curve(
         prefer_cartesian,
     );
     let raw_trim2 = resolve_trim(
-        item.get(2),
+        item.get(slot::IfcTrimmedCurve::TRIM2.index()),
         decoder,
         basis,
         unit_scale,
         angle_scale,
         prefer_cartesian,
     );
-    let sense = item.get_bool(3).unwrap_or(true);
+    let sense = item
+        .get_bool(slot::IfcTrimmedCurve::SENSE_AGREEMENT.index())
+        .unwrap_or(true);
 
     let start_angle = raw_trim1.unwrap_or(0.0);
     let mut end_angle = raw_trim2.unwrap_or(std::f64::consts::TAU);

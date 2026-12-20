@@ -9,6 +9,7 @@
 
 import { type VisibilityFilterState } from './unbounded-clip.js';
 import { pageRoundedBytes, type GpuPageSlice, type UnboundedGpuPagePool } from './unbounded-gpu-pool.js';
+import { expandBoundsForInstancedGroup } from './unbounded-hlod-projection.js';
 import {
   UNBOUNDED_INSTANCE_STRIDE,
   UNBOUNDED_PRODUCT_ENTRY_BYTES,
@@ -22,8 +23,6 @@ import type {
   UnboundedInstancedGroupPayload,
   UnboundedTilePayload,
 } from './unbounded-tile-types.js';
-
-export type { VisibilityFilterState };
 
 export interface TileUploadContext {
   device: GPUDevice;
@@ -335,6 +334,8 @@ export function uploadTileToGpu(
     const transparentPages = commitPages(plannedTransparent);
 
     const instancedGroups: ResidentInstancedGroupGpu[] = [];
+    const tileMin: [number, number, number] = [payload.boundsMin[0], payload.boundsMin[1], payload.boundsMin[2]];
+    const tileMax: [number, number, number] = [payload.boundsMax[0], payload.boundsMax[1], payload.boundsMax[2]];
     let instTriangles = 0;
     for (const { grp, bytes, transparent, target, count, ibSlice, instFlagsSlice } of plannedInst) {
       const protoKey = target.kind === 'existing'
@@ -347,6 +348,7 @@ export function uploadTileToGpu(
       const expressIds = new Uint32Array(count);
       const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
       for (let i = 0; i < count; i++) expressIds[i] = dv.getUint32(i * UNBOUNDED_INSTANCE_STRIDE + 52, true);
+      expandBoundsForInstancedGroup(tileMin, tileMax, payload.originYup, proto.localBounds, bytes, count, UNBOUNDED_INSTANCE_STRIDE);
       const flags = buildInstanceFlags(expressIds, ctx.vis);
       ctx.tilePool.upload(ibSlice, bytes);
       ctx.tilePool.upload(instFlagsSlice, new Uint8Array(flags.buffer, flags.byteOffset, flags.byteLength));
@@ -367,6 +369,8 @@ export function uploadTileToGpu(
         originYup: payload.originYup,
         boundsMin: payload.boundsMin,
         boundsMax: payload.boundsMax,
+        hlodBoundsMin: plannedInst.length > 0 ? tileMin : undefined,
+        hlodBoundsMax: plannedInst.length > 0 ? tileMax : undefined,
         opaquePages,
         transparentPages,
         productBuffer,

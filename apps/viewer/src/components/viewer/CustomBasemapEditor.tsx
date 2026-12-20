@@ -11,7 +11,9 @@
  * it, and the server's deepest zoom.
  */
 
-import { useState } from 'react';
+import { useId, useState } from 'react';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
 import {
@@ -21,8 +23,8 @@ import {
   type TileAccessResult,
 } from '@/lib/geo/custom-basemap';
 
-const FIELD_CLASS = 'w-full bg-muted/40 rounded px-1.5 py-1 border text-foreground text-2xs';
-const LABEL_CLASS = 'text-2xs uppercase tracking-wider text-muted-foreground';
+const FIELD_CLASS = 'h-7 min-w-0 bg-muted/40 rounded px-1.5 text-foreground text-2xs';
+const LABEL_CLASS = 'break-words text-2xs uppercase tracking-wider text-muted-foreground';
 
 export function CustomBasemapEditor() {
   const { t } = useTranslation();
@@ -36,6 +38,10 @@ export function CustomBasemapEditor() {
     stored?.maximumLevel === undefined ? '' : String(stored.maximumLevel),
   );
   const [problem, setProblem] = useState<{ field: CustomBasemapField; message: string } | null>(null);
+  const problemId = useId();
+  const validation = (field: CustomBasemapField) => problem?.field === field
+    ? { 'aria-invalid': true, 'aria-describedby': problemId, onInput: () => setProblem(null) }
+    : {};
   const [probe, setProbe] = useState<TileAccessResult | null>(null);
   const [checking, setChecking] = useState(false);
 
@@ -77,7 +83,8 @@ export function CustomBasemapEditor() {
     <div className="flex flex-col gap-1 pt-1 border-t">
       <label className="flex flex-col gap-0.5">
         <span className={LABEL_CLASS}>{t('cesiumGeo.basemap.urlLabel')}</span>
-        <input
+        <Input
+          {...validation('url')}
           aria-label={t('cesiumGeo.basemap.urlLabel')}
           value={url}
           onChange={(e) => setUrl(e.target.value)}
@@ -89,7 +96,8 @@ export function CustomBasemapEditor() {
 
       <label className="flex flex-col gap-0.5">
         <span className={LABEL_CLASS}>{t('cesiumGeo.basemap.attributionLabel')}</span>
-        <input
+        <Input
+          {...validation('credit')}
           aria-label={t('cesiumGeo.basemap.attributionAriaLabel')}
           value={credit}
           onChange={(e) => setCredit(e.target.value)}
@@ -98,10 +106,11 @@ export function CustomBasemapEditor() {
         />
       </label>
 
-      <div className="flex gap-1">
-        <label className="flex flex-col gap-0.5 flex-1">
+      <div className="flex items-end gap-1">
+        <label className="flex flex-col gap-0.5 min-w-0 flex-1">
           <span className={LABEL_CLASS}>{t('cesiumGeo.basemap.attributionLinkLabel')}</span>
-          <input
+          <Input
+            {...validation('creditUrl')}
             aria-label={t('cesiumGeo.basemap.attributionLinkLabel')}
             value={creditUrl}
             onChange={(e) => setCreditUrl(e.target.value)}
@@ -110,9 +119,10 @@ export function CustomBasemapEditor() {
             className={FIELD_CLASS}
           />
         </label>
-        <label className="flex flex-col gap-0.5 w-16">
+        <label className="flex flex-col gap-0.5 w-16 shrink-0">
           <span className={LABEL_CLASS}>{t('cesiumGeo.basemap.maxZoomLabel')}</span>
-          <input
+          <Input
+            {...validation('maximumLevel')}
             aria-label={t('cesiumGeo.basemap.maxZoomAriaLabel')}
             value={maximumLevel}
             onChange={(e) => setMaximumLevel(e.target.value)}
@@ -130,28 +140,31 @@ export function CustomBasemapEditor() {
         {t('cesiumGeo.basemap.privacyNote')}
       </p>
 
-      <div className="flex items-center gap-1">
-        <button
+      <div className="flex flex-wrap items-center gap-1">
+        <Button
           type="button"
+          size="sm"
           onClick={onSave}
           disabled={checking}
-          className="px-2 py-0.5 rounded text-2xs font-semibold uppercase bg-primary text-primary-foreground disabled:opacity-50"
+          className="h-auto min-h-7 max-w-full whitespace-normal break-all px-2 py-0.5 rounded text-2xs font-semibold uppercase"
         >
           {checking ? t('cesiumGeo.basemap.checkingButton') : t('cesiumGeo.basemap.saveButton')}
-        </button>
+        </Button>
         {stored && (
-          <button
+          <Button
             type="button"
+            size="sm"
+            variant="ghost"
             onClick={onRemove}
-            className="px-2 py-0.5 rounded text-2xs uppercase text-muted-foreground hover:bg-muted hover:text-foreground"
+            className="h-auto min-h-7 max-w-full whitespace-normal break-all px-2 py-0.5 rounded text-2xs uppercase text-muted-foreground hover:bg-muted hover:text-foreground"
           >
             {t('common.remove')}
-          </button>
+          </Button>
         )}
       </div>
 
       {problem && (
-        <p role="alert" className="text-2xs leading-tight text-danger">{problem.message}</p>
+        <p id={problemId} role="alert" className="break-words text-2xs leading-tight text-danger">{problem.message}</p>
       )}
       {probe?.status === 'blocked' && (
         <p role="alert" className="text-2xs leading-tight text-danger">{probe.message}</p>

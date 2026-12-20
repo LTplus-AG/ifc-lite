@@ -33,7 +33,7 @@
 import { coreNetworkRequest, type NetworkResponse } from '@ifc-lite/sandbox';
 import type { Ctx } from './host.js';
 
-export const APS_HOST = 'developer.api.autodesk.com';
+const APS_HOST = 'developer.api.autodesk.com';
 const APS_BASE = `https://${APS_HOST}`;
 export const APS_DEFAULT_SCOPE = 'data:read viewables:read';
 export const APS_REGIONS = ['US', 'EMEA', 'AUS', 'CAN', 'DEU', 'IND', 'JPN', 'GBR'] as const;

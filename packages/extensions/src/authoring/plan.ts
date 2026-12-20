@@ -70,7 +70,11 @@ export function validatePlan(input: unknown): ValidationResult<AuthoringPlan> {
   if (!isPlainObject(input)) {
     return { ok: false, errors: [{ path: '', code: 'type_mismatch', message: 'Plan must be an object.' }] };
   }
-  const obj = input;
+  if (!planFields(input, errors)) return { ok: false, errors };
+  return { ok: true, value: input };
+}
+
+function planFields(obj: Record<string, unknown>, errors: ValidationError[]): obj is Record<string, unknown> & AuthoringPlan {
   requireString(errors, obj, 'summary');
   requireString(errors, obj, 'rationale');
   validateArray<PlannedContribution>(errors, obj.contributions, 'contributions', (item, p) => {
@@ -109,9 +113,7 @@ export function validatePlan(input: unknown): ValidationResult<AuthoringPlan> {
       }
     }
   });
-
-  if (errors.length > 0) return { ok: false, errors };
-  return { ok: true, value: obj as unknown as AuthoringPlan };
+  return errors.length === 0;
 }
 
 function requireString(errors: ValidationError[], obj: Record<string, unknown>, field: string): void {

@@ -40,21 +40,24 @@ export function visitMeshArrays(owner: string, mesh: Partial<MeshArrays>, visit:
   }
 }
 
-/** The Scene state the walk reads (private fields, read through the usual host cast). */
-export interface SceneCpuGeometryHost {
-  buckets: Map<string, { meshData: readonly MeshData[] }>;
-  meshDataMap: Map<number, readonly MeshData[]>;
+/** The Scene state the walk reads through its typed host contract. */
+export interface SceneCpuGeometryHost<TTextured extends object = object> {
+  buckets: ReadonlyMap<string, { meshData: readonly MeshData[] }>;
+  meshDataMap: ReadonlyMap<number, readonly MeshData[]>;
   meshQueue: readonly MeshData[];
   meshQueueReadIndex: number;
   instancedTemplateCpu: readonly ((Partial<MeshArrays> & { instanceData?: ArrayBuffer; canonicalAnchors?: Float64Array; canonicalMatrixTranslations?: Float32Array }) | undefined)[];
-  texturedMeshes: readonly object[];
-  texturedSources: WeakMap<object, { positions: Float32Array; fields: readonly (WeakRef<object> | undefined)[] }>;
+  texturedMeshes: readonly TTextured[];
+  texturedSources: WeakMap<TTextured, { positions: Float32Array; fields: readonly (WeakRef<object> | undefined)[] }>;
   fragmentPieces: { visitMeshes(visit: (mesh: MeshData) => void): void };
   streamWork: { visitMeshes(visit: (mesh?: MeshData, bytes?: ArrayBuffer | Float32Array, salts?: Uint8Array) => void): void };
 }
 
 /** Every CPU geometry array a scene references, by holder. A mesh in several holders is visited once per holder. */
-export function visitSceneCpuGeometry(scene: SceneCpuGeometryHost, visit: CpuGeometryVisitor): void {
+export function visitSceneCpuGeometry<TTextured extends object>(
+  scene: SceneCpuGeometryHost<TTextured>,
+  visit: CpuGeometryVisitor,
+): void {
   for (const bucket of scene.buckets.values()) for (const md of bucket.meshData) visitMeshArrays('scene.buckets', md, visit);
   // Colour-merged meshes are listed under every contained id: visit each of those objects once.
   const seen = new Set<MeshData>();

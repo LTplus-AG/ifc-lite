@@ -20,31 +20,41 @@ const ranges = {
 export function parseSizeParams(value: unknown, units: AuthoringUnits, at: string, expected: true): ExpectedSize;
 export function parseSizeParams(value: unknown, units: AuthoringUnits, at: string, expected: false): ElementSizePatch;
 export function parseSizeParams(value: unknown, units: AuthoringUnits, at: string, expected: boolean): ExpectedSize | ElementSizePatch {
-  if (!record(value) || !['wall', 'slab', 'linear'].includes(String(value.kind))) throw new Error(`${at}: state the native size kind wall, slab or linear`);
-  const names = value.kind === 'wall' ? ['height', 'thickness'] : value.kind === 'slab' ? ['thickness'] : ['length', 'width', 'cross'];
-  const extra = value.kind === 'linear' ? expected ? ['profiled'] : ['fixed'] : [];
+  if (!record(value) || (value.kind !== 'wall' && value.kind !== 'slab' && value.kind !== 'linear')) throw new Error(`${at}: state the native size kind wall, slab or linear`);
+  const kind = value.kind;
+  const names = kind === 'wall' ? ['height', 'thickness'] : kind === 'slab' ? ['thickness'] : ['length', 'width', 'cross'];
+  const extra = kind === 'linear' ? expected ? ['profiled'] : ['fixed'] : [];
   for (const name of Object.keys(value)) if (name !== 'kind' && !names.includes(name) && !extra.includes(name)) throw new Error(`${at}: unsupported native size field ${name}`);
-  const result: Record<string, string | number | boolean> = { kind: String(value.kind) };
-  for (const name of names) {
-    if (!expected && value[name] === undefined) continue;
+  if (expected) {
     // Expected fields describe existing native geometry; creation/proposal
     // minima would reject a valid small source element before comparison.
-    const length = parseLength(value[name], units, expected ? { min: 0, max: Number.MAX_VALUE }
-      : ranges[name as keyof typeof ranges], `${at} ${name}`);
-    if (expected && !(units === 'mm' ? length / 1000 > 0 : length > 0)) throw new Error(`${at} ${name} must describe a positive native dimension`);
-    result[name] = length;
-  }
-  if (!expected && !names.some(name => value[name] !== undefined)) throw new Error(`${at}: state at least one changed dimension`);
-  if (value.kind === 'linear' && expected) {
+    const current = (name: keyof typeof ranges): number => {
+      const length = parseLength(value[name], units, { min: 0, max: Number.MAX_VALUE }, `${at} ${name}`);
+      if (!(units === 'mm' ? length / 1000 > 0 : length > 0)) throw new Error(`${at} ${name} must describe a positive native dimension`);
+      return length;
+    };
+    if (kind === 'wall') return { kind, height: current('height'), thickness: current('thickness') };
+    if (kind === 'slab') return { kind, thickness: current('thickness') };
+    const length = current('length'), width = current('width'), cross = current('cross');
     if (typeof value.profiled !== 'boolean') throw new Error(`${at}: expected native linear size must state profiled`);
-    result.profiled = value.profiled;
+    return { kind, length, width, cross, profiled: value.profiled };
   }
-  if (value.fixed !== undefined) {
-    if (value.fixed !== 'start' && value.fixed !== 'end') throw new Error(`${at}: fixed must be start or end`);
-    if (value.length === undefined) throw new Error(`${at}: fixed needs a changed length`);
-    result.fixed = value.fixed;
+  if (!names.some(name => value[name] !== undefined)) throw new Error(`${at}: state at least one changed dimension`);
+  const changed = (name: keyof typeof ranges): number | undefined =>
+    value[name] === undefined ? undefined : parseLength(value[name], units, ranges[name], `${at} ${name}`);
+  if (kind === 'wall') {
+    const height = changed('height'), thickness = changed('thickness');
+    return { kind, ...(height === undefined ? {} : { height }), ...(thickness === undefined ? {} : { thickness }) };
   }
-  return result as unknown as ExpectedSize | ElementSizePatch;
+  if (kind === 'slab') return { kind, thickness: parseLength(value.thickness, units, ranges.thickness, `${at} thickness`) };
+  const length = changed('length'), width = changed('width'), cross = changed('cross');
+  const { fixed } = value;
+  if (fixed !== undefined) {
+    if (fixed !== 'start' && fixed !== 'end') throw new Error(`${at}: fixed must be start or end`);
+    if (length === undefined) throw new Error(`${at}: fixed needs a changed length`);
+  }
+  return { kind, ...(length === undefined ? {} : { length }), ...(width === undefined ? {} : { width }),
+    ...(cross === undefined ? {} : { cross }), ...(fixed === undefined ? {} : { fixed }) };
 }
 
 export function sizeInMetres<T extends ExpectedSize | ElementSizePatch>(size: T, units: AuthoringUnits): T {

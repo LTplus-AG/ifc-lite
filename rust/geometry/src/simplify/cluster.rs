@@ -48,11 +48,17 @@ pub(crate) fn cluster_decimate(mesh: &Mesh, cell_size: f32) -> Mesh {
     let inv = 1.0f64 / cell_size as f64;
     let mut rep_of_cell: FxHashMap<[i64; 3], u32> = FxHashMap::default();
     let mut rep: Vec<u32> = Vec::with_capacity(n_verts);
-    for i in 0..n_verts {
+    for (i, p) in mesh.positions.chunks_exact(3).enumerate() {
+        // A non-finite vertex has no cell (`NaN as i64` is `0`, which would
+        // make it the representative of cell `[0, 0, 0]`): it stands alone.
+        if !p.iter().all(|v| v.is_finite()) {
+            rep.push(i as u32);
+            continue;
+        }
         let key = [
-            (mesh.positions[i * 3] as f64 * inv).floor() as i64,
-            (mesh.positions[i * 3 + 1] as f64 * inv).floor() as i64,
-            (mesh.positions[i * 3 + 2] as f64 * inv).floor() as i64,
+            (p[0] as f64 * inv).floor() as i64,
+            (p[1] as f64 * inv).floor() as i64,
+            (p[2] as f64 * inv).floor() as i64,
         ];
         rep.push(*rep_of_cell.entry(key).or_insert(i as u32));
     }
@@ -111,10 +117,10 @@ pub(crate) fn cluster_decimate(mesh: &Mesh, cell_size: f32) -> Mesh {
 /// re-clusters its own output), and the cell schedule is fixed. If even the
 /// largest cell cannot reach the target, the smallest non-empty result wins;
 /// a pass that would empty the mesh is discarded (an element must never
-/// disappear).
+/// disappear). A NaN ratio names no target and leaves the mesh untouched.
 pub(crate) fn cluster_to_ratio(mesh: &Mesh, target_ratio: f32, min_floor: u32) -> (Mesh, u32) {
     let tris_before = mesh.indices.len() / 3;
-    if tris_before == 0 {
+    if tris_before == 0 || target_ratio.is_nan() {
         return (mesh.clone(), 0);
     }
     // The floor keeps aggressive ratios (0.03) from grinding small-but-real
@@ -155,3 +161,7 @@ pub(crate) fn cluster_to_ratio(mesh: &Mesh, target_ratio: f32, min_floor: u32) -
     }
     (best.unwrap_or_else(|| mesh.clone()), MAX_ITERATIONS)
 }
+
+#[cfg(test)]
+#[path = "cluster_tests.rs"]
+mod tests;

@@ -16,6 +16,7 @@ exit: 1
       "path": "specifications[0].requirements[0].baseName",
       "facetType": "property",
       "detail": {
+        "key": "propertyNotInPset",
         "property": "FireRatng",
         "pset": "Pset_DoorCommon",
         "version": "IFC4"

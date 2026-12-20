@@ -35,7 +35,7 @@ import { mcpName } from './tab-names.js';
 import { UiEventInbox } from './ui-events.js';
 
 export { BridgeCallError, type BridgeCallFailure } from './session.js';
-export { DEFAULT_CALL_TIMEOUT_MS, DEFAULT_CLOSE_GRACE_MS, DEFAULT_HANDSHAKE_TIMEOUT_MS, type TabBridgeOptions, type TabSnapshot } from './tab-bridge-options.js';
+export { type TabBridgeOptions, type TabSnapshot } from './tab-bridge-options.js';
 
 export class TabBridge {
   private readonly log: (line: string) => void;

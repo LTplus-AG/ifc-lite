@@ -102,9 +102,9 @@ export function createLensDataProvider(
   // Lens evaluation reads several fields inside forEachEntity's callback.
   // Carry that exact model-local ref through the callback so a million-row
   // lens does not ask modelSlice to sort the federation for every field read.
-  const current = { entry: null as unknown as ModelEntry, expressId: 0 };
+  let current: { entry: ModelEntry; expressId: number } | null = null;
   let currentGlobalId: number | null = null;
-  const resolve = (globalId: number) => currentGlobalId === globalId
+  const resolve = (globalId: number) => current !== null && currentGlobalId === globalId
     ? current
     : resolveGlobalId(globalId, entries, models.size > 0 ? resolveRef : undefined);
 
@@ -130,8 +130,12 @@ export function createLensDataProvider(
         for (const { expressId } of effectiveRows(entry)) {
           const globalId = toGlobalIdFromModels(models, entry.id, expressId);
           currentGlobalId = globalId;
-          current.entry = entry;
-          current.expressId = expressId;
+          if (current === null) {
+            current = { entry, expressId };
+          } else {
+            current.entry = entry;
+            current.expressId = expressId;
+          }
           callback(globalId, entry.id);
         }
       }
@@ -323,7 +327,7 @@ export function createLensDataProvider(
       // Primary association only — this accessor is single-valued by contract.
       // extractMaterialsOnDemand resolves just the primary def (cheaper than
       // resolving every association and discarding the rest).
-      const info = extractMaterialsOnDemand(store, resolved.expressId);
+      const info = extractMaterialsOnDemand(store, resolved.expressId, resolved.entry.mutationView);
       if (!info) return undefined;
       // Return the top-level material name, or first layer/constituent name
       if (info.name) return info.name;
@@ -340,7 +344,7 @@ export function createLensDataProvider(
       const store = resolved.entry.ifcDataStore;
       // Union across ALL associations (elements may carry several).
       const seen = new Set<string>();
-      for (const info of extractAllMaterialsOnDemand(store, resolved.expressId)) {
+      for (const info of extractAllMaterialsOnDemand(store, resolved.expressId, resolved.entry.mutationView)) {
         for (const n of lensMaterialNames(info)) seen.add(n);
       }
       return [...seen];

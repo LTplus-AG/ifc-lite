@@ -10,6 +10,7 @@
 //! against the raw STEP line, mirroring the JS which also has no schema table.
 
 use ifc_lite_core::parser::StepRecord;
+use ifc_lite_core::slot;
 use std::collections::HashMap;
 
 
@@ -64,14 +65,14 @@ pub fn nth_attr(line: &str, n: usize) -> Option<&str> {
 pub fn entity_name(line: &str) -> Option<String> {
     // The decoded literal (core's one funnel), so `Caf\X2\00E9\X0\` matches
     // `Café` in the other model; `$`, `*` and non-strings are none.
-    StepRecord::parse(line.as_bytes())?.string_at(2).map(|name| name.to_lowercase())
+    StepRecord::parse(line.as_bytes())?.string_at(slot::IfcRoot::NAME.index()).map(|name| name.to_lowercase())
 }
 
 /// The `Elevation` (attribute 9) of an `IfcBuildingStorey`, if numeric.
 pub fn storey_elevation(line: &str) -> Option<f64> {
     // The core STEP literal reader, not `str::parse::<f64>`, which read `inf`,
     // `NaN` and an overflowing `1.E400` as elevations (#7678).
-    StepRecord::parse(line.as_bytes())?.real_at(9)
+    StepRecord::parse(line.as_bytes())?.real_at(slot::IfcBuildingStorey::ELEVATION.index())
 }
 
 impl SpatialLookup {

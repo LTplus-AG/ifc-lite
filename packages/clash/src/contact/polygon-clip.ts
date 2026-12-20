@@ -14,7 +14,7 @@ export type Point2 = readonly [number, number];
 export type Polygon2 = readonly Point2[];
 
 /** Shoelace-formula signed area (positive when CCW). */
-export function polygonSignedArea(poly: Polygon2): number {
+function polygonSignedArea(poly: Polygon2): number {
   const n = poly.length;
   if (n < 3) return 0;
   let sum = 0;
@@ -27,20 +27,6 @@ export function polygonSignedArea(poly: Polygon2): number {
 }
 
 export const polygonArea = (poly: Polygon2): number => Math.abs(polygonSignedArea(poly));
-
-export function polygonPerimeter(poly: Polygon2): number {
-  const n = poly.length;
-  if (n < 2) return 0;
-  let sum = 0;
-  for (let i = 0; i < n; i++) {
-    const a = poly[i] as Point2;
-    const b = poly[(i + 1) % n] as Point2;
-    const dx = b[0] - a[0];
-    const dy = b[1] - a[1];
-    sum += Math.sqrt(dx * dx + dy * dy);
-  }
-  return sum;
-}
 
 /** Area-weighted centroid. Falls back to vertex mean for degenerate input. */
 export function polygonCentroid(poly: Polygon2): Point2 {

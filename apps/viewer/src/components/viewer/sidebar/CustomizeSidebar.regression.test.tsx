@@ -4,10 +4,11 @@
 
 import '@/test/setup-dom.js';
 import 'fake-indexeddb/auto';
+import { TooltipProvider } from '@/components/ui/tooltip';
 import { installLayout } from '@/test/dom-layout.js';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { act } from 'react';
+import { act, useState } from 'react';
 import { CURATED_RAIL_IDS } from '@/lib/panels/registry';
 import { DEFAULT_SIDEBAR_ORDER } from '@/lib/panels/layout-migration';
 import { LAYOUT_BACKUP_KEY, readLayoutBackup, SIDEBAR_LAYOUT_KEY } from '@/lib/panels/layout-persistence';
@@ -18,7 +19,7 @@ import { resetLayout } from '@/store/layoutReset';
 import { usePanelControls } from '@/hooks/usePanelControls';
 import { getTour } from '@/lib/tours/registry';
 import { useTourStore } from '@/lib/tours/tour-store';
-import { cleanup, click, render, settle, waitFor } from '@/test/render.js';
+import { cleanup, click, press, render, settle, waitFor } from '@/test/render.js';
 import { readRailSurface } from '@/test/rail-surface.js';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture.js';
 import { ActivityBar } from './ActivityBar.js';
@@ -53,6 +54,58 @@ afterEach(() => {
 });
 
 describe('CustomizeSidebar & curated rail regressions (#13299, #13301)', () => {
+  it('exposes keyboard tooltips and routes Escape through the sidebar command (#13381)', async () => {
+    function Host() {
+      const [open, setOpen] = useState(true);
+      return open ? <CustomizeSidebar onClose={() => setOpen(false)} /> : null;
+    }
+    const ui = render(<Host />);
+    const hide = ui.querySelector<HTMLButtonElement>('button[aria-label="Hide Clash detection"]');
+    assert.ok(hide);
+    await act(async () => { hide.focus(); });
+    assert.equal(document.querySelector('[role="tooltip"]')?.textContent, 'Hide from sidebar');
+    press(hide, 'Escape');
+    assert.equal(ui.contains(hide), false);
+    assert.ok(!document.querySelector('[role="tooltip"]'));
+  });
+
+  it('closes on Escape from the activity bar while a sidebar tooltip is hovered (#13953)', async () => {
+    function Host() {
+      const [open, setOpen] = useState(true);
+      return <TooltipProvider delayDuration={0}>
+        <div data-activity-bar=""><button type="button">Activity</button></div>
+        {open && <CustomizeSidebar onClose={() => setOpen(false)} />}
+      </TooltipProvider>;
+    }
+    const ui = render(<Host />);
+    const outside = ui.querySelector<HTMLButtonElement>('[data-activity-bar] button')!;
+    const hide = ui.querySelector<HTMLButtonElement>('button[aria-label="Hide Clash detection"]')!;
+    act(() => {
+      outside.focus();
+      hide.dispatchEvent(new window.PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse' }));
+    });
+    await waitFor(() => document.querySelector('[role="tooltip"]')?.textContent === 'Hide from sidebar', 'hover tooltip');
+    assert.ok(document.activeElement === outside);
+    press(outside, 'Escape');
+    assert.equal(ui.contains(hide), false);
+    assert.ok(!document.querySelector('[role="tooltip"]'));
+  });
+
+  it('moves a directory panel into Hidden and restores it without pinning (#13381)', () => {
+    const ui = render(<CustomizeSidebar onClose={() => {}} />);
+    const find = (label: string) => ui.querySelector<HTMLButtonElement>(`button[aria-label="${label} Clash detection"]`);
+    const hide = find('Hide');
+    assert.ok(hide);
+    click(hide);
+    assert.ok(!find('Hide'));
+    const show = find('Show');
+    assert.ok(show);
+    click(show);
+    assert.ok(!find('Show'));
+    assert.ok(find('Hide'));
+    assert.ok(ui.querySelector('button[aria-label="Pin Clash detection to rail"]'));
+  });
+
   it('entering customize, unpinning, pinning, and reordering keep curated pins without exploding to 36 icons', async () => {
     const view = render(<ActivityBar />);
     await settle();

@@ -13,5 +13,4 @@
 export {
   initWasmWithRetry,
   isTransientWasmLoadError,
-  type InitWasmRetryOptions,
 } from '@ifc-lite/wasm-lifecycle';

@@ -18,6 +18,7 @@
 import { useCallback, useMemo, useState } from 'react';
 import { UploadCloud } from 'lucide-react';
 import type { NodeRegistry, RunResult } from '@ifc-lite/flow';
+import { Button } from '@/components/ui/button';
 import { useTranslation } from '@/i18n/useTranslation';
 import { useViewerStore } from '@/store';
 import { useIfc } from '@/hooks/useIfc';
@@ -27,6 +28,7 @@ import { publishViewerDraft } from '@/lib/layers/publish';
 import { pendingCompositionMutations } from '@/lib/layers/pending';
 import { whileLayerPublishes } from '@/lib/layers/publish-lock';
 import { flowPublishEligibility, flowPublishIntent, writingNodes, FLOW_PUBLISH_AUTHOR_KIND, mutationsInRun, countPendingOutsideRun } from '@/lib/flow/publish-provenance';
+import { FLOW_BUTTON } from './flow-button';
 
 const AUTHOR_STORAGE_KEY = 'ifc-lite:layer-author';
 
@@ -40,8 +42,6 @@ function storedAuthor(): string {
     return 'viewer-user';
   }
 }
-
-const button = 'inline-flex items-center gap-1 rounded border border-border px-2 py-0.5 hover:bg-muted disabled:opacity-50';
 
 export interface FlowPublishButtonProps {
   readonly registry: NodeRegistry<unknown>;
@@ -142,15 +142,16 @@ export function FlowPublishButton({ registry, lastRun, lastError }: FlowPublishB
 
   return (
     <div className="inline-flex items-center gap-1">
-      <button
+      <Button
+        variant="ghost"
         type="button"
-        className={`${button} border-[#9ece6a] text-[#9ece6a]`}
+        className={`${FLOW_BUTTON} gap-1 border-ok-border text-ok hover:text-ok disabled:pointer-events-auto`}
         disabled={!eligibility.canPublish || busy}
         title={eligibility.reason ? t(eligibility.reason) : t('flowPanel.publish.hint')}
         onClick={() => void publish()}
       >
         <UploadCloud className="h-3 w-3" aria-hidden="true" />{busy ? t('flowPanel.publish.publishing') : t('flowPanel.publish.publish')}
-      </button>
+      </Button>
       {eligibility.reason && <span className="text-2xs text-muted-foreground">{t(eligibility.reason)}</span>}
     </div>
   );

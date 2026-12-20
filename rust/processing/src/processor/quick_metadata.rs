@@ -8,7 +8,7 @@ use crate::types::response::{
 };
 use ifc_lite_core::limits::LARGE_COORD_THRESHOLD_METERS;
 use ifc_lite_core::parser::StepRecord;
-use ifc_lite_core::{keyword_eq, optional_text, parse_step_real, IfcType, IFC_TYPES};
+use ifc_lite_core::{keyword_eq, optional_text, parse_step_real, slot, IfcType, IFC_TYPES};
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
@@ -93,7 +93,7 @@ pub(super) use crate::discovery::ref_items;
 /// `$`, or blank.
 pub(super) fn extract_name(record: Option<&StepRecord<'_>>, fallback: &str) -> String {
     record
-        .and_then(|record| record.string_at(2))
+        .and_then(|record| record.string_at(slot::IfcRoot::NAME.index()))
         .and_then(|name| optional_text(Some(&name)).map(str::to_owned))
         .unwrap_or_else(|| fallback.to_string())
 }
@@ -149,10 +149,12 @@ impl RawElevation {
     /// coordinate (a georeferenced placement, not an elevation). The test used
     /// to compare raw file numbers with the metre threshold, so on a
     /// millimetre file a storey at +1.2 km was rejected as "large" and a
-    /// smaller unrelated number was taken instead.
+    /// smaller unrelated number was taken instead. A declared value whose
+    /// metre product overflows is no elevation either (#14048): `1.E308` in
+    /// miles is finite in the file and infinite in metres.
     pub(super) fn to_metres(&self, length_unit_scale: f64) -> Option<f64> {
         let metres = |value: f64| value * length_unit_scale;
-        self.declared.map(metres).or_else(|| {
+        self.declared.map(metres).filter(|value| value.is_finite()).or_else(|| {
             self.numeric
                 .iter()
                 .map(|&value| metres(value))
@@ -269,8 +271,9 @@ impl ContainmentPlan {
 
 /// Each spatial node is emitted once, where the depth-first walk from the root
 /// first reaches it, aggregate children before the contained ones `containment`
-/// follows; a skipped containment is not recorded (it is not an aggregate
-/// edge). A
+/// follows. A containment skipped because its node is placed or settled is not
+/// recorded (it is not an aggregate edge); one the walk follows but the depth
+/// limit cuts is, like an aggregate edge cut there. A
 /// malformed IfcRelAggregates graph can list a child twice,
 /// under two parents, or as its own ancestor; all three are skipped and recorded
 /// in `pruned` (#4662). `placed` spans the whole tree, not the root-to-node path

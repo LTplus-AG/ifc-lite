@@ -234,6 +234,8 @@ export const pack05En = {
   'ribbon.view.cameraGroup': 'Camera',
   'ribbon.view.viewGroup': 'View',
   'ribbon.view.contextGroup': 'Context',
+  'ribbon.view.ifcrender': 'IFCRender',
+  'ribbon.view.ifcrenderTooltip': 'Create an architectural image with Google Gemini',
   'ribbon.view.render': 'Render',
   'ribbon.view.renderTooltip': 'Path-traced render of the current view: global illumination, soft sun shadows and reflections, following the Lighting sun. Updates live as you navigate. Press again to stop.',
   'ribbon.view.renderFailed': 'Render mode failed: {reason}',

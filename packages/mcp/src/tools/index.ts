@@ -28,37 +28,15 @@ import { idsAuthoringModelTools } from './ids-authoring-model.js';
 import { presentationTools } from './presentation.js';
 import { surfaceAction, viewerSelect } from './surface-action.js';
 import { idsSchemaTools } from './ids-schema.js';
+import { paramTools } from './param.js';
 import { scriptTools } from './script-run.js';
 import { transformTools } from './transform.js';
 
 /** Agent draft-layer family (06-agents.md): draft lifecycle + review loop. */
-export const layerTools = [...draftLayerTools, ...layerReviewTools];
+const layerTools = [...draftLayerTools, ...layerReviewTools];
 
 export { ToolRegistry } from './types.js';
 export type { Tool } from './types.js';
-
-export {
-  discoveryTools,
-  queryTools,
-  geometryTools,
-  clashTools,
-  validationTools,
-  checkRulesTools,
-  mutationTools,
-  bcfTools,
-  bsddTools,
-  diffTools,
-  exportTools,
-  modelHealthTools,
-  viewerTools,
-  costTools,
-  structuralTools,
-  flowTools,
-  idsAuthoringTools,
-  idsAuthoringModelTools,
-  idsSchemaTools,
-};
-export { resetLayerWorkspace, getLayerWorkspace, disposeLayerWorkspace } from './layer-store.js';
 
 /**
  * Build a ToolRegistry pre-loaded with every tool ifc-lite-mcp ships in v0.1.
@@ -88,6 +66,7 @@ export function buildDefaultToolRegistry(): ToolRegistry {
   registry.registerAll(idsAuthoringTools);
   registry.registerAll(idsAuthoringModelTools);
   registry.registerAll(idsSchemaTools);
+  registry.registerAll(paramTools);
   registry.registerAll(layerTools);
   registry.registerAll(presentationTools);
   registry.registerAll(scriptTools);

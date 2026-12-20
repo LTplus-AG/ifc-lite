@@ -312,7 +312,7 @@ export function runCheck(base, opts = {}) {
       // vacuous-pass shape this gate must not have.
       if (extractFunctions(text).length === 0 && /\bfn\s+[A-Za-z_]/.test(text)) {
         errors.push(
-          `${rel}: contains \`fn\` but parsed to zero functions — the extractor failed on this file. Teach extractFunctions in scripts/lib/refwalk-classify.mjs this file's shape and add it as a case in scripts/lib/refwalk-classify.test.mjs. If the file really has no function bodies (declarations only, or \`fn\` only in a comment), narrow the zero-function check in scripts/check-refwalk-guards.mjs instead. The allowlist cannot clear this: its rows name walks, and this file yielded none.`
+          `${rel}: contains \`fn\` but parsed to zero functions — the extractor failed on this file. Teach extractFunctions in scripts/lib/refwalk-rust-extract.mjs this file's shape and add it as a case in scripts/lib/refwalk-classify.test.mjs. If the file really has no function bodies (declarations only, or \`fn\` only in a comment), narrow the zero-function check in scripts/check-refwalk-guards.mjs instead. The allowlist cannot clear this: its rows name walks, and this file yielded none.`
         );
         continue;
       }
@@ -334,7 +334,7 @@ export function runCheck(base, opts = {}) {
 
   if (candidates < candidateFloor) {
     errors.push(
-      `only ${candidates} candidate walks found, floor is ${candidateFloor}. Either the detector stopped working (check scripts/lib/refwalk-classify.mjs) or walks were genuinely removed — if removed, lower CANDIDATE_FLOOR in the same commit.`
+      `only ${candidates} candidate walks found, floor is ${candidateFloor}. Either the detector stopped working (check scripts/lib/refwalk-classify.mjs and scripts/lib/refwalk-chase-loop.mjs) or walks were genuinely removed — if removed, lower CANDIDATE_FLOOR in the same commit.`
     );
   }
   if (stale.size > 0) {

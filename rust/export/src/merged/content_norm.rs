@@ -299,7 +299,7 @@ fn finish_temporal_values(text: String, id: u32, checks: &mut ConversionChecks, 
         }
     }
     let mut dropped = 0;
-    let Some((finished, _)) = checks.forms.finish_temporal_values(&section, &mut dropped, &mut |_| {}) else {
+    let Some((finished, _)) = checks.forms.finish_temporal_values(&section, 0, &mut dropped, &mut |_| {}) else {
         section.truncate(len);
         return Some(section);
     };

@@ -32,6 +32,7 @@ import { getTour } from './registry';
 import { captureUiSnapshot, restoreUiSnapshot } from './snapshot';
 import * as storage from './storage';
 import * as telemetry from './telemetry';
+import { attachStepGate } from './step-gate';
 import { patchTourState, resetTourState, useTourStore } from './tour-store';
 import type {
   TourAbortReason,
@@ -246,58 +247,16 @@ async function goToStep(r: RunRecord, index: number): Promise<void> {
   patchTourState({ stepPhase: 'active' });
 
   if (step.gate) {
-    const cleanups: Array<() => void> = [];
-    let fired = false;
-    const fire = () => {
-      if (fired || !isCurrent()) return;
-      fired = true;
-      for (const fn of cleanups) fn();
-      // Settle delay: let the UI the action produced (panel opening, zoom)
-      // land before the spotlight moves on.
-      window.setTimeout(() => {
-        if (isCurrent()) completeStep(r, step, index, true);
-      }, 300);
-    };
-    if (step.gate.predicate) {
-      const predicate = step.gate.predicate;
-      let last = false;
-      const unsub = store.subscribe((state) => {
-        let next = false;
-        try {
-          next = predicate(state, ctx);
-        } catch (err) {
-          // Degrade to a passive Next step instead of trapping the user.
-          console.warn('[tours] step gate predicate threw:', err);
-          unsub();
-          telemetry.trackStepBroken(r.def.id, step.id, index, step.anchor, 'predicate-error');
-          if (isCurrent()) patchTourState({ gateBroken: true });
-          return;
-        }
-        if (next && !last) fire();
-        last = next;
-      });
-      cleanups.push(unsub);
-    }
-    if (step.gate.event) {
-      const evt = step.gate.event;
-      const wantedKind = step.gate.eventKind;
-      const onEvent = (e: Event) => {
-        if (wantedKind !== undefined) {
-          const kind = (e as CustomEvent<{ kind?: string } | undefined>).detail?.kind;
-          if (kind !== wantedKind) return;
-        }
-        fire();
-      };
-      window.addEventListener(evt, onEvent);
-      cleanups.push(() => window.removeEventListener(evt, onEvent));
-    }
-    const hintTimer = window.setTimeout(() => {
-      if (isCurrent()) patchTourState({ hintVisible: true });
-    }, step.gate.hintAfterMs ?? 15_000);
-    cleanups.push(() => window.clearTimeout(hintTimer));
-    r.teardownStep = () => {
-      for (const fn of cleanups) fn();
-    };
+    r.teardownStep = attachStepGate({
+      store,
+      tourId: r.def.id,
+      step,
+      gate: step.gate,
+      index,
+      ctx,
+      isCurrent,
+      onComplete: () => completeStep(r, step, index, true),
+    });
   }
 }
 

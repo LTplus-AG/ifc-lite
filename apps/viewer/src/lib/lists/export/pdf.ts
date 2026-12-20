@@ -4,7 +4,7 @@
 
 import type { CellValue } from '@ifc-lite/lists';
 import { toStandardFontText } from '@/lib/document/standard-font-text';
-import { displayCell, groupHeaderLabel, totalsRowCells, type ExportModel } from './model';
+import { displayCell, exportMetadata, groupHeaderLabel, totalsRowCells, type ExportModel } from './model';
 
 /** Quality tabular PDF report: title + meta, dark header, grouped sections
  *  (bold group rows carrying per-group count + subtotals), right-aligned
@@ -26,7 +26,8 @@ export async function toPdf(model: ExportModel): Promise<Blob> {
   doc.setFont('helvetica', 'bold'); doc.setFontSize(14);
   doc.text(pdfText(model.title || 'List'), 40, 42);
   doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.setTextColor(130);
-  doc.text(pdfText(`${model.totals.count.toLocaleString()} elements · ${model.generatedAt}`), 40, 58);
+  const metadata: string[] = doc.splitTextToSize(pdfText(exportMetadata(model)), doc.internal.pageSize.getWidth() - 80);
+  doc.text(metadata, 40, 58);
   doc.setTextColor(0);
 
   const head = [cols.map((c) => pdfText(c.label))];
@@ -41,7 +42,7 @@ export async function toPdf(model: ExportModel): Promise<Blob> {
     for (const g of model.groups) {
       body.push(model.columns.map((c, i) => ({
         content: pdfText(i === 0 ? groupHeaderLabel(g) : (c.summed ? displayCell(g.sums[c.id]) : '')),
-        styles: { fontStyle: 'bold', fillColor: [226, 232, 240] as unknown as number[] },
+        styles: { fontStyle: 'bold', fillColor: [226, 232, 240] },
       })));
       for (const r of g.rows) body.push(model.columns.map((_, i) => cell(r, i)));
     }
@@ -60,7 +61,7 @@ export async function toPdf(model: ExportModel): Promise<Blob> {
     head,
     body,
     foot,
-    startY: 72,
+    startY: 72 + (metadata.length - 1) * 11,
     margin: { left: 40, right: 40, top: 70, bottom: 40 },
     styles: { fontSize: 8, cellPadding: 3, overflow: 'ellipsize', lineColor: [226, 232, 240], lineWidth: 0.5 },
     headStyles: { fillColor: [51, 65, 85], textColor: 255, fontStyle: 'bold' },

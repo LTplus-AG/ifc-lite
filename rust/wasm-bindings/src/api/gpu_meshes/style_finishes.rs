@@ -89,6 +89,7 @@ impl<'a> BatchFinishes<'a> {
     pub(super) fn for_source(&self, source: StyleSource) -> Option<SpecularMaterial> {
         self.join.as_ref()?.finish_for_source(source)
     }
+
 }
 
 /// Entry `i` of a [`BatchFinishes::for_sources`] result (empty means none).

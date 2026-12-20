@@ -123,6 +123,9 @@ describe('unbounded external storage primitives', () => {
     boundary.finalize();
     assert.equal(boundary.lookupOne(50).length, 8202, 'lookupOne must return matches straddling page 0 -> page 1 -> page 2');
     assert.equal(boundary.lookupSortedKeys(Uint32Array.from([50])).vals.length, 8202);
+    // #13165: an inverse fan-out spanning pages must stop before building an unbounded worker reply.
+    assert.throws(() => boundary.lookupSortedKeys(Uint32Array.of(50), 8201), /budget/);
+    assert.equal(boundary.lookupSortedKeys(Uint32Array.of(50), 8202).vals.length, 8202);
 
     // Corrupt truncated SST must throw on loadExisting instead of reading zeroed garbage.
     const shortSst = new MemSyncHandle();
@@ -446,6 +449,25 @@ describe('unbounded external storage primitives', () => {
     assert.equal(tbl.findFirstKeyForValue(0x1_0000_0000), null);
   });
 
+  it('requires confirmed persistence for automatic loads even with ample origin quota (#13165)', async () => {
+    const env = {
+      hasOpfsDirectory: () => true,
+      estimateStorage: async () => ({ quota: 80 * 2 ** 30, usage: 0 }),
+      probeSyncAccessHandle: async () => true,
+    };
+    const limit = 2 ** 31;
+    assert.equal((await checkUnboundedStorageSupport(limit - 1, env)).supported, true);
+    for (const ensurePersistent of [undefined, async () => false, async () => { throw new Error('blocked'); }]) {
+      const result = await checkUnboundedStorageSupport(limit, { ...env, ensurePersistent });
+      assert.equal(result.supported, false);
+      assert.equal(result.reason, 'persistence-unavailable');
+      assert.match(result.message!, /Incognito/);
+    }
+    assert.equal((await checkUnboundedStorageSupport(limit, {
+      ...env, ensurePersistent: async () => true,
+    })).supported, true);
+  });
+
   it('opfs-quota-guard refuses missing OPFS, Incognito RAM quotas, and insufficient disk space', async () => {
     const GiB = 1024 ** 3;
     const MiB = 1024 ** 2;
@@ -500,6 +522,7 @@ describe('unbounded external storage primitives', () => {
     assert.equal(noSyncHandle.reason, 'sync-access-unsupported');
 
     const ok = await checkUnboundedStorageSupport(10 * GiB, {
+      ensurePersistent: async () => true,
       hasOpfsDirectory: () => true,
       estimateStorage: async () => ({ quota: 40 * GiB, usage: 1 * GiB }),
       probeSyncAccessHandle: async () => true,

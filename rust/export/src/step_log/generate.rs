@@ -23,9 +23,9 @@ use super::cow::{next_occurrence, ReuseByName, SourceSets};
 use super::enumerated::enumerated_tokens;
 use super::jsval::{to_step_real, JsVal};
 use super::ledger::Kind;
+use super::live_members::current_set_name;
 use super::nominal::serialize_nominal_value_with_override;
 use super::pass::Pass;
-use super::readers;
 use super::units::{find_length_unit_reference, normalize_map_unit_name};
 use super::values::Unwritable;
 
@@ -144,7 +144,7 @@ fn source_global_id(pass: &Pass<'_, '_>, id: u32) -> Option<String> {
 fn unit_token(pass: &Pass<'_, '_>, unit: Option<&str>) -> String {
     let Some(unit) = unit.filter(|u| !u.is_empty()) else { return "$".to_string() };
     let preferred = normalize_map_unit_name(unit);
-    find_length_unit_reference(&preferred, pass.src, &|id| pass.is_deleted(id))
+    find_length_unit_reference(&preferred, pass)
         .map_or_else(|| "$".to_string(), |id| format!("#{id}"))
 }
 
@@ -278,7 +278,7 @@ fn resolve_owned(pass: &Pass<'_, '_>, original: &[u32], affected: &[String], rep
     let mut resolved = Vec::new();
     let mut used: HashSet<&str> = HashSet::new();
     for &set in original {
-        let name = pass.src.line(set).and_then(|l| readers::property_set_name(&l)).filter(|n| !n.is_empty());
+        let name = current_set_name(pass, set).filter(|n| !n.is_empty());
         if let Some(name) = name.filter(|n| affected.contains(n)) {
             if let Some((n, id)) = replacements.iter().find(|(n, _)| *n == name) {
                 resolved.push(*id);

@@ -13,6 +13,7 @@ import type { PropertySet, QuantitySet } from '@ifc-lite/data';
 import { purgeEntityHistory } from './indexed-mutation-history.js';
 import type { ForgottenEntityOverlay } from './mutable-overlay-state.js';
 import type { NewEntityMap } from './new-entity-map.js';
+import { snapshotAttributeValue } from './snapshot-attribute-value.js';
 import {
   generateMutationId,
   type AttributeMutation, type EntityTypeMutation, type IfcAttributeValue,
@@ -71,23 +72,27 @@ export function writePositionalAttributeOverlay(
     entityMap = new Map();
     ctx.positionalAttrMutations.set(entityId, entityMap);
   }
+  const stored = snapshotAttributeValue(value);
   const oldValue = entityMap.has(index) ? entityMap.get(index)! : null;
-  entityMap.set(index, value);
+  entityMap.set(index, stored);
   ctx.indexAttributeOverride(entityId);
   ctx.markOverlayChanged(entityId);
 
-  const mutation: Mutation = {
-    id: generateMutationId(),
+  const id = generateMutationId();
+  const timestamp = Date.now();
+  // Each caller gets its own snapshots so the returned mutation and the journal entry never alias.
+  const record = (): Mutation => ({
+    id,
     type: 'UPDATE_POSITIONAL_ATTRIBUTE',
-    timestamp: Date.now(),
+    timestamp,
     modelId: ctx.modelId,
     entityId,
     attributeName: `@${index}`,
-    oldValue: oldValue as PropertyValue,
-    newValue: value as PropertyValue,
-  };
-  if (!skipHistory) ctx.mutationHistory.push(mutation);
-  return mutation;
+    oldValue: snapshotAttributeValue(oldValue) as PropertyValue,
+    newValue: snapshotAttributeValue(stored) as PropertyValue,
+  });
+  if (!skipHistory) ctx.mutationHistory.push(record());
+  return record();
 }
 
 /** Validate and record an in-place IFC class retype mutation for an entity. */
@@ -141,7 +146,7 @@ export function writeEntityTypeOverlay(
 }
 
 /** Stash and purge all live overlay entries for a created-then-deleted entity. */
-export function stashAndPurgeEntityOverlay(ctx: EntityOverlayStateRefs, expressId: number): void {
+function stashAndPurgeEntityOverlay(ctx: EntityOverlayStateRefs, expressId: number): void {
   const stash: ForgottenEntityOverlay = {
     propertyEntries: [],
     quantityEntries: [],

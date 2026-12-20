@@ -30,7 +30,7 @@ const buttonVariants = cva(
         default: 'h-9 px-4 py-2',
         sm: 'h-8 rounded-md px-3 text-xs',
         lg: 'h-10 rounded-md px-8',
-        // 36/32/28 px — all already at or above the WCAG 2.2 2.5.8 24x24 CSS
+        // 36/32/28/24 px — all already at or above the WCAG 2.2 2.5.8 24x24 CSS
         // px minimum, so no hit-slop belongs HERE (#5826 review round): a
         // uniform pseudo-element on every icon button overlapped adjacent
         // toolbar buttons spaced by `gap-1` (measured — `elementFromPoint` at
@@ -43,6 +43,8 @@ const buttonVariants = cva(
         icon: 'h-9 w-9',
         'icon-sm': 'h-8 w-8',
         'icon-xs': 'h-7 w-7',
+        // 24 px, the 2.5.8 minimum itself: the clear or close button inside a row.
+        'icon-2xs': 'h-6 w-6 [&_svg]:size-3.5',
         // One option of a compact inline mode switch inside a bordered
         // `p-0.5` track (#8802 R5), paired with `variant="toggle"`.
         segment: 'h-auto rounded px-2 py-0.5 text-2xs',

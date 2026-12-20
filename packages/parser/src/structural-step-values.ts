@@ -13,9 +13,7 @@
  */
 
 import { getReference } from './attribute-helpers.js';
-import type { EntityExtractor } from './entity-extractor.js';
-import type { IfcDataStore } from './columnar-parser.js';
-import { getAttributeNamesForSchema, normalizeIfcTypeName } from './ifc-schema.js';
+import { getAttributeNamesForSchema } from './ifc-schema.js';
 
 /**
  * Unwrap a STEP typed value. `EntityExtractor` returns `IFCFORCEMEASURE(-100.)`
@@ -129,34 +127,11 @@ export interface RawEntity {
   /**
    * Canonical EXPRESS PascalCase. STEP stores type names uppercase, and the
    * house rule is that a user-facing surface carries the exact EXPRESS name,
-   * so the raw `IFCSTRUCTURALCURVEMEMBER` is normalized once here rather than
+   * so the raw `IFCSTRUCTURALCURVEMEMBER` is normalized once on read rather than
    * at each of the six places that build a public record from it.
    */
   type: string;
   attrs: unknown[];
   /** Attribute 0 for an IfcRoot descendant; '' when absent or unreadable. */
   globalId: string;
-}
-
-export function readEntities(
-  extractor: EntityExtractor,
-  store: IfcDataStore,
-  expressIds: readonly number[],
-): RawEntity[] {
-  const out: RawEntity[] = [];
-  for (const expressId of expressIds) {
-    // @raw-entity-enumeration-ok the caller supplies source ids; this lookup locates each STEP byte span for decoding
-    const ref = store.entityIndex.byId.get(expressId);
-    if (!ref) continue;
-    const entity = extractor.extractEntity(ref);
-    if (!entity) continue;
-    const attrs = entity.attributes || [];
-    out.push({
-      expressId,
-      type: normalizeIfcTypeName(entity.type),
-      attrs,
-      globalId: asString(attrs[0]) ?? '',
-    });
-  }
-  return out;
 }

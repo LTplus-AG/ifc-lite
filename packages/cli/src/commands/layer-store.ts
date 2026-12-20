@@ -45,7 +45,7 @@ function writeFileAtomic(path: string, text: string): void {
 
 // Ref shapes are owned by the shared merge flow (`@ifc-lite/merge`
 // ref-flow.ts) so the CLI store and the registry store cannot drift.
-export type { RefEntry, RefPolicy } from '@ifc-lite/merge';
+export type { RefEntry } from '@ifc-lite/merge';
 
 export interface RefsFile {
   refs: Record<string, RefEntry>;
@@ -129,7 +129,7 @@ export function readRefs(store: LayerStore): RefsFile {
   return { refs: refs as Record<string, RefEntry> };
 }
 
-export function writeRefs(store: LayerStore, refs: RefsFile): void {
+function writeRefs(store: LayerStore, refs: RefsFile): void {
   mkdirSync(store.dir, { recursive: true });
   writeFileAtomic(refsPath(store), `${JSON.stringify(refs, null, 2)}\n`);
 }
@@ -174,7 +174,7 @@ export function storeLayer(store: LayerStore, file: IfcxFile): string {
   return id;
 }
 
-export function hasLayer(store: LayerStore, layerId: string): boolean {
+function hasLayer(store: LayerStore, layerId: string): boolean {
   return existsSync(join(layersDir(store), `${hexOf(layerId)}.ifcx`));
 }
 
@@ -275,7 +275,7 @@ export function deleteDraft(store: LayerStore): void {
 // IFCX file helpers + side resolution
 // ---------------------------------------------------------------------------
 
-export function parseIfcxJson(text: string, label: string): IfcxFile {
+function parseIfcxJson(text: string, label: string): IfcxFile {
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);

@@ -7,3 +7,4 @@ export { de } from './de.js';
 export { fr } from './fr.js';
 export { it } from './it.js';
 export { ru } from './ru.js';
+export type { IDSAuditMessageKey } from './audit-en.js';

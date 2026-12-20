@@ -268,13 +268,158 @@ fn generated_quantity_arity_matches_the_declared_schema() {
 fn logs_both_writers_refuse_are_refused_with_the_shared_message() {
     let fx = fixture();
     assert!(!fx.refused_by_both_cases.is_empty(), "the fixture must carry refusedByBothCases");
+    let mut failures = Vec::new();
     for case in &fx.refused_by_both_cases {
         let content = format!("{}\n", fx.sources[&case.source].join("\n"));
         let log = MutationLog::from_json(&case.log.to_string()).expect("log parses");
         let mut out = Vec::new();
-        let err = export_step_with_log_to_writer(content.as_bytes(), &StepOptions::default(), &log, &mut out)
-            .expect_err(&case.name);
-        assert!(out.is_empty(), "{}: nothing is written", case.name);
-        assert!(err.to_string().contains(&case.error), "{}: {err}", case.name);
+        match export_step_with_log_to_writer(content.as_bytes(), &StepOptions::default(), &log, &mut out) {
+            Err(err) if out.is_empty() && err.to_string().contains(&case.error) => {}
+            Err(err) => failures.push(format!("{}: {err} after writing {} bytes", case.name, out.len())),
+            Ok(_) => failures.push(format!("{}: expected refusal, wrote {} bytes", case.name, out.len())),
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// #13362 code review round 21 finding 5: deleting a property set and recreating
+/// it under the same name keeps the source GlobalIds while blocking member,
+/// unit, enumeration, and unwritable-edit reuse from the deleted set.
+#[test]
+fn delete_and_recreate_property_set_blocks_deleted_member_unit_and_enum_reuse_13362() {
+    let source = "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n\
+#8=IFCWALL('0OSuGGYUFyIf0LtE29OSuH',$,'Wall A',$,$,$,$,$,$);\n\
+#20=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);\n\
+#30=IFCPROPERTYSINGLEVALUE('A',$,IFCLENGTHMEASURE(10.),#20);\n\
+#31=IFCPROPERTYENUMERATION('States',(IFCLABEL('NEW'),IFCLABEL('OLD')),$);\n\
+#32=IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('NEW')),#31);\n\
+#33=IFCPROPERTYSET('1ownSetGlobalId0000001',$,'Pset_Own',$,(#30,#32));\n\
+#34=IFCRELDEFINESBYPROPERTIES('1ownRelGlobalId0000001',$,$,$,(#8),#33);\n\
+ENDSEC;\nEND-ISO-10303-21;\n";
+
+    let log = MutationLog::from_json(
+        r#"{"mutations":[
+            {"type":"DELETE_PROPERTY_SET","entityId":8,"psetName":"Pset_Own"},
+            {"type":"CREATE_PROPERTY_SET","entityId":8,"psetName":"Pset_Own","newValue":[
+                {"name":"A","value":42,"type":1},
+                {"name":"Status","value":"NEW","type":5}
+            ]}
+        ]}"#,
+    )
+    .expect("log parses");
+    let (out, _) = export_step_with_log(source.as_bytes(), &StepOptions::default(), &log).expect("export succeeds");
+    assert!(out.contains("IFCPROPERTYSET('1ownSetGlobalId0000001',$,'Pset_Own',$,("), "{out}");
+    assert!(out.contains("IFCRELDEFINESBYPROPERTIES('1ownRelGlobalId0000001',$,$,$,(#8),"), "{out}");
+    assert!(out.contains("=IFCPROPERTYSINGLEVALUE('A',$,IFCREAL(42.),$);"), "{out}");
+    assert!(!out.contains("#20);"), "{out}");
+    assert!(out.contains("=IFCPROPERTYSINGLEVALUE('Status',$,IFCLABEL('NEW'),$);"), "{out}");
+    assert!(!out.contains("IFCPROPERTYENUMERATEDVALUE('Status'"), "{out}");
+    assert!(!out.contains("#30=") && !out.contains("#32="), "{out}");
+
+    let unwritable_deleted = MutationLog::from_json(
+        r#"{"mutations":[
+            {"type":"UPDATE_POSITIONAL_ATTRIBUTE","entityId":30,"attributeName":"@2","newValue":{"typed":{"type":"IFC;BAD","value":1}}},
+            {"type":"DELETE_PROPERTY_SET","entityId":8,"psetName":"Pset_Own"},
+            {"type":"CREATE_PROPERTY_SET","entityId":8,"psetName":"Pset_Own","newValue":[
+                {"name":"A","value":42,"type":1}
+            ]}
+        ]}"#,
+    )
+    .expect("unwritable log parses");
+    let (out2, _) = export_step_with_log(source.as_bytes(), &StepOptions::default(), &unwritable_deleted)
+        .expect("deleted member unwritable edit must not refuse export");
+    assert!(out2.contains("=IFCPROPERTYSINGLEVALUE('A',$,IFCREAL(42.),$);"), "{out2}");
+    assert!(!out2.contains("#20);"), "{out2}");
+}
+
+/// #13362 code review round 22 finding 2: a deleted-then-recreated property set
+/// keeps refusing set-level unwritable edits (e.g. `HasProperties` `@4`) while
+/// still skipping member-level unwritable edits (even on `@0` Name).
+#[test]
+fn delete_and_recreate_property_set_refuses_unwritable_set_line_edit_13362() {
+    let source = "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n\
+#8=IFCWALL('0OSuGGYUFyIf0LtE29OSuH',$,'Wall A',$,$,$,$,$,$);\n\
+#20=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);\n\
+#30=IFCPROPERTYSINGLEVALUE('A',$,IFCLENGTHMEASURE(10.),#20);\n\
+#31=IFCPROPERTYENUMERATION('States',(IFCLABEL('NEW'),IFCLABEL('OLD')),$);\n\
+#32=IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('NEW')),#31);\n\
+#33=IFCPROPERTYSET('1ownSetGlobalId0000001',$,'Pset_Own',$,(#30,#32));\n\
+#34=IFCRELDEFINESBYPROPERTIES('1ownRelGlobalId0000001',$,$,$,(#8),#33);\n\
+ENDSEC;\nEND-ISO-10303-21;\n";
+
+    // Case 1: Set-level unwritable edit (`@4`) on #33 + DELETE_PROPERTY_SET + CREATE_PROPERTY_SET must refuse.
+    let set_unwritable = MutationLog::from_json(
+        r#"{"mutations":[
+            {"type":"UPDATE_POSITIONAL_ATTRIBUTE","entityId":33,"attributeName":"@4","newValue":{"typed":{"type":"IFC;BAD","value":1}}},
+            {"type":"DELETE_PROPERTY_SET","entityId":8,"psetName":"Pset_Own"},
+            {"type":"CREATE_PROPERTY_SET","entityId":8,"psetName":"Pset_Own","newValue":[
+                {"name":"A","value":42,"type":1}
+            ]}
+        ]}"#,
+    )
+    .expect("set-level unwritable log parses");
+    let err = export_step_with_log(source.as_bytes(), &StepOptions::default(), &set_unwritable)
+        .expect_err("set-level unwritable edit on deleted+recreated set must refuse export");
+    assert!(err.to_string().contains("Cannot write \"IFC;BAD\" as a STEP type name"), "{err}");
+
+    // Case 2: Member-level `@0` Name unwritable edit on #30 + DELETE_PROPERTY_SET + CREATE_PROPERTY_SET still succeeds.
+    let member_name_unwritable = MutationLog::from_json(
+        r#"{"mutations":[
+            {"type":"UPDATE_POSITIONAL_ATTRIBUTE","entityId":30,"attributeName":"@0","newValue":{"typed":{"type":"IFC;BAD","value":1}}},
+            {"type":"DELETE_PROPERTY_SET","entityId":8,"psetName":"Pset_Own"},
+            {"type":"CREATE_PROPERTY_SET","entityId":8,"psetName":"Pset_Own","newValue":[
+                {"name":"A","value":42,"type":1}
+            ]}
+        ]}"#,
+    )
+    .expect("member-name unwritable log parses");
+    let (out, _) = export_step_with_log(source.as_bytes(), &StepOptions::default(), &member_name_unwritable)
+        .expect("deleted member @0 unwritable edit must not refuse export");
+    assert!(out.contains("=IFCPROPERTYSINGLEVALUE('A',$,IFCREAL(42.),$);"), "{out}");
+    assert!(!out.contains("#20);"), "{out}");
+
+    // Case 3: Set-level unwritable edit (`@4`) on #33 + DELETE_PROPERTY_SET without recreate withholds #33 cleanly.
+    let delete_only = MutationLog::from_json(
+        r#"{"mutations":[
+            {"type":"UPDATE_POSITIONAL_ATTRIBUTE","entityId":33,"attributeName":"@4","newValue":{"typed":{"type":"IFC;BAD","value":1}}},
+            {"type":"DELETE_PROPERTY_SET","entityId":8,"psetName":"Pset_Own"}
+        ]}"#,
+    )
+    .expect("delete-only log parses");
+    let (out_del, _) = export_step_with_log(source.as_bytes(), &StepOptions::default(), &delete_only)
+        .expect("delete without recreate withholds set without error");
+    assert!(!out_del.contains("#33="), "{out_del}");
+}
+
+/// #13362 code review round 23 nit 2: conflicting same-named property sets on
+/// one host keep refusing a set-level unwritable edit (`@4`) when deleted then
+/// recreated.
+#[test]
+fn delete_and_recreate_conflicting_property_sets_refuses_unwritable_set_line_edit_13362() {
+    let source = "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n\
+#8=IFCWALL('0OSuGGYUFyIf0LtE29OSuH',$,'Wall A',$,$,$,$,$,$);\n\
+#20=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);\n\
+#30=IFCPROPERTYSINGLEVALUE('A',$,IFCLENGTHMEASURE(10.),#20);\n\
+#33=IFCPROPERTYSET('1ownSetGlobalId0000001',$,'Pset_Own',$,(#30));\n\
+#34=IFCRELDEFINESBYPROPERTIES('1ownRelGlobalId0000001',$,$,$,(#8),#33);\n\
+#35=IFCPROPERTYSINGLEVALUE('B',$,IFCLABEL('keep'),$);\n\
+#36=IFCPROPERTYSET('1ownSetGlobalId0000002',$,'Pset_Own',$,(#35));\n\
+#37=IFCRELDEFINESBYPROPERTIES('1ownRelGlobalId0000002',$,$,$,(#8),#36);\n\
+ENDSEC;\nEND-ISO-10303-21;\n";
+
+    for bad_set_id in [33, 36] {
+        let log = MutationLog::from_json(&format!(
+            r#"{{"mutations":[
+                {{"type":"UPDATE_POSITIONAL_ATTRIBUTE","entityId":{bad_set_id},"attributeName":"@4","newValue":{{"typed":{{"type":"IFC;BAD","value":1}}}}}},
+                {{"type":"DELETE_PROPERTY_SET","entityId":8,"psetName":"Pset_Own"}},
+                {{"type":"CREATE_PROPERTY_SET","entityId":8,"psetName":"Pset_Own","newValue":[
+                    {{"name":"A","value":42,"type":1}}
+                ]}}
+            ]}}"#
+        ))
+        .expect("conflicting set-level unwritable log parses");
+        let err = export_step_with_log(source.as_bytes(), &StepOptions::default(), &log)
+            .expect_err(&format!("set #{bad_set_id} @4 unwritable edit on conflicting deleted+recreated set must refuse export"));
+        assert!(err.to_string().contains("Cannot write \"IFC;BAD\" as a STEP type name"), "{err}");
     }
 }

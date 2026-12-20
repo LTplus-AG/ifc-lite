@@ -24,8 +24,8 @@
 
 import type { SiteContextMesh, SiteContextMeshPart } from './types.js';
 
-export type BuildingPart = 'roof' | 'wall';
-export const PART_ORDER: readonly BuildingPart[] = ['roof', 'wall'];
+type BuildingPart = 'roof' | 'wall';
+const PART_ORDER: readonly BuildingPart[] = ['roof', 'wall'];
 
 /** Welding grid for adjacency, metres. */
 const WELD = 1e-3;

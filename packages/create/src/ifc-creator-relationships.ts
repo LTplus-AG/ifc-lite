@@ -51,13 +51,13 @@ function refs(ids: readonly number[]): string {
   return ids.map((id) => `#${id}`).join(',');
 }
 
-export function emitRelAggregates(
+function emitRelAggregates(
   relatingId: number, relatedIds: readonly number[], ctx: RelationshipContext,
 ): number {
   return ctx.emit('IFCRELAGGREGATES', `'${ctx.newGlobalId()}',${ctx.ownerRef},$,$,#${relatingId},(${refs(relatedIds)})`);
 }
 
-export function emitRelContainedInSpatialStructure(
+function emitRelContainedInSpatialStructure(
   structureId: number, elementIds: readonly number[], ctx: RelationshipContext,
 ): number {
   return ctx.emit(

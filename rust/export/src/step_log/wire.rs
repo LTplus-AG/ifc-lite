@@ -149,6 +149,13 @@ pub struct LogMutation {
     pub entity_type: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub predefined_type: Option<String>,
+    /// Present when a rename/move produced or flagged this property record.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) property_rename: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) rename_removal: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) renamed_path: Option<Value>,
 }
 
 impl LogMutation {
@@ -171,6 +178,9 @@ impl LogMutation {
             attribute_name: None,
             entity_type: None,
             predefined_type: None,
+            property_rename: None,
+            rename_removal: None,
+            renamed_path: None,
         }
     }
 }

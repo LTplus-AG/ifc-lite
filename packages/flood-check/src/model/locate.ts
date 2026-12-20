@@ -35,8 +35,8 @@ import type { CandidateContext } from './candidate-base.js';
 
 export type LocateKind = 'door' | 'window' | 'opening' | 'slab-opening' | 'light-well' | 'stair' | 'ramp' | 'equipment';
 /** `lower-bound`: read from a clipped body's outer operand, which may have lost its bottom; the true level is no lower. */
-export type LevelQuality = 'exact' | 'upper-estimate' | 'lower-bound';
-export type Readability = 'none' | 'readable' | 'partial' | 'unreadable';
+type LevelQuality = 'exact' | 'upper-estimate' | 'lower-bound';
+type Readability = 'none' | 'readable' | 'partial' | 'unreadable';
 
 /** A body in map coordinates: how many solid items it has, how many were read, and the read corners. */
 export interface MapBody {
@@ -89,7 +89,7 @@ export interface Location {
 
 export const NO_BODY: MapBody = { items: 0, readable: 0, corners: [] };
 
-export function readability(b: MapBody): Readability {
+function readability(b: MapBody): Readability {
   if (b.items === 0) return 'none';
   if (b.readable === 0) return 'unreadable';
   return b.readable < b.items ? 'partial' : 'readable';
@@ -223,7 +223,7 @@ function mapBody(ctx: CandidateContext, id: number): MapBody {
 }
 
 /** The `OverallHeight` a door or window may plausibly have, metres; outside it the attribute bounds nothing. */
-export const OVERALL_HEIGHT_RANGE: readonly [number, number] = [0.1, 10];
+const OVERALL_HEIGHT_RANGE: readonly [number, number] = [0.1, 10];
 
 /** A door's or window's `OverallHeight` in metres (map vertical units), or null when it states none or an implausible one. */
 function overallHeight(ctx: CandidateContext, id: number): number | null {

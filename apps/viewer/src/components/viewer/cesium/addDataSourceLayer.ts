@@ -4,6 +4,16 @@
 
 import type { CesiumViewerLifetime } from './cesium-viewer-lifetime';
 
+// Register before attaching to the scene so even the first failed tile is
+// reported. A retired viewer must never invalidate the next study's context.
+export function watchOsmFailures(
+  tileset: Pick<import('cesium').Cesium3DTileset, 'tileFailed'>,
+  lifetime: Pick<CesiumViewerLifetime, 'onRetire'>,
+  warn: () => void,
+) {
+  lifetime.onRetire(tileset.tileFailed.addEventListener(warn));
+}
+
 /**
  * Add the selected built-in 3D context tileset to the Cesium viewer. Returns
  * the created tileset so callers can toggle its shadow casting/receiving for
@@ -14,8 +24,8 @@ import type { CesiumViewerLifetime } from './cesium-viewer-lifetime';
  * `CesiumOverlay`'s init effect, where a failure can be surfaced as a visible
  * `basemapWarning` rather than swallowed by this function's catch-all. This
  * function owns only the three sources whose failure is non-fatal-by-design
- * (a missing tileset here silently leaves the globe alone, which is the
- * existing, accepted behaviour for OSM Buildings / Google Photorealistic).
+ * (the caller surfaces missing OSM buildings so a study cannot mistake
+ * a failed load for an unobstructed site).
  */
 export async function addDataSourceLayer(
   Cesium: typeof import('cesium'),
@@ -23,6 +33,7 @@ export async function addDataSourceLayer(
   dataSource: string,
   ionToken: string,
   lifetime: CesiumViewerLifetime,
+  onOsmFailure: () => void,
 ): Promise<InstanceType<typeof import('cesium').Cesium3DTileset> | null> {
   try {
     switch (dataSource) {
@@ -44,6 +55,7 @@ export async function addDataSourceLayer(
           tileset.destroy();
           return null;
         }
+        watchOsmFailures(tileset, lifetime, onOsmFailure);
         viewer.scene.primitives.add(tileset);
         return tileset;
       }

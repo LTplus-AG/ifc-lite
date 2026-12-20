@@ -12,15 +12,16 @@
  * file (`--out`) and checks that file again to show what remains.
  */
 
+import { localModelPath } from '../model-input.js';
 import { writeFile } from 'node:fs/promises';
-import { resolve } from 'node:path';
 import { extractGeoreferencingOnDemand, parseModel } from '@ifc-lite/parser';
 import { readGeoreferencing, type GeorefCheckReport, type GeorefFixPlan } from '@ifc-lite/sdk';
 import { createHeadlessContext } from '../loader.js';
 import { fatal, printJson } from '../output.js';
 import { GeorefUsageError } from './georef-args.js';
 import { describeReport, writeFields } from './georef-doctor-format.js';
-import { assertDistinctOutput, verifySiteWrites } from './georef-doctor-verify.js';
+import { verifySiteWrites } from './georef-doctor-verify.js';
+import { isSameFile } from '../same-file.js';
 import { verifyWritten } from './georef-format.js';
 
 const SEVERITY_RANK = { error: 0, warning: 1, info: 2 } as const;
@@ -83,7 +84,7 @@ function parseDoctorArgs(args: string[], subcommand: 'check' | 'fix'): DoctorArg
   }
   if (fix && !booleans.has('--dry-run') && !single.has('--out')) throw new GeorefUsageError('georef fix writes a new file: pass --out F (or --dry-run to only show the plan)');
   const out = single.get('--out');
-  if (out !== undefined && resolve(out) === resolve(positionals[0])) {
+  if (out !== undefined && localModelPath(positionals[0]) && isSameFile(out, positionals[0])) {
     throw new GeorefUsageError('georef fix never overwrites its input: pass a different --out path');
   }
   return {
@@ -148,7 +149,8 @@ async function runFix(parsed: DoctorArgs): Promise<void> {
     : [];
   mismatches.push(...verifySiteWrites(written, plan));
   if (mismatches.length > 0) fatal(`The written file does not read back as the fixes intended; nothing was saved:\n  ${mismatches.join('\n  ')}`);
-  await assertDistinctOutput(parsed.file, parsed.out as string);
+  // Again right before writing: a link to the input may have appeared since parsing.
+  if (localModelPath(parsed.file) && isSameFile(parsed.out as string, parsed.file)) throw new GeorefUsageError('georef fix never overwrites its input: --out points to the input file');
   await writeFile(parsed.out as string, text, 'utf-8');
 
   // Check the file as written, from disk, with the same capabilities.

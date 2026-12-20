@@ -8,6 +8,7 @@
  */
 
 import type { IDSConstraint, IDSRequirement } from '../../types.js';
+import { formatAuditMessage } from '../messages.js';
 import type { IDSAuditIssue } from '../types.js';
 
 /**
@@ -39,13 +40,18 @@ export function auditRequirementCardinality(
       req.facet.type === 'partOf'
         ? '{required, prohibited}'
         : '{required, optional, prohibited}';
+    const detail = {
+      key: 'cardinalityInvalidValue',
+      value: req.cardinalityRaw,
+      expected,
+    };
     issues.push({
       severity: 'error',
       code: 'E_CARDINALITY_INVALID',
-      message: `@cardinality="${req.cardinalityRaw}" is not a valid value; expected one of ${expected}`,
+      message: formatAuditMessage('cardinalityInvalidValue', detail),
       path: `${path}.cardinality`,
       facetType: req.facet.type,
-      detail: { value: req.cardinalityRaw },
+      detail,
     });
   }
   switch (req.facet.type) {
@@ -55,20 +61,20 @@ export function auditRequirementCardinality(
         issues.push({
           severity: 'error',
           code: 'E_CARDINALITY_INVALID',
-          message:
-            'optional <property> requirement requires @dataType to be specified',
+          message: formatAuditMessage('optionalPropertyNeedsDataType'),
           path: `${path}.cardinality`,
           facetType: 'property',
+          detail: { key: 'optionalPropertyNeedsDataType' },
         });
       }
       if (req.optionality === 'prohibited' && hasDataType) {
         issues.push({
           severity: 'error',
           code: 'E_CARDINALITY_INVALID',
-          message:
-            'prohibited <property> requirement is incompatible with @dataType',
+          message: formatAuditMessage('prohibitedPropertyWithDataType'),
           path: `${path}.cardinality`,
           facetType: 'property',
+          detail: { key: 'prohibitedPropertyWithDataType' },
         });
       }
       break;
@@ -81,10 +87,10 @@ export function auditRequirementCardinality(
           issues.push({
             severity: 'error',
             code: 'E_CARDINALITY_INVALID',
-            message:
-              'optional <material> requirement must specify a non-empty <value> constraint',
+            message: formatAuditMessage('optionalMaterialNeedsValue'),
             path: `${path}.cardinality`,
             facetType: 'material',
+            detail: { key: 'optionalMaterialNeedsValue' },
           });
         }
       }
@@ -101,10 +107,10 @@ export function auditRequirementCardinality(
           issues.push({
             severity: 'error',
             code: 'E_CARDINALITY_INVALID',
-            message:
-              'optional <classification> requirement must specify <system> or <value>',
+            message: formatAuditMessage('optionalClassificationNeedsConstraint'),
             path: `${path}.cardinality`,
             facetType: 'classification',
+            detail: { key: 'optionalClassificationNeedsConstraint' },
           });
         }
       }
@@ -119,10 +125,10 @@ export function auditRequirementCardinality(
         issues.push({
           severity: 'error',
           code: 'E_CARDINALITY_INVALID',
-          message:
-            '<partOf> cardinality="optional" is invalid; only required or prohibited (ids:simpleCardinality)',
+          message: formatAuditMessage('partOfOptionalInvalid'),
           path: `${path}.cardinality`,
           facetType: 'partOf',
+          detail: { key: 'partOfOptionalInvalid' },
         });
       }
       break;

@@ -34,8 +34,11 @@ import { writeFileSync } from 'fs';
 import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
 import { buildPublishResult } from './lib/npm-publish-result.mjs';
+import { npmPublishArgs } from './release-param-runtime.mjs';
 
 const rootDir = join(dirname(fileURLToPath(import.meta.url)), '..');
+// A rejected continuation must stop both registries before either step runs.
+const npmArgs = npmPublishArgs({ root: rootDir, env: process.env });
 
 /** The two halves, in the order their output reads best. npm first: it is the
  *  primary distribution channel and the one whose log the release action parses
@@ -44,7 +47,7 @@ const STEPS = [
   // `record`: tee this half's output and write what it published/failed to
   // $NPM_PUBLISH_RESULT_FILE, which release.yml hands to verify-npm-publish.js
   // so a failed publish fails the verifier at once (scripts/lib/npm-publish-result.mjs).
-  { name: 'npm', script: 'release:npm', record: process.env.NPM_PUBLISH_RESULT_FILE || null, parse: true },
+  { name: 'npm', script: npmArgs.join(' '), record: process.env.NPM_PUBLISH_RESULT_FILE || null, parse: true },
   // `check:rust-semver` (issue #3216) is the crates.io half's precondition, not
   // the release's. The Cargo version is derived from the highest npm package
   // version, so a change that is additive in TypeScript and breaking in Rust
@@ -84,10 +87,10 @@ function writeRecord(step, record, summary) {
  * release action still reads the same log while this script parses it. stdout
  * and stderr stay separate streams on our side too.
  */
-function runTee(script) {
+function runTee(args) {
   return new Promise((resolve) => {
     const chunks = [];
-    const child = spawn('pnpm', [script], {
+    const child = spawn('pnpm', args, {
       cwd: rootDir,
       stdio: ['inherit', 'pipe', 'pipe'],
       shell: process.platform === 'win32',
@@ -132,7 +135,7 @@ for (const step of STEPS) {
   }
   console.log(`\n▶️  release: ${step.name} (pnpm ${step.script})`);
   const result = step.parse
-    ? await runTee(step.script)
+    ? await runTee(npmArgs)
     : spawnSync('pnpm', [step.script], {
         cwd: rootDir,
         stdio: 'inherit',

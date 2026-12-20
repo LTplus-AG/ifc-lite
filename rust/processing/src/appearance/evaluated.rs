@@ -8,7 +8,7 @@ use super::{evaluated_source, source::Source, *};
 // cloned Body or layer carries file-supplied attributes, so a `*` there must
 // serialize rather than reach a panic arm.
 use super::authored::wire;
-use ifc_lite_core::{AttributeValue as A, DecodedEntity};
+use ifc_lite_core::{slot, AttributeValue as A, DecodedEntity};
 use rustc_hash::FxHashMap;
 use std::sync::Arc;
 
@@ -88,46 +88,8 @@ pub(super) fn prepare(bytes: &[u8], request: &AppearanceRequest, source: &mut So
             }
             normalized.request.product_ids.push(product_id); continue;
         }
-        let candidate=(|| {
-            let opening_edits=super::evaluated_openings::prepare(source,product_id,
-                styles.void_index.get(&product_id).map_or(&[],Vec::as_slice),&exclusive)?;
-            if matches!(request.mapping,Mapping::ExistingUv {..}) { return Err("Evaluated occurrence conversion requires a new planar or box mapping".into()); }
-            let (product, body)=evaluated_source::body(source,product_id)?;
-            let layers=super::evaluated_replacement::layers(source,body.id)?;
-            // One explicit local-frame evaluation supplies both the authored
-            // replacement and its placement-independent fingerprint (#4550).
-            // Re-evaluating the same CSG surface solely for identity would
-            // double the opt-in appearance planner's dominant work.
-            let mut meshes=canonical::produce_evaluated(source,product_id,&textures,Some(&styles))?;
-            if meshes.len()!=1 { return Err("Evaluated appearance currently requires one unambiguous source surface".into()); }
-            let mesh=meshes.remove(0);
-            if mesh.texture.is_some() || mesh.uvs.is_some() { return Err("Evaluated conversion of textured source surfaces is not supported yet".into()); }
-            let old_item=mesh.geometry_item_id.ok_or("Missing evaluated source item provenance")?;
-            evaluated_source::validate_style_tree(source,&body,old_item)?;
-            let surface=evaluated_source::surface_styles(source,old_item)?;
-            if mesh.positions.len()%3!=0 || mesh.normals.len()!=mesh.positions.len() || mesh.indices.len()%3!=0 || mesh.positions.is_empty()
-                || mesh.indices.is_empty() || mesh.positions.iter().chain(&mesh.normals).chain(&mesh.color).any(|n|!n.is_finite())
-                || mesh.origin.iter().any(|n|!n.is_finite())
-                || mesh.indices.iter().any(|&i|i as usize>=mesh.positions.len()/3) {
-                return Err("Canonical source geometry is invalid".into());
-            }
-            budget.reserve(mesh.positions.len()/3,mesh.indices.len()/3,0)?;
-            let removed=super::evaluated_openings::removed_meshes(source,
-                styles.void_index.get(&product_id).map_or(&[],Vec::as_slice),
-                &opening_edits,&textures,&styles,&mut budget)?;
-            let points=evaluated_source::local_points(source,&product,&mesh)?;
-            // The explicit local frame and the normal target frame can round
-            // equivalent f64 world corners through different f32 values. Use
-            // the existing per-corner cast bound for that representation-only
-            // difference, with or without opening edits.
-            let rounding_bounds=Some(super::evaluated_precision::local_cast_bounds(
-                &points,source.decoder.length_unit_scale())?);
-            let fingerprint=super::evaluated_mask::fingerprint(product.get_string(0).ok_or("Product has no GlobalId")?,
-                &points,source.decoder.length_unit_scale(),&mesh.indices)?;
-            let partition=masks.get(&product_id).map(|mask|super::evaluated_mask::partition(mask,&fingerprint,&mesh.indices)).transpose()?.flatten();
-            Ok(Candidate {old_items:source::refs(body.get(3))?,body:body.clone(),points,mesh,old_item,surface,opening_edits,layers,rounding_bounds,removed,fingerprint,partition})
-        })();
-        let Candidate {mut body,points,mesh,old_item,surface,old_items,opening_edits,layers,rounding_bounds,removed,fingerprint,partition}=match candidate {
+        let ctx=CandidateContext {request,textures:&textures,styles:&styles,exclusive:&exclusive,masks:&masks};
+        let Candidate {mut body,points,mesh,old_item,surface,old_items,opening_edits,layers,rounding_bounds,removed,fingerprint,partition}=match evaluate_candidate(&ctx,source,product_id,&mut budget) {
             Ok(value)=>value,
             Err(reason)=> {
                 if budget.exhausted { return Err(budget::BUDGET_ERROR.into()); }
@@ -180,26 +142,7 @@ pub(super) fn prepare(bytes: &[u8], request: &AppearanceRequest, source: &mut So
         // Every authored face set must reproduce its share of the source
         // corners exactly, with the source colour and material retained.
         let target=canonical::produce(source,product_id,&textures,Some(&styles))?;
-        let expected:Vec<(u32,&[u32])>=match (&partition,retained) {
-            (None,None)=>vec![(item,&mesh.indices)],
-            (Some(p),Some((retained_item,_)))=>vec![(item,&p.masked),(retained_item,&p.retained)],
-            _=>return Err("Face mask split bookkeeping is inconsistent".into()),
-        };
-        if target.len()!=expected.len() { return Err("Evaluated replacement changed canonical submesh count".into()); }
-        for (face,corners) in expected {
-            let target=target.iter().find(|m|m.geometry_item_id==Some(face)).ok_or("Evaluated replacement lost an authored face set")?;
-            if corners.len()!=target.indices.len() || mesh.color!=target.color || mesh.material_name!=target.material_name {
-                return Err("Evaluated replacement changed source appearance or triangle count".into());
-            }
-            for (&a,&b) in corners.iter().zip(&target.indices) {
-                let before=canonical::corner_position(&mesh.positions,a)?;
-                let after=canonical::corner_position(&target.positions,b)?;
-                let equivalent=if let Some(bounds)=&rounding_bounds {
-                    super::evaluated_precision::same_corner(before,mesh.origin,after,target.origin,bounds[a as usize])
-                } else {(0..3).all(|axis|f64::from(before[axis])+mesh.origin[axis]==f64::from(after[axis])+target.origin[axis])};
-                if !equivalent {return Err("Evaluated replacement exceeds its canonical coordinate precision contract".into());}
-            }
-        }
+        verify_replacement_geometry(&mesh,&target,partition.as_ref(),item,retained,rounding_bounds.as_deref())?;
         normalized.request.next_express_id=plan.next_available_express_id;
         normalized.request.product_ids.push(product_id);
         let context=source.context.as_ref().ok_or("Missing canonical source frame")?;
@@ -213,6 +156,90 @@ pub(super) fn prepare(bytes: &[u8], request: &AppearanceRequest, source: &mut So
             source_removed_meshes:removed }});
     }
     Ok(normalized)
+}
+
+struct CandidateContext<'a> {
+    request: &'a AppearanceRequest,
+    textures: &'a Arc<FxHashMap<u32, ifc_lite_geometry::ResolvedTextureMap>>,
+    styles: &'a super::owned_context::Styles,
+    exclusive: &'a BTreeSet<u32>,
+    masks: &'a BTreeMap<u32, &'a FaceMask>,
+}
+
+fn evaluate_candidate(
+    ctx: &CandidateContext<'_>,
+    source: &mut Source<'_>,
+    product_id: u32,
+    budget: &mut budget::PlanBudget,
+) -> Result<Candidate, String> {
+    let opening_edits=super::evaluated_openings::prepare(source,product_id,
+        ctx.styles.void_index.get(&product_id).map_or(&[],Vec::as_slice),ctx.exclusive)?;
+    if matches!(ctx.request.mapping,Mapping::ExistingUv {..}) { return Err("Evaluated occurrence conversion requires a new planar or box mapping".into()); }
+    let (product, body)=evaluated_source::body(source,product_id)?;
+    let layers=super::evaluated_replacement::layers(source,body.id)?;
+    // One explicit local-frame evaluation supplies both the authored
+    // replacement and its placement-independent fingerprint (#4550).
+    // Re-evaluating the same CSG surface solely for identity would
+    // double the opt-in appearance planner's dominant work.
+    let mut meshes=canonical::produce_evaluated(source,product_id,ctx.textures,Some(ctx.styles))?;
+    if meshes.len()!=1 { return Err("Evaluated appearance currently requires one unambiguous source surface".into()); }
+    let mesh=meshes.remove(0);
+    if mesh.texture.is_some() || mesh.uvs.is_some() { return Err("Evaluated conversion of textured source surfaces is not supported yet".into()); }
+    let old_item=mesh.geometry_item_id.ok_or("Missing evaluated source item provenance")?;
+    evaluated_source::validate_style_tree(source,&body,old_item)?;
+    let surface=evaluated_source::surface_styles(source,old_item)?;
+    if mesh.positions.len()%3!=0 || mesh.normals.len()!=mesh.positions.len() || mesh.indices.len()%3!=0 || mesh.positions.is_empty()
+        || mesh.indices.is_empty() || mesh.positions.iter().chain(&mesh.normals).chain(&mesh.color).any(|n|!n.is_finite())
+        || mesh.origin.iter().any(|n|!n.is_finite())
+        || mesh.indices.iter().any(|&i|i as usize>=mesh.positions.len()/3) {
+        return Err("Canonical source geometry is invalid".into());
+    }
+    budget.reserve(mesh.positions.len()/3,mesh.indices.len()/3,0)?;
+    let removed=super::evaluated_openings::removed_meshes(source,
+        ctx.styles.void_index.get(&product_id).map_or(&[],Vec::as_slice),
+        &opening_edits,ctx.textures,ctx.styles,budget)?;
+    let points=evaluated_source::local_points(source,&product,&mesh)?;
+    // The explicit local frame and the normal target frame can round
+    // equivalent f64 world corners through different f32 values. Use
+    // the existing per-corner cast bound for that representation-only
+    // difference, with or without opening edits.
+    let rounding_bounds=Some(super::evaluated_precision::local_cast_bounds(
+        &points,source.decoder.length_unit_scale())?);
+    let fingerprint=super::evaluated_mask::fingerprint(product.get_string(slot::IfcProduct::GLOBAL_ID.index()).ok_or("Product has no GlobalId")?,
+        &points,source.decoder.length_unit_scale(),&mesh.indices)?;
+    let partition=ctx.masks.get(&product_id).map(|mask|super::evaluated_mask::partition(mask,&fingerprint,&mesh.indices)).transpose()?.flatten();
+    Ok(Candidate {old_items:source::refs(body.get(slot::IfcShapeRepresentation::ITEMS.index()))?,body:body.clone(),points,mesh,old_item,surface,opening_edits,layers,rounding_bounds,removed,fingerprint,partition})
+}
+
+fn verify_replacement_geometry(
+    mesh: &crate::types::mesh::MeshData,
+    target: &[crate::types::mesh::MeshData],
+    partition: Option<&super::evaluated_mask::Partition>,
+    item: u32,
+    retained: Option<(u32, u32)>,
+    rounding_bounds: Option<&[f64]>,
+) -> Result<(), String> {
+    let expected:Vec<(u32,&[u32])>=match (partition,retained) {
+        (None,None)=>vec![(item,&mesh.indices)],
+        (Some(p),Some((retained_item,_)))=>vec![(item,&p.masked),(retained_item,&p.retained)],
+        _=>return Err("Face mask split bookkeeping is inconsistent".into()),
+    };
+    if target.len()!=expected.len() { return Err("Evaluated replacement changed canonical submesh count".into()); }
+    for (face,corners) in expected {
+        let target=target.iter().find(|m|m.geometry_item_id==Some(face)).ok_or("Evaluated replacement lost an authored face set")?;
+        if corners.len()!=target.indices.len() || mesh.color!=target.color || mesh.material_name!=target.material_name {
+            return Err("Evaluated replacement changed source appearance or triangle count".into());
+        }
+        for (&a,&b) in corners.iter().zip(&target.indices) {
+            let before=canonical::corner_position(&mesh.positions,a)?;
+            let after=canonical::corner_position(&target.positions,b)?;
+            let equivalent=if let Some(bounds)=rounding_bounds {
+                super::evaluated_precision::same_corner(before,mesh.origin,after,target.origin,bounds[a as usize])
+            } else {(0..3).all(|axis|f64::from(before[axis])+mesh.origin[axis]==f64::from(after[axis])+target.origin[axis])};
+            if !equivalent {return Err("Evaluated replacement exceeds its canonical coordinate precision contract".into());}
+        }
+    }
+    Ok(())
 }
 impl Normalized {
     pub(super) fn request(&self)->&AppearanceRequest {&self.request}

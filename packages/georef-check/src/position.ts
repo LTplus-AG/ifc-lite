@@ -23,7 +23,7 @@ export const DOUBLE_GEOREF_RADIUS_METRES = 10_000;
  * inside a file with another length unit) matches within this fraction of the
  * anchor's own magnitude, as in the viewer's guard.
  */
-export const UNIT_MISMATCH_RELATIVE_RADIUS = 0.1;
+const UNIT_MISMATCH_RELATIVE_RADIUS = 0.1;
 
 /**
  * The unit-slipped anchor signature needs the project unit and the map unit
@@ -35,7 +35,7 @@ export const UNIT_MISMATCH_RELATIVE_RADIUS = 0.1;
 export const UNIT_MISMATCH_MIN_UNIT_RATIO = 2;
 
 /** Unit vector of the operation's x axis; identity when unset or unusable. */
-export function axisOf(op: OperationFact): { a: number; b: number } {
+function axisOf(op: OperationFact): { a: number; b: number } {
   const a = op.xAxisAbscissa ?? 1;
   const b = op.xAxisOrdinate ?? 0;
   const len = Math.hypot(a, b);
@@ -85,7 +85,7 @@ export function matchDoubleGeoreference(ctx: DiagnosisContext): DoubleMatch | un
  * assuming Scale bridges the units correctly (a wrong Scale is its own
  * finding): `anchor + R · local`.
  */
-export function mapPositionOf(op: OperationFact, mapScale: number, local: Vec2 | undefined): Vec2 {
+function mapPositionOf(op: OperationFact, mapScale: number, local: Vec2 | undefined): Vec2 {
   const { a, b } = axisOf(op);
   const x = local?.x ?? 0;
   const y = local?.y ?? 0;
@@ -103,7 +103,7 @@ export function mapPositionOf(op: OperationFact, mapScale: number, local: Vec2 |
  * twice, the local origin alone: the conversion's numbers are the true
  * position there, and the doubled one is reported as such.
  */
-export function modelLocalCandidates(ctx: DiagnosisContext, double: DoubleMatch | undefined): Array<Vec2 | undefined> {
+function modelLocalCandidates(ctx: DiagnosisContext, double: DoubleMatch | undefined): Array<Vec2 | undefined> {
   if (double) return [undefined];
   if (atMapMagnitude(ctx.siteOriginMetres)) return [ctx.siteOriginMetres];
   const far = farGeometry(ctx);

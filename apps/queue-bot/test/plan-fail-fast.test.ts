@@ -517,3 +517,21 @@ describe('jobNameMatches', () => {
     expect(jobNameMatches('Docs site build (mkdocs --strict)', ['Docs site build (mkdocs --strict)'])).toBe(true);
   });
 });
+
+describe('an unreadable run on the tip (#13643)', () => {
+  // Run 101's job list could not be read in full: no jobs, and nothing older may stand in for them.
+  const unreadable = run(TIP, [], { runId: 101, status: 'in_progress', unreadable: true });
+
+  it("does not pass the batch on an older run's green required jobs", () => {
+    const r = step(world({ prs: [p1], runs: [run(TIP, REQUIRED.map((n) => job(n, 'success')), { runId: 100 }), unreadable], memory: testing() }));
+    expect(kinds(r.actions)).not.toContain('mergeEntry');
+    expect(r.memory.batches.map((b) => [b.id, b.status])).toEqual([['b-0001', 'testing']]);
+  });
+
+  it("does not act early on an older running run's failed fail-fast job", () => {
+    const r = step(world({ prs: [p1], runs: [running([realJob]), unreadable], memory: testing() }));
+    expect(kinds(r.actions)).not.toContain('requestDecision');
+    expect(kinds(r.actions)).not.toContain('eject');
+    expect(r.memory.batches[0].failures).toBeUndefined();
+  });
+});

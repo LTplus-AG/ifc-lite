@@ -2,30 +2,10 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-/**
- * Pure helpers for `scripts/check-ci-path-coverage.mjs`.
- *
- * Kept in `scripts/lib/` so the parsing and glob semantics can be unit-tested
- * against hand-written fixtures without a checkout of the real workflows.
- */
+import { directFilterExport, jobCondition, negatedReference, prOutput, pruneConstantAlternatives, runsOnPR } from './workflow-job-condition.mjs';
+import { implies, replaceOutsideStrings, stripActionsStrings } from './workflow-pr-paths.mjs';
 
-import { jobCondition } from './workflow-job-condition.mjs';
-
-/**
- * Translate one `dorny/paths-filter` glob into a RegExp over repo-relative
- * POSIX paths.
- *
- * paths-filter matches with picomatch, so `*` does NOT cross `/` and `**`
- * does. `a/**` is written to also match `a` itself, because a filter entry of
- * that shape is universally meant as "this subtree", and a caller that asks
- * whether the DIRECTORY is covered must get `true` rather than being forced to
- * enumerate it.
- *
- * ERRS TOWARD MATCHING is the wrong direction here and this deliberately does
- * not do it: this module decides whether a gate's input can trigger the gate,
- * so a glob translated too WIDELY hides exactly the defect being looked for.
- * Anything it cannot translate throws instead of degrading to a loose match.
- */
+// Lane globs use picomatch semantics. A subtree also covers its directory.
 const regexCache = new Map();
 
 export function globToRegExp(glob) {
@@ -36,11 +16,17 @@ export function globToRegExp(glob) {
   return built;
 }
 
-function compileGlob(glob) {
+// GitHub workflow paths quantify the previous literal. Keep these patterns
+// out of the paths-filter cache, where ? consumes a separate character.
+export function workflowPathRegExp(glob) {
+  return compileGlob(glob, true);
+}
+
+function compileGlob(glob, workflow = false) {
   if (typeof glob !== 'string' || glob.length === 0) {
     throw new Error('globToRegExp: empty glob');
   }
-  if (/[[\]{}()+@!|]/.test(glob)) {
+  if (/[[\]{}()@!|]/.test(glob) || (!workflow && glob.includes('+'))) {
     // Brace/extglob/character-class syntax is legal picomatch and none of the
     // filters use it. Refuse rather than mistranslate.
     throw new Error(`globToRegExp: unsupported glob syntax in ${JSON.stringify(glob)}`);
@@ -54,11 +40,18 @@ function compileGlob(glob) {
         // `**/` is zero or more directories, as GitHub's `paths:` reads them.
         if ((out === '' || out.endsWith('/')) && glob[i + 2] === '/') { out += '(?:.*/)?'; i += 1; }
         else if (out.endsWith('/') && i + 2 === glob.length) out = `${out.slice(0, -1)}(?:/.*)?`;
-        else out += '.*';
+        else out += workflow || (out === '' && i + 2 === glob.length) ? '.*' : '[^/]*';
         i += 1;
       } else {
         out += '[^/]*';
       }
+      continue;
+    }
+    if (workflow && (c === '?' || c === '+')) {
+      if (!i || /[/*?+\\]/.test(glob[i - 1])) {
+        throw new Error(`Unsupported workflow quantifier in ${JSON.stringify(glob)}. Use it after a literal character.`);
+      }
+      out += c;
       continue;
     }
     if (c === '?') {
@@ -70,9 +63,12 @@ function compileGlob(glob) {
   return new RegExp(`^${out}$`);
 }
 
+/** True when every glob in `source` is matched by `target` (identical or literal subtree). */
+export { implies };
+
 /** True when `path` (repo-relative, POSIX) is matched by any glob in `globs`. */
-export function matchesAny(path, globs) {
-  return globs.some((g) => globToRegExp(g).test(path));
+export function matchesAny(path, globs, compile = globToRegExp) {
+  return globs.some((g) => compile(g).test(path));
 }
 
 /**
@@ -154,112 +150,111 @@ export function splitJobs(text) {
 // Not path filters: `noop` (the no-op `edited` probe, scripts/ci-verdict-replay.mjs), `replay`/`replay_run`/`replay_queue` (the push replay, scripts/ci-push-replay.mjs) and `batch`/`queue_push` (the run's event) say nothing about paths, so a job gated on them alone still reads as "every path".
 const NON_FILTER_OUTPUTS = new Set(['noop', 'replay', 'replay_run', 'replay_queue', 'batch', 'queue_push']);
 
+// Other outputs describe lane selection and native build status, not path globs.
+const JOB_METADATA = new Set(['lane', 'release_lane', 'native_adapter', 'native_inputs', 'wasm_prebuilt']);
+function isPathFilterOutput(name, filters) {
+  return filters?.has(name) || (!NON_FILTER_OUTPUTS.has(name) && (!filters || !JOB_METADATA.has(name)));
+}
+
+const OUTPUT_REFERENCE = /\bneeds\s*\.\s*changes\s*\.\s*outputs\s*\.\s*([\w-]+)/gi;
+
+export class PathConditionError extends Error {}
+
+export function checkedCondition(condition, id, filters, jobs, simplify = true) {
+  // Literal access to unrelated jobs is equivalent to a dotted dependency.
+  let cond = replaceOutsideStrings(
+    replaceOutsideStrings(condition, /\bneeds\s*\[\s*'([\w-]+)'\s*\]/gi, (access, name) => name.toLowerCase() === 'changes' ? access : `needs.${name}`),
+    /\bneeds\s*\.\s*([\w-]+)\s*\[\s*'result'\s*\]/gi, 'needs.$1.result',
+  );
+  cond = replaceOutsideStrings(cond, OUTPUT_REFERENCE, 'needs.changes.outputs.$1');
+  const unquoted = stripActionsStrings(cond);
+  // Bracket access can hide a filter from the dotted-name scan below.
+  const bracketAccess = /\bneeds(?:\s*\.\s*changes(?:\s*\.\s*outputs)?)?\s*\[/i;
+  if (bracketAccess.test(unquoted) || /\bneeds\.changes\.outputs\b(?!\.[\w-]+)/i.test(unquoted)) {
+    throw new PathConditionError(`${id}'s if: must use dotted access to changes outputs; got: ${cond}`);
+  }
+  if (jobs) {
+    const outputs = jobs.changes?.outputs ?? {};
+    const needs = [jobs[id]?.needs ?? []].flat();
+    for (const [, dependency] of unquoted.matchAll(/\bneeds\s*\.\s*([\w-]+)/gi)) {
+      if (!needs.includes(dependency) || !Object.hasOwn(jobs, dependency)) {
+        throw new PathConditionError(`${id} requires a direct dependency on ${dependency} and a matching job`);
+      }
+    }
+    for (const reference of unquoted.matchAll(OUTPUT_REFERENCE)) {
+      const name = reference[1];
+      if (isPathFilterOutput(name, filters) && !filters.has(name)) {
+        throw new PathConditionError(`${id} reads unknown filter ${name}, which changes does not define`);
+      }
+      if (!Object.hasOwn(outputs, name)) {
+        throw new PathConditionError(`${id} reads undeclared changes output ${name}. Export it in changes.outputs.`);
+      }
+      if (/\bsteps(?:\s*\.\s*filter(?:\s*\.\s*outputs)?)?\s*\[/i.test(String(outputs[name]))) {
+        throw new PathConditionError(`${id} needs dotted access in the export of ${name}. Use steps.filter.outputs.<filter>.`);
+      }
+      const raw = outputs[name];
+      const source = String(raw).match(/\bsteps\s*\.\s*filter\s*\.\s*outputs\s*\.\s*([\w-]+)/i)?.[1];
+      if (filters.has(name) && directFilterExport(raw, name, jobs.changes.steps)) continue;
+      if (source || (filters.has(name) && prOutput(raw) === undefined)) {
+        throw new PathConditionError(`${id} reads ${name} wired to ${source ?? 'an unknown producer'}. Export the matching filter directly without transforming it.`);
+      }
+    }
+    const runs = runsOnPR(jobs.changes);
+    if (simplify) cond = pruneConstantAlternatives(cond, outputs, jobs.changes);
+    for (const reference of stripActionsStrings(cond).matchAll(OUTPUT_REFERENCE)) {
+      const name = reference[1];
+      const value = prOutput(outputs[name]);
+      if (value === undefined) continue;
+      const suffix = cond.slice(reference.index + reference[0].length);
+      const comparison = suffix.match(/^\s*(==|!=)\s*'([^']*)'/);
+      if (!comparison && value === '') throw new PathConditionError(`${id} cannot run with empty bare output ${name}`);
+      if (comparison && (runs || ('' === comparison[2].toLowerCase()) !== (comparison[1] === '=='))) {
+        const equal = value.toLowerCase() === comparison[2].toLowerCase();
+        if (equal !== (comparison[1] === '==')) {
+          throw new PathConditionError(`${id} cannot satisfy ${comparison[0].trim()} for constant output ${name}. Export the live value or change the condition.`);
+        }
+      }
+    }
+  }
+  return cond;
+}
+
+export function referencedFilters(condition, filters) {
+  const names = [...stripActionsStrings(condition).matchAll(OUTPUT_REFERENCE)].map(m => m[1]);
+  return names.filter(name => isPathFilterOutput(name, filters));
+}
+
 /**
- * The filter outputs that must be `true` for a job to run, read off its `if:`.
- *
  * POSITIVE terms only: `needs.changes.outputs.docs == 'true'` gates the job on
  * `docs`, while the `frontend != 'true'` in the same expression only makes the
  * job run LESS often and so cannot add coverage. Returns `null` for a job with
- * no filter reference at all -- that job always runs, which is full coverage.
+ * no filter reference. Other job conditions can still prevent the job from running.
  */
-export function gatingFilters(jobText, jobId) {
-  const expr = jobCondition(jobText, jobId);
-  if (expr === null) return null;
-  const isFilter = (n) => !NON_FILTER_OUTPUTS.has(n);
-  const positives = [...expr.matchAll(/needs\.changes\.outputs\.([A-Za-z0-9_]+)\s*==\s*'true'/g)].map((m) => m[1]).filter(isFilter);
-  const negatives = [...expr.matchAll(/needs\.changes\.outputs\.([A-Za-z0-9_]+)\s*!=\s*'true'/g)].map((m) => m[1]).filter(isFilter);
-  if (positives.length === 0) {
-    // An `if:` that never mentions a filter output (e.g. `always()`, or an
-    // event-name guard) does not path-gate the job.
-    return negatives.length === 0 ? null : [];
+export function gatingFilters(jobText, jobId, filters, jobs, onCondition) {
+  const raw = jobCondition(jobText, jobId);
+  if (raw === null) return null;
+  const expr = checkedCondition(raw, jobId, filters, jobs);
+  const positives = [];
+  let gated = false;
+  // Classify each occurrence, even repeated mentions of the same name.
+  // Otherwise a partially parsed OR can silently drop an entire set of paths.
+  for (const reference of stripActionsStrings(expr).matchAll(OUTPUT_REFERENCE)) {
+    const name = reference[1];
+    if (!isPathFilterOutput(name, filters)) continue;
+    if (filters && !filters.has(name)) throw new PathConditionError(`job ${jobId} gates on unknown filter ${name}`);
+    if (negatedReference(expr.slice(0, reference.index))) {
+      throw new PathConditionError(`job ${jobId} uses a negated filter ${name}. Use a positive comparison for coverage.`);
+    }
+    const suffix = expr.slice(reference.index + reference[0].length);
+    const comparison = suffix.match(/^\s*(==|!=)\s*'true'(?=\s*(?:\)\s*)*(?:$|&&|\|\||\}\}))/i);
+    if (!comparison) {
+      throw new PathConditionError(`job ${jobId} cannot classify filter ${name}. Use needs.changes.outputs.${name} == 'true' or != 'true'.`);
+    }
+    gated = true;
+    if (comparison[1] === '==') positives.push(name);
   }
-  return positives;
-}
-
-/**
- * `on.pull_request.paths` for a workflow, or `null` when it has none (= all
- * paths).
- *
- * FAILS CLOSED ON SHAPES IT DOES NOT PARSE. `null` here means "this workflow
- * triggers on everything", which is the widest possible coverage claim -- so a
- * `paths:` block quietly parsed as absent is not a degraded answer, it is the
- * opposite answer, and it hides exactly the uncovered gate input this module
- * exists to find. Two shapes therefore throw rather than return:
- *
- *   - an INLINE list (`paths: ['rust/**']`). The block-scalar matcher requires
- *     an empty tail after the colon, so an inline list fell through to the
- *     "some other key" branch and left `paths` at `null`.
- *   - an UNQUOTED or otherwise unrecognised entry inside a block list. That one
- *     errs the safe way -- a short list under-claims coverage and over-reports
- *     violations -- but a finding derived from a silently truncated trigger
- *     list is noise a reader cannot distinguish from a real hole.
- */
-export function parseWorkflowPrPaths(text) {
-  const lines = text.split('\n');
-  const onAt = lines.findIndex((l) => /^on:\s*$/.test(l));
-  if (onAt === -1) return { triggersOnPr: false, paths: null };
-  let inPr = false;
-  let inPaths = false;
-  let paths = null;
-  for (let i = onAt + 1; i < lines.length; i += 1) {
-    const raw = lines[i];
-    if (/^\S/.test(raw)) break;
-    if (/^\s*#/.test(raw)) continue;
-    if (/^ {2}pull_request:\s*$/.test(raw)) {
-      inPr = true;
-      continue;
-    }
-    if (/^ {2}\S/.test(raw)) {
-      inPr = false;
-      inPaths = false;
-      continue;
-    }
-    if (!inPr) continue;
-    const pathsKey = raw.match(/^ {4}(paths(?:-ignore)?):(.*)$/);
-    if (pathsKey) {
-      const tail = pathsKey[2].trim();
-      if (tail !== '' && !tail.startsWith('#')) {
-        throw new Error(
-          `parseWorkflowPrPaths: on.pull_request.${pathsKey[1]} is written inline ` +
-            `(${JSON.stringify(raw.trim())}). Only the block-list form is parsed, and reading ` +
-            'this as "no path filter" would claim the workflow triggers on everything. ' +
-            'Rewrite it as a block list, or teach this parser the inline form.',
-        );
-      }
-      // `paths-ignore` is an exclusion list, not an inclusion list; a workflow
-      // using it triggers on everything else, which is full coverage.
-      if (pathsKey[1] === 'paths-ignore') return { triggersOnPr: true, paths: null };
-      inPaths = true;
-      paths = [];
-      continue;
-    }
-    if (/^ {4}\S/.test(raw)) {
-      inPaths = false;
-      continue;
-    }
-    if (inPaths) {
-      const trimmed = raw.trim();
-      if (trimmed === '') continue;
-      const entry = trimmed.match(/^-\s*'([^']+)'$/) || trimmed.match(/^-\s*"([^"]+)"$/);
-      if (!entry) {
-        throw new Error(
-          `parseWorkflowPrPaths: unparseable entry in on.pull_request.paths: ` +
-            `${JSON.stringify(trimmed)}. Dropping it silently would shorten the trigger list ` +
-            'and turn a covered gate input into a reported violation.',
-        );
-      }
-      paths.push(entry[1]);
-    }
-  }
-  return { triggersOnPr: inPrSeen(lines, onAt), paths };
-}
-
-function inPrSeen(lines, onAt) {
-  for (let i = onAt + 1; i < lines.length; i += 1) {
-    if (/^\S/.test(lines[i])) break;
-    if (/^ {2}pull_request:/.test(lines[i])) return true;
-  }
-  return false;
+  onCondition?.(expr);
+  return gated ? positives : null;
 }
 
 /**

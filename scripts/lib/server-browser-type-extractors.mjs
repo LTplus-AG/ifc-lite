@@ -225,25 +225,25 @@ export function tsRelationshipTypes(src, { repoRoot = REPO_ROOT, hierarchySource
  * concepts, so only is_spatial_type is compared here.
  *
  * Same silent-pass shape as `rustRelationshipTypes` above: is_spatial_type is
- * ONE bounded region, so a later patch recognizing a new spatial type only
- * via a SIBLING closure (a 4th `let is_X_spatial_type = |type_name: &str| {
- * matches!(...) }` alongside the three named/recognized ones) would never be
- * read by this regex. Guarded the same way. */
+ * ONE bounded region, so a later patch recognizing a new spatial type only via a
+ * SIBLING predicate (a 4th `fn is_X_spatial_type(type_name: &str) -> bool`, or
+ * the older `let is_X_spatial_type = |type_name: &str|` closure, beside the three
+ * recognized ones) would never be read by this regex. Guarded the same way. */
 export function rustSpatialTypes(src) {
   const code = stripComments(src);
+  // fn or closure predicate (see above); group 1 = name, group 2 = matches! arms.
+  const predicatePattern =
+    /(?:fn|let)\s+(\w+)\s*(?:\(\s*type_name:\s*&str\s*\)\s*->\s*bool|=\s*\|type_name:\s*&str\|)\s*\{\s*matches!\(\s*type_name\.to_uppercase\(\)\.as_str\(\),([\s\S]*?)\)\s*\}/g;
   assertNoUnrecognizedSiblingBindings(code, {
-    bindingPattern:
-      /let\s+(\w+)\s*=\s*\|type_name: &str\|\s*\{\s*matches!\(\s*type_name\.to_uppercase\(\)\.as_str\(\),([\s\S]*?)\)\s*\};/g,
+    bindingPattern: predicatePattern,
     valuePattern: /"[A-Z][A-Z0-9]{3,}"/,
     nameFilter: /spatial_type/i,
     recognizedNames: ['is_spatial_type', 'is_building_like_spatial_type', 'is_space_like_spatial_type'],
     label: 'rustSpatialTypes',
   });
-  const m = /let is_spatial_type = \|type_name: &str\| \{\s*matches!\(\s*type_name\.to_uppercase\(\)\.as_str\(\),([\s\S]*?)\)\s*\};/.exec(
-    code,
-  );
+  const m = [...code.matchAll(predicatePattern)].find(([, name]) => name === 'is_spatial_type');
   if (!m) return new Set();
-  return new Set([...m[1].matchAll(/"([A-Z0-9]+)"/g)].map((x) => x[1]));
+  return new Set([...m[2].matchAll(/"([A-Z0-9]+)"/g)].map((x) => x[1]));
 }
 
 /** The TS canonical spatial-type list is ENUM-based
@@ -372,22 +372,29 @@ export function rustMaterialTypes(src) {
   return found;
 }
 
-/** Material dispatch uses both switch cases and iterative typeUpper equality
- * branches (#7194). Parse syntax so comments and text cannot create support. */
+/** Dispatch is a typeUpper case, equality (#7194) or index into a file-local table.
+ * Parse syntax so comments, text and unindexed tables cannot create support. */
 export function tsMaterialTypes(src) {
   const found = new Set();
-  const source = ts.createSourceFile('material-resolver.ts', src, ts.ScriptTarget.Latest, true);
-  const add = node => {
-    if (ts.isStringLiteral(node) && /^IFCMATERIAL[A-Z]*$/.test(node.text)) found.add(node.text);
+  const source = ts.createSourceFile('material-dispatch.ts', src, ts.ScriptTarget.Latest, true);
+  const add = text => { if (/^IFCMATERIAL[A-Z]*$/.test(text)) found.add(text); };
+  const isTypeUpper = node => ts.isIdentifier(node) && node.text === 'typeUpper';
+  const tables = new Map();
+  const collect = node => {
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer
+        && ts.isObjectLiteralExpression(node.initializer)) tables.set(node.name.text, node.initializer);
+    ts.forEachChild(node, collect);
   };
   const visit = node => {
-    if (ts.isCaseClause(node) && ts.isSwitchStatement(node.parent.parent)
-        && ts.isIdentifier(node.parent.parent.expression)
-        && node.parent.parent.expression.text === 'typeUpper') add(node.expression);
+    if (ts.isCaseClause(node) && isTypeUpper(node.parent.parent.expression) && ts.isStringLiteral(node.expression)) add(node.expression.text);
     if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken
-        && ts.isIdentifier(node.left) && node.left.text === 'typeUpper') add(node.right);
+        && isTypeUpper(node.left) && ts.isStringLiteral(node.right)) add(node.right.text);
+    if (ts.isElementAccessExpression(node) && ts.isIdentifier(node.expression) && isTypeUpper(node.argumentExpression)) {
+      for (const { name } of tables.get(node.expression.text)?.properties ?? []) if (name && (ts.isIdentifier(name) || ts.isStringLiteral(name))) add(name.text);
+    }
     ts.forEachChild(node, visit);
   };
+  collect(source);
   visit(source);
   return found;
 }

@@ -18,7 +18,7 @@ impl IfcAPI {
         arm_instancing: bool,
     ) -> super::batch_output::BatchOutput {
         let plan = self.governing_global_plan(arm_instancing, wire.needs_shift);
-        self.produce_batch_planned(content, wire, arm_instancing, plan.as_ref())
+        self.produce_batch_planned(content, wire, arm_instancing, plan.as_ref(), false).0
     }
 
     /// [`Self::produce_batch`] under the global instance plan `plan` governs it
@@ -29,7 +29,8 @@ impl IfcAPI {
         wire: &super::batch_wire::BatchWire<'_>,
         arm_instancing: bool,
         plan: Option<&super::global_plan::SharedGlobalPlan>,
-    ) -> super::batch_output::BatchOutput {
+        allow_gpu_parametric: bool,
+    ) -> super::batch_output::BatchOutputWithGpu {
         let super::batch_wire::BatchWire {
             jobs_flat,
             style_ids,
@@ -49,8 +50,13 @@ impl IfcAPI {
         let style_maps = std::sync::Arc::clone(&setup.style_maps);
         let installed_finishes = self.style_finishes_for(style_ids);
         let mut batch_finishes = BatchFinishes::new(installed_finishes.as_deref(), &style_maps.0);
+        let gpu_settings = if allow_gpu_parametric { self.gpu_parametric.load(std::sync::atomic::Ordering::Relaxed) } else { 0 };
+        let class_mask = gpu_settings & ifc_lite_geometry::GpuParametricWriter::ALL_CLASSES;
+        let defer_fingerprints = (gpu_settings & super::batch::DEFER_GPU_FINGERPRINTS) != 0;
         let mut state = super::batch_element::BatchState {
             outputs: Vec::with_capacity(jobs_flat.len() / 3),
+            allow_gpu_parametric: class_mask != 0 && (defer_fingerprints || setup.opts.geometry_hash.is_none()),
+            gpu_parametric: ifc_lite_geometry::GpuParametricWriter::with_class_mask(class_mask),
             ..Default::default()
         };
         self.collect_pipeline_refusals(&setup.decoder);
@@ -65,6 +71,8 @@ impl IfcAPI {
             backstop: batch_backstop,
             refused: batch_refused,
             occurrences: all_occurrences,
+            gpu_parametric,
+            ..
         } = state;
         let super::batch_prepare::BatchSetup {
             decoder,
@@ -125,6 +133,6 @@ impl IfcAPI {
             &csg_diag,
         );
 
-        (outputs, csg_diag, shard_occurrences)
+        ((outputs, csg_diag, shard_occurrences), gpu_parametric.into_bytes())
     }
 }

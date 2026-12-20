@@ -9,6 +9,7 @@ import { isPrefsConfigured, loadResolvedSourcePrefs } from '@/lib/sources/prefer
 import { isAllowedHost, isHttpsUrl } from '@/services/sources/host-fetch';
 import { SourceLoadedBadge } from './SourceLoadedBadge';
 import { useSourceAuth } from './useSourceAuth';
+import { PlainButton } from '@/components/ui/plain-button';
 import { Button } from '@/components/ui/button';
 import { IconButton } from '@/components/ui/icon-button';
 import { CheckCircle2, ChevronDown, ChevronRight, Cloud, LogIn, LogOut, Settings, Star } from 'lucide-react';
@@ -155,7 +156,7 @@ export function SourceProviderRow({
   return (
     <li className={`rounded-lg border bg-background ${expanded ? 'border-primary/40' : ''}`}>
       <div className="flex items-center gap-1 p-2">
-        <button type="button" className="flex min-w-0 flex-1 items-center gap-2 rounded-md p-1.5 text-left hover:bg-accent disabled:cursor-default"
+        <PlainButton className="flex min-w-0 flex-1 items-center gap-2 rounded-md p-1.5 text-left hover:bg-accent disabled:cursor-default"
           disabled={!canBrowse || browseDisabled} onClick={onBrowse} aria-expanded={expanded}
           aria-label={t('sources.sourceProviderRow.browseAria', { title: manifest.title })}>
           <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-muted">
@@ -171,9 +172,9 @@ export function SourceProviderRow({
             <SourceLoadedBadge providerId={manifest.name} />
           </span>
           {canBrowse && (expanded ? <ChevronDown className="h-4 w-4 shrink-0" aria-hidden /> : <ChevronRight className="h-4 w-4 shrink-0" aria-hidden />)}
-        </button>
+        </PlainButton>
         {onTogglePin && <IconButton label={t(pinned ? 'sources.workspace.unpin' : 'sources.workspace.pin', { title: manifest.title })}
-          aria-pressed={pinned} onClick={onTogglePin} className={pinned ? 'text-amber-500' : 'text-muted-foreground'}>
+          aria-pressed={pinned} onClick={onTogglePin} className={pinned ? 'text-foreground' : 'text-muted-foreground'}>
           <Star className={`h-4 w-4 ${pinned ? 'fill-current' : ''}`} aria-hidden />
         </IconButton>}
       </div>

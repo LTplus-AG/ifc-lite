@@ -115,3 +115,46 @@ fn issue_7955_m4_band_and_cap_data_partition_instance_keys() {
     b.capped_volume_m3 = Some(2.);
     assert_ne!(key::instance_key(16, &b), capped);
 }
+
+// #14170: preserve the v1 bytes of an ordinary mapped product. The reference
+// is the original layout for map 16 and part(), with no normals or face table.
+#[test]
+fn ordinary_instance_key_stays_compatible_14170() {
+    assert_eq!(key::instance_key(16, &part()), [
+        0xa9, 0x40, 0xfe, 0x2e, 0xd1, 0xa2, 0xa1, 0x9b, 0x71, 0xa5, 0x78, 0x8a, 0x2e, 0x20, 0xb2, 0x26,
+        0xa0, 0x50, 0xb3, 0xa9, 0x13, 0x17, 0xef, 0xee, 0x57, 0x31, 0x25, 0x59, 0x49, 0x69, 0x77, 0xdc,
+    ]);
+}
+
+#[test]
+fn layer_and_cap_both_contribute_when_present_14170() {
+    use ifc_lite_geometry::program::transactions::ShapeLayer;
+    let mut a = part();
+    a.layer = Some(ShapeLayer { index: 0, material_id: 80 });
+    let layer = key::instance_key(16, &a);
+    a.capped_volume_m3 = Some(0.);
+    let both = key::instance_key(16, &a);
+    assert_ne!(both, layer);
+    a.capped_volume_m3 = Some(1.);
+    assert_ne!(key::instance_key(16, &a), both);
+    a.capped_volume_m3 = Some(0.);
+    a.layer = None;
+    assert_ne!(key::instance_key(16, &a), both);
+}
+
+// #14170: the old encoder omitted absent fields and used the same tag for
+// both present fields. The synthetic lists below absorbed the two-byte
+// length difference. Production currently excludes layered parts from sharing.
+#[test]
+fn issue_7955_m4_band_and_cap_arms_are_framed_apart() {
+    use ifc_lite_geometry::program::transactions::ShapeLayer;
+    let empty = || ShapePart { positions: vec![], indices: vec![], revision_local_faces: vec![], ..part() };
+    let mut banded = empty();
+    banded.layer = Some(ShapeLayer { index: 0, material_id: 80 });
+    banded.positions = vec![f64::from_bits(10 << 16)];
+    banded.faces = Some(PartFaces { table: vec![FaceKey { item: 12, via: 0, role: "ab".into() }], triangles: vec![] });
+    let mut capped = empty();
+    capped.capped_volume_m3 = Some(f64::from_le_bytes([0, 0, 80, 0, 0, 0, 1, 0]));
+    capped.indices = vec![0, 1 << 24, 1, 0, 12, 0, 2, 0, u32::from_le_bytes(*b"ab\0\0"), 0];
+    assert_ne!(key::instance_key(16, &banded), key::instance_key(16, &capped));
+}

@@ -108,6 +108,7 @@ describe('registry webhooks + auto-merge', () => {
     handle = await startCollabServer({
       port: 0,
       layerRegistry: { webhooks: [{ url: sink.url, secret: SECRET }] },
+      authorizeRegistry: null,
     });
     const port = (handle.httpServer.address() as { port: number }).port;
     api = `http://127.0.0.1:${port}/api/v1`;

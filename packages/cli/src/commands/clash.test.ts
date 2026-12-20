@@ -21,7 +21,7 @@ import { describe, it, expect, vi, afterEach, beforeAll } from 'vitest';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { existsSync } from 'node:fs';
-import { readFile, writeFile, mkdtemp, rm } from 'node:fs/promises';
+import { readFile, writeFile, mkdtemp, rm, link, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
@@ -277,6 +277,14 @@ describe('clash --csv writes every clash as one table row with both GlobalIds (#
       await expect(
         execFileAsync(process.execPath, [CLI_ENTRY, 'clash', modelPath, '--csv', modelPath], { timeout: 120_000 }),
       ).rejects.toMatchObject({ stderr: expect.stringContaining('is the input model') });
+      // So is a symlink or a hard link to it (#13652).
+      await symlink(modelPath, join(dir, 'sym.csv'));
+      await link(modelPath, join(dir, 'hard.bcf'));
+      for (const [flag, out] of [['--csv', join(dir, 'sym.csv')], ['--bcf', join(dir, 'hard.bcf')]]) {
+        await expect(
+          execFileAsync(process.execPath, [CLI_ENTRY, 'clash', modelPath, flag, out], { timeout: 120_000 }),
+        ).rejects.toMatchObject({ stderr: expect.stringContaining('is the input model') });
+      }
       expect(await readFile(modelPath, 'utf8')).toBe(source);
     } finally {
       await rm(dir, { recursive: true, force: true });

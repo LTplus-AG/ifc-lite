@@ -20,7 +20,7 @@
 import { FRAGMENT_DISCARDS_BEGIN, FRAGMENT_DISCARDS_END, mainShaderSource } from './main.wgsl.js';
 
 /** Remove the bracketed discard span from `fs_main`; throws if the brackets moved. */
-export function withoutFragmentDiscards(source: string): string {
+function withoutFragmentDiscards(source: string): string {
   const begin = source.indexOf(FRAGMENT_DISCARDS_BEGIN);
   const end = source.indexOf(FRAGMENT_DISCARDS_END);
   if (begin < 0 || end < begin) {

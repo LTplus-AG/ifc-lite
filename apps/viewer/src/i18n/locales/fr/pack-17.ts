@@ -5,6 +5,7 @@
 import type { Catalogue } from '../../registry';
 
 export const pack17Fr = {
+  'flowPanel.approveHost': 'Autoriser ce Flow à envoyer des données, y compris celles du modèle, à {host} via HTTPS sur tout port pour cette exécution uniquement ?',
   'flowPanel.title': 'Flow',
   'flowPanel.graphAriaLabel': 'Graphe Flow',
   'flowPanel.noGraphs': 'Aucun graphe pour l’instant',
@@ -137,6 +138,10 @@ export const pack17Fr = {
   "flowReview.refused.other": "Cette proposition ne peut pas être reprise : {reason}",
   "flowReview.notSaved": "La proposition n'a pas pu être enregistrée pour examen ; rien en aval ne s'est donc exécuté : {reason}",
   "flowReview.needsModel": "Les nœuds d'IA utilisent le modèle choisi pour l'Assistant. Choisissez un modèle, ou ajoutez-en une clé, pour exécuter ce graphe.",
+  "renderPanel.live": "Temps réel",
+  "renderPanel.trace": "Tracé",
+  "renderPanel.liveReady": "Éclairage en temps réel · WebGPU",
+  "renderPanel.liveQuality": "Brouillon simplifie les ombres. Élevée lisse les contours au fil des images. Finale ajoute les reflets à l’écran.",
   "renderPanel.start": "Rendu",
   "renderPanel.stop": "Arrêter",
   "renderPanel.close": "Fermer le panneau Rendu",
@@ -271,9 +276,12 @@ export const pack17Fr = {
   "gaussianCapture.error.shDegree": "Cette capture utilise des harmoniques sphériques de degré {degree}. Le degré maximal pris en charge est {limit}.",
   "gaussianCapture.error.sceneSplats": "Ouvrir cette capture porterait la scène à {total} splats, au-delà de la limite de {limit}. Retirez une capture, puis réessayez.",
   "gaussianCapture.error.deviceLost": "Le périphérique graphique a été perdu ; rechargez la page et rouvrez la capture.",
+  "gaussianCapture.error.rendererNotStarted": "La vue 3D WebGPU n’a pas pu démarrer ; cette capture gaussienne n’a donc pas pu être chargée.",
   "gaussianCapture.error.rendererUnavailable": "Le moteur de rendu ne peut pas accepter de captures gaussiennes actuellement ; la capture n’a pas été décodée.",
   "gaussianCapture.error.loadFailed": "Impossible de charger la capture gaussienne : {reason}",
   "gaussianCapture.error.webgpu": "Les captures gaussiennes nécessitent la vue 3D WebGPU, indisponible ici. La capture n’a pas été décodée.",
+  "pointCloudLoad.error.rendererUnavailable": "La vue 3D WebGPU n’a pas pu démarrer ; ce nuage de points n’a donc pas pu être chargé.",
+  "pointCloudLoad.error.webgpu": "Les nuages de points nécessitent la vue 3D WebGPU, qui n’est pas disponible dans ce navigateur.",
   "gaussianCapture.export.notice": {"one": "{formatted} capture gaussienne chargée. Les données des captures ne sont pas incluses dans cet export. Utilisez « Télécharger le fichier positionné » pour le PLY gaussien. Les captures BCF peuvent montrer les captures gaussiennes visibles.", "other": "{formatted} captures gaussiennes chargées. Les données des captures ne sont pas incluses dans cet export. Utilisez « Télécharger le fichier positionné » pour le PLY gaussien. Les captures BCF peuvent montrer les captures gaussiennes visibles.", "many": "{formatted} captures gaussiennes chargées. Les données des captures ne sont pas incluses dans cet export. Utilisez « Télécharger le fichier positionné » pour le PLY gaussien. Les captures BCF peuvent montrer les captures gaussiennes visibles."},
   "gaussianCapture.row.summary": {"one":"{formatted} splat · non étalonnée","other":"{formatted} splats · non étalonnée","many":"{formatted} splats · non étalonnée"},
   "gaussianCapture.row.inspect": "Afficher les détails de la capture",

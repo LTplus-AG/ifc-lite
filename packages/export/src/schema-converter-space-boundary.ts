@@ -22,7 +22,7 @@ const BOUNDARY = 'IFCRELSPACEBOUNDARY';
 const ELEMENT = 'RelatedBuildingElement';
 
 /** Whether a `from` -> `to` export upgrades IfcRelSpaceBoundary to a schema that requires its element. */
-export const requiresBoundaryElement = (from: string, to: string): boolean =>
+const requiresBoundaryElement = (from: string, to: string): boolean =>
   from === 'IFC2X3' && (to === 'IFC4' || to === 'IFC4X3');
 
 /** True when `line`, a source-schema record, is an IfcRelSpaceBoundary whose RelatedBuildingElement is unset. A record that cannot be read, or whose arity is not IFC2X3's, is never judged. */

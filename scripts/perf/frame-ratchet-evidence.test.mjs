@@ -9,33 +9,54 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
-import { CRITERIA, deriveEvidence, rowVerdict } from './frame-ratchet-evidence.mjs';
+import { computeRows, CRITERIA, deriveEvidence, rowVerdict } from './frame-ratchet-evidence.mjs';
 import { loadCeilingFile } from '../perf-ratchet/ceilings.mjs';
 import { frameMetricId, RATCHETED_FRAME_METRICS } from '../perf-ratchet/measure-browser-frames.mjs';
 
 const read = (rel) => readFileSync(fileURLToPath(new URL(rel, import.meta.url)));
 const EVIDENCE = JSON.parse(read('../../tests/fixtures/frame-ratchet-6975/repeatability.json'));
+const DIAGNOSTIC = new Set(CRITERIA.diagnostic.metrics);
 const CEILINGS = loadCeilingFile(fileURLToPath(new URL('../../tests/perf-ratchets/browser-frames.json', import.meta.url)));
 
+/** Recomputes from raw values; every required row judged; the upload split all-or-none per artifact. */
+function assertEvidence(evidence) {
+  assert.deepEqual(evidence.criteria, CRITERIA);
+  const derived = deriveEvidence(evidence);
+  assert.deepEqual(derived.rows, evidence.rows);
+  assert.deepEqual(derived.contamination, evidence.contamination);
+  assert.deepEqual(derived.ratchet, evidence.ratchet);
+  // Every one of the rig's 96 required rows was judged, from at least two
+  // builds; the #13694 diagnostic rows only where artifacts report them.
+  const required = evidence.rows.filter((r) => !DIAGNOSTIC.has(r.metric));
+  assert.equal(required.length, 96);
+  for (const row of required) assert.ok(Object.keys(row.stats).length >= 2, `${row.fixture}/${row.scenario}/${row.metric}`);
+  assert.ok(required.every((r) => r.stats[evidence.seed]), 'the seed build measured every required row');
+  for (const a of evidence.artifacts) {
+    assert.equal(a.admitted, a.admissionError === null, a.run);
+    const keys = Object.keys(a.values);
+    const diagnostic = keys.filter((k) => DIAGNOSTIC.has(k.split('/')[2])).length;
+    assert.equal(keys.length - diagnostic, a.admitted ? 96 : 0, a.run);
+    assert.ok(diagnostic === 0 || diagnostic === 48, `${a.run}: all or none of the upload split`);
+  }
+}
+
 test('#6975 the committed stats, contamination tally and verdicts recompute from the raw per-run values', () => {
-  assert.deepEqual(EVIDENCE.criteria, CRITERIA);
-  const derived = deriveEvidence(EVIDENCE);
-  assert.deepEqual(derived.rows, EVIDENCE.rows);
-  assert.deepEqual(derived.contamination, EVIDENCE.contamination);
-  assert.deepEqual(derived.ratchet, EVIDENCE.ratchet);
-  // Every one of the rig's 96 rows was judged, from at least two builds.
-  assert.equal(EVIDENCE.rows.length, 96);
-  for (const row of EVIDENCE.rows) assert.ok(Object.keys(row.stats).length >= 2, `${row.fixture}/${row.scenario}/${row.metric}`);
-  assert.ok(EVIDENCE.rows.every((r) => r.stats[EVIDENCE.seed]), 'the seed build measured every row');
+  assertEvidence(EVIDENCE);
 });
 
 test('#6975 only admitted artifacts carry values; refused ones remain as receipts', () => {
-  for (const a of EVIDENCE.artifacts) {
-    assert.equal(a.admitted, a.admissionError === null, a.run);
-    assert.equal(Object.keys(a.values).length, a.admitted ? 96 : 0, a.run);
-    assert.match(a.rawSha256, /^[0-9a-f]{64}$/);
-  }
+  for (const a of EVIDENCE.artifacts) assert.match(a.rawSha256, /^[0-9a-f]{64}$/);
   assert.ok(EVIDENCE.artifacts.some((a) => !a.admitted && a.attempts.some((t) => t.contaminated)), 'a contaminated run is retained');
+});
+
+test('#13694 evidence regenerated from 96- and 144-row artifacts passes the same checks and gates the same rows', () => {
+  const split = (a) => Object.fromEntries([...new Set(Object.keys(a.values).map((k) => k.split('/').slice(0, 2).join('/')))]
+    .flatMap((fs) => [...DIAGNOSTIC].map((m) => [`${fs}/${m}`, 1])));
+  const artifacts = EVIDENCE.artifacts.map((a) => (a.admitted && a.commit === EVIDENCE.seed ? { ...a, values: { ...a.values, ...split(a) } } : a));
+  const mixed = { ...EVIDENCE, artifacts, ...deriveEvidence({ seed: EVIDENCE.seed, artifacts }) };
+  assert.equal(mixed.rows.length, 144);
+  assertEvidence(mixed);
+  assert.deepEqual(mixed.ratchet, EVIDENCE.ratchet);
 });
 
 const FROZEN = loadCeilingFile(fileURLToPath(new URL('../../tests/fixtures/frame-ratchet-6975/browser-frames.json', import.meta.url)));
@@ -64,6 +85,15 @@ test('#6975 the ratchet gates exactly the supported rows and tolerances, with ce
     assert.deepEqual(entry.provenance, verdict.provenance, key);
   }
   assertLiveCeilings(CEILINGS);
+});
+
+// #13694: KiB rows get no default lowering headroom (compare.mjs), so without
+// one the daily job pins the ceiling to a single low run and same-build runs
+// then breach the band.
+test('#13694 every relative live row keeps lowering headroom of at least its tolerance', () => {
+  for (const entry of CEILINGS.entries.filter((e) => e.tolerance.kind === 'relative')) {
+    assert.ok(entry.headroom >= entry.tolerance.value, `${entry.id}: headroom ${entry.headroom}`);
+  }
 });
 
 test('#7955 lowered live ceilings pass; raised or unusable ceilings and changed tolerances fail', () => {
@@ -128,4 +158,16 @@ test('#6975 criteria: scripted and throttled orbit/hover rows never get a ceilin
     assert.equal(verdict(row, builds([5, 5, 5, 5, 5], [5, 5, 5, 5, 5])).kind, 'informational', metric);
   }
   assert.throws(() => verdict(load('gpu_draws'), builds([1, 1, 1, 1], [1, 1, 1, 1, 1])), /admitted runs/);
+});
+
+test('#13694 a row only newer artifacts report is judged on those builds alone, and the upload split is never gated', () => {
+  const art = (run, commit, values) => ({ run: String(run), commit, measuredAt: '2026-12-14T00:00:00Z', admitted: true, values });
+  const older = [1, 2, 3, 4, 5].map((i) => art(i, 'a', { 'F/streaming-load/gpu_write_kib': 100 }));
+  const newer = [6, 7, 8, 9, 10].map((i) => art(i, 'b', { 'F/streaming-load/gpu_write_kib': 100, 'F/streaming-load/gpu_write_calls': 7 }));
+  const rows = computeRows([...older, ...newer], 'b');
+  const calls = rows.find((r) => r.metric === 'gpu_write_calls');
+  assert.deepEqual(Object.keys(calls.stats), ['b']);
+  assert.equal(calls.verdict.rule, 'diagnostic', 'identical in every run, still informational');
+  assert.throws(() => computeRows([...older, ...newer.map((a) => ({ ...a, values: { ...a.values, 'F/streaming-load/frames_over_budget': 1 } }))], 'a'),
+    /seed build a does not report this row/);
 });

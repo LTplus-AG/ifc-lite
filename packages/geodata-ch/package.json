@@ -1,6 +1,6 @@
 {
   "name": "@ifc-lite/geodata-ch",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Typed headless client for Swiss federal geodata (address search, parcels, swissALTI3D terrain, swissBUILDINGS3D tiles, swissTLM3D features, ÖREB) as site context in LV95",
   "type": "module",
   "main": "./dist/index.js",
@@ -24,6 +24,7 @@
   },
   "devDependencies": {
     "@mergifyio/vitest": "^2026.11.8",
+    "@xmldom/xmldom": "^0.9.12",
     "typescript": "^6.0.3",
     "vitest": "^5.1.0"
   },

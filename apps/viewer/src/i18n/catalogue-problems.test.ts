@@ -9,7 +9,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { checkCatalogue, isCatalogueRecord } from './catalogue-problems';
 import { flowReviewEn } from './catalogues/flow-review.en';
 import { registerEnglish } from './registry';
+import { messageParameters } from './__tests__/message-parameters';
 import { lazyMessageParameters } from './lazy-catalogue-shape';
+import { requiredModule } from './__tests__/required-module';
 
 describe('checkCatalogue (#4785)', () => {
   it('accepts a partial catalogue that keeps every placeholder, in any word order', () => {
@@ -130,6 +132,20 @@ it('#9523 startup metadata matches every lazy agent bridge key and placeholder',
   assert.equal(lazyMessageParameters('agentBridge.notAKey'), null);
 });
 
+it('#13687 validates Render translations before the panel registers its English catalogue', async () => {
+  const { renderPanelEn } = await import('./catalogues/render-panel.en');
+  assert.deepEqual(checkCatalogue(renderPanelEn).problems, []);
+  assert.equal(lazyMessageParameters('renderPanel.notAKey'), null);
+});
+
+it('#13352 validates AI Render keys and placeholders before the panel loads', async () => {
+  const { ifcrenderEn } = await import('./catalogues/ifcrender.en');
+  for (const [key, message] of Object.entries(ifcrenderEn)) {
+    assert.deepEqual(lazyMessageParameters(key), messageParameters(message), key);
+  }
+  assert.equal(lazyMessageParameters('ifcrender.notAKey'), null);
+});
+
 it('A2UI startup metadata matches every lazy a2ui key and placeholder', async () => {
   const { a2uiEn } = await import('./catalogues/a2ui.en');
   for (const [key, value] of Object.entries(a2uiEn)) {
@@ -202,5 +218,12 @@ it('shared common.* UI labels exist across all shipped locales without retired d
   ] as const;
   for (const key of retiredDuplicates) {
     assert.equal(key in en, false, `retired duplicate key still present in en: ${key}`);
+  }
+});
+
+it('startup metadata matches every lazy definition-editor key and placeholder (LTplus-AG/ifcx-param#34)', async () => {
+  const { paramDefinitionEn } = await requiredModule(() => import('./catalogues/param-definition.en'), 'the definition-editor catalogue exists');
+  for (const [key, value] of Object.entries(paramDefinitionEn)) {
+    assert.deepEqual(lazyMessageParameters(key), messageParameters(value), key);
   }
 });

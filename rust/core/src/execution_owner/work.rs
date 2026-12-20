@@ -69,15 +69,7 @@ impl ExecutionWork<'_> {
     }
     pub fn commit(self, current: ExecutionIdentity) -> Result<(), ExecutionLeaseError> {
         self.lease.validate_parent()?;
-        if !self.lease.state.alive.load(Ordering::Acquire) {
-            return Err(ExecutionLeaseError::OwnerDropped);
-        }
-        if current.instance != self.lease.identity.instance {
-            return Err(ExecutionLeaseError::WrongOwner);
-        }
-        if current.generation != self.lease.state.generation.load(Ordering::Acquire) {
-            return Err(ExecutionLeaseError::ConfigurationChanged);
-        }
+        self.lease.state.admit_current(self.lease.identity.instance, current)?;
         self.lease.identity = current;
         Ok(())
     }
@@ -88,6 +80,24 @@ impl Drop for ExecutionWork<'_> {
         if let Some(epoch) = self.epoch.get() {
             epoch.active.store(false, Ordering::Release);
         }
+    }
+}
+
+impl State {
+    /// `current` is a fresh identity of this live owner, `instance`, at its
+    /// present configuration generation. Checked in this order, so each
+    /// refusal names the first reason that applies.
+    fn admit_current(&self, instance: u64, current: ExecutionIdentity) -> Result<(), ExecutionLeaseError> {
+        if !self.alive.load(Ordering::Acquire) {
+            return Err(ExecutionLeaseError::OwnerDropped);
+        }
+        if current.instance != instance {
+            return Err(ExecutionLeaseError::WrongOwner);
+        }
+        if current.generation != self.generation.load(Ordering::Acquire) {
+            return Err(ExecutionLeaseError::ConfigurationChanged);
+        }
+        Ok(())
     }
 }
 
@@ -134,15 +144,7 @@ impl ExecutionChildCapability {
         current: ExecutionIdentity,
     ) -> Result<ExecutionLease, ExecutionLeaseError> {
         self.epoch.validate(false)?;
-        if !self.state.alive.load(Ordering::Acquire) {
-            return Err(ExecutionLeaseError::OwnerDropped);
-        }
-        if current.instance != self.instance {
-            return Err(ExecutionLeaseError::WrongOwner);
-        }
-        if current.generation != self.state.generation.load(Ordering::Acquire) {
-            return Err(ExecutionLeaseError::ConfigurationChanged);
-        }
+        self.state.admit_current(self.instance, current)?;
         Ok(ExecutionLease {
             identity: current,
             id: ExecutionLeaseId(next_id()),

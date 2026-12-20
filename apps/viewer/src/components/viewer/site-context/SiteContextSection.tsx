@@ -30,6 +30,7 @@ const CATEGORY_KEY = {
   terrain: 'siteContext.category.terrain',
   parcel: 'siteContext.category.parcel',
   buildings: 'siteContext.category.buildings',
+  vegetation: 'siteContext.category.vegetation',
 } as const satisfies Record<SiteContextLayerKind, string>;
 
 const STATUS_KEY = {
@@ -127,7 +128,7 @@ export function SiteContextSection({ modelId, editable = false, loadContext = im
     <section ref={sectionRef} aria-labelledby={`site-context-${modelId}`} data-testid="site-context-section" className={`border-t border-border px-3 py-2 space-y-2 ${GEOREF_FOCUS_CLASS}`}>
       <div className="flex items-center gap-2">
         <Mountain className="h-3 w-3 text-muted-foreground shrink-0" />
-        <h4 id={`site-context-${modelId}`} className="text-xs font-semibold text-foreground">{t('siteContext.section.title')}</h4>
+        <h3 id={`site-context-${modelId}`} className="text-xs font-semibold text-foreground">{t('siteContext.section.title')}</h3>
       </div>
       {!anchor.ok ? (
         <div className="space-y-1" data-testid="site-context-refusal" data-reason={anchor.reason}>

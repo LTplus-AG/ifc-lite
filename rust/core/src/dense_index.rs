@@ -100,10 +100,12 @@ impl EntityDecoder<'_> {
     /// Install an immutable direct-address index for this decoder's source.
     /// Like `set_columnar_index`, source bytes and indexed spans must agree.
     pub fn set_dense_index(&mut self, index: Arc<DenseEntityIndex>) {
-        self.execution_owner.changed();
         self.source_bundle = None;
+        // Also invalidates pending execution work (`execution_owner.changed()`).
         self.set_grid_axis_index(index.grid_axis_index.clone());
-        self.entity_index = Some(EntityIndexStore::Dense(index));
+        self.trusted_prepopulated_grid_axis_index = false;
+        let prev_index = self.entity_index.replace(EntityIndexStore::Dense(index));
+        self.invalidate_on_index_replace(prev_index);
         self.clear_derived_state();
     }
 }

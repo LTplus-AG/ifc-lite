@@ -1,6 +1,6 @@
 {
   "name": "@ifc-lite/sdk",
-  "version": "11.2.0",
+  "version": "12.0.1",
   "description": "Scripting SDK for ifc-lite — the bim.* API for BIM automation",
   "type": "module",
   "sideEffects": [
@@ -64,11 +64,9 @@
     "@ifc-lite/mutations": "workspace:^",
     "@ifc-lite/parser": "workspace:^",
     "@ifc-lite/query": "workspace:^",
-    "@ifc-lite/rules": "workspace:^",
-    "@ifc-lite/spatial": "workspace:^"
+    "@ifc-lite/rules": "workspace:^"
   },
   "devDependencies": {
-    "@ifc-lite/export": "workspace:^",
     "@ifc-lite/wasm": "workspace:^",
     "@mergifyio/vitest": "^2026.11.8",
     "apache-arrow": "^21.2.0",

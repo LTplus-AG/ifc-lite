@@ -44,7 +44,7 @@ export function toSiValues(subject: SubjectValue): SubjectValue {
 }
 
 /** The subject's values as the rule compares them. */
-export function readRuleSubject(
+function readRuleSubject(
   rule: PropertyRule | QuantityRule,
   store: IfcDataStore,
   expressId: number,

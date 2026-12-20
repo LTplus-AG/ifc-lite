@@ -15,6 +15,7 @@
 import { Eye, EyeOff, Tag } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { useViewerStore } from '@/store';
+import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 import { useTranslation } from '@/i18n';
@@ -83,7 +84,8 @@ export function ModelTagGroupRow({
         {members.length > 0 && (
           <Tooltip>
             <TooltipTrigger asChild>
-              <button
+              <Button
+                variant="ghost"
                 type="button"
                 onClick={(e) => { e.stopPropagation(); setModelsVisibility(members, !allVisible); }}
                 aria-label={
@@ -91,14 +93,14 @@ export function ModelTagGroupRow({
                     ? t('hierarchy.modelTagGroup.hideAriaLabel', { name: node.name })
                     : t('hierarchy.modelTagGroup.showAriaLabel', { name: node.name })
                 }
-                className="p-0.5 opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity"
+                className="h-auto rounded-none p-0.5 text-muted-foreground opacity-0 transition-opacity hover:bg-transparent hover:text-foreground group-hover:opacity-100 focus:opacity-100 [&_svg]:size-3.5"
               >
                 {allVisible ? (
-                  <Eye className="h-3.5 w-3.5 text-muted-foreground hover:text-foreground" />
+                  <Eye className="h-3.5 w-3.5" />
                 ) : (
-                  <EyeOff className="h-3.5 w-3.5 text-muted-foreground hover:text-foreground" />
+                  <EyeOff className="h-3.5 w-3.5" />
                 )}
-              </button>
+              </Button>
             </TooltipTrigger>
             <TooltipContent>
               <p className="text-xs">

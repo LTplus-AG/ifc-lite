@@ -8,6 +8,115 @@ Citations to `evidence/`, `tests/evidence/` and `docs/architecture/evidence/` pa
 at commit [`f98785c722`](https://github.com/LTplus-AG/ifc-lite/tree/f98785c722); the retained
 bundles left the tree in #9054.
 
+## Main-thread WASM streaming holds the source once (#13914, closed)
+
+**Rejected: holding the source file in wasm across the main-thread stream's
+batches, instead of letting wasm-bindgen copy it per call, cannot be made to
+never fail where the per-call copy fits.** The gain was real but small: a few
+per cent on a 169 MB model, nothing at 34-68 MB, byte-identical output, on the
+fallback path used without workers or SharedArrayBuffer. PR #14027 has the
+A/B figures and every review round.
+
+Lessons:
+
+- **A held file costs heap while its stream is suspended.** The per-call copy
+  is freed before each yield, so between batches base has no file in wasm. A
+  held one is there whenever any other load runs.
+- **Hold one copy, never two.** Holding the file while the pre-pass marshalled
+  its own copy needed both at once. A pre-pass over the held file
+  (`buildPrePassOnceFromSource`) fixed that for one stream.
+- **JS-side rules cannot bound the heap.** A registry of holders missed a third
+  stream and every direct call, and no headroom factor bounds what the next
+  load allocates.
+- **Eviction does not restore the heap either.** An allocator that drops held
+  files when an allocation fails and then retries still failed where base
+  fitted. Two holders sit in two regions; base's transient copies reuse one.
+  Freeing both leaves interior holes, not the contiguous space base had.
+- **Ownership comes first.** `getApi()` shares one `IfcAPI`, so other loads
+  and direct calls can replace, clear or reuse its source, index and finishes
+  between batches. A holder needs an identity for its own file, not just a
+  content generation, and must never take a file it did not install.
+- **Where holding pays:** the geometry workers already hold one copy each
+  (`setSourceBytes`), each in its own worker's wasm heap. The main-thread
+  fallback shares one heap with every load, so it keeps the per-call copy.
+
+## Local STEP streaming (#13165)
+
+The exact engine streams standalone local STEP files at the whole-source
+WASM limit and above. The retained engine refuses oversized sources before
+loading and offers a retry with the exact engine. Only smaller files need `?perf.unbounded=1` or the
+`perf-unbounded` ramp. Keep the OPFS and WebGPU checks ahead of scene
+replacement and leave the File with the streaming session so subscribers
+cannot accidentally materialize it.
+
+Use the gigabyte probe with a persistent Chromium profile. Test automatic
+routing without a flag above the threshold. Verify cold index readiness,
+warm cache hits and late-offset picks using the same tile scheduler as the
+viewer. A small FZK-Haus smoke test alone cannot establish memory scaling.
+
+### Post-GA streaming upgrades (#13627, PR 7)
+
+- **Parallel macro-stripe scanning (evaluated, dead end on current stateful scanner — serial kept):**
+  Evaluated a four-worker sliding-window macro-stripe scanner (64 MiB stripes aligned
+  to the warm-revalidation hash interval) against serial `scanFile` on both the
+  Holter and mixed-campus ladders. Under relaxed speculative commits (seeding shared
+  placements, geometric contexts, and spatial budgets), parallel workers roughly
+  halved multi-gigabyte cold-scan wall time, **but** diverged from serial on real
+  models in both tile counts and `truncatedRecordCount`: `UnboundedStreamScanner`
+  maintains multiple cumulative, threshold-evicted scratch tables (`eviction.rs` and
+  `promotion.rs`: points, directions, axes, local placements, pending promotions,
+  product shapes, shape representations, and evicted non-drawable IDs) whose eviction
+  phase and truncation counters depend on prior-stripe history, alongside cross-stripe
+  unpromoted placement/axis/representation references and shifted 8 MiB cut windows.
+  Enforcing strict serial-parity verification (rejecting unresolved representations,
+  cross-stripe placement/axis dependencies, shifted-cut forward placements, and stale
+  budgets/epochs) restored bit-for-bit serial parity across entities, products,
+  truncation counts, tiles, bounds, spatial trees, and all OPFS tables on both 1 GiB
+  real models, **but** yielded zero accepted speculative stripes on either model
+  because intra-stripe scratch evictions fire every 8–16 MiB, turning speculative
+  workers into wasted disk I/O and CPU before serial fallback.
+  **Verdict / prerequisite for future attempts:** Keep single-worker serial `scanFile`
+  as the cold-scan path with no unused WASM semver surface. Do not re-attempt
+  speculative macro-stripe scanning against `UnboundedStreamScanner` unless the Rust
+  scanner first gains deterministic boundary-aligned scratch resets or a stateless
+  two-pass dependency index.
+- **Multi-level octree HLOD (shipped win):**
+  `UnboundedHlodOctree` builds a bounded hierarchy over finite tile AABBs and
+  selects an active conservative projected screen-space-error cut in one instanced
+  draw call (using the RTE view-projection matrix for both perspective and
+  orthographic views, descending whenever a box crosses the near plane), collapsing
+  distant clusters while always descending around resident WASM tiles (guarding
+  against both 3D AABB overlap and projected footprint + reverse-Z depth occlusion
+  across subtrees or gaps) and hidden entities, and descending to individual leaf
+  proxies during picking so point/rectangle picks never return a collapsed cluster's
+  surrogate ID or hit empty gaps. Stationary-camera caching (keyed on full pose,
+  projection, and view-projection matrix so in-place rotation invalidates the cut)
+  and active-cut equality checks skip redundant `queue.writeBuffer` uploads when
+  the selected octree cut is unchanged, while recomputing the cut on camera movement
+  so small clusters subdivide cleanly even on multi-kilometer models; each GPU
+  instance buffer is clamped to `MAX_HLOD_BOXES`.
+  Verified end-to-end across cold and warm runs of both the Holter and mixed-campus
+  ladders (1 GiB, 4.5 GiB, and 10 GiB) with bounded OS private memory, steady
+  interactive orbit/zoom frame rates, late-offset pick and multi-angle verification,
+  sub-second warm OPFS reopens, and active multi-level octree draw collapsing.
+- **Optional 500 MiB to < 2 GiB rollout band (`perf-unbounded=500mib`, default unchanged):**
+  `wantsLocalStreaming` accepts the `'500mib'` PostHog variant (and
+  `?perf.unbounded=500mib`) to opt in standalone local STEP files between 500 MiB and
+  the 2 GiB WASM limit while leaving default `< 2 GiB` routing unchanged until field
+  measurements confirm memory, rendering, selection, and property parity across that
+  band. End-to-end comparison on the 1 GiB Holter fixture confirmed drastic private
+  RAM, VRAM, and time-to-interactive reductions plus full Tekla property hydration
+  and late-offset pick parity under `500mib`, while the default whole-file loader
+  remains necessary below 2 GiB for faster cold first-frame and full authoring
+  capabilities (edit, export, clash, federation).
+
+## Rust alignment decomposition (W1-03d)
+
+Five paired FZK-Haus probes kept mesh, vertex, and triangle counts identical.
+The native mesh determinism pins passed. Timing was inconclusive because
+the baseline spread exceeded the noise threshold. On this short workload,
+small differences between runs can dominate the relative timing deltas.
+
 ## OPFS zero-copy instant reopen and offline app shell
 
 **Won on browser reopen.** Reopening a previously loaded local IFC model in an empty
@@ -161,9 +270,28 @@ first wave planned from its own keys, removed that on the real models. On a
 very large model of small, cheap elements the stages still dispatch at
 hashing speed, which is slower than the workers mesh, so the stream finished
 far behind off. The plan therefore stops at a job cap and such models load
-exactly as off. Hashing the stages on the geometry workers is the open lever:
-the planner itself is cheap, and the workers already hold the source and the
-entity index.
+exactly as off.
+
+Native profiling traced most of the cost to decoding the product, shape and
+representation records before hashing their items. Project references from
+complete STEP tokens to avoid allocating owned attributes. Reading just a
+prefix can count malformed records toward the instancing gate. Limit the
+total projected bytes per job and use the decoder cache on larger paths so
+a large shared wrapper is not scanned afresh for every occurrence. Keep the
+200k occurrence cap until paired worker-pool runs establish the effect on
+larger loads.
+Hashing on the geometry workers stays a lever if a larger model needs it.
+
+The byte budget alone left two repeated costs in the decoded path (#13748).
+Remember failed wrapper decodes across shapes and retain the sorted multiset
+key when a shape recurs. A small bitmap tracks first visits so most one-off
+shapes need no map entry. Keep admission per product, scope answers to the
+decoder generation, and revisit sparse references on every call. Growing
+shared fixtures show bounded decode attempts and linear signature counts.
+The qualified native AC20 comparison found no timing change beyond noise.
+All runs matched on geometry counts. The native probe skips the browser
+planner, so the work counters establish a reduction in repeated key
+construction only. Viewer load time remains unmeasured.
 
 ## Compact GPU geometry expansion and GPU RTE deltas (delusion/07-gpu-writes)
 
@@ -315,6 +443,25 @@ Timings were not compared.
 
 Bounded surface items dispatch on their own type, so ordinary faces skip the
 trim sampling. A face whose surface is bounded is meshed from its own loops.
+
+## Flat mapped source tessellation (#13915)
+
+Cache the clean, unplaced leaf mesh. Each occurrence still resolves its own
+placement, appearance and openings. A single lock and continual eviction for
+one-off pipes made the native MEP run slower. Splitting the same budget across
+locks and requiring a repeat before displacing a resident removed that penalty.
+
+The native worker-pool comparison showed the clearest gain on `advanced_model`.
+The generated MEP result was close to the measured spread, as was the single
+Node WASM worker result. FZK-Haus was noisy. Treat the timing evidence as
+workload-dependent. Ordered mesh fingerprints matched on all five inputs,
+including ISSUE_129 and schependomlaan. Flat WASM mesh and diagnostic hashes
+also matched, with a modest increase in linear memory.
+
+Run `node scripts/perf/gen-mapped-mep.mjs > mapped-mep.ifc` to reproduce the
+pipe workload. It matches the reported map and occurrence counts with an
+assumed mix of common fittings and unique runs. The original model was
+unavailable, so these results cannot predict its load time.
 
 ## Swept-disk miter joints
 
@@ -1016,7 +1163,7 @@ tools and compiles nothing:
 | lane | sample | interactive | peak memory |
 |---|---|---|---|
 | `native-cold` | fresh `perf_probe --cold --iters 1 --fingerprint` process | file read + whole `process_geometry` (incl. trailing metadata) | process max RSS (`/usr/bin/time`) |
-| `browser-cold` | fresh Chrome, empty profile, first open | see below | separate memory pass: peak sampled PSS sum of the profile's Chrome processes |
+| `browser-cold` | fresh Chrome, empty profile, first open (over `IFC_GPU_CDP_URL`: a fresh context in a running Chrome, not fully cold; see "IFCX load probe") | see below | separate memory pass: peak sampled PSS sum of the profile's Chrome processes (skipped over CDP) |
 | `browser-warm1` | same browser, first reopen: adopts the snapshot the cold load wrote (W2, #9728; before it, streamed the hit and wrote the snapshot) | see below | as cold |
 | `browser-warm` | same browser, last of `warmOpens` (default 2) reopens: adopts the scene snapshot | see below | as cold |
 | `browser-cold-early` (#9740) | fresh Chrome, file picked at the first paint after the file input exists (no quiet arming) | as cold, but timed from the pick: the boot-delayed input dispatch counts | not sampled |
@@ -1234,18 +1381,68 @@ parametric-objects PRs that touch ingest get a before and after.
   witnesses the upload pass, not its success) and the paint after the store settled, under the viewer's settled gate. A load that publishes and settles but records
   no `camera.fit` fails the sample after 5 s with that reason; it never takes the publish time as its mark.
   `viewer-load-probe.mjs` picks this rule when every picked file is `.ifcx`.
-- **Lanes.** Only `browser-cold` and `browser-cold-settled`. `native-cold` runs Rust `perf_probe`, which cannot load
-  IFCX. The warm lanes read a cache the IFCX branch never writes (it returns before `cache.lookup`), so a reopen
-  would time another cold load. Run it with `load-scoreboard-ifcx.mjs` and `ifcx-load-plan.json`, which refuses other
-  lanes and non-IFCX fixtures. Fixtures: `Tekla_House_TeklaHouse.ifcx` (the largest `ifc5/*.ifcx` in the manifest)
-  and `IFC_Hero_Model_IFC_Hero_Model.ifcx`.
+- **Lanes.** Only `browser-cold` and `browser-cold-settled` are allowed. `native-cold` runs Rust `perf_probe`, which
+  cannot load IFCX. The warm lanes read a cache the IFCX branch never writes (it returns before `cache.lookup`), so a
+  reopen would time another cold load. Run it with `load-scoreboard-ifcx.mjs` and `ifcx-load-plan.json`, which refuses
+  other lanes and non-IFCX fixtures. The committed plan runs `browser-cold` only: the viewer exposes no
+  `__ifc_lite_boot_settled__()`, so every `browser-cold-settled` sample fails at its arm. Fixtures:
+  `Tekla_House_TeklaHouse.ifcx` (the largest `ifc5/*.ifcx` in the manifest) and `IFC_Hero_Model_IFC_Hero_Model.ifcx`.
+- **Launch.** Headed Chrome on a private Xvfb with the Vulkan flags of `load-scoreboard-browser.mjs` by default.
+  With `IFC_GPU_CDP_URL` set (the PC's `ifc-gpu-check` / `ifc-benchmark-gpu` export it: WSL Chrome only gets
+  SwiftShader there), each sample attaches to that Windows Chrome in a fresh context and picks files through CDP
+  `DOM.setFileInputFiles` with `wslpath -w` paths. Chrome then runs outside Linux, so the PSS memory pass, VRAM and
+  the instruction counter are skipped, its CPU is recorded as unknown (never a measured 0), and the `boot` lane,
+  which launches its own Chrome, is refused. A CDP sample is a fresh context in an already-running Chrome: storage
+  and IndexedDB are empty, but the browser and GPU processes are warm, so its `browser-cold` rows are not fully cold.
+  Each browser row, the host record and each of its segments record `launchMode`, `isolation`, `fullyCold`, `cdpUrl`,
+  `chromeArgs`, over CDP `harness` (`wsl` or `native`: recorded, not yet compared), `fixturesStaged` and
+  `fixtureRead` (`staged`; unstaged from WSL, `9p`, or `direct` when every fixture
+  path is on a Windows drive: the mount visible at that path, walked down the mount tree of `/proc/self/mountinfo`
+  (ids, not table order, so a custom automount root counts and a Linux mount nested under, stacked on or moved over
+  a drive does not, and a mount stacked on `/` is passed over, as the kernel's absolute lookups pass it over; no or
+  malformed mountinfo, a mount the root does not reach (an orphan or a parent cycle), or two mounts on one point
+  under one parent:
+  `unknown`), `mixed` when some do; `direct` when
+  the harness runs on Chrome's own host), and
+  the report names CDP rows whose plan read fixtures through 9P. `--resume` checks the earlier segments and rows and
+  refuses to mix launches. A report's browser rows must be one launch and match `host.json` (its top level and each
+  segment), and an A/A `report.json`
+  floors only browser runs of its own launch (checked before any sample, by the IFCX wrapper before its plan lands,
+  and by a standalone `report` against the rows; native-only runs are not checked, a reference with no host record is
+  refused). Over CDP each fixture-read kind counts as a different launch. Records from before `fixtureRead`, an
+  `unknown` read and a `mixed` plan (which fixture read which way is not recorded) match nothing, themselves included.
+  A scoreboard or IFCX wrapper run whose own read is `unknown` or `mixed` is refused before any sample (and, through
+  the wrapper, before its plan lands); so is a WSL host whose mount table shows no Windows drive. Records from `b63b74c6ec` and
+  earlier label a `/mnt/c` read `9p`; no timed run exists on them. A drvfs mount of a network share counts as the
+  Windows disk. On success the scoreboard and `ifcx-commit-cost` exit once stdout drained. A failed stdout write is
+  reported on stderr when it happens (the run goes on; its results are files) and the exit is 1; so is a drain that
+  does not come within 60 s. The CDP connect, context, protocol sends, detach, closes, the open's own page reads and the post-open frame, GL and long-task
+  reads (each 30 s: a page whose main thread is blocked longer fails the sample), the adapter and
+  GPU-health reads and a failed sample's screenshot are bounded (30 s), since Playwright's CDP session has no timeout
+  of its own. Every arm's wait ends over CDP: the first-paint arm's one frame at the CDP bound, the shell-quiet,
+  boot-settled and UI-quiet waits (also `ifcx-commit-cost`'s shell-quiet wait) at their cap plus the CDP bound, polling at the page's pace until then:
+  a renderer busy that long fails the sample over CDP, where a local run marks it capped.
+  Other page-level calls (e.g. the fingerprint and identity reads, which may hash for minutes on a large model, and
+  the warm-reopen preparation) have no timeout of their own, as in a local
+  launch. From WSL the run resolves Windows' temp dir once and copies each fixture there before its open, untimed, so
+  Windows Chrome does not read it through `\\wsl.localhost` (9P); `load1` and CPU pressure describe the WSL machine
+  running the harness, not the Chrome host. Both IFCX probes use one launch (`load-scoreboard-launch.mjs`) and record
+  the same launch modes.
 - **Not covered.** Output identity is UNVERIFIABLE for IFCX rows: its meshes carry no element geometry hash.
   The cost measured is `loadFile` end to end: main-thread parse and composition (and, once the evaluator lands, its
   worker time). `probe.sh` does not see it, because IFCX bypasses the worker pool.
-- **Noise floor.** The scoreboard needs Linux (`/proc` in `hostQuiet`), a private Xvfb and Playwright, so its A/A has
-  to run on the benchmark host: `node scripts/perf/load-scoreboard-ifcx.mjs run --aa --base-dist D --branch-dist D
+- **Noise floor.** The scoreboard needs Linux (`/proc` in `hostQuiet`), Playwright, and either a private Xvfb or a
+  Chrome reached over `IFC_GPU_CDP_URL`, so its A/A has to run on a benchmark host, once per launch mode (the two are
+  not comparable): `node scripts/perf/load-scoreboard-ifcx.mjs run --aa --base-dist D --branch-dist D
   --out DIR`, five rounds, then pass its `report.json` as `--aa-reference` for later comparisons. Until that report
   exists, the IFCX wrapper refuses a comparison.
+- **Pop!_OS Linux A/A noise floor calibrated (#13035).** Completed on `2b83102f4c0e` (exclusive Pop!_OS bench job
+  `fbbcfc46-6e78-4f4c-b798-5321198c0ec8`, `launchMode: "local"`, `fullyCold: true`, `isolation: "process"`, private Xvfb
+  `:97`, NVIDIA RTX 4000 Ada `lovelace`, `n=5` per side, `20/20` rows `ok: true`, `0` stalls, `no significant
+  difference` across all five scoreboard metrics). The run calibrated the local Linux `frameMs`/`interactiveMs` noise
+  floors (`2.01%` floor / `4.02%` 2x threshold on `tekla-house`; `0.96%` floor / `1.92%` 2x threshold on `ifc-hero`). See
+  `LTplus-AG/ifcx-param` `docs/milestones/m05-exit.md` and `docs/implementation.md#performance` for the numeric baseline
+  and the derived M0.5 targets.
 
 ## IFCX commit cost (`ifcx-commit-cost.mjs`)
 
@@ -1254,17 +1451,37 @@ through `loadFile`; ifcx-param ADR 0021, until incremental recompose), so commit
 tool, no product change, for the ifcx-param M0 "commit cost recorded" item (LTplus-AG/ifcx-param#3, W1.20).
 
 - **Run.** Build the viewer (`pnpm turbo build --filter=@ifc-lite/viewer...`), fetch fixtures (`pnpm fixtures`), then
-  `node scripts/perf/ifcx-commit-cost.mjs`. It needs an installed Chrome, headed, with WebGPU.
-- **What it measures.** Each round is a fresh Chrome profile per fixture of `ifcx-load-plan.json`: one cold open, then
-  commits in that page, 5 rounds of 5 by default. Both use the IFCX readiness rule above, from the input's change
-  event. A commit picks a one-layer overlay through `#file-input-add`, the product route into `addIfcxOverlays`, so
-  the stack grows by one layer each time. The cold open is the first load of a tab and also pays one-time setup.
+  `node scripts/perf/ifcx-commit-cost.mjs`. It launches Chrome the way the load probe does: headed on a private Xvfb
+  with the scoreboard's Vulkan flags on Linux (it refuses a desktop or missing `DISPLAY`), over `IFC_GPU_CDP_URL`
+  when set, and the installed Chrome on other hosts. Over CDP from WSL the fixtures and overlays are read from Windows'
+  temp dir (copied once, untimed; `IFC_GPU_CDP_STAGE=0` reads them in place instead, for both probes, and wins over a
+  handed-down `IFC_SCOREBOARD_STAGE_DIR`, which must exist; any stage dir must sit on a Windows drive mount, and with
+  no mount tree only the dir `wslpath` returned is trusted: looked up in this run, or handed down by the IFCX wrapper
+  marked as its `wslpath` dir). `IFC_SCOREBOARD_STAGE_DIR` and `IFC_SCOREBOARD_STAGE_WSLPATH` are internal hand-down
+  variables from the IFCX wrapper to its child, not settings. These launch guards stop accidental launch mixing on
+  standard Linux and WSL hosts; they do not defend against deliberate env forgery or privileged mount games. The
+  probe's mesh, adapter and commit readbacks are bounded like the load probe's reads; the shell-quiet wait polls at the
+  page's pace and ends over CDP at its 15 s cap plus the CDP bound, failing the session (a renderer that never yields
+  cannot stop it in-page, and a pick armed on a stalled page would be tainted). It records a
+  `mixed` or `unknown` read without refusing it (it never resumes or compares). When that dir is not found, the overlays sit in WSL's tmpdir and the run records
+  a `9p` or `mixed` read. Provenance records the launch mode, the flags, the isolation and whether the run
+  was inside benchmark admission (`timedEvidence`).
+- **What it measures.** Each round is a fresh Chrome profile (a fresh browser context over `IFC_GPU_CDP_URL`) per
+  fixture of `ifcx-load-plan.json`: one cold open, then commits in that page, 5 rounds of 5 by default. Both use the
+  IFCX readiness rule above, from the input's change event. A commit picks a one-layer overlay through
+  `#file-input-add`, the product route into `addIfcxOverlays`, so the stack grows by one layer each time. The cold
+  open is the first load of a tab and also pays one-time setup.
 - **The edit it times.** One string attribute (`bsi::ifc::prop::FireRating`) on the first `IfcWall`. Neither fixture
   authors a property value, so the first commit adds it and later ones change it. It moves no geometry, and no
   parametric evaluator runs. Each commit is checked for the value, the layer count and the mesh count. In a fresh
   profile the first commit also opens the Layers panel, and later commits run with it open.
-- **Outstanding (M0.5).** A Linux bench-host run with an A/A (two runs over one build). The script launches Chrome
-  with no GPU flags, so the host's Xvfb launch (`load-scoreboard-browser.mjs`) has to be added first.
+- **Pop!_OS Linux A/A verdict (M0.5, #13035).** Completed two independent 5x5 cold-session A/A runs on
+  `2b83102f4c0e` (exclusive Pop!_OS bench job `fbbcfc46-6e78-4f4c-b798-5321198c0ec8`, NVIDIA RTX 4000 Ada `lovelace`,
+  private Xvfb `:97`, `launchMode: "local"`, `fullyCold: true`, `timedEvidence: true`, `quietTimeouts: 0`,
+  `dirty: false`). Inter-run repeatability is within `~0.5%` on `tekla-house` and `~1.3%` on `ifc-hero`. Full-reload
+  overlay commit tracks `~55-65%` of cold open (with a repeatable first-commit Layers-panel mount tax), confirming that
+  M1c incremental recompose is warranted to hit sub-second interactive commit targets. Numeric baselines and derived M0.5
+  targets live in `LTplus-AG/ifcx-param` `docs/milestones/m05-exit.md` and `docs/implementation.md#performance`.
 
 ## Presentation layer attribute reads (#9928)
 
@@ -1965,6 +2182,22 @@ Lesson: an injected column helps only consumers that read the slot. Look for
 drivers that rebuild their own input. The keyword-gated indexed-colour and texture
 fallbacks remain, because the worker wire carries no spans for them.
 
+## Geometry workers without cross-origin isolation (#13916)
+
+Keep the shared source on isolated pages. Elsewhere a single streaming
+pre-pass can feed disjoint jobs to workers with private copies of the same
+source. Budget the copies and the pre-pass alongside the WASM heaps. When
+even one geometry worker and the pre-pass cannot fit, select single-thread
+streaming before copying the source. Otherwise each worker installs its
+source once and reuses it for later batches.
+
+In paired Chromium loads the private pool finished ISSUE_129 sooner than
+the previous single-thread path. On FZK the first batch arrived later and
+total times overlapped. The shared path showed no clear change. Classic
+workers on a local file produced the same mesh fingerprints with supplied
+bytes and with a compiled module. Measure time to first batch as well as
+completion before increasing the pool size on small files.
+
 ## C4 default browser worker-pool measurement (#8341)
 
 **Cumulative C4 window neutral within noise; peak memory not strictly at or below base.**
@@ -2357,6 +2590,32 @@ ordering the jobs heavy-first without `with_max_len(1)` did not remove the
 tail: rayon packed the heavy jobs into one thread's first range instead.
 `perf_probe` and an embedder's export can split the work differently, so
 measure the embedder too.
+
+## Native opening counts as a scheduling hint (#13918)
+
+**Rejected. Keep the one-element Rayon tasks from #8094.** On ISSUE_129 the
+last two workers spent most of their time on very different products. Slab
+`#12381` reaches an expensive final cluster of residual cutters. Wall
+`#61300` has just one opening handled on the planar path. Its job also includes
+two clip operations and substantial allocations. It takes as long as the slab's.
+Counting `IfcRelVoidsElement` relationships misses that wall and promotes
+several cheap slabs.
+
+The native experiment let workers pull individual jobs in descending opening
+count, writing each result back to its original slot. It left cut-cache groups
+alone. Ordered mesh fingerprints and diagnostics matched, but the queue did
+not shorten the ISSUE_129 tail reliably. The lower peak RSS on some files
+deserves a separate test of how the pass collects meshes. The experiment
+changed both scheduling and collection, so it cannot isolate that effect.
+
+On Linux, build `cargo build --profile profiling -p ifc-lite-processing
+--example native_memory_probe` and run the example with a model path and
+`full`, `batched` or `stream`, each in a fresh process. Compare the last two
+to isolate retention at fixed batch size. On advanced_model, peak memory
+arrived during geometry and dropped substantially when the sink kept only
+per-product hashes. On schependomlaan, more of the peak was already resident
+after pre-processing. Check the product digests before comparing memory.
+Use `perf_probe` for timings since the memory probe hashes inside the sink.
 
 ## Consolidation certificates restore the instruction ratchet (#7943)
 
@@ -4621,7 +4880,7 @@ PR description.
 **DELIBERATELY MANUAL — NOT WIRED INTO CI.** `node scripts/check-test-wiring.mjs`
 does not require a `package.json`/workflow entry for anything under
 `scripts/perf/` (the same carve-out `ab.sh`/`probe.sh` already use); nothing
-here runs on a PR. It launches a real, dedicated Chromium process per sample
+here runs on a PR. By default it launches a dedicated Chromium process per sample
 and is meant to be pointed at private multi-hundred-MB models — neither
 belongs on a shared runner. `.github/workflows/benchmark.yml` is the separate,
 CI-wired, advisory-only sibling and is unaffected.
@@ -4638,6 +4897,8 @@ cp scripts/perf/browser-corpus.example.json scripts/perf/browser-corpus.local.js
 # edit browser-corpus.local.json with real absolute paths, then:
 scripts/perf/browser-cold-ab.sh --corpus scripts/perf/browser-corpus.local.json
 ```
+
+Set `IFC_GPU_CDP_URL` (exported by the GPU PC launcher) or pass `--cdp-url` to attach to an existing Chromium. The harness rejects `--browser-executable` and `--headed` in this mode. Each sample uses a fresh browser context. Use `--viewer-origin` for a reachable tunnel or proxy and stage the fixture at a path that Chromium can read. WSL paths are converted before timing, and `fixtureRead` records `9p` for UNC paths and `direct` otherwise. CDP launch flags require Chromium's `--enable-automation`. Reports explain when Chromium withholds the flags.
 
 **Span-only release boundary (#7005):** the migration shipped in v10.4.0;
 the follow-up package release at `7eeffbb960596669f1a4cb5e0d01e980999e20f6`
@@ -8653,3 +8914,7 @@ The #9209 pass held an IFC2X3 output's whole DATA section in `Body`, built a rec
 Peak memory dropped on every IFC2X3 output measured, each one the pass leaves alone, with byte-identical output (figures in the PR). A section with placement work is scanned twice more by `users` before the table is built.
 
 **Lesson:** a pass that may change nothing should find that out in a streaming read before it builds a whole-file index. A buffer that is held and then copied counts twice: hold it in pieces you can let go of. Chunk scans equal the whole-file scan only if each chunk starts where the whole scan stands: `EntityScanner::new` skips to past a `DATA` marker in its header window and re-hunts after a truncated record, so text with no HEADER needs `new_at(.., 0)` and a cut must come before the first malformed record. A `DATA(...)` record in a header-less section once hid every record before it from the pass. A rewrite added to the pass later (styled items, #10879) must be added to its work check too.
+
+## EXPRESS string width counting (#14268)
+
+The FZK-Haus `validateStepText` comparison kept identical reports after excluding elapsed time. Ten alternating warm runs showed similar timings. The change removes the temporary array used to count code points; the end-to-end measurement does not establish a speedup.

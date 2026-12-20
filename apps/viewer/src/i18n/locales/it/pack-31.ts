@@ -7,6 +7,9 @@ import type { Catalogue } from '../../registry';
 export const pack31It = {
   'federationSetupControls.saved': 'Configurazione della federazione salvata.',
   'federationSetupControls.invalid': 'Non è un file di configurazione della federazione valido: {reason}',
+  'federationSetupControls.chooseSources': 'Scegli file di origine',
+  'federationSetupControls.readFailed': 'Impossibile leggere la selezione. Scegli di nuovo i file.',
+  'federationSetupControls.restoreFailed': 'Impossibile completare il ripristino della federazione. I modelli già caricati rimangono aperti. {reason}',
   'federationSetupControls.pickSources': 'Caricata una configurazione con {count} slot di modello: ora scegli i file di origine corrispondenti.',
   'federationSetupControls.result.restored': 'Ripristinati {restored}/{total} modelli',
   'federationSetupControls.result.missing': 'file di origine mancanti: {names}',

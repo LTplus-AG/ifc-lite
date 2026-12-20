@@ -8,9 +8,12 @@
  * title always names exactly one thing to fix.
  */
 
+import { isReleaseTrain } from './order.js';
 import { matchesAny } from './glob.js';
 import type { QueuePolicy } from './policy.js';
 import type { CheckState, PrState } from './world.js';
+
+export const RELEASE_FRESHNESS = 'Version Packages freshness v2';
 
 /** Paths whose change needs a maintainer's `/queue approve-workflows` (policy `readiness.workflow_changes`). */
 export const WORKFLOW_PATHS: readonly string[] = ['.github/workflows/**'];
@@ -24,6 +27,7 @@ export type ReadinessRule =
   | 'workflow-change'
   | 'hold'
   | 'label-provenance'
+  | 'read-incomplete'
   | 'changes-requested'
   | 'required-check'
   | 'review-posted'
@@ -43,8 +47,13 @@ function checkState(pr: PrState, name: string): CheckState {
   return pr.checks[name] ?? 'missing';
 }
 
-export function readiness(pr: PrState, policy: QueuePolicy): Readiness {
-  const r = signalReadiness(pr, policy);
+export function readiness(pr: PrState, policy: QueuePolicy, baseSha?: string): Readiness {
+  // A partial read may hide a block (a red check, a hold label), so it holds the PR pending (#13700). A block
+  // it did read, a hold label or requested changes, still shows; its batch is frozen either way (plan-batches.ts).
+  if (pr.readIncomplete) {
+    return knownBlock(pr, policy) ?? blocked('read-incomplete', 'GitHub returned part of this PR unread; waiting for a full read', true);
+  }
+  const r = signalReadiness(pr, policy, baseSha);
   // An unverified queue label (#13196) is pending, so an active batch holds the entry's merge instead of ejecting
   // it, and it never masks a real (non-pending) block such as changes requested. The GitHub layer retries next tick.
   if (pr.queueLabelUnverified && (r.ready || r.pending)) {
@@ -53,8 +62,14 @@ export function readiness(pr: PrState, policy: QueuePolicy): Readiness {
   return r;
 }
 
+function knownBlock(pr: PrState, policy: QueuePolicy): Readiness | null {
+  if (pr.labels.includes(policy.labels.hold)) return blocked('hold', `on hold (${policy.labels.hold})`);
+  if (pr.changesRequested) return blocked('changes-requested', 'changes requested by a reviewer with write access');
+  return null;
+}
+
 /** Readiness from the PR's own signals, without the queue-label provenance hold. */
-export function signalReadiness(pr: PrState, policy: QueuePolicy): Readiness {
+export function signalReadiness(pr: PrState, policy: QueuePolicy, baseSha?: string): Readiness {
   if (pr.baseRef !== undefined && pr.baseRef !== policy.base) {
     return blocked('base-branch', `targets ${pr.baseRef}, not ${policy.base}`);
   }
@@ -67,21 +82,28 @@ export function signalReadiness(pr: PrState, policy: QueuePolicy): Readiness {
 
   if (needsWorkflowApproval(pr, policy)) return blocked('workflow-change', WORKFLOW_HOLD_REASON);
 
-  if (pr.labels.includes(policy.labels.hold)) return blocked('hold', `on hold (${policy.labels.hold})`);
-
-  if (pr.changesRequested) {
-    return blocked('changes-requested', 'changes requested by a reviewer with write access');
-  }
+  const known = knownBlock(pr, policy);
+  if (known) return known;
 
   // A green check on a page read may have a red duplicate on a page not read.
   if (pr.checksIncomplete) return blocked('required-check', 'check results could not be read in full', true);
-  for (const name of policy.readiness.requiredPrChecks) {
+  // A regenerated train can retain its queue label and be marked ready by
+  // a previous workflow. Require the head's fence verdict on every tick,
+  // including the final revalidation before landing (#14086).
+  const required = isReleaseTrain(pr)
+    ? [...policy.readiness.requiredPrChecks, RELEASE_FRESHNESS]
+    : policy.readiness.requiredPrChecks;
+  for (const name of required) {
     const state = checkState(pr, name);
     if (state === 'success') continue;
     if (state === 'failure') return blocked('required-check', `${name} failed`);
     if (state === 'pending') return blocked('required-check', `${name} pending`, true);
     // skipped / missing: a required check that never reported is not green.
     return blocked('required-check', `${name} has not reported`, true);
+  }
+
+  if (isReleaseTrain(pr) && (!baseSha || pr.releaseFreshnessBase !== baseSha)) {
+    return blocked('required-check', `${RELEASE_FRESHNESS} awaiting the current base`, true);
   }
 
   if (policy.readiness.requireReviewPostedAtHead && !pr.reviewPostedAtHead) {
@@ -101,9 +123,17 @@ export function signalReadiness(pr: PrState, policy: QueuePolicy): Readiness {
   }
 
   if (pr.mergeable === 'dirty') return blocked('mergeable', 'merge conflict with main');
+  if (policy.readiness.requireZeroUnresolvedThreads && pr.reviewThreadsIncomplete) {
+    return blocked('unresolved-threads', 'review threads could not be read in full', true);
+  }
   if (pr.mergeable === 'unknown') return blocked('mergeable', 'GitHub is computing mergeability', true);
 
   return { ready: true };
+}
+
+/** True when the PR's workflow approval decides its admission: it changes workflow files the policy holds. */
+export function approvalMatters(pr: PrState, policy: QueuePolicy): boolean {
+  return policy.readiness.workflowChanges !== 'allow' && pr.changesFiles.some((f) => matchesAny(f, WORKFLOW_PATHS));
 }
 
 /**
@@ -112,12 +142,18 @@ export function signalReadiness(pr: PrState, policy: QueuePolicy): Readiness {
  * `grok-bot-run` marker, made at the current head or verified to cover its workflow content.
  */
 export function needsWorkflowApproval(pr: PrState, policy: QueuePolicy): boolean {
-  if (policy.readiness.workflowChanges === 'allow') return false;
-  if (!pr.changesFiles.some((f) => matchesAny(f, WORKFLOW_PATHS))) return false;
+  if (!approvalMatters(pr, policy)) return false;
   const a = pr.workflowApproval;
   if (!a || a.grokRun !== null || (a.atHeadSha !== pr.headSha && a.verifiedHeadSha !== pr.headSha)) return true;
   const by = a.by.toLowerCase();
   return !policy.maintainers.some((m) => m.toLowerCase() === by);
+}
+
+/** The check of a member of a frozen batch: it waits for every member to read in full; a known block still shows (#13704 review). */
+export function frozenDisplay(r: Readiness, ref: string): { status: 'held' | 'waiting'; title: string } {
+  const known = r.ready || r.pending ? '' : ` (${r.reason})`;
+  const held = !r.ready && (r.rule === 'hold' || r.rule === 'workflow-change'); // as for a waiting PR (plan.ts `candidate`)
+  return { status: held ? 'held' : 'waiting', title: `Waiting: ${ref} waits for every member to read in full${known}` };
 }
 
 /** `Queue` check title for a PR that is not ready. The workflow hold names its own command. */

@@ -3,6 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { useMemo, useState } from 'react';
+import { Button } from '@/components/ui/button';
+import { LandXmlPager } from './LandXmlPager.js';
 import { useChanged } from '@/hooks/useChanged';
 import { useTranslation } from '@/i18n';
 import type { UseTranslationResult } from '@/i18n';
@@ -207,7 +209,7 @@ export function LandXmlSourceInspector({ models, selected, onSelect }: LandXmlSo
     return <div className="h-full overflow-auto border-l-2 border-border bg-card" data-landxml-source-inspector>
       <div className="space-y-2 border-b-2 border-border bg-muted p-4">
         <p className="text-xs font-bold uppercase tracking-wide text-muted-foreground">{t('properties.landXmlSource.heading')}</p>
-        <h3 className="truncate text-sm font-bold uppercase tracking-tight text-foreground">{recordName(record, t)}</h3>
+        <h2 className="truncate text-sm font-bold uppercase tracking-tight text-foreground">{recordName(record, t)}</h2>
         <p className="break-all font-mono text-xs text-muted-foreground">{recordPath(record)}</p>
       </div>
       <div className="space-y-2 p-4 text-xs text-muted-foreground">
@@ -229,28 +231,24 @@ export function LandXmlSourceInspector({ models, selected, onSelect }: LandXmlSo
     const rows = semanticDetailRows(record);
     return <div className="h-full overflow-auto border-l-2 border-border bg-card p-4 text-xs" data-landxml-source-inspector>
       <p className="text-xs font-bold uppercase tracking-wide text-muted-foreground">{t('properties.landXmlSource.heading')}</p>
-      <h3 className="mt-2 truncate text-sm font-bold uppercase tracking-tight text-foreground">{recordName(record, t)}</h3>
+      <h2 className="mt-2 truncate text-sm font-bold uppercase tracking-tight text-foreground">{recordName(record, t)}</h2>
       <p className="mt-1 break-all font-mono text-xs text-muted-foreground">{recordPath(record)}</p>
       <p className="mt-3"><span className="font-semibold">{t('properties.landXmlSource.kind')}:</span> {record.kind}</p>
       {navigation.length > 0 && <div className="mt-3 border-y border-border">
         <p className="pt-3 text-xs font-bold uppercase tracking-wide text-muted-foreground">{t('properties.landXmlSource.navigation')}</p>
         <div className="divide-y divide-border py-2">
-          {navigation.map((item, index) => <button key={`${item.label}:${index}`} type="button" disabled={!item.sourceId}
-            className="block w-full px-2 py-2 text-left text-xs text-muted-foreground disabled:text-muted-foreground"
+          {navigation.map((item, index) => <Button variant="ghost" size="sm" key={`${item.label}:${index}`} type="button" disabled={!item.sourceId}
+            className="block h-auto min-h-8 w-full whitespace-normal break-all rounded-none px-2 py-2 text-left text-xs text-muted-foreground disabled:text-muted-foreground"
             onClick={() => { if (item.sourceId) onSelect({ modelId: selected.modelId, sourceId: item.sourceId }); }}>
             {item.label}
-          </button>)}
+          </Button>)}
         </div>
-        {pages > 1 && <div className="flex items-center justify-between border-t border-border py-2 text-xs">
-          <button type="button" disabled={page === 0} onClick={() => setNavigationPage(page - 1)}>{t('properties.landXmlSource.previous')}</button>
-          <span>{t('properties.landXmlSource.page', { current: page + 1, total: pages })}</span>
-          <button type="button" disabled={page + 1 >= pages} onClick={() => setNavigationPage(page + 1)}>{t('properties.landXmlSource.next')}</button>
-        </div>}
+        <LandXmlPager page={page} pages={pages} setPage={setNavigationPage} />
       </div>}
       <dl className="mt-3 space-y-2">
         {rows.map((row, index) => <div key={`${row.label}:${row.value}:${index}`} className="flex gap-2">
           <dt className="shrink-0 font-semibold text-muted-foreground">{row.label}</dt>
-          <dd className="min-w-0 break-all">{row.sourceId ? <button type="button" className="text-left text-primary underline" onClick={() => { if (row.sourceId) onSelect({ modelId: selected.modelId, sourceId: row.sourceId }); }}>{row.value}</button> : row.value}</dd>
+          <dd className="min-w-0 break-all">{row.sourceId ? <Button type="button" variant="link" size="sm" className="h-auto min-h-6 max-w-full whitespace-normal break-all p-0 text-left underline" onClick={() => { if (row.sourceId) onSelect({ modelId: selected.modelId, sourceId: row.sourceId }); }}>{row.value}</Button> : row.value}</dd>
         </div>)}
       </dl>
     </div>;
@@ -282,7 +280,7 @@ export function LandXmlSourceInspector({ models, selected, onSelect }: LandXmlSo
     <div className="h-full overflow-auto border-l-2 border-border bg-card" data-landxml-source-inspector>
       <div className="space-y-2 border-b-2 border-border bg-muted p-4">
         <p className="text-xs font-bold uppercase tracking-wide text-muted-foreground">{t('properties.landXmlSource.heading')}</p>
-        <h3 className="truncate text-sm font-bold uppercase tracking-tight text-foreground">{recordName(record, t)}</h3>
+        <h2 className="truncate text-sm font-bold uppercase tracking-tight text-foreground">{recordName(record, t)}</h2>
         <p className="break-all font-mono text-xs text-muted-foreground">{recordPath(record)}</p>
       </div>
       {record.kind === 'surface' && (
@@ -294,23 +292,17 @@ export function LandXmlSourceInspector({ models, selected, onSelect }: LandXmlSo
         <p className="px-4 pt-3 text-xs font-bold uppercase tracking-wide text-muted-foreground">{t('properties.landXmlSource.navigation')}</p>
         <div className="divide-y divide-border py-2">
           {navigation.map((item) => (
-            <button
+            <Button variant="ghost" size="sm" aria-current={item.sourceId === selected.sourceId || undefined}
               key={item.sourceId}
               type="button"
-              className={`block w-full px-4 py-2 text-left text-xs ${item.sourceId === selected.sourceId ? 'bg-primary/10 text-primary' : 'text-muted-foreground'}`}
+              className={`block h-auto min-h-8 w-full whitespace-normal break-all rounded-none px-4 py-2 text-left text-xs ${item.sourceId === selected.sourceId ? 'bg-primary/10 text-primary' : 'text-muted-foreground'}`}
               onClick={() => onSelect({ modelId: selected.modelId, sourceId: item.sourceId })}
             >
               {item.label}
-            </button>
+            </Button>
           ))}
         </div>
-        {pages > 1 && (
-          <div className="flex items-center justify-between border-t border-border px-4 py-2 text-xs">
-            <button type="button" disabled={page === 0} onClick={() => setNavigationPage(page - 1)}>{t('properties.landXmlSource.previous')}</button>
-            <span>{t('properties.landXmlSource.page', { current: page + 1, total: pages })}</span>
-            <button type="button" disabled={page + 1 >= pages} onClick={() => setNavigationPage(page + 1)}>{t('properties.landXmlSource.next')}</button>
-          </div>
-        )}
+        <LandXmlPager page={page} pages={pages} setPage={setNavigationPage} />
       </div>}
       <div className="space-y-2 p-4 text-xs text-muted-foreground">
         <p><span className="font-semibold">{t('properties.landXmlSource.kind')}:</span> {record.kind}</p>

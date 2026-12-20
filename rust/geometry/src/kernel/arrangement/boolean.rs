@@ -39,6 +39,11 @@ use num_traits::ToPrimitive;
 /// #960 eliminated (House.ifc wall #4148: exact union → correct 8984 mm; the
 /// sequential fallback → a 9850 mm full-height sliver). A caller WITHOUT its own
 /// output verification must treat `!conforming` as "do not trust; fall back."
+///
+/// An exhausted exact-work budget returns no triangles and `conforming ==
+/// false`, as [`boolean_with_conformity`] does: the arrangement stopped
+/// intersecting at the trip, so its sub-triangles straddle seams it never cut
+/// and no classification of them is a union (#14048).
 pub fn union_all(meshes: &[&[Tri]]) -> (Vec<Tri>, bool) {
     if meshes.is_empty() {
         return (Vec::new(), true);
@@ -48,6 +53,9 @@ pub fn union_all(meshes: &[&[Tri]]) -> (Vec<Tri>, bool) {
     }
     use std::collections::HashMap;
     let arr = arrange_many(meshes);
+    if super::super::budget::tripped() {
+        return (Vec::new(), false);
+    }
     let conforming = arr.unrecovered == 0;
     let exts: Vec<f64> = meshes.iter().map(|m| operand_extent(m)).collect();
     // Each mesh's exact bounding box, hoisted once instead of having

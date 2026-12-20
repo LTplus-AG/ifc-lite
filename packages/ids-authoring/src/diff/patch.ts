@@ -112,7 +112,7 @@ function valueChanges(b: Builder, entries: readonly DiffEntry[], byNodeId: boole
     });
   }
   for (const e of only(entries, 'facet.relationChanged')) {
-    b.push('facet.patch', { facetId: e.facetId, set: { relation: e.new.relation, rawRelation: e.new.rawRelation ?? null } });
+    b.push('facet.patch', { facetId: e.facetId, set: { relation: e.new.relation, rawRelation: e.new.rawRelation ?? null, anyRelation: e.new.anyRelation ?? false } });
   }
   // A uri is cleared here, before a facet can move into the applicability;
   // a new uri is set after the moves (see diffToOps), once the facet is a requirement.

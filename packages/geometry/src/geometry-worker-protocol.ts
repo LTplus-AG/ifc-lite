@@ -13,6 +13,7 @@
 import type { BatchSizingConfig } from './batch-sizing.js';
 import type { CompactPayload } from './compact-geometry.js';
 import type { GeometryDiagnostics } from './diagnostics.js';
+import type { PackedFlatVertices, PackedMesh } from './flat-batch-pack.js';
 import type {
   GeometryWorkerAddKeyPlanMessage,
   GlobalKeyPlanningField,
@@ -20,7 +21,7 @@ import type {
 } from './global-instance-plan.js';
 import type { GeometryWorkerSetSparseSourceMessage } from './geometry-worker-sparse.js';
 import type { GeometryWorkerScanFileShardMessage } from './shard-file-scan.js';
-import type { MeshData, TessellationQuality } from './types.js';
+import type { TessellationQuality } from './types.js';
 import type { GeometryWorkerSetCompactGeometryMessage } from './worker-compact.js';
 import type { GeometryWorkerSetGpuParametricMessage } from './worker-gpu-parametric.js';
 import type {
@@ -31,7 +32,7 @@ import type { GeometryWorkerPrePassSparseMessage } from './worker-sparse-prepass
 
 export interface GeometryWorkerInitMessage {
   type: 'init';
-  wasmModule?: WebAssembly.Module;
+  wasmModule?: import('./geometry-worker-init.js').WorkerWasm;
   /** Explicit URL to the wasm-bindgen `.wasm` binary (overrides `import.meta.url` resolution). */
   wasmUrl?: string;
 }
@@ -42,7 +43,8 @@ export interface GeometryWorkerInitMessage {
  */
 export interface GeometryWorkerStreamStartMessage {
   type: 'stream-start';
-  sharedBuffer?: SharedArrayBuffer;
+  /** A structured-cloned ArrayBuffer on non-isolated hosts. */
+  sharedBuffer?: ArrayBufferLike;
   sourceSessionId?: string;
   unitScale: number;
   rtcX: number;
@@ -125,7 +127,8 @@ export interface GeometryWorkerScanShardMessage {
 export interface GeometryWorkerPrePassMessage extends GlobalKeyPlanningField {
   type: 'prepass-streaming';
   sourceFingerprint?: SharedArrayBuffer;
-  sharedBuffer: SharedArrayBuffer;
+  /** A structured-cloned ArrayBuffer on non-isolated hosts. */
+  sharedBuffer: ArrayBufferLike;
   emitSparseFacts?: boolean;
   chunkSize?: number;
   disabledTypes?: string[];
@@ -267,23 +270,12 @@ export interface GeometryWorkerStylesShardResultMessage {
 
 export interface GeometryWorkerBatchMessage {
   type: 'batch';
-  meshes: {
-    expressId: number;
-    ifcType?: string;
-    positions: Float32Array;
-    normals: Float32Array;
-    indices: Uint32Array;
-    color: [number, number, number, number];
-    shadingColor?: [number, number, number, number];
-    uvs?: MeshData['uvs'];
-    texture?: MeshData['texture'];
-    textureRef?: MeshData['textureRef'];
-    geometryHash?: bigint;
-    geometryAabb?: MeshData['geometryAabb'];
-    geometryVolume?: MeshData['geometryVolume'];
-  }[];
+  meshes: PackedMesh[];
+  flatVertices?: PackedFlatVertices;
   instancedShards?: ArrayBuffer[];
   compactBatches?: CompactPayload[];
+  gpuParametricBlobs?: ArrayBuffer[];
+  gpuParametricItems?: number;
   instancedOccurrences?: number;
   instancedGeometryHashIds?: Uint32Array;
   instancedGeometryHashValues?: BigUint64Array;

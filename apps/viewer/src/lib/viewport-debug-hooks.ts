@@ -1,6 +1,7 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+import { isQuantizedEnabled } from '../utils/quantizedConfig.js';
 import { readPerfFlag } from './perf/flags.js';
 import { sceneIdentityEnabled, tappedSceneSnapshots, resetSceneIdentityTap } from './perf/sceneIdentityTap.js';
 import { appearanceSourceTriangle, MathUtils, type Renderer } from '@ifc-lite/renderer/core';
@@ -118,6 +119,11 @@ export function installViewportDebugHooks(
   // Opt-in only: a renderer starts with timing off, so the default install
   // still just stores the renderer (#5895 witness contract).
   if (timingFlag === true || timingFlag === 1 || timingFlag === '1') renderer.setGpuFrameTiming(true);
+  // #13694: the BeginFrame rig can finish the viewport's deferred pipeline
+  // validation before choosing a file. Never opt a disabled scene into it.
+  if (host.__ifc_lite_frame_probe__) {
+    host.__ifc_lite_prepare_frame_pipelines__ = async () => isQuantizedEnabled() && renderer.enableQuantizedBatches();
+  }
   // Scoreboard identity pass only (`?perf.sceneIdentity=1`): hash what the scene holds, after the timer.
   if (sceneIdentityEnabled()) {
     host.__ifc_lite_scene_identity__ = async (opts?: { perElement?: boolean }) => {
@@ -282,6 +288,7 @@ export function clearViewportDebugHooks(): void {
   const host = globalThis as Record<string, unknown>;
   setSourceSegmentScreenProbe(null);
   delete host.__ifc_lite_render_frame__;
+  delete host.__ifc_lite_prepare_frame_pipelines__;
   delete host.__ifc_lite_compact_stats__;
   delete host.__ifc_lite_scene_settled__;
   delete host.__ifc_lite_render_stats__;

@@ -21,19 +21,19 @@ import { rotationOf, compact } from './read.js';
 import type { GeoreferencingState } from './types.js';
 
 /** `CRS_FIELDS` without `MapUnit` (a reference attribute); a literal so the module does no work at import. */
-export const CRS_TEXT_FIELDS: readonly string[] = Object.freeze(['Name', 'Description', 'GeodeticDatum', 'VerticalDatum', 'MapProjection', 'MapZone']);
+const CRS_TEXT_FIELDS: readonly string[] = Object.freeze(['Name', 'Description', 'GeodeticDatum', 'VerticalDatum', 'MapProjection', 'MapZone']);
 
 /** The three coordinates an IfcMapConversion cannot do without: an unset one reads back as 0. */
-export const MANDATORY_MC_FIELDS: readonly string[] = Object.freeze(['Eastings', 'Northings', 'OrthogonalHeight']);
+const MANDATORY_MC_FIELDS: readonly string[] = Object.freeze(['Eastings', 'Northings', 'OrthogonalHeight']);
 /** Attributes only IfcMapConversionScaled has; the exporter drops a named edit of them on a plain conversion. */
-export const SCALED_ONLY_MC_FIELDS: readonly string[] = Object.freeze(['FactorX', 'FactorY', 'FactorZ']);
+const SCALED_ONLY_MC_FIELDS: readonly string[] = Object.freeze(['FactorX', 'FactorY', 'FactorZ']);
 
 /**
  * The exporter's reading of a numeric edit of a REAL slot (`serializeNamedAttribute`): empty is unset (`$`), a
  * finite number is a number, and anything else (`$`, `Infinity`, an overflowing literal, text) is DECLINED: the
  * file keeps its own value and the exporter warns. `undefined` is that decline: this overlay cannot state it.
  */
-export function numberOf(raw: string): number | null | undefined {
+function numberOf(raw: string): number | null | undefined {
   const text = raw.trim();
   if (text === '') return null;
   const n = Number(text);
@@ -70,7 +70,7 @@ export function withAttributeEdits(
   let changed = false;
   const mc = state.MapConversion;
   if (mc?.expressId !== undefined && mc.type !== 'ePSet_MapConversion') {
-    const fields: Record<string, unknown> = { ...mc };
+    const fields: typeof mc & Record<string, unknown> = { ...mc };
     for (const { name, value } of view.getAttributeMutationsForEntity(mc.expressId)) {
       if (!MC_FIELDS.includes(name as (typeof MC_FIELDS)[number]) || exporterKey(name) in (written?.mapConversion ?? {})) continue;
       if (!interpretsMcEdit(name, value, mc.type === 'IfcMapConversionScaled')) continue;
@@ -78,19 +78,19 @@ export function withAttributeEdits(
       if (n === null) delete fields[name]; else fields[name] = n;
       changed = true;
     }
-    next.MapConversion = compact(fields) as unknown as typeof mc;
+    next.MapConversion = compact(fields);
     next.rotationDegrees = rotationOf(next.MapConversion);
   }
   const crs = state.ProjectedCRS;
   if (crs?.expressId !== undefined && crs.type !== 'ePSet_ProjectedCRS') {
-    const fields: Record<string, unknown> = { ...crs };
+    const fields: typeof crs & Record<string, unknown> = { ...crs };
     for (const { name, value } of view.getAttributeMutationsForEntity(crs.expressId)) {
       if (!interpretsCrsEdit(name, value) || exporterKey(name) in (written?.projectedCRS ?? {})) continue;
       const t = textOf(value);
       if (t === null) delete fields[name]; else fields[name] = t;
       changed = true;
     }
-    next.ProjectedCRS = compact(fields) as unknown as typeof crs;
+    next.ProjectedCRS = compact(fields);
   }
   return changed ? next : state;
 }

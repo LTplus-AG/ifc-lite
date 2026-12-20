@@ -14,12 +14,13 @@ export {
   type QuantityBaseRevision,
   type AttributeExtractor,
 } from './mutable-property-view.js';
+export { OVERLAY_BYTE_OFFSET } from './overlay-constants.js';
 export {
   StoreEditor,
-  OVERLAY_BYTE_OFFSET,
   setEntityTypeNormalizer,
   type EntityTypeNormalizer,
 } from './store-editor.js';
+export { PARAMETER_VALUES_SET, parameterValuesRefusal } from './parameter-values-set.js';
 export { ChangeSetManager } from './change-set.js';
 export { recordCompoundMutation, undoRecordedMutationOperations } from './compound-recording.js';
 export { replayQuantityMutation } from './quantity-replay.js';
@@ -40,7 +41,7 @@ export {
   type BulkQueryPreview,
   type BulkQueryResult,
 } from './bulk-query-engine.js';
-export { BULK_WRITABLE_ATTRIBUTES } from './bulk-attribute-action.js';
+export { BULK_WRITABLE_ATTRIBUTES, effectiveClass } from './bulk-attribute-action.js';
 export {
   CsvConnector,
   type CsvRow,
@@ -54,6 +55,7 @@ export {
 } from './csv-connector.js';
 export { buildMatchContext, matchRowAgainstContext } from './csv-match.js';
 export { parseValue, PARSE_INVALID } from './csv-parse-value.js';
+export { parseCsv, resolveTargetPset } from './csv-text.js';
 export {
   changeSetToOps,
   deriveEntityIdentity,
@@ -70,3 +72,6 @@ export type { OverlaySnapshotV1, OverlaySnapshotHistory, OverlaySnapshotOptions,
 
 export type { EntityChangeTracker } from './overlay-change-tracker.js';
 export { prepareMutationViewMerge } from './merge-overlay-state.js';
+export {
+  removedMemberIds, renameHiddenIds, deletePassesThroughMember, memberHiddenByRemoval, type RenameHiddenIds,
+} from './rename-member-visibility.js';

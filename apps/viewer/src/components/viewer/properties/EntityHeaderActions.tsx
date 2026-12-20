@@ -23,6 +23,7 @@ import { Focus, EyeOff, Eye, Ghost } from 'lucide-react';
 import { IconButton } from '@/components/ui/icon-button';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
+import { useEffectiveHidden } from '@/components/viewer/hierarchy/useEffectiveHidden';
 import { AssistantAction } from '@/components/viewer/assistant/AssistantAction';
 
 /**
@@ -43,6 +44,9 @@ export function EntityHeaderActions() {
   const cameraCallbacks = useViewerStore((s) => s.cameraCallbacks);
   const toggleEntityVisibility = useViewerStore((s) => s.toggleEntityVisibility);
   const isEntityVisible = useViewerStore((s) => s.isEntityVisible);
+  const models = useViewerStore((s) => s.models);
+  const ifcDataStore = useViewerStore((s) => s.ifcDataStore);
+  const { hiddenIds, gridIds, showIds } = useEffectiveHidden(models, ifcDataStore);
   const ghostExceptEntities = useViewerStore((s) => s.ghostExceptEntities);
   const restoreVisibilityState = useViewerStore((s) => s.restoreVisibilityState);
 
@@ -95,6 +99,12 @@ export function EntityHeaderActions() {
     ghostExceptEntities !== null &&
     ghostExceptEntities.size === 1 &&
     ghostExceptEntities.has(selectedEntityId);
+
+  // A grid and its axes hide each other and ignore isolation (#14108), so they
+  // follow the hierarchy's rule. Any other element toggles its own id.
+  const isGrid = selectedEntityId != null && gridIds.has(selectedEntityId);
+  const isVisible = !!selectedEntityId
+    && (isGrid ? !hiddenIds.has(selectedEntityId) : isEntityVisible(selectedEntityId));
 
   return (
     <>
@@ -161,16 +171,16 @@ export function EntityHeaderActions() {
         <Ghost className="h-3.5 w-3.5" />
       </IconButton>
       <IconButton
-        label={selectedEntityId && isEntityVisible(selectedEntityId) ? t('properties.entityHeaderActions.hide') : t('properties.entityHeaderActions.show')}
+        label={isVisible ? t('properties.entityHeaderActions.hide') : t('properties.entityHeaderActions.show')}
         size="icon-xs"
        
         onClick={() => {
-          if (selectedEntityId) {
-            toggleEntityVisibility(selectedEntityId);
-          }
+          if (!selectedEntityId) return;
+          if (isGrid && !isVisible) showIds([selectedEntityId]);
+          else toggleEntityVisibility(selectedEntityId);
         }}
       >
-        {selectedEntityId && isEntityVisible(selectedEntityId) ? (
+        {isVisible ? (
           <EyeOff className="h-3.5 w-3.5" />
         ) : (
           <Eye className="h-3.5 w-3.5" />

@@ -127,6 +127,18 @@ pub(crate) fn replay(
         )));
     }
     if let Some(m) = mutations.iter().find(|m| {
+        m.property_rename == Some(true)
+            || m.renamed_path.as_ref().is_some_and(|v| !v.is_null())
+            || m.rename_removal.as_ref().is_some_and(|v| !matches!(v, Value::Null | Value::Bool(false)))
+    }) {
+        // Property and property-set renames rely on live overlay provenance to
+        // preserve source records and units; refuse rather than flatten them.
+        return Err(Unsupported(format!(
+            "property/property-set rename mutations (entity #{}) are not yet supported by the native STEP log writer",
+            m.entity_id
+        )));
+    }
+    if let Some(m) = mutations.iter().find(|m| {
         m.kind == MutationKind::UpdateAttribute && m.new_value.as_ref().is_some_and(Value::is_null)
     }) {
         // `setAttribute(id, name, null)` leaves a value the TypeScript
@@ -162,18 +174,19 @@ pub(crate) fn replay(
             MutationKind::CreateProperty | MutationKind::UpdateProperty => {
                 if let (Some(set), Some(name), Some(value)) = (set, name, m.new_value.as_ref()) {
                     let ty = m.value_type.map_or(pvt::STRING, |t| t as u8);
-                    let prop = Prop { name: name.to_string(), ty, value: value.clone(), unit: None, data_type: m.data_type.clone() };
-                    o.set_property(base, e, set, prop);
+                    // `applyMutationsBatch` hands `mutation.unit` to `setProperty`.
+                    let prop = Prop { name: name.to_string(), ty, value: value.clone(), unit: m.unit.clone(), data_type: m.data_type.clone() };
+                    o.set_property(base, e, set, prop).map_err(Unsupported)?;
                 }
             }
             MutationKind::DeleteProperty => {
                 if let (Some(set), Some(name)) = (set, name) {
-                    o.delete_property(base, e, set, name);
+                    o.delete_property(base, e, set, name).map_err(Unsupported)?;
                 }
             }
             MutationKind::DeletePropertySet => {
                 if let Some(set) = set {
-                    o.delete_property_set(base, e, set);
+                    o.delete_property_set(base, e, set).map_err(Unsupported)?;
                 }
             }
             MutationKind::DeleteQuantitySet => {
@@ -203,7 +216,7 @@ pub(crate) fn replay(
             }
             MutationKind::CreatePropertySet => {
                 if let (Some(set), Some(Value::Array(members))) = (set, m.new_value.as_ref()) {
-                    o.create_property_set(e, set, members);
+                    o.create_property_set(base, e, set, members).map_err(Unsupported)?;
                 }
             }
             MutationKind::UpdatePositionalAttribute => {

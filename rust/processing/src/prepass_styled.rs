@@ -6,7 +6,7 @@
 //! The loop here is byte-identical to the historic inline loop in
 //! `resolve_prepass`; the sharded pre-pass fans slices of it across workers.
 
-use ifc_lite_core::EntityDecoder;
+use ifc_lite_core::{slot, EntityDecoder};
 use rustc_hash::FxHashMap;
 
 use crate::prepass::{collect_geometry_style_info, extract_style_info_from_styled_item, surface_style_from_styled_item, Span};
@@ -39,7 +39,10 @@ pub fn resolve_styled_items_into(
             }
             continue;
         };
-        if styled_item.get_ref(0).is_none() {
+        if styled_item
+            .get_ref(slot::IfcStyledItem::ITEM.index())
+            .is_none()
+        {
             // Orphan styled item (null Item) = a material appearance (#407).
             // Always resolved up front — even in defer mode — or
             // material-only-styled elements render default-gray (#913 §2c).
@@ -148,7 +151,17 @@ pub fn resolve_geometry_finishes(
     styled_items: &[Span],
     decoder: &mut EntityDecoder,
 ) -> FxHashMap<u32, SpecularMaterial> {
-    resolve_geometry_style_values(styled_items, decoder, crate::style::extract_surface_style_specular)
+    resolve_geometry_finishes_until(styled_items, decoder, || false)
+}
+
+/// [`resolve_geometry_finishes`] that gives up once `stop` returns true. The
+/// map is then partial, so a caller that passes a real `stop` checks it again.
+pub(crate) fn resolve_geometry_finishes_until(
+    styled_items: &[Span],
+    decoder: &mut EntityDecoder,
+    stop: impl Fn() -> bool,
+) -> FxHashMap<u32, SpecularMaterial> {
+    resolve_geometry_style_values(styled_items, decoder, crate::style::extract_surface_style_specular, stop)
 }
 
 /// Authored SurfaceColour and optical terms of each winning styled item.
@@ -157,7 +170,7 @@ pub fn resolve_geometry_optics(
     styled_items: &[Span],
     decoder: &mut EntityDecoder,
 ) -> FxHashMap<u32, ([f32; 3], SurfaceOptics)> {
-    let mut values = resolve_geometry_style_values(styled_items, decoder, crate::style::read_surface_style_optics);
+    let mut values = resolve_geometry_style_values(styled_items, decoder, crate::style::read_surface_style_optics, || false);
     values.retain(|_, (_, optics)| *optics != SurfaceOptics::default());
     values
 }
@@ -167,12 +180,16 @@ fn resolve_geometry_style_values<T: Default>(
     styled_items: &[Span],
     decoder: &mut EntityDecoder,
     read: fn(u32, &mut EntityDecoder) -> Option<T>,
+    stop: impl Fn() -> bool,
 ) -> FxHashMap<u32, T> {
     let mut values = FxHashMap::default();
     let mut claimed_without_surface: rustc_hash::FxHashSet<u32> = Default::default();
     for &(id, start, end) in styled_items {
+        if stop() {
+            break;
+        }
         let Ok(styled_item) = decoder.decode_at_with_id(id, start, end) else { continue };
-        let Some(geometry_id) = styled_item.get_ref(0) else { continue };
+        let Some(geometry_id) = styled_item.get_ref(slot::IfcStyledItem::ITEM.index()) else { continue };
         if values.contains_key(&geometry_id) || claimed_without_surface.contains(&geometry_id) {
             continue;
         }

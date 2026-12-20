@@ -629,6 +629,167 @@ it('#9540 orphan cleanup reaps only old retired local candidates, including an e
   } finally { warn.mockRestore(); await fs.rm(root, { recursive: true, force: true }); }
 });
 
+// #13605 filesystem-authorization.safe-path-toctou: a checkpoint path an MCP host
+// approved must not be redirected by links planted beside it.
+describe.skipIf(process.platform === 'win32')('checkpoint files never follow planted links', () => {
+  async function linkFixture() {
+    const fs = await import('node:fs/promises');
+    const { join } = await import('node:path'); const { tmpdir } = await import('node:os');
+    const { FileCheckpointStore } = await import('./checkpoint-file.js');
+    const root = await fs.mkdtemp(join(tmpdir(), 'checkpoint-links-'));
+    const outside = await fs.mkdtemp(join(tmpdir(), 'checkpoint-outside-'));
+    return { fs, join, FileCheckpointStore, root, outside, path: join(root, 'review.json'),
+      cleanup: () => Promise.all([fs.rm(root, { recursive: true, force: true }), fs.rm(outside, { recursive: true, force: true })]) };
+  }
+
+  it('refuses to read a checkpoint through a leaf link', async () => {
+    const f = await linkFixture();
+    try {
+      const checkpoint = await paused();
+      const elsewhere = f.join(f.outside, 'other.json');
+      expect(await new f.FileCheckpointStore(elsewhere).write(checkpoint, null)).toBe(true);
+      await f.fs.symlink(elsewhere, f.path);
+      const store = new f.FileCheckpointStore(f.path);
+      await expect(store.read(checkpoint.id)).rejects.toMatchObject({ code: 'ELOOP' });
+      await expect(store.load()).rejects.toMatchObject({ code: 'ELOOP' });
+    } finally { await f.cleanup(); }
+  });
+
+  it('does not write through a link planted at the old fixed temporary name', async () => {
+    const f = await linkFixture();
+    try {
+      const victim = f.join(f.outside, 'victim.txt');
+      await f.fs.writeFile(victim, 'outside content');
+      await f.fs.symlink(victim, `${f.path}.${process.pid}.tmp`);
+      expect(await new f.FileCheckpointStore(f.path).write(await paused(), null)).toBe(true);
+      expect(await f.fs.readFile(victim, 'utf8')).toBe('outside content');
+      expect((await f.fs.lstat(f.path)).isSymbolicLink()).toBe(false);
+    } finally { await f.cleanup(); }
+  });
+
+  it('does not touch the temp path after a committed rename (#13605)', async () => {
+    // Once renamed, the temp name is free again; cleaning it up would act on an
+    // entry this writer no longer owns.
+    const tempUnlinks: string[] = [];
+    vi.resetModules();
+    vi.doMock('node:fs/promises', async (original) => {
+      const actual = await original<typeof import('node:fs/promises')>();
+      return { ...actual, unlink: async (path: Parameters<typeof actual.unlink>[0]) => {
+        if (String(path).endsWith('.tmp')) tempUnlinks.push(String(path));
+        return actual.unlink(path);
+      } };
+    });
+    const f = await linkFixture();
+    try {
+      expect(await new f.FileCheckpointStore(f.path).write(await paused(), null)).toBe(true);
+      expect(tempUnlinks).toEqual([]);
+    } finally {
+      vi.doUnmock('node:fs/promises');
+      vi.resetModules();
+      await f.cleanup();
+    }
+  });
+
+  it('reports a committed write as written even if lock release fails (#13605)', async () => {
+    vi.resetModules();
+    vi.doMock('node:fs/promises', async (original) => {
+      const actual = await original<typeof import('node:fs/promises')>();
+      return { ...actual, rmdir: async (path: Parameters<typeof actual.rmdir>[0]) => {
+        if (String(path).endsWith('.lock')) throw Object.assign(new Error('simulated EIO'), { code: 'EIO' });
+        return actual.rmdir(path);
+      } };
+    });
+    const f = await linkFixture();
+    try {
+      expect(await new f.FileCheckpointStore(f.path).write(await paused(), null)).toBe(true);
+    } finally {
+      vi.doUnmock('node:fs/promises');
+      vi.resetModules();
+      await f.cleanup();
+    }
+  });
+
+  it('still reports a lock it could not release after commit (#13605)', async () => {
+    // A held owner entry would refuse every later write, so this must not pass silently.
+    vi.resetModules();
+    vi.doMock('node:fs/promises', async (original) => {
+      const actual = await original<typeof import('node:fs/promises')>();
+      return { ...actual, unlink: async (path: Parameters<typeof actual.unlink>[0]) => {
+        if (/\.lock[\\/][^\\/]+$/.test(String(path))) throw Object.assign(new Error('simulated EIO'), { code: 'EIO' });
+        return actual.unlink(path);
+      } };
+    });
+    const f = await linkFixture();
+    try {
+      await expect(new f.FileCheckpointStore(f.path).write(await paused(), null)).rejects.toMatchObject({ code: 'EIO' });
+    } finally {
+      vi.doUnmock('node:fs/promises');
+      vi.resetModules();
+      await f.cleanup();
+    }
+  });
+
+  it('keeps the write error when temp cleanup also fails (#13605)', async () => {
+    vi.resetModules();
+    vi.doMock('node:fs/promises', async (original) => {
+      const actual = await original<typeof import('node:fs/promises')>();
+      const fail = (code: string) => Object.assign(new Error(`simulated ${code}`), { code });
+      return {
+        ...actual,
+        rename: async (from: Parameters<typeof actual.rename>[0], to: Parameters<typeof actual.rename>[1]) => {
+          if (String(from).endsWith('.tmp')) throw fail('ENOSPC');
+          return actual.rename(from, to);
+        },
+        unlink: async (path: Parameters<typeof actual.unlink>[0]) => {
+          if (String(path).endsWith('.tmp')) throw fail('EIO');
+          return actual.unlink(path);
+        },
+      };
+    });
+    const f = await linkFixture();
+    try {
+      await expect(new f.FileCheckpointStore(f.path).write(await paused(), null)).rejects.toMatchObject({ code: 'ENOSPC' });
+    } finally {
+      vi.doUnmock('node:fs/promises');
+      vi.resetModules();
+      await f.cleanup();
+    }
+  });
+
+  it('refuses a link planted at the exact temporary name (exclusive create)', async () => {
+    // Pin the random suffix so the planted link sits at the name write() uses.
+    vi.resetModules();
+    vi.doMock('node:crypto', async (original) => ({ ...await original<typeof import('node:crypto')>(), randomUUID: () => 'pinned' }));
+    const f = await linkFixture();
+    try {
+      const victim = f.join(f.outside, 'victim.txt');
+      await f.fs.writeFile(victim, 'outside content');
+      const planted = `${f.path}.${process.pid}.pinned.tmp`;
+      await f.fs.symlink(victim, planted);
+      await expect(new f.FileCheckpointStore(f.path).write(await paused(), null)).rejects.toMatchObject({ code: 'EEXIST' });
+      expect(await f.fs.readFile(victim, 'utf8')).toBe('outside content');
+      expect((await f.fs.lstat(planted)).isSymbolicLink()).toBe(true);
+    } finally {
+      vi.doUnmock('node:crypto');
+      vi.resetModules();
+      await f.cleanup();
+    }
+  });
+
+  it('refuses to reclaim a lock that is a link to another directory', async () => {
+    const f = await linkFixture();
+    const { spawnSync } = await import('node:child_process');
+    try {
+      const owner = f.join(f.outside, await checkpointOwner(spawnSync(process.execPath, ['-e', '']).pid));
+      await f.fs.writeFile(owner, '');
+      const old = new Date(Date.now() - 120_000); await f.fs.utimes(owner, old, old);
+      await f.fs.symlink(f.outside, `${f.path}.lock`);
+      await expect(new f.FileCheckpointStore(f.path).write(await paused(), null)).rejects.toThrow();
+      expect(await f.fs.readdir(f.outside)).toContain(owner.slice(f.outside.length + 1));
+    } finally { await f.cleanup(); }
+  });
+});
+
 async function checkpointOwner(pid: number): Promise<string> {
   return testOwnerName(await testLockIdentity(pid));
 }

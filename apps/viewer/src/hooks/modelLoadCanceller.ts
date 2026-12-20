@@ -20,6 +20,7 @@
  * model load must survive a device loss.
  */
 
+import { rememberModelLoaded } from '@/lib/model-load-history';
 import { markModelLoadEnded } from './modelLoadEnd.js';
 import { clearDirectScoutOnCancel } from './ingest/earlyScoutSlot.js';
 import { getViewerStoreApi } from '@/store';
@@ -188,6 +189,7 @@ export function installModelLoadCanceller(
     else if (jobId && activity) {
       // Superseded (Cancel, or a new primary load): the load did not run to an end of its own.
       const { outcome, detail, detailKey } = abandoned ? { outcome: 'cancelled' as const } : activity.result(cancelRequested);
+      if (outcome === 'completed') rememberModelLoaded();
       finishActivity(jobId, outcome, { ...(detail ? { detail } : {}), ...(detailKey ? { detailKey } : {}) });
     }
     pendingLoads.delete(abandon);
@@ -250,13 +252,19 @@ export function installModelLoadCanceller(
     if (committed || released) return;
     committed = true;
     pendingAdmissions.delete(abandon);
+    // Abort listeners can register new watches. Only abort those present at commit.
+    // eslint-disable-next-line unicorn/no-useless-spread
     for (const [watch, scope] of [...supersessionWatches]) {
       if ((scope === 'primary' && kind !== 'primary') || (deferPrimarySupersession && !supersededWatches.has(watch)) || watch.signal === exempt) continue;
       supersessionWatches.delete(watch); watch.abort();
     }
+    // Releasing a load can clear its supersession set during a callback.
+    // eslint-disable-next-line unicorn/no-useless-spread
     if (kind === 'primary') for (const previous of [...supersededLoads]) previous();
   };
   if (kind === 'primary' && deferPrimarySupersession) {
+    // Cancellation can admit another load. Leave new admissions for the next pass.
+    // eslint-disable-next-line unicorn/no-useless-spread
     for (const previous of [...pendingAdmissions]) previous();
     pendingAdmissions.add(abandon);
   } else commit();

@@ -9,8 +9,14 @@
 
 import type { StringTable } from './string-table.js';
 import { PropertyValueType } from './types.js';
-import type { StringTable as StringTableType } from './string-table.js';
 import { groupPropertySetsByInstance } from './group-property-sets.js';
+import {
+  getPropertyValue,
+  comparePropertyValues,
+  __resetListParseWarningLatch,
+} from './property-table-value.js';
+
+export { comparePropertyValues, __resetListParseWarningLatch };
 
 export interface PropertySet {
   name: string;
@@ -49,6 +55,8 @@ export interface PropertyTable {
   valueInt: Int32Array;
   valueBool: Uint8Array;
   unitId: Int32Array;
+  /** See {@link PropertyTableColumns.dataType}. */
+  dataType?: Uint32Array;
   entityIndex: Map<number, number[]>;
   psetIndex: Map<number, number[]>;
   propIndex: Map<number, number[]>;
@@ -93,6 +101,7 @@ export class PropertyTableBuilder {
     const valueInt = new Int32Array(count);
     const valueBool = new Uint8Array(count).fill(255); // 255 = null
     const unitId = new Int32Array(count).fill(-1);
+    const dataType = this.rows.some((row) => row.dataType) ? new Uint32Array(count) : undefined;
 
     // Fill arrays
     for (let i = 0; i < count; i++) {
@@ -135,6 +144,7 @@ export class PropertyTableBuilder {
       if (row.unitId !== undefined) {
         unitId[i] = row.unitId;
       }
+      if (dataType && row.dataType) dataType[i] = this.strings.intern(row.dataType);
     }
 
     return propertyTableFromColumns(
@@ -150,6 +160,7 @@ export class PropertyTableBuilder {
         valueInt,
         valueBool,
         unitId,
+        ...(dataType ? { dataType } : {}),
       },
       this.strings,
     );
@@ -173,6 +184,8 @@ export interface PropertyTableColumns {
   valueInt: Int32Array;
   valueBool: Uint8Array;
   unitId: Int32Array;
+  /** String index of each row's IFC measure type ({@link Property.dataType}), 0 for none. Absent when no row has one. */
+  dataType?: Uint32Array;
 }
 
 /** Rebuild a live `PropertyTable` (closures + indices) from column data. */
@@ -189,6 +202,7 @@ export function propertyTableFromColumns(columns: PropertyTableColumns, strings:
     valueInt,
     valueBool,
     unitId,
+    dataType,
   } = columns;
 
   const entityIndex = new Map<number, number[]>();
@@ -212,6 +226,7 @@ export function propertyTableFromColumns(columns: PropertyTableColumns, strings:
     valueInt,
     valueBool,
     unitId,
+    ...(dataType ? { dataType } : {}),
     entityIndex,
     psetIndex,
     propIndex,
@@ -226,6 +241,7 @@ export function propertyTableFromColumns(columns: PropertyTableColumns, strings:
         propType,
         strings,
         (idx) => getPropertyValue(table, idx, strings),
+        dataType,
       );
     },
 
@@ -278,6 +294,7 @@ export function propertyTableToColumns(table: PropertyTable): PropertyTableColum
     valueInt: table.valueInt,
     valueBool: table.valueBool,
     unitId: table.unitId,
+    ...(table.dataType ? { dataType: table.dataType } : {}),
   };
 }
 
@@ -289,6 +306,7 @@ interface PropertyRow {
   propType: PropertyValueType;
   value: PropertyValue;
   unitId?: number;
+  dataType?: string;
 }
 
 function addToIndex(index: Map<number, number[]>, key: number, value: number): void {
@@ -298,134 +316,4 @@ function addToIndex(index: Map<number, number[]>, key: number, value: number): v
     index.set(key, list);
   }
   list.push(value);
-}
-
-/**
- * List-value parse failures are per-property on a hot read path, so the
- * warning is latched: a corrupt table would otherwise emit one line per row.
- */
-let listParseWarningShown = false;
-
-/** @internal test seam — reset the once-per-process list-parse warning latch. */
-export function __resetListParseWarningLatch(): void {
-  listParseWarningShown = false;
-}
-
-function warnListParseFailureOnce(listStr: string, err: unknown): void {
-  if (listParseWarningShown) return;
-  listParseWarningShown = true;
-  console.warn(
-    `[data] property list value is not valid JSON; reporting an empty list ` +
-      `(further occurrences suppressed). value=${JSON.stringify(listStr.slice(0, 120))}`,
-    err,
-  );
-}
-
-function getPropertyValue(table: PropertyTable, idx: number, strings: StringTableType): PropertyValue {
-  const type = table.propType[idx];
-  
-  switch (type) {
-    case PropertyValueType.String:
-    case PropertyValueType.Label:
-    case PropertyValueType.Identifier:
-    case PropertyValueType.Text:
-    case PropertyValueType.Enum: {
-      const si = table.valueString[idx];
-      return si >= 0 && si < strings.count ? strings.get(si) : null;
-    }
-    case PropertyValueType.Real:
-      return table.valueReal[idx];
-    case PropertyValueType.Integer:
-      return table.valueInt[idx];
-    case PropertyValueType.Boolean:
-    case PropertyValueType.Logical: {
-      const boolVal = table.valueBool[idx];
-      return boolVal === 255 ? null : boolVal === 1;
-    }
-    case PropertyValueType.List: {
-      // Same NULL handling as the string branch above: `valueString` is a
-      // Uint32Array, so the -1 sentinel wraps to 4294967295 and `strings.get`
-      // answers '' for it. Without this guard a NULL list property came back
-      // as `[]` — an empty list is a value, and the silent catch below made
-      // that indistinguishable from a real one.
-      const si = table.valueString[idx];
-      if (!(si >= 0 && si < strings.count)) return null;
-      const listStr = strings.get(si);
-      if (listStr === '') return null;
-      try {
-        return JSON.parse(listStr);
-      } catch (err) {
-        warnListParseFailureOnce(listStr, err);
-        return [];
-      }
-    }
-    default:
-      return null;
-  }
-}
-
-/**
- * Compare a stored property value against a filter value. The single
- * definition of `whereProperty` / `findByProperty` semantics: same-type only
- * (no coercion, so `'60' = 60` is false), `null` on either side never matches
- * (including `!=`), `==` aliases `=`, and `contains` / `startsWith` are
- * string-only. Every *store-level* property filter routes through here — the
- * indexed table, the on-demand fallback in `@ifc-lite/query`, the
- * cache-restored and server-converted tables — so the same query cannot answer
- * differently on different stores.
- *
- * Deliberately NOT routed through here: `ifc-lite query --where`
- * (`packages/cli/src/commands/query.ts`). Its values arrive from argv as
- * strings, so it coerces (`String(a) === String(b)`, `Number(a) > Number(b)`)
- * and normalises IFC booleans (`.T.`/`'true'`); it also adds an `exists`
- * operator and is first-match rather than any-match. Same-type-only semantics
- * would make every numeric CLI filter match nothing, so unifying it is a
- * behaviour change for CLI users and out of scope here.
- */
-export function comparePropertyValues(propValue: PropertyValue, operator: string, value: PropertyValue): boolean {
-  if (propValue === null || value === null) return false;
-  
-  if (typeof propValue === 'number' && typeof value === 'number') {
-    switch (operator) {
-      case '>=':
-        return propValue >= value;
-      case '>':
-        return propValue > value;
-      case '<=':
-        return propValue <= value;
-      case '<':
-        return propValue < value;
-      case '=':
-      case '==':
-        return propValue === value;
-      case '!=':
-        return propValue !== value;
-    }
-  }
-  
-  if (typeof propValue === 'string' && typeof value === 'string') {
-    switch (operator) {
-      case '=':
-      case '==':
-        return propValue === value;
-      case '!=':
-        return propValue !== value;
-      case 'contains':
-        return propValue.includes(value);
-      case 'startsWith':
-        return propValue.startsWith(value);
-    }
-  }
-
-  if (typeof propValue === 'boolean' && typeof value === 'boolean') {
-    switch (operator) {
-      case '=':
-      case '==':
-        return propValue === value;
-      case '!=':
-        return propValue !== value;
-    }
-  }
-
-  return false;
 }

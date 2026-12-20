@@ -7,6 +7,8 @@
 //! property sets, the generated quantity sets, and last the type objects whose
 //! `HasPropertySets` was repointed.
 
+mod prepare;
+
 use std::collections::HashSet;
 use std::io::{self, Write};
 
@@ -18,12 +20,11 @@ use super::base::BaseSets;
 use super::collect::{collect, retain_shared_atoms};
 use super::generate::generate;
 use super::created::write_created;
-use super::ledger::Kind;
-use super::refilter::filter_log_line;
 use super::replay::replay;
 use super::pass::Pass;
 use super::source::Source;
 use super::wire::MutationLog;
+use prepare::EmitCtx;
 
 /// What a mutation-log export reports beyond [`StepStats`].
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -135,33 +136,6 @@ fn touched(log: &MutationLog) -> HashSet<u32> {
     log.mutations.iter().map(|m| m.entity_id).collect()
 }
 
-/// One record out, through the schema converter when the export converts.
-#[allow(clippy::too_many_arguments)]
-fn write_line<W: Write>(
-    out: &mut W,
-    text: &str,
-    id: u32,
-    converting: bool,
-    from: &str,
-    to: &str,
-    slot_fill: &mut crate::schema_ifc2x3_slots::Ifc2x3SlotFill,
-    checks: &mut crate::schema_enum::ConversionChecks,
-    flatten: &crate::schema_style_flatten::StyleFlatten,
-) -> io::Result<bool> {
-    if converting {
-        let Some(flat) = flatten.line(from, text.to_string()) else { return Ok(false) };
-        let text = flat.as_str();
-        checks.forms.durations.note_log_source(text);
-        let converted = crate::schema_convert::convert_step_line(text, from, to, id, slot_fill, Some(checks))?;
-        // A record the conversion does not write (#10763).
-        if converted.is_empty() { return Ok(false); }
-        out.write_all(converted.as_bytes())?;
-    } else {
-        out.write_all(text.as_bytes())?;
-    }
-    out.write_all(b"\n").map(|()| true)
-}
-
 /// The export's conversion checks, with its material records as it writes
 /// them (#10763): every edited record (a retype too) and every created one,
 /// against what the pass emits.
@@ -242,7 +216,7 @@ fn emit<W: Write>(content: &[u8], opts: &StepOptions, log: &MutationLog, fresh_s
         return Err(invalid(format!("export_step_with_log: {}", super::georef::IFC2X3_REFUSAL)));
     }
     let wanted = touched(log);
-    let mut base = BaseSets::new(&src, &wanted);
+    let mut base = BaseSets::new(&src, family, &wanted);
     let overlay = replay(&log.mutations, &log.new_entities, &mut base)
         .map_err(|e| invalid(format!("export_step_with_log: {}", e.0)))?;
     let mut pass = Pass::new(&src, family, overlay);
@@ -257,37 +231,7 @@ fn emit<W: Write>(content: &[u8], opts: &StepOptions, log: &MutationLog, fresh_s
     if converting { pass.left_out = super::boundaries_left_out(&pass, &src, &collected, &source_label, &target); }
 
     // Count rewritten source lines before the header, using the stream’s filter so withheld lines nominate nothing.
-    let mut edited: Vec<u32> = pass.modified_attributes.iter().map(|(id, _)| *id).collect();
-    edited.extend(pass.overlay.positional.keys().copied());
-    edited.extend(pass.overlay.retype_order.iter().copied());
-    edited.sort_unstable();
-    edited.dedup();
-    for id in edited {
-        if pass.skip.contains(&id) || pass.rewritten.contains(&id) || pass.is_deleted(id) || pass.is_overlay_created(id) {
-            continue;
-        }
-        let Some(line) = src.line(id).map(|l| l.into_owned()) else { continue };
-        let (text, delivery) = pass.mutate_line(id, &line).map_err(unwritable)?;
-        // Copy-on-write narrowing before the omitted-reference filter, as the
-        // source pass orders them (#5794). A narrowed-to-nobody line is
-        // withheld silently; `settle` rules that out for the effective record.
-        let Some(text) = super::cow::detach(&pass, id, text) else {
-            pass.skip.insert(id);
-            continue;
-        };
-        let upper = pass.type_of(id).unwrap_or_default();
-        let text = filter_log_line(&mut pass, text, id, &upper);
-        if text.is_ok() {
-            if delivery.retyped {
-                pass.ledger.nominate(id, Kind::Retype);
-            }
-            if delivery.positional {
-                pass.ledger.nominate(id, Kind::Positional);
-            }
-            pass.nominees.nominate_delivered(&mut pass.ledger, id, &delivery);
-        }
-        pass.mutated_lines.insert(id, (text, delivery));
-    }
+    prepare::prepare_edited_lines(&mut pass, &src)?;
     generate(&mut pass, collected).map_err(unwritable)?;
     write_created(&mut pass).map_err(unwritable)?;
 
@@ -318,49 +262,20 @@ fn emit<W: Write>(content: &[u8], opts: &StepOptions, log: &MutationLog, fresh_s
     let mut flatten = crate::schema_style_flatten::StyleFlatten::for_export(content, &source_label, &target); flatten.note_all(content, pass.mutated_lines.iter().filter_map(|(id, (t, _))| Some((*id, t.as_deref().ok()?)))
         .chain(pass.generated.iter().chain(&pass.rewritten_lines).chain(&pass.georef_lines).chain(&pass.created_lines).map(|(id, l)| (*id, l.as_str()))));
     flatten.retain_grids(|id| !pass.skip.contains(&id) && !pass.is_deleted(id));
-    let mut written = 0usize;
-    for &id in &src.order {
-        if pass.skip.contains(&id) || pass.rewritten.contains(&id) || pass.is_deleted(id) || flatten.drops(id) || checks.drops(id) || checks.georef.drops(id) {
-            continue;
-        }
-        let owned;
-        let text: &str = match pass.mutated_lines.get(&id) {
-            Some((Ok(text), _)) => text,
-            Some((Err(warning), _)) => {
-                body.note_omitted(id);
-                pass.warnings.push(warning.clone());
-                continue;
-            }
-            None => {
-                let Some(raw) = src.line(id) else { continue };
-                let raw = match super::cow::detach(&pass, id, raw.into_owned()) {
-                    Some(line) => line,
-                    None => continue,
-                };
-                let upper = pass.type_of(id).unwrap_or_default();
-                owned = match filter_log_line(&mut pass, raw, id, &upper) {
-                    Ok(text) => text,
-                    Err(warning) => {
-                        body.note_omitted(id);
-                        pass.warnings.push(warning);
-                        continue;
-                    }
-                };
-                &owned
-            }
-        };
-        written += usize::from(write_line(&mut body, text, id, converting, &source_label, &target, &mut slot_fill, &mut checks, &flatten)?);
-    }
-    // Convert each appended source-layout record through the same writer, in TypeScript export order (#7682).
-    let appended = pass
-        .generated
-        .iter()
-        .chain(&pass.rewritten_lines)
-        .chain(&pass.georef_lines)
-        .chain(&pass.created_lines);
-    for (id, line) in appended.filter(|(id, _)| !flatten.drops(*id)) {
-        written += usize::from(write_line(&mut body, line, *id, converting, &source_label, &target, &mut slot_fill, &mut checks, &flatten)?);
-    }
+    let emit_ctx = EmitCtx {
+        converting,
+        from: &source_label,
+        to: &target,
+    };
+    let mut written = prepare::write_body_records(
+        &mut body,
+        &mut pass,
+        &src,
+        &emit_ctx,
+        &mut slot_fill,
+        &mut checks,
+        &flatten,
+    )?;
     body.prune_type_assignments(&target, pass.omitted_type_assignments);
     let (delta, deferred_entities) = checks.finish_with_header(body, target_is_ifc2x3.then_some(&mut slot_fill), pass.ids, &mut |out, varying, omitted| {
         if !delay_header { return Ok(()); }
@@ -371,25 +286,13 @@ fn emit<W: Write>(content: &[u8], opts: &StepOptions, log: &MutationLog, fresh_s
     written = written.checked_add_signed(delta).unwrap_or(written);
     out.write_all(b"ENDSEC;\nEND-ISO-10303-21;\n")?;
 
-    let mut warnings = std::mem::take(&mut pass.warnings);
-    warnings.extend(slot_fill.warnings());
-    warnings.extend(checks.warnings());
-    let refused = warnings.iter().filter(|w| w.contains("is not a number and the slot is REAL-typed")).count();
-    Ok(LogExportStats {
+    Ok(prepare::build_export_stats(
         written,
-        total: src.order.len(),
-        new_entities: new_entities + deferred_entities,
-        modified_entities: pass.ledger.modified_count(),
-        warnings,
-        step: StepCounters {
-            attribute_edits_refused: refused,
-            owner_history_unfilled: slot_fill.owner_history_unfilled(),
-            required_slots_unfilled: slot_fill.required_slots_unfilled(),
-            ifc4_required_slots_unfilled: checks.ifc4_slots.required_slots_unfilled(),
-            enum_values_lost: checks.enums.lost(),
-            enum_values_refused: checks.enums.refused(),
-            attribute_values_dropped: checks.attribute_values_dropped,
-            duplicate_records_dropped: src.duplicates.len(),
-        },
-    })
+        &src,
+        new_entities + deferred_entities,
+        pass.ledger.modified_count(),
+        std::mem::take(&mut pass.warnings),
+        &slot_fill,
+        &checks,
+    ))
 }

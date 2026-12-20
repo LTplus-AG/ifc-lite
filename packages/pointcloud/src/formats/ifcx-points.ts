@@ -150,7 +150,12 @@ function base64ToFloat32(b64: string): Float32Array {
   return new Float32Array(aligned);
 }
 
-function base64ToBytes(b64: string): Uint8Array {
+function isBufferCtor(value: unknown): value is { from: (s: string, e: string) => Uint8Array } {
+  return (typeof value === 'function' || (typeof value === 'object' && value !== null))
+    && typeof Reflect.get(value, 'from') === 'function';
+}
+
+export function base64ToBytes(b64: string): Uint8Array {
   // Works in both browser (atob) and Node 18+ (Buffer fallback).
   if (typeof atob === 'function') {
     const binary = atob(b64);
@@ -158,8 +163,8 @@ function base64ToBytes(b64: string): Uint8Array {
     for (let i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i);
     return out;
   }
-  const buf = (globalThis as unknown as { Buffer?: { from: (s: string, e: string) => Uint8Array } }).Buffer;
-  if (buf && typeof buf.from === 'function') {
+  const buf = Reflect.get(globalThis, 'Buffer');
+  if (isBufferCtor(buf)) {
     return new Uint8Array(buf.from(b64, 'base64'));
   }
   throw new Error('No base64 decoder available in this environment');

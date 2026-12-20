@@ -169,10 +169,11 @@ export const stepExportChunkGroup = {
  * `audit-viewer-eager.mjs --expect-lazy` fails the build if it does.
  */
 export const drawing2dCoreModules = [
-  'types', 'section-config', 'math', 'projection-depth', 'view-plane', 'styles', 'storey-bands', 'xml-escape', 'pdf-scale',
+  'types', 'section-config', 'math', 'projection-depth', 'view-plane', 'styles', 'hatch-patterns', 'storey-bands', 'xml-escape', 'pdf-scale',
   'color-raster', 'raster-core', 'cut-join-style', 'dxf/types', 'sheet/sheet-types', 'sheet/paper-sizes', 'sheet/frame-types',
   'sheet/title-block-types', 'sheet/scale-bar-types', 'sheet/scale-stamp',
-  'graphic-overrides/presets', 'graphic-overrides/rule-engine', 'graphic-overrides/ifc-type-hierarchy',
+  'graphic-overrides/presets', 'graphic-overrides/discipline-presets', 'graphic-overrides/rule-engine',
+  'graphic-overrides/criteria-evaluator', 'graphic-overrides/ifc-type-hierarchy',
 ] as const;
 export const drawing2dCoreChunkGroup = allowlistGroup('drawing-2d-core', drawing2dCoreModules, '/packages/drawing-2d/src/', 50);
 

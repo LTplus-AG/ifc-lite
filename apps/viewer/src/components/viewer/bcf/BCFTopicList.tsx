@@ -6,7 +6,7 @@
  * BCFTopicList - Topic list with filtering and sorting for the BCF panel.
  */
 
-import React, { useCallback, useState, useMemo, useId } from 'react';
+import { useCallback, useState, useMemo, useId } from 'react';
 import {
   Plus,
   MessageSquare,
@@ -31,6 +31,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import { PlainButton } from '@/components/ui/plain-button';
 import type { BCFTopic } from '@ifc-lite/bcf';
 import { useTranslation } from '@/i18n';
 import { StatusBadge, PriorityBadge, formatDate, TOPIC_STATUSES } from './bcfHelpers';
@@ -131,9 +132,9 @@ export function BCFTopicList({
         getKey={(topic) => topic.guid}
         estimateSize={() => 88}
         renderRow={(topic) => (
-          <button
+          <PlainButton row
             onClick={() => onSelectTopic(topic.guid)}
-            className="w-full text-left p-3 hover:bg-accent/50 transition-colors"
+            className="p-3 hover:bg-accent/50"
           >
             <div className="flex items-start justify-between gap-2 mb-1">
               <h4 className="font-medium text-sm line-clamp-1 flex-1">
@@ -173,7 +174,7 @@ export function BCFTopicList({
                 </span>
               )}
             </div>
-          </button>
+          </PlainButton>
         )}
       >
         {sortedTopics.length === 0 && (

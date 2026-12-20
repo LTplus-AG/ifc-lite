@@ -9,7 +9,7 @@
 //! `properties.rs` to keep entity-shape extraction (which pset/property to
 //! walk) separate from value-shape resolution (how to stringify one).
 
-use ifc_lite_core::{AttributeValue, DecodedEntity, EntityDecoder, Logical, SchemaVersion};
+use ifc_lite_core::{slot, AttributeValue, DecodedEntity, EntityDecoder, Logical, SchemaVersion};
 use ifc_lite_core::limits::{
     complex_property_depth_marker, ComplexPropertyBudget, COMPLEX_PROPERTY_BUDGET_MARKER,
     MAX_COMPLEX_PROPERTY_DEPTH,
@@ -19,9 +19,11 @@ use ifc_lite_core::limits::{
 /// object's `Name`, else its `Identification` (an external reference, a
 /// person), else `#<id>` so the property still reads as present. Mirrors
 /// `resolvePropertyReferenceValue` in
-/// `packages/parser/src/property-reference-value.ts`.
-pub(super) fn property_reference_label(decoder: &mut EntityDecoder, id: u32) -> String {
-    let label = decoder.decode_by_id(id).ok().and_then(|target| {
+/// `packages/parser/src/property-reference-value.ts`. The target is read
+/// losslessly: a strict-reals decoder would refuse (and count) a named record
+/// holding an unrepresentable REAL just to read its Name (#7678).
+pub(crate) fn property_reference_label(decoder: &mut EntityDecoder, id: u32) -> String {
+    let label = decoder.decode_by_id_lossless(id).ok().and_then(|target| {
         ["Name", "Identification"].iter().find_map(|attribute| {
             let index = SchemaVersion::Ifc4x3
                 .attribute(target.ifc_type.as_str(), attribute)?
@@ -84,13 +86,13 @@ fn resolve_complex(
     depth: usize,
     budget: &mut ComplexPropertyBudget,
 ) -> (String, String, Option<String>, Option<Vec<String>>) {
-    let usage_name = entity.get_string(2).map(|s| s.to_string());
+    let usage_name = entity.get_string(slot::IfcComplexProperty::USAGE_NAME.index()).map(|s| s.to_string());
     let bare = |usage_name: Option<String>| match usage_name {
         Some(u) if !u.is_empty() => (u, "string".to_string(), None, None),
         _ => (String::new(), "null".to_string(), None, None),
     };
 
-    let has_properties = match entity.get_list(3) {
+    let has_properties = match entity.get_list(slot::IfcComplexProperty::HAS_PROPERTIES.index()) {
         Some(list) if !list.is_empty() => list,
         // Absent, not a list, or empty: nothing nested exists, so stopping
         // here loses nothing and must NOT be marked as a truncation.
@@ -126,7 +128,7 @@ fn resolve_complex(
             Err(_) => continue,
         };
         let nested_name = nested_entity
-            .get_string(0)
+            .get_string(slot::IfcProperty::NAME.index())
             .map(|s| s.to_string())
             .unwrap_or_default();
         let nested_ty = nested_entity.ifc_type.as_str().to_uppercase();

@@ -50,21 +50,52 @@ pub(super) fn build_mesh_tables(
     let shape_meshes = plan.shape_meshes(meshes);
     let total_vertices: usize = shape_meshes.iter().map(|m| m.positions.len() / 3).sum();
     let total_triangles: usize = shape_meshes.iter().map(|m| m.indices.len() / 3).sum();
-    let mesh_count = meshes.len();
 
-    // Phase 1: cumulative offsets over the EMITTED shapes (must be sequential).
+    let (shape_vertex_start, shape_index_start) =
+        compute_shape_offsets(&shape_meshes, base_vertex_offset, base_index_offset);
+    let mesh_batch = build_mesh_batch(
+        meshes,
+        &shape_meshes,
+        plan,
+        layout,
+        &shape_vertex_start,
+        &shape_index_start,
+    )?;
+    let vertex_batch = build_vertex_batch(&shape_meshes, total_vertices)?;
+    let index_batch = build_index_batch(&shape_meshes, total_triangles)?;
+
+    Ok((mesh_batch, vertex_batch, index_batch))
+}
+
+/// Phase 1: cumulative vertex/index offsets over the EMITTED shapes (must be sequential).
+fn compute_shape_offsets(
+    shape_meshes: &[&MeshData],
+    base_vertex_offset: u32,
+    base_index_offset: u32,
+) -> (Vec<u32>, Vec<u32>) {
     let mut shape_vertex_start = Vec::with_capacity(shape_meshes.len());
     let mut shape_index_start = Vec::with_capacity(shape_meshes.len());
     let mut vertex_offset: u32 = base_vertex_offset;
     let mut index_offset: u32 = base_index_offset;
-    for shape in &shape_meshes {
+    for shape in shape_meshes {
         shape_vertex_start.push(vertex_offset);
         shape_index_start.push(index_offset);
         vertex_offset += (shape.positions.len() / 3) as u32;
         index_offset += shape.indices.len() as u32;
     }
+    (shape_vertex_start, shape_index_start)
+}
 
-    // Phase 2: extract mesh metadata in parallel.
+/// Phase 2: extract mesh metadata in parallel and pack the mesh Arrow batch.
+fn build_mesh_batch(
+    meshes: &[MeshData],
+    shape_meshes: &[&MeshData],
+    plan: &ShapePlan,
+    layout: ParquetLayout,
+    shape_vertex_start: &[u32],
+    shape_index_start: &[u32],
+) -> Result<RecordBatch, ParquetError> {
+    let mesh_count = meshes.len();
     let metadata: Vec<MeshRow<'_>> = (0..mesh_count)
         .into_par_iter()
         .map(|i| {
@@ -137,52 +168,6 @@ pub(super) fn build_mesh_tables(
         }
     }
 
-    // Phase 3: vertex and index data, in parallel over the EMITTED shapes.
-    // The Z-up to Y-up transform is applied server-side so no client repeats
-    // it per vertex (IFC is Z-up, WebGL is Y-up: new Y = old Z, new Z = -old Y).
-    let vertex_data: Vec<VertexColumns> =
-        shape_meshes.par_iter().map(|mesh| shape_vertices(mesh)).collect();
-
-    let mut pos_x = Vec::with_capacity(total_vertices);
-    let mut pos_y = Vec::with_capacity(total_vertices);
-    let mut pos_z = Vec::with_capacity(total_vertices);
-    let mut norm_x = Vec::with_capacity(total_vertices);
-    let mut norm_y = Vec::with_capacity(total_vertices);
-    let mut norm_z = Vec::with_capacity(total_vertices);
-    for (px, py, pz, nx, ny, nz) in vertex_data {
-        pos_x.extend(px);
-        pos_y.extend(py);
-        pos_z.extend(pz);
-        norm_x.extend(nx);
-        norm_y.extend(ny);
-        norm_z.extend(nz);
-    }
-
-    let index_data: Vec<(Vec<u32>, Vec<u32>, Vec<u32>)> = shape_meshes
-        .par_iter()
-        .map(|mesh| {
-            let tri_count = mesh.indices.len() / 3;
-            let mut i0 = Vec::with_capacity(tri_count);
-            let mut i1 = Vec::with_capacity(tri_count);
-            let mut i2 = Vec::with_capacity(tri_count);
-            for i in 0..tri_count {
-                i0.push(mesh.indices[i * 3]);
-                i1.push(mesh.indices[i * 3 + 1]);
-                i2.push(mesh.indices[i * 3 + 2]);
-            }
-            (i0, i1, i2)
-        })
-        .collect();
-
-    let mut idx_0 = Vec::with_capacity(total_triangles);
-    let mut idx_1 = Vec::with_capacity(total_triangles);
-    let mut idx_2 = Vec::with_capacity(total_triangles);
-    for (i0, i1, i2) in index_data {
-        idx_0.extend(i0);
-        idx_1.extend(i1);
-        idx_2.extend(i2);
-    }
-
     let mut mesh_columns: Vec<arrow::array::ArrayRef> = vec![
         Arc::new(UInt32Array::from(express_ids)),
         Arc::new(StringArray::from(ifc_types)),
@@ -208,9 +193,36 @@ pub(super) fn build_mesh_tables(
             mesh_columns.push(Arc::new(Float32Array::from(column)));
         }
     }
-    let mesh_batch = RecordBatch::try_new(mesh_schema(layout.has_rotation()), mesh_columns)?;
+    Ok(RecordBatch::try_new(mesh_schema(layout.has_rotation()), mesh_columns)?)
+}
 
-    let vertex_batch = RecordBatch::try_new(
+/// Phase 3a: extract Z-up to Y-up vertex coordinates and normals in parallel
+/// over the EMITTED shapes.
+fn build_vertex_batch(
+    shape_meshes: &[&MeshData],
+    total_vertices: usize,
+) -> Result<RecordBatch, ParquetError> {
+    // The Z-up to Y-up transform is applied server-side so no client repeats
+    // it per vertex (IFC is Z-up, WebGL is Y-up: new Y = old Z, new Z = -old Y).
+    let vertex_data: Vec<VertexColumns> =
+        shape_meshes.par_iter().map(|mesh| shape_vertices(mesh)).collect();
+
+    let mut pos_x = Vec::with_capacity(total_vertices);
+    let mut pos_y = Vec::with_capacity(total_vertices);
+    let mut pos_z = Vec::with_capacity(total_vertices);
+    let mut norm_x = Vec::with_capacity(total_vertices);
+    let mut norm_y = Vec::with_capacity(total_vertices);
+    let mut norm_z = Vec::with_capacity(total_vertices);
+    for (px, py, pz, nx, ny, nz) in vertex_data {
+        pos_x.extend(px);
+        pos_y.extend(py);
+        pos_z.extend(pz);
+        norm_x.extend(nx);
+        norm_y.extend(ny);
+        norm_z.extend(nz);
+    }
+
+    Ok(RecordBatch::try_new(
         vertex_schema(),
         vec![
             Arc::new(Float32Array::from(pos_x)),
@@ -220,18 +232,47 @@ pub(super) fn build_mesh_tables(
             Arc::new(Float32Array::from(norm_y)),
             Arc::new(Float32Array::from(norm_z)),
         ],
-    )?;
+    )?)
+}
 
-    let index_batch = RecordBatch::try_new(
+/// Phase 3b: pack triangle index triplets in parallel over the EMITTED shapes.
+fn build_index_batch(
+    shape_meshes: &[&MeshData],
+    total_triangles: usize,
+) -> Result<RecordBatch, ParquetError> {
+    let index_data: Vec<(Vec<u32>, Vec<u32>, Vec<u32>)> = shape_meshes
+        .par_iter()
+        .map(|mesh| {
+            let tri_count = mesh.indices.len() / 3;
+            let mut i0 = Vec::with_capacity(tri_count);
+            let mut i1 = Vec::with_capacity(tri_count);
+            let mut i2 = Vec::with_capacity(tri_count);
+            for i in 0..tri_count {
+                i0.push(mesh.indices[i * 3]);
+                i1.push(mesh.indices[i * 3 + 1]);
+                i2.push(mesh.indices[i * 3 + 2]);
+            }
+            (i0, i1, i2)
+        })
+        .collect();
+
+    let mut idx_0 = Vec::with_capacity(total_triangles);
+    let mut idx_1 = Vec::with_capacity(total_triangles);
+    let mut idx_2 = Vec::with_capacity(total_triangles);
+    for (i0, i1, i2) in index_data {
+        idx_0.extend(i0);
+        idx_1.extend(i1);
+        idx_2.extend(i2);
+    }
+
+    Ok(RecordBatch::try_new(
         index_schema(),
         vec![
             Arc::new(UInt32Array::from(idx_0)),
             Arc::new(UInt32Array::from(idx_1)),
             Arc::new(UInt32Array::from(idx_2)),
         ],
-    )?;
-
-    Ok((mesh_batch, vertex_batch, index_batch))
+    )?)
 }
 
 // The unit tests live in the ratchet-exempt sibling file

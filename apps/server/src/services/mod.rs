@@ -15,6 +15,7 @@ pub mod parquet_data_model;
 mod parquet_instancing;
 mod parquet_layout;
 pub mod parquet_mesh_tables;
+mod parquet_chunked;
 mod parquet_shape_plan;
 pub mod parquet_stream_shapes;
 mod parquet_schema;
@@ -27,6 +28,8 @@ pub mod parquet_optimized;
 pub mod parquet_replay_batches;
 pub mod processor;
 pub mod streaming;
+pub(crate) mod streaming_pump;
+mod worker_stream;
 
 pub use data_model::{
     extract_data_model_with, DataModelEntities, DataModelExtraction, DataModelOptions,

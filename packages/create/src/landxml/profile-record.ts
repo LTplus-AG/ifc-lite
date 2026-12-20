@@ -16,7 +16,7 @@
  */
 
 /** One `PVI` (or sampled station/elevation pair), in the file's declared units. */
-export interface LandXmlIfcProfilePoint {
+interface LandXmlIfcProfilePoint {
   sourceId: string;
   /** A STATION, not a distance along: `staStart` has not been subtracted. */
   station: number;

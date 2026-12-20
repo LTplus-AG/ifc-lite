@@ -9,7 +9,7 @@ mod response;
 mod symbolic_response;
 pub use symbolic_response::SymbolicParseResponse;
 
-pub use mesh::{pair, with_finishes, CollectedFinishes, MeshData};
+pub use mesh::{with_finishes, CollectedFinishes, MeshData};
 pub use response::{
     MetadataResponse, ModelMetadata, ParseResponse, ProcessingStats, StreamEvent,
 };

@@ -4,10 +4,12 @@
 
 import { useMemo, useState } from 'react';
 import type { SourceContainer } from '@ifc-lite/plugin-api';
+import { PlainButton } from '@/components/ui/plain-button';
 import { Collapsible, CollapsibleContent } from '@/components/ui/collapsible';
 import { cn } from '@/lib/utils';
-import { ChevronRight, Folder, Star } from 'lucide-react';
+import { ChevronRight, Folder } from 'lucide-react';
 import { useTranslation } from '@/i18n';
+import { SourceFavouriteButton } from './SourceFavouriteButton';
 
 export interface ContainerTreeNode extends SourceContainer {
   children: ContainerTreeNode[];
@@ -178,8 +180,7 @@ function TreeRow({
         )}
         style={{ paddingLeft: 4 + depth * 16 }}
       >
-        <button
-          type="button"
+        <PlainButton
           className={cn(
             'flex h-5 w-5 shrink-0 items-center justify-center rounded-sm',
             !hasChildren && 'invisible',
@@ -195,36 +196,29 @@ function TreeRow({
           onClick={() => hasChildren && onToggle(node.id)}
         >
           <ChevronRight className={cn('h-3.5 w-3.5 transition-transform', open && 'rotate-90')} />
-        </button>
-        <button
-          type="button"
+        </PlainButton>
+        <PlainButton
           className={cn(
             'flex flex-1 items-center gap-2 truncate text-left',
-            !isActive && 'cursor-default text-muted-foreground/60',
+            !isActive && 'disabled:cursor-default text-muted-foreground/60',
           )}
           disabled={!isActive}
           onClick={() => isActive && onSelect(node)}
         >
           <Folder className="h-4 w-4 shrink-0 text-muted-foreground" />
           <span className="truncate">{node.name}</span>
-        </button>
+        </PlainButton>
         {onToggleFavourite && (
-          <button
-            type="button"
-            className={cn(
-              'shrink-0 rounded p-0.5 hover:bg-accent hover:text-foreground',
-              favourited ? 'text-amber-500' : 'text-muted-foreground',
-            )}
-            aria-label={
+          <SourceFavouriteButton
+            pressed={favourited}
+            className="-my-0.5"
+            label={
               favourited
                 ? t('sources.sourceFolderTree.removeFavouriteAria', { name: node.name })
                 : t('sources.sourceFolderTree.addFavouriteAria', { name: node.name })
             }
-            aria-pressed={favourited}
             onClick={() => onToggleFavourite(node)}
-          >
-            <Star className={cn('h-3.5 w-3.5', favourited && 'fill-current')} />
-          </button>
+          />
         )}
       </div>
       {hasChildren && (
@@ -238,6 +232,8 @@ function TreeRow({
               selectedId={selectedId}
               activeIds={activeIds}
               onSelect={onSelect}
+              isFavourite={isFavourite}
+              onToggleFavourite={onToggleFavourite}
               onToggle={onToggle}
             />
           ))}

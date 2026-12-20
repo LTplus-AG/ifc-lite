@@ -7,7 +7,7 @@
 use super::slots::RelSlots;
 use super::jobs::SplitDecoder;
 use super::types::{EntityJob, Relationship};
-use ifc_lite_core::DecodedEntity;
+use ifc_lite_core::{slot, DecodedEntity};
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 use std::sync::Arc;
@@ -95,7 +95,7 @@ fn extract_type_property_links(
                 let mut out = Vec::new();
                 if let Ok(entity) = decoder.decode_by_id(type_id) {
                     // IfcTypeObject.HasPropertySets is at index 5 across IFC2X3/4/4X3.
-                    if let Some(set_list) = entity.get_list(5) {
+                    if let Some(set_list) = entity.get_list(slot::IfcTypeObject::HAS_PROPERTY_SETS.index()) {
                         for set_ref in set_list.iter() {
                             if let Some(set_id) = set_ref.as_entity_ref() {
                                 out.push(Relationship {

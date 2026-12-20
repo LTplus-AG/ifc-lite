@@ -2,7 +2,6 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 use crate::JsString;
-use std::collections::HashMap;
 use crate::content_types::*;
 use crate::geometry_compare::*;
 use crate::model::{DiffEntry, EntityFingerprint};
@@ -11,30 +10,6 @@ use crate::utf16::cmp_code_units;
 
 pub(crate) fn fingerprint<'a, R>(entries: &[DiffEntry<'a, R>], index: usize) -> &'a EntityFingerprint<R> {
     entries[index].base.or(entries[index].head).expect("content candidate has an entity")
-}
-
-/// Buckets retain JS Map insertion order without depending on hash iteration.
-#[derive(Default)]
-pub(crate) struct Buckets {
-    pub groups: Vec<(JsString, Vec<usize>)>,
-    pub lookup: HashMap<JsString, usize>,
-}
-impl Buckets {
-    pub fn push(&mut self, key: JsString, value: usize) {
-        let index = match self.lookup.get(&key) {
-            Some(index) => *index,
-            None => {
-                let index = self.groups.len();
-                self.lookup.insert(key.clone(), index);
-                self.groups.push((key, Vec::new()));
-                index
-            }
-        };
-        self.groups[index].1.push(value);
-    }
-    pub fn get(&self, key: &JsString) -> Option<&[usize]> {
-        self.lookup.get(key).map(|index| self.groups[*index].1.as_slice())
-    }
 }
 
 fn component_signature(components: &crate::model::ComponentMap) -> JsString {

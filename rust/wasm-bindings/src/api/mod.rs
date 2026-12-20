@@ -40,7 +40,7 @@
 #[cfg(feature = "export")] mod export_obj;
 #[cfg(feature = "export")] mod export_step;
 #[cfg(any(feature = "core", not(feature = "extras")))] mod extract_profiles;
-#[cfg(any(feature = "core", not(feature = "extras")))] mod gpu_meshes;
+mod gpu_meshes;
 #[cfg(any(feature = "core", not(feature = "extras")))] mod grid_lines;
 #[cfg(feature = "landxml")] mod landxml;
 #[cfg(feature = "landxml")] mod landxml_stream;
@@ -58,11 +58,14 @@ mod retained_browser;
 #[cfg(any(feature = "tools", not(feature = "core")))] mod space_plate_input;
 #[cfg(any(feature = "core", not(feature = "extras")))] pub(crate) mod styling;
 #[cfg(any(feature = "core", not(feature = "extras")))] mod symbolic;
+mod unbounded_mesh;
+#[cfg(any(feature = "core", not(feature = "extras")))] mod unbounded_mesh_pack;
+#[cfg(any(feature = "core", not(feature = "extras")))] mod unbounded_mesh_wire;
+mod unbounded_scan;
 #[cfg(any(feature = "tools", not(feature = "core")))] mod zone_split;
 
 #[cfg(any(feature = "core", not(feature = "extras")))]
 use csg_diagnostics::{drain_and_log_csg_diagnostics, warn_refused_products};
-
 use wasm_bindgen::prelude::*;
 
 /// `TessellationQuality::Medium` as the atomic discriminant stored on
@@ -114,11 +117,8 @@ pub struct IfcAPI {
     /// pair stays lock-free. Only read when `compute_geometry_hashes` is true.
     #[cfg(any(feature = "core", not(feature = "extras")))] geometry_hash_tolerance_bits: std::sync::atomic::AtomicU64,
 
-    /// Tessellation detail level applied by `processGeometryBatch` (issue #976,
-    /// step 4). Stored as the `TessellationQuality` discriminant (0 = Lowest …
-    /// 4 = Highest) in an atomic so JS can toggle it between parse calls
-    /// without locking — same contract as `merge_layers`. Default is Medium,
-    /// which reproduces the historical hardcoded densities byte-for-byte.
+    /// Atomic `TessellationQuality` discriminant set between batches (#976).
+    /// Medium preserves the original tessellation densities byte-for-byte.
     #[cfg(any(feature = "core", not(feature = "extras")))] tessellation_quality: std::sync::atomic::AtomicU8,
 
     /// Tier-independent small-cut skip switch (#1286). When set, `processGeometryBatch`
@@ -130,6 +130,8 @@ pub struct IfcAPI {
     #[cfg(any(feature = "core", not(feature = "extras")))] skip_voids: std::sync::atomic::AtomicBool,
     /// Content-key planning in the streaming pre-pass (`setGlobalKeyPlanning`).
     #[cfg(any(feature = "core", not(feature = "extras")))] global_key_planning: std::sync::atomic::AtomicBool,
+    /// Opt-in GPU parametric descriptor emission (`setGpuParametricEnabled`, default off).
+    #[cfg(any(feature = "core", not(feature = "extras")))] gpu_parametric: std::sync::atomic::AtomicU32,
 
     /// Distinct refused record identities for the current load; repeated reads
     /// and batches are unioned before publishing the diagnostics counter.
@@ -171,6 +173,7 @@ impl IfcAPI {
             skip_small_cuts: std::sync::atomic::AtomicBool::new(false),
             skip_voids: std::sync::atomic::AtomicBool::new(false),
             global_key_planning: std::sync::atomic::AtomicBool::new(false),
+            gpu_parametric: std::sync::atomic::AtomicU32::new(0),
             pipeline_refusals: std::sync::Mutex::default(),
             pipeline_omitted_type_records: std::sync::Mutex::default(),
             pipeline_diagnostics: std::sync::Mutex::new(

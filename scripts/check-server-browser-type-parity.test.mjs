@@ -68,7 +68,8 @@ const FILES = {
   RUST_QTY: 'rust/processing/src/data_model/quantity.rs',
   TS_QTY_COLLECT: 'packages/parser/src/quantity-collect.ts',
   RUST_MATERIALS: 'rust/processing/src/data_model/materials.rs',
-  TS_MATERIALS: 'packages/parser/src/material-resolver.ts',
+  TS_MATERIALS: 'packages/parser/src/material-definitions.ts',
+  TS_MATERIAL_MEMBERS: 'packages/parser/src/material-members.ts',
 };
 
 const real = {};
@@ -437,6 +438,31 @@ for (const type of ['IFCMATERIALLAYERSETUSAGE', 'IFCMATERIALPROFILESETUSAGE']) {
   });
 }
 
+test('MATERIAL MEMBERS: RED when a definition kind is removed from the member layout table', () => {
+  const ts = replaceOnce(real.TS_MATERIAL_MEMBERS, '    IFCMATERIALLIST: {', '    __REMOVED__: {');
+  const { status, out } = runOn({ TS_MATERIAL_MEMBERS: ts });
+  assert.equal(status, 1, out);
+  assert.match(out, /\[materialMembers\] the Rust server .* handles `IFCMATERIALLIST` but the TS parser \(packages\/parser\/src\/material-members\.ts\) does not/);
+});
+
+test('MATERIAL MEMBERS: #13363 removing strict layer usage dispatch fails parity', () => {
+  const ts = replaceOnce(real.TS_MATERIAL_MEMBERS, `'IFCMATERIALLAYERSETUSAGE'`, `'__REMOVED__'`);
+  const { status, out } = runOn({ TS_MATERIAL_MEMBERS: ts });
+  assert.equal(status, 1, out);
+  assert.match(out, /\[materialMembers\] the Rust server .* handles `IFCMATERIALLAYERSETUSAGE`/);
+  assert.doesNotMatch(out, /\[materials\]/);
+});
+
+test('MATERIALS: only tables indexed by typeUpper count as dispatch', () => {
+  const code = `
+    const layouts = { IFCMATERIALLAYERSET: 1, 'IFCMATERIALLIST': 2 };
+    const labels = { IFCMATERIALDECOY: 1 };
+    const pick = layouts[typeUpper];
+    const other = labels[name];
+  `;
+  assert.deepEqual([...tsMaterialTypes(code)].sort(), ['IFCMATERIALLAYERSET', 'IFCMATERIALLIST']);
+});
+
 test('MATERIALS #7194: predicates and cases count, comments, text and unrelated comparisons do not', () => {
   const code = `
     if (typeUpper === 'IFCMATERIALLAYERSETUSAGE' || typeUpper === "IFCMATERIALPROFILESETUSAGE") return [];
@@ -468,7 +494,13 @@ test('vacuity guard: two empty sets are not parity even when both sides are star
   const { status, out } = runOn({ RUST_MATERIALS: '// nothing\n', TS_MATERIALS: '// nothing\n' });
   assert.equal(status, 1, out);
   assert.match(out, /no types extracted from rust\/processing\/src\/data_model\/materials\.rs/);
-  assert.match(out, /no types extracted from packages\/parser\/src\/material-resolver\.ts/);
+  assert.match(out, /no types extracted from packages\/parser\/src\/material-definitions\.ts/);
+});
+
+test('vacuity guard: RED when the member reader stops extracting, even though the decoder still does', () => {
+  const { status, out } = runOn({ TS_MATERIAL_MEMBERS: '// dispatch moved elsewhere\n' });
+  assert.equal(status, 1, out);
+  assert.match(out, /\[materialMembers\] no types extracted from packages\/parser\/src\/material-members\.ts/);
 });
 
 // -- allowlist self-validation -----------------------------------------
@@ -570,20 +602,34 @@ test('RELATIONSHIPS UNDER-READ: an unrelated `*_TYPES` Set (not `*_REL_TYPES`) d
 // bounded-single-region shape existed for these two concepts too, unguarded,
 // until this hardening. Reproduces the identical silent-pass on each. --
 
-test('SPATIAL TYPES UNDER-READ: RED when a sibling `is_X_spatial_type` closure appears alongside `is_spatial_type` on the Rust side', () => {
-  const rust = replaceOnce(
-    real.RUST_SPATIAL,
-    'let is_spatial_type = |type_name: &str| {',
-    'let is_new_kind_spatial_type = |type_name: &str| {\n' +
+for (const [shape, sibling] of [
+  [
+    'fn',
+    'fn is_new_kind_spatial_type(type_name: &str) -> bool {\n' +
+      '    matches!(type_name.to_uppercase().as_str(), "IFCNEWSPATIALKIND")\n' +
+      '}\n\n',
+  ],
+  [
+    'closure',
+    'const _: () = {\n' +
+      '    let is_new_kind_spatial_type = |type_name: &str| {\n' +
       '        matches!(type_name.to_uppercase().as_str(), "IFCNEWSPATIALKIND")\n' +
       '    };\n' +
-      '    let is_spatial_type = |type_name: &str| {',
-  );
-  const { status, out } = runOn({ RUST_SPATIAL: rust });
-  assert.equal(status, 1, out);
-  assert.match(out, /rustSpatialTypes: found a binding `is_new_kind_spatial_type`/);
-  assert.match(out, /extractor may be under-reading; update it/);
-});
+      '};\n\n',
+  ],
+]) {
+  test(`SPATIAL TYPES UNDER-READ: RED when a sibling \`is_X_spatial_type\` ${shape} appears alongside \`is_spatial_type\` on the Rust side`, () => {
+    const rust = replaceOnce(
+      real.RUST_SPATIAL,
+      'fn is_spatial_type(type_name: &str) -> bool {',
+      sibling + 'fn is_spatial_type(type_name: &str) -> bool {',
+    );
+    const { status, out } = runOn({ RUST_SPATIAL: rust });
+    assert.equal(status, 1, out);
+    assert.match(out, /rustSpatialTypes: found a binding `is_new_kind_spatial_type`/);
+    assert.match(out, /extractor may be under-reading; update it/);
+  });
+}
 
 test('SPATIAL TYPES UNDER-READ: RED when a 5th `*_TYPE_ENUMS` array appears on the TS side alongside the recognized four', () => {
   const ts = replaceOnce(
@@ -700,6 +746,7 @@ test('the real ALLOWLIST has zero stale entries against the real sources today',
       ts: tsQuantityTypes(real.TS_REL_INDEXES, real.TS_QTY_COLLECT),
     },
     materials: { rust: rustMaterialTypes(real.RUST_MATERIALS), ts: tsMaterialTypes(real.TS_MATERIALS) },
+    materialMembers: { rust: rustMaterialTypes(real.RUST_MATERIALS), ts: tsMaterialTypes(real.TS_MATERIAL_MEMBERS) },
   };
   const stale = staleAllowlistEntries(ALLOWLIST, conceptSets);
   assert.deepEqual(

@@ -277,6 +277,7 @@ export const pack44Ru = {
   "siteContext.category.terrain": "Рельеф",
   "siteContext.category.parcel": "Участок",
   "siteContext.category.buildings": "Здания",
+  "siteContext.category.vegetation": "Растительность",
   "siteContext.section.imagery": "Наложить аэрофотоснимок",
   "siteContext.section.load": "Загрузить окружение участка",
   "siteContext.section.cancel": "Отмена",

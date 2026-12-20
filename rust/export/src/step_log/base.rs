@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
-//! The property and quantity sets an entity has BEFORE the session's edits,
-//! read from the source the way the viewer's mutation view reads them.
+//! The property and quantity sets an entity has BEFORE the session's
+//! property edits, read the way the viewer's mutation view reads them.
 //!
 //! The TypeScript exporter regenerates a touched set from
 //! `MutablePropertyView.getForEntity`, which merges the overlay over a BASE the
@@ -17,16 +17,18 @@
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 
+use ifc_lite_core::slot;
 use serde_json::Value;
 
 use super::extract::is_unrepresentable_numeric;
 use super::jsval::JsVal;
 use super::live_members::LiveMember;
+use super::overlay::Overlay;
 use super::property_value::parse_property_value;
 use super::source::Source;
 
 /// `IfcPropertySet.HasProperties`.
-pub(crate) const HAS_PROPERTIES_SLOT: usize = 4;
+pub(crate) const HAS_PROPERTIES_SLOT: usize = slot::IfcPropertySet::HAS_PROPERTIES.index();
 
 /// `PropertyValueType`.
 pub(crate) mod pvt {
@@ -83,15 +85,22 @@ pub(crate) struct QSet {
     pub(crate) quantities: Vec<Quantity>,
 }
 
-/// The two on-demand maps the parser builds from `IfcRelDefinesByProperties`
-/// (entity -> property-set ids / quantity-set ids), restricted to the
-/// entities the log touches so a large file does not pay for every element.
+/// The viewer's property and quantity base: property sets read live through
+/// the session's edits (`base_live.rs`), quantity sets from the source map the
+/// parser builds from `IfcRelDefinesByProperties` (entity -> quantity-set ids),
+/// both restricted to the entities the log touches so a large file does not
+/// pay for every element.
 pub(crate) struct BaseSets<'s, 'a> {
     src: &'s Source<'a>,
-    psets_of: HashMap<u32, Vec<u32>>,
+    schema: &'static str,
+    /// Entity -> the source `IfcRelDefinesByProperties` naming it, in file order.
+    rels_of: HashMap<u32, Vec<u32>>,
     qsets_of: HashMap<u32, Vec<u32>>,
-    cache_p: HashMap<u32, Vec<PSet>>,
+    cache_p: HashMap<u32, Live>,
     cache_q: HashMap<u32, Vec<QSet>>,
+    /// The created and attribute-edited records that are property
+    /// relationships, at one overlay revision.
+    edited_relations: Option<(u64, Vec<u32>)>,
     /// Every `IfcComplexProperty` listed by a property set, resolved once for
     /// the whole file, by `(set id, HasProperties index)` (see
     /// [`Self::complex_values`]). A cut value carries its marker into the
@@ -100,55 +109,72 @@ pub(crate) struct BaseSets<'s, 'a> {
     complex: OnceCell<ComplexValues>,
 }
 
+/// One entity's live property base at one overlay revision.
+#[derive(Default)]
+struct Live {
+    revision: u64,
+    psets: Vec<PSet>,
+    predefined: Vec<PredefinedSet>,
+}
+
 type ComplexValues = HashMap<(u32, usize), (u8, Value, Option<String>)>;
 
 #[path = "base_complex.rs"]
 mod complex;
+#[path = "base_live.rs"]
+mod live;
+pub(crate) use live::PredefinedSet;
 
 impl<'s, 'a> BaseSets<'s, 'a> {
-    pub(crate) fn new(src: &'s Source<'a>, wanted: &HashSet<u32>) -> Self {
-        let pset_ids: HashSet<u32> = src.of_type("IFCPROPERTYSET").iter().copied().collect();
+    pub(crate) fn new(src: &'s Source<'a>, schema: &'static str, wanted: &HashSet<u32>) -> Self {
         let qset_ids: HashSet<u32> = src.of_type("IFCELEMENTQUANTITY").iter().copied().collect();
-        let mut psets_of: HashMap<u32, Vec<u32>> = HashMap::new();
+        let mut rels_of: HashMap<u32, Vec<u32>> = HashMap::new();
         let mut qsets_of: HashMap<u32, Vec<u32>> = HashMap::new();
         for &rel in src.of_type("IFCRELDEFINESBYPROPERTIES") {
             let Some((_, attrs)) = src.entity(rel) else { continue };
-            let related = refs(attrs.get(4));
-            let defs = refs(attrs.get(5));
-            if related.is_empty() || defs.is_empty() {
-                continue;
-            }
-            for def in defs {
-                let target = if pset_ids.contains(&def) {
-                    &mut psets_of
-                } else if qset_ids.contains(&def) {
-                    &mut qsets_of
-                } else {
-                    continue;
-                };
-                for &obj in &related {
-                    if !wanted.contains(&obj) {
-                        continue;
-                    }
-                    let list = target.entry(obj).or_default();
+            let related = refs(attrs.get(slot::IfcRelDefinesByProperties::RELATED_OBJECTS.index()));
+            let defs = refs(attrs.get(slot::IfcRelDefinesByProperties::RELATING_PROPERTY_DEFINITION.index()));
+            for &obj in related.iter().filter(|obj| wanted.contains(obj)) {
+                let rels = rels_of.entry(obj).or_default();
+                if !rels.contains(&rel) {
+                    rels.push(rel);
+                }
+                for &def in defs.iter().filter(|def| qset_ids.contains(def)) {
+                    let list = qsets_of.entry(obj).or_default();
                     if !list.contains(&def) {
                         list.push(def);
                     }
                 }
             }
         }
-        BaseSets { src, psets_of, qsets_of, cache_p: HashMap::new(), cache_q: HashMap::new(), complex: OnceCell::new() }
+        BaseSets {
+            src,
+            schema,
+            rels_of,
+            qsets_of,
+            cache_p: HashMap::new(),
+            cache_q: HashMap::new(),
+            edited_relations: None,
+            complex: OnceCell::new(),
+        }
     }
 
-    /// The viewer's property base for `id`.
-    pub(crate) fn psets(&mut self, id: u32) -> Vec<PSet> {
-        if let Some(hit) = self.cache_p.get(&id) {
-            return hit.clone();
+    /// The viewer's property base for `id`, as the view `o` reads it now.
+    pub(crate) fn psets(&mut self, o: &Overlay, id: u32) -> Vec<PSet> {
+        self.current(o, id).psets.clone()
+    }
+
+    /// The predefined sets `id` carries now (`extractPredefinedPropertySetNames`).
+    pub(crate) fn predefined(&mut self, o: &Overlay, id: u32) -> Vec<PredefinedSet> {
+        self.current(o, id).predefined.clone()
+    }
+
+    fn current(&mut self, o: &Overlay, id: u32) -> &Live {
+        if self.cache_p.get(&id).is_none_or(|hit| hit.revision != o.entity_revision) {
+            let live = self.read_live(o, id);
+            self.cache_p.insert(id, live);
         }
-        let is_type_object = self.src.type_of(id).is_some_and(|t| t.ends_with("TYPE"));
-        let sets = if is_type_object { self.type_own_psets(id) } else { self.occurrence_psets(id) };
-        self.cache_p.insert(id, sets.clone());
-        sets
+        &self.cache_p[&id]
     }
 
     /// `extractQuantitiesOnDemand`.
@@ -162,83 +188,9 @@ impl<'s, 'a> BaseSets<'s, 'a> {
         sets
     }
 
-    fn occurrence_psets(&self, id: u32) -> Vec<PSet> {
-        let ids = self.psets_of.get(&id).cloned().unwrap_or_default();
-        self.psets_from_ids(&ids)
-    }
-
-    /// `extractTypeEntityOwnProperties`: `HasPropertySets` first, then the sets
-    /// related through `IfcRelDefinesByProperties` that are not already there
-    /// by id or by `(name, globalId)` identity.
-    fn type_own_psets(&self, id: u32) -> Vec<PSet> {
-        let Some((_, attrs)) = self.src.entity(id) else { return Vec::new() };
-        let mut all = Vec::new();
-        let mut seen_keys: HashSet<(String, String)> = HashSet::new();
-        let mut own: Vec<u32> = Vec::new();
-        if let Some(JsVal::Arr(items)) = attrs.get(5) {
-            for item in items {
-                if let JsVal::Num(n) = item {
-                    let pid = *n as u32;
-                    if !own.contains(&pid) {
-                        own.push(pid);
-                    }
-                }
-            }
-            for set in self.psets_from_ids(&own) {
-                seen_keys.insert((set.name.clone(), set.global_id.clone()));
-                all.push(set);
-            }
-        }
-        let related = self.psets_of.get(&id).cloned().unwrap_or_default();
-        let fresh: Vec<u32> = related.into_iter().filter(|p| !own.contains(p)).collect();
-        if !fresh.is_empty() {
-            let mut accepted: HashSet<(String, String)> = HashSet::new();
-            for set in self.psets_from_ids(&fresh) {
-                if !set.name.is_empty() || !set.global_id.is_empty() {
-                    let key = (set.name.clone(), set.global_id.clone());
-                    if seen_keys.contains(&key) || !accepted.insert(key) {
-                        continue;
-                    }
-                }
-                all.push(set);
-            }
-        }
-        all
-    }
-
-    /// `extractPsetsFromIds`.
-    fn psets_from_ids(&self, ids: &[u32]) -> Vec<PSet> {
-        let mut out = Vec::new();
-        for &pid in ids {
-            let Some((ty, attrs)) = self.src.entity(pid) else { continue };
-            if ty != "IFCPROPERTYSET" {
-                continue;
-            }
-            let global_id = attrs.first().and_then(JsVal::as_str).unwrap_or("").to_string();
-            let name = attrs.get(2).and_then(JsVal::as_str).unwrap_or("").to_string();
-            let mut properties = Vec::new();
-            if let Some(JsVal::Arr(items)) = attrs.get(HAS_PROPERTIES_SLOT) {
-                for (index, item) in items.iter().enumerate() {
-                    let JsVal::Num(n) = item else { continue };
-                    let Some((pty, pattrs)) = self.src.entity(*n as u32) else { continue };
-                    let pname = pattrs.first().and_then(JsVal::as_str).unwrap_or("");
-                    if !pname.is_empty() {
-                        properties.push(self.row(pid, index, &pty, &pattrs, pname));
-                    }
-                }
-            }
-            if !properties.is_empty() {
-                out.push(PSet { name, global_id, properties });
-            }
-        }
-        out
-    }
-
-    /// `extractPsetMemberRows`: each live member's row, from its record as the
-    /// export writes it and under its Name. A complex member's parts come from
-    /// set `set`'s source listing where the source set lists it, else the
-    /// budget marker.
-    pub(crate) fn member_rows(&self, set: u32, members: &[LiveMember]) -> Vec<Prop> {
+    /// Complex values are budgeted by position in the source set. A live
+    /// listing can move the member, so find its original position by id.
+    fn source_member_indices(&self, set: u32) -> HashMap<u32, usize> {
         let source = self.src.entity(set).filter(|(ty, _)| ty == "IFCPROPERTYSET");
         let items = source.as_ref().and_then(|(_, attrs)| attrs.get(HAS_PROPERTIES_SLOT)?.as_arr()).unwrap_or(&[]);
         let mut first_index = HashMap::with_capacity(items.len());
@@ -247,6 +199,15 @@ impl<'s, 'a> BaseSets<'s, 'a> {
                 first_index.entry(*n as u32).or_insert(index);
             }
         }
+        first_index
+    }
+
+    /// `extractPsetMemberRows`: each live member's row, from its record as the
+    /// export writes it and under its Name. A complex member's parts come from
+    /// set `set`'s source listing where the source set lists it, else the
+    /// budget marker.
+    pub(crate) fn member_rows(&self, set: u32, members: &[LiveMember]) -> Vec<Prop> {
+        let first_index = self.source_member_indices(set);
         members
             .iter()
             .map(|m| {
@@ -273,7 +234,7 @@ impl<'s, 'a> BaseSets<'s, 'a> {
     /// (`property-reference-value.ts`, #5475).
     fn property_value(&self, ty: &str, attrs: &[JsVal]) -> (u8, Value, Option<String>) {
         if ty == "IFCPROPERTYREFERENCEVALUE" {
-            if let Some(JsVal::Num(n)) = attrs.get(3) {
+            if let Some(JsVal::Num(n)) = attrs.get(slot::IfcPropertyReferenceValue::PROPERTY_REFERENCE.index()) {
                 if let Some(label) = self.referenced_label(*n as u32) {
                     return (pvt::STRING, Value::String(label), None);
                 }
@@ -294,9 +255,9 @@ impl<'s, 'a> BaseSets<'s, 'a> {
     /// `readQuantitySet`, with `collectQuantitiesFromRefs`.
     fn read_qset(&self, qid: u32) -> Option<QSet> {
         let (_, attrs) = self.src.entity(qid)?;
-        let name = attrs.get(2).and_then(JsVal::as_str).unwrap_or("").to_string();
+        let name = attrs.get(slot::IfcElementQuantity::NAME.index()).and_then(JsVal::as_str).unwrap_or("").to_string();
         let mut quantities = Vec::new();
-        if let Some(JsVal::Arr(items)) = attrs.get(5) {
+        if let Some(JsVal::Arr(items)) = attrs.get(slot::IfcElementQuantity::QUANTITIES.index()) {
             for item in items {
                 let JsVal::Num(n) = item else { continue };
                 let Some((qty_type, qattrs)) = self.src.entity(*n as u32) else { continue };
@@ -312,7 +273,7 @@ impl<'s, 'a> BaseSets<'s, 'a> {
                 // text by the tokenizer, D13) rather than writing a fabricated
                 // `0.` (#7770). Anything else non-numeric, `$` included, reads
                 // as `0` there, so it does here.
-                let raw = qattrs.get(3);
+                let raw = qattrs.get(quantity_value_slot(&qty_type));
                 if raw.is_some_and(is_unrepresentable_numeric) {
                     continue;
                 }
@@ -321,6 +282,19 @@ impl<'s, 'a> BaseSets<'s, 'a> {
             }
         }
         (!quantities.is_empty()).then_some(QSet { name, quantities })
+    }
+}
+
+fn quantity_value_slot(upper: &str) -> usize {
+    match upper {
+        "IFCQUANTITYLENGTH" => slot::IfcQuantityLength::LENGTH_VALUE.index(),
+        "IFCQUANTITYAREA" => slot::IfcQuantityArea::AREA_VALUE.index(),
+        "IFCQUANTITYVOLUME" => slot::IfcQuantityVolume::VOLUME_VALUE.index(),
+        "IFCQUANTITYCOUNT" => slot::IfcQuantityCount::COUNT_VALUE.index(),
+        "IFCQUANTITYWEIGHT" => slot::IfcQuantityWeight::WEIGHT_VALUE.index(),
+        "IFCQUANTITYTIME" => slot::IfcQuantityTime::TIME_VALUE.index(),
+        "IFCQUANTITYNUMBER" => slot::IfcQuantityNumber::NUMBER_VALUE.index(),
+        _ => slot::IfcQuantityCount::COUNT_VALUE.index(),
     }
 }
 
@@ -363,14 +337,15 @@ pub(crate) fn refs(v: Option<&JsVal>) -> Vec<u32> {
 /// conversion-based ones report their name's symbol.
 fn explicit_unit(src: &Source<'_>, ty: &str, attrs: &[JsVal]) -> Option<String> {
     let slot = match ty {
-        "IFCPROPERTYBOUNDEDVALUE" => 4,
-        "IFCPROPERTYSINGLEVALUE" | "IFCPROPERTYLISTVALUE" => 3,
+        "IFCPROPERTYBOUNDEDVALUE" => slot::IfcPropertyBoundedValue::UNIT.index(),
+        "IFCPROPERTYSINGLEVALUE" => slot::IfcPropertySingleValue::UNIT.index(),
+        "IFCPROPERTYLISTVALUE" => slot::IfcPropertyListValue::UNIT.index(),
         _ => return None,
     };
     let unit_ref = attrs.get(slot)?.as_num()? as u32;
     match src.entity(unit_ref) {
         Some((uty, uattrs)) if uty == "IFCCONVERSIONBASEDUNIT" => {
-            let name = uattrs.get(2).and_then(JsVal::as_str).unwrap_or("");
+            let name = uattrs.get(slot::IfcConversionBasedUnit::NAME.index()).and_then(JsVal::as_str).unwrap_or("");
             Some(super::units::conversion_unit_symbol(name))
         }
         _ => Some(format!("#{unit_ref}")),

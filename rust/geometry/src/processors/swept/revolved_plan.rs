@@ -144,6 +144,27 @@ pub(super) fn lower(
 }
 
 impl RevolvedPlan {
+    pub(crate) fn gpu_fields(
+        self,
+    ) -> Option<(Vec<Profile2D>, Matrix4<f64>, Point3<f64>, Vector3<f64>, f64, bool, usize)> {
+        match self {
+            Self::Empty => None,
+            Self::Regions {
+                regions,
+                position_transform,
+                sweep,
+            } => Some((
+                regions,
+                position_transform,
+                sweep.axis_location,
+                sweep.axis_direction,
+                sweep.angle,
+                sweep.full_circle,
+                sweep.segments,
+            )),
+        }
+    }
+
     pub(crate) fn evaluate(&self) -> Result<Mesh> {
         let Self::Regions {
             regions,

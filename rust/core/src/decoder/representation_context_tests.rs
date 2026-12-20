@@ -87,8 +87,9 @@ fn worker_memo_reuses_only_the_same_source_and_index() {
     assert!(different_index.representation_context_is_3d(1));
 }
 
-/// A noncanonical direct read may still feed the local decoder, but cannot
-/// publish that answer for the next worker job (#12309).
+/// A noncanonical direct read returns the requested earlier record without
+/// seeding the canonical cache or poisoning representation-context answers for
+/// either the local decoder or subsequent worker jobs (#12309, #13690).
 #[test]
 fn worker_memo_refuses_answers_from_direct_duplicate_reads() {
     let source = b"DATA;#1=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Plan',2,1.E-5,$,$);#1=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,$,$);";
@@ -102,14 +103,15 @@ fn worker_memo_refuses_answers_from_direct_duplicate_reads() {
 
     let mut duplicate = EntityDecoder::with_arc_index(source, index.clone());
     duplicate.borrow_representation_context_cache(&mut memo);
-    duplicate.decode_at(start, end).unwrap();
-    assert!(!duplicate.representation_context_is_3d(1));
+    let earlier = duplicate.decode_at(start, end).unwrap();
+    assert_eq!(earlier.get_string(1), Some("Plan"));
+    assert!(duplicate.get_cached(1).is_none());
+    assert!(duplicate.representation_context_is_3d(1));
     duplicate.return_representation_context_cache(&mut memo);
 
     let mut next = EntityDecoder::with_arc_index(source, index);
     next.borrow_representation_context_cache(&mut memo);
     assert!(next.representation_context_is_3d(1));
-    assert!(next.get_cached(1).is_some());
 }
 
 #[test]
@@ -130,4 +132,76 @@ fn worker_memo_does_not_suppress_sparse_context_or_parent_misses() {
         assert!(decoder.representation_context_is_3d(1));
         assert_eq!(index.take_misses(), vec![2]);
     }
+}
+
+/// Regression for #13690 review finding 2: an unbound `inject_source_cache`
+/// must invalidate borrowed representation-context sharing so neither an
+/// earlier-duplicate donor nor a spanless injected override can publish a
+/// wrong context classification to a subsequent worker.
+#[test]
+fn unbound_source_cache_injection_cannot_publish_context_answers_to_next_worker_13690() {
+    let source = b"DATA;#1=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Plan',2,1.E-5,$,$);#1=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,$,$);";
+    let (_, _, plan_s, plan_e) = EntityScanner::new(source).next_entity().unwrap();
+    let index = Arc::new(crate::build_entity_index(source));
+
+    // Case A: unbound donor warmed only the earlier Plan duplicate.
+    let mut dup_donor = EntityDecoder::new(source);
+    let plan_entity = dup_donor.decode_at(plan_s, plan_e).unwrap();
+    let dup_cache = dup_donor.drain_source_cache();
+
+    let mut memo = super::RepresentationContextCache::default();
+    let mut worker = EntityDecoder::with_arc_index(source, index.clone());
+    worker.borrow_representation_context_cache(&mut memo);
+    assert!(worker.inject_source_cache(&dup_cache));
+    assert!(worker.representation_context_is_3d(1));
+    worker.return_representation_context_cache(&mut memo);
+
+    let mut next = EntityDecoder::with_arc_index(source, index.clone());
+    next.borrow_representation_context_cache(&mut memo);
+    assert!(next.representation_context_is_3d(1));
+    assert!(next.get_cached(1).is_some(), "unbound import must not publish memo");
+
+    // Case B: unbound donor carries a spanless injected override (#1 -> Plan).
+    let mut override_map = FxHashMap::default();
+    override_map.insert(1, Arc::new(plan_entity));
+    let mut override_donor = EntityDecoder::new(source);
+    override_donor.inject_shared_cache(&override_map);
+    let override_cache = override_donor.drain_source_cache();
+
+    let mut memo2 = super::RepresentationContextCache::default();
+    let mut worker2 = EntityDecoder::with_arc_index(source, index.clone());
+    worker2.borrow_representation_context_cache(&mut memo2);
+    assert!(worker2.inject_source_cache(&override_cache));
+    assert!(!worker2.representation_context_is_3d(1), "local override applies to worker2");
+    worker2.return_representation_context_cache(&mut memo2);
+
+    let mut next2 = EntityDecoder::with_arc_index(source, index);
+    next2.borrow_representation_context_cache(&mut memo2);
+    assert!(
+        next2.representation_context_is_3d(1),
+        "subsequent worker must still see canonical Model (3D), never worker2's override"
+    );
+    assert!(next2.get_cached(1).is_some());
+
+    // Case C: revoked-authority bundle decoder round-trip (inject_shared_cache ->
+    // drain_source_cache -> borrow_representation_context_cache -> inject_source_cache)
+    // must not publish the overridden 2D classification to a fresh bundle decoder.
+    let bundle = crate::SourceBundle::new(source.to_vec());
+    let mut revoked = bundle.decoder();
+    revoked.inject_shared_cache(&override_map);
+    let revoked_cache = revoked.drain_source_cache();
+
+    let mut memo3 = super::RepresentationContextCache::default();
+    revoked.borrow_representation_context_cache(&mut memo3);
+    assert!(revoked.inject_source_cache(&revoked_cache));
+    assert!(!revoked.representation_context_is_3d(1), "local override applies to revoked decoder");
+    revoked.return_representation_context_cache(&mut memo3);
+
+    let mut fresh_bundle = bundle.decoder();
+    fresh_bundle.borrow_representation_context_cache(&mut memo3);
+    assert!(
+        fresh_bundle.representation_context_is_3d(1),
+        "fresh bundle decoder must still see canonical Model (3D), never revoked override"
+    );
+    assert!(fresh_bundle.get_cached(1).is_some());
 }

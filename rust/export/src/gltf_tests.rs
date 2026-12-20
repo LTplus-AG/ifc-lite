@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Tests for `gltf.rs`, split out under the house pattern (AGENTS.md).
 //!
-//! `gltf.rs` sits on the module-size ratchet's allowlist at its recorded
-//! budget, and the ratchet counts non-test lines -- so tests that grow with
-//! the module have to live beside it rather than inside it.
+//! The module-size ratchet counts non-test lines, so tests that grow with the
+//! module live beside it rather than inside it.
 
 use super::*;
 // The exporters route through the quality-carrying entry point now, so the
@@ -2166,14 +2165,15 @@ fn streaming_bounded_quantized_preserves_world_geometry_on_instanced_model() {
 
 // ── glTF quantized index componentType: u16 / u32 threshold (issue #2802) ──
 //
-// `push_mesh_quantized` (gltf.rs, in-memory quantized assembler) and the
-// bounded streaming assembler's two independent copies of the same
-// expression (one deciding the accessor's declared `componentType`, one
-// deciding the actual byte width the second pass writes) all switch on
-// `nverts <= u16::MAX as u32 + 1` (i.e. `nverts <= 65536`). No existing
-// fixture straddled that boundary, so an off-by-one there would silently
-// truncate index 65536 into a `u16` (wraps to 0 -- `65536 % 65536 == 0`)
-// while every other assertion in the 228-test suite stayed green.
+// `push_mesh_quantized` (in-memory quantized assembler) and the bounded
+// streaming assembler (one site deciding the accessor's declared
+// `componentType`, one deciding the byte width the second pass writes) all
+// switch on `chunker::indices_fit_u16`. glTF 2.0 §3.7.2.1 forbids an index
+// equal to the component type's maximum (65535 is the primitive-restart
+// sentinel), so the largest `u16` mesh is 65535 vertices (max index 65534).
+// The threshold used to be `nverts <= 65536`, which wrote index 65535 as
+// `UNSIGNED_SHORT` and failed glTF-Validator; an off-by-one the other way
+// silently truncates index 65536 into a `u16` (wraps to 0).
 //
 // These pin BOTH sides with a REAL round trip: the primitive's index buffer
 // bytes are decoded per the accessor's DECLARED componentType and checked
@@ -2186,7 +2186,7 @@ fn streaming_bounded_quantized_preserves_world_geometry_on_instanced_model() {
 /// `IfcPolygonalFaceSet`, which flat-shade (duplicate 3 vertices per
 /// triangle, forcing the output vertex count to always be a multiple of 3).
 /// That's the only geometry type in the pipeline that lets a test land on an
-/// EXACT vertex count -- needed here because 65536 and 65537 are not
+/// EXACT vertex count -- needed here because 65535 and 65536 are not
 /// multiples of any small tessellation quantum.
 fn faceted_brep_fixture(n: u32) -> String {
     assert!(n >= 3);
@@ -2292,63 +2292,77 @@ fn index_acc_and_nverts(json: &Value) -> (usize, u64) {
     (idx_acc, json["accessors"][pos_acc]["count"].as_u64().unwrap())
 }
 
-/// nverts == u16::MAX + 1 (65536): the LARGEST vertex count that still fits a
-/// `u16` index (max index = nverts - 1 = 65535 = u16::MAX exactly). Through
-/// the IN-MEMORY quantized assembler -- reaches `push_mesh_quantized`'s
-/// threshold (gltf.rs, `let small = nverts <= u16::MAX as u32 + 1`, near
-/// line 805). Runs unconditionally: the fixture is synthetic STEP text, no
-/// downloaded fixture involved.
+/// nverts == u16::MAX (65535): the LARGEST vertex count that may use a `u16`
+/// index (max index = 65534, one below the banned 65535 sentinel). Through
+/// the IN-MEMORY quantized assembler (`push_mesh_quantized`). Runs
+/// unconditionally: the fixture is synthetic STEP text, no downloaded fixture.
 #[test]
 fn index_u16_boundary_in_memory() {
+    let content = faceted_brep_fixture(65535);
+    let opts = GltfOptions { quantize: true, ..GltfOptions::default() };
+    let (glb, _) = try_export_glb_from_result(process_geometry(content.as_bytes()), &opts, &[])
+        .expect("has geometry");
+    let (json, bin) = parse_glb(&glb);
+    let (idx_acc, nverts) = index_acc_and_nverts(&json);
+    assert_eq!(nverts, 65535, "fixture must actually reach the boundary vertex count");
+    assert_eq!(
+        json["accessors"][idx_acc]["componentType"], 5123,
+        "65535 verts must still fit UNSIGNED_SHORT (5123)"
+    );
+    let idx = decode_indices(&json, &bin, idx_acc);
+    assert!(idx.iter().min() == Some(&0), "index 0 must be present: {idx:?}");
+    assert!(idx.contains(&65534), "the max index (65534) must round-trip untruncated: {idx:?}");
+    assert!(!idx.contains(&65535), "65535 is the UNSIGNED_SHORT restart sentinel: {idx:?}");
+}
+
+/// nverts == u16::MAX + 1 (65536): ONE past the boundary -- max index =
+/// 65535, which fits a `u16` but is the value glTF 2.0 §3.7.2.1 bans for
+/// `UNSIGNED_SHORT`, so the accessor must promote to `UNSIGNED_INT`. Same
+/// site as above.
+#[test]
+fn index_u32_promote_in_memory() {
     let content = faceted_brep_fixture(65536);
     let opts = GltfOptions { quantize: true, ..GltfOptions::default() };
     let (glb, _) = try_export_glb_from_result(process_geometry(content.as_bytes()), &opts, &[])
         .expect("has geometry");
     let (json, bin) = parse_glb(&glb);
     let (idx_acc, nverts) = index_acc_and_nverts(&json);
-    assert_eq!(nverts, 65536, "fixture must actually reach the boundary vertex count");
-    assert_eq!(
-        json["accessors"][idx_acc]["componentType"], 5123,
-        "65536 verts must still fit UNSIGNED_SHORT (5123)"
-    );
-    let idx = decode_indices(&json, &bin, idx_acc);
-    assert!(idx.iter().min() == Some(&0), "index 0 must be present: {idx:?}");
-    assert!(idx.contains(&65535), "the max index (65535) must round-trip untruncated: {idx:?}");
-}
-
-/// nverts == u16::MAX + 2 (65537): ONE past the boundary -- max index =
-/// 65536, which does NOT fit a `u16` (65536 % 65536 == 0 is exactly the
-/// silent-wrap failure mode an off-by-one comparison would produce). Same
-/// site as above.
-#[test]
-fn index_u32_promote_in_memory() {
-    let content = faceted_brep_fixture(65537);
-    let opts = GltfOptions { quantize: true, ..GltfOptions::default() };
-    let (glb, _) = try_export_glb_from_result(process_geometry(content.as_bytes()), &opts, &[])
-        .expect("has geometry");
-    let (json, bin) = parse_glb(&glb);
-    let (idx_acc, nverts) = index_acc_and_nverts(&json);
-    assert_eq!(nverts, 65537, "fixture must actually reach one past the boundary");
+    assert_eq!(nverts, 65536, "fixture must actually reach one past the boundary");
     assert_eq!(
         json["accessors"][idx_acc]["componentType"], 5125,
-        "65537 verts must promote to UNSIGNED_INT (5125)"
+        "65536 verts (max index 65535) must promote to UNSIGNED_INT (5125)"
     );
     let idx = decode_indices(&json, &bin, idx_acc);
     assert!(idx.iter().min() == Some(&0), "index 0 must be present: {idx:?}");
-    assert!(
-        idx.contains(&65536),
-        "the max index (65536) must survive as 65536, not wrap to 0: {idx:?}"
-    );
+    assert!(idx.contains(&65535), "the max index (65535) must survive as a u32: {idx:?}");
 }
 
 /// Same boundary through the BOUNDED TWO-PASS streaming assembler: pass 1
-/// declares the accessor's `componentType` (gltf.rs, near line 2295), pass 2
-/// writes the actual index bytes using a SEPARATELY re-evaluated copy of the
-/// same expression stashed on `StreamedWrite.quant` (near line 2367,
-/// consumed near line 2618). Both duplicated copies have to agree with pass
-/// 1 AND with the untruncated value for this to pass.
+/// declares the accessor's `componentType` (`push_mesh_accessors` in
+/// gltf/bounded_emit.rs), pass 2 writes the actual index bytes using a
+/// SEPARATELY re-evaluated copy of the same expression stashed on
+/// `StreamedWrite.quant` (`plan_mesh_writes` in gltf/bounded_emit.rs, consumed
+/// in gltf/bounded_write.rs). Both duplicated copies have to agree with pass 1
+/// AND with the untruncated value for this to pass.
 #[test]
 fn index_u16_boundary_streaming_bounded() {
+    let content = faceted_brep_fixture(65535);
+    let opts = GltfOptions { quantize: true, ..GltfOptions::default() };
+    let (glb, _) =
+        try_export_glb_streaming_bounded(content.as_bytes(), &opts).expect("has geometry");
+    let (json, bin) = parse_glb(&glb);
+    let (idx_acc, nverts) = index_acc_and_nverts(&json);
+    assert_eq!(nverts, 65535);
+    assert_eq!(json["accessors"][idx_acc]["componentType"], 5123);
+    let idx = decode_indices(&json, &bin, idx_acc);
+    assert!(idx.iter().min() == Some(&0), "index 0 must be present: {idx:?}");
+    assert!(idx.contains(&65534), "{idx:?}");
+    assert!(!idx.contains(&65535), "65535 is the UNSIGNED_SHORT restart sentinel: {idx:?}");
+}
+
+/// See [`index_u16_boundary_streaming_bounded`]; the promote side.
+#[test]
+fn index_u32_promote_streaming_bounded() {
     let content = faceted_brep_fixture(65536);
     let opts = GltfOptions { quantize: true, ..GltfOptions::default() };
     let (glb, _) =
@@ -2356,26 +2370,10 @@ fn index_u16_boundary_streaming_bounded() {
     let (json, bin) = parse_glb(&glb);
     let (idx_acc, nverts) = index_acc_and_nverts(&json);
     assert_eq!(nverts, 65536);
-    assert_eq!(json["accessors"][idx_acc]["componentType"], 5123);
-    let idx = decode_indices(&json, &bin, idx_acc);
-    assert!(idx.iter().min() == Some(&0), "index 0 must be present: {idx:?}");
-    assert!(idx.contains(&65535), "{idx:?}");
-}
-
-/// See [`index_u16_boundary_streaming_bounded`]; the promote side.
-#[test]
-fn index_u32_promote_streaming_bounded() {
-    let content = faceted_brep_fixture(65537);
-    let opts = GltfOptions { quantize: true, ..GltfOptions::default() };
-    let (glb, _) =
-        try_export_glb_streaming_bounded(content.as_bytes(), &opts).expect("has geometry");
-    let (json, bin) = parse_glb(&glb);
-    let (idx_acc, nverts) = index_acc_and_nverts(&json);
-    assert_eq!(nverts, 65537);
     assert_eq!(json["accessors"][idx_acc]["componentType"], 5125);
     let idx = decode_indices(&json, &bin, idx_acc);
     assert!(idx.iter().min() == Some(&0), "index 0 must be present: {idx:?}");
-    assert!(idx.contains(&65536), "{idx:?}");
+    assert!(idx.contains(&65535), "{idx:?}");
 }
 
 /// The bounded path's plan is per mesh, so its size is the thing that decides
@@ -2394,7 +2392,7 @@ fn the_streamed_mesh_plan_stays_small() {
     assert_eq!(
         std::mem::size_of::<StreamedMeshMeta>(),
         240,
-        "the per-mesh plan grew; see the rep side table in plan_bounded_glb"
+        "the per-mesh plan grew; see the rep side table in gltf/bounded_plan.rs collect_pass1"
     );
 }
 
@@ -3161,4 +3159,323 @@ fn loaded_mesh_finishes_reach_the_glb_material() {
     let pbr = &json["materials"][material]["pbrMetallicRoughness"];
     assert_eq!(pbr["metallicFactor"], 1.0);
     assert_eq!(pbr["roughnessFactor"], 0.125);
+}
+
+// ── glTF spec guards: material alpha, GLB size, geometry gate, large origins ──
+
+/// One unit triangle per colour, at `origins`, through the public from-meshes path.
+fn triangles_glb(colors: &[[f32; 4]], origins: &[f64]) -> Result<(Vec<u8>, GltfStats), ExportError> {
+    let n = colors.len();
+    let tri: [f32; 9] = [0., 0., 0., 1., 0., 0., 0., 1., 0.];
+    let up: [f32; 9] = [0., 0., 1., 0., 0., 1., 0., 0., 1.];
+    let positions: Vec<f32> = tri.iter().copied().cycle().take(9 * n).collect();
+    let normals: Vec<f32> = up.iter().copied().cycle().take(9 * n).collect();
+    let indices: Vec<u32> = [0, 1, 2].into_iter().cycle().take(3 * n).collect();
+    let colors: Vec<f32> = colors.concat();
+    let ids: Vec<u32> = (1..=n as u32).collect();
+    try_export_glb_from_meshes(
+        &positions, &normals, &indices, &vec![3; n], &vec![3; n], &colors, origins, &ids, false,
+        true, false, None,
+    )
+}
+
+/// The JSON path of every `null` reachable from `v`.
+fn json_nulls(v: &Value, path: &str, out: &mut Vec<String>) {
+    match v {
+        Value::Null => out.push(path.to_string()),
+        Value::Array(a) => a.iter().enumerate().for_each(|(i, x)| json_nulls(x, &format!("{path}[{i}]"), out)),
+        Value::Object(o) => o.iter().for_each(|(k, x)| json_nulls(x, &format!("{path}.{k}"), out)),
+        _ => {}
+    }
+}
+
+/// glTF 2.0 `baseColorFactor` components must lie in `[0, 1]`. RGB was clamped
+/// by the sRGB decode but alpha passed straight through, so an out-of-range
+/// IFC transparency wrote alpha 1.7 (or -0.3) into the material.
+#[test]
+fn base_color_alpha_is_clamped_to_the_unit_interval() {
+    for (alpha, want, blend) in [(1.7f32, 1.0, false), (-0.3, 0.0, true), (0.25, 0.25, true)] {
+        let (glb, _) = triangles_glb(&[[0.5, 0.5, 0.5, alpha]], &[0., 0., 0.]).expect("one triangle");
+        let (json, _) = parse_glb(&glb);
+        let material = &json["materials"][0];
+        let factor = material["pbrMetallicRoughness"]["baseColorFactor"][3].as_f64().unwrap();
+        assert_eq!(factor, want, "alpha {alpha} must be written as {want}");
+        assert_eq!(material["alphaMode"] == "BLEND", blend, "alphaMode for alpha {alpha}");
+    }
+}
+
+/// A non-finite alpha reaching the assembler from the from-bytes path (no
+/// `mesh_input` scrub there) must be opaque, not a `null` factor.
+#[test]
+fn non_finite_alpha_material_is_opaque() {
+    for alpha in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        let color = [0.5, 0.5, 0.5, alpha];
+        let m = make_material(color, crate::material_key::MaterialKey::new(color, None), true, false);
+        assert_eq!(m.pbr.base_color_factor[3], 1.0, "alpha {alpha}");
+        assert!(m.alpha_mode.is_none(), "alpha {alpha} must not be BLEND");
+    }
+}
+
+/// A GLB over the header's 32-bit `length` is a typed `TooLarge`, not a panic.
+/// The runs repeat one 1 MiB slice, so the 4 GiB total costs 1 MiB of memory,
+/// and the refusal must come before the container is allocated.
+#[test]
+fn glb_over_four_gib_is_too_large_not_a_panic() {
+    let chunk = vec![0u8; 1 << 20];
+    let runs: Vec<&[u8]> = vec![&chunk[..]; 4097];
+    let out = pack_glb(b"{}", &runs);
+    let expected_total = 12 + 8 + 4 + 8 + 4097u64 * (1 << 20);
+    assert_eq!(
+        format!("{out:?}"),
+        format!("{:?}", Err::<(), _>(ExportError::TooLarge { bytes: expected_total })),
+    );
+}
+
+/// The geometry gate refuses index blocks the glTF writer cannot emit validly:
+/// a partial triangle (`count` not divisible by 3) and an index naming a vertex
+/// the mesh does not have (§3.7.2.1). Both used to pass `view_ok`.
+#[test]
+fn view_ok_refuses_partial_triangles_and_out_of_range_indices() {
+    let positions = [0f32, 0., 0., 1., 0., 0., 0., 1., 0.];
+    let normals = [0f32, 0., 1., 0., 0., 1., 0., 0., 1.];
+    let view = |indices: &'static [u32]| MeshView {
+        express_id: 1,
+        ifc_type: "IfcWall",
+        global_id: None,
+        positions: &positions,
+        normals: &normals,
+        indices,
+        color: [1.0; 4],
+        origin: [0.0; 3],
+        instance: None,
+        appearance: None,
+        finish: None,
+    };
+    assert!(build::view_ok(&view(&[0, 1, 2])), "a whole in-range triangle is fine");
+    assert!(!build::view_ok(&view(&[0, 1, 2, 0])), "4 indices is not whole triangles");
+    assert!(!build::view_ok(&view(&[0, 1, 3])), "index 3 names a vertex a 3-vertex mesh lacks");
+}
+
+/// A single mesh at a finite but huge origin: the scene centre was
+/// `(min + max) * 0.5`, which overflows to infinity once both bounds pass
+/// `f64::MAX / 2`, so the root translation and the baked positions' bounds
+/// serialized as `null`.
+#[test]
+fn huge_finite_origin_keeps_the_document_finite() {
+    let (glb, _) = triangles_glb(&[[0.5, 0.5, 0.5, 1.0]], &[1.0e308, 0., 0.]).expect("finite input");
+    let (json, _) = parse_glb(&glb);
+    let mut nulls = Vec::new();
+    json_nulls(&json, "$", &mut nulls);
+    assert!(nulls.is_empty(), "glTF JSON must not carry null numbers: {nulls:?}");
+    let pos_acc = json["meshes"][0]["primitives"][0]["attributes"]["POSITION"].as_u64().unwrap() as usize;
+    assert_eq!(json["accessors"][pos_acc]["max"][0], 1.0, "the mesh stays local to the centre");
+}
+
+/// Two distinct meshes whose finite origins sit 2e39 apart: whatever the
+/// centre, one of them bakes (f64 -> f32) past `f32::MAX`, and its POSITION
+/// bounds were written as `null` in a GLB reported as success. The
+/// fail-closed entry point refuses it. Distinct colours keep the meshes out of
+/// the content dedup, which would place one shared local mesh by f64 node
+/// translations instead.
+#[test]
+fn origins_beyond_f32_range_are_refused() {
+    let colors = [[0.5, 0.5, 0.5, 1.0], [0.9, 0.1, 0.1, 1.0]];
+    let err = triangles_glb(&colors, &[-1.0e39, 0., 0., 1.0e39, 0., 0.])
+        .expect_err("an infinite f32 position cannot be exported");
+    assert_eq!(err.code(), "MALFORMED_MESH_INPUT", "{err}");
+    // The same spread at f32-representable magnitude still exports.
+    triangles_glb(&colors, &[-1.0e30, 0., 0., 1.0e30, 0., 0.]).expect("in range");
+}
+
+// ── Finite documents and the 4 GiB buffer limit on every path (#14048, after #14098) ──
+
+/// Two triangle elements, the second placed `dx` metres along X. `shared`
+/// gives both one `IfcProductDefinitionShape` (an instanced occurrence pair);
+/// otherwise each has its own, non-identical, shape. The triangles lie in the
+/// YZ plane: at a 1e39 spread an f64 X coordinate keeps nothing below about
+/// 1e23, so an X extent would collapse and the triangle be dropped as degenerate.
+fn far_apart_fixture(dx: &str, shared: bool) -> String {
+    let second_shape = if shared { "#60" } else { "#70" };
+    format!(
+        "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('','',(''),(''),'','','');\n\
+FILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n\
+#1=IFCPROJECT('0project00000000000001',$,'P',$,$,$,$,(#20),#30);\n\
+#30=IFCUNITASSIGNMENT((#31));\n\
+#31=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);\n\
+#20=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#21,$);\n\
+#21=IFCAXIS2PLACEMENT3D(#22,$,$);\n\
+#22=IFCCARTESIANPOINT((0.,0.,0.));\n\
+#40=IFCLOCALPLACEMENT($,#21);\n\
+#43=IFCLOCALPLACEMENT($,#44);\n\
+#44=IFCAXIS2PLACEMENT3D(#45,$,$);\n\
+#45=IFCCARTESIANPOINT(({dx},0.,0.));\n\
+#50=IFCBUILDINGELEMENTPROXY('0elem00000000000000001',$,'A',$,$,#40,#60,$,$);\n\
+#51=IFCBUILDINGELEMENTPROXY('0elem00000000000000002',$,'B',$,$,#43,{second_shape},$,$);\n\
+#60=IFCPRODUCTDEFINITIONSHAPE($,$,(#61));\n\
+#61=IFCSHAPEREPRESENTATION(#20,'Body','Tessellation',(#62));\n\
+#62=IFCTRIANGULATEDFACESET(#63,$,$,((1,2,3)),$);\n\
+#63=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(0.,1.,0.),(0.,0.,1.)));\n\
+#70=IFCPRODUCTDEFINITIONSHAPE($,$,(#71));\n\
+#71=IFCSHAPEREPRESENTATION(#20,'Body','Tessellation',(#72));\n\
+#72=IFCTRIANGULATEDFACESET(#73,$,$,((1,2,3)),$);\n\
+#73=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(0.,2.,0.),(0.,0.,3.)));\n\
+ENDSEC;\nEND-ISO-10303-21;\n"
+    )
+}
+
+/// The `null` paths in a GLB's JSON (none means the document is finite).
+fn glb_nulls(glb: &[u8]) -> Vec<String> {
+    let (json, _) = parse_glb(glb);
+    let mut nulls = Vec::new();
+    json_nulls(&json, "$", &mut nulls);
+    nulls
+}
+
+/// The refusal a non-finite document gets on every from-bytes path, naming
+/// the part that overflowed.
+fn assert_non_finite_refusal(result: Result<impl std::fmt::Debug, ExportError>, part: &str, path: &str) {
+    let err = result.expect_err(&format!("{path}: a non-finite glTF number cannot be exported"));
+    assert_eq!(err.code(), "SERIALIZATION_FAILED", "{path}: {err}");
+    assert!(err.to_string().contains(part), "{path}: expected `{part}` in: {err}");
+}
+
+/// From bytes, in memory (#14048; #14098 guarded only from-meshes): two
+/// non-identical elements 1e39 m apart bake (f64 -> f32) to infinite
+/// positions, and the POSITION `min`/`max` were written as `null` in a GLB
+/// reported as success. The multi-buffer glTF bakes the same way.
+#[test]
+fn far_apart_elements_are_refused_from_bytes() {
+    let far = far_apart_fixture("1.E39", false);
+    let index = || Arc::new(crate::build_entity_index(far.as_bytes()));
+    let opts = GltfOptions::default();
+    assert_non_finite_refusal(
+        try_export_glb_with_stats_with_index(far.as_bytes(), &opts, index()),
+        "accessor bounds",
+        "in-memory GLB",
+    );
+    assert_non_finite_refusal(
+        export_gltf_streaming(far.as_bytes(), &opts, usize::MAX, |_| {}),
+        "accessor bounds",
+        "multi-buffer glTF",
+    );
+    // The same layout at an f32-representable spread exports, finite.
+    let near = far_apart_fixture("1.E30", false);
+    let (glb, stats) = try_export_glb_with_stats_with_index(
+        near.as_bytes(),
+        &opts,
+        Arc::new(crate::build_entity_index(near.as_bytes())),
+    )
+    .expect("in range");
+    assert_eq!(stats.meshes, 2);
+    assert_eq!(glb_nulls(&glb), Vec::<String>::new());
+}
+
+/// The bounded single-GLB assembler (#14048): a non-identical pair 1e39 m
+/// apart gave `null` accessor bounds, and a pair sharing one shape is
+/// instanced, so its occurrence matrices overflowed to `null` in
+/// `nodes[].matrix`, the path #14098 left unguarded. Both are refused after
+/// pass 1.
+#[test]
+fn far_apart_elements_are_refused_on_the_bounded_path() {
+    let opts = GltfOptions::default();
+    let distinct = far_apart_fixture("1.E39", false);
+    assert_non_finite_refusal(
+        try_export_glb_streaming_bounded(distinct.as_bytes(), &opts),
+        "accessor bounds",
+        "bounded, distinct shapes",
+    );
+    let shared = far_apart_fixture("1.E39", true);
+    assert_non_finite_refusal(
+        try_export_glb_streaming_bounded(shared.as_bytes(), &opts),
+        "node transforms",
+        "bounded, shared shape",
+    );
+    // In range, the shared pair is one mesh placed twice by finite matrices.
+    let near = far_apart_fixture("1.E30", true);
+    let (glb, _) = try_export_glb_streaming_bounded(near.as_bytes(), &opts).expect("in range");
+    let (json, _) = parse_glb(&glb);
+    assert_eq!(json["meshes"].as_array().map(Vec::len), Some(1), "the shared shape instances");
+    assert_eq!(glb_nulls(&glb), Vec::<String>::new());
+}
+
+thread_local! {
+    /// The chunker's buffer limit on this thread (its test seam): the glTF
+    /// 32-bit maximum unless a test lowers it with [`BufferLimit`].
+    pub(super) static BUFFER_LIMIT: std::cell::Cell<u64> = const { std::cell::Cell::new(u32::MAX as u64) };
+}
+
+/// Lowers the chunker's buffer limit for this thread, restoring it on drop.
+struct BufferLimit;
+
+impl BufferLimit {
+    fn lower_to(bytes: u64) -> Self {
+        BUFFER_LIMIT.with(|l| l.set(bytes));
+        BufferLimit
+    }
+}
+
+impl Drop for BufferLimit {
+    fn drop(&mut self) {
+        BUFFER_LIMIT.with(|l| l.set(u32::MAX as u64));
+    }
+}
+
+/// `Chunker::flush` asserted a BIN past 4 GiB, and the in-memory callers
+/// flush before `pack_glb` checks, so a native in-memory export that large
+/// panicked instead of returning `TooLarge` (#14048; #14098 checked only
+/// `pack_glb`). The limit is lowered to 16 bytes so a two-triangle model
+/// passes it without allocating 4 GiB.
+#[test]
+fn bin_past_the_buffer_limit_is_too_large_not_a_panic() {
+    let _limit = BufferLimit::lower_to(16);
+    let near = far_apart_fixture("10.", false);
+    let opts = GltfOptions::default();
+    let too_large = |r: Result<(Vec<u8>, GltfStats), ExportError>, path: &str| {
+        let err = r.expect_err(&format!("{path}: over the limit"));
+        assert!(matches!(err, ExportError::TooLarge { bytes } if bytes > 16), "{path}: {err:?}");
+    };
+    too_large(
+        try_export_glb_with_stats_with_index(
+            near.as_bytes(),
+            &opts,
+            Arc::new(crate::build_entity_index(near.as_bytes())),
+        ),
+        "in-memory from bytes",
+    );
+    too_large(triangles_glb(&[[0.5, 0.5, 0.5, 1.0]], &[0., 0., 0.]), "from meshes");
+    let streamed = export_gltf_streaming(near.as_bytes(), &opts, usize::MAX, |_| {});
+    assert!(matches!(streamed, Err(ExportError::TooLarge { .. })), "multi-buffer: {streamed:?}");
+}
+
+/// `Chunker::embed_image` asserted the same 4 GiB bound after the flush, so
+/// a textured in-memory GLB whose geometry fits but whose embedded image does
+/// not panicked too (#14048). The limit is set to exactly the geometry runs.
+#[cfg(feature = "gltf-textures")]
+#[test]
+fn embedded_image_past_the_buffer_limit_is_too_large_not_a_panic() {
+    let fixture = far_apart_fixture("10.", false);
+    let textured = || {
+        let mut result = process_geometry(fixture.as_bytes());
+        let mesh = &mut result.meshes[0];
+        mesh.uvs = Some(vec![0.0, 0.0, 1.0, 0.0, 0.0, 1.0]);
+        mesh.texture = Some(ifc_lite_processing::MeshTextureData {
+            texture_id: 1,
+            rgba: Some(Arc::new(vec![5, 7, 11, 255])),
+            width: 1,
+            height: 1,
+            url: None,
+            repeat_s: true,
+            repeat_t: true,
+        });
+        result
+    };
+    let opts = GltfOptions::default().with_textures(true);
+    let (glb, _) = try_export_glb_from_result(textured(), &opts, &[]).expect("textured export");
+    let (json, _) = parse_glb(&glb);
+    let image_view = json["images"][0]["bufferView"].as_u64().expect("an embedded image") as usize;
+    // The runs are 4-byte aligned, so the first image starts right after them.
+    let runs = json["bufferViews"][image_view]["byteOffset"].as_u64().expect("image offset");
+    let _limit = BufferLimit::lower_to(runs);
+    let err = try_export_glb_from_result(textured(), &opts, &[]).expect_err("the image passes the limit");
+    assert!(matches!(err, ExportError::TooLarge { bytes } if bytes > runs), "{err:?}");
 }

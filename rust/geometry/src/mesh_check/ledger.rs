@@ -157,6 +157,33 @@ impl EdgeLedger {
         slot
     }
 
+    /// Count (single-use edges, distinct edges) for pre-welded triangles.
+    /// This compact form of `VertexKey::Index` with `Degenerate::SkipEdge`
+    /// needs only a packed pair of indices and the first two occurrences.
+    /// Winding and excess uses have no bearing on a single-use boundary.
+    pub(crate) fn indexed_boundary_counts(
+        triangles: impl Iterator<Item = [u32; 3]>,
+    ) -> (usize, usize) {
+        let mut uses = FxHashMap::<u64, u8>::default();
+        let mut open = 0;
+        for [a, b, c] in triangles {
+            for (x, y) in [(a, b), (b, c), (c, a)] {
+                if x == y {
+                    continue;
+                }
+                let key = ((x.min(y) as u64) << 32) | (x.max(y) as u64);
+                let count = uses.entry(key).or_default();
+                match *count {
+                    0 => open += 1,
+                    1 => open -= 1,
+                    _ => continue,
+                }
+                *count += 1;
+            }
+        }
+        (open, uses.len())
+    }
+
     /// Recover consecutive, strictly paired shells from a merged triangle stream.
     /// A face order without complete closed runs is ineligible for this recovery.
     pub(crate) fn closed_shell_ranges(mesh: &Mesh) -> Option<Vec<std::ops::Range<usize>>> {
@@ -195,6 +222,45 @@ impl EdgeLedger {
             }
         }
         (start == mesh.indices.len() && !ranges.is_empty()).then_some(ranges)
+    }
+
+    /// Boundary of a subset of already-welded vertices (the section of a
+    /// plane cut). As with `VertexKey::Index` and `Degenerate::SkipTriangle`,
+    /// any collapsed side excludes the whole triangle. A single reverse
+    /// use pairs every forward copy here, even when the counts differ.
+    pub(crate) fn section_boundary(
+        indices: &[u32],
+        welded: &[u32],
+        on_plane: &[bool],
+    ) -> Option<Vec<(u32, u32)>> {
+        let mut ledger = Self { uses: FxHashMap::default(), rejected: false };
+        let mut edges = Vec::new();
+        let key = |i: u32| [i64::from(i), 0, 0];
+        for &[i, j, k] in indices.as_chunks::<3>().0 {
+            let a = *welded.get(i as usize)?;
+            let b = *welded.get(j as usize)?;
+            let c = *welded.get(k as usize)?;
+            // #5314: the two directions of a collapsed sliver would mask
+            // the real section edge that runs along its surviving side.
+            if a == b || b == c || c == a {
+                continue;
+            }
+            for (from, to) in [(a, b), (b, c), (c, a)] {
+                if !*on_plane.get(from as usize)? || !*on_plane.get(to as usize)? {
+                    continue;
+                }
+                let counts = ledger.record_edge(key(from), key(to));
+                if matches!(*counts, (1, 0) | (0, 1)) {
+                    edges.push((from, to));
+                }
+            }
+        }
+        // Only the first use of each undirected edge entered the list.
+        edges.retain(|&(a, b)| {
+            let pair = (key(a.min(b)), key(a.max(b)));
+            matches!(ledger.uses.get(&pair), Some((0, _) | (_, 0)))
+        });
+        Some(edges)
     }
 
     /// No edge was recorded (no triangle survived the degenerate rule).
@@ -283,5 +349,29 @@ impl EdgeLedger {
             }
         }
         defects
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::EdgeLedger;
+
+    #[test]
+    fn indexed_boundary_skips_only_collapsed_edges_13373() {
+        // The two nonzero edges of a collapsed triangle use the same edge
+        // in opposite directions. It is distinct but no longer open.
+        assert_eq!(EdgeLedger::indexed_boundary_counts([[0, 0, 1]].into_iter()), (0, 1));
+        assert_eq!(EdgeLedger::indexed_boundary_counts([[0, 0, 0]].into_iter()), (0, 0));
+    }
+
+    #[test]
+    fn indexed_boundary_counts_only_single_uses_13373() {
+        // Three faces share edge 0–1. Each contributes two more boundary
+        // edges, and the third use must leave the shared edge off the boundary.
+        let faces = [[0, 1, 2], [1, 0, 3], [0, 1, 4]];
+        for (n, expected) in [(1, (3, 3)), (2, (4, 5)), (3, (6, 7))] {
+            let counts = EdgeLedger::indexed_boundary_counts(faces[..n].iter().copied());
+            assert_eq!(counts, expected, "{n} face(s)");
+        }
     }
 }

@@ -11,31 +11,20 @@
  */
 
 import { isAiChatAvailable } from './surface-command-features';
-import { useCallback, useEffect, useMemo, useRef, useState, memo } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from '@/i18n';
 import { ScriptFileControls } from './ScriptFileControls';
 import { ChatResizeHandle } from './ChatResizeHandle';
-import { shortcutLabel } from '@/lib/commands/shortcut-label';
 import {
-  Play,
-  Save,
-  Plus,
   Trash2,
   X,
   ChevronDown,
   FileCode2,
-  RotateCcw,
-  AlertCircle,
-  CheckCircle2,
-  Info,
-  AlertTriangle,
   Bot,
-  Undo2, Redo2,
   Wrench,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { IconButton } from '@/components/ui/icon-button';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -44,23 +33,20 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Dialog, DialogContent, DialogHeader, DialogFooter, DialogTitle, DialogDescription } from '@/components/ui/dialog';
-import { ScrollArea } from '@/components/ui/scroll-area';
-import { cn, formatDuration } from '@/lib/utils';
+import { cn } from '@/lib/utils';
 import { tourAnchor, TOUR_ANCHORS } from '@/lib/tours/anchors';
 import { useViewerStore } from '@/store';
 import { posthog } from '@/lib/analytics';
 import { isFeatureEnabled } from '@/lib/features';
 import { useSandbox } from '@/hooks/useSandbox';
-import { ScriptSurfaces } from './script-surfaces/ScriptSurfaces';
-import { SCRIPT_TEMPLATES } from '@/lib/scripts/templates';
 import { CodeEditor } from './CodeEditor';
 import { ChatPanel } from './ChatPanel';
 import { PromoteToolDialog } from '@/components/extensions/PromoteToolDialog';
 import { useOptionalExtensionHost } from '@/sdk/ExtensionHostProvider';
-import type { LogEntry } from '@/store/slices/scriptSlice';
-import { useScriptState, formatLogArgs } from './scriptPanelState';
-import { AssistantAction } from './assistant/AssistantAction';
+import { useScriptState } from './scriptPanelState';
 import { useHostShowsPanelTitle } from '@/components/ui/panel-host-header';
+import { ScriptPanelToolbar } from './ScriptPanelToolbar';
+import { ScriptOutputConsole } from './ScriptOutputConsole';
 
 export function ScriptPanel() {
   const { t } = useTranslation();
@@ -310,129 +296,20 @@ export function ScriptPanel() {
           </div>
         )}
 
-        {/* Toolbar */}
-        <div className="flex items-center gap-1 px-2 py-1 border-b shrink-0">
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                variant="default"
-                size="sm"
-                onClick={handleRun}
-                disabled={executionState === 'running'}
-                className="gap-1"
-                {...tourAnchor(TOUR_ANCHORS.scriptRun)}
-              >
-                <Play className="h-3.5 w-3.5" />
-                {t('common.run')}
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>{t('scriptPanel.toolbar.runTooltip', { keys: shortcutLabel('script.run') })}</TooltipContent>
-          </Tooltip>
-
-          <IconButton
-            label={t('scriptPanel.toolbar.saveAriaLabel')}
-            tooltip={t('scriptPanel.toolbar.saveTooltip', { keys: shortcutLabel('script.save') })}
-            size="icon-xs"
-            onClick={handleSave}
-          >
-            <Save className="h-3.5 w-3.5" />
-          </IconButton>
-
-          {/* Save-as-tool keeps authored code as a persistent toolbar action.
-              Installation requires the extensions feature and nonempty code. */}
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setPromoteOpen(true)}
-                disabled={!canPromote}
-                aria-label={t('scriptPanel.toolbar.saveAsToolAriaLabel')}
-                className="gap-1"
-              >
-                <Wrench className="h-3.5 w-3.5" />
-                {t('scriptPanel.toolbar.saveAsToolButton')}
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>{t('scriptPanel.toolbar.saveAsToolTooltip')}</TooltipContent>
-          </Tooltip>
-
-          <IconButton
-            label={t('common.undo')}
-            tooltip={t('scriptPanel.toolbar.undoTooltip', { keys: shortcutLabel('script.undo') })}
-            size="icon-xs"
-            onClick={undoScriptEditor}
-            disabled={!scriptCanUndo}
-          >
-            <Undo2 className="h-3.5 w-3.5" />
-          </IconButton>
-
-          <IconButton
-            label={t('scriptPanel.toolbar.redoAriaLabel')}
-            tooltip={t('scriptPanel.toolbar.redoTooltip', { keys: shortcutLabel('script.redo') })}
-            size="icon-xs"
-            onClick={redoScriptEditor}
-            disabled={!scriptCanRedo}
-          >
-            <Redo2 className="h-3.5 w-3.5" />
-          </IconButton>
-
-          {/* New script dropdown with templates */}
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <IconButton
-                label={t('scriptPanel.toolbar.newScript')}
-                size="icon-xs"
-                {...tourAnchor(TOUR_ANCHORS.scriptNew)}
-              >
-                <Plus className="h-3.5 w-3.5" />
-              </IconButton>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start">
-              <DropdownMenuItem onClick={() => handleNew('Untitled Script')}>
-                <FileCode2 className="h-3.5 w-3.5 mr-2" />
-                {t('scriptPanel.toolbar.blankScriptMenuItem')}
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              {SCRIPT_TEMPLATES.map((tpl) => (
-                <DropdownMenuItem key={tpl.name} onClick={() => handleNew(tpl.name, tpl.code)}>
-                  <FileCode2 className="h-3.5 w-3.5 mr-2" />
-                  {tpl.name}
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
-
-          <IconButton
-            label={t('scriptPanel.toolbar.resetSandbox')}
-            size="icon-xs"
-            onClick={reset}
-          >
-            <RotateCcw className="h-3.5 w-3.5" />
-          </IconButton>
-
-          <AssistantAction />
-
-          {/* Status indicator */}
-          <div className="flex-1" />
-          {executionState === 'running' && (
-            <span className="text-xs text-muted-foreground animate-pulse">
-              {t('scriptPanel.status.running')}
-            </span>
-          )}
-          {executionState === 'success' && lastResult && (
-            <span className="text-xs text-ok flex items-center gap-1">
-              <CheckCircle2 className="h-3 w-3" />
-              {formatDuration(lastResult.durationMs)}
-            </span>
-          )}
-          {executionState === 'error' && (
-            <span className="text-xs text-destructive flex items-center gap-1">
-              <AlertCircle className="h-3 w-3" />
-              {t('common.error')}
-            </span>
-          )}
-        </div>
+        <ScriptPanelToolbar
+          executionState={executionState}
+          lastResult={lastResult}
+          canPromote={canPromote}
+          scriptCanUndo={scriptCanUndo}
+          scriptCanRedo={scriptCanRedo}
+          onRun={handleRun}
+          onSave={handleSave}
+          onPromote={() => setPromoteOpen(true)}
+          onUndo={undoScriptEditor}
+          onRedo={redoScriptEditor}
+          onNew={handleNew}
+          onReset={reset}
+        />
 
         {/* Code Editor */}
         <div className="flex-1 min-h-0 overflow-hidden" {...tourAnchor(TOUR_ANCHORS.scriptEditor)}>
@@ -448,87 +325,14 @@ export function ScriptPanel() {
           />
         </div>
 
-        {/* Output Console */}
-        <div className="shrink-0 border-t" {...tourAnchor(TOUR_ANCHORS.scriptOutput)}>
-          {/* Output header */}
-          <button
-            className="flex items-center gap-1.5 px-2 py-1 w-full hover:bg-muted/50 transition-colors text-left"
-            onClick={() => setOutputCollapsed(!outputCollapsed)}
-          >
-            <ChevronDown
-              className={cn('h-3 w-3 transition-transform', outputCollapsed && '-rotate-90')}
-            />
-            <span className="text-xs font-medium text-muted-foreground">
-              {t('scriptPanel.output.header')}
-            </span>
-            {lastResult && lastResult.logs.length > 0 && (
-              <span className="text-xs text-muted-foreground">({lastResult.logs.length})</span>
-            )}
-          </button>
-
-          {!outputCollapsed && (
-            <ScrollArea className="h-[140px]">
-              <div className="px-2 pb-2 font-mono text-xs space-y-0.5">
-                {/* Error message */}
-                {lastError && (
-                  <div className="flex items-start gap-1.5 text-destructive">
-                    <AlertCircle className="h-3 w-3 mt-0.5 shrink-0" />
-                    <div className="min-w-0">
-                      <span className="whitespace-pre-wrap break-all">{lastError}</span>
-                      {/* Sandbox-globals hint — when the error names a
-                          browser-context API the sandbox doesn't expose,
-                          surface a one-line cue so the user understands
-                          why the rewrite is needed before clicking Fix. */}
-                      {/(document|window|navigator|location|fetch|XMLHttpRequest|localStorage|indexedDB|setTimeout|setInterval) is not defined/.test(lastError) && (
-                        <div className="mt-1 text-2xs text-muted-foreground font-sans">
-                          {t('scriptPanel.output.sandboxHintPrefix')}{' '}
-                          <code className="font-mono">{t('scriptPanel.output.fetchCode')}</code>
-                          {t('scriptPanel.output.sandboxHintMiddle')}{' '}
-                          <code className="font-mono">{t('scriptPanel.output.bimCode')}</code>{' '}
-                          {t('scriptPanel.output.sandboxHintSuffix')}
-                        </div>
-                      )}
-                      {ai && <div className="mt-1">
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          className="h-6 px-2 text-xs border-destructive/40 text-destructive bg-transparent hover:bg-destructive/10"
-                          onClick={handleFixWithLlm}
-                        >
-                          {t('scriptPanel.output.fixWithLlmButton')}
-                        </Button>
-                      </div>}
-                    </div>
-                  </div>
-                )}
-
-                {/* Log entries */}
-                {lastResult?.logs.map((log, i) => (
-                  <MemoizedLogLine key={i} log={log} />
-                ))}
-
-                {lastResult?.surfaces && <ScriptSurfaces surfaces={lastResult.surfaces} />}
-                {lastResult && lastResult.value !== undefined && lastResult.value !== null && (
-                  <div className="text-muted-foreground mt-1 pt-1 border-t border-border/50">
-                    <span className="opacity-60">{t('scriptPanel.output.returnLabel')} </span>
-                    <span className="text-foreground">
-                      {typeof lastResult.value === 'object'
-                        ? JSON.stringify(lastResult.value, null, 2)
-                        : String(lastResult.value)}
-                    </span>
-                  </div>
-                )}
-
-                {/* Empty state */}
-                {!lastError && !lastResult && (
-                  <div className="text-muted-foreground py-2 text-center">
-                    {t('scriptPanel.output.emptyState', { keys: shortcutLabel('script.run') })}
-                  </div>
-                )}
-              </div>
-            </ScrollArea>
-          )}
-        </div>
+        <ScriptOutputConsole
+          collapsed={outputCollapsed}
+          onToggleCollapsed={() => setOutputCollapsed(!outputCollapsed)}
+          lastError={lastError}
+          lastResult={lastResult}
+          aiAvailable={ai}
+          onFixWithLlm={handleFixWithLlm}
+        />
       </div>
 
       {/* Right side: AI Chat panel (collapsible, resizable) */}
@@ -543,7 +347,7 @@ export function ScriptPanel() {
 
       {/* Delete confirmation dialog */}
       <Dialog open={deleteConfirmId !== null} onOpenChange={(open) => { if (!open) setDeleteConfirmId(null); }}>
-        <DialogContent className="sm:max-w-[400px]">
+        <DialogContent className="sm:max-w-100">
           <DialogHeader>
             <DialogTitle>{t('scriptPanel.deleteDialog.title')}</DialogTitle>
             <DialogDescription>
@@ -574,38 +378,3 @@ export function ScriptPanel() {
     </div>
   );
 }
-
-/** Render a single log entry with appropriate icon and color — memoized */
-const MemoizedLogLine = memo(function LogLine({ log }: { log: LogEntry }) {
-  const formatted = useMemo(() => formatLogArgs(log.args), [log.args]);
-
-  switch (log.level) {
-    case 'error':
-      return (
-        <div className="flex items-start gap-1.5 text-destructive">
-          <AlertCircle className="h-3 w-3 mt-0.5 shrink-0" />
-          <span className="whitespace-pre-wrap break-all">{formatted}</span>
-        </div>
-      );
-    case 'warn':
-      return (
-        <div className="flex items-start gap-1.5 text-warn">
-          <AlertTriangle className="h-3 w-3 mt-0.5 shrink-0" />
-          <span className="whitespace-pre-wrap break-all">{formatted}</span>
-        </div>
-      );
-    case 'info':
-      return (
-        <div className="flex items-start gap-1.5 text-info">
-          <Info className="h-3 w-3 mt-0.5 shrink-0" />
-          <span className="whitespace-pre-wrap break-all">{formatted}</span>
-        </div>
-      );
-    default:
-      return (
-        <div className="flex items-start gap-1.5">
-          <span className="whitespace-pre-wrap break-all">{formatted}</span>
-        </div>
-      );
-  }
-});

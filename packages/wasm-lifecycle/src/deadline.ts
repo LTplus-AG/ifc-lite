@@ -13,10 +13,10 @@
  */
 
 /** Largest delay `setTimeout` honours (signed 32-bit ms). */
-export const MAX_TIMER_DELAY_MS = 2 ** 31 - 1;
+const MAX_TIMER_DELAY_MS = 2 ** 31 - 1;
 
 /** The delay to arm for `ms`, or `null` when `ms` means "no deadline". */
-export function deadlineDelay(ms: number): number | null {
+function deadlineDelay(ms: number): number | null {
   if (!Number.isFinite(ms) || ms <= 0) return null;
   return Math.min(ms, MAX_TIMER_DELAY_MS);
 }

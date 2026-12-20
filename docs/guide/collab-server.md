@@ -40,6 +40,7 @@ There's also a one-command demo that boots the server plus a tiny client:
 | `COLLAB_BLOB_GC_INTERVAL_MS` | `21600000` (6 h) | How often blob GC runs. |
 | `COLLAB_BLOB_GC_GRACE_MS` | `86400000` (24 h) | Minimum age before an unreferenced blob is deleted (at least 60000). |
 | `COLLAB_LAYER_REGISTRY` | off | `1`/`true` mounts the layer registry (`/api/v1/…`) under `COLLAB_DATA_DIR`. |
+| `COLLAB_REGISTRY_TOKEN` | unset | Dedicated bearer credential for the standalone layer registry. |
 | `COLLAB_REGISTRY_WEBHOOK_URL` | off | POST layer-registry events to this URL. |
 | `COLLAB_REGISTRY_WEBHOOK_SECRET` | _(unset)_ | HMAC-SHA256 signing secret for those webhook payloads. |
 
@@ -92,6 +93,21 @@ function that calls it: a join through that function is what confirms a room.
 With your own `authenticate` (or custom persistence that the data-dir check
 cannot see), leave the option off. Every claim is then permanent from its first
 mint, as before, and `POST /collab/release` answers `409`.
+
+Room tokens never authorize the server-wide layer registry. Configure a
+separate `COLLAB_REGISTRY_TOKEN` for the standalone server and present it in
+the `Authorization: Bearer <token>` header from trusted operator tooling.
+An enabled registry without this credential returns `401` and logs
+`registry: fs (locked)`. Keep operator credentials out of viewer settings.
+
+Embedded deployments deny registry requests by default. Supply a trusted
+`authorizeRegistry` function, pass `'authenticate'` to opt into your custom
+WebSocket authenticator's `__layer_registry__` scope, or pass `null` for an
+intentionally anonymous registry.
+
+Room tokens are never minted or accepted for the `__layer_registry__` and
+`__blobs__` pseudo-rooms. An existing room with either name can no longer be
+joined after upgrading.
 
 ```sh
 COLLAB_TOKEN_SECRET="$(openssl rand -hex 32)" \
@@ -151,6 +167,8 @@ const handle = await startCollabServer({
   },
   revokeEndpoint: { secret, recordRevocation: (jti) => { revoked.add(jti); } },
   kickEndpoint: { secret },
+  // Room tokens never pass the default blob authorizer; supply authorizeBlob
+  // (as createAccessControl does) if clients upload blobs.
   // blobStorage: new S3BlobStorage(...),   // durable geometry blobs
   // cors: { origin: ['https://app.example.com'] },
 });

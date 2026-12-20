@@ -14,6 +14,7 @@
 import React, { useCallback, useState } from 'react';
 import { useChanged } from '@/hooks/useChanged';
 import { ArrowLeft, Plus, Settings2, Table2, Upload } from 'lucide-react';
+import { HiddenFileInput } from '@/components/ui/hidden-file-input';
 import { Button } from '@/components/ui/button';
 import { PanelHeader } from '@/components/ui/panel-header';
 import { useViewerStore } from '@/store';
@@ -32,6 +33,7 @@ import { useListProviders } from './useListProviders';
 import { ListBuilder } from './ListBuilder';
 import { ListResultsTable } from './ListResultsTable';
 import { ListErrorBox } from './ListErrorBox';
+import { downloadListWorkbook } from './download-list-workbook';
 import { ListLibrary } from './ListLibrary';
 import { useTranslation } from '@/i18n/useTranslation';
 import { formatLocaleCount } from './formatLocaleCount';
@@ -170,7 +172,7 @@ export function ListPanel() {
       updatedAt: Date.now(),
     };
     addListDefinition(clone);
-  }, [addListDefinition]);
+  }, [addListDefinition, t]);
 
   const handleSaveList = useCallback((definition: ListDefinition) => {
     // Check if updating existing or adding new
@@ -242,7 +244,7 @@ export function ListPanel() {
           ? (editingList ? t('lists.panel.editList') : t('lists.panel.newList')) : t('lists.panel.results')}
         meta={view === 'results' && listResult && (
           <span className="text-xs text-muted-foreground">
-            ({t('lists.panel.resultsSummary', {
+            ({listRunDefinition(listResult)?.materialLayers ? t(listRunDefinition(listResult)?.materialLayers === 'components' ? 'lists.componentCount' : 'lists.layerCount', { count: listResult.totalCount }) : t('lists.panel.resultsSummary', {
               count: listResult.totalCount,
               countDisplay: formatLocaleCount(listResult.totalCount, locale),
               ms: listResult.executionTime.toFixed(0),
@@ -280,6 +282,7 @@ export function ListPanel() {
           onEdit={handleEdit}
           onDuplicate={handleDuplicate}
           onDelete={handleDelete}
+          onWorkbook={lists => downloadListWorkbook(lists, modelProviderPairs, modelUnits, t('lists.library.modelChanged'))}
           onExport={handleExportDefinition}
         />
       )}
@@ -306,13 +309,10 @@ export function ListPanel() {
         />
       )}
 
-      {/* Hidden import input */}
-      <input
+      <HiddenFileInput
         ref={importInputRef}
-        type="file"
         accept=".json"
         onChange={handleImport}
-        className="hidden"
       />
     </div>
   );

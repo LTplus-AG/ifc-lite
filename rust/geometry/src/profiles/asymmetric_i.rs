@@ -1,0 +1,101 @@
+// SPDX-License-Identifier: MPL-2.0
+//! Schema-specific dimensions shared by outline generation and GPU admission.
+
+use crate::{Error, Result};
+use ifc_lite_core::{
+    slot::IfcAsymmetricIShapeProfileDef as Shape, AttributeValue, DecodedEntity, EntityDecoder,
+};
+
+pub(crate) struct AsymmetricI {
+    pub bottom_width: f64,
+    pub top_width: f64,
+    pub overall_depth: f64,
+    pub web_thickness: f64,
+    pub bottom_flange_thickness: f64,
+    pub top_flange_thickness: f64,
+    pub bottom_radius: f64,
+    pub top_radius: f64,
+}
+
+impl AsymmetricI {
+    pub fn read(profile: &DecodedEntity, decoder: &mut EntityDecoder) -> Result<Self> {
+        // Choose by declared schema attribute name, not slot presence: after
+        // #13806 unified the IFC2X3/IFC4+ bottom-flange slots at indices 3/6/7,
+        // `decoder.slot(Shape::BOTTOM_FLANGE_WIDTH)` is `Some` on IFC2X3 too.
+        let (width, thickness, radius, width_name, thickness_name, radius_name) =
+            if decoder
+                .attribute_index("IfcAsymmetricIShapeProfileDef", "BottomFlangeWidth")
+                .is_some()
+            {
+                (
+                    decoder.slot(Shape::BOTTOM_FLANGE_WIDTH),
+                    decoder.slot(Shape::BOTTOM_FLANGE_THICKNESS),
+                    decoder.slot(Shape::BOTTOM_FLANGE_FILLET_RADIUS),
+                    "BottomFlangeWidth",
+                    "BottomFlangeThickness",
+                    "BottomFlangeFilletRadius",
+                )
+            } else {
+                (
+                    decoder.slot(Shape::OVERALL_WIDTH),
+                    decoder.slot(Shape::FLANGE_THICKNESS),
+                    decoder.slot(Shape::FILLET_RADIUS),
+                    "OverallWidth",
+                    "FlangeThickness",
+                    "FilletRadius",
+                )
+            };
+        let positive = |value: Option<f64>, name: &str| match value {
+            Some(x) if x.is_finite() && x > 0.0 => Ok(x),
+            Some(_) => Err(Error::geometry(format!(
+                "AsymmetricI {name} must be positive"
+            ))),
+            None => Err(Error::geometry(format!("AsymmetricI missing {name}"))),
+        };
+        let bottom_width = positive(width.and_then(|s| profile.real_at(s)), width_name)?;
+        let top_width = positive(profile.real_at(Shape::TOP_FLANGE_WIDTH), "TopFlangeWidth")?;
+        let overall_depth = positive(profile.real_at(Shape::OVERALL_DEPTH), "OverallDepth")?;
+        let web_thickness = positive(profile.real_at(Shape::WEB_THICKNESS), "WebThickness")?;
+        let bottom_flange_thickness =
+            positive(thickness.and_then(|s| profile.real_at(s)), thickness_name)?;
+        // Default only omitted dimensions. A present non-number is malformed.
+        let optional = |value: Option<&AttributeValue>, name: &str, default: f64| match value {
+            None | Some(AttributeValue::Null) => Ok(default),
+            Some(v) => v
+                .as_float()
+                .filter(|x| x.is_finite() && *x >= 0.0)
+                .ok_or_else(|| Error::geometry(format!("AsymmetricI invalid {name}"))),
+        };
+        // WR3 permits the bottom thickness to stand in for an omitted top value.
+        let top = optional(
+            profile.attr(Shape::TOP_FLANGE_THICKNESS),
+            "TopFlangeThickness",
+            bottom_flange_thickness,
+        )?;
+        let top_flange_thickness = positive(Some(top), "TopFlangeThickness")?;
+        if web_thickness >= bottom_width.min(top_width) {
+            return Err(Error::geometry(format!(
+                "AsymmetricI WebThickness must be less than {width_name} and TopFlangeWidth"
+            )));
+        }
+        if overall_depth <= bottom_flange_thickness + top_flange_thickness {
+            return Err(Error::geometry(format!(
+                "AsymmetricI OverallDepth must exceed {thickness_name} + TopFlangeThickness"
+            )));
+        }
+        Ok(Self {
+            bottom_width,
+            top_width,
+            overall_depth,
+            web_thickness,
+            bottom_flange_thickness,
+            top_flange_thickness,
+            bottom_radius: optional(radius.and_then(|s| profile.attr(s)), radius_name, 0.0)?,
+            top_radius: optional(
+                profile.attr(Shape::TOP_FLANGE_FILLET_RADIUS),
+                "TopFlangeFilletRadius",
+                0.0,
+            )?,
+        })
+    }
+}

@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { isMapWebglInitFailureMessage } from './geo/map-webgl-support.js';
+import { isLoopbackChunkFailure } from './analytics-noise-loopback.js';
 
 // ── Noise filter ───────────────────────────────────────────────────────────
 // Every matcher here decides whether to DELETE an event — irreversibly and
@@ -203,6 +204,8 @@ export const frameCount = (e: unknown): number => {
 // `captureException`. Only the autocaptured ones are "nobody is dealing with
 // this"; a deliberate capture is a report we asked for and must never be
 // dropped by a message matcher aimed at the uncaught form of the same failure.
+// (The loopback chunk arm is keyed on where the code runs, not on who caught
+// it, so it drops both forms on purpose.)
 const isUnhandled = (e: unknown): boolean =>
   (e as { mechanism?: { handled?: unknown } } | null)?.mechanism?.handled === false;
 
@@ -221,9 +224,13 @@ export const isUnactionableThirdPartyException = (
   if (event.event !== '$exception') return false;
   const list = event.properties?.$exception_list;
   if (!Array.isArray(list)) return false;
-  return list.some((entry) => {
+  const pageUrl = event.properties?.$current_url;
+  // Every entry must be noise: an AggregateError or `cause` chain that also
+  // carries a production failure or an error of ours has to survive (#13983).
+  return list.length > 0 && list.every((entry) => {
     const value = (entry as { value?: unknown })?.value;
     if (typeof value !== 'string') return false;
+    if (isLoopbackChunkFailure(entry, value, pageUrl)) return true;
     if (isCesiumRequestError(value)) return true;
     if (OUTLOOK_SAFELINK_NOISE.test(value)) return true;
     // Scoped to the UNCAUGHT form only: the LocationMap's own once-per-session

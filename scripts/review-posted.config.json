@@ -56,8 +56,9 @@
     "before any reviewer can be, and building it after the reviewer would have meant",
     "trusting the reviewer's own report of itself in the interim.",
     "",
-    "NOW ENFORCING, with the lane live (#3582 merged, CLAUDE_REVIEW_ENABLED=true). From",
-    "here a head with no posted review is a RED check rather than a printed note.",
+    "RETURNED TO ADVISORY (2026-12-17): CLAUDE_REVIEW_ENABLED=false and paid OpenRouter/OpenAI",
+    "fallbacks are removed while PR reviews run on local subscriptions, following the",
+    "remedy documented below so non-fork PRs do not fail on NOT_POSTED.",
     "",
     "WHAT THIS DOES NOT BLOCK, stated so nobody reads more into the red than is there:",
     "`Review posted` is NOT in main's required-status-checks ruleset, so an enforcing",
@@ -86,5 +87,5 @@
     "the gate enforcing, and turns every NON-FORK pull request red. Reaching for the lane's switch",
     "during an incident would be the maximal version of the problem it was reached for."
   ],
-  "mode": "enforcing"
+  "mode": "advisory"
 }

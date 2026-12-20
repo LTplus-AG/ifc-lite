@@ -105,14 +105,14 @@ export class JsonlFileAuditSink implements AuditSink {
     // rotation observe a consistent state. Run after the previous write
     // settles whether it resolved OR rejected: chaining a bare `.then()` onto
     // a rejected `inflight` would skip the append callback, permanently
-    // poisoning every future write after one transient failure. The internal
-    // handle swallows rejections to keep the chain alive; the caller still
-    // sees its own error via the returned promise.
+    // poisoning every future write after one transient failure.
     const run = this.inflight.then(
       () => this.appendInner(entry),
       () => this.appendInner(entry),
     );
-    this.inflight = run.catch(() => {});
+    this.inflight = run.catch(() => {
+      // swallow-ok: keep the queue usable after failure. The caller receives the original rejection.
+    });
     return run;
   }
 

@@ -37,8 +37,7 @@ import type { LoadedPlaygroundModel } from './playground-dispatcher';
 import { playgroundGeometrySource } from './playground-geometry-source';
 import type { IfcDataStore } from '@ifc-lite/parser';
 
-const ACCENT = 0xd6ff3f;
-const BG_COLOR = '#0e0e12';
+const BG_COLOR = 'var(--stage-canvas)';
 
 // ── geometry loading (extracted for direct testing — see
 //    PlaygroundViewer.test.ts; mounting the component pulls in
@@ -258,7 +257,7 @@ export const PlaygroundViewer = forwardRef<ViewerController, PlaygroundViewerPro
             alignItems: 'center',
             justifyContent: 'center',
             gap: 6,
-            color: 'rgba(237,228,211,0.55)',
+            color: 'var(--stage-paper-muted)',
             fontFamily: '"JetBrains Mono", monospace',
             fontSize: 11,
             background: BG_COLOR,
@@ -276,14 +275,14 @@ export const PlaygroundViewer = forwardRef<ViewerController, PlaygroundViewerPro
           geometry processing actually landed even when the canvas is dark */}
       {!unavailable && phase === 'ready' && (
         <div
+          className="tracking-stage-caps-18"
           style={{
             position: 'absolute',
             top: 8,
             left: 10,
-            color: '#d6ff3f',
+            color: 'var(--stage-accent)',
             fontFamily: '"JetBrains Mono", monospace',
             fontSize: 10,
-            letterSpacing: '0.18em',
             textTransform: 'uppercase',
             pointerEvents: 'none',
             opacity: 0.7,
@@ -300,7 +299,7 @@ export const PlaygroundViewer = forwardRef<ViewerController, PlaygroundViewerPro
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            color: phase === 'error' ? '#ff8d8d' : 'rgba(237,228,211,0.55)',
+            color: phase === 'error' ? 'var(--stage-danger-text)' : 'var(--stage-paper-muted)',
             fontFamily: '"JetBrains Mono", monospace',
             fontSize: 11,
             background: BG_COLOR,

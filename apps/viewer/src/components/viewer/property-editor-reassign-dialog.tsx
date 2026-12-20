@@ -119,7 +119,7 @@ export function ReassignClassDialog({ modelId, entityId, entityType, schemaVersi
             <code
               className={cn(
                 'flex-1 truncate text-right font-mono text-2xs font-medium',
-                targetChanged ? 'text-foreground' : 'text-zinc-400 dark:text-zinc-600',
+                targetChanged ? 'text-foreground' : 'text-muted-foreground',
               )}
               title={trimmedTarget || undefined}
             >

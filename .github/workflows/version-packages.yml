@@ -1,0 +1,206 @@
+name: Version Packages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: version-packages-main
+  queue: max
+
+jobs:
+  prepare:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      artifact: version-${{ github.run_id }}-${{ github.run_attempt }}
+      needed: ${{ steps.refresh.outputs.needed }}
+      fenced: ${{ steps.fence.outputs.fenced }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          lfs: false
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - name: Read the release recovery fence
+        id: fence
+        run: node scripts/lib/release-recovery-fence.mjs
+
+      - &current-main
+        name: Require the exact current main event
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          head=$(git rev-parse HEAD)
+          tip=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          if [[ "$head" != "$GITHUB_SHA" || "$tip" != "$GITHUB_SHA" ]]; then
+            echo "::error::Superseded version request. HEAD=$head event=$GITHUB_SHA main=$tip"
+            exit 1
+          fi
+
+      - name: Check whether the version PR needs a refresh
+        id: refresh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/check-version-pr-refresh-needed.mjs
+
+      - name: Setup pnpm
+        if: steps.refresh.outputs.needed == 'true'
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Install Dependencies
+        if: steps.refresh.outputs.needed == 'true'
+        run: pnpm install --frozen-lockfile
+
+      - name: Generate the version diff without release credentials
+        if: steps.refresh.outputs.needed == 'true'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          pnpm run version
+          git add -A
+          git diff --cached --binary HEAD > "$RUNNER_TEMP/version.patch"
+      - id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: steps.refresh.outputs.needed == 'true'
+        with:
+          name: version-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/version.patch
+          if-no-files-found: error
+          retention-days: 1
+
+  # Converting an existing PR to draft requires contents write. Keep this
+  # job isolated from checkout, version generation, artifacts and the PAT.
+  protect:
+    timeout-minutes: 5
+    needs: prepare
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Block existing admission before changing the version branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FENCED: ${{ needs.prepare.outputs.fenced }}
+        run: |
+          set -euo pipefail
+          tip=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          if [[ "$tip" != "$GITHUB_SHA" ]]; then echo "::error::main moved before draft protection"; exit 1; fi
+          if [[ "$FENCED" == false ]]; then exit 0; fi
+          row=$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=open&base=main&head=$GITHUB_REPOSITORY_OWNER:changeset-release/main" --jq '.[0] // empty | [.number, .draft, .head.sha] | @tsv')
+          if [[ -n "$row" ]]; then
+            read -r pr draft _ <<< "$row"
+            if [[ "$draft" != true ]]; then
+              gh pr ready "$pr" --repo "$GITHUB_REPOSITORY" --undo
+            fi
+          fi
+
+  refresh:
+    needs: [prepare, protect]
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          lfs: false
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - *current-main
+
+      - id: download
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        if: needs.prepare.outputs.needed == 'true'
+        with:
+          name: ${{ needs.prepare.outputs.artifact }}
+          path: ${{ runner.temp }}/version
+
+      - name: Check the release credential's API quota
+        if: needs.prepare.outputs.needed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_PAT }}
+        run: node scripts/check-release-credential-quota.mjs
+
+      - *current-main
+
+      - name: Create or refresh the version PR
+        if: needs.prepare.outputs.needed == 'true'
+        id: changesets
+        uses: changesets/action@ae32849d5ba541f9ae29e40e22a623bc13562f51 # v2.1.2
+        with:
+          # Only git sees the action's inherited token. Generation ran on a separate runner.
+          version-script: git apply ${{ runner.temp }}/version/version.patch
+          pr-draft: ${{ needs.prepare.outputs.fenced != 'false' && 'create' || '' }}
+          publish-script: node -e "console.error('version-packages.yml must never publish'); process.exit(1)"
+          commit-message: 'chore: version packages'
+          pr-title: 'chore: version packages'
+          github-token: ${{ secrets.RELEASE_PAT }}
+
+      # Repair metadata even when an earlier run stopped just after pushing.
+      - name: Locate the current version PR
+        id: current
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          row=$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=open&base=main&head=$GITHUB_REPOSITORY_OWNER:changeset-release/main" --jq '.[0] // empty | [.number, .draft, .head.sha] | @tsv')
+          if [[ -n "$row" ]]; then
+            read -r pr _ sha <<< "$row"
+            echo "number=$pr" >> "$GITHUB_OUTPUT"
+            git fetch --no-tags origin "$sha"
+            git restore --source=FETCH_HEAD -- 'packages/*/package.json' 'apps/*/package.json' 'examples/*/package.json'
+          fi
+
+      - name: Identify private version bumps in the release PR
+        if: steps.current.outputs.number != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ steps.current.outputs.number }}
+          REPO: ${{ github.repository }}
+        run: |
+          scratch=$(mktemp -d)
+          trap 'rm -rf -- "$scratch"' EXIT
+          gh api "repos/$REPO/pulls/$PR" --jq '.body' > "$scratch/generated.md"
+          node scripts/format-release-pr-body.mjs < "$scratch/generated.md" > "$scratch/annotated.md"
+          if ! cmp -s "$scratch/generated.md" "$scratch/annotated.md"; then
+            gh pr edit "$PR" --repo "$REPO" --body-file "$scratch/annotated.md"
+          fi
+
+      # Request the production queue only when the release lane is on and no
+      # recovery fence holds main. With cadence on, release-pr-cadence.yml
+      # owns the 09:00 and 17:00 UTC windows instead. Queue-bot checks readiness
+      # before admitting the PR.
+      - name: Queue the release PR (CI_RELEASE_LANE=on)
+        if: steps.current.outputs.number != '' && needs.prepare.outputs.fenced == 'false' && vars.CI_RELEASE_LANE == 'on' && vars.CI_RELEASE_CADENCE != 'on'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ steps.current.outputs.number }}
+          REPO: ${{ github.repository }}
+        run: gh pr edit "$PR" --repo "$REPO" --add-label queue

@@ -23,12 +23,14 @@
  *      allowlist is configured.
  */
 
-import { mkdir, realpath, stat, writeFile } from 'node:fs/promises';
+import { lstat, realpath, stat } from 'node:fs/promises';
+import type { BigIntStats } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, resolve, sep } from 'node:path';
 import type { LoadedModel, ServerConfig } from './context.js';
 import { ToolErrorCode, ToolExecutionError } from './errors.js';
 import { getLoadedSource } from './loaded-source.js';
+import { buildSafeWritePlan, type SafeWritePlan } from './safe-write-plan.js';
 
 /**
  * The slice of the server context this module actually reads. Only
@@ -36,9 +38,25 @@ import { getLoadedSource } from './loaded-source.js';
  * by that member alone — a real `ModelRegistry` satisfies it, and so does a
  * test double that need not fabricate a whole `LoadedModel`.
  */
-interface PathContext {
+export interface PathContext {
   config: Pick<ServerConfig, 'allowedPaths'>;
   registry: { list(): ReadonlyArray<Pick<LoadedModel, 'filePath'>> };
+  /** Cancels an in-flight write helper (a tool call's `ctx.signal`). */
+  signal?: AbortSignal;
+  /** Roots fixed by `pinAllowedRoots`, used as they are in place of `config`: empty allows nothing. */
+  pinnedRoots?: readonly string[];
+}
+
+/**
+ * A context whose allowed roots are fixed to the ones in force now. Without
+ * `--allow`, roots include loaded models' directories; a long-lived writer
+ * (a flow's checkpoint store) must not lose its root when a model unloads.
+ * The live registry still guards against overwriting a loaded model. If no
+ * root survives (every one inaccessible), the pin stays empty and refuses
+ * everything; it never falls back to the default workspace roots.
+ */
+export async function pinAllowedRoots(ctx: PathContext): Promise<PathContext> {
+  return { config: {}, registry: ctx.registry, pinnedRoots: await buildAllowedRoots(ctx) };
 }
 
 /**
@@ -91,6 +109,102 @@ export async function resolveSafePath(
   ctx: PathContext,
   mode: PathMode,
 ): Promise<string> {
+  return (await resolveSafePathWithRoots(raw, ctx, mode)).canonical;
+}
+
+/**
+ * Resolve a write target and bind it to the deepest matching allowed root.
+ * The writer starts an isolated process in `anchor`, verifies this identity,
+ * and walks `parentSegments` relative to that retained directory reference.
+ */
+export async function prepareSafeWritePath(
+  raw: unknown,
+  ctx: PathContext,
+  purpose: PathMode = 'write',
+): Promise<SafeWritePlan> {
+  // A read through the anchored helper (checkpoint load) never overwrites, so
+  // only writes run the loaded-model guard.
+  const { canonical, roots } = await resolveSafePathWithRoots(raw, ctx, 'write', purpose === 'write');
+  const candidates = roots
+    .filter((root) => isWithinRoot(canonical, root))
+    .sort((a, b) => b.length - a.length);
+
+  for (const root of candidates) {
+    // The target is the allowed root itself, so its folder is not allowed:
+    // the swap may stage a temp there, but the helper must not reap it.
+    // A directory root that also holds the target keeps reaping on.
+    const fileRoot = canonical === root && candidates.every((other) => other === root);
+    const rootStat = await lstatIfPresent(root);
+    if (!rootStat) {
+      // An absent configured root has no descriptor yet. Retain its closest
+      // existing ancestor and let the child create only the exact downward
+      // components that lead to the approved target.
+      return writePlan(canonical, await closestExistingDirectory(dirname(root)), fileRoot);
+    }
+    if (rootStat.isSymbolicLink()) continue;
+    if (rootStat.isDirectory()) return writePlan(canonical, root);
+    if (fileRoot && rootStat.isFile()) return writePlan(canonical, dirname(root), true);
+  }
+
+  throw new ToolExecutionError({
+    code: ToolErrorCode.PERMISSION_DENIED,
+    message: `Cannot retain an existing allowed-root directory for '${canonical}'. Create the allowed directory before writing.`,
+    details: { roots, reason: 'unanchored-root' },
+  });
+}
+
+async function verifiedDirectoryStat(path: string): Promise<BigIntStats> {
+  const entry = await lstat(path, { bigint: true });
+  if (entry.isSymbolicLink() || !entry.isDirectory()) {
+    throw new ToolExecutionError({
+      code: ToolErrorCode.PERMISSION_DENIED,
+      message: `Cannot retain non-directory output anchor '${path}'.`,
+      details: { reason: 'unanchored-root' },
+    });
+  }
+  const opened = await stat(path, { bigint: true });
+  if (entry.dev !== opened.dev || entry.ino !== opened.ino) {
+    throw new ToolExecutionError({
+      code: ToolErrorCode.PERMISSION_DENIED,
+      message: `Output anchor '${path}' changed during validation.`,
+      details: { reason: 'path-changed' },
+    });
+  }
+  return opened;
+}
+
+async function closestExistingDirectory(start: string): Promise<string> {
+  let cursor = start;
+  while (true) {
+    const existing = await lstatIfPresent(cursor);
+    if (existing) {
+      if (!existing.isDirectory() || existing.isSymbolicLink()) {
+        throw new ToolExecutionError({
+          code: ToolErrorCode.PERMISSION_DENIED,
+          message: `Cannot anchor output beneath non-directory '${cursor}'.`,
+          details: { reason: 'unanchored-root' },
+        });
+      }
+      return cursor;
+    }
+    const parent = dirname(cursor);
+    if (parent === cursor) {
+      throw new ToolExecutionError({
+        code: ToolErrorCode.PERMISSION_DENIED,
+        message: `Cannot retain an existing directory for '${start}'.`,
+        details: { reason: 'unanchored-root' },
+      });
+    }
+    cursor = parent;
+  }
+}
+
+async function resolveSafePathWithRoots(
+  raw: unknown,
+  ctx: PathContext,
+  mode: PathMode,
+  guardLoaded = mode === 'write',
+): Promise<{ canonical: string; roots: string[] }> {
   if (typeof raw !== 'string' || raw.length === 0) {
     throw new ToolExecutionError({
       code: ToolErrorCode.INVALID_INPUT,
@@ -105,8 +219,8 @@ export async function resolveSafePath(
     const canonical = await canonicalise(requested, mode);
     rejectIfSensitiveHome(canonical);
     ensureWithinRoots(canonical, roots);
-    if (mode === 'write') await rejectLoadedModel(canonical, ctx);
-    return canonical;
+    if (guardLoaded) await rejectLoadedModel(canonical, ctx);
+    return { canonical, roots };
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
     if (code === 'EACCES' || code === 'EPERM') {
@@ -120,18 +234,10 @@ export async function resolveSafePath(
   }
 }
 
-/**
- * Write a file at a path that `resolveSafePath(..., 'write')` already
- * approved, creating missing parent directories first. Resolving never
- * creates anything; this is the one place an output directory appears.
- */
-export async function writeOutputFile(
-  path: string,
-  data: string | Uint8Array,
-  encoding?: BufferEncoding,
-): Promise<void> {
-  await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, data, encoding);
+async function writePlan(path: string, anchor: string, fileRoot = false): Promise<SafeWritePlan> {
+  const anchorStat = await verifiedDirectoryStat(anchor);
+  const plan = buildSafeWritePlan(path, anchor, anchorStat, await lstatIfPresent(path));
+  return fileRoot ? { ...plan, fileRoot } : plan;
 }
 
 /** Loaded sources are read-only even inside an explicitly allowed directory. */
@@ -161,20 +267,28 @@ async function rejectLoadedModel(target: string, ctx: PathContext): Promise<void
 }
 
 /** Missing files have no identity; other filesystem failures must propagate. */
-async function statIfPresent(path: string) {
+async function entryIfPresent(path: string, follow: boolean) {
   try {
-    return await stat(path, { bigint: true });
+    return follow ? await stat(path, { bigint: true }) : await lstat(path, { bigint: true });
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     return undefined;
   }
 }
+const statIfPresent = (path: string) => entryIfPresent(path, true);
+const lstatIfPresent = (path: string) => entryIfPresent(path, false);
 
 async function buildAllowedRoots(ctx: PathContext): Promise<string[]> {
-  const raw = new Set<string>();
-  for (const p of ctx.config.allowedPaths ?? []) {
-    raw.add(resolve(p));
+  if (ctx.pinnedRoots) {
+    // Fixed as pinned: resolving them again would follow a link retargeted since.
+    if (ctx.pinnedRoots.length > 0) return [...ctx.pinnedRoots];
+    throw new ToolExecutionError({
+      code: ToolErrorCode.PERMISSION_DENIED,
+      message: 'Every allowed root was inaccessible when this checkpoint store was created; fix access and retry.',
+      details: { reason: 'no-pinned-roots' },
+    });
   }
+  const raw = new Set((ctx.config.allowedPaths ?? []).map((p) => resolve(p)));
   if (raw.size === 0) {
     for (const m of ctx.registry.list()) {
       if (m.filePath) raw.add(dirname(m.filePath));
@@ -216,9 +330,7 @@ function ensureWithinRoots(absolute: string, roots: string[]): void {
         'No allowed roots configured; pass --allow <dir> or load a model first.',
     });
   }
-  const ok = roots.some(
-    (root) => absolute === root || absolute.startsWith(root + sep),
-  );
+  const ok = roots.some((root) => isWithinRoot(absolute, root));
   if (!ok) {
     throw new ToolExecutionError({
       code: ToolErrorCode.PERMISSION_DENIED,
@@ -226,6 +338,11 @@ function ensureWithinRoots(absolute: string, roots: string[]): void {
       details: { roots, reason: 'outside' },
     });
   }
+}
+
+function isWithinRoot(absolute: string, root: string): boolean {
+  // A filesystem root ('/', 'C:\\') already ends in the separator (#13674).
+  return absolute === root || absolute.startsWith(root.endsWith(sep) ? root : root + sep);
 }
 
 function rejectIfSensitiveHome(absolute: string): void {

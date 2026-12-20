@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { PlainButton } from '@/components/ui/plain-button';
 import { useViewerStore } from '@/store';
 import { goHomeFromStore } from '@/store/homeView';
 import { emitCameraInteracted } from '@/lib/tours/events';
@@ -197,7 +198,7 @@ export function ViewportOverlays({
         >
           <Tooltip>
             <TooltipTrigger asChild>
-              <Button variant="ghost" size="icon-sm" aria-label={t('viewportLighting.overlays.mobileNav.homeAria')} className="min-h-[44px] min-w-[44px]" onClick={handleHome}>
+              <Button variant="ghost" size="icon-sm" aria-label={t('viewportLighting.overlays.mobileNav.homeAria')} className="min-h-11 min-w-11" onClick={handleHome}>
                 <Home className="h-5 w-5" />
               </Button>
             </TooltipTrigger>
@@ -206,7 +207,7 @@ export function ViewportOverlays({
 
           <Tooltip>
             <TooltipTrigger asChild>
-              <Button variant="ghost" size="icon-sm" aria-label={t('viewportLighting.overlays.mobileNav.zoomInAria')} className="min-h-[44px] min-w-[44px]" onClick={handleZoomIn}>
+              <Button variant="ghost" size="icon-sm" aria-label={t('viewportLighting.overlays.mobileNav.zoomInAria')} className="min-h-11 min-w-11" onClick={handleZoomIn}>
                 <ZoomIn className="h-5 w-5" />
               </Button>
             </TooltipTrigger>
@@ -215,7 +216,7 @@ export function ViewportOverlays({
 
           <Tooltip>
             <TooltipTrigger asChild>
-              <Button variant="ghost" size="icon-sm" aria-label={t('viewportLighting.overlays.mobileNav.zoomOutAria')} className="min-h-[44px] min-w-[44px]" onClick={handleZoomOut}>
+              <Button variant="ghost" size="icon-sm" aria-label={t('viewportLighting.overlays.mobileNav.zoomOutAria')} className="min-h-11 min-w-11" onClick={handleZoomOut}>
                 <ZoomOut className="h-5 w-5" />
               </Button>
             </TooltipTrigger>
@@ -368,20 +369,19 @@ function BasepointToggleButton() {
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <button
-          type="button"
+        <PlainButton
           onClick={toggleShowModelBasepoints}
           aria-label={showModelBasepoints ? t('viewportLighting.overlays.basepointToggle.hide') : t('viewportLighting.overlays.basepointToggle.showAria')}
           className={cn(
-            'h-6 w-6 inline-flex items-center justify-center border transition-colors',
+            'h-6 w-6 inline-flex items-center justify-center border',
             showModelBasepoints
-              ? 'border-foreground bg-muted text-foreground'
-              : 'border-zinc-300 dark:border-zinc-700 bg-popover/80 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-zinc-800',
+              ? 'border-active-border bg-popover/80 active-overlay text-active'
+              : 'border-border bg-popover/80 text-muted-foreground hover:bg-muted',
           )}
           aria-pressed={showModelBasepoints}
         >
           <Crosshair className="h-3 w-3" />
-        </button>
+        </PlainButton>
       </TooltipTrigger>
       <TooltipContent side="top" className="text-xs">
         {showModelBasepoints ? t('viewportLighting.overlays.basepointToggle.hide') : t('viewportLighting.overlays.basepointToggle.showTooltip')}

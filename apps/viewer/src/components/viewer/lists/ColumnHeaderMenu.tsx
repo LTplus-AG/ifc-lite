@@ -18,6 +18,7 @@ import {
   DropdownMenuSeparator,
 } from '@/components/ui/dropdown-menu';
 import { cn } from '@/lib/utils';
+import { PlainButton } from '@/components/ui/plain-button';
 import { useTranslation } from '@/i18n/useTranslation';
 
 interface ColumnHeaderMenuProps {
@@ -31,7 +32,7 @@ interface ColumnHeaderMenuProps {
   onSort: (dir: 'asc' | 'desc') => void;
   onToggleGroup: () => void;
   onToggleSum: () => void;
-  onColorBy: () => void;
+  onColorBy?: () => void;
 }
 
 export function ColumnHeaderMenu({
@@ -42,7 +43,7 @@ export function ColumnHeaderMenu({
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <button
+        <PlainButton
           aria-label={t('lists.columnMenu.optionsAriaLabel')}
           onClick={(e) => e.stopPropagation()}
           className={cn(
@@ -53,7 +54,7 @@ export function ColumnHeaderMenu({
           )}
         >
           <MoreVertical className="h-3 w-3" />
-        </button>
+        </PlainButton>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="w-52">
         <DropdownMenuItem className="gap-2 text-xs" onClick={() => onSort('asc')}>
@@ -82,7 +83,7 @@ export function ColumnHeaderMenu({
           </span>
         </DropdownMenuCheckboxItem>
         <DropdownMenuSeparator />
-        <DropdownMenuItem className="gap-2 text-xs" onClick={onColorBy}>
+        <DropdownMenuItem className="gap-2 text-xs" disabled={!onColorBy} onClick={onColorBy}>
           <Palette className="h-3.5 w-3.5" /> {t('lists.columnMenu.colourByThisColumn')}
         </DropdownMenuItem>
       </DropdownMenuContent>

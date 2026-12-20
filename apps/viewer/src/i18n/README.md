@@ -378,11 +378,10 @@ and `ClashSetFilterEditor.tsx` (the add/edit-rule form and its per-side
 advanced filter), and `ClashSettingsDialog.tsx` (the Detection/Rules
 settings dialog, including its own `SettingRow` label/hint pairs, which sit
 outside the ending gate's own attribute list but are real chrome text).
-Severity labels (`Critical`/`Major`/`Minor`/`Info`) in `ClashBcfExportDialog.tsx`'s
-`SEVERITIES` table and `ClashSettingsDialog.tsx`'s `SEVERITY` table reuse
-the existing `clashPanel.severity.*` keys via a `labelKey` field rather than
-duplicating them, the same data-table-plus-`labelKey` pattern `clash-panel.en.ts`'s
-own `SEVERITY`/`REVIEW_STATUS` tables use. IFC class-selector examples
+Severity labels (`Critical`/`Major`/`Minor`/`Info`) in every clash dialog and
+the result summary come from the one `SEVERITY` table in `clash/severity.ts`,
+which names the `clashPanel.severity.*` keys in a `labelKey` field, the same
+data-table-plus-`labelKey` pattern `REVIEW_STATUS` uses. IFC class-selector examples
 (`IfcWall`, `*`) stay literal per the house rule; a composite selector
 pattern like `IfcPipe*` or `IfcWall|IfcSlab` is still catalogued so the
 gate treats it consistently, with translators expected to leave the value
@@ -840,5 +839,4 @@ in each branch, using the corresponding English branch or other as the contract.
 `italian-catalogue.test.ts` checks every eager/lazy key, placeholder branches and
 value-pinned identical exceptions in `locales/it-identical.json`. The Settings language choice persists;
 browser `it-CH` negotiates to Italian and updates HTML lang.
-The acceptance checklist, bounded round ledger and actual validation evidence
-live in `tools/localization-italian/`. Runtime model names remain unmodified.
+Runtime model names remain unmodified.

@@ -28,6 +28,8 @@
     "tsconfig.packages.json",
     "tsconfig.tests.base.json",
     "scripts/typecheck-tests.mjs",
+    "scripts/lib/typecheck-test-program.mjs",
+    "scripts/lib/typecheck-tests-audit.mjs",
     "scripts/tsc7.mjs",
     "scripts/lib/is-main-entry.mjs",
     "scripts/*worker-urls.*",
@@ -77,7 +79,7 @@
   "tasks": {
     "build": {
       "dependsOn": ["^build"],
-      "outputs": ["dist/**", "pkg/**", "pkg-extras/**", "pkg-diff/**", "pkg-rhino/**", "pkg-geoparquet/**", "pkg-ifcx-param/**", "pkg-semantic/**", "pkg-render-optics/**", "pkg-core/**", "pkg-threaded/**", "pkg-retained/**"],
+      "outputs": ["dist/**", "pkg/**", "pkg-extras/**", "pkg-diff/**", "pkg-rhino/**", "pkg-geoparquet/**", "pkg-ifcx-param/**", "pkg-semantic/**", "pkg-render-optics/**", "pkg-solar/**", "pkg-core/**", "pkg-threaded/**", "pkg-retained/**"],
       "inputs": [
         "$TURBO_DEFAULT$",
         "src/**",

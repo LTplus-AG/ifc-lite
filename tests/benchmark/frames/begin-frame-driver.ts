@@ -44,7 +44,7 @@
  */
 
 import type { BrowserContext, CDPSession, Page } from '@playwright/test';
-import type { FrameRecord } from './frame-probe.js';
+import type { FrameProbeHandle, FrameRecord } from './frame-probe.js';
 import { FRAME_BUDGET_MS, type DrivenFrame } from './frame-stats.js';
 import type { CdpInput } from './frame-scenarios.js';
 
@@ -82,6 +82,8 @@ export interface RecordPlan {
   input?: (i: number) => readonly CdpInput[];
   until?: Promise<unknown>;
   settleIdleFrames?: number;
+  /** Start counting idle frames only after deferred work completes. */
+  settleReady?: () => Promise<boolean>;
   maxFrames?: number;
 }
 
@@ -158,24 +160,35 @@ export class BeginFrameDriver {
     return tracked;
   }
 
-  private take(): Promise<FrameRecord[]> {
+  private take() {
     return this.page.evaluate(() => {
-      const probe = (globalThis as unknown as { __ifc_lite_frame_probe__?: { take(): FrameRecord[] } }).__ifc_lite_frame_probe__;
+      const probe = (globalThis as { __ifc_lite_frame_probe__?: FrameProbeHandle }).__ifc_lite_frame_probe__;
       if (!probe) throw new Error('frame probe not installed');
-      return probe.take();
+      return { records: probe.take(), pendingWork: probe.hasPendingWork() };
     });
   }
 
   /**
    * Learn the page's rAF time base (rAF timestamps share the
    * `performance.now()` timeline). Call after navigation, before recording.
-   * Error is half a CDP round trip; record() joins on the 8.333 ms frame
-   * grid, so anything under ~4 ms is exact.
+   * The midpoint estimate can be off by up to half a CDP round trip.
+   * record() rounds to the nearest slot on the 8.333 ms frame grid.
    */
   async calibrate(): Promise<void> {
-    const before = monotonicMs();
-    const pageNow = await this.page.evaluate(() => performance.now());
-    this.offset = (before + monotonicMs()) / 2 - pageNow;
+    // A slow one-way reply can shift every rAF record into the next slot
+    // (#13350). Bound midpoint error below half a slot, with headroom for
+    // browser timestamp rounding. Never recalibrate during a measured window.
+    this.offset = null;
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const before = monotonicMs();
+      const pageNow = await this.page.evaluate(() => performance.now());
+      const after = monotonicMs();
+      if (after - before <= FRAME_BUDGET_MS * 0.75) {
+        this.offset = (before + after) / 2 - pageNow;
+        return;
+      }
+    }
+    throw new Error('frame clock calibration too uncertain for the 120 Hz grid after five samples');
   }
 
   /** Run frames until `idleFrames` consecutive frames presented nothing. Returns frames spent. */
@@ -184,7 +197,7 @@ export class BeginFrameDriver {
     let idle = 0, spent = 0;
     while (idle < idleFrames && spent < maxFrames) {
       for (let i = 0; i < 10; i++, spent++) await this.frame();
-      idle = (await this.take()).some((record) => record.presents > 0) ? 0 : idle + 10;
+      idle = (await this.take()).records.some((record) => record.presents > 0) ? 0 : idle + 10;
     }
     if (idle < idleFrames) throw new Error(`viewer did not go idle within ${maxFrames} frames`);
     return spent;
@@ -205,31 +218,74 @@ export class BeginFrameDriver {
     const bySlot = new Map<number, FrameRecord>();
     // Join on the slot both sides share: rAF ts + offset lies on the t0 + k * 8.333 grid.
     const collect = async () => {
-      for (const record of await this.take()) bySlot.set(Math.round((record.ts + offset - this.t0) / FRAME_BUDGET_MS), record);
-    };
-    const step = async (inputs: readonly CdpInput[] = []) => {
-      if (cdpFrames.length >= maxFrames) throw new Error(`scenario did not reach its end condition within ${maxFrames} frames`);
-      cdpFrames.push(await this.frame(inputs));
+      const { records, pendingWork } = await this.take();
+      for (const record of records) bySlot.set(Math.round((record.ts + offset - this.t0) / FRAME_BUDGET_MS), record);
+      return { closed: records.length, pendingWork };
     };
     let settled = until === undefined;
+    let lookahead: CdpFrame | undefined;
+    const step = async (inputs: readonly CdpInput[] = []) => {
+      if (cdpFrames.length >= maxFrames) {
+        // Report only already collected records. No extra browser commands
+        // or synthetic idle frames when the scenario exceeds its bound.
+        const joined = cdpFrames.filter(frame => bySlot.has(frame.slot));
+        const collectedPresented = [...bySlot.values()].filter(record => record.presents > 0).length;
+        const presented = joined.filter(frame => (bySlot.get(frame.slot)?.presents ?? 0) > 0);
+        throw new Error(`scenario did not reach its end condition within ${maxFrames} frames` +
+          ` (settled=${settled}, collectedSlots=${bySlot.size}, collectedPresented=${collectedPresented},` +
+          ` joined=${joined.length}, presented=${presented.length})`);
+      }
+      cdpFrames.push(lookahead ?? await this.frame(inputs));
+      lookahead = undefined;
+    };
     until?.then(() => { settled = true; }, () => { settled = true; });
     this.lockstep = clock === 'lockstep';
     try {
       while (!settled) await step();
       await until; // surface a rejected end condition
       for (let i = 0; i < frames; i++) await step(input(i));
+      // A quiet gap before scene finalization is not part of the idle
+      // window. Keep pumping and recording until readiness is observed.
+      let idleStart = 0;
+      if (settleIdleFrames > 0 && plan.settleReady) {
+        while (!await plan.settleReady()) {
+          for (let i = 0; i < 10; i++) await step();
+          await collect();
+        }
+        idleStart = cdpFrames.length;
+      }
+      const idle = () => {
+        for (let i = cdpFrames.length - 1; i >= 0; i--) {
+          if ((bySlot.get(cdpFrames[i]!.slot)?.presents ?? 0) > 0) {
+            return cdpFrames.length - Math.max(idleStart, i + 1) >= settleIdleFrames;
+          }
+        }
+        return false; // no presentation yet
+      };
       while (settleIdleFrames > 0) {
         for (let i = 0; i < 10; i++) await step();
         await collect();
-        const presented = cdpFrames.map((frame) => (bySlot.get(frame.slot)?.presents ?? 0) > 0);
-        const last = presented.lastIndexOf(true);
-        if (last !== -1 && presented.length - 1 - last >= settleIdleFrames) break;
+        if (!idle()) continue;
+        // take() omits the open rAF. The next callback closes it even
+        // when the batch ended with several BeginFrames without rAF.
+        // Count skipped frames and advance one at a time until a record
+        // closes, so a periodic callback cannot miss every batch end.
+        lookahead = await this.frame();
+        let boundary = await collect();
+        while (boundary.closed === 0) {
+          await step(); // retain the lookahead under the same frame cap
+          lookahead = await this.frame();
+          boundary = await collect();
+        }
+        // The callback closing the previous record can itself render.
+        // Retain it in the next batch so its work is joined exactly once.
+        if (!boundary.pendingWork && idle()) break;
       }
-      await this.frame(); // closes the last recorded frame's page record
+      if (!lookahead) await this.frame(); // scripted scenario without idle settling
     } finally {
       this.lockstep = false;
     }
-    await collect();
+    if (!lookahead) await collect();
     return cdpFrames.map((frame) => ({
       mainThreadMs: frame.mainThreadMs,
       scriptMs: frame.scriptMs,

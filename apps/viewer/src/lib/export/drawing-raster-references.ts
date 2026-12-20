@@ -40,9 +40,10 @@ export function snapshotDrawingReferences(state: ViewerState, plane: SectionPlan
       const asset = appearanceAssets.get(record.assetId);
       if (!asset) throw new Error('A visible drawing reference needs its image relinked before export.');
       appearanceAssets.retain(record.assetId, owner);
+      const [c0, c1, c2, c3] = corners;
       references.push({ id: record.id, assetId: asset.id, width: asset.width, height: asset.height,
         href: dataUrl(appearanceAssets.encoded(asset.id), asset.mimeType),
-        corners: corners.map(p => ({ ...p })) as unknown as RasterReference['corners'], opacity: record.opacity });
+        corners: [{ ...c0 }, { ...c1 }, { ...c2 }, { ...c3 }], opacity: record.opacity });
     }
   } catch (error) { appearanceAssets.releaseOwner(owner); throw error; }
   return { references, release: () => appearanceAssets.releaseOwner(owner), decode: async () => {

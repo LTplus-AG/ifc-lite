@@ -66,7 +66,7 @@ export function destroyTemplateBuffer(buffer: GPUBuffer | undefined): void {
 }
 
 /** Pool tables grow and trim in steps of this many occurrences (244 B each: about 1 MiB a step). */
-export const POOL_CAPACITY_STEP = 4096;
+const POOL_CAPACITY_STEP = 4096;
 export const roundCapacity = (n: number): number => Math.max(POOL_CAPACITY_STEP, Math.ceil(n / POOL_CAPACITY_STEP) * POOL_CAPACITY_STEP);
 
 /** Element-wise equality; Float32Arrays compare bit patterns (so -0/NaN match exactly). */

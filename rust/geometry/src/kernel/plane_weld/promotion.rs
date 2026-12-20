@@ -135,7 +135,7 @@ pub(super) fn promote<const KEEP_INCIDENCE: bool, const FINITE_INCIDENCE: bool>(
                 let Some(target) = proposal.target else { continue; };
                 let face = proposal.admitted_q20_face.map(|(_, f)| f).or(proposal.refused_face)
                     .expect("every weld proposal retains its selected host face");
-                match guard.retains(proposal.original, target, face.t, cutter_edges.as_ref()) {
+                match guard.retains(proposal.original, target, face, cutter_edges.as_ref()) {
                     Ok(true) => {},
                     Ok(false) => proposal.target = None,
                     Err(_) => return welded, // caller rejects the whole Boolean on budget exhaustion

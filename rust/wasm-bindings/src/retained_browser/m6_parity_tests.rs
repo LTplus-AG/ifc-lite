@@ -56,7 +56,11 @@ async fn retained_browser_m6_bounded_hand_oracle() {
 #[wasm_bindgen_test(async)]
 async fn retained_browser_m6_native_parity() {
     let native:Vec<Row>=serde_wasm_bindgen::from_value(native_reference().await.unwrap()).unwrap();
-    let actual=rows(native.iter().map(|r|r.id).collect()).await;
+    // The 14 native cases: every f-f product but the separately pinned #1004 and #1011.
+    let ids:Vec<u32>=(1000..1016).filter(|id|![1004,1011].contains(id)).collect();
+    let mut staged=native.iter().map(|r|r.id).collect::<Vec<_>>();staged.sort_unstable();
+    assert_eq!(staged,ids,"staged native M6 rows");
+    let actual=rows(ids).await;
     assert_eq!(actual.len(),native.len());
     for (a,b) in actual.iter().zip(native) {
         assert_eq!((a.id,a.code.as_str()),(b.id,b.code.as_str()));

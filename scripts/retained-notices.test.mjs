@@ -125,10 +125,12 @@ test('Refs #7955 notice check discovers a new locked production dependency', t =
   assert.throws(() => checkNotices(f.root), /inventory inputs changed/);
 });
 
-test('Refs #7955 changing the emsdk pin requires notice review', t => {
+test('#7955 #14278 changing the emsdk pin requires a full notice refresh even with a Cargo bump', t => {
   const f = fixture(t);
   f.change('.github/workflows/geometry-platform.yml', text => text.replace('c'.repeat(40), 'd'.repeat(40)));
-  assert.throws(() => checkNotices(f.root), /inventory inputs changed/);
+  assert.throws(() => checkNotices(f.root), /inventory inputs changed.*--refresh --sdk .*--emscripten/);
+  bumpExternal(f);
+  assert.throws(() => checkNotices(f.root), /inventory inputs changed.*--refresh --sdk .*--emscripten/);
 });
 
 test('Refs #7955 removing a declared closure component cannot be hidden by regenerating outputs', t => {
@@ -210,11 +212,11 @@ function bumpExternal(f) {
     license: 'MIT', manifest_path: join(f.root, 'crate-src/Cargo.toml') }] });
 }
 
-test('Refs #7955 cargo-only refresh reuses SDK/toolchain components for a Cargo.lock bump', t => {
+test('#7955 #14278 a Cargo.lock bump recommends the cargo-only refresh and reuses SDK/toolchain components', t => {
   const f = fixture(t);
   const before = f.manifest();
   const metadata = bumpExternal(f);
-  assert.throws(() => checkNotices(f.root), /inventory inputs changed/);
+  assert.throws(() => notices.main(['--check'], f.root), /inventory inputs changed.*node scripts\/retained-notices\.mjs --refresh --cargo-only/);
   refreshCargoOnly(f.root, metadata);
   checkNotices(f.root, false);
   assert.doesNotThrow(() => checkNotices(f.root));

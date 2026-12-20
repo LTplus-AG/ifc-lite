@@ -56,6 +56,9 @@ describe('project unit context with a mutation view (#11591)', () => {
         'bsi::ifc::class': { code: 'IfcWall' },
         'bsi::ifc::v5a::Qto_WallBaseQuantities::Length': { type: 'IfcLengthMeasure', value: 0.6 },
         'bsi::ifc::v5a::Pset_Dimensions::Ratio': { type: 'IfcReal', value: 0.6 },
+        'bsi::ifc::v5a::Pset_Dimensions::Width': { type: 'IfcLengthMeasure', value: 0.6 },
+        'bsi::ifc::v5a::Pset_Dimensions::Depth': { type: 'IfcLengthMeasure', value: 600, unit: 'mm' },
+        'bsi::ifc::v5a::Qto_WallBaseQuantities::Width': { type: 'IfcLengthMeasure', value: 600, unit: 'mm' },
       } }],
     }));
     const result = await parseIfcx(bytes.buffer);
@@ -68,6 +71,14 @@ describe('project unit context with a mutation view (#11591)', () => {
     assert.ok(context.value && quantity && ratio);
     assert.equal(quantityDisplayValue(quantity, context.value, {}, 'en'), '0.6 m');
     assert.equal(propertyDisplayValue(ratio, context.value, {}).unit, null);
+    const props = store.properties.getForEntity(wall).flatMap(set => set.properties);
+    assert.equal(propertyDisplayValue(props.find(p => p.name === 'Width')!, context.value, {}).full, '0.6 m');
+    const depth = props.find(p => p.name === 'Depth')!;
+    assert.equal(propertyDisplayValue(depth, context.value, {}).full, '600 mm');
+    assert.equal(propertyDisplayValue(depth, context.value, { LENGTHUNIT: 'm' }).full, '0.6 m');
+    const width = result.quantities.getForEntity(wall).flatMap(set => set.quantities).find(q => q.name === 'Width')!;
+    assert.equal(quantityDisplayValue(width, context.value, {}, 'en'), '600 mm');
+    assert.equal(quantityDisplayValue(width, context.value, { LENGTHUNIT: 'm' }, 'en'), '0.6 m');
   });
 
   it('reports a project without UnitsInContext as available with SI defaults, like the source path', async () => {

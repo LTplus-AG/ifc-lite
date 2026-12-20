@@ -311,6 +311,7 @@ function buildQuantities(
         quantityName: propName,
         quantityType: getQuantityType(propName, v5a ? v5a.setName.startsWith('Qto_') : true),
         value: effective as number,
+        ...(isTypedPropertyValue(value) && value.unit ? { unitSymbol: value.unit } : {}),
       });
     }
   }

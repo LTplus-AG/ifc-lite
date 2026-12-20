@@ -70,6 +70,7 @@ export function extractProperties(
           propName,
           propType,
           value: propValue,
+          ...(isTypedPropertyValue(value) ? { dataType: value.type.toUpperCase(), unitSymbol: value.unit } : {}),
         });
       }
     }

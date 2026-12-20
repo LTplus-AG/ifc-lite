@@ -16,6 +16,8 @@ import {
   __resetListParseWarningLatch,
 } from './property-table-value.js';
 
+import { literalUnitId } from './literal-unit.js';
+
 export { comparePropertyValues, __resetListParseWarningLatch };
 
 export interface PropertySet {
@@ -141,7 +143,9 @@ export class PropertyTableBuilder {
           break;
       }
 
-      if (row.unitId !== undefined) {
+      if (row.unitSymbol) {
+        unitId[i] = literalUnitId(row.unitSymbol, this.strings);
+      } else if (row.unitId !== undefined) {
         unitId[i] = row.unitId;
       }
       if (dataType && row.dataType) dataType[i] = this.strings.intern(row.dataType);
@@ -242,6 +246,7 @@ export function propertyTableFromColumns(columns: PropertyTableColumns, strings:
         strings,
         (idx) => getPropertyValue(table, idx, strings),
         dataType,
+        unitId,
       );
     },
 
@@ -306,6 +311,7 @@ interface PropertyRow {
   propType: PropertyValueType;
   value: PropertyValue;
   unitId?: number;
+  unitSymbol?: string;
   dataType?: string;
 }
 

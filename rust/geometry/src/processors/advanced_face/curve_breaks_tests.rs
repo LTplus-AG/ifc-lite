@@ -171,6 +171,25 @@ fn knots_outside_the_trim_or_on_the_grid_do_not_spend_corner_probes() {
     assert_eq!(kept, [0.25, 0.6, 0.75]);
 }
 
+// #14341: the off-grid foot of a degree-one peak can take the grid
+// slot of its apex. Both bends must survive when three spans fit.
+#[test]
+fn a_displaced_grid_knot_keeps_the_peak() {
+    let grid = [0.25, 0.5, 0.75];
+    let knots = [0.0, 0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.9, 1.0, 1.0];
+    let peak = |t: f64| {
+        let y = if t <= 0.5 { 2.0 * t } else { ((0.6 - t) * 10.0).max(0.0) };
+        Point3::new(t, y, 0.0)
+    };
+    let bends = bend_test(peak, |p, a, b| super::chord_distance(p, a, b) > 1e-9);
+    assert_eq!(with_knot_breaks(&grid, &knots, 1, 3, &bends), [0.25, 0.5, 0.6, 0.75]);
+
+    // With only two spans, even a single off-grid candidate cannot
+    // displace the apex. Fall back to the original grid.
+    let tight = [0.0, 0.0, 0.5, 0.6, 1.0, 1.0];
+    assert_eq!(with_knot_breaks(&grid, &tight, 1, 2, bends), grid);
+}
+
 #[test]
 fn the_corner_fallback_holds_the_cap_too() {
     // Two corners pushed beside the grid make 4 spans: within a cap of 4,

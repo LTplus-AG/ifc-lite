@@ -25,17 +25,25 @@ use crate::color_space::material_key as color_key;
 use crate::error::ExportError;
 use ifc_lite_geometry::math::frame::yup_to_zup;
 
-/// Vertex dedup key: position quantised to 0.1 mm + normal to ~1e-3 (the emitted
-/// precision), so vertices that serialise identically collapse to one. Quantises in
-/// f64→i64 so large world coordinates (e.g. a national-grid model not RTC-shifted,
-/// hundreds of km) can't overflow the key and merge unrelated vertices. The position
-/// is kept in f64 end-to-end (only normals, which are unit-scale, are f32) so a
-/// large-georef world coordinate is not quantised by an early f32 downcast.
+/// From 2^39 metres upwards, the f64 spacing exceeds the 0.1 mm grid.
+/// Use their exact magnitude bits from there, before scaling can overflow
+/// or an integer cast can saturate. These keys start at 1062 << 52, well
+/// above the largest ordinary grid key (2^39 * 10,000). Apply the sign
+/// separately so both ranges stay disjoint on either side of the origin.
+fn position_key(v: f64) -> i64 {
+    if v.abs() < (1_u64 << 39) as f64 {
+        return (v * 10_000.0).round() as i64;
+    }
+    let magnitude = v.abs().to_bits() as i64;
+    if v.is_sign_negative() { -magnitude } else { magnitude }
+}
+
+/// Keep world positions in f64 through centring. Only normals use f32.
 #[inline]
 fn vert_key(p: [f64; 3], n: [f32; 3]) -> [i64; 6] {
-    let qp = |v: f64| (v * 10_000.0).round() as i64;
     let qn = |v: f32| (v as f64 * 1_000.0).round() as i64;
-    [qp(p[0]), qp(p[1]), qp(p[2]), qn(n[0]), qn(n[1]), qn(n[2])]
+    let [x, y, z] = p.map(position_key);
+    [x, y, z, qn(n[0]), qn(n[1]), qn(n[2])]
 }
 
 /// Build a Google-Earth-compatible COLLADA 1.4.1 `.dae` from already-produced

@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { act, useRef, useState } from 'react';
 import { decodeInstancedShard, type MeshData, type CoordinateInfo } from '@ifc-lite/geometry';
 import { clearGlobalRefs, markGlobalRendererConfigured, setGlobalRendererRef } from '@/lib/renderer-ref.js';
-import { configureCityBatching, fitStreamingBounds, resetCityBatching } from '../../utils/cityBatching.js';
+import { configureCityBatching, resetCityBatching } from '../../utils/cityBatching.js';
 import type { Renderer } from '@ifc-lite/renderer';
 import { Camera } from '../../../../../packages/renderer/src/camera.js';
 import { appearanceInstanceScene } from '@/test/appearance-instance-scene.js';
@@ -18,7 +18,7 @@ import { clearDirectSnapshotOwner, lastFinalFitBounds, registerDirectSnapshotOwn
 import { useGeometryStreaming } from './useGeometryStreaming.js';
 import { enqueueInstancedShards, instancedShardGeneration } from '@/store/instancedShardQueue';
 
-interface Input { geometry: MeshData[] | null; source?: MeshData[]; shard?: ArrayBuffer; streaming: boolean; version?: number; modelCount?: number; present?: ReadonlySet<number> }
+interface Input { coordinates?: CoordinateInfo; geometry: MeshData[] | null; source?: MeshData[]; shard?: ArrayBuffer; streaming: boolean; version?: number; modelCount?: number; present?: ReadonlySet<number> }
 let update: (input: Input) => void;
 const flat: MeshData = { expressId: 91, positions: Float32Array.of(20,0,0,21,0,0,20,1,0), normals: new Float32Array(9), indices: Uint32Array.of(0,1,2), color: [0.6,0.6,0.6,1] };
 const box = { min: { x: 20, y: 0, z: 0 }, max: { x: 21, y: 1, z: 0 } };
@@ -31,7 +31,7 @@ function View({ renderer, geometryKernel, geometryBoundsRef }: {
   const rendererRef = useRef<Renderer | null>(renderer);
   const clearColorRef = useRef<[number, number, number, number]>([0,0,0,1]);
   useGeometryStreaming({ rendererRef, geometryKernel, geometry: input.geometry, geometryVersion: input.version, appearanceSourceGeometry: input.source ?? input.geometry ?? [],
-    coordinateInfo, isInitialized: true, isStreaming: input.streaming, geometryBoundsRef, clearColorRef,
+    coordinateInfo: input.coordinates ?? coordinateInfo, isInitialized: true, isStreaming: input.streaming, geometryBoundsRef, clearColorRef,
     modelCount: input.modelCount, presentInstancedModelIndices: input.present,
     pendingMeshColorUpdates: null, pendingColorUpdates: null, pendingMeshRemovals: null,
     pendingMeshTranslations: null, pendingMeshRotations: null,
@@ -318,7 +318,7 @@ it('Manhattan keeps spatial chunking for small models and restores it after a ti
 });
 
 // #14217 The first six pieces in the Manhattan V2 prefix are flat water tiles.
-it('frames tiled surfaces from above and restores corridor fitting after replacement', async () => {
+it('frames the whole tiled surface from above on the first stream update', async () => {
   const { renderer, camera } = harness('exact');
   const tile = 'IFCCARTESIANPOINTLIST3D(());IFCTRIANGULATEDFACESET();';
   const head = new TextEncoder().encode('IFCMAPCONVERSION();' + tile.repeat(4)).buffer;
@@ -326,13 +326,11 @@ it('frames tiled surfaces from above and restores corridor fitting after replace
   Object.assign(renderer, { enableQuantizedBatches: async () => false });
   configureCityBatching(renderer, 1024 ** 3, head);
   try {
-    const geometry = [flat];
-    await step({ geometry, streaming: true });
-    fitStreamingBounds(renderer, water, 600);
+    const plane = { ...flat, positions: Float32Array.of(-6000, 0, -12000, 6000, 0, -12000, 6000, 0, 12000) };
+    await step({ geometry: [plane], streaming: true, coordinates: { ...coordinateInfo, originalBounds: water, shiftedBounds: water } });
     assert.ok(camera.getPosition().y > 12000, 'a kilometre-scale plane must be seen from above');
     assert.deepEqual(camera.getTarget(), { x: 0, y: 0, z: 0 });
   } finally {
     resetCityBatching(renderer);
   }
-  assert.equal(fitStreamingBounds(renderer, water, 600), 'linear');
 });

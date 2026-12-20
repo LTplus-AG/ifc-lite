@@ -10,7 +10,8 @@
 
 import JSZip from 'jszip';
 import type { IfcZipContents } from './ifczip.js';
-import { declaredUncompressedSize, maxProducibleSize, validateZipStructure } from './zip-structure.js';
+import { declaredUncompressedSize, maxProducibleSize, zipEntryStream } from './zip-entry.js';
+import { validateZipStructure } from './zip-structure.js';
 
 /** Case-insensitive match for a model file entry inside the archive. */
 const MODEL_ENTRY_RE = /\.(ifc|ifcxml)$/i;
@@ -121,14 +122,6 @@ class ZipEntryLimitError extends Error {
   }
 }
 
-interface ZipUint8Stream {
-  on(event: 'data', callback: (chunk: Uint8Array) => void): ZipUint8Stream;
-  on(event: 'error', callback: (error: Error) => void): ZipUint8Stream;
-  on(event: 'end', callback: () => void): ZipUint8Stream;
-  pause(): ZipUint8Stream;
-  resume(): ZipUint8Stream;
-}
-
 /** Inflate directly into one buffer of the declared size. That size is capped
  * by the caller limit and by what the compressed bytes can produce, so forged
  * metadata can make extraction fail but cannot grow or duplicate the buffer. */
@@ -170,11 +163,7 @@ function extractEntryWithLimit(entry: JSZip.JSZipObject, limit: number): Promise
   return new Promise((resolve, reject) => {
     let offset = 0;
     let settled = false;
-    // `internalStream` is JSZip's browser streaming API but is omitted from
-    // the package's public TypeScript declaration.
-    const stream = (entry as unknown as {
-      internalStream(type: 'uint8array'): ZipUint8Stream;
-    }).internalStream('uint8array');
+    const stream = zipEntryStream(entry);
     stream.on('data', (chunk: Uint8Array) => {
       if (settled) return;
       const next = offset + chunk.byteLength;
@@ -218,7 +207,7 @@ async function openZipModelEntry(
   if (typeof maxUncompressedBytes !== 'number' || Number.isNaN(maxUncompressedBytes) || maxUncompressedBytes < 0) {
     throw new RangeError('The .ifcZIP extraction limit must be a non-negative number.');
   }
-  // Not clamped to the default: `asSize` and `readUint64` in zip-structure.ts
+  // Not clamped to the default: `asSize` and the ZIP64 checks in `readUint64`
   // keep every declared size at or below 0xFFFFFFFF, so `Infinity` safely
   // means "no caller limit". Relax those checks and this needs a clamp.
   const limit = maxUncompressedBytes;

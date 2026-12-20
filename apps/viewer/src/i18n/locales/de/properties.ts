@@ -33,7 +33,7 @@ export const propertiesDe = {
   "properties.georef.noHeight": "Geländehöhe nicht verfügbar. Vermessene Höhe eingeben oder bei null beginnen.",
   "properties.georef.exactOrigin": "Exakte Ursprungskoordinaten eingeben",
   "properties.locationMap.pickNewOrigin": "Ort suchen oder auf die Karte klicken, um den Modellursprung festzulegen.",
-  "properties.locationMap.pickProjectionFailed": "Dieser Ort konnte nicht in das gewählte Koordinatenreferenzsystem umgerechnet werden. Wählen Sie einen anderen Ort oder bearbeiten Sie die Koordinaten.",
+  "properties.locationMap.pickProjectionFailed": "Dieser Ort konnte nicht in das gewählte Koordinatenreferenzsystem umgerechnet werden. Einen anderen Ort auswählen oder die Koordinaten bearbeiten.",
   "properties.spatialLocation.storeyLabel": "Geschoss",
   "properties.spatialLocation.elevationLabel": "Geschosshöhe über Bezugsebene",
   "properties.spatialLocation.heightLabel": "Geschosshöhe",

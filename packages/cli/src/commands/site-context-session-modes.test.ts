@@ -59,7 +59,7 @@ it('camera replay refuses credentials, insecure HTTP, cross-origin targets and r
   const input = join(directory, 'good.json');
   const out = join(directory, 'good-report.json');
   await writeFile(input, JSON.stringify({ version: 1, url: 'https://tiles.test/tileset.json', identityProperty: 'id', frames: validFrames }));
-  const seen: Array<{ url: string; redirect?: RequestRedirect; credentials?: RequestCredentials }> = [];
+  const seen: Array<{ url: string; redirect?: RequestInit['redirect']; credentials?: RequestInit['credentials'] }> = [];
   const mockFetch = async (url: string, init?: RequestInit): Promise<Response> => {
     seen.push({ url, redirect: init?.redirect, credentials: init?.credentials });
     return new Response(JSON.stringify({

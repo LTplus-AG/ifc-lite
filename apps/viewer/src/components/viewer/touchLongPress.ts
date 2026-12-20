@@ -73,9 +73,7 @@ export function createTouchLongPress(canvas: HTMLCanvasElement, onHold: (x: numb
   };
   /** Open the hold's menu: at the frame after the timer, or at a lift that came first. */
   const fire = () => {
-    // From end(), cancel the frame still pending; from that frame, there is nothing left to cancel.
-    if (confirmFrame !== null) cancelAnimationFrame(confirmFrame);
-    confirmFrame = null;
+    clearTimer();
     if (!start) return;
     fired = true;
     menuWindow = { ...start, until: Date.now() + MENU_MS };
@@ -134,9 +132,10 @@ export function createTouchLongPress(canvas: HTMLCanvasElement, onHold: (x: numb
       return true;
     },
     end(durationMs) {
-      // A stall can put even a quick lift behind the timer or its frame (#14277).
+      // A delayed touchstart can leave the timer pending after a full hold.
+      // A delayed lift can put even a quick tap behind the frame (#14277).
       const rested = durationMs >= HOLD_MS;
-      if (confirmFrame !== null && rested) fire();
+      if (rested && (timer !== null || confirmFrame !== null)) fire();
       if (fired && !rested) retract();
       // A muted finger held past the long-press threshold is still a hold: no tool places on its lift (#9223).
       // A press with no hold (a grab) stays the command's press and release, muted or not (#9228).

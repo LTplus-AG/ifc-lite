@@ -502,5 +502,37 @@ describe('3D Tiles 1.1 implicit tiling', () => {
     expect(simResult.truncated).toBe(true);
     expect(simResult.complete).toBe(false);
     expect(simResult.truncation?.pendingUrls.length).toBeLessThanOrEqual(4_096);
+
+    // Explicit sibling processed after an implicit child fills the 4,096 pending set cannot overflow pendingUrls.
+    const mixedTs = JSON.stringify({
+      asset: { version: '1.1' },
+      geometricError: 100,
+      root: {
+        boundingVolume: { region: ROOT_REGION },
+        geometricError: 100,
+        refine: 'ADD',
+        children: [
+          {
+            boundingVolume: { region: ROOT_REGION },
+            geometricError: 100,
+            refine: 'ADD',
+            contents: simTemplates,
+            implicitTiling: { subdivisionScheme: 'QUADTREE', subtreeLevels: 2, availableLevels: 2, subtrees: { uri: 's/{level}/{x}/{y}.json' } },
+          },
+          {
+            boundingVolume: { region: ROOT_REGION },
+            geometricError: 0,
+            content: { uri: 'explicit-sibling.b3dm' },
+          },
+        ],
+      },
+    });
+    const mixed = await traverseTileset(
+      new BudgetedFetcher({ fetch: mapFetch({ [`${BASE}mixed.json`]: mixedTs, [`${BASE}s/0/0/0.json`]: simSub }) }),
+      `${BASE}mixed.json`, query, { maxNodes: 2, maxGeometricError: 0 },
+    );
+    expect(mixed.truncation?.reason).toBe('nodes');
+    expect(mixed.truncation?.pendingUrls.length).toBeLessThanOrEqual(4_096);
+    expect(mixed.truncation?.pendingUrls.includes(`${BASE}explicit-sibling.b3dm`)).toBe(false);
   });
 });

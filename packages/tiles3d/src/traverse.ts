@@ -232,7 +232,7 @@ export class Traverser {
           // The tile was never visited: what it would have fetched is its own content (its children are unknown).
           for (const c of tileContents(tile)) {
             const uri = contentUri(c);
-            if (uri) this.pending.add(resolveUri(uri, ctx.url));
+            if (uri) this.addPendingContent(resolveUri(uri, ctx.url));
           }
         }
         continue;
@@ -327,7 +327,7 @@ export class Traverser {
           continue;
         }
         if (this.truncationReason) {
-          this.pending.add(url);
+          this.addPendingContent(url);
           continue;
         }
         try {
@@ -337,7 +337,7 @@ export class Traverser {
         } catch (err) {
           if (err instanceof BudgetExhaustedError) {
             this.truncationReason = err.reason;
-            this.pending.add(url);
+            this.addPendingContent(url);
           } else {
             this.fetcher.throwIfAborted();
             issues.push({ url, severity: 'error', message: `external tileset: ${message(err)}`, code: err instanceof UrlPolicyError ? 'url-policy' : undefined });

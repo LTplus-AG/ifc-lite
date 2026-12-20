@@ -21,9 +21,12 @@ function xyz(point: Readonly<{ x: number; y: number; z: number }> | null | undef
 }
 
 function workspaceIdentity(state: ViewerState) {
-  if (state.modelPlacement.preview || state.pendingMeshTranslations?.size || state.models.size > MAX_MODELS) return null;
+  if (state.modelPlacement.preview || state.pendingMeshTranslations?.size) return null;
   const models: ModelIdentity[] = [];
   for (const [id, model] of state.models) {
+    // Loaded site-context layers are visual surroundings excluded from solar participation;
+    // adding or removing them must not invalidate saved-study fingerprinting or rebinding.
+    if (state.siteContextModels.has(id)) continue;
     // Storeless models still enter collectSources as shading geometry and lack source attestation, so fail closed.
     if (!model.ifcDataStore) return null;
     const hash = model.sourceContentHash;
@@ -40,7 +43,7 @@ function workspaceIdentity(state: ViewerState) {
     ]);
     models.push({ id, name: model.name, signature });
   }
-  if (!models.length) return null;
+  if (!models.length || models.length > MAX_MODELS) return null;
   models.sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
   const frame = placementFrameKey(state);
   const fingerprint = JSON.stringify([frame, models.map(({ id, signature }) => [id, signature])]);

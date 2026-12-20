@@ -65,6 +65,7 @@ export function Setup() {
   const {t,locale} = useTranslation();
   const site = useAnalysisHost(s=>s.site);
   const models = useViewerStore(s=>s.models);
+  const siteContextModels = useViewerStore(s=>s.siteContextModels);
   const selection = useViewerStore(s=>s.selectedEntityIds);
   const single = useViewerStore(s=>s.selectedEntityId);
   const selected = selection.size ? [...selection] : single == null ? [] : [single];
@@ -80,7 +81,7 @@ export function Setup() {
   const [month,setMonth] = useState(0);
   const [step,setStep] = useState(.5);
   const [minutes,setMinutes] = useState(10);
-  const participants = [...models].filter(([,m])=>m.ifcDataStore);
+  const participants = [...models].filter(([id,m])=>m.ifcDataStore && !siteContextModels.has(id));
   const ids = participants.map(([id])=>id).filter(id=>!ignored.includes(id));
   const validWeather = weather && site && weather.site===locationKey(site) ? weather : null;
   const monthName = new Intl.DateTimeFormat(locale,{month:'long', timeZone:'UTC'});

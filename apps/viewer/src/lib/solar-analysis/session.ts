@@ -5,7 +5,7 @@
 import { create } from 'zustand';
 import { useViewerStore } from '@/store';
 import { resolve as translate } from '@/i18n/registry';
-import { captureAnalysisStamp, isAnalysisStale, type AnalysisStamp } from '@/hooks/useAnalysisStaleness';
+import { analysisStampFrom, isAnalysisStale, type AnalysisStamp } from '@/hooks/useAnalysisStaleness';
 import { oneShotWorkerRun } from '../workers/one-shot-worker';
 import { collectSources } from './geometry';
 import { modelFingerprint } from './library';
@@ -91,9 +91,36 @@ export function clearStudy() {
   patch(defaults);
 }
 
-export function studyParticipants(models: ReturnType<typeof useViewerStore.getState>['models'], selected: string[]) {
-  const ids = selected.length ? [...new Set(selected)] : [...models.keys()];
+export function studyParticipants(
+  models: ReturnType<typeof useViewerStore.getState>['models'],
+  selected: string[],
+  siteContextModels?: ReadonlyMap<string, unknown>,
+) {
+  const ids = (selected.length ? [...new Set(selected)] : [...models.keys()])
+    .filter(id => !siteContextModels?.has(id));
   return { ids, names: ids.map(id => models.get(id)?.name ?? id) };
+}
+
+type SolarStampState = Pick<
+  ReturnType<typeof useViewerStore.getState>,
+  'mutationVersion' | 'geometryContentVersion' | 'models' | 'modelPlacement' | 'siteContextModels'
+>;
+
+function solarModelsOf(state: Pick<SolarStampState, 'models' | 'siteContextModels'>) {
+  if (!state.siteContextModels.size) return state.models;
+  const filtered = new Map(state.models);
+  for (const id of state.siteContextModels.keys()) filtered.delete(id);
+  return filtered;
+}
+
+/** Capture a placement-aware stamp for Solar Analysis excluding visual site-context layers. */
+export function captureSolarStamp(state: SolarStampState = useViewerStore.getState()): AnalysisStamp {
+  return analysisStampFrom({ ...state, models: solarModelsOf(state) }, true);
+}
+
+/** Check Solar Analysis staleness ignoring additions or removals of site-context layers. */
+export function isSolarStampStale(stamp: AnalysisStamp | null, state: SolarStampState = useViewerStore.getState()): boolean {
+  return isAnalysisStale(stamp, { ...state, models: solarModelsOf(state) });
 }
 
 export async function prepare(options: StudyOptions, selected: number[], models: string[], hash: string, empty: string) {
@@ -105,15 +132,15 @@ export async function prepare(options: StudyOptions, selected: number[], models:
     return;
   }
   let context: Coverage|undefined;
-  const stamp = captureAnalysisStamp(true);
+  const stamp = captureSolarStamp();
   const state = useViewerStore.getState();
-  const { ids, names } = studyParticipants(state.models, models);
+  const { ids, names } = studyParticipants(state.models, models, state.siteContextModels);
   const controller = new AbortController();
   running = controller;
   const signal = controller.signal;
   const site = useAnalysisHost.getState().site;
   let reviewedSnapshot = snapshot;
-  const valid = () => !signal.aborted && !isAnalysisStale(stamp, useViewerStore.getState()) &&
+  const valid = () => !signal.aborted && !isSolarStampStale(stamp, useViewerStore.getState()) &&
     useAnalysisHost.getState().site === site && current().weather === initialWeather &&
     current().snapshot === reviewedSnapshot;
   // Model maps also change as metadata and source hashes arrive. Only
@@ -124,7 +151,7 @@ export async function prepare(options: StudyOptions, selected: number[], models:
     patch({ error: translate('solarAnalysis.changes') });
   };
   const stopModels = useViewerStore.subscribe((s, prev) => {
-    if (s.models !== prev.models || s.modelPlacement !== prev.modelPlacement ||
+    if (s.models !== prev.models || s.siteContextModels !== prev.siteContextModels || s.modelPlacement !== prev.modelPlacement ||
         s.mutationVersion !== prev.mutationVersion || s.geometryContentVersion !== prev.geometryContentVersion) invalidate();
   });
   const stopSite = useAnalysisHost.subscribe(invalidate);

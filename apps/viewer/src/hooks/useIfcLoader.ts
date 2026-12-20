@@ -6,7 +6,7 @@
  * Load IFC files through format detection, WASM geometry streaming,
  * parsing, caching and optional server-side processing.
  */
-import { resetCityBatching, configureCityBatching } from '../utils/cityBatching.js';
+import { resetCityBatching, configureCityBatching, isTiledCity } from '../utils/cityBatching.js';
 import { gpuOnlyRequested, installGpuOnlyResidency } from '@/lib/geometry-backing/gpu-only-mode';
 import { useCallback, useEffect, useRef } from 'react';
 import { attachCapturedLoad } from '@/lib/error-reports/correlation';
@@ -638,7 +638,7 @@ export function useIfcLoader() {
       if (!pointCloudFormat && (headFormat === 'ifc' || headIsZip(headBuf))) {
         format = 'ifc';
         if (headFormat === 'ifc' && streamingFileOoc) earlyScout?.cancel(); // a streamed load was qualified without the prefix scout
-        else if (headFormat === 'ifc') earlyScout?.attach({ modelId, fileName: file.name, trace, isCurrent, onFirstAppend: (ms) => { firstAppendGeometryBatchMs ??= ms; }, onFirstVisible: (ms) => { firstVisibleGeometryMs ??= ms; } });
+        else if (headFormat === 'ifc') earlyScout?.attach({ tiledCity: isTiledCity(file.size, headBuf), modelId, fileName: file.name, trace, isCurrent, onFirstAppend: (ms) => { firstAppendGeometryBatchMs ??= ms; }, onFirstVisible: (ms) => { firstVisibleGeometryMs ??= ms; } });
         else { if (!await localAdmission.admit(file.size)) return; earlyScout?.cancel(); }
       } else { earlyScout?.cancel(); }
       const acquired: AcquiredBuffer = pointCloudFormat

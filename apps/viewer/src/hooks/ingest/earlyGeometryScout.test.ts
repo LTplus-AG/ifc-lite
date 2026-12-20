@@ -104,6 +104,35 @@ describe('beginEarlyGeometryScout', () => {
     scout.cancel();
   });
 
+  it('waits for tiled city admission and never dispatches a cancelled gigabyte scout (#14217)', async () => {
+    const jobs: number[] = [];
+    class WorkerProbe {
+      postMessage(message: { type: string; maxJobs: number }) {
+        if (message.type === 'prefix-scout') jobs.push(message.maxJobs);
+      }
+      terminate() {}
+    }
+    Object.defineProperty(globalThis, 'Worker', { value: WorkerProbe, configurable: true, writable: true });
+    const file = new File(['ISO-10303-21;'], 'city.ifc');
+    Object.defineProperty(file, 'size', { value: 1024 ** 3 });
+    const ctx = { modelId: 'city', fileName: file.name, trace: NOOP_LOAD_TRACE, isCurrent: () => true,
+      onFirstAppend() {}, onFirstVisible() {}, tiledCity: true };
+    const cancelled = startEarlyGeometryScout(file, 'primary', 'exact', false)!;
+    cancelled.cancel();
+    cancelled.attach(ctx);
+    const active = startEarlyGeometryScout(file, 'primary', 'exact', false)!;
+    try {
+      await new Promise(resolve => setTimeout(resolve, 10));
+      assert.deepEqual(jobs, []);
+      active.attach(ctx);
+      active.attach(ctx);
+      await new Promise(resolve => setTimeout(resolve, 10));
+      assert.deepEqual(jobs, [384]);
+    } finally {
+      active.cancel();
+    }
+  });
+
   it('increments primaryLoadEpoch on reset and clears pending authoritative flags', () => {
     const before = getPrimaryLoadEpoch();
     setAuthoritativeScoutReplacement(true);
@@ -205,7 +234,7 @@ describe('beginEarlyGeometryScout', () => {
       };
       const camera = {
         reset() {}, setSceneBounds() {}, setOrbitAnchorBounds() {}, setUp() {},
-        fitBoundsAdaptive() { position.x = 8; target.x = 1; },
+        fitBoundsAdaptive() { position.x = 8; target.x = 1; return { kind: 'compact' }; },
         getPosition: () => ({ ...position }), getTarget: () => ({ ...target }), getProjectionMode: () => 'perspective',
         getUp: () => ({ x: 0, y: 1, z: 0 }), getOrthoSize: () => 1,
         getSceneBounds: () => null, getOrbitAnchorBounds: () => null,

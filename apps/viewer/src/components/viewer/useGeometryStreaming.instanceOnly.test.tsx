@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { act, useRef, useState } from 'react';
 import { decodeInstancedShard, type MeshData, type CoordinateInfo } from '@ifc-lite/geometry';
 import { clearGlobalRefs, markGlobalRendererConfigured, setGlobalRendererRef } from '@/lib/renderer-ref.js';
-import { configureCityBatching, resetCityBatching } from '../../utils/cityBatching.js';
+import { configureCityBatching, fitStreamingBounds, resetCityBatching } from '../../utils/cityBatching.js';
 import type { Renderer } from '@ifc-lite/renderer';
 import { Camera } from '../../../../../packages/renderer/src/camera.js';
 import { appearanceInstanceScene } from '@/test/appearance-instance-scene.js';
@@ -315,4 +315,24 @@ it('Manhattan keeps spatial chunking for small models and restores it after a ti
     resetCityBatching(renderer);
   }
   assert.deepEqual(scene.getSpatialChunking(), { cellSize: 32 });
+});
+
+// #14217 The first six pieces in the Manhattan V2 prefix are flat water tiles.
+it('frames tiled surfaces from above and restores corridor fitting after replacement', async () => {
+  const { renderer, camera } = harness('exact');
+  const tile = 'IFCCARTESIANPOINTLIST3D(());IFCTRIANGULATEDFACESET();';
+  const head = new TextEncoder().encode('IFCMAPCONVERSION();' + tile.repeat(4)).buffer;
+  const water = { min: { x: -6000, y: 0, z: -12000 }, max: { x: 6000, y: 0, z: 12000 } };
+  Object.assign(renderer, { enableQuantizedBatches: async () => false });
+  configureCityBatching(renderer, 1024 ** 3, head);
+  try {
+    const geometry = [flat];
+    await step({ geometry, streaming: true });
+    fitStreamingBounds(renderer, water, 600);
+    assert.ok(camera.getPosition().y > 12000, 'a kilometre-scale plane must be seen from above');
+    assert.deepEqual(camera.getTarget(), { x: 0, y: 0, z: 0 });
+  } finally {
+    resetCityBatching(renderer);
+  }
+  assert.equal(fitStreamingBounds(renderer, water, 600), 'linear');
 });

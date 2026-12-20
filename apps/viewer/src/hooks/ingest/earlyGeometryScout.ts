@@ -17,6 +17,7 @@ import { resolveLoadTessellationTier } from '@/store/constants';
 import { serverUploadsEnabled } from '@/lib/processing-server';
 import { calculateMeshBounds, createCoordinateInfo } from '@/utils/localParsingUtils';
 import { clearSceneSupersedingReplays, reshapeSceneKeepingPresentInstanced } from '@/components/viewer/geometry-rebuild';
+import { fitStreamingBounds } from '@/utils/cityBatching.js';
 import { runGpuUpload } from '@/components/viewer/gpu-upload-guard';
 import { captureCameraFit, captureScoutCameraRestore, userMovedCamera } from '@/components/viewer/streamingBounds';
 import { invalidateLandXmlGpuOwnershipAfterSceneClear } from './landXmlGpuOwnership.js';
@@ -65,7 +66,7 @@ function tryDirectUploadScout(owner: object, meshes: MeshData[], coordinateInfo:
   const fittedBounds = { min: { ...bounds.min }, max: { ...bounds.max } };
   const restoreCamera = captureScoutCameraRestore(camera);
   camera.reset();
-  camera.fitBoundsAdaptive(fittedBounds, { viewportShortPx: canvasShort > 0 ? canvasShort : undefined });
+  fitStreamingBounds(renderer, fittedBounds, canvasShort);
   camera.setSceneBounds(fittedBounds);
   setDirectUploadedScout(owner, meshes, { bounds: fittedBounds, cameraSnapshot: captureCameraFit(camera) }, restoreCamera);
   renderer.clearCaches();
@@ -106,7 +107,8 @@ export function startEarlyGeometryScout(
 
   const owner = {};
   const { mergeLayers, geometryMode } = useViewerStore.getState();
-  const handle: PrefixScoutHandle = startPrefixGeometryScout(file, {
+  const launch = (tiledCity = false): PrefixScoutHandle => startPrefixGeometryScout(file, {
+    ...(tiledCity ? { maxJobs: 384 } : {}),
     mergeLayers,
     skipSmallCuts: geometryMode === 'fast',
     tessellationQuality: resolveLoadTessellationTier(file.size / (1024 * 1024), geometryMode) ?? null,
@@ -159,14 +161,26 @@ export function startEarlyGeometryScout(
     });
   };
 
-  void handle.promise.then((result) => {
-    if (superseded || !result || result.meshes.length === 0) return;
-    pendingResult = result;
-    tryPublish();
-  });
+  // For gigabyte inputs the existing header probe distinguishes tiled maps
+  // before we spend the scout budget. Smaller files start immediately.
+  let handle: PrefixScoutHandle | undefined;
+  function start(tiledCity = false) {
+    handle = launch(tiledCity);
+    void handle.promise.then((result) => {
+      if (superseded || !result || result.meshes.length === 0) return;
+      pendingResult = result;
+      tryPublish();
+    });
+  }
+  if (file.size < 1024 ** 3) start();
 
   return {
-    attach(ctx) { if (!superseded) { attached = ctx; tryPublish(); } },
+    attach(ctx) {
+      if (superseded) return;
+      attached = ctx;
+      if (!handle) start(ctx.tiledCity);
+      tryPublish();
+    },
     supersede(setGeometryResult) {
       const wasProvisional = provisionalActive || uploadedToGpu || mirroredToStore;
       const isCurrent = attached?.isCurrent() ?? false;
@@ -181,14 +195,14 @@ export function startEarlyGeometryScout(
       } else {
         mirroredToStore = false;
       }
-      handle.cancel();
+      handle?.cancel();
     },
     isProvisionalActive: () => provisionalActive,
     replaceWithAuthoritativeBatch(meshes, coordinateInfo, setGeometryResult) {
       superseded = true; pendingResult = null; provisionalActive = false; uploadedToGpu = false; mirroredToStore = false; authoritativeHandedOff = true;
       clearScoutSlotsForOwner(owner);
       setAuthoritativeScoutReplacement(true, owner);
-      handle.cancel();
+      handle?.cancel();
       let totalVertices = 0, totalTriangles = 0;
       for (let i = 0; i < meshes.length; i++) {
         totalVertices += meshVertexCount(meshes[i]);
@@ -212,12 +226,12 @@ export function startEarlyGeometryScout(
       const clearedGpu = clearGpuScoutOwnership(owner);
       const owned = clearedSlots || clearedGpu;
       if (!isCurrent && !owned) {
-        superseded = true; provisionalActive = false; uploadedToGpu = false; mirroredToStore = false; handle.cancel();
+        superseded = true; provisionalActive = false; uploadedToGpu = false; mirroredToStore = false; handle?.cancel();
         return;
       }
       if (!provisionalActive && !uploadedToGpu && !mirroredToStore && !owned) return;
       const hadStore = mirroredToStore;
-      superseded = true; provisionalActive = false; uploadedToGpu = false; mirroredToStore = false; handle.cancel();
+      superseded = true; provisionalActive = false; uploadedToGpu = false; mirroredToStore = false; handle?.cancel();
       if (mode !== 'shard-batch') setAuthoritativeScoutReplacement(false);
       if (preserveInstanced) {
         if (hadStore) {
@@ -247,7 +261,7 @@ export function startEarlyGeometryScout(
     cancel() {
       superseded = true; pendingResult = null;
       clearScoutSlotsForOwner(owner);
-      handle.cancel();
+      handle?.cancel();
     },
   };
 }

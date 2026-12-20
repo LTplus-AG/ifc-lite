@@ -23,6 +23,7 @@ interface ScoutFit {
 type RestoreScoutCamera = ReturnType<typeof captureScoutCameraRestore>;
 
 export interface EarlyScoutAttach {
+  tiledCity?: boolean;
   modelId: string;
   fileName: string;
   trace: LoadTrace;

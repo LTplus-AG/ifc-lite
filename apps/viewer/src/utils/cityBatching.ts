@@ -1,6 +1,7 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+import type { Bounds } from '../components/viewer/streamingBounds.js';
 import type { Renderer } from '@ifc-lite/renderer/core';
 import { getGlobalRenderer, isGlobalRendererConfigured, subscribeGlobalRenderer } from '../lib/renderer-ref.js';
 import { readPerfFlag } from '../lib/perf/flags.js';
@@ -18,7 +19,8 @@ const overrides = new WeakMap<Scene, ReturnType<ConfigurableScene['getSpatialChu
 // A bounded hint for editable, georeferenced tessellation exports. The early
 // scout can upload before the first React mesh effect. Choose the policy at
 // admission using the existing format probe, without reading more file bytes.
-function tiledExport(head: ArrayBuffer): boolean {
+export function isTiledCity(bytes: number, head: ArrayBuffer): boolean {
+  if (bytes < 1024 ** 3) return false;
   const sample = new TextDecoder().decode(new Uint8Array(head, 0, Math.min(head.byteLength, 4096))).toUpperCase();
   return sample.includes('IFCMAPCONVERSION(')
     && (sample.match(/IFCCARTESIANPOINTLIST3D\s*\(/g)?.length ?? 0) >= 4
@@ -40,7 +42,7 @@ export function resetCityBatching(renderer: Renderer | null | undefined): void {
 }
 
 export function configureCityBatching(renderer: Renderer | null, bytes: number, head: ArrayBuffer): void {
-  if (bytes < 1024 ** 3 || !tiledExport(head)
+  if (!isTiledCity(bytes, head)
     || readPerfFlag('chunks') !== undefined || readPerfFlag('quantized') !== undefined) return;
   if (renderer && isGlobalRendererConfigured(renderer)) {
     applyCityBatching(renderer);
@@ -67,3 +69,14 @@ function applyCityBatching(renderer: Renderer): void {
 }
 
 export function usesCityBatching(scene: Scene): scene is ConfigurableScene { return overrides.has(scene); }
+
+/** A flat tiled surface is a map. Fitting it as a long corridor puts the
+ * camera almost in the plane, often with every scout triangle off screen. */
+export function fitStreamingBounds(renderer: Renderer, bounds: Bounds, shortPx: number) {
+  const camera = renderer.getCamera();
+  if (usesCityBatching(renderer.getScene())) {
+    camera.fitToBounds(bounds.min, bounds.max);
+    return 'compact';
+  }
+  return camera.fitBoundsAdaptive(bounds, { viewportShortPx: shortPx > 0 ? shortPx : undefined }).kind;
+}

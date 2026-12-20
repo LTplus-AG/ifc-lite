@@ -1,7 +1,7 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
-import { usesCityBatching } from '../../utils/cityBatching.js';
+import { fitStreamingBounds, usesCityBatching } from '../../utils/cityBatching.js';
 import { completeAfterReleasedReplays, splitReleasedForReplay } from '@/lib/geometry-backing/released-scene-replay';
 import { flushPlacementGeometry } from '@/lib/model-placement/bounds-revision';
 /**
@@ -481,8 +481,7 @@ export function useGeometryStreaming(params: UseGeometryStreamingParams): void {
         const camera = renderer.getCamera(), canvas = renderer.getCanvas();
         const canvasShort = Math.min(canvas?.clientHeight ?? 0, canvas?.clientWidth ?? 0); // CSS px (#5383)
         geometryBoundsRef.current = unionBounds(directFit?.fitBounds ?? null, fitBounds);
-        const policy = camera.fitBoundsAdaptive(geometryBoundsRef.current, { viewportShortPx: canvasShort > 0 ? canvasShort : undefined });
-        lastFitPolicyKindRef.current = policy.kind;
+        lastFitPolicyKindRef.current = fitStreamingBounds(renderer, geometryBoundsRef.current, canvasShort);
         camera.setSceneBounds(unionBounds(directFit?.sceneBounds ?? null, sceneBoundsFull ?? fitBounds));
         camera.setOrbitAnchorBounds(robustEarly || directFit?.orbitAnchorBounds ? geometryBoundsRef.current : null);
         noteFinalFitBounds(geometryBoundsRef.current);

@@ -11,7 +11,7 @@
 use ifc_lite_core::slot;
 
 use super::jsval::JsVal;
-use super::source::Source;
+use super::pass::Pass;
 
 /// `conversionUnitSymbol`: the one implementation lives in core (EXPORT-STEP-20).
 pub(crate) use ifc_lite_core::project_units::symbols::conversion_unit_symbol;
@@ -68,17 +68,15 @@ pub(crate) fn normalize_map_unit_name(unit_name: &str) -> String {
 }
 
 /// `findLengthUnitReference`: the project's length unit whose name
-/// normalises to `preferred`, if any. `is_deleted` is the effective index's
-/// tombstone test.
-pub(crate) fn find_length_unit_reference(
-    preferred: &str,
-    src: &Source<'_>,
-    is_deleted: &dyn Fn(u32) -> bool,
-) -> Option<u32> {
+/// normalises to `preferred`, if any. The project is the first SOURCE record
+/// among the effective `IfcProject`s (`findSourceProjectLengthUnit`), so a
+/// deleted or retyped-away project names no unit.
+pub(crate) fn find_length_unit_reference(preferred: &str, pass: &Pass<'_, '_>) -> Option<u32> {
     if preferred.is_empty() {
         return None;
     }
-    let project = src.of_type("IFCPROJECT").first().copied()?;
+    let (src, is_deleted) = (pass.src, |id| pass.is_deleted(id));
+    let project = pass.of_type("IFCPROJECT").into_iter().find(|&id| src.has(id))?;
     let (_, attrs) = src.entity(project)?;
     let assignment = attrs.get(slot::IfcProject::UNITS_IN_CONTEXT.index())?.as_num()? as u32;
     if is_deleted(assignment) {

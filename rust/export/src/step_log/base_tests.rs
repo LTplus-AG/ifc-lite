@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 use super::*;
+use crate::step_log::overlay::Overlay;
 
 /// #5475: a reference property's base value is the referenced object's Name,
 /// else its Identification, else `#<id>`, read from slot 3
@@ -20,8 +21,8 @@ fn a_reference_property_reads_the_referenced_name() {
 #16=IFCRELDEFINESBYPROPERTIES('0Rel00000000000000016A',$,$,$,(#10),#15);\n\
 ENDSEC;\nEND-ISO-10303-21;\n";
     let src = Source::index(text.as_bytes());
-    let mut base = BaseSets::new(&src, &HashSet::from([10]));
-    let sets = base.psets(10);
+    let mut base = BaseSets::new(&src, "IFC4", &HashSet::from([10]));
+    let sets = base.psets(&Overlay::default(), 10);
     let values: Vec<(String, Value)> = sets[0].properties.iter().map(|p| (p.name.clone(), p.value.clone())).collect();
     assert_eq!(
         values,
@@ -62,10 +63,10 @@ fn check_exporter_budget_case(case: &serde_json::Value) {
     );
     let entities = expand_budget_ids(&case["entityIds"]);
     let src = Source::index(text.as_bytes());
-    let mut base = BaseSets::new(&src, &entities.iter().copied().collect());
+    let mut base = BaseSets::new(&src, "IFC4", &entities.iter().copied().collect());
     for &entity in &entities {
         let sets: Vec<(String, Vec<String>)> = base
-            .psets(entity)
+            .psets(&Overlay::default(), entity)
             .into_iter()
             .map(|set| {
                 let values = set.properties.iter().map(|p| p.value.as_str().unwrap_or("").to_string()).collect();
@@ -158,7 +159,7 @@ fn an_unrepresentable_quantity_value_is_dropped_not_zeroed() {
 #15=IFCRELDEFINESBYPROPERTIES('0Rel00000000000000015A',$,$,$,(#10),#14);\n\
 ENDSEC;\nEND-ISO-10303-21;\n";
     let src = Source::index(text.as_bytes());
-    let mut base = BaseSets::new(&src, &HashSet::from([10]));
+    let mut base = BaseSets::new(&src, "IFC4", &HashSet::from([10]));
     let sets = base.qsets(10);
     let got: Vec<(String, f64)> = sets[0].quantities.iter().map(|q| (q.name.clone(), q.value)).collect();
     assert_eq!(got, vec![("Unset".to_string(), 0.0), ("Ok".to_string(), 2.5)]);

@@ -22,9 +22,7 @@ import { POOL_STATE_HOVER, POOL_STATE_ISOLATED, POOL_STATE_USER_HIDDEN } from '.
 import { INSTANCE_COLOR_OFFSET, INSTANCE_FLAGS_OFFSET, INSTANCE_STRIDE_BYTES } from './instanced-render.js';
 import type { InstancedOccurrence, InstancedTemplateCpu, InstancedTemplateGPU } from './scene-instance-types.js';
 import { restoreInstancedAppearance, type SceneRecoveryHost } from './scene-device-recovery.js';
-import { createStaticGpuBuffer } from './gpu-static-upload.js';
-import { createInstancedRteDeltaStream } from './instanced-rte.js';
-import { interleaveTemplateVertices, type InstanceUploadHost } from './scene-instance-upload.js';
+import { stagePoolFallbackTemplates, type InstanceUploadHost, type StagedPoolFallback } from './scene-instance-upload.js';
 
 type Ids = ReadonlySet<number> | null | undefined;
 
@@ -348,36 +346,29 @@ export type PoolEngageHost = InstanceUploadHost & Pick<SceneRecoveryHost, 'insta
   instancedVisibilityDirty: boolean;
 };
 
-/**
- * Engage a requested pool once a load crosses its threshold
- * (`SceneInstancePool.wantsEngage`): seal open keyed slots (the global plan's
- * model-wide templates become exact-length ones, and no new slot opens: the
- * pool owns every record from here, its draw groups joining what the slots
- * joined), move the uploaded templates into the pool, then re-apply what the
- * per-template records carried. Hide/isolate becomes the pool's USER_HIDDEN
- * and ISOLATED bits, so the per-template hidden set is cleared before the
- * flags are re-written and the next visibility sync applies in full.
- */
 export function recoverGpuInstancePoolRejection(host: PoolEngageHost, device: GPUDevice): void {
   if (!host.instancePool.pool || (host.instancedDevice && host.instancedDevice !== device)) return;
+  let staged: StagedPoolFallback[];
+  try { staged = stagePoolFallbackTemplates(host, device); } catch (err) {
+    host.instancePool.disable(); host.refreshLiveInstancedTemplates();
+    console.error('[Scene] GPU instance pool fallback allocation failed; routing to device recovery:', err);
+    host.reportInstanceRecoveryFailure?.(err); return;
+  }
   host.instancePool.disable();
-  const ownedBase = new Set<GPUBuffer>();
-  for (let slot = 0; slot < host.instancedTemplates.length; slot++) {
-    const t = host.instancedTemplates[slot], cpu = host.instancedTemplateCpu[slot];
-    if (!t || !cpu || t.poolGroup === undefined) continue;
+  for (const s of staged) {
+    const t = host.instancedTemplates[s.slot]!;
     t.poolGroup = undefined;
-    if (ownedBase.has(t.vertexBuffer) && cpu.positions.length > 0 && cpu.indices.length > 0) {
-      t.vertexBuffer = createStaticGpuBuffer(device, new Uint8Array(interleaveTemplateVertices(cpu.positions, cpu.normals)), GPUBufferUsage.VERTEX);
-      t.indexBuffer = createStaticGpuBuffer(device, cpu.indices, GPUBufferUsage.INDEX);
-    } else ownedBase.add(t.vertexBuffer);
-    t.instanceBuffer = createStaticGpuBuffer(device, new Uint8Array(cpu.instanceData, 0, t.instanceCount * INSTANCE_STRIDE_BYTES), GPUBufferUsage.VERTEX);
-    t.rteDeltas = createInstancedRteDeltaStream(device, t.instanceCount);
+    if (s.vertexBuffer) { t.vertexBuffer = s.vertexBuffer; t.indexBuffer = s.indexBuffer!; }
+    destroyTemplateBuffer(t.instanceBuffer); destroyTemplateBuffer(t.rteDeltas.buffer);
+    t.instanceBuffer = s.instanceBuffer; t.rteDeltas = s.rteDeltas;
   }
   for (const list of host.instancedEntityMap.values()) for (const loc of list) loc.poolIndex = undefined;
   restoreInstancedAppearance(host, device); host.instancedVisibilityDirty = true;
-  host.refreshLiveInstancedTemplates(); host.requestRenderAfterInstanceRecovery?.();
+  host.refreshLiveInstancedTemplates(); host.completeDeferredInstancedCpuRelease?.();
+  host.requestRenderAfterInstanceRecovery?.();
 }
 
+/** Engage a requested pool once a load crosses `minOccurrences`: seal open keyed slots, move templates into the pool, and re-apply appearance/visibility. */
 export function engageGpuInstancePool(host: PoolEngageHost, device: GPUDevice): void {
   // Every live occurrence must fit the pool's tables: one left out would stop drawing once passes take the pool path.
   const limits = device.limits, fits = limits ? Math.floor(Math.min(limits.maxBufferSize, limits.maxStorageBufferBindingSize) / INSTANCE_STRIDE_BYTES) : Infinity;

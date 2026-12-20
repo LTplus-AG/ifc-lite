@@ -241,13 +241,19 @@ export function computeAllSparseJobAffinities(
     if (rm === row) {
       if (extractStepAttrBounds(bytes, 0, bounds, len)) {
         const repMapId = parseSingleStepRef(bytes, bounds[0], bounds[1]);
-        if (repMapId !== 0) mappedToRepMap.set(fileIds[row], repMapId);
+        if (repMapId !== 0) {
+          const mappedId = fileIds[row];
+          if (!mappedToRepMap.has(mappedId) && mappedToRepMap.size + shapeOwners.length + pdsOwners.length + 1 > maxRelationshipPairs) {
+            return null;
+          }
+          mappedToRepMap.set(mappedId, repMapId);
+        }
       }
       im++;
     } else if (rs === row) {
       if (extractStepAttrBounds(bytes, 3, bounds, len)) {
         parseStepRefList(bytes, bounds[0], bounds[1], refs);
-        if (shapeOwners.length + pdsOwners.length + refs.length > maxRelationshipPairs) return null;
+        if (mappedToRepMap.size + shapeOwners.length + pdsOwners.length + refs.length > maxRelationshipPairs) return null;
         const owner = fileIds[row];
         for (let j = 0; j < refs.length; j++) { shapeOwners.push(owner); shapeItems.push(refs[j]); }
       }
@@ -255,7 +261,7 @@ export function computeAllSparseJobAffinities(
     } else if (rp === row) {
       if (extractStepAttrBounds(bytes, 2, bounds, len)) {
         parseStepRefList(bytes, bounds[0], bounds[1], refs);
-        if (shapeOwners.length + pdsOwners.length + refs.length > maxRelationshipPairs) return null;
+        if (mappedToRepMap.size + shapeOwners.length + pdsOwners.length + refs.length > maxRelationshipPairs) return null;
         const owner = fileIds[row];
         for (let j = 0; j < refs.length; j++) { pdsOwners.push(owner); pdsReps.push(refs[j]); }
       }

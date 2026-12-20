@@ -1098,4 +1098,53 @@ describe('processParallel file-backed OOC fallback ordering and hung-job range r
     expect(sent[3]).toEqual({ worker: 0, firstId: 1636, count: 64 });
     expect(drained).toBe(1);
   });
+
+  it('caps hung-worker 3-slice replay at <=2 in flight, preserves order & maxBatchJobs, defers worker stream-end, and survives chained recovery', () => {
+    const dispatched: Array<{ worker: number; count: number; firstId: number; maxBatchJobs?: number }> = [];
+    const workerEnds: number[] = [];
+    const queue = createSparseLocalityQueue(
+      2,
+      (worker, sub, maxBatchJobs) => {
+        dispatched.push({ worker, count: sub.length / 3, firstId: sub[0], maxBatchJobs });
+      },
+      () => {},
+      undefined,
+      (worker) => { workerEnds.push(worker); },
+    );
+    expect(typeof queue.enqueueReplay).toBe('function');
+    expect(typeof queue.deferWorkerStreamEnd).toBe('function');
+
+    // Simulate a 32-job hang inside the first of two 512-job slices -> recovery plan has 3 slices: 32 (maxBatchJobs=1), 480, 512.
+    queue.resetWorkerInFlight(0);
+    queue.enqueueReplay(0, makeJobs(32, 1), 1);
+    queue.enqueueReplay(0, makeJobs(480, 33));
+    queue.enqueueReplay(0, makeJobs(512, 513));
+    // Must strictly enforce <=2 in flight (512 stays queued!).
+    expect(dispatched).toEqual([
+      { worker: 0, count: 32, firstId: 1, maxBatchJobs: 1 },
+      { worker: 0, count: 480, firstId: 33, maxBatchJobs: undefined },
+    ]);
+    // If stream-end had already been sent globally, worker 0's stream-end must defer until slice 3 (512) dispatches.
+    expect(queue.deferWorkerStreamEnd(0)).toBe(true);
+    expect(workerEnds).toEqual([]);
+
+    // Chained second hang on the replacement BEFORE 512 left the queue: new recovery plan [16 (maxBatchJobs=1), 480]
+    // runs ahead of the still-queued 512 slice without dropping or reordering 512.
+    queue.resetWorkerInFlight(0);
+    queue.enqueueReplay(0, makeJobs(16, 17), 1);
+    queue.enqueueReplay(0, makeJobs(480, 33));
+    expect(queue.deferWorkerStreamEnd(0)).toBe(true);
+    expect(dispatched.length).toBe(4);
+    expect(dispatched.slice(2)).toEqual([
+      { worker: 0, count: 16, firstId: 17, maxBatchJobs: 1 },
+      { worker: 0, count: 480, firstId: 33, maxBatchJobs: undefined },
+    ]);
+    expect(workerEnds).toEqual([]);
+
+    // Completing the first slice pops the preserved 512 slice and immediately releases deferred worker stream-end.
+    queue.onSliceDone(0);
+    expect(dispatched.length).toBe(5);
+    expect(dispatched[4]).toEqual({ worker: 0, count: 512, firstId: 513, maxBatchJobs: undefined });
+    expect(workerEnds).toEqual([0]);
+  });
 });

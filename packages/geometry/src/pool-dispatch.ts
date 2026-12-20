@@ -186,9 +186,17 @@ export function createPoolDispatch(host: DispatchHost) {
   }
 
   function ensureSparseWorkQueue(): SparseLocalityWorkQueue {
-    return (sparseWorkQueue ??= createSparseLocalityQueue(workers.length, postChunk, sendStreamEnd, (err) => {
-      host.fail(new Error(`Failed to dispatch jobs chunk: ${err instanceof Error ? err.message : String(err)}`), true);
-    }));
+    return (sparseWorkQueue ??= createSparseLocalityQueue(
+      workers.length,
+      postChunk,
+      sendStreamEnd,
+      (err) => {
+        host.fail(new Error(`Failed to dispatch jobs chunk: ${err instanceof Error ? err.message : String(err)}`), true);
+      },
+      (workerIndex) => {
+        if (endSentToWorkers) workers[workerIndex]?.postMessage({ type: 'stream-end' });
+      },
+    ));
   }
 
   /** Record a slice in the ledger, then transfer it to worker `i` (#4884). */

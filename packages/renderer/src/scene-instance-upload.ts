@@ -39,6 +39,8 @@ export interface InstanceUploadHost {
   instancePool: SceneInstancePool;
   bumpPickGeometryRevision?(): void;
   requestRenderAfterInstanceRecovery?(): void;
+  reportInstanceRecoveryFailure?(error: unknown): void;
+  completeDeferredInstancedCpuRelease?(): void;
 }
 
 /** Ids whose selection or colour override predates occurrences an upload added. */
@@ -215,5 +217,55 @@ export function registerInstancedOccurrences(
       foldOccurrenceWorldBox(template, w);
       if (poolRadii) poolRadii[i] = occurrenceSphereRadius(w, t.canonicalAnchors, i);
     }
+  }
+}
+
+export interface StagedPoolFallback {
+  slot: number;
+  vertexBuffer?: GPUBuffer;
+  indexBuffer?: GPUBuffer;
+  instanceBuffer: GPUBuffer;
+  rteDeltas: InstancedRteDeltaStream;
+}
+
+/**
+ * Atomically stage per-template GPU buffers needed to exit a rejected GPU
+ * instance pool without mutating live templates or leaking partial allocations.
+ */
+export function stagePoolFallbackTemplates(host: InstanceUploadHost, device: GPUDevice): StagedPoolFallback[] {
+  const ownedBase = new Set<GPUBuffer>();
+  for (const t of host.instancedTemplates) {
+    if (t && t.poolGroup === undefined) ownedBase.add(t.vertexBuffer);
+  }
+  const allocated: GPUBuffer[] = [];
+  const staged: StagedPoolFallback[] = [];
+  try {
+    for (let slot = 0; slot < host.instancedTemplates.length; slot++) {
+      const t = host.instancedTemplates[slot], cpu = host.instancedTemplateCpu[slot];
+      if (!t || t.poolGroup === undefined) continue;
+      if (!cpu) throw new Error('Missing CPU template state during GPU instance pool fallback');
+      let vertexBuffer: GPUBuffer | undefined;
+      let indexBuffer: GPUBuffer | undefined;
+      if (ownedBase.has(t.vertexBuffer)) {
+        if (cpu.positions.length === 0 || cpu.indices.length === 0) {
+          throw new Error('Template vertex geometry was released before decoupling shared GPU buffers');
+        }
+        vertexBuffer = createStaticGpuBuffer(device, new Uint8Array(interleaveTemplateVertices(cpu.positions, cpu.normals)), GPUBufferUsage.VERTEX);
+        allocated.push(vertexBuffer);
+        indexBuffer = createStaticGpuBuffer(device, cpu.indices, GPUBufferUsage.INDEX);
+        allocated.push(indexBuffer);
+      } else {
+        ownedBase.add(t.vertexBuffer);
+      }
+      const instanceBuffer = createStaticGpuBuffer(device, new Uint8Array(cpu.instanceData, 0, t.instanceCount * INSTANCE_STRIDE_BYTES), GPUBufferUsage.VERTEX);
+      allocated.push(instanceBuffer);
+      const rteDeltas = createInstancedRteDeltaStream(device, t.instanceCount);
+      allocated.push(rteDeltas.buffer);
+      staged.push({ slot, vertexBuffer, indexBuffer, instanceBuffer, rteDeltas });
+    }
+    return staged;
+  } catch (err) {
+    for (const buf of allocated) buf.destroy();
+    throw err;
   }
 }

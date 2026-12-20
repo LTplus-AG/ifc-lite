@@ -580,5 +580,21 @@ describe('runSparsePrepass', () => {
     const rawSource = { read: (o: number, l: number) => rawBytes.subarray(o, o + l) };
     expect(mod.computeAllSparseJobAffinities(rawSource, ids, starts, lengths, mappedRows, shapeRows, pdsRows, jobRows, 1024, { maxRelationshipPairs: 2 })).toBeNull();
     expect(mod.computeAllSparseJobAffinities(rawSource, ids, starts, lengths, mappedRows, shapeRows, pdsRows, jobRows, 1024, { maxScratchBytes: 16 })).toBeNull();
+
+    // Mapped-item table entries count toward maxRelationshipPairs even when downstream shape/PDS pairs alone stay under budget.
+    const mappedOnlyRecs = [
+      { id: 1, text: '#1=IFCMAPPEDITEM(#10,#100);\n', cls: 0x02, type: 'IFCMAPPEDITEM' },
+      { id: 2, text: '#2=IFCMAPPEDITEM(#11,#100);\n', cls: 0x02, type: 'IFCMAPPEDITEM' },
+      { id: 3, text: '#3=IFCMAPPEDITEM(#12,#100);\n', cls: 0x02, type: 'IFCMAPPEDITEM' },
+      { id: 20, text: "#20=IFCSHAPEREPRESENTATION(#5,'Body','MappedRepresentation',(#1));\n", cls: 0x02, type: 'IFCSHAPEREPRESENTATION' },
+      { id: 30, text: '#30=IFCPRODUCTDEFINITIONSHAPE($,$,(#20));\n', cls: 0x02, type: 'IFCPRODUCTDEFINITIONSHAPE' },
+      { id: 40, text: "#40=IFCFURNISHINGELEMENT('g',$,'A',$,$,#9,#30,$);\n", cls: 0x80, type: 'IFCFURNISHINGELEMENT' },
+    ];
+    const smallFix = buildSourceAndIndex('ISO-10303-21;\nDATA;\n', mappedOnlyRecs);
+    const smallBytes = new Uint8Array(smallFix.source);
+    const smallSource = { read: (o: number, l: number) => smallBytes.subarray(o, o + l) };
+    // 3 mapped items + 1 shape pair + 1 PDS pair = 5 total entries (only 2 downstream shape/PDS pairs).
+    expect(mod.computeAllSparseJobAffinities(smallSource, smallFix.fileIds, smallFix.fileStarts, smallFix.fileLengths, [0, 1, 2], [3], [4], [5], 0, { maxRelationshipPairs: 4 })).toBeNull();
+    expect(mod.computeAllSparseJobAffinities(smallSource, smallFix.fileIds, smallFix.fileStarts, smallFix.fileLengths, [0, 1, 2], [3], [4], [5], 0, { maxRelationshipPairs: 5 })).not.toBeNull();
   });
 });

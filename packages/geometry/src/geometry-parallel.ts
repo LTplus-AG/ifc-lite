@@ -570,12 +570,13 @@ async function* runPool(
       dispatchWorkerShardScans(workers, sourceTotalBytes, fileSource, sharedBuffer, Boolean(sparse), sourceSessionId));
   }
   if (aborted) return;
+  let recoveringWorker = -1;
   stopHungJobMonitor = startHungJobMonitor({
     workers, ledger, makeWorker: makeGeometryWorker,
-    installHandlers: (w, idx) => { dispatch.sparseQueue?.resetWorkerInFlight(idx); installWorkerHandlers(w, idx); },
+    installHandlers: (w, idx) => { recoveringWorker = idx; dispatch.sparseQueue?.resetWorkerInFlight(idx); installWorkerHandlers(w, idx); },
     replaySetup: (w) => setupLog.replayTo(w),
-    postChunk: (idx, sub, maxBatchJobs) => { dispatch.sparseQueue?.noteExternalDispatch(idx); dispatch.postChunk(idx, sub, maxBatchJobs); },
-    streamEndSent: () => dispatch.ended,
+    postChunk: (idx, sub, maxBatchJobs) => dispatch.sparseQueue ? dispatch.sparseQueue.enqueueReplay(idx, sub, maxBatchJobs) : dispatch.postChunk(idx, sub, maxBatchJobs),
+    streamEndSent: () => dispatch.ended && !(recoveringWorker >= 0 && dispatch.sparseQueue?.deferWorkerStreamEnd(recoveringWorker)),
     terminate: terminateWorkerQuietly, source: source ? new Uint8Array(source) : new Uint8Array(0),
     readJobRange: (start, end) => readJobRangeFromSource(hungReadSource, start, end),
     skipped: skippedHungElements,

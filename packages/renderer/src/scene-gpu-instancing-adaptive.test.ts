@@ -392,6 +392,7 @@ describe('GPU instance pool sizing', () => {
     assert.ok(scene.getGpuInstancePool() === null, 'rejected pool must be disabled and destroyed');
     assert.ok(recoveredRedraws >= 1, 'recovery must request a redraw');
     const templates = (scene as unknown as Internals).instancedTemplates;
+    const cpu = (scene as unknown as { instancedTemplateCpu: Array<{ positions: Float32Array; indices: Uint32Array } | undefined> }).instancedTemplateCpu;
     const t0 = templates[0]!, t1 = templates[1]!;
     assert.equal((t0 as unknown as { poolGroup?: number }).poolGroup, undefined);
     assert.equal((t1 as unknown as { poolGroup?: number }).poolGroup, undefined);
@@ -400,11 +401,68 @@ describe('GPU instance pool sizing', () => {
     assert.equal(t0.instanceBuffer.destroyed, false);
     assert.equal(t1.instanceBuffer.destroyed, false);
     assert.notEqual(t0.vertexBuffer, t1.vertexBuffer, 'shared base mesh must be unshared for independent per-template lifecycle');
+    assert.equal(cpu[0]!.positions.length, 0, 'deferred CPU geometry release must finish on template 0 after successful fallback');
+    assert.equal(cpu[1]!.positions.length, 0, 'deferred CPU geometry release must finish on template 1 after successful fallback');
 
     // Subsequent loads on the same rejected device stay on the per-template path.
     scene.clear();
     scene.setGpuInstancing(true, 2);
     scene.addInstancedShard(rejectingDevice, shard(4, 300), 0);
     assert.ok(scene.getGpuInstancePool() === null, 'previously rejected device must not re-engage broken pool');
+  });
+
+  it('keeps templates uncorrupted, cleans up staged allocations, preserves shared base meshes on model removal, and routes to device recovery when fallback allocation fails', async () => {
+    const recoveryFailures: unknown[] = [];
+    const scene = new Scene(() => {}, undefined, (err) => { recoveryFailures.push(err); });
+    const { device: base, buffers } = device();
+    let inComputeScope = false;
+    let resolveComputeScope!: (err: GPUError | null) => void;
+    let failOnCreateCount = -1;
+    let createCallsAfterScope = 0;
+    const failingDevice = Object.assign(Object.create(base), {
+      createComputePipeline: () => { inComputeScope = true; return {}; },
+      popErrorScope: () => {
+        if (!inComputeScope) return Promise.resolve(null);
+        inComputeScope = false;
+        return new Promise<GPUError | null>((resolve) => { resolveComputeScope = resolve; });
+      },
+      createBuffer: (desc: GPUBufferDescriptor) => {
+        if (failOnCreateCount > 0) {
+          createCallsAfterScope++;
+          if (createCallsAfterScope === failOnCreateCount) throw new Error('simulated OOM on 3rd fallback buffer');
+        }
+        return base.createBuffer(desc);
+      },
+    }) as GPUDevice;
+    scene.setGpuInstancing(true, 6);
+    // Two models sharing byte-identical geometry merge into one pool draw group (shared vertexBuffer).
+    scene.addInstancedShard(failingDevice, shard(4, 100), 0);
+    scene.addInstancedShard(failingDevice, shard(4, 200), 1);
+    assert.ok(scene.getGpuInstancePool(), 'pool engaged across model 0 and model 1');
+    scene.releaseInstancedCpuGeometry();
+
+    const buffersBeforeFallback = buffers.length;
+    // Fail on the 3rd fallback allocation (after template 0's instanceBuffer + rteDeltas succeed).
+    failOnCreateCount = 3;
+    resolveComputeScope({ message: 'simulated compute pipeline rejection' } as GPUError);
+    await new Promise((r) => setTimeout(r, 10));
+    failOnCreateCount = -1;
+
+    assert.equal(recoveryFailures.length, 1, 'unrecoverable fallback allocation failure must route to device recovery');
+    assert.ok(scene.getGpuInstancePool() === null, 'broken pool must be disabled');
+    assert.equal(scene.getInstancedTemplates().length, 0, 'unrecovered stand-in templates must not enter conventional live draw list');
+    // Every buffer allocated during failed staging must be destroyed (zero GPU leak).
+    const stagedBuffers = buffers.slice(buffersBeforeFallback);
+    assert.equal(stagedBuffers.length, 2, 'two buffers were staged before the 3rd threw');
+    for (const buf of stagedBuffers) assert.equal(buf.destroyed, true, 'staged buffer must be destroyed on rollback');
+
+    // Deferred CPU vertices remain intact so device recovery can rebuild without losing geometry.
+    const cpu = (scene as unknown as { instancedTemplateCpu: Array<{ positions: Float32Array } | undefined> }).instancedTemplateCpu;
+    assert.ok(cpu[0]!.positions.length > 0 && cpu[1]!.positions.length > 0, 'failed fallback must keep CPU vertices intact for device recovery');
+
+    // Removing model 0 must NOT destroy model 1's shared vertex buffer.
+    const t1Before = (scene as unknown as Internals).instancedTemplates[1]!;
+    scene.removeInstancedTemplatesForModel(0);
+    assert.equal(t1Before.vertexBuffer.destroyed, false, 'removing model 0 must preserve surviving model 1 shared vertexBuffer');
   });
 });

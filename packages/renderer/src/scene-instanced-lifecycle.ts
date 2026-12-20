@@ -81,7 +81,9 @@ export function removeInstancedTemplatesForModelIn(scene: Scene, bridge: SceneIn
   for (let i = 0; i < scene.instancedTemplates.length; i++) {
     const t = scene.instancedTemplates[i];
     if (!t || t.modelIndex !== modelIndex) continue;
-    destroyInstancedTemplateGpu(t, scene.instancePool.removeTemplate(i, t.instanceCount)); // keeps a base mesh other pool group members draw
+    const destroyGeometry = scene.instancePool.removeTemplate(i, t.instanceCount)
+      && !scene.instancedTemplates.some((other, j) => j !== i && other !== undefined && other.vertexBuffer === t.vertexBuffer);
+    destroyInstancedTemplateGpu(t, destroyGeometry); // keeps a base mesh other templates draw
     scene.instancedTemplates[i] = undefined;
     scene.instancedTemplateCpu[i] = undefined;
     freed.add(i);

@@ -126,6 +126,24 @@ describe('parameter values as properties (ifcx-param#34)', () => {
     }
   });
 
+  it('#14287 preserves stored values without typing them from misplaced or noncanonical definitions', async () => {
+    const noncanonical = ' ' + DEFINITION;
+    const digest = `sha256-${createHash('sha256').update(noncanonical).digest('hex')}`;
+    const misplaced = scene({ [value('length')]: 2 }, {}, { embed: false });
+    misplaced.push({ path: 'orphan', attributes: { 'ifcxparam::definition': DEFINITION } });
+    const invalid = scene({ [value('length')]: 2 }, {}, { embed: false, ref: { ...REF, digest } });
+    invalid[0].children = { ...invalid[0].children, [`definition:${digest.slice(7)}`]: 'doc' };
+    invalid.push({ path: 'doc', attributes: { 'ifcxparam::definition': noncanonical } });
+    for (const nodes of [misplaced, invalid]) {
+      const source = buffer(file(nodes));
+      const layer = { name: 'valves.ifcx', buffer: source };
+      for (const model of [await parseIfcx(source), await parseFederatedIfcx([layer])]) {
+        const { length } = params(model, 'valve');
+        assert.deepEqual([length.value, length.type, length.dataType], [2, PropertyValueType.Real, undefined]);
+      }
+    }
+  });
+
   it('reads only the inputs of the pinned definition', async () => {
     const r = await parseIfcx(buffer(file(scene({ [value('length')]: 2, 'ifcxparam::value::org.example::air.other::length': 9 }))));
     assert.deepEqual(values(r, 'type'), { length: 2 });

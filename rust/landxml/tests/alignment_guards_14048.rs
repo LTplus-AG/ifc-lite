@@ -301,16 +301,55 @@ fn issue_14104_authored_back_survives_an_exact_match_on_the_next_span() {
     assert_eq!(hits.len(), 2, "{hits:?}");
     assert_eq!(hits[0], 10.0);
     assert!((hits[1] - 20.0005).abs() < 1e-6);
-    assert_eq!(alignment.probe_at_station(back, 0.0).unwrap_err().code, "LXMLA205");
-    assert_eq!(alignment.probes_at_station(back, 0.0, 1).unwrap_err().code, "LXMLA230");
+    assert_eq!(
+        alignment.probe_at_station(back, 0.0).expect_err("ambiguous").code,
+        "LXMLA205"
+    );
+    assert_eq!(
+        alignment.probes_at_station(back, 0.0, 1).expect_err("cap").code,
+        "LXMLA230"
+    );
 
     // Without the explicit label the first span only matches by slack.
     alignment.station_equations[0].sta_back = None;
-    assert_eq!(alignment.distances_for_station(back).unwrap(), &hits[1..]);
+    assert_eq!(
+        alignment.distances_for_station(back).expect("unambiguous"),
+        &hits[1..]
+    );
     // With identical labels on both sides the boundary still counts once.
     alignment.station_equations[0].sta_back = Some(back);
     alignment.station_equations[0].sta_ahead = back;
-    assert_eq!(alignment.distances_for_station(back).unwrap(), vec![10.0]);
+    assert_eq!(
+        alignment.distances_for_station(back).expect("shared point"),
+        vec![10.0]
+    );
+
+    // On the other side of the tolerance window the label is still
+    // displayed at the equation, not at a point 0.5 mm before it.
+    alignment.station_equations[0].sta_back = Some(1e9 + 9.9995);
+    alignment.station_equations[0].sta_ahead = 2e9;
+    assert_eq!(
+        alignment.distances_for_station(1e9 + 9.9995).expect("boundary"),
+        vec![10.0]
+    );
+}
+
+#[test]
+fn issue_14104_authored_back_preserves_a_distinct_interior_match() {
+    // A large display origin permits a label discrepancy wider than the
+    // internal boundary window. The preceding span actually shows it too.
+    let mut alignment = line_alignment(0.0, 100.0, equation(0.0, 1e9));
+    let mut reset = equation(10.0, 0.0);
+    reset.source_id = id("eq:2");
+    let back = 1e9 + 9.9995;
+    reset.sta_back = Some(back);
+    alignment.station_equations.push(reset);
+    let hits = alignment.distances_for_station(back).expect("two matches");
+    assert_eq!(hits, vec![back - 1e9, 10.0]);
+    for distance in hits {
+        let mapping = alignment.station_at_distance(distance).expect("round trip");
+        assert_eq!(mapping.displayed_back, back);
+    }
 }
 
 #[test]
@@ -321,8 +360,14 @@ fn issue_14104_intermediate_display_overflow_is_refused_without_a_back_label() {
     alignment.station_equations.push(reset);
     // The reset leaves a finite trailing span but cannot repair the
     // overflowing display axis on the preceding span.
-    assert_eq!(alignment.station_at_distance(8.5e307).unwrap_err().code, "LXMLA228");
-    assert_eq!(alignment.distances_for_station(0.0).unwrap_err().code, "LXMLA228");
+    assert_eq!(
+        alignment.station_at_distance(8.5e307).expect_err("overflow").code,
+        "LXMLA228"
+    );
+    assert_eq!(
+        alignment.distances_for_station(0.0).expect_err("overflow").code,
+        "LXMLA228"
+    );
     alignment.station_equations[0].sta_ahead = 8e307;
     let mapping = alignment.station_at_distance(8.5e307).expect("finite span");
     assert_eq!(mapping.displayed_ahead, 8e307 + 8.5e307);

@@ -16,6 +16,7 @@ import { decodeUtf8 } from './bytes.js';
 import { limit, type ReaderIssueCode } from './limits.js';
 import { UrlPolicyError } from './url-policy.js';
 import { detectContentKind } from './content/decode.js';
+import { createImplicitSelectionBudget } from './implicit-subtree.js';
 import { traverseImplicitRoot } from './implicit.js';
 
 /** Where a selected content came from. */
@@ -175,6 +176,7 @@ export class Traverser {
   private readonly target: number;
   private readonly maxNodes: number;
   private readonly maxDepth: number;
+  private readonly implicitBudget = createImplicitSelectionBudget();
   private georefChecked = false;
 
   constructor(private readonly fetcher: BudgetedFetcher, private readonly query: PreparedRegion, options: TraversalOptions = {}) {
@@ -273,7 +275,7 @@ export class Traverser {
         {
           fetcher: this.fetcher, query: this.query, target: this.target, maxNodes: this.maxNodes, maxDepth: this.maxDepth,
           getNodesVisited: () => this.nodesVisited, incNodesVisited: () => { this.nodesVisited++; },
-          issues: this.issues, pending: this.pending,
+          issues: this.issues, pending: this.pending, selectionBudget: this.implicitBudget,
           onTruncate: (reason) => { this.truncationReason ??= reason; }, isTruncated: () => this.truncationReason !== undefined,
           resolveChildUrl: (uri, base) => this.childUrl(uri, base),
         },

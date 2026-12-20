@@ -313,3 +313,37 @@ export async function decodeSubtree(
     childSubtreeAvailability: decodeAvailability(json.childSubtreeAvailability, views, childSubtreeCount, 'childSubtreeAvailability'),
   };
 }
+
+export const MAX_IMPLICIT_SELECTED_CONTENTS = 4_096;
+export const MAX_IMPLICIT_PENDING_URLS = 4_096;
+export const MAX_IMPLICIT_URI_BYTES = 2 * 1024 * 1024;
+export const MAX_IMPLICIT_EXPANSION_ATTEMPTS = 8_192;
+export const MAX_IMPLICIT_DIAGNOSTICS = 256;
+
+export interface ImplicitSelectionBudget {
+  readonly maxSelected: number;
+  readonly maxPending: number;
+  readonly maxUriBytes: number;
+  readonly maxAttempts: number;
+  readonly maxDiagnostics: number;
+  selectedCount: number;
+  uriBytes: number;
+  attempts: number;
+  diagnostics: number;
+  truncated: boolean;
+}
+
+export function createImplicitSelectionBudget(): ImplicitSelectionBudget {
+  return {
+    maxSelected: MAX_IMPLICIT_SELECTED_CONTENTS,
+    maxPending: MAX_IMPLICIT_PENDING_URLS,
+    maxUriBytes: MAX_IMPLICIT_URI_BYTES,
+    maxAttempts: MAX_IMPLICIT_EXPANSION_ATTEMPTS,
+    maxDiagnostics: MAX_IMPLICIT_DIAGNOSTICS,
+    selectedCount: 0,
+    uriBytes: 0,
+    attempts: 0,
+    diagnostics: 0,
+    truncated: false,
+  };
+}

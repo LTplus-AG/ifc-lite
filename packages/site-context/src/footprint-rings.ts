@@ -287,8 +287,12 @@ export function extractMeshBoundaryPolygons(
     const [hx, hy] = hole[0];
     let best: { ring: Ring2D; area: number; holes: Ring2D[] } | null = null;
     for (const ext of exteriors) {
-      if (hx < ext.minX || hx > ext.maxX || hy < ext.minY || hy > ext.maxY) continue;
       if (++containmentWork > MAX_BOUNDARY_CONTAINMENT_CHECKS) {
+        throw new Error(`Footprint boundary hole-assignment exceeds finite work budget (${MAX_BOUNDARY_CONTAINMENT_CHECKS})`);
+      }
+      if (hx < ext.minX || hx > ext.maxX || hy < ext.minY || hy > ext.maxY) continue;
+      containmentWork += ext.ring.length;
+      if (containmentWork > MAX_BOUNDARY_CONTAINMENT_CHECKS) {
         throw new Error(`Footprint boundary hole-assignment exceeds finite work budget (${MAX_BOUNDARY_CONTAINMENT_CHECKS})`);
       }
       if (pointInRing(hole[0], ext.ring) && (!best || ext.area < best.area)) best = ext;

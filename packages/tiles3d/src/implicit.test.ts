@@ -308,5 +308,93 @@ describe('3D Tiles 1.1 implicit tiling', () => {
     expect(capped.truncation?.reason).toBe('nodes');
     expect(capped.selected.length).toBeLessThanOrEqual(4_096);
     expect(capped.truncation?.pendingUrls.length).toBeGreaterThan(0);
+
+    // Sibling implicit roots and subsequent external Traverser.run() rounds share one selection/URI budget.
+    const { Traverser } = await import('./traverse.js');
+    const siblingRoot = (prefix: string) => ({
+      boundingVolume: { region: ROOT_REGION },
+      geometricError: 100,
+      refine: 'ADD',
+      contents: Array.from({ length: 600 }, (_, i) => ({ uri: `${prefix}-${i}/{level}/{x}/{y}.glb` })),
+      implicitTiling: { subdivisionScheme: 'QUADTREE', subtreeLevels: 2, availableLevels: 2, subtrees: { uri: `s-${prefix}/{level}/{x}/{y}.json` } },
+    });
+    const siblingSub = JSON.stringify({
+      tileAvailability: { constant: 1 },
+      contentAvailability: Array.from({ length: 600 }, () => ({ constant: 1 })),
+      childSubtreeAvailability: { constant: 0 },
+    });
+    const siblingsTs = JSON.stringify({
+      asset: { version: '1.1' },
+      geometricError: 100,
+      root: {
+        boundingVolume: { region: ROOT_REGION },
+        geometricError: 100,
+        refine: 'ADD',
+        children: [siblingRoot('a'), siblingRoot('b')],
+      },
+    });
+    const sibFetch = mapFetch({
+      [`${BASE}sib.json`]: siblingsTs,
+      [`${BASE}s-a/0/0/0.json`]: siblingSub,
+      [`${BASE}s-b/0/0/0.json`]: siblingSub,
+      [`${BASE}ext.json`]: JSON.stringify({ asset: { version: '1.1' }, geometricError: 100, root: siblingRoot('c') }),
+      [`${BASE}s-c/0/0/0.json`]: siblingSub,
+    });
+    const traverser = new Traverser(new BudgetedFetcher({ fetch: sibFetch }), query, { maxGeometricError: 0 });
+    await traverser.loadRoot(`${BASE}sib.json`);
+    const round1 = await traverser.run();
+    expect(round1.length).toBeLessThanOrEqual(4_096);
+    expect(traverser.truncation()?.reason).toBe('nodes');
+    // Subsequent external tileset round inherits the already-exhausted budget and emits nothing further.
+    const extBytes = new TextEncoder().encode(JSON.stringify({ asset: { version: '1.1' }, geometricError: 100, root: siblingRoot('c') }));
+    traverser.addExternalTileset(`${BASE}ext.json`, extBytes, {
+      chain: [`${BASE}sib.json`], transform: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], depth: 1, refine: 'ADD',
+    });
+    const round2 = await traverser.run();
+    expect(round1.length + round2.length).toBeLessThanOrEqual(4_096);
+    expect(round2).toHaveLength(0);
+
+    // Malformed content template is rejected once before subtree fetch (no per-node diagnostic fan-out).
+    const badTplTs = JSON.stringify({
+      asset: { version: '1.1' },
+      geometricError: 100,
+      root: {
+        boundingVolume: { region: ROOT_REGION },
+        geometricError: 100,
+        refine: 'ADD',
+        contents: [{ uri: '{unknown}/{level}/{x}/{y}.glb' }],
+        implicitTiling: { subdivisionScheme: 'QUADTREE', subtreeLevels: 2, availableLevels: 2, subtrees: { uri: 's/{level}/{x}/{y}.json' } },
+      },
+    });
+    const badTplFetch = mapFetch({ [`${BASE}badtpl.json`]: badTplTs, [`${BASE}s/0/0/0.json`]: validSubtree });
+    const badTpl = await traverseTileset(new BudgetedFetcher({ fetch: badTplFetch }), `${BASE}badtpl.json`, query, { maxGeometricError: 0 });
+    expect(badTpl.issues).toHaveLength(1);
+    expect(badTpl.issues[0]?.code).toBe('invalid-content');
+    expect(badTpl.selected).toHaveLength(0);
+
+    // Cross-origin URL-policy template fan-out is bounded by the diagnostic/attempt budget.
+    const { UrlPolicy } = await import('./url-policy.js');
+    const crossOriginTs = JSON.stringify({
+      asset: { version: '1.1' },
+      geometricError: 100,
+      root: {
+        boundingVolume: { region: ROOT_REGION },
+        geometricError: 100,
+        refine: 'ADD',
+        contents: Array.from({ length: 400 }, (_, i) => ({ uri: `https://evil.test/t${i}/{level}/{x}/{y}.glb` })),
+        implicitTiling: { subdivisionScheme: 'QUADTREE', subtreeLevels: 2, availableLevels: 2, subtrees: { uri: 's/{level}/{x}/{y}.json' } },
+      },
+    });
+    const crossSub = JSON.stringify({
+      tileAvailability: { constant: 1 },
+      contentAvailability: Array.from({ length: 400 }, () => ({ constant: 1 })),
+      childSubtreeAvailability: { constant: 0 },
+    });
+    const crossFetcher = new BudgetedFetcher({ fetch: mapFetch({ [`${BASE}cross.json`]: crossOriginTs, [`${BASE}s/0/0/0.json`]: crossSub }) });
+    crossFetcher.policy = new UrlPolicy(`${BASE}cross.json`);
+    const cross = await traverseTileset(crossFetcher, `${BASE}cross.json`, query, { maxGeometricError: 0 });
+    expect(cross.issues.length).toBeLessThanOrEqual(256);
+    expect(cross.truncation?.reason).toBe('nodes');
+    expect(cross.selected).toHaveLength(0);
   });
 });

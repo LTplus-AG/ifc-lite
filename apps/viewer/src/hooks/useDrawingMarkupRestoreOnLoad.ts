@@ -72,6 +72,7 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import { useViewerStore } from '@/store';
 import {
   hasEmbeddedDrawingMarkup,
+  prepareDrawingMarkupScan,
   restoreDrawingMarkupFromModel,
   restoredEmbeddedMarkupIdentities,
 } from '@/lib/drawing2d-markup/drawing-markup-restore';
@@ -276,10 +277,28 @@ export function useDrawingMarkupRestoreOnLoad(): void {
 
   useEffect(() => {
     if (!activeModelId || !dataStore || restoreHeld) return;
-    tryRestoreDrawingMarkup(activeModelId, true);
-    const unsubscribeParseCache = subscribeToParseCache(() => tryRestoreDrawingMarkup(activeModelId, true));
+    const controller = new AbortController();
+    let unsubscribeParseCache: (() => void) | undefined;
+    const start = () => {
+      if (controller.signal.aborted) return;
+      tryRestoreDrawingMarkup(activeModelId, true);
+      unsubscribeParseCache = subscribeToParseCache(() => tryRestoreDrawingMarkup(activeModelId, true));
+    };
+    // The first parse notification must not trigger a synchronous whole-file
+    // read while the scan is pending. start() reads the latest cache and edits.
+    if (dataStore.source?.byteLength > 1024 * 1024 && canReadDrawingAnnotations(dataStore)
+      && markupFieldsEmpty()
+      && hasPersistedMarkupEntryFor(activeModelId) !== true
+      && !useViewerStore.getState().getMutationView(activeModelId)?.hasPendingChanges()) {
+      void prepareDrawingMarkupScan(dataStore.source, controller.signal).then(start).catch((error: unknown) => {
+        console.warn('[Drawing markup] Restore failed', error);
+      });
+    } else {
+      start();
+    }
     return () => {
-      unsubscribeParseCache();
+      controller.abort();
+      unsubscribeParseCache?.();
       // This model is no longer the one this effect is watching (switched
       // away from, or unmounted) — drop its in-flight localStorage-decision
       // wait, if any. See `cancelPendingRestoreWaitFor`'s doc for why this

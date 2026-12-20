@@ -18,6 +18,7 @@
  * retry, never to treat `null` as "no markup".
  */
 
+import { yieldForPaint } from '@ifc-lite/data';
 import { EntityExtractor, extractLengthUnitScale, getAttributeNames, type IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import {
@@ -89,6 +90,15 @@ export function hasEmbeddedDrawingMarkup(dataStore: IfcDataStore, view?: Mutable
   if (!source?.byteLength) return false;
   const cached = embeddedMarkup.get(source);
   if (cached !== undefined) return cached;
+  const scan = scanEmbeddedMarkup(source);
+  let step = scan.next();
+  while (!step.done) step = scan.next();
+  return step.value;
+}
+
+// Both entry points use the same overlap and escape rules. Only a completed
+// scan can cache a negative, so switching models between chunks is safe.
+function* scanEmbeddedMarkup(source: IfcDataStore['source']): Generator<void, boolean> {
   const chunkSize = 256 * 1024;
   for (let offset = 0; offset < source.byteLength; offset += chunkSize) {
     const bytes = source.slice(offset, Math.min(source.byteLength, offset + chunkSize + markupPrefix.length - 1));
@@ -102,9 +112,25 @@ export function hasEmbeddedDrawingMarkup(dataStore: IfcDataStore, view?: Mutable
       }
       if (match) { embeddedMarkup.set(source, true); return true; }
     }
+    yield;
   }
   embeddedMarkup.set(source, false);
   return false;
+}
+
+export async function prepareDrawingMarkupScan(
+  source: IfcDataStore['source'], signal: AbortSignal, yieldTask = yieldForPaint,
+): Promise<void> {
+  if (signal.aborted || !source.byteLength || embeddedMarkup.has(source)) return;
+  const scan = scanEmbeddedMarkup(source);
+  do {
+    await yieldTask();
+    if (signal.aborted || embeddedMarkup.has(source)) return;
+    const deadline = performance.now() + 4;
+    do {
+      if (scan.next().done) return;
+    } while (performance.now() < deadline);
+  } while (!signal.aborted);
 }
 
 /**

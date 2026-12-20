@@ -15,14 +15,16 @@
 //! The old chain does not just sit there unreferenced: [`sweep_orphans`]
 //! walks forward from the one edge this patch actually removed
 //! (`RelativePlacement` no longer names the old `IfcAxis2Placement3D`) and
-//! prunes whatever that leaves with no OTHER referrer, cascading into the
-//! old point/directions the same way. It starts from that one known edge,
-//! not from a whole-file walk, so it can only ever remove something THIS
-//! patch orphaned — a record still shared elsewhere keeps a referrer and
-//! stops the walk, and a record that was already unreferenced in the source
-//! is never visited at all.
+//! prunes whatever that leaves with no OTHER live referrer, cascading into
+//! the old point/directions the same way. It starts from that one known
+//! edge, not from a whole-file walk, so it can only ever remove something
+//! this patch orphaned, together with what the plan already removed (an
+//! earlier move's old chain sharing the point, a deleted object's
+//! placement; see [`Released`]): a record still used elsewhere keeps a
+//! referrer and stops the walk, and a record that was already unreferenced
+//! in the source is never visited at all.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use ifc_lite_geometry::math::v3::{cross, dot};
 
@@ -46,12 +48,29 @@ pub(crate) struct PlacementWrite {
     pub(crate) orphaned: HashSet<u32>,
 }
 
+/// [`resolve_placement_in`] for a patch alone in its plan: nothing removed
+/// yet, nothing released.
+#[cfg(test)]
 pub(crate) fn resolve_placement(
     index: &FileIndex,
     file_schema: &str,
     object_id: u32,
     patch: &PlacementPatch,
     ids: &mut IdAllocator,
+) -> Result<PlacementWrite, String> {
+    resolve_placement_in(index, file_schema, object_id, patch, ids, (&HashSet::new(), &mut Released::default()))
+}
+
+/// Rewrite `object_id`'s local placement to `patch`, sweeping what the
+/// redirect leaves unreferenced, given the records the plan has already
+/// removed and what earlier patches released (see [`Released`]).
+pub(crate) fn resolve_placement_in(
+    index: &FileIndex,
+    file_schema: &str,
+    object_id: u32,
+    patch: &PlacementPatch,
+    ids: &mut IdAllocator,
+    (already_removed, released): (&HashSet<u32>, &mut Released),
 ) -> Result<PlacementWrite, String> {
     let object_type = index.type_of(object_id).unwrap_or_default();
     let op_idx = attribute_index(file_schema, &object_type, "ObjectPlacement")
@@ -98,50 +117,65 @@ pub(crate) fn resolve_placement(
     let (new_records, a2p_id) = axis_placement_records(&patch.matrix, ids)?;
 
     let orphaned = match old_axis_placement {
-        Some(old) => sweep_orphans(index, placement_id, old),
+        Some(old) => sweep_orphans(index, already_removed, released, old),
         None => HashSet::new(),
     };
 
     Ok(PlacementWrite { new_records, repoint: (placement_id, relplacement_idx, format!("#{a2p_id}")), orphaned })
 }
 
-/// Walk forward from the one edge `from -> to` that a redirect just
-/// removed: if `to` has no OTHER live referrer, it is orphaned by this
-/// patch alone, so it is pruned and the walk continues from ITS own
-/// outgoing references (the old point/directions), each checked the same
-/// way. `IfcProject` is the only protected stop — everything else is judged
-/// purely by whether removing this one edge left it referenced.
-///
-/// "Other live referrer" is counted, not listed: `to`'s distinct referrers,
-/// less those among `from` and what this sweep already removed (each of
-/// which is checked by reading its own references). A `to` whose count has
-/// not been collected yet is treated as still referenced this round.
-fn sweep_orphans(index: &FileIndex, from: u32, to: u32) -> HashSet<u32> {
-    let mut removed = HashSet::new();
-    let mut queue: VecDeque<(u32, u32)> = VecDeque::new();
-    queue.push_back((from, to));
-    while let Some((from, to)) = queue.pop_front() {
-        if removed.contains(&to) {
+/// How many of its referrers each record has lost to the plan so far: the
+/// removed records that named it, and the placements that stopped naming
+/// it. One per plan resolution, shared by every placement patch, so a point
+/// or an axis placement two moved placements shared goes once neither names
+/// it, and so does one a deleted object's placement shared. Seeded from the
+/// plan's removals the first time a placement is swept; every record a
+/// sweep prunes adds its own references.
+#[derive(Default)]
+pub(crate) struct Released {
+    lost: Option<HashMap<u32, usize>>,
+}
+
+/// Walk forward from `to`, the record a redirect just stopped naming: if it
+/// has lost every referrer it had ([`Released`]), it is orphaned, so it is
+/// pruned and the walk continues from ITS own outgoing references (the old
+/// point/directions), each checked the same way. Counted, never listed, so
+/// a direction a thousand placements share costs no referrer list and no
+/// extra pass. `IfcProject` is the only protected stop; an id the file does
+/// not declare names nothing to prune. A record whose count has not been
+/// collected yet is treated as still referenced this round.
+fn sweep_orphans(index: &FileIndex, already_removed: &HashSet<u32>, released: &mut Released, to: u32) -> HashSet<u32> {
+    let lost = released.lost.get_or_insert_with(|| {
+        let mut lost: HashMap<u32, usize> = HashMap::new();
+        for &r in already_removed {
+            for target in index.refs_of(r) {
+                *lost.entry(target).or_default() += 1;
+            }
+        }
+        lost
+    });
+    *lost.entry(to).or_default() += 1;
+    let mut pruned = HashSet::new();
+    let mut queue: VecDeque<u32> = VecDeque::from([to]);
+    while let Some(id) = queue.pop_front() {
+        if pruned.contains(&id) || already_removed.contains(&id) || !index.contains(id) {
             continue;
         }
-        if index.type_of(to).as_deref() == Some("IFCPROJECT") {
+        if index.type_of(id).as_deref() == Some("IFCPROJECT") {
             continue;
         }
-        let Some(referrers) = index.referrer_count(to) else { continue };
-        let gone = removed
-            .iter()
-            .copied()
-            .chain((!removed.contains(&from)).then_some(from))
-            .filter(|&r| index.refs_of(r).contains(&to))
-            .count();
-        if referrers <= gone {
-            removed.insert(to);
-            for target in index.refs_of(to) {
-                queue.push_back((to, target));
+        let Some(referrers) = index.referrer_count(id) else { continue };
+        if referrers <= lost.get(&id).copied().unwrap_or(0) {
+            pruned.insert(id);
+            let mut targets: Vec<u32> = index.refs_of(id).into_iter().collect();
+            targets.sort_unstable();
+            for target in targets {
+                *lost.entry(target).or_default() += 1;
+                queue.push_back(target);
             }
         }
     }
-    removed
+    pruned
 }
 
 /// Refuse a matrix that cannot become an `IfcAxis2Placement3D`: a

@@ -54,7 +54,7 @@ export interface IfcxParseOptions {
   onProgress?: (progress: { phase: string; percent: number }) => void;
   /** Optional evaluation of stale parametric geometry after composition. */
   evaluator?: Evaluator;
-  /** Stale, unresolved, invalid, failed, or pending parametric occurrences. */
+  /** Parametric occurrences that are stale, unresolved, invalid, failed, pending or unverified. */
   onParamDiagnostic?: (diagnostic: ParamDiagnostic) => void;
 }
 

@@ -14,6 +14,7 @@ export class CarrierError extends Error {
 
 export const PARAM_REF = 'ifcxparam::ref';
 export const PARAM_BAKED = 'ifcxparam::baked';
+export const PARAM_DERIVED = 'ifcxparam::derived';
 
 export function paramRecord(value: unknown): Record<string, unknown> | undefined {
   if (value !== null && typeof value === 'object' && !Array.isArray(value)) {

@@ -93,6 +93,7 @@ describe('parameter values (ifcx-param#34)', () => {
 
 describe('a changed parametric input (ifcx-param#34)', () => {
   it('shows the new value once and reports the stored geometry as outdated', async () => {
+    const BASIN = '15bbc808-7d36-5635-991b-5c0be4ebb278';
     const LEVER = 'dc58ae99-8394-5794-8306-a2579fbe2abb';
     const sample = readFileSync(new URL('../../../../apps/viewer/public/samples/param-slice.ifcx', import.meta.url), 'utf8');
     const base = JSON.parse(sample) as IfcxFile;
@@ -110,18 +111,23 @@ describe('a changed parametric input (ifcx-param#34)', () => {
       const diagnostics: string[] = [];
       const r = await parseFederatedIfcx(
         files.map((f, i) => ({ name: `${i}.ifcx`, buffer: new TextEncoder().encode(JSON.stringify(f)).buffer as ArrayBuffer })),
-        { onParamDiagnostic: (d) => diagnostics.push(`${d.path} ${d.status}`) },
+        { onParamDiagnostic: (d) => diagnostics.push([d.path, d.status, d.code].filter(Boolean).join(' ')) },
       );
       const id = r.pathToId.get(LEVER)!;
       const lengths = [
         ...r.properties.getForEntity(id).flatMap((s) => s.properties.map((p) => [s.name, p.name, p.value])),
         ...r.quantities.getForEntity(id).flatMap((s) => s.quantities.map((q) => [s.name, q.name, q.value])),
       ].filter(([, name]) => name === 'leverLength');
-      return { diagnostics, lengths };
+      return { diagnostics: diagnostics.sort(), lengths };
     };
-    expect(await read([base])).toEqual({ diagnostics: [], lengths: [['IfcxParam_Values', 'leverLength', 0.12]] });
+    // Without an evaluator, matching stamps are unverified with no error code (#14261).
+    expect(await read([base])).toEqual({
+      diagnostics: [`${BASIN} unverified`, `${LEVER} unverified`],
+      lengths: [['IfcxParam_Values', 'leverLength', 0.12]],
+    });
     expect(await read([base, layer])).toEqual({
-      diagnostics: [`${LEVER} stale`], lengths: [['IfcxParam_Values', 'leverLength', 0.2]],
+      diagnostics: [`${BASIN} unverified`, `${LEVER} stale`],
+      lengths: [['IfcxParam_Values', 'leverLength', 0.2]],
     });
   });
 });

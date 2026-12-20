@@ -56,16 +56,22 @@ export interface IfcxParamEvaluationOptions {
   isCurrent?: () => boolean;
 }
 
-/** Shown to the user: an evaluation was tried, or the file's definition is broken. A definition
- * the file does not embed (`unresolved`) is normal for baked-only files, so it is only logged. */
-const NOTIFIED = new Set<ParamDiagnostic['status']>(['failed', 'pending', 'invalid']);
+/** Shown to the user: an evaluation was tried, the inputs changed and could not be evaluated (`stale`),
+ * the file's definition is broken, or a bake could not be checked or differs from its evaluation.
+ * A definition the file does not embed (`unresolved`) is normal for baked-only files, so
+ * without a code it is only logged. */
+const NOTIFIED = new Set<ParamDiagnostic['status']>(['failed', 'pending', 'stale', 'invalid']);
+/** A bake that matches its stamps and was not evaluated: the normal state of a current file. */
+const isMatching = ({ status, code }: ParamDiagnostic) => status === 'unverified' && code === undefined;
+const isNotified = ({ status, code }: ParamDiagnostic) =>
+  NOTIFIED.has(status) || ((status === 'unverified' || status === 'unresolved') && code !== undefined);
 const LISTED = 20;
 const CANCELLED = { status: 'pending', message: 'Evaluation was cancelled' } as const;
 
 const describe = ({ path, message, code }: ParamDiagnostic) => `${path}: ${message}${code ? ` (${code})` : ''}`;
 
 /** One console line per status, so a file with thousands of occurrences logs a handful. */
-function logDiagnostics(diagnostics: readonly ParamDiagnostic[]): void {
+function logDiagnostics(diagnostics: readonly ParamDiagnostic[], log: (line: string) => void): void {
   const byStatus = new Map<ParamDiagnostic['status'], ParamDiagnostic[]>();
   for (const diagnostic of diagnostics) {
     let list = byStatus.get(diagnostic.status);
@@ -74,12 +80,12 @@ function logDiagnostics(diagnostics: readonly ParamDiagnostic[]): void {
   }
   for (const [status, list] of byStatus) {
     if (list.length === 1) {
-      console.warn(`[ifcx-param] ${status} ${describe(list[0])}`);
+      log(`[ifcx-param] ${status} ${describe(list[0])}`);
       continue;
     }
     const shown = list.slice(0, LISTED).map(describe);
     const more = list.length > LISTED ? `\n  … ${list.length - LISTED} more` : '';
-    console.warn(`[ifcx-param] ${status}, ${list.length} occurrences:\n  ${shown.join('\n  ')}${more}`);
+    log(`[ifcx-param] ${status}, ${list.length} occurrences:\n  ${shown.join('\n  ')}${more}`);
   }
 }
 
@@ -100,8 +106,9 @@ export async function withIfcxParamEvaluation<T>(
   };
   const result = await parse({ evaluator, onParamDiagnostic: (d) => diagnostics.push(d) });
   if (!isCurrent()) return result;
-  logDiagnostics(diagnostics);
-  const notified = diagnostics.filter(({ status }) => NOTIFIED.has(status));
+  logDiagnostics(diagnostics.filter((d) => !isMatching(d)), (line) => console.warn(line));
+  logDiagnostics(diagnostics.filter(isMatching), (line) => console.info(line));
+  const notified = diagnostics.filter(isNotified);
   if (notified.length > 0) {
     const [first] = notified;
     const more = notified.length > 1 ? ` (+${notified.length - 1} more, see console)` : '';

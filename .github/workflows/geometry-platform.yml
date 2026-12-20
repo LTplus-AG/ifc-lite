@@ -43,6 +43,7 @@ on:
       # the Cargo manifests and held by scripts/check-native-adapter-triggers.mjs.
       # Directory-wide, not exact paths: shared exact-engine code (geometry/src/processors,
       # core, processing/src/style) feeds retained parity too (#7955).
+      - 'rust/city-model/**'
       - 'rust/clash/**'
       - 'rust/core/**'
       - 'rust/export/**'

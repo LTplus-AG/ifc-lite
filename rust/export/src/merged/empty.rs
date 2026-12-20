@@ -113,26 +113,14 @@ fn is_container_type(type_upper: &str) -> bool {
 /// Plan which spatial containers the merge leaves holding nothing, or `None`
 /// when the caller did not ask for it ([`MergedOptions::drop_empty_containers`]).
 pub(super) fn plan_drops_for_schema(
-    models: &[MergedModel],
-    opts: &MergedOptions,
-    schema: &str,
-    spatial_lookup: &SpatialLookup,
-    modes: &[ModelUnitMode],
-    origins: &[Origin],
+    models: &[MergedModel], opts: &MergedOptions, schema: &str,
+    spatial_lookup: &SpatialLookup, modes: &[ModelUnitMode], origins: &[Origin],
 ) -> Option<DropPlan> {
-    if !opts.drop_empty_containers {
-        return None;
-    }
+    if !opts.drop_empty_containers { return None; }
     let primary_scale = super::units::primary_scale(models);
     Some(plan_container_drops(models, &DropCtx {
-        spatial_lookup,
-        merge_sites: opts.merge_sites,
-        merge_buildings: opts.merge_buildings,
-        merge_storeys: opts.merge_storeys,
-        modes,
-        origins,
-        primary_scale,
-        schema,
+        spatial_lookup, merge_sites: opts.merge_sites, merge_buildings: opts.merge_buildings,
+        merge_storeys: opts.merge_storeys, modes, origins, primary_scale, schema,
     }))
 }
 

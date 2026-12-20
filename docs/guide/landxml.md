@@ -86,6 +86,15 @@ because drawing it to scale is precisely what cannot be done without one.
     LandXML 1.2 schema. The unit is never guessed from coordinate magnitude. If you control the
     exporter, emitting `<Units>` is the fix.
 
+## Resolving plan references in Rust
+
+Use `LandXmlPlanResolver::for_document(&plan)` to share the same work limit as
+the streaming and WebAssembly adapters. Reuse the resolver across lookups so
+that aliases are cached. With a custom limit (`LandXmlPlanResolver::new`),
+allow one work unit per COGO point to rebuild the index after deserialization
+or point replacement, plus the cost of following the references. A failed
+rebuild leaves the index empty. Parcel topology has its own per-parcel limit.
+
 ## Coordinate order
 
 LandXML point text is **northing, easting, elevation** — not X, Y, Z. ifc-lite reads it that way.

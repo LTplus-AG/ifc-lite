@@ -5,22 +5,22 @@ use sha2::{Digest, Sha256};
 
 pub(super) fn instance_key(representation_map: u32, part: &ShapePart) -> [u8; 32] {
     let mut hash = Sha256::new();
-    hash.update(b"ifc-lite.retained-instance/1");
-    hash.update(representation_map.to_le_bytes());
-    // #7955 M4: include semantic band identity and the pre-cap volume even
-    // though open band products are currently ineligible for sharing.
-    match part.layer {
-        // Preserve main's key bytes for ordinary products.
-        None => {},
-        Some(layer) => {
-            hash.update([1]);
-            hash.update(layer.index.to_le_bytes());
-            hash.update(layer.material_id.to_le_bytes());
-        }
+    // Keep ordinary mapped products byte-compatible. Version 2 identifies
+    // both optional fields before their fixed-width payloads (#14170).
+    let fields = u8::from(part.layer.is_some()) | (u8::from(part.capped_volume_m3.is_some()) << 1);
+    if fields == 0 {
+        hash.update(b"ifc-lite.retained-instance/1");
+    } else {
+        hash.update(b"ifc-lite.retained-instance/2");
+        hash.update([fields]);
     }
-    match part.capped_volume_m3 {
-        None => {},
-        Some(volume) => { hash.update([1]); hash.update(volume.to_le_bytes()); }
+    hash.update(representation_map.to_le_bytes());
+    if let Some(layer) = part.layer {
+        hash.update(layer.index.to_le_bytes());
+        hash.update(layer.material_id.to_le_bytes());
+    }
+    if let Some(volume) = part.capped_volume_m3 {
+        hash.update(volume.to_le_bytes());
     }
     hash.update((part.positions.len() as u64).to_le_bytes());
     for value in &part.positions { hash.update(value.to_le_bytes()); }

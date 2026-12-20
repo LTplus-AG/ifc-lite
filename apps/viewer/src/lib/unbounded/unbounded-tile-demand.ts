@@ -28,6 +28,13 @@ export function completeTile(result: EncodedTile): boolean {
   return !result.missingDependencies && !result.missingProducts.length && !result.failedProducts.length;
 }
 
+const PERMANENT_TILE_BUDGET_PATTERN = /^(?:RangeError:\s*)?(?:IFC tile mesh budget exceeded|IFC product count exceeds tile budget)$/;
+
+function isPermanentTileBudgetError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return PERMANENT_TILE_BUDGET_PATTERN.test(message);
+}
+
 /** The diagnostic mesh has one requested root. Flat pages use the product
  * table, but mapped occurrences carry their own little-endian u32 Express ID
  * after the transform and colour. A shared prototype cannot identify a pick. */
@@ -61,7 +68,7 @@ export class TileDemand {
   private readonly resident = new Set<number>();
   private readonly running = new Set<number>();
   private readonly attempted = new Set<number>();
-  private readonly emptyFailed = new Set<number>();
+  private readonly permanentFailed = new Set<number>();
   private cameraTargets: UnboundedTileMeta[] = [];
   private targets: UnboundedTileMeta[] = [];
   private probeTile?: UnboundedTileMeta;
@@ -102,11 +109,11 @@ export class TileDemand {
   private rankCameraTargets(eye: Point, height: number, forward?: Point): UnboundedTileMeta[] {
     // Include residents in the ranking. Otherwise a full pool locks the
     // camera to its initial tiles, or refetches lower-ranked tiles forever.
-    // Exclude permanently empty-failed tiles so they cannot starve healthy tiles.
+    // Exclude permanently failed tiles so they cannot starve healthy tiles.
     return selectDemandTiles({
       tiles: this.tiles, eye, forward, vpH: height, residentTiles: 0, inFlightCount: 0,
       maxConcurrent: DEFAULT_MAX_RESIDENT_TILES,
-      hasTile: id => this.emptyFailed.has(id),
+      hasTile: id => this.permanentFailed.has(id),
       isInFlight: () => false,
     });
   }
@@ -154,10 +161,18 @@ export class TileDemand {
   }
 
   private buildTargets(): UnboundedTileMeta[] {
-    const probe = this.probeTile && !this.emptyFailed.has(this.probeTile.tileId) ? this.probeTile : undefined;
+    const probe = this.probeTile && !this.permanentFailed.has(this.probeTile.tileId) ? this.probeTile : undefined;
     return probe
       ? [probe, ...this.cameraTargets.filter(tile => tile.tileId !== probe.tileId)].slice(0, DEFAULT_MAX_RESIDENT_TILES)
       : this.cameraTargets;
+  }
+
+  private markPermanentFailure(id: number): void {
+    this.permanentFailed.add(id);
+    if (this.last) {
+      this.cameraTargets = this.rankCameraTargets(this.last.eye, this.last.height, this.last.forward);
+    }
+    this.targets = this.buildTargets();
   }
 
   private refreshTargets(): void {
@@ -182,11 +197,14 @@ export class TileDemand {
     for (const tile of this.targets) {
       if (this.running.size + Number(this.probing) >= DEFAULT_MAX_CONCURRENT_DEMAND) break;
       const id = tile.tileId;
-      if (this.running.has(id) || this.attempted.has(id) || this.emptyFailed.has(id) || layer.hasTile(id)) continue;
+      if (this.running.has(id) || this.attempted.has(id) || this.permanentFailed.has(id) || layer.hasTile(id)) continue;
       this.running.add(id);
       this.attempted.add(id);
       void this.load(tile).catch(error => {
-        if (!signal.aborted) onWarning(error instanceof Error ? error : new Error(String(error)));
+        if (signal.aborted) return;
+        const err = error instanceof Error ? error : new Error(String(error));
+        if (isPermanentTileBudgetError(err)) this.markPermanentFailure(id);
+        onWarning(err);
       }).finally(() => {
         this.running.delete(id);
         this.pump();
@@ -224,11 +242,7 @@ export class TileDemand {
           result.failedProducts.length + ' failed products)';
         // Keep the HLOD proxy visible & pickable if an incomplete tile produced zero drawable geometry.
         if (!payload.flatTriangles && !payload.instanceCount) {
-          this.emptyFailed.add(id);
-          if (this.last) {
-            this.cameraTargets = this.rankCameraTargets(this.last.eye, this.last.height, this.last.forward);
-          }
-          this.targets = this.buildTargets();
+          this.markPermanentFailure(id);
           onWarning(new Error(message));
           return;
         }

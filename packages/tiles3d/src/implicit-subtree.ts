@@ -196,7 +196,12 @@ function decodeAvailability(
   expectedBits: number,
   label: string,
 ): DecodedAvailability {
-  if (!avail || !isRecord(avail)) return { isAvailable: () => false };
+  if (!avail || !isRecord(avail)) {
+    throw new Error(`${label} must be a valid availability object`);
+  }
+  if (avail.constant !== undefined && avail.bitstream !== undefined) {
+    throw new Error(`${label} cannot declare both constant and bitstream`);
+  }
   if (avail.constant !== undefined) {
     if (avail.constant !== 0 && avail.constant !== 1) throw new Error(`${label} constant availability must be 0 or 1`);
     const bit = avail.constant === 1;
@@ -230,6 +235,7 @@ export async function decodeSubtree(
   scheme: 'QUADTREE' | 'OCTREE',
   subtreeLevels: number,
   fetcher: BudgetedFetcher,
+  expectedContentCount?: number,
 ): Promise<DecodedSubtree> {
   let json: SubtreeJson;
   let internalBinary: Uint8Array | undefined;
@@ -285,9 +291,22 @@ export async function decodeSubtree(
 
   const totalTiles = levelOffset(scheme, subtreeLevels);
   const childSubtreeCount = Math.pow(scheme === 'QUADTREE' ? 4 : 8, subtreeLevels);
-  const rawContents = Array.isArray(json.contentAvailability)
-    ? json.contentAvailability
-    : isRecord(json.contentAvailability) ? [json.contentAvailability as SubtreeAvailabilityJson] : [];
+  let rawContents: SubtreeAvailabilityJson[];
+  if (json.contentAvailability === undefined) {
+    if (expectedContentCount !== undefined && expectedContentCount > 0) {
+      throw new Error(`subtree missing contentAvailability for ${expectedContentCount} declared content template(s)`);
+    }
+    rawContents = [];
+  } else if (Array.isArray(json.contentAvailability)) {
+    rawContents = json.contentAvailability;
+  } else if (isRecord(json.contentAvailability)) {
+    rawContents = [json.contentAvailability as SubtreeAvailabilityJson];
+  } else {
+    throw new Error('subtree contentAvailability must be an availability object or array');
+  }
+  if (expectedContentCount !== undefined && rawContents.length !== expectedContentCount) {
+    throw new Error(`subtree contentAvailability length (${rawContents.length}) does not match declared content templates (${expectedContentCount})`);
+  }
   return {
     tileAvailability: decodeAvailability(json.tileAvailability, views, totalTiles, 'tileAvailability'),
     contentAvailability: rawContents.map((entry, idx) => decodeAvailability(entry, views, totalTiles, `contentAvailability[${idx}]`)),

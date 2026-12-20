@@ -252,23 +252,45 @@ export function extractMeshBoundaryPolygons(
     }
   }
 
-  const exteriors: Array<{ ring: Ring2D; area: number; holes: Ring2D[] }> = [];
+  const MAX_BOUNDARY_LOOPS = 50_000;
+  const MAX_BOUNDARY_CONTAINMENT_CHECKS = 500_000;
+  if (loops.length > MAX_BOUNDARY_LOOPS) {
+    throw new Error(`Footprint boundary reconstruction exceeds finite loop budget (${MAX_BOUNDARY_LOOPS})`);
+  }
+
+  const exteriors: Array<{ ring: Ring2D; area: number; minX: number; minY: number; maxX: number; maxY: number; holes: Ring2D[] }> = [];
   const holes: Ring2D[] = [];
   for (const ring of loops) {
     const area = signedRingArea(ring);
-    if (area > 1e-9) exteriors.push({ ring, area, holes: [] });
-    else if (area < -1e-9) holes.push(ring);
+    if (area > 1e-9) {
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      for (const [x, y] of ring) {
+        if (x < minX) minX = x;
+        if (y < minY) minY = y;
+        if (x > maxX) maxX = x;
+        if (y > maxY) maxY = y;
+      }
+      exteriors.push({ ring, area, minX, minY, maxX, maxY, holes: [] });
+    } else if (area < -1e-9) {
+      holes.push(ring);
+    }
   }
   if (exteriors.length === 0) {
     for (const ring of holes) {
       const reversed = [...ring].reverse();
-      exteriors.push({ ring: reversed, area: Math.abs(signedRingArea(reversed)), holes: [] });
+      exteriors.push({ ring: reversed, area: Math.abs(signedRingArea(reversed)), minX: 0, minY: 0, maxX: 0, maxY: 0, holes: [] });
     }
     return exteriors.map((entry) => [entry.ring]);
   }
+  let containmentWork = 0;
   for (const hole of holes) {
+    const [hx, hy] = hole[0];
     let best: { ring: Ring2D; area: number; holes: Ring2D[] } | null = null;
     for (const ext of exteriors) {
+      if (hx < ext.minX || hx > ext.maxX || hy < ext.minY || hy > ext.maxY) continue;
+      if (++containmentWork > MAX_BOUNDARY_CONTAINMENT_CHECKS) {
+        throw new Error(`Footprint boundary hole-assignment exceeds finite work budget (${MAX_BOUNDARY_CONTAINMENT_CHECKS})`);
+      }
       if (pointInRing(hole[0], ext.ring) && (!best || ext.area < best.area)) best = ext;
     }
     if (best) best.holes.push(hole);

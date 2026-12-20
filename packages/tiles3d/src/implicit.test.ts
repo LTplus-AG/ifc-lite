@@ -239,4 +239,74 @@ describe('3D Tiles 1.1 implicit tiling', () => {
       expect(res.selected.map(s => s.url.slice(BASE.length))).toEqual([scheme === 'OCTREE' ? '1/1/0/1.glb' : '1/1/0.glb']);
     }
   });
+
+  it('counts the implicit root once (maxNodes: 1), rejects malformed availability and caps implicit content selections', async () => {
+    const validSubtree = JSON.stringify({
+      tileAvailability: { constant: 1 },
+      contentAvailability: [{ constant: 1 }],
+      childSubtreeAvailability: { constant: 0 },
+    });
+    const ts = JSON.stringify({
+      asset: { version: '1.1' },
+      geometricError: 100,
+      root: {
+        boundingVolume: { region: ROOT_REGION },
+        geometricError: 100,
+        refine: 'ADD',
+        content: { uri: '{level}/{x}/{y}.glb' },
+        implicitTiling: { subdivisionScheme: 'QUADTREE', subtreeLevels: 2, availableLevels: 2, subtrees: { uri: 's/{level}/{x}/{y}.json' } },
+      },
+    });
+    const query = prepareRegion({ west: 8.1, south: 47.1, east: 8.9, north: 47.9 });
+
+    // maxNodes: 1 visits the root once (emits root content) and truncates its children.
+    const one = await traverseTileset(
+      new BudgetedFetcher({ fetch: mapFetch({ [`${BASE}root.json`]: ts, [`${BASE}s/0/0/0.json`]: validSubtree }) }),
+      `${BASE}root.json`, query, { maxNodes: 1, maxGeometricError: 0 },
+    );
+    expect(one.nodesVisited).toBe(1);
+    expect(one.selected.map(s => s.url.slice(BASE.length))).toEqual(['0/0/0.glb']);
+    expect(one.truncation?.reason).toBe('nodes');
+
+    // Missing/mismatched contentAvailability or missing childSubtreeAvailability must fail with invalid-content.
+    for (const badSubtree of [
+      JSON.stringify({ tileAvailability: { constant: 1 }, childSubtreeAvailability: { constant: 0 } }),
+      JSON.stringify({ tileAvailability: { constant: 1 }, contentAvailability: [{ constant: 1 }, { constant: 1 }], childSubtreeAvailability: { constant: 0 } }),
+      JSON.stringify({ tileAvailability: { constant: 1 }, contentAvailability: [{ constant: 1 }] }),
+      JSON.stringify({ tileAvailability: { constant: 1 }, contentAvailability: [null], childSubtreeAvailability: { constant: 0 } }),
+    ]) {
+      const bad = await traverseTileset(
+        new BudgetedFetcher({ fetch: mapFetch({ [`${BASE}root.json`]: ts, [`${BASE}s/0/0/0.json`]: badSubtree }) }),
+        `${BASE}root.json`, query, { maxGeometricError: 0 },
+      );
+      expect(bad.issues.some(i => i.severity === 'error' && i.code === 'invalid-content')).toBe(true);
+    }
+
+    // High template count * nodes hits the aggregate selection budget and truncates cleanly.
+    const manyTemplates = Array.from({ length: 1_000 }, (_, i) => ({ uri: `t${i}/{level}/{x}/{y}.glb` }));
+    const manyAvail = Array.from({ length: 1_000 }, () => ({ constant: 1 }));
+    const heavyTs = JSON.stringify({
+      asset: { version: '1.1' },
+      geometricError: 100,
+      root: {
+        boundingVolume: { region: ROOT_REGION },
+        geometricError: 100,
+        refine: 'ADD',
+        contents: manyTemplates,
+        implicitTiling: { subdivisionScheme: 'QUADTREE', subtreeLevels: 2, availableLevels: 2, subtrees: { uri: 's/{level}/{x}/{y}.json' } },
+      },
+    });
+    const heavySubtree = JSON.stringify({
+      tileAvailability: { constant: 1 },
+      contentAvailability: manyAvail,
+      childSubtreeAvailability: { constant: 0 },
+    });
+    const capped = await traverseTileset(
+      new BudgetedFetcher({ fetch: mapFetch({ [`${BASE}heavy.json`]: heavyTs, [`${BASE}s/0/0/0.json`]: heavySubtree }) }),
+      `${BASE}heavy.json`, query, { maxGeometricError: 0 },
+    );
+    expect(capped.truncation?.reason).toBe('nodes');
+    expect(capped.selected.length).toBeLessThanOrEqual(4_096);
+    expect(capped.truncation?.pendingUrls.length).toBeGreaterThan(0);
+  });
 });

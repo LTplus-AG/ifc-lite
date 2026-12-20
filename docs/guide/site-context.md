@@ -512,7 +512,7 @@ remain visible. The server guide describes opt-in fixed-manifest configuration.
 
 ### Finite camera replay
 
-`site-context --camera-trace trace.json --out report.json` runs a finite decoded
+`site-context --camera-trace trace.json --tileset-origin https://example.org --out report.json` runs a finite decoded
 3D Tiles window session. For example:
 
 ```json

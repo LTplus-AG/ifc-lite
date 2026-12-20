@@ -69,7 +69,20 @@ interface NodeWork {
   lz: number;
 }
 
-/** Traverse an implicit tiling root, respecting all global node/depth/network/URL limits. */
+const MAX_IMPLICIT_SELECTED_CONTENTS = 4_096;
+const MAX_IMPLICIT_PENDING_URLS = 4_096;
+const MAX_IMPLICIT_URI_BYTES = 2 * 1024 * 1024;
+const utf8Encoder = new TextEncoder();
+
+interface SelectionBudget {
+  readonly maxSelected: number;
+  readonly maxPending: number;
+  readonly maxUriBytes: number;
+  uriBytes: number;
+  truncated: boolean;
+}
+
+/** Traverse an implicit tiling root, respecting all global node/depth/network/URL/selection limits. */
 export async function traverseImplicitRoot(
   root: ImplicitTileRoot,
   ctx: ImplicitContext,
@@ -89,6 +102,48 @@ export async function traverseImplicitRoot(
     return;
   }
 
+  if (root.contents.length > MAX_IMPLICIT_SELECTED_CONTENTS) {
+    ctx.issues.push({
+      url: root.tilesetUrl,
+      severity: 'error',
+      message: `implicitTiling declares ${root.contents.length} content templates, exceeding limit (${MAX_IMPLICIT_SELECTED_CONTENTS})`,
+      code: 'limit',
+    });
+    return;
+  }
+  for (let i = 0; i < root.contents.length; i++) {
+    const template = root.contents[i].uri ?? root.contents[i].url;
+    if (!template) {
+      ctx.issues.push({
+        url: root.tilesetUrl,
+        severity: 'error',
+        message: `implicitTiling content template[${i}] is missing uri`,
+        code: 'invalid-content',
+      });
+      return;
+    }
+  }
+
+  const selectionBudget: SelectionBudget = {
+    maxSelected: MAX_IMPLICIT_SELECTED_CONTENTS,
+    maxPending: MAX_IMPLICIT_PENDING_URLS,
+    maxUriBytes: MAX_IMPLICIT_URI_BYTES,
+    uriBytes: 0,
+    truncated: false,
+  };
+  const addPending = (url: string): boolean => {
+    if (ctx.pending.has(url)) return true;
+    const cost = utf8Encoder.encode(url).byteLength;
+    if (ctx.pending.size >= selectionBudget.maxPending || selectionBudget.uriBytes + cost > selectionBudget.maxUriBytes) {
+      selectionBudget.truncated = true;
+      ctx.onTruncate('nodes');
+      return false;
+    }
+    selectionBudget.uriBytes += cost;
+    ctx.pending.add(url);
+    return true;
+  };
+
   const scheme = spec.subdivisionScheme;
   const scale = root.assetVersion.startsWith('1.0') ? 1 : maxScale(root.toRoot);
   const subtreeQueue: SubtreeWork[] = [{ rootLevel: 0, rootX: 0, rootY: 0, rootZ: 0 }];
@@ -96,7 +151,7 @@ export async function traverseImplicitRoot(
     ? [[0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0]]
     : [[0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0], [0, 0, 1], [1, 0, 1], [0, 1, 1], [1, 1, 1]];
 
-  while (subtreeQueue.length > 0) {
+  while (subtreeQueue.length > 0 && !selectionBudget.truncated) {
     ctx.fetcher.throwIfAborted();
     const subRoot = subtreeQueue.pop()!;
     let subtreeUrl: string | undefined;
@@ -114,18 +169,18 @@ export async function traverseImplicitRoot(
     }
     if (!subtreeUrl) continue;
     if (ctx.isTruncated()) {
-      ctx.pending.add(subtreeUrl);
+      addPending(subtreeUrl);
       continue;
     }
 
     let subtree: DecodedSubtree;
     try {
       const bytes = await ctx.fetcher.get(subtreeUrl);
-      subtree = await decodeSubtree(bytes, subtreeUrl, scheme, spec.subtreeLevels, ctx.fetcher);
+      subtree = await decodeSubtree(bytes, subtreeUrl, scheme, spec.subtreeLevels, ctx.fetcher, root.contents.length);
     } catch (err) {
       if (err instanceof BudgetExhaustedError) {
         ctx.onTruncate(err.reason);
-        ctx.pending.add(subtreeUrl);
+        addPending(subtreeUrl);
       } else {
         ctx.fetcher.throwIfAborted();
         ctx.issues.push({
@@ -139,7 +194,7 @@ export async function traverseImplicitRoot(
     }
 
     const nodeStack: NodeWork[] = [{ subtree, subtreeRoot: subRoot, localLevel: 0, lx: 0, ly: 0, lz: 0 }];
-    while (nodeStack.length > 0) {
+    while (nodeStack.length > 0 && !selectionBudget.truncated) {
       ctx.fetcher.throwIfAborted();
       const node = nodeStack.pop()!;
       const level = node.subtreeRoot.rootLevel + node.localLevel;
@@ -161,12 +216,15 @@ export async function traverseImplicitRoot(
       const availIdx = tileAvailabilityIndex(scheme, node.localLevel, node.lx, node.ly, node.lz);
       if (!node.subtree.tileAvailability.isAvailable(availIdx)) continue;
 
-      if (ctx.getNodesVisited() >= ctx.maxNodes) {
-        ctx.onTruncate('nodes');
-        emitAvailableContents(root, spec, node, availIdx, level, x, y, z, undefined, ctx, selected, true);
-        continue;
+      // Level 0 is the implicit root tile, already charged by Traverser.run().
+      if (level > 0) {
+        if (ctx.getNodesVisited() >= ctx.maxNodes) {
+          ctx.onTruncate('nodes');
+          emitAvailableContents(root, spec, node, availIdx, level, x, y, z, undefined, ctx, selected, true, selectionBudget, addPending);
+          continue;
+        }
+        ctx.incNodesVisited();
       }
-      ctx.incNodesVisited();
 
       const volume = subdivideVolume(root.tile.boundingVolume, scheme, level, x, y, z);
       if (volumeIntersects(ctx.query, volume, root.toRoot) === false) continue;
@@ -189,7 +247,8 @@ export async function traverseImplicitRoot(
 
       const refineFurther = availableChildren.length > 0;
       if (root.refine === 'ADD' || !refineFurther) {
-        emitAvailableContents(root, spec, node, availIdx, level, x, y, z, { volume, tileGeometricError }, ctx, selected, false);
+        emitAvailableContents(root, spec, node, availIdx, level, x, y, z, { volume, tileGeometricError }, ctx, selected, false, selectionBudget, addPending);
+        if (selectionBudget.truncated) break;
       }
       if (refineFurther) {
         for (let i = availableChildren.length - 1; i >= 0; i--) {
@@ -224,11 +283,22 @@ function emitAvailableContents(
   ctx: ImplicitContext,
   selected: SelectedContent[],
   pendingOnly: boolean,
+  budget: SelectionBudget,
+  addPending: (url: string) => boolean,
 ): void {
   const scheme = spec.subdivisionScheme;
   for (let i = 0; i < root.contents.length; i++) {
     const avail = node.subtree.contentAvailability[i];
-    if (!avail || !avail.isAvailable(availIdx)) continue;
+    if (!avail) {
+      ctx.issues.push({
+        url: root.tilesetUrl,
+        severity: 'error',
+        message: `implicit contentAvailability[${i}] missing for declared content template`,
+        code: 'invalid-content',
+      });
+      return;
+    }
+    if (!avail.isAvailable(availIdx)) continue;
     const template = root.contents[i].uri ?? root.contents[i].url;
     if (!template) continue;
     let expanded: string;
@@ -245,8 +315,19 @@ function emitAvailableContents(
     }
     const url = ctx.resolveChildUrl(expanded, root.tilesetUrl);
     if (!url) continue;
-    if (pendingOnly) { ctx.pending.add(url); continue; }
+    if (pendingOnly) {
+      if (!addPending(url)) return;
+      continue;
+    }
     if (!resolved) continue;
+    const urlBytes = utf8Encoder.encode(url).byteLength;
+    if (selected.length >= budget.maxSelected || budget.uriBytes + urlBytes > budget.maxUriBytes) {
+      budget.truncated = true;
+      ctx.onTruncate('nodes');
+      addPending(url);
+      return;
+    }
+    budget.uriBytes += urlBytes;
     const parent: TilesetParent = {
       chain: root.tilesetChain, tilesetVersion: root.tilesetVersion, transform: root.toRoot,
       depth: root.depth + level + 1, refine: root.refine,

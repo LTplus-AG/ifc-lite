@@ -143,9 +143,12 @@ export const MAX_MASSING_INPUT_BYTES = 16 * 1024 * 1024;
 export const MAX_MASSING_FALLBACK_CALLS = 256;
 export const MAX_MASSING_FALLBACK_BYTES = 32 * 1024 * 1024;
 
+const utf8Encoder = new TextEncoder();
+const utf8ByteLength = (text: string): number => utf8Encoder.encode(text).byteLength;
+
 /**
- * Extrude every outline under explicit aggregate serialization and retry budgets.
- * Each item is serialized once; if a batch fails, bounded divide-and-conquer
+ * Extrude every outline under explicit aggregate UTF-8 serialization and retry budgets.
+ * Each item is serialized and measured once; if a batch fails, bounded divide-and-conquer
  * isolation separates bad outlines without O(N) re-serialization or unbounded retries.
  */
 export async function extrudeEach(
@@ -159,14 +162,17 @@ export async function extrudeEach(
   const maxFallbackBytes = limits.maxFallbackBytes ?? MAX_MASSING_FALLBACK_BYTES;
 
   const encoded: string[] = new Array(inputs.length);
+  const encodedBytes: number[] = new Array(inputs.length);
   let totalBytes = 2; // '[' + ']'
   for (let i = 0; i < inputs.length; i++) {
     const item = JSON.stringify(inputs[i]);
-    totalBytes += item.length + (i > 0 ? 1 : 0);
+    const itemBytes = utf8ByteLength(item);
+    totalBytes += itemBytes + (i > 0 ? 1 : 0);
     if (totalBytes > maxInputBytes) {
       throw new SiteContextFormatError(`Footprint massing request exceeds serialization budget (${maxInputBytes} bytes)`);
     }
     encoded[i] = item;
+    encodedBytes[i] = itemBytes;
   }
 
   const runRange = async (start: number, end: number): Promise<RustMassingMesh[]> => {
@@ -196,7 +202,7 @@ export async function extrudeEach(
 
   const rangeBytes = (start: number, end: number): number => {
     let bytes = 2;
-    for (let i = start; i < end; i++) bytes += encoded[i].length + (i > start ? 1 : 0);
+    for (let i = start; i < end; i++) bytes += encodedBytes[i] + (i > start ? 1 : 0);
     return bytes;
   };
 

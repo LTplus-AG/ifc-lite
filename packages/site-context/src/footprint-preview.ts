@@ -195,13 +195,16 @@ export async function contextSnapshotFromFootprintIntermediate(
             if (totalMassingVertices > MAX_MASSING_RING_VERTICES) {
               throw new SiteContextFormatError(`Footprint massing exceeds finite vertex budget (${MAX_MASSING_RING_VERTICES})`);
             }
-            // Source WKB and feature attributes stay once on the feature; pass only geometry and height per part.
+            // Source WKB and feature attributes stay once on the feature; pass only geometry, height and compact part ID.
+            const compactId = validPolys.length === 1 && feature.id.length <= 64
+              ? feature.id
+              : `f${featureIndex}#${partIndex}`;
             extrudeRequests.push({
               featureIndex,
               groundZ: partGrounds[partIndex]!,
               foundationDepth: srcMin === 0 ? foundationDepth : 0,
               input: {
-                id: validPolys.length === 1 ? feature.id : `${feature.id}#${partIndex}`,
+                id: compactId,
                 rings,
                 height: heightSpec,
                 source_wkb_hex: '',

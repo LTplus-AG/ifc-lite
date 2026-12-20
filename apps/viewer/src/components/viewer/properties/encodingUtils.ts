@@ -41,5 +41,5 @@ export interface QuantitySet {
   name: string;
   /** The `IfcElementQuantity`'s GlobalId, when the set came from a file. */
   globalId?: string;
-  quantities: import('@ifc-lite/data').Quantity[];
+  quantities: ReturnType<typeof import('@ifc-lite/parser').extractQuantitiesOnDemand>[number]['quantities'];
 }

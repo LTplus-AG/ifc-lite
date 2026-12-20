@@ -22,7 +22,7 @@ import { POOL_STATE_HOVER, POOL_STATE_ISOLATED, POOL_STATE_USER_HIDDEN } from '.
 import { INSTANCE_COLOR_OFFSET, INSTANCE_FLAGS_OFFSET, INSTANCE_STRIDE_BYTES } from './instanced-render.js';
 import type { InstancedOccurrence, InstancedTemplateCpu, InstancedTemplateGPU } from './scene-instance-types.js';
 import { restoreInstancedAppearance, type SceneRecoveryHost } from './scene-device-recovery.js';
-import { stagePoolFallbackTemplates, type InstanceUploadHost, type StagedPoolFallback } from './scene-instance-upload.js';
+import { runConfirmedPoolFallback, type InstanceUploadHost } from './scene-instance-upload.js';
 
 type Ids = ReadonlySet<number> | null | undefined;
 
@@ -60,7 +60,11 @@ export class SceneInstancePool {
   private blocked = false;
   private current: GpuInstancePool | null = null;
   private onRejected?: (device: GPUDevice) => void;
+  private readonly pendingFallbacks = new Set<object>();
   setOnPipelineRejected(cb: (device: GPUDevice) => void): void { this.onRejected = cb; }
+  get isFallbackPending(): boolean { return this.pendingFallbacks.size > 0; }
+  beginFallbackStaging(): object { const token = {}; this.pendingFallbacks.add(token); return token; }
+  endFallbackStaging(token: object): void { this.pendingFallbacks.delete(token); }
   /** Hide/isolate inputs last applied (their own copies). */
   private hidden = new Set<number>();
   private hiddenModelPool = new Map<number, number>(); // poolIndex -> expressId hidden via direct snapshot model hide
@@ -324,7 +328,7 @@ export class SceneInstancePool {
 
   /** Scene clear: drop the pool; a requested pool waits for the next load's threshold again. */
   reset(): void {
-    this.clear();
+    this.clear(); this.pendingFallbacks.clear();
     this.seen = this.allocated = 0; this.blocked = false;
     this.on = this.requested && this.minOccurrences === 0;
   }
@@ -348,24 +352,7 @@ export type PoolEngageHost = InstanceUploadHost & Pick<SceneRecoveryHost, 'insta
 
 export function recoverGpuInstancePoolRejection(host: PoolEngageHost, device: GPUDevice): void {
   if (!host.instancePool.pool || (host.instancedDevice && host.instancedDevice !== device)) return;
-  let staged: StagedPoolFallback[];
-  try { staged = stagePoolFallbackTemplates(host, device); } catch (err) {
-    host.instancePool.disable(); host.refreshLiveInstancedTemplates();
-    console.error('[Scene] GPU instance pool fallback allocation failed; routing to device recovery:', err);
-    host.reportInstanceRecoveryFailure?.(err); return;
-  }
-  host.instancePool.disable();
-  for (const s of staged) {
-    const t = host.instancedTemplates[s.slot]!;
-    t.poolGroup = undefined;
-    if (s.vertexBuffer) { t.vertexBuffer = s.vertexBuffer; t.indexBuffer = s.indexBuffer!; }
-    destroyTemplateBuffer(t.instanceBuffer); destroyTemplateBuffer(t.rteDeltas.buffer);
-    t.instanceBuffer = s.instanceBuffer; t.rteDeltas = s.rteDeltas;
-  }
-  for (const list of host.instancedEntityMap.values()) for (const loc of list) loc.poolIndex = undefined;
-  restoreInstancedAppearance(host, device); host.instancedVisibilityDirty = true;
-  host.refreshLiveInstancedTemplates(); host.completeDeferredInstancedCpuRelease?.();
-  host.requestRenderAfterInstanceRecovery?.();
+  runConfirmedPoolFallback(host, device, () => restoreInstancedAppearance(host, device));
 }
 
 /** Engage a requested pool once a load crosses `minOccurrences`: seal open keyed slots, move templates into the pool, and re-apply appearance/visibility. */

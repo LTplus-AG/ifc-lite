@@ -465,4 +465,85 @@ describe('GPU instance pool sizing', () => {
     scene.removeInstancedTemplatesForModel(0);
     assert.equal(t1Before.vertexBuffer.destroyed, false, 'removing model 0 must preserve surviving model 1 shared vertexBuffer');
   });
+
+  it('rolls back staged buffers and keeps CPU geometry when WebGPU reports async OOM via error scope during fallback staging', async () => {
+    const recoveryFailures: unknown[] = [];
+    const scene = new Scene(() => {}, undefined, (err) => { recoveryFailures.push(err); });
+    const { device: base, buffers } = device();
+    const scopes: string[] = [];
+    let resolvePipelineScope!: (err: GPUError | null) => void;
+    let inPipelineScope = false;
+    let asyncOomActive = false;
+    const oomDevice = Object.assign(Object.create(base), {
+      pushErrorScope: (filter: string) => { scopes.push(filter); },
+      createComputePipeline: () => { inPipelineScope = true; return {}; },
+      popErrorScope: () => {
+        const filter = scopes.pop();
+        if (inPipelineScope) {
+          inPipelineScope = false;
+          return new Promise<GPUError | null>((resolve) => { resolvePipelineScope = resolve; });
+        }
+        if (asyncOomActive && filter === 'out-of-memory') {
+          return Promise.resolve({ message: 'simulated async WebGPU OOM' } as GPUError);
+        }
+        return Promise.resolve(null);
+      },
+    }) as GPUDevice;
+    scene.setGpuInstancing(true, 6);
+    scene.addInstancedShard(oomDevice, shard(4, 100), 0);
+    scene.addInstancedShard(oomDevice, shard(4, 200), 1);
+    scene.releaseInstancedCpuGeometry();
+
+    const buffersBeforeFallback = buffers.length;
+    asyncOomActive = true;
+    resolvePipelineScope({ message: 'simulated compute pipeline rejection' } as GPUError);
+    await new Promise((r) => setTimeout(r, 10));
+
+    assert.equal(recoveryFailures.length, 1, 'async WebGPU OOM must route to device recovery');
+    assert.equal(scene.getInstancedTemplates().length, 0, 'unconfirmed stand-in templates must not enter live draw list');
+    const stagedBuffers = buffers.slice(buffersBeforeFallback);
+    assert.ok(stagedBuffers.length >= 4, 'staged fallback buffers were allocated before async OOM settled');
+    for (const buf of stagedBuffers) assert.equal(buf.destroyed, true, 'every async-OOM staged buffer must be destroyed on rollback');
+    const cpu = (scene as unknown as { instancedTemplateCpu: Array<{ positions: Float32Array } | undefined> }).instancedTemplateCpu;
+    assert.ok(cpu[0]!.positions.length > 0 && cpu[1]!.positions.length > 0, 'async OOM rollback must retain CPU vertices for device recovery');
+  });
+
+  it('routes post-staging appearance-restore exceptions to device recovery without unhandled rejections', async () => {
+    const recoveryFailures: unknown[] = [];
+    let redraws = 0;
+    const scene = new Scene(() => { redraws++; }, undefined, (err) => { recoveryFailures.push(err); });
+    const { device: base } = device();
+    let inComputeScope = false;
+    let resolveComputeScope!: (err: GPUError | null) => void;
+    let failWriteBuffer = false;
+    const rejectingDevice = Object.assign(Object.create(base), {
+      createComputePipeline: () => { inComputeScope = true; return {}; },
+      popErrorScope: () => {
+        if (!inComputeScope) return Promise.resolve(null);
+        inComputeScope = false;
+        return new Promise<GPUError | null>((resolve) => { resolveComputeScope = resolve; });
+      },
+      queue: Object.assign(Object.create(base.queue), {
+        writeBuffer: (...args: Parameters<GPUQueue['writeBuffer']>) => {
+          if (failWriteBuffer) throw new DOMException('device lost during appearance restore', 'OperationError');
+          return base.queue.writeBuffer(...args);
+        },
+      }),
+    }) as GPUDevice;
+    scene.setGpuInstancing(true, 6);
+    scene.addInstancedShard(rejectingDevice, shard(4, 100), 0);
+    scene.setInstancedSelection(new Set([101]));
+    scene.addInstancedShard(rejectingDevice, shard(4, 200), 0);
+    scene.releaseInstancedCpuGeometry();
+
+    resolveComputeScope({ message: 'simulated compute pipeline rejection' } as GPUError);
+    // Staging uses mappedAtCreation; restoreInstancedAppearance writes flags via queue.writeBuffer once scopes confirm.
+    failWriteBuffer = true;
+    await new Promise((r) => setTimeout(r, 10));
+
+    assert.equal(recoveryFailures.length, 1, 'post-staging appearance write throw must route to device recovery');
+    assert.equal(redraws, 0, 'failed appearance restore must not request a redraw');
+    const cpu = (scene as unknown as { instancedTemplateCpu: Array<{ positions: Float32Array } | undefined> }).instancedTemplateCpu;
+    assert.ok(cpu[0]!.positions.length > 0 && cpu[1]!.positions.length > 0, 'failed appearance restore must keep CPU vertices intact');
+  });
 });

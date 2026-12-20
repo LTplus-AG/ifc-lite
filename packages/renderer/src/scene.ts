@@ -1948,14 +1948,16 @@ export class Scene {
   /** Keep occurrence transforms, drop template vertices: the pool's draw groups held the same arrays (#11373). */
   releaseInstancedCpuGeometry(): void {
     const pool = this.instancePool.pool, epoch = this.clearEpoch;
-    if (pool?.isValidationPending) {
+    if (pool?.isValidationPending || this.instancePool.isFallbackPending) {
       this.deferredInstancedCpuReleaseEpoch = epoch;
-      void pool.validationDone.then((ok) => {
-        if (ok && this.deferredInstancedCpuReleaseEpoch === epoch && epoch === this.clearEpoch && this.instancePool.pool === pool) {
-          this.deferredInstancedCpuReleaseEpoch = null;
-          releaseInstanceVertices(this.instancedTemplateCpu); this.instancePool.releaseCpuGeometry();
-        }
-      });
+      if (pool?.isValidationPending) {
+        void pool.validationDone.then((ok) => {
+          if (ok && this.deferredInstancedCpuReleaseEpoch === epoch && epoch === this.clearEpoch && this.instancePool.pool === pool) {
+            this.deferredInstancedCpuReleaseEpoch = null;
+            releaseInstanceVertices(this.instancedTemplateCpu); this.instancePool.releaseCpuGeometry();
+          }
+        }).catch(() => undefined); // swallow-ok: pool validation settles boolean; guard against mock rejection
+      }
       return;
     }
     this.deferredInstancedCpuReleaseEpoch = null;

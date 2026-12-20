@@ -1147,4 +1147,53 @@ describe('processParallel file-backed OOC fallback ordering and hung-job range r
     expect(dispatched[4]).toEqual({ worker: 0, count: 512, firstId: 513, maxBatchJobs: undefined });
     expect(workerEnds).toEqual([0]);
   });
+
+  it('routes deferred replacement stream-end postMessage failures through host.fail instead of throwing out of onSliceDone', async () => {
+    const { createPoolDispatch } = await import('./pool-dispatch.js');
+    const { PoolSetupBroadcast } = await import('./prepass-overlap-gate.js');
+    const { GateTracker } = await import('./stall-phase.js');
+    const failures: Error[] = [];
+    const terminated: Worker[] = [];
+    let throwOnStreamEnd = false;
+    const worker = {
+      postMessage: (msg: { type: string }) => {
+        if (throwOnStreamEnd && msg.type === 'stream-end') throw new Error('simulated dead port');
+      },
+      terminate: () => {},
+    } as unknown as Worker;
+    const dispatch = createPoolDispatch({
+      workers: [worker],
+      ledger: new WorkerJobLedger(1, 0),
+      hungJobTimeoutMs: 0,
+      setupLog: new PoolSetupBroadcast([worker], false),
+      sparse: { refused: null, ready: true } as unknown as Parameters<typeof createPoolDispatch>[0]['sparse'],
+      coordinator: new CoordinateHandler(),
+      sourceSessionId: 's',
+      source: () => undefined,
+      eventQueue: [],
+      wake: () => {},
+      gateTracker: new GateTracker(),
+      fail: (err) => { failures.push(err); },
+      terminateWorkerQuietly: (w) => { terminated.push(w); },
+    });
+    dispatch.start({ unitScale: 1, rtcOffset: new Float64Array([0, 0, 0]), needsShift: false });
+    dispatch.stylesReady();
+    dispatch.indexReady();
+    dispatch.enqueue(makeJobs(2, 1), null);
+    dispatch.finish(false);
+    expect(dispatch.ended).toBe(true);
+
+    const queue = dispatch.sparseQueue!;
+    queue.resetWorkerInFlight(0);
+    queue.enqueueReplay(0, makeJobs(32, 1), 1);
+    queue.enqueueReplay(0, makeJobs(480, 33));
+    queue.enqueueReplay(0, makeJobs(512, 513));
+    expect(queue.deferWorkerStreamEnd(0)).toBe(true);
+
+    throwOnStreamEnd = true;
+    expect(() => queue.onSliceDone(0)).not.toThrow();
+    expect(failures.length).toBe(1);
+    expect(failures[0].message).toMatch(/stream-end could not be delivered/);
+    expect(terminated).toEqual([worker]);
+  });
 });

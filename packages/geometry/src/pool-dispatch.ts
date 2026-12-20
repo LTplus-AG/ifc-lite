@@ -72,32 +72,33 @@ export function createPoolDispatch(host: DispatchHost) {
   let nextAffinityWorker = 0;
 
   let sparseWorkQueue: SparseLocalityWorkQueue | null = null;
+  const postStreamEndToWorker = (w: Worker) => {
+    try {
+      w.postMessage({ type: 'stream-end' });
+    } catch (err) {
+      // A structured-clonable payload posted to a terminated worker is a
+      // no-op, not a throw — so this means the port is in a state we did
+      // not expect. That worker will never flush its tail: `complete` is
+      // posted ONLY from `emitSessionEnd` in geometry.worker.ts, which
+      // fires ONLY in response to `stream-end`. The drain loop below waits
+      // for a `complete` from every worker (`workersCompleted >=
+      // workers.length`), so leaving this as a log would make the load
+      // hang forever instead of failing loudly — the same "swallowed
+      // failure" shape as the fixes already on this branch, just a stall
+      // instead of a false success. Surface it as a load error and
+      // terminate the unreachable worker so it isn't left dangling.
+      console.warn('[stream] stream-end postMessage failed; failing the load instead of hanging on that worker:', err);
+      host.fail(new Error(
+        `Geometry worker failed: stream-end could not be delivered (${err instanceof Error ? err.message : String(err)})`,
+      ), true);
+      terminateWorkerQuietly(w, 'process worker');
+    }
+  };
   const sendStreamEnd = () => {
     if (endSentToWorkers) return;
     if (sparseWorkQueue?.deferStreamEnd()) return;
     endSentToWorkers = true;
-    for (const w of workers) {
-      try {
-        w.postMessage({ type: 'stream-end' });
-      } catch (err) {
-        // A structured-clonable payload posted to a terminated worker is a
-        // no-op, not a throw — so this means the port is in a state we did
-        // not expect. That worker will never flush its tail: `complete` is
-        // posted ONLY from `emitSessionEnd` in geometry.worker.ts, which
-        // fires ONLY in response to `stream-end`. The drain loop below waits
-        // for a `complete` from every worker (`workersCompleted >=
-        // workers.length`), so leaving this as a log would make the load
-        // hang forever instead of failing loudly — the same "swallowed
-        // failure" shape as the fixes already on this branch, just a stall
-        // instead of a false success. Surface it as a load error and
-        // terminate the unreachable worker so it isn't left dangling.
-        console.warn('[stream] stream-end postMessage failed; failing the load instead of hanging on that worker:', err);
-        host.fail(new Error(
-          `Geometry worker failed: stream-end could not be delivered (${err instanceof Error ? err.message : String(err)})`,
-        ), true);
-        terminateWorkerQuietly(w, 'process worker');
-      }
-    }
+    for (const w of workers) postStreamEndToWorker(w);
   };
 
   const sendStreamStartIfReady = (prepassMeta: PrepassMeta) => {
@@ -194,7 +195,8 @@ export function createPoolDispatch(host: DispatchHost) {
         host.fail(new Error(`Failed to dispatch jobs chunk: ${err instanceof Error ? err.message : String(err)}`), true);
       },
       (workerIndex) => {
-        if (endSentToWorkers) workers[workerIndex]?.postMessage({ type: 'stream-end' });
+        const w = workers[workerIndex];
+        if (endSentToWorkers && w) postStreamEndToWorker(w);
       },
     ));
   }

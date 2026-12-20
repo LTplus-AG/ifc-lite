@@ -20,7 +20,7 @@ import { DIALOG_BUTTONS, MEMORY_WARNING, withTimeout } from './oom-load-probe-li
 import { DIALOG_MARKS } from './oom-load-probe-page.mjs';
 import { COUNT_FRAMES, openAndWaitInteractive, openViewerPage } from './viewer-load-probe.mjs';
 import { CLASH_PROBE_INIT, startClashViewerServer } from './clash-1gb-probe-env.mjs';
-import { ensureClashControlsOpen, readClashResultSummary } from './clash-1gb-probe-scenarios.mjs';
+import { ensureClashControlsOpen, publishedCompleteResult, readClashResultSummary } from './clash-1gb-probe-scenarios.mjs';
 
 function loadPlaywright() {
   return createRequire(new URL('../../package.json', import.meta.url))('@playwright/test');
@@ -47,6 +47,9 @@ async function runOneMode(page, mode, timeoutSec) {
   }
   const wallMs = Date.now() - t0;
   const summary = await readClashResultSummary(page);
+  if (!publishedCompleteResult(summary, prevSeq)) {
+    throw new Error(`${mode} did not publish a complete result: ${summary.error ?? summary.truncated?.reason ?? 'no new result'}`);
+  }
   const clashes = await page.evaluate(() => {
     const s = globalThis.__ifc_lite_viewer_store__?.getState();
     return (s?.clashRawResult ?? s?.clashResult)?.clashes?.map((c) => ({
@@ -84,6 +87,9 @@ export function diffClashLists(oracle, worker) {
 }
 
 export async function runParityCheck(opts) {
+  if (!opts.fixtures.length || !opts.modes.length || opts.modes.some(m => !Object.hasOwn(SCENARIO_BUTTONS, m))) {
+    throw new Error('Provide fixtures and at least one valid mode (all, matrix, duplicates)');
+  }
   const fixturePaths = opts.fixtures.map((f) => resolve(f));
   for (const f of fixturePaths) if (!existsSync(f)) throw new Error(`Fixture not found: ${f}`);
   const { chromium } = loadPlaywright();
@@ -146,7 +152,7 @@ export async function runParityCheck(opts) {
       const bitExactDigest = worker.summary.digest === oracle.summary.digest;
       const countMatch = worker.summary.clashCount === oracle.summary.clashCount;
       const covMatch = JSON.stringify(worker.summary.ruleCoverage) === JSON.stringify(oracle.summary.ruleCoverage);
-      const diffs = bitExactDigest && countMatch ? [] : diffClashLists(oracle.clashes, worker.clashes);
+      const diffs = diffClashLists(oracle.clashes, worker.clashes);
       const exact = bitExactDigest && countMatch && covMatch && diffs.length === 0;
       if (!exact) allExact = false;
       modes[mode] = {

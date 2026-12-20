@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { generateClashBenchIfc } from './gen-clash-bench-ifc.mjs';
 import { memDelta, updatePeak, withPeakTracking } from './clash-1gb-probe-env.mjs';
-import { evaluateTargetChecks } from './clash-1gb-probe-scenarios.mjs';
+import { evaluateTargetChecks, publishedCompleteResult } from './clash-1gb-probe-scenarios.mjs';
 import { diffClashLists } from './clash-parity-probe.mjs';
 
 describe('gen-clash-bench-ifc and clash probes', () => {
@@ -60,10 +60,24 @@ describe('gen-clash-bench-ifc and clash probes', () => {
       { coi: true, browser: 'chromium-hw' },
     );
     assert.equal(failPeak.peakDeltaLe512MiB, false);
+    assert.equal(evaluateTargetChecks({ ...passResult, scenarios: {} }, {}).scenariosRunOk, false);
+    passResult.scenarios.cancel.cancelWorkerSettleMs = null;
+    assert.equal(evaluateTargetChecks(passResult, {}).cancelLt100ms, false);
+  });
+
+  it('#13287 requires fresh, complete publication even when both routes return no clashes', () => {
+    const zero = { hasResult: true, seq: 2, clashCount: 0 };
+    assert.equal(publishedCompleteResult(zero, 1), true);
+    assert.equal(publishedCompleteResult(zero, 2), false);
+    for (const invalid of [{ hasResult: false }, { error: 'unavailable' }, { truncated: { reason: 'limit' } }]) {
+      assert.equal(publishedCompleteResult({ ...zero, ...invalid }, 1), false);
+    }
   });
 
   it('detects signed-zero and ordering differences in diffClashLists', () => {
     const base = { id: 'c1', status: 'hard', severity: 'major', distanceKind: 'mesh', distance: -0, depthFloor: null, point: [0, 0, 0], bounds: null };
+    const other = { ...base, id: 'c2' };
+    assert.ok(diffClashLists([base, other], [other, base]).length > 0);
     assert.deepEqual(diffClashLists([base], [{ ...base }]), []);
     assert.equal(diffClashLists([base], [{ ...base, distance: 0 }]).length, 1);
   });

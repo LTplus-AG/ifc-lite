@@ -16,7 +16,7 @@ export async function readClashResultSummary(page) {
   return page.evaluate(() => {
     const s = globalThis.__ifc_lite_viewer_store__?.getState();
     const res = s?.clashRawResult ?? s?.clashResult;
-    if (!res) return { hasResult: false, error: s?.clashError ?? null };
+    if (!Array.isArray(res?.clashes)) return { hasResult: false, error: s?.clashError ?? null };
     const clashes = res.clashes ?? [];
     const f64Buf = new ArrayBuffer(8), f64View = new Float64Array(f64Buf), u32View = new Uint32Array(f64Buf);
     let h1 = 0x811c9dc5, h2 = 0x01000193;
@@ -55,13 +55,17 @@ export async function readClashResultSummary(page) {
     }));
     for (const cov of coverageSummary) feedStr(`COV|${cov.rule}|${cov.candidatesExamined}|${cov.matchedA}|${cov.matchedB ?? 'null'}`);
     return {
-      hasResult: true, error: s?.clashError ?? null, clashCount: clashes.length,
+      hasResult: true, seq: s.clashRunSeq, error: s?.clashError ?? null, clashCount: clashes.length,
       groupCount: s?.clashGroups?.length ?? 0,
       candidatesExamined: coverageSummary.reduce((a, c) => a + c.candidatesExamined, 0),
       ruleCoverage: coverageSummary, bySeverity: res.summary?.bySeverity ?? null, byRule: res.summary?.byRule ?? null,
       digest: `${h1.toString(16).padStart(8, '0')}${h2.toString(16).padStart(8, '0')}`, truncated: res.truncated ?? null,
     };
   });
+}
+
+export function publishedCompleteResult(summary, prevSeq) {
+  return summary.hasResult && summary.seq > prevSeq && !summary.error && !summary.truncated;
 }
 
 /** Ensure the Clash panel is open and its Detection controls are expanded. */
@@ -134,7 +138,7 @@ export async function runClashScenario(page, memMonitor, events, opts) {
           let uiMs = null, settleMsOut = null;
           for (const end = clickT0 + 10_000; performance.now() < end;) {
             const stillRunning = Boolean(globalThis.__ifc_lite_viewer_store__?.getState()?.clashRunning);
-            const activeWorkers = typeof globalThis.__ifc_lite_clash_active_workers__ === 'number' ? globalThis.__ifc_lite_clash_active_workers__ : 0;
+            const activeWorkers = globalThis.__ifc_lite_clash_active_workers__;
             if (!stillRunning && uiMs === null) uiMs = +(performance.now() - clickT0).toFixed(1);
             if (!stillRunning && activeWorkers === 0) { settleMsOut = +(performance.now() - clickT0).toFixed(1); break; }
             await new Promise((r) => setTimeout(r, 4));
@@ -170,7 +174,7 @@ export async function runClashScenario(page, memMonitor, events, opts) {
 
   return {
     name,
-    ok: !oom && !timedOut && alive() && !summary.error && newPageErrors.length === 0 && newUnhandled.length === 0 && (cancelAfterMs !== null ? cancelLatencyMs !== null : summary.hasResult),
+    ok: !oom && !timedOut && alive() && !summary.error && newPageErrors.length === 0 && newUnhandled.length === 0 && (cancelAfterMs !== null ? cancelLatencyMs !== null : publishedCompleteResult(summary, prevSeq)),
     wallMs, timedOut, crashed: events.crashed, oom, cancelLatencyMs, cancelWorkerSettleMs, lastProgress,
     pairsPerSec: wallMs > 0 && pairs > 0 ? Math.round((pairs / wallMs) * 1000) : null,
     orbit, baselineOs, peakOs, peakDeltaMiB: memDelta(peakOs, baselineOs), afterOs, retainedDeltaMiB: memDelta(afterOs, baselineOs),
@@ -250,8 +254,8 @@ export function evaluateTargetChecks(result, opts) {
   const checks = {
     coiMatches: result.env?.crossOriginIsolated === opts.coi,
     nonNullMemory: primaryMem(result.loadedBaselineOs) !== null,
-    realGpu: opts.browser === 'chromium' ? Boolean(result.env?.adapter) : (Boolean(result.env?.adapter) && !result.env?.isSoftwareGpu),
-    scenariosRunOk: Object.values(result.scenarios).every((s) => s?.ok),
+    realGpu: Boolean(result.env?.adapter) && !result.env?.isSoftwareGpu,
+    scenariosRunOk: Object.keys(result.scenarios).length > 0 && Object.values(result.scenarios).every((s) => s?.ok),
   };
   const allSc = result.scenarios.all;
   if (allSc) {
@@ -263,7 +267,7 @@ export function evaluateTargetChecks(result, opts) {
       && (longEnough ? allSc.orbit.fps >= 55 : (allSc.orbit.maxDtMs ?? 999) < 50);
   }
   const cancelSc = result.scenarios.cancel;
-  if (cancelSc) checks.cancelLt100ms = cancelSc.cancelLatencyMs !== null && cancelSc.cancelLatencyMs < 100 && (cancelSc.cancelWorkerSettleMs === null || cancelSc.cancelWorkerSettleMs < 100);
+  if (cancelSc) checks.cancelLt100ms = cancelSc.cancelLatencyMs !== null && cancelSc.cancelLatencyMs < 100 && cancelSc.cancelWorkerSettleMs != null && cancelSc.cancelWorkerSettleMs < 100;
   const leakSc = result.scenarios.leak3;
   if (leakSc) { const leakD = primaryMem(leakSc.run3MinusRun1MiB); checks.leak3Zero = leakD !== null && leakD <= 32; }
   return checks;

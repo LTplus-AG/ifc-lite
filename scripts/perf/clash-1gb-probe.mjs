@@ -206,6 +206,7 @@ export async function runClashProbe(opts) {
 
     result.scenarios = {};
     for (const sc of opts.scenarios) {
+      if (!['all', 'matrix', 'duplicates', 'cancel', 'leak3'].includes(sc)) throw new Error(`Unknown scenario: ${sc}`);
       if (events.crashed || events.closed) { result.scenarios[sc] = { name: sc, ok: false, crashed: true, reason: 'browser already crashed' }; continue; }
       if (sc === 'all') {
         result.scenarios.all = await runClashScenario(page, memMonitor, events, { name: 'all', buttonRegex: /Detect all clashes/i, timeoutSec: opts.timeoutSec, outDir, captureActiveScreenshot: !opts.scenarios.includes('leak3') });
@@ -260,12 +261,13 @@ async function main() {
     console.error('Usage: node scripts/perf/clash-1gb-probe.mjs --dist apps/viewer/dist --fixture FILE.ifc [--browser chrome-win|chromium|chromium-hw|firefox|firefox-headed] [--scenarios all,matrix,duplicates,cancel,leak3] [--no-coi] [--enforce-targets] [--out DIR]');
     process.exit(2);
   }
-    const { result, resultPath } = await runClashProbe({
+  const { result, resultPath } = await runClashProbe({
     dist: values.dist, fixture: values.fixture, browser: values.browser, coi: !values['no-coi'],
     enforceTargets: Boolean(values['enforce-targets']),
     scenarios: values.scenarios.split(',').map((s) => s.trim()).filter(Boolean),
     timeoutSec: Number(values['timeout-sec']), loadTimeoutSec: Number(values['load-timeout-sec']), out: values.out,
   });
+  if (!result.ok) process.exitCode = 1;
   const scenariosOut = Object.fromEntries(Object.entries(result.scenarios ?? {}).map(([k, v]) => [k, {
     ok: v.ok, wallMs: v.wallMs, oom: v.oom, crashed: v.crashed, timedOut: v.timedOut,
     fps: v.orbit?.fps, medianCbMs: v.orbit?.medianCbMs, maxDtMs: v.orbit?.maxDtMs,

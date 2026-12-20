@@ -1,6 +1,6 @@
 # RFC: Smooth 1 GB+ Clash Detection in Chromium & Firefox
 
-- **Status:** Distilled into 7 Stacked PRs (`#13203`, `#13222`, `#13223`, `#13226`, `#13263`, `#13286`, PR 7)
+- **Status:** The implementation merged in #13203, #13222, #13223, #13226, #13263 and #13286. The probes and this RFC complete the stack in #13287.
 - **Scope:** `rust/clash`, `rust/wasm-bindings`, `packages/clash`, `packages/geometry`, `packages/renderer`, `apps/viewer`
 - **Hard Targets (real browsers with GPU, Chromium & Firefox, including `!crossOriginIsolated`):**
   - Peak additional OS RAM during clash: **≤ +512 MiB** above loaded-model baseline (zero leak across 3 consecutive runs, verified on non-null OS process-tree samples).
@@ -10,31 +10,26 @@
   - Bit-exact parity: **100%** green on `cargo test -p ifc-lite-clash` (incl. `bvh_tests`, `bvh_order_parity`, and `TriBvh` ray/AABB/NaN/±0 tests), `packages/clash` `differential.test.ts`, and exact IEEE-754 clash-set + `ruleCoverage` equivalence vs sequential oracle across FZK, Holter, Snowdon, federated models, and synthetic dense MEP.
   - Bundle budget: **+0 B** `bundle/viewer-eager-js-bytes` regression (lazy-load clash worker + WASM on first use), and `engine-wasm-bytes` under the `10,911,717 B` ratchet ceiling (`10,922,628 B` allowed).
 
----
-
 ## 1. Root-Cause Diagnosis & Real-GPU Measurements
 
-Why legacy main-thread clash OOMed and stalled to ~3–8 FPS on 1 GB+ MEP models:
+The original viewer ran TypeScript clash detection on the main thread. Expanding instances, hydrating compact meshes and retaining triangle BVHs exhausted memory on dense models. Synchronous grouping and highlighting also stalled the viewport after detection.
 
-1. **Main-thread TS execution (`clash-native-detection.ts`):** Hardcoded `createClashEngine({ backend: 'ts' })`, bypassing Rust's flat BVH. JS `TriMesh` BVH caches retained 8–11 GB on 13–20M triangles and blocked the main thread 50+ ms/slice.
-2. **Eager instanced expansion (`gather-elements.ts`):** Called `withInstancedMeshes()` → `Scene.getAllInstancedMeshData()` → `materializeInstances()`, allocating world-space `Float32Array` positions and normals for *every* GPU-instanced occurrence (~1.35 GB on 90k instances) before broad phase ran.
-3. **Permanent compact-shell hydration (`compact-shell.ts`):** Reading `mesh.positions`/`mesh.indices` or spreading `{ ...mesh }` triggered `hydrate(cell)`, permanently caching decoded positions, normals, and indices in a module-level `WeakMap` (~600–900 MiB leak).
-4. **Permanent post-clash & coverage retention:** `clashElementCache` retained all 130k–425k `ClashElement`s indefinitely; `host-run-publish.ts` retained full `models` maps and heavy rule memberships in module-level `lastPublished`; `orchestrator.ts` allocated per-rule `matchedKeysA`/`matchedKeysB`/`matchedElements` arrays (~81+ MiB across 16 rules).
-5. **Naive `WasmClashEngine` overhead:** Boxed floats into JS `number[]`, doubled `Vec<f64>` clones in `session.rs`, kept redundant `bounds`/`ids` in `bvh.rs` (180 B/tri) with zero eviction, and ran single-threaded on the main thread.
-6. **Post-clash main-thread freezes:** Synchronous O(N²) `groupClashes` + `sortClashes` inside `setClashResult` and eager `highlightAll()` color-override hydration stalled the viewport at publish and highlight time.
+### Historical GPU measurements (`pop-os`, NVIDIA RTX 4000 Ada)
 
-### Baseline vs Distilled Results (`pop-os`, NVIDIA RTX 4000 Ada, Real GPU)
+These runs compared the original implementation with the worker stack during development. They describe the measured builds only. The three-run check allows 32 MiB of sampling variation and cannot establish zero leakage.
 
-| Fixture | Browser | Scenario | Baseline (`main`) | Distilled Stack (PRs 1–7) |
+Firefox completed the dense All Hard scan without an OOM. It missed all three targets with +720.3 MiB peak growth (limit +512 MiB), 17.5 FPS (minimum 55) and 21.5 s elapsed (limit 15 s).
+
+| Fixture | Browser | Scenario | Original baseline | Worker stack at measurement time |
 |---|---|---|---|---|
 | `mep-dense-1gb.ifc` (1,018 MiB, 130.5k els, 19.38M tris, 365k pairs, 31k clashes) | Chromium HW | All Hard (`tol 0.002`) | **TIMEOUT >90.2 s**, **3.3 FPS** (`maxDt 11.4 s`), **+2,938.6 MiB** peak, **40,004** compact hydrated | **PASS**: **12.0 s**, **56.7 FPS** (`medCb 0.07 ms`, idle 59.1), **+428.4 MiB** peak, **−304.7 MiB** after Clear, **+0** compact hydrated during clash (**+120** post-`highlightAll`, −99%) |
 | `mep-dense-1gb.ifc` | Chromium HW | Matrix / Duplicates / Cancel | Frozen >11.4 s | **PASS**: Matrix **10.5 s / 55.1 FPS / +427.1 MiB** (22k); Dup **6.2 s / 56.4 FPS / +113.3 MiB** (500); Cancel **2.3 ms** (`< 100 ms`) |
 | `mep-dense-1gb.ifc` | Chromium HW (`--no-coi`) | All Hard / Cancel | — | **ALL TARGET CHECKS PASS**: **11.2 s**, **55.4 FPS**, **+205.2 MiB**, **2.3 ms** cancel, **0 → 0 → 0** compact hydrated |
-| `mep-dense-1gb.ifc` | Firefox-headed | All Hard (`tol 0.002`) | **OOM** (`out of memory` × 5), >93.5 s, **2.1 FPS**, **+3,788.5 MiB** peak | **PASS (0 OOM, 0 errors)**: **21.5 s**, **17.5 FPS** (idle 20.6, `medCb 0.22 ms`), **+720.3 MiB** peak, **−687.3 MiB** after Clear, **+0** compact during clash |
-| `mep-dense-1gb.ifc` | Firefox-headed | Matrix / Duplicates / Cancel | — | **PASS**: Matrix **15.3 s / 29.3 FPS** (22k); Dup **8.2 s / +56.0 MiB** (pure-JS, 500); Cancel **3.5 ms** |
-| `ISSUE_053_20181220Holter_Tower_10.ifc` (57k meshes, 287.9k pairs, 41.5k clashes) | Chromium HW | All Hard / Dup / Cancel | Click locked main thread >10 s | **PASS**: All **5.9 s**, **54.6 FPS** (`maxDt 516 ms`, −10×), **+205.4 MiB** peak, **+0** compact during clash; Dup **1.1 s / +38.8 MiB** (1,200); Cancel **3.7 ms** |
+| `mep-dense-1gb.ifc` | Firefox-headed | All Hard (`tol 0.002`) | **OOM** (`out of memory` × 5), >93.5 s, **2.1 FPS**, **+3,788.5 MiB** peak | **Completed without OOM or errors. Memory, FPS and time missed their targets.** **21.5 s**, **17.5 FPS** (idle 20.6, `medCb 0.22 ms`), **+720.3 MiB** peak, **−687.3 MiB** after Clear, **+0** compact during clash |
+| `mep-dense-1gb.ifc` | Firefox-headed | Matrix / Duplicates / Cancel | — | Matrix **15.3 s / 29.3 FPS** (22k, missed time and FPS targets); Dup **8.2 s / +56.0 MiB** (pure-JS, 500); Cancel **3.5 ms** |
+| `ISSUE_053_20181220Holter_Tower_10.ifc` (57k meshes, 287.9k pairs, 41.5k clashes) | Chromium HW | All Hard / Dup / Cancel | Click locked main thread >10 s | All **5.9 s**, **54.6 FPS** (below 55 FPS, `maxDt 516 ms`, −10×), **+205.4 MiB** peak, **+0** compact during clash; Dup **1.1 s / +38.8 MiB** (1,200); Cancel **3.7 ms** |
 
-### Bit-Exact IEEE-754 Parity Proof vs Sequential TS Oracle (Real Chromium)
+### Historical IEEE-754 comparisons with the sequential TypeScript oracle in Chromium
 
 | Model | Scenario | Worker Result | TS Oracle Result | 64-bit IEEE-754 Digest |
 |---|---|---|---|---|
@@ -42,8 +37,6 @@ Why legacy main-thread clash OOMed and stalled to ~3–8 FPS on 1 GB+ MEP models
 | `01_Snowdon_Towers_Sample_Structural(1).ifc` | `all` / `matrix` / `dup` | 1,072 (5,486 pairs) / 0 / 1 | 1,072 (5,486) / 0 / 1 | **exact** |
 | `ISSUE_053_20181220Holter_Tower_10.ifc` | `all` / `matrix` / `dup` | 41,542 (287,886) / 0 / 1,200 | 41,542 (287,886) / 0 / 1,200 | **exact** |
 | Federated 2-model (`FZK + mep-smoke-20bays`) | `all` / `matrix` / `dup` | 738 (1,290) / 317 (511) / 1 | 738 (1,290) / 317 (511) / 1 | `75ac537986b75a0f` / `984c5f348afe83d6` (**exact**) |
-
----
 
 ## 2. Architecture & Correctness Invariants
 
@@ -71,29 +64,18 @@ Why legacy main-thread clash OOMed and stalled to ~3–8 FPS on 1 GB+ MEP models
 
 1. **Instanced prototype sharing & transient compact decoding:** Unique `InstancedTemplateCpu` geometries transfer once per worker; each occurrence transfers a 68-byte record. `instanced_world_vertex` reproduces exact two-step `f32` quantization and `-0.0` preservation. `decodeCompactPositionsIndices` decodes into reusable scratch arenas without mutating `compact-shell`'s hydration cache.
 2. **Worker pool, `!crossOriginIsolated` fallback & buffer ping-pong:** Uses `clamp(min(cores - 1, 6), 2, 6)` workers, zero `SharedArrayBuffer`, `DataCloneError` + URL fallback, generation-fenced `< 100 ms` cancel, and `ChunkBufferPool` worker-to-main `ArrayBuffer` ping-pong to prevent SpiderMonkey GC accumulation on large runs.
-3. **Off-tick publish prep & GPU-tinted `highlightAll()`:** `clash-dup-sweep.ts` runs `findDuplicates` off-thread in pure JS without instantiating WASM. `clash-publish-prep.ts` runs `<= 2 ms` time-sliced exclusions, O(N) outward-range spatial-hash `clusterGroups`, and stable merge sort before atomic `setClashResult` commit. `highlightAll()` routes bulk highlights through `clashHighlightColors` + `pendingColorUpdates` with O(1) memoized selection stripping in `viewport-render-options.ts`, keeping compact hydration at **0**.
+3. **Duplicate detection and publication.** A JavaScript worker runs the candidate sweep in `clash-dup-sweep.ts` without loading WASM. On the host, `clash-duplicates-worker.ts` applies exclusions and refines exact candidates using per-occurrence shape signatures. Before the store update, `clash-publish-prep.ts` filters, groups and sorts results. Its cooperative yield checks target 2 ms slices. Work between checks can take longer, especially in dense groups.
+4. **Highlight all.** The synchronous `highlightAll()` action routes tints through `clashHighlightColors` and `pendingColorUpdates`. The loaded compact fixture hydrated zero additional meshes during the action. In the full Chromium run, the count rose from 1 to 121 (+120) after Highlight all.
 
----
+## 3. Estimated Memory by Component (130.5k Elements, 19.4M Tris, 400k Pairs, `W = 4`)
 
-## 3. Peak Additional OS RAM Budget (130.5k Elements, 19.4M Tris, 400k Pairs, `W = 4`)
-
-| Component | Lifetime | Worst-Case Size |
+| Component | Lifetime | Estimated size |
 |---|---|---|
 | Main-thread lightweight catalog (`f64` intervals + metadata + compact exclusions) | Run only (freed in `finally`) | ~26 MiB |
 | Broad-phase `Bvh` (1 worker, `groupA`, paged 32k cursor) | Rule only | ~16 MiB |
 | Instanced prototypes (9–50 unique templates × `W` workers) | Run only | ~4 MiB |
 | Pool-wide admitted budget (`W` workers: WASM base + `TriBvh` LRU + scratch + ping-pong chunks) | Enforced pre-dispatch by `PoolMemoryBudget` | **≤ 256 MiB** |
 | Result clashes (`30k` clashes) + compact shared-table `ruleCoverage` + groups | Post-clash UI (cleared on Clear) | ~24 MiB |
-| **Total Peak Additional OS RAM above loaded-model baseline** | — | **≤ ~326 MiB** (**≤ 512 MiB** target) |
+| **Sum of listed components** | Four-worker example | **~326 MiB** |
 
----
-
-## 4. Stacked PR Decomposition (≤ 1,500 Changed Lines Each)
-
-1. **PR 1 (`#13203` — merged):** `rust/clash` zero-clone `f32` arenas, 28 B `TriBvh`, dual-BVH & 13-DOP/plane pruning.
-2. **PR 2 (`#13222`):** `rust/clash` paged broad cursor, Belady+LRU cache, chunk runner, dup sweep & `ClashChunkWorker` WASM bindings (`engine-wasm-bytes` below ceiling).
-3. **PR 3 (`#13223`):** `@ifc-lite/geometry/compact-shell` zero-hydration decode, `@ifc-lite/renderer` `Scene.getInstancedClashSnapshot`, `@ifc-lite/clash` spatial-hash clustering & `ClashChunkWorker`-backed `WasmKernel`.
-4. **PR 4 (`#13226`):** Viewer zero-materialization catalog, cancellation-safe outward `f32` interval bounds & compact O(1) IFC exclusions.
-5. **PR 5 (`#13263`):** Viewer multi-worker WASM pool, spatial chunk packer, page reducer, worker entrypoint & `ChunkBufferPool` `ArrayBuffer` ping-pong.
-6. **PR 6 (`#13286`):** Viewer wiring, pure-JS off-thread `dupSweep`, off-tick `clash-publish-prep.ts` exclusions/grouping/sort, on-demand focus, retention cleanup & GPU-tinted zero-hydration `highlightAll()`.
-7. **PR 7:** 1 GB synthetic MEP fixture generator (`gen-clash-bench-ifc.mjs`), real-browser GPU/parity probes (`clash-1gb-probe.mjs`, `clash-parity-probe.mjs`) & this RFC.
+The component estimate excludes browser overhead and transient allocations. It cannot bound OS process-tree memory. Use measured peak growth over the loaded baseline to evaluate the +512 MiB target.

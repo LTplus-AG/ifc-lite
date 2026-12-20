@@ -296,6 +296,8 @@ export function stagePoolFallbackTemplates(host: InstanceUploadHost, device: GPU
 
 /** Commit confirmed staged fallback buffers onto live templates, freeing any orphaned by concurrent model removal. */
 function commitStagedPoolFallback(host: InstanceUploadHost, staged: readonly StagedPoolFallback[]): void {
+  const liveRefs = new Map<GPUBuffer, number>();
+  for (const t of host.instancedTemplates) if (t) liveRefs.set(t.vertexBuffer, (liveRefs.get(t.vertexBuffer) ?? 0) + 1);
   for (const s of staged) {
     const t = host.instancedTemplates[s.slot];
     if (t !== s.template) {
@@ -304,7 +306,13 @@ function commitStagedPoolFallback(host: InstanceUploadHost, staged: readonly Sta
       continue;
     }
     t.poolGroup = undefined;
-    if (s.vertexBuffer) { t.vertexBuffer = s.vertexBuffer; t.indexBuffer = s.indexBuffer!; }
+    if (s.vertexBuffer) {
+      const oldVb = t.vertexBuffer, oldIb = t.indexBuffer;
+      const rem = (liveRefs.get(oldVb) ?? 1) - 1;
+      liveRefs.set(oldVb, rem);
+      t.vertexBuffer = s.vertexBuffer; t.indexBuffer = s.indexBuffer!;
+      if (rem <= 0) { oldVb.destroy(); oldIb.destroy(); }
+    }
     destroyTemplateBuffer(t.instanceBuffer);
     destroyTemplateBuffer(t.rteDeltas.buffer);
     t.instanceBuffer = s.instanceBuffer;
@@ -314,9 +322,8 @@ function commitStagedPoolFallback(host: InstanceUploadHost, staged: readonly Sta
 }
 
 /**
- * Confirm staged fallback buffers via WebGPU error scopes, then commit and restore
- * appearance under the device-recovery guard so neither async OOM nor post-staging
- * queue write failures leave invalid buffers live or cause unhandled rejections.
+ * Confirm staged fallback buffers via WebGPU error scopes, then sync any concurrent
+ * CPU transform/lane edits, commit, and restore appearance under the device-recovery guard.
  */
 export function runConfirmedPoolFallback(
   host: InstanceUploadHost & { instancedDevice?: GPUDevice; instancedVisibilityDirty: boolean; refreshLiveInstancedTemplates(): void },
@@ -342,6 +349,18 @@ export function runConfirmedPoolFallback(
         host.reportInstanceRecoveryFailure?.(scopeError);
       }
       return;
+    }
+    try {
+      for (const s of fallback.staged) {
+        if (host.instancedTemplates[s.slot] !== s.template) continue;
+        const cpu = host.instancedTemplateCpu[s.slot];
+        if (cpu) device.queue.writeBuffer(s.instanceBuffer, 0, new Uint8Array(cpu.instanceData, 0, s.template.instanceCount * INSTANCE_STRIDE_BYTES));
+        invalidateInstancedRteDeltas(s.rteDeltas);
+      }
+    } catch (err) {
+      fallback.destroyAll();
+      console.error('[Scene] GPU instance pool fallback transform sync failed; routing to device recovery:', err);
+      host.reportInstanceRecoveryFailure?.(err); return;
     }
     commitStagedPoolFallback(host, fallback.staged);
     try { restoreAppearance(); } catch (err) {

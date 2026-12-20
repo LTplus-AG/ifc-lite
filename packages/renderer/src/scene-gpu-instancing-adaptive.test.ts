@@ -515,18 +515,29 @@ describe('GPU instance pool sizing', () => {
     const { device: base } = device();
     let inComputeScope = false;
     let resolveComputeScope!: (err: GPUError | null) => void;
-    let failWriteBuffer = false;
+    const stagingResolvers: Array<(err: GPUError | null) => void> = [];
+    let deferStagingScopes = false;
+    let failAppearanceWrite = false;
+    let appearanceWriteThrown = false;
     const rejectingDevice = Object.assign(Object.create(base), {
       createComputePipeline: () => { inComputeScope = true; return {}; },
       popErrorScope: () => {
-        if (!inComputeScope) return Promise.resolve(null);
-        inComputeScope = false;
-        return new Promise<GPUError | null>((resolve) => { resolveComputeScope = resolve; });
+        if (inComputeScope) {
+          inComputeScope = false;
+          return new Promise<GPUError | null>((resolve) => { resolveComputeScope = resolve; });
+        }
+        if (deferStagingScopes) {
+          return new Promise<GPUError | null>((resolve) => { stagingResolvers.push(resolve); });
+        }
+        return Promise.resolve(null);
       },
       queue: Object.assign(Object.create(base.queue), {
-        writeBuffer: (...args: Parameters<GPUQueue['writeBuffer']>) => {
-          if (failWriteBuffer) throw new DOMException('device lost during appearance restore', 'OperationError');
-          return base.queue.writeBuffer(...args);
+        writeBuffer: (buf: GPUBuffer, offset: number, data: BufferSource, ...rest: number[]) => {
+          if (failAppearanceWrite && offset > 0) {
+            appearanceWriteThrown = true;
+            throw new DOMException('device lost during appearance restore', 'OperationError');
+          }
+          return (base.queue.writeBuffer as (...a: unknown[]) => void)(buf, offset, data, ...rest);
         },
       }),
     }) as GPUDevice;
@@ -536,14 +547,91 @@ describe('GPU instance pool sizing', () => {
     scene.addInstancedShard(rejectingDevice, shard(4, 200), 0);
     scene.releaseInstancedCpuGeometry();
 
+    // Defer fallback error scopes so staging runs cleanly first, then fail strictly inside restoreInstancedAppearance.
+    deferStagingScopes = true;
     resolveComputeScope({ message: 'simulated compute pipeline rejection' } as GPUError);
-    // Staging uses mappedAtCreation; restoreInstancedAppearance writes flags via queue.writeBuffer once scopes confirm.
-    failWriteBuffer = true;
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(stagingResolvers.length, 2, 'fallback staging completed and pushed both error scopes');
+    assert.equal(recoveryFailures.length, 0, 'staging itself succeeded without throwing');
+
+    failAppearanceWrite = true;
+    for (const r of stagingResolvers) r(null);
     await new Promise((r) => setTimeout(r, 10));
 
+    assert.equal(appearanceWriteThrown, true, 'failure must happen inside post-staging restoreInstancedAppearance');
     assert.equal(recoveryFailures.length, 1, 'post-staging appearance write throw must route to device recovery');
     assert.equal(redraws, 0, 'failed appearance restore must not request a redraw');
     const cpu = (scene as unknown as { instancedTemplateCpu: Array<{ positions: Float32Array } | undefined> }).instancedTemplateCpu;
     assert.ok(cpu[0]!.positions.length > 0 && cpu[1]!.positions.length > 0, 'failed appearance restore must keep CPU vertices intact');
+  });
+
+  it('defers stand-in writes, replays model rotations, and releases orphaned shared base meshes across async fallback confirmation', async () => {
+    const scene = new Scene(() => {});
+    const { device: base } = device();
+    let inComputeScope = false;
+    let resolveComputeScope!: (err: GPUError | null) => void;
+    const stagingResolvers: Array<(err: GPUError | null) => void> = [];
+    let deferStagingScopes = false;
+    const standInWrites: number[] = [];
+    const lastFullWrites = new Map<GPUBuffer, Uint8Array>();
+    const deferredDevice = Object.assign(Object.create(base), {
+      createComputePipeline: () => { inComputeScope = true; return {}; },
+      popErrorScope: () => {
+        if (inComputeScope) {
+          inComputeScope = false;
+          return new Promise<GPUError | null>((resolve) => { resolveComputeScope = resolve; });
+        }
+        if (deferStagingScopes) {
+          return new Promise<GPUError | null>((resolve) => { stagingResolvers.push(resolve); });
+        }
+        return Promise.resolve(null);
+      },
+      queue: Object.assign(Object.create(base.queue), {
+        writeBuffer: (buf: GPUBuffer, offset: number, data: ArrayBufferView | ArrayBuffer, ...rest: number[]) => {
+          if (buf.size === 16) standInWrites.push(offset);
+          if (offset === 0 && buf.size >= 4 * 88 && ArrayBuffer.isView(data)) {
+            lastFullWrites.set(buf, new Uint8Array(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength)));
+          }
+          return (base.queue.writeBuffer as (...a: unknown[]) => void)(buf, offset, data, ...rest);
+        },
+      }),
+    }) as GPUDevice;
+    scene.setGpuInstancing(true, 6);
+    scene.addInstancedShard(deferredDevice, shard(4, 100), 0);
+    scene.addInstancedShard(deferredDevice, shard(4, 200), 1);
+    const originalSharedVb = (scene as unknown as Internals).instancedTemplates[0]!.vertexBuffer;
+    const originalSharedIb = (scene as unknown as Internals).instancedTemplates[0]!.indexBuffer;
+
+    deferStagingScopes = true;
+    resolveComputeScope({ message: 'simulated compute pipeline rejection' } as GPUError);
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(stagingResolvers.length, 2, 'fallback error scopes pending');
+
+    // During pending confirmation:
+    // 1) Selection + color overrides must NOT write past the 16-byte stand-in buffer.
+    scene.setInstancedSelection(new Set([201]));
+    scene.setInstancedColorOverrides(new Map([[202, [1, 0, 0, 1] as const]]));
+    assert.deepEqual(standInWrites, [], 'appearance updates during pending fallback must never write to 16 B stand-in');
+    // 2) Rotating model 1 by 90 deg updates CPU matrices while GPU staging is pending.
+    scene.setModelRotation(1, Math.PI / 2, [0, 0, 0]);
+    // 3) Removing model 0 (designated owner of shared base mesh) during pending confirmation.
+    scene.removeInstancedTemplatesForModel(0);
+    assert.equal(originalSharedVb.destroyed, false, 'shared base stays alive while model 1 still references it');
+
+    // Confirm fallback scopes.
+    for (const r of stagingResolvers) r(null);
+    await new Promise((r) => setTimeout(r, 10));
+
+    // Verify model 0's original shared base mesh was released once model 1 switched to its staged clone.
+    assert.equal(originalSharedVb.destroyed, true, 'orphaned original shared vertexBuffer must be destroyed on commit');
+    assert.equal(originalSharedIb.destroyed, true, 'orphaned original shared indexBuffer must be destroyed on commit');
+    // Verify model 1's committed GPU instanceBuffer carries the 90 deg rotated first matrix column [~0, 0, ~-1, 0].
+    const t1 = (scene as unknown as Internals).instancedTemplates[1]!;
+    assert.equal(t1.vertexBuffer.destroyed, false);
+    const gpuBytes = lastFullWrites.get(t1.instanceBuffer as unknown as GPUBuffer);
+    assert.ok(gpuBytes, 'committed instanceBuffer must receive synchronized CPU instanceData');
+    const view = new DataView(gpuBytes.buffer, gpuBytes.byteOffset, gpuBytes.byteLength);
+    assert.ok(Math.abs(view.getFloat32(0, true)) < 1e-5, 'rotated column 0 x must be ~0');
+    assert.ok(Math.abs(view.getFloat32(8, true) - -1) < 1e-5, 'rotated column 0 z must be ~-1');
   });
 });

@@ -608,7 +608,9 @@ describe('GPU instance pool sizing', () => {
     assert.equal(stagingResolvers.length, 2, 'fallback error scopes pending');
 
     // During pending confirmation:
-    // 1) Selection + color overrides must NOT write past the 16-byte stand-in buffer.
+    // 1) Selection + color overrides must NOT write past the 16-byte stand-in buffer,
+    //    and hover template lookup must exclude unrecovered stand-ins until confirmation settles.
+    assert.deepEqual(scene.getInstancedTemplatesOf(201), [], 'hover lookup must exclude stand-in templates while fallback confirmation is pending');
     scene.setInstancedSelection(new Set([201]));
     scene.setInstancedColorOverrides(new Map([[202, [1, 0, 0, 1] as const]]));
     assert.deepEqual(standInWrites, [], 'appearance updates during pending fallback must never write to 16 B stand-in');
@@ -628,6 +630,7 @@ describe('GPU instance pool sizing', () => {
     // Verify model 1's committed GPU instanceBuffer carries the 90 deg rotated first matrix column [~0, 0, ~-1, 0].
     const t1 = (scene as unknown as Internals).instancedTemplates[1]!;
     assert.equal(t1.vertexBuffer.destroyed, false);
+    assert.equal(scene.getInstancedTemplatesOf(201).length, 1, 'hover lookup restores recovered template after fallback confirmation');
     const gpuBytes = lastFullWrites.get(t1.instanceBuffer as unknown as GPUBuffer);
     assert.ok(gpuBytes, 'committed instanceBuffer must receive synchronized CPU instanceData');
     const view = new DataView(gpuBytes.buffer, gpuBytes.byteOffset, gpuBytes.byteLength);

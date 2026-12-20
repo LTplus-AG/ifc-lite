@@ -216,9 +216,10 @@ export function addInstancedShardIn(
 export function getInstancedTemplatesOfIn(scene: Scene, bridge: SceneInstancedLifecycleBridge, expressId: number, modelIndex?: number): InstancedTemplateGPU[] {
   if (!bridge.instancedVisible(scene)) return [];
   const hidden = scene.snapshots.directHiddenModelIndices();
+  const hasPool = scene.instancePool.pool !== null;
   return [...new Set((scene.instancedEntityMap.get(expressId) ?? []).map((o) => o.templateIndex))].flatMap((s) => {
     const t = scene.instancedTemplates[s];
-    return t && (!hidden || !hidden.has(t.modelIndex)) && (modelIndex === undefined || t.modelIndex === modelIndex) ? [t] : [];
+    return t && (hasPool || t.poolGroup === undefined) && (!hidden || !hidden.has(t.modelIndex)) && (modelIndex === undefined || t.modelIndex === modelIndex) ? [t] : [];
   });
 }
 

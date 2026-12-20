@@ -128,3 +128,22 @@ fn cartesian_trimmed_ellipse_that_cannot_be_drawn_draws_nothing_a068() {
         assert_eq!(sample(&source, 5).unwrap(), [], "{ellipse}");
     }
 }
+
+#[test]
+fn shared_conic_sampler_keeps_full_and_clockwise_trimmed_profiles_distinct_14118() {
+    for (curve, minor) in [("IFCCIRCLE(#1,4.)", 4.), ("IFCELLIPSE(#1,4.,2.)", 2.)] {
+        let source = format!(
+            "#10=IFCCARTESIANPOINT((0.,0.,0.));#1=IFCAXIS2PLACEMENT3D(#10,$,$);\
+             #2={curve};#3=IFCCARTESIANPOINT((4.,0.,0.));#4=IFCCARTESIANPOINT((0.,-{minor:.1},0.));\
+             #5=IFCTRIMMEDCURVE(#2,(#3),(#4),.F.,.CARTESIAN.);"
+        );
+        let full = sample(&source, 2).unwrap();
+        let arc = sample(&source, 5).unwrap();
+        assert!(full.iter().any(|p| p.x < 0. && p.y > 0.));
+        assert!((full[0] - full[full.len() - 1]).norm() < 1e-12);
+        assert_eq!(arc.first(), Some(&Point3::new(4., 0., 0.)));
+        assert_eq!(arc.last(), Some(&Point3::new(0., -minor, 0.)));
+        assert!(arc.iter().any(|p| p.x > 0. && p.y < 0.));
+        assert!(arc.iter().all(|p| p.x >= -1e-12 && p.y <= 1e-12));
+    }
+}

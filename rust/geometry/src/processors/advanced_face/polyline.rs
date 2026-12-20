@@ -5,10 +5,10 @@
 //! Standalone curve -> polyline sampler used as the surface-of-revolution generator profile.
 
 use crate::math::tol;
-use crate::{scale_segments, Point3, TessellationQuality};
+use crate::{Point3, TessellationQuality};
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder};
 
-use super::conics::{read_axis2_placement_frame, sample_circle_edge_curve, sample_ellipse_edge_curve};
+use super::conics::{Conic, Span};
 use super::curves::{
     resolve_present, sample_bspline_curve_polyline,
     sample_bspline_edge_curve_range, trim_parameter_range, Refused,
@@ -72,7 +72,6 @@ fn sample_curve_polyline_guarded(
     if depth >= MAX_BASIS_CURVE_DEPTH || !visited.insert(curve.id) {
         return Ok(Vec::new());
     }
-    use std::f64::consts::TAU;
     let kind = curve.ifc_type.as_str().to_uppercase();
     // The rational variant shares attributes 0-7 with the plain one and adds
     // WeightsData, which `parse_bspline_curve` reads (#7750).
@@ -83,22 +82,7 @@ fn sample_curve_polyline_guarded(
         return sample_line(curve, decoder);
     }
     if kind == "IFCCIRCLE" {
-        let radius = curve.real_at(slot::IfcCircle::RADIUS).unwrap_or(0.0);
-        if radius <= 0.0 {
-            return Ok(Vec::new());
-        }
-        let Some(placement) = resolve_present(curve.attr(slot::IfcCircle::POSITION), decoder)? else {
-            return Ok(Vec::new());
-        };
-        let (center, axis_z, axis_x) = read_axis2_placement_frame(&placement, decoder)?;
-        let axis_y = axis_z.cross(&axis_x);
-        let n = scale_segments(24, 8, 96, quality);
-        return Ok((0..=n)
-            .map(|i| {
-                let a = TAU * (i as f64) / (n as f64);
-                center + axis_x * (radius * a.cos()) + axis_y * (radius * a.sin())
-            })
-            .collect());
+        return Conic::Circle.sample(curve, decoder, quality, Span::Full);
     }
     if kind == "IFCPOLYLINE" {
         let refs = match curve.attr(slot::IfcPolyline::POINTS).and_then(|a| a.as_list()) {
@@ -108,23 +92,7 @@ fn sample_curve_polyline_guarded(
         return polyline_points(refs, decoder);
     }
     if kind == "IFCELLIPSE" {
-        let r1 = curve.real_at(slot::IfcEllipse::SEMI_AXIS1).unwrap_or(0.0);
-        let r2 = curve.real_at(slot::IfcEllipse::SEMI_AXIS2).unwrap_or(0.0);
-        if r1 <= 0.0 || r2 <= 0.0 {
-            return Ok(Vec::new());
-        }
-        let Some(placement) = resolve_present(curve.attr(slot::IfcEllipse::POSITION), decoder)? else {
-            return Ok(Vec::new());
-        };
-        let (center, axis_z, axis_x) = read_axis2_placement_frame(&placement, decoder)?;
-        let axis_y = axis_z.cross(&axis_x);
-        let n = scale_segments(24, 8, 96, quality);
-        return Ok((0..=n)
-            .map(|i| {
-                let a = TAU * (i as f64) / (n as f64);
-                center + axis_x * (r1 * a.cos()) + axis_y * (r2 * a.sin())
-            })
-            .collect());
+        return Conic::Ellipse.sample(curve, decoder, quality, Span::Full);
     }
     if kind == "IFCTRIMMEDCURVE" {
         let Some(basis) = resolve_present(curve.attr(slot::IfcTrimmedCurve::BASIS_CURVE), decoder)? else {
@@ -151,20 +119,8 @@ fn sample_curve_polyline_guarded(
 
         if basis_kind == "IFCCIRCLE" || basis_kind == "IFCELLIPSE" {
             if let (Some(p_start), Some(p_end)) = (p1, p2) {
-                if basis_kind == "IFCELLIPSE" && !ellipse_is_drawable(&basis, decoder)? {
-                    return Ok(Vec::new());
-                }
-                // Edge-loop callers consume `start..pre_end` and rely on the
-                // *next* edge to add the end vertex. When this helper is used
-                // standalone (e.g. as a surface-of-revolution generator
-                // profile) we have to append the terminal point ourselves so
-                // the polyline isn't truncated by one segment.
-                // Per CodeRabbit feedback on PR #605. An ellipse trims the
-                // same way; falling through drew its whole 360° outline.
-                let sample = if basis_kind == "IFCCIRCLE" { sample_circle_edge_curve } else { sample_ellipse_edge_curve };
-                let mut pts = sample(&basis, &p_start, &p_end, sense, decoder, quality)?;
-                pts.push(p_end);
-                return Ok(pts);
+                let kind = if basis_kind == "IFCCIRCLE" { Conic::Circle } else { Conic::Ellipse };
+                return kind.sample(&basis, decoder, quality, Span::Trimmed(&p_start, &p_end, sense));
             }
         }
         if basis_kind == "IFCBSPLINECURVEWITHKNOTS" || basis_kind == "IFCRATIONALBSPLINECURVEWITHKNOTS" {
@@ -224,15 +180,6 @@ fn sample_line(curve: &DecodedEntity, decoder: &mut EntityDecoder) -> Result<Vec
         return Err(Refused);
     }
     Ok(vec![start, end])
-}
-
-/// Whether an `IfcEllipse` has the positive semi-axes and the placement it
-/// is drawn from. The standalone branch draws nothing without them; trimmed,
-/// the edge sampler's one-point fallback plus the end trim drew a chord.
-fn ellipse_is_drawable(ellipse: &DecodedEntity, decoder: &mut EntityDecoder) -> Result<bool, Refused> {
-    let r1 = ellipse.real_at(slot::IfcEllipse::SEMI_AXIS1).is_some_and(|r| r > 0.0);
-    let r2 = ellipse.real_at(slot::IfcEllipse::SEMI_AXIS2).is_some_and(|r| r > 0.0);
-    Ok(r1 && r2 && resolve_present(ellipse.attr(slot::IfcEllipse::POSITION), decoder)?.is_some())
 }
 
 /// The points of an `IfcPolyline` (or any point-reference list), in order.

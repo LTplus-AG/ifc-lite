@@ -148,11 +148,15 @@ async function freshFixture() {
   return { store, view, index };
 }
 
-function exportFixture(store: IfcDataStore, view: MutablePropertyView): string {
+function exportFixture(
+  store: IfcDataStore,
+  view: MutablePropertyView,
+  subsetEntityIds: ReadonlySet<number> = INCLUDED_IDS,
+): string {
   return decode(
     new StepExporter(store, view).export({
       schema: 'IFC4',
-      subsetEntityIds: INCLUDED_IDS,
+      subsetEntityIds,
       author: '',
       organization: '',
       authorization: '',
@@ -447,18 +451,23 @@ END-ISO-10303-21;`;
 });
 
 describe('applyScrub: IfcTypeObject.HasPropertySets', () => {
+  // Include #7 in the exported subset so both cases pin `applyScrub` itself
+  // (without #7, `StepExporter`'s omitted-ref narrowing would clear slot 5 on
+  // its own, making the default-redaction assertion vacuous).
+  const includedWithTypePset = new Set([...INCLUDED_IDS, 7]);
+
   it('clears the HasPropertySets slot to $ by default', async () => {
     const { store, view, index } = await freshFixture();
-    applyScrub(store, index, INCLUDED_IDS, view, { guidRandom: seededRandom(4) });
-    const content = exportFixture(store, view);
+    applyScrub(store, index, includedWithTypePset, view, { guidRandom: seededRandom(4) });
+    const content = exportFixture(store, view, includedWithTypePset);
 
     expect(lineArgs(content, 6)[HAS_PROPERTY_SETS_SLOT]).toBe('$');
   });
 
   it('keeps the original HasPropertySets list when keepPropertySets is true', async () => {
     const { store, view, index } = await freshFixture();
-    applyScrub(store, index, INCLUDED_IDS, view, { keepPropertySets: true, guidRandom: seededRandom(4) });
-    const content = exportFixture(store, view);
+    applyScrub(store, index, includedWithTypePset, view, { keepPropertySets: true, guidRandom: seededRandom(4) });
+    const content = exportFixture(store, view, includedWithTypePset);
 
     expect(lineArgs(content, 6)[HAS_PROPERTY_SETS_SLOT]).toBe('(#7)');
   });

@@ -78,6 +78,8 @@ export function generatePropertyAndQuantitySetEntities(
   pass: ExportPass,
   options: StepExportOptions,
   ctx: PropertySetContext,
+  mayNameOmittedRefs = false,
+  isOmittedFromOutput?: (id: number) => boolean,
 ): void {
   // Generate new property entities for mutations (these REPLACE the skipped ones)
   const generatedTypeOwnedPsetIds = new Map<number, Map<string, number>>();
@@ -169,12 +171,17 @@ export function generatePropertyAndQuantitySetEntities(
       return replacement === null || replacement === undefined ? [] : [replacement];
     });
     resolved.push(...(pass.addedTypeOwnedQuantityIds.get(entityId) ?? []));
+    // Drop source pset ids omitted from output (subset exclusion, visibility, deletion)
+    // while keeping newly generated replacement ids (absent from `pass.effective`).
+    const emittedResolved = mayNameOmittedRefs && isOmittedFromOutput
+      ? resolved.filter((id) => !isOmittedFromOutput(id))
+      : resolved;
     if (pass.effective.isOverlayCreated(entityId)) {
       // No source line to rewrite: the new-entities pass writes this record
       // from its authored payload, so the list rides in as a slot override.
       pass.overlayTypeOwnedPsets.set(
         entityId,
-        resolved.length > 0 ? resolved.map((id) => `#${id}`) : null,
+        emittedResolved.length > 0 ? emittedResolved.map((id) => `#${id}`) : null,
       );
       continue;
     }
@@ -237,7 +244,7 @@ export function generatePropertyAndQuantitySetEntities(
       for (const kind of modificationKinds) pass.modifications.acknowledgeUndelivered(entityId, kind);
       continue;
     }
-    const { line, repointed } = rewriteTypeOwnedPsetLine(mutated.text, resolved);
+    const { line, repointed } = rewriteTypeOwnedPsetLine(mutated.text, emittedResolved);
     if (repointed) {
       // A repoint that resolves to the list the line ALREADY names changes
       // nothing, and it is reachable: deleting a pset name the type object

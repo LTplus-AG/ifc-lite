@@ -61,7 +61,27 @@ export interface RelatedEntityOptions {
   /** Follow spatial IfcRelAggregates ancestors when containment is enabled (default true). */
   includeSpatialAggregates?: boolean;
   /**
-   * An included object's property sets (`IfcRelDefinesByProperties`).
+   * An included object's property definitions: occurrence-owned
+   * `IfcRelDefinesByProperties` targets and source-domain
+   * `IfcTypeObject.HasPropertySets` targets (`IfcPropertySet`,
+   * `IfcElementQuantity`, predefined property sets such as
+   * `IfcDoorLiningProperties`/`IfcWindowPanelProperties`, etc.).
+   *
+   * Type-owned property definitions are grouped into
+   * `{ relationship: 'IfcRelDefinesByProperties', role: 'propertySet' }` (with
+   * `relationshipIds` empty when no `IfcRelDefinesByProperties` record
+   * contributed) so callers and UI counters keyed on
+   * `'IfcRelDefinesByProperties'` include them uniformly, share `WORK_BUDGET`
+   * without re-enqueuing leaf definitions, and report `truncated: true` if the
+   * budget runs out mid-list.
+   *
+   * Note on viewer preview type names: `collectRelatedEntities` classifies
+   * `HasPropertySets` targets via the complete source entity index, whereas
+   * `store.entities.getTypeName(id)` (`EntityTable`) omits property-definition
+   * records on columnar-parsed models and returns `'Unknown'`. Preview UIs
+   * that read only `store.entities.getTypeName(id)` will therefore bucket/label
+   * these ids as `'Unknown'` unless they fall back to the entity index.
+   *
    * Default `false` — psets are the majority of what this feature exists to
    * strip, so expanding them is opt-in, and turning this on still pulls in
    * `ePSet_MapConversion`/`ePSet_ProjectedCRS` style georeferencing psets
@@ -93,7 +113,10 @@ export interface RelatedEntityGroup {
   expressIds: number[];
   /** ExpressIds of the `IfcRel*` relationship entities that produced this
    *  group — these must ALSO be included in the export subset, or the
-   *  association they represent has nothing naming it. */
+   *  association they represent has nothing naming it. May be empty for
+   *  `{ relationship: 'IfcRelDefinesByProperties', role: 'propertySet' }` when
+   *  every reached property definition came directly from
+   *  `IfcTypeObject.HasPropertySets` rather than an `IfcRel*` record. */
   relationshipIds: number[];
 }
 
@@ -144,14 +167,17 @@ export interface AnonymizeOptions {
    *  quantity names (schema semantics, only present under `keepPropertySets`)
    *  or `IfcApplication`. Default `true`; independent of `pseudonymizeNames`. */
   pseudonymizeAllNames?: boolean;
-  /** Keep `IfcPropertySet`/`IfcElementQuantity` entities instead of dropping
-   *  them. Default `false`: `exportAnonymizedSubset` excludes every such id
-   *  from `includedIds` before export, however it got there (a caller's own
-   *  `IfcRelDefinesByProperties` walk, or a hand-built id set) — the entity
-   *  never reaches the output, values included, at any `includedIds` (#3351
-   *  item 2). Property/quantity VALUES are unscrubbed by design, so setting
-   *  this `true` keeps them exactly as authored; there is no partial,
-   *  "kept but scrubbed" state. */
+  /** Keep `IfcPropertySetDefinition` entities (`IfcPropertySet`,
+   *  `IfcElementQuantity`, predefined door/window lining/panel property sets,
+   *  …) instead of dropping them. Default `false`: `exportAnonymizedSubset`
+   *  excludes every such id from `includedIds` before export, however it got
+   *  there (a caller's own `IfcRelDefinesByProperties` walk, or a hand-built id
+   *  set) — the entity never reaches the output, values included, at any
+   *  `includedIds` (#3351 item 2). Property/quantity VALUES are unscrubbed by
+   *  design, so setting this `true` keeps included definitions as authored
+   *  (while `StepExporter` still narrows any omitted/excluded `HasPropertySets`
+   *  targets out of emitted `IfcTypeObject` records, collapsing empty lists to
+   *  `$`); there is no partial, "kept but scrubbed" state. */
   keepPropertySets?: boolean;
   /** Regenerate every exported `IfcRoot`'s `GlobalId` (the old→new mapping
    *  comes back as `AnonymizeResult.guidMap`, never written into the file
@@ -216,12 +242,13 @@ export interface AnonymizeResult {
      *  reported so a caller can see WHICH associations the anonymization
      *  cost, not just that some file that changed. */
     prunedRelationshipIds: number[];
-    /** ExpressIds of `IfcPropertySet`/`IfcElementQuantity` entities excluded
-     *  from `includedIds` because `keepPropertySets` was falsy (the
-     *  default) — reported distinctly, the same way `prunedRelationshipIds`
-     *  is, so a caller can tell "this id is missing because it is a
-     *  property set" from any other exclusion reason without grepping
-     *  `warnings` text. Empty when `keepPropertySets` was `true`. */
+    /** ExpressIds of `IfcPropertySetDefinition` entities (`IfcPropertySet`,
+     *  `IfcElementQuantity`, predefined property sets, …) excluded from
+     *  `includedIds` because `keepPropertySets` was falsy (the default) —
+     *  reported distinctly, the same way `prunedRelationshipIds` is, so a
+     *  caller can tell "this id is missing because it is a property set" from
+     *  any other exclusion reason without grepping `warnings` text. Empty when
+     *  `keepPropertySets` was `true`. */
     droppedPropertySetIds: number[];
     /** ExpressIds of emitted `IfcPropertyReferenceValue` entities whose
      *  optional `PropertyReference` was nulled because it named an entity the

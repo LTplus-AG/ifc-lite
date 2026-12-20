@@ -231,7 +231,7 @@ export class StepExporter {
     // and 2c). `pass.rewrittenEntityLines`, this call's output, is flushed
     // just below — after the quantity-set loop inside it, as it always was.
     const generatedSetsStart = pass.entities.length;
-    generatePropertyAndQuantitySetEntities(pass, options, this.propertySetContext());
+    generatePropertyAndQuantitySetEntities(pass, options, this.propertySetContext(), mayNameOmittedRefs, isOmittedFromOutput);
     const generatedSetsEnd = pass.entities.length;
 
     // The rewritten type-object lines, then the new georeferencing entities

@@ -73,9 +73,8 @@ export function dispatch(env, inputs) {
 
 // Fail closed on an unknown checkout, including on pushes after a version edits
 // its way out of the guard. Retirement requires a reviewed workflow change.
-export function pushRoute(version, pending, containsTrain) {
+export function pushRoute(version, pending) {
   assert.match(version, /^\d+\.\d+\.\d+$/);
-  if (!containsTrain && version !== train.root) return 'ordinary';
   assert.equal(version, train.root, 'retire the recovery fence before another version');
   return pending.length ? 'refresh' : 'inert';
 }
@@ -89,7 +88,7 @@ export function classify(env, inputs) {
   assert.match(before, shaPattern);
   if (before === landingBase || before === train.versionCommit) projection(env.GITHUB_SHA);
   assert.equal(git('merge-base', train.versionCommit, 'HEAD'), train.versionCommit);
-  return pushRoute(version, pendingChangesets(process.cwd()), true);
+  return pushRoute(version, pendingChangesets(process.cwd()));
 }
 
 export function checkProjection({ parents, baseTree, versionTree, versionParents, ancestor,

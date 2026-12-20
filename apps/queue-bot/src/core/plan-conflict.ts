@@ -16,7 +16,7 @@ export function deferSpeculativeConflict(
   const entry = batch.entries[index];
   const pr = entry && ctx.prs.get(entry.pr);
   // An unverified queue label (#13196) still defers: admission and merge stay blocked until it is verified.
-  if (!pr || !signalReadiness(pr, ctx.policy).ready) return false;
+  if (!pr || !signalReadiness(pr, ctx.policy, ctx.world.base.sha).ready) return false;
 
   const prefix = [...preceding.flatMap((b) => b.entries), ...batch.entries.slice(0, index)]
     .filter((e) => !e.merged)

@@ -1,0 +1,9 @@
+--- a/scripts/check-version-pr-refresh-needed.mjs
++++ b/scripts/check-version-pr-refresh-needed.mjs
+@@ -41,5 +41,5 @@
+       // A tree with no version bump also passes the checker, even with pending files.
+       if (pendingChangesets(scratch).length) return stale('Unconsumed changesets in the squash');
+-      return true;
++      return false;
+     } finally {
+       run(root, 'git', 'worktree', 'remove', '--force', scratch);

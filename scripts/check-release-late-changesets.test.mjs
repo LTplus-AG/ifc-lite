@@ -9,8 +9,7 @@
  *
  * Every case is a REAL throwaway git repository, because the verdict is a
  * comparison against a base revision and a stubbed git would prove nothing
- * about it. Only the CLI is driven, as a child process: its exit status and
- * `--record` line are the whole interface both workflows consume.
+ * about it. Only the CLI is driven, as a child process: both workflows consume its exit status.
  *
  * Every case asserts the exit STATUS first, and checks stderr with
  * `assert.ok(re.test(...))` rather than `assert.match`, which echoes the
@@ -23,7 +22,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -209,31 +208,6 @@ test('a tree that cannot be read refuses (exit 2)', (t) => {
 test('an unknown --context refuses (exit 2)', (t) => {
   const repo = makeRepo(t, MAIN_WITH_LATE_CHANGESET, {});
   assert.equal(cli(repo, ['--context', 'publish']).status, 2);
-});
-
-test('--record appends the status to the given file and exits 0, whatever the verdict', (t) => {
-  // release.yml records the verdict early, before changesets/action mutates
-  // the tree, and fails at the end of the job, after the version-PR refresh.
-  // So the recording step itself must not fail on a late-changeset verdict.
-  const late = makeRepo(t, MAIN_WITH_LATE_CHANGESET, { 'packages/geometry/package.json': '7.5.1' });
-  const clean = makeRepo(t, MAIN_WITH_LATE_CHANGESET, {});
-  const shallow = makeRepo(t, null, MAIN_WITH_LATE_CHANGESET);
-  for (const [repo, expected] of [
-    [late, '1'],
-    [clean, '0'],
-    [shallow, '2'],
-  ]) {
-    const out = join(repo, 'github_output');
-    writeFileSync(out, 'earlier=kept\n');
-    const run = cli(repo, ['--context', 'release', '--record', out]);
-    assert.equal(run.status, 0);
-    assert.equal(readFileSync(out, 'utf8'), `earlier=kept\nstatus=${expected}\n`);
-  }
-});
-
-test('--record without a path refuses rather than recording nowhere', (t) => {
-  const repo = makeRepo(t, MAIN_WITH_LATE_CHANGESET, {});
-  assert.equal(cli(repo, ['--record']).status, 2);
 });
 
 // ONE ENTRY PER PUSH (the queue ref). Mergify's temporary PR stacks the

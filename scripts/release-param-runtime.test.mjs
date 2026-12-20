@@ -291,33 +291,25 @@ test('ordinary releases and PR refreshes keep their routes, the split release ca
   assert.equal(step('changesets').env.PARAM_RUNTIME_DIR, expression('steps.bootstrap.outputs.dir'));
   assert.equal(step('changesets').env.PARAM_RUNTIME_APPROVAL, expression('vars.PARAM_RUNTIME_APPROVAL'));
   assert.equal(step('changesets').with['publish-script'],
-    expression("needs.route.outputs.mode == 'refresh' && 'node scripts/release-recovery.mjs deny' || steps.bootstrap.outputs.mode == 'continue' && 'node scripts/release-all.mjs' || 'pnpm run release'"));
+    expression("steps.bootstrap.outputs.mode == 'continue' && 'node scripts/release-all.mjs' || 'pnpm run release'"));
   const gates = new Set(['bootstrap', 'crates-auth', 'changesets', 'release-gate']);
   assert.deepEqual(job.steps.map(s => s.id).filter(id => gates.has(id)), [...gates]);
   for (const id of ['crates-auth', 'changesets', 'release-gate']) {
-    const enabled = (mode, publish) => {
+    const enabled = (mode) => {
       const values = new Map([
         ['steps.bootstrap.outputs.mode', mode],
-        ['steps.changesets-read.outputs.publish', publish],
       ]);
-      let condition = step(id).if;
-      if (id === 'release-gate') {
-        const prefix = "needs.route.outputs.mode == 'ordinary' && (";
-        assert.equal(condition.slice(0, prefix.length), prefix);
-        assert.equal(condition.at(-1), ')');
-        condition = condition.slice(prefix.length, -1);
-      }
+      const condition = step(id).if;
       return condition.split(' || ').some(condition => {
         const [variable, expected] = condition.split(' == ');
         assert.ok(values.has(variable), 'unsupported condition ' + condition);
         return "'" + values.get(variable) + "'" === expected;
       });
     };
-    assert.equal(enabled('bootstrap', 'true'), false);
-    assert.equal(enabled('noop', 'true'), false);
-    assert.equal(enabled('', 'true'), false);
-    assert.equal(enabled('ordinary', 'true'), true);
-    assert.equal(enabled('continue', 'true'), true);
-    assert.equal(enabled('', 'false'), id !== 'crates-auth');
+    assert.equal(enabled('bootstrap'), false);
+    assert.equal(enabled('noop'), false);
+    assert.equal(enabled(''), false);
+    assert.equal(enabled('ordinary'), true);
+    assert.equal(enabled('continue'), true);
   }
 });

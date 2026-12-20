@@ -66,10 +66,10 @@ test('#13830 1–3: only the reviewed successor after #14100, zero changesets ca
     { cargo: '35.0.0' }, { crates: [] }]) {
     assert.throws(() => checkProjection({ ...landing, ...delta }));
   }
-  assert.equal(pushRoute(train.root, [], true), 'inert');
-  assert.equal(pushRoute(train.root, ['change.md'], true), 'refresh');
-  assert.throws(() => pushRoute(undefined, [], true));
-  assert.throws(() => pushRoute('17.2.0', [], true));
+  assert.equal(pushRoute(train.root, []), 'inert');
+  assert.equal(pushRoute(train.root, ['change.md']), 'refresh');
+  assert.throws(() => pushRoute(undefined, []));
+  assert.throws(() => pushRoute('17.2.0', []));
   assert.deepEqual(jobs.route.permissions, { contents: 'read' });
   assert.equal(jobs.release.needs, 'route');
   for (const id of ['verify-npm-publish', 'verify-crates-publish']) {

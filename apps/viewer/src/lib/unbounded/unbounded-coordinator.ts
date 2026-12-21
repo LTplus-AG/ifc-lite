@@ -125,14 +125,15 @@ export class UnboundedSessionCoordinator {
         signal.throwIfAborted();
         const layer = this.createTileLayerSync(device);
         const store = this.dataStore = new UnboundedDataStore(file, new EntityBlockIndex(64), opfs, schema, frame.lengthScale);
-        const hasPreview = preview ? uploadPreviewTile(layer, preview) : false;
+        const uploadedPreview = preview ? uploadPreviewTile(layer, preview) : false;
         let verified = false;
         const { boundsMinYup, boundsMaxYup } = result;
         this.attach(layer, {
           store, opfs, callbacks, warm: true, verified: () => verified,
-          boundsMinYup, boundsMaxYup, previewBuffer: null,
+          boundsMinYup, boundsMaxYup, previewBuffer: preview && uploadedPreview ? preview : null,
         });
-        callbacks.onReady({ warmHit: true, dataStore: store, hasPreview, boundsMinYup, boundsMaxYup,
+        signal.throwIfAborted();
+        callbacks.onReady({ warmHit: true, dataStore: store, hasPreview: this.layer?.hasTile(0) ?? false, boundsMinYup, boundsMaxYup,
           rtcZup: frame.rtcZup, needsShift: frame.needsShift });
         signal.throwIfAborted();
         this.installIndex(frame, result, store, opfs, callbacks, started);
@@ -189,6 +190,7 @@ export class UnboundedSessionCoordinator {
         previewBuffer: preview && uploadedPreview ? preview.buffer : null,
       };
       this.attach(layer, session);
+      signal.throwIfAborted();
       callbacks.onReady({ warmHit: false, dataStore: store, hasPreview: this.layer?.hasTile(0) ?? false,
         rtcZup: frame.rtcZup, needsShift: frame.needsShift,
         boundsMinYup: scout.window0BoundsMin, boundsMaxYup: scout.window0BoundsMax });

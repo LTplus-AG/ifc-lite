@@ -1051,3 +1051,79 @@ it('cancels demand immediately on unmount, recovers in-place WebGPU device loss,
     }
   });
 });
+
+it('retains warm preview across initial reconciliation and aborts before onReady if replacement GPU allocation fails', async () => {
+  withWebGPU();
+  await withFakeGpuGlobals(async (device1) => {
+    const { hashStripeSample } = await import('../../lib/unbounded/unbounded-stripe-hash.js');
+    const { encodeTilePayload } = await import('../../lib/unbounded/tile-codec.js');
+    const { UnboundedSessionCoordinator } = await import('../../lib/unbounded/unbounded-coordinator.js');
+    const { file, warmPayload: baseWarm } = await makeWarmFixture('warm-initial-reconcile.ifc');
+    const warmPayload = {
+      ...baseWarm,
+      manifest: { ...baseWarm.manifest, stripeHashes: [hashStripeSample(new Uint8Array(await file.arrayBuffer()))] },
+    };
+    const tile0 = () => encodeTilePayload({
+      tileId: 0, originYup: [0, 0, 0], boundsMin: [0, 0, 0], boundsMax: [1, 1, 1],
+      productIds: Uint32Array.of(1), productColors: Uint32Array.of(0xff123456),
+      opaquePages: [], transparentPages: [], prototypes: [], instancedGroups: [], flatTriangles: 1, instanceCount: 0,
+    });
+    Object.defineProperty(navigator, 'storage', {
+      configurable: true,
+      value: { getDirectory: async () => ({}), estimate: async () => ({ quota: 10 * 1024 * 1024 * 1024, usage: 0 }), persist: async () => true },
+    });
+    Object.defineProperty(globalThis, 'Worker', {
+      configurable: true,
+      value: class {
+        onmessage?: (event: MessageEvent) => void;
+        postMessage(msg: { id: number; kind?: string; tileId?: number }) {
+          queueMicrotask(() => {
+            if (msg.kind === 'probeSyncAccessHandle') this.onmessage?.(new MessageEvent('message', { data: { id: msg.id, ok: true, supported: true } }));
+            else if (msg.kind === 'checkWarm') this.onmessage?.(new MessageEvent('message', { data: { id: msg.id, ok: true, ...warmPayload } }));
+            else if (msg.kind === 'readCachedTile' && msg.tileId === 0) this.onmessage?.(new MessageEvent('message', { data: { id: msg.id, ok: true, buffer: tile0() } }));
+            else this.onmessage?.(new MessageEvent('message', { data: { id: msg.id, ok: true } }));
+          });
+        }
+        terminate() {}
+      },
+    });
+
+    // 1. Warm hit reconciled onto r2 during initial attach preserves tile 0 preview.
+    const device2 = { ...device1, label: 'warm-r2' } as unknown as GPUDevice;
+    const r2 = makeStubRenderer(device2);
+    const r1 = makeStubRenderer(device1);
+    let warmReadyPreview = false;
+    const okCoord = new UnboundedSessionCoordinator(
+      file, r1.renderer, async () => r1.renderer,
+      (listener) => { listener(r2.renderer); return () => {}; },
+    );
+    await okCoord.start({
+      onAdmitted: () => {}, onProgress: () => {}, onIndexComplete: () => {}, onWarning: () => {}, onError: () => {},
+      onReady: ({ hasPreview }) => { warmReadyPreview = hasPreview; },
+    });
+    assert.equal(r1.layer(), null);
+    assert.equal(r2.layer()?.hasTile?.(0), true, 'warm-cache initial reconciliation must upload tile 0 onto replacement layer');
+    assert.equal(warmReadyPreview, true, 'onReady must report hasPreview from active reconciled layer');
+    okCoord.dispose();
+
+    // 2. Replacement GPU allocation failure during initial reconciliation must abort before onReady.
+    const brokenDevice = { ...device1, createBuffer: () => { throw new Error('simulated GPU OOM'); } } as unknown as GPUDevice;
+    const rBroken = makeStubRenderer(brokenDevice);
+    const rInit = makeStubRenderer(device1);
+    let readyCalls = 0;
+    const errors: string[] = [];
+    const failCoord = new UnboundedSessionCoordinator(
+      file, rInit.renderer, async () => rInit.renderer,
+      (listener) => { listener(rBroken.renderer); return () => {}; },
+    );
+    await assert.rejects(failCoord.start({
+      onAdmitted: () => {}, onProgress: () => {}, onIndexComplete: () => {}, onWarning: () => {},
+      onReady: () => { readyCalls++; },
+      onError: (err) => { errors.push(err.message); },
+    }), /AbortError|aborted/i);
+    assert.equal(readyCalls, 0, 'failed initial reconciliation must never invoke onReady with an ended dataStore');
+    assert.deepEqual(errors, ['simulated GPU OOM']);
+    assert.equal(rInit.layer(), null);
+    assert.equal(rBroken.layer(), null);
+  });
+});

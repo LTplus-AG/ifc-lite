@@ -289,12 +289,12 @@ export function emitStyledTriangleFaceSet(mesh: ExactTriangleMesh, compAttrs: Ma
 }
 
 /** Frame STEP header + DATA lines into a single UTF-8 `Uint8Array` in 2048-line chunks. */
-export function encodeStepDocument(lines: string[], stamp: string, author: string): Uint8Array {
+export function encodeStepDocument(lines: string[], stamp: string, author: string, schemaToken = 'IFC4'): Uint8Array {
   const headerLines = [
     'ISO-10303-21;', 'HEADER;',
     "FILE_DESCRIPTION(('ViewDefinition [ReferenceView_V1.2]'),'2;1');",
     `FILE_NAME('model.ifc',${stepLabel(stamp)},(${stepLabel(author)}),('ifc-lite'),'ifc-lite','ifc-lite','');`,
-    "FILE_SCHEMA(('IFC4'));", 'ENDSEC;', 'DATA;',
+    `FILE_SCHEMA((${stepText(schemaToken)}));`, 'ENDSEC;', 'DATA;',
   ];
   const encoder = new TextEncoder();
   const parts: Uint8Array[] = [encoder.encode(`${headerLines.join('\n')}\n`)];

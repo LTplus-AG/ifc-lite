@@ -849,12 +849,24 @@ Validation Service) resolves a bare `IFC4X3` token to a later development schema
 whose layouts differ, so the bare token would fail validation. The `schema`
 option still takes `'IFC4X3'` (standard `_ADD`/`_TC`/`_RC` revisions such as
 `'IFC4X3_ADD2'` are also accepted); only the header token differs. ifc-lite reads
-both identifiers as IFC4X3. Explicit target schemas are validated at runtime
-before any output is written across Rust, WASM, TypeScript (`StepExporter`,
-`MergedExporter`, `exportToStep`, `exportIfcxToStep`), SDK (`bim.export.ifc`),
-and CLI (`export --format ifc|step --schema`, `convert`, `merge`): unsupported
-or blank explicit values throw instead of falling back to `IFC4`, while omitting
-`schema` preserves the source file's exact `FILE_SCHEMA` verbatim. The Rust exporter (CLI, wasm) follows the same rule.
+both identifiers as IFC4X3.
+
+STEP writers validate the target before writing output. Omit the target to
+retain the source file's exact `FILE_SCHEMA` on a STEP round trip.
+
+- TypeScript and the SDK throw for unsupported or blank explicit targets.
+  The CLI reports an error and exits without writing the output file.
+- The WASM entry points `exportStep` and `exportMerged` use the empty string
+  (`''`) to request implicit schema selection. Unsupported nonempty targets throw.
+- Fallible Rust writers return an error with kind `InvalidInput`.
+  `export_merged` returns an empty string on refusal. `export_merged_models`
+  and `export_merged_with_stats` return empty output with details in
+  `stats.warnings`.
+
+For native IFCX, `exportIfcxToStep` creates an IFC4 header and accepts a
+revision such as `{ schema: 'IFC4_ADD2_TC1' }`. When converting a mix of
+native and STEP-backed documents, use `nativeSchema` with `schema` omitted
+to select the native IFC4 revision while preserving existing STEP headers.
 
 ### Visible-Only Export
 

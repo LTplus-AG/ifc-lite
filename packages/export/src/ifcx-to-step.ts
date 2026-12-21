@@ -39,7 +39,9 @@ export type StepTargetSchema = 'IFC2X3' | 'IFC4' | 'IFC4X3';
 
 export interface IfcxToStepOptions {
   /** Desired target STEP schema; defaults to the preserved STEP schema when STEP-backed. */
-  schema?: StepTargetSchema;
+  schema?: StepTargetSchema | 'IFC4X1' | 'IFC4X2' | `${StepTargetSchema | 'IFC4X1' | 'IFC4X2'}_${'ADD' | 'TC' | 'RC'}${string}`;
+  /** IFC4 revision for native documents when schema is omitted. STEP-backed input retains its authored header. */
+  nativeSchema?: string;
   /** Override FILE_NAME timestamp when IFCX edits are reconciled onto STEP records. */
   timeStamp?: string;
   /** Reconcile native IFCX Name/Description edits and deletions onto STEP records (default: true). */
@@ -225,12 +227,13 @@ export function exportIfcxToStep(
     if (headerByPath.size || instanceByPath.size || chunkRecordsByPath.size) {
       throw new Error(`IFCX document carries STEP provenance records without an active ${IFCX_STEP_HEADER}.`);
     }
-    if (requestedTarget && requestedTarget.family !== 'IFC4') {
+    const nativeTarget = requestedTarget ?? validateStepTargetSchema(options.nativeSchema);
+    if (nativeTarget && nativeTarget.family !== 'IFC4') {
       throw new Error(
-        `Native IFCX converts to IFC4 directly; omit schema to emit IFC4 first before converting to ${requestedTarget.normalized}.`,
+        `Native IFCX converts to IFC4 directly; omit schema to emit IFC4 first before converting to ${nativeTarget.normalized}.`,
       );
     }
-    return exportNativeIfcxToStep(file, { timeStamp: options.timeStamp });
+    return exportNativeIfcxToStep(file, { timeStamp: options.timeStamp, schemaToken: nativeTarget?.token });
   }
 
   const preservedSchema = readPreservedStepSchema(header.schemaVersion, header.statements);

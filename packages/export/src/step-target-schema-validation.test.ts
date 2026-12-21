@@ -91,6 +91,11 @@ describe('TS STEP and merged target schema validation', () => {
       expect(() => exportIfcxToStep(ifcxBytes, { schema: bad as never })).toThrow(/unsupported target schema/);
     }
     expect(parseSourceHeader(exportIfcxToStep(ifcxBytes).content)?.schemaIdentifiers[0]).toBe('IFC4');
+    const revision = exportIfcxToStep(ifcxBytes, { schema: 'IFC4_ADD2_TC1' });
+    expect(revision.targetSchema).toBe('IFC4');
+    expect(parseSourceHeader(revision.content)?.schemaIdentifiers[0]).toBe('IFC4_ADD2_TC1');
+    expect(() => exportIfcxToStep(ifcxBytes, { nativeSchema: 'IFC4X3_ADD2' })).toThrow(/Native IFCX/);
+    expect(() => exportIfcxToStep(ifcxBytes, { nativeSchema: 'bad' })).toThrow(/unsupported target schema/);
   });
 
   it('reconciles valid IFC4X3 concrete facility downgrades while refusing invalid targets before output', async () => {

@@ -73,6 +73,14 @@ describe('CLI --format ifc --schema runtime validation', () => {
     expect(schemaLine(outMerge)).toBe("FILE_SCHEMA(('IFC4X3_ADD2'));");
   }, 60_000);
 
+  it('writes the requested IFC4 revision when converting native IFCX', async () => {
+    const source = join(__dirname, '../../../../apps/viewer/public/samples/hello-wall.ifcx');
+    const out = outFile('native-revision.ifc');
+    await convertCommand([source, '--schema', 'ifc4_add2_tc1', '--out', out]);
+    expect(schemaLine(out)).toBe("FILE_SCHEMA(('IFC4_ADD2_TC1'));");
+    expect(readFileSync(out, 'utf8')).toContain('=IFCWALL(');
+  });
+
   it('preserves explicit same-family revision when FILE_SCHEMA is absent while keeping verbatim round-trip when present', async () => {
     const outSameFamily = outFile('same-family-roundtrip.ifc');
     await exportCommand([SAMPLE_IFC4, '--format', 'ifc', '--schema', 'IFC4_ADD2_TC1', '--out', outSameFamily]);

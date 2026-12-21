@@ -102,7 +102,11 @@ export async function convertCommand(args: string[]): Promise<void> {
     process.stderr.write(`Converting IFC5 (IFCX) → ${targetSchemaVersion}...\n`);
     let reconstructed;
     try {
-      reconstructed = exportIfcxToStep(input.bytes);
+      // Only native IFCX needs a new IFC4 header. Reconstruct STEP provenance
+      // in its original family before deciding whether a conversion is needed.
+      reconstructed = exportIfcxToStep(input.bytes, {
+        nativeSchema: targetSchemaVersion === 'IFC4' ? resolvedTarget.normalized : undefined,
+      });
     } catch (err) {
       fatal(`Cannot convert ${filePath} to ${targetSchemaVersion}: ${err instanceof Error ? err.message : String(err)}`);
     }

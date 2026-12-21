@@ -101,8 +101,8 @@ impl SmlibWorker {
         })?;
         let info: [u8; 24] = self.fixed(bytes)?;
         let field = |i| u32::from_le_bytes(info[i..i + 4].try_into().expect("four bytes"));
-        let vertices = field(0) as usize;
-        let triangles = field(4) as usize;
+        let vertices = field(0);
+        let triangles = field(4);
         let source_face_count = field(8);
         let boundary_edges = field(12);
         let spine_edges = field(16);
@@ -113,22 +113,23 @@ impl SmlibWorker {
         if !consistent || boundary_edges != 0 || spine_edges != 0 || field(20) != 0 {
             return Err(self.poison("partial tessellation returned as success"));
         }
-        let positions = multiply(vertices, 3)?;
-        let indices = multiply(triangles, 3)?;
-        let normals = multiply(triangles, 9)?;
+        let positions = stream_scalars(vertices, 3)?;
+        let indices = stream_scalars(triangles, 3)?;
+        let normals = stream_scalars(triangles, 9)?;
+        let faces = triangles as usize;
         let size = multiply(positions, 8)?
             .checked_add(multiply(indices, 4)?)
             .and_then(|n| n.checked_add(multiply(normals, 8).ok()?))
-            .and_then(|n| n.checked_add(multiply(triangles, 4).ok()?))
+            .and_then(|n| n.checked_add(multiply(faces, 4).ok()?))
             .ok_or(WorkerError::ResourceLimit("mesh byte count overflow"))?;
         if size > limits.max_bytes {
             return Err(WorkerError::ResourceLimit("mesh exceeds max_bytes"));
         }
         let positions = self.read_f64(mesh, MeshStream::Positions, positions)?;
         let indices = self.read_u32(mesh, MeshStream::Indices, indices)?;
-        let source_faces = self.read_u32(mesh, MeshStream::SourceFaces, triangles)?;
+        let source_faces = self.read_u32(mesh, MeshStream::SourceFaces, faces)?;
         let corner_normals = self.read_f64(mesh, MeshStream::CornerNormals, normals)?;
-        if indices.iter().any(|&index| index as usize >= vertices)
+        if indices.iter().any(|&index| index >= vertices)
             || source_faces.iter().any(|&face| face >= source_face_count)
         {
             return Err(self.poison("mesh index or source face out of bounds"));
@@ -215,6 +216,15 @@ impl SmlibWorker {
             count: count as u32,
         })
     }
+}
+
+/// Scalars of one stream. `MeshRead` addresses them with u32 offsets, so a longer
+/// stream is refused before any allocation or read.
+fn stream_scalars(count: u32, stride: u32) -> Result<usize, WorkerError> {
+    count
+        .checked_mul(stride)
+        .map(|scalars| scalars as usize)
+        .ok_or(WorkerError::ResourceLimit("mesh stream exceeds u32 scalars"))
 }
 
 fn multiply(count: usize, stride: usize) -> Result<usize, WorkerError> {

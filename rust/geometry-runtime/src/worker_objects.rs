@@ -47,6 +47,21 @@ pub(super) struct ManagedObjectLease {
 }
 
 impl ManagedObjectLease {
+    pub(super) fn solid(&self) -> BrepHandle {
+        self.solid
+    }
+    pub(super) fn owner(&self) -> &RuntimeOwner {
+        &self.owner
+    }
+    /// The producing process is live and the solid has not been released.
+    pub(super) fn validate_live(&self) -> Result<(), WorkerError> {
+        if self.owner.incarnation() == Some(self.solid.worker) && self.live.load(Ordering::Acquire)
+        {
+            Ok(())
+        } else {
+            Err(WorkerError::WrongWorker)
+        }
+    }
     /// Only the consuming host-trusted escape transfers ownership to a raw caller.
     pub(super) fn disarm(&self) {
         self.armed.store(false, Ordering::Release);

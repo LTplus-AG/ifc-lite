@@ -19,11 +19,12 @@ pub enum NumericalOutcome {
 impl SmlibWorker {
     /// Semantic emptiness of the actual retained solid: no boundary topology
     /// and only known-void regions. A zero volume or mesh is no such proof.
+    /// Foreign or stale handles dispatch nothing.
     pub fn is_empty(&mut self, solid: BrepHandle) -> Result<bool, WorkerError> {
+        let solid = self.wire(solid)?;
         if self.capabilities()? & SEMANTIC_EMPTY == 0 {
             return Err(self.poison("semantic empty query unavailable"));
         }
-        let solid = self.wire(solid)?;
         let bytes = self.call(KernelCommand::IsEmpty {
             session: self.session,
             solid,

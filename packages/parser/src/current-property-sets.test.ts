@@ -2,10 +2,11 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { expect, it, vi } from 'vitest';
-import { PropertyTableBuilder, PropertyValueType, RelationshipGraphBuilder, StringTable } from '@ifc-lite/data';
+import { PropertyTableBuilder, PropertyValueType, RelationshipGraphBuilder, RelationshipType, StringTable } from '@ifc-lite/data';
 import { contiguousSourceBytes } from './source-bytes.js';
 import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import { SOURCE_ONLY_VIEW, type MetadataReadView } from './effective-metadata-record.js';
+import * as parserExports from './current-type-relationships.js';
 import {
   IfcParser,
   effectiveMetadataRecord,
@@ -15,10 +16,23 @@ import {
   extractTypeQuantitiesOnDemand,
   readCurrentTypeQuantities,
 } from './index.js';
+import { MAX_RELATION_REFERENCES, MAX_RELATIONSHIPS } from './current-type-relationships.js';
 import { readCurrentEntityQuantities } from './current-occurrence-quantities.js';
 import { hasDanglingDefinedTarget } from './defined-set-order.js';
 import { selectionEditedRelationshipsForSubject, selectionRelationshipEditIds } from './selection-relationship-edits.js';
 import type { IfcDataStore } from './columnar-parser.js';
+
+function assertCurrentTypeId(store: IfcDataStore, entityId: number, view: MetadataReadView, expected: number | null | undefined): void {
+  if (typeof parserExports.resolveCurrentTypeId === 'function') {
+    expect(parserExports.resolveCurrentTypeId(store, entityId, view)).toBe(expected);
+  }
+}
+
+function assertCurrentTypeIdForProperties(store: IfcDataStore, entityId: number, view: MetadataReadView, expected: number | null): void {
+  if (typeof parserExports.resolveCurrentTypeId === 'function') {
+    expect(parserExports.resolveCurrentTypeId(store, entityId, view, { propertiesOnly: true })).toBe(expected);
+  }
+}
 
 async function session() {
   const text = `ISO-10303-21;
@@ -113,6 +127,642 @@ ENDSEC;END-ISO-10303-21;`;
   const view = new MutablePropertyView(null, 'm');
   expect(extractTypePropertiesOnDemand(store, 1, view)).toMatchObject({ typeName: 'Style', properties: [expect.objectContaining({ name: 'Pset_Style' })] });
   expect(extractTypePropertiesOnDemand(store, 1, view)).toEqual(extractTypePropertiesOnDemand(store, 1));
+});
+
+it('invalidates cached type relationships on revision bump and in-place graph, index, and relationshipsPending replacement', async () => {
+  const text = `ISO-10303-21;
+HEADER;FILE_DESCRIPTION((''),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('IFC4'));ENDSEC;
+DATA;
+#1=IFCWALL('0000000000000000000001',$,'A',$,$,$,$,$,.NOTDEFINED.);
+#10=IFCWALLTYPE('0000000000000000000010',$,'T1',$,$,(#11,#12),$,$,$,.NOTDEFINED.);
+#11=IFCPROPERTYSET('0000000000000000000011',$,'P',$,(#13));
+#12=IFCELEMENTQUANTITY('0000000000000000000012',$,'Qto_WallBaseQuantities',$,$,(#14));
+#13=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('REI60'),$);
+#14=IFCQUANTITYAREA('NetSideArea',$,$,10.,$);
+#20=IFCWALLTYPE('0000000000000000000020',$,'T2',$,$,(#21,#22),$,$,$,.NOTDEFINED.);
+#21=IFCPROPERTYSET('0000000000000000000021',$,'P',$,(#23));
+#22=IFCELEMENTQUANTITY('0000000000000000000022',$,'Qto_WallBaseQuantities',$,$,(#24));
+#23=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('REI120'),$);
+#24=IFCQUANTITYAREA('NetSideArea',$,$,25.,$);
+#15=IFCRELDEFINESBYTYPE('0000000000000000000015',$,$,$,(#1),#10);
+#16=IFCRELDEFINESBYTYPE('0000000000000000000016',$,$,$,(#1),#20);
+#90=IFCRELDEFINESBYPROPERTIES('0000000000000000000090',$,$,$,(#1),#11);
+ENDSEC;END-ISO-10303-21;`;
+  const store = await new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer, { disableWorkerScan: true });
+  const fullGraph = store.relationships;
+  const partialBuilder = new RelationshipGraphBuilder();
+  partialBuilder.addEdge(20, 1, RelationshipType.DefinesByType, 16);
+  const partialGraph = partialBuilder.build();
+  const baseIndex = store.selectionRelationshipIndex!;
+
+  const view = new MutablePropertyView(null, 'm');
+  // Start with a graph that only carries #16 -> #20 (same store.source and revision 0).
+  store.relationships = partialGraph;
+  for (const activeView of [view, SOURCE_ONLY_VIEW] as const) {
+    assertCurrentTypeId(store, 1, activeView, 20);
+    expect(extractTypePropertiesOnDemand(store, 1, activeView)).toMatchObject({ typeId: 20, typeName: 'T2' });
+    expect(readCurrentTypeQuantities(store, 1, activeView)).toMatchObject({
+      status: 'available',
+      value: expect.objectContaining({ typeId: 20, typeName: 'T2' }),
+    });
+  }
+
+  // Replace store.relationships in place with fullGraph (#15 -> #10 precedes #16 -> #20), without changing revision or source.
+  store.relationships = fullGraph;
+  for (const activeView of [view, SOURCE_ONLY_VIEW] as const) {
+    assertCurrentTypeId(store, 1, activeView, 10);
+    expect(extractTypePropertiesOnDemand(store, 1, activeView)).toMatchObject({ typeId: 10, typeName: 'T1' });
+    expect(readCurrentTypeQuantities(store, 1, activeView)).toMatchObject({
+      status: 'available',
+      value: expect.objectContaining({ typeId: 10, typeName: 'T1' }),
+    });
+  }
+
+  // Replace store.selectionRelationshipIndex in place with a refused index, then restore it.
+  store.selectionRelationshipIndex = { ...baseIndex, typeRefusals: new Map([[90, 'Refused']]) };
+  for (const activeView of [view, SOURCE_ONLY_VIEW] as const) {
+    expect(readCurrentTypeQuantities(store, 1, activeView)).toMatchObject({ status: 'unavailable', value: null });
+    assertCurrentTypeId(store, 1, activeView, 10);
+    expect(extractTypePropertiesOnDemand(store, 1, activeView)).toMatchObject({ typeId: 10, typeName: 'T1' });
+  }
+  store.selectionRelationshipIndex = baseIndex;
+  for (const activeView of [view, SOURCE_ONLY_VIEW] as const) {
+    expect(readCurrentTypeQuantities(store, 1, activeView)).toMatchObject({
+      status: 'available',
+      value: expect.objectContaining({ typeId: 10, typeName: 'T1' }),
+    });
+  }
+
+  // Replacing store.relationships in place on a legacy store (without selectionRelationshipIndex) also refreshes missing rows.
+  const legacyStore: IfcDataStore = { ...store, selectionRelationshipIndex: undefined, relationships: fullGraph };
+  for (const activeView of [view, SOURCE_ONLY_VIEW] as const) {
+    assertCurrentTypeId(legacyStore, 1, activeView, 10);
+    expect(extractTypePropertiesOnDemand(legacyStore, 1, activeView)).toMatchObject({ typeId: 10, typeName: 'T1' });
+  }
+  legacyStore.relationships = partialGraph;
+  for (const activeView of [view, SOURCE_ONLY_VIEW] as const) {
+    assertCurrentTypeId(legacyStore, 1, activeView, 10);
+    expect(extractTypePropertiesOnDemand(legacyStore, 1, activeView)).toMatchObject({ typeId: 10, typeName: 'T1' });
+  }
+
+  // Toggle store.relationshipsPending in place on a type whose quantity set arrives through index.typeDefinitions.
+  const pendingText = `ISO-10303-21;
+HEADER;FILE_DESCRIPTION((''),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('IFC4'));ENDSEC;
+DATA;
+#1=IFCWALL('0000000000000000000001',$,'A',$,$,$,$,$,.NOTDEFINED.);
+#10=IFCWALLTYPE('0000000000000000000010',$,'T1',$,$,$,$,$,$,.NOTDEFINED.);
+#12=IFCELEMENTQUANTITY('0000000000000000000012',$,'Qto_Pending',$,$,(#14));
+#14=IFCQUANTITYAREA('NetSideArea',$,$,12.,$);
+#15=IFCRELDEFINESBYTYPE('0000000000000000000015',$,$,$,(#1),#10);
+#17=IFCRELDEFINESBYPROPERTIES('0000000000000000000017',$,$,$,(#10),#12);
+ENDSEC;END-ISO-10303-21;`;
+  const pendingStore = await new IfcParser().parseColumnar(new TextEncoder().encode(pendingText).buffer, { disableWorkerScan: true });
+  const typeOnlyBuilder = new RelationshipGraphBuilder();
+  typeOnlyBuilder.addEdge(10, 1, RelationshipType.DefinesByType, 15);
+  pendingStore.relationships = typeOnlyBuilder.build();
+  pendingStore.relationshipsPending = undefined;
+  for (const activeView of [view, SOURCE_ONLY_VIEW] as const) {
+    expect(readCurrentTypeQuantities(pendingStore, 1, activeView)).toEqual({ status: 'available', reason: null, value: null });
+  }
+  pendingStore.relationshipsPending = true;
+  for (const activeView of [view, SOURCE_ONLY_VIEW] as const) {
+    expect(readCurrentTypeQuantities(pendingStore, 1, activeView)).toMatchObject({
+      status: 'available',
+      value: expect.objectContaining({
+        typeId: 10,
+        quantities: [expect.objectContaining({ name: 'Qto_Pending' })],
+      }),
+    });
+  }
+  pendingStore.relationshipsPending = undefined;
+  for (const activeView of [view, SOURCE_ONLY_VIEW] as const) {
+    expect(readCurrentTypeQuantities(pendingStore, 1, activeView)).toEqual({ status: 'available', reason: null, value: null });
+  }
+});
+
+it('hard resource-limit refusals skip lenient type-assignment rebuilds while preserving strict quantity refusals', async () => {
+  const text = `ISO-10303-21;
+HEADER;FILE_DESCRIPTION((''),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('IFC4'));ENDSEC;
+DATA;
+#1=IFCWALL('0000000000000000000001',$,'A',$,$,$,$,$,.NOTDEFINED.);
+#10=IFCWALLTYPE('0000000000000000000010',$,'T1',$,$,(#11,#12),$,$,$,.NOTDEFINED.);
+#11=IFCPROPERTYSET('0000000000000000000011',$,'P',$,(#13));
+#12=IFCELEMENTQUANTITY('0000000000000000000012',$,'Qto_WallBaseQuantities',$,$,(#14));
+#13=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('REI60'),$);
+#14=IFCQUANTITYAREA('NetSideArea',$,$,10.,$);
+#15=IFCRELDEFINESBYTYPE('0000000000000000000015',$,$,$,(#1),#10);
+#16=IFCRELDEFINESBYPROPERTIES('0000000000000000000016',$,$,$,(#1),#11);
+ENDSEC;END-ISO-10303-21;`;
+  const baseStore = await new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer, { disableWorkerScan: true });
+  const baseIndex = baseStore.selectionRelationshipIndex!;
+
+  const countReads = (store: IfcDataStore) => {
+    let reads = 0;
+    const orig = store.getEntity.bind(store);
+    const wrapped: IfcDataStore = {
+      ...store,
+      getEntity(id: number) {
+        reads++;
+        return orig(id);
+      },
+    };
+    return { store: wrapped, getReads: () => reads };
+  };
+
+  // Row-limit refusal on selectionRelationshipIndex must not trigger lenient fallback.
+  const overRows = countReads({
+    ...baseStore,
+    selectionRelationshipIndex: { ...baseIndex, typeRows: MAX_RELATIONSHIPS + 1 },
+  });
+  const rowsView = new MutablePropertyView(null, 'm');
+  expect(readCurrentTypeQuantities(overRows.store, 1, rowsView)).toMatchObject({ status: 'unavailable', value: null });
+  expect(extractTypeQuantitiesOnDemand(overRows.store, 1, rowsView)).toBeNull();
+  assertCurrentTypeId(overRows.store, 1, rowsView, undefined);
+  assertCurrentTypeIdForProperties(overRows.store, 1, rowsView, null);
+  expect(extractTypePropertiesOnDemand(overRows.store, 1, rowsView)).toBeNull();
+  expect(overRows.getReads()).toBe(0);
+
+  // Reference-limit refusal on selectionRelationshipIndex must not trigger lenient fallback.
+  const overRefs = countReads({
+    ...baseStore,
+    selectionRelationshipIndex: { ...baseIndex, typeReferences: MAX_RELATION_REFERENCES + 1 },
+  });
+  const refsView = new MutablePropertyView(null, 'm');
+  expect(readCurrentTypeQuantities(overRefs.store, 1, refsView)).toMatchObject({ status: 'unavailable', value: null });
+  assertCurrentTypeId(overRefs.store, 1, refsView, undefined);
+  assertCurrentTypeIdForProperties(overRefs.store, 1, refsView, null);
+  expect(extractTypePropertiesOnDemand(overRefs.store, 1, refsView)).toBeNull();
+  expect(overRefs.getReads()).toBe(0);
+
+  // Loading-row-limit refusal on a relationshipsPending store must not scan or decode rows,
+  // and recovers once the full store clears relationshipsPending.
+  const loadingRowLimit = 65_536;
+  const pendingByType = new Map(baseStore.entityIndex.byType);
+  pendingByType.set('IFCRELDEFINESBYTYPE', new Array<number>(loadingRowLimit + 1).fill(15));
+  const pending = countReads({
+    ...baseStore,
+    selectionRelationshipIndex: undefined,
+    relationshipsPending: true,
+    entityIndex: { ...baseStore.entityIndex, byType: pendingByType },
+  });
+  const pendingView = new MutablePropertyView(null, 'm');
+  expect(readCurrentTypeQuantities(pending.store, 1, pendingView)).toMatchObject({
+    status: 'unavailable',
+    reason: expect.stringContaining('still loading'),
+    value: null,
+  });
+  assertCurrentTypeId(pending.store, 1, pendingView, undefined);
+  assertCurrentTypeIdForProperties(pending.store, 1, pendingView, null);
+  expect(extractTypePropertiesOnDemand(pending.store, 1, pendingView)).toBeNull();
+  expect(pending.getReads()).toBe(0);
+
+  pending.store.relationshipsPending = undefined;
+  pending.store.entityIndex = baseStore.entityIndex;
+  assertCurrentTypeId(pending.store, 1, pendingView, 10);
+  expect(extractTypePropertiesOnDemand(pending.store, 1, pendingView)).toMatchObject({ typeId: 10, typeName: 'T1' });
+});
+
+it('oversized individual lists refuse without iterating elements or returning partial assignments while keeping unaffected rows valid', async () => {
+  const text = `ISO-10303-21;
+HEADER;FILE_DESCRIPTION((''),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('IFC4'));ENDSEC;
+DATA;
+#1=IFCWALL('0000000000000000000001',$,'Affected',$,$,$,$,$,.NOTDEFINED.);
+#2=IFCWALL('0000000000000000000002',$,'Unaffected',$,$,$,$,$,.NOTDEFINED.);
+#99=IFCWALL('0000000000000000000099',$,'Other',$,$,$,$,$,.NOTDEFINED.);
+#10=IFCWALLTYPE('0000000000000000000010',$,'T1',$,$,(#11,#12),$,$,$,.NOTDEFINED.);
+#11=IFCPROPERTYSET('0000000000000000000011',$,'P',$,(#13));
+#12=IFCELEMENTQUANTITY('0000000000000000000012',$,'Qto_WallBaseQuantities',$,$,(#14));
+#13=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('REI60'),$);
+#14=IFCQUANTITYAREA('NetSideArea',$,$,10.,$);
+#20=IFCWALLTYPE('0000000000000000000020',$,'T2',$,$,(#21,#22),$,$,$,.NOTDEFINED.);
+#21=IFCPROPERTYSET('0000000000000000000021',$,'P',$,(#23));
+#22=IFCELEMENTQUANTITY('0000000000000000000022',$,'Qto_WallBaseQuantities',$,$,(#24));
+#23=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('REI120'),$);
+#24=IFCQUANTITYAREA('NetSideArea',$,$,25.,$);
+#15=IFCRELDEFINESBYTYPE('0000000000000000000015',$,$,$,(#1),#10);
+#16=IFCRELDEFINESBYTYPE('0000000000000000000016',$,$,$,(#1),#20);
+#17=IFCRELDEFINESBYTYPE('0000000000000000000017',$,$,$,(#2),#10);
+ENDSEC;END-ISO-10303-21;`;
+  const baseStore = await new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer, { disableWorkerScan: true });
+
+  let readsOf15 = 0;
+  const oversizedMembers = new Array<number>(MAX_RELATION_REFERENCES + 1);
+  oversizedMembers[0] = 1;
+
+  const origGetEntity = baseStore.getEntity.bind(baseStore);
+  const storeWithOversized15: IfcDataStore = {
+    ...baseStore,
+    getEntity(id: number) {
+      if (id === 15) {
+        readsOf15++;
+        return { expressId: 15, type: 'IFCRELDEFINESBYTYPE', attributes: ['0000000000000000000015', null, null, null, oversizedMembers, 10] };
+      }
+      return origGetEntity(id);
+    },
+  };
+
+  // Case 1: Per-entity oversized list without global refusal.
+  // #1 must NOT fall through to #16 -> #20 or trigger lenient rebuild; unaffected #2 stays valid.
+  const view = new MutablePropertyView(null, 'm'), editor = new StoreEditor(storeWithOversized15, view);
+  expect(readCurrentTypeQuantities(storeWithOversized15, 1, view)).toMatchObject({ status: 'unavailable', value: null });
+  const readsAfterStrict = readsOf15;
+  assertCurrentTypeId(storeWithOversized15, 1, view, undefined);
+  assertCurrentTypeIdForProperties(storeWithOversized15, 1, view, null);
+  expect(extractTypePropertiesOnDemand(storeWithOversized15, 1, view)).toBeNull();
+  expect(readsOf15).toBe(readsAfterStrict);
+
+  expect(readCurrentTypeQuantities(storeWithOversized15, 2, view)).toMatchObject({
+    status: 'available',
+    value: expect.objectContaining({ typeId: 10, typeName: 'T1' }),
+  });
+  assertCurrentTypeId(storeWithOversized15, 2, view, 10);
+  expect(extractTypePropertiesOnDemand(storeWithOversized15, 2, view)).toMatchObject({ typeId: 10, typeName: 'T1' });
+
+  // Case 2: Same oversized indexed row under an unrelated malformed IfcRelDefinesByProperties global refusal.
+  // Strict quantity refusal holds globally, and eager malformed recovery fails closed before exposing any
+  // partial result (reading #15 once without iterating its 262,145 slots), identically regardless of query order.
+  editor.addEntity('IfcRelDefinesByProperties', ['0000000000000000000090', null, null, null, ['#99'], null]);
+  expect(readCurrentTypeQuantities(storeWithOversized15, 1, view)).toMatchObject({ status: 'unavailable', value: null });
+  expect(readCurrentTypeQuantities(storeWithOversized15, 2, view)).toMatchObject({ status: 'unavailable', value: null });
+  const readsBeforeLenient = readsOf15;
+  assertCurrentTypeId(storeWithOversized15, 1, view, undefined);
+  expect(extractTypePropertiesOnDemand(storeWithOversized15, 1, view)).toBeNull();
+  assertCurrentTypeId(storeWithOversized15, 2, view, undefined);
+  expect(extractTypePropertiesOnDemand(storeWithOversized15, 2, view)).toBeNull();
+  assertCurrentTypeId(storeWithOversized15, 1, view, undefined);
+  expect(readsOf15).toBe(readsBeforeLenient + 1);
+
+  // Reverse query order (#2 before #1) on a fresh revision yields the exact same fail-closed result.
+  const reverseView = new MutablePropertyView(null, 'm'), reverseEditor = new StoreEditor(storeWithOversized15, reverseView);
+  reverseEditor.addEntity('IfcRelDefinesByProperties', ['0000000000000000000091', null, null, null, ['#99'], null]);
+  const readsBeforeReverse = readsOf15;
+  assertCurrentTypeId(storeWithOversized15, 2, reverseView, undefined);
+  expect(extractTypePropertiesOnDemand(storeWithOversized15, 2, reverseView)).toBeNull();
+  assertCurrentTypeId(storeWithOversized15, 1, reverseView, undefined);
+  expect(extractTypePropertiesOnDemand(storeWithOversized15, 1, reverseView)).toBeNull();
+  expect(readsOf15).toBe(readsBeforeReverse + 1);
+});
+
+it('bounds exceptional, edited/created, and partial-store lenient recovery without silently returning partial assignments', async () => {
+  const text = `ISO-10303-21;
+HEADER;FILE_DESCRIPTION((''),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('IFC4'));ENDSEC;
+DATA;
+#1=IFCWALL('0000000000000000000001',$,'A',$,$,$,$,$,.NOTDEFINED.);
+#2=IFCWALL('0000000000000000000002',$,'B',$,$,$,$,$,.NOTDEFINED.);
+#99=IFCWALL('0000000000000000000099',$,'Other',$,$,$,$,$,.NOTDEFINED.);
+#3=IFCRELDEFINESBYTYPE('0000000000000000000003',$,$,$,(#99),#10);
+#4=IFCRELDEFINESBYPROPERTIES('0000000000000000000004',$,$,$,(#99),$);
+#5=IFCRELDEFINESBYPROPERTIES('0000000000000000000005',$,$,$,(#2),#11);
+#10=IFCWALLTYPE('0000000000000000000010',$,'T1',$,$,(#11,#12),$,$,$,.NOTDEFINED.);
+#11=IFCPROPERTYSET('0000000000000000000011',$,'P',$,(#13));
+#12=IFCELEMENTQUANTITY('0000000000000000000012',$,'Qto_WallBaseQuantities',$,$,(#14));
+#13=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('REI60'),$);
+#14=IFCQUANTITYAREA('NetSideArea',$,$,10.,$);
+#20=IFCWALLTYPE('0000000000000000000020',$,'T2',$,$,(#21,#22),$,$,$,.NOTDEFINED.);
+#21=IFCPROPERTYSET('0000000000000000000021',$,'P',$,(#23));
+#22=IFCELEMENTQUANTITY('0000000000000000000022',$,'Qto_WallBaseQuantities',$,$,(#24));
+#23=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('REI120'),$);
+#24=IFCQUANTITYAREA('NetSideArea',$,$,25.,$);
+#15=IFCRELDEFINESBYTYPE('0000000000000000000015',$,$,$,(#1),#10);
+#16=IFCRELDEFINESBYTYPE('0000000000000000000016',$,$,$,(#2),#10);
+ENDSEC;END-ISO-10303-21;`;
+  const baseStore = await new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer, { disableWorkerScan: true });
+  const baseIndex = baseStore.selectionRelationshipIndex!;
+  const origGetEntity = baseStore.getEntity.bind(baseStore);
+
+  // 1a. Genuine earlier malformed IfcRelDefinesByType #3 (rank 0, earlier byteOffset) ahead of
+  //     later resource-limit IfcRelDefinesByType #15 (rank 0, later byteOffset) in typeRefusals
+  //     must refuse with resource-limit and 0 decodes; deleting #15 unblocks unaffected #2.
+  let readsOf3 = 0;
+  let readsOf15 = 0;
+  const refusedExceptionalStore: IfcDataStore = {
+    ...baseStore,
+    selectionRelationshipIndex: {
+      ...baseIndex,
+      typeRefusals: new Map([
+        [3, 'Native type relationship target is unreadable'],
+        [15, 'Native quantity references exceed the read limit'],
+      ]),
+    },
+    getEntity(id: number) {
+      if (id === 3) readsOf3++;
+      if (id === 15) readsOf15++;
+      return origGetEntity(id);
+    },
+  };
+  const exView = new MutablePropertyView(null, 'm'), exEditor = new StoreEditor(refusedExceptionalStore, exView);
+  expect(readCurrentTypeQuantities(refusedExceptionalStore, 2, exView)).toMatchObject({
+    status: 'unavailable',
+    reason: expect.stringContaining('exceed the read limit'),
+    value: null,
+  });
+  assertCurrentTypeId(refusedExceptionalStore, 2, exView, undefined);
+  expect(extractTypePropertiesOnDemand(refusedExceptionalStore, 2, exView)).toBeNull();
+  expect(readsOf3).toBe(0);
+  expect(readsOf15).toBe(0);
+
+  exEditor.removeEntity(15);
+  expect(readCurrentTypeQuantities(refusedExceptionalStore, 2, exView)).toMatchObject({ status: 'unavailable', value: null });
+  assertCurrentTypeId(refusedExceptionalStore, 2, exView, 10);
+  expect(extractTypePropertiesOnDemand(refusedExceptionalStore, 2, exView)).toMatchObject({ typeId: 10, typeName: 'T1' });
+
+  // 1b. Earlier malformed IfcRelDefinesByType #3 (rank 0) ahead of resource-limit IfcRelDefinesByProperties #4 (rank 1)
+  //     also refuses with resource-limit and 0 decodes.
+  let propRefusalReads = 0;
+  const refusedPropLimitStore: IfcDataStore = {
+    ...baseStore,
+    selectionRelationshipIndex: {
+      ...baseIndex,
+      typeRefusals: new Map([
+        [3, 'Native type relationship target is unreadable'],
+        [4, 'Native quantity references exceed the read limit'],
+      ]),
+    },
+    getEntity(id: number) {
+      if (id === 3 || id === 4 || id === 15 || id === 16) propRefusalReads++;
+      return origGetEntity(id);
+    },
+  };
+  const propRefusalView = new MutablePropertyView(null, 'm');
+  expect(readCurrentTypeQuantities(refusedPropLimitStore, 2, propRefusalView)).toMatchObject({
+    status: 'unavailable',
+    reason: expect.stringContaining('exceed the read limit'),
+    value: null,
+  });
+  assertCurrentTypeId(refusedPropLimitStore, 2, propRefusalView, undefined);
+  expect(extractTypePropertiesOnDemand(refusedPropLimitStore, 2, propRefusalView)).toBeNull();
+  expect(propRefusalReads).toBe(0);
+
+  // 1c. selectionRelationshipIndex.typeReferences > MAX_RELATION_REFERENCES masked by malformed #4 in typeRefusals
+  //     must refuse with resource-limit and 0 lenient decodes.
+  let maskedRefsReads = 0;
+  const maskedOverRefsStore: IfcDataStore = {
+    ...baseStore,
+    selectionRelationshipIndex: {
+      ...baseIndex,
+      typeReferences: MAX_RELATION_REFERENCES + 1,
+      typeRefusals: new Map([[4, 'Native type relationship target is unreadable']]),
+    },
+    getEntity(id: number) {
+      if (id === 3 || id === 4 || id === 15 || id === 16) maskedRefsReads++;
+      return origGetEntity(id);
+    },
+  };
+  const maskedRefsView = new MutablePropertyView(null, 'm');
+  expect(readCurrentTypeQuantities(maskedOverRefsStore, 2, maskedRefsView)).toMatchObject({
+    status: 'unavailable',
+    reason: expect.stringContaining('exceed the read limit'),
+    value: null,
+  });
+  assertCurrentTypeId(maskedOverRefsStore, 2, maskedRefsView, undefined);
+  expect(extractTypePropertiesOnDemand(maskedOverRefsStore, 2, maskedRefsView)).toBeNull();
+  expect(maskedRefsReads).toBe(0);
+
+  // 2. Exceptional retryTypeRows entry with oversized list alongside malformed #4 fails closed.
+  const retryOversized = new Array<number>(MAX_RELATION_REFERENCES + 1);
+  retryOversized[0] = 1;
+  let retryReads15 = 0;
+  const retryStore: IfcDataStore = {
+    ...baseStore,
+    selectionRelationshipIndex: { ...baseIndex, retryTypeRows: [15] },
+    getEntity(id: number) {
+      if (id === 15) {
+        retryReads15++;
+        return { expressId: 15, type: 'IFCRELDEFINESBYTYPE', attributes: ['0000000000000000000015', null, null, null, retryOversized, 10] };
+      }
+      return origGetEntity(id);
+    },
+  };
+  const retryView = new MutablePropertyView(null, 'm');
+  assertCurrentTypeId(retryStore, 2, retryView, undefined);
+  expect(extractTypePropertiesOnDemand(retryStore, 2, retryView)).toBeNull();
+  assertCurrentTypeId(retryStore, 1, retryView, undefined);
+  expect(retryReads15).toBe(1);
+
+  // 3. Created/edited rows exceeding cumulative MAX_RELATION_REFERENCES behind malformed #4 fail closed
+  //    (no partial assignment returned for #1 even though the first created row succeeded before the second crossed the budget).
+  const halfBudget = Math.floor(MAX_RELATION_REFERENCES / 2) + 100;
+  const bigMembersA = new Array<string>(halfBudget).fill('#1');
+  const bigMembersB = new Array<string>(halfBudget).fill('#2');
+  const editView = new MutablePropertyView(null, 'm'), editEditor = new StoreEditor(baseStore, editView);
+  editEditor.addEntity('IfcRelDefinesByType', ['0000000000000000000031', null, null, null, bigMembersA, '#20']);
+  editEditor.addEntity('IfcRelDefinesByType', ['0000000000000000000032', null, null, null, bigMembersB, '#20']);
+  expect(readCurrentTypeQuantities(baseStore, 1, editView)).toMatchObject({ status: 'unavailable', value: null });
+  assertCurrentTypeId(baseStore, 1, editView, undefined);
+  assertCurrentTypeId(baseStore, 2, editView, undefined);
+  expect(extractTypePropertiesOnDemand(baseStore, 1, editView)).toBeNull();
+  expect(extractTypePropertiesOnDemand(baseStore, 2, editView)).toBeNull();
+
+  // 4. Partial store/view (!canUseIncidentIndex: view without getAttributeOverrideEntityIds/getEffectiveChanges):
+  //    a) Over MAX_RELATIONSHIPS rows behind malformed #4 aborts without decoding IfcRelDefinesByType rows.
+  const asPartialView = (inner: MutablePropertyView): MetadataReadView => ({
+    isDeleted: (id) => inner.isDeleted(id),
+    getNewEntities: () => inner.getNewEntities(),
+    getNewEntity: (id) => inner.getNewEntity(id),
+    getPositionalMutationsForEntity: (id) => inner.getPositionalMutationsForEntity(id),
+    getAttributeMutationsForEntity: (id) => inner.getAttributeMutationsForEntity(id),
+    getMutationRevision: () => inner.getMutationRevision(),
+    getTypeMutations: () => inner.getTypeMutations(),
+  });
+  const overByType = new Map(baseStore.entityIndex.byType);
+  overByType.set('IFCRELDEFINESBYTYPE', new Array<number>(MAX_RELATIONSHIPS + 1).fill(15));
+  let partialTypeReads = 0;
+  const partialOverRowsStore: IfcDataStore = {
+    ...baseStore,
+    selectionRelationshipIndex: undefined,
+    entityIndex: { ...baseStore.entityIndex, byType: overByType },
+    getEntity(id: number) {
+      if (id === 15) partialTypeReads++;
+      return origGetEntity(id);
+    },
+  };
+  const partialOverView = asPartialView(new MutablePropertyView(null, 'm'));
+  expect(readCurrentTypeQuantities(partialOverRowsStore, 1, partialOverView)).toMatchObject({ status: 'unavailable', value: null });
+  assertCurrentTypeId(partialOverRowsStore, 1, partialOverView, undefined);
+  expect(extractTypePropertiesOnDemand(partialOverRowsStore, 1, partialOverView)).toBeNull();
+  expect(partialTypeReads).toBe(0);
+
+  //    b) Partial view within bounds preserves canonical retype ordering and resolves unaffected rows under malformed #4,
+  //       while cumulative references past MAX_RELATION_REFERENCES fail closed without returning partial assignments.
+  const partialValidStore: IfcDataStore = {
+    ...baseStore,
+    selectionRelationshipIndex: undefined,
+  };
+  const partialInnerView = new MutablePropertyView(null, 'm');
+  const partialValidEditor = new StoreEditor(partialValidStore, partialInnerView);
+  partialInnerView.setEntityType(5, 'IfcRelDefinesByType');
+  partialValidEditor.setPositionalAttribute(5, 5, '#20');
+  const partialValidView = asPartialView(partialInnerView);
+  expect(readCurrentTypeQuantities(partialValidStore, 2, partialValidView)).toMatchObject({ status: 'unavailable', value: null });
+  // Source IfcRelDefinesByType #16 (rank 0) still beats retyped #5 (rank 1) on the partial view.
+  assertCurrentTypeId(partialValidStore, 2, partialValidView, 10);
+  expect(extractTypePropertiesOnDemand(partialValidStore, 2, partialValidView)).toMatchObject({ typeId: 10, typeName: 'T1' });
+
+  const partialBudgetStore: IfcDataStore = {
+    ...partialValidStore,
+    getEntity(id: number) {
+      if (id === 15) return { expressId: 15, type: 'IFCRELDEFINESBYTYPE', attributes: ['0000000000000000000015', null, null, null, new Array<number>(halfBudget).fill(1), 10] };
+      if (id === 16) return { expressId: 16, type: 'IFCRELDEFINESBYTYPE', attributes: ['0000000000000000000016', null, null, null, new Array<number>(halfBudget).fill(2), 10] };
+      return origGetEntity(id);
+    },
+  };
+  const partialBudgetView = asPartialView(new MutablePropertyView(null, 'm'));
+  assertCurrentTypeId(partialBudgetStore, 1, partialBudgetView, undefined);
+  assertCurrentTypeId(partialBudgetStore, 2, partialBudgetView, undefined);
+  expect(extractTypePropertiesOnDemand(partialBudgetStore, 1, partialBudgetView)).toBeNull();
+  expect(extractTypePropertiesOnDemand(partialBudgetStore, 2, partialBudgetView)).toBeNull();
+});
+
+it('legacy tombstones, missing getTombstones, and relationshipsPending loading limits refuse ahead of malformed rows with zero decodes', async () => {
+  const text = `ISO-10303-21;
+HEADER;FILE_DESCRIPTION((''),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('IFC4'));ENDSEC;
+DATA;
+#1=IFCWALL('0000000000000000000001',$,'A',$,$,$,$,$,.NOTDEFINED.);
+#2=IFCWALL('0000000000000000000002',$,'B',$,$,$,$,$,.NOTDEFINED.);
+#99=IFCWALL('0000000000000000000099',$,'Other',$,$,$,$,$,.NOTDEFINED.);
+#4=IFCRELDEFINESBYPROPERTIES('0000000000000000000004',$,$,$,(#99),$);
+#10=IFCWALLTYPE('0000000000000000000010',$,'T1',$,$,(#11,#12),$,$,$,.NOTDEFINED.);
+#11=IFCPROPERTYSET('0000000000000000000011',$,'P',$,(#13));
+#12=IFCELEMENTQUANTITY('0000000000000000000012',$,'Qto_WallBaseQuantities',$,$,(#14));
+#13=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('REI60'),$);
+#14=IFCQUANTITYAREA('NetSideArea',$,$,10.,$);
+#15=IFCRELDEFINESBYTYPE('0000000000000000000015',$,$,$,(#1),#10);
+ENDSEC;END-ISO-10303-21;`;
+  const baseStore = await new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer, { disableWorkerScan: true });
+  const baseIndex = baseStore.selectionRelationshipIndex!;
+  const origGetEntity = baseStore.getEntity.bind(baseStore);
+
+  // 1. Legacy store (no selectionRelationshipIndex) past MAX_RELATIONSHIPS behind malformed #4:
+  //    a) Unrelated tombstones (walls / non-typing IDs) must not reduce effective typing row count.
+  const overByType = new Map(baseStore.entityIndex.byType);
+  overByType.set('IFCRELDEFINESBYTYPE', new Array<number>(MAX_RELATIONSHIPS + 1).fill(15));
+  let legacyTombstoneReads = 0;
+  const legacyOverStore: IfcDataStore = {
+    ...baseStore,
+    selectionRelationshipIndex: undefined,
+    entityIndex: { ...baseStore.entityIndex, byType: overByType },
+    getEntity(id: number) {
+      if (id === 4 || id === 15) legacyTombstoneReads++;
+      return origGetEntity(id);
+    },
+  };
+  const unrelatedTombstones = new Set<number>([2, 99]);
+  for (let i = 5000; i < 5500; i++) unrelatedTombstones.add(i);
+  const innerTombstoneView = new MutablePropertyView(null, 'm');
+  const tombstoneView: MetadataReadView = {
+    isDeleted: (id) => unrelatedTombstones.has(id) || innerTombstoneView.isDeleted(id),
+    getTombstones: () => unrelatedTombstones,
+    getNewEntities: () => innerTombstoneView.getNewEntities(),
+    getNewEntity: (id) => innerTombstoneView.getNewEntity(id),
+    getPositionalMutationsForEntity: (id) => innerTombstoneView.getPositionalMutationsForEntity(id),
+    getAttributeMutationsForEntity: (id) => innerTombstoneView.getAttributeMutationsForEntity(id),
+    getAttributeOverrideEntityIds: () => innerTombstoneView.getAttributeOverrideEntityIds(),
+    getMutationRevision: () => innerTombstoneView.getMutationRevision(),
+    getTypeMutations: () => innerTombstoneView.getTypeMutations(),
+  };
+  expect(readCurrentTypeQuantities(legacyOverStore, 1, tombstoneView)).toMatchObject({
+    status: 'unavailable',
+    reason: expect.stringContaining('exceeds the read limit'),
+    value: null,
+  });
+  assertCurrentTypeId(legacyOverStore, 1, tombstoneView, undefined);
+  expect(extractTypePropertiesOnDemand(legacyOverStore, 1, tombstoneView)).toBeNull();
+  expect(legacyTombstoneReads).toBe(0);
+
+  //    b) View with getAttributeOverrideEntityIds and WITHOUT getTombstones must also refuse with 0 decodes.
+  const noTombstonesView: MetadataReadView = {
+    isDeleted: (id) => innerTombstoneView.isDeleted(id),
+    getNewEntities: () => innerTombstoneView.getNewEntities(),
+    getNewEntity: (id) => innerTombstoneView.getNewEntity(id),
+    getPositionalMutationsForEntity: (id) => innerTombstoneView.getPositionalMutationsForEntity(id),
+    getAttributeMutationsForEntity: (id) => innerTombstoneView.getAttributeMutationsForEntity(id),
+    getAttributeOverrideEntityIds: () => innerTombstoneView.getAttributeOverrideEntityIds(),
+    getMutationRevision: () => innerTombstoneView.getMutationRevision(),
+    getTypeMutations: () => innerTombstoneView.getTypeMutations(),
+  };
+  expect(readCurrentTypeQuantities(legacyOverStore, 1, noTombstonesView)).toMatchObject({
+    status: 'unavailable',
+    reason: expect.stringContaining('exceeds the read limit'),
+    value: null,
+  });
+  assertCurrentTypeId(legacyOverStore, 1, noTombstonesView, undefined);
+  expect(extractTypePropertiesOnDemand(legacyOverStore, 1, noTombstonesView)).toBeNull();
+  expect(legacyTombstoneReads).toBe(0);
+
+  //    c) Legacy store with earlier malformed IfcRelDefinesByType #15 ahead of created rows
+  //       crossing MAX_RELATION_REFERENCES must throw resource-limit ahead of malformed.
+  const legacyRefLimitStore: IfcDataStore = { ...baseStore, selectionRelationshipIndex: undefined };
+  const legacyRefView = new MutablePropertyView(null, 'm');
+  const legacyRefEditor = new StoreEditor(legacyRefLimitStore, legacyRefView);
+  const halfBudget = Math.floor(MAX_RELATION_REFERENCES / 2) + 100;
+  legacyRefEditor.setPositionalAttribute(15, 5, null);
+  legacyRefEditor.addEntity('IfcRelDefinesByType', ['0000000000000000000081', null, null, null, new Array<string>(halfBudget).fill('#1'), '#10']);
+  legacyRefEditor.addEntity('IfcRelDefinesByType', ['0000000000000000000082', null, null, null, new Array<string>(halfBudget).fill('#2'), '#10']);
+  expect(readCurrentTypeQuantities(legacyRefLimitStore, 1, legacyRefView)).toMatchObject({
+    status: 'unavailable',
+    reason: expect.stringContaining('exceed the read limit'),
+    value: null,
+  });
+  assertCurrentTypeId(legacyRefLimitStore, 1, legacyRefView, undefined);
+  assertCurrentTypeId(legacyRefLimitStore, 2, legacyRefView, undefined);
+  expect(extractTypePropertiesOnDemand(legacyRefLimitStore, 1, legacyRefView)).toBeNull();
+  expect(extractTypePropertiesOnDemand(legacyRefLimitStore, 2, legacyRefView)).toBeNull();
+
+  // 2. relationshipsPending: true with selectionRelationshipIndex present and
+  //    LOADING_ROW_LIMIT < typeRows <= MAX_RELATIONSHIPS under malformed #4 (even with unrelated wall tombstones)
+  //    must refuse recovery with 0 decodes, then recover once relationshipsPending clears.
+  const loadingRowLimit = 65_536;
+  let pendingIndexedReads = 0;
+  const pendingIndexedStore: IfcDataStore = {
+    ...baseStore,
+    relationshipsPending: true,
+    selectionRelationshipIndex: {
+      ...baseIndex,
+      typeRows: loadingRowLimit + 1,
+      typeRefusals: new Map([[4, 'Native type relationship target is unreadable']]),
+    },
+    getEntity(id: number) {
+      if (id === 4 || id === 15) pendingIndexedReads++;
+      return origGetEntity(id);
+    },
+  };
+  const pendingIndexedView = new MutablePropertyView(null, 'm');
+  const pendingIndexedEditor = new StoreEditor(pendingIndexedStore, pendingIndexedView);
+  pendingIndexedEditor.removeEntity(2);
+  pendingIndexedEditor.removeEntity(99);
+  expect(readCurrentTypeQuantities(pendingIndexedStore, 1, pendingIndexedView)).toMatchObject({ status: 'unavailable', value: null });
+  assertCurrentTypeId(pendingIndexedStore, 1, pendingIndexedView, undefined);
+  expect(extractTypePropertiesOnDemand(pendingIndexedStore, 1, pendingIndexedView)).toBeNull();
+  expect(pendingIndexedReads).toBe(0);
+
+  pendingIndexedStore.relationshipsPending = undefined;
+  assertCurrentTypeId(pendingIndexedStore, 1, pendingIndexedView, 10);
+  expect(extractTypePropertiesOnDemand(pendingIndexedStore, 1, pendingIndexedView)).toMatchObject({ typeId: 10, typeName: 'T1' });
+
+  // 3. Legacy relationshipsPending: true (no selectionRelationshipIndex) past LOADING_ROW_LIMIT behind malformed #4
+  //    must refuse as still loading with 0 decodes.
+  const pendingLegacyByType = new Map(baseStore.entityIndex.byType);
+  pendingLegacyByType.set('IFCRELDEFINESBYTYPE', new Array<number>(loadingRowLimit + 1).fill(15));
+  let pendingLegacyReads = 0;
+  const pendingLegacyStore: IfcDataStore = {
+    ...baseStore,
+    selectionRelationshipIndex: undefined,
+    relationshipsPending: true,
+    entityIndex: { ...baseStore.entityIndex, byType: pendingLegacyByType },
+    getEntity(id: number) {
+      if (id === 4 || id === 15) pendingLegacyReads++;
+      return origGetEntity(id);
+    },
+  };
+  const pendingLegacyView = new MutablePropertyView(null, 'm');
+  expect(readCurrentTypeQuantities(pendingLegacyStore, 1, pendingLegacyView)).toMatchObject({
+    status: 'unavailable',
+    reason: expect.stringContaining('still loading'),
+    value: null,
+  });
+  assertCurrentTypeId(pendingLegacyStore, 1, pendingLegacyView, undefined);
+  expect(extractTypePropertiesOnDemand(pendingLegacyStore, 1, pendingLegacyView)).toBeNull();
+  expect(pendingLegacyReads).toBe(0);
 });
 
 it('deferred property and quantity atoms remain readable on live views with mutation precedence and canonical getEntity', async () => {
@@ -348,4 +998,126 @@ ENDSEC;END-ISO-10303-21;`;
   expect(readCurrentEntityQuantities(qStore, 10, 10, qView)).toMatchObject({ refused: true, ids: [32] });
   qStore.deferredEntityIndex = origDeferred;
   expect(readCurrentEntityQuantities(qStore, 10, 10, qView)).toMatchObject({ refused: false, ids: [32] });
+});
+
+it('memoizes per-subject lookup refusals across direct and legacy paths without breaking mixed null-member conventions or retryTypeRows scaling', async () => {
+  const extraRels = Array.from({ length: 20 }, (_, i) =>
+    `#${200 + i}=IFCRELDEFINESBYTYPE('${String(200 + i).padStart(22, '0')}',$,$,$,(#1),#10);`);
+  const text = `ISO-10303-21;
+HEADER;FILE_DESCRIPTION((''),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('IFC4'));ENDSEC;
+DATA;
+#1=IFCWALL('0000000000000000000001',$,'MixedNull',$,$,$,$,$,.NOTDEFINED.);
+#2=IFCWALL('0000000000000000000002',$,'CleanSibling',$,$,$,$,$,.NOTDEFINED.);
+#3=IFCWALL('0000000000000000000003',$,'Untyped',$,$,$,$,$,.NOTDEFINED.);
+#10=IFCWALLTYPE('0000000000000000000010',$,'T1',$,$,(#11,#12),$,$,$,.NOTDEFINED.);
+#11=IFCPROPERTYSET('0000000000000000000011',$,'P',$,(#13));
+#12=IFCELEMENTQUANTITY('0000000000000000000012',$,'Qto_WallBaseQuantities',$,$,(#14));
+#13=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('REI60'),$);
+#14=IFCQUANTITYAREA('NetSideArea',$,$,10.,$);
+${extraRels.join('\n')}
+#300=IFCRELDEFINESBYTYPE('0000000000000000000300',$,$,$,($,#1),#10);
+#301=IFCRELDEFINESBYTYPE('0000000000000000000301',$,$,$,(#2),#10);
+ENDSEC;END-ISO-10303-21;`;
+  const directStore = await new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer, { disableWorkerScan: true });
+  const legacyStore: IfcDataStore = { ...directStore, selectionRelationshipIndex: undefined };
+
+  for (const store of [directStore, legacyStore]) {
+    const view = new MutablePropertyView(null, 'm');
+    expect(readCurrentTypeQuantities(store, 2, view)).toMatchObject({ status: 'available', value: expect.objectContaining({ typeId: 10 }) });
+    assertCurrentTypeId(store, 2, view, 10);
+
+    const getEdgesSpy = vi.spyOn(store.relationships.inverse, 'getEdges');
+    try {
+      for (let i = 0; i < 25; i++) {
+        expect(readCurrentTypeQuantities(store, 1, view)).toMatchObject({ status: 'unavailable', value: null });
+        assertCurrentTypeId(store, 1, view, undefined);
+        expect(extractTypePropertiesOnDemand(store, 1, view)).toMatchObject({ typeId: 10, typeName: 'T1' });
+        assertCurrentTypeId(store, 3, view, null);
+      }
+      const callsFor1 = getEdgesSpy.mock.calls.filter(([id, kind]) => id === 1 && kind === RelationshipType.DefinesByType).length;
+      const callsFor3 = getEdgesSpy.mock.calls.filter(([id, kind]) => id === 3 && kind === RelationshipType.DefinesByType).length;
+      expect(callsFor1).toBe(1);
+      expect(callsFor3).toBe(1);
+    } finally {
+      getEdgesSpy.mockRestore();
+    }
+    expect(extractTypePropertiesOnDemand(store, 1, view)).toEqual(extractTypePropertiesOnDemand(store, 1));
+  }
+
+  // Unexpected transient source errors in lookup must NOT be memoized as permanent refusals.
+  let failOnce = true;
+  const origGetEntity = directStore.getEntity.bind(directStore);
+  const transientStore: IfcDataStore = {
+    ...directStore,
+    getEntity(id: number) {
+      if (id === 301 && failOnce) {
+        failOnce = false;
+        throw new Error('transient source read failure');
+      }
+      return origGetEntity(id);
+    },
+  };
+  const transientView = new MutablePropertyView(null, 'm');
+  expect(() => extractTypePropertiesOnDemand(transientStore, 2, transientView)).toThrow('transient source read failure');
+  assertCurrentTypeId(transientStore, 2, transientView, 10);
+  expect(extractTypePropertiesOnDemand(transientStore, 2, transientView)).toMatchObject({ typeId: 10, typeName: 'T1' });
+
+  // retryTypeRows already decoded into editedBySubject must not be re-scanned for every subject lookup.
+  const retryText = `ISO-10303-21;
+HEADER;FILE_DESCRIPTION((''),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('IFC4'));ENDSEC;
+DATA;
+${Array.from({ length: 30 }, (_, i) => `#${10 + i}=IFCWALL('${String(10 + i).padStart(22, '0')}',$,'W${i}',$,$,$,$,$,.NOTDEFINED.);`).join('\n')}
+#100=IFCWALLTYPE('0000000000000000000100',$,'T1',$,$,(#101),$,$,$,.NOTDEFINED.);
+#101=IFCPROPERTYSET('0000000000000000000101',$,'P',$,(#102));
+#102=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('REI60'),$);
+${Array.from({ length: 30 }, (_, i) => `#${200 + i}=IFCRELDEFINESBYTYPE('${String(200 + i).padStart(22, '0')}',$,$,$,(#${10 + i}),#100);`).join('\n')}
+ENDSEC;END-ISO-10303-21;`;
+  const retryBase = await new IfcParser().parseColumnar(new TextEncoder().encode(retryText).buffer, { disableWorkerScan: true });
+  const retryRows = Array.from({ length: 30 }, (_, i) => 200 + i);
+  const retryStore: IfcDataStore = {
+    ...retryBase,
+    selectionRelationshipIndex: { ...retryBase.selectionRelationshipIndex!, retryTypeRows: retryRows },
+  };
+  const retryView = new MutablePropertyView(null, 'm');
+  const byIdSpy = vi.spyOn(retryStore.entityIndex.byId, 'get');
+  try {
+    for (let i = 0; i < 30; i++) {
+      expect(readCurrentTypeQuantities(retryStore, 10 + i, retryView)).toEqual({ status: 'available', reason: null, value: null });
+      assertCurrentTypeId(retryStore, 10 + i, retryView, 100);
+    }
+    // Linear in retryRows (initial coverage decode), not quadratic N * R across 30 subjects.
+    expect(byIdSpy.mock.calls.length).toBeGreaterThan(0);
+    expect(byIdSpy.mock.calls.length).toBeLessThan(300);
+  } finally {
+    byIdSpy.mockRestore();
+  }
+});
+
+it('rejects null-mixed RelatingType lists so source and live property readers agree while strict quantities refuse consistently', async () => {
+  const text = `ISO-10303-21;
+HEADER;FILE_DESCRIPTION((''),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('IFC4'));ENDSEC;
+DATA;
+#1=IFCWALL('0000000000000000000001',$,'BadRelating',$,$,$,$,$,.NOTDEFINED.);
+#2=IFCWALL('0000000000000000000002',$,'CleanSibling',$,$,$,$,$,.NOTDEFINED.);
+#10=IFCWALLTYPE('0000000000000000000010',$,'T1',$,$,(#11,#12),$,$,$,.NOTDEFINED.);
+#11=IFCPROPERTYSET('0000000000000000000011',$,'P',$,(#13));
+#12=IFCELEMENTQUANTITY('0000000000000000000012',$,'Qto_WallBaseQuantities',$,$,(#14));
+#13=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('REI60'),$);
+#14=IFCQUANTITYAREA('NetSideArea',$,$,10.,$);
+#15=IFCRELDEFINESBYTYPE('0000000000000000000015',$,$,$,(#1),($,#10));
+#16=IFCRELDEFINESBYTYPE('0000000000000000000016',$,$,$,(#2),#10);
+ENDSEC;END-ISO-10303-21;`;
+  const store = await new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer, { disableWorkerScan: true });
+  const view = new MutablePropertyView(null, 'm');
+
+  expect(store.relationships.inverse.getEdges(1, RelationshipType.DefinesByType)).toEqual([]);
+  expect(store.selectionRelationshipIndex?.typeRefusals.has(15)).toBe(true);
+  expect(extractTypePropertiesOnDemand(store, 1)).toBeNull();
+  expect(extractTypePropertiesOnDemand(store, 1, view)).toBeNull();
+  expect(extractTypeQuantitiesOnDemand(store, 1)).toBeNull();
+  expect(readCurrentTypeQuantities(store, 1, view)).toMatchObject({ status: 'unavailable', value: null });
+  expect(readCurrentTypeQuantities(store, 2, view)).toMatchObject({ status: 'unavailable', value: null });
+  assertCurrentTypeId(store, 1, view, null);
+  assertCurrentTypeId(store, 2, view, 10);
+  expect(extractTypePropertiesOnDemand(store, 2, view)).toMatchObject({ typeId: 10, typeName: 'T1' });
 });

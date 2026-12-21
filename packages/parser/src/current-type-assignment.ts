@@ -1,0 +1,244 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import { iterateEffectiveEntities } from '@ifc-lite/data';
+import type { IfcDataStore } from './columnar-parser.js';
+import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
+import { effectiveMetadataRecord, viewNewEntity, type MetadataReadView } from './effective-metadata-record.js';
+import { propertyReference } from './current-property-record.js';
+import { getInheritanceChain, normalizeIfcTypeName } from './ifc-schema.js';
+import { selectionRelationshipEditIds } from './selection-relationship-edits.js';
+import {
+  DEFAULT_TYPE_ASSIGNMENT_BOUNDS,
+  isResourceLimitRefusalMessage,
+  type TypeAssignmentBounds,
+} from './type-relationship-limits.js';
+
+const TYPE_RELATION_BUCKETS = ['IFCRELDEFINESBYTYPE', 'IFCRELDEFINESBYPROPERTIES'] as const;
+const TYPE_REL = TYPE_RELATION_BUCKETS[0];
+const PROP_REL = TYPE_RELATION_BUCKETS[1];
+const EXHAUSTED_RESOLVER = (): undefined => undefined;
+
+function isTypeOrPropRel(type: string | undefined): boolean {
+  return type === TYPE_REL || type === PROP_REL;
+}
+
+export function sourceTypeUpper(store: IfcDataStore, id: number): string | undefined {
+  const refType = getEntityRefFromStore(store, id)?.type;
+  if (refType) return refType.toUpperCase();
+  if (!store.source?.length) {
+    const tableType = store.entities?.getTypeName(id);
+    if (tableType && tableType !== 'Unknown') return tableType.toUpperCase();
+  }
+  return undefined;
+}
+
+/**
+ * Single effective ordering for `IfcRelDefinesByType` and `IfcRelDefinesByProperties`
+ * rows matching `iterateEffectiveEntities`: source `DefinesByType` bucket (byte order),
+ * source `DefinesByProperties` bucket (byte order), other source retypes (retype order),
+ * then overlay-created rows (creation order).
+ */
+export function createTypeRelationshipComparator(
+  store: IfcDataStore,
+  typeMutations: ReadonlyMap<number, { readonly newType: string }> | undefined,
+  created: ReadonlyArray<{ readonly expressId: number }>,
+  createdIds: { has(id: number): boolean },
+): (a: number, b: number) => number {
+  const retyped = new Map<number, number>();
+  if (typeMutations) {
+    let i = 0;
+    for (const id of typeMutations.keys()) retyped.set(id, i++);
+  }
+  const authored = new Map<number, number>();
+  for (let i = 0; i < created.length; i++) authored.set(created[i].expressId, i);
+  const rank = (id: number): number => {
+    if (createdIds.has(id)) return 3;
+    const base = sourceTypeUpper(store, id);
+    if (base === TYPE_RELATION_BUCKETS[0]) return 0;
+    if (base === TYPE_RELATION_BUCKETS[1]) return 1;
+    return 2;
+  };
+  const byteOffset = (id: number): number => getEntityRefFromStore(store, id)?.byteOffset ?? 0;
+  const order = (id: number): number => authored.get(id) ?? retyped.get(id) ?? byteOffset(id);
+  return (a: number, b: number): number => {
+    const rankDiff = rank(a) - rank(b);
+    if (rankDiff !== 0) return rankDiff;
+    return rank(a) < 2 ? byteOffset(a) - byteOffset(b) : order(a) - order(b);
+  };
+}
+
+function hasMatchingKey(map: ReadonlyMap<number, unknown> | undefined, predicate: (id: number) => boolean): boolean {
+  if (!map) return false;
+  for (const id of map.keys()) if (predicate(id)) return true;
+  return false;
+}
+
+function exceedsIndexedBounds(
+  store: IfcDataStore,
+  view: MetadataReadView,
+  typeMutations: ReadonlyMap<number, { readonly newType: string }> | undefined,
+  rowLimit: number,
+  maxReferences: number,
+): boolean {
+  const selIndex = store.selectionRelationshipIndex;
+  if (!selIndex) return false;
+  // Any untouched active resource-limit refusal takes precedence without decoding.
+  for (const [id, reason] of selIndex.typeRefusals) {
+    if (!isResourceLimitRefusalMessage(reason)) continue;
+    if (
+      !view.isDeleted(id)
+      && !typeMutations?.has(id)
+      && !viewNewEntity(view, id)
+      && view.getPositionalMutationsForEntity(id) === null
+      && view.getAttributeMutationsForEntity(id).length === 0
+    ) {
+      return true;
+    }
+  }
+  const tombstones = view.getTombstones?.();
+  if (tombstones) {
+    let effectiveRows = selIndex.typeRows;
+    const isCreated = (id: number): boolean =>
+      view.hasNewEntity ? view.hasNewEntity(id) : viewNewEntity(view, id) !== null;
+    const changedSource = new Set<number>();
+    for (const id of tombstones) changedSource.add(id);
+    if (typeMutations) for (const id of typeMutations.keys()) changedSource.add(id);
+    for (const id of changedSource) {
+      if (isCreated(id)) continue;
+      const baseType = sourceTypeUpper(store, id);
+      const base = isTypeOrPropRel(baseType);
+      const currentType = (typeMutations?.get(id)?.newType ?? baseType)?.toUpperCase();
+      const current = !view.isDeleted(id) && isTypeOrPropRel(currentType);
+      effectiveRows += Number(current) - Number(base);
+    }
+    const hasCreatedRetype = hasMatchingKey(typeMutations, isCreated);
+    const addCreated = (rows: Iterable<{ readonly expressId: number; readonly type: string }>): boolean => {
+      for (const row of rows) {
+        if (view.isDeleted(row.expressId)) continue;
+        const currentType = (typeMutations?.get(row.expressId)?.newType ?? row.type).toUpperCase();
+        if (isTypeOrPropRel(currentType) && ++effectiveRows > rowLimit) return true;
+      }
+      return false;
+    };
+    if (view.readNewEntityKinds && view.hasNewEntity) {
+      if (hasCreatedRetype) {
+        if (addCreated(view.readNewEntityKinds())) return true;
+      } else {
+        if (addCreated(view.readNewEntityKinds(TYPE_REL))) return true;
+        if (addCreated(view.readNewEntityKinds(PROP_REL))) return true;
+      }
+    } else if (view.getNewEntitiesOfType && !hasCreatedRetype) {
+      if (addCreated(view.getNewEntitiesOfType(TYPE_REL))) return true;
+      if (addCreated(view.getNewEntitiesOfType(PROP_REL))) return true;
+    } else {
+      if (addCreated(view.getNewEntities())) return true;
+    }
+    if (effectiveRows > rowLimit) return true;
+  }
+  if (selIndex.typeReferences > maxReferences && tombstones && (view.getAttributeOverrideEntityIds || view.getEffectiveChanges)) {
+    const edits = selectionRelationshipEditIds(store, view);
+    let reducible = false;
+    for (const id of edits) {
+      const baseType = sourceTypeUpper(store, id);
+      if (isTypeOrPropRel(baseType) && !selIndex.typeRefusals.has(id)) {
+        reducible = true;
+        break;
+      }
+    }
+    if (!reducible) {
+      const defClasses = new Map<string, boolean>();
+      const isDefClass = (type: string): boolean => {
+        let cached = defClasses.get(type);
+        if (cached === undefined) {
+          cached = getInheritanceChain(normalizeIfcTypeName(type)).includes('IfcPropertySetDefinition');
+          defClasses.set(type, cached);
+        }
+        return cached;
+      };
+      for (const id of tombstones) {
+        const baseType = sourceTypeUpper(store, id);
+        if (isTypeOrPropRel(baseType) || (baseType && isDefClass(baseType))) {
+          reducible = true;
+          break;
+        }
+      }
+      if (!reducible && typeMutations) {
+        for (const id of typeMutations.keys()) {
+          const baseType = sourceTypeUpper(store, id);
+          if (isTypeOrPropRel(baseType) || (baseType && isDefClass(baseType))) {
+            reducible = true;
+            break;
+          }
+        }
+      }
+    }
+    if (!reducible) return true;
+  }
+  return false;
+}
+
+/**
+ * Revision-scoped eager `IfcRelDefinesByType` assignment index sharing the canonical
+ * bucket/byte ordering across all stores and views. Used only for malformed-row recovery
+ * when strict quantity coverage is refused (e.g. an unrelated malformed
+ * `IfcRelDefinesByProperties` or a lenient `$` member). Enforces the row and reference
+ * bounds up front and fails closed (`undefined`) before exposing any partial result.
+ */
+export function createTypeAssignmentResolver(
+  store: IfcDataStore,
+  view: MetadataReadView,
+  bounds: TypeAssignmentBounds = DEFAULT_TYPE_ASSIGNMENT_BOUNDS,
+): (entityId: number) => number | null | undefined {
+  const rowLimit = store.relationshipsPending ? bounds.loadingRowLimit : bounds.maxRelationships;
+  const typeMutations = view.getTypeMutations?.();
+  if (exceedsIndexedBounds(store, view, typeMutations, rowLimit, bounds.maxReferences)) {
+    return EXHAUSTED_RESOLVER;
+  }
+
+  let typeRelMutations: Map<number, { readonly newType: string }> | undefined;
+  if (typeMutations?.size) {
+    typeRelMutations = new Map();
+    for (const [id, mutation] of typeMutations) {
+      if (view.isDeleted(id) || mutation.newType.toUpperCase() !== TYPE_REL) continue;
+      typeRelMutations.set(id, mutation);
+      if (typeRelMutations.size > rowLimit) return EXHAUSTED_RESOLVER;
+    }
+  }
+
+  const ids: number[] = [];
+  const created: Array<{ readonly expressId: number }> = [];
+  const createdIds = new Set<number>();
+  for (const row of iterateEffectiveEntities(store, view, ['IfcRelDefinesByType'])) {
+    ids.push(row.expressId);
+    if (ids.length > rowLimit) return EXHAUSTED_RESOLVER;
+    if (row.overlayCreated) {
+      created.push(row);
+      createdIds.add(row.expressId);
+    }
+  }
+
+  if (typeRelMutations?.size) {
+    const compare = createTypeRelationshipComparator(store, typeRelMutations, created, createdIds);
+    ids.sort(compare);
+  }
+
+  const firstBySubject = new Map<number, number | null>();
+  let references = 0;
+  for (const id of ids) {
+    const record = effectiveMetadataRecord(store, id, view);
+    if (!record || record.type.toUpperCase() !== TYPE_REL || !Array.isArray(record.attributes[4])) continue;
+    const rawMembers = record.attributes[4];
+    if (rawMembers.length > bounds.maxReferences) return EXHAUSTED_RESOLVER;
+    references += rawMembers.length;
+    if (references > bounds.maxReferences) return EXHAUSTED_RESOLVER;
+    const target = propertyReference(record.attributes[5]);
+    for (const value of rawMembers) {
+      const ref = propertyReference(value);
+      if (ref !== null && !firstBySubject.has(ref)) firstBySubject.set(ref, target);
+    }
+  }
+
+  return (entityId: number): number | null => (view.isDeleted(entityId) ? null : (firstBySubject.get(entityId) ?? null));
+}

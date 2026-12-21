@@ -4,6 +4,7 @@
 
 import { useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { useTranslation } from '@/i18n';
 import { isFeatureEnabled, subscribeFeatureSelection } from '@/lib/features';
 import { placementFor } from '@/lib/model-placement/state';
@@ -58,7 +59,7 @@ export function SolarLocationControls({ resolved }: { resolved?: ResolvedSite | 
               const limit = field === 'latitude' ? 90 : field === 'longitude' ? 180 : 360;
               return <label className="flex items-center justify-between gap-2" key={field}>
                 {t(`properties.studyLocation.${field}`)}
-                <input ref={field === 'north' ? northInput : undefined} className="w-24 rounded border bg-background p-1" type="number" name={field} required
+                <Input ref={field === 'north' ? northInput : undefined} className="h-auto w-24 rounded border bg-background p-1 text-xs shadow-none" type="number" name={field} required
                   min={-limit} max={limit} step="any" defaultValue={{ latitude, longitude, north: modelNorth }[field]} />
               </label>;
             })}

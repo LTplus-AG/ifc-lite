@@ -6,6 +6,8 @@ import { useState } from 'react';
 import { useTranslation } from '@/i18n';
 import { useViewerStore } from '@/store';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Input } from '@/components/ui/input';
 import { useAnalysisHost, type ResolvedSite } from '@/lib/solar-analysis/host';
 import { patch, current, cancel, prepare, fail, useAnalysis } from '@/lib/solar-analysis/session';
 import { compute, ready } from '@/lib/solar-analysis/engine';
@@ -16,6 +18,8 @@ import { ContextReview } from './ContextReview';
 import { SolarLocationControls } from '../solar/SolarLocationControls';
 
 const field = 'w-full min-w-0 rounded border bg-background px-2 py-1.5';
+/** `Input` brings a fixed height, a larger type size and a shadow; the panel's compact field keeps none of them. */
+const inputField = `${field} h-auto text-xs shadow-none`;
 const locationKey = (s: ResolvedSite) => [s.latitude,s.longitude].join('/');
 async function loadWeather(file: File, site: ResolvedSite) {
   if (file.size > 12_000_000) throw new Error('EPW > 12 MB');
@@ -46,7 +50,7 @@ function Review() {
       <strong>{t('solarAnalysis.coverage')} · {included.length}</strong>
       <div className="max-h-64 overflow-auto">
         {preview.map(f=><label key={f.key} className="flex items-center gap-2 py-1">
-          <input type="checkbox" checked={!excluded.includes(f.key)} onChange={e=>set(e.target.checked ? excluded.filter(k=>k!==f.key) : [...excluded,f.key])}/>
+          <Checkbox checked={!excluded.includes(f.key)} onCheckedChange={on=>set(on ? excluded.filter(k=>k!==f.key) : [...excluded,f.key])}/>
           <span className="flex-1 truncate">{f.name}</span>
           <span>{f.area.toLocaleString(locale,{maximumFractionDigits:2})} m²</span>
         </label>)}
@@ -92,11 +96,11 @@ export function Setup() {
     <strong>{t('solarAnalysis.site')}</strong>
     <SolarLocationControls resolved={site}/>
     {site && <p>{site.zone} · {((Math.atan2(site.north[0],-site.north[2])*180/Math.PI+360)%360).toFixed(1)}°</p>}
-    {site?.assumed && <label><input type="checkbox" checked={confirmed===site} onChange={e=>confirm(e.target.checked ? site : null)}/> {t('solarAnalysis.confirm')}</label>}
+    {site?.assumed && <label><Checkbox checked={confirmed===site} onCheckedChange={on=>confirm(on ? site : null)}/> {t('solarAnalysis.confirm')}</label>}
     <fieldset className="space-y-2 border-t pt-2">
       <legend>{t('solarAnalysis.models')}</legend>
-      {participants.map(([id,m])=><label className="flex gap-2" key={id}><input type="checkbox" checked={ids.includes(id)}
-        onChange={e=>ignore(e.target.checked ? ignored.filter(k=>k!==id) : [...ignored,id])}/><span className="truncate">{m.name}</span></label>)}
+      {participants.map(([id,m])=><label className="flex gap-2" key={id}><Checkbox checked={ids.includes(id)}
+        onCheckedChange={on=>ignore(on ? ignored.filter(k=>k!==id) : [...ignored,id])}/><span className="truncate">{m.name}</span></label>)}
       <p className="text-muted-foreground">{t('solarAnalysis.context')}</p>
       <select className={field} aria-label={t('solarAnalysis.coverage')} value={manual?'selected':'auto'} onChange={e=>setManual(e.target.value==='selected')}>
         <option value="auto">{t('solarAnalysis.auto')}</option>
@@ -104,7 +108,7 @@ export function Setup() {
       </select>
     </fieldset>
     <div className="grid grid-cols-2 gap-2">
-      <label>{t('solarAnalysis.year')}<input className={field} type="number" min={1900} max={2100} value={year||''} onChange={e=>setYear(Number(e.target.value))}/></label>
+      <label>{t('solarAnalysis.year')}<Input className={inputField} type="number" min={1900} max={2100} value={year||''} onChange={e=>setYear(Number(e.target.value))}/></label>
       <label>{t('solarAnalysis.period')}<select className={field} value={month} onChange={e=>setMonth(Number(e.target.value))}>
         <option value={0}>{t('solarAnalysis.annual')}</option>
         {Array.from({length:12},(_,i)=><option key={i} value={i+1}>{monthName.format(Date.UTC(2025,i,1))}</option>)}
@@ -118,7 +122,7 @@ export function Setup() {
     </div>
     {site && <Surroundings key={locationKey(site)} site={site} onLoadingChange={setLoadingSurroundings}/>}
     <label className="space-y-2 border-t pt-2">{t('solarAnalysis.weather')}
-      <input type="file" className="block w-full" accept=".epw" disabled={!site || loading}
+      <Input type="file" className="block h-auto w-full text-xs shadow-none" accept=".epw" disabled={!site || loading}
         onChange={e=>{
           const file=e.target.files?.[0];
           if (!file || !site) return;

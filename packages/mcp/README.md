@@ -8,6 +8,8 @@ Model Context Protocol (MCP) server for **ifc-lite** — agent-native BIM via JS
 
 ## Quick start
 
+Upgrade to Node.js 22 or later before installing this version. If you still use Node.js 20, stay on the previous `@ifc-lite/mcp@0.40.x` series.
+
 ```bash
 # Run against a local IFC file over stdio (the default for Claude Desktop / Cursor)
 npx @ifc-lite/mcp ./model.ifc

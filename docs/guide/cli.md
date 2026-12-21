@@ -6,6 +6,8 @@ Designed for both **humans** and **LLM terminals** (Claude Code, Cursor, Windsur
 
 ## Installation
 
+Upgrade to Node.js 22 or later before installing this version. If you still use Node.js 20, stay on the previous `@ifc-lite/cli@0.53.x` series.
+
 ```bash
 npm install -g @ifc-lite/cli
 ```
@@ -2151,7 +2153,8 @@ Unsupported native Review mode is refused before graph effects on CLI/viewer hos
 ### Experimental retained OBJ export
 
 The default `export --format obj` and explicit `--kernel exact` use the same exact engine.
-Retained export requires Node 20.6 or later and an independently built engine directory
+The CLI requires Node.js 22 or later. The retained engine checks its own minimum of Node.js 20.6.
+Retained export requires an independently built engine directory
 prepared with `scripts/stage-cli-retained-engine.mjs`; the npm CLI includes no SMLib code.
 
 ```bash

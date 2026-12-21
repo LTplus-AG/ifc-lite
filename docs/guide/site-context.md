@@ -264,8 +264,7 @@ not certify neighborhood coverage.
 
 `prepareBasemapContext()` refuses before network access: the current publisher
 terms permit runtime service use but prohibit the persistent storage used by the
-viewer file path. See [worldwide context architecture](../architecture/worldwide-context.md)
-for the primary terms, exact supported sources and unresolved control points.
+viewer file path.
 
 ## What is in the file
 

@@ -330,6 +330,20 @@ test('#13830 8 + 13: exactly 2/1/1, stop on corruption, partial failure and a lo
   assert.throws(() => openReceipt(path, binding, request));
 });
 
+test('#14368 continuation verifies the unscoped create-ifc-lite tarball', async t => {
+  const { name, version } = remaining.find(row => row.name === 'create-ifc-lite');
+  const url = 'https://registry.npmjs.org/create-ifc-lite/' + version;
+  const tarball = 'https://registry.npmjs.org/create-ifc-lite/-/create-ifc-lite-' + version + '.tgz';
+  const bytes = Buffer.from('reviewed CLI tarball');
+  const integrity = 'sha512-' + createHash('sha512').update(bytes).digest('base64');
+  t.mock.method(globalThis, 'fetch', async path => {
+    if (path === url) return Response.json({ name, version, dist: { integrity, tarball } });
+    assert.equal(path, tarball);
+    return new Response(bytes);
+  });
+  assert.equal((await metadata(url, { name, version, integrity })).dist.integrity, integrity);
+});
+
 test('#13830 after upload the registry can advertise a tarball before serving it', async t => {
   const { name, version } = cohort[3];
   const bytes = Buffer.from('reviewed archive');

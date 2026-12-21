@@ -107,7 +107,7 @@ export async function metadata(url, uploaded) {
   if (pin) {
     const row = train.npm.find(item => item.name === data.name);
     assert.equal(url, versionURL(row));
-    const archive = 'https://registry.npmjs.org/' + row.name + '/-/' + row.name.split('/')[1] + '-' + row.version + '.tgz';
+    const archive = 'https://registry.npmjs.org/' + row.name + '/-/' + row.name.split('/').at(-1) + '-' + row.version + '.tgz';
     assert.equal(data.dist.tarball, archive);
     const response = await registryResponse(archive);
     if (!response && uploaded) return null;

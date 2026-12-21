@@ -147,12 +147,21 @@ export async function contextSnapshotFromFootprintIntermediate(
   const MAX_MASSING_PARTS = 50_000;
   const MAX_MASSING_RING_VERTICES = 2_000_000;
   let totalMassingVertices = 0;
-  const extrudeRequests: Array<{
+  type ExtrudeRequest = {
     featureIndex: number;
     groundZ: number | null;
     foundationDepth: number;
     input: Record<string, unknown>;
-  }> = [];
+  };
+  type FeatureExtrusionPlan = {
+    featureIndex: number;
+    featureId: string;
+    selectedChildren: string[];
+    requests: ExtrudeRequest[];
+    ringVertices: number;
+    unplacedGroundParts: number;
+  };
+  const extrusionPlans = new Map<string, FeatureExtrusionPlan>();
   const features = model.features.map((feature, featureIndex) => {
     const origin = project(feature.origin);
     const positions: number[] = [];
@@ -166,12 +175,12 @@ export async function contextSnapshotFromFootprintIntermediate(
     const srcMin = typeof attrs.source_min_height === 'number' && Number.isFinite(attrs.source_min_height) ? attrs.source_min_height : 0;
     const floors = typeof attrs.source_num_floors === 'number' && Number.isFinite(attrs.source_num_floors) && attrs.source_num_floors > 0 && attrs.source_num_floors <= 300
       ? attrs.source_num_floors : null;
-    // Overture parts replace their building's outline; extruding both would double the volume.
-    const drawnByParts = massingMode !== 'planar' && feature.children.some(child => ids.has(child));
-    if (drawnByParts) replacedByParts.add(feature.id);
+    const selectedChildren = massingMode !== 'planar' ? feature.children.filter(child => ids.has(child)) : [];
     let unplacedGroundParts = 0;
+    const requests: ExtrudeRequest[] = [];
+    let ringVertices = 0;
     const hasOutline = positions.length >= 9 || (typeof attrs.source_wkb_hex === 'string' && attrs.source_wkb_hex.length > 0);
-    if (!drawnByParts && massingMode !== 'planar' && massing?.extrude && hasOutline) {
+    if (massingMode !== 'planar' && massing?.extrude && hasOutline) {
       const heightSpec = srcHeight !== null && srcHeight > srcMin
         ? { kind: 'source-attribute', height_m: srcHeight, min_height_m: srcMin }
         : massingMode === 'estimated'
@@ -195,21 +204,14 @@ export async function contextSnapshotFromFootprintIntermediate(
         if (missingGround > 0) {
           unplacedGroundParts = missingGround;
         } else if (validPolys.length > 0) {
-          if (extrudeRequests.length + validPolys.length > MAX_MASSING_PARTS) {
-            throw new SiteContextFormatError(`Footprint massing exceeds finite part budget (${MAX_MASSING_PARTS})`);
-          }
-          expectedParts.set(featureIndex, validPolys.length);
           for (let partIndex = 0; partIndex < validPolys.length; partIndex++) {
             const rings = validPolys[partIndex];
-            for (const ring of rings) totalMassingVertices += ring.length;
-            if (totalMassingVertices > MAX_MASSING_RING_VERTICES) {
-              throw new SiteContextFormatError(`Footprint massing exceeds finite vertex budget (${MAX_MASSING_RING_VERTICES})`);
-            }
+            for (const ring of rings) ringVertices += ring.length;
             // Source WKB and feature attributes stay once on the feature; pass only geometry, height and compact part ID.
             const compactId = validPolys.length === 1 && feature.id.length <= 64
               ? feature.id
               : `f${featureIndex}#${partIndex}`;
-            extrudeRequests.push({
+            requests.push({
               featureIndex,
               groundZ: partGrounds[partIndex]!,
               foundationDepth: srcMin === 0 ? foundationDepth : 0,
@@ -225,6 +227,7 @@ export async function contextSnapshotFromFootprintIntermediate(
         }
       }
     }
+    extrusionPlans.set(feature.id, { featureIndex, featureId: feature.id, selectedChildren, requests, ringVertices, unplacedGroundParts });
     return { ...feature, origin, parents: feature.parents.filter(parent => ids.has(parent)), children: feature.children.filter(child => ids.has(child)),
       attributes: { source: feature.attributes, source_parents: feature.parents, source_children: feature.children,
         massing_mode: massingMode, estimated_height: false,
@@ -233,24 +236,53 @@ export async function contextSnapshotFromFootprintIntermediate(
         ...(massingMode === 'planar' ? { source_coordinates: { crs: 'OGC:CRS84', origin: feature.origin, positions: feature.mesh.positions } } : {}) },
       mesh: { ...feature.mesh, positions, normals } };
   });
+  let totalPartsQueued = 0;
+  const enqueuePlan = (plan: FeatureExtrusionPlan, queue: ExtrudeRequest[]): void => {
+    if (plan.requests.length === 0) return;
+    if (totalPartsQueued + plan.requests.length > MAX_MASSING_PARTS) {
+      throw new SiteContextFormatError(`Footprint massing exceeds finite part budget (${MAX_MASSING_PARTS})`);
+    }
+    if (totalMassingVertices + plan.ringVertices > MAX_MASSING_RING_VERTICES) {
+      throw new SiteContextFormatError(`Footprint massing exceeds finite vertex budget (${MAX_MASSING_RING_VERTICES})`);
+    }
+    totalPartsQueued += plan.requests.length;
+    totalMassingVertices += plan.ringVertices;
+    expectedParts.set(plan.featureIndex, plan.requests.length);
+    for (const req of plan.requests) queue.push(req);
+  };
+  const extrudeRequests: ExtrudeRequest[] = [];
+  const parentPlans: FeatureExtrusionPlan[] = [];
+  for (const plan of extrusionPlans.values()) {
+    if (plan.selectedChildren.length === 0) {
+      enqueuePlan(plan, extrudeRequests);
+      continue;
+    }
+    parentPlans.push(plan);
+    const allChildrenEligible = plan.selectedChildren.every((childId) => (extrusionPlans.get(childId)?.requests.length ?? 0) > 0);
+    // Defer parent extrusion only when every selected child part can actually attempt extrusion;
+    // otherwise extrude the parent in the same pass so buildings with heightless children are kept.
+    if (!allChildrenEligible) enqueuePlan(plan, extrudeRequests);
+  }
   let estimatedCount = 0;
   let extrudedCount = 0;
   let groundedCount = 0;
+  const extrudedFeatureIds = new Set<string>();
   const refusals: CityModelData['diagnostics'] = [];
-  if (extrudeRequests.length > 0 && massing?.extrude) {
-    const results = await extrudeEach(extrudeRequests.map(request => request.input), massing.extrude);
+  const applyExtrusionBatch = async (batch: ExtrudeRequest[]): Promise<void> => {
+    if (batch.length === 0 || !massing?.extrude) return;
+    const results = await extrudeEach(batch.map(request => request.input), massing.extrude);
     const grouped = new Map<number, Array<{ mesh: RustMassingMesh; groundZ: number | null; foundationDepth: number }>>();
-    for (let i = 0; i < extrudeRequests.length; i++) {
+    for (let i = 0; i < batch.length; i++) {
       const result = results[i];
       if ('refused' in result) {
-        const feature = features[extrudeRequests[i].featureIndex];
+        const feature = features[batch[i].featureIndex];
         refusals.push({ code: 'footprint-massing-refused', object_id: feature.id, message: result.refused });
         const attributes = feature.attributes as Record<string, unknown>;
         attributes.refused_massing_parts = Number(attributes.refused_massing_parts ?? 0) + 1;
         continue;
       }
       const extruded = result.mesh;
-      const req = extrudeRequests[i];
+      const req = batch[i];
       let list = grouped.get(req.featureIndex);
       if (!list) { list = []; grouped.set(req.featureIndex, list); }
       list.push({ mesh: extruded, groundZ: req.groundZ, foundationDepth: req.foundationDepth });
@@ -271,7 +303,40 @@ export async function contextSnapshotFromFootprintIntermediate(
         groundedCount++;
       }
       extrudedCount++;
+      extrudedFeatureIds.add(targetFeature.id);
       if (merged.estimated) estimatedCount++;
+    }
+  };
+  const hasDeferredParents = parentPlans.some(plan => !expectedParts.has(plan.featureIndex) && plan.requests.length > 0);
+  let primaryBatchError: unknown;
+  try {
+    await applyExtrusionBatch(extrudeRequests);
+  } catch (error) {
+    if (!hasDeferredParents) throw error;
+    primaryBatchError = error;
+  }
+  // Suppress a parent only when every selected child part produced replacement geometry.
+  // If any child was refused during extrusion, fall back to extruding the parent.
+  const fallbackParentRequests: ExtrudeRequest[] = [];
+  for (const plan of parentPlans) {
+    const allChildrenExtruded = plan.selectedChildren.every((childId) => extrudedFeatureIds.has(childId));
+    if (allChildrenExtruded) {
+      replacedByParts.add(plan.featureId);
+    } else if (!expectedParts.has(plan.featureIndex) && plan.requests.length > 0) {
+      enqueuePlan(plan, fallbackParentRequests);
+    }
+  }
+  if (fallbackParentRequests.length > 0) {
+    await applyExtrusionBatch(fallbackParentRequests);
+  }
+  if (primaryBatchError !== undefined && extrudedCount === 0) throw primaryBatchError;
+  // If a parent fell back to extrusion because only a subset of its children succeeded,
+  // suppress those partial children so the building volume is not double-drawn.
+  for (const plan of parentPlans) {
+    if (!replacedByParts.has(plan.featureId) && extrudedFeatureIds.has(plan.featureId)) {
+      for (const childId of plan.selectedChildren) {
+        if (extrudedFeatureIds.has(childId)) replacedByParts.add(childId);
+      }
     }
   }
   const warning = extrudedCount > 0

@@ -76,6 +76,7 @@ export class ContextBudgetSession {
   reserve(modelId: string, snapshot: { layers: readonly SiteContextLayer[] }, sourceBytes: number): ContextSnapshotLease {
     if (this.owners.has(modelId)) throw new Error(`Context model ${modelId} already owns a reservation`);
     safe(sourceBytes);
+    this.maybeResetGeneration();
     const features = snapshot.layers.flatMap(layer => layer.features);
     const meshes = features.flatMap(feature => feature.mesh ? [feature.mesh] : []);
     const snapshotBytes = bufferBytes(meshes);
@@ -137,8 +138,7 @@ export class ContextBudgetSession {
     }
     // Once every owner/range is gone, a new AOI can use a fresh generation.
     // Never reset while a retained parent or pending source still owns resources.
-    const accounting = this.ledger.snapshot();
-    if (this.owners.size === 0 && accounting.reservations === 0 && accounting.retiredEntityIds > 0) this.ledger.nextGeneration();
+    this.maybeResetGeneration();
   }
 
   afterRendererDestroyed(scene: object, liveModels: ReadonlySet<string>): void {
@@ -162,6 +162,14 @@ export class ContextBudgetSession {
     for (const mesh of owner.meshes) this.meshOwners.delete(mesh);
     owner.meshes.clear();
     this.owners.delete(id);
+    this.maybeResetGeneration();
+  }
+
+  private maybeResetGeneration(): void {
+    const accounting = this.ledger.snapshot();
+    if (this.owners.size === 0 && accounting.reservations === 0 && accounting.retiredEntityIds > 0) {
+      this.ledger.nextGeneration();
+    }
   }
 }
 
@@ -170,6 +178,18 @@ export const observeContextSceneCleanup = (observer: (scene: object, liveModels:
 const session = new ContextBudgetSession();
 let watchingRemoval = false;
 export const contextBudgetLedger = session.ledger;
+/** Temporary decoded-byte hold for split sibling layers before their own loads start. */
+export function reserveTemporaryContextDecode(layers: readonly SiteContextLayer[]): { release(): void } {
+  const meshes = layers.flatMap(layer => layer.features.flatMap(feature => feature.mesh ? [feature.mesh] : []));
+  const decodedBytes = bufferBytes(meshes);
+  if (decodedBytes === 0) return { release() {} };
+  const decision = contextBudgetLedger.tryReserve(contextBudgetLedger.generation, {
+    inFlightBytes: 0, decodedBytes, gpuBytes: 0, textureBytes: 0, entityIds: 0,
+  });
+  accepted(decision);
+  if (!decision.ok) throw new Error('Unreachable refused temporary context reservation');
+  return { release: () => { decision.reservation.release(); } };
+}
 export const reserveContextSnapshot = (modelId: string, snapshot: { layers: readonly SiteContextLayer[] }, sourceBytes: number): ContextSnapshotLease => {
   if (!watchingRemoval) {
     watchingRemoval = true;

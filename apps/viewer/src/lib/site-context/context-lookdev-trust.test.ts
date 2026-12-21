@@ -504,5 +504,64 @@ describe('geodetic placement trust assessment', () => {
       })).tier,
       'contextual-assumed',
     );
+
+    const manuallyMoved = assessSiteContextGeodeticTrust(
+      makeSnapshotModel({ digests: ['d'.repeat(64)] }),
+      { ...baseReceipt, grid_digests: ['d'.repeat(64)] },
+      { placementEdited: true },
+    );
+    assert.equal(manuallyMoved.tier, 'contextual-assumed');
+    assert.equal(manuallyMoved.receiptSha256Prefix, null);
+    assert.equal(manuallyMoved.horizontalRmseM, null);
+    assert.equal(manuallyMoved.verticalRmseM, null);
+  });
+
+  it('invalidates stored site-context placementReceipt when the user translates or rotates the model', () => {
+    const initial = useViewerStore.getState();
+    try {
+      const receipt = {
+        receipt_sha256: 'c'.repeat(64),
+        horizontal_crs: 'EPSG:2056',
+        vertical_crs: 'EPSG:5728',
+        grid_digests: [],
+        control_count: 3,
+        horizontal_rmse_m: 0.01,
+        vertical_rmse_m: 0.01,
+        max_horizontal_error_m: 0.02,
+        max_vertical_error_m: 0.02,
+        passed: true,
+        residuals: [],
+      };
+      const verifiedInfo: SiteContextModelInfo = {
+        kind: 'terrain',
+        attribution: [],
+        issues: [],
+        complete: true,
+        origin: [2_600_000, 1_200_000, 500],
+        legacySwiss: true,
+        placementReceipt: receipt,
+      };
+      useViewerStore.setState({
+        models: new Map([['ctx-move', fixtureModel('ctx-move')], ['ctx-rot', fixtureModel('ctx-rot')]]),
+        siteContextModels: new Map([['ctx-move', verifiedInfo], ['ctx-rot', verifiedInfo]]),
+      });
+      assert.equal(assessSiteContextGeodeticTrust(useViewerStore.getState().siteContextModels.get('ctx-move')!).tier, 'survey-verified');
+
+      // Translate ctx-move via canonical placement slice actions.
+      useViewerStore.getState().openReposition(['ctx-move']);
+      useViewerStore.getState().previewModelTranslation([2.5, 0, 0]);
+      useViewerStore.getState().applyModelTranslation();
+      const afterMove = useViewerStore.getState().siteContextModels.get('ctx-move')!;
+      assert.equal(afterMove.placementReceipt, undefined);
+      assert.notEqual(assessSiteContextGeodeticTrust(afterMove).tier, 'survey-verified');
+
+      // Rotate ctx-rot via canonical placement slice action.
+      useViewerStore.getState().setModelRotation(['ctx-rot'], { angle: 0.25, pivot: [0, 0, 0] });
+      const afterRot = useViewerStore.getState().siteContextModels.get('ctx-rot')!;
+      assert.equal(afterRot.placementReceipt, undefined);
+      assert.notEqual(assessSiteContextGeodeticTrust(afterRot).tier, 'survey-verified');
+    } finally {
+      useViewerStore.setState(initial, true);
+    }
   });
 });

@@ -127,4 +127,28 @@ describe('GeodeticTrustBadge', () => {
     );
     assert.match(html, /data-trust-tier="declared-frame"/);
   });
+
+  it('downgrades survey-verified badge to contextual-assumed when placementEdited is true', () => {
+    const html = renderToStaticMarkup(
+      createElement(GeodeticTrustBadge, {
+        info: VERIFIED_INFO,
+        receipt: {
+          receipt_sha256: 'deadbeef1234' + '0'.repeat(52),
+          horizontal_crs: 'EPSG:2056',
+          vertical_crs: 'EPSG:5728',
+          grid_digests: [VERIFIED_GRID_DIGEST],
+          control_count: 3,
+          horizontal_rmse_m: 0.012,
+          vertical_rmse_m: 0.008,
+          max_horizontal_error_m: 0.02,
+          max_vertical_error_m: 0.01,
+          passed: true,
+          residuals: [],
+        },
+        placementEdited: true,
+      }),
+    );
+    assert.match(html, /data-trust-tier="contextual-assumed"/);
+    assert.doesNotMatch(html, /#deadbeef1234/);
+  });
 });

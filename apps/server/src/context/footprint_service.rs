@@ -2,11 +2,12 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 //! Experimental fixed local-manifest transport. No caller-supplied paths or URLs.
-use axum::{body::Body, extract::{Query, State}, http::{header, HeaderMap, Response, StatusCode}, routing::get, Router};
+use axum::{body::Body, extract::{Query, State}, http::{header, Response, StatusCode}, routing::get, Extension, Router};
 use serde::Deserialize;
 use std::{path::PathBuf, sync::{Arc, atomic::{AtomicBool, Ordering}}, time::Duration};
 use tokio::sync::Semaphore;
 use super::{index::Bounds, ops::{ContextMetrics, InflightGuard, TenantQuota}, preparation::PreparationResult};
+use crate::middleware::auth::AuthenticatedTenant;
 
 type ServiceError = (StatusCode, &'static str);
 const DEADLINE: Duration = Duration::from_secs(30);
@@ -60,13 +61,16 @@ impl Drop for CancelOnDrop {
     fn drop(&mut self) { self.0.store(true, Ordering::Relaxed); }
 }
 
-async fn preview(State(service): State<Arc<FootprintService>>, Query(query): Query<FootprintQuery>, headers: HeaderMap)
+async fn preview(
+    State(service): State<Arc<FootprintService>>, Query(query): Query<FootprintQuery>,
+    authenticated: Option<Extension<AuthenticatedTenant>>,
+)
     -> Result<Response<Body>, ServiceError> {
     let bounds = match query.bounds() {
         Ok(b) => b,
         Err(e) => { service.metrics.footprint_refused.fetch_add(1, Ordering::Relaxed); return Err(e); }
     };
-    let tenant = TenantQuota::tenant_key(headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()));
+    let tenant = TenantQuota::tenant_key(authenticated.as_ref().map(|Extension(t)| t.0.as_str()));
     if service.quota.admit(tenant, 1024 * 1024).is_err() {
         service.metrics.footprint_rate_limited.fetch_add(1, Ordering::Relaxed);
         return Err((StatusCode::TOO_MANY_REQUESTS, "Per-tenant footprint quota exceeded"));

@@ -159,3 +159,46 @@ fn p1_massing_glb_passes_complete_catalog_validation() {
     assert_eq!(catalog.artifacts.len(), 1);
     assert_eq!(catalog.artifacts[0].name, "footprints.glb");
 }
+
+#[test]
+fn p7_drill_ops_lock_serializes_promote_against_concurrent_revocation() {
+    let dir = ScratchDir::new("ops-lock");
+    let ops_dir = dir.path().join("ops");
+    let c1_path = dir.path().join("c1.json");
+    let mut cat = ElevationCatalog::committed();
+    cat.revision = "rev-lock".into();
+    cat.digest.clear();
+    let cat = cat.admit().unwrap();
+    std::fs::write(&c1_path, serde_json::to_vec(&cat).unwrap()).unwrap();
+    let staged = stage_catalog(&ops_dir, &c1_path).unwrap();
+
+    // Hold the catalog directory ops lock as if another CLI process is revoking the digest.
+    let lock_path = ops_dir.join(".ops.lock");
+    let lock_file = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&lock_path).unwrap();
+    lock_file.lock().unwrap();
+
+    let (tx, rx) = std::sync::mpsc::channel();
+    let ops_dir_clone = ops_dir.clone();
+    let digest_clone = staged.digest.clone();
+    let waiter = std::thread::spawn(move || {
+        let _ = tx.send(());
+        promote_catalog(&ops_dir_clone, &digest_clone)
+    });
+    rx.recv().unwrap();
+    // Write a revocation into active.json while holding the exclusive lock, then release it.
+    let revoked_ptr = super::ops::CatalogPointer {
+        schema_version: 1,
+        active: None,
+        history: Vec::new(),
+        revoked: vec![super::ops::CatalogRevocation { digest: staged.digest.clone(), reason: "concurrent revoke".into() }],
+    };
+    std::fs::write(ops_dir.join("active.json"), serde_json::to_vec_pretty(&revoked_ptr).unwrap()).unwrap();
+    drop(lock_file);
+
+    // Once unblocked, promote_catalog MUST observe the post-lock revocation and refuse to reactivate it.
+    let outcome = waiter.join().unwrap();
+    assert!(outcome.is_err(), "promote_catalog must see revocation committed before lock release");
+    let final_ptr = super::ops::load_pointer(&ops_dir).unwrap();
+    assert!(final_ptr.active.is_none());
+    assert!(final_ptr.revoked.iter().any(|r| r.digest == staged.digest));
+}

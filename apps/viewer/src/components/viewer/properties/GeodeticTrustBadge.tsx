@@ -41,13 +41,13 @@ const TIER_STYLES: Record<GeodeticTrustTier, { box: string; labelKey: TrustLabel
 
 export function GeodeticTrustBadge({
   info,
-  receipt,
+  receipt, placementEdited,
 }: {
   info: SiteContextModelInfo;
-  receipt?: GeodeticPlacementReceipt | null;
+  receipt?: GeodeticPlacementReceipt | null; placementEdited?: boolean;
 }) {
   const { t } = useTranslation();
-  const assessment = assessSiteContextGeodeticTrust(info, receipt);
+  const assessment = assessSiteContextGeodeticTrust(info, receipt, placementEdited ? { placementEdited: true } : undefined);
   const style = TIER_STYLES[assessment.tier];
   const Icon = assessment.tier === 'survey-verified' || assessment.tier === 'grid-converted'
     ? ShieldCheck

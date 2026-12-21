@@ -24,6 +24,9 @@ import { Button } from '@/components/ui/button';
 import { toast } from '@/components/ui/toast';
 import { SnapshotContextDetails } from './SnapshotContextDetails';
 import { GeodeticTrustBadge } from './GeodeticTrustBadge';
+import { displayedTranslation, placementFor } from '@/lib/model-placement/state';
+import { equalTranslation, ZERO_TRANSLATION } from '@/lib/model-placement/translation';
+import { equalRotation, ZERO_ROTATION } from '@/lib/model-placement/rotation';
 import { resolvePresentationIds } from '@/lib/presentation/resolvePresentationIds';
 import { canFreezeContextModel, downloadFrozenContextPackage } from '@/lib/site-context/site-context-freeze-export';
 
@@ -72,6 +75,10 @@ function SubjectNotice({ modelId, subject }: { modelId: string; subject: NonNull
 export function SiteContextCard({ model }: { model: FederatedModel }) {
   const { t, locale } = useTranslation();
   const info = useViewerStore((s) => s.siteContextModels.get(model.id));
+  const placementEdited = useViewerStore((s) => (
+    !equalTranslation(displayedTranslation(s.modelPlacement, model.id), ZERO_TRANSLATION)
+    || !equalRotation(placementFor(s.modelPlacement, model.id).rotation, ZERO_ROTATION)
+  ));
   const [draping, setDraping] = useState(false);
   const [freezing, setFreezing] = useState(false);
   if (!info) return null;
@@ -133,7 +140,7 @@ export function SiteContextCard({ model }: { model: FederatedModel }) {
         <h3 id={`site-context-card-${model.id}`} className="text-xs font-semibold">{t('siteContext.card.title')}</h3>
       </div>
       <div className="divide-y divide-border">
-        <GeodeticTrustBadge info={info} receipt={info.placementReceipt} />
+        <GeodeticTrustBadge info={info} receipt={info.placementReceipt} placementEdited={placementEdited} />
         <Row label={t('siteContext.card.category')} value={`${t(CATEGORY_KEY[info.kind])} · ${t(info.complete ? 'siteContext.card.complete' : 'siteContext.card.incomplete')}`} />
         <Row label={info.snapshot ? t('siteContext.snapshot.origin') : t('siteContext.card.origin')} value={info.origin.map(number).join(', ')} />
         {info.snapshot && <SnapshotContextDetails snapshot={info.snapshot} />}

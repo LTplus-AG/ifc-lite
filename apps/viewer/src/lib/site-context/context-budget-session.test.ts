@@ -169,3 +169,38 @@ test('#13091 retained context keeps retired identities charged until scene reset
   assert.equal(session.ledger.snapshot().retiredEntityIds,0);
   session.reserve('fresh-scene',snapshot(),100).release();
 });
+
+test('#13091 repeated pre-upload failures and post-cleanup worker releases recover retired entityIds',()=>{
+  const session=new ContextBudgetSession({inFlightBytes:1024,decodedBytes:4096,gpuBytes:16_000,textureBytes:16_000,entityIds:6});
+  // Repeated pre-upload cancellations/failures when no owners remain must not exhaust entityIds.
+  for(let i=0;i<10;i++) {
+    const failed=session.reserve(`failed-${i}`,snapshot(),100);
+    failed.release();
+  }
+  assert.equal(session.ledger.snapshot().retiredEntityIds,0);
+
+  // Worker finishing AFTER afterSceneCleanup: cleanup preserves the active worker generation,
+  // and once the worker releases, the next reserve recovers retired entityIds cleanly.
+  const owner=session.reserve('uploaded',snapshot(),100);
+  const mesh=triangle(1);
+  owner.adopt(geometry([mesh]));
+  const scene={};
+  session.markUpload(scene,[mesh]);
+  const worker=session.ledger.tryReserve(session.ledger.generation,{inFlightBytes:10,decodedBytes:20,gpuBytes:0,textureBytes:0,entityIds:0});
+  assert.ok(worker.ok);
+  owner.release();
+  const genBeforeCleanup=session.ledger.generation;
+  session.afterSceneCleanup(scene,new Set());
+  assert.equal(session.ledger.generation,genBeforeCleanup,'worker reservation prevents generation bump during cleanup');
+  assert.equal(session.ledger.snapshot().retiredEntityIds,3);
+  if(worker.ok) worker.reservation.release();
+  // Next reserve recovers retired IDs before checking capacity (6 entityIds total would fail if 3 stayed retired for a 2-feature layer).
+  const twoFeatures:{layers:SiteContextLayer[]}={layers:[{kind:'buildings',features:[
+    {id:'a',ifcType:'IfcBuilding',name:'A',origin:[0,0,0],mesh:triangle(2),attributes:{},provenance:{}},
+    {id:'b',ifcType:'IfcBuilding',name:'B',origin:[0,0,0],mesh:triangle(3),attributes:{},provenance:{}},
+  ],attribution:[],issues:[],complete:true}]};
+  const next=session.reserve('retry-after-worker',twoFeatures,100);
+  assert.equal(session.ledger.snapshot().retiredEntityIds,0);
+  next.release();
+  assertEmpty(session);
+});

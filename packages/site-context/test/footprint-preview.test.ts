@@ -225,3 +225,63 @@ it('does not duplicate WKB or feature attributes per multipart part and bounds m
   expect(isolated.filter(r => 'refused' in r)).toHaveLength(1);
   expect('refused' in isolated[7]!).toBe(true);
 });
+
+describe('parent-child building part replacement fallback', () => {
+  function parentWithChild(childHeight: number | null): CityModelData {
+    const base = intermediate();
+    const poly = [[[[8.0, 47.0], [8.0005, 47.0], [8.0005, 47.0005], [8.0, 47.0005], [8.0, 47.0]]]];
+    const parent = {
+      ...structuredClone(base.features[0]!),
+      id: 'parent-bldg',
+      object_type: 'Building' as const,
+      parents: [],
+      children: ['child-part'],
+      attributes: { source_wkb_hex: '010300000000000000', source_height: 20, source_min_height: null, polygons: poly },
+    };
+    const child = {
+      ...structuredClone(base.features[0]!),
+      id: 'child-part',
+      object_type: 'BuildingPart' as const,
+      parents: ['parent-bldg'],
+      children: [],
+      attributes: { source_wkb_hex: '010300000000000000', source_height: childHeight, source_min_height: null, polygons: poly },
+    };
+    return { ...base, features: [parent, child] };
+  }
+
+  it('keeps parent extrusion in source-heights mode when a selected child lacks height', async () => {
+    const snap = await prepare(parentWithChild(null), source, 'EPSG:32632', {
+      mode: 'source-heights',
+      extrude: stubExtrude,
+    });
+    const parent = snap.layers[0]!.features.find((f) => f.sourceObjectId === 'parent-bldg')!;
+    expect(parent.mesh).not.toBeNull();
+    const fp = (parent.attributes as { FootprintPreview: { Attributes: Record<string, unknown> } }).FootprintPreview.Attributes;
+    expect(fp.height_provenance).toBe('source-attribute');
+  });
+
+  it('suppresses parent mesh only when all selected child parts extrude cleanly', async () => {
+    const snap = await prepare(parentWithChild(14), source, 'EPSG:32632', {
+      mode: 'source-heights',
+      extrude: stubExtrude,
+    });
+    const parent = snap.layers[0]!.features.find((f) => f.sourceObjectId === 'parent-bldg')!;
+    const child = snap.layers[0]!.features.find((f) => f.sourceObjectId === 'child-part')!;
+    expect(parent.mesh).toBeNull();
+    expect(child.mesh).not.toBeNull();
+  });
+
+  it('falls back to extruding the parent when child extrusion is refused by the massing engine', async () => {
+    const snap = await prepare(parentWithChild(14), source, 'EPSG:32632', {
+      mode: 'source-heights',
+      extrude: (json) => {
+        if (json.includes('"id":"child-part"')) throw new Error('degenerate child ring');
+        return stubExtrude(json);
+      },
+    });
+    const parent = snap.layers[0]!.features.find((f) => f.sourceObjectId === 'parent-bldg')!;
+    expect(parent.mesh).not.toBeNull();
+    const fp = (parent.attributes as { FootprintPreview: { Attributes: Record<string, unknown> } }).FootprintPreview.Attributes;
+    expect(fp.height_provenance).toBe('source-attribute');
+  });
+});

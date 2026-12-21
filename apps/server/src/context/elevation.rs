@@ -4,13 +4,14 @@
 
 //! Opt-in relay of explicit byte ranges from the admitted elevation object.
 //! No caller-supplied URL, request header forwarding, redirect or disk cache.
-use axum::{body::Body, extract::{Path, Query, State}, http::{header, HeaderMap, Response, StatusCode}};
+use axum::{body::Body, extract::{Path, Query, State}, http::{header, Response, StatusCode}, Extension};
 use serde::Deserialize;
 use std::{sync::{atomic::Ordering, Arc}, time::Duration};
 use tokio::sync::Semaphore;
 
 use super::elevation_catalog::{ElevationCatalog, SourcePin};
 use super::ops::{ContextMetrics, InflightGuard, TenantQuota};
+use crate::middleware::auth::AuthenticatedTenant;
 #[cfg(test)]
 fn source_pins() -> &'static [SourcePin] {
     static CATALOG: std::sync::OnceLock<ElevationCatalog> = std::sync::OnceLock::new();
@@ -137,14 +138,15 @@ fn validate_response(status: StatusCode, headers: &axum::http::HeaderMap, range:
 /// Cancellation drops the pending upstream request/body and releases its permit.
 /// The outer timeout includes response headers AND all response body chunks.
 pub async fn range(
-    State(relay): State<Arc<ElevationRelay>>, Path(source): Path<String>, Query(query): Query<ElevationRange>, headers: HeaderMap,
+    State(relay): State<Arc<ElevationRelay>>, Path(source): Path<String>, Query(query): Query<ElevationRange>,
+    authenticated: Option<Extension<AuthenticatedTenant>>,
 ) -> Result<Response<Body>, RelayError> {
     let pin = match relay.find_source(&source) {
         Ok(p) => p,
         Err(e) => { relay.metrics.elevation_refused.fetch_add(1, Ordering::Relaxed); return Err(e); }
     };
     let expected_len = query.end.saturating_sub(query.start).saturating_add(1).min(MAX_RANGE);
-    let tenant = TenantQuota::tenant_key(headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()));
+    let tenant = TenantQuota::tenant_key(authenticated.as_ref().map(|Extension(t)| t.0.as_str()));
     if relay.quota.admit(tenant, expected_len).is_err() {
         relay.metrics.elevation_rate_limited.fetch_add(1, Ordering::Relaxed);
         return Err((StatusCode::TOO_MANY_REQUESTS, "Per-tenant elevation quota exceeded"));

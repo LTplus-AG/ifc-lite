@@ -232,3 +232,66 @@ async fn p2_catalog_query_refuses_65_matches_instead_of_truncating() {
     let result = catalog(State(relay), Query(CatalogQuery { west: 0.0, south: 0.0, east: 65.0, north: 1.0 })).await;
     assert_eq!(result.unwrap_err().0, StatusCode::PAYLOAD_TOO_LARGE);
 }
+
+#[tokio::test]
+async fn p2_relay_quota_keys_by_canonical_authenticated_identity_not_raw_header() {
+    use crate::config::Config;
+    use crate::middleware::auth::require_bearer_token;
+    use tower::ServiceExt;
+
+    let mut cfg_auth = Config::from_env();
+    cfg_auth.api_token = Some("secret-tok".into());
+    let relay_auth = Arc::new(ElevationRelay {
+        catalog: ElevationCatalog::committed(),
+        client: reqwest::Client::new(),
+        inflight: Semaphore::new(0),
+        metrics: Arc::new(ContextMetrics::default()),
+        quota: TenantQuota::new(1, 1024 * 1024, Duration::from_secs(60)),
+        upstream: "http://127.0.0.1:1/unreachable".into(),
+    });
+    let app_auth = axum::Router::new()
+        .route("/elevation/{source}", axum::routing::get(range))
+        .with_state(relay_auth.clone())
+        .layer(axum::middleware::from_fn_with_state(Arc::new(cfg_auth), require_bearer_token));
+    let uri = format!("/elevation/{}?start=0&end=3", source_pin().id);
+    // First request with normal Bearer token consumes the 1-request quota (and hits inflight 429 after quota admit).
+    let r1 = app_auth.clone().oneshot(
+        axum::http::Request::builder().uri(&uri).header(header::AUTHORIZATION, "Bearer secret-tok").body(Body::empty()).unwrap(),
+    ).await.unwrap();
+    assert_eq!(r1.status(), StatusCode::TOO_MANY_REQUESTS);
+    // Second request with whitespace-padded Bearer token authenticates as the SAME caller and hits the SAME quota bucket.
+    let r2 = app_auth.oneshot(
+        axum::http::Request::builder().uri(&uri).header(header::AUTHORIZATION, "Bearer   secret-tok  ").body(Body::empty()).unwrap(),
+    ).await.unwrap();
+    assert_eq!(r2.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(relay_auth.quota.bucket_count(), 1);
+    let body2 = axum::body::to_bytes(r2.into_body(), 4096).await.unwrap();
+    assert!(String::from_utf8_lossy(&body2).contains("Per-tenant elevation quota exceeded"));
+
+    // Auth disabled: arbitrary Authorization headers MUST share the single anonymous quota bucket.
+    let mut cfg_open = Config::from_env();
+    cfg_open.api_token = None;
+    let relay_open = Arc::new(ElevationRelay {
+        catalog: ElevationCatalog::committed(),
+        client: reqwest::Client::new(),
+        inflight: Semaphore::new(0),
+        metrics: Arc::new(ContextMetrics::default()),
+        quota: TenantQuota::new(1, 1024 * 1024, Duration::from_secs(60)),
+        upstream: "http://127.0.0.1:1/unreachable".into(),
+    });
+    let app_open = axum::Router::new()
+        .route("/elevation/{source}", axum::routing::get(range))
+        .with_state(relay_open.clone())
+        .layer(axum::middleware::from_fn_with_state(Arc::new(cfg_open), require_bearer_token));
+    let o1 = app_open.clone().oneshot(
+        axum::http::Request::builder().uri(&uri).header(header::AUTHORIZATION, "Bearer fake-tenant-1").body(Body::empty()).unwrap(),
+    ).await.unwrap();
+    assert_eq!(o1.status(), StatusCode::TOO_MANY_REQUESTS);
+    let o2 = app_open.oneshot(
+        axum::http::Request::builder().uri(&uri).header(header::AUTHORIZATION, "Bearer fake-tenant-2").body(Body::empty()).unwrap(),
+    ).await.unwrap();
+    assert_eq!(o2.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(relay_open.quota.bucket_count(), 1);
+    let open_body2 = axum::body::to_bytes(o2.into_body(), 4096).await.unwrap();
+    assert!(String::from_utf8_lossy(&open_body2).contains("Per-tenant elevation quota exceeded"));
+}

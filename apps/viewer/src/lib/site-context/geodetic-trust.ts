@@ -115,7 +115,7 @@ function isReceiptApplicable(
 
 export function assessSiteContextGeodeticTrust(
   info: SiteContextModelInfo,
-  receipt?: GeodeticPlacementReceipt | null,
+  receipt?: GeodeticPlacementReceipt | null, options?: { placementEdited?: boolean },
 ): GeodeticTrustAssessment {
   const effectiveReceipt = receipt ?? info.placementReceipt ?? null;
   const frame = info.snapshot?.frame;
@@ -138,7 +138,8 @@ export function assessSiteContextGeodeticTrust(
     };
   }
 
-  const hasPlacementCaveat = info.heightAssumed === true
+  const hasPlacementCaveat = options?.placementEdited === true
+    || info.heightAssumed === true
     || hasAssumedSource(info)
     || normalizeCrs(horizontalCrs) === null
     || normalizeCrs(verticalCrs) === null

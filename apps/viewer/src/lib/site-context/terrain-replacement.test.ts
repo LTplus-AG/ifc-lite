@@ -119,3 +119,68 @@ test('#13091 removing retained terrain after viewport destruction refunds derive
   assert.equal(contextBudgetLedger.snapshot().used.decodedBytes, 0);
   assert.equal(contextBudgetLedger.snapshot().used.gpuBytes, 0);
 });
+
+test('failed baseline restore with rollback remains retryable on recovery and preserves preAlignment vertex alignment', async () => {
+  const native = appearanceInstanceScene([]);
+  const renderer = new Renderer(document.createElement('canvas'));
+  mock.method(renderer, 'isReady', () => true);
+  mock.method(renderer, 'getScene', () => native.scene);
+  mock.method(renderer, 'requestRender', () => {});
+  let refusedUploads = 0;
+  mock.method(renderer, 'addMeshes', (meshes: MeshData[]) => {
+    if (refusedUploads > 0) { refusedUploads--; return { ok: false as const, reason: 'device-lost' as const }; }
+    native.scene.appendToBatches(meshes, native.device, native.pipeline, false);
+    return { ok: true as const, value: undefined };
+  });
+  setGlobalRendererRef({ current: renderer });
+
+  const base = geometry(1), regional = geometry(2, true);
+  const originalPreAlignment = {
+    positions: [new Float32Array(base.meshes[0]!.positions)],
+    normals: [new Float32Array(base.meshes[0]!.normals)],
+    origins: [[10, 0, -20] as [number, number, number]],
+    coordinateInfo: base.coordinateInfo,
+    geometryAabbs: [{ min: [0, 0, 0] as [number, number, number], max: [2, 1, 2] as [number, number, number] }],
+    instancedGeometryAabbs: undefined,
+  };
+  useViewerStore.setState({
+    models: new Map([
+      ['base', { ...fixtureModel('base'), geometryResult: base, preAlignment: originalPreAlignment, federationAlignmentStatus: 'same-crs' as const }],
+      ['regional', { ...fixtureModel('regional'), geometryResult: regional, federationAlignmentStatus: 'same-crs' as const }],
+    ]),
+    siteContextModels: new Map([['base', info('same')], ['regional', info('same')]]),
+  });
+  native.scene.appendToBatches(
+    regional.meshes.map(mesh => ({ ...mesh, modelIndex: modelIndices(useViewerStore.getState().models).get('regional') })),
+    native.device,
+    native.pipeline,
+    false,
+  );
+
+  // Clip baseline and verify preAlignment stays vertex-count aligned with the clipped geometry.
+  await reconcileTerrainReplacement();
+  const clippedModel = useViewerStore.getState().models.get('base')!;
+  assert.notEqual(clippedModel.geometryResult, base);
+  assert.ok(clippedModel.preAlignment, 'rigid translation keeps aligned preAlignment');
+  assert.equal(
+    clippedModel.preAlignment.positions[0]!.length,
+    clippedModel.geometryResult!.meshes[0]!.positions.length,
+    'preAlignment vertex count matches clipped mesh vertex count',
+  );
+
+  // Hide regional overlay while GPU refuses only the restore upload (rollback succeeds!).
+  refusedUploads = 1;
+  useViewerStore.getState().updateModel('regional', { visible: false });
+  await reconcileTerrainReplacement();
+  assert.notEqual(useViewerStore.getState().models.get('base')!.geometryResult, base, 'rollback retains clipped surface temporarily');
+  assert.ok(useViewerStore.getState().siteContextModels.get('base')!.issues.some(i => i.code === 'terrain-replacement-upload-refused'));
+
+  // Now GPU recovers (refusedUploads = 0): reconciling again MUST retry and restore baseline + original preAlignment!
+  await reconcileTerrainReplacement();
+  const restoredModel = useViewerStore.getState().models.get('base')!;
+  assert.equal(restoredModel.geometryResult, base, 'baseline restored after recovery without being stuck in refused');
+  assert.equal(restoredModel.preAlignment, originalPreAlignment, 'original preAlignment restored verbatim');
+
+  native.scene.clearFlatGeometryForRebuild([], new Set());
+  releaseContextBudgetsAfterSceneCleanup(native.scene, new Set());
+});

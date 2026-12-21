@@ -235,6 +235,25 @@ pub struct CatalogPointer {
 
 const POINTER_FILE: &str = "active.json";
 const STAGED_DIR: &str = "staged";
+const OPS_LOCK_FILE: &str = ".ops.lock";
+
+fn catalog_ops_lock(dir: &Path) -> Result<File, String> {
+    fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    if !fs::symlink_metadata(dir).map_err(|e| e.to_string())?.is_dir() {
+        return Err("catalog ops directory must be a directory, not a symlink".into());
+    }
+    let path = dir.join(OPS_LOCK_FILE);
+    let file = match OpenOptions::new().read(true).write(true).create_new(true).open(&path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            if !fs::symlink_metadata(&path).map_err(|e| e.to_string())?.is_file() { return Err("catalog ops lock must be a regular file".into()); }
+            OpenOptions::new().read(true).write(true).open(&path).map_err(|e| e.to_string())?
+        }
+        Err(e) => return Err(e.to_string()),
+    };
+    file.lock().map_err(|e| format!("catalog ops lock failed: {e}"))?;
+    Ok(file)
+}
 
 fn digest_filename(digest: &str) -> Result<String, String> {
     let hex = digest.strip_prefix("sha256:").ok_or("expected sha256:<hex> catalog digest")?;
@@ -289,11 +308,12 @@ pub fn stage_catalog(dir: &Path, candidate_path: &Path) -> Result<CatalogPointer
 
 /// Atomically promote a staged, non-revoked catalog to active.
 pub fn promote_catalog(dir: &Path, digest: &str) -> Result<CatalogPointer, String> {
+    let filename = digest_filename(digest)?;
+    let _lock = catalog_ops_lock(dir)?;
     let mut ptr = load_pointer(dir)?;
     if ptr.revoked.iter().any(|r| r.digest == digest) {
         return Err("cannot promote revoked catalog digest".into());
     }
-    let filename = digest_filename(digest)?;
     let staged_path = dir.join(STAGED_DIR).join(&filename);
     let verified = ElevationCatalog::load(&staged_path)?;
     if verified.digest != digest { return Err("staged catalog digest mismatch on promotion".into()); }
@@ -314,6 +334,7 @@ pub fn promote_catalog(dir: &Path, digest: &str) -> Result<CatalogPointer, Strin
 pub fn revoke_catalog(dir: &Path, digest: &str, reason: &str) -> Result<CatalogPointer, String> {
     if reason.trim().is_empty() || reason.len() > 512 { return Err("bounded revocation reason required".into()); }
     let _ = digest_filename(digest)?;
+    let _lock = catalog_ops_lock(dir)?;
     let mut ptr = load_pointer(dir)?;
     if !ptr.revoked.iter().any(|r| r.digest == digest) {
         ptr.revoked.push(CatalogRevocation { digest: digest.into(), reason: reason.into() });
@@ -327,6 +348,7 @@ pub fn revoke_catalog(dir: &Path, digest: &str, reason: &str) -> Result<CatalogP
 
 /// Roll back to the latest compatible, non-revoked catalog entry in history.
 pub fn rollback_catalog(dir: &Path) -> Result<(CatalogPointer, PathBuf), String> {
+    let _lock = catalog_ops_lock(dir)?;
     let mut ptr = load_pointer(dir)?;
     while let Some(prev) = ptr.history.pop() {
         if ptr.revoked.iter().any(|r| r.digest == prev.digest) {

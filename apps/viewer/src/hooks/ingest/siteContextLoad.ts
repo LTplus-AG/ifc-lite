@@ -35,7 +35,7 @@ import { applyInitialHiddenState } from './initialHiddenState.js';
 import { siteContextViewerModel, siteContextModelName, terrainPlanBox } from '@/lib/site-context/site-context-model';
 import { parcelDisplayWidth } from '@/lib/site-context/parcel-outline';
 import { siteContextFileName } from '@/lib/site-context/site-context-glb';
-import { reserveContextSnapshot, type ContextSnapshotLease } from '@/lib/site-context/context-budget-session';
+import { reserveContextSnapshot, reserveTemporaryContextDecode, type ContextSnapshotLease } from '@/lib/site-context/context-budget-session';
 import { readViewerContext, encodeViewerCategory, snapshotAdmissionRefusal, type ViewerContextDocument } from '@/lib/site-context/site-context-snapshot';
 import { siteContextPlacementReference } from '@/lib/site-context/site-context-anchor';
 import { adoptSiteContextModel } from '@/lib/site-context/site-context-arrival';
@@ -143,6 +143,7 @@ export async function loadSiteContextModel(options: SiteContextLoadOptions): Pro
   const started = performance.now();
   setProgress({ phase: 'Reading site context', percent: 10 });
   let lease: ContextSnapshotLease | undefined;
+  let siblingDecodeLease: { release(): void } | undefined;
   let adopted = false;
   try {
     const source = sourceArrayBuffer(options.buffer, 'source.arrayBuffer');
@@ -173,7 +174,8 @@ export async function loadSiteContextModel(options: SiteContextLoadOptions): Pro
     if (isStale()) return;
     const categoryFile = new File([own], siteContextFileName(plan.here.kind), { type: 'model/gltf-binary' });
     options.onSourcePrepared?.(categoryFile, new Uint8Array(own));
-    lease = reserveContextSnapshot(options.modelId, doc, own.byteLength);
+    if (plan.siblings.length > 0) siblingDecodeLease = reserveTemporaryContextDecode(plan.siblings);
+    lease = reserveContextSnapshot(options.modelId, { layers: [plan.here] }, own.byteLength);
     const payload = siteContextViewerModel(
       doc,
       plan.here,
@@ -249,6 +251,7 @@ export async function loadSiteContextModel(options: SiteContextLoadOptions): Pro
     options.onError(code, error instanceof Error ? error.message : String(error));
     settleLoadUi();
   } finally {
+    siblingDecodeLease?.release();
     if (!adopted) lease?.release();
   }
 }

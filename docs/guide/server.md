@@ -1405,7 +1405,7 @@ artifact. Configure fixed operator paths before starting the server:
 IFC_LITE_FOOTPRINT_SERVICE=1 \
 IFC_LITE_FOOTPRINT_MANIFEST=/absolute/path/to/manifest.json \
 IFC_LITE_FOOTPRINT_CACHE=/absolute/path/to/context-artifacts \
-cargo run -p ifc-lite-server --release
+cargo run -p ifc-lite-server --profile server-release
 ```
 
 `GET /api/context/footprints?west=8&south=47&east=8.01&north=47.01`
@@ -1470,7 +1470,11 @@ cargo run -p ifc-lite-server -- context-catalog-ops rollback /var/lib/ifc-contex
 ```
 
   Revoked digests are persisted and can never be re-promoted or restored via
-  rollback.
+  rollback. Note that `context-catalog-ops` updates only `active.json` in the
+  operations directory; the live elevation relay reads `IFC_LITE_ELEVATION_CATALOG`
+  (or the committed catalog when unset) at startup rather than `active.json`. To
+  withdraw a revoked digest from serving, point `IFC_LITE_ELEVATION_CATALOG` at
+  a staged catalog that omits the revoked pins and restart the server.
 - **Per-tenant quotas & redacted metrics:** Both context endpoints apply
   hashed-key per-tenant sliding-window request/egress caps (returning HTTP 429
   without storing or logging raw tokens). When `IFC_METRICS_ENABLED=1`,

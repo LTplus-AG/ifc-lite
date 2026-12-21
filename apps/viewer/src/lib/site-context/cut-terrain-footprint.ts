@@ -14,6 +14,12 @@ import { useViewerStore } from '@/store';
 import { getGlobalRenderer } from '@/hooks/useBCF';
 import { modelIndices } from '@/lib/model-placement/model-indices';
 import { subtractTerrain, type TerrainTriangle } from './terrain-replacement-geometry';
+import { uploadTerrainReplacement } from './terrain-replacement-upload';
+import {
+  baselineTerrainForCut,
+  reconcileTerrainReplacement,
+  releaseTerrainReplacementForCut,
+} from './terrain-replacement';
 import { clearSavedSiteContextDrapes } from './apply-lookdev-style';
 
 function isSkirt(mesh: MeshData, anyHasUvs: boolean): boolean {
@@ -52,19 +58,25 @@ export async function cutAnchorFootprintFromTerrain(anchorModelId: string, margi
   const renderer = getGlobalRenderer();
   const indices = modelIndices(state.models);
   let cutAny = false;
+  let needsReconcile = false;
 
   for (const [modelId, info] of state.siteContextModels) {
     if (info.kind !== 'terrain') continue;
     const model = state.models.get(modelId);
-    const geometry = model?.geometryResult;
-    if (!model || !geometry || geometry.meshes.length === 0) continue;
+    const displayedGeometry = model?.geometryResult;
+    if (!model || !displayedGeometry) continue;
+    // Cut from the true baseline when a regional terrain replacement is active so
+    // hiding or removing the regional overlay still restores its hole while keeping the pad cut.
+    const base = baselineTerrainForCut(modelId, model);
+    const geometry = base.geometry;
+    if (!geometry || geometry.meshes.length === 0) continue;
 
     const modelIndex = indices.get(modelId) ?? 0;
     const translation = renderer?.isReady()
       ? (renderer.getScene().getModelTranslation?.(modelIndex) ?? [0, 0, 0])
       : [0, 0, 0];
     const anyHasUvs = geometry.meshes.some((m) => m.uvs !== undefined);
-    const prevPre = model.preAlignment;
+    const prevPre = base.preAlignment;
     const nextMeshes: MeshData[] = [];
     const nextPrePositions: Float32Array[] = [];
     const nextPreNormals: Float32Array[] = [];
@@ -132,19 +144,42 @@ export async function cutAnchorFootprintFromTerrain(anchorModelId: string, margi
       : undefined;
 
     if (renderer?.isReady()) {
-      const entityIds = [...new Set(geometry.meshes.map((m) => m.expressId))];
-      renderer.getScene().removeMeshesForEntities(entityIds);
-      renderer.addMeshes(nextMeshes.map((m) => ({ ...m, modelIndex })), false);
+      const uploaded = uploadTerrainReplacement(renderer, modelIndex, nextGeometry, displayedGeometry, geometry);
+      if (!uploaded.ok) {
+        const live = useViewerStore.getState();
+        const liveInfo = live.siteContextModels.get(modelId);
+        if (liveInfo && !liveInfo.issues.some((issue) => issue.code === 'terrain-cut-upload-refused' && issue.message === uploaded.message)) {
+          live.updateSiteContextModel(modelId, {
+            issues: [...liveInfo.issues, {
+              code: 'terrain-cut-upload-refused', severity: 'warning', message: uploaded.message,
+            }],
+          });
+        }
+        if (uploaded.queued && base.hadReplacement) {
+          releaseTerrainReplacementForCut(modelId, true);
+          if (live.geometryResult === displayedGeometry) live.setGeometryResult(geometry);
+          live.updateModel(modelId, {
+            geometryResult: geometry,
+            ...(base.preAlignment !== undefined || model.preAlignment !== undefined ? { preAlignment: base.preAlignment } : {}),
+          });
+        }
+        continue;
+      }
       renderer.requestRender();
     }
+    if (base.hadReplacement) {
+      releaseTerrainReplacementForCut(modelId, false);
+      needsReconcile = true;
+    }
     const latest = useViewerStore.getState();
-    if (latest.geometryResult === geometry) latest.setGeometryResult(nextGeometry);
+    if (latest.geometryResult === displayedGeometry || latest.geometryResult === geometry) latest.setGeometryResult(nextGeometry);
     latest.updateModel(modelId, {
       geometryResult: nextGeometry,
-      ...(prevPre ? { preAlignment: nextPreAlignment } : {}),
+      ...(prevPre || model.preAlignment ? { preAlignment: nextPreAlignment } : {}),
     });
     clearSavedSiteContextDrapes(modelId);
     cutAny = true;
   }
+  if (needsReconcile) await reconcileTerrainReplacement();
   return cutAny;
 }

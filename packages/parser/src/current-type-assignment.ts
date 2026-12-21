@@ -2,11 +2,11 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { iterateEffectiveEntities } from '@ifc-lite/data';
+import { iterateEffectiveEntities, RelationshipType } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
 import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
 import { effectiveMetadataRecord, viewNewEntity, type MetadataReadView } from './effective-metadata-record.js';
-import { propertyReference } from './current-property-record.js';
+import { inversePropertyRelationships, propertyReference, type PropertyReadView } from './current-property-record.js';
 import { getInheritanceChain, normalizeIfcTypeName } from './ifc-schema.js';
 import { selectionRelationshipEditIds } from './selection-relationship-edits.js';
 import {
@@ -246,4 +246,67 @@ export function createTypeAssignmentResolver(
   }
 
   return (entityId: number): number | null => (view.isDeleted(entityId) ? null : (firstBySubject.get(entityId) ?? null));
+}
+
+/** A refused model inventory says nothing about an individual wall's type.
+ * Use the inverse graph plus sparse edit indexes, never a second model scan. */
+export function localPropertyTypeId(
+  store: IfcDataStore, view: PropertyReadView, subject: number, bounds: TypeAssignmentBounds,
+): number | null {
+  const limit = store.relationshipsPending ? bounds.loadingRowLimit : bounds.maxRelationships;
+  const candidates = new Set<number>();
+  const retypes = view.getTypeMutations?.();
+  const created = new Set<number>();
+  for (const id of inversePropertyRelationships(store, subject, RelationshipType.DefinesByType)) {
+    candidates.add(id);
+    if (candidates.size > limit) return null;
+  }
+  for (const id of store.selectionRelationshipIndex?.exceptionalSubjects.get(subject) ?? []) {
+    if (sourceTypeUpper(store, id) === TYPE_REL) candidates.add(id);
+    if (candidates.size > limit) return null;
+  }
+  for (const row of view.getNewEntitiesReferencing?.(subject) ?? view.getNewEntities()) {
+    if ((retypes?.get(row.expressId)?.newType ?? row.type).toUpperCase() !== TYPE_REL) continue;
+    candidates.add(row.expressId);
+    created.add(row.expressId);
+    if (candidates.size > limit) return null;
+  }
+  // Source membership edits can also contain numeric IDs, which are absent
+  // from string-reference indexes. Include the same overrides as property sets.
+  const overrides = view.getAttributeOverrideEntityIds?.([TYPE_REL], subject) ?? [];
+  for (const id of overrides) {
+    if (candidates.has(id) || view.isDeleted(id)) continue;
+    const authored = viewNewEntity(view, id);
+    if ((retypes?.get(id)?.newType ?? authored?.type ?? sourceTypeUpper(store, id))?.toUpperCase() !== TYPE_REL) continue;
+    if (!authored && !view.getPositionalMutationsForEntity(id)?.has(4)
+      && !view.getAttributeMutationsForEntity(id).some(edit => edit.name === 'RelatedObjects')) continue;
+    candidates.add(id);
+    if (authored) created.add(id);
+    if (candidates.size > limit) return null;
+  }
+  // Retyping can introduce a relationship without touching its member slot.
+  for (const [id, change] of retypes ?? []) {
+    if (change.newType.toUpperCase() !== TYPE_REL || sourceTypeUpper(store, id) === TYPE_REL) continue;
+    candidates.add(id);
+    if (viewNewEntity(view, id)) created.add(id);
+    if (candidates.size > limit) return null;
+  }
+  const authored = [...created].sort((a, b) => a - b).map(expressId => ({ expressId }));
+  const compare = candidates.size > 1 ? createTypeRelationshipComparator(store, retypes, authored, created) : undefined;
+  const budget = new RelationshipReadBudget(bounds.maxReferences);
+  for (const id of [...candidates].sort(compare)) {
+    if (view.isDeleted(id)) continue;
+    try {
+      const row = effectiveMetadataRecord(store, id, view, undefined, budget.chargeMembers);
+      if (row?.type.toUpperCase() !== TYPE_REL) continue;
+      const members = row.attributes[4];
+      if (Array.isArray(members) && members.some(value => propertyReference(value) === subject)) {
+        return propertyReference(row.attributes[5]);
+      }
+    } catch (error) {
+      if (error instanceof CurrentQuantityRefusal) return null;
+      throw error;
+    }
+  }
+  return null;
 }

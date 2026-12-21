@@ -7,7 +7,7 @@ import { EntityExtractor } from './entity-extractor.js';
 import type { MetadataReadView } from './effective-metadata-record.js';
 import { extractPsetsFromIds, type TypePropertyInfo } from './on-demand-extractors.js';
 import { propertyDefinitionRefsOfValue } from './property-definition-refs.js';
-import { propertyRecord, propertyReference, type PropertyReadView } from './current-property-record.js';
+import { inversePropertyRelationships, propertyRecord, propertyReference, type PropertyReadView } from './current-property-record.js';
 import { appendSetsFromSecondSource, setIdentityKey } from './property-set-merge.js';
 import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
 import { getInheritanceChain } from './ifc-schema.js';
@@ -18,11 +18,7 @@ const MAX_PROPERTY_REFERENCES = 262_144;
 type Sets = TypePropertyInfo['properties'];
 
 function relations(store: IfcDataStore, view: PropertyReadView, subject: number, type: string, edge: RelationshipType): number[] {
-  const candidates = new Set<number>();
-  for (const row of store.relationships?.inverse.getEdges(subject, edge) ?? []) {
-    candidates.add(row.relationshipId);
-    for (const shadowed of row.shadowedRelationshipIds ?? []) candidates.add(shadowed);
-  }
+  const candidates = new Set(inversePropertyRelationships(store, subject, edge));
   const created = view.getNewEntitiesReferencing?.(subject) ?? view.getNewEntities();
   const retypes = view.getTypeMutations?.();
   for (const row of created) if ((retypes?.get(row.expressId)?.newType ?? row.type).toUpperCase() === type) candidates.add(row.expressId);

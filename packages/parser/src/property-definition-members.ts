@@ -35,7 +35,7 @@ export function propertyDefinitionsInModel(
     view?: MetadataReadView | null,
     readRef?: (member: unknown) => number | null,
 ): number[] {
-    // The relationship budget counts all references before this point. Resolve
+    // Budgeted relationship readers charge raw references before this point. Resolve
     // each distinct member only once, including non-definitions and missing IDs.
     const ids = [...new Set(propertyDefinitionRefsOfValue(value, readRef))];
     if (!Array.isArray(value)) return ids;

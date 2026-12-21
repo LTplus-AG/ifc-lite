@@ -4,7 +4,7 @@
 
 import type { IfcDataStore } from './columnar-parser.js';
 import { matchesSourceIndexScope, sourceIndexScope, type MetadataReadView, type SourceIndexScope } from './effective-metadata-record.js';
-import { createTypeAssignmentResolver } from './current-type-assignment.js';
+import { createTypeAssignmentResolver, localPropertyTypeId } from './current-type-assignment.js';
 import {
   DEFAULT_TYPE_ASSIGNMENT_BOUNDS,
   isResourceLimitRefusal,
@@ -51,6 +51,7 @@ type GlobalRefusalKind = 'none' | 'malformed' | 'resource-limit';
 interface CachedTypeRelationships<R extends TypeRelationshipsLike> extends TypeRelationshipCacheSnapshot {
   relationships: R;
   globalRefusal: GlobalRefusalKind;
+  localAssignments?: Map<number, number | null>;
   typeAssignment?: (entityId: number) => number | null | undefined;
 }
 
@@ -107,15 +108,23 @@ export function createTypeRelationshipCache<R extends TypeRelationshipsLike>(
     resolveCurrentTypeIdForProperties(store: IfcDataStore, entityId: number, view: MetadataReadView): number | null {
       if (view.isDeleted(entityId)) return null;
       const entry = getEntry(store, view);
-      if (entry.globalRefusal === 'resource-limit') return null;
-      if (entry.globalRefusal === 'malformed') return lenientTypeId(store, view, entry, entityId) ?? null;
-      try { return entry.relationships.typesOf(entityId)[0] ?? null; } catch (error) {
-        if (isRefusal(error)) {
-          if (isResourceLimit(error)) return null;
-          return lenientTypeId(store, view, entry, entityId) ?? null;
+      let malformed = entry.globalRefusal === 'malformed';
+      if (entry.globalRefusal === 'none') {
+        try { return entry.relationships.typesOf(entityId)[0] ?? null; } catch (error) {
+          if (!isRefusal(error)) throw error;
+          malformed = !isResourceLimit(error);
         }
-        throw error;
       }
+      if (malformed) {
+        const recovered = lenientTypeId(store, view, entry, entityId);
+        if (recovered !== undefined) return recovered;
+      }
+      const memo = entry.localAssignments ??= new Map();
+      const prior = memo.get(entityId);
+      if (prior !== undefined) return prior;
+      const result = localPropertyTypeId(store, view, entityId, bounds);
+      memo.set(entityId, result);
+      return result;
     },
   };
 }

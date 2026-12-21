@@ -209,7 +209,9 @@ stop(); // later writes no longer call the listener
   to the new one.
 - **Synchronous.** The listener runs inside the write, after the revision has
   advanced. Read what you need, or schedule the work; do not write to the view
-  from it.
+  from it. An atomic commit or an entity restoration calls
+  it only after the restored entities, indexes and overlay edits are in place,
+  and a throwing listener is logged without interrupting the write.
 - **Repeats.** One write calls the listener once. Restoring an earlier state
   (undo, redo) can call it several times, once per changed entity, so compare
   `getMutationRevision()` with the value you last handled before doing work.

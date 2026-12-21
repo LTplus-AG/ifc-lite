@@ -371,16 +371,15 @@ export class MutableOverlayState {
     this.withDeferredAllocatorNotification(() => {
       Object.assign(this, state);
       // Detached initialization preserves read fingerprints; live restoration advances revision.
-      if (revision === undefined) {
-        this.mutationRevision++;
-        for (const id of changedIds ?? [undefined]) overlayChanged(this, id);
-      } else this.mutationRevision = revision;
+      if (revision === undefined) this.mutationRevision++; else this.mutationRevision = revision;
       // Cloned snapshots carry plain Maps: restore indexes before notifying readers (#10139).
       this.propertyMutations = OrderedOverlayMap.from(this.propertyMutations);
       this.propertyKeysByEntity = OrderedOverlayMap.from(this.propertyKeysByEntity);
       this.newPsets = OrderedOverlayMap.from(this.newPsets);
       this.newEntities = NewEntityMap.from(this.newEntities);
       this.overriddenEntities = NewEntityMap.from(this.overriddenEntities);
+      // Detached initialization stays silent; a live restoration notifies once the view is whole.
+      if (revision === undefined) for (const id of changedIds ?? [undefined]) overlayChanged(this, id);
     });
   }
 

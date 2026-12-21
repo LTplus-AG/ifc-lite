@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 import { describe, expect, it, vi } from 'vitest';
 import { trackEntityChanges } from './overlay-change-tracker.js';
+import { StoreEditor } from './store-editor.js';
 import { MutablePropertyView } from './mutable-property-view.js';
 
 describe('subscribeOverlayChanges (#14246 review)', () => {
@@ -77,5 +78,81 @@ describe('subscribeOverlayChanges (#14246 review)', () => {
     } finally {
       error.mockRestore();
     }
+  });
+
+  it('notifies an atomic commit only once its indexes are rebuilt, so listeners can read synchronously', () => {
+    const view = new MutablePropertyView(null, 'm');
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const inside: { revision: number; created: number[] }[] = [];
+      view.subscribeOverlayChanges(() => {
+        inside.push({
+          revision: view.getMutationRevision(),
+          created: view.readNewEntities().map(entity => entity.expressId),
+        });
+      });
+      const tracker = trackEntityChanges(view);
+      const before = view.getMutationRevision();
+
+      const prepared = view.prepareAtomic(draft => new StoreEditor({ entityIndex: { byId: new Map() } }, draft)
+        .addEntity('IfcImageTexture', [true, true, null, null, null, 'a.png']));
+      expect(inside).toHaveLength(0);
+      prepared.commit();
+      const created = prepared.result;
+
+      expect(error).not.toHaveBeenCalled();
+      expect(inside.length).toBeGreaterThan(0);
+      for (const seen of inside) {
+        expect(seen.revision).toBeGreaterThan(before);
+        expect(seen.created).toContain(created.expressId);
+      }
+      expect(view.readNewEntities().map(entity => entity.expressId)).toEqual([created.expressId]);
+      // A prepared commit names no entities, so the tracker reports a full restoration (null).
+      const changed = tracker.take();
+      expect(changed === null || changed.has(created.expressId)).toBe(true);
+      tracker.dispose();
+    } finally {
+      error.mockRestore();
+    }
+  });
+
+  it('keeps detached initialization silent', () => {
+    const view = new MutablePropertyView(null, 'm');
+    let calls = 0;
+    view.subscribeOverlayChanges(() => { calls++; });
+    view.snapshotForInspection();
+    expect(calls).toBe(0);
+  });
+
+  it('notifies a restored entity only once it is whole', () => {
+    const view = new MutablePropertyView(null, 'm');
+    const entity = view.createEntity('IfcMaterial', ['Original']);
+    view.setAttribute(entity.expressId, 'Name', 'Edited');
+    view.deleteEntity(entity.expressId);
+    const seen: { revision: number; deleted: boolean; present: boolean; edits: unknown; indexed: number[]; next: number }[] = [];
+    view.subscribeOverlayChanges(() => {
+      seen.push({
+        revision: view.getMutationRevision(),
+        deleted: view.isDeleted(entity.expressId),
+        present: view.getNewEntity(entity.expressId) !== null,
+        edits: view.getAttributeMutationsForEntity(entity.expressId),
+        indexed: view.getAttributeOverrideEntityIds(),
+        next: view.peekNextExpressId(),
+      });
+    });
+    const before = view.getMutationRevision();
+
+    view.restoreNewEntity(entity);
+
+    // One notification, after every step of the restoration, at the final revision.
+    expect(view.getMutationRevision()).toBeGreaterThan(before);
+    expect(seen).toEqual([{
+      revision: view.getMutationRevision(),
+      deleted: false,
+      present: true,
+      edits: [{ name: 'Name', value: 'Edited' }],
+      indexed: [entity.expressId],
+      next: entity.expressId + 1,
+    }]);
   });
 });

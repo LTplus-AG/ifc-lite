@@ -4,14 +4,28 @@ import { cooperativeOverlay } from './cooperative-overlay-access.js';
 
 type Listener = (id: number | null) => void;
 const listeners = new WeakMap<object, Set<Listener>>();
+const batches = new WeakMap<object, Set<number | null>>();
 const origins = new WeakMap<MutablePropertyView, { view: MutablePropertyView; revision: number }>();
 
 /** @internal Notify only invalidation; subscribers must read after the write. */
 export function overlayChanged(view: object, id: number | null = null): void {
+  const held = batches.get(view);
+  if (held) { held.add(id); return; }
   const bucket = listeners.get(view);
   if (!bucket) return;
   // Listeners added by a callback wait for the next write; removed ones are skipped.
   for (const listener of [...bucket]) if (bucket.has(listener)) listener(id);
+}
+/** @internal Run a multi-step edit and notify once per changed id after it is whole. */
+export function batchOverlayChanges<T>(view: object, action: () => T): T {
+  if (batches.has(view)) return action();
+  const held = new Set<number | null>();
+  batches.set(view, held);
+  try { return action(); }
+  finally {
+    batches.delete(view);
+    for (const id of held) overlayChanged(view, id);
+  }
 }
 /**
  * Calls `listener` after each effective write to `view`, including skip-history

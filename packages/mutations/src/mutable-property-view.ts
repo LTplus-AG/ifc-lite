@@ -4,7 +4,7 @@
 
 /** Mutable overlay over immutable or on-demand properties; changes apply on reads. */
 
-import { registerOverlayOrigin, subscribeOverlayChanges, trackEntityChanges, type EntityChangeTracker } from './overlay-change-tracker.js';
+import { batchOverlayChanges, registerOverlayOrigin, subscribeOverlayChanges, trackEntityChanges, type EntityChangeTracker } from './overlay-change-tracker.js';
 import { historyForEntity } from './indexed-mutation-history.js';
 import { recordIfRenamed } from './compound-recording.js';
 import { renamePropertyOnOwners } from './rename-owners.js';
@@ -290,15 +290,15 @@ export class MutablePropertyView extends MutableOverlayState {
   getEntityAlias(overlayId: number): number | null { return this.entityAliases.get(overlayId) ?? null; }
   resolveBaseEntityId(entityId: number): number { return this.entityAliases.get(entityId) ?? entityId; }
   restoreNewEntity(entity: NewEntity): void {
-    this.withDeferredAllocatorNotification(() => {
+    this.withDeferredAllocatorNotification(() => batchOverlayChanges(this, () => {
       this.newEntities.set(entity.expressId, entity);
-      this.markOverlayChanged(entity.expressId);
       this.tombstones.delete(entity.expressId);
       this.forgottenCreatedEntities.delete(entity.expressId);
       if (entity.expressId > this.nextAllocatedId) this.nextAllocatedId = entity.expressId;
       unstashEntityOverlay(this.overlayContext(), entity.expressId);
       this.indexAttributeOverride(entity.expressId);
-    });
+      this.markOverlayChanged(entity.expressId); // listeners run once, after the entity is whole
+    }));
   }
   getTombstones(): Set<number> { return new Set(this.tombstones); }
   getAttributeMutationsForEntity(entityId: number): Array<{ name: string; value: string }> {

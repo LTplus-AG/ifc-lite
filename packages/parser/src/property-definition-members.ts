@@ -35,13 +35,12 @@ export function propertyDefinitionsInModel(
     view?: MetadataReadView | null,
     readRef?: (member: unknown) => number | null,
 ): number[] {
-    const guarded = Array.isArray(value)
-        ? (member: unknown): number | null => {
-            const id = readRef ? readRef(member) : (typeof member === 'number' && Number.isSafeInteger(member) && member > 0 ? member : null);
-            if (id === null) return null;
-            const record = effectiveMetadataRecord(store, id, view ?? undefined);
-            return record && getInheritanceChain(record.type).includes('IfcPropertySetDefinition') ? id : null;
-        }
-        : readRef;
-    return [...new Set(propertyDefinitionRefsOfValue(value, guarded))];
+    // The relationship budget counts all references before this point. Resolve
+    // each distinct member only once, including non-definitions and missing IDs.
+    const ids = [...new Set(propertyDefinitionRefsOfValue(value, readRef))];
+    if (!Array.isArray(value)) return ids;
+    return ids.filter(id => {
+        const record = effectiveMetadataRecord(store, id, view ?? undefined);
+        return record && getInheritanceChain(record.type).includes('IfcPropertySetDefinition');
+    });
 }

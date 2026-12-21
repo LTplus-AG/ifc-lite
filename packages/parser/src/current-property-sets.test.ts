@@ -1280,11 +1280,15 @@ ENDSEC;END-ISO-10303-21;`;
       const editor = new StoreEditor(store, view);
       for (const id of ids) editor.setAttribute(id, 'Name', 'Edited');
     }
+    // Repeated targets count toward the raw limit without repeating metadata work.
+    const deleted = vi.spyOn(view, 'isDeleted');
     scans = 0;
     expect(readCurrentTypeQuantities(store, 1, view), `${shape}:${mode}`).toMatchObject({
       status: 'unavailable', reason: expect.stringContaining('exceed the read limit'), value: null,
     });
     expect(scans, `${shape}:${mode}`).toBe(2);
+    expect(deleted.mock.calls.filter(([id]) => id === 1).length).toBeLessThan(32);
+    deleted.mockRestore();
   });
 }
 

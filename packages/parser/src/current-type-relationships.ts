@@ -102,17 +102,16 @@ function appendUnreadableDefinitions(
         return sourceRefs === null || sourceRefs.has(id);
     };
     for (const id of propertyDefinitionRefsOfValue(target, strictRef)) {
-        if (seen.has(id) || view.isDeleted(id)) continue;
+        if (seen.has(id)) continue;
+        seen.add(id);
+        if (view.isDeleted(id)) continue;
         const type = retypedSourceType(store, id, view);
         if (type) {
             if (type.toUpperCase() !== 'IFCELEMENTQUANTITY') continue;
         } else if (!isSourceRef(id)) {
             continue;
         }
-        if (!effectiveMetadataRecord(store, id, view)) {
-            seen.add(id);
-            merged.push(id);
-        }
+        if (!effectiveMetadataRecord(store, id, view)) merged.push(id);
     }
     return merged;
 }

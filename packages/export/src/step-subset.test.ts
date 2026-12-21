@@ -728,6 +728,15 @@ describe('planSpatialRelations: a record it cannot scan, or cannot read as six a
     );
   };
 
+  it.each(['()', '( /* empty */ )'])('drops empty spatial lists %s with a retained parent (#14410)', (list) => {
+    for (const type of ['IFCRELAGGREGATES', 'IFCRELNESTS', 'IFCRELCONTAINEDINSPATIALSTRUCTURE']) {
+      const slots = type === 'IFCRELCONTAINEDINSPATIALSTRUCTURE' ? list + ',#1' : '#1,' + list;
+      const body = "'gid',$,$,$," + slots;
+      const inst = { id: 80, type, body, full: '#80=' + type + '(' + body + ');' };
+      expect(planSpatialRelations([inst], new Set([1])).add).toEqual([]);
+    }
+  });
+
   // The SET has to sit at `relatedIdx` (4) for this to reach the COUNT check at
   // all. With the SET anywhere else the shape check at `relationLine` rejects the
   // record first and the count check is never consulted, so the test passes with

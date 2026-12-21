@@ -65,11 +65,13 @@ export function parseRelatingRefs(type: string, slot: string): number[] | null {
   if (type !== 'IFCRELDEFINESBYPROPERTIES') return null;
   const list = unwrapDefinitionSetList(slot);
   if (list === null) return null;
-  return parseRelationMembers(list.body);
+  const ids = parseRelationMembers(list.body);
+  return ids?.length ? ids : null;
 }
 
 /** Preserve empty slots, including a trailing comma, before following or emitting references. */
 export function parseRelationMembers(body: string): number[] | null {
+  if (skipStepTrivia(body, 0) === body.length) return [];
   const members = splitTopLevelStepArguments(body);
   if (!members?.length) return null;
   const ids: number[] = [];
@@ -106,7 +108,7 @@ export function parseAttachmentCandidate(
   const list = unwrapStepListSlot(args[relatedIdx]);
   if (list === null) return null;
   const relatedIds = parseRelationMembers(list.body);
-  if (relatedIds === null) return null;
+  if (!relatedIds?.length) return null;
   const relatingIds = parseRelatingRefs(inst.type, args[relatingIdx]);
   if (relatingIds === null || !relatingIds.every((id) => instances.has(id))) return null;
   const extraRefs: number[] = [];

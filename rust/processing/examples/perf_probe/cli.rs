@@ -4,6 +4,9 @@
 
 //! `perf_probe` command line.
 
+#[path = "../bench/operand.rs"]
+mod operand;
+
 use super::result_cache;
 use ifc_lite_processing::result_cache::CacheMode;
 
@@ -31,6 +34,13 @@ pub(super) struct Options {
     pub(super) fixtures: Vec<Fixture>,
 }
 
+/// A flag's value. A missing one, or one that looks like a flag, is refused:
+/// `--result-cache --json` would otherwise run uncached and
+/// `--result-cache -j` would write the cache under `./-j`.
+fn value(flag: &str, value: Option<String>) -> Result<String, String> {
+    value.ok_or_else(|| format!("{flag} expects a value")).and_then(operand::parse)
+}
+
 /// Parse the arguments after the program name; `suite` is what `--suite`
 /// adds. `Err` is the message to print with [`USAGE`] before exiting 2. Every
 /// `-`-prefixed argument is a flag, so `-h` or a misspelt flag is refused
@@ -55,9 +65,9 @@ pub(super) fn parse(args: impl IntoIterator<Item = String>, suite: &[&str]) -> R
     while let Some(a) = args.next() {
         match a.as_str() {
             "--iters" => {
-                o.iters = args
-                    .next()
-                    .and_then(|v| v.parse().ok())
+                o.iters = value("--iters", args.next())?
+                    .parse()
+                    .ok()
                     .filter(|n| *n >= 1)
                     .ok_or("--iters expects a positive integer")?;
             }
@@ -69,11 +79,11 @@ pub(super) fn parse(args: impl IntoIterator<Item = String>, suite: &[&str]) -> R
             "--cold" => o.cold = true,
             "--single-thread" => o.single_thread = true,
             "--result-fingerprint" => o.result_fingerprint = true,
-            "--result-cache" => o.cache_dir = Some(result_cache::flag_value("--result-cache", args.next())),
+            "--result-cache" => o.cache_dir = Some(value("--result-cache", args.next())?),
             "--result-cache-mode" => {
-                o.cache_mode = Some(result_cache::parse_mode(Some(result_cache::flag_value("--result-cache-mode", args.next()))));
+                o.cache_mode = Some(result_cache::parse_mode(&value("--result-cache-mode", args.next())?)?);
             }
-            "--expect-cache" => o.expect_cache = Some(result_cache::flag_value("--expect-cache", args.next())),
+            "--expect-cache" => o.expect_cache = Some(value("--expect-cache", args.next())?),
             other if other.starts_with('-') => return Err(format!("unknown flag: {other}")),
             other => o.fixtures.push(Fixture { path: other.to_string(), explicit: true }),
         }

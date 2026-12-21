@@ -22,19 +22,6 @@ pub(super) struct CacheArgs {
     pub(super) expect: Option<String>,
 }
 
-/// A flag's value, refusing a missing one or the next flag in its place (so
-/// `--result-cache --json` cannot silently run uncached).
-pub(super) fn flag_value(flag: &str, value: Option<String>) -> String {
-    checked_value(value).unwrap_or_else(|| {
-        eprintln!("{flag} expects a value");
-        std::process::exit(2);
-    })
-}
-
-fn checked_value(value: Option<String>) -> Option<String> {
-    value.filter(|v| !v.starts_with("--"))
-}
-
 /// Cache options without `--result-cache` would be silently ignored.
 pub(super) fn validate(dir: bool, mode: bool, expect: bool) -> Result<(), &'static str> {
     if !dir && (mode || expect) {
@@ -46,15 +33,14 @@ pub(super) fn validate(dir: bool, mode: bool, expect: bool) -> Result<(), &'stat
 
 #[cfg(test)]
 mod tests {
-    use super::{checked_value, validate};
+    use super::{parse_mode, validate};
 
-    /// CodeRabbit on #9614: a missing value or a following flag in its place
-    /// must not silently run uncached; cache options need a cache.
+    /// CodeRabbit on #9614: cache options need a cache. A missing value, or a
+    /// flag in its place, is refused by `cli::value`.
     #[test]
     fn cache_flags_refuse_missing_values_and_orphans() {
-        assert_eq!(checked_value(None), None);
-        assert_eq!(checked_value(Some("--json".into())), None);
-        assert_eq!(checked_value(Some("/tmp/rc".into())).as_deref(), Some("/tmp/rc"));
+        assert!(parse_mode("ro").is_ok());
+        assert!(parse_mode("sometimes").is_err());
         assert!(validate(false, false, true).is_err());
         assert!(validate(false, true, false).is_err());
         assert!(validate(true, true, true).is_ok());
@@ -62,15 +48,12 @@ mod tests {
     }
 }
 
-pub(super) fn parse_mode(value: Option<String>) -> CacheMode {
-    match value.as_deref() {
-        Some("rw") | Some("read-write") => CacheMode::ReadWrite,
-        Some("ro") | Some("read-only") => CacheMode::ReadOnly,
-        Some("off") => CacheMode::Off,
-        other => {
-            eprintln!("--result-cache-mode expects rw|ro|off, got {other:?}");
-            std::process::exit(2);
-        }
+pub(super) fn parse_mode(value: &str) -> Result<CacheMode, String> {
+    match value {
+        "rw" | "read-write" => Ok(CacheMode::ReadWrite),
+        "ro" | "read-only" => Ok(CacheMode::ReadOnly),
+        "off" => Ok(CacheMode::Off),
+        other => Err(format!("--result-cache-mode expects rw|ro|off, got {other:?}")),
     }
 }
 

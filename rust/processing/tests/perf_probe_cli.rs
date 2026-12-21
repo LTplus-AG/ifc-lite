@@ -72,6 +72,23 @@ fn a_missing_explicit_fixture_fails_the_run() {
     assert_eq!((failed.stdout, failed.error.is_some()), (None, true));
 }
 
+/// Only `--`-prefixed values were refused, so `--result-cache -j` wrote the
+/// cache under `./-j`.
+#[test]
+fn a_flag_value_that_looks_like_a_flag_is_refused() {
+    for flag in ["--result-cache", "--result-cache-mode", "--expect-cache", "--iters"] {
+        assert!(parse(&["m.ifc", "--cold", flag, "-j"]).is_err(), "{flag} -j");
+        assert!(parse(&["m.ifc", "--cold", flag, "--json"]).is_err(), "{flag} --json");
+        assert!(parse(&["m.ifc", "--cold", flag]).is_err(), "{flag} with no value");
+    }
+    let o = parse(&["m.ifc", "--cold", "--result-cache", "/tmp/rc", "--result-cache-mode", "ro"]).expect("parses");
+    assert_eq!(o.cache_dir.as_deref(), Some("/tmp/rc"));
+    // #14305: flags and explicit relative paths are distinct.
+    let relative = parse(&["m.ifc", "--cold", "--result-cache", "./-j"]).unwrap();
+    assert_eq!(relative.cache_dir.as_deref(), Some("./-j"));
+    assert!(parse(&["m.ifc", "--result-cache-mode", "sometimes"]).is_err());
+}
+
 /// The scan share was computed from `index_ms as u64`, so 0.5 ms read as 0%.
 #[test]
 fn a_sub_millisecond_scan_share_is_not_truncated() {

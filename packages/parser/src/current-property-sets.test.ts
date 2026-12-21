@@ -22,12 +22,20 @@ import { hasDanglingDefinedTarget } from './defined-set-order.js';
 import { selectionEditedRelationshipsForSubject, selectionRelationshipEditIds } from './selection-relationship-edits.js';
 import type { IfcDataStore } from './columnar-parser.js';
 
+// A reverted module lacks this export. Fail the contract assertion before
+// invoking it so the revert oracle can distinguish a regression from a load error.
+function currentTypeResolver() {
+  expect(Object.hasOwn(parserExports, 'resolveCurrentTypeId')).toBe(true);
+  expect(typeof parserExports.resolveCurrentTypeId).toBe('function');
+  return parserExports.resolveCurrentTypeId;
+}
+
 function assertCurrentTypeId(store: IfcDataStore, entityId: number, view: MetadataReadView, expected: number | null | undefined): void {
-  expect(parserExports.resolveCurrentTypeId(store, entityId, view)).toBe(expected);
+  expect(currentTypeResolver()(store, entityId, view)).toBe(expected);
 }
 
 function assertCurrentTypeIdForProperties(store: IfcDataStore, entityId: number, view: MetadataReadView, expected: number | null): void {
-  expect(parserExports.resolveCurrentTypeId(store, entityId, view, { propertiesOnly: true })).toBe(expected);
+  expect(currentTypeResolver()(store, entityId, view, { propertiesOnly: true })).toBe(expected);
 }
 
 async function session() {

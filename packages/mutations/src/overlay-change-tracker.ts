@@ -9,17 +9,22 @@ const origins = new WeakMap<MutablePropertyView, { view: MutablePropertyView; re
 /** @internal Notify only invalidation; subscribers must read after the write. */
 export function overlayChanged(view: object, id: number | null = null): void {
   const bucket = listeners.get(view);
-  if (bucket) for (const listener of bucket) listener(id);
+  if (!bucket) return;
+  // Listeners added by a callback wait for the next write; removed ones are skipped.
+  for (const listener of [...bucket]) if (bucket.has(listener)) listener(id);
 }
 /**
  * Calls `listener` after each effective write to `view`, including skip-history
  * and remote writes, which advance `getMutationRevision()` without any store
  * notification. The listener is told nothing about the write: read what you
- * need afterwards. It may fire several times for one restoration. Returns the
- * unsubscribe.
+ * need afterwards. It may fire several times for one restoration. A listener
+ * that throws is reported to the console and never interrupts the write or the
+ * other listeners. Returns the unsubscribe.
  */
 export function subscribeOverlayChanges(view: object, listener: () => void): () => void {
-  const subscriber: Listener = () => listener();
+  const subscriber: Listener = () => {
+    try { listener(); } catch (error) { console.error('[ifc-lite] overlay change listener threw', error); }
+  };
   let bucket = listeners.get(view);
   if (!bucket) listeners.set(view, bucket = new Set());
   bucket.add(subscriber);

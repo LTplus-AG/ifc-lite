@@ -142,10 +142,8 @@ export class OverlayIndex implements EffectiveEntityIndex {
    *
    * Resolved per authored attribute SLOT, same precedence
    * {@link effectiveAttributeRef} uses for one named attribute: a
-   * `getAttributeMutationsForEntity` override (most specific — names the slot
-   * by schema attribute name) wins, else a `getPositionalMutationsForEntity`
-   * override at that index, else the creation payload's own value at that
-   * index. Not cached: only called for `IFCREL*` entities, and only when a
+   * positional edit supersedes a named edit, which supersedes the creation
+   * payload. Not cached: only called for `IFCREL*` entities, and only when a
    * `visibleOnly`/deletion filter is active, so the extra pass is rare.
    */
   refGroupsOf(
@@ -157,11 +155,6 @@ export class OverlayIndex implements EffectiveEntityIndex {
       if (this.tombstones.has(id)) return undefined;
 
       const effective: Array<IfcAttributeValue | string | undefined> = entity.attributes.slice();
-
-      if (typeof this.view.getPositionalMutationsForEntity === 'function') {
-        const positional = this.view.getPositionalMutationsForEntity(id);
-        if (positional) for (const [index, value] of positional) effective[index] = value;
-      }
 
       if (typeof this.view.getAttributeMutationsForEntity === 'function') {
         const effectiveType = this.retypes.get(id)?.newType ?? entity.type;
@@ -176,6 +169,11 @@ export class OverlayIndex implements EffectiveEntityIndex {
           const index = names.indexOf(name);
           if (index >= 0) effective[index] = value;
         }
+      }
+
+      if (typeof this.view.getPositionalMutationsForEntity === 'function') {
+        const positional = this.view.getPositionalMutationsForEntity(id);
+        if (positional) for (const [index, value] of positional) effective[index] = value;
       }
 
       return groupsFromAttributeValues(effective);

@@ -150,8 +150,8 @@ export interface EffectiveEntityIndex extends CompleteEntityIndex {
    * caller that needs a *specific* attribute — e.g. `IfcRelVoidsElement`'s
    * `RelatingBuildingElement` — cannot recover it positionally from that
    * union once the record has been edited after creation (#2347). This
-   * resolves by name instead: an attribute-name mutation wins, else the
-   * positional-mutation slot at that attribute's schema index, else the
+   * resolves by name instead: a positional mutation wins at the resolved
+   * schema index, followed by a named mutation, then the
    * creation-payload value (or caller-supplied `sourceRef`) at that index.
    */
   effectiveAttributeRef(id: number, attrName: string, sourceRef?: number): number | undefined;

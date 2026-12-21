@@ -33,6 +33,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
+import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import { asSourceBytes, type IfcDataStore } from '@ifc-lite/parser';
 import { StepExporter } from './step-exporter.js';
 import { getVisibleEntityIds } from './visible-entity-ids.js';
@@ -813,3 +814,202 @@ describe('host-feature indexed visibility traversal regressions', () => {
     expect(excluded.roots.has(10000 + depth)).toBe(false);
   });
 });
+
+describe('malformed host-feature relationships and hidden-feature roots', () => {
+  it('ignores malformed host-feature relationships whose host or feature slot is omitted alongside OwnerHistory', () => {
+    const store = buildParsedStore([
+      [1, 'IFCPROJECT', PROJECT],
+      [2, 'IFCBUILDINGSTOREY', STOREY],
+      [9, 'IFCOWNERHISTORY', '#9=IFCOWNERHISTORY($,$,$,.ADDED.,$,$,$,0);\n'],
+      [3, 'IFCWALL', "#3=IFCWALL('0walI0000000000000000',#9,'IsolatedWall',$,$,$,$,$);\n"],
+      [4, 'IFCWALL', "#4=IFCWALL('0walH0000000000000000',#9,'OtherWall',$,$,$,$,$);\n"],
+      [5, 'IFCOPENINGELEMENT', "#5=IFCOPENINGELEMENT('0opnM0000000000000000',#9,'OmittedHostOpening',$,$,$,$,$);\n"],
+      // Malformed: host slot omitted ($), OwnerHistory (#9) sits in slot 1.
+      [20, 'IFCRELVOIDSELEMENT', "#20=IFCRELVOIDSELEMENT('0omh0000000000000000',#9,$,$,$,#5);\n"],
+      // Malformed: feature slot omitted ($), OwnerHistory (#9) sits in slot 1.
+      [21, 'IFCRELPROJECTSELEMENT', "#21=IFCRELPROJECTSELEMENT('0omf0000000000000000',#9,$,$,#4,$);\n"],
+      // Valid host-feature link from #4 -> #5 so filtered hiding of #4 must exclude #5.
+      [22, 'IFCRELVOIDSELEMENT', "#22=IFCRELVOIDSELEMENT('0val0000000000000000',#9,$,$,#4,#5);\n"],
+    ]);
+
+    // Isolating #3 must not promote #5 or #4 via OwnerHistory (#9) from #20/#21.
+    const isolated = decode(new StepExporter(store).export({
+      schema: 'IFC4',
+      visibleOnly: true,
+      hiddenEntityIds: new Set<number>(),
+      isolatedEntityIds: new Set([3]),
+    }).content);
+    expect(isolated).toContain('#3=IFCWALL');
+    expect(isolated).not.toContain('#4=IFCWALL');
+    expect(isolated).not.toContain('#5=IFCOPENINGELEMENT');
+    expect(isolated).not.toContain('#20=IFCRELVOIDSELEMENT');
+    expect(isolated).not.toContain('#21=IFCRELPROJECTSELEMENT');
+    expect(isolated).not.toContain('#22=IFCRELVOIDSELEMENT');
+    expect(findDanglingRefs(isolated)).toEqual([]);
+
+    // Hiding #4 must still exclude #5; malformed #20 must not treat #9 as a surviving host.
+    const hiddenHost = decode(new StepExporter(store).export({
+      schema: 'IFC4',
+      visibleOnly: true,
+      hiddenEntityIds: new Set([4]),
+    }).content);
+    expect(hiddenHost).toContain('#3=IFCWALL');
+    expect(hiddenHost).not.toContain('#4=IFCWALL');
+    expect(hiddenHost).not.toContain('#5=IFCOPENINGELEMENT');
+    expect(hiddenHost).not.toContain('#20=IFCRELVOIDSELEMENT');
+    expect(hiddenHost).not.toContain('#21=IFCRELPROJECTSELEMENT');
+    expect(hiddenHost).not.toContain('#22=IFCRELVOIDSELEMENT');
+    expect(findDanglingRefs(hiddenHost)).toEqual([]);
+  });
+
+  it('does not promote an unrelated non-feature product referenced as a hosted feature under isolation', () => {
+    const store = buildParsedStore([
+      [1, 'IFCPROJECT', PROJECT],
+      [2, 'IFCBUILDINGSTOREY', STOREY],
+      [3, 'IFCWALL', "#3=IFCWALL('0walU0000000000000000',$,'IsolatedWall',$,$,$,$,$);\n"],
+      [4, 'IFCWALL', "#4=IFCWALL('0walX0000000000000000',$,'UnrelatedWall',$,$,$,$,$);\n"],
+      [5, 'IFCOPENINGELEMENT', "#5=IFCOPENINGELEMENT('0opnU0000000000000000',$,'LegitWallOpening',$,$,$,$,$);\n"],
+      [6, 'IFCDOOR', "#6=IFCDOOR('0dorX0000000000000000',$,'UnrelatedDoor',$,$,$,$,$,2.1,0.9,.DOOR.,.SINGLE_SWING_LEFT.,$);\n"],
+      [7, 'IFCOPENINGELEMENT', "#7=IFCOPENINGELEMENT('0opnX0000000000000000',$,'UnrelatedWallOpening',$,$,$,$,$);\n"],
+      // Control: legitimate opening on #3 must still be promoted.
+      [20, 'IFCRELVOIDSELEMENT', "#20=IFCRELVOIDSELEMENT('0leg0000000000000000',$,$,$,#3,#5);\n"],
+      // Malformed: unrelated non-feature products (#4 wall, #6 door) placed in the feature slot.
+      [21, 'IFCRELVOIDSELEMENT', "#21=IFCRELVOIDSELEMENT('0badW000000000000000',$,$,$,#3,#4);\n"],
+      [22, 'IFCRELPROJECTSELEMENT', "#22=IFCRELPROJECTSELEMENT('0badD000000000000000',$,$,$,#3,#6);\n"],
+      // Transitive feature hosted by the unrelated wall #4 must not be promoted either.
+      [23, 'IFCRELVOIDSELEMENT', "#23=IFCRELVOIDSELEMENT('0subW000000000000000',$,$,$,#4,#7);\n"],
+    ]);
+
+    const isolated = decode(new StepExporter(store).export({
+      schema: 'IFC4',
+      visibleOnly: true,
+      hiddenEntityIds: new Set<number>(),
+      isolatedEntityIds: new Set([3]),
+    }).content);
+
+    expect(isolated).toContain('#3=IFCWALL');
+    expect(isolated).toContain('#5=IFCOPENINGELEMENT');
+    expect(isolated).toContain('#20=IFCRELVOIDSELEMENT');
+    expect(isolated).not.toContain('#4=IFCWALL');
+    expect(isolated).not.toContain('#6=IFCDOOR');
+    expect(isolated).not.toContain('#7=IFCOPENINGELEMENT');
+    expect(isolated).not.toContain('#21=IFCRELVOIDSELEMENT');
+    expect(isolated).not.toContain('#22=IFCRELPROJECTSELEMENT');
+    expect(isolated).not.toContain('#23=IFCRELVOIDSELEMENT');
+    expect(findDanglingRefs(isolated)).toEqual([]);
+  });
+
+  it('does not exclude a shared non-product entity referenced as a feature of a hidden host', () => {
+    const store = buildParsedStore([
+      [1, 'IFCPROJECT', PROJECT],
+      [2, 'IFCBUILDINGSTOREY', STOREY],
+      [15, 'IFCLOCALPLACEMENT', '#15=IFCLOCALPLACEMENT($,#16);\n'],
+      [16, 'IFCAXIS2PLACEMENT3D', '#16=IFCAXIS2PLACEMENT3D(#17,$,$);\n'],
+      [17, 'IFCCARTESIANPOINT', '#17=IFCCARTESIANPOINT((0.,0.,0.));\n'],
+      [18, 'IFCPROPERTYSET', "#18=IFCPROPERTYSET('0psh0000000000000000',$,'Pset_Shared',$,(#19));\n"],
+      [19, 'IFCPROPERTYSINGLEVALUE', "#19=IFCPROPERTYSINGLEVALUE('Code',$,IFCTEXT('SHARED_NON_PRODUCT'),$);\n"],
+      [3, 'IFCWALL', "#3=IFCWALL('0walK0000000000000000',$,'KeptWall',$,$,#15,$,$);\n"],
+      [4, 'IFCWALL', "#4=IFCWALL('0walD0000000000000000',$,'HiddenWall',$,$,#15,$,$);\n"],
+      [25, 'IFCRELDEFINESBYPROPERTIES', "#25=IFCRELDEFINESBYPROPERTIES('0rdpS000000000000000',$,$,$,(#3,#4),#18);\n"],
+      // Malformed: hidden host #4 points at shared non-product placement #15 and property set #18.
+      [20, 'IFCRELVOIDSELEMENT', "#20=IFCRELVOIDSELEMENT('0badP000000000000000',$,$,$,#4,#15);\n"],
+      [21, 'IFCRELPROJECTSELEMENT', "#21=IFCRELPROJECTSELEMENT('0badQ000000000000000',$,$,$,#4,#18);\n"],
+    ]);
+
+    for (const options of [
+      { schema: 'IFC4' as const, visibleOnly: true, hiddenEntityIds: new Set([4]), isolatedEntityIds: null },
+      { schema: 'IFC4' as const, visibleOnly: true, hiddenEntityIds: new Set<number>(), isolatedEntityIds: new Set([3]) },
+    ]) {
+      const content = decode(new StepExporter(store).export(options).content);
+      expect(content).toContain('#3=IFCWALL');
+      expect(content).toContain('#15=IFCLOCALPLACEMENT');
+      expect(content).toContain('#16=IFCAXIS2PLACEMENT3D');
+      expect(content).toContain('#17=IFCCARTESIANPOINT');
+      expect(content).toContain('#18=IFCPROPERTYSET');
+      expect(content).toContain('SHARED_NON_PRODUCT');
+      expect(content).not.toContain('#4=IFCWALL');
+      expect(content).not.toContain('#20=IFCRELVOIDSELEMENT');
+      expect(content).not.toContain('#21=IFCRELPROJECTSELEMENT');
+      expect(findDanglingRefs(content)).toEqual([]);
+    }
+  });
+
+  it('removes host-feature relationships from visibility roots when the hosted feature is explicitly hidden', () => {
+    const store = buildParsedStore([
+      [1, 'IFCPROJECT', PROJECT],
+      [2, 'IFCBUILDINGSTOREY', STOREY],
+      [3, 'IFCWALL', "#3=IFCWALL('0walR0000000000000000',$,'VisibleWall',$,$,$,$,$);\n"],
+      [5, 'IFCOPENINGELEMENT', "#5=IFCOPENINGELEMENT('0opnR0000000000000000',$,'HiddenOpening',$,$,$,$,$);\n"],
+      [6, 'IFCPROJECTIONELEMENT', "#6=IFCPROJECTIONELEMENT('0prjR0000000000000000',$,'HiddenProjection',$,$,$,$,$);\n"],
+      [20, 'IFCRELVOIDSELEMENT', "#20=IFCRELVOIDSELEMENT('0rvdR000000000000000',$,$,$,#3,#5);\n"],
+      [21, 'IFCRELPROJECTSELEMENT', "#21=IFCRELPROJECTSELEMENT('0rpjR000000000000000',$,$,$,#3,#6);\n"],
+    ]);
+
+    for (const isolatedIds of [null, new Set([3])] as const) {
+      const { roots, hiddenProductIds } = getVisibleEntityIds(store, new Set([5, 6]), isolatedIds);
+      expect(roots.has(3)).toBe(true);
+      expect(roots.has(5)).toBe(false);
+      expect(roots.has(6)).toBe(false);
+      expect(hiddenProductIds.has(5)).toBe(true);
+      expect(hiddenProductIds.has(6)).toBe(true);
+      expect(roots.has(20)).toBe(false);
+      expect(roots.has(21)).toBe(false);
+
+      const exported = new StepExporter(store).export({
+        schema: 'IFC4',
+        visibleOnly: true,
+        hiddenEntityIds: new Set([5, 6]),
+        isolatedEntityIds: isolatedIds,
+      });
+      const content = decode(exported.content);
+      expect(content).toContain('#3=IFCWALL');
+      expect(content).not.toContain('#5=IFCOPENINGELEMENT');
+      expect(content).not.toContain('#6=IFCPROJECTIONELEMENT');
+      expect(content).not.toContain('#20=IFCRELVOIDSELEMENT');
+      expect(content).not.toContain('#21=IFCRELPROJECTSELEMENT');
+      expect(findDanglingRefs(content)).toEqual([]);
+      expect(exported.stats.warnings).toEqual([]);
+    }
+  });
+});
+
+// #14411 — visibility and STEP emission must agree on the edited host.
+for (const [relation, hostSlot, feature] of [
+  ['IFCRELVOIDSELEMENT', 'RelatingBuildingElement', 'IFCOPENINGELEMENT'],
+  ['IFCRELPROJECTSELEMENT', 'RelatingElement', 'IFCPROJECTIONELEMENT'],
+] as const) {
+  it.each(['named', 'positional', 'both'])('follows the effective host of ' + relation + ' after %s edits', mode => {
+    const store = buildParsedStore([
+      [1, 'IFCPROJECT', PROJECT],
+      [2, 'IFCBUILDINGSTOREY', STOREY],
+      [3, 'IFCWALL', "#3=IFCWALL('0walE0000000000000000',$,'OldHostWall',$,$,$,$,$);\n"],
+      [4, 'IFCWALL', "#4=IFCWALL('0walF0000000000000000',$,'NewHostWall',$,$,$,$,$);\n"],
+      [5, feature, `#5=${feature}('0opnE0000000000000000',$,'Feature',$,$,$,$,$);\n`],
+      [20, relation, `#20=${relation}('0voidE000000000000000',$,$,$,#3,#5);\n`],
+    ]);
+    const view = new MutablePropertyView(null, 'test-model');
+    const editor = new StoreEditor(store, view);
+    if (mode !== 'positional') editor.setAttribute(20, hostSlot, mode === 'both' ? '#3' : '#4');
+    if (mode !== 'named') editor.setPositionalAttribute(20, 4, '#4');
+    const render = (isolated: number[], hidden: number[], applyMutations = true) => {
+      const out = decode(new StepExporter(store, view).export({
+        schema: 'IFC4', visibleOnly: true, applyMutations,
+        hiddenEntityIds: new Set(hidden),
+        isolatedEntityIds: isolated.length ? new Set(isolated) : undefined,
+      }).content);
+      expect(findDanglingRefs(out)).toEqual([]);
+      return out;
+    };
+    for (const out of [render([4], []), render([], [3])]) {
+      expect(out).toContain(`#5=${feature}`);
+      expect(out).toContain(`#20=${relation}('0voidE000000000000000',$,$,$,#4,#5);`);
+      expect(out).not.toContain('#3=IFCWALL');
+    }
+    for (const out of [render([3], []), render([], [4])]) {
+      expect(out).toContain('#3=IFCWALL');
+      expect(out).not.toContain(`#5=${feature}`);
+      expect(out).not.toContain(`#20=${relation}`);
+    }
+    expect(render([3], [], false)).toContain(`#20=${relation}('0voidE000000000000000',$,$,$,#3,#5);`);
+  });
+}

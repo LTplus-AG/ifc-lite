@@ -74,12 +74,7 @@ export function groupsFromAttributeValues(
  * own to start from: `sourceGroups`, already parsed from the raw STEP line
  * by the caller (`reference-collector.ts`), is the only starting point
  * either has. Splices in a queued positional or named-attribute mutation at
- * the position it names, same precedence as the overlay-created branch: a
- * `getAttributeMutationsForEntity` override (resolved to a slot via
- * {@link getAttributeNamesAcrossSchemas}, cross-schema for the identical
- * reason `applyAttributeMutations` in `step-attribute-mutations.ts` is) wins, else a
- * `getPositionalMutationsForEntity` override at that index, else the raw
- * text's own group stands.
+ * the position it names. Both STEP writers apply positional edits last.
  *
  * Returns undefined — not `sourceGroups` verbatim — when `id` has no
  * mutation at all (the overwhelmingly common case for an `IFCREL*` entity),
@@ -104,9 +99,6 @@ export function sourceBackedRefGroups(
 
   const record = base.get(id);
   const effective: Array<number | readonly number[] | undefined> = sourceGroups.slice();
-  if (positional) {
-    for (const [index, value] of positional) effective[index] = groupFromAttributeValue(value);
-  }
   if (attributeMutations.length > 0 && record) {
     const effectiveType = retypes.get(id)?.newType ?? record.type;
     const names = getAttributeNamesAcrossSchemas(effectiveType);
@@ -114,6 +106,9 @@ export function sourceBackedRefGroups(
       const index = names.indexOf(name);
       if (index >= 0) effective[index] = groupFromAttributeValue(value);
     }
+  }
+  if (positional) {
+    for (const [index, value] of positional) effective[index] = groupFromAttributeValue(value);
   }
   const out: Array<number | readonly number[]> = [];
   for (const group of effective) if (group !== undefined) out.push(group);
@@ -130,12 +125,12 @@ export function effectiveSingleRef(
   sourceRef?: number,
   created?: readonly IfcAttributeValue[],
 ): number | undefined {
-  const named = view.getAttributeMutationsForEntity?.(id)?.find(edit => edit.name === attrName);
-  if (named) return authoredEntityRefs(named.value)[0];
   if (!type) return undefined;
   const slot = getAttributeNamesAcrossSchemas(type).indexOf(attrName);
   if (slot < 0) return undefined;
   const positional = view.getPositionalMutationsForEntity?.(id);
   if (positional?.has(slot)) return authoredEntityRefs(positional.get(slot))[0];
+  const named = view.getAttributeMutationsForEntity?.(id)?.find(edit => edit.name === attrName);
+  if (named) return authoredEntityRefs(named.value)[0];
   return created ? authoredEntityRefs(created[slot])[0] : sourceRef;
 }

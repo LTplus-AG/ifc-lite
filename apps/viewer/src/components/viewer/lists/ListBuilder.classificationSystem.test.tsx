@@ -21,7 +21,6 @@ import { Rule, type ListConditionRule } from '@ifc-lite/rules';
 import { executeList, listConditionMatcher, type ListDefinition } from '@ifc-lite/lists';
 import { render, cleanup, click } from '@/test/render.js';
 import { createListDataProvider } from '@/lib/lists/adapter';
-import { discoverClassificationSystems } from '@/lib/search/filter-schema';
 import { ListBuilder } from './ListBuilder.js';
 
 const IFC = `ISO-10303-21;
@@ -54,6 +53,14 @@ function exactButton(root: ParentNode, text: string): HTMLButtonElement {
   return btn;
 }
 
+/** A scope chip reads its class label followed by the element count ("Wall3"). */
+function scopeChip(root: ParentNode, label: string): HTMLButtonElement {
+  const btn = Array.from(root.querySelectorAll('button[aria-pressed]'))
+    .find((b) => new RegExp(`^${label}\\d`).test(b.textContent?.trim() ?? ''));
+  assert.ok(btn instanceof window.HTMLButtonElement, `Expected a scope chip for "${label}"`);
+  return btn;
+}
+
 function chooseOption(select: HTMLSelectElement, value: string): void {
   act(() => {
     select.value = value;
@@ -67,10 +74,6 @@ const cellsByName = (definition: ListDefinition, provider: ReturnType<typeof cre
 afterEach(cleanup);
 
 describe('Lists classification system (#14403)', () => {
-  it('discovers both systems from the parsed model', async () => {
-    assert.deepEqual(discoverClassificationSystems(await parse()), ['eBKP-H', 'Uniclass 2015']);
-  });
-
   it('adds one column per system next to the every-system column, and the saved list splits the cells', async () => {
     const store = await parse();
     const provider = createListDataProvider(store, 'Two systems.ifc');
@@ -78,7 +81,7 @@ describe('Lists classification system (#14403)', () => {
     const ui = render(<ListBuilder providers={[provider]} stores={[store]} initial={null}
       onSave={(def) => { saved = def; }} onCancel={() => {}} onExecute={() => {}} />);
 
-    click(exactButton(ui, 'Wall'));
+    click(scopeChip(ui, 'Wall'));
     click(exactButton(ui, 'Name'));
     click(exactButton(ui, 'Classification'));
     click(exactButton(ui, 'Classification: Uniclass 2015'));

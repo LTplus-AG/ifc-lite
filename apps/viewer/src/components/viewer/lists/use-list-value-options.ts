@@ -79,7 +79,8 @@ export function useListValueOptions(
     const systems = new Set<string>();
     for (const { store, view } of storeViews) discoverClassificationSystems(store, view).forEach((system) => systems.add(system));
     return [...systems].sort((a, b) => a.localeCompare(b));
-  }, [storeViews, mutationVersion]);
+    // `storeViews` is rebuilt on every mutation (ListBuilder keys it on mutationVersion), so live classification edits re-discover.
+  }, [storeViews]);
 
   const modelNames = useMemo(() => {
     const names = new Set<string>();

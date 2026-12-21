@@ -38,7 +38,7 @@ pub fn explain_in(bundle: &std::sync::Arc<ifc_lite_core::SourceBundle>, clips_or
     let (volumes,curved)=if let Some((center,radius,sigma))=usage.circle {
         if chain.is_some() {return Err("curved_chain");}
         let basis=Basis::for_instance(sources,&instances[0]).ok_or("curved_no_basis")?;
-        let center=basis.point(transform(&usage.frame,center));
+        let center=basis.frame_point(&usage.frame,center);
         let mut hosts=prism::prisms(sources,id,&basis).ok_or("curved_no_host_prism")?; if hosts.len()!=1 {return Err("curved_not_one_host");}
         let host=hosts.pop().ok_or("curved_not_one_host")?;
         let (inner,outer)=sector(&host,center).ok_or("curved_not_a_sector")?;

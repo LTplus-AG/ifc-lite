@@ -6,10 +6,11 @@
 use ifc_lite_core::SourceBundle;
 use ifc_lite_geometry::analytic::AnalyticCurveSegment;
 use ifc_lite_processing::{element::retained_runtime::canonical_type_maps, extract_analytic_quantity_sources, AnalyticQuantitySources};
-use ifc_lite_retained_native::oracle::{normals::{check_mesh, Surface}, openings, type_maps};
+use ifc_lite_retained_native::oracle::{layers, normals::{check_mesh, Surface}, openings, type_maps};
 use std::f64::consts::PI;
 
 const WALL: &str = include_str!("../../../tests/fixtures/synthetic-retained/m4-band-appearance.ifc");
+const CURVED_WALL: &str = include_str!("../../../tests/fixtures/synthetic-retained/f-a-curved.ifc");
 const IDENTITY: [f64; 16] = [1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1.];
 
 fn with(extra: &str) -> String { WALL.replace("ENDSEC;\nEND-ISO", &format!("{extra}ENDSEC;\nEND-ISO")) }
@@ -290,5 +291,46 @@ fn issue_14127_a_cut_between_adjacent_cap_coordinates_still_removes_volume() {
         cutter.world_from_source.as_mut().unwrap()[14] += distance + offset;
         let volume = openings::prism_result_volume(&pair, 22, &[8107]).expect("exact cap heights");
         assert!((volume - expected).abs() < 1e-9, "offset {offset}, volume {volume}");
+    }
+}
+
+#[test]
+fn issue_14127_translated_curved_layer_center_keeps_local_precision_at_world_1e9() {
+    // Shift the curved wall's axis circle center and host solid by a non-dyadic local
+    // offset (0.1, 0.2). Translating the placement to world X = 1e9 previously rounded
+    // (1e9 + 0.1) - 1e9 by ~9.5e-8 > 1e-9, failing sector() with curved_not_a_sector.
+    let local = CURVED_WALL
+        .replace("#24=IFCCARTESIANPOINT((0.,0.));", "#24=IFCCARTESIANPOINT((0.1,0.2));")
+        .replace(
+            "#52=IFCEXTRUDEDAREASOLID(#51,#2,#3,3.);",
+            "#9000=IFCCARTESIANPOINT((0.1,0.2,0.));\n#9001=IFCAXIS2PLACEMENT3D(#9000,$,$);\n#52=IFCEXTRUDEDAREASOLID(#51,#9001,#3,3.);",
+        )
+        .replace("#57=IFCCARTESIANPOINT((10.5,0.));", "#57=IFCCARTESIANPOINT((10.6,0.2));");
+    let baseline = layers::expected(local.as_bytes(), &sources(&local), 55)
+        .expect("untranslated curved wall expectation");
+    assert!(baseline.curved && baseline.volumes.len() == 3);
+
+    for (label, axis_dir) in [("translated", "$"), ("translated_rotated", "#9012")] {
+        let placement = format!(
+            "#9010=IFCCARTESIANPOINT((1000000000.,0.,0.));\n\
+             #9012=IFCDIRECTION((0.,1.,0.));\n\
+             #9011=IFCAXIS2PLACEMENT3D(#9010,$,{axis_dir});\n\
+             #9=IFCLOCALPLACEMENT($,#9011);"
+        );
+        let moved = local.replace("#9=IFCLOCALPLACEMENT($,#2);", &placement);
+        assert_ne!(moved, local);
+        let got = layers::expected(moved.as_bytes(), &sources(&moved), 55)
+            .unwrap_or_else(|| panic!("{label}: curved layer expectation lost at X=1e9"));
+        assert!(got.curved);
+        assert_eq!(got.volumes.len(), baseline.volumes.len());
+        for (k, (a, b)) in got.volumes.iter().zip(&baseline.volumes).enumerate() {
+            assert!((a - b).abs() < 1e-9, "{label} band {k}: {a} vs {b}");
+        }
+        assert!(
+            (got.opened_volume - baseline.opened_volume).abs() < 1e-9,
+            "{label} opened volume: {} vs {}",
+            got.opened_volume,
+            baseline.opened_volume
+        );
     }
 }

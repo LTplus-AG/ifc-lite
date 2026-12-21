@@ -47,6 +47,15 @@ impl Basis {
     pub(super) fn point(&self, p: [f64; 3]) -> [f64; 3] {
         self.vector(sub(sub(p, self.anchor), self.origin))
     }
+    /// Transform `p` by `frame` after cancelling `anchor` from `frame`'s translation,
+    /// avoiding world-magnitude rounding before anchor removal (#14127).
+    pub(super) fn frame_point(&self, frame: &[f64; 16], p: [f64; 3]) -> [f64; 3] {
+        let mut anchored = *frame;
+        for k in 0..3 {
+            anchored[12 + k] -= self.anchor[k];
+        }
+        self.vector(sub(transform(&anchored, p), self.origin))
+    }
 }
 /// A segment whose analytic frame is usable: [`AnalyticCurveSegment::endpoint_frame`]
 /// (finite, a positive radius, a finite end angle, defined end tangents), and for an arc a

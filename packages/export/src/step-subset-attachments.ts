@@ -10,7 +10,7 @@
  */
 
 import { slotRef } from './schema-converter-structural-source.js';
-import { splitStepListBody, unwrapStepListSlot } from './step-argument-parser.js';
+import { splitTopLevelStepArguments, unwrapStepListSlot } from './step-argument-parser.js';
 import { skipStepTrivia } from './step-slot-grammar.js';
 
 /** Every attachment relation in {@link ATTACHMENT_RELATIONS} has exactly six attributes. */
@@ -65,10 +65,13 @@ export function parseRelatingRefs(type: string, slot: string): number[] | null {
   if (type !== 'IFCRELDEFINESBYPROPERTIES') return null;
   const list = unwrapDefinitionSetList(slot);
   if (list === null) return null;
-  // The shared list splitter omits a trailing empty member. Reject it here.
-  if (list.body.trimEnd().endsWith(',')) return null;
-  const members = splitStepListBody(list.body);
-  if (members.length === 0) return null;
+  return parseRelationMembers(list.body);
+}
+
+/** Preserve empty slots, including a trailing comma, before following or emitting references. */
+export function parseRelationMembers(body: string): number[] | null {
+  const members = splitTopLevelStepArguments(body);
+  if (!members?.length) return null;
   const ids: number[] = [];
   for (const member of members) {
     const ref = slotRef(member);
@@ -102,14 +105,8 @@ export function parseAttachmentCandidate(
   const [relatingIdx, relatedIdx] = ATTACHMENT_RELATIONS[inst.type];
   const list = unwrapStepListSlot(args[relatedIdx]);
   if (list === null) return null;
-  const members = splitStepListBody(list.body);
-  if (members.length === 0) return null;
-  const relatedIds: number[] = [];
-  for (const member of members) {
-    const ref = slotRef(member);
-    if (ref === null) return null;
-    relatedIds.push(ref);
-  }
+  const relatedIds = parseRelationMembers(list.body);
+  if (relatedIds === null) return null;
   const relatingIds = parseRelatingRefs(inst.type, args[relatingIdx]);
   if (relatingIds === null || !relatingIds.every((id) => instances.has(id))) return null;
   const extraRefs: number[] = [];

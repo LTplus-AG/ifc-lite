@@ -1122,6 +1122,21 @@ END-ISO-10303-21;
     expectNoDanglingRefs(out);
   });
 
+  it.each(['(#101,)', '(#101,  )', '(#101,/* empty */)'])(
+    'drops incomplete RelatedObjects %s even with an independently selected target (#14410)',
+    (members) => {
+      const p = parseStep(MULTI_STOREY_ATTACHMENTS.replace('(#101,#104),#108);', `${members},#108);`));
+      for (const selected of [[101], [101, 108]]) {
+        const sub = buildSubset(new Set(selected), p);
+        expect(sub.keep.has(108)).toBe(selected.includes(108));
+        expect(sub.keep.has(109)).toBe(false);
+        const out = serializeSubset(sub, p);
+        expect(out).not.toContain('#109=');
+        expectNoDanglingRefs(out);
+      }
+    },
+  );
+
   it.each([
     ['two-arg typed select', 'IFCPROPERTYSETDEFINITIONSET((#108),#1081)'],
     ['missing inner parens', 'IFCPROPERTYSETDEFINITIONSET(#108,#1081)'],

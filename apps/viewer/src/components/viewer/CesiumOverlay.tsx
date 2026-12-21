@@ -67,6 +67,8 @@ export function CesiumOverlay({
 }: CesiumOverlayProps) {
   const { t } = useTranslation();
   const containerRef = useRef<HTMLDivElement>(null);
+  const creditLineRef = useRef<HTMLDivElement>(null);
+  const creditPopupRef = useRef<HTMLDivElement>(null);
   const viewerRef = useRef<InstanceType<typeof import('cesium').Viewer> | null>(null);
   /** Published synchronously after construction; retires all async owners (#4807). */
   const viewerLifetimeRef = useRef<CesiumViewerLifetime | null>(null);
@@ -135,9 +137,11 @@ export function CesiumOverlay({
     (async () => {
       try {
         const Cesium = await loadCesium();
-        if (cancelled || !containerRef.current) return;
+        if (cancelled || !containerRef.current || !creditLineRef.current || !creditPopupRef.current) return;
 
-        const viewer = createCesiumViewer(Cesium, containerRef.current, ionToken);
+        const viewer = createCesiumViewer(Cesium, containerRef.current, ionToken, {
+          line: creditLineRef.current, popup: creditPopupRef.current,
+        });
         const lifetime = new CesiumViewerLifetime(viewer);
         ownedViewer = viewer;
         ownedLifetime = lifetime;
@@ -276,6 +280,17 @@ export function CesiumOverlay({
   return (
     <>
       <div ref={containerRef} className="absolute inset-0 z-0" style={{ pointerEvents: 'none' }} />
+      {/* The model canvas covers the globe and takes every click, so the attribution sits above it.
+          Only its links and the popup take the pointer; a drag between them still orbits. */}
+      <div
+        ref={creditLineRef}
+        className="pointer-events-none absolute left-0 top-0 z-(--z-scene) max-w-full [&_.cesium-widget-credits]:static! [&_a]:pointer-events-auto"
+      />
+      <div ref={creditPopupRef} className="pointer-events-none absolute inset-0 z-(--z-hud-popover) *:pointer-events-auto" />
+      {/* Starts the status chips below the 28px attribution line, which they would otherwise cover. */}
+      <HudItem region="top-left" order={-1}>
+        <div aria-hidden className="h-1" />
+      </HudItem>
       {(status === 'loading' || (status === 'error' && error) || basemapWarning || osmIncomplete) && (
         // Top-left HudChips (#5504, charter #5478 item 22), stacked below the
         // level-display and edit-mode chips — one HudItem so all three share

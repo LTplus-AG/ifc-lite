@@ -228,11 +228,17 @@ it('NEW-3: restore and overlay reads reuse one spatial snapshot binding', async 
   try {
     spatialBucketSnapshotFor(store, version, context.view);
     iterations = 0;
+    spatialBucketSnapshotFor(store, version);
     for (let i = 0; i < 10; i++) {
       restoreDrawingMarkupFromModel('shared-spatial-binding');
       spatialBucketSnapshotFor(store, version, context.view);
     }
     assert.equal(iterations, 0, 'restore must not alternate the cache between view and no-view');
-    t.diagnostic(`Spatial owner-map iterations across ten restore/overlay alternations: ${iterations}; old no-view restore recomputes twice per alternation.`);
+    const readsBeforeEdit = iterations;
+    context.view.deleteEntity(TAGGED_ANNOTATION_ID);
+    const edited = spatialBucketSnapshotFor(store, version + 1, context.view);
+    assert.ok(edited.deletedOwners?.has(TAGGED_ANNOTATION_ID));
+    assert.equal(spatialBucketSnapshotFor(store, version + 1).deletedOwners, undefined);
+    t.diagnostic(`Spatial owner-map iterations across ten restore/overlay alternations: ${readsBeforeEdit}; old no-view restore recomputes twice per alternation.`);
   } finally { observe.mock.restore(); }
 });

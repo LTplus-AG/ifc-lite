@@ -17,6 +17,14 @@ export type Point3 = readonly [number, number, number];
 export type Bounds = Pick<ScanCompletePayload, 'boundsMinYup' | 'boundsMaxYup'>;
 export type Summary = Pick<ScanCompletePayload, 'totalEntities' | 'totalProducts' | 'oversizedIdCount' | 'truncatedRecordCount'>;
 
+/** Thrown before `onAdmitted()` when local streaming prerequisites (OPFS/quota/WebGPU) are absent. */
+export class UnboundedPreAdmissionError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'UnboundedPreAdmissionError';
+  }
+}
+
 export interface SessionCallbacks {
   /** Only now may the loader replace a displayed model. */
   onAdmitted: () => void;

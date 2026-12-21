@@ -80,10 +80,15 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' |
     file,
     renderer,
     (sessionSignal) => waitRendererReady(() => sessionSignal.aborted || (!published && (!isCurrent() || signal.aborted)), RENDERER_START_MS),
-    (onRendererChanged) => subscribeGlobalRenderer(() => {
-      const current = getGlobalRenderer();
-      onRendererChanged(current && current.getGPUDevice() && current.getPipeline() && isGlobalRendererConfigured(current) ? current : null);
-    }),
+    (onRendererChanged) => {
+      const read = () => {
+        const current = getGlobalRenderer();
+        return current && current.getGPUDevice() && current.getPipeline() && isGlobalRendererConfigured(current) ? current : null;
+      };
+      const unsub = subscribeGlobalRenderer(() => onRendererChanged(read()));
+      onRendererChanged(read());
+      return unsub;
+    },
   );
   const dispose = () => {
     unsubscribe?.();

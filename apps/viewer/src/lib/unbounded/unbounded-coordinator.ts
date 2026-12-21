@@ -15,18 +15,13 @@ import { scanTransfers, type ScanCompletePayload } from './unbounded-scan-protoc
 import type { TileFrame } from './unbounded-sparse-tile.js';
 import { buildSpatialHierarchyFacade } from './unbounded-spatial-tree.js';
 import {
-  bindTileLayerIndex, buildTileFrame, captureCameraPose, meshPreviewTile, restoreCameraPose, uploadPreviewTile,
+  bindTileLayerIndex, buildTileFrame, captureCameraPose, meshPreviewTile, restoreCameraPose,
+  UnboundedPreAdmissionError, uploadPreviewTile,
   type AttachedSession, type BoundIndexState, type CameraPoseSnapshot, type SessionCallbacks,
 } from './unbounded-layer-binding.js';
 import { decodeWarmIndex, revalidateWarmIndex, streamingFileKey } from './unbounded-warm-index.js';
 
-/** Thrown before `onAdmitted()` when local streaming prerequisites (OPFS/quota/WebGPU) are absent. */
-export class UnboundedPreAdmissionError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'UnboundedPreAdmissionError';
-  }
-}
+export { UnboundedPreAdmissionError };
 
 /** One local IFC file. The loader owns the session, including while the
  * background pass is still producing the searchable spatial index. */
@@ -41,6 +36,7 @@ export class UnboundedSessionCoordinator {
   private detachedPose: CameraPoseSnapshot | null = null;
   private unsubRenderer?: () => void;
   private unsubDeviceLost?: () => void;
+  private subscribingWatch = false;
   private rebinding = false;
   private pendingRenderer: { hasValue: boolean; value: Renderer | null } = { hasValue: false, value: null };
   private opfs?: OpfsStorageClient;
@@ -57,32 +53,24 @@ export class UnboundedSessionCoordinator {
     private readonly watchRenderer?: (listener: (renderer: Renderer | null) => void) => () => void,
   ) {}
 
-  getRenderer(): Renderer {
-    return this.renderer;
-  }
+  getRenderer(): Renderer { return this.renderer; }
 
   private async tryResolveLiveRenderer(): Promise<GPUDevice | null> {
-    if (this.resolveRenderer) {
-      const current = await this.resolveRenderer(this.signal);
-      this.signal.throwIfAborted();
-      const device = current?.getGPUDevice() ?? null;
-      if (current && device) {
-        this.renderer = current;
-        return device;
-      }
-      return null;
-    }
-    return this.renderer.getGPUDevice() ?? null;
+    if (!this.resolveRenderer) return this.renderer.getGPUDevice() ?? null;
+    const current = await this.resolveRenderer(this.signal);
+    this.signal.throwIfAborted();
+    const device = current?.getGPUDevice() ?? null;
+    if (!current || !device) return null;
+    this.renderer = current;
+    return device;
   }
 
   private async ensureLiveRenderer(preAdmission = false): Promise<GPUDevice> {
     const device = await this.tryResolveLiveRenderer();
     this.signal.throwIfAborted();
-    if (!device) {
-      const msg = 'WebGPU is unavailable for local streaming';
-      throw preAdmission ? new UnboundedPreAdmissionError(msg) : new Error(msg);
-    }
-    return device;
+    if (device) return device;
+    const msg = 'WebGPU is unavailable for local streaming';
+    throw preAdmission ? new UnboundedPreAdmissionError(msg) : new Error(msg);
   }
 
   /** Synchronously allocate a tile layer on the already-verified live renderer. */
@@ -201,7 +189,7 @@ export class UnboundedSessionCoordinator {
         previewBuffer: preview && uploadedPreview ? preview.buffer : null,
       };
       this.attach(layer, session);
-      callbacks.onReady({ warmHit: false, dataStore: store, hasPreview: layer.hasTile(0),
+      callbacks.onReady({ warmHit: false, dataStore: store, hasPreview: this.layer?.hasTile(0) ?? false,
         rtcZup: frame.rtcZup, needsShift: frame.needsShift,
         boundsMinYup: scout.window0BoundsMin, boundsMaxYup: scout.window0BoundsMax });
       signal.throwIfAborted();
@@ -247,8 +235,16 @@ export class UnboundedSessionCoordinator {
     });
     if (replayed || this.signal.aborted || this.layer !== layer) unsubLoss?.();
     else this.unsubDeviceLost = unsubLoss;
-    if (!this.signal.aborted && this.watchRenderer && !this.unsubRenderer) {
-      this.unsubRenderer = this.watchRenderer((next) => this.rebindRenderer(next));
+    if (!this.signal.aborted && this.watchRenderer && !this.unsubRenderer && !this.subscribingWatch) {
+      this.subscribingWatch = true;
+      let unsub: (() => void) | undefined;
+      try {
+        unsub = this.watchRenderer((next) => this.rebindRenderer(next));
+      } finally {
+        this.subscribingWatch = false;
+      }
+      if (this.signal.aborted || !this.attachedSession) unsub();
+      else this.unsubRenderer = unsub;
     }
   }
 
@@ -310,14 +306,7 @@ export class UnboundedSessionCoordinator {
       if (!this.boundIndex && session.previewBuffer) uploadPreviewTile(layer, session.previewBuffer);
       this.attach(layer, session);
       if (this.signal.aborted || this.layer !== layer || this.renderer.getExternalTileLayer() !== layer) return;
-      if (this.boundIndex && this.meshers) {
-        bindTileLayerIndex({
-          layer, renderer: next, isActiveLayer: () => this.layer === layer,
-          tiles: this.boundIndex.tiles, boundsMinYup: this.boundIndex.boundsMinYup, boundsMaxYup: this.boundIndex.boundsMaxYup,
-          meshers: this.meshers, opfs: session.opfs, signal: this.demand.signal,
-          onWarning: this.boundIndex.callbacks.onWarning, indexProbe: this.indexProbe,
-        });
-      }
+      if (this.boundIndex && this.meshers) this.bindActiveIndex(layer, this.boundIndex, this.meshers, session.opfs);
       this.detachedPose = null;
       if (isRemount) restoreCameraPose(next, prevPose, session.boundsMinYup, session.boundsMaxYup);
       next.requestRender();
@@ -327,6 +316,16 @@ export class UnboundedSessionCoordinator {
       this.dispose();
       session.callbacks.onError(err);
     }
+  }
+
+  private bindActiveIndex(
+    layer: UnboundedTileLayer, index: BoundIndexState<SessionCallbacks>, meshers: RecyclingMesherPool, opfs: OpfsStorageClient,
+  ): void {
+    bindTileLayerIndex({
+      layer, renderer: this.renderer, isActiveLayer: () => this.layer === layer,
+      tiles: index.tiles, boundsMinYup: index.boundsMinYup, boundsMaxYup: index.boundsMaxYup,
+      meshers, opfs, signal: this.demand.signal, onWarning: index.callbacks.onWarning, indexProbe: this.indexProbe,
+    });
   }
 
   private track(task: Promise<void>, callbacks: SessionCallbacks): void {
@@ -362,11 +361,7 @@ export class UnboundedSessionCoordinator {
     const liveLayer = this.layer;
     const liveDevice = this.renderer.getGPUDevice();
     if (liveLayer && liveDevice === this.attachedDevice && this.renderer.getExternalTileLayer() === liveLayer) {
-      bindTileLayerIndex({
-        layer: liveLayer, renderer: this.renderer, isActiveLayer: () => this.layer === liveLayer,
-        tiles, boundsMinYup, boundsMaxYup, meshers, opfs, signal: this.demand.signal,
-        onWarning: cb.onWarning, indexProbe: this.indexProbe,
-      });
+      this.bindActiveIndex(liveLayer, indexState, meshers, opfs);
     } else if (!this.watchRenderer || (this.attachedDevice !== undefined && liveDevice === this.attachedDevice)) {
       throw new Error('The active WebGPU tile layer was detached before indexing finished');
     }
@@ -376,16 +371,13 @@ export class UnboundedSessionCoordinator {
 
   private detach(): void {
     this.unsubRenderer?.();
-    this.unsubRenderer = undefined;
-    this.attachedSession = undefined;
-    this.boundIndex = undefined;
+    this.unsubRenderer = this.attachedSession = this.boundIndex = undefined;
     this.detachedPose = null;
     this.pendingRenderer = { hasValue: false, value: null };
     this.detachRendererBindings(false);
     this.meshers?.dispose();
     this.dataStore?.endSession();
-    this.dataStore = undefined;
-    this.meshers = undefined;
+    this.dataStore = this.meshers = undefined;
   }
 
   dispose(): void {

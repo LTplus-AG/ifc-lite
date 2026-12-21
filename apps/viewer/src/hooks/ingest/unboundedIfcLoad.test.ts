@@ -686,7 +686,7 @@ it('preserves complete previews and custom camera poses across remounts during f
       opaquePages: [], transparentPages: [], prototypes: [], instancedGroups: [], flatTriangles: 1, instanceCount: 0,
     });
 
-    const runScenario = async (mode: 'preview-finalize-remount' | 'no-preview-unmounted-at-complete') => {
+    const runScenario = async (mode: 'preview-finalize-remount' | 'no-preview-unmounted-at-complete' | 'initial-attach-race') => {
       let releaseFinalize!: () => void;
       const finalizeGate = new Promise<void>((resolve) => { releaseFinalize = resolve; });
       let finalizeReached!: () => void;
@@ -697,8 +697,14 @@ it('preserves complete previews and custom camera poses across remounts during f
       const onScanReached = new Promise<void>((resolve) => { scanReached = resolve; });
       let writtenTile0Bytes = 0;
       const errors: string[] = [];
-      const r1 = makeStubRenderer(device1);
       const r2 = makeStubRenderer(device2);
+      let triggerInitialReplace = mode === 'initial-attach-race';
+      const r1 = makeStubRenderer(device1, (next) => {
+        if (next && triggerInitialReplace) {
+          triggerInitialReplace = false;
+          setGlobalRendererRef({ current: r2.renderer });
+        }
+      }, { callbackBeforeInstall: mode === 'initial-attach-race' });
       const r3 = makeStubRenderer(device3);
       const r4 = makeStubRenderer(device4);
 
@@ -710,14 +716,15 @@ it('preserves complete previews and custom camera poses across remounts during f
         configurable: true,
         value: class {
           onmessage?: (event: MessageEvent) => void;
-          postMessage(msg: { id?: number; kind?: string; tileId?: number; buffer?: ArrayBuffer }) {
+          postMessage(rawMsg: { id?: number; kind?: string; tileId?: number; buffer?: ArrayBuffer }, transfer?: Transferable[]) {
+            const msg = transfer?.length ? structuredClone(rawMsg, { transfer }) : rawMsg;
             queueMicrotask(() => {
               if (msg.kind === 'probeSyncAccessHandle') this.onmessage?.(new MessageEvent('message', { data: { id: msg.id, ok: true, supported: true } }));
               else if (msg.kind === 'checkWarm') this.onmessage?.(new MessageEvent('message', { data: { id: msg.id, ok: true, hit: false } }));
               else if (msg.kind === 'scout') {
                 this.onmessage?.(new MessageEvent('message', { data: { kind: 'scoutDone', scout: {
                   schema: 'IFC4', lengthScale: 0.001, planeAngleToRadians: Math.PI / 180, rtcZup: [0, 0, 0], needsShift: false,
-                  preamble, blocks, firstProductIds: mode === 'preview-finalize-remount' ? Uint32Array.of(1) : emptyU32, repMapIds: emptyU32,
+                  preamble, blocks, firstProductIds: mode === 'no-preview-unmounted-at-complete' ? emptyU32 : Uint32Array.of(1), repMapIds: emptyU32,
                   voidKeys: emptyU32, voidVals: emptyU32, styleKeys: emptyU32, styleVals: emptyU32,
                   matKeys: emptyU32, matVals: emptyU32, typeKeys: emptyU32, typeVals: emptyU32,
                   window0BoundsMin: [0, 0, 0], window0BoundsMax: [5, 5, 5],
@@ -788,6 +795,23 @@ it('preserves complete previews and custom camera poses across remounts during f
         await onScanReached;
 
         const layer1 = r1.layer();
+        if (mode === 'initial-attach-race') {
+          assert.equal(layer1, null, 'superseded r1 must release its layer when r2 replaced it during initial attach');
+          assert.ok(r2.layer(), 'replacement r2 installed before watch subscription must be reconciled immediately');
+          assert.equal(r2.layer()?.hasTile?.(0), true, 'reconciled r2 layer must carry tile 0 preview');
+          assert.equal(useViewerStore.getState().models.get('remount-model')?.interactiveReady, true);
+          releaseScan();
+          releaseFinalize();
+          await new Promise<void>((resolve, reject) => {
+            const timer = setTimeout(() => reject(new Error('timed out waiting for index completion after initial-attach race')), 2000);
+            const unsub = useViewerStore.subscribe((s) => {
+              if (s.models.get('remount-model')?.geometryLoadState === 'interactive') { clearTimeout(timer); unsub(); resolve(); }
+            });
+          });
+          assert.deepEqual(errors, []);
+          assert.equal(r2.layer()?.getStats?.().hlodBoxCount, 1);
+          return;
+        }
         assert.ok(layer1, 'initial renderer must hold the tile layer');
 
         if (mode === 'preview-finalize-remount') {
@@ -863,6 +887,7 @@ it('preserves complete previews and custom camera poses across remounts during f
 
     await runScenario('preview-finalize-remount');
     await runScenario('no-preview-unmounted-at-complete');
+    await runScenario('initial-attach-race');
   });
 });
 

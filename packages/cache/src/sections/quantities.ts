@@ -77,6 +77,7 @@ export function readQuantities(reader: BufferReader, strings: StringTable): Quan
         value,
         formula,
         strings,
+        unitId,
       );
     },
 

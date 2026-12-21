@@ -11,6 +11,7 @@ import type { StringTable } from './string-table.js';
 import { comparePropertyValues, type PropertyValue } from './property-table.js';
 import { QuantityType } from './types.js';
 import { groupQuantitySetsByInstance } from './group-quantity-sets.js';
+import { literalUnitId } from './literal-unit.js';
 
 export interface QuantitySet {
   name: string;
@@ -118,7 +119,8 @@ export class QuantityTableBuilder {
       quantityName[i] = this.strings.intern(row.quantityName);
       quantityType[i] = row.quantityType;
       value[i] = row.value;
-      if (row.unitId !== undefined) unitId[i] = row.unitId;
+      if (row.unitSymbol) unitId[i] = literalUnitId(row.unitSymbol, this.strings);
+      else if (row.unitId !== undefined) unitId[i] = row.unitId;
       if (row.formula) formula[i] = this.strings.intern(row.formula);
     }
 
@@ -183,6 +185,7 @@ export function quantityTableFromColumns(columns: QuantityTableColumns, strings:
         value,
         formula,
         strings,
+        unitId,
       );
     },
 
@@ -253,6 +256,7 @@ interface QuantityRow {
   quantityType: QuantityType;
   value: number;
   unitId?: number;
+  unitSymbol?: string;
   formula?: string;
 }
 

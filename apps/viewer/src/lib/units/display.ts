@@ -20,7 +20,7 @@
  * number and symbol change.
  */
 
-import { QuantityType } from '@ifc-lite/data';
+import { type Quantity, QuantityType } from '@ifc-lite/data';
 import { formatLocaleNumber } from '@/i18n/intlFormat';
 import { measureUnit, quantitySiScale, type ProjectUnits } from '@ifc-lite/parser';
 import { alternativesForUnitType } from './alternatives.js';
@@ -71,6 +71,18 @@ export interface UnitDisplay {
   converted: number | null;
 }
 
+function resolveLiteralUnitDisplay(
+  value: unknown, symbol: string, unitType: string | undefined, overrides: Record<string, string>,
+): UnitDisplay {
+  if (unitType && typeof value === 'number' && Number.isFinite(value)) {
+    const choices = alternativesForUnitType(unitType);
+    const from = choices.find(option => option.symbol === symbol);
+    const to = choices.find(option => option.id === overrides[unitType]);
+    if (from && to) return { unit: to.symbol, converted: convertValue(value, from, to) };
+  }
+  return { unit: symbol, converted: null };
+}
+
 /**
  * Resolve a property's display value + unit, honoring a per-unit-type
  * display-unit override (issue #1573 proposal 2). Falls back to
@@ -85,9 +97,11 @@ export function resolveMeasureDisplay(
   projectUnits: ProjectUnits,
   overrides: Record<string, string>,
   projectUnitsAvailable = true,
+  authoredUnit?: string,
 ): UnitDisplay {
-  if (!projectUnitsAvailable) return { unit: null, converted: null };
   const m = dataType ? measureUnit(dataType) : undefined;
+  if (authoredUnit) return resolveLiteralUnitDisplay(value, authoredUnit, m?.kind === 'typed' ? m.unitType : undefined, overrides);
+  if (!projectUnitsAvailable) return { unit: null, converted: null };
   if (m?.kind === 'typed' && typeof value === 'number' && Number.isFinite(value)) {
     const optionId = overrides[m.unitType];
     const option = optionId ? alternativesForUnitType(m.unitType).find((o) => o.id === optionId) : undefined;
@@ -114,13 +128,14 @@ export function resolveQuantityDisplay(
   quantityType: number,
   projectUnits: ProjectUnits,
   overrides: Record<string, string>,
-  quantity?: ReturnType<typeof import('@ifc-lite/parser').extractQuantitiesOnDemand>[number]['quantities'][number],
+  quantity?: Quantity,
   projectUnitsAvailable = true,
 ): UnitDisplay {
   if (quantity?.explicitUnitUnresolved) return { unit: null, converted: null };
   const explicit = quantity?.explicitUnitSiScale !== undefined && quantity.explicitUnit !== undefined;
-  if (!projectUnitsAvailable && !explicit) return { unit: null, converted: null };
   const entry = QUANTITY_TYPE_UNIT[quantityType];
+  if (quantity?.unit && !explicit) return resolveLiteralUnitDisplay(value, quantity.unit, entry?.unitType, overrides);
+  if (!projectUnitsAvailable && !explicit) return { unit: null, converted: null };
   if (entry && Number.isFinite(value)) {
     const optionId = overrides[entry.unitType];
     const option = optionId ? alternativesForUnitType(entry.unitType).find((o) => o.id === optionId) : undefined;

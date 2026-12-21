@@ -47,10 +47,10 @@ describe('relationship rows on the worker transport', () => {
     const edges = {
       edgeTargets: Uint32Array.from([1, 2]), edgeTypes: Uint16Array.from([0, 0]), edgeRelIds: Uint32Array.from([3, 4]),
     };
-    const unordered = relationshipEdgesFromColumns({ ...edges, offsets: new Map([[9, 0], [4, 1]]), counts: new Map([[9, 1], [4, 1]]) });
+    const unordered = relationshipEdgesFromColumns({ ...edges, offsets: new Map([[9, 0], [-1, 1]]), counts: new Map([[9, 1], [-1, 1]]) });
     const columns = relationshipGraphToColumns({ ...graph(), forward: unordered }, true);
     expect(columns.forward.rows).toBeUndefined();
-    expect(relationshipGraphFromColumns(structuredClone(columns)).forward.getTargets(4)).toEqual([2]);
+    expect(relationshipGraphFromColumns(structuredClone(columns)).forward.getTargets(-1)).toEqual([2]);
   });
 
   it('rejects rows that do not cover the edge columns', () => {

@@ -12,6 +12,8 @@
  * lookups; the `Map`s are built only for a caller that reads them.
  */
 
+import { idRowLookup } from './id-row-lookup.js';
+
 export interface RelationshipEdgeRows {
   /** Entity ids that have an edge, strictly ascending. */
   ids: Uint32Array;
@@ -19,10 +21,12 @@ export interface RelationshipEdgeRows {
   starts: Uint32Array;
 }
 
-/** Where one entity's edges start and end; `start` is -1 for an entity without edges. */
+/** Finds an entity's row once, then where its edges start and end. */
 export interface EdgeRowLookup {
-  start(entityId: number): number;
-  end(entityId: number): number;
+  /** A row token for `start` / `end`; `undefined` for an entity without edges. */
+  row(entityId: number): number | undefined;
+  start(row: number): number;
+  end(row: number): number;
 }
 
 function isU32(value: number): boolean {
@@ -63,27 +67,23 @@ export function edgeRowLookup(rows: RelationshipEdgeRows, edgeCount: number): Ed
   if (starts.length !== ids.length + 1 || starts[0] !== 0 || starts[ids.length] !== edgeCount) {
     throw new Error('Invalid relationship edge rows');
   }
-  const rowOf = (entityId: number): number => {
-    let lo = 0;
-    let hi = ids.length - 1;
-    while (lo <= hi) {
-      const mid = (lo + hi) >>> 1;
-      const id = ids[mid];
-      if (id === entityId) return mid;
-      if (id < entityId) lo = mid + 1; else hi = mid - 1;
-    }
-    return -1;
-  };
+  let rowOf: ((id: number) => number) | null = null; // built by the first lookup
   return {
-    start: (entityId) => { const row = rowOf(entityId); return row < 0 ? -1 : starts[row]; },
-    end: (entityId) => { const row = rowOf(entityId); return row < 0 ? -1 : starts[row + 1]; },
+    row: (entityId) => {
+      const row = (rowOf ??= idRowLookup(ids, ids.length))(entityId);
+      return row < 0 ? undefined : row;
+    },
+    start: (row) => starts[row],
+    end: (row) => starts[row + 1],
   };
 }
 
+/** The same lookup over the maps; the entity id is its own row token. */
 export function edgeMapLookup(offsets: ReadonlyMap<number, number>, counts: ReadonlyMap<number, number>): EdgeRowLookup {
   return {
-    start: (entityId) => offsets.get(entityId) ?? -1,
-    end: (entityId) => { const start = offsets.get(entityId); return start === undefined ? -1 : start + counts.get(entityId)!; },
+    row: (entityId) => (offsets.has(entityId) ? entityId : undefined),
+    start: (entityId) => offsets.get(entityId)!,
+    end: (entityId) => offsets.get(entityId)! + counts.get(entityId)!,
   };
 }
 

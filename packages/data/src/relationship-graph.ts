@@ -272,9 +272,10 @@ export function relationshipEdgesFromColumns(columns: RelationshipEdgesColumns):
     edgeRelIds,
 
     getEdges(entityId: number, type?: RelationshipType): Edge[] {
-      const start = lookup.start(entityId);
-      if (start < 0) return [];
-      const end = lookup.end(entityId);
+      const row = lookup.row(entityId);
+      if (row === undefined) return [];
+      const start = lookup.start(row);
+      const end = lookup.end(row);
       const out: Edge[] = [];
       for (let i = start; i < end; i++) {
         if (type === undefined || edgeTypes[i] === type) {
@@ -293,9 +294,10 @@ export function relationshipEdgesFromColumns(columns: RelationshipEdgesColumns):
     },
 
     getTargets(entityId: number, type?: RelationshipType): number[] {
-      const start = lookup.start(entityId);
-      if (start < 0) return [];
-      const end = lookup.end(entityId);
+      const row = lookup.row(entityId);
+      if (row === undefined) return [];
+      const start = lookup.start(row);
+      const end = lookup.end(row);
       const out: number[] = [];
       for (let i = start; i < end; i++) {
         if (type === undefined || edgeTypes[i] === type) out.push(edgeTargets[i]);
@@ -304,7 +306,7 @@ export function relationshipEdgesFromColumns(columns: RelationshipEdgesColumns):
     },
 
     hasAnyEdges(entityId: number): boolean {
-      return lookup.start(entityId) >= 0;
+      return lookup.row(entityId) !== undefined;
     },
   };
   if (shadowedEdgeIndex !== undefined) Object.assign(edges, { shadowedEdgeIndex, shadowedGroupOffsets, shadowedRelIds });

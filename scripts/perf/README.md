@@ -48,6 +48,39 @@ ran past the 8 ms budget by more (13-21 ms slices against 10-17 ms). The gap lef
 on Eiffel V2 comes about half a second later, when the parser's result is
 deserialized on the main thread and the panels render from it.
 
+## Parser lookups as typed columns (#14404)
+
+The parser worker hands the viewer two stores per load, one when the spatial
+tree is ready and the finished one. Both carried whole-model lookups as `Map`s
+or arrays of pairs: relationship offsets and counts, element to storey, element
+to container, and the on-demand property maps. Structured clone rebuilds those
+entry by entry on the main thread. On Eiffel V2 (1.4 M records) that work, and
+the panel renders it triggers, ran in tasks of 110-130 ms in the second after
+the geometry had settled.
+
+The lookups now cross as transferred typed columns. Relationship rows are read
+from the columns. Each remaining lookup becomes its plain `Map` when something
+first reads it. The viewer's annotation cache key hashed a printed line per
+element while a panel rendered; it now sums a numeric hash per pair.
+
+Five alternating pairs of local builds, headless Chrome on Apple Metal. Median
+[range] in ms; "after" counts from the end-of-stream settle.
+
+| Model | Worst frame gap after | Long-task time after | Settled |
+|---|---|---|---|
+| Eiffel V2 | 134 [128-141] → 86 [77-94] | 523 [459-552] → 331 [315-341] | 2,315 [2,252-2,429] → 2,180 [2,116-2,230] |
+| O-S1 | 94 [92-101] → 86 [77-90] | 221 [220-237] → 198 [185-260] | 2,646 [2,472-2,752] → 2,610 [2,552-2,655] |
+| Snowdon | 37 [34-39] → 38 [35-39] | none | 868 [810-872] → 854 [810-873] |
+
+The settled 3D view matched pixel for pixel on all three. Only the Eiffel V2
+settle time moved beyond the spread.
+
+**Lesson:** what `postMessage` costs the receiver follows the number of entries,
+not bytes. Replacing a `Map` or an array of pairs with two transferred arrays
+removes the work, where slicing the hydration would only have moved it. An
+earlier attempt that sent the unchanged hierarchy once instead of twice cut
+unpack time by 6 ms and left the worst gap alone, because a larger pause hid it.
+
 ## Thin wall containment after translation (#14414)
 
 A centroid-directed inset can advance too little along a thin panel's depth to

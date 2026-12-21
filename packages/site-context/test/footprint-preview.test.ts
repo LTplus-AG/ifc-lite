@@ -86,11 +86,12 @@ it('keeps declared credits and release visible without treating licence text as 
 });
 
 function stubExtrude(inputJson: string): string {
-  const reqs = JSON.parse(inputJson) as Array<{ id: string; rings: Array<Array<[number, number]>>; height: { height_m: number; min_height_m?: number } }>;
+  const reqs = JSON.parse(inputJson) as Array<{ id: string; rings: Array<Array<[number, number]>>; height: { kind?: string; height_m: number; min_height_m?: number } }>;
   return JSON.stringify(reqs.map((req) => {
     const [x, y] = req.rings[0]![0]!;
     const h = req.height.height_m;
     const minH = req.height.min_height_m ?? 0;
+    const estimated = req.height.kind === 'estimated';
     return {
       id: req.id,
       origin: [x, y, 0],
@@ -98,8 +99,8 @@ function stubExtrude(inputJson: string): string {
       normals: [0, 0, 1, 0, 0, 1, 0, 0, 1],
       indices: [0, 1, 2],
       parts: [{ name: 'wall', first_index: 0, index_count: 3 }],
-      estimated: false,
-      height_provenance: 'source-attribute',
+      estimated,
+      height_provenance: estimated ? 'estimated' : 'source-attribute',
       height_m: h,
       min_height_m: minH,
     };
@@ -227,26 +228,30 @@ it('does not duplicate WKB or feature attributes per multipart part and bounds m
 });
 
 describe('parent-child building part replacement fallback', () => {
-  function parentWithChild(childHeight: number | null): CityModelData {
+  function parentWithChildren(childSpecs: Array<{ id: string; height: number | null; lonOffset?: number }>): CityModelData {
     const base = intermediate();
-    const poly = [[[[8.0, 47.0], [8.0005, 47.0], [8.0005, 47.0005], [8.0, 47.0005], [8.0, 47.0]]]];
+    const makePoly = (lonOffset = 0) => [[[[8.0 + lonOffset, 47.0], [8.0005 + lonOffset, 47.0], [8.0005 + lonOffset, 47.0005], [8.0 + lonOffset, 47.0005], [8.0 + lonOffset, 47.0]]]];
     const parent = {
       ...structuredClone(base.features[0]!),
       id: 'parent-bldg',
       object_type: 'Building' as const,
       parents: [],
-      children: ['child-part'],
-      attributes: { source_wkb_hex: '010300000000000000', source_height: 20, source_min_height: null, polygons: poly },
+      children: childSpecs.map((spec) => spec.id),
+      attributes: { source_wkb_hex: '010300000000000000', source_height: 20, source_min_height: null, polygons: makePoly(0) },
     };
-    const child = {
+    const children = childSpecs.map((spec) => ({
       ...structuredClone(base.features[0]!),
-      id: 'child-part',
+      id: spec.id,
       object_type: 'BuildingPart' as const,
       parents: ['parent-bldg'],
       children: [],
-      attributes: { source_wkb_hex: '010300000000000000', source_height: childHeight, source_min_height: null, polygons: poly },
-    };
-    return { ...base, features: [parent, child] };
+      attributes: { source_wkb_hex: '010300000000000000', source_height: spec.height, source_min_height: null, polygons: makePoly(spec.lonOffset ?? 0) },
+    }));
+    return { ...base, features: [parent, ...children] };
+  }
+
+  function parentWithChild(childHeight: number | null): CityModelData {
+    return parentWithChildren([{ id: 'child-part', height: childHeight }]);
   }
 
   it('keeps parent extrusion in source-heights mode when a selected child lacks height', async () => {
@@ -258,6 +263,49 @@ describe('parent-child building part replacement fallback', () => {
     expect(parent.mesh).not.toBeNull();
     const fp = (parent.attributes as { FootprintPreview: { Attributes: Record<string, unknown> } }).FootprintPreview.Attributes;
     expect(fp.height_provenance).toBe('source-attribute');
+  });
+
+  it('counts only final unsuppressed features in warnings for mixed siblings', async () => {
+    const snap = await prepare(
+      parentWithChildren([
+        { id: 'child-a', height: 14 },
+        { id: 'child-b', height: null },
+      ]),
+      source,
+      'EPSG:32632',
+      { mode: 'source-heights', extrude: stubExtrude },
+    );
+    const parent = snap.layers[0]!.features.find((f) => f.sourceObjectId === 'parent-bldg')!;
+    const childA = snap.layers[0]!.features.find((f) => f.sourceObjectId === 'child-a')!;
+    expect(parent.mesh).not.toBeNull();
+    expect(childA.mesh).toBeNull();
+    const childAAttrs = (childA.attributes as { FootprintPreview: { Attributes: Record<string, unknown> } }).FootprintPreview.Attributes;
+    expect(childAAttrs.height_provenance).toBeUndefined();
+    expect(snap.originHeight?.reason).toContain('(1 extruded, 0 visibly estimated)');
+    const warningIssue = snap.layers[0]!.issues.find((issue) => issue.code === 'footprint-visualization-plane-only');
+    expect(warningIssue?.message).toContain('(1 extruded, 0 visibly estimated)');
+
+    // Also verify estimated and seated counts exclude suppressed children in estimated + grounded mode.
+    const groundedSnap = await prepare(
+      parentWithChildren([
+        { id: 'child-estimated', height: null, lonOffset: 0 },
+        { id: 'child-missing-ground', height: 12, lonOffset: 0.01 },
+      ]),
+      source,
+      'EPSG:32632',
+      {
+        mode: 'estimated',
+        sampleGroundElevation: (x) => (x < 424_400 ? 410 : null),
+        extrude: stubExtrude,
+      },
+    );
+    const groundedParent = groundedSnap.layers[0]!.features.find((f) => f.sourceObjectId === 'parent-bldg')!;
+    const suppressedEstChild = groundedSnap.layers[0]!.features.find((f) => f.sourceObjectId === 'child-estimated')!;
+    expect(groundedParent.mesh).not.toBeNull();
+    expect(suppressedEstChild.mesh).toBeNull();
+    expect(groundedSnap.originHeight?.reason).toContain('(1 extruded, 0 visibly estimated, 1 seated on sampled terrain)');
+    const groundedWarning = groundedSnap.layers[0]!.issues.find((issue) => issue.code === 'footprint-visualization-plane-only');
+    expect(groundedWarning?.message).toContain('(1 extruded, 0 visibly estimated, 1 seated on sampled terrain)');
   });
 
   it('suppresses parent mesh only when all selected child parts extrude cleanly', async () => {
@@ -283,5 +331,115 @@ describe('parent-child building part replacement fallback', () => {
     expect(parent.mesh).not.toBeNull();
     const fp = (parent.attributes as { FootprintPreview: { Attributes: Record<string, unknown> } }).FootprintPreview.Attributes;
     expect(fp.height_provenance).toBe('source-attribute');
+  });
+
+  it('recovers parent and preserves refusal diagnostics when all children in a multi-child batch are refused', async () => {
+    const model = parentWithChildren([
+      { id: 'child-a', height: 14 },
+      { id: 'child-b', height: 12 },
+    ]);
+    const snap = await prepare(model, source, 'EPSG:32632', {
+      mode: 'source-heights',
+      extrude: (json) => {
+        if (json.includes('"id":"child-a"')) throw new Error('degenerate child-a ring');
+        if (json.includes('"id":"child-b"')) throw new Error('degenerate child-b ring');
+        return stubExtrude(json);
+      },
+    });
+    const layer = snap.layers[0]!;
+    const parent = layer.features.find((f) => f.sourceObjectId === 'parent-bldg')!;
+    const childA = layer.features.find((f) => f.sourceObjectId === 'child-a')!;
+    const childB = layer.features.find((f) => f.sourceObjectId === 'child-b')!;
+    expect(parent.mesh).not.toBeNull();
+    expect((parent.attributes as { FootprintPreview: { Attributes: Record<string, unknown> } }).FootprintPreview.Attributes.height_provenance).toBe('source-attribute');
+    expect((childA.attributes as { FootprintPreview: { Attributes: Record<string, unknown> } }).FootprintPreview.Attributes.refused_massing_parts).toBe(1);
+    expect((childB.attributes as { FootprintPreview: { Attributes: Record<string, unknown> } }).FootprintPreview.Attributes.refused_massing_parts).toBe(1);
+    const refusalIssues = layer.issues.filter((issue) => issue.code === 'footprint-massing-refused');
+    expect(refusalIssues.map((issue) => issue.message).join('\n')).toContain('degenerate child-a ring');
+    expect(refusalIssues.map((issue) => issue.message).join('\n')).toContain('degenerate child-b ring');
+    expect(snap.originHeight?.reason).toContain('(1 extruded, 0 visibly estimated)');
+
+    // When both all children and the fallback parent are refused, propagate the engine refusal.
+    await expect(prepare(model, source, 'EPSG:32632', {
+      mode: 'source-heights',
+      extrude: () => { throw new Error('massing kernel unavailable'); },
+    })).rejects.toThrow(/massing kernel unavailable/);
+  });
+
+  it('propagates hard format, budget, runtime, and merge errors without discarding them via parent fallback', async () => {
+    const model = parentWithChildren([
+      { id: 'child-a', height: 14 },
+      { id: 'child-b', height: 12 },
+    ]);
+
+    // 1. SiteContextFormatError (e.g., serialization budget or protocol mismatch) must propagate without bisection or fallback.
+    let parentCalled = false;
+    let calls = 0;
+    await expect(prepare(model, source, 'EPSG:32632', {
+      mode: 'source-heights',
+      extrude: (json) => {
+        calls++;
+        if (json.includes('"id":"parent-bldg"')) { parentCalled = true; return stubExtrude(json); }
+        throw new context.SiteContextFormatError('Footprint massing request exceeds serialization budget (16777216 bytes)');
+      },
+    })).rejects.toThrow(/serialization budget/i);
+    expect(parentCalled).toBe(false);
+    expect(calls).toBe(1);
+
+    // 2. Mismatched response count (SiteContextFormatError from extrudeBatch) must propagate without bisection or fallback.
+    parentCalled = false;
+    calls = 0;
+    await expect(prepare(model, source, 'EPSG:32632', {
+      mode: 'source-heights',
+      extrude: (json) => {
+        calls++;
+        if (json.includes('"id":"parent-bldg"')) { parentCalled = true; return stubExtrude(json); }
+        return '[]';
+      },
+    })).rejects.toThrow(/different number of buildings/i);
+    expect(parentCalled).toBe(false);
+    expect(calls).toBe(1);
+
+    // 3. Invalid JSON response must propagate as a hard format error without bisection or fallback.
+    parentCalled = false;
+    calls = 0;
+    await expect(prepare(model, source, 'EPSG:32632', {
+      mode: 'source-heights',
+      extrude: (json) => {
+        calls++;
+        if (json.includes('"id":"parent-bldg"')) { parentCalled = true; return stubExtrude(json); }
+        return '{not-valid-json';
+      },
+    })).rejects.toThrow(/invalid JSON/i);
+    expect(parentCalled).toBe(false);
+    expect(calls).toBe(1);
+
+    // 4. Runtime hard error (TypeError) must propagate without bisection or falling back to parent.
+    parentCalled = false;
+    calls = 0;
+    await expect(prepare(model, source, 'EPSG:32632', {
+      mode: 'source-heights',
+      extrude: (json) => {
+        calls++;
+        if (json.includes('"id":"parent-bldg"')) { parentCalled = true; return stubExtrude(json); }
+        throw new TypeError('detached wasm memory');
+      },
+    })).rejects.toThrow(/detached wasm memory/i);
+    expect(parentCalled).toBe(false);
+    expect(calls).toBe(1);
+
+    // 5. Merge error during mergeExtrudedParts must propagate without falling back to parent.
+    parentCalled = false;
+    await expect(prepare(model, source, 'EPSG:32632', {
+      mode: 'source-heights',
+      extrude: (json) => {
+        if (json.includes('"id":"parent-bldg"')) { parentCalled = true; return stubExtrude(json); }
+        return JSON.stringify([
+          { id: 'child-a', origin: null, positions: [], normals: [], indices: [], estimated: false, height_provenance: 'source-attribute', height_m: 14, min_height_m: 0 },
+          { id: 'child-b', origin: null, positions: [], normals: [], indices: [], estimated: false, height_provenance: 'source-attribute', height_m: 12, min_height_m: 0 },
+        ]);
+      },
+    })).rejects.toThrow(TypeError);
+    expect(parentCalled).toBe(false);
   });
 });

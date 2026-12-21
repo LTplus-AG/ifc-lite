@@ -11,7 +11,7 @@ import {
   samplePolygonGroundElevation,
   type Polygon2D,
 } from './footprint-rings.js';
-import { extrudeEach, mergeExtrudedParts, type RustMassingMesh } from './footprint-massing.js';
+import { extrudeBatch, mergeExtrudedParts, type RustMassingMesh } from './footprint-massing.js';
 import { SiteContextFormatError } from './glb-validation.js';
 import { array, object, string, finite, jsonObject, requireCondition as check } from './snapshot-validation-data.js';
 
@@ -263,14 +263,13 @@ export async function contextSnapshotFromFootprintIntermediate(
     // otherwise extrude the parent in the same pass so buildings with heightless children are kept.
     if (!allChildrenEligible) enqueuePlan(plan, extrudeRequests);
   }
-  let estimatedCount = 0;
-  let extrudedCount = 0;
-  let groundedCount = 0;
-  const extrudedFeatureIds = new Set<string>();
+  type MergedExtrusion = ReturnType<typeof mergeExtrudedParts>;
+  const extrudedResults = new Map<string, { featureIndex: number; merged: MergedExtrusion }>();
   const refusals: CityModelData['diagnostics'] = [];
-  const applyExtrusionBatch = async (batch: ExtrudeRequest[]): Promise<void> => {
-    if (batch.length === 0 || !massing?.extrude) return;
-    const results = await extrudeEach(batch.map(request => request.input), massing.extrude);
+  const applyExtrusionBatch = async (batch: ExtrudeRequest[], allowAllRefused: boolean): Promise<unknown> => {
+    if (batch.length === 0 || !massing?.extrude) return undefined;
+    const { results, allRefusedError } = await extrudeBatch(batch.map(request => request.input), massing.extrude);
+    if (allRefusedError !== undefined && !allowAllRefused) throw allRefusedError;
     const grouped = new Map<number, Array<{ mesh: RustMassingMesh; groundZ: number | null; foundationDepth: number }>>();
     for (let i = 0; i < batch.length; i++) {
       const result = results[i];
@@ -293,33 +292,17 @@ export async function contextSnapshotFromFootprintIntermediate(
       // A building with a refused part keeps its flat outline instead of a partial body.
       if (entries.length !== expectedCount) continue;
       const merged = mergeExtrudedParts(entries);
-      targetFeature.origin = merged.origin;
-      targetFeature.mesh = merged.mesh;
-      const targetAttrs = targetFeature.attributes as Record<string, unknown>;
-      targetAttrs.estimated_height = merged.estimated;
-      targetAttrs.height_provenance = merged.heightProvenance;
-      if (merged.groundElevation !== null) {
-        targetAttrs.ground_elevation_m = merged.groundElevation;
-        groundedCount++;
-      }
-      extrudedCount++;
-      extrudedFeatureIds.add(targetFeature.id);
-      if (merged.estimated) estimatedCount++;
+      extrudedResults.set(targetFeature.id, { featureIndex, merged });
     }
+    return allRefusedError;
   };
   const hasDeferredParents = parentPlans.some(plan => !expectedParts.has(plan.featureIndex) && plan.requests.length > 0);
-  let primaryBatchError: unknown;
-  try {
-    await applyExtrusionBatch(extrudeRequests);
-  } catch (error) {
-    if (!hasDeferredParents) throw error;
-    primaryBatchError = error;
-  }
+  const primaryAllRefusedError = await applyExtrusionBatch(extrudeRequests, hasDeferredParents);
   // Suppress a parent only when every selected child part produced replacement geometry.
   // If any child was refused during extrusion, fall back to extruding the parent.
   const fallbackParentRequests: ExtrudeRequest[] = [];
   for (const plan of parentPlans) {
-    const allChildrenExtruded = plan.selectedChildren.every((childId) => extrudedFeatureIds.has(childId));
+    const allChildrenExtruded = plan.selectedChildren.every((childId) => extrudedResults.has(childId));
     if (allChildrenExtruded) {
       replacedByParts.add(plan.featureId);
     } else if (!expectedParts.has(plan.featureIndex) && plan.requests.length > 0) {
@@ -327,18 +310,36 @@ export async function contextSnapshotFromFootprintIntermediate(
     }
   }
   if (fallbackParentRequests.length > 0) {
-    await applyExtrusionBatch(fallbackParentRequests);
+    await applyExtrusionBatch(fallbackParentRequests, false);
   }
-  if (primaryBatchError !== undefined && extrudedCount === 0) throw primaryBatchError;
   // If a parent fell back to extrusion because only a subset of its children succeeded,
   // suppress those partial children so the building volume is not double-drawn.
   for (const plan of parentPlans) {
-    if (!replacedByParts.has(plan.featureId) && extrudedFeatureIds.has(plan.featureId)) {
+    if (!replacedByParts.has(plan.featureId) && extrudedResults.has(plan.featureId)) {
       for (const childId of plan.selectedChildren) {
-        if (extrudedFeatureIds.has(childId)) replacedByParts.add(childId);
+        if (extrudedResults.has(childId)) replacedByParts.add(childId);
       }
     }
   }
+  let estimatedCount = 0;
+  let extrudedCount = 0;
+  let groundedCount = 0;
+  for (const [featureId, { featureIndex, merged }] of extrudedResults) {
+    if (replacedByParts.has(featureId)) continue;
+    const targetFeature = features[featureIndex];
+    targetFeature.origin = merged.origin;
+    targetFeature.mesh = merged.mesh;
+    const targetAttrs = targetFeature.attributes as Record<string, unknown>;
+    targetAttrs.estimated_height = merged.estimated;
+    targetAttrs.height_provenance = merged.heightProvenance;
+    if (merged.groundElevation !== null) {
+      targetAttrs.ground_elevation_m = merged.groundElevation;
+      groundedCount++;
+    }
+    extrudedCount++;
+    if (merged.estimated) estimatedCount++;
+  }
+  if (primaryAllRefusedError !== undefined && extrudedCount === 0) throw primaryAllRefusedError;
   const warning = extrudedCount > 0
     ? groundedCount > 0
       ? `OPT-IN MASSING PREVIEW (${extrudedCount} extruded, ${estimatedCount} visibly estimated, ${groundedCount} seated on sampled terrain): Missing heights remain unmeasured; horizontal conversion accuracy is unestablished.`

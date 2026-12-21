@@ -6,7 +6,7 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { parseStep, resolveToId, forwardClosure, buildSubset, serializeSubset } from './step-subset.js';
+import { parseStep, resolveToId, forwardClosure, buildSubset, serializeSubset, selectSubsetSeeds } from './step-subset.js';
 import { planSpatialRelations } from './step-subset-relations.js';
 import { spatialAncestors } from './step-subset-spatial-ancestors.js';
 
@@ -728,6 +728,15 @@ describe('planSpatialRelations: a record it cannot scan, or cannot read as six a
     );
   };
 
+  it.each(['()', '( /* empty */ )'])('drops empty spatial lists %s with a retained parent (#14410)', (list) => {
+    for (const type of ['IFCRELAGGREGATES', 'IFCRELNESTS', 'IFCRELCONTAINEDINSPATIALSTRUCTURE']) {
+      const slots = type === 'IFCRELCONTAINEDINSPATIALSTRUCTURE' ? list + ',#1' : '#1,' + list;
+      const body = "'gid',$,$,$," + slots;
+      const inst = { id: 80, type, body, full: '#80=' + type + '(' + body + ');' };
+      expect(planSpatialRelations([inst], new Set([1])).add).toEqual([]);
+    }
+  });
+
   // The SET has to sit at `relatedIdx` (4) for this to reach the COUNT check at
   // all. With the SET anywhere else the shape check at `relationLine` rejects the
   // record first and the count check is never consulted, so the test passes with
@@ -972,6 +981,327 @@ describe('buildSubset — void/fill relations close over their own refs', () => 
   it('serializes with zero dangling references', () => {
     const out = serializeSubset({ keep, rewritten }, p);
     expectNoDanglingRefs(out);
+  });
+});
+
+describe('buildSubset — attachment relations across storey splits and single-product subsets', () => {
+  const MULTI_STOREY_ATTACHMENTS = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('m','2026-12-20T00:00:00',(''),(''),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('0000000000000000000001',$,'Proj',$,$,$,$,(#4),#5);
+#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
+#5=IFCUNITASSIGNMENT((#2));
+#3=IFCCARTESIANPOINT((0.,0.,0.));
+#6=IFCAXIS2PLACEMENT3D(#3,$,$);
+#4=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#6,$);
+#10=IFCLOCALPLACEMENT($,#6);
+#11=IFCSITE('0000000000000000000011',$,'Site',$,$,#10,$,$,.ELEMENT.,$,$,$,$,$);
+#12=IFCBUILDING('0000000000000000000012',$,'Bldg',$,$,#10,$,$,.ELEMENT.,$,$,$);
+#13=IFCBUILDINGSTOREY('0000000000000000000013',$,'Ground Floor',$,$,#10,$,$,.ELEMENT.,0.);
+#14=IFCBUILDINGSTOREY('0000000000000000000014',$,'Level 1',$,$,#10,$,$,.ELEMENT.,3.5);
+#15=IFCBUILDINGSTOREY('0000000000000000000015',$,'Roof',$,$,#10,$,$,.ELEMENT.,7.0);
+#20=IFCRELAGGREGATES('0000000000000000000020',$,$,$,#1,(#11));
+#21=IFCRELAGGREGATES('0000000000000000000021',$,$,$,#11,(#12));
+#22=IFCRELAGGREGATES('0000000000000000000022',$,$,$,#12,(#13,#14,#15));
+#70=IFCMATERIAL('SharedConcrete',$,'Concrete');
+#71=IFCMATERIAL('TypeBrick',$,'Masonry');
+#72=IFCMATERIALLAYER(#71,0.2,$,$,$,$,$);
+#73=IFCMATERIALLAYERSET((#72),'WallLayers',$);
+#74=IFCWALLTYPE('0000000000000000000074',$,'WallTypeA',$,$,(#76),$,$,$,.SOLIDWALL.);
+#76=IFCPROPERTYSET('0000000000000000000076',$,'Pset_WallTypeCommon',$,(#77));
+#77=IFCPROPERTYSINGLEVALUE('AcousticRating',$,IFCLABEL('50dB'),$);
+#78=IFCRELASSOCIATESMATERIAL('0000000000000000000078',$,$,$,(#74),#73);
+#79=IFCRELDEFINESBYTYPE('0000000000000000000079',$,$,$,(#101,#111),#74);
+#101=IFCWALL('0000000000000000000101',$,'Wall_G1',$,$,#10,$,$,.SOLIDWALL.);
+#102=IFCOPENINGELEMENT('0000000000000000000102',$,'Op_G1',$,$,#10,$,$,.OPENING.);
+#103=IFCDOOR('0000000000000000000103',$,'Door_G1',$,$,#10,$,$,2.1,0.9,.DOOR.,.SINGLE_SWING_LEFT.,$);
+#104=IFCWALL('0000000000000000000104',$,'Wall_G2',$,$,#10,$,$,.SOLIDWALL.);
+#105=IFCRELVOIDSELEMENT('0000000000000000000105',$,$,$,#101,#102);
+#106=IFCRELFILLSELEMENT('0000000000000000000106',$,$,$,#102,#103);
+#107=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('2HR'),$);
+#108=IFCPROPERTYSET('0000000000000000000108',$,'Pset_WallCommon',$,(#107));
+#109=IFCRELDEFINESBYPROPERTIES('0000000000000000000109',$,$,$,(#101,#104),#108);
+#201=IFCRELCONTAINEDINSPATIALSTRUCTURE('0000000000000000000201',$,$,$,(#101,#103,#104),#13);
+#111=IFCWALL('0000000000000000000111',$,'Wall_L1',$,$,#10,$,$,.SOLIDWALL.);
+#112=IFCSLAB('0000000000000000000112',$,'Slab_L1',$,$,#10,$,$,.FLOOR.);
+#113=IFCSPACE('0000000000000000000113',$,'Room_101',$,$,#10,$,$,.ELEMENT.,.INTERNAL.,$);
+#202=IFCRELCONTAINEDINSPATIALSTRUCTURE('0000000000000000000202',$,$,$,(#111,#112),#14);
+#203=IFCRELAGGREGATES('0000000000000000000203',$,$,$,#14,(#113));
+#121=IFCROOF('0000000000000000000121',$,'Roof_Main',$,$,#10,$,$,.FLAT_ROOF.);
+#204=IFCRELCONTAINEDINSPATIALSTRUCTURE('0000000000000000000204',$,$,$,(#121),#15);
+#75=IFCRELASSOCIATESMATERIAL('0000000000000000000075',$,$,$,(#101,#111),#70);
+ENDSEC;
+END-ISO-10303-21;
+`;
+
+  it('preserves shared materials, property sets, and chained type attachments per split storey without leaking sibling products', () => {
+    const p = parseStep(MULTI_STOREY_ATTACHMENTS);
+    const gf = buildSubset(selectSubsetSeeds(p, { storeys: ['Ground Floor'], requireEachMatch: true, schemaVersion: 'IFC4' }), p);
+    const l1 = buildSubset(selectSubsetSeeds(p, { storeys: ['Level 1'], requireEachMatch: true, schemaVersion: 'IFC4' }), p);
+    const rf = buildSubset(selectSubsetSeeds(p, { storeys: ['Roof'], requireEachMatch: true, schemaVersion: 'IFC4' }), p);
+
+    // Ground Floor keeps its own storey, elements, shared material (narrowed to #101), pset, and chained type material.
+    expect(gf.keep.has(13)).toBe(true);
+    expect(gf.keep.has(14)).toBe(false);
+    expect(gf.keep.has(15)).toBe(false);
+    for (const id of [101, 102, 103, 104, 70, 75, 107, 108, 109, 74, 76, 77, 78, 73, 72, 71, 79]) {
+      expect(gf.keep.has(id)).toBe(true);
+    }
+    expect(gf.keep.has(111)).toBe(false);
+    expect(gf.rewritten.get(75)).toContain('(#101),#70');
+    expect(gf.rewritten.get(75)).not.toContain('#111');
+    expect(gf.rewritten.get(79)).toContain('(#101),#74');
+    expect(gf.rewritten.get(79)).not.toContain('#111');
+    expect(gf.rewritten.has(109)).toBe(false); // both #101 and #104 kept -> verbatim
+
+    // Level 1 keeps #111/#112/#113, shared material (narrowed to #111), and type attachments, without Ground Floor psets.
+    for (const id of [14, 111, 112, 113, 70, 75, 74, 78, 71, 79]) expect(l1.keep.has(id)).toBe(true);
+    for (const id of [13, 101, 104, 108, 109]) expect(l1.keep.has(id)).toBe(false);
+    expect(l1.rewritten.get(75)).toContain('(#111),#70');
+
+    // Roof has no material or pset associations and must not drag them in.
+    expect(rf.keep.has(15)).toBe(true);
+    expect(rf.keep.has(121)).toBe(true);
+    for (const id of [70, 71, 74, 75, 79, 108, 109]) expect(rf.keep.has(id)).toBe(false);
+
+    for (const split of [gf, l1, rf]) {
+      expectNoDanglingRefs(serializeSubset(split, p));
+    }
+  });
+
+  it('keeps IFC4 IfcPropertySetDefinitionSet list targets and rescues relation-private OwnerHistory', () => {
+    const model = MULTI_STOREY_ATTACHMENTS.replace(
+      "#109=IFCRELDEFINESBYPROPERTIES('0000000000000000000109',$,$,$,(#101,#104),#108);",
+      "#1081=IFCPROPERTYSET('0000000000000000001081',$,'Pset_Extra',$,(#107));\n"
+      + "#109=IFCRELDEFINESBYPROPERTIES('0000000000000000000109',$,$,$,(#101,#104),(#108,#1081));",
+    ).replace(
+      "#75=IFCRELASSOCIATESMATERIAL('0000000000000000000075',$,$,$,(#101,#111),#70);",
+      "#99=IFCOWNERHISTORY($,$,$,.NOCHANGE.,$,$,$,0);\n"
+      + "#75=IFCRELASSOCIATESMATERIAL('0000000000000000000075',#99,$,$,(#101,#111),#70);",
+    );
+    const p = parseStep(model);
+    const sub = buildSubset(new Set([101]), p);
+    for (const id of [101, 108, 1081, 109, 70, 75, 99]) expect(sub.keep.has(id)).toBe(true);
+    expect(sub.rewritten.get(109)).toContain('(#101),(#108,#1081)');
+    expectNoDanglingRefs(serializeSubset(sub, p));
+  });
+
+  it('does not pull an orphan material when the attachment relation carries an unresolvable phantom blocker', () => {
+    const model = MULTI_STOREY_ATTACHMENTS.replace(
+      "#75=IFCRELASSOCIATESMATERIAL('0000000000000000000075',$,$,$,(#101,#111),#70);",
+      "#75=IFCRELASSOCIATESMATERIAL('0000000000000000000075',$,$,#9999,(#101,#111),#70);",
+    );
+    const p = parseStep(model);
+    const sub = buildSubset(new Set([101]), p);
+    expect(sub.keep.has(75)).toBe(false);
+    expect(sub.keep.has(70)).toBe(false);
+    expectNoDanglingRefs(serializeSubset(sub, p));
+  });
+
+  it('preserves property set, wall type, and type-associated material when extracting wall #1222 from hello-wall.ifc', async () => {
+    const p = parseStep(await readFile(SAMPLE_IFC, 'latin1'));
+    const sub = buildSubset(new Set([1222]), p);
+    for (const id of [1222, 1246, 1247, 1224, 388, 389, 391, 390, 259]) {
+      expect(sub.keep.has(id)).toBe(true);
+    }
+    expectNoDanglingRefs(serializeSubset(sub, p));
+  });
+
+  it.each([
+    ['standard IFC4 select', 'IFCPROPERTYSETDEFINITIONSET((#108,#1081))'],
+    ['mixed-case select with STEP trivia', '/* lead */ IfcPropertySetDefinitionSet /* mid */ ( /* in */ ( #108 , /* c */ #1081 ) )'],
+  ])('keeps valid IFC4 %s targets and rewrites RelatedObjects without leaking siblings', (_label, relatingSlot) => {
+    const model = MULTI_STOREY_ATTACHMENTS.replace(
+      "#109=IFCRELDEFINESBYPROPERTIES('0000000000000000000109',$,$,$,(#101,#104),#108);",
+      "#1082=IFCPROPERTYSINGLEVALUE('ThermalTransmittance',$,IFCREAL(0.25),$);\n"
+      + "#1081=IFCPROPERTYSET('0000000000000000001081',$,'Pset_Extra',$,(#1082));\n"
+      + `#109=IFCRELDEFINESBYPROPERTIES('0000000000000000000109',$,$,$,(#101,#104),${relatingSlot});`,
+    );
+    const p = parseStep(model);
+    const sub = buildSubset(new Set([101]), p);
+    for (const id of [101, 107, 108, 1081, 1082, 109]) expect(sub.keep.has(id)).toBe(true);
+    expect(sub.keep.has(104)).toBe(false);
+    const out = serializeSubset(sub, p);
+    expect(sub.rewritten.get(109)).toContain(`(#101),${relatingSlot}`);
+    expect(out).toContain(`#109=IFCRELDEFINESBYPROPERTIES('0000000000000000000109',$,$,$,(#101),${relatingSlot});`);
+    expectNoDanglingRefs(out);
+  });
+
+  it.each(['(#101,)', '(#101,  )', '(#101,/* empty */)'])(
+    'drops incomplete RelatedObjects %s even with an independently selected target (#14410)',
+    (members) => {
+      const p = parseStep(MULTI_STOREY_ATTACHMENTS.replace('(#101,#104),#108);', `${members},#108);`));
+      for (const selected of [[101], [101, 108]]) {
+        const sub = buildSubset(new Set(selected), p);
+        expect(sub.keep.has(108)).toBe(selected.includes(108));
+        expect(sub.keep.has(109)).toBe(false);
+        const out = serializeSubset(sub, p);
+        expect(out).not.toContain('#109=');
+        expectNoDanglingRefs(out);
+      }
+    },
+  );
+
+  it.each([
+    ['two-arg typed select', 'IFCPROPERTYSETDEFINITIONSET((#108),#1081)'],
+    ['missing inner parens', 'IFCPROPERTYSETDEFINITIONSET(#108,#1081)'],
+    ['empty definition set', 'IFCPROPERTYSETDEFINITIONSET(())'],
+    ['nested list in definition set', 'IFCPROPERTYSETDEFINITIONSET(((#108),#1081))'],
+    ['unknown select type', 'IFCOTHERSET((#108,#1081))'],
+    ['undefined member in definition set', 'IFCPROPERTYSETDEFINITIONSET((#108,#9999))'],
+    ['trailing comma in definition set', 'IFCPROPERTYSETDEFINITIONSET((#108,))'],
+    ['trailing comma in bare list', '(#108,  )'],
+  ])('drops malformed %s without pulling orphan property sets', (_label, badRelatingSlot) => {
+    const model = MULTI_STOREY_ATTACHMENTS.replace(
+      "#109=IFCRELDEFINESBYPROPERTIES('0000000000000000000109',$,$,$,(#101,#104),#108);",
+      "#1081=IFCPROPERTYSET('0000000000000000001081',$,'Pset_Extra',$,(#107));\n"
+      + `#109=IFCRELDEFINESBYPROPERTIES('0000000000000000000109',$,$,$,(#101,#104),${badRelatingSlot});`,
+    );
+    const p = parseStep(model);
+    const sub = buildSubset(new Set([101]), p);
+    for (const id of [107, 108, 1081, 109]) expect(sub.keep.has(id)).toBe(false);
+    expectNoDanglingRefs(serializeSubset(sub, p));
+  });
+
+  it.each([
+    '$,$,$,(#101),#70,',
+    '$,$,$,(#101),#70, /* empty */',
+    '$,$,,(#101),#70',
+    '$,$,$,$,#70',
+    '$,$,(#101),#70',
+    '$,$,$,(#101),#70,$',
+  ])('rejects malformed material attachment %s during expansion and emission (#14410)', (slots) => {
+    const model = MULTI_STOREY_ATTACHMENTS.replace('$,$,$,(#101,#111),#70);', slots + ');');
+    const p = parseStep(model);
+    for (const selected of [[101], [101, 70]]) {
+      const sub = buildSubset(new Set(selected), p);
+      expect(sub.keep.has(70)).toBe(selected.includes(70));
+      expect(sub.keep.has(75)).toBe(false);
+      const out = serializeSubset(sub, p);
+      expect(out).not.toContain('#75=');
+      expectNoDanglingRefs(out);
+    }
+  });
+
+  it.each([
+    ['too few args (5) on material relation', "#75=IFCRELASSOCIATESMATERIAL('0000000000000000000075',$,$,(#101,#111),#70);"],
+    ['too many args (7) on material relation', "#75=IFCRELASSOCIATESMATERIAL('0000000000000000000075',$,$,$,(#101,#111),#70,$);"],
+    ['too many args (7) with single kept member', "#75=IFCRELASSOCIATESMATERIAL('0000000000000000000075',$,$,$,(#101),#70,$);"],
+  ])('drops attachment relation with malformed argument length (%s) without pulling orphan targets', (_label, badLine) => {
+    const model = MULTI_STOREY_ATTACHMENTS.replace(
+      "#75=IFCRELASSOCIATESMATERIAL('0000000000000000000075',$,$,$,(#101,#111),#70);",
+      badLine,
+    );
+    const p = parseStep(model);
+    const sub = buildSubset(new Set([101]), p);
+    expect(sub.keep.has(75)).toBe(false);
+    expect(sub.keep.has(70)).toBe(false);
+    expect(sub.keep.has(111)).toBe(false);
+    expectNoDanglingRefs(serializeSubset(sub, p));
+  });
+
+  it('triggers earlier-declared attachments from forward-closure members and preserves non-OwnerHistory blocker semantics', () => {
+    // Place #301 (schema-valid IFC4 classification on #76 IfcPropertySet, reached ONLY via #79->#74->#76)
+    // and #75 (blocked on #72 + private OwnerHistory #99) BEFORE #78/#79 in the file.
+    const model = MULTI_STOREY_ATTACHMENTS
+      .replace("#75=IFCRELASSOCIATESMATERIAL('0000000000000000000075',$,$,$,(#101,#111),#70);\n", '')
+      .replace(
+        "#70=IFCMATERIAL('SharedConcrete',$,'Concrete');",
+        "#99=IFCOWNERHISTORY($,$,$,.NOCHANGE.,$,$,$,0);\n"
+        + "#98=IFCOWNERHISTORY($,$,$,.NOCHANGE.,$,$,$,0);\n"
+        + "#300=IFCCLASSIFICATIONREFERENCE($,'M01','Brick',$,$,$);\n"
+        + "#301=IFCRELASSOCIATESCLASSIFICATION('0000000000000000000301',$,$,$,(#76),#300);\n"
+        + "#75=IFCRELASSOCIATESMATERIAL('0000000000000000000075',#99,$,#72,(#101,#111),#70);\n"
+        + "#302=IFCMATERIAL('BlockedMaterial',$,'Blocked');\n"
+        + "#303=IFCRELASSOCIATESMATERIAL('0000000000000000000303',#98,$,#111,(#101),#302);\n"
+        + "#70=IFCMATERIAL('SharedConcrete',$,'Concrete');",
+      );
+    const p = parseStep(model);
+    const sub = buildSubset(new Set([101]), p);
+    // Forward closure of #74 adds #76 (triggers #301 -> pulls #300); #73 adds #72/#71 (unblocks #75 -> pulls #70, rescues #99).
+    for (const id of [101, 74, 76, 73, 72, 71, 300, 301, 70, 75, 99]) expect(sub.keep.has(id)).toBe(true);
+    // #303 is blocked on unkept non-OwnerHistory #111 -> stays dropped, #302 not pulled, #98 not rescued.
+    for (const id of [111, 302, 303, 98]) expect(sub.keep.has(id)).toBe(false);
+    expectNoDanglingRefs(serializeSubset(sub, p));
+  });
+
+  it('terminates on cyclic attachment graphs while keeping disconnected cycles isolated', () => {
+    const model = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('m','2026-12-20T00:00:00',(''),(''),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('0000000000000000000001',$,'Proj',$,$,$,$,$,$);
+#10=IFCWALL('0000000000000000000010',$,'A',$,$,$,$,$,$);
+#11=IFCPROPERTYSET('0000000000000000000011',$,'P1',$,());
+#12=IFCPROPERTYSET('0000000000000000000012',$,'P2',$,());
+#20=IFCWALL('0000000000000000000020',$,'Isolated',$,$,$,$,$,$);
+#21=IFCPROPERTYSET('0000000000000000000021',$,'IsoP',$,());
+#33=IFCRELDEFINESBYPROPERTIES('0000000000000000000033',$,$,$,(#12),#10);
+#32=IFCRELDEFINESBYPROPERTIES('0000000000000000000032',$,$,$,(#11,#21),#12);
+#31=IFCRELDEFINESBYPROPERTIES('0000000000000000000031',$,$,$,(#10,#20),IFCPROPERTYSETDEFINITIONSET((#11)));
+#34=IFCRELDEFINESBYPROPERTIES('0000000000000000000034',$,$,$,(#10),#10);
+#41=IFCRELDEFINESBYPROPERTIES('0000000000000000000041',$,$,$,(#20),#21);
+#42=IFCRELDEFINESBYPROPERTIES('0000000000000000000042',$,$,$,(#21),#20);
+ENDSEC;
+END-ISO-10303-21;
+`;
+    const p = parseStep(model);
+    const sub = buildSubset(new Set([10]), p);
+    for (const id of [1, 10, 11, 12, 31, 32, 33, 34]) expect(sub.keep.has(id)).toBe(true);
+    for (const id of [20, 21, 41, 42]) expect(sub.keep.has(id)).toBe(false);
+    expect(sub.rewritten.get(31)).toContain('(#10),IFCPROPERTYSETDEFINITIONSET((#11))');
+    expect(sub.rewritten.get(32)).toContain('(#11),#12');
+    expectNoDanglingRefs(serializeSubset(sub, p));
+  });
+
+  it('resolves a long reversed attachment chain in linear time while keeping sibling chains isolated', () => {
+    const chainLen = 1500;
+    const lines = [
+      'ISO-10303-21;',
+      'HEADER;',
+      "FILE_DESCRIPTION((''),'2;1');",
+      "FILE_NAME('m','2026-12-20T00:00:00',(''),(''),'','','');",
+      "FILE_SCHEMA(('IFC4'));",
+      'ENDSEC;',
+      'DATA;',
+      "#1=IFCPROJECT('0000000000000000000001',$,'Proj',$,$,$,$,$,$);",
+    ];
+    const guid = (prefix: string, i: number) => `${prefix}${String(i).padStart(22 - prefix.length, '0')}`;
+    for (let i = 0; i <= chainLen; i++) {
+      const aId = 1000 + i;
+      const bId = 5000 + i;
+      lines.push(`#${aId}=IFCWALL('${guid('WA', i)}',$,'A${i}',$,$,$,$,$,$);`);
+      lines.push(`#${bId}=IFCWALL('${guid('WB', i)}',$,'B${i}',$,$,$,$,$,$);`);
+    }
+    // Emit relations in strictly reverse order so a naive fixpoint loop scans O(N^2).
+    // Each Chain A relation also names Chain B's peer to verify member narrowing and isolation.
+    for (let i = chainLen - 1; i >= 0; i--) {
+      const relA = 10000 + i;
+      const relB = 20000 + i;
+      lines.push(`#${relA}=IFCRELDEFINESBYPROPERTIES('${guid('RA', i)}',$,$,$,(#${1000 + i},#${5000 + i}),#${1001 + i});`);
+      lines.push(`#${relB}=IFCRELDEFINESBYPROPERTIES('${guid('RB', i)}',$,$,$,(#${5000 + i}),#${5001 + i});`);
+    }
+    lines.push('ENDSEC;', 'END-ISO-10303-21;', '');
+
+    const p = parseStep(lines.join('\n'));
+    const sub = buildSubset(new Set([1000]), p);
+    expect(sub.keep.has(1)).toBe(true);
+    expect(sub.keep.has(1000)).toBe(true);
+    expect(sub.keep.has(1000 + chainLen)).toBe(true);
+    expect(sub.keep.has(10000)).toBe(true);
+    expect(sub.keep.has(10000 + chainLen - 1)).toBe(true);
+    for (let i = 0; i <= chainLen; i++) expect(sub.keep.has(5000 + i)).toBe(false);
+    for (let i = 0; i < chainLen; i++) expect(sub.keep.has(20000 + i)).toBe(false);
+    expect(sub.rewritten.get(10000)).toContain('(#1000),#1001');
+    expect(sub.rewritten.get(10000 + chainLen - 1)).toContain(`(#${1000 + chainLen - 1}),#${1000 + chainLen}`);
+    expectNoDanglingRefs(serializeSubset(sub, p));
   });
 });
 

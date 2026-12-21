@@ -58,6 +58,8 @@ export interface GeometryStreamStateContext {
   /** The pool armed the global instance plan for this load (exact kernel). */
   globalPlanArmed(): boolean;
   streamingFileOoc: boolean;
+  /** Keep meshes/shards in JS for federated finalize or cache writes; defaults to `!streamingFileOoc`. */
+  retainForFinalizeOrCache?: boolean;
   textureBitmaps: TextureBitmapStore | null;
   earlyScout: EarlyGeometryScout | null;
   firstPaint: FirstPaintMarks;
@@ -73,7 +75,7 @@ export class GeometryStreamState {
   // Use adaptive processing: sync for small files, streaming for large files
   estimatedTotal = 0;
   totalMeshes = 0;
-  readonly retainForFinalizeOrCache: boolean; // a streamed load (primary, never cached) keeps no mesh or shard copies
+  readonly retainForFinalizeOrCache: boolean; // non-cacheable primary loads keep no duplicate mesh or shard copies
   readonly allMeshes: MeshData[] = []; // Collect all meshes for finalize, the cache write and load stats
   seenMeshCount = 0; seenVertexCount = 0; seenTriangleCount = 0;
   hasTexturedMeshes = false;
@@ -120,7 +122,7 @@ export class GeometryStreamState {
 
   constructor(ctx: GeometryStreamStateContext) {
     this.ctx = ctx;
-    this.retainForFinalizeOrCache = !ctx.streamingFileOoc;
+    this.retainForFinalizeOrCache = ctx.retainForFinalizeOrCache ?? !ctx.streamingFileOoc;
     if (ctx.targetKind === 'primary' && !ctx.earlyScout?.isProvisionalActive()) ctx.setGeometryResult(null);
     this.renderIntervalMs = getRenderIntervalMs(ctx.fileSizeMB);
   }

@@ -24,6 +24,7 @@ import { slotRef } from './schema-converter-structural-source.js';
 import { skipStepTrivia } from './step-slot-grammar.js';
 import { skipStepComment } from './step-comment-skip.js';
 import { spatialAncestors } from './step-subset-spatial-ancestors.js';
+import { ATTACHMENT_RELATIONS, expandAttachmentTargets, parseAttachmentCandidate, type AttachmentCandidate } from './step-subset-attachments.js';
 import { resolveStoreyArgument, storeyMembers } from './step-subset-storey.js';
 
 export { SubsetSelectionError } from './step-subset-relations.js';
@@ -202,7 +203,7 @@ export function resolveToId(token: string, parsed: ParsedStep): number {
  * An id NAMED but never DEFINED is not added, or a rewritten SET would emit
  * it as a dangling `#id` (#4128).
  */
-export function forwardClosure(seeds: Iterable<number>, parsed: ParsedStep, into: Set<number>): void {
+export function forwardClosure(seeds: Iterable<number>, parsed: ParsedStep, into: Set<number>, added?: number[]): void {
   const stack = [...seeds];
   while (stack.length) {
     const id = stack.pop()!;
@@ -210,6 +211,7 @@ export function forwardClosure(seeds: Iterable<number>, parsed: ParsedStep, into
     const rec = parsed.instances.get(id);
     if (!rec) continue;
     into.add(id);
+    if (added) added.push(id);
     for (const ref of refsOutsideStrings(rec.body)) {
       if (!into.has(ref)) stack.push(ref);
     }
@@ -271,7 +273,19 @@ export function buildSubset(seedProducts: Set<number>, parsed: ParsedStep): Subs
   }
   forwardClosure(rootSeeds, parsed, keep);
 
-  // Spatial relationships that connect kept products into the tree, each
+  // Defining/associating relations (materials, property/quantity sets, types,
+  // classifications, etc.) attach metadata to kept objects via inverse SETs.
+  const attachments: AttachmentCandidate[] = [];
+  for (const inst of parsed.instances.values()) {
+    if (!Object.hasOwn(ATTACHMENT_RELATIONS, inst.type)) continue;
+    const args = splitTopLevelArgs(inst.body);
+    if (!args || args.length !== STRUCTURE_RELATION_ATTRS) continue;
+    const candidate = parseAttachmentCandidate(inst, args, parsed.instances, refsOutsideStrings);
+    if (candidate) attachments.push(candidate);
+  }
+  expandAttachmentTargets(attachments, parsed.instances, keep, (ids, added) => forwardClosure(ids, parsed, keep, added));
+
+  // Spatial and attachment relationships that connect kept objects, each
   // relation's member SET filtered down to the kept ids rather than the whole
   // relation being dropped. `step-subset-relations.ts` owns that rule and the
   // no-dangling-reference invariant it preserves.

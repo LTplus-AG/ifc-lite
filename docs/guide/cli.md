@@ -625,7 +625,9 @@ ifc-lite extract-entities model.ifc --detect --report --json
 ifc-lite extract-entities model.ifc --type IfcStair --out stairs.ifc --view
 ```
 
-Selectors are unioned. The output carries each selected product's full forward reference closure plus the shared context roots (IfcProject, units, geometric contexts, and the backward closure of the selection's spatial-ancestor chain — only the spatial structures the selection actually sits under, not every spatial-structure instance in the model), spatial-containment relations, and each kept host's openings and fillers (IfcRelVoidsElement / IfcRelFillsElement), so the subset parses and renders on its own.
+Selectors are combined. The standalone IFC includes the selected products, their referenced records, project context, spatial ancestors, openings and fillers. It retains materials, property and quantity sets, types, templates, classifications, documents, libraries and approvals. Shared relationships list only retained objects.
+
+> **Review the file before sharing.** Extraction can retain identifying information in shared definitions, spatial ancestors, hosted elements, owner histories and the STEP header. Use `ifc-lite anonymize` to remove identifying data and inspect the result.
 
 **Flags:**
 

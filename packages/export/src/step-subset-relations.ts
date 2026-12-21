@@ -68,6 +68,7 @@ import { stepStringLiteralEnd } from '@ifc-lite/encoding';
 import { skipStepComment, withoutComments } from './step-comment-skip.js';
 import { splitStepListBody, unwrapStepListSlot } from './step-argument-parser.js';
 import { slotRef } from './schema-converter-structural-source.js';
+import { ATTACHMENT_RELATIONS, parseRelatingRefs } from './step-subset-attachments.js';
 
 /**
  * A selector that cannot be satisfied: `not-found` when it names nothing in the
@@ -150,6 +151,7 @@ export const STRUCTURE_RELATIONS: Record<string, [number, number]> = {
 const SUBSET_RELATIONS: Record<string, [number, number]> = {
   ...STRUCTURE_RELATIONS,
   IFCRELNESTS: STRUCTURE_RELATIONS.IFCRELAGGREGATES,
+  ...ATTACHMENT_RELATIONS,
 };
 
 /**
@@ -223,11 +225,11 @@ function relationLine(
     memberIds.push(ref);
   }
 
-  // The relating parent must be a real, kept reference. The `every reference
-  // outside the member list is kept` loop below would pass VACUOUSLY on a `$` here,
-  // emitting a containment with no parent.
-  const relating = slotRef(args[relatingIdx]);
-  if (relating === null || !keep.has(relating)) return null;
+  // The relating parent/definition must be real, kept reference(s). The `every
+  // reference outside the member list is kept` loop below would pass VACUOUSLY
+  // on a `$` here, emitting a relation with no target.
+  const relating = parseRelatingRefs(inst.type, args[relatingIdx]);
+  if (relating === null || !relating.every((id) => keep.has(id))) return null;
 
   const kept = memberIds.filter((id) => keep.has(id));
   if (kept.length === 0) return null;

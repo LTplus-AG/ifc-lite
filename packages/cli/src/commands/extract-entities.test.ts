@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { GeometryProcessor } from '@ifc-lite/geometry';
 import { createMCPServer, fullScope, InMemoryModelRegistry, InProcessTransport, loadIfcModel } from '@ifc-lite/mcp';
 import { scoreTriage, extractEntitiesCommand } from './extract-entities.js';
+import { buildCommandHelp, buildHelp } from '../help.js';
 
 // The subset engine itself (parseStep, buildSubset, ...) is tested next to it in
 // packages/export/src/step-subset.test.ts. These cases drive the command.
@@ -499,4 +500,225 @@ describe('extract-entities --detect --report --json: --top', () => {
     expect(baseline.length).toBeGreaterThan(1);
     expect(withTopOne).toEqual(baseline.slice(0, 1));
   }, 30_000);
+});
+
+const TWO_STOREY_SPLIT_MODEL = [
+  'ISO-10303-21;',
+  'HEADER;',
+  "FILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');",
+  "FILE_NAME('two-storey.ifc','2026-12-21T00:00:00',(''),(''),'','','');",
+  "FILE_SCHEMA(('IFC4'));",
+  'ENDSEC;',
+  'DATA;',
+  "#1=IFCPROJECT('0000000000000000000001',$,'Proj',$,$,$,$,(#4),#5);",
+  '#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);',
+  '#5=IFCUNITASSIGNMENT((#2));',
+  '#3=IFCCARTESIANPOINT((0.,0.,0.));',
+  '#6=IFCAXIS2PLACEMENT3D(#3,$,$);',
+  "#4=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#6,$);",
+  '#10=IFCLOCALPLACEMENT($,#6);',
+  "#11=IFCSITE('0000000000000000000011',$,'Site',$,$,#10,$,$,.ELEMENT.,$,$,$,$,$);",
+  "#12=IFCBUILDING('0000000000000000000012',$,'Bldg',$,$,#10,$,$,.ELEMENT.,$,$,$);",
+  "#13=IFCBUILDINGSTOREY('0000000000000000000013',$,'Ground Floor',$,$,#10,$,$,.ELEMENT.,0.);",
+  "#14=IFCBUILDINGSTOREY('0000000000000000000014',$,'Level 1',$,$,#10,$,$,.ELEMENT.,3.5);",
+  "#20=IFCRELAGGREGATES('0000000000000000000020',$,$,$,#1,(#11));",
+  "#21=IFCRELAGGREGATES('0000000000000000000021',$,$,$,#11,(#12));",
+  "#22=IFCRELAGGREGATES('0000000000000000000022',$,$,$,#12,(#13,#14));",
+  "#70=IFCMATERIAL('SharedConcrete',$,'Concrete');",
+  "#71=IFCMATERIAL('TypeBrick',$,'Masonry');",
+  '#72=IFCMATERIALLAYER(#71,0.2,$,$,$,$,$);',
+  "#73=IFCMATERIALLAYERSET((#72),'WallLayers',$);",
+  "#74=IFCWALLTYPE('0000000000000000000074',$,'WallTypeA',$,$,(#76),$,$,$,.SOLIDWALL.);",
+  "#76=IFCPROPERTYSET('0000000000000000000076',$,'Pset_WallTypeCommon',$,(#77));",
+  "#77=IFCPROPERTYSINGLEVALUE('AcousticRating',$,IFCLABEL('50dB'),$);",
+  "#78=IFCRELASSOCIATESMATERIAL('0000000000000000000078',$,$,$,(#74),#73);",
+  "#79=IFCRELDEFINESBYTYPE('0000000000000000000079',$,$,$,(#101,#111),#74);",
+  "#101=IFCWALL('0000000000000000000101',$,'Wall_G1',$,$,#10,$,$,.SOLIDWALL.);",
+  "#102=IFCOPENINGELEMENT('0000000000000000000102',$,'Op_G1',$,$,#10,$,$,.OPENING.);",
+  "#103=IFCDOOR('0000000000000000000103',$,'Door_G1',$,$,#10,$,$,2.1,0.9,.DOOR.,.SINGLE_SWING_LEFT.,$);",
+  "#104=IFCWALL('0000000000000000000104',$,'Wall_G2',$,$,#10,$,$,.SOLIDWALL.);",
+  "#105=IFCRELVOIDSELEMENT('0000000000000000000105',$,$,$,#101,#102);",
+  "#106=IFCRELFILLSELEMENT('0000000000000000000106',$,$,$,#102,#103);",
+  "#107=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('2HR'),$);",
+  "#108=IFCPROPERTYSET('0000000000000000000108',$,'Pset_WallCommon',$,(#107));",
+  "#109=IFCRELDEFINESBYPROPERTIES('0000000000000000000109',$,$,$,(#101,#104),#108);",
+  "#130=IFCPROPERTYSINGLEVALUE('FireExit',$,IFCLABEL('true'),$);",
+  "#131=IFCPROPERTYSET('0000000000000000000131',$,'Pset_DoorCommon',$,(#130));",
+  "#132=IFCRELDEFINESBYPROPERTIES('0000000000000000000132',$,$,$,(#103),#131);",
+  "#140=IFCPROPERTYSINGLEVALUE('UnitCost',$,IFCLABEL('SecretG2Only'),$);",
+  "#141=IFCPROPERTYSET('0000000000000000000141',$,'Pset_SiblingPrivate',$,(#140));",
+  "#142=IFCRELDEFINESBYPROPERTIES('0000000000000000000142',$,$,$,(#104),#141);",
+  "#143=IFCMATERIAL('SecretWoodG2',$,'Timber');",
+  "#144=IFCRELASSOCIATESMATERIAL('0000000000000000000144',$,$,$,(#104),#143);",
+  "#145=IFCOPENINGELEMENT('0000000000000000000145',$,'Op_G2',$,$,#10,$,$,.OPENING.);",
+  "#146=IFCWINDOW('0000000000000000000146',$,'Win_G2',$,$,#10,$,$,1.2,1.0,.WINDOW.,.SINGLE_PANEL.,$);",
+  "#147=IFCRELVOIDSELEMENT('0000000000000000000147',$,$,$,#104,#145);",
+  "#148=IFCRELFILLSELEMENT('0000000000000000000148',$,$,$,#145,#146);",
+  "#201=IFCRELCONTAINEDINSPATIALSTRUCTURE('0000000000000000000201',$,$,$,(#101,#103,#104,#146),#13);",
+  "#111=IFCWALL('0000000000000000000111',$,'Wall_L1',$,$,#10,$,$,.SOLIDWALL.);",
+  "#112=IFCOPENINGELEMENT('0000000000000000000112',$,'Op_L1',$,$,#10,$,$,.OPENING.);",
+  "#113=IFCWINDOW('0000000000000000000113',$,'Win_L1',$,$,#10,$,$,1.2,1.0,.WINDOW.,.SINGLE_PANEL.,$);",
+  "#114=IFCSPACE('0000000000000000000114',$,'Room_101',$,$,#10,$,$,.ELEMENT.,.INTERNAL.,$);",
+  "#115=IFCRELVOIDSELEMENT('0000000000000000000115',$,$,$,#111,#112);",
+  "#116=IFCRELFILLSELEMENT('0000000000000000000116',$,$,$,#112,#113);",
+  "#150=IFCPROPERTYSINGLEVALUE('TenantCode',$,IFCLABEL('SecretL1Only'),$);",
+  "#151=IFCPROPERTYSET('0000000000000000000151',$,'Pset_Level1Private',$,(#150));",
+  "#152=IFCRELDEFINESBYPROPERTIES('0000000000000000000152',$,$,$,(#111),#151);",
+  "#202=IFCRELCONTAINEDINSPATIALSTRUCTURE('0000000000000000000202',$,$,$,(#111,#113),#14);",
+  "#203=IFCRELAGGREGATES('0000000000000000000203',$,$,$,#14,(#114));",
+  "#75=IFCRELASSOCIATESMATERIAL('0000000000000000000075',$,$,$,(#101,#111),#70);",
+  "#160=IFCPROPERTYSINGLEVALUE('ClientCode',$,IFCLABEL('AcmeInternal'),$);",
+  "#161=IFCPROPERTYSET('0000000000000000000161',$,'Pset_BuildingMeta',$,(#160));",
+  "#162=IFCRELDEFINESBYPROPERTIES('0000000000000000000162',$,$,$,(#12),#161);",
+  "#170=IFCPROPERTYSINGLEVALUE('StoreyNote',$,IFCLABEL('GroundOnly'),$);",
+  "#171=IFCPROPERTYSET('0000000000000000000171',$,'Pset_StoreyG',$,(#170));",
+  "#172=IFCRELDEFINESBYPROPERTIES('0000000000000000000172',$,$,$,(#13),#171);",
+  "#173=IFCPROPERTYSINGLEVALUE('StoreyNote',$,IFCLABEL('Level1Only'),$);",
+  "#174=IFCPROPERTYSET('0000000000000000000174',$,'Pset_StoreyL1',$,(#173));",
+  "#175=IFCRELDEFINESBYPROPERTIES('0000000000000000000175',$,$,$,(#14),#174);",
+  'ENDSEC;',
+  'END-ISO-10303-21;',
+  '',
+].join('\n');
+
+function expectNoDanglingStepRefs(text: string): void {
+  const data = text
+    .slice(text.indexOf('DATA;'))
+    .split('ENDSEC;')[0]
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/'(?:[^']|'')*'/g, "''");
+  const definitions = new Set(Array.from(data.matchAll(/^#(\d+)\s*=/gm), ([, id]) => Number(id)));
+  expect(definitions.size).toBeGreaterThan(0);
+  for (const [, id] of data.matchAll(/#(\d+)/g)) {
+    expect(definitions.has(Number(id)), `dangling #${id}`).toBe(true);
+  }
+}
+
+describe('extract-entities two-storey split, sibling isolation, and contract help', () => {
+  it('splits a two-storey model preserving materials, property sets, and openings with identical CLI and MCP output', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'ifc-extract-two-storey-'));
+    try {
+      const src = join(dir, 'two-storey.ifc');
+      await writeFile(src, TWO_STOREY_SPLIT_MODEL, 'latin1');
+
+      const model = await loadIfcModel(src);
+      const registry = new InMemoryModelRegistry();
+      registry.add(model);
+      const transport = new InProcessTransport();
+      try {
+        await transport.connect(createMCPServer({ registry, scope: fullScope(), config: { allowedPaths: [dir] } }));
+        await transport.send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {
+          protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'storey split', version: '1' },
+        } });
+
+        const gfCli = join(dir, 'gf-cli.ifc');
+        const gfMcp = join(dir, 'gf-mcp.ifc');
+        const l1Cli = join(dir, 'l1-cli.ifc');
+        const l1Mcp = join(dir, 'l1-mcp.ifc');
+        await extractEntitiesCommand([src, '--storey', 'Ground Floor', '--out', gfCli]);
+        await extractEntitiesCommand([src, '--storey', 'Level 1', '--out', l1Cli]);
+        await transport.send({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: {
+          name: 'model_extract', arguments: { storeys: ['Ground Floor'], file_path: gfMcp },
+        } });
+        await transport.send({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: {
+          name: 'model_extract', arguments: { storeys: ['Level 1'], file_path: l1Mcp },
+        } });
+
+        const gfText = await readFile(gfCli, 'latin1');
+        const l1Text = await readFile(l1Cli, 'latin1');
+        expect(await readFile(gfMcp, 'latin1')).toBe(gfText);
+        expect(await readFile(l1Mcp, 'latin1')).toBe(l1Text);
+        expectNoDanglingStepRefs(gfText);
+        expectNoDanglingStepRefs(l1Text);
+
+        expect(gfText).toContain("#75=IFCRELASSOCIATESMATERIAL('0000000000000000000075',$,$,$,(#101),#70);");
+        expect(gfText).toContain("#79=IFCRELDEFINESBYTYPE('0000000000000000000079',$,$,$,(#101),#74);");
+        expect(gfText).toContain("#71=IFCMATERIAL('TypeBrick'");
+        expect(gfText).not.toContain('SecretL1Only');
+        expect(gfText).not.toContain('Pset_StoreyL1');
+
+        expect(l1Text).toContain("#75=IFCRELASSOCIATESMATERIAL('0000000000000000000075',$,$,$,(#111),#70);");
+        expect(l1Text).toContain("#79=IFCRELDEFINESBYTYPE('0000000000000000000079',$,$,$,(#111),#74);");
+        expect(l1Text).toContain("#71=IFCMATERIAL('TypeBrick'");
+        expect(l1Text).not.toContain('SecretG2Only');
+        expect(l1Text).not.toContain('SecretWoodG2');
+        expect(l1Text).not.toContain('Pset_WallCommon');
+        expect(l1Text).not.toContain('Pset_StoreyG');
+
+        const gfLoaded = await loadIfcModel(gfCli, { modelId: 'gf' });
+        try {
+          expect(gfLoaded.bim.storeys().map((s) => s.name)).toEqual(['Ground Floor']);
+          expect(gfLoaded.bim.query().byType('IfcOpeningElement').toArray().map((e) => e.ref.expressId).sort((a, b) => a - b)).toEqual([102, 145]);
+          expect(gfLoaded.bim.query().byType('IfcDoor').toArray().map((e) => e.ref.expressId)).toEqual([103]);
+          expect(gfLoaded.bim.query().byType('IfcSpace').toArray()).toHaveLength(0);
+          expect(gfLoaded.bim.materials({ modelId: 'gf', expressId: 101 })?.name).toBe('SharedConcrete');
+          expect(gfLoaded.bim.materials({ modelId: 'gf', expressId: 104 })?.name).toBe('SecretWoodG2');
+          expect(gfLoaded.bim.property({ modelId: 'gf', expressId: 101 }, 'Pset_WallCommon', 'FireRating')).toBe('2HR');
+          expect(gfLoaded.bim.property({ modelId: 'gf', expressId: 103 }, 'Pset_DoorCommon', 'FireExit')).toBe('true');
+          expect(gfLoaded.bim.property({ modelId: 'gf', expressId: 13 }, 'Pset_StoreyG', 'StoreyNote')).toBe('GroundOnly');
+        } finally {
+          gfLoaded.backend.dispose();
+        }
+
+        const l1Loaded = await loadIfcModel(l1Cli, { modelId: 'l1' });
+        try {
+          expect(l1Loaded.bim.storeys().map((s) => s.name)).toEqual(['Level 1']);
+          expect(l1Loaded.bim.query().byType('IfcOpeningElement').toArray().map((e) => e.ref.expressId)).toEqual([112]);
+          expect(l1Loaded.bim.query().byType('IfcWindow').toArray().map((e) => e.ref.expressId)).toEqual([113]);
+          expect(l1Loaded.bim.query().byType('IfcSpace').toArray().map((e) => e.ref.expressId)).toEqual([114]);
+          expect(l1Loaded.bim.materials({ modelId: 'l1', expressId: 111 })?.name).toBe('SharedConcrete');
+          expect(l1Loaded.bim.property({ modelId: 'l1', expressId: 111 }, 'Pset_Level1Private', 'TenantCode')).toBe('SecretL1Only');
+          expect(l1Loaded.bim.property({ modelId: 'l1', expressId: 14 }, 'Pset_StoreyL1', 'StoreyNote')).toBe('Level1Only');
+        } finally {
+          l1Loaded.backend.dispose();
+        }
+      } finally {
+        transport.close();
+        model.backend.dispose();
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('honors explicit --product selection and default --type filtering without disclosing unselected sibling property data', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'ifc-extract-sibling-guard-'));
+    try {
+      const src = join(dir, 'two-storey.ifc');
+      const oneWall = join(dir, 'wall-g1.ifc');
+      const windowsOnly = join(dir, 'windows.ifc');
+      await writeFile(src, TWO_STOREY_SPLIT_MODEL, 'latin1');
+
+      await extractEntitiesCommand([src, '--product', '#101', '--out', oneWall]);
+      const wallText = await readFile(oneWall, 'latin1');
+      expectNoDanglingStepRefs(wallText);
+      expect(wallText).toContain("#109=IFCRELDEFINESBYPROPERTIES('0000000000000000000109',$,$,$,(#101),#108);");
+      expect(wallText).toContain("#75=IFCRELASSOCIATESMATERIAL('0000000000000000000075',$,$,$,(#101),#70);");
+      expect(wallText).toContain("#131=IFCPROPERTYSET('0000000000000000000131',$,'Pset_DoorCommon'");
+      expect(wallText).toContain("Pset_BuildingMeta");
+      // Unselected same-storey sibling Wall_G2 (#104) and Level 1 (#111) private data stay out.
+      for (const excluded of ['#104=', '#140=', '#141=', 'SecretG2Only', 'SecretWoodG2', '#145=', '#146=', '#111=', 'SecretL1Only', 'Pset_StoreyL1']) {
+        expect(wallText).not.toContain(excluded);
+      }
+
+      await extractEntitiesCommand([src, '--type', 'IfcWindow', '--out', windowsOnly]);
+      const winText = await readFile(windowsOnly, 'latin1');
+      expectNoDanglingStepRefs(winText);
+      expect(winText).toContain('#146=IFCWINDOW');
+      expect(winText).toContain('#113=IFCWINDOW');
+      for (const excluded of ['#101=', '#104=', '#111=', '#103=', 'Pset_WallCommon', 'SecretG2Only', 'SecretL1Only', 'SharedConcrete']) {
+        expect(winText).not.toContain(excluded);
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('documents preserved attached metadata and non-redaction in CLI help', () => {
+    const globalHelp = buildHelp('test');
+    const cmdHelp = buildCommandHelp('test', 'extract-entities') ?? '';
+    expect(globalHelp).toContain('--type T');
+    expect(cmdHelp).toContain('Preserves attached materials, property sets');
+    expect(cmdHelp).toMatch(/not redaction.*anonymize/i);
+  });
 });

@@ -34,6 +34,7 @@ import type { FederatedCompositionResult } from './federated-composition.js';
 import type { LayerStack } from './layer-stack.js';
 import type { AttributeOpinions } from './opinions.js';
 import { embeddedDefinitionReader } from './param/embedded-definitions.js';
+import type { ParamDiagnostic } from './param/evaluator.js';
 import { evaluateOccurrences } from './param/evaluate-occurrences.js';
 
 /**
@@ -63,9 +64,18 @@ export async function finalizeIfcx(
 
   // Phase 5: Extract geometry
   options.onProgress?.({ phase: 'geometry', percent: 0 });
-  const pending = evaluateOccurrences(composed, pathToId, options, getDefinition);
+  const paramDiagnostics: ParamDiagnostic[] = [];
+  const invalidBakePaths = new Set<string>();
+  const pending = evaluateOccurrences(composed, pathToId, {
+    ...options,
+    onParamDiagnostic: diagnostic => {
+      paramDiagnostics.push(diagnostic);
+      if (diagnostic.status === 'invalid' && diagnostic.code === 'outputDigest') invalidBakePaths.add(diagnostic.path);
+      options.onParamDiagnostic?.(diagnostic);
+    },
+  }, getDefinition);
   const evaluated = pending ? await pending : undefined;
-  const { meshes, pointClouds } = extractImportedScene(composed, pathToId, evaluated);
+  const { meshes, displayOnlyMeshes, pointClouds } = extractImportedScene(composed, pathToId, evaluated, invalidBakePaths);
   options.onProgress?.({ phase: 'geometry', percent: 100 });
 
   // Phase 6: Build hierarchy
@@ -92,6 +102,8 @@ export async function finalizeIfcx(
     spatialHierarchy,
     strings,
     meshes,
+    ...(displayOnlyMeshes.length ? { displayOnlyMeshes } : {}),
+    ...(paramDiagnostics.length > 0 ? { paramDiagnostics } : {}),
     pointClouds,
     pathToId,
     idToPath,

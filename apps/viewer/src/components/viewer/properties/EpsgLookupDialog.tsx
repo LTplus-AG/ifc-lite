@@ -10,8 +10,9 @@
  */
 
 import { useState, useCallback, useRef, useEffect } from 'react';
-import { Search, Globe } from 'lucide-react';
+import { PlacementCities, type PlacementCity } from './PlacementCities';
 import { PlainButton } from '@/components/ui/plain-button';
+import { Search, Globe } from 'lucide-react';
 import { Spinner } from '@/components/ui/spinner';
 import { searchViewerEpsg } from './epsg-search';
 import {
@@ -36,8 +37,9 @@ export type { EpsgResult } from './epsg-lookup-results';
 interface EpsgLookupDialogProps {
   onSelect: (result: EpsgResult) => void;
   children?: React.ReactNode;
+  onCity?: (city: PlacementCity) => void;
 }
-export function EpsgLookupDialog({ onSelect, children }: EpsgLookupDialogProps) {
+export function EpsgLookupDialog({ onSelect, children, onCity }: EpsgLookupDialogProps) {
   const focusSearch = useCallback((node: HTMLInputElement | null) => { node?.focus(); }, []);
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
@@ -104,6 +106,7 @@ export function EpsgLookupDialog({ onSelect, children }: EpsgLookupDialogProps) 
     abortRef.current = null;
     setLoading(false);
     setErrorKey(null);
+    setResults([]);
     setQuery(value);
     if (debounceRef.current) clearTimeout(debounceRef.current);
     debounceRef.current = setTimeout(() => search(value), 250);
@@ -145,6 +148,7 @@ export function EpsgLookupDialog({ onSelect, children }: EpsgLookupDialogProps) 
     };
   }, []);
 
+  const eligible = onCity ? results.filter(result => result.kind === 'Projected') : results;
   return (
     <Dialog
       open={open}
@@ -161,21 +165,21 @@ export function EpsgLookupDialog({ onSelect, children }: EpsgLookupDialogProps) 
           </Button>
         )}
       </DialogTrigger>
-      <DialogContent className="max-w-sm gap-0 p-0 overflow-hidden" hideCloseButton>
+      <DialogContent className="group max-w-md gap-0 p-0">
         <DialogHeader className="px-4 pt-4 pb-3">
           <DialogTitle className="flex items-center gap-2 text-sm">
             <Globe className="h-4 w-4 text-muted-foreground" />
-            {t('properties.epsgLookup.title')}
+            {t(onCity ? 'properties.georef.placeModel' : 'properties.epsgLookup.title')}
           </DialogTitle>
           <DialogDescription className="text-xs text-muted-foreground">
-            {t('properties.epsgLookup.description')}
+            {t(onCity ? 'properties.georef.placeHelp' : 'properties.epsgLookup.description')}
           </DialogDescription>
         </DialogHeader>
 
         <div className="px-4 pb-3">
           <Input
             ref={focusSearch}
-            placeholder={t('properties.epsgLookup.searchPlaceholder')} aria-label={t('properties.epsgLookup.searchInputLabel')}
+            placeholder={t(onCity ? 'properties.georef.searchCity' : 'properties.epsgLookup.searchPlaceholder')} aria-label={t(onCity ? 'properties.georef.searchCity' : 'properties.epsgLookup.searchInputLabel')}
             value={query}
             onChange={handleInputChange}
             leftIcon={loading ? <Spinner size="sm" /> : <Search className="h-3.5 w-3.5" />}
@@ -183,11 +187,19 @@ export function EpsgLookupDialog({ onSelect, children }: EpsgLookupDialogProps) 
           />
         </div>
 
-        <EpsgLookupError errorKey={errorKey} />
+        {onCity && (
+          <div className="px-4 has-[ul]:pb-3">
+            <PlacementCities query={query} onPick={city => { onCity(city); setOpen(false); resetSearchState(); }} />
+          </div>
+        )}
+        {onCity && results.length > 0 && !eligible.length && (
+          <output className="block px-4 pb-3 text-xs text-muted-foreground">{t('properties.georef.projectedOnly')}</output>
+        )}
+        <div className="group-has-[ul]:hidden"><EpsgLookupError errorKey={errorKey} /></div>
 
-        {results.length > 0 && (
+        {eligible.length > 0 && (
           <div className="border-t overflow-y-auto max-h-70">
-            {results.map((result) => (
+            {eligible.map((result) => (
               <PlainButton row
                 key={result.code}
                 className="px-4 py-2 hover:bg-muted/50 border-b border-border/50 last:border-b-0"

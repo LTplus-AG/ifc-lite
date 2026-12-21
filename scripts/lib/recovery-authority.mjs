@@ -20,10 +20,13 @@ assert.equal(digest(bytes), trainHash);
 export const train = JSON.parse(bytes);
 const main = 'refs/heads/main';
 const maintainer = { login: 'louistrue', id: 78563314 };
-// #14045 owns the version and server tag. The recovery landing follows #14100.
-const landingBase = '77673481c8441219a386a1fdfea6e6c8ccc861e3';
-const landingTree = 'd51e4fccc1674315d1b6015704f789af1525e616';
+// #14045 owns the version and server tag. #14145 owns the package bytes.
+export const packageHead = 'ddb1da6e8c6af63c79574c299dddcd3d74940921';
+export const packageTree = '20f0e2f2485e2ac461904f32669afb3047b4451c';
+const landingBase = 'fd810a175e4b40f3c9e766cdc54f45433bd8bf39';
+const landingTree = '85a44da1ab345db25b860a098bed59f7e07312c2';
 const updates = [
+  workflow,
   'RELEASE.md',
   'scripts/lib/recovery-artifacts.mjs',
   'scripts/lib/recovery-authority.mjs',
@@ -86,13 +89,17 @@ export function classify(env, inputs) {
   const version = JSON.parse(readFileSync('package.json', 'utf8')).version;
   const before = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, 'utf8')).before;
   assert.match(before, shaPattern);
-  if (before === landingBase || before === train.versionCommit) projection(env.GITHUB_SHA);
+  if (before === landingBase) {
+    projection(env.GITHUB_SHA, true);
+    assert.equal(version, train.root);
+    return 'inert';
+  }
   assert.equal(git('merge-base', train.versionCommit, 'HEAD'), train.versionCommit);
   return pushRoute(version, pendingChangesets(process.cwd()));
 }
 
 export function checkProjection({ parents, baseTree, versionTree, versionParents, ancestor,
-  changes, summary, pending, dirty, root, cargo, crates }) {
+  changes, summary, frozenAncestor, dirty, root, cargo, crates, landingPush = false }) {
   assert.equal(baseTree, landingTree);
   assert.equal(ancestor, train.versionCommit, 'version commit missing from landing base');
   assert.equal(versionTree, train.versionTree);
@@ -100,14 +107,17 @@ export function checkProjection({ parents, baseTree, versionTree, versionParents
   assert.deepEqual(parents, [landingBase], 'unexpected landing parent');
   assert.deepEqual(changes, updates.map(path => 'M\t' + path), 'unexpected recovery delta');
   assert.equal(summary, '', 'recovery files must retain their modes');
-  assert.deepEqual(pending, []);
+  assert.equal(frozenAncestor, packageHead);
   assert.equal(dirty, '');
   assert.equal(root, train.root);
   assert.equal(cargo, train.cargo);
-  assert.deepEqual(crates, train.cratesInOrder);
+  // Only the inert push runs from modern main. Recovery must use the frozen ten.
+  const expected = [...train.cratesInOrder];
+  if (landingPush) expected.splice(expected.indexOf('ifc-lite-wasm'), 0, 'ifc-lite-city-model');
+  assert.deepEqual(crates, expected);
 }
 
-function projection(head) {
+function projection(head, landingPush = false) {
   const history = ref => git('show', '-s', '--format=%H %T %P', ref).split(' ');
   const delta = flag => git('diff', '--no-renames', flag, landingBase, head, '--');
   checkProjection({
@@ -118,25 +128,31 @@ function projection(head) {
     versionParents: history(train.versionCommit).slice(2),
     changes: delta('--name-status').split('\n'),
     summary: delta('--summary'),
-    pending: pendingChangesets(process.cwd()),
+    frozenAncestor: git('merge-base', packageHead, landingBase),
     dirty: git('status', '--porcelain', '--untracked-files=normal'),
     root: JSON.parse(readFileSync('package.json', 'utf8')).version,
-    cargo: readWorkspaceVersion(process.cwd()), crates: CRATES,
+    cargo: readWorkspaceVersion(process.cwd()), crates: CRATES, landingPush,
   });
 }
 
-export function source(env, inputs, checkout = git, inspect = projection, target = readTarget) {
+function verifyPackageSource(checkout) {
+  assert.equal(checkout('rev-parse', 'HEAD'), packageHead, 'wrong package source');
+  assert.equal(checkout('rev-parse', 'HEAD^{tree}'), packageTree, 'wrong package tree');
+}
+
+export function source(env, inputs, checkout = git, inspect = projection, target = readTarget, pending = pendingChangesets) {
   const operation = dispatch(env, inputs);
   assert.ok(operation === 'review' || operation === 'execute');
-  const head = checkout('rev-parse', 'HEAD');
-  const tree = checkout('rev-parse', 'HEAD^{tree}');
-  assert.equal(head, inputs.target);
+  verifyPackageSource(checkout);
+  assert.deepEqual(pending(process.cwd()), [], 'changesets in frozen source');
+  const head = env.GITHUB_SHA;
+  const tree = checkout('rev-parse', head + '^{tree}');
   assert.equal(env.RECOVERY_TARGET, [head, tree, trainHash].join(':'), 'unreviewed source');
   inspect(head);
   const green = target({ ...env, REPO: repo });
   assert.equal(green.tip.sha, head, 'main moved from the reviewed head');
   assert.equal(green.sha, head, 'main gate is not green on this exact head');
-  return { head, tree, train: trainHash, versionCommit: train.versionCommit, phase: inputs.phase };
+  return { head, tree, packageHead, packageTree, train: trainHash, versionCommit: train.versionCommit, phase: inputs.phase };
 }
 
 export function checkArtifact(binding, inputs, run, artifact) {
@@ -189,7 +205,7 @@ function checkMaintainer(user) {
 
 export function verifyWindow(binding, inputs, run, approval, hold, queue, tip, now) {
   const unit = { ...binding, run, review: inputs.review_run, artifact: inputs.artifact_id, receipt: inputs.receipt };
-  const scope = binding.phase === 'bootstrap' ? 'five-only' : 'remaining-npm+crates+tags+releases';
+  const scope = binding.phase === 'bootstrap' ? 'four-only' : 'remaining-npm+crates+tags+releases';
   assert.deepEqual(approval, { ...unit, scope, expires: approval.expires }, 'execution not approved');
   assert.deepEqual(hold, { ...unit, mainHeld: true, since: hold.since, expires: hold.expires }, 'Central hold mismatch');
   for (const expires of [approval.expires, hold.expires]) {
@@ -229,6 +245,8 @@ export function authorize(env, inputs, binding) {
   const approval = JSON.parse(env.RECOVERY_APPROVAL);
   const hold = JSON.parse(env.RECOVERY_HOLD);
   const guard = windowGuard(() => {
+    verifyPackageSource(git);
+    assert.equal(git('status', '--porcelain'), '', 'dirty package source');
     const snapshot = JSON.parse(command('curl', ['--fail', '--silent', '--show-error', '--max-time', '15',
       '-H', 'Cache-Control: no-cache', 'https://queue-bot-prod.louis-6c5.workers.dev/status?format=json']));
     const tip = github('git/ref/heads/main').object.sha;

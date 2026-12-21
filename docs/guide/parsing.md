@@ -613,6 +613,14 @@ not match is `invalid`, also when the file does not hold its definition or
 another check could not finish. Baked geometry without a derived record is
 checked against its own marker, and is `invalid` on a node with a pin.
 
+The parse result exposes these reports in `paramDiagnostics`. When a stored
+bake fails its output digest check, the reader puts its meshes in
+`displayOnlyMeshes`. The viewer shows those meshes with a warning. The
+ordinary `meshes` array excludes them, so geometry analysis and model exports
+use only the remaining meshes. A bake reported as `unverified` retains its
+place in the ordinary mesh array. Layer publishing and collaboration layer
+merges keep the original layer and report the affected paths.
+
 Type nodes are not placed objects, so the reader does not draw their geometry.
 A type node is a node with an IFC type class (`IfcValveType`), a node that an
 occurrence inherits through the edge named after its class (`valveType` for

@@ -1,0 +1,11 @@
+diff --git a/apps/viewer/src/hooks/ingest/geometryStreamState.ts b/apps/viewer/src/hooks/ingest/geometryStreamState.ts
+--- a/apps/viewer/src/hooks/ingest/geometryStreamState.ts
++++ b/apps/viewer/src/hooks/ingest/geometryStreamState.ts
+@@ -240,6 +240,7 @@ export class GeometryStreamState {
+         if (firstPaint.appendMs === null) {
+           firstPaint.appendMs = trace.milestone('geometry.firstAppend');
+         }
++        this.publishedAuthoritativeBatch = true;
+         appendGeometryBatch(modelId, [], event.coordinateInfo);
+         this.markFirstVisibleGeometry();
+       }

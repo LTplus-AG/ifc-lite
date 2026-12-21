@@ -190,7 +190,7 @@ export const NO_MARKER_REQUIRED = new Map([
     'arguments, which the store action does not have.',
   ],
   [
-    'apps/viewer/src/hooks/useIfcLoader.ts',
+    'apps/viewer/src/hooks/ingest/geometryStreamState.ts',
     'Applies cumulativeColorUpdates accumulated DURING parsing/streaming -- colours the loader ' +
     'computed per mesh as the meshes themselves arrived, keyed by ids that by construction own a ' +
     'mesh. Nothing here originates from an entity a user or a host script named.',

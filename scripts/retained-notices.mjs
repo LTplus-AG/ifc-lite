@@ -44,7 +44,9 @@ export function verifyManifestIntegrity(manifest) {
   }
 }
 export function inventoryInputs(root) {
-  return JSON.parse(execFileSync('python3', [join(ROOT, 'scripts/retained-notice-inputs.py'), root], { encoding: 'utf8' }));
+  // The CLI prints the command error, which already includes the helper's stderr.
+  return JSON.parse(execFileSync('python3', [join(ROOT, 'scripts/retained-notice-inputs.py'), root],
+    { encoding: 'utf8', stdio: 'pipe' }));
 }
 export function applySupplemental(components, supplements) {
   for (const supplement of supplements) {
@@ -146,8 +148,14 @@ export function renderNotices(manifest, readText) {
 // validate its result before writing anything. Returns the generated outputs.
 function validateManifest(manifest, root, readText) {
   verifyManifestIntegrity(manifest);
-  if (canonical(manifest.inputs) !== canonical(inventoryInputs(root))) {
-    throw new Error('Retained notice inventory inputs changed; refresh against pinned SDK, toolchain and Cargo metadata');
+  const { cargoClosures, ...otherInputs } = inventoryInputs(root);
+  const { cargoClosures: previousCargo, ...previousOther } = manifest.inputs;
+  if (canonical(otherInputs) !== canonical(previousOther)) {
+    throw new Error('Retained notice inventory inputs changed. Run node scripts/retained-notices.mjs --refresh '
+      + '--sdk /absolute/pinned-usd-brep --emscripten /absolute/emsdk/upstream/emscripten');
+  }
+  if (canonical(cargoClosures) !== canonical(previousCargo)) {
+    throw new Error('Retained notice inventory inputs changed. Run node scripts/retained-notices.mjs --refresh --cargo-only');
   }
   for (const closure of Object.values(manifest.inputs.cargoClosures)) {
     for (const pkg of closure) {

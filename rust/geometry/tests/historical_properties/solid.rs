@@ -24,6 +24,42 @@ fn vector(data: &[f32], vertex: u32) -> Vector3<f64> {
 proptest! {
     #![proptest_config(super::config())]
 
+    // #7835: replacing the shallow bottom bulge with its chord would
+    // pinch this profile shut at the tip of the notch.
+    #[test]
+    fn simplified_profile_keeps_notch_clear_of_opposite_edge(
+        clearance_mm in 1u16..6,
+        samples in 12usize..20,
+    ) {
+        use ifc_lite_core::{EntityDecoder, IfcSchema};
+        use ifc_lite_geometry::{ProfileProcessor, TessellationQuality};
+
+        let gap = f64::from(clearance_mm) / 1000.0;
+        let outline = [
+            (0., 0.), (0., 1.), (0.1, 1.1), (0.2, 1.), (0.3, 1.1),
+            (0.4, 1.), (0.5, 0.), (0.6, 1.), (0.7, 1.1), (0.8, 1.),
+            (0.9, 1.1), (1., 1.), (1., 0.), (0.5, -gap), (0., 0.),
+        ];
+        let mut points = String::new();
+        for edge in outline.windows(2) {
+            let [(x, y), (u, v)] = [edge[0], edge[1]];
+            for i in 0..samples {
+                let t = i as f64 / samples as f64;
+                points.push_str(&format!("({:?},{:?}),", x + (u - x) * t, y + (v - y) * t));
+            }
+        }
+        let content = super::step_file("IFC4", &format!(
+            "#1=IFCCARTESIANPOINTLIST2D(({points}(0.,0.)));\n\
+             #2=IFCINDEXEDPOLYCURVE(#1,$,.F.);\n\
+             #3=IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,#2);"
+        ));
+        let mut decoder = EntityDecoder::new(&content);
+        let entity = decoder.decode_by_id(3).unwrap();
+        let profile = ProfileProcessor::new(IfcSchema::new())
+            .process(&entity, &mut decoder, TessellationQuality::Medium).unwrap();
+        prop_assert!(profile.outer.iter().any(|p| p.y < 0.0));
+    }
+
     // The diagonal of a concave quad must stay inside the boundary for every
     // ring start and either winding. Otherwise it covers more than the two
     // analytic triangles on either side of the interior diagonal.

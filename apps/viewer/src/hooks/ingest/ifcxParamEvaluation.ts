@@ -108,7 +108,12 @@ export async function withIfcxParamEvaluation<T>(
   if (!isCurrent()) return result;
   logDiagnostics(diagnostics.filter((d) => !isMatching(d)), (line) => console.warn(line));
   logDiagnostics(diagnostics.filter(isMatching), (line) => console.info(line));
+  const badBake = diagnostics.find(d => d.status === 'invalid' && d.code === 'outputDigest');
   const notified = diagnostics.filter(isNotified);
+  if (badBake) {
+    toast.info(`Stored geometry at ${badBake.path} did not match its bake digest. It is visible for inspection and excluded from geometry analysis and export.`);
+    return result;
+  }
   if (notified.length > 0) {
     const [first] = notified;
     const more = notified.length > 1 ? ` (+${notified.length - 1} more, see console)` : '';

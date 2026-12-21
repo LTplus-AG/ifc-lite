@@ -53,11 +53,12 @@ function findButtonByText(text: string): HTMLButtonElement | undefined {
 }
 
 async function searchAndSelect(ui: HTMLElement, query: string): Promise<void> {
+  const inputSelector = `input[placeholder="${resolve('properties.locationMap.searchPlaceholder')}"]`;
   const searchBtn = ui.querySelector<HTMLButtonElement>(`button[aria-label="${resolve('properties.locationMap.searchTooltip')}"]`);
   assert.ok(searchBtn, 'renders search toggle button in edit mode');
-  click(searchBtn);
+  if (!ui.querySelector(inputSelector)) click(searchBtn);
 
-  const searchInput = ui.querySelector<HTMLInputElement>(`input[placeholder="${resolve('properties.locationMap.searchPlaceholder')}"]`);
+  const searchInput = ui.querySelector<HTMLInputElement>(inputSelector);
   assert.ok(searchInput, 'renders search input after clicking search toggle');
   type(searchInput, query);
 
@@ -76,6 +77,28 @@ async function searchAndSelect(ui: HTMLElement, query: string): Promise<void> {
 }
 
 describe('LocationMap — editing, search, and picked position bar', () => {
+  it('offers place search immediately for a new CRS, even without WebGL (#14151)', async () => {
+    markMapWebglUnsupported('probe_no_context');
+    stubLocationApis();
+    const applied: PickedPosition[] = [];
+    const ui = render(
+      <LocationMap mapConversion={{ ...CONVERSION, eastings: 0, northings: 0 }}
+        projectedCRS={EPSG_32632} editable startPicking onApplyPosition={(pos) => applied.push(pos)} />,
+    );
+    assert.ok(ui.querySelector(`input[aria-label="${resolve('properties.locationMap.searchPlaceholder')}"]`));
+    assert.equal(ui.querySelector('a[href*="google.com/maps"]'), null, 'draft zero is never shown as an origin');
+
+    await searchAndSelect(ui, 'Zurich');
+    const label = resolve('properties.locationMap.applyToEastingsNorthingsHeight');
+    await waitFor(() => findButtonByText(label)?.disabled === false, 'the searched point can be applied');
+    const apply = findButtonByText(label);
+    assert.ok(apply);
+    assert.equal(applied.length, 0);
+    click(apply);
+    assert.equal(applied.length, 1);
+    assert.ok(applied[0].easting > 400_000 && applied[0].northing > 5_000_000);
+  });
+
   it('searches for a place, shows reprojected coordinates and elevation, and applies the rounded position', async () => {
     markMapWebglUnsupported('probe_no_context');
     stubLocationApis();

@@ -63,29 +63,10 @@ on:
         required: false
         default: false
 
-# One Release run at a time, and no push's run is cancelled unstarted (#5646).
-#
-# `queue: max` is load-bearing. Without it the group uses `queue: single`:
-# at most one run may be pending, and a newer push cancels the older PENDING
-# run (a running one is safe, `cancel-in-progress` defaults to false). main
-# takes several pushes an hour, so a run usually waits behind another one.
-# For an ordinary push that costs nothing. For a release commit it drops the
-# only run that takes the publish path, and the re-run that recovers a
-# partial publish is dropped the same way (both happened on 2026-09-24, see
-# #5646). `max` runs them FIFO with up to 100 pending; past that GitHub
-# cancels the NEW arrivals, not a run already waiting. The issue has the
-# measured queue depth, which stays far below 100.
-#
-# The nightly has a group of its own: it runs ~30 minutes once a day and must
-# not hold up the stable runs queued behind it. Overlapping a stable publish
-# is safe: the nightly publishes only `X.Y.Z-nightly-…` versions to the
-# `nightly` dist-tag, which the stable path never writes or reads (it
-# publishes plain versions to `latest`, and npm accepts each version once).
-# A release commit that lands mid-build moves main's tip, so the nightly's
-# check right before publishing skips rather than ship the older commit; only
-# a merge during the publish step itself (a few minutes) is not caught.
+# #13830. Route pushes independently. Review, execute and tags share a
+# protected recovery group. Reconcile pre-cutover writers before dispatch.
 concurrency:
-  group: ${{ github.workflow }}-${{ (github.event_name == 'push' || inputs.operation == 'review' || inputs.operation == 'execute') && github.ref || 'nightly' }}
+  group: ${{ github.event_name == 'push' && format('Release-route-{0}', github.run_id) || (inputs.operation == 'review' || inputs.operation == 'execute') && 'Release-protected-recovery' || 'Release-nightly' }}
   queue: max
 
 permissions:
@@ -151,6 +132,17 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
           lfs: false
+      - &freeze-recovery-source
+        name: Separate the reviewed workflow from the frozen package checkout
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          controller=$(mktemp -d "$RUNNER_TEMP/recovery.XXXXXXXX")
+          git archive ddb1da6e8c6af63c79574c299dddcd3d74940921 scripts | tar -x -C "$controller"
+          git archive "$GITHUB_SHA" scripts/lib/recovery-artifacts.mjs scripts/lib/recovery-authority.mjs scripts/release-recovery.mjs | tar -x -C "$controller"
+          git switch --detach ddb1da6e8c6af63c79574c299dddcd3d74940921
+          echo "RECOVERY_CONTROLLER=$controller" >> "$GITHUB_ENV"
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
@@ -160,7 +152,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RECOVERY_TARGET: ${{ vars.RECOVERY_TARGET }}
-        run: node scripts/release-recovery.mjs check
+        run: node "$RECOVERY_CONTROLLER/scripts/release-recovery.mjs" check
       - uses: ./.github/actions/setup-wasm-build
         with:
           cache-prefix: release-recovery
@@ -181,7 +173,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RECOVERY_TARGET: ${{ vars.RECOVERY_TARGET }}
           RECOVERY_EIGHT: ${{ vars.RECOVERY_EIGHT }}
-        run: node scripts/release-recovery.mjs review
+        run: node "$RECOVERY_CONTROLLER/scripts/release-recovery.mjs" review
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: review-${{ github.run_id }}-${{ inputs.phase }}
@@ -206,6 +198,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
           lfs: false
+      - *freeze-recovery-source
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
@@ -217,7 +210,7 @@ jobs:
           RECOVERY_TARGET: ${{ vars.RECOVERY_TARGET }}
           RECOVERY_APPROVAL: ${{ secrets.RECOVERY_APPROVAL }}
           RECOVERY_HOLD: ${{ secrets.RECOVERY_HOLD }}
-        run: node scripts/release-recovery.mjs check
+        run: node "$RECOVERY_CONTROLLER/scripts/release-recovery.mjs" check
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           artifact-ids: ${{ inputs.artifact_id }}
@@ -234,7 +227,7 @@ jobs:
           RECOVERY_HOLD: ${{ secrets.RECOVERY_HOLD }}
           RECOVERY_EIGHT: ${{ vars.RECOVERY_EIGHT }}
           NPM_CONFIG_PROVENANCE: 'true'
-        run: node scripts/release-recovery.mjs npm
+        run: node "$RECOVERY_CONTROLLER/scripts/release-recovery.mjs" npm
       # Bootstrap ends above, including on partial failure. No fallback job.
       - name: Verify the completed npm train
         if: inputs.phase == 'continue'
@@ -266,7 +259,7 @@ jobs:
           RECOVERY_EIGHT: ${{ vars.RECOVERY_EIGHT }}
           CARGO_REGISTRY_TOKEN: ${{ steps.crates-auth.outputs.token }}
           CRATES_TOKEN_MINTED_AT_MS: ${{ steps.minted.outputs.time }}
-        run: node scripts/release-recovery.mjs crates
+        run: node "$RECOVERY_CONTROLLER/scripts/release-recovery.mjs" crates
       - if: inputs.phase == 'continue'
         env:
           PUBLISH_OUTCOME: success
@@ -279,6 +272,8 @@ jobs:
     permissions:
       contents: read
     uses: ./.github/workflows/test-templates.yml
+    with:
+      frozen-recovery: true
 
   recovery-tags:
     needs: [recovery-execute, recovery-scaffolds]
@@ -297,6 +292,7 @@ jobs:
           token: ${{ secrets.RELEASE_PAT }}
           fetch-depth: 0
           lfs: false
+      - *freeze-recovery-source
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 24
@@ -316,12 +312,15 @@ jobs:
           RECOVERY_APPROVAL: ${{ secrets.RECOVERY_APPROVAL }}
           RECOVERY_HOLD: ${{ secrets.RECOVERY_HOLD }}
           RECOVERY_EIGHT: ${{ vars.RECOVERY_EIGHT }}
-        run: node scripts/release-recovery.mjs tags
+        run: node "$RECOVERY_CONTROLLER/scripts/release-recovery.mjs" tags
 
   release:
     needs: route
     name: Release
     if: github.event_name == 'push' && needs.route.outputs.mode == 'ordinary'
+    concurrency:
+      group: Release-stable-publish
+      queue: max
     runs-on: ubuntu-latest
     # This job holds a live crates.io token. Bound the whole publish attempt;
     # per-command release deadlines remain the tighter failure signal.

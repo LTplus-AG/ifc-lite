@@ -102,10 +102,19 @@ describe('TS STEP and merged target schema validation', () => {
       .export({ schema: 'IFC4X3_ADD2' }).content))).toBe("FILE_SCHEMA(('IFC4X3_ADD2'));");
   });
 
+  it('rejects competing IFCX target options before reading the document (#14370)', () => {
+    for (const schema of ['IFC4', 'IFC4_ADD2_TC1', 'IFC2X3'] as const) {
+      expect(() => exportIfcxToStep('invalid json', { schema, nativeSchema: 'IFC4' }))
+        .toThrow(/cannot specify both schema and nativeSchema/i);
+    }
+  });
+
   it('round-trips explicit IFC4X1 and IFC4X2 targets through preserved IFCX (#14370)', async () => {
     const source = readFileSync(sampleIfcx);
     for (const token of ['IFC4X1', 'IFC4X2', 'IFC4X2_ADD1'] as const) {
-      const native = exportIfcxToStep(source, { schema: token, nativeSchema: 'IFC4_ADD2_TC1' });
+      const native = exportIfcxToStep(source, { schema: token });
+      const fallback = exportIfcxToStep(source, { nativeSchema: token });
+      expect(parseSourceHeader(fallback.content)?.schemaIdentifiers[0]).toBe(token);
       expect(parseSourceHeader(native.content)?.schemaIdentifiers[0]).toBe(token);
       const store = await parseText(dec(native.content));
       const preserved = new Ifc5Exporter(store).export({ preserveStep: true, includeGeometry: false });

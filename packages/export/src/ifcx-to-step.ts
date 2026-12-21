@@ -40,7 +40,7 @@ export type StepTargetSchema = 'IFC2X3' | 'IFC4' | 'IFC4X3';
 export interface IfcxToStepOptions {
   /** Desired target STEP schema; defaults to the preserved STEP schema when STEP-backed. */
   schema?: StepTargetIdentifier<StepTargetSchema>;
-  /** IFC4 revision for native documents when schema is omitted. STEP-backed input retains its authored header. */
+  /** IFC4 revision for native documents only. Cannot be combined with schema. STEP-backed input retains its authored header. */
   nativeSchema?: StepTargetIdentifier<'IFC4'>;
   /** Override FILE_NAME timestamp when IFCX edits are reconciled onto STEP records. */
   timeStamp?: string;
@@ -154,6 +154,9 @@ export function exportIfcxToStep(
   const nativeFallback = validateStepTargetSchema(options.nativeSchema);
   if (nativeFallback && nativeFallback.family !== 'IFC4') {
     throw new Error('unsupported target schema for nativeSchema: expected IFC4 or an IFC4 revision');
+  }
+  if (requestedTarget && nativeFallback) {
+    throw new Error('Cannot specify both schema and nativeSchema. Choose one target option.');
   }
   const file = parseIfcxInput(input);
 

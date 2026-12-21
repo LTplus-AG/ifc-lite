@@ -868,6 +868,7 @@ For native IFCX, `exportIfcxToStep` creates an IFC4 header and accepts a
 revision such as `{ schema: 'IFC4_ADD2_TC1' }`. When converting a mix of
 native and STEP-backed documents, use `nativeSchema` with `schema` omitted
 to select the native IFC4 revision while preserving existing STEP headers.
+Supplying both options raises an error before the document is read.
 
 ### Visible-Only Export
 

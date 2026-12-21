@@ -68,6 +68,8 @@ interface SpatialSubtreeRelationships extends AggregationRelationships {
   childrenOf?: (containerId: number, parsed: readonly number[]) => number[];
   isNewStorey?: (containerId: number) => boolean;
   isNewSpace?: (containerId: number) => boolean;
+  /** Any spatial container created this session, which the parsed tree lacks. */
+  isNewContainer?: (containerId: number) => boolean;
 }
 
 /** Use the same model and edit session for containment and decomposition (#14246).
@@ -86,6 +88,7 @@ export function spatialSubtreeRelationships(
     childrenOf: effectiveSpatialChildren(store, view, relationships),
     isNewStorey: id => isNew(id, 'IFCBUILDINGSTOREY'),
     isNewSpace: id => isNew(id, 'IFCSPACE'),
+    isNewContainer: id => !view.isDeleted(id) && isSpatialStructureTypeName(normalizeIfcTypeName(view.getNewEntity(id)?.type ?? '')),
   };
 }
 
@@ -248,7 +251,7 @@ export function collectSpatialSubtreeElementsWithIfcSpace(
   if (!hierarchy?.project) return null;
 
   const startNode = findSpatialNode(hierarchy.project, expressId);
-  if (!startNode && !relationships?.isNewStorey?.(expressId)) return null;
+  if (!startNode && !relationships?.isNewContainer?.(expressId)) return null;
 
   const combined: number[] = [];
   const seen = new Set<number>();

@@ -1,0 +1,214 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * #14428: the hierarchy panel lists each storey under the container that holds
+ * it this session, and lists Buildings created this session. Every case also
+ * checks the panel against the collector behind the eye, isolation and basket.
+ */
+
+import '@/test/setup-dom.js';
+import assert from 'node:assert/strict';
+import { beforeEach, it } from 'node:test';
+import { IfcTypeEnum, type SpatialNode } from '@ifc-lite/data';
+import { MutablePropertyView } from '@ifc-lite/mutations';
+import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
+import { createVisibilityAdapter } from '@/sdk/adapters/visibility-adapter';
+import { useViewerStore } from '@/store';
+import { expandRefToElements } from '@/store/basketVisibleSet.refs';
+import { commitStoreyOp } from '@/store/slices/mutation-storey';
+import { fixtureModel, fixtureModels } from '@/test/store-fixture';
+import { FIXTURE_MODEL, guid } from '../anonymized-export/anonymized-export-fixture.test-support';
+import { effectiveSpatialProject } from './effectiveStoreyNodes';
+import { buildTreeData } from './treeDataBuilder';
+import { buildUnifiedStoreys } from './unifiedStoreys';
+
+// Fixture: Project 1 > Site 2 > Building 3 > Storeys 4 (wall 6) and 5 (walls 7, 17); #87 aggregates the storeys.
+const SITE = 2, BUILDING = 3, STOREY_1 = 4, STOREY_2 = 5, REL_STOREYS = 87, ANNEX = 89, MAX_ID = 90;
+const SOURCE = FIXTURE_MODEL.replace('ENDSEC;\nEND-ISO', `#${ANNEX}=IFCBUILDING('${guid(ANNEX)}',$,'Annex',$,$,$,$,$,.ELEMENT.,$,$,$);
+#90=IFCRELAGGREGATES('${guid(90)}',$,$,$,#${SITE},(#${ANNEX}));
+ENDSEC;\nEND-ISO`);
+
+let store: IfcDataStore;
+let view: MutablePropertyView;
+let nextGuid = 300;
+
+beforeEach(async () => {
+  store = await new IfcParser().parseColumnar(new TextEncoder().encode(SOURCE).buffer);
+  view = new MutablePropertyView(null, 'm');
+  view.setExpressIdWatermark(MAX_ID);
+  const { models } = fixtureModels({ ...fixtureModel('m'), ifcDataStore: store, maxExpressId: MAX_ID });
+  useViewerStore.setState({ models, mutationViews: new Map([['m', view]]), editEnabled: true, storeEditors: new Map(), undoStacks: new Map(), redoStacks: new Map() });
+});
+
+const aggregate = (parent: number, children: number[]) => view.createEntity('IfcRelAggregates',
+  [guid(nextGuid++), null, null, null, `#${parent}`, children.map(child => `#${child}`)]).expressId;
+const newBuilding = (Name = 'New building') => view.createEntity('IfcBuilding',
+  [guid(nextGuid++), null, Name, null, null, null, null, null, '.ELEMENT.', null, null, null]).expressId;
+const setStoreys = (storeys: number[]) => view.setPositionalAttribute(REL_STOREYS, 5, storeys.map(id => `#${id}`));
+
+const project = () => effectiveSpatialProject(store, view)!;
+function nodesOf(root: SpatialNode): SpatialNode[] {
+  const nodes: SpatialNode[] = [];
+  const stack = [root];
+  for (let node = stack.pop(); node; node = stack.pop()) {
+    nodes.push(node);
+    assert.ok(nodes.length < 50, 'the tree is finite');
+    stack.push(...node.children);
+  }
+  return nodes;
+}
+
+/** Child ids per container that has any, as the panel lists them. Asserts the invariants of every case. */
+function panel(): Record<number, number[]> {
+  const nodes = nodesOf(project());
+  assert.equal(new Set(nodes.map(node => node.expressId)).size, nodes.length, 'no container is listed twice');
+  const state = useViewerStore.getState();
+  for (const building of nodes.filter(node => node.type === IfcTypeEnum.IfcBuilding || node.type === IfcTypeEnum.IfcSite)) {
+    const listed = new Set(nodesOf(building).flatMap(node => node.elements));
+    const collected = expandRefToElements(state, { modelId: 'm', expressId: building.expressId })
+      .map(ref => ref.expressId).filter(id => id !== building.expressId);
+    assert.deepEqual([...listed].sort((a, b) => a - b), collected.sort((a, b) => a - b), `panel and collector agree on #${building.expressId}`);
+    useViewerStore.setState({ isolatedEntities: null }); // isolating the same set twice clears it
+    createVisibilityAdapter({ getState: useViewerStore.getState, subscribe: useViewerStore.subscribe }).isolate([{ modelId: 'm', expressId: building.expressId }]);
+    assert.deepEqual([...useViewerStore.getState().isolatedEntities ?? []].sort((a, b) => a - b),
+      collected.length ? collected : [building.expressId], `isolation agrees on #${building.expressId}`);
+  }
+  return Object.fromEntries(nodes.filter(node => node.children.length)
+    .map(node => [node.expressId, node.children.map(child => child.expressId).sort((a, b) => a - b)]));
+}
+
+const PARSED = { 1: [SITE], [SITE]: [BUILDING, ANNEX], [BUILDING]: [STOREY_1, STOREY_2] };
+
+it('no pending edits keep the parsed project object (#14428)', () => {
+  assert.strictEqual(project(), store.spatialHierarchy!.project);
+  assert.deepEqual(panel(), PARSED);
+  view.setAttribute(6, 'Name', 'Renamed wall');
+  assert.strictEqual(project(), store.spatialHierarchy!.project, 'an unrelated edit changes no node');
+});
+
+it('a storey moved to another Building is listed there (#14428)', () => {
+  setStoreys([STOREY_1]);
+  aggregate(ANNEX, [STOREY_2]);
+  const moved = { 1: [SITE], [SITE]: [BUILDING, ANNEX], [BUILDING]: [STOREY_1], [ANNEX]: [STOREY_2] };
+  assert.deepEqual(panel(), moved);
+  const edited = project();
+  view.setAttribute(6, 'Name', 'Renamed wall');
+  assert.strictEqual(project(), edited, 'an unrelated edit reuses the derived tree');
+});
+
+it('moving a storey back restores the parsed structure (#14428)', () => {
+  setStoreys([STOREY_1]);
+  const rel = aggregate(ANNEX, [STOREY_2]);
+  assert.deepEqual(panel()[ANNEX], [STOREY_2]);
+  view.deleteEntity(rel);
+  view.removePositionalMutation(REL_STOREYS, 5);
+  assert.deepEqual(panel(), PARSED);
+});
+
+it('a Building created this session is listed, with the storeys under it (#14428)', () => {
+  const created = newBuilding();
+  aggregate(SITE, [created]);
+  assert.deepEqual(panel(), { ...PARSED, [SITE]: [BUILDING, ANNEX, created] });
+  const node = nodesOf(project()).find(candidate => candidate.expressId === created)!;
+  assert.equal(node.name, 'New building');
+  assert.equal(node.type, IfcTypeEnum.IfcBuilding);
+
+  // A parsed storey moved under it, and one created under it.
+  setStoreys([STOREY_1]);
+  const level = view.createEntity('IfcBuildingStorey', [guid(nextGuid++), null, 'New level', null, null, null, null, null, '.ELEMENT.', 6]).expressId;
+  const rel = aggregate(created, [STOREY_2, level]);
+  assert.deepEqual(panel(), { 1: [SITE], [SITE]: [BUILDING, ANNEX, created], [BUILDING]: [STOREY_1], [created]: [STOREY_2, level] });
+
+  // The rows the panel renders for a single model, all expanded.
+  const { models, mutationViews } = useViewerStore.getState();
+  const rows = buildTreeData(models, null, { has: () => true }, false, [], undefined, undefined, undefined, undefined, id => mutationViews.get(id));
+  const depth = new Map(rows.filter(row => row.type !== 'element').map(row => [row.expressIds[0], row.depth]));
+  assert.equal(depth.get(STOREY_2), depth.get(created)! + 1);
+  assert.ok(rows.findIndex(row => row.expressIds[0] === STOREY_2) > rows.findIndex(row => row.expressIds[0] === created));
+
+  view.deleteEntity(rel);
+  view.deleteEntity(created);
+  view.removePositionalMutation(REL_STOREYS, 5);
+  assert.deepEqual(panel(), PARSED, 'deleted again');
+});
+
+it('undoing or deleting an added storey removes its row (#14428)', () => {
+  const add = () => {
+    const outcome = commitStoreyOp(useViewerStore, 'm', { kind: 'add', params: { Name: 'New level', Elevation: 6, referenceStoreyId: STOREY_2 } });
+    assert.ok(outcome.ok && outcome.storeyId !== null, JSON.stringify(outcome));
+    return outcome.storeyId;
+  };
+  assert.deepEqual(panel(), PARSED);
+  const first = add();
+  assert.deepEqual(panel()[BUILDING], [STOREY_1, STOREY_2, first]);
+  useViewerStore.getState().undo('m');
+  assert.deepEqual(panel(), PARSED);
+  const second = add();
+  assert.ok(commitStoreyOp(useViewerStore, 'm', { kind: 'delete', storeyId: second, mode: { kind: 'empty' } }).ok);
+  assert.deepEqual(panel(), PARSED);
+});
+
+it('a deleted Building is not listed, and its storeys leave with it unless moved (#14428)', () => {
+  view.deleteEntity(BUILDING);
+  assert.deepEqual(panel(), { 1: [SITE], [SITE]: [ANNEX] });
+  aggregate(ANNEX, [STOREY_1]);
+  assert.deepEqual(panel(), { 1: [SITE], [SITE]: [ANNEX], [ANNEX]: [STOREY_1] });
+});
+
+it('an aggregation cycle neither hangs nor duplicates rows (#14428)', () => {
+  aggregate(STOREY_1, [BUILDING]);
+  assert.deepEqual(panel(), PARSED);
+  // Two new Buildings holding each other are not reachable from the project.
+  const [a, b] = [newBuilding('A'), newBuilding('B')];
+  aggregate(a, [b]);
+  aggregate(b, [a]);
+  assert.deepEqual(panel(), PARSED);
+});
+
+it('containers a partial source nests without relationships stay put (#14428)', () => {
+  // The tree lists Building 3 and its storeys, but no relationship behind them exists.
+  const graph = store.relationships;
+  const spatial = new Set([1, SITE, BUILDING, ANNEX, STOREY_1, STOREY_2]);
+  const strip = (direction: typeof graph.forward) => Object.assign(Object.create(Object.getPrototypeOf(direction)), direction, {
+    getEdges: (id: number, type?: never) => direction.getEdges(id, type).filter(edge => !(spatial.has(id) && spatial.has(edge.target))),
+  }) as typeof graph.forward;
+  store = { ...store, relationships: Object.assign(Object.create(Object.getPrototypeOf(graph)), graph, {
+    forward: strip(graph.forward), inverse: strip(graph.inverse),
+  }) };
+  const { models } = fixtureModels({ ...fixtureModel('m'), ifcDataStore: store, maxExpressId: MAX_ID });
+  useViewerStore.setState({ models });
+  view.setAttribute(6, 'Name', 'Renamed wall');
+  assert.deepEqual(panel(), PARSED);
+  aggregate(ANNEX, [STOREY_2]);
+  assert.deepEqual(panel(), { 1: [SITE], [SITE]: [BUILDING, ANNEX], [BUILDING]: [STOREY_1], [ANNEX]: [STOREY_2] });
+});
+
+it('a storey no container holds any more keeps its row among the unified storeys (#14428)', () => {
+  const other = { ...fixtureModel('other', { idOffset: 1000 }), ifcDataStore: store, maxExpressId: MAX_ID };
+  const { models } = fixtureModels({ ...fixtureModel('m'), ifcDataStore: store, maxExpressId: MAX_ID }, other);
+  const listed = () => buildUnifiedStoreys(models, undefined, undefined, undefined, undefined, id => id === 'm' ? view : null)
+    .flatMap(unified => unified.storeys).filter(row => row.modelId === 'm').map(row => row.storeyId).sort();
+  assert.deepEqual(listed(), [STOREY_1, STOREY_2]);
+  setStoreys([STOREY_1]);
+  assert.deepEqual(panel()[BUILDING], [STOREY_1]);
+  assert.deepEqual(listed(), [STOREY_1, STOREY_2]);
+  view.deleteEntity(STOREY_2);
+  assert.deepEqual(listed(), [STOREY_1]);
+});
+
+it('every kind of structural edit refreshes a structure already worked out (#14428)', () => {
+  view.setAttribute(6, 'Name', 'Renamed wall');
+  assert.deepEqual(panel(), PARSED);
+  view.setEntityType(ANNEX, 'IfcBuildingElementProxy');
+  assert.deepEqual(panel(), { ...PARSED, [SITE]: [BUILDING] }, 'retyped to a product');
+  view.setEntityType(ANNEX, 'IfcBuilding');
+  assert.deepEqual(panel(), PARSED, 'retyped back');
+  setStoreys([STOREY_2]);
+  assert.deepEqual(panel(), { ...PARSED, [BUILDING]: [STOREY_2] }, 'edited relationship');
+  setStoreys([STOREY_1, STOREY_2]);
+  assert.deepEqual(panel(), PARSED, 'edited back');
+  view.deleteEntity(REL_STOREYS);
+  assert.deepEqual(panel(), { 1: [SITE], [SITE]: [BUILDING, ANNEX] }, 'deleted relationship');
+});

@@ -214,14 +214,10 @@ export class SceneSnapshotLifecycle {
   }
 
   /**
-   * A finalize is starting: tally its fragments (#6957) and return the capture
-   * armed before it, the only one it may complete. A capture armed while it
-   * runs (a retry's or the next file's) belongs to a later finalize.
+   * The capture a finalize starting now may complete, and the only one. A capture armed while
+   * it runs (a retry's or the next file's) belongs to a later finalize.
    */
-  beginFinalize(fragments: number): object | null {
-    perfTally('render.finalize', fragments, 'fragments');
-    return this.capture;
-  }
+  get armedCapture(): object | null { return this.capture; }
 
   notePiece(piece: MeshData, source: MeshData): void { this.capture?.notePiece(piece, source); }
 
@@ -238,8 +234,8 @@ export class SceneSnapshotLifecycle {
 
   /**
    * After the finalize swap: report the scene if it is exactly what was queued;
-   * `scene.finalize.capture` times it. `claimed` is what `beginFinalize`
-   * returned. The capture is optional, so nothing in it can fail the finalize
+   * `scene.finalize.capture` times it. `claimed` is the `armedCapture`
+   * it started with. The capture is optional, so nothing in it can fail the finalize
    * whose swap already happened: a throw drops it with reason `failed`.
    */
   completeCapture(claimed: object | null, trace?: LoadTrace, parent?: number): void {

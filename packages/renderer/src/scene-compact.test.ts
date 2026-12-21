@@ -1745,3 +1745,146 @@ describe('compact pages take the decisions of the bucket batches they stand in f
     assert.equal(page.lod1IndexBuffer, undefined);
   });
 });
+
+describe('a stream end that moves many compact meshes to buckets', () => {
+  const BLUE: Rgba = [0, 0, 1, 1];
+  /** 0.25 m boxes on a 0.5 m grid inside compact cell 0; ids count from `firstId`. */
+  const grid = (firstId: number, count: number, z: number, color: Rgba): Box[] => Array.from({ length: count }, (_, i) => ({
+    expressId: firstId + i, at: [-8 + (i % 32) * 0.5, -8 + Math.floor(i / 32) * 0.5, z] as [number, number, number], size: 0.25, color,
+  }));
+  const FAR: Box = { expressId: 90, at: [55, 0, 0], size: 1, color: GREY };
+  const LOOSE: Box = { expressId: 91, at: [2, 2, 5], size: 1, color: RED };
+
+  /**
+   * 1,500 grey boxes and one 55 m away (their bucket stays exact f32), 1,500 red ones beside an f32 mesh of their
+   * bucket, 40 blue ones that stay paged. `parted`: entity 90 has a second mesh, half-way through its group.
+   */
+  async function streamed(gpu: ReturnType<typeof fakeGpu>, parted = false): Promise<Scene> {
+    const scene = await newScene();
+    scene.setLodBuildsEnabled(true);
+    const grey = grid(1000, 1500, 0, GREY);
+    if (parted) grey.splice(750, 0, { ...FAR, at: [4, 4, 9] });
+    upload(scene, gpu, [...compactBatch([...grey, ...grid(3000, 1500, 2, RED), ...grid(5000, 40, 4, BLUE)]), ...compactBatch([FAR], 1), ...f32Boxes([LOOSE])]);
+    assert.equal(pages(scene).length, 4);
+    return scene;
+  }
+
+  /** Run `finalize` a chunk per turn, calling `between` in the turns it leaves free. */
+  async function inTurns(finalize: Promise<void>, between: (turn: number) => void): Promise<void> {
+    let running = true;
+    const settled = finalize.finally(() => { running = false; });
+    for (let turn = 0; running; turn++) {
+      between(turn);
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    await settled;
+  }
+
+  /** Meshes drawn per entity, and the triangles drawn in all. */
+  function drawn(scene: Scene): { meshes: number[]; triangles: number } {
+    const batches = scene.getBatchedMeshes();
+    let count = 0;
+    for (const batch of batches) count += batch.indexFormat === 'uint16' ? triangles(batch, u16(batch.indexBuffer)).length : batch.indexCount / 3;
+    return { meshes: batches.flatMap((batch) => batch.expressIds).sort((a, b) => a - b), triangles: count };
+  }
+  /** Every bucket batch's content, in draw order. */
+  const contents = (scene: Scene) => buckets(scene).map((batch) => ({
+    key: batch.colorKey, ids: batch.expressIds, origin: batch.origin, indexCount: batch.indexCount,
+    vertices: Buffer.from(bytesOf(batch.vertexBuffer)).toString('base64'), indices: Buffer.from(bytesOf(batch.indexBuffer)).toString('base64'),
+  }));
+
+  it('moves them over several turns, every mesh drawn once in each, and ends as the synchronous finalize does', async () => {
+    const gpuSync = fakeGpu(), sync = await streamed(gpuSync);
+    settle(sync, gpuSync);
+    assert.deepEqual(sync.getCompactStats()?.decodes, { exact: 1501, shared: 1500 });
+
+    const gpu = fakeGpu(), scene = await streamed(gpu), before = drawn(scene), paged = new Set<number>();
+    await inTurns(scene.finalizeStreamingAsync(gpu.device, gpu.pipeline, 0), () => {
+      assert.deepEqual(drawn(scene), before);
+      assert.equal(scene.isFinalizeInProgress(), true, 'not settled until the swap');
+      paged.add(scene.getCompactStats()!.paged);
+    });
+    assert.ok(paged.size >= 4, `the meshes left their pages in ${paged.size} steps`);
+    assert.equal(scene.isFinalizeInProgress(), false);
+    flushAll(scene, gpu);
+    assert.deepEqual(contents(scene), contents(sync));
+    assert.deepEqual(scene.getCompactStats()?.decodes, sync.getCompactStats()?.decodes);
+    assert.deepEqual(entitiesOf(pages(scene)), entitiesOf(pages(sync)));
+    assert.deepEqual(pages(scene).map((page) => page.lodParts), pages(sync).map((page) => page.lodParts), 'the pages that stay build the same LOD parts');
+    assert.ok(pages(scene)[0].lodParts);
+  });
+
+  it('never parts an entity\'s meshes of one bucket, which the lattice check judges together', async () => {
+    const gpu = fakeGpu(), scene = await streamed(gpu, true), onPages = new Set<number>(), left = new Set<number>();
+    await inTurns(scene.finalizeStreamingAsync(gpu.device, gpu.pipeline, 0), () => {
+      onPages.add(pages(scene).flatMap((page) => page.expressIds).filter((id) => id === FAR.expressId).length);
+      left.add(entitiesOf(pages(scene)).filter((id) => id >= 1000 && id < 2500).length);
+    });
+    assert.ok([...left].some((count) => count > 0 && count < 1500), 'its group moved in more than one chunk');
+    assert.deepEqual([...onPages].sort(), [0, 2]);
+  });
+
+  it('keeps an edit made between two turns', async () => {
+    const gpu = fakeGpu(), scene = await streamed(gpu);
+    await inTurns(scene.finalizeStreamingAsync(gpu.device, gpu.pipeline, 0), (turn) => {
+      if (turn !== 1) return;
+      scene.removeMeshesForEntities([1499, 4499, 5001]); // one of each colour, still paged
+      assert.equal(scene.translateMeshesForEntity(5002, [0, 0, 1]), true);
+    });
+    scene.rebuildPendingBatches(gpu.device, gpu.pipeline);
+    settle(scene, gpu);
+    const { meshes } = drawn(scene);
+    assert.equal(meshes.length, 1501 + 1501 + 40 - 3);
+    assert.equal(new Set(meshes).size, meshes.length, 'each once');
+    for (const id of [1499, 4499, 5001]) assert.ok(!meshes.includes(id));
+    assert.ok(entitiesOf(buckets(scene)).includes(5002));
+    assert.equal(scene.getEntityBoundingBox(5002)!.min.z, 5);
+    assert.ok(pages(scene).every((page) => page.lodParts), 'the pages left get their LOD parts');
+  });
+
+  it('lets a synchronous finalize between two turns finish the moves', async () => {
+    const gpuSync = fakeGpu(), sync = await streamed(gpuSync);
+    settle(sync, gpuSync);
+    const gpu = fakeGpu(), scene = await streamed(gpu);
+    await inTurns(scene.finalizeStreamingAsync(gpu.device, gpu.pipeline, 0), (turn) => {
+      if (turn !== 1) return;
+      scene.finalizeStreaming(gpu.device, gpu.pipeline);
+      assert.equal(scene.hasStreamingFragments(), false);
+      assert.deepEqual(entitiesOf(pages(scene)), entitiesOf(pages(sync)));
+    });
+    flushAll(scene, gpu);
+    assert.deepEqual(contents(scene), contents(sync));
+    assert.equal(scene.isFinalizeInProgress(), false);
+  });
+
+  it('drops the moves left when the scene is cleared between two turns', async () => {
+    const gpu = fakeGpu(), scene = await streamed(gpu);
+    await inTurns(scene.finalizeStreamingAsync(gpu.device, gpu.pipeline, 0), (turn) => { if (turn === 1) scene.clear(); });
+    assert.deepEqual(scene.getBatchedMeshes(), []);
+    assert.equal(scene.isFinalizeInProgress(), false);
+    assert.equal(scene.hasStreamingFragments(), false);
+  });
+
+  it('keeps the meshes of a chunk that fails, and of those after it, on their pages', async () => {
+    const gpu = fakeGpu(), scene = await streamed(gpu), create = gpu.device.createBuffer, before = drawn(scene);
+    const warn = console.warn, warnings: unknown[] = [];
+    console.warn = (...args: unknown[]) => { warnings.push(args[0]); };
+    try {
+      await inTurns(scene.finalizeStreamingAsync(gpu.device, gpu.pipeline, 0), (turn) => {
+        if (turn === 0) gpu.device.createBuffer = () => { gpu.device.createBuffer = create; throw new Error('out of memory'); };
+      });
+    } finally { console.warn = warn; }
+    assert.equal(warnings.length, 1, 'one report for the reason');
+    assert.deepEqual(drawn(scene), before, 'nothing lost, nothing drawn twice');
+    assert.ok(pages(scene).some((page) => page.color === GREY), 'the grey ones left stay paged');
+    assert.equal(scene.isFinalizeInProgress(), false);
+  });
+
+  it('does not end a capture armed between two turns', async () => {
+    const gpu = fakeGpu(), scene = await streamed(gpu);
+    await inTurns(scene.finalizeStreamingAsync(gpu.device, gpu.pipeline, 0), (turn) => {
+      if (turn === 1) scene.captureNextFinalize(() => assert.fail('captured by a finalize that began before it'), () => assert.fail('dropped by a finalize that began before it'));
+    });
+    assert.equal(scene['snapshots'].capturing, true);
+  });
+});

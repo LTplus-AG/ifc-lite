@@ -17,6 +17,14 @@ export class CompactUploadQueue {
     for (let i = this.cursor; i < this.pending.length; i++) yield this.pending[i];
   }
 
+  /** Take the meshes `selected` names out of the queue, in order. */
+  remove(selected: (mesh: MeshData) => boolean): MeshData[] {
+    const keep: MeshData[] = [], removed: MeshData[] = [];
+    for (const mesh of this) (selected(mesh) ? removed : keep).push(mesh);
+    this.pending = keep; this.cursor = 0;
+    return removed;
+  }
+
   /**
    * Placement copies compact shells without decoding them. Charge that work to
    * this drain before committing an upload, then reuse those copies for picking.

@@ -81,7 +81,7 @@ export function extractRelFast(
     for (const slot of plan.order) {
         pos = skipCommas(buffer, pos, end, slot.index - cursor);
         cursor = slot.index;
-        const [ids, , next] = readRefList(buffer, pos, end);
+        const [ids, , next] = readRefList(buffer, pos, end, !slot.relating);
         if (!endsSlot(buffer, next, end, slot.index === plan.lastIndex)) return null;
         if (slot.relating) {
             // A relating attribute names one entity. `(#40,#41)` would give
@@ -157,7 +157,7 @@ export function extractPropertyRelFast(
         if (id === 0) return null; // `#0` or a bare `#`: names no entity (#9192)
         relatingDefs = id > 0 ? [id] : [];
     } else {
-        const relating = pos < 0 ? null : readPropertyDefinitionValue(buffer, pos, end);
+        const relating = pos < 0 ? null : readPropertyDefinitionValue(buffer, pos, end, !singleRelating);
         if (!relating || !relating.plain || !endsSlot(buffer, relating.next, end, true)) return null;
         // A SET holds each member once; `(#20,#20)` must not add the edge twice.
         const written = relating.ids;

@@ -340,16 +340,22 @@ export async function readOvertureFootprints(options: OvertureFootprintOptions):
   const flat = new Set(model.diagnostics.flatMap(entry => (entry.code === 'surface_refused' && entry.object_id && Object.hasOwn(objects, entry.object_id) ? [entry.object_id] : [])));
   if (model.diagnostics.every(entry => entry.object_id !== null && flat.has(entry.object_id))) model.complete = true;
   const features = new Map(model.features.map(feature => [feature.id, feature]));
+  let withoutOutline = 0;
   for (const id of flat) {
     const feature = features.get(id), start = firstPoint.get(id);
-    if (feature && start) feature.origin = [start[0], start[1], 0];
+    // Surviving positions are relative to the decoder's origin, the first surface it accepted. Only a
+    // feature with no positions has no origin of its own.
+    if (!feature || !start || feature.mesh.positions.length) continue;
+    feature.origin = [start[0], start[1], 0];
+    withoutOutline++;
   }
   for (const [child, parent] of parents) {
     features.get(child)?.parents.push(parent);
     features.get(parent)?.children.push(child);
   }
   const note = (count: number, code: string, message: string) => { if (count) model.diagnostics.push({ code, object_id: null, message: `${count} ${message}` }); };
-  note(flat.size, 'overture-flat-outline-missing', 'buildings have no flat outline; their massing is still complete.');
+  note(withoutOutline, 'overture-flat-outline-missing', 'buildings have no flat outline; their full source outline is kept for massing.');
+  note(flat.size - withoutOutline, 'overture-flat-outline-partial', 'buildings have only part of their flat outline; their full source outline is kept for massing.');
   note(underground, 'overture-underground-omitted', 'underground buildings were left out.');
   return { model, release, transport: { requests: http.usage.requests, bytes: http.usage.bytes } };
 }

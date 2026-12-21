@@ -325,3 +325,43 @@ test('extractTerrainGroundGrid blocks interpolation across sub-cell terrain gaps
     useViewerStore.setState({ models: new Map(), siteContextModels: new Map() });
   }
 });
+
+test('sampleTerrainGroundGrid interpolates between four different node heights', () => {
+  const grid = { minE: 0, minN: 0, maxE: 200, maxN: 100, cols: 3, rows: 2, heights: [400, 440, 900, 500, 620, 900] };
+  // fx = 0.25, fy = 0.4: south edge 400 + 0.25 * 40 = 410, north edge 500 + 0.25 * 120 = 530, then 410 + 0.4 * 120 = 458.
+  assert.equal(sampleTerrainGroundGrid(grid, 25, 40)?.toFixed(9), '458.000000000');
+});
+
+test('extractTerrainGroundGrid interpolates node heights inside sloping triangles', () => {
+  const positions = new Float32Array([0, 100, 0, 400, 140, 0, 400, 260, -400, 0, 180, -400]);
+  const bounds = { min: { x: 0, y: 100, z: -400 }, max: { x: 400, y: 260, z: 0 } };
+  const model = {
+    ...fixtureModel('t-slope'),
+    spatialReference: siteContextSpatialReference(
+      { origin: [450_000, 5_250_000, 0], crs: 'EPSG:32632', verticalCrs: 'EPSG:3855' }, 'terrain', false),
+    geometryResult: {
+      meshes: [{
+        expressId: 1, positions, normals: new Float32Array(12), indices: new Uint32Array([0, 1, 2, 0, 2, 3]),
+        color: [0.6, 0.6, 0.6, 1] as [number, number, number, number],
+      }],
+      totalTriangles: 2,
+      totalVertices: 4,
+      coordinateInfo: { originShift: { x: 0, y: 0, z: 0 }, originalBounds: bounds, shiftedBounds: bounds, hasLargeCoordinates: false },
+    },
+  };
+  try {
+    useViewerStore.setState({
+      models: new Map([['t-slope', model]]),
+      siteContextModels: new Map([['t-slope', { kind: 'terrain', attribution: [], issues: [], complete: true, origin: [450_000, 5_250_000, 0] }]]),
+    });
+    const grid = extractTerrainGroundGrid('EPSG:32632', 5, [450_200, 5_250_200]);
+    assert.ok(grid, 'the sloping terrain yields a ground grid');
+    // Nodes are 100 m apart. Corners: SW 100, SE 140, NE 260, NW 180; the diagonal runs SW to NE.
+    // 300 m east, 100 m north, in SW-SE-NE: 100 + 0.75 * (140 - 100) + 0.25 * (260 - 140) = 160.
+    assert.equal(grid.heights[1 * 5 + 3], 160);
+    // 100 m east, 300 m north, in SW-NE-NW: 100 + 0.75 * (180 - 100) + 0.25 * (260 - 180) = 180.
+    assert.equal(grid.heights[3 * 5 + 1], 180);
+  } finally {
+    useViewerStore.setState({ models: new Map(), siteContextModels: new Map() });
+  }
+});

@@ -92,6 +92,24 @@ describe('Mapterhorn browser-direct terrain', () => {
     expect(Math.abs((z as number) - 412.5)).toBeLessThan(0.01);
   });
 
+  it('interpolates ground height between four different tile pixels', async () => {
+    const pixels = terrariumPixels(0);
+    // The four pixels around the sample point; every other pixel stays at 0 m.
+    for (const [column, row, height] of [[204, 200, 400], [205, 200, 440], [204, 201, 500], [205, 201, 620]]) {
+      pixels.set(terrariumPixels(height).subarray(0, 4), (row * 512 + column) * 4);
+    }
+    const sample = await readTerrainGround({
+      bounds: [8.995, 47.37, 9.005, 47.38],
+      crs: 'EPSG:32632',
+      decodeTile: async () => pixels,
+      fetch: async url => (url.includes('/12/') ? new Response(new Uint8Array([1])) : new Response(null, { status: 404 })),
+    });
+    // Easting 500 000 is 9 E: world pixel 189 / 360 * 512 * 2^12 = 1 101 004.8, or 0.3 past the centre of
+    // column 204. The northing is 0.9996 times the meridian arc to 47.37501746853 N, 0.25 past the centre
+    // of row 200. North edge 400 + 0.3 * 40 = 412, south edge 500 + 0.3 * 120 = 536, so 412 + 0.25 * 124 = 443.
+    expect(sample(500_000, 5_246_839.812012)).toBeCloseTo(443, 2);
+  });
+
   it('rejects oversized tile bytes, polar bounds, all-404 areas, and honours AbortSignal', async () => {
     await expect(prepareTerrainTileSnapshot({
       bounds: [8, 86, 8.1, 86.1],
@@ -223,15 +241,18 @@ describe('Planetary Computer Copernicus GLO-30 catalog & signed range transport'
       height: 2,
       origin: [8.5, 47.4],
       spacing: [0.1, -0.1],
-      elevations: new Float32Array([400, 400, 400, 400]),
+      elevations: new Float32Array([400, 440, 500, 620]),
       nodata: new Uint8Array([0, 0, 0, 0]),
       frame: { crs: 'EPSG:4326', verticalCrs: 'EPSG:3855', horizontalUnitToMetres: null, verticalUnitToMetres: 1, axes: ['east', 'north', 'up'] },
       source: {} as ElevationCogSource,
       sampling: { imageIndex: 0, pixelInterpretation: 'area', resampling: 'none', overviewResampling: 'provider-average', haloClipped: false },
     };
     const sampler = await createElevationGridSampler([grid], 'EPSG:32632');
+    // PROJ (cs2cs EPSG:32632 EPSG:4326) puts this point at 8.549845631716 E, 47.348580350110 N, so
+    // fx = 0.4984563 and fy = 0.5141965. North edge 400 + 40 fx = 419.93825, south edge
+    // 500 + 120 fx = 559.81476, and between them 419.93825 + fy * 139.87651 = 491.86226.
     const z = sampler(466_000, 5_244_000);
-    expect(z).toBeCloseTo(400, 3);
+    expect(z).toBeCloseTo(491.86226, 3);
   });
 });
 
@@ -741,9 +762,10 @@ describe('Overture browser-direct security & footprint parts', () => {
       .rejects.toThrow(/exceed the request or download budget/);
   });
 
-  it('fails closed on mixed valid and unreadable WKB rows rather than returning a complete model', async () => {
+  /** One building file that holds `parquet`; the building_part index lies outside the site. */
+  function overtureFetch(parquet: Uint8Array) {
     const release = '2026-12-01.0';
-    const makeFetch = (parquet: Uint8Array) => async (url: string, init?: RequestInit) => {
+    return async (url: string, init?: RequestInit): Promise<Response> => {
       if (url.endsWith('/catalog.json')) return new Response(JSON.stringify({ latest: release }), { status: 200 });
       if (url.endsWith('/building/collection.json')) {
         return new Response(JSON.stringify({
@@ -767,7 +789,90 @@ describe('Overture browser-direct security & footprint parts', () => {
       }
       throw new Error(`unexpected ${url}`);
     };
+  }
 
+  function wkbMultiPolygon(rings: Array<Array<[number, number]>>): Uint8Array {
+    const polygons = rings.map((ring) => {
+      const bytes = new Uint8Array(13 + ring.length * 16);
+      const view = new DataView(bytes.buffer);
+      view.setUint8(0, 1); view.setUint32(1, 3, true); view.setUint32(5, 1, true); view.setUint32(9, ring.length, true);
+      ring.forEach(([x, y], i) => { view.setFloat64(13 + i * 16, x, true); view.setFloat64(21 + i * 16, y, true); });
+      return bytes;
+    });
+    const header = new Uint8Array(9);
+    const view = new DataView(header.buffer);
+    view.setUint8(0, 1); view.setUint32(1, 6, true); view.setUint32(5, polygons.length, true);
+    return Uint8Array.from([header, ...polygons].flatMap(part => [...part]));
+  }
+
+  /** The Rust decoder's rule (rust/city-model): refuse a ring without area, and take the origin from the first surface accepted. */
+  function parseRefusingFlatRings(bytes: Uint8Array): CityModelData {
+    const doc = JSON.parse(new TextDecoder().decode(bytes)) as {
+      CityObjects: Record<string, { geometry: Array<{ boundaries: number[][][] }> }>; vertices: number[][];
+    };
+    const model = parseIntermediateCityJson(bytes);
+    for (const feature of model.features) {
+      let origin: number[] | null = null;
+      feature.mesh = { positions: [], normals: [], indices: [], parts: [] };
+      doc.CityObjects[feature.id].geometry[0].boundaries.forEach(([outer], surface) => {
+        const ring = outer.map(index => doc.vertices[index]).slice(0, -1);
+        const area = ring.reduce((sum, [x, y], i) => { const [u, v] = ring[(i + 1) % ring.length]; return sum + x * v - u * y; }, 0) / 2;
+        if (Math.abs(area) < 1e-10) {
+          model.complete = false;
+          model.diagnostics.push({ code: 'surface_refused', object_id: feature.id, message: `Geometry 0 surface ${surface}: surface has no area` });
+          return;
+        }
+        const [ox, oy] = origin ??= ring[0];
+        const base = feature.mesh.positions.length / 3, first = feature.mesh.indices.length;
+        for (const [x, y] of ring) { feature.mesh.positions.push(x - ox, y - oy, 0); feature.mesh.normals.push(0, 0, 1); }
+        for (let i = 1; i + 1 < ring.length; i++) feature.mesh.indices.push(base, base + i, base + i + 1);
+        feature.mesh.parts.push({ name: 'MultiSurface', first_index: first, index_count: feature.mesh.indices.length - first,
+          geometry_index: 0, surface_index: surface, boundary_path: [surface], lod: '0', semantic: null });
+      });
+      feature.origin = origin ? [origin[0], origin[1], 0] : [0, 0, 0];
+    }
+    return model;
+  }
+
+  it('keeps an outline in place when the first polygon of a building is refused', async () => {
+    const line: Array<[number, number]> = [[8.531, 47.371], [8.532, 47.371], [8.533, 47.371], [8.531, 47.371]];
+    const square: Array<[number, number]> = [[8.535, 47.375], [8.536, 47.375], [8.536, 47.376], [8.535, 47.376], [8.535, 47.375]];
+    const bbox = { xmin: 8.531, ymin: 47.371, xmax: 8.536, ymax: 47.376 };
+    const { model } = await readOvertureFootprints({
+      bounds: [8.53, 47.37, 8.54, 47.38],
+      parseCityJson: parseRefusingFlatRings,
+      fetch: overtureFetch(buildOvertureParquet([
+        { id: 'b-first-refused', height: 12, geometry: wkbMultiPolygon([line, square]), bbox },
+        { id: 'b-last-refused', height: 12, geometry: wkbMultiPolygon([square, line]), bbox },
+        { id: 'b-all-refused', height: 12, geometry: wkbMultiPolygon([line]), bbox },
+      ])),
+    });
+    const placed = (id: string) => {
+      const { origin, mesh } = model.features.find(feature => feature.id === id)!;
+      return Array.from({ length: mesh.positions.length / 3 }, (_, i) => [origin[0] + mesh.positions[i * 3], origin[1] + mesh.positions[i * 3 + 1]]);
+    };
+    for (const id of ['b-first-refused', 'b-last-refused']) {
+      const points = placed(id);
+      expect(points).toHaveLength(4);
+      points.forEach(([lon, lat], i) => {
+        expect(lon).toBeCloseTo(square[i][0], 9);
+        expect(lat).toBeCloseTo(square[i][1], 9);
+      });
+    }
+    // Nothing survived here, so the feature stands at its own first source point instead of at 0, 0.
+    expect(placed('b-all-refused')).toEqual([]);
+    expect(model.features.find(feature => feature.id === 'b-all-refused')!.origin).toEqual([8.531, 47.371, 0]);
+
+    const notes = model.diagnostics.filter(entry => entry.object_id === null).map(entry => [entry.code, entry.message]);
+    expect(notes).toEqual([
+      ['overture-flat-outline-missing', expect.stringMatching(/^1 buildings have no flat outline/)],
+      ['overture-flat-outline-partial', expect.stringMatching(/^2 buildings have only part of their flat outline/)],
+    ]);
+    expect(model.complete).toBe(true);
+    await expect(contextSnapshotFromFootprintIntermediate(model, { id: 'overture:test', name: 'Overture test' }, 'EPSG:32632')).resolves.toBeDefined();
+  });
+
+  it('fails closed on mixed valid and unreadable WKB rows rather than returning a complete model', async () => {
     const mixedBadWkb = buildOvertureParquet([
       { id: 'b-valid', height: 12, geometry: wkbSquare(8.535, 47.375), bbox: { xmin: 8.535, ymin: 47.375, xmax: 8.536, ymax: 47.376 } },
       { id: 'b-bad-wkb', height: 10, geometry: new Uint8Array([1, 3, 0, 0, 0, 99]), bbox: { xmin: 8.535, ymin: 47.375, xmax: 8.536, ymax: 47.376 } },
@@ -776,7 +881,7 @@ describe('Overture browser-direct security & footprint parts', () => {
     await expect(readOvertureFootprints({
       bounds: [8.53, 47.37, 8.54, 47.38],
       parseCityJson: (bytes) => { parseCalled = true; return parseIntermediateCityJson(bytes); },
-      fetch: makeFetch(mixedBadWkb),
+      fetch: overtureFetch(mixedBadWkb),
     })).rejects.toThrow(/1 building with unreadable geometry/);
     expect(parseCalled).toBe(false);
 
@@ -787,7 +892,7 @@ describe('Overture browser-direct security & footprint parts', () => {
     await expect(readOvertureFootprints({
       bounds: [8.53, 47.37, 8.54, 47.38],
       parseCityJson: parseIntermediateCityJson,
-      fetch: makeFetch(mixedNullGeom),
+      fetch: overtureFetch(mixedNullGeom),
     })).rejects.toThrow(/1 building with unreadable geometry/);
   });
 

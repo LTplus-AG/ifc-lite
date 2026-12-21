@@ -154,6 +154,38 @@ fn issue_13091_refusals_are_explicit_and_negative_indices_never_alias() {
     }
     assert!(!model.complete);
 }
+/// Overture outlines rely on this: a refused surface never moves the ones that are kept.
+#[test]
+fn origin_is_the_first_accepted_surface_and_zero_without_one() {
+    // The first surface is a line along y = 0; the second is the square from (2, 2) to (4, 4).
+    let mut value = source(json!([[[0, 1, 8]], [[4, 5, 6, 7]]]), "MultiSurface");
+    value["vertices"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!([20, 0, 0]));
+    let model = parse(&value);
+    let feature = &model.features[0];
+    assert_eq!(model.diagnostics.len(), 1);
+    assert_eq!(model.diagnostics[0].code, "surface_refused");
+    assert_eq!(feature.origin, [2.0, 2.0, 0.0]);
+    let placed: Vec<[f64; 2]> = feature
+        .mesh
+        .positions
+        .chunks_exact(3)
+        .map(|p| {
+            [
+                feature.origin[0] + f64::from(p[0]),
+                feature.origin[1] + f64::from(p[1]),
+            ]
+        })
+        .collect();
+    assert_eq!(placed, [[2.0, 2.0], [2.0, 4.0], [4.0, 4.0], [4.0, 2.0]]);
+
+    value["CityObjects"]["building"]["geometry"][0]["boundaries"] = json!([[[0, 1, 8]]]);
+    let model = parse(&value);
+    assert!(model.features[0].mesh.positions.is_empty());
+    assert_eq!(model.features[0].origin, [0.0; 3]);
+}
 #[test]
 fn issue_13091_allocation_and_expansion_budgets_reject() {
     let value = source(json!([[[0, 1, 2, 3]]]), "MultiSurface");

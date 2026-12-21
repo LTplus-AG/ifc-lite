@@ -6,14 +6,18 @@
 //! bounded assembler (`bounded_emit`) streams, so it emits in mesh-stream order.
 //! The same model can therefore list its nodes, meshes and materials (and, with
 //! `name_by_global_id`, its element nodes) in a different order on each side of
-//! the streaming threshold. Both orders are fixed, neither depends on hash
-//! iteration, and the placed geometry agrees. Aligning them would move the bytes
-//! of every instanced in-memory GLB to change something glTF gives no meaning.
+//! the streaming threshold. Both orders are fixed and neither depends on hash
+//! iteration. Aligning them would move the bytes of every instanced in-memory GLB
+//! to change something glTF gives no meaning. Order is not the only difference:
+//! the bounded path cannot run the #3666 reconstruction check (the KNOWN GAP in
+//! `bounded_plan`), so a representation-identity collision can place other geometry.
 //!
 //! **Range.** A singleton's f32 bake and an occurrence's f32 matrix can leave the
 //! f32 range when parts sit about 1e39 m apart. These passes write what they get;
 //! every caller then refuses the document through `schema::non_finite_part`, as
-//! the bounded and multi-buffer assemblers do (#14048, #14185).
+//! the bounded and multi-buffer assemblers do (#14048, #14185). A quantized or
+//! shared flat part is placed by an f64 node `translation` instead. Past
+//! `f32::MAX` that is still a finite JSON number, so it is NOT refused.
 
 use rustc_hash::FxHashMap;
 
@@ -31,7 +35,8 @@ use super::schema::{Accessor, Material, Mesh, Node};
 use super::texture::TextureTable;
 
 /// Emit the flat remainder in the order `partition_gltf_instances` lists it
-/// (parts with no usable instance metadata, then collated groups left flat),
+/// (parts with no usable instance metadata, then, group by group, the collated
+/// occurrences left flat: a whole group, or those dropped from an instanced one),
 /// sharing only safe untextured geometry.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn emit_flat_gltf(

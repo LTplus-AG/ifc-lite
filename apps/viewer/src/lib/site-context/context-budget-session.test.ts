@@ -194,13 +194,64 @@ test('#13091 repeated pre-upload failures and post-cleanup worker releases recov
   assert.equal(session.ledger.generation,genBeforeCleanup,'worker reservation prevents generation bump during cleanup');
   assert.equal(session.ledger.snapshot().retiredEntityIds,3);
   if(worker.ok) worker.reservation.release();
-  // Next reserve recovers retired IDs before checking capacity (6 entityIds total would fail if 3 stayed retired for a 2-feature layer).
+  assert.equal(session.ledger.snapshot().retiredEntityIds,0,'releasing the last worker reservation resets retired entityIds');
+  assert.equal(session.ledger.generation,genBeforeCleanup+1);
+  // Start zero-ID worker B before the snapshot retry and keep B live through the retry.
+  const workerB=session.ledger.tryReserve(session.ledger.generation,{inFlightBytes:10,decodedBytes:20,gpuBytes:0,textureBytes:0,entityIds:0});
+  assert.ok(workerB.ok);
+  const genWithWorkerB=session.ledger.generation;
+  // Next reserve must succeed with worker B live (6 entityIds total would fail if 3 stayed retired for a 2-feature layer).
   const twoFeatures:{layers:SiteContextLayer[]}={layers:[{kind:'buildings',features:[
     {id:'a',ifcType:'IfcBuilding',name:'A',origin:[0,0,0],mesh:triangle(2),attributes:{},provenance:{}},
     {id:'b',ifcType:'IfcBuilding',name:'B',origin:[0,0,0],mesh:triangle(3),attributes:{},provenance:{}},
   ],attribution:[],issues:[],complete:true}]};
   const next=session.reserve('retry-after-worker',twoFeatures,100);
   assert.equal(session.ledger.snapshot().retiredEntityIds,0);
+  assert.equal(session.ledger.generation,genWithWorkerB,'snapshot retry must not invalidate live worker B');
+  if(workerB.ok) {
+    assert.equal(workerB.reservation.adjust({inFlightBytes:0,decodedBytes:20,gpuBytes:0,textureBytes:0,entityIds:0}).ok,true);
+    workerB.reservation.release();
+  }
   next.release();
+  assertEmpty(session);
+});
+
+test('#13091 temporary sibling decode before snapshot retry and last-holder release recover retired entityIds safely',()=>{
+  const session=new ContextBudgetSession({inFlightBytes:1024,decodedBytes:4096,gpuBytes:16_000,textureBytes:16_000,entityIds:6});
+  const owner=session.reserve('uploaded',snapshot(),100);
+  const mesh=triangle(1);
+  owner.adopt(geometry([mesh]));
+  const scene={};
+  session.markUpload(scene,[mesh]);
+  const workerA=session.ledger.tryReserve(session.ledger.generation,{inFlightBytes:10,decodedBytes:20,gpuBytes:0,textureBytes:0,entityIds:0});
+  assert.ok(workerA.ok);
+  owner.release();
+  session.afterSceneCleanup(scene,new Set());
+  assert.equal(session.ledger.snapshot().retiredEntityIds,3);
+  if(workerA.ok) workerA.reservation.release();
+  assert.equal(session.ledger.snapshot().retiredEntityIds,0);
+
+  // Temporary sibling decode starts before the snapshot retry (as in loadSiteContextModel) and stays live through it.
+  const siblingHold=session.reserveTemporaryDecode(snapshot(triangle(2)).layers);
+  const genWithSibling=session.ledger.generation;
+  const twoFeatures:{layers:SiteContextLayer[]}={layers:[{kind:'buildings',features:[
+    {id:'a',ifcType:'IfcBuilding',name:'A',origin:[0,0,0],mesh:triangle(3),attributes:{},provenance:{}},
+    {id:'b',ifcType:'IfcBuilding',name:'B',origin:[0,0,0],mesh:triangle(4),attributes:{},provenance:{}},
+  ],attribution:[],issues:[],complete:true}]};
+  const retry=session.reserve('retry-with-sibling',twoFeatures,100);
+  assert.equal(session.ledger.generation,genWithSibling,'snapshot retry preserves active sibling decode generation');
+  // Releasing the snapshot while siblingHold is still live must NOT reset generation early.
+  retry.release();
+  assert.equal(session.ledger.generation,genWithSibling,'active sibling decode keeps generation pinned');
+  assert.equal(session.ledger.snapshot().retiredEntityIds,4);
+  // Once siblingHold releases as the last active reservation, retiredEntityIds resets immediately.
+  siblingHold.release();
+  assert.equal(session.ledger.snapshot().retiredEntityIds,0);
+  assert.equal(session.ledger.generation,genWithSibling+1);
+  // A subsequent load preceded by another sibling hold succeeds cleanly.
+  const secondSibling=session.reserveTemporaryDecode(snapshot(triangle(5)).layers);
+  const secondRetry=session.reserve('retry-after-sibling-release',twoFeatures,100);
+  secondSibling.release();
+  secondRetry.release();
   assertEmpty(session);
 });

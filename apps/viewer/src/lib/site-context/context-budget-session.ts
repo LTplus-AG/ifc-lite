@@ -70,7 +70,33 @@ export class ContextBudgetSession {
   private readonly meshOwners = new WeakMap<MeshData, Owner>();
 
   constructor(capacities: ContextBudgetAmounts = CAPACITIES) {
-    this.ledger = new ContextBudgetLedger(capacities, { gpuTextureBytes: capacities.gpuBytes });
+    const ledger = new ContextBudgetLedger(capacities, { gpuTextureBytes: capacities.gpuBytes });
+    const rawTryReserve = ledger.tryReserve.bind(ledger);
+    ledger.tryReserve = (generation, requested) => {
+      const result = rawTryReserve(generation, requested);
+      if (!result.ok) return result;
+      const reservation = result.reservation;
+      const rawAdopt = reservation.adopt.bind(reservation);
+      const rawRelease = reservation.release.bind(reservation);
+      const wrapped: ContextBudgetReservation = {
+        get generation() { return reservation.generation; },
+        get amounts() { return reservation.amounts; },
+        get state() { return reservation.state; },
+        adjust: next => reservation.adjust(next),
+        adopt: dispose => {
+          const decision = rawAdopt(dispose);
+          if (reservation.state === 'released') this.maybeResetGeneration();
+          return decision;
+        },
+        release: () => {
+          const released = rawRelease();
+          if (released) this.maybeResetGeneration();
+          return released;
+        },
+      };
+      return { ok: true, reservation: wrapped };
+    };
+    this.ledger = ledger;
   }
 
   reserve(modelId: string, snapshot: { layers: readonly SiteContextLayer[] }, sourceBytes: number): ContextSnapshotLease {
@@ -157,6 +183,20 @@ export class ContextBudgetSession {
     }
   }
 
+  /** Temporary decoded-byte hold for split sibling layers before their own loads start. */
+  reserveTemporaryDecode(layers: readonly SiteContextLayer[]): { release(): void } {
+    const meshes = layers.flatMap(layer => layer.features.flatMap(feature => feature.mesh ? [feature.mesh] : []));
+    const decodedBytes = bufferBytes(meshes);
+    if (decodedBytes === 0) return { release() {} };
+    this.maybeResetGeneration();
+    const decision = this.ledger.tryReserve(this.ledger.generation, {
+      inFlightBytes: 0, decodedBytes, gpuBytes: 0, textureBytes: 0, entityIds: 0,
+    });
+    accepted(decision);
+    if (!decision.ok) throw new Error('Unreachable refused temporary context reservation');
+    return { release: () => { decision.reservation.release(); } };
+  }
+
   private releaseOwner(id: string, owner: Owner): void {
     owner.reservation.release();
     for (const mesh of owner.meshes) this.meshOwners.delete(mesh);
@@ -167,7 +207,7 @@ export class ContextBudgetSession {
 
   private maybeResetGeneration(): void {
     const accounting = this.ledger.snapshot();
-    if (this.owners.size === 0 && accounting.reservations === 0 && accounting.retiredEntityIds > 0) {
+    if (!accounting.disposed && this.owners.size === 0 && accounting.reservations === 0 && accounting.retiredEntityIds > 0) {
       this.ledger.nextGeneration();
     }
   }
@@ -179,17 +219,8 @@ const session = new ContextBudgetSession();
 let watchingRemoval = false;
 export const contextBudgetLedger = session.ledger;
 /** Temporary decoded-byte hold for split sibling layers before their own loads start. */
-export function reserveTemporaryContextDecode(layers: readonly SiteContextLayer[]): { release(): void } {
-  const meshes = layers.flatMap(layer => layer.features.flatMap(feature => feature.mesh ? [feature.mesh] : []));
-  const decodedBytes = bufferBytes(meshes);
-  if (decodedBytes === 0) return { release() {} };
-  const decision = contextBudgetLedger.tryReserve(contextBudgetLedger.generation, {
-    inFlightBytes: 0, decodedBytes, gpuBytes: 0, textureBytes: 0, entityIds: 0,
-  });
-  accepted(decision);
-  if (!decision.ok) throw new Error('Unreachable refused temporary context reservation');
-  return { release: () => { decision.reservation.release(); } };
-}
+export const reserveTemporaryContextDecode = (layers: readonly SiteContextLayer[]): { release(): void } =>
+  session.reserveTemporaryDecode(layers);
 export const reserveContextSnapshot = (modelId: string, snapshot: { layers: readonly SiteContextLayer[] }, sourceBytes: number): ContextSnapshotLease => {
   if (!watchingRemoval) {
     watchingRemoval = true;

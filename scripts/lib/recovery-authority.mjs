@@ -23,15 +23,13 @@ const maintainer = { login: 'louistrue', id: 78563314 };
 // #14045 owns the version and server tag. #14145 owns the package bytes.
 export const packageHead = 'ddb1da6e8c6af63c79574c299dddcd3d74940921';
 export const packageTree = '20f0e2f2485e2ac461904f32669afb3047b4451c';
-const landingBase = '4dbcf08ec078d028fb864b8af5cfb6df996de46d';
-const landingTree = '849433c38b5991b3d4b7ffdc57c250ad3ba9a72b';
+const landingBase = 'fd810a175e4b40f3c9e766cdc54f45433bd8bf39';
+const landingTree = '85a44da1ab345db25b860a098bed59f7e07312c2';
 const updates = [
   workflow,
-  '.github/workflows/test-templates.yml',
   'RELEASE.md',
+  'scripts/lib/recovery-artifacts.mjs',
   'scripts/lib/recovery-authority.mjs',
-  'scripts/release-nightly.test.mjs',
-  'scripts/release-recovery.mjs',
   'scripts/release-recovery.test.mjs',
 ];
 export const command = (tool, args, cwd = process.cwd()) => execFileSync(tool, args, {
@@ -207,7 +205,7 @@ function checkMaintainer(user) {
 
 export function verifyWindow(binding, inputs, run, approval, hold, queue, tip, now) {
   const unit = { ...binding, run, review: inputs.review_run, artifact: inputs.artifact_id, receipt: inputs.receipt };
-  const scope = binding.phase === 'bootstrap' ? 'five-only' : 'remaining-npm+crates+tags+releases';
+  const scope = binding.phase === 'bootstrap' ? 'four-only' : 'remaining-npm+crates+tags+releases';
   assert.deepEqual(approval, { ...unit, scope, expires: approval.expires }, 'execution not approved');
   assert.deepEqual(hold, { ...unit, mainHeld: true, since: hold.since, expires: hold.expires }, 'Central hold mismatch');
   for (const expires of [approval.expires, hold.expires]) {

@@ -84,16 +84,16 @@ GitHub approval history identifies the run and environment, not a specific
 job. Review each deployment prompt separately, including continuation tags.
 Stop if the runner cannot read the policy, bypass flag or approval history.
 
-#### Recovery after partial bootstrap 50341651473
+#### Recovery after partial bootstrap 50728054604
 
-The first batch published data 7.3.1 and wasm 17.1.0. Their SHA-512 pins
-match review 50333417167, artifact 17246545285 and the public tarballs.
-Both phases verify those bytes, registry integrity and provenance metadata.
-Bootstrap requires exactly 47 unpublished npm versions. Stop on any drift.
-Before execution, verify npm trusted publishing for wasm-lifecycle 0.3.1
-(the previous ENEEDAUTH failure) and the other four packages against the
-repository, release.yml and release-publish environment. Obtain fresh
-review, authorization and hold records. Never retry the prior run.
+Run 50341651473 published data 7.3.1 and wasm 17.1.0. Run 50728054604
+published wasm-lifecycle 0.3.1 but its immediate registry read returned 404.
+Pin all three archives. Require exactly 46 unpublished versions. Verify the
+four remaining publishers and obtain fresh review and hold records.
+Never retry a prior run. After upload, retry only missing registry reads
+for up to forty 15-second intervals, checking the hold after every wait.
+Verify each public tarball against the reviewed SHA-512 before advancing.
+Conflicting metadata or integrity stops the run immediately.
 
 #### Common recovery procedure
 
@@ -104,15 +104,15 @@ review, authorization and hold records. Never retry the prior run.
    #14145 (`ddb1da6e8c6af63c79574c299dddcd3d74940921`, tree
    `20f0e2f2485e2ac461904f32669afb3047b4451c`). Build and pack only from F,
    including the manual param-runtime archive. Use F for crates and scaffold
-   verification too. F contains no pending changesets. Never rebuild the two
+   verification too. F contains no pending changesets. Never rebuild the three
    published versions for publication. Check their existing integrity pins.
 
    The workflow landing H must be the sole child of
-   `4dbcf08ec078d028fb864b8af5cfb6df996de46d` (tree
-   `849433c38b5991b3d4b7ffdc57c250ad3ba9a72b`) with only the seven mode-preserving
+   `fd810a175e4b40f3c9e766cdc54f45433bd8bf39` (tree
+   `85a44da1ab345db25b860a098bed59f7e07312c2`) with only the five mode-preserving
    edits in `recovery-authority.mjs`. Its push must be inert. The workflow
-   archives the scripts from F, overlays only `scripts/release-recovery.mjs`
-   and `scripts/lib/recovery-authority.mjs` from H, then detaches the worktree
+   archives the scripts from F, overlays only `scripts/release-recovery.mjs`,
+   `scripts/lib/recovery-artifacts.mjs` and `scripts/lib/recovery-authority.mjs` from H, then detaches the worktree
    at F. This keeps the newer city-model crate out of the frozen train.
    GitHub provenance identifies the workflow commit H. Verify F and its tree
    separately in the new receipt and compare the archive hashes. Do not reuse
@@ -132,7 +132,7 @@ review, authorization and hold records. Never retry the prior run.
    [the exact train](scripts/lib/param-recovery-train.json). On main, the first
    separately authorized Release dispatch uses operation `review`, phase
    `bootstrap`, target H, dry_run false, other fields empty. It builds,
-   verifies and packs five archives without writer credentials. Record the
+   verifies and packs four archives without writer credentials. Record the
    successful run ID, artifact ID and SHA-256 of the downloaded `receipt.json`.
    Verify the receipt, ordered plan, registry observations, manifests and
    tarball hashes against the approved source. The artifact is internal.
@@ -158,16 +158,14 @@ review, authorization and hold records. Never retry the prior run.
    | review, artifact, receipt | review run ID, artifact ID, receipt SHA-256 |
    | expires | expiry in integer Unix milliseconds |
 
-   `RECOVERY_APPROVAL` adds only `scope`, either `five-only` or
+   `RECOVERY_APPROVAL` adds only `scope`, either `four-only` or
    `remaining-npm+crates+tags+releases` for the corresponding phase.
    `RECOVERY_HOLD` adds only `mainHeld` (true) and `since` (the manual pause's
    exact Unix millisecond timestamp). Each record requires separate owner
    confirmation. Only attempt 1 is eligible. Keep the hold until the sole
    executor reports terminal writers, final tip and inventory to Central.
-5. **Stop after four batches.** Changesets groups geo, mutations and
-   wasm-lifecycle together after the two earlier publications. Publish only
-   wasm-lifecycle first, then geo and mutations, then pointcloud, then ifcx. No fifth batch,
-   tags, crates or releases. In both phases, the writer checks every npm
+5. **Stop after three batches.** Publish geo and mutations, then
+   pointcloud, then ifcx. No fourth batch, tags, crates or releases. In both phases, the writer checks every npm
    package's name, version and SHA-512 integrity against its reviewed archive
    after each batch, before starting the next. A missing or unreadable record
    also stops the run. Verify all seven public integrity and provenance

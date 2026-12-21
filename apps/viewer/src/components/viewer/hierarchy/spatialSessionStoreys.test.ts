@@ -20,7 +20,8 @@ import { toGlobalIdFromModels } from '@/store/globalId';
 import { commitStoreyOp } from '@/store/slices/mutation-storey';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import {
-  FIXTURE_BUILDING, FIXTURE_MODEL, FIXTURE_REL_AGGREGATES_BUILDING_STOREYS, FIXTURE_REL_CONTAINED_2, FIXTURE_SITE,
+  FIXTURE_BUILDING, FIXTURE_MODEL, FIXTURE_REL_AGGREGATES_BUILDING_STOREYS, FIXTURE_REL_AGGREGATES_SITE_BUILDING,
+  FIXTURE_REL_CONTAINED_2, FIXTURE_SITE,
   FIXTURE_STOREY_1, FIXTURE_STOREY_2, FIXTURE_WALL_A, FIXTURE_WALL_B, FIXTURE_WALL_C, guid, parseFixtureModel,
 } from '../anonymized-export/anonymized-export-fixture.test-support';
 import { createNodeElementsResolver } from './nodeElements';
@@ -155,9 +156,12 @@ it('a storey moved to another Building counts once, there (#14240)', () => {
 it('an aggregation cycle ends the walk (#14240)', () => {
   const level = addLevel();
   view.setAttribute(FIXTURE_REL_CONTAINED_2, 'RelatingStructure', `#${level}`);
+  // Off its Site, the Building's only parent is the storey it holds itself.
+  view.deleteEntity(FIXTURE_REL_AGGREGATES_SITE_BUILDING);
   aggregate(230, level, [FIXTURE_BUILDING]);
   assert.deepEqual(elementsOf('IfcBuilding', FIXTURE_BUILDING), ALL);
-  assert.deepEqual(elementsOf('IfcSite', FIXTURE_SITE), ALL);
+  // The Site aggregates nothing any more and contains no element itself.
+  assert.deepEqual(elementsOf('IfcSite', FIXTURE_SITE), []);
 });
 
 /** Storeys #4 and #5 with placements; #5 holds wall #6 and room #7, which holds wall #8. */

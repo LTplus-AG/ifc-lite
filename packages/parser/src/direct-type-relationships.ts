@@ -72,6 +72,7 @@ export function directCurrentTypeRelationships(store: IfcDataStore, view: Metada
   const sourceRecords = new Map<number, NonNullable<ReturnType<typeof effectiveMetadataRecord>>>();
   const memberships = new Map<number, Set<number>>();
   const editedBySubject = new Map<number, Set<number>>();
+  const sourceInventory = new RelationshipReadBudget();
   const inventory = new RelationshipReadBudget();
   const read = (id: number, budget?: RelationshipReadBudget): RelationRead => {
     const cached = reads.get(id);
@@ -134,7 +135,7 @@ export function directCurrentTypeRelationships(store: IfcDataStore, view: Metada
       if (index.typeExceptionalReferences.has(id)) references -= index.typeExceptionalReferences.get(id)!;
       else if (!index.typeRefusals.has(id)) {
         try {
-          const sourceRecord = effectiveMetadataRecord(store, id, SOURCE_ONLY_VIEW, undefined, inventory.chargeMembers);
+          const sourceRecord = effectiveMetadataRecord(store, id, SOURCE_ONLY_VIEW, undefined, sourceInventory.chargeMembers);
           if (sourceRecord) sourceRecords.set(id, sourceRecord);
           const old = readRelation(store, id, SOURCE_ONLY_VIEW, sourceRecord ?? undefined);
           if (old) references -= new Set(old.members).size * old.targets.length;

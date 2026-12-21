@@ -10,7 +10,9 @@ import { propertyReference } from './current-property-record.js';
 import { getInheritanceChain, normalizeIfcTypeName } from './ifc-schema.js';
 import { selectionRelationshipEditIds } from './selection-relationship-edits.js';
 import {
+  CurrentQuantityRefusal,
   DEFAULT_TYPE_ASSIGNMENT_BOUNDS,
+  RelationshipReadBudget,
   isResourceLimitRefusalMessage,
   type TypeAssignmentBounds,
 } from './type-relationship-limits.js';
@@ -225,14 +227,17 @@ export function createTypeAssignmentResolver(
   }
 
   const firstBySubject = new Map<number, number | null>();
-  let references = 0;
+  const budget = new RelationshipReadBudget(bounds.maxReferences);
   for (const id of ids) {
-    const record = effectiveMetadataRecord(store, id, view);
+    let record: ReturnType<typeof effectiveMetadataRecord>;
+    try {
+      record = effectiveMetadataRecord(store, id, view, undefined, budget.chargeMembers);
+    } catch (error) {
+      if (error instanceof CurrentQuantityRefusal) return EXHAUSTED_RESOLVER;
+      throw error;
+    }
     if (!record || record.type.toUpperCase() !== TYPE_REL || !Array.isArray(record.attributes[4])) continue;
     const rawMembers = record.attributes[4];
-    if (rawMembers.length > bounds.maxReferences) return EXHAUSTED_RESOLVER;
-    references += rawMembers.length;
-    if (references > bounds.maxReferences) return EXHAUSTED_RESOLVER;
     const target = propertyReference(record.attributes[5]);
     for (const value of rawMembers) {
       const ref = propertyReference(value);

@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { expect, it, vi } from 'vitest';
-import { PropertyTableBuilder, PropertyValueType, RelationshipGraphBuilder, RelationshipType, StringTable } from '@ifc-lite/data';
+import { PropertyTableBuilder, PropertyValueType, RelationshipGraphBuilder, RelationshipType, StringTable, type IfcAttributeValue } from '@ifc-lite/data';
 import { contiguousSourceBytes } from './source-bytes.js';
 import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import { SOURCE_ONLY_VIEW, type MetadataReadView } from './effective-metadata-record.js';
@@ -1154,8 +1154,159 @@ ENDSEC;END-ISO-10303-21;`;
     expect(readCurrentTypeQuantities(store, 1, view), mode).toMatchObject({
       status: 'unavailable', reason: expect.stringContaining('exceed the read limit'), value: null,
     });
-    // The edited path charges the source and its edited copy separately.
-    // Only the first copy touches the original array's getter.
-    expect(scans, mode).toBe(mode === 'edited' ? 1 : 2);
+    expect(scans, mode).toBe(2);
   }
+});
+
+it('does not double-charge valid edited source relationships past half the reference limit (#14409)', async () => {
+  const text = `ISO-10303-21;
+HEADER;FILE_DESCRIPTION((''),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('IFC4'));ENDSEC;
+DATA;
+#1=IFCWALL('0000000000000000000001',$,'Wall',$,$,$,$,$,.NOTDEFINED.);
+#10=IFCWALLTYPE('0000000000000000000010',$,'T1',$,$,(#11,#12),$,$,$,.NOTDEFINED.);
+#11=IFCPROPERTYSET('0000000000000000000011',$,'P',$,(#13));
+#12=IFCELEMENTQUANTITY('0000000000000000000012',$,'Qto_WallBaseQuantities',$,$,(#14));
+#13=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('REI60'),$);
+#14=IFCQUANTITYAREA('NetSideArea',$,$,10.,$);
+#15=IFCRELDEFINESBYTYPE('0000000000000000000015',$,$,$,(#1),#10);
+#16=IFCRELDEFINESBYPROPERTIES('0000000000000000000016',$,$,$,(#10),IFCPROPERTYSETDEFINITIONSET((#12)));
+ENDSEC;END-ISO-10303-21;`;
+  const base = await new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer, { disableWorkerScan: true });
+  const halfPlusOne = Math.floor(MAX_RELATION_REFERENCES / 2) + 1;
+  const members = Array.from({ length: halfPlusOne }, (_, i) => i + 1);
+  const editedMembers = Array.from({ length: halfPlusOne }, (_, i) => (i === 0 ? 1 : i + 1000));
+  const store: IfcDataStore = {
+    ...base,
+    selectionRelationshipIndex: { ...base.selectionRelationshipIndex!, typeReferences: halfPlusOne + 1 },
+    getEntity(id: number) {
+      if (id !== 15) return base.getEntity(id);
+      return { expressId: 15, type: 'IFCRELDEFINESBYTYPE', attributes: ['0000000000000000000015', null, null, null, members, 10] };
+    },
+  };
+  const nameEditView = new MutablePropertyView(null, 'm');
+  new StoreEditor(store, nameEditView).setAttribute(15, 'Name', 'Edited');
+  expect(readCurrentTypeQuantities(store, 1, nameEditView)).toMatchObject({
+    status: 'available',
+    value: expect.objectContaining({ typeId: 10 }),
+  });
+  assertCurrentTypeId(store, 1, nameEditView, 10);
+
+  const memberEditView = new MutablePropertyView(null, 'm');
+  const memberEditor = new StoreEditor(store, memberEditView);
+  memberEditor.setPositionalAttribute(15, 4, editedMembers);
+  memberEditor.setPositionalAttribute(16, 5, { typed: { type: 'IfcPropertySetDefinitionSet', value: [12] } });
+  expect(readCurrentTypeQuantities(store, 1, memberEditView)).toMatchObject({
+    status: 'available',
+    value: expect.objectContaining({ typeId: 10 }),
+  });
+  assertCurrentTypeId(store, 1, memberEditView, 10);
+});
+
+it('charges oversized definition target lists and typed wrappers before scanning the next relationship (#14409)', async () => {
+  const ids = [11, 12, 13];
+  const text = `ISO-10303-21;
+HEADER;FILE_DESCRIPTION((''),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('IFC4'));ENDSEC;
+DATA;
+#1=IFCWALL('0000000000000000000001',$,'Wall',$,$,$,$,$,$);
+#2=IFCPROPERTYSET('0000000000000000000002',$,'P',$,(#3));
+#3=IFCPROPERTYSINGLEVALUE('Name',$,IFCLABEL('W'),$);
+#4=IFCWALLTYPE('0000000000000000000004',$,'T1',$,$,$,$,$,$,.NOTDEFINED.);
+${ids.map(id => `#${id}=IFCRELDEFINESBYPROPERTIES('00000000000000000000${id}',$,$,$,(#1),#2);`).join('\n')}
+ENDSEC;END-ISO-10303-21;`;
+  const base = await new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer, { disableWorkerScan: true });
+  const cases: ReadonlyArray<readonly [string, 'legacy' | 'retry' | 'edited', (list: number[]) => IfcAttributeValue]> = [
+    ['bare', 'legacy', (list) => list],
+    ['bare', 'retry', (list) => list],
+    ['bare', 'edited', (list) => list],
+    ['typed-set', 'legacy', (list) => ['IFCPROPERTYSETDEFINITIONSET', list]],
+    ['typed-set', 'edited', (list) => ['IFCPROPERTYSETDEFINITIONSET', list]],
+    ['literal-typed-set', 'legacy', (list) => [{ literal: 'IFCPROPERTYSETDEFINITIONSET' }, list]],
+    ['other-typed', 'legacy', (list) => ['IFCLABEL', list]],
+  ];
+  for (const [shape, mode, wrap] of cases) {
+    let scans = 0;
+    const nonDefs = new Array<number>(MAX_RELATION_REFERENCES / 2).fill(1);
+    Object.defineProperty(nonDefs, 0, { get() { scans++; return 1; } });
+    const target = wrap(nonDefs);
+    const store: IfcDataStore = {
+      ...base,
+      relationships: new RelationshipGraphBuilder().build(),
+      selectionRelationshipIndex: mode === 'legacy' ? undefined : {
+        ...base.selectionRelationshipIndex!, retryTypeRows: mode === 'retry' ? ids : [],
+      },
+      getEntity(id: number) {
+        if (!ids.includes(id)) return base.getEntity(id);
+        return { expressId: id, type: 'IFCRELDEFINESBYPROPERTIES', attributes: [null, null, null, null, [1], target] };
+      },
+    };
+    const view = new MutablePropertyView(null, 'm');
+    if (mode === 'edited') {
+      const editor = new StoreEditor(store, view);
+      for (const id of ids) editor.setAttribute(id, 'Name', 'Edited');
+    }
+    scans = 0;
+    expect(readCurrentTypeQuantities(store, 1, view), `${shape}:${mode}`).toMatchObject({
+      status: 'unavailable', reason: expect.stringContaining('exceed the read limit'), value: null,
+    });
+    expect(scans, `${shape}:${mode}`).toBe(2);
+  }
+});
+
+it('avoids invoking target getters on exhausted budgets and bounds lenient type-assignment scans (#14409)', async () => {
+  const ids = [11, 12, 13];
+  const text = `ISO-10303-21;
+HEADER;FILE_DESCRIPTION((''),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('IFC4'));ENDSEC;
+DATA;
+#1=IFCWALL('0000000000000000000001',$,'Wall',$,$,$,$,$,$);
+#2=IFCPROPERTYSET('0000000000000000000002',$,'P',$,(#3));
+#3=IFCPROPERTYSINGLEVALUE('Name',$,IFCLABEL('W'),$);
+${ids.map(id => `#${id}=IFCRELDEFINESBYPROPERTIES('00000000000000000000${id}',$,$,$,(#1),#2);`).join('\n')}
+ENDSEC;END-ISO-10303-21;`;
+  const base = await new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer, { disableWorkerScan: true });
+
+  // A 2-element target array with a getter at index 0 must not fire when the budget is already exhausted.
+  let smallGetterScans = 0;
+  const fullMembers = new Array<number>(MAX_RELATION_REFERENCES).fill(1);
+  const twoTargets = [1, 1];
+  Object.defineProperty(twoTargets, 0, { get() { smallGetterScans++; return 1; } });
+  const exhaustedStore: IfcDataStore = {
+    ...base,
+    relationships: new RelationshipGraphBuilder().build(),
+    selectionRelationshipIndex: undefined,
+    getEntity(id: number) {
+      if (id === 11) return { expressId: 11, type: 'IFCRELDEFINESBYPROPERTIES', attributes: [null, null, null, null, fullMembers, null] };
+      if (id === 12) return { expressId: 12, type: 'IFCRELDEFINESBYPROPERTIES', attributes: [null, null, null, null, [1], twoTargets] };
+      return base.getEntity(id);
+    },
+  };
+  const exhaustedView = new MutablePropertyView(null, 'm');
+  expect(readCurrentTypeQuantities(exhaustedStore, 1, exhaustedView)).toMatchObject({
+    status: 'unavailable', reason: expect.stringContaining('exceed the read limit'), value: null,
+  });
+  expect(smallGetterScans).toBe(0);
+
+  // Lenient type-assignment recovery behind a malformed property relationship must also charge before materializing.
+  const lenientText = `ISO-10303-21;
+HEADER;FILE_DESCRIPTION((''),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('IFC4'));ENDSEC;
+DATA;
+#1=IFCWALL('0000000000000000000001',$,'Wall',$,$,$,$,$,.NOTDEFINED.);
+#4=IFCRELDEFINESBYPROPERTIES('0000000000000000000004',$,$,$,(#1),$);
+#10=IFCWALLTYPE('0000000000000000000010',$,'T1',$,$,$,$,$,$,.NOTDEFINED.);
+${ids.map(id => `#${id}=IFCRELDEFINESBYTYPE('00000000000000000000${id}',$,$,$,(#1),#10);`).join('\n')}
+ENDSEC;END-ISO-10303-21;`;
+  const lenientBase = await new IfcParser().parseColumnar(new TextEncoder().encode(lenientText).buffer, { disableWorkerScan: true });
+  let lenientScans = 0;
+  const lenientMembers = new Array<number>(MAX_RELATION_REFERENCES / 2).fill(1);
+  Object.defineProperty(lenientMembers, 0, { get() { lenientScans++; return 1; } });
+  const lenientStore: IfcDataStore = {
+    ...lenientBase,
+    selectionRelationshipIndex: { ...lenientBase.selectionRelationshipIndex!, typeReferences: 3 },
+    getEntity(id: number) {
+      if (!ids.includes(id)) return lenientBase.getEntity(id);
+      return { expressId: id, type: 'IFCRELDEFINESBYTYPE', attributes: [null, null, null, null, lenientMembers, 10] };
+    },
+  };
+  const lenientView = new MutablePropertyView(null, 'm');
+  assertCurrentTypeId(lenientStore, 1, lenientView, undefined);
+  expect(lenientScans).toBe(2);
 });

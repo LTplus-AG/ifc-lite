@@ -55,17 +55,54 @@ export function isResourceLimitRefusal(error: unknown): boolean {
     && (error.kind === 'resource-limit' || isResourceLimitRefusalMessage(error.message));
 }
 
+function ownDataProperty(target: object, key: PropertyKey): { ok: true; value: unknown } | { ok: false } {
+  const descriptor = Object.getOwnPropertyDescriptor(target, key);
+  return descriptor && 'value' in descriptor ? { ok: true, value: descriptor.value } : { ok: false };
+}
+
+function typedWrapperTag(value: unknown): string | null {
+  if (typeof value === 'string') return value;
+  if (value !== null && typeof value === 'object') {
+    const literal = ownDataProperty(value, 'literal');
+    if (literal.ok && typeof literal.value === 'string') return literal.value;
+  }
+  return null;
+}
+
+function definitionTargetListLength(value: unknown): number {
+  if (!Array.isArray(value)) return 0;
+  if (value.length === 2) {
+    const first = ownDataProperty(value, 0);
+    const second = first.ok ? ownDataProperty(value, 1) : undefined;
+    const tag = first.ok ? typedWrapperTag(first.value) : null;
+    if (tag !== null && second?.ok && Array.isArray(second.value)) {
+      return tag.toUpperCase() === 'IFCPROPERTYSETDEFINITIONSET'
+        ? second.value.length
+        : Math.max(value.length, second.value.length);
+    }
+  }
+  return value.length;
+}
+
 /** Bound inventory work independently of the effective edge count. Even a
- * malformed or discarded relationship can require a full member scan. */
+ * malformed or discarded relationship can require a full member or target scan. */
 export class RelationshipReadBudget {
-  private remaining = MAX_RELATION_REFERENCES;
+  private remaining: number;
+  private readonly limit: number;
+
+  constructor(limit = MAX_RELATION_REFERENCES) {
+    this.limit = limit;
+    this.remaining = limit;
+  }
 
   readonly chargeMembers = (attributes: readonly unknown[]): void => {
-    const value = attributes[4];
-    if (!Array.isArray(value)) return;
-    if (value.length > this.remaining) {
-      throw new CurrentQuantityRefusal(`Native type relationship references exceed the read limit of ${MAX_RELATION_REFERENCES} references`, 'resource-limit');
+    const members = Array.isArray(attributes[4]) ? attributes[4].length : 0;
+    const targets = definitionTargetListLength(attributes[5]);
+    const charge = Math.max(members, targets);
+    if (charge === 0) return;
+    if (charge > this.remaining) {
+      throw new CurrentQuantityRefusal(`Native type relationship references exceed the read limit of ${this.limit} references`, 'resource-limit');
     }
-    this.remaining -= value.length;
+    this.remaining -= charge;
   };
 }

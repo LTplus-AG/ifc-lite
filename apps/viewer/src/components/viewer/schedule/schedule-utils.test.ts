@@ -115,8 +115,7 @@ describe('flattenTaskTree', () => {
 
   it('does not hang when the schedule filter walks a cyclic subtree', () => {
     // A nests B, B nests A back; neither carries the filter's schedule id.
-    // `descendantsInSchedule` walks this same cyclic graph to decide
-    // visibility, so it needs its own termination guard.
+    // Computing schedule membership must also terminate on this cycle.
     const a = task('A', undefined, ['B'], []);
     const b = task('B', 'A', ['A'], []);
     const data: ScheduleExtraction = { tasks: [a, b] } as unknown as ScheduleExtraction;
@@ -219,7 +218,7 @@ describe('flattenTaskTree', () => {
     assert.deepEqual(rows.map(r => r.task.globalId), ['R1', 'S']);
   });
 
-  it('avoids repeated per-node descendant walks and keeps depth-capped descendants from becoming orphans', () => {
+  it('keeps every level of a deep filtered schedule in linear work (#14426)', () => {
     const depthCount = 400;
     let childReads = 0;
     const tasks: ScheduleTaskInfo[] = [];
@@ -240,12 +239,12 @@ describe('flattenTaskTree', () => {
     const expanded = new Set(tasks.map(t => t.globalId));
 
     const rows = flattenTaskTree(data, expanded, 'ws-1');
-    // Depth cap is 64 (depths 0..64 = 65 rows); deeper descendants must not be promoted to depth 0.
-    assert.equal(rows.length, 65);
-    assert.equal(rows[0].task.globalId, 'T0');
-    assert.equal(rows[64].task.globalId, 'T64');
-    assert.equal(rows[64].depth, 64);
-    assert.equal(rows[64].hasChildren, false);
+    assert.equal(rows.length, depthCount);
+    for (const [i, row] of rows.entries()) {
+      assert.equal(row.task.globalId, `T${i}`);
+      assert.equal(row.depth, i);
+      assert.equal(row.hasChildren, i < depthCount - 1);
+    }
     // Linear walk: a quadratic descendant walk would read childGlobalIds ~80,000+ times.
     assert.ok(childReads < depthCount * 10, `expected linear childGlobalIds reads, got ${childReads}`);
   });
@@ -337,7 +336,7 @@ describe('flattenTaskTree', () => {
     assert.deepEqual(expanded.map(r => [r.task.globalId, r.depth, r.task.name]), [['R', 0, 'Task R'], ['T', 1, 'New']]);
   });
 
-  it('handles deep rootless cycles iteratively with bounded depth and no orphan promotion', () => {
+  it('handles deep rootless cycles iteratively without truncation or orphan promotion', () => {
     const n = 1500;
     const tasks: ScheduleTaskInfo[] = [];
     for (let i = 0; i < n; i++) {
@@ -352,12 +351,11 @@ describe('flattenTaskTree', () => {
     const scope = scheduleUtils.buildScheduleTaskScope(data, 'ws-1');
     assert.equal(scope.memberGlobalIds.has('L'), true);
     const rows = flattenTaskTree(data, new Set(tasks.map(t => t.globalId)), 'ws-1');
-    // C1499 (depth 0) -> C0 (depth 1) -> C1..C63 (depths 2..64) + leaf L (depth 2) = 66 rows.
-    assert.equal(rows.length, 66);
+    assert.equal(rows.length, n + 1);
+    assert.equal(new Set(rows.map(row => row.task.globalId)).size, n + 1);
     assert.equal(rows[0].task.globalId, `C${n - 1}`);
-    assert.equal(rows[64].depth, 64);
-    assert.equal(rows[64].hasChildren, false);
-    assert.deepEqual([rows[65].task.globalId, rows[65].depth], ['L', 2]);
+    assert.equal(rows[n - 1].depth, n - 1);
+    assert.deepEqual([rows[n].task.globalId, rows[n].depth], ['L', 2]);
   });
 });
 

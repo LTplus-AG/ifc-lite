@@ -18,16 +18,6 @@ export interface FlattenedTask {
   expanded: boolean;
 }
 
-/**
- * Longest `IfcTask --[IfcRelNests]--> IfcTask` parent/child chain either walk
- * below will follow. `childGlobalIds` / `parentGlobalId` are built straight
- * from the file's `IfcRelNests` graph (`schedule-extractor.ts`'s Pass 2),
- * which records every RelatingObject/RelatedObjects pair without checking for
- * a cycle — nothing in the schema forbids a task nesting its own ancestor. A
- * generous cap: real work breakdown structures are a handful of levels deep.
- */
-const MAX_TASK_NEST_DEPTH = 64;
-
 /** Calendar-only refreshes must not replace an edited/generated task graph. */
 export function shouldApplyExtractedSchedule(
   extraction: ScheduleExtraction,
@@ -120,10 +110,10 @@ export function flattenTaskTree(data: ScheduleExtraction | null, expanded: Set<s
     const stack: Array<[ScheduleTaskInfo, number]> = [[rootTask, 0]];
     while (stack.length > 0) {
       const [task, depth] = stack.pop()!;
-      if (visited.has(task.globalId) || depth > MAX_TASK_NEST_DEPTH) continue;
+      if (visited.has(task.globalId)) continue;
       visited.add(task.globalId);
       const visibleChildren = getChildren(task);
-      const hasChildren = depth < MAX_TASK_NEST_DEPTH && visibleChildren.length > 0;
+      const hasChildren = visibleChildren.length > 0;
       const isExpanded = expanded.has(task.globalId);
       result.push({ task, depth, hasChildren, expanded: isExpanded });
       if (!hasChildren || !isExpanded) continue;

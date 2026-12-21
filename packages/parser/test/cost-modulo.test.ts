@@ -319,12 +319,14 @@ describe('IFC4X3 cost MODULO evaluation', () => {
       '#20=IFCAPPLIEDVALUERELATIONSHIP(#10,(#11,#12),.MODULO.,$,$);',
     ])));
 
-    expect(extraction.Relationships).toEqual(expect.arrayContaining([
-      expect.objectContaining({ expressId: 20, Type: 'IfcAppliedValueRelationship', ArithmeticOperator: 'MODULO' }),
-    ]));
-    expect(evaluateCostValue(extraction, 10)).toMatchObject({
-      Amount: undefined,
-      Diagnostics: [expect.objectContaining({ Code: 'IFC2X3_PARTIAL_READ', Severity: 'warning' })],
+    expect(extraction.Relationships.find(row => row.expressId === 20)).toMatchObject({
+      Type: 'IfcAppliedValueRelationship', ArithmeticOperator: 'MODULO',
+      ComponentOfTotal: 10, Components: [11, 12],
     });
+    const result = evaluateCostValue(extraction, 10);
+    expect(result.Amount).toBeUndefined();
+    expect(result.Diagnostics).toEqual([
+      expect.objectContaining({ Code: 'IFC2X3_PARTIAL_READ', Severity: 'warning', expressId: 10 }),
+    ]);
   });
 });

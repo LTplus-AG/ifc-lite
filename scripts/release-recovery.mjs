@@ -1,3 +1,4 @@
+#!/usr/bin/env node
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
@@ -12,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { isMainEntry } from './lib/is-main-entry.mjs';
 import { authorize, classify, command, digest, dispatch, packageHead, source, train } from './lib/recovery-authority.mjs';
 import { archiveIntegrities, inspectPlan, metadata, checkTags, openReceipt, publishBatches,
-  reviewPacks } from './lib/recovery-artifacts.mjs';
+  reviewPacks, reviewFinal, publishedCrates, lastCrates } from './lib/recovery-artifacts.mjs';
 import { resolveVersionCommit } from './release-tag-commit.mjs';
 import { parseTokenMintedAtMs, publishAllCrates } from './release-crates.mjs';
 
@@ -28,7 +29,10 @@ const crateURL = name => 'https://crates.io/api/v1/crates/' + name + '/' + train
 export async function verifyPublished(receipt, dir, read = metadata) {
   const expected = [...receipt.prerequisites, ...archiveIntegrities(receipt, dir)];
   for (const { name, version, integrity } of expected) {
-    const record = await read('https://registry.npmjs.org/' + name.replace('/', '%2f') + '/' + version);
+    const path = name.replace('/', '%2f');
+    const record = await read('https://registry.npmjs.org/' + path + '/' + version, { name, version, integrity });
+    const tags = await read('https://registry.npmjs.org/-/package/' + path + '/dist-tags');
+    assert.equal(tags?.latest, version, 'latest drift ' + name);
     assert.equal(record?.name, name);
     assert.equal(record.version, version);
     assert.equal(record.dist.integrity, integrity, 'published bytes differ for ' + name);
@@ -39,7 +43,7 @@ export async function verifyPublished(receipt, dir, read = metadata) {
 }
 
 // #13830. Louis approved this one archive, not a version range. Verify a
-// hosted rehearsal before npm writes. Cargo repacks at publish time, so also
+// hosted rehearsal before crate writes. Cargo repacks at publish time, so also
 // enforce the checksum on Cargo's actual publish request before authentication.
 const kernel = 'ifc-lite-ifcx-kernel';
 const kernelHash = '59920793e3669522ff993ad43864a01cb6642718673431b2afc51e3b4581a627';
@@ -77,10 +81,16 @@ async function kernelProvider() {
   }
 }
 
+export function kernelProviderConfig() {
+  return JSON.stringify([fileURLToPath(import.meta.url)]);
+}
+
 function publishCrate(tool, args) {
   if (args[2] !== kernel) return run(tool, args);
   const { CARGO_REGISTRY_TOKEN, ...env } = process.env;
-  const provider = JSON.stringify([process.execPath, fileURLToPath(import.meta.url)]);
+  // Cargo inserts --cargo-plugin immediately after argv[0]. The executable
+  // must be the script itself, never the Node interpreter.
+  const provider = kernelProviderConfig();
   execFileSync(tool, ['+stable', ...args, '--registry', 'crates-io', '--config',
     'registry.credential-provider=' + provider], {
     stdio: 'inherit', env: { ...env, RECOVERY_KERNEL_TOKEN: CARGO_REGISTRY_TOKEN },
@@ -94,9 +104,10 @@ export async function crates(env, guard, read = metadata, publish = publishCrate
   assert.ok(env.CARGO_REGISTRY_TOKEN && tokenMintedAtMs && tokenMintedAtMs <= Date.now());
   let cleared;
   await execute({
-    version: train.cargo, crates: train.cratesInOrder, tokenMintedAtMs,
+    version: train.cargo, crates: lastCrates, tokenMintedAtMs,
     preCheckFn: async name => {
       cleared = undefined;
+      assert.ok(lastCrates.includes(name));
       assert.equal(await read(crateURL(name)), null, 'crate drift');
       cleared = name;
       return false;
@@ -136,21 +147,46 @@ export function releaseTags(binding, guard, resolve = resolveVersionCommit, publ
   guard();
 }
 
+export async function checkCrateState(complete, read = metadata) {
+  for (const name of train.cratesInOrder) {
+    const data = await read(crateURL(name));
+    if (!complete && lastCrates.includes(name)) {
+      assert.equal(data, null, 'unexpected crate ' + name);
+      continue;
+    }
+    assert.equal(data?.version?.crate, name);
+    assert.equal(data.version.num, train.cargo);
+    assert.equal(data.version.yanked, false);
+    const hash = name === kernel ? kernelHash : publishedCrates[name];
+    if (hash) assert.equal(data.version.checksum, hash, 'crate drift ' + name);
+  }
+}
+
 export async function recover(stage, env, inputs, services = {}) {
   const { check = source, permit = authorize, inspect = inspectPlan, prepare = reviewPacks,
     open = openReceipt, writer = publishBatches, invoke = run, verify = verifyPublished,
-    crateWriter = crates, tagWriter = releaseTags, read = metadata } = services;
+    tags = checkTags, crateWriter = crates, tagWriter = releaseTags, read = metadata } = services;
   const operation = dispatch(env, inputs);
   assert.ok(['check', 'review', 'npm', 'crates', 'tags'].includes(stage));
   assert.ok(operation === 'review' || operation === 'execute');
   const binding = check(env, inputs);
+  const final = binding.phase === 'continue';
   const dir = join(env.RUNNER_TEMP, 'approved-packs');
-  if (binding.phase === 'continue' && stage === 'check') checkKernel(env.RUNNER_TEMP);
+  if (final && stage === 'check') checkKernel(env.RUNNER_TEMP);
   if (operation === 'review') {
     if (stage === 'check') return;
     assert.equal(stage, 'review');
-    const state = await inspect(binding, env.RECOVERY_EIGHT);
-    const checksum = prepare(dir, binding, env.GITHUB_RUN_ID, state);
+    let checksum;
+    if (final) {
+      checksum = reviewFinal(dir, binding, env.GITHUB_RUN_ID);
+      const evidence = open(dir, binding, { review_run: env.GITHUB_RUN_ID, receipt: checksum }, true);
+      assert.equal(digest(JSON.stringify(evidence.prerequisites)), env.RECOVERY_EIGHT);
+      tags(binding.phase);
+      await verify(evidence, dir);
+      await checkCrateState(false, read);
+    } else {
+      checksum = prepare(dir, binding, env.GITHUB_RUN_ID, await inspect(binding, env.RECOVERY_EIGHT));
+    }
     assert.deepEqual(check(env, inputs), binding);
     console.log('Review only. Receipt SHA-256', checksum);
     return checksum;
@@ -159,8 +195,8 @@ export async function recover(stage, env, inputs, services = {}) {
   if (stage === 'crates' || stage === 'tags') assert.equal(binding.phase, 'continue');
   const guard = permit(env, inputs, binding);
   if (stage === 'check') return;
-  const receipt = open(dir, binding, inputs);
-  if (binding.phase === 'continue') assert.equal(digest(JSON.stringify(receipt.prerequisites)), env.RECOVERY_EIGHT);
+  const receipt = open(dir, binding, inputs, final);
+  if (final) assert.equal(digest(JSON.stringify(receipt.prerequisites)), env.RECOVERY_EIGHT);
   try {
     await execute();
   } finally {
@@ -169,7 +205,7 @@ export async function recover(stage, env, inputs, services = {}) {
   }
 
   async function execute() {
-    if (stage === 'npm') {
+    if (stage === 'npm' && !final) {
       const state = await inspect(binding, env.RECOVERY_EIGHT);
       assert.deepEqual(state.plan, receipt.plan, 'registry plan changed after review');
       assert.deepEqual(state.prerequisites, receipt.prerequisites);
@@ -179,20 +215,14 @@ export async function recover(stage, env, inputs, services = {}) {
     }
     assert.equal(binding.phase, 'continue');
     await verify(receipt, dir);
-    if (stage === 'crates') {
-      checkTags(binding.phase);
-      for (const name of train.cratesInOrder) assert.equal(await read(crateURL(name)), null);
-      await crateWriter(env, guard);
-    } else {
-      for (const name of train.cratesInOrder) {
-        const data = await read(crateURL(name));
-        assert.equal(data?.version?.crate, name);
-        assert.equal(data.version.num, train.cargo);
-        assert.equal(data.version.yanked, false);
-        if (name === kernel) assert.equal(data.version.checksum, kernelHash);
-      }
+    if (stage === 'tags') {
+      await checkCrateState(true, read);
       tagWriter(binding, guard);
+      return;
     }
+    tags(binding.phase);
+    await checkCrateState(false, read);
+    if (stage === 'crates') await crateWriter(env, guard);
   }
 }
 

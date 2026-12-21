@@ -11,7 +11,7 @@ import type { DiscoveredColumns, ListDataProvider } from '@ifc-lite/lists';
 import type { FilterGroup } from '@ifc-lite/rules';
 import type { ZoneSet } from '@/lib/zones';
 import { collectSpatialContainerNames } from '@/utils/spatialHierarchy';
-import { discoverFilterStoreys } from '@/lib/search/filter-schema';
+import { discoverClassificationSystems, discoverFilterStoreys } from '@/lib/search/filter-schema';
 import { discoverConditionValues, type ListConditionValues, type StoreWithView } from './list-builder-discovery';
 
 export interface ListValueOptions {
@@ -22,6 +22,8 @@ export interface ListValueOptions {
   /** Names per spatial level (`Container`, `Storey`, `Building`, `Site`, `Project`). */
   spatialNames: Record<string, string[]>;
   modelNames: string[];
+  /** Classification systems in every loaded model (#14403): per-system columns and the rule's system picker. */
+  classificationSystems: readonly string[];
   zoneSets: readonly ZoneSet[];
 }
 
@@ -41,7 +43,7 @@ export function useListValueOptions(
   storeViews: readonly StoreWithView[],
   providers: readonly ListDataProvider[],
   mutationVersion: number,
-): Pick<ListValueOptions, 'values' | 'spatialNames' | 'modelNames'> {
+): Pick<ListValueOptions, 'values' | 'spatialNames' | 'modelNames' | 'classificationSystems'> {
   const [sampled, setSampled] = useState<{
     version: number; source: readonly StoreWithView[]; values: ListConditionValues;
   } | null>(null);
@@ -73,6 +75,12 @@ export function useListValueOptions(
     return Object.fromEntries(Object.entries(byLevel).map(([level, names]) => [level, [...names].sort()]));
   }, [stores, storeyNames]);
 
+  const classificationSystems = useMemo(() => {
+    const systems = new Set<string>();
+    for (const { store, view } of storeViews) discoverClassificationSystems(store, view).forEach((system) => systems.add(system));
+    return [...systems].sort((a, b) => a.localeCompare(b));
+  }, [storeViews, mutationVersion]);
+
   const modelNames = useMemo(() => {
     const names = new Set<string>();
     for (const provider of providers) {
@@ -82,5 +90,5 @@ export function useListValueOptions(
     return [...names].sort();
   }, [providers]);
 
-  return useMemo(() => ({ values, spatialNames, modelNames }), [values, spatialNames, modelNames]);
+  return useMemo(() => ({ values, spatialNames, modelNames, classificationSystems }), [values, spatialNames, modelNames, classificationSystems]);
 }

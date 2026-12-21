@@ -243,6 +243,8 @@ export const pack28It = {
   'lists.builder.valuePlaceholder.model': 'modello / file',
   'lists.builder.valuePlaceholder.material': 'materiale',
   'lists.builder.valuePlaceholder.classification': 'codice o nome',
+  'lists.builder.classificationSystemAriaLabel': 'Sistema di classificazione',
+  'lists.builder.allClassificationSystems': 'Tutti i sistemi',
   'lists.builder.valuePlaceholder.boolean': 'true / false',
   'lists.builder.valuePlaceholder.volume': 'volume',
   'lists.builder.valuePlaceholder.zoneBreakdown': 'zona: valore, …',

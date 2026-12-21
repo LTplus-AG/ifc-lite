@@ -291,7 +291,11 @@ export interface PropertyCondition {
    * - `attribute` — a built-in attribute (Name, Class, Description, …)
    * - `property` / `quantity` — a pset / qto value (uses `psetName`)
    * - `material` — any of the element's material names (multi-valued)
-   * - `classification` — any classification code or name (multi-valued)
+   * - `classification` — any classification code or name (multi-valued);
+   *   `psetName` limits it to one classification system (#14403), empty or
+   *   absent reads every system. With a system set, an element with no
+   *   reference in that system is treated as unclassified: only `exists` can
+   *   tell it apart, and it never matches (not even `notEquals`)
    * - `spatial` — a spatial-container name; `propertyName` selects the level
    *   (`Container`, `Storey` (default), `Building`, `Site`, or `Project`)
    * - `model` — the source model / file name (federation identity)
@@ -301,7 +305,7 @@ export interface PropertyCondition {
    *   `Straddles` (boolean); `geometry` is the World Coordinate (#3671) — `propertyName` selects axis `X` (default) | `Y` | `Z`, or `TriangleCount` (unitless occurrence count)
    */
   source: ListConditionSource;
-  /** Property set name (for property/quantity sources); the zone-SET id for `zone`. */
+  /** Property set name (for property/quantity sources); the zone-SET id for `zone`; the classification system for `classification` (empty: every system). */
   psetName?: string;
   /** Attribute / property / quantity name, the spatial level for `spatial`
    *  (`Container` | `Storey` | `Building` | `Site` | `Project`), or the zone
@@ -342,9 +346,11 @@ export interface ColumnDefinition {
    * contract, shared verbatim between conditions and columns.
    * `customGrouping` (column only, #8425) is the element's group: the
    * grouping's name in `propertyName`, its id hint in `psetName`.
+   * `classification` reads only the system named in `psetName` (#14403);
+   * empty or absent joins every system's codes, as saved lists always did.
    */
   source: ColumnSource;
-  /** For property: pset name. For quantity: qset name. For zone: the zone-SET id. For customGrouping: the grouping id hint. */
+  /** For property: pset name. For quantity: qset name. For zone: the zone-SET id. For customGrouping: the grouping id hint. For classification: the system (empty: every system). */
   psetName?: string;
   /** Attribute / property / quantity name, the spatial level for `spatial`
    *  (`Container` | `Storey` | `Building` | `Site` | `Project`), or the zone

@@ -355,7 +355,7 @@ export function ListBuilder({ providers, stores, modelIds, initial, onSave, onCa
             )}
             <ColumnPicker
               discovered={discovered}
-              zoneSets={zoneSets}
+              zoneSets={zoneSets} classificationSystems={valueOptions.classificationSystems}
               layerColumns={materialLayers ? layerColumns : []}
               selectedIds={selectedColumnIds}
               materialId={materialId}

@@ -8,6 +8,7 @@ import { compileNameMatcher } from './name-pattern.js';
 import { extractGeometryColumnValue } from './geometry-column.js';
 import { openingDimensionQuantity } from './opening-dimension.js';
 import { getAttributeValue } from './entity-attributes.js';
+import { classificationRefsInSystem } from './classification-system.js';
 import type { ListDataProvider, CellValue, ColumnDefinition } from './types.js';
 
 /** Per-column derived unit metadata, keyed by column index (see `executeList`). */
@@ -176,7 +177,7 @@ export function extractColumnValues(
         break;
       }
       case 'classification': {
-        const refs = provider.getClassifications?.(entityId) ?? [];
+        const refs = classificationRefsInSystem(provider.getClassifications?.(entityId) ?? [], col.psetName);
         const codes = refs.map(r => r.code || r.name || '').filter(s => s.length > 0);
         values[i] = codes.length > 0 ? uniqueJoin(codes) : null;
         break;

@@ -10,6 +10,12 @@ type Spend = ReturnType<typeof workBudget>;
 
 const REFERENCE_WATTS = 430;
 const MAX_CANDIDATES = 100_000;
+// Tolerate floating-point summation/division roundoff (e.g. (3 * 100.1) / 3)
+// when confirming a single-panel placement reaches the roof's peak yield.
+const PEAK_TOLERANCE = 1e-12;
+
+const reachesPeak = (energy: number, peak: number): boolean =>
+  Number.isFinite(peak) && energy >= peak * (1 - PEAK_TOLERANCE);
 
 function validateSpec(spec: PanelSpec) {
   if (![spec.width, spec.height, spec.watts].every((n) => Number.isFinite(n) && n > 0)
@@ -225,6 +231,7 @@ export function optimise(
         face.areas.some((area, i) => area > 0 && (!Number.isFinite(ac[i]) || ac[i] < 0))) {
       throw new Error('Solar face has no usable AC data');
     }
+    const peak = spec.count === 1 && !fixed.length ? peakYield(ac, spec, spend) : Infinity;
     const analysed = getFace(face);
     let exceeded = false;
     for (const [width, height] of orientations) {
@@ -242,13 +249,12 @@ export function optimise(
         // One unpinned module that reaches this roof's peak cannot be
         // beaten here, so probe only the grid origins (at most nine).
         if (spec.count === 1 && !fixed.length) {
-          const peak = peakYield(ac, spec, spend);
           for (const left of x.starts) {
             for (const bottom of y.starts) {
               generated++;
               if (generated > MAX_CANDIDATES) throw new Error('Solar panel layout exceeds its candidate budget');
               const panel = place(left, bottom);
-              if (panel && panel.energy >= peak) {
+              if (panel && reachesPeak(panel.energy, peak)) {
                 candidates.push(panel);
                 return true;
               }
@@ -274,7 +280,10 @@ export function optimise(
       for (const bottom of ys!) {
         for (const left of xs!) {
           const panel = place(left, bottom);
-          if (panel) candidates.push(panel);
+          if (panel) {
+            candidates.push(panel);
+            if (reachesPeak(panel.energy, peak)) continue faces;
+          }
         }
       }
     }

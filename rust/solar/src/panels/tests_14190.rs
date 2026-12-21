@@ -79,6 +79,24 @@ fn one_panel_on_an_oversized_uniform_roof_reaches_its_peak() {
         layout(&json!({ "faces": [notched], "spec": rect_spec })).unwrap(),
         json!([{ "key": "roof", "x": 0.0, "y": 0.0, "width": 2.0, "height": 1.0, "energy": 100.0 }])
     );
+    // Earlier orientation overflows remaining budget, then later orientation enumerates a peak placement.
+    let mut a1 = roof(49_990.0, 2.0, &[100.0]);
+    a1["key"] = json!("a1");
+    let mut a2 = roof(49_990.0, 2.0, &[100.0]);
+    a2["key"] = json!("a2");
+    let mut b = roof(10.0, 3.0, &[150.0]);
+    b["key"] = json!("b");
+    b["triangles"] = json!(rectangle(0.0, 0.0, 10.0, 1.0));
+    assert_eq!(
+        layout(&json!({ "faces": [a1, a2, b], "spec": rect_spec })).unwrap(),
+        json!([{ "key": "b", "x": 0.0, "y": 0.0, "width": 2.0, "height": 1.0, "energy": 150.0 }])
+    );
+    // Rounding-aware peak comparison: (3 * 100.1) / 3 = 100.09999999999998 still reaches peak 100.1.
+    let uniform_100_1 = roof(999.0, 1000.0, &vec![100.1; 999]);
+    let wide_spec = json!({ "count": 1, "width": 3.0, "height": 1.0, "watts": 430, "margin": 0.0, "gap": 0.0 });
+    let placed = layout(&json!({ "faces": [uniform_100_1], "spec": wide_spec })).unwrap();
+    assert_eq!(placed.as_array().unwrap().len(), 1);
+    assert!((placed[0]["energy"].as_f64().unwrap() - 100.1).abs() < 1e-12);
 }
 
 #[test]
@@ -92,6 +110,25 @@ fn oversized_roofs_without_a_peak_probe_keep_the_candidate_budget() {
     budget(roof(350.0, 350.0, &[50.0, 100.0]), 1);
     budget(roof(40_000.5, 1.0, &[50.0, 100.0]), 1);
     budget(roof(40_000.5, 1.0, &[100.0]), 2);
+    // Genuine small yield deficit (1e-6 relative) still rejects.
+    let mut deficit = vec![100.0; 999];
+    deficit[998] = 100.0001;
+    let wide_spec = json!({ "count": 1, "width": 3.0, "height": 1.0, "watts": 430, "margin": 0.0, "gap": 0.0 });
+    let err = layout(&json!({ "faces": [roof(999.0, 1000.0, &deficit)], "spec": wide_spec })).unwrap_err();
+    assert!(err.contains("candidate budget"), "{err}");
+    // Earlier orientation overflow + later enumeration that never reaches peak still rejects.
+    let mut a1 = roof(49_990.0, 2.0, &[100.0]);
+    a1["key"] = json!("a1");
+    let mut a2 = roof(49_990.0, 2.0, &[100.0]);
+    a2["key"] = json!("a2");
+    let b_non_peak = json!({
+        "key": "b", "width": 10.0, "height": 3.0,
+        "triangles": rectangle(0.0, 0.0, 10.0, 1.0),
+        "nx": 1, "ny": 2, "values": { "ac": [50.0, 150.0] }
+    });
+    let rect_spec = json!({ "count": 1, "width": 1.0, "height": 2.0, "watts": 430, "margin": 0.0, "gap": 0.0 });
+    let err = layout(&json!({ "faces": [a1, a2, b_non_peak], "spec": rect_spec })).unwrap_err();
+    assert!(err.contains("candidate budget"), "{err}");
     // The origin is off the roof.
     let mut half = roof(350.0, 350.0, &[100.0]);
     half["triangles"] = json!(rectangle(175.0, 0.0, 175.0, 350.0));

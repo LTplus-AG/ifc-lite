@@ -81,6 +81,18 @@ test('#14190 WASM and the reference agree on one panel for an oversized roof', (
     assert.deepEqual(optimise(faces, spec), referenceLayout(faces, spec));
   }
   assert.deepEqual(optimise([face(40_000.5, [100], 1)], spec), [{ key:'roof', x:0.25, y:0, width:1, height:1, energy:100 }]);
+  // Rounding-aware peak (3 * 100.1 / 3) and overflow-then-enumerated-peak parity between WASM and TS.
+  const wideSpec: PanelSpec = { width:3, height:1, watts:430, count:1, margin:0, gap:0 };
+  const uniform1001 = [face(999, new Array<number>(999).fill(100.1), 1000)];
+  assert.deepEqual(optimise(uniform1001, wideSpec), referenceLayout(uniform1001, wideSpec));
+  const rectSpec: PanelSpec = { width:1, height:2, watts:430, count:1, margin:0, gap:0 };
+  const overflowThenPeak = [
+    { ...face(49_990, [100], 2), key:'a1' },
+    { ...face(49_990, [100], 2), key:'a2' },
+    { ...face(10, [150], 3, [0,0,10,0,10,1,0,0,10,1,0,1]), key:'b' },
+  ];
+  assert.deepEqual(optimise(overflowThenPeak, rectSpec), referenceLayout(overflowThenPeak, rectSpec));
+  assert.deepEqual(optimise(overflowThenPeak, rectSpec), [{ key:'b', x:0, y:0, width:2, height:1, energy:150 }]);
   for (const faces of [
     [face(350, [50, 100])],
     [face(40_000.5, [50, 100], 1)],
@@ -89,6 +101,10 @@ test('#14190 WASM and the reference agree on one panel for an oversized roof', (
     assert.throws(() => optimise(faces, spec), /candidate budget/);
     assert.throws(() => referenceLayout(faces, spec), /candidate budget/);
   }
+  const deficit = new Array<number>(999).fill(100);
+  deficit[998] = 100.0001;
+  assert.throws(() => optimise([face(999, deficit, 1000)], wideSpec), /candidate budget/);
+  assert.throws(() => referenceLayout([face(999, deficit, 1000)], wideSpec), /candidate budget/);
 });
 
 test('OSM and a distant ridge each block sun and reduce AC, and exclusion restores the original hours',()=>{

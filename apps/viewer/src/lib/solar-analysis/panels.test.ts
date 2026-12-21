@@ -182,6 +182,21 @@ test('#14190 one panel on an oversized uniform roof reaches its peak', () => {
     optimise([notched], { count: 1, width: 1, height: 2, watts: 430, margin: 0, gap: 0 }),
     [{ key: 'roof', x: 0, y: 0, width: 2, height: 1, energy: 100 }],
   );
+  // Earlier orientation overflows remaining budget, then later orientation enumerates a peak placement.
+  const rectSpec = { count: 1, width: 1, height: 2, watts: 430, margin: 0, gap: 0 };
+  assert.deepEqual(
+    optimise([
+      roof('a1', 49_990, 2, [100]),
+      roof('a2', 49_990, 2, [100]),
+      roof('b', 10, 3, [150], rectangle(0, 0, 10, 1)),
+    ], rectSpec),
+    [{ key: 'b', x: 0, y: 0, width: 2, height: 1, energy: 150 }],
+  );
+  // Rounding-aware peak comparison: (3 * 100.1) / 3 = 100.09999999999998 still reaches peak 100.1.
+  const wideSpec = { count: 1, width: 3, height: 1, watts: 430, margin: 0, gap: 0 };
+  const rounded = optimise([roof('roof', 999, 1000, new Array<number>(999).fill(100.1))], wideSpec);
+  assert.equal(rounded.length, 1);
+  assert.ok(Math.abs(rounded[0].energy - 100.1) < 1e-12);
 });
 
 test('#14190 oversized roofs without a peak probe keep the candidate budget', () => {
@@ -190,6 +205,23 @@ test('#14190 oversized roofs without a peak probe keep the candidate budget', ()
   assert.throws(() => optimise([roof('roof', 350, 350, [50, 100])], square(1, 1)), /candidate budget/);
   assert.throws(() => optimise([roof('roof', 40_000.5, 1, [50, 100])], square(1, 1)), /candidate budget/);
   assert.throws(() => optimise([roof('roof', 40_000.5, 1, [100])], square(1, 2)), /candidate budget/);
+  // Genuine small yield deficit (1e-6 relative) still rejects.
+  const deficit = new Array<number>(999).fill(100);
+  deficit[998] = 100.0001;
+  assert.throws(
+    () => optimise([roof('roof', 999, 1000, deficit)], { count: 1, width: 3, height: 1, watts: 430, margin: 0, gap: 0 }),
+    /candidate budget/,
+  );
+  // Earlier orientation overflow + later enumeration that never reaches peak still rejects.
+  const rectSpec = { count: 1, width: 1, height: 2, watts: 430, margin: 0, gap: 0 };
+  const nonPeakStrip = {
+    ...roof('b', 10, 3, [50, 150], rectangle(0, 0, 10, 1)),
+    nx: 1, ny: 2,
+  };
+  assert.throws(
+    () => optimise([roof('a1', 49_990, 2, [100]), roof('a2', 49_990, 2, [100]), nonPeakStrip], rectSpec),
+    /candidate budget/,
+  );
   // The origin is off the roof.
   const half = roof('roof', 350, 350, [100], rectangle(175, 0, 175, 350));
   assert.throws(() => optimise([half], square(1, 1)), /candidate budget/);

@@ -12,6 +12,14 @@ const RANGE_SLACK: f64 = 1e-9;
 use super::contact::{axis_grid, AxisGrid};
 use std::collections::HashSet;
 
+// Tolerate floating-point summation/division roundoff (e.g. (3 * 100.1) / 3)
+// when confirming a single-panel placement reaches the roof's peak yield.
+const PEAK_TOLERANCE: f64 = 1e-12;
+
+fn reaches_peak(energy: f64, peak: f64) -> bool {
+    peak.is_finite() && energy >= peak * (1.0 - PEAK_TOLERANCE)
+}
+
 enum AxisError {
     CandidateBudget,
     Other(String),
@@ -166,7 +174,7 @@ fn collect_candidates(
         let Some(ac) = &surface.values.ac else { continue };
         // One unpinned module cannot beat the highest cell on this roof.
         // Keep comparing other roofs, and never prune competing packings.
-        let peak = if spec.count == 1. {
+        let peak = if spec.count == 1. && pinned.is_empty() {
             work.spend(ac.len())?;
             ac.iter().flatten().copied().fold(0., f64::max) * (spec.watts / super::REFERENCE_WATTS)
         } else { f64::INFINITY };
@@ -192,7 +200,7 @@ fn collect_candidates(
                     if let Some(energy) = face.energy(bounds, spec, work)? {
                         position.key.clone_from(&surface.key);
                         candidates.push(ModulePlacement { position, energy });
-                        return Ok(energy >= peak);
+                        return Ok(reaches_peak(energy, peak));
                     }
                 }
                 Ok(false)

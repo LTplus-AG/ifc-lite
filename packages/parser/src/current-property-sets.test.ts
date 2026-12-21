@@ -1238,9 +1238,19 @@ ENDSEC;END-ISO-10303-21;`;
   }
 });
 
-it('charges oversized definition target lists and typed wrappers before scanning the next relationship (#14409)', async () => {
-  const ids = [11, 12, 13];
-  const text = `ISO-10303-21;
+const definitionTargetCases: ReadonlyArray<readonly [string, 'legacy' | 'retry' | 'edited', (list: number[]) => IfcAttributeValue]> = [
+  ['bare', 'legacy', (list) => list],
+  ['bare', 'retry', (list) => list],
+  ['bare', 'edited', (list) => list],
+  ['typed-set', 'legacy', (list) => ['IFCPROPERTYSETDEFINITIONSET', list]],
+  ['typed-set', 'edited', (list) => ['IFCPROPERTYSETDEFINITIONSET', list]],
+  ['literal-typed-set', 'legacy', (list) => [{ literal: 'IFCPROPERTYSETDEFINITIONSET' }, list]],
+  ['other-typed', 'legacy', (list) => ['IFCLABEL', list]],
+];
+for (const [shape, mode, wrap] of definitionTargetCases) {
+  it(`charges oversized definition target lists before the next relationship: ${shape} ${mode} (#14409)`, async () => {
+    const ids = [11, 12, 13];
+    const text = `ISO-10303-21;
 HEADER;FILE_DESCRIPTION((''),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('IFC4'));ENDSEC;
 DATA;
 #1=IFCWALL('0000000000000000000001',$,'Wall',$,$,$,$,$,$);
@@ -1249,17 +1259,7 @@ DATA;
 #4=IFCWALLTYPE('0000000000000000000004',$,'T1',$,$,$,$,$,$,.NOTDEFINED.);
 ${ids.map(id => `#${id}=IFCRELDEFINESBYPROPERTIES('00000000000000000000${id}',$,$,$,(#1),#2);`).join('\n')}
 ENDSEC;END-ISO-10303-21;`;
-  const base = await new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer, { disableWorkerScan: true });
-  const cases: ReadonlyArray<readonly [string, 'legacy' | 'retry' | 'edited', (list: number[]) => IfcAttributeValue]> = [
-    ['bare', 'legacy', (list) => list],
-    ['bare', 'retry', (list) => list],
-    ['bare', 'edited', (list) => list],
-    ['typed-set', 'legacy', (list) => ['IFCPROPERTYSETDEFINITIONSET', list]],
-    ['typed-set', 'edited', (list) => ['IFCPROPERTYSETDEFINITIONSET', list]],
-    ['literal-typed-set', 'legacy', (list) => [{ literal: 'IFCPROPERTYSETDEFINITIONSET' }, list]],
-    ['other-typed', 'legacy', (list) => ['IFCLABEL', list]],
-  ];
-  for (const [shape, mode, wrap] of cases) {
+    const base = await new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer, { disableWorkerScan: true });
     let scans = 0;
     const nonDefs = new Array<number>(MAX_RELATION_REFERENCES / 2).fill(1);
     Object.defineProperty(nonDefs, 0, { get() { scans++; return 1; } });
@@ -1285,8 +1285,8 @@ ENDSEC;END-ISO-10303-21;`;
       status: 'unavailable', reason: expect.stringContaining('exceed the read limit'), value: null,
     });
     expect(scans, `${shape}:${mode}`).toBe(2);
-  }
-});
+  });
+}
 
 it('avoids invoking target getters on exhausted budgets and bounds lenient type-assignment scans (#14409)', async () => {
   const ids = [11, 12, 13];

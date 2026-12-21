@@ -42,7 +42,7 @@ export const georefEditSchema: Record<string, unknown> = {
 function parseGeorefFieldEdit(raw: unknown): GeorefFieldEdit {
   const rec = parseRecordInput(raw);
   if (typeof rec.field !== 'string' || rec.field.length < 1 || rec.field.length > 80) {
-    throw invalidInput('invalid-value', 'Georeference field name must be a non-empty string.');
+    throw invalidInput('invalid-value', 'Georeference field name must be 1 to 80 characters.');
   }
   const { value, oldValue } = rec;
   if (typeof value !== 'string' && (typeof value !== 'number' || !Number.isFinite(value))) {

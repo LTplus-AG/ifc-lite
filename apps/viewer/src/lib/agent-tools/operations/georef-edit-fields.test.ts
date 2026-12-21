@@ -5,7 +5,13 @@
 import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { useViewerStore } from '@/store';
+import { getEffectiveGeoreference } from '@/lib/geo/effective-georef';
+import { model, seed, viewerHost } from '@/test/agent-tools-fixture';
+import { georefCheckFixture } from '@/test/georef-check-fixture';
+import { operationArtifacts } from './artifacts';
 import { placementOperations } from './authoring-placement';
+import type { OperationExecutionContext } from './contract';
 import { checkGeorefEditFields } from './georef-edit-fields';
 
 const effective = {
@@ -68,4 +74,47 @@ test('#13379: georeference edits reject fields outside their entity and incorrec
   assert.deepEqual(checkGeorefEditFields({ entity: 'projectedCRS', fields: [
     { field: 'name', value: 'EPSG:21781', oldValue: 2056 },
   ] }, effective), { kind: 'invalid', message: 'Wrong georeference field value type.' });
+});
+
+test('#13379: georeference.edit writes every field of a batch and refuses a stale batch without writing', async t => {
+  const initial = useViewerStore.getState();
+  t.after(() => useViewerStore.setState(initial));
+  const store = await georefCheckFixture('clean-lv95-mm');
+  seed([model('m', store)]);
+  useViewerStore.setState({ georefMutations: new Map() });
+
+  const host = viewerHost();
+  const target = host.models().find(candidate => candidate.id === 'm');
+  assert.ok(target);
+  let commits = 0;
+  const commit = <T,>(write: () => T): T => { commits += 1; return write(); };
+  const context: OperationExecutionContext = {
+    host, model: { ...target, store }, commit, commitAsync: async write => write(), ownGeometry: async work => work(),
+    retain: () => {}, artifacts: operationArtifacts(host, commit), canEdit: () => true,
+  };
+  const current = () => getEffectiveGeoreference(store, undefined, useViewerStore.getState().georefMutations.get('m'));
+
+  const before = current();
+  assert.ok(before?.projectedCRS);
+  assert.equal(before.projectedCRS.geodeticDatum, 'CH1903+');
+  assert.equal(before.projectedCRS.mapZone ?? null, null);
+  await georefEditOp.execute({ entity: 'projectedCRS', fields: [
+    { field: 'geodeticDatum', value: 'CH1903', oldValue: 'CH1903+' },
+    { field: 'mapZone', value: 'LV95', oldValue: null },
+  ] }, context);
+  const after = current();
+  assert.deepEqual(after?.projectedCRS, { ...before.projectedCRS, geodeticDatum: 'CH1903', mapZone: 'LV95' });
+  assert.deepEqual(after?.mapConversion, before.mapConversion);
+  assert.equal(commits, 1);
+
+  // The first edit is current and the second is stale, so nothing from the batch may land.
+  const { georefMutations, undoStacks } = useViewerStore.getState();
+  await assert.rejects(georefEditOp.execute({ entity: 'projectedCRS', fields: [
+    { field: 'geodeticDatum', value: 'CH1903+', oldValue: 'CH1903' },
+    { field: 'mapZone', value: 'LV03', oldValue: null },
+  ] }, context), { code: 'STATE_CHANGED', message: 'The georeference value changed.' });
+  assert.equal(commits, 1);
+  assert.equal(useViewerStore.getState().georefMutations, georefMutations);
+  assert.equal(useViewerStore.getState().undoStacks, undoStacks);
+  assert.deepEqual(current(), after);
 });

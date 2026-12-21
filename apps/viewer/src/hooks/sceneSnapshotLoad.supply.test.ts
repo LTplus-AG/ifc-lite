@@ -12,7 +12,7 @@
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
 import { decodeInstancedShard } from '@ifc-lite/geometry';
-import { NOOP_LOAD_TRACE } from '@ifc-lite/load-trace';
+import { createLoadTracer, NOOP_LOAD_TRACE } from '@ifc-lite/load-trace';
 import { discardInstancedShards, hasPendingInstancedShards, instancedShardSupplyToken } from '@/store/instancedShardQueue';
 import { adoptedSceneOutlivesEmptyGeometry } from '@/components/viewer/sceneSnapshotOwnership';
 import { BufferWriter } from '@ifc-lite/cache';
@@ -175,5 +175,48 @@ for (const failUpload of [false, true]) {
     assert.equal(scene.isSceneSnapshotHydrating(), false);
     assert.deepEqual(scene.getBatchedMeshes(), []);
     assert.deepEqual(scene.getInstancedModelIndices(), []);
+  });
+}
+
+for (const failUpload of [false, true]) {
+  it(`traces the OPFS shard upload and the direct commit as their own spans${failUpload ? ', with no commit span after a failed upload' : ''}`, t => {
+    const { scene, device, pipeline } = appearanceInstanceScene([]);
+    const snapshot: SceneSnapshot = {
+      policy: scene.sceneSnapshotPolicy(), pieceCount: 1, paged: new Uint32Array(), nextSplitId: 0, sharedFrameOrigins: [], activeBuckets: [],
+      batches: [{
+        key: 'flat', color: [1, 1, 1, 1], modelIndex: 0, vertexBytes: 84, expressIds: Uint32Array.of(7),
+        ordinals: Uint32Array.of(0), pieceIndexCounts: Uint32Array.of(3), vertexData: new Uint8Array(84),
+        indices: Uint32Array.of(0, 1, 2),
+      }],
+    };
+    const decodedShards = [decodeInstancedShard(shardBytes(52))];
+    if (failUpload) {
+      decodedShards.push(decodeInstancedShard(shardBytes(53)));
+      const addShard = scene.addInstancedShard.bind(scene);
+      t.mock.method(scene, 'addInstancedShard', (...args: Parameters<typeof addShard>) => {
+        if (args[1].instances[0]?.entityId === 53) throw new Error('Fixture lost the GPU during the second shard upload');
+        return addShard(...args);
+      });
+    }
+    let commits = 0;
+    const commit = scene.commitDirectSnapshot.bind(scene);
+    t.mock.method(scene, 'commitDirectSnapshot', (adoption: object, modelIndex?: number) => { commits++; return commit(adoption, modelIndex); });
+    let tick = 0;
+    const trace = createLoadTracer({ enabled: true, sink: null, counters: null, now: () => ++tick }).startLoad('opfs-spans');
+    const renderer = { getScene: () => scene, clearCaches() {}, requestRender() {} };
+
+    const result = commitOpfsSceneSnapshot(renderer, device, pipeline, { snapshot, decodedShards }, 'opfs-spans-' + Number(failUpload), trace);
+
+    assert.equal(result, null, 'this fixture has no GPU picking pipelines, so the commit still refuses and rolls back');
+    assert.equal(scene.hasDirectSnapshot(), false);
+    assert.deepEqual(scene.getBatchedMeshes(), []);
+    assert.equal(commits, failUpload ? 0 : 1, 'the spans do not change whether the commit runs');
+    const spans = trace.snapshot()!.spans.filter(s => s.name.startsWith('scene.'));
+    assert.deepEqual(spans.map(s => s.name), failUpload
+      ? ['scene.snapshotAdopt', 'scene.shardUpload']
+      : ['scene.snapshotAdopt', 'scene.shardUpload', 'scene.commitDirect']);
+    assert.ok(spans.every(s => s.end !== null), 'every span closed, including an upload that reported a failed shard');
+    for (let i = 1; i < spans.length; i++) assert.ok(spans[i]!.start >= spans[i - 1]!.end!, `${spans[i]!.name} follows ${spans[i - 1]!.name}`);
+    assert.equal(spans[1]!.attrs?.shards, decodedShards.length);
   });
 }

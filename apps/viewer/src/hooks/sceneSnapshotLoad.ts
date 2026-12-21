@@ -149,8 +149,10 @@ export function commitOpfsSceneSnapshot(
   let shardsUploaded = false;
   let committed = false;
   try {
-    shardsUploaded = uploadSnapshotShards(scene, device, modelId, decodedShards);
-    if (shardsUploaded) committed = scene.commitDirectSnapshot?.(adoption, 0) === true;
+    // Separate spans: on instanced-heavy reopens this window sat untraced between adoption and the first frame.
+    shardsUploaded = trace.span('scene.shardUpload', () => uploadSnapshotShards(scene, device, modelId, decodedShards),
+      { shards: decodedShards.length });
+    if (shardsUploaded) committed = trace.span('scene.commitDirect', () => scene.commitDirectSnapshot?.(adoption, 0) === true);
     return committed ? adoption : null;
   } finally {
     if (!committed) {

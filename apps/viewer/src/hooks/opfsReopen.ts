@@ -237,8 +237,9 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
     }
 
     // Cesium needs CPU meshes. Keep authored World View models on the ordinary mesh-supplying path.
-    if (offersCesium(extractGeoreferencingOnDemand(decodedMeta.dataStore))) return 'miss';
-    if (!await renderer.prepareDirectSnapshotPicking(decodedGpu.instancedShards.length > 0)) return isStale() ? 'stale' : 'miss';
+    if (trace.span('cache.worldViewCheck', () => offersCesium(extractGeoreferencingOnDemand(decodedMeta.dataStore)))) return 'miss';
+    const pickingReady = await trace.span('cache.pickingReady', () => renderer.prepareDirectSnapshotPicking(decodedGpu.instancedShards.length > 0));
+    if (!pickingReady) return isStale() ? 'stale' : 'miss';
     if (isStale()) return 'stale';
 
     const rendererChanged = () => getGlobalRenderer() !== renderer
@@ -255,7 +256,8 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
     const supply = instancedShardSupplyToken(modelId);
     const supplyMoved = () => instancedShardModelEpoch(modelId) !== supply.epoch;
     typeToken = {};
-    const typeOk = await installSnapshotTypeIndex(typeToken, host.typeIndex);
+    // Waits for a viewport commit after beginLoad's store reset: the render it triggers is on the critical path.
+    const typeOk = await trace.span('cache.typeIndexAck', () => installSnapshotTypeIndex(typeToken, host.typeIndex));
     if (!typeOk || isStale() || supplyMoved() || rendererChanged()) {
       await cleanupOnMiss(false);
       return isStale() || supplyMoved() ? 'stale' : 'miss';

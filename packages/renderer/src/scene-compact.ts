@@ -21,6 +21,8 @@ import type { RenderPipeline } from './pipeline.js';
 import type { CompactPageDeps } from './compact-page-deps.js';
 import type { BatchedMesh } from './types.js';
 import { chosenMembers, forgetRegistrations, normalize, pageMode, pageRefusal, type CompactDecodeReason, type CompactSelection, type PageMode, type SceneCompactHost, type Selection } from './scene-compact-host.js';
+import { registerPlacedMesh } from './scene-meshdata-registry.js';
+import { CompactUploadQueue } from './compact-upload-queue.js';
 import { settlePages, type PageLodBuild } from './compact-lod.js';
 import { forgetGroups } from './compact-groups.js';
 import { pageFrame } from './compact-frames.js';
@@ -30,7 +32,7 @@ export type { CompactDecodeReason, CompactSceneStats, CompactSelection, SceneCom
 
 export class SceneCompact {
   private readonly store: CompactGeometryStore;
-  private queue: MeshData[] = [];
+  private queue = new CompactUploadQueue();
   /** Every paged mesh: the caller's object -> the one the Scene keeps for it. */
   private members = new Map<MeshData, MeshData>();
   /** The paged meshes of each entity, so an edit of one entity does not walk every member. */
@@ -133,7 +135,7 @@ export class SceneCompact {
   }
 
   /** Upload the queued meshes (or run a requested demotion, or a slice of the pages' LOD build). Returns whether anything changed. */
-  drain(device: GPUDevice, pipeline: RenderPipeline, budgetMs = 8): boolean {
+  drain(device: GPUDevice, pipeline: RenderPipeline, budgetMs = 8, deadline = Infinity): boolean {
     this.gpu = { device, pipeline };
     if (this.retired && !this.store.untrimmed && this.queue.length === 0 && !this.streaming) this.trim(device, this.retired); // not before the stream's own trim
     let demoted = this.lod !== null; // a slice of the LOD build (compact-lod.ts), half the budget: uploads get the rest
@@ -153,13 +155,11 @@ export class SceneCompact {
     const mode = pageMode(this.scene);
     // Until the probe settles nothing is uploaded or judged: a decode now would be for good (an owed trim of no page decodes nothing).
     if (mode === 'wait' && (this.queue.length > 0 || this.store.size > 0)) return demoted;
-    // A queued mesh may have changed since `take`: its geometry written, or its id, colour, origin or
-    // model placement set. Judged again here, it goes to the bucket queue when a page no longer draws it.
-    const counted = { ...this.decodes }; // a part-way failure requeues every mesh: its decodes are counted again at the next drain
-    const queue: MeshData[] = [], decoded: MeshData[] = [];
-    for (const mesh of this.queue) (this.pageable(mesh, mode) ? queue : decoded).push(mesh);
-    this.queue = [];
+    const counted = { ...this.decodes }; // retries judge every mesh again
+    const { queue, placed, decoded } = this.queue.prepare(mesh => this.pageable(mesh, mode),
+      this.scene.modelTranslations, this.trimAfterDrain ? Infinity : deadline);
     if (queue.length === 0) {
+      this.queue.consume(decoded.length);
       this.toBuckets(decoded); // first: a throw keeps the trim owed
       const owed = this.trimAfterDrain; this.trimAfterDrain = false; // nothing paged: paid as an upload's drain pays it (a later stream's are its own)
       const trims = owed && (this.store.untrimmed || (owed === 'judge' && this.store.size > 0 && mode === 'pages')); // f32 writes since a settle may move a group
@@ -176,14 +176,14 @@ export class SceneCompact {
     } catch (error) {
       // The upload died part-way (a device lost inside a GPU call): some pages hold some of these meshes.
       // Queue them all again and drop every page, so the next drain rebuilds from a known state.
-      this.queue = queue.concat(decoded); // judged again at the next drain
       this.decodes = counted; // so this drain's decodes are not counted twice
       this.requeuePages(true);
       throw error;
     }
-    for (const source of queue) {
-      this.scene.addMeshData(source);
-      this.members.set(source, this.scene.modelTranslations.placeMesh(source));
+    this.queue.consume(queue.length + decoded.length);
+    for (const [index, source] of queue.entries()) {
+      registerPlacedMesh(this.scene.meshDataMap, placed[index]);
+      this.members.set(source, placed[index]);
       const pieces = this.byId.get(source.expressId);
       if (pieces) pieces.push(source); else this.byId.set(source.expressId, [source]);
     }
@@ -259,7 +259,7 @@ export class SceneCompact {
         ? (mesh.modelIndex ?? 0) === selection.modelIndex : selection.ids.has(mesh.expressId));
       (selected ? decoded : keep).push(mesh);
     }
-    this.queue = keep;
+    this.queue = new CompactUploadQueue(keep);
     this.toBuckets(decoded, true);
     return decoded.length > 0;
   }
@@ -361,7 +361,7 @@ export class SceneCompact {
   drop(ids: Iterable<number>): void {
     const selection = { ids: new Set(ids) };
     // Queued meshes of a removed entity are discarded: uploaded later, the entity would come back.
-    this.queue = this.queue.filter((mesh) => !selection.ids.has(mesh.expressId));
+    this.queue = new CompactUploadQueue([...this.queue].filter((mesh) => !selection.ids.has(mesh.expressId)));
     const sources = this.chosen(selection).map(([source]) => source);
     if (sources.length > 0) this.unpage(sources);
   }
@@ -377,7 +377,7 @@ export class SceneCompact {
   private requeuePages(release: boolean): void {
     const settled = this.trimAfterDrain === 'restore' || (!this.streaming && !this.trimAfterDrain && !this.unsettled && this.scene.meshQueue.length === 0);
     forgetRegistrations(this.scene.meshDataMap, new Set(this.members.values()));
-    this.queue = [...this.members.keys()].concat(this.queue);
+    this.queue = new CompactUploadQueue([...this.members.keys(), ...this.queue]);
     this.members.clear();
     this.byId.clear();
     this.store.destroy(release);
@@ -392,7 +392,7 @@ export class SceneCompact {
   /** Drop everything without rebuilding (the Scene is clearing its flat geometry). */
   clear(): void {
     this.store.destroy();
-    this.queue = []; this.members.clear(); this.byId.clear(); this.combined = this.lod = this.retired = null;
+    this.queue = new CompactUploadQueue(); this.members.clear(); this.byId.clear(); this.combined = this.lod = this.retired = null;
     this.demotionPages.clear(); this.refused = new WeakSet();
     this.arrivals.clear(); this.editPieces = new WeakSet(); this.trimAfterDrain = false; this.decodes = {}; this.took = false;
     forgetGroups(this.scene); // its chunking may change before the same meshes come back

@@ -188,6 +188,78 @@ it('compact meshes take the bucket path before the page code is loaded', async (
 });
 
 describe('compact meshes in the scene', () => {
+  it('yields during a burst of compact boxes and preserves the unsliced page geometry', async (t) => {
+    let clock = 0;
+    t.mock.method(performance, 'now', () => clock += 15);
+    const boxes: Box[] = Array.from({ length: 5000 }, (_, i) => ({
+      expressId: i + 1, at: [i % 10, 0, 0], size: 1, color: i % 2 ? RED : GREY,
+    }));
+    const gpu = fakeGpu(), scene = await newScene(), reference = await newScene();
+    reference.queueMeshes(compactBatch(boxes));
+    reference.flushPending(gpu.device, gpu.pipeline, 12, undefined, true);
+    assert.equal(reference.hasQueuedMeshes(), false);
+    scene.queueMeshes(compactBatch(boxes));
+    const placements = t.mock.method(scene.modelTranslations, 'placeMesh');
+    assert.ok(scene.flushPending(gpu.device, gpu.pipeline, 12));
+    assert.ok(scene.hasQueuedMeshes(), 'a timed flush should leave compact work for another frame');
+    const first = entitiesOf(pages(scene));
+    assert.ok(first.length > 0 && first.length < boxes.length);
+    assert.deepEqual(first, boxes.slice(0, first.length).map(box => box.expressId));
+    flushAll(scene, gpu);
+    assert.equal(placements.mock.callCount(), boxes.length, 'picking must reuse each placed shell');
+    for (const box of boxes) assert.equal(scene.getMeshDataPieces(box.expressId)?.length, 1);
+    const geometry = (s: Scene) => pages(s).map(page => ({
+      ids: page.expressIds, origin: page.origin,
+      vertices: bytesOf(page.vertexBuffer).slice(0, page.expressIds.length * 8 * 12),
+      indices: bytesOf(page.indexBuffer).slice(0, page.indexCount * 2),
+    }));
+    assert.deepEqual(geometry(scene), geometry(reference));
+    assert.deepEqual(scene.getTriangleCounts(), reference.getTriangleCounts());
+    assert.equal(decoded(), 0);
+  });
+
+  it('keeps uploaded and waiting pieces exactly once across a failed second slice', async (t) => {
+    let clock = 0;
+    t.mock.method(performance, 'now', () => clock += 15);
+    const gpu = fakeGpu(), scene = await newScene();
+    const boxes: Box[] = Array.from({ length: 5000 }, (_, i) => ({
+      expressId: i + 1, at: [i % 10, 0, 0], size: 1, color: GREY,
+    }));
+    scene.queueMeshes(compactBatch(boxes));
+    scene.flushPending(gpu.device, gpu.pipeline, 12);
+    assert.ok(scene.hasQueuedMeshes());
+    const write = gpu.device.queue.writeBuffer;
+    gpu.device.queue.writeBuffer = () => { throw new Error('device lost'); };
+    assert.throws(() => scene.flushPending(gpu.device, gpu.pipeline, 12), /device lost/);
+    gpu.device.queue.writeBuffer = write;
+    flushAll(scene, gpu);
+    assert.deepEqual(entitiesOf(pages(scene)), boxes.map(box => box.expressId));
+    assert.equal(pages(scene).reduce((n, page) => n + page.indexCount, 0), boxes.length * 36);
+    assert.equal(decoded(), 0);
+  });
+
+  it('charges compact work to the flat upload budget without starving either queue', async (t) => {
+    const gpu = fakeGpu(), scene = await newScene();
+    const boxes: Box[] = Array.from({ length: 514 }, (_, i) => ({
+      expressId: i + 1, at: [i % 10, 0, 0], size: 1, color: GREY,
+    }));
+    scene.queueMeshes([...compactBatch(boxes.slice(0, 1)), ...f32Boxes(boxes.slice(1))]);
+    let clock = 0;
+    t.mock.method(performance, 'now', () => clock);
+    const write = gpu.device.queue.writeBuffer.bind(gpu.device.queue);
+    t.mock.method(gpu.device.queue, 'writeBuffer', (...args: Parameters<typeof write>) => {
+      clock = 15;
+      write(...args);
+    });
+    scene.flushPending(gpu.device, gpu.pipeline, 12);
+    assert.deepEqual(entitiesOf(pages(scene)), [1]);
+    assert.equal(entitiesOf(buckets(scene)).length, 512);
+    assert.ok(scene.hasQueuedMeshes());
+    flushAll(scene, gpu);
+    assert.deepEqual(entitiesOf(scene.getBatchedMeshes()), boxes.map(box => box.expressId));
+    assert.equal(decoded(), 0);
+  });
+
   it('draw from u16 pages holding the records as sent, without decoding a mesh', async () => {
     const gpu = fakeGpu(), scene = await newScene();
     const meshes = compactBatch([

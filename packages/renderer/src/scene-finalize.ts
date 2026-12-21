@@ -116,6 +116,7 @@ export function finalizeStreamingAsync(
     trace?.end(span);
     return Promise.resolve();
   }
+  const firstSliceStart = performance.now();
   scene.compact?.settle(device, pipeline); if (!scene.snapshots.hydrating && scene.compact && !scene.compact.unsettled && (scene.compact.took || scene.compact.size > 0)) scene.snapshots.clearAdoptedCompactBatches();
   scene.instancePool.trim();
   // A compact load with no stream (all on pages, queued, or moved to buckets by the settle): no rebuild, but its armed capture ends here (`not-exact`).
@@ -182,7 +183,7 @@ export function finalizeStreamingAsync(
 
     function processChunk(): void {
       try {
-        const chunkStart = performance.now();
+        const chunkStart = chunks === 0 ? firstSliceStart : performance.now();
         chunks++;
         while (keyIdx < pendingKeys.length) {
           const key = pendingKeys[keyIdx++];
@@ -256,7 +257,12 @@ export function finalizeStreamingAsync(
     }
 
     // --- Async: rebuild batches in time-sliced chunks ---
-    // Start first chunk immediately (no setTimeout delay)
-    processChunk();
+    // Settling compact pages and regrouping can consume the entire first
+    // slice. Yield only once ownership and rollback are established. Zero
+    // retains the one-bucket-per-turn contract, including the first turn.
+    if (budgetMs > 0 && performance.now() - firstSliceStart >= budgetMs) {
+      chunks++;
+      void yieldToTask().then(processChunk).catch(reject);
+    } else processChunk();
   });
 }

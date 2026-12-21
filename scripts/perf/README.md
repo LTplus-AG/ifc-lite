@@ -8,6 +8,22 @@ Citations to `evidence/`, `tests/evidence/` and `docs/architecture/evidence/` pa
 at commit [`f98785c722`](https://github.com/LTplus-AG/ifc-lite/tree/f98785c722); the retained
 bundles left the tree in #9054.
 
+## Compact uploads and the first finalize slice
+
+A fixed mesh cap prolonged the queue drain. Timing every small arrival also
+added render turns on Eiffel V2. Instead, check elapsed placement time during
+large bursts, keep the unconsumed suffix in place, and register the same placed
+shell for picking. Share the frame with flat uploads and count page settlement
+and regrouping against the first asynchronous rebuild slice.
+
+Across two alternating local Ardia comparisons with their respective main builds,
+O-S1 showed the clearest reduction in the longest callback gap. Eiffel V2 was
+mixed and Snowdon was close to even. Settlement varied in both directions,
+including a long wait for O-S1 to advance past the initial preview on the
+rebased candidate. A shorter callback gap does not prove visible progress.
+Check visible changes separately from timing, and verify the settled camera
+and geometry before attributing a faster run to the renderer.
+
 ## Main-thread WASM streaming holds the source once (#13914, closed)
 
 **Rejected: holding the source file in wasm across the main-thread stream's

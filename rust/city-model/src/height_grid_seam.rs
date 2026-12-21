@@ -46,13 +46,18 @@ pub struct SeamBridgeInput {
     pub grid_b: HeightGrid,
 }
 
-/// One border sample with the nearest valid sample behind it in its own grid.
+/// One border sample with the lattice sample one step behind it in its own grid.
 #[derive(Clone, Copy)]
 struct BorderSample {
     valid: bool,
     /// Where its grid draws it, as is `inner`.
     at: V3,
-    inner: Option<V3>,
+    /// The next sample inward, valid or masked. Masked slots still hold their
+    /// finite lattice position, so this is the grid's own border cell. A valid
+    /// sample further in says nothing about the border: on a strongly curved
+    /// grid it can lie across the line of the border chord (#14219). Whether
+    /// the valid samples overlap the seam is `joined_once`'s question.
+    inner: V3,
 }
 
 /// `line(i)` walks the grid inward from border sample `i`.
@@ -68,11 +73,12 @@ fn border<L: Iterator<Item = usize>>(
         .map(|i| {
             let mut inward = line(i);
             let edge = inward.next().unwrap_or(i);
-            let inner = inward.find(|&k| grid.valid[k]);
+            // Every grid here has at least two samples across the seam.
+            let inner = inward.next().unwrap_or(edge);
             Ok(BorderSample {
                 valid: grid.valid[edge],
                 at: drawn(grid, origin, edge)?,
-                inner: inner.map(|k| drawn(grid, origin, k)).transpose()?,
+                inner: drawn(grid, origin, inner)?,
             })
         })
         .collect()
@@ -131,14 +137,15 @@ fn joined_once(input: &SeamBridgeInput, snap: &Lattice, max_bytes: usize) -> Res
 
 /// The winding sign of each triangle that a continuous lattice would have along
 /// one border cell. If all agree, the two seam triangles do not overlap each
-/// other, and neither grid already lies on the side of its border that the
-/// seam fills. Reversed or overlapping borders disagree.
+/// other, and neither grid's own border cell already lies on the side of its
+/// border that the seam fills. Reversed or folded borders disagree; valid
+/// samples further in that overlap the seam are refused by `joined_once`.
 fn continues_lattice(a: [BorderSample; 2], b: [BorderSample; 2], up: bool) -> bool {
     let agrees = |v: f64| if up { v > 0.0 } else { v < 0.0 };
     agrees(turn(a[0].at, b[0].at, a[1].at))
         && agrees(turn(b[0].at, b[1].at, a[1].at))
-        && a.iter().filter_map(|s| s.inner).all(|inner| agrees(turn(inner, a[0].at, a[1].at)))
-        && b.iter().filter_map(|s| s.inner).all(|inner| agrees(turn(inner, b[1].at, b[0].at)))
+        && a.iter().all(|s| agrees(turn(s.inner, a[0].at, a[1].at)))
+        && b.iter().all(|s| agrees(turn(s.inner, b[1].at, b[0].at)))
 }
 
 /// Planar cross product of `pq` and `pr`: positive when `p, q, r` turn left.
@@ -187,7 +194,7 @@ pub fn build_height_grid_seam(input: &SeamBridgeInput, limits: &Limits) -> Resul
     let source_bytes = samples.saturating_mul(size_of::<V3>() + size_of::<bool>());
     crate::limits::check(source_bytes, limits.max_bytes, "height-grid seam source bytes")?;
     crate::limits::check(1, limits.max_objects, "height-grid seam objects")?;
-    // Each border line may be walked to its far end to find a valid neighbour.
+    // The overlap check below reads every sample of both grids.
     let mut budget = Budget::new(limits);
     budget.references(samples)?;
     if input.key_a != input.key_b {

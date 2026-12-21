@@ -7,6 +7,8 @@ import assert from 'node:assert/strict';
 import { IfcTypeEnum, RelationshipType, type SpatialNode } from '@ifc-lite/data';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { FederatedModel } from '@/store';
+import { toGlobalIdFromModels } from '@/store/globalId';
+import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { createNodeElementsResolver } from './nodeElements.js';
 import { hierarchyNodeVisibility } from './nodeVisibility.js';
 import type { TreeNode } from './types.js';
@@ -21,10 +23,11 @@ const roadPart = node(5, IfcTypeEnum.IfcRoadPart, [], [13]);
 const road = node(4, IfcTypeEnum.IfcRoad, [roadPart], []);
 const bridgePart = node(3, IfcTypeEnum.IfcBridgePart, [], [11, 999]);
 const bridge = node(2, IfcTypeEnum.IfcBridge, [bridgePart], [10]);
-const project = node(1, IfcTypeEnum.IfcProject, [bridge, road], []);
+const site = node(6, IfcTypeEnum.IfcSite, [bridge, road], []);
+const project = node(1, IfcTypeEnum.IfcProject, [site], []);
 const store = {
   spatialHierarchy: { project },
-  entityIndex: { byId: new Map([1, 2, 3, 4, 5, 10, 11, 12, 13].map((id) => [id, {}])) },
+  entityIndex: { byId: new Map([1, 2, 3, 4, 5, 6, 10, 11, 12, 13].map((id) => [id, {}])) },
   relationships: {
     getRelated: (id: number, type: RelationshipType, direction: string) =>
       type === RelationshipType.Aggregates && direction === 'forward' && id === 11 ? [12] : [],
@@ -58,6 +61,20 @@ it('a facility row stands for its whole spatial subtree, so its eye hides the co
 it('a single-file (legacy) facility row resolves from the loose data store (#14231)', () => {
   const elementsOf = resolverFor(new Map(), store);
   assert.deepEqual([...elementsOf(row('IfcBridge', 2, 'legacy'))].sort(), [10, 11, 12]);
+  assert.deepEqual(new Set(elementsOf(row('IfcSite', 6, 'legacy'))), new Set([10, 11, 12, 13]));
+});
+
+it('a dangling containment reference cannot hide another model’s element (#14240)', () => {
+  // Both models own #10. The first model's dangling #999 would map to the second model's #10.
+  const { models } = fixtureModels(
+    { ...fixtureModel('m1', { idOffset: 1000 }), ifcDataStore: store, maxExpressId: 13 },
+    { ...fixtureModel('m2', { idOffset: 1989 }), ifcDataStore: store, maxExpressId: 13 },
+  );
+  const elementsOf = createNodeElementsResolver(models, null, [], () => [],
+    (modelId, ids) => ids.map(id => toGlobalIdFromModels(models, modelId, id)), new Map());
+  assert.deepEqual(elementsOf(row('IfcBridgePart', 3)), [1011, 1012]);
+  assert.deepEqual(new Set(elementsOf(row('IfcSite', 6))), new Set([1010, 1011, 1012, 1013]));
+  assert.deepEqual(elementsOf(row('IfcBridge', 2, 'm2')), [1999, 2000, 2001]);
 });
 
 it('the Project row still stands for nothing (#14231 changes only facility rows)', () => {

@@ -10,11 +10,14 @@
 import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, it } from 'node:test';
+import { IfcParser } from '@ifc-lite/parser';
+import { federationRegistry } from '@ifc-lite/renderer/core';
 import { setLocale } from '@/i18n';
 import { SourceHostProvider } from '@/services/sources/SourceHostProvider';
 import { useViewerStore } from '@/store';
 import { cleanup, click, render, settle } from '@/test/render.js';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture.js';
+import { guid } from './anonymized-export/anonymized-export-fixture.test-support.js';
 import { HierarchyPanel } from './HierarchyPanel.js';
 
 Object.defineProperty(HTMLElement.prototype, 'offsetHeight', { configurable: true, value: 600 });
@@ -33,6 +36,79 @@ afterEach(() => {
   cleanup();
   useViewerStore.setState(originalState, true);
 });
+
+// The site has a direct member and two occupied branches. Only the building's
+// storey moves to the separate Storeys list in a federation.
+const campus = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('campus.ifc','2020-01-01T00:00:00',(''),(''),'','','');
+FILE_SCHEMA(('IFC4X3'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('${guid(1)}',$,'Project',$,$,$,$,$,$);
+#2=IFCSITE('${guid(2)}',$,'Site',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);
+#3=IFCBUILDING('${guid(3)}',$,'Building',$,$,$,$,$,.ELEMENT.,$,$,$);
+#4=IFCBUILDINGSTOREY('${guid(4)}',$,'Level',$,$,$,$,$,.ELEMENT.,0.);
+#5=IFCBRIDGE('${guid(5)}',$,'Bridge',$,$,$,$,$,$,$);
+#6=IFCBRIDGEPART('${guid(6)}',$,'Pier',$,$,$,$,$,$,$,$);
+#7=IFCBUILDING('${guid(7)}',$,'Vacant',$,$,$,$,$,.ELEMENT.,$,$,$);
+#10=IFCWALL('${guid(10)}',$,'Fence',$,$,$,$,$,$);
+#11=IFCWALL('${guid(11)}',$,'Facade',$,$,$,$,$,$);
+#12=IFCWALL('${guid(12)}',$,'Support',$,$,$,$,$,$);
+#20=IFCRELAGGREGATES('${guid(20)}',$,$,$,#1,(#2));
+#21=IFCRELAGGREGATES('${guid(21)}',$,$,$,#2,(#3,#5,#7));
+#22=IFCRELAGGREGATES('${guid(22)}',$,$,$,#3,(#4));
+#23=IFCRELAGGREGATES('${guid(23)}',$,$,$,#5,(#6));
+#24=IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid(24)}',$,$,$,(#10),#2);
+#25=IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid(25)}',$,$,$,(#11),#4);
+#26=IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid(26)}',$,$,$,(#12),#6);
+ENDSEC;
+END-ISO-10303-21;`;
+
+for (const federated of [false, true]) {
+  it(`#14240 spatial eyes target only their subtree (${federated ? 'federated' : 'single model'})`, async (t) => {
+    federationRegistry.clear();
+    t.after(() => federationRegistry.clear());
+    const other = federated ? [fixtureModel('Other', {
+      idOffset: federationRegistry.registerModel('Other', 12),
+      entities: [10, 11, 12].map(expressId => ({ expressId, type: 'IfcWall' })),
+    })] : [];
+    const idOffset = federationRegistry.registerModel('Campus', 26);
+    const ifcDataStore = await new IfcParser().parseColumnar(new TextEncoder().encode(campus).buffer);
+    const model = { ...fixtureModel('Campus', { idOffset }), maxExpressId: 26, ifcDataStore };
+    useViewerStore.setState({ ...fixtureModels(model, ...other), hierarchyMode: 'spatial' });
+    await settle();
+    const container = render(<SourceHostProvider><HierarchyPanel /></SourceHostProvider>);
+    const button = (label: string) => container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+    const press = async (label: string) => {
+      const target = button(label);
+      assert.ok(target, label);
+      click(target);
+      await settle();
+    };
+    const header = container.querySelector<HTMLElement>('[data-node-id="model-Campus"]');
+    if (header?.getAttribute('aria-expanded') === 'false') {
+      click(header);
+      await settle();
+    }
+    for (const name of ['Project', 'Site', 'Bridge']) {
+      if (button(`Expand ${name}`)) await press(`Expand ${name}`);
+    }
+    for (const name of ['Project', 'Vacant']) {
+      assert.ok([...container.querySelectorAll('[role="treeitem"]')].some(row => row.textContent?.includes(name)), name);
+      assert.ok(button(`Hide ${name}`) === null, `${name} has no Hide eye`);
+      assert.ok(button(`Show ${name}`) === null, `${name} has no Show eye`);
+    }
+    for (const [name, ids] of [['Site', [10, 11, 12]], ['Building', [11]], ['Bridge', [12]], ['Pier', [12]]] as const) {
+      await press(`Hide ${name}`);
+      const expected = new Set(ids.map(id => federationRegistry.toGlobalId('Campus', id)));
+      assert.deepEqual(useViewerStore.getState().hiddenEntities, expected, name);
+      await press(`Show ${name}`);
+      assert.equal(useViewerStore.getState().hiddenEntities.size, 0, name);
+    }
+  });
+}
 
 describe('HierarchyPanel extracted layouts and actions (#13380)', () => {
   it('renders the empty view with the hierarchy tour anchor when no model is loaded', () => {

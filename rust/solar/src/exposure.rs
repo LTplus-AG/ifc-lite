@@ -202,7 +202,7 @@ pub fn calculate(
     schedule: &Value,
     progress: &mut dyn FnMut(f64),
 ) -> Result<Value, String> {
-    try_calculate(sources, faces, schedule, &mut |v| {
+    try_calculate(sources, &faces.iter().collect::<Vec<_>>(), schedule, &mut |v| {
         progress(v);
         Ok(())
     })
@@ -260,7 +260,7 @@ fn face_cells_json(
 
 pub(crate) fn try_calculate(
     sources: &[Source],
-    faces: &[Face],
+    faces: &[&Face],
     schedule: &Value,
     progress: &mut dyn FnMut(f64) -> Result<(), String>,
 ) -> Result<Value, String> {

@@ -30,7 +30,7 @@
  */
 
 import '@/test/setup-dom.js';
-import { afterEach, beforeEach, describe, it } from 'node:test';
+import { afterEach, beforeEach, describe, it, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -127,11 +127,11 @@ interface HeldWorker {
 }
 
 /** Installs a fake worker answering the NEXT request with `flat`. Returns a function that releases the reply. */
-function fakeWasmReplyWith(flat: ReturnType<typeof createEmptyFlatSymbolic>): () => void {
+function fakeWasmReplyWith(flat: ReturnType<typeof createEmptyFlatSymbolic>, onPost?: () => void): () => void {
   let worker: HeldWorker | null = null;
   let request: { id: number } | null = null;
   __setOverlayWorkerFactoryForTest(() => {
-    worker = { postMessage: (r) => { request = r; }, terminate() {}, onmessage: null };
+    worker = { postMessage: (r) => { request = r; onPost?.(); }, terminate() {}, onmessage: null };
     return worker as unknown as Worker;
   });
   return () => {
@@ -357,3 +357,47 @@ describe('localStorage (#4159) vs IFC-embedded (#4170) markup restore precedence
     assert.deepEqual(useViewerStore.getState().measure2DResults, []);
   });
 });
+
+// #4153 / #9621. A cached source may inflate every block on the UI thread.
+for (const cancel of [false, true]) {
+  it(cancel ? 'unmount cancels the rest of a large source scan' : 'a split markup tag is found after yielding to input', async () => {
+    const text = fixture();
+    const padding = ' '.repeat(5 * 256 * 1024 - 4 - text.indexOf('IfcLite:Markup:'));
+    const store = await parseFixture(text.replace('DATA;', 'DATA;' + padding));
+    const held = fileWithHeldHash(41, 'large-markup.ifc');
+    const model: FederatedModel = {
+      id: 'large-markup', name: held.file.name, ifcDataStore: store, geometryResult: null,
+      visible: true, collapsed: false, schemaVersion: 'IFC4', loadedAt: 0, fileSize: held.file.size,
+      sourceFile: held.file, idOffset: 0, maxExpressId: 0,
+    };
+    let posts = 0;
+    let pending = false;
+    const release = fakeWasmReplyWith(oneMeasureFlat(), () => { posts++; pending = true; });
+    useViewerStore.setState({ models: new Map([[model.id, model]]) });
+    await mount();
+    const reads = mock.method(store.source, 'slice');
+    try {
+      act(() => { useViewerStore.getState().setActiveModel(model.id); });
+      assert.equal(reads.mock.callCount(), 1, 'only the first chunk may run in the activation task');
+      if (cancel) {
+        const current = root!;
+        act(() => current.unmount());
+        root = null;
+        await settle();
+        assert.equal(reads.mock.callCount(), 1);
+        assert.equal(posts, 0);
+      } else {
+        await waitFor(() => posts > 0, 'the tag crossing the block boundary requests a parse');
+        assert.ok(reads.mock.callCount() >= 5);
+        await act(async () => { release(); pending = false; });
+        await parseLanded(store);
+      }
+    } finally {
+      // A regression may start the worker before the first assertion.
+      // Release it even on failure so the test never waits for its timeout.
+      if (pending) await act(async () => { release(); });
+      reads.mock.restore();
+      await act(async () => { held.release(); });
+    }
+  });
+}

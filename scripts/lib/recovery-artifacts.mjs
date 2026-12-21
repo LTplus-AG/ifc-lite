@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { setTimeout as wait } from 'node:timers/promises';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { copyFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -15,13 +16,14 @@ export const remaining = train.npm.filter(r => !protectedNames.has(r.name));
 const write = (file, data) => writeFileSync(file, JSON.stringify(data));
 const sorted = rows => [...rows].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 
-// Verified against review 50333417167 and the two public archives from run 50341651473.
+// Pinned public bytes from runs 50341651473 and 50728054604.
 const published = new Map([
+  ['@ifc-lite/wasm-lifecycle', 'sha512-uhEzyLuQRp4CqZQRHfmaekUi76IG1uzwvpVWqLPizjN3skqoX1u1WGn/IyhnJ9EwsR+sIWnrPDr5bb3YXxE/+w=='],
   ['@ifc-lite/data', 'sha512-TciiPMQoP7FlhGGdkZ69bCTmoK1r4m+nb3A8+i5C/etYNr4tzKyf2xqmnR3CZnM50GB0YzpdPHcBON6pyF6G6A=='],
   ['@ifc-lite/wasm', 'sha512-917gcWHWwS07ZF9cj6HGv5VF53/vRAtHfy/kQ19qIKaw3tBCkK/tUiMh1hIM5wLz5iHlUtsyxMp78M3viaWpiA=='],
 ]);
 const pending = train.npm.filter(row => !published.has(row.name));
-const five = batches.map(batch => batch.filter(row => !published.has(row.name)));
+const four = batches.map(batch => batch.filter(row => !published.has(row.name))).filter(batch => batch.length);
 
 export function selectPlan(phase, plan) {
   if (phase === 'continue') {
@@ -33,11 +35,9 @@ export function selectPlan(phase, plan) {
   assert.deepEqual(plan, { version: 1, plan: plan.plan });
   assert.ok(plan.plan.every(batch => Array.isArray(batch) && batch.length > 0));
   assert.deepEqual(sorted(plan.plan.flat()), pending, 'partial release train changed');
-  // Changesets now puts geo and mutations in the first level. Keep the
-  // failed wasm-lifecycle publication isolated before those two writes.
   const levels = plan.plan.map(batch => batch.filter(row => protectedNames.has(row.name)));
-  assert.deepEqual(levels.slice(0, 4), [[...five[1], ...five[0]], five[2], five[3], [cohort.at(-1)]]);
-  return five;
+  assert.deepEqual(levels.slice(0, 4), [...four, [cohort.at(-1)]]);
+  return four;
 }
 
 export function scratch(fn) {
@@ -93,18 +93,24 @@ async function registryResponse(url) {
   return res;
 }
 
-export async function metadata(url) {
+export async function metadata(url, uploaded) {
   const res = await registryResponse(url);
   if (!res) return null;
   const data = await res.json();
   assert.ok(data && typeof data === 'object');
-  const pin = published.get(data.name);
+  if (uploaded) {
+    assert.equal(data.name, uploaded.name);
+    assert.equal(data.version, uploaded.version);
+    assert.equal(data.dist?.integrity, uploaded.integrity, 'published integrity mismatch');
+  }
+  const pin = uploaded?.integrity ?? published.get(data.name);
   if (pin) {
     const row = train.npm.find(item => item.name === data.name);
     assert.equal(url, versionURL(row));
-    const archive = 'https://registry.npmjs.org/' + row.name + '/-/' + row.name.split('/')[1] + '-' + row.version + '.tgz';
+    const archive = 'https://registry.npmjs.org/' + row.name + '/-/' + row.name.split('/').at(-1) + '-' + row.version + '.tgz';
     assert.equal(data.dist.tarball, archive);
     const response = await registryResponse(archive);
+    if (!response && uploaded) return null;
     assert.ok(response, 'missing archive ' + row.name);
     const hash = createHash('sha512');
     for await (const chunk of response.body) hash.update(chunk);
@@ -205,7 +211,7 @@ export function openReceipt(dir, binding, inputs) {
 
 // Publish one dependency batch at a time. The only plan the CLI can see is
 // built from approved tarballs. Registry drift can veto but never add rows.
-export async function publishBatches(dir, receipt, guard, publish, read = metadata) {
+export async function publishBatches(dir, receipt, guard, publish, read = metadata, delay = wait) {
   const selected = selectPlan(receipt.binding.phase, receipt.plan);
   assert.equal(selected.length, receipt.evidence.plan.length);
   const inventory = [];
@@ -235,7 +241,14 @@ export async function publishBatches(dir, receipt, guard, publish, read = metada
       for (const row of expected) {
         attempt.outcome = 'registry read incomplete';
         attempt.expected = row;
-        const record = await read(versionURL(row));
+        // #13830 run 50728054604 saw a transient 404 after a committed upload.
+        // Retry only absence. Never repeat a write or accept conflicting bytes.
+        let record = await read(versionURL(row), row);
+        for (let retry = 0; record === null && retry < 40; retry++) {
+          await delay(15_000);
+          guard();
+          record = await read(versionURL(row), row);
+        }
         if (record?.name !== row.name || record.version !== row.version || record.dist?.integrity !== row.integrity) {
           attempt.outcome = 'registry mismatch';
           attempt.observed = record ? {

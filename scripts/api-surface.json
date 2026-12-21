@@ -8255,6 +8255,7 @@
     "parseV5aKey: function",
     "readProvenance: function",
     "setProvenance: function",
+    "storedBakeDiagnostics: function",
     "validateProvenance: function",
     "walkComposedFrames: function"
   ],

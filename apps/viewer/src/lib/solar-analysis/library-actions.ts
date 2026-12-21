@@ -4,10 +4,9 @@
 
 import { create } from 'zustand';
 import { useViewerStore } from '@/store';
-import { captureAnalysisStamp } from '@/hooks/useAnalysisStaleness';
 import { ready } from './engine';
 import { deleteStudy, listStudies, loadStudy, rebindStudy, saveStudy } from './library';
-import { current, display, fail, patch, supersede } from './session';
+import { captureSolarStamp, current, display, fail, patch, supersede } from './session';
 import type { Study } from './types';
 
 /**
@@ -51,7 +50,7 @@ export async function open(name: string, compare: boolean): Promise<void> {
   if (saved.weather) await ready().catch(error => { if (latest()) throw error; });
   if (!latest()) return;
   const attached = rebindStudy(saved);
-  display(attached ?? saved, attached ? captureAnalysisStamp(true) : null);
+  display(attached ?? saved, attached ? captureSolarStamp() : null);
   if (attached?.viewpoint) useViewerStore.getState().cameraCallbacks.applyViewpoint?.(attached.viewpoint);
 }
 

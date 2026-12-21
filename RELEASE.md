@@ -84,30 +84,39 @@ GitHub approval history identifies the run and environment, not a specific
 job. Review each deployment prompt separately, including continuation tags.
 Stop if the runner cannot read the policy, bypass flag or approval history.
 
-#### Recovery after partial bootstrap 50341651473
+#### Recovery after partial bootstrap 50728054604
 
-The first batch published data 7.3.1 and wasm 17.1.0. Their SHA-512 pins
-match review 50333417167, artifact 17246545285 and the public tarballs.
-Both phases verify those bytes, registry integrity and provenance metadata.
-Bootstrap requires exactly 47 unpublished npm versions. Stop on any drift.
-Before execution, verify npm trusted publishing for wasm-lifecycle 0.3.1
-(the previous ENEEDAUTH failure) and the other four packages against the
-repository, release.yml and release-publish environment. Obtain fresh
-review, authorization and hold records. Never retry the prior run.
+Run 50341651473 published data 7.3.1 and wasm 17.1.0. Run 50728054604
+published wasm-lifecycle 0.3.1 but its immediate registry read returned 404.
+Pin all three archives. Require exactly 46 unpublished versions. Verify the
+four remaining publishers and obtain fresh review and hold records.
+Never retry a prior run. After upload, retry only missing registry reads
+for up to forty 15-second intervals, checking the hold after every wait.
+Verify each public tarball against the reviewed SHA-512 before advancing.
+Conflicting metadata or integrity stops the run immediately.
 
 #### Common recovery procedure
 
 1. **Land without publishing.** The consolidated version commit #14045
    `b9181251d0ca001bad60dc30d7e643141d33553d` (V) follows #14082
    `91ef7f0ddb1b88a28240ff40fdb11df95aa18e23`. Check the pinned tree
-   and sole parent. V remains the server tag target. The recovery base is
-   #14100 (`77673481c8441219a386a1fdfea6e6c8ccc861e3`, tree
-   `d51e4fccc1674315d1b6015704f789af1525e616`). Verify that V is its
-   ancestor and land the recovery change alone directly on this base.
-   Review fresh archives from the landing, including the intervening Rust
-   changes. Do not reuse earlier artifacts or approvals.
-   Only the four files listed in `recovery-authority.mjs` may change, with
-   unchanged modes. Before either phase, verify the server-v5.0.0 tag on V
+   and sole parent. V remains the server tag target. The package source F is
+   #14145 (`ddb1da6e8c6af63c79574c299dddcd3d74940921`, tree
+   `20f0e2f2485e2ac461904f32669afb3047b4451c`). Build and pack only from F,
+   including the manual param-runtime archive. Use F for crates and scaffold
+   verification too. F contains no pending changesets. Never rebuild the three
+   published versions for publication. Check their existing integrity pins.
+
+   The workflow landing H must be the sole child of
+   `fd810a175e4b40f3c9e766cdc54f45433bd8bf39` (tree
+   `85a44da1ab345db25b860a098bed59f7e07312c2`) with only the five mode-preserving
+   edits in `recovery-authority.mjs`. Its push must be inert. The workflow
+   archives the scripts from F, overlays only `scripts/release-recovery.mjs`,
+   `scripts/lib/recovery-artifacts.mjs` and `scripts/lib/recovery-authority.mjs` from H, then detaches the worktree
+   at F. This keeps the newer city-model crate out of the frozen train.
+   GitHub provenance identifies the workflow commit H. Verify F and its tree
+   separately in the new receipt and compare the archive hashes. Do not reuse
+   old approvals or artifacts. Before either phase, verify the server-v5.0.0 tag on V
    and download all six archives. Check each against its checksum and GitHub
    digest. Both phases require the server assets and refuse any existing
    root or package tag.
@@ -123,7 +132,7 @@ review, authorization and hold records. Never retry the prior run.
    [the exact train](scripts/lib/param-recovery-train.json). On main, the first
    separately authorized Release dispatch uses operation `review`, phase
    `bootstrap`, target H, dry_run false, other fields empty. It builds,
-   verifies and packs five archives without writer credentials. Record the
+   verifies and packs four archives without writer credentials. Record the
    successful run ID, artifact ID and SHA-256 of the downloaded `receipt.json`.
    Verify the receipt, ordered plan, registry observations, manifests and
    tarball hashes against the approved source. The artifact is internal.
@@ -144,20 +153,19 @@ review, authorization and hold records. Never retry the prior run.
    | Key | Value |
    | --- | --- |
    | head, tree, train, versionCommit | H, T, trainHash, V respectively |
+   | packageHead, packageTree | F and its full tree ID above |
    | phase, run | bootstrap or continue, execution run ID |
    | review, artifact, receipt | review run ID, artifact ID, receipt SHA-256 |
    | expires | expiry in integer Unix milliseconds |
 
-   `RECOVERY_APPROVAL` adds only `scope`, either `five-only` or
+   `RECOVERY_APPROVAL` adds only `scope`, either `four-only` or
    `remaining-npm+crates+tags+releases` for the corresponding phase.
    `RECOVERY_HOLD` adds only `mainHeld` (true) and `since` (the manual pause's
    exact Unix millisecond timestamp). Each record requires separate owner
    confirmation. Only attempt 1 is eligible. Keep the hold until the sole
    executor reports terminal writers, final tip and inventory to Central.
-5. **Stop after four batches.** Changesets groups geo, mutations and
-   wasm-lifecycle together after the two earlier publications. Publish only
-   wasm-lifecycle first, then geo and mutations, then pointcloud, then ifcx. No fifth batch,
-   tags, crates or releases. In both phases, the writer checks every npm
+5. **Stop after three batches.** Publish geo and mutations, then
+   pointcloud, then ifcx. No fourth batch, tags, crates or releases. In both phases, the writer checks every npm
    package's name, version and SHA-512 integrity against its reviewed archive
    after each batch, before starting the next. A missing or unreadable record
    also stops the run. Verify all seven public integrity and provenance
@@ -172,7 +180,7 @@ review, authorization and hold records. Never retry the prior run.
    package), in that order. The metadata check complements independent
    attestation verification. Repeat steps 2–4 with phase `continue` and
    fresh approvals covering the remaining 41 approved archives, ten crates,
-   all 49 package tags on H (including the eight prerequisites), and the root
+   all 49 package tags on F (including the eight prerequisites), and the root
    release on the original 17.1.0 commit
    `e948ac6af24641e5466746d0f0eb865e8c458dd8`. Leave the server release intact. Obtain separate maintainer permission for the
    exact `ifc-lite-ifcx-kernel` 35.1.0 artifact before authorizing continuation.

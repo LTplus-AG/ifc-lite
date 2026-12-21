@@ -3,9 +3,11 @@
 "@ifc-lite/export": major
 "@ifc-lite/sdk": major
 "@ifc-lite/sandbox": minor
-"@ifc-lite/cli": patch
+"@ifc-lite/cli": minor
 "@ifc-lite/wasm": major
 ---
+
+CLI users should pass a supported target to `convert --schema`. For `export --format ifc`, `export --format step`, and `merge`, omit `--schema` to use the default. All four commands exit with status 1 before writing output if the explicit schema is blank or unrecognized.
 
 For SDK and export package callers, omit `schema` when you do not need a specific target. Validate explicit targets with `validateStepTargetSchema` from `@ifc-lite/data` and handle errors before starting an export.
 

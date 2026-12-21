@@ -14,6 +14,18 @@ import type { TileFrame } from './unbounded-sparse-tile.js';
 import { center, completeTile, TileDemand } from './unbounded-tile-demand.js';
 
 export type Point3 = readonly [number, number, number];
+export type Bounds = Pick<ScanCompletePayload, 'boundsMinYup' | 'boundsMaxYup'>;
+export type Summary = Pick<ScanCompletePayload, 'totalEntities' | 'totalProducts' | 'oversizedIdCount' | 'truncatedRecordCount'>;
+
+export interface SessionCallbacks {
+  /** Only now may the loader replace a displayed model. */
+  onAdmitted: () => void;
+  onReady: (info: Bounds & Pick<TileFrame, 'rtcZup' | 'needsShift'> & { warmHit: boolean; dataStore: UnboundedDataStore; hasPreview: boolean }) => void;
+  onProgress: (phase: string, percent: number) => void;
+  onIndexComplete: (info: Summary & Bounds & { tileCount: number; scanMs: number }) => void;
+  onWarning: (error: Error) => void;
+  onError: (error: Error) => void;
+}
 
 export function buildTileFrame(scout: ScoutResult): TileFrame {
   const { lengthScale, planeAngleToRadians, rtcZup, needsShift, preamble, repMapIds } = scout;

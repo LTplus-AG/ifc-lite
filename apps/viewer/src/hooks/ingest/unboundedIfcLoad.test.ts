@@ -597,6 +597,7 @@ it('disables optional streaming on model 0 when restoring a multi-model federati
 function makeStubRenderer(
   initialDevice: GPUDevice | null,
   onSetExternalTileLayer?: (next: unknown) => void,
+  options?: { callbackBeforeInstall?: boolean },
 ) {
   let device = initialDevice;
   type StubLayer = {
@@ -614,14 +615,20 @@ function makeStubRenderer(
   let fov = Math.PI / 4;
   let projectionMode: 'perspective' | 'orthographic' = 'perspective';
   let orthoSize = 15;
+  const deviceLostListeners = new Set<(info: { message: string; reason: string }) => void>();
   const renderer = {
     getGPUDevice: () => device,
     getPipeline: () => (device ? {} : null),
     getExternalTileLayer: () => layer,
     setExternalTileLayer: (next: StubLayer | null) => {
+      if (options?.callbackBeforeInstall) onSetExternalTileLayer?.(next);
       if (layer && layer !== next) layer.destroy?.();
       layer = next;
-      onSetExternalTileLayer?.(next);
+      if (!options?.callbackBeforeInstall) onSetExternalTileLayer?.(next);
+    },
+    onDeviceLost: (listener: (info: { message: string; reason: string }) => void) => {
+      deviceLostListeners.add(listener);
+      return () => { deviceLostListeners.delete(listener); };
     },
     getCamera: () => ({
       getPosition: () => ({ ...position }),
@@ -636,10 +643,10 @@ function makeStubRenderer(
       setFOV: (next: number) => { fov = next; },
       setProjectionMode: (mode: 'perspective' | 'orthographic') => { projectionMode = mode; },
       setOrthoSize: (size: number) => { orthoSize = size; },
-      fitToBounds: () => {
+      fitToBounds: (min: { x: number; y: number; z: number }, max: { x: number; y: number; z: number }) => {
         fitCalls++;
-        position = { x: 17, y: 15, z: 17 };
-        target = { x: 5, y: 5, z: 5 };
+        target = { x: (min.x + max.x) / 2, y: (min.y + max.y) / 2, z: (min.z + max.z) / 2 };
+        position = { x: max.x + 7, y: max.y + 5, z: max.z + 7 };
       },
     }),
     requestRender: () => { renderCalls++; },
@@ -647,6 +654,11 @@ function makeStubRenderer(
   return {
     renderer,
     setDevice: (next: GPUDevice | null) => { device = next; },
+    emitDeviceLost: () => {
+      if (layer) { layer.destroy?.(); layer = null; }
+      device = null;
+      for (const listener of [...deviceLostListeners]) listener({ message: 'simulated gpu loss', reason: 'unknown' });
+    },
     unmount: () => {
       if (layer) { layer.destroy?.(); layer = null; }
       device = null;
@@ -841,7 +853,8 @@ it('preserves complete previews and custom camera poses across remounts during f
           setGlobalRendererRef({ current: r2.renderer });
           assert.ok(r2.layer(), 'mounting replacement renderer after scan completes must attach fresh layer');
           assert.equal(r2.layer()?.getStats?.().hlodBoxCount, 1, 'delayed mount must immediately bind saved HLOD boxes');
-          assert.deepEqual(r2.cameraPose().position, { x: 17, y: 15, z: 17 }, 'no-preview load must preserve the initial full-bounds fit on delayed mount');
+          assert.deepEqual(r2.cameraPose().position, { x: 17, y: 15, z: 17 }, 'no-preview load must preserve the full-bounds fit (distinct from scout bounds 12,10,12) on delayed mount');
+          assert.deepEqual(r2.cameraPose().target, { x: 5, y: 5, z: 5 });
         }
       } finally {
         useViewerStore.getState().clearAllModels();
@@ -952,7 +965,7 @@ it('cancels demand immediately on unmount, recovers in-place WebGPU device loss,
       await new Promise((resolve) => setTimeout(resolve, 20));
       assert.equal(readsAfterUnmount, 0, 'unmounting must immediately abort demand so no further tile reads start while unmounted');
 
-      // Re-mount on r1 with device2 (in-place recovery) and verify camera stays untouched.
+      // Re-mount on r1 with device1 and verify camera stays untouched.
       unmounted = false;
       r1.renderer.getCamera().setPosition(7, 8, 9);
       const fitsBefore = r1.fitCalls();
@@ -962,21 +975,29 @@ it('cancels demand immediately on unmount, recovers in-place WebGPU device loss,
       assert.ok(recoveredLayer, 'remounting after null must attach a fresh layer');
       assert.equal(recoveredLayer?.getStats?.().hlodBoxCount, 3);
 
-      // Explicitly clearing the layer while device1 is unchanged must not silently re-steal it.
-      r1.renderer.setExternalTileLayer(null);
-      markGlobalRendererConfigured(r1.renderer);
-      assert.equal(r1.layer(), null, 'same renderer + same device must not steal an explicitly cleared layer');
+      // In-place WebGPU device loss must immediately abort demand during the pending recovery window.
+      recoveredLayer?.onCameraFrame?.([10, 20, 30], Math.PI / 4, 800);
+      assert.ok(pendingReads.length > 0, 'demand must start reads before GPU device loss');
+      unmounted = true;
+      r1.emitDeviceLost();
+      while (pendingReads.length > 0) pendingReads.shift()!();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      assert.equal(readsAfterUnmount, 0, 'GPU device loss must abort demand immediately while recovery is pending');
+      unmounted = false;
 
-      // In-place WebGPU device loss recovery swaps GPUDevice and notifies global renderer readiness.
-      const fitsBeforeInPlace = r1.fitCalls();
+      // Completing recovery swaps GPUDevice and notifies global renderer readiness.
       r1.setDevice(device2);
       markGlobalRendererConfigured(r1.renderer);
       const layer2 = r1.layer();
       assert.ok(layer2 && layer2 !== recoveredLayer, 'recovered GPUDevice must receive a new tile layer');
       assert.equal(layer2?.getStats?.().hlodBoxCount, 3, 'recovered layer must restore HLOD boxes');
-      assert.equal(r1.fitCalls(), fitsBeforeInPlace, 'in-place device recovery must preserve the existing camera without refitting');
-      assert.equal(r1.fitCalls(), fitsBefore, 'no spurious camera fit during recovery');
+      assert.equal(r1.fitCalls(), fitsBefore, 'in-place device recovery must preserve the existing camera without refitting');
       assert.deepEqual(r1.cameraPose().position, { x: 7, y: 8, z: 9 });
+
+      // Explicitly clearing the layer while device2 is unchanged must not silently re-steal it.
+      r1.renderer.setExternalTileLayer(null);
+      markGlobalRendererConfigured(r1.renderer);
+      assert.equal(r1.layer(), null, 'same renderer + same device must not steal an explicitly cleared layer');
 
       // Nested reentrant transition r1 -> r2 -> r3 inside setExternalTileLayer must drain and land on r3.
       triggerNestedToR3 = true;
@@ -985,17 +1006,18 @@ it('cancels demand immediately on unmount, recovers in-place WebGPU device loss,
       assert.ok(r3.layer(), 'nested r3 notification during rebind must not be dropped');
       assert.equal(r3.layer()?.getStats?.().hlodBoxCount, 3);
 
-      // Synchronous disposal during setExternalTileLayer must not resurrect a watcher subscription.
+      // Pre-install synchronous disposal (matching replaceRendererExternalTileLayer live-exit ordering)
+      // must uninstall the destroyed layer and never resurrect a renderer watcher.
       let disposeOnAttach = false;
       const rDispose = makeStubRenderer(device1, (next) => {
         if (next && disposeOnAttach) {
           disposeOnAttach = false;
           useViewerStore.getState().clearAllModels();
         }
-      });
+      }, { callbackBeforeInstall: true });
       disposeOnAttach = true;
       setGlobalRendererRef({ current: rDispose.renderer });
-      assert.equal(rDispose.layer(), null, 'synchronous dispose during attach must tear down the layer');
+      assert.equal(rDispose.layer(), null, 'pre-install synchronous dispose must uninstall the destroyed layer from the renderer slot');
       const rAfterDispose = makeStubRenderer(device2);
       setGlobalRendererRef({ current: rAfterDispose.renderer });
       assert.equal(rAfterDispose.layer(), null, 'disposed session must not keep a resurrected renderer watcher');

@@ -16,22 +16,9 @@ import type { TileFrame } from './unbounded-sparse-tile.js';
 import { buildSpatialHierarchyFacade } from './unbounded-spatial-tree.js';
 import {
   bindTileLayerIndex, buildTileFrame, captureCameraPose, meshPreviewTile, restoreCameraPose, uploadPreviewTile,
-  type AttachedSession, type BoundIndexState, type CameraPoseSnapshot,
+  type AttachedSession, type BoundIndexState, type CameraPoseSnapshot, type SessionCallbacks,
 } from './unbounded-layer-binding.js';
 import { decodeWarmIndex, revalidateWarmIndex, streamingFileKey } from './unbounded-warm-index.js';
-
-type Bounds = Pick<ScanCompletePayload, 'boundsMinYup' | 'boundsMaxYup'>;
-type Summary = Pick<ScanCompletePayload, 'totalEntities' | 'totalProducts' | 'oversizedIdCount' | 'truncatedRecordCount'>;
-
-interface SessionCallbacks {
-  /** Only now may the loader replace a displayed model. */
-  onAdmitted: () => void;
-  onReady: (info: Bounds & Pick<TileFrame, 'rtcZup' | 'needsShift'> & { warmHit: boolean; dataStore: UnboundedDataStore; hasPreview: boolean }) => void;
-  onProgress: (phase: string, percent: number) => void;
-  onIndexComplete: (info: Summary & Bounds & { tileCount: number; scanMs: number }) => void;
-  onWarning: (error: Error) => void;
-  onError: (error: Error) => void;
-}
 
 /** Thrown before `onAdmitted()` when local streaming prerequisites (OPFS/quota/WebGPU) are absent. */
 export class UnboundedPreAdmissionError extends Error {
@@ -53,6 +40,7 @@ export class UnboundedSessionCoordinator {
   private boundIndex?: BoundIndexState<SessionCallbacks>;
   private detachedPose: CameraPoseSnapshot | null = null;
   private unsubRenderer?: () => void;
+  private unsubDeviceLost?: () => void;
   private rebinding = false;
   private pendingRenderer: { hasValue: boolean; value: Renderer | null } = { hasValue: false, value: null };
   private opfs?: OpfsStorageClient;
@@ -239,18 +227,34 @@ export class UnboundedSessionCoordinator {
   private attach(layer: UnboundedTileLayer, session: AttachedSession<SessionCallbacks>) {
     if (this.signal.aborted) { layer.destroy(); throw this.signal.reason; }
     if (this.renderer.getExternalTileLayer()) throw new Error('Another streaming session is active');
-    this.renderer.setExternalTileLayer(layer);
-    if (this.signal.aborted || this.layer !== layer || this.renderer.getExternalTileLayer() !== layer) return;
+    const boundRenderer = this.renderer;
+    boundRenderer.setExternalTileLayer(layer);
+    if (this.signal.aborted || this.layer !== layer || boundRenderer.getExternalTileLayer() !== layer) {
+      if (boundRenderer.getExternalTileLayer() === layer) boundRenderer.setExternalTileLayer(null);
+      else layer.destroy();
+      return;
+    }
     this.attachedSession = session;
     this.indexProbe = attachStreamingProbe(
-      this.demand.signal, session.warm, session.store, this.renderer, layer, session.opfs, session.verified,
+      this.demand.signal, session.warm, session.store, boundRenderer, layer, session.opfs, session.verified,
     );
-    if (this.watchRenderer && !this.unsubRenderer) {
+    this.unsubDeviceLost?.();
+    this.unsubDeviceLost = undefined;
+    let replayed = false;
+    const unsubLoss = boundRenderer.onDeviceLost?.(() => {
+      replayed = true;
+      if (this.renderer === boundRenderer) this.rebindRenderer(null);
+    });
+    if (replayed || this.signal.aborted || this.layer !== layer) unsubLoss?.();
+    else this.unsubDeviceLost = unsubLoss;
+    if (!this.signal.aborted && this.watchRenderer && !this.unsubRenderer) {
       this.unsubRenderer = this.watchRenderer((next) => this.rebindRenderer(next));
     }
   }
 
   private detachRendererBindings(rearmDemand: boolean): void {
+    this.unsubDeviceLost?.();
+    this.unsubDeviceLost = undefined;
     this.demand.abort();
     if (rearmDemand) this.demand = new AbortController();
     this.indexProbe = undefined;

@@ -433,11 +433,10 @@ test('#13830 9: require all eight exact registry identities and seven provenance
     return row?.name === '@ifc-lite/ifcx' ? { ...row, dist: { integrity } } : row;
   }));
   const receipt = { prerequisites, evidence: { plan: [] } };
-  const live = url => url.endsWith('/dist-tags')
-    ? { latest: cohort.find(r => decodeURIComponent(url).endsWith('/' + r.name + '/dist-tags')).version }
-    : record(url);
+  const latest = new Map(cohort.map(r => ['https://registry.npmjs.org/-/package/' + r.name.replace('/', '%2f') + '/dist-tags', { latest: r.version }]));
+  const live = url => latest.get(url) ?? record(url);
   await verifyPublished(receipt, '', live);
-  await assert.rejects(verifyPublished(receipt, '', url => url.endsWith('/dist-tags')
+  await assert.rejects(verifyPublished(receipt, '', url => latest.has(url)
     ? { latest: '0.0.0' } : record(url)), /latest drift/);
   await assert.rejects(verifyPublished(receipt, '', url => ({ ...live(url), dist: { integrity: 'other' } })));
 });
@@ -458,8 +457,8 @@ test('#13830 after 50874252583 continuation verifies npm without launching a wri
   const read = url => {
     const name = url.split('/').at(-2);
     events.push(name);
-    return lastCrates.includes(name) ? null :
-      { version: { crate: name, num: train.cargo, yanked: false, checksum: publishedCrates[name] } };
+    const checksum = publishedCrates[name];
+    return checksum ? { version: { crate: name, num: train.cargo, yanked: false, checksum } } : null;
   };
   const checked = { ...services, open: (dir, b, i, final) => { assert.equal(final, true); return receipt; },
     verify: () => events.push('npm'), tags: () => events.push('tags'), read };

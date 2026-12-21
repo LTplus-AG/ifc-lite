@@ -8,11 +8,13 @@
  * module inlined without cross-chunk export overhead.
  */
 
+import { perfCount } from '@ifc-lite/load-trace';
 import type { MeshData } from '@ifc-lite/geometry';
 import { canAssembleIndicesOnGpu, encodeAssembleIndicesOnGpu, type IndexRebaseRun } from './gpu-index-rebase.js';
-import { encodeExpandFlatIndices, encodeExpandSingleIndexArray } from './gpu-topology-dict.js';
+import { encodeExpandFlatIndices, encodeExpandSingleIndexArray, releaseTopologyDict } from './gpu-topology-dict.js';
 import { computeQuantizedFrame } from './gpu-vertex-codec-pack.js';
 import { encodeExpandFlatVertices, releaseVertexDict } from './gpu-vertex-expander.js';
+import type { DictionaryUpload } from './gpu-vertex-staging.js';
 import type { LatticeFrame, QuantizedVertexData } from './quantize.js';
 import type { BatchQuantization } from './scene-derived-batches.js';
 import type { MergedBatchBytes } from './scene-snapshot-batches.js';
@@ -61,11 +63,26 @@ export function stageSceneBatchBuffersGpu(
   const track = (b: GPUBuffer): GPUBuffer => { allocated.push(b); return b; };
   const untrackLast = (): void => { allocated.pop(); };
   const transient: GPUBuffer[] = [];
-  const retired: GPUBuffer[] = [];
+  const retired: Array<() => void> = [];
   let encoder: GPUCommandEncoder | null = null;
   let encodedAny = false;
+  const upload: DictionaryUpload = {};
+  const releaseInput = (): void => {
+    for (const retire of retired) retire();
+    delete upload.replay;
+    upload.input?.destroy();
+    delete upload.input;
+  };
+  let scopes = 0;
+  const invalidate = (): void => { releaseVertexDict(device); releaseTopologyDict(device); };
   const getEncoder = (): GPUCommandEncoder => (encoder ??= device.createCommandEncoder({ label: 'batch-expand' }));
   try {
+    if (typeof device.pushErrorScope === 'function' && typeof device.popErrorScope === 'function') {
+      for (const kind of ['out-of-memory', 'validation', 'internal'] as const) {
+        device.pushErrorScope(kind);
+        scopes++;
+      }
+    }
     let quantized: { min: [number, number, number]; step: number } | undefined;
     let vertexBuffer: GPUBuffer;
     let quantizedData = wantsQuant && Boolean(options.onMerged)
@@ -86,7 +103,7 @@ export function stageSceneBatchBuffersGpu(
       if (encodeExpandFlatVertices(
         device, getEncoder(), meshDataArray, vertexCount, dstVertex,
         { origin: merged.origin, quantMin: quantFrame?.quantMin, internAll: options.copySource === true },
-        transient, retired,
+        transient, retired, upload,
       )) {
         vertexBuffer = dstVertex;
         if (quantFrame) quantized = { min: quantFrame.quantMin, step: quantFrame.step };
@@ -147,11 +164,22 @@ export function stageSceneBatchBuffersGpu(
     return [vertexBuffer!, indexBuffer, quantized, quantizedData, lod1IndexBuffer, lod1IndexCount];
   } catch (error) {
     // An aborted encoder never populated its newly interned dictionary entries.
-    releaseVertexDict(device);
+    invalidate();
     throw error;
   } finally {
+    if (scopes) {
+      const pending = Array.from({ length: scopes }, () => device.popErrorScope());
+      const reject = (error: unknown): void => {
+        invalidate();
+        perfCount('gpu.uncapturedErrors');
+        console.error('[Scene] GPU batch upload rejected', error);
+      };
+      void Promise.all(pending).then(errors => {
+        const error = errors.find(Boolean);
+        if (error) reject(error);
+      }, reject).finally(releaseInput);
+    } else releaseInput();
     for (const buf of transient) { try { buf.destroy(); } catch (e) { console.warn('[Scene] transient disposal failed', e); } }
-    for (const buf of retired) { try { buf.destroy(); } catch (e) { console.warn('[Scene] retired disposal failed', e); } }
   }
 }
 

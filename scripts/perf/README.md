@@ -304,10 +304,16 @@ input costs another short-lived buffer and a compute pass. Small inputs,
 long probe chains and inputs with little repetition take the raw upload path.
 
 The draw layout is unchanged. The unpack pass precedes expansion in the same
-encoder, after any pool growth copy. An abandoned encoder must invalidate
-its CPU dictionary because GPU writes to new entries may never execute.
-Use hardware word readback and matched-camera captures to check the result.
-Upload savings alone establish no latency or peak memory improvement.
+encoder, after any pool growth copy. A submit can fail asynchronously.
+Retain packed inputs and old pools until validation completes. A dependent
+batch replays each pending input once and restores pending pool prefixes
+before using them. A failed submit invalidates both dictionaries for future
+batches. This does not redraw the failed batch. Independent raw dictionary
+writes and excluding pending entries both exceeded the fixed upload budget.
+Replaying pending inputs met it with matching Metal readback and images,
+but adds GPU work and extends buffer lifetimes. Traced Snowdon loads settled
+later in paired runs. Upload savings alone establish no latency or peak
+memory improvement.
 
 ## Compact GPU geometry expansion and GPU RTE deltas (delusion/07-gpu-writes)
 

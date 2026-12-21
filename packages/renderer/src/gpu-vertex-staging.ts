@@ -91,10 +91,15 @@ fn unpack(@builtin(global_invocation_id) gid: vec3<u32>) {
 
 const pipelines = new WeakMap<GPUDevice, GPUComputePipeline>();
 
+export interface DictionaryUpload {
+  replay?: (encoder: GPUCommandEncoder, target: GPUBuffer) => void;
+  input?: GPUBuffer;
+}
+
 /** Record before vertex expansion in the same encoder, after any pool growth copy. */
 export function stageVertexWords(
   device: GPUDevice, encoder: GPUCommandEncoder, dst: GPUBuffer,
-  byteOffset: number, data: ArrayBuffer, transient: GPUBuffer[],
+  byteOffset: number, data: ArrayBuffer, transient: GPUBuffer[], upload?: DictionaryUpload,
 ): void {
   const packed = packVertexWords(new Uint32Array(data), byteOffset / 4);
   if (!packed) {
@@ -113,15 +118,22 @@ export function stageVertexWords(
     label: 'vert-packed-words', size: packed.byteLength,
     usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
   });
-  transient.push(input);
+  if (upload) upload.input = input;
+  else transient.push(input);
   device.queue.writeBuffer(input, 0, packed);
-  const group = device.createBindGroup({
-    layout: pipeline.getBindGroupLayout(0),
-    entries: [{ binding: 0, resource: { buffer: input } }, { binding: 1, resource: { buffer: dst } }],
-  });
-  const pass = encoder.beginComputePass({ label: 'vertex-unpack' });
-  pass.setPipeline(pipeline);
-  pass.setBindGroup(0, group);
-  pass.dispatchWorkgroups(Math.ceil(data.byteLength / 256));
-  pass.end();
+  const decoder = pipeline;
+  const workgroups = Math.ceil(data.byteLength / 256);
+  const unpack = (encoder: GPUCommandEncoder, dst: GPUBuffer): void => {
+    const group = device.createBindGroup({
+      layout: decoder.getBindGroupLayout(0),
+      entries: [{ binding: 0, resource: { buffer: input } }, { binding: 1, resource: { buffer: dst } }],
+    });
+    const pass = encoder.beginComputePass({ label: 'vertex-unpack' });
+    pass.setPipeline(decoder);
+    pass.setBindGroup(0, group);
+    pass.dispatchWorkgroups(workgroups);
+    pass.end();
+  };
+  if (upload) upload.replay = unpack;
+  unpack(encoder, dst);
 }

@@ -17,8 +17,9 @@
  *    the `0xffffffff` sentinel.
  */
 
+import { copyPendingPrefixes, retainPrefix } from './gpu-dictionary-growth.js';
 import type { MeshData } from '@ifc-lite/geometry';
-import { stageVertexWords } from './gpu-vertex-staging.js';
+import { stageVertexWords, type DictionaryUpload } from './gpu-vertex-staging.js';
 import { computeDispatch2D, hasGpuCompute, packOct16x2, VERTEX_EXPAND_WGSL } from './gpu-geometry-codec-shaders.js';
 import {
   chooseExactDictPlan,
@@ -33,7 +34,7 @@ import {
 const INITIAL_DICT_VERTS = 16384; // 256 KiB @ 16B/vert
 const MAX_DICT_VERTS = 524288; // 8 MiB hard cap per device
 
-interface VertDictEntry { readonly positions: Float32Array; readonly normals: Float32Array; readonly vertOffset: number; }
+interface VertDictEntry { readonly upload: DictionaryUpload; readonly positions: Float32Array; readonly normals: Float32Array; readonly vertOffset: number; }
 interface VertPipelineState {
   readonly layout: GPUBindGroupLayout;
   readonly pipelineLayout: GPUPipelineLayout;
@@ -105,7 +106,7 @@ export function releaseVertexDict(device?: GPUDevice | null): void {
 }
 
 function ensureDictCapacity(
-  device: GPUDevice, encoder: GPUCommandEncoder, dict: VertDictState, requiredVerts: number, retiredBuffers: GPUBuffer[],
+  device: GPUDevice, dict: VertDictState, requiredVerts: number, retiredBuffers: Array<() => void>,
 ): boolean {
   const capVerts = Math.min(MAX_DICT_VERTS, Math.floor((device.limits?.maxStorageBufferBindingSize ?? 128 * 1024 * 1024) / 16));
   if (requiredVerts > capVerts) return false;
@@ -118,8 +119,7 @@ function ensureDictCapacity(
     size: nextVerts * 16,
     usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC,
   });
-  if (dict.pool && dict.poolUsedVerts > 0) encoder.copyBufferToBuffer(dict.pool, 0, nextPool, 0, dict.poolUsedVerts * 16);
-  if (dict.pool) retiredBuffers.push(dict.pool);
+  if (dict.pool) retainPrefix(dict.pool, nextPool, dict.poolUsedVerts * 16, retiredBuffers);
   dict.pool = nextPool;
   dict.poolCapacityVerts = nextVerts;
   return true;
@@ -134,7 +134,8 @@ export function encodeExpandFlatVertices(
   dstBuffer: GPUBuffer,
   options: FlatVertexExpandOptions,
   transientBuffers: GPUBuffer[],
-  retiredBuffers: GPUBuffer[],
+  retiredBuffers: Array<() => void>,
+  upload: DictionaryUpload,
 ): boolean {
   if (!hasGpuCompute(device) || totalVerts < 16) return false;
   const isQuant = options.quantMin !== undefined;
@@ -166,6 +167,7 @@ export function encodeExpandFlatVertices(
   const MAX_BUCKET_SCAN = 16;
   const pendingByKey = new Map<string, Array<{ positions: Float32Array; normals: Float32Array; vertOffset: number }>>();
   const planned: PlannedVertexMesh[] = [];
+  const pendingUploads = new Set<DictionaryUpload>();
   const qMin = options.quantMin;
 
   for (let m = 0; m < meshes.length; m++) {
@@ -184,6 +186,7 @@ export function encodeExpandFlatVertices(
       if (existing) {
         for (let b = 0; b < existing.length && scanned < MAX_BUCKET_SCAN; b++, scanned++) {
           if (shapeCandidateMatches(mesh.positions, mesh.normals, existing[b]!.positions, existing[b]!.normals, vc, isQuant)) {
+            if (existing[b]!.upload.replay) pendingUploads.add(existing[b]!.upload);
             dictOff = existing[b]!.vertOffset; templatePos = existing[b]!.positions; break;
           }
         }
@@ -233,8 +236,12 @@ export function encodeExpandFlatVertices(
   const staticBytes = totalVerts * (isQuant ? 12 : 28);
   const gpuBytes = pendingDictVerts * 16 + combinedWords * 4 + planned.length * 32 + 16 + (totalPatches > 0 ? 16 : 0);
   if ((pendingDictVerts === 0 || !options.internAll) && gpuBytes >= staticBytes) return false;
-  if (pendingDictVerts > 0 && !ensureDictCapacity(device, encoder, dict, startUsedVerts + pendingDictVerts, retiredBuffers)) return false;
+  if (pendingDictVerts > 0 && !ensureDictCapacity(device, dict, startUsedVerts + pendingDictVerts, retiredBuffers)) return false;
 
+  if (dict.pool) copyPendingPrefixes(encoder, dict.pool);
+  // A previous submit can still be rejected. Replay its packed input once
+  // per dependent encoder, after any growth copy, into the current pool.
+  for (const pending of pendingUploads) pending.replay?.(encoder, dict.pool!);
   if (pendingDictVerts > 0) {
     const dictBuf = new ArrayBuffer(pendingDictVerts * 16);
     const df = new Float32Array(dictBuf), du = new Uint32Array(dictBuf);
@@ -250,9 +257,9 @@ export function encodeExpandFlatVertices(
       }
       let bucket = dict.map.get(key);
       if (!bucket) { bucket = []; dict.map.set(key, bucket); }
-      bucket.push({ positions: new Float32Array(pos), normals: new Float32Array(norm), vertOffset });
+      bucket.push({ upload, positions: new Float32Array(pos), normals: new Float32Array(norm), vertOffset });
     }
-    stageVertexWords(device, encoder, dict.pool!, startUsedVerts * 16, dictBuf, transientBuffers);
+    stageVertexWords(device, encoder, dict.pool!, startUsedVerts * 16, dictBuf, transientBuffers, upload);
     dict.poolUsedVerts = startUsedVerts + pendingDictVerts;
   }
 

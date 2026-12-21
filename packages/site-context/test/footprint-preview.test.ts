@@ -573,6 +573,53 @@ describe('parent-child building part replacement fallback', () => {
     }
     expect(deepSnap.layers[0]!.features.find((f) => f.sourceObjectId === `n-${depth - 1}`)!.mesh).not.toBeNull();
     expect(deepSnap.originHeight?.reason).toContain('(1 extruded, 0 visibly estimated)');
+
+    // Deep refused chain (512 levels where every descendant is refused and only the root succeeds):
+    // incremental parent propagation keeps cumulative work O(V + E) across all 512 waves.
+    const refusedDepth = 512;
+    const refusedChain = Array.from({ length: refusedDepth }, (_, i) => featureNode(
+      `r-${i}`,
+      i === 0 ? 'Building' : 'BuildingPart',
+      10 + i,
+      i === 0 ? [] : [`r-${i - 1}`],
+      i === refusedDepth - 1 ? [] : [`r-${i + 1}`],
+    ));
+    let refusedCalls = 0;
+    const refusedChainSnap = await prepare({ ...base, features: refusedChain }, source, 'EPSG:32632', {
+      mode: 'source-heights',
+      extrude: (json) => {
+        refusedCalls++;
+        if (!json.includes('"id":"r-0"')) throw new Error('degenerate descendant');
+        return stubExtrude(json);
+      },
+    });
+    expect(refusedCalls).toBe(refusedDepth);
+    expect(refusedChainSnap.layers[0]!.features.find((f) => f.sourceObjectId === 'r-0')!.mesh).not.toBeNull();
+    expect(refusedChainSnap.layers[0]!.issues.filter((i) => i.code === 'footprint-massing-refused')).toHaveLength(refusedDepth - 1);
+    expect(refusedChainSnap.originHeight?.reason).toContain('(1 extruded, 0 visibly estimated)');
+
+    // Deep all-refused chain alongside an unrelated building U: U survives with every chain
+    // refusal diagnostic preserved and strictly linear extrude calls (no quadratic rescans).
+    const allRefusedWithU = [featureNode('unrelated-u', 'Building', 18, [], []), ...structuredClone(refusedChain)];
+    let withUCalls = 0;
+    const withUSnap = await prepare({ ...base, features: allRefusedWithU }, source, 'EPSG:32632', {
+      mode: 'source-heights',
+      extrude: (json) => {
+        withUCalls++;
+        if (json.includes('"id":"r-')) throw new Error('degenerate chain node');
+        return stubExtrude(json);
+      },
+    });
+    expect(withUCalls).toBe(refusedDepth + 2); // primary batch + 2 bisection calls on [unrelated-u, r-511] + 511 fallback waves
+    expect(withUSnap.layers[0]!.features.find((f) => f.sourceObjectId === 'unrelated-u')!.mesh).not.toBeNull();
+    expect(withUSnap.layers[0]!.issues.filter((i) => i.code === 'footprint-massing-refused')).toHaveLength(refusedDepth);
+    expect(withUSnap.originHeight?.reason).toContain('(1 extruded, 0 visibly estimated)');
+
+    // Deep all-refused chain with no other succeeding feature propagates the refusal error.
+    await expect(prepare({ ...base, features: structuredClone(refusedChain.slice(0, 64)) }, source, 'EPSG:32632', {
+      mode: 'source-heights',
+      extrude: () => { throw new Error('all chain nodes refused'); },
+    })).rejects.toThrow(/all chain nodes refused/);
   });
 
   it('preserves unrelated extruded buildings when all fallback parents are refused while still propagating all-failed and hard errors', async () => {

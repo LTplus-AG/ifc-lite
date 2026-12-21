@@ -12,12 +12,7 @@ import {
   type Polygon2D,
 } from './footprint-rings.js';
 import { extrudeBatch, mergeExtrudedParts, type RustMassingMesh } from './footprint-massing.js';
-import {
-  buildBottomUpHierarchy,
-  collectSuppressedFeatures,
-  propagateReplacedParents,
-  selectReadyFallbackParents,
-} from './footprint-hierarchy.js';
+import { createFootprintHierarchy } from './footprint-hierarchy.js';
 import { SiteContextFormatError } from './glb-validation.js';
 import { array, object, string, finite, jsonObject, requireCondition as check } from './snapshot-validation-data.js';
 
@@ -256,19 +251,18 @@ export async function contextSnapshotFromFootprintIntermediate(
     expectedParts.set(plan.featureIndex, plan.requests.length);
     for (const req of plan.requests) queue.push(req);
   };
-  const hierarchyNodes = new Map(
+  const hierarchy = createFootprintHierarchy(new Map(
     [...extrusionPlans.values()].map(plan => [plan.featureId, {
       featureIndex: plan.featureIndex,
       featureId: plan.featureId,
       selectedChildren: plan.selectedChildren,
       hasRequests: plan.requests.length > 0,
     }]),
-  );
-  const { bottomUpOrder, deferrableParents } = buildBottomUpHierarchy(hierarchyNodes);
+  ));
   const extrudeRequests: ExtrudeRequest[] = [];
   for (const plan of extrusionPlans.values()) {
     // Defer a parent only when every selected child can extrude or be replaced by descendants.
-    if (!deferrableParents.has(plan.featureId)) enqueuePlan(plan, extrudeRequests);
+    if (!hierarchy.deferrableParents.has(plan.featureId)) enqueuePlan(plan, extrudeRequests);
   }
   type MergedExtrusion = ReturnType<typeof mergeExtrudedParts>;
   const extrudedResults = new Map<string, { featureIndex: number; merged: MergedExtrusion }>();
@@ -303,24 +297,20 @@ export async function contextSnapshotFromFootprintIntermediate(
     }
     return allRefusedError;
   };
-  const hasDeferredParents = [...deferrableParents].some(id => (extrusionPlans.get(id)?.requests.length ?? 0) > 0);
+  const hasDeferredParents = [...hierarchy.deferrableParents].some(id => (extrusionPlans.get(id)?.requests.length ?? 0) > 0);
   let recoverableAllRefusedError = await applyExtrusionBatch(extrudeRequests, hasDeferredParents);
-  // Resolve replacement bottom-up across arbitrary nesting depth; fall back wave-by-wave
-  // only for deferred parents whose uncovered children have all settled.
-  const replacedByDescendants = new Set<string>();
-  for (let wave = 0; wave <= bottomUpOrder.length; wave++) {
-    propagateReplacedParents(bottomUpOrder, hierarchyNodes, extrudedResults, replacedByDescendants);
-    const readyIds = selectReadyFallbackParents(bottomUpOrder, hierarchyNodes, extrudedResults, replacedByDescendants, expectedParts);
-    if (readyIds.length === 0) break;
+  // Resolve replacement bottom-up incrementally in O(V + E) cumulative work across all waves.
+  let readyIds = hierarchy.settleInitial(extrudedResults);
+  while (readyIds.length > 0) {
     const waveRequests: ExtrudeRequest[] = [];
     for (const id of readyIds) enqueuePlan(extrusionPlans.get(id)!, waveRequests);
     const waveAllRefusedError = await applyExtrusionBatch(waveRequests, true);
     if (waveAllRefusedError !== undefined && recoverableAllRefusedError === undefined) {
       recoverableAllRefusedError = waveAllRefusedError;
     }
+    readyIds = hierarchy.settleWave(readyIds, extrudedResults);
   }
-  propagateReplacedParents(bottomUpOrder, hierarchyNodes, extrudedResults, replacedByDescendants);
-  for (const id of collectSuppressedFeatures(bottomUpOrder, hierarchyNodes, extrudedResults, replacedByDescendants)) {
+  for (const id of hierarchy.collectSuppressed(extrudedResults)) {
     replacedByParts.add(id);
   }
   let estimatedCount = 0;
@@ -341,7 +331,10 @@ export async function contextSnapshotFromFootprintIntermediate(
     extrudedCount++;
     if (merged.estimated) estimatedCount++;
   }
-  if (recoverableAllRefusedError !== undefined && extrudedCount === 0) throw recoverableAllRefusedError;
+  if (extrudedCount === 0) {
+    if (recoverableAllRefusedError !== undefined) throw recoverableAllRefusedError;
+    if (expectedParts.size >= 2 && refusals.length > 0) throw new Error(refusals[0].message);
+  }
   const warning = extrudedCount > 0
     ? groundedCount > 0
       ? `OPT-IN MASSING PREVIEW (${extrudedCount} extruded, ${estimatedCount} visibly estimated, ${groundedCount} seated on sampled terrain): Missing heights remain unmeasured; horizontal conversion accuracy is unestablished.`

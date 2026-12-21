@@ -145,11 +145,13 @@ an implicit fallback. Direct quantities make the item's values unit costs even
 when `UnitBasis` is absent. IFC4 and IFC4X3 support exact-decimal arithmetic
 (`ADD`, `SUBTRACT`, `MULTIPLY`, `DIVIDE`, plus `MODULO` in IFC4X3 only),
 currencies, compatible `UnitBasis` conversion, and named or `*` nested-category
-totals. `MODULO` requires compatible units/currencies, diagnoses zero divisors
-(`DIVISION_BY_ZERO`) and sub-exponent underflow (`INVALID_NUMBER`), folds
-multiple operands left-to-right like `SUBTRACT`/`DIVIDE`, and uses truncated
-remainder (dividend sign) because IFC4X3 does not specify a negative-operand
-sign rule or arity cap; `MODULO` in IFC4 is withheld with
+totals. The [IFC4X3_ADD2 informal proposition for IfcAppliedValue](https://standards.buildingsmart.org/IFC/RELEASE/IFC4_3/HTML/lexical/IfcAppliedValue.htm)
+requires two positive integer operands for `MODULO`. As a parser extension,
+a single operand passes through unchanged, longer lists fold left to right,
+and decimal or negative operands use truncated remainder with the dividend’s
+sign. Evaluation requires compatible units and currencies and diagnoses zero
+divisors (`DIVISION_BY_ZERO`) and sub-exponent underflow (`INVALID_NUMBER`).
+In IFC4, the parser withholds the result of `MODULO` and reports
 `UNSUPPORTED_APPLIED_VALUE`. Invalid quantities or incompatible dimensions produce diagnostics and
 withhold the total instead of returning a partial result. IFC2X3 cost metadata and legacy
 relationships remain inspectable, with an explicit partial-read diagnostic;

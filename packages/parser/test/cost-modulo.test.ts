@@ -204,7 +204,7 @@ describe('IFC4X3 cost MODULO evaluation', () => {
       "#36=IFCCOSTVALUE('Ratio rate',$,IFCNUMERICMEASURE(5.),#14,$,$,$,$,$,$);",
       "#37=IFCCOSTVALUE('Mixed ratio rate',$,$,$,$,$,$,$,.MODULO.,(#36,#26));",
       "#38=IFCCOSTVALUE('2 CHF',$,IFCMONETARYMEASURE(2.),$,$,$,$,$,$,$);",
-      "#39=IFCCOSTVALUE('Mod with basis',$,$,#14,$,$,$,$,.MODULO.,(#23,#38));",
+      "#39=IFCCOSTVALUE('Mod with basis',$,$,#11,$,$,$,$,.MODULO.,(#23,#38));",
       "#40=IFCQUANTITYLENGTH('4 m',$,$,4.,$);",
       "#50=IFCCOSTITEM('rate-item',$,'Rate item',$,$,'R',$,(#33),(#40));",
       "#51=IFCCOSTITEM('basis-item',$,'Basis item',$,$,'B',$,(#39),(#40));",
@@ -227,8 +227,9 @@ describe('IFC4X3 cost MODULO evaluation', () => {
     expect(evaluateCostItem(extraction, 50)).toMatchObject({
       Amount: '4', Currency: 'CHF', QuantityApplied: '4', Diagnostics: [],
     });
+    // (5 CHF mod 2 CHF) per 2 m, applied to 4 m.
     expect(evaluateCostItem(extraction, 51)).toMatchObject({
-      Amount: '4', Currency: 'CHF', QuantityApplied: '4', Diagnostics: [],
+      Amount: '2', Currency: 'CHF', QuantityApplied: '4', Diagnostics: [],
     });
   });
 

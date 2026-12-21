@@ -251,9 +251,9 @@ export function combineCosts(
       'compute modulo of', operands, valueId, report, normalizeImplicitRate,
     );
     if (!normalized) return { invalid: true };
-    // IFC4X3 adds MODULO to IfcArithmeticOperatorEnum without specifying a sign
-    // convention or operand-count cap. Evaluate left-to-right like SUBTRACT and
-    // DIVIDE using truncated remainder (Decimal.ROUND_DOWN, dividend sign).
+    // IfcAppliedValue in IFC4X3_ADD2 specifies two positive integers.
+    // As an extension, fold any nonempty list left to right and use truncated
+    // remainder (Decimal.ROUND_DOWN, dividend sign) for signed decimals.
     const normalizedAmounts = normalized.operands.map(entry => entry.amount as Decimal);
     let amount = normalizedAmounts[0];
     for (const next of normalizedAmounts.slice(1)) {

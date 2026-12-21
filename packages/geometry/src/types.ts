@@ -151,10 +151,10 @@ export interface MeshData {
    *  one. Consumed by the model-diff split/merge detector (#1891); renderers
    *  ignore it. */
   geometryVolume?: number;
-  /** Select meshes by view to avoid drawing templates over their instances.
-   * Model shows placed products (0, also the default) and unplaced types (1).
-   * Types shows those unplaced types and the shared templates (2) referenced
-   * by placed products. */
+  /** Model view draws occurrences (0, the default) and material layer slices (3).
+   * It draws orphan types (1) only when the model has no placed geometry.
+   * Types view draws orphan types (1) and instanced templates (2).
+   * Use `selectModelMeshes` from `@ifc-lite/geometry/geometry-class` for Model view. */
   geometryClass?: number;
   /** Per-element local-frame origin (WebGL Y-up, metres): world position of
    *  vertex i = `origin + positions[3i..3i+3]`. Present when the wasm pipeline

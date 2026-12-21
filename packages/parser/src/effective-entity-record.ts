@@ -56,6 +56,7 @@ export function resolveEffectiveEntityRecord(
   edits: EntityRecordEdits,
   schemaVersion: string | undefined,
   snapshot?: SchemaEntityNameSnapshot,
+  beforeMaterialize?: (attributes: readonly unknown[]) => void,
 ): EffectiveEntityRecord {
   const type = edits.retype ? normalizeIfcTypeName(edits.retype) : entity.type;
   const names = getAttributeNamesForSchema(type, schemaVersion, snapshot);
@@ -67,6 +68,7 @@ export function resolveEffectiveEntityRecord(
     if (index >= 0) attributes[index] = value;
   }
   for (const [index, value] of edits.positional) attributes[index] = value;
+  beforeMaterialize?.(attributes);
   return { type, attributes: literalReadValues(attributes), names };
 }
 

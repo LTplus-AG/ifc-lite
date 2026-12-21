@@ -135,7 +135,13 @@ export function retypedSourceType(store: IfcDataStore, expressId: number, view: 
 
 /** sourceRecord is the immutable source snapshot already decoded during
  * coverage accounting; applying the view must not fetch those bytes twice. */
-export function effectiveMetadataRecord(store: IfcDataStore, expressId: number, view?: MetadataReadView, sourceRecord?: EffectiveEntityRecord): EffectiveEntityRecord | null {
+export function effectiveMetadataRecord(
+  store: IfcDataStore,
+  expressId: number,
+  view?: MetadataReadView,
+  sourceRecord?: EffectiveEntityRecord,
+  beforeMaterialize?: (attributes: readonly unknown[]) => void,
+): EffectiveEntityRecord | null {
   if (view?.isDeleted(expressId)) return null;
   const cacheableView = cacheableReadView(view);
   let memo: EffectiveMetadataMemo | undefined;
@@ -148,7 +154,11 @@ export function effectiveMetadataRecord(store: IfcDataStore, expressId: number, 
       memo = { revision, ...sourceIndexScope(store), rows: new Map(), names: schemaNames(store.schemaVersion) };
       modelRecords.set(cacheableView, memo);
     }
-    if (memo.rows.has(expressId)) return memo.rows.get(expressId) ?? null;
+    if (memo.rows.has(expressId)) {
+      const record = memo.rows.get(expressId) ?? null;
+      if (record) beforeMaterialize?.(record.attributes);
+      return record;
+    }
   }
   const created = view && viewNewEntity(view, expressId);
   // Source-empty stores cannot reveal source attributes through a stale accessor closure.
@@ -162,7 +172,7 @@ export function effectiveMetadataRecord(store: IfcDataStore, expressId: number, 
     retype,
     named: view?.getAttributeMutationsForEntity(expressId).map(row => [row.name, namedMetadataValue(row.value, retype ?? base.type, row.name, store.schemaVersion)] as const) ?? [],
     positional: [...(view?.getPositionalMutationsForEntity(expressId) ?? [])].map(([index, value]) => [index, positionalMetadataValue(value)] as const),
-  }, store.schemaVersion, memo?.names);
+  }, store.schemaVersion, memo?.names, beforeMaterialize);
   const normalized = { ...result, type: normalizeIfcTypeName(result.type) };
   memo?.rows.set(expressId, normalized);
   return normalized;

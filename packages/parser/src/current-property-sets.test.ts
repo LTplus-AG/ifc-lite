@@ -23,15 +23,11 @@ import { selectionEditedRelationshipsForSubject, selectionRelationshipEditIds } 
 import type { IfcDataStore } from './columnar-parser.js';
 
 function assertCurrentTypeId(store: IfcDataStore, entityId: number, view: MetadataReadView, expected: number | null | undefined): void {
-  if (typeof parserExports.resolveCurrentTypeId === 'function') {
-    expect(parserExports.resolveCurrentTypeId(store, entityId, view)).toBe(expected);
-  }
+  expect(parserExports.resolveCurrentTypeId(store, entityId, view)).toBe(expected);
 }
 
 function assertCurrentTypeIdForProperties(store: IfcDataStore, entityId: number, view: MetadataReadView, expected: number | null): void {
-  if (typeof parserExports.resolveCurrentTypeId === 'function') {
-    expect(parserExports.resolveCurrentTypeId(store, entityId, view, { propertiesOnly: true })).toBe(expected);
-  }
+  expect(parserExports.resolveCurrentTypeId(store, entityId, view, { propertiesOnly: true })).toBe(expected);
 }
 
 async function session() {
@@ -1120,4 +1116,46 @@ ENDSEC;END-ISO-10303-21;`;
   assertCurrentTypeId(store, 1, view, null);
   assertCurrentTypeId(store, 2, view, 10);
   expect(extractTypePropertiesOnDemand(store, 2, view)).toMatchObject({ typeId: 10, typeName: 'T1' });
+});
+
+it('charges malformed relationship members before scanning the next list (#14409)', async () => {
+  const ids = [11, 12, 13];
+  const text = `ISO-10303-21;
+HEADER;FILE_DESCRIPTION((''),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('IFC4'));ENDSEC;
+DATA;
+#1=IFCWALL('0000000000000000000001',$,'Wall',$,$,$,$,$,$);
+#2=IFCPROPERTYSET('0000000000000000000002',$,'P',$,(#3));
+#3=IFCPROPERTYSINGLEVALUE('Name',$,IFCLABEL('W'),$);
+${ids.map(id => `#${id}=IFCRELDEFINESBYPROPERTIES('00000000000000000000${id}',$,$,$,(#1),#2);`).join('\n')}
+ENDSEC;END-ISO-10303-21;`;
+  const base = await new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer, { disableWorkerScan: true });
+  for (const mode of ['legacy', 'retry', 'edited']) {
+    let scans = 0;
+    const members = new Array<number>(MAX_RELATION_REFERENCES / 2).fill(1);
+    Object.defineProperty(members, 0, { get() { scans++; return 1; } });
+    // Keep the decoded row identity but make its target unreadable after visiting the list.
+    const store: IfcDataStore = {
+      ...base,
+      relationships: new RelationshipGraphBuilder().build(),
+      selectionRelationshipIndex: mode === 'legacy' ? undefined : {
+        ...base.selectionRelationshipIndex!, retryTypeRows: mode === 'retry' ? ids : [],
+      },
+      getEntity(id: number) {
+        if (!ids.includes(id)) return base.getEntity(id);
+        return { expressId: id, type: 'IFCRELDEFINESBYPROPERTIES', attributes: [null, null, null, null, members, null] };
+      },
+    };
+    const view = new MutablePropertyView(null, 'm');
+    if (mode === 'edited') {
+      const editor = new StoreEditor(store, view);
+      for (const id of ids) editor.setAttribute(id, 'Name', 'Edited');
+    }
+    scans = 0;
+    expect(readCurrentTypeQuantities(store, 1, view), mode).toMatchObject({
+      status: 'unavailable', reason: expect.stringContaining('exceed the read limit'), value: null,
+    });
+    // The edited path charges the source and its edited copy separately.
+    // Only the first copy touches the original array's getter.
+    expect(scans, mode).toBe(mode === 'edited' ? 1 : 2);
+  }
 });

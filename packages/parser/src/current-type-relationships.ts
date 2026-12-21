@@ -40,6 +40,7 @@ import { createTypeRelationshipCache } from './type-relationship-cache.js';
 import {
     CurrentQuantityRefusal,
     isResourceLimitRefusal,
+    RelationshipReadBudget,
     LOADING_ROW_LIMIT,
     MAX_RELATION_REFERENCES,
     MAX_RELATIONSHIPS,
@@ -116,8 +117,8 @@ function appendUnreadableDefinitions(
     return merged;
 }
 
-export function readRelation(store: IfcDataStore, expressId: number, view: MetadataReadView, sourceRecord?: Parameters<typeof effectiveMetadataRecord>[3]): RelationRead {
-    const record = effectiveMetadataRecord(store, expressId, view, sourceRecord);
+export function readRelation(store: IfcDataStore, expressId: number, view: MetadataReadView, sourceRecord?: Parameters<typeof effectiveMetadataRecord>[3], budget?: RelationshipReadBudget): RelationRead {
+    const record = effectiveMetadataRecord(store, expressId, view, sourceRecord, budget?.chargeMembers);
     if (!record) throw new CurrentQuantityRefusal('Native type relationship is unreadable');
     const target = record.attributes[5];
     const members = refIds(record.attributes[4], MAX_RELATION_REFERENCES, true);
@@ -253,13 +254,13 @@ export function resolveCurrentTypeRelationships(store: IfcDataStore, view: Metad
             }
         }
     }
-    // One read per relationship, refusal included, so an element-by-element walk stays linear
-    // in a relationship naming many of them and a refused one is not read again this revision.
+    // Cache refusals too, so each relationship is read once per revision.
     const reads = new Map<number, RelationRead | CurrentQuantityRefusal>();
-    const readOnce = (id: number): RelationRead => {
+    const inventory = new RelationshipReadBudget();
+    const readOnce = (id: number, budget?: RelationshipReadBudget): RelationRead => {
         let value = reads.get(id);
         if (value === undefined && !reads.has(id)) {
-            try { value = readRelation(store, id, view); } catch (error) {
+            try { value = readRelation(store, id, view, undefined, budget); } catch (error) {
                 if (!(error instanceof CurrentQuantityRefusal)) throw error;
                 value = error;
             }
@@ -296,7 +297,7 @@ export function resolveCurrentTypeRelationships(store: IfcDataStore, view: Metad
             }
         } else {
             let relation: RelationRead = null;
-            try { relation = readRelation(store, row.expressId, view); } catch (error) {
+            try { relation = readRelation(store, row.expressId, view, undefined, inventory); } catch (error) {
                 if (error instanceof CurrentQuantityRefusal && !isResourceLimitRefusal(error)) {
                     firstMalformed ??= error;
                     continue;
@@ -319,7 +320,7 @@ export function resolveCurrentTypeRelationships(store: IfcDataStore, view: Metad
             const next = uncertain[uncertainIndex++];
             uncertainBound -= next.bound;
             try {
-                const relation = readOnce(next.id);
+                const relation = readOnce(next.id, inventory);
                 if (relation) referenceCount += relation.members.length * relation.targets.length;
             } catch (error) {
                 if (error instanceof CurrentQuantityRefusal && !isResourceLimitRefusal(error)) {

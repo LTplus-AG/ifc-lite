@@ -5,7 +5,7 @@ import { RelationshipType } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
 import { effectiveMetadataRecord, SOURCE_ONLY_VIEW, viewNewEntity, type MetadataReadView } from './effective-metadata-record.js';
 import { CurrentQuantityRefusal, MAX_RELATIONSHIPS, MAX_RELATION_REFERENCES, readRelation, type RelationRead, type CurrentTypeRelationships } from './current-type-relationships.js';
-import { isResourceLimitRefusal, isResourceLimitRefusalMessage } from './type-relationship-limits.js';
+import { RelationshipReadBudget, isResourceLimitRefusal, isResourceLimitRefusalMessage } from './type-relationship-limits.js';
 import { createTypeRelationshipComparator, sourceTypeUpper } from './current-type-assignment.js';
 import { selectionRelationshipEditIds } from './selection-relationship-edits.js';
 import { getInheritanceChain, normalizeIfcTypeName } from './ifc-schema.js';
@@ -72,13 +72,14 @@ export function directCurrentTypeRelationships(store: IfcDataStore, view: Metada
   const sourceRecords = new Map<number, NonNullable<ReturnType<typeof effectiveMetadataRecord>>>();
   const memberships = new Map<number, Set<number>>();
   const editedBySubject = new Map<number, Set<number>>();
-  const read = (id: number): RelationRead => {
+  const inventory = new RelationshipReadBudget();
+  const read = (id: number, budget?: RelationshipReadBudget): RelationRead => {
     const cached = reads.get(id);
     if (cached instanceof CurrentQuantityRefusal) throw cached;
     if (reads.has(id)) return cached!;
     const type = typeMutations?.get(id)?.newType.toUpperCase() ?? viewNewEntity(view, id)?.type.toUpperCase() ?? sourceType(id);
     try {
-      const value = !view.isDeleted(id) && type && types.includes(type) ? readRelation(store, id, view, sourceRecords.get(id)) : null;
+      const value = !view.isDeleted(id) && type && types.includes(type) ? readRelation(store, id, view, sourceRecords.get(id), budget) : null;
       reads.set(id, value);
       if (value) {
         const members = new Set(value.members);
@@ -133,7 +134,7 @@ export function directCurrentTypeRelationships(store: IfcDataStore, view: Metada
       if (index.typeExceptionalReferences.has(id)) references -= index.typeExceptionalReferences.get(id)!;
       else if (!index.typeRefusals.has(id)) {
         try {
-          const sourceRecord = effectiveMetadataRecord(store, id, SOURCE_ONLY_VIEW);
+          const sourceRecord = effectiveMetadataRecord(store, id, SOURCE_ONLY_VIEW, undefined, inventory.chargeMembers);
           if (sourceRecord) sourceRecords.set(id, sourceRecord);
           const old = readRelation(store, id, SOURCE_ONLY_VIEW, sourceRecord ?? undefined);
           if (old) references -= new Set(old.members).size * old.targets.length;
@@ -145,7 +146,7 @@ export function directCurrentTypeRelationships(store: IfcDataStore, view: Metada
       }
     }
     try {
-      const relation = read(id);
+      const relation = read(id, inventory);
       if (relation) references += relation.members.length * relation.targets.length;
     } catch (error) {
       if (error instanceof CurrentQuantityRefusal && !isResourceLimitRefusal(error)) {

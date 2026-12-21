@@ -54,3 +54,18 @@ export function isResourceLimitRefusal(error: unknown): boolean {
   return error instanceof CurrentQuantityRefusal
     && (error.kind === 'resource-limit' || isResourceLimitRefusalMessage(error.message));
 }
+
+/** Bound inventory work independently of the effective edge count. Even a
+ * malformed or discarded relationship can require a full member scan. */
+export class RelationshipReadBudget {
+  private remaining = MAX_RELATION_REFERENCES;
+
+  readonly chargeMembers = (attributes: readonly unknown[]): void => {
+    const value = attributes[4];
+    if (!Array.isArray(value)) return;
+    if (value.length > this.remaining) {
+      throw new CurrentQuantityRefusal(`Native type relationship references exceed the read limit of ${MAX_RELATION_REFERENCES} references`, 'resource-limit');
+    }
+    this.remaining -= value.length;
+  };
+}

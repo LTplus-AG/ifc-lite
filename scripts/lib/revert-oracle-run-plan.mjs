@@ -71,6 +71,19 @@ function toolchainIdentity(binPath, family) {
   return identity;
 }
 
+/**
+ * Absolute test files from `vitest list --filesOnly` output. A package whose
+ * config defines `projects` prints each file as `[project] path`; drop that
+ * label, or the file never matches the selected one and every run of that
+ * package is BASELINE-BROKEN.
+ */
+export function vitestListedFiles(output, dir) {
+  return output.split(/\r?\n/)
+    .map((line) => line.trim().replace(/^\[[^\]]+\] (?=\S)/, ''))
+    .filter((line) => /\.(?:test|spec)\.[cm]?[jt]sx?$/.test(line))
+    .map((line) => resolve(dir, line));
+}
+
 export function runPlan(plan, root, label, log = console.log, timeoutMs = RUN_TIMEOUT_MS) {
   const started = Date.now();
   if (plan.typecheck) {
@@ -156,10 +169,7 @@ export function runPlan(plan, root, label, log = console.log, timeoutMs = RUN_TI
       if (listed.error || listed.status !== 0 || listed.signal) {
         throw listed.error ?? new Error(`vitest file discovery failed (${listed.signal ?? listed.status})`);
       }
-      executionFiles = `${listed.stdout ?? ''}\n${listed.stderr ?? ''}`.split(/\r?\n/)
-        .map((line) => line.trim())
-        .filter((line) => /\.(?:test|spec)\.[cm]?[jt]sx?$/.test(line))
-        .map((line) => resolve(plan.dir, line));
+      executionFiles = vitestListedFiles(`${listed.stdout ?? ''}\n${listed.stderr ?? ''}`, plan.dir);
     }
     run = plan.moduleFilter
       ? runExactCargoModule(command.bin, runnerArgs, plan.moduleFilter, spawnOptions)

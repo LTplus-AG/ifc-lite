@@ -649,7 +649,7 @@ describe('native durable BCF publication (#7374)', () => {
     expect(new Set(entries.map(item => item.receipt?.remoteGuid)).size).toBe(256);
     await expect(gateway.reconcile(entries[0].id, 'arbitrary')).rejects.toThrow(/already settled/);
     expect(peer.state.receivedWrites).toBe(256);
-  }, 30000);
+  }, 60000); // About 4,600 fsyncs and 33,000 receipt reads: each generation revalidates every earlier one.
 
   it('revalidates an early receipt before allowing another real effect (#7637)', async () => {
     const { peer, dir, gateway, transport } = await fixture();

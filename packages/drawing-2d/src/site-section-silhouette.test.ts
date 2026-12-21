@@ -161,4 +161,55 @@ describe('site section neighbour silhouettes (#14219)', () => {
     expect(performance.now() - started).toBeLessThan(10_000);
     expect(edges(result)).toEqual(outline([0, 0, 10, 0], [0, 0, 0, 6], [10, 0, 10, 6], [0, 6, 5, 10], [5, 10, 10, 6]));
   });
+
+  it('keeps closed outlines for thin strips beside wide faces without global offset bleed', () => {
+    const rect = (x0: number, z0: number, x1: number, z1: number, y: number): V[][] => [
+      [[x0, y, z0], [x1, y, z0], [x1, y, z1]],
+      [[x0, y, z0], [x1, y, z1], [x0, y, z1]],
+    ];
+    const result = generateSiteContextSection({
+      plane: { origin: [0, 0], direction: [1, 0], depthMetres: 5 },
+      neighborBuildings: [{
+        id: 'thin-strip',
+        mesh: polyMesh([...rect(0, 0, 100, 10, 1), ...rect(0, 11, 100, 11.000005, 1)]),
+      }],
+    });
+    const sil = result.segments.filter((s) => s.layer === 'SITE-NEIGHBORS-SILHOUETTE');
+    expect(sil.length).toBe(8);
+    const horizontalAt11 = sil.filter(
+      (s) => Math.abs(Math.min(s.start.x, s.end.x)) < 1e-6
+        && Math.abs(Math.max(s.start.x, s.end.x) - 100) < 1e-6
+        && s.start.y >= 10.99,
+    );
+    expect(horizontalAt11.length).toBe(2);
+  });
+
+  it('falls back to exact band bounds on MAX_TRIANGLES overflow and repeated-overlap MAX_WORK', () => {
+    const many: V[][] = [];
+    for (let i = 0; i < 50_050; i += 1) {
+      const x0 = (i % 100) * 0.1;
+      const z0 = Math.floor(i / 100) * 0.01;
+      many.push([[x0, 4, z0], [x0 + 0.08, 4, z0], [x0 + 0.08, 4, z0 + 0.008]]);
+    }
+    // Late triangle after overflow still updates bounds and nearestDepth.
+    many.push([[0, 2, 0], [20, 2, 0], [20, 2, 12]]);
+    const overflow = silhouette([{ id: 'overflow', mesh: polyMesh(many) }], 10);
+    const overflowSil = overflow.segments.filter((s) => s.layer === 'SITE-NEIGHBORS-SILHOUETTE');
+    expect(overflowSil.length).toBe(4);
+    expect(overflowSil.every((s) => s.depthMetres === 2)).toBe(true);
+    expect(Math.max(...overflowSil.flatMap((s) => [s.start.x, s.end.x]))).toBeCloseTo(20, 6);
+    expect(Math.max(...overflowSil.flatMap((s) => [s.start.y, s.end.y]))).toBeCloseTo(12, 6);
+
+    // 2,500 distinct long edges spanning the same grid cells hit MAX_WORK via repeated bucket visits.
+    const overlapping: V[][] = [];
+    for (let i = 0; i < 2_500; i += 1) {
+      const eps = i * 1e-4;
+      const y = 1 + i * 1e-5;
+      overlapping.push([[eps, y, eps], [10 + eps, y, eps], [10 + eps, y, 10 + eps]]);
+    }
+    const started = performance.now();
+    const bounded = silhouette([{ id: 'overlap', mesh: polyMesh(overlapping) }], 10);
+    expect(performance.now() - started).toBeLessThan(5_000);
+    expect(bounded.segments.filter((s) => s.layer === 'SITE-NEIGHBORS-SILHOUETTE').length).toBe(4);
+  });
 });

@@ -121,11 +121,13 @@ function rectangle(min: Point2D, max: Point2D): Seg[] {
 
 /** Steps 1 and 2: the projected triangles in the band and the edges where the surface may end. */
 function project(triangles: Iterable<readonly [Uvw, Uvw, Uvw]>, depth: number) {
-  const tris: Tri[] = [];
+  let tris: Tri[] = [];
   const min = { x: Infinity, y: Infinity };
   const max = { x: -Infinity, y: -Infinity };
   let nearestDepth = Infinity;
-  const edges = new Map<string, { p: Point2D; q: Point2D; left: number; right: number }>();
+  let hasVisible = false;
+  let overflowed = false;
+  let edges: Map<string, { p: Point2D; q: Point2D; left: number; right: number }> | null = new Map();
   for (const tri of triangles) {
     const ws = tri.map((v) => v[2]);
     if (Math.max(...ws) <= 1e-6 || Math.min(...ws) > depth) continue;
@@ -136,23 +138,34 @@ function project(triangles: Iterable<readonly [Uvw, Uvw, Uvw]>, depth: number) {
       const area = cross(flat[0], flat[1], flat[2]);
       const longest = Math.max(...[0, 1, 2].map((i) => Math.hypot(flat[(i + 1) % 3]!.x - flat[i]!.x, flat[(i + 1) % 3]!.y - flat[i]!.y)));
       if (!(Math.abs(area) > 1e-9 * longest * longest)) continue; // edge-on
-      tris.push(area > 0 ? flat : [flat[0], flat[2], flat[1]]);
+      hasVisible = true;
       for (const v of corners) nearestDepth = Math.min(nearestDepth, v[2]);
       for (const p of flat) {
         [min.x, min.y, max.x, max.y] = [Math.min(min.x, p.x), Math.min(min.y, p.y), Math.max(max.x, p.x), Math.max(max.y, p.y)];
       }
+      if (overflowed) continue;
+      if (tris.length >= MAX_TRIANGLES) {
+        overflowed = true;
+        tris = [];
+        edges = null;
+        continue;
+      }
+      tris.push(area > 0 ? flat : [flat[0], flat[2], flat[1]]);
       for (let i = 0; i < 3; i += 1) {
         const [a, b, c] = [i, (i + 1) % 3, (i + 2) % 3];
         const [ka, kb] = [key3(corners[a]), key3(corners[b])];
         if (ka === kb) continue;
         const [lo, hi] = ka < kb ? [a, b] : [b, a];
         const key = ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`;
-        const entry = edges.get(key) ?? { p: flat[lo]!, q: flat[hi]!, left: 0, right: 0 };
+        const entry = edges!.get(key) ?? { p: flat[lo]!, q: flat[hi]!, left: 0, right: 0 };
         if (cross(flat[lo]!, flat[hi]!, flat[c]!) > 0) entry.left += 1;
         else entry.right += 1;
-        edges.set(key, entry);
+        edges!.set(key, entry);
       }
     }
+  }
+  if (overflowed || !edges) {
+    return { tris: [], min, max, nearestDepth, hasVisible, overflowed: true, candidates: [] as Seg[] };
   }
   const candidates = new Map<string, Seg>();
   for (const e of edges.values()) {
@@ -162,7 +175,31 @@ function project(triangles: Iterable<readonly [Uvw, Uvw, Uvw]>, depth: number) {
       candidates.set(kp < kq ? `${kp}|${kq}` : `${kq}|${kp}`, kp < kq ? { p: e.p, q: e.q } : { p: e.q, q: e.p });
     }
   }
-  return { tris, min, max, nearestDepth, candidates: [...candidates.values()] };
+  return { tris, min, max, nearestDepth, hasVisible, overflowed: false, candidates: [...candidates.values()] };
+}
+
+/**
+ * Exact infinitesimal side test for CCW triangle `tri` at `mid + eps*dir + eps^2*tDir`
+ * (`dir` and `tDir` orthonormal), avoiding any global offset that can jump across thin strips.
+ */
+function triangleCoversSide(tri: Tri, mid: Point2D, dir: Point2D, tDir: Point2D): boolean {
+  for (let i = 0; i < 3; i += 1) {
+    const [u, v] = [tri[i]!, tri[(i + 1) % 3]!];
+    const [ex, ey] = [v.x - u.x, v.y - u.y];
+    const edgeLen = Math.hypot(ex, ey);
+    if (!(edgeLen > 0)) return false;
+    const d0 = ((ex * (mid.y - u.y) - ey * (mid.x - u.x)) / edgeLen);
+    const scale = Math.max(edgeLen, Math.abs(u.x), Math.abs(u.y), Math.abs(mid.x), Math.abs(mid.y), 1e-6);
+    const tol = 64 * Number.EPSILON * scale;
+    if (d0 > tol) continue;
+    if (d0 < -tol) return false;
+    const d1 = (ex * dir.y - ey * dir.x) / edgeLen;
+    if (d1 > 1e-12) continue;
+    if (d1 < -1e-12) return false;
+    const d2 = (ex * tDir.y - ey * tDir.x) / edgeLen;
+    if (d2 <= 0) return false;
+  }
+  return true;
 }
 
 /** Step 3: split the candidates where they meet and keep the pieces on the outline. */
@@ -181,9 +218,9 @@ function outlinePieces(tris: readonly Tri[], candidates: readonly Seg[], min: Po
   for (let i = 0; i < candidates.length; i += 1) {
     for (const cell of cellsOf[i]!) {
       for (const j of segGrid.at(cell)) {
+        if ((work += 1) > MAX_WORK) return null;
         if (j <= i || tested[j] === i) continue;
         tested[j] = i;
-        if ((work += 1) > MAX_WORK) return null;
         meet(candidates[i]!, candidates[j]!, splits[i]!, splits[j]!);
       }
     }
@@ -196,16 +233,14 @@ function outlinePieces(tris: readonly Tri[], candidates: readonly Seg[], min: Po
     if ((work += triGrid.cover(lo, hi, (cell) => triGrid.add(cell, t))) > MAX_WORK) return null;
   }
   let exhausted = false;
-  const covered = (p: Point2D): boolean => {
-    const cellTris = triGrid.at(triGrid.cellOf(p));
+  const coveredSide = (mid: Point2D, dir: Point2D, tDir: Point2D): boolean => {
+    const cellTris = triGrid.at(triGrid.cellOf(mid));
     for (const t of cellTris) {
       if ((work += 1) > MAX_WORK) { exhausted = true; return false; }
-      const [a, b, c] = tris[t]!;
-      if (cross(a, b, p) >= 0 && cross(b, c, p) >= 0 && cross(c, a, p) >= 0) return true;
+      if (triangleCoversSide(tris[t]!, mid, dir, tDir)) return true;
     }
     return false;
   };
-  const extent = Math.max(1, max.x - min.x, max.y - min.y);
   const pieces = new Map<string, Seg>();
   for (let i = 0; i < candidates.length; i += 1) {
     const s = candidates[i]!;
@@ -218,10 +253,11 @@ function outlinePieces(tris: readonly Tri[], candidates: readonly Seg[], min: Po
       if (len < MIN_LENGTH || kp === kq) continue;
       const key = kp < kq ? `${kp}|${kq}` : `${kq}|${kp}`;
       if (pieces.has(key)) continue;
-      const off = Math.min(1e-7 * extent, len / 4);
-      const [nx, ny] = [(-(q.y - p.y) / len) * off, ((q.x - p.x) / len) * off];
+      const tDir = { x: (q.x - p.x) / len, y: (q.y - p.y) / len };
+      const leftDir = { x: -tDir.y, y: tDir.x };
+      const rightDir = { x: tDir.y, y: -tDir.x };
       const mid = { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 };
-      const outline = covered({ x: mid.x + nx, y: mid.y + ny }) !== covered({ x: mid.x - nx, y: mid.y - ny });
+      const outline = coveredSide(mid, leftDir, tDir) !== coveredSide(mid, rightDir, tDir);
       if (exhausted) return null;
       if (outline) pieces.set(key, kp < kq ? { p, q } : { p: q, q: p });
     }
@@ -267,9 +303,9 @@ function joinCollinear(pieces: readonly Seg[]): Seg[] {
 
 /** The outline of `triangles` within `0 <= w <= depth`, or null when nothing there shows. */
 export function depthBandOutline(triangles: Iterable<readonly [Uvw, Uvw, Uvw]>, depth: number): BandOutline | null {
-  const { tris, min, max, nearestDepth, candidates } = project(triangles, depth);
-  if (tris.length === 0 || max.x - min.x < 1e-4 || max.y - min.y < 1e-4) return null;
-  const pieces = tris.length > MAX_TRIANGLES ? null : outlinePieces(tris, candidates, min, max);
+  const { tris, min, max, nearestDepth, hasVisible, overflowed, candidates } = project(triangles, depth);
+  if (!hasVisible || max.x - min.x < 1e-4 || max.y - min.y < 1e-4) return null;
+  const pieces = overflowed ? null : outlinePieces(tris, candidates, min, max);
   const segs = pieces ? joinCollinear(pieces) : rectangle(min, max);
   return { segments: segs.map(({ p, q }) => ({ start: p, end: q })), nearestDepth: Math.max(0, nearestDepth) };
 }

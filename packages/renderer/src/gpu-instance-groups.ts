@@ -85,7 +85,7 @@ export function sameArray(a: ArrayLike<number>, b: ArrayLike<number>): boolean {
 export class DrawGroups {
   private readonly groups: PoolGroup[] = [];
   private readonly byHash = new Map<number, number[]>();
-  private readonly memberIndex: Map<number, number>[] = [];
+  private readonly memberIndex: (Map<number, number> | undefined)[] = [];
   private readonly duplicateSlotGroups = new Set<number>();
 
   get length(): number { return this.groups.length; }
@@ -115,7 +115,8 @@ export class DrawGroups {
     // One base mesh per group: a joiner draws (and is drawn) with the first member's buffers, so its own copy can go.
     const members = this.groups[group]!.members;
     const first = members[0];
-    const idxMap = this.memberIndex[group]!;
+    let idxMap = this.memberIndex[group];
+    if (!idxMap) { idxMap = new Map(); this.memberIndex[group] = idxMap; }
     if (idxMap.has(slot)) this.duplicateSlotGroups.add(group);
     idxMap.set(slot, members.length);
     members.push({ slot, vertexBuffer: first?.vertexBuffer ?? geometry.vertexBuffer, indexBuffer: first?.indexBuffer ?? geometry.indexBuffer, positions: geometry.positions, normals: geometry.normals, indices: geometry.indices, count });
@@ -132,9 +133,15 @@ export class DrawGroups {
   leave(group: number, slot: number): boolean {
     const g = this.groups[group];
     if (!g) return true;
-    const idxMap = this.memberIndex[group]!;
+    const idxMap = this.memberIndex[group];
+    if (!idxMap) return g.members.length === 0;
     if (this.duplicateSlotGroups.has(group)) {
       g.members = g.members.filter((m) => m.slot !== slot);
+      if (g.members.length === 0) {
+        this.memberIndex[group] = undefined;
+        this.duplicateSlotGroups.delete(group);
+        return true;
+      }
       idxMap.clear();
       let hasDuplicates = false;
       for (let i = 0; i < g.members.length; i++) {
@@ -143,7 +150,7 @@ export class DrawGroups {
         idxMap.set(s, i);
       }
       if (!hasDuplicates) this.duplicateSlotGroups.delete(group);
-      return g.members.length === 0;
+      return false;
     }
     const idx = idxMap.get(slot);
     if (idx !== undefined && g.members[idx]?.slot === slot) {
@@ -156,7 +163,11 @@ export class DrawGroups {
       }
       g.members.pop();
     }
-    return g.members.length === 0;
+    if (g.members.length === 0) {
+      this.memberIndex[group] = undefined;
+      return true;
+    }
+    return false;
   }
 
   /**

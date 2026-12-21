@@ -429,14 +429,25 @@ describe('DrawGroups.leave O(1) swap-remove', () => {
     assert.equal(groups.leave(g, 50), false);
     groups.layout(5);
     assert.equal(groups.at(g)!.capacity, 7);
+    const afterDedup = groups.at(g)!.members;
     assert.equal(groups.leave(g, 30), true);
+    assert.equal(groups.at(g)!.members, afterDedup, 'group returns to in-place O(1) swap-remove after duplicates clear');
     groups.layout(5);
     assert.equal(groups.at(g)!.capacity, 0);
 
+    // Clearing while a live duplicate-slot group at id 0 exists resets duplicate-tracking and index state.
+    groups.clear();
+    const gDup = groups.join(0, mkGeo(7), 2);
+    assert.equal(gDup, 0);
+    assert.equal(groups.join(0, mkGeo(8), 3), gDup);
     groups.clear();
     assert.equal(groups.length, 0);
-    const gNew = groups.join(0, mkGeo(7), 4);
+    const gNew = groups.join(0, mkGeo(9), 4);
     assert.equal(gNew, 0);
-    assert.equal(groups.leave(gNew, 0), true);
+    assert.equal(groups.join(1, mkGeo(10), 5), gNew);
+    const freshMembers = groups.at(gNew)!.members;
+    assert.equal(groups.leave(gNew, 0), false);
+    assert.equal(groups.at(gNew)!.members, freshMembers, 'clear() resets duplicate-slot fallback for reused group id 0');
+    assert.equal(groups.leave(gNew, 1), true);
   });
 });

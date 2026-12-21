@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { useCallback, useState } from 'react';
+import { Checkbox } from '@/components/ui/checkbox';
 import { useTranslation } from '@/i18n';
 import type { ContextView, Snapshot } from '@/lib/solar-analysis/surroundings-types';
 import type { Site } from '@/lib/solar-analysis/types';
@@ -96,7 +97,7 @@ export function ContextReviewMap({ view, snapshot, site }: { view: ContextView; 
   return <figure className="space-y-1">
     <div className="flex items-center justify-between">
       <strong>{t('solarAnalysis.reviewTitle')}</strong>
-      <label><input type="checkbox" checked={overview} onChange={e=>setOverview(e.target.checked)}/> {t('solarAnalysis.terrainRadius')}</label>
+      <label><Checkbox checked={overview} onCheckedChange={setOverview}/> {t('solarAnalysis.terrainRadius')}</label>
     </div>
     <div className="relative overflow-hidden rounded border bg-muted">
       {/* The map is drawn at runtime on a canvas with an accessible image name. */}

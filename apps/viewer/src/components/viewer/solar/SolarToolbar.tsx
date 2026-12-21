@@ -5,6 +5,7 @@
 import { useShallow } from 'zustand/react/shallow';
 import { Settings2, Pause, Play, StepBack, StepForward } from 'lucide-react';
 import { IconButton } from '@/components/ui/icon-button';
+import { RangeInput } from '@/components/ui/range-input';
 import { useTranslation } from '@/i18n';
 import { MS_PER_DAY, MS_PER_MIN, studyClock } from '@/lib/solar-time';
 import { useViewerStore } from '@/store';
@@ -62,8 +63,8 @@ export function SolarToolbar() {
       <span className="hidden sm:inline">{clock.date(instant)}</span>
       <SolarTransport />
       <span>{time}</span>
-      <input type="range" aria-label={t('viewportLighting.sunStudyControls.scrub')} aria-valuetext={time}
-        className="min-w-10 w-36 accent-primary" min={0} max={Math.ceil((end - start) / MS_PER_MIN) - 1}
+      <RangeInput aria-label={t('viewportLighting.sunStudyControls.scrub')} aria-valuetext={time}
+        className="w-36 min-w-10" min={0} max={Math.ceil((end - start) / MS_PER_MIN) - 1}
         value={Math.floor((instant - start) / MS_PER_MIN)} onChange={event => {
           const store = useViewerStore.getState();
           store.setSolarPlaying(false);

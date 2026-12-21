@@ -7,6 +7,8 @@ import { isFeatureEnabled, subscribeFeatureSelection } from '@/lib/features';
 import { useTranslation } from '@/i18n';
 import { useViewerStore } from '@/store';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
+import { PlainButton } from '@/components/ui/plain-button';
 import { useAnalysisHost } from '@/lib/solar-analysis/host';
 import { activeFace, area, domain, equivalent, mean, units, yieldAc } from '@/lib/solar-analysis/metrics';
 import { patch, showMap, updateStudy, useAnalysis } from '@/lib/solar-analysis/session';
@@ -76,7 +78,7 @@ export function Results({study,stale}:{study:Study;stale:boolean}) {
       <Button variant="outline" size="segment" onClick={()=>patch({compare:null})}>{t('solarAnalysis.stopCompare')}</Button>
     </>}
     {study.weather && <div className="flex flex-wrap justify-between gap-1">
-      <label><input type="checkbox" checked={panels} onChange={e=>patch({panels:e.target.checked})}/> {t('solarAnalysis.panels')} ({study.placements.length})</label>
+      <label><Checkbox checked={panels} onCheckedChange={on=>patch({panels:on})}/> {t('solarAnalysis.panels')} ({study.placements.length})</label>
       <strong>{aligned && compare?.weather && fmt(yieldAc(compare))+' → '}{fmt(yieldAc(study))} {t('solarAnalysis.acUnit')}</strong>
     </div>}
     <div className="flex flex-wrap gap-1">
@@ -101,10 +103,10 @@ export function Results({study,stale}:{study:Study;stale:boolean}) {
       <table className="w-full text-right tabular-nums">
         <thead><tr><th className="text-left">{t('solarAnalysis.roof')}</th><th>m²</th><th>{t('solarAnalysis.hours')}</th><th>{t('solarAnalysis.shadow')}</th></tr></thead>
         <tbody>{study.faces.map(f=><tr key={f.key} className={face===f?'bg-accent text-accent-foreground':'border-b'}>
-          <td className="text-left"><button type="button" className="max-w-28 truncate px-1 py-2 underline" title={f.name} onClick={()=>{
+          <td className="text-left"><PlainButton className="max-w-28 truncate px-1 py-2 underline" title={f.name} onClick={()=>{
             updateStudy({active:f.key});
             if(!stale) useViewerStore.getState().setSelectedEntityId(f.id);
-          }}>{f.name}</button></td>
+          }}>{f.name}</PlainButton></td>
           <td>{fmt(area(f))}</td><td>{fmt(mean(f,'hours'))}</td><td>{fmt(mean(f,'shadow'))}</td></tr>)}</tbody>
       </table>
     </div>}

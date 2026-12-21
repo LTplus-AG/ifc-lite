@@ -21,8 +21,8 @@ import type { SceneCompactHost } from './scene-compact-host.js';
 export type MoveReason = 'exact' | 'shared';
 export interface MoveChunk { reason: MoveReason; meshes: MeshData[] }
 
-/** Triangle indices a chunk of a sliced settle aims for. */
-export const MOVE_CHUNK_INDICES = 24_576;
+/** Triangle indices a chunk of a sliced settle aims for: a few ms each, so a slice ends near its budget (scripts/perf/README.md). */
+export const MOVE_CHUNK_INDICES = 6_144;
 
 /**
  * Cut `groups` into chunks of about `maxIndices` indices, in order. An entity's meshes in one group are never

@@ -24,6 +24,30 @@ rebased candidate. A shorter callback gap does not prove visible progress.
 Check visible changes separately from timing, and verify the settled camera
 and geometry before attributing a faster run to the renderer.
 
+## Moving settled compact groups in slices
+
+When a stream ends, compact groups whose bucket stays f32, or already holds f32
+meshes, move from pages to buckets. Done in one task this was the longest pause
+of the load. Move them in chunks of about 6,144 indices, each leaving its page
+and joining its bucket in the same task, and re-group once all have moved. An
+entity's meshes in one group stay in one chunk: the lattice check judges them
+together.
+
+Four alternating local loads per side, one build with slicing on or off, headless
+Chrome on Apple Metal 3. Median longest frame gap around the settle, full range
+in brackets:
+
+| Model | One task | Sliced |
+|---|---:|---:|
+| Eiffel V2 | 183 ms [175-195] | 65 ms [62-66] |
+| O-S1 | 162 ms [157-165] | 92 ms [74-99] |
+
+Time to settle did not improve: medians were 93 and 46 ms later, inside the
+spread of the runs. Chunks of 12,288 and 24,576 indices cost the same in total but
+ran past the 8 ms budget by more (13-21 ms slices against 10-17 ms). The gap left
+on Eiffel V2 comes about half a second later, when the parser's result is
+deserialized on the main thread and the panels render from it.
+
 ## Thin wall containment after translation (#14414)
 
 A centroid-directed inset can advance too little along a thin panel's depth to

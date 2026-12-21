@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Lifetime source identities cannot exceed their session cap across replacements.",
+  "key": "packages/tiles3d/src/camera-session.ts",
+  "mutation": "tests/evidence/context-camera-identities/behaviour.oracle.patch",
+  "test": "packages/tiles3d/src/camera-session.test.ts"
+}

@@ -14,6 +14,8 @@ import { isCount } from '../bytes.js';
 import { type ContentBudget, invalid } from '../limits.js';
 import type { TileProvenance } from '../traverse.js';
 import { type DracoLoader, decodeDracoPrimitive } from './draco.js';
+import { structuralMetadata, metadataJoin, type MetadataOptions } from './structural-metadata.js';
+import { groupMetadataFeatures, type SurfaceMembership } from './metadata-groups.js';
 import { accessorCount, bufferViewBytes, type Gltf, type GltfPrimitive, readAccessor, readIndices } from './gltf.js';
 
 /** One primitive's triangle range inside a feature mesh, so callers can tell primitives (e.g. wall vs roof material) apart. */
@@ -32,6 +34,11 @@ export interface PrimitiveGroup {
 export interface FeatureMesh {
   /** Batch id (b3dm `_BATCHID`) or EXT_mesh_features feature id; null when the content has none. */
   featureId: number | null;
+  /** Source-declared stable object identity, only when explicitly configured. */
+  sourceObjectId?: string;
+  /** Typed, property- and class-qualified object identity recorded by metadata grouping. */
+  sourceObjectIdentity?: { readonly property: string; readonly class?: string; readonly value: string | number };
+  surfaces?: SurfaceMembership[];
   /**
    * Vertex positions in the tileset root frame, metres, float64: ECEF (WGS84)
    * for a georeferenced tileset. No height datum is interpreted or converted.
@@ -46,7 +53,7 @@ export interface FeatureMesh {
   tile: TileProvenance;
 }
 
-export interface BuildContext {
+export interface BuildContext extends MetadataOptions {
   tile: TileProvenance;
   /** Composed tile transform (tile -> root). */
   tileTransform: Mat4;
@@ -58,6 +65,7 @@ export interface BuildContext {
   /** Decoded vertex/index budget of this content; charged before anything is decoded. */
   budget: ContentBudget;
   warn(message: string): void;
+  unsupported?(message: string): void;
 }
 
 /** Extensions whose presence changes nothing about the geometry this reader extracts. */
@@ -211,9 +219,8 @@ export async function buildFeatureMeshes(gltf: Gltf, ctx: BuildContext): Promise
   for (const ext of required) {
     if (typeof ext !== 'string' || (!HANDLED.has(ext) && !ext.startsWith('KHR_materials_'))) throw new Error(`glTF requires unsupported extension ${String(ext)}`);
   }
-  if (Array.isArray(gltf.json.extensionsUsed) && gltf.json.extensionsUsed.includes('EXT_structural_metadata')) {
-    ctx.warn('EXT_structural_metadata property tables are not read; features carry no 3D Tiles 1.1 metadata properties');
-  }
+  const unsupported = ctx.unsupported ?? ctx.warn;
+  const metadata = await structuralMetadata(gltf, ctx, unsupported);
   const cesiumRtc = (gltf.json.extensions?.CESIUM_RTC as { center?: number[] } | undefined)?.center;
   const rtc = ctx.rtcCenter ?? (cesiumRtc && cesiumRtc.length === 3 ? (cesiumRtc as [number, number, number]) : undefined);
   if (ctx.rtcCenter && cesiumRtc) ctx.warn('both RTC_CENTER and CESIUM_RTC present; using RTC_CENTER');
@@ -221,11 +228,12 @@ export async function buildFeatureMeshes(gltf: Gltf, ctx: BuildContext): Promise
   if (rtc) base = multiply(base, translation(rtc[0], rtc[1], rtc[2]));
   base = multiply(base, Y_UP_TO_Z_UP);
 
-  const features = new Map<number | null, Builder>();
-  const builderFor = (fid: number | null): Builder => {
-    let b = features.get(fid);
-    if (!b) features.set(fid, (b = { positions: [], normals: [], indices: [], groups: [], partialNormals: false }));
-    return b;
+  const features = new Map<string, { fid: number | null; table?: number; builder: Builder }>();
+  const builderFor = (fid: number | null, table?: number): Builder => {
+    const key = JSON.stringify([table ?? null, fid]);
+    let entry = features.get(key);
+    if (!entry) features.set(key, (entry = { fid, table, builder: { positions: [], normals: [], indices: [], groups: [], partialNormals: false } }));
+    return entry.builder;
   };
 
   // A mesh used by several nodes is decoded once and appended per node; each instance is charged to the budget.
@@ -250,15 +258,25 @@ export async function buildFeatureMeshes(gltf: Gltf, ctx: BuildContext): Promise
       const key = `${meshIndex}/${p}`;
       let data = decodedPrimitives.get(key);
       if (!data) decodedPrimitives.set(key, (data = await primitiveData(gltf, prim, mode, declared, ctx)));
-      appendPrimitive(data, m, nm, builderFor, {
+      const join = metadataJoin(prim, unsupported);
+      appendPrimitive(data, m, nm, fid => {
+        if (join && fid !== null && (fid === join.nullFeatureId || !Number.isSafeInteger(fid) || fid < 0 || fid >= join.featureCount)) {
+          if (fid !== join.nullFeatureId) unsupported(`feature id ${fid} outside declared featureCount ${join.featureCount}`);
+          return builderFor(null, join.table);
+        }
+        return builderFor(fid, join?.table);
+      }, {
         node: nodeIndex, mesh: meshIndex, primitive: p, ...materialTag(gltf, prim.material),
       });
     }
   }
 
   const out: FeatureMesh[] = [];
-  for (const [fid, b] of features) {
-    const attrs = fid !== null && ctx.attributes ? ctx.attributes(fid) : undefined;
+  for (const { fid, table, builder: b } of features.values()) {
+    const metadataTable = table !== undefined ? metadata?.tables[table] : undefined;
+    const row = fid !== null ? metadataTable?.rows[fid] : undefined;
+    if (table !== undefined && fid !== null && !row) unsupported(`feature id ${fid} has no metadata row in property table ${table}`);
+    const attrs = row ?? (fid !== null && ctx.attributes ? ctx.attributes(fid) : undefined);
     if (fid !== null && ctx.attributes && !attrs) ctx.warn(`feature id ${fid} has no batch table row`);
     out.push({
       featureId: fid,
@@ -266,12 +284,13 @@ export async function buildFeatureMeshes(gltf: Gltf, ctx: BuildContext): Promise
       normals: !b.partialNormals && b.normals.length ? Float32Array.from(b.normals) : undefined,
       indices: Uint32Array.from(b.indices),
       groups: b.groups,
-      attributes: attrs ?? {},
+      attributes: attrs ? Object.fromEntries(Object.entries(attrs)) : {},
+      ...(table !== undefined && fid !== null && row && metadataTable ? { surfaces: [{ propertyTable: table, featureId: fid, class: metadataTable.class, attributes: Object.fromEntries(Object.entries(row)), groups: b.groups }] } : {}),
       tile: ctx.tile,
     });
   }
   out.sort((a, b) => (a.featureId ?? -1) - (b.featureId ?? -1));
-  return out;
+  return groupMetadataFeatures(out, ctx.metadataIdentityProperty);
 }
 
 function materialTag(gltf: Gltf, material: number | undefined): Partial<PrimitiveGroup> {

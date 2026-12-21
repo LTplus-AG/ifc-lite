@@ -44,8 +44,9 @@ updates:
           - "@3dconnexion/*"
       # @luma.gl packages share internals and must resolve to one version:
       # bumped one at a time inside the minor group, core moved ahead of
-      # webgpu/splats and the build saw two @luma.gl/core copies (#14270).
-      # Semver-majors stay ignored below (#14155).
+      # engine and the build saw two @luma.gl/core copies (#14270).
+      # @luma.gl/engine carries a local patch (patches/@luma.gl__engine@10.0.6.patch),
+      # so keeping them in their own group isolates lockstep bumps and patch rebases.
       luma-gl:
         patterns:
           - "@luma.gl/*"
@@ -92,11 +93,6 @@ updates:
       # (HelpHint popovers, IconButton aria-describedby). Upgrade the whole
       # family together, with the popover patch rebased, in a hand-made PR.
       - dependency-name: "@radix-ui/*"
-      # luma.gl 10: @luma.gl/webgpu and @luma.gl/splats have only alphas, and
-      # core alone breaks the gaussian backend's types; splats also carries a
-      # local patch to port. All of @luma.gl moves together, by hand (#14155).
-      - dependency-name: "@luma.gl/core"
-        update-types: ["version-update:semver-major"]
       # rhino3dm 9 generates its bindings from RhinoCommon and changes the API
       # throughout (~80 call sites); 9.2 also truncates emoji/rare-CJK strings.
       # Migrate to 9.3+ in one hand-made PR (#14156).

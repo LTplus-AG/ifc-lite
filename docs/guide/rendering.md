@@ -1773,19 +1773,20 @@ renderer.gaussianSplats.remove(handle);
   (edges, ambient occlusion, outlines) see only IFC and point geometry and are
   drawn over splats.
 
-The workspace applies luma.gl #3619 (`depthConvention`) to `@luma.gl/splats@9.4.2`
-through `patches/@luma.gl__splats@9.4.2.patch` until an upstream release includes it.
-The same patch adds `sortMetric: 'camera-distance'`, which sorts splats back to front
-by distance from `cameraPosition`, KHR_gaussian_splatting's `cameraDistance` method.
-The adapter uses it for perspective views and reports `upstream: 'missing'` without it.
-Orthographic views keep projected depth: they have no eye point, and their near plane
-can sit behind `cameraPosition`.
-The same patch adds an opt-in depth-interval hook (a proposal for upstream): a
-renderer built with `depthIntervalSamples` writes only the samples whose depth
-compares to a bound depth texture as requested (`greater`, or its complement
-`less-equal`). The split reaches it only through `GaussianBackendScene.encode(…,
-interval)`, so another backend (for example a GPU-sorting one) can implement the
-same hook.
+Upstream `@luma.gl/engine@10.0.6` (`@luma.gl/engine/splats`) includes luma.gl #3619
+(`depthConvention`) and the opt-in depth-interval hook (`depthIntervalSamples` /
+`depthInterval`): a renderer built with `depthIntervalSamples` writes only the samples
+whose depth compares to a bound depth texture as requested (`greater`, or its
+complement `less-equal`). The split reaches it only through
+`GaussianBackendScene.encode(…, interval)`, so another backend (for example a
+GPU-sorting one) can implement the same hook.
+The workspace patch `patches/@luma.gl__engine@10.0.6.patch` adds
+`sortMetric: 'camera-distance'`, which sorts splats back to front by distance from
+`cameraPosition`, KHR_gaussian_splatting's `cameraDistance` method, along with
+GPU-only column adoption and packed `float16x2` spherical harmonics.
+The adapter uses `camera-distance` for perspective views and reports
+`upstream: 'missing'` without it. Orthographic views keep projected depth: they have
+no eye point, and their near plane can sit behind `cameraPosition`.
 
 ## Experimental Render mode
 

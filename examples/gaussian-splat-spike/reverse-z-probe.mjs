@@ -1,7 +1,7 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
-import { makeGPUSplatData, SplatRenderer } from '@luma.gl/splats';
+import { makeGPUSplatData, SplatRenderer } from '@luma.gl/engine/splats';
 import { MathUtils } from '../../packages/renderer/src/math.ts';
 import { captureTexture } from './capture.mjs';
 // #8140: red near / blue far, each alpha .75. Back-to-front composition

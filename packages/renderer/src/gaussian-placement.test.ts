@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { evaluateSplatSphericalHarmonics, getQuaternionScaledAxes } from '@luma.gl/splats';
+import { evaluateSplatSphericalHarmonics, getQuaternionScaledAxes } from '@luma.gl/engine/splats';
 import type { NormalizedGaussianAttributes } from './gaussian/gaussian-attributes.js';
 import type { GaussianSplatErrorCode } from './gaussian/gaussian-errors.js';
 import {

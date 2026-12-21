@@ -321,7 +321,7 @@ export function buildCommandHelp(version: string, command: string): string | nul
       '    One row per entity, plan footprint as WKB; EPSG CRS when IfcMapConversion resolves',
       '', '  Experimental:',
       '    --kernel exact|retained       Geometry kernel (default: exact)',
-      '    --retained-engine DIR        Staged engine; or IFCLITE_RETAINED_ENGINE (Node >=20.6)',
+      '    --retained-engine DIR        Staged engine; or IFCLITE_RETAINED_ENGINE (engine minimum 20.6, CLI requires Node >=22)',
       '    --retained-report FILE       Deterministic JSON coverage and refusals',
       '    Retained requires --format obj; fully presented products are final.',
       '    Otherwise shape-only, marked PresentationObligationsUnmet.',

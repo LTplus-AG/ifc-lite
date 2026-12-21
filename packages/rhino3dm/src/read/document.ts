@@ -45,12 +45,8 @@ export interface DocumentTables extends AppearanceTables {
 }
 
 /**
- * A row as the binding handed it out. The layer, material, group and definition tables answer null
- * for a row they cannot hand out, as they do for an index past `count` [measured]; the string
- * table answers an empty pair instead [measured]. A table that disagrees with its own count is a
- * damaged file, reported as one rather than left to escape as a bare TypeError from whatever reads
- * the row. Every table this file reads goes through here. The objects table is read in `read.ts`,
- * which counts a row the binding will not wrap and reads on: one object is not the document.
+ * A missing row inside the declared count of an indexed table means the
+ * document is damaged. Object iteration separately skips unreadable objects.
  */
 function handed<T>(row: T | null | undefined): T {
   if (row == null) throw new RhinoReadError('not-3dm', NOT_3DM_MESSAGE);
@@ -79,12 +75,8 @@ function spatialStamp(strings: RhinoUserStrings, classes: IfcClasses): RhinoImpo
  * parent is missing or part of a parent cycle becomes a root. The walk is
  * iterative with a visited set, so no layer chain can overflow the stack.
  *
- * Each path is built from the parent this walk settled on, not from the
- * native `fullPath`: rhino3dm 8.35.0 follows `ParentId` with no visited set,
- * so reading that property for a cyclic chain does not return [measured: the
- * read was still running after 90 s on a model built in memory]. Building it
- * here also keeps the path and the repaired tree in step, so a layer this walk
- * shows at the top level is named as one.
+ * The native fullPath can disagree with the repaired tree when a parent chain
+ * cycles. Build each path from the parent chosen here so the two agree.
  */
 export function orderLayers(source: RLayerFacts[], classes: IfcClasses, report: Report): Pick<DocumentTables, 'layers' | 'layerIndex'> {
   const byId = new Map(source.map((l, i) => [l.id, i]));
@@ -127,32 +119,28 @@ export interface RLayerFacts {
 }
 const layerFacts = (l: RLayer): RLayerFacts => ({
   id: l.id, parentId: l.parentLayerId, name: l.name, color: color(l.color),
-  visible: l.visible, material: l.renderMaterialIndex, userStrings: l.getUserStrings(),
+  visible: l.isVisible, material: l.renderMaterialIndex, userStrings: l.getUserStrings(),
 });
 
 /** Read everything that is not an object: units, frame, anchor, strings, layers, materials and groups. */
 export function readDocument(api: ReadApi, file: RFile, archiveVersion: number, classes: IfcClasses, report: Report): DocumentTables {
-  // String table rows are plain pairs, not wrappers, so there is nothing to release per row. This
-  // is the one table the reader walks itself, so the pair goes through `handed` like the others,
-  // but it catches less here: the table answers an empty pair rather than null for a row it will
-  // not hand out [measured], so only a change in the binding reaches the guard.
-  const table = file.strings(), strings: RhinoUserStrings = [];
+  const table = file.strings, strings: RhinoUserStrings = [];
   try {
-    for (let i = 0; i < table.count; i++) { const [key, value] = handed(table.get(i)); strings.push([key, value]); }
+    for (let i = 0; i < table.count; i++) strings.push([table.getKey(i), table.getValue(i)]);
   } finally { dispose(table); }
-  const settings = file.settings();
+  const settings = file.settings;
   let unitSystem = 'Unset', metersPerUnit: number | null = null, earthAnchor: RhinoImportDocument['earthAnchor'] = null;
   try {
     const unit = settings.modelUnitSystem.value;
     unitSystem = Object.keys(UNITS).find(name => api.UnitSystem[name]?.value === unit) ?? unitSystem;
     metersPerUnit = UNITS[unitSystem];
-    const metres = metersPerUnit ?? 1, anchor = settings.earthAnchorPoint;
+    const metres = metersPerUnit ?? 1, anchor = file.earthAnchorPoint;
     try {
       const latitude = anchor.earthBasepointLatitude, longitude = anchor.earthBasepointLongitude;
       const elevation = anchor.earthBasepointElevation, base = anchor.modelBasePoint;
       // Rhino 8 marks its default 0/0 anchor as set; treat it as absent.
       const real = anchor.earthLocationIsSet() && (latitude !== 0 || longitude !== 0);
-      const modelBasePoint: RhinoVector3 = [base[0] * metres, base[1] * metres, base[2] * metres];
+      const modelBasePoint: RhinoVector3 = [base.X * metres, base.Y * metres, base.Z * metres];
       if (real && [latitude, longitude, elevation, ...modelBasePoint].every(Number.isFinite)) earthAnchor = { latitude, longitude, elevation, modelBasePoint };
     } finally { dispose(anchor); }
   } finally { dispose(settings); }
@@ -167,7 +155,7 @@ export function readDocument(api: ReadApi, file: RFile, archiveVersion: number, 
   }
   // The anchor's base point is a model coordinate like any other, so it moves with the frame.
   if (world && earthAnchor) earthAnchor.modelBasePoint = transformPoint(world, earthAnchor.modelBasePoint);
-  const materials = rows(file.materials(), m => ({ name: m.name, diffuse: color(m.diffuseColor), transparency: m.transparency }));
+  const materials = rows(file.materials, m => ({ name: m.name, diffuse: color(m.diffuseColor), transparency: m.transparency }));
   return {
     document: {
       archiveVersion, application: file.applicationName, unitSystem, metersPerUnit: metersPerUnit ?? 1,
@@ -175,8 +163,8 @@ export function readDocument(api: ReadApi, file: RFile, archiveVersion: number, 
       frame: world ? 'ifc-world-from-model' : 'file', earthAnchor, strings,
     },
     world,
-    ...orderLayers(rows(file.layers(), layerFacts), classes, report),
+    ...orderLayers(rows(file.layers, layerFacts), classes, report),
     materials,
-    groupNames: rows(file.groups(), g => g.name),
+    groupNames: rows(file.allGroups, g => g.name),
   };
 }

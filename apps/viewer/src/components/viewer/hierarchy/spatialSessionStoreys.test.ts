@@ -159,3 +159,82 @@ it('an aggregation cycle ends the walk (#14240)', () => {
   assert.deepEqual(elementsOf('IfcBuilding', FIXTURE_BUILDING), ALL);
   assert.deepEqual(elementsOf('IfcSite', FIXTURE_SITE), ALL);
 });
+
+/** Storeys #4 and #5 with placements; #5 holds wall #6 and room #7, which holds wall #8. */
+const placed = (rels: string) => `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('rooms.ifc','2020-01-01T00:00:00',(''),(''),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('${guid(1)}',$,'Project',$,$,$,$,$,$);
+#2=IFCSITE('${guid(2)}',$,'Site',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);
+#3=IFCBUILDING('${guid(3)}',$,'Building',$,$,$,$,$,.ELEMENT.,$,$,$);
+#20=IFCCARTESIANPOINT((0.,0.,0.));
+#21=IFCAXIS2PLACEMENT3D(#20,$,$);
+#22=IFCLOCALPLACEMENT($,#21);
+#23=IFCCARTESIANPOINT((0.,0.,3.));
+#24=IFCAXIS2PLACEMENT3D(#23,$,$);
+#25=IFCLOCALPLACEMENT($,#24);
+#26=IFCLOCALPLACEMENT(#25,#21);
+#27=IFCLOCALPLACEMENT(#25,#21);
+#28=IFCLOCALPLACEMENT(#25,#21);
+#4=IFCBUILDINGSTOREY('${guid(4)}',$,'One',$,$,#22,$,$,$,0.);
+#5=IFCBUILDINGSTOREY('${guid(5)}',$,'Two',$,$,#25,$,$,$,3.);
+#6=IFCWALL('${guid(6)}',$,'Wall',$,$,#26,$,$);
+#7=IFCSPACE('${guid(7)}',$,'Room',$,$,#27,$,$,.ELEMENT.,$,$);
+#8=IFCWALL('${guid(8)}',$,'Room wall',$,$,#28,$,$);
+#30=IFCRELAGGREGATES('${guid(30)}',$,$,$,#1,(#2));
+#31=IFCRELAGGREGATES('${guid(31)}',$,$,$,#2,(#3));
+#32=IFCRELAGGREGATES('${guid(32)}',$,$,$,#3,(#4,#5));
+#34=IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid(34)}',$,$,$,(#8),#7);
+${rels}
+ENDSEC;
+END-ISO-10303-21;
+`;
+const contained = (id: number, ids: string, parent: number) => `#${id}=IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid(id)}',$,$,$,(${ids}),#${parent});`;
+const aggregated = (id: number, ids: string, parent: number) => `#${id}=IFCRELAGGREGATES('${guid(id)}',$,$,$,#${parent},(${ids}));`;
+
+const seedPlaced = async (rels: string) =>
+  seed(await new IfcParser().parseColumnar(new TextEncoder().encode(placed(rels)).buffer));
+
+/** A storey's whole subtree. Its eye covers direct members only, so this reads the basket. */
+const storeySubtree = (id: number) => sorted(expandRefToElements(useViewerStore.getState(), { modelId: 'm', expressId: id })
+  .map(ref => ref.expressId).filter(local => local !== id));
+
+for (const [how, rels, roomRel, attribute] of [
+  ['containment', contained(33, '#6,#7', 5), 33, 'RelatingStructure'],
+  ['aggregation', contained(33, '#6', 5) + aggregated(35, '#7', 5), 35, 'RelatingObject'],
+] as const) {
+  it(`a room held by ${how} moves with its storey's contents when the storey is deleted (#14240)`, async () => {
+    await seedPlaced(rels);
+    assert.deepEqual(elementsOf('IfcBuilding', 3), [6, 7, 8]);
+    const outcome = commitStoreyOp(useViewerStore, 'm', { kind: 'delete', storeyId: 5, mode: { kind: 'move', targetStoreyId: 4 } });
+    assert.ok(outcome.ok, JSON.stringify(outcome));
+    assert.deepEqual(elementsOf('IfcBuilding', 3), [6, 7, 8]);
+    assert.deepEqual(elementsOf('IfcSite', 2), [6, 7, 8]);
+    assert.deepEqual(storeySubtree(4), [6, 7, 8]);
+  });
+
+  it(`a room held by ${how} follows a re-pointed relationship (#14240)`, async () => {
+    await seedPlaced(rels);
+    view.setAttribute(roomRel, attribute, '#4');
+    assert.deepEqual(elementsOf('IfcBuilding', 3), [6, 7, 8]);
+    assert.deepEqual(storeySubtree(5), how === 'containment' ? [] : [6]);
+    assert.deepEqual(storeySubtree(4), how === 'containment' ? [6, 7, 8] : [7, 8]);
+  });
+}
+
+it('a room related to two storeys stays with the one the parser chose (#14240)', async () => {
+  for (const [rels, owner, other] of [
+    // Aggregation wins over containment; the first declared aggregation wins a tie.
+    [contained(33, '#7', 5) + aggregated(35, '#7', 4), 4, 5],
+    [aggregated(35, '#7', 5) + aggregated(36, '#7', 4), 5, 4],
+  ] as const) {
+    await seedPlaced(rels);
+    assert.deepEqual([storeySubtree(owner), storeySubtree(other)], [[7, 8], []], 'parsed');
+    view.setAttribute(6, 'Name', 'Renamed');
+    assert.deepEqual([storeySubtree(owner), storeySubtree(other)], [[7, 8], []], 'after an unrelated edit');
+  }
+});

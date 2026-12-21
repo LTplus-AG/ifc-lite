@@ -4,7 +4,6 @@
 
 import {
   IfcTypeEnum,
-  RelationshipType,
   isSpaceLikeSpatialTypeName,
   isSpatialStructureTypeName,
   type SpatialNode,
@@ -20,7 +19,7 @@ import type { ViewerState } from './index.js';
 import { toGlobalIdFromModels } from './globalId.js';
 import { collectAggregatedDescendants, type AggregationRelationships } from '../utils/aggregation.js';
 import { effectiveSpatialMembers } from '../lib/effective-spatial-members.js';
-import { effectiveContextType } from '../components/viewer/EntityContextMenu.effective-selection.js';
+import { effectiveSpatialChildren } from '../lib/effective-spatial-children.js';
 
 type ViewerStateSnapshot = ViewerState;
 
@@ -66,7 +65,7 @@ function findSpatialNode(root: SpatialNode, expressId: number): SpatialNode | nu
 interface SpatialSubtreeRelationships extends AggregationRelationships {
   membersOf?: (containerId: number) => number[];
   /** Spatial containers under one container this session, given its parsed ones. */
-  childrenOf?: (containerId: number, parsed: number[]) => number[];
+  childrenOf?: (containerId: number, parsed: readonly number[]) => number[];
   isNewStorey?: (containerId: number) => boolean;
   isNewSpace?: (containerId: number) => boolean;
 }
@@ -81,21 +80,10 @@ export function spatialSubtreeRelationships(
   const relationships = ownedAggregationRelationships(store, view);
   if (!store || !relationships || !view?.hasPendingChanges()) return relationships;
   const isNew = (id: number, type: string) => !view.isDeleted(id) && view.getNewEntity(id)?.type.toUpperCase() === type;
-  const { Aggregates } = RelationshipType;
   return {
     ...relationships,
     membersOf: id => effectiveSpatialMembers(store, view, id),
-    childrenOf: (id, parsed) => {
-      if (view.isDeleted(id)) return [];
-      const live = new Set(relationships.getRelated(id, Aggregates, 'forward')
-        .filter(child => isSpatialStructureTypeName(effectiveContextType(store, view, child))));
-      // A partial source can nest containers with no aggregation behind them.
-      // Those stay until the session deletes them or aggregates them elsewhere.
-      const source = new Set(store.relationships.forward.getEdges(id, Aggregates).map(edge => edge.target));
-      const kept = parsed.filter(child => live.has(child) || (!source.has(child) && !view.isDeleted(child)
-        && relationships.getRelated(child, Aggregates, 'inverse').length === 0));
-      return [...new Set([...kept, ...live])];
-    },
+    childrenOf: effectiveSpatialChildren(store, view, relationships),
     isNewStorey: id => isNew(id, 'IFCBUILDINGSTOREY'),
     isNewSpace: id => isNew(id, 'IFCSPACE'),
   };

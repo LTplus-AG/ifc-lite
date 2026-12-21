@@ -472,14 +472,23 @@ fn issue_14048_a_placement_outside_f32_stays_visible_in_the_node_matrix() {
     };
     for entry in 0..16 {
         for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
-            assert!(!finite(node(at(entry, bad))), "{bad} at entry {entry} was masked");
+            assert!(
+                !finite(node(at(entry, bad))),
+                "{bad} at entry {entry} was masked"
+            );
         }
     }
     // Row-major translation column: finite in f64, on either side of `f32::MAX`.
     for entry in [3, 7, 11] {
-        assert!(finite(node(at(entry, 3.4e38))), "3.4e38 at entry {entry} fits f32");
+        assert!(
+            finite(node(at(entry, 3.4e38))),
+            "3.4e38 at entry {entry} fits f32"
+        );
         for far in [3.5e38, -3.5e38] {
-            assert!(!finite(node(at(entry, far))), "{far} at entry {entry} was masked");
+            assert!(
+                !finite(node(at(entry, far))),
+                "{far} at entry {entry} was masked"
+            );
         }
     }
 }

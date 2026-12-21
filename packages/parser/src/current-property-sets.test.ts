@@ -371,6 +371,47 @@ ENDSEC;END-ISO-10303-21;`;
   expect(extractTypePropertiesOnDemand(pending.store, 1, pendingView)).toMatchObject({ typeId: 10, typeName: 'T1' });
 });
 
+// #14409: the first relation has no graph edge until the target is repaired.
+it.each(['normal', 'references', 'legacy', 'pending'])(
+  'skips an untouched empty target and honors repairs in %s stores', async mode => {
+    const text = `ISO-10303-21;
+HEADER;FILE_DESCRIPTION((''),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('IFC4'));ENDSEC;
+DATA;
+#1=IFCWALL('0000000000000000000001',$,'Wall',$,$,$,$,$,.NOTDEFINED.);
+#99=IFCWALL('0000000000000000000099',$,'Other',$,$,$,$,$,.NOTDEFINED.);
+#10=IFCWALLTYPE('0000000000000000000010',$,'Original',$,$,(#11),$,$,$,.NOTDEFINED.);
+#20=IFCWALLTYPE('0000000000000000000020',$,'Repaired',$,$,(#11),$,$,$,.NOTDEFINED.);
+#11=IFCPROPERTYSET('0000000000000000000011',$,'P',$,(#13));
+#13=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('REI60'),$);
+#16=IFCRELDEFINESBYTYPE('0000000000000000000016',$,$,$,(#1),$);
+#15=IFCRELDEFINESBYTYPE('0000000000000000000015',$,$,$,(#1),#10);
+#17=IFCRELDEFINESBYPROPERTIES('0000000000000000000017',$,$,$,(#99),#11);
+ENDSEC;END-ISO-10303-21;`;
+    const store = await new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer, { disableWorkerScan: true });
+    if (mode === 'references') {
+      store.selectionRelationshipIndex = { ...store.selectionRelationshipIndex!, typeReferences: MAX_RELATION_REFERENCES + 1 };
+    } else if (mode !== 'normal') {
+      store.selectionRelationshipIndex = undefined;
+      store.relationshipsPending = mode === 'pending';
+      const rows = new Array<number>(MAX_RELATIONSHIPS + 1).fill(16);
+      rows[1] = 15;
+      store.entityIndex.byType.set('IFCRELDEFINESBYTYPE', rows);
+    }
+    for (const edit of ['named', 'positional']) {
+      const view = new MutablePropertyView(null, 'm');
+      const editor = new StoreEditor(store, view);
+      editor.setAttribute(99, 'Name', 'Renamed');
+      const selected = () => extractTypePropertiesOnDemand(store, 1, view)?.typeId;
+      expect(selected(), edit).toBe(10);
+      if (edit === 'named') editor.setAttribute(16, 'RelatingType', '#20');
+      else editor.setPositionalAttribute(16, 5, '#20');
+      expect(selected(), edit).toBe(20);
+      editor.removeEntity(15);
+      expect(selected(), edit).toBe(20);
+    }
+  },
+);
+
 it('oversized individual lists refuse without iterating elements or returning partial assignments while keeping unaffected rows valid', async () => {
   const text = `ISO-10303-21;
 HEADER;FILE_DESCRIPTION((''),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('IFC4'));ENDSEC;

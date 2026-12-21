@@ -74,7 +74,7 @@ export function directCurrentTypeRelationships(store: IfcDataStore, view: Metada
   const editedBySubject = new Map<number, Set<number>>();
   const sourceInventory = new RelationshipReadBudget();
   const inventory = new RelationshipReadBudget();
-  const read = (id: number, budget?: RelationshipReadBudget): RelationRead => {
+  const read = (id: number, budget: RelationshipReadBudget): RelationRead => {
     const cached = reads.get(id);
     if (cached instanceof CurrentQuantityRefusal) throw cached;
     if (reads.has(id)) return cached!;
@@ -92,8 +92,8 @@ export function directCurrentTypeRelationships(store: IfcDataStore, view: Metada
       }
       return value;
     } catch (error) {
-      // Domain refusals hold for the revision. Unexpected source errors retry.
-      if (error instanceof CurrentQuantityRefusal) reads.set(id, error);
+      // A cumulative budget refusal belongs to the lookup, not the row.
+      if (error instanceof CurrentQuantityRefusal && !isResourceLimitRefusal(error)) reads.set(id, error);
       throw error;
     }
   };
@@ -197,8 +197,9 @@ export function directCurrentTypeRelationships(store: IfcDataStore, view: Metada
         }
         const ordered = candidates.size > 1 ? [...candidates].sort(compare) : candidates;
         const contributions: number[][] = [];
+        const lookupBudget = new RelationshipReadBudget();
         for (const id of ordered) {
-          const relation = read(id);
+          const relation = read(id, lookupBudget);
           if (relation && relation.byType === (kind === RelationshipType.DefinesByType) && memberships.get(id)?.has(subject)) {
             contributions.push(relation.targets);
           }

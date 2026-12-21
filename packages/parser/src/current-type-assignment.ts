@@ -5,7 +5,7 @@
 import { iterateEffectiveEntities, RelationshipType } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
 import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
-import { effectiveMetadataRecord, viewNewEntity, type MetadataReadView } from './effective-metadata-record.js';
+import { effectiveMetadataRecord, hasViewAttributeValue, viewNewEntity, type MetadataReadView } from './effective-metadata-record.js';
 import { inversePropertyRelationships, propertyReference, type PropertyReadView } from './current-property-record.js';
 import { getInheritanceChain, normalizeIfcTypeName } from './ifc-schema.js';
 import { selectionRelationshipEditIds } from './selection-relationship-edits.js';
@@ -181,6 +181,13 @@ function exceedsIndexedBounds(
   return false;
 }
 
+// An unassigned source row has no inverse edge. An explicit edit clearing
+// RelatingType, however, must still suppress the previous assignment.
+function assignmentTarget(view: MetadataReadView, id: number, value: unknown): number | null | undefined {
+  const target = propertyReference(value);
+  return target === null && !hasViewAttributeValue(view, id, 5, 'RelatingType') ? undefined : target;
+}
+
 /**
  * Revision-scoped eager `IfcRelDefinesByType` assignment index sharing the canonical
  * bucket/byte ordering across all stores and views. Used only for malformed-row recovery
@@ -238,7 +245,8 @@ export function createTypeAssignmentResolver(
     }
     if (!record || record.type.toUpperCase() !== TYPE_REL || !Array.isArray(record.attributes[4])) continue;
     const rawMembers = record.attributes[4];
-    const target = propertyReference(record.attributes[5]);
+    const target = assignmentTarget(view, id, record.attributes[5]);
+    if (target === undefined) continue;
     for (const value of rawMembers) {
       const ref = propertyReference(value);
       if (ref !== null && !firstBySubject.has(ref)) firstBySubject.set(ref, target);
@@ -278,8 +286,6 @@ export function localPropertyTypeId(
     if (candidates.has(id) || view.isDeleted(id)) continue;
     const authored = viewNewEntity(view, id);
     if ((retypes?.get(id)?.newType ?? authored?.type ?? sourceTypeUpper(store, id))?.toUpperCase() !== TYPE_REL) continue;
-    if (!authored && !view.getPositionalMutationsForEntity(id)?.has(4)
-      && !view.getAttributeMutationsForEntity(id).some(edit => edit.name === 'RelatedObjects')) continue;
     candidates.add(id);
     if (authored) created.add(id);
     if (candidates.size > limit) return null;
@@ -301,7 +307,8 @@ export function localPropertyTypeId(
       if (row?.type.toUpperCase() !== TYPE_REL) continue;
       const members = row.attributes[4];
       if (Array.isArray(members) && members.some(value => propertyReference(value) === subject)) {
-        return propertyReference(row.attributes[5]);
+        const target = assignmentTarget(view, id, row.attributes[5]);
+        if (target !== undefined) return target;
       }
     } catch (error) {
       if (error instanceof CurrentQuantityRefusal) return null;

@@ -52,6 +52,7 @@ import { OverlayIndex } from './effective-index-overlay.js';
 import {
   authoredEntityRefs,
   hasQueuedSourceMutation,
+  effectiveSingleRef,
   sourceBackedRefGroups,
 } from './effective-index-refs.js';
 
@@ -138,9 +139,11 @@ export interface EffectiveEntityIndex extends CompleteEntityIndex {
    */
   hasSourceMutation?(id: number): boolean;
   /**
-   * The effective `#id` value of ONE NAMED attribute of an OVERLAY-created
-   * record, or undefined when the id was not created by this overlay, the
-   * attribute carries no reference, or the record has since been tombstoned.
+   * The effective `#id` value of ONE NAMED attribute of an overlay-created
+   * record, or of a source-backed record with queued attribute/positional
+   * mutations (falling back to `sourceRef` when no mutation overrides that
+   * slot). Returns undefined when the record is tombstoned or the effective
+   * value carries no reference.
    *
    * `refsOf` cannot answer a positional question: it deliberately UNIONS the
    * creation payload with every queued override (see its own doc), so a
@@ -149,9 +152,9 @@ export interface EffectiveEntityIndex extends CompleteEntityIndex {
    * union once the record has been edited after creation (#2347). This
    * resolves by name instead: an attribute-name mutation wins, else the
    * positional-mutation slot at that attribute's schema index, else the
-   * creation-payload value at that index.
+   * creation-payload value (or caller-supplied `sourceRef`) at that index.
    */
-  effectiveAttributeRef(id: number, attrName: string): number | undefined;
+  effectiveAttributeRef(id: number, attrName: string, sourceRef?: number): number | undefined;
   /** Effective UPPERCASE-type → ids index: tombstones removed, retypes moved to
    *  their new class, overlay creations added. */
   readonly byType: Map<string, number[]>;
@@ -234,7 +237,9 @@ function sourceOnly(
       ? (id, sourceGroups) => sourceBackedRefGroups(view, base, EMPTY_RETYPES, id, sourceGroups)
       : undefined,
     hasSourceMutation: view ? (id) => hasQueuedSourceMutation(view, id) : undefined,
-    effectiveAttributeRef: () => undefined,
+    effectiveAttributeRef: view
+      ? (id, attrName, sourceRef) => effectiveSingleRef(view, id, base.get(id)?.type, attrName, sourceRef)
+      : (_id, _attrName, sourceRef) => sourceRef,
     byType,
   };
 }

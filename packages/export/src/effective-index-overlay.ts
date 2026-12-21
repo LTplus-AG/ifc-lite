@@ -20,6 +20,7 @@ import {
   authoredEntityRefs,
   groupsFromAttributeValues,
   hasQueuedSourceMutation,
+  effectiveSingleRef,
   sourceBackedRefGroups,
 } from './effective-index-refs.js';
 
@@ -197,34 +198,11 @@ export class OverlayIndex implements EffectiveEntityIndex {
     return hasQueuedSourceMutation(this.view, id);
   }
 
-  effectiveAttributeRef(id: number, attrName: string): number | undefined {
+  effectiveAttributeRef(id: number, attrName: string, sourceRef?: number): number | undefined {
+    if (this.tombstones.has(id)) return undefined;
     const entity = this.created.get(id);
-    if (!entity || this.tombstones.has(id)) return undefined;
-
-    // An attribute-name mutation is the most recent, most specific override —
-    // `setAttribute(id, 'RelatingBuildingElement', ...)` names exactly this
-    // slot, so it wins regardless of where it landed positionally.
-    if (typeof this.view.getAttributeMutationsForEntity === 'function') {
-      for (const { name, value } of this.view.getAttributeMutationsForEntity(id)) {
-        if (name === attrName) return authoredEntityRefs(value)[0];
-      }
-    }
-
-    // No named override — fall back to the positional slot the schema says
-    // this attribute lives at, so a positional mutation (or the untouched
-    // creation payload) still answers correctly. Cross-schema resolver — see
-    // the identical note in `refGroupsOf` above.
-    const effectiveType = this.retypes.get(id)?.newType ?? entity.type;
-    const index = getAttributeNamesAcrossSchemas(effectiveType).indexOf(attrName);
-    if (index < 0) return undefined;
-
-    if (typeof this.view.getPositionalMutationsForEntity === 'function') {
-      const positional = this.view.getPositionalMutationsForEntity(id);
-      const value = positional?.get(index);
-      if (value !== undefined) return authoredEntityRefs(value)[0];
-    }
-
-    return authoredEntityRefs(entity.attributes[index])[0];
+    const type = this.retypes.get(id)?.newType ?? entity?.type ?? this.base.get(id)?.type;
+    return effectiveSingleRef(this.view, id, type, attrName, sourceRef, entity?.attributes);
   }
 
   get byType(): Map<string, number[]> {

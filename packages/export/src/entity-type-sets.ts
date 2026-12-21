@@ -68,21 +68,27 @@ export const INFRASTRUCTURE_TYPES = new Set([
  *  its chunk loads wherever it is referenced. */
 // Declared before PRODUCT_TYPES: its initializer calls getProductTypes(), which reads this.
 let productTypes: ReadonlySet<string> | undefined;
+let featureElementTypes: ReadonlySet<string> | undefined;
 
 export const PRODUCT_TYPES: ReadonlySet<string> = /* @__PURE__ */ eagerSchemaTable('ifc-lite-eager-table:PRODUCT_TYPES', getProductTypes);
 
 /** The set {@link PRODUCT_TYPES} is, built on first call. */
 export function getProductTypes(): ReadonlySet<string> {
-  if (productTypes === undefined) productTypes = buildProductTypes();
+  if (productTypes === undefined) productTypes = buildDescendantTypes('IfcProduct');
   return productTypes;
 }
 
-function buildProductTypes(): Set<string> {
-  const products = new Set<string>();
+/** Every `IfcFeatureElement` subtype across IFC2X3, IFC4, and IFC4X3. */
+export function getFeatureElementTypes(): ReadonlySet<string> {
+  return featureElementTypes ??= buildDescendantTypes('IfcFeatureElement');
+}
+
+function buildDescendantTypes(ancestor: string): Set<string> {
+  const descendants = new Set<string>();
   for (const table of [getEntitiesIfc2x3(), getEntitiesIfc4Express(), getEntitiesIfc4x3()]) {
-    collectDescendantNames(table, 'IfcProduct', products);
+    collectDescendantNames(table, ancestor, descendants);
   }
-  return products;
+  return descendants;
 }
 
 /**
@@ -90,7 +96,7 @@ function buildProductTypes(): Set<string> {
  * `table`. Generalised from a product-only `collectProductNames` (#2934) so
  * `subset-roots.ts` can derive `IFC_ROOT_TYPES` — every `IfcRoot` descendant
  * — from the same walk instead of a second, hand-maintained copy; behaviour
- * for the existing `'IfcProduct'` caller (`buildProductTypes`) is unchanged.
+ * for the existing `'IfcProduct'` caller (`buildDescendantTypes`) is unchanged.
  */
 export function collectDescendantNames(
   table: readonly IfcEntityInfo[],

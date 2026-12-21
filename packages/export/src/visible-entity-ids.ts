@@ -11,11 +11,10 @@
  * re-exports this module's entry point.
  */
 
-import type { IfcDataStore } from '@ifc-lite/parser';
+import { asSourceBytes, type IfcDataStore } from '@ifc-lite/parser';
 import type { EffectiveEntityIndex } from './effective-index.js';
-import { INFRASTRUCTURE_TYPES, getProductTypes } from './entity-type-sets.js';
-import { extractRefsFromBytes } from './reference-byte-scan.js';
-import { stepArgumentListOpenInBytes } from './step-record-frame.js';
+import { INFRASTRUCTURE_TYPES, getFeatureElementTypes, getProductTypes } from './entity-type-sets.js';
+import { extractRelationshipRefGroupsIndexed } from './reference-line-filter.js';
 
 /**
  * Spatial structure entity types — always included as roots.
@@ -41,6 +40,12 @@ const SPATIAL_STRUCTURE_TYPES = new Set([
 // ---------------------------------------------------------------------------
 // Visibility classification
 // ---------------------------------------------------------------------------
+
+function isUnconditionalRootType(typeUpper: string): boolean {
+  return INFRASTRUCTURE_TYPES.has(typeUpper)
+    || SPATIAL_STRUCTURE_TYPES.has(typeUpper)
+    || typeUpper.startsWith('IFCREL');
+}
 
 /**
  * Compute the root entity set and hidden product IDs for a visible-only export.
@@ -72,7 +77,6 @@ export function getVisibleEntityIds(
 ): { roots: Set<number>; hiddenProductIds: Set<number> } {
   const roots = new Set<number>();
   const hiddenProductIds = new Set<number>();
-  const unconditionalRoots = new Set<number>();
   // @raw-entity-enumeration-ok Step export supplies its effective index; this fallback serves baked MergeExporter inputs
   const entries: Iterable<[number, { type: string }]> = index ?? dataStore.entityIndex.byId;
   for (const [expressId, entityRef] of entries) {
@@ -84,13 +88,8 @@ export function getVisibleEntityIds(
     // structure (project, site, building, storey, facility), and relationships
     // (relationships reference products, not vice versa, so they must be roots
     // for properties, materials, and type definitions to be reachable).
-    if (
-      INFRASTRUCTURE_TYPES.has(typeUpper)
-      || SPATIAL_STRUCTURE_TYPES.has(typeUpper)
-      || typeUpper.startsWith('IFCREL')
-    ) {
+    if (isUnconditionalRootType(typeUpper)) {
       roots.add(expressId);
-      unconditionalRoots.add(expressId);
       continue;
     }
 
@@ -132,7 +131,7 @@ export function getVisibleEntityIds(
   // under isolation, a visible host carries its non-hidden features; when a
   // host is hidden, its hosted features are excluded unless another visible
   // host supports them.
-  propagateOpeningVisibility(dataStore, roots, hiddenProductIds, unconditionalRoots, hiddenIds, isolatedIds, index);
+  propagateOpeningVisibility(dataStore, roots, hiddenProductIds, hiddenIds, isolatedIds, index);
 
   return { roots, hiddenProductIds };
 }
@@ -216,45 +215,49 @@ function computeSccs(
 
 /**
  * Propagate visibility from building elements to their hosted openings and
- * projections using indexed iterative O(V + E) graph traversal.
+ * projections using indexed iterative O(V + E) SCC + BFS traversal.
  *
- * Uses byte-level scanning on `IfcRelVoidsElement` / `IfcRelProjectsElement`
- * (via byType index) to extract the last two #ID refs (host, feature).
- *
- * An overlay-created relation cannot use that last-two-of-the-bytes trick
- * (there are no bytes), nor can it safely use the last two of `refsOf` --
- * `refsOf` is a UNION of the creation payload and every queued mutation ref
- * (see its own doc), so once the relation is edited after creation a
- * mutation ref lands after BOTH creation-payload refs, and "last two" no
- * longer lines up with (RelatingBuildingElement, RelatedOpeningElement)
- * (#2347). For those, resolve each end BY ATTRIBUTE NAME via
- * `effectiveAttributeRef`, which reads the current override for that named
- * slot instead of a positional guess out of the union.
+ * Resolves exact host/feature slots (`RelatingBuildingElement` /
+ * `RelatedOpeningElement`, `RelatingElement` / `RelatedFeatureElement`) from
+ * validated 6-slot STEP records and applies overlay mutations (both authored
+ * and source-backed) via `effectiveAttributeRef` (#2347).
  */
 function propagateOpeningVisibility(
   dataStore: IfcDataStore,
   roots: Set<number>,
   hiddenProductIds: Set<number>,
-  unconditionalRoots: ReadonlySet<number>,
   hiddenIds: Set<number>,
   isolatedIds: Set<number> | null,
   index?: EffectiveEntityIndex,
 ): void {
   const source = dataStore.source;
-  // Deliberately NOT an early return on an empty source. The overlay-authored
-  // branch below reads no bytes at all -- it serves refs straight from the
-  // creation payload -- so bailing here would drop opening-exclusion
-  // propagation for relations that exist only in an overlay. The guard this
-  // replaced (`if (!source) return`) never fired in practice, because even a
-  // zero-length Uint8Array is truthy; keeping the byte check scoped to the byte
-  // scan is what preserves that behaviour. See #2339.
+  const sourceBytes = source && source.byteLength > 0 ? asSourceBytes(source) : null;
   // @raw-entity-enumeration-ok Step export supplies effective relationship buckets; MergeExporter reparses edits before this fallback
   const byType = index?.byType ?? dataStore.entityIndex.byType;
+  const effectiveTypeOf = (id: number): string | undefined => {
+    if (index) {
+      if (typeof index.typeOf === 'function') return index.typeOf(id);
+      const ref = index.get(id);
+      return ref ? index.effectiveType(id, ref.type) : undefined;
+    }
+    // @raw-entity-enumeration-ok fallback serves baked MergeExporter inputs without an overlay index
+    return dataStore.entityIndex.byId.get(id)?.type.toUpperCase();
+  };
+  const isUnconditionalRoot = (id: number): boolean => {
+    const t = effectiveTypeOf(id);
+    return t !== undefined && isUnconditionalRootType(t);
+  };
+  const featureTypes = isolatedIds !== null ? getFeatureElementTypes() : null;
+  const isFeatureElement = (id: number): boolean => {
+    if (!featureTypes) return true;
+    const t = effectiveTypeOf(id);
+    return t !== undefined && featureTypes.has(t);
+  };
+
   const edges: HostFeatureEdge[] = [];
   const outgoing = new Map<number, HostFeatureEdge[]>();
-  const incoming = new Map<number, HostFeatureEdge[]>();
+  const hostedFeatures = new Set<number>();
   const nodes = new Set<number>();
-  const refs: number[] = [];
 
   for (const [relType, hostAttr, featureAttr] of HOST_FEATURE_RELATIONS) {
     const relIds = byType.get(relType) ?? [];
@@ -271,34 +274,35 @@ function propagateOpeningVisibility(
         relatingElementId = index.effectiveAttributeRef(relId, hostAttr);
         relatedFeatureId = index.effectiveAttributeRef(relId, featureAttr);
       } else if (authored) {
-        // Fallback for an index that only answers `refsOf` (e.g. a
-        // create-only test double). Exact as long as the relation was never
-        // edited after creation -- the same last-two rule the byte scan uses.
-        refs.length = 0;
-        refs.push(...authored);
-        if (refs.length >= 2) {
-          relatingElementId = refs[refs.length - 2];
-          relatedFeatureId = refs[refs.length - 1];
+        // Fallback for a create-only test double that only answers `refsOf`.
+        if (authored.length >= 2) {
+          relatingElementId = authored[authored.length - 2];
+          relatedFeatureId = authored[authored.length - 1];
         }
       } else {
-        // Only the byte scan needs bytes.
-        if (source.byteLength === 0) continue;
-        // Hand the byte scan an already-narrowed record, as the closure walk
-        // does. `slice` is a `subarray` on a contiguous source, so this is the
-        // same zero-copy read, and the scan below indexes the span from 0.
-        const span = source.slice(entityRef.byteOffset, entityRef.byteOffset + entityRef.byteLength);
-        // Skip the leading #ID=TYPE( (a head comment may hold a `(`, #13707).
-        const parenPos = stepArgumentListOpenInBytes(span);
-        if (parenPos === -1) continue;
-        refs.length = 0;
-        extractRefsFromBytes(span, parenPos, span.length - parenPos, refs);
-        if (refs.length >= 2) {
-          relatingElementId = refs[refs.length - 2];
-          relatedFeatureId = refs[refs.length - 1];
+        if (
+          sourceBytes !== null
+          && entityRef.byteOffset >= 0
+          && entityRef.byteLength > 0
+          && entityRef.byteOffset + entityRef.byteLength <= sourceBytes.byteLength
+        ) {
+          const line = sourceBytes.decodeUtf8(entityRef.byteOffset, entityRef.byteOffset + entityRef.byteLength);
+          const slots = extractRelationshipRefGroupsIndexed(line);
+          if (slots.length === 6) {
+            if (typeof slots[4] === 'number') relatingElementId = slots[4];
+            if (typeof slots[5] === 'number') relatedFeatureId = slots[5];
+          }
+        }
+        if (index && typeof index.effectiveAttributeRef === 'function' && index.hasSourceMutation?.(relId)) {
+          relatingElementId = index.effectiveAttributeRef(relId, hostAttr, relatingElementId);
+          relatedFeatureId = index.effectiveAttributeRef(relId, featureAttr, relatedFeatureId);
         }
       }
 
-      if (relatingElementId !== undefined && relatedFeatureId !== undefined) {
+      // Infrastructure, spatial structure, and relationship entities are never
+      // valid IfcElement hosts; ignoring them prevents malformed records from
+      // promoting unrelated products under isolation.
+      if (relatingElementId !== undefined && relatedFeatureId !== undefined && !isUnconditionalRoot(relatingElementId)) {
         const edge: HostFeatureEdge = { relId, hostId: relatingElementId, featureId: relatedFeatureId };
         edges.push(edge);
         nodes.add(relatingElementId);
@@ -306,9 +310,7 @@ function propagateOpeningVisibility(
         const outList = outgoing.get(relatingElementId);
         if (outList) outList.push(edge);
         else outgoing.set(relatingElementId, [edge]);
-        const inList = incoming.get(relatedFeatureId);
-        if (inList) inList.push(edge);
-        else incoming.set(relatedFeatureId, [edge]);
+        hostedFeatures.add(relatedFeatureId);
       }
     }
   }
@@ -357,7 +359,7 @@ function propagateOpeningVisibility(
       const featureId = edge.featureId;
       if (supported.has(featureId) || hiddenIds.has(featureId)) continue;
       if (!roots.has(featureId) && !hiddenProductIds.has(featureId)) continue;
-      if (isolatedIds === null && hiddenProductIds.has(featureId)) continue;
+      if (hiddenProductIds.has(featureId) && (isolatedIds === null || !isFeatureElement(featureId))) continue;
       supported.add(featureId);
       queue.push(featureId);
     }
@@ -366,28 +368,28 @@ function propagateOpeningVisibility(
   // Under isolation, promote non-hidden hosted features reachable from a visible host.
   if (isolatedIds !== null) {
     for (const id of supported) {
-      if (hiddenProductIds.has(id) && !hiddenIds.has(id)) {
+      if (hiddenProductIds.has(id) && !hiddenIds.has(id) && isFeatureElement(id)) {
         hiddenProductIds.delete(id);
         roots.add(id);
       }
     }
   }
 
-  // Exclude hosted features with no surviving visible host, preserving
-  // unconditional roots and unclassified non-products hosted by a supported node.
-  for (const [featureId, inEdges] of incoming) {
+  // Exclude hosted products with no surviving visible host, never poisoning
+  // unconditional roots or non-product entities (placements, properties, etc.).
+  for (const featureId of hostedFeatures) {
     const comp = compOf.get(featureId);
     if (comp === undefined || activeComp[comp] === 0) continue;
-    if (supported.has(featureId) || unconditionalRoots.has(featureId)) continue;
-    if (!roots.has(featureId) && !hiddenProductIds.has(featureId) && inEdges.some((e) => supported.has(e.hostId))) {
-      continue;
-    }
+    if (supported.has(featureId) || isUnconditionalRoot(featureId)) continue;
+    if (!roots.has(featureId) && !hiddenProductIds.has(featureId)) continue;
     hiddenProductIds.add(featureId);
     roots.delete(featureId);
   }
 
-  // Drop host-feature relations whose host ended up hidden.
+  // Drop host-feature relations whose host or feature ended up hidden.
   for (const edge of edges) {
-    if (hiddenProductIds.has(edge.hostId)) roots.delete(edge.relId);
+    if (hiddenProductIds.has(edge.hostId) || hiddenProductIds.has(edge.featureId)) {
+      roots.delete(edge.relId);
+    }
   }
 }

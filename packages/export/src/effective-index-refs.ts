@@ -119,3 +119,23 @@ export function sourceBackedRefGroups(
   for (const group of effective) if (group !== undefined) out.push(group);
   return out;
 }
+
+/** Match the STEP writer's precedence for a single reference on either a
+ * created row or a source row. A cleared override must not restore the source. */
+export function effectiveSingleRef(
+  view: MutablePropertyView,
+  id: number,
+  type: string | undefined,
+  attrName: string,
+  sourceRef?: number,
+  created?: readonly IfcAttributeValue[],
+): number | undefined {
+  const named = view.getAttributeMutationsForEntity?.(id)?.find(edit => edit.name === attrName);
+  if (named) return authoredEntityRefs(named.value)[0];
+  if (!type) return undefined;
+  const slot = getAttributeNamesAcrossSchemas(type).indexOf(attrName);
+  if (slot < 0) return undefined;
+  const positional = view.getPositionalMutationsForEntity?.(id);
+  if (positional?.has(slot)) return authoredEntityRefs(positional.get(slot))[0];
+  return created ? authoredEntityRefs(created[slot])[0] : sourceRef;
+}

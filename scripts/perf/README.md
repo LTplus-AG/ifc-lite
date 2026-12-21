@@ -75,6 +75,21 @@ Five alternating pairs of local builds, headless Chrome on Apple Metal. Median
 The settled 3D view matched pixel for pixel on all three. Only the Eiffel V2
 settle time moved beyond the spread.
 
+The whole branch (sliced compact settle, shared frame budget, typed lookups)
+against the main revision it was merged with (05d3576770), same method, same
+WASM files, counted from the first draw:
+
+| Model | Worst frame gap | Long-task time | Settled |
+|---|---|---|---|
+| Eiffel V2 | 213 [204-216] → 87 [84-89] | 817 [781-826] → 356 [350-364] | 2,528 [2,515-2,611] → 2,351 [2,324-2,509] |
+| O-S1 | 265 [245-294] → 109 [94-124] | 771 [727-872] → 546 [472-633] | 3,168 [2,918-3,211] → 2,877 [2,792-3,130] |
+| Snowdon | 93 [92-159] → 85 [74-135] | 64 [0-112] → 52 [0-53] | 981 [902-1,012] → 941 [923-987] |
+
+Snowdon did not change beyond the spread. The machine was busy with other
+builds (load average 14-17), so compare the columns, not the absolute times.
+Five rounds suggested a later first draw on every model; ten more on Snowdon
+gave 215 [198-242] and 213 [201-266].
+
 **Lesson:** what `postMessage` costs the receiver follows the number of entries,
 not bytes. Replacing a `Map` or an array of pairs with two transferred arrays
 removes the work, where slicing the hydration would only have moved it. An

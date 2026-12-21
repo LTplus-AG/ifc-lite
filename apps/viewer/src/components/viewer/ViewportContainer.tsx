@@ -255,19 +255,6 @@ function ViewportContainerLive() {
           />
         </Suspense>
       )}
-      {!showEmptyState && georef?.mapConversion && georef.baseMapConversion && (
-        <CesiumPlacementGizmoHost
-          typeHidden={typeHidden}
-          computedIsolatedIds={computedIsolatedIds}
-          modelId={georef.sourceModelId}
-          mapConversion={georef.mapConversion}
-          baseMapConversion={georef.baseMapConversion}
-          projectedCRS={georef.projectedCRS}
-          coordinateInfo={georef.coordinateInfo}
-          lengthUnitScale={georef.lengthUnitScale}
-          storeyElevations={georef.storeyElevations}
-        />
-      )}
       {(!showEmptyState || (prewarmViewport && !prewarmFailed && !activeRendererFailed)) && (
         <div className={showEmptyState ? 'absolute inset-0 invisible pointer-events-none' : 'h-full w-full'}>
           <ChunkErrorBoundary label="3D view"><Suspense fallback={null}>
@@ -324,6 +311,19 @@ function ViewportContainerLive() {
       {/* ONE scene-overlay kernel per viewport (#5486, #5511, #5512, was
           two roots until `ToolOverlays` (#5502) consolidated here). */}
       <SceneOverlayRoot>
+        {georef?.mapConversion && georef.baseMapConversion && (
+          <CesiumPlacementGizmoHost
+            typeHidden={typeHidden}
+            computedIsolatedIds={computedIsolatedIds}
+            modelId={georef.sourceModelId}
+            mapConversion={georef.mapConversion}
+            baseMapConversion={georef.baseMapConversion}
+            projectedCRS={georef.projectedCRS}
+            coordinateInfo={georef.coordinateInfo}
+            lengthUnitScale={georef.lengthUnitScale}
+            storeyElevations={georef.storeyElevations}
+          />
+        )}
         <AnnotationLayerHost />
         <CollabPresenceLayerHost />
         {bcfOverlayVisible && <Suspense fallback={null}><BCFOverlay /></Suspense>}

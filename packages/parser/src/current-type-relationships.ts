@@ -36,6 +36,14 @@
  */
 
 import { directCurrentTypeRelationships } from './direct-type-relationships.js';
+import { createTypeRelationshipCache } from './type-relationship-cache.js';
+import {
+    CurrentQuantityRefusal,
+    LOADING_ROW_LIMIT,
+    MAX_RELATION_REFERENCES,
+    MAX_RELATIONSHIPS,
+} from './type-relationship-limits.js';
+export { CurrentQuantityRefusal, MAX_RELATION_REFERENCES, MAX_RELATIONSHIPS } from './type-relationship-limits.js';
 import { binarySearchU32, iterateEffectiveEntities, RelationshipType, type RelationshipEdges } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
 import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
@@ -44,28 +52,6 @@ import { effectiveMetadataRecord, hasDefinitionTargetEdit, retypedSourceType, ty
 import { propertyDefinitionsInModel } from './property-definition-members.js';
 import { propertyDefinitionRefsOfValue, readSourcePropertyDefinitionValue } from './property-definition-refs.js';
 import { getInheritanceChain, normalizeIfcTypeName } from './ifc-schema.js';
-
-/**
- * The bounds on one model's typing and definition relationships (#9192). The largest real models
- * in the fixture manifest need 92,432 rows (BWK) and 140,475 references (Holter); a first read
- * there takes about 0.1 s through the graph. A store the graph cannot vouch for reads every row
- * from source (about 45 us each on those models), so the row bound also caps that walk near 6 s.
- */
-export const MAX_RELATIONSHIPS = 131_072;
-export const MAX_RELATION_REFERENCES = 262_144;
-/**
- * The row bound before #9192 raised it, kept for the store emitted before the definition edges
- * exist. The viewer makes that store active at spatial-ready time (`onSpatialReady`) while property
- * parsing goes on; its graph has typing edges but no definition edges, so every definition
- * relationship there is read from source. The Properties panel runs this walk synchronously in
- * render (useInheritedTypeQuantities), on the UI thread. Past this many rows that store refuses as
- * still loading, without reading a relationship, and the full store answers once it replaces it.
- * Measured there on a first selection: Holter 1.6-1.7 s and BWK 1.6 s to answer, against 1.3-1.4 s
- * and 1.1-1.2 s for the refusal at this bound before #9192. Below it the early store still answers.
- */
-const LOADING_ROW_LIMIT = 65_536;
-
-export class CurrentQuantityRefusal extends Error {}
 
 export function refIds(value: unknown, max = MAX_RELATION_REFERENCES, required = false, onInvalid?: () => void, allowTokens = true): number[] {
     if (value === null || (Array.isArray(value) && value.length === 0)) {
@@ -350,4 +336,38 @@ export function resolveCurrentTypeRelationships(store: IfcDataStore, view: Metad
         typesOf: lookup(editedTypes, RelationshipType.DefinesByType),
         definitionsOf: lookup(editedSets, RelationshipType.DefinesByProperties),
     };
+}
+
+const typeRelationshipCache = createTypeRelationshipCache(
+    resolveCurrentTypeRelationships,
+    (error): error is CurrentQuantityRefusal => error instanceof CurrentQuantityRefusal,
+    (error): CurrentTypeRelationships => {
+        const refuse = () => { throw error; };
+        return { typesOf: refuse, definitionsOf: refuse };
+    },
+);
+
+/** Revision-cached effective type/definition relationships shared across live readers. */
+export function currentTypeRelationships(store: IfcDataStore, view: MetadataReadView): CurrentTypeRelationships {
+    return typeRelationshipCache.currentTypeRelationships(store, view);
+}
+
+/**
+ * First effective `IfcRelDefinesByType` target ID without skipping deleted targets.
+ * Returns `null` if deleted/untyped, or `undefined` if this entity's relationship read
+ * was refused while sibling occurrences on the same type may still resolve quantities.
+ * With `{ propertiesOnly: true }`, uses the lenient property fallback when a refusal
+ * blocks strict quantities.
+ */
+export function resolveCurrentTypeId(store: IfcDataStore, entityId: number, view: MetadataReadView, options: { propertiesOnly: true }): number | null;
+export function resolveCurrentTypeId(store: IfcDataStore, entityId: number, view: MetadataReadView, options?: { propertiesOnly?: boolean }): number | null | undefined;
+export function resolveCurrentTypeId(store: IfcDataStore, entityId: number, view: MetadataReadView, options?: { propertiesOnly?: boolean }): number | null | undefined {
+    return options?.propertiesOnly
+        ? typeRelationshipCache.resolveCurrentTypeIdForProperties(store, entityId, view)
+        : typeRelationshipCache.resolveCurrentTypeId(store, entityId, view);
+}
+
+/** Internal property-reader entry point sharing the same canonical index on per-entity refusals. */
+export function resolveCurrentTypeIdForProperties(store: IfcDataStore, entityId: number, view: MetadataReadView): number | null {
+    return typeRelationshipCache.resolveCurrentTypeIdForProperties(store, entityId, view);
 }

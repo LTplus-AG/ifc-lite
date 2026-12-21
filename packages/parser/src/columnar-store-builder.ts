@@ -30,7 +30,7 @@ import {
     yieldToEventLoop,
 } from '@ifc-lite/data';
 import type { SpatialHierarchy } from '@ifc-lite/data';
-import { BufferEntitySource } from './entity-source.js';
+import { entityAccessors } from './entity-source.js';
 import type { EntityByIdIndex } from './columnar-parser-indexes.js';
 import { extractPropertyRelFastFromSource } from './columnar-source-read.js';
 import { parseSourceHeader } from './source-header.js';
@@ -196,7 +196,6 @@ export async function buildColumnarStore(
     const source = isSourceBytes(buffer)
         ? buffer
         : contiguousSourceBytes(byteReader instanceof Uint8Array ? byteReader : byteReader.materialize());
-    const entitySource = new BufferEntitySource(source, entityIndex);
     const earlyStore: IfcDataStore = {
         fileSize: buffer.byteLength,
         schemaVersion,
@@ -216,8 +215,7 @@ export async function buildColumnarStore(
         spatialHierarchy,
         lengthUnitScale,
         lengthUnitSource,
-        getEntity(expressId) { return entitySource.getEntity(expressId); },
-        getEntitiesByType(typeName) { return entitySource.getEntitiesByType(typeName); },
+        ...entityAccessors(() => earlyStore),
         getProperties(expressId) { return this.properties.getForEntity(expressId); },
         getQuantities(expressId) { return this.quantities.getForEntity(expressId); },
     };
@@ -309,8 +307,7 @@ export async function buildColumnarStore(
         onDemandMaterialMap,
         onDemandDocumentMap,
         lengthUnitScale,
-        getEntity(expressId) { return entitySource.getEntity(expressId); },
-        getEntitiesByType(typeName) { return entitySource.getEntitiesByType(typeName); },
+        ...entityAccessors(() => finalStore),
     };
     await indexExceptionalSubjects(finalStore, selectionRelationshipIndex, selectionRelationshipIndex.missing.slice(indexedMissingCount), yieldIfNeeded);
     return finalStore;

@@ -60,16 +60,10 @@ export { EMPTY_SOURCE_BYTES, isSourceBytes } from './source-bytes-contract.js';
  * The source accessor. Starts resident and can switch to block-compressed
  * storage IN PLACE.
  *
- * In place, not by replacement, and this is not a style choice (#2183):
- * `attachDataStoreAccessors` captures this object in a `BufferEntitySource`
- * whose `EntityExtractor` holds it for the store's lifetime, so `getEntity`
- * would keep reading the old resident view after a replacement -- the original
- * buffer would stay alive and the memory win would be exactly zero, silently.
- * Worse, `getProperties` goes through `extractPropertiesOnDemand`, which
- * constructs a fresh extractor from `store.source` on EVERY call, so a
- * replacement would split-brain the store: properties served from the
- * compressed source, entities from the resident one, both retained.
- *
+ * Compression must release the resident buffer immediately (#2183).
+ * Entity accessors refresh their reader on the next lookup after a source
+ * replacement, but idle readers and other holders could retain the old bytes
+ * indefinitely. Updating this object in place also reaches those holders.
  * Mutating the single shared instance makes every holder -- the captured
  * extractors, the hook closures, the partial and final stores that already
  * share one accessor by design -- observe the switch through object identity.

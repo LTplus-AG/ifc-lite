@@ -211,7 +211,7 @@ export function readRefId(buffer: Uint8Array, pos: number, end: number): [number
  * apart, ending at its own `)`: the relationship reader then records no edges for the record
  * (#9192, see `endsSlot`). `ids` is unchanged.
  */
-export function readRefList(buffer: Uint8Array, pos: number, end: number): [number[], number, number] {
+export function readRefList(buffer: Uint8Array, pos: number, end: number, allowNull = true): [number[], number, number] {
     // Trivia includes `/* ... */` comments (#7785); one that never closes runs to `end`.
     const start = skipGap(buffer, pos, end);
     pos = start < 0 ? end : start;
@@ -245,7 +245,7 @@ export function readRefList(buffer: Uint8Array, pos: number, end: number): [numb
                 const next = skipStringLiteral(buffer, pos, end);
                 pos = next < 0 ? end : next;
             } else {
-                if (b !== 0x24) plain = false;
+                if (b !== 0x24 || !allowNull) plain = false;
                 pos++;
             }
         }

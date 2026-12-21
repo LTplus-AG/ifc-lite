@@ -1,8 +1,8 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
-import { WebGPUDevice } from '@luma.gl/webgpu';
-import { makeGPUSplatData, SplatRenderer } from '@luma.gl/splats';
+import { WebGPUDevice } from '@luma.gl/core/webgpu';
+import { makeGPUSplatData, SplatRenderer } from '@luma.gl/engine/splats';
 import { intersectionWitness } from './intersection-witness.mjs';
 import { MathUtils } from '../../../packages/renderer/src/math.ts';
 

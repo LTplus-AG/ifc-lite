@@ -77,6 +77,9 @@ function admit(value: unknown): CityModelData {
   return value as CityModelData;
 }
 
+/** Used only for buildings with a storey count but no height, and marked as estimated. */
+const STOREY_METRES = 3.2;
+
 export interface FootprintMassingOptions {
   /** 'planar' keeps Z=0 footprints; 'source-heights' extrudes features carrying source_height;
    * 'estimated' also extrudes missing-height features using estimatedHeightMetres and tags them visibly. */
@@ -139,6 +142,7 @@ export async function contextSnapshotFromFootprintIntermediate(
   const externalParents = model.features.some(feature => feature.parents.some(parent => !ids.has(parent)));
   const massingMode = massing?.mode ?? 'planar';
   const estHeight = massing?.estimatedHeightMetres ?? 9;
+  const replacedByParts = new Set<string>();
   const expectedParts = new Map<number, number>();
   const MAX_MASSING_PARTS = 50_000;
   const MAX_MASSING_RING_VERTICES = 2_000_000;
@@ -160,12 +164,18 @@ export async function contextSnapshotFromFootprintIntermediate(
     const attrs = feature.attributes as Record<string, unknown>;
     const srcHeight = typeof attrs.source_height === 'number' && Number.isFinite(attrs.source_height) ? attrs.source_height : null;
     const srcMin = typeof attrs.source_min_height === 'number' && Number.isFinite(attrs.source_min_height) ? attrs.source_min_height : 0;
+    const floors = typeof attrs.source_num_floors === 'number' && Number.isFinite(attrs.source_num_floors) && attrs.source_num_floors > 0 && attrs.source_num_floors <= 300
+      ? attrs.source_num_floors : null;
+    // Overture parts replace their building's outline; extruding both would double the volume.
+    const drawnByParts = massingMode !== 'planar' && feature.children.some(child => ids.has(child));
+    if (drawnByParts) replacedByParts.add(feature.id);
     let unplacedGroundParts = 0;
-    if (massingMode !== 'planar' && massing?.extrude && positions.length >= 9) {
+    const hasOutline = positions.length >= 9 || (typeof attrs.source_wkb_hex === 'string' && attrs.source_wkb_hex.length > 0);
+    if (!drawnByParts && massingMode !== 'planar' && massing?.extrude && hasOutline) {
       const heightSpec = srcHeight !== null && srcHeight > srcMin
         ? { kind: 'source-attribute', height_m: srcHeight, min_height_m: srcMin }
         : massingMode === 'estimated'
-          ? { kind: 'estimated', height_m: estHeight }
+          ? { kind: 'estimated', height_m: floors ? floors * STOREY_METRES : estHeight }
           : null;
       if (heightSpec) {
         const explicitPolys = extractExplicitPolygons(feature, attrs);
@@ -219,7 +229,8 @@ export async function contextSnapshotFromFootprintIntermediate(
       attributes: { source: feature.attributes, source_parents: feature.parents, source_children: feature.children,
         massing_mode: massingMode, estimated_height: false,
         ...(unplacedGroundParts > 0 ? { unplaced_ground_parts: unplacedGroundParts } : {}),
-        source_coordinates: { crs: 'OGC:CRS84', origin: feature.origin, positions: feature.mesh.positions } },
+        // The source outline stays in source_wkb_hex; the flat mesh is repeated only where it is drawn.
+        ...(massingMode === 'planar' ? { source_coordinates: { crs: 'OGC:CRS84', origin: feature.origin, positions: feature.mesh.positions } } : {}) },
       mesh: { ...feature.mesh, positions, normals } };
   });
   let estimatedCount = 0;
@@ -282,6 +293,12 @@ export async function contextSnapshotFromFootprintIntermediate(
     operation: { kind: 'converted', description: `${operation.operation.description}; ${warning}`, accuracyMetres: null },
     provenance: { originalMetadata: model.metadata, transformOperation: JSON.parse(JSON.stringify(operation.operation)) },
   });
+  for (const layer of snapshot.layers) for (const feature of layer.features) {
+    if (replacedByParts.has(feature.sourceObjectId ?? '')) feature.mesh = null;
+  }
+  for (const layer of snapshot.layers) {
+    layer.issues.push({ code: 'context-heights-approximate', severity: 'warning', message: 'Buildings stand on context terrain, not on surveyed ground.' });
+  }
   snapshot.originHeight = { terrainHeight: null, reason: warning };
   return snapshot;
 }

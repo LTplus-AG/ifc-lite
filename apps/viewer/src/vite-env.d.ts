@@ -6,6 +6,12 @@
 /// <reference types="unplugin-icons/types/react" />
 
 interface ImportMetaEnv {
+  /** Elevation relay route prefix (same origin: /api/context/elevation), or `planetary-computer`. Unset, the browser reads public Mapterhorn tiles with Planetary Computer Copernicus fallback. */
+  readonly VITE_ELEVATION_SERVICE_URL?: string;
+  /** Prepared footprint route (same origin: /api/context/footprints). Unset, the browser reads public Overture GeoParquet data directly. */
+  readonly VITE_FOOTPRINT_SERVICE_URL?: string;
+  /** `confirmed` enables Esri World Imagery draping outside Switzerland. Leave unset until Esri terms are confirmed. */
+  readonly VITE_ESRI_WORLD_IMAGERY?: string;
   /**
    * Same-origin URL of this deployment's `ViewerRuntimeConfig`. Set = the
    * build loads `main-hosted.tsx`, which fetches it before mounting and

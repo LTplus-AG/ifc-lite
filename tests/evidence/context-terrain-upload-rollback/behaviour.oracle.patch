@@ -1,0 +1,11 @@
+--- a/apps/viewer/src/lib/site-context/terrain-replacement-upload.ts
++++ b/apps/viewer/src/lib/site-context/terrain-replacement-upload.ts
+@@ -22,7 +22,7 @@
+   // A failed append may have partially registered CPU pieces. Remove those
+   // before rollback, or the next successful rebuild could duplicate them.
+   scene.removeMeshesForEntities(ids);
+-  const rollbackFailure = failure;
++  const rollbackFailure = upload(previous);
+   if (rollbackFailure === null) return { ok: false, displayed: previous, queued: false,
+     message: `Terrain upload refused (${failure}); previous surface retained, baseline restoration pending.` };
+   scene.removeMeshesForEntities(ids);

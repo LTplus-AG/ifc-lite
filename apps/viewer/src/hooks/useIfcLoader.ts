@@ -41,15 +41,7 @@ import { countCopy } from '@ifc-lite/load-trace'; // #6957 full source-copy coun
 import { FORMAT_HEAD_BYTES, headIsZip, NO_ARCHIVE_IMAGES, sourceArrayBuffer } from './ingest/sourceBuffers.js';
 import { compactSource } from '../lib/source-compaction/source-compaction.js';
 import { runAfterModelSettled } from '../lib/perf/afterLoad.js';
-import {
-  GeometryProcessor,
-  canRunWorkerPool,
-  prewarmSharedWasmModule,
-  type TessellationQuality,
-  type GeometryDiagnostics,
-  type SkippedHungElements,
-  type StallPhaseHandle,
-} from '@ifc-lite/geometry';
+import { GeometryProcessor, canRunWorkerPool, prewarmSharedWasmModule, type TessellationQuality, type GeometryDiagnostics, type SkippedHungElements, type StallPhaseHandle } from '@ifc-lite/geometry';
 import { notifyResourceRetry, resolveResourceRetryTier } from '../lib/resource-retry.js';
 import { publishLoadTrace } from '../lib/perf/activeLoadTrace.js';
 import { acquireFileBuffer, type AcquiredBuffer } from '../utils/acquireFileBuffer.js';
@@ -60,6 +52,7 @@ import { getOpfsFastReopen, isOpfsCacheEnabled } from './opfsReopenBridge.js';
 import { importOptionalChunk } from '../lib/chunk-version-skew.js';
 import { forwardEntityIndexTo, createSourceFingerprintCell, type EntityIndexSink } from './entityIndexHandoff.js';
 import { computeSourceFingerprint, computeSourceFingerprintFromBlob } from '@ifc-lite/cache';
+import { contextModelFormat } from './ingest/contextJson';
 import type { FiledProcessedModelRequest } from '../lib/processed-model.js';
 import { serverUploadsEnabled } from '../lib/processing-server.js';
 import { CACHE_SIZE_THRESHOLD, CACHE_MAX_SOURCE_SIZE, CACHE_MESH_ONLY_MAX_SIZE } from '../utils/ifcConfig.js';
@@ -69,24 +62,17 @@ import { GeometryStreamState, type FirstPaintMarks, type GeometryStreamStateCont
 import { runGeometryStream, type GeometryStreamOutcome } from './ingest/geometryStreamLoop.js';
 import { finalizeStreamedModel } from './ingest/streamedModelFinalize.js';
 import { loadFromLocalCache } from './ingest/localCacheLoad.js';
-// Cache hook
 import { useIfcCache } from './useIfcCache.js';
-
-// Server hook
 import { useIfcServer } from './useIfcServer.js';
 import { handleServerLoadAttempt } from './ingest/serverLoadAttempt.js';
 import { normalizedProcessedModel, type ModelLoadSource } from './ingest/processedModel.js';
 import { runProcessedModelLoad, servedModelParts, type ServedModelSink } from './ingest/processedModelLoad.js';
-
 import { getViewerSchemaVersion } from './ingest/viewerModelIngest.js';
 import { isLandXmlFileName } from './ingest/landXmlSniff.js';
 import { drapeIfGeoRaster } from './ingest/drapeIfGeoRaster.js';
 import { createLocalIfcLoadAdmission } from './ingest/confirmLocalIfcAdmission.js';
 import { clearLandXmlRefusalPrompts, publishLandXmlRefusalPrompts } from './ingest/landXmlRefusalPrompts.js';
-import {
-  createGeometryProcessorDisposer,
-  type GeometryProcessorDisposer,
-} from './ingest/geometryHandleDisposal.js';
+import { createGeometryProcessorDisposer, type GeometryProcessorDisposer } from './ingest/geometryHandleDisposal.js';
 import { inspectGaussianAdmission } from './ingest/gaussianAdmission.js';
 import { loadGaussianCapture } from './ingest/gaussianLoad.js';
 import { detectPointCloudFormat } from './ingest/pointCloudFormat.js';
@@ -365,9 +351,9 @@ export function useIfcLoader() {
       }
       const fileSizeMB = fileSize / (1024 * 1024);
       // LandXML finalizes before the full-buffer detector below; a processed model is IFC.
-      let format: ReturnType<typeof detectFormat> | NonNullable<ReturnType<typeof detectPointCloudFormat>> | 'landxml' = processedModel ? 'ifc' : isLandXmlFileName(fileName) ? 'landxml' : 'unknown';
+      let format: ReturnType<typeof detectFormat> | NonNullable<ReturnType<typeof detectPointCloudFormat>> | 'landxml' | 'cityjson' | 'citygml' = processedModel ? 'ifc' : isLandXmlFileName(fileName) ? 'landxml' : 'unknown';
       let loadedBufferByteLength = fileSize;
-      let modelSourceIdentity = '';
+      let modelSourceIdentity = ''; let finalizedSourceFile = file;
       let placementIdentity: Promise<string | undefined> = Promise.resolve(undefined); // #7022: one hash for publication/cache.
       let shardGeneration = instancedShardSupplyToken(modelId); let gpuParamGen = gpuParametricGeneration(); let gpuParamModelGen = gpuParametricModelGeneration(modelId);
       const commitPrimarySession = () => {
@@ -455,7 +441,13 @@ export function useIfcLoader() {
         get gpuParamModelGen() { return gpuParamModelGen; }, get modelCompletion() { return modelCompletion; },
       };
       // One finalizer owns publication and georeference alignment for every load (ingest/modelFinalize.ts).
-      const finalizeModel = createModelFinalizer({ modelId, fileName, target, file, processedModel, options, trace, activity, isStale, isCurrent, setProgress, registerModelOffset, updateModel, live });
+      const finalizeModel = createModelFinalizer({ modelId, fileName, target, get file() { return finalizedSourceFile; }, processedModel, options, trace, activity, isStale, isCurrent, setProgress, registerModelOffset, updateModel, live });
+      const prepareContextSource = (prepared: File, bytes: Uint8Array): void => {
+        finalizedSourceFile = prepared; loadedBufferByteLength = prepared.size;
+        modelSourceIdentity = `${prepared.name}:${computeSourceFingerprint(bytes).hex}`;
+        updateModel(modelId, { sourceFile: prepared, sourceFingerprint: modelSourceIdentity });
+        placementIdentity = startLoadSourceIdentity(modelId, prepared, () => isStale(), bytes);
+      };
       const isResourceRetryLoad = options?.isResourceRetry === true;
       // Ends every server load, upload or processed model: the geometry is in the active slot, or a federated slot's `served`.
       const completeServerLoad = async (served?: ServedModelSink) => {
@@ -555,6 +547,8 @@ export function useIfcLoader() {
           signal: metadataAbort.signal, isCurrent, begin: beginLoad, showLoadError, settleLoadUi, finalize: finalizeModel });
         options?.onGaussianLoadSettled?.(isCurrent() ? outcome : 'cancelled'); return;
       }
+      const contextFormat = await contextModelFormat(file, headBuf); if (isStale()) return;
+      if (contextFormat && (!await localAdmission.admit(file.size) || isStale())) return;
       const pointCloudFormat = detectPointCloudFormat(file.name, headBuf), landXmlCandidate = format === 'landxml';
       const mergeLayersAtLoad = useViewerStore.getState().mergeLayers;
       oocSession = createStreamingFileOocSession(!landXmlCandidate && canStreamFileOutOfCore({
@@ -562,7 +556,7 @@ export function useIfcLoader() {
       }), metadataAbort.signal);
       const streamingFileOoc = oocSession.active;
       let fileReadStart = performance.now();
-      const earlyReadPromise = !pointCloudFormat && !landXmlCandidate && !headIsZip(headBuf) && !streamingFileOoc ? acquireFileBuffer(file, headFormat !== 'ifcx') : null;
+      const earlyReadPromise = !contextFormat && !pointCloudFormat && !landXmlCandidate && !headIsZip(headBuf) && !streamingFileOoc ? acquireFileBuffer(file, headFormat !== 'ifcx') : null;
       earlyReadPromise?.catch(() => { /* swallow-ok: re-awaited or dropped if superseded */ });
       beginLoad();
 
@@ -593,6 +587,11 @@ export function useIfcLoader() {
           },
         });
         return;
+      }
+
+      if (contextFormat) {
+        format = contextFormat === 'context-source' ? 'glb' : contextFormat;
+        await (await import('./ingest/cityModelLoad.js')).runContextModelBranch({ file, contentKind: contextFormat, onSourcePrepared: prepareContextSource, onIdentity: (id, pi) => { modelSourceIdentity = id; placementIdentity = pi; if (target.kind === 'primary') updateModel(modelId, { sourceFingerprint: id }); }, signal: metadataAbort.signal, modelId, fileName: file.name, fileSizeMB, targetKind: target.kind, totalStartTime, wasHidden: wasHidden(), trace, isStale, setProgress, settleLoadUi, onPrimary: (r) => { setGeometryResult(r.geometryResult); setIfcDataStore(r.dataStore); }, finalize: finalizeModel, loadSibling: (sibling, name) => { void loadFileRef.current?.(sibling, { kind: 'federated', modelId: crypto.randomUUID(), name, loadedAt: Date.now() }); }, onError: (code, message) => { updateModel(modelId, { loadState: 'error', loadError: message }); showLoadError(message, `city_model_${code.replace(/-/g, '_')}`); } }); return;
       }
 
       if (!pointCloudFormat && (headFormat === 'ifc' || headIsZip(headBuf))) {
@@ -666,7 +665,7 @@ export function useIfcLoader() {
         return;
       }
 
-      if (format === 'glb' && (await import('../lib/site-context/site-context-glb.js')).isSiteContextGlbHead(headBuf)) { await (await import('./ingest/siteContextLoad.js')).loadSiteContextModel({ buffer, modelId, fileName: file.name, fileSizeMB, targetKind: target.kind, totalStartTime, wasHidden: wasHidden(), trace, isStale, setProgress, settleLoadUi, onPrimary: (r) => { setGeometryResult(r.geometryResult); setIfcDataStore(r.dataStore); }, finalize: finalizeModel, loadSibling: (sibling, name) => { void loadFileRef.current?.(sibling, { kind: 'federated', modelId: crypto.randomUUID(), name, loadedAt: Date.now() }); }, ...(options?.siteContextArrival ? { arrival: options.siteContextArrival } : {}), onError: (code, message) => { updateModel(modelId, { loadState: 'error', loadError: message }); showLoadError(message, `site_context_${code.replace(/-/g, '_')}`); } }); return; } // before the generic GLB branch: a site-context GLB carries its own frame and semantics
+      if (format === 'glb' && (await import('../lib/site-context/site-context-glb.js')).isSiteContextGlbHead(headBuf)) { await (await import('./ingest/siteContextLoad.js')).loadSiteContextModel({ buffer, onSourcePrepared: prepareContextSource, modelId, fileName: file.name, fileSizeMB, targetKind: target.kind, totalStartTime, wasHidden: wasHidden(), trace, isStale, setProgress, settleLoadUi, onPrimary: (r) => { setGeometryResult(r.geometryResult); setIfcDataStore(r.dataStore); }, finalize: finalizeModel, loadSibling: (sibling, name) => { void loadFileRef.current?.(sibling, { kind: 'federated', modelId: crypto.randomUUID(), name, loadedAt: Date.now() }); }, ...(options?.siteContextArrival ? { arrival: options.siteContextArrival } : {}), onError: (code, message) => { updateModel(modelId, { loadState: 'error', loadError: message }); showLoadError(message, `site_context_${code.replace(/-/g, '_')}`); } }); return; } // before the generic GLB branch: a site-context GLB carries its own frame and semantics
       if (format === 'glb') { const { loadGlbModel } = await import('./ingest/glbModelLoad.js'); if (isStale()) return; await loadGlbModel({ ...branch, buffer, appearanceLoad }); return; } // GLB files: parse directly to MeshData (no data model, geometry only)
       if (format === '3dm') { await (await import('./ingest/rhinoLoad.js')).loadRhino3dmModel({ buffer, modelId, fileName: file.name, fileSizeMB, targetKind: target.kind, totalStartTime, wasHidden: wasHidden(), trace, signal: metadataAbort.signal, isStale, setProgress, settleLoadUi, onPrimary: (r) => { setGeometryResult(r.geometryResult); setIfcDataStore(r.dataStore); }, finalize: finalizeModel, onError: (code, message) => { updateModel(modelId, { loadState: 'error', loadError: message }); showLoadError(message, `rhino3dm_${code.replace(/-/g, '_')}`); } }); return; }  // awaited, never returned as a promise: the `finally` below aborts `metadataAbort`, which would cancel the read mid-flight.
 

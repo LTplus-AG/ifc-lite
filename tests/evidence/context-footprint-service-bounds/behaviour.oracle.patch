@@ -1,0 +1,11 @@
+--- a/apps/server/src/context/footprint_service.rs
++++ b/apps/server/src/context/footprint_service.rs
+@@ -47,7 +47,7 @@
+         let width = (bounds.east - bounds.west).rem_euclid(360.0);
+         // Explicit finite site queries only; the full world is not a zero-width query.
+         if !bounds.valid() || (bounds.east - bounds.west).abs() >= 360.0 || width > 0.25 || bounds.north - bounds.south > 0.25 {
+-            return Ok(bounds);
++            return Err((StatusCode::BAD_REQUEST, "Footprint preview requires finite geographic bounds at most 0.25 degrees per axis"));
+         }
+         Ok(bounds)
+     }

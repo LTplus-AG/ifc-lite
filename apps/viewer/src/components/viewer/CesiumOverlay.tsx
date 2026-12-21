@@ -164,12 +164,12 @@ export function CesiumOverlay({
         });
         if (cancelled || !lifetime.isLive(viewer)) { destroyOwnedViewer(); return; }
 
-        if (terrainEnabled && ionToken) {
+        if (terrainEnabled && (ionToken || dataSource === 'osm-buildings' || dataSource === 'osm-map')) {
           try {
-            const terrainProvider = await Cesium.CesiumTerrainProvider.fromIonAssetId(1);
-            if (lifetime.isLive(viewer)) viewer.terrainProvider = terrainProvider;
+            const terrainProvider = ionToken ? await Cesium.CesiumTerrainProvider.fromIonAssetId(1)
+              : typeof Cesium.createWorldTerrainAsync === 'function' ? await Cesium.createWorldTerrainAsync() : null;
+            if (terrainProvider && lifetime.isLive(viewer)) viewer.terrainProvider = terrainProvider;
           } catch (err) {
-            // Terrain is optional, but do not hide a live setup failure.
             if (lifetime.isLive(viewer)) console.warn('[CesiumOverlay] terrain unavailable:', err);
           }
         }

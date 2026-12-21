@@ -1325,13 +1325,15 @@ A row whose key the lineage does not mention keeps its key unless the lineage's 
 
 ---
 
-### `validate` — Structural Validation
+### `validate` — Structural & EXPRESS Schema Validation
 
-Check an IFC file for structural issues.
+Check an IFC file for structural issues, and optionally run compiled EXPRESS schema checks with `--express`.
 
 ```bash
 ifc-lite validate model.ifc
 ifc-lite validate model.ifc --json
+ifc-lite validate model.ifc --express
+ifc-lite validate model.ifc --express --json
 ```
 
 Checks:
@@ -1351,12 +1353,29 @@ Checks:
   - `structural-stale-item`: a derived curve member whose physical element's line moved more than 1 mm since derivation (`target`, `distance`).
   - `structural-unchecked-member`: a linked curve member the axis-drift or movement rule did not compare, with the reason per rule: its edge could not be read, its derivation record is absent or unreadable, its element has no readable axis, the axis data cannot produce a usable measurement, the recorded element is no longer linked, or a linked element has no readable GlobalId. One `info` summary issue first (`Movement or axis drift was not checked on N of M linked curve member(s)`), then one issue per member, detailed up to the first 50, after which a single rollup issue reports the remaining count and the total. A member whose only gap is an absent derivation record is `info`; the rest are warnings. Without this, no `structural-axis-drift` or `structural-stale-item` finding does not mean those members were checked.
 
-Returns exit code 0 (valid) or 1 (errors found).
+With `--express`, `validate` lazily loads `@ifc-lite/validate` and additionally runs compiled buildingSMART EXPRESS schema checks against the parsed model using its bundled schema tables (`IFC2X3` from IFC2X3 TC1, `IFC4_ADD2_TC1` from IFC4 ADD2 TC1, and the bundled development snapshot `IFC4X3_DEV_923b0514` for `IFC4X3` including `IFC4X3_ADD2`):
+
+- Entity and defined-type `WHERE` rules (for example `IfcDirection.MagnitudeGreaterZero`), `UNIQUE` rules, `INVERSE` cardinalities, and global `RULE`s
+- Duplicate STEP instance IDs (`duplicate-id`), unknown or abstract entities, attribute counts, required attributes, value types, aggregate bounds, derived markers, `GlobalId` format, and malformed DATA statements alongside at least one parseable record (`record-syntax`)
+- ISO 10303-21 `HEADER` checks (`FILE_DESCRIPTION`, `FILE_NAME`, `FILE_SCHEMA`)
+
+Inputs still pass the CLI STEP envelope and record pre-parse (`validateStepInput` / `assertParsedEntities`) before EXPRESS checks run, so unreadable, non-STEP, truncated, `DATA`-less, or completely unparseable files exit `2` with an error on stderr rather than emitting `record-syntax` findings.
+
+Without `--express`, `@ifc-lite/validate` is not imported or run, keeping the default structural check lightweight.
+
+Under `--express`, the original declared `FILE_SCHEMA` identifier is preserved in `schema` (and `express.schemaIdentifiers`), rather than replaced by a parser fallback. The `--json` output adds an `express` object carrying `status` (`valid`, `invalid`, `unsupported`, `not-evaluated`, or `error`), `valid`, `schema` (the bundled EXPRESS table name, `'unsupported'`, or `null` on runtime error), `schemaIdentifiers`, optional `schemaNote`, complete `findings` and `notEvaluated` arrays, `stats`, and optional `error`. Top-level `issues` (and human-readable text output) surface up to 50 EXPRESS findings (prioritizing `evaluation_error` findings) and up to 50 unevaluated rules plus a rollup issue when more exist, keeping text output bounded and preventing duplicate bloat while `express.findings` and `express.notEvaluated` remain complete in `--json`.
+
+Exit codes:
+
+- `0` — valid (all requested checks passed; under `--express`, the schema was supported and all rules evaluated cleanly)
+- `1` — invalid (structural and/or EXPRESS findings) or CLI usage error
+- `2` — under `--express`, validation could not run or evaluate completely (unreadable/non-STEP/truncated/unparseable input, unsupported or missing `FILE_SCHEMA`, unevaluated rules or `evaluation_error` findings, or a runtime validator error)
 
 **Flags:**
 
 | Flag | Description |
 |------|-------------|
+| `--express` | Also run EXPRESS schema validation via `@ifc-lite/validate` |
 | `--json` | Full report as JSON |
 
 ---
@@ -2052,7 +2071,7 @@ Use `ifc-lite` CLI for BIM/IFC file operations:
 - `ifc-lite merge <files...> --out <file>` - merge IFC files
 - `ifc-lite convert <file> --schema <VER> --out <file>` - convert schema
 - `ifc-lite diff <file1> <file2>` - compare IFC files
-- `ifc-lite validate <file>` - structural validation
+- `ifc-lite validate <file> [--express]` - structural validation (add `--express` for IFC EXPRESS schema rules)
 - `ifc-lite clash <file> --matrix --json` - clash detection
 - `ifc-lite extract-entities <file> --product <GUID> --out <file>` - isolate entities into a small IFC
 - `ifc-lite bsdd class <IfcType>` - bSDD class info
@@ -2109,7 +2128,7 @@ The `semantic` command reads JSON/SPARQL providers, generates shared profile art
 | `convert` | Convert between IFC schema versions |
 | `diff` | Compare two IFC files |
 | `rekey` | Carry a table keyed on old element keys across a revision |
-| `validate` | Structural validation checks |
+| `validate` | Structural validation checks (--express: IFC EXPRESS schema rules) |
 | `bsdd` | buildingSMART Data Dictionary lookup |
 | `stats` | Model KPIs and health check (areas m2, volumes m3, in SI; unreadable units left out) |
 | `lca` | Life cycle assessment (GWP, UBP, primary energy) via KBOB from lcadata.ch |

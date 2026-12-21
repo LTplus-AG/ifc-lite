@@ -1,7 +1,0 @@
---- a/apps/viewer/src/components/mcp/McpLandingHeroStage.tsx
-+++ b/apps/viewer/src/components/mcp/McpLandingHeroStage.tsx
-@@ -105,3 +105,3 @@
-               <code className="truncate text-xs" style={{ ...mono, color: 'var(--stage-paper-dim)' }}>
--                {''}
-+                {current.line}
-               </code>

@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Return empty conflicts in dry_run_merge (layer-review-diff.ts) so merge conflict previews hide conflicts and fail layer.test.ts (#13375).",
-  "key": "packages/mcp/src/tools/layer-review-diff.ts",
-  "mutation": "tests/evidence/mcp-layer-review-diff/drop-merge-conflicts.oracle.patch",
-  "test": "packages/mcp/src/tools/layer.test.ts"
-}

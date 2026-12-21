@@ -13,7 +13,7 @@ const REFUSED = /IfcxParam_Values.*read-only/;
 function view(): MutablePropertyView {
   const table = new PropertyTableBuilder(new StringTable());
   for (const [psetName, propName] of [[PARAMETER_VALUES_SET, 'length'], ['Pset_Own', 'Width']]) {
-    table.add({ entityId: 1, psetName, psetGlobalId: '', propName, propType: PropertyValueType.Real, value: 2 });
+    table.add({ entityId: 1, psetName, psetGlobalId: psetName === PARAMETER_VALUES_SET ? PARAMETER_VALUES_SET : '', propName, propType: PropertyValueType.Real, value: 2 });
   }
   return new MutablePropertyView(table.build(), 'm');
 }
@@ -22,7 +22,6 @@ describe('the IfcxParam_Values set', () => {
   const writes: Record<string, (v: MutablePropertyView) => unknown> = {
     'editing a value': v => v.setProperty(1, PARAMETER_VALUES_SET, 'length', 3, PropertyValueType.Real),
     'adding a value': v => v.setProperty(1, PARAMETER_VALUES_SET, 'extra', 3, PropertyValueType.Real),
-    'adding the set to another object': v => v.setProperty(2, PARAMETER_VALUES_SET, 'length', 3, PropertyValueType.Real),
     'deleting a value': v => v.deleteProperty(1, PARAMETER_VALUES_SET, 'length'),
     'replacing the set': v => v.createPropertySet(1, PARAMETER_VALUES_SET, [{ name: 'length', value: 3 }]),
     'deleting the set': v => v.deletePropertySet(1, PARAMETER_VALUES_SET),
@@ -43,6 +42,12 @@ describe('the IfcxParam_Values set', () => {
       expect(v.getPropertyValue(1, PARAMETER_VALUES_SET, 'length')).toBe(2);
     });
   }
+
+  it('#14287 allows an ordinary same-named set on a different object', () => {
+    const v = view();
+    v.setProperty(2, PARAMETER_VALUES_SET, 'length', 3, PropertyValueType.Real);
+    expect(v.getPropertyValue(2, PARAMETER_VALUES_SET, 'length')).toBe(3);
+  });
 
   it('leaves the other sets of the object editable', () => {
     const v = view();

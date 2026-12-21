@@ -1,9 +1,0 @@
---- a/apps/viewer/src/components/viewer/schedule/z-slice-schedule-containers.ts
-+++ b/apps/viewer/src/components/viewer/schedule/z-slice-schedule-containers.ts
-@@ -62,5 +62,5 @@
-     meta.push({
-       localId: mesh.expressId - idOffset,
--      centroidY: minY,
-+      centroidY: (minY + maxY) * 0.5,
-       ifcType: mesh.ifcType ?? 'IfcElement',
-     });

@@ -240,7 +240,16 @@ export function optionErrors(v) {
     try { ok = ['http:', 'https:'].includes(new URL(v['watch-url']).protocol); } catch { ok = false; }
     if (!ok) errors.push(`--watch-url must be an http(s) URL, got '${v['watch-url']}'`);
   }
+  if (v.query !== undefined && (v.query.includes('#') || /\s/.test(v.query))) {
+    errors.push(`--query must be URL query parameters without whitespace or '#', got '${v.query}'`);
+  }
   return errors;
+}
+
+/** Build the viewer URL for `oom-load-probe.mjs`, preserving `perfTrace=1&perfMem=1`. */
+export function buildProbeUrl(baseUrl, extraQuery) {
+  const cleaned = typeof extraQuery === 'string' ? extraQuery.replace(/^\?+/, '').trim() : '';
+  return cleaned ? `${baseUrl}/?perfTrace=1&perfMem=1&${cleaned}` : `${baseUrl}/?perfTrace=1&perfMem=1`;
 }
 
 /**

@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Failed WASM runtime initialization clears the cached promise so subsequent loads can retry.",
+  "key": "packages/tiles3d/src/content/metadata-runtime.ts",
+  "mutation": "tests/evidence/context-metadata-runtime-retry/behaviour.oracle.patch",
+  "test": "packages/tiles3d/src/content/metadata-runtime.test.ts"
+}

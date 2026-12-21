@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Start a fresh mutation slice at mutationVersion 1 so the first edit is not version 1 and mutationSlice.initial-state.test.ts fails (#13379 mutationSlice split, layer 1).",
-  "key": "apps/viewer/src/store/slices/mutationSlice.types.ts",
-  "mutation": "tests/evidence/cleanup-p07-mutation-slice-types/initial-version.oracle.patch",
-  "test": "apps/viewer/src/store/slices/mutationSlice.initial-state.test.ts"
-}

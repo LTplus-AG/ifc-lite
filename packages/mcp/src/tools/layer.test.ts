@@ -74,25 +74,36 @@ beforeEach(() => {
 
 describe('parameter values (ifcx-param#34)', () => {
   it('refuses to write the IfcxParam_Values set, by set_property or by raw key, and leaves the draft untouched', async () => {
-    const draftId = (await call('create_draft_layer', { intent: 'resize' })).draft_id as string;
+    const sample = readFileSync(new URL('../../../../apps/viewer/public/samples/param-slice.ifcx', import.meta.url), 'utf8');
+    const base = JSON.parse(sample) as IfcxFile;
+    const workspace = getLayerWorkspace();
+    workspace.layers.set(base.header.id, base);
+    workspace.refs.set('main', [base.header.id]);
+    const draftId = (await call('create_draft_layer', { base: 'main', intent: 'resize' })).draft_id as string;
+    const path = 'dc58ae99-8394-5794-8306-a2579fbe2abb';
     const ops = [
-      { op: 'set_property', path: WALL, pset: 'IfcxParam_Values', prop: 'length', value: 3 },
-      { op: 'set_attribute', path: WALL, name: 'bsi::ifc::v5a::IfcxParam_Values::length', value: 3 },
+      { op: 'set_property', path, pset: 'IfcxParam_Values', prop: 'length', value: 3 },
+      { op: 'set_attribute', path, name: 'bsi::ifc::v5a::IfcxParam_Values::length', value: 3 },
     ];
     for (const op of ops) {
       await expect((async () => tool('draft_apply_ops').handler(
         { draft_id: draftId, ops: [{ op: 'create_entity', path: WALL, ifc_type: 'IfcWall' }, op] }, makeCtx(),
       ))()).rejects.toThrow(/ops\[1\]: Cannot edit "IfcxParam_Values".*read-only/);
     }
-    // The refused batches created nothing, so the wall is still unknown.
     await expect((async () => tool('draft_apply_ops').handler(
       { draft_id: draftId, ops: [{ op: 'set_attribute', path: WALL, name: 'Name', value: 'W' }] }, makeCtx(),
     ))()).rejects.toThrow(/not found/);
+    const ordinary = await call('draft_apply_ops', { draft_id: draftId, ops: [
+      { op: 'create_entity', path: WALL, ifc_type: 'IfcWall' },
+      { op: 'set_property', path: WALL, pset: 'IfcxParam_Values', prop: 'Note', value: 'ordinary' },
+    ] });
+    expect(ordinary.applied).toBe(2);
   });
 });
 
 describe('a changed parametric input (ifcx-param#34)', () => {
   it('shows the new value once and reports the stored geometry as outdated', async () => {
+    const BASIN = '15bbc808-7d36-5635-991b-5c0be4ebb278';
     const LEVER = 'dc58ae99-8394-5794-8306-a2579fbe2abb';
     const sample = readFileSync(new URL('../../../../apps/viewer/public/samples/param-slice.ifcx', import.meta.url), 'utf8');
     const base = JSON.parse(sample) as IfcxFile;
@@ -110,18 +121,23 @@ describe('a changed parametric input (ifcx-param#34)', () => {
       const diagnostics: string[] = [];
       const r = await parseFederatedIfcx(
         files.map((f, i) => ({ name: `${i}.ifcx`, buffer: new TextEncoder().encode(JSON.stringify(f)).buffer as ArrayBuffer })),
-        { onParamDiagnostic: (d) => diagnostics.push(`${d.path} ${d.status}`) },
+        { onParamDiagnostic: (d) => diagnostics.push([d.path, d.status, d.code].filter(Boolean).join(' ')) },
       );
       const id = r.pathToId.get(LEVER)!;
       const lengths = [
         ...r.properties.getForEntity(id).flatMap((s) => s.properties.map((p) => [s.name, p.name, p.value])),
         ...r.quantities.getForEntity(id).flatMap((s) => s.quantities.map((q) => [s.name, q.name, q.value])),
       ].filter(([, name]) => name === 'leverLength');
-      return { diagnostics, lengths };
+      return { diagnostics: diagnostics.sort(), lengths };
     };
-    expect(await read([base])).toEqual({ diagnostics: [], lengths: [['IfcxParam_Values', 'leverLength', 0.12]] });
+    // Without an evaluator, matching stamps are unverified with no error code (#14261).
+    expect(await read([base])).toEqual({
+      diagnostics: [`${BASIN} unverified`, `${LEVER} unverified`],
+      lengths: [['IfcxParam_Values', 'leverLength', 0.12]],
+    });
     expect(await read([base, layer])).toEqual({
-      diagnostics: [`${LEVER} stale`], lengths: [['IfcxParam_Values', 'leverLength', 0.2]],
+      diagnostics: [`${BASIN} unverified`, `${LEVER} stale`],
+      lengths: [['IfcxParam_Values', 'leverLength', 0.2]],
     });
   });
 });

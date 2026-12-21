@@ -330,11 +330,10 @@ export function run(opts, env = process.env, makeIo = createIo) {
         baseFault = `the PR's base branch could not be read (${err.message.split('\n')[0]})`;
       }
     }
-    const baseSha = baseRef === 'main' && !opts.mainSha ? mainTip : null;
     let verdict;
     if (baseRef === 'main' && headSha) {
       const readMeasured = inRun ? () => readInRunMeasurement(opts.measuredDir, opts.mergeSha, env) : null;
-      verdict = evaluatePr(io, { pr: t.pr, headSha, mainTip, ceilings, globs, readMeasured, prRun: opts.prRun ?? null, baseRef, baseSha });
+      verdict = evaluatePr(io, { pr: t.pr, headSha, mainTip, ceilings, globs, readMeasured, prRun: opts.prRun ?? null, baseRef });
     } else {
       const outsideMain = Boolean(baseRef && baseRef !== 'main');
       const reason = outsideMain ? `PR targets ${baseRef}; advisory judging applies to main`

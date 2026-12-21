@@ -216,6 +216,8 @@ export const pack23Fr = {
   'lists.builder.valuePlaceholder.model': 'modèle / fichier',
   'lists.builder.valuePlaceholder.material': 'matériau',
   'lists.builder.valuePlaceholder.classification': 'code ou nom',
+  'lists.builder.classificationSystemAriaLabel': 'Système de classification',
+  'lists.builder.allClassificationSystems': 'Tous les systèmes',
   'lists.builder.valuePlaceholder.boolean': 'true / false',
   'lists.builder.valuePlaceholder.volume': 'volume',
   'lists.builder.valuePlaceholder.zoneBreakdown': 'zone: valeur, …',

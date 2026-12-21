@@ -1,8 +1,0 @@
---- a/packages/renderer/src/renderer-uploads-and-clouds.ts
-+++ b/packages/renderer/src/renderer-uploads-and-clouds.ts
-@@ -285,4 +285,5 @@
-     host: RendererGeometryUploadHost<TPipeline, TDevice>,
-     geometry: GeometryResult | MeshData[],
- ): GpuUploadOutcome<void> {
-+    if (host.isDeviceLost()) return { ok: false, reason: 'device-lost' }; // #4885: zombie device stays "initialized"
-     if (!host.device.isInitialized() || !host.getPipeline()) throw new Error('Renderer not initialized. Call init() first.');

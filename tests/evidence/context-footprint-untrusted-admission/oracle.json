@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Footprint preview admission refuses incomplete intermediate artifacts.",
+  "key": "packages/site-context/src/footprint-preview.ts",
+  "mutation": "tests/evidence/context-footprint-untrusted-admission/behaviour.oracle.patch",
+  "test": "packages/site-context/test/footprint-preview.test.ts"
+}

@@ -48,9 +48,12 @@ export function createDiffReaders({ repo, cwd, api, git, haveCommit, pull, prFil
    * `pulls/<n>/files` lists the PR as it is NOW, not a pinned revision, so
    * the list is bound to the head, base branch and base commit it describes.
    * A base that lands an ancestor of an unchanged head can move the merge base.
-   * Use the sweep's base snapshot when known, and check it after paging.
+   * The pin is the PR's own recorded base commit (`pull.base.sha`), read once
+   * before paging and checked again after: it is NOT main's tip, which every
+   * PR behind main differs from. A head, base branch or base commit that
+   * moves mid-read throws (an `unknown` verdict), never a mixed list.
    */
-  function prFiles(number, headSha = null, baseRef = null, baseSha = null) {
+  function prFiles(number, headSha = null, baseRef = null) {
     const readRevision = () => {
       const current = pull(number);
       if (current.head?.sha !== headSha) throw new Error(`PR #${number} moved to ${String(current.head?.sha).slice(0, 9)} while its files were read`);
@@ -59,15 +62,15 @@ export function createDiffReaders({ repo, cwd, api, git, haveCommit, pull, prFil
       return current.base;
     };
     let currentBase;
-    if (headSha && (!baseRef || !baseSha)) {
+    let baseSha = null;
+    if (headSha) {
       currentBase = readRevision();
       baseRef ??= currentBase.ref;
-      baseSha ??= currentBase.sha;
+      baseSha = currentBase.sha;
     }
     const key = headSha ? `${headSha}#${number}@${baseRef}` : null;
     const cached = key && prFileCache[key];
     if (cached?.baseSha === baseSha && Array.isArray(cached.files)) {
-      if ((currentBase ?? readRevision()).sha !== baseSha) throw new Error(`PR #${number} base advanced while its files were read`);
       stats.cacheHits += 1;
       return cached.files;
     }

@@ -1,9 +1,0 @@
-# SPDX-License-Identifier: MPL-2.0
-diff --git a/rust/diff/src/buckets.rs b/rust/diff/src/buckets.rs
---- a/rust/diff/src/buckets.rs
-+++ b/rust/diff/src/buckets.rs
-@@ -20,3 +20,3 @@
-         match self.lookup.get(&key) {
--            Some(&index) => self.groups[index].1.insert(0, value),
-+            Some(&index) => self.groups[index].1.push(value),
-             None => {

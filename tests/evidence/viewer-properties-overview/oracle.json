@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "key": "apps/viewer/src/components/viewer/properties/PropertiesOverviewSections.tsx",
-  "mutation": "tests/evidence/viewer-properties-overview/properties-overview.oracle.patch",
-  "test": "apps/viewer/src/components/viewer/PropertiesPanel.part1.test.tsx",
-  "why": "Witnesses PropertiesOverviewSections rendering IFC attributes through PropertiesPanel."
-}

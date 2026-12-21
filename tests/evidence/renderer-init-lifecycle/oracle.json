@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "key": "packages/renderer/src/renderer-init-lifecycle.ts",
-  "mutation": "tests/evidence/renderer-init-lifecycle/skip-stale-generation-abort.oracle.patch",
-  "test": "packages/renderer/src/renderer-init-lifecycle.test.ts",
-  "why": "runRendererInitOnce must destroy the newly initialized device and abort without allocating pipelines if a newer init() or destroy() superseded its generation mid-await (#2465)."
-}

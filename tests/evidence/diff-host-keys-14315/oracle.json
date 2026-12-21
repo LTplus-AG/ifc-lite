@@ -1,8 +1,0 @@
-{
-  "SPDX-License-Identifier": "MPL-2.0",
-  "issue": 7955,
-  "why": "Sorting normalized object keys as Rust scalar strings changes getter order for lone surrogates and astral characters (#14315).",
-  "key": "rust/diff-wasm/src/diff_normalize_keys.rs",
-  "mutation": "tests/evidence/diff-host-keys-14315/scalar.oracle.patch",
-  "test": "rust/diff-wasm/src/diff_normalize_keys_tests.rs"
-}

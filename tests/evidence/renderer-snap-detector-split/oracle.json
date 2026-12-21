@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "key": "packages/renderer/src/snap-magnetic.ts",
-  "mutation": "tests/evidence/renderer-snap-detector-split/report-lock-release-on-fallback.oracle.patch",
-  "test": "packages/renderer/src/snap-detector-lock-release.test.ts",
-  "why": "snap-detector.ts is split into snap-types.ts (the public types, re-exported unchanged), snap-candidates.ts (vertex, edge and face finders and the priority ranking) and snap-magnetic.ts (acquiring and maintaining a magnetic edge lock), with every detectSnapTarget and detectMagneticSnap outcome of origin/main kept. The two identical face/vertex fallbacks of detectMagneticSnap (edge snapping off, and no edge in reach) are now one helper that takes the lock-release signal as a parameter; the mutation passes `false` where the released-lock path must report `true`, so a caller would keep an edge lock the cursor already escaped."
-}

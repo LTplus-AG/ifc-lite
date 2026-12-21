@@ -37,6 +37,7 @@ import { globalInstancingApplies, readOutOfCoreOptOut, readShardScanFlag, readVi
 import { forwardKeyPlan, globalPlanSkippedField } from './global-instance-plan.js';
 import { sparsePoolFor } from './geometry-parallel-sparse.js';
 import type { OutOfCoreByteSource } from './out-of-core.js';
+import type { SharedSourceBacking } from './blocked-source-types.js';
 import { dispatchWorkerShardScans, launchSparsePrepass, readJobRangeFromSource, runWithMaterializedSab, sparseLaunchRestarts } from './geometry-parallel-ooc-dispatch.js';
 import { ShardedPrepass, type ShardedPrepassHost } from './sharded-prepass.js';
 import { notifyIfWasmAssetUnavailable, notifyIfWorkerScriptUnavailable } from './wasm-asset-error.js';
@@ -200,25 +201,20 @@ async function* runPool(
   }, { mergeLayers: options?.mergeLayers, globalInstancing: globalPlan, outOfCore: shared ? options?.outOfCore ?? (fileSource ? !readOutOfCoreOptOut() : undefined) : false });
   if (!sparse) options?.onOutOfCoreDecision?.(false); // the arm is what ran: a sparse pool reports once its scan decides
   const shardScanEnabled = readShardScanFlag();
-  let entityIndexDeliveredEarly = false;
-  let sparsePrepassActive = false; // hand the sparse pool its facts; a refusal while it ran restarts the whole-file pre-pass
-  function onSparseFacts(evt: Record<string, unknown>, attachSource = false): void { // every refusal reaches a whole-file setup: size the pool and gate for it first
+  let entityIndexDeliveredEarly = false, sparsePrepassActive = false;
+  let pendingBlockedSource: { source: SharedSourceBacking; placementIdentity: string | undefined } | null = null;
+  function onSparseFacts(evt: Record<string, unknown>, attachSource = false): void { // drop compressed backing before fallback SAB; deliver only on acceptance
     const unsupported = typeof evt.unsupported === 'string', restartWholeFile = sparsePrepassActive && unsupported; sparsePrepassActive = false;
+    if (unsupported) { pendingBlockedSource = null; if (!sharedBuffer) { hungReadSource = null; sparse?.clearSource(); } }
+    else if (pendingBlockedSource) { const p = pendingBlockedSource; pendingBlockedSource = null; try { options?.onBlockedSource?.(p.source, p.placementIdentity); } catch (err) { console.warn('[stream][ooc] onBlockedSource callback failed:', err); } if (aborted) return; }
     const finish = () => { if (unsupported && sparse?.ready === false) wholeFileFallback(); sparse?.offerFacts(evt); if (restartWholeFile) startPrepass(false); };
     if (unsupported && !sharedBuffer && fileSource) ensureSharedBuffer(finish, attachSource); else finish();
   }
-  const hungSource = (sab: ArrayBufferLike): Pick<OutOfCoreByteSource, 'size' | 'read'> => ({
-    size: sab.byteLength,
-    read: (offset, length) => new Uint8Array(sab, offset, length),
-  });
+  const hungSource = (sab: ArrayBufferLike): Pick<OutOfCoreByteSource, 'size' | 'read'> => ({ size: sab.byteLength, read: (offset, length) => new Uint8Array(sab, offset, length) });
   const source = sharedBuffer ?? snapshot;
   let hungReadSource: Pick<OutOfCoreByteSource, 'size' | 'read'> | null = source ? hungSource(source) : null;
-  // Forward ref: assigned at the pre-pass dispatch site (which executes during
-  // synchronous setup, long before any shard result can arrive).
-  let startPrepass: (
-    sharded: boolean,
-    indexColumns?: { ids: Uint32Array; starts: Uint32Array; lengths: Uint32Array; classes: Uint8Array },
-  ) => void = () => {};
+  // Forward ref: assigned at the pre-pass dispatch site before any shard result can arrive.
+  let startPrepass: (sharded: boolean, indexColumns?: { ids: Uint32Array; starts: Uint32Array; lengths: Uint32Array; classes: Uint8Array }) => void = () => {};
 
   // Per-worker first-batch timestamps (filled lazily so we don't need
   // workerCount at this point). The closure indexes by workerIndex.
@@ -520,12 +516,13 @@ async function* runPool(
     const ids = stitched.ids, starts = stitched.starts, lengths = stitched.lengths;
     entityIndexDeliveredEarly = true;
     const oversizedIdCount = stitched.oversizedIdCount, malformedRecordCount = stitched.malformedRecordCount;
-    if (sparse && !sharedBuffer && stitched.typeIndices && stitched.typeStrings) { // File-backed only: sparse jobs carry no affinity, which per-batch instancing needs
+    if (sparse && !sharedBuffer && stitched.typeIndices && stitched.typeStrings) {
       sparsePrepassActive = true;
       let sourceReady = false, indexReady = false;
       void launchSparsePrepass({
         stitched, filePieces: pieces, fileSize: sourceTotalBytes, sharedBuffer, sparse,
         visibilityFilter, options, prepassWorker, isAborted: () => aborted,
+        onPendingBlockedSource: (blocked, placementIdentity) => { pendingBlockedSource = { source: blocked, placementIdentity }; },
         onSourceReady: (source) => { hungReadSource = source; sourceReady = true; },
         onIndexReady: () => { indexReady = true; dispatch.indexReady(); },
       }).catch((err: Error) => { // a refusal the whole-file pre-pass absorbs restarts it; anything else fails as before
@@ -557,6 +554,7 @@ async function* runPool(
   let aborted = false;
   const onAbort = () => {
     aborted = true;
+    pendingBlockedSource = null;
     shardPrepass.abort();
     for (const w of workers) terminateWorkerQuietly(w, 'process worker (abort)');
     terminateWorkerQuietly(prepassWorker, 'pre-pass worker (abort)');
@@ -572,12 +570,13 @@ async function* runPool(
       dispatchWorkerShardScans(workers, sourceTotalBytes, fileSource, sharedBuffer, Boolean(sparse), sourceSessionId));
   }
   if (aborted) return;
+  let recoveringWorker = -1;
   stopHungJobMonitor = startHungJobMonitor({
     workers, ledger, makeWorker: makeGeometryWorker,
-    installHandlers: (w, idx) => { dispatch.sparseQueue?.resetWorkerInFlight(idx); installWorkerHandlers(w, idx); },
+    installHandlers: (w, idx) => { recoveringWorker = idx; dispatch.sparseQueue?.resetWorkerInFlight(idx); installWorkerHandlers(w, idx); },
     replaySetup: (w) => setupLog.replayTo(w),
-    postChunk: (idx, sub, maxBatchJobs) => { dispatch.sparseQueue?.noteExternalDispatch(idx); dispatch.postChunk(idx, sub, maxBatchJobs); },
-    streamEndSent: () => dispatch.ended,
+    postChunk: (idx, sub, maxBatchJobs) => dispatch.sparseQueue ? dispatch.sparseQueue.enqueueReplay(idx, sub, maxBatchJobs) : dispatch.postChunk(idx, sub, maxBatchJobs),
+    streamEndSent: () => dispatch.ended && !(recoveringWorker >= 0 && dispatch.sparseQueue?.deferWorkerStreamEnd(recoveringWorker)),
     terminate: terminateWorkerQuietly, source: source ? new Uint8Array(source) : new Uint8Array(0),
     readJobRange: (start, end) => readJobRangeFromSource(hungReadSource, start, end),
     skipped: skippedHungElements,

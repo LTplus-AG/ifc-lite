@@ -50,7 +50,8 @@ export interface EntityExtractionResult {
  */
 export function extractEntities(
   composed: Map<string, ComposedNode>,
-  strings: StringTable
+  strings: StringTable,
+  typeDefs: ReadonlyMap<string, string> = typeDefinitions(composed),
 ): EntityExtractionResult {
   const pathToId = new Map<string, number>();
   const idToPath = new Map<number, string>();
@@ -60,7 +61,6 @@ export function extractEntities(
 
   // A type definition is an IfcXType, a material definition an IfcMaterial:
   // IFCX states both as nodes others inherit (see definitions.ts).
-  const typeDefs = typeDefinitions(composed);
   const materialDefs = materialDefinitions(composed);
 
   // First pass: count entities to allocate builder

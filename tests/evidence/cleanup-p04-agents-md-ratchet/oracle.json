@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "A tracked empty AGENTS.md measures 0 bytes and is recorded as the clamped 1. Without comparing against the clamped value, every --update reports it as lowered while the row stays byte-identical.",
-  "key": "scripts/lib/agents-md-ratchet.mjs",
-  "mutation": "tests/evidence/cleanup-p04-agents-md-ratchet/empty-file-is-not-lowered.oracle.patch",
-  "test": "scripts/lib/agents-md-ratchet.test.mjs"
-}

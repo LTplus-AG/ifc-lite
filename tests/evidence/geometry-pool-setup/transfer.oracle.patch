@@ -1,7 +1,0 @@
---- a/packages/geometry/src/pool-setup.ts
-+++ b/packages/geometry/src/pool-setup.ts
-@@ -129,3 +129,3 @@
-         const sColors = styleColors.slice();
--        const sFinishes = styleFinishes;
-+        const sFinishes = styleFinishes.slice();
-         const vKeys = voidKeys.slice();

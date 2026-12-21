@@ -26,7 +26,8 @@ import type { SpatialHierarchy, SpatialNode } from '@ifc-lite/data';
  */
 export function buildHierarchy(
   composed: Map<string, ComposedNode>,
-  pathToId: Map<string, number>
+  pathToId: Map<string, number>,
+  types: ReadonlyMap<string, string> = typeDefinitions(composed),
 ): SpatialHierarchy {
   // Find project root
   const projectNode = findProjectRoot(composed);
@@ -38,7 +39,6 @@ export function buildHierarchy(
   const incomingEdgeNames = collectIncomingEdgeNames(composed);
   const siblingEdgeNames = collectSiblingEdgeNames(composed);
   // A type sits in no spatial container, even when the file lists its node under one.
-  const types = typeDefinitions(composed);
   const projectSpatial = buildSpatialNode(projectNode, pathToId, incomingEdgeNames, siblingEdgeNames, types);
 
   // Build lookup maps

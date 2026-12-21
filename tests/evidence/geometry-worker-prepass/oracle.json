@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "key": "packages/geometry/src/worker-prepass.ts",
-  "mutation": "tests/evidence/geometry-worker-prepass/shared-class.oracle.patch",
-  "test": "packages/geometry/src/geometry-worker-prepass-trap.test.ts",
-  "why": "Leaving the class column shared on a private retry violates the same WASM memory constraint that rejected the first call (#13378)."
-}

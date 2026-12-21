@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "flagNamedCodes must flag only records with a named code. Flagging every byte turns the 0x40 IFCWALLTYPE type candidate into a geometry job, so the boundary's discovery comparison fails for a reason that reads as a masking bug.",
-  "key": "scripts/lib/prepass-class-fixture.mjs",
-  "mutation": "tests/evidence/cleanup-p04-prepass-class-fixture/flag-named-codes-only.oracle.patch",
-  "test": "scripts/lib/prepass-class-fixture.test.mjs"
-}

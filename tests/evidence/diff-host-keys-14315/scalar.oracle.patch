@@ -1,9 +1,0 @@
-# SPDX-License-Identifier: MPL-2.0
-diff --git a/rust/diff-wasm/src/diff_normalize_keys.rs b/rust/diff-wasm/src/diff_normalize_keys.rs
---- a/rust/diff-wasm/src/diff_normalize_keys.rs
-+++ b/rust/diff-wasm/src/diff_normalize_keys.rs
-@@ -22,3 +22,3 @@
- fn canonical_order<T>(mut keys: Vec<(JsString, T)>) -> impl Iterator<Item = T> {
--    keys.sort_by(|a, b| a.0.as_str().cmp(&b.0.as_str()));
-+    keys.sort_by(|a, b| a.0.units().cmp(b.0.units()));
-     keys.into_iter().map(|(_, key)| key)

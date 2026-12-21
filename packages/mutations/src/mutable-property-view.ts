@@ -4,7 +4,7 @@
 
 /** Mutable overlay over immutable or on-demand properties; changes apply on reads. */
 
-import { registerOverlayOrigin, trackEntityChanges, type EntityChangeTracker } from './overlay-change-tracker.js';
+import { batchOverlayChanges, registerOverlayOrigin, trackEntityChanges, type EntityChangeTracker } from './overlay-change-tracker.js';
 import { historyForEntity } from './indexed-mutation-history.js';
 import { recordIfRenamed } from './compound-recording.js';
 import { renamePropertyOnOwners } from './rename-owners.js';
@@ -14,7 +14,7 @@ import { readEntitySnapshot } from './entity-read-barrier.js';
 import { registerCooperativeOverlay } from './cooperative-overlay-access.js';
 import { PropertyValueType, QuantityType, type PropertyTable, type PropertySet, type Property, type QuantitySet } from '@ifc-lite/data';
 import { normalizeExtractedSets, predefinedSetRefusal } from './base-property-sets.js';
-import { refuseParameterValues } from './parameter-values-set.js';
+import { PARAMETER_VALUES_SET, refuseDerivedParameterValues } from './parameter-values-set.js';
 import { encodeNonFiniteNumbers, decodeNonFiniteNumbers } from './nonfinite-json.js';
 import type { IfcAttributeValue, PropertyValue, PropertyMutation, PropertyPath, EntityTypeMutation, Mutation, NewEntity, EffectiveChange } from './types.js';
 import { quantityKey, attributeKey, generateMutationId } from './types.js';
@@ -288,15 +288,15 @@ export class MutablePropertyView extends MutableOverlayState {
   getEntityAlias(overlayId: number): number | null { return this.entityAliases.get(overlayId) ?? null; }
   resolveBaseEntityId(entityId: number): number { return this.entityAliases.get(entityId) ?? entityId; }
   restoreNewEntity(entity: NewEntity): void {
-    this.withDeferredAllocatorNotification(() => {
+    this.withDeferredAllocatorNotification(() => batchOverlayChanges(this, () => {
       this.newEntities.set(entity.expressId, entity);
-      this.markOverlayChanged(entity.expressId);
       this.tombstones.delete(entity.expressId);
       this.forgottenCreatedEntities.delete(entity.expressId);
       if (entity.expressId > this.nextAllocatedId) this.nextAllocatedId = entity.expressId;
       unstashEntityOverlay(this.overlayContext(), entity.expressId);
       this.indexAttributeOverride(entity.expressId);
-    });
+      this.markOverlayChanged(entity.expressId); // listeners run once, after the entity is whole
+    }));
   }
   getTombstones(): Set<number> { return new Set(this.tombstones); }
   getAttributeMutationsForEntity(entityId: number): Array<{ name: string; value: string }> {
@@ -359,8 +359,8 @@ export class MutablePropertyView extends MutableOverlayState {
   }
   // --- Internal context adapter ---
   private refusePredefinedSet(entityId: number, psetName: string, action: string, propName?: string, preferOrdinary = false): void {
-    refuseParameterValues(psetName, action);
     const baseSets = this.getBasePropertiesForEntity(entityId);
+    refuseDerivedParameterValues(psetName, action, baseSets);
     const predefinedNames = this.predefinedSetNames?.(this.resolveBaseEntityId(entityId), entityId, this);
     if (!baseSets.some(set => set.predefined && set.name === psetName)
       && !predefinedNames?.includes(psetName)
@@ -379,6 +379,8 @@ export class MutablePropertyView extends MutableOverlayState {
       resolveBaseEntityId: id => this.resolveBaseEntityId(id),
       getBasePropertiesForEntity: id => this.getBasePropertiesForEntity(id),
       getBaseQuantitiesForEntity: id => this.getBaseQuantitiesForEntity(id),
+      refuseParameterValues: (id, name, action) => refuseDerivedParameterValues(name, action,
+        name === PARAMETER_VALUES_SET ? this.getBasePropertiesForEntity(id) : []),
       refusePredefinedSet: (id, p, a, prop, pref) => this.refusePredefinedSet(id, p, a, prop, pref),
       setPropertyMutation: (id, k, m, t?: readonly [string, string]) => this.setPropertyMutation(id, k, m, t),
       deletePropertyMutation: (id, k) => this.deletePropertyMutation(id, k),

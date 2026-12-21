@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "key": "apps/viewer/src/components/viewer/properties/MultiEntityPanel.tsx",
-  "mutation": "tests/evidence/viewer-multi-entity-panel/multi-entity-panel.oracle.patch",
-  "test": "apps/viewer/src/components/viewer/PropertiesPanel.part1.test.tsx",
-  "why": "Witnesses MultiEntityPanel rendering stacked selected entities through PropertiesPanel."
-}

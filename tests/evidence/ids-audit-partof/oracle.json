@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Disable empty candidate check in auditPartOfFacet so invalid partOf relations are not flagged and fail audit.test.ts (#13375).",
-  "key": "packages/ids/src/audit/ifc-schema/partof-audit.ts",
-  "mutation": "tests/evidence/ids-audit-partof/skip-invalid-relation.oracle.patch",
-  "test": "packages/ids/src/audit/audit.test.ts"
-}

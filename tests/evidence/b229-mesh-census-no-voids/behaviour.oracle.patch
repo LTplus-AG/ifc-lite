@@ -1,0 +1,11 @@
+--- a/rust/processing/examples/mesh_census/cli.rs
++++ b/rust/processing/examples/mesh_census/cli.rs
+@@ -18,7 +18,7 @@ pub(super) struct Cli {
+ impl Cli {
+     pub(super) fn request(&self) -> ProcessingRequest {
+         ProcessingRequest::full_pass()
+-            .opening_filter(if self.no_voids { ifc_lite_processing::OpeningFilterMode::IgnoreAll } else { ifc_lite_processing::OpeningFilterMode::Default })
++            .skip_voids(self.no_voids)
+             .ids(self.ids.clone().map(Arc::new))
+     }
+ }

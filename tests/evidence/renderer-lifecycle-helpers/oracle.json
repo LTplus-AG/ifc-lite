@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "key": "packages/renderer/src/renderer-lifecycle-helpers.ts",
-  "mutation": "tests/evidence/renderer-lifecycle-helpers/skip-picker-clear.oracle.patch",
-  "test": "packages/renderer/src/renderer-lifecycle-helpers.test.ts",
-  "why": "teardownRendererResources must clear PickingManager's reference to the destroyed picker so stray clicks cannot drive dead GPU resources (#1901)."
-}

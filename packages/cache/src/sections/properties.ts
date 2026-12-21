@@ -162,6 +162,8 @@ export function readProperties(reader: BufferReader, strings: StringTable): Prop
         propType,
         strings,
         (idx) => getPropertyValue(idx),
+        undefined,
+        unitId,
       );
     },
 

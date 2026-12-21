@@ -3,22 +3,23 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { patchDepthConvention, readPublishedRenderer } from '../depth-patch.mjs';
+import { readDepthConventionRenderer } from '../depth-patch.mjs';
+
+export const upstreamWebGPUDeviceHash = '980bfcb97ac68e21f4e2392a5618acd84a1b947e84c4296679f1bc24a44cdf4f';
 
 // Research only: reuse the upstream sorter, buffers, shaders and draw loop.
 // Fail closed above the experiment's budget; never silently approximate order.
 export function exactRunsPlugin(exact) {
   return { name: 'bounded-exact-source-runs-8564', enforce: 'pre', async load(id) {
-    if (id.replaceAll('\\', '/').endsWith('/webgpu/dist/adapter/webgpu-device.js')) {
-      const original = await readFile(id, 'utf8');
-      if (createHash('sha256').update(original).digest('hex') !== '16a5e6130a345a871d2f4c29374e40d76d4a1219b38cb13a6c13a8c9dc6712a9') throw new Error('Unqualified WebGPU device');
-      // Restricted offscreen borrowing backport; current upstream already owns this contract.
-      return { code: original.replace('this.handle = device;', 'this.handle = device; this.contractOwnsDevice = props.contractOwnsDevice !== false;')
-        .replace('this.handle.destroy();', 'if (this.contractOwnsDevice) this.handle.destroy();'), map: null };
+    const filePath = id.split('?', 1)[0];
+    if (filePath.replaceAll('\\', '/').endsWith('/core/dist/webgpu/adapter/webgpu-device.js')) {
+      const original = await readFile(filePath, 'utf8');
+      if (createHash('sha256').update(original).digest('hex') !== upstreamWebGPUDeviceHash) throw new Error('Unqualified WebGPU device');
+      // v10.0.6 natively supports `ownsHandle: false` on WebGPUDevice.
+      return { code: original, map: null };
     }
-    if (!id.replaceAll('\\', '/').endsWith('/splats/dist/splat-renderer.js')) return;
-    const original = await readPublishedRenderer(id);
-    let code = patchDepthConvention(original);
+    if (!filePath.replaceAll('\\', '/').endsWith('/engine/dist/splats/splat-renderer.js')) return;
+    let code = await readDepthConventionRenderer(filePath);
     // Upstream Model syncs attachment formats but not sample count. Reuse its
     // parameter path; no Gaussian shader change or new rasterizer is involved.
     code = code.replace("return this.device.type === 'webgpu'\n            ? this.drawWebGPUStorageRuns(renderPass)",

@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "key": "packages/renderer/src/scene-meshdata-registry.ts",
-  "mutation": "tests/evidence/renderer-scene-meshdata-registry/scene-meshdata-registry.oracle.patch",
-  "test": "packages/renderer/src/scene-meshdata-registry.test.ts",
-  "why": "Witnesses getMeshDataPiecesFromScene itemId filtering via Scene.getMeshDataPieces."
-}

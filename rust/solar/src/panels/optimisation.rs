@@ -6,14 +6,29 @@ use super::{analysed, fixed_placements, Faces, ModulePlacement, PanelSpec, Posit
 use super::search::{improve_small_layout, select};
 
 pub(super) const MAX_CANDIDATES: f64 = 100_000.0;
+// Admit offsets that miss the margin or far edge only by rounding.
+const RANGE_SLACK: f64 = 1e-9;
 
 use super::contact::{axis_grid, AxisGrid};
 use std::collections::HashSet;
 
+// Tolerate floating-point summation/division roundoff (e.g. (3 * 100.1) / 3)
+// when confirming a single-panel placement reaches the roof's peak yield.
+const PEAK_TOLERANCE: f64 = 1e-12;
+
+fn reaches_peak(energy: f64, peak: f64) -> bool {
+    peak.is_finite() && energy >= peak * (1.0 - PEAK_TOLERANCE)
+}
+
+enum AxisError {
+    CandidateBudget,
+    Other(String),
+}
+
 // Extend roof, AC coverage and pin edges by whole module strides, deduplicating repeated anchors.
 // Keep the original centred grid first for ties. All combinations still pass
 // through footprint, AC coverage, occupancy and candidate budget checks.
-fn offsets(
+fn offsets_checked(
     grid: &AxisGrid,
     cross_length: f64,
     face: &super::CandidateFace<'_>,
@@ -21,22 +36,25 @@ fn offsets(
     pinned: &[Position],
     axis: usize,
     work: &mut WorkBudget,
-) -> Result<Vec<f64>, String> {
+) -> Result<Vec<f64>, AxisError> {
     let surface = face.surface;
     let span = [surface.width, surface.height][axis];
     let length = grid.stride - spec.gap;
     let end = span - spec.margin - length;
-    work.spend(pinned.len())?;
-    work.spend(surface.triangles.len() / 2)?;
-    work.spend(surface.values.ac.as_ref().map_or(0, Vec::len))?;
+    work.spend(pinned.len()).map_err(AxisError::Other)?;
+    work.spend(surface.triangles.len() / 2)
+        .map_err(AxisError::Other)?;
+    work.spend(surface.values.ac.as_ref().map_or(0, Vec::len))
+        .map_err(AxisError::Other)?;
+    let in_range = |x: f64| x >= spec.margin - RANGE_SLACK && x <= end + RANGE_SLACK;
     let mut seen = HashSet::new();
     let mut values = Vec::new();
-    let mut add = |x: f64| -> Result<(), String> {
-        work.spend(1)?;
-        if x >= spec.margin - 1e-9 && x <= end + 1e-9 && seen.insert(x.to_bits()) {
+    let mut add = |x: f64| -> Result<(), AxisError> {
+        work.spend(1).map_err(AxisError::Other)?;
+        if in_range(x) && seen.insert(x.to_bits()) {
             values.push(x);
             if values.len() > MAX_CANDIDATES as usize {
-                return Err("Solar panel layout exceeds its candidate budget".into());
+                return Err(AxisError::CandidateBudget);
             }
         }
         Ok(())
@@ -50,13 +68,13 @@ fn offsets(
     // the bounding box fits an even number of modules along this axis.
     add((span - length) / 2.)?;
     let mut anchors = HashSet::new();
-    let mut extend = |start: f64, sign: f64, count: f64| -> Result<(), String> {
+    let mut extend = |start: f64, sign: f64, count: f64| -> Result<(), AxisError> {
         if !anchors.insert((start.to_bits(), sign.to_bits(), count.to_bits())) {
             return Ok(());
         }
         for i in 0..count as usize {
             let x = start + sign * i as f64 * grid.stride;
-            if x < spec.margin - 1e-9 || x > end + 1e-9 {
+            if !in_range(x) {
                 break;
             }
             add(x)?;
@@ -125,6 +143,23 @@ fn offsets(
     Ok(values)
 }
 
+/// Returns `Ok(None)` on per-axis candidate overflow while propagating work-budget errors.
+fn offsets(
+    grid: &AxisGrid,
+    cross_length: f64,
+    face: &super::CandidateFace<'_>,
+    spec: &PanelSpec,
+    pinned: &[Position],
+    axis: usize,
+    work: &mut WorkBudget,
+) -> Result<Option<Vec<f64>>, String> {
+    match offsets_checked(grid, cross_length, face, spec, pinned, axis, work) {
+        Ok(values) => Ok(Some(values)),
+        Err(AxisError::CandidateBudget) => Ok(None),
+        Err(AxisError::Other(err)) => Err(err),
+    }
+}
+
 fn collect_candidates(
     faces: &mut Faces<'_>,
     orientations: &[(f64, f64)],
@@ -139,29 +174,22 @@ fn collect_candidates(
         let Some(ac) = &surface.values.ac else { continue };
         // One unpinned module cannot beat the highest cell on this roof.
         // Keep comparing other roofs, and never prune competing packings.
-        let peak = if spec.count == 1. {
+        let peak = if spec.count == 1. && pinned.is_empty() {
             work.spend(ac.len())?;
             ac.iter().flatten().copied().fold(0., f64::max) * (spec.watts / super::REFERENCE_WATTS)
         } else { f64::INFINITY };
         let face = analysed(&mut faces.cache, surface, work)?;
+        let mut exceeded = false;
         for &(width, height) in orientations {
             let x = axis_grid(surface.width, width, spec);
             let y = axis_grid(surface.height, height, spec);
             if x.count == 0.0 || y.count == 0.0 {
                 continue;
             }
-            if x.count * y.count > MAX_CANDIDATES {
-                return Err("Solar panel layout exceeds its candidate budget".into());
-            }
-            let xs = offsets(&x, height, face, spec, pinned, 0, work)?;
-            let ys = offsets(&y, width, face, spec, pinned, 1, work)?;
-            generated += xs.len() as f64 * ys.len() as f64;
-            if generated > MAX_CANDIDATES {
-                return Err("Solar panel layout exceeds its candidate budget".into());
-            }
             let mut try_position = |x, y, work: &mut WorkBudget| -> Result<bool, String> {
-                let position = Position {
-                    key: surface.key.clone(),
+                // Most attempts miss the footprint; name the roof only on acceptance.
+                let mut position = Position {
+                    key: String::new(),
                     x,
                     y,
                     width,
@@ -170,12 +198,62 @@ fn collect_candidates(
                 let bounds = position.bounds();
                 if face.footprint.contains(bounds, spec.margin, work)? {
                     if let Some(energy) = face.energy(bounds, spec, work)? {
+                        position.key.clone_from(&surface.key);
                         candidates.push(ModulePlacement { position, energy });
-                        return Ok(energy >= peak);
+                        return Ok(reaches_peak(energy, peak));
                     }
                 }
                 Ok(false)
             };
+            let probe_origins = |generated: &mut f64,
+                                 try_position: &mut dyn FnMut(f64, f64, &mut WorkBudget) -> Result<bool, String>,
+                                 work: &mut WorkBudget|
+             -> Result<bool, String> {
+                // One unpinned module that reaches this roof's peak cannot be
+                // beaten here, so probe only the grid origins (at most nine).
+                if spec.count == 1. && pinned.is_empty() {
+                    for &left in &x.starts {
+                        for &bottom in &y.starts {
+                            *generated += 1.;
+                            if *generated > MAX_CANDIDATES {
+                                return Err("Solar panel layout exceeds its candidate budget".into());
+                            }
+                            if try_position(left, bottom, work)? {
+                                return Ok(true);
+                            }
+                        }
+                    }
+                }
+                Ok(false)
+            };
+            if !(x.count * y.count <= MAX_CANDIDATES - generated) {
+                if probe_origins(&mut generated, &mut try_position, work)? {
+                    continue 'roofs;
+                }
+                exceeded = true;
+                continue;
+            }
+            let xs = offsets(&x, height, face, spec, pinned, 0, work)?;
+            let ys = match xs.as_ref() {
+                Some(_) => offsets(&y, width, face, spec, pinned, 1, work)?,
+                None => None,
+            };
+            let (Some(xs), Some(ys)) = (xs, ys) else {
+                if probe_origins(&mut generated, &mut try_position, work)? {
+                    continue 'roofs;
+                }
+                exceeded = true;
+                continue;
+            };
+            let expansion = xs.len() as f64 * ys.len() as f64;
+            if !(expansion <= MAX_CANDIDATES - generated) {
+                if probe_origins(&mut generated, &mut try_position, work)? {
+                    continue 'roofs;
+                }
+                exceeded = true;
+                continue;
+            }
+            generated += expansion;
             for &x in &xs {
                 for &y in &ys {
                     if try_position(x, y, work)? { continue 'roofs; }
@@ -192,6 +270,9 @@ fn collect_candidates(
                 }
                 if try_position(x, y, work)? { continue 'roofs; }
             }
+        }
+        if exceeded {
+            return Err("Solar panel layout exceeds its candidate budget".into());
         }
     }
     Ok(candidates)
@@ -250,17 +331,18 @@ pub(super) fn optimise(
     // Keep each roof together, starting with the best available yield.
     let mut peaks = std::collections::HashMap::new();
     for panel in &candidates {
-        peaks
-            .entry(panel.position.key.clone())
-            .or_insert(panel.energy);
+        peaks.entry(panel.position.key.as_str()).or_insert(panel.energy);
     }
-    candidates.sort_by(|a, b| {
-        peaks[&b.position.key]
-            .total_cmp(&peaks[&a.position.key])
+    let peak: Vec<f64> = candidates.iter().map(|p| peaks[p.position.key.as_str()]).collect();
+    let mut ranked: Vec<_> = peak.into_iter().zip(candidates.drain(..)).collect();
+    ranked.sort_by(|(peak_a, a), (peak_b, b)| {
+        peak_b
+            .total_cmp(peak_a)
             .then(a.position.key.cmp(&b.position.key))
             .then(a.position.y.total_cmp(&b.position.y))
             .then(a.position.x.total_cmp(&b.position.x))
     });
+    candidates.extend(ranked.into_iter().map(|(_, panel)| panel));
     let packed = select(&fixed, &candidates, orientations, spec, work)?;
     if packed.len() > best.len() || (packed.len() == best.len() && energy(&packed) > energy(&best))
     {

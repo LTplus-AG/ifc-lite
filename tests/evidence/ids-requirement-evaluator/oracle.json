@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Disable minimum-cardinality check in requirement-evaluator.ts so under-minimum specifications falsely pass and fail validator.test.ts (#13375).",
-  "key": "packages/ids/src/validation/requirement-evaluator.ts",
-  "mutation": "tests/evidence/ids-requirement-evaluator/skip-cardinality-min-check.oracle.patch",
-  "test": "packages/ids/src/validation/validator.test.ts"
-}

@@ -1,0 +1,11 @@
+--- a/rust/city-model/src/parse.rs
++++ b/rust/city-model/src/parse.rs
+@@ -110,7 +110,7 @@
+     let mut vertices = Vec::with_capacity(raw.len());
+     for vertex in raw {
+         let p = triple(vertex)?;
+-        let transformed = std::array::from_fn(|k| p[k] + translate[k]);
++        let transformed = std::array::from_fn(|k| p[k] * scale[k] + translate[k]);
+         if transformed.iter().any(|v| !v.is_finite()) {
+             return Err(invalid("transform overflow"));
+         }

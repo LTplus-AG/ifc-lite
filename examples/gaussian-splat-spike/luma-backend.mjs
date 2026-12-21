@@ -1,8 +1,8 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
-import { webgpuAdapter } from '@luma.gl/webgpu';
-import { SplatRenderer, makeGPUSplatData } from '@luma.gl/splats';
+import { webgpuAdapter } from '@luma.gl/core/webgpu';
+import { SplatRenderer, makeGPUSplatData } from '@luma.gl/engine/splats';
 import { MathUtils } from '../../packages/renderer/src/math.ts';
 import { RelativeToEyeFrame } from '../../packages/renderer/src/relative-to-eye.ts';
 import { PointCloudRenderer } from '../../packages/renderer/src/pointcloud/point-cloud-renderer.ts';

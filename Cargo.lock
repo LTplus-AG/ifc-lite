@@ -1654,6 +1654,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "ifc-lite-city-model"
+version = "35.1.0"
+dependencies = [
+ "ifc-lite-geometry",
+ "nalgebra",
+ "quick-xml",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "ifc-lite-clash"
 version = "35.1.0"
 
@@ -1665,6 +1677,20 @@ dependencies = [
  "nalgebra",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "ifc-lite-context"
+version = "35.1.0"
+dependencies = [
+ "hex",
+ "ifc-lite-geometry",
+ "ifc-lite-landxml",
+ "ifc-lite-testkit",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "wasm-bindgen",
 ]
 
 [[package]]
@@ -1951,6 +1977,7 @@ name = "ifc-lite-wasm"
 version = "35.1.0"
 dependencies = [
  "console_error_panic_hook",
+ "ifc-lite-city-model",
  "ifc-lite-clash",
  "ifc-lite-core",
  "ifc-lite-export",
@@ -2851,6 +2878,7 @@ version = "0.42.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "41b1177fdf999d2321d3fb46ff47159d9c1fb9ad66a4879f8c50a0b504615e9b"
 dependencies = [
+ "encoding_rs",
  "memchr",
 ]
 

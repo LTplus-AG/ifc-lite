@@ -85,6 +85,8 @@ export function sameArray(a: ArrayLike<number>, b: ArrayLike<number>): boolean {
 export class DrawGroups {
   private readonly groups: PoolGroup[] = [];
   private readonly byHash = new Map<number, number[]>();
+  private readonly memberIndex: (Map<number, number> | undefined)[] = [];
+  private readonly duplicateSlotGroups = new Set<number>();
 
   get length(): number { return this.groups.length; }
   at(g: number): PoolGroup | undefined { return this.groups[g]; }
@@ -106,12 +108,18 @@ export class DrawGroups {
     if (group < 0) {
       group = this.groups.length;
       this.groups.push({ hash2, floats: geometry.positions.length, released: false, members: [], indexCount: geometry.indexCount, base: 0, capacity: 0 });
+      this.memberIndex.push(new Map());
       const list = this.byHash.get(hash);
       if (list) list.push(group); else this.byHash.set(hash, [group]);
     }
     // One base mesh per group: a joiner draws (and is drawn) with the first member's buffers, so its own copy can go.
-    const first = this.groups[group]!.members[0];
-    this.groups[group]!.members.push({ slot, vertexBuffer: first?.vertexBuffer ?? geometry.vertexBuffer, indexBuffer: first?.indexBuffer ?? geometry.indexBuffer, positions: geometry.positions, normals: geometry.normals, indices: geometry.indices, count });
+    const members = this.groups[group]!.members;
+    const first = members[0];
+    let idxMap = this.memberIndex[group];
+    if (!idxMap) { idxMap = new Map(); this.memberIndex[group] = idxMap; }
+    if (idxMap.has(slot)) this.duplicateSlotGroups.add(group);
+    idxMap.set(slot, members.length);
+    members.push({ slot, vertexBuffer: first?.vertexBuffer ?? geometry.vertexBuffer, indexBuffer: first?.indexBuffer ?? geometry.indexBuffer, positions: geometry.positions, normals: geometry.normals, indices: geometry.indices, count });
     return group;
   }
 
@@ -124,8 +132,42 @@ export class DrawGroups {
   /** Drop `slot` from `group`; true when no member is left (the shared base mesh is then free to destroy). */
   leave(group: number, slot: number): boolean {
     const g = this.groups[group];
-    if (g) g.members = g.members.filter((m) => m.slot !== slot);
-    return !g || g.members.length === 0;
+    if (!g) return true;
+    const idxMap = this.memberIndex[group];
+    if (!idxMap) return g.members.length === 0;
+    if (this.duplicateSlotGroups.has(group)) {
+      g.members = g.members.filter((m) => m.slot !== slot);
+      if (g.members.length === 0) {
+        this.memberIndex[group] = undefined;
+        this.duplicateSlotGroups.delete(group);
+        return true;
+      }
+      idxMap.clear();
+      let hasDuplicates = false;
+      for (let i = 0; i < g.members.length; i++) {
+        const s = g.members[i]!.slot;
+        if (idxMap.has(s)) hasDuplicates = true;
+        idxMap.set(s, i);
+      }
+      if (!hasDuplicates) this.duplicateSlotGroups.delete(group);
+      return false;
+    }
+    const idx = idxMap.get(slot);
+    if (idx !== undefined && g.members[idx]?.slot === slot) {
+      idxMap.delete(slot);
+      const lastIdx = g.members.length - 1;
+      if (idx !== lastIdx) {
+        const moved = g.members[lastIdx]!;
+        g.members[idx] = moved;
+        idxMap.set(moved.slot, idx);
+      }
+      g.members.pop();
+    }
+    if (g.members.length === 0) {
+      this.memberIndex[group] = undefined;
+      return true;
+    }
+    return false;
   }
 
   /**
@@ -146,7 +188,7 @@ export class DrawGroups {
     return args;
   }
 
-  clear(): void { this.groups.length = 0; this.byHash.clear(); }
+  clear(): void { this.groups.length = 0; this.byHash.clear(); this.memberIndex.length = 0; this.duplicateSlotGroups.clear(); }
 }
 
 /** Override colours, rgba per entry; entry 0 means "the record's own colour". */

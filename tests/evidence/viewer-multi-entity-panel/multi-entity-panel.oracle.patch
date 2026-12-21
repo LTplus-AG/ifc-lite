@@ -1,9 +1,0 @@
---- a/apps/viewer/src/components/viewer/properties/MultiEntityPanel.tsx
-+++ b/apps/viewer/src/components/viewer/properties/MultiEntityPanel.tsx
-@@ -53,5 +53,5 @@ export function MultiEntityPanel({
-       <ScrollArea className="flex-1">
-         <div className="divide-y divide-border">
--          {([] as EntityRef[]).map((entityRef) => (
-+          {entities.map((entityRef) => (
-             <EntityDataSection
-               key={`${entityRef.modelId}-${entityRef.expressId}`}

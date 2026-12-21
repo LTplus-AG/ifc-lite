@@ -15,8 +15,13 @@ export type AlignableGeometry = NonNullable<FederatedModel['geometryResult']>;
 export function capturePreAlignment(geometry: AlignableGeometry): PreAlignmentSnapshot {
   // `coordinateInfo` is nested; a shallow copy would let an in-place frame
   // update rewrite the baseline and make the next restore a no-op.
+  const { displayOnlyMeshes } = geometry;
+  const displayOnly = displayOnlyMeshes?.length ? capturePreAlignment({
+    ...geometry, meshes: displayOnlyMeshes, displayOnlyMeshes: undefined, pointClouds: undefined,
+  }) : undefined;
   return growPreAlignment(
     {
+      ...(displayOnly ? { displayOnly } : {}),
       positions: [],
       normals: [],
       origins: [],
@@ -38,6 +43,9 @@ export function restorePreAlignment(
   geometry: AlignableGeometry,
   snapshot: PreAlignmentSnapshot,
 ): void {
+  if (snapshot.displayOnly && geometry.displayOnlyMeshes?.length) restorePreAlignment({
+    ...geometry, meshes: geometry.displayOnlyMeshes, displayOnlyMeshes: undefined, pointClouds: undefined,
+  }, snapshot.displayOnly);
   const meshes = geometry.meshes;
   const restoreCount = Math.min(meshes.length, snapshot.positions.length);
   for (let i = 0; i < restoreCount; i += 1) {

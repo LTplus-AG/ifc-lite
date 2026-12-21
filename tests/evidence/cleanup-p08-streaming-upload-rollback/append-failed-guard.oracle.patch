@@ -1,0 +1,9 @@
+--- a/apps/viewer/src/components/viewer/streamingMeshUpload.ts
++++ b/apps/viewer/src/components/viewer/streamingMeshUpload.ts
+@@ -158,5 +158,5 @@
+ 
+-  if (true || !appendFailed) {
++  if (!appendFailed) {
+     lastGeometryLengthRef.current = currentLength;
+     if (!isStreaming) completeAfterReleasedReplays(() => scene.setTriangleCountReplayComplete?.(true));
+   }

@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Without normalizing an absent native field to null, a georeference edit that correctly expected an unset field is refused as stale.",
-  "key": "apps/viewer/src/lib/agent-tools/operations/georef-edit-fields.ts",
-  "mutation": "tests/evidence/viewer-georef-edit-fields/absent-field.oracle.patch",
-  "test": "apps/viewer/src/lib/agent-tools/operations/georef-edit-fields.test.ts"
-}

@@ -8,8 +8,10 @@ use super::{
 };
 use ifc_lite_processing::AnalyticQuantitySources;
 
-/// A source-derived post-cut expectation. Missing prism/bbox means unsupported,
-/// never zero. Nominal bounds remain available for nonparallel/oblique prisms.
+/// A source-derived post-cut expectation. Nominal bounds are always present. A cut that
+/// the parallel-prism integral refuses (an oblique or crossing cutter) still gets a
+/// `result_volume` from the section net when every cutter is a single-loop extrusion;
+/// `None` means neither models it (unsupported, never zero), as does a missing bbox.
 #[derive(Clone, Debug)]
 pub struct OpeningExpectation {
     pub nominal_host_volume: f64,
@@ -29,7 +31,10 @@ pub fn expected(
     let cutter_volume = cutters
         .iter()
         .try_fold(0., |v, id| Some(v + nominal(sources, *id)?.0))?;
-    if !host_volume.is_finite() || !cutter_volume.is_finite() {
+    // Finite sources can still sum past f64 (a 1e308 placement plus a 1e308 depth): an
+    // infinite bound is no expectation.
+    if !host_volume.is_finite() || !cutter_volume.is_finite()
+        || host_bbox.is_some_and(|b| b.iter().any(|v| !v.is_finite())) {
         return None;
     }
     // Parallel prisms integrate exactly; any other extrusion cutters go through section_net.
@@ -85,7 +90,7 @@ pub fn prism_result_volume(
         .instances
         .get(&host)?
         .first()?;
-    let basis = Basis::new(&prism::profile_frame(sources, first)?)?;
+    let basis = Basis::for_instance(sources, first)?;
     let hosts = prism::prisms(sources, host, &basis)?;
     let mut cuts = Vec::new();
     for id in cutters {
@@ -123,10 +128,12 @@ pub(super) fn cut_prisms_volume(hosts: Vec<prism::Prism>, cuts: Vec<(prism::Pris
             })
             .sum::<f64>();
         for band in bands.windows(2) {
-            let middle = (band[0] + band[1]) / 2.;
+            // Every interior cutter cap is a band boundary. A cutter covers
+            // the whole band or none of it, even when no f64 lies between
+            // the endpoints and a midpoint would round onto a cap.
             let active: Vec<_> = cuts
                 .iter()
-                .filter(|(c, _)| c.low < middle && c.high > middle)
+                .filter(|(c, _)| c.low <= band[0] && c.high >= band[1])
                 .collect();
             let mut removed = 0.;
             for mask in 1usize..(1 << active.len()) {

@@ -1,0 +1,11 @@
+--- a/rust/processing/examples/csg_scaling_bench/sweep.rs
++++ b/rust/processing/examples/csg_scaling_bench/sweep.rs
+@@ -14,7 +14,7 @@ pub(super) fn iterations(raw: Option<&str>) -> Result<usize, String> {
+     raw.trim()
+         .parse()
+         .ok()
+-        .filter(|&n: &usize| n < usize::MAX)
++        .filter(|&n: &usize| n >= 1)
+         .ok_or_else(|| format!("CSG_BENCH_ITERS must be a positive integer, got {raw:?}"))
+ }
+ 

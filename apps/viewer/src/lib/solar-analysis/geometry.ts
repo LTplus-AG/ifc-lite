@@ -96,7 +96,9 @@ function copyTriangles(parts: MeshData[], checkCurrent: () => void): Float32Arra
 /** Snapshot placed geometry independent of renderer visibility and section controls. */
 export async function collectSources(selected: number[], signal: AbortSignal, modelIds?: string[]): Promise<Source[]> {
   const state = useViewerStore.getState();
-  const wanted = new Set(modelIds ?? state.models.keys());
+  const wanted = new Set(
+    modelIds ?? [...state.models.keys()].filter(id => !state.siteContextModels.has(id)),
+  );
   const selectedIds = new Set(selected);
   const byModel = new Map<string, number[]>();
   for (const id of selectedIds) {

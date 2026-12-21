@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Off-by-one leafLevel in toScheduleRows omits every schedule row and fails engine.test.ts.",
-  "key": "packages/lists/src/grouping.ts",
-  "mutation": "tests/evidence/lists-grouping/wrong-leaf-level.oracle.patch",
-  "test": "packages/lists/src/engine.test.ts"
-}

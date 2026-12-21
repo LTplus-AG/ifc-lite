@@ -1,0 +1,11 @@
+--- a/rust/processing/examples/dm_peak/cli.rs
++++ b/rust/processing/examples/dm_peak/cli.rs
+@@ -45,7 +45,7 @@ pub(super) fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Parse
+             "--entities" => {
+                 let value = args
+                     .next()
+-                    .ok_or("dm_peak: --entities needs all|rooted|both")?;
++                    .ok_or("dm_peak: --entities needs all|rooted|rooted-postfilter|both")?;
+                 variants = entity_variants(&value)
+                     .ok_or_else(|| format!("dm_peak: unknown --entities {value:?}"))?;
+             }

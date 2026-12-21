@@ -71,6 +71,8 @@ describe('parameter values as properties (ifcx-param#34)', () => {
       [value('length')]: 2, [value('angle')]: 1.5, [value('area')]: 0.25, [value('volume')]: 0.5,
       [value('mass')]: 3, [value('motor')]: 40, [value('drop')]: 5,
     }))));
+    // #14287 The viewer uses the generated set identity to distinguish a same-name user set.
+    assert.equal(sets(r, 'type').find(s => s.name === SET)?.globalId, SET);
     const read = params(r, 'type');
     assert.deepEqual(Object.fromEntries(Object.entries(read).map(([k, p]) => [k, [p.value, p.type, p.dataType]])), {
       length: [2, PropertyValueType.Real, 'IFCLENGTHMEASURE'],
@@ -123,6 +125,24 @@ describe('parameter values as properties (ifcx-param#34)', () => {
     for (const options of [{ embed: false }, { ref: forged }]) {
       const read = params(await parseIfcx(buffer(file(scene({ [value('length')]: 2 }, {}, options)))), 'type');
       assert.deepEqual([read.length.value, read.length.type, read.length.dataType], [2, PropertyValueType.Real, undefined]);
+    }
+  });
+
+  it('#14287 preserves stored values without typing them from misplaced or noncanonical definitions', async () => {
+    const noncanonical = ' ' + DEFINITION;
+    const digest = `sha256-${createHash('sha256').update(noncanonical).digest('hex')}`;
+    const misplaced = scene({ [value('length')]: 2 }, {}, { embed: false });
+    misplaced.push({ path: 'orphan', attributes: { 'ifcxparam::definition': DEFINITION } });
+    const invalid = scene({ [value('length')]: 2 }, {}, { embed: false, ref: { ...REF, digest } });
+    invalid[0].children = { ...invalid[0].children, [`definition:${digest.slice(7)}`]: 'doc' };
+    invalid.push({ path: 'doc', attributes: { 'ifcxparam::definition': noncanonical } });
+    for (const nodes of [misplaced, invalid]) {
+      const source = buffer(file(nodes));
+      const layer = { name: 'valves.ifcx', buffer: source };
+      for (const model of [await parseIfcx(source), await parseFederatedIfcx([layer])]) {
+        const { length } = params(model, 'valve');
+        assert.deepEqual([length.value, length.type, length.dataType], [2, PropertyValueType.Real, undefined]);
+      }
     }
   });
 

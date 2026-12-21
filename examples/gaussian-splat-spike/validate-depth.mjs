@@ -12,17 +12,18 @@ import { depthPatchPlugin, publishedRendererHash, upstreamCommit } from './depth
 const root = fileURLToPath(new URL('.', import.meta.url));
 const output = resolve(process.env.SPLAT_SPIKE_EVIDENCE ?? '/tmp/ifc-splat-8140-depth');
 await mkdir(output, { recursive: true });
-const evidence = { mode: 'SwiftShader correctness only', version: '9.4.2', publishedRendererHash,
+const evidence = { mode: 'SwiftShader correctness only', version: '10.0.6', publishedRendererHash,
   proposalTarget: upstreamCommit, runs: [] };
 let browser;
 try {
-  browser = await chromium.launch({ channel: 'chrome', headless: true, args: [
+  browser = await chromium.launch({ headless: true, args: [
     '--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-vulkan=swiftshader', '--use-angle=swiftshader',
     '--disable-vulkan-surface', '--ignore-gpu-blocklist', '--enable-gpu',
   ] });
   for (const patched of [false, true]) {
-    const server = await createServer({ root, configFile: false, plugins: [depthPatchPlugin(patched)],
-      optimizeDeps: { noDiscovery: true, include: [] },
+    const plugin = depthPatchPlugin(patched);
+    const server = await createServer({ root, configFile: false, plugins: [plugin],
+      optimizeDeps: { noDiscovery: true, include: ['@luma.gl/engine > @luma.gl/graph > @math.gl/geometry > cdt2d'] },
       server: { host: '127.0.0.1', port: 0, fs: { allow: [resolve(root, '../..')] } } });
     let page;
     try {
@@ -37,6 +38,7 @@ try {
       assert.equal(witness.error, undefined);
       assert.deepEqual(errors, []);
       assert.deepEqual(witness.result.errors, []);
+      assert.deepEqual([...plugin.loaded].sort(), ['renderer', 'shaders'], 'depthPatchPlugin must intercept both splat-renderer.js and splat-shaders.js');
       assert.equal(witness.result.results.length, 14);
       for (const row of witness.result.results) {
         const [red, green, blue, alpha] = row.centerPixel;

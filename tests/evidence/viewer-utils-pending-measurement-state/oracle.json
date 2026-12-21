@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Require two entries in a list-kind measurement field before hasPendingMeasurementState (pendingMeasurementState.ts) reports pending, so a single finished measurement never triggers reprojection and fails viewportUtils.pendingMeasurements.test.ts.",
-  "key": "apps/viewer/src/utils/pendingMeasurementState.ts",
-  "mutation": "tests/evidence/viewer-utils-pending-measurement-state/require-two-list-entries.oracle.patch",
-  "test": "apps/viewer/src/utils/viewportUtils.pendingMeasurements.test.ts"
-}

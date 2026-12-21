@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Drop the mutation gate from setQuantity so a viewer-role quantity write commits locally and mutationSlice.collab-gate.test.ts fails (#13379 mutationSlice split, layer 3).",
-  "key": "apps/viewer/src/store/slices/mutationSlice.dataActions.ts",
-  "mutation": "tests/evidence/cleanup-p07-mutation-slice-data/quantity-gate.oracle.patch",
-  "test": "apps/viewer/src/store/slices/mutationSlice.collab-gate.test.ts"
-}

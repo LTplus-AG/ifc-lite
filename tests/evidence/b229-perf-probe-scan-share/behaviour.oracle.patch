@@ -1,0 +1,11 @@
+--- a/rust/processing/examples/perf_probe/summary.rs
++++ b/rust/processing/examples/perf_probe/summary.rs
+@@ -18,7 +18,7 @@ pub(super) fn pct(part: f64, whole: f64) -> f64 {
+ /// The isolated index scan as a share of the kept run's total. Fractional, so
+ /// a sub-millisecond scan does not read as 0%.
+ pub(super) fn index_scan_share(index_ms: f64, stats: &ProcessingStats) -> f64 {
+-    pct((index_ms as u64) as f64, stats.total_time_ms.max(1) as f64)
++    pct(index_ms, stats.total_time_ms.max(1) as f64)
+ }
+ 
+ /// What the run's last step prints on stdout, and why it fails (exit 1).

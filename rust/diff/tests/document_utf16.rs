@@ -42,3 +42,40 @@ fn issue_8042_default_string_has_the_same_identity_and_scalar_view_as_empty() {
     let set: HashSet<_> = [default, empty].into_iter().collect();
     assert_eq!(set.len(), 1);
 }
+
+/// A value serialized under the reserved newtype name, as `JsString` does.
+struct Tagged<T>(T);
+impl<T: serde::Serialize> serde::Serialize for Tagged<T> {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_newtype_struct("ifc-lite::JsString", &self.0)
+    }
+}
+/// A one-entry map keyed by `K`, so the key serializer sees the tag too.
+struct Keyed<K>(K);
+impl<K: serde::Serialize> serde::Serialize for Keyed<K> {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> { s.collect_map([(&self.0, 1)]) }
+}
+
+#[test]
+fn issue_8042_reserved_string_tag_rejects_invalid_code_unit_arrays() {
+    // Valid units decode losslessly, as a value and as a map key.
+    let units = [0xd800, 0x61, 0xffff, 0];
+    let expected = JsString::from_units(units.to_vec());
+    assert_eq!(to_document(Tagged(units)).unwrap(), Value::String(expected.clone()));
+    assert_eq!(to_document(Keyed(Tagged(units))).unwrap(),
+        Value::Object(vec![(expected, Value::Number(1.0))]));
+    // Out-of-range, fractional and non-finite units never wrap or truncate.
+    for bad in [vec![65536.0], vec![-1.0], vec![0.5], vec![f64::NAN], vec![f64::INFINITY], vec![0x61 as f64, 70000.0]] {
+        assert!(to_document(Tagged(&bad)).is_err(), "{bad:?}");
+        assert!(to_document(Keyed(Tagged(&bad))).is_err(), "key {bad:?}");
+    }
+    // Elements that are not numbers, and payloads that are not arrays.
+    assert!(to_document(Tagged(["a"])).is_err());
+    assert!(to_document(Tagged([[1]])).is_err());
+    assert!(to_document(Tagged(97)).is_err());
+    assert!(to_document(Keyed(Tagged(97))).is_err());
+    // Decoding the tag accepts only a string document, never a unit array or number.
+    for doc in [Value::Array(vec![Value::Number(97.0)]), Value::Number(97.0), Value::Null] {
+        assert!(from_document::<JsString>(doc.clone()).is_err(), "{doc:?}");
+    }
+}

@@ -57,6 +57,7 @@ import { filterHiddenRefsFromRelationshipLine } from './reference-collector.js';
 import { narrowNonRelPositionalRefLists } from './nonrel-positional-ref-narrowing.js';
 import { STYLE_RESCUE_TYPES } from './style-closure.js';
 import { getNonRelRefListTypes } from './nonrel-ref-list-types.js';
+import { isTypeClass, narrowTypeOwnedPsetLine } from './type-owned-psets.js';
 import { styleEntityWithheldWarning } from './step-export-types.js';
 import { applySourceLineMutationsReported } from './step-attribute-mutations.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
@@ -313,6 +314,11 @@ export function writeSourceEntityLines(
           effectiveRelType,
           pass.sourceSchema,
         );
+      } else if (mayNameOmittedRefs && isTypeClass(effectiveRelType)) {
+        // Canonical owner (`type-owned-psets.ts`): narrow omitted `HasPropertySets`
+        // members (subset exclusions, deletions, truncated walks) to survivors or `$`,
+        // leaving already-redacted `$` slots and effective overlay edits intact.
+        nextEntityText = narrowTypeOwnedPsetLine(nextEntityText, isOmittedFromOutput);
       }
 
       if (pass.filterRetypedAssignment && effectiveRelType === 'IFCRELDEFINESBYTYPE') {

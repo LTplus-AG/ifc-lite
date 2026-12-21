@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "scan_triangle_pairs must retain the smallest triangle-pair distance rather than inverting the comparison, or clearance/touch verdicts in kernel_tests.rs fail (#13374).",
-  "key": "rust/clash/src/narrow_scan.rs",
-  "mutation": "tests/evidence/cleanup-p02-clash-narrow/min-distance-order.oracle.patch",
-  "test": "rust/clash/src/kernel_tests.rs"
-}

@@ -4,12 +4,15 @@
 
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Input } from '@/components/ui/input';
 import { useTranslation } from '@/i18n';
 import type { Building, ContextSettings, ContextView, Snapshot } from '@/lib/solar-analysis/surroundings-types';
 import type { Site } from '@/lib/solar-analysis/types';
 import { ContextReviewMap } from './ContextReviewMap';
 
-const field = 'min-w-0 rounded border bg-background px-2 py-1';
+/** `Input` brings a fixed height, a larger type size and a shadow; this compact field keeps none of them. */
+const inputField = 'h-auto min-w-0 rounded border bg-background px-2 py-1 text-xs shadow-none';
 
 function HorizonProfile({ horizon, observerHeight }: Pick<ContextView, 'horizon' | 'observerHeight'>) {
   const { t, locale } = useTranslation();
@@ -63,7 +66,7 @@ function BuildingRow({ building, excluded, override, setExcluded, setHeight }: {
       </span>
     </div>
     <label className="flex w-fit items-center gap-1.5">
-      <input type="checkbox" checked={excluded} onChange={event => setExcluded(event.currentTarget.checked)}
+      <Checkbox checked={excluded} onCheckedChange={setExcluded}
         aria-label={t('solarAnalysis.reviewExcludeBuilding', { name: building.name })} />
       {t('solarAnalysis.reviewExclude')}
     </label>
@@ -73,9 +76,9 @@ function BuildingRow({ building, excluded, override, setExcluded, setHeight }: {
       const value = Number(input);
       if (Number.isFinite(value) && value > 0 && value <= 10_000 && value !== height) setHeight(value);
     }}>
-      <input aria-label={t('solarAnalysis.reviewBuildingHeight', { name: building.name })}
+      <Input aria-label={t('solarAnalysis.reviewBuildingHeight', { name: building.name })}
         title={t('solarAnalysis.height')} type="number" name="height" defaultValue={height}
-        required step="any" min={Number.MIN_VALUE} max={10_000} className={`${field} w-20`} />
+        required step="any" min={Number.MIN_VALUE} max={10_000} className={`${inputField} w-20`} />
       <span>{t('solarAnalysis.metreUnit')}</span>
       <Button size="sm" variant="outline" type="submit" className="h-7 px-2 text-xs"
         aria-label={t('solarAnalysis.reviewApplyHeight', { name: building.name })}>{t('solarAnalysis.apply')}</Button>
@@ -112,7 +115,7 @@ export function ContextReview({ view, snapshot, site, revise }: {
         duplicates: duplicates.toLocaleString(locale),
         excluded: excluded.size.toLocaleString(locale),
       })}</output>
-      <input type="search" className={`${field} w-full`} value={query} onChange={event => {setPage(0);setQuery(event.currentTarget.value);}}
+      <Input type="search" className={`${inputField} w-full`} value={query} onChange={event => {setPage(0);setQuery(event.currentTarget.value);}}
         aria-label={t('solarAnalysis.reviewSearch')} placeholder={t('solarAnalysis.reviewSearch')} />
       {matches.length>30 && <div className="flex items-center justify-between">
         <Button size="segment" variant="outline" disabled={!page} onClick={()=>setPage(page-1)}>←</Button>

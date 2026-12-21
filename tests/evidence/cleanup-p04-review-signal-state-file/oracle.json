@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "A state file that overrides the lane set must bring its own alias map, or a fixture's lanes and aliases describe two different workflows and a malformed fixture alias is never read.",
-  "key": "scripts/lib/review-signal-state-file.mjs",
-  "mutation": "tests/evidence/cleanup-p04-review-signal-state-file/aliases-follow-required.oracle.patch",
-  "test": "scripts/check-pr-review-signal.test.mjs"
-}

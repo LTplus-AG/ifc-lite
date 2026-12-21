@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Changing ANGLE_REQUIRED_PICKS.points from 3 to 4 in measurement-types.ts prevents 3-point angle measurements from finishing on the third pick, failing measurementSlice.angle.test.ts (#13379).",
-  "key": "apps/viewer/src/store/measurement-types.ts",
-  "mutation": "tests/evidence/viewer-store-measurement-types/angle-required-picks.oracle.patch",
-  "test": "apps/viewer/src/store/slices/measurementSlice.angle.test.ts"
-}

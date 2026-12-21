@@ -291,6 +291,16 @@ For an `IfcSlab` host, `place_opening` accepts `Position: [x, y]` (opening centr
     read tools fold that overlay in and answer about the model as the session
     has it.
 
+    In a live session, `mutation_undo` restores the previous value, IFC type
+    and unit after a single-property update through `entity_set_property`,
+    `mutation_batch` or `script_run_mutate`. Other pending edits in the same
+    property set still export. After restoring a serialized overlay, the original
+    type can be ambiguous: absent (`$`) and `IFCLOGICAL(.U.)` prior values both
+    record `null` and cannot be distinguished on raw replay across a type change,
+    so `null` prior values remain revertible (writing `$`, or `IFCLOGICAL(.U.)`
+    under `Logical`), while incompatible non-null values are rejected with
+    `INVALID_INPUT` and leave the session unchanged.
+
     That covers existence, attributes, properties, quantities **and
     containment**: `get_entity`, `get_entities_bulk`, `query_entities` (filters
     included — a query for the value you just wrote finds it, and `in_storey`

@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "ReviewSignalError must carry its machine-readable reason tag, or every fail-closed path loses the named reason callers and tests branch on.",
-  "key": "scripts/lib/pr-review-signal-error.mjs",
-  "mutation": "tests/evidence/cleanup-p04-pr-review-signal-error/reason-tag.oracle.patch",
-  "test": "scripts/lib/pr-review-signal.test.mjs"
-}

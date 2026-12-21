@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Treating a null decoded payload as empty claims bypasses the JSON payload guard and must fail the decoded-field validation witness for #13796.",
-  "key": "packages/collab-server/src/room-token-fields.ts",
-  "mutation": "tests/evidence/room-token-json-validation/null-payload.oracle.patch",
-  "test": "packages/collab-server/test/room-token-fields.test.ts"
-}

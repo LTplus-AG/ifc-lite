@@ -22,145 +22,7 @@ import type { ProcessParallelOptions } from './geometry-parallel-options.js';
 import type { StitchedShards } from './shard-stitch.js';
 import type { FileShardBlockPiece } from './shard-stitch-index.js';
 import type { GeometryWorkerPrePassSparseMessage } from './worker-sparse-prepass.js';
-
-const LOCALITY_FIRST_WAVE_MAX_JOBS = 1024;
-const LOCALITY_SLICE_JOBS = 512;
-const MAX_IN_FLIGHT_SLICES_PER_WORKER = 2;
-
-export interface SparseLocalityWorkQueue {
-  /** Enqueue a chunk of flat `[id, start, end]` jobs (small waves interleave immediately; large chunks queue contiguous 512-job slices). */
-  enqueue(jobs: Uint32Array): void;
-  /** Notify that worker `workerIndex` finished a slice and can pull the next locality slice. */
-  onSliceDone(workerIndex: number): void;
-  /** Reset in-flight tracking when hung-job recovery replaces `workerIndex`. */
-  resetWorkerInFlight(workerIndex: number): void;
-  /** Record a recovery-replayed slice dispatched directly to `workerIndex`. */
-  noteExternalDispatch(workerIndex: number): void;
-  /** Refill any idle worker slots (e.g. after hung-job recovery skipped a single-job slice). */
-  pump(): void;
-  /**
-   * Hold `stream-end` while queued slices remain; returns `true` if deferred
-   * (in which case `onDrained` fires once the last queued slice is dispatched).
-   */
-  deferStreamEnd(): boolean;
-}
-
-/**
- * Demand-driven locality dispatcher for sparse OOC workers.
- *
- * Small first-wave / tail chunks (`<= 1,024` jobs) interleave immediately for
- * fast TTFG and zero tail skew. Larger chunks split into contiguous 512-job
- * file-order slices pulled on demand (`<= 2` in flight per worker): each worker
- * keeps tight 64 KiB block-cache & sparse-arena locality without static
- * straggler pile-ups when CSG/B-rep clusters land on one worker.
- */
-export function createSparseLocalityQueue(
-  workerCount: number,
-  postChunkRaw: (workerIndex: number, sub: Uint32Array) => void,
-  onDrained: () => void,
-  /** Refills run from completion handlers, outside the caller's try/catch. */
-  onPostError: (err: unknown) => void = (err) => { throw err; },
-): SparseLocalityWorkQueue {
-  const postChunk = (w: number, slice: Uint32Array) => {
-    try { postChunkRaw(w, slice); } catch (err) { onPostError(err); }
-  };
-  const pending: Uint32Array[] = [];
-  let head = 0;
-  const inFlight = new Int32Array(Math.max(0, workerCount));
-  let endDeferred = false;
-
-  const maybeDrainEnd = () => {
-    if (endDeferred && head >= pending.length) {
-      endDeferred = false;
-      pending.length = 0;
-      head = 0;
-      onDrained();
-    }
-  };
-
-  const pumpWorker = (w: number) => {
-    while (head < pending.length && inFlight[w] < MAX_IN_FLIGHT_SLICES_PER_WORKER) {
-      const slice = pending[head++];
-      inFlight[w]++;
-      postChunk(w, slice);
-    }
-    if (head >= pending.length && pending.length > 0) {
-      pending.length = 0;
-      head = 0;
-    }
-    maybeDrainEnd();
-  };
-
-  const pumpAll = () => {
-    for (let round = 0; round < MAX_IN_FLIGHT_SLICES_PER_WORKER; round++) {
-      let progressed = false;
-      for (let w = 0; w < workerCount && head < pending.length; w++) {
-        if (inFlight[w] < MAX_IN_FLIGHT_SLICES_PER_WORKER) {
-          const slice = pending[head++];
-          inFlight[w]++;
-          postChunk(w, slice);
-          progressed = true;
-        }
-      }
-      if (!progressed) break;
-    }
-    if (head >= pending.length && pending.length > 0) {
-      pending.length = 0;
-      head = 0;
-    }
-    maybeDrainEnd();
-  };
-
-  return {
-    enqueue(jobs) {
-      const totalSubJobs = Math.floor(jobs.length / 3);
-      if (workerCount <= 0 || totalSubJobs === 0) return;
-      if (totalSubJobs <= LOCALITY_FIRST_WAVE_MAX_JOBS || workerCount === 1) {
-        for (let i = 0; i < workerCount; i++) {
-          const subJobs = Math.floor((totalSubJobs - i + workerCount - 1) / workerCount);
-          if (subJobs === 0) continue;
-          const sub = new Uint32Array(subJobs * 3);
-          for (let j = 0, src = i * 3; j < subJobs * 3; j += 3, src += workerCount * 3) {
-            sub[j] = jobs[src];
-            sub[j + 1] = jobs[src + 1];
-            sub[j + 2] = jobs[src + 2];
-          }
-          inFlight[i]++;
-          postChunk(i, sub);
-        }
-        return;
-      }
-      for (let start = 0; start < totalSubJobs; start += LOCALITY_SLICE_JOBS) {
-        const end = Math.min(totalSubJobs, start + LOCALITY_SLICE_JOBS);
-        pending.push(jobs.slice(start * 3, end * 3));
-      }
-      pumpAll();
-    },
-    onSliceDone(workerIndex) {
-      if (workerIndex < 0 || workerIndex >= inFlight.length) return;
-      if (inFlight[workerIndex] > 0) inFlight[workerIndex]--;
-      pumpWorker(workerIndex);
-    },
-    resetWorkerInFlight(workerIndex) {
-      if (workerIndex < 0 || workerIndex >= inFlight.length) return;
-      inFlight[workerIndex] = 0;
-    },
-    noteExternalDispatch(workerIndex) {
-      if (workerIndex < 0 || workerIndex >= inFlight.length) return;
-      inFlight[workerIndex]++;
-    },
-    pump() {
-      pumpAll();
-    },
-    deferStreamEnd() {
-      if (head < pending.length) {
-        endDeferred = true;
-        return true;
-      }
-      return false;
-    },
-  };
-}
+export { createSparseLocalityQueue, type SparseLocalityWorkQueue } from './sparse-locality-queue.js';
 
 interface SparsePrepassDispatchInput {
   stitched: StitchedShards;
@@ -170,6 +32,8 @@ interface SparsePrepassDispatchInput {
   sparse: SparsePool;
   visibilityFilter?: { disabledTypes?: string[]; skipTypeGeometry?: boolean };
   options?: Pick<ProcessParallelOptions, 'onEntityIndex' | 'onBlockedSource'>;
+  /** When set, hold compressed backing until `sparse-facts` accepts so refusal never overlaps a fallback SAB. */
+  onPendingBlockedSource?: (source: SharedSourceBacking, placementIdentity: string | undefined) => void;
   prepassWorker: Worker;
   onIndexReady: () => void;
   onSourceReady?: (source: Pick<OutOfCoreByteSource, 'size' | 'read'>) => void;
@@ -202,7 +66,8 @@ export async function launchSparsePrepass(input: SparsePrepassDispatchInput): Pr
     sourceBacking = blockedSource;
     input.onSourceReady?.(byteSourceFromBacking(blockedSource, 256 * 1024));
     sparse.setSource(blockedSource);
-    try { options?.onBlockedSource?.(blockedSource, placementIdentity); } catch (err) { console.warn('[stream][ooc] onBlockedSource callback failed:', err); }
+    if (input.onPendingBlockedSource) input.onPendingBlockedSource(blockedSource, placementIdentity);
+    else { try { options?.onBlockedSource?.(blockedSource, placementIdentity); } catch (err) { console.warn('[stream][ooc] onBlockedSource callback failed:', err); } }
     if (input.isAborted?.()) return; // the callback may abort the load
   } else if (input.sharedBuffer) {
     sourceBacking = input.sharedBuffer;
@@ -211,18 +76,9 @@ export async function launchSparsePrepass(input: SparsePrepassDispatchInput): Pr
     throw new Error('Sparse pre-pass requires either a SharedArrayBuffer or assembled file shard blocks');
   }
 
-  const sorted = buildSortedSabIndex(
-    stitched.ids,
-    stitched.starts,
-    stitched.lengths,
-    stitched.typeIndices,
-  );
-  if (
-    typeof SharedArrayBuffer !== 'undefined'
-    && sorted.ids.buffer instanceof SharedArrayBuffer
-    && sorted.starts.buffer instanceof SharedArrayBuffer
-    && sorted.lengths.buffer instanceof SharedArrayBuffer
-  ) {
+  const sorted = buildSortedSabIndex(stitched.ids, stitched.starts, stitched.lengths, stitched.typeIndices);
+  if (typeof SharedArrayBuffer !== 'undefined' && sorted.ids.buffer instanceof SharedArrayBuffer
+    && sorted.starts.buffer instanceof SharedArrayBuffer && sorted.lengths.buffer instanceof SharedArrayBuffer) {
     sparse.offerIndex(sorted.ids.buffer, sorted.starts.buffer, sorted.lengths.buffer);
   } else {
     sparse.offerSortedIndex(sorted.ids, sorted.starts, sorted.lengths);

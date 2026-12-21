@@ -1,0 +1,615 @@
+{
+  "schemaVersion": 1,
+  "issue": "discussion-13091/W00",
+  "accountableSubmitter": "Louis True",
+  "scope": "Bounded evidence inventory; no new production import, vendor certification or executed viewer acceptance claim.",
+  "qualityVocabulary": {
+    "source-supported": "The admitted source or research extraction supplies this information; production support is not implied.",
+    "rendered": "An existing production behavior witness is identified; execution must be recorded separately.",
+    "preserved-only": "Retained as source information without an implemented interpretation.",
+    "approximate": "An explicitly declared approximation; never surveyed accuracy.",
+    "unsupported": "No admitted evidence or implementation claim for this capability."
+  },
+  "fixtures": [
+    {
+      "id": "bonsai-topo-control-v1",
+      "kind": "independent-synthetic",
+      "accountableSubmitter": "Louis True",
+      "regions": [
+        "synthetic-control"
+      ],
+      "sourceUrl": "https://github.com/louistrue/openBIM-surveyor/blob/db5d60f98daf7937529e49dd6463ef2566da7e97/fixtures/ifc-lite-control/control.json",
+      "rights": {
+        "status": "admitted",
+        "license": "CC0-1.0",
+        "evidence": "tests/models/manifest.json provenance.license for all four assets",
+        "url": "https://creativecommons.org/publicdomain/zero/1.0/"
+      },
+      "assets": [
+        {
+          "manifestPath": "landxml/federation/bonsai-topo-control-v1/control.json",
+          "sourceUrl": "https://github.com/louistrue/openBIM-surveyor/blob/db5d60f98daf7937529e49dd6463ef2566da7e97/fixtures/ifc-lite-control/control.json",
+          "sha256": "d74b3009094c5c7a20455eff3c8a55eeb46f719884c9a2a026e98f0d95c625d7",
+          "version": "db5d60f98daf7937529e49dd6463ef2566da7e97"
+        },
+        {
+          "manifestPath": "landxml/federation/bonsai-topo-control-v1/terrain.ifc",
+          "sourceUrl": "https://github.com/louistrue/openBIM-surveyor/blob/db5d60f98daf7937529e49dd6463ef2566da7e97/fixtures/ifc-lite-control/terrain.ifc",
+          "sha256": "7053713e2ec0cf052b576126b675daa1c9614f2bd3ed90b33984ad9c9b26da47",
+          "version": "db5d60f98daf7937529e49dd6463ef2566da7e97"
+        },
+        {
+          "manifestPath": "landxml/federation/bonsai-topo-control-v1/terrain.xml",
+          "sourceUrl": "https://github.com/louistrue/openBIM-surveyor/blob/db5d60f98daf7937529e49dd6463ef2566da7e97/fixtures/ifc-lite-control/terrain.xml",
+          "sha256": "e0d3c11ce5ea61e98482f6b22b051da91cfc3abcf5e75989f9110f700323ea10",
+          "version": "db5d60f98daf7937529e49dd6463ef2566da7e97"
+        },
+        {
+          "manifestPath": "landxml/federation/bonsai-topo-control-v1/survey.xyz",
+          "sourceUrl": "https://github.com/louistrue/openBIM-surveyor/blob/db5d60f98daf7937529e49dd6463ef2566da7e97/fixtures/ifc-lite-control/survey.xyz",
+          "sha256": "7785254ab17d4c64b9678a4b1b9a83a7be78fdec7c1c7fc6190008a78aebf9d5",
+          "version": "db5d60f98daf7937529e49dd6463ef2566da7e97"
+        }
+      ],
+      "crs": {
+        "horizontal": "EPSG:3006",
+        "vertical": "EPSG:5613",
+        "units": "metre",
+        "coordinateOrder": "easting,northing,elevation",
+        "evidence": "tests/models/manifest.json format/landxml declarations; control.json coordinateOrder"
+      },
+      "controls": {
+        "status": "independent-synthetic",
+        "count": 5,
+        "declaration": "landxml/federation/bonsai-topo-control-v1/control.json",
+        "tolerance": {
+          "valueMetres": 0.001,
+          "source": "landxml/federation/bonsai-topo-control-v1/control.json#toleranceMetres",
+          "status": "read-from-external-fixture"
+        },
+        "evidence": [
+          "rust/landxml/tests/producer_corpus.rs#issue_5051_bonsai_control_landxml_matches_independent_projected_points",
+          "tests/e2e/federation-control-triplet.e2e.spec.ts",
+          "tests/e2e/federation-control-triplet.helpers.ts#assertCanonicalCorrespondences"
+        ]
+      },
+      "capabilities": [
+        {
+          "name": "IFC + LandXML + XYZ control correspondences",
+          "quality": "rendered",
+          "evidence": "Existing #5051 tests; this ledger does not execute them."
+        }
+      ],
+      "execution": {
+        "status": "not-run",
+        "reason": "The four existing CC0 assets were fetched and their pins verified; numerical and renderer witnesses were not run by this slice.",
+        "runtime": null,
+        "outputs": []
+      },
+      "limitations": [
+        "Independent synthetic representations, not a real road/rail project or vendor certification.",
+        "Tolerance is authoritative in the digest-pinned control.json; not copied without its bytes.",
+        "Does not provide a CityJSON-to-IFC placement witness for R1."
+      ]
+    },
+    {
+      "id": "cjio-delft-2",
+      "kind": "research-only",
+      "accountableSubmitter": "Louis True",
+      "sourceUrl": "https://raw.githubusercontent.com/cityjson/cjio/35728539127f71b1d5ae458169ff84050e5e20ad/tests/data/delft.json",
+      "rights": {
+        "status": "unreviewed",
+        "license": null,
+        "evidence": "Public accessibility only; redistribution permission was not established by the spike."
+      },
+      "assets": [
+        {
+          "sourceUrl": "https://raw.githubusercontent.com/cityjson/cjio/35728539127f71b1d5ae458169ff84050e5e20ad/tests/data/delft.json",
+          "sha256": "c02436ae74be1bb26336a91d138712e83eb7c18723f659a5845cfa047cefec8e",
+          "version": "35728539127f71b1d5ae458169ff84050e5e20ad",
+          "manifestPath": null
+        }
+      ],
+      "crs": {
+        "horizontal": "EPSG:7415",
+        "vertical": null,
+        "declaration": "Compound CRS declared; vertical component not independently verified.",
+        "units": null,
+        "coordinateOrder": null
+      },
+      "controls": {
+        "status": "missing",
+        "count": 0,
+        "tolerance": null,
+        "evidence": []
+      },
+      "capabilities": [
+        {
+          "name": "Building filtering and transform extraction",
+          "quality": "source-supported",
+          "evidence": "scripts/spikes/city-context/README.md observed research extraction"
+        },
+        {
+          "name": "No explicit surface semantics",
+          "quality": "source-supported",
+          "evidence": "scripts/spikes/city-context/README.md observed research extraction"
+        }
+      ],
+      "observation": {
+        "date": "2026-12-09",
+        "tool": "scripts/spikes/city-context/probe.py",
+        "counts": {
+          "buildings": 160,
+          "polygons": 5563,
+          "otherObjects": 410
+        },
+        "runtime": null
+      },
+      "execution": {
+        "status": "research-only",
+        "reason": "Python source extraction only; no production parse/render/placement execution.",
+        "runtime": null,
+        "outputs": []
+      },
+      "limitations": [
+        "No independent coordinate/height controls.",
+        "Not an admitted downloadable fixture; input remains outside git.",
+        "Research runtime profile was not recorded; counts are observations, not production acceptance."
+      ]
+    },
+    {
+      "id": "cjio-delft-1b",
+      "kind": "research-only",
+      "accountableSubmitter": "Louis True",
+      "sourceUrl": "https://raw.githubusercontent.com/cityjson/cjio/35728539127f71b1d5ae458169ff84050e5e20ad/tests/data/delft_1b.json",
+      "rights": {
+        "status": "unreviewed",
+        "license": null,
+        "evidence": "Public accessibility only; redistribution permission was not established by the spike."
+      },
+      "assets": [
+        {
+          "sourceUrl": "https://raw.githubusercontent.com/cityjson/cjio/35728539127f71b1d5ae458169ff84050e5e20ad/tests/data/delft_1b.json",
+          "sha256": "801108bbd09fa0e62bceeaeaf3cf15c379041ae11489828190584914841e0cda",
+          "version": "35728539127f71b1d5ae458169ff84050e5e20ad",
+          "manifestPath": null
+        }
+      ],
+      "crs": {
+        "horizontal": "EPSG:7415",
+        "vertical": null,
+        "declaration": "Compound CRS declared; vertical component not independently verified.",
+        "units": null,
+        "coordinateOrder": null
+      },
+      "controls": {
+        "status": "missing",
+        "count": 0,
+        "tolerance": null,
+        "evidence": []
+      },
+      "capabilities": [
+        {
+          "name": "CityJSON 1.1 extraction",
+          "quality": "source-supported",
+          "evidence": "scripts/spikes/city-context/README.md observed research extraction"
+        }
+      ],
+      "observation": {
+        "date": "2026-12-09",
+        "tool": "scripts/spikes/city-context/probe.py",
+        "counts": {
+          "buildings": 1,
+          "polygons": 229
+        },
+        "runtime": null
+      },
+      "execution": {
+        "status": "research-only",
+        "reason": "Python source extraction only; no production parse/render/placement execution.",
+        "runtime": null,
+        "outputs": []
+      },
+      "limitations": [
+        "No independent coordinate/height controls.",
+        "Not an admitted downloadable fixture; input remains outside git.",
+        "Research runtime profile was not recorded; counts are observations, not production acceptance."
+      ]
+    },
+    {
+      "id": "cjio-rotterdam",
+      "kind": "research-only",
+      "accountableSubmitter": "Louis True",
+      "sourceUrl": "https://raw.githubusercontent.com/cityjson/cjio/35728539127f71b1d5ae458169ff84050e5e20ad/tests/data/rotterdam/rotterdam_one.json",
+      "rights": {
+        "status": "unreviewed",
+        "license": null,
+        "evidence": "Public accessibility only; redistribution permission was not established by the spike."
+      },
+      "assets": [
+        {
+          "sourceUrl": "https://raw.githubusercontent.com/cityjson/cjio/35728539127f71b1d5ae458169ff84050e5e20ad/tests/data/rotterdam/rotterdam_one.json",
+          "sha256": "960d23a6dd0c816413cc85dea625392dd045198915bdd38cb852cd3b7a9ce00d",
+          "version": "35728539127f71b1d5ae458169ff84050e5e20ad",
+          "manifestPath": null
+        }
+      ],
+      "crs": {
+        "horizontal": "EPSG:7415",
+        "vertical": null,
+        "declaration": "Compound CRS declared; vertical component not independently verified.",
+        "units": null,
+        "coordinateOrder": null
+      },
+      "controls": {
+        "status": "missing",
+        "count": 0,
+        "tolerance": null,
+        "evidence": []
+      },
+      "capabilities": [
+        {
+          "name": "Explicit semantics; incomplete geometry due to a refused degenerate polygon",
+          "quality": "source-supported",
+          "evidence": "scripts/spikes/city-context/README.md observed research extraction"
+        }
+      ],
+      "observation": {
+        "date": "2026-12-09",
+        "tool": "scripts/spikes/city-context/probe.py",
+        "counts": {
+          "buildings": 1,
+          "polygons": 13,
+          "roof": 3,
+          "wall": 9,
+          "ground": 1,
+          "refusedDegeneratePolygons": 1
+        },
+        "runtime": null
+      },
+      "execution": {
+        "status": "research-only",
+        "reason": "Python source extraction only; no production parse/render/placement execution.",
+        "runtime": null,
+        "outputs": []
+      },
+      "limitations": [
+        "No independent coordinate/height controls.",
+        "Not an admitted downloadable fixture; input remains outside git.",
+        "Research runtime profile was not recorded; counts are observations, not production acceptance."
+      ]
+    },
+    {
+      "id": "ogc-building-lod2",
+      "kind": "research-only",
+      "accountableSubmitter": "Louis True",
+      "sourceUrl": "https://schemas.opengis.net/citygml/examples/2.0/building/Building_LOD2-EPSG25832.gml",
+      "rights": {
+        "status": "unreviewed",
+        "license": null,
+        "evidence": "Public accessibility only; redistribution permission was not established by the spike."
+      },
+      "assets": [
+        {
+          "sourceUrl": "https://schemas.opengis.net/citygml/examples/2.0/building/Building_LOD2-EPSG25832.gml",
+          "sha256": "dab44af4b1b2bab21ac2607a7e7feb65fa99d23bdd6a7e3ca82e5d24257075d0",
+          "version": null,
+          "manifestPath": null
+        }
+      ],
+      "crs": {
+        "horizontal": "EPSG:25832",
+        "vertical": null,
+        "declaration": "EPSG:5783 declared in compound srsName.",
+        "units": null,
+        "coordinateOrder": null
+      },
+      "controls": {
+        "status": "missing",
+        "count": 0,
+        "tolerance": null,
+        "evidence": []
+      },
+      "capabilities": [
+        {
+          "name": "Local XLinks without duplicate emission; whole-metre coordinates do not prove sub-metre accuracy",
+          "quality": "source-supported",
+          "evidence": "scripts/spikes/city-context/README.md observed research extraction"
+        }
+      ],
+      "observation": {
+        "date": "2026-12-09",
+        "tool": "scripts/spikes/city-context/probe.py",
+        "counts": {
+          "buildings": 1,
+          "polygons": 7,
+          "roof": 2,
+          "wall": 4,
+          "ground": 1,
+          "xlinks": 7
+        },
+        "runtime": null
+      },
+      "execution": {
+        "status": "research-only",
+        "reason": "Python source extraction only; no production parse/render/placement execution.",
+        "runtime": null,
+        "outputs": []
+      },
+      "limitations": [
+        "No independent coordinate/height controls.",
+        "Not an admitted downloadable fixture; input remains outside git.",
+        "Research runtime profile was not recorded; counts are observations, not production acceptance."
+      ]
+    },
+    {
+      "id": "citygml4j-v1",
+      "kind": "research-only",
+      "accountableSubmitter": "Louis True",
+      "sourceUrl": "https://raw.githubusercontent.com/citygml4j/citygml4j/304042f6fb7900bf24448df48cf09cf244ff24a3/citygml4j-samples/datasets/LOD2_Building_v100.gml",
+      "rights": {
+        "status": "unreviewed",
+        "license": null,
+        "evidence": "Public accessibility only; redistribution permission was not established by the spike."
+      },
+      "assets": [
+        {
+          "sourceUrl": "https://raw.githubusercontent.com/citygml4j/citygml4j/304042f6fb7900bf24448df48cf09cf244ff24a3/citygml4j-samples/datasets/LOD2_Building_v100.gml",
+          "sha256": "ff59640a304cff28fa50a98c64c8520a8cf92503fb018d96f87d173c7bba3ab8",
+          "version": "304042f6fb7900bf24448df48cf09cf244ff24a3",
+          "manifestPath": null
+        }
+      ],
+      "crs": {
+        "horizontal": null,
+        "vertical": null,
+        "declaration": "Unknown; no declared CRS.",
+        "units": null,
+        "coordinateOrder": null
+      },
+      "controls": {
+        "status": "missing",
+        "count": 0,
+        "tolerance": null,
+        "evidence": []
+      },
+      "capabilities": [
+        {
+          "name": "CityGML 1.0 namespaces; unlocated geometry",
+          "quality": "source-supported",
+          "evidence": "scripts/spikes/city-context/README.md observed research extraction"
+        }
+      ],
+      "observation": {
+        "date": "2026-12-09",
+        "tool": "scripts/spikes/city-context/probe.py",
+        "counts": {
+          "buildings": 1,
+          "polygons": 7
+        },
+        "runtime": null
+      },
+      "execution": {
+        "status": "research-only",
+        "reason": "Python source extraction only; no production parse/render/placement execution.",
+        "runtime": null,
+        "outputs": []
+      },
+      "limitations": [
+        "No independent coordinate/height controls.",
+        "Not an admitted downloadable fixture; input remains outside git.",
+        "Research runtime profile was not recorded; counts are observations, not production acceptance."
+      ]
+    },
+    {
+      "id": "citygml4j-v2",
+      "kind": "research-only",
+      "accountableSubmitter": "Louis True",
+      "sourceUrl": "https://raw.githubusercontent.com/citygml4j/citygml4j/304042f6fb7900bf24448df48cf09cf244ff24a3/citygml4j-samples/datasets/LOD2_Building_with_Placeholder_v200.gml",
+      "rights": {
+        "status": "unreviewed",
+        "license": null,
+        "evidence": "Public accessibility only; redistribution permission was not established by the spike."
+      },
+      "assets": [
+        {
+          "sourceUrl": "https://raw.githubusercontent.com/citygml4j/citygml4j/304042f6fb7900bf24448df48cf09cf244ff24a3/citygml4j-samples/datasets/LOD2_Building_with_Placeholder_v200.gml",
+          "sha256": "545b41243dd2fd872a34fd3d358b612e89838ad6f31bc42c45d161971a245ab4",
+          "version": "304042f6fb7900bf24448df48cf09cf244ff24a3",
+          "manifestPath": null
+        }
+      ],
+      "crs": {
+        "horizontal": null,
+        "vertical": null,
+        "declaration": "Unknown; no declared CRS.",
+        "units": null,
+        "coordinateOrder": null
+      },
+      "controls": {
+        "status": "missing",
+        "count": 0,
+        "tolerance": null,
+        "evidence": []
+      },
+      "capabilities": [
+        {
+          "name": "CityGML 2.0 namespaces; unlocated geometry",
+          "quality": "source-supported",
+          "evidence": "scripts/spikes/city-context/README.md observed research extraction"
+        }
+      ],
+      "observation": {
+        "date": "2026-12-09",
+        "tool": "scripts/spikes/city-context/probe.py",
+        "counts": {
+          "buildings": 1,
+          "polygons": 7
+        },
+        "runtime": null
+      },
+      "execution": {
+        "status": "research-only",
+        "reason": "Python source extraction only; no production parse/render/placement execution.",
+        "runtime": null,
+        "outputs": []
+      },
+      "limitations": [
+        "No independent coordinate/height controls.",
+        "Not an admitted downloadable fixture; input remains outside git.",
+        "Research runtime profile was not recorded; counts are observations, not production acceptance."
+      ]
+    },
+    {
+      "id": "basemap-de-cologne-witness",
+      "kind": "research-only",
+      "accountableSubmitter": "Louis True",
+      "sourceUrl": "https://sgx.geodatenzentrum.de/gdz_basemapde_3d_gebaeude/lod2_4326_dgm5.json",
+      "rights": {
+        "status": "unreviewed",
+        "license": null,
+        "evidence": "scripts/spikes/city-context/README.md: no license review or redistribution admission."
+      },
+      "assets": [
+        {
+          "sourceUrl": "https://sgx.geodatenzentrum.de/gdz_basemapde_3d_gebaeude/lod2_4326_dgm5.json",
+          "sha256": "19d1099c3b205d42b6e4dfcdb5b8984d7f43848258a35bff184ec063b1fa8492",
+          "version": null,
+          "manifestPath": null
+        },
+        {
+          "sourceUrl": "https://sgx.geodatenzentrum.de/gdz_basemapde_3d_gebaeude/lod2_4326_dgm5_data/t_534.json",
+          "sha256": "d82f9a4db51d0282a8e8b9b759d46454565d1d32906bef1ae4b91e750385c157",
+          "version": null,
+          "manifestPath": null
+        },
+        {
+          "sourceUrl": "https://sgx.geodatenzentrum.de/gdz_basemapde_3d_gebaeude/lod2_4326_dgm5_data/t_533.json",
+          "sha256": "4dc19bc7af870b1f14dc3b57fcb4f08771be8d634f632636ec9a00f41a24a42b",
+          "version": null,
+          "manifestPath": null
+        },
+        {
+          "sourceUrl": "https://sgx.geodatenzentrum.de/gdz_basemapde_3d_gebaeude/lod2_4326_dgm5_data/tileset_8_30_120.json",
+          "sha256": "b2a476ad3bfab59956e4e9ab23c27e90ccbd530d3e82845fcee55fce554878b3",
+          "version": null,
+          "manifestPath": null
+        },
+        {
+          "sourceUrl": "https://sgx.geodatenzentrum.de/gdz_basemapde_3d_gebaeude/lod2_4326_dgm5_data/content/11_244_965.glb",
+          "sha256": "6c810e537b132a851e57ebf19930bb9f5ade39a2f09a4addb713404c592c3f29",
+          "version": null,
+          "manifestPath": null
+        }
+      ],
+      "crs": {
+        "horizontal": null,
+        "vertical": null,
+        "declaration": "4326 and DGM5 in endpoint names are not an independently verified frame/height declaration.",
+        "units": null,
+        "coordinateOrder": null
+      },
+      "controls": {
+        "status": "missing",
+        "count": 0,
+        "tolerance": null,
+        "evidence": []
+      },
+      "capabilities": [
+        {
+          "name": "EXT_structural_metadata gml_id and roof/wall values",
+          "quality": "source-supported",
+          "evidence": "Provider report: 587 surface rows, 103 distinct gml_id values."
+        },
+        {
+          "name": "Production structural metadata parity",
+          "quality": "unsupported",
+          "evidence": "Spike records current property-table reader gap."
+        }
+      ],
+      "observation": {
+        "date": "2026-12-09",
+        "tool": "scripts/spikes/city-context/provider_probe.py",
+        "counts": {
+          "requests": 5,
+          "surfaceRows": 587,
+          "distinctBuildingIds": 103
+        },
+        "meshDecoded": false,
+        "runtime": null
+      },
+      "execution": {
+        "status": "research-only",
+        "reason": "Metadata inspection only; HTTP CORS observation is not browser integration.",
+        "runtime": null,
+        "outputs": []
+      },
+      "limitations": [
+        "No mesh decode, independent control, surveyed height or admitted rights.",
+        "Pinned hashes identify observed responses, not immutable provider releases."
+      ]
+    }
+  ],
+  "gaps": [
+    {
+      "case": "switzerland",
+      "status": "open",
+      "reason": "Existing real Site Context fixtures plus independently checked IFC control placement must be assembled; synthetic stub tests alone do not close this row.",
+      "accountableSubmitter": "Louis True"
+    },
+    {
+      "case": "germany",
+      "status": "open",
+      "reason": "Actual measured state LoD1/LoD2, reviewed basemap.de rights and georeferenced IFC controls remain unavailable.",
+      "accountableSubmitter": "Louis True"
+    },
+    {
+      "case": "netherlands",
+      "status": "open",
+      "reason": "Current 3DBAG LoD2.2 tile download did not complete; cjio research samples do not replace it or a control point.",
+      "accountableSubmitter": "Louis True"
+    },
+    {
+      "case": "japan",
+      "status": "open",
+      "reason": "No admitted PLATEAU source/version, rights evidence or independent control point.",
+      "accountableSubmitter": "Louis True"
+    },
+    {
+      "case": "northern-america",
+      "status": "open",
+      "reason": "No admitted US-survey-foot engineering control model with independent coordinates in this slice.",
+      "accountableSubmitter": "Louis True"
+    },
+    {
+      "case": "southern-hemisphere",
+      "status": "open",
+      "reason": "No real project with independently known geographic controls.",
+      "accountableSubmitter": "Louis True"
+    },
+    {
+      "case": "dateline-polar-ocean",
+      "status": "open",
+      "reason": "No independently sampled raster/coordinate controls.",
+      "accountableSubmitter": "Louis True"
+    },
+    {
+      "case": "dense-city-sparse-rural",
+      "status": "open",
+      "reason": "No admitted pinned source subsets or executed selectivity/height/no-data evidence.",
+      "accountableSubmitter": "Louis True"
+    },
+    {
+      "case": "long-rail-road-corridor",
+      "status": "open",
+      "reason": "Permissioned contributor IFC + LandXML and independent station/geometry controls have not been obtained; no contributor contacted.",
+      "accountableSubmitter": "Louis True"
+    },
+    {
+      "case": "damaged-adversarial",
+      "status": "open",
+      "reason": "Spike invariants do not constitute bounded production parser/resource-limit acceptance.",
+      "accountableSubmitter": "Louis True"
+    }
+  ]
+}

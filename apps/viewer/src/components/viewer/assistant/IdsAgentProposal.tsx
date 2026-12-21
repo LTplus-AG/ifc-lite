@@ -11,6 +11,7 @@
  */
 
 import { proposalView, setSpecSelected, toggleBatch, type Proposal, type SpecRow } from '@ifc-lite/ids-agent';
+import { Checkbox } from '@/components/ui/checkbox';
 import { useTranslation } from '@/i18n';
 
 function SpecChanges({ spec, onSpec, onBatch }: { spec: SpecRow; onSpec: (on: boolean) => void; onBatch: (id: string) => void }) {
@@ -18,8 +19,8 @@ function SpecChanges({ spec, onSpec, onBatch }: { spec: SpecRow; onSpec: (on: bo
   const id = `ids-agent-spec-${spec.specId}`;
   return <li className="rounded border border-border/70 p-1.5 space-y-1">
     <div className="flex items-start gap-1.5">
-      <input id={id} type="checkbox" className="mt-0.5" checked={spec.selected === 'all'} ref={el => { if (el) el.indeterminate = spec.selected === 'some'; }}
-        aria-label={t('idsAgent.keepSpec', { name: spec.name })} onChange={event => onSpec(event.target.checked)} />
+      <Checkbox id={id} checked={spec.selected === 'all'} indeterminate={spec.selected === 'some'}
+        aria-label={t('idsAgent.keepSpec', { name: spec.name })} onCheckedChange={onSpec} />
       <label htmlFor={id} className="min-w-0 flex-1">
         <span className="font-medium break-words">{spec.name}</span>{' '}
         <span className="text-2xs text-muted-foreground">{t(`idsAgent.change.${spec.change}`)}</span>
@@ -29,8 +30,8 @@ function SpecChanges({ spec, onSpec, onBatch }: { spec: SpecRow; onSpec: (on: bo
     </div>
     <ul className="pl-5 space-y-1">
       {spec.batches.map(batch => <li key={batch.id} className="flex items-start gap-1.5">
-        <input type="checkbox" className="mt-0.5" checked={batch.selected} aria-label={t('idsAgent.keepBatch', { label: batch.label })}
-          onChange={() => onBatch(batch.id)} />
+        <Checkbox checked={batch.selected} aria-label={t('idsAgent.keepBatch', { label: batch.label })}
+          onCheckedChange={() => onBatch(batch.id)} />
         <div className="min-w-0 flex-1">
           <p className="break-words">{batch.label} <span className="text-2xs text-muted-foreground">{t('idsAgent.ops', { count: batch.opCount })}</span></p>
           {batch.sources.map((source, index) => <p key={index} className="text-muted-foreground italic break-words">{t('idsAgent.source', { quote: source.quote })}</p>)}
@@ -55,8 +56,8 @@ export function IdsAgentProposal({ proposal, selection, onSelection }: {
           onSpec={on => onSelection(setSpecSelected(proposal, selection, spec.specId, on))}
           onBatch={id => onSelection(toggleBatch(selection, id))} />)}
         {view.documentBatches.map(batch => <li key={batch.id} className="flex items-start gap-1.5">
-          <input type="checkbox" className="mt-0.5" checked={batch.selected} aria-label={t('idsAgent.keepBatch', { label: batch.label })}
-            onChange={() => onSelection(toggleBatch(selection, batch.id))} />
+          <Checkbox checked={batch.selected} aria-label={t('idsAgent.keepBatch', { label: batch.label })}
+            onCheckedChange={() => onSelection(toggleBatch(selection, batch.id))} />
           <span className="break-words">{batch.label}</span>
         </li>)}
       </ul>

@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Bypass INIT token verification in handleBridgeCommand so a mismatched token is accepted and fails handler.test.ts (#13375).",
-  "key": "apps/viewer-embed/src/bridge/commands.ts",
-  "mutation": "tests/evidence/viewer-embed-bridge-commands/bypass-init-token.oracle.patch",
-  "test": "apps/viewer-embed/src/bridge/handler.test.ts"
-}

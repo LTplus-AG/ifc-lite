@@ -60,6 +60,10 @@ export function runIfcxParamSliceContracts(test, skip) {
 
   test('#13035 reports definition, input and evaluation diagnostics across WASM', () => {
     assert.equal(evaluateIfcxParamSlice('{', '{}', ['Body']).status, 'load-error');
+    const unknownMember = evaluateIfcxParamSlice(
+      JSON.stringify({ ...JSON.parse(definition), nope: 1 }), '{}', ['Body']);
+    assert.equal(unknownMember.status, 'load-error');
+    assert.match(unknownMember.path, /^#/);
     const malformed = evaluateIfcxParamSlice(definition, '{', ['Body']);
     assert.equal(malformed.status, 'evaluation-error');
     assert.equal(malformed.code, 'invalid-json');
@@ -70,7 +74,16 @@ export function runIfcxParamSliceContracts(test, skip) {
     assert.equal(undeclared.code, 'undeclaredKey');
     assert.equal(undeclared.path, '#/inputs/extra~1~0');
 
-    const invalidInterval = evaluate({ projection: 0 });
+    const outOfRange = evaluate({ projection: 0 });
+    assert.equal(outOfRange.status, 'evaluation-error');
+    assert.equal(outOfRange.code, 'range');
+    assert.equal(outOfRange.path, '#/inputs/projection');
+
+    // Without the input's own range the value passes the input checks and fails in the geometry.
+    const unbounded = JSON.parse(definition);
+    delete unbounded.inputs.projection.range;
+    const invalidInterval = evaluateIfcxParamSlice(
+      JSON.stringify(unbounded), JSON.stringify({ ...values, projection: 0 }), ['Body']);
     assert.equal(invalidInterval.status, 'evaluation-error');
     assert.equal(invalidInterval.code, 'interval');
     assert.equal(invalidInterval.path, '#/representations/0/ops/1/z');

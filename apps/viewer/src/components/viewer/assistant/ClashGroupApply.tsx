@@ -7,6 +7,9 @@ import { useChanged } from '@/hooks/useChanged';
 import { Check } from 'lucide-react';
 import type { Clash } from '@ifc-lite/clash';
 import { useTranslation } from '@/i18n';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Input } from '@/components/ui/input';
+import { Radio } from '@/components/ui/radio';
 import { Button } from '@/components/ui/button';
 import type { ClashGroupDraft } from '@/lib/assistant/clash-group-draft';
 import { DEFAULT_GROUP_WORKSPACE, useClashGroupLibrary } from '@/lib/clash/group-workspace';
@@ -15,8 +18,6 @@ import {
   applyClashGroupPlan, newWorkspaceBase, planClashGroupApply, readApplyBase,
   type ClashGroupApplyPlan, type PlanRefusal,
 } from '@/lib/clash/group-apply';
-
-const field = 'h-7 min-w-0 rounded border border-input bg-background px-1.5 text-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring';
 
 function stamp(date: Date): string {
   const pad = (value: number) => String(value).padStart(2, '0');
@@ -81,13 +82,13 @@ export function ClashGroupApply({ draft, clashes, enabled, origin, onApplied }: 
     <fieldset className="space-y-1">
       <legend className="sr-only">{t('clashApply.target')}</legend>
       <label className="flex items-center gap-1.5">
-        <input type="radio" name="clash-apply-target" checked={target === 'new'} onChange={() => setTarget('new')} />
+        <Radio name="clash-apply-target" checked={target === 'new'} onChange={() => setTarget('new')} />
         {t('clashApply.targetNew')}
       </label>
-      {target === 'new' && <input aria-label={t('clashApply.workspaceName')} className={`${field} w-full`} maxLength={200} value={name}
+      {target === 'new' && <Input aria-label={t('clashApply.workspaceName')} className="h-7 px-1.5 text-xs" maxLength={200} value={name}
         onChange={event => setName(event.target.value)} />}
       <label className="flex items-center gap-1.5">
-        <input type="radio" name="clash-apply-target" checked={target === 'active'} onChange={() => setTarget('active')} />
+        <Radio name="clash-apply-target" checked={target === 'active'} onChange={() => setTarget('active')} />
         {t('clashApply.targetActive', { name: activeName })}
       </label>
     </fieldset>
@@ -100,7 +101,7 @@ export function ClashGroupApply({ draft, clashes, enabled, origin, onApplied }: 
         <ul className="pl-3">{ready.moved.map(entry => <li key={`${entry.from}\u0000${entry.to}`}>{t('clashApply.planMovedRow', entry)}</li>)}</ul>
         {ready.removedGroups.length > 0 && <p>{t('clashApply.planRemoved', { names: ready.removedGroups.join(', ') })}</p>}
         <label className="flex items-center gap-1.5 font-medium">
-          <input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />
+          <Checkbox checked={confirmed} onCheckedChange={setConfirmed} />
           {t('clashApply.confirmMoves', { count: ready.movedFindings })}
         </label>
       </div>}

@@ -238,6 +238,30 @@ fn issue_6870_one_surface_found_twice_is_reported_once() {
 }
 
 #[test]
+fn issue_14048_one_surface_found_twice_is_reported_once_far_from_the_origin() {
+    // The scenes above, reported with an `origin`: duplicate suppression
+    // re-anchored each unshifted fit at the middle of its shifted report, so
+    // the second find of each surface was kept.
+    let column = ExpectedCylinder::vertical([0.33, 0.33], 0.3, (0., 2.7));
+    let pipe = ExpectedCylinder { start: [1., 2., 1.5], end: [4., 2., 1.5], radius: 0.08 };
+    for origin in [[0., 0., 400.], [2_600_000., 1_200_000., 400.]] {
+        let shift = |p: [f64; 3]| std::array::from_fn(|k| p[k] + origin[k]);
+        let mut suppressed = 0;
+        for (expected, spec) in [
+            (column.clone(), ScanSpec { seed: 3, density: 6_000., ..Default::default() }),
+            (pipe.clone(), ScanSpec { seed: 1, density: 6_000., noise_sigma: 0.008, ..Default::default() }),
+        ] {
+            let options = ScanSegmentationOptions { origin, ..Default::default() };
+            let report = segment_scan_points(&room_with(&spec, &[(expected.clone(), TAU)]), &options).unwrap();
+            let far = ExpectedCylinder { start: shift(expected.start), end: shift(expected.end), radius: expected.radius };
+            assert_finds_exactly(&report, &[far]);
+            suppressed += report.stats.cylinders_rejected_as_duplicates;
+        }
+        assert!(suppressed >= 1, "origin {origin:?}");
+    }
+}
+
+#[test]
 fn issue_6870_noisy_pipes_are_found_across_seeds() {
     // 1 cm noise on an r 0.1 pipe: the best raw RANSAC draw can fit under 60 %
     // while its least-squares refit fits nearly all (seed 2 was missed).

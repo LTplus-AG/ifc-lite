@@ -16,8 +16,9 @@ import { afterEach, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { act } from 'react';
 import { useViewerStore } from '@/store';
-import { cleanup } from '@/test/render.js';
+import { cleanup, render } from '@/test/render.js';
 import { MODEL_ID, STOREY, UPPER_STOREY, seedModelingSession } from '@/test/modeling-session-fixture';
+import { usePlanGridAxes } from '@/components/viewer/plan/usePlanGridAxes';
 import { glyphFor } from '@/components/viewer/tools/command/snap-hud-geometry';
 import { solveSnap } from '@/lib/snap/solve';
 import { MODELING_SNAP_PROFILE } from '@/lib/snap/rank';
@@ -219,5 +220,28 @@ describe('the placed grid is a snap target (#6232 D3)', () => {
     click(14, 11);
     useViewerStore.getState().undo(MODEL_ID);
     assert.equal(solve([8.05, 9.04]).winner, null);
+  });
+});
+
+describe('the placed grid in the plan (#14108)', () => {
+  it('an axis is drawn while neither it nor its grid is hidden', () => {
+    click(0, 0);
+    click(12, 8);
+    const [grid] = live('IFCGRID');
+    const axes = live('IFCGRIDAXIS').map((axis) => axis.expressId);
+    let drawn: number[] = [];
+    function Probe(): null {
+      drawn = usePlanGridAxes().map((axis) => axis.axisId);
+      return null;
+    }
+    render(<Probe />);
+    const global = (id: number) => useViewerStore.getState().toGlobalId(MODEL_ID, id);
+    assert.deepEqual(new Set(drawn), new Set(axes));
+    assert.equal(drawn.length, axes.length);
+    act(() => useViewerStore.getState().hideEntities([global(axes[0])]));
+    assert.equal(drawn.length, axes.length - 1);
+    assert.ok(!drawn.includes(axes[0]));
+    act(() => useViewerStore.getState().setHiddenEntities(new Set([global(grid.expressId)])));
+    assert.deepEqual(drawn, []);
   });
 });

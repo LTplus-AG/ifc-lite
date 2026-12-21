@@ -63,6 +63,57 @@ fn a_touch_is_no_crossing_whichever_way_the_outer_edge_runs_issue_9945() {
     assert!(segments_cross(&p(5., -1.), &p(7., 3.), &p(10., 0.), &p(0., 0.)));
 }
 
+#[test]
+fn a_ring_far_below_unit_size_finds_its_interior_point_14048() {
+    // A square 2e-13 across: every span is narrower than the old absolute 1e-12 floor, so the scan fell back
+    // to the first vertex, on the boundary, and a hole touching its outer loop there read as outside it.
+    let k = 1e-13;
+    let square = [p(0., 0.), p(2. * k, 0.), p(2. * k, 2. * k), p(0., 2. * k)];
+    let q = interior_point_2d(&square);
+    assert!(inside_2d(&q, &square) && edge_distance_2d(&q, &square) > 0.5 * k, "{q:?} is not inside");
+    for (x, y) in [(0., 0.), (1., 0.), (1., 1.), (0., 1.)] {
+        let flipped: Vec<Point2<f64>> = square.iter().rev().map(|s| p(s.x + x * k, s.y + y * k)).collect();
+        let q = interior_point_2d(&flipped);
+        assert!(inside_2d(&q, &flipped) && edge_distance_2d(&q, &flipped) > 0.5 * k, "{q:?} is not inside");
+    }
+}
+
+#[test]
+fn a_tiny_hole_touching_its_outer_loop_is_its_opening_on_every_side_14048() {
+    // Outer bounds at 1e-13 scale: the hole's first vertex lies on the outer loop's edge, once per side.
+    let k = 1e-13;
+    let p3 = |x: f64, y: f64| Point3::new(x * k, y * k, 0.);
+    let outer = vec![p3(0., 0.), p3(10., 0.), p3(10., 10.), p3(0., 10.)];
+    for hole in [
+        vec![p3(10., 4.), p3(8., 4.), p3(8., 6.), p3(10., 6.)],
+        vec![p3(0., 4.), p3(2., 4.), p3(2., 6.), p3(0., 6.)],
+        vec![p3(4., 10.), p3(4., 8.), p3(6., 8.), p3(6., 10.)],
+        vec![p3(4., 0.), p3(4., 2.), p3(6., 2.), p3(6., 0.)],
+    ] {
+        let regions = outer_bound_regions(&[&outer, &hole]).unwrap();
+        assert_eq!(regions.len(), 1, "the touching hole is an opening, not a region: {hole:?}");
+        assert_eq!(regions[0].holes.len(), 1);
+    }
+}
+
+#[test]
+fn a_bounded_surface_ring_whose_closing_gap_is_nan_is_not_closed_14048() {
+    use super::super::bounded::close_ring;
+    let ring = |points: &[[f64; 3]]| points.iter().map(|&[x, y, z]| Point3::new(x, y, z)).collect::<Vec<_>>();
+    let mut open = ring(&[[f64::NAN, 0., 0.], [1., 0., 0.], [1., 1., 0.], [f64::NAN, 0., 0.]]);
+    assert!(close_ring(&mut open).is_err(), "a NaN gap must not pass the closure check");
+    let mut closed = ring(&[[0., 0., 0.], [1., 0., 0.], [1., 1., 0.], [0., 0., 0.]]);
+    assert!(close_ring(&mut closed).is_ok());
+    assert_eq!(closed.len(), 3);
+}
+
+#[test]
+fn ring_queries_on_an_empty_ring_do_not_panic_14048() {
+    assert!(!inside_2d(&p(0., 0.), &[]));
+    assert_eq!(edge_distance_2d(&p(0., 0.), &[]), f64::INFINITY);
+    assert!(!inside_2d(&p(0., 0.), &[p(1., 1.)]));
+}
+
 // #13373. The first edge runs backwards around a translated quarter ellipse.
 // The bound reverses the complete loop again, including its straight sides.
 const SECTOR: &str = "

@@ -335,6 +335,44 @@ fn issue_6587_public_bridge_deck_uses_the_same_canonical_normalization() {
     assert!((xmax - 546005.6070590066).abs() < 0.001);
 }
 
+/// Assert `source` (which must differ from `control`) refuses atomically for `reason`.
+pub(super) fn refused(control: &str, source: &str, reason: &str) {
+    assert_ne!(source, control, "{reason}: falsifier did not change the source");
+    let plan = plan_map_conversion_normalization(source.as_bytes()).unwrap();
+    assert!(plan.warnings.len() == 1 && plan.warnings[0].contains(reason), "{reason}: {:?}", plan.warnings);
+    assert!(plan.replacements.is_empty() && plan.new_entities.is_empty(), "{reason}");
+}
+
+#[test]
+fn issue_14048_scaled_path_refuses_what_the_rigid_path_refuses() {
+    let source = model(1., false);
+    assert!(plan_map_conversion_normalization(source.as_bytes()).unwrap().warnings.is_empty());
+    let wall = source.lines().find(|line| line.starts_with("#50=IFCWALL")).unwrap();
+    for (invalid, reason) in [
+        (source.replace("(#10),#4);", "(#99),#4);"), "outside the project contexts"),
+        (source.replace("#30,#45", "$,#45"), "represented product #50 has no ObjectPlacement"),
+        (source.replace(&format!("{wall}\n"), ""), "no product placements or type geometry"),
+        (super::rigid_tests::with_entities(&source, "#99=IFCSTRUCTURALANALYSISMODEL('0M7tQ9Jbj1BAeHd7rqnDmZ',$,'M',$,$,.LOADING_3D.,#21,$,$,#30);"),
+            "IfcStructuralAnalysisModel #99 has coordinate consumers"),
+        (super::rigid_tests::with_entities(&source, "#99=IFCSTRUCTURALPOINTACTION('0M7tQ9Jbj1BAeHd7rqnDmZ',$,'Load',$,$,#30,$,$,.GLOBAL_COORDS.,$);"),
+            "IfcStructuralPointAction #99 has coordinate consumers"),
+    ] {
+        refused(&source, &invalid, reason);
+    }
+}
+
+#[test]
+fn issue_14048_scaled_path_leaves_an_unplaced_unrepresented_product_unplaced() {
+    let source = super::rigid_tests::with_entities(&model(1., false),
+        "#81=IFCSITE('0M7tQ9Jbj1BAeHd7rqnDmP',$,'Site',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);");
+    let plan = plan_map_conversion_normalization(source.as_bytes()).unwrap();
+    assert!(plan.warnings.is_empty(), "{:?}", plan.warnings);
+    let patched: Vec<_> = plan.replacements.iter().map(|patch| patch.express_id).collect();
+    assert!(patched.contains(&50) && !patched.contains(&81), "{patched:?}");
+    let output = apply(&source, &plan);
+    assert!(EntityDecoder::new(&output).decode_by_id(81).unwrap().get(5).unwrap().is_null());
+}
+
 // #7359: declared here, not in the production module, so reverting the
 // production files keeps these tests compiling (revert oracle).
 #[path = "step_map_scaled_alignment_tests.rs"]

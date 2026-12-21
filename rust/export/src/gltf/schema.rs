@@ -147,6 +147,33 @@ pub(super) struct Accessor {
     pub(super) max: Option<[f32; 3]>,
 }
 
+/// The part of `gltf` that carries a non-finite number, if any. JSON has no
+/// `Infinity` or `NaN`, so serde writes `null`, which the glTF schema rejects.
+/// The numbers a bake or a placement can push out of range are the accessor
+/// `min`/`max` (f32 positions baked against the scene centre) and the node
+/// `translation`/`rotation`/`scale`/`matrix` (an occurrence's f32 matrix).
+/// Every assembler checks its document with this one predicate (#14048).
+pub(super) fn non_finite_part(gltf: &Gltf) -> Option<&'static str> {
+    let bounds_ok = gltf
+        .accessors
+        .iter()
+        .flat_map(|a| a.min.iter().chain(&a.max))
+        .flatten()
+        .all(|v| v.is_finite());
+    if !bounds_ok {
+        return Some("accessor bounds");
+    }
+    let node_ok = |n: &Node| {
+        n.translation.iter().chain(&n.scale).flatten().all(|v| v.is_finite())
+            && n.rotation.iter().flatten().all(|v| v.is_finite())
+            && n.matrix.iter().flatten().all(|v| v.is_finite())
+    };
+    if !gltf.nodes.iter().all(node_ok) {
+        return Some("node transforms");
+    }
+    None
+}
+
 #[derive(Serialize)]
 pub(super) struct BufferView {
     pub(super) buffer: u32,

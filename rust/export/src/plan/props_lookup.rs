@@ -9,20 +9,6 @@ use super::attrs::attribute_index;
 use super::index::FileIndex;
 use super::types::PsetKind;
 
-/// The `IfcRelDefinesByProperties` relationships naming `object_id` in their
-/// `RelatedObjects`, in file order, once per mention.
-pub(super) fn occurrence_rels(index: &FileIndex, schema: &str, object_id: u32) -> Vec<u32> {
-    related_by(index, schema, object_id, "IFCRELDEFINESBYPROPERTIES", "RelatingPropertyDefinition")
-        .into_iter()
-        .map(|(rel, _)| rel)
-        .collect()
-}
-
-/// The property definition `rel` (an `IfcRelDefinesByProperties`) attaches.
-pub(super) fn occurrence_set_of(index: &FileIndex, schema: &str, rel: u32) -> Option<u32> {
-    scalar_attr(index, schema, rel, "IFCRELDEFINESBYPROPERTIES", "RelatingPropertyDefinition")
-}
-
 /// The sets a type lists in `HasPropertySets`.
 pub(super) fn type_sets(index: &FileIndex, schema: &str, type_id: u32) -> Vec<u32> {
     let entity = index.type_of(type_id).unwrap_or_default();
@@ -112,15 +98,23 @@ pub(super) fn pset_reaches_only(index: &FileIndex, schema: &str, pset: u32, targ
     })
 }
 
+/// The member lists a property or quantity is listed in: a set's, a complex
+/// property's or quantity's, and material or profile properties' (IFC4's
+/// `IfcExtendedProperties`, IFC2X3's `IfcExtendedMaterialProperties`).
+const MEMBER_LISTS: [&str; 5] = ["HasProperties", "Quantities", "HasQuantities", "Properties", "ExtendedProperties"];
+
 /// Whether `leaf` (a value already found inside `owner`'s member list) is
-/// ALSO named, at the same member-list attribute, by some OTHER record of
-/// `container_type` — the leaf-level counterpart of [`pset_owners`].
-/// Sharing there is judged at the containing set: a set with exactly one
-/// owner still looks unshared even when one of its own members is a value
-/// record an exporter deduplicated into a second, unrelated set. Reads only
-/// `leaf`'s own (targeted, on-demand) referrers, never the whole file.
-pub(super) fn leaf_is_shared(index: &FileIndex, container_type: &str, member_idx: usize, leaf: u32, owner: u32) -> bool {
-    index.referrers(leaf).iter().any(|&(r, idx)| r != owner && idx == member_idx && index.type_of(r).as_deref() == Some(container_type))
+/// ALSO listed by some OTHER record: another set, or a container of another
+/// kind (an `IfcComplexProperty` grouping it, say). The leaf-level
+/// counterpart of [`pset_owners`]: sharing there is judged at the containing
+/// set, so a set with exactly one owner still looks unshared even when one
+/// of its own members is a value record an exporter deduplicated into a
+/// second, unrelated container. Ignore owners removed for good. When a
+/// clone reuses a released container, resolution repeats with that owner
+/// present. Reads only `leaf`'s own (targeted,
+/// on-demand) referrers, never the whole file.
+pub(super) fn leaf_is_shared(index: &FileIndex, schema: &str, leaf: u32, owner: u32, removed: impl Fn(u32) -> bool) -> bool {
+    sharing_referrers(index, schema, leaf, &MEMBER_LISTS).iter().any(|&r| r != owner && !removed(r))
 }
 
 /// The set in `pset_ids` that a write lands on: `(set, member-list attribute
@@ -168,12 +162,8 @@ pub(super) fn set_members(index: &FileIndex, schema: &str, set: u32, kind: PsetK
     Some((idx, index.attrs(set)?.into_iter().nth(idx)?.list?))
 }
 
-/// The member of `members` a write lands on: its exact `target` when it has
-/// one and the set lists it, else the first named `prop_name`.
-pub(super) fn find_member(index: &FileIndex, schema: &str, members: &[Option<u32>], prop_name: &str, target: Option<u32>) -> Option<u32> {
-    if let Some(target) = target {
-        return members.contains(&Some(target)).then_some(target);
-    }
+/// The first member of `members` named `prop_name`.
+pub(super) fn find_member(index: &FileIndex, schema: &str, members: &[Option<u32>], prop_name: &str) -> Option<u32> {
     members.iter().flatten().copied().find(|&member| {
         let member_type = index.type_of(member).unwrap_or_default();
         decoded_name(index, schema, member, &member_type).as_deref() == Some(prop_name)

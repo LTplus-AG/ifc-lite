@@ -353,3 +353,101 @@ describe('GPU instance palette compaction keeps temporarily-dead occurrences (#1
     assert.deepEqual([...rgba], [...colour(1)], 'entry 1 holds occurrence 1\'s colour, not the one it replaced');
   });
 });
+
+describe('DrawGroups.leave O(1) swap-remove', () => {
+  const mkGeo = (tag: number) => ({
+    vertexBuffer: { tag, kind: 'v' } as unknown as GPUBuffer,
+    indexBuffer: { tag, kind: 'i' } as unknown as GPUBuffer,
+    indexCount: 3,
+    positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
+    normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]),
+    indices: new Uint32Array([0, 1, 2]),
+  });
+
+  const countMemberReadsOnFullDrain = (n: number): { reads: number; preservedArray: boolean } => {
+    const groups = new DrawGroups();
+    const base = mkGeo(0);
+    const g = groups.join(0, base, 2);
+    for (let slot = 1; slot < n; slot++) assert.equal(groups.join(slot, mkGeo(slot), 2), g);
+    const group = groups.at(g)!;
+    const rawMembers = group.members;
+    let reads = 0;
+    const proxied = new Proxy(rawMembers, {
+      get(target, prop, receiver) {
+        if (typeof prop === 'string' && /^(?:0|[1-9]\d*)$/.test(prop)) reads++;
+        return Reflect.get(target, prop, receiver);
+      },
+    });
+    group.members = proxied;
+    for (let slot = 0; slot < n; slot++) {
+      const empty = groups.leave(g, slot);
+      assert.equal(empty, slot === n - 1);
+      if (!empty) {
+        assert.equal(rawMembers[0]!.vertexBuffer, base.vertexBuffer, 'shared vertex buffer stays intact after swap-remove');
+        assert.equal(rawMembers[0]!.indexBuffer, base.indexBuffer, 'shared index buffer stays intact after swap-remove');
+      }
+    }
+    return { reads, preservedArray: groups.at(g)!.members === proxied };
+  };
+
+  it('scales linearly across full group drains instead of scanning members quadratically', () => {
+    const small = countMemberReadsOnFullDrain(64);
+    const large = countMemberReadsOnFullDrain(256);
+    assert.equal(small.preservedArray, true, 'leave mutates members in place without filter reallocation');
+    assert.equal(large.preservedArray, true);
+    assert.ok(large.reads <= 256 * 4, `expected O(1) reads per leave, got ${large.reads} for 256 members`);
+    assert.ok(large.reads / Math.max(1, small.reads) < 5, `expected linear scaling (~4x), got ${(large.reads / Math.max(1, small.reads)).toFixed(2)}x`);
+  });
+
+  it('tracks moved slots across interleaved joins, middle/front/back leaves, cpu release, duplicates, and clear', () => {
+    const groups = new DrawGroups();
+    const shared = mkGeo(1);
+    const g = groups.join(10, shared, 3);
+    assert.equal(groups.join(20, mkGeo(2), 5), g);
+    assert.equal(groups.join(30, mkGeo(3), 7), g);
+    assert.equal(groups.join(40, mkGeo(4), 11), g);
+
+    // Out-of-range group and unknown slots are safe no-ops.
+    assert.equal(groups.leave(999, 10), true);
+    assert.equal(groups.leave(g, 999), false);
+
+    // Remove front (swaps 40 into index 0), then remove the moved slot 40, then middle 20.
+    assert.equal(groups.leave(g, 10), false);
+    assert.equal(groups.leave(g, 10), false, 'double-leave is idempotent');
+    assert.equal(groups.at(g)!.members[0]!.vertexBuffer, shared.vertexBuffer);
+    assert.equal(groups.leave(g, 40), false);
+    groups.releaseCpu();
+    assert.equal(groups.join(50, mkGeo(5), 13), g, 'new template still joins after releaseCpu and swap-remove');
+    assert.equal(groups.leave(g, 20), false);
+    groups.layout(5);
+    assert.equal(groups.at(g)!.capacity, 7 + 13);
+
+    // Duplicate-slot fallback preserves full removal semantics, then returns to indexed mode.
+    assert.equal(groups.join(50, mkGeo(6), 17), g);
+    groups.layout(5);
+    assert.equal(groups.at(g)!.capacity, 7 + 13 + 17);
+    assert.equal(groups.leave(g, 50), false);
+    groups.layout(5);
+    assert.equal(groups.at(g)!.capacity, 7);
+    const afterDedup = groups.at(g)!.members;
+    assert.equal(groups.leave(g, 30), true);
+    assert.equal(groups.at(g)!.members, afterDedup, 'group returns to in-place O(1) swap-remove after duplicates clear');
+    groups.layout(5);
+    assert.equal(groups.at(g)!.capacity, 0);
+
+    // Clearing while a live duplicate-slot group at id 0 exists resets duplicate-tracking and index state.
+    groups.clear();
+    const gDup = groups.join(0, mkGeo(7), 2);
+    assert.equal(gDup, 0);
+    assert.equal(groups.join(0, mkGeo(8), 3), gDup);
+    groups.clear();
+    assert.equal(groups.length, 0);
+    const gNew = groups.join(0, mkGeo(9), 4);
+    assert.equal(gNew, 0);
+    assert.equal(groups.join(1, mkGeo(10), 5), gNew);
+    const freshMembers = groups.at(gNew)!.members;
+    assert.equal(groups.leave(gNew, 0), false);
+    assert.equal(groups.at(gNew)!.members, freshMembers, 'clear() resets duplicate-slot fallback for reused group id 0');
+    assert.equal(groups.leave(gNew, 1), true);
+  });
+});

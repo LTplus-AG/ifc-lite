@@ -14,6 +14,8 @@
  */
 
 import { Check, X } from 'lucide-react';
+import { Input } from '@/components/ui/input';
+import { IconButton } from '@/components/ui/icon-button';
 import { Button } from '@/components/ui/button';
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
@@ -52,14 +54,14 @@ export function ClashRuleDraftEditor({
 }: ClashRuleDraftEditorProps) {
   const { t } = useTranslation();
   return (
-    <div className="rounded-md border border-[#f7768e]/40 bg-muted/30 p-2.5 space-y-2">
+    <div className="rounded-md border border-line-strong bg-muted/30 p-2.5 space-y-2">
       <div className="flex items-center justify-between">
         <span className="text-xs font-medium">{draft.id ? t('clashTools.ruleEditor.editTitle') : t('clashTools.ruleEditor.newTitle')}</span>
-        <button onClick={onCancel} className="text-muted-foreground hover:text-foreground" title={t('common.cancel')}>
-          <X className="h-3.5 w-3.5" />
-        </button>
+        <IconButton label={t('common.cancel')} size="icon-2xs" className="text-muted-foreground" onClick={onCancel}>
+          <X />
+        </IconButton>
       </div>
-      <input
+      <Input
         value={draft.name}
         onChange={(e) => {
           const name = e.target.value;
@@ -67,7 +69,7 @@ export function ClashRuleDraftEditor({
         }}
         placeholder={t('clashTools.ruleEditor.namePlaceholder')}
         aria-label={t('clashTools.ruleEditor.nameLabel')}
-        className="h-8 w-full rounded-md border border-border bg-transparent px-2.5 text-sm"
+        className="h-8 px-2.5"
       />
       <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2">
         <SelectorField
@@ -91,7 +93,7 @@ export function ClashRuleDraftEditor({
 
       {/* Native scroller: a long filter must not push the severity row and the
           save button out of the dialog. Matches the rule list above. */}
-      <div className="max-h-[28vh] space-y-2 overflow-y-auto pr-1">
+      <div className="max-h-dialog-group space-y-2 overflow-y-auto pr-1">
         <ClashSetFilterEditor
           label="Set A"
           filter={draft.filterA}
@@ -137,12 +139,12 @@ function SelectorField({
   const { t } = useTranslation();
   return (
     <div className="min-w-0">
-      <input
+      <Input
         value={value}
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
         aria-label={label}
-        className="h-8 w-full rounded-md border border-border bg-transparent px-2 text-xs font-mono"
+        className="h-8 px-2 text-xs font-mono"
       />
       <div className="mt-0.5 h-3 text-xs text-muted-foreground truncate">
         {!hasModel

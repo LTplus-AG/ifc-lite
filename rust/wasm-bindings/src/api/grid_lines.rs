@@ -25,7 +25,7 @@ use super::IfcAPI;
 use ifc_lite_core::{
     build_entity_index, slot, DecodedEntity, EntityDecoder, EntityScanner, IfcType,
 };
-use ifc_lite_geometry::GeometryRouter;
+use ifc_lite_geometry::{grid_axis_endpoints, GeometryRouter};
 use ifc_lite_processing::MeshFrame;
 use wasm_bindgen::prelude::*;
 
@@ -118,14 +118,13 @@ fn append_grid_axes(
                 .unwrap_or("")
                 .to_string();
 
-            // In practice always an IfcPolyline.
             let Some(curve_ref) = axis.ref_at(slot::IfcGridAxis::AXIS_CURVE) else {
                 continue;
             };
             let Ok(curve) = decoder.decode_by_id(curve_ref) else {
                 continue;
             };
-            let Some((p0, p1)) = sample_axis_endpoints(&curve, decoder) else {
+            let Some((p0, p1)) = grid_axis_endpoints(&curve, decoder) else {
                 continue;
             };
 
@@ -140,29 +139,6 @@ fn append_grid_axes(
             });
         }
     }
-}
-
-/// First and last `IfcCartesianPoint` of an axis curve, in raw file units
-/// (3D — the Z component is kept, unlike the 2D symbolic path). Returns `None`
-/// for non-polyline curves, fewer than two points, or an endpoint that is not
-/// a readable `IfcCartesianPoint` (#7779).
-fn sample_axis_endpoints(
-    curve: &DecodedEntity,
-    decoder: &mut EntityDecoder,
-) -> Option<([f64; 3], [f64; 3])> {
-    if curve.ifc_type != IfcType::IfcPolyline {
-        return None;
-    }
-    let pts_attr = curve.attr(slot::IfcPolyline::POINTS)?;
-    let points = decoder.resolve_ref_list(pts_attr).ok()?;
-    if points.len() < 2 {
-        return None;
-    }
-    // #7779 W1: canonical admission retains 2D z=0, but rejects a malformed
-    // authored third component instead of turning it into ground-level geometry.
-    let first = decoder.point3(points[0].id).ok()?;
-    let last = decoder.point3(points[points.len() - 1].id).ok()?;
-    Some((first, last))
 }
 
 /// Transform a raw file-unit grid point into the renderer's Y-up /

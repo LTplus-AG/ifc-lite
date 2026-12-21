@@ -95,7 +95,7 @@ impl GeometryRouter {
         let base = decoder.decode_by_id(base_id)?;
         let relative = match &target {
             Some(placement) => placement::resolve_chain_relative(placement, &base, decoder)?,
-            None => placement::resolve_chain(&base, decoder)?.try_inverse().ok_or(
+            None => placement::resolve_chain(&base, decoder)?.try_inverse().filter(is_finite_matrix).ok_or(
                 placement::PlacementError::Policy { at: base_id, rule: "placement frame is not invertible" },
             )?,
         };
@@ -152,6 +152,10 @@ impl GeometryRouter {
         // Written after the bake, which captures its own pair.
         (mesh.local_bounds, mesh.local_to_world) = (bounds, at.to_host.map(|_| mat4::from_na(&at.host)));
     }
+}
+
+fn is_finite_matrix(m: &Matrix4<f64>) -> bool {
+    m.iter().all(|v| v.is_finite())
 }
 
 /// The f64 box of `mesh`'s positions mapped by `m`.
@@ -215,7 +219,10 @@ impl CutFrame {
         let base_entity = decoder.decode_by_id(base.id).ok()?;
         let mut root = placement::resolve_chain(&base_entity, decoder).ok()?;
         router.scale_transform(&mut root);
-        let moves = root != Matrix4::identity() && root.iter().all(|v| v.is_finite()) && root.try_inverse().is_some();
+        // The frame is left through the root's inverse (`placement_in_frame`),
+        // so that must be finite too: a finite root far out can overflow it.
+        let moves = root != Matrix4::identity() && is_finite_matrix(&root)
+            && root.try_inverse().is_some_and(|inverse| is_finite_matrix(&inverse));
         // The site lookup reads the source once per model; a root that moves
         // nothing never needs it.
         if !moves || !decoder.is_site_placement(base.id) {
@@ -223,7 +230,7 @@ impl CutFrame {
         }
         let mut in_root = placement::resolve_chain_relative(&placement, &base_entity, decoder).ok()?;
         router.scale_transform(&mut in_root);
-        let to_host = in_root.try_inverse().filter(|m| m.iter().all(|v| v.is_finite()));
+        let to_host = in_root.try_inverse().filter(is_finite_matrix);
         let at = RootPlacement { root, host: root * in_root, to_host };
         Some(Self::Root { base: base.id, at, rtc: router.rtc_offset() })
     }

@@ -7,7 +7,7 @@
 // pose). A smooth orbit is not evidence of a correct order; this is.
 // The spy wraps upstream's runtime-accessible SplatRenderer.prototype
 // .getVisibleSplatReferences in the SAME module instance the adapter lazy-loads.
-import { SplatRenderer } from '@luma.gl/splats';
+import { SplatRenderer } from '@luma.gl/engine/splats';
 import { BASE_OPTIONS, BLUE, RED, compare, composite, nonBackground, pixelAt, plain } from './native-adapter-witness-lib.mjs';
 
 const PENDING = Object.freeze({ status: 'pending', reason: 'renderer.gaussianSplats is not available in this build' });

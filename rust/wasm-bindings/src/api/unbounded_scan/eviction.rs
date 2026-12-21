@@ -7,7 +7,40 @@
 use super::core::UnboundedStreamScannerCore;
 use super::wire::*;
 
+/// Entries per generation of a non-drawable table. Filling the live one
+/// retires it and drops the generation before, so the newest classifications
+/// always survive and a table never exceeds twice this. An evicted item is
+/// unknown again: only a product that still references it reports a loss,
+/// rather than every later classification past a fixed cap (#14048).
+const MAX_NON_DRAWABLE: usize = 16_384;
+const NON_DRAWABLE_TABLES: [usize; 4] = [M_NON_DRAWABLE, M_NON_DRAWABLE_OLD, M_SKIPPED_ITEMS, M_SKIPPED_ITEMS_OLD];
+
 impl UnboundedStreamScannerCore {
+    /// Record a representation item no body draws (a face draws only for a
+    /// structural member). Skipped-body topology uses its own generations.
+    pub(super) fn classify_non_drawable(&mut self, id: u32, skipped_body: bool, kind: u32) {
+        self.forget_non_drawable(id);
+        let (live, old) = if skipped_body {
+            (M_SKIPPED_ITEMS, M_SKIPPED_ITEMS_OLD)
+        } else {
+            (M_NON_DRAWABLE, M_NON_DRAWABLE_OLD)
+        };
+        if self.m(live).len() >= MAX_NON_DRAWABLE {
+            self.maps.swap(live, old);
+            self.m_clear(live);
+        }
+        self.m_put(live, id, kind);
+    }
+
+    /// A redefinition replaces every earlier classification of `id`.
+    pub(super) fn forget_non_drawable(&mut self, id: u32) {
+        for map in NON_DRAWABLE_TABLES { self.maps[map].remove(&id); }
+    }
+
+    pub(super) fn non_drawable_kind(&self, id: u32) -> Option<u32> {
+        NON_DRAWABLE_TABLES.into_iter().find_map(|map| self.m_get(map, id))
+    }
+
     #[inline(never)]
     fn maybe_clear_table(&mut self, m: usize, v1: usize, v2: usize) {
         let over = self.m(m).len() > 16_384

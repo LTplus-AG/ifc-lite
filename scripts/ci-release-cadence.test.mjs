@@ -4,15 +4,16 @@
 
 /**
  * The release PR cadence: the window and the scheduled decision, the CLI
- * against a fake `gh api`, and the wiring in release.yml,
+ * against a fake `gh api`, and the wiring in version-packages.yml,
  * release-pr-freshness.yml and release-pr-cadence.yml.
  *
  * Run: node --test scripts/ci-release-cadence.test.mjs
  */
 
 import test from 'node:test';
+import { spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -24,9 +25,12 @@ import {
   QUEUE_LABEL,
   decideScheduled,
   redChecks,
-  run,
+  run as scheduledRun,
 } from './ci-release-cadence.mjs';
+import { recoveryFence } from './lib/release-recovery-fence.mjs';
 
+const RECOVERY_TRAIN = 'scripts/lib/param-recovery-train.json';
+const run = (argv, env, api, now) => scheduledRun(argv, env, api, now, () => null);
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = join(HERE, '..');
 const workflow = (name) => parse(readFileSync(join(REPO_ROOT, '.github/workflows', name), 'utf8'));
@@ -120,6 +124,14 @@ function fakeApi(routes) {
 
 const prJson = (pr) => JSON.stringify(pr);
 const ENV = { REPO: 'o/r', CI_RELEASE_LANE: 'on', CI_RELEASE_CADENCE: 'on' };
+
+/** A checkout whose train file holds `text`. */
+function fencedDir(name, text = JSON.stringify({ root: '17.1.0' })) {
+  const dir = join(TMP, name);
+  mkdirSync(join(dir, dirname(RECOVERY_TRAIN)), { recursive: true });
+  writeFileSync(join(dir, RECOVERY_TRAIN), text);
+  return dir;
+}
 
 /** 2026-12-02 09:15 UTC: inside the window that opened at 09:00. */
 const AT_0915 = new Date('2026-12-02T09:15:00Z');
@@ -340,17 +352,60 @@ test('WIRING: release-pr-cadence.yml runs every 15 minutes and by hand, and call
   assert.equal(wf.jobs['report-scheduled-failure'].if, "always() && github.event_name == 'schedule' && (needs.cadence.result == 'failure' || needs.cadence.result == 'cancelled')");
 });
 
-test('WIRING: release.yml labels on regeneration only with the cadence off', () => {
-  const steps = workflow('release.yml').jobs.release.steps;
-  const label = steps.find((s) => s.name === 'Queue the release PR (CI_RELEASE_LANE=on)');
-  assert.ok(label);
-  assert.deepEqual([...label.run.matchAll(/--add-label (\S+)/g)].map(match => match[1]), [QUEUE_LABEL]);
-  assert.equal(label.if, "steps.changesets.outputs.pr-number != '' && vars.CI_RELEASE_LANE == 'on' && vars.CI_RELEASE_CADENCE != 'on'");
+test('WIRING: version-packages.yml labels on regeneration only with the cadence off and no recovery fence', () => {
+  const steps = workflow('version-packages.yml').jobs.refresh.steps;
+  const label = steps.findIndex((s) => s.name === 'Queue the release PR (CI_RELEASE_LANE=on)');
+  assert.ok(label >= 0);
+  assert.equal(steps[label].if, "steps.current.outputs.number != '' && needs.prepare.outputs.fenced == 'false' && vars.CI_RELEASE_LANE == 'on' && vars.CI_RELEASE_CADENCE != 'on'");
+});
+
+test('WIRING: release-pr-cadence.yml checks out the recovery train it reads', () => {
+  const checkout = workflow('release-pr-cadence.yml').jobs.cadence.steps.find((s) => String(s.uses).startsWith('actions/checkout@'));
+  const cone = checkout.with['sparse-checkout'].split('\n').map((l) => l.trim()).filter(Boolean);
+  assert.ok(cone.some((dir) => RECOVERY_TRAIN.startsWith(`${dir}/`)), cone.join(','));
+});
+
+test('#14086 production fence command holds even on a missing, renamed or malformed train', () => {
+  const step = workflow('version-packages.yml').jobs.prepare.steps.find(s => s.id === 'fence');
+  const [node, script] = step.run.split(' ');
+  assert.equal(node, 'node');
+  for (const [i, input] of [undefined, '{', 'null', '{}', '{"root":{}}', '{"root":"17.1.0"}'].entries()) {
+    const cwd = input === undefined ? TMP : fencedDir('case-' + i, input);
+    const output = join(cwd, 'output');
+    const result = spawnSync(process.execPath, [join(REPO_ROOT, script)], {
+      cwd, encoding: 'utf8', env: { GITHUB_OUTPUT: output },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(readFileSync(output, 'utf8'), 'fenced=true\n');
+    if (i === 5) {
+      assert.equal(result.stderr, '');
+      assert.match(result.stdout, /17\.1\.0/);
+    } else assert.match(result.stderr, /::error.*Invalid recovery train/);
+  }
+});
+
+test('FENCE (#13830): a fence skips decisions that would otherwise queue or keep a label', () => {
+  const fence = recoveryFence(fencedDir('fence-decide'));
+  for (const pr of [PR, { ...PR, labels: [QUEUE_LABEL] }]) {
+    const d = decideScheduled({ ...ON, fence, pr, ...green });
+    assert.equal(d.action, 'skip');
+    assert.equal(d.warn, false);
+    assert.match(d.reason, /recovery fence/);
+  }
+});
+
+test('CLI FENCE (#13830): scheduled and manual runs skip with no API call while the fence holds', () => {
+  for (const event of ['schedule', 'workflow_dispatch']) {
+    const { api, calls } = fakeApi(scheduledRoutes());
+    const { line } = scheduledRun(['--scheduled'], { ...ENV, GITHUB_EVENT_NAME: event }, api, AT_0915);
+    assert.match(line, /skipped: the #13830 recovery fence holds main at 17\.1\.0/);
+    assert.equal(calls.length, 0, event);
+  }
 });
 
 test('WIRING (#12205): no regeneration path runs the cadence script, so none takes queue off', () => {
   // The script itself no longer has a mode that removes the label (see `CLI: needs REPO and a mode`).
-  for (const [name, job] of [['release.yml', 'release'], ['release-pr-freshness.yml', 'freshness']]) {
+  for (const [name, job] of [['release.yml', 'release'], ['version-packages.yml', 'refresh'], ['release-pr-freshness.yml', 'freshness']]) {
     const runs = workflow(name).jobs[job].steps.map((step) => step.run);
     assert.equal(runs.indexOf('node scripts/ci-release-cadence.mjs --regenerated'), -1, name);
     assert.equal(runs.indexOf('node scripts/ci-release-cadence.mjs --scheduled'), -1, name);

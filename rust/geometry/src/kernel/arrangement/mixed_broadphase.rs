@@ -36,11 +36,15 @@ pub(super) struct Candidates {
 }
 impl Candidates {
     pub(super) fn unvalidated(segments: &[Supported]) -> Self {
-        Self::from_boxes(segments.iter().map(|s| {
+        Self::from_boxes(Self::segment_boxes(segments))
+    }
+    /// Each segment's interval box, `None` where an endpoint is uncertain.
+    pub(super) fn segment_boxes(segments: &[Supported]) -> Vec<Option<Aabb>> {
+        segments.iter().map(|s| {
             let c = &s.constraint;
             if !super::finite(&c.a) || !super::finite(&c.b) { return None; }
             segment_bounds(&ilambda_cached(&c.a), &ilambda_cached(&c.b))
-        }).collect())
+        }).collect()
     }
     pub(super) fn from_point_boxes(boxes: Vec<Option<Aabb>>) -> Self {
         Self::from_boxes(boxes)
@@ -60,11 +64,16 @@ impl Candidates {
         }
         Self {tree:Bvh::from_aabbs(&known),known_indices,unknown_indices,boxes}
     }
+    /// [`Self::bounds_of`] over this tree's own boxes.
+    #[cfg(test)]
+    pub(super) fn bounds(&self) -> Option<Aabb> {
+        Self::bounds_of(&self.boxes)
+    }
     /// Union the actual constraints, never their carrier triangle. An unknown
     /// endpoint makes the union unknown too, retaining every point candidate.
-    pub(super) fn bounds(&self) -> Option<Aabb> {
-        let mut bounds = *self.boxes.first()?.as_ref()?;
-        for bb in &self.boxes[1..] {
+    pub(super) fn bounds_of(boxes: &[Option<Aabb>]) -> Option<Aabb> {
+        let mut bounds = *boxes.first()?.as_ref()?;
+        for bb in &boxes[1..] {
             let bb = bb.as_ref()?;
             for k in 0..3 {
                 bounds.0[k] = bounds.0[k].min(bb.0[k]);

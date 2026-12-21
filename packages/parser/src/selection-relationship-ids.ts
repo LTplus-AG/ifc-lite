@@ -6,7 +6,12 @@ import { RelationshipType } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
 import { selectionEditedRelationshipsForSubject, type SelectionEditView } from './selection-relationship-edits.js';
 
-const inventories = new WeakMap<IfcDataStore, { source: IfcDataStore['source']; missing: Map<string, number[]> }>();
+const inventories = new WeakMap<IfcDataStore, {
+  source: IfcDataStore['source'];
+  relationships: IfcDataStore['relationships'];
+  entityIndex: IfcDataStore['entityIndex'];
+  missing: Map<string, number[]>;
+}>();
 const classes = ['IFCRELASSOCIATESMATERIAL', 'IFCRELASSOCIATESCLASSIFICATION', 'IFCRELASSOCIATESDOCUMENT', 'IFCRELDEFINESBYTYPE', 'IFCRELDEFINESBYPROPERTIES'];
 
 /** Keep rows the byte scanner could not index on the canonical source reader.
@@ -14,7 +19,7 @@ const classes = ['IFCRELASSOCIATESMATERIAL', 'IFCRELASSOCIATESCLASSIFICATION', '
  * source blocks are read while finding the missing rows. */
 export function legacyMissingRelationships(store: IfcDataStore): Map<string, number[]> {
   const old = inventories.get(store);
-  if (old?.source === store.source) return old.missing;
+  if (old?.source === store.source && old.relationships === store.relationships && old.entityIndex === store.entityIndex) return old.missing;
   const represented = new Set(store.relationships?.forward?.edgeRelIds ?? []);
   for (const id of store.relationships?.forward?.shadowedRelIds ?? []) represented.add(id);
   const missing = new Map<string, number[]>();
@@ -22,7 +27,7 @@ export function legacyMissingRelationships(store: IfcDataStore): Map<string, num
     // @raw-entity-enumeration-ok source rows absent from the graph must still reach the canonical effective reader
     missing.set(type, (store.entityIndex?.byType?.get(type) ?? []).filter(id => !represented.has(id)));
   }
-  inventories.set(store, { source: store.source, missing });
+  inventories.set(store, { source: store.source, relationships: store.relationships, entityIndex: store.entityIndex, missing });
   return missing;
 }
 

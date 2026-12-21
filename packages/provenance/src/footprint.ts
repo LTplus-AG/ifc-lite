@@ -64,17 +64,17 @@
  *
  * ## Spatial conflict and epsilon
  *
- * Independently of `writtenNodes`, two ops both carrying a `region` conflict
- * if their AABBs intersect after each is inflated by `epsilonMm` (world units
- * are metres throughout ifc-lite's authoring/geometry pipeline, so the
- * inflation is `epsilonMm / 1000` per axis). Default: {@link
- * DEFAULT_EPSILON_MM} = 50mm — not an arbitrary round number: it is the exact
- * clearance tolerance used by the geometric-invariant examples. Reusing it
- * here means the spatial conflict test asks "are
- * these two edits closer than the minimum clearance this system already
- * promises elsewhere" — if two edits' regions come within 50mm of touching,
- * treating them as potentially conflicting is consistent with the rest of
- * the system's own tolerance vocabulary, not a second unrelated constant.
+ * Independently of `writtenNodes`, two ops both carrying a `region` conflict if
+ * their AABBs intersect after each is inflated by `epsilonMm` (world units are
+ * metres throughout ifc-lite's authoring/geometry pipeline, so the inflation is
+ * `epsilonMm / 1000` per axis). Default: {@link DEFAULT_EPSILON_MM} = 50mm —
+ * not an arbitrary round number: it is the exact clearance tolerance used by
+ * the geometric-invariant examples. Reusing it here means the spatial conflict
+ * test asks "are these two edits closer than the minimum clearance this system
+ * already promises elsewhere" — if two edits' regions come within 50mm of
+ * touching, treating them as potentially conflicting is consistent with the
+ * rest of the system's own tolerance vocabulary, not a second unrelated
+ * constant.
  */
 
 import type { ProvenanceDag } from './dag-engine.js';
@@ -215,12 +215,12 @@ export interface ConflictResult {
  * The soundness argument for the coupled op model (merge-model.ts module
  * docstring) *depends* on the spatial rule: a host and its openings overlap
  * spatially by construction, so every host-op/opening-op cross pair is refused
- * a certificate. An argument of that shape is only worth stating if turning
- * the rule off breaks it — so the battery runs the same 1,000 schedules with
- * this set to `'disabled'` and counts the cross pairs the reduced predicate
- * then CLEARS that do not actually commute (`runSpatialAblation` in
- * merge-battery.ts). This is a measuring instrument, never a production
- * configuration.
+ * a certificate. An argument of that shape is only worth stating if turning the
+ * rule off breaks it — so the battery runs the same 1,000 schedules with this
+ * set to `'disabled'` and counts the cross pairs the reduced predicate then
+ * CLEARS that do not actually commute (`runSpatialAblation`
+ * (merge-battery-ablation.ts)). This is a measuring instrument, never a
+ * production configuration.
  */
 export type SpatialRuleMode = 'enabled' | 'disabled';
 

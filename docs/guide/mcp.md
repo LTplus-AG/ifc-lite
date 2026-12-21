@@ -134,6 +134,7 @@ Tools are grouped by capability. Everything below is registered in the default t
 | Clash | `clash_check`, `clash_matrix` |
 | Validation | `ids_validate`, `ids_explain`, `model_audit`, `check_rules`, `review_findings` |
 | IDS authoring | `ids_audit`, `ids_lint`, `ids_read`, `ids_apply_ops`, `ids_write`, `ids_schema_search`, `ids_schema_entity`, `ids_schema_pset`, `ids_diff`, `ids_preview` *(planned)*, `ids_infer` *(planned)*, `ids_coverage` *(planned)*, `ids_test` *(planned)* |
+| Parametric definitions | `param_examples`, `param_check`, `param_edit`, `param_flex`, `param_cases`, `param_preview`, `param_explain`, `param_print`, `param_pin`: the read-only authoring tools of [`ifcx-param`](https://www.npmjs.com/package/ifcx-param) |
 | Mutation | `entity_set_property`, `entity_delete_property`, `entity_set_attribute`, `entity_create`, `entity_delete`, `georeferencing_write`, `georeferencing_fix`, `mutation_batch`, `mutation_undo`, `mutation_diff`, `model_save` |
 | Hosted modelling | `place_opening`, `place_door`, `place_window` |
 | Physical edits | `edit_hosted_element`, `edit_element_geometry`, `copy_elements`, `duplicate_element`, `array_elements`, `mirror_elements` |
@@ -147,7 +148,7 @@ Tools are grouped by capability. Everything below is registered in the default t
 | Diff | `model_diff`, `quantity_diff` |
 | Export | `export_ifc`, `export_csv`, `export_json`, `export_glb`, `export_obj`, `export_ifcx`, `export_usd`, `export_3dm`, `export_gltf`, `export_jsonld`, `export_cityjson`, `export_cityjsonseq`, `export_hbjson`, `export_dfjson` |
 | Scripting | `script_run` (read-only), `script_run_mutate` (hidden under `--read-only`): JavaScript against the `bim` SDK in the QuickJS sandbox, with time and memory limits. Both tools require `read`. `script_run_mutate` also requires `mutate`, and its `bim.export` and `bim.create` namespaces require `export`. Script code runs on the server's event loop, so other requests wait while it runs |
-| Model transforms | `model_merge`, `model_convert`, `model_extract`, `model_anonymize`, `model_simplify`, `model_lod`: write to `file_path` and leave the loaded model alone. An existing file there is replaced (a loaded model's source never is). `model_merge` and `model_anonymize` refuse a model with unsaved edits |
+| Model transforms | `model_merge`, `model_convert`, `model_extract`, `model_anonymize`, `model_simplify`, `model_lod`: write to `file_path` and leave the loaded model alone. An existing file there is replaced (a loaded model's source never is). `model_merge` and `model_anonymize` refuse a model with unsaved edits. `model_extract` preserves attached materials, property/quantity sets, types, templates, classifications, documents, libraries and approvals (including on kept spatial ancestors and hosted openings/fillers) and can retain identifying data. Use `model_anonymize` and review the result before sharing. |
 | Flow | `describe_flow`, `run_flow`, `propose_flow`, `resume_flow` |
 | Viewer | `viewer_ask`, `viewer_open`, `viewer_close`, `viewer_status`, `viewer_colorize`, `viewer_isolate`, `viewer_hide`, `viewer_show`, `viewer_reset`, `viewer_fly_to`, `viewer_set_section`, `viewer_clear_section`, `viewer_color_by_storey`, `viewer_color_by_property`, `viewer_get_selection`, `viewer_wait_for_selection`, `viewer_describe_selection`, `viewer_select` |
 | Result surfaces | `present_query`, `present_ids_results`, `present_clash_results`; `a2ui_viewer_action` is called by the surface itself, not by the agent |
@@ -289,6 +290,16 @@ For an `IfcSlab` host, `place_opening` accepts `Position: [x, y]` (opening centr
     in an overlay that only reaches disk at `export_ifc` / `model_save`, so the
     read tools fold that overlay in and answer about the model as the session
     has it.
+
+    In a live session, `mutation_undo` restores the previous value, IFC type
+    and unit after a single-property update through `entity_set_property`,
+    `mutation_batch` or `script_run_mutate`. Other pending edits in the same
+    property set still export. After restoring a serialized overlay, the original
+    type can be ambiguous: absent (`$`) and `IFCLOGICAL(.U.)` prior values both
+    record `null` and cannot be distinguished on raw replay across a type change,
+    so `null` prior values remain revertible (writing `$`, or `IFCLOGICAL(.U.)`
+    under `Logical`), while incompatible non-null values are rejected with
+    `INVALID_INPUT` and leave the session unchanged.
 
     That covers existence, attributes, properties, quantities **and
     containment**: `get_entity`, `get_entities_bulk`, `query_entities` (filters
@@ -490,6 +501,35 @@ For an `IfcSlab` host, `place_opening` accepts `Position: [x, y]` (opening centr
     return an `UNSUPPORTED_OPERATION` result rather than data. `geometry_get`
     and `raycast` need the WASM geometry pipeline; the IDS four wait for their
     engines.
+
+### Parametric definitions
+
+The `param_*` tools write and check parametric object definitions. They come
+unchanged from the [`ifcx-param`](https://www.npmjs.com/package/ifcx-param)
+package and need no model. A definition travels in the call as `doc`, a JSON
+object or its JSON text, and nothing is saved.
+
+`param_check` and `param_cases` need the `validate` scope, the other seven
+`read`. None needs `mutate`, so all work under `--read-only`.
+
+- Start from `param_examples`, change a document with `param_edit` (JSON
+  Patch), and look a code up with `param_explain`.
+- A document that fails its check is a normal result with `ok: false` and its
+  `diagnostics`. `isError` with `INVALID_INPUT` means a wrong argument or a
+  patch that does not apply; `details.problems` gives each path.
+- A document holds at most 4 MiB, and a result at most 1 MiB besides its
+  `doc`. A longer result is cut and lists the places in `truncated`.
+- No tool takes a path or opens a file. The server has no bundle of pinned
+  documents, so a pinned definition, data package or mesh is reported as
+  `unresolved`, by `param_pin` too.
+
+The evaluator loads on the first call, in a worker thread. Calls run one at a
+time for the whole server process and do not hold up other tools. `param_check`,
+`param_cases` and `param_edit` may take up to 120 seconds. Raise your client's
+request timeout for large definitions; a call with a progress token reports
+progress every 10 seconds. Cancelling a call stops it and frees its place at once. A call that runs
+for 180 seconds ends with `TIMEOUT`; time spent waiting for earlier calls does not count. With 16 calls waiting or running a new one gets
+`RATE_LIMITED`.
 
 ### Interactive result surfaces
 

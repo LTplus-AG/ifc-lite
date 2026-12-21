@@ -103,10 +103,17 @@ pub(crate) struct LogicalRetainedValue {
     evaluation_from_source: [f64; 16],
 }
 impl LogicalRetainedValue {
+    /// One bounded copy. It bills exactly what [`copy_values`] bills for a
+    /// one-element slice (the header charge first, then the value), without
+    /// allocating that temporary output vector.
     pub(crate) fn try_copy(&self) -> crate::Result<Self> {
-        copy_values(std::slice::from_ref(self))?
-            .pop()
-            .ok_or_else(|| crate::Error::geometry("missing retained value"))
+        crate::resource::charge(crate::resource::Cost {
+            work: 1,
+            live_bytes: std::mem::size_of::<Self>() as u64,
+            ..Default::default()
+        })?
+        .retain();
+        copy_one(self)
     }
     pub(crate) fn definition(&self) -> &LogicalRetainedDefinition {
         &self.definition
@@ -230,26 +237,29 @@ pub(super) fn copy_values(
     let mut output = Vec::new();
     crate::resource::reserve_headers(&mut output, values.len())?.retain();
     for value in values {
-        crate::resource::charge(crate::resource::Cost {
-            work: 1,
-            copy_bytes: (std::mem::size_of_val(value.placements.as_slice())
-                + std::mem::size_of_val(value.presentation.as_slice())) as u64,
-            ..Default::default()
-        })?
-        .retain();
-        let mut placements = Vec::new();
-        crate::resource::reserve_headers(&mut placements, value.placements.len())?.retain();
-        placements.extend_from_slice(&value.placements);
-        let mut presentation = Vec::new();
-        crate::resource::reserve_headers(&mut presentation, value.presentation.len())?.retain();
-        presentation.extend_from_slice(&value.presentation);
-        output.push(LogicalRetainedValue {
-            placements,
-            presentation,
-            ..value.clone_without_placements()
-        });
+        output.push(copy_one(value)?);
     }
     Ok(output)
+}
+fn copy_one(value: &LogicalRetainedValue) -> crate::Result<LogicalRetainedValue> {
+    crate::resource::charge(crate::resource::Cost {
+        work: 1,
+        copy_bytes: (std::mem::size_of_val(value.placements.as_slice())
+            + std::mem::size_of_val(value.presentation.as_slice())) as u64,
+        ..Default::default()
+    })?
+    .retain();
+    let mut placements = Vec::new();
+    crate::resource::reserve_headers(&mut placements, value.placements.len())?.retain();
+    placements.extend_from_slice(&value.placements);
+    let mut presentation = Vec::new();
+    crate::resource::reserve_headers(&mut presentation, value.presentation.len())?.retain();
+    presentation.extend_from_slice(&value.presentation);
+    Ok(LogicalRetainedValue {
+        placements,
+        presentation,
+        ..value.clone_without_placements()
+    })
 }
 impl LogicalRetainedValue {
     fn clone_without_placements(&self) -> Self {

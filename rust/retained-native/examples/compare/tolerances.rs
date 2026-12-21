@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
 use serde_json::{Map, Value};
+// Each harness module is also compiled on its own by integration tests, so the
+// shared helper is declared here rather than once at the example root.
+#[allow(clippy::duplicate_mod)]
+#[path = "strict_json.rs"]
+mod strict_json;
 use std::{collections::BTreeMap, path::{Path, PathBuf}};
 
 type Error = Box<dyn std::error::Error>;
@@ -19,7 +24,7 @@ pub fn load(directory: &Path) -> Result<Value, Error> {
     let mut owners = BTreeMap::<String, PathBuf>::new();
     for file in files {
         let text = std::fs::read(&file).map_err(|e| format!("{}: {e}", file.display()))?;
-        let value: Value = serde_json::from_slice(&text).map_err(|e| format!("{}: {e}", file.display()))?;
+        let value = strict_json::parse(&text).map_err(|e| format!("{}: {e}", file.display()))?;
         let values = value.as_object().ok_or_else(|| format!("{}: expected a tolerance object", file.display()))?;
         for (key, value) in values {
             if let Some(previous) = owners.get(key) {

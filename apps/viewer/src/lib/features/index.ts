@@ -41,6 +41,12 @@ export interface FeatureSelection {
 
 let disabled: ReadonlySet<FeatureId> = new Set();
 let applied = false;
+const subscribers = new Set<() => void>();
+
+export function subscribeFeatureSelection(listener: () => void) {
+  subscribers.add(listener);
+  return () => { subscribers.delete(listener); };
+}
 const asked = new Set<FeatureId>();
 
 /**
@@ -72,6 +78,7 @@ export function applyFeatureSelection(selection: FeatureSelection | undefined): 
   }
   disabled = disabledFeatures(selection);
   applied = true;
+  for (const listener of subscribers) listener();
 }
 
 export function isFeatureEnabled(id: FeatureId): boolean {
@@ -88,6 +95,7 @@ export function resetFeaturesForTest(selection?: FeatureSelection): void {
   disabled = disabledFeatures(selection);
   applied = selection !== undefined;
   asked.clear();
+  for (const listener of subscribers) listener();
 }
 
 /** Test seam: every id a gate has asked about since the last reset. */

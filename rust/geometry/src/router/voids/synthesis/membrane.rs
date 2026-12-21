@@ -2,9 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! Deseaming a cutter mesh authored as two (or more) extrusions glued
-//! cap-to-cap. Split out of `synthesis.rs` (#4119) to keep that module under
-//! its line budget; it needs no other state from there.
+//! Remove the overlapping interior caps of extrusions joined end to end.
 
 use super::super::{GeometryRouter, NORMALIZE_EPSILON};
 use crate::math::aabb::Aabb3;
@@ -12,6 +10,34 @@ use geom::{edge_probes, lateral_inset, project, samples, tri_geometry, CapTri};
 use crate::union_find::UnionFind;
 use crate::{Mesh, Vector3};
 use rustc_hash::FxHashMap;
+
+fn penetration_axis(opening_mesh: &Mesh, axis_dir: Vector3<f64>) -> Vector3<f64> {
+    // Penetration axis: the cutter's cylinder/extrusion axis, along which the
+    // two glued solids stack and their shared seam caps lie. Prefer the
+    // supplied depth direction; fall back to the cutter's longest bbox axis.
+    let mut d = axis_dir;
+    if d.norm() < NORMALIZE_EPSILON {
+        let bounds = Aabb3::from_f32_positions(&opening_mesh.positions);
+        let (lo, hi) = (bounds.min, bounds.max);
+        let ext = [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]];
+        // A non-finite extent still has a total order. As in max_by,
+        // the last axis wins an exact tie.
+        let la = (1..3).fold(0, |best, i| {
+            if ext[i].total_cmp(&ext[best]).is_lt() {
+                best
+            } else {
+                i
+            }
+        });
+        d = Vector3::new(
+            if la == 0 { 1.0 } else { 0.0 },
+            if la == 1 { 1.0 } else { 0.0 },
+            if la == 2 { 1.0 } else { 0.0 },
+        );
+    }
+    d /= d.norm();
+    d
+}
 
 impl GeometryRouter {
     /// Remove the INTERNAL MEMBRANE left when an opening is authored as two (or
@@ -64,26 +90,7 @@ impl GeometryRouter {
         if tri_count < 4 || opening_mesh.indices.iter().any(|&i| i as usize >= vertex_count) {
             return opening_mesh.clone();
         }
-        // Penetration axis: the cutter's cylinder/extrusion axis, along which the
-        // two glued solids stack and their shared seam caps lie. Prefer the
-        // supplied depth direction; fall back to the cutter's longest bbox axis.
-        let mut d = axis_dir;
-        if d.norm() < NORMALIZE_EPSILON {
-            let bounds = Aabb3::from_f32_positions(&opening_mesh.positions);
-            let (lo, hi) = (bounds.min, bounds.max);
-            let ext = [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]];
-            // Use a total order: non-finite file coords (e.g. `1.E999` → +inf,
-            // whose `inf - inf` extent is NaN) would make `partial_cmp` return
-            // `None` and panic the `.unwrap()`. `f64::total_cmp` (the idiom used
-            // for the sorts in voids/mod.rs) is NaN-safe and deterministic.
-            let la = (0..3).max_by(|&i, &j| ext[i].total_cmp(&ext[j])).unwrap();
-            d = Vector3::new(
-                if la == 0 { 1.0 } else { 0.0 },
-                if la == 1 { 1.0 } else { 0.0 },
-                if la == 2 { 1.0 } else { 0.0 },
-            );
-        }
-        d /= d.norm();
+        let d = penetration_axis(opening_mesh, axis_dir);
 
         // Cutter span along the axis — its extreme ends are the TRUE outer caps,
         // which must be kept.

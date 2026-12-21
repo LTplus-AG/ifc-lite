@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { useState } from 'react';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Button } from '@/components/ui/button';
 import { useTranslation } from '@/i18n/useTranslation';
 import { useViewerStore } from '@/store';
@@ -25,10 +26,10 @@ export function CostGraphReview({ proposal, origin }: { proposal: CostProposal; 
     <p>{t('costReview.hint')}</p>
     <ul className="space-y-2 max-h-64 overflow-auto">
       {proposal.operations.map((operation, index) => <li key={index}>
-        <label className="flex items-center gap-2"><input type="checkbox" checked={approved.has(index)} disabled={!!receipt}
-          onChange={event => {
+        <label className="flex items-center gap-2"><Checkbox checked={approved.has(index)} disabled={!!receipt}
+          onCheckedChange={checked => {
             const next = new Set(approved);
-            if (event.target.checked) next.add(index); else next.delete(index);
+            if (checked) next.add(index); else next.delete(index);
             setApproved(next); if (review) prepare(next);
           }} />{t(`costReview.op.${operation.op}`)}</label>
         {operation.params && <pre className="whitespace-pre-wrap break-words text-muted-foreground">{JSON.stringify(operation.params, null, 2)}</pre>}

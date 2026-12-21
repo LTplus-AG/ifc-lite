@@ -29,6 +29,20 @@ impl MetadataReassembler {
         &mut self,
         event: LandXmlMetadataStreamEvent,
     ) -> Result<(), crate::LandXmlError> {
+        if self.end.is_some() {
+            return Err(crate::xml::error(
+                crate::LandXmlDiagnosticCode::InvalidSemantic,
+                "metadata stream emitted an event after its end record",
+            ));
+        }
+        if self.fragments.is_some()
+            && !matches!(event, LandXmlMetadataStreamEvent::RecordFragment(_))
+        {
+            return Err(crate::xml::error(
+                crate::LandXmlDiagnosticCode::InvalidSemantic,
+                "metadata stream interleaved an event inside a record fragment",
+            ));
+        }
         match event {
             LandXmlMetadataStreamEvent::Header(header) => {
                 if self.header.replace(*header).is_some() {
@@ -56,6 +70,20 @@ impl MetadataReassembler {
         &mut self,
         fragment: LandXmlMetadataRecordFragment,
     ) -> Result<(), crate::LandXmlError> {
+        // Validate before opening a pending record, so a refused first
+        // fragment leaves no half-open assembly behind.
+        let expected = self
+            .fragments
+            .as_ref()
+            .map_or((fragment.record.as_str(), 0), |pending| {
+                (pending.record.as_str(), pending.next_sequence)
+            });
+        if expected != (fragment.record.as_str(), fragment.sequence) {
+            return Err(crate::xml::error(
+                crate::LandXmlDiagnosticCode::InvalidSemantic,
+                "metadata record fragment sequence is invalid",
+            ));
+        }
         let pending = self
             .fragments
             .get_or_insert_with(|| PendingRecordFragmentsForSummary {
@@ -63,12 +91,6 @@ impl MetadataReassembler {
                 next_sequence: 0,
                 payload: Vec::new(),
             });
-        if pending.record != fragment.record || pending.next_sequence != fragment.sequence {
-            return Err(crate::xml::error(
-                crate::LandXmlDiagnosticCode::InvalidSemantic,
-                "metadata record fragment sequence is invalid",
-            ));
-        }
         if pending
             .payload
             .len()

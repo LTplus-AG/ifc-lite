@@ -29,23 +29,21 @@ import { postGeometryWorkerInit, acquirePoolWorker, poolWasm, type WorkerWasm } 
 import type { CoordinateHandler } from './coordinate-handler.js';
 import type { MeshData } from './types.js';
 import { processBatchBounds, unpackBatchInstancing, unpackBatchMeshes } from './worker-batch-meshes.js';
-import type { ByteStreamingPrePassResult } from './byte-streaming-prepass-result.js';
 import type { StreamingGeometryEvent } from './index.js';
 import { mergeGeometryDiagnostics, type GeometryDiagnostics } from './diagnostics.js';
 import { omittedTypeRecordsField, parseOmittedTypeRecords } from './omitted-type-records.js';
 import { canShareGeometrySource, planLoadWorkerCount } from './worker-count.js';
-import { globalInstancingApplies, readBatchSizingOverride, readOutOfCoreOptOut, readShardScanFlag, readVisibilityFilterOverride } from './perf-flags.js';
-import { forwardKeyPlan, globalKeyPlanningField, globalPlanArmed, globalPlanColumns, globalPlanSkip, globalPlanSkippedField, type GlobalPlanSkip } from './global-instance-plan.js';
+import { globalInstancingApplies, readOutOfCoreOptOut, readShardScanFlag, readVisibilityFilterOverride } from './perf-flags.js';
+import { forwardKeyPlan, globalPlanSkippedField } from './global-instance-plan.js';
 import { sparsePoolFor } from './geometry-parallel-sparse.js';
 import type { OutOfCoreByteSource } from './out-of-core.js';
-import { createSparseLocalityQueue, dispatchWorkerShardScans, launchSparsePrepass, readJobRangeFromSource, runWithMaterializedSab, sparseLaunchRestarts } from './geometry-parallel-ooc-dispatch.js';
-import type { SparseLocalityWorkQueue } from './geometry-parallel-ooc-dispatch.js';
+import type { SharedSourceBacking } from './blocked-source-types.js';
+import { dispatchWorkerShardScans, launchSparsePrepass, readJobRangeFromSource, runWithMaterializedSab, sparseLaunchRestarts } from './geometry-parallel-ooc-dispatch.js';
 import { ShardedPrepass, type ShardedPrepassHost } from './sharded-prepass.js';
 import { notifyIfWasmAssetUnavailable, notifyIfWorkerScriptUnavailable } from './wasm-asset-error.js';
 import { restashWasmPanicLocation } from './wasm-panic-forward.js';
 import { PoolSetupBroadcast, holdsPoolUntilPrepassEnds, prepareWholeFileFallback } from './prepass-overlap-gate.js'; // #10264
 import { NOOP_LOAD_TRACE, accountWorkerMessages, countCopy, enableWorkerTrace, isTraceSpansMessage } from '@ifc-lite/load-trace';
-import { resolveRtcFrame } from './rtc-frame.js';
 import {
   emptyStylesPrepassEvent,
   frozenStallPhase,
@@ -64,7 +62,8 @@ export {
   PREPASS_CLASS_REL_ASSOCIATES_MATERIAL, PREPASS_CLASS_REL_VOIDS, PREPASS_CLASS_REL_FILLS, PREPASS_CLASS_REL_AGGREGATES,
   extractPrepassSpanLists, planAffinityRouting,
 } from './prepass-routing.js';
-import { planAffinityRouting } from './prepass-routing.js';
+import { createPoolDispatch, type PrepassMeta } from './pool-dispatch.js';
+import { createPoolSetup, postStreamingPrepass, entityIndexSetup } from './pool-setup.js';
 
 /**
  * Terminate a pool worker on a teardown path that is already unwinding.
@@ -84,34 +83,6 @@ function terminateWorkerQuietly(worker: Worker, label: string): void {
   } catch (err) {
     console.warn(`[stream] ${label} terminate failed:`, err);
   }
-}
-
-/**
- * A recorded `set-entity-index` setup (#4884). Built OUTSIDE `deliverEntityIndex`
- * on purpose: a replay closure created in that scope would keep the pre-pass's
- * transferred id/start/length columns (12 B per entity, ~180 MB on a 1 GB file)
- * alive for the whole load, where before they were collectable right after the
- * copy into the shared buffers. This one captures only its `columns` factory.
- */
-function entityIndexSetup(
-  columns: () => { ids: Uint32Array; starts: Uint32Array; lengths: Uint32Array },
-): (w: Worker) => void {
-  return (w) => {
-    try {
-      w.postMessage({ type: 'set-entity-index' as const, ...columns() });
-    } catch (err) {
-      console.warn('[stream] set-entity-index dispatch failed:', err);
-    }
-  };
-}
-
-interface PrepassMeta extends Pick<ByteStreamingPrePassResult, 'unitRefused' | 'siteOrigin'> {
-  /** Prepass-resolved plane-angle→radians scale; seeds worker batch decoders. */
-  planeAngleToRadians?: number;
-  unitScale: number;
-  rtcOffset: Float64Array;
-  needsShift: boolean;
-  buildingRotation?: number | null;
 }
 
 export type { ProcessParallelOptions } from './geometry-parallel-options.js';
@@ -202,7 +173,7 @@ async function* runPool(
   // Pre-pass worker drives the entire pipeline via streaming events.
   let prepassMeta: PrepassMeta | null = null;
   let prepassJobsTotal = 0;
-  let omittedTypeRecords: number | undefined, globalPlanSkipped: GlobalPlanSkip | undefined; // F2 #8341, from the prepass worker's `complete`; why the pre-pass skipped the plan (`prepass-columns`)
+  let omittedTypeRecords: number | undefined;
   let prepassDone = false;
   let prepassError: Error | null = null;
 
@@ -213,27 +184,8 @@ async function* runPool(
   let workerError: Error | null = null;
   let workersCompleted = 0;
   let totalMeshes = 0;
-  let wasmFrameResolved = false;
   // CSG/opening diagnostics merged across workers for the final load summary.
   let diagnostics: GeometryDiagnostics | null = null;
-  let endSentToWorkers = false;
-  let streamStartSentToWorkers = false;
-  /**
-   * Chunks held until BOTH `meta` (workers spawned + initialised) AND
-   * `styles` (resolved colours from the pre-pass) have arrived. Workers
-   * process every chunk with non-empty styles, giving uniform colours
-   * across the entire stream — early chunks that were previously
-   * processed with empty styles + retroactive colorUpdate didn't recolour
-   * geometry-style meshes (geometry-IDs don't match the host's
-   * mesh.expressId; only element-material colours did).
-   */
-  const queuedChunks: { jobs: Uint32Array; affinity: Uint32Array | null }[] = [];
-  // Sharded pre-pass: prepass `complete` arrived while chunks were still
-  // queued behind the async styles event; stream-end fires on drain instead.
-  let streamEndPendingQueueDrain = false;
-  let stylesReceived = false;
-  let entityIndexReceived = false;
-
   // ── SPIKE: sharded entity-index scan across the idle geometry workers ──
   // When on, split the file into N byte ranges, have each idle worker scan its
   // shard (`scanEntityIndexShard`), stitch the columns on THIS thread, and
@@ -245,36 +197,24 @@ async function* runPool(
     ids: new Uint32Array(ids), starts: new Uint32Array(starts), lengths: new Uint32Array(lengths),
   })));
   const sparse = sparsePoolFor(sharedBuffer ?? sourceTotalBytes, {
-    broadcast: (setup) => broadcastSetup(setup), shareIndex, onReady: () => drainQueuedChunksIfReady(), onDecision: options?.onOutOfCoreDecision,
+    broadcast: (setup) => broadcastSetup(setup), shareIndex, onReady: () => dispatch.drain(), onDecision: options?.onOutOfCoreDecision,
   }, { mergeLayers: options?.mergeLayers, globalInstancing: globalPlan, outOfCore: shared ? options?.outOfCore ?? (fileSource ? !readOutOfCoreOptOut() : undefined) : false });
   if (!sparse) options?.onOutOfCoreDecision?.(false); // the arm is what ran: a sparse pool reports once its scan decides
   const shardScanEnabled = readShardScanFlag();
-  let entityIndexDeliveredEarly = false;
-  let sparsePrepassActive = false; // hand the sparse pool its facts; a refusal while it ran restarts the whole-file pre-pass
-  function onSparseFacts(evt: Record<string, unknown>, attachSource = false): void { // every refusal reaches a whole-file setup: size the pool and gate for it first
+  let entityIndexDeliveredEarly = false, sparsePrepassActive = false;
+  let pendingBlockedSource: { source: SharedSourceBacking; placementIdentity: string | undefined } | null = null;
+  function onSparseFacts(evt: Record<string, unknown>, attachSource = false): void { // drop compressed backing before fallback SAB; deliver only on acceptance
     const unsupported = typeof evt.unsupported === 'string', restartWholeFile = sparsePrepassActive && unsupported; sparsePrepassActive = false;
+    if (unsupported) { pendingBlockedSource = null; if (!sharedBuffer) { hungReadSource = null; sparse?.clearSource(); } }
+    else if (pendingBlockedSource) { const p = pendingBlockedSource; pendingBlockedSource = null; try { options?.onBlockedSource?.(p.source, p.placementIdentity); } catch (err) { console.warn('[stream][ooc] onBlockedSource callback failed:', err); } if (aborted) return; }
     const finish = () => { if (unsupported && sparse?.ready === false) wholeFileFallback(); sparse?.offerFacts(evt); if (restartWholeFile) startPrepass(false); };
     if (unsupported && !sharedBuffer && fileSource) ensureSharedBuffer(finish, attachSource); else finish();
   }
-  let pendingPrepassColumnsBroadcast: (() => void) | null = null;
-  const hungSource = (sab: ArrayBufferLike): Pick<OutOfCoreByteSource, 'size' | 'read'> => ({
-    size: sab.byteLength,
-    read: (offset, length) => new Uint8Array(sab, offset, length),
-  });
+  const hungSource = (sab: ArrayBufferLike): Pick<OutOfCoreByteSource, 'size' | 'read'> => ({ size: sab.byteLength, read: (offset, length) => new Uint8Array(sab, offset, length) });
   const source = sharedBuffer ?? snapshot;
   let hungReadSource: Pick<OutOfCoreByteSource, 'size' | 'read'> | null = source ? hungSource(source) : null;
-  // Forward ref: assigned at the pre-pass dispatch site (which executes during
-  // synchronous setup, long before any shard result can arrive).
-  let startPrepass: (
-    sharded: boolean,
-    indexColumns?: { ids: Uint32Array; starts: Uint32Array; lengths: Uint32Array; classes: Uint8Array },
-  ) => void = () => {};
-
-  // Small affinity keys reuse worker-local geometry. Hot keys hand off after
-  // bounded runs (#8451); missing affinity still uses the existing id routing.
-  const keyToWorker = new Map<number, number>();
-  const affinityState = { keyUses: new Map<number, number>(), workerJobs: [] as number[] };
-  let nextAffinityWorker = 0;
+  // Forward ref: assigned at the pre-pass dispatch site before any shard result can arrive.
+  let startPrepass: (sharded: boolean, indexColumns?: { ids: Uint32Array; starts: Uint32Array; lengths: Uint32Array; classes: Uint8Array }) => void = () => {};
 
   // Per-worker first-batch timestamps (filled lazily so we don't need
   // workerCount at this point). The closure indexes by workerIndex.
@@ -346,7 +286,7 @@ async function* runPool(
       }
       if (msg.type === 'slice-done') {
         ledger.onSliceDone(workerIndex, msg.seq, performance.now());
-        sparseWorkQueue?.onSliceDone(workerIndex);
+        dispatch.sparseQueue?.onSliceDone(workerIndex);
         return;
       }
       if (msg.type === 'batch') {
@@ -364,7 +304,7 @@ async function* runPool(
         const meshes: MeshData[] = unpackBatchMeshes(msg);
         const instanced = unpackBatchInstancing(msg);
         if (meshes.length > 0 || instanced.present) {
-          if (!wasmFrameResolved) {
+          if (!dispatch.frameResolved) {
             workerError ??= new Error('Geometry worker emitted a batch before the RTC frame was resolved');
             workersCompleted++;
             worker.terminate();
@@ -471,10 +411,20 @@ async function* runPool(
   const ledger = new WorkerJobLedger(workerCount, performance.now(), hungJobTimeoutMs > 0);
   const setupLog = new PoolSetupBroadcast(workers, holdsPoolUntilPrepassEnds(sourceTotalBytes, workerCount, sparse !== null));
   const broadcastSetup = (setup: (w: Worker) => void) => setupLog.broadcast(setup); // held until the pre-pass ends on large 1-worker loads (#10264)
-  let heldPlanReport: boolean | null = null;
-  let prepassColumnsFailed = false;
-  // Spawn workers BEFORE awaiting wasmModulePromise so Worker thread creation
-  // and JS bundle load overlap the shared WASM download/compile.
+  const dispatch = createPoolDispatch({
+    workers, ledger, hungJobTimeoutMs, setupLog, sparse, coordinator, sharedRtcOffset,
+    sourceSessionId, source: () => sharedBuffer ?? snapshot, options, eventQueue, wake, gateTracker,
+    terminateWorkerQuietly,
+    fail(error, preserveFirst) {
+      if (!preserveFirst || !workerError) workerError = error;
+      wake();
+    },
+  });
+  const setup = createPoolSetup({
+    dispatch, setupLog, sparse, shared, globalPlan, trace, elapsed: () => elapsed(), shardPrepass, options, shareIndex,
+  });
+
+  // Start workers while the shared WASM module is still loading.
   let sharedWasmModule: WorkerWasm | null = null;
   let prepassWorker: Worker;
   const postInitMessages = (worker: Worker) => postGeometryWorkerInit(worker, options, sharedWasmModule);
@@ -529,214 +479,9 @@ async function* runPool(
     terminateWorkerQuietly(hung, `process worker (${reason})`);
     installWorkerHandlers(replacement, index);
     setupLog.replayTo(replacement); // released setups only; held ones arrive with release() (#10264)
-    if (endSentToWorkers) replacement.postMessage({ type: 'stream-end' });
+    if (dispatch.ended) replacement.postMessage({ type: 'stream-end' });
     console.warn(`[stream] worker[${index}] replaced: silent past its #4902 ${reason} bound`);
   }
-
-  let sparseWorkQueue: SparseLocalityWorkQueue | null = null;
-  const sendStreamEnd = () => {
-    if (endSentToWorkers) return;
-    if (sparseWorkQueue?.deferStreamEnd()) return;
-    endSentToWorkers = true;
-    for (const w of workers) {
-      try {
-        w.postMessage({ type: 'stream-end' });
-      } catch (err) {
-        // A structured-clonable payload posted to a terminated worker is a
-        // no-op, not a throw — so this means the port is in a state we did
-        // not expect. That worker will never flush its tail: `complete` is
-        // posted ONLY from `emitSessionEnd` in geometry.worker.ts, which
-        // fires ONLY in response to `stream-end`. The drain loop below waits
-        // for a `complete` from every worker (`workersCompleted >=
-        // workers.length`), so leaving this as a log would make the load
-        // hang forever instead of failing loudly — the same "swallowed
-        // failure" shape as the fixes already on this branch, just a stall
-        // instead of a false success. Surface it as a load error and
-        // terminate the unreachable worker so it isn't left dangling.
-        console.warn('[stream] stream-end postMessage failed; failing the load instead of hanging on that worker:', err);
-        workerError = workerError ?? new Error(
-          `Geometry worker failed: stream-end could not be delivered (${err instanceof Error ? err.message : String(err)})`,
-        );
-        terminateWorkerQuietly(w, 'process worker');
-        wake();
-      }
-    }
-  };
-
-  const sendStreamStartIfReady = () => {
-    if (streamStartSentToWorkers || !prepassMeta) return;
-    streamStartSentToWorkers = true;
-
-    // The federation-override rule (shared offset wins, and forces needsShift)
-    // is shared with the sync and streaming paths in index.ts — see rtc-frame.ts.
-    const frame = resolveRtcFrame(prepassMeta, sharedRtcOffset);
-    const { x: rtcX, y: rtcY, z: rtcZ, needsShift: effectiveNeedsShift } = frame;
-
-    // Publish the exact producer frame and legacy applied offset for
-    // georeferencing and externally-resolved geometry consumers.
-    coordinator.setWasmMetadata(
-      prepassMeta.unitScale,
-      effectiveNeedsShift ? { x: rtcX, y: rtcY, z: rtcZ } : null,
-      frame, prepassMeta.siteOrigin,
-    );
-    wasmFrameResolved = true;
-
-    eventQueue.push({ type: 'rtcOffset', rtcOffset: { x: rtcX, y: rtcY, z: rtcZ }, hasRtc: effectiveNeedsShift });
-    if (prepassMeta.unitRefused) eventQueue.push({ type: 'unitRefused' });
-    wake();
-
-    const emptyU32 = new Uint32Array(0);
-    const emptyU8 = new Uint8Array(0);
-    const batchSizing = options?.batchSizing ?? readBatchSizingOverride();
-    const frameMeta = prepassMeta;
-    broadcastSetup((worker) => {
-      worker.postMessage({
-        type: 'stream-start' as const, sourceSessionId,
-        ...(sharedBuffer || snapshot ? { sharedBuffer: sharedBuffer ?? snapshot } : {}),
-        unitScale: frameMeta.unitScale,
-        planeAngleToRadians: frameMeta.planeAngleToRadians,
-        rtcX, rtcY, rtcZ,
-        needsShift: effectiveNeedsShift,
-        voidKeys: emptyU32,
-        voidCounts: emptyU32,
-        voidValues: emptyU32,
-        styleIds: emptyU32,
-        styleColors: emptyU8,
-        ...(batchSizing ? { batchSizing } : {}),
-      });
-    });
-
-    // Don't drain queued chunks here — wait for the `styles` event so
-    // every chunk gets processed with resolved colours. The styles
-    // handler does the drain after posting set-styles.
-  };
-
-  /**
-   * Group a chunk's jobs by the worker each job's affinity key maps to, then
-   * post one contiguous slice per worker. Small keys remain sticky across the stream; hot keys
-   * reconsider their owner after a bounded run so repeated geometry cannot
-   * monopolize one worker. New keys retain their round-robin assignment.
-   */
-  function dispatchByAffinity(jobs: Uint32Array, affinity: Uint32Array): void {
-    const n = workers.length;
-    const totalSubJobs = Math.floor(jobs.length / 3);
-    const { buckets, nextWorker } = planAffinityRouting(
-      affinity,
-      totalSubJobs,
-      n,
-      keyToWorker,
-      nextAffinityWorker,
-      affinityState,
-    );
-    nextAffinityWorker = nextWorker;
-    for (let i = 0; i < n; i++) {
-      const idxs = buckets[i];
-      if (idxs.length === 0) continue;
-      const sub = new Uint32Array(idxs.length * 3);
-      for (let k = 0, o = 0; k < idxs.length; k++, o += 3) {
-        const src = idxs[k] * 3;
-        sub[o] = jobs[src];
-        sub[o + 1] = jobs[src + 1];
-        sub[o + 2] = jobs[src + 2];
-      }
-      postChunk(i, sub);
-    }
-  }
-
-  /** Record a slice in the ledger, then transfer it to worker `i` (#4884). */
-  function postChunk(i: number, jobs: Uint32Array, maxBatchJobs?: number): void {
-    const seq = ledger.recordDispatch(i, jobs, maxBatchJobs);
-    workers[i].postMessage(
-      { type: 'stream-chunk' as const, jobsFlat: jobs, seq, ...(maxBatchJobs !== undefined ? { maxBatchJobs } : {}) },
-      [jobs.buffer],
-    );
-  }
-
-  function dispatchJobsChunkInternal(jobs: Uint32Array, affinity: Uint32Array | null): void {
-    if (workers.length === 0 || jobs.length === 0) return;
-    const totalSubJobs = Math.floor(jobs.length / 3);
-    if (totalSubJobs === 0) return;
-    try {
-      // Preferred path: content-affinity routing so each unique geometry is
-      // meshed once per model rather than once per worker (#1130 follow-up).
-      if (affinity && affinity.length === totalSubJobs) {
-        dispatchByAffinity(jobs, affinity);
-        return;
-      }
-      if (sparse && sparse.refused === null) {
-        sparseWorkQueue ??= createSparseLocalityQueue(workers.length, postChunk, sendStreamEnd, (err) => { workerError ??= new Error(`Failed to dispatch jobs chunk: ${err instanceof Error ? err.message : String(err)}`); wake(); });
-        sparseWorkQueue.enqueue(jobs);
-        return;
-      }
-      // Fallback (no affinity array): INTERLEAVED split — worker i takes jobs i,
-      // i+N, i+2N, …. Geometric complexity clusters by file region, so striding
-      // spreads any hot region across the pool instead of handing one worker the
-      // entire heavy cluster while the rest go idle.
-      for (let i = 0; i < workers.length; i++) {
-        const subJobs = Math.floor((totalSubJobs - i + workers.length - 1) / workers.length);
-        if (subJobs === 0) continue;
-        // New ArrayBuffer per piece so each can be in its own transfer
-        // list. Cheap relative to the WASM work that follows.
-        const sub = new Uint32Array(subJobs * 3);
-        for (let j = 0, src = i * 3; j < subJobs * 3; j += 3, src += workers.length * 3) {
-          sub[j] = jobs[src];
-          sub[j + 1] = jobs[src + 1];
-          sub[j + 2] = jobs[src + 2];
-        }
-        postChunk(i, sub);
-      }
-    } catch (err) {
-      workerError = new Error(`Failed to dispatch jobs chunk: ${err instanceof Error ? err.message : String(err)}`);
-      wake();
-    }
-  }
-
-  const dispatchJobsChunk = (jobs: Uint32Array, affinity: Uint32Array | null) => {
-    if (!streamStartSentToWorkers || !stylesReceived || !entityIndexReceived || sparse?.ready === false || setupLog.holding) {
-      // Hold until stream-start AND styles AND entity-index have all
-      // been posted to workers. Without styles the meshes would render
-      // with default per-type colours; without the pre-built entity
-      // index, the worker's first WASM call would re-scan the file
-      // (~5 s on 1 GB) to rebuild the index inside Rust.
-      //
-      // NB: the `prepass-columns` event (referenced-repmaps / instantiated-
-      // type-ids / material-layer index, #957/#563) is deliberately NOT gated
-      // here: the pre-pass emits it BEFORE the first jobs chunk and workers
-      // apply messages FIFO, so it always lands before any batch. An older
-      // engine binary that never emits it simply falls back to the worker's
-      // byte-identical lazy rebuild — gating would turn that into a hang.
-      queuedChunks.push({ jobs, affinity });
-      return;
-    }
-    dispatchJobsChunkInternal(jobs, affinity);
-  };
-
-  /** Drain queued chunks once all gating conditions are met. */
-  const drainQueuedChunksIfReady = () => {
-    if (!streamStartSentToWorkers || !stylesReceived || !entityIndexReceived || sparse?.ready === false || setupLog.holding) return;
-    if (pendingPrepassColumnsBroadcast) { const fn = pendingPrepassColumnsBroadcast; pendingPrepassColumnsBroadcast = null; fn(); }
-    while (queuedChunks.length > 0) {
-      const c = queuedChunks.shift()!;
-      dispatchJobsChunkInternal(c.jobs, c.affinity);
-    }
-    // Sharded pre-pass: the prepass can COMPLETE while chunks are still queued
-    // behind the (asynchronously finalized) styles event. stream-end was
-    // deferred in onPrepassComplete for that case — release it now that the
-    // queue is empty, or workers would never see these jobs (measured: a run
-    // completed with ZERO meshes).
-    if (streamEndPendingQueueDrain) {
-      streamEndPendingQueueDrain = false;
-      sendStreamEnd();
-    }
-    // Every pre-worker gate is open, so no #4902 phase-bound timeout can still
-    // need the setup log to replace a worker (each of the three settles at or
-    // before this point — see stall-phase.ts). With #4884 in-call recovery
-    // OFF, nothing else ever replays it either: release the closures (styles/
-    // prepass-columns retain the large prepass arrays) instead of holding them
-    // for the rest of the load. Recovery ON still needs the full log to bring
-    // a LATER in-call replacement up to date, so it is left alone.
-    if (!(hungJobTimeoutMs > 0)) setupLog.clear();
-  };
 
   // Step-by-step timing so we can tell exactly where time goes.
   const t0 = performance.now();
@@ -746,80 +491,6 @@ async function* runPool(
     ? ` (override=${options.workerCountOverride}, bound=${workerCountResult.reason})`
     : ` (cores=${cores}, bound=${workerCountResult.reason})`;
   console.log(`[stream] processParallel start, fileSizeMB=${fileSizeMB.toFixed(1)} workerCount=${workerCount}${overrideNote}${setupLog.holding ? ' pool held until pre-pass ends (#10264)' : ''}`);
-
-  /**
-   * Deliver a built entity index to every geometry worker (via a shared SAB
-   * triple) + the parser worker (`onEntityIndex`), then open the entity-index
-   * gate and drain. Shared by the pre-pass path and the SPIKE sharded-early
-   * path so both distribute the index identically.
-   */
-  const deliverEntityIndex = (
-    ids: Uint32Array,
-    starts: Uint32Array,
-    lengths: Uint32Array,
-    source: 'prepass' | 'sharded',
-    oversizedIdCount: number,
-    malformedRecordCount: number | undefined,
-    typeIndices?: Uint16Array,
-    typeStrings?: string[],
-  ) => {
-    console.log(`[stream] entity-index (${source}) @ ${elapsed()}ms (${ids.length} entries)`);
-    trace.milestone('geometry.entityIndex');
-    if (shared) {
-      let sabIds: SharedArrayBuffer;
-      let sabStarts: SharedArrayBuffer;
-      let sabLengths: SharedArrayBuffer;
-      if (
-        ids.buffer instanceof SharedArrayBuffer &&
-        starts.buffer instanceof SharedArrayBuffer &&
-        lengths.buffer instanceof SharedArrayBuffer
-      ) {
-        sabIds = ids.buffer;
-        sabStarts = starts.buffer;
-        sabLengths = lengths.buffer;
-      } else {
-        sabIds = new SharedArrayBuffer(ids.byteLength);
-        sabStarts = new SharedArrayBuffer(starts.byteLength);
-        sabLengths = new SharedArrayBuffer(lengths.byteLength);
-        new Uint32Array(sabIds).set(ids);
-        new Uint32Array(sabStarts).set(starts);
-        new Uint32Array(sabLengths).set(lengths);
-      }
-      if (!sparse) shareIndex(sabIds, sabStarts, sabLengths);
-      else if (source === 'prepass') sparse.offerIndex(sabIds, sabStarts, sabLengths); // else the sharded pre-pass sorts it
-      if (options?.onEntityIndex) {
-        try {
-          options.onEntityIndex(
-            new Uint32Array(sabIds),
-            new Uint32Array(sabStarts),
-            new Uint32Array(sabLengths),
-            oversizedIdCount,
-            malformedRecordCount,
-            typeIndices,
-            typeStrings,
-          );
-        } catch (err) {
-          console.warn('[stream] onEntityIndex callback failed:', err);
-        }
-      }
-    } else {
-      // postMessage copies private columns. Keep the originals for replacements
-      // and abort the load if a worker cannot receive its index.
-      broadcastSetup((worker) => worker.postMessage({ type: 'set-entity-index', ids, starts, lengths }));
-      if (options?.onEntityIndex) {
-        try {
-          options.onEntityIndex(
-            ids.slice(), starts.slice(), lengths.slice(), oversizedIdCount, malformedRecordCount, typeIndices, typeStrings,
-          );
-        } catch (err) {
-          console.warn('[stream] onEntityIndex callback failed:', err);
-        }
-      }
-    }
-    entityIndexReceived = true;
-    gateTracker.markEntityIndexReceived();
-    drainQueuedChunksIfReady();
-  };
 
   const visibilityFilter = options?.visibilityFilter ?? readVisibilityFilterOverride();
   if (visibilityFilter?.disabledTypes?.length || visibilityFilter?.skipTypeGeometry) {
@@ -845,14 +516,15 @@ async function* runPool(
     const ids = stitched.ids, starts = stitched.starts, lengths = stitched.lengths;
     entityIndexDeliveredEarly = true;
     const oversizedIdCount = stitched.oversizedIdCount, malformedRecordCount = stitched.malformedRecordCount;
-    if (sparse && !sharedBuffer && stitched.typeIndices && stitched.typeStrings) { // File-backed only: sparse jobs carry no affinity, which per-batch instancing needs
+    if (sparse && !sharedBuffer && stitched.typeIndices && stitched.typeStrings) {
       sparsePrepassActive = true;
       let sourceReady = false, indexReady = false;
       void launchSparsePrepass({
         stitched, filePieces: pieces, fileSize: sourceTotalBytes, sharedBuffer, sparse,
         visibilityFilter, options, prepassWorker, isAborted: () => aborted,
+        onPendingBlockedSource: (blocked, placementIdentity) => { pendingBlockedSource = { source: blocked, placementIdentity }; },
         onSourceReady: (source) => { hungReadSource = source; sourceReady = true; },
-        onIndexReady: () => { indexReady = entityIndexReceived = true; gateTracker.markEntityIndexReceived(); drainQueuedChunksIfReady(); },
+        onIndexReady: () => { indexReady = true; dispatch.indexReady(); },
       }).catch((err: Error) => { // a refusal the whole-file pre-pass absorbs restarts it; anything else fails as before
         if (aborted) return;
         if (!sparseLaunchRestarts(err, sharedBuffer !== null)) { prepassError = err; prepassDone = true; wake(); return; }
@@ -861,7 +533,7 @@ async function* runPool(
       });
       return;
     }
-    deliverEntityIndex(ids, starts, lengths, 'sharded', oversizedIdCount, malformedRecordCount, stitched.typeIndices, stitched.typeStrings);
+    setup.deliverEntityIndex(ids, starts, lengths, 'sharded', oversizedIdCount, malformedRecordCount, stitched.typeIndices, stitched.typeStrings);
     if (sparse) return startPrepass(true, { ids, starts, lengths, classes: stitched.classes });
     ensureSharedBuffer((sab) => {
       shardPrepass.fanOutStyleSlices(sab, stitched);
@@ -882,6 +554,7 @@ async function* runPool(
   let aborted = false;
   const onAbort = () => {
     aborted = true;
+    pendingBlockedSource = null;
     shardPrepass.abort();
     for (const w of workers) terminateWorkerQuietly(w, 'process worker (abort)');
     terminateWorkerQuietly(prepassWorker, 'pre-pass worker (abort)');
@@ -897,17 +570,18 @@ async function* runPool(
       dispatchWorkerShardScans(workers, sourceTotalBytes, fileSource, sharedBuffer, Boolean(sparse), sourceSessionId));
   }
   if (aborted) return;
+  let recoveringWorker = -1;
   stopHungJobMonitor = startHungJobMonitor({
     workers, ledger, makeWorker: makeGeometryWorker,
-    installHandlers: (w, idx) => { sparseWorkQueue?.resetWorkerInFlight(idx); installWorkerHandlers(w, idx); },
+    installHandlers: (w, idx) => { recoveringWorker = idx; dispatch.sparseQueue?.resetWorkerInFlight(idx); installWorkerHandlers(w, idx); },
     replaySetup: (w) => setupLog.replayTo(w),
-    postChunk: (idx, sub, maxBatchJobs) => { sparseWorkQueue?.noteExternalDispatch(idx); postChunk(idx, sub, maxBatchJobs); },
-    streamEndSent: () => endSentToWorkers,
+    postChunk: (idx, sub, maxBatchJobs) => dispatch.sparseQueue ? dispatch.sparseQueue.enqueueReplay(idx, sub, maxBatchJobs) : dispatch.postChunk(idx, sub, maxBatchJobs),
+    streamEndSent: () => dispatch.ended && !(recoveringWorker >= 0 && dispatch.sparseQueue?.deferWorkerStreamEnd(recoveringWorker)),
     terminate: terminateWorkerQuietly, source: source ? new Uint8Array(source) : new Uint8Array(0),
     readJobRange: (start, end) => readJobRangeFromSource(hungReadSource, start, end),
     skipped: skippedHungElements,
     isLive: () => !aborted && !workerError && !prepassError,
-    onLiveness: () => { sparseWorkQueue?.pump(); eventQueue.push({ type: 'progress', phase: 'workers' }); wake(); },
+    onLiveness: () => { dispatch.sparseQueue?.pump(); eventQueue.push({ type: 'progress', phase: 'workers' }); wake(); },
     onFailed: (error) => { workerError ??= error; wake(); },
   }, hungJobTimeoutMs);
   // Use the same binary as the geometry workers. Otherwise the bundled
@@ -953,7 +627,7 @@ async function* runPool(
         };
         console.log(`[stream] meta @ ${elapsed()}ms unitScale=${prepassMeta.unitScale} rtc=[${(prepassMeta.rtcOffset[0]).toFixed(0)},${(prepassMeta.rtcOffset[1]).toFixed(0)},${(prepassMeta.rtcOffset[2]).toFixed(0)}]`);
         shardPrepass.maybeDispatchFinalize();
-        sendStreamStartIfReady();
+        dispatch.start(prepassMeta);
         wake();
       } else if (evt.type === 'jobs') {
         const jobsArr = evt.jobs as Uint32Array;
@@ -971,70 +645,9 @@ async function* runPool(
           console.log(`[stream] chunk #${chunkArrivals} @ ${elapsed()}ms (+${jobCount} jobs, total ${totalDispatchedJobs})`);
         }
         forwardKeyPlan(broadcastSetup, jobsArr, evt.planIndex); // global instance plan: before the chunk, FIFO
-        dispatchJobsChunk(jobsArr, affinityArr);
+        dispatch.enqueue(jobsArr, affinityArr);
       } else if (evt.type === 'styles') {
-        // Streaming pre-pass resolved styles + voids after its main scan.
-        // Push them into every worker, then drain any chunks that were
-        // held waiting for styles. Workers will process every chunk with
-        // resolved colors — uniform shading across the whole stream.
-        const styleIds = evt.styleIds as Uint32Array;
-        const styleColors = evt.styleColors as Uint8Array;
-        // #5582: absent from an older wasm ⇒ empty ⇒ no finishes.
-        const styleFinishes = (evt.styleFinishes as Float32Array | undefined) ?? new Float32Array(0);
-        const voidKeys = evt.voidKeys as Uint32Array;
-        const voidCounts = evt.voidCounts as Uint32Array;
-        const voidValues = evt.voidValues as Uint32Array;
-        const materialElementIds = (evt.materialElementIds as Uint32Array | undefined) ?? new Uint32Array(0);
-        const materialColorCounts = (evt.materialColorCounts as Uint32Array | undefined) ?? new Uint32Array(0);
-        const materialColors = (evt.materialColors as Uint8Array | undefined) ?? new Uint8Array(0);
-        console.log(`[stream] styles @ ${elapsed()}ms (${styleIds.length} styled, ${voidKeys.length} void hosts), draining ${queuedChunks.length} queued chunks`);
-        trace.milestone('prepass.styles');
-
-        broadcastSetup((w) => {
-          // Slice each typed array per-worker so each can be in its own
-          // transfer list without conflict. The slice cost is bounded by
-          // `styleIds.length * 4` bytes — under 1 MB for ~250K styles.
-          try {
-            const sIds = styleIds.slice();
-            const sColors = styleColors.slice();
-            const sFinishes = styleFinishes.slice();
-            const vKeys = voidKeys.slice();
-            const vCounts = voidCounts.slice();
-            const vValues = voidValues.slice();
-            const mIds = materialElementIds.slice();
-            const mCounts = materialColorCounts.slice();
-            const mColors = materialColors.slice();
-            w.postMessage(
-              {
-                type: 'set-styles' as const,
-                styleIds: sIds,
-                styleColors: sColors,
-                styleFinishes: sFinishes,
-                voidKeys: vKeys,
-                voidCounts: vCounts,
-                voidValues: vValues,
-                materialElementIds: mIds,
-                materialColorCounts: mCounts,
-                materialColors: mColors,
-              },
-              [
-                sIds.buffer, sColors.buffer, sFinishes.buffer, vKeys.buffer, vCounts.buffer, vValues.buffer,
-                mIds.buffer, mCounts.buffer, mColors.buffer,
-              ],
-            );
-          } catch (err) {
-            if (!shared) throw err;
-            console.warn('[stream] set-styles dispatch failed:', err);
-          }
-        });
-
-        stylesReceived = true;
-        shardPrepass.markStylesReceived();
-        gateTracker.markStylesReceived();
-        // Drain only when ALL gates are open (entity-index too). The
-        // worker's tail-promise serialiser ensures any set-* runs
-        // before any subsequent stream-chunk.
-        drainQueuedChunksIfReady();
+        setup.styles(evt);
       } else if (evt.type === 'entity-index') {
         // Pre-pass exported its built entity_index. In the SPIKE sharded path
         // the stitched index was already delivered early — here we only run the
@@ -1053,7 +666,7 @@ async function* runPool(
         } else {
           // TODO(#3699): the Rust pre-pass emits no malformed count yet, so
           // this is undefined ("nothing reported"), carried as such.
-          deliverEntityIndex(ids, starts, lengths, 'prepass',
+          setup.deliverEntityIndex(ids, starts, lengths, 'prepass',
             (evt.oversizedIdCount as number | undefined) ?? 0,
             evt.malformedRecordCount as number | undefined);
         }
@@ -1062,63 +675,7 @@ async function* runPool(
       } else if (evt.type === 'sparse-facts') {
         onSparseFacts(evt);
       } else if (evt.type === 'prepass-columns') {
-        // Pre-pass computed the referenced-repmaps + instantiated-type-id sets
-        // and the material-layer index ONCE (issue #957 / #563). Forward to
-        // every worker so its first batch skips the per-worker full-file
-        // rebuild. Small (id sets + one record per material-associated element),
-        // so a per-worker structured-clone slice is cheap; each slice goes in
-        // its own transfer list. Must reach workers AFTER set-entity-index
-        // (whose setter clears these caches) — the pre-pass emits this event
-        // after `entity-index` and workers handle messages FIFO, so it holds.
-        const referencedRepmaps = evt.referencedRepmaps as Uint32Array;
-        const instantiatedTypeIds = evt.instantiatedTypeIds as Uint32Array;
-        // #1623 Phase 3 don't-bake plan (RepresentationMap ids repeated >= 2x).
-        // Absent on older pre-pass builds -> empty, so the batch never arms.
-        const mappedInstancePlan = (evt.mappedInstancePlan as Uint32Array | undefined) ?? new Uint32Array(0);
-        const mliElementIds = evt.mliElementIds as Uint32Array;
-        const mliAxis = evt.mliAxis as Uint32Array;
-        const mliLayerCounts = evt.mliLayerCounts as Uint32Array;
-        const mliDirectionSense = evt.mliDirectionSense as Float64Array;
-        const mliOffset = evt.mliOffset as Float64Array;
-        const mliLayerMaterialIds = evt.mliLayerMaterialIds as Uint32Array;
-        const mliLayerThicknesses = evt.mliLayerThicknesses as Float64Array;
-        console.log(`[stream] prepass-columns @ ${elapsed()}ms (${referencedRepmaps.length} repmaps, ${instantiatedTypeIds.length} inst-types, ${mliElementIds.length} layer-elems)`);
-        const postPrepassColumns = () => {
-          broadcastSetup((w) => {
-            try {
-              const rRepmaps = referencedRepmaps.slice(), rTypeIds = instantiatedTypeIds.slice();
-              const rMappedPlan = mappedInstancePlan.slice(), mIds = mliElementIds.slice();
-              const mAxis = mliAxis.slice(), mCounts = mliLayerCounts.slice();
-              const mDir = mliDirectionSense.slice(), mOff = mliOffset.slice();
-              const mMatIds = mliLayerMaterialIds.slice(), mThick = mliLayerThicknesses.slice();
-              w.postMessage(
-                {
-                  type: 'set-prepass-columns' as const,
-                  referencedRepmaps: rRepmaps, instantiatedTypeIds: rTypeIds,
-                  mappedInstancePlan: rMappedPlan, ...globalPlanColumns(evt, globalPlan),
-                  mliElementIds: mIds, mliAxis: mAxis, mliLayerCounts: mCounts,
-                  mliDirectionSense: mDir, mliOffset: mOff, mliLayerMaterialIds: mMatIds, mliLayerThicknesses: mThick,
-                },
-                [rRepmaps.buffer, rTypeIds.buffer, rMappedPlan.buffer, mIds.buffer, mAxis.buffer, mCounts.buffer, mDir.buffer, mOff.buffer, mMatIds.buffer, mThick.buffer],
-              );
-            } catch (err) {
-              prepassColumnsFailed = true;
-              console.warn('[stream] set-prepass-columns dispatch failed:', err);
-            }
-          });
-          if (globalPlan) { // armed, or counts that do not match the plan, or skipped past the job cap; a held pool hears it when the columns are released
-            globalPlanSkipped = globalPlanSkip(evt); if (globalPlanSkipped) { trace.milestone('prepass.keyPlanSkipped'); console.log(`[stream] global instance plan skipped (${globalPlanSkipped}) @ ${elapsed()}ms: per-batch instancing, as off`); }
-            const armed = globalPlanArmed(evt);
-            heldPlanReport = setupLog.holding ? armed : null;
-            if (!setupLog.holding) options?.onGlobalInstancingDecision?.(armed && !prepassColumnsFailed);
-          }
-        };
-        if (sparse?.ready === false) pendingPrepassColumnsBroadcast = postPrepassColumns;
-        else postPrepassColumns();
-
-        // Not a dispatch gate (see dispatchJobsChunk); the pre-pass emits this before the first jobs chunk, so drain
-        // here only for symmetry with the other post-scan events in case chunks were queued behind styles/index.
-        drainQueuedChunksIfReady();
+        setup.columns(evt);
       } else if (evt.type === 'complete') {
         prepassJobsTotal = evt.totalJobs as number;
         omittedTypeRecords = parseOmittedTypeRecords(evt.omittedTypeRecords);
@@ -1189,36 +746,10 @@ async function* runPool(
     prepassDone = true;
     gateTracker.markPrepassDone();
     prepassWorker.terminate(); // first: a held pool (#10264) starts only after this; its heap is freed asynchronously
-    if (setupLog.holding) {
-      setupLog.release();
-      if (heldPlanReport !== null) options?.onGlobalInstancingDecision?.(heldPlanReport && !prepassColumnsFailed); // the held posts ran in release()
-      drainQueuedChunksIfReady();
-    }
-    // Only signal stream-end to workers if they actually got
-    // stream-start (which gates on `meta`). Zero-geometry files
-    // never trigger meta → workers never start → no stream-end
-    // needed. The dedicated zero-jobs branch in the outer loop
-    // handles their teardown.
-    if (streamStartSentToWorkers) {
-      if (queuedChunks.length > 0 || (shardActive && !stylesReceived) || sparse?.ready === false) {
-        streamEndPendingQueueDrain = true;
-      } else {
-        sendStreamEnd();
-      }
-    }
+    setup.finish(shardActive);
     wake();
   };
 
-  // Dispatch the streaming pre-pass.
-  // chunk_size = 50K is a deliberate compromise:
-  //   • small enough that the FIRST chunk (always a tiny one — bounded by
-  //     META_EMIT_JOB_THRESHOLD ≈ 50 jobs from the Rust side) reaches workers
-  //     within ~1.5 s for fast TTFG;
-  //   • large enough that subsequent chunks make few Rust→JS callbacks
-  //     and few worker postMessages — each call into processGeometryBatch
-  //     has fixed setup cost that compounds badly when invoked 30+ times.
-  // Per-chunk fan-out (see `dispatchJobsChunkInternal`) splits each chunk
-  // evenly across all workers so parallelism is preserved at every chunk.
   startPrepass = (
     sharded: boolean,
     indexColumns?: { ids: Uint32Array; starts: Uint32Array; lengths: Uint32Array; classes: Uint8Array },
@@ -1227,47 +758,9 @@ async function* runPool(
       ensureSharedBuffer(() => startPrepass(sharded, indexColumns));
       return;
     }
-    if (sharded && indexColumns) {
-      // The id/start/length columns are SharedArrayBuffer-backed (two-phase
-      // stitch): they CANNOT go on the transfer list (transferring a SAB
-      // throws) and don't need to — postMessage shares the SAB for free.
-      // `classes` is a plain exact-size buffer and is the pre-pass worker's
-      // alone from here, so it still transfers (a structured clone would
-      // double its transient memory).
-      const transfers: ArrayBuffer[] = [];
-      for (const column of [
-        indexColumns.ids.buffer,
-        indexColumns.starts.buffer,
-        indexColumns.lengths.buffer,
-        indexColumns.classes.buffer,
-      ]) {
-        if (typeof SharedArrayBuffer === 'undefined' || !(column instanceof SharedArrayBuffer)) {
-          transfers.push(column as ArrayBuffer);
-        }
-      }
-      prepassWorker.postMessage({
-        type: 'prepass-streaming-sharded',
-        sourceFingerprint: options?.sourceFingerprint, ...globalKeyPlanningField(globalPlan),
-        sharedBuffer: sharedBuffer!,
-        chunkSize: 50_000,
-        ...(visibilityFilter?.disabledTypes ? { disabledTypes: visibilityFilter.disabledTypes } : {}),
-        ...(visibilityFilter?.skipTypeGeometry ? { skipTypeGeometry: true } : {}),
-        indexIds: indexColumns.ids,
-        indexStarts: indexColumns.starts,
-        indexLengths: indexColumns.lengths,
-        indexClasses: indexColumns.classes, ...(sparse && !sparse.ready ? { emitSparseFacts: true } : {}),
-      }, transfers);
-    } else {
-      prepassWorker.postMessage({
-        type: 'prepass-streaming',
-        sourceFingerprint: shared ? options?.sourceFingerprint : undefined, ...globalKeyPlanningField(globalPlan),
-        sharedBuffer: sharedBuffer ?? snapshot,
-        chunkSize: 50_000,
-        ...(sparse && !sparse.ready ? { emitSparseFacts: true } : {}),
-        ...(visibilityFilter?.disabledTypes ? { disabledTypes: visibilityFilter.disabledTypes } : {}),
-        ...(visibilityFilter?.skipTypeGeometry ? { skipTypeGeometry: true } : {}),
-      });
-    }
+    postStreamingPrepass({
+      prepassWorker, options, shared, sharedBuffer, snapshot, sparse, globalPlan, visibilityFilter,
+    }, sharded ? indexColumns : undefined);
   };
   // Sharded mode DEFERS the pre-pass start until the stitched index is ready
   // (onStitched) — racing the serial scan against N shard scans of
@@ -1310,18 +803,18 @@ async function* runPool(
     // never received stream-start. Tear them down explicitly and yield
     // `complete`. Workers were pre-spawned with `init` so they need an
     // explicit terminate to exit.
-    if (prepassDone && !streamStartSentToWorkers && prepassJobsTotal === 0) {
+    if (prepassDone && !dispatch.started && prepassJobsTotal === 0) {
       for (const w of workers) {
         terminateWorkerQuietly(w, 'process worker');
       }
       const coordinateInfo = coordinator.getFinalCoordinateInfo();
-      yield { type: 'complete', totalMeshes: 0, coordinateInfo, ...omittedTypeRecordsField(omittedTypeRecords), ...globalPlanSkippedField(globalPlanSkipped) };
+      yield { type: 'complete', totalMeshes: 0, coordinateInfo, ...omittedTypeRecordsField(omittedTypeRecords), ...globalPlanSkippedField(setup.globalPlanSkipped) };
       return;
     }
 
     if (
       prepassDone
-      && streamStartSentToWorkers
+      && dispatch.started
       && workersCompleted >= workers.length
       && eventQueue.length === 0
     ) {
@@ -1353,7 +846,7 @@ async function* runPool(
     coordinateInfo,
     ...(loadDiagnostics ? { diagnostics: loadDiagnostics } : {}),
     ...(skippedReport ? { skippedHungElements: skippedReport } : {}),
-    ...omittedTypeRecordsField(omittedTypeRecords), ...globalPlanSkippedField(globalPlanSkipped),
+    ...omittedTypeRecordsField(omittedTypeRecords), ...globalPlanSkippedField(setup.globalPlanSkipped),
   };
   } finally {
     trace.end(poolSpan);

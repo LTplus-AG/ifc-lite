@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import init, * as wasmNs from '@ifc-lite/wasm';
-import { ensureWasmExtras } from '@ifc-lite/geometry';
+import { ensureWasmExtras, freeWasmInstanceQuietly } from '@ifc-lite/geometry';
 type IfcAPI = InstanceType<typeof wasmNs.IfcAPI>;
 import {
   parseLandXmlGeometry, type LandXmlGeometryPayload, type LandXmlGeometryPreflight,
@@ -135,7 +135,7 @@ workerScope.onmessage = async (event: MessageEvent<LandXmlSourceBuffer | LandXml
       }
       workerScope.postMessage({ ok: true, payload } satisfies { ok: true; payload: LandXmlGeometryPayload }, transfer);
     } finally {
-      api.free();
+      freeWasmInstanceQuietly(api);
     }
   } catch (error) {
     workerScope.postMessage({ ok: false, error: error instanceof Error ? error.message : String(error) });

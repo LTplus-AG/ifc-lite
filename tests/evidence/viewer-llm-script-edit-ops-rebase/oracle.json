@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Dropping pure-insert delta shifting in rebaseIndex prevents subsequent positional ops from rebasing against prior inserts, failing script-edit-ops.test.ts (#13379).",
-  "key": "apps/viewer/src/lib/llm/script-edit-ops-rebase.ts",
-  "mutation": "tests/evidence/viewer-llm-script-edit-ops-rebase/skip-insert-rebase-delta.oracle.patch",
-  "test": "apps/viewer/src/lib/llm/script-edit-ops.test.ts"
-}

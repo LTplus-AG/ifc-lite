@@ -6,6 +6,7 @@ import { memo } from 'react';
 import type { LensRule, AutoColorLegendEntry } from '@/store/slices/lensSlice';
 import { cn } from '@/lib/utils';
 import { useTranslation } from '@/i18n';
+import { PlainButton } from '@/components/ui/plain-button';
 
 /** Format large counts compactly: 1234 → "1.2k" */
 function formatCount(n: number): string {
@@ -31,18 +32,17 @@ export const RuleRow = memo(function RuleRow({
   const isClickable = !!onClick && !isEmpty;
 
   return (
-    <button
-      type="button"
+    <PlainButton row
       disabled={!isClickable}
       aria-pressed={!!isIsolated}
       className={cn(
-        'group/row relative flex w-full items-center gap-2 pl-3 pr-3 py-1.5 text-left text-xs',
+        'group/row relative flex items-center gap-2 pl-3 pr-3 py-1.5 text-xs',
         'border-l-2 transition-[border-color,background-color] duration-100',
         !rule.enabled && 'opacity-40',
         !isIsolated && !isEmpty && 'border-l-transparent',
         isClickable && 'cursor-pointer hover:border-l-primary/70 hover:bg-muted/80',
         isIsolated && 'border-l-primary bg-active-surface',
-        isEmpty && 'border-l-transparent opacity-50 cursor-default',
+        isEmpty && 'border-l-transparent opacity-50 disabled:cursor-default',
       )}
       onClick={(e) => { if (isClickable) { e.stopPropagation(); onClick(); } }}
       title={isClickable ? t('lensPanel.ruleRow.isolateTooltip') : isEmpty ? t('lensPanel.ruleRow.emptyTooltip') : undefined}
@@ -71,7 +71,7 @@ export const RuleRow = memo(function RuleRow({
       )}>
         {isEmpty ? '—' : formatCount(count)}
       </span>
-    </button>
+    </PlainButton>
   );
 });
 
@@ -91,17 +91,16 @@ export const AutoColorRow = memo(function AutoColorRow({
   const isClickable = !!onClick && !isEmpty;
 
   return (
-    <button
-      type="button"
+    <PlainButton row
       disabled={!isClickable}
       aria-pressed={!!isIsolated}
       className={cn(
-        'group/row relative flex w-full items-center gap-2 pl-3 pr-3 py-1.5 text-left text-xs',
+        'group/row relative flex items-center gap-2 pl-3 pr-3 py-1.5 text-xs',
         'border-l-2 transition-[border-color,background-color] duration-100',
         !isIsolated && !isEmpty && 'border-l-transparent',
         isClickable && 'cursor-pointer hover:border-l-primary/70 hover:bg-muted/80',
         isIsolated && 'border-l-primary bg-active-surface',
-        isEmpty && 'border-l-transparent opacity-50 cursor-default',
+        isEmpty && 'border-l-transparent opacity-50 disabled:cursor-default',
       )}
       onClick={(e) => { if (isClickable) { e.stopPropagation(); onClick(); } }}
       title={isClickable ? t('lensPanel.autoColorRow.isolateTooltip') : undefined}
@@ -131,6 +130,6 @@ export const AutoColorRow = memo(function AutoColorRow({
       <span className="text-2xs tabular-nums font-mono min-w-5 text-right text-muted-foreground">
         {formatCount(entry.count)}
       </span>
-    </button>
+    </PlainButton>
   );
 });

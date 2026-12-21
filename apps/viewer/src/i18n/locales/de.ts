@@ -2,7 +2,9 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { solarReviewDe } from './de/solar-review';
 import type { Catalogue } from '../registry';
+import { paramDefinitionDe } from './de/param-definition';
 import { productEditorDe } from './de/product-editor';
 import { ifcrenderDe } from './de/ifcrender';
 import { pack01De } from './de/pack-01';
@@ -56,6 +58,7 @@ import { viewportLightingDe } from './de/viewport-lighting';
 import { pack43De } from './de/pack-43';
 
 export default {
+  ...solarReviewDe,
   ...productEditorDe,
   ...ifcrenderDe,
   ...pack01De,
@@ -107,4 +110,5 @@ export default {
   ...pack42De,
   ...viewportLightingDe,
   ...pack43De,
+  ...paramDefinitionDe,
 } satisfies Catalogue;

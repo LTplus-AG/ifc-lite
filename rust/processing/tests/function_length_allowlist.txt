@@ -13,5 +13,4 @@
    233 rust/geometry/src/router/voids/prism_cut/cut.rs cut_prism
    185 rust/geometry/src/router/voids/prism_cut/detect.rs detect_prism
    225 rust/geometry/src/router/voids/prism_cut/driver.rs Execution::try_prism_cut
-   197 rust/geometry/src/router/voids/synthesis.rs Execution::extend_opening_along_direction
    159 rust/geometry/src/space_dcel/arrangement.rs Arrangement::resolve

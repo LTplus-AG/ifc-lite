@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Inverting effectiveScaleFactor in renderScaleBarInTitleBlock breaks the printed-length-vs-label invariant and fails title-block-scale-bar.test.ts.",
-  "key": "packages/drawing-2d/src/sheet/title-block-extras-renderer.ts",
-  "mutation": "tests/evidence/drawing-2d-title-block-extras/wrong-scale-unit.oracle.patch",
-  "test": "packages/drawing-2d/src/sheet/title-block-scale-bar.test.ts"
-}

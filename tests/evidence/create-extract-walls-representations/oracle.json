@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Treat 'Unknown' table class as resolved in extract-walls-representations.ts resolveEntityTypeName so primitive entity fallback fails extract-walls.test.ts (#13382).",
-  "key": "packages/create/src/in-store/extract-walls-representations.ts",
-  "mutation": "tests/evidence/create-extract-walls-representations/skip-unknown-fallback.oracle.patch",
-  "test": "packages/create/src/in-store/extract-walls.test.ts"
-}

@@ -17,6 +17,7 @@ import { SegmentedControl } from '@/components/ui/segmented-control';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
+import { RangeInput } from '@/components/ui/range-input';
 import { useTranslation } from '@/i18n';
 import { cn } from '@/lib/utils';
 import { reportActionError } from './runtime';
@@ -151,7 +152,7 @@ export const SliderImpl = createComponentImplementation(SliderApi, ({ props }) =
         <Label htmlFor={id} className="text-xs">{String(props.label ?? '')}</Label>
         <output htmlFor={id} className="tabular-nums text-muted-foreground">{value.toLocaleString()}</output>
       </div>
-      <Input id={id} type="range" min={min} max={max} step={step} value={value} onChange={(e) => props.setValue(Number(e.target.value))} className="h-5 border-0 p-0 shadow-none accent-primary" />
+      <RangeInput className="h-5" id={id} min={min} max={max} step={step} value={value} onChange={(e) => props.setValue(Number(e.target.value))} />
       <ValidationErrors errors={props.validationErrors} />
     </div>
   );

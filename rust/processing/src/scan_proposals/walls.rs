@@ -21,18 +21,32 @@
 //! Bottom and top then snap to a floor or ceiling within `levelSnapMetres`
 //! whose outline reaches the wall.
 use super::frame::{dot, sub, Face, V3};
-use super::levels::{snap_to, Level, Role};
+use super::levels::{snap_span, Level};
 use super::options::Params;
 use super::report::{ProposalBasis, ProposalClass, ProposalGeometry, ScanProposalStats};
 use super::score::{confidence, face_fit, Draft};
 
-/// Horizontal unit normal with a deterministic sign (largest component
-/// positive, x on ties).
-fn wall_normal(face: &Face) -> V3 {
-    let (x, y) = (face.normal[0], face.normal[1]);
+/// The horizontal unit vector along `(x, y)` with a deterministic sign
+/// (largest component positive, x on ties).
+fn horizontal_unit(x: f64, y: f64) -> V3 {
     let length = x.hypot(y);
     let (x, y) = (x / length, y / length);
     if x.abs() >= y.abs() && x < 0. || y.abs() > x.abs() && y < 0. { [-x, -y, 0.] } else { [x, y, 0.] }
+}
+
+/// A vertical face's horizontal unit normal, with the sign of
+/// `horizontal_unit`.
+fn wall_normal(face: &Face) -> V3 {
+    horizontal_unit(face.normal[0], face.normal[1])
+}
+
+/// The normal a pair of faces is measured along: the mean of both faces'
+/// (one sign), so the gap, overlap and wall do not depend on which face
+/// comes first.
+fn pair_normal(fa: &Face, fb: &Face) -> V3 {
+    let (na, nb) = (wall_normal(fa), wall_normal(fb));
+    let sign = if dot(na, nb) < 0. { -1. } else { 1. };
+    horizontal_unit(na[0] + sign * nb[0], na[1] + sign * nb[1])
 }
 
 /// Along-wall direction: up x normal.
@@ -43,16 +57,17 @@ fn along(n: V3) -> V3 {
 struct Pair {
     a: usize,
     b: usize,
+    n: V3,
     gap: f64,
     overlap: f64,
 }
 
 fn pair_of(faces: &[Face], a: usize, b: usize, params: &Params) -> Option<Pair> {
     let (fa, fb) = (&faces[a], &faces[b]);
-    let n = wall_normal(fa);
-    if dot(n, wall_normal(fb)).abs() < params.cos_pair {
+    if dot(wall_normal(fa), wall_normal(fb)).abs() < params.cos_pair {
         return None;
     }
+    let n = pair_normal(fa, fb);
     let gap = (dot(n, fa.centroid) - dot(n, fb.centroid)).abs();
     if gap < params.min_thickness || gap > params.max_thickness {
         return None;
@@ -74,7 +89,7 @@ fn pair_of(faces: &[Face], a: usize, b: usize, params: &Params) -> Option<Pair> 
     if za1.min(zb1) <= za0.max(zb0) {
         return None;
     }
-    Some(Pair { a, b, gap, overlap })
+    Some(Pair { a, b, n, gap, overlap })
 }
 
 /// The wall between offsets along `n`, spanning `span` along the wall and
@@ -89,19 +104,19 @@ struct Body<'a> {
     basis: ProposalBasis,
 }
 
-fn draft(body: Body, faces: &[Face], levels: &[Level], params: &Params) -> Draft {
+/// None for a wall without height.
+fn draft(body: Body, faces: &[Face], levels: &[Level], params: &Params) -> Option<Draft> {
     let u = along(body.n);
     let at = |s: f64| [body.n[0] * body.axis_offset + u[0] * s, body.n[1] * body.axis_offset + u[1] * s];
     let middle = at((body.span.0 + body.span.1) / 2.);
     let margin = params.snap + params.max_thickness;
-    let bottom = snap_to(levels, faces, Role::Floor, middle, body.z.0, params.snap, margin);
-    let top = snap_to(levels, faces, Role::Ceiling, middle, body.z.1, params.snap, margin);
+    let (bottom, top) = snap_span(levels, faces, middle, body.z, params.snap, margin)?;
     let length = body.span.1 - body.span.0;
     let (start, end) = (at(body.span.0), at(body.span.1));
     let (sources, fit) = face_fit(&body.sources);
     let observed = length * (body.z.1 - body.z.0) * body.sources.len() as f64;
     let coverage = if observed > 0. { fit.area_square_metres / observed } else { 0. };
-    Draft {
+    Some(Draft {
         class: ProposalClass::IfcWall,
         basis: body.basis,
         confidence: confidence(body.basis, fit.rms_metres, coverage),
@@ -114,7 +129,7 @@ fn draft(body: Body, faces: &[Face], levels: &[Level], params: &Params) -> Draft
             thickness_metres: body.thickness,
             height_metres: top - bottom,
         },
-    }
+    })
 }
 
 pub(crate) fn propose(
@@ -155,7 +170,7 @@ pub(crate) fn propose(
         used[pair.a] = true;
         used[pair.b] = true;
         let (fa, fb) = (&faces[pair.a], &faces[pair.b]);
-        let n = wall_normal(fa);
+        let n = pair.n;
         let u = along(n);
         let ((a0, a1), (b0, b1)) = (fa.span_along(u), fb.span_along(u));
         let ((za0, za1), (zb0, zb1)) = (fa.z_range(), fb.z_range());
@@ -168,7 +183,8 @@ pub(crate) fn propose(
             sources: vec![fa, fb],
             basis: ProposalBasis::PairedFaces,
         };
-        drafts.push(draft(body, faces, levels, params));
+        // Paired faces share height (`pair_of`), so the wall has some.
+        drafts.extend(draft(body, faces, levels, params));
         stats.paired_walls += 1;
     }
     for &i in &eligible {
@@ -193,8 +209,10 @@ pub(crate) fn propose(
             sources: vec![face],
             basis: ProposalBasis::SingleFace,
         };
-        drafts.push(draft(body, faces, levels, params));
-        stats.single_face_walls += 1;
+        if let Some(wall) = draft(body, faces, levels, params) {
+            drafts.push(wall);
+            stats.single_face_walls += 1;
+        }
     }
     drafts
 }

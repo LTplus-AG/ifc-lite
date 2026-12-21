@@ -21,6 +21,7 @@ import { deviationHistogramAsync, type DeviationDistances } from '@ifc-lite/rend
 import type { PointCloudDeviationStatistics } from '@/lib/point-cloud/deviation-run-statistics';
 import { formatLocaleNumber, useTranslation, type TranslationKey } from '@/i18n';
 import { deviationRampColor } from '@/lib/point-cloud/deviation-ramp';
+import { Input } from '@/components/ui/input';
 
 /** Even, so the ramp centre falls on a bin edge. */
 const HISTOGRAM_BINS = 20;
@@ -154,7 +155,7 @@ export function DeviationSummary({ statistics, tolerance, onToleranceChange, tol
       </dl>
       <label className="flex items-center gap-1 text-2xs text-muted-foreground">
         <span>{t('deviationStats.toleranceLabel')}</span>
-        <input
+        <Input
           type="number"
           min={0}
           step={0.5}
@@ -166,7 +167,7 @@ export function DeviationSummary({ statistics, tolerance, onToleranceChange, tol
             if (e.target.value.trim() !== '' && Number.isFinite(value) && value >= 0) onToleranceChange(value / 1000);
           }}
           aria-label={t('deviationStats.toleranceAriaLabel')}
-          className="h-5 w-14 rounded border border-border bg-transparent px-1 text-right text-2xs tabular-nums text-foreground"
+          className="h-5 w-14 rounded px-1 py-0 text-right text-2xs tabular-nums text-foreground shadow-none"
         />
         <span>{t('deviationStats.unitMm')}</span>
       </label>

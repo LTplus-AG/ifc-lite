@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "key": "packages/renderer/src/raster-pipeline-variants.ts",
-  "mutation": "tests/evidence/renderer-raster-variants/synchronous-quantized.oracle.patch",
-  "test": "packages/renderer/src/pipeline-descriptors.test.ts",
-  "why": "Quantized batches require asynchronous validation before admission. Wrapping a synchronous build in a resolved promise preserves the descriptor but bypasses that validation."
-}

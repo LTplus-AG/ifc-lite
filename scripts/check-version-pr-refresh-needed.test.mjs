@@ -1,0 +1,227 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { parse } from 'yaml';
+
+const script = fileURLToPath(new URL('./check-version-pr-refresh-needed.mjs', import.meta.url));
+const manifest = version => JSON.stringify({ version }) + '\n';
+
+// #14086: exercise the CLI with a local origin and real divergent histories.
+// Only the REST response is simulated.
+function fixture(t, { pending = true, second = false } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'refresh-test-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const cwd = join(dir, 'repo');
+  mkdirSync(cwd);
+  const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: 'pipe' }).trim();
+  git('init', '-b', 'main');
+  git('config', 'user.name', 'test');
+  git('config', 'user.email', 'test@invalid');
+  git('config', 'commit.gpgsign', 'false');
+  git('remote', 'add', 'origin', cwd);
+  function commit(files) {
+    for (const [path, contents] of Object.entries(files)) {
+      if (contents === null) rmSync(join(cwd, path));
+      else writeFileSync(join(cwd, path), contents);
+    }
+    git('add', '.');
+    git('commit', '-m', 'fixture');
+    return git('rev-parse', 'HEAD');
+  }
+  mkdirSync(join(cwd, '.changeset'));
+  mkdirSync(join(cwd, 'scripts'));
+  commit({ 'package.json': manifest('1.0.0'), '.changeset/README.md': 'readme',
+    ...(second ? { '.changeset/second.md': 'second' } : {}),
+    ...(pending ? { '.changeset/first.md': 'first' } : {}) });
+
+  const request = join(dir, 'request');
+  const output = join(dir, 'output');
+  writeFileSync(join(dir, 'gh'), `#!/bin/sh
+echo "$@" > "$REQUEST"
+[ -n "$RESPONSE" ] || exit 1
+echo "$RESPONSE"
+`, { mode: 0o755 });
+
+  function check(response, needed, queried = true) {
+    const before = git('worktree', 'list', '--porcelain');
+    const env = { ...process.env, PATH: dir + ':' + process.env.PATH, REQUEST: request, RESPONSE: response,
+      GITHUB_REPOSITORY: 'owner/project', GITHUB_OUTPUT: output };
+    const result = spawnSync(process.execPath, [script], { cwd, env, encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(readFileSync(output, 'utf8'), `needed=${needed}\n`, result.stderr);
+    if (queried) {
+      assert.equal(readFileSync(request, 'utf8').trim(),
+        'api repos/owner/project/pulls?state=open&base=main&head=owner:changeset-release/main');
+    } else {
+      assert.equal(existsSync(request), false);
+    }
+    assert.equal(git('worktree', 'list', '--porcelain'), before);
+    assert.equal(git('status', '--porcelain'), '');
+  }
+
+  function squash(mainChanges, prChanges = { 'package.json': manifest('1.0.1'), '.changeset/first.md': null }) {
+    git('switch', '-c', 'changeset-release/main');
+    const sha = commit(prChanges);
+    git('switch', 'main');
+    commit(mainChanges);
+    return JSON.stringify([{ head: { sha } }]);
+  }
+  return { check, squash, cwd };
+}
+
+test('#14086 --judge rejects stale version inputs and accepts a clean squash', t => {
+  for (const stale of [false, true]) {
+    const { squash, cwd } = fixture(t);
+    const [pr] = JSON.parse(squash(stale ? { '.changeset/late.md': 'late' } : { 'other.txt': 'unrelated' }));
+    const result = spawnSync(process.execPath, [script, '--judge', pr.head.sha], { cwd, encoding: 'utf8' });
+    assert.equal(result.status, stale ? 1 : 0, result.stderr);
+  }
+});
+
+test('#14086 no pending changesets skips even the API read', t => {
+  fixture(t, { pending: false }).check('', false, false);
+});
+
+for (const [name, response] of [
+  ['no open PR', '[]'],
+  ['API failure', ''],
+  ['invalid JSON', '{'],
+  ['invalid head', '[{"head":{"sha":"HEAD"}}]'],
+  ['unavailable commit', JSON.stringify([{ head: { sha: 'a'.repeat(40) } }])],
+]) {
+  test(`#14086 refresh on ${name}`, t => fixture(t).check(response, true));
+}
+
+test('#14086 a test-only main merge leaves the queued version PR untouched', t => {
+  const { check, squash } = fixture(t);
+  check(squash({ 'example.test.mjs': 'test' }), false);
+});
+
+test('#14086 a late changeset requires regeneration', t => {
+  const { check, squash } = fixture(t);
+  check(squash({ '.changeset/late.md': 'late' }), true);
+});
+
+test('#14086 no version bump passes the late gate but leaves pending changesets', t => {
+  const { check, squash } = fixture(t);
+  check(squash({ 'main.txt': 'test' }, { 'pr.txt': 'no bump' }), true);
+});
+
+test('#14086 a conflicting squash requires regeneration and is cleaned up', t => {
+  const { check, squash } = fixture(t);
+  check(squash({ 'package.json': manifest('2.0.0') }), true);
+});
+
+test('#14086 an unreadable squash requires regeneration even if all changesets disappeared', t => {
+  const { check, squash } = fixture(t);
+  check(squash({ 'main.txt': 'test' }, { 'package.json': '{', '.changeset/first.md': null }), true);
+});
+
+for (const file of ['.changeset/first.md', '.changeset/config.json', 'scripts/sync-versions.js', 'rust-major-offset.json']) {
+  test('#14086 regenerate after version input drift in ' + file, t => {
+    const { check, squash } = fixture(t, { second: true });
+    check(squash({ [file]: file.endsWith('.md') ? null : '{}' },
+      { '.changeset/first.md': null, '.changeset/second.md': null, 'package.json': manifest('1.0.1') }), true);
+  });
+}
+
+const workflow = parse(readFileSync(new URL('../.github/workflows/version-packages.yml', import.meta.url), 'utf8'));
+const { prepare, refresh } = workflow.jobs;
+test('#14086 a stale event cannot cancel the newest request or write from another commit', t => {
+  assert.deepEqual(workflow.concurrency, { group: 'version-packages-main', queue: 'max' });
+  const dir = mkdtempSync(join(tmpdir(), 'event-test-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  for (const [tool, key] of [['git', 'HEAD'], ['gh', 'TIP']]) {
+    writeFileSync(join(dir, tool), '#!/bin/sh\necho "$' + key + '"\n', { mode: 0o755 });
+  }
+  const guard = refresh.steps[refresh.steps.findIndex(step => step.id === 'changesets') - 1];
+  assert.deepEqual(prepare.steps[prepare.steps.findIndex(step => step.id === 'refresh') - 1], guard);
+  for (const [HEAD, TIP, expected] of [['a', 'a', 0], ['a', 'b', 1], ['b', 'a', 1], ['b', 'b', 1]]) {
+    const result = spawnSync('bash', ['-c', guard.run], { encoding: 'utf8',
+      env: { PATH: dir + ':' + process.env.PATH, HEAD, TIP, GITHUB_REPOSITORY: 'a/b', GITHUB_SHA: 'a' } });
+    assert.equal(result.status, expected, result.stderr);
+    if (expected) assert.equal(result.stdout.trim(), `::error::Superseded version request. HEAD=${HEAD} event=a main=${TIP}`);
+  }
+});
+
+test('#14086 a writer-only retry downloads the original generation attempt', () => {
+  const upload = prepare.steps.find(step => step.id === 'upload');
+  const download = refresh.steps.find(step => step.id === 'download');
+  assert.ok(upload.with.name);
+  assert.equal(prepare.outputs.artifact, upload.with.name);
+  assert.equal(download.with.name, '$' + '{{ needs.prepare.outputs.artifact }}');
+});
+
+test('#14086 only the clean writer gets the PAT, generation and install use read-only permissions', () => {
+  assert.equal(prepare.if, "github.ref == 'refs/heads/main'");
+  assert.deepEqual(prepare.permissions, { contents: 'read', 'pull-requests': 'read' });
+  assert.deepEqual(refresh.needs, ['prepare', 'protect']);
+  assert.deepEqual(refresh.permissions, { contents: 'read', 'pull-requests': 'write' });
+  const pat = '$' + '{{ secrets.RELEASE_PAT }}';
+  const holders = job => job.steps.filter(s => Object.values({ ...s.env, ...s.with }).some(value => value === pat));
+  assert.deepEqual(holders(prepare), []);
+  for (const job of [prepare, refresh]) {
+    assert.equal(job.steps[0].with['persist-credentials'], false);
+    assert.equal(job.steps[0].with.token, undefined);
+  }
+  const action = refresh.steps.find(s => s.id === 'changesets');
+  const quota = refresh.steps.find(s => s.name === "Check the release credential's API quota");
+  assert.deepEqual(holders(refresh), [quota, action]);
+  assert.equal(action.with['github-token'], pat);
+  assert.equal(action.with['version-script'], 'git apply $' + '{{ runner.temp }}/version/version.patch');
+  assert.equal(action.with['pr-draft'], "$" + "{{ needs.prepare.outputs.fenced != 'false' && 'create' || '' }}");
+  assert.deepEqual(holders(workflow.jobs.protect), []);
+  assert.equal(refresh.steps.find(s => s.id === 'current').if, undefined);
+});
+
+test('#14086 an existing ready PR with a queue label becomes draft before regeneration', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'draft-test-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(join(dir, 'gh'), `#!/bin/sh
+if [ "$2" = repos/a/b/commits/main ]; then echo abc; elif [ "$1" = api ]; then echo "42 $DRAFT abc"; else echo "$@"; fi
+`, { mode: 0o755 });
+  const [protect] = workflow.jobs.protect.steps;
+  for (const DRAFT of ['true', 'false']) {
+    const result = spawnSync('bash', ['-c', protect.run], { encoding: 'utf8',
+      env: { PATH: dir + ':' + process.env.PATH, DRAFT, FENCED: 'true', GITHUB_SHA: 'abc', GITHUB_REPOSITORY: 'a/b', GITHUB_REPOSITORY_OWNER: 'a' } });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout.trim(), DRAFT === 'true' ? '' : 'pr ready 42 --repo a/b --undo');
+  }
+});
+
+test('#14086 the workflow posts the fence verdict for the exact version head', () => {
+  const config = parse(readFileSync(new URL('../.github/workflows/release-pr-freshness.yml', import.meta.url), 'utf8'));
+  const judge = config.jobs.freshness.steps.find(step => step.env?.FENCED);
+  const tools = `
+    git() { echo 0123456789abcdef0123456789abcdef01234567; }
+    node() { return 0; }
+    gh() {
+      case "$2" in
+        */pulls[?]*) echo '{"number":1,"draft":false,"head":{"sha":"prsha"}}' ;;
+        */commits/main) echo 0123456789abcdef0123456789abcdef01234567 ;;
+        */pulls/1) echo prsha ;;
+        */statuses/*) printf '%s\\n' "$@" >&2 ;;
+        ready) return 0 ;;
+        *) exit 99 ;;
+      esac
+    }
+  `;
+  for (const [FENCED, state] of [['true', 'failure'], ['', 'failure'], ['false', 'success']]) {
+    const run = spawnSync('bash', ['-c', tools + judge.run], {
+      encoding: 'utf8', env: { PATH: process.env.PATH, FENCED, REPO: 'org/repo', OWNER: 'org' },
+    });
+    assert.equal(run.status, 0, run.stderr);
+    if (state === 'success') assert.equal(run.stderr.trim().split('\n').at(-1), 'description=Base 0123456789abcdef0123456789abcdef01234567');
+    assert.deepEqual(run.stderr.trim().split('\n').slice(0, 6), [
+      'api', 'repos/org/repo/statuses/prsha', '-f', 'state=' + state, '-f', 'context=Version Packages freshness v2',
+    ]);
+  }
+});

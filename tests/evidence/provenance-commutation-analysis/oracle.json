@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Dropping detected cross-pair conflicts from analyzeCrossPairs suppresses conflict reporting in commutation.test.ts.",
-  "key": "packages/provenance/src/commutation-analysis.ts",
-  "mutation": "tests/evidence/provenance-commutation-analysis/skip-conflict-recording.oracle.patch",
-  "test": "packages/provenance/test/commutation.test.ts"
-}

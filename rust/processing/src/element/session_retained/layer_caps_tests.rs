@@ -162,3 +162,35 @@ fn m4_runtime_tolerances_match_preregistered_json() {
             limits["layerCapWeldMetres"][name].as_f64().unwrap());
     }
 }
+// #14048: each rim-split vertex retained its 96 B charge on the account, so the bytes stayed
+// billed after the pass and after the parts that own them were dropped.
+#[test]
+fn m4_rim_split_charges_are_released_after_the_pass() {
+    use ifc_lite_geometry::resource::{ExecutionAccount, ExecutionPolicy, ResourceLimits};
+    let account = ExecutionAccount::new(ExecutionPolicy::Bounded(ResourceLimits::default()));
+    account.scope(|| {
+        let mut parts = [cube(0.,false),cube(1.,true)];
+        let before = parts[0].positions.len();
+        remove(&mut parts,&layers()).unwrap();
+        assert!(parts[0].positions.len() > before, "the T-junction splits the left band's rim");
+        assert!(account.usage().peak_live_bytes >= 96, "each split vertex is charged before it grows the mesh");
+    });
+    assert_eq!(account.usage().live_bytes, 0, "no split charge outlives its pass");
+}
+// #14048: publication holds KEPT_BYTES_PER_SPLIT_VERTEX per appended vertex, which assumes a rim
+// split adds at most two net triangles per vertex it appends. Check that on a real T-junction.
+#[test]
+fn m4_rim_splits_add_at_most_two_triangles_per_appended_vertex() {
+    let mut parts = [cube(0.,false),cube(1.,true)];
+    let triangles = |parts: &[ShapePart]| parts.iter().map(|p| p.indices.len()/3).sum::<usize>();
+    let vertices = |parts: &[ShapePart]| parts.iter().map(|p| p.positions.len()/3).sum::<usize>();
+    // The stripped caps are exactly the triangles lying on the interface x = 1.
+    let capped = parts.iter().map(|p| p.indices.chunks_exact(3)
+        .filter(|t| t.iter().all(|&i| point(p,i)[0] == 1.)).count()).sum::<usize>();
+    let (before_triangles, before_vertices) = (triangles(&parts), vertices(&parts));
+    remove(&mut parts,&layers()).unwrap();
+    let appended = vertices(&parts) - before_vertices;
+    let added = triangles(&parts) + capped - before_triangles;
+    assert!(appended > 0 && added > 0, "the T-junction splits: {appended} vertices, {added} triangles");
+    assert!(added <= 2 * appended, "{added} triangles for {appended} appended vertices");
+}

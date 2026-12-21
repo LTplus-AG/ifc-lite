@@ -6,8 +6,8 @@
 /**
  * "Does the release credential have the API quota this Release run needs?" (#5693)
  *
- * release.yml authenticates changesets/action (version commit, version PR,
- * per-package tags and releases) and the server-bin `gh release create` with
+ * version-packages.yml authenticates the version PR writer. release.yml authenticates
+ * changesets/action (per-package tags and releases) and the server-bin `gh release create` with
  * `secrets.RELEASE_PAT`. A PAT spends its OWNER's
  * quota: 5,000 REST points and 5,000 GraphQL points an hour, shared with
  * everything else that account does. When the PAT belongs to an account that

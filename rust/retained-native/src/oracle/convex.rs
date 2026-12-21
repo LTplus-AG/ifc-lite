@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Independent f64 half-space clipping; no kernel mesh or retrace repair code.
 use super::math::*;
-use ifc_lite_geometry::analytic::AnalyticCurveSegment;
+use ifc_lite_geometry::analytic::{AnalyticCurveSegment, AnalyticStatus};
 use ifc_lite_processing::AnalyticQuantitySources;
 type Point = [f64; 3];
 #[derive(Clone, Debug)]
@@ -13,10 +13,15 @@ fn add(a: Point, b: Point) -> Point { std::array::from_fn(|i| a[i] + b[i]) }
 fn mean(points: &[Point]) -> Point {
     points.iter().fold([0.; 3], |a, b| add(a, b.map(|v| v / points.len() as f64)))
 }
+/// The face's plane from its Newell (fan-sum) normal: three leading collinear corners,
+/// which a clip leaves on a split edge, still have the polygon's normal.
 fn plane(face: &[Point]) -> Option<Plane> {
-    let n = unit(cross(sub(face[1], face[0]), sub(face[2], face[0])))?;
-    Some(Plane { n, d: dot(n, face[0]) })
+    let o = *face.first()?;
+    let normal = face.windows(2).skip(1).fold([0.; 3], |n, w| add(n, cross(sub(w[0], o), sub(w[1], o))));
+    let n = unit(normal)?;
+    Some(Plane { n, d: dot(n, o) })
 }
+fn coincident(a: &Point, b: &Point) -> bool { dot(sub(*a, *b), sub(*a, *b)) < 1e-24 }
 impl Convex {
     /// Input vertices are already translated to a common host-relative frame.
     pub fn extrusion(vertices: &[Point], direction: Point) -> Option<Self> {
@@ -73,7 +78,10 @@ impl Convex {
                     if !cap.iter().any(|q| dot(sub(p, *q), sub(p, *q)) < 1e-24) { cap.push(p); }
                 }
             }
-            kept.dedup();
+            // A ring is cyclic: a corner on the plane comes back as the closing crossing,
+            // so the last point can repeat the first ([a, b, a] is no face).
+            kept.dedup_by(|a, b| coincident(a, b));
+            while kept.len() > 1 && kept.first().zip(kept.last()).is_some_and(|(a, b)| coincident(a, b)) { kept.pop(); }
             if kept.len() >= 3 { faces.push(kept); }
         }
         if cap.len() >= 3 {
@@ -108,6 +116,8 @@ pub fn source(sources: &AnalyticQuantitySources, id: u32, origin: Point) -> Opti
     let instances = sources.extrusion_definitions.instances.get(&id)?;
     if instances.len() != 1 { return None; }
     let i = &instances[0];
+    // A modified or incomplete source is not the published solid: no box for it.
+    if i.source_modified || i.status != AnalyticStatus::Complete { return None; }
     let s = &sources.extrusion_definitions.sources.iter().find(|s| s.key == i.source)?.source;
     let profile = s.profile.as_ref()?;
     if profile.loops.len() != 1 { return None; }

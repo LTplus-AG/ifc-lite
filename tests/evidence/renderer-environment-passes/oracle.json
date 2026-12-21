@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Verify sun shadow toggle-off destroys the allocated ShadowPass depth texture and clears shadowPass state.",
-  "key": "packages/renderer/src/renderer-environment-passes.ts",
-  "mutation": "tests/evidence/renderer-environment-passes/skip-shadow-teardown.oracle.patch",
-  "test": "packages/renderer/src/renderer-environment-passes.test.ts"
-}

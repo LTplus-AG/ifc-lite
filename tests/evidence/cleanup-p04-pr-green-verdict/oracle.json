@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "A row with no readable Test-lane count must disqualify as NO_RUNS. Without the typeof guard an absent count is neither 0 nor a failure, so disqualify falls through to green over a head the Test workflow may never have examined.",
-  "key": "scripts/lib/pr-green-verdict.mjs",
-  "mutation": "tests/evidence/cleanup-p04-pr-green-verdict/unreadable-lane-count-fails-closed.oracle.patch",
-  "test": "scripts/lib/pr-green-sweep.test.mjs"
-}

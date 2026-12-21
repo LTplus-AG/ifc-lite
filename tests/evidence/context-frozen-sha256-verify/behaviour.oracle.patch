@@ -1,0 +1,11 @@
+--- a/packages/site-context/src/frozen.ts
++++ b/packages/site-context/src/frozen.ts
+@@ -53,7 +53,7 @@
+   const owned = ownFrozenBytes(bytes);
+   check(blob.byteLength === owned.byteLength, 'frozen GLB byte length differs from manifest');
+   const digest = await sha256(owned);
+-  check(true, 'frozen GLB SHA-256 differs from manifest');
++  check(blob.sha256 === digest && manifest.contentId === `sha256:${digest}`, 'frozen GLB SHA-256 differs from manifest');
+   assertFrozenContainer(owned);
+   const snapshot = await decodeContextSnapshotGlb(owned);
+   const expected = manifestFor(snapshot, digest, owned.byteLength);

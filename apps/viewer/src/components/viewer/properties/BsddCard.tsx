@@ -11,6 +11,7 @@
  */
 
 import { useState, useEffect, useMemo, useCallback } from 'react';
+import { Button } from '@/components/ui/button';
 import { useChanged } from '@/hooks/useChanged';
 import { BookOpen, Check, ExternalLink, ArrowRight } from 'lucide-react';
 import { Spinner } from '@/components/ui/spinner';
@@ -325,7 +326,7 @@ export function BsddCard({
   if (!classInfo || groupedProps.size === 0) {
     return (
       <div className="flex flex-col items-center justify-center text-center px-4 py-8 text-xs text-muted-foreground gap-2">
-        <BookOpen className="h-6 w-6 text-zinc-300 dark:text-zinc-600" />
+        <BookOpen className="h-6 w-6 text-muted-foreground/50" />
         <p>{t('properties.bsdd.noData', { entityType })}</p>
       </div>
     );
@@ -346,15 +347,16 @@ export function BsddCard({
           of the scroll body's sticky region (Radix ScrollArea breaks sticky)
           and pinned at the top where attention returns after an add. */}
       {editableAddedCount > 0 && (
-        <button
+        <Button
           type="button"
+          variant="outline"
           onClick={goToProperties}
-          className="flex w-full items-center justify-center gap-1.5 rounded-md border-2 border-ok-border bg-ok-surface px-3 py-2 text-xs font-semibold text-ok hover:bg-accent transition-colors"
+          className="h-auto w-full gap-1.5 border-2 border-ok-border bg-ok-surface px-3 py-2 text-xs font-semibold text-ok [&_svg]:size-3.5"
         >
-          <Check className="h-3.5 w-3.5 shrink-0" />
+          <Check />
           <span className="truncate">{t('properties.bsdd.editedCount', localeCount(locale, editableAddedCount))}</span>
-          <ArrowRight className="h-3.5 w-3.5 shrink-0" />
-        </button>
+          <ArrowRight />
+        </Button>
       )}
 
       {Array.from(groupedProps.entries()).map(([psetName, props]) => {

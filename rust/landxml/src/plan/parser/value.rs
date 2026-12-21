@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use super::super::LandXmlPlanPoint;
+use crate::semantics::{finite, plan_coordinate};
 
 pub(in crate::plan) fn area_scale(unit: &str) -> Result<f64> {
     match unit {
@@ -50,43 +51,13 @@ pub(super) fn optional_positive(
         })
         .transpose()
 }
-fn finite(value: &str, context: &str) -> Result<f64> {
-    let value = value.parse::<f64>().map_err(|_| {
-        error(
-            Code::InvalidSemantic,
-            format!("{context} has invalid numeric value"),
-        )
-    })?;
-    if value.is_finite() {
-        Ok(value)
-    } else {
-        Err(error(
-            Code::InvalidSemantic,
-            format!("{context} requires a finite numeric value"),
-        ))
-    }
-}
 pub(super) fn point(text: &str) -> Result<LandXmlPlanPoint> {
-    let values: Vec<f64> = text
-        .split_ascii_whitespace()
-        .map(|value| finite(value, "coordinate"))
-        .collect::<Result<_>>()?;
-    match values.as_slice() {
-        [northing, easting] => Ok(LandXmlPlanPoint {
-            northing: *northing,
-            easting: *easting,
-            elevation: None,
-        }),
-        [northing, easting, elevation] => Ok(LandXmlPlanPoint {
-            northing: *northing,
-            easting: *easting,
-            elevation: Some(*elevation),
-        }),
-        _ => Err(error(
-            Code::InvalidSemantic,
-            "coordinate requires northing easting [elevation]",
-        )),
-    }
+    let coordinate = plan_coordinate(text)?;
+    Ok(LandXmlPlanPoint {
+        northing: coordinate.northing,
+        easting: coordinate.easting,
+        elevation: coordinate.elevation,
+    })
 }
 pub(super) fn points_limited(
     text: &str,

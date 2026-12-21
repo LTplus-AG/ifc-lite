@@ -9,6 +9,8 @@
  * editor) replaces the draft.
  */
 
+import { Input } from '@/components/ui/input';
+import { Textarea } from '@/components/ui/textarea';
 import { useId, useState, type KeyboardEvent } from 'react';
 import { useChanged } from '@/hooks/useChanged';
 import { cn } from '@/lib/utils';
@@ -26,8 +28,6 @@ interface CommitInputProps {
   type?: 'text' | 'email' | 'date';
 }
 
-const inputClass = 'w-full rounded border border-input bg-background px-2 py-1 text-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50';
-
 export function CommitInput({ label, value, onCommit, multiline, placeholder, hint, disabled, className, type = 'text' }: CommitInputProps) {
   const id = useId();
   const [draft, setDraft] = useState(value);
@@ -43,10 +43,10 @@ export function CommitInput({ label, value, onCommit, multiline, placeholder, hi
   return <div className={cn('space-y-0.5', className)}>
     <label htmlFor={id} className="block text-2xs text-muted-foreground">{label}</label>
     {multiline
-      ? <textarea id={id} rows={2} className={cn(inputClass, 'resize-y')} value={draft} placeholder={placeholder} disabled={disabled}
+      ? <Textarea id={id} rows={2} className="min-h-0 resize-y px-2 py-1 text-xs" value={draft} placeholder={placeholder} disabled={disabled}
         aria-describedby={hint ? `${id}-hint` : undefined}
         onChange={(event) => setDraft(event.target.value)} onBlur={commit} onKeyDown={onKeyDown} />
-      : <input id={id} type={type} className={cn(inputClass, 'h-7')} value={draft} placeholder={placeholder} disabled={disabled}
+      : <Input id={id} type={type} className="h-7 px-2 text-xs" value={draft} placeholder={placeholder} disabled={disabled}
         aria-describedby={hint ? `${id}-hint` : undefined}
         onChange={(event) => setDraft(event.target.value)} onBlur={commit} onKeyDown={onKeyDown} />}
     {hint && <p id={`${id}-hint`} className="text-2xs text-muted-foreground">{hint}</p>}

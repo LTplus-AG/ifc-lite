@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "REST spells a bot login `dependabot[bot]` where GraphQL says `dependabot`. normaliseLogin must strip the `[bot]` suffix, or a config entry in one spelling is silently inert against the other and an exemption or label authority stops applying.",
-  "key": "scripts/lib/issue-queue-inputs.mjs",
-  "mutation": "tests/evidence/cleanup-p04-issue-queue-inputs/bot-suffix-folds.oracle.patch",
-  "test": "scripts/check-issue-queue.test.mjs"
-}

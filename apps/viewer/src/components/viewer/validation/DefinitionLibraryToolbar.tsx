@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { useRef } from 'react';
+import { HiddenFileInput } from '@/components/ui/hidden-file-input';
 import { Button } from '@/components/ui/button';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
@@ -41,7 +42,7 @@ export function DefinitionLibraryToolbar({ kind, onNew, onImport, onImportFile }
     actions={<>
       {onNew && <Button size="sm" variant="outline" onClick={onNew}>{t('validationPanel.library.new')}</Button>}
       <Button size="sm" variant="outline" onClick={() => onImport ? onImport() : input.current?.click()}>{t('validationPanel.library.import')}</Button>
-      {onImportFile && <input ref={input} type="file" accept=".rules.json,.json" className="hidden" onChange={async event => {
+      {onImportFile && <HiddenFileInput ref={input} accept=".rules.json,.json" onChange={async event => {
         const target = event.currentTarget;
         const file = target.files?.[0];
         if (file) await onImportFile(file);

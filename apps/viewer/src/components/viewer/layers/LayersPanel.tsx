@@ -33,6 +33,8 @@ import { LayerMergeSection } from './LayerMergeSection';
 import { useIfc } from '@/hooks/useIfc';
 import { loadDemoLayerStack } from '@/lib/layers/demo-stack';
 import { toast } from '@/components/ui/toast';
+import { PlainButton } from '@/components/ui/plain-button';
+import { HiddenFileInput } from '@/components/ui/hidden-file-input';
 import { tourAnchor, TOUR_ANCHORS } from '@/lib/tours/anchors';
 import { AssistantAction } from '@/components/viewer/assistant/AssistantAction';
 
@@ -130,8 +132,7 @@ function LayerStratum({
     >
       {/* Stratum accent: author-kind tinted, the panel's one signature detail. */}
       <span className={`w-1 shrink-0 self-stretch rounded-full ${accentClass(entry.authorKind)}`} aria-hidden />
-      <button
-        type="button"
+      <PlainButton
         className="min-w-0 flex-1 text-left"
         onClick={onToggleDetail}
         aria-expanded={expanded}
@@ -188,7 +189,7 @@ function LayerStratum({
             </Tooltip>
           )}
         </div>
-      </button>
+      </PlainButton>
       <Button
         variant="ghost"
         size="sm"
@@ -252,7 +253,7 @@ export function LayersPanel(_props: LayersPanelProps) {
         <div className="flex flex-col items-center gap-2 p-6 pt-10 text-center">
           <Layers className="size-8 text-muted-foreground/50" aria-hidden />
           <p className="text-xs font-medium">{t('layersPanel.panel.heroTitle')}</p>
-          <p className="max-w-[30ch] text-2xs text-muted-foreground">
+          <p className="max-w-48 text-2xs text-muted-foreground">
             {t('layersPanel.panel.heroDescription')}
           </p>
           <div className="flex flex-col gap-1.5 pt-2">
@@ -276,12 +277,10 @@ export function LayersPanel(_props: LayersPanelProps) {
               <FolderOpen className="size-3.5" aria-hidden />
               {t('layersPanel.panel.openFilesButton')}
             </Button>
-            <input
+            <HiddenFileInput
               ref={stackInputRef}
-              type="file"
               accept=".ifcx"
               multiple
-              className="hidden"
               onChange={(e) => {
                 const files = [...(e.target.files ?? [])];
                 e.target.value = '';
@@ -290,7 +289,7 @@ export function LayersPanel(_props: LayersPanelProps) {
             />
             </>}
           </div>
-          <p className="max-w-[30ch] pt-1 text-2xs text-muted-foreground">
+          <p className="max-w-48 pt-1 text-2xs text-muted-foreground">
             {t('layersPanel.panel.dropHint')}
           </p>
           {/* Local candidates from earlier sessions stay actionable even

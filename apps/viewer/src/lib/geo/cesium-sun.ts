@@ -7,9 +7,6 @@
  * `@ifc-lite/solar` into real Cesium scene state for a georeferenced sun-path
  * + shadow study:
  *
- *   • applySolarScene  — drive Cesium's sun, lighting and shadow map from a
- *                        chosen instant (the model + OSM context then cast and
- *                        receive real shadows).
  *   • SunPathDome      — a self-contained set of polyline/point entities for
  *                        the 3D dome (day arc, hourly analemmas, graticule,
  *                        cardinals, and the live sun marker + beam).
@@ -21,7 +18,6 @@
 
 import {
   analemmaPaths,
-  dayPath,
   domeGraticule,
   azimuthAltitudeToEnu,
   sunPosition,
@@ -29,66 +25,14 @@ import {
 } from '@ifc-lite/solar';
 
 type CesiumNs = typeof import('cesium');
-type CesiumViewer = InstanceType<typeof import('cesium').Viewer>;
+type CesiumViewer = {
+  dataSources: import('cesium').DataSourceCollection;
+  scene: Pick<import('cesium').Scene, 'requestRender'>;
+};
 
 interface CesiumViewerLifetime {
   isLive(viewer: CesiumViewer): boolean;
   onRetire(listener: () => void): () => void;
-}
-
-export interface SolarSceneOptions {
-  /** Studied instant. */
-  date: Date;
-  /** Master enable — false restores the neutral (no-sun) overlay state. */
-  enabled: boolean;
-  /** Whether to render the shadow map (mutual model ↔ context shadows). */
-  shadows: boolean;
-  /**
-   * Show the sun billboard. Off by default (transparent compositing); the
-   * environment panel's Sky toggle turns it on together with the atmosphere.
-   */
-  showSun?: boolean;
-}
-
-/**
- * Drive Cesium's sun, lighting and shadow map from the studied instant.
- * Idempotent — safe to call every time the date or toggles change.
- */
-export function applySolarScene(
-  Cesium: CesiumNs,
-  viewer: CesiumViewer,
-  options: SolarSceneOptions,
-): void {
-  const scene = viewer.scene;
-  const { enabled, shadows, date, showSun = false } = options;
-
-  if (!enabled) {
-    // Restore the transparent-compositing defaults set up in CesiumOverlay
-    // (the sun billboard stays available for the Sky toggle).
-    if (scene.sun) scene.sun.show = showSun;
-    scene.globe.enableLighting = false;
-    viewer.shadows = false;
-    scene.light = new Cesium.DirectionalLight({
-      direction: new Cesium.Cartesian3(0.5, -1.0, -0.3),
-    });
-    return;
-  }
-
-  // Pin the simulation clock to the studied instant so Cesium's SunLight and
-  // shadow map are computed for exactly this date/time.
-  const julian = Cesium.JulianDate.fromDate(date);
-  viewer.clock.shouldAnimate = false;
-  viewer.clock.currentTime = julian;
-  scene.light = new Cesium.SunLight();
-  if (scene.sun) scene.sun.show = showSun; // billboard only with the Sky toggle
-  scene.globe.enableLighting = true;
-  viewer.shadows = shadows;
-  if (viewer.shadowMap) {
-    viewer.shadowMap.enabled = shadows;
-    viewer.shadowMap.softShadows = true;
-    viewer.shadowMap.darkness = 0.35;
-  }
-  scene.requestRender();
 }
 
 export interface SunPathDomeOptions {
@@ -98,8 +42,77 @@ export interface SunPathDomeOptions {
   radius: number;
   /** Studied instant (positions the live sun marker). */
   date: Date;
+  dayBounds: [number, number];
+  /** Calendar year in the displayed clock. */
+  year: number;
   /** Show the hourly analemma figure-eights. */
   showAnalemmas?: boolean;
+}
+
+function daylightSegments(samples: Iterable<{ aboveHorizon: boolean; dir: Enu }>): Enu[][] {
+  const segments: Enu[][] = [];
+  let segment: Enu[] = [];
+  for (const { aboveHorizon, dir } of samples) {
+    if (aboveHorizon) segment.push(dir);
+    else if (segment.length) {
+      segments.push(segment);
+      segment = [];
+    }
+  }
+  if (segment.length) segments.push(segment);
+  return segments;
+}
+
+/** Sample the geometric sun path and split it wherever the sun crosses the horizon. */
+export function solarDayArc(latitude: number, longitude: number, [start, end]: [number, number]): Enu[][] {
+  function sample(ms: number) {
+    const { azimuth, altitude } = sunPosition(new Date(ms), latitude, longitude);
+    return { altitude, aboveHorizon: altitude >= 0, dir: azimuthAltitudeToEnu(azimuth, altitude) };
+  }
+
+  const samples = [sample(start)];
+  function append(previous: number, next: number, after: ReturnType<typeof sample>) {
+    const before = samples[samples.length - 1];
+    if (before.aboveHorizon !== after.aboveHorizon) {
+      let low = previous;
+      let high = next;
+      while (high - low > 1_000) {
+        const mid = Math.floor((low + high) / 2);
+        if (sample(mid).aboveHorizon === before.aboveHorizon) low = mid;
+        else high = mid;
+      }
+      samples.push(sample(before.aboveHorizon ? low : high));
+    }
+    samples.push(after);
+  }
+
+  for (let previous = start; previous < end - 1;) {
+    const next = Math.min(previous + 10 * 60_000, end - 1);
+    const before = samples[samples.length - 1];
+    const after = sample(next);
+    // At a grazing transit both crossings can fall between samples. The
+    // sun moves less than 3 degrees in ten minutes. Search only near the
+    // horizon, maximising altitude at night and minimising it in daylight.
+    if (before.aboveHorizon === after.aboveHorizon && Math.abs(before.altitude) < 3) {
+      let lo = previous;
+      let hi = next;
+      const sign = before.aboveHorizon ? -1 : 1;
+      while (hi - lo > 2) {
+        const third = Math.floor((hi - lo) / 3);
+        if (sign * sample(lo + third).altitude < sign * sample(hi - third).altitude) lo += third;
+        else hi -= third;
+      }
+      const peak = Math.floor((lo + hi) / 2);
+      const extremum = sample(peak);
+      if (extremum.aboveHorizon !== before.aboveHorizon) {
+        append(previous, peak, extremum);
+        previous = peak;
+      }
+    }
+    append(previous, next, after);
+    previous = next;
+  }
+  return daylightSegments(samples);
 }
 
 const DAY_ARC_COLOR = [255, 200, 40] as const; // warm yellow
@@ -205,9 +218,9 @@ export class SunPathDome {
     });
   }
 
-  /** Build the date-independent geometry: graticule, cardinals, analemmas, day arc. */
+  /** Build the geometry that remains fixed while the study time advances. */
   private buildStatic(): void {
-    const { origin, date } = this.options;
+    const { origin, dayBounds, year } = this.options;
 
     // Graticule — altitude rings + azimuth spokes.
     const grat = domeGraticule({ altitudeStep: 15, azimuthStep: 30 });
@@ -236,16 +249,17 @@ export class SunPathDome {
 
     // Hourly analemmas (figure-eights) across the year.
     if (this.options.showAnalemmas ?? true) {
-      const year = date.getUTCFullYear();
       for (const path of analemmaPaths(year, origin.latitude, origin.longitude, { dayStep: 5 })) {
-        const above = path.samples.filter((s) => s.aboveHorizon).map((s) => s.dir);
-        this.polyline(above, ANALEMMA_COLOR, 1);
+        for (const segment of daylightSegments(path.samples)) {
+          this.polyline(segment, ANALEMMA_COLOR, 1);
+        }
       }
     }
 
     // Day arc for the studied date.
-    const arc = dayPath(date, origin.latitude, origin.longitude, { stepMinutes: 10 });
-    this.polyline(arc.map((s) => s.dir), DAY_ARC_COLOR, 2);
+    for (const segment of solarDayArc(origin.latitude, origin.longitude, dayBounds)) {
+      this.polyline(segment, DAY_ARC_COLOR, 2);
+    }
   }
 
   /** Reposition the live sun marker + beam for a new instant. */

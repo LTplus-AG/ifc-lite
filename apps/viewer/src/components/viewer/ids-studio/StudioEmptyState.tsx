@@ -11,6 +11,8 @@
 import { useId, useRef, useState, type DragEvent } from 'react';
 import { ClipboardPen, FilePlus2, FolderOpen } from 'lucide-react';
 import { createStudioDocument, fromIdsDocument } from '@ifc-lite/ids-authoring';
+import { HiddenFileInput } from '@/components/ui/hidden-file-input';
+import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { toast } from '@/components/ui/toast';
 import { useTranslation } from '@/i18n';
@@ -89,12 +91,12 @@ export function StudioEmptyState() {
       open(createStudioDocument({ title: title.trim() || t('idsStudio.empty.defaultTitle') }));
     }}>
       <label htmlFor={id} className="block text-2xs text-muted-foreground">{t('idsStudio.info.title')}</label>
-      <input id={id} className="h-7 w-full rounded border border-input bg-background px-2 text-xs" value={title}
+      <Input id={id} className="h-7 px-2 text-xs" value={title}
         placeholder={t('idsStudio.empty.titlePlaceholder')} onChange={(event) => setTitle(event.target.value)} />
       <Button type="submit" size="sm" className="h-7"><FilePlus2 className="mr-1 h-3.5 w-3.5" aria-hidden />{t('idsStudio.empty.create')}</Button>
     </form>
     <div className="space-y-1 rounded border border-border p-2">
-      <input ref={fileInput} type="file" accept=".ids,.xml,.idsz,.yaml,.yml,.json,.xlsx,.csv" className="hidden" aria-label={t('idsStudio.empty.openFile')}
+      <HiddenFileInput ref={fileInput} accept=".ids,.xml,.idsz,.yaml,.yml,.json,.xlsx,.csv" aria-label={t('idsStudio.empty.openFile')}
         onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void openFile(file); }} />
       <Button size="sm" variant="outline" className="h-7" onClick={() => fileInput.current?.click()}>
         <FolderOpen className="mr-1 h-3.5 w-3.5" aria-hidden />{t('idsStudio.empty.openFile')}

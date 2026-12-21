@@ -25,7 +25,7 @@ try {
   let reference;
   for (const filter of ['reference', true, false, 'discard-all']) {
     const server = await createServer({ root, configFile: false, plugins: [filter === 'reference' ? exactRunsPlugin(true) : fragmentIntervalPlugin(filter)],
-      optimizeDeps: { noDiscovery: true, include: [] }, server: { host: '127.0.0.1', port: 0, fs: { allow: [resolve(root, '../..')] } } });
+      optimizeDeps: { noDiscovery: true, include: ['@luma.gl/engine > @luma.gl/graph > @math.gl/geometry > cdt2d'] }, server: { host: '127.0.0.1', port: 0, fs: { allow: [resolve(root, '../..')] } } });
     let page;
     try {
       await server.listen(); page = await browser.newPage();

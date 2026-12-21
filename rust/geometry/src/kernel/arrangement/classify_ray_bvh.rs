@@ -54,8 +54,13 @@ impl BComponents<'_> {
         if !(query_mag <= *reach) {
             return point_inside(p, comp, self.exts[k], self.aabbs[k]);
         }
-        let mut candidates = Vec::new();
+        // Taken out of the cell for the query and put back after it: no borrow
+        // is held across the crossing tests, so this cannot alias or panic.
+        let mut candidates = self.ray_scratch.take();
+        candidates.clear();
         bvh.ray_candidates(p, far, &mut candidates);
-        candidates.iter().filter(|&&i| exact_seg_hits_tri(p, far, &comp[i as usize])).count() % 2 == 1
+        let odd = candidates.iter().filter(|&&i| exact_seg_hits_tri(p, far, &comp[i as usize])).count() % 2 == 1;
+        self.ray_scratch.set(candidates);
+        odd
     }
 }

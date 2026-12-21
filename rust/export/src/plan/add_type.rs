@@ -52,7 +52,6 @@ impl AddState<'_, '_> {
         };
         let id = build_new_type(&mut emit, t, gid, (&class, &predefined), &units, &maps, Some(owner.id))?;
         let pending = shared.pending;
-        let new_context = self.owned_context(new_context)?;
 
         self.commit(owner, out, pending);
         if let Some((context, owner)) = new_context {

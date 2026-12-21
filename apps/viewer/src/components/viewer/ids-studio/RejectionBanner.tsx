@@ -9,6 +9,8 @@
  */
 
 import { ShieldAlert, X } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { IconButton } from '@/components/ui/icon-button';
 import { useTranslation } from '@/i18n';
 import { useViewerStore } from '@/store';
 import { withCandidate, withCustomDeclaration } from '@/lib/ids-studio/rejection';
@@ -24,7 +26,7 @@ export function RejectionBanner() {
     <div className="flex items-center gap-1.5">
       <ShieldAlert className="h-3.5 w-3.5 text-destructive" aria-hidden />
       <p className="flex-1 font-medium">{t('idsStudio.gate.refused')}</p>
-      <button type="button" aria-label={t('idsStudio.gate.dismiss')} className="rounded p-0.5 hover:bg-muted" onClick={dismiss}><X className="h-3 w-3" aria-hidden /></button>
+      <IconButton label={t('idsStudio.gate.dismiss')} size="icon-2xs" className="-my-1" onClick={dismiss}><X aria-hidden /></IconButton>
     </div>
     <ul className="space-y-1">
       {rejection.issues.map((issue, index) => {
@@ -35,12 +37,12 @@ export function RejectionBanner() {
             {issue.candidates.length > 0 && <span className="text-2xs text-muted-foreground">{t('idsStudio.gate.didYouMean')}</span>}
             {issue.candidates.map((candidate) => {
               const ops = withCandidate(rejection.ops, issue, candidate.value);
-              return <button key={candidate.value} type="button" disabled={!ops} title={candidate.reason}
-                className="rounded border border-border bg-background px-1.5 py-0.5 font-mono text-2xs hover:bg-muted disabled:opacity-60"
-                onClick={() => { if (ops) dispatch(ops, info); }}>{candidate.value}</button>;
+              return <Button key={candidate.value} type="button" variant="outline" size="segment" disabled={!ops} title={candidate.reason}
+                className="font-mono disabled:pointer-events-auto"
+                onClick={() => { if (ops) dispatch(ops, info); }}>{candidate.value}</Button>;
             })}
-            {declare && <button type="button" className="rounded border border-border bg-background px-1.5 py-0.5 text-2xs hover:bg-muted"
-              onClick={() => dispatch(declare, info)}>{t('idsStudio.gate.declareCustom', { name: issue.value ?? '' })}</button>}
+            {declare && <Button type="button" variant="outline" size="segment" className="whitespace-normal text-left"
+              onClick={() => dispatch(declare, info)}>{t('idsStudio.gate.declareCustom', { name: issue.value ?? '' })}</Button>}
           </div>}
         </li>;
       })}

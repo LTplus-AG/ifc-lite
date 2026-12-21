@@ -24,9 +24,14 @@ pub(crate) fn prior(basis: ProposalBasis) -> f64 {
     }
 }
 
+/// 0 when `rms` or `coverage` is NaN: a NaN confidence would serialise as
+/// JSON `null`.
 pub(crate) fn confidence(basis: ProposalBasis, rms: f64, coverage: f64) -> f64 {
     let quality = 1. / (1. + (rms / RMS_SCALE_METRES).powi(2));
     let value = prior(basis) * quality * coverage.clamp(0., 1.);
+    if value.is_nan() {
+        return 0.;
+    }
     // Three decimals: the value is a ranking aid, not a measurement.
     (value * 1000.).round() / 1000.
 }
@@ -56,7 +61,8 @@ pub(crate) fn face_fit(faces: &[&Face]) -> (Vec<DetectionRef>, ProposalFit) {
     let (rms, voxels) = pooled_rms(faces.iter().map(|f| (f.rms, u64::from(f.inlier_voxels))));
     let fit = ProposalFit {
         rms_metres: rms,
-        inlier_points: faces.iter().map(|f| f.inlier_points).sum(),
+        // Saturating: the counts come from untrusted report JSON.
+        inlier_points: faces.iter().fold(0_u64, |sum, f| sum.saturating_add(f.inlier_points)),
         inlier_voxels: voxels,
         area_square_metres: faces.iter().map(|f| f.area).sum(),
     };

@@ -4,6 +4,7 @@
 
 import { useMemo, type ReactNode } from 'react';
 import { Boxes, Calculator, ChevronDown, FileText, Layers, ListTree, MousePointer2, Tag } from 'lucide-react';
+import { PlainButton } from '@/components/ui/plain-button';
 import { CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { useTranslation } from '@/i18n';
@@ -158,16 +159,15 @@ export function SelectionSummaryPanel({ models, ifcDataStore }: { models: Map<st
         )}
         <Section id="elements" icon={<MousePointer2 className="h-4 w-4 text-muted-foreground" />} title={t('properties.summary.elementsHeading')} count={summary.total}>
           {shownElements.map((element) => (
-            <button
+            <PlainButton row
               key={`${element.ref.modelId}:${element.ref.expressId}`}
-              type="button"
               aria-label={t('properties.summary.selectOnly', { name: element.name })}
-              className="flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left text-sm hover:bg-muted/50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
+              className="flex items-center justify-between gap-2 px-3 py-1.5 text-sm hover:bg-muted/50"
               onClick={() => selectOnlyEntity(element.ref)}
             >
               <span className="truncate font-medium">{element.name}</span>
               <span className="shrink-0 font-mono text-xs text-muted-foreground">{element.className}</span>
-            </button>
+            </PlainButton>
           ))}
           {summary.total > shownElements.length && (
             <p className="px-3 py-1.5 text-xs text-muted-foreground">

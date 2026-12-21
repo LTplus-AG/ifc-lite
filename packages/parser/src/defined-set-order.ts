@@ -6,25 +6,26 @@ import { RelationshipType } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
 import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
 import { strictRef } from './attribute-helpers.js';
-import { effectiveMetadataRecord, entityTypeMutation, hasDefinitionTargetEdit, viewNewEntity, type MetadataReadView } from './effective-metadata-record.js';
+import {
+  effectiveMetadataRecord, entityTypeMutation, hasDefinitionTargetEdit,
+  matchesSourceIndexScope, sourceIndexScope, viewNewEntity,
+  type MetadataReadView, type SourceIndexScope,
+} from './effective-metadata-record.js';
 import { readSourcePropertyDefinitionValue } from './property-definition-refs.js';
 import { selectionRelationshipEditIds } from './selection-relationship-edits.js';
 import { legacyMissingRelationships } from './selection-relationship-ids.js';
 
-const danglingEditCaches = new WeakMap<IfcDataStore, WeakMap<MetadataReadView, {
+const danglingEditCaches = new WeakMap<IfcDataStore, WeakMap<MetadataReadView, SourceIndexScope & {
   revision: number;
-  source: IfcDataStore['source'];
   owners: Set<number>;
 }>>();
 
-const unindexedRowCaches = new WeakMap<IfcDataStore, {
-  source: IfcDataStore['source'];
+const unindexedRowCaches = new WeakMap<IfcDataStore, SourceIndexScope & {
   members: Map<number, ReadonlySet<number> | null>;
 }>();
 
-const sourceDanglingCaches = new WeakMap<IfcDataStore, WeakMap<MetadataReadView | IfcDataStore, {
+const sourceDanglingCaches = new WeakMap<IfcDataStore, WeakMap<MetadataReadView | IfcDataStore, SourceIndexScope & {
   revision: number | undefined;
-  source: IfcDataStore['source'];
   verdicts: Map<number, boolean>;
 }>>();
 
@@ -66,8 +67,8 @@ function sourceRelationHasDanglingTarget(store: IfcDataStore, relId: number, vie
 
 function unindexedRowMembers(store: IfcDataStore, relId: number): ReadonlySet<number> | null {
   let cache = unindexedRowCaches.get(store);
-  if (!cache || cache.source !== store.source) {
-    cache = { source: store.source, members: new Map() };
+  if (!cache || !matchesSourceIndexScope(cache, store)) {
+    cache = { ...sourceIndexScope(store), members: new Map() };
     unindexedRowCaches.set(store, cache);
   }
   if (cache.members.has(relId)) return cache.members.get(relId) ?? null;
@@ -93,8 +94,8 @@ function cachedSourceRelationHasDanglingTarget(store: IfcDataStore, relId: numbe
   const key = view ?? store;
   const revision = view?.getMutationRevision?.();
   let cache = byStore.get(key);
-  if (!cache || cache.revision !== revision || cache.source !== store.source) {
-    cache = { revision, source: store.source, verdicts: new Map() };
+  if (!cache || cache.revision !== revision || !matchesSourceIndexScope(cache, store)) {
+    cache = { revision, ...sourceIndexScope(store), verdicts: new Map() };
     if (!view || revision !== undefined) byStore.set(key, cache);
   }
   const cached = cache.verdicts.get(relId);
@@ -194,7 +195,7 @@ function editedDanglingOwners(store: IfcDataStore, view: MetadataReadView): Read
   if (!byStore) { byStore = new WeakMap(); danglingEditCaches.set(store, byStore); }
   const revision = view.getMutationRevision();
   const cached = byStore.get(view);
-  if (cached && cached.revision === revision && cached.source === store.source) return cached.owners;
+  if (cached && cached.revision === revision && matchesSourceIndexScope(cached, store)) return cached.owners;
 
   const owners = new Set<number>();
   const retypes = hoistedTypeMutations(view);
@@ -220,7 +221,7 @@ function editedDanglingOwners(store: IfcDataStore, view: MetadataReadView): Read
       if (ownerId !== null) owners.add(ownerId);
     }
   }
-  byStore.set(view, { revision, source: store.source, owners });
+  byStore.set(view, { revision, ...sourceIndexScope(store), owners });
   return owners;
 }
 

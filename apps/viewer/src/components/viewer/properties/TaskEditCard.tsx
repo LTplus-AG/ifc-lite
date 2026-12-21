@@ -20,6 +20,7 @@
  */
 
 import { memo, useState } from 'react';
+import { PlainButton } from '@/components/ui/plain-button';
 import { CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -178,14 +179,14 @@ export const TaskEditCard = memo(function TaskEditCard({ taskGlobalId }: TaskEdi
           <TaskProductsSection task={task} />
 
           {/* Details (identification + description) behind disclosure */}
-          <button
-            type="button"
+          <PlainButton
             onClick={() => setShowDetails((s) => !s)}
-            className="flex items-center gap-1 text-2xs text-muted-foreground hover:text-foreground transition-colors"
+            className="flex items-center gap-1 text-2xs text-muted-foreground hover:text-foreground"
+            aria-expanded={showDetails}
           >
             <ChevronDown className={`h-3 w-3 transition-transform ${showDetails ? '' : '-rotate-90'}`} />
             {t('properties.taskEdit.detailsToggle')}
-          </button>
+          </PlainButton>
           {showDetails && (
             <div className="grid gap-2">
               <div className="grid gap-1.5">

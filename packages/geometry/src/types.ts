@@ -348,6 +348,8 @@ export interface PointCloudAsset {
 
 export interface GeometryResult {
   meshes: MeshData[];
+  /** Rejected stored bakes for viewport inspection, excluded from model geometry consumers. */
+  displayOnlyMeshes?: MeshData[];
   /**
    * Optional point clouds emitted alongside meshes. Renderers that don't
    * understand points are free to ignore this; the dedicated point pipeline

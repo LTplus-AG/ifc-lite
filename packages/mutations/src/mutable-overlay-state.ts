@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { overlayChanged } from './overlay-change-tracker.js';
+import { overlayChanged, subscribeOverlayChanges } from './overlay-change-tracker.js';
 import { indexedHistory } from './indexed-mutation-history.js';
 import { cloneMaterializedOverlay } from './sparse-overlay.js';
 import { withoutEntityExposure } from './entity-read-barrier.js';
@@ -168,6 +168,7 @@ export class MutableOverlayState {
   }
 
   protected markOverlayChanged(entityId?: number): void { this.mutationRevision++; overlayChanged(this, entityId); }
+  subscribeOverlayChanges(listener: () => void): () => void { return subscribeOverlayChanges(this, listener); } // after every effective write, unsubscribe returned; see overlay-change-tracker
 
   /** Narrow creations by effective class; source rows remain conservative
    * candidates because this overlay does not own the immutable source index. */
@@ -371,16 +372,15 @@ export class MutableOverlayState {
     this.withDeferredAllocatorNotification(() => {
       Object.assign(this, state);
       // Detached initialization preserves read fingerprints; live restoration advances revision.
-      if (revision === undefined) {
-        this.mutationRevision++;
-        for (const id of changedIds ?? [undefined]) overlayChanged(this, id);
-      } else this.mutationRevision = revision;
+      if (revision === undefined) this.mutationRevision++; else this.mutationRevision = revision;
       // Cloned snapshots carry plain Maps: restore indexes before notifying readers (#10139).
       this.propertyMutations = OrderedOverlayMap.from(this.propertyMutations);
       this.propertyKeysByEntity = OrderedOverlayMap.from(this.propertyKeysByEntity);
       this.newPsets = OrderedOverlayMap.from(this.newPsets);
       this.newEntities = NewEntityMap.from(this.newEntities);
       this.overriddenEntities = NewEntityMap.from(this.overriddenEntities);
+      // Detached initialization stays silent; a live restoration notifies once the view is whole.
+      if (revision === undefined) for (const id of changedIds ?? [undefined]) overlayChanged(this, id);
     });
   }
 

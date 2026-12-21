@@ -9,7 +9,8 @@
  */
 
 import { Group, Sigma, X, ChevronsDownUp, ChevronsUpDown, ListTree, Table2 } from 'lucide-react';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { IconButton } from '@/components/ui/icon-button';
+import { PlainButton } from '@/components/ui/plain-button';
 import { cn } from '@/lib/utils';
 import { useTranslation } from '@/i18n/useTranslation';
 import { formatLocaleCount } from './formatLocaleCount';
@@ -38,14 +39,14 @@ function Chip({ icon, children, onRemove, removeLabel }: { icon: React.ReactNode
   return (
     <span className="inline-flex items-center gap-1 rounded-full border border-primary/30 bg-primary/10 py-0.5 pl-2 pr-1 text-2xs font-medium text-foreground">
       {icon}
-      <span className="max-w-[12rem] truncate">{children}</span>
-      <button
+      <span className="max-w-48 truncate">{children}</span>
+      <PlainButton
         onClick={onRemove}
         className="ml-0.5 rounded-full p-0.5 text-muted-foreground hover:bg-primary/20 hover:text-foreground"
         aria-label={removeLabel ?? t('lists.groupingBar.remove')}
       >
         <X className="h-3 w-3" />
-      </button>
+      </PlainButton>
     </span>
   );
 }
@@ -61,31 +62,26 @@ export function ListGroupingBar({
   return (
     <div className="flex flex-wrap items-center gap-1.5 border-b bg-muted/30 px-3 py-1.5 text-xs">
       {grouped && onViewChange && (
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <button
-              onClick={() => onViewChange(scheduleMode ? 'nested' : 'schedule')}
-              aria-pressed={scheduleMode}
-              aria-label={scheduleMode ? t('lists.groupingBar.switchToNestedAriaLabel') : t('lists.groupingBar.switchToScheduleAriaLabel')}
-              className={cn(
-                'mr-0.5 inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-2xs hover:bg-muted hover:text-foreground',
-                scheduleMode ? 'text-primary' : 'text-muted-foreground',
-              )}
-            >
-              {scheduleMode ? <Table2 className="h-3.5 w-3.5" /> : <ListTree className="h-3.5 w-3.5" />}
-            </button>
-          </TooltipTrigger>
-          <TooltipContent>{scheduleMode ? t('lists.groupingBar.showingScheduleTooltip') : t('lists.groupingBar.showingNestedTooltip')}</TooltipContent>
-        </Tooltip>
+        <IconButton
+          size="icon-2xs"
+          onClick={() => onViewChange(scheduleMode ? 'nested' : 'schedule')}
+          aria-pressed={scheduleMode}
+          label={scheduleMode ? t('lists.groupingBar.switchToNestedAriaLabel') : t('lists.groupingBar.switchToScheduleAriaLabel')}
+          tooltip={scheduleMode ? t('lists.groupingBar.showingScheduleTooltip') : t('lists.groupingBar.showingNestedTooltip')}
+          className={cn('-my-0.5', scheduleMode ? 'text-primary' : 'text-muted-foreground')}
+        >
+          {scheduleMode ? <Table2 /> : <ListTree />}
+        </IconButton>
       )}
       {grouped && !scheduleMode && (
-        <button
+        <IconButton
+          size="icon-2xs"
           onClick={onToggleExpandAll}
-          className="mr-0.5 inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-2xs text-muted-foreground hover:bg-muted hover:text-foreground"
-          title={allExpanded ? t('lists.groupingBar.collapseAllGroups') : t('lists.groupingBar.expandAllGroups')}
+          className="-my-0.5 text-muted-foreground"
+          label={allExpanded ? t('lists.groupingBar.collapseAllGroups') : t('lists.groupingBar.expandAllGroups')}
         >
-          {allExpanded ? <ChevronsDownUp className="h-3.5 w-3.5" /> : <ChevronsUpDown className="h-3.5 w-3.5" />}
-        </button>
+          {allExpanded ? <ChevronsDownUp /> : <ChevronsUpDown />}
+        </IconButton>
       )}
 
       {grouped

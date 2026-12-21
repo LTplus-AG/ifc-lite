@@ -33,11 +33,12 @@ impl TinHandler<'_> {
 
     pub(super) fn finish_capture(&mut self) -> Result<()> {
         let capture = self.capture.take().expect("capture checked");
-        if self.finish_road_capture(capture)? {
-            return Ok(());
-        }
-        let capture = self.capture.take().expect("non-road capture restored");
         match capture {
+            Capture::ProfilePoint { text, curve, .. } => self.finish_profile_point(&text, curve)?,
+            Capture::PairList { text, target, .. } => self.finish_pair_list(&text, target)?,
+            Capture::CrossSectionPoint { text, point, .. } => {
+                self.finish_cross_section_point(&text, point)?
+            }
             Capture::Point { id, text, .. } => {
                 self.reserve_points(1)?;
                 let values = triple(&text, "point")?;
@@ -139,14 +140,6 @@ impl TinHandler<'_> {
                     points,
                     point_source_ids: Vec::new(),
                 });
-            }
-            Capture::ProfilePoint { .. }
-            | Capture::PairList { .. }
-            | Capture::CrossSectionPoint { .. } => {
-                return Err(error(
-                    Code::InvalidSemantic,
-                    "profile/section capture was not finalized",
-                ));
             }
         }
         Ok(())

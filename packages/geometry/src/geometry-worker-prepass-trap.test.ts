@@ -4,7 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { WASM_PANIC_STASH_KEY } from './wasm-panic-forward.js';
 
-const faults = vi.hoisted(() => ({ mode: 'trap', sources: [] as Uint8Array[], frees: 0 }));
+const faults = vi.hoisted(() => ({ mode: 'trap', sharded: vi.fn<(...columns: Array<Uint32Array | Uint8Array>) => void>(), sources: [] as Uint8Array[], frees: 0 }));
 function prepass(bytes: Uint8Array, emit?: (event: object) => void): void {
   faults.sources.push(bytes);
   if (faults.mode === 'partial') {
@@ -28,7 +28,10 @@ vi.mock('@ifc-lite/wasm', () => ({
   setGeometryProgressCallback: () => undefined,
   IfcAPI: class {
     buildPrePassStreaming(bytes: Uint8Array, emit: (event: object) => void) { prepass(bytes, emit); }
-    buildPrePassStreamingSharded(bytes: Uint8Array, emit: (event: object) => void) { prepass(bytes, emit); }
+    buildPrePassStreamingSharded(bytes: Uint8Array, emit: (event: object) => void, _size: number, _disabled: string[] | undefined, _skip: boolean, ...columns: Array<Uint32Array | Uint8Array>) {
+      faults.sharded(...columns);
+      prepass(bytes, emit);
+    }
     scanEntityIndexShard(bytes: Uint8Array) {
       prepass(bytes);
       return { ids: new Uint32Array(), starts: new Uint32Array(), lengths: new Uint32Array(),
@@ -47,6 +50,7 @@ vi.mock('@ifc-lite/wasm', () => ({
 
 const posted: Array<{ type: string; message?: string; wasmPanicLocation?: string }> = [];
 beforeEach(async () => {
+  faults.sharded.mockClear();
   faults.mode = 'trap'; faults.sources.length = 0; faults.frees = 0; posted.length = 0;
   vi.stubGlobal('self', globalThis);
   vi.stubGlobal('postMessage', (message: typeof posted[number]) => posted.push(message));
@@ -113,6 +117,19 @@ describe('pre-pass retry boundary (#13916)', () => {
     expect(faults.sources).toHaveLength(1);
     expect(posted.filter(m => m.type === 'prepass-stream')).toHaveLength(1);
     expect(posted.find(m => m.type === 'error')?.message).toBe('after first event');
+  });
+
+  it('retries the stitched index with all four columns copied intact (#13378)', async () => {
+    faults.mode = 'view-refusal';
+    const words = new Uint32Array(new SharedArrayBuffer(12));
+    words.set([47, 5, 11]);
+    const indexClasses = new Uint8Array(new SharedArrayBuffer(1)).fill(3);
+    await send('prepass-streaming-sharded', {
+      indexIds: words.subarray(0, 1), indexStarts: words.subarray(1, 2), indexLengths: words.subarray(2), indexClasses,
+    });
+    expect(faults.sharded).toHaveBeenCalledTimes(2);
+    expect(faults.sharded.mock.calls[1]).toEqual([Uint32Array.of(47), Uint32Array.of(5), Uint32Array.of(11), Uint8Array.of(3)]);
+    for (const column of faults.sharded.mock.calls[1]) expect(column.buffer).toBeInstanceOf(ArrayBuffer);
   });
 
   it('does not allocate or retry a second private copy', async () => {

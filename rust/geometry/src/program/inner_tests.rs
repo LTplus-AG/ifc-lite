@@ -277,5 +277,86 @@ fn direct_product_drains_refuse_replaced_decoder_but_allow_maintenance() {
     }
 }
 
+/// An extruded two-layer wall (#20) with one `IfcBlock` (#10) opening (#30)
+/// through its thickness; materials #50/#51 are its buildup.
+const VOIDED_WALL: &str = "#1=IFCCARTESIANPOINT((0.,0.,0.));#2=IFCAXIS2PLACEMENT3D(#1,$,$);\
+    #3=IFCLOCALPLACEMENT($,#2);#4=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,4.,0.3);#5=IFCDIRECTION((0.,0.,1.));\
+    #6=IFCEXTRUDEDAREASOLID(#4,#2,#5,3.);#7=IFCSHAPEREPRESENTATION($,'Body','SweptSolid',(#6));\
+    #8=IFCPRODUCTDEFINITIONSHAPE($,$,(#7));#20=IFCWALL('w',$,'Wall',$,$,#3,#8,$,$);\
+    #31=IFCCARTESIANPOINT((0.5,-1.,1.));#32=IFCAXIS2PLACEMENT3D(#31,$,$);#10=IFCBLOCK(#32,1.,2.,1.);\
+    #33=IFCSHAPEREPRESENTATION($,'Body','CSG',(#10));#34=IFCPRODUCTDEFINITIONSHAPE($,$,(#33));\
+    #30=IFCOPENINGELEMENT('o',$,$,$,$,#3,#34,$,.OPENING.);";
+
+/// Replaces the decoder with a distinct owner over the same bytes, then meshes.
+struct ReplacingBlock { replace: bool, calls: Rc<std::cell::Cell<usize>> }
+impl GeometryProcessor for ReplacingBlock {
+    fn supported_types(&self) -> Vec<IfcType> { vec![IfcType::IfcBlock] }
+    fn process(&self, item: &DecodedEntity, decoder: &mut EntityDecoder, schema: &IfcSchema,
+        quality: TessellationQuality) -> Result<Mesh> {
+        self.calls.set(self.calls.get() + 1);
+        if self.replace {
+            *decoder = EntityDecoder::new(VOIDED_WALL);
+        }
+        BlockProcessor::new().process(item, decoder, schema, quality)
+    }
+}
+
+/// Direct void and layer drains publish opening classification, host-cut and
+/// layer diagnostics as they go. A decoder replaced by the opening's item
+/// callback must refuse before any of them, as the stepped `execute` refuses
+/// before `accept`, not after the whole walk has published.
+#[test]
+fn direct_void_and_layer_drains_publish_nothing_after_decoder_replacement() {
+    use crate::material_layer_index::{LayerAxis, LayerBuildup, LayerInfo};
+    let buildup = LayerBuildup::Sliceable {
+        layers: vec![LayerInfo { material_id: 50, thickness: 0.15 }, LayerInfo { material_id: 51, thickness: 0.15 }],
+        axis: LayerAxis::Axis2,
+        direction_sense: 1.,
+        offset_from_reference_line: -0.15,
+    };
+    let voids: rustc_hash::FxHashMap<u32, Vec<u32>> = [(20, vec![30])].into_iter().collect();
+    for gateway in ["voids", "styled-voids", "layers"] {
+        for replace in [false, true] {
+            let calls = Rc::new(std::cell::Cell::new(0));
+            let mut router = GeometryRouter::with_scale(1.);
+            router.register(Box::new(ReplacingBlock { replace, calls: Rc::clone(&calls) }));
+            let mut decoder = EntityDecoder::new(VOIDED_WALL);
+            let wall = decoder.decode_by_id(20).unwrap();
+            let before = decoder.execution_identity();
+            let result = match gateway {
+                "voids" => router.process_element_with_voids(&wall, &mut decoder, &voids).map(|_| ()),
+                "styled-voids" => router.process_element_with_submeshes_and_voids(&wall, &mut decoder, &voids).map(|_| ()),
+                _ => router.process_element_with_material_layers(&wall, &mut decoder, &buildup, &voids).map(|_| ()),
+            };
+            assert!(calls.get() >= 1, "{gateway}: the opening's registered processor executed");
+            let (diagnostics, layers) = (router.take_host_opening_diagnostics(), router.take_layer_slice_diag());
+            let classified = router.take_classification_stats();
+            let classified = classified.rectangular + classified.diagonal + classified.non_rectangular;
+            if replace {
+                let error = result.expect_err("a replaced source owner cannot publish geometry");
+                assert!(error.to_string().contains("WrongOwner"), "{gateway}: {error}");
+                assert!(!before.same_instance(&decoder.execution_identity()));
+                assert!(diagnostics.is_empty(), "{gateway}: opening diagnostics leaked: {:?}", diagnostics.keys());
+                assert_eq!(classified, 0, "{gateway}: opening classification leaked");
+                assert!(layers.is_empty(), "{gateway}: layer diagnostics leaked: {layers:?}");
+                assert!(!router.host_consumed_by_void(20));
+            } else {
+                result.unwrap_or_else(|error| panic!("{gateway}: {error}"));
+                assert!(before.same_instance(&decoder.execution_identity()));
+                // The observables are live: the same walk without the
+                // replacement publishes each of them.
+                assert_eq!(diagnostics[&20].openings.len(), 1, "{gateway}");
+                assert_eq!(classified, 1, "{gateway}");
+                if gateway == "layers" {
+                    assert_eq!(layers, [(20, "ok:sliced")]);
+                }
+            }
+        }
+    }
+}
+
+#[path = "voids_tests.rs"]
+mod voids_tests;
+
 #[path = "mapping_budget_tests.rs"]
 mod mapping_budget_tests;

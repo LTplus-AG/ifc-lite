@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Restore totalAdvancePx centering instead of visual glyph span so symbolic-text-layout.test.ts detects misaligned glyphs.",
-  "key": "packages/renderer/src/symbolic-text-layout.ts",
-  "mutation": "tests/evidence/renderer-symbolic-text-layout/omit-centered-visual-width.oracle.patch",
-  "test": "packages/renderer/src/symbolic-text-layout.test.ts"
-}

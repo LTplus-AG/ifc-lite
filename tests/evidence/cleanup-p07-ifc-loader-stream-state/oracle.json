@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "loadFile's stream state, split out of useIfcLoader.ts (#13379), must publish only the first shard-only batch under the global instance plan",
+  "key": "apps/viewer/src/hooks/ingest/geometryStreamState.ts",
+  "mutation": "tests/evidence/cleanup-p07-ifc-loader-stream-state/republish-every-shard-batch.oracle.patch",
+  "test": "apps/viewer/src/hooks/useIfcLoader.instanceOnly.test.tsx"
+}

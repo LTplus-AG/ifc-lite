@@ -5,16 +5,29 @@
 //! `fill.rs`'s `IfcAnnotationFillArea` boundary-ring extraction did not guard
 //! coordinates with `is_finite()`, unlike `items.rs`'s line/polyline
 //! extraction which does (`x.is_finite() && y.is_finite()` before pushing a
-//! point). A non-finite STEP REAL (`1.E400`, or a hand-edited file) parsed to
-//! `f32::INFINITY` and flowed unsanitized out of `extract_curve_ring`,
-//! through the WASM boundary, into `Drawing2DState`.
+//! point). A coordinate past f32's range flowed out of `extract_curve_ring`
+//! as `f32::INFINITY`, through the WASM boundary, into `Drawing2DState`.
 //!
-//! Both fixtures below carry the identical malformed coordinate
-//! (`1.E400` on the second point of a multi-point boundary) so the only
-//! variable is which extraction path reads it — `IfcAnnotationFillArea`
-//! (fill.rs) vs. a bare `IfcPolyline` on an `IfcAnnotation` (items.rs).
+//! Both fixtures below carry the identical far point (#11) on the second
+//! point of a multi-point boundary, so the only variable is which extraction
+//! path reads it — `IfcAnnotationFillArea` (fill.rs) vs. a bare `IfcPolyline`
+//! on an `IfcAnnotation` (items.rs). The fixtures used to spell it `1.E400`,
+//! but since #7678 the decoder refuses any literal past f32's range, so the
+//! whole polyline was refused upstream and neither guard ran. Now every
+//! literal is an ordinary REAL and the file's length unit is 1.E30 m: #11
+//! lies at 1.E39 m, finite in f64 and infinite only at the f32 plan cast,
+//! where `push_finite_point` guards. The other points land at 0, 5 and 10 m.
+//! Extraction runs in the raw IFC frame: the overlay frame would re-base
+//! the far point toward the origin.
 
-use ifc_lite_processing::extract_symbolic_data;
+use ifc_lite_processing::{extract_symbolic_data_with_provenance_in_frame, MeshFrame, SymbolicData};
+
+fn extract(fixture: &str) -> SymbolicData {
+    extract_symbolic_data_with_provenance_in_frame(fixture, MeshFrame::RawIfc)
+        .expect("symbolic extraction must complete")
+        .into_parts()
+        .0
+}
 
 const FILL_AREA_WITH_INFINITE_COORD: &str = r#"ISO-10303-21;
 HEADER;
@@ -28,11 +41,14 @@ DATA;
 #3=IFCUNITASSIGNMENT((#6));
 #4=IFCCARTESIANPOINT((0.,0.,0.));
 #5=IFCAXIS2PLACEMENT3D(#4,$,$);
-#6=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
+#6=IFCCONVERSIONBASEDUNIT(#7,.LENGTHUNIT.,'1.E30 m',#8);
+#7=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);
+#8=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(1.E30),#9);
+#9=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
 #10=IFCCARTESIANPOINT((0.,0.));
-#11=IFCCARTESIANPOINT((1.E400,5.));
-#12=IFCCARTESIANPOINT((10.,10.));
-#13=IFCCARTESIANPOINT((0.,10.));
+#11=IFCCARTESIANPOINT((1.E9,5.E-30));
+#12=IFCCARTESIANPOINT((1.E-29,1.E-29));
+#13=IFCCARTESIANPOINT((0.,1.E-29));
 #20=IFCPOLYLINE((#10,#11,#12,#13));
 #21=IFCANNOTATIONFILLAREA(#20,$);
 #40=IFCLOCALPLACEMENT($,#5);
@@ -55,10 +71,13 @@ DATA;
 #3=IFCUNITASSIGNMENT((#6));
 #4=IFCCARTESIANPOINT((0.,0.,0.));
 #5=IFCAXIS2PLACEMENT3D(#4,$,$);
-#6=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
+#6=IFCCONVERSIONBASEDUNIT(#7,.LENGTHUNIT.,'1.E30 m',#8);
+#7=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);
+#8=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(1.E30),#9);
+#9=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
 #10=IFCCARTESIANPOINT((0.,0.));
-#11=IFCCARTESIANPOINT((1.E400,5.));
-#12=IFCCARTESIANPOINT((10.,10.));
+#11=IFCCARTESIANPOINT((1.E9,5.E-30));
+#12=IFCCARTESIANPOINT((1.E-29,1.E-29));
 #20=IFCPOLYLINE((#10,#11,#12));
 #40=IFCLOCALPLACEMENT($,#5);
 #60=IFCSHAPEREPRESENTATION(#2,'Annotation','Annotation2D',(#20));
@@ -68,47 +87,30 @@ ENDSEC;
 END-ISO-10303-21;
 "#;
 
-/// Since #7678 the STEP decode boundary refuses the point record holding
-/// `1.E400` (a REAL the double range cannot represent) instead of decoding it
-/// to infinity. `items.rs` resolves a polyline's points as one list, so the
-/// polyline that referenced the refused point is refused whole rather than
-/// drawn with that one point left out: it fails closed, and still emits no
-/// non-finite coordinate.
+/// `items.rs` drops the one point whose plan coordinate is not finite and
+/// keeps the rest of the polyline: (0,0) and (10,10) m.
 #[test]
 fn contrast_fixture_bare_polyline_drops_the_non_finite_point() {
-    let data = extract_symbolic_data(BARE_POLYLINE_WITH_INFINITE_COORD)
-        .expect("symbolic extraction must complete");
-    assert!(
-        data.polylines.is_empty(),
-        "a polyline whose point the decode boundary refused must be refused whole, got {:?}",
-        data.polylines
+    let data = extract(BARE_POLYLINE_WITH_INFINITE_COORD);
+    let points: Vec<&[f32]> = data.polylines.iter().map(|p| p.points.as_slice()).collect();
+    assert_eq!(
+        points,
+        [[0.0, 0.0, 10.0, -10.0].as_slice()],
+        "the polyline keeps (0,0) and (10,10) and drops only the 1.E39 m point"
     );
-    for v in data.polylines.iter().flat_map(|p| &p.points) {
-        assert!(
-            v.is_finite(),
-            "items.rs must never emit a non-finite coordinate, got {v}"
-        );
-    }
 }
 
 /// RED (before the original fix): `IfcAnnotationFillArea`'s boundary ring
 /// propagated the non-finite coordinate straight into
-/// `SymbolicFillArea.points`. Since #7678 the decode boundary refuses that
-/// point record, so the ring, and with it the fill, is refused whole like
-/// the polyline above: no fill, and nothing non-finite.
+/// `SymbolicFillArea.points`. GREEN: the ring drops that one point, like the
+/// polyline above, and the fill keeps its three finite corners.
 #[test]
 fn fill_area_boundary_ring_must_not_emit_non_finite_points() {
-    let data = extract_symbolic_data(FILL_AREA_WITH_INFINITE_COORD)
-        .expect("symbolic extraction must complete");
-    assert!(
-        data.fills.is_empty(),
-        "a fill whose boundary point the decode boundary refused must be refused, got {:?}",
-        data.fills
+    let data = extract(FILL_AREA_WITH_INFINITE_COORD);
+    let points: Vec<&[f32]> = data.fills.iter().map(|f| f.points.as_slice()).collect();
+    assert_eq!(
+        points,
+        [[0.0, 0.0, 10.0, -10.0, 0.0, -10.0].as_slice()],
+        "fill.rs must drop the 1.E39 m point and emit only finite corners"
     );
-    for v in data.fills.iter().flat_map(|f| &f.points) {
-        assert!(
-            v.is_finite(),
-            "fill.rs must never emit a non-finite coordinate into SymbolicFillArea.points, got {v}"
-        );
-    }
 }

@@ -3,8 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { depthConventionRendererHash, publishedShadersHash, readDepthConventionRenderer, readPublishedShaders } from '../depth-patch.mjs';
 
-// Renderer bytes served to this witness: @luma.gl/splats 9.4.2 with the workspace luma
-// #3619 depthConvention patch (the later #8564 depth-interval hook blocks are stripped).
+// Renderer bytes served to this witness: upstream @luma.gl/engine@10.0.6 with
+// workspace #9018/#12188 blocks stripped (hash-verified).
 export const INSTALLED_RENDERER_SHA256 = depthConventionRendererHash;
 export const UPSTREAM_SHADERS_SHA256 = publishedShadersHash;
 
@@ -74,15 +74,13 @@ export function extendSplatShaders(source, { samples = 1, filter = true, tie = '
   const layout = name => `{ name: '${name}', type: 'texture', group: 0, location: ${name.endsWith('Lower') ? 9 : 10}, visibility: 2, viewDimension: '2d', sampleType: 'depth', multisampled: ${multisampled} }`;
   let code = replaceOnce(source, "{ name: 'splatSphericalHarmonics', type: 'read-only-storage', group: 0, location: 8 }",
     `{ name: 'splatSphericalHarmonics', type: 'read-only-storage', group: 0, location: 8 },\n        ${layout('splatDepthLower')},\n        ${layout('splatDepthUpper')}`);
-  code = replaceOnce(code, '@fragment\nfn fragmentMain(input : SplatFragmentInputs) -> @location(0) vec4<f32> {',
-    'fn evaluateSplatFragment(input : SplatFragmentInputs) -> vec4<f32> {');
-  code = replaceOnce(code, '    input.colors, input.opacities, input.rowIndices\n  );\n}\n`;',
-    '    input.colors, input.opacities, input.rowIndices\n  );\n}\n\n@fragment\nfn fragmentMain(input : SplatFragmentInputs) -> @location(0) vec4<f32> {\n  return evaluateSplatFragment(input);\n}\n`;');
-  return replaceOnce(code, '@group(0) @binding(auto) var<storage, read> splatSphericalHarmonics : array<f32>;',
+  code = replaceOnce(code, '@group(0) @binding(auto) var<storage, read> splatSphericalHarmonics : array<f32>;',
     `@group(0) @binding(auto) var<storage, read> splatSphericalHarmonics : array<f32>;
 @group(0) @binding(auto) var splatDepthLower : ${textureType};
-@group(0) @binding(auto) var splatDepthUpper : ${textureType};
-${intervalEntryPoint(multisampled, filter, tie)}`);
+@group(0) @binding(auto) var splatDepthUpper : ${textureType};`);
+  code = replaceOnce(code, 'export const SPLAT_STORAGE_WGSL_SHADER = SPLAT_STORAGE_WGSL_BASE + SPLAT_WGSL_DEFAULT_FRAGMENT;',
+    `export const SPLAT_STORAGE_WGSL_SHADER = SPLAT_STORAGE_WGSL_BASE + \`${intervalEntryPoint(multisampled, filter, tie)}\n\`;`);
+  return code;
 }
 
 /** Vite load hook: verified installed renderer unmodified; shader extended in memory only. */
@@ -91,10 +89,11 @@ export function peelPlugin({ samples = 1, filter = true, tie = 'behind', extend 
   return {
     name: 'upstream-splat-depth-interval-peel-8564', enforce: 'pre', loaded,
     async load(id) {
-      const normalized = id.replaceAll('\\', '/');
-      const isRenderer = normalized.endsWith('/splats/dist/splat-renderer.js');
-      if (!isRenderer && !normalized.endsWith('/splats/dist/splat-shaders.js')) return undefined;
-      const code = isRenderer ? await readDepthConventionRenderer(id) : await readPublishedShaders(id); // hash-verified
+      const filePath = id.split('?', 1)[0];
+      const normalized = filePath.replaceAll('\\', '/');
+      const isRenderer = normalized.endsWith('/engine/dist/splats/splat-renderer.js');
+      if (!isRenderer && !normalized.endsWith('/engine/dist/splats/splat-shaders.js')) return undefined;
+      const code = isRenderer ? await readDepthConventionRenderer(filePath) : await readPublishedShaders(filePath); // hash-verified
       loaded.add(isRenderer ? 'renderer' : 'shaders');
       return { code: isRenderer || !extend ? code : extendSplatShaders(code, { samples, filter, tie }), map: null };
     },

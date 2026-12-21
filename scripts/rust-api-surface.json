@@ -306,6 +306,7 @@
     "extrude_profile_with_voids": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",
     "fold_aggregate_rels": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",
     "format_unsupported_breakdown": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",
+    "grid_axis_endpoints": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",
     "hash_mesh_world": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",
     "instance_rel_row_major_f32": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",
     "intersection_solid": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",
@@ -805,6 +806,26 @@
   },
   "ifc-lite-ifcx-kernel": {
     "IfcLiteKernel": "struct (unit)"
+  },
+  "ifc-lite-city-model": {
+    "CityError": "enum { Invalid(String); Limit(String) }",
+    "CityFeature": "struct { attributes: Value; children: Vec<String>; id: String; mesh: CityMesh; object_type: String; origin: [f64; 3]; parents: Vec<String> }",
+    "CityMesh": "struct { indices: Vec<u32>; normals: Vec<f32>; parts: Vec<CityMeshPart>; positions: Vec<f32>; uvs: Vec<f32> }",
+    "CityMeshPart": "struct { boundary_path: Vec<usize>; first_index: usize; geometry_index: usize; index_count: usize; lod: Option<String>; name: String; semantic: Option<Value>; surface_index: usize }",
+    "CityModel": "struct { complete: bool; diagnostics: Vec<Diagnostic>; features: Vec<CityFeature>; metadata: Value; version: String }",
+    "Diagnostic": "struct { code: String; message: String; object_id: Option<String> }",
+    "GridLatticeKey": "struct { crs: String; sampling: String; source_kind: String; vertical_crs: String }",
+    "HeightGrid": "struct { height: usize; metadata: Value; positions: Vec<[f64; 3]>; valid: Vec<bool>; width: usize }",
+    "Limits": "struct { max_bytes: usize; max_nesting: usize; max_objects: usize; max_output_indices: usize; max_output_metadata_bytes: usize; max_output_vertices: usize; max_polygon_vertices: usize; max_references: usize; max_surfaces: usize; max_values: usize; max_vertices: usize; max_xml_nodes: usize }",
+    "ParseOptions": "struct { limits: Limits; preferred_lod: Option<String> }",
+    "SeamBridgeInput": "struct { grid_a: HeightGrid; grid_b: HeightGrid; key_a: GridLatticeKey; key_b: GridLatticeKey; max_spacing_m: f64; side: SeamSide }",
+    "SeamSide": "enum { EastWest; NorthSouth }",
+    "build_height_grid": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",
+    "build_height_grid_seam": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",
+    "parse_citygml": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",
+    "parse_cityjson": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",
+    "parse_height_grid": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",
+    "parse_height_grid_seam": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)"
   },
   "ifc-lite-wasm": {
     "AlignmentAxisJs": "struct {  }",

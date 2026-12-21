@@ -8,6 +8,7 @@ import { create } from 'zustand';
 import type { FlowDocument } from '@ifc-lite/flow';
 import { useTranslation } from '@/i18n';
 import { useViewerStore } from '@/store';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Button } from '@/components/ui/button';
 import { usePanelControls } from '@/hooks/usePanelControls';
 import { useAssistant } from '@/lib/assistant/conversation';
@@ -86,8 +87,8 @@ export function FlowCreateReview() {
         <details><summary className="cursor-pointer">{t('assistant.flowAfter')}</summary>
           <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words font-mono text-2xs">{review.proposal.docJson}</pre></details>
         {blocker && <p role="alert" className="rounded border border-warn-border bg-warn-surface p-2">{t(BLOCKER_KEY[blocker])}</p>}
-        <label className="flex items-start gap-2"><input type="checkbox" checked={review.approved}
-          onChange={event => useFlowCreateReview.setState({ approved: event.target.checked })} />{t('flowAssistant.createApproved')}</label>
+        <label className="flex items-start gap-2"><Checkbox checked={review.approved}
+          onCheckedChange={checked => useFlowCreateReview.setState({ approved: checked })} />{t('flowAssistant.createApproved')}</label>
         <Button size="sm" className="h-7" disabled={!review.approved || !!blocker} onClick={() => run(() => {
           const receipt = applyFlowCreateProposal(review.proposal!, review.proposal!.digest);
           useFlowCreateReview.setState({ receipt, proposal: null, approved: false });

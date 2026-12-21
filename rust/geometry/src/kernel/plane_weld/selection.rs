@@ -9,8 +9,8 @@ use crate::kernel::{
     arrangement::Tri,
     coplanar::contains_projected_point,
     near_band::{vertex_bits, NearBand},
-    predicates::orient3d,
-    ImplicitPoint, Sign,
+    predicates::orient3d_explicit,
+    Sign,
 };
 use std::collections::HashSet;
 
@@ -34,12 +34,13 @@ impl Face {
         if nn <= 0.0 || !nn.is_finite() {
             return None;
         }
-        Some(Self {
-            t,
-            n,
-            nn,
-            band2: band.scaled_band2(n, nn) / nn,
-        })
+        // Every reader compares `distance2 > band2`; an infinite band would
+        // admit every point (#14048).
+        let band2 = band.scaled_band2(n, nn) / nn;
+        if !band2.is_finite() {
+            return None;
+        }
+        Some(Self { t, n, nn, band2 })
     }
 
     pub(super) fn raw_offset(&self, point: &[f64; 3]) -> f64 {
@@ -84,14 +85,7 @@ impl Face {
 }
 
 fn same_plane(a: &Tri, b: &Tri) -> bool {
-    b.iter().all(|&p| {
-        orient3d(
-            &ImplicitPoint::Explicit(p),
-            &ImplicitPoint::Explicit(a[0]),
-            &ImplicitPoint::Explicit(a[1]),
-            &ImplicitPoint::Explicit(a[2]),
-        ) == Sign::Zero
-    })
+    b.iter().all(|&p| orient3d_explicit(p, a[0], a[1], a[2]) == Sign::Zero)
 }
 
 /// Closed projected support on the selected plane's finite triangle union.
@@ -120,6 +114,12 @@ pub(super) fn select<'a>(
     band: &NearBand,
     host_vertices: &HashSet<[u64; 3], impl std::hash::BuildHasher>,
 ) -> Option<(f64, &'a Face)> {
+    // A NaN distance fails `distance2 > band2` and would then hold `nearest`
+    // against every real face. Faces are finite (`Face::new`), so a finite
+    // probe keeps every distance finite (#14048).
+    if !point.iter().all(|c| c.is_finite()) {
+        return None;
+    }
     let mut nearest: Option<(f64, f64, &Face)> = None;
     for face in faces {
         let (distance2, d) = face.distance(point);

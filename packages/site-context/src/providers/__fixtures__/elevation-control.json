@@ -1,0 +1,50 @@
+{
+  "generator": "GDAL gdal_translate independent native COG window read",
+  "command": "GDAL_DISABLE_READDIR_ON_OPEN=EMPTY_DIR CPL_VSIL_CURL_ALLOWED_EXTENSIONS=.tif GDAL_HTTP_HEADERS=If-Match:<pinnedETag> gdal_translate -q -ovr 2 -srcwin 800 800 16 16 -outsize 2 2 -of XYZ /vsicurl/<pinnedURL> control.xyz",
+  "metadataCommand": "GDAL_DISABLE_READDIR_ON_OPEN=EMPTY_DIR CPL_VSIL_CURL_ALLOWED_EXTENSIONS=.tif gdalinfo -json /vsicurl/<pinnedURL>",
+  "source": {
+    "id": "Copernicus_DSM_COG_10_N46_00_E007_00_DEM",
+    "etag": "\"d75ca33280e101b7e83b2fbef81e853b\"",
+    "byteLength": 41776750,
+    "lastModified": "2022-05-09T14:25:45Z"
+  },
+  "rows": [
+    [
+      7.223194444444445,
+      46.77680555555556,
+      799.2246704101562
+    ],
+    [
+      7.225416666666667,
+      46.77680555555556,
+      794.2528686523438
+    ],
+    [
+      7.223194444444445,
+      46.77458333333334,
+      793.573974609375
+    ],
+    [
+      7.225416666666667,
+      46.77458333333334,
+      800.6151733398438
+    ]
+  ],
+  "bounds": [
+    7.223194444444445,
+    46.77458333333334,
+    7.225416666666667,
+    46.77680555555556
+  ],
+  "readerEvidence": {
+    "requests": 2,
+    "bytes": 655360,
+    "width": 2,
+    "height": 2,
+    "imageIndex": 3,
+    "haloPixels": 0,
+    "sampleResidualMetres": 0,
+    "note": "Decoder agreement with native GDAL; not independent terrain survey/height-datum truth."
+  },
+  "nativeVersion": "GDAL 3.13.3 Iowa City, 2026-08-13"
+}

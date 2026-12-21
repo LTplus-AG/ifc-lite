@@ -17,6 +17,8 @@ import {
   type SourceFavourite,
 } from '@/lib/sources/favourites';
 import { FileBox, Folder, X } from 'lucide-react';
+import { IconButton } from '@/components/ui/icon-button';
+import { PlainButton } from '@/components/ui/plain-button';
 import { useTranslation } from '@/i18n';
 
 interface SourceFavouritesListProps {
@@ -136,8 +138,7 @@ export function SourceFavouritesList({
       <ul className="flex flex-col">
         {rows.map((row) => (
           <li key={`${row.favourite.providerId}:${row.key}`} className="flex items-center gap-1">
-            <button
-              type="button"
+            <PlainButton
               className="flex min-w-0 flex-1 items-center gap-2 rounded-sm px-1 py-1 text-left hover:bg-accent disabled:cursor-default disabled:opacity-60 disabled:hover:bg-transparent"
               disabled={navigationDisabled || row.disabledReason !== null}
               title={row.disabledReason ?? undefined}
@@ -157,11 +158,11 @@ export function SourceFavouritesList({
                     `${row.providerTitle} / ${row.favourite.projectName} / ${row.favourite.fileAreaName}`}
                 </span>
               </span>
-            </button>
-            <button
-              type="button"
-              className="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
-              aria-label={t('sources.sourceFavouritesList.removeFavouriteAria', {
+            </PlainButton>
+            <IconButton
+              size="icon-2xs"
+              className="shrink-0 text-muted-foreground"
+              label={t('sources.sourceFavouritesList.removeFavouriteAria', {
                 name: (row.favourite.kind === 'file' ? row.favourite.fileName : row.favourite.containerName) ?? '',
               })}
               onClick={() => {
@@ -169,8 +170,8 @@ export function SourceFavouritesList({
                 onChanged();
               }}
             >
-              <X className="h-3.5 w-3.5" aria-hidden />
-            </button>
+              <X aria-hidden />
+            </IconButton>
           </li>
         ))}
       </ul>

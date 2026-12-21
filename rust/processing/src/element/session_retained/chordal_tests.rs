@@ -92,3 +92,16 @@ fn issue_7955_mismatched_arc_counts_breach_the_curved_volume_tolerance() {
     assert!(!within_curved_volume(1, &bytes, &positions, &[]), "no mesh volume, no admission");
     println!("witness: 8/16 mesh {mesh} vs exact {exact}, relative {}", mesh / exact - 1.);
 }
+
+// #14048: a non-finite corner made the volume NaN, which `Some` reported as a measurement.
+#[test]
+fn a_non_finite_mesh_has_no_volume() {
+    let tetrahedron = [0., 0., 0., 1., 0., 0., 0., 1., 0., 0., 0., 1.];
+    let indices = [0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3];
+    assert!((mesh_volume(&tetrahedron, &indices).unwrap() - 1. / 6.).abs() < 1e-15);
+    for poison in [f64::NAN, f64::INFINITY] {
+        let mut positions = tetrahedron;
+        positions[10] = poison;
+        assert_eq!(mesh_volume(&positions, &indices), None, "{poison}");
+    }
+}

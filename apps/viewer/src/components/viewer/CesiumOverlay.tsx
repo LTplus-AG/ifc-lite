@@ -87,6 +87,7 @@ export function CesiumOverlay({
    * key off `status`, so failing the whole overlay over imagery would tear down
    * a working world context.
    */
+  const [osmIncomplete, setOsmIncomplete] = useState(false);
   const [basemapWarning, setBasemapWarning] = useState<string | null>(null);
 
   const cesiumEnabled = useViewerStore((s) => s.cesiumEnabled);
@@ -126,6 +127,7 @@ export function CesiumOverlay({
     // Cesium's `addEventListener` returns its own remover; hold it so the
     // cleanup can detach the basemap error listener with the effect.
     let removeBasemapErrorListener: (() => void) | null = null;
+    setOsmIncomplete(false);
     setStatus('loading');
     setError(null);
     setBasemapWarning(null);
@@ -172,8 +174,11 @@ export function CesiumOverlay({
           }
         }
         if (dataSource !== 'custom-3dtiles') {
-          const tileset = await addDataSourceLayer(Cesium, viewer, dataSource, ionToken, lifetime);
-          if (!cancelled && lifetime.isLive(viewer)) tilesetRef.current = tileset;
+          const tileset = await addDataSourceLayer(Cesium, viewer, dataSource, ionToken, lifetime, () => setOsmIncomplete(true));
+          if (!cancelled && lifetime.isLive(viewer)) {
+            tilesetRef.current = tileset;
+            if (!tileset && dataSource === 'osm-buildings') setOsmIncomplete(true);
+          }
         }
         if (cancelled || !lifetime.isLive(viewer)) { destroyOwnedViewer(); return; }
 
@@ -203,6 +208,7 @@ export function CesiumOverlay({
       removeBasemapErrorListener?.();
       removeBasemapErrorListener = null;
       setStatus('idle');
+      setOsmIncomplete(false);
       setBasemapWarning(null);
     };
   }, [cesiumEnabled, ionToken, terrainEnabled, dataSource, customBasemap, customTilesetUrl, t]);
@@ -270,7 +276,7 @@ export function CesiumOverlay({
   return (
     <>
       <div ref={containerRef} className="absolute inset-0 z-0" style={{ pointerEvents: 'none' }} />
-      {(status === 'loading' || (status === 'error' && error) || basemapWarning) && (
+      {(status === 'loading' || (status === 'error' && error) || basemapWarning || osmIncomplete) && (
         // Top-left HudChips (#5504, charter #5478 item 22), stacked below the
         // level-display and edit-mode chips — one HudItem so all three share
         // a parent and lay out in the region's own column, never overlapping.
@@ -284,6 +290,11 @@ export function CesiumOverlay({
             {status === 'error' && error && (
               <HudChip icon={<AlertCircle className="h-3.5 w-3.5 text-status-danger" aria-hidden />}>
                 {error}
+              </HudChip>
+            )}
+            {osmIncomplete && (
+              <HudChip as="output" icon={<AlertTriangle className="h-3.5 w-3.5 text-status-warn" aria-hidden />}>
+                {t('cesiumGeo.overlay.osmUnavailable')}
               </HudChip>
             )}
             {basemapWarning && (

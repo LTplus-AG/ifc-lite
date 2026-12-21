@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Zero out corner-snap squared tolerance in auto-space-geometry.ts snapCornersToIntersections so offset wall centrelines miss corners and fail auto-space-detect.test.ts (#13382).",
-  "key": "packages/create/src/in-store/auto-space-geometry.ts",
-  "mutation": "tests/evidence/create-auto-space-geometry/skip-corner-snap.oracle.patch",
-  "test": "packages/create/src/in-store/auto-space-detect.test.ts"
-}

@@ -387,6 +387,20 @@ function scriptMerge(gh: FakeGitHub, opts: { tree?: string; mergeStatus?: number
   return head;
 }
 
+it('#14086 restart replans an unlanded release even when the journal predates freshness', async () => {
+  const h = harness();
+  const head = sha('h42');
+  h.gh.on('GET', `${API}/pulls/42`, { status: 200, body: {
+    number: 42, state: 'open', merged: false, draft: false, labels: [{ name: 'queue' }],
+    title: 'Version Packages', body: '', user: { login: 'dev' },
+    head: { sha: head, ref: 'changeset-release/main' }, base: { ref: 'main' },
+  } });
+  scriptMerge(h.gh);
+  const out = await recoverAction(mergePrepared(head), { ...ctx(h), holdLabel: 'queue:hold' });
+  expect(h.gh.calls('PUT', `${API}/pulls/42/merge`)).toHaveLength(0);
+  expect(out).toMatchObject({ status: 'skipped', retryable: true });
+});
+
 function mergePrepared(head: string): PreparedAction {
   return { key: 'k', action: { kind: 'mergeEntry', batchId: 'b-0001', pr: 42, headSha: head, expectTree: 'tree-ok' }, expectedBaseSha: MAIN, ref: 'queue/main/b-0001' };
 }
@@ -544,7 +558,7 @@ describe('recoverAction reply comments', () => {
     expect([outLegacy.status, outLegacy.retryable, hHold.gh.calls('PUT', `${API}/pulls/42/merge`).length]).toEqual(['skipped', true, 0]);
 
     // Astra R4 #1: when recovery's first GET is clean but mergeEntry's second GET sees queue:hold, draft, or 100 labels, defer before PUT.
-    const cleanPull = { number: 42, state: 'open', merged: false, merge_commit_sha: null, draft: false, title: 'T', body: null, user: { login: 'u' }, head: { sha: head42 }, base: { ref: 'main' }, labels: [{ name: 'queue' }] };
+    const cleanPull = { number: 42, state: 'open', merged: false, merge_commit_sha: null, draft: false, title: 'T', body: null, user: { login: 'u' }, head: { sha: head42, ref: 'feat/ordinary' }, base: { ref: 'main' }, labels: [{ name: 'queue' }] };
     for (const secondPatch of [
       { labels: [{ name: 'queue' }, { name: 'queue:hold' }] },
       { draft: true },

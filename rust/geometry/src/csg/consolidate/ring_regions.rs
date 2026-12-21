@@ -29,19 +29,29 @@ pub(in crate::csg::consolidate) fn clean_shapes(
     }
     // Retain original source footprints while cleaning adjacent regions; earlier
     // simplification must not authorize a later shortcut across a source ear.
-    let originals=rings.clone();
+    // Active, unchanged rings already supply their source footprint.
+    // Save only displaced originals, in the same order as the ring IDs.
+    let mut originals: Vec<Ring> = Vec::new();
     let mut active=vec![true;rings.len()];
     let mut shape_active=Vec::new();
     for ids in &indices {
         let mut outer_ok=false;
         for (index,&id) in ids.iter().enumerate() {
-            if index>0&&!outer_ok {active[id]=false;continue;}
+            if index > 0 && !outer_ok {
+                active[id] = false;
+                originals.push(std::mem::take(&mut rings[id]));
+                continue;
+            }
             let welded=std::mem::take(&mut rings[id]);
             let simplified=simplify_with_guard(&welded,|ring,keep,prev,i,next,live|
                 topology::admissible(ring,keep,prev,i,next,live,
                     rings.iter().enumerate().filter(|(j,_)|*j!=id&&active[*j]).map(|(_,r)|r.as_slice())
-                        .chain(originals.iter().enumerate().filter(|(j,_)|*j!=id).map(|(_,r)|r.as_slice()))));
+                        .chain(originals.iter().map(Vec::as_slice))));
             if ring_is_noise(&simplified,area,scale) {active[id]=false;}
+            // The simplifier only deletes vertices, never moves them.
+            if !active[id] || simplified.len() != welded.len() {
+                originals.push(welded);
+            }
             rings[id]=simplified;
             if index==0 {outer_ok=active[id];}
         }

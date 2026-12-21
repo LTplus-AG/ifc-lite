@@ -145,3 +145,34 @@ END-ISO-10303-21;`;
     }
   });
 });
+
+describe('Ifc4SlotCheck frames the record past a commented head (#14048)', () => {
+  it('counts a required `$` after a head comment holding `(` or `=` (#14048)', () => {
+    const check = new Ifc4SlotCheck();
+    check.apply('#12/* ( = */=IFCPROJECTEDCRS($,$,$,$,$,$,$);');
+    check.apply('#13 /* = */ = IFCPROJECTEDCRS(/* n */ $ ,$,$,$,$,$,$) /* ) */;');
+    expect(check.warnings()).toEqual([expect.stringMatching(/^2 slot\(s\) keep \$ where IFC4 requires/)]);
+  });
+
+  it('reads a literal between comments as a value, not as a comment, as Rust does (#14048)', () => {
+    const check = new Ifc4SlotCheck();
+    check.apply("#12/* ( = */=IFCPROJECTEDCRS(/**/'*/$/*'/**/,$,$,$,$,$,$);");
+    expect(check.warnings()).toEqual([]);
+  });
+
+  it('reads hundreds of adjacent comments in one linear pass (#14048)', () => {
+    const check = new Ifc4SlotCheck();
+    const started = performance.now();
+    // Grow the run one comment at a time and stop at the first slow step: the
+    // old backtracking regex took 170 ms at 22 comments and doubled with each
+    // one, so a regression fails here within seconds instead of hanging on the
+    // full run. The bound is generous: the linear pass takes milliseconds.
+    for (let n = 1; n <= 400; n++) {
+      check.apply(`#12=IFCPROJECTEDCRS(${'/**/'.repeat(n)}'Name',$,$,$,$,$,$);`);
+      expect(performance.now() - started).toBeLessThan(2000);
+    }
+    const comments = '/**/'.repeat(400);
+    check.apply(`#13=IFCPROJECTEDCRS(${comments}$${comments},$,$,$,$,$,$);`);
+    expect(check.warnings()).toEqual([expect.stringMatching(/^1 slot\(s\) keep \$ where IFC4 requires/)]);
+  });
+});

@@ -14,8 +14,9 @@ import { isMainEntry } from './lib/is-main-entry.mjs';
 
 const item = (name, version) => ({ kind: 'publish', name: '@ifc-lite/' + name, version, access: 'public', tag: 'latest' });
 export const batches = [
-  [item('data', '7.3.0'), item('wasm', '17.1.0'), item('wasm-lifecycle', '0.3.1')],
-  [item('mutations', '5.1.0'), item('pointcloud', '0.16.1')],
+  [item('data', '7.3.1'), item('wasm', '17.1.0'), item('wasm-lifecycle', '0.3.1')],
+  [item('geo', '0.2.2'), item('mutations', '5.1.0')],
+  [item('pointcloud', '0.16.1')],
   [item('ifcx', '5.0.0')],
 ];
 const manual = item('param-runtime', '0.2.0');
@@ -45,7 +46,7 @@ export function validatePlan(plan) {
   const protectedRows = rows.filter(row => cohort.some(p => p.name === row.name));
   if (!protectedRows.length) return 'continue';
   const selected = plan.plan.map(batch => batch.filter(row => protectedRows.includes(row)));
-  assert.deepEqual(selected.slice(0, 4), [...batches, [manual]], 'wrong prerequisite or batch');
+  assert.deepEqual(selected.slice(0, batches.length + 1), [...batches, [manual]], 'wrong prerequisite or batch');
   assert.equal(protectedRows.length, cohort.length);
   return 'bootstrap';
 }
@@ -60,7 +61,7 @@ function verifyManifest(archive, row, root) {
   assert.ok(!packed.private);
   assert.deepEqual(packed.publishConfig, { access: 'public' });
   assert.ok(!JSON.stringify(packed).includes('workspace:'));
-  // The six bootstrap packages also have a fixed source layout and dependency policy.
+  // The seven bootstrap packages also have a fixed source layout and dependency policy.
   if (!cohort.some(p => p.name === row.name)) return;
   const manifest = json(join(root, 'packages', row.name.split('/')[1], 'package.json'));
   assert.equal(manifest.name, row.name);
@@ -147,7 +148,7 @@ export function currentPlan(dir, run, filename) {
 }
 
 // The first (unapproved) run produces only a review receipt. Its digest
-// binds the fresh plan, the selected archives and, on continuation, seven npm SRIs.
+// binds the fresh plan, the selected archives and, on continuation, eight npm SRIs.
 export function release({ root, dir, env, run = exec, log = console.log }) {
   const sha = checkSource(root, env, run);
   const approval = env.PARAM_RUNTIME_APPROVAL || '';

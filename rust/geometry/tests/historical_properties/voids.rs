@@ -136,6 +136,131 @@ fn rect_recess_opening(w: f64, h: f64, depth: f64) -> String {
     )
 }
 
+fn tessellated_wall(y: f64, y0: f64) -> String {
+    let (core, finish, finish_len) = (0.2, 0.012, 0.5);
+    let profile = [(1.0, 1.0), (2.0, 1.0), (2.0, 1.9), (1.9, 2.0), (1.0, 2.0)];
+    let points = [y0, core + finish]
+        .iter()
+        .flat_map(|y| profile.iter().map(move |(x, z)| format!("({x:?},{y:?},{z:?})")))
+        .collect::<Vec<_>>()
+        .join(",");
+    let mut faces = vec![(1, 2, 3), (1, 3, 4), (1, 4, 5), (6, 8, 7), (6, 9, 8), (6, 10, 9)];
+    for i in 1..=5 {
+        let j = i % 5 + 1;
+        faces.extend([(i, j + 5, j), (i, i + 5, j + 5)]);
+    }
+    let faces = faces.iter().map(|(a, b, c)| format!("({a},{b},{c})")).collect::<Vec<_>>().join(",");
+    let bodies = format!(
+        "{}{}#50=IFCSHAPEREPRESENTATION(#13,'Body','SweptSolid',(#63,#67));",
+        box_extrusion(60, 0.0, WALL_LEN, 0.0, core),
+        box_extrusion(64, 0.0, finish_len, core, core + finish),
+    );
+    let opening = format!(
+        "#120=IFCCARTESIANPOINTLIST3D(({points}),$);\n\
+         #121=IFCTRIANGULATEDFACESET(#120,$,.T.,({faces}),$);\n\
+         #124=IFCSHAPEREPRESENTATION(#13,'Body','Tessellation',(#121));\n\
+         #125=IFCPRODUCTDEFINITIONSHAPE($,$,(#124));"
+    );
+    split_wall_ifc(0.0, y, core, finish, None, &bodies, &opening)
+}
+
+// Generated boundary cases complement the broad random ranges below. The
+// finish ends before the aperture (#11316), just inside it (#11284), or
+// halfway across it on a rotated wall (#11286). Only the overlap can go.
+fn check_strip(turn: f64, y: f64, length: f64, from_interface: bool, tolerance: f64) {
+    let (core, finish) = (0.2, 0.012);
+    let bodies = format!(
+        "{}{}#50=IFCSHAPEREPRESENTATION(#13,'Body','SweptSolid',(#63,#67));",
+        box_extrusion(60, 0.0, WALL_LEN, 0.0, core),
+        box_extrusion(64, 0.0, length, core, core + finish),
+    );
+    let content = split_wall_ifc(
+        turn, y, core, finish, Some((1.0, 2.0, from_interface)), &bodies,
+        &rect_recess_opening(RECESS, RECESS, finish),
+    );
+    let mesh = mesh_world_host(&content, 100).unwrap();
+    let case = format!("{turn}° y={y} length={length} from_interface={from_interface}");
+    let overlap = (length - 1.0).clamp(0.0, RECESS);
+    let contact = length * WALL_H - overlap * RECESS;
+    let expected = WALL_LEN * WALL_H * core + contact * finish;
+    let volume = mesh_volume(&mesh);
+    assert!((volume - expected).abs() <= tolerance, "{case}: {volume} vs {expected}");
+    assert!(closed_or_hairline(&mesh), "{case}: open boundary");
+
+    if from_interface && overlap > 0.0 && overlap < RECESS {
+        // Side notch: the jamb replaces the lost end edge, and the two
+        // returns add twice the overlap. A membrane adds area without volume.
+        let core_area = 2.0 * (WALL_LEN * WALL_H + core * (WALL_LEN + WALL_H));
+        let perimeter = 2.0 * (length + WALL_H + overlap);
+        let split = core_area + 2.0 * contact + finish * perimeter;
+        let fused = split - 2.0 * contact;
+        let area = surface_area(&mesh);
+        assert!(
+            (area - split).abs() <= 0.005
+                || (cfg!(feature = "csg_manifold_gate") && (area - fused).abs() <= 0.005),
+            "{case}: area {area} vs split {split} or fused {fused}"
+        );
+    }
+}
+
+#[test]
+fn partial_finish_retains_clean_floor() {
+    check_strip(23.0, 2.0, 1.5, true, 0.0006);
+}
+
+#[test]
+fn finish_short_of_recess_retains_core() {
+    for (turn, y) in [(0.0, 2.274), (0.0, 2.137), (42.0, 2.001)] {
+        for from_interface in [false, true] {
+            check_strip(turn, y, 0.5, from_interface, 0.0006);
+        }
+    }
+}
+
+// The prism switch is cached per process. Isolate the exact route without
+// changing the environment seen by parallel tests. Keep nested libtest output
+// out of replay.mjs's top-level test and summary parser.
+fn exact_child(name: &str) -> bool {
+    if std::env::var("IFC_LITE_PRISM_CUT").as_deref() == Ok("0") {
+        return false;
+    }
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", name])
+        .env("IFC_LITE_PRISM_CUT", "0")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && stdout.contains("1 passed; 0 failed"),
+        "{name}: {:?} {:?}", stdout, String::from_utf8_lossy(&output.stderr)
+    );
+    true
+}
+
+#[cfg(not(feature = "csg_manifold_gate"))]
+#[test]
+fn narrow_strip_exact_cut_retains_core() {
+    if !exact_child("voids::narrow_strip_exact_cut_retains_core") {
+        check_strip(0.0, 2.274, 1.05, false, 0.0002);
+    }
+}
+
+// #11438: the manifold gate rejects an air-only tessellated cutter at
+// specific placements. The fallback must not expand it into the core.
+#[test]
+fn directionless_exact_cut_preserves_air() {
+    if exact_child("voids::directionless_exact_cut_preserves_air") {
+        return;
+    }
+    for y in [2.137, 2.274, 2.411] {
+        let content = tessellated_wall(y, 0.2);
+        let mesh = mesh_world_host(&content, 100).unwrap();
+        let volume = mesh_volume(&mesh);
+        assert!((volume - 2.418).abs() <= 0.0006, "y={y}: {volume}");
+        assert!(closed_or_hairline(&mesh), "y={y}: open boundary");
+    }
+}
+
 proptest! {
     #![proptest_config(super::config())]
 
@@ -261,30 +386,7 @@ proptest! {
         let finish = 0.012;
         let finish_len = 0.5;
         let y0 = if into_core { core - f64::from(cut_depth_cm) * 0.01 } else { core };
-        let profile = [(1.0, 1.0), (2.0, 1.0), (2.0, 1.9), (1.9, 2.0), (1.0, 2.0)];
-        let points = [y0, core + finish]
-            .iter()
-            .flat_map(|y| profile.iter().map(move |(x, z)| format!("({x:?},{y:?},{z:?})")))
-            .collect::<Vec<_>>()
-            .join(",");
-        let mut faces = vec![(1, 2, 3), (1, 3, 4), (1, 4, 5), (6, 8, 7), (6, 9, 8), (6, 10, 9)];
-        for i in 1..=5 {
-            let j = i % 5 + 1;
-            faces.extend([(i, j + 5, j), (i, i + 5, j + 5)]);
-        }
-        let faces = faces.iter().map(|(a, b, c)| format!("({a},{b},{c})")).collect::<Vec<_>>().join(",");
-        let bodies = format!(
-            "{}{}#50=IFCSHAPEREPRESENTATION(#13,'Body','SweptSolid',(#63,#67));",
-            box_extrusion(60, 0.0, WALL_LEN, 0.0, core),
-            box_extrusion(64, 0.0, finish_len, core, core + finish),
-        );
-        let opening = format!(
-            "#120=IFCCARTESIANPOINTLIST3D(({points}),$);\n\
-             #121=IFCTRIANGULATEDFACESET(#120,$,.T.,({faces}),$);\n\
-             #124=IFCSHAPEREPRESENTATION(#13,'Body','Tessellation',(#121));\n\
-             #125=IFCPRODUCTDEFINITIONSHAPE($,$,(#124));"
-        );
-        let content = split_wall_ifc(0.0, f64::from(wall_y_mm) * 0.001, core, finish, None, &bodies, &opening);
+        let content = tessellated_wall(f64::from(wall_y_mm) * 0.001, y0);
         let mesh = mesh_world_host(&content, 100)?;
         prop_assert!(closed_or_hairline(&mesh), "mesh has an unclosed boundary");
         let base_vol = WALL_LEN * WALL_H * core + finish_len * WALL_H * finish;

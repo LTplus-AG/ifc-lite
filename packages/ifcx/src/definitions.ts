@@ -16,7 +16,7 @@
  * `ComposedNode.inherits`.
  */
 
-import { IfcTypeEnum, IfcTypeEnumFromString } from '@ifc-lite/data';
+import { expandTypeNamesToDescendants } from '@ifc-lite/data';
 import type { ComposedNode, IfcClass } from './types.js';
 import { ATTR } from './types.js';
 
@@ -32,24 +32,47 @@ const classCode = (node: ComposedNode | undefined): string | undefined =>
  */
 const typeEdgeOf = (occurrenceClass: string | undefined): string | null =>
   occurrenceClass?.startsWith('Ifc') && occurrenceClass.length > 3 ? `${occurrenceClass[3].toLowerCase()}${occurrenceClass.slice(4)}Type` : null;
+
+/** Every class the bundled IFC schemas put under `IfcTypeObject`, MEP and spatial types included. */
+let typeClasses: ReadonlySet<string> | undefined;
+function isTypeClass(code: string): boolean {
+  typeClasses ??= new Set(expandTypeNamesToDescendants(['IfcTypeObject'], 'IFC4X3'));
+  return typeClasses.has(code.toUpperCase());
+}
+
+/** A key counts only as the node's own opinion, and composition has already copied what the node inherits into it. */
+function isCatalogEntry(node: ComposedNode, composed: ReadonlyMap<string, ComposedNode>): boolean {
+  const inherits = Object.entries(node.inherits ?? {});
+  return ['ifcxparam::row', 'ifcxparam::catalog'].some((key) => node.attributes.has(key)
+    && !inherits.some(([edge, target]) => edge.endsWith('Type') || composed.get(target)?.attributes.has(key)));
+}
+
 const isMaterialEdge = (name: string): boolean => name.toLowerCase() === 'material';
 
 /**
- * The nodes that define a type, by path, with the class of the type: a node
- * that other classed nodes inherit through a `...Type` edge and whose own class
- * has a type class (`IfcWindow` has `IfcWindowType`). Such a node is the type
- * object, not an element: it has no placement and sits on no storey, as
- * `IfcWindowType` does not in IFC.
+ * The nodes that define a type, by path, with the class of the type. Such a node
+ * is the type object, not an element: it has no placement and sits on no storey,
+ * as `IfcWindowType` does not in IFC. It is a node that
+ * - has a type class itself (`IfcValveType`), or
+ * - other classed nodes inherit through their `...Type` edge, or
+ * - states an ifcx-param `row` or `catalog` of its own and no type: a catalog
+ *   entry nothing uses yet,
+ * and, for the last two, whose own class has a type class in the IFC schema
+ * (`IfcWindow` has `IfcWindowType`).
  */
 export function typeDefinitions(composed: ReadonlyMap<string, ComposedNode>): Map<string, string> {
   const out = new Map<string, string>();
+  const add = (path: string): void => {
+    const own = classCode(composed.get(path));
+    const typeClass = own && (isTypeClass(own) ? own : `${own}Type`);
+    if (typeClass && isTypeClass(typeClass)) out.set(path, typeClass);
+  };
   for (const node of composed.values()) {
-    if (!classCode(node)) continue;
+    const own = classCode(node);
+    if (!own) continue;
+    if (isTypeClass(own) || isCatalogEntry(node, composed)) add(node.path);
     for (const [edge, target] of Object.entries(node.inherits ?? {})) {
-      if (edge !== typeEdgeOf(classCode(node)) || target === node.path || out.has(target)) continue;
-      const own = classCode(composed.get(target));
-      if (!own || own.toUpperCase().endsWith('TYPE')) continue;
-      if (IfcTypeEnumFromString(`${own}Type`) !== IfcTypeEnum.Unknown) out.set(target, `${own}Type`);
+      if (edge === typeEdgeOf(own) && target !== node.path) add(target);
     }
   }
   return out;
@@ -105,9 +128,11 @@ function parentPaths(composed: ReadonlyMap<string, ComposedNode>): Map<string, s
 }
 
 /** One `IfcRelAssociatesMaterial` edge: the material's path and the classed node made of it. */
-export function materialAssociations(composed: ReadonlyMap<string, ComposedNode>): { materialPath: string; ownerPath: string }[] {
+export function materialAssociations(
+  composed: ReadonlyMap<string, ComposedNode>,
+  types: ReadonlyMap<string, string> = typeDefinitions(composed),
+): { materialPath: string; ownerPath: string }[] {
   const materials = materialDefinitions(composed);
-  const types = typeDefinitions(composed);
   const parents = parentPaths(composed);
   const out: { materialPath: string; ownerPath: string }[] = [];
   // Several parts of one owner can inherit the same material; the owner is associated with it once.
@@ -133,8 +158,10 @@ export function materialAssociations(composed: ReadonlyMap<string, ComposedNode>
 }
 
 /** One `IfcRelDefinesByType` edge: the type's path and the classed node it types. */
-export function typeAssociations(composed: ReadonlyMap<string, ComposedNode>): { typePath: string; objectPath: string }[] {
-  const types = typeDefinitions(composed);
+export function typeAssociations(
+  composed: ReadonlyMap<string, ComposedNode>,
+  types: ReadonlyMap<string, string> = typeDefinitions(composed),
+): { typePath: string; objectPath: string }[] {
   const out: { typePath: string; objectPath: string }[] = [];
   for (const node of composed.values()) {
     if (!classCode(node)) continue;

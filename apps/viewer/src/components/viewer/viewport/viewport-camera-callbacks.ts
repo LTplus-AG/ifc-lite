@@ -12,6 +12,8 @@ import { presetViewRotation } from '@/lib/preset-view-orientation';
 import { rotateAboutVertical } from '@/lib/viewpoint-rotate-vertical';
 import { frameSelectionBounds } from '@/lib/clash/capture-framing';
 import { noModelShown } from '@/lib/visibility/visible-bounds';
+import { getPlacementGeorefContext, transformBoundsForPlacementDraft } from '@/lib/geo/placement-georef-runtime';
+import { wakeSceneProjectors } from '@/components/viewport-ui/scene/SceneProjectorProvider';
 import { projectToCssScreen } from '../../../utils/projectScreen.js';
 import { unionEntityBounds } from '../../../utils/viewportUtils.js';
 import { createCentreSurfaceZoom } from '../zoomSurface.js';
@@ -71,6 +73,7 @@ export function createViewportCameraCallbacks(
   const camera = renderer.getCamera();
   const renderCurrent = () => {
     renderer.requestRender();
+    wakeSceneProjectors();
   };
 
   const applyViewpoint = (viewpoint: CameraViewpoint, animate = true, durationMs = 300) => {
@@ -147,8 +150,27 @@ export function createViewportCameraCallbacks(
     },
     fitAll: () => {
       // Zoom to fit without changing view direction, framing what is VISIBLE (#5884).
-      const target = computeSceneFitBounds(ctx, renderer, true);
-      if (target) camera.zoomExtent(target.min, target.max, 300);
+      // While Cesium georeference placement editing is active, frame the current
+      // transformed draft + gizmo ring without mutating the draft; outside edit
+      // mode (or after cancel), ordinary scene bounds are preserved untouched.
+      const baseTarget = computeSceneFitBounds(ctx, renderer, true);
+      const state = useViewerStore.getState();
+      const placementCtx = state.cesiumPlacementEditMode ? getPlacementGeorefContext() : null;
+      const draftFit = placementCtx
+        && state.cesiumPlacementDraftModelId === placementCtx.modelId
+        && state.cesiumPlacementDraft
+        ? placementCtx.draftFitTransform ?? null
+        : null;
+      const transformed = baseTarget && draftFit
+        ? transformBoundsForPlacementDraft(baseTarget, draftFit)
+        : null;
+      const target = transformed && isValidFrameSpan(transformed.min, transformed.max)
+        ? transformed
+        : baseTarget;
+      if (target) {
+        camera.zoomExtent(target.min, target.max, 300);
+        wakeSceneProjectors();
+      }
       calculateScale();
     },
     home: () => {
@@ -165,6 +187,7 @@ export function createViewportCameraCallbacks(
         { min: box.min, max: box.max },
         { animate: true, duration: 500, viewportShortPx: canvasShort > 0 ? canvasShort : undefined },
       );
+      wakeSceneProjectors();
       calculateScale();
     },
     zoomIn: () => zoomStep(-50),
@@ -209,12 +232,14 @@ export function createViewportCameraCallbacks(
       if (deferSelectionFrameWhileHeld(durationMs)) return false;
       const bounds = useViewerStore.getState().cameraCallbacks.selectionBounds?.();
       if (!bounds) return false;
+      wakeSceneProjectors();
       return frameSelectionBounds(camera, renderer, bounds.min, bounds.max, durationMs, calculateScale);
     },
     // A caller's NaN duration must not reach the camera animation, which would never finish.
     frameBounds: (min, max, options) => {
       const rawDuration = options?.durationMs;
       const durationMs = typeof rawDuration === 'number' && Number.isFinite(rawDuration) ? rawDuration : 300;
+      wakeSceneProjectors();
       return frameSelectionBounds(camera, renderer, min, max, durationMs, calculateScale, options?.padding);
     },
     resolveHighlightIds: (ids) => resolveRenderableIds(ctx, ids, 'resolveHighlightIds'),
@@ -227,6 +252,7 @@ export function createViewportCameraCallbacks(
       const max = bounds?.max ?? null;
       if (min && max && isValidFrameSpan(min, max)) {
         camera.frameBounds(min, max, 300);
+        wakeSceneProjectors();
         calculateScale();
       }
     },
@@ -235,6 +261,7 @@ export function createViewportCameraCallbacks(
       if (!target) return;
       if (isValidFrameSpan(target.min, target.max)) {
         camera.frameBounds(target.min, target.max, 300);
+        wakeSceneProjectors();
         calculateScale();
       }
     },
@@ -246,6 +273,7 @@ export function createViewportCameraCallbacks(
         { min, max },
         { animate: true, duration: 300, viewportShortPx: canvasShort > 0 ? canvasShort : undefined },
       );
+      wakeSceneProjectors();
       calculateScale();
     },
     orbit: orbitCamera,

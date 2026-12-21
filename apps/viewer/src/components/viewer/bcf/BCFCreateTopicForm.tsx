@@ -27,6 +27,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Textarea } from '@/components/ui/textarea';
 import type { BCFTopic } from '@ifc-lite/bcf';
 import { useTranslation } from '@/i18n';
 import { TOPIC_TYPES, TOPIC_STATUSES, PRIORITIES } from './bcfHelpers';
@@ -159,12 +161,12 @@ export function BCFCreateTopicForm({
 
       <div className="space-y-2">
         <Label htmlFor="description">{t('bcf.createForm.descriptionLabel')}</Label>
-        <textarea
+        <Textarea
           id="description"
           value={description}
           onChange={(e) => setDescription(e.target.value)}
           placeholder={t('bcf.createForm.descriptionPlaceholder')}
-          className="w-full min-h-[80px] px-3 py-2 text-sm rounded-md border border-input bg-background"
+          className="min-h-20"
         />
       </div>
 
@@ -173,10 +175,9 @@ export function BCFCreateTopicForm({
         <div className="space-y-2">
           <div className="flex items-center justify-between">
             <Label className="flex items-center gap-1.5 cursor-pointer select-none">
-              <input
-                type="checkbox"
+              <Checkbox
                 checked={includeSnapshot}
-                onChange={(e) => setIncludeSnapshot(e.target.checked)}
+                onCheckedChange={setIncludeSnapshot}
               />
               <Camera className="h-3.5 w-3.5" />
               {t('bcf.createForm.attachSnapshot')}

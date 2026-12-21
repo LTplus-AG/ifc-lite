@@ -50,7 +50,8 @@ export interface EntityExtractionResult {
  */
 export function extractEntities(
   composed: Map<string, ComposedNode>,
-  strings: StringTable
+  strings: StringTable,
+  typeDefs: ReadonlyMap<string, string> = typeDefinitions(composed),
 ): EntityExtractionResult {
   const pathToId = new Map<string, number>();
   const idToPath = new Map<number, string>();
@@ -60,7 +61,6 @@ export function extractEntities(
 
   // A type definition is an IfcXType, a material definition an IfcMaterial:
   // IFCX states both as nodes others inherit (see definitions.ts).
-  const typeDefs = typeDefinitions(composed);
   const materialDefs = materialDefinitions(composed);
 
   // First pass: count entities to allocate builder
@@ -113,8 +113,7 @@ export function extractEntities(
     // shows a geometry indicator for scan entries.
     const hasGeometry = (geometryIndex.get(node.path) ?? false) || isPointCloud;
 
-    // Check if this is a type definition
-    const isType = typeCode.toUpperCase().endsWith('TYPE');
+    const isType = typeDefs.has(node.path);
 
     // Extract objectType the same way. It used to be filled with `typeCode`,
     // which fabricated an ObjectType for every IFCX-sourced entity: every

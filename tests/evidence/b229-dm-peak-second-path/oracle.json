@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "dm_peak let a second model path silently replace the first. (#14048)",
+  "key": "rust/processing/examples/dm_peak/cli.rs",
+  "mutation": "tests/evidence/b229-dm-peak-second-path/behaviour.oracle.patch",
+  "test": "rust/processing/tests/dm_peak_cli.rs"
+}

@@ -905,3 +905,22 @@ fn by_name_remap_writes_a_commented_unset_slot_as_dollar_11001() {
     let out = convert_step_line(source, "IFC4", "IFC2X3", 5, &mut Ifc2x3SlotFill::new(None), None).unwrap();
     assert!(out.starts_with("#5=IFCDOORSTYLE('id',#1,$,"), "{out}");
 }
+
+#[test]
+fn commented_footing_fills_or_counts_owner_history_alongside_its_enum_14316() {
+    let line = "#10/* ( = */=IFCFOOTING/* = */('2O2Fr$t4X7Zf8NOew3FLOH',$,'F',$,$,$,$,$,$)/* ) */;";
+    let filled = "#10/* ( = */=IFCFOOTING/* = */('2O2Fr$t4X7Zf8NOew3FLOH',#5,'F',$,$,$,$,$,.NOTDEFINED.)/* ) */;";
+    let mut fill = Ifc2x3SlotFill::new(Some(5));
+    assert_eq!(fill.apply(line.into()), filled);
+    let existing = filled.replace("#5,", "#6,");
+    assert_eq!(fill.apply(existing.clone()), existing);
+    let point = "#11/* ( = */=IFCCARTESIANPOINT((1.,2.,3.));";
+    assert_eq!(fill.apply(point.into()), point);
+    assert_eq!(fill.owner_history_unfilled(), 0);
+
+    let mut missing = Ifc2x3SlotFill::new(None);
+    assert_eq!(missing.apply(line.into()), filled.replace("#5,", "$,"));
+    assert_eq!(missing.apply(existing.clone()), existing);
+    assert_eq!(missing.owner_history_unfilled(), 1);
+    assert_eq!(missing.required_slots_unfilled(), 0);
+}

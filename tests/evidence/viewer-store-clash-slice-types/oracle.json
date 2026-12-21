@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Drop 'ghost' from CLASH_FOCUS_MODES in clashSlice.types.ts, so the contract's mode list no longer contains the slice's default focus mode (and the clash agent tools would refuse it), failing clashSlice.types.test.ts.",
-  "key": "apps/viewer/src/store/slices/clashSlice.types.ts",
-  "mutation": "tests/evidence/viewer-store-clash-slice-types/focus-modes-drop-ghost.oracle.patch",
-  "test": "apps/viewer/src/store/slices/clashSlice.types.test.ts"
-}

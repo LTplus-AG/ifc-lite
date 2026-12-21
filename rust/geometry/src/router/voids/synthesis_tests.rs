@@ -778,8 +778,8 @@ fn remove_internal_membrane_deterministic_on_all_nan_extents() {
 /// Pin the semantics the fix relies on: `total_cmp` orders -0.0 < 0.0 and
 /// finite < NaN, and `max_by` keeps the LAST maximum on ties — so the axis
 /// pick over any extent triple (including NaN and signed zeros) is total,
-/// panic-free, and deterministic. This mirrors the exact selection
-/// expression in `remove_internal_membrane`'s bbox fallback.
+/// panic-free, and deterministic. This is the reference ordering for the
+/// bounding-box fallback exercised by the joined-box test below.
 #[test]
 fn axis_pick_total_order_semantics() {
     let pick = |ext: [f64; 3]| -> usize {
@@ -1376,3 +1376,48 @@ fn issue_6940_rectangular_merge_preserves_small_gaps_and_steps() {
 
 #[path = "opening_merge_fixture_tests.rs"]
 mod opening_merge_fixture_tests;
+
+
+/// #13373. The depth axis has mixed signs. Projecting only the two
+/// diagonal corners misses both extrema, and the off-centre opening
+/// needs different distances to reach the wall's opposite faces.
+#[test]
+fn oblique_opening_reaches_both_projected_faces_in_either_direction_13373() {
+    let router = GeometryRouter::new();
+    let dir = Vector3::new(0.6, -0.8, 0.);
+    for direction in [dir, -dir] {
+        let (lo, hi) = router.extend_opening_along_direction(
+            Point3::new(-0.025, -0.125, -1.25),
+            Point3::new(0.225, 0.125, 1.25),
+            Point3::new(-1., -0.5, -1.5),
+            Point3::new(1., 0.5, 1.5),
+            direction,
+        );
+        // Along +dir from the origin, the wall spans [-1, 1] and the opening [-0.115, 0.235].
+        // The two shifts include the 20 micrometre coplanarity pad.
+        assert!((lo - Point3::new(-0.556012, -0.737016, -1.25)).norm() < 1e-12, "{lo:?}");
+        assert!((hi - Point3::new(0.684012, 0.833016, 1.25)).norm() < 1e-12, "{hi:?}");
+    }
+}
+
+#[test]
+fn tied_extents_remove_only_the_two_shared_z_caps_13373() {
+    // Equal X, Y and Z extents make Z the last maximum. Choosing X or Y
+    // instead would miss the four internal triangles at z = 1.
+    let half =
+        |z| GeometryRouter::make_box_mesh(Point3::new(0., 0., z), Point3::new(2., 2., z + 1.));
+    let mut joined = half(0.);
+    joined.merge(&half(1.));
+    let result = GeometryRouter::remove_internal_membrane(&joined, Vector3::zeros());
+    let on_plane = |index: &u32| joined.positions[*index as usize * 3 + 2] == 1.;
+    let exterior: Vec<_> = joined
+        .indices
+        .chunks_exact(3)
+        .filter(|face| !face.iter().all(on_plane))
+        .flatten()
+        .copied()
+        .collect();
+    assert_eq!(exterior.len(), 20 * 3);
+    assert_eq!(result.indices, exterior);
+    assert_eq!(result.positions, joined.positions);
+}

@@ -45,16 +45,47 @@ ENDSEC;
 END-ISO-10303-21;
 "##;
 
+/// Colour-map entry 1 (red). Both face sets below come back as one mesh in
+/// this colour: the four-colour map whose split is declined, and the
+/// single-colour map that is entry 1 throughout.
+const RED: [f32; 4] = [1.0, 0.0, 0.0, 1.0];
+
+/// The proxy's meshes, asserted to be exactly one and to wear [`RED`]. A
+/// palette split would emit one mesh per colour (so `len() == 1` is the
+/// "splitter declined" half of the contract) and a lost colour map would fall
+/// back to the type default, which is not red.
+fn the_one_red_mesh(
+    result: &ifc_lite_processing::ProcessingResult,
+) -> &ifc_lite_processing::MeshData {
+    let meshes: Vec<_> = result
+        .meshes
+        .iter()
+        .filter(|m| m.express_id == 23)
+        .collect();
+    assert_eq!(
+        meshes.len(),
+        1,
+        "the face set must come back as ONE mesh (no palette split), got {:?}",
+        meshes
+            .iter()
+            .map(|m| (m.indices.len() / 3, m.color))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        meshes[0].color, RED,
+        "the indexed colour map's entry 1 must reach the mesh"
+    );
+    meshes[0]
+}
+
 #[test]
 fn sliver_repair_keeps_indexed_colours_on_their_triangles() {
     let result = process_geometry(COLOURED_T_JUNCTION);
-    let meshes: Vec<_> = result.meshes.iter().filter(|m| m.express_id == 23).collect();
-    let tris: Vec<usize> = meshes.iter().map(|m| m.indices.len() / 3).collect();
+    let tris = the_one_red_mesh(&result).indices.len() / 3;
     assert_eq!(
-        tris,
-        vec![3],
+        tris, 3,
         "a colour-mapped face set must keep its triangle order: expected the sliver \
-         dropped and no palette split, got meshes of {tris:?} triangles"
+         dropped and no palette split, got {tris} triangles"
     );
 }
 
@@ -65,7 +96,6 @@ fn sliver_repair_keeps_indexed_colours_on_their_triangles() {
 fn single_colour_map_still_gets_the_repair() {
     let one_colour = COLOURED_T_JUNCTION.replace("(1,2,3,4));", "(1,1,1,1));");
     let result = process_geometry(&one_colour);
-    let tris: usize =
-        result.meshes.iter().filter(|m| m.express_id == 23).map(|m| m.indices.len() / 3).sum();
+    let tris = the_one_red_mesh(&result).indices.len() / 3;
     assert_eq!(tris, 4, "single-colour face set should be repaired, got {tris} triangles");
 }

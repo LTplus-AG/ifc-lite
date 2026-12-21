@@ -64,7 +64,7 @@ const RUNS = [
     : process.env.PEEL_ALL || ['peel-1x', 'peel-4x'].includes(run.id) || run.page.mode === 'nearest'));
 
 await mkdir(output, { recursive: true });
-const shaders = await readPublishedShaders(resolve(root, 'node_modules/@luma.gl/splats/dist/splat-shaders.js')); // hook stripped, hash-verified
+const shaders = await readPublishedShaders(resolve(root, 'node_modules/@luma.gl/engine/dist/splats/splat-shaders.js')); // hook stripped, hash-verified
 const files = ['peel-acceptance.mjs', 'peel-gpu.mjs', 'peel-nearest.mjs', 'peel-plugin.mjs', 'peel-probe.mjs', 'peel-scene.mjs', 'peel-validate.mjs', 'peel-witness.html', 'peel-witness.mjs'];
 const evidence = {
   issue: 8564, mode: 'SwiftShader correctness only', productionReady: false,
@@ -140,9 +140,9 @@ try {
   // References first, then the K-layer peel, then option B (judged against both).
   const order = run => run.page.mode === 'reference' ? 0 : run.page.mode === 'candidate' ? 1 : 2;
   RUNS.sort((a, b) => order(a) - order(b));
-  for (const pluginKey of [...new Set(RUNS.map(run => JSON.stringify(run.plugin)))]) {
+  for (const pluginKey of new Set(RUNS.map(run => JSON.stringify(run.plugin)))) {
     const plugin = pluginKey === 'null' ? null : peelPlugin(JSON.parse(pluginKey));
-    const server = await createServer({ root, configFile: false, logLevel: 'warn', plugins: plugin ? [plugin] : [], optimizeDeps: { noDiscovery: true, include: [] },
+    const server = await createServer({ root, configFile: false, logLevel: 'warn', plugins: plugin ? [plugin] : [], optimizeDeps: { noDiscovery: true, include: ['@luma.gl/engine > @luma.gl/graph > @math.gl/geometry > cdt2d'] },
       server: { host: '127.0.0.1', port: 0, fs: { allow: [resolve(root, '../..')] } } });
     try {
       await server.listen();

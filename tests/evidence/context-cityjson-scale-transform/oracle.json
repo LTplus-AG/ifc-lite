@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "CityJSON parser applies declared vertex scale before translation.",
+  "key": "rust/city-model/src/parse.rs",
+  "mutation": "tests/evidence/context-cityjson-scale-transform/behaviour.oracle.patch",
+  "test": "rust/city-model/tests/cityjson.rs"
+}

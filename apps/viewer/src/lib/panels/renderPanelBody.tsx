@@ -35,6 +35,7 @@ const ClashPanel = lazyChunk(() => Promise.all([
 ]).then(([module]) => ({ default: module.ClashPanel })));
 // Opened on demand; kept off the boot path (eager-bundle ratchet, #8341).
 const LoadReportPanel = lazyChunk(() => import('@/components/viewer/LoadReportPanel').then((m) => ({ default: m.LoadReportPanel })));
+const SolarAnalysisPanel = lazyChunk(() => import('@/components/viewer/solar-analysis/SolarAnalysisPanel'));
 const EnvironmentPanel = lazyChunk(() => import('@/components/viewer/EnvironmentPanel').then((m) => ({ default: m.EnvironmentPanel })));
 import { PanelModelGate } from '@/components/viewer/PanelModelGate';
 import { isPanelAvailable } from './availability';
@@ -76,8 +77,8 @@ const DrawingPanel = lazyChunk(() => Promise.all([
 // Lazy: the filmstrip of saved basket views (#5508), out of the first-paint bundle like the other bottom panels.
 const PresentationPanel = lazyChunk(() => import('@/components/viewer/presentation/PresentationPanel').then((m) => ({ default: m.PresentationPanel })));
 
-const ScriptPanel = lazyViewerRuntimeChunk(async () => ({
-  default: (await import('@/components/viewer/ScriptPanel')).ScriptPanel,
+const CodePanel = lazyViewerRuntimeChunk(async () => ({
+  default: (await import('@/components/viewer/CodePanel')).CodePanel,
 }));
 
 const AssistantPanel = lazyViewerRuntimeChunk(async () => ({
@@ -219,7 +220,7 @@ function panelBody(id: WorkspacePanelId, onClose: () => void): ReactNode {
     case 'lens': return <DeferredPanel id="lens" onClose={onClose} load={loadLensPanel} />;
     case 'clash': return <ChunkErrorBoundary key="clash" label="Clash panel"><Suspense fallback={null}><ClashPanel onClose={onClose} /></Suspense></ChunkErrorBoundary>;
     case 'extensions': return <DeferredPanel id="extensions" onClose={onClose} load={loadExtensionsPanel} />;
-    case 'script': return <ChunkErrorBoundary label="Script panel"><Suspense fallback={null}><ScriptPanel /></Suspense></ChunkErrorBoundary>;
+    case 'script': return <ChunkErrorBoundary label="Script panel"><Suspense fallback={null}><CodePanel /></Suspense></ChunkErrorBoundary>;
     case 'gantt': return <DeferredPanel id="gantt" onClose={onClose} load={loadGanttPanel} />;
     case 'lists': return <DeferredPanel id="lists" onClose={onClose} load={loadListPanel} />;
     case 'collab': return <DeferredPanel id="collab" onClose={onClose} load={loadRoomPanel} />;
@@ -233,6 +234,7 @@ function panelBody(id: WorkspacePanelId, onClose: () => void): ReactNode {
     case 'document': return <DocumentPanelBody />;
     case 'cost': return <DeferredPanel id="cost" onClose={onClose} load={loadCostPanel} />;
     case 'render': return <DeferredPanel id="render" load={loadRenderPanel} onClose={stopRenderThen(onClose)} />;
+    case 'solarAnalysis': return <ChunkErrorBoundary key="solarAnalysis" label="Solar analysis"><Suspense fallback={null}><SolarAnalysisPanel onClose={onClose} /></Suspense></ChunkErrorBoundary>;
     case 'environment': return <ChunkErrorBoundary key="environment" label="Environment panel"><Suspense fallback={null}><EnvironmentPanel onClose={onClose} /></Suspense></ChunkErrorBoundary>;
     case 'drawing': return <DrawingPanelBody />;
     case 'presentation': return <PresentationPanelBody />;

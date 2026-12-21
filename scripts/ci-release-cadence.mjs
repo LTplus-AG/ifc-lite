@@ -12,7 +12,7 @@
  *
  * WHAT CHANGES with CI_RELEASE_CADENCE=on (and CI_RELEASE_LANE=on, which stays
  * the switch for queueing the release PR at all):
- *   - release.yml stops labelling the release PR on regeneration.
+ *   - version-packages.yml stops labelling the release PR on regeneration.
  *   - `--scheduled`, run by release-pr-cadence.yml every 15 minutes (and by
  *     hand), labels the open release PR `queue` once per WINDOW: the
  *     window opens at 09:00 and at 17:00 UTC and runs until the next one opens.
@@ -24,6 +24,8 @@
  *     retried on the next run.
  *   - Once labelled, the PR keeps the label through every regeneration until
  *     it lands. Nothing strips it.
+ *   - Neither path labels while the #13830 recovery fence is active
+ *     (lib/release-recovery-fence.mjs), by hand or not.
  * So the queue is entered once per window, and from then on only until that
  * release lands. Between a landing and the next window nothing is labelled.
  *
@@ -44,7 +46,7 @@
  * and the label actor separately. This script only adds `queue`.
  *
  * THE SWITCH is the repo variable `CI_RELEASE_CADENCE`:
- *   unset / `off` / anything else   today's behaviour: release.yml labels the
+ *   unset / `off` / anything else   today's behaviour: version-packages.yml labels the
  *                                   release PR on every regeneration while
  *                                   CI_RELEASE_LANE=on; this script does nothing.
  *   `on`                            the cadence above (needs CI_RELEASE_LANE=on;
@@ -68,6 +70,7 @@ import { appendFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 
 import { isMainEntry } from './lib/is-main-entry.mjs';
+import { recoveryFence } from './lib/release-recovery-fence.mjs';
 import { RELEASE_HEAD_REF } from './lib/release-queue-route.mjs';
 
 /** Production admission label from .github/queue-bot.yml, checked by the wiring test. */
@@ -90,7 +93,7 @@ const norm = (v) => String(v ?? '').toLowerCase();
  * @param {{ lane?: string, cadence?: string }} input
  */
 export function switchesOff({ lane, cadence }) {
-  if (norm(cadence) !== 'on') return 'CI_RELEASE_CADENCE is not on: today\'s behaviour, release.yml labels the release PR on every regeneration while CI_RELEASE_LANE=on';
+  if (norm(cadence) !== 'on') return 'CI_RELEASE_CADENCE is not on: today\'s behaviour, version-packages.yml labels the release PR on every regeneration while CI_RELEASE_LANE=on';
   if (norm(lane) !== 'on') return 'CI_RELEASE_LANE is not on: the release PR is not queued at all, so the cadence labels nothing';
   return null;
 }
@@ -145,16 +148,18 @@ export function redChecks({ checkRuns, statuses }) {
 
 /**
  * One scheduled run.
- * @param {{ lane?: string, cadence?: string, pr: null|{number: number, draft: boolean, labels: string[]},
+ * @param {{ lane?: string, cadence?: string, fence?: string|null, pr: null|{number: number, draft: boolean, labels: string[]},
  *   served?: string|null, checkRuns?: object[], statuses?: object[] }} input
+ *   `fence`: `recoveryFence`'s answer. A fence skips scheduled and manual runs alike.
  *   `served`: `windowServed`'s answer (null for a manual run, which always queues).
  * @returns {{ action: 'queue'|'skip', addLabel?: boolean, warn?: boolean, reason: string }}
  *   `warn` marks a skip someone should look at (red checks).
  */
-export function decideScheduled({ lane, cadence, pr, served = null, checkRuns = [], statuses = [] }) {
+export function decideScheduled({ lane, cadence, fence = null, pr, served = null, checkRuns = [], statuses = [] }) {
   const skip = (reason, warn = false) => ({ action: 'skip', warn, reason });
   const off = switchesOff({ lane, cadence });
   if (off) return skip(off);
+  if (fence) return skip(fence);
   if (!pr) return skip('no open release PR');
   // Labelled is queued (or re-entering after a regeneration): it stays so until it lands.
   if (pr.labels.includes(QUEUE_LABEL)) return { action: 'queue', addLabel: false, reason: `#${pr.number}: already labelled ${QUEUE_LABEL}; it keeps the label until it lands (the queue checks readiness separately)` };
@@ -236,7 +241,7 @@ function readQueueLabelEvents(api, repo, number, removals) {
  * @param {Date} now
  * @returns {{ code: number, line: string }}
  */
-export function run(argv, env = process.env, api = ghApi, now = new Date()) {
+export function run(argv, env = process.env, api = ghApi, now = new Date(), readFence = recoveryFence) {
   const repo = env.REPO;
   if (!repo || !repo.includes('/')) throw new Error('REPO (owner/name) is required');
   if (argv[0] !== '--scheduled') throw new Error('--scheduled is required');
@@ -249,7 +254,9 @@ export function run(argv, env = process.env, api = ghApi, now = new Date()) {
   if (off) {
     line = `release-pr-cadence (scheduled): nothing done: ${off}`;
   } else {
-    const pr = findReleasePr(api, repo);
+    // A fence is read before any API call and holds every later decision.
+    switches.fence = readFence();
+    const pr = switches.fence ? null : findReleasePr(api, repo);
     // Each read only while the decision so far would still add the label.
     let d = decideScheduled({ ...switches, pr });
     const adding = () => d.action === 'queue' && d.addLabel;

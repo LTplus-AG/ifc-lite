@@ -17,6 +17,7 @@ import {
   type CubeFace,
   type CubeZone,
 } from './viewcube-zones';
+import { PlainButton } from '@/components/ui/plain-button';
 
 interface ViewCubeProps {
   onViewChange?: (view: string) => void;
@@ -216,9 +217,8 @@ export const ViewCube = forwardRef<ViewCubeRef, ViewCubeProps>(
                 const lit = isZoneHighlighted(zone, id, hoveredKey);
                 const isFace = zone.kind === 'face';
                 return (
-                  <button
+                  <PlainButton
                     key={zone.key}
-                    type="button"
                     aria-label={t('viewportLighting.viewCube.zoneAria', {
                       faces: facesOfDirection(zone.direction)
                         .map((f) => t(`viewportLighting.viewCube.face.${f}`))

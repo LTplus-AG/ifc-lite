@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Advance lastGeometryLengthRef even when appendFailed is true in extractAndUploadStreamingMeshes (streamingMeshUpload.ts) so a failed pass without a pipeline skips retry and fails useGeometryStreaming.extracted.test.tsx.",
+  "key": "apps/viewer/src/components/viewer/streamingMeshUpload.ts",
+  "mutation": "tests/evidence/cleanup-p08-streaming-upload-rollback/append-failed-guard.oracle.patch",
+  "test": "apps/viewer/src/components/viewer/useGeometryStreaming.extracted.test.tsx"
+}

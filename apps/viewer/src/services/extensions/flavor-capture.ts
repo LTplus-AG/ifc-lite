@@ -22,8 +22,35 @@ function deepSame(x: unknown, y: unknown): boolean {
 function isModifiedFromBuiltin(lens: Pick<Lens, 'name' | 'rules' | 'autoColor' | 'capturedScope'>, original: Lens): boolean {
   return lens.name !== original.name || !deepSame(lens.rules, original.rules) || !deepSame(lens.autoColor, original.autoColor) || !deepSame(lens.capturedScope, original.capturedScope);
 }
+type FlavorJsonValue = Flavor['lenses'][number]['definition'];
+
+function toJsonValue(value: unknown, seen = new Set<object>()): FlavorJsonValue {
+  if (value === null || typeof value === 'boolean' || typeof value === 'string') return value;
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  if (typeof value !== 'object') return null;
+  if (seen.has(value)) throw new TypeError('Cannot snapshot circular flavor data.');
+  seen.add(value);
+  try {
+    if (Array.isArray(value)) {
+      const items: FlavorJsonValue[] = [];
+      for (let i = 0; i < value.length; i++) {
+        items.push(i in value ? toJsonValue(value[i], seen) : null);
+      }
+      return items;
+    }
+    const entries: Array<[string, FlavorJsonValue]> = [];
+    for (const [key, entry] of Object.entries(value)) {
+      if (entry === undefined || typeof entry === 'function' || typeof entry === 'symbol') continue;
+      entries.push([key, toJsonValue(entry, seen)]);
+    }
+    return Object.fromEntries(entries);
+  } finally {
+    seen.delete(value);
+  }
+}
+
 function encodeFlavorLens(lens: Lens): Flavor['lenses'][number] {
-  return { id: lens.id, name: lens.name ?? lens.id, definition: encodeSavedLens(lens) as unknown as Flavor['lenses'][number]['definition'] };
+  return { id: lens.id, name: lens.name ?? lens.id, definition: toJsonValue(encodeSavedLens(lens)) };
 }
 
 /** Custom lenses plus any built-in lens whose rules, name, auto-color, or scope were edited. */
@@ -76,8 +103,8 @@ export function captureNativeFlavor(
   return { ...target,
     ...(extensions !== undefined ? { extensions } : {}),
     lenses: captureFlavorLenses(state.savedLenses),
-    settings: { ...target.settings, clash: captureClashConfig() } as Flavor['settings'],
-    layout: { ...target.layout, state: { ...target.layout?.state, sidebar: state.serializeSidebarLayout() as unknown as Flavor['layout']['state'][string] } },
+    settings: { ...target.settings, clash: captureClashConfig() },
+    layout: { ...target.layout, state: { ...target.layout?.state, sidebar: toJsonValue(state.serializeSidebarLayout()) } },
     updatedAt: new Date().toISOString(),
   };
 }
@@ -101,7 +128,7 @@ export function createNativeFlavor(
 
 /** Snapshot the current clash rule-set + detection settings for a flavor's
  *  `settings.clash` blob, so each profile carries its own clash config. */
-export function captureClashConfig(): unknown {
+function captureClashConfig(): FlavorJsonValue {
   const s = useViewerStore.getState();
-  return serializeClashConfig(s.clashPresets, { mode: s.clashMode, tolerance: s.clashTolerance, clearance: s.clashClearance, duplicateTolerance: s.clashDuplicateTolerance, clusterEpsilon: s.clashClusterEpsilon, reportTouch: s.clashReportTouch, groupBy: s.clashGroupBy });
+  return toJsonValue(serializeClashConfig(s.clashPresets, { mode: s.clashMode, tolerance: s.clashTolerance, clearance: s.clashClearance, duplicateTolerance: s.clashDuplicateTolerance, clusterEpsilon: s.clashClusterEpsilon, reportTouch: s.clashReportTouch, groupBy: s.clashGroupBy }));
 }

@@ -2,8 +2,9 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { freeWasmInstanceQuietly } from '@ifc-lite/geometry';
 import { IfcAPI } from '@ifc-lite/wasm';
-import { installTileClosure, type TileSource } from './sparse-tile-closure.js';
+import { installTileClosure, isRecoverableClosureLimitError, TileBlockCache, type TileSource } from './sparse-tile-closure.js';
 import type { UnboundedPrototypePayload, UnboundedTilePagePayload, UnboundedTilePayload } from './tile-codec.js';
 import type { ScanFrame } from './unbounded-scan-protocol.js';
 import {
@@ -45,7 +46,7 @@ export interface MeshResult {
   failedProducts: Uint32Array;
 }
 
-const BATCH_SIZE = 64;
+const BATCH_SIZE = 32;
 const MAX_TILE_BYTES = 32 * 1024 * 1024;
 
 /** Produce a self-contained tile, including prototypes even on a cold GPU cache. */
@@ -93,28 +94,44 @@ export async function meshSparseTile(source: TileSource, frame: TileFrame, task:
     instanceCount += out.instanceCount;
   }
 
+  async function processBatch(batch: Uint32Array): Promise<void> {
+    if (batch.length === 0) return;
+    try {
+      const { voids, missingCount } = await installTileClosure(api, source, batch, blockCache);
+      missingDependencies += missingCount;
+      collect(api.meshUnboundedTileSparse(
+        batch, frame.lengthScale, ...frame.rtcZup, frame.needsShift, ...originYup,
+        voids.keys, voids.counts, voids.values, [], [], frame.planeAngleToRadians, frame.repMapIds, hashes,
+      ));
+    } catch (err) {
+      if (!isRecoverableClosureLimitError(err)) throw err;
+      if (batch.length === 1) {
+        failed.push(batch[0]!);
+        return;
+      }
+      api.sparseEndTile();
+      const mid = batch.length >>> 1;
+      await processBatch(batch.subarray(0, mid));
+      await processBatch(batch.subarray(mid));
+    } finally {
+      api.sparseEndTile();
+    }
+  }
+
   const api = new IfcAPI();
+  const blockCache = new TileBlockCache();
   try {
     api.sparseBegin(frame.preamble, 4 * 1024 * 1024);
     try {
       for (let start = 0; start < productIds.length; start += BATCH_SIZE) {
-        const batch = productIds.subarray(start, start + BATCH_SIZE);
-        try {
-          const { voids, missingCount } = await installTileClosure(api, source, batch);
-          missingDependencies += missingCount;
-          collect(api.meshUnboundedTileSparse(
-            batch, frame.lengthScale, ...frame.rtcZup, frame.needsShift, ...originYup,
-            voids.keys, voids.counts, voids.values, [], [], frame.planeAngleToRadians, frame.repMapIds, hashes,
-          ));
-        } finally {
-          api.sparseEndTile();
-        }
+        await processBatch(productIds.subarray(start, start + BATCH_SIZE));
       }
     } finally {
       api.sparseEnd();
     }
   } finally {
-    api.free();
+    blockCache.clear();
+    freeWasmInstanceQuietly(api);
   }
   return {
     missingDependencies, missingProducts: Uint32Array.from(missing), failedProducts: Uint32Array.from(failed),

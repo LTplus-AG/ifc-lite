@@ -210,3 +210,24 @@ mod frames {
         assert_eq!(winding_positive(&[part(OUTWARD.to_vec(), nan)]), [false]);
     }
 }
+
+#[test]
+fn m10_non_finite_operator_fails_closed() {
+    // Scale overflows f64: its frame is NaN, which `stretches` folded into (INF, 0) and the
+    // classifier into Affine. It is no map at all, so neither classification nor expectation.
+    let text = with(&[(MIRROR, "#38=IFCCARTESIANTRANSFORMATIONOPERATOR3D(#35,#36,#37,1.E400,#3);")]);
+    assert!(matches!(classify(&text, 42), Classification::Unmodelled(_)), "{:?}", classify(&text, 42));
+    assert!(affine::expected(text.as_bytes(), 42).is_none());
+}
+
+#[test]
+fn issue_14110_mapped_winding_requires_all_representation_members() {
+    let base = include_str!("../../../tests/fixtures/synthetic-retained/f-e-mapped-booleans.ifc");
+    let row = "#164=IFCSHAPEREPRESENTATION(#4,'Body','Clipping',(#163));";
+    assert!(base.contains(row));
+    assert_eq!(classify(base, 173), Classification::Rigid);
+    for items in ["#163,163", "", "#172", "#163,#99999"] {
+        let text = base.replace(row, &row.replace("#163", items));
+        assert!(matches!(classify(&text, 173), Classification::Unmodelled(_)), "{items:?}");
+    }
+}

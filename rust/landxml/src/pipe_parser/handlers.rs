@@ -3,13 +3,13 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 use crate::{
-    xml::{attr, Attributes, Cx, Result},
+    xml::{attr, properties, Attributes, Cx, Result},
     LandXmlPipeProperties, LandXmlSourceId,
 };
 
 use super::{
     state::{
-        properties, CaptureOwner, FlowInput, FlowKind, InvertInput, PartInput, PipeBuilder, PositionCapture,
+        CaptureOwner, FlowInput, FlowKind, InvertInput, PartInput, PipeBuilder, PositionCapture,
         PositionInput, StructureBuilder,
     },
     PipeHandler,

@@ -28,8 +28,9 @@
 //! recount a record that is not in them.
 //!
 //! #3695's malformed-record stop is pinned here too, on a fixture over
-//! `PARALLEL_MIN_BYTES` (8 MiB): only that size drives `build_entity_index_parallel`
-//! through `native::build`'s fork/join/stitch path, where the actual
+//! `PARALLEL_MIN_BYTES` (8 MiB) scanned on a two-thread pool: only that size,
+//! with more than one worker, drives `build_entity_index_parallel` through
+//! `native::build`'s fork/join/stitch path, where the actual
 //! `report_malformed_records` call site lives. A unit test that calls
 //! `report_malformed_records` itself, on a `with_chunks_counted` return
 //! value, proves the flag is computed correctly but not that anything wires
@@ -46,6 +47,38 @@ fn capture(message: &str) {
 
 fn drain() -> Vec<String> {
     std::mem::take(&mut *REPORTS.lock().unwrap())
+}
+
+/// Worker count for the over-threshold legs. `native::build` splits a file
+/// over `PARALLEL_MIN_BYTES` into `min(current_num_threads, len / 2 MiB)`
+/// chunks, so on a one-thread pool (a one-CPU runner, or
+/// `RAYON_NUM_THREADS=1`) it takes the serial `build_entity_index` shortcut
+/// and the stitched report these legs exist for never runs. Two workers give
+/// two chunks on every host.
+const WORKERS: usize = 2;
+
+/// Run `f` on a dedicated [`WORKERS`]-thread pool, so
+/// `rayon::current_num_threads()` inside it is [`WORKERS`] whatever the host.
+fn on_two_workers<R: Send>(f: impl FnOnce() -> R + Send) -> R {
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(WORKERS)
+        .build()
+        .expect("a two-thread rayon pool")
+        .install(f)
+}
+
+/// The byte span of the one long quoted value
+/// [`clean_file_with_oversized_shaped_string`] writes.
+fn quoted_value_span(content: &str) -> std::ops::Range<usize> {
+    let open = content
+        .find("=IFCWALL('#4294967297")
+        .expect("the quoted value")
+        + "=IFCWALL('".len();
+    let close = content[open..]
+        .find("',$")
+        .expect("the quoted value closes")
+        + open;
+    open..close
 }
 
 /// `#4294967297` is `u32::MAX + 2`: a regression that wraps yields `1`, which
@@ -257,19 +290,29 @@ fn parallel_index_and_processor_scan_report_the_refusal() {
     );
 
     // ── The false alarm, through the public entry point ──
-    // Over `PARALLEL_MIN_BYTES` (8 MB) so the fan-out is real, with a quoted
-    // value long enough to swallow a chunk boundary. How MANY chunks rayon
-    // picks depends on the host's core count, so the deterministic sweep over
-    // forced boundary positions lives in `parallel_scan.rs`'s own tests; this
-    // leg proves the public path is wired to the attributed count.
-    let (big, _) = clean_file_with_oversized_shaped_string(120_000, 90_000);
+    // Over `PARALLEL_MIN_BYTES` (8 MB) and on WORKERS threads, so the fan-out
+    // is real: two chunks, split at `len / 2` (`native::range_end`). The
+    // fixture puts that split INSIDE the quoted value, so the second chunk
+    // starts mid-string and speculatively refuses the `#4294967297=` text in
+    // it; only the stitch can tell the report those refusals are not real.
+    // The sweep over many forced boundary positions lives in
+    // `parallel_scan.rs`'s own tests; this leg proves the public path is
+    // wired to the attributed count.
+    let (big, _) = clean_file_with_oversized_shaped_string(60_000, 150_000);
     assert!(
         big.len() > 8 * 1024 * 1024,
         "fixture must clear PARALLEL_MIN_BYTES, got {} bytes",
         big.len()
     );
-    let index = ifc_lite_processing::build_entity_index_parallel(&big);
-    assert!(index.len() > 100_000, "the clean file must load in full");
+    let split = big.len() / WORKERS;
+    assert!(
+        quoted_value_span(&big).contains(&split),
+        "the two-chunk split at byte {split} must fall inside the quoted value {:?}, \
+         or this leg cannot tell the stitched count from the raw per-shard one",
+        quoted_value_span(&big)
+    );
+    let index = on_two_workers(|| ifc_lite_processing::build_entity_index_parallel(&big));
+    assert!(index.len() > 60_000, "the clean file must load in full");
     assert_eq!(
         drain(),
         Vec::<String>::new(),
@@ -283,8 +326,8 @@ fn parallel_index_and_processor_scan_report_the_refusal() {
     let mut big_with_real = big.clone();
     let end_of_data = big_with_real.rfind("ENDSEC;").expect("fixture ends with ENDSEC");
     big_with_real.insert_str(end_of_data, "#4294967297=IFCWALL('over',$,$,$,$,$,$,$);\n");
-    let index = ifc_lite_processing::build_entity_index_parallel(&big_with_real);
-    assert!(index.len() > 100_000);
+    let index = on_two_workers(|| ifc_lite_processing::build_entity_index_parallel(&big_with_real));
+    assert!(index.len() > 60_000);
     let reports = drain();
     assert_eq!(
         reports.len(),
@@ -298,9 +341,10 @@ fn parallel_index_and_processor_scan_report_the_refusal() {
     );
 
     // ── The malformed-record stop (#3695), through the parallel path ──
-    // Over PARALLEL_MIN_BYTES so `native::build` actually forks/joins and
-    // stitches the chunks, rather than taking the `n <= 1` serial shortcut
-    // (which shares the sink but not `native::build`'s own report call).
+    // Over PARALLEL_MIN_BYTES and on WORKERS threads so `native::build`
+    // actually forks/joins and stitches the chunks, rather than taking the
+    // `n <= 1` serial shortcut (which shares the sink but not
+    // `native::build`'s own report call).
     // This is the only test in the workspace that drives
     // `report_malformed_records` THROUGH `native.rs`'s call site rather than
     // calling it directly: deleting that line must turn this assertion red.
@@ -311,7 +355,7 @@ fn parallel_index_and_processor_scan_report_the_refusal() {
         "fixture must clear PARALLEL_MIN_BYTES, got {} bytes",
         malformed_big.len()
     );
-    let index = ifc_lite_processing::build_entity_index_parallel(&malformed_big);
+    let index = on_two_workers(|| ifc_lite_processing::build_entity_index_parallel(&malformed_big));
     assert!(
         index.contains_key(&last_good_id),
         "the record before the malformed one must survive"

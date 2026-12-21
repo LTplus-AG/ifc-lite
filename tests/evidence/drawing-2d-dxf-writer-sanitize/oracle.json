@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Skipping R12 symbol-name sanitization and 31-char truncation fails sanitizeDxfLayerName tests in writer.test.ts.",
-  "key": "packages/drawing-2d/src/dxf/writer-sanitize.ts",
-  "mutation": "tests/evidence/drawing-2d-dxf-writer-sanitize/skip-layer-sanitize.oracle.patch",
-  "test": "packages/drawing-2d/src/dxf/writer.test.ts"
-}

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Independent authored expectations from the canonical analytic source walk.
-use super::math::{extend_bbox, transform};
-use ifc_lite_geometry::analytic::{AnalyticCurveSegment, AnalyticStatus};
+use super::math::{extend_bbox, transform, IDENTITY};
+use ifc_lite_geometry::analytic::{AnalyticCurveSegment, AnalyticExtrusion, AnalyticStatus};
 use ifc_lite_processing::{extrusion_nominal_quantities, AnalyticQuantitySources};
 
 pub fn expected(
@@ -38,29 +38,33 @@ pub fn expected(
             - frame[4] * (frame[1] * frame[10] - frame[9] * frame[2])
             + frame[8] * (frame[1] * frame[6] - frame[5] * frame[2]);
         volume += extrusion_nominal_quantities(source)?.nominal_volume * det.abs();
-        let profile = source.profile.as_ref()?;
-        let identity = [
-            1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1.,
-        ];
-        let solid = source.position_matrix.as_ref().unwrap_or(&identity);
-        let profile_frame = profile.profile_position.as_ref().unwrap_or(&identity);
-        let depth = source.depth?;
-        let axis = source.axis_unit_vector?;
-        for segment in profile.loops.iter().flat_map(|b| &b.segments) {
-            let AnalyticCurveSegment::Line { start, end } = segment else {
-                bbox = None;
-                break;
-            };
-            for point in [*start, *end] {
-                let p = transform(profile_frame, point);
-                for z in [0., depth] {
-                    let p = std::array::from_fn(|i| p[i] + z * axis[i]);
-                    if let Some(bounds) = &mut bbox {
-                        extend_bbox(bounds, transform(&frame, transform(solid, p)));
-                    }
-                }
-            }
+        match solid_vertices(source) {
+            Some(vertices) => if let Some(bounds) = &mut bbox {
+                for p in vertices { extend_bbox(bounds, transform(&frame, p)); }
+            },
+            None => bbox = None,
         }
     }
     Some((volume, bbox))
+}
+
+/// Both caps' vertices of a linear-profile extrusion, in its definition's frame: they bound
+/// the solid under any affine map. `None` for an arc (no vertex bound) or a missing input.
+pub(super) fn solid_vertices(source: &AnalyticExtrusion) -> Option<Vec<[f64; 3]>> {
+    let profile = source.profile.as_ref()?;
+    let solid = source.position_matrix.as_ref().unwrap_or(&IDENTITY);
+    let profile_frame = profile.profile_position.as_ref().unwrap_or(&IDENTITY);
+    let axis = source.axis_unit_vector?;
+    let depth = source.depth?;
+    let mut vertices = Vec::new();
+    for segment in profile.loops.iter().flat_map(|boundary| &boundary.segments) {
+        let AnalyticCurveSegment::Line { start, end } = segment else { return None; };
+        for point in [*start, *end] {
+            let p = transform(profile_frame, point);
+            for height in [0., depth] {
+                vertices.push(transform(solid, std::array::from_fn(|i| p[i] + height * axis[i])));
+            }
+        }
+    }
+    Some(vertices)
 }

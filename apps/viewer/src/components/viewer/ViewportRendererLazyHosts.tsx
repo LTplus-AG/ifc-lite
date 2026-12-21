@@ -5,7 +5,9 @@
 /** Lazy latched hosts for optional viewport renderer hooks. */
 
 import { Suspense, type ComponentProps } from 'react';
+import { SolarChunkBoundary } from './SolarChunkBoundary';
 import { lazyChunk } from '@/lib/lazy-chunk';
+import { useAnalysisHost } from '@/lib/solar-analysis/host';
 import { useLatch } from '@/lib/use-latch';
 import { useViewerStore } from '@/store';
 import type { CentrelineOverlayActive as CentrelineActive } from './CentrelineOverlayActive';
@@ -33,8 +35,9 @@ export function DxfUnderlay3DHost(props: ComponentProps<typeof Dxf3DActive>) {
   return activated ? <Suspense fallback={null}><DxfUnderlay3DActive {...props} /></Suspense> : null;
 }
 export function SolarStudyHost(props: ComponentProps<typeof SolarActive>) {
-  const activated = useLatch(useViewerStore((s) => s.solarEnabled));
-  return activated ? <Suspense fallback={null}><SolarStudyActive {...props} /></Suspense> : null;
+  const requested = useAnalysisHost(s => s.requested);
+  const activated = useLatch(useViewerStore((s) => s.solarEnabled) || requested);
+  return activated ? <SolarChunkBoundary><SolarStudyActive {...props} /></SolarChunkBoundary> : null;
 }
 export function ViewportModelOverlaysHost(props: ComponentProps<typeof ModelOverlaysActive>) {
   const activated = useLatch(useViewerStore((s) => s.models.size > 0 || s.ifcDataStore !== null));

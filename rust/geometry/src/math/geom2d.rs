@@ -20,7 +20,7 @@
 
 /// Below this |cross| two lines are treated as parallel (the `space_dcel`
 /// tolerance the function was written against).
-const PARALLEL_EPS: f64 = 1e-9;
+pub(crate) const PARALLEL_EPS: f64 = 1e-9;
 
 /// Intersection of the two infinite lines through `a1→b1` and `a2→b2`.
 /// `None` when (near-)parallel.

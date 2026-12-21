@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { useViewerStore } from '@/store';
+import { Checkbox } from '@/components/ui/checkbox';
 import { useTranslation } from '@/i18n';
 import { FilterGroupEditor } from './FilterGroupEditor';
 
@@ -14,8 +15,8 @@ export function IDSTargetFilter({ modelId }: { modelId?: string }) {
   const models = useViewerStore(state => state.models);
   return <section className="border-b p-3 space-y-2 text-xs" aria-label={t('idsPanel.targetFilter.title')}>
     <label className="flex items-center gap-2">
-      <input type="checkbox" checked={filter !== null} disabled={loading}
-        onChange={event => setFilter(() => event.target.checked ? { groups: [{ rules: [], combinator: 'AND' }], activeGroup: 0 } : null)} />
+      <Checkbox checked={filter !== null} disabled={loading}
+        onCheckedChange={checked => setFilter(() => checked ? { groups: [{ rules: [], combinator: 'AND' }], activeGroup: 0 } : null)} />
       {t('idsPanel.targetFilter.enabled')}
     </label>
     <p className="text-muted-foreground">{t(filter ? 'idsPanel.targetFilter.nextRun' : 'idsPanel.targetFilter.wholeModel')}</p>

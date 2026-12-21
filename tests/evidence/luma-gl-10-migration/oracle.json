@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "Migrating from @luma.gl/{webgpu,splats} 9.4.2 to @luma.gl/{core,engine} 10.0.6 removes the v9 packages from node_modules so blunt revert fails module load; mutate sortMetricFor in gaussian-luma-backend.ts to prove the Gaussian tests observe the production backend on luma.gl 10 (#14155).",
+  "key": "patches/@luma.gl__engine@10.0.6.patch",
+  "mutation": "tests/evidence/luma-gl-10-migration/sort-metric.oracle.patch",
+  "test": "packages/renderer/src/gaussian-sort-metric.test.ts"
+}

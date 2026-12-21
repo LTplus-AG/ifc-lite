@@ -21,13 +21,16 @@
 //! renamed `Description` to `Specification` there — see `attrs.rs`'s tests)
 //! is handled the same way a same-order schema is.
 
+use std::collections::hash_map::Entry;
+use std::collections::HashMap;
+
 use ifc_lite_core::SchemaFamily;
 
 use crate::step_ids::IdAllocator;
 
 use super::attrs::attribute_index;
 use super::index::FileIndex;
-use super::props_lookup::{container_names, leaf_is_shared, list_attr, pset_owners, pset_reaches_only, set_members};
+use super::props_lookup::{container_names, find_set, leaf_is_shared, list_attr, pset_owners, pset_reaches_only, set_members};
 use super::props_synth;
 use super::attribution::{Settles, Taken};
 use super::props_target::{ResolvedWrite, WriteTarget};
@@ -49,8 +52,8 @@ pub(crate) enum PropOutcome {
     /// A new value record folded into an existing, unshared set. The member
     /// is named (`(set, member-list attribute index, new value)`) rather than
     /// rendered into the list here, so every change the plan makes to that
-    /// list lands in one rewrite.
-    Fold { new_records: Vec<(u32, String)>, append: (u32, usize, u32) },
+    /// list lands in one rewrite. `prop` is the property's name.
+    Fold { new_records: Vec<(u32, String)>, append: (u32, usize, u32), prop: String },
     /// A shared occurrence set: clone it (only the one diverging member is a
     /// new record; every other member id is reused, still shared, unedited),
     /// and relate the clone to this object with a new relationship. No other
@@ -102,9 +105,9 @@ fn in_place_value(family: Option<SchemaFamily>, write: &PropWrite) -> String {
     }
 }
 
-/// Refuse replacing value record `old` with a copy of another kind: an
-/// enumerated, list or bounded value is not rewritten as a single value, as
-/// an in-place edit refuses too.
+/// Refuse replacing value record `old`, in place or by a copy, with one of
+/// another kind: an enumerated, list or bounded value is not rewritten as a
+/// single value, nor a quantity as one of another measure.
 fn other_kind(index: &FileIndex, write: &PropWrite, old: u32) -> Result<(), String> {
     let (Some(old_type), Ok(new_type)) = (index.type_of(old), props_synth::value_entity(write)) else { return Ok(()) };
     if old_type == new_type {
@@ -115,19 +118,12 @@ fn other_kind(index: &FileIndex, write: &PropWrite, old: u32) -> Result<(), Stri
 }
 
 /// The slot edits that overwrite an existing, unshared value record: its
-/// value, and its unit when the caller named one.
-/// Refused when the record has no such value slot (an enumerated, list or
-/// bounded property value), rather than reporting a write that changed
-/// nothing.
-fn in_place_edits(target: &WriteTarget<'_>, member_id: u32, write: &PropWrite) -> Result<Vec<(u32, usize, String)>, String> {
-    let (index, schema) = (target.index, target.schema);
+/// value, and its unit when the write sets one ([`ResolvedWrite::unit`]). [`other_kind`] has already
+/// matched the record's kind to the write; a value slot the schema still
+/// lacks is refused rather than reported as a write that changed nothing.
+fn in_place_edits(target: &WriteTarget<'_>, member_id: u32, resolved: &ResolvedWrite<'_>) -> Result<Vec<(u32, usize, String)>, String> {
+    let (index, schema, write) = (target.index, target.schema, resolved.write);
     let value_type = index.type_of(member_id).unwrap_or_default();
-    if write.kind == PsetKind::Quantity {
-        let wanted = props_synth::value_entity(write)?;
-        if wanted != value_type {
-            return Err(format!("existing quantity #{member_id} is {value_type}, but the write's measure makes it {wanted}"));
-        }
-    }
     let value_slot = match write.kind {
         PsetKind::Property => "NominalValue",
         PsetKind::Quantity => props_synth::value_slot_name(&value_type),
@@ -135,9 +131,9 @@ fn in_place_edits(target: &WriteTarget<'_>, member_id: u32, write: &PropWrite) -
     let i = attribute_index(schema, &value_type, value_slot)
         .ok_or_else(|| format!("existing value #{member_id} is {value_type}, which has no {value_slot} to write"))?;
     let mut edits = vec![(member_id, i, in_place_value(target.family, write))];
-    if let Some(unit) = &write.unit {
+    if let Some(unit) = resolved.unit(target) {
         if let Some(i) = attribute_index(schema, &value_type, "Unit") {
-            edits.push((member_id, i, unit.clone()));
+            edits.push((member_id, i, unit.to_string()));
         }
     }
     Ok(edits)
@@ -148,7 +144,7 @@ fn in_place_edits(target: &WriteTarget<'_>, member_id: u32, write: &PropWrite) -
 #[derive(Debug, Default)]
 pub(crate) struct SetWrites<'w> {
     pub(crate) outcomes: Vec<PropOutcome>,
-    pub(crate) refused: Vec<(&'w PropWrite, String)>,
+    pub(crate) refused: Vec<(ResolvedWrite<'w>, String)>,
     /// The owner history a written set and relationship took, for the
     /// caller to commit.
     pub(crate) history: Option<Settles>,
@@ -192,9 +188,10 @@ pub(crate) fn resolve_prop_write(
 /// with none, one `pset`, `kind` and `scope`) against `target` together, so
 /// the set is cloned, folded into or created once with all of them, rather
 /// than once per write with each result missing the others. A later write
-/// with the same [`ResolvedWrite::dedupe_key`] wins. `history` takes the
-/// owner history a new set and relationship name, only when one is written;
-/// the written set carries the records it brings, and
+/// with the same [`ResolvedWrite::dedupe_key`] wins, and the write it
+/// displaces shares its fate: refused with it, or landed with it. `history`
+/// takes the owner history a new set and relationship name, only when one is
+/// written; the written set carries the records it brings, and
 /// [`SetWrites::history`] what the caller commits.
 pub(crate) fn resolve_set_writes<'w>(
     target: &WriteTarget<'_>,
@@ -202,26 +199,60 @@ pub(crate) fn resolve_set_writes<'w>(
     ids: &mut IdAllocator,
     history: &dyn Fn(&mut IdAllocator) -> Option<Taken>,
 ) -> SetWrites<'w> {
-    let (index, schema, object_id) = (target.index, target.schema, target.object_id);
     let mut result = SetWrites::default();
-    // Last write per record it reaches, in the order first reached.
+    // Last valid write per record it reaches, in the order first reached: a
+    // write refused for its value, or for the kind of record it would
+    // replace, does not displace an earlier one.
+    // A later write naming no unit keeps the unit the write it displaces
+    // set, as resolving the two one after the other would.
     let mut group: Vec<ResolvedWrite<'w>> = Vec::new();
+    let mut slots: HashMap<(Option<u32>, Option<&'w str>), usize> = HashMap::new();
+    let mut displaced: Vec<(ResolvedWrite<'w>, usize)> = Vec::new();
     for &write in writes {
-        match group.iter_mut().find(|w| w.dedupe_key() == write.dedupe_key()) {
-            Some(slot) => *slot = write,
-            None => group.push(write),
+        let valid = props_synth::check_value(target.family, write.write)
+            .and_then(|_| write.record.map_or(Ok(()), |old| other_kind(target.index, write.write, old)));
+        if let Err(reason) = valid {
+            result.refused.push((write, reason));
+            continue;
+        }
+        match slots.entry(write.dedupe_key()) {
+            Entry::Occupied(slot) => {
+                let earlier = group[*slot.get()];
+                group[*slot.get()] = ResolvedWrite { inherited_unit: earlier.unit(target).or(write.inherited_unit), ..write };
+                displaced.push((earlier, *slot.get()));
+            }
+            Entry::Vacant(slot) => {
+                slot.insert(group.len());
+                group.push(write);
+            }
         }
     }
-    group.retain(|w| match props_synth::check_value(target.family, w.write) {
-        Ok(_) => true,
-        Err(reason) => {
-            result.refused.push((w.write, reason));
-            false
+    write_group(target, &group, ids, history, &mut result);
+    if displaced.is_empty() {
+        return result;
+    }
+    let refused: HashMap<*const PropWrite, String> = result.refused.iter().map(|(w, reason)| (std::ptr::from_ref(w.write), reason.clone())).collect();
+    for (write, slot) in displaced {
+        if let Some(reason) = refused.get(&std::ptr::from_ref(group[slot].write)) {
+            result.refused.push((write, reason.clone()));
         }
-    });
-    let Some(first) = group.first().copied() else { return result };
+    }
+    result
+}
+
+/// Write `group`, one valid write per record or new member, to the set its
+/// first write resolved to.
+fn write_group<'w>(
+    target: &WriteTarget<'_>,
+    group: &[ResolvedWrite<'w>],
+    ids: &mut IdAllocator,
+    history: &dyn Fn(&mut IdAllocator) -> Option<Taken>,
+    result: &mut SetWrites<'w>,
+) {
+    let (index, schema, object_id) = (target.index, target.schema, target.object_id);
+    let Some(first) = group.first().copied() else { return };
     let refuse_all = |result: &mut SetWrites<'w>, reason: &str| {
-        result.refused.extend(group.iter().map(|w| (w.write, reason.to_string())));
+        result.refused.extend(group.iter().map(|&w| (w, reason.to_string())));
     };
     let (container_type, member_attr) = container_names(first.write.kind);
     let set = first.set.and_then(|set| Some((set, set_members(index, schema, set, first.write.kind)?)));
@@ -238,8 +269,8 @@ pub(crate) fn resolve_set_writes<'w>(
             // editing it in place would change every occurrence of the type.
             let shared = rel_fanout > 1 || pset_owners(index, schema, pset_id).len() > 1;
             if !shared {
-                write_unshared_set(target, &group, (pset_id, member_idx), ids, &mut result);
-                return result;
+                write_unshared_set(target, group, (pset_id, member_idx), ids, result);
+                return;
             }
 
             // Shared: an occurrence-level set with more than one occurrence
@@ -252,55 +283,28 @@ pub(crate) fn resolve_set_writes<'w>(
             // this object is detached from the OLD relationship rather than
             // left pointing at both.
             let Some(owning_rel) = owning_rel else {
-                refuse_all(&mut result, "shared occurrence set has no owning IfcRelDefinesByProperties to detach from");
-                return result;
+                refuse_all(result, "shared occurrence set has no owning IfcRelDefinesByProperties to detach from");
+                return;
             };
-            let replaced: Vec<Option<u32>> = group.iter().map(|w| w.record).collect();
-            // A copy replaces a member only with one of its own kind, as an
-            // in-place edit would refuse to rewrite an enumerated, list or
-            // bounded value.
-            let mismatch = group.iter().find_map(|w| other_kind(index, w.write, w.record?).err());
-            if let Some(reason) = mismatch {
-                refuse_all(&mut result, &reason);
-                return result;
-            }
-            let writes: Vec<_> = group.iter().map(|w| w.for_new_record(target)).collect();
-            let writes: Vec<&PropWrite> = writes.iter().map(|w| &**w).collect();
-            let taken = history(ids);
-            let written = props_synth::copy_on_write_occurrence_set(
-                schema,
-                container_type,
-                member_attr,
-                object_id,
-                &writes,
-                ids,
-                taken.as_ref().map(|t| t.settles.id),
-                &members,
-                &replaced,
-                owning_rel,
-            );
-            match written {
-                Ok(outcome) => result.push_with_history(outcome, taken),
-                Err(reason) => refuse_all(&mut result, &reason),
-            }
+            clone_shared_set(target, group, (owning_rel, &members), ids, history, result);
         }
         // 2. A set the related type lists: only for PropScope::Type writes.
         // An occurrence write NEVER edits the type; it appends an
         // occurrence-only override below.
         (PropScope::Type, set) => {
             let Some(type_id) = target.sets.type_id else {
-                refuse_all(&mut result, "object has no related type to patch");
-                return result;
+                refuse_all(result, "object has no related type to patch");
+                return;
             };
             match set {
                 // A set another type lists, or that a relationship relates to
                 // anything but this type, is not the type's alone: editing it
                 // would reach those objects too.
                 Some((pset_id, (member_idx, _))) if pset_reaches_only(index, schema, pset_id, type_id) => {
-                    write_unshared_set(target, &group, (pset_id, member_idx), ids, &mut result);
+                    write_unshared_set(target, group, (pset_id, member_idx), ids, result);
                 }
-                Some(_) => refuse_all(&mut result, "type-scoped property write would need to touch a set shared with another type or object; refusing"),
-                None => refuse_all(&mut result, "the related type has no set of this name; a type-scoped write never creates one"),
+                Some(_) => refuse_all(result, "type-scoped property write would need to touch a set shared with another type or object; refusing"),
+                None => refuse_all(result, "the related type has no set of this name; a type-scoped write never creates one"),
             }
         }
         // 3. No set of this name on the object: append a brand-new
@@ -314,11 +318,52 @@ pub(crate) fn resolve_set_writes<'w>(
             let taken = history(ids);
             match props_synth::append_new_occurrence_set(schema, container_type, member_attr, object_id, &inherited, ids, taken.as_ref().map(|t| t.settles.id)) {
                 Ok(outcome) => result.push_with_history(outcome, taken),
-                Err(reason) => refuse_all(&mut result, &reason),
+                Err(reason) => refuse_all(result, &reason),
             }
         }
     }
-    result
+}
+
+/// Every write of `group` into a shared occurrence set (`members`, attached
+/// through `owning_rel`), written as one clone for this object alone. Each
+/// write already replaces a member only with one of its own kind (see
+/// [`resolve_set_writes`]). The clone leaves out a member the plan deletes
+/// (unless a write replaces it), as the deletes strip it from the set the
+/// clone copies.
+fn clone_shared_set<'w>(
+    target: &WriteTarget<'_>,
+    group: &[ResolvedWrite<'w>],
+    (owning_rel, members): (u32, &[Option<u32>]),
+    ids: &mut IdAllocator,
+    history: &dyn Fn(&mut IdAllocator) -> Option<Taken>,
+    result: &mut SetWrites<'w>,
+) {
+    let Some(first) = group.first() else { return };
+    let replaced: Vec<Option<u32>> = group.iter().map(|w| w.record).collect();
+    let own = target.sets.own.iter().map(|(_, set)| set);
+    let by_name = find_set(target.index, target.schema, own, first.write.kind, &first.write.pset, None).map(|(set, ..)| set) == first.set;
+    let members: Vec<Option<u32>> = members.iter().map(|m| m.filter(|&m| !target.lost(m) || replaced.contains(&Some(m)))).collect();
+    let (container_type, member_attr) = container_names(first.write.kind);
+    let writes: Vec<_> = group.iter().map(|w| w.for_new_record(target)).collect();
+    let writes: Vec<&PropWrite> = writes.iter().map(|w| &**w).collect();
+    let taken = history(ids);
+    let owner_history = taken.as_ref().map(|t| t.settles.id);
+    let written = props_synth::copy_on_write_occurrence_set(
+        target.schema,
+        container_type,
+        member_attr,
+        target.object_id,
+        &writes,
+        ids,
+        owner_history,
+        &members,
+        &replaced,
+        (owning_rel, by_name),
+    );
+    match written {
+        Ok(outcome) => result.push_with_history(outcome, taken),
+        Err(reason) => result.refused.extend(group.iter().map(|&w| (w, reason.clone()))),
+    }
 }
 
 /// Every write of `group` into an existing set nothing else shares: an
@@ -333,19 +378,16 @@ fn write_unshared_set<'w>(
 ) {
     let (index, schema) = (target.index, target.schema);
     for resolved in group {
-        let write = resolved.write;
-        let (container_type, _) = container_names(write.kind);
         let outcome = match resolved.record {
-            Some(member_id) if leaf_is_shared(index, container_type, member_idx, member_id, pset_id) => {
-                let write = resolved.for_new_record(target);
-                other_kind(index, &write, member_id).and_then(|()| props_synth::leaf_copy_on_write(schema, &write, ids, pset_id, member_idx, member_id))
+            Some(member_id) if leaf_is_shared(index, schema, member_id, pset_id, |r| target.removed(r)) => {
+                props_synth::leaf_copy_on_write(schema, &resolved.for_new_record(target), ids, pset_id, member_idx, member_id)
             }
-            Some(member_id) => in_place_edits(target, member_id, write).map(PropOutcome::InPlace),
+            Some(member_id) => in_place_edits(target, member_id, resolved).map(PropOutcome::InPlace),
             None => props_synth::fold_new_value(schema, &resolved.for_new_record(target), ids, pset_id, member_idx),
         };
         match outcome {
             Ok(outcome) => result.outcomes.push(outcome),
-            Err(reason) => result.refused.push((write, reason)),
+            Err(reason) => result.refused.push((*resolved, reason)),
         }
     }
 }

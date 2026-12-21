@@ -26,10 +26,38 @@ updates:
     # on a minor bump (#10616).
     versioning-strategy: increase-if-necessary
     groups:
+      # The @a2ui packages move together, by hand. Each pinned version carries
+      # a local patch (patches/@a2ui__web_core@0.18.0.patch and its agent and
+      # react siblings), so a bump stops the patch applying until it is rebased.
+      # Bumped alone inside the minor group, web_core 0.17.0 broke packages/a2ui
+      # with 29 type errors and failed the whole group (#13684). Their own group
+      # keeps that failure out of everyone else's updates.
+      a2ui:
+        patterns:
+          - "@a2ui/*"
+      # 3DconnexionJS is 0.x, so a minor bump may break its API. The viewer
+      # types it by hand (apps/viewer/src/lib/spacemouse-driver/sdk.d.ts) and
+      # CI cannot run it without the 3DxWare driver. A bump is checked on a
+      # SpaceMouse in its own PR, not passed through inside the minor group.
+      spacemouse:
+        patterns:
+          - "@3dconnexion/*"
+      # @luma.gl packages share internals and must resolve to one version:
+      # bumped one at a time inside the minor group, core moved ahead of
+      # engine and the build saw two @luma.gl/core copies (#14270).
+      # @luma.gl/engine carries a local patch (patches/@luma.gl__engine@10.0.6.patch),
+      # so keeping them in their own group isolates lockstep bumps and patch rebases.
+      luma-gl:
+        patterns:
+          - "@luma.gl/*"
       npm-minor-and-patch:
         update-types:
           - minor
           - patch
+        exclude-patterns:
+          - "@a2ui/*"
+          - "@3dconnexion/*"
+          - "@luma.gl/*"
     # NOTE: `ignore` blocks BOTH version-update PRs and Dependabot
     # security-update PRs for the matched scope. Only ignore here when
     # the CVE-coverage cost is worth the noise reduction.
@@ -65,6 +93,11 @@ updates:
       # (HelpHint popovers, IconButton aria-describedby). Upgrade the whole
       # family together, with the popover patch rebased, in a hand-made PR.
       - dependency-name: "@radix-ui/*"
+      # rhino3dm 9 generates its bindings from RhinoCommon and changes the API
+      # throughout (~80 call sites); 9.2 also truncates emoji/rare-CJK strings.
+      # Migrate to 9.3+ in one hand-made PR (#14156).
+      - dependency-name: "rhino3dm"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: cargo
     directory: /
@@ -72,6 +105,13 @@ updates:
       interval: weekly
     open-pull-requests-limit: 10
     groups:
+      # wasm-encoder re-exports wasmparser types (its `wasmparser` feature), so
+      # the semantic wasm meter (rust/semantic-wasm, meter-cli) builds only with
+      # matching versions. Separate PRs for each could never pass (#13514, #13515).
+      wasm-tools:
+        patterns:
+          - "wasmparser"
+          - "wasm-encoder"
       cargo-minor-and-patch:
         update-types:
           - minor

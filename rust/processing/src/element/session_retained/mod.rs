@@ -138,8 +138,7 @@ impl<R: NumericalReceipt> RuntimeProductExecution<'_, R> {
         }
         self.owner.validate(decoder, router).map_err(protocol)
     }
-    // Refs #7955: D's whole-model driver consumes this executor entry.
-    #[cfg_attr(not(test), allow(dead_code))]
+    // Refs #7955: the whole-model driver (`drive::drive`) consumes this executor entry.
     fn issue_next(&mut self, decoder: &mut EntityDecoder, router: &GeometryRouter,
         worker: &impl RetainedRuntime<Receipt = R>) -> Result<Option<RuntimeIssued<R>>, RetainedExecutionError> {
         let result = self.issue_next_checked(decoder, router, worker);

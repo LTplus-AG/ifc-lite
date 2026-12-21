@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "New @ifc-lite/lca package: a full revert removes the module the tests import, so this mutation drops elements without a material association to prove volumes.test.ts keeps them visible as gaps.",
-  "key": "packages/lca/src/volumes.ts",
-  "mutation": "tests/evidence/lca-volumes-no-material/behaviour.oracle.patch",
-  "test": "packages/lca/test/volumes.test.ts"
-}

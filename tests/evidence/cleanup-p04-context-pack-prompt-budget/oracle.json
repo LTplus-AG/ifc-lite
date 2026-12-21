@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Moving the prompt budget into scripts/review/lib/prompt-budget.mjs must keep promptEnvelopeBytes charging every kept file's header and roster row as buildPrompt renders them; an uncharged structure term is how a 600-file diff was declared to fit and then assembled 8,476 bytes over the ceiling.",
-  "key": "scripts/review/lib/prompt-budget.mjs",
-  "mutation": "tests/evidence/cleanup-p04-context-pack-prompt-budget/kept-rows-charged-as-rendered.oracle.patch",
-  "test": "scripts/review/lib/prompt-budget.test.mjs"
-}

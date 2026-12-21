@@ -728,6 +728,15 @@ describe('planSpatialRelations: a record it cannot scan, or cannot read as six a
     );
   };
 
+  it.each(['()', '( /* empty */ )'])('drops empty spatial lists %s with a retained parent (#14410)', (list) => {
+    for (const type of ['IFCRELAGGREGATES', 'IFCRELNESTS', 'IFCRELCONTAINEDINSPATIALSTRUCTURE']) {
+      const slots = type === 'IFCRELCONTAINEDINSPATIALSTRUCTURE' ? list + ',#1' : '#1,' + list;
+      const body = "'gid',$,$,$," + slots;
+      const inst = { id: 80, type, body, full: '#80=' + type + '(' + body + ');' };
+      expect(planSpatialRelations([inst], new Set([1])).add).toEqual([]);
+    }
+  });
+
   // The SET has to sit at `relatedIdx` (4) for this to reach the COUNT check at
   // all. With the SET anywhere else the shape check at `relationLine` rejects the
   // record first and the count check is never consulted, so the test passes with
@@ -1121,6 +1130,21 @@ END-ISO-10303-21;
     expect(out).toContain(`#109=IFCRELDEFINESBYPROPERTIES('0000000000000000000109',$,$,$,(#101),${relatingSlot});`);
     expectNoDanglingRefs(out);
   });
+
+  it.each(['(#101,)', '(#101,  )', '(#101,/* empty */)'])(
+    'drops incomplete RelatedObjects %s even with an independently selected target (#14410)',
+    (members) => {
+      const p = parseStep(MULTI_STOREY_ATTACHMENTS.replace('(#101,#104),#108);', `${members},#108);`));
+      for (const selected of [[101], [101, 108]]) {
+        const sub = buildSubset(new Set(selected), p);
+        expect(sub.keep.has(108)).toBe(selected.includes(108));
+        expect(sub.keep.has(109)).toBe(false);
+        const out = serializeSubset(sub, p);
+        expect(out).not.toContain('#109=');
+        expectNoDanglingRefs(out);
+      }
+    },
+  );
 
   it.each([
     ['two-arg typed select', 'IFCPROPERTYSETDEFINITIONSET((#108),#1081)'],

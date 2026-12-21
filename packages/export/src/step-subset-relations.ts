@@ -66,9 +66,8 @@
 
 import { stepStringLiteralEnd } from '@ifc-lite/encoding';
 import { skipStepComment, withoutComments } from './step-comment-skip.js';
-import { splitStepListBody, unwrapStepListSlot } from './step-argument-parser.js';
-import { slotRef } from './schema-converter-structural-source.js';
-import { ATTACHMENT_RELATIONS, parseRelatingRefs } from './step-subset-attachments.js';
+import { unwrapStepListSlot } from './step-argument-parser.js';
+import { ATTACHMENT_RELATIONS, parseRelatingRefs, parseRelationMembers } from './step-subset-attachments.js';
 
 /**
  * A selector that cannot be satisfied: `not-found` when it names nothing in the
@@ -215,14 +214,9 @@ function relationLine(
   // Comments around the member list and its references are trivia.
   const list = unwrapStepListSlot(args[relatedIdx]);
   if (list === null) return keepWhole(inst, keep);
-  const members = splitStepListBody(list.body);
-  const memberIds: number[] = [];
-  for (const member of members) {
-    const ref = slotRef(member);
-    // A member that is not a plain object reference is not something this
-    // rewrite understands; fall back rather than guess at it.
-    if (ref === null) return keepWhole(inst, keep);
-    memberIds.push(ref);
+  const memberIds = parseRelationMembers(list.body);
+  if (memberIds === null) {
+    return Object.hasOwn(ATTACHMENT_RELATIONS, inst.type) ? null : keepWhole(inst, keep);
   }
 
   // The relating parent/definition must be real, kept reference(s). The `every

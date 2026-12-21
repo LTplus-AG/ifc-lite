@@ -315,6 +315,7 @@ export class UnboundedSessionCoordinator {
     } catch (error) {
       if (this.signal.aborted) return;
       const err = error instanceof Error ? error : new Error(String(error));
+      if (this.subscribingWatch) throw err;
       this.dispose();
       session.callbacks.onError(err);
     }

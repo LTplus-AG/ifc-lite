@@ -1106,24 +1106,45 @@ it('retains warm preview across initial reconciliation and aborts before onReady
     assert.equal(warmReadyPreview, true, 'onReady must report hasPreview from active reconciled layer');
     okCoord.dispose();
 
-    // 2. Replacement GPU allocation failure during initial reconciliation must abort before onReady.
+    // 2. Replacement GPU allocation failure during initial reconciliation propagates the original
+    // error once through loadUnboundedIfc (never double-reported or masked as AbortError) and never publishes.
     const brokenDevice = { ...device1, createBuffer: () => { throw new Error('simulated GPU OOM'); } } as unknown as GPUDevice;
     const rBroken = makeStubRenderer(brokenDevice);
-    const rInit = makeStubRenderer(device1);
-    let readyCalls = 0;
-    const errors: string[] = [];
-    const failCoord = new UnboundedSessionCoordinator(
-      file, rInit.renderer, async () => rInit.renderer,
-      (listener) => { listener(rBroken.renderer); return () => {}; },
-    );
-    await assert.rejects(failCoord.start({
-      onAdmitted: () => {}, onProgress: () => {}, onIndexComplete: () => {}, onWarning: () => {},
-      onReady: () => { readyCalls++; },
-      onError: (err) => { errors.push(err.message); },
-    }), /AbortError|aborted/i);
-    assert.equal(readyCalls, 0, 'failed initial reconciliation must never invoke onReady with an ended dataStore');
-    assert.deepEqual(errors, ['simulated GPU OOM']);
-    assert.equal(rInit.layer(), null);
-    assert.equal(rBroken.layer(), null);
+    let swapToBroken = true;
+    const rInit = makeStubRenderer(device1, (next) => {
+      if (next && swapToBroken) {
+        swapToBroken = false;
+        setGlobalRendererRef({ current: rBroken.renderer });
+      }
+    }, { callbackBeforeInstall: true });
+    let publishCalls = 0;
+    const reportedErrors: string[] = [];
+    setGlobalRendererRef({ current: rInit.renderer });
+    useViewerStore.getState().clearAllModels();
+    try {
+      const controller = new AbortController();
+      await assert.rejects(loadUnboundedIfc({
+        file, modelId: 'warm-oom', signal: controller.signal, isCurrent: () => !controller.signal.aborted,
+        begin: () => {
+          useViewerStore.getState().upsertModel({
+            id: 'warm-oom', name: file.name, ifcDataStore: null, geometryResult: null,
+            visible: true, collapsed: false, schemaVersion: 'IFC4', loadedAt: 0, fileSize: file.size,
+            idOffset: 0, maxExpressId: 0xffffffff, loadState: 'streaming-geometry', isUnboundedStreaming: true,
+          });
+        },
+        publish: () => { publishCalls++; },
+        settle: () => {},
+        onError: (msg) => { reportedErrors.push(msg); },
+      }), /simulated GPU OOM/);
+      assert.equal(publishCalls, 0, 'failed initial reconciliation must never publish an ended dataStore');
+      assert.deepEqual(reportedErrors, [], 'startup failure must propagate via rejection only, never double-reporting through onError');
+      assert.equal(rInit.layer(), null);
+      assert.equal(rBroken.layer(), null);
+      const rLater = makeStubRenderer(device2);
+      setGlobalRendererRef({ current: rLater.renderer });
+      assert.equal(rLater.layer(), null, 'watcher subscription must be cleaned up when initial reconciliation throws');
+    } finally {
+      useViewerStore.getState().clearAllModels();
+    }
   });
 });

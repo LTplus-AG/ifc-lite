@@ -86,7 +86,12 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' |
         return current && current.getGPUDevice() && current.getPipeline() && isGlobalRendererConfigured(current) ? current : null;
       };
       const unsub = subscribeGlobalRenderer(() => onRendererChanged(read()));
-      onRendererChanged(read());
+      try {
+        onRendererChanged(read());
+      } catch (error) {
+        unsub();
+        throw error;
+      }
       return unsub;
     },
   );

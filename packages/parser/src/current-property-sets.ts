@@ -12,7 +12,6 @@ import { appendSetsFromSecondSource, setIdentityKey } from './property-set-merge
 import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
 import { getInheritanceChain } from './ifc-schema.js';
 import { PREDEFINED_PROPERTY_SET_CLASSES, isReadingPredefinedSetNames, readPredefinedPropertySetNames } from './predefined-property-set.js';
-import { resolveCurrentTypeIdForProperties } from './current-type-relationships.js';
 
 const MAX_PROPERTY_REFERENCES = 262_144;
 type Sets = TypePropertyInfo['properties'];
@@ -108,9 +107,8 @@ function baseSets(sets: Sets): PropertySet[] {
 /** Current assignment, raw HasPropertySets, and ordinary property edits share one read. */
 export function readTypeProperties(store: IfcDataStore, id: number, view: PropertyReadView): TypePropertyInfo | null {
   if (view.isDeleted(id)) return null;
-  // Share current-type-relationships effective ordering/index with live type quantities
-  // and host type-cache keys, including exceptional and refused-read cases.
-  const typeId = resolveCurrentTypeIdForProperties(store, id, view);
+  const relation = relations(store, view, id, 'IFCRELDEFINESBYTYPE', RelationshipType.DefinesByType)[0];
+  const typeId = relation === undefined ? null : propertyReference(propertyRecord(store, relation, view)?.attributes[5]);
   if (typeId === null) return null;
   const type = propertyRecord(store, typeId, view);
   if (!type || !getInheritanceChain(type.type).includes('IfcTypeObject')) return null;

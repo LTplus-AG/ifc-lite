@@ -3,10 +3,9 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { RelationshipType } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
-import { effectiveMetadataRecord, SOURCE_ONLY_VIEW, viewNewEntity, type MetadataReadView } from './effective-metadata-record.js';
+import { effectiveMetadataRecord, SOURCE_ONLY_VIEW, type MetadataReadView } from './effective-metadata-record.js';
 import { CurrentQuantityRefusal, MAX_RELATIONSHIPS, MAX_RELATION_REFERENCES, readRelation, type RelationRead, type CurrentTypeRelationships } from './current-type-relationships.js';
 import { selectionRelationshipIds } from './selection-relationship-ids.js';
-import { createTypeRelationshipComparator, sourceTypeUpper } from './current-type-assignment.js';
 import { selectionRelationshipEditIds } from './selection-relationship-edits.js';
 import { getInheritanceChain, normalizeIfcTypeName } from './ifc-schema.js';
 
@@ -21,32 +20,15 @@ export function directCurrentTypeRelationships(store: IfcDataStore, view: Metada
   const unverified = new Set(index.retryTypeRows);
   const typeMutations = view.getTypeMutations?.();
   const changed = new Set([...selectionRelationshipEditIds(store, view), ...(view.getTombstones?.() ?? []), ...(typeMutations?.keys() ?? [])]);
-  let created: ReadonlyArray<{ readonly expressId: number; readonly type: string }>;
-  let createdIds: { has(id: number): boolean };
-  if (view.readNewEntityKinds && view.hasNewEntity) {
-    const isCreated = (id: number) => view.hasNewEntity!(id);
-    const hasCreatedRetype = Boolean(typeMutations && [...typeMutations.keys()].some(isCreated));
-    if (!hasCreatedRetype) {
-      const byType = Array.from(view.readNewEntityKinds(types[0]));
-      const byProps = Array.from(view.readNewEntityKinds(types[1]));
-      created = byType.length > 0 && byProps.length > 0
-        ? Array.from(view.readNewEntityKinds())
-        : (byType.length > 0 ? byType : byProps);
-    } else {
-      created = Array.from(view.readNewEntityKinds());
-    }
-    createdIds = { has: isCreated };
-    for (const [targetId, rels] of index.exceptionalDefinitionTargets) {
-      if (isCreated(targetId)) for (const relationship of rels) changed.add(relationship);
-    }
-  } else {
-    created = view.getNewEntities();
-    createdIds = new Set(created.map(row => row.expressId));
-    for (const row of created) {
-      for (const relationship of index.exceptionalDefinitionTargets.get(row.expressId) ?? []) changed.add(relationship);
-    }
+  const created = view.getNewEntities();
+  const createdIds = new Set(created.map(row => row.expressId));
+  for (const row of created) {
+    for (const relationship of index.exceptionalDefinitionTargets.get(row.expressId) ?? []) changed.add(relationship);
   }
-  const sourceType = (id: number) => sourceTypeUpper(store, id);
+  const sourceType = (id: number) => {
+    // @raw-entity-enumeration-ok source class for one candidate edit, not a model enumeration
+    return (store.entityIndex.byId.get(id) ?? store.deferredEntityIndex?.get(id))?.type.toUpperCase();
+  };
   const definitionClasses = new Map<string, boolean>();
   const dependencies = new Set<number>();
   for (const id of changed) {
@@ -57,7 +39,7 @@ export function directCurrentTypeRelationships(store: IfcDataStore, view: Metada
       definition = getInheritanceChain(normalizeIfcTypeName(type)).includes('IfcPropertySetDefinition');
       definitionClasses.set(type, definition);
     }
-    const changedType = viewNewEntity(view, id)?.type ?? typeMutations?.get(id)?.newType;
+    const changedType = view.getNewEntity(id)?.type ?? typeMutations?.get(id)?.newType;
     const currentDefinition = changedType && getInheritanceChain(normalizeIfcTypeName(changedType)).includes('IfcPropertySetDefinition');
     if ((definition || currentDefinition) && (view.isDeleted(id) || changedType)) {
       const affectedRows = !definition && currentDefinition ? changed : dependencies;
@@ -76,7 +58,7 @@ export function directCurrentTypeRelationships(store: IfcDataStore, view: Metada
     const cached = reads.get(id);
     if (cached instanceof CurrentQuantityRefusal) throw cached;
     if (reads.has(id)) return cached!;
-    const type = typeMutations?.get(id)?.newType.toUpperCase() ?? viewNewEntity(view, id)?.type.toUpperCase() ?? sourceType(id);
+    const type = typeMutations?.get(id)?.newType.toUpperCase() ?? view.getNewEntity(id)?.type.toUpperCase() ?? sourceType(id);
     try {
       const value = !view.isDeleted(id) && type && types.includes(type) ? readRelation(store, id, view, sourceRecords.get(id)) : null;
       reads.set(id, value);
@@ -96,11 +78,18 @@ export function directCurrentTypeRelationships(store: IfcDataStore, view: Metada
     }
   };
   for (const row of created) if (types.includes(row.type.toUpperCase()) || typeMutations?.has(row.expressId)) changed.add(row.expressId);
-  const compare = createTypeRelationshipComparator(store, typeMutations, created, createdIds);
+  const retyped = new Map([...typeMutations?.keys() ?? []].map((id, i) => [id, i]));
+  const authored = new Map(created.map((row, i) => [row.expressId, i]));
+  const rank = (id: number) => createdIds.has(id) ? 3 : types.includes(sourceType(id) ?? '') ? types.indexOf(sourceType(id)!) : 2;
+  // @raw-entity-enumeration-ok source byte order ranks effective rows within their historical source bucket
+  const order = (id: number) => authored.get(id) ?? retyped.get(id) ?? store.entityIndex.byId.get(id)?.byteOffset ?? 0;
+  // @raw-entity-enumeration-ok source bucket order determines which malformed effective row supplies the refusal reason
+  const compare = (a: number, b: number) => rank(a) - rank(b) ||
+    (rank(a) < 2 ? (store.entityIndex.byId.get(a)?.byteOffset ?? 0) - (store.entityIndex.byId.get(b)?.byteOffset ?? 0) : order(a) - order(b));
   const affected = new Set([...unverified, ...changed, ...index.typeRefusals.keys()]);
   const contributions = [...affected].sort(compare).map(id => {
     const baseType = sourceType(id), base = baseType !== undefined && types.includes(baseType) && !createdIds.has(id);
-    const currentType = typeMutations?.get(id)?.newType.toUpperCase() ?? viewNewEntity(view, id)?.type.toUpperCase() ?? baseType;
+    const currentType = typeMutations?.get(id)?.newType.toUpperCase() ?? view.getNewEntity(id)?.type.toUpperCase() ?? baseType;
     const current = !view.isDeleted(id) && currentType !== undefined && types.includes(currentType);
     rows += Number(current) - Number(base);
     return { id, base, current };

@@ -11,7 +11,7 @@ import { effectiveMetadataRecord, hasViewAttributeValue, type MetadataReadView }
 import type { EffectiveEntityRecord } from './effective-entity-record.js';
 import { createScopedMetadataReader, isQuantityOrUnreadable, nativeChildRefs, warnTypeQuantityReadFailure } from './current-type-quantity-helpers.js';
 import { getInheritanceChain, getAttributeNamesForSchema, getAttributeTypeForSchema } from './ifc-schema.js';
-import { CurrentQuantityRefusal, currentTypeRelationships, refIds, type CurrentTypeRelationships } from './current-type-relationships.js';
+import { CurrentQuantityRefusal, refIds, resolveCurrentTypeRelationships, type CurrentTypeRelationships } from './current-type-relationships.js';
 import { QUANTITY_TYPE_MAP } from './columnar-parser-indexes.js';
 import { resolveUnitByRef, measureUnit, type UnitEntityReader } from './project-units.js';
 import { MAX_QUANTITY_REFERENCES, readQuantitySetRecord, type CollectedQuantity, type ComplexSource, type ComplexVisitor, type GroupReader, type QuantityEntityReader } from './quantity-collect.js';
@@ -50,14 +50,24 @@ interface CurrentInventory {
 }
 const inventories = new WeakMap<IfcDataStore, WeakMap<MetadataReadView, CurrentInventory>>();
 
+/** A model-wide refusal holds for the revision, so an element-by-element walk does not re-derive it. */
+function relationshipsOrRefusal(store: IfcDataStore, view: MetadataReadView): CurrentTypeRelationships {
+    try {
+        return resolveCurrentTypeRelationships(store, view);
+    } catch (error) {
+        if (!(error instanceof CurrentQuantityRefusal)) throw error;
+        const refuse = () => { throw error; };
+        return { typesOf: refuse, definitionsOf: refuse };
+    }
+}
+
 function inventory(store: IfcDataStore, view: MetadataReadView): CurrentInventory {
     let views = inventories.get(store);
     if (!views) { views = new WeakMap(); inventories.set(store, views); }
     const revision = view.getMutationRevision();
-    const relationships = currentTypeRelationships(store, view);
     const old = views.get(view);
-    if (old?.revision === revision && old.source === store.source && old.relationships === relationships) return old;
-    const result: CurrentInventory = { revision, source: store.source, relationships, quantities: new Map(), admitted: new Map(), flatAdmitted: new Map(), visited: new Map() };
+    if (old?.revision === revision && old.source === store.source) return old;
+    const result: CurrentInventory = { revision, source: store.source, relationships: relationshipsOrRefusal(store, view), quantities: new Map(), admitted: new Map(), flatAdmitted: new Map(), visited: new Map() };
     views.set(view, result);
     return result;
 }

@@ -152,6 +152,7 @@
     "typedoc": "^0.28.20",
     "typescript": "^6.0.3",
     "typescript-7": "npm:typescript@7.0.2",
+    "wgsl_reflect": "1.6.0",
     "yaml": "^2.9.1"
   },
   "engines": {

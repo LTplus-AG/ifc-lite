@@ -244,6 +244,8 @@ function ViewportContainerLive() {
       )}
       {!showEmptyState && georef?.mapConversion && georef.baseMapConversion && (
         <CesiumPlacementGizmoHost
+          typeHidden={typeHidden}
+          computedIsolatedIds={computedIsolatedIds}
           modelId={georef.sourceModelId}
           mapConversion={georef.mapConversion}
           baseMapConversion={georef.baseMapConversion}

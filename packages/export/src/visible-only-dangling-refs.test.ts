@@ -35,6 +35,7 @@
 import { describe, expect, it } from 'vitest';
 import { asSourceBytes, type IfcDataStore } from '@ifc-lite/parser';
 import { StepExporter } from './step-exporter.js';
+import { getVisibleEntityIds } from './visible-entity-ids.js';
 
 const decode = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
 
@@ -358,5 +359,457 @@ describe('visibleOnly does not ship a hidden element’s associated data (#2548)
     expect(content).toContain('SURVIVOR_COST');
     expect(content).toContain('#10=IFCPROPERTYSET');
     expect(findDanglingRefs(content)).toEqual([]);
+  });
+
+  it('retains hosted IfcOpeningElement, IfcRelVoidsElement, and IfcRelFillsElement when host wall and filler door are isolated', () => {
+    const store = buildParsedStore([
+      [1, 'IFCPROJECT', PROJECT],
+      [2, 'IFCBUILDINGSTOREY', STOREY],
+      [3, 'IFCWALL', "#3=IFCWALL('0walA0000000000000000',$,'IsolatedWall',$,$,$,$,$);\n"],
+      [4, 'IFCWALL', "#4=IFCWALL('0walB0000000000000000',$,'OtherWall',$,$,$,$,$);\n"],
+      [5, 'IFCOPENINGELEMENT', "#5=IFCOPENINGELEMENT('0open0000000000000000',$,'HostedOpening',$,$,$,$,$);\n"],
+      [6, 'IFCDOOR', "#6=IFCDOOR('0door0000000000000000',$,'HostedDoor',$,$,$,$,$,2.1,0.9,.DOOR.,.SINGLE_SWING_LEFT.,$);\n"],
+      [7, 'IFCOPENINGELEMENT', "#7=IFCOPENINGELEMENT('0openB000000000000000',$,'OtherOpening',$,$,$,$,$);\n"],
+      [20, 'IFCRELVOIDSELEMENT', "#20=IFCRELVOIDSELEMENT('0voidA000000000000000',$,$,$,#3,#5);\n"],
+      [21, 'IFCRELFILLSELEMENT', "#21=IFCRELFILLSELEMENT('0fillA000000000000000',$,$,$,#5,#6);\n"],
+      [22, 'IFCRELVOIDSELEMENT', "#22=IFCRELVOIDSELEMENT('0voidB000000000000000',$,$,$,#4,#7);\n"],
+    ]);
+
+    const wallAndDoor = decode(new StepExporter(store).export({
+      schema: 'IFC4',
+      visibleOnly: true,
+      hiddenEntityIds: new Set<number>(),
+      isolatedEntityIds: new Set([3, 6]),
+    }).content);
+    expect(wallAndDoor).toContain('#3=IFCWALL');
+    expect(wallAndDoor).toContain('#5=IFCOPENINGELEMENT');
+    expect(wallAndDoor).toContain('#6=IFCDOOR');
+    expect(wallAndDoor).toContain('#20=IFCRELVOIDSELEMENT');
+    expect(wallAndDoor).toContain('#21=IFCRELFILLSELEMENT');
+    expect(wallAndDoor).not.toContain('#4=IFCWALL');
+    expect(wallAndDoor).not.toContain('#7=IFCOPENINGELEMENT');
+    expect(wallAndDoor).not.toContain('#22=IFCRELVOIDSELEMENT');
+    expect(findDanglingRefs(wallAndDoor)).toEqual([]);
+
+    // Isolating only the host wall preserves its opening cutout without pulling the unselected door.
+    const wallOnly = decode(new StepExporter(store).export({
+      schema: 'IFC4',
+      visibleOnly: true,
+      hiddenEntityIds: new Set<number>(),
+      isolatedEntityIds: new Set([3]),
+    }).content);
+    expect(wallOnly).toContain('#3=IFCWALL');
+    expect(wallOnly).toContain('#5=IFCOPENINGELEMENT');
+    expect(wallOnly).toContain('#20=IFCRELVOIDSELEMENT');
+    expect(wallOnly).not.toContain('#6=IFCDOOR');
+    expect(wallOnly).not.toContain('#21=IFCRELFILLSELEMENT');
+    expect(findDanglingRefs(wallOnly)).toEqual([]);
+
+    // Explicitly hiding the opening overrides host-driven promotion.
+    const hiddenOpening = decode(new StepExporter(store).export({
+      schema: 'IFC4',
+      visibleOnly: true,
+      hiddenEntityIds: new Set([5]),
+      isolatedEntityIds: new Set([3, 6]),
+    }).content);
+    expect(hiddenOpening).toContain('#3=IFCWALL');
+    expect(hiddenOpening).not.toContain('#5=IFCOPENINGELEMENT');
+    expect(hiddenOpening).not.toContain('#20=IFCRELVOIDSELEMENT');
+    expect(hiddenOpening).not.toContain('#21=IFCRELFILLSELEMENT');
+    expect(findDanglingRefs(hiddenOpening)).toEqual([]);
+
+    // Isolating only an opening without its host still excludes the orphaned opening.
+    const openingWithoutHost = decode(new StepExporter(store).export({
+      schema: 'IFC4',
+      visibleOnly: true,
+      hiddenEntityIds: new Set<number>(),
+      isolatedEntityIds: new Set([7]),
+    }).content);
+    expect(openingWithoutHost).not.toContain('#4=IFCWALL');
+    expect(openingWithoutHost).not.toContain('#7=IFCOPENINGELEMENT');
+    expect(openingWithoutHost).not.toContain('#22=IFCRELVOIDSELEMENT');
+    expect(findDanglingRefs(openingWithoutHost)).toEqual([]);
+  });
+
+  it('retains hosted IfcProjectionElement under isolation unless explicitly hidden', () => {
+    const store = buildParsedStore([
+      [1, 'IFCPROJECT', PROJECT],
+      [2, 'IFCBUILDINGSTOREY', STOREY],
+      [3, 'IFCWALL', "#3=IFCWALL('0walA0000000000000000',$,'IsolatedWall',$,$,$,$,$);\n"],
+      [8, 'IFCPROJECTIONELEMENT', "#8=IFCPROJECTIONELEMENT('0proj0000000000000000',$,'WallProjection',$,$,$,$,$);\n"],
+      [23, 'IFCRELPROJECTSELEMENT', "#23=IFCRELPROJECTSELEMENT('0rprj0000000000000000',$,$,$,#3,#8);\n"],
+    ]);
+
+    const kept = decode(new StepExporter(store).export({
+      schema: 'IFC4',
+      visibleOnly: true,
+      hiddenEntityIds: new Set<number>(),
+      isolatedEntityIds: new Set([3]),
+    }).content);
+    expect(kept).toContain('#8=IFCPROJECTIONELEMENT');
+    expect(kept).toContain('#23=IFCRELPROJECTSELEMENT');
+    expect(findDanglingRefs(kept)).toEqual([]);
+  });
+});
+
+describe('host-feature indexed visibility traversal regressions', () => {
+  it.each(['visible-host-first', 'hidden-host-first'] as const)(
+    'preserves a multi-host feature when at least one host survives (%s)',
+    (order) => {
+      const rels: Array<[number, string, string]> = order === 'visible-host-first'
+        ? [
+          [20, 'IFCRELVOIDSELEMENT', "#20=IFCRELVOIDSELEMENT('0voidA000000000000000',$,$,$,#3,#5);\n"],
+          [21, 'IFCRELVOIDSELEMENT', "#21=IFCRELVOIDSELEMENT('0voidB000000000000000',$,$,$,#4,#5);\n"],
+        ]
+        : [
+          [21, 'IFCRELVOIDSELEMENT', "#21=IFCRELVOIDSELEMENT('0voidB000000000000000',$,$,$,#4,#5);\n"],
+          [20, 'IFCRELVOIDSELEMENT', "#20=IFCRELVOIDSELEMENT('0voidA000000000000000',$,$,$,#3,#5);\n"],
+        ];
+
+      const store = buildParsedStore([
+        [1, 'IFCPROJECT', PROJECT],
+        [2, 'IFCBUILDINGSTOREY', STOREY],
+        [3, 'IFCWALL', "#3=IFCWALL('0walA0000000000000000',$,'KeptWall',$,$,$,$,$);\n"],
+        [4, 'IFCWALL', "#4=IFCWALL('0walB0000000000000000',$,'HiddenWall',$,$,$,$,$);\n"],
+        [5, 'IFCOPENINGELEMENT', "#5=IFCOPENINGELEMENT('0openS000000000000000',$,'SharedOpening',$,$,$,$,$);\n"],
+        ...rels,
+      ]);
+
+      // Isolation of one host keeps the shared feature and drops only the hidden host's relation.
+      const isolated = decode(new StepExporter(store).export({
+        schema: 'IFC4',
+        visibleOnly: true,
+        hiddenEntityIds: new Set<number>(),
+        isolatedEntityIds: new Set([3]),
+      }).content);
+      expect(isolated).toContain('#3=IFCWALL');
+      expect(isolated).toContain('#5=IFCOPENINGELEMENT');
+      expect(isolated).toContain('#20=IFCRELVOIDSELEMENT');
+      expect(isolated).not.toContain('#4=IFCWALL');
+      expect(isolated).not.toContain('#21=IFCRELVOIDSELEMENT');
+      expect(findDanglingRefs(isolated)).toEqual([]);
+
+      // Filtered mode hiding one host keeps the shared feature for the remaining visible host.
+      const filteredOneHidden = decode(new StepExporter(store).export({
+        schema: 'IFC4',
+        visibleOnly: true,
+        hiddenEntityIds: new Set([4]),
+      }).content);
+      expect(filteredOneHidden).toContain('#3=IFCWALL');
+      expect(filteredOneHidden).toContain('#5=IFCOPENINGELEMENT');
+      expect(filteredOneHidden).toContain('#20=IFCRELVOIDSELEMENT');
+      expect(filteredOneHidden).not.toContain('#4=IFCWALL');
+      expect(filteredOneHidden).not.toContain('#21=IFCRELVOIDSELEMENT');
+      expect(findDanglingRefs(filteredOneHidden)).toEqual([]);
+
+      // Hiding every host excludes the shared feature and both relations.
+      const bothHidden = decode(new StepExporter(store).export({
+        schema: 'IFC4',
+        visibleOnly: true,
+        hiddenEntityIds: new Set([3, 4]),
+      }).content);
+      expect(bothHidden).not.toContain('#5=IFCOPENINGELEMENT');
+      expect(bothHidden).not.toContain('#20=IFCRELVOIDSELEMENT');
+      expect(bothHidden).not.toContain('#21=IFCRELVOIDSELEMENT');
+      expect(findDanglingRefs(bothHidden)).toEqual([]);
+
+      // Explicitly hiding the shared feature is never overridden by a visible host.
+      const explicitlyHidden = decode(new StepExporter(store).export({
+        schema: 'IFC4',
+        visibleOnly: true,
+        hiddenEntityIds: new Set([5]),
+        isolatedEntityIds: new Set([3, 5]),
+      }).content);
+      expect(explicitlyHidden).toContain('#3=IFCWALL');
+      expect(explicitlyHidden).not.toContain('#5=IFCOPENINGELEMENT');
+      expect(explicitlyHidden).not.toContain('#20=IFCRELVOIDSELEMENT');
+      expect(explicitlyHidden).not.toContain('#21=IFCRELVOIDSELEMENT');
+      expect(findDanglingRefs(explicitlyHidden)).toEqual([]);
+    },
+  );
+
+  it('propagates unordered feature chains for inclusion and exclusion without reintroducing hidden intermediates', () => {
+    // Relationships are intentionally reversed: SubOpening <- Opening <- Projection <- Wall.
+    const store = buildParsedStore([
+      [1, 'IFCPROJECT', PROJECT],
+      [2, 'IFCBUILDINGSTOREY', STOREY],
+      [3, 'IFCWALL', "#3=IFCWALL('0walC0000000000000000',$,'ChainWall',$,$,$,$,$);\n"],
+      [5, 'IFCPROJECTIONELEMENT', "#5=IFCPROJECTIONELEMENT('0projC000000000000000',$,'WallProj',$,$,$,$,$);\n"],
+      [6, 'IFCOPENINGELEMENT', "#6=IFCOPENINGELEMENT('0openC000000000000000',$,'ProjHole',$,$,$,$,$);\n"],
+      [7, 'IFCOPENINGELEMENT', "#7=IFCOPENINGELEMENT('0subC0000000000000000',$,'SubHole',$,$,$,$,$);\n"],
+      [8, 'IFCDOOR', "#8=IFCDOOR('0doorC000000000000000',$,'HoleFill',$,$,$,$,$,2.1,0.9,.DOOR.,.SINGLE_SWING_LEFT.,$);\n"],
+      [23, 'IFCRELVOIDSELEMENT', "#23=IFCRELVOIDSELEMENT('0rel3C000000000000000',$,$,$,#6,#7);\n"],
+      [22, 'IFCRELVOIDSELEMENT', "#22=IFCRELVOIDSELEMENT('0rel2C000000000000000',$,$,$,#5,#6);\n"],
+      [21, 'IFCRELPROJECTSELEMENT', "#21=IFCRELPROJECTSELEMENT('0rel1C000000000000000',$,$,$,#3,#5);\n"],
+      [24, 'IFCRELFILLSELEMENT', "#24=IFCRELFILLSELEMENT('0fillC000000000000000',$,$,$,#6,#8);\n"],
+    ]);
+
+    // Isolating the root wall promotes the full reversed chain without pulling the unselected filler door.
+    const wallIsolated = decode(new StepExporter(store).export({
+      schema: 'IFC4',
+      visibleOnly: true,
+      hiddenEntityIds: new Set<number>(),
+      isolatedEntityIds: new Set([3]),
+    }).content);
+    expect(wallIsolated).toContain('#3=IFCWALL');
+    expect(wallIsolated).toContain('#5=IFCPROJECTIONELEMENT');
+    expect(wallIsolated).toContain('#6=IFCOPENINGELEMENT');
+    expect(wallIsolated).toContain('#7=IFCOPENINGELEMENT');
+    expect(wallIsolated).toContain('#21=IFCRELPROJECTSELEMENT');
+    expect(wallIsolated).toContain('#22=IFCRELVOIDSELEMENT');
+    expect(wallIsolated).toContain('#23=IFCRELVOIDSELEMENT');
+    expect(wallIsolated).not.toContain('#8=IFCDOOR');
+    expect(wallIsolated).not.toContain('#24=IFCRELFILLSELEMENT');
+    expect(findDanglingRefs(wallIsolated)).toEqual([]);
+
+    // Hiding an intermediate feature blocks downstream promotion even if downstream IDs are isolated.
+    const hiddenMiddle = decode(new StepExporter(store).export({
+      schema: 'IFC4',
+      visibleOnly: true,
+      hiddenEntityIds: new Set([5]),
+      isolatedEntityIds: new Set([3, 6, 7]),
+    }).content);
+    expect(hiddenMiddle).toContain('#3=IFCWALL');
+    expect(hiddenMiddle).not.toContain('#5=IFCPROJECTIONELEMENT');
+    expect(hiddenMiddle).not.toContain('#6=IFCOPENINGELEMENT');
+    expect(hiddenMiddle).not.toContain('#7=IFCOPENINGELEMENT');
+    expect(hiddenMiddle).not.toContain('#21=IFCRELPROJECTSELEMENT');
+    expect(hiddenMiddle).not.toContain('#22=IFCRELVOIDSELEMENT');
+    expect(hiddenMiddle).not.toContain('#23=IFCRELVOIDSELEMENT');
+    expect(findDanglingRefs(hiddenMiddle)).toEqual([]);
+
+    // Filtered hiding of the host wall excludes the whole chain while keeping the separate door product.
+    const hiddenWall = decode(new StepExporter(store).export({
+      schema: 'IFC4',
+      visibleOnly: true,
+      hiddenEntityIds: new Set([3]),
+    }).content);
+    expect(hiddenWall).not.toContain('#3=IFCWALL');
+    expect(hiddenWall).not.toContain('#5=IFCPROJECTIONELEMENT');
+    expect(hiddenWall).not.toContain('#6=IFCOPENINGELEMENT');
+    expect(hiddenWall).not.toContain('#7=IFCOPENINGELEMENT');
+    expect(hiddenWall).toContain('#8=IFCDOOR');
+    expect(hiddenWall).not.toContain('#24=IFCRELFILLSELEMENT');
+    expect(findDanglingRefs(hiddenWall)).toEqual([]);
+  });
+
+  it('preserves fills, holes, filtered visibility, and exact subsetEntityIds contracts', () => {
+    const store = buildParsedStore([
+      [1, 'IFCPROJECT', PROJECT],
+      [2, 'IFCBUILDINGSTOREY', STOREY],
+      [3, 'IFCWALL', "#3=IFCWALL('0walF0000000000000000',$,'HostWall',$,$,$,$,$);\n"],
+      [5, 'IFCOPENINGELEMENT', "#5=IFCOPENINGELEMENT('0openF000000000000000',$,'WallHole',$,$,$,$,$);\n"],
+      [6, 'IFCDOOR', "#6=IFCDOOR('0doorF000000000000000',$,'FillDoor',$,$,$,$,$,2.1,0.9,.DOOR.,.SINGLE_SWING_LEFT.,$);\n"],
+      [9, 'IFCOPENINGELEMENT', "#9=IFCOPENINGELEMENT('0peepF000000000000000',$,'DoorHole',$,$,$,$,$);\n"],
+      [20, 'IFCRELVOIDSELEMENT', "#20=IFCRELVOIDSELEMENT('0vwalF000000000000000',$,$,$,#3,#5);\n"],
+      [21, 'IFCRELFILLSELEMENT', "#21=IFCRELFILLSELEMENT('0fillF000000000000000',$,$,$,#5,#6);\n"],
+      [22, 'IFCRELVOIDSELEMENT', "#22=IFCRELVOIDSELEMENT('0vdorF000000000000000',$,$,$,#6,#9);\n"],
+    ]);
+
+    // Isolating only the door keeps its own hosted hole without pulling the wall or wall opening.
+    const doorOnly = decode(new StepExporter(store).export({
+      schema: 'IFC4',
+      visibleOnly: true,
+      hiddenEntityIds: new Set<number>(),
+      isolatedEntityIds: new Set([6]),
+    }).content);
+    expect(doorOnly).toContain('#6=IFCDOOR');
+    expect(doorOnly).toContain('#9=IFCOPENINGELEMENT');
+    expect(doorOnly).toContain('#22=IFCRELVOIDSELEMENT');
+    expect(doorOnly).not.toContain('#3=IFCWALL');
+    expect(doorOnly).not.toContain('#5=IFCOPENINGELEMENT');
+    expect(doorOnly).not.toContain('#20=IFCRELVOIDSELEMENT');
+    expect(doorOnly).not.toContain('#21=IFCRELFILLSELEMENT');
+    expect(findDanglingRefs(doorOnly)).toEqual([]);
+
+    // Hiding the filler door preserves the wall and its hole while excluding the door's own hole.
+    const hiddenDoor = decode(new StepExporter(store).export({
+      schema: 'IFC4',
+      visibleOnly: true,
+      hiddenEntityIds: new Set([6]),
+      isolatedEntityIds: new Set([3, 6]),
+    }).content);
+    expect(hiddenDoor).toContain('#3=IFCWALL');
+    expect(hiddenDoor).toContain('#5=IFCOPENINGELEMENT');
+    expect(hiddenDoor).toContain('#20=IFCRELVOIDSELEMENT');
+    expect(hiddenDoor).not.toContain('#6=IFCDOOR');
+    expect(hiddenDoor).not.toContain('#9=IFCOPENINGELEMENT');
+    expect(hiddenDoor).not.toContain('#21=IFCRELFILLSELEMENT');
+    expect(hiddenDoor).not.toContain('#22=IFCRELVOIDSELEMENT');
+    expect(findDanglingRefs(hiddenDoor)).toEqual([]);
+
+    // Exact subsetEntityIds mode keeps only explicitly named entities without host-feature promotion.
+    const exactSubset = decode(new StepExporter(store).export({
+      schema: 'IFC4',
+      subsetEntityIds: new Set([1, 2, 3]),
+    }).content);
+    expect(exactSubset).toContain('#3=IFCWALL');
+    expect(exactSubset).not.toContain('#5=IFCOPENINGELEMENT');
+    expect(exactSubset).not.toContain('#6=IFCDOOR');
+    expect(exactSubset).not.toContain('#9=IFCOPENINGELEMENT');
+    expect(findDanglingRefs(exactSubset)).toEqual([]);
+  });
+
+  it('handles malformed host-feature cycles deterministically without spinning or leaking hidden objects', () => {
+    // Hidden host #4 feeding a 2-cycle #5 <-> #6, plus a separate self-loop on #3.
+    const fedCycleStore = buildParsedStore([
+      [1, 'IFCPROJECT', PROJECT],
+      [2, 'IFCBUILDINGSTOREY', STOREY],
+      [3, 'IFCWALL', "#3=IFCWALL('0walS0000000000000000',$,'SelfLoopWall',$,$,$,$,$);\n"],
+      [4, 'IFCWALL', "#4=IFCWALL('0walH0000000000000000',$,'HiddenHost',$,$,$,$,$);\n"],
+      [5, 'IFCOPENINGELEMENT', "#5=IFCOPENINGELEMENT('0cycA0000000000000000',$,'CycleA',$,$,$,$,$);\n"],
+      [6, 'IFCOPENINGELEMENT', "#6=IFCOPENINGELEMENT('0cycB0000000000000000',$,'CycleB',$,$,$,$,$);\n"],
+      [20, 'IFCRELVOIDSELEMENT', "#20=IFCRELVOIDSELEMENT('0self0000000000000000',$,$,$,#3,#3);\n"],
+      [21, 'IFCRELVOIDSELEMENT', "#21=IFCRELVOIDSELEMENT('0feed0000000000000000',$,$,$,#4,#5);\n"],
+      [22, 'IFCRELVOIDSELEMENT', "#22=IFCRELVOIDSELEMENT('0ab000000000000000000',$,$,$,#5,#6);\n"],
+      [23, 'IFCRELVOIDSELEMENT', "#23=IFCRELVOIDSELEMENT('0ba000000000000000000',$,$,$,#6,#5);\n"],
+    ]);
+
+    // Hiding #4 must exclude the entire #5 <-> #6 cycle instead of letting #5 and #6 prop each other up.
+    const hiddenHostCycle = decode(new StepExporter(fedCycleStore).export({
+      schema: 'IFC4',
+      visibleOnly: true,
+      hiddenEntityIds: new Set([4]),
+    }).content);
+    expect(hiddenHostCycle).toContain('#3=IFCWALL');
+    expect(hiddenHostCycle).not.toContain('#4=IFCWALL');
+    expect(hiddenHostCycle).not.toContain('#5=IFCOPENINGELEMENT');
+    expect(hiddenHostCycle).not.toContain('#6=IFCOPENINGELEMENT');
+    expect(hiddenHostCycle).not.toContain('#21=IFCRELVOIDSELEMENT');
+    expect(hiddenHostCycle).not.toContain('#22=IFCRELVOIDSELEMENT');
+    expect(hiddenHostCycle).not.toContain('#23=IFCRELVOIDSELEMENT');
+    expect(findDanglingRefs(hiddenHostCycle)).toEqual([]);
+
+    // Isolating #5 without its hidden host #4 still excludes the cycle.
+    const isolatedCycleMember = decode(new StepExporter(fedCycleStore).export({
+      schema: 'IFC4',
+      visibleOnly: true,
+      hiddenEntityIds: new Set<number>(),
+      isolatedEntityIds: new Set([5]),
+    }).content);
+    expect(isolatedCycleMember).not.toContain('#5=IFCOPENINGELEMENT');
+    expect(isolatedCycleMember).not.toContain('#6=IFCOPENINGELEMENT');
+    expect(findDanglingRefs(isolatedCycleMember)).toEqual([]);
+
+    // Isolating #4 promotes the whole cycle; explicitly hiding #5 excludes both #5 and #6.
+    const visibleHostCycle = decode(new StepExporter(fedCycleStore).export({
+      schema: 'IFC4',
+      visibleOnly: true,
+      hiddenEntityIds: new Set<number>(),
+      isolatedEntityIds: new Set([4]),
+    }).content);
+    expect(visibleHostCycle).toContain('#4=IFCWALL');
+    expect(visibleHostCycle).toContain('#5=IFCOPENINGELEMENT');
+    expect(visibleHostCycle).toContain('#6=IFCOPENINGELEMENT');
+    expect(findDanglingRefs(visibleHostCycle)).toEqual([]);
+
+    const hiddenCycleEntry = decode(new StepExporter(fedCycleStore).export({
+      schema: 'IFC4',
+      visibleOnly: true,
+      hiddenEntityIds: new Set([5]),
+      isolatedEntityIds: new Set([4]),
+    }).content);
+    expect(hiddenCycleEntry).toContain('#4=IFCWALL');
+    expect(hiddenCycleEntry).not.toContain('#5=IFCOPENINGELEMENT');
+    expect(hiddenCycleEntry).not.toContain('#6=IFCOPENINGELEMENT');
+    expect(findDanglingRefs(hiddenCycleEntry)).toEqual([]);
+
+    // Pure cycle #5 <-> #6 feeding child #7 (no external host).
+    const pureCycleStore = buildParsedStore([
+      [1, 'IFCPROJECT', PROJECT],
+      [2, 'IFCBUILDINGSTOREY', STOREY],
+      [5, 'IFCWALL', "#5=IFCWALL('0pcycA000000000000000',$,'PureA',$,$,$,$,$);\n"],
+      [6, 'IFCOPENINGELEMENT', "#6=IFCOPENINGELEMENT('0pcycB000000000000000',$,'PureB',$,$,$,$,$);\n"],
+      [7, 'IFCOPENINGELEMENT', "#7=IFCOPENINGELEMENT('0pcycC000000000000000',$,'ChildC',$,$,$,$,$);\n"],
+      [21, 'IFCRELVOIDSELEMENT', "#21=IFCRELVOIDSELEMENT('0pab00000000000000000',$,$,$,#5,#6);\n"],
+      [22, 'IFCRELVOIDSELEMENT', "#22=IFCRELVOIDSELEMENT('0pba00000000000000000',$,$,$,#6,#5);\n"],
+      [23, 'IFCRELVOIDSELEMENT', "#23=IFCRELVOIDSELEMENT('0pbc00000000000000000',$,$,$,#6,#7);\n"],
+    ]);
+
+    // Nothing hidden: pure cycle and child survive.
+    const allVisible = decode(new StepExporter(pureCycleStore).export({
+      schema: 'IFC4',
+      visibleOnly: true,
+      hiddenEntityIds: new Set<number>(),
+    }).content);
+    expect(allVisible).toContain('#5=IFCWALL');
+    expect(allVisible).toContain('#6=IFCOPENINGELEMENT');
+    expect(allVisible).toContain('#7=IFCOPENINGELEMENT');
+    expect(findDanglingRefs(allVisible)).toEqual([]);
+
+    // Isolating #5 promotes #6 and #7; isolating only #7 without visible #5/#6 excludes #7.
+    const isolatedRoot = decode(new StepExporter(pureCycleStore).export({
+      schema: 'IFC4',
+      visibleOnly: true,
+      hiddenEntityIds: new Set<number>(),
+      isolatedEntityIds: new Set([5]),
+    }).content);
+    expect(isolatedRoot).toContain('#5=IFCWALL');
+    expect(isolatedRoot).toContain('#6=IFCOPENINGELEMENT');
+    expect(isolatedRoot).toContain('#7=IFCOPENINGELEMENT');
+    expect(findDanglingRefs(isolatedRoot)).toEqual([]);
+
+    const isolatedOrphanChild = decode(new StepExporter(pureCycleStore).export({
+      schema: 'IFC4',
+      visibleOnly: true,
+      hiddenEntityIds: new Set<number>(),
+      isolatedEntityIds: new Set([7]),
+    }).content);
+    expect(isolatedOrphanChild).not.toContain('#5=IFCWALL');
+    expect(isolatedOrphanChild).not.toContain('#6=IFCOPENINGELEMENT');
+    expect(isolatedOrphanChild).not.toContain('#7=IFCOPENINGELEMENT');
+    expect(findDanglingRefs(isolatedOrphanChild)).toEqual([]);
+
+    // Explicitly hiding #5 excludes #5, #6, and #7 even if #6 and #7 are isolated.
+    const hiddenPureCycleMember = decode(new StepExporter(pureCycleStore).export({
+      schema: 'IFC4',
+      visibleOnly: true,
+      hiddenEntityIds: new Set([5]),
+      isolatedEntityIds: new Set([6, 7]),
+    }).content);
+    expect(hiddenPureCycleMember).not.toContain('#5=IFCWALL');
+    expect(hiddenPureCycleMember).not.toContain('#6=IFCOPENINGELEMENT');
+    expect(hiddenPureCycleMember).not.toContain('#7=IFCOPENINGELEMENT');
+    expect(findDanglingRefs(hiddenPureCycleMember)).toEqual([]);
+  });
+
+  it('traverses deep reverse-ordered feature chains iteratively without stack overflow', () => {
+    const depth = 2000;
+    const entries: Array<[number, string, string]> = [
+      [1, 'IFCPROJECT', PROJECT],
+      [2, 'IFCBUILDINGSTOREY', STOREY],
+      [10, 'IFCWALL', "#10=IFCWALL('0deepW000000000000000',$,'DeepWall',$,$,$,$,$);\n"],
+    ];
+    for (let i = 1; i <= depth; i++) {
+      const id = 10 + i;
+      entries.push([id, 'IFCOPENINGELEMENT', `#${id}=IFCOPENINGELEMENT('0op${String(i).padStart(19, '0')}',$,'Op${i}',$,$,$,$,$);\n`]);
+    }
+    // Emit relations in reverse order to exercise worst-case rescan order.
+    for (let i = depth; i >= 1; i--) {
+      const relId = 10000 + i;
+      const hostId = 10 + i - 1;
+      const featureId = 10 + i;
+      entries.push([relId, 'IFCRELVOIDSELEMENT', `#${relId}=IFCRELVOIDSELEMENT('0rv${String(i).padStart(19, '0')}',$,$,$,#${hostId},#${featureId});\n`]);
+    }
+    const store = buildParsedStore(entries);
+
+    const promoted = getVisibleEntityIds(store, new Set(), new Set([10]));
+    expect(promoted.roots.has(10)).toBe(true);
+    expect(promoted.roots.has(10 + depth)).toBe(true);
+    expect(promoted.hiddenProductIds.has(10 + depth)).toBe(false);
+
+    const midHidden = 10 + Math.floor(depth / 2);
+    const blocked = getVisibleEntityIds(store, new Set([midHidden]), new Set([10]));
+    expect(blocked.roots.has(midHidden - 1)).toBe(true);
+    expect(blocked.roots.has(midHidden)).toBe(false);
+    expect(blocked.hiddenProductIds.has(midHidden)).toBe(true);
+    expect(blocked.roots.has(10 + depth)).toBe(false);
+    expect(blocked.hiddenProductIds.has(10 + depth)).toBe(true);
+    expect(blocked.roots.has(10000 + Math.floor(depth / 2) + 1)).toBe(false);
+
+    const excluded = getVisibleEntityIds(store, new Set([10]), null);
+    expect(excluded.hiddenProductIds.has(10 + depth)).toBe(true);
+    expect(excluded.roots.has(10 + depth)).toBe(false);
+    expect(excluded.roots.has(10000 + depth)).toBe(false);
   });
 });

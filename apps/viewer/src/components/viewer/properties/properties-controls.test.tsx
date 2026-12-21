@@ -55,7 +55,7 @@ it('names the isolate action of a group and keeps it apart from inspecting the g
 it('removes a picked pin by name and holds Apply until the height arrives', () => {
   const calls: string[] = [];
   const bar = (loading: boolean) => render(<form onSubmit={() => assert.fail('submitted')}><LocationMapPickedBar
-    pickedLatLon={{ lat: 47, lon: 8 }} projectedCoords={{ easting: 1, northing: 2 }} pickedElevation={null}
+    pickedLatLon={{ lat: 47, lon: 8 }} projectedCoords={{ easting: 1, northing: 2 }} projectionLoading={false} pickedElevation={null}
     elevationLoading={loading} onApply={() => calls.push('apply')} onClear={() => calls.push('clear')} /></form>);
   const waiting = [...bar(true).querySelectorAll('button')];
   assert.deepEqual(waiting.map((button) => button.disabled), [false, true]);

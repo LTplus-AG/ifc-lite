@@ -5,6 +5,8 @@
 import type { Catalogue } from '../../registry';
 
 export const pack08It = {
+  "cesiumGeo.placement.visualAdjustment": "Regola il posizionamento in 3D",
+  "cesiumGeo.placement.openFailed": "Impossibile aprire la modifica del posizionamento. Riprova.",
   "cesiumGeo.placement.requiresProjectedCrs": "Per spostare la georeferenziazione serve un CRS proiettato. Le coordinate geografiche usano angoli, non metri.",
   "cesiumGeo.placement.headerTitle": "Sposta georeferenziazione",
   "cesiumGeo.placement.dragPlaneTitle": "Trascina per spostare Eastings/Northings",

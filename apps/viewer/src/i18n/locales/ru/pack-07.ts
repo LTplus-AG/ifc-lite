@@ -5,6 +5,8 @@
 import type { Catalogue } from '../../registry';
 
 export const pack07Ru = {
+  "cesiumGeo.placement.visualAdjustment": "Настроить размещение в 3D",
+  "cesiumGeo.placement.openFailed": "Не удалось открыть редактирование размещения. Попробуйте ещё раз.",
   "cesiumGeo.placement.requiresProjectedCrs": "Для перемещения геопривязки нужна проекционная CRS. Географические координаты используют углы, а не метры.",
   "cesiumGeo.placement.headerTitle": "Переместить геопривязку",
   "cesiumGeo.placement.dragPlaneTitle": "Перетащите, чтобы изменить Eastings/Northings",

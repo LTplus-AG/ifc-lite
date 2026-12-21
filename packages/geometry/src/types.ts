@@ -22,25 +22,19 @@ export interface EntityWorldAabb {
   max: [number, number, number];
 }
 
-/**
- * Mesh data for a single geometric representation of an IFC element.
- *
- * An element may produce MULTIPLE MeshData entries (one per material, CSG part,
- * or representation item). Group by `expressId` for per-element operations such
- * as DOM grouping, picking, or depth sorting. The number of meshes per element
- * depends on the IFC file's geometric complexity.
- */
+/** One drawable part of an element. For picking or grouping, collect all parts
+ * with the same `expressId` within a model. Materials, representation items and
+ * boolean operations can each split an element into several meshes. */
 export interface MeshData {
   expressId: number;
   ifcType?: string;          // IFC type name (e.g., "IfcWall", "IfcSpace") - optional for backward compatibility with old caches
   modelIndex?: number;       // Index of the model this mesh belongs to (for multi-model federation)
   positions: Float32Array;  // [x,y,z, x,y,z, ...]
   normals: Float32Array;    // [nx,ny,nz, ...]
-  /** Triangle indices (3 per face).
-   *  NOTE: Winding order is UNRELIABLE (meshes are double-sided by design).
-   *  Do not use winding for front/back-face determination or normal-based
-   *  culling. Use depth testing or `abs(dot(normal, viewDir))` for shading. */
-  indices: Uint32Array;
+  /** Each consecutive triple selects the vertices of one triangle. Draw both
+   * sides because vertex order does not reliably identify the exterior.
+   * For two-sided lighting use the absolute normal–view dot product. */
+  indices: Uint32Array;     // Triangle indices
   /** Canonical item triangle order, stamped at WASM extraction before streaming.
    * Rebuilt topology must discard this metadata. The repeated indices reference
    * survives structured clone and detects replacement without hashing geometry. */
@@ -57,11 +51,9 @@ export interface MeshData {
    *  only when authored as a numeric factor. Matches what most IFC
    *  viewers display and what the GLB exporter uses by default. */
   color: [number, number, number, number];
-  /** RGB DiffuseColour, populated by the WASM extractor only when the file
-   *  authored a distinct DiffuseColour (so `shadingColor !== color`).
-   *  Consumed by the GLB exporter's "Shading" colour-source option.
-   *  For basic rendering, use `color` (matches most IFC viewers).
-   *  For physically-accurate rendering, prefer `shadingColor ?? color`. */
+  /** Optional RGBA for an explicit RGB DiffuseColour that differs from the
+   * apparent surface colour. The GLB Shading option uses `shadingColor ?? color`.
+   * Use `color` for the default display. */
   shadingColor?: [number, number, number, number];
   /** Per-vertex entity IDs for color-merged batches (desktop fast path).
    *  When present the renderer writes these instead of repeating `expressId`
@@ -159,17 +151,10 @@ export interface MeshData {
    *  one. Consumed by the model-diff split/merge detector (#1891); renderers
    *  ignore it. */
   geometryVolume?: number;
-  /** Geometry provenance for rendering and the viewer's Model/Types view switch:
-   *  - 0 = occurrence (placed IfcProduct). RENDER THIS in normal/Model views.
-   *  - 1 = orphan type geometry (an IfcTypeProduct RepresentationMap with no
-   *    occurrence). RENDER THIS in both Model and Types views.
-   *  - 2 = instanced type template. DO NOT RENDER in normal/Model view.
-   *    Instances of this type appear as class 0 occurrences with the same shape.
-   *    Rendering class 2 produces duplicate overlapping geometry.
-   *    Shown only in the viewer's Types mode.
-   *
-   *  Absent/undefined is treated as 0 (occurrence).
-   *  Downstream filter: `if ((mesh.geometryClass ?? 0) === 2) continue;` */
+  /** Select meshes by view to avoid drawing templates over their instances.
+   * Model shows placed products (0, also the default) and unplaced types (1).
+   * Types shows those unplaced types and the shared templates (2) referenced
+   * by placed products. */
   geometryClass?: number;
   /** Per-element local-frame origin (WebGL Y-up, metres): world position of
    *  vertex i = `origin + positions[3i..3i+3]`. Present when the wasm pipeline

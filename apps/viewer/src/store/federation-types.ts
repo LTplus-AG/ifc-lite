@@ -69,6 +69,8 @@ export type ModelSourceFile = File;
  * every array below is INDEX-ALIGNED with `geometryResult.meshes`; only
  * `growPreAlignment`/`prunePreAlignment` may change its length. */
 export interface PreAlignmentSnapshot {
+  /** Separate baseline so editing trusted meshes cannot shift display-only mesh slots. */
+  displayOnly?: PreAlignmentSnapshot;
   /** One Float32Array per mesh, in `geometryResult.meshes` order. */
   positions: Float32Array[];
   /** Per mesh, sparse: `undefined` where the mesh carried no normals. Restored

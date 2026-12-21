@@ -1168,6 +1168,26 @@ END-ISO-10303-21;
   });
 
   it.each([
+    '$,$,$,(#101),#70,',
+    '$,$,$,(#101),#70, /* empty */',
+    '$,$,,(#101),#70',
+    '$,$,$,$,#70',
+    '$,$,(#101),#70',
+    '$,$,$,(#101),#70,$',
+  ])('rejects malformed material attachment %s during expansion and emission (#14410)', (slots) => {
+    const model = MULTI_STOREY_ATTACHMENTS.replace('$,$,$,(#101,#111),#70);', slots + ');');
+    const p = parseStep(model);
+    for (const selected of [[101], [101, 70]]) {
+      const sub = buildSubset(new Set(selected), p);
+      expect(sub.keep.has(70)).toBe(selected.includes(70));
+      expect(sub.keep.has(75)).toBe(false);
+      const out = serializeSubset(sub, p);
+      expect(out).not.toContain('#75=');
+      expectNoDanglingRefs(out);
+    }
+  });
+
+  it.each([
     ['too few args (5) on material relation', "#75=IFCRELASSOCIATESMATERIAL('0000000000000000000075',$,$,(#101,#111),#70);"],
     ['too many args (7) on material relation', "#75=IFCRELASSOCIATESMATERIAL('0000000000000000000075',$,$,$,(#101,#111),#70,$);"],
     ['too many args (7) with single kept member', "#75=IFCRELASSOCIATESMATERIAL('0000000000000000000075',$,$,$,(#101),#70,$);"],

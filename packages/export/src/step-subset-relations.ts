@@ -67,7 +67,7 @@
 import { stepStringLiteralEnd } from '@ifc-lite/encoding';
 import { skipStepComment, withoutComments } from './step-comment-skip.js';
 import { unwrapStepListSlot } from './step-argument-parser.js';
-import { ATTACHMENT_RELATIONS, parseRelatingRefs, parseRelationMembers } from './step-subset-attachments.js';
+import { ATTACHMENT_RELATIONS, attachmentArguments, parseRelatingRefs, parseRelationMembers } from './step-subset-attachments.js';
 
 /**
  * A selector that cannot be satisfied: `not-found` when it names nothing in the
@@ -208,16 +208,17 @@ function relationLine(
   // A null is a REJECTED scan, not an empty list: its parts are wherever the
   // scanner happened to be, so reading `args[relatingIdx]` or writing
   // `args[relatedIdx]` by index would land on the wrong attribute (#2470).
-  const args = splitTopLevelArgs(inst.body);
-  if (args === null || args.length !== STRUCTURE_RELATION_ATTRS) return keepWhole(inst, keep);
-
-  // Comments around the member list and its references are trivia.
-  const list = unwrapStepListSlot(args[relatedIdx]);
-  if (list === null) return keepWhole(inst, keep);
-  const memberIds = parseRelationMembers(list.body);
-  if (memberIds === null) {
-    return Object.hasOwn(ATTACHMENT_RELATIONS, inst.type) ? null : keepWhole(inst, keep);
+  const attachment = Object.hasOwn(ATTACHMENT_RELATIONS, inst.type);
+  const args = attachment ? attachmentArguments(inst.body) : splitTopLevelArgs(inst.body);
+  if (args === null || args.length !== STRUCTURE_RELATION_ATTRS) {
+    return attachment ? null : keepWhole(inst, keep);
   }
+
+  // Only spatial relations can fall back to an opaque record. An independently
+  // kept definition does not make a malformed attachment safe to emit.
+  const list = unwrapStepListSlot(args[relatedIdx]);
+  const memberIds = list && parseRelationMembers(list.body);
+  if (!list || !memberIds) return attachment ? null : keepWhole(inst, keep);
 
   // The relating parent/definition must be real, kept reference(s). The `every
   // reference outside the member list is kept` loop below would pass VACUOUSLY

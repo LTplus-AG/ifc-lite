@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import type { CapturedNetworkRequest } from 'posthog-js';
 // Exercise the installed SDK's real configuration selection, including its
 // initial-performance fallback. SDK upgrades must preserve this privacy boundary.
-import { buildNetworkRequestOptions } from 'posthog-js/lib/src/extensions/replay/external/config.js';
+import { buildNetworkRequestOptions } from '@posthog/browser-common/replay/network-config';
 import { defaultConfig } from 'posthog-js/lib/src/posthog-core.js';
 import { maskReportNetworkRequest, reportReplayPrivacy } from './analytics-report-privacy.js';
 

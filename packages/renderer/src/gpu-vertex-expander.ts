@@ -18,6 +18,7 @@
  */
 
 import type { MeshData } from '@ifc-lite/geometry';
+import { stageVertexWords } from './gpu-vertex-staging.js';
 import { computeDispatch2D, hasGpuCompute, packOct16x2, VERTEX_EXPAND_WGSL } from './gpu-geometry-codec-shaders.js';
 import {
   chooseExactDictPlan,
@@ -251,7 +252,7 @@ export function encodeExpandFlatVertices(
       if (!bucket) { bucket = []; dict.map.set(key, bucket); }
       bucket.push({ positions: new Float32Array(pos), normals: new Float32Array(norm), vertOffset });
     }
-    device.queue.writeBuffer(dict.pool!, startUsedVerts * 16, dictBuf);
+    stageVertexWords(device, encoder, dict.pool!, startUsedVerts * 16, dictBuf, transientBuffers);
     dict.poolUsedVerts = startUsedVerts + pendingDictVerts;
   }
 
@@ -267,7 +268,8 @@ export function encodeExpandFlatVertices(
       usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
     });
     transientBuffers.push(rawGpuBuf);
-    device.queue.writeBuffer(rawGpuBuf, 0, packed.buffer);
+    if (isQuant) device.queue.writeBuffer(rawGpuBuf, 0, packed.buffer);
+    else stageVertexWords(device, encoder, rawGpuBuf, 0, packed.buffer, transientBuffers);
   }
 
   const descBufCpu = new ArrayBuffer(planned.length * 32);

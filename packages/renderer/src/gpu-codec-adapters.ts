@@ -12,7 +12,7 @@ import type { MeshData } from '@ifc-lite/geometry';
 import { canAssembleIndicesOnGpu, encodeAssembleIndicesOnGpu, type IndexRebaseRun } from './gpu-index-rebase.js';
 import { encodeExpandFlatIndices, encodeExpandSingleIndexArray } from './gpu-topology-dict.js';
 import { computeQuantizedFrame } from './gpu-vertex-codec-pack.js';
-import { encodeExpandFlatVertices } from './gpu-vertex-expander.js';
+import { encodeExpandFlatVertices, releaseVertexDict } from './gpu-vertex-expander.js';
 import type { LatticeFrame, QuantizedVertexData } from './quantize.js';
 import type { BatchQuantization } from './scene-derived-batches.js';
 import type { MergedBatchBytes } from './scene-snapshot-batches.js';
@@ -145,6 +145,10 @@ export function stageSceneBatchBuffersGpu(
     }
     if (encodedAny) device.queue.submit([getEncoder().finish()]);
     return [vertexBuffer!, indexBuffer, quantized, quantizedData, lod1IndexBuffer, lod1IndexCount];
+  } catch (error) {
+    // An aborted encoder never populated its newly interned dictionary entries.
+    releaseVertexDict(device);
+    throw error;
   } finally {
     for (const buf of transient) { try { buf.destroy(); } catch (e) { console.warn('[Scene] transient disposal failed', e); } }
     for (const buf of retired) { try { buf.destroy(); } catch (e) { console.warn('[Scene] retired disposal failed', e); } }

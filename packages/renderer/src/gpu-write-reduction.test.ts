@@ -73,7 +73,7 @@ function createComputeMockDevice() {
     createShaderModule: (desc: { label?: string; code: string }) => ({ label: desc.label ?? '', code: desc.code }),
     createBindGroupLayout: (desc: { label?: string }) => ({ label: desc.label ?? '' }),
     createPipelineLayout: () => ({}),
-    createComputePipeline: (desc: { label?: string }) => ({ label: desc.label ?? '' }),
+    createComputePipeline: (desc: { label?: string }) => ({ label: desc.label ?? '', getBindGroupLayout: () => ({}) }),
     createBindGroup: (desc: GPUBindGroupDescriptor) => ({
       buffers: Array.from(desc.entries, (e) => (e.resource as GPUBufferBinding).buffer as unknown as MockBuffer),
     }),
@@ -227,6 +227,50 @@ describe('GPU write reduction pipeline', () => {
     assert.equal(built[built.length - 1]!.isFragment, false, 'finalize builds consolidated bucket batch');
     const finalIds = scene.getBatchedMeshes().flatMap((b) => b.expressIds ?? []).sort((a, b) => a - b);
     assert.deepEqual(finalIds, [1, 2], 'finalized draw list includes both entity 1 and entity 2 exactly once');
+  });
+
+  it('stages exact f32 lanes before expansion and releases packed uploads', () => {
+    for (const copySource of [false, true]) {
+      const mock = createComputeMockDevice();
+      for (let round = 0; round < 2; round++) {
+        const meshes = Array.from({ length: 12 }, (_, k) => {
+          const mesh = makeBox(k + 1, 0);
+          const scale = 1 + round * 12 + k;
+          for (let i = 0; i < mesh.positions.length; i++) mesh.positions[i] *= scale;
+          mesh.normals = new Float32Array(0);
+          return mesh;
+        });
+        mock.resetCounters();
+        createSceneBatch(meshes, GREY, mock.device, fakePipeline, {
+          id: round + 1, colorKey: 'packed', origin: [0, 0, 0], quantized: 'off', lod: false, copySource,
+        });
+        const w = mock.writes.find((write) => write.label === 'vert-packed-words');
+        assert.ok(w && w.buffer.destroyed);
+        const words = new Uint32Array(w.data.buffer);
+        const count = meshes.length * 24 * 4;
+        assert.equal(words[0], count);
+        assert.equal(words[1], copySource ? round * count : 0);
+        assert.ok(words.length < count / 2);
+        const decode = mock.dispatches.findIndex((d) => d.pass === 'vertex-unpack');
+        assert.ok(decode >= 0 && decode < mock.dispatches.findIndex((d) => d.pass === 'vert-expand-f32-pass'));
+        assert.equal(mock.dispatches[decode]!.buffers[1]!.label, copySource ? 'vert-dict-16b' : 'vert-raw-16b');
+        // Reconstruct via a 64-bit window, independent of the shader's split reads.
+        for (let i = 0; i < count; i++) {
+          const lane = i % 4;
+          const start = words[2 + 2 * lane]!;
+          const size = words[3 + 2 * lane]!;
+          const width = Math.ceil(Math.log2(size));
+          const bit = (i >>> 2) * width;
+          const pos = start + size + (bit >>> 5);
+          const window = BigInt(words[pos] ?? 0) | (BigInt(words[pos + 1] ?? 0) << 32n);
+          const index = Number((window >> BigInt(bit % 32)) & ((1n << BigInt(width)) - 1n));
+          const mesh = meshes[Math.floor(i / 96)]!;
+          const expected = lane === 3 ? 0xffffffff
+            : new Uint32Array(mesh.positions.buffer)[((i >>> 2) % 24) * 3 + lane];
+          assert.equal(words[start + index], expected);
+        }
+      }
+    }
   });
 
   it('compresses repeated flat batches far below raw vertex + index upload size', () => {
@@ -1244,6 +1288,23 @@ describe('GPU write reduction pipeline', () => {
       assert.equal(expansions[i]!.buffers[3], scene.getInstancedTemplates()[i]!.indexBuffer);
       for (let j = 0; j < indices.length; j++) assert.equal(packed.getUint16(j * 2, true), indices[j]);
     }
+  });
+
+  it('unpacks repeated template vertices before expansion without another submission', () => {
+    const mock = createComputeMockDevice();
+    const scene = new Scene();
+    const shard = makeInstancedShard(1, 1);
+    const template = shard.templates[0]!;
+    const positions = new Float32Array([...template.positions, ...template.positions, ...template.positions]);
+    const normals = new Float32Array([...template.normals, ...template.normals, ...template.normals]);
+    scene.addInstancedShard(mock.device, { ...shard, templates: [{ ...template, positions, normals }] }, 0);
+    const input = mock.writes.find(write => write.label === 'vert-packed-words');
+    assert.ok(input && input.bytes < positions.length / 3 * 16);
+    const unpack = mock.dispatches.findIndex(d => d.pass === 'vertex-unpack');
+    const expand = mock.dispatches.findIndex(d => d.pass === 'inst-tpl-16b');
+    assert.ok(unpack >= 0 && expand > unpack);
+    assert.equal(mock.dispatches[unpack]!.buffers[1], mock.dispatches[expand]!.buffers[1]);
+    assert.equal(mock.getSubmits(), 1);
   });
 
   it('packs supplied template normals when trailing vertices have no normals (#12953)', () => {

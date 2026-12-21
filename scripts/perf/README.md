@@ -293,6 +293,22 @@ All runs matched on geometry counts. The native probe skips the browser
 planner, so the work counters establish a reduction in repeated key
 construction only. Viewer load time remains unmeasured.
 
+## Lossless staging for flat and instanced vertices
+
+On Apple Metal the existing vertex codec still sent repeated coordinate and
+normal words, even for meshes that could not share a whole vertex dictionary
+entry. Packing each of the four word lanes independently reduced non-uniform
+writes on Snowdon in both regular streaming and the fixed upload cohort.
+Including template vertices mattered most in the fixed cohort. The packed
+input costs another short-lived buffer and a compute pass. Small inputs,
+long probe chains and inputs with little repetition take the raw upload path.
+
+The draw layout is unchanged. The unpack pass precedes expansion in the same
+encoder, after any pool growth copy. An abandoned encoder must invalidate
+its CPU dictionary because GPU writes to new entries may never execute.
+Use hardware word readback and matched-camera captures to check the result.
+Upload savings alone establish no latency or peak memory improvement.
+
 ## Compact GPU geometry expansion and GPU RTE deltas (delusion/07-gpu-writes)
 
 **Measured win on the deterministic BeginFrame rig (Snowdon and FZK-Haus).**

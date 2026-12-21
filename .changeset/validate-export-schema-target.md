@@ -1,11 +1,13 @@
 ---
 "@ifc-lite/data": minor
-"@ifc-lite/export": minor
-"@ifc-lite/sdk": minor
+"@ifc-lite/export": major
+"@ifc-lite/sdk": major
 "@ifc-lite/sandbox": minor
 "@ifc-lite/cli": patch
 "@ifc-lite/wasm": major
 ---
+
+For SDK and export package callers, omit `schema` when you do not need a specific target. Validate explicit targets with `validateStepTargetSchema` from `@ifc-lite/data` and handle errors before starting an export.
 
 For WASM callers, omit a target by passing the empty string to `exportStep` or `exportMerged`. Handle exceptions for unsupported nonempty targets, including whitespace-only strings.
 

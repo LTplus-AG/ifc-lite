@@ -6,14 +6,14 @@ import assert from 'node:assert/strict';
 import { afterEach, mock, test } from 'node:test';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { decodeContextSnapshotGlb, type ContextSnapshot } from '@ifc-lite/site-context';
+import { decodeContextSnapshotGlb, encodeContextSnapshotGlb, type ContextSnapshot } from '@ifc-lite/site-context';
 import { computeSourceFingerprint } from '@ifc-lite/cache';
 import type { MeshData } from '@ifc-lite/geometry';
 import { useViewerStore } from '@/store';
 import { placementSourceIdentity } from '@/lib/model-placement/source-identity';
 import { hashSource, blobChunks } from '@/lib/model-placement/source-identity-hash';
 import { appearanceInstanceScene } from '@/test/appearance-instance-scene';
-import { markContextGpuOwnership } from '@/lib/site-context/context-budget-session';
+import { contextBudgetLedger, markContextGpuOwnership } from '@/lib/site-context/context-budget-session';
 import { clearSceneSupersedingReplays } from '@/components/viewer/geometry-rebuild';
 import { useIfcLoader } from './useIfcLoader';
 
@@ -124,5 +124,64 @@ test('#13091 shared local admission refuses City decoding before worker construc
     assert.equal(workerCount,1,'no second decoder starts after admission refuses');
     assert.equal(useViewerStore.getState().models.get(open.id),open,'refusal occurs before primary reset');
     assert.match(useViewerStore.getState().error??'',/SIMD/);
+  });
+});
+
+function exhaustContextDecodedBudget(): { release(): void } {
+  const snap=contextBudgetLedger.snapshot();
+  const remaining=snap.capacities.decodedBytes-snap.used.decodedBytes;
+  const drain=contextBudgetLedger.tryReserve(contextBudgetLedger.generation,{inFlightBytes:0,decodedBytes:remaining,gpuBytes:0,textureBytes:0,entityIds:0});
+  assert.equal(drain.ok,true);
+  return drain.reservation;
+}
+
+test('#14395 primary context load failing after prepareContextSource removes its empty placeholder (CityJSON and site-context GLB)',async()=>{
+  await mounted(async api=>{
+    const drain=exhaustContextDecodedBudget();
+    try {
+      let preparedSeen=false;
+      const stop=useViewerStore.subscribe(state=>{
+        for(const model of state.models.values()) {
+          if(model.sourceFile?.name==='site-context-buildings.glb') preparedSeen=true;
+        }
+      });
+      try {
+        await act(async()=>api.loadFile(cityFile('over-budget.json')));
+        assert.equal(preparedSeen,true,'prepareContextSource replaced sourceFile before failure');
+        assert.equal(useViewerStore.getState().models.size,0,'failed primary CityJSON placeholder is discarded');
+        assert.match(useViewerStore.getState().error??'',/budget|capacity|decodedBytes/i);
+
+        preparedSeen=false;
+        const glbBytes=await encodeContextSnapshotGlb(snapshot());
+        const glbFile=new File([glbBytes.slice().buffer],'over-budget.glb',{type:'model/gltf-binary'});
+        await act(async()=>api.loadFile(glbFile));
+        assert.equal(preparedSeen,true,'prepareContextSource ran on primary site-context GLB too');
+        assert.equal(useViewerStore.getState().models.size,0,'failed primary site-context GLB placeholder is discarded');
+      } finally {stop();}
+    } finally {drain.release();}
+  });
+});
+
+test('#14395 failed primary context cleanup does not remove a row replaced by another load',async()=>{
+  await mounted(async api=>{
+    const drain=exhaustContextDecodedBudget();
+    const replacement=new File(['replacement'],'replacement.ifc');
+    let swapped=false;
+    const stop=useViewerStore.subscribe(state=>{
+      if(swapped)return;
+      const row=state.models.get('shared-slot');
+      if(row?.loadState==='error'&&row.sourceFile?.name==='site-context-buildings.glb') {
+        swapped=true;
+        useViewerStore.getState().updateModel('shared-slot',{sourceFile:replacement});
+      }
+    });
+    try {
+      await act(async()=>api.loadFile(cityFile('first.json'),{kind:'primary',modelId:'shared-slot'}));
+      assert.equal(swapped,true,'row was reassigned to another load before finally cleanup');
+      assert.equal(useViewerStore.getState().models.get('shared-slot')?.sourceFile,replacement,'cleanup preserves replacing load row');
+    } finally {
+      stop();
+      drain.release();
+    }
   });
 });

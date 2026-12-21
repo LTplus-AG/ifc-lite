@@ -341,7 +341,7 @@ export function useIfcLoader() {
     };
 
     const settleResumable = file && !options?.ifcxOverlays ? beginResumableLoad(file) : undefined; const discardPhantom = failedPlaceholderDiscard(modelId); // a stack does not resume as its base alone; discard before this load's shards
-    let replacedScene = options?.replacedScene; // what a failed primary reopens (ingest/primaryReplacement.ts)
+    let replacedScene = options?.replacedScene, placeholderSourceFile = file; // what a failed primary reopens (ingest/primaryReplacement.ts) and the row sourceFile this load owns
     let oocSession: StreamingFileOocSession = createStreamingFileOocSession(false);
     try {
       const fileSize = processedModel?.bytes ?? file?.size ?? 0;
@@ -443,8 +443,9 @@ export function useIfcLoader() {
       // One finalizer owns publication and georeference alignment for every load (ingest/modelFinalize.ts).
       const finalizeModel = createModelFinalizer({ modelId, fileName, target, get file() { return finalizedSourceFile; }, processedModel, options, trace, activity, isStale, isCurrent, setProgress, registerModelOffset, updateModel, live });
       const prepareContextSource = (prepared: File, bytes: Uint8Array): void => {
-        finalizedSourceFile = prepared; loadedBufferByteLength = prepared.size;
+        if (isStale()) return;
         modelSourceIdentity = `${prepared.name}:${computeSourceFingerprint(bytes).hex}`;
+        finalizedSourceFile = prepared; placeholderSourceFile = prepared; loadedBufferByteLength = prepared.size;
         updateModel(modelId, { sourceFile: prepared, sourceFingerprint: modelSourceIdentity });
         placementIdentity = startLoadSourceIdentity(modelId, prepared, () => isStale(), bytes);
       };
@@ -1139,7 +1140,7 @@ export function useIfcLoader() {
       releaseCanceller(); // #1959: every exit releases its ownership; freeing waits for the parser's raw handle (geometryHandleDisposal)
       try { appearanceLoad?.finishForModel(useViewerStore.getState().models.get(modelId)); }
       finally { oocSession.cleanup(() => geometryHandle?.parseSettled(), true); geometryHandle?.release(); const restore = target.kind === 'primary' ? planReplacedSceneRestore(replacedScene, { initialized, current: isCurrent(), cancelled, modelId, file, freed: Promise.all([options?.freedBefore, geometryHandle?.disposed]) }, (source, reopen, kept) => loadModel(source, reopen, { ...kept, workflowOwner: options?.workflowOwner })) : undefined;
-        if (target.kind === 'primary') discardPhantom(file); if (restore) void restore(); } // decided before discardPhantom drops the failed row; the restore defers itself, so this load's caller reads the failure first
+        if (target.kind === 'primary') discardPhantom(file, placeholderSourceFile); if (restore) void restore(); } // decided before discardPhantom drops the failed row; the restore defers itself, so this load's caller reads the failure first
     }
   }, [setLoading, setGeometryStreamingActive, setGeometryProgress, setMetadataProgress, setBoundedGeometryMode, registerModelOffset, upsertModel, updateModel, loadFederatedFromCache, setError, setProgress, setIfcDataStore, setGeometryResult, appendGeometryBatch, updateMeshColors, updateCoordinateInfo, loadFromCache, saveToCache, loadFromServer, revalidateServedCacheHit]);
 

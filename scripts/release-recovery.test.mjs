@@ -468,6 +468,27 @@ test('#13830 10: no expansion after approval, including withdrawn protected/manu
   assert.equal(writes.flat().length, 41);
 });
 
+test('#13830 Cargo receives a non-cacheable credential only for the approved kernel upload', () => {
+  const registry = { 'index-url': 'https://github.com/rust-lang/crates.io-index', name: 'crates-io' };
+  const approved = { v: 1, kind: 'get', operation: 'publish', registry, name: 'ifc-lite-ifcx-kernel',
+    vers: '35.1.0', cksum: '59920793e3669522ff993ad43864a01cb6642718673431b2afc51e3b4581a627' };
+  const rejected = [{ name: 'other' }, { vers: '35.0.0' }, { cksum: '0'.repeat(64) },
+    { cksum: undefined }, { operation: 'yank' }, { kind: 'login' }, { v: 2 },
+    { registry: { 'index-url': 'https://invalid.example/' } }];
+  const requests = [{ operation: 'read' }, ...rejected, {}].map(delta => JSON.stringify({ ...approved, ...delta }));
+  const runProvider = token => execFileSync(process.execPath, ['scripts/release-recovery.mjs', '--cargo-plugin'], {
+    input: requests.join('\n') + '\n', encoding: 'utf8', env: { RECOVERY_KERNEL_TOKEN: token },
+  }).trim().split('\n').map(line => JSON.parse(line));
+  const [hello, probe, ...results] = runProvider('test-only');
+  assert.deepEqual(hello, { v: [1] });
+  assert.equal(probe.Ok.cache, 'never');
+  assert.notEqual(probe.Ok.token, 'test-only');
+  assert.deepEqual(results.pop(), { Ok: { kind: 'get', cache: 'never', operation_independent: false, token: 'test-only' } });
+  assert.equal(results.length, rejected.length);
+  for (const result of results) assert.equal(result.Err.kind, 'other');
+  assert.equal(runProvider('').at(-1).Err.kind, 'other');
+});
+
 test('#13830 11: fail-closed crate precheck, expiry and exact crate order', async () => {
   const writes = [];
   const token = { CARGO_REGISTRY_TOKEN: 'fixture', CRATES_TOKEN_MINTED_AT_MS: String(Date.now()) };

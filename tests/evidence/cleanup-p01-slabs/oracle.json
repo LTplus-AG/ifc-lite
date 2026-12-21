@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "Projecting the upper limit as an unsigned distance pushes a negative depth band across the origin when the penetration axis reverses (#13373).",
+  "key": "rust/geometry/src/router/voids/coaxial_union/prisms.rs",
+  "mutation": "tests/evidence/cleanup-p01-slabs/axis-direction.oracle.patch",
+  "test": "rust/geometry/src/router/voids/coaxial_union_tests.rs"
+}

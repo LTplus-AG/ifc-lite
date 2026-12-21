@@ -36,11 +36,17 @@ fn assert_mesh_refused(mode: &str) {
     assert!(
         matches!(
             result,
-            Err(WorkerError::Unqualified("rational pipe bounds witness failed"))
+            Err(WorkerError::Unqualified(
+                "rational pipe bounds witness failed"
+            ))
         ),
         "{mode}: {result:?}"
     );
-    assert_ne!(worker.incarnation(), 0, "{mode}: a refusal keeps the worker");
+    assert_ne!(
+        worker.incarnation(),
+        0,
+        "{mode}: a refusal keeps the worker"
+    );
 }
 
 #[test]

@@ -102,7 +102,9 @@ fn unaddressable_mesh_streams_refuse_before_any_read_and_keep_worker() {
         assert!(
             matches!(
                 result,
-                Err(WorkerError::ResourceLimit("mesh stream exceeds u32 scalars"))
+                Err(WorkerError::ResourceLimit(
+                    "mesh stream exceeds u32 scalars"
+                ))
             ),
             "case {case}: {result:?}"
         );

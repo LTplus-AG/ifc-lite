@@ -224,7 +224,9 @@ fn stream_scalars(count: u32, stride: u32) -> Result<usize, WorkerError> {
     count
         .checked_mul(stride)
         .map(|scalars| scalars as usize)
-        .ok_or(WorkerError::ResourceLimit("mesh stream exceeds u32 scalars"))
+        .ok_or(WorkerError::ResourceLimit(
+            "mesh stream exceeds u32 scalars",
+        ))
 }
 
 fn multiply(count: usize, stride: usize) -> Result<usize, WorkerError> {

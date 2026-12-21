@@ -43,9 +43,9 @@ impl SmlibWorker {
                 } else {
                     ([-0.25, -0.25, 0.], [0.25, 0.25, 5.])
                 };
-                if (0..3).any(|i| {
-                    (min[i] - low[i]).abs() > 0.002 || (max[i] - high[i]).abs() > 0.002
-                }) {
+                if (0..3)
+                    .any(|i| (min[i] - low[i]).abs() > 0.002 || (max[i] - high[i]).abs() > 0.002)
+                {
                     return Err(WorkerError::Unqualified(
                         "rational pipe bounds witness failed",
                     ));

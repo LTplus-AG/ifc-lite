@@ -142,9 +142,15 @@ The read model preserves ordered `CostValues`, direct `CostQuantities`, shared
 references, and the original `IfcRelNests`/assignment relationship endpoints.
 Rates use only `IfcCostItem.CostQuantities`; product Qto values are never used as
 an implicit fallback. Direct quantities make the item's values unit costs even
-when `UnitBasis` is absent. IFC4 and IFC4X3 support exact-decimal arithmetic,
+when `UnitBasis` is absent. IFC4 and IFC4X3 support exact-decimal arithmetic
+(`ADD`, `SUBTRACT`, `MULTIPLY`, `DIVIDE`, plus `MODULO` in IFC4X3 only),
 currencies, compatible `UnitBasis` conversion, and named or `*` nested-category
-totals. Invalid quantities or incompatible dimensions produce diagnostics and
+totals. `MODULO` requires compatible units/currencies, diagnoses zero divisors
+(`DIVISION_BY_ZERO`) and sub-exponent underflow (`INVALID_NUMBER`), folds
+multiple operands left-to-right like `SUBTRACT`/`DIVIDE`, and uses truncated
+remainder (dividend sign) because IFC4X3 does not specify a negative-operand
+sign rule or arity cap; `MODULO` in IFC4 is withheld with
+`UNSUPPORTED_APPLIED_VALUE`. Invalid quantities or incompatible dimensions produce diagnostics and
 withhold the total instead of returning a partial result. IFC2X3 cost metadata and legacy
 relationships remain inspectable, with an explicit partial-read diagnostic;
 IFC2X3 evaluation is intentionally unsupported.

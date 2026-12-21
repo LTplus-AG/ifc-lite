@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "loadFile's stream loop, split out of useIfcLoader.ts (#13379), must hand the hook its finalize so the load waits for the model",
+  "key": "apps/viewer/src/hooks/ingest/geometryStreamLoop.ts",
+  "mutation": "tests/evidence/cleanup-p07-ifc-loader-stream-loop/drop-finalize-handle.oracle.patch",
+  "test": "apps/viewer/src/hooks/useIfcLoader.emptyStep.test.tsx"
+}

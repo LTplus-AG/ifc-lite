@@ -1,0 +1,12 @@
+diff --git a/packages/parser/src/zip-entry.ts b/packages/parser/src/zip-entry.ts
+--- a/packages/parser/src/zip-entry.ts
++++ b/packages/parser/src/zip-entry.ts
+@@ -34,7 +34,7 @@
+   // content as a promise. Sizing it as 0 is safe: any streamed byte would
+   // overrun the empty output and be refused.
+   if ('then' in data && typeof data.then === 'function') {
+-    return undefined;
++    return { compressedSize: 0, uncompressedSize: 0, magic: STORE_MAGIC };
+   }
+   const compression = 'compression' in data ? data.compression : undefined;
+   return {

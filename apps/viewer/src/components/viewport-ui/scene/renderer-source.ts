@@ -48,9 +48,24 @@ export class RendererProjectorSource implements ProjectorSource {
   ) {}
 
   private resolveCanvas(): HTMLCanvasElement | null {
+    const viewport = this.containerRef.current?.closest('[data-viewport]') ?? null;
+    // Prefer the renderer's own interactive WebGPU canvas over DOM-order
+    // `querySelector('canvas')`: when CesiumOverlay mounts ahead of Viewport,
+    // Cesium's `pointer-events-none` canvas appears first in DOM order and
+    // would otherwise steal the wake listeners.
+    const rendererCanvas = getGlobalRenderer()?.getCanvas() ?? null;
+    const preferred = rendererCanvas?.isConnected && (!viewport || viewport.contains(rendererCanvas))
+      ? rendererCanvas
+      : null;
+    if (preferred) {
+      if (this.canvas !== preferred) {
+        this.canvas = preferred;
+        this.onCanvasResolved(preferred);
+      }
+      return preferred;
+    }
     if (this.canvas?.isConnected) return this.canvas;
-    const container = this.containerRef.current;
-    const found = (container?.closest('[data-viewport]')?.querySelector('canvas') ?? null) as HTMLCanvasElement | null;
+    const found = (viewport?.querySelector('canvas') ?? null) as HTMLCanvasElement | null;
     this.canvas = found;
     if (found) this.onCanvasResolved(found);
     return found;
@@ -79,6 +94,7 @@ export class RendererProjectorSource implements ProjectorSource {
     if (!renderer || !canvas) return true;
 
     const camera = renderer.getCamera();
+    const tweening = typeof camera.isTweening === 'function' ? camera.isTweening() : false;
     const snapshot: CameraSnapshot = {
       position: camera.getPosition(),
       rotation: camera.getRotation(),
@@ -88,7 +104,7 @@ export class RendererProjectorSource implements ProjectorSource {
     };
     const last = this.lastSnapshot;
     this.lastSnapshot = snapshot;
-    if (!last) return true;
+    if (!last || tweening) return true;
     return (
       last.position.x !== snapshot.position.x ||
       last.position.y !== snapshot.position.y ||

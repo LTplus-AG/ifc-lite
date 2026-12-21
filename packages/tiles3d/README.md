@@ -70,8 +70,8 @@ This package does not do DNS pinning.
 
 ## What it reads
 
-- **Traversal.** 3D Tiles 1.0 and 1.1 tileset JSON. External tilesets are followed and cycles are reported. A child is recognised as an external tileset by its content (tileset JSON), whatever its URL ends in. Relative and same-origin child URIs inherit the parent's query parameters as CesiumJS does, the child's own parameters winning on conflict; parameters are never carried to another origin. Bounding volumes `region`, `box` and `sphere` are culled against the region, with tile `transform`s composed parent times child. Regions ignore transforms, as the specification says. `ADD` refinement collects every intersecting content down to `maxGeometricError` (default 0, the leaves). `REPLACE` selects the level that meets it. Implicit tiling and unknown bounding-volume extensions are reported as unsupported.
-- **Content.** b3dm (including legacy headers), with the feature table (`BATCH_LENGTH`, `RTC_CENTER`), the batch table (JSON plus binary body) and the embedded glTF 2.0. glb and glTF JSON content (3D Tiles 1.1) is read too. Geometry may use `KHR_draco_mesh_compression` or `KHR_mesh_quantization`. Node transforms, the glTF y-up to z-up rotation, `RTC_CENTER` and `CESIUM_RTC` are all applied. Features are split by `_BATCHID`, or by `EXT_mesh_features` attribute feature ids. `EXT_structural_metadata` properties are not read, and a warning says so. i3dm, pnts, cmpt and implicit subtrees are reported as unsupported.
+- **Traversal.** 3D Tiles 1.0 and 1.1 tileset JSON. External tilesets are followed and cycles are reported. A child is recognised as an external tileset by its content (tileset JSON), whatever its URL ends in. Relative and same-origin child URIs inherit the parent's query parameters as CesiumJS does, the child's own parameters winning on conflict; parameters are never carried to another origin. Bounding volumes `region`, `box` and `sphere` are culled against the region, with tile `transform`s composed parent times child. Regions ignore transforms, as the specification says. `ADD` refinement collects every intersecting content down to `maxGeometricError` (default 0, the leaves). `REPLACE` selects the level that meets it. 3D Tiles 1.1 implicit tiling (`QUADTREE` and `OCTREE`, binary `.subtree` and JSON subtrees with external buffers, including antimeridian-crossing regions) is traversed under shared node, depth, selection (`4,096`), pending-URL (`4,096`), UTF-8 URI-byte (`2 MiB`), expansion-attempt (`8,192`) and diagnostic (`256`) limits; malformed availability or template cardinality fails closed as `invalid-content`. Unknown bounding-volume extensions are reported as unsupported.
+- **Content.** b3dm (including legacy headers), with the feature table (`BATCH_LENGTH`, `RTC_CENTER`), the batch table (JSON plus binary body) and the embedded glTF 2.0. glb and glTF JSON content (3D Tiles 1.1) is read too. Geometry may use `KHR_draco_mesh_compression` or `KHR_mesh_quantization`. Node transforms, the glTF y-up to z-up rotation, `RTC_CENTER` and `CESIUM_RTC` are all applied. Features are split by `_BATCHID`, or by `EXT_mesh_features` attribute feature ids. `EXT_structural_metadata` property tables are decoded via the shared Rust WASM runtime (see below). i3dm, pnts and cmpt are reported as unsupported.
 - **Output.** One `FeatureMesh` per feature. It holds float64 `positions` in the tileset root frame, `indices` and unit `normals`. `groups` holds one triangle range per glTF primitive, with its material index, name and base colour. `attributes` holds the batch table row, and `tile` its provenance: URL, tileset chain and versions.
 
 No height datum is interpreted. Positions are what the tileset encodes, so a
@@ -137,3 +137,95 @@ pnpm --filter @ifc-lite/tiles3d smoke:live
 ## License
 
 MPL-2.0
+
+## Explicit-tree structural metadata
+
+The reader supports embedded-schema `EXT_structural_metadata` property tables
+joined by the first attribute-based `EXT_mesh_features` ID set on each primitive.
+Table IDs namespace feature rows; rows from different tables never collide.
+Numeric scalar/vector/matrix values, fixed/variable arrays, UTF-8 strings,
+boolean bits, unsigned 8/16/32/64-bit offsets, noData/default values and numeric
+normalization/scale/offset are decoded once in `ifc-lite-context` Rust. Integers
+outside JavaScript's exact range are reported as unsupported, never rounded.
+External schemas, ENUM, property textures/attributes, texture/implicit feature IDs
+and additional feature ID sets are explicitly unsupported. Such metadata reduces
+`complete` to false while preserving decoded geometry.
+
+Set `metadataIdentityProperty: 'gml_id'` for a source whose schema declares that
+building identifier. Surfaces with that same ID are grouped within a content;
+`sourceObjectId` retains the ID and `surfaces` retains every property-table row,
+its attributes and its triangle ranges. Differing surface properties do not
+become fabricated building properties. This does not deduplicate across tiles or
+resolve overlapping datasets.
+
+The default decoder is a separate lazy context WASM module, without the IFC
+runtime. The package build generates it when `wasm-pack` is available and copies
+it to `dist/metadata-wasm`. The invoked `prepublishOnly` lifecycle refuses publication unless the generated
+WASM, JS bindings and type declaration are present and the real decoder passes a
+small property-table smoke check. Wasm-free builds therefore remain possible
+without allowing a missing exported binary onto npm.
+WASM-free hosts can still typecheck/build the JS; if the binary is absent at
+runtime, metadata is explicitly unsupported and geometry remains usable. The
+options of the first metadata runtime initialization apply for that module's
+lifetime, including a cached initialization failure. A browser bundler can provide
+an explicit asset URL or bytes:
+
+```js
+import metadataWasmUrl from '@ifc-lite/tiles3d/context_metadata.wasm?url';
+const result = await readTilesetRegion({
+  url, region,
+  metadataIdentityProperty: 'gml_id',
+  metadataWasm: { url: metadataWasmUrl },
+});
+```
+
+A reviewed native/worker bridge can supply `decodeMetadata` using the same packed
+views/JSON contract. TypeScript transports bytes and joins rows; it does not
+implement a second property-table decoder. Bounds are aggregate: 64 tables,
+100,000 rows, 64 properties/class, 1,000,000 decoded values/cells, 32 MiB packed
+metadata buffers and 4 MiB metadata JSON. Source counts and offsets are checked
+before allocation. Implicit `QUADTREE`/`OCTREE` traversal is bounded across all
+implicit roots and external-tileset rounds by shared `maxNodes`, `maxDepth`,
+`4,096` selected contents, `4,096` pending URLs, `2 MiB` UTF-8 URI bytes,
+`8,192` expansion attempts and `256` implicit diagnostics; `sphere` implicit
+bounding volumes and malformed subtrees fail closed with `invalid-content`.
+
+`resolveContextCoverage(requestJson, wasmOptions?)` transports a bounded received-terrain
+coverage request to the shared Rust context WASM. It accepts WGS84 AOI bounds,
+an admitted surface/frame compatibility key, and ordered source certificates
+(`sourceId`, `compatibilityKey`, `state`, `regions`). Only complete compatible
+received regions produce replacement patches; null source IDs retain baseline.
+Catalogue extents and geometry bounding boxes are not coverage certificates.
+The planner refuses crossing-antimeridian bounds and exceeded work/region caps.
+The first metadata or coverage call initializes the shared runtime; use
+`wasmOptions.url` or `wasmOptions.bytes` when the default artifact URL is unsuitable.
+Missing runtime rejects, so callers retain baseline and report unavailable coverage.
+
+## Finite camera-window sessions
+
+`TilesetCameraSession` reuses traversal, ADD/REPLACE selection and the existing
+codecs across explicitly supplied camera regions. It shares cumulative request
+and byte limits, a bounded encoded LRU and persistent source IDs. A complete next
+query replaces atomically; incomplete queries retain the previous displayed set.
+A source-declared identity column is mandatory; duplicate or missing keys refuse
+adoption. IDs are never recycled during a session, including after eviction.
+
+```ts
+import { TilesetCameraSession } from '@ifc-lite/tiles3d';
+const session = new TilesetCameraSession({
+  url: 'https://example.org/tileset.json', identityProperty: 'gml_id',
+}, { replace(features) { console.log('adopted objects', features.length); } });
+try {
+  await session.update({ west: 7.4, south: 46.9, east: 7.41, north: 46.91 }, 10);
+} finally { session.dispose(); }
+```
+
+The sink must reserve its renderer/metadata allocations and adopt the whole set
+atomically or throw with the old set intact. Host GPU/codec heaps are not measured
+by this headless controller. Defaults cap encoded cache, resident binary geometry,
+identity count/bytes and updates; replacement staging has its own conservative
+vertex/index allowance. Superseded views abort and serialize before the next
+query, and disposal prevents stale adoption. `stats` reports network, cache,
+resident geometry and identity accounting. See the CLI `site-context --camera-trace`
+for a finite replay consumer. This API does not imply progressive per-child viewer
+streaming or globally stable IDs across source releases.

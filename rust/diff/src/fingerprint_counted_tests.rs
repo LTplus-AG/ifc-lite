@@ -424,3 +424,32 @@ fn prefix_only_sparse_set_names_skip_tiebreak_checks() {
         &["attr:core", "pset:#2:X", "pset:X", "pset:X#2", "pset:X2", "qset:#2:Q", "qset:Q", "qset:Q#2", "qset:Q2"],
     );
 }
+
+/// Same-named quantity sets whose only difference is 0 vs 1 member hole: their
+/// stableSerialize texts are both `[]` (a hole writes nothing), so they tie and
+/// keep input order, while JSON.stringify writes the hole as `null`. The final
+/// text is therefore order-dependent. Written out by hand, and the digests are
+/// the TS oracle's `buildDataFingerprint` for the same sparse inputs.
+#[test]
+fn same_named_quantity_sets_with_zero_and_one_hole_tie_and_keep_input_order() {
+    let empty = || QuantitySetInput { name: "Q".into(), quantities: holes(0) };
+    let hole = || QuantitySetInput { name: "Q".into(), quantities: holes(1) };
+    let prefix = r#"{"Type":"IfcWall","Name":"","Description":"","ObjectType":"","PredefinedType":"","Tag":"","TypeAssignments":[],"PropertySets":[],"QuantitySets":"#;
+    for (sets, tail, digest) in [
+        (vec![empty(), hole()], r#"[{"name":"Q","quantities":[]},{"name":"Q","quantities":[null]}]}"#, "7c8c4883667ce036"),
+        (vec![hole(), empty()], r#"[{"name":"Q","quantities":[null]},{"name":"Q","quantities":[]}]}"#, "2c05ed5d5264c65c"),
+    ] {
+        let input = DataFingerprintInput { ifc_type: "IfcWall".into(), quantity_sets: sets.into(), ..Default::default() };
+        assert_eq!(stable_hash(&format!("{prefix}{tail}")), digest);
+        assert_eq!(build_data_fingerprint(&input), digest, "{tail}");
+    }
+    // A present member makes the hole visible to the tiebreak (`[x,]` < `[x]`),
+    // so both input orders produce one text.
+    let member = || entry("A", PropertyValue::Number(1.0));
+    let forward = [with(vec![member()], 0), with(vec![member()], 1)];
+    let digests: Vec<_> = [forward.to_vec(), forward.iter().rev().cloned().collect()].into_iter().map(|members| {
+        let quantity_sets = members.into_iter().map(|quantities| QuantitySetInput { name: "Q".into(), quantities }).collect::<Vec<_>>();
+        build_data_fingerprint(&DataFingerprintInput { ifc_type: "IfcWall".into(), quantity_sets: quantity_sets.into(), ..Default::default() })
+    }).collect();
+    assert_eq!(digests, ["4b4c275ece8e4ce8", "4b4c275ece8e4ce8"]);
+}

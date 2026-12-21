@@ -43,9 +43,29 @@ export function cacheableReadView<V>(view: V | null | undefined): V | undefined 
   return view && (view as unknown) !== SOURCE_ONLY_VIEW ? view : undefined;
 }
 
-interface EffectiveMetadataMemo {
-  revision: number;
+export interface SourceIndexScope {
   source: IfcDataStore['source'];
+  entityIndex: IfcDataStore['entityIndex'];
+  deferredEntityIndex: IfcDataStore['deferredEntityIndex'];
+}
+
+export function sourceIndexScope(store: IfcDataStore): SourceIndexScope {
+  return {
+    source: store.source,
+    entityIndex: store.entityIndex,
+    deferredEntityIndex: store.deferredEntityIndex,
+  };
+}
+
+export function matchesSourceIndexScope(scope: SourceIndexScope | undefined, store: IfcDataStore): boolean {
+  return scope !== undefined
+    && scope.source === store.source
+    && scope.entityIndex === store.entityIndex
+    && scope.deferredEntityIndex === store.deferredEntityIndex;
+}
+
+interface EffectiveMetadataMemo extends SourceIndexScope {
+  revision: number;
   rows: Map<number, EffectiveEntityRecord | null>;
   names: SchemaEntityNameSnapshot;
 }
@@ -124,8 +144,8 @@ export function effectiveMetadataRecord(store: IfcDataStore, expressId: number, 
     if (!modelRecords) { modelRecords = new WeakMap(); records.set(store, modelRecords); }
     const revision = cacheableView.getMutationRevision();
     memo = modelRecords.get(cacheableView);
-    if (!memo || memo.revision !== revision || memo.source !== store.source) {
-      memo = { revision, source: store.source, rows: new Map(), names: schemaNames(store.schemaVersion) };
+    if (!memo || memo.revision !== revision || !matchesSourceIndexScope(memo, store)) {
+      memo = { revision, ...sourceIndexScope(store), rows: new Map(), names: schemaNames(store.schemaVersion) };
       modelRecords.set(cacheableView, memo);
     }
     if (memo.rows.has(expressId)) return memo.rows.get(expressId) ?? null;

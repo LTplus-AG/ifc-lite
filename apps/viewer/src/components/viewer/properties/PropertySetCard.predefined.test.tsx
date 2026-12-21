@@ -18,7 +18,7 @@ afterEach(() => { cleanup(); });
 
 const props = [{ name: 'LiningDepth', value: 0.1, isMutated: false, dataType: 'IFCPOSITIVELENGTHMEASURE' }];
 
-function card(pset: { name: string; predefined?: true }): HTMLElement {
+function card(pset: { name: string; globalId?: string; predefined?: true }): HTMLElement {
   return render(
     <TooltipProvider>
       <PropertySetCard pset={{ ...pset, properties: props }} modelId="m" entityId={60} enableEditing projectUnits={ProjectUnits.empty()} />
@@ -45,12 +45,18 @@ describe('PropertySetCard with a predefined set (#12375)', () => {
   });
 
   it('shows the values of a parametric object read-only too, with its own reason (ifcx-param#34)', () => {
-    const host = card({ name: 'IfcxParam_Values' });
+    const host = card({ name: 'IfcxParam_Values', globalId: 'IfcxParam_Values' });
     assert.ok(host.textContent?.includes('0.1'), 'the value is shown');
     assert.equal(host.querySelector('button[aria-label^="LiningDepth"]') === null, true, 'no value editor');
     const trigger = host.querySelector('button[aria-expanded]');
     assert.match(trigger?.getAttribute('title') ?? '', /parametric object/);
     assert.ok(host.querySelector('svg.lucide-lock'), 'a lock marks the set read-only');
+  });
+
+  it('#14287 keeps an ordinary set named IfcxParam_Values editable', () => {
+    const host = card({ name: 'IfcxParam_Values' });
+    assert.ok(host.querySelector('button[aria-label^="LiningDepth"]'), 'value editor present');
+    assert.equal(host.querySelector('svg.lucide-lock') === null, true, 'no derived-value lock');
   });
 
   it('control: the same rows in an ordinary set are editable', () => {

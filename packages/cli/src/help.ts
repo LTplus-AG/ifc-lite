@@ -26,7 +26,7 @@ export function buildHelp(version: string): string {
                    --coordinates local|world --layers spatial-class|class|presentation
                    --properties all|attributes|none --3dm-version 7|8
                    --no-instancing --no-spaces --no-normals --layer-slicing
-    schedule  <file.ifc> --type T --columns "H=path,..."  Tabular schedule of one class (csv/json/md/html)
+    schedule  <file.ifc> --type T --columns "H=path,..."  Tabular schedule of one class (csv/json/md/html) or IFC 4D task schedule report
               [--preset door|window|space|wall|material-takeoff]  default type+columns (flags override)
               [--where PsetName.Prop=Value] [--format csv|json|md|html]  path = attr | Pset.Prop | Qto.Qty
               [--sort "Header[:asc|desc],..."]  multi-key row sort by column HEADER (numbers numeric, nulls last)
@@ -35,6 +35,7 @@ export function buildHelp(version: string): string {
                  (without --group-by: grand total only; CSV/md label the group column, JSON marks __row)
               [--spec spec.json]  load a saved schedule definition (beats --preset; an explicit flag beats both)
               [--save spec.json]  persist this invocation's resolved definition for --spec reuse
+              tasks <file.ifc> [--json] [--format table|json|csv]  IFC 4D work schedule report (tasks, start/finish dates, dependencies, calendars)
     diagnose-geometry <file.ifc> [--json]        CSG / opening diagnostics (failures, classification)
                       [--product ID|GUID] [--type T]  Filter worst-hosts detail to one product/type
     extract-entities <file.ifc> --out F          Isolate entities into a small, viewable standalone IFC
@@ -65,7 +66,8 @@ export function buildHelp(version: string): string {
               [--geometry] [--split-merge] [--successors]  Wasm mesh pass: world geometry hashes/boxes/volumes; split/merge + successor claims
               [--lineage-out F] [--lineage-in F] [--accept F] [--key-from Tag|Pset.Prop]  Lineage for rekeying external data; authored key
     rekey     <table.csv|json> --lineage F --out F  Carry a table keyed on old element keys across a revision
-    validate  <file.ifc>                          Structural validation checks
+    validate  <file.ifc> [--express] [--json]     Structural validation checks (--express: IFC EXPRESS schema rules)
+              [--express]                         Run @ifc-lite/validate EXPRESS checks (WHERE, UNIQUE, INVERSE, global, header, duplicate IDs; exit 0 valid / 1 invalid / 2 unsupported, not-evaluated or error)
     bsdd      <class|search|psets|qsets> <arg>     buildingSMART Data Dictionary lookup
     stats     <file.ifc>                          Model KPIs and health check (areas m2, volumes m3, in SI; unreadable units left out)
     lca       <file.ifc> [--json|--csv|--format table|json|csv]  Life cycle assessment (GWP, UBP, primary energy) via KBOB from lcadata.ch
@@ -152,6 +154,9 @@ export function buildHelp(version: string): string {
     ifc-lite schedule model.ifc --preset door --format html > doors.html
     ifc-lite schedule model.ifc --preset door --save door-schedule.json
     ifc-lite schedule model.ifc --spec door-schedule.json --format json
+    ifc-lite schedule tasks model.ifc
+    ifc-lite schedule tasks model.ifc --json
+    ifc-lite schedule tasks model.ifc --format csv
     ifc-lite diagnose-geometry model.ifc --json
     ifc-lite diagnose-geometry model.ifc --type IfcWall
     ifc-lite diagnose-geometry model.ifc --product 0YvCT2_$X3_xJG3rzD8L_8
@@ -183,6 +188,7 @@ export function buildHelp(version: string): string {
     ifc-lite diff model-v1.ifc model-v2.ifc --key-from Pset_Asset.AssetId --lineage-out lineage.json
     ifc-lite rekey costs.csv --lineage lineage.json --key-column GlobalId --out costs-v2.csv
     ifc-lite validate model.ifc --json
+    ifc-lite validate model.ifc --express --json
     ifc-lite lca model.ifc
     ifc-lite lca model.ifc --json
     ifc-lite lca model.ifc --csv --out lca.csv

@@ -6,6 +6,16 @@ import { uuidV5 } from '@ifc-lite/encoding';
 import { parseIfcx, parseFederatedIfcx, addIfcxOverlay } from '../index.js';
 import type { IfcxNode, IfcxParseOptions, ParamDiagnostic } from '../index.js';
 
+// #14289 Rejected geometry remains visible but cannot enter analysis or export.
+function assertStoredMeshes(
+  model: Pick<Awaited<ReturnType<typeof parseIfcx>>, 'meshes' | 'displayOnlyMeshes'>,
+  count: number,
+  rejected: boolean,
+) {
+  assert.equal(model.meshes.length, rejected ? 0 : count);
+  assert.equal(model.displayOnlyMeshes?.length ?? 0, rejected ? count : 0);
+}
+
 const hash = (s: string) => 'sha256-' + createHash('sha256').update(s).digest('hex');
 const doc = '{"id":"example.org/block","inputs":{"n":{"type":"integer"}},"interface":{"envelopes":{"service":{}}},"version":"1.0.0"}';
 const digest = hash(doc);
@@ -162,7 +172,7 @@ it('#13035 reports rejected or unverifiable carriers while retaining stored geom
     const s = sample();
     mutate(s);
     const result = await parseIfcx(file(s.nodes), s.options);
-    assert.equal(result.meshes.length, 1);
+    assertStoredMeshes(result, 1, code === 'outputDigest');
     assert.equal(s.calls(), 0);
     assert.deepEqual(
       s.diagnostics.map((d) => d.code),
@@ -239,7 +249,7 @@ it('#13344 rejects unlisted baked and unmarked mesh edges without dropping reada
     s.nodes.push(extra);
     s.occurrence.children = { Body: path, 'Body.extra': extra.path };
     const result = await parseIfcx(file(s.nodes), s.options);
-    assert.equal(result.meshes.length, 2);
+    assertStoredMeshes(result, 2, true);
     assert.deepEqual(s.diagnostics.map(d => d.code), ['outputDigest']);
     assert.equal(s.calls(), 0);
   }
@@ -334,8 +344,8 @@ it('#13344 checks nested output geometry while keeping separate product children
       await parseIfcx(buffer, s.options),
       await parseFederatedIfcx([{ name: 'nested.ifcx', buffer }], s.options),
     ];
-    for (const model of models) assert.equal(model.meshes.length, branch === 'metadata' ? 1 : 2);
     const invalid = branch === 'Body' || branch === 'unlisted';
+    for (const model of models) assertStoredMeshes(model, branch === 'metadata' ? 1 : 2, invalid);
     assert.deepEqual(s.diagnostics.map(d => d.code), invalid ? ['outputDigest', 'outputDigest'] : [], branch);
     assert.equal(s.calls(), 0);
   }
@@ -358,7 +368,7 @@ it('#13344 separates occurrence-local meshes from a child product’s own mesh',
       await parseIfcx(buffer, s.options),
       await parseFederatedIfcx([{ name: 'direct.ifcx', buffer }], s.options),
     ];
-    for (const model of models) assert.equal(model.meshes.length, 2);
+    for (const model of models) assertStoredMeshes(model, 2, !child);
     assert.equal(s.calls(), child ? 2 : 0);
     if (!child) assert.deepEqual(s.diagnostics.map(d => d.code), ['outputDigest', 'outputDigest']);
   }
@@ -435,7 +445,7 @@ it('#13344 checks unversioned output content and effective profiles before dispa
       s.body.attributes['usd::usdgeom::mesh'].points[0][0] = 0.25;
     } else s.profile.representations.push('Clearance');
     const result = await parseIfcx(file(s.nodes), s.options);
-    assert.equal(result.meshes.length, 1);
+    assertStoredMeshes(result, 1, changed === 'mesh');
     assert.equal(s.calls(), changed === 'mesh' ? 0 : 1);
     if (changed === 'mesh') assert.deepEqual(s.diagnostics.map(d => d.code), ['outputDigest']);
   }
@@ -720,7 +730,7 @@ it('#13344 unversioned target-view meshes still require a digest', async () => {
     s.nodes.push({ path: 'extra', attributes: { 'usd::usdgeom::mesh': mesh } });
     s.occurrence.children![name] = 'extra';
     const result = await parseIfcx(file(s.nodes), s.options);
-    assert.equal(result.meshes.length, 2);
+    assertStoredMeshes(result, 2, true);
     assert.equal(s.calls(), 0);
     assert.deepEqual(s.diagnostics.map(d => d.code), ['outputDigest']);
   }
@@ -946,9 +956,12 @@ it('#13344 hierarchical Body edges verify and refresh the addressed bake in both
     const buffer = file(s.nodes);
     for (const model of [await parseIfcx(buffer, s.options),
       await parseFederatedIfcx([{ name: 'address.ifcx', buffer }], s.options)]) {
-      const item = model.meshes.filter(m => m.expressId === model.pathToId.get('item'));
+      const id = model.pathToId.get('item');
+      const item = model.meshes.filter(m => m.expressId === id);
+      const inspection = (model.displayOnlyMeshes ?? []).filter(m => m.expressId === id);
+      assert.deepEqual(inspection.map(m => Math.max(...m.positions)), mode === 'altered' ? [3] : [], mode);
       assert.deepEqual(item.map(m => Math.max(...m.positions)),
-        mode === 'masked' ? [] : [mode === 'stale' ? 2 : mode === 'altered' ? 3 : 1], mode);
+        mode === 'masked' || mode === 'altered' ? [] : [mode === 'stale' ? 2 : 1], mode);
     }
     assert.deepEqual(requests, mode === 'stale' ? ['{"n":5}', '{"n":5}'] : []);
     assert.deepEqual(s.diagnostics.map(d => d.code),
@@ -1147,7 +1160,8 @@ it('#13344 hashes authored null masks before refresh, including on a child witho
     const buffer = file(s.nodes);
     for (const model of [await parseIfcx(buffer, s.options),
       await parseFederatedIfcx([{ name: 'mask.ifcx', buffer }], s.options)]) {
-      assert.deepEqual(model.meshes.map(m => Math.max(...m.positions)), [altered ? 1 : 2]);
+      assert.deepEqual(model.meshes.map(m => Math.max(...m.positions)), altered ? [] : [2]);
+      assert.deepEqual((model.displayOnlyMeshes ?? []).map(m => Math.max(...m.positions)), altered ? [1] : []);
     }
     assert.deepEqual(requests, altered ? [] : ['{"n":5}', '{"n":5}']);
     assert.deepEqual(s.diagnostics.map(d => d.code), altered ? ['outputDigest', 'outputDigest'] : []);

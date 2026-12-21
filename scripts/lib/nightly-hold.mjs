@@ -25,7 +25,9 @@
 
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+
+import { readManifests } from '../check-publish-guards.mjs';
 
 export const SCAFFOLD_PINNED = ['@ifc-lite/data', '@ifc-lite/geometry', '@ifc-lite/parser', '@ifc-lite/renderer', '@ifc-lite/server-bin', '@ifc-lite/server-client'];
 
@@ -59,6 +61,24 @@ export function closure(roots, depsOf) {
  */
 export const heldBack = (depsOf, isPrivate = () => false) =>
   closure([...SCAFFOLD_PINNED, ...[...NIGHTLY_ALLOW.keys()].filter((n) => !isPrivate(n)).flatMap(depsOf)], depsOf);
+
+/** Each workspace manifest (with its `dir`), and each package's workspace dependencies. */
+export function nightlyManifests(cwd) {
+  const manifests = new Map(readManifests(cwd).map((m) => [m.json.name, { ...m.json, dir: join(cwd, dirname(m.path)) }]));
+  const workspaceDeps = (name) => ['dependencies', 'peerDependencies', 'optionalDependencies']
+    .flatMap((field) => Object.entries(manifests.get(name)?.[field] ?? {}))
+    .filter(([dependency]) => manifests.has(dependency));
+  const depsOf = (name) => workspaceDeps(name).map(([dependency]) => dependency);
+  // Keep the full graph for hold and stale checks. For an allowlisted tarball,
+  // an exact pin to a different registry version does not need the workspace
+  // release. The later clean-install smoke still has to resolve that pin.
+  const planDepsOf = (name) => workspaceDeps(name)
+    .filter(([dependency, specifier]) => !NIGHTLY_ALLOW.has(name)
+      || !/^\d+\.\d+\.\d+$/.test(specifier)
+      || specifier === manifests.get(dependency).version)
+    .map(([dependency]) => dependency);
+  return { manifests, depsOf, planDepsOf };
+}
 
 /**
  * Strip the held entries from parsed changesets. `edits` says, per touched

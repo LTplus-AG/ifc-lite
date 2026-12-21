@@ -6,7 +6,7 @@ import { usePlacementCoordinateInfo } from '@/hooks/usePlacementCoordinateInfo';
 import { useFederatedGeometry } from './useFederatedGeometry';
 import { useFilteredGeometry } from './useFilteredGeometry';
 import { withTypeHidden } from './type-hidden-index.js';
-import { modelIndices } from '@/lib/model-placement/model-indices';
+import { modelIndices, stampModelIndex } from '@/lib/model-placement/model-indices';
 import { Suspense, useMemo, useRef, useState, useCallback, useEffect } from 'react';
 import { lazyChunk } from '@/lib/lazy-chunk';
 import { createPortal } from 'react-dom';
@@ -174,8 +174,21 @@ function ViewportContainerLive() {
   // Check if any models are loaded (even if hidden) - used to show empty 3D vs starting UI
   const hasLoadedModels = storeModels.size > 0 || (geometryResult?.meshes && geometryResult.meshes.length > 0);
 
+  const renderGeometry = useMemo(() => {
+    if (!mergedGeometryResult) return null;
+    const displayOnly = storeModels.size > 0
+      ? [...storeModels.values()].flatMap(model => model.visible && model.geometryResult?.displayOnlyMeshes
+        ? stampModelIndex(model.geometryResult.displayOnlyMeshes, modelIdToIndex.get(model.id) ?? 0)
+        : [])
+      : geometryResult?.displayOnlyMeshes ?? [];
+    return displayOnly.length
+      ? { ...mergedGeometryResult, meshes: [...mergedGeometryResult.meshes, ...displayOnly] }
+      : mergedGeometryResult;
+    // In-place mesh appends bump the version even when the geometry reference is stable.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mergedGeometryResult, storeModels, geometryResult, modelIdToIndex, geometryContentVersion]);
   const { hasTypeGeometry, sceneGeometry, geometryVersion, geometryReplacementVersion, typeHidden } = useFilteredGeometry(
-    mergedGeometryResult, geometryContentVersion, typeVisibility, typeViewMode, structuralViewMode, retypedClasses);
+    renderGeometry, geometryContentVersion, typeVisibility, typeViewMode, structuralViewMode, retypedClasses);
 
   // Publish to the store so the toolbar can hide the Model/Types switch when
   // there is no type geometry to reveal.
@@ -242,17 +255,6 @@ function ViewportContainerLive() {
           />
         </Suspense>
       )}
-      {!showEmptyState && georef?.mapConversion && georef.baseMapConversion && (
-        <CesiumPlacementGizmoHost
-          modelId={georef.sourceModelId}
-          mapConversion={georef.mapConversion}
-          baseMapConversion={georef.baseMapConversion}
-          projectedCRS={georef.projectedCRS}
-          coordinateInfo={georef.coordinateInfo}
-          lengthUnitScale={georef.lengthUnitScale}
-          storeyElevations={georef.storeyElevations}
-        />
-      )}
       {(!showEmptyState || (prewarmViewport && !prewarmFailed && !activeRendererFailed)) && (
         <div className={showEmptyState ? 'absolute inset-0 invisible pointer-events-none' : 'h-full w-full'}>
           <ChunkErrorBoundary label="3D view"><Suspense fallback={null}>
@@ -309,6 +311,19 @@ function ViewportContainerLive() {
       {/* ONE scene-overlay kernel per viewport (#5486, #5511, #5512, was
           two roots until `ToolOverlays` (#5502) consolidated here). */}
       <SceneOverlayRoot>
+        {georef?.mapConversion && georef.baseMapConversion && (
+          <CesiumPlacementGizmoHost
+            typeHidden={typeHidden}
+            computedIsolatedIds={computedIsolatedIds}
+            modelId={georef.sourceModelId}
+            mapConversion={georef.mapConversion}
+            baseMapConversion={georef.baseMapConversion}
+            projectedCRS={georef.projectedCRS}
+            coordinateInfo={georef.coordinateInfo}
+            lengthUnitScale={georef.lengthUnitScale}
+            storeyElevations={georef.storeyElevations}
+          />
+        )}
         <AnnotationLayerHost />
         <CollabPresenceLayerHost />
         {bcfOverlayVisible && <Suspense fallback={null}><BCFOverlay /></Suspense>}

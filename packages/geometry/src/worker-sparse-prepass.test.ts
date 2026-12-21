@@ -503,4 +503,98 @@ describe('runSparsePrepass', () => {
     expect(collectJobs(disabledEvents)).toEqual([3]);
     expect(disabledEvents.find((e) => e.type === 'complete')?.totalJobs).toBe(1);
   });
+
+  it('emits per-job mapped-item affinity after the first wave while assigning 0 to unique non-mapped products', async () => {
+    const records: Array<{ id: number; text: string; cls: number; type: string }> = [
+      { id: 1, text: "#1=IFCPROJECT('0',$,'P',$,$,$,$,$,$);\n", cls: 2, type: 'IFCPROJECT' },
+      { id: 10, text: '#10=IFCREPRESENTATIONMAP(#2,#3);\n', cls: 0, type: 'IFCREPRESENTATIONMAP' },
+      { id: 11, text: '#11=IFCREPRESENTATIONMAP(#2,#4);\n', cls: 0, type: 'IFCREPRESENTATIONMAP' },
+      { id: 20, text: '#20=IFCMAPPEDITEM(/* map */#10,#5);\n', cls: 11, type: 'IFCMAPPEDITEM' },
+      { id: 21, text: '#21=IFCMAPPEDITEM(#10,#6);\n', cls: 11, type: 'IFCMAPPEDITEM' },
+      { id: 22, text: '#22=IFCMAPPEDITEM(#11,#7);\n', cls: 11, type: 'IFCMAPPEDITEM' },
+      { id: 30, text: "#30=IFCSHAPEREPRESENTATION(#8,'Body','MappedRepresentation',(#20));\n", cls: 0, type: 'IFCSHAPEREPRESENTATION' },
+      { id: 31, text: "#31=IFCSHAPEREPRESENTATION(#8,'Body','MappedRepresentation',(#21));\n", cls: 0, type: 'IFCSHAPEREPRESENTATION' },
+      { id: 32, text: "#32=IFCSHAPEREPRESENTATION(#8,'Body','MappedRepresentation',(#22));\n", cls: 0, type: 'IFCSHAPEREPRESENTATION' },
+      { id: 33, text: "#33=IFCSHAPEREPRESENTATION(#8,'Body','SweptSolid',(#99));\n", cls: 0, type: 'IFCSHAPEREPRESENTATION' },
+      { id: 40, text: '#40=IFCPRODUCTDEFINITIONSHAPE($,$,(#30));\n', cls: 0, type: 'IFCPRODUCTDEFINITIONSHAPE' },
+      { id: 41, text: '#41=IFCPRODUCTDEFINITIONSHAPE($,$,(#31));\n', cls: 0, type: 'IFCPRODUCTDEFINITIONSHAPE' },
+      { id: 42, text: '#42=IFCPRODUCTDEFINITIONSHAPE($,$,(#32));\n', cls: 0, type: 'IFCPRODUCTDEFINITIONSHAPE' },
+      { id: 43, text: '#43=IFCPRODUCTDEFINITIONSHAPE($,$,(#33));\n', cls: 0, type: 'IFCPRODUCTDEFINITIONSHAPE' },
+    ];
+    // 1024 first-wave filler jobs so post-wave chunks carry affinity keys.
+    for (let i = 0; i < 1024; i++) {
+      const id = 100 + i;
+      records.push({ id, text: `#${id}=IFCWALL('g',$,'w',$,$,#9,#43,$);\n`, cls: 0x80, type: 'IFCWALL' });
+    }
+    // Wave 2 (1024 jobs: mapped + unmapped) + Wave 3 (5 jobs: STEP PAGE \S\' escapes, repMap #11, unique)
+    // so we prove multiple post-wave chunks each get independent exact-sized ArrayBuffers (not shared subarray).
+    for (let i = 0; i < 1024; i++) {
+      const id = 2000 + i;
+      const pds = i % 2 === 0 ? '#40' : '#43';
+      records.push({ id, text: `#${id}=IFCFURNISHINGELEMENT('g',$,'W2',$,$,#9,${pds},$);\n`, cls: 0x80, type: 'IFCFURNISHINGELEMENT' });
+    }
+    records.push(
+      { id: 4001, text: "#4001=IFCFURNISHINGELEMENT('g',$,'Para \\S\\' 5',$,$,#9,#40,$);\n", cls: 0x80, type: 'IFCFURNISHINGELEMENT' },
+      { id: 4002, text: "#4002=IFCFURNISHINGELEMENT('g',$,'5\\S\\'',$,$,#9,#41,$);\n", cls: 0x80, type: 'IFCFURNISHINGELEMENT' },
+      { id: 4003, text: "#4003=IFCFURNISHINGELEMENT('g',$,'Chair ''(#99)'' /* , */',$,$,#9,#41,$);\n", cls: 0x80, type: 'IFCFURNISHINGELEMENT' },
+      { id: 4004, text: "#4004=IFCFURNISHINGELEMENT('g',$,'Table',$,$,#9,#42,$);\n", cls: 0x80, type: 'IFCFURNISHINGELEMENT' },
+      { id: 4005, text: "#4005=IFCWALL('g',$,'Unique',$,$,#9,#43,$);\n", cls: 0x80, type: 'IFCWALL' },
+    );
+
+    const fixture = buildSourceAndIndex('ISO-10303-21;\nDATA;\n', records);
+    const mock = makeMockApi();
+    const events: Record<string, unknown>[] = [];
+    runSparsePrepass(mock.api, { type: 'prepass-streaming-sparse', ...fixture, chunkSize: 1024 }, (evt) => events.push(evt));
+
+    const jobEvents = events.filter((e) => e.type === 'jobs');
+    expect(jobEvents.length).toBe(3);
+    expect(jobEvents[0].affinity).toBeUndefined(); // first wave spreads without affinity
+    const wave2Aff = jobEvents[1].affinity as Uint32Array;
+    const wave3Aff = jobEvents[2].affinity as Uint32Array;
+    expect(wave2Aff).toBeInstanceOf(Uint32Array);
+    expect(wave3Aff).toBeInstanceOf(Uint32Array);
+    expect(wave2Aff.length).toBe(1024);
+    expect(wave3Aff.length).toBe(5);
+    expect(wave2Aff.buffer).not.toBe(wave3Aff.buffer); // independent buffers (never shared full backing subarray)
+    expect(wave2Aff.buffer.byteLength).toBe(wave2Aff.byteLength);
+    expect(wave3Aff.buffer.byteLength).toBe(wave3Aff.byteLength);
+    expect(wave3Aff[0]).toBeGreaterThan(0);
+    expect(wave3Aff[0]).toBe(wave3Aff[1]); // STEP PAGE \S\' and 5\S\' both resolve repMap #10
+    expect(wave3Aff[1]).toBe(wave3Aff[2]); // ordinary doubled quote + comment matches repMap #10
+    expect(wave3Aff[3]).toBeGreaterThan(0);
+    expect(wave3Aff[3]).not.toBe(wave3Aff[0]); // #4004 maps to repMap #11
+    expect(wave3Aff[4]).toBe(0); // #4005 is non-mapped -> unique locality queue
+
+    // Auxiliary memory budget overflow gracefully returns null (falls back to ordinary locality).
+    const mod = await import('./worker-sparse-affinity.js');
+    const starts = fixture.fileStarts, lengths = fixture.fileLengths, ids = fixture.fileIds;
+    const mappedRows: number[] = [], shapeRows: number[] = [], pdsRows: number[] = [], jobRows: number[] = [];
+    for (let r = 0; r < records.length; r++) {
+      const t = records[r].type;
+      if (t === 'IFCMAPPEDITEM') mappedRows.push(r);
+      else if (t === 'IFCSHAPEREPRESENTATION') shapeRows.push(r);
+      else if (t === 'IFCPRODUCTDEFINITIONSHAPE') pdsRows.push(r);
+      else if (records[r].cls === 0x80) jobRows.push(r);
+    }
+    const rawBytes = new Uint8Array(fixture.source);
+    const rawSource = { read: (o: number, l: number) => rawBytes.subarray(o, o + l) };
+    expect(mod.computeAllSparseJobAffinities(rawSource, ids, starts, lengths, mappedRows, shapeRows, pdsRows, jobRows, 1024, { maxRelationshipPairs: 2 })).toBeNull();
+    expect(mod.computeAllSparseJobAffinities(rawSource, ids, starts, lengths, mappedRows, shapeRows, pdsRows, jobRows, 1024, { maxScratchBytes: 16 })).toBeNull();
+
+    // Mapped-item table entries count toward maxRelationshipPairs even when downstream shape/PDS pairs alone stay under budget.
+    const mappedOnlyRecs = [
+      { id: 1, text: '#1=IFCMAPPEDITEM(#10,#100);\n', cls: 0x02, type: 'IFCMAPPEDITEM' },
+      { id: 2, text: '#2=IFCMAPPEDITEM(#11,#100);\n', cls: 0x02, type: 'IFCMAPPEDITEM' },
+      { id: 3, text: '#3=IFCMAPPEDITEM(#12,#100);\n', cls: 0x02, type: 'IFCMAPPEDITEM' },
+      { id: 20, text: "#20=IFCSHAPEREPRESENTATION(#5,'Body','MappedRepresentation',(#1));\n", cls: 0x02, type: 'IFCSHAPEREPRESENTATION' },
+      { id: 30, text: '#30=IFCPRODUCTDEFINITIONSHAPE($,$,(#20));\n', cls: 0x02, type: 'IFCPRODUCTDEFINITIONSHAPE' },
+      { id: 40, text: "#40=IFCFURNISHINGELEMENT('g',$,'A',$,$,#9,#30,$);\n", cls: 0x80, type: 'IFCFURNISHINGELEMENT' },
+    ];
+    const smallFix = buildSourceAndIndex('ISO-10303-21;\nDATA;\n', mappedOnlyRecs);
+    const smallBytes = new Uint8Array(smallFix.source);
+    const smallSource = { read: (o: number, l: number) => smallBytes.subarray(o, o + l) };
+    // 3 mapped items + 1 shape pair + 1 PDS pair = 5 total entries (only 2 downstream shape/PDS pairs).
+    expect(mod.computeAllSparseJobAffinities(smallSource, smallFix.fileIds, smallFix.fileStarts, smallFix.fileLengths, [0, 1, 2], [3], [4], [5], 0, { maxRelationshipPairs: 4 })).toBeNull();
+    expect(mod.computeAllSparseJobAffinities(smallSource, smallFix.fileIds, smallFix.fileStarts, smallFix.fileLengths, [0, 1, 2], [3], [4], [5], 0, { maxRelationshipPairs: 5 })).not.toBeNull();
+  });
 });

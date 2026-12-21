@@ -26,7 +26,7 @@
     "dataset:kbob": "node scripts/kbob-to-dataset.mjs"
   },
   "dependencies": {
-    "@ifc-lite/ai": "workspace:^"
+    "@ifc-lite/ai": "0.2.4"
   },
   "devDependencies": {
     "@mergifyio/vitest": "^2026.11.8",

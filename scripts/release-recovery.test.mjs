@@ -11,17 +11,19 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { parse } from 'yaml';
-import { pickGreenCommit } from './release-nightly.mjs';
 import { batches as original, cohort } from './release-param-runtime.mjs';
+import * as authority from './lib/recovery-authority.mjs';
 import { checkArtifact, checkProjection, checkProtection, digest, dispatch, pushRoute,
   repo, source, train, trainHash, verifyWindow, windowGuard, workflow } from './lib/recovery-authority.mjs';
-import { inspectPlan, openReceipt, publishBatches, registryEvidence, remaining, reviewPacks, selectPlan } from './lib/recovery-artifacts.mjs';
+import { metadata, inspectPlan, openReceipt, publishBatches, registryEvidence, remaining, reviewPacks, selectPlan } from './lib/recovery-artifacts.mjs';
 import { crates, recover, releaseTags, verifyPublished } from './release-recovery.mjs';
 
 const head = 'a'.repeat(40);
 const tree = 'b'.repeat(40);
 const phase = 'bootstrap';
-const binding = { head, tree, train: trainHash, versionCommit: train.versionCommit, phase };
+const frozen = 'ddb1da6e8c6af63c79574c299dddcd3d74940921';
+const frozenTree = '20f0e2f2485e2ac461904f32669afb3047b4451c';
+const binding = { head, tree, packageHead: frozen, packageTree: frozenTree, train: trainHash, versionCommit: train.versionCommit, phase };
 const owner = { login: 'louistrue', id: 78563314, type: 'User' };
 const env = { GITHUB_ACTOR: owner.login, GITHUB_ACTOR_ID: String(owner.id), GITHUB_TRIGGERING_ACTOR: owner.login,
   GITHUB_REPOSITORY: repo, GITHUB_REF: 'refs/heads/main', GITHUB_EVENT_NAME: 'workflow_dispatch',
@@ -31,38 +33,45 @@ const env = { GITHUB_ACTOR: owner.login, GITHUB_ACTOR_ID: String(owner.id), GITH
 const review = { operation: 'review', phase, target: head, dry_run: 'false' };
 const inputs = { ...review, operation: 'execute', review_run: '41', artifact_id: '33', receipt: 'c'.repeat(64) };
 const pins = new Map([
+  ['@ifc-lite/wasm-lifecycle', 'sha512-uhEzyLuQRp4CqZQRHfmaekUi76IG1uzwvpVWqLPizjN3skqoX1u1WGn/IyhnJ9EwsR+sIWnrPDr5bb3YXxE/+w=='],
   ['@ifc-lite/data', 'sha512-TciiPMQoP7FlhGGdkZ69bCTmoK1r4m+nb3A8+i5C/etYNr4tzKyf2xqmnR3CZnM50GB0YzpdPHcBON6pyF6G6A=='],
   ['@ifc-lite/wasm', 'sha512-917gcWHWwS07ZF9cj6HGv5VF53/vRAtHfy/kQ19qIKaw3tBCkK/tUiMh1hIM5wLz5iHlUtsyxMp78M3viaWpiA=='],
 ]);
-const batches = [[cohort[2]], [cohort[3], cohort[4]], [cohort[5]], [cohort[6]]];
-const plan = { version: 1, plan: [[...batches[1], ...batches[0]], ...batches.slice(2), [cohort.at(-1)], remaining] };
+const batches = [[cohort[3], cohort[4]], [cohort[5]], [cohort[6]]];
+const plan = { version: 1, plan: [...batches, [cohort.at(-1)], remaining] };
 const rest = { version: 1, plan: [remaining.slice(0, 15), remaining.slice(15)] };
 const read = file => JSON.parse(readFileSync(file, 'utf8'));
 const write = (file, data) => writeFileSync(file, JSON.stringify(data));
 const { jobs, on } = parse(readFileSync(workflow, 'utf8'));
 
-test('#13830 1–3: only the reviewed successor after #14100, zero changesets cannot reach a writer', () => {
+test('#13830 1–3: only the reviewed workflow successor with #14145 ancestry', () => {
   const paths = [
+    workflow,
     'RELEASE.md',
     'scripts/lib/recovery-artifacts.mjs',
     'scripts/lib/recovery-authority.mjs',
     'scripts/release-recovery.test.mjs',
   ];
   const landing = {
-    parents: ['77673481c8441219a386a1fdfea6e6c8ccc861e3'],
-    baseTree: 'd51e4fccc1674315d1b6015704f789af1525e616',
+    parents: ['fd810a175e4b40f3c9e766cdc54f45433bd8bf39'],
+    baseTree: '85a44da1ab345db25b860a098bed59f7e07312c2',
     versionTree: train.versionTree, versionParents: [train.versionParent], ancestor: train.versionCommit,
     changes: paths.map(path => 'M\t' + path), summary: '',
-    pending: [], dirty: '', root: train.root, cargo: train.cargo, crates: train.cratesInOrder,
+    frozenAncestor: frozen, dirty: '', root: train.root, cargo: train.cargo, crates: train.cratesInOrder,
   };
   checkProjection(landing);
+  const modern = [...train.cratesInOrder];
+  modern.splice(8, 0, 'ifc-lite-city-model');
+  checkProjection({ ...landing, crates: modern, landingPush: true });
+  assert.throws(() => checkProjection({ ...landing, crates: modern }));
+  assert.throws(() => checkProjection({ ...landing, landingPush: true }));
   for (const delta of [{ parents: [train.rootVersionCommit] }, { parents: [head] },
     { versionParents: [head] }, { versionParents: [train.versionParent, head] },
     { parents: [train.versionCommit] }, { parents: [...landing.parents, head] },
     { ancestor: head }, { versionTree: tree }, { changes: landing.changes.slice(1) }, { summary: 'mode change 100644 => 100755 RELEASE.md' },
     { changes: ['D\tRELEASE.md', ...landing.changes.slice(1)] }, { changes: [...landing.changes, 'M\t' + workflow] },
     { changes: [...landing.changes, 'M\tscripts/lib/param-recovery-train.json'] },
-    { pending: ['late.md'] }, { root: '17.2.0' }, { baseTree: tree }, { dirty: 'M package.json' },
+    { frozenAncestor: head }, { root: '17.2.0' }, { baseTree: tree }, { dirty: 'M package.json' },
     { cargo: '35.0.0' }, { crates: [] }]) {
     assert.throws(() => checkProjection({ ...landing, ...delta }));
   }
@@ -71,7 +80,7 @@ test('#13830 1–3: only the reviewed successor after #14100, zero changesets ca
   assert.throws(() => pushRoute(undefined, []));
   assert.throws(() => pushRoute('17.2.0', []));
   assert.deepEqual(jobs.route.permissions, { contents: 'read' });
-  assert.equal(jobs.release.needs, 'route');
+  assert.deepEqual(jobs.release.needs, ['route', 'stable-candidate']);
   for (const id of ['verify-npm-publish', 'verify-crates-publish']) {
     const clauses = jobs[id].if.split(' && ');
     assert.equal(clauses[2], "needs.release.result != 'skipped'");
@@ -85,22 +94,28 @@ test('#13830 4–5: disjoint routes, attempts, checked-out and live SHA, tree an
   assert.equal(dispatch(env, review), 'review');
   assert.equal(dispatch(env, inputs), 'execute');
   for (const bad of [{ operation: 'nightly' }, { operation: 'other' }, { dry_run: true }, { operation: 'review' },
-    { target: train.versionCommit }, { phase: '' }, { review_run: '42' }, { artifact_id: '' }, { receipt: '' }]) {
+    { target: 'bad' }, { phase: '' }, { review_run: '42' }, { artifact_id: '' }, { receipt: '' }]) {
     assert.throws(() => dispatch(env, { ...inputs, ...bad }));
   }
-  const gateFor = (tip, green) => pickGreenCommit({
-    tip, parentOf: sha => sha === head ? null : head, verdictOf: sha => sha === green ? 'success' : 'failure',
-  });
-  const check = (delta, rev = head, gate = gateFor(head, head)) =>
-    source({ ...env, ...delta }, inputs, (_, ref) => ref === 'HEAD' ? rev : tree, () => {}, () => gate);
+  const check = (delta, rev = frozen, gate = 'success', bytes = frozenTree, pending = []) =>
+    source({ ...env, ...delta }, inputs, (_, ref) => {
+      if (ref === 'HEAD') return rev;
+      if (ref === 'HEAD^{tree}') return bytes;
+      assert.equal(ref, head + '^{tree}');
+      return tree;
+    }, (h, execution) => { assert.equal(h, head); assert.equal(execution, delta.GITHUB_SHA ?? head); }, () => gate, () => pending);
   assert.deepEqual(check({}), binding);
+  assert.throws(() => check({}, head), /wrong package source/);
+  assert.throws(() => check({}, frozen, undefined, tree), /wrong package tree/);
+  assert.throws(() => check({}, frozen, undefined, frozenTree, ['late.md']), /changesets in frozen/);
   for (const bad of [{ GITHUB_RUN_ATTEMPT: '2' }, { GITHUB_REF: 'refs/heads/topic' }, { GITHUB_REF_PROTECTED: 'false' },
     { GITHUB_WORKFLOW_REF: 'other' }, { GITHUB_WORKFLOW_SHA: tree }, { GITHUB_REPOSITORY: 'fork/name' },
     { GITHUB_SHA: tree }, { GITHUB_EVENT_NAME: 'push' }, { RECOVERY_TARGET: [head, head, trainHash].join(':') },
     { RECOVERY_TARGET: [head, tree, inputs.receipt].join(':') }]) assert.throws(() => check(bad));
   assert.throws(() => check({}, tree));
-  assert.throws(() => check({}, head, gateFor(tree, head)));
-  assert.throws(() => check({}, head, gateFor(head, null)));
+  assert.throws(() => check({}, frozen, 'failure'));
+  assert.equal(dispatch({ ...env, GITHUB_SHA: tree, GITHUB_WORKFLOW_SHA: tree }, review), 'review');
+  assert.deepEqual(check({ GITHUB_SHA: tree, GITHUB_WORKFLOW_SHA: tree }), binding);
 });
 
 function published(url) {
@@ -129,9 +144,9 @@ test('#13830 partial bootstrap rejects stale plans, changed levels and registry 
       }));
     }
   }
-  const unexpected = url => decodeURIComponent(url) === 'https://registry.npmjs.org/@ifc-lite/wasm-lifecycle/0.3.1'
-    ? cohort[2] : published(url);
-  await assert.rejects(registryEvidence(phase, [], unexpected), /unexpected version @ifc-lite\/wasm-lifecycle/);
+  const unexpected = url => decodeURIComponent(url) === 'https://registry.npmjs.org/@ifc-lite/geo/0.2.2'
+    ? cohort[3] : published(url);
+  await assert.rejects(registryEvidence(phase, [], unexpected), /unexpected version @ifc-lite\/geo/);
 });
 
 test('#13830 reject changed public bytes even with the reviewed metadata', async t => {
@@ -161,7 +176,7 @@ test('#13830 6: stale approval cannot turn a review into a publisher', async () 
   assert.equal(checksum, inputs.receipt);
   assert.deepEqual(writes, []);
   let reads = 0;
-  assert.equal((await registryEvidence(phase, [], url => { reads++; return published(url); })).length, 2);
+  assert.equal((await registryEvidence(phase, [], url => { reads++; return published(url); })).length, 3);
   assert.equal(reads, 59);
   await assert.rejects(registryEvidence(phase, [], () => ({})));
 });
@@ -172,7 +187,13 @@ test('#13830 7: completed review, immutable artifact and maintainer protection r
     event: 'workflow_dispatch', head_sha: head, run_attempt: 1, status: 'completed', conclusion: 'success' };
   const artifact = { id: 33, name: 'review-41-bootstrap', expired: false, workflow_run: run };
   checkArtifact(binding, inputs, run, artifact);
-  for (const delta of [{ run_attempt: 2 }, { conclusion: 'cancelled' }, { head_sha: tree }, { path: 'other' }]) {
+  const newer = { ...run, head_sha: tree };
+  const moved = { ...artifact, workflow_run: newer };
+  const equivalent = (from, to) => assert.deepEqual([from, to], [head, tree]);
+  checkArtifact(binding, inputs, newer, moved, equivalent);
+  assert.throws(() => checkArtifact(binding, inputs, newer, artifact, equivalent));
+  assert.throws(() => checkArtifact(binding, inputs, newer, moved, () => { throw Error('drift'); }), /drift/);
+  for (const delta of [{ run_attempt: 2 }, { conclusion: 'cancelled' }, { path: 'other' }]) {
     assert.throws(() => checkArtifact(binding, inputs, { ...run, ...delta }, artifact));
   }
   for (const delta of [{ id: 34 }, { expired: true }, { name: 'review-41-continue' }, { workflow_run: { id: 42 } }]) {
@@ -281,16 +302,16 @@ function packs(t, mode) {
 
 test('#14045 a source version change after review blocks the first write', async t => {
   const { path, receipt, request, writes, publish, registry, sourceFile } = packs(t, phase);
-  const file = sourceFile('@ifc-lite/wasm-lifecycle');
+  const file = sourceFile('@ifc-lite/geo');
   write(file, { ...read(file), version: '99.0.0' });
   assert.throws(() => openReceipt(path, binding, request), /99\.0\.0/);
   await assert.rejects(publishBatches(path, receipt, () => {}, publish, registry), /99\.0\.0/);
   assert.deepEqual(writes, []);
 });
 
-test('#13830 8 + 13: exactly 1/2/1/1, stop on corruption, partial failure and a lost hold', async t => {
+test('#13830 8 + 13: exactly 2/1/1, stop on corruption, partial failure and a lost approval', async t => {
   const { path, request, receipt, writes, publish, registry } = packs(t, phase);
-  assert.equal(receipt.manifests.length, 5);
+  assert.equal(receipt.manifests.length, 4);
   assert.throws(() => openReceipt(path, binding, inputs));
   assert.throws(() => openReceipt(path, binding, { ...request, review_run: '45' }));
   let valid = false;
@@ -313,19 +334,73 @@ test('#13830 8 + 13: exactly 1/2/1/1, stop on corruption, partial failure and a 
   assert.throws(() => openReceipt(path, binding, request));
 });
 
+test('#14368 continuation verifies the unscoped create-ifc-lite tarball', async t => {
+  const { name, version } = remaining.find(row => row.name === 'create-ifc-lite');
+  const url = 'https://registry.npmjs.org/create-ifc-lite/' + version;
+  const tarball = 'https://registry.npmjs.org/create-ifc-lite/-/create-ifc-lite-' + version + '.tgz';
+  const bytes = Buffer.from('reviewed CLI tarball');
+  const integrity = 'sha512-' + createHash('sha512').update(bytes).digest('base64');
+  t.mock.method(globalThis, 'fetch', async path => {
+    if (path === url) return Response.json({ name, version, dist: { integrity, tarball } });
+    assert.equal(path, tarball);
+    return new Response(bytes);
+  });
+  assert.equal((await metadata(url, { name, version, integrity })).dist.integrity, integrity);
+});
+
+test('#13830 after upload the registry can advertise a tarball before serving it', async t => {
+  const { name, version } = cohort[3];
+  const bytes = Buffer.from('reviewed archive');
+  const integrity = 'sha512-' + createHash('sha512').update(bytes).digest('base64');
+  const expected = { name, version, integrity };
+  const url = 'https://registry.npmjs.org/@ifc-lite%2fgeo/' + version;
+  const tarball = 'https://registry.npmjs.org/@ifc-lite/geo/-/geo-' + version + '.tgz';
+  let archive = null;
+  t.mock.method(globalThis, 'fetch', async path => {
+    if (path === url) return Response.json({ name, version, dist: { integrity, tarball } });
+    assert.equal(path, tarball);
+    return new Response(archive, { status: archive ? 200 : 404 });
+  });
+  assert.equal(await metadata(url, expected), null);
+  await assert.rejects(metadata(url, { ...expected, integrity: 'wrong' }), /integrity mismatch/);
+  archive = Buffer.from('unexpected bytes');
+  await assert.rejects(metadata(url, expected), /public archive changed/);
+  archive = bytes;
+  assert.equal((await metadata(url, expected)).dist.integrity, integrity);
+});
+
+test('#13830 delayed visibility retries reads only and checks the approval expiry', async t => {
+  const { path, receipt, writes, publish, registry } = packs(t, phase);
+  let missing = 8;
+  let waits = 0;
+  const delayed = async url => missing-- > 0 ? null : registry(url);
+  await publishBatches(path, receipt, () => {}, publish, delayed, async ms => {
+    assert.equal(ms, 15000);
+    assert.equal(writes.length, 1);
+    waits++;
+  });
+  assert.equal(waits, 8);
+  assert.deepEqual(writes, batches.map(batch => batch.map(row => row.name)));
+  writes.length = 0;
+  let held = true;
+  await assert.rejects(publishBatches(path, receipt, () => assert.ok(held, 'lost approval'),
+    publish, async () => null, async () => { held = false; }), /lost approval/);
+  assert.equal(writes.length, 1);
+});
+
 test('#13843 a zero exit cannot advance past missing or mismatched registry bytes', async t => {
   const { path, receipt, writes, publish, registry, state, request } = packs(t, phase);
   for (const [target, change, expectedBatches] of [
-    ['wasm-lifecycle', row => ({ ...row, dist: { integrity: 'sha512-' + Buffer.alloc(64).toString('base64') } }), 1],
-    ['wasm-lifecycle', () => null, 1],
-    ['geo', () => null, 2],
-    ['pointcloud', row => ({ ...row, version: '0.0.0' }), 3],
-    ['ifcx', () => { throw Error('read failed'); }, 4],
+    ['geo', row => ({ ...row, dist: { integrity: 'sha512-' + Buffer.alloc(64).toString('base64') } }), 1],
+    ['mutations', () => null, 1],
+    ['pointcloud', row => ({ ...row, version: '0.0.0' }), 2],
+    ['ifcx', () => { throw Error('read failed'); }, 3],
   ]) {
     writes.length = 0;
     const services = {
       check: () => binding, permit: () => () => {}, open: () => receipt, inspect: () => state,
       invoke: (_, args) => publish(args),
+      writer: (...args) => publishBatches(...args, async () => {}),
       read: async url => {
         const row = await registry(url);
         return row.name === '@ifc-lite/' + target ? change(row) : row;
@@ -393,6 +468,27 @@ test('#13830 10: no expansion after approval, including withdrawn protected/manu
   assert.equal(writes.flat().length, 41);
 });
 
+test('#13830 Cargo receives a non-cacheable credential only for the approved kernel upload', () => {
+  const registry = { 'index-url': 'https://github.com/rust-lang/crates.io-index', name: 'crates-io' };
+  const approved = { v: 1, kind: 'get', operation: 'publish', registry, name: 'ifc-lite-ifcx-kernel',
+    vers: '35.1.0', cksum: '59920793e3669522ff993ad43864a01cb6642718673431b2afc51e3b4581a627' };
+  const rejected = [{ name: 'other' }, { vers: '35.0.0' }, { cksum: '0'.repeat(64) },
+    { cksum: undefined }, { operation: 'yank' }, { kind: 'login' }, { v: 2 },
+    { registry: { 'index-url': 'https://invalid.example/' } }];
+  const requests = [{ operation: 'read' }, ...rejected, {}].map(delta => JSON.stringify({ ...approved, ...delta }));
+  const runProvider = token => execFileSync(process.execPath, ['scripts/release-recovery.mjs', '--cargo-plugin'], {
+    input: requests.join('\n') + '\n', encoding: 'utf8', env: { RECOVERY_KERNEL_TOKEN: token },
+  }).trim().split('\n').map(line => JSON.parse(line));
+  const [hello, probe, ...results] = runProvider('test-only');
+  assert.deepEqual(hello, { v: [1] });
+  assert.equal(probe.Ok.cache, 'never');
+  assert.notEqual(probe.Ok.token, 'test-only');
+  assert.deepEqual(results.pop(), { Ok: { kind: 'get', cache: 'never', operation_independent: false, token: 'test-only' } });
+  assert.equal(results.length, rejected.length);
+  for (const result of results) assert.equal(result.Err.kind, 'other');
+  assert.equal(runProvider('').at(-1).Err.kind, 'other');
+});
+
 test('#13830 11: fail-closed crate precheck, expiry and exact crate order', async () => {
   const writes = [];
   const token = { CARGO_REGISTRY_TOKEN: 'fixture', CRATES_TOKEN_MINTED_AT_MS: String(Date.now()) };
@@ -411,14 +507,21 @@ test('#13830 11: fail-closed crate precheck, expiry and exact crate order', asyn
 });
 
 test('#13830 11: no tag on failed verification or existing ref, exact sidecar and version targets', async () => {
+  assert.equal(jobs['recovery-scaffolds'].with['frozen-recovery'], true);
+  for (const id of ['recovery-review', 'recovery-execute', 'recovery-tags']) {
+    const steps = jobs[id].steps;
+    assert.equal(steps[1].with['fetch-depth'], 0);
+    assert.equal(steps[2].run, jobs['recovery-review'].steps[2].run);
+    assert.equal(steps[2].shell, 'bash');
+  }
   const job = jobs['recovery-execute'];
   assert.equal(job.environment, jobs['recovery-tags'].environment);
   assert.equal(job.if, "needs.route.outputs.mode == 'execute'");
-  const steps = job.steps.slice(job.steps.findIndex(s => s.run === 'node scripts/release-recovery.mjs npm') + 1);
+  const steps = job.steps.slice(job.steps.findIndex(s => s.run === 'node "$RECOVERY_CONTROLLER/scripts/release-recovery.mjs" npm') + 1);
   assert.ok(steps.length);
   for (const step of steps) assert.equal(step.if, "inputs.phase == 'continue'");
   assert.deepEqual(steps.filter(s => s.run && s.id !== 'minted').map(s => s.run.split(' --')[0]),
-    ['node scripts/verify-npm-publish.js', 'pnpm check:rust-semver', 'node scripts/release-recovery.mjs crates',
+    ['node scripts/verify-npm-publish.js', 'pnpm check:rust-semver', 'node "$RECOVERY_CONTROLLER/scripts/release-recovery.mjs" crates',
       'node scripts/verify-crates-publish.js']);
   assert.equal(jobs['recovery-scaffolds'].uses, './.github/workflows/test-templates.yml');
   assert.deepEqual(jobs['recovery-tags'].needs, ['recovery-execute', 'recovery-scaffolds']);
@@ -457,7 +560,7 @@ test('#13830 11: no tag on failed verification or existing ref, exact sidecar an
   assert.throws(() => releaseTags(b, () => {}, resolve, invoke, mismatch), /bad checksum/);
   assert.throws(() => releaseTags(b, () => {}, resolve, invoke, () => 'tag already exists'));
   assert.throws(() => releaseTags(b, () => {}, () => head, invoke, readRef));
-  assert.throws(() => releaseTags(b, () => { throw Error('hold lost'); }, resolve, invoke, readRef));
+  assert.throws(() => releaseTags(b, () => { throw Error('approval lost'); }, resolve, invoke, readRef));
   assert.deepEqual(writes, []);
   releaseTags(b, () => {}, resolve, invoke, readRef);
   assert.equal(writes.length, 2);
@@ -466,37 +569,66 @@ test('#13830 11: no tag on failed verification or existing ref, exact sidecar an
   assert.equal(packages.length, 49);
   assert.deepEqual(writes[0], ['git', ['push', '--atomic',
     ...[...packages, ...releases].map(ref => '--force-with-lease=' + ref + ':'),
-    'origin', ...packages.map(ref => head + ':' + ref),
+    'origin', ...packages.map(ref => frozen + ':' + ref),
     ...releases.map(ref => train.rootVersionCommit + ':' + ref)]]);
   assert.deepEqual(writes.slice(1).map(([, args]) => args[2]), ['v17.1.0']);
 });
 
-test('#13830 7,12–13: one approved run, live manual hold, no active landings through completion', () => {
-  const unit = { ...binding, run: '42', review: '41', artifact: '33', receipt: inputs.receipt, expires: 400000 };
-  const a = { ...unit, scope: 'five-only' };
-  const h = { ...unit, mainHeld: true, since: 50 };
-  const manual = { kind: 'manual', source: 'command', since: 50, reason: 'hold main' };
-  const safety = { kind: 'safety', cause: 'base-moved', since: 51, reason: 'main moved' };
-  const q = { repo, configured: true, baseSha: head, lastTick: { ok: true, at: 200000 },
-    pause: { manual, safety: null }, batches: [] };
-  const check = (approval = a, hold = h, queue = q, tip = head) => verifyWindow(binding, inputs, '42', approval, hold, queue, tip, 200010);
+test('#13830 a later main can execute the receipt only with the same release controller', t => {
+  const cwd = mkdtempSync(join(tmpdir(), 'controller-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+  git('init', '-q');
+  const commit = path => {
+    mkdirSync(join(cwd, dirname(path)), { recursive: true });
+    writeFileSync(join(cwd, path), 'change');
+    git('add', path);
+    git('-c', 'user.name=Release', '-c', 'user.email=test@example.org', 'commit', '-qm', path);
+    return git('rev-parse', 'HEAD');
+  };
+  const reviewed = commit('README.md');
+  const later = commit('apps/viewer/change');
+  authority.verifyController(reviewed, later, git);
+  assert.throws(() => authority.verifyController(later, reviewed, git), /descendant/);
+  let parent = later;
+  for (const path of [workflow, '.github/workflows/test-templates.yml', 'scripts/release-recovery.mjs',
+    'scripts/lib/recovery-artifacts.mjs', 'scripts/lib/recovery-authority.mjs', 'scripts/lib/param-recovery-train.json']) {
+    const changed = commit(path);
+    assert.throws(() => authority.verifyController(parent, changed, git), /controller changed/);
+    parent = changed;
+  }
+});
+
+test('#13830 candidate CI follows the reviewed push even when a newer tip is green', () => {
+  const run = { id: 12, status: 'completed', check_suite_id: 23, run_attempt: 1 };
+  const gate = (conclusion, count = 1) => authority.candidateGate(head, path => {
+    if (path === 'actions/runs/12') return run;
+    const { pathname, searchParams } = new URL(path, 'https://api.github.com/');
+    if (pathname === '/check-suites/23/check-runs') {
+      assert.equal(searchParams.get('check_name'), 'Build + WASM + Rust + Node');
+      return { total_count: count, check_runs: [{ conclusion }] };
+    }
+    assert.equal(pathname, '/actions/workflows/test.yml/runs');
+    assert.equal(searchParams.get('head_sha'), head);
+    assert.equal(searchParams.get('event'), 'push');
+    assert.equal(searchParams.get('branch'), 'main');
+    return { total_count: 1, workflow_runs: [run] };
+  });
+  assert.equal(gate('success'), 'success');
+  assert.equal(gate('failure'), 'failure');
+  assert.throws(() => gate('success', 2), /ambiguous/);
+});
+
+test('#13830 one approval binds execution SHA, reviewed candidate, scope, receipt and expiry', () => {
+  const a = { ...binding, executionHead: tree, run: '42', review: '41', artifact: '33',
+    receipt: inputs.receipt, expires: 400000, scope: 'four-only' };
+  const check = delta => verifyWindow(binding, inputs, '42', tree, { ...a, ...delta }, 200010);
   check();
-  assert.throws(() => check({ ...a, scope: 'seven-only' }));
-  for (const delta of [{ head: tree }, { run: '43' }, { phase: 'continue' }, { receipt: 'other' }, { expires: 100 }]) {
-    assert.throws(() => check({ ...a, ...delta }));
-    assert.throws(() => check(a, { ...h, ...delta }));
+  for (const delta of [{ scope: 'seven-only' }, { executionHead: head }, { packageHead: head },
+    { packageTree: tree }, { head: tree }, { run: '43' }, { phase: 'continue' }, { review: '43' },
+    { artifact: '34' }, { receipt: 'other' }, { expires: 200010 }, { mainHeld: true }]) {
+    assert.throws(() => check(delta));
   }
-  for (const pause of [null, manual, { manual }, { manual: null, safety: null }, { manual: null, safety },
-    { manual, safety }, { manual: { ...manual, source: 'grok' }, safety: null },
-    { manual: { ...manual, since: 51 }, safety: null }]) {
-    assert.throws(() => check(a, h, { ...q, pause }));
-  }
-  for (const delta of [{ batches: [{ state: 'landing' }] }, { batches: [{ state: 'testing' }] },
-    { lastTick: { ok: true, at: 50 } }, { lastTick: { ok: false, at: 200000 } }, { baseSha: tree }]) {
-    assert.throws(() => check(a, h, { ...q, ...delta }));
-  }
-  assert.throws(() => check(a, { ...h, mainHeld: false }));
-  assert.throws(() => check(a, h, q, tree));
 });
 
 test('#13830 solo recovery requires the named maintainer, pinned environment and an actual approval', () => {

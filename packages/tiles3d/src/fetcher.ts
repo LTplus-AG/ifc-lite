@@ -98,13 +98,13 @@ const DEFAULT_MAX_BYTES = 64 * 1024 * 1024;
 const DEFAULT_TIMEOUT_MS = 30_000;
 
 export class BudgetedFetcher {
-  readonly stats: FetchStats = { requests: 0, bytes: 0, cacheHits: 0 };
+  private accounting = { stats: { requests: 0, bytes: 0, cacheHits: 0 }, bytesRefused: false };
+  get stats(): FetchStats { return this.accounting.stats; }
   private readonly fetchImpl: FetchLike;
   private readonly maxRequests: number;
   private readonly maxBytes: number;
   private readonly timeoutMs: number;
   /** Set once a response was refused for bytes: no further request is issued. */
-  private bytesRefused = false;
   /** URL policy applied to every requested URL and redirect target; set by the reader. */
   policy?: UrlPolicy;
 
@@ -122,6 +122,14 @@ export class BudgetedFetcher {
     return this.opts.signal;
   }
 
+  /** New query cancellation scope, retaining the session's cumulative network budget. */
+  fork(signal: AbortSignal): BudgetedFetcher {
+    const child = new BudgetedFetcher({ ...this.opts, signal });
+    child.accounting = this.accounting;
+    child.policy = this.policy;
+    return child;
+  }
+
   /** Throws the caller's abort reason if the run was aborted. */
   throwIfAborted(): void {
     this.opts.signal?.throwIfAborted();
@@ -130,7 +138,7 @@ export class BudgetedFetcher {
   /** True when no further network request may be issued. */
   exhausted(): 'requests' | 'bytes' | undefined {
     if (this.stats.requests >= this.maxRequests) return 'requests';
-    if (this.bytesRefused || this.stats.bytes >= this.maxBytes) return 'bytes';
+    if (this.accounting.bytesRefused || this.stats.bytes >= this.maxBytes) return 'bytes';
     return undefined;
   }
 
@@ -176,7 +184,7 @@ export class BudgetedFetcher {
   }
 
   private refuse(): never {
-    this.bytesRefused = true;
+    this.accounting.bytesRefused = true;
     throw new BudgetExhaustedError('bytes');
   }
 

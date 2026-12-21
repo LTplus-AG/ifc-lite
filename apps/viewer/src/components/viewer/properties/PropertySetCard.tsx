@@ -74,7 +74,7 @@ export function PropertySetCard({ pset, modelId, entityId, enableEditing, isType
     : '';
 
   const readOnlyStatus = pset.predefined ? t('properties.propertySetCard.predefinedTooltip')
-    : pset.name === PARAMETER_VALUES_SET ? t('properties.propertySetCard.parameterValuesTooltip') : undefined;
+    : pset.globalId === PARAMETER_VALUES_SET ? t('properties.propertySetCard.parameterValuesTooltip') : undefined;
 
   return (
     <Collapsible open={open || !!searchQuery || containsFocused} onOpenChange={searchQuery || containsFocused ? undefined : setOpen} className={cn(INSPECTOR_SECTION, accentClass, 'group')}>

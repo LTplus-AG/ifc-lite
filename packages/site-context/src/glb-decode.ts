@@ -17,51 +17,62 @@ import {
   EXTRAS_KEY,
   FLOAT,
   GLB_MAGIC,
-  SITE_CONTEXT_FORMAT_VERSION,
   UNSIGNED_INT,
-  type GltfJson,
+  type GltfContainerJson,
   type GltfNode,
   type SiteContextGlbNodeExtras,
 } from './glb-format.js';
 import type { SiteContextDocument, SiteContextFeature, SiteContextLayer, SiteContextMesh } from './types.js';
 
-/** The bytes are not a site-context GLB this version can read. */
-export class SiteContextFormatError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'SiteContextFormatError';
-  }
-}
+import { finiteTriplet, readFrameJson, SiteContextFormatError } from './glb-frame.js';
+import { validateMeshBudget } from './glb-mesh-budget.js';
+export { SiteContextFormatError } from './glb-frame.js';
 
-function readChunks(bytes: Uint8Array): { json: GltfJson; bin: Uint8Array | null } {
+export function readContextGlb<T extends GltfContainerJson>(bytes: Uint8Array, validateJson: (value: unknown) => T): { json: T; bin: Uint8Array | null } {
   if (bytes.byteLength < 20) throw new SiteContextFormatError('too short to be a GLB');
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (dv.getUint32(0, true) !== GLB_MAGIC) throw new SiteContextFormatError('not a GLB (bad magic)');
   if (dv.getUint32(4, true) !== 2) throw new SiteContextFormatError(`unsupported GLB version ${dv.getUint32(4, true)}`);
   const total = dv.getUint32(8, true);
-  if (total > bytes.byteLength) throw new SiteContextFormatError(`GLB declares ${total} bytes but has ${bytes.byteLength}: truncated`);
-  let json: GltfJson | null = null;
+  if (total !== bytes.byteLength || total < 20) throw new SiteContextFormatError(`GLB declares ${total} bytes but has ${bytes.byteLength}: invalid length`);
+  let json: T | null = null;
   let bin: Uint8Array | null = null;
   for (let at = 12; at + 8 <= total; ) {
     const len = dv.getUint32(at, true);
     const type = dv.getUint32(at + 4, true);
+    if (len % 4 !== 0) throw new SiteContextFormatError('GLB chunks must be four-byte aligned');
     if (at + 8 + len > total) throw new SiteContextFormatError(`GLB chunk at byte ${at} runs past the end of the file`);
     const body = bytes.subarray(at + 8, at + 8 + len);
-    if (type === CHUNK_JSON) json = JSON.parse(new TextDecoder().decode(body)) as GltfJson;
-    else if (type === CHUNK_BIN) bin = body;
+    if (type === CHUNK_JSON) {
+      if (json || at !== 12) throw new SiteContextFormatError('GLB must have exactly one leading JSON chunk');
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(body));
+      } catch (error) {
+        throw new SiteContextFormatError(`invalid GLB JSON: ${String(error)}`);
+      }
+      json = validateJson(parsed);
+    }
+    else if (type === CHUNK_BIN) {
+      if (bin) throw new SiteContextFormatError('GLB must not repeat its BIN chunk');
+      bin = body;
+    }
     at += 8 + len;
+    if (at !== total && at + 8 > total) throw new SiteContextFormatError('GLB has a truncated chunk header');
   }
   if (!json) throw new SiteContextFormatError('GLB has no JSON chunk');
-  if (json.extensionsRequired?.length) throw new SiteContextFormatError(`GLB requires glTF extensions this reader does not support: ${json.extensionsRequired.join(', ')}`);
   return { json, bin };
 }
 
 const WIDTH = { SCALAR: 1, VEC2: 2, VEC3: 3 } as const;
 
-function readAccessor<T extends Float32Array | Uint32Array>(json: GltfJson, bin: Uint8Array | null, index: number, kind: 'f32' | 'u32', type: keyof typeof WIDTH): T {
+function readAccessor<T extends Float32Array | Uint32Array>(json: GltfContainerJson, bin: Uint8Array | null, index: number, kind: 'f32' | 'u32', type: keyof typeof WIDTH): T {
   const acc = json.accessors?.[index];
   const view = acc ? json.bufferViews?.[acc.bufferView] : undefined;
   if (!acc || !view || !bin) throw new SiteContextFormatError(`accessor ${index} is missing its data`);
+  if (!Number.isSafeInteger(index) || index < 0 || !Number.isSafeInteger(acc.bufferView) || acc.bufferView < 0 || view.buffer !== 0
+    || Reflect.has(acc, 'sparse') || (Reflect.get(acc, 'byteOffset') ?? 0) !== 0 || Reflect.get(view, 'byteStride') !== undefined
+    || (Reflect.get(acc, 'normalized') ?? false) !== false) throw new SiteContextFormatError(`accessor ${index} uses an unsupported data layout`);
   const expected = kind === 'f32' ? FLOAT : UNSIGNED_INT;
   if (acc.componentType !== expected) throw new SiteContextFormatError(`accessor ${index} has component type ${acc.componentType}, expected ${expected}`);
   if (acc.type !== type) throw new SiteContextFormatError(`accessor ${index} is ${acc.type}, expected ${type}`);
@@ -74,7 +85,9 @@ function readAccessor<T extends Float32Array | Uint32Array>(json: GltfJson, bin:
     throw new SiteContextFormatError(`accessor ${index} (${byteLength} bytes at ${start}) does not fit its buffer view or the BIN chunk`);
   }
   // Copy: the BIN chunk is not guaranteed to sit 4-byte aligned in the caller's buffer.
-  const slice = bin.slice(start, start + byteLength);
+  // Buffer.slice is a view, unlike Uint8Array.slice. Always own an aligned payload.
+  const slice = new Uint8Array(byteLength);
+  slice.set(bin.subarray(start, start + byteLength));
   return (kind === 'f32' ? new Float32Array(slice.buffer) : new Uint32Array(slice.buffer)) as T;
 }
 
@@ -89,7 +102,7 @@ function fromGltfAxes(src: Float32Array): Float32Array {
   return out;
 }
 
-function readMesh(json: GltfJson, bin: Uint8Array | null, index: number): SiteContextMesh {
+function readMesh(json: GltfContainerJson, bin: Uint8Array | null, index: number): SiteContextMesh {
   const gltfMesh = json.meshes?.[index];
   const prim = gltfMesh?.primitives[0];
   if (!prim) throw new SiteContextFormatError(`mesh ${index} has no primitive`);
@@ -100,6 +113,9 @@ function readMesh(json: GltfJson, bin: Uint8Array | null, index: number): SiteCo
   };
   if (prim.attributes.TEXCOORD_0 !== undefined) mesh.uvs = readAccessor<Float32Array>(json, bin, prim.attributes.TEXCOORD_0, 'f32', 'VEC2');
   const vertices = mesh.positions.length / 3;
+  for (const values of [mesh.positions, mesh.normals, ...(mesh.uvs ? [mesh.uvs] : [])]) {
+    for (const value of values) if (!Number.isFinite(value)) throw new SiteContextFormatError(`mesh ${index}: nonfinite attribute`);
+  }
   if (mesh.normals.length !== mesh.positions.length || (mesh.uvs && mesh.uvs.length / 2 !== vertices)) {
     throw new SiteContextFormatError(`mesh ${index}: attribute counts differ`);
   }
@@ -118,11 +134,12 @@ function readMesh(json: GltfJson, bin: Uint8Array | null, index: number): SiteCo
   return mesh;
 }
 
-function readFeature(json: GltfJson, bin: Uint8Array | null, node: GltfNode, docOrigin: [number, number, number]): SiteContextFeature {
+export function readContextFeature(json: GltfContainerJson, bin: Uint8Array | null, node: GltfNode, docOrigin: [number, number, number]): SiteContextFeature {
   const x = node.extras?.[EXTRAS_KEY] as SiteContextGlbNodeExtras | undefined;
   if (!x) throw new SiteContextFormatError(`node "${node.name ?? '?'}" has no ${EXTRAS_KEY} extras`);
   const t = node.translation ?? [0, 0, 0];
   const origin: [number, number, number] = x.origin ?? [docOrigin[0] + t[0], docOrigin[1] - t[2], docOrigin[2] + t[1]];
+  finiteTriplet(origin, 'resolved feature origin');
   const feature: SiteContextFeature = {
     id: x.id,
     ifcType: x.ifcType,
@@ -137,19 +154,17 @@ function readFeature(json: GltfJson, bin: Uint8Array | null, node: GltfNode, doc
 }
 
 export function decodeSiteContextGlb(bytes: Uint8Array): SiteContextDocument {
-  const { json, bin } = readChunks(bytes);
+  const { json, bin } = readContextGlb(bytes, readFrameJson);
+  validateMeshBudget(json);
   const meta = json.asset.extras?.[EXTRAS_KEY];
   if (!meta) throw new SiteContextFormatError(`GLB has no asset.extras.${EXTRAS_KEY}; it is not a site-context file`);
-  if (meta.formatVersion !== SITE_CONTEXT_FORMAT_VERSION) {
-    throw new SiteContextFormatError(`site-context format version ${meta.formatVersion} is not supported (this reader: ${SITE_CONTEXT_FORMAT_VERSION})`);
-  }
   const nodes = json.nodes ?? [];
   const layers: SiteContextLayer[] = meta.layers.map((l) => {
     const group = nodes[l.node];
     if (!group) throw new SiteContextFormatError(`layer "${l.kind}" points at node ${l.node}, which the file does not have`);
     const features = (group.children ?? []).map((i) => {
       if (!nodes[i]) throw new SiteContextFormatError(`layer "${l.kind}" lists node ${i}, which the file does not have`);
-      return readFeature(json, bin, nodes[i], meta.origin);
+      return readContextFeature(json, bin, nodes[i], meta.origin);
     });
     const layer: SiteContextLayer = {
       kind: l.kind,

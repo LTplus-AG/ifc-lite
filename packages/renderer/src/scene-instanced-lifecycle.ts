@@ -7,7 +7,7 @@ import { getGpuCodecFor } from './gpu-codec-loader.js';
 import { createStaticGpuBuffer } from './gpu-static-upload.js';
 import { prepareInstancedRender } from './instanced-render.js';
 import { createInstancedRteDeltaStream } from './instanced-rte.js';
-import { engageGpuInstancePool } from './scene-gpu-instancing.js';
+import { engageGpuInstancePool, recoverGpuInstancePoolRejection } from './scene-gpu-instancing.js';
 import { materializeInstances } from './scene-instance-materialization.js';
 import { destroyInstancedTemplateGpu, type InstancedOccurrence, type InstancedTemplateGPU } from './scene-instance-types.js';
 import { uploadInstancedTemplate } from './scene-instance-upload.js';
@@ -78,10 +78,20 @@ export function removeInstancedTemplatesForModelIn(scene: Scene, bridge: SceneIn
   }
   scene.releasedMembership?.drop(scene, modelIndex);
   const freed = new Set<number>();
+  let vertexRefCounts: Map<GPUBuffer, number> | undefined;
   for (let i = 0; i < scene.instancedTemplates.length; i++) {
     const t = scene.instancedTemplates[i];
     if (!t || t.modelIndex !== modelIndex) continue;
-    destroyInstancedTemplateGpu(t, scene.instancePool.removeTemplate(i, t.instanceCount)); // keeps a base mesh other pool group members draw
+    if (!vertexRefCounts) {
+      vertexRefCounts = new Map();
+      for (const other of scene.instancedTemplates) {
+        if (other) vertexRefCounts.set(other.vertexBuffer, (vertexRefCounts.get(other.vertexBuffer) ?? 0) + 1);
+      }
+    }
+    const remaining = (vertexRefCounts.get(t.vertexBuffer) ?? 1) - 1;
+    vertexRefCounts.set(t.vertexBuffer, remaining);
+    const destroyGeometry = scene.instancePool.removeTemplate(i, t.instanceCount) && remaining <= 0;
+    destroyInstancedTemplateGpu(t, destroyGeometry); // keeps a base mesh other templates draw
     scene.instancedTemplates[i] = undefined;
     scene.instancedTemplateCpu[i] = undefined;
     freed.add(i);
@@ -139,6 +149,7 @@ export function addInstancedShardIn(
   scene.instancedDevice = device; // cached for per-instance selection/overlay writeBuffer
   scene.bumpPickGeometryRevision();
   const prepared = prepareInstancedRender(shard);
+  scene.instancePool.setOnPipelineRejected((rejectedDevice) => recoverGpuInstancePoolRejection(scene, rejectedDevice));
   if (scene.instancePool.wantsEngage(prepared.reduce((n, t) => n + t.instanceCount, 0))) {
     engageGpuInstancePool(scene, device); // a requested pool crossed its threshold
   }
@@ -205,9 +216,10 @@ export function addInstancedShardIn(
 export function getInstancedTemplatesOfIn(scene: Scene, bridge: SceneInstancedLifecycleBridge, expressId: number, modelIndex?: number): InstancedTemplateGPU[] {
   if (!bridge.instancedVisible(scene)) return [];
   const hidden = scene.snapshots.directHiddenModelIndices();
+  const hasPool = scene.instancePool.pool !== null;
   return [...new Set((scene.instancedEntityMap.get(expressId) ?? []).map((o) => o.templateIndex))].flatMap((s) => {
     const t = scene.instancedTemplates[s];
-    return t && (!hidden || !hidden.has(t.modelIndex)) && (modelIndex === undefined || t.modelIndex === modelIndex) ? [t] : [];
+    return t && (hasPool || t.poolGroup === undefined) && (!hidden || !hidden.has(t.modelIndex)) && (modelIndex === undefined || t.modelIndex === modelIndex) ? [t] : [];
   });
 }
 

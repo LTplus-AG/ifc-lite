@@ -1,0 +1,11 @@
+--- a/rust/processing/examples/mesh_census/cli.rs
++++ b/rust/processing/examples/mesh_census/cli.rs
+@@ -39,7 +39,7 @@ pub(super) fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Cli,
+                     .collect::<Result<HashSet<u32>, String>>()?;
+                 cli.ids = Some(ids);
+             }
+-            flag if flag.starts_with("--ids=") => return Err(format!("unknown flag {flag:?}")),
++            flag if flag.starts_with('-') => return Err(format!("unknown flag {flag:?}")),
+             model => cli.models.push(model.to_string()),
+         }
+     }

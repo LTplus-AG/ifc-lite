@@ -316,8 +316,7 @@ pub fn check(input: &Value) -> Result<Value, String> {
 }
 
 fn solve(input: &Value, draw: bool) -> Result<Vec<Row>, String> {
-    let mut input: Input = serde_json::from_value(input.clone())
-        .map_err(|e| format!("Invalid building input: {e}"))?;
+    let mut input = Input::deserialize(input).map_err(|e| format!("Invalid building input: {e}"))?;
     input.validate()?;
     let mut remaining = MAX_COMPARISONS;
     input.osm.expand_groups(&mut input.excluded, &mut input.overrides, &mut remaining)?;

@@ -3,7 +3,10 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { expect, it } from 'vitest';
-import { validateStepText } from '../src/index.js';
+// Load the parser during collection so cold module loading doesn't consume the
+// five-second budget of whichever columnar test runs first (#11647).
+import { IfcParser } from '@ifc-lite/parser';
+import { loadSchema, validateDataStore, validateStepText } from '../src/index.js';
 
 const file = (body: string) => `ISO-10303-21; HEADER;
 FILE_DESCRIPTION(('ENDSEC; DATA; FILE_SCHEMA((''IFC2X3''))'),'2;1');
@@ -39,8 +42,6 @@ it('reports duplicate DATA identifiers and keeps the first record (#11647)', asy
 });
 
 it('validates the actual columnar parser result (#11647)', async () => {
-  const { IfcParser } = await import('@ifc-lite/parser');
-  const { validateDataStore } = await import('../src/index.js');
   const text = file('#1=IFCCARTESIANPOINT((0.,1.));');
   const store = await new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer, { disableWorkerScan: true });
   const report = await validateDataStore(store);
@@ -49,8 +50,6 @@ it('validates the actual columnar parser result (#11647)', async () => {
 });
 
 it('uses the first physical record for duplicate IDs through both entry points (#11647)', async () => {
-  const { IfcParser } = await import('@ifc-lite/parser');
-  const { validateDataStore } = await import('../src/index.js');
   const records = ['#7=IFCCARTESIANPOINT((0.,1.));', '#7=IFCCARTESIANPOINT(());'];
   for (const body of [records.join(''), records.reverse().join('')]) {
     const text = file(body);
@@ -63,8 +62,6 @@ it('uses the first physical record for duplicate IDs through both entry points (
 });
 
 it('reads complete long HEADER records from an actual parsed store (#11647)', async () => {
-  const { IfcParser } = await import('@ifc-lite/parser');
-  const { validateDataStore } = await import('../src/index.js');
   const authors = Array(400).fill("'" + 'a'.repeat(175) + ";ENDSEC;'").join(',');
   for (const name of ['valid', 'x'.repeat(257)]) {
     const text = file('#1=IFCCARTESIANPOINT((0.,1.));').replace("'a','b',('c')", `'${name}','b',(${authors})`);
@@ -128,8 +125,6 @@ it('validates records from every DATA section (#11647)', async () => {
 });
 
 it('reports unindexed DATA statements through both validation entry points (#11647)', async () => {
-  const { IfcParser } = await import('@ifc-lite/parser');
-  const { validateDataStore } = await import('../src/index.js');
   const body = "nonsense; /* ;nonsense; */ #1=; #1=IFCCARTESIANPOINT((0.,1.)); stray;";
   // Split the comment opener across source chunks, with a semicolon inside it.
   const padding = (1 << 20) - 1 - file(body).indexOf('/* ;nonsense');
@@ -153,8 +148,6 @@ it.each([
   ['#1=UNRECOGNIZED() junk;', 'record-syntax'],
   ['#1=UNRECOGNIZED();', 'unknown-entity'],
 ])('classifies %s through STEP text and the parsed store (#11647)', async (record, rule) => {
-  const { IfcParser } = await import('@ifc-lite/parser');
-  const { validateDataStore } = await import('../src/index.js');
   const text = file(record + '#9=IFCCARTESIANPOINT((1.,2.));');
   const store = await new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer, { disableWorkerScan: true });
   for (const report of [await validateStepText(text), await validateDataStore(store)]) {
@@ -170,8 +163,6 @@ it.each([
   [["IFC5"], "unsupported"],
   [[], "unsupported"],
 ] as const)('reports declared and effective schemas through both input paths (#11647)', async (identifiers, schema) => {
-  const { IfcParser } = await import('@ifc-lite/parser');
-  const { validateDataStore } = await import('../src/index.js');
   const text = file('#1=IFCCARTESIANPOINT(());').replace("FILE_SCHEMA(('IFC4'));", () => "FILE_SCHEMA((" + identifiers.map(id => "'" + id + "'").join(',') + "));");
   const store = await new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer, { disableWorkerScan: true });
   for (const report of [await validateStepText(text), await validateDataStore(store)]) {
@@ -201,8 +192,6 @@ it.each([
   ['DATA;ENDSEC;END-ISO-10303-21;/*', /unterminated comment/i],
   ["DATA;ENDSEC;END-ISO-10303-21;'open", /unterminated string/i],
 ])('reports truncated STEP input %s through both entry points (#11647)', async (data, diagnostic) => {
-  const { IfcParser } = await import('@ifc-lite/parser');
-  const { validateDataStore } = await import('../src/index.js');
   const text = file('').replace(/DATA;\s*ENDSEC; END-ISO-10303-21;$/, () => data);
   const store = await new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer, { disableWorkerScan: true });
   for (const report of [await validateStepText(text), await validateDataStore(store)]) {
@@ -212,7 +201,6 @@ it.each([
 });
 
 it('accepts closed literals and comments, whole exchange files and DATA fragments (#11647)', async () => {
-  const { loadSchema } = await import('../src/index.js');
   const schema = await loadSchema('IFC4');
   const record = "#1=IFCPERSON($,$,'O''Brien;/*ENDSEC;', $,$,$,$,$);";
   for (const text of [file(record) + ' /* end */', 'DATA;' + record + 'ENDSEC;', record]) {

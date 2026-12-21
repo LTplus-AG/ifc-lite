@@ -8,6 +8,7 @@ import type { IfcDataStore, ProjectUnits } from '@ifc-lite/parser';
 import { CollapsibleContent } from '@/components/ui/collapsible';
 import { EmptyState } from '@/components/ui/empty-state';
 import type { EntityRef, FederatedModel } from '@/store/types';
+import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
 import { ZoneVolumeBreakdown } from '../ZoneVolumeBreakdown';
 import { ModelMetadataPanel } from './ModelMetadataPanel';
@@ -32,8 +33,10 @@ export function PropertiesEmptyOrModelView({
   geometryResult: GeometryResult | null | undefined;
 }) {
   const { t } = useTranslation();
+  const context = useViewerStore(s => s.siteContextModels);
+  const projects = [...models.values()].filter(model => models.size === 1 || !context.has(model.id));
   const metadataModel = (selectedModelId ? models.get(selectedModelId) : undefined)
-    ?? (models.size === 1 ? (models.values().next().value as FederatedModel) : undefined);
+    ?? (projects.length === 1 ? projects[0] : undefined);
   if (metadataModel) {
     return <ModelMetadataPanel key={metadataModel.id} model={metadataModel} />;
   }

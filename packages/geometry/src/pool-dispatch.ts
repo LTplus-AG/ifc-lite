@@ -72,32 +72,33 @@ export function createPoolDispatch(host: DispatchHost) {
   let nextAffinityWorker = 0;
 
   let sparseWorkQueue: SparseLocalityWorkQueue | null = null;
+  const postStreamEndToWorker = (w: Worker) => {
+    try {
+      w.postMessage({ type: 'stream-end' });
+    } catch (err) {
+      // A structured-clonable payload posted to a terminated worker is a
+      // no-op, not a throw — so this means the port is in a state we did
+      // not expect. That worker will never flush its tail: `complete` is
+      // posted ONLY from `emitSessionEnd` in geometry.worker.ts, which
+      // fires ONLY in response to `stream-end`. The drain loop below waits
+      // for a `complete` from every worker (`workersCompleted >=
+      // workers.length`), so leaving this as a log would make the load
+      // hang forever instead of failing loudly — the same "swallowed
+      // failure" shape as the fixes already on this branch, just a stall
+      // instead of a false success. Surface it as a load error and
+      // terminate the unreachable worker so it isn't left dangling.
+      console.warn('[stream] stream-end postMessage failed; failing the load instead of hanging on that worker:', err);
+      host.fail(new Error(
+        `Geometry worker failed: stream-end could not be delivered (${err instanceof Error ? err.message : String(err)})`,
+      ), true);
+      terminateWorkerQuietly(w, 'process worker');
+    }
+  };
   const sendStreamEnd = () => {
     if (endSentToWorkers) return;
     if (sparseWorkQueue?.deferStreamEnd()) return;
     endSentToWorkers = true;
-    for (const w of workers) {
-      try {
-        w.postMessage({ type: 'stream-end' });
-      } catch (err) {
-        // A structured-clonable payload posted to a terminated worker is a
-        // no-op, not a throw — so this means the port is in a state we did
-        // not expect. That worker will never flush its tail: `complete` is
-        // posted ONLY from `emitSessionEnd` in geometry.worker.ts, which
-        // fires ONLY in response to `stream-end`. The drain loop below waits
-        // for a `complete` from every worker (`workersCompleted >=
-        // workers.length`), so leaving this as a log would make the load
-        // hang forever instead of failing loudly — the same "swallowed
-        // failure" shape as the fixes already on this branch, just a stall
-        // instead of a false success. Surface it as a load error and
-        // terminate the unreachable worker so it isn't left dangling.
-        console.warn('[stream] stream-end postMessage failed; failing the load instead of hanging on that worker:', err);
-        host.fail(new Error(
-          `Geometry worker failed: stream-end could not be delivered (${err instanceof Error ? err.message : String(err)})`,
-        ), true);
-        terminateWorkerQuietly(w, 'process worker');
-      }
-    }
+    for (const w of workers) postStreamEndToWorker(w);
   };
 
   const sendStreamStartIfReady = (prepassMeta: PrepassMeta) => {
@@ -177,8 +178,27 @@ export function createPoolDispatch(host: DispatchHost) {
         sub[o + 1] = jobs[src + 1];
         sub[o + 2] = jobs[src + 2];
       }
-      postChunk(i, sub);
+      if (sparseWorkQueue) {
+        sparseWorkQueue.enqueueForWorker(i, sub);
+      } else {
+        postChunk(i, sub);
+      }
     }
+  }
+
+  function ensureSparseWorkQueue(): SparseLocalityWorkQueue {
+    return (sparseWorkQueue ??= createSparseLocalityQueue(
+      workers.length,
+      postChunk,
+      sendStreamEnd,
+      (err) => {
+        host.fail(new Error(`Failed to dispatch jobs chunk: ${err instanceof Error ? err.message : String(err)}`), true);
+      },
+      (workerIndex) => {
+        const w = workers[workerIndex];
+        if (endSentToWorkers && w) postStreamEndToWorker(w);
+      },
+    ));
   }
 
   /** Record a slice in the ledger, then transfer it to worker `i` (#4884). */
@@ -195,6 +215,44 @@ export function createPoolDispatch(host: DispatchHost) {
     const totalSubJobs = Math.floor(jobs.length / 3);
     if (totalSubJobs === 0) return;
     try {
+      // Sparse hybrid routing: non-zero mapped-item affinity keys stay sticky
+      // per worker (preserving per-batch instancing), while 0-affinity unique
+      // jobs stream through the contiguous file-order locality queue.
+      if (sparse && sparse.refused === null && affinity && affinity.length === totalSubJobs) {
+        let zeroCount = 0;
+        for (let j = 0; j < totalSubJobs; j++) if (affinity[j] === 0) zeroCount++;
+        if (zeroCount === totalSubJobs) {
+          ensureSparseWorkQueue().enqueue(jobs);
+          return;
+        }
+        if (zeroCount === 0) {
+          ensureSparseWorkQueue();
+          dispatchByAffinity(jobs, affinity);
+          return;
+        }
+        if (zeroCount > 0) {
+          const queue = ensureSparseWorkQueue();
+          const mappedCount = totalSubJobs - zeroCount;
+          const mappedJobs = new Uint32Array(mappedCount * 3);
+          const mappedAffinity = new Uint32Array(mappedCount);
+          const localJobs = new Uint32Array(zeroCount * 3);
+          for (let j = 0, mj = 0, lj = 0; j < totalSubJobs; j++) {
+            const key = affinity[j], src = j * 3;
+            if (key !== 0) {
+              const dst = mj * 3;
+              mappedJobs[dst] = jobs[src]; mappedJobs[dst + 1] = jobs[src + 1]; mappedJobs[dst + 2] = jobs[src + 2];
+              mappedAffinity[mj++] = key;
+            } else {
+              const dst = lj * 3;
+              localJobs[dst] = jobs[src]; localJobs[dst + 1] = jobs[src + 1]; localJobs[dst + 2] = jobs[src + 2];
+              lj++;
+            }
+          }
+          dispatchByAffinity(mappedJobs, mappedAffinity);
+          queue.enqueue(localJobs);
+          return;
+        }
+      }
       // Preferred path: content-affinity routing so each unique geometry is
       // meshed once per model rather than once per worker (#1130 follow-up).
       if (affinity && affinity.length === totalSubJobs) {
@@ -202,10 +260,7 @@ export function createPoolDispatch(host: DispatchHost) {
         return;
       }
       if (sparse && sparse.refused === null) {
-        sparseWorkQueue ??= createSparseLocalityQueue(workers.length, postChunk, sendStreamEnd, (err) => {
-          host.fail(new Error(`Failed to dispatch jobs chunk: ${err instanceof Error ? err.message : String(err)}`), true);
-        });
-        sparseWorkQueue.enqueue(jobs);
+        ensureSparseWorkQueue().enqueue(jobs);
         return;
       }
       // Fallback (no affinity array): INTERLEAVED split — worker i takes jobs i,

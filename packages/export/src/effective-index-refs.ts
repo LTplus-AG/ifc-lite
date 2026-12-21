@@ -35,12 +35,18 @@ export function hasQueuedSourceMutation(view: MutablePropertyView, id: number): 
  */
 export function authoredEntityRefs(value: IfcAttributeValue | string | undefined): number[] {
   if (Array.isArray(value)) return value.flatMap((item) => authoredEntityRefs(item));
-  if (typeof value !== 'string') return [];
+  const id = authoredSingleRef(value);
+  return id === undefined ? [] : [id];
+}
+
+// An aggregate is never a scalar reference, even when it has just one member.
+function authoredSingleRef(value: IfcAttributeValue | string | undefined): number | undefined {
+  if (typeof value !== 'string') return undefined;
   const trimmed = value.trim();
-  if (trimmed.length < 2 || trimmed[0] !== '#') return [];
+  if (trimmed.length < 2 || trimmed[0] !== '#') return undefined;
   const digits = trimmed.slice(1);
   const id = Number.parseInt(digits, 10);
-  return Number.isInteger(id) && id > 0 && String(id) === digits ? [id] : [];
+  return Number.isInteger(id) && id > 0 && String(id) === digits ? id : undefined;
 }
 
 /** One authored attribute's contribution to `refGroupsOf`'s grouped shape: a
@@ -129,8 +135,8 @@ export function effectiveSingleRef(
   const slot = getAttributeNamesAcrossSchemas(type).indexOf(attrName);
   if (slot < 0) return undefined;
   const positional = view.getPositionalMutationsForEntity?.(id);
-  if (positional?.has(slot)) return authoredEntityRefs(positional.get(slot))[0];
+  if (positional?.has(slot)) return authoredSingleRef(positional.get(slot));
   const named = view.getAttributeMutationsForEntity?.(id)?.find(edit => edit.name === attrName);
-  if (named) return authoredEntityRefs(named.value)[0];
-  return created ? authoredEntityRefs(created[slot])[0] : sourceRef;
+  if (named) return authoredSingleRef(named.value);
+  return created ? authoredSingleRef(created[slot]) : sourceRef;
 }

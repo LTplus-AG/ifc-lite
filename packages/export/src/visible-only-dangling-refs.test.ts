@@ -35,6 +35,7 @@
 import { describe, expect, it } from 'vitest';
 import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import { asSourceBytes, type IfcDataStore } from '@ifc-lite/parser';
+import { getEffectiveEntityIndex } from './effective-index.js';
 import { StepExporter } from './step-exporter.js';
 import { getVisibleEntityIds } from './visible-entity-ids.js';
 
@@ -1013,3 +1014,37 @@ for (const [relation, hostSlot, feature] of [
     expect(render([3], [], false)).toContain(`#20=${relation}('0voidE000000000000000',$,$,$,#3,#5);`);
   });
 }
+
+// #14411 — reference collection accepts lists, but a host or opening must be scalar.
+it.each(['edited host', 'edited opening', 'created host', 'created opening'])(
+  'does not promote an opening through an aggregate in the %s slot', mode => {
+    const created = mode.startsWith('created');
+    const host = mode.endsWith('host');
+    const rows: Array<[number, string, string]> = [
+      [1, 'IFCPROJECT', PROJECT],
+      [3, 'IFCWALL', "#3=IFCWALL('0walE0000000000000000',$,'Wall',$,$,$,$,$);\n"],
+      [4, 'IFCWALL', "#4=IFCWALL('0walF0000000000000000',$,'Original',$,$,$,$,$);\n"],
+      [5, 'IFCOPENINGELEMENT', "#5=IFCOPENINGELEMENT('0opnE0000000000000000',$,'Opening',$,$,$,$,$);\n"],
+    ];
+    if (!created) rows.push([20, 'IFCRELVOIDSELEMENT', "#20=IFCRELVOIDSELEMENT('0voidE000000000000000',$,$,$,#4,#5);\n"]);
+    const store = buildParsedStore(rows);
+    const view = new MutablePropertyView(null, 'test-model');
+    const editor = new StoreEditor(store, view);
+    let relationId = 20;
+    if (created) {
+      relationId = editor.addEntity('IfcRelVoidsElement', [
+        '0voidE000000000000000', null, null, null, host ? ['#3'] : '#4', host ? '#5' : ['#5'],
+      ]).expressId;
+    } else {
+      editor.setPositionalAttribute(20, host ? 4 : 5, host ? ['#3'] : ['#5']);
+    }
+    const index = getEffectiveEntityIndex(store, view, true);
+    if (created) expect(index.refsOf(relationId)).toEqual([host ? 3 : 4, 5]);
+    // Neither the list member nor the old source host may promote the opening.
+    for (const wall of [3, 4]) {
+      const { roots } = getVisibleEntityIds(store, new Set(), new Set([wall]), index);
+      expect(roots.has(wall)).toBe(true);
+      expect(roots.has(5)).toBe(false);
+    }
+  },
+);

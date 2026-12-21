@@ -58,6 +58,7 @@ const readers = new WeakMap<EntitySourceStore, CachedEntityReader>();
 function isEntitySourceStore(value: unknown): value is EntitySourceStore {
   if (typeof value !== 'object' || value === null) return false;
   const candidate = value as Partial<EntitySourceStore>;
+  // @raw-entity-enumeration-ok Check the source index lookup method without reading entities or testing live membership.
   return candidate.source !== undefined
     && typeof candidate.entityIndex === 'object'
     && candidate.entityIndex !== null

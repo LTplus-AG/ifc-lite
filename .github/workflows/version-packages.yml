@@ -152,7 +152,7 @@ jobs:
       - name: Create or refresh the version PR
         if: needs.prepare.outputs.needed == 'true'
         id: changesets
-        uses: changesets/action@ae32849d5ba541f9ae29e40e22a623bc13562f51 # v2.1.2
+        uses: changesets/action@8e7ff653316c02f4d48119ea3c54515d9625d65a # v2.2.0
         with:
           # Only git sees the action's inherited token. Generation ran on a separate runner.
           version-script: git apply ${{ runner.temp }}/version/version.patch

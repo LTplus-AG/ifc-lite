@@ -49,6 +49,33 @@ test('filesForShard and parseArgs preserve two-way shard split and reject invali
   assert.throws(() => parseArgs(['--shard=1', '--of=2', '--test-only', ...ALL_FILES]), ShardError);
 });
 
+test('PINNED isolates check-ci-path-coverage and DIST_WRITERS on shard 1 while routing the remaining heavy suites to shard 2', () => {
+  for (const rel of PINNED) {
+    assert.equal(existsSync(join(REPO_ROOT, rel)), true, `stale pin does not exist: ${rel}`);
+  }
+  const full = [
+    ...new Set([
+      ...PINNED,
+      'scripts/check-ci-path-coverage.test.mjs',
+      'scripts/check-unused-locals-baseline.test.mjs',
+      'scripts/check-packed-workflows.test.mjs',
+      'scripts/structural-capability-probes.test.mjs',
+      'scripts/docs/build-api-reference.test.mjs',
+      'scripts/check-codegen-sync.test.mjs',
+    ]),
+  ];
+  const shard1 = filesForShard(full, 1, 2);
+  const shard2 = filesForShard(full, 2, 2);
+  assert.deepEqual(shard1.stale, []);
+  assert.equal(shard1.files.length + shard2.files.length, full.length);
+  assert.ok(shard1.files.includes('scripts/check-ci-path-coverage.test.mjs'));
+  assert.ok(shard1.files.includes('scripts/docs/build-api-reference.test.mjs'));
+  assert.ok(shard1.files.includes('scripts/check-codegen-sync.test.mjs'));
+  assert.ok(shard2.files.includes('scripts/check-unused-locals-baseline.test.mjs'));
+  assert.ok(shard2.files.includes('scripts/check-packed-workflows.test.mjs'));
+  assert.ok(shard2.files.includes('scripts/structural-capability-probes.test.mjs'));
+});
+
 test('CI shard 1 sets IFCLITE_USE_PREBUILT_DIST=1 for child tests', () => {
   withTempDir('ifclite-shard-prebuilt-', (root) => {
     const envLog = join(root, 'seen-env.json');
@@ -92,7 +119,7 @@ test('local shard 1 and CI override IFCLITE_USE_PREBUILT_DIST=0 serialize dist-w
           }
         });
       `;
-      const pair = ['scripts/docs/build-api-reference.test.mjs', 'scripts/check-packed-workflows.test.mjs'];
+      const pair = ['scripts/docs/build-api-reference.test.mjs', 'scripts/check-ci-path-coverage.test.mjs'];
       writeStubTests(root, Object.fromEntries(pair.map((rel) => [rel, overlapStub(rel)])));
       const run = spawnSync(process.execPath, [SHARD_SCRIPT, '--shard=1', '--of=2', ...pair], {
         cwd: root,

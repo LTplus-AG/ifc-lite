@@ -4,6 +4,7 @@
 //! slot, re-laid-out when retyped, with the session's named and positional
 //! edits (and a repointed `HasPropertySets`) applied on top.
 
+use ifc_lite_core::slot;
 use serde_json::Value;
 
 use super::attrs::{attr_names, named_attribute};
@@ -101,9 +102,10 @@ pub(crate) fn write_created(pass: &mut Pass<'_, '_>) -> Result<(), Unwritable> {
         };
         let mut positionals = pass.overlay.positionals(id).to_vec();
         if let Some(value) = pass.overlay_type_owned.iter().find(|(e, _)| *e == id).map(|(_, v)| v.clone()) {
-            match positionals.iter_mut().find(|(i, _)| *i == 5) {
+            let pset_slot = slot::IfcTypeObject::HAS_PROPERTY_SETS.index();
+            match positionals.iter_mut().find(|(i, _)| *i == pset_slot) {
                 Some(slot) => slot.1 = value,
-                None => positionals.push((5, value)),
+                None => positionals.push((pset_slot, value)),
             }
         }
         if pass.attribute_edits(id).is_some_and(|e| !e.is_empty()) || !positionals.is_empty() {

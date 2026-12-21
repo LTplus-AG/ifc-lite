@@ -53,18 +53,33 @@ Add support for IFC4X3 entities
      - Updated `CHANGELOG.md` with all accumulated changes
      - Synced versions between npm and Rust
 
-2. **When "Version Packages" PR is merged**:
-   - All packages are automatically built
-   - npm packages are published to npm registry (every non-private `@ifc-lite/*` package + `create-ifc-lite`)
-   - Rust crates are published to crates.io, in this order (`scripts/lib/crates-io.mjs`): `ifc-lite-core`, `ifc-lite-clash`, `ifc-lite-geometry`, `ifc-lite-processing`, `ifc-lite-landxml`, `ifc-lite-export`, `ifc-lite-ffi`, `ifc-lite-wasm`, `ifc-lite-geometry-runtime`. The crates half runs only if `pnpm check:rust-semver` passes; npm publishes either way
-   - GitHub Release is created with the root `v<version>` tag
-   - When `@ifc-lite/server-bin` was published, a separate `server-v<server-bin version>` release is created; `.github/workflows/server-binaries.yml` cross-compiles the server for 6 platforms (Linux x64/ARM64/musl, macOS x64/ARM64, Windows x64) and attaches the archives to that release, not to the root `v*` one
+2. **When the Version Packages PR merges**, its protected-main push prepares a stable candidate. The build job has no publishing credentials. It checks that the Changesets publish plan contains exactly the changed public versions, packs dependency batches, and clean-installs those tarballs. The run summary identifies the source commit, versions and receipt digest. The upload has a 90-day retention period, subject to repository policy.
+3. **Review and approve that run.** The release owner checks the candidate summary, prior versions and npm trusted-publisher inventory. A package name must already exist and its current stable tag must match the previous source version. A first publication has its own maintainer procedure. The `release-publish` job verifies the exact artifact ID, receipt, source and tarballs before attempting registry writes.
+4. **Publish and reconcile.** npm publishes the approved bytes in dependency order. Before each write the job checks the exact version and `latest`. An existing version is accepted only when its SHA-512, registry provenance and `latest` match the candidate. After an upload, the writer checks the public tarball SHA-512 and provenance before advancing. It waits up to forty 15-second intervals for visibility without repeating the upload. Package tags point to the reviewed source. Rust keeps its own semver and registry checks and obtains the crates.io token after semver validation. The two registries report their outcomes independently.
+5. **Resume an interrupted release by re-running the failed publish job in the same run.** Inspect npm and crates.io first. The successful build job's artifact and receipt are reused, and the protected publish job requires approval for the new attempt. A conflicting version, newer stable tag, unreadable registry, or missing or expired artifact calls for investigation before a further write. Rerunning the build cannot replace the existing artifact.
+6. **Verify distribution.** Check the npm and crates.io verifiers and the published scaffold checks. The GitHub Release uses the root `v<version>` tag. A separate `server-v<server-bin version>` release triggers `.github/workflows/server-binaries.yml` to build and attach the native archives.
 
 ### Protected recovery of 17.1.0 (#13830)
 
 This temporary exception overrides the automatic stable flow above. Never rerun
 the original version push. It still uses the old workflow. Clear obsolete
 approvals and reconcile any outstanding releases before landing this change.
+
+#### Actions capacity and cutover
+
+Ordinary merges continue during preparation, approval, publication and
+verification. Never request a merge queue pause or defer admissions for a
+release. A push classifies in its own run. Recovery holds the
+`Release-protected-recovery` concurrency group through verification and tags.
+The ordinary stable writer uses that same group after its candidate builds.
+Nightly writes only its own dist-tag. Version PR refreshes remain independent.
+This does not retire the Version Packages gate on the unfinished train.
+
+GitHub keeps the workflow from each queued run's original revision. Before
+using the new recovery group, the release owner inventories the old Release
+group and confirms every possible writer there is terminal or safely held.
+Record the exact disposition of each old approval before acting on it.
+The queue-worker deployment has its own approval and deployment receipt.
 
 #### Maintainer approval
 
@@ -79,21 +94,18 @@ Keep the existing `release-publish` environment (15417404548), its main-only
 policy and registry bindings. Require the named maintainer as the sole user
 reviewer, allow self-review and prohibit admin bypass. This lets the same
 person dispatch and approve, removing independent human approval of the run.
-Keep independent code review, artifact verification and Central's hold.
+Keep independent code review, artifact verification and run-specific approval.
 GitHub approval history identifies the run and environment, not a specific
 job. Review each deployment prompt separately, including continuation tags.
 Stop if the runner cannot read the policy, bypass flag or approval history.
 
-#### Recovery after partial bootstrap 50728054604
+#### State after bootstrap
 
-Run 50341651473 published data 7.3.1 and wasm 17.1.0. Run 50728054604
-published wasm-lifecycle 0.3.1 but its immediate registry read returned 404.
-Pin all three archives. Require exactly 46 unpublished versions. Verify the
-four remaining publishers and obtain fresh review and hold records.
-Never retry a prior run. After upload, retry only missing registry reads
-for up to forty 15-second intervals, checking the hold after every wait.
-Verify each public tarball against the reviewed SHA-512 before advancing.
-Conflicting metadata or integrity stops the run immediately.
+Runs 50341651473, 50728054604 and 50743189299 published seven prerequisites.
+Do not repeat bootstrap. After a write, retry missing registry reads only.
+Verify the downloaded SHA-512 before advancing. A conflicting record stops
+publication. Preserve approvals and safeguards on all runs using older YAML
+until those runs are terminal.
 
 #### Common recovery procedure
 
@@ -104,35 +116,28 @@ Conflicting metadata or integrity stops the run immediately.
    #14145 (`ddb1da6e8c6af63c79574c299dddcd3d74940921`, tree
    `20f0e2f2485e2ac461904f32669afb3047b4451c`). Build and pack only from F,
    including the manual param-runtime archive. Use F for crates and scaffold
-   verification too. F contains no pending changesets. Never rebuild the three
+   verification too. F contains no pending changesets. Never rebuild the seven
    published versions for publication. Check their existing integrity pins.
 
-   The workflow landing H must be the sole child of
-   `fd810a175e4b40f3c9e766cdc54f45433bd8bf39` (tree
-   `85a44da1ab345db25b860a098bed59f7e07312c2`) with only the five mode-preserving
-   edits in `recovery-authority.mjs`. Its push must be inert. The workflow
-   archives the scripts from F, overlays only `scripts/release-recovery.mjs`,
-   `scripts/lib/recovery-artifacts.mjs` and `scripts/lib/recovery-authority.mjs` from H, then detaches the worktree
-   at F. This keeps the newer city-model crate out of the frozen train.
-   GitHub provenance identifies the workflow commit H. Verify F and its tree
-   separately in the new receipt and compare the archive hashes. Do not reuse
-   old approvals or artifacts. Before either phase, verify the server-v5.0.0 tag on V
+   Select an independently reviewed green main commit H descending from
+   the four-package bootstrap landing `c8f04a7af5518dca2251067e6fb6c68187264649`.
+   Record its tree T. Verify that the landing did not publish. Compare the
+   reviewed workflow and controller files with the actual dispatch commits.
+   Both dispatches may use later protected main commits when these files are
+   unchanged. Release jobs extract scripts from F, overlay only the reviewed
+   authority, recovery artifacts helper and recovery entry point and detach
+   at F. Verify the execution commit against npm provenance and verify the
+   frozen package source separately against the receipt. A workflow or
+   controller change requires a fresh review. Verify the server-v5.0.0 tag on V
    and download all six archives. Check each against its checksum and GitHub
    digest. Both phases require the server assets and refuse any existing
    root or package tag.
-   Compare the landed tree T to the independently reviewed tree, record the
-   actual landing SHA H and verify green CI on H. If main advances, stop for
-   fresh review. Changing the target variable alone cannot authorize a new
-   descendant. Confirm that the push skipped all
-   writers and verifiers. Zero pending changesets leave this train inert.
-   Pending changesets may refresh a PR only. A version change fails closed
-   until a reviewed change retires the fence. Nightly keeps its separate route.
 2. **Pin and review.** Independently set repository variable `RECOVERY_TARGET`
    to `H:T:trainHash` using full lowercase Git IDs and the SHA-256 of
    [the exact train](scripts/lib/param-recovery-train.json). On main, the first
    separately authorized Release dispatch uses operation `review`, phase
-   `bootstrap`, target H, dry_run false, other fields empty. It builds,
-   verifies and packs four archives without writer credentials. Record the
+   `continue` after steps 5 and 6 below, target H, dry_run false, other fields
+   empty. It verifies and packs the remaining archives without writer credentials. Record the
    successful run ID, artifact ID and SHA-256 of the downloaded `receipt.json`.
    Verify the receipt, ordered plan, registry observations, manifests and
    tarball hashes against the approved source. The artifact is internal.
@@ -143,12 +148,10 @@ Conflicting metadata or integrity stops the run immediately.
    disabled admin bypass on `release-publish`. Keep the main ref itself protected.
    Verify that the runner can read environment restrictions and approvals.
    If any proof is unavailable, stop. Never grant approval from dispatch inputs.
-4. **Hold main through termination.** Central must prevent all advances,
-   explicitly including bypasses and pending landings, and confirm the live
-   manual command pause with no safety pause or active batches. The workflow only reads this
-   state. The Actions concurrency group alone cannot guarantee it. Supply two
-   JSON records as protected environment secrets before approving the job.
-   Both contain these exact keys and values, with IDs encoded as strings.
+4. **Bind one writer.** Before approving the job, check the actual run ID,
+   execution SHA and verified receipt. Obtain the owner's separate confirmation
+   for the protected `RECOVERY_APPROVAL` environment secret. Only attempt 1 is
+   eligible. Encode IDs as strings. The record has exactly these fields.
 
    | Key | Value |
    | --- | --- |
@@ -158,20 +161,23 @@ Conflicting metadata or integrity stops the run immediately.
    | review, artifact, receipt | review run ID, artifact ID, receipt SHA-256 |
    | expires | expiry in integer Unix milliseconds |
 
-   `RECOVERY_APPROVAL` adds only `scope`, either `four-only` or
+   Set `scope` to `four-only` or
    `remaining-npm+crates+tags+releases` for the corresponding phase.
-   `RECOVERY_HOLD` adds only `mainHeld` (true) and `since` (the manual pause's
-   exact Unix millisecond timestamp). Each record requires separate owner
-   confirmation. Only attempt 1 is eligible. Keep the hold until the sole
-   executor reports terminal writers, final tip and inventory to Central.
-5. **Stop after three batches.** Publish geo and mutations, then
-   pointcloud, then ifcx. No fourth batch, tags, crates or releases. In both phases, the writer checks every npm
-   package's name, version and SHA-512 integrity against its reviewed archive
-   after each batch, before starting the next. A missing or unreadable record
-   also stops the run. Verify all seven public integrity and provenance
-   records. Clean-install the exact param-runtime 0.2.0 archive against them.
-   Louis alone handles its first publication under a separate artifact-specific
-   decision and Central hold. No automatic route performs that publication.
+   Include `executionHead` with the full execution workflow SHA. The guard
+   checks expiry and the frozen working tree before writes. The environment
+   approval is separate. Never reuse a record for a different run.
+
+5. **Manual first publication.** Only Louis publishes
+   `@ifc-lite/param-runtime@0.2.0`. The automated bootstrap excludes it and
+   continuation requires it to exist. No automated writer owns this version.
+   Reconcile all prior writers first and do not start continuation until
+   the manual result is verified. Verify all seven public integrity and
+   provenance records and clean-install the exact archive against them.
+   Require an artifact-specific decision, registry absence, the owner account
+   and SHA-256 `f7a1cfb26fd03a3c0ef4af1aa89ad1bb0d06e34e0861bb6b89e4dc68ed89c9ee`.
+   Publish only that tarball to public npm latest with scripts disabled.
+   Verify the public bytes, publisher and latest tag. If the client result is
+   uncertain, reconcile the registry before taking any further action.
 6. **Review the remainder from scratch.** Verify all eight public artifacts,
    provenance, manual publisher and a clean install. Independently pin
    `RECOVERY_EIGHT` to the SHA-256 of compact JSON in train order for those
@@ -188,16 +194,13 @@ Conflicting metadata or integrity stops the run immediately.
    crates and scaffold verification. Recheck the server binaries and checksums
    separately after the sidecar builds.
 
-On movement, lost hold, drift, partial failure or ambiguous result, stop.
-Requests already sent may finish. Retain the hold, inventory registry writes,
-provenance, tags and releases, then reconcile against the approved starting
-state for that phase. Start a fresh review only if reconciliation proves
-the failed attempt made no writes and there is no drift. If any writes
-committed or drift remains, prepare a separate, independently reviewed
-procedure for the remaining work. The fixed plans cannot resume a partial
-phase. Keep the hold while any result is unknown. Never retry the run or
-reuse approval, even if main returns to H. Clear the protected records at
-termination. Central alone decides when to release the hold.
+On controller drift, expired approval, partial failure or ambiguous result,
+stop release writes. Requests already sent may finish. Inventory registry
+writes, provenance, tags and releases against the approved starting state.
+Start a fresh recovery review only if reconciliation proves no writes and
+no drift. A partial recovery needs a separately reviewed plan for the remainder.
+Never retry the recovery run or reuse approval. Clear the protected record
+at termination. Ordinary merges remain independent throughout.
 
 ### Nightly releases
 

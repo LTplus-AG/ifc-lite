@@ -14,6 +14,7 @@ import {
   runWithMaterializedSab,
   unpackShardResultMessage,
 } from './geometry-parallel-ooc-dispatch.js';
+import { FILE_SHARD_BLOCK_SIZE } from './shard-file-ranges.js';
 import { SparsePool } from './geometry-parallel-sparse.js';
 import { SkippedHungElementsCollector, startHungJobMonitor, WorkerJobLedger } from './hung-job-recovery.js';
 
@@ -451,7 +452,7 @@ describe('processParallel file-backed OOC fallback ordering and hung-job range r
               const first = message.shardIndex === 0;
               const rangeStart = message.rangeStart as number;
               const rangeEnd = message.rangeEnd as number;
-              const blocksInShard = Math.ceil((rangeEnd - rangeStart) / (64 * 1024));
+              const blocksInShard = Math.ceil((rangeEnd - rangeStart) / FILE_SHARD_BLOCK_SIZE);
               queueMicrotask(() => reply({
                 type: 'shard-result',
                 shardIndex: message.shardIndex,
@@ -518,8 +519,8 @@ describe('processParallel file-backed OOC fallback ordering and hung-job range r
       })) {
         events.push({ type: ev.type });
       }
-      // A File load hands the host its compressed blocks, then the whole-file SAB the restart read; a SAB load hands nothing.
-      expect(onBlockedSource.mock.calls.map(([source]) => source instanceof SharedArrayBuffer)).toEqual(mode === 'file' ? [false, true] : []);
+      // A File load holds its compressed blocks until sparse acceptance, so a refusal hands the host ONLY the fallback SAB (zero double-backing overlap).
+      expect(onBlockedSource.mock.calls.map(([source]) => source instanceof SharedArrayBuffer)).toEqual(mode === 'file' ? [true] : []);
 
       expect(decisions).toEqual([false]);
       expect(events.at(-1)?.type).toBe('complete');
@@ -536,7 +537,7 @@ describe('processParallel file-backed OOC fallback ordering and hung-job range r
       expect(restartSab).toBeInstanceOf(SharedArrayBuffer);
       expect(restartSab.byteLength).toBe(bytes.length);
       for (const [at, value] of sentinels) expect(new Uint8Array(restartSab)[at]).toBe(value);
-      if (mode === 'file') expect(onBlockedSource.mock.calls[1][0]).toBe(restartSab);
+      if (mode === 'file') expect(onBlockedSource.mock.calls[0][0]).toBe(restartSab);
 
       // The refusal trims the pool to the whole-file plan before the whole-file index reaches a worker (#13010).
       for (const w of created.slice(kept, pool)) {
@@ -769,9 +770,9 @@ describe('processParallel file-backed OOC fallback ordering and hung-job range r
                 handoff: message.shardIndex === 0 ? (message.rangeEnd as number) : -1,
                 typeIndices: Uint16Array.of(0),
                 typeStrings: ['IFCPROJECT'],
-                compressedBlocks: new Uint8Array(Math.ceil(((message.rangeEnd as number) - (message.rangeStart as number)) / (64 * 1024))),
-                blockSizes: new Uint32Array(Math.ceil(((message.rangeEnd as number) - (message.rangeStart as number)) / (64 * 1024))).fill(1),
-                storedMask: new Uint8Array(Math.ceil(((message.rangeEnd as number) - (message.rangeStart as number)) / (64 * 1024))).fill(2),
+                compressedBlocks: new Uint8Array(Math.ceil(((message.rangeEnd as number) - (message.rangeStart as number)) / FILE_SHARD_BLOCK_SIZE)),
+                blockSizes: new Uint32Array(Math.ceil(((message.rangeEnd as number) - (message.rangeStart as number)) / FILE_SHARD_BLOCK_SIZE)).fill(1),
+                storedMask: new Uint8Array(Math.ceil(((message.rangeEnd as number) - (message.rangeStart as number)) / FILE_SHARD_BLOCK_SIZE)).fill(2),
                 sha256ChunkHexes: ['aa'],
               },
             }));
@@ -830,7 +831,7 @@ describe('processParallel file-backed OOC fallback ordering and hung-job range r
             const first = message.shardIndex === 0;
             const rangeStart = message.rangeStart as number;
             const rangeEnd = message.rangeEnd as number;
-            const blocksInShard = Math.ceil((rangeEnd - rangeStart) / (64 * 1024));
+            const blocksInShard = Math.ceil((rangeEnd - rangeStart) / FILE_SHARD_BLOCK_SIZE);
             queueMicrotask(() => reply({
               type: 'shard-result',
               shardIndex: message.shardIndex,
@@ -943,5 +944,256 @@ describe('processParallel file-backed OOC fallback ordering and hung-job range r
     expect(sent).not.toContain('set-sparse-source');
     expect(sent).toContain('set-entity-index');
     expect(sent.filter((type) => type === 'prepass-streaming')).toHaveLength(1);
+  });
+
+  it('delivers blocked source once on sparse acceptance and routes mapped affinity sticky while unique 0-affinity jobs stay contiguous', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    type Msg = { type: string; [k: string]: unknown };
+    const created: Array<{ received: Msg[]; onmessage: ((e: { data: unknown }) => void) | null; terminate: ReturnType<typeof vi.fn> }> = [];
+    const bytes = new Uint8Array(10 * 1024 * 1024);
+    const file = new File([bytes], 'hybrid-sparse.ifc');
+    const onBlockedSource = vi.fn();
+    const decisions: boolean[] = [];
+
+    vi.stubGlobal('Worker', vi.fn().mockImplementation(function () {
+      const worker = {
+        onmessage: null as ((e: { data: unknown }) => void) | null,
+        onerror: null as ((e: unknown) => void) | null,
+        terminate: vi.fn(),
+        received: [] as Msg[],
+        postMessage(message: Msg) {
+          worker.received.push(message);
+          const reply = (data: unknown) => worker.onmessage?.({ data });
+          const emit = (event: Record<string, unknown>) => reply({ type: 'prepass-stream', event });
+          if (message.type === 'scan-file-shard') {
+            const first = message.shardIndex === 0;
+            const rangeStart = message.rangeStart as number;
+            const rangeEnd = message.rangeEnd as number;
+            const blocksInShard = Math.ceil((rangeEnd - rangeStart) / FILE_SHARD_BLOCK_SIZE);
+            queueMicrotask(() => reply({
+              type: 'shard-result', shardIndex: message.shardIndex,
+              ids: Uint32Array.of(first ? 2 : 1), starts: Uint32Array.of(rangeStart), lengths: Uint32Array.of(4),
+              classes: Uint8Array.of(2), handoff: first ? rangeEnd : -1,
+              typeIndices: Uint16Array.of(0), typeStrings: ['IFCPROJECT'],
+              compressedBlocks: new Uint8Array(blocksInShard),
+              blockSizes: new Uint32Array(blocksInShard).fill(1),
+              storedMask: new Uint8Array(blocksInShard).fill(2),
+              sha256ChunkHexes: ['aa'],
+            }));
+          } else if (message.type === 'prepass-streaming-sparse') {
+            queueMicrotask(() => {
+              emit({ type: 'meta', unitScale: 1, rtcOffset: new Float64Array([0, 0, 0]), needsShift: false });
+              emit({ type: 'sparse-facts', preamble: new Uint8Array(0), inverseTargets: new Uint32Array(0), inverseReferrers: new Uint32Array(0) });
+              emit({ type: 'styles', styleIds: new Uint32Array(0), styleColors: new Uint8Array(0), voidKeys: new Uint32Array(0), voidCounts: new Uint32Array(0), voidValues: new Uint32Array(0) });
+              // Mix 4 mapped jobs (affinity 77 & 88) with 4 unique jobs (affinity 0).
+              const jobs = Uint32Array.of(
+                10, 0, 10, 11, 10, 20, 12, 20, 30, 13, 30, 40,
+                14, 40, 50, 15, 50, 60, 16, 60, 70, 17, 70, 80,
+              );
+              const affinity = Uint32Array.of(77, 0, 77, 88, 0, 88, 0, 0);
+              emit({ type: 'jobs', jobs, affinity });
+              emit({ type: 'complete', totalJobs: 8 });
+            });
+          } else if (message.type === 'stream-chunk') {
+            queueMicrotask(() => reply({ type: 'slice-done', seq: message.seq }));
+          } else if (message.type === 'stream-end') {
+            queueMicrotask(() => reply({ type: 'complete' }));
+          }
+        },
+      };
+      created.push(worker);
+      return worker;
+    }));
+
+    for await (const _ev of processParallel(new Uint8Array(0), new CoordinateHandler(), undefined, undefined, {
+      file, outOfCore: true, workerCountOverride: 2, globalInstancing: false,
+      onBlockedSource, onOutOfCoreDecision: (ran) => { decisions.push(ran); },
+    })) { /* drain */ }
+
+    expect(decisions).toEqual([true]);
+    expect(onBlockedSource).toHaveBeenCalledTimes(1);
+    expect(onBlockedSource.mock.calls[0][0]).not.toBeInstanceOf(SharedArrayBuffer);
+    const pool = created.slice(0, 2);
+    const workerOf = (jobId: number) => pool.findIndex((w) =>
+      w.received.some((m) => m.type === 'stream-chunk' && Array.from(m.jobsFlat as Uint32Array).some((v, idx) => idx % 3 === 0 && v === jobId)),
+    );
+    expect(workerOf(10)).toBeGreaterThanOrEqual(0);
+    expect(workerOf(10)).toBe(workerOf(12)); // affinity 77 stays sticky on one worker
+    expect(workerOf(13)).toBeGreaterThanOrEqual(0);
+    expect(workerOf(13)).toBe(workerOf(15)); // affinity 88 stays sticky on one worker
+    for (const uniqueId of [11, 14, 16, 17]) expect(workerOf(uniqueId)).toBeGreaterThanOrEqual(0);
+  });
+
+  it('enforces <=2 in-flight backpressure across mixed sticky + small zero-affinity waves and delivers every job once', () => {
+    const inFlight = [0, 0];
+    const maxInFlight = [0, 0];
+    const delivered: number[] = [];
+    const pendingAck: Array<{ worker: number }> = [];
+    let drained = 0;
+    const queue = createSparseLocalityQueue(
+      2,
+      (worker, sub) => {
+        inFlight[worker]++;
+        maxInFlight[worker] = Math.max(maxInFlight[worker], inFlight[worker]);
+        for (let i = 0; i < sub.length; i += 3) delivered.push(sub[i]);
+        pendingAck.push({ worker });
+      },
+      () => { drained++; },
+    );
+    expect(typeof queue.enqueueForWorker).toBe('function');
+    // 1) Initial 1024-job wave -> 1 slice per worker.
+    queue.enqueue(makeJobs(1024, 1));
+    // 2) Three mixed waves combining 1,200 sticky mapped jobs per worker + 2 small 0-affinity jobs each, with acks withheld.
+    let nextId = 2000;
+    for (let wave = 0; wave < 3; wave++) {
+      queue.enqueueForWorker(0, makeJobs(1200, nextId)); nextId += 1200;
+      queue.enqueueForWorker(1, makeJobs(1200, nextId)); nextId += 1200;
+      queue.enqueue(makeJobs(2, nextId)); nextId += 2;
+    }
+    expect(maxInFlight[0]).toBeLessThanOrEqual(2);
+    expect(maxInFlight[1]).toBeLessThanOrEqual(2);
+    expect(queue.deferStreamEnd()).toBe(true);
+    expect(drained).toBe(0);
+
+    // Drain every ack and verify exactly-once delivery and single drain termination.
+    while (pendingAck.length > 0) {
+      const done = pendingAck.shift()!;
+      inFlight[done.worker]--;
+      queue.onSliceDone(done.worker);
+      expect(maxInFlight[0]).toBeLessThanOrEqual(2);
+      expect(maxInFlight[1]).toBeLessThanOrEqual(2);
+    }
+    expect(drained).toBe(1);
+    const expectedTotal = 1024 + 3 * (1200 + 1200 + 2);
+    expect(delivered.length).toBe(expectedTotal);
+    expect(new Set(delivered).size).toBe(expectedTotal);
+  });
+
+  it('enforces <=2 in-flight backpressure on sticky per-worker affinity queues and defers stream-end until drained', () => {
+    const sent: Array<{ worker: number; firstId: number; count: number }> = [];
+    let drained = 0;
+    const queue = createSparseLocalityQueue(
+      2,
+      (worker, sub) => { sent.push({ worker, firstId: sub[0], count: sub.length / 3 }); },
+      () => { drained++; },
+    );
+    // 1,600 sticky jobs on worker 0 -> 4 slices (512, 512, 512, 64), only 2 sent immediately.
+    expect(typeof queue.enqueueForWorker).toBe('function');
+    queue.enqueueForWorker(0, makeJobs(1600, 100));
+    expect(sent).toEqual([
+      { worker: 0, firstId: 100, count: 512 },
+      { worker: 0, firstId: 612, count: 512 },
+    ]);
+    expect(queue.deferStreamEnd()).toBe(true);
+    expect(drained).toBe(0);
+
+    queue.onSliceDone(0);
+    expect(sent).toHaveLength(3);
+    expect(sent[2]).toEqual({ worker: 0, firstId: 1124, count: 512 });
+    expect(drained).toBe(0);
+
+    queue.onSliceDone(0);
+    expect(sent).toHaveLength(4);
+    expect(sent[3]).toEqual({ worker: 0, firstId: 1636, count: 64 });
+    expect(drained).toBe(1);
+  });
+
+  it('caps hung-worker 3-slice replay at <=2 in flight, preserves order & maxBatchJobs, defers worker stream-end, and survives chained recovery', () => {
+    const dispatched: Array<{ worker: number; count: number; firstId: number; maxBatchJobs?: number }> = [];
+    const workerEnds: number[] = [];
+    const queue = createSparseLocalityQueue(
+      2,
+      (worker, sub, maxBatchJobs) => {
+        dispatched.push({ worker, count: sub.length / 3, firstId: sub[0], maxBatchJobs });
+      },
+      () => {},
+      undefined,
+      (worker) => { workerEnds.push(worker); },
+    );
+    expect(typeof queue.enqueueReplay).toBe('function');
+    expect(typeof queue.deferWorkerStreamEnd).toBe('function');
+
+    // Simulate a 32-job hang inside the first of two 512-job slices -> recovery plan has 3 slices: 32 (maxBatchJobs=1), 480, 512.
+    queue.resetWorkerInFlight(0);
+    queue.enqueueReplay(0, makeJobs(32, 1), 1);
+    queue.enqueueReplay(0, makeJobs(480, 33));
+    queue.enqueueReplay(0, makeJobs(512, 513));
+    // Must strictly enforce <=2 in flight (512 stays queued!).
+    expect(dispatched).toEqual([
+      { worker: 0, count: 32, firstId: 1, maxBatchJobs: 1 },
+      { worker: 0, count: 480, firstId: 33, maxBatchJobs: undefined },
+    ]);
+    // If stream-end had already been sent globally, worker 0's stream-end must defer until slice 3 (512) dispatches.
+    expect(queue.deferWorkerStreamEnd(0)).toBe(true);
+    expect(workerEnds).toEqual([]);
+
+    // Chained second hang on the replacement BEFORE 512 left the queue: new recovery plan [16 (maxBatchJobs=1), 480]
+    // runs ahead of the still-queued 512 slice without dropping or reordering 512.
+    queue.resetWorkerInFlight(0);
+    queue.enqueueReplay(0, makeJobs(16, 17), 1);
+    queue.enqueueReplay(0, makeJobs(480, 33));
+    expect(queue.deferWorkerStreamEnd(0)).toBe(true);
+    expect(dispatched.length).toBe(4);
+    expect(dispatched.slice(2)).toEqual([
+      { worker: 0, count: 16, firstId: 17, maxBatchJobs: 1 },
+      { worker: 0, count: 480, firstId: 33, maxBatchJobs: undefined },
+    ]);
+    expect(workerEnds).toEqual([]);
+
+    // Completing the first slice pops the preserved 512 slice and immediately releases deferred worker stream-end.
+    queue.onSliceDone(0);
+    expect(dispatched.length).toBe(5);
+    expect(dispatched[4]).toEqual({ worker: 0, count: 512, firstId: 513, maxBatchJobs: undefined });
+    expect(workerEnds).toEqual([0]);
+  });
+
+  it('routes deferred replacement stream-end postMessage failures through host.fail instead of throwing out of onSliceDone', async () => {
+    const { createPoolDispatch } = await import('./pool-dispatch.js');
+    const { PoolSetupBroadcast } = await import('./prepass-overlap-gate.js');
+    const { GateTracker } = await import('./stall-phase.js');
+    const failures: Error[] = [];
+    const terminated: Worker[] = [];
+    let throwOnStreamEnd = false;
+    const worker = {
+      postMessage: (msg: { type: string }) => {
+        if (throwOnStreamEnd && msg.type === 'stream-end') throw new Error('simulated dead port');
+      },
+      terminate: () => {},
+    } as unknown as Worker;
+    const dispatch = createPoolDispatch({
+      workers: [worker],
+      ledger: new WorkerJobLedger(1, 0),
+      hungJobTimeoutMs: 0,
+      setupLog: new PoolSetupBroadcast([worker], false),
+      sparse: { refused: null, ready: true } as unknown as Parameters<typeof createPoolDispatch>[0]['sparse'],
+      coordinator: new CoordinateHandler(),
+      sourceSessionId: 's',
+      source: () => undefined,
+      eventQueue: [],
+      wake: () => {},
+      gateTracker: new GateTracker(),
+      fail: (err) => { failures.push(err); },
+      terminateWorkerQuietly: (w) => { terminated.push(w); },
+    });
+    dispatch.start({ unitScale: 1, rtcOffset: new Float64Array([0, 0, 0]), needsShift: false });
+    dispatch.stylesReady();
+    dispatch.indexReady();
+    dispatch.enqueue(makeJobs(2, 1), null);
+    dispatch.finish(false);
+    expect(dispatch.ended).toBe(true);
+
+    const queue = dispatch.sparseQueue!;
+    queue.resetWorkerInFlight(0);
+    queue.enqueueReplay(0, makeJobs(32, 1), 1);
+    queue.enqueueReplay(0, makeJobs(480, 33));
+    queue.enqueueReplay(0, makeJobs(512, 513));
+    expect(queue.deferWorkerStreamEnd(0)).toBe(true);
+
+    throwOnStreamEnd = true;
+    expect(() => queue.onSliceDone(0)).not.toThrow();
+    expect(failures.length).toBe(1);
+    expect(failures[0].message).toMatch(/stream-end could not be delivered/);
+    expect(terminated).toEqual([worker]);
   });
 });

@@ -14,8 +14,16 @@
  * occurrence and its psets went out on a relation (#2012).
  */
 
+import type { IfcSourceBytes } from '@ifc-lite/parser';
 import { getInheritanceChainAcrossSchemas } from '@ifc-lite/parser';
-import { replaceStepArgument } from './step-argument-parser.js';
+import { BARE_REF_RE } from './reference-line-filter.js';
+import {
+  readStepSlots,
+  replaceStepArgument,
+  splitStepListBody,
+  unwrapStepListSlot,
+} from './step-argument-parser.js';
+import { readEntityArgs, type EntityByteRangeIndex } from './subset-entity-reader.js';
 
 /** `HasPropertySets` is slot 5 on every `IfcTypeObject` subtype, all schemas. */
 export const HAS_PROPERTY_SETS_SLOT = 5;
@@ -90,6 +98,72 @@ export function isPropertySetDefinitionClass(typeUpper: string | undefined): boo
   const isPsetDefinition = getInheritanceChainAcrossSchemas(typeUpper).includes('IfcPropertySetDefinition');
   psetDefinitionByClass.set(typeUpper, isPsetDefinition);
   return isPsetDefinition;
+}
+
+/**
+ * Read the valid positive `#id` references from a source-backed
+ * `IfcTypeObject`'s `HasPropertySets` slot (slot 5), or `null` when the record
+ * is not a type object, has no readable source bytes, omits `HasPropertySets`
+ * (`$`), or has a non-list slot.
+ *
+ * Scans list items directly with `BARE_REF_RE` rather than `refGroupFromArg`
+ * so a dirty/mixed list containing a non-reference token alongside valid
+ * `#id`s still yields every valid `#id` instead of dropping the whole list.
+ */
+export function readSourceTypeOwnedPsetIds(
+  store: { readonly source?: IfcSourceBytes },
+  index: EntityByteRangeIndex,
+  entityId: number,
+  typeUpper?: string,
+): number[] | null {
+  const resolvedType = typeUpper ?? index.get(entityId)?.type?.toUpperCase();
+  if (!isTypeClass(resolvedType)) return null;
+  if (!store.source || store.source.byteLength <= 0) return null;
+  const record = readEntityArgs({ source: store.source }, index, entityId);
+  if (!record || record.args.length <= HAS_PROPERTY_SETS_SLOT) return null;
+  const list = unwrapStepListSlot(record.args[HAS_PROPERTY_SETS_SLOT]);
+  if (list === null) return null;
+  const ids: number[] = [];
+  for (const item of splitStepListBody(list.body)) {
+    const refMatch = item.match(BARE_REF_RE);
+    if (!refMatch) continue;
+    const id = Number(refMatch[1]);
+    if (Number.isSafeInteger(id) && id > 0) ids.push(id);
+  }
+  return ids;
+}
+
+/**
+ * Narrow omitted references out of an `IfcTypeObject`'s `HasPropertySets` slot
+ * (slot 5, `OPTIONAL SET [1:?] OF IfcPropertySetDefinition` in IFC2X3, IFC4,
+ * and IFC4X3).
+ *
+ * Drops only bare `#N` items matching `isOmitted(N)`, preserving valid
+ * non-omitted `#id`s, pre-existing phantom refs absent from the model, and any
+ * non-reference tokens in a mixed list. Collapses an emptied list to `$`
+ * (never schema-invalid `()`), and leaves `$`, missing, or non-list slots
+ * (including intentional redaction from `applyScrub`) unchanged.
+ */
+export function narrowTypeOwnedPsetLine(
+  line: string,
+  isOmitted: (id: number) => boolean,
+): string {
+  const record = readStepSlots(line);
+  if (record === null || record.slots.length <= HAS_PROPERTY_SETS_SLOT) return line;
+  const rawAttr = record.slots[HAS_PROPERTY_SETS_SLOT];
+  const list = unwrapStepListSlot(rawAttr);
+  if (list === null) return line;
+  const items = splitStepListBody(list.body);
+  const survivors = items.filter((item) => {
+    const refMatch = item.match(BARE_REF_RE);
+    return !(refMatch && isOmitted(Number(refMatch[1])));
+  });
+  if (survivors.length === items.length) return line;
+  const nextAttrs = [...record.slots];
+  nextAttrs[HAS_PROPERTY_SETS_SLOT] = survivors.length > 0
+    ? `${list.leading}(${survivors.join(',')})${list.trailing}`
+    : `${list.leading}$${list.trailing}`;
+  return `${record.prefix}${nextAttrs.join(',')}${record.suffix}`;
 }
 
 /**

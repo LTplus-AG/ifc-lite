@@ -10,18 +10,18 @@ import { recordAppliedPerfFlag } from '../lib/perf/flags-applied.js';
 import { isHugeGeometryEnabled, isPerfFlagOff, isPerfFlagOn, readPathFlag } from './hugeGeometryConfig.js';
 
 /**
- * GPU-driven instancing (`@ifc-lite/renderer` gpu-instance-pool.ts), OFF by
- * default: occurrence tables, a compute cull and indirect draws instead of
- * per-template CPU culls and repacks. Read once at renderer init, before
- * instanced shards stream in:
- *   ?perf.gpuInstancing=1   or   globalThis.__IFC_LITE_GPU_INSTANCING = 1
- * When unset, the huge-geometry umbrella (`hugeGeometryConfig.ts`) decides.
+ * GPU-driven instancing (`@ifc-lite/renderer` gpu-instance-pool.ts), ON by
+ * default above `GPU_INSTANCING_MIN_OCCURRENCES` (16,384): occurrence tables,
+ * a compute cull and indirect draws instead of per-template CPU culls, repacks,
+ * and tens of thousands of small per-template D3D12/WebGPU buffers. Small and
+ * medium models below the threshold never engage the pool. Kill switch:
+ *   ?perf.gpuInstancing=0   or   globalThis.__IFC_LITE_GPU_INSTANCING = 0
  */
 export function isGpuInstancingEnabled(readFeatureFlag?: (key: string) => unknown): boolean {
   const huge = isHugeGeometryEnabled();
   const raw = readPathFlag('gpuInstancing', huge, readFeatureFlag);
-  if (isPerfFlagOn(raw)) return true;
-  return isPerfFlagOff(raw) ? false : huge; // unrecognised values do not override
+  if (isPerfFlagOff(raw)) return false;
+  return true;
 }
 
 const GPU_INSTANCING_MIN_OCCURRENCES = 16_384;

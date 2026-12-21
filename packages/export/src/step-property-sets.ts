@@ -78,6 +78,8 @@ export function generatePropertyAndQuantitySetEntities(
   pass: ExportPass,
   options: StepExportOptions,
   ctx: PropertySetContext,
+  mayNameOmittedRefs = false,
+  isOmittedFromOutput?: (id: number) => boolean,
 ): void {
   // Generate new property entities for mutations (these REPLACE the skipped ones)
   const generatedTypeOwnedPsetIds = new Map<number, Map<string, number>>();
@@ -169,12 +171,17 @@ export function generatePropertyAndQuantitySetEntities(
       return replacement === null || replacement === undefined ? [] : [replacement];
     });
     resolved.push(...(pass.addedTypeOwnedQuantityIds.get(entityId) ?? []));
+    // Drop source pset ids omitted from output (subset exclusion, visibility, deletion)
+    // while keeping newly generated replacement ids (absent from `pass.effective`).
+    const emittedResolved = mayNameOmittedRefs && isOmittedFromOutput
+      ? resolved.filter((id) => !isOmittedFromOutput(id))
+      : resolved;
     if (pass.effective.isOverlayCreated(entityId)) {
       // No source line to rewrite: the new-entities pass writes this record
       // from its authored payload, so the list rides in as a slot override.
       pass.overlayTypeOwnedPsets.set(
         entityId,
-        resolved.length > 0 ? resolved.map((id) => `#${id}`) : null,
+        emittedResolved.length > 0 ? emittedResolved.map((id) => `#${id}`) : null,
       );
       continue;
     }
@@ -237,19 +244,21 @@ export function generatePropertyAndQuantitySetEntities(
       for (const kind of modificationKinds) pass.modifications.acknowledgeUndelivered(entityId, kind);
       continue;
     }
-    const { line, repointed } = rewriteTypeOwnedPsetLine(mutated.text, resolved);
+    const preNarrow = rewriteTypeOwnedPsetLine(mutated.text, resolved);
+    const { line, repointed } = emittedResolved.length === resolved.length
+      ? preNarrow
+      : rewriteTypeOwnedPsetLine(mutated.text, emittedResolved);
     if (repointed) {
       // A repoint that resolves to the list the line ALREADY names changes
       // nothing, and it is reachable: deleting a pset name the type object
       // does not own leaves every original id in place (it is "affected" but
       // matches none of them) and generates no replacement, so slot 5 comes
-      // back byte-identical. Same rule as the fallback branch below — an
-      // unchanged line has no place in a delta, and claiming it delivered the
-      // edit would put a modification in the header over a line that carries
-      // none. A FULL export still emits it: `rewrittenEntityIds` made the
-      // source-iteration pass skip this entity, so withholding the line there
-      // would delete the record from the file (#2469).
-      const changed = line !== sourceLine;
+      // back byte-identical. Compare BEFORE omitted-ref narrowing so dropping
+      // an excluded/deleted sibling pset does not falsely claim a delivered
+      // property-set edit or emit an unchanged entity in a delta. A FULL
+      // export still emits the narrowed `line`: `rewrittenEntityIds` made the
+      // source-iteration pass skip this entity (#2469).
+      const changed = preNarrow.line !== sourceLine;
       if (options.deltaOnly !== true || changed) {
         pass.rewrittenEntityLines.set(entityId, line);
       }

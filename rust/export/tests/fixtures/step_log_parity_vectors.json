@@ -1198,6 +1198,46 @@
    "#25=IFCRELDEFINESBYPROPERTIES('0RelGlobalId0000000025',$,$,$,(#1),#24);",
    "ENDSEC;",
    "END-ISO-10303-21;"
+  ],
+  "type-owned-psets": [
+   "ISO-10303-21;",
+   "HEADER;",
+   "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]'),'2;1');",
+   "FILE_NAME('src.ifc','2024-05-01T10:00:00',('Author'),('Org'),'Tool 1.0','Tool','');",
+   "FILE_SCHEMA(('IFC4'));",
+   "ENDSEC;",
+   "DATA;",
+   "#1=IFCPROJECT('0TypePsetProj000000001',$,'Project',$,$,$,$,$,$);",
+   "#5=IFCWALLTYPE('0TypePsetWallType00005',$,'WallType',$,$,(#7,#11),(#15),$,$,.STANDARD.);",
+   "#7=IFCPROPERTYSET('0TypePsetSetA000000007',$,'Pset_A',$,(#9));",
+   "#9=IFCPROPERTYSINGLEVALUE('PropA',$,IFCLABEL('A'),$);",
+   "#11=IFCPROPERTYSET('0TypePsetSetB000000011',$,'Pset_B',$,(#12));",
+   "#12=IFCPROPERTYSINGLEVALUE('PropB',$,IFCLABEL('B'),$);",
+   "#13=IFCCARTESIANPOINT((0.,0.,0.));",
+   "#14=IFCAXIS2PLACEMENT3D(#13,$,$);",
+   "#15=IFCREPRESENTATIONMAP(#14,$);",
+   "ENDSEC;",
+   "END-ISO-10303-21;"
+  ],
+  "type-owned-psets-commented": [
+   "ISO-10303-21;",
+   "HEADER;",
+   "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]'),'2;1');",
+   "FILE_NAME('src.ifc','2024-05-01T10:00:00',('Author'),('Org'),'Tool 1.0','Tool','');",
+   "FILE_SCHEMA(('IFC4'));",
+   "ENDSEC;",
+   "DATA;",
+   "#1=IFCPROJECT('0TypePsetProj000000001',$,'Project',$,$,$,$,$,$);",
+   "#5=IFCWALLTYPE('0TypePsetWallType00005',$,'WallType',$,$,/*lead*/(/*a*/#7/*b*/,/*keep*/#11)/*trail*/,(#15),$,$,.STANDARD.);",
+   "#7=IFCPROPERTYSET('0TypePsetSetA000000007',$,'Pset_A',$,(#9));",
+   "#9=IFCPROPERTYSINGLEVALUE('PropA',$,IFCLABEL('A'),$);",
+   "#11=IFCPROPERTYSET('0TypePsetSetB000000011',$,'Pset_B',$,(#12));",
+   "#12=IFCPROPERTYSINGLEVALUE('PropB',$,IFCLABEL('B'),$);",
+   "#13=IFCCARTESIANPOINT((0.,0.,0.));",
+   "#14=IFCAXIS2PLACEMENT3D(#13,$,$);",
+   "#15=IFCREPRESENTATIONMAP(#14,$);",
+   "ENDSEC;",
+   "END-ISO-10303-21;"
   ]
  },
  "cases": [
@@ -10258,6 +10298,374 @@
     "#31=IFCPROPERTYSINGLEVALUE('Y',$,IFCLABEL('other'),$);",
     "#32=IFCPROPERTYSET('<GUID>',$,'P',$,(#31));",
     "#33=IFCRELDEFINESBYPROPERTIES('<GUID>',$,$,$,(#1),#32);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ]
+  },
+  {
+   "name": "delete-one-type-owned-pset",
+   "why": "DELETE_ENTITY #7 narrows IfcWallType #5 HasPropertySets (#7,#11) -> (#11) while keeping RepresentationMaps (#15) untouched even if #15 is also deleted.",
+   "source": "type-owned-psets",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "type": "DELETE_ENTITY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 7
+     },
+     {
+      "id": "m2",
+      "type": "DELETE_ENTITY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 15
+     }
+    ],
+    "exportedAt": 0
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',('Author'),('Org'),'ifc-lite','Tool','');",
+    "FILE_SCHEMA(('IFC4'));",
+    "ENDSEC;",
+    "DATA;",
+    "#1=IFCPROJECT('0TypePsetProj000000001',$,'Project',$,$,$,$,$,$);",
+    "#5=IFCWALLTYPE('0TypePsetWallType00005',$,'WallType',$,$,(#11),(#15),$,$,.STANDARD.);",
+    "#9=IFCPROPERTYSINGLEVALUE('PropA',$,IFCLABEL('A'),$);",
+    "#11=IFCPROPERTYSET('0TypePsetSetB000000011',$,'Pset_B',$,(#12));",
+    "#12=IFCPROPERTYSINGLEVALUE('PropB',$,IFCLABEL('B'),$);",
+    "#13=IFCCARTESIANPOINT((0.,0.,0.));",
+    "#14=IFCAXIS2PLACEMENT3D(#13,$,$);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ]
+  },
+  {
+   "name": "delete-all-type-owned-psets",
+   "why": "DELETE_ENTITY #7 and #11 collapses IfcWallType #5 HasPropertySets (#7,#11) -> $ (never ()).",
+   "source": "type-owned-psets",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "type": "DELETE_ENTITY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 7
+     },
+     {
+      "id": "m2",
+      "type": "DELETE_ENTITY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 11
+     }
+    ],
+    "exportedAt": 0
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',('Author'),('Org'),'ifc-lite','Tool','');",
+    "FILE_SCHEMA(('IFC4'));",
+    "ENDSEC;",
+    "DATA;",
+    "#1=IFCPROJECT('0TypePsetProj000000001',$,'Project',$,$,$,$,$,$);",
+    "#5=IFCWALLTYPE('0TypePsetWallType00005',$,'WallType',$,$,$,(#15),$,$,.STANDARD.);",
+    "#9=IFCPROPERTYSINGLEVALUE('PropA',$,IFCLABEL('A'),$);",
+    "#12=IFCPROPERTYSINGLEVALUE('PropB',$,IFCLABEL('B'),$);",
+    "#13=IFCCARTESIANPOINT((0.,0.,0.));",
+    "#14=IFCAXIS2PLACEMENT3D(#13,$,$);",
+    "#15=IFCREPRESENTATIONMAP(#14,$);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ]
+  },
+  {
+   "name": "edit-type-owned-pset-with-deleted-sibling",
+   "why": "Rewriting IfcWallType #5 HasPropertySets for an UPDATE_PROPERTY replacement while sibling #11 is deleted keeps the replacement id and drops #11.",
+   "source": "type-owned-psets",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "type": "UPDATE_PROPERTY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 5,
+      "psetName": "Pset_A",
+      "propName": "PropA",
+      "newValue": "EditedA",
+      "oldValue": "A",
+      "valueType": 0
+     },
+     {
+      "id": "m2",
+      "type": "DELETE_ENTITY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 11
+     }
+    ],
+    "exportedAt": 0
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]','Re-exported by ifc-lite, 3 modifications'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',('Author'),('Org'),'ifc-lite','Tool','');",
+    "FILE_SCHEMA(('IFC4'));",
+    "ENDSEC;",
+    "DATA;",
+    "#1=IFCPROJECT('0TypePsetProj000000001',$,'Project',$,$,$,$,$,$);",
+    "#12=IFCPROPERTYSINGLEVALUE('PropB',$,IFCLABEL('B'),$);",
+    "#13=IFCCARTESIANPOINT((0.,0.,0.));",
+    "#14=IFCAXIS2PLACEMENT3D(#13,$,$);",
+    "#15=IFCREPRESENTATIONMAP(#14,$);",
+    "#16=IFCPROPERTYSINGLEVALUE('PropA',$,IFCLABEL('EditedA'),$);",
+    "#17=IFCPROPERTYSET('0TypePsetSetA000000007',$,'Pset_A',$,(#16));",
+    "#5=IFCWALLTYPE('0TypePsetWallType00005',$,'WallType',$,$,(#17),(#15),$,$,.STANDARD.);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ]
+  },
+  {
+   "name": "delete-type-owned-pset-on-overlay-created-type",
+   "why": "Overlay-created IfcWallType records narrow deleted HasPropertySets refs both through generate (edited #16) and created refilter (plain #17).",
+   "source": "type-owned-psets",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "type": "CREATE_ENTITY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 16,
+      "attributeName": "IfcWallType"
+     },
+     {
+      "id": "m2",
+      "type": "CREATE_ENTITY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 17,
+      "attributeName": "IfcWallType"
+     },
+     {
+      "id": "m3",
+      "type": "DELETE_ENTITY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 7
+     },
+     {
+      "id": "m4",
+      "type": "UPDATE_PROPERTY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 16,
+      "psetName": "Pset_B",
+      "propName": "PropB",
+      "newValue": "EditedB",
+      "oldValue": "B",
+      "valueType": 0
+     }
+    ],
+    "exportedAt": 0,
+    "newEntities": [
+     {
+      "expressId": 16,
+      "type": "IfcWallType",
+      "attributes": [
+       "0TypePsetCreated000016",
+       null,
+       "CreatedEditedType",
+       null,
+       null,
+       [
+        "#7",
+        "#11"
+       ],
+       null,
+       null,
+       null,
+       ".STANDARD."
+      ]
+     },
+     {
+      "expressId": 17,
+      "type": "IfcWallType",
+      "attributes": [
+       "0TypePsetCreated000017",
+       null,
+       "CreatedPlainType",
+       null,
+       null,
+       [
+        "#7"
+       ],
+       null,
+       null,
+       null,
+       ".STANDARD."
+      ]
+     }
+    ]
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]','Re-exported by ifc-lite, 4 modifications'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',('Author'),('Org'),'ifc-lite','Tool','');",
+    "FILE_SCHEMA(('IFC4'));",
+    "ENDSEC;",
+    "DATA;",
+    "#1=IFCPROJECT('0TypePsetProj000000001',$,'Project',$,$,$,$,$,$);",
+    "#5=IFCWALLTYPE('0TypePsetWallType00005',$,'WallType',$,$,(#11),(#15),$,$,.STANDARD.);",
+    "#9=IFCPROPERTYSINGLEVALUE('PropA',$,IFCLABEL('A'),$);",
+    "#11=IFCPROPERTYSET('0TypePsetSetB000000011',$,'Pset_B',$,(#12));",
+    "#12=IFCPROPERTYSINGLEVALUE('PropB',$,IFCLABEL('B'),$);",
+    "#13=IFCCARTESIANPOINT((0.,0.,0.));",
+    "#14=IFCAXIS2PLACEMENT3D(#13,$,$);",
+    "#15=IFCREPRESENTATIONMAP(#14,$);",
+    "#18=IFCPROPERTYSINGLEVALUE('PropB',$,IFCLABEL('EditedB'),$);",
+    "#19=IFCPROPERTYSET('<GUID>',$,'Pset_B',$,(#18));",
+    "#16=IFCWALLTYPE('<GUID>',$,'CreatedEditedType',$,$,(#19),$,$,$,.STANDARD.);",
+    "#17=IFCWALLTYPE('<GUID>',$,'CreatedPlainType',$,$,$,$,$,$,.STANDARD.);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ]
+  },
+  {
+   "name": "noop-type-pset-delete-with-deleted-sibling",
+   "why": "No-op DELETE_PROPERTY_SET on a missing pset alongside DELETE_ENTITY #11 narrows #11 out of #5 HasPropertySets without counting a false modification.",
+   "source": "type-owned-psets",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "type": "DELETE_PROPERTY_SET",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 5,
+      "psetName": "Pset_NotOwned"
+     },
+     {
+      "id": "m2",
+      "type": "DELETE_ENTITY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 11
+     }
+    ],
+    "exportedAt": 0
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',('Author'),('Org'),'ifc-lite','Tool','');",
+    "FILE_SCHEMA(('IFC4'));",
+    "ENDSEC;",
+    "DATA;",
+    "#1=IFCPROJECT('0TypePsetProj000000001',$,'Project',$,$,$,$,$,$);",
+    "#7=IFCPROPERTYSET('0TypePsetSetA000000007',$,'Pset_A',$,(#9));",
+    "#9=IFCPROPERTYSINGLEVALUE('PropA',$,IFCLABEL('A'),$);",
+    "#12=IFCPROPERTYSINGLEVALUE('PropB',$,IFCLABEL('B'),$);",
+    "#13=IFCCARTESIANPOINT((0.,0.,0.));",
+    "#14=IFCAXIS2PLACEMENT3D(#13,$,$);",
+    "#15=IFCREPRESENTATIONMAP(#14,$);",
+    "#5=IFCWALLTYPE('0TypePsetWallType00005',$,'WallType',$,$,(#7),(#15),$,$,.STANDARD.);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ]
+  },
+  {
+   "name": "delete-one-type-owned-pset-commented",
+   "why": "DELETE_ENTITY #7 narrows commented IfcWallType #5 HasPropertySets /*lead*/(/*a*/#7/*b*/,/*keep*/#11)/*trail*/ -> /*lead*/(/*keep*/#11)/*trail*/ while preserving surrounding and surviving comments.",
+   "source": "type-owned-psets-commented",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "type": "DELETE_ENTITY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 7
+     }
+    ],
+    "exportedAt": 0
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',('Author'),('Org'),'ifc-lite','Tool','');",
+    "FILE_SCHEMA(('IFC4'));",
+    "ENDSEC;",
+    "DATA;",
+    "#1=IFCPROJECT('0TypePsetProj000000001',$,'Project',$,$,$,$,$,$);",
+    "#5=IFCWALLTYPE('0TypePsetWallType00005',$,'WallType',$,$,/*lead*/(/*keep*/#11)/*trail*/,(#15),$,$,.STANDARD.);",
+    "#9=IFCPROPERTYSINGLEVALUE('PropA',$,IFCLABEL('A'),$);",
+    "#11=IFCPROPERTYSET('0TypePsetSetB000000011',$,'Pset_B',$,(#12));",
+    "#12=IFCPROPERTYSINGLEVALUE('PropB',$,IFCLABEL('B'),$);",
+    "#13=IFCCARTESIANPOINT((0.,0.,0.));",
+    "#14=IFCAXIS2PLACEMENT3D(#13,$,$);",
+    "#15=IFCREPRESENTATIONMAP(#14,$);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ]
+  },
+  {
+   "name": "delete-all-type-owned-psets-commented",
+   "why": "DELETE_ENTITY #7 and #11 collapses commented IfcWallType #5 HasPropertySets /*lead*/(/*a*/#7/*b*/,/*keep*/#11)/*trail*/ -> /*lead*/$/*trail*/ while preserving surrounding comments.",
+   "source": "type-owned-psets-commented",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "type": "DELETE_ENTITY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 7
+     },
+     {
+      "id": "m2",
+      "type": "DELETE_ENTITY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 11
+     }
+    ],
+    "exportedAt": 0
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',('Author'),('Org'),'ifc-lite','Tool','');",
+    "FILE_SCHEMA(('IFC4'));",
+    "ENDSEC;",
+    "DATA;",
+    "#1=IFCPROJECT('0TypePsetProj000000001',$,'Project',$,$,$,$,$,$);",
+    "#5=IFCWALLTYPE('0TypePsetWallType00005',$,'WallType',$,$,/*lead*/$/*trail*/,(#15),$,$,.STANDARD.);",
+    "#9=IFCPROPERTYSINGLEVALUE('PropA',$,IFCLABEL('A'),$);",
+    "#12=IFCPROPERTYSINGLEVALUE('PropB',$,IFCLABEL('B'),$);",
+    "#13=IFCCARTESIANPOINT((0.,0.,0.));",
+    "#14=IFCAXIS2PLACEMENT3D(#13,$,$);",
+    "#15=IFCREPRESENTATIONMAP(#14,$);",
     "ENDSEC;",
     "END-ISO-10303-21;"
    ]

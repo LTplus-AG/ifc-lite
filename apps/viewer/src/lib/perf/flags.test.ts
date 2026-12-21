@@ -121,11 +121,11 @@ describe('ramps', () => {
   });
 
   it('keeps the huge-geometry PostHog bindings inert on kill-switches', () => {
-    for (const [id, key] of [['gpuInstancing', 'perf-gpu-instancing']] as const) {
+    for (const [id, key, def] of [['gpuInstancing', 'perf-gpu-instancing', true]] as const) {
       const flag = getPerfFlagDefinition(id);
       assert.equal(flag.kind, 'kill-switch');
       assert.equal(flag.bindings.posthogKey, key);
-      assert.equal(flag.default, false);
+      assert.equal(flag.default, def);
       assert.equal(resolvePerfFlag(flag, () => { throw new Error('kill switch consulted PostHog'); }), undefined);
     }
   });

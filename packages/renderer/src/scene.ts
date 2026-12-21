@@ -182,9 +182,11 @@ export class Scene {
   releasedMembership?: ReleasedMembershipHooks; clearEpoch = 0; replayEpoch = 0; // hooks: a released-scene recovery installs them; clear() moves clearEpoch (new content); every flat clear (reshape, recovery reset) moves replayEpoch (#10264)
   triangleCounts = new SceneTriangleCounts();
   private geometryChanges = new GeometryChangeSignal();
+  private deferredInstancedCpuReleaseEpoch: number | null = null;
   constructor(
     readonly requestRenderAfterInstanceRecovery?: () => void,
     private readonly canPickSnapshot?: (withInstanced: boolean) => boolean,
+    readonly reportInstanceRecoveryFailure?: (error: unknown) => void,
   ) {}
   bumpPickGeometryRevision(): void { this.pickGeometryRevision++; this.geometryChanges.changed(); }
   onGeometryChange(listener: () => void): () => void { return this.geometryChanges.subscribe(listener); }
@@ -1659,8 +1661,9 @@ export class Scene {
   /** Rebuild the compacted live-template view after a slot add/remove. */
   refreshLiveInstancedTemplates(): void {
     const live: InstancedTemplateGPU[] = [];
+    const hasPool = this.instancePool.pool !== null;
     for (const t of this.instancedTemplates) {
-      if (t) live.push(t);
+      if (t && (hasPool || t.poolGroup === undefined)) live.push(t);
     }
     this.liveInstancedTemplates = live;
   }
@@ -1943,10 +1946,32 @@ export class Scene {
   }
 
   /** Keep occurrence transforms, drop template vertices: the pool's draw groups held the same arrays (#11373). */
-  releaseInstancedCpuGeometry(): void { releaseInstanceVertices(this.instancedTemplateCpu); this.instancePool.releaseCpuGeometry(); }
+  releaseInstancedCpuGeometry(): void {
+    const pool = this.instancePool.pool, epoch = this.clearEpoch;
+    if (pool?.isValidationPending || this.instancePool.isFallbackPending) {
+      this.deferredInstancedCpuReleaseEpoch = epoch;
+      if (pool?.isValidationPending) {
+        void pool.validationDone.then((ok) => {
+          if (ok && this.deferredInstancedCpuReleaseEpoch === epoch && epoch === this.clearEpoch && this.instancePool.pool === pool) {
+            this.deferredInstancedCpuReleaseEpoch = null;
+            releaseInstanceVertices(this.instancedTemplateCpu); this.instancePool.releaseCpuGeometry();
+          }
+        }).catch(() => undefined); // swallow-ok: pool validation settles boolean; guard against mock rejection
+      }
+      return;
+    }
+    this.deferredInstancedCpuReleaseEpoch = null;
+    releaseInstanceVertices(this.instancedTemplateCpu); this.instancePool.releaseCpuGeometry();
+  }
+  /** Complete a deferred CPU release after successful pool-rejection fallback reconstruction. */
+  completeDeferredInstancedCpuRelease(): void {
+    if (this.deferredInstancedCpuReleaseEpoch !== this.clearEpoch) return;
+    this.deferredInstancedCpuReleaseEpoch = null;
+    releaseInstanceVertices(this.instancedTemplateCpu); this.instancePool.releaseCpuGeometry();
+  }
   resetReleasedForRebuild(): void { this.destroyAllInstancedTemplates(); this.gpuBatches.clear(); this.clearFlatGeometry(); this.setEphemeralStreamingMode(false); } // released device recovery (#10264): no flat, instanced, or GPU-tessellated piece, placements kept
   clear(): void {
-    this.clearEpoch++; this.modelTranslations.clear(); this.releasedMembership?.forget(this); // new content; clearFlatGeometry() moves replayEpoch
+    this.clearEpoch++; this.deferredInstancedCpuReleaseEpoch = null; this.modelTranslations.clear(); this.releasedMembership?.forget(this); // new content; clearFlatGeometry() moves replayEpoch
     this.destroyAllInstancedTemplates(); this.gpuBatches.clear(); // templates & GPU batches own their buffers
     this.clearFlatGeometry(); freeSceneCodec(this);
   }

@@ -17,12 +17,15 @@ import {
   SITE_CONTEXT_FORMAT_VERSION,
   UNSIGNED_INT,
   type GltfAccessor,
-  type GltfJson,
+  type GltfContainerJson,
   type GltfNode,
   type SiteContextGlbMeta,
   type SiteContextGlbNodeExtras,
 } from './glb-format.js';
+import { SiteContextFormatError, validateEncodeFrame } from './glb-frame.js';
 import type { SiteContextDocument, SiteContextLayerKind, SiteContextMesh } from './types.js';
+import type { SiteContextFeature, SiteContextLayer } from './types.js';
+import type { ContextSnapshotFeature, ContextSnapshotLayer } from './snapshot-types.js';
 
 /** Site frame (east, north, up) → glTF (east, up, −north). Exact. */
 function toGltfAxes(src: Float32Array): Float32Array {
@@ -38,7 +41,7 @@ function toGltfAxes(src: Float32Array): Float32Array {
 class BinWriter {
   readonly parts: Uint8Array[] = [];
   length = 0;
-  readonly views: NonNullable<GltfJson['bufferViews']> = [];
+  readonly views: NonNullable<GltfContainerJson['bufferViews']> = [];
   readonly accessors: GltfAccessor[] = [];
 
   add(data: Float32Array | Uint32Array, target: number, type: GltfAccessor['type'], minMax: boolean): number {
@@ -76,7 +79,7 @@ function addMesh(bin: BinWriter, mesh: SiteContextMesh, material: number) {
   };
   if (mesh.uvs) attributes.TEXCOORD_0 = bin.add(mesh.uvs, ARRAY_BUFFER, 'VEC2', false);
   const indices = bin.add(mesh.indices, ELEMENT_ARRAY_BUFFER, 'SCALAR', false);
-  const out: NonNullable<GltfJson['meshes']>[number] = { primitives: [{ attributes, indices, material, mode: 4 }] };
+  const out: NonNullable<GltfContainerJson['meshes']>[number] = { primitives: [{ attributes, indices, material, mode: 4 }] };
   // Parts stay index ranges of the one primitive, so a reader that ignores them still gets the whole mesh.
   if (mesh.parts) out.extras = { [EXTRAS_KEY]: { parts: mesh.parts.map((p) => ({ name: p.name, firstIndex: p.firstIndex, indexCount: p.indexCount })) } };
   return out;
@@ -89,36 +92,47 @@ function pad(bytes: Uint8Array, fill: number): Uint8Array {
 }
 
 export function encodeSiteContextGlb(doc: SiteContextDocument): Uint8Array {
-  const bin = new BinWriter();
-  const nodes: GltfNode[] = [{ name: 'site-context', children: [] }];
-  const meshes: NonNullable<GltfJson['meshes']> = [];
-  const materials: unknown[] = [];
-  const materialIndex = new Map<SiteContextLayerKind, number>();
-  const meta: SiteContextGlbMeta = {
+  validateEncodeFrame(doc);
+  return encodeContextGlb(doc.origin, doc.layers, {
     formatVersion: SITE_CONTEXT_FORMAT_VERSION,
-    crs: doc.crs,
-    verticalCrs: doc.verticalCrs,
-    origin: [...doc.origin],
+    crs: doc.crs, verticalCrs: doc.verticalCrs, origin: [...doc.origin],
     ...(doc.originHeight ? { originHeight: { ...doc.originHeight } } : {}),
     axes: AXES_DESCRIPTION,
-    layers: [],
-  };
-  const [e0, n0, h0] = doc.origin;
-  for (const layer of doc.layers) {
+  });
+}
+
+type SerializationFeature = SiteContextFeature & Partial<Pick<ContextSnapshotFeature, 'sourceId' | 'sourceObjectId' | 'parentSourceObjectIds'>>;
+type SerializationLayer = Omit<SiteContextLayer, 'features'> & {
+  features: SerializationFeature[];
+  coverage?: ContextSnapshotLayer['coverage'];
+};
+
+/** Geometry/container writer shared by validated v1 and v2 documents. */
+export function encodeContextGlb(origin: [number, number, number], layers: SerializationLayer[], metadata: Record<string, unknown>, maxBytes = Infinity): Uint8Array {
+  const bin = new BinWriter();
+  const nodes: GltfNode[] = [{ name: 'site-context', children: [] }];
+  const meshes: NonNullable<GltfContainerJson['meshes']> = [];
+  const materials: unknown[] = [];
+  const materialIndex = new Map<SiteContextLayerKind, number>();
+  const layerMetadata: Array<SiteContextGlbMeta['layers'][number] & { coverage?: ContextSnapshotLayer['coverage'] }> = [];
+  const meta = { ...metadata, layers: layerMetadata };
+  const [e0, n0, h0] = origin;
+  for (const layer of layers) {
     const layerNode = nodes.length;
     const group: GltfNode = { name: layer.kind, children: [] };
     nodes.push(group);
     nodes[0].children!.push(layerNode);
-    meta.layers.push({
+    layerMetadata.push({
       kind: layer.kind,
       attribution: layer.attribution,
       issues: layer.issues,
       complete: layer.complete,
       node: layerNode,
       ...(layer.provenance ? { provenance: layer.provenance } : {}),
+      ...(metadata.formatVersion === 2 ? { coverage: layer.coverage } : {}),
     });
     for (const f of layer.features) {
-      const extras: SiteContextGlbNodeExtras = {
+      const extras: SiteContextGlbNodeExtras & Partial<Pick<ContextSnapshotFeature, 'sourceId' | 'sourceObjectId' | 'parentSourceObjectIds'>> = {
         id: f.id,
         ifcType: f.ifcType,
         name: f.name,
@@ -126,6 +140,7 @@ export function encodeSiteContextGlb(doc: SiteContextDocument): Uint8Array {
         attributes: f.attributes,
         provenance: f.provenance,
         ...(f.subject ? { subject: true as const } : {}),
+        ...(metadata.formatVersion === 2 ? { sourceId: f.sourceId, sourceObjectId: f.sourceObjectId, ...(f.parentSourceObjectIds ? { parentSourceObjectIds: f.parentSourceObjectIds } : {}) } : {}),
       };
       const node: GltfNode = {
         name: f.name,
@@ -151,7 +166,7 @@ export function encodeSiteContextGlb(doc: SiteContextDocument): Uint8Array {
       nodes.push(node);
     }
   }
-  const json: GltfJson = {
+  const json: GltfContainerJson = {
     asset: { version: '2.0', generator: 'ifc-lite site-context', extras: { [EXTRAS_KEY]: meta } },
     scene: 0,
     scenes: [{ name: 'site context', nodes: [0] }],
@@ -175,6 +190,7 @@ export function encodeSiteContextGlb(doc: SiteContextDocument): Uint8Array {
   const jsonBytes = pad(new TextEncoder().encode(JSON.stringify(json)), 0x20);
   const binBytes = bin.length > 0 ? pad(concat(bin.parts, bin.length), 0) : null;
   const total = 12 + 8 + jsonBytes.byteLength + (binBytes ? 8 + binBytes.byteLength : 0);
+  if (total > maxBytes) throw new SiteContextFormatError('snapshot exceeds the encoded byte limit');
   const out = new Uint8Array(total);
   const dv = new DataView(out.buffer);
   dv.setUint32(0, GLB_MAGIC, true);

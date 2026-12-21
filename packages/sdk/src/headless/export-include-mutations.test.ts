@@ -29,6 +29,8 @@ const asStep = (out: string | Uint8Array): string => (typeof out === 'string' ? 
 const dataOf = (step: string): string => step.slice(step.indexOf('DATA;'));
 const wallIds = (s: HeadlessModelSession): number[] =>
   s.bim.query().byType('IfcWall').toArray().map(e => e.ref.expressId).sort((a, b) => a - b);
+const typeProp = (s: HeadlessModelSession, ref: EntityRef, psetName: string, propName: string): string | number | boolean | null =>
+  s.bim.typeProperties(ref)?.properties.find(p => p.name === psetName)?.properties.find(p => p.name === propName)?.value ?? null;
 
 async function withBackend(
   store: IfcDataStore,
@@ -317,6 +319,63 @@ describe('headless bim.export.ifc includeMutations option', () => {
           }
         });
       }
+    });
+  });
+
+  it('preserves original shared IfcWallType HasPropertySets under includeMutations:false and edits/narrows them under includeMutations:true for a selected wall', async () => {
+    const bytes = minimalStep('IFC4', [
+      `#10=IFCBUILDINGSTOREY('2S_storey_type_0000001',$,'Level 1',$,$,$,$,$,.ELEMENT.,0.);`,
+      `#11=IFCRELAGGREGATES('2A_rel_site_storey_001',$,$,$,#8,(#10));`,
+      `#20=IFCWALL('3W_wall_selected_00001',$,'Selected Wall',$,$,$,$,$,.STANDARD.);`,
+      `#21=IFCWALL('3W_wall_sibling_000002',$,'Unselected Sibling',$,$,$,$,$,.STANDARD.);`,
+      `#22=IFCRELCONTAINEDINSPATIALSTRUCTURE('2R_rel_contain_0000001',$,$,$,(#20,#21),#10);`,
+      `#30=IFCWALLTYPE('3T_walltype_shared_001',$,'Shared Wall Type',$,$,(#31,#33),$,$,$,.STANDARD.);`,
+      `#31=IFCPROPERTYSET('2P_type_pset_edit_0001',$,'Pset_WallTypeCommon',$,(#32));`,
+      `#32=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('REI 60'),$);`,
+      `#33=IFCPROPERTYSET('2P_type_pset_drop_0002',$,'Pset_TypeAudit',$,(#34));`,
+      `#34=IFCPROPERTYSINGLEVALUE('AuditTag',$,IFCLABEL('ORIG-AUDIT'),$);`,
+      `#35=IFCRELDEFINESBYTYPE('2R_rel_type_shared_001',$,$,$,(#20,#21),#30);`,
+    ].join('\n'));
+    await withSession(bytes, 'tp', async model => {
+      const { bim } = model;
+      const wallRef: EntityRef = { modelId: 'tp', expressId: 20 };
+      const typeRef: EntityRef = { modelId: 'tp', expressId: 30 };
+      const psetAuditRef: EntityRef = { modelId: 'tp', expressId: 33 };
+      expect(wallIds(model)).toEqual([20, 21]);
+      expect(typeProp(model, wallRef, 'Pset_WallTypeCommon', 'FireRating')).toBe('REI 60');
+      expect(typeProp(model, wallRef, 'Pset_TypeAudit', 'AuditTag')).toBe('ORIG-AUDIT');
+
+      const checkSelection = (includeMutations: boolean, rating: string, audit: string | null) =>
+        withReopened(bim.export.ifc([wallRef], { includeMutations }), (r, at) => {
+          expect(wallIds(r)).toEqual([20]);
+          expect(r.bim.entity(at(21))).toBeNull();
+          const type = r.bim.typeProperties(at(20));
+          expect(type).toMatchObject({ typeId: 30, typeName: 'Shared Wall Type' });
+          expect(type?.properties.map(p => p.name).sort()).toEqual(
+            audit === null ? ['Pset_WallTypeCommon'] : ['Pset_TypeAudit', 'Pset_WallTypeCommon'],
+          );
+          expect(typeProp(r, at(20), 'Pset_WallTypeCommon', 'FireRating')).toBe(rating);
+          expect(typeProp(r, at(20), 'Pset_TypeAudit', 'AuditTag')).toBe(audit);
+        });
+
+      // Deletion alone narrows the source type's HasPropertySets slot.
+      expect(bim.store.removeEntity(psetAuditRef)).toBe(true);
+      await checkSelection(false, 'REI 60', 'ORIG-AUDIT');
+      const narrowedStep = await checkSelection(true, 'REI 60', null);
+      expect(narrowedStep).toMatch(/^#30=IFCWALLTYPE\([^;]*,\(#31\),/m);
+      expect(narrowedStep).not.toMatch(/^#(?:21|33|34)=/m);
+
+      // Editing the survivor also rewrites the type. Source-only export must leave both edits pending.
+      bim.mutate.setProperty(typeRef, 'Pset_WallTypeCommon', 'FireRating', 'REI 120', 'IfcLabel');
+      const originalStep = await checkSelection(false, 'REI 60', 'ORIG-AUDIT');
+      expect(originalStep).not.toContain('REI 120');
+      expect(typeProp(model, wallRef, 'Pset_WallTypeCommon', 'FireRating')).toBe('REI 120');
+      expect(typeProp(model, wallRef, 'Pset_TypeAudit', 'AuditTag')).toBeNull();
+
+      const editedStep = await checkSelection(true, 'REI 120', null);
+      expect(editedStep).toMatch(/^#30=IFCWALLTYPE\([^;]*,\(#\d+\),/m);
+      expect(editedStep).not.toMatch(/^#(?:21|31|32|33|34)=/m);
+      expect(editedStep).not.toContain('REI 60');
     });
   });
 

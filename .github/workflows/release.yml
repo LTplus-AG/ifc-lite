@@ -13,7 +13,8 @@ name: Release
 #                for a 30-minute CARGO_REGISTRY_TOKEN.
 #
 # version-packages.yml owns PR refreshes independently of this FIFO and
-# the release-publish approval. Only an ordinary push can enter stable publish.
+# the release-publish approval. An ordinary version push prepares a stable
+# candidate before the protected writer requests approval.
 # #13830 currently fences the stable train at 17.1.0. See RELEASE.md.
 # Review and execute are separate explicit dispatches. Retire the fence
 # by review to restore automatic release.
@@ -63,8 +64,11 @@ on:
         required: false
         default: false
 
-# #13830. Route pushes independently. Review, execute and tags share a
-# protected recovery group. Reconcile pre-cutover writers before dispatch.
+# Every push gets its own route slot. Only an admitted stable publish job
+# can consume stable writer capacity. Recovery shares that lock at workflow level
+# through review, execution, verification and tags. Nightly retains its
+# separate lock and only writes the nightly tag. Older runs retain the YAML
+# from their source commit and must be reconciled separately at cutover.
 concurrency:
   group: ${{ github.event_name == 'push' && format('Release-route-{0}', github.run_id) || (inputs.operation == 'review' || inputs.operation == 'execute') && 'Release-protected-recovery' || 'Release-nightly' }}
   queue: max
@@ -82,6 +86,7 @@ jobs:
       contents: read
     outputs:
       mode: ${{ steps.classify.outputs.route }}
+      stable: ${{ steps.stable.outputs.needed }}
     steps:
       # A partial rerun can reuse route's outputs. Check again in each job before checkout.
       - &manual-release-guard
@@ -104,6 +109,10 @@ jobs:
           package-manager-cache: false
       - id: classify
         run: node scripts/release-recovery.mjs route
+      - name: Require a public version change for stable publishing
+        id: stable
+        if: steps.classify.outputs.route == 'ordinary'
+        run: node scripts/release-stable.mjs eligible
 
       # Preserve the #5647 backstop even though refresh pushes now skip
       # the protected job. The independent workflow can still repair the PR.
@@ -204,12 +213,11 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
-      - name: Require the protected approval and live main hold
+      - name: Verify the approved run, controller and frozen candidate
         env:
           GH_TOKEN: ${{ github.token }}
           RECOVERY_TARGET: ${{ vars.RECOVERY_TARGET }}
           RECOVERY_APPROVAL: ${{ secrets.RECOVERY_APPROVAL }}
-          RECOVERY_HOLD: ${{ secrets.RECOVERY_HOLD }}
         run: node "$RECOVERY_CONTROLLER/scripts/release-recovery.mjs" check
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
@@ -224,7 +232,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RECOVERY_TARGET: ${{ vars.RECOVERY_TARGET }}
           RECOVERY_APPROVAL: ${{ secrets.RECOVERY_APPROVAL }}
-          RECOVERY_HOLD: ${{ secrets.RECOVERY_HOLD }}
           RECOVERY_EIGHT: ${{ vars.RECOVERY_EIGHT }}
           NPM_CONFIG_PROVENANCE: 'true'
         run: node "$RECOVERY_CONTROLLER/scripts/release-recovery.mjs" npm
@@ -255,7 +262,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RECOVERY_TARGET: ${{ vars.RECOVERY_TARGET }}
           RECOVERY_APPROVAL: ${{ secrets.RECOVERY_APPROVAL }}
-          RECOVERY_HOLD: ${{ secrets.RECOVERY_HOLD }}
           RECOVERY_EIGHT: ${{ vars.RECOVERY_EIGHT }}
           CARGO_REGISTRY_TOKEN: ${{ steps.crates-auth.outputs.token }}
           CRATES_TOKEN_MINTED_AT_MS: ${{ steps.minted.outputs.time }}
@@ -310,16 +316,113 @@ jobs:
           RELEASE_PAT: ${{ secrets.RELEASE_PAT }}
           RECOVERY_TARGET: ${{ vars.RECOVERY_TARGET }}
           RECOVERY_APPROVAL: ${{ secrets.RECOVERY_APPROVAL }}
-          RECOVERY_HOLD: ${{ secrets.RECOVERY_HOLD }}
           RECOVERY_EIGHT: ${{ vars.RECOVERY_EIGHT }}
         run: node "$RECOVERY_CONTROLLER/scripts/release-recovery.mjs" tags
 
-  release:
+  stable-candidate:
+    name: Build and pack stable candidate
     needs: route
+    if: needs.route.outputs.stable == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+      receipt: ${{ steps.prepare.outputs.receipt }}
+    env:
+      BUILD_CORE: '1'
+      IFC_LITE_REQUIRE_FRESH_WASM: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          lfs: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: pnpm install --frozen-lockfile
+
+      # rust-toolchain.toml pins nightly-2025-11-15 + wasm32-unknown-unknown.
+      # `rustup show` installs that exact toolchain on GHA runners; matches
+      # test.yml so the published bundle is byte-identical
+      # to what CI tested. Plain @stable would leave the nightly missing and
+      # `wasm-pack build` would fail with "toolchain not installed" — exactly
+      # the regression observed on Release #403 after #657 untracked the wasm.
+      # Rust + wasm-pack for the wasm32 build (pure-Rust kernel — no C++
+      # toolchain since M9). Single-sourced in
+      # .github/actions/setup-wasm-build (shared with test.yml).
+      - name: Setup WASM build toolchain
+        uses: ./.github/actions/setup-wasm-build
+        with:
+          cache-prefix: release-candidate
+          save-if: 'false'
+
+      # Cache + fetch fixtures so cross-package tests that load
+      # tests/models/ifc5/*.ifcx (pointcloud, export, ifcx) can run.
+      # Mirrors the Test workflow; key changes only when the manifest does.
+      - name: Cache test fixtures
+        id: fixtures-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: tests/models
+          # Namespace cache key separately from `test.yml` (which uses
+          # `ci-fixtures-…`). Phase A hardening — keeps the privileged
+          # release runner from ever reading a cache writeable by a
+          # fork-triggered job. See AGENTS.md security notes.
+          key: release-fixtures-${{ runner.os }}-${{ hashFiles('tests/models/manifest.json') }}
+
+      - name: Fetch fixtures
+        if: steps.fixtures-cache.outputs.cache-hit != 'true'
+        run: pnpm fixtures
+
+      - name: Verify fixtures
+        run: pnpm fixtures:check
+
+      # Build the publishable artifacts. Typecheck / ESM-resolution /
+      # unit tests are NOT re-run here: branch protection requires
+      # test.yml's `Build + WASM + Rust + Node` check to be green on
+      # the PR before merge, so the SHA reaching `push: main` has
+      # already passed all of them. Repeating them would add ~8 min
+      # per release without changing the verdict.
+      - name: Build Packages
+        run: pnpm build
+
+      # `files` in packages/wasm/package.json lists pkg-core; npm packs a
+      # missing listed file silently, so refuse here instead of publishing a
+      # `@ifc-lite/wasm/core` export that 404s.
+      - name: Verify the geometry-core bundle was built
+        run: |
+          for f in ifc-lite_bg.wasm ifc-lite.js ifc-lite.d.ts; do
+            test -s "packages/wasm/pkg-core/$f" || { echo "::error::packages/wasm/pkg-core/$f missing: BUILD_CORE=1 did not reach scripts/build-wasm.sh"; exit 1; }
+          done
+          grep -q 'export const ENGINE_BINARY_URL = new URL' packages/wasm/pkg-core/ifc-lite.js
+
+      - name: Verify ESM resolution
+        run: pnpm test:esm
+      - name: Pack the exact stable release
+        id: prepare
+        env:
+          STABLE_CANDIDATE_DIR: ${{ runner.temp }}/stable-candidate
+        run: node scripts/release-stable.mjs prepare
+      - name: Save immutable stable candidate
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: stable-candidate-${{ github.run_id }}
+          path: ${{ runner.temp }}/stable-candidate
+          if-no-files-found: error
+          retention-days: 90
+
+  release:
+    needs: [route, stable-candidate]
     name: Release
     if: github.event_name == 'push' && needs.route.outputs.mode == 'ordinary'
     concurrency:
-      group: Release-stable-publish
+      group: Release-protected-recovery
       queue: max
     runs-on: ubuntu-latest
     # This job holds a live crates.io token. Bound the whole publish attempt;
@@ -334,7 +437,7 @@ jobs:
       version: ${{ steps.get-version.outputs.version }}
       # Should the publish verifiers run for this commit? See the comment on
       # `version_changed` in the `pre` step, and on `verify-npm-publish`.
-      verify: ${{ steps.bootstrap.outputs.mode != 'bootstrap' && (steps.changesets.outputs.published == 'true' || steps.pre.outputs.version_changed == 'true') }}
+      verify: ${{ steps.changesets.outputs.published == 'true' || steps.pre.outputs.version_changed == 'true' }}
       # What the publish step did, so `verify-npm-publish` can fail at once on a
       # failed publish instead of polling npm for packages nobody published
       # (Release runs 46256234582, 46261481714, 46307768159 held the `queue:
@@ -342,12 +445,6 @@ jobs:
       publish_outcome: ${{ steps.changesets.outcome }}
       npm_result: ${{ steps.npm-result.outputs.result }}
       crates_result: ${{ steps.npm-result.outputs.crates_result }}
-    env:
-      # Both `pnpm build` and `pnpm release` (changesets) build the published
-      # artifacts: the published @ifc-lite/wasm carries the geometry-core
-      # bundle (`pkg-core`, `@ifc-lite/wasm/core`), which ordinary builds skip.
-      # Declared in turbo.json's build env, so the cache key includes it.
-      BUILD_CORE: '1'
     steps:
       # Use the dedicated release credential for tag pushes (#5693).
       - name: Checkout Repo
@@ -435,8 +532,7 @@ jobs:
       - name: Install Dependencies
         run: pnpm install --frozen-lockfile
 
-      # Confirm the router's zero count with changesets/action's own reader.
-      # A disagreement must fail before the protected job can write a PR.
+      # Confirm the router's zero count with the Changesets reader.
       - name: Read pending changesets
         run: |
           # The same calls as changesets/action's readChangesetState, from the
@@ -461,155 +557,72 @@ jobs:
             exit 1
           fi
 
-      # rust-toolchain.toml pins nightly-2025-11-15 + wasm32-unknown-unknown.
-      # `rustup show` installs that exact toolchain on GHA runners; matches
-      # test.yml so the published bundle is byte-identical
-      # to what CI tested. Plain @stable would leave the nightly missing and
-      # `wasm-pack build` would fail with "toolchain not installed" — exactly
-      # the regression observed on Release #403 after #657 untracked the wasm.
-      # Rust + wasm-pack for the wasm32 build (pure-Rust kernel — no C++
-      # toolchain since M9). Single-sourced in
-      # .github/actions/setup-wasm-build (shared with test.yml).
-      - name: Setup WASM build toolchain
+      - name: Download the reviewed candidate
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: ${{ needs.stable-candidate.outputs.artifact }}
+          path: ${{ runner.temp }}/stable-candidate
+
+      - name: Verify the candidate before requesting any registry token
+        id: verify-candidate
+        env:
+          STABLE_CANDIDATE_DIR: ${{ runner.temp }}/stable-candidate
+          STABLE_CANDIDATE_RECEIPT: ${{ needs.stable-candidate.outputs.receipt }}
+        run: node scripts/release-stable.mjs check
+
+      - name: Publish and verify the reviewed npm candidate
+        id: changesets
+        run: node scripts/release-all.mjs --stable-npm
+        env:
+          STABLE_CANDIDATE_DIR: ${{ runner.temp }}/stable-candidate
+          STABLE_CANDIDATE_RECEIPT: ${{ needs.stable-candidate.outputs.receipt }}
+          NPM_CONFIG_PROVENANCE: 'true'
+          NPM_PUBLISH_RESULT_FILE: ${{ runner.temp }}/npm-publish-result.json
+
+      # A valid candidate can ship to either registry independently. Run the
+      # Rust checks after the npm attempt, even when npm publishing failed.
+      - name: Prepare the pinned Rust toolchain for crate publishing
+        id: rust-toolchain
+        if: ${{ !cancelled() && steps.changesets.outcome != 'skipped' }}
         uses: ./.github/actions/setup-wasm-build
         with:
           cache-prefix: release
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: 'false'
 
-      # Cache + fetch fixtures so cross-package tests that load
-      # tests/models/ifc5/*.ifcx (pointcloud, export, ifcx) can run.
-      # Mirrors the Test workflow; key changes only when the manifest does.
-      - name: Cache test fixtures
-        id: fixtures-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: tests/models
-          # Namespace cache key separately from `test.yml` (which uses
-          # `ci-fixtures-…`). Phase A hardening — keeps the privileged
-          # release runner from ever reading a cache writeable by a
-          # fork-triggered job. See AGENTS.md security notes.
-          key: release-fixtures-${{ runner.os }}-${{ hashFiles('tests/models/manifest.json') }}
-
-      - name: Fetch fixtures
-        if: steps.fixtures-cache.outputs.cache-hit != 'true'
-        run: pnpm fixtures
-
-      - name: Verify fixtures
-        run: pnpm fixtures:check
-
-      # Build the publishable artifacts. Typecheck / ESM-resolution /
-      # unit tests are NOT re-run here: branch protection requires
-      # test.yml's `Build + WASM + Rust + Node` check to be green on
-      # the PR before merge, so the SHA reaching `push: main` has
-      # already passed all of them. Repeating them would add ~8 min
-      # per release without changing the verdict.
-      - name: Build Packages
-        run: pnpm build
-
-      # `files` in packages/wasm/package.json lists pkg-core; npm packs a
-      # missing listed file silently, so refuse here instead of publishing a
-      # `@ifc-lite/wasm/core` export that 404s.
-      - name: Verify the geometry-core bundle was built
-        run: |
-          for f in ifc-lite_bg.wasm ifc-lite.js ifc-lite.d.ts; do
-            test -s "packages/wasm/pkg-core/$f" || { echo "::error::packages/wasm/pkg-core/$f missing: BUILD_CORE=1 did not reach scripts/build-wasm.sh"; exit 1; }
-          done
-          grep -q 'export const ENGINE_BINARY_URL = new URL' packages/wasm/pkg-core/ifc-lite.js
-
-      # #13830. Bootstrap and unchanged pushes stop here. Continuation hands
-      # its reviewed archives to release-all in this job's temporary directory.
-      - name: Gate the param-runtime first publication
-        id: bootstrap
-        env:
-          PARAM_RUNTIME_APPROVAL: ${{ vars.PARAM_RUNTIME_APPROVAL }}
-          VERSION_CHANGED: ${{ steps.pre.outputs.version_changed }}
-          NPM_CONFIG_PROVENANCE: 'true'
-        run: node scripts/release-param-runtime.mjs
-
-      # Exchange the workflow's OIDC ID-token for a short-lived (30-minute)
-      # crates.io access token. A Trusted Publisher must be configured on
-      # crates.io for EACH crate in CRATES (scripts/lib/crates-io.mjs)
-      # pointing at this repo + this workflow
-      # before its first automated publish. A brand-new crate name (e.g.
-      # ifc-lite-ffi) must additionally be bootstrapped once with a personal
-      # API token — `cargo publish -p <crate> --token …` — to claim the name,
-      # since a Trusted Publisher can only be configured on an existing crate.
-      - name: Authenticate to crates.io (OIDC)
-        if: steps.bootstrap.outputs.mode == 'ordinary' || steps.bootstrap.outputs.mode == 'continue'
-        id: crates-auth
-        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
-
-      # Stamp the mint time immediately after the token above, NOT after the
-      # semver-gate installs or the publish-script step that consumes it
-      # (#3258). `crates-io-auth-action` exposes only the token — no expiry
-      # (see its action.yml) — so the only way to know how much of the
-      # token's claimed 30-minute lifetime is left is to record when this
-      # step ran and do the arithmetic ourselves downstream. Passed to the
-      # changesets step below as CRATES_TOKEN_MINTED_AT_MS,
-      # `scripts/release-crates.mjs` takes the publish-phase deadline as the
-      # earlier of its own release-wide budget and (mint time + 30 minutes −
-      # a margin), so time already spent on the semver gate below, the
-      # second build, `test:esm`, and the full npm publish between here and
-      # the crates loop is charged against the token's real remaining
-      # lifetime instead of escaping the bound entirely.
-      - name: Stamp crates.io token mint time
-        if: steps.bootstrap.outputs.mode == 'ordinary' || steps.bootstrap.outputs.mode == 'continue'
-        id: crates-auth-time
-        run: echo "minted_at_ms=$(node -e 'process.stdout.write(String(Date.now()))')" >> "$GITHUB_OUTPUT"
-
-      # SEMVER GATE for the crates (issue #3216). `pnpm release` runs
-      # `check:rust-semver` before it publishes anything; these two steps put
-      # the tool it needs on PATH.
-      #
-      # A stable toolchain, not the dated nightly in rust-toolchain.toml:
-      # cargo-semver-checks refuses a nightly outright ("rustc version is not
-      # high enough: >=1.93.0 needed, got 1.93.0-nightly"). The gate invokes it
-      # as `cargo +stable semver-checks`, so this only has to exist; it does not
-      # become the default toolchain and nothing else in the release uses it.
       - name: Install stable Rust for the crate semver gate
-        if: steps.bootstrap.outputs.mode == 'ordinary' || steps.bootstrap.outputs.mode == 'continue'
-        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master 2026-05
+        id: stable-rust
+        if: ${{ !cancelled() && steps.rust-toolchain.outcome == 'success' }}
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # stable
         with:
           toolchain: stable
 
-      # Prebuilt binary. `cargo install cargo-semver-checks --locked` compiles
-      # it from source (~5 min) on a runner that is already the slowest job in
-      # the repo.
       - name: Install cargo-semver-checks
-        if: steps.bootstrap.outputs.mode == 'ordinary' || steps.bootstrap.outputs.mode == 'continue'
-        uses: taiki-e/install-action@4f5ee4a4759116abc6b10af05f20374e179d8ca3 # cargo-semver-checks (snapshot pinned 2026-08)
+        id: semver-tool
+        if: ${{ !cancelled() && steps.stable-rust.outcome == 'success' }}
+        uses: taiki-e/install-action@4f5ee4a4759116abc6b10af05f20374e179d8ca3 # cargo-semver-checks
 
-      - name: Publish packages
-        if: steps.bootstrap.outputs.mode == 'ordinary' || steps.bootstrap.outputs.mode == 'continue'
-        id: changesets
-        uses: changesets/action@8e7ff653316c02f4d48119ea3c54515d9625d65a # v2.2.0
-        with:
-          # Only version-packages.yml may regenerate the PR.
-          version-script: node -e "console.error('::error::Release cannot regenerate a version PR'); process.exit(1)"
-          # Continuation already built, tested and packed the approved set.
-          publish-script: ${{ steps.bootstrap.outputs.mode == 'continue' && 'node scripts/release-all.mjs' || 'pnpm run release' }}
-          github-token: ${{ secrets.RELEASE_PAT }}
+      - name: Check crate semver before exchanging the OIDC token
+        id: crate-semver
+        if: ${{ !cancelled() && steps.semver-tool.outcome == 'success' }}
+        run: pnpm check:rust-semver
+
+      - name: Authenticate to crates.io (OIDC)
+        id: crates-auth
+        if: ${{ !cancelled() && steps.crate-semver.outcome == 'success' }}
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+
+      - name: Stamp crates.io token mint time
+        id: crates-auth-time
+        if: ${{ !cancelled() && steps.crates-auth.outcome == 'success' }}
+        run: echo "minted_at_ms=$(node -e 'process.stdout.write(String(Date.now()))')" >> "$GITHUB_OUTPUT"
+
+      - name: Publish crates
+        id: publish-crates
+        if: ${{ !cancelled() && steps.crates-auth-time.outcome == 'success' }}
+        run: node scripts/release-all.mjs --stable-crates
         env:
-          PARAM_RUNTIME_DIR: ${{ steps.bootstrap.outputs.dir }}
-          PARAM_RUNTIME_APPROVAL: ${{ vars.PARAM_RUNTIME_APPROVAL }}
-          # npm publishes use OIDC trusted publishing — no NPM_TOKEN.
-          # `id-token: write` (set at job level) + npm CLI ≥ 11.5.1 +
-          # NPM_CONFIG_PROVENANCE complete the handshake automatically
-          # and attach SLSA provenance to every tarball.
-          NPM_CONFIG_PROVENANCE: 'true'
-          # crates.io token minted via OIDC above; expires in 30 minutes.
           CARGO_REGISTRY_TOKEN: ${{ steps.crates-auth.outputs.token }}
-          # When the token above was minted, so `scripts/release-crates.mjs`
-          # can bound the publish phase by the token's real remaining
-          # lifetime rather than by a budget that only starts counting once
-          # this whole step (build, test:esm, npm publish) is already done.
-          # See the comment on the "Stamp crates.io token mint time" step.
           CRATES_TOKEN_MINTED_AT_MS: ${{ steps.crates-auth-time.outputs.minted_at_ms }}
-          # scripts/release-all.mjs writes the npm half's outcome here: exit
-          # code, published packages, failed packages with npm's reason.
-          NPM_PUBLISH_RESULT_FILE: ${{ runner.temp }}/npm-publish-result.json
-          # And the crates.io half's: exit code, and whether its precondition
-          # (check:rust-semver) or the publish itself produced it.
           CRATES_PUBLISH_RESULT_FILE: ${{ runner.temp }}/crates-publish-result.json
 
       # Hand that record to the npm verifier as a job output. Runs after a
@@ -638,109 +651,46 @@ jobs:
             echo "No crates.io publish result recorded."
           fi
 
-      # Whether to create this version's release artifacts.
-      #
-      # This used to be `steps.changesets.outputs.published == 'true'`, which
-      # asks "did npm publish in THIS run?" — a different question from "does
-      # this released version still need its tag?". The two came apart on
-      # 2026-08-12 (v4.4.1): `changeset publish` published every package, then
-      # the step failed while pushing tags on a transient TLS error
-      # ("server certificate verification failed"). `published` was therefore
-      # not 'true', so the v-tag steps skipped — and every later run skipped
-      # them too, because by then npm had nothing left to publish. v4.4.0 and
-      # v4.4.1 both ended up with no `v*` tag or GitHub release at all, and no
-      # run would ever create them.
-      #
-      # So: publish-in-this-run still qualifies, and a released version whose
-      # tag is missing now qualifies too. "Released" is read from the PRE-action
-      # state (see `steps.pre`).
-      #
-      # Root and server-bin are tracked SEPARATELY. A run that created the root
-      # release and then failed must still be able to backfill the server-bin
-      # one, which a single shared flag would skip forever — the same
-      # "one flag, two questions" mistake in miniature.
+      # GitHub distribution can finish once npm is verified, even when the
+      # independent crates.io half needs a retry. Check the two versions
+      # separately so an unrelated npm package cannot authorize a server tag.
       - name: Decide release artifacts
-        if: steps.bootstrap.outputs.mode == 'ordinary' || steps.bootstrap.outputs.mode == 'continue'
         id: release-gate
+        if: ${{ !cancelled() && steps.changesets.outputs.published == 'true' }}
         run: |
-          echo "version=${VERSION}" >> $GITHUB_OUTPUT
-          echo "sb_version=${SB_VERSION}" >> $GITHUB_OUTPUT
-
-          # Is each version actually OUT, as opposed to merely versioned?
-          #
-          # An empty `.changeset` directory does not answer that. After a
-          # version PR merges its changesets are already consumed, so a run
-          # whose publish fails outright — bad credentials, a build error, the
-          # npm 404 on an unbootstrapped package that stranded crates.io for
-          # nine days — still has no pending changesets. Inferring "released"
-          # from that would tag versions that never shipped.
-          #
-          # npm is the durable evidence, and each tag is gated on the version
-          # IT stands for: the root tag on whichever published package carries
-          # the root version (sync-versions.js keeps them aligned), the
-          # server-bin tag on @ifc-lite/server-bin itself. `published == true`
-          # short-circuits it — that IS this run publishing.
-          root_released=false
-          sb_released=false
-          if [ "${PUBLISHED}" = "true" ]; then
-            echo "npm published in this run"
-            root_released=true
-            sb_released=true
-          else
-            ROOT_PKG=$(node -e '
-              const fs = require("fs");
-              const want = process.env.VERSION;
-              const hit = fs.readdirSync("packages")
-                .map((d) => { try { return JSON.parse(fs.readFileSync(`packages/${d}/package.json`, "utf8")); } catch { return null; } })
-                .find((p) => p && p.private !== true && p.version === want);
-              process.stdout.write(hit ? hit.name : "");
-            ')
-            if [ -n "${ROOT_PKG}" ] && npm view "${ROOT_PKG}@${VERSION}" version > /dev/null 2>&1; then
-              echo "${ROOT_PKG}@${VERSION} is on npm — v${VERSION} is genuinely released"
-              root_released=true
-            else
-              echo "no published package carries v${VERSION} on npm — NOT tagging (publish likely failed)"
-            fi
-            if npm view "@ifc-lite/server-bin@${SB_VERSION}" version > /dev/null 2>&1; then
-              echo "@ifc-lite/server-bin@${SB_VERSION} is on npm"
-              sb_released=true
-            else
-              echo "@ifc-lite/server-bin@${SB_VERSION} is not on npm — NOT tagging it"
-            fi
-          fi
-
-          # Root and server-bin are tracked SEPARATELY. A run that created the
-          # root release and then failed must still be able to backfill the
-          # server-bin one, which a single shared flag would skip forever.
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "sb_version=${SB_VERSION}" >> "$GITHUB_OUTPUT"
+          ROOT_PKG=$(node -e '
+            const fs = require("fs");
+            const paths = fs.readdirSync("packages").filter(d => fs.existsSync("packages/" + d + "/package.json"));
+            const hit = paths.map(d => JSON.parse(fs.readFileSync("packages/" + d + "/package.json", "utf8")))
+              .find(p => p.private !== true && p.version === process.env.VERSION);
+            process.stdout.write(hit ? hit.name : "");
+          ')
           root=false
           server=false
-          [ "$root_released" = "true" ] && { gh release view "v${VERSION}"    > /dev/null 2>&1 || root=true; }
-          [ "$sb_released"   = "true" ] && { gh release view "server-v${SB_VERSION}" > /dev/null 2>&1 || server=true; }
-
-          echo "run_root=${root}" >> $GITHUB_OUTPUT
-          echo "run_server=${server}" >> $GITHUB_OUTPUT
-          echo "root=${root} server=${server}"
+          if [ -n "$ROOT_PKG" ] &&
+             npm view "${ROOT_PKG}@${VERSION}" version > /dev/null &&
+             ! gh release view "v${VERSION}" > /dev/null 2>&1; then root=true; fi
+          if npm view "@ifc-lite/server-bin@${SB_VERSION}" version > /dev/null &&
+             ! gh release view "server-v${SB_VERSION}" > /dev/null 2>&1; then server=true; fi
+          echo "run_root=${root}" >> "$GITHUB_OUTPUT"
+          echo "run_server=${server}" >> "$GITHUB_OUTPUT"
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # Passed as env, not interpolated into the script: `${{ }}` expansion
-          # inside `run:` splices the value into the shell source itself
-          # (zizmor template-injection).
           VERSION: ${{ steps.pre.outputs.version }}
           SB_VERSION: ${{ steps.pre.outputs.sb_version }}
-          PUBLISHED: ${{ steps.changesets.outputs.published }}
 
       - name: Get Version
         id: get-version
-        if: steps.release-gate.outputs.run_root == 'true' || steps.release-gate.outputs.run_server == 'true'
+        if: ${{ !cancelled() && (steps.release-gate.outputs.run_root == 'true' || steps.release-gate.outputs.run_server == 'true') }}
         run: |
-          # The pre-action root version — NOT a fresh read of package.json, which
-          # `changesets/action` may have bumped in this same tree.
-          echo "version=${VERSION}" >> $GITHUB_OUTPUT
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
         env:
           VERSION: ${{ steps.release-gate.outputs.version }}
 
       - name: Create GitHub Release
-        if: steps.release-gate.outputs.run_root == 'true'
+        if: ${{ !cancelled() && steps.release-gate.outputs.run_root == 'true' }}
         run: |
           # Create the v* tag (changesets creates @scope/package@version tags, not v* tags)
           #
@@ -805,7 +755,7 @@ jobs:
       # 2026-03-09. "Release exists" read as "already published", so no build
       # ever ran and installs fell back to 1.22.1 (#6900).
       - name: Create server-bin binary release
-        if: steps.release-gate.outputs.run_server == 'true'
+        if: ${{ !cancelled() && steps.release-gate.outputs.run_server == 'true' }}
         run: |
           # SB_VERSION arrives via env (see below), not spliced into this script.
           TAG="server-v${SB_VERSION}"
@@ -882,12 +832,9 @@ jobs:
   # attempt 1's verifier had been "starved of a runner by the tag-push
   # flood"; that was measured afterwards and is false — it queued 7m46s, ran,
   # and passed, one second before the attempt was cancelled by hand. The
-  # remaining structural argument does not hold either: `concurrency:` above
-  # has no `cancel-in-progress`, which defaults to false, so a newer push
-  # never cancels a RUNNING run, and with `queue: max` it does not cancel a
-  # pending one either (#5646). And a separate workflow queues into the
-  # same account-level runner pool, so being separate would confer no
-  # scheduling priority in any case. Staying in-run keeps the verdict on the
+  # stable writer is serialized at job level. Verification stays in-run
+  # because it consumes that run's exact registry inventory and source. It
+  # does not occupy the writer slot. Staying in-run keeps the verdict on the
   # Release run itself, keeps the YAML and `scripts/` at one commit, and
   # cannot fire on the ~50 pushes a day that publish nothing.
   verify-npm-publish:

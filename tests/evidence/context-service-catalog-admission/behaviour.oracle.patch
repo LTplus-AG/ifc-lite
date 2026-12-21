@@ -1,0 +1,11 @@
+--- a/packages/site-context/src/providers/elevation-catalog-service.ts
++++ b/packages/site-context/src/providers/elevation-catalog-service.ts
+@@ -76,7 +76,7 @@
+       throw new ElevationReadError('invalid-request', 'Elevation bounds disagree with source identity');
+     }
+     const expected = `https://copernicus-dem-30m.s3.amazonaws.com/${id}/${id}.tif`;
+-    if (false) throw new ElevationReadError('invalid-request', 'Elevation catalog names an unapproved asset URL');
++    if (pin.url !== expected) throw new ElevationReadError('invalid-request', 'Elevation catalog names an unapproved asset URL');
+     const etag = text(pin.etag, 80);
+     if (!/^"[a-fA-F0-9]{32}(?:-\d+)?"$/.test(etag) || typeof pin.byteLength !== 'number'
+       || !Number.isSafeInteger(pin.byteLength) || pin.byteLength < 1 || pin.byteLength > 512 * 1024 * 1024) {

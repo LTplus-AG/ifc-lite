@@ -77,13 +77,15 @@ describe('parseColumnar on SharedArrayBuffer source', () => {
 
 describe('data-store-transport', () => {
   it('moves the measure types of property rows with the other columns (ifcx-param#34)', async () => {
-    const definition = JSON.stringify({ id: 'example.org/air/valve', version: '1.0.0', inputs: { length: { type: 'length' } } });
-    const digest = `sha256-${createHash('sha256').update(definition).digest('hex')}`;
+    // #14287: measure types require a canonical definition registered under the project.
+    const definition = JSON.stringify({ id: 'example.org/air/valve', inputs: { length: { type: 'length' } }, version: '1.0.0' });
+    const hex = createHash('sha256').update(definition).digest('hex');
+    const digest = `sha256-${hex}`;
     const cls = (code: string) => ({ 'bsi::ifc::class': { code, uri: 'https://example.org' } });
     const bytes = new TextEncoder().encode(JSON.stringify({
       header: { id: 't', ifcxVersion: 'ifcx_alpha', dataVersion: '1.0.0', author: 't', timestamp: '2026-12-19T00:00:00Z' },
       imports: [], schemas: {}, data: [
-        { path: 'project', attributes: cls('IfcProject'), children: { Valve: 'valve' } },
+        { path: 'project', attributes: cls('IfcProject'), children: { Valve: 'valve', [`definition:${hex}`]: 'doc' } },
         { path: 'doc', attributes: { 'ifcxparam::definition': definition } },
         { path: 'valve', attributes: { ...cls('IfcValve'), 'ifcxparam::ref': { definition: 'example.org/air/valve@1.0.0', digest },
           'ifcxparam::value::org.example::air.valve::length': 2 } },

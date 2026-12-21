@@ -11,8 +11,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { parse } from 'yaml';
-import { pickGreenCommit } from './release-nightly.mjs';
 import { batches as original, cohort } from './release-param-runtime.mjs';
+import * as authority from './lib/recovery-authority.mjs';
 import { checkArtifact, checkProjection, checkProtection, digest, dispatch, pushRoute,
   repo, source, train, trainHash, verifyWindow, windowGuard, workflow } from './lib/recovery-authority.mjs';
 import { metadata, inspectPlan, openReceipt, publishBatches, registryEvidence, remaining, reviewPacks, selectPlan } from './lib/recovery-artifacts.mjs';
@@ -80,7 +80,7 @@ test('#13830 1–3: only the reviewed workflow successor with #14145 ancestry', 
   assert.throws(() => pushRoute(undefined, []));
   assert.throws(() => pushRoute('17.2.0', []));
   assert.deepEqual(jobs.route.permissions, { contents: 'read' });
-  assert.equal(jobs.release.needs, 'route');
+  assert.deepEqual(jobs.release.needs, ['route', 'stable-candidate']);
   for (const id of ['verify-npm-publish', 'verify-crates-publish']) {
     const clauses = jobs[id].if.split(' && ');
     assert.equal(clauses[2], "needs.release.result != 'skipped'");
@@ -94,19 +94,16 @@ test('#13830 4–5: disjoint routes, attempts, checked-out and live SHA, tree an
   assert.equal(dispatch(env, review), 'review');
   assert.equal(dispatch(env, inputs), 'execute');
   for (const bad of [{ operation: 'nightly' }, { operation: 'other' }, { dry_run: true }, { operation: 'review' },
-    { target: train.versionCommit }, { phase: '' }, { review_run: '42' }, { artifact_id: '' }, { receipt: '' }]) {
+    { target: 'bad' }, { phase: '' }, { review_run: '42' }, { artifact_id: '' }, { receipt: '' }]) {
     assert.throws(() => dispatch(env, { ...inputs, ...bad }));
   }
-  const gateFor = (tip, green) => pickGreenCommit({
-    tip, parentOf: sha => sha === head ? null : head, verdictOf: sha => sha === green ? 'success' : 'failure',
-  });
-  const check = (delta, rev = frozen, gate = gateFor(head, head), bytes = frozenTree, pending = []) =>
+  const check = (delta, rev = frozen, gate = 'success', bytes = frozenTree, pending = []) =>
     source({ ...env, ...delta }, inputs, (_, ref) => {
       if (ref === 'HEAD') return rev;
       if (ref === 'HEAD^{tree}') return bytes;
       assert.equal(ref, head + '^{tree}');
       return tree;
-    }, h => assert.equal(h, head), () => gate, () => pending);
+    }, (h, execution) => { assert.equal(h, head); assert.equal(execution, delta.GITHUB_SHA ?? head); }, () => gate, () => pending);
   assert.deepEqual(check({}), binding);
   assert.throws(() => check({}, head), /wrong package source/);
   assert.throws(() => check({}, frozen, undefined, tree), /wrong package tree/);
@@ -116,8 +113,9 @@ test('#13830 4–5: disjoint routes, attempts, checked-out and live SHA, tree an
     { GITHUB_SHA: tree }, { GITHUB_EVENT_NAME: 'push' }, { RECOVERY_TARGET: [head, head, trainHash].join(':') },
     { RECOVERY_TARGET: [head, tree, inputs.receipt].join(':') }]) assert.throws(() => check(bad));
   assert.throws(() => check({}, tree));
-  assert.throws(() => check({}, frozen, gateFor(tree, head)));
-  assert.throws(() => check({}, frozen, gateFor(head, null)));
+  assert.throws(() => check({}, frozen, 'failure'));
+  assert.equal(dispatch({ ...env, GITHUB_SHA: tree, GITHUB_WORKFLOW_SHA: tree }, review), 'review');
+  assert.deepEqual(check({ GITHUB_SHA: tree, GITHUB_WORKFLOW_SHA: tree }), binding);
 });
 
 function published(url) {
@@ -189,7 +187,13 @@ test('#13830 7: completed review, immutable artifact and maintainer protection r
     event: 'workflow_dispatch', head_sha: head, run_attempt: 1, status: 'completed', conclusion: 'success' };
   const artifact = { id: 33, name: 'review-41-bootstrap', expired: false, workflow_run: run };
   checkArtifact(binding, inputs, run, artifact);
-  for (const delta of [{ run_attempt: 2 }, { conclusion: 'cancelled' }, { head_sha: tree }, { path: 'other' }]) {
+  const newer = { ...run, head_sha: tree };
+  const moved = { ...artifact, workflow_run: newer };
+  const equivalent = (from, to) => assert.deepEqual([from, to], [head, tree]);
+  checkArtifact(binding, inputs, newer, moved, equivalent);
+  assert.throws(() => checkArtifact(binding, inputs, newer, artifact, equivalent));
+  assert.throws(() => checkArtifact(binding, inputs, newer, moved, () => { throw Error('drift'); }), /drift/);
+  for (const delta of [{ run_attempt: 2 }, { conclusion: 'cancelled' }, { path: 'other' }]) {
     assert.throws(() => checkArtifact(binding, inputs, { ...run, ...delta }, artifact));
   }
   for (const delta of [{ id: 34 }, { expired: true }, { name: 'review-41-continue' }, { workflow_run: { id: 42 } }]) {
@@ -305,7 +309,7 @@ test('#14045 a source version change after review blocks the first write', async
   assert.deepEqual(writes, []);
 });
 
-test('#13830 8 + 13: exactly 2/1/1, stop on corruption, partial failure and a lost hold', async t => {
+test('#13830 8 + 13: exactly 2/1/1, stop on corruption, partial failure and a lost approval', async t => {
   const { path, request, receipt, writes, publish, registry } = packs(t, phase);
   assert.equal(receipt.manifests.length, 4);
   assert.throws(() => openReceipt(path, binding, inputs));
@@ -365,7 +369,7 @@ test('#13830 after upload the registry can advertise a tarball before serving it
   assert.equal((await metadata(url, expected)).dist.integrity, integrity);
 });
 
-test('#13830 delayed visibility retries reads only and checks the live hold', async t => {
+test('#13830 delayed visibility retries reads only and checks the approval expiry', async t => {
   const { path, receipt, writes, publish, registry } = packs(t, phase);
   let missing = 8;
   let waits = 0;
@@ -379,8 +383,8 @@ test('#13830 delayed visibility retries reads only and checks the live hold', as
   assert.deepEqual(writes, batches.map(batch => batch.map(row => row.name)));
   writes.length = 0;
   let held = true;
-  await assert.rejects(publishBatches(path, receipt, () => assert.ok(held, 'lost hold'),
-    publish, async () => null, async () => { held = false; }), /lost hold/);
+  await assert.rejects(publishBatches(path, receipt, () => assert.ok(held, 'lost approval'),
+    publish, async () => null, async () => { held = false; }), /lost approval/);
   assert.equal(writes.length, 1);
 });
 
@@ -535,7 +539,7 @@ test('#13830 11: no tag on failed verification or existing ref, exact sidecar an
   assert.throws(() => releaseTags(b, () => {}, resolve, invoke, mismatch), /bad checksum/);
   assert.throws(() => releaseTags(b, () => {}, resolve, invoke, () => 'tag already exists'));
   assert.throws(() => releaseTags(b, () => {}, () => head, invoke, readRef));
-  assert.throws(() => releaseTags(b, () => { throw Error('hold lost'); }, resolve, invoke, readRef));
+  assert.throws(() => releaseTags(b, () => { throw Error('approval lost'); }, resolve, invoke, readRef));
   assert.deepEqual(writes, []);
   releaseTags(b, () => {}, resolve, invoke, readRef);
   assert.equal(writes.length, 2);
@@ -549,32 +553,61 @@ test('#13830 11: no tag on failed verification or existing ref, exact sidecar an
   assert.deepEqual(writes.slice(1).map(([, args]) => args[2]), ['v17.1.0']);
 });
 
-test('#13830 7,12–13: one approved run, live manual hold, no active landings through completion', () => {
-  const unit = { ...binding, run: '42', review: '41', artifact: '33', receipt: inputs.receipt, expires: 400000 };
-  const a = { ...unit, scope: 'four-only' };
-  const h = { ...unit, mainHeld: true, since: 50 };
-  const manual = { kind: 'manual', source: 'command', since: 50, reason: 'hold main' };
-  const safety = { kind: 'safety', cause: 'base-moved', since: 51, reason: 'main moved' };
-  const q = { repo, configured: true, baseSha: head, lastTick: { ok: true, at: 200000 },
-    pause: { manual, safety: null }, batches: [] };
-  const check = (approval = a, hold = h, queue = q, tip = head) => verifyWindow(binding, inputs, '42', approval, hold, queue, tip, 200010);
+test('#13830 a later main can execute the receipt only with the same release controller', t => {
+  const cwd = mkdtempSync(join(tmpdir(), 'controller-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+  git('init', '-q');
+  const commit = path => {
+    mkdirSync(join(cwd, dirname(path)), { recursive: true });
+    writeFileSync(join(cwd, path), 'change');
+    git('add', path);
+    git('-c', 'user.name=Release', '-c', 'user.email=test@example.org', 'commit', '-qm', path);
+    return git('rev-parse', 'HEAD');
+  };
+  const reviewed = commit('README.md');
+  const later = commit('apps/viewer/change');
+  authority.verifyController(reviewed, later, git);
+  assert.throws(() => authority.verifyController(later, reviewed, git), /descendant/);
+  let parent = later;
+  for (const path of [workflow, '.github/workflows/test-templates.yml', 'scripts/release-recovery.mjs',
+    'scripts/lib/recovery-artifacts.mjs', 'scripts/lib/recovery-authority.mjs', 'scripts/lib/param-recovery-train.json']) {
+    const changed = commit(path);
+    assert.throws(() => authority.verifyController(parent, changed, git), /controller changed/);
+    parent = changed;
+  }
+});
+
+test('#13830 candidate CI follows the reviewed push even when a newer tip is green', () => {
+  const run = { id: 12, status: 'completed', check_suite_id: 23, run_attempt: 1 };
+  const gate = (conclusion, count = 1) => authority.candidateGate(head, path => {
+    if (path === 'actions/runs/12') return run;
+    const { pathname, searchParams } = new URL(path, 'https://api.github.com/');
+    if (pathname === '/check-suites/23/check-runs') {
+      assert.equal(searchParams.get('check_name'), 'Build + WASM + Rust + Node');
+      return { total_count: count, check_runs: [{ conclusion }] };
+    }
+    assert.equal(pathname, '/actions/workflows/test.yml/runs');
+    assert.equal(searchParams.get('head_sha'), head);
+    assert.equal(searchParams.get('event'), 'push');
+    assert.equal(searchParams.get('branch'), 'main');
+    return { total_count: 1, workflow_runs: [run] };
+  });
+  assert.equal(gate('success'), 'success');
+  assert.equal(gate('failure'), 'failure');
+  assert.throws(() => gate('success', 2), /ambiguous/);
+});
+
+test('#13830 one approval binds execution SHA, reviewed candidate, scope, receipt and expiry', () => {
+  const a = { ...binding, executionHead: tree, run: '42', review: '41', artifact: '33',
+    receipt: inputs.receipt, expires: 400000, scope: 'four-only' };
+  const check = delta => verifyWindow(binding, inputs, '42', tree, { ...a, ...delta }, 200010);
   check();
-  assert.throws(() => check({ ...a, scope: 'seven-only' }));
-  for (const delta of [{ packageHead: head }, { packageTree: tree }, { head: tree }, { run: '43' }, { phase: 'continue' }, { receipt: 'other' }, { expires: 100 }]) {
-    assert.throws(() => check({ ...a, ...delta }));
-    assert.throws(() => check(a, { ...h, ...delta }));
+  for (const delta of [{ scope: 'seven-only' }, { executionHead: head }, { packageHead: head },
+    { packageTree: tree }, { head: tree }, { run: '43' }, { phase: 'continue' }, { review: '43' },
+    { artifact: '34' }, { receipt: 'other' }, { expires: 200010 }, { mainHeld: true }]) {
+    assert.throws(() => check(delta));
   }
-  for (const pause of [null, manual, { manual }, { manual: null, safety: null }, { manual: null, safety },
-    { manual, safety }, { manual: { ...manual, source: 'grok' }, safety: null },
-    { manual: { ...manual, since: 51 }, safety: null }]) {
-    assert.throws(() => check(a, h, { ...q, pause }));
-  }
-  for (const delta of [{ batches: [{ state: 'landing' }] }, { batches: [{ state: 'testing' }] },
-    { lastTick: { ok: true, at: 50 } }, { lastTick: { ok: false, at: 200000 } }, { baseSha: tree }]) {
-    assert.throws(() => check(a, h, { ...q, ...delta }));
-  }
-  assert.throws(() => check(a, { ...h, mainHeld: false }));
-  assert.throws(() => check(a, h, q, tree));
 });
 
 test('#13830 solo recovery requires the named maintainer, pinned environment and an actual approval', () => {

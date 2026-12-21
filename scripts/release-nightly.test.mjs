@@ -434,6 +434,52 @@ test('CLI vet: a clean plan is written retagged and publishes', async () => {
   assert.deepEqual(vetted.plan, [[entry('@ifc-lite/pub', nightly('1.0.1'), { tag: 'nightly' })]]);
 });
 
+test('CLI vet keeps an allowlisted registry pin independent of a held workspace version', async () => {
+  const ai = '@ifc-lite/ai';
+  const lca = '@ifc-lite/lca';
+  const phases = [
+    { lane: 'registry-pin', dependencies: { [ai]: '0.2.4' }, keep: true },
+    { lane: 'workspace-version', dependencies: { [ai]: '0.2.5' }, keep: false },
+    { lane: 'workspace-protocol', dependencies: { [ai]: 'workspace:^' }, keep: false },
+    { lane: 'registry-range', dependencies: { [ai]: '^0.2.4' }, keep: false },
+  ];
+  for (const { lane, dependencies, keep } of phases) {
+    const w = workspace(lane);
+    for (const [dir, manifest] of [
+      ['ai', { name: ai, version: '0.2.5' }],
+      ['lca', { name: lca, version: nightly('0.3.0'), dependencies }],
+      ['consumer', { name: '@ifc-lite/consumer', version: nightly('1.0.1'), dependencies: { [ai]: '0.2.4' } }],
+    ]) {
+      const packageDir = join(w.root, 'packages', dir);
+      mkdirSync(packageDir, { recursive: true });
+      writeFileSync(join(packageDir, 'package.json'), JSON.stringify(manifest));
+    }
+    const plan = writePlan(w.root, [
+      [entry(ai, '0.2.5')],
+      [entry(lca, nightly('0.3.0')), entry('@ifc-lite/consumer', nightly('1.0.1'))],
+    ]);
+    const out = join(w.root, 'vetted.json');
+    const result = await run(['vet', '--plan', plan, '--held', heldFile(w.root), '--out', out, '--sha', SHA], {
+      env: w.env, cwd: w.root, distTags: async () => ({ latest: '0.2.4' }),
+    });
+    assert.equal(result.code, 0);
+    assert.equal(existsSync(out), keep, lane);
+    if (keep) {
+      const { plan: vetted } = JSON.parse(readFileSync(out, 'utf8'));
+      assert.deepEqual(vetted, [[entry(lca, nightly('0.3.0'), { tag: 'nightly' })]]);
+      const verified = await run(['verify', '--plan', out, '--dir', join(w.root, 'verify')], {
+        env: w.env, cwd: w.root,
+        verify: ({ names }) => {
+          assert.deepEqual(names, [lca]);
+          return new Map([[lca, 'registry pin failed the clean-install smoke']]);
+        },
+      });
+      assert.equal(verified.outputs.publish, 'false');
+      assert.deepEqual(JSON.parse(readFileSync(out, 'utf8')).plan, []);
+    }
+  }
+});
+
 test('CLI vet: a package not on npm yet is left out; nothing left means no publish', async () => {
   const w = workspace('vet-first');
   const out = join(w.root, 'vetted.json');
@@ -616,7 +662,7 @@ test('#13830: push classification cannot fill protected recovery or stable write
     queue: 'max',
   });
   assert.equal(release.jobs.route.concurrency, undefined);
-  assert.deepEqual(release.jobs.release.concurrency, { group: 'Release-stable-publish', queue: 'max' });
+  assert.deepEqual(release.jobs.release.concurrency, { group: 'Release-protected-recovery', queue: 'max' });
   assert.equal(release.jobs['recovery-execute'].concurrency, undefined);
   assert.equal(release.jobs['recovery-tags'].concurrency, undefined);
 });

@@ -55,7 +55,10 @@ gpuBrowserTest('stock viewer draws GPU tessellation and compares it with a CPU l
   const settled = () => page.evaluate(() => (globalThis as { __ifc_lite_scene_settled__?: () => boolean }).__ifc_lite_scene_settled__?.() ?? false);
   await expect.poll(() => state(page, (s) => s.models.size), { timeout: 120_000 }).toBe(1);
   await expect.poll(settled, { timeout: 120_000 }).toBe(true);
-  await expect.poll(() => page.evaluate(() => (globalThis as { tessellatedDraws?: number }).tessellatedDraws ?? 0)).toBeGreaterThan(0);
+  // Settled does not mean the page is idle: on CI's SwiftShader the first
+  // evaluate after it has blocked 6.5 s behind GPU work, then returned 8 draws.
+  // A 5 s default poll timed out before that first answer arrived.
+  await expect.poll(() => page.evaluate(() => (globalThis as { tessellatedDraws?: number }).tessellatedDraws ?? 0), { timeout: 120_000 }).toBeGreaterThan(0);
   const dispatches = () => page.evaluate(() => (globalThis as { tessellationDispatches?: number }).tessellationDispatches ?? 0);
   const gpuDispatches = await dispatches();
   expect(gpuDispatches).toBeGreaterThan(0);

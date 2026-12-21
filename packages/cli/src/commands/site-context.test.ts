@@ -17,6 +17,7 @@ import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { attributionFor, type BBox, type ElevationGrid, type SwissParcel } from '@ifc-lite/geodata-ch';
 import { resolveCrs } from '@ifc-lite/geo';
+import * as snapshotContext from '@ifc-lite/site-context';
 import { decodeSiteContextGlb, type BuildingsReader, type SiteContextGeodata } from '@ifc-lite/site-context';
 import { geodeticToEcef, type SwissBuildingFeature } from '@ifc-lite/tiles3d';
 import { siteContextCommand } from './site-context.js';
@@ -450,4 +451,17 @@ describe('ifc-lite site-context only contacts swisstopo', () => {
     expect(r.layers[0].complete).toBe(false);
     expect(JSON.stringify(r.buildings?.issues ?? r.layers[0].issues)).toMatch(/evil\.test/);
   });
+});
+
+// Discussion #13091, W01: explicit schema 2 export retains conservative source rights.
+it('exports schema 2 only when requested', async () => {
+  const out = p('snapshot-v2.glb');
+  await siteContext(['--centre', '2600000,1200000', '--radius', '2', '--resolution', '1', '--layers', 'terrain', '--format', '2', '--out', out]);
+  const snapshot = await snapshotContext.decodeContextSnapshotGlb(await readFile(out));
+  expect(snapshot.frame.crs).toBe('EPSG:2056');
+  expect(snapshot.layers[0].features.length).toBeGreaterThan(0);
+  expect(snapshot.sources.length).toBeGreaterThan(0);
+  for (const source of snapshot.sources) expect(Object.values(source.rights)).toEqual(Array(5).fill('unknown'));
+  expect(JSON.parse(stdout)).toMatchObject({ formatVersion: 2, viewerSupported: true });
+  for (const source of snapshot.sources) expect(source.operation.kind).toBe('identity');
 });

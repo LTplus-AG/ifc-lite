@@ -4,7 +4,9 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -71,4 +73,252 @@ test('the CLI prints one filter per line and exits non-zero on a bad shard', () 
   assert.equal(bad.status, 1);
   assert.match(bad.stderr, /unknown shard/);
   assert.equal(bad.stdout, '');
+});
+
+/**
+ * Create a minimal git repo with a two-parent PR merge commit whose diff
+ * against the base parent contains exactly `prFiles`, then run
+ * `ci-node-test-shards.mjs` against it.
+ */
+function withShadowRepo(prFiles, fn, { packages = ['collab', 'diff'] } = {}) {
+  const root = mkdtempSync(join(tmpdir(), 'ci-node-shadow-'));
+  try {
+    const git = (args) => execFileSync('git', args, {
+      cwd: root,
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        GIT_AUTHOR_NAME: 'Test',
+        GIT_AUTHOR_EMAIL: 'test@example.com',
+        GIT_COMMITTER_NAME: 'Test',
+        GIT_COMMITTER_EMAIL: 'test@example.com',
+      },
+    }).trim();
+
+    git(['init', '-q', '-b', 'main']);
+    for (const pkg of packages) {
+      const dir = join(root, 'packages', pkg);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(
+        join(dir, 'package.json'),
+        JSON.stringify({ name: `@ifc-lite/${pkg}`, version: '0.0.0', scripts: { test: 'echo ok' } }, null, 2) + '\n',
+      );
+    }
+    git(['add', '.']);
+    git(['commit', '-q', '-m', 'base']);
+
+    git(['checkout', '-q', '-b', 'pr-branch']);
+    for (const [relPath, content] of Object.entries(prFiles)) {
+      const full = join(root, relPath);
+      mkdirSync(dirname(full), { recursive: true });
+      writeFileSync(full, content);
+    }
+    git(['add', '-A']);
+    git(['commit', '-q', '--allow-empty', '-m', 'pr change']);
+    const headSha = git(['rev-parse', 'HEAD']);
+
+    git(['checkout', '-q', 'main']);
+    git(['merge', '-q', '--no-ff', 'pr-branch', '-m', 'merge pr']);
+
+    const eventPath = join(root, '.github-event.json');
+    const outputPath = join(root, '.github-output');
+    const summaryPath = join(root, '.github-summary');
+    writeFileSync(eventPath, JSON.stringify({ pull_request: { head: { ref: 'pr-branch', sha: headSha } } }));
+    writeFileSync(outputPath, '');
+    writeFileSync(summaryPath, '');
+
+    return fn({
+      root,
+      outputPath,
+      env: {
+        ...process.env,
+        GITHUB_EVENT_NAME: 'pull_request',
+        GITHUB_EVENT_PATH: eventPath,
+        GITHUB_OUTPUT: outputPath,
+        GITHUB_STEP_SUMMARY: summaryPath,
+      },
+    });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+function assertGithubOutput(outputPath, expected, message) {
+  assert.equal(readFileSync(outputPath, 'utf8').trim(), expected, message);
+}
+
+function runPreflight(prFiles, expectedEligible, opts) {
+  return withShadowRepo(prFiles, ({ root, outputPath, env }) => {
+    const res = spawnSync(process.execPath, [SCRIPT, '--shadow-preflight'], {
+      cwd: root,
+      encoding: 'utf8',
+      env,
+    });
+    assert.equal(res.status, 0, res.stderr);
+    assertGithubOutput(outputPath, `eligible=${expectedEligible}`, res.stdout);
+    return { stdout: res.stdout, stderr: res.stderr };
+  }, opts);
+}
+
+function runShadowWithStubPnpm(prFiles, { allPackages, affectedPackages }) {
+  return withShadowRepo(prFiles, ({ root, env }) => {
+    const binDir = join(root, '.stub-bin');
+    mkdirSync(binDir, { recursive: true });
+    const stub = join(binDir, 'pnpm');
+    writeFileSync(
+      stub,
+      `#!${process.execPath}
+'use strict';
+const args = process.argv.slice(2);
+const all = ${JSON.stringify(allPackages)};
+const affected = ${JSON.stringify(affectedPackages)};
+if (args.includes('--dry=json')) {
+  let pkgs;
+  if (args.includes('--filter=!@ifc-lite/viewer')) {
+    pkgs = all;
+  } else if (args.some((a) => a.startsWith('--filter=...['))) {
+    pkgs = affected;
+  } else {
+    pkgs = args.filter((a) => a.startsWith('--filter=')).map((a) => a.slice('--filter='.length));
+  }
+  const tasks = pkgs
+    .filter((name) => name !== '//')
+    .map((name) => ({ task: 'test', package: name, command: 'vitest run' }));
+  process.stdout.write(JSON.stringify({ packages: pkgs, tasks }));
+} else if (args.includes('--summarize')) {
+  process.stdout.write('__STUB_EXEC__=' + JSON.stringify(args) + '\\n');
+}
+`,
+    );
+    chmodSync(stub, 0o755);
+
+    const res = spawnSync(process.execPath, [SCRIPT, '--shadow-run'], {
+      cwd: root,
+      encoding: 'utf8',
+      env: { ...env, PATH: `${binDir}:${env.PATH ?? ''}` },
+    });
+    const execLine = res.stdout.split('\n').find((line) => line.startsWith('__STUB_EXEC__='));
+    const execArgs = execLine ? JSON.parse(execLine.slice('__STUB_EXEC__='.length)) : null;
+    return { status: res.status, stdout: res.stdout, stderr: res.stderr, execArgs };
+  });
+}
+
+test('shadow preflight & run: packages/<pkg>/src/** + .changeset/<name>.md is eligible and selects <pkg>', () => {
+  const files = {
+    'packages/collab/src/foo.ts': 'export const foo = 1;\n',
+    '.changeset/bar.md': '---\n"@ifc-lite/collab": patch\n---\n\nfix\n',
+  };
+  runPreflight(files, true);
+
+  const run = runShadowWithStubPnpm(files, {
+    allPackages: ['@ifc-lite/collab', '@ifc-lite/diff'],
+    affectedPackages: ['//', '@ifc-lite/collab'],
+  });
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(run.stdout, /Selected: 1\/2 package test tasks/);
+  assert.match(run.stdout, /- `@ifc-lite\/collab`/);
+  assert.ok(run.execArgs, 'expected turbo execution call');
+  assert.ok(run.execArgs.includes('--filter=@ifc-lite/collab'));
+  assert.ok(!run.execArgs.includes('--filter=@ifc-lite/diff'));
+});
+
+test('shadow preflight & run: packages/<pkg>/test/**, tests/**, and top-level *.test.*/*.spec.* are eligible and select <pkg>', () => {
+  for (const relPath of [
+    'packages/collab/test/foo.test.ts',
+    'packages/collab/tests/foo.test.ts',
+    'packages/collab/foo.test.ts',
+    'packages/collab/foo.spec.mjs',
+  ]) {
+    const files = { [relPath]: 'export {};\n' };
+    runPreflight(files, true);
+
+    const run = runShadowWithStubPnpm(files, {
+      allPackages: ['@ifc-lite/collab', '@ifc-lite/diff'],
+      affectedPackages: ['@ifc-lite/collab'],
+    });
+    assert.equal(run.status, 0, `${relPath}: ${run.stderr}`);
+    assert.match(run.stdout, /- `@ifc-lite\/collab`/);
+    assert.ok(run.execArgs?.includes('--filter=@ifc-lite/collab'));
+  }
+});
+
+test('shadow run verifies every mapped package dir against turbo affected packages', () => {
+  const files = {
+    'packages/collab/src/foo.ts': 'export const a = 1;\n',
+    'packages/diff/test/bar.test.ts': 'export const b = 2;\n',
+    '.changeset/combined.md': '---\n"@ifc-lite/collab": patch\n---\n\nfix\n',
+  };
+  runPreflight(files, true);
+
+  // If turbo fails to report one of the mapped package dirs as affected, --shadow-run must refuse.
+  const missing = runShadowWithStubPnpm(files, {
+    allPackages: ['@ifc-lite/collab', '@ifc-lite/diff'],
+    affectedPackages: ['//', '@ifc-lite/collab'],
+  });
+  assert.notEqual(missing.status, 0);
+  assert.match(missing.stderr, /Turbo did not resolve a changed workspace package: diff/);
+
+  // When both are affected, both are selected.
+  const ok = runShadowWithStubPnpm(files, {
+    allPackages: ['@ifc-lite/collab', '@ifc-lite/diff'],
+    affectedPackages: ['//', '@ifc-lite/collab', '@ifc-lite/diff'],
+  });
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.match(ok.stdout, /Selected: 2\/2 package test tasks/);
+  assert.match(ok.stdout, /- `@ifc-lite\/collab`/);
+  assert.match(ok.stdout, /- `@ifc-lite\/diff`/);
+});
+
+test('shadow preflight declines .changeset/<name>.md alone (no mapped package paths)', () => {
+  const pre = runPreflight({
+    '.changeset/bar.md': '---\n"@ifc-lite/collab": patch\n---\n\nnotes\n',
+  }, false);
+  assert.match(pre.stdout, /Package Node shadow declined: no mapped package paths/);
+});
+
+test('shadow preflight declines non-changeset files under .changeset/ as unmapped', () => {
+  const configAlone = runPreflight({ '.changeset/config.json': '{}\n' }, false);
+  assert.match(configAlone.stdout, /unmapped paths:/);
+  assert.ok(configAlone.stdout.includes('.changeset/config.json'));
+
+  for (const relPath of [
+    '.changeset/config.json',
+    '.changeset/changelog-resilient.cjs',
+    '.changeset/README.md',
+    '.changeset/AGENTS.md',
+    '.changeset/pre/bar.md',
+    '.changeset/.hidden.md',
+  ]) {
+    const pre = runPreflight({
+      'packages/collab/src/foo.ts': 'export const foo = 1;\n',
+      [relPath]: 'changed\n',
+    }, false);
+    assert.match(pre.stdout, /unmapped paths:/, `${relPath} must report unmapped paths`);
+    assert.ok(pre.stdout.includes(relPath), `${relPath} must be named in decline output`);
+  }
+});
+
+test('shadow preflight still declines package manifests, tsconfigs, apps, rust, scripts, docs, workflows, and root files', () => {
+  const unmappedCases = [
+    'packages/collab/package.json',
+    'packages/collab/tsconfig.json',
+    'packages/collab/tsconfig.build.json',
+    'packages/collab/tsconfig.test.json',
+    'packages/collab/vitest.config.ts',
+    'apps/viewer/src/shadow-fixture.tsx',
+    'rust/core/src/shadow-fixture.rs',
+    'scripts/shadow-fixture.mjs',
+    'docs/guide/shadow-fixture.md',
+    '.github/workflows/shadow-fixture.yml',
+    'package.json',
+    'pnpm-lock.yaml',
+  ];
+  for (const relPath of unmappedCases) {
+    const pre = runPreflight({
+      'packages/collab/src/foo.ts': 'export const foo = 1;\n',
+      [relPath]: 'changed\n',
+    }, false);
+    assert.match(pre.stdout, /unmapped paths:/, `${relPath} must report unmapped paths`);
+    assert.ok(pre.stdout.includes(relPath), `${relPath} must be named in decline output`);
+  }
 });

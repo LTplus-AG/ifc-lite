@@ -17,21 +17,31 @@
 //!   2. Drain that corpus. Decode/parse/extrude are now OUT of the timed path.
 //!   3. Replay the corpus through the production CSG path (`ClippingProcessor`)
 //!      under scoped rayon pools of 1, 2, 4, 8, … threads.
-//!   4. Report wall time, speedup, efficiency, and verify byte-identical output
-//!      work across thread counts (the kernel is order-independent).
+//!   4. Report wall time, speedup, efficiency, and check that every thread
+//!      count produces the same total output triangle-index count (the kernel
+//!      is order-independent). A mismatch exits 1 after the table.
 //!
 //! Run:
-//!   cargo run --release -p ifc-lite-processing \
+//!   cargo run --profile profiling -p ifc-lite-processing \
 //!     --example csg_scaling_bench --features csg-capture \
 //!     -- tests/models/ara3d/C20-Institute-Var-2.ifc
-//!   (or set CSG_BENCH_FIXTURE / CSG_BENCH_ITERS)
+//!   (or set CSG_BENCH_FIXTURE / CSG_BENCH_ITERS, a positive integer)
+//! `profiling` keeps `panic = "unwind"`, so the pipeline's per-element panic
+//! isolation still fires during capture; `release` aborts on the first panic.
+//! An unreadable fixture or a model with no void cuts exits 1.
 
 use ifc_lite_geometry::csg::ClippingProcessor;
 use ifc_lite_geometry::csg_capture::{drain, CapturedCsgJob};
 use ifc_lite_geometry::mesh::Mesh;
 use ifc_lite_processing::process_geometry;
 use rayon::prelude::*;
+use std::process::ExitCode;
 use std::time::Instant;
+
+#[path = "csg_scaling_bench/sweep.rs"]
+mod sweep;
+
+use sweep::{iterations, speedup};
 
 /// Replay ONE captured job through the production CSG path. Returns the output
 /// triangle-index count — a deterministic fingerprint of the work performed.
@@ -52,19 +62,27 @@ fn run_pool(jobs: &[CapturedCsgJob], threads: usize) -> (u128, usize) {
     (t.elapsed().as_micros(), fingerprint)
 }
 
-fn main() {
+fn main() -> ExitCode {
     let fixture = std::env::args()
         .nth(1)
         .or_else(|| std::env::var("CSG_BENCH_FIXTURE").ok())
         .unwrap_or_else(|| "tests/models/ara3d/C20-Institute-Var-2.ifc".to_string());
-    let iters: usize = std::env::var("CSG_BENCH_ITERS").ok().and_then(|s| s.parse().ok()).unwrap_or(4);
+    let iters = match iterations(std::env::var("CSG_BENCH_ITERS").ok().as_deref()) {
+        Ok(iters) => iters,
+        Err(message) => {
+            eprintln!("{message}");
+            return ExitCode::from(2);
+        }
+    };
 
-    let content = match std::fs::read_to_string(&fixture) {
+    // Bytes, not a String: IFC files are not always UTF-8 (Latin-1 strings
+    // from older exporters), and the pipeline reads raw bytes.
+    let content = match std::fs::read(&fixture) {
         Ok(c) => c,
         Err(e) => {
-            eprintln!("skip: cannot read fixture {fixture}: {e}");
-            eprintln!("      (run `pnpm fixtures` or pass a path / CSG_BENCH_FIXTURE)");
-            return;
+            eprintln!("cannot read fixture {fixture}: {e}");
+            eprintln!("  (run `pnpm fixtures` or pass a path / CSG_BENCH_FIXTURE)");
+            return ExitCode::FAILURE;
         }
     };
 
@@ -82,8 +100,8 @@ fn main() {
     let jobs = drain();
 
     if jobs.is_empty() {
-        eprintln!("skip: 0 CSG jobs captured — this model has no void cuts. Try a model with openings.");
-        return;
+        eprintln!("0 CSG jobs captured — this model has no void cuts. Try a model with openings.");
+        return ExitCode::FAILURE;
     }
 
     // Corpus stats.
@@ -139,7 +157,8 @@ fn main() {
     println!("\n=== scaling sweep ({iters} timed iters each, reporting MIN wall) ===");
     println!("{:>8} | {:>11} | {:>8} | {:>10} | parity", "threads", "min ms", "speedup", "efficiency");
 
-    let mut serial_ms: Option<f64> = None;
+    let mut serial_us: Option<u128> = None;
+    let mut mismatched = Vec::new();
     for &n in &thread_counts {
         // one untimed warmup at this thread count
         let _ = run_pool(&jobs, n);
@@ -152,14 +171,19 @@ fn main() {
             }
             best = best.min(us);
         }
-        let ms = best as f64 / 1000.0;
         if n == 1 {
-            serial_ms = Some(ms);
+            serial_us = Some(best);
         }
-        let speedup = serial_ms.map(|s| s / ms).unwrap_or(1.0);
-        let eff = speedup / n as f64 * 100.0;
+        if !ok {
+            mismatched.push(n);
+        }
+        let ms = best as f64 / 1000.0;
+        let (speedup, eff) = match speedup(serial_us, best) {
+            Some(x) => (format!("{x:.2}x"), format!("{:.0}%", x / n as f64 * 100.0)),
+            None => ("n/a".to_string(), "n/a".to_string()),
+        };
         println!(
-            "{:>8} | {:>11.1} | {:>7.2}x | {:>9.0}% | {}",
+            "{:>8} | {:>11.1} | {:>8} | {:>10} | {}",
             n, ms, speedup, eff, if ok { "ok" } else { "MISMATCH!" }
         );
     }
@@ -167,6 +191,12 @@ fn main() {
     println!("\nReading: efficiency near 100% at high thread counts ⇒ exact CSG is core-scalable ⇒");
     println!("rung 2 (wasm-threaded build) is worth measuring. Efficiency collapsing toward 1/N ⇒");
     println!("the work is memory/bandwidth-bound even on native ⇒ wasm threading will not help. Gate: >=2x at max threads.");
+    if mismatched.is_empty() {
+        ExitCode::SUCCESS
+    } else {
+        eprintln!("output triangle-index count differed from the serial pass at {mismatched:?} threads");
+        ExitCode::FAILURE
+    }
 }
 
 fn mesh_bytes(m: &Mesh) -> usize {

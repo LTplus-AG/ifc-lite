@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "perf_probe paired the last iteration result fingerprint with the fastest iteration stats. (#14048)",
+  "key": "rust/processing/examples/perf_probe/probe.rs",
+  "mutation": "tests/evidence/b229-perf-probe-kept-fingerprint/behaviour.oracle.patch",
+  "test": "rust/processing/tests/perf_probe_measurement.rs"
+}

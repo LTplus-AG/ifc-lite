@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "csg_scaling_bench divided by a zero wall time. (#14048)",
+  "key": "rust/processing/examples/csg_scaling_bench/sweep.rs",
+  "mutation": "tests/evidence/b229-csg-bench-zero-wall/behaviour.oracle.patch",
+  "test": "rust/processing/tests/csg_scaling_bench_sweep.rs"
+}

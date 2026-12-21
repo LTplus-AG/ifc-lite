@@ -65,7 +65,7 @@ on:
         default: false
 
 # Every push gets its own route slot. Only an admitted stable publish job
-# can consume stable writer capacity. Recovery keeps a workflow-level lock
+# can consume stable writer capacity. Recovery shares that lock at workflow level
 # through review, execution, verification and tags. Nightly retains its
 # separate lock and only writes the nightly tag. Older runs retain the YAML
 # from their source commit and must be reconciled separately at cutover.
@@ -213,12 +213,11 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
-      - name: Require the protected approval and live main hold
+      - name: Verify the approved run, controller and frozen candidate
         env:
           GH_TOKEN: ${{ github.token }}
           RECOVERY_TARGET: ${{ vars.RECOVERY_TARGET }}
           RECOVERY_APPROVAL: ${{ secrets.RECOVERY_APPROVAL }}
-          RECOVERY_HOLD: ${{ secrets.RECOVERY_HOLD }}
         run: node "$RECOVERY_CONTROLLER/scripts/release-recovery.mjs" check
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
@@ -233,7 +232,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RECOVERY_TARGET: ${{ vars.RECOVERY_TARGET }}
           RECOVERY_APPROVAL: ${{ secrets.RECOVERY_APPROVAL }}
-          RECOVERY_HOLD: ${{ secrets.RECOVERY_HOLD }}
           RECOVERY_EIGHT: ${{ vars.RECOVERY_EIGHT }}
           NPM_CONFIG_PROVENANCE: 'true'
         run: node "$RECOVERY_CONTROLLER/scripts/release-recovery.mjs" npm
@@ -264,7 +262,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RECOVERY_TARGET: ${{ vars.RECOVERY_TARGET }}
           RECOVERY_APPROVAL: ${{ secrets.RECOVERY_APPROVAL }}
-          RECOVERY_HOLD: ${{ secrets.RECOVERY_HOLD }}
           RECOVERY_EIGHT: ${{ vars.RECOVERY_EIGHT }}
           CARGO_REGISTRY_TOKEN: ${{ steps.crates-auth.outputs.token }}
           CRATES_TOKEN_MINTED_AT_MS: ${{ steps.minted.outputs.time }}
@@ -319,7 +316,6 @@ jobs:
           RELEASE_PAT: ${{ secrets.RELEASE_PAT }}
           RECOVERY_TARGET: ${{ vars.RECOVERY_TARGET }}
           RECOVERY_APPROVAL: ${{ secrets.RECOVERY_APPROVAL }}
-          RECOVERY_HOLD: ${{ secrets.RECOVERY_HOLD }}
           RECOVERY_EIGHT: ${{ vars.RECOVERY_EIGHT }}
         run: node "$RECOVERY_CONTROLLER/scripts/release-recovery.mjs" tags
 
@@ -426,7 +422,7 @@ jobs:
     name: Release
     if: github.event_name == 'push' && needs.route.outputs.mode == 'ordinary'
     concurrency:
-      group: Release-stable-publish
+      group: Release-protected-recovery
       queue: max
     runs-on: ubuntu-latest
     # This job holds a live crates.io token. Bound the whole publish attempt;
@@ -666,8 +662,8 @@ jobs:
           echo "sb_version=${SB_VERSION}" >> "$GITHUB_OUTPUT"
           ROOT_PKG=$(node -e '
             const fs = require("fs");
-            const paths = fs.readdirSync("packages").filter(d => fs.existsSync(`packages/${d}/package.json`));
-            const hit = paths.map(d => JSON.parse(fs.readFileSync(`packages/${d}/package.json`, "utf8")))
+            const paths = fs.readdirSync("packages").filter(d => fs.existsSync("packages/" + d + "/package.json"));
+            const hit = paths.map(d => JSON.parse(fs.readFileSync("packages/" + d + "/package.json", "utf8")))
               .find(p => p.private !== true && p.version === process.env.VERSION);
             process.stdout.write(hit ? hit.name : "");
           ')
@@ -689,7 +685,7 @@ jobs:
         id: get-version
         if: ${{ !cancelled() && (steps.release-gate.outputs.run_root == 'true' || steps.release-gate.outputs.run_server == 'true') }}
         run: |
-          echo "version=${VERSION}" >> $GITHUB_OUTPUT
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
         env:
           VERSION: ${{ steps.release-gate.outputs.version }}
 

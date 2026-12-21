@@ -125,10 +125,10 @@ function fixture(t) {
 
 // Exercise the real release-all entry point, including its spawned arguments.
 // The isolated PATH supplies only local command doubles and system tar.
-function writer(s, registryPlan, rejection) {
+function writer(s, registryPlan, rejection, args = []) {
   const { root, dir } = s;
   mkdirSync(join(root, 'scripts/lib'), { recursive: true });
-  for (const file of ['release-all', 'release-param-runtime', 'lib/is-main-entry', 'lib/npm-publish-result']) {
+  for (const file of ['release-all', 'release-param-runtime', 'lib/is-main-entry', 'lib/npm-publish-result', 'lib/release-recovery-fence']) {
     copyFileSync('scripts/' + file + '.mjs', join(root, 'scripts', file + '.mjs'));
   }
   write(join(root, 'registry.json'), registryPlan);
@@ -148,7 +148,7 @@ if [ "$3" = publish ]; then
 fi
 `, { mode: 0o755 });
   write(join(root, 'withdrawn.json'), { version: 1, plan: [others, [manual]] });
-  const invoke = () => execFileSync(process.execPath, ['scripts/release-all.mjs'], {
+  const invoke = () => execFileSync(process.execPath, ['scripts/release-all.mjs', ...args], {
     cwd: root, stdio: 'pipe', env: { ...s.env, PARAM_RUNTIME_DIR: dir, PATH: root + ':/usr/bin:/bin' },
   });
   if (rejection) assert.throws(invoke, rejection);
@@ -268,6 +268,15 @@ test('#13830 an unchanged push on the guarded train skips publication, stale app
   delete s.env.VERSION_CHANGED;
   assert.throws(s.execute);
   assert.deepEqual(s.writes, []);
+});
+
+test('#13830 neither stable writer can bypass the recovery fence', t => {
+  const s = fixture(t);
+  mkdirSync(join(s.root, 'scripts/lib'), { recursive: true });
+  write(join(s.root, 'scripts/lib/param-recovery-train.json'), { root: '17.1.0' });
+  for (const flag of ['--stable-npm', '--stable-crates']) {
+    assert.deepEqual(writer(s, full, /recovery fence holds main/, [flag]), []);
+  }
 });
 
 test('#13830 ordinary releases still run the standard npm and crates steps', t => {

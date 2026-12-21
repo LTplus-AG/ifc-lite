@@ -616,7 +616,7 @@ test('#13830: push classification cannot fill protected recovery or stable write
     queue: 'max',
   });
   assert.equal(release.jobs.route.concurrency, undefined);
-  assert.deepEqual(release.jobs.release.concurrency, { group: 'Release-stable-publish', queue: 'max' });
+  assert.deepEqual(release.jobs.release.concurrency, { group: 'Release-protected-recovery', queue: 'max' });
   assert.equal(release.jobs['recovery-execute'].concurrency, undefined);
   assert.equal(release.jobs['recovery-tags'].concurrency, undefined);
 });

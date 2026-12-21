@@ -33,11 +33,16 @@ import { writeFileSync } from 'fs';
 import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
 import { buildPublishResult } from './lib/npm-publish-result.mjs';
+import { recoveryFence } from './lib/release-recovery-fence.mjs';
 import { npmPublishArgs } from './release-param-runtime.mjs';
 
 const rootDir = join(dirname(fileURLToPath(import.meta.url)), '..');
 // A rejected continuation must stop both registries before either step runs.
 const mode = process.argv[2];
+if (mode === '--stable-crates' || mode === '--stable-npm') {
+  const reason = recoveryFence(rootDir);
+  if (reason) throw new Error(reason);
+}
 const npmArgs = mode === '--stable-crates'
   ? null
   : mode === '--stable-npm'

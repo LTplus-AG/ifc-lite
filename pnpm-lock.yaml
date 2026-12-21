@@ -2198,8 +2198,8 @@ importers:
   packages/lca:
     dependencies:
       '@ifc-lite/ai':
-        specifier: workspace:^
-        version: link:../ai
+        specifier: 0.2.4
+        version: 0.2.4
     devDependencies:
       '@mergifyio/vitest':
         specifier: ^2026.11.8
@@ -3881,17 +3881,32 @@ packages:
   '@iconify/utils@3.1.7':
     resolution: {integrity: sha512-JZHlwdID+dy+lTgbYC8NEC4zeugqeYsc6jewvzb4c58kHauJn+X7rNwQjxz5p2qSjqaEeQoLkCIQ9v/H4PK0/w==}
 
+  '@ifc-lite/ai@0.2.4':
+    resolution: {integrity: sha512-HTJeaLRNfbMwfhKdS4nD3On9B8SLteFaLDvJ09FH1HF4l4FyWPtcSt5PsbDcDDZEk0Jx/PofDMnZCS7mDS1FMg==}
+
+  '@ifc-lite/codegen@1.21.3':
+    resolution: {integrity: sha512-dTlaVG+jGkIlt6mWzLaOLDMJKfdbv5kgrmYRE14Y70u1z3uA2r5bahKiP+XidVZ4N4PM/v+3vJehIbbS+98dfw==}
+
   '@ifc-lite/data@7.1.0':
     resolution: {integrity: sha512-K1f86EJwrModY9fyUv6txTy86HswnrCrREtRsC/Wc93aKxbO3jtDxOocfX4uH/ikAVlF/Q8N1b/pxo9JESWirw==}
 
   '@ifc-lite/data@7.2.0':
     resolution: {integrity: sha512-S8NmNWpJrgg/koeV7voorl9ASoh8WZl78B0YuFJrdm9y9RW9ZH42zz3NztQNDMOzTh/6DxejzGAfm54Jrlwo6Q==}
 
+  '@ifc-lite/data@7.2.1':
+    resolution: {integrity: sha512-CDsAap96Z3B03haRx/K94InRVA8poMdDFf07EU1xDGnDUDfHCfqG/ER/r/CkXVr/vA9VP0XfbLto21albrCiww==}
+
   '@ifc-lite/encoding@2.4.0':
     resolution: {integrity: sha512-nrwbL4rvjKH7MR+YWVuV+rYj2oGbzW3QM5UfHYPgZWpA1koBDU1kH3mqTeaL//yxYV7cQmx2eKDEP66IyAzjbQ==}
 
   '@ifc-lite/encoding@2.5.0':
     resolution: {integrity: sha512-waKUExOp0bfrWi5sFCFfFxiQR3FqMC0MrFpfOYrj04XKImZ00FyIU4m24TeTjSEEaurlI4m57ylq8utCfZ7qmw==}
+
+  '@ifc-lite/encoding@2.5.1':
+    resolution: {integrity: sha512-JTJlf5hnYK4xIQmtWMHdA6Iywu8LrmzNqM4dFAfKxn0T6PDxuRDlARQPljEMwA+/eclsi6mpdsdXMLgM41M5Xw==}
+
+  '@ifc-lite/export@7.2.0':
+    resolution: {integrity: sha512-ZRnJouUs97bouAp9+ghdqhYIgi5MRnQ7Zg419c/XDsSjVG5uZoi53elsnQlObAsCdW1PSjhEXJCKSsStUuUm5Q==}
 
   '@ifc-lite/geo@0.2.0':
     resolution: {integrity: sha512-SYAueXITWIXcJLqAfeYXvJ+A6HMPgByZt7y/DpZRw1lgOETUfkLFbaYa99vOLLO3VXK2lr31U4RH4ID+SoiiCg==}
@@ -3903,14 +3918,23 @@ packages:
   '@ifc-lite/ifcx@4.7.1':
     resolution: {integrity: sha512-Y8qTn7CeY/6WXrfwGljFZOftieAyRROgdLmXuQB0ouBGq3LyMaGiSC9wYJ5ZzGiSYcLoAP5fhxmlVRRVy8RQ6A==}
 
+  '@ifc-lite/ifcx@4.8.1':
+    resolution: {integrity: sha512-XqVhlk3Qz7GYxJmygQmclBrJYPvAwN7z08fNAi+5+r5X5Jb6QvsbDfAAUe6qRAGh+ZWoOAPN/3VLbyjUWoLKWA==}
+
   '@ifc-lite/load-trace@0.4.0':
     resolution: {integrity: sha512-Y5THw7nMWTzpb/VwDgtYqg4VaR78fvd5qr6UurAEh+PkFgtH4C/KLHyMlRZ5lyrTMLC7X7VYyDhOeva6CO+K/A==}
 
   '@ifc-lite/mutations@4.2.0':
     resolution: {integrity: sha512-CUNWCIZz5B6JYCe9oqDF0wkYfv9+hyx64246h8OjCYjeY4E4N67KNWTspBS1QIG2wtN+qoCbNdPU8Sc/e9Wjlg==}
 
+  '@ifc-lite/mutations@4.2.3':
+    resolution: {integrity: sha512-rNw4Ig57F0u/mjwx+KzubjHnBV6AyNr87Vu3oLbcZIVsFU+/ZHm2TEZg4pq5QI2dtxH/uPr4H2zfEgBMazrJWQ==}
+
   '@ifc-lite/parser@11.2.0':
     resolution: {integrity: sha512-povRPvnCxJWzWypYc3r7cichD6oWls88NkcyOm4FZsQsgvVEaD94ayzPux4xWEU4TmqvBX7GMKrjO2BU5yX5MQ==}
+
+  '@ifc-lite/parser@11.4.3':
+    resolution: {integrity: sha512-jYgtO8xxkpWRvd0H84Nks7kE1EkyEqOSzznETzZUpj5S6oq3qIGa8Xljs5H9rLGoRdiUvO1iwIXMtT4W6zBy3Q==}
 
   '@ifc-lite/pointcloud@0.16.0':
     resolution: {integrity: sha512-fkOQ2YJWqbb71XHe2/hYeNNfQx6rzwlHn6323j9nCTpjqHcWPNCK5ZzVWRlKvS4cBFM0Lb/DPUoeUcoZXaoSVQ==}
@@ -9637,6 +9661,16 @@ snapshots:
       '@iconify/types': 2.0.0
       import-meta-resolve: 4.2.0
 
+  '@ifc-lite/ai@0.2.4':
+    dependencies:
+      '@ifc-lite/export': 7.2.0
+      '@noble/hashes': 2.4.0
+
+  '@ifc-lite/codegen@1.21.3':
+    dependencies:
+      '@ifc-lite/data': 7.2.1
+      commander: 15.1.0
+
   '@ifc-lite/data@7.1.0':
     dependencies:
       '@ifc-lite/encoding': 2.4.0
@@ -9645,9 +9679,28 @@ snapshots:
     dependencies:
       '@ifc-lite/encoding': 2.5.0
 
+  '@ifc-lite/data@7.2.1':
+    dependencies:
+      '@ifc-lite/encoding': 2.5.1
+
   '@ifc-lite/encoding@2.4.0': {}
 
   '@ifc-lite/encoding@2.5.0': {}
+
+  '@ifc-lite/encoding@2.5.1': {}
+
+  '@ifc-lite/export@7.2.0':
+    dependencies:
+      '@ifc-lite/codegen': 1.21.3
+      '@ifc-lite/data': 7.2.0
+      '@ifc-lite/encoding': 2.5.0
+      '@ifc-lite/geometry': 10.1.0
+      '@ifc-lite/ifcx': 4.8.1
+      '@ifc-lite/mutations': 4.2.3
+      '@ifc-lite/parser': 11.4.3
+      apache-arrow: 21.2.0
+      fflate: 0.8.3
+      parquet-wasm: 0.9.0
 
   '@ifc-lite/geo@0.2.0':
     dependencies:
@@ -9672,11 +9725,24 @@ snapshots:
       '@ifc-lite/pointcloud': 0.16.0
       '@noble/hashes': 2.4.0
 
+  '@ifc-lite/ifcx@4.8.1':
+    dependencies:
+      '@ifc-lite/data': 7.2.0
+      '@ifc-lite/mutations': 4.2.3
+      '@ifc-lite/pointcloud': 0.16.0
+      '@noble/hashes': 2.4.0
+
   '@ifc-lite/load-trace@0.4.0': {}
 
   '@ifc-lite/mutations@4.2.0':
     dependencies:
       '@ifc-lite/data': 7.1.0
+      '@ifc-lite/regex-guard': 0.3.0
+      '@noble/hashes': 2.4.0
+
+  '@ifc-lite/mutations@4.2.3':
+    dependencies:
+      '@ifc-lite/data': 7.2.0
       '@ifc-lite/regex-guard': 0.3.0
       '@noble/hashes': 2.4.0
 
@@ -9687,6 +9753,18 @@ snapshots:
       '@ifc-lite/ifcx': 4.7.1
       '@ifc-lite/load-trace': 0.4.0
       '@ifc-lite/wasm': 14.1.1
+      '@ifc-lite/wasm-lifecycle': 0.3.0
+      decimal.js: 10.6.0
+      fflate: 0.8.3
+      jszip: 3.10.2
+
+  '@ifc-lite/parser@11.4.3':
+    dependencies:
+      '@ifc-lite/data': 7.2.0
+      '@ifc-lite/encoding': 2.5.0
+      '@ifc-lite/ifcx': 4.8.1
+      '@ifc-lite/load-trace': 0.4.0
+      '@ifc-lite/wasm': 16.0.0
       '@ifc-lite/wasm-lifecycle': 0.3.0
       decimal.js: 10.6.0
       fflate: 0.8.3

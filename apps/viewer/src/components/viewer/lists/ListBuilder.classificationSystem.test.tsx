@@ -53,11 +53,11 @@ function exactButton(root: ParentNode, text: string): HTMLButtonElement {
   return btn;
 }
 
-/** A scope chip reads its class label followed by the element count ("Wall3"). */
-function scopeChip(root: ParentNode, label: string): HTMLButtonElement {
-  const btn = Array.from(root.querySelectorAll('button[aria-pressed]'))
-    .find((b) => new RegExp(`^${label}\\d`).test(b.textContent?.trim() ?? ''));
-  assert.ok(btn instanceof window.HTMLButtonElement, `Expected a scope chip for "${label}"`);
+/** A scope chip reads its class-group label then the element count: "Walls" (scope-types.ts) + "3". */
+function scopeChip(root: ParentNode, label: string, count: number): HTMLButtonElement {
+  const text = `${label}${count}`;
+  const btn = Array.from(root.querySelectorAll<HTMLButtonElement>('button[aria-pressed]')).find((b) => b.textContent?.trim() === text);
+  assert.ok(btn, `Expected the scope chip "${text}"`);
   return btn;
 }
 
@@ -81,7 +81,7 @@ describe('Lists classification system (#14403)', () => {
     const ui = render(<ListBuilder providers={[provider]} stores={[store]} initial={null}
       onSave={(def) => { saved = def; }} onCancel={() => {}} onExecute={() => {}} />);
 
-    click(scopeChip(ui, 'Wall'));
+    click(scopeChip(ui, 'Walls', 3));
     click(exactButton(ui, 'Name'));
     click(exactButton(ui, 'Classification'));
     click(exactButton(ui, 'Classification: Uniclass 2015'));

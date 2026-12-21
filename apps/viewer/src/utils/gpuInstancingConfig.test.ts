@@ -21,26 +21,25 @@ afterEach(() => {
 });
 
 describe('GPU-driven instancing config', () => {
-  it('is off with no flag set and leaves the renderer untouched', () => {
-    assert.equal(isGpuInstancingEnabled(), false);
-    const calls: [boolean, number | undefined][] = [];
-    assert.equal(configureGpuInstancing({ setGpuInstancing: (on, minOccurrences) => { calls.push([on, minOccurrences]); return true; } }), false);
-    assert.deepEqual(calls, []);
-  });
-
-  it('turns on from the URL param or the global', () => {
-    setSearch('?perf.gpuInstancing=1');
+  it('is on by default above the 16,384-occurrence threshold and configures the renderer', () => {
     assert.equal(isGpuInstancingEnabled(), true);
     const calls: [boolean, number | undefined][] = [];
     assert.equal(configureGpuInstancing({ setGpuInstancing: (on, minOccurrences) => { calls.push([on, minOccurrences]); return true; } }), true);
     assert.deepEqual(calls, [[true, 16_384]]);
+  });
+
+  it('turns off from the URL param or the global kill switch', () => {
+    setSearch('?perf.gpuInstancing=0');
+    assert.equal(isGpuInstancingEnabled(), false);
+    const calls: [boolean, number | undefined][] = [];
+    assert.equal(configureGpuInstancing({ setGpuInstancing: (on, minOccurrences) => { calls.push([on, minOccurrences]); return true; } }), false);
+    assert.deepEqual(calls, []);
     Reflect.deleteProperty(globalThis, 'location');
-    g.__IFC_LITE_GPU_INSTANCING = true;
-    assert.equal(isGpuInstancingEnabled(), true);
+    g.__IFC_LITE_GPU_INSTANCING = 0;
+    assert.equal(isGpuInstancingEnabled(), false);
   });
 
   it('reports a refused switch as off', () => {
-    setSearch('?perf.gpuInstancing=1');
     assert.equal(configureGpuInstancing({ setGpuInstancing: () => false }), false);
   });
 

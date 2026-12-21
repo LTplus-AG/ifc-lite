@@ -65,7 +65,8 @@ export function buildHelp(version: string): string {
               [--geometry] [--split-merge] [--successors]  Wasm mesh pass: world geometry hashes/boxes/volumes; split/merge + successor claims
               [--lineage-out F] [--lineage-in F] [--accept F] [--key-from Tag|Pset.Prop]  Lineage for rekeying external data; authored key
     rekey     <table.csv|json> --lineage F --out F  Carry a table keyed on old element keys across a revision
-    validate  <file.ifc>                          Structural validation checks
+    validate  <file.ifc> [--express] [--json]     Structural validation checks (--express: IFC EXPRESS schema rules)
+              [--express]                         Run @ifc-lite/validate EXPRESS checks (WHERE, UNIQUE, INVERSE, global, header, duplicate IDs; exit 0 valid / 1 invalid / 2 unsupported, not-evaluated or error)
     bsdd      <class|search|psets|qsets> <arg>     buildingSMART Data Dictionary lookup
     stats     <file.ifc>                          Model KPIs and health check (areas m2, volumes m3, in SI; unreadable units left out)
     lca       <file.ifc> [--json|--csv|--format table|json|csv]  Life cycle assessment (GWP, UBP, primary energy) via KBOB from lcadata.ch
@@ -183,6 +184,7 @@ export function buildHelp(version: string): string {
     ifc-lite diff model-v1.ifc model-v2.ifc --key-from Pset_Asset.AssetId --lineage-out lineage.json
     ifc-lite rekey costs.csv --lineage lineage.json --key-column GlobalId --out costs-v2.csv
     ifc-lite validate model.ifc --json
+    ifc-lite validate model.ifc --express --json
     ifc-lite lca model.ifc
     ifc-lite lca model.ifc --json
     ifc-lite lca model.ifc --csv --out lca.csv

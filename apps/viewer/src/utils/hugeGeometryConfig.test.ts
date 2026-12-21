@@ -22,13 +22,13 @@ afterEach(() => {
 });
 
 describe('huge-geometry umbrella', () => {
-  it('is off with no flag set and leaves arenas, HLOD and GPU instancing off', () => {
+  it('is off with no flag set and leaves arenas and HLOD off while adaptive GPU instancing is on', () => {
     assert.equal(isHugeGeometryEnabled(), false);
     assert.deepEqual([getDrawStreamConfig().arena, getDrawStreamConfig().hlod], [false, false]);
-    assert.equal(isGpuInstancingEnabled(), false);
+    assert.equal(isGpuInstancingEnabled(), true);
   });
 
-  it('turns on the stream\'s arenas and HLOD and GPU instancing, not the frame budget', () => {
+  it('turns on the stream\'s arenas and HLOD and keeps GPU instancing on, not the frame budget', () => {
     setSearch('?perf.huge=1');
     const config = getDrawStreamConfig();
     assert.deepEqual(config, { ...HUGE_GEOMETRY_DRAW_STREAM });
@@ -48,21 +48,18 @@ describe('huge-geometry umbrella', () => {
 describe('kill switch for GPU instancing under the umbrella', () => {
   const posthog = (values: Record<string, unknown>) => (key: string) => values[key];
 
-  it('keeps the path off by default even when the retained PostHog binding has a value', () => {
-    assert.equal(isGpuInstancingEnabled(posthog({ 'perf-gpu-instancing': true })), false);
+  it('keeps adaptive GPU instancing on by default regardless of the retained PostHog binding', () => {
+    assert.equal(isGpuInstancingEnabled(posthog({ 'perf-gpu-instancing': true })), true);
+    assert.equal(isGpuInstancingEnabled(posthog({ 'perf-gpu-instancing': false })), true);
+    assert.equal(isGpuInstancingEnabled(posthog({})), true);
   });
 
-  it('keeps the path off when the retained PostHog binding is false or unset', () => {
-    assert.equal(isGpuInstancingEnabled(posthog({ 'perf-gpu-instancing': false })), false);
-    assert.equal(isGpuInstancingEnabled(posthog({})), false);
-  });
-
-  it('lets the umbrella turn on the path', () => {
+  it('lets the umbrella keep the path on', () => {
     setSearch('?perf.huge=1');
     assert.equal(isGpuInstancingEnabled(posthog({ 'perf-gpu-instancing': false })), true);
   });
 
-  it('lets an explicit flag beat the ramp', () => {
+  it('lets an explicit kill-switch flag disable the path', () => {
     setSearch('?perf.gpuInstancing=0');
     assert.equal(isGpuInstancingEnabled(posthog({ 'perf-gpu-instancing': true })), false);
   });
@@ -78,32 +75,31 @@ describe('telemetry arms report what the renderer applied', () => {
     assert.equal(activePerfFlags().gpuInstancing, undefined);
   });
 
-  it('reports the umbrella-applied paths as on (no PostHog re-read)', () => {
-    setSearch('?perf.huge=1');
+  it('reports non-default umbrella and kill-switch paths', () => {
+    setSearch('?perf.huge=1&perf.gpuInstancing=0');
     console.log = () => {};
     try { configureDrawStream(renderer); configureGpuInstancing(renderer); } finally { console.log = log; }
     const arms = activePerfFlags();
-    assert.deepEqual([arms.gpuInstancing, arms.hugeGeometry], ['true', 'true']);
+    assert.deepEqual([arms.gpuInstancing, arms.hugeGeometry], ['false', 'true']);
     assert.equal('drawStream' in arms, false, 'the always-on stream has no arm');
   });
 
-  it('reports a refused switch as off', () => {
-    setSearch('?perf.gpuInstancing=1');
+  it('reports a refused switch as false (non-default)', () => {
     configureGpuInstancing({ setGpuInstancing: () => false });
-    assert.equal(activePerfFlags().gpuInstancing, undefined);
+    assert.equal(activePerfFlags().gpuInstancing, 'false');
   });
 
   it('forgets a torn-down renderer\'s paths, so a dead session\'s arm is not reported', () => {
-    setSearch('?perf.huge=1');
+    setSearch('?perf.gpuInstancing=0');
     console.log = () => {};
     try { configureDrawStream(renderer); configureGpuInstancing(renderer); } finally { console.log = log; }
     setSearch('');
-    assert.equal(activePerfFlags().gpuInstancing, 'true', 'still the applied value while the renderer lives');
+    assert.equal(activePerfFlags().gpuInstancing, 'false', 'still the applied value while the renderer lives');
     forgetAppliedRenderPaths(); // Viewport teardown
     assert.equal(activePerfFlags().gpuInstancing, undefined);
   });
 
-  it('keeps the umbrella for an unrecognised explicit value', () => {
+  it('keeps the default on for an unrecognised explicit value', () => {
     setSearch('?perf.huge=1&perf.gpuInstancing=maybe');
     assert.equal(isGpuInstancingEnabled(), true);
   });

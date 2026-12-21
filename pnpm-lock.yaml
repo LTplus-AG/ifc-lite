@@ -253,8 +253,8 @@ importers:
   apps/viewer:
     dependencies:
       '@3dconnexion/3dconnexionjs':
-        specifier: ^0.8.1
-        version: 0.8.1
+        specifier: ^0.9.0
+        version: 0.9.0
       '@a2ui/react':
         specifier: 0.17.1
         version: 0.17.1(patch_hash=d7cc692ee039af5bac7909b08db83e4864f36f38444c01f4cd17bfd7aad96eea)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(zod@4.6.7)
@@ -1419,6 +1419,9 @@ importers:
       '@ifc-lite/tiles3d':
         specifier: workspace:^
         version: link:../tiles3d
+      '@ifc-lite/validate':
+        specifier: workspace:^
+        version: link:../validate
       '@ifc-lite/viewer-core':
         specifier: workspace:^
         version: link:../viewer
@@ -3271,8 +3274,8 @@ importers:
 
 packages:
 
-  '@3dconnexion/3dconnexionjs@0.8.1':
-    resolution: {integrity: sha512-cQ3eCbIH9u1V9sFA+y+2ZmQzYddMC5oSOUKkWqETqfFFbFXtsesazTZ92tkWxJVndhMTumkGvMW7IyWJ1op59g==}
+  '@3dconnexion/3dconnexionjs@0.9.0':
+    resolution: {integrity: sha512-ELvc+hY9IvRyoz3tXiq3pvgjQfPcYq3GosUHWFtwER4KiYu6EJaNY3k3dnjLIFyb6JCL/CtFLryAGhkBi4HPdg==}
 
   '@75lb/deep-merge@1.1.2':
     resolution: {integrity: sha512-08K9ou5VNbheZFxM5tDWoqjA3ImC50DiuuJ2tj1yEPRfkp8lLLg6XAaJ4On+a0yAXor/8ay5gHnAIshRM44Kpw==}
@@ -8878,7 +8881,7 @@ packages:
 
 snapshots:
 
-  '@3dconnexion/3dconnexionjs@0.8.1': {}
+  '@3dconnexion/3dconnexionjs@0.9.0': {}
 
   '@75lb/deep-merge@1.1.2':
     dependencies:

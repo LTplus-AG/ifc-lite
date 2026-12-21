@@ -127,7 +127,7 @@ Reports the CLI runtime, resolved versions of its declared first-party dependenc
 - `props` - all properties for a single entity (`--id N`)
 - `export` - export to `csv`, `json`, `ifc`, `obj`, `gltf`, `glb`, `jsonld`, `ifcx`, `usd`, `3dm`, `step`, `hbjson`, `dfjson`, `cityjson`, `cityjsonseq`, or `geoparquet`
 - `ids` - validate a model against buildingSMART IDS rules; `ids audit|lint|fmt|diff|explain` check, format, compare and explain IDS files
-- `validate` - structural validation checks
+- `validate` - structural validation checks; add `--express` for IFC EXPRESS schema validation via `@ifc-lite/validate`
 - `check` - run a `.rules.json` information-validation rule set (same engine as the viewer)
 - `stats` - auto-calculated model KPIs and health check
 - `lca` - life cycle assessment (GWP, UBP, primary energy) against KBOB data fetched from lcadata.ch and cached (`--dataset` for offline use, `--json`, `--csv`, `--mass-range`, `--assign`, `--min-score`, `--out`); automatic KBOB matches are marked `auto` with their score

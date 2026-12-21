@@ -24,9 +24,8 @@
  * summary names which half broke, and a half that succeeded is not re-run or
  * rolled back by the other's failure.
  *
- * `scripts/release-crates.mjs` skips versions already on crates.io, and
- * `changeset publish` skips versions already on npm, so re-running after a
- * partial failure is safe and picks up only what is missing.
+ * The stable workflow invokes each half separately so it can finish npm
+ * and run the Rust semver check before exchanging the crates.io token.
  */
 
 import { spawn, spawnSync } from 'child_process';
@@ -34,11 +33,21 @@ import { writeFileSync } from 'fs';
 import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
 import { buildPublishResult } from './lib/npm-publish-result.mjs';
+import { recoveryFence } from './lib/release-recovery-fence.mjs';
 import { npmPublishArgs } from './release-param-runtime.mjs';
 
 const rootDir = join(dirname(fileURLToPath(import.meta.url)), '..');
 // A rejected continuation must stop both registries before either step runs.
-const npmArgs = npmPublishArgs({ root: rootDir, env: process.env });
+const mode = process.argv[2];
+if (mode === '--stable-crates' || mode === '--stable-npm') {
+  const reason = recoveryFence(rootDir);
+  if (reason) throw new Error(reason);
+}
+const npmArgs = mode === '--stable-crates'
+  ? null
+  : mode === '--stable-npm'
+    ? ['exec', 'node', 'scripts/release-stable.mjs', 'publish']
+    : npmPublishArgs({ root: rootDir, env: process.env });
 
 /** The two halves, in the order their output reads best. npm first: it is the
  *  primary distribution channel and the one whose log the release action parses
@@ -47,7 +56,7 @@ const STEPS = [
   // `record`: tee this half's output and write what it published/failed to
   // $NPM_PUBLISH_RESULT_FILE, which release.yml hands to verify-npm-publish.js
   // so a failed publish fails the verifier at once (scripts/lib/npm-publish-result.mjs).
-  { name: 'npm', script: npmArgs.join(' '), record: process.env.NPM_PUBLISH_RESULT_FILE || null, parse: true },
+  { name: 'npm', script: npmArgs?.join(' '), record: process.env.NPM_PUBLISH_RESULT_FILE || null, parse: true },
   // `check:rust-semver` (issue #3216) is the crates.io half's precondition, not
   // the release's. The Cargo version is derived from the highest npm package
   // version, so a change that is additive in TypeScript and breaking in Rust
@@ -111,7 +120,8 @@ function runTee(args) {
 const failed = [];
 
 for (const step of STEPS) {
-  if (step.precondition) {
+  if ((mode === '--stable-npm' && !step.parse) || (mode === '--stable-crates' && step.parse)) continue;
+  if (step.precondition && mode !== '--stable-crates') {
     console.log(`\n🔎 release: ${step.name} precondition (pnpm ${step.precondition})`);
     const gate = spawnSync('pnpm', [step.precondition], {
       cwd: rootDir,

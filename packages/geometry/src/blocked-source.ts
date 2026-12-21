@@ -29,7 +29,7 @@ export {
   type SharedSourceBacking,
 };
 
-const MAX_POOLED_BUFFERS = 128;
+const MAX_POOLED_BUFFERS = 256;
 
 /**
  * Random-access `OutOfCoreByteSource` over a shared block-compressed payload

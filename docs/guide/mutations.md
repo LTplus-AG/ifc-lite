@@ -193,6 +193,38 @@ const wallCount = countEffectiveEntityTypes(dataStore, view).get('IFCWALL') ?? 0
 console.log(wallCount);
 ```
 
+### Reacting to writes
+
+`view.getMutationRevision()` advances on every effective write, but a reader that
+only polls it learns nothing until it is asked again. To be told, subscribe. The
+listener runs after each write to that view, including skip-history and remote
+writes that never touch an application store.
+
+```typescript
+import { MutablePropertyView } from '@ifc-lite/mutations';
+
+const view = new MutablePropertyView(null, 'model-1');
+const stop = view.subscribeOverlayChanges(() => {
+  // Read after the write: the listener is told nothing about what changed.
+  console.log('overlay revision', view.getMutationRevision());
+});
+
+view.setAttribute(42, 'Name', 'Renamed');
+stop(); // later writes no longer call the listener
+```
+
+- **Lifetime.** A subscription lives until its `stop()` is called, and belongs to
+  that view instance. A view that is replaced is a different instance: subscribe
+  to the new one.
+- **Synchronous.** The listener runs inside the write, after the revision has
+  advanced. Read what you need, or schedule the work; do not write to the view
+  from it. An atomic commit or an entity restoration calls
+  it only after the restored entities, indexes and overlay edits are in place,
+  and a throwing listener is logged without interrupting the write.
+- **Repeats.** One write calls the listener once. Restoring an earlier state
+  (undo, redo) can call it several times, once per changed entity, so compare
+  `getMutationRevision()` with the value you last handled before doing work.
+
 ### Change Sets
 
 Change sets group related mutations for export and sharing:

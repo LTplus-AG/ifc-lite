@@ -76,15 +76,30 @@ function groupBounds(group: RowGroup): Bounds | null {
   return isBounds(bounds) ? bounds : null;
 }
 
-async function readBoundedBytes(response: Response, maxBytes: number): Promise<Uint8Array<ArrayBuffer>> {
+const BUDGET_ERROR = 'Overture buildings exceed the request or download budget for one site';
+
+interface StreamBudget {
+  remaining(): number;
+  charge(bytes: number): void;
+}
+
+async function readBoundedBytes(
+  response: Response,
+  maxBytes: number,
+  streamBudget?: StreamBudget,
+): Promise<Uint8Array<ArrayBuffer>> {
   const contentLength = response.headers.get('content-length');
-  if (contentLength && /^\d+$/.test(contentLength) && Number(contentLength) > maxBytes) {
-    await response.body?.cancel();
-    throw new Error('Overture buildings exceed the request or download budget for one site');
+  if (contentLength && /^\d+$/.test(contentLength)) {
+    const declared = Number(contentLength);
+    if (declared > maxBytes || (streamBudget && declared > streamBudget.remaining())) {
+      await response.body?.cancel();
+      throw new Error(BUDGET_ERROR);
+    }
   }
   if (!response.body) {
     const buffer = await response.arrayBuffer();
-    if (buffer.byteLength > maxBytes) throw new Error('Overture buildings exceed the request or download budget for one site');
+    if (buffer.byteLength > maxBytes) throw new Error(BUDGET_ERROR);
+    streamBudget?.charge(buffer.byteLength);
     return new Uint8Array(buffer);
   }
   const reader = response.body.getReader();
@@ -95,7 +110,8 @@ async function readBoundedBytes(response: Response, maxBytes: number): Promise<U
       const chunk = await reader.read();
       if (chunk.done) break;
       length += chunk.value.byteLength;
-      if (length > maxBytes) throw new Error('Overture buildings exceed the request or download budget for one site');
+      if (length > maxBytes) throw new Error(BUDGET_ERROR);
+      streamBudget?.charge(chunk.value.byteLength);
       chunks.push(chunk.value);
     }
   } finally {
@@ -119,10 +135,18 @@ function client(options: OvertureFootprintOptions) {
   const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
   const request = options.fetch ?? fetch;
   const usage = { requests: 0, bytes: 0, reserved: 0 };
+  const streamBudget: StreamBudget = {
+    remaining: () => budget.maxBytes - usage.reserved,
+    charge(byteLength: number) {
+      if (byteLength > budget.maxBytes - usage.reserved) throw new Error(BUDGET_ERROR);
+      usage.reserved += byteLength;
+      usage.bytes += byteLength;
+    },
+  };
   const get = async (url: string, range?: string, reserve = 0): Promise<Response> => {
     signal.throwIfAborted();
     if (usage.requests >= budget.maxRequests || reserve > budget.maxBytes - usage.reserved) {
-      throw new Error('Overture buildings exceed the request or download budget for one site');
+      throw new Error(BUDGET_ERROR);
     }
     usage.requests += 1;
     usage.reserved += reserve;
@@ -141,26 +165,26 @@ function client(options: OvertureFootprintOptions) {
     async json(url: string): Promise<Record<string, unknown>> {
       const remaining = budget.maxBytes - usage.reserved;
       const cap = Math.min(MAX_JSON_BYTES, remaining);
-      if (cap <= 0) throw new Error('Overture buildings exceed the request or download budget for one site');
+      if (cap <= 0) throw new Error(BUDGET_ERROR);
       const response = await get(url);
-      const bytes = await readBoundedBytes(response, cap);
-      usage.bytes += bytes.byteLength;
-      usage.reserved += bytes.byteLength;
+      const bytes = await readBoundedBytes(response, cap, streamBudget);
       const parsed: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Malformed Overture metadata JSON');
       return parsed as Record<string, unknown>;
     },
     /** The last bytes hold the footer; Content-Range also gives the size, so no HEAD is needed. */
     async open(url: string): Promise<AsyncBuffer> {
-      const response = await get(url, `bytes=-${TAIL_BYTES}`, TAIL_BYTES);
+      const remaining = budget.maxBytes - usage.reserved;
+      const tailCap = Math.min(TAIL_BYTES, remaining);
+      if (tailCap <= 0) throw new Error(BUDGET_ERROR);
+      const response = await get(url, `bytes=-${tailCap}`);
       const contentRange = response.headers.get('content-range') ?? '';
       const match = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(contentRange);
       const size = match ? Number(match[3]) : NaN;
       const rangeStart = match ? Number(match[1]) : NaN;
       const rangeEnd = match ? Number(match[2]) : NaN;
       const etag = response.headers.get('etag');
-      const tailBytes = await readBoundedBytes(response, TAIL_BYTES);
-      usage.bytes += tailBytes.byteLength;
+      const tailBytes = await readBoundedBytes(response, tailCap, streamBudget);
       if (!Number.isSafeInteger(size) || size < 1 || size > MAX_PARQUET_SIZE || !etag
         || rangeEnd !== size - 1 || rangeEnd - rangeStart + 1 !== tailBytes.byteLength) {
         throw new Error('Overture file size or identity is not readable');
@@ -299,6 +323,9 @@ export async function readOvertureFootprints(options: OvertureFootprintOptions):
       geometry: [{ type: 'MultiSurface', lod: '0', boundaries: polygons.map(rings => rings.map(ring => ring.map(([x, y]) => vertices.push([x, y, 0]) - 1))) }],
     };
   }
+  if (unreadable > 0) {
+    throw new Error(`Overture returned ${unreadable} ${unreadable === 1 ? 'building' : 'buildings'} with unreadable geometry`);
+  }
   if (!Object.keys(objects).length) throw new Error('Overture lists no buildings in this area');
   const model = options.parseCityJson(new TextEncoder().encode(JSON.stringify({
     type: 'CityJSON', version: '2.0', CityObjects: objects, vertices,
@@ -324,6 +351,5 @@ export async function readOvertureFootprints(options: OvertureFootprintOptions):
   const note = (count: number, code: string, message: string) => { if (count) model.diagnostics.push({ code, object_id: null, message: `${count} ${message}` }); };
   note(flat.size, 'overture-flat-outline-missing', 'buildings have no flat outline; their massing is still complete.');
   note(underground, 'overture-underground-omitted', 'underground buildings were left out.');
-  note(unreadable, 'overture-geometry-unreadable', 'buildings had geometry that could not be read and were left out.');
   return { model, release, transport: { requests: http.usage.requests, bytes: http.usage.bytes } };
 }

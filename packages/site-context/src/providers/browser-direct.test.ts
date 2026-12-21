@@ -351,4 +351,491 @@ describe('Overture browser-direct security & footprint parts', () => {
     expect(part.mesh).not.toBeNull();
     expect(snapshot.layers[0].issues.some(i => i.code === 'context-heights-approximate')).toBe(true);
   });
+
+  function wkbSquare(lon: number, lat: number, size = 0.0002): Uint8Array {
+    const pts: Array<[number, number]> = [
+      [lon, lat], [lon + size, lat], [lon + size, lat + size], [lon, lat + size], [lon, lat],
+    ];
+    const buf = new ArrayBuffer(1 + 4 + 4 + 4 + pts.length * 16);
+    const dv = new DataView(buf);
+    dv.setUint8(0, 1); // little-endian
+    dv.setUint32(1, 3, true); // Polygon
+    dv.setUint32(5, 1, true); // 1 ring
+    dv.setUint32(9, pts.length, true);
+    pts.forEach(([x, y], i) => {
+      dv.setFloat64(13 + i * 16, x, true);
+      dv.setFloat64(13 + i * 16 + 8, y, true);
+    });
+    return new Uint8Array(buf);
+  }
+
+  interface OvertureTestRow {
+    id: string;
+    height?: number | null;
+    min_height?: number | null;
+    num_floors?: number | null;
+    is_underground?: boolean;
+    geometry?: Uint8Array | null;
+    has_parts?: boolean;
+    bbox: { xmin: number; ymin: number; xmax: number; ymax: number };
+  }
+
+  function buildOvertureParquet(rows: OvertureTestRow[], padBytes = 0): Uint8Array {
+    const bytes: number[] = [];
+    const lastField: number[] = [0];
+    const varint = (n: number) => {
+      let v = BigInt(n);
+      while (v >= 0x80n) { bytes.push(Number((v & 0x7fn) | 0x80n)); v >>= 7n; }
+      bytes.push(Number(v));
+    };
+    const zigzag = (n: number) => { const v = BigInt(n); varint(Number((v << 1n) ^ (v >> 63n))); };
+    const field = (id: number, type: number) => {
+      const prev = lastField[lastField.length - 1];
+      const delta = id - prev;
+      if (delta > 0 && delta <= 15) bytes.push((delta << 4) | type);
+      else { bytes.push(type); zigzag(id); }
+      lastField[lastField.length - 1] = id;
+    };
+    const i32 = (id: number, v: number) => { field(id, 5); zigzag(v); };
+    const i64 = (id: number, v: number) => { field(id, 6); zigzag(v); };
+    const bin = (id: number, buf: Uint8Array) => { field(id, 8); varint(buf.length); for (const b of buf) bytes.push(b); };
+    const str = (id: number, s: string) => bin(id, new TextEncoder().encode(s));
+    const struct = (id: number | null, fn: () => void) => {
+      if (id !== null) field(id, 12);
+      lastField.push(0); fn(); bytes.push(0); lastField.pop();
+    };
+    const list = <T,>(id: number, elemType: number, items: T[], fn: (item: T) => void) => {
+      field(id, 9);
+      if (items.length < 15) bytes.push((items.length << 4) | elemType);
+      else { bytes.push(0xf0 | elemType); varint(items.length); }
+      for (const item of items) fn(item);
+    };
+    const concat = (...parts: Uint8Array[]) => {
+      const out = new Uint8Array(parts.reduce((s, p) => s + p.byteLength, 0));
+      let o = 0; for (const p of parts) { out.set(p, o); o += p.byteLength; } return out;
+    };
+    const encodePage = (type: number, values: Array<unknown>): Uint8Array => {
+      const nonNull = values.filter(v => v !== null && v !== undefined);
+      let data: Uint8Array;
+      if (type === 0) {
+        data = new Uint8Array(Math.ceil(nonNull.length / 8));
+        nonNull.forEach((v, i) => { if (v) data[i >> 3] |= 1 << (i & 7); });
+      } else if (type === 1) {
+        data = new Uint8Array(nonNull.length * 4);
+        const dv = new DataView(data.buffer);
+        nonNull.forEach((v, i) => dv.setInt32(i * 4, v as number, true));
+      } else if (type === 5) {
+        data = new Uint8Array(nonNull.length * 8);
+        const dv = new DataView(data.buffer);
+        nonNull.forEach((v, i) => dv.setFloat64(i * 8, v as number, true));
+      } else {
+        const bufs = nonNull.map(v => typeof v === 'string' ? new TextEncoder().encode(v) : v as Uint8Array);
+        data = new Uint8Array(bufs.reduce((s, b) => s + 4 + b.byteLength, 0));
+        const dv = new DataView(data.buffer);
+        let o = 0; for (const b of bufs) { dv.setUint32(o, b.byteLength, true); data.set(b, o + 4); o += 4 + b.byteLength; }
+      }
+      const bits = new Uint8Array(Math.ceil(values.length / 8));
+      values.forEach((v, i) => { if (v !== null && v !== undefined) bits[i >> 3] |= 1 << (i & 7); });
+      const rle = new Uint8Array(1 + bits.length);
+      rle[0] = (Math.ceil(values.length / 8) << 1) | 1;
+      rle.set(bits, 1);
+      const def = new Uint8Array(4 + rle.length);
+      new DataView(def.buffer).setUint32(0, rle.length, true);
+      def.set(rle, 4);
+      const payload = concat(def, data);
+      bytes.length = 0; lastField.length = 1; lastField[0] = 0;
+      struct(null, () => {
+        i32(1, 0); i32(2, payload.byteLength); i32(3, payload.byteLength);
+        struct(5, () => { i32(1, values.length); i32(2, 0); i32(3, 3); i32(4, 3); });
+      });
+      return concat(new Uint8Array(bytes), payload);
+    };
+
+    const magic = new TextEncoder().encode('PAR1');
+    const cols = [
+      { path: ['id'], type: 6, values: rows.map(r => r.id) },
+      { path: ['height'], type: 5, values: rows.map(r => r.height ?? null) },
+      { path: ['min_height'], type: 5, values: rows.map(r => r.min_height ?? null) },
+      { path: ['num_floors'], type: 1, values: rows.map(r => r.num_floors ?? null) },
+      { path: ['is_underground'], type: 0, values: rows.map(r => r.is_underground ?? false) },
+      { path: ['sources'], type: 6, values: rows.map(() => null) },
+      { path: ['geometry'], type: 6, values: rows.map(r => r.geometry ?? null) },
+      { path: ['has_parts'], type: 0, values: rows.map(r => r.has_parts ?? false) },
+      { path: ['bbox', 'xmin'], type: 5, values: rows.map(r => r.bbox.xmin) },
+      { path: ['bbox', 'ymin'], type: 5, values: rows.map(r => r.bbox.ymin) },
+      { path: ['bbox', 'xmax'], type: 5, values: rows.map(r => r.bbox.xmax) },
+      { path: ['bbox', 'ymax'], type: 5, values: rows.map(r => r.bbox.ymax) },
+    ];
+    const parts: Uint8Array[] = [magic];
+    let offset = 4;
+    const chunks: Array<{ col: typeof cols[number]; offset: number; size: number }> = [];
+    for (const col of cols) {
+      const page = encodePage(col.type, col.values);
+      chunks.push({ col, offset, size: page.byteLength });
+      parts.push(page);
+      offset += page.byteLength;
+    }
+    if (padBytes > 0) { parts.push(new Uint8Array(padBytes)); offset += padBytes; }
+    bytes.length = 0; lastField.length = 1; lastField[0] = 0;
+    const schema: Array<{ name: string; type?: number; rep?: number; num_children?: number; converted?: number }> = [
+      { name: 'root', num_children: 9 },
+      { name: 'id', type: 6, rep: 1, converted: 0 },
+      { name: 'height', type: 5, rep: 1 },
+      { name: 'min_height', type: 5, rep: 1 },
+      { name: 'num_floors', type: 1, rep: 1 },
+      { name: 'is_underground', type: 0, rep: 1 },
+      { name: 'sources', type: 6, rep: 1, converted: 0 },
+      { name: 'geometry', type: 6, rep: 1 },
+      { name: 'has_parts', type: 0, rep: 1 },
+      { name: 'bbox', rep: 0, num_children: 4 },
+      { name: 'xmin', type: 5, rep: 1 },
+      { name: 'ymin', type: 5, rep: 1 },
+      { name: 'xmax', type: 5, rep: 1 },
+      { name: 'ymax', type: 5, rep: 1 },
+    ];
+    struct(null, () => {
+      i32(1, 1);
+      list(2, 12, schema, (el) => struct(null, () => {
+        if (el.type !== undefined) i32(1, el.type);
+        if (el.rep !== undefined) i32(3, el.rep);
+        str(4, el.name);
+        if (el.num_children !== undefined) i32(5, el.num_children);
+        if (el.converted !== undefined) i32(6, el.converted);
+      }));
+      i64(3, rows.length);
+      list(4, 12, [chunks], (group) => struct(null, () => {
+        list(1, 12, group, (c) => struct(null, () => {
+          i64(2, c.offset);
+          struct(3, () => {
+            i32(1, c.col.type);
+            list(2, 5, [0], (e) => zigzag(e));
+            list(3, 8, c.col.path, (s) => {
+              const b = new TextEncoder().encode(s);
+              varint(b.length);
+              for (const x of b) bytes.push(x);
+            });
+            i32(4, 0); i64(5, rows.length); i64(6, c.size); i64(7, c.size); i64(9, c.offset);
+          });
+        }));
+        i64(2, group.reduce((s, c) => s + c.size, 0));
+        i64(3, rows.length);
+      }));
+    });
+    const footer = new Uint8Array(bytes);
+    const footLen = new Uint8Array(4);
+    new DataView(footLen.buffer).setUint32(0, footer.byteLength, true);
+    return concat(...parts, footer, footLen, magic);
+  }
+
+  function parseIntermediateCityJson(bytes: Uint8Array): CityModelData {
+    const doc = JSON.parse(new TextDecoder().decode(bytes)) as {
+      version: string;
+      metadata: CityModelData['metadata'];
+      CityObjects: Record<string, {
+        type: string;
+        attributes: CityModelData['features'][number]['attributes'];
+        geometry: Array<{ boundaries: number[][][] }>;
+      }>;
+      vertices: number[][];
+    };
+    const features = Object.entries(doc.CityObjects).map(([id, obj]) => {
+      const ring = obj.geometry[0].boundaries[0][0].map(idx => doc.vertices[idx]);
+      const origin: [number, number, number] = [ring[0][0], ring[0][1], 0];
+      const positions = ring.slice(0, 4).flatMap(([x, y]) => [x - origin[0], y - origin[1], 0]);
+      return {
+        id,
+        object_type: obj.type,
+        parents: [],
+        children: [],
+        attributes: obj.attributes,
+        origin,
+        mesh: {
+          positions,
+          normals: [0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1],
+          indices: [0, 1, 2, 0, 2, 3],
+          parts: [{ name: 'GroundSurface', first_index: 0, index_count: 6, geometry_index: 0, surface_index: 0, boundary_path: [0], lod: '0', semantic: null }],
+        },
+      };
+    });
+    return { version: doc.version, complete: true, diagnostics: [], metadata: doc.metadata, features };
+  }
+
+  function rangeResponse(parquet: Uint8Array, rangeHeader: string, etag = '"pq-1"'): Response {
+    const suffix = /^bytes=-(\d+)$/.exec(rangeHeader);
+    const explicit = /^bytes=(\d+)-(\d+)$/.exec(rangeHeader);
+    let start: number, end: number;
+    if (suffix) {
+      const len = Math.min(Number(suffix[1]), parquet.byteLength);
+      start = parquet.byteLength - len;
+      end = parquet.byteLength - 1;
+    } else if (explicit) {
+      start = Number(explicit[1]);
+      end = Number(explicit[2]);
+    } else {
+      throw new Error(`unexpected Range header: ${rangeHeader}`);
+    }
+    const slice = parquet.slice(start, end + 1);
+    return new Response(slice, {
+      status: 206,
+      headers: {
+        etag,
+        'content-range': `bytes ${start}-${end}/${parquet.byteLength}`,
+        'content-length': String(slice.byteLength),
+      },
+    });
+  }
+
+  function createBarrier(parties: number): () => Promise<void> {
+    let arrived = 0;
+    let release!: () => void;
+    const ready = new Promise<void>(resolve => { release = resolve; });
+    return async () => {
+      arrived += 1;
+      if (arrived >= parties) release();
+      await ready;
+    };
+  }
+
+  it('bounds concurrent JSON reads against the shared byte budget without rejecting valid small concurrent responses', async () => {
+    const release = '2026-12-01.0';
+    const padTo = (obj: Record<string, unknown>, targetBytes: number): Uint8Array<ArrayBuffer> => {
+      const base = JSON.stringify(obj);
+      const extra = Math.max(0, targetBytes - base.length - 12);
+      const text = JSON.stringify({ ...obj, pad: 'x'.repeat(extra) });
+      const encoded = new TextEncoder().encode(text);
+      const out = new Uint8Array(new ArrayBuffer(encoded.byteLength));
+      out.set(encoded);
+      return out;
+    };
+
+    // Over-budget concurrent JSON (64 + 600 + 600 = 1264 > 1024), streamed in chunks without Content-Length.
+    const bothCollectionsInFlight = createBarrier(2);
+    const overBody = padTo({
+      extent: { spatial: { bbox: [[-180, -90, 180, 90], [0, 0, 1, 1]] } },
+      links: [{ rel: 'item', href: `https://stac.overturemaps.org/${release}/buildings/building/part-0.json` }],
+    }, 600);
+    await expect(readOvertureFootprints({
+      bounds: [8.53, 47.37, 8.54, 47.38],
+      budget: { maxBytes: 1024 },
+      parseCityJson: () => { throw new Error('should not parse'); },
+      fetch: async (url) => {
+        if (url.endsWith('/catalog.json')) {
+          return new Response(padTo({ latest: release }, 64), { status: 200 });
+        }
+        if (url.endsWith('/collection.json')) {
+          await bothCollectionsInFlight();
+          const mid = Math.floor(overBody.byteLength / 2);
+          const stream = new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(overBody.slice(0, mid));
+              controller.enqueue(overBody.slice(mid));
+              controller.close();
+            },
+          });
+          return new Response(stream, { status: 200 });
+        }
+        throw new Error(`unexpected ${url}`);
+      },
+    })).rejects.toThrow(/exceed the request or download budget/);
+
+    // Valid small concurrent JSON + Parquet under a tight budget (< MAX_JSON_BYTES and < TAIL_BYTES).
+    const parquet = buildOvertureParquet([
+      { id: 'b-small', height: 10, geometry: wkbSquare(8.535, 47.375), bbox: { xmin: 8.535, ymin: 47.375, xmax: 8.536, ymax: 47.376 } },
+    ]);
+    const validCollectionsInFlight = createBarrier(2);
+    const smallLimit = parquet.byteLength + 1200;
+    const result = await readOvertureFootprints({
+      bounds: [8.53, 47.37, 8.54, 47.38],
+      budget: { maxBytes: smallLimit },
+      parseCityJson: parseIntermediateCityJson,
+      fetch: async (url, init) => {
+        if (url.endsWith('/catalog.json')) return new Response(JSON.stringify({ latest: release }), { status: 200 });
+        if (url.endsWith('/building/collection.json')) {
+          await validCollectionsInFlight();
+          return new Response(JSON.stringify({
+            extent: { spatial: { bbox: [[-180, -90, 180, 90], [8, 47, 9, 48]] } },
+            links: [{ rel: 'item', href: `https://stac.overturemaps.org/${release}/buildings/building/part-0.json` }],
+          }), { status: 200 });
+        }
+        if (url.endsWith('/building_part/collection.json')) {
+          await validCollectionsInFlight();
+          return new Response(JSON.stringify({
+            extent: { spatial: { bbox: [[-180, -90, 180, 90], [0, 0, 1, 1]] } },
+            links: [{ rel: 'item', href: `https://stac.overturemaps.org/${release}/buildings/building_part/part-0.json` }],
+          }), { status: 200 });
+        }
+        if (url.endsWith('/part-0.json')) {
+          return new Response(JSON.stringify({
+            assets: { aws: { href: `https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/${release}/part-0.parquet` } },
+          }), { status: 200 });
+        }
+        if (url.endsWith('.parquet')) {
+          const range = (init?.headers as Record<string, string>)?.Range ?? '';
+          return rangeResponse(parquet, range);
+        }
+        throw new Error(`unexpected ${url}`);
+      },
+    });
+    expect(result.model.features.map(f => f.id)).toEqual(['b-small']);
+    expect(result.transport.bytes).toBeLessThanOrEqual(smallLimit);
+  });
+
+  it('shares the byte budget across concurrent JSON and Parquet range reads', async () => {
+    const release = '2026-12-01.0';
+    // Pad beyond TAIL_BYTES (1.6 MB) so open() buffers only the footer tail and hyparquet must slice() columns via HTTP 206.
+    const parquet = buildOvertureParquet([
+      { id: 'b-ranged', height: 15, geometry: wkbSquare(8.535, 47.375), bbox: { xmin: 8.535, ymin: 47.375, xmax: 8.536, ymax: 47.376 } },
+    ], 1_650_000);
+    const runConcurrentRangeAndJson = async (maxBytes: number, partsJsonPad: number) => {
+      let sawExplicitSlice = false;
+      const syncSliceAndJson = createBarrier(2);
+      let synced = false;
+      const res = await readOvertureFootprints({
+        bounds: [8.53, 47.37, 8.54, 47.38],
+        budget: { maxBytes },
+        parseCityJson: parseIntermediateCityJson,
+        fetch: async (url, init) => {
+          if (url.endsWith('/catalog.json')) return new Response(JSON.stringify({ latest: release }), { status: 200 });
+          if (url.endsWith('/building/collection.json')) {
+            return new Response(JSON.stringify({
+              extent: { spatial: { bbox: [[-180, -90, 180, 90], [8, 47, 9, 48]] } },
+              links: [{ rel: 'item', href: `https://stac.overturemaps.org/${release}/buildings/building/part-0.json` }],
+            }), { status: 200 });
+          }
+          if (url.endsWith('/building_part/collection.json')) {
+            await syncSliceAndJson();
+            return new Response(JSON.stringify({
+              extent: { spatial: { bbox: [[-180, -90, 180, 90], [0, 0, 1, 1]] } },
+              links: [{ rel: 'item', href: `https://stac.overturemaps.org/${release}/buildings/building_part/part-0.json` }],
+              pad: 'p'.repeat(partsJsonPad),
+            }), { status: 200 });
+          }
+          if (url.endsWith('/part-0.json')) {
+            return new Response(JSON.stringify({
+              assets: { aws: { href: `https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/${release}/part-0.parquet` } },
+            }), { status: 200 });
+          }
+          if (url.endsWith('.parquet')) {
+            const range = (init?.headers as Record<string, string>)?.Range ?? '';
+            if (/^bytes=\d+-\d+$/.test(range)) {
+              sawExplicitSlice = true;
+              if (!synced) { synced = true; await syncSliceAndJson(); }
+            }
+            return rangeResponse(parquet, range);
+          }
+          throw new Error(`unexpected ${url}`);
+        },
+      });
+      return { res, sawExplicitSlice };
+    };
+
+    // Budget fits TAIL_BYTES (1.6 MB) + metadata JSONs + explicit column slices, while remaining below MAX_JSON_BYTES (4 MiB).
+    const fitBudget = 1_610_000;
+    const ok = await runConcurrentRangeAndJson(fitBudget, 100);
+    expect(ok.sawExplicitSlice).toBe(true);
+    expect(ok.res.model.features.map(f => f.id)).toEqual(['b-ranged']);
+    expect(ok.res.transport.bytes).toBeLessThanOrEqual(fitBudget);
+
+    // Same concurrent flow, but enlarge the concurrent building_part JSON so slice reservation + JSON exceeds maxBytes.
+    await expect(runConcurrentRangeAndJson(fitBudget, fitBudget - ok.res.transport.bytes + 250))
+      .rejects.toThrow(/exceed the request or download budget/);
+  });
+
+  it('fails closed on mixed valid and unreadable WKB rows rather than returning a complete model', async () => {
+    const release = '2026-12-01.0';
+    const makeFetch = (parquet: Uint8Array) => async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/catalog.json')) return new Response(JSON.stringify({ latest: release }), { status: 200 });
+      if (url.endsWith('/building/collection.json')) {
+        return new Response(JSON.stringify({
+          extent: { spatial: { bbox: [[-180, -90, 180, 90], [8, 47, 9, 48]] } },
+          links: [{ rel: 'item', href: `https://stac.overturemaps.org/${release}/buildings/building/part-0.json` }],
+        }), { status: 200 });
+      }
+      if (url.endsWith('/building_part/collection.json')) {
+        return new Response(JSON.stringify({
+          extent: { spatial: { bbox: [[-180, -90, 180, 90], [0, 0, 1, 1]] } },
+          links: [{ rel: 'item', href: `https://stac.overturemaps.org/${release}/buildings/building_part/part-0.json` }],
+        }), { status: 200 });
+      }
+      if (url.endsWith('/part-0.json')) {
+        return new Response(JSON.stringify({
+          assets: { aws: { href: `https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/${release}/part-0.parquet` } },
+        }), { status: 200 });
+      }
+      if (url.endsWith('.parquet')) {
+        return rangeResponse(parquet, (init?.headers as Record<string, string>)?.Range ?? '');
+      }
+      throw new Error(`unexpected ${url}`);
+    };
+
+    const mixedBadWkb = buildOvertureParquet([
+      { id: 'b-valid', height: 12, geometry: wkbSquare(8.535, 47.375), bbox: { xmin: 8.535, ymin: 47.375, xmax: 8.536, ymax: 47.376 } },
+      { id: 'b-bad-wkb', height: 10, geometry: new Uint8Array([1, 3, 0, 0, 0, 99]), bbox: { xmin: 8.535, ymin: 47.375, xmax: 8.536, ymax: 47.376 } },
+    ]);
+    let parseCalled = false;
+    await expect(readOvertureFootprints({
+      bounds: [8.53, 47.37, 8.54, 47.38],
+      parseCityJson: (bytes) => { parseCalled = true; return parseIntermediateCityJson(bytes); },
+      fetch: makeFetch(mixedBadWkb),
+    })).rejects.toThrow(/1 building with unreadable geometry/);
+    expect(parseCalled).toBe(false);
+
+    const mixedNullGeom = buildOvertureParquet([
+      { id: 'b-valid', height: 12, geometry: wkbSquare(8.535, 47.375), bbox: { xmin: 8.535, ymin: 47.375, xmax: 8.536, ymax: 47.376 } },
+      { id: 'b-null-geom', height: 10, geometry: null, bbox: { xmin: 8.535, ymin: 47.375, xmax: 8.536, ymax: 47.376 } },
+    ]);
+    await expect(readOvertureFootprints({
+      bounds: [8.53, 47.37, 8.54, 47.38],
+      parseCityJson: parseIntermediateCityJson,
+      fetch: makeFetch(mixedNullGeom),
+    })).rejects.toThrow(/1 building with unreadable geometry/);
+  });
+
+  it('keeps intentional underground omission separate, complete, and admissible', async () => {
+    const release = '2026-12-01.0';
+    const parquet = buildOvertureParquet([
+      { id: 'b-surface', height: 14, is_underground: false, geometry: wkbSquare(8.535, 47.375), bbox: { xmin: 8.535, ymin: 47.375, xmax: 8.536, ymax: 47.376 } },
+      { id: 'b-underground', height: 6, is_underground: true, geometry: wkbSquare(8.536, 47.376), bbox: { xmin: 8.536, ymin: 47.376, xmax: 8.537, ymax: 47.377 } },
+    ]);
+    const result = await readOvertureFootprints({
+      bounds: [8.53, 47.37, 8.54, 47.38],
+      parseCityJson: parseIntermediateCityJson,
+      fetch: async (url, init) => {
+        if (url.endsWith('/catalog.json')) return new Response(JSON.stringify({ latest: release }), { status: 200 });
+        if (url.endsWith('/building/collection.json')) {
+          return new Response(JSON.stringify({
+            extent: { spatial: { bbox: [[-180, -90, 180, 90], [8, 47, 9, 48]] } },
+            links: [{ rel: 'item', href: `https://stac.overturemaps.org/${release}/buildings/building/part-0.json` }],
+          }), { status: 200 });
+        }
+        if (url.endsWith('/building_part/collection.json')) {
+          return new Response(JSON.stringify({
+            extent: { spatial: { bbox: [[-180, -90, 180, 90], [0, 0, 1, 1]] } },
+            links: [{ rel: 'item', href: `https://stac.overturemaps.org/${release}/buildings/building_part/part-0.json` }],
+          }), { status: 200 });
+        }
+        if (url.endsWith('/part-0.json')) {
+          return new Response(JSON.stringify({
+            assets: { aws: { href: `https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/${release}/part-0.parquet` } },
+          }), { status: 200 });
+        }
+        if (url.endsWith('.parquet')) {
+          return rangeResponse(parquet, (init?.headers as Record<string, string>)?.Range ?? '');
+        }
+        throw new Error(`unexpected ${url}`);
+      },
+    });
+    expect(result.model.complete).toBe(true);
+    expect(result.model.features.map(f => f.id)).toEqual(['b-surface']);
+    expect(result.model.diagnostics.some(d => d.code === 'overture-underground-omitted')).toBe(true);
+    expect(result.model.diagnostics.some(d => d.code === 'overture-geometry-unreadable')).toBe(false);
+
+    const snapshot = await contextSnapshotFromFootprintIntermediate(
+      result.model,
+      { id: 'overture:test', name: 'Overture test' },
+      'EPSG:32632',
+    );
+    expect(snapshot.layers[0].complete).toBe(true);
+    expect(snapshot.layers[0].features.map(f => f.sourceObjectId)).toEqual(['b-surface']);
+  });
 });

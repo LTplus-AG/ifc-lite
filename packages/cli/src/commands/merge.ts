@@ -135,7 +135,7 @@ export async function mergeCommand(args: string[]): Promise<void> {
 
   const exporter = new MergedExporter(models);
   const result = exporter.export({
-    schema: (resolvedSchema?.normalized ?? target) as 'IFC2X3' | 'IFC4' | 'IFC4X3' | 'IFC5',
+    schema: resolvedSchema?.normalized ?? target,
     unitReconciliation,
     mergeSites: mergeSitesFlag,
     mergeBuildings: mergeBuildingsFlag,

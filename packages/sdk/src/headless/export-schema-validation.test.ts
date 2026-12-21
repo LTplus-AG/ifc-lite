@@ -60,10 +60,10 @@ describe('SDK bim.export.ifc runtime schema validation', () => {
       }
       expect(schemaLine(m2x3.bim.export.ifc())).toBe("FILE_SCHEMA(('IFC2X3'));");
       expect(schemaLine(mDraft.bim.export.ifc())).toBe("FILE_SCHEMA(('IFC4X4_DEV_20250101'));");
-      expect(schemaLine(m2x3.bim.export.ifc(undefined, { schema: 'IFC4X3_ADD2' as never }))).toBe("FILE_SCHEMA(('IFC4X3_ADD2'));");
-      expect(schemaLine(m4.bim.export.ifc(wallRefs, { schema: 'IFC4X3_ADD2' as never }))).toBe("FILE_SCHEMA(('IFC4X3_ADD2'));");
+      expect(schemaLine(m2x3.bim.export.ifc(undefined, { schema: 'IFC4X3_ADD2' }))).toBe("FILE_SCHEMA(('IFC4X3_ADD2'));");
+      expect(schemaLine(m4.bim.export.ifc(wallRefs, { schema: 'IFC4X3_ADD2' }))).toBe("FILE_SCHEMA(('IFC4X3_ADD2'));");
       expect(schemaLine(m4.bim.export.ifc(undefined, { schema: 'IFC2X3' }))).toBe("FILE_SCHEMA(('IFC2X3'));");
-      expect(schemaLine(m4.bim.export.ifc(undefined, { schema: 'IFC5' as never }))).toBe("FILE_SCHEMA(('IFC5'));");
+      expect(schemaLine(m4.bim.export.ifc(undefined, { schema: 'IFC5' }))).toBe("FILE_SCHEMA(('IFC5'));");
 
       const [firstWall] = wallRefs;
       expect(firstWall).toBeDefined();
@@ -73,10 +73,10 @@ describe('SDK bim.export.ifc runtime schema validation', () => {
       // Partial/visibleOnly IFC2X3 exports do not run the whole-model tessellation pre-pass (#12565/#12692).
       expect(() => m4.bim.export.ifc(wallRefs, { schema: 'IFC2X3', includeMutations: false }))
         .toThrow(/Cannot convert #410=IFCCARTESIANPOINTLIST3D\(.*to IFC2X3: IFCCARTESIANPOINTLIST3D has no representation in IFC2X3/);
-      const clean4x3 = m4.bim.export.ifc(wallRefs, { schema: 'IFC4X3_ADD2' as never, includeMutations: false });
+      const clean4x3 = m4.bim.export.ifc(wallRefs, { schema: 'IFC4X3_ADD2', includeMutations: false });
       expect(schemaLine(clean4x3)).toBe("FILE_SCHEMA(('IFC4X3_ADD2'));");
       expect(stepText(clean4x3)).not.toContain('PendingEdit14354');
-      const mutated4x3 = m4.bim.export.ifc(wallRefs, { schema: 'IFC4X3_ADD2' as never });
+      const mutated4x3 = m4.bim.export.ifc(wallRefs, { schema: 'IFC4X3_ADD2' });
       expect(schemaLine(mutated4x3)).toBe("FILE_SCHEMA(('IFC4X3_ADD2'));");
       expect(stepText(mutated4x3)).toContain('PendingEdit14354');
       expect(stepText(m4.bim.export.ifc())).toContain('PendingEdit14354');

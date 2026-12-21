@@ -30,12 +30,20 @@ export function fileSchemaIdentifier(schema: string): string {
 /** Canonical STEP export target schema family. */
 export type StepTargetSchemaFamily = 'IFC2X3' | 'IFC4' | 'IFC4X3' | 'IFC5';
 
+type StepRevision = `${'ADD' | 'TC' | 'RC'}${number}`;
+type StepRevisionSuffix = '' | `_${StepRevision}` | `_${StepRevision}_${StepRevision}`;
+
+/** Canonical writer inputs. The runtime validator also accepts mixed case and trims whitespace. */
+export type StepTargetIdentifier<Family extends StepTargetSchemaFamily = StepTargetSchemaFamily> =
+  Family extends 'IFC5' ? 'IFC5' :
+  `${Family extends 'IFC4' ? 'IFC4' | 'IFC4X1' | 'IFC4X2' : Family}${StepRevisionSuffix}`;
+
 /** Validated and normalized explicit STEP target schema. */
 export interface ResolvedStepTargetSchema {
   /** Canonical schema family used by converters and writers. */
   readonly family: StepTargetSchemaFamily;
   /** Trimmed ASCII-uppercase target label (`IFC4X3`, `IFC4X3_ADD2`, `IFC2X3_TC1`, ...). */
-  readonly normalized: string;
+  readonly normalized: StepTargetIdentifier;
   /** `FILE_SCHEMA` token declared when this export chooses the identifier (`IFC4X3` -> `IFC4X3_ADD2`). */
   readonly token: string;
 }
@@ -69,7 +77,7 @@ export function validateStepTargetSchema(target: unknown): ResolvedStepTargetSch
       const normalized = trimmed.toUpperCase();
       for (const [pattern, family] of STEP_TARGET_FAMILIES) {
         if (pattern.test(normalized)) {
-          return { family, normalized, token: fileSchemaIdentifier(normalized) };
+          return { family, normalized: normalized as StepTargetIdentifier, token: fileSchemaIdentifier(normalized) };
         }
       }
     }

@@ -102,7 +102,7 @@ fn concrete_facilities_write_building_layout_report_loss_and_reopen_cleanly() {
     for to in ["IFC4", "IFC2X3"] {
         // Negative control: real IfcBuilding keeps its elevation and address slots intact.
         let (building, warnings, dropped, _) = convert("IFC4X3", to, "IFCBUILDING", ".ELEMENT.,12.5,10.0,#99");
-        assert!(building.ends_with(",.ELEMENT.,12.5,10.0,#99);"), "{to}: {building}");
+        assert!(building.starts_with("#1=IFCBUILDING(") && building.ends_with(",.ELEMENT.,12.5,10.0,#99);"), "{to}: {building}");
         assert!(!warnings.contains("IFCBUILDING."), "{to}: {warnings}");
         assert_eq!(dropped, 0);
 
@@ -210,17 +210,4 @@ fn concrete_facilities_write_building_layout_report_loss_and_reopen_cleanly() {
     assert!(mstats.warnings.iter().any(|w| w.contains("IFCBRIDGE.PredefinedType")), "{:?}", mstats.warnings);
     assert!(mstats.warnings.iter().any(|w| w.contains("1 slot(s) keep $ where IFC2X3 requires")), "{:?}", mstats.warnings);
 
-    // Negative controls: real IFCBUILDING keeps ElevationOfRefHeight, ElevationOfTerrain, BuildingAddress;
-    // direct IFCFACILITY (9 attrs) still pads to 12-attr IFCBUILDING with no loss.
-    for to in ["IFC4", "IFC2X3"] {
-        let (line, warnings, dropped, _) = convert("IFC4X3", to, "IFCBUILDING", ".ELEMENT.,12.5,10.0,#99");
-        assert!(line.starts_with("#1=IFCBUILDING(") && line.ends_with(",.ELEMENT.,12.5,10.0,#99);"), "{line}");
-        assert!(!warnings.contains("IFCBUILDING."), "{warnings}");
-        assert_eq!(dropped, 0);
-
-        let (fac_line, fac_warnings, fac_dropped, _) = convert("IFC4X3", to, "IFCFACILITY", ".ELEMENT.");
-        assert!(fac_line.starts_with("#1=IFCBUILDING(") && fac_line.ends_with(",.ELEMENT.,$,$,$);"), "{fac_line}");
-        assert!(!fac_warnings.contains("IFCFACILITY."), "{fac_warnings}");
-        assert_eq!(fac_dropped, 0);
-    }
 }

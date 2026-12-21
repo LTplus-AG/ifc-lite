@@ -14,7 +14,7 @@ import { writeFile } from 'node:fs/promises';
 import { localModelPath, readModelInput } from '../model-input.js';
 import { loadIfcBytes } from '../loader.js';
 import { getFlag, hasFlag, fatal, printJson, positionals } from '../output.js';
-import { validateStepTargetSchema, type ResolvedStepTargetSchema } from '@ifc-lite/data';
+import { validateStepTargetSchema, type ResolvedStepTargetSchema, type StepTargetIdentifier } from '@ifc-lite/data';
 import {
   Ifc5Exporter,
   StepExporter,
@@ -105,7 +105,7 @@ export async function convertCommand(args: string[]): Promise<void> {
       // Only native IFCX needs a new IFC4 header. Reconstruct STEP provenance
       // in its original family before deciding whether a conversion is needed.
       reconstructed = exportIfcxToStep(input.bytes, {
-        nativeSchema: targetSchemaVersion === 'IFC4' ? resolvedTarget.normalized : undefined,
+        nativeSchema: targetSchemaVersion === 'IFC4' ? resolvedTarget.normalized as StepTargetIdentifier<'IFC4'> : undefined,
       });
     } catch (err) {
       fatal(`Cannot convert ${filePath} to ${targetSchemaVersion}: ${err instanceof Error ? err.message : String(err)}`);
@@ -171,7 +171,7 @@ export async function convertCommand(args: string[]): Promise<void> {
   // (a value it kept or left unset because the target schema has none) would be
   // dropped; `anonymize` and `merge` print theirs, and so does this.
   const result = new StepExporter(store).export({
-    schema: resolvedTarget.normalized as IfcSchemaVersion,
+    schema: resolvedTarget.normalized,
     preserveSource: true,
   });
   const content = result.content;

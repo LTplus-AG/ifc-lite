@@ -25,7 +25,7 @@ import { export3dm, validateRhinoArgs } from './export-3dm.js';
 import { exportRustFormat, resolveExportSchemaFlag } from './export-rust-formats.js';
 import { exportCityJson } from './export-cityjson.js';
 import { exportGeoParquet, geoParquetOutPath } from './export-geoparquet.js';
-import type { ComparisonOp, ExportStepOptions } from '@ifc-lite/sdk';
+import type { ComparisonOp } from '@ifc-lite/sdk';
 import type { CliColumnBim, CliEntityLike, CliPropertyItem, CliQuantityItem } from './cli-bim-types.js';
 
 /** Parse a --where filter string into psetName, propName, operator, value. */
@@ -167,7 +167,7 @@ export async function exportCommand(args: string[], internal?: { retainedChild: 
   if (overInput) fatal(`${overInput} is the input model; pass a different output path`);
   const format = getFlag(args, '--format') ?? 'csv';
   const requestedSchema = format === 'ifc' || format === 'step' ? resolveExportSchemaFlag(args) : undefined;
-  const requestedIfcSchema = requestedSchema?.normalized as ExportStepOptions['schema'];
+  const requestedIfcSchema = requestedSchema?.normalized;
   const rhinoArgs = format === '3dm' ? validateRhinoArgs(args) : undefined;
   const retainedEngine = await exportKernel(args, format);
   if (retainedEngine && !internal?.retainedChild) {

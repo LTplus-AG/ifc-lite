@@ -5535,6 +5535,7 @@
     "SpatialNode: interface",
     "StepEntity: interface",
     "StepSchemaRegistry: interface",
+    "StepTargetIdentifier: type",
     "StepTargetSchemaFamily: type",
     "StepValue: type",
     "StringTable: class",

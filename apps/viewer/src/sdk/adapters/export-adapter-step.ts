@@ -1,7 +1,7 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
-import { validateStepTargetSchema } from '@ifc-lite/data';
+import { validateStepTargetSchema, type StepTargetIdentifier } from '@ifc-lite/data';
 import type { StepExporter, StepExportOptions } from '@ifc-lite/export';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { iterateEffectiveEntityIds } from '@ifc-lite/mutations';
@@ -19,7 +19,7 @@ import { isEntityRefArray, normalizeRefs } from './export-entity-refs.js';
 
 /** Options for IFC STEP export */
 interface IfcExportOptions {
-  schema?: 'IFC2X3' | 'IFC4' | 'IFC4X3';
+  schema?: StepTargetIdentifier;
   filename?: string;
   includeMutations?: boolean;
   visibleOnly?: boolean;
@@ -82,7 +82,7 @@ export function createStepExportMethod(store: StoreApi, getWriter: () => typeof 
       throw new Error('export.ifc: first argument must be an array of entity references');
     }
     if (!isIfcExportOptions(candidateOptions)) {
-      throw new Error('export.ifc: second argument must be { schema?: IFC2X3|IFC4|IFC4X3, filename?: string, includeMutations?: boolean, visibleOnly?: boolean }');
+      throw new Error('export.ifc: second argument must be { schema?: a supported STEP family or revision, filename?: string, includeMutations?: boolean, visibleOnly?: boolean }');
     }
     const targetSchema = validateStepTargetSchema(candidateOptions.schema);
     const refs = rawRefs == null ? null : normalizeRefs(rawRefs);
@@ -143,7 +143,7 @@ export function createStepExportMethod(store: StoreApi, getWriter: () => typeof 
       : undefined;
 
     const exportOptions: StepExportOptions = {
-      schema: (targetSchema?.normalized ?? model.ifcDataStore.schemaVersion) as StepExportOptions['schema'],
+      schema: targetSchema?.normalized ?? model.ifcDataStore.schemaVersion,
       includeGeometry: true,
       includeProperties: true,
       includeQuantities: true,

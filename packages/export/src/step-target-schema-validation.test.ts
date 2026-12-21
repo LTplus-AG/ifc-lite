@@ -5,7 +5,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { IfcParser, parseSourceHeader, type IfcDataStore } from '@ifc-lite/parser';
-import { StepExporter, exportToStep, MergedExporter, exportIfcxToStep } from './index.js';
+import { Ifc5Exporter, StepExporter, exportToStep, MergedExporter, exportIfcxToStep } from './index.js';
 
 const enc = (s: string): ArrayBuffer => new TextEncoder().encode(s).buffer as ArrayBuffer;
 const dec = (b: Uint8Array): string => new TextDecoder().decode(b);
@@ -83,7 +83,7 @@ describe('TS STEP and merged target schema validation', () => {
       expect(schemaLine(dec(new MergedExporter([{ id: 'm', name: 'M', dataStore: s2x3 }]).export({ schema: target as never }).content))).toBe(want);
     }
     expect(schemaLine(exportToStep(s4, { schema: 'ifc2x3_tc1' as never }))).toBe("FILE_SCHEMA(('IFC2X3_TC1'));");
-    expect(schemaLine(exportToStep(sDraft, { schema: 'IFC4X3_ADD2' as never }))).toBe("FILE_SCHEMA(('IFC4X4_DEV_20250101'));");
+    expect(schemaLine(exportToStep(sDraft, { schema: 'IFC4X3_ADD2' }))).toBe("FILE_SCHEMA(('IFC4X4_DEV_20250101'));");
     expect(schemaLine(exportToStep(sDraft, { schema: 'IFC4' }))).toBe("FILE_SCHEMA(('IFC4'));");
 
     const ifcxBytes = readFileSync(sampleIfcx);
@@ -94,8 +94,26 @@ describe('TS STEP and merged target schema validation', () => {
     const revision = exportIfcxToStep(ifcxBytes, { schema: 'IFC4_ADD2_TC1' });
     expect(revision.targetSchema).toBe('IFC4');
     expect(parseSourceHeader(revision.content)?.schemaIdentifiers[0]).toBe('IFC4_ADD2_TC1');
-    expect(() => exportIfcxToStep(ifcxBytes, { nativeSchema: 'IFC4X3_ADD2' })).toThrow(/Native IFCX/);
-    expect(() => exportIfcxToStep(ifcxBytes, { nativeSchema: 'bad' })).toThrow(/unsupported target schema/);
+    for (const bad of ['IFC4X3_ADD2', 'IFC2X3', 'IFC5', 'bad', '', ' ']) {
+      expect(() => exportIfcxToStep(ifcxBytes, { nativeSchema: bad as never })).toThrow(/unsupported target schema/);
+      expect(() => exportIfcxToStep('invalid json', { schema: 'IFC4', nativeSchema: bad as never })).toThrow(/unsupported target schema/);
+    }
+    expect(schemaLine(dec(new MergedExporter([{ id: 'm', name: 'M', dataStore: s2x3 }])
+      .export({ schema: 'IFC4X3_ADD2' }).content))).toBe("FILE_SCHEMA(('IFC4X3_ADD2'));");
+  });
+
+  it('round-trips explicit IFC4X1 and IFC4X2 targets through preserved IFCX (#14370)', async () => {
+    const source = readFileSync(sampleIfcx);
+    for (const token of ['IFC4X1', 'IFC4X2', 'IFC4X2_ADD1'] as const) {
+      const native = exportIfcxToStep(source, { schema: token, nativeSchema: 'IFC4_ADD2_TC1' });
+      expect(parseSourceHeader(native.content)?.schemaIdentifiers[0]).toBe(token);
+      const store = await parseText(dec(native.content));
+      const preserved = new Ifc5Exporter(store).export({ preserveStep: true, includeGeometry: false });
+      const restored = exportIfcxToStep(preserved.content, { nativeSchema: 'IFC4' });
+      expect(restored.targetSchema).toBe('IFC4');
+      expect(parseSourceHeader(restored.content)?.schemaIdentifiers[0]).toBe(token);
+      expect(() => exportIfcxToStep(preserved.content, { schema: 'IFC4X3' })).toThrow(/provenance/);
+    }
   });
 
   it('reconciles valid IFC4X3 concrete facility downgrades while refusing invalid targets before output', async () => {

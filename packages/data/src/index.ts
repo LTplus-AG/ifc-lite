@@ -82,6 +82,7 @@ export {
   validateStepTargetSchema,
   type ResolvedStepTargetSchema,
   type StepTargetSchemaFamily,
+  type StepTargetIdentifier,
 } from './file-schema-identifier.js';
 export type {
   StepValue,

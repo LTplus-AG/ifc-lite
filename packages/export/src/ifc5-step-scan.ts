@@ -287,7 +287,7 @@ function normalizeStepSchema(schema: string): StepTargetSchema {
   const upper = schema.trim().toUpperCase();
   if (upper === 'IFC2X3' || upper.startsWith('IFC2X3_')) return 'IFC2X3';
   if (upper === 'IFC4X3' || upper.startsWith('IFC4X3_') || upper === 'IFC4.3' || upper.startsWith('IFC4.3_')) return 'IFC4X3';
-  if (upper === 'IFC4' || upper.startsWith('IFC4_')) return 'IFC4';
+  if (/^IFC4(?:X[12])?(?:_|$)/.test(upper)) return 'IFC4';
   throw new Error(`Unsupported preserved STEP schema version "${schema}".`);
 }
 

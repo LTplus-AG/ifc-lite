@@ -1567,7 +1567,8 @@ schema check (`None` preserves the source `FILE_SCHEMA` verbatim; `Some` must
 name `IFC2X3`, `IFC4`, `IFC4X3`, `IFC5`, `IFC4X1`, `IFC4X2`, or a standard
 `_ADD`/`_TC`/`_RC` revision such as `IFC4X3_ADD2`), while
 `export_merged_models` / `export_merged_with_stats` return empty output with
-the refusal in `MergedStats::warnings`. A failed write can leave a prefix in
+the refusal in `MergedStats::warnings`. `export_merged` logs the error and returns an empty string.
+`export_step_json` returns the error as a string in `Err`. A failed write can leave a prefix in
 the destination. Write to a temporary file and check `unmerged_model_count`
 and `unit_rescale_required` before publishing it.
 

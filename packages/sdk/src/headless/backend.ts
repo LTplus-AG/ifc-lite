@@ -352,7 +352,7 @@ export class HeadlessBackend implements BimBackend {
       ifc: (refs, options): string => {
         const opts = (options ?? {}) as Record<string, unknown>;
         const target = validateStepTargetSchema(opts.schema);
-        const schema = (target?.normalized ?? store.schemaVersion ?? 'IFC4') as StepExportOptions['schema'];
+        const schema = target?.normalized ?? store.schemaVersion ?? 'IFC4';
         const includeMutations = opts.includeMutations !== false;
         const exportOpts: Partial<StepExportOptions> = { schema, ...(this.options.guidRandom ? { guidRandom: this.options.guidRandom } : {}) };
         // `undefined` is the only "no isolation filter": an empty list is a filter

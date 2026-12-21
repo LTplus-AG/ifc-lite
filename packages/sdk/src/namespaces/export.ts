@@ -10,7 +10,7 @@
  * entities to include, and delegates to the appropriate exporter.
  */
 
-import { validateStepTargetSchema } from '@ifc-lite/data';
+import { validateStepTargetSchema, type StepTargetIdentifier } from '@ifc-lite/data';
 import { escapeCsvCell } from '@ifc-lite/export';
 import { findPropertyInSets, findQuantityInSets } from '@ifc-lite/query';
 import type { BimBackend, EntityRef, EntityData, EntityAttributeData, PropertySetData, QuantitySetData } from '../types.js';
@@ -22,7 +22,7 @@ export interface ExportCsvOptions {
 }
 
 export interface ExportStepOptions {
-  schema?: 'IFC2X3' | 'IFC4' | 'IFC4X3';
+  schema?: StepTargetIdentifier;
   filename?: string;
   includeMutations?: boolean;
   visibleOnly?: boolean;
@@ -208,7 +208,7 @@ export class ExportNamespace {
     }
     const target = validateStepTargetSchema(options.schema);
     const forwarded = target && options.schema !== target.normalized
-      ? { ...options, schema: target.normalized as ExportStepOptions['schema'] }
+      ? { ...options, schema: target.normalized }
       : options;
     const content = this.backend.export.ifc(refs ?? undefined, forwarded);
     if (options.filename) {

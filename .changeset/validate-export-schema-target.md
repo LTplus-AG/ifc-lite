@@ -1,10 +1,13 @@
 ---
 "@ifc-lite/data": minor
-"@ifc-lite/export": patch
-"@ifc-lite/sdk": patch
+"@ifc-lite/export": minor
+"@ifc-lite/sdk": minor
+"@ifc-lite/sandbox": minor
 "@ifc-lite/cli": patch
 "@ifc-lite/wasm": patch
 ---
+
+Accept revision identifiers in typed export options. Native IFCX conversion honors requested IFC4 revisions and supports a validated `nativeSchema` fallback for mixed inputs.
 
 Fail closed on unsupported explicit STEP export target schemas before producing any output across both Rust/WASM and TypeScript surfaces:
 

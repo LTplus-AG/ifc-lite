@@ -858,7 +858,8 @@ retain the source file's exact `FILE_SCHEMA` on a STEP round trip.
   The CLI reports an error and exits without writing the output file.
 - The WASM entry points `exportStep` and `exportMerged` use the empty string
   (`''`) to request implicit schema selection. Unsupported nonempty targets throw.
-- Fallible Rust writers return an error with kind `InvalidInput`.
+- Rust writers returning `io::Result` report `InvalidInput`.
+  `export_step_json` returns an error string in `Err`.
   `export_merged` returns an empty string on refusal. `export_merged_models`
   and `export_merged_with_stats` return empty output with details in
   `stats.warnings`.

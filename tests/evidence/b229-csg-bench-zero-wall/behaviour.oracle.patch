@@ -1,6 +1,6 @@
 --- a/rust/processing/examples/csg_scaling_bench/sweep.rs
 +++ b/rust/processing/examples/csg_scaling_bench/sweep.rs
-@@ -22,5 +22,5 @@ pub(super) fn iterations(raw: Option<&str>) -> Result<usize, String> {
+@@ -36,5 +36,5 @@ pub(super) fn fixture_arg(args: impl IntoIterator<Item = String>) -> Result<Opti
  /// one is too short to divide by.
  pub(super) fn speedup(serial_us: Option<u128>, us: u128) -> Option<f64> {
      let serial_us = serial_us?;

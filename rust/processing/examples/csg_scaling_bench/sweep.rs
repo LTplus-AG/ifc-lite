@@ -4,6 +4,9 @@
 
 //! `csg_scaling_bench` sweep arithmetic, free of the `csg-capture` feature.
 
+#[path = "../bench/operand.rs"]
+mod operand;
+
 /// Timed iterations per thread count when `CSG_BENCH_ITERS` is unset.
 pub(super) const DEFAULT_ITERS: usize = 4;
 
@@ -16,6 +19,17 @@ pub(super) fn iterations(raw: Option<&str>) -> Result<usize, String> {
         .ok()
         .filter(|&n: &usize| n >= 1)
         .ok_or_else(|| format!("CSG_BENCH_ITERS must be a positive integer, got {raw:?}"))
+}
+
+/// The command line: at most one model path, and no flags (the bench takes
+/// none; its knobs are environment variables).
+pub(super) fn fixture_arg(args: impl IntoIterator<Item = String>) -> Result<Option<String>, String> {
+    let mut args = args.into_iter();
+    let first = args.next().map(operand::parse).transpose()?;
+    if let Some(extra) = args.next() {
+        return Err(format!("pass one model path, got another: {extra:?}"));
+    }
+    Ok(first)
 }
 
 /// Serial wall time over this one, or `None` when either is unknown or this

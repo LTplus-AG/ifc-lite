@@ -37,7 +37,7 @@ function isDebugEnabled(): boolean {
     try {
       return localStorage.getItem('IFC_DEBUG') === 'true';
     } catch {
-      // localStorage not available (e.g., in some workers)
+      // swallow-ok: blocked storage holds no debug flag; the Node check below decides
     }
   }
   // Check Node.js environment

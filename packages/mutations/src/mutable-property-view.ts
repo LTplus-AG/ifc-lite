@@ -4,7 +4,7 @@
 
 /** Mutable overlay over immutable or on-demand properties; changes apply on reads. */
 
-import { registerOverlayOrigin, trackEntityChanges, type EntityChangeTracker } from './overlay-change-tracker.js';
+import { registerOverlayOrigin, subscribeOverlayChanges, trackEntityChanges, type EntityChangeTracker } from './overlay-change-tracker.js';
 import { historyForEntity } from './indexed-mutation-history.js';
 import { recordIfRenamed } from './compound-recording.js';
 import { renamePropertyOnOwners } from './rename-owners.js';
@@ -56,6 +56,8 @@ export type QuantityBaseRevision = { readonly entityId: number; readonly setName
 
 export class MutablePropertyView extends MutableOverlayState {
   trackEntityChanges(): EntityChangeTracker { return trackEntityChanges(this); }
+  /** Calls `listener` after each effective write, skip-history and remote writes included; read afterwards. Returns the unsubscribe. */
+  subscribeOverlayChanges(listener: () => void): () => void { return subscribeOverlayChanges(this, listener); }
   private onDemandExtractor: PropertyExtractor | null = null;
   private quantityExtractor: QuantityExtractor | null = null;
   private quantityBaseRevisions: ((view: MutablePropertyView) => Iterable<QuantityBaseRevision>) | null = null;

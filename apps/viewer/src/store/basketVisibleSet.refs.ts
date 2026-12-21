@@ -139,6 +139,7 @@ export function selectedStoreyLocalId(
 ): number | null {
   const owner = state.resolveGlobalIdFromModels(storeyId);
   if (owner) return owner.modelId === modelId ? owner.expressId : null;
+  // @raw-entity-enumeration-ok parsed storey ids only translate a partial snapshot's global ids to local ones; membership comes from effective relationships
   const storeys = state.models.get(modelId)?.ifcDataStore?.spatialHierarchy?.byStorey;
   if (!storeys || storeys.has(storeyId)) return storeyId;
   // Partial model snapshots may expose the hierarchy before the id range.

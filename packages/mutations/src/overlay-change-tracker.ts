@@ -11,6 +11,20 @@ export function overlayChanged(view: object, id: number | null = null): void {
   const bucket = listeners.get(view);
   if (bucket) for (const listener of bucket) listener(id);
 }
+/**
+ * Calls `listener` after each effective write to `view`, including skip-history
+ * and remote writes, which advance `getMutationRevision()` without any store
+ * notification. The listener is told nothing about the write: read what you
+ * need afterwards. It may fire several times for one restoration. Returns the
+ * unsubscribe.
+ */
+export function subscribeOverlayChanges(view: object, listener: () => void): () => void {
+  const subscriber: Listener = () => listener();
+  let bucket = listeners.get(view);
+  if (!bucket) listeners.set(view, bucket = new Set());
+  bucket.add(subscriber);
+  return () => { bucket.delete(subscriber); };
+}
 /** @internal Detached drafts may borrow a matching parent's read inventory. */
 export function registerOverlayOrigin(draft: MutablePropertyView, view: MutablePropertyView): void {
   origins.set(draft, { view, revision: view.getMutationRevision() });

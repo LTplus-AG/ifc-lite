@@ -6,25 +6,28 @@ import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, test } from 'node:test';
-import { act } from 'react';
+import { act, useState } from 'react';
 import { initSync } from '@ifc-lite/wasm/solar';
 import { IfcParser } from '@ifc-lite/parser';
 import type { GeometryResult } from '@ifc-lite/geometry';
 import { IDBFactory } from 'fake-indexeddb';
-import { cleanup, render, waitFor } from '@/test/render';
+import { cleanup, render, settle, waitFor } from '@/test/render';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { emptySurroundings, installSolarWorker } from '@/test/solar-worker-fixture';
 import { analysisStampFrom, isAnalysisStale } from '@/hooks/useAnalysisStaleness';
 import { emptyPlacementState, importPlacements } from '@/lib/model-placement/state';
 import { useViewerStore } from '@/store';
+import { ensureMutationAuthoringRuntime } from '@/store/slices/mutationSlice.entry';
 import type { SiteContextModelInfo } from '@/store/slices/siteContextSlice';
 import { Setup } from '@/components/viewer/solar-analysis/Setup';
 import { useStaleStudy } from '@/components/viewer/solar-analysis/SolarAnalysisPanel';
+import { useSolarEnvironment, type SolarEnvironmentGeoref } from '@/hooks/useSolarEnvironment';
 import { useAnalysisHost, type ResolvedSite } from './host';
 import { collectSources } from './geometry';
 import { loadStudy, modelFingerprint, rebindStudy, saveStudy } from './library';
+import { open as openLibraryStudy, save as saveLibraryStudy } from './library-actions';
 import { StudyScene } from './scene';
-import { current, patch, prepare, studyParticipants, useAnalysis } from './session';
+import { current, patch, prepare, showMap, studyParticipants, useAnalysis } from './session';
 import type { Snapshot } from './surroundings-types';
 import type { Study, StudyOptions } from './types';
 
@@ -616,4 +619,140 @@ test('unsaved solar heatmap ignores siteContextModels add/remove, detects real I
     });
   });
   assert.equal(staleValue, true, 'removing the IFC model must mark solar stale');
+});
+
+test('real removeModel and context replacement keep active unsaved solar study and heatmap fresh while ordinary model removal and real IFC edits invalidate', async () => {
+  const { roof, contextBuildings, contextTerrain } = await buildRoofAndContextModels();
+  const contextReplacement = { ...contextTerrain, id: 'ctx-buildings-v2', idOffset: 3_000_000, name: 'Site context · Buildings (refreshed)' };
+  const ordinaryPeer = { ...roof, id: 'peer-ifc', idOffset: 4_000_000, name: 'Peer.ifc', sourceContentHash: 'peer-hash-1' };
+
+  useAnalysisHost.setState({ site: SITE });
+  useViewerStore.setState({
+    ...fixtureModels(roof, contextBuildings),
+    siteContextModels: new Map([[contextBuildings.id, contextInfo('buildings')]]),
+    editEnabled: true,
+  });
+
+  patch({ snapshot: emptySurroundings(SITE).snapshot });
+
+  const pending = prepare({ year: 2025, month: 6, minutes: 30, step: 1, site: SITE }, [], [roof.id], '', 'No receivers');
+  await waitFor(() => Boolean(current().preview?.length && current().begin), 'solar preview ready');
+  current().begin!(current().preview!.map(face => face.key));
+  await pending;
+  const activeStudy = current().study!;
+  assert.ok(activeStudy, 'active unsaved study exists');
+  act(() => { showMap(true); });
+  assert.equal(useAnalysisHost.getState().showing, true, 'heatmap is active');
+
+  const savedName = 'solar-removeModel-repro';
+  await saveLibraryStudy(activeStudy, savedName, false);
+
+  let staleValue = true;
+  function StaleProbe() {
+    staleValue = useStaleStudy();
+    return <output data-testid="stale-live">{String(staleValue)}</output>;
+  }
+  render(<StaleProbe />);
+  assert.equal(staleValue, false, 'fresh study starts valid');
+
+  const versionBefore = useViewerStore.getState().mutationVersion;
+
+  // 1. Real store.removeModel(contextBuildings) must NOT bump mutationVersion or stale active unsaved study/heatmap.
+  act(() => {
+    useViewerStore.getState().removeModel(contextBuildings.id);
+  });
+  assert.equal(useViewerStore.getState().models.has(contextBuildings.id), false, 'context removed from models');
+  assert.equal(useViewerStore.getState().siteContextModels.has(contextBuildings.id), false, 'context removed from siteContextModels');
+  assert.equal(useViewerStore.getState().mutationVersion, versionBefore, 'removing read-only context layer must not bump mutationVersion');
+  assert.equal(staleValue, false, 'active unsaved solar study remains fresh after real removeModel(context)');
+  assert.equal(useAnalysisHost.getState().showing, true, 'active heatmap remains visible after real removeModel(context)');
+
+  // 2. Replacing with a new site-context layer keeps active study + heatmap fresh and saved study reloads cleanly.
+  act(() => {
+    useViewerStore.getState().addModel(contextReplacement);
+    useViewerStore.getState().registerSiteContextModel(contextReplacement.id, contextInfo('buildings'));
+  });
+  assert.equal(staleValue, false, 'adding replacement site-context layer keeps active study fresh');
+  assert.equal(useAnalysisHost.getState().showing, true, 'active heatmap remains visible after context replacement');
+  await act(async () => {
+    await openLibraryStudy(savedName, false);
+  });
+  assert.equal(staleValue, false, 'reloading saved study after context replacement stays fresh');
+
+  // 3. Removing an ordinary (non-context) model STILL runs full clearMutations (bumps mutationVersion and cleans georefMutations).
+  await act(async () => {
+    await ensureMutationAuthoringRuntime();
+  });
+  act(() => {
+    useViewerStore.getState().addModel(ordinaryPeer);
+    useViewerStore.getState().setGeorefFields(ordinaryPeer.id, 'projectedCRS', [{ field: 'name', value: 'EPSG:28992' }]);
+  });
+  assert.equal(useViewerStore.getState().georefMutations.has(ordinaryPeer.id), true, 'ordinary peer georef mutation recorded');
+  const versionBeforeOrdinaryRemove = useViewerStore.getState().mutationVersion;
+  act(() => {
+    useViewerStore.getState().removeModel(ordinaryPeer.id);
+  });
+  assert.equal(useViewerStore.getState().georefMutations.has(ordinaryPeer.id), false, 'ordinary model mutations cleaned up');
+  assert.equal(
+    useViewerStore.getState().mutationVersion,
+    versionBeforeOrdinaryRemove + 1,
+    'ordinary model removal preserves mutationVersion increment',
+  );
+  assert.equal(staleValue, true, 'ordinary model mutation/removal invalidates active solar study');
+
+  // 4. Re-open saved study on clean roof + contextReplacement, then apply a REAL participant IFC edit -> must invalidate!
+  await act(async () => {
+    await openLibraryStudy(savedName, false);
+  });
+  await settle();
+  assert.equal(staleValue, false, 'reopened saved study is fresh before participant edit');
+  act(() => {
+    useViewerStore.getState().setGeorefFields(roof.id, 'mapConversion', [{ field: 'eastings', value: 121360 }]);
+  });
+  await settle();
+  assert.equal(useViewerStore.getState().georefMutations.get(roof.id)?.mapConversion?.eastings, 121360, 'participant IFC edit recorded');
+  assert.equal(staleValue, true, 'real participant IFC edit marks solar study stale');
+});
+
+test('useSolarEnvironment preserves published site and active heatmap across equal-value georef object churn', async () => {
+  const { roof } = await buildRoofAndContextModels();
+  const baseGeoref = (): SolarEnvironmentGeoref => ({
+    sourceModelId: roof.id,
+    mapConversion: {
+      id: 19, sourceCRS: 18, targetCRS: 18,
+      eastings: 2_683_141, northings: 1_247_945, orthogonalHeight: 408,
+      xAxisAbscissa: 1, xAxisOrdinate: 0, scale: 1,
+    },
+    projectedCRS: { id: 18, name: 'EPSG:2056', mapUnitScale: 1 },
+    coordinateInfo: roof.geometryResult.coordinateInfo,
+    lengthUnitScale: 1,
+  });
+
+  useViewerStore.setState({ ...fixtureModels(roof), solarEnabled: false });
+  useAnalysisHost.setState({ requested: true, showing: true, site: null });
+
+  let setGeorefProp: ((next: SolarEnvironmentGeoref) => void) | null = null;
+  function EnvHost() {
+    const [georef, setGeoref] = useState<SolarEnvironmentGeoref>(baseGeoref);
+    setGeorefProp = setGeoref;
+    useSolarEnvironment(georef);
+    return null;
+  }
+
+  render(<EnvHost />);
+  await waitFor(() => Boolean(useAnalysisHost.getState().site?.projected), 'projected site resolved');
+
+  const observedSites: Array<ResolvedSite | null> = [];
+  const unsubscribe = useAnalysisHost.subscribe((state, prev) => {
+    if (state.site !== prev.site) observedSites.push(state.site);
+  });
+  try {
+    // Re-render with fresh object references carrying identical georeference values (as happens when a site-context model is added/removed).
+    act(() => { setGeorefProp?.(baseGeoref()); });
+    await settle();
+    assert.deepEqual(observedSites, [], 'equal-value georef re-render must not transiently publish null or replace site');
+    assert.equal(useAnalysisHost.getState().showing, true, 'active heatmap remains shown across equal-value georef churn');
+  } finally {
+    unsubscribe();
+  }
 });

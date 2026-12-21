@@ -19,9 +19,10 @@ export const ATTACHMENT_RELATION_ATTRS = 6;
 const PROPERTY_SET_DEFINITION_SET = 'IFCPROPERTYSETDEFINITIONSET';
 
 /**
- * Six-attribute defining/associating relations (`GlobalId, OwnerHistory, Name,
- * Description, RelatedObjects/RelatedPropertySets, Relating*`) across IFC2X3,
- * IFC4, and IFC4X3, as `[relatingAttributeIndex, relatedAttributeIndex]`.
+ * Six-attribute defining/associating `IfcRelationship` records (`GlobalId,
+ * OwnerHistory, Name, Description, RelatedObjects/RelatedPropertySets,
+ * Relating*`) across every schema that defines them (`IfcRelDefinesByTemplate`
+ * is IFC4+), as `[relatingAttributeIndex, relatedAttributeIndex]`.
  */
 export const ATTACHMENT_RELATIONS: Record<string, [number, number]> = {
   IFCRELDEFINESBYPROPERTIES: [5, 4],
@@ -64,6 +65,8 @@ export function parseRelatingRefs(type: string, slot: string): number[] | null {
   if (type !== 'IFCRELDEFINESBYPROPERTIES') return null;
   const list = unwrapDefinitionSetList(slot);
   if (list === null) return null;
+  // The shared list splitter omits a trailing empty member. Reject it here.
+  if (list.body.trimEnd().endsWith(',')) return null;
   const members = splitStepListBody(list.body);
   if (members.length === 0) return null;
   const ids: number[] = [];

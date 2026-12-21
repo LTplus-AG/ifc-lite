@@ -1129,6 +1129,8 @@ END-ISO-10303-21;
     ['nested list in definition set', 'IFCPROPERTYSETDEFINITIONSET(((#108),#1081))'],
     ['unknown select type', 'IFCOTHERSET((#108,#1081))'],
     ['undefined member in definition set', 'IFCPROPERTYSETDEFINITIONSET((#108,#9999))'],
+    ['trailing comma in definition set', 'IFCPROPERTYSETDEFINITIONSET((#108,))'],
+    ['trailing comma in bare list', '(#108,  )'],
   ])('drops malformed %s without pulling orphan property sets', (_label, badRelatingSlot) => {
     const model = MULTI_STOREY_ATTACHMENTS.replace(
       "#109=IFCRELDEFINESBYPROPERTIES('0000000000000000000109',$,$,$,(#101,#104),#108);",
@@ -1159,7 +1161,7 @@ END-ISO-10303-21;
   });
 
   it('triggers earlier-declared attachments from forward-closure members and preserves non-OwnerHistory blocker semantics', () => {
-    // Place #301 (classification on #71, reached ONLY via #79->#74->#78->#73->#72->#71)
+    // Place #301 (schema-valid IFC4 classification on #76 IfcPropertySet, reached ONLY via #79->#74->#76)
     // and #75 (blocked on #72 + private OwnerHistory #99) BEFORE #78/#79 in the file.
     const model = MULTI_STOREY_ATTACHMENTS
       .replace("#75=IFCRELASSOCIATESMATERIAL('0000000000000000000075',$,$,$,(#101,#111),#70);\n", '')
@@ -1168,7 +1170,7 @@ END-ISO-10303-21;
         "#99=IFCOWNERHISTORY($,$,$,.NOCHANGE.,$,$,$,0);\n"
         + "#98=IFCOWNERHISTORY($,$,$,.NOCHANGE.,$,$,$,0);\n"
         + "#300=IFCCLASSIFICATIONREFERENCE($,'M01','Brick',$,$,$);\n"
-        + "#301=IFCRELASSOCIATESCLASSIFICATION('0000000000000000000301',$,$,$,(#71),#300);\n"
+        + "#301=IFCRELASSOCIATESCLASSIFICATION('0000000000000000000301',$,$,$,(#76),#300);\n"
         + "#75=IFCRELASSOCIATESMATERIAL('0000000000000000000075',#99,$,#72,(#101,#111),#70);\n"
         + "#302=IFCMATERIAL('BlockedMaterial',$,'Blocked');\n"
         + "#303=IFCRELASSOCIATESMATERIAL('0000000000000000000303',#98,$,#111,(#101),#302);\n"
@@ -1176,8 +1178,8 @@ END-ISO-10303-21;
       );
     const p = parseStep(model);
     const sub = buildSubset(new Set([101]), p);
-    // Forward closure of #73 adds #72 and #71 -> triggers #301 (pulls #300) AND unblocks #75 (pulls #70, rescues #99).
-    for (const id of [101, 74, 73, 72, 71, 300, 301, 70, 75, 99]) expect(sub.keep.has(id)).toBe(true);
+    // Forward closure of #74 adds #76 (triggers #301 -> pulls #300); #73 adds #72/#71 (unblocks #75 -> pulls #70, rescues #99).
+    for (const id of [101, 74, 76, 73, 72, 71, 300, 301, 70, 75, 99]) expect(sub.keep.has(id)).toBe(true);
     // #303 is blocked on unkept non-OwnerHistory #111 -> stays dropped, #302 not pulled, #98 not rescued.
     for (const id of [111, 302, 303, 98]) expect(sub.keep.has(id)).toBe(false);
     expectNoDanglingRefs(serializeSubset(sub, p));

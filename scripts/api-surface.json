@@ -5524,7 +5524,7 @@
     "RelationshipGraphColumns: interface",
     "RelationshipInfo: interface",
     "RelationshipType: enum",
-    "ResolvedStepTargetSchema: interface",
+    "ResolvedStepTargetSchema: type",
     "SPACE_LIKE_SPATIAL_TYPE_ENUMS: const",
     "SPATIAL_STRUCTURE_TYPE_ENUMS: const",
     "STOREY_ELEVATION_MATCH_TOLERANCE_M: const",

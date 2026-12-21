@@ -179,7 +179,7 @@ export class ExportNamespace {
 
   /**
    * Export entities to IFC STEP format.
-   * Supports IFC2X3, IFC4, and IFC4X3 (IFC 4.3) schemas.
+   * Accepts IFC2X3, IFC4, IFC4X3 and their supported revisions, plus IFC5.
    *
    * `refs` carries the same null-vs-empty distinction the wasm exporters got
    * in #4364/#4386/#4659: OMIT it (or pass `undefined`/`null`) for "no

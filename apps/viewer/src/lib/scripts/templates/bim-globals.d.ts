@@ -143,9 +143,9 @@ declare namespace BimExport {
 
   /** Common literal targets or a normalized identifier returned by validateStepTargetSchema. */
   export type StepTargetIdentifier<Family extends StepTargetSchemaFamily = StepTargetSchemaFamily> =
-    | ValidatedStepIdentifier<Family>
-    | (Family extends 'IFC5' ? 'IFC5' :
-      `${Family extends 'IFC4' ? 'IFC4' | 'IFC4X1' | 'IFC4X2' : Family}${StepRevisionSuffix}`);
+    Family extends 'IFC5'
+      ? 'IFC5'
+      : ValidatedStepIdentifier<Family> | `${Family extends 'IFC4' ? 'IFC4' | 'IFC4X1' | 'IFC4X2' : Family}${StepRevisionSuffix}`;
 
   /** Canonical STEP export target schema family. */
   export type StepTargetSchemaFamily = 'IFC2X3' | 'IFC4' | 'IFC4X3' | 'IFC5';

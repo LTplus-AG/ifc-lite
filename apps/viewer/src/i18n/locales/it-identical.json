@@ -1834,5 +1834,9 @@
   "lcaPanel.indicator.ubp21": {
     "value": "UBP",
     "reason": "UBP (Umweltbelastungspunkte) is the method name KBOB publishes in every language."
+  },
+  "paramDefinition.mode.script": {
+    "value": "Script",
+    "reason": "“Script” is the standard Italian term for a program written in the editor."
   }
 }

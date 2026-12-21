@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Widen the report search's title sweep in IDS_REPORT_SCRIPT (idsReportAssets.ts) from .truncated[title] to every [title], so the static GlobalId \"Click to copy\" hint matches every row and fails idsExportService.test.ts.",
-  "key": "apps/viewer/src/hooks/ids/idsReportAssets.ts",
-  "mutation": "tests/evidence/viewer-hooks-ids-report-assets/search-any-title-attribute.oracle.patch",
-  "test": "apps/viewer/src/hooks/ids/idsExportService.test.ts"
-}

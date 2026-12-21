@@ -24,6 +24,10 @@ pub(super) fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
         a[0] * b[1] - a[1] * b[0],
     ]
 }
+/// Determinant of a frame's linear 3x3 block.
+pub(super) fn det3(m: &[f64; 16]) -> f64 {
+    dot(vector(m, [1., 0., 0.]), cross(vector(m, [0., 1., 0.]), vector(m, [0., 0., 1.])))
+}
 pub(super) fn unit(a: [f64; 3]) -> Option<[f64; 3]> {
     let length = dot(a, a).sqrt();
     (length.is_finite() && length > 0.).then(|| a.map(|x| x / length))

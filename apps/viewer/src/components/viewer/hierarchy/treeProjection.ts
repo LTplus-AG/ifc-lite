@@ -50,3 +50,46 @@ export function flattenVisibleHierarchy(
   }
   return visible;
 }
+
+/** Keep matches and their ancestors from the fully expanded search projection. */
+export function filterNodes(nodes: TreeNode[], searchQuery: string): TreeNode[] {
+  const query = searchQuery.trim().toLowerCase();
+  if (!query) return nodes;
+  const ancestors: number[] = [];
+  const included = new Set<number>();
+  let modelsHeader = -1;
+  for (let index = 0; index < nodes.length; index++) {
+    const node = nodes[index];
+    if (node.id === 'models-header') {
+      modelsHeader = index;
+      ancestors.length = 0;
+      continue;
+    }
+    ancestors.length = Math.min(ancestors.length, node.depth);
+    if (node.name.toLowerCase().includes(query) || node.secondaryName?.toLowerCase().includes(query)) {
+      included.add(index);
+      for (const ancestor of ancestors) included.add(ancestor);
+      if (modelsHeader >= 0) included.add(modelsHeader);
+    }
+    ancestors[node.depth] = index;
+  }
+  return nodes.filter((_, index) => included.has(index));
+}
+
+/** Split filtered nodes into storeys and models sections (for multi-model mode). */
+export function splitNodes(
+  filteredNodes: TreeNode[],
+  isMultiModel: boolean,
+): { storeysNodes: TreeNode[]; modelsNodes: TreeNode[] } {
+  if (!isMultiModel) {
+    return { storeysNodes: filteredNodes, modelsNodes: [] };
+  }
+  const modelsHeaderIdx = filteredNodes.findIndex(n => n.id === 'models-header');
+  if (modelsHeaderIdx === -1) {
+    return { storeysNodes: filteredNodes, modelsNodes: [] };
+  }
+  return {
+    storeysNodes: filteredNodes.slice(0, modelsHeaderIdx),
+    modelsNodes: filteredNodes.slice(modelsHeaderIdx + 1),
+  };
+}

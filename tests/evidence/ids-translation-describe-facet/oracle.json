@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Skip describeWithNestedFacets in describe-facet.ts so nested partOf facets omit bracketed details and fail ids11-preview.test.ts (#13375).",
-  "key": "packages/ids/src/translation/describe-facet.ts",
-  "mutation": "tests/evidence/ids-translation-describe-facet/skip-nested-partof.oracle.patch",
-  "test": "packages/ids/src/preview/ids11-preview.test.ts"
-}

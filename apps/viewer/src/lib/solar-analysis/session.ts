@@ -5,7 +5,7 @@
 import { create } from 'zustand';
 import { useViewerStore } from '@/store';
 import { resolve as translate } from '@/i18n/registry';
-import { captureAnalysisStamp, isAnalysisStale, type AnalysisStamp } from '@/hooks/useAnalysisStaleness';
+import { analysisStampFrom, isAnalysisStale, type AnalysisStamp } from '@/hooks/useAnalysisStaleness';
 import { oneShotWorkerRun } from '../workers/one-shot-worker';
 import { collectSources } from './geometry';
 import { modelFingerprint } from './library';
@@ -13,7 +13,7 @@ import { useAnalysisHost } from './host';
 import { optimise, ready } from './engine';
 import type { ContextSettings, ContextView, Coverage, Snapshot } from './surroundings-types';
 import { sameLocation } from './surroundings';
-import type { Job, Preview, Update } from './run';
+import { workerCrash, workerMessageError, type Job, type Preview, type Update } from './run';
 import type { Study, StudyOptions, Surface, Weather } from './types';
 
 interface Session {
@@ -49,7 +49,8 @@ export function patch(changes: Partial<Session>) {
     : changes);
 }
 export const current = useAnalysis.getState;
-export const fail = (e: unknown) => patch({ error: e instanceof Error ? e.message : String(e) });
+/** An empty error would show nothing. */
+export const fail = (e: unknown) => patch({ error: (e instanceof Error ? e.message : String(e)) || 'The solar study failed without a reason.' });
 export function showMap(showing: boolean) {
   if (showing) useViewerStore.getState().setSolarPlaying(false);
   useAnalysisHost.setState({ showing });
@@ -62,8 +63,9 @@ export function display(study: Study, stamp: AnalysisStamp | null) {
   cancel();
   present(study, stamp);
 }
+/** Keeps the error: one that came since this study was asked for is about something else. */
 function present(study: Study, stamp: AnalysisStamp | null) {
-  patch({ study, stamp, tab: 'results', panels: false, compare: null, cell: null, error: '' });
+  patch({ study, stamp, tab: 'results', panels: false, compare: null, cell: null });
   showMap(!!stamp);
 }
 let running: AbortController | null = null;
@@ -72,22 +74,57 @@ export function cancel() {
   running = null;
   patch({ busy: false, view: null, revise: null, preview: null, begin: null, progress: 0 });
 }
-let clears = 0;
-/** Changes on every Clear, so work started before one can tell it is outdated. */
-export const clearRevision = () => clears;
+let requests = 0;
+/**
+ * Start replacing what the panel shows: an open, a comparison, a new calculation or Clear. The
+ * returned function tells whether this is still the latest of them. It is counted here and not in
+ * the panel, which can close and open again while a study loads.
+ */
+export function supersede(): () => boolean {
+  const request = ++requests;
+  return () => request === requests;
+}
 export function clearStudy() {
-  clears++;
+  supersede();
   cancel();
   showMap(false);
   patch(defaults);
 }
 
-export function studyParticipants(models: ReturnType<typeof useViewerStore.getState>['models'], selected: string[]) {
-  const ids = selected.length ? [...new Set(selected)] : [...models.keys()];
+export function studyParticipants(
+  models: ReturnType<typeof useViewerStore.getState>['models'],
+  selected: string[],
+  siteContextModels?: ReadonlyMap<string, unknown>,
+) {
+  const ids = (selected.length ? [...new Set(selected)] : [...models.keys()])
+    .filter(id => !siteContextModels?.has(id));
   return { ids, names: ids.map(id => models.get(id)?.name ?? id) };
 }
 
+type SolarStampState = Pick<
+  ReturnType<typeof useViewerStore.getState>,
+  'mutationVersion' | 'geometryContentVersion' | 'models' | 'modelPlacement' | 'siteContextModels'
+>;
+
+function solarModelsOf(state: Pick<SolarStampState, 'models' | 'siteContextModels'>) {
+  if (!state.siteContextModels.size) return state.models;
+  const filtered = new Map(state.models);
+  for (const id of state.siteContextModels.keys()) filtered.delete(id);
+  return filtered;
+}
+
+/** Capture a placement-aware stamp for Solar Analysis excluding visual site-context layers. */
+export function captureSolarStamp(state: SolarStampState = useViewerStore.getState()): AnalysisStamp {
+  return analysisStampFrom({ ...state, models: solarModelsOf(state) }, true);
+}
+
+/** Check Solar Analysis staleness ignoring additions or removals of site-context layers. */
+export function isSolarStampStale(stamp: AnalysisStamp | null, state: SolarStampState = useViewerStore.getState()): boolean {
+  return isAnalysisStale(stamp, { ...state, models: solarModelsOf(state) });
+}
+
 export async function prepare(options: StudyOptions, selected: number[], models: string[], hash: string, empty: string) {
+  supersede();
   cancel();
   const { snapshot, weather: initialWeather } = current();
   if (!snapshot || !sameLocation(options.site,snapshot)) {
@@ -95,15 +132,15 @@ export async function prepare(options: StudyOptions, selected: number[], models:
     return;
   }
   let context: Coverage|undefined;
-  const stamp = captureAnalysisStamp(true);
+  const stamp = captureSolarStamp();
   const state = useViewerStore.getState();
-  const { ids, names } = studyParticipants(state.models, models);
+  const { ids, names } = studyParticipants(state.models, models, state.siteContextModels);
   const controller = new AbortController();
   running = controller;
   const signal = controller.signal;
   const site = useAnalysisHost.getState().site;
   let reviewedSnapshot = snapshot;
-  const valid = () => !signal.aborted && !isAnalysisStale(stamp, useViewerStore.getState()) &&
+  const valid = () => !signal.aborted && !isSolarStampStale(stamp, useViewerStore.getState()) &&
     useAnalysisHost.getState().site === site && current().weather === initialWeather &&
     current().snapshot === reviewedSnapshot;
   // Model maps also change as metadata and source hashes arrive. Only
@@ -114,7 +151,7 @@ export async function prepare(options: StudyOptions, selected: number[], models:
     patch({ error: translate('solarAnalysis.changes') });
   };
   const stopModels = useViewerStore.subscribe((s, prev) => {
-    if (s.models !== prev.models || s.modelPlacement !== prev.modelPlacement ||
+    if (s.models !== prev.models || s.siteContextModels !== prev.siteContextModels || s.modelPlacement !== prev.modelPlacement ||
         s.mutationVersion !== prev.mutationVersion || s.geometryContentVersion !== prev.geometryContentVersion) invalidate();
   });
   const stopSite = useAnalysisHost.subscribe(invalidate);
@@ -132,7 +169,7 @@ export async function prepare(options: StudyOptions, selected: number[], models:
     let revise: (settings:ContextSettings) => void;
     const faces = await oneShotWorkerRun<Worker, Update, Surface[]>({
       createWorker: () => new Worker(new URL('../../workers/solar.worker.ts', import.meta.url), { type: 'module' }),
-      signal, createStartError: e => e, createCrashError: e => new Error(e.message),
+      signal, createStartError: e => e, createCrashError: workerCrash, createMessageError: workerMessageError,
       post(worker) {
         revise = settings => {
           if (!valid()) return;
@@ -159,7 +196,7 @@ export async function prepare(options: StudyOptions, selected: number[], models:
             send(keys);
           } });
         } else if ('progress' in data) patch({ progress: data.progress });
-        else resolve(data.results);
+        else if ('results' in data) resolve(data.results);
       },
     });
     if (!valid()) return;
@@ -177,7 +214,7 @@ export async function prepare(options: StudyOptions, selected: number[], models:
       active: faces[0].key, viewpoint: state.cameraCallbacks.getViewpoint?.() ?? null,
     };
     present(study, stamp);
-    if (weather) updateStudy({ placements: optimise(faces, spec) });
+    if (weather) patch({ study: { ...study, placements: optimise(faces, spec) } });
   } catch (error) {
     if (!signal.aborted) fail(error);
   } finally {

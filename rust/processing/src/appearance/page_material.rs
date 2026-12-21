@@ -29,6 +29,31 @@ fn scalar(value: &A) -> Result<Value, String> {
     }
 }
 
+/// IfcSurfaceStyle.Side is the mandatory IfcSurfaceSide enumeration (IFC4,
+/// IFC4X3). Any other value would be written as a reference or number, and `$`
+/// is not valid for a mandatory attribute: an unstated side keeps the
+/// authored style's own `.BOTH.` (#14048).
+fn side(value: Option<&A>) -> Result<Value, String> {
+    match value.ok_or("Missing surface side")? {
+        A::Enum(name) if ["POSITIVE", "NEGATIVE", "BOTH"].iter().any(|side| name.eq_ignore_ascii_case(side)) => scalar(&A::Enum(name.clone())),
+        A::Null => Ok(json!(".BOTH.")),
+        _ => Err("Source surface side is not an IfcSurfaceSide value; original material cannot be preserved".into()),
+    }
+}
+
+/// Plan rows are allocated contiguously from `next_express_id`, so a created
+/// row's index follows from its id; verify it, then fall back to a search.
+fn created_index(plan: &AppearancePlan, id: u32) -> Option<usize> {
+    id.checked_sub(plan.next_express_id)
+        .map(|offset| offset as usize)
+        .filter(|&index| plan.created.get(index).is_some_and(|e| e.express_id == id))
+        .or_else(|| plan.created.iter().position(|e| e.express_id == id))
+}
+
+fn created_reference(plan: &AppearancePlan, value: &Value) -> Option<usize> {
+    created_index(plan, value.as_str()?.strip_prefix('#')?.parse().ok()?)
+}
+
 pub(super) fn preserve(plan: &mut AppearancePlan, source: &mut Source<'_>, item: u32, target: u32, inherited_material: bool) -> Result<(), String> {
     let attached = source.styled_items.get(&item).cloned().unwrap_or_default();
     let mut resolved = None;
@@ -67,7 +92,9 @@ pub(super) fn preserve(plan: &mut AppearancePlan, source: &mut Source<'_>, item:
     if members.len() > 5 { return Err("Source surface style exceeds five-element schema limit".into()); }
     let mut extras = Vec::new();
     let mut rendering = None;
-    for id in members.iter().filter_map(A::as_entity_ref) {
+    for member in members {
+        // A malformed member is not silently dropped from the preserved style.
+        let id = member.as_entity_ref().ok_or("Source surface style element is not a reference; original material cannot be preserved")?;
         let element = source.entity(id)?;
         match element.ifc_type {
             IfcType::IfcSurfaceStyleRendering if rendering.is_none() => rendering = Some(element),
@@ -77,17 +104,21 @@ pub(super) fn preserve(plan: &mut AppearancePlan, source: &mut Source<'_>, item:
         }
     }
     let Some(rendering) = rendering else {
-        let target = plan.created.iter_mut().find(|e| e.express_id == target).ok_or("Missing atlas style")?;
+        let side = side(original.get(StyleSlot::SIDE.index()))?;
+        let index = created_index(plan, target).ok_or("Missing atlas style")?;
+        let target = &mut plan.created[index];
         target.attributes[StyleSlot::NAME.index()] = original.get_string(StyleSlot::NAME.index()).map_or(Value::Null, |name| json!(name));
-        target.attributes[StyleSlot::SIDE.index()] = scalar(original.get(StyleSlot::SIDE.index()).ok_or("Missing surface side")?)?;
+        target.attributes[StyleSlot::SIDE.index()] = side;
         target.attributes[StyleSlot::STYLES.index()].as_array_mut().ok_or("Invalid atlas style elements")?.extend(extras);
         return Ok(());
     };
     if rendering.attributes.len() != 9 { return Err("Invalid IfcSurfaceStyleRendering attribute count".into()); }
-    let target_index = plan.created.iter().position(|e| e.express_id == target).ok_or("Missing atlas style")?;
+    let side = side(original.get(StyleSlot::SIDE.index()))?;
+    let target_index = created_index(plan, target).ok_or("Missing atlas style")?;
     let leaves = plan.created[target_index].attributes[StyleSlot::STYLES.index()].as_array().ok_or("Invalid atlas style elements")?.clone();
-    let shading_ref = leaves.iter().find(|r| plan.created.iter().any(|e| reference(e.express_id) == **r && e.r#type == "IfcSurfaceStyleShading")).ok_or("Missing atlas shading")?.clone();
-    let white = plan.created.iter().find(|e| reference(e.express_id) == shading_ref).ok_or("Missing atlas shading")?.attributes.get(ShadingSlot::SURFACE_COLOUR.index()).ok_or("Missing atlas shading colour")?.clone();
+    let (shading_ref, shading) = leaves.iter().find_map(|r| created_reference(plan, r)
+        .filter(|&index| plan.created[index].r#type == "IfcSurfaceStyleShading").map(|index| (r.clone(), index))).ok_or("Missing atlas shading")?;
+    let white = plan.created[shading].attributes.get(ShadingSlot::SURFACE_COLOUR.index()).ok_or("Missing atlas shading colour")?.clone();
     let mut attributes: Vec<_> = rendering.attributes.iter().map(scalar).collect::<Result<_, _>>()?;
     // Original apparent albedo/alpha are already baked. Preserve the independent
     // rendering fields, avoiding a second diffuse-factor/transparency multiply.
@@ -97,7 +128,7 @@ pub(super) fn preserve(plan: &mut AppearancePlan, source: &mut Source<'_>, item:
     let mut elements: Vec<_> = leaves.into_iter().map(|v| if v == shading_ref { replacement.clone() } else { v }).collect();
     elements.extend(extras);
     plan.created[target_index].attributes[StyleSlot::NAME.index()] = original.get_string(StyleSlot::NAME.index()).map_or(Value::Null, |name| json!(name));
-    plan.created[target_index].attributes[StyleSlot::SIDE.index()] = scalar(original.get(StyleSlot::SIDE.index()).ok_or("Missing surface side")?)?;
+    plan.created[target_index].attributes[StyleSlot::SIDE.index()] = side;
     plan.created[target_index].attributes[StyleSlot::STYLES.index()] = json!(elements);
     Ok(())
 }

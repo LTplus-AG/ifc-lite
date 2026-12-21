@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Skipping the scalar-delta arithmetic check allows inconsistent before/after/delta claims to verify as valid in certificate.test.ts.",
-  "key": "packages/provenance/src/certificate-claims.ts",
-  "mutation": "tests/evidence/provenance-certificate-claims/skip-scalar-delta-arithmetic.oracle.patch",
-  "test": "packages/provenance/src/certificate.test.ts"
-}

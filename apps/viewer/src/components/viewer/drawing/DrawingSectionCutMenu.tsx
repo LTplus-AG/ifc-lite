@@ -12,6 +12,7 @@
  * this component only manages the named list, not their reuse.
  */
 
+import { useState } from 'react';
 import { ChevronDown, Pencil, Save, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useDialogs } from '@/components/ui/confirm-dialog';
@@ -23,6 +24,8 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { PlainButton } from '@/components/ui/plain-button';
+import { IconButton } from '@/components/ui/icon-button';
 import { useTranslation } from '@/i18n';
 import { useViewerStore } from '@/store';
 import {
@@ -47,6 +50,7 @@ export function DrawingSectionCutMenu({ cutLabel, displayLabel }: DrawingSection
   const cuts = useSavedSectionCuts((s) => s.cuts);
   const activeCutId = useSavedSectionCuts((s) => s.activeCutId);
   const canSave = useViewerStore((s) => canSaveSectionCut(s));
+  const [open, setOpen] = useState(false);
 
   const handleSaveCurrent = async () => {
     const name = (await promptDialog({ description: t('section2d.savedCuts.savePrompt'), defaultValue: '' }))?.trim();
@@ -59,7 +63,7 @@ export function DrawingSectionCutMenu({ cutLabel, displayLabel }: DrawingSection
   };
 
   return (
-    <DropdownMenu>
+    <DropdownMenu open={open} onOpenChange={setOpen}>
       <DropdownMenuTrigger asChild>
         <Button
           variant="ghost" size="sm" className="h-6 min-w-0 gap-1 px-1.5 text-xs font-medium text-foreground tabular-nums"
@@ -85,31 +89,32 @@ export function DrawingSectionCutMenu({ cutLabel, displayLabel }: DrawingSection
             data-testid="saved-section-cut-row"
             className="flex items-center gap-1 rounded-sm px-1 py-0.5 hover:bg-accent"
           >
-            <button
-              type="button"
+            <PlainButton
               title={t('section2d.savedCuts.applyTitle')}
               aria-current={activeCutId === cut.id ? 'true' : undefined}
               onClick={() => applySavedSectionCut(cut.id)}
               className="min-w-0 flex-1 truncate rounded-sm px-1 py-1 text-left text-xs"
             >
               {cut.name}
-            </button>
-            <button
-              type="button"
-              title={t('section2d.savedCuts.renameTitle')}
+            </PlainButton>
+            <IconButton
+              size="icon-2xs"
+              label={t('section2d.savedCuts.renameTitle')}
+              onTooltipEscapeKeyDown={() => setOpen(false)}
               onClick={() => handleRename(cut.id, cut.name)}
-              className="rounded-sm p-1 text-muted-foreground hover:text-foreground"
+              className="text-muted-foreground"
             >
-              <Pencil className="h-3 w-3" />
-            </button>
-            <button
-              type="button"
-              title={t('section2d.savedCuts.deleteTitle')}
+              <Pencil />
+            </IconButton>
+            <IconButton
+              size="icon-2xs"
+              label={t('section2d.savedCuts.deleteTitle')}
+              onTooltipEscapeKeyDown={() => setOpen(false)}
               onClick={() => removeSavedSectionCut(cut.id)}
-              className="rounded-sm p-1 text-muted-foreground hover:text-foreground"
+              className="text-muted-foreground"
             >
-              <Trash2 className="h-3 w-3" />
-            </button>
+              <Trash2 />
+            </IconButton>
           </div>
         ))}
       </DropdownMenuContent>

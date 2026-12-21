@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "loadFile's streamed finalize, split out of useIfcLoader.ts (#13379), must mark content the parser refused so the load ends on the error card",
+  "key": "apps/viewer/src/hooks/ingest/streamedModelFinalize.ts",
+  "mutation": "tests/evidence/cleanup-p07-ifc-loader-streamed-finalize/unrefuse-empty-step.oracle.patch",
+  "test": "apps/viewer/src/hooks/useIfcLoader.emptyStep.test.tsx"
+}

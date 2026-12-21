@@ -54,7 +54,9 @@ the A2UI-backed `catalog` and `agent` subpaths load lazily in browsers. Everythi
 
 ## The IFC catalog (`https://ifclite.dev/a2ui/catalogs/ifc/v1/catalog.json`)
 
-The viewer, Express agent, and MCP catalog use A2UI web core 0.16.1.
+The viewer, Express agent, and MCP catalog share A2UI web core 0.18.0.
+Upgrade the React renderer (0.17.1) and Express agent (0.4.0) together with
+web core and rebase their three pnpm patches in the same change.
 The workspace resolves Zod 4 and the A2UI dependency patches route schema
 imports through `zod/v3`. The v1.0 catalog requires `TextField.value` in
 addition to its label. The eight IFC component schemas omit

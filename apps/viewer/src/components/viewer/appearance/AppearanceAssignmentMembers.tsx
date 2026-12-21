@@ -4,6 +4,7 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Checkbox } from '@/components/ui/checkbox';
 import { useTranslation } from '@/i18n';
 import type { AppearanceAssignment } from '@/lib/appearance/assignments/types.js';
 import type { AppearanceAssignmentListProps } from './AppearanceAssignmentList.js';
@@ -37,9 +38,9 @@ export function AppearanceAssignmentMembers({ assignment, disabled, objectName, 
         onChange={event => { setQuery(event.currentTarget.value); setPage(0); }} />
     </div>
     <fieldset ref={viewport} aria-label={t('appearanceAssignmentMembers.groupAriaLabel')} aria-busy={pending} className="min-w-0 max-h-48 space-y-1 overflow-y-auto border-0 p-0">
-      {visible.map(product => <label key={product.GlobalId} aria-label={objectName(model.modelId, product.expressId)} className="flex items-start gap-2 rounded px-1 py-1 hover:bg-muted">
-        <input type="checkbox" className="mt-0.5" disabled={disabled || pending} checked={!excluded.has(product.GlobalId)}
-          onChange={event => onExclude(assignment.id, product.GlobalId, !event.currentTarget.checked)} />
+      {visible.map(product => <label key={product.GlobalId} htmlFor={`appearance-member-${product.GlobalId}`} aria-label={objectName(model.modelId, product.expressId)} className="flex items-start gap-2 rounded px-1 py-1 hover:bg-muted">
+        <Checkbox id={`appearance-member-${product.GlobalId}`} className="mt-0.5" disabled={disabled || pending} checked={!excluded.has(product.GlobalId)}
+          onCheckedChange={checked => onExclude(assignment.id, product.GlobalId, !checked)} />
         <span className="min-w-0"><span className="block truncate">{objectName(model.modelId, product.expressId)}</span>
           <span className="block truncate text-xs text-muted-foreground">{product.GlobalId}</span></span>
       </label>)}

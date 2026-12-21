@@ -16,6 +16,7 @@ import type { LatLon } from '@/lib/geo/reproject';
 export interface LocationMapPickedBarProps {
   pickedLatLon: LatLon;
   projectedCoords: { easting: number; northing: number } | null;
+  projectionLoading: boolean;
   pickedElevation: number | null;
   elevationLoading: boolean;
   onApply: (() => void) | undefined;
@@ -25,6 +26,7 @@ export interface LocationMapPickedBarProps {
 export function LocationMapPickedBar({
   pickedLatLon,
   projectedCoords,
+  projectionLoading,
   pickedElevation,
   elevationLoading,
   onApply,
@@ -83,7 +85,11 @@ export function LocationMapPickedBar({
         </div>
       </div>
 
-      {/* Apply button */}
+      {!projectedCoords && (
+        <output className="block text-xs text-muted-foreground">
+          {t(projectionLoading ? 'properties.locationMap.resolvingCoordinates' : 'properties.locationMap.pickProjectionFailed')}
+        </output>
+      )}
       {onApply && projectedCoords && (
         <Button
           type="button"

@@ -121,11 +121,11 @@ describe('ramps', () => {
   });
 
   it('keeps the huge-geometry PostHog bindings inert on kill-switches', () => {
-    for (const [id, key] of [['gpuInstancing', 'perf-gpu-instancing']] as const) {
+    for (const [id, key, def] of [['gpuInstancing', 'perf-gpu-instancing', true]] as const) {
       const flag = getPerfFlagDefinition(id);
       assert.equal(flag.kind, 'kill-switch');
       assert.equal(flag.bindings.posthogKey, key);
-      assert.equal(flag.default, false);
+      assert.equal(flag.default, def);
       assert.equal(resolvePerfFlag(flag, () => { throw new Error('kill switch consulted PostHog'); }), undefined);
     }
   });
@@ -139,14 +139,15 @@ describe('ramps', () => {
     assert.equal(resolvePerfFlag(flag, () => false), false);
   });
 
-  it('keeps local STEP streaming opt-in and lets the URL override the rollout (#13165)', () => {
+  it('defaults local STEP streaming to 500mib as a kill-switch and lets the URL override it (#13165)', () => {
     const flag = getPerfFlagDefinition('unbounded');
-    assert.equal(flag.default, false);
-    assert.equal(resolvePerfFlag(flag, key => key === 'perf-unbounded'), true);
+    assert.equal(flag.kind, 'kill-switch');
+    assert.equal(flag.default, '500mib');
+    assert.equal(resolvePerfFlag(flag, () => { throw new Error('kill switch consulted PostHog'); }), undefined);
     setSearch('?perf.unbounded=0');
-    assert.equal(resolvePerfFlag(flag, () => true), '0');
+    assert.equal(resolvePerfFlag(flag), '0');
     setSearch('?perf.unbounded=1');
-    assert.equal(resolvePerfFlag(flag, () => false), '1');
+    assert.equal(resolvePerfFlag(flag), '1');
   });
 
   it('continues to resolve the out-of-core ramp from PostHog', () => {

@@ -74,3 +74,63 @@ END-ISO-10303-21;";
     assert!(bounds.min[2].abs() < 1e-3, "min z = {}", bounds.min[2]);
     assert!((bounds.max[2] - 2.0).abs() < 1e-3, "max z = {}", bounds.max[2]);
 }
+
+/// A 1 x 0.2 x 2 m extrusion (#10) as the body of product #14, `product`.
+fn extrusion_product(product: &str) -> String {
+    format!("ISO-10303-21;
+HEADER;
+FILE_SCHEMA(('IFC4X3'));
+ENDSEC;
+DATA;
+#1=IFCCARTESIANPOINT((0.,0.,0.));
+#2=IFCAXIS2PLACEMENT3D(#1,$,$);
+#3=IFCLOCALPLACEMENT($,#2);
+#6=IFCCARTESIANPOINT((0.,0.));
+#7=IFCAXIS2PLACEMENT2D(#6,$);
+#8=IFCDIRECTION((0.,0.,1.));
+#9=IFCRECTANGLEPROFILEDEF(.AREA.,$,#7,1.,0.2);
+#10=IFCEXTRUDEDAREASOLID(#9,#2,#8,2.);
+#11=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#2,$);
+#12=IFCSHAPEREPRESENTATION(#11,'Body','SweptSolid',(#10));
+#13=IFCPRODUCTDEFINITIONSHAPE($,$,(#12));
+#14={product};
+ENDSEC;
+END-ISO-10303-21;")
+}
+
+const WALL: &str = "IFCWALL('0000000000000000000014',$,$,$,$,#3,#13,$,.PARTITIONING.)";
+
+fn bounds_of(router: &GeometryRouter, product: &str) -> Option<Aabb3> {
+    let model = extrusion_product(product);
+    let mut decoder = EntityDecoder::new(model.as_bytes());
+    let entity = decoder.decode_by_id(14).unwrap();
+    router.topology_extrusion_bounds(&entity, &mut decoder)
+}
+
+/// #14048 (A089): the probe certified bounds the mesh walk never builds.
+/// With the length unit refused the walk meshes nothing (#7678), while the
+/// probe read the raw file units as metres.
+#[test]
+fn issue_14048_refused_length_unit_certifies_no_bounds() {
+    assert!(bounds_of(&GeometryRouter::new(), WALL).is_some(), "control: the wall is certified");
+    let router = GeometryRouter::with_scale(f64::NAN);
+    assert!(router.length_unit_refused());
+    assert!(bounds_of(&router, WALL).is_none());
+}
+
+/// #14048 (A089): a registered extrusion processor meshes the body, so the
+/// built-in plan says nothing about where that mesh lies.
+#[test]
+fn issue_14048_registered_extrusion_processor_certifies_no_bounds() {
+    let mut router = GeometryRouter::new();
+    router.register(Box::new(ExtrudedAreaSolidProcessor::new(ifc_lite_core::IfcSchema::new())));
+    assert!(bounds_of(&router, WALL).is_none());
+}
+
+/// #14048 (A089): an alignment meshes its `Axis` before its body, so its
+/// body extrusion does not bound what the mesh walk emits.
+#[test]
+fn issue_14048_alignment_certifies_no_bounds() {
+    let alignment = "IFCALIGNMENT('0000000000000000000014',$,$,$,$,#3,#13,$)";
+    assert!(bounds_of(&GeometryRouter::new(), alignment).is_none());
+}

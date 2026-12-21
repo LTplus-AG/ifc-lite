@@ -144,7 +144,7 @@ lever.
   the 4 GB wasm32 address space (max-memory already 4 GB).
 
 ## Repro
-Native: `cargo run --release -p ifc-lite-processing --example csg_scaling_bench --features csg-capture -- <model.ifc>`
+Native: `cargo run --profile profiling -p ifc-lite-processing --example csg_scaling_bench --features csg-capture -- <model.ifc>`
 WASM: build `rust/csg-thread-bench` plain + threaded (see crate header), serve
 `web/` with COOP/COEP (`node serve.mjs`), open `index.html?pkg=threaded&mode=…`.
 

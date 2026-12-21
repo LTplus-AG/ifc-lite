@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "key": "packages/geometry/src/geometry-prepass.ts",
-  "mutation": "tests/evidence/portable-geometry-pool/leak-cache.oracle.patch",
-  "test": "packages/geometry/src/geometry-prepass.test.ts",
-  "why": "The public pre-pass must release the producer cache even when scanning throws or returns zero jobs. Removing cleanup leaves the entire index resident."
-}

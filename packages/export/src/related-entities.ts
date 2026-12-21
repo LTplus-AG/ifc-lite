@@ -31,6 +31,8 @@
 import { RelationshipType } from '@ifc-lite/data';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { RelatedEntities, RelatedEntityGroup, RelatedEntityOptions } from './anonymize-types.js';
+import { getCompleteEntityIndex } from './entity-iteration.js';
+import { isPropertySetDefinitionClass, readSourceTypeOwnedPsetIds } from './type-owned-psets.js';
 
 /**
  * Total entity expansions (BFS node visits, across every phase of one
@@ -232,6 +234,7 @@ export function collectRelatedEntities(
   }
 
   const seedSet = new Set(seedArr);
+  const sourceIndex = opts.IfcRelDefinesByProperties ? getCompleteEntityIndex(store) : null;
   const isSpatial = (id: number): boolean =>
     SPATIAL_ANCESTOR_TYPES.has(store.entities.getTypeName(id).toUpperCase());
 
@@ -258,6 +261,37 @@ export function collectRelatedEntities(
         if (rule.includeTargets) {
           group.expressIds.add(edge.target);
           enqueue(edge.target);
+        }
+      }
+    }
+
+    // Type objects own property definitions directly via `HasPropertySets`
+    // (slot 5) rather than `IfcRelDefinesByProperties`. When property retention
+    // is enabled, expand those source-domain `IfcPropertySetDefinition` targets
+    // into `{ relationship: 'IfcRelDefinesByProperties', role: 'propertySet' }`
+    // (with empty `relationshipIds` when no `IfcRel*` entity contributed) so
+    // callers keyed on `'IfcRelDefinesByProperties'` count and list them
+    // uniformly.
+    //
+    // Budget & leaf semantics: each inspected `HasPropertySets` entry consumes
+    // 1 unit of `WORK_BUDGET` (stopping and reporting `truncated = true` when
+    // exhausted), and valid targets are added directly to `all` without being
+    // enqueued onto `pending` because `IfcPropertySetDefinition` is a leaf in
+    // this walk — avoiding a redundant second budget pop per definition.
+    //
+    // Preview asymmetry note: targets are classified via `getCompleteEntityIndex`
+    // (source STEP index), whereas `store.entities.getTypeName(id)` omits
+    // property definitions on columnar-parsed models and returns `'Unknown'`.
+    if (sourceIndex) {
+      const psetIds = readSourceTypeOwnedPsetIds(store, sourceIndex, id);
+      if (psetIds) {
+        for (const psetId of psetIds) {
+          if (!consumeBudget()) return;
+          const targetType = sourceIndex.get(psetId)?.type.toUpperCase();
+          if (!isPropertySetDefinitionClass(targetType)) continue;
+          const group = groupFor('IfcRelDefinesByProperties', 'propertySet');
+          group.expressIds.add(psetId);
+          all.add(psetId);
         }
       }
     }
@@ -306,6 +340,7 @@ export function collectRelatedEntities(
       if (!consumeBudget()) break;
       expanded.add(id);
       applyRules(id);
+      if (truncated) break;
     }
     frontier = pending.splice(0, pending.length);
   }

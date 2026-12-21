@@ -1,0 +1,11 @@
+--- a/rust/processing/examples/perf_probe/measurement.rs
++++ b/rust/processing/examples/perf_probe/measurement.rs
+@@ -59,8 +59,6 @@ pub(super) struct Kept {
+ pub(super) fn keep_best(kept: &mut Option<Kept>, candidate: Kept) {
+     if kept.as_ref().is_none_or(|k| candidate.total_ms <= k.total_ms) {
+         *kept = Some(candidate);
+-    } else if let Some(k) = kept.as_mut() {
+-        k.result_fingerprint = candidate.result_fingerprint;
+     }
+ }
+ 

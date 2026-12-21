@@ -1,0 +1,76 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import { execFileSync } from 'node:child_process';
+import { appendFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { pendingChangesets } from './lib/pending-changesets.mjs';
+
+function run(cwd, command, ...args) {
+  return execFileSync(command, args, { cwd, encoding: 'utf8', stdio: 'pipe' }).trim();
+}
+
+function stale(reason) {
+  console.warn('::warning title=Version Packages refresh::' + reason.replaceAll('%', '%25').replaceAll('\r', '%0D').replaceAll('\n', '%0A'));
+  return true;
+}
+
+// Both workflows evaluate the same pair using main's checker, never PR code.
+function assess(root, head) {
+  if (typeof head !== 'string' || !/^[0-9a-f]{40}$/.test(head)) return stale('Invalid version PR head');
+  const main = run(root, 'git', 'rev-parse', 'HEAD');
+  run(root, 'git', 'fetch', '--no-tags', 'origin', head);
+  const base = run(root, 'git', 'merge-base', main, head);
+  const inputs = run(root, 'git', 'diff', '--name-only', base, main, '--',
+    '.changeset/', 'package.json', '**/package.json', '**/CHANGELOG.md', 'pnpm-workspace.yaml',
+    'pnpm-lock.yaml', 'Cargo.toml', '**/Cargo.toml', 'Cargo.lock', '**/Cargo.lock',
+    'scripts/sync-versions.js', 'scripts/lib/rust-*', 'rust-major-offset.json');
+  if (inputs) return stale('Version inputs changed since the branch point: ' + inputs);
+  const scratch = mkdtempSync(join(tmpdir(), 'version-pr-'));
+  try {
+    run(root, 'git', 'worktree', 'add', '--detach', scratch, main);
+    try {
+      run(scratch, 'git', '-c', 'user.name=ci', '-c', 'user.email=ci@invalid',
+        'merge', '--squash', '--no-commit', head);
+      // Run main's checker against the squash. Never execute code from the PR.
+      const checker = fileURLToPath(new URL('./check-release-late-changesets.mjs', import.meta.url));
+      run(scratch, process.execPath, checker, '--context', 'merge', '--base', main);
+      // A tree with no version bump also passes the checker, even with pending files.
+      if (pendingChangesets(scratch).length) return stale('Unconsumed changesets in the squash');
+      return false;
+    } finally {
+      run(root, 'git', 'worktree', 'remove', '--force', scratch);
+    }
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
+function refreshNeeded() {
+  const root = process.cwd();
+  if (process.argv[2] === '--judge') return assess(root, process.argv[3]);
+  if (!pendingChangesets(root).length) return false;
+  const repo = process.env.GITHUB_REPOSITORY;
+  const owner = repo.split('/')[0];
+  const pulls = JSON.parse(run(root, 'gh', 'api',
+    `repos/${repo}/pulls?state=open&base=main&head=${owner}:changeset-release/main`));
+  if (Array.isArray(pulls) && pulls.length === 0) return true;
+  if (!Array.isArray(pulls) || pulls.length !== 1) return stale('Expected one open version PR, got ' + pulls?.length);
+  return assess(root, pulls[0].head?.sha);
+}
+
+let needed;
+try {
+  needed = refreshNeeded();
+} catch (error) {
+  needed = stale([error.message, error.stderr, error.stdout].filter(Boolean).join('\n'));
+}
+if (process.argv[2] === '--judge') {
+  process.exitCode = needed ? 1 : 0;
+} else {
+  console.log('Version Packages PR refresh needed:', needed);
+  appendFileSync(process.env.GITHUB_OUTPUT, `needed=${needed}\n`);
+}

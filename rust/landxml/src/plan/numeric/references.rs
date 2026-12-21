@@ -30,7 +30,7 @@ pub(crate) struct LandXmlPlanResolverState {
 }
 
 impl LandXmlPlanResolverState {
-    pub(crate) fn new(max_work: usize) -> Self {
+    fn new(max_work: usize) -> Self {
         Self {
             max_work,
             ..Self::default()
@@ -41,6 +41,23 @@ impl LandXmlPlanResolverState {
 impl<'a> LandXmlPlanResolver<'a> {
     pub fn new(document: &'a LandXmlPlanDocument, max_work: usize) -> Self {
         Self::resume(document, LandXmlPlanResolverState::new(max_work))
+    }
+
+    /// Share a document-wide alias budget across all plan adapter records.
+    /// Parcel topology has a separate allowance for each parcel (#14201).
+    pub fn for_document(document: &'a LandXmlPlanDocument) -> Self {
+        // Geometry has up to four locations (start, end, centre and PI).
+        let features = document.plan_features.iter().map(|feature| feature.geometry.len());
+        let loops = document.parcels.iter()
+            .flat_map(|parcel| &parcel.loops)
+            .map(Vec::len);
+        let geometries = features.chain(loops).fold(0usize, usize::saturating_add);
+        let requests = document.monuments.len().saturating_add(geometries.saturating_mul(4));
+        let max_work = document.cogo_points().len()
+            .saturating_add(requests)
+            .saturating_mul(8)
+            .saturating_add(1_000);
+        Self::new(document, max_work)
     }
 
     /// Continue the resolver that [`Self::suspend`] detached. `state` must
@@ -84,9 +101,9 @@ impl<'a> LandXmlPlanResolver<'a> {
         if let Some(value) = self.cache.get(&first) {
             return Ok(*value);
         }
-        let index = self
-            .document
-            .reference_index_with(|| Ok::<(), crate::LandXmlError>(()))?;
+        // A deserialized or edited document may have no reference index yet.
+        let document = self.document;
+        let index = document.reference_index_with(|| self.check_work())?;
         let mut key = first.clone();
         let mut path = Vec::new();
         let mut seen = HashSet::new();
@@ -123,14 +140,14 @@ impl<'a> LandXmlPlanResolver<'a> {
         Ok(result)
     }
 
-    /// Number of document-scoped resolution/topology work units consumed.
+    /// Work spent rebuilding the point index and following aliases.
     /// Bulk adapters use this for deterministic scaling assertions; it is not
     /// a timing measurement.
     pub fn work_used(&self) -> usize {
         self.work
     }
 
-    pub(super) fn check_work(&mut self) -> std::result::Result<(), crate::LandXmlError> {
+    fn check_work(&mut self) -> std::result::Result<(), crate::LandXmlError> {
         self.work = self.work.checked_add(1).ok_or_else(|| {
             crate::LandXmlError::new(
                 crate::LandXmlDiagnosticCode::LimitExceeded,
@@ -162,13 +179,7 @@ impl LandXmlPlanDocument {
         scope_id: Option<&crate::LandXmlSourceId>,
         location: &LandXmlPlanPointLocation,
     ) -> Option<LandXmlPlanPoint> {
-        match location {
-            LandXmlPlanPointLocation::Coordinates { point, .. } => Some(*point),
-            LandXmlPlanPointLocation::PointReference { pnt_ref } => self
-                .resolve_reference(scope_id, pnt_ref, self.cogo_points().len(), None)
-                .ok()
-                .flatten(),
-        }
+        self.resolve_point_with_cancel(scope_id, location, None).ok().flatten()
     }
 
     /// Resolve a COGO reference while allowing hosts to interrupt alias work.
@@ -178,62 +189,15 @@ impl LandXmlPlanDocument {
         location: &LandXmlPlanPointLocation,
         cancelled: Option<&dyn crate::LandXmlCancellation>,
     ) -> std::result::Result<Option<LandXmlPlanPoint>, crate::LandXmlError> {
-        match location {
-            LandXmlPlanPointLocation::Coordinates { point, .. } => Ok(Some(*point)),
-            LandXmlPlanPointLocation::PointReference { pnt_ref } => {
-                self.resolve_reference(scope_id, pnt_ref, self.cogo_points().len(), cancelled)
-            }
-        }
-    }
-
-    fn resolve_reference(
-        &self,
-        scope_id: Option<&crate::LandXmlSourceId>,
-        reference: &str,
-        budget: usize,
-        cancelled: Option<&dyn crate::LandXmlCancellation>,
-    ) -> std::result::Result<Option<LandXmlPlanPoint>, crate::LandXmlError> {
-        let index = self.reference_index_with(|| {
+        self.walk_reference(scope_id, location, |message| {
             if cancelled.is_some_and(crate::LandXmlCancellation::is_cancelled) {
                 return Err(crate::LandXmlError::new(
                     crate::LandXmlDiagnosticCode::Cancelled,
-                    "COGO reference index rebuild cancelled",
+                    message,
                 ));
             }
             Ok(())
-        })?;
-        let mut next_scope = scope_id.cloned();
-        let mut next_reference = reference;
-        let mut remaining = budget;
-        let mut seen = HashSet::new();
-        while remaining > 0 {
-            if cancelled.is_some_and(crate::LandXmlCancellation::is_cancelled) {
-                return Err(crate::LandXmlError::new(
-                    crate::LandXmlDiagnosticCode::Cancelled,
-                    "COGO reference resolution cancelled",
-                ));
-            }
-            let Some(index) = self.lookup_reference(&index, next_scope.as_ref(), next_reference)
-            else {
-                return Ok(None);
-            };
-            if !seen.insert(index) {
-                return Ok(None);
-            }
-            let Some(point) = self.cogo_points().get(index) else {
-                return Ok(None);
-            };
-            if let Some(value) = point.point {
-                return Ok(Some(value));
-            }
-            next_scope = Some(point.scope_id.clone());
-            let Some(next) = point.pnt_ref.as_deref() else {
-                return Ok(None);
-            };
-            next_reference = next;
-            remaining -= 1;
-        }
-        Ok(None)
+        })
     }
 
     pub(super) fn resolve_point_with_work<W: ParcelProbeWork>(
@@ -242,40 +206,43 @@ impl LandXmlPlanDocument {
         location: &LandXmlPlanPointLocation,
         work: &mut W,
     ) -> std::result::Result<Option<LandXmlPlanPoint>, crate::LandXmlError> {
-        match location {
-            LandXmlPlanPointLocation::Coordinates { point, .. } => Ok(Some(*point)),
-            LandXmlPlanPointLocation::PointReference { pnt_ref } => {
-                let index = self.reference_index_with(|| work.check())?;
-                let mut next_scope = scope_id.cloned();
-                let mut next_reference = pnt_ref.as_str();
-                let mut remaining = self.cogo_points().len();
-                let mut seen = HashSet::new();
-                while remaining > 0 {
-                    work.check()?;
-                    let Some(index) =
-                        self.lookup_reference(&index, next_scope.as_ref(), next_reference)
-                    else {
-                        return Ok(None);
-                    };
-                    if !seen.insert(index) {
-                        return Ok(None);
-                    }
-                    let Some(point) = self.cogo_points().get(index) else {
-                        return Ok(None);
-                    };
-                    if point.point.is_some() {
-                        return Ok(point.point);
-                    }
-                    next_scope = Some(point.scope_id.clone());
-                    let Some(next) = point.pnt_ref.as_deref() else {
-                        return Ok(None);
-                    };
-                    next_reference = next;
-                    remaining -= 1;
-                }
-                Ok(None)
+        self.walk_reference(scope_id, location, |_| work.check())
+    }
+
+    fn walk_reference(
+        &self,
+        scope_id: Option<&crate::LandXmlSourceId>,
+        location: &LandXmlPlanPointLocation,
+        mut check: impl FnMut(&'static str) -> Result<(), crate::LandXmlError>,
+    ) -> Result<Option<LandXmlPlanPoint>, crate::LandXmlError> {
+        let mut reference = match location {
+            LandXmlPlanPointLocation::Coordinates { point, .. } => return Ok(Some(*point)),
+            LandXmlPlanPointLocation::PointReference { pnt_ref } => pnt_ref.as_str(),
+        };
+        let index = self.reference_index_with(|| check("COGO reference index rebuild cancelled"))?;
+        let mut scope = scope_id;
+        let mut seen = HashSet::new();
+        for _ in 0..self.cogo_points().len() {
+            check("COGO reference resolution cancelled")?;
+            let Some(position) = self.lookup_reference(&index, scope, reference) else {
+                return Ok(None);
+            };
+            if !seen.insert(position) {
+                return Ok(None);
             }
+            let Some(point) = self.cogo_points().get(position) else {
+                return Ok(None);
+            };
+            if let Some(value) = point.point {
+                return Ok(Some(value));
+            }
+            scope = Some(&point.scope_id);
+            let Some(next) = point.pnt_ref.as_deref() else {
+                return Ok(None);
+            };
+            reference = next;
         }
+        Ok(None)
     }
 
     /// Deserialize deliberately omits this derived cache. Rebuild it once on

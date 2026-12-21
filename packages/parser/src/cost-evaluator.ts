@@ -234,7 +234,8 @@ function evaluateValueGraph(root: number, context: Context, quantities: Quantity
         ? typedValue(value, frame.id, context)
       : combineCosts(value.ArithmeticOperator ?? '', value.Components.map(id => memo.get(id) ?? { invalid: true }), frame.id,
         (Code, Message, id, Severity) => diagnostic(context, Code, Message, id, Severity),
-        (operand, dimension) => normalizeImplicitRate(operand, dimension, frame.id, context));
+        (operand, dimension) => normalizeImplicitRate(operand, dimension, frame.id, context),
+        context.extraction.SchemaVersion, context.DecimalValue);
     const evaluated = normalizeUnitBasis(value, frame.id, base, context, applyUnitBasis);
     if (!evaluated.invalid && evaluated.amount === undefined) {
       diagnostic(context, 'MISSING_VALUE', `IfcAppliedValue #${frame.id} has no evaluable value`, frame.id, 'warning');

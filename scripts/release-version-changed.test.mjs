@@ -134,29 +134,28 @@ function addPending(repo, name = 'original-introduction.md') {
 const introductionBefore = { 'package.json': '6.0.0', 'packages/core/package.json': '0.4.1' };
 const introductionAfter = { ...introductionBefore, 'packages/new/package.json': '0.1.0' };
 
-test('#6643: only explicit release opt-in defers an introduction with pending changesets', t => {
+test('#6643: verification includes an introduction with pending changesets', t => {
   const repo = makeRepo(t, introductionBefore, introductionAfter); addPending(repo);
   assert.equal(versionChanged(repo).changed, true, 'generic brand-new verification remains unchanged');
-  assert.equal(versionChanged(repo, { deferPendingIntroductions: true }).changed, false);
   assert.equal(lateChangesets(repo).verdict, 'clean');
   const run = args => execFileSync(process.execPath, [scriptPath, ...args], { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
-  assert.equal(run([]), 'true'); assert.equal(run(['--defer-pending-introductions']), 'false');
+  assert.equal(run([]), 'true');
 });
 
 test('#6643: a new package without pending changesets still requires verification', t => {
   const repo = makeRepo(t, introductionBefore, introductionAfter);
-  assert.equal(versionChanged(repo, { deferPendingIntroductions: true }).changed, true);
+  assert.equal(versionChanged(repo).changed, true);
   for (const name of ['README.md', 'readme.md', 'AGENTS.md', 'CLAUDE.md', 'GEMINI.md', '.hidden.md']) addPending(repo, name);
   mkdirSync(join(repo, '.changeset', 'nested')); writeFileSync(join(repo, '.changeset', 'nested', 'ignored.md'), 'ignored');
   assert.deepEqual(pendingChangesets(repo), []);
-  assert.equal(versionChanged(repo, { deferPendingIntroductions: true }).changed, true);
+  assert.equal(versionChanged(repo).changed, true);
 });
 
 for (const includeNew of [false, true]) {
   test(`#6643: existing version bump with pending changesets is verified${includeNew ? ' alongside an introduction' : ''}`, t => {
     const after = { ...(includeNew ? introductionAfter : introductionBefore), 'packages/core/package.json': '0.4.2' };
     const repo = makeRepo(t, introductionBefore, after); addPending(repo);
-    assert.equal(versionChanged(repo, { deferPendingIntroductions: true }).changed, true);
+    assert.equal(versionChanged(repo).changed, true);
     assert.equal(lateChangesets(repo).verdict, 'late-changesets');
   });
 }
@@ -166,29 +165,29 @@ test('#6643: existing unreadable parent manifests cannot be mistaken for introdu
   writeFileSync(join(repo, 'packages/core/package.json'), '{');
   git(repo, ['add', '-A']); git(repo, ['commit', '-qm', 'corrupt parent']);
   writePackages(repo, introductionBefore); addPending(repo);
-  assert.equal(versionChanged(repo, { previousRev: 'HEAD', deferPendingIntroductions: true }).changed, true);
+  assert.equal(versionChanged(repo, { previousRev: 'HEAD' }).changed, true);
 });
 
-test('#6643: release opt-in preserves root bumps and verification across release recovery reruns', t => {
+test('#6643: verification preserves root bumps and verification across release recovery reruns', t => {
   const root = makeRepo(t, introductionBefore, { ...introductionAfter, 'package.json': '6.1.0' }); addPending(root);
-  assert.equal(versionChanged(root, { deferPendingIntroductions: true }).changed, true);
+  assert.equal(versionChanged(root).changed, true);
   const release = makeRepo(t, introductionBefore, { ...introductionBefore, 'packages/core/package.json': '0.4.2' });
-  for (let rerun = 0; rerun < 2; rerun++) assert.equal(versionChanged(release, { deferPendingIntroductions: true }).changed, true);
+  for (let rerun = 0; rerun < 2; rerun++) assert.equal(versionChanged(release).changed, true);
 });
 
-test('#6643: release opt-in still fails open for unknown parent or unreadable pending state', t => {
+test('#6643: verification remains enabled for unknown parent or unreadable pending state', t => {
   const root = makeRepo(t, null, introductionAfter); addPending(root);
-  assert.equal(versionChanged(root, { deferPendingIntroductions: true }).changed, true);
+  assert.equal(versionChanged(root).changed, true);
   const repo = makeRepo(t, introductionBefore, introductionAfter);
   writeFileSync(join(repo, '.changeset'), 'not a directory');
-  assert.throws(() => versionChanged(repo, { deferPendingIntroductions: true }), /ENOTDIR/);
-  assert.equal(execFileSync(process.execPath, [scriptPath, '--defer-pending-introductions'], { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim(), 'true');
+  assert.equal(versionChanged(repo).changed, true);
+  assert.equal(execFileSync(process.execPath, [scriptPath], { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim(), 'true');
 });
 
 test('#6643: malformed newly introduced versions cannot suppress release verification', t => {
   for (const version of [{ unknown: true }, 1, '   ']) {
     const repo = makeRepo(t, introductionBefore, { ...introductionBefore, 'packages/new/package.json': version }); addPending(repo);
-    assert.equal(versionChanged(repo, { deferPendingIntroductions: true }).changed, true);
+    assert.equal(versionChanged(repo).changed, true);
   }
 });
 

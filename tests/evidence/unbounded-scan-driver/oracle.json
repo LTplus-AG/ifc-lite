@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Dropping the scanner loss count when finalizing a cold scan makes a lossy OPFS index appear complete on warm reopen (#13165).",
-  "key": "apps/viewer/src/lib/unbounded/unbounded-scan-driver.ts",
-  "mutation": "tests/evidence/unbounded-scan-driver/behaviour.oracle.patch",
-  "test": "apps/viewer/src/lib/unbounded/unbounded-scan-driver.test.ts"
-}

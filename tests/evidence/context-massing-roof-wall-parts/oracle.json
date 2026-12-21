@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Building massing extrusion emits the exact non-empty roof index range.",
+  "key": "rust/context/src/massing.rs",
+  "mutation": "tests/evidence/context-massing-roof-wall-parts/behaviour.oracle.patch",
+  "test": "rust/context/src/massing_tests.rs"
+}

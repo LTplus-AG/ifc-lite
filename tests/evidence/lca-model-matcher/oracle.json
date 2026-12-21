@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "#13368's follow-up adds the model matcher: a full revert removes the module its tests import, so this mutation ignores the name's negations when the shortlist widens, to prove the tests catch excluded entries reaching the model.",
-  "key": "packages/lca/src/model-matcher.ts",
-  "mutation": "tests/evidence/lca-model-matcher/behaviour.oracle.patch",
-  "test": "packages/lca/test/model-matcher.test.ts"
-}

@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Regenerate matched schedules under the scoring semantics so the matched grid changes both variables (#13375).",
-  "key": "packages/provenance/src/merge-battery-sensitivity.ts",
-  "mutation": "tests/evidence/provenance-merge-battery-sensitivity/matched-generator.oracle.patch",
-  "test": "packages/provenance/test/merge-battery-experiments.test.ts"
-}

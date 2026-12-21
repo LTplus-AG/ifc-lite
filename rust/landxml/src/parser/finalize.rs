@@ -105,22 +105,13 @@ impl TinHandler<'_> {
         assign_polyline_source_ids(&mut surface.breaklines, &source_id.0, "breakline");
         assign_polyline_source_ids(&mut surface.contours, &source_id.0, "contour");
         let authored_faces = !surface.faces.is_empty();
-        // A refusal is source-preserving: do not retain a partial collection
-        // of synthetic vertices while marking the source preserved-only. Only
-        // a faceless TIN enters synthesis (`adapt_faceless_tin` returns at
-        // once for anything else), so only it needs this second complete
-        // surface allocation; a faceless GRID, volume or undefined surface
-        // with large source data no longer copies it for nothing (#14048).
-        let enters_synthesis = surface.kind == LandXmlSurfaceKind::Tin && !authored_faces;
-        let source_surface = enters_synthesis.then(|| surface.clone());
+        // Synthesis stages points and faces until every constraint and budget
+        // check passes. On refusal the builder still contains the authored records.
         let faces = self.faces_seen.used_mut();
         let references = self.references.used_mut();
         let terrain_diagnostic = self.meter.lend(|work| {
             crate::terrain::adapt_faceless_tin(&mut surface, &self.limits, self.cancelled, faces, references, work)
         })?;
-        if let (Some(_), Some(source)) = (&terrain_diagnostic, source_surface) {
-            surface = source;
-        }
         let topology_origin = if authored_faces {
             crate::LandXmlTopologyOrigin::AuthoredFaces
         } else if terrain_diagnostic.is_none() && !surface.faces.is_empty() {

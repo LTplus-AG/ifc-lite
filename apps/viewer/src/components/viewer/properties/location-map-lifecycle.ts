@@ -264,10 +264,10 @@ export function updateOriginMarker(
   library: typeof import('maplibre-gl'),
   map: InstanceType<typeof import('maplibre-gl').Map>,
   marker: InstanceType<typeof import('maplibre-gl').Marker> | null,
-  position: { lon: number; lat: number },
+  position: { lon: number; lat: number } | null,
   showOrigin: boolean,
 ): InstanceType<typeof import('maplibre-gl').Marker> | null {
-  if (!showOrigin) {
+  if (!showOrigin || !position) {
     marker?.remove();
     return null;
   }

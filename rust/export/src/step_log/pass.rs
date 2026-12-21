@@ -283,45 +283,68 @@ impl<'s, 'a> Pass<'s, 'a> {
     /// A created record's edits apply against its authored class (`nativeSetLine`).
     pub(crate) fn mutated_line(&self, id: u32, text: &str, warnings: &mut Vec<String>) -> Result<(String, Delivery), super::values::Unwritable> {
         let record_type = self.src.type_of(id).or_else(|| self.overlay.created(id).map(|e| e.entity_type.to_uppercase())).unwrap_or_default();
-        let retype = self.overlay.retypes.get(&id).cloned();
-        let edits = self.attribute_edits(id).map(<[_]>::to_vec);
-        let positionals = self.overlay.positionals(id).to_vec();
-        let mut out = text.to_string();
-        let mut delivery = Delivery::default();
-        let mut working = record_type.clone();
-        if let Some((new_type, predefined)) = &retype {
-            let retyped = super::retype::retype_line(&out, &record_type, new_type, predefined.as_deref(), self.schema);
-            delivery.retyped = retyped != out;
-            out = retyped;
-            working = new_type.to_uppercase();
-        }
-        if let Some(edits) = edits.as_ref().filter(|e| !e.is_empty()) {
-            let (named, rejected) = super::attrs::apply_named(&out, &working, edits, self.schema, &|name| self.text_edits.contains(&(id, name.to_string())));
-            for (attr, value) in rejected {
-                warnings.push(format!(
-                    "entity #{id}: attribute {attr} not written - {} is not a number and the slot is REAL-typed",
-                    serde_json::Value::String(value)
-                ));
-            }
-            delivery.attributed = named != out;
-            out = named;
-        }
-        if !positionals.is_empty() {
-            let edited = super::attrs::apply_positional(&out, &working, &positionals, self.schema)?;
-            delivery.positional = edited != out;
-            out = edited;
-        }
-        let requested = retype.is_some() || edits.is_some_and(|e| !e.is_empty()) || !positionals.is_empty();
-        if requested
-            && !delivery.attributed
-            && !delivery.retyped
-            && !delivery.positional
-            && !super::attrs::argument_list_scans(text)
-        {
-            warnings.push(unreadable_warning(id, &record_type));
-        }
-        Ok((out, delivery))
+        let edits = RecordEdits {
+            retype: self.overlay.retypes.get(&id),
+            named: self.attribute_edits(id).unwrap_or(&[]),
+            positionals: self.overlay.positionals(id),
+        };
+        let text_edit = |name: &str| self.text_edits.contains(&(id, name.to_string()));
+        apply_record_edits(id, text, &record_type, edits, self.schema, &text_edit, warnings)
     }
+}
+
+/// The session's edits on one record: its retype, then its named and positional edits.
+pub(crate) struct RecordEdits<'e> {
+    pub(crate) retype: Option<&'e (String, Option<String>)>,
+    pub(crate) named: &'e [(String, String)],
+    pub(crate) positionals: &'e [(usize, serde_json::Value)],
+}
+
+/// `applySourceLineMutations` over `text`, record `id` of class `record_type`:
+/// retype, then named edits against the (new) class, then positional edits.
+/// Reports a REAL-slot refusal and an unreadable argument list the way
+/// `applySourceLineMutationsReported` does. `Err` is a positional value no
+/// STEP spelling exists for, which fails the TypeScript export too.
+pub(crate) fn apply_record_edits(
+    id: u32,
+    text: &str,
+    record_type: &str,
+    edits: RecordEdits<'_>,
+    schema: &'static str,
+    text_edit: &dyn Fn(&str) -> bool,
+    warnings: &mut Vec<String>,
+) -> Result<(String, Delivery), super::values::Unwritable> {
+    let RecordEdits { retype, named, positionals } = edits;
+    let mut out = text.to_string();
+    let mut delivery = Delivery::default();
+    let mut working = record_type.to_string();
+    if let Some((new_type, predefined)) = retype {
+        let retyped = super::retype::retype_line(&out, record_type, new_type, predefined.as_deref(), schema);
+        delivery.retyped = retyped != out;
+        out = retyped;
+        working = new_type.to_uppercase();
+    }
+    if !named.is_empty() {
+        let (edited, rejected) = super::attrs::apply_named(&out, &working, named, schema, text_edit);
+        for (attr, value) in rejected {
+            warnings.push(format!(
+                "entity #{id}: attribute {attr} not written - {} is not a number and the slot is REAL-typed",
+                serde_json::Value::String(value)
+            ));
+        }
+        delivery.attributed = edited != out;
+        out = edited;
+    }
+    if !positionals.is_empty() {
+        let edited = super::attrs::apply_positional(&out, &working, positionals, schema)?;
+        delivery.positional = edited != out;
+        out = edited;
+    }
+    let requested = retype.is_some() || !named.is_empty() || !positionals.is_empty();
+    if requested && !delivery.attributed && !delivery.retyped && !delivery.positional && !super::attrs::argument_list_scans(text) {
+        warnings.push(unreadable_warning(id, record_type));
+    }
+    Ok((out, delivery))
 }
 
 /// `unreadableRecordEditsDroppedWarning`.

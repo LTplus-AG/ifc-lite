@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Skipping model-extension stripping in defaultBcfProjectName produces Tower.ifc_Topics instead of Tower_Topics and fails BCFPanel.topic-lifecycle.test.tsx.",
-  "key": "apps/viewer/src/components/viewer/bcf/useBcfTopicLifecycle.ts",
-  "mutation": "tests/evidence/bcf-topic-lifecycle/keep-model-extension.oracle.patch",
-  "test": "apps/viewer/src/components/viewer/BCFPanel.topic-lifecycle.test.tsx"
-}

@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Drop the maxSize > 0 check in fitInitialStreamingCamera (streamingCameraFit.ts) so zero-size placeholder shiftedBounds override real mesh bounds and fail useGeometryStreaming.extracted.test.tsx.",
+  "key": "apps/viewer/src/components/viewer/streamingCameraFit.ts",
+  "mutation": "tests/evidence/cleanup-p08-streaming-camera-fit/shifted-bounds-max-size.oracle.patch",
+  "test": "apps/viewer/src/components/viewer/useGeometryStreaming.extracted.test.tsx"
+}

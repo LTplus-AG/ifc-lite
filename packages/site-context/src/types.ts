@@ -14,8 +14,9 @@
  * coordinate is `feature.origin + position`, evaluated in f64.
  */
 
-import type { Attribution, SwissGeodata } from '@ifc-lite/geodata-ch';
+import type { SwissGeodata } from '@ifc-lite/geodata-ch';
 import type { FetchLike, readSwisstopoBuildings, TilesCache } from '@ifc-lite/tiles3d';
+import type { SiteContextAttribution } from './attribution.js';
 
 /** The layers a site context can hold. */
 export type SiteContextLayerKind = 'terrain' | 'parcel' | 'buildings' | 'vegetation';
@@ -90,8 +91,8 @@ export interface SiteContextIssue {
 export interface SiteContextLayer {
   kind: SiteContextLayerKind;
   features: SiteContextFeature[];
-  /** What the data owners require to be shown next to this layer, verbatim from `@ifc-lite/geodata-ch`. */
-  attribution: Attribution[];
+  /** What the source owners require to be shown next to this layer, preserved verbatim. */
+  attribution: SiteContextAttribution[];
   issues: SiteContextIssue[];
   /** `false` when the layer could not be built in full; `issues` says why. */
   complete: boolean;

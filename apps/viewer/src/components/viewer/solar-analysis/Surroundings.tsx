@@ -22,9 +22,10 @@ interface SurroundingsProps {
 }
 
 export function Surroundings({site, onLoadingChange}: SurroundingsProps) {
-  const model = useViewerStore(({ models, anchorModelIdOverride }) =>
-    (site.sourceModelId && models.get(site.sourceModelId)) ||
-    (anchorModelIdOverride && models.get(anchorModelIdOverride)) || models.values().next().value);
+  const model = useViewerStore(({ models, anchorModelIdOverride, siteContextModels }) =>
+    (site.sourceModelId && !siteContextModels.has(site.sourceModelId) && models.get(site.sourceModelId)) ||
+    (anchorModelIdOverride && !siteContextModels.has(anchorModelIdOverride) && models.get(anchorModelIdOverride)) ||
+    [...models].find(([id]) => !siteContextModels.has(id))?.[1]);
   const placement = useViewerStore(s => model && s.modelPlacement.placements.get(model.id));
   const info = model?.geometryResult?.coordinateInfo;
   const center = viewerFrameCenter(info);

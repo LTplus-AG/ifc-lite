@@ -79,13 +79,17 @@ pub(super) fn tears_beyond_folds(
     // grows with the coordinate (about 1e-4 at 1000 units).
     const TOLERANCE: f64 = 2.0 / SCALE;
     const F32_ROUNDING: f64 = 3.0e-7;
+    let open = super::open_edge_endpoints_at(candidate, SCALE);
+    if open.is_empty() {
+        return false;
+    }
     let mut fold_edges: Vec<[Point3<f64>; 2]> = Vec::new();
     for key in supported.folded_buckets.iter().chain(&supported.fold_support_buckets) {
         for tri in buckets.get(key).into_iter().flatten() {
             fold_edges.extend((0..3).map(|k| [tri.v[k], tri.v[(k + 1) % 3]]));
         }
     }
-    super::open_edge_endpoints_at(candidate, SCALE).iter().any(|edge| {
+    open.iter().any(|edge| {
         let [a, b] = edge.map(|e| Point3::new(e.0 as f64, e.1 as f64, e.2 as f64) / SCALE);
         let reach = TOLERANCE + F32_ROUNDING * a.coords.abs().max().max(b.coords.abs().max());
         !edge_covered_by(&a, &b, &fold_edges, reach)
@@ -96,7 +100,8 @@ pub(super) fn tears_beyond_folds(
 ///
 /// Each edge collinear with `a`-`b` (both its ends within `reach` of the line)
 /// covers the parameter interval its ends project to; the segment is covered
-/// when those intervals, each widened by `reach`, chain across [0, 1].
+/// when those intervals chain across [0, 1] leaving no gap wider than `reach`
+/// (one `reach` per gap, not one per interval end).
 fn edge_covered_by(
     a: &nalgebra::Point3<f64>,
     b: &nalgebra::Point3<f64>,
@@ -108,6 +113,7 @@ fn edge_covered_by(
     let len = len2.sqrt();
     if len <= reach {
         // A degenerate open edge is a point: some fold edge must pass through it.
+        // `b` is within `reach` of `a`, so testing `a` bounds `b` by 2 `reach`.
         return edges.iter().any(|[c, d]| {
             let cd = d - c;
             let l2 = cd.norm_squared();

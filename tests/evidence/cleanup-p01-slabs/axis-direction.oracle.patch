@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: MPL-2.0
+diff --git a/rust/geometry/src/router/voids/coaxial_union/prisms.rs b/rust/geometry/src/router/voids/coaxial_union/prisms.rs
+--- a/rust/geometry/src/router/voids/coaxial_union/prisms.rs
++++ b/rust/geometry/src/router/voids/coaxial_union/prisms.rs
+@@ -230,5 +230,5 @@
+         let s = c[0] as f64 * d.x + c[1] as f64 * d.y + c[2] as f64 * d.z;
+         z_lo = z_lo.min(s);
+-        z_hi = z_hi.max(s.abs());
++        z_hi = z_hi.max(s);
+     }
+     if !z_lo.is_finite() || !z_hi.is_finite() || (z_hi - z_lo) <= NORMALIZE_EPSILON { // distinct limits remain available to the slab builder

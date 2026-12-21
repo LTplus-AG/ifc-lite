@@ -54,7 +54,7 @@ function scriptMerge(gh: FakeGitHub, opts: { merged?: boolean; mergeStatus?: num
   gh.on('GET', `${API}/git/ref/heads/main`, { status: 200, body: { object: { sha: opts.merged ? MERGED : MAIN } } });
   gh.on('GET', `${API}/pulls/42`, {
     status: 200,
-    body: { number: 42, state: opts.merged ? 'closed' : 'open', merged: !!opts.merged, merge_commit_sha: opts.merged ? MERGED : null, title: 't', body: '', user: { login: 'dev' }, head: { sha: P.headSha }, base: { ref: 'main' } },
+    body: { number: 42, state: opts.merged ? 'closed' : 'open', merged: !!opts.merged, merge_commit_sha: opts.merged ? MERGED : null, title: 't', body: '', user: { login: 'dev' }, head: { sha: P.headSha, ref: P.headRef }, base: { ref: 'main' } },
   });
   gh.on('GET', `${API}/pulls/42/commits`, { status: 200, body: [] });
   gh.on('PUT', `${API}/pulls/42/merge`, opts.mergeStatus ? { status: opts.mergeStatus, body: { message: 'not mergeable' } } : { status: 200, body: { sha: MERGED, merged: true } });

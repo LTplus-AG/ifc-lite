@@ -308,3 +308,80 @@ WKT1 parameter names inside WKT2 (`central_meridian`, `latitude_of_origin`,
 ## License
 
 MPL-2.0
+
+## Source-to-target operations
+
+`resolveTransformOperation(request, engine?)` uses the existing engine for a
+source/target operation. It accepts `CrsInput` in each frame, including EPSG
+URNs and OGC EPSG URLs. Projected file ordinates default to native CRS units;
+set `horizontalUnit: 'metre'` for already normalized ordinates. Geographic
+ordinates are degrees. `axisOrder` can explicitly select east/north or
+north/east; otherwise readable WKT axes apply, then east/north is the default.
+
+```typescript
+import { resolveTransformOperation } from '@ifc-lite/geo';
+
+const result = await resolveTransformOperation({
+  source: { crs: { epsg: 7415 } }, // RD New + NAP compound
+  target: {
+    crs: { epsg: 28992 },
+    vertical: { datum: 'EPSG:5709', unitToMetres: 1 },
+  },
+  requestedToleranceMetres: 0,
+});
+if (result.kind === 'supported') {
+  const point = result.transform([121687, 487326, 12.75]);
+  // [121687, 487326, 12.75]; identical horizontal CRS, no datum-grid pivot.
+  console.log(point, result.operation);
+}
+```
+
+`kind: 'refused'` carries an explicit reason. EPSG:7415 is split offline into
+EPSG:28992 and EPSG:5709. Other compound codes require readable WKT components;
+unknown compounds are refused rather than silently losing their height datum.
+Both normalized frames, declared WKT or EPSG area bounds, actual definitions,
+datum-shift verdicts and used grid names are included in serializable operation
+metadata. Coordinates outside declared bounds, unavailable grid coverage or
+non-finite projection results return `null`. Epoch-aware operations are refused;
+grid byte digests are unavailable and explicitly recorded as `null`. The local
+operation fingerprint is a description identifier, not an EPSG operation code
+or a cryptographic artifact signature.
+
+Vertical compatibility is strict by default: unknown heights, different datums
+and different vertical units are separate refusals. Vertical coordinates remain
+unchanged unless a cryptographically verified `verticalGrid` (`IFCG` v1) shift
+pin is supplied. An explicitly requested
+`verticalPolicy: 'context-preview-unconverted'` preserves source Z and records
+`assumed-unconverted`, `trustedForAnalysis: false`, and `outputHeightReference`
+with the original datum and unit. Persist the operation metadata with previews;
+this permission does not authorize ordinary federation, trusted analysis or
+export using an assumed target height reference.
+
+`requestedToleranceMetres` is mandatory. Same-CRS axis/unit normalization avoids
+a WGS84 round trip and has zero mathematical conversion error. Cross-CRS
+conversion accuracy is currently unestablished, so strict resolution refuses it.
+`accuracyPolicy: 'allow-unestablished'` permits explicitly acknowledged horizontal
+work while retaining `conversionMetres: null`, `toleranceStatus: 'unestablished'`
+and `trustedForAnalysis: false`. It never proves the requested tolerance.
+Missing datum grids still refuse unless a known approximation is explicitly
+allowed with `allowApproximate: true`. Source measurement accuracy is a separate
+optional `sourceAccuracyMetres`; neither it nor conversion error estimates
+resolve unknown vertical uncertainty.
+
+The W03 Stage A control matrix is in
+[`src/__fixtures__/operation-controls.json`](src/__fixtures__/operation-controls.json).
+Its expected values come from independent native PROJ 9.9.0 `cs2cs` runs with
+network disabled, rather than proj4js. Swiss LV95, German ETRS89 UTM32 and US
+NAD83 survey-foot samples are checked at 1 m, 1 mm and 1 m respectively; the Dutch
+compound sample checks exact same-frame normalization without grids. These are
+sample residual limits, not accuracy bounds over the complete CRS area or an
+endorsement of treating ETRS89/NAD83 as a modern WGS84 realization. Dutch
+cross-datum work without RDNAPTRANS2018, unsupported compounds, epochs, and
+unknown or mismatched vertical references have explicit refusal tests.
+
+The bounded W03 Stage B comparison and additional southern, polar, dateline and
+grid-dependent point controls are recorded in
+[`worldwide-context.md`](../../docs/architecture/worldwide-context.md).
+Those samples do not establish operation-wide accuracy, regional model coverage
+or vertical conversion. Positive grid coverage requires the pinned local grid
+and reports SKIPPED when that optional asset is absent.

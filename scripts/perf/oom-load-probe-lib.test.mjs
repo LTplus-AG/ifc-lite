@@ -649,3 +649,14 @@ test('#10506 CPU geometry sampling distinguishes missing, failed and timed-out h
   assert.equal(measured.held.totalBytes, 84);
   assert.equal(measured.held.bytesPerTriangle, 84);
 });
+
+test('buildProbeUrl and --query validation support opt-out query params without whitespace or hashes', () => {
+  const { buildProbeUrl } = lib();
+  assert.equal(typeof buildProbeUrl, 'function', 'buildProbeUrl must be exported');
+  assert.equal(buildProbeUrl('http://127.0.0.1:5408', undefined), 'http://127.0.0.1:5408/?perfTrace=1&perfMem=1');
+  assert.equal(buildProbeUrl('http://127.0.0.1:5408', 'perf.unbounded=0'), 'http://127.0.0.1:5408/?perfTrace=1&perfMem=1&perf.unbounded=0');
+  assert.equal(buildProbeUrl('http://127.0.0.1:5408', '?perf.unbounded=0'), 'http://127.0.0.1:5408/?perfTrace=1&perfMem=1&perf.unbounded=0');
+  assert.deepEqual(optionErrors({ expect: 'awaiting-decision', cap: '6G', kind: 'tfs', 'target-mb': '1100', query: 'perf.unbounded=0' }), []);
+  assert.ok(optionErrors({ expect: 'awaiting-decision', cap: '6G', kind: 'tfs', 'target-mb': '1100', query: 'a=1#frag' }).length > 0);
+  assert.ok(optionErrors({ expect: 'awaiting-decision', cap: '6G', kind: 'tfs', 'target-mb': '1100', query: 'a=1 b=2' }).length > 0);
+});

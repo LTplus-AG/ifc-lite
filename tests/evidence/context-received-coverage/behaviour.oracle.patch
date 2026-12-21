@@ -1,0 +1,11 @@
+--- a/rust/context/src/coverage.rs
++++ b/rust/context/src/coverage.rs
+@@ -94,7 +94,7 @@
+         if region_count > MAX_REGIONS { return Err("received coverage region budget exceeded (256)".into()); }
+         for &bounds in &candidate.regions {
+             validate_bounds(bounds)?;
+-            if candidate.compatibility_key != request.compatibility_key { continue; }
++            if candidate.state != CoverageState::Complete || candidate.compatibility_key != request.compatibility_key { continue; }
+             if let Some(bounds) = intersection(bounds, request.bounds) {
+                 xs.extend([bounds[0], bounds[2]]);
+                 ys.extend([bounds[1], bounds[3]]);

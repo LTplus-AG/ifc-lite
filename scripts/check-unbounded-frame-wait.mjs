@@ -37,6 +37,14 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
  */
 const FILES = [
   'apps/viewer/src/hooks/useIfcLoader.ts',
+  'apps/viewer/src/hooks/ingest/modelFinalize.ts', // loadFile code moved out of useIfcLoader.ts (#13379)
+  'apps/viewer/src/hooks/ingest/pointCloudModelLoad.ts', // loadFile code moved out of useIfcLoader.ts (#13379)
+  'apps/viewer/src/hooks/ingest/ifcxModelLoad.ts', // loadFile code moved out of useIfcLoader.ts (#13379)
+  'apps/viewer/src/hooks/ingest/glbModelLoad.ts', // loadFile code moved out of useIfcLoader.ts (#13379)
+  'apps/viewer/src/hooks/ingest/localCacheLoad.ts', // loadFile code moved out of useIfcLoader.ts (#13379)
+  'apps/viewer/src/hooks/ingest/geometryStreamLoop.ts', // loadFile's stream loop, moved out of useIfcLoader.ts
+  'apps/viewer/src/hooks/ingest/geometryStreamState.ts', // loadFile code moved out of useIfcLoader.ts (#13379)
+  'apps/viewer/src/hooks/ingest/streamedModelFinalize.ts', // loadFile code moved out of useIfcLoader.ts (#13379)
   'apps/viewer/src/hooks/useClash.ts',
   'apps/viewer/src/hooks/useIDS.ts',
   'apps/viewer/src/components/viewer/ClashPanel.tsx',

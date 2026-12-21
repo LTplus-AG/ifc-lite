@@ -1,8 +1,0 @@
-{
-  "SPDX-License-Identifier": "MPL-2.0",
-  "issue": 7955,
-  "why": "Reversing the normal test orients the triangles of a vertical window against the authored outer ring (#13373).",
-  "key": "rust/geometry/src/processors/tessellated/triangulate/winding.rs",
-  "mutation": "tests/evidence/cleanup-p01-winding/outer-normal.oracle.patch",
-  "test": "rust/geometry/src/processors/tessellated/indices_tests.rs"
-}

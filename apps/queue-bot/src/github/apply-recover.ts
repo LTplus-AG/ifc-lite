@@ -9,7 +9,7 @@
  *
  * - `mergeEntry`: never resent blindly. Read the PR. Merged with the tested
  *   tree on the expected parent: record the merge. Still open at the tested
- *   head with `main` unmoved: the merge never landed, so it is resent once
+ *   head with `main` unmoved: the merge never landed, so ordinary single PRs can be resent once
  *   through the normal path (which re-checks `main` and the head first).
  *   Anything else: pause and page.
  * - `buildBatch`: delete whatever the half-finished build left under the
@@ -25,6 +25,7 @@
  */
 
 import type { Millis } from '../core/world.js';
+import { TRAIN_HEAD_PREFIX } from '../core/order.js';
 import { BOT_COMMENT_MARKER, executeAction, type ExecuteContext } from './apply.js';
 import type { ApplyOutcome, PreparedAction } from './apply-types.js';
 import { GitHubApiError, isTokenAcquisitionError } from './errors.js';
@@ -144,7 +145,7 @@ interface PullState {
   state: 'open' | 'closed';
   merged: boolean;
   merge_commit_sha: string | null;
-  head: { sha: string };
+  head: { sha: string; ref?: string };
   draft?: boolean;
   labels?: Array<{ name?: string } | null>;
 }
@@ -220,7 +221,10 @@ export async function recoverAction(p: PreparedAction, ctx: ExecuteContext): Pro
       pull.draft === true ||
       pull.labels?.some((l) => l?.name === ctx.holdLabel) === true ||
       (pull.labels !== undefined && pull.labels.length >= 100);
-    if (heldOrDraft || ctx.deferMultiPrMerge) {
+    // Legacy journals have no freshness evidence. Only fresh planning can
+    // bind a release status to this head and base, even on a worker restart.
+    const needsPlanning = !pull.head.ref || pull.head.ref.startsWith(TRAIN_HEAD_PREFIX);
+    if (needsPlanning || heldOrDraft || ctx.deferMultiPrMerge) {
       return { status: 'skipped', retryable: true, detail: `merge of #${a.pr} did not land before restart; deferred to fresh planning` };
     }
     // Not merged and nothing moved: the request never took effect. `mergeEntry` re-checks draft/hold/truncation on its final PR read (#13786).

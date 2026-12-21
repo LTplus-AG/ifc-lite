@@ -23,6 +23,13 @@ export interface ContentJson {
   metadata?: unknown;
 }
 
+export interface ImplicitTilingJson {
+  subdivisionScheme: 'QUADTREE' | 'OCTREE';
+  subtreeLevels: number;
+  availableLevels: number;
+  subtrees: { uri: string };
+}
+
 export interface TileJson {
   boundingVolume: BoundingVolumeJson;
   viewerRequestVolume?: BoundingVolumeJson;
@@ -34,7 +41,7 @@ export interface TileJson {
   /** 3D Tiles 1.1 multiple contents. */
   contents?: ContentJson[];
   children?: TileJson[];
-  implicitTiling?: unknown;
+  implicitTiling?: ImplicitTilingJson;
   extensions?: Record<string, unknown>;
 }
 

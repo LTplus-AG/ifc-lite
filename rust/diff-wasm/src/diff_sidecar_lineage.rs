@@ -77,7 +77,7 @@ fn cardinality(entry: &JsValue) -> Result<Option<JsValue>> {
     }
     Ok(None)
 }
-fn conflicts(entries: &JsValue, errors: &Array) -> Result<()> {
+pub(crate) fn push_conflicts(entries: &JsValue, errors: &Array) -> Result<()> {
     for side in ["base", "head"] {
         let seen = Set::new(&JsValue::UNDEFINED);
         let repeated = Set::new(&JsValue::UNDEFINED);
@@ -116,7 +116,7 @@ pub fn validate(value: &JsValue, errors: &Array) -> Result<()> {
             Ok(true)
         })?;
         if shaped {
-            conflicts(&get(value, "entries")?, errors)?;
+            push_conflicts(&get(value, "entries")?, errors)?;
         }
     }
     if !string_list(&get(value, "deleted")?)? {

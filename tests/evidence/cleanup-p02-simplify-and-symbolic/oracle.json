@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "items_curves::extract_conic must emit a SymbolicCircle only when an IfcCircle's composed transform is a similarity, falling back to a sampled polyline otherwise.",
-  "key": "rust/processing/src/symbolic/items_curves.rs",
-  "mutation": "tests/evidence/cleanup-p02-simplify-and-symbolic/conic-similarity-circle.oracle.patch",
-  "test": "rust/processing/tests/symbolic_conic_basis.rs"
-}

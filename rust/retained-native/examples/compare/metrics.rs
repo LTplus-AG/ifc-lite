@@ -7,9 +7,8 @@ pub struct Metrics {
     pub area: f64,
     pub bbox: [f64; 6],
     pub defects: usize,
-    pub(crate) edges: BTreeMap<([u64;3],[u64;3]), usize>,
+    pub(crate) edges: BTreeMap<([u64;3],[u64;3]), [usize; 2]>,
     pub(crate) origin: Option<[f64;3]>,
-    pub(crate) signed_volume: f64,
     pub(crate) assembly: bool,
 }
 impl Default for Metrics {
@@ -26,7 +25,7 @@ impl Default for Metrics {
                 f64::NEG_INFINITY,
             ],
             defects: 0,
-            edges: BTreeMap::new(), origin: None, signed_volume: 0., assembly: false,
+            edges: BTreeMap::new(), origin: None, assembly: false,
         }
     }
 }
@@ -80,22 +79,17 @@ impl Metrics {
             volume += dot(sub(a, origin), cross(sub(b, origin), sub(c, origin))) / 6.;
             for (a, b) in [(a, b), (b, c), (c, a)] {
                 let (a, b) = (key(a), key(b));
-                *self.edges
-                    .entry(if a < b { (a, b) } else { (b, a) })
-                    .or_insert(0usize) += 1;
+                self.edges.entry((a.min(b), a.max(b))).or_default()[usize::from(a > b)] += 1;
             }
         }
         // Material bands are open. Accumulate signed contributions and coordinate
         // edges in one shared frame across the entire closed product skin.
-        let defects = self.edges.values().filter(|&&n| n != 2).count();
-        if self.assembly {
-            self.signed_volume += volume;
-            self.volume = self.signed_volume.abs();
-            self.defects = defects;
-        } else {
-            self.volume += volume.abs();
-            self.defects += defects;
-        }
+        // #14048: the volume is signed in both modes. An inside-out solid measures
+        // negative and fails every volume comparison; a correctly oriented cavity
+        // shell (inward-facing) subtracts, as it should.
+        let defects = self.edges.values().filter(|&&n| n != [1, 1]).count();
+        self.volume += volume;
+        if self.assembly { self.defects = defects; } else { self.defects += defects; }
         Ok(())
     }
 }

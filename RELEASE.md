@@ -53,18 +53,33 @@ Add support for IFC4X3 entities
      - Updated `CHANGELOG.md` with all accumulated changes
      - Synced versions between npm and Rust
 
-2. **When "Version Packages" PR is merged**:
-   - All packages are automatically built
-   - npm packages are published to npm registry (every non-private `@ifc-lite/*` package + `create-ifc-lite`)
-   - Rust crates are published to crates.io, in this order (`scripts/lib/crates-io.mjs`): `ifc-lite-core`, `ifc-lite-clash`, `ifc-lite-geometry`, `ifc-lite-processing`, `ifc-lite-landxml`, `ifc-lite-export`, `ifc-lite-ffi`, `ifc-lite-wasm`, `ifc-lite-geometry-runtime`. The crates half runs only if `pnpm check:rust-semver` passes; npm publishes either way
-   - GitHub Release is created with the root `v<version>` tag
-   - When `@ifc-lite/server-bin` was published, a separate `server-v<server-bin version>` release is created; `.github/workflows/server-binaries.yml` cross-compiles the server for 6 platforms (Linux x64/ARM64/musl, macOS x64/ARM64, Windows x64) and attaches the archives to that release, not to the root `v*` one
+2. **When the Version Packages PR merges**, its protected-main push prepares a stable candidate. The build job has no publishing credentials. It checks that the Changesets publish plan contains exactly the changed public versions, packs dependency batches, and clean-installs those tarballs. The run summary identifies the source commit, versions and receipt digest. The upload has a 90-day retention period, subject to repository policy.
+3. **Review and approve that run.** The release owner checks the candidate summary, prior versions and npm trusted-publisher inventory. A package name must already exist and its current stable tag must match the previous source version. A first publication has its own maintainer procedure. The `release-publish` job verifies the exact artifact ID, receipt, source and tarballs before attempting registry writes.
+4. **Publish and reconcile.** npm publishes the approved bytes in dependency order. Before each write the job checks the exact version and `latest`. An existing version is accepted only when its SHA-512, registry provenance and `latest` match the candidate. After an upload, the writer checks the public tarball SHA-512 and provenance before advancing. It waits up to forty 15-second intervals for visibility without repeating the upload. Package tags point to the reviewed source. Rust keeps its own semver and registry checks and obtains the crates.io token after semver validation. The two registries report their outcomes independently.
+5. **Resume an interrupted release by re-running the failed publish job in the same run.** Inspect npm and crates.io first. The successful build job's artifact and receipt are reused, and the protected publish job requires approval for the new attempt. A conflicting version, newer stable tag, unreadable registry, or missing or expired artifact calls for investigation before a further write. Rerunning the build cannot replace the existing artifact.
+6. **Verify distribution.** Check the npm and crates.io verifiers and the published scaffold checks. The GitHub Release uses the root `v<version>` tag. A separate `server-v<server-bin version>` release triggers `.github/workflows/server-binaries.yml` to build and attach the native archives.
 
 ### Protected recovery of 17.1.0 (#13830)
 
 This temporary exception overrides the automatic stable flow above. Never rerun
 the original version push. It still uses the old workflow. Clear obsolete
 approvals and reconcile any outstanding releases before landing this change.
+
+#### Actions capacity and cutover
+
+Ordinary merges continue during preparation, approval, publication and
+verification. Never request a merge queue pause or defer admissions for a
+release. A push classifies in its own run. Recovery holds the
+`Release-protected-recovery` concurrency group through verification and tags.
+The ordinary stable writer uses that same group after its candidate builds.
+Nightly writes only its own dist-tag. Version PR refreshes remain independent.
+This does not retire the Version Packages gate on the unfinished train.
+
+GitHub keeps the workflow from each queued run's original revision. Before
+using the new recovery group, the release owner inventories the old Release
+group and confirms every possible writer there is terminal or safely held.
+Record the exact disposition of each old approval before acting on it.
+The queue-worker deployment has its own approval and deployment receipt.
 
 #### Maintainer approval
 
@@ -79,51 +94,50 @@ Keep the existing `release-publish` environment (15417404548), its main-only
 policy and registry bindings. Require the named maintainer as the sole user
 reviewer, allow self-review and prohibit admin bypass. This lets the same
 person dispatch and approve, removing independent human approval of the run.
-Keep independent code review, artifact verification and Central's hold.
+Keep independent code review, artifact verification and run-specific approval.
 GitHub approval history identifies the run and environment, not a specific
 job. Review each deployment prompt separately, including continuation tags.
 Stop if the runner cannot read the policy, bypass flag or approval history.
 
-#### Recovery after partial bootstrap 50341651473
+#### State after bootstrap
 
-The first batch published data 7.3.1 and wasm 17.1.0. Their SHA-512 pins
-match review 50333417167, artifact 17246545285 and the public tarballs.
-Both phases verify those bytes, registry integrity and provenance metadata.
-Bootstrap requires exactly 47 unpublished npm versions. Stop on any drift.
-Before execution, verify npm trusted publishing for wasm-lifecycle 0.3.1
-(the previous ENEEDAUTH failure) and the other four packages against the
-repository, release.yml and release-publish environment. Obtain fresh
-review, authorization and hold records. Never retry the prior run.
+Runs 50341651473, 50728054604 and 50743189299 published seven prerequisites.
+Do not repeat bootstrap. After a write, retry missing registry reads only.
+Verify the downloaded SHA-512 before advancing. A conflicting record stops
+publication. Preserve approvals and safeguards on all runs using older YAML
+until those runs are terminal.
 
 #### Common recovery procedure
 
 1. **Land without publishing.** The consolidated version commit #14045
    `b9181251d0ca001bad60dc30d7e643141d33553d` (V) follows #14082
    `91ef7f0ddb1b88a28240ff40fdb11df95aa18e23`. Check the pinned tree
-   and sole parent. V remains the server tag target. The recovery base is
-   #14100 (`77673481c8441219a386a1fdfea6e6c8ccc861e3`, tree
-   `d51e4fccc1674315d1b6015704f789af1525e616`). Verify that V is its
-   ancestor and land the recovery change alone directly on this base.
-   Review fresh archives from the landing, including the intervening Rust
-   changes. Do not reuse earlier artifacts or approvals.
-   Only the four files listed in `recovery-authority.mjs` may change, with
-   unchanged modes. Before either phase, verify the server-v5.0.0 tag on V
+   and sole parent. V remains the server tag target. The package source F is
+   #14145 (`ddb1da6e8c6af63c79574c299dddcd3d74940921`, tree
+   `20f0e2f2485e2ac461904f32669afb3047b4451c`). Build and pack only from F,
+   including the manual param-runtime archive. Use F for crates and scaffold
+   verification too. F contains no pending changesets. Never rebuild the seven
+   published versions for publication. Check their existing integrity pins.
+
+   Select an independently reviewed green main commit H descending from
+   the four-package bootstrap landing `c8f04a7af5518dca2251067e6fb6c68187264649`.
+   Record its tree T. Verify that the landing did not publish. Compare the
+   reviewed workflow and controller files with the actual dispatch commits.
+   Both dispatches may use later protected main commits when these files are
+   unchanged. Release jobs extract scripts from F, overlay only the reviewed
+   authority, recovery artifacts helper and recovery entry point and detach
+   at F. Verify the execution commit against npm provenance and verify the
+   frozen package source separately against the receipt. A workflow or
+   controller change requires a fresh review. Verify the server-v5.0.0 tag on V
    and download all six archives. Check each against its checksum and GitHub
    digest. Both phases require the server assets and refuse any existing
    root or package tag.
-   Compare the landed tree T to the independently reviewed tree, record the
-   actual landing SHA H and verify green CI on H. If main advances, stop for
-   fresh review. Changing the target variable alone cannot authorize a new
-   descendant. Confirm that the push skipped all
-   writers and verifiers. Zero pending changesets leave this train inert.
-   Pending changesets may refresh a PR only. A version change fails closed
-   until a reviewed change retires the fence. Nightly keeps its separate route.
 2. **Pin and review.** Independently set repository variable `RECOVERY_TARGET`
    to `H:T:trainHash` using full lowercase Git IDs and the SHA-256 of
    [the exact train](scripts/lib/param-recovery-train.json). On main, the first
    separately authorized Release dispatch uses operation `review`, phase
-   `bootstrap`, target H, dry_run false, other fields empty. It builds,
-   verifies and packs five archives without writer credentials. Record the
+   `continue` after steps 5 and 6 below, target H, dry_run false, other fields
+   empty. It verifies and packs the remaining archives without writer credentials. Record the
    successful run ID, artifact ID and SHA-256 of the downloaded `receipt.json`.
    Verify the receipt, ordered plan, registry observations, manifests and
    tarball hashes against the approved source. The artifact is internal.
@@ -134,36 +148,36 @@ review, authorization and hold records. Never retry the prior run.
    disabled admin bypass on `release-publish`. Keep the main ref itself protected.
    Verify that the runner can read environment restrictions and approvals.
    If any proof is unavailable, stop. Never grant approval from dispatch inputs.
-4. **Hold main through termination.** Central must prevent all advances,
-   explicitly including bypasses and pending landings, and confirm the live
-   manual command pause with no safety pause or active batches. The workflow only reads this
-   state. The Actions concurrency group alone cannot guarantee it. Supply two
-   JSON records as protected environment secrets before approving the job.
-   Both contain these exact keys and values, with IDs encoded as strings.
+4. **Bind one writer.** Before approving the job, check the actual run ID,
+   execution SHA and verified receipt. Obtain the owner's separate confirmation
+   for the protected `RECOVERY_APPROVAL` environment secret. Only attempt 1 is
+   eligible. Encode IDs as strings. The record has exactly these fields.
 
    | Key | Value |
    | --- | --- |
    | head, tree, train, versionCommit | H, T, trainHash, V respectively |
+   | packageHead, packageTree | F and its full tree ID above |
    | phase, run | bootstrap or continue, execution run ID |
    | review, artifact, receipt | review run ID, artifact ID, receipt SHA-256 |
    | expires | expiry in integer Unix milliseconds |
 
-   `RECOVERY_APPROVAL` adds only `scope`, either `five-only` or
+   Set `scope` to `four-only` or
    `remaining-npm+crates+tags+releases` for the corresponding phase.
-   `RECOVERY_HOLD` adds only `mainHeld` (true) and `since` (the manual pause's
-   exact Unix millisecond timestamp). Each record requires separate owner
-   confirmation. Only attempt 1 is eligible. Keep the hold until the sole
-   executor reports terminal writers, final tip and inventory to Central.
-5. **Stop after four batches.** Changesets groups geo, mutations and
-   wasm-lifecycle together after the two earlier publications. Publish only
-   wasm-lifecycle first, then geo and mutations, then pointcloud, then ifcx. No fifth batch,
-   tags, crates or releases. In both phases, the writer checks every npm
-   package's name, version and SHA-512 integrity against its reviewed archive
-   after each batch, before starting the next. A missing or unreadable record
-   also stops the run. Verify all seven public integrity and provenance
-   records. Clean-install the exact param-runtime 0.2.0 archive against them.
-   Louis alone handles its first publication under a separate artifact-specific
-   decision and Central hold. No automatic route performs that publication.
+   Include `executionHead` with the full execution workflow SHA. The guard
+   checks expiry and the frozen working tree before writes. The environment
+   approval is separate. Never reuse a record for a different run.
+
+5. **Manual first publication.** Only Louis publishes
+   `@ifc-lite/param-runtime@0.2.0`. The automated bootstrap excludes it and
+   continuation requires it to exist. No automated writer owns this version.
+   Reconcile all prior writers first and do not start continuation until
+   the manual result is verified. Verify all seven public integrity and
+   provenance records and clean-install the exact archive against them.
+   Require an artifact-specific decision, registry absence, the owner account
+   and SHA-256 `f7a1cfb26fd03a3c0ef4af1aa89ad1bb0d06e34e0861bb6b89e4dc68ed89c9ee`.
+   Publish only that tarball to public npm latest with scripts disabled.
+   Verify the public bytes, publisher and latest tag. If the client result is
+   uncertain, reconcile the registry before taking any further action.
 6. **Review the remainder from scratch.** Verify all eight public artifacts,
    provenance, manual publisher and a clean install. Independently pin
    `RECOVERY_EIGHT` to the SHA-256 of compact JSON in train order for those
@@ -172,24 +186,27 @@ review, authorization and hold records. Never retry the prior run.
    package), in that order. The metadata check complements independent
    attestation verification. Repeat steps 2–4 with phase `continue` and
    fresh approvals covering the remaining 41 approved archives, ten crates,
-   all 49 package tags on H (including the eight prerequisites), and the root
+   all 49 package tags on F (including the eight prerequisites), and the root
    release on the original 17.1.0 commit
    `e948ac6af24641e5466746d0f0eb865e8c458dd8`. Leave the server release intact. Obtain separate maintainer permission for the
    exact `ifc-lite-ifcx-kernel` 35.1.0 artifact before authorizing continuation.
+   The approved SHA-256 is `59920793e3669522ff993ad43864a01cb6642718673431b2afc51e3b4581a627`.
+   Require the hosted review to report this digest. The execution job repeats
+   the locked packaging check before npm writes. Cargo repacks on publication,
+   so a dedicated credential provider checks the final upload checksum too.
+   A mismatch stops publication and requires reconciliation. Verify the public
+   checksum again before tagging.
    The historical 35.0.0 gap is outside this train. Require npm, semver,
    crates and scaffold verification. Recheck the server binaries and checksums
    separately after the sidecar builds.
 
-On movement, lost hold, drift, partial failure or ambiguous result, stop.
-Requests already sent may finish. Retain the hold, inventory registry writes,
-provenance, tags and releases, then reconcile against the approved starting
-state for that phase. Start a fresh review only if reconciliation proves
-the failed attempt made no writes and there is no drift. If any writes
-committed or drift remains, prepare a separate, independently reviewed
-procedure for the remaining work. The fixed plans cannot resume a partial
-phase. Keep the hold while any result is unknown. Never retry the run or
-reuse approval, even if main returns to H. Clear the protected records at
-termination. Central alone decides when to release the hold.
+On controller drift, expired approval, partial failure or ambiguous result,
+stop release writes. Requests already sent may finish. Inventory registry
+writes, provenance, tags and releases against the approved starting state.
+Start a fresh recovery review only if reconciliation proves no writes and
+no drift. A partial recovery needs a separately reviewed plan for the remainder.
+Never retry the recovery run or reuse approval. Clear the protected record
+at termination. Ordinary merges remain independent throughout.
 
 ### Nightly releases
 
@@ -211,16 +228,20 @@ The Python wheel `ifclite-geom` is not part of this flow. It publishes to PyPI f
 
 ### A Version Packages PR must be fresh when it lands
 
-changesets/action publishes only from a tree with **no** pending `.changeset/*.md`, and the Release workflow runs once per push to `main`, on its tip. So a push that carries a Version Packages commit *and* a pending changeset opens a new version PR and publishes nothing (#5647). That happens in two ways:
+On pushes to `main`, `version-packages.yml` refreshes the version PR and `release.yml` publishes only from a tree with **no** pending changesets. So a push that carries a Version Packages commit *and* a pending changeset opens a new version PR and publishes nothing (#5647). That happens in two ways:
 
-- The Version Packages PR is stale. It is refreshed by the Release run for each push, which lags `main`, and the merge queue (`apps/queue-bot`) tests a temporary batch commit on `main` and squash-merges it onto whatever landed ahead of it. A changeset that landed after the last refresh is still in the tree.
+- The Version Packages PR is stale. It is refreshed by the Version Packages workflow for each push, which lags `main`, and the merge queue (`apps/queue-bot`) tests a temporary batch commit on `main` and squash-merges it onto whatever landed ahead of it. A changeset that landed after the last refresh is still in the tree.
 - A PR with a changeset lands in the same push as the Version Packages commit. The merge queue (`apps/queue-bot`, `.github/queue-bot.yml`) ranks the Version Packages PR (`changeset-release/*`) ahead of normal PRs (behind only `queue:hotfix`), waits for active batches to finish, and tests it directly on `main` (never stacked on another batch), so this only happens when merged outside the queue.
+
+The `.github/workflows/version-packages.yml` workflow serializes refreshes independently of the protected release job. It requires the checked-out commit, event SHA and live main tip to agree. A stale run fails and a fresh dispatch on main can repair it. A read-only runner generates the diff. A separate runner checks the release credential quota and applies that diff through the pinned action without installing dependencies. It also repairs private-package annotations on a fresh PR.
+
+During #13830 recovery the writer drafts existing version PRs before regeneration and creates new ones as drafts. Freshness keeps them in draft even with a retained queue label. The queue also requires a successful `Version Packages freshness` status on the PR head at admission and again before merge. Missing or invalid train metadata keeps the fence active. Retirement requires a reviewed change to the gate. Both freshness and generation check version inputs since the merge base, including changeset deletions.
 
 Three checks stop that from passing silently. All run `scripts/check-release-late-changesets.mjs`, which compares the tree with the start of the push: it fails when versions of existing workspace packages moved in that range *and* changesets are pending at the tip.
 
-- **Merge queue (fail closed).** The check is the first step of the `changes` job in `.github/workflows/test.yml`. That job feeds the required `Build + WASM + Rust + Node` check, which the merge queue also requires on `queue/main/b-*` refs. On a pull request or `queue/main/b-*` batch commit it compares the commit with its parent; on `merge_group` it compares the queued commit with the current `main` tip. A failing entry is ejected from the queue (`/queue retry` or a fresh push re-queues it). If it is the Version Packages PR, wait for the Release run for the latest `main` push to refresh it, then queue it again. If it is an ordinary PR queued behind the Version Packages PR, queue it again once that PR has landed. On a pull request the check fails the same required check, so a stale Version Packages PR cannot be queued. On a push to `main` the commit has already landed, so it only annotates: failing `changes` there would skip every other lane of that push.
-- **Version Packages PR freshness (a draft cannot be queued or merged).** The Version Packages PR's own `pull_request` verdict is not recomputed when `main` moves (#5951). `.github/workflows/release-pr-freshness.yml` runs on every push to `main` and to `changeset-release/main`: it squashes the open Version Packages PR onto the current `main` tip and runs the same script. A stale PR (or one that no longer merges) is converted to a **draft**: GitHub refuses to merge a draft, and the merge queue (`apps/queue-bot`) requires a non-draft PR with zero unresolved threads and green required PR checks. A failing `Version Packages freshness` status says why. The Release run for the latest `main` push refreshes the PR, and that push re-runs the workflow, which marks it ready again. So a drafted Version Packages PR is waiting for its refresh; do not un-draft it by hand. To hold a release, comment `/queue hold`: a draft is undone by this workflow, and a removed `queue` label is re-added by the cadence at its next window. The workflow adds no label: a label added and removed on every push filled #13017's label history until the merge queue could no longer tell who had applied `queue`. This narrows the window rather than closing it: for the minute or two between a push to `main` and the workflow acting, the stale PR can still be merged, and the backstop below covers that.
-- **Release backstop (fail loudly).** If such a push reaches `main` anyway, its Release run still refreshes the Version Packages PR, then ends **red** with a "Release commit still carries changesets" error. The publish verifiers fail too, because the new versions are not on the registries. To recover, merge the refreshed Version Packages PR on its own: `changeset publish` ships every workspace version that is not on npm yet, including the ones the earlier commit bumped.
+- **Merge queue (fail closed).** The check is the first step of the `changes` job in `.github/workflows/test.yml`. That job feeds the required `Build + WASM + Rust + Node` check, which the merge queue also requires on `queue/main/b-*` refs. On a pull request or `queue/main/b-*` batch commit it compares the commit with its parent; on `merge_group` it compares the queued commit with the current `main` tip. A failing entry is ejected from the queue (`/queue retry` or a fresh push re-queues it). If it is the Version Packages PR, wait for the Version Packages workflow for the latest `main` push to refresh it, then queue it again. If it is an ordinary PR queued behind the Version Packages PR, queue it again once that PR has landed. On a pull request the check fails the same required check, so a stale Version Packages PR cannot be queued. On a push to `main` the commit has already landed, so it only annotates: failing `changes` there would skip every other lane of that push.
+- **Version Packages PR freshness (a draft cannot be queued or merged).** The Version Packages PR's own `pull_request` verdict is not recomputed when `main` moves (#5951). `.github/workflows/release-pr-freshness.yml` runs on every push to `main` and to `changeset-release/main`: it squashes the open Version Packages PR onto the current `main` tip and runs the same script. A stale PR (or one that no longer merges) is converted to a **draft**: GitHub refuses to merge a draft, and the merge queue (`apps/queue-bot`) requires a non-draft PR with zero unresolved threads and green required PR checks. A failing `Version Packages freshness v2` status says why. The queue requires a successful GitHub Actions commit status on the PR head with `Base <full main SHA>` as its description at admission and before landing. The Version Packages workflow for the latest `main` push refreshes the PR, and that push re-runs the workflow, which marks it ready only after the recovery fence is retired. So a drafted Version Packages PR is waiting for its refresh; do not un-draft it by hand. To hold a release, comment `/queue hold`: outside recovery a draft is undone by this workflow, and a removed `queue` label is re-added by the cadence at its next window. The workflow adds no label: a label added and removed on every push filled #13017's label history until the merge queue could no longer tell who had applied `queue`. After main moves, the queue waits for a new verdict even if the PR head is unchanged. On restart, unlanded release merges return to planning for the same check.
+- **Release backstop (fail loudly).** If such a push reaches `main` anyway, the Release route fails the late-changeset check before publication. The independent Version Packages workflow can still repair the PR. Wait for recovery retirement and merge the refreshed version PR alone.
 
 ## Release Workflow Diagram
 
@@ -235,7 +256,7 @@ PR with changeset → Merge to main → "Version Packages" PR created
                     + server-v<server-bin version> → Build server binaries (6 platforms)
 ```
 
-> **Workflow file**: [`.github/workflows/release.yml`](.github/workflows/release.yml)
+> See [version PR refresh](.github/workflows/version-packages.yml) and [publication](.github/workflows/release.yml).
 
 ## Manual Release (Emergency Only)
 
@@ -292,7 +313,7 @@ A PAT spends its **owner's** hourly API quota (5,000 REST and 5,000 GraphQL poin
 
 Queue-bot admits the Version Packages PR by this account's login (`RELEASE_PR_AUTHOR` in `apps/queue-bot/src/github/label-provenance.ts`). If the PAT moves to an account with another login, change that constant too, or the release PR loses automatic admission and falls back to ordinary label provenance, which admits a maintainer's `queue` only when the latest event for that label can be verified: from the GraphQL label history when it is complete, or from REST issue events within the 10 pages queue-bot reads.
 
-The Release job's `Check the release credential's API quota` step (`scripts/check-release-credential-quota.mjs`) reads `GET /rate_limit` before the run changes anything, on every Release run that is not skipped as superseded (an ordinary push also refreshes the version PR or retries a failed publish with this credential). It waits up to 20 minutes for a reset that is near, and otherwise fails with the token owner, the drained bucket and its reset time, before anything is pushed or published.
+Both the protected publish job and the separate Version Packages writer run `scripts/check-release-credential-quota.mjs` before using the release credential for writes. It checks both API buckets, waits up to 20 minutes for a near reset and reports the account and reset time on failure.
 
 ## FAQ
 

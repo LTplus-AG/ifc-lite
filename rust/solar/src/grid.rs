@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use crate::types::{Face, Source};
+use crate::vec3::{cross, dot, sub, Vec3};
 use std::collections::{HashMap, HashSet};
 
 #[path = "union.rs"]
@@ -14,12 +15,13 @@ mod grid_edges;
 use grid_edges::PatchIndex;
 use union::{clip_rect, ConvexUnion};
 
-type Vec3 = [f64; 3];
 type Uv = [f64; 2];
 
 const WELD: f64 = 0.0001;
-// Keep grouped triangles within the exposure sampler’s 10 µm ray-origin offset.
-const PLANE_TOLERANCE: f64 = 0.000005;
+// Exposure rays start this far above a receiver cell. Grouped triangles
+// stay within half of it, so a receiver never shadows its own cells.
+pub(crate) const RAY_ORIGIN_OFFSET: f64 = 1e-5;
+const PLANE_TOLERANCE: f64 = RAY_ORIGIN_OFFSET / 2.0;
 const MAX_CELLS: usize = 1_000_000;
 const MAX_TRIANGLES: usize = 500_000;
 const MAX_WORK: usize = 10_000_000;
@@ -29,22 +31,6 @@ struct Triangle {
     points: [Vec3; 3],
     normal: Vec3,
     edges: [Option<usize>; 3],
-}
-
-fn sub(a: Vec3, b: Vec3) -> Vec3 {
-    std::array::from_fn(|i| a[i] - b[i])
-}
-
-fn dot(a: Vec3, b: Vec3) -> f64 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-fn cross(a: Vec3, b: Vec3) -> Vec3 {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
 }
 
 fn length(v: Vec3) -> f64 {

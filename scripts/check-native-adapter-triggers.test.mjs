@@ -756,6 +756,22 @@ test('browser-corpus still receives the engine and the CLI dist it downloads', (
   assert.ok(audit(downloaded).some((f) => f.includes('na-viewer must upload cli-dist')));
 });
 
+test('na-cli-parity stages its own engine and CLI behind the no-rebuild guard, without needing na-viewer', (context) => {
+  const waits = copyTree(context);
+  inJob(waits, 'na-cli-parity', '    needs: [na-native, na-emscripten, na-wasm]\n', '    needs: [na-native, na-emscripten, na-wasm, na-viewer]\n');
+  assert.ok(audit(waits).some((f) => f.includes('split job na-cli-parity must need exactly [na-native, na-emscripten, na-wasm]')));
+  const noStage = copyTree(context);
+  inJob(noStage, 'na-cli-parity', '          pnpm build --filter=@ifc-lite/cli\n', '');
+  assert.ok(audit(noStage).some((f) => f.includes('na-cli-parity must stage its retained engine')));
+  const unjudged = copyTree(context);
+  inJob(unjudged, 'na-cli-parity', '        id: cli-stage\n        continue-on-error: true\n', '        continue-on-error: true\n');
+  assert.ok(audit(unjudged).some((f) => f.includes('na-cli-parity must stage its retained engine')));
+  assert.ok(audit(unjudged).some((f) => f.includes('split job na-cli-parity must run lane step cli-stage with continue-on-error')));
+  const unguarded = copyTree(context);
+  inJob(unguarded, 'na-cli-parity', 'wasm-pack is on this runner', 'wasm-pack found');
+  assert.ok(audit(unguarded).some((f) => f.includes('na-cli-parity must refuse a wasm-pack runner before cli-stage')));
+});
+
 test('the judge step must carry NEEDS_JSON, if: always(), and no continue-on-error on that same step', (context) => {
   const noNeeds = copyTree(context);
   inJob(noNeeds, 'native-adapter', `          NEEDS_JSON: \${{ toJSON(needs) }}\n`, '');

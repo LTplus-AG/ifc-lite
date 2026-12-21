@@ -116,6 +116,7 @@ export function ListConditionEditor({ rule, onChange }: { rule: ListConditionRul
   const levels: readonly string[] = SPATIAL_LEVELS.includes(rule.propertyName as (typeof SPATIAL_LEVELS)[number])
     ? SPATIAL_LEVELS : [...SPATIAL_LEVELS, rule.propertyName];
   const modes: readonly string[] = ZONE_MODES.includes(mode as (typeof ZONE_MODES)[number]) ? ZONE_MODES : [...ZONE_MODES, mode];
+  const systems = options?.classificationSystems ?? NO_OPTIONS;
   const attributes: readonly string[] = (ENTITY_ATTRIBUTES as readonly string[]).includes(rule.propertyName)
     ? ENTITY_ATTRIBUTES : [...ENTITY_ATTRIBUTES, rule.propertyName];
 
@@ -162,6 +163,16 @@ export function ListConditionEditor({ rule, onChange }: { rule: ListConditionRul
           aria-label={t('lists.builder.axisAriaLabel')} className={SELECT_CLASS}>
           {(GEOMETRY_AXES as readonly string[]).concat((GEOMETRY_AXES as readonly string[]).includes(rule.propertyName) ? [] : [rule.propertyName])
             .map((axis) => <option key={axis} value={axis}>{axis}</option>)}
+        </select>
+      )}
+
+      {rule.source === 'classification' && (
+        // #14403: empty is every system, what a rule saved before the picker existed reads.
+        <select value={rule.psetName ?? ''} onChange={(e) => set({ psetName: e.target.value || undefined })}
+          aria-label={t('lists.builder.classificationSystemAriaLabel')} className={SELECT_CLASS}>
+          <option value="">{t('lists.builder.allClassificationSystems')}</option>
+          {rule.psetName && !systems.includes(rule.psetName) && <option value={rule.psetName}>{rule.psetName}</option>}
+          {systems.map((system) => <option key={system} value={system}>{system}</option>)}
         </select>
       )}
 

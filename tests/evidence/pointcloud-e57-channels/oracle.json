@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Drop minimum offset in readCartesianStream so ScaledInteger cartesian decoding fails e57.test.ts assertions (#13375).",
-  "key": "packages/pointcloud/src/formats/e57-channels.ts",
-  "mutation": "tests/evidence/pointcloud-e57-channels/scaled-int-bits.oracle.patch",
-  "test": "packages/pointcloud/src/formats/e57.test.ts"
-}

@@ -22,9 +22,11 @@ import {
   hasEntity,
   publishLayer,
   setAttribute,
+  snapshotToIfcx,
 } from '@ifc-lite/collab';
 import { parseScopeClaims } from '@ifc-lite/extensions';
-import { ATTR, isTypedPropertyValue, type TypedPropertyValue } from '@ifc-lite/ifcx';
+import { ATTR, composeIfcx, isTypedPropertyValue, parseV5aKey, type TypedPropertyValue } from '@ifc-lite/ifcx';
+import { PARAMETER_VALUES_SET, parameterValuesRefusal } from '@ifc-lite/mutations';
 import type * as Y from 'yjs';
 import type { Tool } from './types.js';
 import type { ToolContext } from '../context.js';
@@ -88,6 +90,16 @@ function requireField(op: DraftOpInput, index: number, field: 'name' | 'pset' | 
     });
   }
   return value;
+}
+
+/** Parameter values are read-only on every write path, a raw `set_attribute` key included. */
+function assertNotParameterValues(op: DraftOpInput, index: number, hasStoredInputs: (path: string) => boolean): void {
+  const setName = op.op === 'set_property' ? op.pset : op.op === 'set_attribute' ? parseV5aKey(op.name ?? '')?.setName : undefined;
+  if (setName !== PARAMETER_VALUES_SET || !hasStoredInputs(op.path)) return;
+  const refusal = parameterValuesRefusal(setName, 'edit');
+  if (refusal) {
+    throw new ToolExecutionError({ code: ToolErrorCode.INVALID_INPUT, message: `ops[${index}]: ${refusal}`, details: { op: { ...op } } });
+  }
 }
 
 function requireEntity(draft: DraftLayer, op: DraftOpInput, index: number): void {
@@ -190,12 +202,23 @@ const draftApplyOps: Tool = {
     // `pendingTypes` lets later ops in the batch see classes of entities
     // an earlier `create_entity` in the same batch will create.
     const pendingTypes = new Map<string, string | undefined>();
+    let composed: ReturnType<typeof composeIfcx> | undefined;
+    const hasStoredInputs = (path: string): boolean => {
+      composed ??= composeIfcx(snapshotToIfcx(draft.doc));
+      const attributes = composed.get(path)?.attributes;
+      if (!attributes) return false;
+      for (const key of attributes.keys()) {
+        if (/^ifcxparam::(?:value|slot)::(.+)::([^:]+)$/.test(key)) return true;
+      }
+      return false;
+    };
     ops.forEach((op, index) => {
       if (op.op === 'set_attribute') requireField(op, index, 'name');
       if (op.op === 'set_property') {
         requireField(op, index, 'pset');
         requireField(op, index, 'prop');
       }
+      assertNotParameterValues(op, index, hasStoredInputs);
       let ifcType: string | undefined;
       if (op.op === 'create_entity') {
         // A typeless entity would publish without bsi::ifc::class, losing

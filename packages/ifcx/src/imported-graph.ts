@@ -6,7 +6,7 @@ import { decodeIfcxPointSource } from '@ifc-lite/pointcloud/ifcx';
 import { ATTR, type ComposedNode, type UsdMesh } from './types.js';
 import type { MeshData } from './geometry-extractor.js';
 import type { PointCloudExtraction } from './pointcloud-extractor.js';
-import type { TraversalFrame } from './traversal.js';
+import { getNodeLineage, type TraversalFrame } from './traversal.js';
 import { appendSourceTransform, ImportedSourceDocument, retainImportedSource } from './imported-source.js';
 import type { TransformStack } from './imported-kernel.js';
 import { stageUvs } from './imported-kernel.js';
@@ -14,6 +14,7 @@ import { ImportReader, ImportWriter } from './imported-wire.js';
 import { sourceGraph, writeNodeSource, resolveImportedColor } from './imported-graph-source.js';
 import { IFCX_APPEARANCE, IFCX_IMAGE, createIfcxImageDecoder, decodeIfcxAppearance } from './appearance-wire.js';
 import type { EvaluatedScene } from './param/evaluator.js';
+import { typeNodes } from './param/type-node.js';
 
 /**
  * The host supplies reached source/asset replies. Rust owns traversal, pass
@@ -25,8 +26,10 @@ export function executeImportedGraph(
   pathToId: Map<string, number>,
   mode: 1 | 2 | 3,
   evaluated?: EvaluatedScene,
+  invalidBakePaths?: ReadonlySet<string>,
 ) {
   const { nodes, indices } = sourceGraph(composed, evaluated?.edges);
+  const types = typeNodes(composed);
   const source = new ImportedSourceDocument();
   const open = new ImportWriter(100).u64(source.store).u64(source.revision).u32(mode).u32(composed.size).u32(nodes.length);
   for (const node of nodes) {
@@ -40,6 +43,7 @@ export function executeImportedGraph(
   }
   const handle = open.run().u32();
   const meshes: MeshData[] = [];
+  const displayOnlyMeshes: MeshData[] = [];
   const pointClouds: PointCloudExtraction[] = [];
   const decodeImage = createIfcxImageDecoder();
   let frame: TraversalFrame | null = null;
@@ -57,7 +61,7 @@ export function executeImportedGraph(
       if (kind === 1) {
         ({ frame, transforms } = readFrame(event, nodes));
         const reply = new ImportWriter(102).u32(handle).u32(sequence);
-        writeNodeSource(reply, node, pathToId, evaluated?.meshes.has(node));
+        writeNodeSource(reply, frame, pathToId, types, evaluated?.meshes.has(node));
         reply.run();
         continue;
       }
@@ -105,6 +109,16 @@ export function executeImportedGraph(
         readColor(event);
         const mesh: MeshData = { expressId, ifcType, positions: event.floats(), normals: event.floats(),
           indices: event.indices(), color: resolveImportedColor(frame) ?? [0.8, 0.8, 0.8, 1] };
+        // A classless bake part can own a recorded mesh without having an
+        // express ID. Use the reached lineage as well as the product context.
+        let invalidStoredBake = false;
+        if (invalidBakePaths?.size) {
+          const lineage = getNodeLineage(frame);
+          const product = lineage.lastIndexOf(contextNode);
+          if (invalidBakePaths.has(contextNode.path) || lineage.slice(product + 1).some(part => invalidBakePaths.has(part.path))) {
+            invalidStoredBake = true;
+          }
+        }
         const wire = node.attributes.get(IFCX_APPEARANCE);
         if (wire !== undefined) {
           const appearance = decodeIfcxAppearance(wire, mesh.positions.length / 3);
@@ -115,7 +129,7 @@ export function executeImportedGraph(
         if (!evaluated?.meshes.has(node)) {
           retainImportedSource(mesh, source); retainImportedSource(mesh.positions, source);
         }
-        meshes.push(mesh);
+        (invalidStoredBake ? displayOnlyMeshes : meshes).push(mesh);
         new ImportWriter(106).u32(handle).u32(sequence).run();
       } else if (kind === 6) {
         const positions = event.floats();
@@ -130,7 +144,7 @@ export function executeImportedGraph(
       }
     }
     retainImportedSource(meshes, source); retainImportedSource(pointClouds, source);
-    return { meshes, pointClouds };
+    return { meshes, displayOnlyMeshes, pointClouds };
   } finally {
     new ImportWriter(107).u32(handle).run();
   }

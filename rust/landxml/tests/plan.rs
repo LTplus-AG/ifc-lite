@@ -1291,3 +1291,30 @@ fn single_coordinate_rule_preserves_axis_order_and_exact_diagnostics() {
     assert_eq!(error.code, LandXmlDiagnosticCode::InvalidSemantic);
     assert_eq!(error.message, "point is missing coordinates and pntRef");
 }
+
+#[test]
+fn issue_14201_bulk_resolution_charges_a_cold_index_once() {
+    use ifc_lite_landxml::LandXmlPlanPointLocation::PointReference;
+    let source = parse(&document(
+        r#"<CgPoints><CgPoint name="a">1 2</CgPoint><CgPoint name="b">3 4</CgPoint></CgPoints>"#,
+    ));
+    let restored = serde_json::from_value(serde_json::to_value(source).unwrap()).unwrap();
+    let location = PointReference { pnt_ref: "b".to_owned() };
+    // One unit cannot even finish rebuilding the two-point index. A failed
+    // rebuild must not warm the next resolver or publish a partial index.
+    let mut limited = LandXmlPlanResolver::new(&restored, 1);
+    assert_eq!(
+        limited.resolve(None, &location).unwrap_err().code,
+        LandXmlDiagnosticCode::LimitExceeded
+    );
+    let mut exact = LandXmlPlanResolver::new(&restored, 3);
+    let found = exact.resolve(None, &location).unwrap().unwrap();
+    assert_eq!(found.northing, 3.0);
+    assert_eq!(exact.work_used(), 3);
+    assert_eq!(exact.resolve(None, &location).unwrap(), Some(found));
+    assert_eq!(exact.work_used(), 3);
+
+    let mut warm = LandXmlPlanResolver::new(&restored, 1);
+    assert_eq!(warm.resolve(None, &location).unwrap(), Some(found));
+    assert_eq!(warm.work_used(), 1);
+}

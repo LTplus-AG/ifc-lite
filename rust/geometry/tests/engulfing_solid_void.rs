@@ -171,3 +171,118 @@ fn engulfing_solid_opening_removes_host_but_window_keeps_wall() {
         "an ordinary windowed wall must NOT be flagged consumed"
     );
 }
+
+// #14414: a translated 25 mm panel with an opening flush to its outer face.
+const TRANSLATED: &str = r##"ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('ViewDefinition [ReferenceView]'),'2;1');
+FILE_NAME('cover.ifc','2026-12-21T00:00:00',('Test'),('Test'),'Test','Test','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#11=IFCCARTESIANPOINT((0.,0.,0.));
+#12=IFCDIRECTION((0.,0.,1.));
+#13=IFCDIRECTION((1.,0.,0.));
+#14=IFCAXIS2PLACEMENT3D(#11,#12,#13);
+#15=IFCDIRECTION((0.,1.));
+#16=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#14,#15);
+#23=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);
+#39=IFCUNITASSIGNMENT((#23));
+#40=IFCPROJECT('0000000000000000000001',$,'Test',$,$,$,$,(#16),#39);
+#41=IFCCARTESIANPOINT((0.,0.,0.));
+#42=IFCDIRECTION((0.,0.,1.));
+#43=IFCDIRECTION((1.,0.,0.));
+#44=IFCAXIS2PLACEMENT3D(#41,#42,#43);
+#45=IFCLOCALPLACEMENT($,#44);
+#46=IFCCARTESIANPOINT((0.,0.,0.));
+#47=IFCDIRECTION((0.,0.,1.));
+#48=IFCDIRECTION((1.,0.,0.));
+#49=IFCAXIS2PLACEMENT3D(#46,#47,#48);
+#50=IFCLOCALPLACEMENT(#45,#49);
+#51=IFCCARTESIANPOINT((0.,0.,52500.));
+#52=IFCDIRECTION((0.,0.,1.));
+#53=IFCDIRECTION((1.,0.,0.));
+#54=IFCAXIS2PLACEMENT3D(#51,#52,#53);
+#55=IFCLOCALPLACEMENT(#50,#54);
+#56=IFCCARTESIANPOINT((11119.9998883,43952.5231733,0.));
+#57=IFCDIRECTION((0.,0.,1.));
+#58=IFCDIRECTION((1.,0.,0.));
+#59=IFCAXIS2PLACEMENT3D(#56,#57,#58);
+#60=IFCLOCALPLACEMENT(#55,#59);
+#61=IFCGEOMETRICREPRESENTATIONSUBCONTEXT('Body','Model',*,*,*,*,#16,$,.MODEL_VIEW.,$);
+#62=IFCCARTESIANPOINT((0.,0.));
+#63=IFCCARTESIANPOINT((5069.99990493,0.));
+#64=IFCCARTESIANPOINT((5069.99990493,25.));
+#65=IFCCARTESIANPOINT((0.,25.));
+#66=IFCPOLYLINE((#62,#63,#64,#65,#62));
+#67=IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,'',#66);
+#68=IFCCARTESIANPOINT((0.,0.,0.));
+#69=IFCDIRECTION((0.,0.,1.));
+#70=IFCDIRECTION((1.,0.,0.));
+#71=IFCAXIS2PLACEMENT3D(#68,#69,#70);
+#72=IFCDIRECTION((0.,0.,1.));
+#73=IFCEXTRUDEDAREASOLID(#67,#71,#72,2390.);
+#74=IFCSHAPEREPRESENTATION(#61,'Body','SweptSolid',(#73));
+#84=IFCPRODUCTDEFINITIONSHAPE($,$,(#74));
+#85=IFCWALLSTANDARDCASE('0000000000000000000002',$,'Wall',$,$,#60,#84,$,.NOTDEFINED.);
+#86=IFCCARTESIANPOINT((2534.99990493,0.,0.));
+#87=IFCDIRECTION((0.,0.,1.));
+#88=IFCDIRECTION((1.,0.,0.));
+#89=IFCAXIS2PLACEMENT3D(#86,#87,#88);
+#90=IFCLOCALPLACEMENT(#60,#89);
+#91=IFCCARTESIANPOINT((0.,0.));
+#92=IFCDIRECTION((1.,0.));
+#93=IFCAXIS2PLACEMENT2D(#91,#92);
+#94=IFCRECTANGLEPROFILEDEF(.AREA.,'',#93,5070.,2390.);
+#95=IFCCARTESIANPOINT((0.,25.,1195.));
+#96=IFCDIRECTION((0.,-1.,0.));
+#97=IFCDIRECTION((-1.,0.,0.));
+#98=IFCAXIS2PLACEMENT3D(#95,#96,#97);
+#99=IFCDIRECTION((0.,0.,1.));
+#100=IFCEXTRUDEDAREASOLID(#94,#98,#99,75.);
+#101=IFCSHAPEREPRESENTATION(#61,'Body','SweptSolid',(#100));
+#105=IFCPRODUCTDEFINITIONSHAPE($,$,(#101));
+#106=IFCOPENINGELEMENT('0000000000000000000003',$,'Opening',$,$,#90,#105,$,.OPENING.);
+#107=IFCRELVOIDSELEMENT('0000000000000000000004',$,$,$,#85,#106);
+ENDSEC;
+END-ISO-10303-21;
+"##;
+
+fn translated_cut(content: &str, local: bool) -> (Mesh, bool) {
+    let mut decoder = EntityDecoder::with_index(content, build_entity_index(content));
+    let router = GeometryRouter::with_scale_and_local_frame(0.001, local);
+    let wall = decoder.decode_by_id(85).unwrap();
+    let out = router
+        .process_element_with_voids(&wall, &mut decoder, &build_void_index(content))
+        .unwrap();
+    (out, router.host_consumed_by_void(85))
+}
+
+#[test]
+fn translated_full_cover_consumes_panel() {
+    let at_origin = TRANSLATED.replace("11119.9998883,43952.5231733", "0.,0.");
+    for content in [TRANSLATED, at_origin.as_str()] {
+        for local in [true, false] {
+            let (mesh, consumed) = translated_cut(content, local);
+            assert!(
+                mesh.is_empty() && consumed,
+                "local={local}: {} triangles, consumed={consumed}",
+                mesh.triangle_count()
+            );
+        }
+    }
+}
+
+#[test]
+fn narrower_opening_preserves_both_millimetre_strips() {
+    let narrow = TRANSLATED.replace("#93,5070.", "#93,5068.");
+    for local in [true, false] {
+        let (mesh, consumed) = translated_cut(&narrow, local);
+        assert!(!consumed);
+        let (min, max) = mesh.bounds();
+        assert!((max.x - min.x - 5.07).abs() < 0.0001);
+        let expected = 0.002 * 0.025 * 2.39;
+        let volume = mesh_volume(&mesh);
+        assert!((volume - expected).abs() < expected * 0.02, "local={local}: volume {volume}");
+    }
+}

@@ -21,7 +21,7 @@
 
 import { attrNameTable, type IfcSchemaVersion } from './schema-converter.js';
 import { withoutComments } from './step-comment-skip.js';
-import { stepRecordHead } from './step-record-frame.js';
+import { frameArgs, stepRecordFrame, stepRecordHead, withFrameArgs } from './step-record-frame.js';
 import { TypedPropertyUpgrade } from './schema-converter-typed-properties.js';
 import { StructuralDiagnostics } from './schema-converter-structural-diagnostics.js';
 import { DocumentLinks } from './schema-converter-document-links.js';
@@ -118,20 +118,21 @@ export class EnumReconciliation {
   }
 
   private reconcile(line: string, toSchema: SchemaVersionWithRegistry, maxReferenceId?: number, source?: string, from?: IfcSchemaVersion): string {
-    const open = line.indexOf('(');
-    const close = line.lastIndexOf(')');
-    const eq = line.indexOf('=');
-    if (eq < 0 || open <= eq || close <= open) return line;
-    const type = line.slice(eq + 1, open).trim().toUpperCase();
+    // Framed by the shared reader: a comment before the `=` (which the
+    // converter keeps) may hold a `(` or `=` (#14048).
+    const frame = stepRecordFrame(line, { allowMissingSemicolon: true });
+    if (frame === null) return line;
+    const type = line.slice(frame.head.typeStart, frame.head.typeEnd).toUpperCase();
     const entity = targetEntities(toSchema).get(type);
     if (!entity) return line;
-    const values = splitTopLevelStepArguments(line.slice(open + 1, close), maxReferenceId);
+    const values = splitTopLevelStepArguments(frameArgs(line, frame), maxReferenceId);
     if (values === null || values.length !== entity.attributes.length) return line;
     let changed = false;
     for (const { index, members } of entity.enumSlots) {
       const proxyComposition = toSchema === 'IFC2X3' && type === 'IFCBUILDINGELEMENTPROXY' && index === 8;
       const token = values[index];
-      const member = ENUM_TOKEN.exec(proxyComposition && token.includes('/*') ? withoutComments(token) : token)?.[1]?.toUpperCase();
+      // Comments around a member are trivia in every enum slot (#14048).
+      const member = ENUM_TOKEN.exec(token.includes('/*') ? withoutComments(token) : token)?.[1]?.toUpperCase();
       if (member === undefined || members.includes(member)) continue;
       const resolution = resolveMissingEnumMember(entity.attributes, index, members);
       let where = `${type}.${entity.attributes[index].name} .${member}.`;
@@ -163,7 +164,7 @@ export class EnumReconciliation {
           break;
       }
     }
-    return changed ? `${line.slice(0, open + 1)}${values.join(',')}${line.slice(close)}` : line;
+    return changed ? withFrameArgs(line, frame, values.join(',')) : line;
   }
 
   /** One warning per loss kind, naming what it happened to (#5365). */

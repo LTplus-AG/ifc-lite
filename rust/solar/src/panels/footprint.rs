@@ -179,8 +179,10 @@ impl Footprint {
         {
             return Ok(false);
         }
+        // A finite setback can overflow the area, and Infinity would then
+        // match any coverage, including that of an empty face.
         let area = expanded.area();
-        if area <= 0.0 {
+        if !area.is_finite() || area <= 0.0 {
             return Ok(false);
         }
         let mut union = ConvexUnion::default();

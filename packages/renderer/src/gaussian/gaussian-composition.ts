@@ -29,7 +29,7 @@ export type GaussianCompositionFallback =
   | 'pipelines-compiling'
   /** A transparent draw the split cannot replay (an unregistered pipeline or an unsupported pass command). */
   | 'unsupported-draw'
-  /** The installed @luma.gl/splats lacks the depth-interval hook (patches/@luma.gl__splats@9.4.2.patch). */
+  /** The installed @luma.gl/engine/splats lacks the depth-interval hook. */
   | 'upstream-interval-missing'
   /** A split failed (possibly incomplete); subsequent frames keep one pass until device recovery or rebuild. */
   | 'split-failed';

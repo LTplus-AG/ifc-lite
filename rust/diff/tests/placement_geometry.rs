@@ -32,15 +32,24 @@ fn placement_option_equals_explicit_stripping_without_mutating_models_8042() {
     for scope in ["both", "geometry", "data"] {
         for exclude in [json!([]), json!(["IfcWall"])] {
             for aliases in [json!([]), json!([["new", "old"]])] {
-                let mut options = options_from_json(&json!({"scope": scope, "excludeTypes": exclude,
+                let mut raw = json!({"scope": scope, "excludeTypes": exclude,
                     "keyAliases": aliases, "matchUnpairedByContent": true,
-                    "detectSplitMerge": true, "detectSuccessors": true}));
-                let expected = result_to_document(&diff_models(&projected_base, &projected_head, &options));
-                options.key.strip_placement_geometry = true;
-                let actual = result_to_document(&diff_models(&base, &head, &options));
+                    "detectSplitMerge": true, "detectSuccessors": true});
+                let expected = result_to_document(&diff_models(&projected_base, &projected_head, &options_from_json(&raw)));
+                // The JS facade sends `stripPlacementGeometry: options.stripPlacementGeometry === true`;
+                // the flag must reach the engine through the transport parser.
+                raw["stripPlacementGeometry"] = json!(true);
+                let actual = result_to_document(&diff_models(&base, &head, &options_from_json(&raw)));
                 assert_eq!(actual, expected);
             }
         }
+    }
+    // Absent, null and non-`true` values keep placement hashes (`=== true` in TS).
+    let unstripped = result_to_document(&diff_models(&base, &head, &options_from_json(&json!({}))));
+    assert_ne!(unstripped, result_to_document(&diff_models(&base, &head, &options_from_json(&json!({"stripPlacementGeometry": true})))));
+    for value in [json!(null), json!(false), json!("true"), json!(1)] {
+        let options = options_from_json(&json!({"stripPlacementGeometry": value}));
+        assert_eq!(result_to_document(&diff_models(&base, &head, &options)), unstripped, "{value}");
     }
     assert_eq!(result_to_document(&diff_models(&base, &head, &Default::default())), before);
     assert_eq!(base[0].geometry_hash.as_ref().and_then(ifc_lite_diff::JsString::as_str), Some("p:before"));

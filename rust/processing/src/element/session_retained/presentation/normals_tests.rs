@@ -325,3 +325,27 @@ fn m11_n_7955_cancelling_orientation_votes_report_a_planar_fallback() {
         "an orientation tie is a counted fallback, never a silent success");
     assert_eq!(p.normals.unwrap(), before, "no corner changes when the plane is not applied");
 }
+
+// #14048: a facet exactly perpendicular to the plane normal has no polarity. It used to cast a
+// +1 vote, so a face whose only oriented facet stands on edge adopted the plane's polarity.
+#[test]
+fn a_perpendicular_facet_casts_no_orientation_vote() {
+    // Every vertex is within faceIncidence of z = 0, yet the facet normal is exactly -Y.
+    let mut p = part(vec![0.,0.,0., 1e-3,0.,0., 5e-4,0.,5e-7], vec![0,1,2], vec![7]);
+    p.normals = Some(vec![0.;9]);
+    let frame = p.world_from_object;
+    assert!(plane::apply(&mut p,&frame,[0.;3],[0.,0.,1.],&[0],&OwnedResourceContext::capture_current()).unwrap(),
+        "no oriented vote means no polarity: a counted fallback");
+    assert_eq!(p.normals.unwrap(), vec![0.;9], "no corner changes when the plane is not applied");
+}
+
+// #14048: the tangent helper assumed a unit source normal. A short normal along X picked X
+// itself as the helper and the planar face refused as an invalid mesh.
+#[test]
+fn a_non_unit_source_normal_still_applies_its_plane() {
+    let mut p = part(vec![0.,0.,0., 0.,1.,0., 0.,0.,1.], vec![0,1,2], vec![7]);
+    p.normals = Some(vec![0.;9]);
+    let frame = p.world_from_object;
+    assert!(!plane::apply(&mut p,&frame,[0.;3],[0.5,0.,0.],&[0],&OwnedResourceContext::capture_current()).unwrap());
+    for n in p.normals.as_ref().unwrap().chunks_exact(3) {near(n,[1.,0.,0.]);}
+}

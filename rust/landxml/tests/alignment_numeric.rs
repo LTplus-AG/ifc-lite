@@ -840,3 +840,32 @@ fn issue_5044_cant_and_superelevation_are_inspectable_by_internal_station() {
         "LXMLA207"
     );
 }
+
+/// #14197: 1000.1 - 1000 is more than 0.1, which put the last boundary past the end.
+#[test]
+fn equation_boundaries_stay_on_the_alignment() {
+    let line = LandXmlAlignmentSegment {
+        source_id: id("line"),
+        ordinal: 1,
+        primitive: LandXmlAlignmentPrimitive::Line(LandXmlLine {
+            start: point(0.0, 0.0),
+            end: point(0.1, 0.0),
+            declared_length: Some(0.1),
+        }),
+    };
+    let mut value = alignment(vec![line], 0.1);
+    value.sta_start = 1000.0;
+    let equation = |sta_internal: f64| LandXmlStationEquation {
+        source_id: id("eq"),
+        sta_internal,
+        sta_ahead: 500.0,
+        sta_back: Some(sta_internal),
+        sta_increment: Some("increasing".to_owned()),
+    };
+    value.station_equations = vec![equation(1000.1)];
+    assert_eq!(value.geometric_boundaries().unwrap(), [0.0, 0.1]);
+    value.station_equations = vec![equation(1000.05)];
+    let inner = value.geometric_boundaries().unwrap();
+    assert_eq!(inner.len(), 3);
+    assert!((inner[1] - 0.05).abs() < 1e-9);
+}

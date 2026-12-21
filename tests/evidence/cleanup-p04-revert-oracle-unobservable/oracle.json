@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "`[].every(...)` is true, so without the empty-list guard a diff with no production files would be certified as a version-only release bump instead of falling through to the no-production-files message.",
-  "key": "scripts/lib/revert-oracle-unobservable.mjs",
-  "mutation": "tests/evidence/cleanup-p04-revert-oracle-unobservable/empty-production-certifies-nothing.oracle.patch",
-  "test": "scripts/lib/revert-oracle-unobservable.test.mjs"
-}

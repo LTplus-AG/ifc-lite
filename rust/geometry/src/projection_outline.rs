@@ -208,19 +208,16 @@ pub fn mesh_outline_2d(
         let a1 = project(p1, axis, flipped);
         let a2 = project(p2, axis, flipped);
 
-        let Some(path) = overlay_triangle(a0, a1, a2) else {
-            continue;
-        };
-
-        if subject.is_empty() {
-            subject.push(path);
-        } else {
-            clip.push(path);
-        }
-        // Refuse as soon as the cap is crossed: the union is the unbounded
-        // part, and projecting the rest of the mesh first is wasted work.
-        if subject.len() + clip.len() > MAX_OVERLAY_TRIANGLES {
-            return Err(NoOutline::OverBudget { triangles: indices.len() / 3 });
+        if let Some(path) = overlay_triangle(a0, a1, a2) {
+            // Refuse before allocating another slot or invoking the union.
+            if subject.len() + clip.len() >= MAX_OVERLAY_TRIANGLES {
+                return Err(NoOutline::OverBudget { triangles: indices.len() / 3 });
+            }
+            if subject.is_empty() {
+                subject.push(path);
+            } else {
+                clip.push(path);
+            }
         }
     }
 

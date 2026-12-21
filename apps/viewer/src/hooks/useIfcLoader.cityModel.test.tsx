@@ -20,14 +20,14 @@ import { useIfcLoader } from './useIfcLoader';
 const previousWorker=globalThis.Worker;
 let workerCount=0;
 let sceneUnderTest: ReturnType<typeof appearanceInstanceScene> | undefined;
-function snapshot():ContextSnapshot {
+function snapshot(buildingName='Source building',id='b',z=0):ContextSnapshot {
   return {frame:{crs:null,verticalCrs:null,origin:[0,0,0],axes:'east-north-up',unit:'metre'},requiredCapabilities:[],
     sources:[{id:'source',providerId:'local',datasetId:'source',release:null,
       frame:{crs:null,verticalCrs:null,horizontalUnitToMetres:1,verticalUnitToMetres:1,axes:['east','north','up']},
       operation:{kind:'identity',description:'Local source coordinates',accuracyMetres:null},
       rights:{display:'unknown',analysis:'unknown',export:'unknown',offline:'unknown',cache:'unknown'},provenance:{}}],
-    layers:[{kind:'buildings',features:[{id:'source:b',sourceId:'source',sourceObjectId:'b',ifcType:'IfcBuilding',name:'Source building',origin:[0,0,0],
-      mesh:{positions:Float32Array.of(0,0,0,2,0,0,0,2,0),normals:Float32Array.of(0,0,1,0,0,1,0,0,1),indices:Uint32Array.of(0,1,2)},attributes:{Name:'Source building'},provenance:{}}],attribution:[],issues:[],complete:true,
+    layers:[{kind:'buildings',features:[{id:`source:${id}`,sourceId:'source',sourceObjectId:id,ifcType:'IfcBuilding',name:buildingName,origin:[0,0,0],
+      mesh:{positions:Float32Array.of(0,0,z,2,0,z,0,2,z),normals:Float32Array.of(0,0,1,0,0,1,0,0,1),indices:Uint32Array.of(0,1,2)},attributes:{Name:buildingName},provenance:{}}],attribution:[],issues:[],complete:true,
       coverage:{status:'unknown',requestedExtent:null,receivedExtent:null,reasons:['Local source does not certify geographic coverage']}}]};
 }
 class DecoderWorker {
@@ -40,13 +40,22 @@ class DecoderWorker {
     if(String(this.url).includes('source-identity.worker')) {
       void hashSource(file.size,blobChunks(file)).then(hash=>this.onmessage?.(new MessageEvent('message',{data:hash})));
     } else if(String(this.url).includes('cityModel.worker')) {
-      void file.arrayBuffer().then(source=>this.onmessage?.(new MessageEvent('message',{data:{ok:true,snapshot:snapshot(),source}})));
+      void file.arrayBuffer().then(source=>{
+        const parsed=JSON.parse(new TextDecoder().decode(source)) as {
+          CityObjects?: Record<string, { attributes?: { Name?: string } }>;
+          vertices?: number[][];
+        };
+        const [id='b',obj]=Object.entries(parsed.CityObjects??{})[0]??[];
+        const buildingName=obj?.attributes?.Name??'Source building';
+        const z=parsed.vertices?.[0]?.[2]??0;
+        this.onmessage?.(new MessageEvent('message',{data:{ok:true,snapshot:snapshot(buildingName,id,z),source}}));
+      });
     }
   }
   terminate():void {}
 }
-function cityFile(name='source.json'):File {
-  return new File([JSON.stringify({type:'CityJSON',version:'2.0',CityObjects:{b:{type:'Building'}},vertices:[[0,0,0],[2,0,0],[0,2,0]]})],name);
+function cityFile(name='source.json',buildingName='Source building',id='b',z=0):File {
+  return new File([JSON.stringify({type:'CityJSON',version:'2.0',CityObjects:{[id]:{type:'Building',attributes:{Name:buildingName}}},vertices:[[0,0,z],[2,0,z],[0,2,z]]})],name);
 }
 afterEach(()=>{
   mock.restoreAll();
@@ -99,7 +108,11 @@ test('#13091 City primary and federated models retain category GLB sources with 
     assert.equal(primary.sourceFile?.name,'site-context-buildings.glb');
     assert.ok(primary.sourceFingerprint);assert.ok(primary.sourceContentHash);
     assert.equal(primary.sourceContentHash,await placementSourceIdentity(primary.sourceFile!,()=>false));
-    await act(async()=>api.loadFile(cityFile('second.json'),{kind:'federated',modelId:'second-city'}));
+    const primaryBytes=new Uint8Array(await primary.sourceFile!.arrayBuffer());
+    assert.equal((await decodeContextSnapshotGlb(primaryBytes)).layers[0].features[0].name,'Source building');
+    const primaryFingerprint=primary.sourceFingerprint;
+    const primaryContentHash=primary.sourceContentHash;
+    await act(async()=>api.loadFile(cityFile('second.json','Replacement building','b2',5),{kind:'federated',modelId:'second-city'}));
     assert.equal(workerCount,2);
     const models=[...useViewerStore.getState().models.values()];assert.equal(models.length,1,'the current category replaces its previous context');
     const model=models[0];assert.notEqual(model.loadState,'error');assert.ok(model.sourceFile);
@@ -108,7 +121,11 @@ test('#13091 City primary and federated models retain category GLB sources with 
     assert.equal(new DataView(bytes.buffer).getUint32(0,true),0x46546c67);
     const stored=model.ifcDataStore?.source;assert.ok(stored);
     assert.deepEqual(stored.slice(0,stored.byteLength),bytes);
-    assert.equal((await decodeContextSnapshotGlb(bytes)).layers[0].features[0].name,'Source building');
+    const decoded=await decodeContextSnapshotGlb(bytes);
+    assert.equal(decoded.layers[0].features[0].name,'Replacement building');
+    assert.equal(decoded.layers[0].features[0].sourceObjectId,'b2');
+    assert.notEqual(model.sourceFingerprint,primaryFingerprint);
+    assert.notEqual(model.sourceContentHash,primaryContentHash);
     assert.equal(model.sourceFingerprint,`${model.sourceFile.name}:${computeSourceFingerprint(bytes).hex}`);
     assert.equal(model.sourceContentHash,await placementSourceIdentity(model.sourceFile,()=>false));
   });

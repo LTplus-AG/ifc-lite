@@ -35,11 +35,15 @@ async fn endpoint_serves_identical_complete_planar_artifact_and_credits_13091() 
     }
     for (query, expected) in [
         ("west=-180&south=-90&east=180&north=90", StatusCode::BAD_REQUEST),
+        ("west=7&south=46&east=7.251&north=46.1", StatusCode::BAD_REQUEST),
+        ("west=7&south=46&east=7.1&north=46.251", StatusCode::BAD_REQUEST),
+        ("west=7&south=46&east=7.25&north=46.25", StatusCode::OK),
+        ("west=9&south=46&east=9.25&north=46.25", StatusCode::NOT_FOUND),
         ("west=7&south=46&east=7.1&north=46.1&url=file:///secret", StatusCode::BAD_REQUEST),
         ("west=9&south=46&east=9.1&north=46.1", StatusCode::NOT_FOUND),
     ] {
         let response = app.clone().oneshot(Request::builder().uri(format!("/api/context/footprints?{query}")).body(Body::empty()).unwrap()).await.unwrap();
-        assert_eq!(response.status(), expected);
+        assert_eq!(response.status(), expected, "unexpected status for query {query}");
     }
 }
 

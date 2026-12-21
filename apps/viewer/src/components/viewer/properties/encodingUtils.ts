@@ -30,7 +30,7 @@ export interface PropertySet {
    *  view so the inline editor knows e.g. an *unset* Boolean is still a Boolean
    *  (it can't infer that from a null value alone). Optional — base/loaded
    *  properties may omit it and fall back to value inference. */
-  properties: Array<{ name: string; value: unknown; isMutated?: boolean; type?: number; dataType?: string }>;
+  properties: Array<{ name: string; value: unknown; isMutated?: boolean; type?: number; dataType?: string; unit?: string }>;
   isNewPset?: boolean;
   /** A door or window lining / panel set: its values are attributes of the IFC record, so the card shows it read-only. */
   predefined?: true;

@@ -61,6 +61,19 @@ proptest! {
         prop_assert_ne!(&first_bits, &cold_bits);
         prop_assert_eq!(second_warm.positions, second_cold.positions);
         prop_assert_eq!(warm_bits, cold_bits);
+
+        // #8295: a shared template would give both solids the same normals.
+        let a = warm.process_element_with_submeshes(&e1, &mut decoder).unwrap();
+        let b = warm.process_element_with_submeshes(&e2, &mut decoder).unwrap();
+        let a = &a.sub_meshes[0].mesh;
+        let b = &b.sub_meshes[0].mesh;
+        prop_assert_eq!(&a.positions, &b.positions);
+        prop_assert_eq!(&a.indices, &b.indices);
+        prop_assert_ne!(&a.normals, &b.normals);
+        let left = a.instance_meta.as_ref().unwrap();
+        let right = b.instance_meta.as_ref().unwrap();
+        prop_assert!(left.instanceable && right.instanceable);
+        prop_assert_ne!(left.rep_identity, right.rep_identity);
     }
 
     // #7986: the CSG closure audit grid scales with the project's length unit,

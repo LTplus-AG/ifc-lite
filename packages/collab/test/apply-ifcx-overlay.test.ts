@@ -24,8 +24,9 @@
  */
 
 import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
 import * as Y from 'yjs';
-import { IFCLITE_ATTR, type IfcxFile } from '@ifc-lite/ifcx';
+import { IFCLITE_ATTR, type IfcxFile, type ParamDiagnostic } from '@ifc-lite/ifcx';
 import { createCollabDoc, entitiesMap, ENTITY_KEY } from '../src/doc/schema.js';
 import {
   addClassification,
@@ -38,6 +39,7 @@ import {
   setInherit,
 } from '../src/doc/entity.js';
 import { applyIfcxOverlay, seedFromIfcx } from '../src/snapshot/from-ifcx.js';
+import { snapshotToIfcx } from '../src/snapshot/to-ifcx.js';
 
 function layer(data: IfcxFile['data']): IfcxFile {
   return {
@@ -55,6 +57,24 @@ function layer(data: IfcxFile['data']): IfcxFile {
 }
 
 describe('applyIfcxOverlay', () => {
+  it('#14289 retains a changed bake and reports which occurrence failed verification', () => {
+    const source = JSON.parse(readFileSync(new URL('../../../apps/viewer/public/samples/param-slice.ifcx', import.meta.url), 'utf8')) as IfcxFile;
+    const lever = source.data.find(node => node.path === 'dc58ae99-8394-5794-8306-a2579fbe2abb')!;
+    const body = Object.values(lever.children ?? {}).map(path => source.data.find(node => node.path === path))
+      .find(node => node?.attributes?.['ifcxparam::baked']);
+    expect(body).toBeDefined();
+    const doc = createCollabDoc();
+    seedFromIfcx(doc, source);
+    const diagnostics: ParamDiagnostic[] = [];
+    const replacement = { points: [[0, 0, 0], [5, 0, 0], [0, 1, 0]], faceVertexIndices: [0, 1, 2] };
+    applyIfcxOverlay(doc, layer([{ path: body!.path, attributes: { 'usd::usdgeom::mesh': replacement } }]), {
+      onParamDiagnostic: diagnostic => diagnostics.push(diagnostic),
+    });
+    expect(diagnostics.map(({ path, code }) => [path, code])).toEqual([[lever.path, 'outputDigest']]);
+    expect(snapshotToIfcx(doc).data.find(node => node.path === body!.path)?.attributes?.['usd::usdgeom::mesh'])
+      .toEqual(replacement);
+  });
+
   it('creates entities the doc does not have', () => {
     const doc = createCollabDoc();
     applyIfcxOverlay(doc, layer([{ path: 'wall', attributes: { 'ifclite::name': 'Wall A' } }]));

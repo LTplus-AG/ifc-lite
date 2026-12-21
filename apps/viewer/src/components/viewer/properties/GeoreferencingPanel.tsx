@@ -43,6 +43,8 @@ import { WorldViewSettings } from './world-view-settings';
 import { SiteContextSection } from '../site-context/SiteContextSection';
 import { FloodCheckSection } from '../site-context/FloodCheckSection';
 import { CrsAssumedBadge } from './crs-assumed-badge';
+import { VisualPlacement } from './VisualPlacement';
+import { beginGeorefEdit, epsgFields } from './georef-authoring';
 import { GeorefEmptyState } from './georef-empty-state';
 import { GeorefCompleteRow } from './georef-complete-row';
 import { GeorefDiagnosis, GeorefSiteLocation } from './georef-diagnosis-gate';
@@ -189,29 +191,29 @@ export function GeoreferencingPanel({ georef, modelId, enableEditing, schemaVers
   }, [addModel, locale, t]);
 
   const handleSave = useCallback((entity: 'projectedCRS' | 'mapConversion', field: string, value: string | number) => {
-    if (!modelId || !setGeorefField) return;
+    if (!modelId || !setGeorefField || !beginGeorefEdit(modelId, t)) return;
     const oldValue = entity === 'projectedCRS'
       ? mergedCRS?.[field as keyof ProjectedCRS]
       : mergedConversion?.[field as keyof MapConversion];
     setGeorefField(modelId, entity, field, value, oldValue as string | number | undefined);
     posthog.capture('georeference_set', { method: 'crs_field', entity, field });
     requestAlignmentReload();
-  }, [modelId, setGeorefField, mergedCRS, mergedConversion, requestAlignmentReload]);
+  }, [t, modelId, setGeorefField, mergedCRS, mergedConversion, requestAlignmentReload]);
 
   // Handle angle edit: compute and set both XAxisAbscissa and XAxisOrdinate
   const handleAngleChange = useCallback((abscissa: number, ordinate: number) => {
-    if (!modelId || !setGeorefFields) return;
+    if (!modelId || !setGeorefFields || !beginGeorefEdit(modelId, t)) return;
     setGeorefFields(modelId, 'mapConversion', [
       { field: 'xAxisAbscissa', value: abscissa, oldValue: mergedConversion?.xAxisAbscissa },
       { field: 'xAxisOrdinate', value: ordinate, oldValue: mergedConversion?.xAxisOrdinate },
     ]);
     posthog.capture('georeference_set', { method: 'true_north' });
     requestAlignmentReload();
-  }, [modelId, setGeorefFields, mergedConversion, requestAlignmentReload]);
+  }, [t, modelId, setGeorefFields, mergedConversion, requestAlignmentReload]);
 
   // Handle position picked from the map (reverse-projected easting/northing + optional terrain height)
   const handleApplyPosition = useCallback((position: PickedPosition) => {
-    if (!modelId || !setGeorefFields) return;
+    if (!modelId || !setGeorefFields || !beginGeorefEdit(modelId, t)) return;
     const fields: Array<{ field: string; value: number; oldValue?: number }> = [
       { field: 'eastings', value: position.easting, oldValue: mergedConversion?.eastings },
       { field: 'northings', value: position.northing, oldValue: mergedConversion?.northings },
@@ -233,10 +235,10 @@ export function GeoreferencingPanel({ georef, modelId, enableEditing, schemaVers
     });
     setConversionOpen(true);
     requestAlignmentReload();
-  }, [modelId, setGeorefFields, mergedConversion, requestAlignmentReload, oHeightForBaseAltitude]);
+  }, [t, modelId, setGeorefFields, mergedConversion, requestAlignmentReload, oHeightForBaseAltitude]);
 
   const initializeMapConversionDefaults = useCallback((batch?: string) => {
-    if (!modelId || !setGeorefFields) return;
+    if (!modelId || !setGeorefFields || !beginGeorefEdit(modelId, t)) return;
     setGeorefFields(modelId, 'mapConversion', [
       { field: 'eastings', value: mergedConversion?.eastings ?? 0, oldValue: mergedConversion?.eastings },
       { field: 'northings', value: mergedConversion?.northings ?? 0, oldValue: mergedConversion?.northings },
@@ -247,34 +249,11 @@ export function GeoreferencingPanel({ georef, modelId, enableEditing, schemaVers
     ], batch);
     setConversionOpen(true);
     requestAlignmentReload();
-  }, [modelId, setGeorefFields, mergedConversion, requestAlignmentReload]);
+  }, [t, modelId, setGeorefFields, mergedConversion, requestAlignmentReload]);
 
   const handleEpsgSelect = useCallback((result: EpsgResult) => {
-    if (!modelId || !setGeorefFields) return;
-    const epsgName = `EPSG:${result.code}`;
-    const fieldUpdates: Array<{ field: string; value: string | number; oldValue?: string | number }> = [
-      { field: 'name', value: epsgName, oldValue: mergedCRS?.name },
-    ];
-    if (result.name) {
-      fieldUpdates.push({ field: 'description', value: result.name, oldValue: mergedCRS?.description });
-    }
-    if (result.datum) {
-      fieldUpdates.push({ field: 'geodeticDatum', value: result.datum, oldValue: mergedCRS?.geodeticDatum });
-    }
-    if (result.projection) {
-      fieldUpdates.push({ field: 'mapProjection', value: result.projection, oldValue: mergedCRS?.mapProjection });
-    }
-    if (result.unit) {
-      const unitUpper = result.unit.toUpperCase();
-      const mapUnit = unitUpper.includes('US') && (unitUpper.includes('SURVEY') || unitUpper.includes('FTUS'))
-        ? 'US SURVEY FOOT'
-        : unitUpper.includes('METRE') || unitUpper.includes('METER')
-          ? 'METRE'
-          : unitUpper.includes('FOOT') || unitUpper.includes('FEET')
-            ? 'FOOT'
-            : result.unit;
-      fieldUpdates.push({ field: 'mapUnit', value: mapUnit, oldValue: mergedCRS?.mapUnit });
-    }
+    if (!modelId || !setGeorefFields || !beginGeorefEdit(modelId, t)) return;
+    const fieldUpdates = epsgFields(result, mergedCRS);
     // The CRS and its default conversion are one undo step: undoing only the conversion would leave a CRS with no position.
     const batch = newMutationBatchId();
     setGeorefFields(modelId, 'projectedCRS', fieldUpdates, batch);
@@ -283,14 +262,14 @@ export function GeoreferencingPanel({ georef, modelId, enableEditing, schemaVers
     }
     setCrsOpen(true);
     requestAlignmentReload();
-  }, [modelId, setGeorefFields, mergedCRS, mergedConversion, mutations, initializeMapConversionDefaults, requestAlignmentReload]);
+  }, [t, modelId, setGeorefFields, mergedCRS, mergedConversion, mutations, initializeMapConversionDefaults, requestAlignmentReload]);
 
   const hasData = mergedCRS || mergedConversion;
   const editable = enableEditing && !!modelId && canUseStandardGeoreferencing && !isReadOnlyCoordinateOperation(georef);
 
   // No georeferencing: the add row (or why it cannot be added) and the sections that need it (#10603).
   if (!hasData && !georef?.hasGeoreference) {
-    return <GeorefEmptyState georef={georef} modelId={modelId} editable={editable === true} schemaNotice={!canUseStandardGeoreferencing} onEpsgSelect={handleEpsgSelect} />;
+    return <GeorefEmptyState key={modelId} storeyElevations={storeyElevations} coordinateInfo={coordinateInfo} lengthUnitScale={lengthUnitScale} onPlaced={requestAlignmentReload} georef={georef} modelId={modelId} editable={editable === true} schemaNotice={!canUseStandardGeoreferencing} />;
   }
 
   return (
@@ -327,6 +306,19 @@ export function GeoreferencingPanel({ georef, modelId, enableEditing, schemaVers
           </EpsgLookupDialog>
         )}
       </div>
+      {editable && modelId && mergedConversion && <VisualPlacement modelId={modelId} />}
+      <LocationMap
+        dataStore={modelId ? models.get(modelId)?.ifcDataStore ?? undefined : undefined}
+        mapConversion={mergedConversion}
+        projectedCRS={mergedCRS}
+        coordinateInfo={coordinateInfo}
+        // Withhold geometry (rather than fall through to an unfiltered, leaky export) when this
+        // panel's model id hasn't resolved and more than one model is loaded — see `canExportKmz`.
+        geometryResult={canExportKmz ? geometryResult : null}
+        instancedModelRange={instancedModelRange}
+        modelName={modelId ? models.get(modelId)?.name : undefined} lengthUnitScale={lengthUnitScale} editable={editable}
+        onApplyPosition={editable ? handleApplyPosition : undefined} />
+      {modelId && <SiteContextSection modelId={modelId} editable={editable === true} />}
       {modelId && <GeorefDiagnosis modelId={modelId} editable={editable} mapUnitScale={mergedCRS?.mapUnitScale} shownInPanel={{ doubleGeoref: !!doubleGeoref, scaleMismatch: !!scaleMismatch }} />}
 
       {/* Doubly-georeferenced model (#2526). Informational, not a warning, and
@@ -382,18 +374,6 @@ export function GeoreferencingPanel({ georef, modelId, enableEditing, schemaVers
         />
       )}
 
-      <LocationMap
-        dataStore={modelId ? models.get(modelId)?.ifcDataStore ?? undefined : undefined}
-        mapConversion={mergedConversion}
-        projectedCRS={mergedCRS}
-        coordinateInfo={coordinateInfo}
-        // Withhold geometry (rather than fall through to an unfiltered, leaky export) when this
-        // panel's model id hasn't resolved and more than one model is loaded — see `canExportKmz`.
-        geometryResult={canExportKmz ? geometryResult : null}
-        instancedModelRange={instancedModelRange}
-        modelName={modelId ? models.get(modelId)?.name : undefined} lengthUnitScale={lengthUnitScale} editable={editable}
-        onApplyPosition={editable ? handleApplyPosition : undefined} />
-      {modelId && <SiteContextSection modelId={modelId} editable={editable === true} />}
       {modelId && <FloodCheckSection key={modelId} modelId={modelId} />}
     </div>
   );

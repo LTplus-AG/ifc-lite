@@ -72,14 +72,15 @@ proptest! {
         }
     }
 
-    // #10396: an advanced face carrying several disjoint outer bounds emits
-    // every region with summed area and geometry inside each footprint.
+    // #10396: cover disjoint BRep squares and a proxy face split along its diagonal.
     #[test]
     fn multi_outer_bound_face_keeps_every_disjoint_region(
         count in 2usize..=4,
         side in 1u16..5,
         gap in 1u16..4,
+        face_surface in any::<bool>(),
     ) {
+        let count = if face_surface { 1 } else { count };
         let (s, g) = (f64::from(side), f64::from(gap));
         let stride = s + g;
         let mut records = String::new();
@@ -87,34 +88,43 @@ proptest! {
         for idx in 0..count {
             let base = 20 + idx * 10;
             let x0 = idx as f64 * stride;
+            let end = base + if face_surface { 3 } else { 4 };
+            let corners = (base..end).map(|id| format!("#{id}")).collect::<Vec<_>>().join(",");
             writeln!(
                 records,
                 "#{p0}=IFCCARTESIANPOINT(({x0:?},0.,0.));\n\
                  #{p1}=IFCCARTESIANPOINT(({x1:?},0.,0.));\n\
                  #{p2}=IFCCARTESIANPOINT(({x1:?},{s:?},0.));\n\
                  #{p3}=IFCCARTESIANPOINT(({x0:?},{s:?},0.));\n\
-                 #{l}=IFCPOLYLOOP((#{p0},#{p1},#{p2},#{p3}));\n\
+                 #{l}=IFCPOLYLOOP(({corners}));\n\
                  #{b}=IFCFACEOUTERBOUND(#{l},.T.);",
                 p0 = base, p1 = base + 1, p2 = base + 2, p3 = base + 3,
                 l = base + 4, b = base + 5, x1 = x0 + s,
             ).unwrap();
             bounds.push(format!("#{}", base + 5));
         }
+        let bounds = bounds.join(",");
+        let body = if face_surface {
+            // The two triangles share a diagonal. Both contribute to the area.
+            format!("#26=IFCPOLYLOOP((#20,#22,#23));#27=IFCFACEOUTERBOUND(#26,.T.);\
+                     #4=IFCFACESURFACE(({bounds},#27),#3,.T.);#7=IFCSHAPEREPRESENTATION($,'Body',$,(#4));")
+        } else {
+            format!("#4=IFCADVANCEDFACE(({bounds}),#3,.T.);#5=IFCCLOSEDSHELL((#4));#6=IFCADVANCEDBREP(#5);\n\
+             #7=IFCSHAPEREPRESENTATION($,'Body','AdvancedBrep',(#6));")
+        };
         write!(
             records,
-            "#1=IFCCARTESIANPOINT((0.,0.,0.));#2=IFCAXIS2PLACEMENT3D(#1,$,$);#3=IFCPLANE(#2);\n\
-             #4=IFCADVANCEDFACE(({}),#3,.T.);#5=IFCCLOSEDSHELL((#4));#6=IFCADVANCEDBREP(#5);\n\
-             #7=IFCSHAPEREPRESENTATION($,'Body','AdvancedBrep',(#6));\n\
+            "#1=IFCCARTESIANPOINT((0.,0.,0.));#2=IFCAXIS2PLACEMENT3D(#1,$,$);#3=IFCPLANE(#2);\n{body}\n\
              #8=IFCPRODUCTDEFINITIONSHAPE($,$,(#7));\n\
              #9=IFCBUILDINGELEMENTPROXY('0000000000000000000021',$,$,$,$,$,#8,$,$);",
-            bounds.join(","),
         ).unwrap();
         let content = super::step_file("IFC4", &records);
         let mut decoder = EntityDecoder::new(&content);
         let product = decoder.decode_by_id(9).unwrap();
         let router = GeometryRouter::with_scale_and_local_frame(1.0, false);
         let mesh = router.process_element(&product, &mut decoder).map_err(|e| TestCaseError::fail(e.to_string()))?;
-        prop_assert!((mesh_area(&mesh) - count as f64 * s * s).abs() <= 1.0e-3);
+        let (area, expected) = (mesh_area(&mesh), count as f64 * s * s);
+        prop_assert!((area - expected).abs() <= 1.0e-3, "area {} expected {}", area, expected);
         let mut seen = vec![false; count];
         for t in mesh.indices.chunks_exact(3) {
             prop_assert!(signed_xy(&mesh, t) > 0.0, "outer bound region wound backwards");

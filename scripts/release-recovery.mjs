@@ -8,7 +8,7 @@ import { execFileSync } from 'node:child_process';
 import { appendFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { isMainEntry } from './lib/is-main-entry.mjs';
-import { authorize, classify, command, digest, dispatch, source, train } from './lib/recovery-authority.mjs';
+import { authorize, classify, command, digest, dispatch, packageHead, source, train } from './lib/recovery-authority.mjs';
 import { archiveIntegrities, inspectPlan, metadata, checkTags, openReceipt, publishBatches,
   reviewPacks } from './lib/recovery-artifacts.mjs';
 import { resolveVersionCommit } from './release-tag-commit.mjs';
@@ -63,9 +63,10 @@ export async function crates(env, guard, read = metadata, publish = run, execute
 
 export function releaseTags(binding, guard, resolve = resolveVersionCommit, publish = tagCommand, read = command) {
   assert.equal(binding.phase, 'continue');
+  assert.equal(binding.packageHead, packageHead);
   const root = 'v' + train.root;
   // Bootstrap and the manual first publish leave all eight prerequisite tags for this step.
-  const tags = new Map(train.npm.map(row => [row.name + '@' + row.version, binding.head]));
+  const tags = new Map(train.npm.map(row => [row.name + '@' + row.version, binding.packageHead]));
   tags.set(root, resolve(process.cwd(), 'package.json', train.root));
   assert.equal(tags.get(root), train.rootVersionCommit, 'wrong version commit');
   assert.equal(resolve(process.cwd(), 'packages/server-bin/package.json', train.serverBin), train.versionCommit);

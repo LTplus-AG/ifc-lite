@@ -176,6 +176,7 @@ export function createModelFinalizer(ctx: ModelFinalizerContext): FinalizeModel 
         for (const mesh of geometryResult.meshes) {
           applyFederationOffsetToMesh(mesh, idOffset);
         }
+        for (const mesh of geometryResult.displayOnlyMeshes ?? []) applyFederationOffsetToMesh(mesh, idOffset);
         for (const mesh of patch?.landXmlDocument?.rendering.meshProvenance ?? []) mesh.meshExpressId += idOffset;
         for (const asset of geometryResult.pointClouds ?? []) asset.expressId = asset.expressId + idOffset;
         // #924/#1912: instanced-ONLY entities (no flat mesh, so the loop

@@ -4,7 +4,7 @@
 
 import type { EffectiveEntityOverlay, IfcAttributeValue } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
-import { resolveEffectiveEntityRecord, type EffectiveEntityRecord } from './effective-entity-record.js';
+import { resolveEffectiveEntityRecord, type EffectiveEntityRecord, type MaterializationGuard } from './effective-entity-record.js';
 import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
 import { normalizeIfcTypeName } from './ifc-schema.js';
 import { createSchemaEntityNameSnapshot, type SchemaEntityNameSnapshot } from './schema-entity-name.js';
@@ -140,7 +140,7 @@ export function effectiveMetadataRecord(
   expressId: number,
   view?: MetadataReadView,
   sourceRecord?: EffectiveEntityRecord,
-  beforeMaterialize?: (attributes: readonly unknown[]) => void,
+  beforeMaterialize?: MaterializationGuard,
 ): EffectiveEntityRecord | null {
   if (view?.isDeleted(expressId)) return null;
   const cacheableView = cacheableReadView(view);

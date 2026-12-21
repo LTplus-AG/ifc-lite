@@ -1202,6 +1202,34 @@ ENDSEC;END-ISO-10303-21;`;
   assertCurrentTypeId(store, 1, memberEditView, 10);
 });
 
+it('rejects nested relationship lists before copying their contents (#14409)', async () => {
+  const text = `ISO-10303-21;
+HEADER;FILE_DESCRIPTION((''),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('IFC4'));ENDSEC;
+DATA;
+#1=IFCWALL('0000000000000000000001',$,'Wall',$,$,$,$,$,$);
+#2=IFCPROPERTYSET('0000000000000000000002',$,'P',$,(#3));
+#3=IFCPROPERTYSINGLEVALUE('Name',$,IFCLABEL('W'),$);
+#4=IFCRELDEFINESBYPROPERTIES('0000000000000000000004',$,$,$,(#1),#2);
+ENDSEC;END-ISO-10303-21;`;
+  const base = await new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer, { disableWorkerScan: true });
+  for (const slot of [4, 5]) {
+    let scans = 0;
+    const inner = new Array<number>(MAX_RELATION_REFERENCES).fill(1);
+    Object.defineProperty(inner, 0, { get() { scans++; return 1; } });
+    const attributes: IfcAttributeValue[] = [null, null, null, null, [1], 2];
+    attributes[slot] = [inner];
+    const store: IfcDataStore = {
+      ...base, relationships: new RelationshipGraphBuilder().build(), selectionRelationshipIndex: undefined,
+      getEntity(id: number) {
+        return id === 4 ? { expressId: id, type: 'IFCRELDEFINESBYPROPERTIES', attributes } : base.getEntity(id);
+      },
+    };
+    const result = readCurrentTypeQuantities(store, 1, new MutablePropertyView(null, 'm'));
+    expect(scans).toBe(0);
+    expect(result.status).toBe('unavailable');
+  }
+});
+
 it('charges oversized definition target lists and typed wrappers before scanning the next relationship (#14409)', async () => {
   const ids = [11, 12, 13];
   const text = `ISO-10303-21;

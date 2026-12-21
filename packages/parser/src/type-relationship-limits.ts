@@ -69,19 +69,22 @@ function typedWrapperTag(value: unknown): string | null {
   return null;
 }
 
-function definitionTargetListLength(value: unknown): number {
-  if (!Array.isArray(value)) return 0;
+function wrappedTargetList(value: unknown): { list: readonly unknown[]; charge: number } | undefined {
+  if (!Array.isArray(value)) return undefined;
   if (value.length === 2) {
     const first = ownDataProperty(value, 0);
     const second = first.ok ? ownDataProperty(value, 1) : undefined;
     const tag = first.ok ? typedWrapperTag(first.value) : null;
     if (tag !== null && second?.ok && Array.isArray(second.value)) {
-      return tag.toUpperCase() === 'IFCPROPERTYSETDEFINITIONSET'
-        ? second.value.length
-        : Math.max(value.length, second.value.length);
+      return {
+        list: second.value,
+        charge: tag.toUpperCase() === 'IFCPROPERTYSETDEFINITIONSET'
+          ? second.value.length
+          : Math.max(value.length, second.value.length),
+      };
     }
   }
-  return value.length;
+  return undefined;
 }
 
 /** Bound inventory work independently of the effective edge count. Even a
@@ -95,14 +98,22 @@ export class RelationshipReadBudget {
     this.remaining = limit;
   }
 
-  readonly chargeMembers = (attributes: readonly unknown[]): void => {
+  readonly chargeMembers = (attributes: readonly unknown[]) => {
     const members = Array.isArray(attributes[4]) ? attributes[4].length : 0;
-    const targets = definitionTargetListLength(attributes[5]);
+    const target = attributes[5];
+    const wrapped = wrappedTargetList(target);
+    const targets = wrapped?.charge ?? (Array.isArray(target) ? target.length : 0);
     const charge = Math.max(members, targets);
-    if (charge === 0) return;
     if (charge > this.remaining) {
       throw new CurrentQuantityRefusal(`Native type relationship references exceed the read limit of ${this.limit} references`, 'resource-limit');
     }
     this.remaining -= charge;
+    // Only these arrays were charged. Reject deeper arrays before allocating
+    // or scanning them, without a second pass through accessor-backed lists.
+    return (array: readonly unknown[]): void => {
+      if (array !== attributes[4] && array !== target && array !== wrapped?.list) {
+        throw new CurrentQuantityRefusal('Unexpected aggregate in a type relationship');
+      }
+    };
   };
 }

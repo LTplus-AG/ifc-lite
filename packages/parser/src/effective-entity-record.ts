@@ -6,6 +6,9 @@ import type { IfcAttributeValue } from '@ifc-lite/data';
 import { getAttributeNamesForSchema, normalizeIfcTypeName } from './ifc-schema.js';
 import type { SchemaEntityNameSnapshot } from './schema-entity-name.js';
 
+/** Check a row up front and each aggregate before allocating its copy. */
+export type MaterializationGuard = (attributes: readonly unknown[]) => (array: readonly unknown[]) => void;
+
 /** The pending edits a read model must fold into one entity record. */
 export interface EntityRecordEdits {
   /** Class a queued `setEntityType` gives the entity, when present. */
@@ -56,7 +59,7 @@ export function resolveEffectiveEntityRecord(
   edits: EntityRecordEdits,
   schemaVersion: string | undefined,
   snapshot?: SchemaEntityNameSnapshot,
-  beforeMaterialize?: (attributes: readonly unknown[]) => void,
+  beforeMaterialize?: MaterializationGuard,
 ): EffectiveEntityRecord {
   const type = edits.retype ? normalizeIfcTypeName(edits.retype) : entity.type;
   const names = getAttributeNamesForSchema(type, schemaVersion, snapshot);
@@ -68,13 +71,13 @@ export function resolveEffectiveEntityRecord(
     if (index >= 0) attributes[index] = value;
   }
   for (const [index, value] of edits.positional) attributes[index] = value;
-  beforeMaterialize?.(attributes);
-  return { type, attributes: literalReadValues(attributes), names };
+  const checkArray = beforeMaterialize?.(attributes);
+  return { type, attributes: literalReadValues(attributes, checkArray), names };
 }
 
 /** Read literal markers at every aggregate level without changing authored
  * values, recursing on the JS stack, or revisiting shared/cyclic arrays. */
-function literalReadValues(values: unknown[]): unknown[] {
+function literalReadValues(values: unknown[], checkArray?: (array: readonly unknown[]) => void): unknown[] {
   const result: unknown[] = new Array(values.length);
   const copies = new WeakMap<unknown[], unknown[]>([[values, result]]);
   const pending = [{ source: values, target: result }];
@@ -83,7 +86,12 @@ function literalReadValues(values: unknown[]): unknown[] {
     source.forEach((value, index) => {
       if (Array.isArray(value)) {
         let copy = copies.get(value);
-        if (!copy) { copy = new Array(value.length); copies.set(value, copy); pending.push({ source: value, target: copy }); }
+        if (!copy) {
+          checkArray?.(value);
+          copy = new Array(value.length);
+          copies.set(value, copy);
+          pending.push({ source: value, target: copy });
+        }
         target[index] = copy;
       } else {
         target[index] = value && typeof value === 'object' && 'literal' in value && typeof value.literal === 'string'

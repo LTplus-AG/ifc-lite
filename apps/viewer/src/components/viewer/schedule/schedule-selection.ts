@@ -32,7 +32,7 @@ import {
   type OwnershipModel,
 } from '@/store/globalId';
 import { resolveSingleModelId } from '@/store/slices/schedule-edit-helpers';
-import { getLegacyMutationView } from '@/sdk/adapters/model-compat';
+import { getLegacyMutationView, LEGACY_MUTATION_MODEL_IDS } from '@/sdk/adapters/model-compat';
 import { resolvePresentationIds } from '@/lib/presentation/resolvePresentationIds';
 import { buildScheduleTaskScope } from './schedule-utils';
 
@@ -163,6 +163,9 @@ export function resolveTaskProductTargets(
   if (localIds.size === 0) return [];
 
   if (state.models.size === 0) {
+    // Extracted tasks can outlive the last federated model during unload.
+    const source = state.scheduleSourceModelId;
+    if (source !== null && !LEGACY_MUTATION_MODEL_IDS.includes(source)) return [];
     const legacyView = state.mutationViews ? getLegacyMutationView(state.mutationViews) : undefined;
     const out: ResolvedTaskProduct[] = [];
     for (const localId of localIds) {

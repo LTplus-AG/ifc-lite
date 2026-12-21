@@ -11,8 +11,8 @@ import {
   StepTokenizer,
   ColumnarParser,
 } from '@ifc-lite/parser';
+import * as scheduleUtils from './schedule-utils.js';
 import {
-  buildScheduleTaskScope,
   flattenTaskTree,
   buildWorkPlanInfo,
   shouldApplyExtractedSchedule,
@@ -257,7 +257,8 @@ describe('flattenTaskTree', () => {
 
     for (const order of [[cb, ca, cb1], [ca, cb, cb1], [cb1, cb, ca]]) {
       const data = { tasks: order } as unknown as ScheduleExtraction;
-      const scope = buildScheduleTaskScope(data, 'ws-1');
+      assert.equal(typeof scheduleUtils.buildScheduleTaskScope, 'function');
+      const scope = scheduleUtils.buildScheduleTaskScope(data, 'ws-1');
       assert.deepEqual([...scope.memberGlobalIds].sort(), ['CA', 'CB', 'CB1']);
 
       const expanded = flattenTaskTree(data, new Set(['CB', 'CA', 'CB1']), 'ws-1');
@@ -317,7 +318,8 @@ describe('flattenTaskTree', () => {
     const orphanChild = task('C', 'T', [], []);
     const overrideData = { tasks: [staleInWs1, latestInWs2, orphanChild] } as unknown as ScheduleExtraction;
 
-    const scope = buildScheduleTaskScope(overrideData, 'ws-1');
+    assert.equal(typeof scheduleUtils.buildScheduleTaskScope, 'function');
+    const scope = scheduleUtils.buildScheduleTaskScope(overrideData, 'ws-1');
     assert.equal(scope.taskByGlobalId.get('T'), latestInWs2);
     assert.equal(scope.memberGlobalIds.size, 0);
     assert.equal(scope.explicitOrAncestorGlobalIds.size, 0);
@@ -346,7 +348,8 @@ describe('flattenTaskTree', () => {
     tasks.push(task('L', 'C0', [], []));
     const data = { tasks } as unknown as ScheduleExtraction;
 
-    const scope = buildScheduleTaskScope(data, 'ws-1');
+    assert.equal(typeof scheduleUtils.buildScheduleTaskScope, 'function');
+    const scope = scheduleUtils.buildScheduleTaskScope(data, 'ws-1');
     assert.equal(scope.memberGlobalIds.has('L'), true);
     const rows = flattenTaskTree(data, new Set(tasks.map(t => t.globalId)), 'ws-1');
     // C1499 (depth 0) -> C0 (depth 1) -> C1..C63 (depths 2..64) + leaf L (depth 2) = 66 rows.

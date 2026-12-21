@@ -411,6 +411,9 @@ describe('resolveTaskProductTargets', () => {
     assert.equal(typeof scheduleSelection.resolveTaskProductTargets, 'function');
     assert.deepEqual(scheduleSelection.resolveTaskProductTargets(removedSource, data, ['root']), []);
 
+    const lastModelRemoved = makeResolutionState({ models: [], scheduleSourceModelId: 'removed' });
+    assert.deepEqual(scheduleSelection.resolveTaskProductTargets(lastModelRemoved, data, ['root']), []);
+
     const ambiguousMulti = makeResolutionState({
       models: [
         ['a', { idOffset: 0, maxExpressId: 100 }],
@@ -448,6 +451,7 @@ describe('resolveTaskProductTargets', () => {
     for (const alias of ['default', 'legacy'] as const) {
       const state = makeResolutionState({
         models: [],
+        scheduleSourceModelId: alias,
         deletedEntities: { [alias]: new Set([10, 11]) },
       });
       assert.equal(typeof scheduleSelection.resolveTaskProductTargets, 'function');
@@ -540,6 +544,7 @@ describe('resolveTaskProductTargets', () => {
       activeWorkScheduleId: 'ws-1',
     });
 
+    assert.equal(typeof scheduleSelection.resolveTaskProductTargets, 'function');
     // Uses state.activeWorkScheduleId ('ws-1'): excludes hidden ws-2 tasks #20/#21.
     assert.deepEqual(scheduleSelection.resolveTaskProductTargets(stateWs1, multiScheduleData, ['root']), [
       { modelId: 'a', expressId: 10, globalId: 10 },
@@ -567,6 +572,7 @@ describe('resolveLiveTaskHighlightIds', () => {
       models: [],
       deletedEntities: { legacy: new Set([11]) },
     });
+    assert.equal(typeof scheduleSelection.resolveLiveTaskHighlightIds, 'function');
     assert.deepEqual(
       scheduleSelection.resolveLiveTaskHighlightIds(legacyState, [], () => [99]),
       [],

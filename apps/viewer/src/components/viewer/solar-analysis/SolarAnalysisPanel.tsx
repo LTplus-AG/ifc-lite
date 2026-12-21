@@ -6,9 +6,10 @@ import { Sun, X } from 'lucide-react';
 import { useTranslation } from '@/i18n';
 import { Button } from '@/components/ui/button';
 import { IconButton } from '@/components/ui/icon-button';
-import { useAnalysisStaleness } from '@/hooks/useAnalysisStaleness';
+import { isAnalysisStale } from '@/hooks/useAnalysisStaleness';
+import { useViewerStore } from '@/store';
 import { useAnalysisHost } from '@/lib/solar-analysis/host';
-import { clearStudy, patch, useAnalysis } from '@/lib/solar-analysis/session';
+import { clearStudy, isSolarStampStale, patch, useAnalysis } from '@/lib/solar-analysis/session';
 import { Library } from './Library';
 import { Setup } from './Setup';
 import { Results } from './Results';
@@ -21,7 +22,16 @@ export function useStaleStudy() {
   const stamp = useAnalysis(s=>s.stamp);
   const site = useAnalysisHost(s=>s.site);
   const stored = useAnalysis(s=>s.study?.options.site);
-  const stale = useAnalysisStaleness(stamp);
+  const mutationVersion = useViewerStore(s => s.mutationVersion);
+  const geometryContentVersion = useViewerStore(s => s.geometryContentVersion);
+  const modelPlacement = useViewerStore(s => stamp?.placement ? s.modelPlacement : null);
+  const models = useViewerStore(s => stamp?.placement ? s.models : null);
+  const siteContextModels = useViewerStore(s => stamp?.placement ? s.siteContextModels : null);
+  const stale = stamp !== null && (
+    modelPlacement !== null && models !== null && siteContextModels !== null
+      ? isSolarStampStale(stamp, { mutationVersion, geometryContentVersion, modelPlacement, models, siteContextModels })
+      : isAnalysisStale(stamp, { mutationVersion, geometryContentVersion, modelPlacement, models })
+  );
   return !!stored && (!stamp || stale || !site || stored.latitude!==site.latitude || stored.longitude!==site.longitude
     || stored.zone!==site.zone || stored.north.some((n,i)=>Math.abs(n-site.north[i])>1e-7));
 }

@@ -111,6 +111,7 @@ describe('Scene entity removal and transform extraction (#13378)', () => {
     assert.equal(bucket.vertexBytes, scene.cachedMaxBufferSize);
 
     assert.equal(scene.removeMeshesForEntity(1), true);
+    assert.equal(bucket.vertexBytes, 84, 'one triangle remains at 28 bytes per vertex');
     scene.appendToBatches([triangle(3)], device, pipeline);
     assert.equal(scene.buckets.size, 1);
     assert.equal(scene.meshDataBucket.get(scene.meshDataMap.get(3)![0]!), bucket);
@@ -178,6 +179,7 @@ describe('Scene entity removal and transform extraction (#13378)', () => {
     const afterBounds = scene.getEntityBoundingBox(41)!;
     assert.deepEqual([afterBounds.min.x, afterBounds.min.y, afterBounds.max.z], [beforeBounds.min.x + 5, beforeBounds.min.y - 2, beforeBounds.max.z + 3]);
     assert.equal(gpuView.getFloat32(INSTANCE_STRIDE_BYTES + 48, true), 10);
+    assert.equal(cpuView.getFloat32(INSTANCE_STRIDE_BYTES + 48, true), 10);
   });
 
   it('rotates flat meshes about +Y folding local origin into the pivot and rotates normals', () => {

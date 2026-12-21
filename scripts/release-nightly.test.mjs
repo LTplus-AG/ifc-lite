@@ -609,9 +609,16 @@ test('WIRING: main\'s tip is checked again after the build, right before publish
   assert.match(step('Publish to the nightly dist-tag').if, /steps\.recheck\.outputs\.sha == steps\.target\.outputs\.sha/);
 });
 
-test('WIRING: the nightly does not share the stable concurrency group', () => {
-  // oxlint-disable-next-line no-template-curly-in-string -- literal workflow text, not an interpolation
-  assert.equal(release.concurrency.group, "${{ github.workflow }}-${{ (github.event_name == 'push' || inputs.operation == 'review' || inputs.operation == 'execute') && github.ref || 'nightly' }}");
+test('#13830: push classification cannot fill protected recovery or stable writer capacity', () => {
+  assert.deepEqual(release.concurrency, {
+    // oxlint-disable-next-line no-template-curly-in-string -- literal workflow expression
+    group: "${{ github.event_name == 'push' && format('Release-route-{0}', github.run_id) || (inputs.operation == 'review' || inputs.operation == 'execute') && 'Release-protected-recovery' || 'Release-nightly' }}",
+    queue: 'max',
+  });
+  assert.equal(release.jobs.route.concurrency, undefined);
+  assert.deepEqual(release.jobs.release.concurrency, { group: 'Release-stable-publish', queue: 'max' });
+  assert.equal(release.jobs['recovery-execute'].concurrency, undefined);
+  assert.equal(release.jobs['recovery-tags'].concurrency, undefined);
 });
 
 test('#13830 a single-job rerun checks the triggering user even when route succeeded earlier', () => {

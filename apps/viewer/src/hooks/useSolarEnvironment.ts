@@ -59,10 +59,7 @@ export function useSolarEnvironment(georef: SolarEnvironmentGeoref | null): void
   const setSolarSunInfo = useViewerStore((s) => s.setSolarSunInfo);
 
   const [originState, setOriginState] = useState<{
-    mapConversion: MapConversion;
-    projectedCRS: ProjectedCRS;
-    coordinateInfo: CoordinateInfo | undefined;
-    lengthUnitScale: number;
+    georefKey: string;
     origin: SiteOrigin | null;
   } | null>(null);
 
@@ -70,12 +67,12 @@ export function useSolarEnvironment(georef: SolarEnvironmentGeoref | null): void
   const projectedCRS = georef?.projectedCRS;
   const coordinateInfo = georef?.coordinateInfo;
   const lengthUnitScale = georef?.lengthUnitScale ?? 1;
+  const georefKey = mapConversion && projectedCRS
+    ? JSON.stringify([mapConversion, projectedCRS, coordinateInfo ?? null, lengthUnitScale])
+    : null;
   const cesiumPublishes = cesiumBridgeReady && Boolean(mapConversion && projectedCRS);
-  const projected = resolveSite && georef?.sourceModelId && mapConversion && projectedCRS
-    && originState?.mapConversion === mapConversion
-    && originState.projectedCRS === projectedCRS
-    && originState.coordinateInfo === coordinateInfo
-    && originState.lengthUnitScale === lengthUnitScale
+  const projected = resolveSite && georef?.sourceModelId && georefKey !== null
+    && originState?.georefKey === georefKey
     ? originState.origin
     : null;
 
@@ -106,7 +103,7 @@ export function useSolarEnvironment(georef: SolarEnvironmentGeoref | null): void
 
   // Resolve the site's lat/lon once per georeference (proj4 lookup is async).
   useEffect(() => {
-    if (!resolveSite || !mapConversion || !projectedCRS) return;
+    if (!resolveSite || !mapConversion || !projectedCRS || georefKey === null) return;
     let cancelled = false;
     (async () => {
       try {
@@ -120,10 +117,7 @@ export function useSolarEnvironment(georef: SolarEnvironmentGeoref | null): void
         );
         if (!cancelled) {
           setOriginState({
-            mapConversion,
-            projectedCRS,
-            coordinateInfo,
-            lengthUnitScale,
+            georefKey,
             origin: resolved
               ? { latitude: resolved.latitude, longitude: resolved.longitude, gamma: resolved.gamma }
               : null,
@@ -132,12 +126,12 @@ export function useSolarEnvironment(georef: SolarEnvironmentGeoref | null): void
       } catch (error) {
         console.warn('[Sun study] Unable to project site', error);
         if (!cancelled) {
-          setOriginState({ mapConversion, projectedCRS, coordinateInfo, lengthUnitScale, origin: null });
+          setOriginState({ georefKey, origin: null });
         }
       }
     })();
     return () => { cancelled = true; };
-  }, [resolveSite, mapConversion, projectedCRS, coordinateInfo, lengthUnitScale]);
+  }, [resolveSite, georefKey, mapConversion, projectedCRS, coordinateInfo, lengthUnitScale]);
 
   const events = useRef<{ key: string; times: ReturnType<typeof solarEvents> } | null>(null);
 

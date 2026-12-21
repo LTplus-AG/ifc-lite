@@ -28,7 +28,7 @@
  */
 
 import { removeProductRecorded } from '@ifc-lite/create';
-import type { Mutation } from '@ifc-lite/mutations';
+import { recordCompoundMutation, type Mutation } from '@ifc-lite/mutations';
 import type { Tool } from './types.js';
 import { entityTargetSchema } from './entity-target-schema.js';
 import { entityCreate } from './entity-create.js';
@@ -113,7 +113,9 @@ function applySetProperty(ctx: MutationContext, args: { expressId: number; pset:
   if (!view) throw new Error('Mutation view not available');
   void editor;
   const valueType = detectValueType(args.value);
-  return view.setProperty(args.expressId, args.pset, args.name, args.value as string | number | boolean, valueType);
+  return recordCompoundMutation(view, draft =>
+    draft.setProperty(args.expressId, args.pset, args.name, args.value as string | number | boolean, valueType),
+  );
 }
 
 const entitySetProperty: Tool = {

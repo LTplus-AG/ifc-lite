@@ -135,6 +135,23 @@ merges land clean.
 - Keep client and project identifiers out of code, tests, commit messages, and
   PR text.
 
+### Dependabot Cargo updates
+
+When a Dependabot `Cargo.lock` update changes a shipped WASM dependency,
+`node-guards` reports “Retained notice inventory inputs changed”. On the PR
+branch, run this from the repository root with Python 3.11 or later on
+`PATH` as `python3`, the pinned Rust toolchain and Cargo registry access.
+
+```sh
+node scripts/retained-notices.mjs --refresh --cargo-only
+```
+
+Review and commit the generated changes under `licenses/retained/` and both
+`packages/{cli,wasm}/THIRD_PARTY_NOTICES.txt` files. CI verifies them with
+`node scripts/retained-notices.mjs --check`. If the SDK or toolchain pins
+changed or the refresh refuses to reuse the committed notices, follow the
+[full refresh instructions](docs/guide/retained-release.md#refreshing-retained-notices-after-a-dependency-change).
+
 ## The two review checks on your PR
 
 Two checks you will not have seen elsewhere. They are **one review lane and one

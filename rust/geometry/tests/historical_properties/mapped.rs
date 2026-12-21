@@ -139,4 +139,49 @@ proptest! {
         prop_assert!(seen.into_iter().all(|found| found));
     }
 
+    // #12398: a georeferenced mapped face rebases in its own source frame in f64
+    // so fractional dimensions survive a translating or 90°-rotating MappingTarget.
+    #[test]
+    fn mapped_georeferenced_face_keeps_precision_under_moving_target(
+        base_km in 5000u32..9000,
+        span_cm in 1015u16..1085,
+        rotating in any::<bool>(),
+    ) {
+        use ifc_lite_geometry::GeometryRouter;
+        let base = f64::from(base_km) * 1000.0;
+        let span = f64::from(span_cm) * 0.01;
+        let (corner, axes, tx, rtc, expected_x, expected_y) = if rotating {
+            (base, "#42,#43", 0.0, (0.0, base, 0.0), 10.0, span)
+        } else {
+            (base * 2.0, "$,$", -base, (base, 0.0, 0.0), span, 10.0)
+        };
+        let far = corner + span;
+        let file = super::step_file(
+            "IFC4",
+            &format!(
+                "#1=IFCCARTESIANPOINT(({corner:.1},0.,0.));#2=IFCCARTESIANPOINT(({far:.2},0.,0.));\n\
+                 #3=IFCCARTESIANPOINT(({far:.2},10.,0.));#4=IFCCARTESIANPOINT(({corner:.1},10.,0.));\n\
+                 #5=IFCPOLYLOOP((#1,#2,#3,#4));#6=IFCFACEOUTERBOUND(#5,.T.);\n\
+                 #18=IFCCARTESIANPOINT((0.,0.,0.));#7=IFCAXIS2PLACEMENT3D(#1,$,$);#8=IFCPLANE(#7);\n\
+                 #9=IFCFACESURFACE((#6),#8,.T.);#10=IFCTOPOLOGYREPRESENTATION($,'Reference','Face',(#9));\n\
+                 #19=IFCAXIS2PLACEMENT3D(#18,$,$);#11=IFCREPRESENTATIONMAP(#19,#10);\n\
+                 #12=IFCCARTESIANPOINT(({tx:.1},0.,0.));\n\
+                 #42=IFCDIRECTION((0.,1.,0.));#43=IFCDIRECTION((-1.,0.,0.));\n\
+                 #13=IFCCARTESIANTRANSFORMATIONOPERATOR3D({axes},#12,$,$);\n\
+                 #14=IFCMAPPEDITEM(#11,#13);\n\
+                 #15=IFCSHAPEREPRESENTATION($,'Reference','MappedRepresentation',(#14));\n\
+                 #16=IFCPRODUCTDEFINITIONSHAPE($,$,(#15));\n\
+                 #17=IFCSTRUCTURALSURFACEMEMBER('0000000000000000000029',$,'Plate',$,$,$,#16,.SHELL.,$);"
+            ),
+        );
+        let mut decoder = EntityDecoder::new(&file);
+        let member = decoder.decode_by_id(17).unwrap();
+        let router = GeometryRouter::with_scale_and_rtc(1.0, rtc);
+        let mesh = router.process_element(&member, &mut decoder).map_err(|e| TestCaseError::fail(e.to_string()))?;
+        prop_assert!(!mesh.is_empty());
+        let (lo, hi) = mesh.bounds();
+        prop_assert!((f64::from(hi.x - lo.x) - expected_x).abs() <= 1.0e-3, "x span {} vs {expected_x}", hi.x - lo.x);
+        prop_assert!((f64::from(hi.y - lo.y) - expected_y).abs() <= 1.0e-3, "y span {} vs {expected_y}", hi.y - lo.y);
+    }
+
 }

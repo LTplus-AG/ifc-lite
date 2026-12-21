@@ -28,7 +28,12 @@ function bounds(panel: Position): Bounds {
 function candidateFace(face: Surface, spend: Spend) {
   if (![face.width, face.height].every((n) => Number.isFinite(n) && n > 0)
     || ![face.nx, face.ny].every((n) => Number.isSafeInteger(n) && n > 0)
-    || !Number.isSafeInteger(face.nx * face.ny)) {
+    || !Number.isSafeInteger(face.nx * face.ny)
+    // Apply the producer's own rule, so a rounded quotient such as
+    // 0.30000000000000004 / 0.1 keeps its extra column.
+    || (face.cellSize !== undefined && (!Number.isFinite(face.cellSize) || face.cellSize <= 0
+      || Math.ceil(face.width / face.cellSize) !== face.nx
+      || Math.ceil(face.height / face.cellSize) !== face.ny))) {
     throw new Error(`Invalid grid for solar face ${face.key}`);
   }
   const contains = makeFootprint(face, spend);
@@ -148,6 +153,14 @@ function axisGrid(span: number, length: number, { margin, gap }: PanelSpec) {
   return { count, stride, starts: slack <= tolerance ? [margin] : [margin + slack / 2, margin, margin + slack] };
 }
 
+/** The highest AC a single module can average on a roof, at the requested rating. */
+function peakYield(ac: number[], spec: PanelSpec, spend: Spend) {
+  spend(ac.length);
+  let peak = 0;
+  for (const value of ac) if (Number.isFinite(value) && value > peak) peak = value;
+  return peak * (spec.watts / REFERENCE_WATTS);
+}
+
 // Concave roofs may fit a module only where a full-width strip begins.
 // Try both sides of each vertex in addition to the regular grid.
 function offsets(grid: ReturnType<typeof axisGrid>, face: Surface, axis: 0 | 1,
@@ -201,7 +214,7 @@ export function optimise(
   let generated = 0;
   const orientations = spec.width === spec.height
     ? [[spec.width, spec.height]] : [[spec.width, spec.height], [spec.height, spec.width]];
-  for (const face of eligible.values()) {
+  faces: for (const face of eligible.values()) {
     spend();
     const ac = face.values.ac;
     if (!ac || ac.length !== face.nx * face.ny || !face.areas.some(area => area > 0) ||
@@ -209,27 +222,59 @@ export function optimise(
       throw new Error('Solar face has no usable AC data');
     }
     const analysed = getFace(face);
+    let exceeded = false;
     for (const [width, height] of orientations) {
       const x = axisGrid(face.width, width, spec);
       const y = axisGrid(face.height, height, spec);
       if (!x.count || !y.count) continue;
+      const place = (left: number, bottom: number): ModulePlacement | undefined => {
+        const position = { key: face.key, x: left, y: bottom, width, height };
+        const box = bounds(position);
+        if (!analysed.contains(box, spec.margin)) return undefined;
+        const energy = analysed.energy(box, spec);
+        return energy !== undefined && Number.isFinite(energy) ? { ...position, energy } : undefined;
+      };
+      const probeOrigins = (): boolean => {
+        // One unpinned module that reaches this roof's peak cannot be
+        // beaten here, so probe only the grid origins (at most nine).
+        if (spec.count === 1 && !fixed.length) {
+          const peak = peakYield(ac, spec, spend);
+          for (const left of x.starts) {
+            for (const bottom of y.starts) {
+              generated++;
+              if (generated > MAX_CANDIDATES) throw new Error('Solar panel layout exceeds its candidate budget');
+              const panel = place(left, bottom);
+              if (panel && panel.energy >= peak) {
+                candidates.push(panel);
+                return true;
+              }
+            }
+          }
+        }
+        return false;
+      };
       if (!(x.count * y.count <= MAX_CANDIDATES - generated)) {
-        throw new Error('Solar panel layout exceeds its candidate budget');
+        if (probeOrigins()) continue faces;
+        exceeded = true;
+        continue;
       }
       const xs = offsets(x, face, 0, width, spec, fixed, spend);
       const ys = offsets(y, face, 1, height, spec, fixed, spend);
-      generated += xs.size * ys.size;
-      if (generated > MAX_CANDIDATES) throw new Error('Solar panel layout exceeds its candidate budget');
+      const expansion = xs.size * ys.size;
+      if (!(expansion <= MAX_CANDIDATES - generated)) {
+        if (probeOrigins()) continue faces;
+        exceeded = true;
+        continue;
+      }
+      generated += expansion;
       for (const bottom of ys) {
         for (const left of xs) {
-          const position = { key: face.key, x: left, y: bottom, width, height };
-          const box = bounds(position);
-          if (!analysed.contains(box, spec.margin)) continue;
-          const energy = analysed.energy(box, spec);
-          if (energy !== undefined && Number.isFinite(energy)) candidates.push({ ...position, energy });
+          const panel = place(left, bottom);
+          if (panel) candidates.push(panel);
         }
       }
     }
+    if (exceeded) throw new Error('Solar panel layout exceeds its candidate budget');
   }
   candidates.sort((a, b) => b.energy - a.energy);
 

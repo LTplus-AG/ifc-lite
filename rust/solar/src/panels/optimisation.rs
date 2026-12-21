@@ -147,20 +147,12 @@ fn collect_candidates(
             ac.iter().flatten().copied().fold(0., f64::max) * (spec.watts / super::REFERENCE_WATTS)
         } else { f64::INFINITY };
         let face = analysed(&mut faces.cache, surface, work)?;
+        let mut exceeded = false;
         for &(width, height) in orientations {
             let x = axis_grid(surface.width, width, spec);
             let y = axis_grid(surface.height, height, spec);
             if x.count == 0.0 || y.count == 0.0 {
                 continue;
-            }
-            if x.count * y.count > MAX_CANDIDATES {
-                return Err("Solar panel layout exceeds its candidate budget".into());
-            }
-            let xs = offsets(&x, height, face, spec, pinned, 0, work)?;
-            let ys = offsets(&y, width, face, spec, pinned, 1, work)?;
-            generated += xs.len() as f64 * ys.len() as f64;
-            if generated > MAX_CANDIDATES {
-                return Err("Solar panel layout exceeds its candidate budget".into());
             }
             let mut try_position = |x, y, work: &mut WorkBudget| -> Result<bool, String> {
                 // Most attempts miss the footprint; name the roof only on acceptance.
@@ -181,6 +173,45 @@ fn collect_candidates(
                 }
                 Ok(false)
             };
+            let probe_origins = |generated: &mut f64,
+                                 try_position: &mut dyn FnMut(f64, f64, &mut WorkBudget) -> Result<bool, String>,
+                                 work: &mut WorkBudget|
+             -> Result<bool, String> {
+                // One unpinned module that reaches this roof's peak cannot be
+                // beaten here, so probe only the grid origins (at most nine).
+                if spec.count == 1. && pinned.is_empty() {
+                    for &left in &x.starts {
+                        for &bottom in &y.starts {
+                            *generated += 1.;
+                            if *generated > MAX_CANDIDATES {
+                                return Err("Solar panel layout exceeds its candidate budget".into());
+                            }
+                            if try_position(left, bottom, work)? {
+                                return Ok(true);
+                            }
+                        }
+                    }
+                }
+                Ok(false)
+            };
+            if !(x.count * y.count <= MAX_CANDIDATES - generated) {
+                if probe_origins(&mut generated, &mut try_position, work)? {
+                    continue 'roofs;
+                }
+                exceeded = true;
+                continue;
+            }
+            let xs = offsets(&x, height, face, spec, pinned, 0, work)?;
+            let ys = offsets(&y, width, face, spec, pinned, 1, work)?;
+            let expansion = xs.len() as f64 * ys.len() as f64;
+            if !(expansion <= MAX_CANDIDATES - generated) {
+                if probe_origins(&mut generated, &mut try_position, work)? {
+                    continue 'roofs;
+                }
+                exceeded = true;
+                continue;
+            }
+            generated += expansion;
             for &x in &xs {
                 for &y in &ys {
                     if try_position(x, y, work)? { continue 'roofs; }
@@ -197,6 +228,9 @@ fn collect_candidates(
                 }
                 if try_position(x, y, work)? { continue 'roofs; }
             }
+        }
+        if exceeded {
+            return Err("Solar panel layout exceeds its candidate budget".into());
         }
     }
     Ok(candidates)

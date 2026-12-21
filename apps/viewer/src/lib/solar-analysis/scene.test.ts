@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import { initSync } from '@ifc-lite/wasm/solar';
 import { StudyScene } from './scene.js';
 import { normaliseOsm } from './surroundings.js';
-import type { Source, StudyOptions, Weather } from './types.js';
+import type { PanelSpec, Source, StudyOptions, Surface, Weather } from './types.js';
 import type { Snapshot } from './surroundings-types.js';
 import { gridFaces } from './reference/gridding.js';
 import { calculate } from './reference/exposure.js';
@@ -62,6 +62,22 @@ test('WASM matches independent TS geometry and irradiance through the March DST 
   assert.equal(panels.length,2);
   assert.ok(Math.abs(referenceLayout([expected],spec)[0].energy-panels[0].energy)<1e-6);
   assert.equal(evaluateLayout([actual],spec,panels).length,2);
+});
+
+test('#14190 WASM and the reference agree on one panel for an oversized roof', () => {
+  const face = (width: number, ac: number[], triangles = [0,0,width,0,width,350,0,0,width,350,0,350]): Surface => ({
+    key:'roof', id:1, model:'roof', guid:'roof', name:'Roof', origin:[0,0,0], u:[1,0,0], v:[0,0,1], normal:[0,1,0],
+    width, height:350, nx:ac.length, ny:1, areas:ac.map(() => width * 350 / ac.length), triangles,
+    values:{ ac, hours:[], shadow:[] },
+  });
+  const spec: PanelSpec = { width:1, height:1, watts:430, count:1, margin:0, gap:0 };
+  for (const faces of [[face(350, [100])], [face(350.5, [80])], [face(350, [100]), { ...face(350.5, [120]), key:'other' }]]) {
+    assert.deepEqual(optimise(faces, spec), referenceLayout(faces, spec));
+  }
+  for (const faces of [[face(350, [50, 100])], [face(350, [100], [175,0,350,0,350,350,175,0,350,350,175,350])]]) {
+    assert.throws(() => optimise(faces, spec), /candidate budget/);
+    assert.throws(() => referenceLayout(faces, spec), /candidate budget/);
+  }
 });
 
 test('OSM and a distant ridge each block sun and reduce AC, and exclusion restores the original hours',()=>{

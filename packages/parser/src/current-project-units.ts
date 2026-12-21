@@ -29,8 +29,6 @@ export interface CurrentProjectUnitResult {
 export function readCurrentProjectUnits(
     store: IfcDataStore, view?: MetadataReadView, projectId?: number, types?: ReadonlySet<string>,
 ): CurrentProjectUnitResult {
-    // IFCX stores typed measures in SI and has no STEP UnitsInContext slot.
-    if (store.schemaVersion === 'IFC5') return { status: 'available', reason: null, value: ProjectUnits.empty() };
     if (!view && !store.source?.length) {
         return { status: 'unavailable', reason: 'Native project units require source or a surviving mutation view', value: null };
     }

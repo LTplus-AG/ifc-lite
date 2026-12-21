@@ -1,5 +1,4 @@
 ---
-'@ifc-lite/parser': patch
 '@ifc-lite/ifcx': patch
 '@ifc-lite/data': patch
 '@ifc-lite/cache': patch

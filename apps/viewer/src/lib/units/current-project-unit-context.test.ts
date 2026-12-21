@@ -5,7 +5,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { buildIfcxDataStore, IfcParser } from '@ifc-lite/parser';
+import { buildIfcxDataStore, IfcParser, readCurrentProjectUnits } from '@ifc-lite/parser';
 import { parseIfcx } from '@ifc-lite/ifcx';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import { propertyDisplayValue, quantityDisplayValue } from '@/components/viewer/properties/propertyDisplayValue';
@@ -41,6 +41,12 @@ describe('project unit context with a mutation view (#11591)', () => {
     const width = store.properties.getForEntity(basin).find(set => set.name === 'IfcxParam_Values')
       ?.properties.find(prop => prop.name === 'width');
     assert.ok(width);
+    // #14288: display defaults must not turn an invalid project selection into a valid unit context.
+    for (const unit of ['VOLUMEUNIT', 'LENGTHUNIT']) {
+      const current = readCurrentProjectUnits(store, undefined, Number.MAX_SAFE_INTEGER, new Set([unit]));
+      assert.equal(current.status, 'unavailable');
+      assert.equal(current.value, null);
+    }
     for (const view of [null, new MutablePropertyView(store.properties, 'm')]) {
       const context = currentProjectUnitContext(store, view);
       assert.ok(context.value);

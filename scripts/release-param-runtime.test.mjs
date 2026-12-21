@@ -277,39 +277,18 @@ test('#13830 ordinary releases still run the standard npm and crates steps', t =
   assert.deepEqual(writer(s, full), ['release:npm', 'check:rust-semver', 'release:crates']);
 });
 
-test('ordinary releases and PR refreshes keep their routes, the split release cannot fall through', () => {
+test('the stable workflow consumes a read-only candidate and keeps the recovery writers separate', () => {
   assert.equal(route('17.0.0', ''), 'ordinary');
   assert.equal(route('17.1.0', ''), 'guarded');
   assert.equal(route('17.2.0', 'stale'), 'guarded');
   const workflow = parse(readFileSync('.github/workflows/release.yml', 'utf8'));
   const job = workflow.jobs.release;
+  const candidate = workflow.jobs['stable-candidate'];
+  const recovery = workflow.jobs['recovery-execute'];
+  assert.deepEqual(candidate.permissions, { contents: 'read' });
+  assert.equal(candidate.environment, undefined);
+  assert.deepEqual(job.needs, ['route', 'stable-candidate']);
   assert.equal(job.environment, 'release-publish');
   assert.equal(job.permissions['id-token'], 'write');
-  const step = id => job.steps.find(s => s.id === id);
-  assert.equal(step('bootstrap').env.NPM_CONFIG_PROVENANCE, 'true');
-  const expression = value => '$' + '{{ ' + value + ' }}';
-  assert.equal(step('changesets').env.PARAM_RUNTIME_DIR, expression('steps.bootstrap.outputs.dir'));
-  assert.equal(step('changesets').env.PARAM_RUNTIME_APPROVAL, expression('vars.PARAM_RUNTIME_APPROVAL'));
-  assert.equal(step('changesets').with['publish-script'],
-    expression("steps.bootstrap.outputs.mode == 'continue' && 'node scripts/release-all.mjs' || 'pnpm run release'"));
-  const gates = new Set(['bootstrap', 'crates-auth', 'changesets', 'release-gate']);
-  assert.deepEqual(job.steps.map(s => s.id).filter(id => gates.has(id)), [...gates]);
-  for (const id of ['crates-auth', 'changesets', 'release-gate']) {
-    const enabled = (mode) => {
-      const values = new Map([
-        ['steps.bootstrap.outputs.mode', mode],
-      ]);
-      const condition = step(id).if;
-      return condition.split(' || ').some(condition => {
-        const [variable, expected] = condition.split(' == ');
-        assert.ok(values.has(variable), 'unsupported condition ' + condition);
-        return "'" + values.get(variable) + "'" === expected;
-      });
-    };
-    assert.equal(enabled('bootstrap'), false);
-    assert.equal(enabled('noop'), false);
-    assert.equal(enabled(''), false);
-    assert.equal(enabled('ordinary'), true);
-    assert.equal(enabled('continue'), true);
-  }
+  assert.equal(recovery.if, "needs.route.outputs.mode == 'execute'");
 });

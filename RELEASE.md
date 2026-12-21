@@ -53,18 +53,31 @@ Add support for IFC4X3 entities
      - Updated `CHANGELOG.md` with all accumulated changes
      - Synced versions between npm and Rust
 
-2. **When "Version Packages" PR is merged**:
-   - All packages are automatically built
-   - npm packages are published to npm registry (every non-private `@ifc-lite/*` package + `create-ifc-lite`)
-   - Rust crates are published to crates.io, in this order (`scripts/lib/crates-io.mjs`): `ifc-lite-core`, `ifc-lite-clash`, `ifc-lite-geometry`, `ifc-lite-processing`, `ifc-lite-landxml`, `ifc-lite-export`, `ifc-lite-ffi`, `ifc-lite-wasm`, `ifc-lite-geometry-runtime`. The crates half runs only if `pnpm check:rust-semver` passes; npm publishes either way
-   - GitHub Release is created with the root `v<version>` tag
-   - When `@ifc-lite/server-bin` was published, a separate `server-v<server-bin version>` release is created; `.github/workflows/server-binaries.yml` cross-compiles the server for 6 platforms (Linux x64/ARM64/musl, macOS x64/ARM64, Windows x64) and attaches the archives to that release, not to the root `v*` one
+2. **When the Version Packages PR merges**, its protected-main push prepares a stable candidate. The build job has no publishing credentials. It checks that the Changesets publish plan contains exactly the changed public versions, packs dependency batches, and clean-installs those tarballs. The run summary identifies the source commit, versions and receipt digest. The upload has a 90-day retention period, subject to repository policy.
+3. **Review and approve that run.** The release owner checks the candidate summary, prior versions and npm trusted-publisher inventory. A package name must already exist and its current stable tag must match the previous source version. A first publication has its own maintainer procedure. The `release-publish` job verifies the exact artifact ID, receipt, source and tarballs before attempting registry writes.
+4. **Publish and reconcile.** npm publishes the approved bytes in dependency order. Before each write the job checks the exact version and `latest`. An existing version is accepted only when its SHA-512, registry provenance and `latest` match the candidate. After an upload, the writer checks the public tarball SHA-512 and provenance before advancing. It waits up to forty 15-second intervals for visibility without repeating the upload. Package tags point to the reviewed source. Rust keeps its own semver and registry checks and obtains the crates.io token after semver validation. The two registries report their outcomes independently.
+5. **Resume an interrupted release by re-running the failed publish job in the same run.** Inspect npm and crates.io first. The successful build job's artifact and receipt are reused, and the protected publish job requires approval for the new attempt. A conflicting version, newer stable tag, unreadable registry, or missing or expired artifact calls for investigation before a further write. Rerunning the build cannot replace the existing artifact.
+6. **Verify distribution.** Check the npm and crates.io verifiers and the published scaffold checks. The GitHub Release uses the root `v<version>` tag. A separate `server-v<server-bin version>` release triggers `.github/workflows/server-binaries.yml` to build and attach the native archives.
 
 ### Protected recovery of 17.1.0 (#13830)
 
 This temporary exception overrides the automatic stable flow above. Never rerun
 the original version push. It still uses the old workflow. Clear obsolete
 approvals and reconcile any outstanding releases before landing this change.
+
+#### Actions capacity and cutover
+
+Main pushes classify in individual run slots. Only an admitted stable publish
+job takes the stable writer slot. Protected recovery has its own serialized
+workflow group, which includes continuation verification and tags. Nightly
+keeps its independent group. Ordinary version PR refreshes use
+`version-packages.yml`.
+
+GitHub keeps the workflow from each queued run's original revision. Before
+using the new recovery group, the release owner inventories the old Release
+group and confirms every possible writer there is terminal or safely held.
+Record the exact disposition of each old approval before acting on it.
+The queue-worker deployment has its own approval and deployment receipt.
 
 #### Maintainer approval
 

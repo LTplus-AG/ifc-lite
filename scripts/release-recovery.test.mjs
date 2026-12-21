@@ -80,7 +80,7 @@ test('#13830 1–3: only the reviewed workflow successor with #14145 ancestry', 
   assert.throws(() => pushRoute(undefined, []));
   assert.throws(() => pushRoute('17.2.0', []));
   assert.deepEqual(jobs.route.permissions, { contents: 'read' });
-  assert.equal(jobs.release.needs, 'route');
+  assert.deepEqual(jobs.release.needs, ['route', 'stable-candidate']);
   for (const id of ['verify-npm-publish', 'verify-crates-publish']) {
     const clauses = jobs[id].if.split(' && ');
     assert.equal(clauses[2], "needs.release.result != 'skipped'");

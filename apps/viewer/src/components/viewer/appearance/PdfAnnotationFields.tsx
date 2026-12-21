@@ -5,6 +5,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useChanged } from '@/hooks/useChanged';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Checkbox } from '@/components/ui/checkbox';
 import { useViewerStore } from '@/store';
 import { getGlobalRenderer } from '@/hooks/useBCF';
 import { checkPdfReferenceVectors, type PdfReferenceVectorCheck, type PreparedPdfReferenceAnnotation } from '@/lib/appearance/pdf/prepare-reference-annotation';
@@ -131,8 +132,8 @@ export function PdfAnnotationFields({ referenceId, modelId, containerId, Name, d
     <label className="block text-2xs">{t('appearance.pdfAnnotation.toleranceLabel')}<Input aria-label={t('appearance.pdfAnnotation.toleranceAriaLabel')} value={tolerance} disabled={busy || disabled}
       onChange={event => setTolerance(event.target.value)} className="h-8 text-xs" /></label>
     {report && <PdfFidelityReportView report={report.verdict} userUnit={report.userUnit} />}
-    {partial && <label className="flex items-start gap-1.5 text-2xs"><input type="checkbox" aria-label={t('appearance.pdfAnnotation.acceptPartialAriaLabel')} className="mt-0.5" checked={accepted} disabled={busy || disabled}
-      onChange={event => { setAccepted(event.target.checked); dropPrepared(); }} />{t('appearance.pdfAnnotation.acceptPartialLabel')}</label>}
+    {partial && <label className="flex items-start gap-1.5 text-2xs"><Checkbox aria-label={t('appearance.pdfAnnotation.acceptPartialAriaLabel')} className="mt-0.5" checked={accepted} disabled={busy || disabled}
+      onCheckedChange={checked => { setAccepted(checked); dropPrepared(); }} />{t('appearance.pdfAnnotation.acceptPartialLabel')}</label>}
     <Button type="button" variant="outline" size="sm" disabled={!valid || busy || disabled || !!room || !!report?.verdict.rasterOnly || (partial && !accepted)} onClick={() => { void prepare(); }}>
       {partial ? t('appearance.pdfAnnotation.preparePartial') : t('appearance.pdfAnnotation.prepareVector')}</Button>
     {prepared && <>

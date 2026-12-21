@@ -269,19 +269,30 @@ export async function alignGeometryToReference(
   options: { allowEmptyGeometry?: boolean; unknownVertical?: UnknownVerticalPolicy } = {},
 ): Promise<FederationAlignmentStatus> {
   const unknownVertical = options.unknownVertical ?? 'refuse';
+  // Placement applies to the viewport channel as well. Keep the combined
+  // mesh array within the placement operation, outside model state.
+  const target = geometry.displayOnlyMeshes?.length
+    ? { ...geometry, meshes: [...geometry.meshes, ...geometry.displayOnlyMeshes] }
+    : geometry;
+  const commitFrame = () => {
+    geometry.coordinateInfo = target.coordinateInfo;
+    geometry.instancedGeometryAabbs = target.instancedGeometryAabbs;
+  };
   if (source.spatialReference.horizontal?.id === reference.spatialReference.horizontal?.id) {
     const transform = buildSpatialAlignmentTransform(source, reference, unknownVertical);
     if (!transform) return 'failed';
     if (isIdentitySpatialTransform(transform)) return 'identity';
     const applied = applyAlignmentTransformAndUpdateBounds(
-      geometry,
+      target,
       transform,
       source.coordinateInfo,
       reference.coordinateInfo,
     );
+    if (applied) commitFrame();
     return applied ? 'same-crs' : 'failed';
   }
-  const ok = await alignGeometryAcrossCrs(geometry, source, reference, options.allowEmptyGeometry === true, unknownVertical);
+  const ok = await alignGeometryAcrossCrs(target, source, reference, options.allowEmptyGeometry === true, unknownVertical);
+  if (ok) commitFrame();
   return ok ? 'reprojected' : 'failed';
 }
 

@@ -12,7 +12,7 @@
  * - Add revision entries
  */
 
-import React, { useCallback, useState, useMemo } from 'react';
+import React, { useCallback, useRef, useState, useMemo } from 'react';
 import { Plus, Trash2, Upload, Calendar, Hash, FileText, User } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { IconButton } from '@/components/ui/icon-button';
@@ -24,6 +24,7 @@ import {
   DialogTitle,
   DialogFooter,
 } from '@/components/ui/dialog';
+import { HiddenFileInput } from '@/components/ui/hidden-file-input';
 import { useViewerStore } from '@/store';
 import { usePlacedTitleBlockFields } from '@/lib/drawing/sheet-title-block';
 import { useTranslation } from '@/i18n';
@@ -137,6 +138,7 @@ export function TitleBlockEditor({ open, onOpenChange }: TitleBlockEditorProps):
   }, [newFieldLabel, activeSheet, addTitleBlockField]);
 
   // Handle logo upload
+  const logoInput = useRef<HTMLInputElement>(null);
   const handleLogoUpload = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -302,18 +304,11 @@ export function TitleBlockEditor({ open, onOpenChange }: TitleBlockEditorProps):
                 </div>
               ) : (
                 <div className="flex items-center gap-2">
-                  <label className="cursor-pointer">
-                    <input
-                      type="file"
-                      accept="image/*"
-                      className="hidden"
-                      onChange={handleLogoUpload}
-                    />
-                    <div className="flex items-center gap-2 px-3 py-2 border rounded-md text-sm hover:bg-muted/50 transition-colors">
-                      <Upload className="h-4 w-4" />
-                      {t('sheetsPdf.titleBlock.uploadLogo')}
-                    </div>
-                  </label>
+                  <HiddenFileInput ref={logoInput} accept="image/*" onChange={handleLogoUpload} />
+                  <Button variant="outline" size="sm" onClick={() => logoInput.current?.click()}>
+                    <Upload />
+                    {t('sheetsPdf.titleBlock.uploadLogo')}
+                  </Button>
                   <span className="text-xs text-muted-foreground">
                     {t('sheetsPdf.titleBlock.logoFormats')}
                   </span>

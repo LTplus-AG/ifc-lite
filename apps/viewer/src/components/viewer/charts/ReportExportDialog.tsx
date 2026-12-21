@@ -17,6 +17,8 @@ import type { Aggregation, DashboardSpec, ReportPageSetup, ReportSpec } from '@i
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { toast } from '@/components/ui/toast';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Input } from '@/components/ui/input';
 import { useTranslation } from '@/i18n/useTranslation';
 import { useExportDialogOpenGuard } from '@/hooks/useExportDialogOpenGuard';
 import { trackExportCompleted } from '@/lib/analytics';
@@ -122,6 +124,7 @@ export function ReportExportDialog({ dashboard, aggregations, onSaveReportSetup,
   }, [dashboard, aggregations, page, snapshots, fields, seams, onSaveReportSetup, savedContent, t]);
 
   const field = 'min-w-0 rounded border border-border bg-transparent px-1.5 py-0.5 text-xs';
+  const inputField = `h-auto shadow-none ${field}`;
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
@@ -149,11 +152,11 @@ export function ReportExportDialog({ dashboard, aggregations, onSaveReportSetup,
           </label>
           {FIELDS.map(([key, label]) => (
             <label key={key} className="flex flex-col gap-0.5"><span className="text-muted-foreground">{label}</span>
-              <input className={field} value={fields[key] ?? ''} onChange={(e) => setFields({ ...fields, [key]: e.target.value })} aria-label={label} />
+              <Input className={inputField} value={fields[key] ?? ''} onChange={(e) => setFields({ ...fields, [key]: e.target.value })} aria-label={label} />
             </label>
           ))}
           <label className="col-span-2 inline-flex items-center gap-1 cursor-pointer">
-            <input type="checkbox" checked={snapshots} onChange={(e) => setSnapshots(e.target.checked)} />
+            <Checkbox checked={snapshots} onCheckedChange={setSnapshots} />
             {t('reportExportDialog.snapshotsCheckboxLabel')}
           </label>
         </div>

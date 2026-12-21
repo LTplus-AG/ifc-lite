@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Reverse duplicate-expressId tiebreak (a - b -> b - a) in compact-entity-index-pack.ts sortAndCompactBuilderColumns so CompactEntityIndexBuilder returns the first instead of last split record and fails compact-entity-index-duplicates.test.ts (#7675, #13382).",
-  "key": "packages/parser/src/compact-entity-index-pack.ts",
-  "mutation": "tests/evidence/parser-compact-entity-index-pack/reverse-duplicate-tiebreak.oracle.patch",
-  "test": "packages/parser/src/compact-entity-index-duplicates.test.ts"
-}

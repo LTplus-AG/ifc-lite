@@ -35,9 +35,6 @@ export function boxMeetsSlab(min: Vec3, max: Vec3, slab: Slab): boolean {
 
 export interface StoreModelMeshes { modelId: string; meshes: readonly MeshData[] }
 
-/** Fields that live in the backed record, not on a released store mesh or a copy of one. */
-const RECORD_FIELDS = new Set<keyof MeshData>(['positions', 'normals', 'indices', 'appearanceSource', 'texture']);
-
 /**
  * A released mesh (or a copy of one: a recolour, a federation `modelIndex`
  * re-home, a placement) answered by its backed record: the record's arrays
@@ -45,12 +42,16 @@ const RECORD_FIELDS = new Set<keyof MeshData>(['positions', 'normals', 'indices'
  * reapplied exactly as on the resident copy.
  */
 export function mergeReleased(copy: MeshData, record: MeshData): MeshData {
-  const merged: MeshData = { ...copy };
-  const fields = merged as unknown as Partial<Record<keyof MeshData, unknown>>;
-  for (const key of RECORD_FIELDS) {
-    if (Object.hasOwn(record, key)) fields[key] = record[key];
-    else delete fields[key];
-  }
+  const merged: MeshData = {
+    ...copy,
+    positions: record.positions,
+    normals: record.normals,
+    indices: record.indices,
+  };
+  if (Object.hasOwn(record, 'appearanceSource')) merged.appearanceSource = record.appearanceSource;
+  else delete merged.appearanceSource;
+  if (Object.hasOwn(record, 'texture')) merged.texture = record.texture;
+  else delete merged.texture;
   return merged;
 }
 

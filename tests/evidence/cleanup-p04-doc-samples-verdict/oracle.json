@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Moving check-doc-samples' reading of tsc's answer into scripts/docs/doc-samples-verdict.mjs must keep counting the snippets --listFiles names; that count is the gate's only proof a snippet was compiled (#3200).",
-  "key": "scripts/docs/doc-samples-verdict.mjs",
-  "mutation": "tests/evidence/cleanup-p04-doc-samples-verdict/listed-snippets-are-confirmed.oracle.patch",
-  "test": "scripts/docs/doc-samples-verdict.test.mjs"
-}

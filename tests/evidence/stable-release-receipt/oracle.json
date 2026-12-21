@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "key": "scripts/release-stable.mjs",
+  "mutation": "tests/evidence/stable-release-receipt/registry-integrity.oracle.patch",
+  "test": "scripts/release-stable.test.mjs",
+  "why": "Prove the stable writer refuses a conflicting npm upload before any write."
+}

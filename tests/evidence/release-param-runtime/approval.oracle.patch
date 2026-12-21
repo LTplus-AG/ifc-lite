@@ -1,9 +1,0 @@
-diff --git a/scripts/release-param-runtime.mjs b/scripts/release-param-runtime.mjs
---- a/scripts/release-param-runtime.mjs
-+++ b/scripts/release-param-runtime.mjs
-@@ -173,4 +173,5 @@
-   const expected = [phase, sha, digest(receipt, 'hex')].join(':');
-   log('Review required for ' + expected);
-+  assert.equal(approval, expected, 'missing or stale release approval');
-   checkSource(root, env, run);
-   if (phase === 'bootstrap') {

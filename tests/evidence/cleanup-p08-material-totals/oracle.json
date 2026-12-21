@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "The MaterialTotalsPanel extraction must preserve the selected material layer’s displayed share of wall volume.",
-  "key": "apps/viewer/src/components/viewer/properties/material-total-quantities.ts",
-  "mutation": "tests/evidence/cleanup-p08-material-totals/drop-volume.oracle.patch",
-  "test": "apps/viewer/src/components/viewer/properties/MaterialTotalsPanel.test.tsx"
-}

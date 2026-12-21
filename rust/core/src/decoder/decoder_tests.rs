@@ -859,3 +859,1074 @@ fn every_float_reader_refuses_an_overflowing_literal_and_keeps_negative_zero() {
     assert!(list[0] == 0.0 && list[0].is_sign_negative(), "{list:?}");
     assert_eq!(list[3], 1.0e38);
 }
+
+/// Regression tests for #13690: a malformed STEP file authoring one express id
+/// twice must honor the caller's span on `decode_at` / `decode_at_with_id` /
+/// `decode_and_cache` and follow the index's last-occurrence-wins rule on
+/// `decode_by_id` regardless of cache warm order.
+#[test]
+fn duplicate_express_id_honors_caller_span_and_last_wins_13690() {
+    const CONTENT: &str = concat!(
+        "#1=IFCPRESENTATIONSTYLEASSIGNMENT((#2));\n",
+        "#1=IFCSTYLEDITEM($,(#2),$);\n",
+    );
+    let mut scanner = EntityScanner::new(CONTENT.as_bytes());
+    let (id1, _, s1, e1) = scanner.next_entity().expect("first #1");
+    let (id2, _, s2, e2) = scanner.next_entity().expect("second #1");
+    assert_eq!((id1, id2), (1, 1));
+
+    // Order 1: fresh unindexed decoder -> decode_by_id(1) keeps the last record.
+    let mut fresh = EntityDecoder::new(CONTENT);
+    assert_eq!(fresh.decode_by_id(1).unwrap().ifc_type, IfcType::IfcStyledItem);
+    assert_eq!(
+        fresh.decode_at_with_id(1, s1, e1).unwrap().ifc_type,
+        IfcType::IfcPresentationStyleAssignment
+    );
+    assert_eq!(
+        fresh.decode_at(s1, e1).unwrap().ifc_type,
+        IfcType::IfcPresentationStyleAssignment
+    );
+    assert_eq!(
+        fresh.decode_and_cache(1, s1, e1).unwrap().ifc_type,
+        IfcType::IfcPresentationStyleAssignment
+    );
+    assert_eq!(
+        fresh.decode_by_id(1).unwrap().ifc_type,
+        IfcType::IfcStyledItem,
+        "earlier duplicate reads must never overwrite the canonical cache entry"
+    );
+
+    // Order 2: unindexed decoder warms span 1 first, then queries span 2 and decode_by_id.
+    let mut first_then_second = EntityDecoder::new(CONTENT);
+    assert_eq!(
+        first_then_second.decode_at_with_id(1, s1, e1).unwrap().ifc_type,
+        IfcType::IfcPresentationStyleAssignment
+    );
+    assert_eq!(
+        first_then_second.decode_at_with_id(1, s2, e2).unwrap().ifc_type,
+        IfcType::IfcStyledItem
+    );
+    assert_eq!(
+        first_then_second.decode_at_with_id(1, s1, e1).unwrap().ifc_type,
+        IfcType::IfcPresentationStyleAssignment
+    );
+    assert_eq!(
+        first_then_second.decode_by_id(1).unwrap().ifc_type,
+        IfcType::IfcStyledItem
+    );
+
+    // Order 3: unindexed decoder warms span 1 ONLY, then calls decode_by_id(1) directly.
+    let mut first_then_by_id = EntityDecoder::new(CONTENT);
+    assert_eq!(
+        first_then_by_id.decode_at_with_id(1, s1, e1).unwrap().ifc_type,
+        IfcType::IfcPresentationStyleAssignment
+    );
+    assert_eq!(
+        first_then_by_id.decode_by_id(1).unwrap().ifc_type,
+        IfcType::IfcStyledItem,
+        "decode_by_id must match the index's last-occurrence-wins rule even after warming span 1"
+    );
+    assert_eq!(
+        first_then_by_id.decode_at_with_id(1, s1, e1).unwrap().ifc_type,
+        IfcType::IfcPresentationStyleAssignment
+    );
+
+    // Order 4: pre-indexed decoder (hash + columnar) in both span orders and decode_and_cache.
+    let hash_index = Arc::new(build_entity_index(CONTENT));
+    let columnar_index = Arc::new(crate::ColumnarEntityIndex::from_scan(CONTENT.as_bytes()).unwrap());
+    for mut decoder in [
+        EntityDecoder::with_arc_index(CONTENT, Arc::clone(&hash_index)),
+        EntityDecoder::with_arc_columnar_index(CONTENT, Arc::clone(&columnar_index)),
+    ] {
+        // Earlier span first: must return span 1 and NOT seed the canonical cache.
+        assert_eq!(
+            decoder.decode_and_cache(1, s1, e1).unwrap().ifc_type,
+            IfcType::IfcPresentationStyleAssignment
+        );
+        assert_eq!(decoder.cache_size(), 0);
+        // Canonical span second: returns span 2 and caches it.
+        assert_eq!(
+            decoder.decode_and_cache(1, s2, e2).unwrap().ifc_type,
+            IfcType::IfcStyledItem
+        );
+        assert_eq!(decoder.cache_size(), 1);
+        // Re-reading span 1 via decode_and_cache / decode_at_with_id / decode_at still returns span 1.
+        assert_eq!(
+            decoder.decode_and_cache(1, s1, e1).unwrap().ifc_type,
+            IfcType::IfcPresentationStyleAssignment
+        );
+        assert_eq!(
+            decoder.decode_at_with_id(1, s1, e1).unwrap().ifc_type,
+            IfcType::IfcPresentationStyleAssignment
+        );
+        assert_eq!(
+            decoder.decode_at(s1, e1).unwrap().ifc_type,
+            IfcType::IfcPresentationStyleAssignment
+        );
+        assert_eq!(decoder.decode_by_id(1).unwrap().ifc_type, IfcType::IfcStyledItem);
+    }
+}
+
+/// Regression for #13690 review finding 3: an explicit canonical `decode_at`
+/// on an indexed decoder must not overwrite an override installed via
+/// `inject_shared_cache`.
+#[test]
+fn indexed_decode_at_does_not_overwrite_injected_override_13690() {
+    let source = b"DATA;#1=IFCWALL();";
+    let (_, _, start, end) = EntityScanner::new(source).next_entity().unwrap();
+    let mut foreign = EntityDecoder::new(b"DATA;#1=IFCBEAM();");
+    let beam = foreign.decode_by_id(1).unwrap();
+    let mut overrides = FxHashMap::default();
+    overrides.insert(1, Arc::new(beam));
+
+    let mut decoder = EntityDecoder::with_index(source, build_entity_index(source));
+    decoder.inject_shared_cache(&overrides);
+    assert_eq!(decoder.decode_by_id(1).unwrap().ifc_type, IfcType::IfcBeam);
+    assert_eq!(decoder.decode_at(start, end).unwrap().ifc_type, IfcType::IfcWall);
+    assert_eq!(
+        decoder.decode_by_id(1).unwrap().ifc_type,
+        IfcType::IfcBeam,
+        "explicit canonical decode_at must preserve the injected override"
+    );
+}
+
+/// Additional #13690 edge cases: index replacement after canonical caching,
+/// dense and sparse index variants, and strict refusal on duplicate IDs.
+#[test]
+fn duplicate_express_id_index_replacement_dense_sparse_and_strict_refusal_13690() {
+    const CONTENT: &str = concat!(
+        "#1=IFCPRESENTATIONSTYLEASSIGNMENT((#2));\n",
+        "#1=IFCSTYLEDITEM($,(#2),$);\n",
+    );
+    let mut scanner = EntityScanner::new(CONTENT.as_bytes());
+    let (_, _, s1, e1) = scanner.next_entity().unwrap();
+    let (_, _, s2, e2) = scanner.next_entity().unwrap();
+
+    // 1. Canonical entry followed by set_entity_index replacing #1's span.
+    let mut idx_first = EntityIndex::default();
+    idx_first.insert(1, (s1, e1));
+    let mut idx_second = EntityIndex::default();
+    idx_second.insert(1, (s2, e2));
+
+    let mut decoder = EntityDecoder::with_index(CONTENT, idx_first);
+    assert_eq!(
+        decoder.decode_by_id(1).unwrap().ifc_type,
+        IfcType::IfcPresentationStyleAssignment
+    );
+    decoder.set_entity_index(Arc::new(idx_second));
+    assert_eq!(
+        decoder.decode_by_id(1).unwrap().ifc_type,
+        IfcType::IfcStyledItem,
+        "index replacement must revalidate previously canonical entries"
+    );
+
+    // 2. DenseEntityIndex variant (needs >= 4 dense ids to satisfy the dense-array budget).
+    let dense_content = concat!(
+        "#0=IFCCARTESIANPOINT((0.,0.,0.));\n",
+        "#1=IFCPRESENTATIONSTYLEASSIGNMENT((#2));\n",
+        "#1=IFCSTYLEDITEM($,(#2),$);\n",
+        "#2=IFCWALL();\n",
+        "#3=IFCBEAM();\n",
+    );
+    let mut ds = EntityScanner::new(dense_content.as_bytes());
+    let _ = ds.next_entity().unwrap(); // #0
+    let (_, _, ds1, de1) = ds.next_entity().unwrap(); // first #1
+    let col = crate::ColumnarEntityIndex::from_scan(dense_content.as_bytes()).unwrap();
+    let dense = Arc::new(
+        crate::DenseEntityIndex::try_from_columns(col.ids(), col.starts(), col.lengths()).unwrap(),
+    );
+    let mut dense_dec = EntityDecoder::new(dense_content);
+    dense_dec.set_dense_index(dense);
+    assert_eq!(
+        dense_dec.decode_at_with_id(1, ds1, de1).unwrap().ifc_type,
+        IfcType::IfcPresentationStyleAssignment
+    );
+    assert_eq!(dense_dec.cache_size(), 0);
+    assert_eq!(dense_dec.decode_by_id(1).unwrap().ifc_type, IfcType::IfcStyledItem);
+    assert_eq!(
+        dense_dec.decode_at_with_id(1, ds1, de1).unwrap().ifc_type,
+        IfcType::IfcPresentationStyleAssignment
+    );
+
+    // 3. SparseSource variant: preamble holds both #1 records; SparseIndex keeps last-wins (s2..e2).
+    let sparse = crate::SparseSource::new(CONTENT.as_bytes().to_vec());
+    let (sp1_s, sp1_e) = (s1, e1);
+    let arena = sparse.bytes();
+    let sparse_idx = sparse.index();
+    let (sp2_s, sp2_e) = sparse_idx.peek(1).unwrap();
+    let mut sparse_dec = EntityDecoder::with_sparse_index(arena.as_slice(), sparse_idx);
+    assert_eq!(
+        sparse_dec.decode_at_with_id(1, sp1_s, sp1_e).unwrap().ifc_type,
+        IfcType::IfcPresentationStyleAssignment
+    );
+    assert_eq!(sparse_dec.cache_size(), 0);
+    assert_eq!(sparse_dec.decode_by_id(1).unwrap().ifc_type, IfcType::IfcStyledItem);
+    assert_eq!(
+        sparse_dec.decode_at_with_id(1, sp2_s, sp2_e).unwrap().ifc_type,
+        IfcType::IfcStyledItem
+    );
+    assert_eq!(
+        sparse_dec.decode_at_with_id(1, sp1_s, sp1_e).unwrap().ifc_type,
+        IfcType::IfcPresentationStyleAssignment
+    );
+
+    // 4. Unindexed strict decoder: warming earlier valid #1 cannot bypass
+    // strict refusal of a canonical overflowing #1, and evicts the earlier #1.
+    const OVERFLOW: &str = concat!(
+        "#1=IFCWALL();\n",
+        "#1=IFCCARTESIANPOINT((1.E400,0.,0.));\n",
+    );
+    let (_, _, os1, oe1) = EntityScanner::new(OVERFLOW.as_bytes()).next_entity().unwrap();
+    let mut strict = EntityDecoder::new(OVERFLOW).with_strict_reals();
+    assert_eq!(strict.decode_at_with_id(1, os1, oe1).unwrap().ifc_type, IfcType::IfcWall);
+    assert_eq!(strict.cache_size(), 1);
+    assert!(matches!(
+        strict.decode_by_id(1),
+        Err(Error::UnrepresentableReal(1))
+    ));
+    assert_eq!(
+        strict.cache_size(),
+        0,
+        "stale earlier duplicate must be evicted once canonical span is known"
+    );
+    assert!(matches!(
+        strict.decode_by_id(1),
+        Err(Error::UnrepresentableReal(1))
+    ));
+}
+
+/// Regression for #13980 review (`partial-state-clear`): replacing the active
+/// entity index via `set_entity_index`, `set_columnar_index`, or
+/// `set_dense_index` must clear id-keyed point, placement, and linear-basis
+/// memos so they never disagree with `decode_by_id` on duplicate express IDs.
+#[test]
+fn index_replacement_invalidates_point_placement_and_linear_caches_13690() {
+    const CONTENT: &str = concat!(
+        "#0=IFCCARTESIANPOINT((0.,0.,0.));\n",
+        "#1=IFCCARTESIANPOINT((1.,2.,3.));\n",
+        "#1=IFCCARTESIANPOINT((9.,8.,7.));\n",
+        "#2=IFCPOLYLOOP((#1,#1,#1));\n",
+        "#3=IFCWALL();\n",
+    );
+    let mut scanner = EntityScanner::new(CONTENT.as_bytes());
+    let (_, _, s0, e0) = scanner.next_entity().unwrap();
+    let (_, _, p1_s, p1_e) = scanner.next_entity().unwrap();
+    let (_, _, p2_s, p2_e) = scanner.next_entity().unwrap();
+    let (_, _, s2, e2) = scanner.next_entity().unwrap();
+    let (_, _, s3, e3) = scanner.next_entity().unwrap();
+
+    let mut first_hash = EntityIndex::default();
+    first_hash.insert(0, (s0, e0));
+    first_hash.insert(1, (p1_s, p1_e));
+    first_hash.insert(2, (s2, e2));
+    first_hash.insert(3, (s3, e3));
+
+    let mut second_hash = first_hash.clone();
+    second_hash.insert(1, (p2_s, p2_e));
+
+    let ids = vec![0u32, 1, 2, 3];
+    let second_starts = vec![s0 as u32, p2_s as u32, s2 as u32, s3 as u32];
+    let second_lens = vec![
+        (e0 - s0) as u32,
+        (p2_e - p2_s) as u32,
+        (e2 - s2) as u32,
+        (e3 - s3) as u32,
+    ];
+    let second_col = Arc::new(
+        crate::ColumnarEntityIndex::from_columns(&ids, &second_starts, &second_lens).unwrap(),
+    );
+    let second_dense = Arc::new(
+        crate::DenseEntityIndex::try_from_columns(&ids, &second_starts, &second_lens).unwrap(),
+    );
+
+    for kind in ["hash", "columnar", "dense"] {
+        let mut decoder = EntityDecoder::with_index(CONTENT, first_hash.clone());
+        assert_eq!(
+            decoder.get_polyloop_coords_cached(2).unwrap(),
+            vec![(1., 2., 3.); 3],
+            "{kind}: initial polyloop read uses first #1"
+        );
+        decoder.cache_placement_transform(1, [1.; 16]);
+        decoder.cache_linear_basis(1, Arc::new(42u32));
+
+        match kind {
+            "hash" => decoder.set_entity_index(Arc::new(second_hash.clone())),
+            "columnar" => decoder.set_columnar_index(Arc::clone(&second_col)),
+            "dense" => decoder.set_dense_index(Arc::clone(&second_dense)),
+            _ => unreachable!(),
+        }
+
+        let decoded = decoder.decode_by_id(1).unwrap();
+        let coords = decoded.get_list(0).unwrap();
+        assert_eq!(coords[0].as_float(), Some(9.), "{kind}: decode_by_id uses second #1");
+        assert_eq!(
+            decoder.get_polyloop_coords_cached(2).unwrap(),
+            vec![(9., 8., 7.); 3],
+            "{kind}: point_cache must not serve stale first #1 after index replacement"
+        );
+        assert_eq!(
+            decoder.get_placement_transform_cached(1),
+            None,
+            "{kind}: placement_transform_cache must clear on index replacement"
+        );
+        assert!(
+            decoder.get_linear_basis_cached(1).is_none(),
+            "{kind}: linear_basis_cache must clear on index replacement"
+        );
+    }
+}
+
+/// Regression for #13980 review: replacing the active entity index must also
+/// invalidate cached unit scales, local styled-item inverse lookups, and
+/// site-placement memos (detached `grid_axis_index`).
+#[test]
+fn index_replacement_invalidates_unit_scales_styled_items_and_site_placements_13690() {
+    // 1. Unit scales (length + plane angle) across hash, columnar, and dense setters.
+    const UNITS_CONTENT: &str = concat!(
+        "#0=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);\n",
+        "#1=IFCPROJECT('g',$,'P',$,$,$,$,$,#4);\n",
+        "#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);\n",
+        "#2=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);\n",
+        "#3=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);\n",
+        "#3=IFCCONVERSIONBASEDUNIT(#0,.PLANEANGLEUNIT.,'DEGREE',#5);\n",
+        "#4=IFCUNITASSIGNMENT((#2,#3));\n",
+        "#5=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(0.017453292519943295),#6);\n",
+        "#6=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);\n",
+    );
+    let mut s = EntityScanner::new(UNITS_CONTENT.as_bytes());
+    let (_, _, s0, e0) = s.next_entity().unwrap();
+    let (_, _, s1, e1) = s.next_entity().unwrap();
+    let (_, _, u2a_s, u2a_e) = s.next_entity().unwrap();
+    let (_, _, u2b_s, u2b_e) = s.next_entity().unwrap();
+    let (_, _, u3a_s, u3a_e) = s.next_entity().unwrap();
+    let (_, _, u3b_s, u3b_e) = s.next_entity().unwrap();
+    let (_, _, s4, e4) = s.next_entity().unwrap();
+    let (_, _, s5, e5) = s.next_entity().unwrap();
+    let (_, _, s6, e6) = s.next_entity().unwrap();
+
+    let mut first_units = EntityIndex::default();
+    for (id, span) in [
+        (0, (s0, e0)),
+        (1, (s1, e1)),
+        (2, (u2a_s, u2a_e)),
+        (3, (u3a_s, u3a_e)),
+        (4, (s4, e4)),
+        (5, (s5, e5)),
+        (6, (s6, e6)),
+    ] {
+        first_units.insert(id, span);
+    }
+    let mut second_units = first_units.clone();
+    second_units.insert(2, (u2b_s, u2b_e));
+    second_units.insert(3, (u3b_s, u3b_e));
+
+    let u_ids = vec![0u32, 1, 2, 3, 4, 5, 6];
+    let u_starts: Vec<u32> = u_ids.iter().map(|id| second_units[id].0 as u32).collect();
+    let u_lens: Vec<u32> = u_ids
+        .iter()
+        .map(|id| (second_units[id].1 - second_units[id].0) as u32)
+        .collect();
+    let second_col =
+        Arc::new(crate::ColumnarEntityIndex::from_columns(&u_ids, &u_starts, &u_lens).unwrap());
+    let second_dense =
+        Arc::new(crate::DenseEntityIndex::try_from_columns(&u_ids, &u_starts, &u_lens).unwrap());
+
+    for kind in ["hash", "columnar", "dense"] {
+        let mut decoder = EntityDecoder::with_index(UNITS_CONTENT, first_units.clone());
+        assert!((decoder.length_unit_scale() - 1.0).abs() < 1e-12, "{kind}: initial metre");
+        assert!((decoder.plane_angle_to_radians() - 1.0).abs() < 1e-12, "{kind}: initial radian");
+        match kind {
+            "hash" => decoder.set_entity_index(Arc::new(second_units.clone())),
+            "columnar" => decoder.set_columnar_index(Arc::clone(&second_col)),
+            "dense" => decoder.set_dense_index(Arc::clone(&second_dense)),
+            _ => unreachable!(),
+        }
+        assert!(
+            (decoder.length_unit_scale() - 0.001).abs() < 1e-12,
+            "{kind}: length_unit_scale must re-resolve to millimetres after index replacement"
+        );
+        assert!(
+            (decoder.plane_angle_to_radians() - std::f64::consts::PI / 180.0).abs() < 1e-12,
+            "{kind}: plane_angle_to_radians must re-resolve to degrees after index replacement"
+        );
+    }
+
+    // 2. Local styled_item_index OnceLock across hash and dense replacements.
+    const STYLED_CONTENT: &str = concat!(
+        "#0=IFCCARTESIANPOINT((0.,0.,0.));\n",
+        "#1=IFCSTYLEDITEM(#2,(#3),$);\n",
+        "#1=IFCCOLOURRGB($,0.2,0.4,0.6);\n",
+        "#2=IFCWALL();\n",
+        "#3=IFCSURFACESTYLE('s',.BOTH.,());\n",
+    );
+    let mut ss = EntityScanner::new(STYLED_CONTENT.as_bytes());
+    let (_, _, st0_s, st0_e) = ss.next_entity().unwrap();
+    let (_, _, st1a_s, st1a_e) = ss.next_entity().unwrap();
+    let (_, _, st1b_s, st1b_e) = ss.next_entity().unwrap();
+    let (_, _, st2_s, st2_e) = ss.next_entity().unwrap();
+    let (_, _, st3_s, st3_e) = ss.next_entity().unwrap();
+
+    let mut styled_first = EntityIndex::default();
+    for (id, span) in [
+        (0, (st0_s, st0_e)),
+        (1, (st1a_s, st1a_e)),
+        (2, (st2_s, st2_e)),
+        (3, (st3_s, st3_e)),
+    ] {
+        styled_first.insert(id, span);
+    }
+    let mut styled_second = styled_first.clone();
+    styled_second.insert(1, (st1b_s, st1b_e));
+    let st_ids = vec![0u32, 1, 2, 3];
+    let st_starts: Vec<u32> = st_ids.iter().map(|id| styled_second[id].0 as u32).collect();
+    let st_lens: Vec<u32> = st_ids
+        .iter()
+        .map(|id| (styled_second[id].1 - styled_second[id].0) as u32)
+        .collect();
+    let styled_second_dense = Arc::new(
+        crate::DenseEntityIndex::try_from_columns(&st_ids, &st_starts, &st_lens).unwrap(),
+    );
+
+    for kind in ["hash", "dense"] {
+        let mut decoder = EntityDecoder::with_index(STYLED_CONTENT, styled_first.clone());
+        assert_eq!(decoder.styled_item_ids(2).unwrap(), &[1], "{kind}: initial styled item");
+        match kind {
+            "hash" => decoder.set_entity_index(Arc::new(styled_second.clone())),
+            "dense" => decoder.set_dense_index(Arc::clone(&styled_second_dense)),
+            _ => unreachable!(),
+        }
+        assert!(
+            decoder
+                .styled_item_ids(2)
+                .unwrap_err()
+                .to_string()
+                .contains("overwritten entity id"),
+            "{kind}: local styled_item_index must reset on index replacement"
+        );
+    }
+
+    // 3. Site placements (grid_axis_index) across hash index replacement.
+    const SITE_CONTENT: &str = concat!(
+        "#1=IFCSITE('a',$,'SiteA',$,$,#2,$,$,.ELEMENT.,$,$,$,$,$);\n",
+        "#1=IFCSITE('b',$,'SiteB',$,$,#3,$,$,.ELEMENT.,$,$,$,$,$);\n",
+        "#2=IFCLOCALPLACEMENT($,$);\n",
+        "#3=IFCLOCALPLACEMENT($,$);\n",
+    );
+    let mut site_s = EntityScanner::new(SITE_CONTENT.as_bytes());
+    let (_, _, sa_s, sa_e) = site_s.next_entity().unwrap();
+    let (_, _, sb_s, sb_e) = site_s.next_entity().unwrap();
+    let (_, _, p2_s, p2_e) = site_s.next_entity().unwrap();
+    let (_, _, p3_s, p3_e) = site_s.next_entity().unwrap();
+
+    let mut site_first = EntityIndex::default();
+    site_first.insert(1, (sa_s, sa_e));
+    site_first.insert(2, (p2_s, p2_e));
+    site_first.insert(3, (p3_s, p3_e));
+    let mut site_second = site_first.clone();
+    site_second.insert(1, (sb_s, sb_e));
+
+    let mut site_dec = EntityDecoder::with_index(SITE_CONTENT, site_first.clone());
+    assert!(site_dec.is_site_placement(2));
+    assert!(!site_dec.is_site_placement(3));
+    site_dec.set_entity_index(Arc::new(site_second.clone()));
+    assert!(
+        !site_dec.is_site_placement(2),
+        "old site placement must not persist after hash index replacement"
+    );
+    assert!(
+        site_dec.is_site_placement(3),
+        "new site placement must resolve after hash index replacement"
+    );
+
+    // 4. Weak reference to an empty grid_axis_index must still detach on hash replacement.
+    let shared_grid = Arc::new(crate::GridAxisIndex::default());
+    let weak_grid = Arc::downgrade(&shared_grid);
+    let mut weak_dec = EntityDecoder::with_index(SITE_CONTENT, site_first.clone());
+    weak_dec.set_grid_axis_index(shared_grid);
+    // Only `weak_dec` holds a strong ref now, plus `weak_grid` holds a Weak ref.
+    weak_dec.set_entity_index(Arc::new(site_second.clone()));
+    assert!(
+        weak_grid.upgrade().is_none(),
+        "set_entity_index must detach grid_axis_index when Weak references exist"
+    );
+    assert!(weak_dec.is_site_placement(3));
+    assert!(!weak_dec.is_site_placement(2));
+
+    // 5. Injected IfcSite overrides must never contaminate shared Columnar/Dense
+    // GridAxisIndex site_placements caches (in either override-first or clean-first order).
+    let mut override_donor = EntityDecoder::new(SITE_CONTENT);
+    let site_a = override_donor.decode_at(sa_s, sa_e).unwrap();
+    let mut site_override = FxHashMap::default();
+    site_override.insert(1, Arc::new(site_a));
+
+    let s_ids = vec![0u32, 1, 2, 3];
+    let s_starts = vec![p2_s as u32, sb_s as u32, p2_s as u32, p3_s as u32];
+    let s_lens = vec![
+        (p2_e - p2_s) as u32,
+        (sb_e - sb_s) as u32,
+        (p2_e - p2_s) as u32,
+        (p3_e - p3_s) as u32,
+    ];
+    for kind in ["columnar", "dense"] {
+        let col = Arc::new(crate::ColumnarEntityIndex::from_columns(&s_ids, &s_starts, &s_lens).unwrap());
+        let dense = Arc::new(crate::DenseEntityIndex::try_from_columns(&s_ids, &s_starts, &s_lens).unwrap());
+
+        // Override-first: overridden decoder must not publish #2 into shared index.
+        let mut dec_override = EntityDecoder::new(SITE_CONTENT);
+        dec_override.inject_shared_cache(&site_override);
+        let mut dec_clean = EntityDecoder::new(SITE_CONTENT);
+        match kind {
+            "columnar" => {
+                dec_override.set_columnar_index(Arc::clone(&col));
+                dec_clean.set_columnar_index(Arc::clone(&col));
+            }
+            "dense" => {
+                dec_override.set_dense_index(Arc::clone(&dense));
+                dec_clean.set_dense_index(Arc::clone(&dense));
+            }
+            _ => unreachable!(),
+        }
+        assert!(dec_override.is_site_placement(2), "{kind}: override sees #2");
+        assert!(!dec_override.is_site_placement(3), "{kind}: override does not see #3");
+        assert!(!dec_clean.is_site_placement(2), "{kind}: clean sibling must not inherit overridden #2");
+        assert!(dec_clean.is_site_placement(3), "{kind}: clean sibling must see canonical #3");
+
+        // Clean-first: clean decoder populates shared cache, override still sees #2.
+        let mut dec_override2 = EntityDecoder::new(SITE_CONTENT);
+        dec_override2.inject_shared_cache(&site_override);
+        match kind {
+            "columnar" => dec_override2.set_columnar_index(Arc::clone(&col)),
+            "dense" => dec_override2.set_dense_index(Arc::clone(&dense)),
+            _ => unreachable!(),
+        }
+        assert!(dec_override2.is_site_placement(2), "{kind}: override after clean warm must still see #2");
+        assert!(!dec_override2.is_site_placement(3), "{kind}: override after clean warm must not see #3");
+    }
+
+    // 6. Sharing one Arc<GridAxisIndex> across two clean decoders with distinct
+    // hash indexes must not cross-contaminate site placements in either order.
+    for first_warms_first in [true, false] {
+        let shared = Arc::new(crate::GridAxisIndex::default());
+        let mut d1 = EntityDecoder::with_index(SITE_CONTENT, site_first.clone());
+        let mut d2 = EntityDecoder::with_index(SITE_CONTENT, site_second.clone());
+        d1.set_grid_axis_index(Arc::clone(&shared));
+        d2.set_grid_axis_index(Arc::clone(&shared));
+
+        if first_warms_first {
+            assert!(d1.is_site_placement(2), "d1 sees #2");
+            assert!(!d1.is_site_placement(3), "d1 does not see #3");
+            assert!(!d2.is_site_placement(2), "d2 must not inherit d1's #2 across distinct hash index");
+            assert!(d2.is_site_placement(3), "d2 must resolve its own #3");
+        } else {
+            assert!(d2.is_site_placement(3), "d2 sees #3");
+            assert!(!d2.is_site_placement(2), "d2 does not see #2");
+            assert!(!d1.is_site_placement(3), "d1 must not inherit d2's #3 across distinct hash index");
+            assert!(d1.is_site_placement(2), "d1 must resolve its own #2");
+        }
+    }
+}
+
+#[test]
+fn injected_override_does_not_bypass_invalid_or_duplicate_spans_13690() {
+    const CONTENT: &str = concat!(
+        "#1=IFCWALL('w',$,'Wall',$,$,$,$,$,$);\n",
+        "#1=IFCBEAM('b',$,'Beam',$,$,$,$,$,$);\n",
+    );
+    let mut scanner = EntityScanner::new(CONTENT.as_bytes());
+    let (_, _, wall_s, wall_e) = scanner.next_entity().unwrap();
+    let (_, _, beam_s, beam_e) = scanner.next_entity().unwrap();
+
+    // Synthesize an override (IfcSlab) installed for indexed id #1 and for
+    // cache-only authored id #104 (absent from the index).
+    const OVERRIDE_SRC: &str = "#1=IFCSLAB('s',$,'Override',$,$,$,$,$,$);#104=IFCCOLUMN('c',$,'Authored',$,$,$,$,$,$);";
+    let mut donor = EntityDecoder::new(OVERRIDE_SRC);
+    let slab_override = donor.decode_by_id(1).unwrap();
+    let authored_override = donor.decode_by_id(104).unwrap();
+    let mut injected = FxHashMap::default();
+    injected.insert(1, Arc::new(slab_override));
+    injected.insert(104, Arc::new(authored_override));
+
+    // Indexed decoder: invalid spans reject, earlier duplicate reads its own
+    // record without overwriting the override, and cache-only (0, 0) resolves.
+    let mut indexed = EntityDecoder::with_index(CONTENT, build_entity_index(CONTENT));
+    indexed.inject_shared_cache(&injected);
+
+    assert!(
+        indexed.decode_at_with_id(1, usize::MAX, usize::MAX).is_err(),
+        "decode_at_with_id must reject invalid spans even when an override is installed"
+    );
+    assert!(
+        indexed.decode_and_cache(1, usize::MAX, usize::MAX).is_err(),
+        "decode_and_cache must reject invalid spans even when an override is installed"
+    );
+    assert!(
+        indexed.decode_at_with_id(1, 0, 0).is_err(),
+        "indexed id with override must not treat synthetic (0, 0) as a hit"
+    );
+    assert_eq!(
+        indexed.decode_at_with_id(1, wall_s, wall_e).unwrap().ifc_type,
+        IfcType::IfcWall,
+        "decode_at_with_id on earlier duplicate span must read its own record"
+    );
+    assert_eq!(
+        indexed.decode_and_cache(1, wall_s, wall_e).unwrap().ifc_type,
+        IfcType::IfcWall,
+        "decode_and_cache on earlier duplicate span must read its own record"
+    );
+    assert_eq!(
+        indexed.decode_by_id(1).unwrap().ifc_type,
+        IfcType::IfcSlab,
+        "explicit duplicate reads must preserve the injected override for decode_by_id"
+    );
+    assert_eq!(
+        indexed.decode_at_with_id(1, beam_s, beam_e).unwrap().ifc_type,
+        IfcType::IfcBeam,
+        "decode_at_with_id on canonical span must parse explicit bytes rather than returning a spanless override"
+    );
+    assert_eq!(
+        indexed.decode_and_cache(1, beam_s, beam_e).unwrap().ifc_type,
+        IfcType::IfcBeam,
+        "decode_and_cache on canonical span must parse explicit bytes rather than returning a spanless override"
+    );
+    assert_eq!(
+        indexed.decode_by_id(1).unwrap().ifc_type,
+        IfcType::IfcSlab,
+        "canonical span reads must still preserve the injected override for decode_by_id"
+    );
+    assert_eq!(
+        indexed.decode_at_with_id(104, 0, 0).unwrap().ifc_type,
+        IfcType::IfcColumn,
+        "cache-only authored id resolves through synthetic (0, 0) span"
+    );
+    assert_eq!(
+        indexed.decode_and_cache(104, 0, 0).unwrap().ifc_type,
+        IfcType::IfcColumn,
+        "decode_and_cache resolves cache-only authored id through synthetic (0, 0) span"
+    );
+
+    // Unindexed decoder: same invalid-span refusal, source-backed `(0, 0)`
+    // refusal (both before and after lazy index construction), explicit-span
+    // reading, and cache-only `#104` synthetic `(0, 0)` support.
+    let mut unindexed = EntityDecoder::new(CONTENT);
+    unindexed.inject_shared_cache(&injected);
+    assert!(unindexed.decode_at_with_id(1, usize::MAX, usize::MAX).is_err());
+    assert!(unindexed.decode_and_cache(1, usize::MAX, usize::MAX).is_err());
+    assert_eq!(
+        unindexed.decode_at_with_id(1, wall_s, wall_e).unwrap().ifc_type,
+        IfcType::IfcWall
+    );
+    assert_eq!(
+        unindexed.decode_and_cache(1, wall_s, wall_e).unwrap().ifc_type,
+        IfcType::IfcWall
+    );
+    assert_eq!(unindexed.decode_by_id(1).unwrap().ifc_type, IfcType::IfcSlab);
+
+    // Fresh unindexed decoder per API so neither call relies on the other
+    // having built the index first.
+    let mut unindexed_with_id = EntityDecoder::new(CONTENT);
+    unindexed_with_id.inject_shared_cache(&injected);
+    assert!(
+        unindexed_with_id.decode_at_with_id(1, 0, 0).is_err(),
+        "unindexed decode_at_with_id must reject synthetic (0, 0) for source-backed id #1 before index build"
+    );
+    assert!(unindexed_with_id.decode_by_id(999).is_err());
+    assert!(
+        unindexed_with_id.decode_at_with_id(1, 0, 0).is_err(),
+        "decode_at_with_id must still reject synthetic (0, 0) for source-backed id #1 after index build"
+    );
+    assert_eq!(unindexed_with_id.decode_at_with_id(104, 0, 0).unwrap().ifc_type, IfcType::IfcColumn);
+
+    let mut unindexed_and_cache = EntityDecoder::new(CONTENT);
+    unindexed_and_cache.inject_shared_cache(&injected);
+    assert!(
+        unindexed_and_cache.decode_and_cache(1, 0, 0).is_err(),
+        "unindexed decode_and_cache must reject synthetic (0, 0) for source-backed id #1 before index build"
+    );
+    assert!(unindexed_and_cache.decode_by_id(999).is_err());
+    assert!(
+        unindexed_and_cache.decode_and_cache(1, 0, 0).is_err(),
+        "decode_and_cache must still reject synthetic (0, 0) for source-backed id #1 after index build"
+    );
+    assert_eq!(unindexed_and_cache.decode_and_cache(104, 0, 0).unwrap().ifc_type, IfcType::IfcColumn);
+
+    let mut unindexed_authored = EntityDecoder::new(CONTENT);
+    unindexed_authored.inject_shared_cache(&injected);
+    assert_eq!(
+        unindexed_authored.decode_at_with_id(104, 0, 0).unwrap().ifc_type,
+        IfcType::IfcColumn,
+        "unindexed decode_at_with_id resolves cache-only authored #104 before index build"
+    );
+    let mut unindexed_authored_cache = EntityDecoder::new(CONTENT);
+    unindexed_authored_cache.inject_shared_cache(&injected);
+    assert_eq!(
+        unindexed_authored_cache.decode_and_cache(104, 0, 0).unwrap().ifc_type,
+        IfcType::IfcColumn,
+        "unindexed decode_and_cache resolves cache-only authored #104 before index build"
+    );
+
+    // Malformed index entry matching the requested span must still be refused
+    // even when an injected override is installed for that id (#4697).
+    let mut bad_index = EntityIndex::default();
+    bad_index.insert(1, (0, CONTENT.len() + 1));
+    let mut bad_indexed = EntityDecoder::with_index(CONTENT, bad_index);
+    bad_indexed.inject_shared_cache(&injected);
+    assert!(
+        bad_indexed.decode_at_with_id(1, 0, CONTENT.len() + 1).is_err(),
+        "decode_at_with_id must refuse an out-of-bounds span even if it matches the index"
+    );
+    assert!(
+        bad_indexed.decode_and_cache(1, 0, CONTENT.len() + 1).is_err(),
+        "decode_and_cache must refuse an out-of-bounds span even if it matches the index"
+    );
+}
+
+/// Regression for #13690 (`PRRT_kwDOQ3UF-87Fkmj8`): lazy `build_index()` must
+/// invalidate placement and linear-basis memos populated from earlier duplicate
+/// spans before the first ID lookup builds the canonical index.
+#[test]
+fn lazy_build_index_invalidates_derived_memos_13690() {
+    const CONTENT: &str = concat!(
+        "#1=IFCCARTESIANPOINT((1.,0.,0.));\n",
+        "#1=IFCCARTESIANPOINT((9.,0.,0.));\n",
+        "#2=IFCLOCALPLACEMENT($,#3);\n",
+        "#2=IFCLOCALPLACEMENT($,#4);\n",
+        "#3=IFCAXIS2PLACEMENT3D(#1,$,$);\n",
+        "#4=IFCAXIS2PLACEMENT3D(#1,$,$);\n",
+    );
+    let mut scanner = EntityScanner::new(CONTENT.as_bytes());
+    let (_, _, p1_s, p1_e) = scanner.next_entity().unwrap();
+    let _ = scanner.next_entity().unwrap();
+    let (_, _, plc1_s, plc1_e) = scanner.next_entity().unwrap();
+
+    let mut decoder = EntityDecoder::new(CONTENT);
+    // Warm earlier duplicate #1 and #2 via explicit spans before lazy index build.
+    assert_eq!(decoder.decode_at(p1_s, p1_e).unwrap().id, 1);
+    assert_eq!(decoder.decode_at(plc1_s, plc1_e).unwrap().id, 2);
+    decoder.cache_placement_transform(2, [1.0; 16]);
+    decoder.cache_linear_basis(2, Arc::new(42u32));
+    assert_eq!(decoder.get_placement_transform_cached(2), Some([1.0; 16]));
+    assert!(decoder.get_linear_basis_cached(2).is_some());
+
+    // First ID lookup triggers lazy `build_index()`, switching #2 to its last
+    // occurrence and clearing derived placement/linear-basis memos.
+    let canonical_plc = decoder.decode_by_id(2).unwrap();
+    assert_eq!(canonical_plc.get_ref(1), Some(4));
+    assert_eq!(
+        decoder.get_placement_transform_cached(2),
+        None,
+        "lazy build_index must invalidate pre-index placement transform memo"
+    );
+    assert!(
+        decoder.get_linear_basis_cached(2).is_none(),
+        "lazy build_index must invalidate pre-index linear basis memo"
+    );
+}
+
+/// Regression for #13690 (`PRRT_kwDOQ3UF-87Fm60U`): `grid_of_axis` must follow
+/// the decoder's active index (and injected overrides), detach on hash index
+/// replacement, and isolate shared `GridAxisIndex` memos across distinct hash
+/// indexes.
+#[test]
+fn grid_of_axis_follows_active_index_replacement_and_overrides_13690() {
+    const DUP_GRID: &str = concat!(
+        "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n",
+        "#1=IFCGRIDAXIS('A',$,.T.);\n",
+        "#2=IFCGRIDAXIS('B',$,.T.);\n",
+        "#3=IFCGRIDAXIS('C',$,.T.);\n",
+        "#9=IFCGRID('g1',$,$,$,$,$,$,(#1),(),$);\n",
+        "#9=IFCGRID('g2',$,$,$,$,$,$,(),(#2),$);\n",
+        "ENDSEC;\nEND-ISO-10303-21;\n",
+    );
+    let mut scanner = EntityScanner::new(DUP_GRID.as_bytes());
+    let mut first_spans = EntityIndex::default();
+    let mut last_spans = EntityIndex::default();
+    while let Some((id, _, start, end)) = scanner.next_entity() {
+        first_spans.entry(id).or_insert((start, end));
+        last_spans.insert(id, (start, end));
+    }
+    let idx_first = Arc::new(first_spans);
+    let idx_last = Arc::new(last_spans);
+
+    // 1. Unindexed decoder follows last-occurrence-wins (matching decode_by_id).
+    let mut unindexed = EntityDecoder::new(DUP_GRID);
+    assert_eq!(unindexed.grid_of_axis(1), None);
+    assert_eq!(unindexed.grid_of_axis(2), Some(9));
+
+    // 2. Indexed decoder + `set_entity_index` replacement switches axis owners cleanly.
+    let mut dec = EntityDecoder::new(DUP_GRID);
+    dec.set_entity_index(Arc::clone(&idx_first));
+    assert_eq!(dec.grid_of_axis(1), Some(9));
+    assert_eq!(dec.grid_of_axis(2), None);
+    dec.set_entity_index(Arc::clone(&idx_last));
+    assert_eq!(dec.grid_of_axis(1), None);
+    assert_eq!(dec.grid_of_axis(2), Some(9));
+
+    // 3. Shared `GridAxisIndex` across two decoders with distinct hash indexes
+    // must not cross-contaminate in either warming order.
+    for warm_first in [true, false] {
+        let shared = Arc::new(crate::GridAxisIndex::default());
+        let mut d1 = EntityDecoder::new(DUP_GRID);
+        d1.set_entity_index(Arc::clone(&idx_first));
+        d1.set_grid_axis_index(Arc::clone(&shared));
+        let mut d2 = EntityDecoder::new(DUP_GRID);
+        d2.set_entity_index(Arc::clone(&idx_last));
+        d2.set_grid_axis_index(Arc::clone(&shared));
+        if warm_first {
+            assert_eq!(d1.grid_of_axis(1), Some(9));
+            assert_eq!(d1.grid_of_axis(2), None);
+            assert_eq!(d2.grid_of_axis(1), None);
+            assert_eq!(d2.grid_of_axis(2), Some(9));
+        } else {
+            assert_eq!(d2.grid_of_axis(2), Some(9));
+            assert_eq!(d2.grid_of_axis(1), None);
+            assert_eq!(d1.grid_of_axis(1), Some(9));
+            assert_eq!(d1.grid_of_axis(2), None);
+        }
+    }
+
+    // 3b. Empty shared `GridAxisIndex` attached to both an unindexed decoder
+    // and a first-occurrence indexed decoder must isolate both warming orders.
+    for warm_unindexed_first in [true, false] {
+        let shared = Arc::new(crate::GridAxisIndex::default());
+        let mut unidx = EntityDecoder::new(DUP_GRID);
+        unidx.set_grid_axis_index(Arc::clone(&shared));
+        let mut first = EntityDecoder::new(DUP_GRID);
+        first.set_entity_index(Arc::clone(&idx_first));
+        first.set_grid_axis_index(Arc::clone(&shared));
+        if warm_unindexed_first {
+            assert_eq!(unidx.grid_of_axis(2), Some(9));
+            assert_eq!(unidx.grid_of_axis(1), None);
+            assert_eq!(first.grid_of_axis(1), Some(9));
+            assert_eq!(first.grid_of_axis(2), None);
+        } else {
+            assert_eq!(first.grid_of_axis(1), Some(9));
+            assert_eq!(first.grid_of_axis(2), None);
+            assert_eq!(unidx.grid_of_axis(2), Some(9));
+            assert_eq!(unidx.grid_of_axis(1), None);
+        }
+    }
+
+    // 3c. Late attachment of a shared `GridAxisIndex` warmed by a known indexed
+    // decoder must NOT bypass owner verification on a differently indexed decoder.
+    let late_shared = Arc::new(crate::GridAxisIndex::default());
+    let mut late_first = EntityDecoder::new(DUP_GRID);
+    late_first.set_entity_index(Arc::clone(&idx_first));
+    late_first.set_grid_axis_index(Arc::clone(&late_shared));
+    assert_eq!(late_first.grid_of_axis(1), Some(9));
+    assert_eq!(late_first.grid_of_axis(2), None);
+    let mut late_last = EntityDecoder::new(DUP_GRID);
+    late_last.set_entity_index(Arc::clone(&idx_last));
+    late_last.set_grid_axis_index(Arc::clone(&late_shared));
+    assert_eq!(late_last.grid_of_axis(1), None);
+    assert_eq!(late_last.grid_of_axis(2), Some(9));
+
+    // 3d. Late attachment of a shared `GridAxisIndex` warmed by an unindexed
+    // decoder must NOT override a custom hash index selecting an earlier #9.
+    let late_unidx_shared = Arc::new(crate::GridAxisIndex::default());
+    let mut late_unidx = EntityDecoder::new(DUP_GRID);
+    late_unidx.set_grid_axis_index(Arc::clone(&late_unidx_shared));
+    assert_eq!(late_unidx.grid_of_axis(2), Some(9));
+    assert_eq!(late_unidx.grid_of_axis(1), None);
+    let mut late_first_from_unidx = EntityDecoder::new(DUP_GRID);
+    late_first_from_unidx.set_entity_index(Arc::clone(&idx_first));
+    late_first_from_unidx.set_grid_axis_index(Arc::clone(&late_unidx_shared));
+    assert_eq!(late_first_from_unidx.grid_of_axis(1), Some(9));
+    assert_eq!(late_first_from_unidx.grid_of_axis(2), None);
+
+    // 4. Overwritten `IfcGrid` replaced by a non-grid entity is excluded.
+    const OVERWRITTEN_GRID: &str = concat!(
+        "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n",
+        "#1=IFCGRIDAXIS('A',$,.T.);\n",
+        "#9=IFCGRID('g1',$,$,$,$,$,$,(#1),(),$);\n",
+        "#9=IFCWALL();\n",
+        "ENDSEC;\nEND-ISO-10303-21;\n",
+    );
+    let mut ov_unindexed = EntityDecoder::new(OVERWRITTEN_GRID);
+    assert_eq!(ov_unindexed.grid_of_axis(1), None);
+    let mut ov_indexed = EntityDecoder::with_index(
+        OVERWRITTEN_GRID,
+        crate::build_entity_index(OVERWRITTEN_GRID),
+    );
+    assert_eq!(ov_indexed.grid_of_axis(1), None);
+
+    // 5. Injected override for #9 governs `grid_of_axis` without polluting shared index.
+    let mut donor = EntityDecoder::new("#9=IFCGRID('g3',$,$,$,$,$,$,(#3),(),$);");
+    let override_grid = Arc::new(donor.decode_by_id(9).unwrap());
+    let mut overrides = FxHashMap::default();
+    overrides.insert(9, override_grid);
+
+    let shared = Arc::new(crate::GridAxisIndex::default());
+    let mut clean = EntityDecoder::new(DUP_GRID);
+    clean.set_entity_index(Arc::clone(&idx_last));
+    clean.set_grid_axis_index(Arc::clone(&shared));
+    let mut with_override = EntityDecoder::new(DUP_GRID);
+    with_override.set_entity_index(Arc::clone(&idx_last));
+    with_override.set_grid_axis_index(Arc::clone(&shared));
+    with_override.inject_shared_cache(&overrides);
+
+    assert_eq!(with_override.grid_of_axis(3), Some(9));
+    assert_eq!(with_override.grid_of_axis(2), None);
+    assert_eq!(clean.grid_of_axis(2), Some(9));
+    assert_eq!(clean.grid_of_axis(3), None);
+
+    // 6. Padded sparse spans (all six canonical STEP whitespace bytes including
+    // vertical tab 0x0B and form feed 0x0C, plus `/* ... */` comments as stored
+    // by `SparseSource::install`) still match their indexed `IfcGrid`.
+    for ws in [b' ', b'\t', b'\n', b'\r', 0x0b, 0x0c] {
+        let mut sparse = crate::SparseSource::new(
+            b"ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n".to_vec(),
+        );
+        let mut chunk = Vec::new();
+        chunk.push(ws);
+        chunk.extend_from_slice(b"/* lead */");
+        chunk.push(ws);
+        chunk.extend_from_slice(b"#9=IFCGRID('sparse',$,$,$,$,$,$,(#1),(),$);");
+        chunk.push(ws);
+        chunk.extend_from_slice(b"/* trail */");
+        chunk.push(ws);
+        sparse.install(&[(9, 0, chunk.len())], &chunk);
+        let sparse_bytes = sparse.bytes();
+        let mut sparse_dec =
+            EntityDecoder::with_sparse_index(sparse_bytes.as_slice(), sparse.index());
+        assert_eq!(
+            sparse_dec.grid_of_axis(1),
+            Some(9),
+            "padded sparse span with whitespace byte 0x{ws:02x} must match its indexed IfcGrid"
+        );
+    }
+
+    // 7. Unindexed scan compaction (>64 superseded occurrences) preserves
+    // pre-compaction live survivors, last-occurrence-wins, and exact file-order
+    // tie-breaking across grids (both on duplicate insertions and removals).
+    let mut many = String::from("ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n");
+    many.push_str("#8=IFCGRID('survivor',$,$,$,$,$,$,(#4),(#5),$);\n");
+    for _ in 0..70 {
+        many.push_str("#9=IFCGRID('dup',$,$,$,$,$,$,(#1),(),$);\n");
+    }
+    many.push_str("#10=IFCGRID('winner',$,$,$,$,$,$,(#2),(#5),$);\n");
+    many.push_str("#9=IFCGRID('final',$,$,$,$,$,$,(#2),(#3),$);\n");
+    many.push_str("ENDSEC;\nEND-ISO-10303-21;\n");
+    let mut compact_dec = EntityDecoder::new(&many);
+    assert_eq!(compact_dec.grid_of_axis(1), None, "superseded #9 axis must be dropped");
+    assert_eq!(compact_dec.grid_of_axis(4), Some(8), "pre-compaction live grid #8 must survive");
+    assert_eq!(
+        compact_dec.grid_of_axis(5),
+        Some(8),
+        "pre-compaction #8 precedes #10 and must win shared axis #5"
+    );
+    assert_eq!(
+        compact_dec.grid_of_axis(2),
+        Some(10),
+        "#10 precedes final #9 in file order and must win shared axis #2"
+    );
+    assert_eq!(compact_dec.grid_of_axis(3), Some(9), "final #9 owns axis #3");
+
+    // 65 distinct grids followed by 65 non-grid removals triggers post-removal
+    // compaction and leaves only a subsequent live grid.
+    let mut removed = String::from("ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n");
+    for gid in 100..165u32 {
+        removed.push_str(&format!("#{gid}=IFCGRID('g',$,$,$,$,$,$,(#1),(),$);\n"));
+    }
+    for gid in 100..165u32 {
+        removed.push_str(&format!("#{gid}=IFCWALL();\n"));
+    }
+    removed.push_str("#200=IFCGRID('after',$,$,$,$,$,$,(#6),(),$);\n");
+    removed.push_str("ENDSEC;\nEND-ISO-10303-21;\n");
+    let mut removed_dec = EntityDecoder::new(&removed);
+    assert_eq!(removed_dec.grid_of_axis(1), None, "all removed grids must stay absent");
+    assert_eq!(removed_dec.grid_of_axis(6), Some(200), "post-compaction grid #200 must resolve");
+}
+
+/// Regression for #13690 (`PRRT_kwDOQ3UF-87Fox5f`): explicitly seeded unit
+/// scales are caller inputs, not index-derived memos, and must survive hash,
+/// columnar, dense, and lazy index installation as well as override imports.
+#[test]
+fn seeded_unit_scales_survive_index_installation_and_overrides_13690() {
+    const NO_PROJECT: &str = concat!(
+        "DATA;\n",
+        "#1=IFCWALL();\n#2=IFCWALL();\n#3=IFCWALL();\n#4=IFCWALL();\n#5=IFCWALL();\n",
+    );
+    let angle = std::f64::consts::PI / 180.0;
+
+    // Hash index installation.
+    let mut d_hash = EntityDecoder::new(NO_PROJECT);
+    d_hash.seed_unit_scales(0.001, angle);
+    d_hash.set_entity_index(Arc::new(crate::build_entity_index(NO_PROJECT)));
+    assert_eq!(d_hash.length_unit_scale(), 0.001);
+    assert_eq!(d_hash.plane_angle_to_radians(), angle);
+
+    // Columnar index installation.
+    let mut d_col = EntityDecoder::new(NO_PROJECT);
+    d_col.seed_unit_scales(0.001, angle);
+    let col = Arc::new(crate::ColumnarEntityIndex::from_scan(NO_PROJECT.as_bytes()).unwrap());
+    d_col.set_columnar_index(Arc::clone(&col));
+    assert_eq!(d_col.length_unit_scale(), 0.001);
+    assert_eq!(d_col.plane_angle_to_radians(), angle);
+
+    // Dense index installation.
+    let mut d_dense = EntityDecoder::new(NO_PROJECT);
+    d_dense.seed_unit_scales(0.001, angle);
+    let dense =
+        Arc::new(crate::DenseEntityIndex::try_from_columns(col.ids(), col.starts(), col.lengths()).unwrap());
+    d_dense.set_dense_index(dense);
+    assert_eq!(d_dense.length_unit_scale(), 0.001);
+    assert_eq!(d_dense.plane_angle_to_radians(), angle);
+
+    // Lazy `build_index()` + override import/eviction.
+    let mut d_lazy = EntityDecoder::new(NO_PROJECT);
+    d_lazy.seed_unit_scales(0.001, angle);
+    assert_eq!(d_lazy.decode_by_id(1).unwrap().ifc_type, IfcType::IfcWall);
+    assert_eq!(d_lazy.length_unit_scale(), 0.001);
+    assert_eq!(d_lazy.plane_angle_to_radians(), angle);
+
+    let mut donor = EntityDecoder::new("#1=IFCBEAM();");
+    let mut overrides = FxHashMap::default();
+    overrides.insert(1, Arc::new(donor.decode_by_id(1).unwrap()));
+    d_lazy.inject_shared_cache(&overrides);
+    assert_eq!(d_lazy.length_unit_scale(), 0.001);
+    assert_eq!(d_lazy.plane_angle_to_radians(), angle);
+    d_lazy.clear_entity_cache();
+    assert_eq!(d_lazy.length_unit_scale(), 0.001);
+    assert_eq!(d_lazy.plane_angle_to_radians(), angle);
+}
+
+/// Regression for #13690 (`PRRT_kwDOQ3UF-87FomdO`): `is_site_placement` must
+/// discover injected `IfcSite` overrides (even when the source id was a
+/// non-site or absent) and ignore source `IfcSite` records overridden by a
+/// non-site.
+#[test]
+fn is_site_placement_honors_injected_site_and_non_site_overrides_13690() {
+    // Source #1 is an IfcWall; injected #1 is an IfcSite with placement #2.
+    const WALL_SRC: &str = "DATA;\n#1=IFCWALL();\n#2=IFCLOCALPLACEMENT($,$);\n";
+    let mut site_donor =
+        EntityDecoder::new("#1=IFCSITE('s',$,$,$,$,#2,$,$,$,$,$,$,$,$);");
+    let site_override = Arc::new(site_donor.decode_by_id(1).unwrap());
+    let mut site_map = FxHashMap::default();
+    site_map.insert(1, site_override);
+
+    let mut dec = EntityDecoder::with_index(WALL_SRC, crate::build_entity_index(WALL_SRC));
+    assert!(!dec.is_site_placement(2));
+    dec.inject_shared_cache(&site_map);
+    assert_eq!(dec.decode_by_id(1).unwrap().ifc_type, IfcType::IfcSite);
+    assert!(
+        dec.is_site_placement(2),
+        "injected IfcSite replacing a source IfcWall must register placement #2"
+    );
+
+    // Reverse: source #1 is an IfcSite with placement #2; injected #1 is an IfcWall with placement #2.
+    const SITE_SRC: &str =
+        "DATA;\n#1=IFCSITE('s',$,$,$,$,#2,$,$,$,$,$,$,$,$);\n#2=IFCLOCALPLACEMENT($,$);\n";
+    let mut wall_donor = EntityDecoder::new("#1=IFCWALL('w',$,$,$,$,#2,$,$);");
+    let wall_override = Arc::new(wall_donor.decode_by_id(1).unwrap());
+    let mut wall_map = FxHashMap::default();
+    wall_map.insert(1, wall_override);
+
+    let mut rev = EntityDecoder::with_index(SITE_SRC, crate::build_entity_index(SITE_SRC));
+    assert!(rev.is_site_placement(2));
+    rev.inject_shared_cache(&wall_map);
+    assert_eq!(rev.decode_by_id(1).unwrap().ifc_type, IfcType::IfcWall);
+    assert!(
+        !rev.is_site_placement(2),
+        "injected IfcWall replacing a source IfcSite must not report #2 as a site placement"
+    );
+}

@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Invert the member-count tie-breaker in sortGroups in bcf-bridge-helpers.ts so equal-severity groups keep the smaller group under maxTopics and fail bcf-bridge.test.ts (#13375).",
-  "key": "packages/clash/src/bcf-bridge-helpers.ts",
-  "mutation": "tests/evidence/clash-bcf-bridge-helpers/invert-member-count-tiebreak.oracle.patch",
-  "test": "packages/clash/src/bcf-bridge.test.ts"
-}

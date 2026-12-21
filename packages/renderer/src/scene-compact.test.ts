@@ -383,6 +383,10 @@ describe('compact meshes in the scene', () => {
     scene.rebuildPendingBatches(gpu.device, gpu.pipeline);
     assert.equal(pages(scene).length, 0);
     assert.deepEqual(scene.getBounds(), { min: { x: 10, y: 0, z: 0 }, max: { x: 11, y: 1, z: 1 } });
+    const [batch] = scene.getBatchedMeshes();
+    assert.ok(batch, 'demoted compact model must produce a rendered batch');
+    assert.deepEqual(batch.origin, [10, 0, 0]);
+    assert.deepEqual(batch.bounds, { min: [10, 0, 0], max: [11, 1, 1] });
   });
 
   it('draw the vertices a heading bake wrote after the upload, once uploaded again (#13079)', async () => {

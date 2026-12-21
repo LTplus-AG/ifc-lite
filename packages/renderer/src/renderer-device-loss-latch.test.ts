@@ -848,6 +848,22 @@ describe('a viewport that degrades and never recovers says so (#2417)', () => {
         assert.strictEqual(calls, 1, 'an unbroken run of THRESHOLD frames must still report');
     });
 
+    it('a throwing subscriber cannot hide a persistent encode failure from later listeners (#13378)', () => {
+        const { renderer } = makeHarness(() => new RangeError(HOST_OOM), 'encode');
+        const seen: string[] = [];
+        renderer.onPersistentRenderDegradation(() => { throw new Error('subscriber failed'); });
+        renderer.onPersistentRenderDegradation(info => {
+            seen.push(info.origin, info.detail);
+        });
+        withQuietConsole(() => {
+            for (let i = 0; i < THRESHOLD + 1; i++) renderer.render();
+        });
+        assert.deepEqual(seen, ['encode', HOST_OOM]);
+        assert.equal(renderer.getDiagnostics().errors, THRESHOLD + 1);
+        assert.equal(renderer.getDiagnostics().lastError, HOST_OOM);
+        assert.equal(renderer.isDeviceLost(), false);
+    });
+
     it('stops notifying an unsubscribed listener', () => {
         const h = makeHarness(() => new RangeError(HOST_OOM));
         let calls = 0;

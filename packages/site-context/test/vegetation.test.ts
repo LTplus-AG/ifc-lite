@@ -8,7 +8,15 @@ import type { Feature } from '@ifc-lite/geodata-ch';
 import { describe, expect, it } from 'vitest';
 import { buildSiteContext } from '../src/build.js';
 import { DENSIFY_STEP } from '../src/parcel-mesh.js';
-import { decodeSiteContextGlb, encodeSiteContextGlb } from '../src/index.js';
+import {
+  buildSwissContextFromPlan,
+  contextSnapshotFromSiteContext,
+  decodeContextSnapshotGlb,
+  decodeSiteContextGlb,
+  encodeContextSnapshotGlb,
+  encodeSiteContextGlb,
+  planSwissContextAtSite,
+} from '../src/index.js';
 import { paraboloid, plane, stubGeodata, type StubOptions } from './stub-geodata.js';
 
 const CENTRE = { x: 2_600_000, y: 1_200_000 };
@@ -55,6 +63,22 @@ const heightsAt = (f: Parameters<typeof trianglesOf>[0], q: number[]) =>
 const cross = (a: number[], b: number[], p: number[]) => (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
 
 describe('vegetation layer', () => {
+  it('retains an existing VECTOR25 hedge through Swiss planning and worldwide snapshot replay (#13091)', async () => {
+    const features = [hedge(7, [[CENTRE.x - 10, CENTRE.y], [CENTRE.x + 10, CENTRE.y]])];
+    const layers = ['vegetation'] as const;
+    const plan = await planSwissContextAtSite(CENTRE, RADIUS, [...layers]);
+    const doc = await buildSwissContextFromPlan(plan, {
+      centre: CENTRE, radius: RADIUS, layers: [...layers], resolution: 0.5,
+      geodata: stubGeodata({ features }),
+    });
+    const bytes = await encodeContextSnapshotGlb(contextSnapshotFromSiteContext(doc));
+    const replay = await decodeContextSnapshotGlb(bytes);
+    const [layer] = replay.layers;
+    expect(layer.kind).toBe('vegetation');
+    expect(layer.features[0].id).toBe('vegetation:7');
+    expect(layer.features[0].mesh?.indices.length).toBeGreaterThan(0);
+  });
+
   it('drapes a hedge 0.1 m above the terrain as a 1 m ribbon, without inventing anything', async () => {
     const { layer, geodata } = await vegetation({ height: paraboloid, features: [hedge(7, [[CENTRE.x - 10, CENTRE.y], [CENTRE.x + 10, CENTRE.y]], 20)] });
     expect(geodata.calls.filter((c) => c.startsWith('features'))).toEqual([`features ${LAYER} ${CENTRE.x - RADIUS},${CENTRE.y - RADIUS},${CENTRE.x + RADIUS},${CENTRE.y + RADIUS}`]);

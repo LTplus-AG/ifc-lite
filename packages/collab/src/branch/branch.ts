@@ -27,6 +27,7 @@
  */
 
 import * as Y from 'yjs';
+import type { ParamDiagnostic } from '@ifc-lite/ifcx';
 import {
   createCollabSession,
   type CollabSession,
@@ -115,6 +116,8 @@ export type MergeStrategy = 'ops' | 'layer';
 
 export interface MergeReport {
   strategy: MergeStrategy;
+  /** Stored bake mismatches reported by the IFCX layer strategy. */
+  bakeDiagnostics?: ParamDiagnostic[];
   /** Bytes of the merged update payload. */
   bytes: number;
   /** ISO timestamp of when the merge transaction landed on `parent`. */
@@ -209,13 +212,15 @@ export function mergeBranch(
   }
 
   const before = Y.encodeStateAsUpdate(parent.doc);
-  applyIfcxOverlay(parent.doc, ifcx);
+  const bakeDiagnostics: ParamDiagnostic[] = [];
+  applyIfcxOverlay(parent.doc, ifcx, { onParamDiagnostic: diagnostic => bakeDiagnostics.push(diagnostic) });
   const after = Y.encodeStateAsUpdate(parent.doc);
   return {
     strategy,
     bytes: Math.max(0, after.byteLength - before.byteLength),
     mergedAt: new Date().toISOString(),
     droppedDeletions,
+    ...(bakeDiagnostics.length ? { bakeDiagnostics } : {}),
   };
 }
 

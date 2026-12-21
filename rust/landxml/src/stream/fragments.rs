@@ -239,7 +239,7 @@ fn value_for<T: Serialize>(
 }
 
 fn serialize<T: Serialize>(value: &T) -> Result<Vec<u8>, LandXmlError> {
-    let bytes = serde_json::to_vec(value).map_err(|value| {
+    let bytes = super::json::json_bytes(value).map_err(|value| {
         error(
             Code::InvalidSemantic,
             format!("stream serialization failed: {value}"),

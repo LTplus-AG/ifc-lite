@@ -16,18 +16,41 @@ use super::super::mesh_bridge::SNAP_GRID;
 use crate::union_find::UnionFind;
 use std::borrow::Cow;
 
+/// One component's axis-plane census on all three axes, read once per
+/// component and shared by every pair it is tested against (#14048): grouping
+/// used to rebuild and re-sort both sides' planes for each candidate pair.
+pub(super) struct Census([AxisPlanes; 3]);
+
+impl Census {
+    pub(super) fn of(tris: &[Tri]) -> Self {
+        Self(std::array::from_fn(|k| axis_planes(tris, k)))
+    }
+}
+
 /// Whether some axis carries a facing plane pair between the two components.
 ///
 /// Symmetric in `a` and `b` by construction: the disjunction below is the same
 /// set of pairs read from either side. That matters because this decides group
 /// membership, and the caller's component order must not change which
 /// components merge.
-pub(super) fn face_each_other(a: &[Tri], b: &[Tri]) -> bool {
-    (0..3).any(|k| {
-        let (plus_a, minus_a) = axis_planes(a, k);
-        let (plus_b, minus_b) = axis_planes(b, k);
-        faces_across(&plus_a, &minus_b) || faces_across(&plus_b, &minus_a)
+pub(super) fn face_each_other(a: &Census, b: &Census) -> bool {
+    a.0.iter().zip(&b.0).any(|((plus_a, minus_a), (plus_b, minus_b))| {
+        faces_across(plus_a, minus_b) || faces_across(plus_b, minus_a)
     })
+}
+
+/// The identity of an axis coordinate: its bits with the signed zero folded,
+/// as `exact_topology::strict_closed` folds it. The snap rounds a coordinate
+/// just below zero to `-0.0` and one just above to `+0.0`, so one authored
+/// `x = 0` plane can carry both spellings; raw bits split it into two planes,
+/// dropped its faces from the census and left the weld's other spelling behind
+/// (#14048).
+fn coord_key(c: f64) -> u64 {
+    if c == 0.0 {
+        0
+    } else {
+        c.to_bits()
+    }
 }
 
 /// Some `+k` plane with a `-k` plane at most one cell ABOVE it, footprints
@@ -49,8 +72,8 @@ struct AxisPlane {
 }
 
 /// The `+e_k` and `-e_k` face planes of one component: every triangle whose
-/// three vertices share the `k` coordinate bit for bit, grouped by that
-/// coordinate.
+/// three vertices share the `k` coordinate bit for bit (signed zero folded,
+/// [`coord_key`]), grouped by that coordinate.
 type AxisPlanes = (Vec<AxisPlane>, Vec<AxisPlane>);
 
 /// The plane whose coordinate is `c`, appended empty when `c` is new. Linear
@@ -60,7 +83,7 @@ type AxisPlanes = (Vec<AxisPlane>, Vec<AxisPlane>);
 /// `u64` hash map. An authored brep void shell can carry hundreds, where it
 /// does not.
 fn plane_at(planes: &mut Vec<AxisPlane>, c: f64) -> &mut AxisPlane {
-    if let Some(i) = planes.iter().position(|p| p.c.to_bits() == c.to_bits()) {
+    if let Some(i) = planes.iter().position(|p| coord_key(p.c) == coord_key(c)) {
         return &mut planes[i];
     }
     planes.push(AxisPlane {
@@ -77,7 +100,8 @@ fn axis_planes(tris: &[Tri], k: usize) -> AxisPlanes {
     let mut minus: Vec<AxisPlane> = Vec::new();
     for t in tris {
         let c = t[0][k];
-        if t[1][k].to_bits() != c.to_bits() || t[2][k].to_bits() != c.to_bits() {
+        let key = coord_key(c);
+        if coord_key(t[1][k]) != key || coord_key(t[2][k]) != key {
             continue;
         }
         // Normal component along k, from the two in-plane edges. Both edges are
@@ -105,7 +129,7 @@ fn axis_planes(tris: &[Tri], k: usize) -> AxisPlanes {
         }
     }
     // Deterministic order: by coordinate. Distinct planes have distinct
-    // coordinates, so this is a total order.
+    // coordinates, and the signed zero is one plane, so this is a total order.
     plus.sort_by(|x, y| x.c.total_cmp(&y.c));
     minus.sort_by(|x, y| x.c.total_cmp(&y.c));
     (plus, minus)
@@ -135,7 +159,7 @@ struct CoordFaces {
 /// Index of `c` in the census, appending it when `c` is new. Linear for the
 /// same reason as [`plane_at`].
 fn coord_at(coords: &mut Vec<CoordFaces>, c: f64) -> usize {
-    if let Some(i) = coords.iter().position(|x| x.c.to_bits() == c.to_bits()) {
+    if let Some(i) = coords.iter().position(|x| coord_key(x.c) == coord_key(c)) {
         return i;
     }
     coords.push(CoordFaces {
@@ -231,11 +255,11 @@ fn weld_axis(ops: &mut [Cow<'_, [Tri]>], k: usize) -> (bool, bool) {
         {
             continue;
         }
-        let (to, from) = (coords[lo].c, coords[hi].c.to_bits());
+        let (to, from) = (coords[lo].c, coord_key(coords[hi].c));
         for &comp in coords[hi].minus.iter().filter(|c| coords[hi].matched.contains(c)) {
             for t in ops[comp].to_mut().iter_mut() {
                 for v in t.iter_mut() {
-                    if v[k].to_bits() == from {
+                    if coord_key(v[k]) == from {
                         v[k] = to;
                     }
                 }

@@ -16,6 +16,7 @@
 import rhinoWasmUrl from 'rhino3dm/rhino3dm.wasm?url';
 import type { RhinoImportJobDeps } from '@/lib/import/rhino-import-job';
 import { installRhinoImportWorker } from '@/lib/import/rhino-import-worker-scope';
+import { dedicatedWorkerScope } from './dedicatedWorkerScope.js';
 
 const deps: RhinoImportJobDeps = {
   async read(bytes, options) {
@@ -27,4 +28,4 @@ const deps: RhinoImportJobDeps = {
   },
 };
 
-installRhinoImportWorker(self as unknown as Worker, deps);
+installRhinoImportWorker(dedicatedWorkerScope(), deps);

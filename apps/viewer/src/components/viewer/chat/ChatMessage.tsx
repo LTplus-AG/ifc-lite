@@ -136,7 +136,7 @@ export const ChatMessageComponent = memo(function ChatMessageComponent({
                       key={a.id}
                       src={a.imageBase64}
                       alt={a.name}
-                      className="max-w-[200px] max-h-[150px] rounded border object-contain"
+                      className="max-h-37.5 max-w-50 rounded border object-contain"
                     />
                   ) : (
                     <span key={a.id} className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-muted text-xs text-muted-foreground">

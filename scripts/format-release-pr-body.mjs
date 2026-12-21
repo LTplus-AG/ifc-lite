@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
-import { readFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
-import { pathToFileURL } from 'node:url';
+import { globSync, readFileSync } from 'node:fs';
 import { isMainEntry } from './lib/is-main-entry.mjs';
 
 export function formatReleasePrBody(body, manifests) {
@@ -20,11 +18,9 @@ export function formatReleasePrBody(body, manifests) {
 }
 
 if (isMainEntry(import.meta.url)) {
-  // Use the same workspace package discovery as Changesets.
-  const require = createRequire(import.meta.url);
-  const cliRequire = createRequire(require.resolve('@changesets/cli/package.json'));
-  const { getPackages } = await import(pathToFileURL(cliRequire.resolve('@manypkg/get-packages')).href);
-  const { packages } = await getPackages(process.cwd());
+  // The writer has no installed dependencies. Read only the workspace manifests.
+  const packages = globSync(['packages/*/package.json', 'apps/*/package.json', 'examples/*/package.json'])
+    .map(file => JSON.parse(readFileSync(file, 'utf8')));
   const body = readFileSync(0, 'utf8');
-  process.stdout.write(formatReleasePrBody(body, packages.map(({ packageJson }) => packageJson)));
+  process.stdout.write(formatReleasePrBody(body, packages));
 }

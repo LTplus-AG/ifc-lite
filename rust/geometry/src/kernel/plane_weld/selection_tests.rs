@@ -3,6 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 use super::*;
+use crate::kernel::{predicates::orient3d, ImplicitPoint};
 
 const STEP: f64 = 1.0 / 65_536.0;
 
@@ -293,4 +294,47 @@ fn issue_7292_refused_axis_q20_keeps_the_existing_exact_foot_rescue() {
         [point[0], point[1], 0.0],
         "retain the original exact foot instead of the competing covering plane"
     );
+}
+
+/// #14048: a NaN probe fails every `distance2 > band2` rejection, so the
+/// nearest-face scan used to take the first face at a NaN distance and hand
+/// it to the weld. A probe with no finite position has no nearest plane.
+#[test]
+fn issue_14048_non_finite_probe_selects_no_face() {
+    let tris = [remote_plane(0.0), remote_plane(1.0)];
+    for point in [[f64::NAN, 0.25, 0.5], [0.25, f64::INFINITY, 0.5]] {
+        let (band, faces, vertices) = setup(&tris, point);
+        assert!(
+            select(point, &faces, &band, &vertices).is_none(),
+            "non-finite probe {point:?} selected a reconciliation surface"
+        );
+    }
+}
+
+/// #14048: an infinite coordinate folded into the band made every plane whose
+/// normal reads that axis infinitely wide (and, through `0 * inf`, collapsed
+/// an orthogonal plane's band to the bare floor). It is not a quantization
+/// step, so the band ignores it.
+#[test]
+fn issue_14048_infinite_coordinate_leaves_the_band_unchanged() {
+    let wall = [[0.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]; // x-normal
+    let floor = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]; // z-normal
+    for tri in [wall, floor] {
+        let finite = NearBand::from_tris(&[tri, [[0.0, 3.0e3, 0.0], [0.0, 0.0, 3.0e3], [5.0e3, 0.0, 0.0]]]);
+        let mut poisoned = finite;
+        poisoned.observe_point(&[f64::INFINITY, -f64::INFINITY, f64::INFINITY]);
+        let want = Face::new(tri, &finite).expect("finite face").band2;
+        let got = Face::new(tri, &poisoned).map(|face| face.band2);
+        assert_eq!(got, Some(want), "an infinite coordinate changed the band");
+    }
+}
+
+/// #14048: a band that overflows to infinity would admit every probe; such a
+/// face cannot reconcile anything and is not built.
+#[test]
+fn issue_14048_overflowing_band_builds_no_face() {
+    let mut band = NearBand::default();
+    band.observe_point(&[1.0e300, 0.0, 0.0]);
+    let wall = [[0.0, 0.0, 0.0], [0.0, 3.0e7, 0.0], [0.0, 0.0, 3.0e7]];
+    assert!(Face::new(wall, &band).is_none(), "an infinite band admitted a face");
 }

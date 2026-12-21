@@ -334,7 +334,10 @@ part count or final material quantity. Unsupported and source-modified sources
 retain explicit status; extraction failures appear in `diagnostics`.
 When a complete swept-disk occurrence has no defensible nominal section or
 volume estimate, `status_reason` explains the omission even if its centreline
-length remains available. Joined diagnostics have one bounded output budget.
+length remains available. Diagnostics stay bounded. Authored-quantity
+messages about individual records are capped at 1024, followed by one
+truncation marker; the fixed work-budget refusal reasons are always kept, even
+past that cap. Analytic diagnostics joined after them have a separate cap.
 
 ### Reinforcing-bar schedule inputs
 

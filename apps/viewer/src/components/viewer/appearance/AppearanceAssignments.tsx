@@ -1,8 +1,10 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+import { useRef } from 'react';
 import { AppearanceMembershipChanges } from './AppearanceMembershipChanges.js';
 import { Button } from '@/components/ui/button';
+import { HiddenFileInput } from '@/components/ui/hidden-file-input';
 import { useViewerStore } from '@/store';
 import { AppearanceAssignmentList } from './AppearanceAssignmentList.js';
 import type { useAppearanceAssignments } from './useAppearanceAssignments.js';
@@ -68,6 +70,7 @@ function ReviewBinding({ row, controller, base }: { row: AppearanceAssignment; c
 }
 export function AppearanceAssignments({ controller: c, base, formValid = true }: { controller: Controller; base: AppearancePanelViewProps; formValid?: boolean }) {
   const { t } = useTranslation();
+  const recipeInput = useRef<HTMLInputElement>(null);
   const objectName = (modelId: string, expressId: number) => useViewerStore.getState().models.get(modelId)?.ifcDataStore?.entities.getName(expressId) || t('appearance.assignments.ifcObjectFallbackName', { expressId });
   return <section className="space-y-3 border-t pt-3" aria-label={t('appearance.assignments.sectionAriaLabel')}>
     <div><h3 className="text-xs font-semibold">{t('appearance.assignments.heading')}</h3>
@@ -99,8 +102,9 @@ export function AppearanceAssignments({ controller: c, base, formValid = true }:
     </>}
     <div className="flex items-center gap-2">
       <Button size="sm" variant="ghost" disabled={c.busy || !c.rows.length} onClick={c.download}>{t('appearance.assignments.saveRecipe')}</Button>
-      <label className="cursor-pointer text-xs underline">{t('appearance.assignments.restoreRecipe')}<input aria-label={t('appearance.assignments.restoreRecipeAriaLabel')} type="file" accept="application/json,.json"
-        className="sr-only" disabled={c.busy} onChange={event => { const file = event.currentTarget.files?.[0]; if (file) c.restore(file); event.currentTarget.value = ''; }} /></label>
+      <Button size="sm" variant="ghost" disabled={c.busy} onClick={() => recipeInput.current?.click()}>{t('appearance.assignments.restoreRecipe')}</Button>
+      <HiddenFileInput ref={recipeInput} aria-label={t('appearance.assignments.restoreRecipeAriaLabel')} accept="application/json,.json"
+        disabled={c.busy} onChange={event => { const file = event.currentTarget.files?.[0]; if (file) c.restore(file); event.currentTarget.value = ''; }} />
     </div>
     {!c.rows.length && <p role={c.status === 'error' ? 'alert' : 'status'} className="text-2xs text-muted-foreground">{resolveLocalizedMessage(c.notice, t)}</p>}
   </section>;

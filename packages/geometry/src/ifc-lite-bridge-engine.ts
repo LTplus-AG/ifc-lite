@@ -21,6 +21,7 @@ import {
   wasmRuntimeUnrecoverableError,
 } from './wasm-runtime-trap.js';
 import { initWasmWithRetry } from './wasm-init-retry.js';
+import { freeWasmInstanceQuietly } from './wasm-instance-free.js';
 import { ensureWasmExtras } from './wasm-extras.js';
 import {
   applyComputeGeometryHashes,
@@ -98,30 +99,7 @@ export abstract class IfcLiteBridgeEngine {
    * realm-wide failure: that previously bricked unrelated consumers even
    * while their already-initialized bridges continued working. */
   protected recordWasmRuntimeTrap(): void {
-    this.disposeBestEffort();
-  }
-
-  /**
-   * Free the WASM handle if one exists, best-effort, then drop the JS-side
-   * reference either way. `free()` runs Rust code — if the runtime just
-   * trapped (or is what's trapping), `free()` itself can throw or trap
-   * again. The reference is reset in either case. This never throws: callers
-   * rely on that so a secondary `free()` failure can never replace/mask
-   * whatever error the caller is already unwinding with.
-   */
-  private disposeBestEffort(): void {
-    try {
-      this.releaseEngine();
-    } catch (error) {
-      // A throwing logger must not mask the original WASM error.
-      try {
-        log.error('Secondary failure while disposing WASM handle', error, {
-          operation: 'disposeBestEffort',
-        });
-      } catch {
-        // swallow-ok: throwing logger must not escape best-effort dispose
-      }
-    }
+    this.releaseEngine();
   }
 
   /**
@@ -177,7 +155,7 @@ export abstract class IfcLiteBridgeEngine {
       // cannot mask the error below, including the fatal trap branch, which
       // follows the same "free the handle, propagate the trap" contract as
       // `recordWasmRuntimeTrap`.
-      this.disposeBestEffort();
+      this.releaseEngine();
       if (this.isWasmRuntimeError(error)) {
         // The engine trapped while standing itself up: report it freshly
         // constructed (stack = this throw site, trap as `cause`) and tell the
@@ -226,10 +204,11 @@ export abstract class IfcLiteBridgeEngine {
     this.releaseEngine();
   }
 
+  /** Never throws, so a failing `free()` cannot replace the error a caller is unwinding with (#14132). */
   private releaseEngine(): void {
     this.lifetime.dispose();
-    // reset() even if free() throws, so the next init() rebuilds.
-    try { this[HANDLE]?.free(); } finally { this.reset(); }
+    freeWasmInstanceQuietly(this[HANDLE]);
+    this.reset();
   }
 
   /**

@@ -5,6 +5,7 @@
 import { useMemo, useState } from 'react';
 import { Building2, ChevronDown, ChevronRight, Wrench } from 'lucide-react';
 import type { EntityResult, SpecificationResult, SetResult } from '@ifc-lite/ids';
+import { PlainButton } from '@/components/ui/plain-button';
 import { Button } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Separator } from '@/components/ui/separator';
@@ -148,7 +149,7 @@ export function SpecificationCard({
             <button> is invalid HTML and breaks click targeting). */}
         <div className="flex items-start gap-2 p-3">
           <CollapsibleTrigger asChild>
-            <button className="flex-1 min-w-0 flex items-start gap-2 text-left" onClick={onSelect}>
+            <PlainButton className="flex-1 min-w-0 flex items-start gap-2 text-left" onClick={onSelect}>
               {isExpanded ? (
                 <ChevronDown className="h-4 w-4 mt-0.5 shrink-0" />
               ) : (
@@ -217,7 +218,7 @@ export function SpecificationCard({
                   </div>
                 )}
               </div>
-            </button>
+            </PlainButton>
           </CollapsibleTrigger>
           {hasCorrectable && onCorrect && (
             <Button

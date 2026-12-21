@@ -31,9 +31,10 @@ pub(super) use mapped::MappedKey;
 /// diagnostic payload attached to `meshes`. It never changes what a mesh-cache
 /// HIT returns (still no diagnostic — that omission half of #4083 is
 /// untouched) and never gates mesh computation; it only lets two racing
-/// routers that both MISS the (structurally identical) mesh cache agree on
-/// which ONE of them keeps the CSG diagnostic it independently recorded for
-/// that miss, so one logical operation is not counted twice.
+/// routers that both MISS the mesh cache agree on which ONE of them keeps the
+/// CSG diagnostic it independently recorded for that miss, so one logical
+/// operation is not counted twice. A budget-independent empty result is
+/// claimed per item; every other result by content (#14149).
 pub type ItemDedupCache = Arc<ItemDedupCacheState>;
 
 /// Backing state behind [`ItemDedupCache`]. Opaque outside this crate: every
@@ -49,21 +50,34 @@ pub struct ItemDedupCacheState {
     /// Same immutable model lifetime, separate from structural hash hits and
     /// from the merged source registry used for instance recovery (#13915).
     pub(super) mapped: mapped::MappedLeaves,
-    /// item_dedup_keys for which some router sharing this cache has already
-    /// recorded a CSG diagnostic this pass. See [`Self::claim_diagnostic`].
-    diagnostic_claimed: Mutex<FxHashSet<u128>>,
+    /// `(item_dedup_key, owner)` claims for which some router sharing this
+    /// cache has already recorded a CSG diagnostic this pass. See
+    /// [`Self::claim_diagnostic`].
+    diagnostic_claimed: Mutex<FxHashSet<(u128, Option<u32>)>>,
 }
 
 impl ItemDedupCacheState {
-    /// First caller for a given `key` wins (returns `true`, meaning: keep the
-    /// diagnostic you just recorded); every later caller for the SAME key
-    /// loses (returns `false`, meaning: discard it — another racing router
-    /// already owns this logical operation's diagnostic). Never unclaims, so
-    /// this is a per-pass, per-key latch, not a ref count.
-    pub(super) fn claim_diagnostic(&self, key: u128) -> bool {
+    /// First caller for a given `key` and `owner` wins (returns `true`,
+    /// meaning: keep the diagnostic you just recorded); every later caller for
+    /// the SAME pair loses (returns `false`, meaning: discard it — another
+    /// racing router already owns this logical operation's diagnostic). Never
+    /// unclaims, so this is a per-pass latch, not a ref count.
+    ///
+    /// `owner` is the item's express id for an empty result that no
+    /// budget-governed boolean or budget check touched (its
+    /// `budget::op_sequence` unchanged since admission), and `None`
+    /// otherwise (#14149). Such a result is the same in every trip state and
+    /// never cached, so every identical item misses and records; a
+    /// content-only claim retracted all but the first, and two walls that
+    /// each dropped a boolean reported one. Every other result keeps the
+    /// content claim, and so exactly its previous counting: whether a
+    /// budget-dependent result is empty, and whether its element trips at
+    /// all, can depend on scheduling, and racers with one content must agree
+    /// on the claim.
+    pub(super) fn claim_diagnostic(&self, key: u128, owner: Option<u32>) -> bool {
         self.diagnostic_claimed
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .insert(key)
+            .insert((key, owner))
     }
 }

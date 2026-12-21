@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Moving check-test-wiring's workflow-text readers into scripts/lib/test-wiring-workflows.mjs must keep dropping step name: lines; a step labelled with `pnpm <script>` executes nothing and must not count as wiring.",
-  "key": "scripts/lib/test-wiring-workflows.mjs",
-  "mutation": "tests/evidence/cleanup-p04-test-wiring-workflows/step-name-not-wiring.oracle.patch",
-  "test": "scripts/check-test-wiring.test.mjs"
-}

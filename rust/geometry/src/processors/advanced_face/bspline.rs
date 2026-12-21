@@ -36,8 +36,9 @@ fn bspline_basis_table(degree: usize, u: f64, knots: &[f64], count: usize) -> Ve
             break;
         }
         let next_len = cur.len() - 1;
-        let mut next = vec![0.0; next_len];
-        for (i, slot) in next.iter_mut().enumerate() {
+        // Each cell reads only i and i + 1 from the previous level.
+        // Walking left to right leaves both untouched until their last use.
+        for i in 0..next_len {
             let left = if i + k < knots.len() {
                 let denom = knots[i + k] - knots[i];
                 if denom.abs() < tol::BASIS_EPS { 0.0 } else { (u - knots[i]) / denom * cur[i] }
@@ -54,9 +55,9 @@ fn bspline_basis_table(degree: usize, u: f64, knots: &[f64], count: usize) -> Ve
             } else {
                 0.0
             };
-            *slot = left + right;
+            cur[i] = left + right;
         }
-        cur = next;
+        cur.truncate(next_len);
     }
     cur.resize(count, 0.0);
     cur

@@ -8,7 +8,7 @@ use super::ProfileProcessor;
 use crate::profile::Profile2D;
 use crate::router::transforms::operator::parse_transformation_operator;
 use crate::{Point2, Result};
-use ifc_lite_core::{DecodedEntity, EntityDecoder};
+use ifc_lite_core::{slot, DecodedEntity, EntityDecoder};
 
 impl ProfileProcessor {
     /// Apply IfcAxis2Placement2D transform to profile points
@@ -107,7 +107,7 @@ impl ProfileProcessor {
         entity: &DecodedEntity,
         decoder: &mut EntityDecoder,
     ) -> Result<(Point2<f64>, f64, f64)> {
-        let placement_attr = match entity.get(0) {
+        let placement_attr = match entity.attr(slot::IfcConic::POSITION) {
             Some(attr) if !attr.is_null() => attr,
             _ => return Ok((Point2::new(0.0, 0.0), 0.0, 1.0)),
         };

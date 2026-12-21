@@ -23,6 +23,8 @@ import {
   ALL_POINT_CLOUD_CLASSES_VISIBLE,
   isPointCloudClassVisible,
 } from '@/store/slices/pointCloudSlice';
+import { PlainButton } from '@/components/ui/plain-button';
+import { Checkbox } from '@/components/ui/checkbox';
 
 /**
  * Classification palette — mirrors `classification_color()` in
@@ -92,13 +94,12 @@ export function PointCloudClasses() {
       ) : (
         <div className="flex flex-col gap-0.5 mt-1 max-h-40 overflow-y-auto pr-1">
           {!allOn && (
-            <button
-              type="button"
+            <PlainButton
               onClick={() => setMask([...ALL_POINT_CLOUD_CLASSES_VISIBLE])}
               className="text-2xs text-muted-foreground hover:text-foreground hover:bg-muted px-1 py-0.5 rounded text-left"
             >
               {t('common.showAll')}
-            </button>
+            </PlainButton>
           )}
           {present.map(({ classId, count }) => {
             const visible = isPointCloudClassVisible(mask, classId);
@@ -108,11 +109,9 @@ export function PointCloudClasses() {
                 key={classId}
                 className="flex items-center gap-1.5 text-2xs cursor-pointer hover:bg-muted/40 rounded px-1 py-0.5"
               >
-                <input
-                  type="checkbox"
+                <Checkbox
                   checked={visible}
-                  onChange={() => toggle(classId)}
-                  className="accent-primary"
+                  onCheckedChange={() => toggle(classId)}
                   aria-label={t('pointCloudClasses.toggleAriaLabel', { label, classId })}
                 />
                 <span

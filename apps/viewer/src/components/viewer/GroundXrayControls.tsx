@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
+import { RangeInput } from '@/components/ui/range-input';
 import { useTranslation } from '@/i18n';
 import { MAX_GROUND_OPACITY, MIN_GROUND_OPACITY, supportsGroundXray } from '@/lib/geo/ground-xray';
 import { useViewerStore } from '@/store';
@@ -38,9 +38,7 @@ export function GroundXrayControls({ source }: { source: CesiumDataSource }) {
       {supported && enabled && (
         <label className="flex w-full flex-col gap-1">
           <span>{t('viewportLighting.sunSkyPanel.cesium.groundOpacity')} <span aria-hidden="true">{opacity}%</span></span>
-          <Input
-            type="range"
-            className="h-5 rounded-none border-0 p-0 shadow-none accent-primary"
+          <RangeInput
             min={MIN_GROUND_OPACITY}
             max={MAX_GROUND_OPACITY}
             value={opacity}

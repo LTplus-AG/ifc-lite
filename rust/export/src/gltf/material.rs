@@ -24,7 +24,13 @@ pub(super) fn make_material(
     lit: bool,
     emissive: bool,
 ) -> Material {
-    let linear_rgb = srgba_to_linear(color);
+    // glTF 2.0 `baseColorFactor` components are numbers in `[0, 1]`; RGB is
+    // clamped by the sRGB decode, alpha passes through it. A non-finite alpha
+    // is opaque (the `mesh_input` scrub rule), a finite one is clamped, and
+    // `alphaMode` reads the value actually written.
+    let alpha = if color[3].is_finite() { color[3].clamp(0.0, 1.0) } else { 1.0 };
+    let mut linear_rgb = srgba_to_linear(color);
+    linear_rgb[3] = alpha;
     let [metallic, roughness] = key.finish();
     Material {
         pbr: Pbr {
@@ -39,7 +45,7 @@ pub(super) fn make_material(
         } else {
             Some(Extensions { khr_materials_unlit: EmptyObj {} })
         },
-        alpha_mode: if color[3] < 1.0 { Some("BLEND") } else { None },
+        alpha_mode: if alpha < 1.0 { Some("BLEND") } else { None },
         alpha_cutoff: None,
         double_sided: true,
     }

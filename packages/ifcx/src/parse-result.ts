@@ -27,8 +27,12 @@ export interface IfcxParseResult {
   spatialHierarchy: SpatialHierarchy;
   /** String table for interned strings */
   strings: StringTable;
+  /** Parametric bake diagnostics for this composed scene, also delivered to the optional callback. */
+  paramDiagnostics?: ParamDiagnostic[];
   /** Pre-tessellated geometry meshes */
   meshes: MeshData[];
+  /** Geometry retained for inspection after a failed bake check. Do not analyze or export it. */
+  displayOnlyMeshes?: MeshData[];
   /** Decoded point clouds (pcd::base64, points::array, points::base64) */
   pointClouds: PointCloudExtraction[];
   /** Mapping from IFCX path to express ID */
@@ -54,7 +58,7 @@ export interface IfcxParseOptions {
   onProgress?: (progress: { phase: string; percent: number }) => void;
   /** Optional evaluation of stale parametric geometry after composition. */
   evaluator?: Evaluator;
-  /** Stale, unresolved, invalid, failed, or pending parametric occurrences. */
+  /** Parametric occurrences that are stale, unresolved, invalid, failed, pending or unverified. */
   onParamDiagnostic?: (diagnostic: ParamDiagnostic) => void;
 }
 

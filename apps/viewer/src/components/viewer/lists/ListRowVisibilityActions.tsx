@@ -13,6 +13,7 @@
 
 import { Focus, ScanEye } from 'lucide-react';
 import type { VisibilityChannel } from '@/lib/visibility/ownership';
+import { PlainButton } from '@/components/ui/plain-button';
 import { useTranslation } from '@/i18n/useTranslation';
 import { cn } from '@/lib/utils';
 
@@ -38,7 +39,7 @@ export function ListRowVisibilityActions({ name, active, onAction, firstColumnWi
   return (
     <div
       className={cn(
-        'absolute top-1/2 z-[1] flex -translate-y-1/2 items-center rounded-sm bg-background/95',
+        'absolute top-1/2 z-1 flex -translate-y-1/2 items-center rounded-sm bg-background/95',
         'opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto',
         'focus-within:opacity-100 focus-within:pointer-events-auto [@media(hover:none)]:opacity-100 [@media(hover:none)]:pointer-events-auto',
         active !== null && 'opacity-100 pointer-events-auto',
@@ -49,20 +50,19 @@ export function ListRowVisibilityActions({ name, active, onAction, firstColumnWi
         const label = t(labelKey);
         const pressed = active === channel;
         return (
-          <button
+          <PlainButton
             key={channel}
-            type="button"
             aria-pressed={pressed}
             aria-label={t('lists.rowActions.actionAriaLabel', { action: label, name })}
             title={label}
             className={cn(
-              'flex size-6 items-center justify-center rounded-sm hover:bg-foreground/10 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring',
+              'flex size-6 items-center justify-center rounded-sm hover:bg-foreground/10',
               pressed && 'bg-primary/15 text-primary',
             )}
             onClick={() => onAction(channel)}
           >
             <Icon className="size-3.5" aria-hidden="true" />
-          </button>
+          </PlainButton>
         );
       })}
     </div>

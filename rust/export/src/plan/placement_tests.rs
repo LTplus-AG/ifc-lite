@@ -145,3 +145,16 @@ fn accepts_rounding_noise_in_the_bottom_row() {
     let mut ids = IdAllocator::after(index.max_id);
     assert!(resolve_placement(&index, schema, 10, &PlacementPatch { matrix }, &mut ids).is_ok());
 }
+
+/// A `RelativePlacement` naming no record leaves nothing to sweep: the
+/// dangling id is not reported as a record the patch removed (#14048).
+#[test]
+fn a_dangling_relative_placement_is_not_swept() {
+    let schema = "IFC4";
+    let content = String::from_utf8(wall_with_own_pset(schema)).unwrap().replace("#20=IFCLOCALPLACEMENT($,#21);", "#20=IFCLOCALPLACEMENT($,#99);");
+    assert!(content.contains("($,#99)"), "fixture");
+    let index = FileIndex::complete(content.as_bytes());
+    let mut ids = IdAllocator::after(index.max_id);
+    let write = resolve_placement(&index, schema, 10, &identity_shifted(1.0), &mut ids).unwrap();
+    assert!(write.orphaned.is_empty(), "{:?}", write.orphaned);
+}

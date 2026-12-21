@@ -1,9 +1,0 @@
---- a/apps/viewer/src/components/viewer/properties/PropertiesOverviewSections.tsx
-+++ b/apps/viewer/src/components/viewer/properties/PropertiesOverviewSections.tsx
-@@ -99,5 +99,5 @@ export function PropertiesOverviewSections({
-   return (
-     <>
--      {false && foundAttributes.length > 0 && (
-+      {foundAttributes.length > 0 && (
-         <PersistentCollapsible id="attributes" forceOpen={!!findQuery} className={INSPECTOR_SECTION}>
-           <InspectorSectionTrigger

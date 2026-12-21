@@ -25,6 +25,7 @@ export type { ParsedPropertyValue } from '@ifc-lite/encoding';
 
 export interface PropertySet {
   name: string;
+  globalId?: string;
   /** `type` is the PropertyValueType (numeric enum) carried from the mutation
    *  view so the inline editor knows e.g. an *unset* Boolean is still a Boolean
    *  (it can't infer that from a null value alone). Optional — base/loaded

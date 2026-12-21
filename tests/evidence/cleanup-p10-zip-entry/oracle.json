@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "An empty JSZip entry has a promise in place of size metadata. Refusing it must fail the zero-byte model and image extraction test (#13382).",
+  "key": "packages/parser/src/zip-entry.ts",
+  "mutation": "tests/evidence/cleanup-p10-zip-entry/empty-entry.oracle.patch",
+  "test": "packages/parser/src/ifczip.test.ts"
+}

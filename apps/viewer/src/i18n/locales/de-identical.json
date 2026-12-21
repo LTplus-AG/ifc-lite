@@ -1,4 +1,32 @@
 {
+  "solarAnalysis.acUnit": {
+    "value": "kWh AC",
+    "reason": "The German solar study retains the international unit notation kWh AC."
+  },
+  "solarAnalysis.metreUnit": {
+    "value": "m",
+    "reason": "The German solar study retains the international unit notation m."
+  },
+  "solarAnalysis.minuteUnit": {
+    "value": "min",
+    "reason": "The German solar study retains the international unit notation min."
+  },
+  "solarAnalysis.reviewNorth": {
+    "value": "N",
+    "reason": "The German compass uses N for this cardinal direction."
+  },
+  "solarAnalysis.reviewSouth": {
+    "value": "S",
+    "reason": "The German compass uses S for this cardinal direction."
+  },
+  "solarAnalysis.reviewWest": {
+    "value": "W",
+    "reason": "The German compass uses W for this cardinal direction."
+  },
+  "solarAnalysis.stationUnit": {
+    "value": "km · UTC",
+    "reason": "The German solar study retains the international unit notation km · UTC."
+  },
   "ribbon.view.ifcrender": {
     "value": "IFCRender",
     "reason": "IFCRender is the product name in all locales."

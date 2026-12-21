@@ -44,7 +44,6 @@ impl ExpansionBudget {
     pub(super) fn charge_leaf_refs(&mut self, refs: &[AttributeValue],
         index: &EntityIndex) -> Result<(), LeafBudgetError> {
         if refs.len() > self.leaves { return Err(LeafBudgetError::Visits); }
-        self.leaves -= refs.len();
         let mut bytes = 0usize;
         for id in refs.iter().filter_map(AttributeValue::as_entity_ref) {
             let record_bytes = index.get(&id).map_or(0, |(start, end)| end.saturating_sub(*start));
@@ -52,6 +51,10 @@ impl ExpansionBudget {
             bytes = bytes.checked_add(record_bytes).ok_or(LeafBudgetError::Bytes)?;
             if bytes > self.leaf_bytes { return Err(LeafBudgetError::Bytes); }
         }
+        // Commit only once every check passed: a refused set decodes nothing,
+        // so it must not spend leaf visits a later set could use (#14048).
+        // Re-inspecting a refused set is still paid for by its set bytes.
+        self.leaves -= refs.len();
         self.leaf_bytes -= bytes;
         Ok(())
     }

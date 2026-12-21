@@ -115,3 +115,26 @@ fn a_wide_acyclic_dag_is_bounded_by_the_node_budget() {
          review). Got: {err}"
     );
 }
+
+#[test]
+fn shared_curve_traverses_each_occurrence_with_its_own_sense_13373() {
+    let content = "\
+        #1=IFCCARTESIANPOINT((1.,2.));\
+        #2=IFCCARTESIANPOINT((5.,2.));\
+        #3=IFCPOLYLINE((#1,#2));\
+        #4=IFCCOMPOSITECURVESEGMENT(.CONTINUOUS.,.T.,#3);\
+        #5=IFCCOMPOSITECURVESEGMENT(.CONTINUOUS.,.F.,#3);\
+        #6=IFCCOMPOSITECURVE((#4,#5),.F.);\
+        #7=IFCCOMPOSITECURVESEGMENT(.CONTINUOUS.,.T.,#6);\
+        #8=IFCCOMPOSITECURVE((#7,#7),.F.);";
+    let mut decoder = EntityDecoder::new(content);
+    let curve = decoder.decode_by_id(8).unwrap();
+    let processor = ProfileProcessor::new(IfcSchema::new());
+    let planar = processor.process_curve(&curve, &mut decoder).unwrap();
+    let spatial = processor
+        .get_curve_points(&curve, &mut decoder, TessellationQuality::Medium)
+        .unwrap();
+    let xs = [1., 5., 1., 5., 1.];
+    assert_eq!(planar, xs.map(|x| Point2::new(x, 2.)));
+    assert_eq!(spatial, xs.map(|x| Point3::new(x, 2., 0.)));
+}

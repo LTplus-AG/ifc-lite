@@ -65,7 +65,7 @@ export function ModelSelector() {
 
   return (
     <Select value={activeModel} onValueChange={handleChange}>
-      <SelectTrigger className={`h-6 text-xs w-auto max-w-full min-w-[140px] gap-1 bg-transparent hover:bg-muted/50 ${needsModel ? 'text-primary border-primary/50' : 'border-0'}`}>
+      <SelectTrigger className={`h-6 text-xs w-auto max-w-full min-w-35 gap-1 bg-transparent hover:bg-muted/50 ${needsModel ? 'text-primary border-primary/50' : 'border-0'}`}>
         <SelectValue>
           <span className="truncate flex items-center gap-1">
             {current?.name ?? t('chat.modelSelector.choose')}

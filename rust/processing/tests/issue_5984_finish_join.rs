@@ -91,7 +91,14 @@ fn an_occurrence_styled_on_its_mapped_item_gets_that_style_finish() {
     let occ: Vec<&MeshData> = result.meshes.iter().filter(|m| m.express_id == 100).collect();
     assert_eq!(occ.len(), 1, "the occurrence renders");
     // The leaf #48 is unstyled; the colour came from #104's style via the
-    // element walk, and so must the finish.
+    // element walk, and so must the finish. If the mesh named the styled
+    // mapped item #104 itself, the plain item join would reach the style and
+    // this would not exercise the element-walk fallback at all.
+    assert_ne!(
+        occ[0].geometry_item_id,
+        Some(104),
+        "the occurrence's mesh must not name the styled IfcMappedItem, or the item join decides"
+    );
     let mut finishes = ModelFinishes::from_content(content.as_bytes());
     assert_glossy(finishes.finish_for_mesh(occ[0]), "occurrence #100");
 }
@@ -106,6 +113,39 @@ fn a_colour_that_is_not_the_styles_joins_no_finish() {
     mesh.color = [0.9, 0.9, 0.9, 1.0];
     let mut finishes = ModelFinishes::from_content(content.as_bytes());
     assert_eq!(finishes.finish_for_mesh(&mesh), None);
+}
+
+/// The colour-only twins of [`GLOSSY`]: a shading-only style, and a rendering
+/// that authors no `SpecularColour` / `SpecularHighlight`.
+const COLOUR_ONLY: [&str; 2] = [
+    "IFCSURFACESTYLESHADING(#56,$)",
+    "IFCSURFACESTYLERENDERING(#56,$,$,$,$,$,$,$,.NOTDEFINED.)",
+];
+
+/// A style that authors only a colour authors no finish, so the mesh it
+/// colours joins none, while the glossy control keeps joining one.
+#[test]
+fn a_colour_only_style_joins_no_finish() {
+    for rendering in COLOUR_ONLY {
+        let content = type_only().replace(GLOSSY, rendering);
+        let result = process_geometry(content.as_str());
+        let mesh = result
+            .meshes
+            .iter()
+            .find(|m| m.express_id == 43)
+            .expect("type mesh");
+        let mut finishes = ModelFinishes::from_content(content.as_bytes());
+        assert_eq!(finishes.finish_for_mesh(mesh), None, "style {rendering}");
+    }
+    let content = type_only();
+    let mut finishes = ModelFinishes::from_content(content.as_bytes());
+    assert!(!finishes.is_empty(), "the glossy control authors a finish");
+    let mesh = process_geometry(content.as_str())
+        .meshes
+        .into_iter()
+        .find(|m| m.express_id == 43)
+        .expect("type mesh");
+    assert_glossy(finishes.finish_for_mesh(&mesh), "glossy control");
 }
 
 /// Acceptance (#5984): the server-side join gives `AC20-FZK-Haus.ifc` the

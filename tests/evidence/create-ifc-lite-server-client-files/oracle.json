@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Emitting the wrong DEFAULT_SERVER_URL in src/index.ts breaks Docker server template output verification in templates.test.ts.",
-  "key": "packages/create-ifc-lite/src/templates/server-client-files.ts",
-  "mutation": "tests/evidence/create-ifc-lite-server-client-files/wrong-default-url.oracle.patch",
-  "test": "packages/create-ifc-lite/test/templates.test.ts"
-}

@@ -287,3 +287,123 @@ fn m11_f_7955_long_directrix_refuses_on_the_work_budget() {
     assert!(elapsed.as_secs_f64() < 10., "bounded wall time: {elapsed:?}");
     assert_eq!(run().0, attributed, "deterministic refusal point");
 }
+
+/// The operand of one lowered request, unplaced.
+fn lowered(recipe: &ifc_lite_geometry::document::RetainedRecipe, payload: &ifc_lite_geometry::document::SweepPayload, item: u32) -> Operand {
+    let (faces, region) = face_surfaces::faces(recipe, payload).unwrap();
+    Operand { item, via: 0, from_part: IDENTITY, sign: 1., stretch: 1., faces, region, rows_identify_faces: false, request: None, subtracted: false }
+}
+/// A face set lowered through the document, as capture hands it to the runtime.
+fn face_set(positions: Vec<f64>, triangles: Vec<u32>, rows: Vec<u32>, row_count: u32) -> Operand {
+    use ifc_lite_geometry::document::{GeometryDocument, RetainedFaceSet};
+    let mut document = GeometryDocument::new();
+    let handle = document.add_retained_face_set(RetainedFaceSet { source_id: 7, positions, triangles, rows, row_count,
+        source_corners: Vec::new(), source_slots: Vec::new(), length_unit_scale: 1. }).unwrap();
+    lowered(document.retained_recipe(handle).unwrap(), document.retained_payload(handle).unwrap(), 7)
+}
+
+#[test]
+fn issue_14048_rows_without_a_plane_attribute_nothing() {
+    // Row 0 dropped every triangle; row 2 keeps only a zero-area one, which lowering's plane
+    // gate exempts as a sliver; row 1 is a real triangle at z = 1. Neither 0 nor 2 has a
+    // Newell normal, so neither may lend a made-up plane to the cross-check.
+    let set = face_set(vec![0., 0., 0., 1., 0., 1., 1., 1., 1., 0., 1., 1., 2., 0., 0., 3., 0., 0., 4., 0., 0.],
+        vec![1, 2, 3, 4, 5, 6], vec![1, 2], 3);
+    assert!(matches!(set.faces[1].support, Support::Plane { .. }));
+    for row in [0, 2] {
+        assert!(!matches!(set.faces[row].support, Support::Plane { .. }), "row {row} has no plane: {:?}", set.faces[row].support);
+    }
+    // z = 0 facing +Z through the anchor vertex: only the old fallback plane ever held it.
+    let stray = tri([2., 2., 0.], [3., 2., 0.], [2., 3., 0.], [0., 0., 1.]);
+    let set = [set];
+    assert_eq!(candidates(&set, &stray, CHORD).map_err(proof), Err(Unproven::Unattributed { entity: Some(7) }));
+    // The real row still attributes its own triangle.
+    assert_eq!(key(&set, tri([0.7, 0.7, 1.], [0.9, 0.6, 1.], [0.8, 0.9, 1.], [0., 0., 1.])), Ok((7, "row(1)".into())));
+}
+
+/// Column-major rigid rotation by `degrees` about the line through `at` along unit `axis`.
+fn turn(at: [f64; 3], axis: [f64; 3], degrees: f64) -> [f64; 16] {
+    let (sin, cos) = degrees.to_radians().sin_cos();
+    let r: [[f64; 3]; 3] = std::array::from_fn(|i| std::array::from_fn(|j| {
+        let cross = [[0., -axis[2], axis[1]], [axis[2], 0., -axis[0]], [-axis[1], axis[0], 0.]][i][j];
+        cos * f64::from(u8::from(i == j)) + sin * cross + (1. - cos) * axis[i] * axis[j]
+    }));
+    let mut m = IDENTITY;
+    for column in 0..3 { for row in 0..3 { m[column * 4 + row] = r[row][column]; } }
+    for row in 0..3 { m[12 + row] = at[row] - (0..3).map(|k| r[row][k] * at[k]).sum::<f64>(); }
+    m
+}
+
+#[test]
+fn issue_14048_full_circle_caps_crossing_on_a_diameter_are_not_one_surface() {
+    // Two round columns, one tilted 3° about a diameter of the top cap: the thin-strip case of
+    // m11_f_7955_crossing_planes_on_a_thin_strip_refuse, but a full circle's ends and middle
+    // are two antipodal points, a line that does not fix the cap's plane.
+    let text = format!("{HEADER}#10=IFCCOLUMN('c',$,'Column',$,$,#7,#11,$,$);#11=IFCPRODUCTDEFINITIONSHAPE($,$,(#12));
+#12=IFCSHAPEREPRESENTATION(#2,'Body','SweptSolid',(#13));#13=IFCEXTRUDEDAREASOLID(#14,#5,#15,1.);
+#14=IFCCIRCLEPROFILEDEF(.AREA.,$,$,0.5);ENDSEC;END-ISO-10303-21;");
+    let column = operand(&text, false, 1., IDENTITY);
+    let Some(face_attribution::Segment::Arc { center, x, nz, start, sweep, .. }) = column.region.as_ref().map(|r| r.loops[0][0].clone())
+        else { panic!("one full circle: {:?}", column.region) };
+    assert!(sweep.abs() >= std::f64::consts::TAU - 1e-9, "a full circle, not two arcs");
+    let (sin, cos) = start.sin_cos();
+    // The direction of the circle's start point, which its antipode shares.
+    let d = [x[0] * cos - nz * x[1] * sin, x[1] * cos + nz * x[0] * sin, 0.];
+    let mut tilted = operand(&text, false, 1., turn([center[0], center[1], 1.], d, 3.));
+    tilted.item = 77;
+    let operands = [column, tilted];
+    let on = |s: f64, t: f64| [center[0] + s * d[0] - t * d[1], center[1] + s * d[1] + t * d[0], 1.];
+    let strip = tri(on(-0.25, 0.), on(0.25, 0.), on(0., 1e-5), [0., 0., 1.]);
+    let list = candidates(&operands, &strip, CHORD).unwrap();
+    assert_eq!(list.matches.iter().filter(|(_, held)| *held).count(), 2, "both bounded caps hold it: {list:?}");
+    assert_eq!(face(&operands, &[strip]), Err(Unproven::Ambiguous { entity: Some(13) }), "never min() between crossing caps");
+}
+
+#[test]
+fn issue_14048_cap_points_on_an_arc_chord_keep_their_winding() {
+    use ifc_lite_geometry::document::{PrismLoop, PrismRole, PrismSegment, RetainedPrism, RetainedRecipe};
+    // A circular segment closed by a triangle beyond its chord, so the chord runs through
+    // the cap's interior. Every point on it must be inside, whatever its last bit says.
+    let mut outside = Vec::new();
+    for k in 0..300 {
+        let f = |scale: f64, phase: f64| ((k as f64 * 0.618_034 + phase).fract() - 0.5) * scale;
+        let (center, radius) = ([f(6., 0.1), f(6., 0.3)], 0.5 + f(4., 0.7).abs());
+        let (start_angle, sweep_angle) = (f(6., 0.9), 0.5 + f(5., 0.2).abs());
+        let at = |t: f64| [center[0] + radius * t.cos(), center[1] + radius * t.sin()];
+        let (a, b) = (at(start_angle), at(start_angle + sweep_angle));
+        let middle = [(a[0] + b[0]) / 2., (a[1] + b[1]) / 2.];
+        // Beyond the chord, away from the arc.
+        let away = [middle[0] - at(start_angle + sweep_angle / 2.)[0], middle[1] - at(start_angle + sweep_angle / 2.)[1]];
+        let p = [middle[0] + 4. * away[0], middle[1] + 4. * away[1]];
+        let segments = vec![PrismSegment::Arc { center, radius, start_angle, sweep_angle },
+            PrismSegment::Line { start: b, end: p }, PrismSegment::Line { start: p, end: a }];
+        let prism = RetainedPrism { source_id: 77, role: PrismRole::BoundedHalfSpace, frame: IDENTITY,
+            direction: [0., 0., 1.], depth: 1., loops: vec![PrismLoop { outer: true, segments }] };
+        let payload = prism.lower().unwrap();
+        let cutter = [lowered(&RetainedRecipe::Prism(prism), &payload, 77)];
+        let base = cutter[0].faces.iter().position(|f| f.role == Role::HalfSpace).unwrap();
+        for t in [0.3, 0.5, 0.7] {
+            let q = [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]), 0.];
+            let e = 0.01;
+            let corners = tri([q[0] + 2. * e, q[1], 0.], [q[0] - e, q[1] + e, 0.], [q[0] - e, q[1] - e, 0.], [0., 0., -1.]);
+            let list = candidates(&cutter, &corners, CHORD).unwrap();
+            if !list.matches.contains(&((0, base), true)) { outside.push((k, t)); }
+        }
+    }
+    assert!(outside.is_empty(), "{} chord points fell outside their cap: {:?}", outside.len(), &outside[..outside.len().min(5)]);
+}
+
+#[test]
+fn issue_14048_row_extent_scans_charge_the_product_budget() {
+    // One authored polygon row triangulated into 256 pieces: holding a point is a
+    // scan over every piece, and that scan is work the product pays for.
+    let mut positions = vec![0., 0., 0.];
+    for i in 0..=256 { let t = f64::from(i) / 256. * 3.; positions.extend([t.cos(), t.sin(), 0.]); }
+    let triangles: Vec<u32> = (0..256).flat_map(|i| [0, i + 1, i + 2]).collect();
+    let set = [face_set(positions, triangles, vec![0; 256], 1)];
+    let corners = tri([-0.5, -0.1, 0.], [-0.4, -0.1, 0.], [-0.45, -0.05, 0.], [0., 0., 1.]);
+    let account = resource::ExecutionAccount::new(resource::ExecutionPolicy::Bounded(Default::default()));
+    let list = account.scope(|| candidates(&set, &corners, CHORD)).map_err(proof).unwrap();
+    assert_eq!(list.matches, vec![((0, 0), false)], "on the row's plane, outside its pieces");
+    assert!(account.usage().work >= 256, "every piece scanned is charged: {}", account.usage().work);
+}

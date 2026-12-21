@@ -9,7 +9,7 @@ use super::terrain_topology::{
 };
 use crate::{
     xml::error, LandXmlCancellation, LandXmlDiagnosticCode as Code, LandXmlError, LandXmlLimits,
-    LandXmlTerrainDiagnostic, LandXmlTerrainDiagnosticCode as TerrainCode,
+    LandXmlPoint, LandXmlTerrainDiagnostic, LandXmlTerrainDiagnosticCode as TerrainCode,
 };
 
 pub(super) struct CollectedConstraints {
@@ -17,6 +17,10 @@ pub(super) struct CollectedConstraints {
     pub(super) outer: Vec<Vec<usize>>,
     pub(super) holes: Vec<Vec<usize>>,
     pub(super) breaklines: Vec<Vec<usize>>,
+    /// Points generated from source data and constraint lines. They join the
+    /// surface only together with the generated faces, so a refused synthesis
+    /// leaves the surface exactly as authored.
+    pub(super) added_points: Vec<LandXmlPoint>,
 }
 
 fn diagnostic(code: TerrainCode, message: impl Into<String>) -> LandXmlTerrainDiagnostic {
@@ -26,41 +30,52 @@ fn diagnostic(code: TerrainCode, message: impl Into<String>) -> LandXmlTerrainDi
     }
 }
 
+fn check_cancelled(cancelled: Option<&dyn LandXmlCancellation>) -> Result<(), LandXmlError> {
+    if cancelled.is_some_and(LandXmlCancellation::is_cancelled) {
+        return Err(error(
+            Code::Cancelled,
+            "LandXML terrain triangulation cancelled",
+        ));
+    }
+    Ok(())
+}
+
 pub(super) fn collect_constraints(
-    surface: &mut crate::parser::state::SurfaceBuilder,
+    surface: &crate::parser::state::SurfaceBuilder,
     cancelled: Option<&dyn LandXmlCancellation>,
 ) -> Result<std::result::Result<CollectedConstraints, LandXmlTerrainDiagnostic>, LandXmlError> {
     let mut vertices = Vec::new();
     let mut locations = std::collections::BTreeMap::new();
-    for point in surface.points.clone() {
+    let mut added_points = Vec::new();
+    for point in &surface.points {
         if let Err(value) = add_vertex(
             &mut vertices,
             &mut locations,
-            surface,
+            &mut added_points,
             CandidateVertex {
                 northing: point.northing,
                 easting: point.easting,
                 elevation: point.elevation,
-                id: point.id,
-                source_id: point.source_id,
+                id: point.id.clone(),
+                source_id: point.source_id.clone(),
             },
             false,
         ) {
             return Ok(Err(value));
         }
     }
-    for point in surface.source_data_points.clone() {
+    for point in &surface.source_data_points {
         if point.coordinate_dimension == 3 {
             if let Err(value) = add_vertex(
                 &mut vertices,
                 &mut locations,
-                surface,
+                &mut added_points,
                 CandidateVertex {
                     northing: point.coordinates[0],
                     easting: point.coordinates[1],
                     elevation: point.coordinates[2],
                     id: format!("terrain:{}", point.source_id.0),
-                    source_id: point.source_id,
+                    source_id: point.source_id.clone(),
                 },
                 true,
             ) {
@@ -71,20 +86,15 @@ pub(super) fn collect_constraints(
     let mut outer = Vec::new();
     let mut holes = Vec::new();
     let mut breaklines = Vec::new();
-    for line in surface.boundaries.clone() {
-        if cancelled.is_some_and(LandXmlCancellation::is_cancelled) {
-            return Err(error(
-                Code::Cancelled,
-                "LandXML terrain triangulation cancelled",
-            ));
-        }
-        let ring = match line_vertices(&line, &mut vertices, &mut locations, surface) {
+    for line in &surface.boundaries {
+        check_cancelled(cancelled)?;
+        let ring = match line_vertices(line, &mut vertices, &mut locations, &mut added_points) {
             Ok(ring) => ring,
             Err(value) => return Ok(Err(value)),
         };
         match line.kind.as_deref().map(str::to_ascii_lowercase).as_deref() {
-            Some("outer") => outer.push(ring.clone()),
-            Some("hole") | Some("inner") => holes.push(ring.clone()),
+            Some("outer") => outer.push(ring),
+            Some("hole") | Some("inner") => holes.push(ring),
             _ => {
                 return Ok(Err(diagnostic(
                     TerrainCode::UnsupportedBoundarySemantics,
@@ -99,13 +109,8 @@ pub(super) fn collect_constraints(
             "faceless TIN has no explicit outer boundary",
         )));
     }
-    for line in surface.breaklines.clone() {
-        if cancelled.is_some_and(LandXmlCancellation::is_cancelled) {
-            return Err(error(
-                Code::Cancelled,
-                "LandXML terrain triangulation cancelled",
-            ));
-        }
+    for line in &surface.breaklines {
+        check_cancelled(cancelled)?;
         if !matches!(
             line.kind.as_deref().map(str::to_ascii_lowercase).as_deref(),
             None | Some("standard")
@@ -115,23 +120,19 @@ pub(super) fn collect_constraints(
                 "only standard breaklines have supported constrained semantics",
             )));
         }
-        let line = match line_vertices(&line, &mut vertices, &mut locations, surface) {
+        let line = match line_vertices(line, &mut vertices, &mut locations, &mut added_points) {
             Ok(line) => line,
             Err(value) => return Ok(Err(value)),
         };
         breaklines.push(line);
     }
-    if cancelled.is_some_and(LandXmlCancellation::is_cancelled) {
-        return Err(error(
-            Code::Cancelled,
-            "LandXML terrain triangulation cancelled",
-        ));
-    }
+    check_cancelled(cancelled)?;
     Ok(Ok(CollectedConstraints {
         vertices,
         outer,
         holes,
         breaklines,
+        added_points,
     }))
 }
 

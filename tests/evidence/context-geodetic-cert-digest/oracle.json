@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Geoid grid evaluation enforces expected SHA-256 digest pins before decoding and returns verified vertical shifts from Rust/WASM.",
+  "key": "packages/site-context/src/geodetic-cert.ts",
+  "mutation": "tests/evidence/context-geodetic-cert-digest/behaviour.oracle.patch",
+  "test": "packages/site-context/test/site-intelligence.test.ts"
+}

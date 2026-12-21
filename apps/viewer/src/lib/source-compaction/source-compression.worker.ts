@@ -11,9 +11,10 @@
 import { compressSource } from '@ifc-lite/parser';
 import type { SourceCompressionRequest, SourceCompressionResponse } from './source-compression-protocol.js';
 import { shareCompressedBlocks } from './shared-blocks.js';
+import { postWorkerMessage } from '../../workers/workerScope.js';
 
-const post = (message: SourceCompressionResponse, transfer: Transferable[] = []) =>
-  (self as unknown as Worker).postMessage(message, transfer);
+const post = (message: SourceCompressionResponse, transfer?: Transferable[]) =>
+  postWorkerMessage(message, transfer);
 
 self.onmessage = (event: MessageEvent<SourceCompressionRequest>) => {
   const { id, bytes } = event.data;

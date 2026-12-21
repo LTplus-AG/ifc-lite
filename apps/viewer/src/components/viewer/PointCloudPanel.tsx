@@ -15,6 +15,9 @@ import { PositionedDownload } from './PositionedDownload';
 import { Scan, X } from 'lucide-react';
 import { IconButton } from '@/components/ui/icon-button';
 import { Button } from '@/components/ui/button';
+import { ColorInput } from '@/components/ui/color-input';
+import { Checkbox } from '@/components/ui/checkbox';
+import { RangeInput } from '@/components/ui/range-input';
 import { useViewerStore } from '@/store';
 import type { PointColorModeUi, PointSizeModeUi } from '@/store/slices/pointCloudSlice';
 import { useTranslation } from '@/i18n';
@@ -156,12 +159,11 @@ export function PointCloudPanel({ assetCount, triangleCount, onClose }: PointClo
           // controlled by the splat shape, not the colour swatch.
           <label className="flex items-center justify-between gap-2 mt-1 px-2 py-1 rounded bg-muted/40">
             <span className="text-2xs text-muted-foreground">{t('pointCloudPanel.solidColourLabel')}</span>
-            <input
-              type="color"
+            <ColorInput
               value={rgbToHex(fixedColor)}
               onChange={(e) => setFixedColor(hexToRgba(e.target.value, fixedColor[3]))}
               aria-label={t('pointCloudPanel.solidColourPickerAriaLabel')}
-              className="h-6 w-10 rounded border-0 cursor-pointer bg-transparent"
+              className="h-6 w-10 border-0"
             />
           </label>
         )}
@@ -178,16 +180,13 @@ export function PointCloudPanel({ assetCount, triangleCount, onClose }: PointClo
           >
             {t('pointCloudPanel.alignToModel.label')}
           </span>
-          <input
-            type="checkbox"
+          <Checkbox
             checked={alignmentEnabled}
-            onChange={(e) => {
-              const enabled = e.target.checked;
+            onCheckedChange={(enabled) => {
               setAlignmentEnabled(enabled);
               syncPointCloudRenderFrame(getGlobalRenderer());
               applyPointCloudAlignmentToggle(getGlobalRenderer(), enabled);
             }}
-            className="accent-primary"
             title={t('pointCloudPanel.alignToModel.checkboxTitle')}
           />
         </label>
@@ -222,14 +221,13 @@ export function PointCloudPanel({ assetCount, triangleCount, onClose }: PointClo
         </div>
         <label className="flex items-center gap-2 mt-1">
           <span className="text-2xs text-muted-foreground w-8 shrink-0">{t('pointCloudPanel.pointSizePx', { value: pointSize.toFixed(0) })}</span>
-          <input
-            type="range"
+          <RangeInput
             min={1}
             max={20}
             step={1}
             value={pointSize}
             onChange={(e) => setPointSize(Number(e.target.value))}
-            className="flex-1 h-1 accent-primary cursor-pointer"
+            className="flex-1"
             title={t('pointCloudPanel.splatSizeTitle')}
           />
         </label>
@@ -238,14 +236,13 @@ export function PointCloudPanel({ assetCount, triangleCount, onClose }: PointClo
             <span className="text-2xs text-muted-foreground w-8 shrink-0">
               {t('pointCloudPanel.worldRadiusMm', { value: (worldRadius * 1000).toFixed(0) })}
             </span>
-            <input
-              type="range"
+            <RangeInput
               min={1}
               max={100}
               step={1}
               value={Math.round(worldRadius * 1000)}
               onChange={(e) => setWorldRadius(Number(e.target.value) / 1000)}
-              className="flex-1 h-1 accent-primary cursor-pointer"
+              className="flex-1"
               title={t('pointCloudPanel.worldRadiusTitle')}
             />
           </label>
@@ -256,11 +253,9 @@ export function PointCloudPanel({ assetCount, triangleCount, onClose }: PointClo
       <div className="flex flex-col gap-0.5">
         <label className="flex items-center justify-between gap-2 cursor-pointer">
           <span className="text-2xs uppercase text-muted-foreground tracking-wider">{t('pointCloudPanel.edlSectionLabel')}</span>
-          <input
-            type="checkbox"
+          <Checkbox
             checked={edlEnabled}
-            onChange={(e) => setEdlEnabled(e.target.checked)}
-            className="accent-primary"
+            onCheckedChange={setEdlEnabled}
             title={t('pointCloudPanel.edlCheckboxTitle')}
           />
         </label>
@@ -269,14 +264,13 @@ export function PointCloudPanel({ assetCount, triangleCount, onClose }: PointClo
             <span className="text-2xs text-muted-foreground w-8 shrink-0">
               {edlStrength.toFixed(1)}
             </span>
-            <input
-              type="range"
+            <RangeInput
               min={0}
               max={3}
               step={0.1}
               value={edlStrength}
               onChange={(e) => setEdlStrength(Number(e.target.value))}
-              className="flex-1 h-1 accent-primary cursor-pointer"
+              className="flex-1"
               title={t('pointCloudPanel.edlStrengthTitle')}
             />
           </label>

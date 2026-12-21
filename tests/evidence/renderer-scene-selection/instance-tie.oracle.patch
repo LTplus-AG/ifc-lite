@@ -1,7 +1,0 @@
---- a/packages/renderer/src/scene-selection.ts
-+++ b/packages/renderer/src/scene-selection.ts
-@@ -93,3 +93,3 @@
-   // Preserve the flat hit on equal depth, including its model and item identity.
--  const cpuHit = instancedHit && (!flatHit || instancedHit.distance <= flatHit.distance) ? instancedHit : flatHit;
-+  const cpuHit = instancedHit && (!flatHit || instancedHit.distance < flatHit.distance) ? instancedHit : flatHit;
-   return batches ? batches.raycastAgainstCpu(cpuHit, rayOrigin, rayDir, rayDirInv, rayDirSign, hiddenIds, isolatedIds, clip) : cpuHit;

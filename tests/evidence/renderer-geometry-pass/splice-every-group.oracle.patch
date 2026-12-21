@@ -1,7 +1,0 @@
---- a/packages/renderer/src/renderer-geometry-pass.ts
-+++ b/packages/renderer/src/renderer-geometry-pass.ts
-@@ -99,3 +99,3 @@
-     readonly holdGlass = (transparent: boolean, splitDepth?: number): void => {
--        if (this.spliceExternal && transparent) {
-+        if (this.spliceExternal && transparent && !this.extOpaqueDone) {
-             this.extOpaqueDone = true; this.extSplitNdcZ = splitDepth;

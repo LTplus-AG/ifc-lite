@@ -295,6 +295,7 @@ fn scan_phase<'c>(content: &'c [u8], req: &ProcessingRequest) -> Scanned<'c> {
     let prepass = if req.is_cancelled() {
         ResolvedPrepass::default()
     } else {
+        decoder.reserve_cache((total_entities / 16).min(32_768)); // avoid phase-boundary rehashes
         crate::prepass_styled::resolve_prepass_native(
             &mut prepass_spans,
             &mut decoder,

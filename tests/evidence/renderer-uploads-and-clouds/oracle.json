@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "key": "packages/renderer/src/renderer-uploads-and-clouds.ts",
-  "mutation": "tests/evidence/renderer-uploads-and-clouds/skip-device-lost-guard.oracle.patch",
-  "test": "packages/renderer/src/renderer-uploads-and-clouds.test.ts",
-  "why": "loadRendererGeometry must return { ok: false, reason: 'device-lost' } before checking initialization or empty mesh arrays so zombie devices never throw or succeed silently (#4885)."
-}

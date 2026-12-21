@@ -80,10 +80,14 @@ export function extractExactRelationshipEdges(
                     if (seen.has(key)) continue;
                     seen.add(key);
                 }
+                // IFCX numbers implicit relationships independently of entities.
+                // A matching entity id belongs to an unrelated record (#14267).
+                const declaredType = store.schemaVersion === 'IFC5'
+                    ? undefined
+                    : resolvedTypeName(store.entities, relationshipId);
                 result.push({
                     relationshipId,
-                    relationshipType: resolvedTypeName(store.entities, relationshipId)
-                        ?? relationshipTypeName(edge.type),
+                    relationshipType: declaredType ?? relationshipTypeName(edge.type),
                     direction,
                     entity: entityInfo(edge.target),
                 });

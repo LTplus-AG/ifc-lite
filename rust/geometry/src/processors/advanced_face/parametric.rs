@@ -305,7 +305,7 @@ fn bspline_rectangle(plan: &super::BSplinePlan, [u, v]: [Range; 2]) -> Result<(V
     let steps = |[a, b]: Range, n: usize| (0..=n).map(|i| a + (b - a) * i as f64 / n as f64).collect::<Vec<_>>();
     let (u_segments, v_segments) = plan.segments();
     let vs = steps(v, v_segments);
-    let net = plan.net().ok_or_else(|| Error::geometry("Ragged B-spline trim basis control net"))?;
+    let net = plan.net().ok_or_else(|| Error::geometry("Ragged or undersized B-spline trim basis control net"))?;
     grid_mesh(&net.grid(&steps(u, u_segments), &vs), vs.len(), (0.0, 0.0, 0.0))
 }
 

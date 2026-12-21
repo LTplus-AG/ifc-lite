@@ -14,6 +14,7 @@ import { useTranslation } from '@/i18n';
 import type { FilterRule } from '@ifc-lite/rules';
 import { cn } from '@/lib/utils';
 import { ACTIVE_BORDERED_STATE_CLASS } from '@/components/ui/active-state';
+import { PlainButton } from '@/components/ui/plain-button';
 import { InheritSelect } from './InheritSelect';
 import { MemberPathInput } from './MemberPathInput';
 
@@ -32,8 +33,7 @@ export function ReadOptionControls({ rule, onChange }: { rule: MeasureRule; onCh
         offered={rule.kind === 'quantity' ? ['type', 'aggregation'] : ['aggregation']}
         onChange={(inherit) => onChange({ ...rule, inherit })}
       />
-      <button
-        type="button"
+      <PlainButton
         aria-pressed={si}
         title={t('searchModal.filterEditors.siUnitsTitle')}
         onClick={() => onChange({ ...rule, valueUnit: si ? undefined : 'si' })}
@@ -43,7 +43,7 @@ export function ReadOptionControls({ rule, onChange }: { rule: MeasureRule; onCh
         )}
       >
         {t('searchModal.filterEditors.siUnits')}
-      </button>
+      </PlainButton>
     </>
   );
 }

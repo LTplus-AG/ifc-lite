@@ -12,6 +12,8 @@
 
 import { useRef, type ReactNode } from 'react';
 import { FileJson } from 'lucide-react';
+import { HiddenFileInput } from '@/components/ui/hidden-file-input';
+import { PlainButton } from '@/components/ui/plain-button';
 import { Button } from '@/components/ui/button';
 
 /** One entry card's heading and explanation, shared by all three cards (#8802). */
@@ -42,11 +44,9 @@ export function EntryFileLink({
       <Button type="button" size="sm" variant="ghost" className={ENTRY_LINK} onClick={() => inputRef.current?.click()}>
         {label}
       </Button>
-      <input
+      <HiddenFileInput
         ref={inputRef}
-        type="file"
         accept={accept}
-        className="hidden"
         data-testid={testId}
         onChange={(e) => {
           const file = e.target.files?.[0];
@@ -73,14 +73,13 @@ export function RecentEntryList<T extends { name: string }>({
       <ul className="flex flex-col gap-1">
         {entries.map((entry) => (
           <li key={entry.name}>
-            <button
-              type="button"
-              className="flex w-full items-center gap-1.5 rounded px-1.5 py-1 text-left text-xs hover:bg-muted/60 truncate"
+            <PlainButton row
+              className="flex items-center gap-1.5 rounded px-1.5 py-1 text-xs hover:bg-muted/60 truncate"
               onClick={() => onLoad(entry)}
             >
               <FileJson className="h-3 w-3 shrink-0 text-muted-foreground" />
               <span className="truncate">{entry.name}</span>
-            </button>
+            </PlainButton>
           </li>
         ))}
       </ul>

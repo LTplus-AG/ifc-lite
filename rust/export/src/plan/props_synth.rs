@@ -123,7 +123,8 @@ fn check_caller_text(write: &PropWrite) -> Result<(), String> {
 /// `member_ids` (verbatim — the caller decides which are new and which are
 /// reused), plus the `IfcRelDefinesByProperties` naming only `object_id`.
 /// `seed` distinguishes the deterministic GlobalIds of an append from a
-/// copy-on-write clone that otherwise share every other input.
+/// copy-on-write clone, and one clone from another clone of a same-named set
+/// on the same object, that otherwise share every other input.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn build_set_and_rel(
     schema: &str,
@@ -238,7 +239,7 @@ pub(crate) fn append_new_occurrence_set(
 /// member list (an existing set nothing else shares).
 pub(crate) fn fold_new_value(schema: &str, write: &PropWrite, ids: &mut IdAllocator, pset_id: u32, member_idx: usize) -> Result<PropOutcome, String> {
     let (value_id, record) = new_value(schema, write, ids)?;
-    Ok(PropOutcome::Fold { new_records: vec![(value_id, record)], append: (pset_id, member_idx, value_id) })
+    Ok(PropOutcome::Fold { new_records: vec![(value_id, record)], append: (pset_id, member_idx, value_id), prop: write.prop.clone() })
 }
 
 /// Clone just a leaf value found shared with another set (see
@@ -267,7 +268,8 @@ pub(crate) fn leaf_copy_on_write(
 /// [`super::delete::resolve_deletes`] to apply, alongside whatever else the
 /// same plan strips from that relationship; see
 /// [`PropOutcome::CopyOnWrite`]), and relates the clone to `object_id` with
-/// a new relationship.
+/// a new relationship. `by_name` says the set is the one an untargeted write
+/// of its name lands on.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn copy_on_write_occurrence_set(
     schema: &str,
@@ -279,7 +281,7 @@ pub(crate) fn copy_on_write_occurrence_set(
     owner_history: Option<u32>,
     members: &[Option<u32>],
     replaced: &[Option<u32>],
-    owning_rel: u32,
+    (owning_rel, by_name): (u32, bool),
 ) -> Result<PropOutcome, String> {
     let mut new_records = Vec::new();
     let mut new_members: Vec<u32> = members.iter().flatten().copied().collect();
@@ -292,7 +294,12 @@ pub(crate) fn copy_on_write_occurrence_set(
         }
     }
 
-    let (pset, rel) = build_set_and_rel(schema, container_type, member_attr, object_id, writes[0], ids, owner_history, &new_members, "cow")?;
+    // The set a write of this name lands on by name keeps the seed it always
+    // had; another shared set of that name on the same object (reached by a
+    // targeted write) adds the relationship it hangs from, so their clones'
+    // GlobalIds differ.
+    let seed = if by_name { "cow".to_string() } else { format!("cow#{owning_rel}") };
+    let (pset, rel) = build_set_and_rel(schema, container_type, member_attr, object_id, writes[0], ids, owner_history, &new_members, &seed)?;
     new_records.extend([pset, rel]);
 
     let related_idx = attribute_index(schema, "IFCRELDEFINESBYPROPERTIES", "RelatedObjects")

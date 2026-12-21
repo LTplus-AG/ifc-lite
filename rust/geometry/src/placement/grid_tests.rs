@@ -175,3 +175,177 @@ mod same_sense_tests {
         assert_origin(".F.", ".F.", [3.0, -2.0, 4.0]);
     }
 }
+
+mod issue_14048_memo_namespace_tests {
+    use super::*;
+
+    // IFC4: `IfcGridPlacement` has no `PlacementRelTo`, so the owning grid's
+    // `ObjectPlacement` world (#20, at (10,0,0)) is memoised under the id of
+    // the location's first axis (#30). That entry must answer only for grid
+    // placements on that axis: never for #30 named as a placement, and a record
+    // that is not an axis must never take (or overwrite) an entry as one.
+    const CONTENT: &str = r#"ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('','',(''),(''),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#21=IFCCARTESIANPOINT((10.,0.,0.));
+#23=IFCAXIS2PLACEMENT3D(#21,$,$);
+#20=IFCLOCALPLACEMENT($,#23);
+#1=IFCCARTESIANPOINT((0.,-1.));
+#2=IFCCARTESIANPOINT((0.,1.));
+#3=IFCPOLYLINE((#1,#2));
+#30=IFCGRIDAXIS('1',#3,.T.);
+#4=IFCCARTESIANPOINT((-1.,0.));
+#5=IFCCARTESIANPOINT((1.,0.));
+#6=IFCPOLYLINE((#4,#5));
+#35=IFCGRIDAXIS('A',#6,.T.);
+#40=IFCGRID('0M7tQ9Jbj1BAeHd7rqnDmP',$,'Grid',$,$,#20,$,(#30),(#35),$,$);
+#61=IFCVIRTUALGRIDINTERSECTION((#30,#35),(0.,0.));
+#60=IFCGRIDPLACEMENT(#61,$);
+#72=IFCCARTESIANPOINT((1.,2.,3.));
+#71=IFCAXIS2PLACEMENT3D(#72,$,$);
+#70=IFCLOCALPLACEMENT(#30,#71);
+#81=IFCVIRTUALGRIDINTERSECTION((#20,#35),(0.,0.));
+#80=IFCGRIDPLACEMENT(#81,$);
+#90=IFCDIRECTION((1.,0.,0.));
+#91=IFCGRIDPLACEMENT(#90,$);
+ENDSEC;
+END-ISO-10303-21;
+"#;
+
+    fn resolve(decoder: &mut EntityDecoder, id: u32) -> PlacementResult<Matrix4<f64>> {
+        let placement = decoder.decode_by_id(id).unwrap_or_else(|e| panic!("decode #{id}: {e:?}"));
+        resolve_chain(&placement, decoder)
+    }
+
+    fn fresh() -> EntityDecoder<'static> {
+        EntityDecoder::with_index(CONTENT, build_entity_index(CONTENT))
+    }
+
+    fn translation(m: &Matrix4<f64>) -> Point3<f64> {
+        Point3::new(m[(0, 3)], m[(1, 3)], m[(2, 3)])
+    }
+
+    #[test]
+    fn grid_placement_on_the_owning_grid_frame() {
+        let m = resolve(&mut fresh(), 60).expect("#60");
+        assert_eq!(translation(&m), Point3::new(10.0, 0.0, 0.0));
+    }
+
+    #[test]
+    fn rel_to_a_grid_axis_is_refused_with_a_cold_or_warm_memo() {
+        let cold = resolve(&mut fresh(), 70);
+        assert!(matches!(cold, Err(PlacementError::Unsupported { at: 30, .. })), "cold: {cold:?}");
+
+        let mut decoder = fresh();
+        resolve(&mut decoder, 60).expect("#60 warms the axis entry");
+        let warm = resolve(&mut decoder, 70);
+        assert!(matches!(warm, Err(PlacementError::Unsupported { at: 30, .. })), "warm: {warm:?}");
+    }
+
+    #[test]
+    fn a_grid_axis_is_not_answered_from_the_memo() {
+        let mut decoder = fresh();
+        resolve(&mut decoder, 60).expect("#60 warms the axis entry");
+        let axis = resolve(&mut decoder, 30);
+        assert!(matches!(axis, Err(PlacementError::Unsupported { at: 30, .. })), "{axis:?}");
+    }
+
+    #[test]
+    fn a_placement_named_as_an_axis_keeps_its_own_world() {
+        let mut decoder = fresh();
+        assert!(resolve(&mut decoder, 80).is_err(), "#81 names a placement as an axis");
+        let m = resolve(&mut decoder, 20).expect("#20");
+        assert_eq!(translation(&m), Point3::new(10.0, 0.0, 0.0), "#20's memo entry was overwritten");
+        assert_eq!(m, resolve(&mut fresh(), 20).expect("#20 cold"));
+    }
+
+    #[test]
+    fn a_wrong_type_location_is_unsupported_not_missing() {
+        let got = resolve(&mut fresh(), 91);
+        assert!(
+            matches!(got, Err(PlacementError::Unsupported { at: 90, found: IfcType::IfcDirection })),
+            "{got:?}"
+        );
+    }
+}
+
+mod issue_14048_overflow_tests {
+    use super::*;
+
+    // P runs (-1e200,0)->(1e200,0): finite, but its squared length overflows.
+    // R runs (-1e308,0)->(1e308,0): its chord itself overflows. Q is x = 0.
+    const CONTENT: &str = r#"ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('','',(''),(''),'','','');
+FILE_SCHEMA(('IFC4X3_ADD2'));
+ENDSEC;
+DATA;
+#1=IFCCARTESIANPOINT((-1.E200,0.));
+#2=IFCCARTESIANPOINT((1.E200,0.));
+#3=IFCPOLYLINE((#1,#2));
+#4=IFCGRIDAXIS('P',#3,.T.);
+#5=IFCCARTESIANPOINT((0.,-1.));
+#6=IFCCARTESIANPOINT((0.,1.));
+#7=IFCPOLYLINE((#5,#6));
+#8=IFCGRIDAXIS('Q',#7,.T.);
+#9=IFCVIRTUALGRIDINTERSECTION((#4,#8),(5.,0.,0.));
+#10=IFCGRIDPLACEMENT($,#9,$);
+#11=IFCCARTESIANPOINT((-1.E308,0.));
+#12=IFCCARTESIANPOINT((1.E308,0.));
+#13=IFCPOLYLINE((#11,#12));
+#14=IFCGRIDAXIS('R',#13,.T.);
+#15=IFCVIRTUALGRIDINTERSECTION((#14,#8),(5.,0.,0.));
+#16=IFCGRIDPLACEMENT($,#15,$);
+#21=IFCCARTESIANPOINT((0.,0.));
+#22=IFCCARTESIANPOINT((2.E200,0.));
+#23=IFCPOLYLINE((#21,#22));
+#24=IFCGRIDAXIS('A',#23,.T.);
+#25=IFCCARTESIANPOINT((0.,-1.E-12));
+#26=IFCCARTESIANPOINT((1.,0.));
+#27=IFCPOLYLINE((#25,#26));
+#28=IFCGRIDAXIS('B',#27,.T.);
+#29=IFCVIRTUALGRIDINTERSECTION((#24,#28),(0.,0.,0.));
+#30=IFCGRIDPLACEMENT($,#29,$);
+ENDSEC;
+END-ISO-10303-21;
+"#;
+
+    fn resolve(id: u32) -> PlacementResult<Matrix4<f64>> {
+        let mut decoder = EntityDecoder::with_index(CONTENT, build_entity_index(CONTENT));
+        let placement = decoder.decode_by_id(id).unwrap_or_else(|e| panic!("decode #{id}: {e:?}"));
+        resolve_chain(&placement, &mut decoder)
+    }
+
+    #[test]
+    fn a_long_axis_keeps_its_offset() {
+        // P's left normal is +Y, so the 5-unit offset lifts the intersection to
+        // y = 5. With |dir| overflowing, the normal was (0,0) and it was dropped.
+        let m = resolve(10).expect("#10");
+        assert_eq!(Point3::new(m[(0, 3)], m[(1, 3)], m[(2, 3)]), Point3::new(0.0, 5.0, 0.0));
+    }
+
+    #[test]
+    fn a_long_axis_keeps_a_shallow_crossing_at_its_authored_scale() {
+        // #14114 review: A = (0,0)->(2e200,0), B rises 1e-12 over 1 to meet it
+        // at (1,0). The authored chords cross by ~2e188, far above the 1e-9
+        // parallel cutoff; deciding on A's rescaled chord would give 1e-12 and
+        // refuse this well-defined intersection as parallel.
+        let m = resolve(30).expect("#30");
+        let origin = Point3::new(m[(0, 3)], m[(1, 3)], m[(2, 3)]);
+        assert!((origin - Point3::new(1.0, 0.0, 0.0)).norm() < 1e-9, "origin={origin:?}");
+    }
+
+    #[test]
+    fn an_overflowing_chord_is_refused_not_a_nan_frame() {
+        let got = resolve(16);
+        assert!(
+            matches!(got, Err(PlacementError::Missing { at: 16, .. })),
+            "{got:?}"
+        );
+    }
+}

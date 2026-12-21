@@ -92,6 +92,13 @@ fn hand_areas_are_real_rows_matched_by_repo_suffix() {
     assert!((area - 62.3265783).abs() < 1e-6);
     assert!(table.get("/work/tests/models/ara3d/dental_clinic.ifc", 1).is_none());
     assert!(table.get("/work/tests/models/ara3d/other.ifc", 1757).is_none());
+    // #14048: a row matches whole path components, never a longer component's tail.
+    assert!(table.get("/work/my-tests/models/ara3d/dental_clinic.ifc", 1757).is_none());
+    assert!(table.get("tests/models/ara3d/dental_clinic.ifc", 1757).is_some());
+    // #14048: every lexical spelling of the same file reaches its row.
+    for spelling in ["tests/models/./ara3d/dental_clinic.ifc", "tests/models//ara3d/dental_clinic.ifc", "/work/tests/models/x/../ara3d/dental_clinic.ifc"] {
+        assert!(table.get(spelling, 1757).is_some(), "{spelling}");
+    }
     for text in ["{", r#"{"elsewhere/a.ifc":{"1":{"area":1,"derivation":"x"}}}"#,
         r#"{"tests/models/a.ifc":{"1":{"area":-1,"derivation":"x"}}}"#,
         r#"{"tests/models/a.ifc":{"1":{"area":1,"derivation":" "}}}"#,

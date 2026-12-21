@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "mesh_census read --no-voids only before --ids, so the other order opened a file named --no-voids. (#14048)",
+  "key": "rust/processing/examples/mesh_census/cli.rs",
+  "mutation": "tests/evidence/b229-mesh-census-flag-order/behaviour.oracle.patch",
+  "test": "rust/processing/tests/mesh_census_cli.rs"
+}

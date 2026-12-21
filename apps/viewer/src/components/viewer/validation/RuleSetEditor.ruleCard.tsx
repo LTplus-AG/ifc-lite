@@ -13,6 +13,7 @@
 
 import { useState } from 'react';
 import { ArrowUp, ArrowDown, ChevronDown, Trash2 } from 'lucide-react';
+import { PlainButton } from '@/components/ui/plain-button';
 import { Button } from '@/components/ui/button';
 import { IconButton } from '@/components/ui/icon-button';
 import { Input } from '@/components/ui/input';
@@ -94,14 +95,14 @@ export function RuleCard({ rule, onChange, onRemove, models, schemaVersion, reor
           value={rule.severity ?? 'error'}
           onChange={(severity) => onChange({ ...rule, severity: severity === 'error' ? undefined : severity })}
         />
-        <button
-          type="button"
+        <IconButton
+          label={t('validationEditor.ruleCard.removeAriaLabel', { name: rule.name })}
+          size="icon-2xs"
           onClick={onRemove}
-          aria-label={t('validationEditor.ruleCard.removeAriaLabel', { name: rule.name })}
-          className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-destructive"
+          className="text-muted-foreground hover:text-destructive"
         >
-          <Trash2 className="h-4 w-4" />
-        </button>
+          <Trash2 />
+        </IconButton>
       </div>
 
       <section className="flex flex-col gap-1.5">
@@ -131,13 +132,12 @@ export function RuleCard({ rule, onChange, onRemove, models, schemaVersion, reor
 
       <Collapsible open={advancedOpen} onOpenChange={setAdvancedOpen}>
         <CollapsibleTrigger asChild>
-          <button
-            type="button"
+          <PlainButton
             className="flex items-center gap-1 text-2xs font-medium text-muted-foreground hover:text-foreground"
           >
             <ChevronDown className={`h-3 w-3 transition-transform ${advancedOpen ? 'rotate-180' : ''}`} />
             {t('validationEditor.ruleCard.advanced')}
-          </button>
+          </PlainButton>
         </CollapsibleTrigger>
         <CollapsibleContent className="flex flex-col gap-2 pt-2">
           <label className="flex items-center gap-2 text-xs">

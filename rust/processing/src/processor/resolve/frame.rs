@@ -31,7 +31,7 @@ pub(super) fn placement_phase(
     router.set_tessellation_quality(req.quality);
     let mut placement = |pos: Option<(usize, usize)>| -> Option<Vec<f64>> {
         pos.and_then(|(start, end)| {
-            let entity = s.decoder.decode_at(start, end).ok()?;
+            let entity = s.decoder.decode_at_uncached(start, end).ok()?;
             let matrix = router
                 .resolve_scaled_placement(&entity, &mut s.decoder)
                 .ok()?;

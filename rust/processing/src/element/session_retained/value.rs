@@ -2,6 +2,9 @@
 //! Sealed construction and physical-copy receipts, independent of source handles.
 use super::*;
 use super::runtime::NumericalReceipt;
+/// Operations the worker realizes per product, Booleans and affine copies alike
+/// (geometry-runtime `MAX_OPERATIONS`): the deepest real host spine.
+const MAX_SPINE: usize = 128;
 pub(super) struct RuntimeRealization<R: NumericalReceipt> {
     pub(super) kind: R,
     // Sealed by the immutable issued packet at execution, independent of equal
@@ -18,39 +21,37 @@ pub(super) struct RuntimeRealization<R: NumericalReceipt> {
     pub(super) _inputs: [Option<Arc<Self>>; 2],
 }
 impl<R: NumericalReceipt> RuntimeRealization<R> {
+    /// The host spine from this node: the node, then each left input in turn.
+    /// Real lineage holds at most [`MAX_SPINE`] operations above its construction
+    /// leaf, and that leaf never qualifies a clip, so this many nodes cover it.
+    pub(super) fn host_spine(&self) -> impl Iterator<Item = &Self> {
+        std::iter::successors(Some(self), |node| node._inputs[0].as_deref()).take(MAX_SPINE)
+    }
+    /// Whether this is an authored construction of a prism with `role`.
+    pub(super) fn is_prism(&self, role: ifc_lite_geometry::document::PrismRole) -> bool {
+        matches!(self.kind.evidence(), super::runtime::ReceiptEvidence::Construction(c)
+            if matches!(c.request().recipe(), RetainedRecipe::Prism(p) if p.role == role))
+    }
     /// Follow only the host spine. A clipped opening/cutter does not qualify
     /// its host, and an unknown Union/Intersection does not qualify its branches.
     /// An M4 LayerRegion intersection preserves only its left host's lineage.
     pub(super) fn halfspace_clipped(&self) -> bool {
         use super::runtime::ReceiptEvidence;
         use ifc_lite_geometry::{BoolOp, document::PrismRole};
-        let mut current = self;
-        // Real runtime lineage is capped at 128 operations on both targets.
-        for _ in 0..=128 {
-            match current.kind.evidence() {
+        let right_is = |node: &Self, role| node._inputs[1].as_deref().is_some_and(|right| right.is_prism(role));
+        for node in self.host_spine() {
+            match node.kind.evidence() {
                 ReceiptEvidence::Boolean { operation: BoolOp::Difference, .. } => {
-                    if let Some(right) = current._inputs[1].as_deref() {
-                        if let ReceiptEvidence::Construction(completion) = right.kind.evidence() {
-                            if matches!(completion.request().recipe(), RetainedRecipe::Prism(p) if p.role == PrismRole::HalfSpace) {
-                                return true;
-                            }
-                        }
-                    }
+                    if right_is(node, PrismRole::HalfSpace) { return true; }
                 }
+                // #7955 M4/M5: this derived cutter is sealed by the band
+                // plan; arbitrary authored intersections still stop here.
                 ReceiptEvidence::Boolean { operation: BoolOp::Intersection, .. } => {
-                    // #7955 M4/M5: this derived cutter is sealed by the band
-                    // plan; arbitrary authored intersections still stop here.
-                    let Some(right) = current._inputs[1].as_deref() else { return false; };
-                    if !matches!(right.kind.evidence(), ReceiptEvidence::Construction(c)
-                        if matches!(c.request().recipe(), RetainedRecipe::Prism(p) if p.role == PrismRole::LayerRegion)) {
-                        return false;
-                    }
+                    if !right_is(node, PrismRole::LayerRegion) { return false; }
                 }
                 ReceiptEvidence::Affine { .. } => {}
                 _ => return false,
             }
-            let Some(left) = current._inputs[0].as_deref() else { return false; };
-            current = left;
         }
         false
     }

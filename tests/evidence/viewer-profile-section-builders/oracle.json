@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Remove Number.isFinite(value) from pickFinite in build-profile-section.ts so NaN/Infinity dimensions overwrite section defaults, failing build-profile-section.test.ts.",
-  "key": "apps/viewer/src/lib/profile-section/build-profile-section.ts",
-  "mutation": "tests/evidence/viewer-profile-section-builders/finite-guard.oracle.patch",
-  "test": "apps/viewer/src/lib/profile-section/build-profile-section.test.ts"
-}

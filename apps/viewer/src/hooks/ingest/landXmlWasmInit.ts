@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import init, { IfcAPI } from '@ifc-lite/wasm';
-import { ensureWasmExtras } from '@ifc-lite/geometry';
+import { ensureWasmExtras, freeWasmInstanceQuietly } from '@ifc-lite/geometry';
 
 function isCreateRequire(value: unknown): value is (url: string) => { resolve(specifier: string): string } {
   return typeof value === 'function';
@@ -44,5 +44,5 @@ export async function withLandXmlWasmApi<T>(fn: (api: IfcAPI) => T | Promise<T>)
   await initLandXmlWasm();
   const api = new IfcAPI();
   try { return await fn(api); }
-  finally { api.free(); }
+  finally { freeWasmInstanceQuietly(api); }
 }

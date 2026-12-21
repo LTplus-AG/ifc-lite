@@ -238,6 +238,9 @@ pub(crate) fn ransac(
     let mut rng = Rng(0x6870 ^ u64::from(members[0]));
     let stride = members.len().div_ceil(c.sample);
     let sample: Vec<u32> = members.iter().copied().step_by(stride).collect();
+    // A voxel without a normal (plane borders reach ring groups and pools)
+    // is judged on its distance alone, as `refine` judges it.
+    let normal_of = |k: u32| normals.valid(k).then(|| normals.normal[k as usize]);
     let mut best: Option<(Cylinder, usize)> = None;
     for _ in 0..c.draws {
         let (i, j) = (members[rng.below(members.len())] as usize, members[rng.below(members.len())] as usize);
@@ -247,7 +250,7 @@ pub(crate) fn ransac(
         if candidate.radius < min_radius || candidate.radius > c.max_radius {
             continue;
         }
-        let score = sample.iter().filter(|&&k| candidate.fits(voxels.means[k as usize], Some(normals.normal[k as usize]), tolerance)).count();
+        let score = sample.iter().filter(|&&k| candidate.fits(voxels.means[k as usize], normal_of(k), tolerance)).count();
         if best.is_none_or(|(_, s)| score > s) {
             best = Some((candidate, score));
         }

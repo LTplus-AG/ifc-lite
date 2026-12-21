@@ -2,17 +2,64 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! Deseaming a cutter mesh authored as two (or more) extrusions glued
-//! cap-to-cap. Split out of `synthesis.rs` to keep that module under its
-//! line budget: #4119's triangle-vs-vertex-count classification fix added
-//! comments that pushed `synthesis.rs` over its 955-line allowlist budget.
-//! `remove_internal_membrane` was already self-contained (`Mesh`/`Vector3`
-//! only, no other state from `synthesis.rs`), so it moves verbatim rather
-//! than being rewritten.
+//! Remove the overlapping interior caps of extrusions joined end to end.
 
 use super::super::{GeometryRouter, NORMALIZE_EPSILON};
 use crate::math::aabb::Aabb3;
 use crate::{Mesh, Vector3};
+use rustc_hash::FxHashMap;
+
+fn penetration_axis(opening_mesh: &Mesh, axis_dir: Vector3<f64>) -> Vector3<f64> {
+    // Penetration axis: the cutter's cylinder/extrusion axis, along which the
+    // two glued solids stack and their shared seam caps lie. Prefer the
+    // supplied depth direction; fall back to the cutter's longest bbox axis.
+    let mut d = axis_dir;
+    if d.norm() < NORMALIZE_EPSILON {
+        let bounds = Aabb3::from_f32_positions(&opening_mesh.positions);
+        let (lo, hi) = (bounds.min, bounds.max);
+        let ext = [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]];
+        // A non-finite extent still has a total order. As in max_by,
+        // the last axis wins an exact tie.
+        let la = (1..3).fold(0, |best, i| {
+            if ext[i].total_cmp(&ext[best]).is_lt() {
+                best
+            } else {
+                i
+            }
+        });
+        d = Vector3::new(
+            if la == 0 { 1.0 } else { 0.0 },
+            if la == 1 { 1.0 } else { 0.0 },
+            if la == 2 { 1.0 } else { 0.0 },
+        );
+    }
+    d /= d.norm();
+    d
+}
+
+type Footprint = [f64; 4];
+type CapFootprints = FxHashMap<i64, [Option<Footprint>; 2]>;
+
+fn shared_regions(buckets: CapFootprints) -> FxHashMap<i64, Footprint> {
+    // A bucket is a glued membrane where its +face and −face footprints overlap
+    // laterally; the membrane region is that lateral intersection.
+    let mut membrane_region = FxHashMap::default();
+    for (bk, dirs) in buckets {
+        if let (Some(neg), Some(pos)) = (dirs[0], dirs[1]) {
+            let iu0 = neg[0].max(pos[0]);
+            let iu1 = neg[1].min(pos[1]);
+            let iv0 = neg[2].max(pos[2]);
+            let iv1 = neg[3].min(pos[3]);
+            // Require a non-degenerate overlap so caps merely touching at an
+            // edge/corner (a real internal partition, not a coincident disk)
+            // are not welded.
+            if iu1 - iu0 > 1.0e-3 && iv1 - iv0 > 1.0e-3 {
+                membrane_region.insert(bk, [iu0, iu1, iv0, iv1]);
+            }
+        }
+    }
+    membrane_region
+}
 
 impl GeometryRouter {
     /// Remove the INTERNAL MEMBRANE left when an opening is authored as two (or
@@ -51,26 +98,7 @@ impl GeometryRouter {
                 opening_mesh.positions[i * 3 + 2] as f64,
             ]
         };
-        // Penetration axis: the cutter's cylinder/extrusion axis, along which the
-        // two glued solids stack and their shared seam caps lie. Prefer the
-        // supplied depth direction; fall back to the cutter's longest bbox axis.
-        let mut d = axis_dir;
-        if d.norm() < NORMALIZE_EPSILON {
-            let bounds = Aabb3::from_f32_positions(&opening_mesh.positions);
-            let (lo, hi) = (bounds.min, bounds.max);
-            let ext = [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]];
-            // Use a total order: non-finite file coords (e.g. `1.E999` → +inf,
-            // whose `inf - inf` extent is NaN) would make `partial_cmp` return
-            // `None` and panic the `.unwrap()`. `f64::total_cmp` (the idiom used
-            // for the sorts in voids/mod.rs) is NaN-safe and deterministic.
-            let la = (0..3).max_by(|&i, &j| ext[i].total_cmp(&ext[j])).unwrap();
-            d = Vector3::new(
-                if la == 0 { 1.0 } else { 0.0 },
-                if la == 1 { 1.0 } else { 0.0 },
-                if la == 2 { 1.0 } else { 0.0 },
-            );
-        }
-        d /= d.norm();
+        let d = penetration_axis(opening_mesh, axis_dir);
 
         // Cutter span along the axis — its extreme ends are the TRUE outer caps,
         // which must be kept.
@@ -120,8 +148,7 @@ impl GeometryRouter {
                 b[3] = b[3].max(lv);
             }
         };
-        let mut buckets: std::collections::HashMap<i64, [Option<[f64; 4]>; 2]> =
-            std::collections::HashMap::new();
+        let mut buckets = CapFootprints::default();
         // Per cap triangle: (bucket, lateral_u, lateral_v); non-caps use i64::MIN.
         let mut cap_tris: Vec<(i64, f64, f64)> = Vec::with_capacity(tri_count);
         for t in 0..tri_count {
@@ -161,24 +188,7 @@ impl GeometryRouter {
                 bbox_union(&mut e[(align > 0.0) as usize], lu, lv);
             }
         }
-        // A bucket is a glued membrane where its +face and −face footprints overlap
-        // laterally; the membrane region is that lateral intersection.
-        let mut membrane_region: std::collections::HashMap<i64, [f64; 4]> =
-            std::collections::HashMap::new();
-        for (&bk, dirs) in &buckets {
-            if let (Some(neg), Some(pos)) = (dirs[0], dirs[1]) {
-                let iu0 = neg[0].max(pos[0]);
-                let iu1 = neg[1].min(pos[1]);
-                let iv0 = neg[2].max(pos[2]);
-                let iv1 = neg[3].min(pos[3]);
-                // Require a non-degenerate overlap so caps merely touching at an
-                // edge/corner (a real internal partition, not a coincident disk)
-                // are not welded.
-                if iu1 - iu0 > 1.0e-3 && iv1 - iv0 > 1.0e-3 {
-                    membrane_region.insert(bk, [iu0, iu1, iv0, iv1]);
-                }
-            }
-        }
+        let membrane_region = shared_regions(buckets);
         if membrane_region.is_empty() {
             return opening_mesh.clone();
         }

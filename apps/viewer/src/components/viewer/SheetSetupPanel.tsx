@@ -14,7 +14,7 @@
  */
 
 import React, { useCallback, useState, useMemo } from 'react';
-import { ChevronDown, ChevronRight, Ruler } from 'lucide-react';
+import { Ruler } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
@@ -28,7 +28,6 @@ import {
 import {
   Collapsible,
   CollapsibleContent,
-  CollapsibleTrigger,
 } from '@/components/ui/collapsible';
 import { useViewerStore } from '@/store';
 import { useTranslation, type TranslationKey } from '@/i18n';
@@ -44,6 +43,7 @@ import {
   SheetTemplatesSection,
   SheetTitleBlockSection,
 } from './SheetSetupSections';
+import { CollapsibleSectionHeader } from './CollapsibleSectionHeader';
 
 interface SheetSetupPanelProps {
   onOpenTitleBlockEditor?: () => void;
@@ -157,16 +157,7 @@ export function SheetSetupPanel({ onOpenTitleBlockEditor }: SheetSetupPanelProps
           <>
             {/* Paper Size Section */}
             <Collapsible open={paperSizeOpen} onOpenChange={setPaperSizeOpen}>
-              <CollapsibleTrigger asChild>
-                <button className="w-full flex items-center justify-between px-4 py-2 hover:bg-muted/50 transition-colors border-b">
-                  <span className="text-sm font-medium">{t('sheetsPdf.sheetSetup.paperSizeHeading')}</span>
-                  {paperSizeOpen ? (
-                    <ChevronDown className="h-4 w-4 text-muted-foreground" />
-                  ) : (
-                    <ChevronRight className="h-4 w-4 text-muted-foreground" />
-                  )}
-                </button>
-              </CollapsibleTrigger>
+              <CollapsibleSectionHeader className="border-b" title={t('sheetsPdf.sheetSetup.paperSizeHeading')} />
               <CollapsibleContent>
                 <div className="px-4 py-3 space-y-3">
                   <Select value={currentPaperId} onValueChange={handlePaperSizeChange}>
@@ -203,16 +194,7 @@ export function SheetSetupPanel({ onOpenTitleBlockEditor }: SheetSetupPanelProps
 
             {/* Frame Section */}
             <Collapsible open={frameOpen} onOpenChange={setFrameOpen}>
-              <CollapsibleTrigger asChild>
-                <button className="w-full flex items-center justify-between px-4 py-2 hover:bg-muted/50 transition-colors border-b">
-                  <span className="text-sm font-medium">{t('sheetsPdf.sheetSetup.frameStyleHeading')}</span>
-                  {frameOpen ? (
-                    <ChevronDown className="h-4 w-4 text-muted-foreground" />
-                  ) : (
-                    <ChevronRight className="h-4 w-4 text-muted-foreground" />
-                  )}
-                </button>
-              </CollapsibleTrigger>
+              <CollapsibleSectionHeader className="border-b" title={t('sheetsPdf.sheetSetup.frameStyleHeading')} />
               <CollapsibleContent>
                 <div className="px-4 py-3 space-y-3">
                   <Select
@@ -242,19 +224,7 @@ export function SheetSetupPanel({ onOpenTitleBlockEditor }: SheetSetupPanelProps
 
             {/* Scale Section */}
             <Collapsible open={scaleOpen} onOpenChange={setScaleOpen}>
-              <CollapsibleTrigger asChild>
-                <button className="w-full flex items-center justify-between px-4 py-2 hover:bg-muted/50 transition-colors border-b">
-                  <div className="flex items-center gap-2">
-                    <Ruler className="h-4 w-4 text-muted-foreground" />
-                    <span className="text-sm font-medium">{t('sheetsPdf.sheetSetup.drawingScaleHeading')}</span>
-                  </div>
-                  {scaleOpen ? (
-                    <ChevronDown className="h-4 w-4 text-muted-foreground" />
-                  ) : (
-                    <ChevronRight className="h-4 w-4 text-muted-foreground" />
-                  )}
-                </button>
-              </CollapsibleTrigger>
+              <CollapsibleSectionHeader className="border-b" icon={Ruler} title={t('sheetsPdf.sheetSetup.drawingScaleHeading')} />
               <CollapsibleContent>
                 <div className="px-4 py-3 space-y-3">
                   <Select

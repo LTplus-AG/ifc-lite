@@ -47,9 +47,17 @@ panel under **LandXML Source**, but the viewer does not draw them:
   design profile as `IfcAlignmentVertical`)
 - COGO points, monuments, parcels and plan features
 - pipe networks, structures and pipes
+- a surface with more than one `Definition` (the schema allows up to three). It is reported as
+  unsupported with a warning, keeps the first `Definition`'s attributes and every TIN
+  definition's points and faces, and the file's other surfaces still render
 
 This is deliberate. A preserved record is honest about what the file said; a fabricated one is
 not. Alignments can be probed numerically (station, offset, elevation) without being drawn.
+
+A cross-section record that cannot say what it describes refuses the whole file: a
+`CrossSectSurf` whose `name` is missing or blank, or a `CrossSectPnt` with neither coordinates
+nor a non-blank `pntRef`. `CrossSectPnt` text is split on XML whitespace only, so text such as a
+lone `&#xA0;` is refused as a non-numeric coordinate rather than read as "no coordinates".
 
 ## Units are required for anything renderable
 
@@ -77,6 +85,15 @@ because drawing it to scale is precisely what cannot be done without one.
     Some exporters emit no `<Units>` element at all, which makes their output invalid against the
     LandXML 1.2 schema. The unit is never guessed from coordinate magnitude. If you control the
     exporter, emitting `<Units>` is the fix.
+
+## Resolving plan references in Rust
+
+Use `LandXmlPlanResolver::for_document(&plan)` to share the same work limit as
+the streaming and WebAssembly adapters. Reuse the resolver across lookups so
+that aliases are cached. With a custom limit (`LandXmlPlanResolver::new`),
+allow one work unit per COGO point to rebuild the index after deserialization
+or point replacement, plus the cost of following the references. A failed
+rebuild leaves the index empty. Parcel topology has its own per-parcel limit.
 
 ## Coordinate order
 

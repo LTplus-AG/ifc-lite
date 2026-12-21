@@ -98,7 +98,7 @@ pub(super) fn model(records: &[Record<'_>], context: u32, decoder: &mut EntityDe
         let kind = &record.kind;
         // Alignments, annotations and linear placements are ordinary products
         // and placements here: every product gets a fresh root frame (#7359).
-        if kind.is_subtype_of(IfcType::IfcStructuralItem) || kind.is_subtype_of(IfcType::IfcConnectionGeometry)
+        if structural(kind) || kind.is_subtype_of(IfcType::IfcConnectionGeometry)
             || matches!(kind, IfcType::IfcShapeAspect | IfcType::IfcRelVoidsElement | IfcType::IfcRelFillsElement |
                 IfcType::IfcGrid | IfcType::IfcGridPlacement) {
             return Err(format!("{} #{} has coordinate consumers not supported by body normalization", kind.name(), record.id));
@@ -164,6 +164,11 @@ pub(super) fn model(records: &[Record<'_>], context: u32, decoder: &mut EntityDe
         if node.ifc_type != IfcType::IfcRepresentationMap {
             return Err(format!("type RepresentationMaps entry #{map} is not an IfcRepresentationMap"));
         }
+        // The planner copies the authored MappingOrigin into the scaled inner map.
+        let origin = required(&node, slot::IfcRepresentationMap::MAPPING_ORIGIN, decoder)?;
+        if !matches!(origin.ifc_type, IfcType::IfcAxis2Placement3D | IfcType::IfcAxis2Placement2D) {
+            return Err(format!("type map #{map} MappingOrigin is not an IfcAxis2Placement"));
+        }
         roots.insert(node.ref_at(slot::IfcRepresentationMap::MAPPED_REPRESENTATION).ok_or("type map has no MappedRepresentation")?);
     }
     // A type map is reached through its new type-level wrapper and then
@@ -173,6 +178,22 @@ pub(super) fn model(records: &[Record<'_>], context: u32, decoder: &mut EntityDe
         return Err(format!("uninstantiated type map #{map} is nested in other uninstantiated type geometry"));
     }
     Ok(type_maps.into_iter().collect())
+}
+
+/// Structural analysis frames (items, activities, analysis models) carry
+/// global or shared coordinates a placement or body edit does not own.
+pub(super) fn structural(kind: &IfcType) -> bool {
+    [IfcType::IfcStructuralItem, IfcType::IfcStructuralActivity, IfcType::IfcStructuralAnalysisModel]
+        .into_iter().any(|class| kind.is_subtype_of(class))
+}
+
+/// The project's declared contexts, which must include the map SourceCRS.
+pub(super) fn project_contexts(project: u32, context: u32, decoder: &mut EntityDecoder) -> Result<HashSet<u32>, String> {
+    let project = decoder.decode_by_id(project).map_err(|error| error.to_string())?;
+    let declared: HashSet<_> = project.ref_list_at(slot::IfcProject::REPRESENTATION_CONTEXTS)
+        .ok_or("Project RepresentationContexts is invalid")?.into_iter().collect();
+    if !declared.contains(&context) { return Err("map SourceCRS is outside the project contexts".into()); }
+    Ok(declared)
 }
 
 /// Pure reachable-ID set: memoization is global, unlike mesh accumulation.

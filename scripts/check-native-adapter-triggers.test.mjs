@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -10,6 +11,7 @@ import test from 'node:test';
 import { audit, corpusJobProblems, crateClosure, eventPaths, jobBlock, pathDeps, workspaceDeps } from './check-native-adapter-triggers.mjs';
 import { parse as parseYaml } from 'yaml';
 import { permissionBlocks, scan } from './lib/workflow-permissions.mjs';
+import { decideBatch, scriptImports } from './lib/native-adapter-batch.mjs';
 import { SPLIT_LANE_JOBS } from './lib/native-adapter-split.mjs';
 
 const REPO = join(import.meta.dirname, '..');
@@ -284,6 +286,124 @@ test('an unreadable matrix reports the real cause once, without a size-0 remedy'
 });
 
 // ------------------------------------------------------------ merge-queue batches
+
+// #14087: exercise real commit graphs with an explicit event, independent of the CI runner.
+const queue = { eventName: 'push', ref: 'refs/heads/queue/main/b-1161' };
+const cli = 'scripts/check-native-adapter-triggers.mjs';
+// One excluded and one retained glob. Leave the decision script outside both
+// to exercise its independent guard. The CLI fixture uses the real workflow.
+const paths = ['package.json', 'rust/geometry/**'];
+const decider = scriptImports(REPO, [cli]).add(WORKFLOW);
+const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: 'pipe' }).trim();
+
+function batchRepo(context) {
+  const dir = mkdtempSync(join(tmpdir(), 'native-adapter-batch-'));
+  context.after(() => rmSync(dir, { recursive: true, force: true }));
+  const root = join(dir, 'source');
+  git(dir, 'init', '-q', '-b', 'main', root);
+  git(root, 'config', 'user.name', 'Test');
+  git(root, 'config', 'user.email', 'test@example.org');
+  git(root, 'config', 'commit.gpgsign', 'false');
+  function commit(...files) {
+    for (const file of files) {
+      mkdirSync(join(root, dirname(file)), { recursive: true });
+      writeFileSync(join(root, file), file);
+    }
+    git(root, 'add', '-A');
+    git(root, 'commit', '-qm', 'batch fixture', '--allow-empty');
+  }
+  mkdirSync(join(root, dirname(WORKFLOW)), { recursive: true });
+  cpSync(join(REPO, WORKFLOW), join(root, WORKFLOW));
+  commit();
+  git(root, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  git(root, 'checkout', '-qb', 'queue/main/b-1161');
+  return { root, commit, decide: (options = queue) => decideBatch(root, paths, decider, options) };
+}
+
+test('a linear queue push skips a Version Packages batch', (context) => {
+  const { commit, decide } = batchRepo(context);
+  commit('package.json', 'CHANGELOG.md', '.changeset/release.md');
+  assert.equal(decide().run, false);
+});
+
+test('a stacked queue push skips viewer and script test changes together', (context) => {
+  const { commit, decide } = batchRepo(context);
+  commit('apps/viewer/src/viewer.ts');
+  commit('scripts/example.test.mjs');
+  const result = decide();
+  assert.equal(result.run, false);
+  assert.match(result.reason, /2 changed file/);
+});
+
+test('a geometry change in the first stacked entry still runs under a viewer-only tip', (context) => {
+  const { commit, decide } = batchRepo(context);
+  commit('rust/geometry/src/foo.rs');
+  commit('apps/viewer/src/viewer.ts');
+  const result = decide();
+  assert.equal(result.run, true);
+  assert.match(result.reason, /rust\/geometry\/src\/foo.rs/);
+});
+
+test('a linear queue push editing the decision itself runs even before glob matching', (context) => {
+  const { commit, decide } = batchRepo(context);
+  commit('scripts/lib/native-adapter-batch.mjs');
+  const result = decide();
+  assert.equal(result.run, true);
+  assert.match(result.reason, /which this decision reads/);
+});
+
+test('only a push to the exact queue namespace may skip a one-parent commit', (context) => {
+  const { commit, decide } = batchRepo(context);
+  commit('README.md');
+  assert.equal(decide({ ...queue, ref: 'refs/heads/main' }).run, true);
+  assert.equal(decide({ ...queue, ref: 'refs/heads/queue-other/main' }).run, true);
+  assert.equal(decide({ ...queue, eventName: 'pull_request' }).run, true);
+  assert.equal(decide({}).run, true);
+});
+
+test('a missing queue base, HEAD as base and an empty batch all run', (context) => {
+  const { root, commit, decide } = batchRepo(context);
+  assert.equal(decide().run, true); // root commit
+  commit();
+  assert.equal(decide().run, true); // empty diff
+  commit('README.md');
+  git(root, 'update-ref', '-d', 'refs/remotes/origin/main');
+  assert.equal(decide().run, true);
+  assert.equal(decide({ ...queue, queueBaseRef: 'HEAD' }).run, true);
+  assert.equal(decide({ ...queue, queueBaseRef: 'main' }).run, false);
+});
+
+test('a two-parent PR merge still compares with its first parent without a queue base', (context) => {
+  const { root, commit, decide } = batchRepo(context);
+  commit('README.md');
+  git(root, 'checkout', '-q', 'main');
+  commit('rust/geometry/src/main-only.rs');
+  git(root, 'merge', '-q', '--no-ff', '-m', 'PR merge', 'queue/main/b-1161');
+  assert.equal(decide({ eventName: 'pull_request' }).run, false);
+});
+
+test('--batch-decide deepens a depth-two queue checkout against advancing main and rejects stale refs on fetch failure', (context) => {
+  const { root, commit } = batchRepo(context);
+  commit('apps/viewer/src/viewer.ts');
+  commit('scripts/example.test.mjs');
+  git(root, 'checkout', '-q', 'main');
+  commit('rust/geometry/src/main-only.rs');
+  const checkout = join(dirname(root), 'checkout');
+  git(root, 'clone', '-q', '--no-local', '--depth=2', '--branch', 'queue/main/b-1161', root, checkout);
+  assert.equal(git(checkout, 'rev-list', '--count', 'HEAD'), '2');
+  function runCli() {
+    const output = join(checkout, 'output');
+    writeFileSync(output, '');
+    execFileSync(process.execPath, [join(REPO, cli), '--batch-decide', '--root', checkout], {
+      env: { ...process.env, GITHUB_EVENT_NAME: queue.eventName, GITHUB_REF: queue.ref, GITHUB_OUTPUT: output },
+    });
+    return readFileSync(output, 'utf8').trim();
+  }
+  assert.equal(runCli(), 'native_adapter=false');
+  assert.equal(git(checkout, 'merge-base', 'origin/main', 'HEAD'), git(root, 'rev-parse', 'main^'));
+  git(checkout, 'remote', 'set-url', 'origin', join(root, 'missing'));
+  assert.equal(runCli(), 'native_adapter=true');
+});
 
 test('the copied tree audits clean, so each mutation below is the only failure source', (context) => {
   assert.deepEqual(audit(copyTree(context)), []);
@@ -634,6 +754,22 @@ test('browser-corpus still receives the engine and the CLI dist it downloads', (
     '      - name: Keep the built CLI for the browser corpus\n        if: inputs.corpus == true || github.event_name == \'schedule\'\n        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2\n',
   );
   assert.ok(audit(downloaded).some((f) => f.includes('na-viewer must upload cli-dist')));
+});
+
+test('na-cli-parity stages its own engine and CLI behind the no-rebuild guard, without needing na-viewer', (context) => {
+  const waits = copyTree(context);
+  inJob(waits, 'na-cli-parity', '    needs: [na-native, na-emscripten, na-wasm]\n', '    needs: [na-native, na-emscripten, na-wasm, na-viewer]\n');
+  assert.ok(audit(waits).some((f) => f.includes('split job na-cli-parity must need exactly [na-native, na-emscripten, na-wasm]')));
+  const noStage = copyTree(context);
+  inJob(noStage, 'na-cli-parity', '          pnpm build --filter=@ifc-lite/cli\n', '');
+  assert.ok(audit(noStage).some((f) => f.includes('na-cli-parity must stage its retained engine')));
+  const unjudged = copyTree(context);
+  inJob(unjudged, 'na-cli-parity', '        id: cli-stage\n        continue-on-error: true\n', '        continue-on-error: true\n');
+  assert.ok(audit(unjudged).some((f) => f.includes('na-cli-parity must stage its retained engine')));
+  assert.ok(audit(unjudged).some((f) => f.includes('split job na-cli-parity must run lane step cli-stage with continue-on-error')));
+  const unguarded = copyTree(context);
+  inJob(unguarded, 'na-cli-parity', 'wasm-pack is on this runner', 'wasm-pack found');
+  assert.ok(audit(unguarded).some((f) => f.includes('na-cli-parity must refuse a wasm-pack runner before cli-stage')));
 });
 
 test('the judge step must carry NEEDS_JSON, if: always(), and no continue-on-error on that same step', (context) => {

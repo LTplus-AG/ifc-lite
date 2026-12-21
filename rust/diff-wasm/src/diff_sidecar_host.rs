@@ -2,6 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 //! Caught host observations. No sidecar fields, rules or canonicalization live here.
+pub(crate) use crate::diff_transport::is_array as array;
 use js_sys::{Array, Function};
 use wasm_bindgen::{closure::ScopedClosure, prelude::*};
 
@@ -14,7 +15,6 @@ let out;
 export function scTake() { const value = out; out = undefined; return value; }
 export function scGet(value, key) { out = value[key]; }
 export function scObject(value) { return typeof value === 'object' && value !== null; }
-export function scArray(value) { return Array.isArray(value); }
 export function scVisit(value, callback) { for (const item of value) if (!callback(item)) break; }
 export function scCall(value, name, args) { out = value[name](...args); }
 export function scContextCall(value, name, context, callback) { out = value[name](item => callback(context, item)); }
@@ -36,8 +36,6 @@ extern "C" {
     fn get_key_into(value: &JsValue, key: &JsValue) -> Result<(), JsValue>;
     #[wasm_bindgen(catch, js_name = scObject)]
     pub fn object(value: &JsValue) -> Result<bool, JsValue>;
-    #[wasm_bindgen(catch, js_name = scArray)]
-    pub fn array(value: &JsValue) -> Result<bool, JsValue>;
     #[wasm_bindgen(catch, js_name = scVisit)]
     fn host_visit(value: &JsValue, callback: &Function) -> Result<(), JsValue>;
     #[wasm_bindgen(catch, js_name = scCall)]
@@ -49,9 +47,9 @@ extern "C" {
     #[wasm_bindgen(catch, js_name = scText)]
     fn text_into(value: &JsValue) -> Result<(), JsValue>;
     #[wasm_bindgen(catch, js_name = scLess)]
-    fn less(a: &JsValue, b: &JsValue) -> Result<bool, JsValue>;
+    pub(crate) fn less(a: &JsValue, b: &JsValue) -> Result<bool, JsValue>;
     #[wasm_bindgen(catch, js_name = scGreater)]
-    fn greater(a: &JsValue, b: &JsValue) -> Result<bool, JsValue>;
+    pub(crate) fn greater(a: &JsValue, b: &JsValue) -> Result<bool, JsValue>;
     #[wasm_bindgen(catch, js_name = scGreaterEqual)]
     pub fn greater_equal(a: &JsValue, b: &JsValue) -> Result<bool, JsValue>;
     #[wasm_bindgen(catch, js_name = scFinite)]

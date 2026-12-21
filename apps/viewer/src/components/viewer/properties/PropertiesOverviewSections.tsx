@@ -8,6 +8,7 @@ import type { IfcDataStore, ProjectUnits } from '@ifc-lite/parser';
 import { CollapsibleContent } from '@/components/ui/collapsible';
 import { EmptyState } from '@/components/ui/empty-state';
 import type { EntityRef, FederatedModel } from '@/store/types';
+import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
 import { ZoneVolumeBreakdown } from '../ZoneVolumeBreakdown';
 import { ModelMetadataPanel } from './ModelMetadataPanel';
@@ -15,25 +16,29 @@ import { PersistentCollapsible } from './PersistentCollapsible';
 import { PropertySearchHighlight } from './PropertySearchHighlight';
 import { AttributeEditorField } from './AttributeEditorField';
 import { INSPECTOR_ROWS, INSPECTOR_SECTION, InspectorRow, InspectorSectionTrigger, isNumericDisplay } from './inspector-ui';
-import type { QuantitySet } from './encodingUtils';
 import type { useInheritedTypeQuantities } from './useInheritedTypeQuantities';
 import type { useCurrentProjectUnits } from './useCurrentProjectUnits';
 import type { SpatialContainmentStat, ZoneMembershipRow } from './useEntitySpatialAndCoords';
 
-/** Fallback panel when no single entity is selected: single-model metadata or empty state. */
+/** Fallback panel when a model or no single entity is selected: model metadata or empty state. */
 export function PropertiesEmptyOrModelView({
   models,
+  selectedModelId,
   ifcDataStore,
   geometryResult,
 }: {
   models: Map<string, FederatedModel>;
+  selectedModelId?: string | null;
   ifcDataStore: IfcDataStore | null | undefined;
   geometryResult: GeometryResult | null | undefined;
 }) {
   const { t } = useTranslation();
-  if (models.size === 1) {
-    const singleModel = models.values().next().value as FederatedModel;
-    return <ModelMetadataPanel model={singleModel} />;
+  const context = useViewerStore(s => s.siteContextModels);
+  const projects = [...models.values()].filter(model => models.size === 1 || !context.has(model.id));
+  const metadataModel = (selectedModelId ? models.get(selectedModelId) : undefined)
+    ?? (projects.length === 1 ? projects[0] : undefined);
+  if (metadataModel) {
+    return <ModelMetadataPanel key={metadataModel.id} model={metadataModel} />;
   }
   if (ifcDataStore && models.size === 0 && geometryResult) {
     const legacyModel: FederatedModel = {
@@ -49,7 +54,7 @@ export function PropertiesEmptyOrModelView({
       idOffset: 0,
       maxExpressId: (ifcDataStore as IfcDataStore).entityCount ?? 0,
     };
-    return <ModelMetadataPanel model={legacyModel} />;
+    return <ModelMetadataPanel key={legacyModel.id} model={legacyModel} />;
   }
   return (
     <div className="h-full flex flex-col border-l-2 border-border bg-muted">
@@ -75,7 +80,6 @@ export function PropertiesOverviewSections({
   foundAttributes,
   foundStructure,
   foundZones,
-  quantitiesWithInheritedType,
   inheritedTypeQuantities,
   quantityUnitContext,
   projectUnits,
@@ -88,7 +92,6 @@ export function PropertiesOverviewSections({
   foundAttributes: ReadonlyArray<{ name: string; value: string | number | boolean }>;
   foundStructure: ReadonlyArray<SpatialContainmentStat> | undefined;
   foundZones: ReadonlyArray<ZoneMembershipRow> | undefined;
-  quantitiesWithInheritedType: readonly QuantitySet[];
   inheritedTypeQuantities: ReturnType<typeof useInheritedTypeQuantities>;
   quantityUnitContext: ReturnType<typeof useCurrentProjectUnits>;
   projectUnits: ProjectUnits;
@@ -152,7 +155,7 @@ export function PropertiesOverviewSections({
                     <span className="truncate" title={item.value}><PropertySearchHighlight text={item.value} query={findQuery} /></span>
                   </div>
                   {item.straddles && selectedEntityId !== null && (
-                    <ZoneVolumeBreakdown zoneSet={item.zoneSet} globalId={selectedEntityId} quantitySets={quantitiesWithInheritedType} inheritedQuantityCoverage={inheritedTypeQuantities} quantityUnitCoverage={quantityUnitContext} projectUnits={projectUnits} unitDisplayOverrides={unitDisplayOverrides} />
+                    <ZoneVolumeBreakdown zoneSet={item.zoneSet} globalId={selectedEntityId} quantitySets={inheritedTypeQuantities.quantities} inheritedQuantityCoverage={inheritedTypeQuantities} quantityUnitCoverage={quantityUnitContext} projectUnits={projectUnits} unitDisplayOverrides={unitDisplayOverrides} />
                   )}
                 </div>
               ))}

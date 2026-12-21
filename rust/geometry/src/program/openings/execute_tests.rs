@@ -185,6 +185,16 @@ fn root_capped_failure_drains_on_unwind_and_resumes_the_original_payload() {
                     1,
                     "the real kernel recorded one failure"
                 );
+                // Every non-failure effect and a route fact the cut reached
+                // before unwinding: none may outlive the rejected geometry.
+                execution.record_rect_fast(&crate::rect_fast::RectFastStats {
+                    fired: 1,
+                    openings_cut: 1,
+                    ..Default::default()
+                });
+                execution.record_host_cut_effect(ID, 12, 40, 1, ((0., 0., 0.), (1., 1., 1.)));
+                execution.record_void_consumed_host(ID);
+                crate::telemetry_transaction::record(crate::telemetry_transaction::Event::ParametricCut);
                 // Unwind after real work, before the ordinary drain point.
                 std::panic::panic_any(Arc::clone(&payload));
             }))
@@ -198,13 +208,18 @@ fn root_capped_failure_drains_on_unwind_and_resumes_the_original_payload() {
         router.take_csg_failures().is_empty(),
         "owned evidence is not yet published"
     );
+    assert_eq!(telemetry.len(), 1, "the unwound cut reached one route fact");
     let outcome = NumericalOutcome {
         result,
         effects: execution.finish(),
         telemetry,
     };
-    let resumed = catch_unwind(AssertUnwindSafe(|| outcome.publish(&router)))
-        .expect_err("publication resumes the original panic");
+    // The transaction encloses the unwind, so a commit would be observed here.
+    let (resumed, committed) = crate::telemetry_transaction::capture(|| {
+        catch_unwind(AssertUnwindSafe(|| outcome.publish(&router)))
+    });
+    let resumed = resumed.expect_err("publication resumes the original panic");
+    assert_eq!(committed.len(), 0, "an unwound cut commits no route telemetry");
     let resumed = resumed
         .downcast::<Arc<String>>()
         .expect("the original payload type");
@@ -213,8 +228,14 @@ fn root_capped_failure_drains_on_unwind_and_resumes_the_original_payload() {
         "panic payload identity is preserved"
     );
     let diagnostic = assert_failure_once(&router);
-    assert_eq!(diagnostic.tris_after, None);
-    assert!(!router.host_consumed_by_void(ID));
+    assert_eq!(diagnostic.tris_after, None, "an unwound cut publishes no cut effect");
+    assert_eq!(diagnostic.rect_boxes_processed, 0);
+    assert!(!router.host_consumed_by_void(ID), "an unwound cut consumes no host");
+    assert_eq!(
+        router.take_rect_fast_stats(),
+        crate::rect_fast::RectFastStats::default(),
+        "an unwound cut publishes no rectangle counters"
+    );
 }
 
 /// A 10×10×1 slab with one exact parametric 2×2 through-box.

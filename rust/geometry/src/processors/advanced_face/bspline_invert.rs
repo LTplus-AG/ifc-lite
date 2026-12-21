@@ -182,7 +182,13 @@ impl<'a> Sampler<'a> {
             }
         }
         let mut found: Vec<Descent> = from_previous.into_iter().collect();
-        found.extend(self.seed_minima(target).into_iter().map(|seed| self.descend(target, seed)));
+        // A spent budget discards the face's trim, so stop descending at once.
+        for seed in self.seed_minima(target) {
+            if self.exhausted() {
+                return Inversion::Off;
+            }
+            found.push(self.descend(target, seed));
+        }
         found.retain(|d| d.distance <= reach.off);
         found.sort_by(|a, b| a.distance.total_cmp(&b.distance));
         let Some(best) = found.first() else { return Inversion::Off };
@@ -242,29 +248,32 @@ impl<'a> Sampler<'a> {
         self.charge(self.seeds.len() as u64 * 10);
         let distance: Vec<f64> = self.seeds.iter().map(|p| (p - target).norm_squared()).collect();
         let at = |i: usize, j: usize| distance[i * (nv + 1) + j];
-        let mut nearest: Vec<(f64, usize, usize)> = Vec::with_capacity(distance.len());
-        let mut minima: Vec<(f64, usize, usize)> = Vec::new();
+        // The least `MAX_SEEDS` of each kind, in order, kept as the grid is
+        // walked. Cells are distinct, so the order is total and the same
+        // seeds come out whatever the walk.
+        let order = |a: &(f64, usize, usize), b: &(f64, usize, usize)| a.0.total_cmp(&b.0).then((a.1, a.2).cmp(&(b.1, b.2)));
+        let keep = |least: &mut Vec<(f64, usize, usize)>, key: (f64, usize, usize)| {
+            let index = least.partition_point(|k| order(k, &key).is_lt());
+            if index < MAX_SEEDS {
+                least.insert(index, key);
+                least.truncate(MAX_SEEDS);
+            }
+        };
+        let mut nearest = Vec::with_capacity(MAX_SEEDS + 1);
+        let mut minima = Vec::with_capacity(MAX_SEEDS + 1);
         for i in 0..=nu {
             for j in 0..=nv {
                 let d = at(i, j);
-                nearest.push((d, i, j));
+                keep(&mut nearest, (d, i, j));
                 let lowest = (i.saturating_sub(1)..=(i + 1).min(nu))
                     .all(|a| (j.saturating_sub(1)..=(j + 1).min(nv)).all(|b| at(a, b) >= d));
                 if lowest {
-                    minima.push((d, i, j));
+                    keep(&mut minima, (d, i, j));
                 }
             }
         }
-        let order = |a: &(f64, usize, usize), b: &(f64, usize, usize)| a.0.total_cmp(&b.0).then((a.1, a.2).cmp(&(b.1, b.2)));
-        minima.sort_by(order);
-        let k = MAX_SEEDS.min(nearest.len());
-        if k > 0 {
-            nearest.select_nth_unstable_by(k - 1, order);
-            nearest.truncate(k);
-            nearest.sort_by(order);
-        }
         let mut cells: Vec<(usize, usize)> = Vec::with_capacity(2 * MAX_SEEDS);
-        for (_, i, j) in minima.into_iter().take(MAX_SEEDS).chain(nearest) {
+        for (_, i, j) in minima.into_iter().chain(nearest) {
             if !cells.contains(&(i, j)) {
                 cells.push((i, j));
             }
@@ -303,6 +312,9 @@ impl<'a> Sampler<'a> {
             let mut scale = 1.0;
             let mut stepped = None;
             for _ in 0..MAX_HALVINGS {
+                if self.exhausted() {
+                    break;
+                }
                 let nu = (u + du * scale).clamp(u0, u1);
                 let nv = (v + dv * scale).clamp(v0, v1);
                 let next = self.jet(nu, nv);

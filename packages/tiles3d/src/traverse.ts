@@ -16,6 +16,8 @@ import { decodeUtf8 } from './bytes.js';
 import { limit, type ReaderIssueCode } from './limits.js';
 import { UrlPolicyError } from './url-policy.js';
 import { detectContentKind } from './content/decode.js';
+import { addBoundedPendingUrl, createImplicitSelectionBudget, tryResolveImplicitRootSubtreeUrl } from './implicit-subtree.js';
+import { traverseImplicitRoot } from './implicit.js';
 
 /** Where a selected content came from. */
 export interface TileProvenance {
@@ -174,6 +176,7 @@ export class Traverser {
   private readonly target: number;
   private readonly maxNodes: number;
   private readonly maxDepth: number;
+  private readonly implicitBudget = createImplicitSelectionBudget();
   private georefChecked = false;
 
   constructor(private readonly fetcher: BudgetedFetcher, private readonly query: PreparedRegion, options: TraversalOptions = {}) {
@@ -222,10 +225,15 @@ export class Traverser {
       }
       if (this.nodesVisited >= this.maxNodes) {
         this.truncationReason ??= 'nodes';
-        // The tile was never visited: what it would have fetched is its own content (its children are unknown).
-        for (const c of tileContents(tile)) {
-          const uri = contentUri(c);
-          if (uri) this.pending.add(resolveUri(uri, ctx.url));
+        if (tile.implicitTiling) {
+          const subtreeUrl = tryResolveImplicitRootSubtreeUrl(tile.implicitTiling, ctx.url);
+          if (subtreeUrl) addBoundedPendingUrl(this.pending, this.implicitBudget, subtreeUrl);
+        } else {
+          // The tile was never visited: what it would have fetched is its own content (its children are unknown).
+          for (const c of tileContents(tile)) {
+            const uri = contentUri(c);
+            if (uri) this.addPendingContent(resolveUri(uri, ctx.url));
+          }
         }
         continue;
       }
@@ -267,7 +275,17 @@ export class Traverser {
       return;
     }
     if (tile.implicitTiling) {
-      issues.push({ url: ctx.url, severity: 'unsupported', message: 'implicit tiling (3D Tiles 1.1 implicitTiling) is not supported; subtree skipped' });
+      await traverseImplicitRoot(
+        { tile, tilesetUrl: ctx.url, tilesetChain: ctx.chain, assetVersion: ctx.assetVersion, tilesetVersion: ctx.tilesetVersion, toRoot, refine, depth: item.depth, contents: tileContents(tile) },
+        {
+          fetcher: this.fetcher, query: this.query, target: this.target, maxNodes: this.maxNodes, maxDepth: this.maxDepth,
+          getNodesVisited: () => this.nodesVisited, incNodesVisited: () => { this.nodesVisited++; },
+          issues: this.issues, pending: this.pending, selectionBudget: this.implicitBudget,
+          onTruncate: (reason) => { this.truncationReason ??= reason; }, isTruncated: () => this.truncationReason !== undefined,
+          resolveChildUrl: (uri, base) => this.childUrl(uri, base),
+        },
+        selected,
+      );
       return;
     }
 
@@ -309,7 +327,7 @@ export class Traverser {
           continue;
         }
         if (this.truncationReason) {
-          this.pending.add(url);
+          this.addPendingContent(url);
           continue;
         }
         try {
@@ -319,7 +337,7 @@ export class Traverser {
         } catch (err) {
           if (err instanceof BudgetExhaustedError) {
             this.truncationReason = err.reason;
-            this.pending.add(url);
+            this.addPendingContent(url);
           } else {
             this.fetcher.throwIfAborted();
             issues.push({ url, severity: 'error', message: `external tileset: ${message(err)}`, code: err instanceof UrlPolicyError ? 'url-policy' : undefined });
@@ -350,6 +368,11 @@ export class Traverser {
       return undefined;
     }
     return url;
+  }
+
+  /** Record an unfetched or undecoded selected URL as pending under the shared pending-count cap. */
+  addPendingContent(url: string): void {
+    if (this.pending.size < this.implicitBudget.maxPending) this.pending.add(url);
   }
 
   truncation(): Truncation | undefined {

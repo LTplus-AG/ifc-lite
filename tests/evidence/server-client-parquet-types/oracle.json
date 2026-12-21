@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Change ParquetBatch.shared_shapes to number in parquet-types.ts so shared_shapes?.length fails typechecking in parquet-stream-shapes.decode.test.ts (#13375).",
-  "key": "packages/server-client/src/parquet-types.ts",
-  "mutation": "tests/evidence/server-client-parquet-types/break-parquet-batch-shapes-type.oracle.patch",
-  "test": "packages/server-client/src/parquet-stream-shapes.decode.test.ts"
-}

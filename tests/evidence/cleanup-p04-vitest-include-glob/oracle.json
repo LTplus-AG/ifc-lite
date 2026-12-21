@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "A single `*` in a vitest include glob matches within one path segment. If it crossed `/`, `src/*.test.ts` would count nested test files as reached, and check-test-glob-coverage would pass a package whose tests vitest never runs.",
-  "key": "scripts/lib/vitest-include-glob.mjs",
-  "mutation": "tests/evidence/cleanup-p04-vitest-include-glob/star-stays-in-segment.oracle.patch",
-  "test": "scripts/lib/vitest-include-glob.test.mjs"
-}

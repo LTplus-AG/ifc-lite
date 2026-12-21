@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useChanged } from '@/hooks/useChanged';
 import { create } from 'zustand';
 import type { FlowDocument } from '@ifc-lite/flow';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Button } from '@/components/ui/button';
 import { useTranslation } from '@/i18n';
 import { useViewerStore } from '@/store';
@@ -70,7 +71,7 @@ export function WorkflowFlowSave({ name }: { name: string }) {
       <fieldset disabled={busy} className="space-y-1">
         <legend className="font-medium">{t('workflowFlow.actionKinds')}</legend>
         {REVIEWED_ACTIONS.map(action => <label key={action} className="flex items-center gap-1">
-          <input type="checkbox" checked={actions.includes(action)} onChange={event => setActions(previous => event.target.checked
+          <Checkbox checked={actions.includes(action)} onCheckedChange={checked => setActions(previous => checked
             ? [...previous, action] : previous.filter(item => item !== action))} />{label({ kind: 'review', action })}
         </label>)}
       </fieldset>
@@ -88,7 +89,7 @@ export function WorkflowFlowSave({ name }: { name: string }) {
       {!!review.proposal.writers.length && <p>{t('flowAssistant.createWriters', { nodes: review.proposal.writers.join(', ') })}</p>}
       {!!review.proposal.unavailable.length && <p role="alert">{t('flowAssistant.createUnavailable', { nodes: review.proposal.unavailable.join('; ') })}</p>}
       <FlowTrackingImpacts impacts={review.proposal.tracking} /><FlowCodeParams code={review.proposal.code} />
-      <label className="flex items-start gap-1"><input type="checkbox" checked={approved} onChange={event => setApproved(event.target.checked)} />{t('flowAssistant.createApproved')}</label>
+      <label className="flex items-start gap-1"><Checkbox checked={approved} onCheckedChange={setApproved} />{t('flowAssistant.createApproved')}</label>
       {blocker && <p role="alert">{t(blocker === 'running' ? 'flowAssistant.blockedRunning' : 'flowAssistant.blockedUnsaved')}</p>}
       <Button size="sm" disabled={!approved || !!blocker} onClick={() => void (async () => {
         try {

@@ -886,6 +886,14 @@ function isWiredPoll(script) {
   return assigned !== -1 && script.indexOf(WIRED_PASS, assigned + WIRED_ASSIGNMENT.length) !== -1;
 }
 
+function stepBlock(text, stepName) {
+  const start = text.indexOf(`- name: ${stepName}`);
+  if (start === -1) return null;
+  const after = text.slice(start);
+  const nextStep = after.search(/\n {6}- /);
+  return nextStep === -1 ? after : after.slice(0, nextStep);
+}
+
 /**
  * The EXECUTED shell of one workflow step: its `run:` block scalar with comment
  * lines removed. `null` when the step is absent, `''` when it has no `run:`.
@@ -896,11 +904,8 @@ function isWiredPoll(script) {
  * PR #3610; the fixture below is that exact shape.
  */
 function stepRunScript(text, stepName) {
-  const start = text.indexOf(`- name: ${stepName}`);
-  if (start === -1) return null;
-  const after = text.slice(start + 1);
-  const nextStep = after.search(/\n {6}- /);
-  const step = nextStep === -1 ? after : after.slice(0, nextStep);
+  const step = stepBlock(text, stepName);
+  if (step === null) return null;
   const lines = step.split('\n');
   const runAt = lines.findIndex((line) => /^ {8}run: \|/.test(line));
   if (runAt === -1) return '';
@@ -909,6 +914,39 @@ function stepRunScript(text, stepName) {
     .filter((line) => !/^\s*#/.test(line))
     .join('\n');
 }
+
+/** The text of one job: from `  <id>:` to the next 2-space-indented key. */
+function jobBlock(text, id) {
+  const m = new RegExp(`^  ${id}:\\n([\\s\\S]*?)(?=\\n  [A-Za-z_][A-Za-z0-9_-]*:|(?![\\s\\S]))`, 'm').exec(text);
+  assert.ok(m, `claude-review.yml must carry a job with id \`${id}\``);
+  return m[1];
+}
+
+test('#14089: only a disabled, skipped lane bypasses polling and clears the label without a verdict', () => {
+  const workflow = readFileSync(join(HERE, '..', '.github/workflows/claude-review.yml'), 'utf8');
+  const gate = jobBlock(workflow, 'review-posted');
+  const condition = (name) => {
+    const step = stepBlock(gate, name);
+    assert.ok(step, `missing review-posted step: ${name}`);
+    return /^ {8}if: (.+)$/m.exec(step)?.[1];
+  };
+
+  // Enabled fork/draft skips and failed reviews must still reach the gate.
+  assert.match(gate, /^ {6}REVIEW_LANE_DISABLED: \$\{\{ vars\.CLAUDE_REVIEW_ENABLED != 'true' && needs\.review\.result == 'skipped' \}\}$/m);
+  assert.equal(condition('Unit-test the gate itself'), undefined);
+  const shouldPoll = "env.REVIEW_LANE_DISABLED != 'true'";
+  assert.equal(condition('Take the reviewer allowlist from the base branch'), shouldPoll);
+  assert.equal(condition(GATE_STEP), shouldPoll);
+  assert.equal(condition('Mark covered so CodeRabbit can stand down'),
+    `always() && ${shouldPoll} && steps.gate.outputs.full == 'true'`);
+
+  // A skipped gate has no `full` output. Reuse the normal best-effort DELETE.
+  const clear = 'Clear the stand-down label when this head is not fully reviewed';
+  assert.equal(condition(clear), "always() && (env.REVIEW_LANE_DISABLED == 'true' || steps.gate.outputs.full == 'false')");
+  const script = stepRunScript(gate, clear);
+  assert.match(script, /::notice::Claude review lane is disabled .*skipping review-posted polling/);
+  assert.match(script, /--method DELETE --silent\s*\\\s*\|\| echo "Nothing to clear\."/);
+});
 
 // Anti-vacuity for the pin below: prove the matcher reads the SHELL, not the
 // prose around it. Without this the strengthening is untested, and the weaker
@@ -943,12 +981,6 @@ test('THE COPIES: a COMMENT naming the module cannot satisfy the wiring pin', ()
 
 test('THE COPIES: both jobs carry the caps the budget module assumes, and the gate is ORDERED after the lane', () => {
   const workflow = (name) => readFileSync(join(HERE, '..', '.github/workflows', name), 'utf8');
-  /** The text of one job: from `  <id>:` to the next 2-space-indented key. */
-  const jobBlock = (text, id) => {
-    const m = new RegExp(`^  ${id}:\\n([\\s\\S]*?)(?=\\n  [A-Za-z_][A-Za-z0-9_-]*:|(?![\\s\\S]))`, 'm').exec(text);
-    assert.ok(m, `claude-review.yml must carry a job with id \`${id}\``);
-    return m[1];
-  };
   const jobTimeoutSeconds = (id, block) => {
     // Job keys sit at 4-space indent, step keys at 8: anchoring to the job
     // level lets a step carry its own timeout-minutes without a false red.

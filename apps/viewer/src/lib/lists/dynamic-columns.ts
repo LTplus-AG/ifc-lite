@@ -5,7 +5,9 @@
 /**
  * Quick-add list columns for user-defined data, appended after the static
  * first-class columns: per zone set (#1810, #2508) its zone and mesh volume,
- * per custom grouping (#8425) the element's group.
+ * per custom grouping (#8425) the element's group, and per classification
+ * system in the loaded models (#14403) that system's codes alone. The static
+ * Classification column stays the every-system one.
  */
 
 import type { ColumnDefinition } from '@ifc-lite/lists';
@@ -16,8 +18,16 @@ import { ZONE_MODE_VOLUME_LABEL } from './list-condition-fields';
 
 export type QuickColumn = Pick<ColumnDefinition, 'id' | 'source' | 'psetName' | 'propertyName'> & { label: string };
 
-export function dynamicListColumns(zoneSets: readonly Pick<ZoneSet, 'id' | 'name'>[], lenses: readonly Lens[]): QuickColumn[] {
+export function dynamicListColumns(
+  zoneSets: readonly Pick<ZoneSet, 'id' | 'name'>[],
+  lenses: readonly Lens[],
+  classificationSystems: readonly string[] = [],
+): QuickColumn[] {
   return [
+    ...classificationSystems.map((system): QuickColumn => ({
+      id: `col-classification-system-${system}`, source: 'classification', psetName: system,
+      propertyName: 'Classification', label: `Classification: ${system}`,
+    })),
     ...zoneSets.flatMap((zs): QuickColumn[] => [
       { id: `col-zone-${zs.id}`, source: 'zone', psetName: zs.id, propertyName: 'Zone', label: `Zone: ${zs.name}` },
       // The BASIS is in the mode name, so it survives into the column tag and

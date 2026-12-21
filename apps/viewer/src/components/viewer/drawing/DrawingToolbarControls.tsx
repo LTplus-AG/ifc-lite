@@ -108,7 +108,7 @@ export function DrawerToggle({ icon: Icon, label, tip, open, active, showLabel, 
         onClick={onToggle}
         className={CONTROL}
       >
-        <Icon className={cn('shrink-0', active && 'text-active')} />
+        <Icon className={cn('shrink-0', active && !open && 'text-active')} />
         {showLabel && <span>{label}</span>}
       </Button>
     </Tipped>

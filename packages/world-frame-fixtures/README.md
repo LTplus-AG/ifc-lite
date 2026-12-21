@@ -22,6 +22,9 @@ normal-projected ULP sum `sum |n_i| * ulp32(extent_i)`
 (`normalProjectedNoiseBound`), the formulation
 `packages/drawing-2d/src/section-cutter.ts` documents (PR #2622).
 
+Verified on `main` on 2026-12-19: `@ifc-lite/clash` is the only TypeScript
+consumer, as a devDependency, in the three test files named below.
+
 Carriers (do not force one type to serve both axes of the corpus):
 
 - `MeshData` (`asMeshData`, `translateWorld`) carries BOTH axes: RTC origin

@@ -133,7 +133,7 @@ impl SharedSetDetachments {
         pass: &mut Pass<'_, '_>,
         related_by_rel: &HashMap<u32, Vec<u32>>,
         rels_by_entity: &HashMap<u32, Vec<(u32, u32)>>,
-    ) {
+    ) -> Result<(), super::values::Unwritable> {
         // Every touched set is a candidate; it is withheld only once no
         // surviving relation or type object names it (#9296, #12647).
         let mut candidates: HashSet<u32> = self.type_owned.iter().map(|(set, _)| *set).collect();
@@ -153,7 +153,7 @@ impl SharedSetDetachments {
         // A set a narrowed relation keeps needs no scan: the usual case for a shared set.
         candidates.retain(|set| !still_named.contains(set));
         if candidates.is_empty() {
-            return;
+            return Ok(());
         }
         let owners_of = |set: u32| self.type_owned.iter().find(|(s, _)| *s == set).map(|(_, o)| o);
         for (&entity, rels) in rels_by_entity {
@@ -171,7 +171,7 @@ impl SharedSetDetachments {
         }
         candidates.retain(|set| !still_named.contains(set));
         if candidates.is_empty() {
-            return;
+            return Ok(());
         }
         let live: Vec<u32> = pass
             .src
@@ -184,7 +184,7 @@ impl SharedSetDetachments {
             if pass.is_omitted(ty) || !pass.type_of(ty).is_some_and(|t| is_type_class(&t)) {
                 continue;
             }
-            for set in super::collect::type_owned_ids(pass, ty) {
+            for set in super::collect::type_owned_ids(pass, ty)? {
                 if candidates.contains(&set) && !owners_of(set).is_some_and(|o| o.contains(&ty)) {
                     still_named.insert(set);
                 }
@@ -195,6 +195,7 @@ impl SharedSetDetachments {
                 withhold(pass, set);
             }
         }
+        Ok(())
     }
 }
 

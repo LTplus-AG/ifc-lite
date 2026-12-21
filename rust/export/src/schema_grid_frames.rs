@@ -17,6 +17,9 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use crate::schema_ifc2x3_records::list;
+use crate::schema_structural_links::slot_ref;
+use crate::step_record_frame::record_frame;
 use crate::step_slot::split_top_level_args;
 
 pub(crate) const GRID: &str = "IFCGRID";
@@ -43,24 +46,26 @@ struct Grid {
 pub(crate) struct GridFrames {
     /// In file order, created grids after source ones: the first listing an axis owns it.
     grids: Vec<Grid>,
-    first_axis: HashMap<u32, u32>,
+    /// Every intersection read, by its first axis when it has one: an edit
+    /// may give one that had none its first axis (#14048).
+    first_axis: HashMap<u32, Option<u32>>,
     /// Grids this export leaves out: they have no placement to name.
     left_out: HashSet<u32>,
 }
 
+/// A reference slot, a list of them, and a record's slots, each read with
+/// STEP whitespace and comments allowed wherever trivia may go (#14048), as
+/// the TypeScript twin reads them.
 fn ref_id(token: &str) -> Option<u32> {
-    token.trim().strip_prefix('#')?.trim().parse().ok()
+    slot_ref(token)
 }
 
 fn ref_ids(value: &str) -> Vec<u32> {
-    let inner = value.trim().strip_prefix('(').and_then(|r| r.strip_suffix(')'));
-    inner.and_then(split_top_level_args).map_or_else(Vec::new, |items| items.iter().filter_map(|m| ref_id(m)).collect())
+    list(Some(value)).map_or_else(Vec::new, |items| items.into_iter().filter_map(ref_id).collect())
 }
 
 fn attributes(text: &str) -> Option<Vec<String>> {
-    let open = text.find('(')?;
-    let close = text.rfind(')')?;
-    (close > open).then(|| split_top_level_args(&text[open + 1..close])).flatten()
+    split_top_level_args(record_frame(text)?.args(text))
 }
 
 impl GridFrames {
@@ -89,10 +94,7 @@ impl GridFrames {
                 None => self.grids.push(grid),
             }
         } else if ty.eq_ignore_ascii_case(INTERSECTION) {
-            match ref_ids(slot(INTERSECTING_AXES)).first() {
-                Some(axis) => self.first_axis.insert(id, *axis),
-                None => self.first_axis.remove(&id),
-            };
+            self.first_axis.insert(id, ref_ids(slot(INTERSECTING_AXES)).first().copied());
         }
     }
 
@@ -107,11 +109,8 @@ impl GridFrames {
                     grid.axes[row] = ref_ids(value);
                 }
             }
-        } else if let (true, Some(value)) = (self.first_axis.contains_key(&id), edits.get(&INTERSECTING_AXES)) {
-            match ref_ids(value).first() {
-                Some(axis) => self.first_axis.insert(id, *axis),
-                None => self.first_axis.remove(&id),
-            };
+        } else if let (Some(first), Some(value)) = (self.first_axis.get_mut(&id), edits.get(&INTERSECTING_AXES)) {
+            *first = ref_ids(value).first().copied();
         }
     }
 
@@ -123,7 +122,7 @@ impl GridFrames {
     /// The owning grid's placement as a slot value; `$` when nothing owns the
     /// axis or the grid has none.
     fn rel_to(&self, location: Option<u32>) -> String {
-        let axis = location.and_then(|id| self.first_axis.get(&id));
+        let axis = location.and_then(|id| self.first_axis.get(&id)?.as_ref());
         let owner = axis.and_then(|axis| self.grids.iter().find(|g| g.axes.iter().any(|row| row.contains(axis))));
         match owner {
             Some(Grid { id, placement: Some(placement), .. }) if !self.left_out.contains(id) => format!("#{placement}"),
@@ -172,6 +171,23 @@ mod tests {
         assert_eq!(f.lift(&args(&["#31", "$"])), Some(args(&["$", "#31", "$"])));
         f.note_edits(20, &BTreeMap::from([(7, "(#1,#3)".to_string())]));
         assert_eq!(f.lift(&args(&["#31", "$"])), Some(args(&["#10", "#31", "$"])));
+    }
+
+    #[test]
+    fn comments_in_the_head_and_slots_do_not_move_the_owner_14048() {
+        let mut f = GridFrames::default();
+        f.note(20, "IFCGRID", "#20/* ( */=IFCGRID('g',$,$,$,$,/* p */#10,$,/* u */(#1),(#2),$,.NOTDEFINED.);");
+        f.note(30, "IFCVIRTUALGRIDINTERSECTION", "#30=IFCVIRTUALGRIDINTERSECTION(/* a */(/* 1 */#1,#2),(0.,0.,0.));");
+        assert_eq!(f.lift(&args(&["/* l */#30", "$"])), Some(args(&["#10", "/* l */#30", "$"])));
+    }
+
+    #[test]
+    fn an_edit_naming_the_axes_of_an_intersection_that_had_none_gives_it_an_owner_14048() {
+        let mut f = frames();
+        f.note(32, "IFCVIRTUALGRIDINTERSECTION", "#32=IFCVIRTUALGRIDINTERSECTION($,(0.,0.,0.));");
+        assert_eq!(f.lift(&args(&["#32", "$"])), Some(args(&["$", "#32", "$"])));
+        f.note_edits(32, &BTreeMap::from([(0, "(#1,#2)".to_string())]));
+        assert_eq!(f.lift(&args(&["#32", "$"])), Some(args(&["#10", "#32", "$"])));
     }
 
     #[test]

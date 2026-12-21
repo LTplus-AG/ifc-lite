@@ -112,7 +112,10 @@ default	straight/0.5/4/FromInterface	-4.305177334959165	0	5	0	5
 default	straight/0.5/1/ToInterfaceAtTop	-0.010620117187887	0	1	0	1
 default	straight/0.5/4/ToInterfaceAtTop	-4.305451025933049	0	5	0	5
 default	straight/0.9/1/FromInterface	-0.012818969786554	0	3	0	3
-default	straight/0.9/4/FromInterface	-7.339808950404869	8	0	6	1
+# The strip seam-crossing lift fix moved the default row below off its merge-base
+# (-7.339808950404869 8 0 6 1, a crossing lifted off the strip plane) onto the
+# closed exact-route measurement.
+default	straight/0.9/4/FromInterface	-7.357600774809736	0	0	0	0
 default	straight/0.9/1/ToInterfaceAtTop	-0.010620117187887	0	1	0	1
 default	straight/0.9/4/ToInterfaceAtTop	-7.358731769694149	0	0	0	0
 default	mixed/0/1.5	0.038383701350231	0	8	0	8

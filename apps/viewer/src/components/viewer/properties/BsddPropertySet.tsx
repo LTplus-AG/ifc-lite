@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { Check, ChevronDown, ChevronRight, Plus } from 'lucide-react';
+import { PlainButton } from '@/components/ui/plain-button';
 import { IconButton } from '@/components/ui/icon-button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { formatLocaleNumber, localeCount, useTranslation } from '@/i18n';
@@ -54,8 +55,9 @@ export function BsddPropertySet({
       className="border-2 border-line-strong bg-muted w-full overflow-hidden"
     >
       {/* Pset header */}
-      <button
-        className="flex items-center gap-1.5 w-full p-2 hover:bg-accent text-left transition-colors overflow-hidden"
+      <PlainButton row
+        className="flex items-center gap-1.5 p-2 hover:bg-accent overflow-hidden"
+        aria-expanded={isExpanded}
         onClick={onToggle}
       >
         {isExpanded ? (
@@ -85,7 +87,7 @@ export function BsddPropertySet({
         {allAlreadyExist && (
           <Check className="h-3 w-3 text-ok shrink-0" />
         )}
-      </button>
+      </PlainButton>
 
       {/* Properties */}
       {isExpanded && (

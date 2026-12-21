@@ -8,6 +8,9 @@
  * and a custom one in millimetres.
  */
 
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { sectionAction, sectionField, sectionFieldKey } from './sectionControls';
 import { useState } from 'react';
 import { ChevronDown, Ruler } from 'lucide-react';
 import { useTranslation } from '@/i18n';
@@ -40,50 +43,51 @@ export function SectionStepMenu() {
   return (
     <HudPopover>
       <HudPopoverTrigger asChild>
-        <button
+        <Button
+          variant="ghost"
+          size="sm"
           type="button"
           title={t('sectionPlanes.step.title', { step: label })}
           aria-label={t('sectionPlanes.step.aria')}
-          className="inline-flex items-center gap-1 whitespace-nowrap rounded-sm px-1.5 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground data-[state=open]:bg-accent"
+          className={sectionAction}
           data-testid={triggerTestId}
         >
           <Ruler aria-hidden className="h-3.5 w-3.5" />
           {label}
           <ChevronDown aria-hidden className="h-3 w-3 opacity-70" />
-        </button>
+        </Button>
       </HudPopoverTrigger>
       <HudPopoverContent align="center" side="bottom" className="w-40 p-1" data-testid="section-step-menu" aria-label={t('sectionPlanes.step.aria')}>
         <ul aria-label={t('sectionPlanes.step.aria')}>
           {SECTION_STEP_PRESETS_M.map((m) => (
             <li key={m}>
-              <button
+              <Button
+                variant="ghost"
+                size="sm"
                 type="button"
                 aria-pressed={Math.abs(m - stepM) < 1e-9}
                 onClick={() => setStepM(m)}
                 className={cn(
-                  'flex w-full rounded-sm px-2 py-1 text-left text-xs tabular-nums',
-                  Math.abs(m - stepM) < 1e-9 ? 'bg-overlay-accent-soft text-overlay-accent' : 'hover:bg-accent hover:text-accent-foreground',
+                  'h-6 w-full justify-start rounded-sm px-2 text-left font-normal tabular-nums',
+                  Math.abs(m - stepM) < 1e-9 ? 'bg-overlay-accent-soft text-overlay-accent hover:bg-overlay-accent-soft hover:text-overlay-accent' : 'hover:bg-accent hover:text-accent-foreground',
                 )}
               >
                 {formatStep(m)}
-              </button>
+              </Button>
             </li>
           ))}
         </ul>
         <label className="mt-1 flex items-center gap-1 border-t border-border px-2 pt-1 text-2xs text-muted-foreground">
           {t('sectionPlanes.step.custom')}
-          <input
+          <Input
             type="text"
             inputMode="decimal"
             value={custom}
             aria-label={t('sectionPlanes.step.customAria')}
             onChange={(e) => setCustom(e.target.value)}
-            onKeyDown={(e) => {
-              e.stopPropagation();
-              if (e.key === 'Enter') commitCustom();
-            }}
+            onKeyDown={(e) => sectionFieldKey(e, commitCustom)}
             onBlur={() => custom && commitCustom()}
-            className="h-5 w-12 rounded-sm border border-border bg-background px-1 text-xs tabular-nums text-foreground"
+            className={cn(sectionField, 'w-12')}
           />
         </label>
       </HudPopoverContent>

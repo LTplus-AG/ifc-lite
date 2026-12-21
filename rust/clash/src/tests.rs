@@ -7,147 +7,30 @@
 
 use crate::narrow::{ClashStatus, DistanceKind};
 use crate::session::ClashSession;
+use fixtures::{box_mesh, session_of as session_of_parts};
 use crate::tri_mesh::TriMesh;
 use crate::triangle::{tri_tri_distance, tri_tri_intersect};
 use crate::vec3::Vec3;
+pub(super) mod fixtures;
 
-/// Axis-aligned unit cube (side 1) centred at `[cx, cy, cz]`.
-///
-/// Returns `(positions, indices, aabb)`: 8 vertices packed `x, y, z`, 12
-/// triangles as LOCAL (0-based) indices, and the 6-float AABB
-/// `[minx, miny, minz, maxx, maxy, maxz]`.
 fn unit_cube(cx: f32, cy: f32, cz: f32) -> (Vec<f32>, Vec<u32>, Vec<f32>) {
-    let h = 0.5f32;
-    // 8 corners.
-    let corners = [
-        [cx - h, cy - h, cz - h],
-        [cx + h, cy - h, cz - h],
-        [cx + h, cy + h, cz - h],
-        [cx - h, cy + h, cz - h],
-        [cx - h, cy - h, cz + h],
-        [cx + h, cy - h, cz + h],
-        [cx + h, cy + h, cz + h],
-        [cx - h, cy + h, cz + h],
-    ];
-    let mut positions = Vec::with_capacity(24);
-    for c in &corners {
-        positions.extend_from_slice(c);
-    }
-    // 12 triangles (two per face), winding is irrelevant for these tests.
-    let indices: Vec<u32> = vec![
-        // -z
-        0, 1, 2, 0, 2, 3, // +z
-        4, 6, 5, 4, 7, 6, // -y
-        0, 5, 1, 0, 4, 5, // +y
-        3, 2, 6, 3, 6, 7, // -x
-        0, 3, 7, 0, 7, 4, // +x
-        1, 5, 6, 1, 6, 2,
-    ];
-    let aabb = vec![cx - h, cy - h, cz - h, cx + h, cy + h, cz + h];
-    (positions, indices, aabb)
+    box_mesh([cx, cy, cz], [0.5; 3])
 }
 
-/// Build a session from a list of cubes, packing the flat arenas the API needs.
 fn session_of_cubes(cubes: &[(f32, f32, f32)]) -> ClashSession {
-    let mut positions: Vec<f32> = Vec::new();
-    let mut pos_ranges: Vec<u32> = Vec::new();
-    let mut indices: Vec<u32> = Vec::new();
-    let mut idx_ranges: Vec<u32> = Vec::new();
-    let mut aabbs: Vec<f32> = Vec::new();
-
-    for &(cx, cy, cz) in cubes {
-        let (p, idx, ab) = unit_cube(cx, cy, cz);
-        let pos_off = positions.len() as u32;
-        let pos_len = p.len() as u32;
-        let idx_off = indices.len() as u32;
-        let idx_len = idx.len() as u32;
-
-        positions.extend_from_slice(&p);
-        indices.extend_from_slice(&idx);
-        aabbs.extend_from_slice(&ab);
-        pos_ranges.push(pos_off);
-        pos_ranges.push(pos_len);
-        idx_ranges.push(idx_off);
-        idx_ranges.push(idx_len);
-    }
-
-    let mut session = ClashSession::new();
-    session.ingest(&positions, &pos_ranges, &indices, &idx_ranges, &aabbs);
-    session
+    let parts: Vec<_> = cubes.iter().map(|&(x, y, z)| unit_cube(x, y, z)).collect();
+    session_of_parts(&parts)
 }
 
-/// Axis-aligned cube of arbitrary `side` centred at `(cx, cy, cz)`. Same packing
-/// as `unit_cube`, used for enclosure tests where the two cubes differ in size.
-fn sized_cube(cx: f32, cy: f32, cz: f32, side: f32) -> (Vec<f32>, Vec<u32>, Vec<f32>) {
-    let h = side / 2.0;
-    let corners = [
-        [cx - h, cy - h, cz - h],
-        [cx + h, cy - h, cz - h],
-        [cx + h, cy + h, cz - h],
-        [cx - h, cy + h, cz - h],
-        [cx - h, cy - h, cz + h],
-        [cx + h, cy - h, cz + h],
-        [cx + h, cy + h, cz + h],
-        [cx - h, cy + h, cz + h],
-    ];
-    let mut positions = Vec::with_capacity(24);
-    for c in &corners {
-        positions.extend_from_slice(c);
-    }
-    let indices: Vec<u32> = vec![
-        0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6, 0, 5, 1, 0, 4, 5, 3, 2, 6, 3, 6, 7, 0, 3, 7, 0, 7, 4,
-        1, 5, 6, 1, 6, 2,
-    ];
-    let aabb = vec![cx - h, cy - h, cz - h, cx + h, cy + h, cz + h];
-    (positions, indices, aabb)
-}
-
-/// Build a session from `(cx, cy, cz, side)` cubes.
 fn session_of_sized(cubes: &[(f32, f32, f32, f32)]) -> ClashSession {
-    let mut positions: Vec<f32> = Vec::new();
-    let mut pos_ranges: Vec<u32> = Vec::new();
-    let mut indices: Vec<u32> = Vec::new();
-    let mut idx_ranges: Vec<u32> = Vec::new();
-    let mut aabbs: Vec<f32> = Vec::new();
-    for &(cx, cy, cz, side) in cubes {
-        let (p, idx, ab) = sized_cube(cx, cy, cz, side);
-        pos_ranges.push(positions.len() as u32);
-        pos_ranges.push(p.len() as u32);
-        idx_ranges.push(indices.len() as u32);
-        idx_ranges.push(idx.len() as u32);
-        positions.extend_from_slice(&p);
-        indices.extend_from_slice(&idx);
-        aabbs.extend_from_slice(&ab);
-    }
-    let mut session = ClashSession::new();
-    session.ingest(&positions, &pos_ranges, &indices, &idx_ranges, &aabbs);
-    session
+    let parts: Vec<_> = cubes.iter()
+        .map(|&(x, y, z, side)| box_mesh([x, y, z], [side / 2.0; 3]))
+        .collect();
+    session_of_parts(&parts)
 }
 
-/// Axis-aligned box with independent per-axis half-extents, centred at
-/// `(cx, cy, cz)`. Same packing/winding as `unit_cube`. Used for the
-/// perpendicular-bar crossing fixture (#1362 / #1402 Bug B).
 fn box_hxyz(cx: f32, cy: f32, cz: f32, hx: f32, hy: f32, hz: f32) -> (Vec<f32>, Vec<u32>, Vec<f32>) {
-    let corners = [
-        [cx - hx, cy - hy, cz - hz],
-        [cx + hx, cy - hy, cz - hz],
-        [cx + hx, cy + hy, cz - hz],
-        [cx - hx, cy + hy, cz - hz],
-        [cx - hx, cy - hy, cz + hz],
-        [cx + hx, cy - hy, cz + hz],
-        [cx + hx, cy + hy, cz + hz],
-        [cx - hx, cy + hy, cz + hz],
-    ];
-    let mut positions = Vec::with_capacity(24);
-    for c in &corners {
-        positions.extend_from_slice(c);
-    }
-    let indices: Vec<u32> = vec![
-        0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6, 0, 5, 1, 0, 4, 5, 3, 2, 6, 3, 6, 7, 0, 3, 7, 0, 7, 4,
-        1, 5, 6, 1, 6, 2,
-    ];
-    let aabb = vec![cx - hx, cy - hy, cz - hz, cx + hx, cy + hy, cz + hz];
-    (positions, indices, aabb)
+    box_mesh([cx, cy, cz], [hx, hy, hz])
 }
 
 /// A rectangular box (independent per-axis half-extents `hx,hy,hz`, centred
@@ -362,27 +245,6 @@ fn banded_plate(z_mid: f32, z_top: f32) -> (Vec<f32>, Vec<u32>, Vec<f32>) {
     }
     let aabb = vec![2.0, 2.0, 0.4, 8.0, 8.0, z_top];
     (positions, indices, aabb)
-}
-
-/// Build a session from already-built `(positions, indices, aabb)` parts.
-fn session_of_parts(parts: &[(Vec<f32>, Vec<u32>, Vec<f32>)]) -> ClashSession {
-    let mut positions: Vec<f32> = Vec::new();
-    let mut pos_ranges: Vec<u32> = Vec::new();
-    let mut indices: Vec<u32> = Vec::new();
-    let mut idx_ranges: Vec<u32> = Vec::new();
-    let mut aabbs: Vec<f32> = Vec::new();
-    for (p, idx, ab) in parts {
-        pos_ranges.push(positions.len() as u32);
-        pos_ranges.push(p.len() as u32);
-        idx_ranges.push(indices.len() as u32);
-        idx_ranges.push(idx.len() as u32);
-        positions.extend_from_slice(p);
-        indices.extend_from_slice(idx);
-        aabbs.extend_from_slice(ab);
-    }
-    let mut session = ClashSession::new();
-    session.ingest(&positions, &pos_ranges, &indices, &idx_ranges, &aabbs);
-    session
 }
 
 /// A closed, CONCAVE L-shaped prism: footprint

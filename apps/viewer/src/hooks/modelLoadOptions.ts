@@ -70,6 +70,8 @@ export interface ModelLoadOptions {
   replacedScene?: import('./ingest/primaryReplacement.js').ReplacedScene;
   /** Internal: load with the exact kernel whatever the setting (a reopened model keeps the kernel it loaded with). */
   exactKernel?: boolean;
+  /** Internal: skip optional < 2 GiB unbounded streaming (used when restoring a multi-model federation). */
+  disableOptionalStreaming?: boolean;
   /** A federated target: THIS load registered its model (another load may reuse an explicit id). */
   onModelRegistered?: () => void;
   /** A site-context model loaded by the panel's fetch run (absent for a dropped site-context GLB). */

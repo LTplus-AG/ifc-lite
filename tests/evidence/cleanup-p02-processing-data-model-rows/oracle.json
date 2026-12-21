@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Moves stream_rows pass 1 into data_model/rows/scan.rs (ScanFacts::collect); verifies the IfcRelDefinesByProperties scan that attaches property sets to rows against model_tests.rs.",
-  "key": "rust/processing/src/data_model/rows/scan.rs",
-  "mutation": "tests/evidence/cleanup-p02-processing-data-model-rows/pset-scan.oracle.patch",
-  "test": "rust/export/src/model_tests.rs"
-}

@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "A full revert removes extractMaterialVolumes, so this mutation keeps the export and gives each member the full element volume to prove the tests catch double counting.",
-  "key": "packages/parser/src/material-volumes.ts",
-  "mutation": "tests/evidence/material-volumes/behaviour.oracle.patch",
-  "test": "packages/parser/test/material-volumes.test.ts"
-}

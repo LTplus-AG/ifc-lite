@@ -4,6 +4,7 @@
 
 import { useMemo, useRef, useState } from 'react';
 import { Download, Play, Trash2, Upload } from 'lucide-react';
+import { HiddenFileInput } from '@/components/ui/hidden-file-input';
 import { Button } from '@/components/ui/button';
 import { IconButton } from '@/components/ui/icon-button';
 import { useTranslation, type TranslationKey } from '@/i18n';
@@ -82,7 +83,7 @@ export function RecipeLibrary() {
           <Download className="h-3 w-3 mr-1" />{t('assistantRecipes.exportSaved')}</Button>
       </div>
       <p className="text-muted-foreground">{t('assistantRecipes.hint')}</p>
-      <input ref={input} type="file" accept=".json,application/json" className="hidden" aria-label={t('assistantRecipes.import')}
+      <HiddenFileInput ref={input} accept=".json,application/json" aria-label={t('assistantRecipes.import')}
         onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void importFile(file); }} />
       {message && <p role={message.alert ? 'alert' : 'status'} className={message.alert ? 'rounded border border-warn-border bg-warn-surface p-2' : 'text-muted-foreground'}>{message.text}</p>}
       {entries.length > 0 && <>

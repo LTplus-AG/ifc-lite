@@ -481,6 +481,8 @@ jobs:
               - 'apps/server/**'
               - 'Cargo.toml'
               - 'Cargo.lock'
+              # check-ifcx-param-pin.mjs reads every tracked lock, also tools/product-edit's.
+              - '**/Cargo.lock'
               - 'rust-toolchain.toml'
               - 'scripts/build-wasm.sh'
               - 'scripts/lib/stitch-wasm-extras.mjs'
@@ -684,6 +686,8 @@ jobs:
               # are rare (dependabot bumps).
               - '.github/workflows/**'
               - 'package.json'
+              # check-ifcx-param-pin.mjs reads every tracked manifest, wherever it is.
+              - '**/package.json'
               - 'pnpm-lock.yaml'
               - 'pnpm-workspace.yaml'
               - 'turbo.json'
@@ -1088,7 +1092,7 @@ jobs:
       - name: Verify committed wasm types are in sync
         if: needs.changes.outputs.wasm_prebuilt != 'true'
         run: |
-          dts="packages/wasm/pkg/ifc-lite.d.ts packages/wasm/pkg-extras/ifc-lite-extras.d.ts packages/wasm/pkg-diff/ifc-lite-diff.d.ts packages/wasm/pkg-rhino/ifc-lite-rhino.d.ts packages/wasm/pkg-geoparquet/ifc-lite-geoparquet.d.ts packages/wasm/pkg-ifcx-param/ifc-lite-ifcx-param.d.ts packages/wasm/pkg-semantic/ifc-lite-semantic.d.ts packages/wasm/pkg-render-optics/ifc-lite-render-optics.d.ts"
+          dts="packages/wasm/pkg/ifc-lite.d.ts packages/wasm/pkg-extras/ifc-lite-extras.d.ts packages/wasm/pkg-diff/ifc-lite-diff.d.ts packages/wasm/pkg-rhino/ifc-lite-rhino.d.ts packages/wasm/pkg-geoparquet/ifc-lite-geoparquet.d.ts packages/wasm/pkg-ifcx-param/ifc-lite-ifcx-param.d.ts packages/wasm/pkg-semantic/ifc-lite-semantic.d.ts packages/wasm/pkg-render-optics/ifc-lite-render-optics.d.ts packages/wasm/pkg-solar/ifc-lite-solar.d.ts"
           if ! git diff --quiet -- $dts; then
             echo "::error::Committed wasm types are out of sync with the Rust source. Run 'bash scripts/build-wasm.sh' and commit the regenerated declarations shown below ($dts)."
             git diff -- $dts
@@ -1144,6 +1148,7 @@ jobs:
             packages/*/pkg-ifcx-param
             packages/*/pkg-semantic
             packages/*/pkg-render-optics
+            packages/*/pkg-solar
           retention-days: 1
           if-no-files-found: error
 
@@ -1328,6 +1333,12 @@ jobs:
           else
             pnpm test:diff-decode-leaks
           fi
+
+      # The same contracts run in `pnpm test:wasm-contract`, but the fast PR
+      # lane skips the shard that runs it, so a kernel or ifcx-param change
+      # reached the merge queue before a stale contract failed (#14214).
+      - name: Parametric slice contracts (actual WASM, no skips)
+        run: node scripts/test-ifcx-param-slice-contract.mjs
 
       - name: Verify Rust fingerprint vectors against TypeScript
         run: |
@@ -2317,6 +2328,10 @@ jobs:
           exit "$status"
       - name: Check Rust crate version matches the declared major offset
         run: node scripts/check-rust-major-offset.mjs
+      # The npm package and the crate are one evaluator: a package.json on another
+      # version would evaluate a definition differently from the Rust slice.
+      - name: Check every ifcx-param npm pin matches the crate pin
+        run: node scripts/check-ifcx-param-pin.mjs
       # A hidden tab never delivers an animation frame, so an unbounded
       # `await new Promise(r => requestAnimationFrame(r))` in the load pipeline
       # parks finalize / WASM release / setLoading(false) until the user comes
@@ -3426,8 +3441,8 @@ jobs:
   # THE PR LANE FOR RUST (CI redesign, step 5): workspace clippy and
   # `cargo test --workspace`, on every push, warm from main's shared cache.
   # The off-by-default feature legs that used to follow in this same job --
-  # parquet-bos, csg_manifold_gate, csg_capture, the all-features clippy --
-  # are `rust-full` below, which runs on push to main and in the merge queue
+  # parquet-bos, meter-cli, csg_manifold_gate, csg_capture, the all-features
+  # clippy -- are `rust-full` below, which runs on push to main and in the merge queue
   # and is judged by the aggregate there. Measured before the split: this
   # job was 21.4-25.0 min cold on a hosted runner (the `Cargo cache` step
   # took 12 s, i.e. a miss, on every PR because main saved no cache), and it
@@ -3661,8 +3676,8 @@ jobs:
         if: always() && env.CARGO_TARGET_DIR != ''
         run: rm -f "${CARGO_TARGET_DIR}/.unfinished"
 
-      # The feature legs (parquet-bos, csg_manifold_gate, csg_capture, the
-      # all-features clippy) run in `rust-full` below -- OFF the PR lane,
+      # The feature legs (parquet-bos, meter-cli, csg_manifold_gate,
+      # csg_capture, the all-features clippy) run in `rust-full` below -- OFF the PR lane,
       # ON push to main and in the merge queue, where the aggregate judges
       # them. See that job for why each exists.
 
@@ -3896,6 +3911,13 @@ jobs:
           IFC_LITE_REQUIRE_FIXTURES: "1"
         run: cargo test -p ifc-lite-export --features parquet-bos
 
+      # The semantic fuel meter is a bin with `required-features =
+      # ["meter-cli"]`, so cargo silently skips it, tests included, in the
+      # workspace test and clippy runs. The test names the bin, so a rename
+      # or removal fails the step instead of matching nothing (#13842).
+      - name: Rust tests (semantic-wasm meter-cli feature)
+        run: cargo test --locked -p ifc-lite-semantic-wasm --features meter-cli --bin meter-semantic-wasm
+
       # #7955 H1: the opt-in `retained-browser` feature of ifc-lite-wasm keeps
       # the retained executor out of the default engine bundle, so the
       # workspace clippy/test above never compile it. Lint and test it here
@@ -3906,6 +3928,15 @@ jobs:
           cargo test -p ifc-lite-wasm --lib --features retained-browser retained_browser
           cargo clippy -p ifc-lite-wasm --features retained-browser --all-targets -- -D warnings
 
+      # `ifcx-param-slice` is off by default too: only scripts/build-wasm.sh
+      # compiles it, for the separate pkg-ifcx-param payload. The integration
+      # test includes the source file, so its unit tests run here as well; the
+      # name makes a rename or removal fail the step (#14214).
+      - name: Rust tests and Clippy (ifc-lite-wasm ifcx-param-slice feature)
+        run: |
+          cargo test --locked -p ifc-lite-wasm --features ifcx-param-slice --test ifcx_param_slice
+          cargo clippy --locked -p ifc-lite-wasm --features ifcx-param-slice --all-targets -- -D warnings
+
       # rust/python is excluded from the workspace (its own lockfile), so
       # `cargo test --workspace` never runs its unit tests (finite_json, rebar
       # schedule, ...) and the wheel workflow only runs pytest (#7770).
@@ -3914,6 +3945,9 @@ jobs:
 
       - name: Clippy (parquet-bos feature)
         run: cargo clippy -p ifc-lite-export --features parquet-bos --all-targets -- -D warnings
+
+      - name: Clippy (semantic-wasm meter-cli feature)
+        run: cargo clippy --locked -p ifc-lite-semantic-wasm --features meter-cli --all-targets -- -D warnings
 
       # Same rule, same reason (#3440). `csg_manifold_gate` is off by default
       # because the fallback a rejection reaches is worse than the tear it
@@ -3984,6 +4018,12 @@ jobs:
 
       - name: Clippy (canonical opening work diagnostic)
         run: cargo clippy -p ifc-lite-processing --features opening-perf-trace --example opening_work_probe -- -D warnings
+
+      # `csg_scaling_bench` requires `csg-capture`, which no other lane turns
+      # on for this crate, so `--all-targets` never compiled it. Its sweep
+      # arithmetic is tested without the feature (tests/csg_scaling_bench_sweep.rs).
+      - name: Clippy (CSG scaling bench example)
+        run: cargo clippy -p ifc-lite-processing --features csg-capture --example csg_scaling_bench -- -D warnings
 
       - name: Rust tests (precise native probe phases)
         run: cargo test --locked -p ifc-lite-processing --features probe-phase-timings --test probe_phase_timings --example perf_probe

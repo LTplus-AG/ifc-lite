@@ -1,0 +1,108 @@
+{
+  "generator": "Native PROJ cs2cs with PROJ_NETWORK=OFF and --only-best=yes; output longitude/latitude order",
+  "version": "PROJ 9.9.0, 2026-09-15",
+  "controls": [
+    {
+      "source": 32756,
+      "target": "OGC:CRS84",
+      "coordinate": [
+        334900,
+        6252288,
+        22
+      ],
+      "expected": [
+        151.21529370354,
+        -33.856806697948,
+        22.0
+      ],
+      "command": "cs2cs --only-best=yes -f %.12f EPSG:32756 OGC:CRS84",
+      "region": "Southern hemisphere WGS84 UTM56S",
+      "targetEpsg": 4326,
+      "sampleToleranceMetres": 0.001,
+      "requiresGrid": null
+    },
+    {
+      "source": 3413,
+      "target": "OGC:CRS84",
+      "coordinate": [
+        1000000,
+        -1000000,
+        88
+      ],
+      "expected": [
+        0.0,
+        76.998815531683,
+        88.0
+      ],
+      "command": "cs2cs --only-best=yes -f %.12f EPSG:3413 OGC:CRS84",
+      "region": "Polar Arctic EPSG3413",
+      "targetEpsg": 4326,
+      "sampleToleranceMetres": 0.001,
+      "requiresGrid": null
+    },
+    {
+      "source": 32660,
+      "target": "OGC:CRS84",
+      "coordinate": [
+        822836.1940437458,
+        0,
+        12
+      ],
+      "expected": [
+        179.9,
+        0.0,
+        12.0
+      ],
+      "command": "cs2cs --only-best=yes -f %.12f EPSG:32660 OGC:CRS84",
+      "region": "Dateline east UTM60N",
+      "targetEpsg": 4326,
+      "sampleToleranceMetres": 0.001,
+      "requiresGrid": null
+    },
+    {
+      "source": 32601,
+      "target": "OGC:CRS84",
+      "coordinate": [
+        177163.8059562542,
+        0,
+        12
+      ],
+      "expected": [
+        -179.9,
+        0.0,
+        12.0
+      ],
+      "command": "cs2cs --only-best=yes -f %.12f EPSG:32601 OGC:CRS84",
+      "region": "Dateline west UTM1N",
+      "targetEpsg": 4326,
+      "sampleToleranceMetres": 0.001,
+      "requiresGrid": null
+    },
+    {
+      "source": 28992,
+      "target": "EPSG:4258",
+      "coordinate": [
+        155000,
+        463000,
+        5
+      ],
+      "expected": [
+        5.38720365002,
+        52.155172887408,
+        5.0
+      ],
+      "command": "cs2cs --only-best=yes -f %.12f -s EPSG:28992 EPSG:4258",
+      "region": "Grid dependent RD New to ETRS89",
+      "targetEpsg": 4258,
+      "sampleToleranceMetres": 0.001,
+      "requiresGrid": "nl_nsgi_rdtrans2018.tif"
+    }
+  ],
+  "grid": {
+    "filename": "nl_nsgi_rdtrans2018.tif",
+    "sha256": "7653831191b424e715a906468962fc60071cfb71a3186b2a58f098bab8bf41de",
+    "selectedNativeOperation": "Inverse of RD + Amersfoort to ETRS89 (9)",
+    "declaredNativeAccuracyMetres": 0.001,
+    "note": "ETRS89 target, not a modern WGS84 realization. Both backends leave the separate source height unchanged."
+  }
+}

@@ -531,3 +531,44 @@ fn an_elevation_is_refused_off_a_storey_or_when_not_finite() {
         assert!(refusal.reason.contains(expected), "{key}: {}", refusal.reason);
     }
 }
+
+/// A layer of thickness -0.0 is the same layer as one of 0.0 (both pass the
+/// IFC4 non-negative check), so two Adds naming them share one layer set,
+/// written with a plain zero, as `-0.0` operators already share one (#14048).
+#[test]
+fn a_negative_zero_layer_thickness_shares_the_layer_set() {
+    use crate::plan::add_assoc_types::{MaterialLink, NewLayerSet, NewMaterialLayer};
+    for schema in ["IFC4", "IFC4X3"] {
+        let source = storey_with_typed_wall(schema);
+        let layered = |n: u128, thickness: f64| {
+            let mut w = object(IfcClass::Wall, gid(n), storey(), Representation::None);
+            let layers = vec![NewMaterialLayer { material: None, thickness }];
+            w.material = Some(MaterialLink::NewLayerSet(NewLayerSet { name: Some("Membrane".into()), layers }));
+            w
+        };
+        let (out, report) = run(&source, vec![add(layered(1, 0.0)), add(layered(2, -0.0))]);
+        assert_valid(&out, &report, schema);
+        assert_eq!(report.added, 2, "{schema}");
+        assert_eq!(count(&out, "IFCMATERIALLAYERSET"), 1, "{schema}: one set for both walls");
+        let layers = ids_of_type(&out, "IFCMATERIALLAYER");
+        assert_eq!(layers.len(), 1, "{schema}");
+        assert!(!attr(&out, schema, layers[0], "LayerThickness").starts_with('-'), "{schema}");
+    }
+}
+
+/// An Add refused because its relationship does not fit gives back every id
+/// the batch took, so a rename in the same plan still gets the MODIFIED
+/// owner history it needs (#14097).
+#[test]
+fn a_refused_batch_gives_its_ids_back_to_the_rest_of_the_plan() {
+    let source = storey_with_headroom("IFC2X3", 11);
+    let rename = Patch { name: Some("Level 2".into()), ..Default::default() };
+    let wall = object(IfcClass::Wall, gid(90), storey(), Representation::None);
+    let (out, report) = run(&source, vec![(ObjectRef::Id(70), Disposition::Patch(rename)), add(wall)]);
+    assert_eq!((report.patched, report.added), (1, 0), "{:?}", report.refusals);
+    let refusal = report.refusals.iter().find(|r| r.object == ObjectRef::Guid(gid(90).encode())).expect("refused");
+    assert!(refusal.reason.starts_with("relationships for added objects not written"), "{}", refusal.reason);
+    assert_eq!(attr(&out, "IFC2X3", 70, "Name"), "'Level 2'");
+    let history: u32 = attr(&out, "IFC2X3", 70, "OwnerHistory").trim_start_matches('#').parse().expect("the storey names an owner history");
+    assert_eq!(attr(&out, "IFC2X3", history, "ChangeAction"), ".MODIFIED.");
+}

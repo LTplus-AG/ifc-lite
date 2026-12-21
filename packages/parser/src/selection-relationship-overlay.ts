@@ -2,15 +2,14 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import type { IfcDataStore } from './columnar-parser.js';
-import { cacheableReadView } from './effective-metadata-record.js';
+import { cacheableReadView, matchesSourceIndexScope, sourceIndexScope, type SourceIndexScope } from './effective-metadata-record.js';
 import { resolveRelationshipRecord, type EffectiveRelationship, type EffectiveRelationshipOverlay, type RelationshipOverlayReader } from './effective-relationship-overlay.js';
 import { createSchemaEntityNameSnapshot } from './schema-entity-name.js';
 import { getSchemaRegistryForVersion } from './generated/schema-registry-by-version.js';
 
 interface View { getMutationRevision?(): number }
-interface Memo {
+interface Memo extends SourceIndexScope {
   revision: number;
-  source: IfcDataStore['source'];
   snapshot: ReturnType<typeof createSchemaEntityNameSnapshot>;
   rows: Map<number, EffectiveRelationship | null>;
   created: EffectiveRelationship[];
@@ -31,7 +30,7 @@ export function selectionRelationshipOverlay(store: IfcDataStore, view: View, re
     if (!models) { models = new WeakMap(); memos.set(store, models); }
     memo = models.get(cacheableView);
   }
-  if (!memo || memo.revision !== revision || memo.source !== store.source) {
+  if (!memo || memo.revision !== revision || !matchesSourceIndexScope(memo, store)) {
     const snapshot = createSchemaEntityNameSnapshot(getSchemaRegistryForVersion(store.schemaVersion === 'IFC2X3' ? 'IFC2X3' : store.schemaVersion === 'IFC4X3' || store.schemaVersion === 'IFC5' ? 'IFC4X3' : 'IFC4'));
     const created: EffectiveRelationship[] = [], createdIds = new Set<number>();
     for (const entity of reader.createdEntities()) {
@@ -39,7 +38,7 @@ export function selectionRelationshipOverlay(store: IfcDataStore, view: View, re
       const row = resolveRelationshipRecord(store, entity, reader, snapshot);
       if (row) created.push(row);
     }
-    memo = { revision: revision ?? -1, source: store.source, snapshot, rows: new Map(), created, createdIds };
+    memo = { revision: revision ?? -1, ...sourceIndexScope(store), snapshot, rows: new Map(), created, createdIds };
     if (models && cacheableView) models.set(cacheableView, memo);
   }
   const relationships = [...memo.created], supersededSourceIds = new Set<number>();

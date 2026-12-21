@@ -14,6 +14,7 @@ export class CarrierError extends Error {
 
 export const PARAM_REF = 'ifcxparam::ref';
 export const PARAM_BAKED = 'ifcxparam::baked';
+export const PARAM_DERIVED = 'ifcxparam::derived';
 
 export function paramRecord(value: unknown): Record<string, unknown> | undefined {
   if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
@@ -26,14 +27,19 @@ export function sha256Digest(bytes: Uint8Array): string {
   return `sha256-${bytesToHex(sha256(bytes))}`;
 }
 
+/** The key segment of a definition id: `example.org/sanitary/wall-basin` gives `org.example::sanitary.wall-basin`. */
+export function definitionKeyOf(id: string): string {
+  const [domain, ...path] = id.split('/');
+  return `${domain.split('.').reverse().join('.')}::${path.join('.')}`;
+}
+
 /** Hash the stored attributes of a composed v1.0 occurrence and project its supplied values. */
 export function hashInputs(
   attributes: ReadonlyMap<string, unknown>,
   definition: { id: string; inputs: Readonly<Record<string, unknown>> },
   typedOwn?: ReadonlySet<string>,
 ): { inputsHash: string; values: Record<string, unknown> } {
-  const [domain, ...path] = definition.id.split('/');
-  const definitionKey = `${domain.split('.').reverse().join('.')}::${path.join('.')}`;
+  const definitionKey = definitionKeyOf(definition.id);
   const declared = new Map<string, string>();
   for (const [id, input] of Object.entries(definition.inputs)) {
     const type = paramRecord(input)?.type;

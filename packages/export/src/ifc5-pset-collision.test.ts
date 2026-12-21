@@ -121,3 +121,42 @@ describe('Ifc5Exporter pset-qualified keys (#5376)', () => {
     expect(byName.get('IFC Properties')?.has('IsExternal') ?? false).toBe(false);
   });
 });
+
+describe('Ifc5Exporter and the parameter values of an IFCX object (ifcx-param#34)', () => {
+  function exportValues(onlyKnownProperties: boolean) {
+    const store = buildOneWallDataStore();
+    const table = new PropertyTableBuilder(store.strings);
+    for (const [psetName, propName, propType, value] of [
+      ['IfcxParam_Values', 'length', PropertyValueType.Real, 2.5],
+      // A name the official schema defines, and the quantity rule would claim.
+      ['IfcxParam_Values', 'Width', PropertyValueType.Real, 0.6],
+      ['IfcxParam_Values', 'material', PropertyValueType.String, 'CERAMIC'],
+      ['Pset_A', 'Reference', PropertyValueType.Label, 'A'],
+    ] as const) table.add({ entityId: 1, psetName, psetGlobalId: '', propName, propType, value });
+    return new Ifc5Exporter({ ...store, properties: table.build() }).export({ onlyTreeEntities: false, onlyKnownProperties }).content;
+  }
+
+  it('writes them as an ordinary user set that reopens complete and editable', async () => {
+    const content = exportValues(false);
+    expect(content).not.toContain('bsi::ifc::v5a::IfcxParam_Values');
+    expect(content).toContain('"bsi::ifc::v5a::Pset_A::Reference"');
+
+    const reopened = await parseIfcx(new TextEncoder().encode(content).buffer as ArrayBuffer);
+    const wall = reopened.pathToId.get([...reopened.pathToId.keys()].find((path) => reopened.properties.getForEntity(reopened.pathToId.get(path)!).length > 0)!)!;
+    const sets = Object.fromEntries(reopened.properties.getForEntity(wall).map((set) => [set.name, Object.fromEntries(set.properties.map((p) => [p.name, p.value]))]));
+    expect(sets['User IfcxParam_Values']).toEqual({ length: 2.5, Width: 0.6, material: 'CERAMIC' });
+    expect(sets.Pset_A).toEqual({ Reference: 'A' });
+    expect(sets.IfcxParam_Values).toBeUndefined();
+    // The official flat key mirrors the same value and is not listed a second time.
+    expect(content).toContain('"bsi::ifc::prop::Width"');
+    expect(reopened.quantities.getForEntity(wall)).toEqual([]);
+
+    const view = new MutablePropertyView(reopened.properties, 'm');
+    view.setProperty(wall, 'User IfcxParam_Values', 'length', 3, PropertyValueType.Real);
+    expect(view.getPropertyValue(wall, 'User IfcxParam_Values', 'length')).toBe(3);
+  });
+
+  it('never claims the reserved name with official keys only either', () => {
+    expect(exportValues(true)).not.toContain('IfcxParam_Values');
+  });
+});

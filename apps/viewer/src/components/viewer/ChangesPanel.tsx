@@ -6,6 +6,7 @@ import { useMemo, useState } from 'react';
 import { Bot, Focus, History, RotateCcw, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { IconButton } from '@/components/ui/icon-button';
+import { PlainButton } from '@/components/ui/plain-button';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { useViewerStore } from '@/store';
 import { isFeatureEnabled } from '@/lib/features';
@@ -105,12 +106,12 @@ export function ChangesPanel({ onClose }: { onClose?: () => void }) {
             const entity = t('changesPanel.entity', { type, id: entityId });
             const name = model?.ifcDataStore?.entities.getName(entityId);
             return <li key={`${modelId}:${entityId}`}>
-              <button type="button" className="flex w-full items-center gap-1.5 rounded px-1 py-0.5 text-left text-xs hover:bg-accent"
+              <PlainButton row className="flex items-center gap-1.5 rounded px-1 py-0.5 text-xs hover:bg-accent"
                 aria-label={t('changesPanel.jump', { entity, model: model?.name ?? modelId })}
                 onClick={() => selectChangedEntity(modelId, entityId)}>
                 <Focus className="h-3 w-3 shrink-0" aria-hidden="true" />
                 <span className="truncate">{entity}{name ? ` — ${name}` : ''}</span>
-              </button>
+              </PlainButton>
             </li>;
           })}</ul>
         </li>;

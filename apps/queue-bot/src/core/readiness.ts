@@ -8,9 +8,12 @@
  * title always names exactly one thing to fix.
  */
 
+import { isReleaseTrain } from './order.js';
 import { matchesAny } from './glob.js';
 import type { QueuePolicy } from './policy.js';
 import type { CheckState, PrState } from './world.js';
+
+export const RELEASE_FRESHNESS = 'Version Packages freshness v2';
 
 /** Paths whose change needs a maintainer's `/queue approve-workflows` (policy `readiness.workflow_changes`). */
 export const WORKFLOW_PATHS: readonly string[] = ['.github/workflows/**'];
@@ -44,13 +47,13 @@ function checkState(pr: PrState, name: string): CheckState {
   return pr.checks[name] ?? 'missing';
 }
 
-export function readiness(pr: PrState, policy: QueuePolicy): Readiness {
+export function readiness(pr: PrState, policy: QueuePolicy, baseSha?: string): Readiness {
   // A partial read may hide a block (a red check, a hold label), so it holds the PR pending (#13700). A block
   // it did read, a hold label or requested changes, still shows; its batch is frozen either way (plan-batches.ts).
   if (pr.readIncomplete) {
     return knownBlock(pr, policy) ?? blocked('read-incomplete', 'GitHub returned part of this PR unread; waiting for a full read', true);
   }
-  const r = signalReadiness(pr, policy);
+  const r = signalReadiness(pr, policy, baseSha);
   // An unverified queue label (#13196) is pending, so an active batch holds the entry's merge instead of ejecting
   // it, and it never masks a real (non-pending) block such as changes requested. The GitHub layer retries next tick.
   if (pr.queueLabelUnverified && (r.ready || r.pending)) {
@@ -66,7 +69,7 @@ function knownBlock(pr: PrState, policy: QueuePolicy): Readiness | null {
 }
 
 /** Readiness from the PR's own signals, without the queue-label provenance hold. */
-export function signalReadiness(pr: PrState, policy: QueuePolicy): Readiness {
+export function signalReadiness(pr: PrState, policy: QueuePolicy, baseSha?: string): Readiness {
   if (pr.baseRef !== undefined && pr.baseRef !== policy.base) {
     return blocked('base-branch', `targets ${pr.baseRef}, not ${policy.base}`);
   }
@@ -84,13 +87,23 @@ export function signalReadiness(pr: PrState, policy: QueuePolicy): Readiness {
 
   // A green check on a page read may have a red duplicate on a page not read.
   if (pr.checksIncomplete) return blocked('required-check', 'check results could not be read in full', true);
-  for (const name of policy.readiness.requiredPrChecks) {
+  // A regenerated train can retain its queue label and be marked ready by
+  // a previous workflow. Require the head's fence verdict on every tick,
+  // including the final revalidation before landing (#14086).
+  const required = isReleaseTrain(pr)
+    ? [...policy.readiness.requiredPrChecks, RELEASE_FRESHNESS]
+    : policy.readiness.requiredPrChecks;
+  for (const name of required) {
     const state = checkState(pr, name);
     if (state === 'success') continue;
     if (state === 'failure') return blocked('required-check', `${name} failed`);
     if (state === 'pending') return blocked('required-check', `${name} pending`, true);
     // skipped / missing: a required check that never reported is not green.
     return blocked('required-check', `${name} has not reported`, true);
+  }
+
+  if (isReleaseTrain(pr) && (!baseSha || pr.releaseFreshnessBase !== baseSha)) {
+    return blocked('required-check', `${RELEASE_FRESHNESS} awaiting the current base`, true);
   }
 
   if (policy.readiness.requireReviewPostedAtHead && !pr.reviewPostedAtHead) {

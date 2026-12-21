@@ -108,6 +108,7 @@ export const FEATURE_CATALOGUE = [
     description: 'The Data validation panel: IDS checks and rule-based information checks.' },
   { id: 'check.ids-authoring', group: 'check', label: 'IDS authoring',
     description: 'The IDS Studio panel for writing IDS documents.' },
+  { id: 'check.solar', group: 'check', label: 'Solar analysis', description: 'Roof exposure, shadow hours and photovoltaic layouts.' },
   { id: 'check.clash', group: 'check', label: 'Clash detection',
     description: 'The Clash panel.' },
   { id: 'check.review', group: 'check', label: 'Review workspace',

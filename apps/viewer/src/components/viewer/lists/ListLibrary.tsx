@@ -11,6 +11,7 @@
 
 import { useState } from 'react';
 import { Plus, Play, FileSpreadsheet, Trash2, Download, Pencil, Copy, Table2 } from 'lucide-react';
+import { PlainButton } from '@/components/ui/plain-button';
 import { toast } from '@/components/ui/toast';
 import { Spinner } from '@/components/ui/spinner';
 import { Button } from '@/components/ui/button';
@@ -154,13 +155,13 @@ function ListItem({ definition, activeListId, executing: anyExecuting, hasData, 
     <div
       className={cn('group flex h-7 items-center gap-2 rounded-md px-2 hover:bg-muted/50', isActive && 'bg-muted')}
     >
-      <button type="button" disabled={!hasData} className="flex flex-1 min-w-0 items-center gap-2 text-left text-xs focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed" onClick={() => onExecute(definition)}>
+      <PlainButton disabled={!hasData} className="flex flex-1 min-w-0 items-center gap-2 text-left text-xs" onClick={() => onExecute(definition)}>
         <FileSpreadsheet className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
         {/* The name keeps its width until it alone overflows, then truncates
             (full name on hover); the description takes what is left (#8802). */}
         <span className="min-w-0 truncate font-medium" title={definition.name} data-list-name>{definition.name}</span>
         {definition.description && <span className="min-w-0 flex-1 truncate text-muted-foreground">{definition.description}</span>}
-      </button>
+      </PlainButton>
       <div className="flex shrink-0 items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
         {executing ? (
           <Spinner size="sm" />

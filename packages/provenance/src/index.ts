@@ -8,8 +8,8 @@
  *
  * Pure and store-agnostic, like `@ifc-lite/diff`: this package never touches
  * a parser, WASM, or a renderer. Callers supply node payloads (extracted
- * however they like) to {@link computeNodeHash}, and an async
- * `nodeId -> payload` {@link NodeResolver} to {@link verifyCertificate}.
+ * however they like) to `computeNodeHash`, and an async
+ * `nodeId -> payload` `NodeResolver` to `verifyCertificate`.
  */
 
 export {

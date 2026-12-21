@@ -14,6 +14,8 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 
+use ifc_lite_core::slot;
+
 use crate::deterministic_global_id;
 use crate::step_text::quoted;
 
@@ -23,9 +25,9 @@ use super::cow::{next_occurrence, ReuseByName, SourceSets};
 use super::enumerated::enumerated_tokens;
 use super::jsval::{to_step_real, JsVal};
 use super::ledger::Kind;
+use super::live_members::current_set_name;
 use super::nominal::serialize_nominal_value_with_override;
 use super::pass::Pass;
-use super::readers;
 use super::units::{find_length_unit_reference, normalize_map_unit_name};
 use super::values::Unwritable;
 
@@ -59,7 +61,15 @@ fn set_record(id: u32, guid: &str, owner: &str, name: &str, refs: &str, quantity
 type PsetLines = (Vec<Line>, Vec<(String, u32)>);
 
 /// `HAS_PROPERTY_SETS_SLOT`.
-const HAS_PROPERTY_SETS_SLOT: usize = 5;
+const HAS_PROPERTY_SETS_SLOT: usize = slot::IfcTypeObject::HAS_PROPERTY_SETS.index();
+
+fn pset_token(ids: &[u32]) -> String {
+    if ids.is_empty() {
+        "$".to_string()
+    } else {
+        format!("({})", ids.iter().map(|id| format!("#{id}")).collect::<Vec<_>>().join(","))
+    }
+}
 
 fn quantity_entity(ty: u8) -> &'static str {
     match ty {
@@ -144,7 +154,7 @@ fn source_global_id(pass: &Pass<'_, '_>, id: u32) -> Option<String> {
 fn unit_token(pass: &Pass<'_, '_>, unit: Option<&str>) -> String {
     let Some(unit) = unit.filter(|u| !u.is_empty()) else { return "$".to_string() };
     let preferred = normalize_map_unit_name(unit);
-    find_length_unit_reference(&preferred, pass.src, &|id| pass.is_deleted(id))
+    find_length_unit_reference(&preferred, pass)
         .map_or_else(|| "$".to_string(), |id| format!("#{id}"))
 }
 
@@ -278,7 +288,7 @@ fn resolve_owned(pass: &Pass<'_, '_>, original: &[u32], affected: &[String], rep
     let mut resolved = Vec::new();
     let mut used: HashSet<&str> = HashSet::new();
     for &set in original {
-        let name = pass.src.line(set).and_then(|l| readers::property_set_name(&l)).filter(|n| !n.is_empty());
+        let name = current_set_name(pass, set).filter(|n| !n.is_empty());
         if let Some(name) = name.filter(|n| affected.contains(n)) {
             if let Some((n, id)) = replacements.iter().find(|(n, _)| *n == name) {
                 resolved.push(*id);
@@ -322,11 +332,12 @@ pub(crate) fn generate(pass: &mut Pass<'_, '_>, collected: Collected) -> Result<
         let replacements = owned_by_host.iter().rev().find(|(h, _)| *h == host).map(|(_, r)| r.clone()).unwrap_or_default();
         let original = pass.type_owned_ids.get(&host).cloned().unwrap_or_default();
         let resolved = resolve_owned(pass, &original, &names, &replacements);
+        let emitted: Vec<u32> = resolved.iter().copied().filter(|&id| !pass.is_omitted(id)).collect();
         if pass.is_overlay_created(host) {
-            let value = if resolved.is_empty() {
+            let value = if emitted.is_empty() {
                 serde_json::Value::Null
             } else {
-                serde_json::Value::Array(resolved.iter().map(|id| serde_json::Value::String(format!("#{id}"))).collect())
+                serde_json::Value::Array(emitted.iter().map(|id| serde_json::Value::String(format!("#{id}"))).collect())
             };
             match pass.overlay_type_owned.iter_mut().find(|(e, _)| *e == host) {
                 Some(entry) => entry.1 = value,
@@ -341,16 +352,16 @@ pub(crate) fn generate(pass: &mut Pass<'_, '_>, collected: Collected) -> Result<
             continue;
         };
         let (mutated, delivery) = pass.mutate_line(host, &source_line)?;
-        let token = if resolved.is_empty() {
-            "$".to_string()
-        } else {
-            format!("({})", resolved.iter().map(|id| format!("#{id}")).collect::<Vec<_>>().join(","))
+        let pre_narrow = super::lines::replace_argument(&mutated, HAS_PROPERTY_SETS_SLOT, &pset_token(&resolved));
+        let (line, repointed, changed) = match pre_narrow {
+            Some(unfiltered) => {
+                let changed = unfiltered != source_line;
+                let line = if emitted.len() == resolved.len() { unfiltered }
+                    else { super::lines::replace_argument(&mutated, HAS_PROPERTY_SETS_SLOT, &pset_token(&emitted)).unwrap_or(mutated) };
+                (line, true, changed)
+            }
+            None => { let changed = mutated != source_line; (mutated, false, changed) }
         };
-        let (line, repointed) = match super::lines::replace_argument(&mutated, HAS_PROPERTY_SETS_SLOT, &token) {
-            Some(line) => (line, true),
-            None => (mutated, false),
-        };
-        let changed = line != source_line;
         if !repointed {
             pass.warnings.push(format!(
                 "Type object #{host}: its source line does not parse as a STEP record with a HasPropertySets slot (slot {HAS_PROPERTY_SETS_SLOT}), so its property-set change was not applied. The line was kept as it stands, carrying the session's other edits, rather than dropped — but any replacement property set this export generated for it is unreferenced. Repair the record in the source file and export again."

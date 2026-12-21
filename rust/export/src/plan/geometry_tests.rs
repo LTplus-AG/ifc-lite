@@ -245,6 +245,27 @@ fn a_file_without_a_context_gets_one_attached_to_its_project() {
     }
 }
 
+/// A file with no context and no IfcProject has nothing to list a new
+/// context: the patch is refused, and no unowned context is written (#14048).
+#[test]
+fn a_file_without_a_project_gets_no_orphan_context() {
+    for schema in SCHEMAS {
+        let source = String::from_utf8(two_walls_sharing_a_pset(schema)).unwrap();
+        let source: String = source
+            .lines()
+            .filter(|l| !["#1=", "#100=", "#101=", "#102="].iter().any(|p| l.starts_with(p)))
+            .map(|l| format!("{l}\n"))
+            .collect();
+        let (out, report) = run(source.as_bytes(), vec![geometry(10, tetrahedron(), None)]);
+        assert_eq!(report.patched, 0, "{schema}: {:?}", report.refusals);
+        let refusal = report.refusals.iter().find(|r| r.object == ObjectRef::Id(10)).expect("refused");
+        assert!(refusal.reason.contains("no IfcProject to own a new representation context"), "{schema}: {}", refusal.reason);
+        let after = records(&out);
+        assert!(!after.values().any(|(t, _)| t == "IFCGEOMETRICREPRESENTATIONCONTEXT"), "{schema}: no orphan context");
+        assert_eq!(after[&10].1, records(source.as_bytes())[&10].1, "{schema}: the wall keeps its body");
+    }
+}
+
 #[test]
 fn an_open_ifc2x3_mesh_is_a_surface_model() {
     let mut open = tetrahedron();

@@ -3,7 +3,9 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 use super::{Tri, dot3, drop_axis_of, coincident_planes, e, orient2d_any, Sign};
-use super::surface::{near_shared_surface_tri, near_plane_normal, whole_cell_band, local_band_or_parallel};
+use super::surface::{near_shared_vertices_in, near_plane_normal, whole_cell_band, local_band_or_parallel};
+#[cfg(test)]
+use super::surface::near_shared_surface_tri;
 use crate::kernel::{budget, ImplicitPoint, near_band::NearBand};
 use rustc_hash::FxHashMap;
 use std::cell::OnceCell;
@@ -68,14 +70,22 @@ pub(super) fn near_shared_patch(
     others: &[Tri], index: usize, band: &NearBand, adjacency: &OnceCell<AdjacentFaces>,
 ) -> Option<[f64; 3]> {
     let t = &others[index];
-    if let Some(n) = near_shared_surface_tri(c,own,exact,t,band) {
+    // The single-face primitive and the pair fallback share one locator: the
+    // plane band, the centroid-in-triangle projection and the whole-cell band.
+    // A rejection used to evaluate all three twice (#14048). None of them is
+    // charged (f64, explicit orient2d), and each fails both paths alike.
+    let n = near_plane_normal(c,t,band)?;
+    if !super::surface::symbolic_point_in_tri_proj(&e(c),t,n) || !whole_cell_band(own,t,n,band) {
+        return None;
+    }
+    // From here the charged predicates run in their original order and number,
+    // so the #1109 budget trips where it did: the single-face vertex tests,
+    // then `local_band_or_parallel`, which on a pair candidate runs again when
+    // the single face failed after passing them, exactly as before.
+    if near_shared_vertices_in(exact,t,n) && !budget::tripped() && local_band_or_parallel(c,own,exact,t,n) {
         return coincident_planes(n_own,n).then_some(n);
     }
-    // The same existing centroid-in-triangle locator is mandatory before any
-    // pair lookup. Its plane test is shared with the single-face primitive.
-    let n = near_plane_normal(c,t,band)?;
-    if !coincident_planes(n_own,n) || !whole_cell_band(own,t,n,band)
-        || !super::surface::symbolic_point_in_tri_proj(&e(c),t,n) || budget::tripped()
+    if !coincident_planes(n_own,n) || budget::tripped()
         || !local_band_or_parallel(c,own,exact,t,n) { return None; }
     if dot3(n_own,n) == 0.0 { return None; }
     let axis = drop_axis_of(n);

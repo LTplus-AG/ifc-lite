@@ -83,8 +83,9 @@ impl<'a> FileIndex<'a> {
     /// collected.
     pub(crate) fn referrer_count(&self, id: u32) -> Option<usize> {
         if let Some(list) = self.referrers.lists.get(&id) {
-            let distinct: FxHashSet<u32> = list.iter().map(|&(r, _)| r).collect();
-            return Some(distinct.len());
+            // One record's mentions are contiguous: a list is collected in
+            // one pass, record by record.
+            return Some(list.chunk_by(|a, b| a.0 == b.0).count());
         }
         if let Some(&n) = self.referrers.counts.get(&id) {
             return Some(n as usize);
@@ -139,11 +140,14 @@ impl<'a> FileIndex<'a> {
                     if let Some(list) = found_lists.get_mut(&target) {
                         list.push((id, idx));
                     }
-                    if found_counts.contains_key(&target) && !counted.contains(&target) {
+                    if found_counts.contains_key(&target) {
                         counted.push(target);
                     }
                 }
             }
+            // Once per record however often it names a target.
+            counted.sort_unstable();
+            counted.dedup();
             for target in &counted {
                 *found_counts.get_mut(target).expect("counted only when present") += 1;
             }

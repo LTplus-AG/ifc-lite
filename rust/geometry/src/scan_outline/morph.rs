@@ -58,7 +58,7 @@ fn envelope_1d(f: &[f64], d: &mut [f64], v: &mut [usize], z: &mut [f64]) {
     for q in 1..n {
         loop {
             let p = v[k];
-            let s = ((f[q] + (q * q) as f64) - (f[p] + (p * p) as f64)) / (2.0 * (q as f64 - p as f64));
+            let s = ((f[q] + sq_f64(q)) - (f[p] + sq_f64(p))) / (2.0 * (q as f64 - p as f64));
             if s <= z[k] && k > 0 {
                 k -= 1;
                 continue;
@@ -86,6 +86,15 @@ fn envelope_1d(f: &[f64], d: &mut [f64], v: &mut [usize], z: &mut [f64]) {
         let diff = q as f64 - p as f64;
         *dq = diff * diff + f[p];
     }
+}
+
+/// `i²` in f64. Squaring in `usize` overflows on wasm32 once a grid side
+/// reaches 65 536 cells (`MAX_CELLS_LIMIT` allows that for thin grids); the
+/// f64 product is exact for every index below 2²⁶.
+#[inline]
+fn sq_f64(i: usize) -> f64 {
+    let i = i as f64;
+    i * i
 }
 
 /// Dilate solid cells by a disk of `radius` cells.
@@ -134,7 +143,7 @@ pub(super) fn open_by_reconstruction(mask: &mut [u8], w: usize, h: usize, radius
         // The radius-1 disk is the plus: a cell and its four neighbours.
         let mut seeds = vec![0u8; w * h];
         for y in 1..h.saturating_sub(1) {
-            for x in 1..w - 1 {
+            for x in 1..w.saturating_sub(1) {
                 let c = y * w + x;
                 if mask[c] != 0 && mask[c - 1] != 0 && mask[c + 1] != 0 && mask[c - w] != 0 && mask[c + w] != 0 {
                     seeds[c] = 1;
@@ -316,3 +325,22 @@ fn neighbours8(c: usize, w: usize, h: usize) -> [Option<usize>; 8] {
 #[cfg(test)]
 #[path = "morph_tests.rs"]
 mod tests;
+
+/// Beside the helper, not in `morph_tests.rs`: the helper is new, and a test
+/// file that `main` also compiles may only call what `main` has.
+#[cfg(test)]
+mod sq_tests {
+    use super::sq_f64;
+
+    /// The parabola bases `q²` of the distance transform are squared in f64:
+    /// in `usize` they overflow on wasm32 once a side reaches 65 536 cells
+    /// (valid for a thin grid under `MAX_CELLS_LIMIT`). `usize::MAX`
+    /// overflows the integer square on every target.
+    #[test]
+    fn parabola_base_square_does_not_overflow_usize() {
+        assert_eq!(sq_f64(70_000), 4.9e9);
+        assert!(70_000u32.checked_mul(70_000).is_none(), "the witness must overflow u32");
+        let big = usize::MAX as f64;
+        assert_eq!(sq_f64(usize::MAX), big * big);
+    }
+}

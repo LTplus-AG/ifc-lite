@@ -80,6 +80,15 @@ describe('IfcGridPlacement across IFC4X3 matches the shared vectors (#9026 item 
     expect(ifc2x3Numbers('/* c */(/* a */1.,/* b */2.)/* d */', 2, 3)).toEqual([1, 2]);
     expect(ifc2x3RefId('/* a */#1')).toBe(1);
   });
+
+  it('agrees with Rust on a comment inside a reference and on an empty commented list (#14048)', () => {
+    // A comment parts `#` from its digits, as core's `parse_ref` reads it: no reference.
+    expect(ifc2x3RefId('#/*x*/50')).toBeNull();
+    expect(ifc2x3RefId('/*a*/ # 50 /*b*/')).toBe(50);
+    // A list holding only trivia is an empty list.
+    expect(ifc2x3List('(/*a*/)')).toEqual([]);
+    expect(ifc2x3List('( )')).toEqual([]);
+  });
 });
 
 describe('IFC2X3 placement pass id space (#9209)', () => {

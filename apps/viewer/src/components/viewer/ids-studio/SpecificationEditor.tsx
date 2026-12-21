@@ -12,6 +12,8 @@ import { useId } from 'react';
 import { ArrowDown, ArrowUp, Copy, Trash2 } from 'lucide-react';
 import type { IDSSpecification, IFCVersion } from '@ifc-lite/ids';
 import type { SpecCardinality, Uuid } from '@ifc-lite/ids-authoring';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Radio } from '@/components/ui/radio';
 import { Button } from '@/components/ui/button';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { useViewerStore } from '@/store';
@@ -55,7 +57,7 @@ export function SpecificationEditor({ spec, specId, index, count }: { spec: IDSS
       <legend className="text-2xs text-muted-foreground">{t('idsStudio.spec.versions')}</legend>
       <div className="flex flex-wrap gap-2">
         {IFC_VERSIONS.map((version) => <label key={version} className="flex items-center gap-1 text-xs">
-          <input type="checkbox" checked={spec.ifcVersions.includes(version)} onChange={(event) => toggleVersion(version, event.target.checked)} />
+          <Checkbox checked={spec.ifcVersions.includes(version)} onCheckedChange={checked => toggleVersion(version, checked)} />
           {version}
         </label>)}
       </div>
@@ -64,7 +66,7 @@ export function SpecificationEditor({ spec, specId, index, count }: { spec: IDSS
       <legend className="text-2xs text-muted-foreground">{t('idsStudio.spec.cardinality')}</legend>
       <div role="radiogroup" className="flex flex-wrap gap-2">
         {CARDINALITIES.map((value) => <label key={value} className="flex items-center gap-1 text-xs">
-          <input type="radio" name={`${id}-cardinality`} checked={cardinality === value}
+          <Radio name={`${id}-cardinality`} checked={cardinality === value}
             onChange={() => dispatch([setSpecCardinalityOp(specId, value)])} />{t(CARDINALITY[value].label)}
         </label>)}
       </div>

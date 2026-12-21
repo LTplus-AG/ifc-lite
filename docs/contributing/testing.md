@@ -335,8 +335,8 @@ Besides open and nonmanifold edges, slivers, max aspect and area, the census
 reports thin material (anti-parallel faces under 200 um apart, facing away)
 and coincident sheets. A host sliver left between two flush openings is
 watertight and removes almost no volume, so only those two catch it. Running
-it with `CENSUS_ARGS=--no-voids` attributes thin material to the cut (in
-models with an `IfcWindow` or `IfcDoor` job only; see the example's doc).
+it with `CENSUS_ARGS=--no-voids` attributes thin material to the cut: hosts
+are meshed without their voids, and windows and doors still emit.
 
 For a fast inner loop on one host, cut it out of its model with
 `scripts/ifc-extract-hosts.py [--anonymise] <model.ifc> <out.ifc> <host id>`

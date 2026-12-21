@@ -188,18 +188,30 @@ impl GeometryRouter {
     /// preserves precision (#5698). Shared by the occurrence walk and the
     /// type-geometry walk (#7690). `None` when the item is not a face set,
     /// or the textured build fails or is empty.
+    ///
+    /// `None` too when the plain path must decide instead: a refused length
+    /// unit (#7678) or a face-set processor that is not the built-in one. The
+    /// caller then falls through to the untextured walk, which refuses the
+    /// unit and records the item, or runs the registered processor. `own_anchor`
+    /// is the plain item's: a mapped source's item takes its own anchor.
     pub(crate) fn textured_face_set(
         &self,
         item: &DecodedEntity,
         decoder: &mut EntityDecoder,
         map: &crate::processors::texture::ResolvedTextureMap,
         offset_meters: Option<(f64, f64, f64)>,
+        own_anchor: bool,
     ) -> Option<(Mesh, Vec<f32>)> {
         // A terrain TIN is a face set that only appends `Flags` (#5942).
         if !matches!(item.ifc_type, IfcType::IfcTriangulatedFaceSet | IfcType::IfcTriangulatedIrregularNetwork) {
             return None;
         }
-        let rebase = offset_meters.and_then(|offset| self.raw_item_rebase(item, decoder, offset, false));
+        if self.length_unit_refused()
+            || self.processor_origin(&item.ifc_type) != Some(super::ProcessorOrigin::Builtin)
+        {
+            return None;
+        }
+        let rebase = offset_meters.and_then(|offset| self.raw_item_rebase(item, decoder, offset, own_anchor));
         let proc = crate::processors::TriangulatedFaceSetProcessor::new();
         let (mut mesh, uvs) = proc
             .process_with_texture_rebased(item, decoder, map, rebase.map(|rebase| rebase.file_units))

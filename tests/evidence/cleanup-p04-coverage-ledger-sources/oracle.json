@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Moving the coverage ledger's source parsers into scripts/coverage-ledger-sources.mjs must keep naming a missing processor_families! invocation; without that check a refactored registry fails with an unrelated bounding error.",
-  "key": "scripts/coverage-ledger-sources.mjs",
-  "mutation": "tests/evidence/cleanup-p04-coverage-ledger-sources/missing-invocation-is-named.oracle.patch",
-  "test": "scripts/coverage-ledger-sources.test.mjs"
-}

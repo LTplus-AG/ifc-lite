@@ -111,11 +111,11 @@ export const PERF_FLAGS = [
   },
   {
     id: 'unbounded',
-    kind: 'ramp',
+    kind: 'kill-switch',
     owner: '@louistrue',
-    removalCondition: 'Remove the opt-in once local STEP streaming below 2 GiB passes the field parity and memory checks in #13165.',
+    removalCondition: 'Delete the < 2 GiB full-edit kill switch once 500 MiB+ local STEP streaming has shipped two releases with no field parity or authoring-workflow regression (#13165).',
     introducedAt: '2026-12-13',
-    default: false,
+    default: '500mib',
     bindings: { urlParam: 'perf.unbounded', posthogKey: 'perf-unbounded' },
   },
   {
@@ -276,9 +276,9 @@ export const PERF_FLAGS = [
     id: 'gpuInstancing',
     kind: 'kill-switch',
     owner: '@louistrue',
-    removalCondition: 'Huge-geometry phase 2 (adaptive instancing): fold into the joint instancing policy or delete with evidence by 2026-01-31.',
+    removalCondition: 'Delete the kill switch once adaptive GPU-driven instancing (>= 16,384 occurrences) has shipped two releases with no field regression.',
     introducedAt: '2026-11-23',
-    default: false,
+    default: true,
     bindings: { global: '__IFC_LITE_GPU_INSTANCING', urlParam: 'perf.gpuInstancing', posthogKey: 'perf-gpu-instancing' },
   },
   {

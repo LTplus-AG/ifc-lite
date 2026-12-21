@@ -161,7 +161,8 @@ impl GeoRefExtractor {
         // Neither a parsed operation nor a declared CRS: try the IFC2X3
         // property set fallback, then the legacy IfcSite lat/long fallback
         // (TS parity, #4695). A refused operation left `georef` untouched, so
-        // it counts as no operation here.
+        // it counts as no operation here. A nameless native CRS's WKT stays
+        // with the ePSet placement unless the set brings its own (#12421).
         if !georef.has_georef() {
             let pset = if property_sets {
                 Self::extract_from_pset(decoder, entity_types, &mut details.well_known_text)?
@@ -172,8 +173,11 @@ impl GeoRefExtractor {
                 details.map_unit_resolved = map_unit_resolved;
                 return Ok(Some((georef, details)));
             }
+            // The site answers in its own `EPSG:4326` degrees, so a native
+            // CRS's WKT or MapUnit reading would describe a CRS it is not in
+            // (the TS twin's site fallback carries neither).
             return Self::extract_from_site(decoder, entity_types)
-                .map(|result| result.map(|georef| (georef, details)));
+                .map(|result| result.map(|georef| (georef, GeoReferenceDetails::default())));
         }
 
         georef.sanitize_transform();
@@ -244,12 +248,16 @@ impl GeoRefExtractor {
         if let Some(h) = entity.real_at(slot::IfcMapConversion::ORTHOGONAL_HEIGHT) {
             georef.orthogonal_height = h;
         }
-        // Index 5: XAxisAbscissa (optional)
-        if let Some(xa) = entity.real_at(slot::IfcMapConversion::X_AXIS_ABSCISSA) {
+        // Index 5..6: XAxisAbscissa/XAxisOrdinate (optional), a direction
+        // only as a pair. One alone is no rotation, as in the TS twin
+        // (`computeTransformMatrix`): defaulting the other turned a lone
+        // abscissa of `-1.` into a 180° turn and a lone ordinate into a
+        // rotation of `atan(ordinate)`.
+        if let (Some(xa), Some(xo)) = (
+            entity.real_at(slot::IfcMapConversion::X_AXIS_ABSCISSA),
+            entity.real_at(slot::IfcMapConversion::X_AXIS_ORDINATE),
+        ) {
             georef.x_axis_abscissa = xa;
-        }
-        // Index 6: XAxisOrdinate (optional)
-        if let Some(xo) = entity.real_at(slot::IfcMapConversion::X_AXIS_ORDINATE) {
             georef.x_axis_ordinate = xo;
         }
         // Index 7: Scale (optional, default 1.0)

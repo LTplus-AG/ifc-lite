@@ -13,6 +13,7 @@ import { readProvenance } from '@ifc-lite/ifcx';
 import type { IfcxFile, StoredProvenance } from '@ifc-lite/ifcx';
 import { CheckCircle2, ChevronDown, ChevronRight, XCircle } from 'lucide-react';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { PlainButton } from '@/components/ui/plain-button';
 import { useTranslation } from '@/i18n';
 import { nonBlank, shortContentId } from '@/lib/layers/stack';
 import { LayerCheckEvidence } from './LayerCheckEvidence';
@@ -52,8 +53,7 @@ function ChecksList({ manifest }: { manifest: StoredProvenance }) {
             {check.report && (
               <Tooltip>
                 <TooltipTrigger asChild>
-                  <button
-                    type="button"
+                  <PlainButton
                     onClick={() => setOpenReport((prev) => (prev === check.report ? null : check.report ?? null))}
                     className="inline-flex items-center gap-0.5 rounded bg-muted px-1 font-mono text-2xs hover:bg-muted/60"
                     aria-expanded={openReport === check.report}
@@ -64,7 +64,7 @@ function ChecksList({ manifest }: { manifest: StoredProvenance }) {
                       <ChevronRight className="size-2.5" aria-hidden />
                     )}
                     {shortContentId(check.report)}
-                  </button>
+                  </PlainButton>
                 </TooltipTrigger>
                 <TooltipContent side="top" className="font-mono text-2xs">
                   {t('layersPanel.provenance.checkReportTooltip', { report: check.report })}

@@ -35,7 +35,7 @@ const PlanView = lazyChunk(() =>
 export function ModelWorkspaceSplit({ children }: { children: ReactNode }) {
   const { t } = useTranslation();
   const entry = useViewerStore((s) => s.session?.entry);
-  const pick = useViewerStore((s) => s.modelLayout);
+  const pick = useViewerStore((s) => s.session?.startIn3D ? '3d' : s.modelLayout);
   const picked = useViewerStore((s) => s.session?.layoutPicked === true);
   const inWorkspace = useViewerStore((s) => s.workspaceMode === 'model');
   const [headerHost, setHeaderHost] = useState<HTMLDivElement | null>(null);
@@ -52,7 +52,7 @@ export function ModelWorkspaceSplit({ children }: { children: ReactNode }) {
     const frame = requestAnimationFrame(() => {
       const s = useViewerStore.getState();
       const actual = hostRef.current?.getBoundingClientRect().width ?? 0;
-      if (s.session?.entry === entry && s.modelLayout !== '3d' && actual > 0
+      if (s.session?.entry === entry && !s.session.startIn3D && s.modelLayout !== '3d' && actual > 0
         && !splitFits(actual) && s.sidebarMode === 'expanded') s.setSidebarMode('collapsed');
     });
     return () => cancelAnimationFrame(frame);

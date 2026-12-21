@@ -38,12 +38,18 @@ pub fn record_parts(report:&mut Report, oracle:&mut affine::AffineOracle<'_>, id
         append(report,results);return;
     }
     for (index,(part,e)) in parts.iter().zip(expected).enumerate() {
-        let Some((volume,centroid))=affine::mesh_moments(&part.positions,&part.indices,&part.world_from_object) else {continue};
+        // An expected part whose moments cannot be measured (empty, zero or non-finite
+        // volume) is missing evidence: a failed row, never a silently absent one.
+        let Some((volume,centroid))=affine::mesh_moments(&part.positions,&part.indices,&part.world_from_object) else {
+            report.violations.push(format!("{id} part {index}: affine moments unmeasurable"));
+            results.push(json!({"family":"affineFinal","part":index,"reason":"moments_unmeasurable","pass":false,"gated":true}));
+            continue;
+        };
         let kind=if e.radius==0. {"linear"} else {"curved"};
         let volume_error=(volume-e.volume).abs()/e.volume;
         let volume_limit=tolerances["affineFinalVolumeRelative"][kind].as_f64().unwrap_or(f64::NAN);
         let mut pass=volume_error<=volume_limit && e.admitted();
-        let centroid_error=centroid.iter().zip(e.centroid).map(|(a,b)|(a-b).abs()).fold(0.,f64::max);
+        let centroid_error=worst(centroid.iter().zip(e.centroid).map(|(a,b)|(a-b).abs()));
         let t=&tolerances["affineFinalCentroidMetres"][kind];
         let centroid_limit=t["absolute"].as_f64().unwrap_or(0.)+e.extent*t["extentFactor"].as_f64().unwrap_or(f64::NAN);
         pass &= centroid_error<=centroid_limit;
@@ -53,7 +59,7 @@ pub fn record_parts(report:&mut Report, oracle:&mut affine::AffineOracle<'_>, id
             for p in part.positions.chunks_exact(3) {let m=part.world_from_object;for i in 0..3 {
                 let v=m[i]*p[0]+m[i+4]*p[1]+m[i+8]*p[2]+m[i+12];actual[i]=actual[i].min(v);actual[i+3]=actual[i+3].max(v);
             }}
-            let bbox_error=actual.iter().zip(b).map(|(a,b)|(a-b).abs()).fold(0.,f64::max);
+            let bbox_error=worst(actual.iter().zip(b).map(|(a,b)|(a-b).abs()));
             let t=&tolerances["affineFinalBboxMetres"];
             pass &= bbox_error<=t["absolute"].as_f64().unwrap_or(f64::NAN)+extent*t["extentFactor"].as_f64().unwrap_or(f64::NAN);
         }
@@ -62,6 +68,10 @@ pub fn record_parts(report:&mut Report, oracle:&mut affine::AffineOracle<'_>, id
             "centroidMetres":centroid_error,"centroidLimit":centroid_limit,"affine_kappa":e.kappa,"pass":pass,"gated":true}));
     }
     append(report,results);
+}
+/// The largest deviation, where a non-finite one is infinite: `f64::max` drops NaN.
+fn worst(deviations:impl Iterator<Item=f64>)->f64 {
+    deviations.fold(0.,|m,d| if d.is_finite() {m.max(d)} else {f64::INFINITY})
 }
 fn append(report:&mut Report,results:Vec<Value>) {
     // Extend the registry's existing per-product JSON column, without another TSV schema.
@@ -143,6 +153,25 @@ mod tests {
         assert_eq!(rows[1]["pass"].as_bool(),Some(false));
         let (cut,rows)=recorded_cuts(SOURCE,42,false,1,&tolerances);
         assert!(cut.violations.is_empty()&&rows.len()==1,"{:?}",cut.violations);
+    }
+    #[test]
+    fn an_unmeasurable_part_fails_its_source_comparison_14048() {
+        // A non-finite corner leaves no moments: the gated row fails instead of vanishing.
+        let tolerances=crate::tolerances::registered().unwrap();
+        let source=ifc_lite_core::SourceBundle::new(SOURCE.as_bytes().to_vec());
+        let mut oracle=affine::AffineOracle::new(&source);
+        let mut report=Report {rows:vec!["row\t[]".into()],..Default::default()};
+        let mut broken=part(false);broken.positions[0]=f64::NAN;
+        record_parts(&mut report,&mut oracle,42,0,&[broken],&tolerances);
+        // The winding invariant fails too; the moments violation is what must not be lost.
+        assert!(report.violations.iter().any(|v|v=="42 part 0: affine moments unmeasurable"),"{:?}",report.violations);
+        let rows:Vec<Value>=serde_json::from_str(report.rows[0].split('\t').next_back().unwrap()).unwrap();
+        assert!(rows.iter().any(|r|r["family"]=="affineFinal"&&r["pass"]==false&&r["gated"]==true),"{rows:?}");
+    }
+    #[test]
+    fn a_nonfinite_deviation_is_the_worst_14048() {
+        assert_eq!(worst([1.,f64::NAN,2.].into_iter()),f64::INFINITY);
+        assert_eq!(worst([1.,3.,2.].into_iter()),3.);
     }
     #[test]
     fn record_reports_reversed_winding_of_a_mirrored_map() {

@@ -22,6 +22,7 @@ export interface QuantityOverlayContext {
   quantityKeysByEntity: Map<number, Set<string>>;
   deletedQsets: Set<string>;
   newQsets: Map<number, Map<string, QuantitySet>>;
+  refuseParameterValues: (entityId: number, name: string, action: string) => void;
   resolveBaseEntityId: (entityId: number) => number;
   getBaseQuantitiesForEntity: (entityId: number) => QuantitySet[];
   setQuantityMutation: (entityId: number, key: string, mutation: QuantityMutation, target: readonly [string, string]) => void;
@@ -97,6 +98,7 @@ export function createQuantitySetOverlay(
   qsetName: string,
   quantities: Array<{ name: string; value: number; quantityType: QuantityType; unit?: string }>,
 ): Mutation {
+  ctx.refuseParameterValues(entityId, qsetName, 'replace');
   const before = ctx.captureSetOverlay('quantity', entityId, qsetName);
   let entityQsets = ctx.newQsets.get(entityId);
   if (!entityQsets) {
@@ -149,6 +151,7 @@ export function writeQuantityOverlay(
   unit: string | null | undefined,
   skipHistory: boolean,
 ): Mutation {
+  ctx.refuseParameterValues(entityId, qsetName, 'edit');
   const key = quantityKey(entityId, qsetName, quantName);
   const baseQsets = ctx.getBaseQuantitiesForEntity(entityId);
 
@@ -258,6 +261,7 @@ export function deleteQuantityOverlay(
   quantName: string,
   skipHistory: boolean,
 ): Mutation | null {
+  ctx.refuseParameterValues(entityId, qsetName, 'delete from');
   const before = ctx.captureSetOverlay('quantity', entityId, qsetName);
   return deleteQuantityMember({
     modelId: ctx.modelId,
@@ -284,6 +288,7 @@ export function deleteQuantitySetOverlayOp(
   entityId: number,
   qsetName: string,
 ): Mutation {
+  ctx.refuseParameterValues(entityId, qsetName, 'delete');
   const before = ctx.captureSetOverlay('quantity', entityId, qsetName);
   return runDeleteQuantitySetOverlay({
     modelId: ctx.modelId,

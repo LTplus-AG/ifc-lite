@@ -18,8 +18,9 @@ import { diffModels } from './diff.js';
 import {
   CONTENT_MATCH_REASON_PREFIX,
   identityMapFromContentMatches,
+  identityMapFromSuccessors,
 } from './identity-map.js';
-import type { ContentMatch, EntityFingerprint } from './types.js';
+import type { ContentMatch, EntityFingerprint, SuccessorClaim } from './types.js';
 
 function fp(
   key: string,
@@ -155,5 +156,27 @@ describe('identityMapFromContentMatches — end to end from a real diff', () => 
       { base: 'old-wall-b', here: 'new-wall-b', reason: 'content-match:renamed' },
     ]);
     expect(diff.contentMatches?.some((m) => m.kind === 'ambiguous')).toBe(true);
+  });
+});
+
+describe('identityMapFromSuccessors — tuple dedup', () => {
+  // A NUL-joined signature merges ("a\0b", "c") with ("a", "b\0c") and drops
+  // the second accepted pair. The Rust crate carries the same regression test
+  // (rust/diff/tests/identity_map_successor_keys.rs).
+  function claim(base: string, here: string): SuccessorClaim<number> {
+    return { confidence: 'footprint', base: fp(base), head: fp(here), overlap: 0, distance: 0, crossClass: false };
+  }
+  const pairs = (claims: SuccessorClaim<number>[]) =>
+    identityMapFromSuccessors(claims).map((e) => [e.base, e.here]);
+
+  it('keeps distinct pairs whose NUL join collides, in input order', () => {
+    expect(pairs([claim('a\u0000b', 'c'), claim('a', 'b\u0000c')])).toEqual([['a\u0000b', 'c'], ['a', 'b\u0000c']]);
+    expect(pairs([claim('a', 'b\u0000c'), claim('a\u0000b', 'c')])).toEqual([['a', 'b\u0000c'], ['a\u0000b', 'c']]);
+  });
+
+  it('still collapses a genuinely repeated pair, first wins', () => {
+    const one = claim('a\u0000b', 'c');
+    const two = claim('a', 'b\u0000c');
+    expect(pairs([one, two, one, two])).toEqual([['a\u0000b', 'c'], ['a', 'b\u0000c']]);
   });
 });

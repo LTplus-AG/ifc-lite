@@ -3,14 +3,13 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { withoutComments } from './step-comment-skip.js';
-import { splitTopLevelStepArguments } from './step-argument-parser.js';
 import { isRootedType } from './merged-guid.js';
 
 /** {@link isRootedType} per type name: `apply` asks once per converted line,
  *  and the inheritance walk allocates per step. */
 const ROOTED_BY_TYPE = new Map<string, boolean>();
 
-function isRooted(type: string): boolean {
+export function isRooted(type: string): boolean {
   let rooted = ROOTED_BY_TYPE.get(type);
   if (rooted === undefined) {
     rooted = isRootedType(type);
@@ -51,25 +50,15 @@ export class OwnerHistoryFill {
     if (ref !== null) this.ref = ref;
   }
 
-  /**
-   * Fill slot 1 of an already-converted IFC2X3 line `#id=TYPE(attrs);` when
-   * `TYPE` is an `IfcRoot` subtype and the slot is `$`. Every other byte of
-   * the line is kept; a line that does not parse is returned unchanged.
-   */
-  apply(line: string, maxReferenceId?: number): string {
-    const open = line.indexOf('(');
-    const close = line.lastIndexOf(')');
-    const eq = line.indexOf('=');
-    if (eq < 0 || open <= eq || close <= open) return line;
-    if (!isRooted(line.slice(eq + 1, open).trim())) return line;
-    const slots = splitTopLevelStepArguments(line.slice(open + 1, close), maxReferenceId);
-    if (slots === null || slots.length < 2 || withoutComments(slots[1]) !== '$') return line;
+  /** Fill the inherited slot of an IfcRoot record, reporting whether it changed. */
+  fill(slots: string[]): boolean {
+    if (slots.length < 2 || withoutComments(slots[1]) !== '$') return false;
     if (this.ref === null) {
       this.unfilled++;
-      return line;
+      return false;
     }
     slots[1] = this.ref;
-    return `${line.slice(0, open + 1)}${slots.join(',')}${line.slice(close)}`;
+    return true;
   }
 
   /** The warning for {@link unfilled}, or none when every slot was filled.

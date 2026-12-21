@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { EntityBlockIndex } from './entity-block-index.js';
-import { scoutLookup, sparseReads } from './sparse-tile-closure.js';
+import { installTileClosure, scoutLookup, sparseReads } from './sparse-tile-closure.js';
 
 const MiB = 1024 * 1024;
 const base = 53 * 2 ** 30 + 17;
@@ -124,5 +124,76 @@ describe('sparse tile reads (#13165)', () => {
     assert.deepEqual(second.styleVals, Uint32Array.of(31, 32));
     assert.deepEqual(second.matKeys, Uint32Array.of(24));
     assert.deepEqual(second.voidVals, Uint32Array.of(48));
+  });
+
+  it('caches distinct block payloads across closure rounds and delivers exact bytes without re-reading', async () => {
+    const blockBytes = 256 * 1024;
+    // Two distinct blocks separated by a >64 KiB gap so each block reads independently.
+    const gapBytes = 128 * 1024;
+    const blockA = new Uint8Array(blockBytes).fill(0x41);
+    blockA[0] = 0x11; blockA[blockBytes - 1] = 0x22;
+    const blockB = new Uint8Array(blockBytes).fill(0x42);
+    blockB[0] = 0x33; blockB[blockBytes - 1] = 0x44;
+    let slices = 0;
+    const rawBlob = new Blob([blockA, new Uint8Array(gapBytes), blockB]);
+    const file = new Proxy(rawBlob, {
+      get(target, prop, receiver) {
+        if (prop === 'slice') {
+          return (start?: number, end?: number, contentType?: string) => {
+            slices++;
+            return target.slice(start, end, contentType);
+          };
+        }
+        const value = Reflect.get(target, prop, receiver);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+    const blockBStart = blockBytes + gapBytes;
+    const index = blocks([
+      [1, 100, 0, blockBytes],
+      [200, 300, blockBStart, blockBytes],
+    ]);
+    const installed = new Set<number>();
+    const observedPayloads: Array<{ wanted: number[]; head: number; mid: number; tail: number; len: number }> = [];
+    // Round 1: #1 (blockA miss) -> #201 (blockB miss) -> #2 (blockA hit) -> #202 (blockB hit) -> #3 (blockA hit)
+    const deps = new Map<number, number[]>([[1, [201]], [201, [2]], [2, [202]], [202, [3]]]);
+    const api = {
+      sparseExpand(ids: Uint32Array, depth: number) {
+        if (depth === 0) return Uint32Array.from(Array.from(ids).filter(id => !installed.has(id)));
+        const out: number[] = [];
+        for (const id of ids) {
+          for (const d of deps.get(id) ?? []) if (!installed.has(d)) out.push(d);
+        }
+        return Uint32Array.from(out);
+      },
+      sparseInstallFiltered(bytes: Uint8Array, wanted: Uint32Array) {
+        observedPayloads.push({
+          wanted: [...wanted], head: bytes[0]!, mid: bytes[1024]!, tail: bytes[bytes.length - 1]!, len: bytes.length,
+        });
+        for (const id of wanted) installed.add(id);
+      },
+      sparseMarkAbsent() {},
+    };
+    const emptySides = {
+      voidKeys: new Uint32Array(0), voidVals: new Uint32Array(0),
+      styleKeys: new Uint32Array(0), styleVals: new Uint32Array(0),
+      matKeys: new Uint32Array(0), matVals: new Uint32Array(0),
+      typeKeys: new Uint32Array(0), typeVals: new Uint32Array(0),
+    };
+    const res = await installTileClosure(
+      api as never,
+      { file, index, lookup: async () => emptySides },
+      Uint32Array.of(1),
+    );
+    assert.equal(res.missingCount, 0);
+    assert.equal(slices, 2, 'each distinct 256 KiB block must be read from the Blob exactly once across all 5 rounds');
+    assert.deepEqual([...installed].sort((a, b) => a - b), [1, 2, 3, 201, 202]);
+    assert.deepEqual(observedPayloads, [
+      { wanted: [1], head: 0x11, mid: 0x41, tail: 0x22, len: blockBytes },
+      { wanted: [201], head: 0x33, mid: 0x42, tail: 0x44, len: blockBytes },
+      { wanted: [2], head: 0x11, mid: 0x41, tail: 0x22, len: blockBytes },
+      { wanted: [202], head: 0x33, mid: 0x42, tail: 0x44, len: blockBytes },
+      { wanted: [3], head: 0x11, mid: 0x41, tail: 0x22, len: blockBytes },
+    ], 'cached reuse rounds must pass the exact unmodified payload bytes for each block');
   });
 });

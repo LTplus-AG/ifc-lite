@@ -111,11 +111,11 @@ export const PERF_FLAGS = [
   },
   {
     id: 'unbounded',
-    kind: 'ramp',
+    kind: 'kill-switch',
     owner: '@louistrue',
-    removalCondition: 'Remove the opt-in once local STEP streaming below 2 GiB passes the field parity and memory checks in #13165.',
+    removalCondition: 'Delete the < 2 GiB full-edit kill switch once 500 MiB+ local STEP streaming has shipped two releases with no field parity or authoring-workflow regression (#13165).',
     introducedAt: '2026-12-13',
-    default: false,
+    default: '500mib',
     bindings: { urlParam: 'perf.unbounded', posthogKey: 'perf-unbounded' },
   },
   {

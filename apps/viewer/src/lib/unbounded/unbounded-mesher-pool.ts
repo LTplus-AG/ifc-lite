@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { SerializedEntityBlocks } from './entity-block-index.js';
-import type { LookupSides, SideData } from './sparse-tile-closure.js';
+import { isRecoverableClosureLimitMessage, type LookupSides, type SideData } from './sparse-tile-closure.js';
 import { scanTransfers } from './unbounded-scan-protocol.js';
 import type { MeshResult, TileFrame, TileTask } from './unbounded-sparse-tile.js';
 
@@ -18,7 +18,8 @@ interface Source {
 export type EncodedTile = Omit<MeshResult, 'tile'> & { buffer: ArrayBuffer };
 export type MeshRequest =
   | { kind: 'mesh'; task: TileTask; source?: Source }
-  | { kind: 'lookupDone'; sides: SideData };
+  | { kind: 'lookupDone'; sides: SideData }
+  | { kind: 'lookupError'; message: string; rangeError: boolean };
 export type MeshReply =
   | { kind: 'lookup'; ids: Uint32Array }
   | { kind: 'tile'; result: EncodedTile; heapBytes: number }
@@ -88,7 +89,16 @@ export class RecyclingMesherPool {
           const lookup = this.lookup;
           void Promise.resolve().then(() => lookup(data.ids)).then(sides => {
             if (slot.fail === fail) worker.postMessage({ kind: 'lookupDone', sides } satisfies MeshRequest, scanTransfers(sides));
-          }).catch(fail);
+          }).catch((err: unknown) => {
+            if (slot.fail !== fail) return;
+            const message = err instanceof Error ? err.message : String(err);
+            const isBudget = isRecoverableClosureLimitMessage(message);
+            if (isBudget) {
+              worker.postMessage({ kind: 'lookupError', message, rangeError: true } satisfies MeshRequest);
+            } else {
+              fail(err);
+            }
+          });
           return;
         }
         finish();

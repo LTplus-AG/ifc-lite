@@ -15,7 +15,7 @@ use std::collections::HashMap;
 
 #[path = "solar_shadow_bvh.rs"]
 mod bvh;
-use bvh::AccelMesh;
+use bvh::{RoleAccel, RoleBuckets};
 #[cfg(test)]
 use bvh::ray_aabb_hit;
 
@@ -115,14 +115,42 @@ fn unit(v: [f64; 3]) -> Option<[f64; 3]> {
     (len >= 1e-6).then(|| v.map(|c| c / len))
 }
 
-fn hit_any_in_role(
-    orig: [f64; 3],
-    dir: [f64; 3],
-    inv_dir: [f64; 3],
-    meshes: &[AccelMesh],
-    role: ShadowCasterRole,
-) -> bool {
-    meshes.iter().any(|mesh| mesh.role == role && mesh.hit(orig, dir, inv_dir))
+/// Validate every mesh and gather its triangles into one BVH per role.
+fn build_role_accel(meshes: &[ShadowMeshInput]) -> Result<RoleAccel, String> {
+    let mut total_tris = 0usize;
+    let mut buckets = RoleBuckets::default();
+    for mesh in meshes {
+        if !mesh.positions.len().is_multiple_of(3) || !mesh.indices.len().is_multiple_of(3) {
+            return Err(format!("shadow mesh {} has misaligned positions/indices", mesh.id));
+        }
+        let vcount = mesh.positions.len() / 3;
+        let tcount = mesh.indices.len() / 3;
+        total_tris = total_tris.checked_add(tcount).ok_or("shadow triangle overflow")?;
+        if total_tris > MAX_TRIANGLES {
+            return Err("shadow mesh budget (500,000 triangles) exceeded".into());
+        }
+        let tris = buckets.bucket(mesh.role);
+        tris.reserve(tcount);
+        for tri in mesh.indices.chunks_exact(3) {
+            let mut pts = [[0.0; 3]; 3];
+            for (k, &idx) in tri.iter().enumerate() {
+                if (idx as usize) >= vcount {
+                    return Err("shadow mesh index out of range".into());
+                }
+                let p = [
+                    mesh.positions[idx as usize * 3],
+                    mesh.positions[idx as usize * 3 + 1],
+                    mesh.positions[idx as usize * 3 + 2],
+                ];
+                if !p.iter().all(|v| v.is_finite()) {
+                    return Err("nonfinite shadow mesh vertex".into());
+                }
+                pts[k] = p;
+            }
+            tris.push(pts);
+        }
+    }
+    Ok(buckets.build())
 }
 
 #[derive(Default)]
@@ -142,41 +170,7 @@ pub fn analyze_solar_shadows(req: &SolarShadowRequest) -> Result<SolarShadowResu
     if req.sun_steps.is_empty() || req.sun_steps.len() > MAX_SUN_STEPS {
         return Err("solar shadow analysis requires 1..8784 sun steps".into());
     }
-    let mut total_tris = 0usize;
-    let mut accel = Vec::with_capacity(req.meshes.len());
-    for mesh in &req.meshes {
-        if !mesh.positions.len().is_multiple_of(3) || !mesh.indices.len().is_multiple_of(3) {
-            return Err(format!("shadow mesh {} has misaligned positions/indices", mesh.id));
-        }
-        let vcount = mesh.positions.len() / 3;
-        let tcount = mesh.indices.len() / 3;
-        total_tris = total_tris.checked_add(tcount).ok_or("shadow triangle overflow")?;
-        if total_tris > MAX_TRIANGLES {
-            return Err("shadow mesh budget (500,000 triangles) exceeded".into());
-        }
-        let mut tris = Vec::with_capacity(tcount);
-        for tri in mesh.indices.chunks_exact(3) {
-            let mut pts = [[0.0; 3]; 3];
-            for (k, &idx) in tri.iter().enumerate() {
-                if (idx as usize) >= vcount {
-                    return Err("shadow mesh index out of range".into());
-                }
-                let p = [
-                    mesh.positions[idx as usize * 3],
-                    mesh.positions[idx as usize * 3 + 1],
-                    mesh.positions[idx as usize * 3 + 2],
-                ];
-                if !p.iter().all(|v| v.is_finite()) {
-                    return Err("nonfinite shadow mesh vertex".into());
-                }
-                pts[k] = p;
-            }
-            tris.push(pts);
-        }
-        if !tris.is_empty() {
-            accel.push(AccelMesh::new(mesh.role, tris));
-        }
-    }
+    let accel = build_role_accel(&req.meshes)?;
 
     let mut steps = Vec::with_capacity(req.sun_steps.len());
     let mut total_possible = 0.0;
@@ -216,10 +210,10 @@ pub fn analyze_solar_shadows(req: &SolarShadowRequest) -> Result<SolarShadowResu
         for &(dir, inv, w) in &steps {
             if n[0] * dir[0] + n[1] * dir[1] + n[2] * dir[2] <= 1e-6 { continue; }
             poss_h += w;
-            let hit_terrain = hit_any_in_role(orig, dir, inv, &accel, ShadowCasterRole::Terrain);
-            let hit_neighbor = !hit_terrain && hit_any_in_role(orig, dir, inv, &accel, ShadowCasterRole::Neighbor);
+            let hit_terrain = accel.hit(ShadowCasterRole::Terrain, orig, dir, inv);
+            let hit_neighbor = !hit_terrain && accel.hit(ShadowCasterRole::Neighbor, orig, dir, inv);
             let blocked_context = hit_terrain || hit_neighbor;
-            let hit_subject = !blocked_context && hit_any_in_role(orig, dir, inv, &accel, ShadowCasterRole::Subject);
+            let hit_subject = !blocked_context && accel.hit(ShadowCasterRole::Subject, orig, dir, inv);
 
             if hit_terrain { terr_h += w; }
             else if hit_neighbor { neigh_h += w; }

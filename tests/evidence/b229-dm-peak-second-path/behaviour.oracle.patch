@@ -1,0 +1,12 @@
+--- a/rust/processing/examples/dm_peak/cli.rs
++++ b/rust/processing/examples/dm_peak/cli.rs
+@@ -53,6 +53,9 @@ pub(super) fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Parse
+             "-h" | "--help" => return Ok(Parsed::Help),
+             other if other.starts_with('-') => return Err(format!("dm_peak: unknown flag {other:?}")),
+             other => {
++                if let Some(first) = &path {
++                    return Err(format!("dm_peak: pass one model path, got {first:?} and {other:?}"));
++                }
+                 path = Some(other.to_string());
+             }
+         }

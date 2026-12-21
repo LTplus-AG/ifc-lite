@@ -9,6 +9,8 @@ mod pair;
 mod search;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_14190;
 
 use std::collections::{HashMap, HashSet};
 
@@ -147,13 +149,13 @@ impl<'a> CandidateFace<'a> {
                 .all(|n| safe_count(n) && n > 0.0)
             || !safe_count(surface.nx * surface.ny)
             || surface.cell_size.is_some_and(|step| {
+                // Apply the producer's own rule, so a rounded quotient such as
+                // 0.30000000000000004 / 0.1 keeps its extra column.
                 !step.is_finite()
                     || step <= 0.0
                     || [(surface.width, surface.nx), (surface.height, surface.ny)]
                         .iter()
-                        .any(|&(extent, count)| {
-                            extent <= step * (count - 1.0) || extent > step * count + 1e-8
-                        })
+                        .any(|&(extent, count)| (extent / step).ceil() != count)
             })
         {
             return Err(format!("Invalid grid for solar face {}", surface.key));

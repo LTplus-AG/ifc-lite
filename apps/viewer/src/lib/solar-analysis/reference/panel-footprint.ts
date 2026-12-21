@@ -93,8 +93,10 @@ export function makeFootprint(face: Surface, spend: ReturnType<typeof workBudget
     const tolerance = 16 * Number.EPSILON * Math.max(width, height);
     if (expanded.left < -tolerance || expanded.bottom < -tolerance
       || expanded.right > width + tolerance || expanded.top > height + tolerance) return false;
+    // A finite setback can overflow the area, and Infinity would then
+    // match any coverage, including that of an empty face.
     const area = (expanded.right - expanded.left) * (expanded.top - expanded.bottom);
-    if (!(area > 0)) return false;
+    if (!Number.isFinite(area) || !(area > 0)) return false;
     const pieces: UV[][] = [];
     collect(root, expanded, pieces);
     return Math.abs(unionArea(pieces, spend) - area) <= area * 1e-10;

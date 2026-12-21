@@ -24,7 +24,7 @@ import { orthogonalHeightDeltaToViewerDeltaForGeometry, viewerHeightDeltaToOrtho
 import { findClampAnchorY } from '@/lib/geo/clamp-anchor';
 import { viewerFrameCenter } from '@/lib/geo/map-absolute';
 import { capturePointer, releasePointer } from '@/lib/pointer-capture';
-import { publishPlacementGeorefContext } from '@/lib/geo/placement-georef-runtime';
+import { publishPlacementGeorefContext, type PlacementDraftFitTransform } from '@/lib/geo/placement-georef-runtime';
 import { useViewerStore } from '@/store';
 import { axisAngleDegrees, round2, roundToMm } from './cesium-placement-math';
 import { placementWorldToViewerPoint, viewerPointToPlacementWorld } from '@/lib/geo/placement-rotation';
@@ -87,16 +87,6 @@ export function CesiumPlacementGizmo({
   // private `requestAnimationFrame` poll. Skipped while not editing.
   void useProjectorTick(editMode);
 
-  // Publish the context the docked panel's Georeference tab reads, regardless
-  // of edit mode — the tab shows the saved anchor and an "edit" toggle even
-  // before a drag session starts.
-  useEffect(() => {
-    publishPlacementGeorefContext({ modelId, mapConversion, baseMapConversion, projectedCRS, coordinateInfo, lengthUnitScale,
-      canEdit: controller.canEdit, unavailableReason: controller.readOnlyCoordinateOperation
-        ? 'properties.georef.coordinateOperationReadOnlyNotice' : 'cesiumGeo.placement.requiresProjectedCrs' });
-    return () => publishPlacementGeorefContext(null);
-  }, [modelId, mapConversion, baseMapConversion, projectedCRS, coordinateInfo, lengthUnitScale, controller.canEdit, controller.readOnlyCoordinateOperation]);
-
   // Surface the docked `placement` panel's Georeference tab (#5505) whenever
   // an edit session starts (the "Move georef" toolbar/ribbon toggle), the
   // same auto-open `RepositionRuntimeHost` does for the Local tab.
@@ -105,7 +95,11 @@ export function CesiumPlacementGizmo({
   }, [editMode]);
 
   const { deltaAngle, deltaE, deltaN, deltaH } = controller;
-  const anchorWorld = useMemo((): WorldPoint => {
+  const gizmoHalfWorldSize = useMemo(() => getGizmoWorldSize(coordinateInfo), [coordinateInfo]);
+  const { anchorWorld, draftFitTransform } = useMemo((): {
+    anchorWorld: WorldPoint;
+    draftFitTransform: PlacementDraftFitTransform;
+  } => {
     const center = viewerFrameCenter(coordinateInfo);
     // Storey elevations use the original frame. Project the chosen elevation
     // in the same shifted frame as the Cesium camera and model.
@@ -123,25 +117,73 @@ export function CesiumPlacementGizmo({
       east += after.eastings - before.eastings;
       north += after.northings - before.northings;
     }
+    // Project the draft's map-space displacement into the camera's viewer frame
+    // (`baseMapConversion` axes, with the draft's offsets for the #2526 guard),
+    // matching `CesiumOverlay`'s `cameraBridge` so the gizmo tracks the actual
+    // orbited building even when `deltaAngle !== 0`.
+    const cameraFrameConversion: MapConversion = {
+      ...baseMapConversion,
+      eastings: guardConversion.eastings,
+      northings: guardConversion.northings,
+      orthogonalHeight: guardConversion.orthogonalHeight,
+    };
     const xyOffset = projectedDeltaToViewerDeltaForGeometry(
       east,
       north,
-      guardConversion,
+      cameraFrameConversion,
+      projectedCRS,
+      lengthUnitScale,
+      coordinateInfo,
+    );
+    const yOffset = orthogonalHeightDeltaToViewerDeltaForGeometry(
+      deltaH,
+      cameraFrameConversion,
       projectedCRS,
       lengthUnitScale,
       coordinateInfo,
     );
 
-    return {
+    const anchor: WorldPoint = {
       x: center.x + xyOffset.x,
-      y: anchorY + orthogonalHeightDeltaToViewerDeltaForGeometry(
-        deltaH, guardConversion, projectedCRS, lengthUnitScale, coordinateInfo),
+      y: anchorY + yOffset,
       z: center.z + xyOffset.z,
     };
+    return {
+      anchorWorld: anchor,
+      draftFitTransform: {
+        baseCenter: center,
+        anchorWorld: anchor,
+        offset: { x: xyOffset.x, y: yOffset, z: xyOffset.z },
+        deltaAngleDeg: mapAbsoluteActive ? 0 : deltaAngle,
+        gizmoRadius: mapAbsoluteActive ? gizmoHalfWorldSize : gizmoHalfWorldSize * 1.5,
+        heightAxisMeters: gizmoHalfWorldSize * 1.25,
+      },
+    };
   }, [baseMapConversion, coordinateInfo, deltaE, deltaN, deltaH, deltaAngle,
-    guardConversion, lengthUnitScale, mapAbsoluteActive, projectedCRS, storeyElevations]);
+    gizmoHalfWorldSize, guardConversion, lengthUnitScale, mapAbsoluteActive, projectedCRS, storeyElevations]);
+
+  // Publish the context the docked panel's Georeference tab reads, regardless
+  // of edit mode — the tab shows the saved anchor and an "edit" toggle even
+  // before a drag session starts. `draftFitTransform` is published only while
+  // actively editing so ordinary `Fit all` stays untouched outside edit mode.
+  useEffect(() => {
+    publishPlacementGeorefContext({
+      modelId,
+      mapConversion,
+      baseMapConversion,
+      projectedCRS,
+      coordinateInfo,
+      lengthUnitScale,
+      canEdit: controller.canEdit,
+      unavailableReason: controller.readOnlyCoordinateOperation
+        ? 'properties.georef.coordinateOperationReadOnlyNotice' : 'cesiumGeo.placement.requiresProjectedCrs',
+      draftFitTransform: editMode ? draftFitTransform : null,
+    });
+    return () => publishPlacementGeorefContext(null);
+  }, [modelId, mapConversion, baseMapConversion, projectedCRS, coordinateInfo, lengthUnitScale,
+    controller.canEdit, controller.readOnlyCoordinateOperation, editMode, draftFitTransform]);
+
   const pivot = useMemo(() => placementWorldToViewerPoint(rotationPivotWorld, coordinateInfo), [rotationPivotWorld, coordinateInfo]);
-  const gizmoHalfWorldSize = useMemo(() => getGizmoWorldSize(coordinateInfo), [coordinateInfo]);
 
   const renderer = editMode ? getGlobalRenderer() : null;
   const camera = renderer?.getCamera();

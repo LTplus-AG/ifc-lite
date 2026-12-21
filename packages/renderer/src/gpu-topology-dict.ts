@@ -11,6 +11,7 @@
  * and expand bit-identical u32 index buffers on the GPU in one dispatch.
  */
 
+import { copyPendingPrefixes, retainPrefix } from './gpu-dictionary-growth.js';
 import type { MeshData } from '@ifc-lite/geometry';
 import { computeDispatch2D, hasGpuCompute, TOPO_EXPAND_WGSL } from './gpu-geometry-codec-shaders.js';
 
@@ -123,10 +124,9 @@ function packU16Words(indices: Uint32Array, dst: Uint32Array, wordOffset: number
 
 function ensurePoolCapacity(
   device: GPUDevice,
-  encoder: GPUCommandEncoder,
   dict: TopoDictState,
   requiredWords: number,
-  retiredBuffers: GPUBuffer[],
+  retiredBuffers: Array<() => void>,
 ): boolean {
   const maxStorageWords = Math.floor((device.limits?.maxStorageBufferBindingSize ?? 128 * 1024 * 1024) / 4);
   const capWords = Math.min(MAX_POOL_WORDS, maxStorageWords);
@@ -140,10 +140,7 @@ function ensurePoolCapacity(
     size: nextWords * 4,
     usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC,
   });
-  if (dict.pool && dict.poolUsedWords > 0) {
-    encoder.copyBufferToBuffer(dict.pool, 0, nextPool, 0, dict.poolUsedWords * 4);
-  }
-  if (dict.pool) retiredBuffers.push(dict.pool);
+  if (dict.pool) retainPrefix(dict.pool, nextPool, dict.poolUsedWords * 4, retiredBuffers);
   dict.pool = nextPool;
   dict.poolCapacityWords = nextWords;
   return true;
@@ -202,7 +199,7 @@ export function encodeExpandFlatIndices(
   totalIndices: number,
   dstBuffer: GPUBuffer,
   transientBuffers: GPUBuffer[],
-  retiredBuffers: GPUBuffer[],
+  retiredBuffers: Array<() => void>,
 ): boolean {
   if (!hasGpuCompute(device) || totalIndices < 24) return false;
   const maxStorage = device.limits?.maxStorageBufferBindingSize ?? 128 * 1024 * 1024;
@@ -258,8 +255,9 @@ export function encodeExpandFlatIndices(
 
   if (planned.length === 0 || dstOff !== totalIndices || planned.length * 16 > maxStorage) return false;
   if (pendingWords * 4 + planned.length * 16 + 16 >= totalIndices * 4) return false;
-  if (!ensurePoolCapacity(device, encoder, dict, startUsedWords + pendingWords, retiredBuffers)) return false;
+  if (!ensurePoolCapacity(device, dict, startUsedWords + pendingWords, retiredBuffers)) return false;
 
+  if (dict.pool) copyPendingPrefixes(encoder, dict.pool);
   if (pendingWords > 0) {
     const packed = new Uint32Array(pendingWords);
     let cursor = 0;

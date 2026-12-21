@@ -22,14 +22,18 @@
 import { jobCondition } from './workflow-job-condition.mjs';
 import { jobBlock, WORKFLOW } from './native-adapter-nightly.mjs';
 
-/** Lane jobs and what each needs. W finishes long before N, so na-cli-parity waiting on it costs nothing. */
+/**
+ * Lane jobs and what each needs. na-cli-parity stages its own retained engine and
+ * builds its own CLI (cli-stage) instead of waiting for na-viewer, whose real
+ * retained viewer step is the longest step in the lane and hands it nothing.
+ */
 export const SPLIT_NEEDS = {
   'na-native': [],
   'na-emscripten': [],
   'na-wasm': [],
   'na-viewer': ['na-emscripten', 'na-wasm'],
   'na-browser': ['na-native', 'na-emscripten'],
-  'na-cli-parity': ['na-native', 'na-emscripten', 'na-wasm', 'na-viewer'],
+  'na-cli-parity': ['na-native', 'na-emscripten', 'na-wasm'],
 };
 export const SPLIT_LANE_JOBS = Object.keys(SPLIT_NEEDS);
 /** The strict judge. Its id is what the coverage record and the bisect read. */
@@ -66,7 +70,8 @@ export const LANES = [
   ['GENERATED_TYPES', [['na-wasm', 'generated-types']]],
   ['PACKAGE_BOUNDARY', [['na-wasm', 'package-boundary']]],
   ['RETAINED_CLIPPY', [['na-wasm', 'retained-clippy']]],
-  ['CLI_RETAINED', [['na-viewer', 'cli-retained'], ['na-cli-parity', 'cli-parity']]],
+  // cli-stage stages the engine and builds the CLI the parity tests run on.
+  ['CLI_RETAINED', [['na-viewer', 'cli-retained'], ['na-cli-parity', 'cli-stage'], ['na-cli-parity', 'cli-parity']]],
   ['VIEWER_RETAINED', [['na-viewer', 'viewer-retained'], ['na-cli-parity', 'browser-parity']]],
   ['OPEN_TESSELLATION', [['na-native', 'open-tessellation']]],
   ['FINISH_JOIN', [['na-native', 'finish-join']]],
@@ -204,6 +209,16 @@ export function splitProblems(text) {
     out.push(`${WORKFLOW}: na-viewer must upload cli-retained-engine (path: \${{ runner.temp }}/cli-retained-engine, include-hidden-files: true); browser-corpus downloads that artifact`);
   }
   if (!dist || !has(dist, 'path: packages/cli/dist')) out.push(`${WORKFLOW}: na-viewer must upload cli-dist (path: packages/cli/dist); browser-corpus downloads that artifact`);
+  // na-cli-parity no longer needs na-viewer: it stages its own engine and builds its own
+  // CLI from na-wasm's packages, behind the same no-rebuild guard na-viewer runs.
+  const parity = steps(jobBlock(text, 'na-cli-parity'));
+  const stageAt = parity.findIndex((t) => has(t, 'id: cli-stage'));
+  const guardAt = parity.findIndex((t) => t.includes('wasm-pack is on this runner'));
+  const stage = parity[stageAt] ?? '';
+  if (stageAt < 0 || !stage.includes('node scripts/stage-cli-retained-engine.mjs') || !stage.includes('pnpm build --filter=@ifc-lite/cli') || !stage.includes('--out "$RUNNER_TEMP/cli-retained-engine"')) {
+    out.push(`${WORKFLOW}: na-cli-parity must stage its retained engine (node scripts/stage-cli-retained-engine.mjs --out "$RUNNER_TEMP/cli-retained-engine") and build the CLI (pnpm build --filter=@ifc-lite/cli) in step id cli-stage`);
+  }
+  if (guardAt < 0 || (stageAt >= 0 && guardAt > stageAt)) out.push(`${WORKFLOW}: na-cli-parity must refuse a wasm-pack runner before cli-stage (the CLI build would rebuild instead of using na-wasm's packages)`);
   // An executed run: line, not a comment or an echo that only names the command. Not continue-on-error: the job is the verdict.
   const judge = jobBlock(text, SPLIT_JUDGE) ?? '';
   const judgeStep = steps(judge).find((t) => /^ {8}run: node scripts\/native-adapter-split\.mjs judge\s*$/m.test(t));

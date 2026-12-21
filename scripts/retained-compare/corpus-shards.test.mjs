@@ -113,3 +113,51 @@ test('the committed exclusions name real manifest models, explained', () => {
   // Every remaining ifc still fits the 8 shards of the nightly.
   assert.equal(shardFiles(applyExclusions(manifest.files, excluded).kept, 8).every((s) => s.length > 0), true);
 });
+
+test('the three representation-free fixtures from #14348 are excluded with manifest SHA-256 evidence', (context) => {
+  const repo = join(import.meta.dirname, '..', '..');
+  const manifestPath = join(repo, 'tests/models/manifest.json');
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+  const dir = mkdtempSync(join(tmpdir(), 'corpus-shards-14348-'));
+  const previousSummary = process.env.GITHUB_STEP_SUMMARY;
+  context.after(() => {
+    if (previousSummary === undefined) delete process.env.GITHUB_STEP_SUMMARY;
+    else process.env.GITHUB_STEP_SUMMARY = previousSummary;
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  const expected = [
+    'cost/buildingsmart-cost-composition.ifc',
+    'ifcopenshell/generated_structural_coverage_ifc4_reinforcement.ifc',
+    'various/revit-walls-3.ifc',
+  ];
+  const byPath = new Map(manifest.files.map((f) => [f.path, f]));
+  const { excluded } = JSON.parse(readFileSync(join(import.meta.dirname, 'corpus-exclusions.json'), 'utf8'));
+  assert.deepEqual(excluded.map((e) => e.path).sort(), expected);
+  for (const entry of excluded) {
+    const record = byPath.get(entry.path);
+    assert.ok(record?.sha256, `manifest entry missing sha256 for ${entry.path}`);
+    assert.ok(entry.evidence.includes(record.sha256), `evidence for ${entry.path} must pin manifest sha256 ${record.sha256}`);
+  }
+
+  const sharded = [];
+  for (let i = 0; i < 8; i += 1) {
+    const out = join(dir, `shard-${i}.json`);
+    main(['shard', '--manifest', manifestPath, '--shards', '8', '--index', String(i), '--out', out]);
+    const shard = JSON.parse(readFileSync(out, 'utf8'));
+    assert.ok(shard.files.length > 0, `shard ${i} must stay populated`);
+    sharded.push(...shard.files.map((f) => f.path));
+  }
+  const allIfc = manifest.files.filter((f) => f.path.toLowerCase().endsWith('.ifc')).map((f) => f.path);
+  assert.equal(sharded.length, allIfc.length - expected.length);
+  for (const path of expected) assert.ok(!sharded.includes(path), `${path} must be omitted from every shard`);
+
+  const summary = join(dir, 'summary.md');
+  process.env.GITHUB_STEP_SUMMARY = summary;
+  const line = main(['excluded', '--manifest', manifestPath]);
+  assert.match(line, /3 models NOT CHECKED:/);
+  for (const path of expected) {
+    assert.ok(line.includes(path), `excluded output must name ${path}`);
+    assert.ok(readFileSync(summary, 'utf8').includes(path), `step summary must name ${path}`);
+  }
+});

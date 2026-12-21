@@ -7,7 +7,8 @@ import type { StoreApi } from './types.js';
 import { getModelForRef, type ModelLike } from './model-compat.js';
 import { collectSpatialSubtreeElementsWithIfcSpace } from '../../store/basketVisibleSet.js';
 import { toGlobalIdForRef, toGlobalIdFromModels } from '../../store/globalId.js';
-import type { AggregationRelationships } from '../../utils/aggregation.js';
+import { spatialSubtreeRelationships } from '../../store/basketVisibleSet.refs.js';
+import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { resolvePresentationIds } from '../../lib/presentation/resolvePresentationIds.js';
 import { isSpaceLikeSpatialTypeName, isSpatialStructureTypeName, type SpatialNode } from '@ifc-lite/data';
 
@@ -28,7 +29,7 @@ function findDescendantNode(root: SpatialNode, expressId: number): SpatialNode |
  * expand it to the local expressIds of all contained elements.
  * Otherwise return the original expressId as-is.
  */
-function expandSpatialRef(ref: EntityRef, model: ModelLike): number[] {
+function expandSpatialRef(ref: EntityRef, model: ModelLike, view: MutablePropertyView | null): number[] {
   const dataStore = model.ifcDataStore;
   // Native-metadata-only models have no parsed data store — visibility
   // expansion isn't possible, fall back to the single ref.
@@ -46,7 +47,7 @@ function expandSpatialRef(ref: EntityRef, model: ModelLike): number[] {
   const ids = collectSpatialSubtreeElementsWithIfcSpace(
     hierarchy,
     ref.expressId,
-    dataStore.relationships as AggregationRelationships | undefined,
+    spatialSubtreeRelationships(dataStore, view),
   );
   return ids && ids.length > 0 ? ids : [ref.expressId];
 }
@@ -92,7 +93,7 @@ export function createVisibilityAdapter(store: StoreApi): VisibilityBackendMetho
       for (const ref of refs) {
         const model = getModelForRef(state, ref.modelId);
         if (model) {
-          const expanded = expandSpatialRef(ref, model);
+          const expanded = expandSpatialRef(ref, model, state.getMutationView(ref.modelId));
           for (const id of expanded) {
             globalIds.push(toGlobalIdFromModels(state.models, ref.modelId, id));
           }

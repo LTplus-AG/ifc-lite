@@ -11,10 +11,13 @@ of wrapping them. These checks do not raise the browser engine's capacity.
 ## Opening large IFC files in the web viewer
 
 With the default **exact geometry engine**, the web viewer automatically
-streams a standalone local STEP `.ifc` file at **2 GiB (2,147,483,648 bytes)
-or larger**. If you selected the experimental retained engine, it refuses
-files at this size before reading them. Choose **Retry** to reopen the file
-with the exact engine.
+streams a standalone local STEP `.ifc` file at **500 MiB (524,288,000 bytes)
+or larger** via OPFS and on-demand WebGPU tiles. Between 500 MiB and 2 GiB,
+missing WebGPU/OPFS prerequisites fall back to the standard local admission
+pipeline; at **2 GiB (2,147,483,648 bytes) or larger**, streaming is mandatory
+because the whole-file WASM loader cannot accept files at that size. If you
+selected the experimental retained engine, it refuses files at 2 GiB or larger
+before reading them. Choose **Retry** to reopen the file with the exact engine.
 
 A preview can appear while the viewer indexes
 the rest of the file. Reopening uses a cached index while the viewer checks
@@ -36,12 +39,13 @@ measurement snapping, and adding federated models are unavailable.
 Open an extracted STEP file directly. Archives, IFCX overlays, and layer
 merges do not use this route.
 
-Smaller files keep their normal loading behavior. To try streaming a
-smaller standalone IFC, add `?perf.unbounded=1` to the viewer URL before
-opening it, or `?perf.unbounded=500mib` to enable streaming only for files
-at or above 500 MiB. The `perf-unbounded` rollout flag supports the same
-boolean and `500mib` variants. Neither flag changes the selected engine or
-disables automatic streaming at the threshold for the exact engine.
+Files below 500 MiB keep their normal full-edit loading behavior. To force
+streaming on a smaller standalone IFC, add `?perf.unbounded=1` to the viewer
+URL before opening it. To keep a 500 MiB to < 2 GiB file on the full-edit
+loader (for editing, export, clash detection, or federation), add the kill
+switch `?perf.unbounded=0` to the viewer URL. Neither flag changes the
+selected engine or disables automatic streaming at 2 GiB or larger for the
+exact engine.
 
 ## Overview
 

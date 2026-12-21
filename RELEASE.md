@@ -190,6 +190,12 @@ until those runs are terminal.
    release on the original 17.1.0 commit
    `e948ac6af24641e5466746d0f0eb865e8c458dd8`. Leave the server release intact. Obtain separate maintainer permission for the
    exact `ifc-lite-ifcx-kernel` 35.1.0 artifact before authorizing continuation.
+   The approved SHA-256 is `59920793e3669522ff993ad43864a01cb6642718673431b2afc51e3b4581a627`.
+   Require the hosted review to report this digest. The execution job repeats
+   the locked packaging check before npm writes. Cargo repacks on publication,
+   so a dedicated credential provider checks the final upload checksum too.
+   A mismatch stops publication and requires reconciliation. Verify the public
+   checksum again before tagging.
    The historical 35.0.0 gap is outside this train. Require npm, semver,
    crates and scaffold verification. Recheck the server binaries and checksums
    separately after the sidecar builds.

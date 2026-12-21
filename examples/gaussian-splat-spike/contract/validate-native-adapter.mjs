@@ -60,14 +60,14 @@ for (const name of (await readdir(resolve(repo, contract))).filter(n => n.starts
 const harnessDigest = sha256(harnessFiles.map(f => `${f.path}:${f.sha256}`).join('\n')).slice(0, 8);
 const sourceCommit = git('rev-parse', 'HEAD');
 const stamp = `${sourceCommit.slice(0, 10)}-h${harnessDigest}`;
-const lumaSplats = JSON.parse(await readFile(resolve(repo, 'packages/renderer/node_modules/@luma.gl/splats/package.json'), 'utf8'));
+const lumaEngine = JSON.parse(await readFile(resolve(repo, 'packages/renderer/node_modules/@luma.gl/engine/package.json'), 'utf8'));
 const evidence = {
   issue: 8564, kind: realGlassRoot ? 'real-glass' : regressionBase ? 'ifc-regression' : flag('--demo') ? `demo-smoke${option('capture') ? `-${option('capture')}` : ''}` : 'witness',
   productionReady: false, qualification: 'internal-unqualified',
   mode: backend === 'hardware' ? 'hardware GPU correctness (Windows Chrome over CDP)' : 'SwiftShader correctness only',
   backend, sourceCommit, worktreeDirty: porcelain.length > 0,
   source: { commit: sourceCommit, gitStatusPorcelain: porcelain, worktreeFiles, harness: { digest: harnessDigest, files: harnessFiles } },
-  upstream: { '@luma.gl/splats': lumaSplats.version, installedPatch: 'patches/@luma.gl__splats@9.4.2.patch (depthConvention + depth-interval hook)' },
+  upstream: { '@luma.gl/engine': lumaEngine.version, installedPatch: 'patches/@luma.gl__engine@10.0.6.patch (sortMetric + #9018 gpuColumns/float16x2)' },
   startedAt: new Date().toISOString(),
 };
 
@@ -75,7 +75,7 @@ const aliases = { '@ifc-lite/spatial': resolve(repo, 'packages/spatial/src/index
 async function startServer(configFile) {
   const server = await createServer({
     root, logLevel: 'warn', ...(configFile ? { configFile } : { configFile: false, resolve: { alias: aliases } }),
-    optimizeDeps: { noDiscovery: true, include: [] },
+    optimizeDeps: { noDiscovery: true, include: ['@luma.gl/engine/splats', '@luma.gl/core/webgpu', '@luma.gl/core'] },
     server: { host: '127.0.0.1', port: 0, strictPort: false, fs: { allow: [repo] } },
   });
   await server.listen();

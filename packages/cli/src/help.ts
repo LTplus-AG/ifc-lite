@@ -26,7 +26,7 @@ export function buildHelp(version: string): string {
                    --coordinates local|world --layers spatial-class|class|presentation
                    --properties all|attributes|none --3dm-version 7|8
                    --no-instancing --no-spaces --no-normals --layer-slicing
-    schedule  <file.ifc> --type T --columns "H=path,..."  Tabular schedule of one class (csv/json/md/html)
+    schedule  <file.ifc> --type T --columns "H=path,..."  Tabular schedule of one class (csv/json/md/html) or IFC 4D task schedule report
               [--preset door|window|space|wall|material-takeoff]  default type+columns (flags override)
               [--where PsetName.Prop=Value] [--format csv|json|md|html]  path = attr | Pset.Prop | Qto.Qty
               [--sort "Header[:asc|desc],..."]  multi-key row sort by column HEADER (numbers numeric, nulls last)
@@ -35,6 +35,7 @@ export function buildHelp(version: string): string {
                  (without --group-by: grand total only; CSV/md label the group column, JSON marks __row)
               [--spec spec.json]  load a saved schedule definition (beats --preset; an explicit flag beats both)
               [--save spec.json]  persist this invocation's resolved definition for --spec reuse
+              tasks <file.ifc> [--json] [--format table|json|csv]  IFC 4D work schedule report (tasks, start/finish dates, dependencies, calendars)
     diagnose-geometry <file.ifc> [--json]        CSG / opening diagnostics (failures, classification)
                       [--product ID|GUID] [--type T]  Filter worst-hosts detail to one product/type
     extract-entities <file.ifc> --out F          Isolate entities into a small, viewable standalone IFC
@@ -153,6 +154,9 @@ export function buildHelp(version: string): string {
     ifc-lite schedule model.ifc --preset door --format html > doors.html
     ifc-lite schedule model.ifc --preset door --save door-schedule.json
     ifc-lite schedule model.ifc --spec door-schedule.json --format json
+    ifc-lite schedule tasks model.ifc
+    ifc-lite schedule tasks model.ifc --json
+    ifc-lite schedule tasks model.ifc --format csv
     ifc-lite diagnose-geometry model.ifc --json
     ifc-lite diagnose-geometry model.ifc --type IfcWall
     ifc-lite diagnose-geometry model.ifc --product 0YvCT2_$X3_xJG3rzD8L_8

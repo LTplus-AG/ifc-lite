@@ -4,11 +4,9 @@
 
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { EntityRef, FederatedModel, ViewerState } from '@/store';
-import { collectIfcBuildingStoreyElementsWithIfcSpace, collectSpatialSubtreeElementsWithIfcSpace } from '@/store/basketVisibleSet';
-import { ownedAggregationRelationships } from '@/utils/entity-ownership';
+import { collectIfcBuildingStoreyElementsWithIfcSpace, collectSpatialSubtreeElementsWithIfcSpace, spatialSubtreeRelationships } from '@/store/basketVisibleSet.refs';
 import { containerVisibilityTargets, ownStateRevision, setOwnState, type ContainerVisibilityPlan } from '@/lib/container-visibility';
 import { toGlobalIdFromModels } from '@/store/globalId';
-import { resolveTreeGlobalId } from './productTree';
 import { effectiveRowType, overlayViewFor, type TreeOverlay } from './treeOverlay';
 import type { TreeNode } from './types';
 
@@ -126,9 +124,9 @@ export function createSpatialSubtreeResolver(
       const modelId = node.modelIds[i];
       const store = models.get(modelId)?.ifcDataStore ?? (modelId === 'legacy' ? ifcDataStore : null);
       if (!store?.spatialHierarchy) return;
-      const relationships = ownedAggregationRelationships(store, overlayViewFor(overlay, modelId));
+      const relationships = spatialSubtreeRelationships(store, overlayViewFor(overlay, modelId));
       for (const id of collect(store.spatialHierarchy, spatialId, relationships) ?? []) {
-        ids.push(resolveTreeGlobalId(modelId, id, models));
+        ids.push(toGlobalIdFromModels(models, modelId, id));
       }
     });
     cache.set(node.id, ids);

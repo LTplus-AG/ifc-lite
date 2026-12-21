@@ -20,14 +20,53 @@ struct BvhNode {
     count: u32,
 }
 
+pub(crate) type Tri = [[f64; 3]; 3];
+
 pub(crate) struct AccelMesh {
-    pub(crate) role: ShadowCasterRole,
-    tris: Vec<[[f64; 3]; 3]>,
+    tris: Vec<Tri>,
     nodes: Vec<BvhNode>,
 }
 
+/// One BVH per caster role, however many meshes the role came from, so a ray
+/// tests each role with one lookup and one traversal.
+pub(crate) struct RoleAccel([Option<AccelMesh>; 3]);
+
+fn slot(role: ShadowCasterRole) -> usize {
+    match role {
+        ShadowCasterRole::Subject => 0,
+        ShadowCasterRole::Terrain => 1,
+        ShadowCasterRole::Neighbor => 2,
+    }
+}
+
+/// Triangles collected per role, in input order, before any BVH is built.
+#[derive(Default)]
+pub(crate) struct RoleBuckets([Vec<Tri>; 3]);
+
+impl RoleBuckets {
+    pub(crate) fn bucket(&mut self, role: ShadowCasterRole) -> &mut Vec<Tri> {
+        &mut self.0[slot(role)]
+    }
+
+    pub(crate) fn build(self) -> RoleAccel {
+        RoleAccel(self.0.map(|tris| (!tris.is_empty()).then(|| AccelMesh::new(tris))))
+    }
+}
+
+impl RoleAccel {
+    pub(crate) fn hit(&self, role: ShadowCasterRole, orig: [f64; 3], dir: [f64; 3], inv_dir: [f64; 3]) -> bool {
+        self.0[slot(role)].as_ref().is_some_and(|mesh| mesh.hit(orig, dir, inv_dir))
+    }
+
+    /// How many BVHs were built: at most one per role.
+    #[cfg(test)]
+    pub(crate) fn built(&self) -> usize {
+        self.0.iter().flatten().count()
+    }
+}
+
 fn build_bvh_node(
-    tris: &mut [[[f64; 3]; 3]],
+    tris: &mut [Tri],
     start: usize,
     end: usize,
     depth: usize,
@@ -81,13 +120,13 @@ fn build_bvh_node(
 }
 
 impl AccelMesh {
-    pub(crate) fn new(role: ShadowCasterRole, mut tris: Vec<[[f64; 3]; 3]>) -> Self {
+    pub(crate) fn new(mut tris: Vec<Tri>) -> Self {
         let mut nodes = Vec::with_capacity((tris.len() / (BVH_LEAF_MAX / 2)).max(1) * 2);
         if !tris.is_empty() {
             let len = tris.len();
             build_bvh_node(&mut tris, 0, len, 0, &mut nodes);
         }
-        Self { role, tris, nodes }
+        Self { tris, nodes }
     }
 
     pub(crate) fn hit(&self, orig: [f64; 3], dir: [f64; 3], inv_dir: [f64; 3]) -> bool {

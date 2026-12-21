@@ -8,7 +8,7 @@ import { extractPropertiesOnDemand, extractQuantitiesOnDemand, extractPsetsFromI
 import { readOccurrenceQuantities } from './current-occurrence-quantities.js';
 import { directDefinedSetIds } from './defined-set-order.js';
 import { EntityExtractor } from './entity-extractor.js';
-import { BufferEntitySource } from './entity-source.js';
+import { entityAccessors } from './entity-source.js';
 
 /**
  * An assembled store before its lazy accessor methods are attached — every
@@ -46,10 +46,7 @@ export function attachDataStoreAccessors(
 ): IfcDataStore {
   const full = store as IfcDataStore;
   const directLazyLookup = options?.directLazyLookup === true;
-  const entitySource = new BufferEntitySource(full.source, full.entityIndex);
-
-  full.getEntity = (expressId) => entitySource.getEntity(expressId);
-  full.getEntitiesByType = (typeName) => entitySource.getEntitiesByType(typeName);
+  Object.assign(full, entityAccessors(() => full));
   full.getProperties = (expressId) => {
     if (directLazyLookup && full.source.length > 0 && isUnmaterializedLazyMap(full, 'onDemandPropertyMap')) {
       const ids = directDefinedSetIds(full, expressId, 'IFCPROPERTYSET');

@@ -572,6 +572,30 @@ ifc-lite schedule tests/models/ara3d/AC20-FZK-Haus.ifc --spec door-schedule.json
 
 A missing value is an empty CSV/Markdown cell or a JSON `null`. CSV/Markdown/HTML cells are escaped for their format (RFC-4180 CSV escaping with a formula-injection guard, `|`/backslash/newline escaping for Markdown, full HTML-entity escaping for HTML), since model text is untrusted.
 
+#### `schedule tasks` — IFC 4D Task Schedule Report
+
+Read IFC 4D construction schedule entities (`IfcWorkPlan`, `IfcWorkSchedule`, `IfcTask`, `IfcTaskTime`, `IfcRelSequence`, `IfcWorkCalendar`) and report tasks with start/finish timestamps, dependency edges, and assigned products:
+
+```bash
+# Human-readable summary, work schedules, tasks, and dependencies
+ifc-lite schedule tasks model.ifc
+
+# Full machine-readable JSON report (work schedules, calendars, tasks, dependencies, diagnostics)
+ifc-lite schedule tasks model.ifc --json
+
+# Task-level CSV report
+ifc-lite schedule tasks model.ifc --format csv
+```
+
+**Flags:**
+
+| Flag | Description |
+|------|-------------|
+| `--json` | Shorthand for `--format json` (cannot be combined with a different `--format`) |
+| `--format <fmt>` | `table` (default), `json`, or `csv` |
+
+Each task resolves `start` and `finish` within one coherent `IfcTaskTime` date family (`Schedule` → `Actual` → `Early` → `Late`), never mixing endpoints across families or fabricating dates from work-time durations, records which `IfcTaskTime` attribute supplied each value (`startSource` / `finishSource`), and preserves the full `taskTime` record in `--json`. Product assignments include both `IfcRelAssignsToProcess` inputs and `IfcRelAssignsToProduct` outputs. Sequence dependencies referencing missing or duplicate task `GlobalId`s are kept unresolved and flagged with an `unresolved-task-reference` warning rather than attached to an arbitrary match. On IFC2X3 models, task metadata, work schedule names, product links, and sequence edges are still reported along with a warning diagnostic explaining that `IfcScheduleTimeControl` dates, `IfcWorkControl` date/duration fields, and `IfcWorkCalendar` entities are not resolved.
+
 ---
 
 ### `diagnose-geometry` - Geometry Diagnostics
@@ -2113,7 +2137,7 @@ The `semantic` command reads JSON/SPARQL providers, generates shared profile art
 | `structural` | Read analysis models, members, connections, loads, reactions and physical links |
 | `props` | All properties for a single entity |
 | `export` | Export data / geometry / energy / city model |
-| `schedule` | Tabular schedule of one class (csv/json/md/html) |
+| `schedule` | Tabular schedule of one class (csv/json/md/html) or IFC 4D task schedule report |
 | `diagnose-geometry` | CSG / opening diagnostics (failures, classification) |
 | `extract-entities` | Isolate entities into a small, viewable standalone IFC |
 | `anonymize` | Export selected objects + context as an anonymized IFC |

@@ -310,10 +310,7 @@ export function discoverFilterValues(
     if (pt && pt !== 'USERDEFINED' && pt !== 'NOTDEFINED') predefinedTypes.add(pt);
   }
 
-  // Source map keys omit recipients newly classified by an edited/created
-  // association. Use the same bounded effective sample for those live edits.
-  const classificationDomain = hasClassificationEdits(store, view) ? undefined : store.onDemandClassificationMap;
-  for (const id of cappedKeys(classificationDomain, store, view, VALUE_SAMPLE_CAP)) {
+  for (const id of classificationSampleIds(store, view)) {
     for (const ref of extractClassificationsOnDemand(store, id, view ?? undefined)) {
       if (ref.system) systems.add(ref.system);
       if (ref.identification) classifications.add(ref.identification);
@@ -345,6 +342,28 @@ export function discoverFilterValues(
     predefinedTypes: sortStrings(predefinedTypes),
     propertyValues: new Map(Array.from(propertyValues, ([k, s]) => [k, sortStrings(s)])),
   };
+}
+
+/**
+ * Distinct classification system names over the same bounded sample as
+ * {@link discoverFilterValues}, without its material / property passes: the
+ * Lists builder offers one quick-add column per system (#14403).
+ */
+export function discoverClassificationSystems(store: IfcDataStore, view?: MutablePropertyView | null): string[] {
+  const systems = new Set<string>();
+  for (const id of classificationSampleIds(store, view)) {
+    for (const ref of extractClassificationsOnDemand(store, id, view ?? undefined)) {
+      if (ref.system) systems.add(ref.system);
+    }
+  }
+  return Array.from(systems).sort((a, b) => a.localeCompare(b));
+}
+
+/** Source map keys omit recipients newly classified by an edited/created
+ *  association, so live edits sample the effective model instead. */
+function classificationSampleIds(store: IfcDataStore, view: MutablePropertyView | null | undefined): number[] {
+  const domain = hasClassificationEdits(store, view) ? undefined : store.onDemandClassificationMap;
+  return cappedKeys(domain, store, view, VALUE_SAMPLE_CAP);
 }
 
 /**

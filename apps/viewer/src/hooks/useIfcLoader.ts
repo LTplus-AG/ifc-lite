@@ -105,7 +105,7 @@ import { classifyLoadError, errorCaptureProps, type LoadErrorKind } from '../lib
 import { formatLoadError } from '../lib/load-error-message.js';
 import { beginResumableLoad, noteStaleDeploymentLoadFailure } from '@/lib/reload-resume'; import { captureReplacedScene, planReplacedSceneRestore } from './ingest/primaryReplacement.js';
 import { surfaceStaleDeployment } from '../lib/stale-deployment.js';
-import { wantsLocalStreaming } from './ingest/unboundedEligibility.js';
+import { localStreamingMode } from './ingest/unboundedEligibility.js';
 import { hasUnboundedStreamingModel, UNBOUNDED_FEDERATION_REFUSAL_MESSAGE } from '../store/unboundedStreaming.js';
 
 function hydrateMutations(): void {
@@ -270,11 +270,11 @@ export function useIfcLoader() {
     const totalStartTime = performance.now();
     const trace = loadTracer.startLoad(modelId, { journey: target.kind === 'federated' ? 'J4' : 'J1', modelKind: target.kind }, totalStartTime); // #6956
     publishLoadTrace(modelId, trace); // #6979: streaming upload, finalize, BVH and search spans land on this load
-    const streaming = wantsLocalStreaming({
+    const streamingMode = localStreamingMode({
       file, primary: target.kind === 'primary', exact: geometryKernel.kind === 'exact',
-      merging: useViewerStore.getState().mergeLayers, overlays: !!options?.ifcxOverlays,
+      merging: useViewerStore.getState().mergeLayers, overlays: !!options?.ifcxOverlays, allowOptional: !options?.disableOptionalStreaming,
     });
-    const earlyScout = streaming ? null : beginEarlyGeometryScout(file, target.kind, geometryKernel.kind, options?.isResourceRetry === true);
+    const earlyScout = streamingMode !== 'off' ? null : beginEarlyGeometryScout(file, target.kind, geometryKernel.kind, options?.isResourceRetry === true);
     let firstAppendGeometryBatchMs: number | null = null, firstVisibleGeometryMs: number | null = null;
 
     // Records the tier the WASM tessellation path actually ran at, for the
@@ -510,21 +510,18 @@ export function useIfcLoader() {
         if (!skipPickStart) runPickStart({ file, target, kernel: geometryKernel, retry: options?.isResourceRetry === true || options?.tierOverride !== undefined, isCurrent });
         initializeModel();
       };
-      if (streaming) {
+      if (streamingMode !== 'off') {
         const head = await file.slice(0, FORMAT_HEAD_BYTES).arrayBuffer();
         if (isStale()) return;
         if (!headIsZip(head) && detectFormat(head) === 'ifc') {
           const { loadUnboundedIfc } = await import('./ingest/unboundedIfcLoad.js');
           if (isStale()) return;
-          await loadUnboundedIfc({
+          const outcome = await loadUnboundedIfc({
             file, modelId, signal: metadataAbort.signal, isCurrent, onError: showLoadError, settle: () => settleLoadUi(),
-            begin: () => initializeModel('unbounded'),
-            publish: () => {
-              activity.published = true; trace.finish({ loadPath: 'wasm' });
-              settleLoadUi(LOAD_COMPLETE);
-            },
+            fallbackAllowed: streamingMode === 'optional', begin: () => initializeModel('unbounded'),
+            publish: () => { activity.published = true; trace.finish({ loadPath: 'wasm' }); settleLoadUi(LOAD_COMPLETE); },
           });
-          return;
+          if (outcome === 'handled') return;
         }
       }
       // Try OPFS first. Replacing an open model shares the ordinary fallback's preflight decision.
@@ -558,7 +555,7 @@ export function useIfcLoader() {
       const pointCloudFormat = detectPointCloudFormat(file.name, headBuf), landXmlCandidate = format === 'landxml';
       const mergeLayersAtLoad = useViewerStore.getState().mergeLayers;
       oocSession = createStreamingFileOocSession(!landXmlCandidate && canStreamFileOutOfCore({
-        fileSize: file.size, headBuf, pointCloudFormat, mergeLayers: mergeLayersAtLoad, kernel: geometryKernel, primary: target.kind === 'primary', serverFirst: !serverAttempted && serverUploadsEnabled() && geometryKernel.serverEnabled, retry: isResourceRetryLoad || options?.tierOverride !== undefined,
+        fileSize: file.size, headBuf, pointCloudFormat, mergeLayers: mergeLayersAtLoad, kernel: geometryKernel, primary: target.kind === 'primary', serverFirst: !serverAttempted && serverUploadsEnabled() && geometryKernel.serverEnabled, retry: isResourceRetryLoad || options?.tierOverride !== undefined, allowStreaming: true,
       }), metadataAbort.signal);
       const streamingFileOoc = oocSession.active;
       let fileReadStart = performance.now();
@@ -597,8 +594,7 @@ export function useIfcLoader() {
 
       if (!pointCloudFormat && (headFormat === 'ifc' || headIsZip(headBuf))) {
         format = 'ifc';
-        if (headFormat === 'ifc' && streamingFileOoc) earlyScout?.cancel(); // a streamed load was qualified without the prefix scout
-        else if (headFormat === 'ifc') earlyScout?.attach({ modelId, fileName: file.name, trace, isCurrent, onFirstAppend: (ms) => { firstAppendGeometryBatchMs ??= ms; }, onFirstVisible: (ms) => { firstVisibleGeometryMs ??= ms; } });
+        if (headFormat === 'ifc') earlyScout?.attach({ modelId, fileName: file.name, trace, isCurrent, onFirstAppend: (ms) => { firstAppendGeometryBatchMs ??= ms; }, onFirstVisible: (ms) => { firstVisibleGeometryMs ??= ms; } });
         else { if (!await localAdmission.admit(file.size)) return; earlyScout?.cancel(); }
       } else { earlyScout?.cancel(); }
       const acquired: AcquiredBuffer = pointCloudFormat
@@ -851,11 +847,12 @@ export function useIfcLoader() {
 
       const runMainThreadParser = async (): Promise<IfcDataStore> => {
         if (!geometryProcessor.getApi()) await geometryProcessor.init();
+        if (metadataAbort.signal.aborted || isStale()) throw new DOMException('Metadata load cancelled', 'AbortError');
         const parserWasmApi = geometryProcessor.getApi();
         const source = streamingFileOoc ? await oocSession.resolveMainThreadSource(file) : buffer;
         if (metadataAbort.signal.aborted || isStale()) throw new DOMException('Metadata load cancelled', 'AbortError');
         return trace.span('parser.mainThread', () => new IfcParser().parseColumnar(source, {
-          wasmApi: parserWasmApi ?? undefined,
+          wasmApi: parserWasmApi ?? undefined, preScannedEntityIndex: parserEntityIndexHandoff.getLatest(),
           onSpatialReady: onPartialDataStore, onDiagnostic: scanOutcome.onDiagnostic,
         }));
       };
@@ -916,7 +913,7 @@ export function useIfcLoader() {
             memoryAccounting.recordPhase({ phase: 'parser-failed' });
             modelCompletion?.failMetadata(err);
           })
-          .finally(() => { geometryHandle?.parseSettled(); });
+          .finally(() => { parserEntityIndexHandoff.clear(); geometryHandle?.parseSettled(); });
       };
 
       const fallbackIdentity = () => placementSourceIdentity(file, () => isStale());
@@ -934,7 +931,7 @@ export function useIfcLoader() {
       };
       const streamCtx: GeometryStreamStateContext = {
         file, modelId, targetKind: target.kind, fileSizeMB, trace, isStale, kernelKind: geometryKernel.kind, globalPlanArmed: () => globalPlanArmed,
-        streamingFileOoc, textureBitmaps, earlyScout, firstPaint, live, setProgress, setGeometryResult, appendGeometryBatch, updateMeshColors, updateCoordinateInfo,
+        streamingFileOoc, retainForFinalizeOrCache: target.kind === 'federated' || cachePlan.shouldCache || opfsWriteEligible, textureBitmaps, earlyScout, firstPaint, live, setProgress, setGeometryResult, appendGeometryBatch, updateMeshColors, updateCoordinateInfo,
       };
       // At function scope so the catch block can always reach its close.
       const stream: GeometryStreamOutcome = { state: new GeometryStreamState(streamCtx), finalizePromise: null, contentRefused: false, closeIterator: null };

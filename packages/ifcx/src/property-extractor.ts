@@ -10,6 +10,7 @@
 import type { ComposedNode } from './types.js';
 import { ATTR, IFCLITE_ATTR, isTypedPropertyValue, parseV5aKey } from './types.js';
 import { mirroredFlatPropertyKeys } from './flat-property-mirror.js';
+import { embeddedDefinitionReader } from './param/embedded-definitions.js';
 import { PARAMETER_VALUES_SET } from '@ifc-lite/mutations';
 import { EXPORTED_VALUES_PREFIX, PARAM_PREFIX, parameterValueReader, withoutStatedValues } from './param/parameter-values.js';
 
@@ -47,10 +48,11 @@ const SKIP_ATTRIBUTES: Set<string> = new Set([
 export function extractProperties(
   composed: Map<string, ComposedNode>,
   pathToId: Map<string, number>,
-  strings: StringTable
+  strings: StringTable,
+  getDefinition = embeddedDefinitionReader(composed),
 ): PropertyTable {
   const builder = new PropertyTableBuilder(strings);
-  const parameterValues = parameterValueReader(composed);
+  const parameterValues = parameterValueReader(composed, getDefinition);
 
   for (const node of composed.values()) {
     const expressId = pathToId.get(node.path);
@@ -74,8 +76,9 @@ export function extractProperties(
       }
     }
 
+    // The logical set name is its synthetic identity; authored sets have no such identity.
     for (const parameter of parameterValues(node)) {
-      builder.add({ entityId: expressId, psetName: PARAMETER_VALUES_SET, psetGlobalId: '', ...parameter });
+      builder.add({ entityId: expressId, psetName: PARAMETER_VALUES_SET, psetGlobalId: PARAMETER_VALUES_SET, ...parameter });
     }
   }
 

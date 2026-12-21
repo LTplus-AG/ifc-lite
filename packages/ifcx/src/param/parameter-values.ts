@@ -15,7 +15,8 @@
 import { PropertyValueType } from '@ifc-lite/data';
 import { PARAMETER_VALUES_SET } from '@ifc-lite/mutations';
 import { ATTR, V5A_ATTR_PREFIX, type ComposedNode } from '../types.js';
-import { definitionKeyOf, PARAM_REF, paramRecord, sha256Digest } from './inputs-hash.js';
+import { definitionKeyOf, PARAM_REF, paramRecord } from './inputs-hash.js';
+import { embeddedDefinitionReader } from './embedded-definitions.js';
 
 export const PARAM_PREFIX = 'ifcxparam::';
 
@@ -25,7 +26,6 @@ export const PARAM_PREFIX = 'ifcxparam::';
  */
 export const EXPORTED_VALUES_PREFIX = `user::${PARAMETER_VALUES_SET}::`;
 const STATED_VALUES = `${V5A_ATTR_PREFIX}${PARAMETER_VALUES_SET}::`;
-const DEFINITION = `${PARAM_PREFIX}definition`;
 const INPUT_KEY = /^ifcxparam::(?:value|slot)::(.+)::([^:]+)$/;
 /** `<definition id>@<version>`, as the ifcx-param common schema spells a pin. */
 const PIN = /^([a-z0-9-]+(?:\.[a-z0-9-]+)*(?:\/[a-z0-9][a-z0-9-]*)+)@\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?$/;
@@ -63,42 +63,10 @@ export function withoutStatedValues(attributes: Map<string, unknown>): Map<strin
   return new Map([...attributes].filter(([key]) => !key.startsWith(STATED_VALUES)));
 }
 
-type Inputs = Record<string, unknown>;
-
-/** The embedded definition documents, by the digest of their own bytes: a pin names one by it. */
-function embeddedDocuments(composed: ReadonlyMap<string, ComposedNode>): Map<string, string> {
-  const documents = new Map<string, string>();
-  for (const node of composed.values()) {
-    const json = node.attributes.get(DEFINITION);
-    if (typeof json === 'string') documents.set(sha256Digest(new TextEncoder().encode(json)), json);
-  }
-  return documents;
-}
-
-function readInputs(json: string | undefined, pin: string): Inputs | undefined {
-  if (json === undefined) return undefined;
-  let doc: Record<string, unknown> | undefined;
-  try {
-    doc = paramRecord(JSON.parse(json));
-  } catch {
-    return undefined; // swallow-ok: an unreadable document types no value; the values still show, untyped
-  }
-  return `${doc?.id}@${doc?.version}` === pin ? paramRecord(doc?.inputs) : undefined;
-}
-
-/** Reads one composed scene. Definitions are hashed and parsed once, and only when a pinned node needs them. */
-export function parameterValueReader(composed: ReadonlyMap<string, ComposedNode>): (node: ComposedNode) => ParameterValue[] {
-  let documents: Map<string, string> | undefined;
-  const inputsByPin = new Map<string, Inputs | undefined>();
-  const inputsOf = (pin: string, digest: string): Inputs | undefined => {
-    const key = `${pin}\n${digest}`;
-    if (!inputsByPin.has(key)) {
-      documents ??= embeddedDocuments(composed);
-      inputsByPin.set(key, readInputs(documents.get(digest), pin));
-    }
-    return inputsByPin.get(key);
-  };
-
+export function parameterValueReader(
+  composed: ReadonlyMap<string, ComposedNode>,
+  getDefinition = embeddedDefinitionReader(composed),
+): (node: ComposedNode) => ParameterValue[] {
   const typed = (propName: string, value: unknown, inputType: unknown): ParameterValue => {
     if (typeof value === 'number') {
       const integer = inputType === 'integer' && Number.isInteger(value) && Math.abs(value) <= INT32_MAX;
@@ -120,12 +88,18 @@ export function parameterValueReader(composed: ReadonlyMap<string, ComposedNode>
     const [pin, id] = (typeof ref?.definition === 'string' && PIN.exec(ref.definition)) || [];
     const definitionKey = id === undefined ? undefined : definitionKeyOf(id);
     const out = new Map<string, ParameterValue>();
+    let inputs: Record<string, unknown> | undefined;
+    let lookedUp = false;
     for (const [key, value] of node.attributes) {
       const match = INPUT_KEY.exec(key);
       // Value resolution reads only the pinned definition's keys. Without a usable pin every stored value shows.
       if (!match || (definitionKey !== undefined && match[1] !== definitionKey)) continue;
       const name = out.has(match[2]) ? `${match[1]}::${match[2]}` : match[2];
-      const inputs = pin !== undefined && typeof ref?.digest === 'string' ? inputsOf(pin, ref.digest) : undefined;
+      if (!lookedUp && pin !== undefined && typeof ref?.digest === 'string') {
+        const doc = getDefinition(ref.digest)?.document;
+        if (doc && !(doc instanceof Error) && `${doc.id}@${doc.version}` === pin) inputs = doc.inputs;
+        lookedUp = true;
+      }
       const input = inputs && Object.hasOwn(inputs, match[2]) ? paramRecord(inputs[match[2]]) : undefined;
       out.set(name, typed(name, value, input?.type));
     }

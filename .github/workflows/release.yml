@@ -140,7 +140,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           controller=$(mktemp -d "$RUNNER_TEMP/recovery.XXXXXXXX")
           git archive ddb1da6e8c6af63c79574c299dddcd3d74940921 scripts | tar -x -C "$controller"
-          git archive "$GITHUB_SHA" scripts/lib/recovery-authority.mjs scripts/release-recovery.mjs | tar -x -C "$controller"
+          git archive "$GITHUB_SHA" scripts/lib/recovery-artifacts.mjs scripts/lib/recovery-authority.mjs scripts/release-recovery.mjs | tar -x -C "$controller"
           git switch --detach ddb1da6e8c6af63c79574c299dddcd3d74940921
           echo "RECOVERY_CONTROLLER=$controller" >> "$GITHUB_ENV"
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115

@@ -8,6 +8,16 @@ Citations to `evidence/`, `tests/evidence/` and `docs/architecture/evidence/` pa
 at commit [`f98785c722`](https://github.com/LTplus-AG/ifc-lite/tree/f98785c722); the retained
 bundles left the tree in #9054.
 
+## Thin wall containment after translation (#14414)
+
+A centroid-directed inset can advance too little along a thin panel's depth to
+cross the kernel's rounding error. O-S1 then leaves disconnected end faces.
+Retry only a rejected vertex sample, with a half-grid minimum movement on each
+axis bounded by the centroid. Keep the actual cutter mesh as the containment
+test. Widening the bounding box alone risks erasing real strips. Use the
+translated panel and narrower opening in `engulfing_solid_void` together.
+This is a geometry correction. No speedup is claimed.
+
 ## Main-thread WASM streaming holds the source once (#13914, closed)
 
 **Rejected: holding the source file in wasm across the main-thread stream's

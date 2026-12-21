@@ -19,7 +19,7 @@
     "check:templates": "tsc -p src/lib/scripts/templates/tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@3dconnexion/3dconnexionjs": "^0.8.1",
+    "@3dconnexion/3dconnexionjs": "^0.9.0",
     "@a2ui/react": "0.17.1",
     "@a2ui/web_core": "0.18.0",
     "@anthropic-ai/sdk": "^1.8.0",

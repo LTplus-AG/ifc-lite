@@ -170,11 +170,11 @@ const SUBSET_RELATIONS: Record<string, [number, number]> = {
 export const STRUCTURE_RELATION_ATTRS = 6;
 
 /**
- * Decide every spatial or nesting relation against a kept-id set.
+ * Decide every spatial, nesting, or attachment relation against a kept-id set.
  *
  * Pure in both arguments: adding relation ids to `keep` afterwards cannot
  * change any verdict, because a relation of these types references products,
- * spatial containers and an OwnerHistory, never another relation.
+ * spatial containers, definitions/resources, and an OwnerHistory, never another relation.
  */
 export function planSpatialRelations(
   instances: Iterable<StepRecord>,
@@ -184,8 +184,8 @@ export function planSpatialRelations(
   const rewritten = new Map<number, string>();
   const blockedOn: number[][] = [];
   for (const inst of instances) {
+    if (!Object.hasOwn(SUBSET_RELATIONS, inst.type)) continue;
     const slots = SUBSET_RELATIONS[inst.type];
-    if (slots === undefined) continue;
     const line = relationLine(inst, slots, keep, blockedOn);
     if (line === null) continue;
     add.push(inst.id);

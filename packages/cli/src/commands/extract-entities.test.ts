@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { GeometryProcessor } from '@ifc-lite/geometry';
 import { createMCPServer, fullScope, InMemoryModelRegistry, InProcessTransport, loadIfcModel } from '@ifc-lite/mcp';
 import { scoreTriage, extractEntitiesCommand } from './extract-entities.js';
-import { buildCommandHelp, buildHelp } from '../help.js';
+import { buildCommandHelp } from '../help.js';
 
 // The subset engine itself (parseStep, buildSubset, ...) is tested next to it in
 // packages/export/src/step-subset.test.ts. These cases drive the command.
@@ -715,9 +715,8 @@ describe('extract-entities two-storey split, sibling isolation, and contract hel
   });
 
   it('documents preserved attached metadata and non-redaction in CLI help', () => {
-    const globalHelp = buildHelp('test');
     const cmdHelp = buildCommandHelp('test', 'extract-entities') ?? '';
-    expect(globalHelp).toContain('--type T');
+    expect(cmdHelp).toContain('--type T');
     expect(cmdHelp).toContain('Preserves attached materials, property sets');
     expect(cmdHelp).toMatch(/not redaction.*anonymize/i);
   });

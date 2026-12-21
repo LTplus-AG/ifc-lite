@@ -16,6 +16,18 @@ import { skipStepTrivia } from './step-slot-grammar.js';
 /** Every attachment relation in {@link ATTACHMENT_RELATIONS} has exactly six attributes. */
 export const ATTACHMENT_RELATION_ATTRS = 6;
 
+/** Use the same complete slots for expansion and emission. An omitted
+ * optional value must be written as $, never an empty or trivia-only slot. */
+export function attachmentArguments(body: string): string[] | null {
+  const args = splitTopLevelStepArguments(body);
+  if (args?.length !== ATTACHMENT_RELATION_ATTRS) return null;
+  for (const arg of args) {
+    const start = skipStepTrivia(arg, 0);
+    if (start < 0 || start === arg.length) return null;
+  }
+  return args;
+}
+
 const PROPERTY_SET_DEFINITION_SET = 'IFCPROPERTYSETDEFINITIONSET';
 
 /**

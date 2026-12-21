@@ -24,7 +24,7 @@ import { slotRef } from './schema-converter-structural-source.js';
 import { skipStepTrivia } from './step-slot-grammar.js';
 import { skipStepComment } from './step-comment-skip.js';
 import { spatialAncestors } from './step-subset-spatial-ancestors.js';
-import { ATTACHMENT_RELATIONS, expandAttachmentTargets, parseAttachmentCandidate, type AttachmentCandidate } from './step-subset-attachments.js';
+import { ATTACHMENT_RELATIONS, attachmentArguments, expandAttachmentTargets, parseAttachmentCandidate, type AttachmentCandidate } from './step-subset-attachments.js';
 import { resolveStoreyArgument, storeyMembers } from './step-subset-storey.js';
 
 export { SubsetSelectionError } from './step-subset-relations.js';
@@ -278,8 +278,8 @@ export function buildSubset(seedProducts: Set<number>, parsed: ParsedStep): Subs
   const attachments: AttachmentCandidate[] = [];
   for (const inst of parsed.instances.values()) {
     if (!Object.hasOwn(ATTACHMENT_RELATIONS, inst.type)) continue;
-    const args = splitTopLevelArgs(inst.body);
-    if (!args || args.length !== STRUCTURE_RELATION_ATTRS) continue;
+    const args = attachmentArguments(inst.body);
+    if (!args) continue;
     const candidate = parseAttachmentCandidate(inst, args, parsed.instances, refsOutsideStrings);
     if (candidate) attachments.push(candidate);
   }

@@ -57,6 +57,18 @@ fn one_panel_on_an_oversized_uniform_roof_reaches_its_peak() {
         layout(&input).unwrap(),
         json!([{ "key": "second", "x": 0.0, "y": 0.0, "width": 1.0, "height": 1.0, "energy": 150.0 }])
     );
+    // Per-axis offset overflow: 40000 x 1 grid has 3 starts -> 120000 x offsets (> MAX_CANDIDATES).
+    let input = json!({ "faces": [roof(40_000.5, 1.0, &[100.0])], "spec": square(1.0, 1) });
+    assert_eq!(
+        layout(&input).unwrap(),
+        json!([placement(0.25, 0.0, 1.0, 100.0)])
+    );
+    // And along the Y axis too.
+    let input = json!({ "faces": [roof(1.0, 40_000.5, &[100.0])], "spec": square(1.0, 1) });
+    assert_eq!(
+        layout(&input).unwrap(),
+        json!([placement(0.0, 0.25, 1.0, 100.0)])
+    );
     // Non-square panel: portrait origin misses a cutout, rotated origin fits at peak.
     let mut notched = roof(500.0, 500.0, &[100.0]);
     let mut tris = rectangle(0.0, 0.0, 500.0, 1.5);
@@ -78,6 +90,8 @@ fn oversized_roofs_without_a_peak_probe_keep_the_candidate_budget() {
     budget(roof(350.0, 350.0, &[100.0]), 2);
     // The origin lies in the weaker half.
     budget(roof(350.0, 350.0, &[50.0, 100.0]), 1);
+    budget(roof(40_000.5, 1.0, &[50.0, 100.0]), 1);
+    budget(roof(40_000.5, 1.0, &[100.0]), 2);
     // The origin is off the roof.
     let mut half = roof(350.0, 350.0, &[100.0]);
     half["triangles"] = json!(rectangle(175.0, 0.0, 175.0, 350.0));

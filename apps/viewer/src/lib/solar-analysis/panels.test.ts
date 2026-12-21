@@ -170,6 +170,9 @@ test('#14190 one panel on an oversized uniform roof reaches its peak', () => {
     optimise([roof('first', 150, 150, [50, 100]), roof('second', 200, 200, [150])], square(1, 1)),
     [{ key: 'second', x: 0, y: 0, width: 1, height: 1, energy: 150 }],
   );
+  // Per-axis offset overflow: 40000 x 1 grid has 3 starts -> 120000 x offsets (> MAX_CANDIDATES).
+  assert.deepEqual(optimise([roof('roof', 40_000.5, 1, [100])], square(1, 1)), [at(0.25, 0, 1, 100)]);
+  assert.deepEqual(optimise([roof('roof', 1, 40_000.5, [100])], square(1, 1)), [at(0, 0.25, 1, 100)]);
   // Non-square panel: portrait origin misses a cutout, rotated origin fits at peak.
   const notched = roof('roof', 500, 500, [100], [
     ...rectangle(0, 0, 500, 1.5),
@@ -185,6 +188,8 @@ test('#14190 oversized roofs without a peak probe keep the candidate budget', ()
   assert.throws(() => optimise([roof('roof', 350, 350, [100])], square(1, 2)), /candidate budget/);
   // The origin lies in the weaker half.
   assert.throws(() => optimise([roof('roof', 350, 350, [50, 100])], square(1, 1)), /candidate budget/);
+  assert.throws(() => optimise([roof('roof', 40_000.5, 1, [50, 100])], square(1, 1)), /candidate budget/);
+  assert.throws(() => optimise([roof('roof', 40_000.5, 1, [100])], square(1, 2)), /candidate budget/);
   // The origin is off the roof.
   const half = roof('roof', 350, 350, [100], rectangle(175, 0, 175, 350));
   assert.throws(() => optimise([half], square(1, 1)), /candidate budget/);

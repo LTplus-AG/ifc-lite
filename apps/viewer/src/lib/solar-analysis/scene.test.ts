@@ -65,16 +65,27 @@ test('WASM matches independent TS geometry and irradiance through the March DST 
 });
 
 test('#14190 WASM and the reference agree on one panel for an oversized roof', () => {
-  const face = (width: number, ac: number[], triangles = [0,0,width,0,width,350,0,0,width,350,0,350]): Surface => ({
+  const face = (width: number, ac: number[], height = 350, triangles = [0,0,width,0,width,height,0,0,width,height,0,height]): Surface => ({
     key:'roof', id:1, model:'roof', guid:'roof', name:'Roof', origin:[0,0,0], u:[1,0,0], v:[0,0,1], normal:[0,1,0],
-    width, height:350, nx:ac.length, ny:1, areas:ac.map(() => width * 350 / ac.length), triangles,
+    width, height, nx:ac.length, ny:1, areas:ac.map(() => width * height / ac.length), triangles,
     values:{ ac, hours:[], shadow:[] },
   });
   const spec: PanelSpec = { width:1, height:1, watts:430, count:1, margin:0, gap:0 };
-  for (const faces of [[face(350, [100])], [face(350.5, [80])], [face(350, [100]), { ...face(350.5, [120]), key:'other' }]]) {
+  for (const faces of [
+    [face(350, [100])],
+    [face(350.5, [80])],
+    [face(40_000.5, [100], 1)],
+    [face(1, [100], 40_000.5)],
+    [face(350, [100]), { ...face(350.5, [120]), key:'other' }],
+  ]) {
     assert.deepEqual(optimise(faces, spec), referenceLayout(faces, spec));
   }
-  for (const faces of [[face(350, [50, 100])], [face(350, [100], [175,0,350,0,350,350,175,0,350,350,175,350])]]) {
+  assert.deepEqual(optimise([face(40_000.5, [100], 1)], spec), [{ key:'roof', x:0.25, y:0, width:1, height:1, energy:100 }]);
+  for (const faces of [
+    [face(350, [50, 100])],
+    [face(40_000.5, [50, 100], 1)],
+    [face(350, [100], 350, [175,0,350,0,350,350,175,0,350,350,175,350])],
+  ]) {
     assert.throws(() => optimise(faces, spec), /candidate budget/);
     assert.throws(() => referenceLayout(faces, spec), /candidate budget/);
   }

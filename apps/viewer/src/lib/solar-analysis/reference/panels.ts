@@ -163,11 +163,15 @@ function peakYield(ac: number[], spec: PanelSpec, spend: Spend) {
 
 // Concave roofs may fit a module only where a full-width strip begins.
 // Try both sides of each vertex in addition to the regular grid.
+// Returns null on per-axis candidate overflow while letting work-budget errors throw.
 function offsets(grid: ReturnType<typeof axisGrid>, face: Surface, axis: 0 | 1,
-  length: number, { margin, gap, count }: PanelSpec, fixed: ModulePlacement[], spend: Spend) {
+  length: number, { margin, gap, count }: PanelSpec, fixed: ModulePlacement[], spend: Spend): Set<number> | null {
   const positions = new Set<number>();
   for (const start of grid.starts) {
-    for (let i = 0; i < grid.count; i++) positions.add(start + i * grid.stride);
+    for (let i = 0; i < grid.count; i++) {
+      positions.add(start + i * grid.stride);
+      if (positions.size > MAX_CANDIDATES) return null;
+    }
   }
   const end = (axis === 0 ? face.width : face.height) - margin - length;
   for (let i = axis; i < face.triangles.length; i += 2) {
@@ -175,7 +179,7 @@ function offsets(grid: ReturnType<typeof axisGrid>, face: Surface, axis: 0 | 1,
     for (const offset of [face.triangles[i] + margin, face.triangles[i] - margin - length]) {
       if (offset >= margin && offset <= end) positions.add(offset);
     }
-    if (positions.size > MAX_CANDIDATES) throw new Error('Solar panel layout exceeds its candidate budget');
+    if (positions.size > MAX_CANDIDATES) return null;
   }
   // A pin can shift an entire row off the roof-aligned grid. Pack away
   // from either edge using the actual pin dimensions, including rotated pins.
@@ -191,7 +195,7 @@ function offsets(grid: ReturnType<typeof axisGrid>, face: Surface, axis: 0 | 1,
       if (before < margin && after > end) break;
       if (before >= margin) positions.add(before);
       if (after <= end) positions.add(after);
-      if (positions.size > MAX_CANDIDATES) throw new Error('Solar panel layout exceeds its candidate budget');
+      if (positions.size > MAX_CANDIDATES) return null;
     }
   }
   return positions;
@@ -259,16 +263,16 @@ export function optimise(
         continue;
       }
       const xs = offsets(x, face, 0, width, spec, fixed, spend);
-      const ys = offsets(y, face, 1, height, spec, fixed, spend);
-      const expansion = xs.size * ys.size;
+      const ys = xs ? offsets(y, face, 1, height, spec, fixed, spend) : null;
+      const expansion = xs && ys ? xs.size * ys.size : Infinity;
       if (!(expansion <= MAX_CANDIDATES - generated)) {
         if (probeOrigins()) continue faces;
         exceeded = true;
         continue;
       }
       generated += expansion;
-      for (const bottom of ys) {
-        for (const left of xs) {
+      for (const bottom of ys!) {
+        for (const left of xs!) {
           const panel = place(left, bottom);
           if (panel) candidates.push(panel);
         }

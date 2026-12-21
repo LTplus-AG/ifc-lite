@@ -12,10 +12,15 @@ const RANGE_SLACK: f64 = 1e-9;
 use super::contact::{axis_grid, AxisGrid};
 use std::collections::HashSet;
 
+enum AxisError {
+    CandidateBudget,
+    Other(String),
+}
+
 // Extend roof, AC coverage and pin edges by whole module strides, deduplicating repeated anchors.
 // Keep the original centred grid first for ties. All combinations still pass
 // through footprint, AC coverage, occupancy and candidate budget checks.
-fn offsets(
+fn offsets_checked(
     grid: &AxisGrid,
     cross_length: f64,
     face: &super::CandidateFace<'_>,
@@ -23,23 +28,25 @@ fn offsets(
     pinned: &[Position],
     axis: usize,
     work: &mut WorkBudget,
-) -> Result<Vec<f64>, String> {
+) -> Result<Vec<f64>, AxisError> {
     let surface = face.surface;
     let span = [surface.width, surface.height][axis];
     let length = grid.stride - spec.gap;
     let end = span - spec.margin - length;
-    work.spend(pinned.len())?;
-    work.spend(surface.triangles.len() / 2)?;
-    work.spend(surface.values.ac.as_ref().map_or(0, Vec::len))?;
+    work.spend(pinned.len()).map_err(AxisError::Other)?;
+    work.spend(surface.triangles.len() / 2)
+        .map_err(AxisError::Other)?;
+    work.spend(surface.values.ac.as_ref().map_or(0, Vec::len))
+        .map_err(AxisError::Other)?;
     let in_range = |x: f64| x >= spec.margin - RANGE_SLACK && x <= end + RANGE_SLACK;
     let mut seen = HashSet::new();
     let mut values = Vec::new();
-    let mut add = |x: f64| -> Result<(), String> {
-        work.spend(1)?;
+    let mut add = |x: f64| -> Result<(), AxisError> {
+        work.spend(1).map_err(AxisError::Other)?;
         if in_range(x) && seen.insert(x.to_bits()) {
             values.push(x);
             if values.len() > MAX_CANDIDATES as usize {
-                return Err("Solar panel layout exceeds its candidate budget".into());
+                return Err(AxisError::CandidateBudget);
             }
         }
         Ok(())
@@ -53,7 +60,7 @@ fn offsets(
     // the bounding box fits an even number of modules along this axis.
     add((span - length) / 2.)?;
     let mut anchors = HashSet::new();
-    let mut extend = |start: f64, sign: f64, count: f64| -> Result<(), String> {
+    let mut extend = |start: f64, sign: f64, count: f64| -> Result<(), AxisError> {
         if !anchors.insert((start.to_bits(), sign.to_bits(), count.to_bits())) {
             return Ok(());
         }
@@ -126,6 +133,23 @@ fn offsets(
         }
     }
     Ok(values)
+}
+
+/// Returns `Ok(None)` on per-axis candidate overflow while propagating work-budget errors.
+fn offsets(
+    grid: &AxisGrid,
+    cross_length: f64,
+    face: &super::CandidateFace<'_>,
+    spec: &PanelSpec,
+    pinned: &[Position],
+    axis: usize,
+    work: &mut WorkBudget,
+) -> Result<Option<Vec<f64>>, String> {
+    match offsets_checked(grid, cross_length, face, spec, pinned, axis, work) {
+        Ok(values) => Ok(Some(values)),
+        Err(AxisError::CandidateBudget) => Ok(None),
+        Err(AxisError::Other(err)) => Err(err),
+    }
 }
 
 fn collect_candidates(
@@ -202,7 +226,17 @@ fn collect_candidates(
                 continue;
             }
             let xs = offsets(&x, height, face, spec, pinned, 0, work)?;
-            let ys = offsets(&y, width, face, spec, pinned, 1, work)?;
+            let ys = match xs.as_ref() {
+                Some(_) => offsets(&y, width, face, spec, pinned, 1, work)?,
+                None => None,
+            };
+            let (Some(xs), Some(ys)) = (xs, ys) else {
+                if probe_origins(&mut generated, &mut try_position, work)? {
+                    continue 'roofs;
+                }
+                exceeded = true;
+                continue;
+            };
             let expansion = xs.len() as f64 * ys.len() as f64;
             if !(expansion <= MAX_CANDIDATES - generated) {
                 if probe_origins(&mut generated, &mut try_position, work)? {

@@ -4,8 +4,10 @@
 "@ifc-lite/sdk": minor
 "@ifc-lite/sandbox": minor
 "@ifc-lite/cli": patch
-"@ifc-lite/wasm": patch
+"@ifc-lite/wasm": major
 ---
+
+For WASM callers, omit a target by passing the empty string to `exportStep` or `exportMerged`. Handle exceptions for unsupported nonempty targets, including whitespace-only strings.
 
 Accept revision identifiers in typed export options. Native IFCX conversion honors requested IFC4 revisions and supports a validated `nativeSchema` fallback for mixed inputs.
 

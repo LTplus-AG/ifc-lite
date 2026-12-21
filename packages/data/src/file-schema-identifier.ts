@@ -30,13 +30,21 @@ export function fileSchemaIdentifier(schema: string): string {
 /** Canonical STEP export target schema family. */
 export type StepTargetSchemaFamily = 'IFC2X3' | 'IFC4' | 'IFC4X3' | 'IFC5';
 
-type StepRevision = `${'ADD' | 'TC' | 'RC'}${number}`;
-type StepRevisionSuffix = '' | `_${StepRevision}` | `_${StepRevision}_${StepRevision}`;
+type StepDigit = '0' | '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9';
+type StepRevision = `${'ADD' | 'TC' | 'RC'}${StepDigit}`;
+type StepRevisionSuffix = '' | `_${StepRevision}` | `_${StepRevision}${StepDigit}` | `_${StepRevision}_${StepRevision}`;
 
-/** Canonical writer inputs. The runtime validator also accepts mixed case and trims whitespace. */
+// Carry proof of runtime validation for arbitrary-length revision chains without
+// expanding every possible digit combination in editor completions.
+type ValidatedStepIdentifier<Family extends StepTargetSchemaFamily> = string & {
+  readonly __validatedStepFamily: Family;
+};
+
+/** Common literal targets or a normalized identifier returned by validateStepTargetSchema. */
 export type StepTargetIdentifier<Family extends StepTargetSchemaFamily = StepTargetSchemaFamily> =
-  Family extends 'IFC5' ? 'IFC5' :
-  `${Family extends 'IFC4' ? 'IFC4' | 'IFC4X1' | 'IFC4X2' : Family}${StepRevisionSuffix}`;
+  | ValidatedStepIdentifier<Family>
+  | (Family extends 'IFC5' ? 'IFC5' :
+    `${Family extends 'IFC4' ? 'IFC4' | 'IFC4X1' | 'IFC4X2' : Family}${StepRevisionSuffix}`);
 
 /** Validated and normalized explicit STEP target schema. */
 export interface ResolvedStepTargetSchema {
@@ -49,11 +57,15 @@ export interface ResolvedStepTargetSchema {
 }
 
 const STEP_REVISION_SUFFIX = '(?:_(?:ADD|TC|RC)[0-9]+)*';
-const STEP_TARGET_FAMILIES: ReadonlyArray<readonly [RegExp, StepTargetSchemaFamily]> = [
-  [new RegExp(`^IFC4X3${STEP_REVISION_SUFFIX}$`), 'IFC4X3'],
-  [new RegExp(`^IFC4(?:X[12])?${STEP_REVISION_SUFFIX}$`), 'IFC4'],
-  [new RegExp(`^IFC2X3${STEP_REVISION_SUFFIX}$`), 'IFC2X3'],
-  [/^IFC5$/, 'IFC5'],
+function targetFamily<F extends StepTargetSchemaFamily>(pattern: RegExp, family: F) {
+  return { family, accepts: (label: string): label is ValidatedStepIdentifier<F> => pattern.test(label) };
+}
+
+const STEP_TARGET_FAMILIES = [
+  targetFamily(new RegExp(`^IFC4X3${STEP_REVISION_SUFFIX}$`), 'IFC4X3'),
+  targetFamily(new RegExp(`^IFC4(?:X[12])?${STEP_REVISION_SUFFIX}$`), 'IFC4'),
+  targetFamily(new RegExp(`^IFC2X3${STEP_REVISION_SUFFIX}$`), 'IFC2X3'),
+  targetFamily(/^IFC5$/, 'IFC5'),
 ];
 
 /**
@@ -75,9 +87,9 @@ export function validateStepTargetSchema(target: unknown): ResolvedStepTargetSch
     // ASCII-only check mirrors Rust `to_ascii_uppercase()` (avoiding Unicode folds like `ı` -> `I`, #7740).
     if (/^[A-Za-z0-9_]+$/.test(trimmed)) {
       const normalized = trimmed.toUpperCase();
-      for (const [pattern, family] of STEP_TARGET_FAMILIES) {
-        if (pattern.test(normalized)) {
-          return { family, normalized: normalized as StepTargetIdentifier, token: fileSchemaIdentifier(normalized) };
+      for (const { accepts, family } of STEP_TARGET_FAMILIES) {
+        if (accepts(normalized)) {
+          return { family, normalized, token: fileSchemaIdentifier(normalized) };
         }
       }
     }

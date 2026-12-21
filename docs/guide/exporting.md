@@ -851,6 +851,12 @@ option still takes `'IFC4X3'` (standard `_ADD`/`_TC`/`_RC` revisions such as
 `'IFC4X3_ADD2'` are also accepted); only the header token differs. ifc-lite reads
 both identifiers as IFC4X3.
 
+Typed options accept common revision literals such as `IFC4_ADD2_TC1` and
+`IFC4X3_RC10`. For dynamic targets, longer digit sequences or additional
+revision suffixes, pass the `normalized` value returned by
+`validateStepTargetSchema` from `@ifc-lite/data`. Each suffix requires
+`ADD`, `TC` or `RC` followed by one or more ASCII digits.
+
 STEP writers validate the target before writing output. Omit the target to
 retain the source file's exact `FILE_SCHEMA` on a STEP round trip.
 

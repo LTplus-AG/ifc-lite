@@ -141,17 +141,24 @@ declare namespace BimExport {
     visibleOnly?: boolean;
   }
 
-  /** Canonical writer inputs. The runtime validator also accepts mixed case and trims whitespace. */
+  /** Common literal targets or a normalized identifier returned by validateStepTargetSchema. */
   export type StepTargetIdentifier<Family extends StepTargetSchemaFamily = StepTargetSchemaFamily> =
-    Family extends 'IFC5' ? 'IFC5' :
-    `${Family extends 'IFC4' ? 'IFC4' | 'IFC4X1' | 'IFC4X2' : Family}${StepRevisionSuffix}`;
+    | ValidatedStepIdentifier<Family>
+    | (Family extends 'IFC5' ? 'IFC5' :
+      `${Family extends 'IFC4' ? 'IFC4' | 'IFC4X1' | 'IFC4X2' : Family}${StepRevisionSuffix}`);
 
   /** Canonical STEP export target schema family. */
   export type StepTargetSchemaFamily = 'IFC2X3' | 'IFC4' | 'IFC4X3' | 'IFC5';
 
-  type StepRevisionSuffix = '' | `_${StepRevision}` | `_${StepRevision}_${StepRevision}`;
+  type ValidatedStepIdentifier<Family extends StepTargetSchemaFamily> = string & {
+    readonly __validatedStepFamily: Family;
+  };
 
-  type StepRevision = `${'ADD' | 'TC' | 'RC'}${number}`;
+  type StepRevisionSuffix = '' | `_${StepRevision}` | `_${StepRevision}${StepDigit}` | `_${StepRevision}_${StepRevision}`;
+
+  type StepRevision = `${'ADD' | 'TC' | 'RC'}${StepDigit}`;
+
+  type StepDigit = '0' | '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9';
 }
 
 // ── Script result surface types ───────────────────────────────────────

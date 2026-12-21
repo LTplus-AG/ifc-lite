@@ -1009,6 +1009,9 @@ importers:
       '@luma.gl/engine':
         specifier: 10.0.6
         version: 10.0.6(patch_hash=44879376f8e275ee0679ef7ef069553cb89886ac2867c13aa98fa43abfe48f2c)(@luma.gl/core@10.0.6(apache-arrow@21.2.0))(@luma.gl/shaders@10.0.6(apache-arrow@21.2.0))(apache-arrow@21.2.0)
+      '@luma.gl/shaders':
+        specifier: 10.0.6
+        version: 10.0.6(apache-arrow@21.2.0)
       '@playcanvas/splat-transform':
         specifier: 3.12.0
         version: 3.12.0(playcanvas@2.24.3)
@@ -2666,6 +2669,9 @@ importers:
       '@luma.gl/engine':
         specifier: 10.0.6
         version: 10.0.6(patch_hash=44879376f8e275ee0679ef7ef069553cb89886ac2867c13aa98fa43abfe48f2c)(@luma.gl/core@10.0.6(apache-arrow@21.2.0))(@luma.gl/shaders@10.0.6(apache-arrow@21.2.0))(apache-arrow@21.2.0)
+      '@luma.gl/shaders':
+        specifier: 10.0.6
+        version: 10.0.6(apache-arrow@21.2.0)
     devDependencies:
       '@webgpu/types':
         specifier: ^0.1.74

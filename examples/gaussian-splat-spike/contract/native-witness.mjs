@@ -39,7 +39,7 @@ async function run() {
   const raw = await adapter.requestDevice();
   const errors = [];
   raw.addEventListener('uncapturederror', e => errors.push(e.error.message));
-  const device = new WebGPUDevice({ createCanvasContext: false, contractOwnsDevice: false, onError: e => errors.push(e.message) }, raw, adapter, adapter.info);
+  const device = new WebGPUDevice({ createCanvasContext: false, ownsHandle: false, onError: e => errors.push(e.message) }, raw, adapter, adapter.info, false);
   const results = [];
   let intersection, budgetRejection;
   try {

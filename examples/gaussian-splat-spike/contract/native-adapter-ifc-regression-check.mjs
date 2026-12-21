@@ -25,7 +25,7 @@ async function renderWith(root, allow, browser, openPage) {
       '@ifc-lite/geometry/compact': resolve(root, 'packages/geometry/src/compact.ts'),
       '@ifc-lite/data/yield': resolve(root, 'packages/data/src/yield.ts'),
     } },
-    optimizeDeps: { noDiscovery: true, include: [] },
+    optimizeDeps: { noDiscovery: true, include: ['@luma.gl/engine/splats', '@luma.gl/core/webgpu', '@luma.gl/core'] },
     server: { host: '127.0.0.1', port: 0, fs: { allow } },
   });
   await server.listen();

@@ -26,6 +26,7 @@ import type { GeometryResult, ModelSpatialReference } from '@ifc-lite/geometry';
 import { SiteContextFormatError, type SiteContextLayer } from '@ifc-lite/site-context';
 import type { LoadTrace } from '@ifc-lite/load-trace';
 import { useViewerStore } from '@/store';
+import type { SiteContextModelInfo } from '@/store/slices/siteContextSlice';
 import { toast } from '@/components/ui/toast';
 import { captureModelLoaded, snapshotFromGeometry } from '../../utils/loadTelemetry.js';
 import { LOAD_COMPLETE } from '../modelLoadCanceller.js';
@@ -87,7 +88,7 @@ export interface SiteContextLoadOptions {
  * The building the core marked as the model's own (`subject`), as the record
  * the card shows: its express ids in this model, name and how it was matched.
  */
-export function subjectOf(layer: SiteContextLayer): { expressIds: number[]; name: string; method: string; overlap?: number } | null {
+export function subjectOf(layer: SiteContextLayer): SiteContextModelInfo['hiddenSubject'] | null {
   // Every feature marked subject: the tiles can split one building (one EGID) into several objects.
   const indices = layer.features.flatMap((feature, index) => (feature.subject === true ? [index] : []));
   if (indices.length === 0) return null;
@@ -100,7 +101,8 @@ export function subjectOf(layer: SiteContextLayer): { expressIds: number[]; name
   const match = feature.provenance.subjectMatch;
   const method = match && typeof match === 'object' && !Array.isArray(match) && typeof match.method === 'string' ? match.method : 'unknown';
   const overlap = match && typeof match === 'object' && !Array.isArray(match) && typeof match.overlap === 'number' ? match.overlap : undefined;
-  return { expressIds: indices.map((index) => index + 1), name: feature.name, method, ...(overlap !== undefined ? { overlap } : {}) };
+  const unnamed = 'sourceObjectId' in feature && feature.sourceObjectId === feature.name;
+  return { expressIds: indices.map((index) => index + 1), name: feature.name, ...(unnamed ? { unnamed } : {}), method, ...(overlap !== undefined ? { overlap } : {}) };
 }
 
 const hasGeometry = (layer: SiteContextLayer): boolean =>

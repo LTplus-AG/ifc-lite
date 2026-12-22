@@ -108,7 +108,7 @@ export interface SiteContextModelInfo {
    * Buildings only: the model's own building as found among the neighbours,
    * hidden at load so the model stands in its place (model-local express ids).
    */
-  hiddenSubject?: { expressIds: number[]; name: string; method: string; overlap?: number };
+  hiddenSubject?: { expressIds: number[]; name: string; /** The source gives no name: `name` is its record id. */ unnamed?: boolean; method: string; overlap?: number };
   /** The anchor states no vertical datum, so its heights were taken as LN02 (owner's rule). */
   heightAssumed?: boolean;
   /** Set once aerial imagery is draped on this (terrain) model. */

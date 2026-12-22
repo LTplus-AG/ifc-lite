@@ -392,7 +392,7 @@ ENDSEC;END-ISO-10303-21;`;
       store.selectionRelationshipIndex = { ...store.selectionRelationshipIndex!, typeReferences: MAX_RELATION_REFERENCES + 1 };
     } else if (mode !== 'normal') {
       store.selectionRelationshipIndex = undefined;
-      store.relationshipsPending = mode === 'pending';
+      store.relationshipsPending = mode === 'pending' ? true : undefined;
       const rows = new Array<number>(MAX_RELATIONSHIPS + 1).fill(16);
       rows[1] = 15;
       store.entityIndex.byType.set('IFCRELDEFINESBYTYPE', rows);

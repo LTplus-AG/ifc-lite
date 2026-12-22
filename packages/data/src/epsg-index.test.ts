@@ -59,14 +59,24 @@ describe('EPSG index', () => {
     ['France', '2154'],
     ['Austria', '3416'],
     ['New Zealand', '2193'],
+    ['United Kingdom', '27700'],
   ])('lists a projected system for the whole of %s among the first', async (country, code) => {
     const results = await searchEpsgIndex(country, { limit: 5 });
     expect(results.map(result => result.code)).toContain(code);
   });
 
-  it.each(['united kingdom', 'United States'])('lists only systems of the country first for "%s"', async country => {
+  it.each([
+    ['united kingdom', /^UK\b/],
+    ['United States', /^USA\b/],
+  ])('lists only systems of the country first for "%s"', async (country, area) => {
     const results = await searchEpsgIndex(country, { limit: 10 });
-    expect(results.filter(result => !/^(UK|USA)\b/.test(result.area))).toEqual([]);
+    expect(results).toHaveLength(10);
+    expect(results.filter(result => !area.test(result.area))).toEqual([]);
+  });
+
+  it('finds a country whose name contains "and"', async () => {
+    const [first] = await searchEpsgIndex('Bosnia and Herzegovina');
+    expect(first?.code).toBe('10329');
   });
 
   it('does not take a county for a country', async () => {

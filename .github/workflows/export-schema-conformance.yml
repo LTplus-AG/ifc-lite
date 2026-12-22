@@ -78,6 +78,8 @@ on:
       # grades IfcCreator's own IFC4X3 output (#5351).
       - "packages/create/**"
       - "tests/structural-coverage/probes/create-scene.mjs"
+      # The catalogue file that the IFCX export tests of create read.
+      - "tests/vectors/ifcx-param/**"
       # The rest of create's build closure (`turbo --filter='@ifc-lite/create^...'`,
       # measured with --dry-run) — the step below builds these, so a change to
       # any of them can break this job and must be able to trigger it.
@@ -218,6 +220,12 @@ jobs:
           MERGIFY_TOKEN: ${{ secrets.MERGIFY_TOKEN }}
           MERGIFY_TEST_JOB_NAME: validate (ifc4x3)
         run: pnpm --filter @ifc-lite/create exec vitest run src/ifcopenshell-ifc4x3-conformance.test.ts
+
+      - name: Grade the IFC4 and IFC4X3 export of IFCX files with IfcOpenShell
+        env:
+          MERGIFY_TOKEN: ${{ secrets.MERGIFY_TOKEN }}
+          MERGIFY_TEST_JOB_NAME: validate (ifcx export)
+        run: pnpm --filter @ifc-lite/create exec vitest run src/ifcx-export/ifcopenshell-conformance.test.ts
 
   terrain-imagery:
     # #5942 (mapping spec §15.5): a draped terrain exported as .ifcZIP must

@@ -40,6 +40,7 @@ const { content } = creator.toIfc(); // IFC STEP text
 - Cost entities on the creator (IFC4 / IFC4X3 only; IFC2X3 throws): `addIfcCostSchedule`, `addIfcCostItem`, `addIfcCostValue`
 - Terrain, survey, alignment and georeferencing (IFC4X3 only): `creator.terrain()` returns `addSurface` (TIN terrain), `addSurveyPoint`, `addAlignment`, `addPropertySet` and `setGeoreferencing` (IfcProjectedCRS plus IfcMapConversion, at most once per file)
 - `landXmlToIfc(source, options)` maps parsed LandXML surfaces, alignments and profiles to IFC4X3 (contract in `docs/architecture/landxml-to-ifc-mapping.md`)
+- `exportParametricIfcx(layers, { schema })` writes an IFCX file with ifcx-param data as IFC4 or IFC4.3: types, occurrences, stored geometry and placements, with a report of everything it leaves out
 - In-store builders (`addWallToStore`, `addSlabToStore`, ...) that emit elements into an existing parsed model
 - `addStructuralPointConnectionToStore` accepts boolean fixed/free or numeric spring stiffness in `BoundaryCondition`
 - `addOrdinaryElementInStore(editor, anchor, element)` commits the eight ordinary

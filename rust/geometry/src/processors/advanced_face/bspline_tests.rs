@@ -436,3 +436,81 @@ fn in_place_basis_table_is_bit_identical_to_the_two_buffer_build_14048() {
         }
     }
 }
+
+/// Knot spans shorter than the old 1e-10 denominator floor still partition
+/// unity (#14262): on a short range, inside a sliver between ordinary knots,
+/// and beside a subnormal span, whose far ratios overflow.
+#[test]
+fn short_knot_spans_keep_partition_of_unity_14262() {
+    let tiny = 2f64.powi(-40);
+    for (degree, u, knots) in [
+        (2, 0.5 * tiny, vec![0.0, 0.0, 0.0, tiny, tiny, tiny]),
+        (1, 0.5 + 0.5 * tiny, vec![0.0, 0.0, 0.5, 0.5 + tiny, 1.0, 1.0]),
+        (2, 0.5 + 0.5 * tiny, vec![0.0, 0.0, 0.0, 0.5, 0.5 + tiny, 1.0, 1.0, 1.0]),
+        (2, 0.5, vec![0.0, 0.0, 0.0, 1e-310, 1e-310, 1.0, 1.0, 1.0]),
+    ] {
+        let table = bspline_basis_table(degree, u, &knots, knots.len() - degree - 1);
+        let sum: f64 = table.iter().sum();
+        assert!((sum - 1.0).abs() < 1e-12, "degree {degree} at {u:e} on {knots:?}: {table:?}");
+    }
+}
+
+/// #14262: the fixed 1e-6 end margin moved every sample of a shorter range
+/// onto its start.
+#[test]
+fn a_tiny_knot_range_tessellates_the_same_surface_14262() {
+    let cps = grid(5, 6);
+    let mesh = |scale: f64| {
+        let knots = |count: usize| clamped_knots(count, 2).iter().map(|k| k / (count - 2) as f64 * scale).collect::<Vec<_>>();
+        tessellate_bspline_surface(2, 2, &cps, &knots(5), &knots(6), None, 9, 11).expect("valid knots").0
+    };
+    let plain = mesh(1.0);
+    for scale in [1e-3, 1e-7, 2f64.powi(-40)] {
+        for (k, (a, b)) in mesh(scale).iter().zip(&plain).enumerate() {
+            assert!((a - b).abs() < 1e-5, "scale {scale:e}, value {k}: {a} is not {b}");
+        }
+    }
+}
+
+/// The positions of a quarter cylinder of radius 1 and height 1, `u` round
+/// the arc, with these weights on its three rows.
+fn quarter_cylinder(weights: [f64; 3]) -> Vec<[f32; 3]> {
+    let row = |w: f64| format!("({w:.17E},{w:.17E})");
+    let content = format!(
+        "#1=IFCCARTESIANPOINT((1.,0.,0.));\n#2=IFCCARTESIANPOINT((1.,0.,1.));\n#3=IFCCARTESIANPOINT((1.,1.,0.));\n\
+#4=IFCCARTESIANPOINT((1.,1.,1.));\n#5=IFCCARTESIANPOINT((0.,1.,0.));\n#6=IFCCARTESIANPOINT((0.,1.,1.));\n\
+#10=IFCRATIONALBSPLINESURFACEWITHKNOTS(2,1,((#1,#2),(#3,#4),(#5,#6)),.UNSPECIFIED.,.F.,.F.,.F.,(3,3),(2,2),(0.,1.),(0.,1.),\
+.UNSPECIFIED.,({},{},{}));\n",
+        row(weights[0]), row(weights[1]), row(weights[2])
+    );
+    let mut decoder = ifc_lite_core::EntityDecoder::new(&content);
+    let surface = decoder.decode_by_id(10).expect("the surface decodes");
+    let weights = super::super::parse_rational_weights(&surface).expect("the weights read");
+    let plan = super::super::bspline_plan::lower_bspline(&surface, &mut decoder, Some(weights), crate::TessellationQuality::Medium, (0.0, 0.0, 0.0))
+        .expect("the surface reads");
+    let (positions, _) = plan.evaluate().expect("the surface evaluates");
+    positions.chunks_exact(3).map(|p| [p[0], p[1], p[2]]).collect()
+}
+
+/// #14225 on the surface path: weights scaled by one factor, up to f64::MAX
+/// or far below the old 1e-10 floor on their sum, draw the same cylinder.
+#[test]
+fn scaled_surface_weights_draw_the_same_cylinder_14225() {
+    let h = std::f64::consts::FRAC_1_SQRT_2;
+    let plain = quarter_cylinder([1.0, h, 1.0]);
+    assert!(plain.iter().all(|p| (p[0].hypot(p[1]) - 1.0).abs() < 1e-5));
+    assert_eq!(quarter_cylinder([2f64.powi(1023), h * 2f64.powi(1023), 2f64.powi(1023)]), plain);
+    for scale in [1e307, f64::MAX, 1e-12, 1e-300] {
+        for (p, q) in quarter_cylinder([scale, h * scale, scale]).iter().zip(&plain) {
+            assert!((0..3).all(|k| (p[k] - q[k]).abs() < 1e-6), "scale {scale:e}: {p:?} is not {q:?}");
+        }
+    }
+}
+
+/// Where one tiny weight stands alone its sum is a real denominator too; the
+/// floor left that edge undivided, at the origin.
+#[test]
+fn a_tiny_edge_weight_keeps_the_surface_edge_14225() {
+    let points = quarter_cylinder([1e-12, 1.0, 1.0]);
+    assert!(points[0][0] == 1.0 && points[0][1] == 0.0, "the first edge left its controls: {:?}", points[0]);
+}

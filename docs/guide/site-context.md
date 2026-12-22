@@ -70,6 +70,14 @@ are left out and reported.
   download. The worldwide source is offered in its place until **Try again** succeeds.
 - Building footprints are never drawn with an approximate datum shift. If the model's own
   coordinate system needs a datum grid and it does not download, the layer says so.
+- The building that stands where the model's own building stands starts hidden, together with
+  its parts, so that the two do not overlap. Its outline and the model's must share at least
+  80 % of the larger one; both are taken without courtyards and notches. swissBUILDINGS3D is
+  matched by the building's EGID first, otherwise by the best match that shares at least 50 % of
+  the smaller outline. The layer's card names
+  the hidden building and can show it again. If several buildings of any other source match,
+  none is hidden and the layer lists a warning. If none matches, for example because the map has an older or simpler
+  outline, nothing is hidden and you can hide the building yourself.
 - Coverage of most sources is only confirmed on load. Where a detailed source fails, the
   viewer loads the next eligible one, usually the approximate worldwide source. The layer
   then says so and describes the source it loaded; the cause is listed under **Issues**. A

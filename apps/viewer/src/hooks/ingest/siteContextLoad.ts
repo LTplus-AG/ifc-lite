@@ -91,7 +91,12 @@ export function subjectOf(layer: SiteContextLayer): { expressIds: number[]; name
   // Every feature marked subject: the tiles can split one building (one EGID) into several objects.
   const indices = layer.features.flatMap((feature, index) => (feature.subject === true ? [index] : []));
   if (indices.length === 0) return null;
-  const feature = layer.features[indices[0]];
+  // Named after the building, also when the source lists one of its parts first.
+  const marked = indices.map((index) => layer.features[index]);
+  const ids = new Set(marked.flatMap((f) => ('sourceObjectId' in f ? [f.sourceObjectId] : [])));
+  const isPart = (f: SiteContextLayer['features'][number]) =>
+    'parentSourceObjectIds' in f && Array.isArray(f.parentSourceObjectIds) && f.parentSourceObjectIds.some((id) => ids.has(id));
+  const feature = marked.find((f) => !isPart(f)) ?? marked[0];
   const match = feature.provenance.subjectMatch;
   const method = match && typeof match === 'object' && !Array.isArray(match) && typeof match.method === 'string' ? match.method : 'unknown';
   const overlap = match && typeof match === 'object' && !Array.isArray(match) && typeof match.overlap === 'number' ? match.overlap : undefined;

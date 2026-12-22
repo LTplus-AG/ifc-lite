@@ -74,7 +74,7 @@ export function HierarchyGroupFilterChips({
 }) {
   const { t } = useTranslation();
   return (
-    <div className="mt-1.5 flex gap-0.5 rounded-md bg-muted p-0.5">
+    <div className="mt-1.5 flex flex-wrap gap-0.5 rounded-md bg-muted p-0.5">
       {([
         ['all', 'common.all'], ['systems', 'hierarchy.panel.groupFilter.systems'],
         ['zones', 'hierarchy.panel.groupFilter.zones'],
@@ -86,7 +86,7 @@ export function HierarchyGroupFilterChips({
           size="sm"
           aria-pressed={groupFilter === value}
           // Same switch as the grouping modes: the shared toggle state (#8802 R4).
-          className="h-5 min-w-0 flex-1 rounded px-1 text-2xs font-medium"
+          className="h-5 flex-auto rounded px-1 text-2xs font-medium"
           onClick={() => onChange(value)}
         >
           {t(labelKey)}

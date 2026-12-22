@@ -22,8 +22,9 @@ pub(super) fn extrusion_rounding_bound(
     half_extents: Vector3<f64>,
     unit_scale: f64,
 ) -> Option<Vector3<f64>> {
-    // CPU extrusion transforms preserve index order under reflection. The
-    // compute shader flips winding there, so this IFC element must use CPU.
+    // The compute shader flips winding under any reflection. The CPU does so
+    // where a mapping is applied, not in the extrusion's own transform, and the
+    // two orders are not compared, so a reflected element stays on the CPU.
     if !(placed.fixed_view::<3, 3>(0, 0).determinant() > 0.0)
         || !is_affine_invertible_f32(&mat4_to_affine3x4(placed))
         || !(unit_scale as f32).is_normal()

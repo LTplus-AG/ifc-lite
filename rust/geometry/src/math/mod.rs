@@ -39,6 +39,7 @@ pub(crate) mod normals;
 pub mod v2;
 pub mod v3;
 pub mod tol;
+pub(crate) mod winding;
 
 #[cfg(test)]
 mod aabb_tests;

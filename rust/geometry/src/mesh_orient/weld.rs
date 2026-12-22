@@ -17,7 +17,7 @@ pub(super) const WELD_SCALE: f64 = 1.0e5;
 /// bit, via `grid::round_i64_exact` instead of a libm `round` call per
 /// coordinate. Clears `exact` for non-finite or out-of-i64-range
 /// grid coordinates: a saturated key can merge unrelated vertices, so the welded
-/// topology says nothing about the mesh. The flag costs nothing on the hot path.
+/// topology says nothing about the mesh. Only the cold branch writes the flag.
 #[inline(always)]
 fn grid_key(v: f32, exact: &mut bool) -> i64 {
     // Test builds count the coordinates quantised without libm.

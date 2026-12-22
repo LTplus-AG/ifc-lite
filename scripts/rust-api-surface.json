@@ -365,6 +365,7 @@
     "take_plane_weld_stats": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",
     "take_prism_defers": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",
     "take_prism_stats": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",
+    "take_source_corner_fallbacks": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",
     "trace_scan_outline": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",
     "triangulate_polygon": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",
     "triangulate_terrain_pslg": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",

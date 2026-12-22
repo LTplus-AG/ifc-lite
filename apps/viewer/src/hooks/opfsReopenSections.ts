@@ -53,8 +53,9 @@ export function opfsGeometryResult({ geometry, meshedExpressIds, analysis }: Opf
     totalVertices: geometry.totalVertices,
     totalTriangles: geometry.totalTriangles,
     coordinateInfo: geometry.coordinateInfo,
-    ...restoreInstancedEvidence(analysis.instanced),
   };
+  // Descriptors, not a spread: a spread would build every map here.
+  Object.defineProperties(result, Object.getOwnPropertyDescriptors(restoreInstancedEvidence(analysis.instanced)));
   if (meshedExpressIds && meshedExpressIds.length > 0) seedSharedMeshedIds(result, new Set(meshedExpressIds));
   return result;
 }

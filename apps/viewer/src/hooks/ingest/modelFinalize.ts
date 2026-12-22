@@ -50,6 +50,8 @@ export type FinalizePatch = {
   landXmlAssumptions?: LandXmlGeorefAssumptions;
   /** Primary loads: runs the registry publication, with whatever the caller publishes in the same store flush around it. */
   publishWith?: (publish: () => void) => void;
+  /** Primary loads: the stored `getMaxExpressId` of a snapshot, so registering it need not build its per-occurrence maps. */
+  maxExpressId?: number;
 } & Pick<ModelLoadReportFields, 'loadPath' | 'tessellationTier' | 'skipSmallCuts'>;
 
 export type FinalizeModel = (
@@ -255,7 +257,7 @@ export function createModelFinalizer(ctx: ModelFinalizerContext): FinalizeModel 
     let idOffset = 0;
     let maxExpressId = 0;
     if (geometryResult) {
-      maxExpressId = getMaxExpressId(dataStore, geometryResult.meshes, geometryResult.pointClouds, geometryResult.instancedGeometryAabbs);
+      maxExpressId = patch?.maxExpressId ?? getMaxExpressId(dataStore, geometryResult.meshes, geometryResult.pointClouds, geometryResult.instancedGeometryAabbs);
       idOffset = registerModelOffset(modelId, maxExpressId);
     }
 

@@ -121,7 +121,14 @@ function packColumns(rows: Iterable<FlatEvidence>, count: number, packer: Payloa
 
 export interface AnalysisEvidence {
   flat: Iterable<FlatEvidence>;
-  instanced: Iterable<Evidence>;
+  /** The occurrences' rows, and one map per column built straight from the stored column. */
+  instanced: Iterable<Evidence> & { maps: EvidenceMaps };
+}
+
+interface EvidenceMaps {
+  instancedGeometryHashes(): Map<number, bigint>;
+  instancedGeometryAabbs(): Map<number, EntityWorldAabb>;
+  instancedGeometryVolumes(): Map<number, number>;
 }
 
 export function unpackAnalysisEvidence(buffer: ArrayBuffer, start: number, length: number, packed: SerializedAnalysisEvidence): AnalysisEvidence | null {
@@ -157,7 +164,7 @@ export function unpackAnalysisEvidence(buffer: ArrayBuffer, start: number, lengt
       previous = row;
     }
   }
-  return { flat: evidenceRows(flat, placement), instanced: evidenceRows(instanced) };
+  return { flat: evidenceRows(flat, placement), instanced: Object.assign(evidenceRows(instanced), { maps: evidenceMaps(instanced) }) };
 }
 
 function evidenceRows(columns: Columns, placement?: Float64Array): Iterable<FlatEvidence> {
@@ -166,13 +173,8 @@ function evidenceRows(columns: Columns, placement?: Float64Array): Iterable<Flat
       const { ids, hashes, hashPresent, measurements } = columns;
       let cursor = 0;
       for (let i = 0; i < ids.length; i++) {
-        const a = i * 7;
-        let geometryAabb: EntityWorldAabb | undefined;
-        if (Number.isFinite(measurements[a])) geometryAabb = {
-          min: [measurements[a], measurements[a + 1], measurements[a + 2]],
-          max: [measurements[a + 3], measurements[a + 4], measurements[a + 5]],
-        };
-        const geometryVolume = measurements[a + 6];
+        const geometryAabb = boxAt(measurements, i);
+        const geometryVolume = measurements[i * 7 + 6];
         let placementAabb: EntityWorldAabb | undefined;
         if (placement && placement[cursor] === i) {
           placementAabb = {
@@ -193,20 +195,58 @@ function evidenceRows(columns: Columns, placement?: Float64Array): Iterable<Flat
   };
 }
 
+/** The finite box of row `i`, or undefined for a row stored without one. */
+function boxAt(measurements: Float64Array, i: number): EntityWorldAabb | undefined {
+  const a = i * 7;
+  return Number.isFinite(measurements[a]) ? {
+    min: [measurements[a], measurements[a + 1], measurements[a + 2]],
+    max: [measurements[a + 3], measurements[a + 4], measurements[a + 5]],
+  } : undefined;
+}
 
-/** Recover the normal per-instance maps for comparison and existing model queries. */
-export function restoreInstancedEvidence(rows: AnalysisEvidence['instanced']): InstancedEvidence {
-  const hashes = new Map<number, bigint>();
-  const boxes = new Map<number, EntityWorldAabb>();
-  const volumes = new Map<number, number>();
-  for (const row of rows) {
-    if (row.geometryHash !== undefined) hashes.set(row.expressId, row.geometryHash);
-    if (row.geometryAabb) boxes.set(row.expressId, row.geometryAabb);
-    if (row.geometryVolume !== undefined) volumes.set(row.expressId, row.geometryVolume);
-  }
-  return {
-    ...(hashes.size ? { instancedGeometryHashes: hashes } : {}),
-    ...(boxes.size ? { instancedGeometryAabbs: boxes } : {}),
-    ...(volumes.size ? { instancedGeometryVolumes: volumes } : {}),
+function evidenceMaps({ ids, hashes, hashPresent, measurements }: Columns): EvidenceMaps {
+  const collect = <T>(at: (i: number) => T | undefined): Map<number, T> => {
+    const map = new Map<number, T>();
+    for (let i = 0; i < ids.length; i++) {
+      const value = at(i);
+      if (value !== undefined) map.set(ids[i], value);
+    }
+    return map;
   };
+  return {
+    instancedGeometryHashes: () => collect((i) => hashPresent[i] === 1 ? hashes[i] : undefined),
+    instancedGeometryAabbs: () => collect((i) => boxAt(measurements, i)),
+    instancedGeometryVolumes: () => collect((i) => Number.isFinite(measurements[i * 7 + 6]) ? measurements[i * 7 + 6] : undefined),
+  };
+}
+
+/**
+ * The normal per-instance maps for comparison and existing model queries, each
+ * built when it is first read: a reopen publishes a model whose panels count
+ * from the seeded meshed ids, so it need not allocate a box per occurrence
+ * before it is interactive. The accessors are own and enumerable, so a copied
+ * result carries the built maps; assigning one replaces it.
+ */
+export function restoreInstancedEvidence({ maps }: AnalysisEvidence['instanced']): InstancedEvidence {
+  const lazily = <T>(build: () => Map<number, T>): PropertyDescriptor => {
+    let value: Map<number, T> | undefined;
+    let built = false;
+    return {
+      enumerable: true, configurable: true,
+      get: () => {
+        if (!built) {
+          const map = build();
+          value = map.size ? map : undefined;
+          built = true;
+        }
+        return value;
+      },
+      set: (next: Map<number, T> | undefined) => { value = next; built = true; },
+    };
+  };
+  return Object.defineProperties({}, {
+    instancedGeometryHashes: lazily(maps.instancedGeometryHashes),
+    instancedGeometryAabbs: lazily(maps.instancedGeometryAabbs),
+    instancedGeometryVolumes: lazily(maps.instancedGeometryVolumes),
+  });
 }

@@ -30,6 +30,7 @@ import {
   packFramedSection,
   unpackFramedSection,
 } from './opfs-format.js';
+import { restoreInstancedEvidence } from './opfs-analysis-evidence.js';
 import { createCsrByTypeMap } from './opfs-entity-index-codec.js';
 import { createLazyUtf8StringTable } from './opfs-meta-helpers.js';
 
@@ -348,5 +349,21 @@ describe('OPFS meta.bin, lazy strings, and CSR entity index codecs', () => {
     const dec = decodeOpfsMeta(buf, store.source, () => {}, true)!;
     assert.equal(dec.dataStore.entityIndex.byId.get(10)?.type, 'IFCWALL');
     assert.deepEqual(dec.dataStore.entityIndex.byType.get('IFCWALL'), [10, 20]);
+  });
+
+  it('restores each per-occurrence evidence map only when it is first read (#12980)', () => {
+    const store = makeTestStore();
+    const box = { min: [1, 2, 3] as [number, number, number], max: [4, 5, 6] as [number, number, number] };
+    const instanced = { instancedGeometryHashes: new Map([[7, 11n]]), instancedGeometryAabbs: new Map([[7, box], [9, box]]) };
+    const decoded = decodeOpfsMeta(encodeOpfsMeta(store, emptyGeometry, { analysis: { meshes: [], instanced } }), store.source, () => {});
+    assert.ok(decoded?.analysis);
+    const restored = restoreInstancedEvidence(decoded.analysis.instanced);
+    assert.equal(typeof Object.getOwnPropertyDescriptor(restored, 'instancedGeometryAabbs')?.get, 'function', 'a reopen allocates no box per occurrence up front');
+    assert.deepEqual(restored.instancedGeometryAabbs, instanced.instancedGeometryAabbs);
+    assert.equal(restored.instancedGeometryAabbs, restored.instancedGeometryAabbs, 'one map, not one per read');
+    assert.deepEqual({ ...restored }, { ...instanced, instancedGeometryVolumes: undefined }, 'a copied result carries the maps');
+    const moved = new Map([[7, box]]);
+    restored.instancedGeometryAabbs = moved; // placement edits replace the map
+    assert.equal(restored.instancedGeometryAabbs, moved);
   });
 });

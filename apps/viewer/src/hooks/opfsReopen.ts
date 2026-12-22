@@ -321,6 +321,7 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
         loadPath: 'cache',
         tessellationTier: loadTessellationTier,
         skipSmallCuts: skipSmallCutsAtLoad,
+        maxExpressId: sections.geometry.maxExpressId,
         publishWith: (publish) => {
           if (isStale() || supplyMoved()) return;
           setGeometryResult(geometryResult);

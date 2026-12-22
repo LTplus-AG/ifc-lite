@@ -349,9 +349,10 @@ ${surfaceIdWriteWgsl}
             out.color = paintEntityOverride(out.color, entityOverride, irradiance, N);
           }
           out.objectIdEncoded = encodeId24(input.entityId);
+          // From the material, not from smoothN: the LOD1 faces of a terrain are the same surface.
           // A selected tile stays an entity of its own to the edge pass.
           let idRoughness = select(1.0, reflectionRoughness, rasterSceneLinear && entityOverride.a < 0.0);
-          out.objectIdEncoded.a = surfaceIdAlpha(idRoughness, smoothN && !isSelected);
+          out.objectIdEncoded.a = surfaceIdAlpha(idRoughness, uniforms.transmission.y > 0.5 && !isSelected);
           return out;
         }
       `;

@@ -37,7 +37,11 @@ export interface Material {
   metallic: number;
   roughness: number;
   transparency?: number;
-  /** Opt-in smooth interpolated vertex normals instead of flat derivative normals (e.g. terrain). */
+  /**
+   * Opt-in smooth interpolated vertex normals instead of flat derivative normals (e.g. terrain).
+   * Such meshes count as pieces of one surface: where two of them touch, no outline is drawn between
+   * them, only at a step or crease.
+   */
   smoothNormals?: boolean;
 }
 

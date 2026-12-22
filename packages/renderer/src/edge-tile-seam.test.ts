@@ -21,7 +21,7 @@ const { WgslExec, WgslParser } = createRequire(import.meta.url)('wgsl_reflect') 
 
 const SIZE = 12;
 
-interface Surface { id: number; smooth?: boolean; selected?: boolean; roughness?: number; depth?: number; override?: boolean }
+interface Surface { id: number; smooth?: boolean; lod1Face?: boolean; selected?: boolean; roughness?: number; depth?: number; override?: boolean }
 
 const TILE_A: Surface = { id: 4001, smooth: true, roughness: 0.94 };
 const TILE_B: Surface = { id: 4002, smooth: true, roughness: 0.94 };
@@ -46,6 +46,7 @@ function idTexel(surface: Surface, hdr: boolean): number[] {
   const code = `
     struct FragmentInput { entityId: u32 }
     struct FragmentOutput { objectIdEncoded: vec4<f32> }
+    struct Uniforms { transmission: vec4<f32> }
     const rasterSceneLinear: bool = ${hdr};
     @group(0) @binding(0) var<storage, read_write> result: array<f32, 4>;
     ${functionSource('encodeId24')}
@@ -53,7 +54,10 @@ function idTexel(surface: Surface, hdr: boolean): number[] {
     @compute @workgroup_size(1) fn main() {
       var input: FragmentInput;
       input.entityId = ${surface.id}u;
-      let smoothN = ${surface.smooth ?? false};
+      var uniforms: Uniforms;
+      uniforms.transmission = vec4<f32>(0.0, ${surface.smooth ? '1.0' : '0.0'}, 0.0, 0.0);
+      let lod1Face = ${surface.lod1Face ?? false};
+      let smoothN = uniforms.transmission.y > 0.5 && !lod1Face;
       let isSelected = ${surface.selected ?? false};
       let reflectionRoughness = ${(surface.selected ? 1 : surface.roughness ?? 0.9).toFixed(6)};
       let entityOverride = vec4<f32>(1.0, 0.0, 0.0, ${surface.override ? '1.0' : '-1.0'});
@@ -124,6 +128,11 @@ describe('edge pass at the seam between two entities', () => {
       }
     });
   }
+
+  it('draws no line between the simplified faces of distant tiles', () => {
+    assert.equal(darkeningAtSeam({ ...TILE_A, lod1Face: true }, { ...TILE_B, lod1Face: true }), 0);
+    assert.equal(darkeningAtSeam({ ...TILE_A, lod1Face: true }, TILE_B), 0, 'against a tile in full detail');
+  });
 
   it('draws no line between tiles painted by a colour override', () => {
     assert.equal(darkeningAtSeam({ ...TILE_A, override: true }, { ...TILE_B, override: true }, true), 0);

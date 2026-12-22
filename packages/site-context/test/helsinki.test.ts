@@ -13,7 +13,7 @@ const loadHelsinkiTerrain: typeof siteContext.loadHelsinkiTerrain = (...args) =>
   return siteContext.loadHelsinkiTerrain(...args);
 };
 
-const island = [25499165, 6670226, 25499168, 6670229] as const;
+const island = [25499164, 6670225, 25499169, 6670230] as const;
 const crop = readFileSync(new URL('./fixtures/helsinki-suomenlinna.tif', import.meta.url));
 const rasterResponse = () => new Response(Uint8Array.from(crop), { headers: { 'Content-Type': 'image/tiff' } });
 
@@ -25,7 +25,7 @@ it('places the real Suomenlinna WCS crop on east/north pixel centres in N2000', 
   expect(result.frame).toMatchObject({ crs: 'EPSG:3879', verticalCrs: 'EPSG:3900', axes: ['east', 'north', 'up'] });
   expect(result.origin).toEqual([25499164.5, 6670229.5]);
   expect(result.spacing).toEqual([1, -1]);
-  expect(result.receivedBounds).toEqual([25499164.5, 6670225.5, 25499168.5, 6670229.5]);
+  expect(result.receivedBounds).toEqual(island);
   expect(result.elevations).toHaveLength(25);
   expect(result.nodata.every(value => value === 0)).toBe(true);
   expect(result.complete).toBe(true);
@@ -37,7 +37,7 @@ it('places the real Suomenlinna WCS crop on east/north pixel centres in N2000', 
 
 it('rejects a valid WCS raster at the wrong location and refuses non-raster responses', async () => {
   const response = async () => rasterResponse();
-  expect(await loadHelsinkiTerrain([25499166, 6670226, 25499169, 6670229], undefined, response))
+  expect(await loadHelsinkiTerrain([25499165, 6670225, 25499170, 6670230], undefined, response))
     .toMatchObject({ kind: 'gap', code: 'unsupported-raster' });
   expect(await loadHelsinkiTerrain(island, undefined, async () => new Response('<ExceptionReport/>')))
     .toMatchObject({ kind: 'gap', code: 'source-unavailable' });
@@ -63,8 +63,8 @@ it('requests one metre samples for a 500 m square', async () => {
     .toMatchObject({ kind: 'gap', code: 'source-unavailable' });
   const params = new URL(String(fetchStub.mock.calls[0][0])).searchParams;
   const [west, south, east, north] = (params.get('bbox') ?? '').split(',').map(Number);
-  expect([west, south, east, north]).toEqual([25498999, 6669999, 25499501, 6670501]);
-  expect([Number(params.get('width')), Number(params.get('height'))]).toEqual([east - west, north - south]);
+  expect([west, south, east, north]).toEqual([25499000, 6670000, 25499500, 6670500]);
+  expect([Number(params.get('width')), Number(params.get('height'))]).toEqual([500, 500]);
 });
 
 it('rejects out-of-coverage and over-budget work before fetching', async () => {

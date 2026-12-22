@@ -233,7 +233,7 @@ test('a Berlin tile the decoder cannot read is reported, and the decoder handle 
 
 // ---- Helsinki --------------------------------------------------------------
 
-const HELSINKI: Bounds = [25_499_165, 6_670_226, 25_499_168, 6_670_229];
+const HELSINKI: Bounds = [25_499_164, 6_670_225, 25_499_169, 6_670_230];
 
 /** The recorded five-by-five crop, with the first `missingRows` rows marked as having no height. */
 function helsinkiGround(missingRows = 0): Response {
@@ -261,6 +261,34 @@ test('Helsinki ground is drawn on the metre grid around the requested area', { s
   assert.equal(layer.coverage.status, 'complete');
   assert.equal(freed.callCount(), 1);
   await assertEncodes(snapshot);
+});
+
+/** Answers any square request with sloping ground, in the encoding of the recorded crop: its header, then one tile of heights. */
+function helsinkiSlope({ searchParams }: URL): Response {
+  const side = Number(searchParams.get('width'));
+  const [west, , , north] = (searchParams.get('bbox') ?? '').split(',').map(Number);
+  const heights = 405, data = new Uint8Array(heights + side * side * 4), view = new DataView(data.buffer);
+  data.set(recorded('helsinki-suomenlinna.tif').subarray(0, heights));
+  // Image width and height, then tile width and height.
+  for (const tag of [18, 30, 126, 138]) view.setUint16(tag, side);
+  view.setUint32(162, side * side * 4);
+  view.setFloat64(260, west);
+  view.setFloat64(292, north);
+  for (let i = 0; i < side * side; i++) view.setFloat32(heights + 4 * i, 10 + i % side / 100);
+  return new Response(data, { headers: { 'Content-Type': 'image/tiff' } });
+}
+
+test('Helsinki ground is drawn at one metre for the widest area the panel offers', { skip }, async t => {
+  // 200 m around the 100 m cell of the site.
+  const bounds: Bounds = [25_499_000, 6_670_000, 25_499_500, 6_670_500];
+  serve(t, helsinkiSlope);
+  const [layer] = (await decodeRegionalArea({ provider: 'helsinki', layer: 'terrain', bounds })).layers;
+  assert.equal(triangles(layer), 499 * 499 * 2);
+  assert.deepEqual([layer.complete, layer.coverage.status], [true, 'complete']);
+  const { mesh } = layer.features[0];
+  assert.ok(mesh);
+  const last = mesh.positions.length - 3;
+  assert.deepEqual([0, 1].map(axis => Math.abs(mesh.positions[last + axis] - mesh.positions[axis])), [499, 499]);
 });
 
 test('Helsinki samples without a height leave a gap in the ground', { skip }, async t => {

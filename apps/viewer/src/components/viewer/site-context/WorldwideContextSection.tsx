@@ -60,9 +60,8 @@ export function WorldwideContextSection({ modelId, addModel, removeModel }: {
   const categories = useViewerStore(s => s.siteContextCategories);
   const visualStyle = useViewerStore(s => s.siteContextVisualStyle);
   const running = useViewerStore(s => s.siteContextAbort !== null);
-  const [radius, setRadius] = useState<SiteContextRadius>(100);
-  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set(KINDS));
-  const [massing, setMassing] = useState<FootprintMassingMode>('estimated');
+  const { radius, kinds, massing } = useViewerStore(s => s.worldwideContextChoice);
+  const choose = useViewerStore(s => s.setWorldwideContextChoice);
   const [cutting, setCutting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const key = useViewerStore(() => worldwideContextPlanKey(modelId, radius));
@@ -73,7 +72,7 @@ export function WorldwideContextSection({ modelId, addModel, removeModel }: {
     useCallback(() => getWorldwideContextPlanSnapshot(modelId, radius, key), [modelId, radius, key]),
   );
   const choices = plan?.layers ?? [];
-  const layers = choices.filter(layer => selected.has(layer.kind));
+  const layers = choices.filter(layer => kinds.includes(layer.kind));
   const busy = running || cutting;
   const terrain = categories.terrain?.modelId;
 
@@ -118,7 +117,7 @@ export function WorldwideContextSection({ modelId, addModel, removeModel }: {
             value={String(radius)}
             disabled={busy}
             options={SITE_CONTEXT_RADII.map(r => ({ value: String(r), label: t('siteContext.section.radiusValue', { radius: r }) }))}
-            onValueChange={value => setRadius(Number(value) as SiteContextRadius)}
+            onValueChange={value => choose({ radius: Number(value) as SiteContextRadius })}
           />
           <fieldset className="min-w-0 space-y-2" disabled={busy}>
             <legend className="text-xs text-muted-foreground">{t('siteContext.section.categories')}</legend>
@@ -134,12 +133,8 @@ export function WorldwideContextSection({ modelId, addModel, removeModel }: {
                   <Checkbox
                     containerClassName="text-xs"
                     label={t(`siteContext.category.${kind}`)}
-                    checked={Boolean(choice) && selected.has(kind)} disabled={!choice}
-                    onCheckedChange={checked => {
-                      const next = new Set(selected);
-                      if (checked) next.add(kind); else next.delete(kind);
-                      setSelected(next);
-                    }}
+                    checked={Boolean(choice) && kinds.includes(kind)} disabled={!choice}
+                    onCheckedChange={checked => choose({ kinds: KINDS.filter(other => other === kind ? checked : kinds.includes(other)) })}
                   />
                   {choice ? (
                     <p className="text-2xs text-muted-foreground break-words">
@@ -200,7 +195,7 @@ export function WorldwideContextSection({ modelId, addModel, removeModel }: {
               value={massing}
               disabled={busy}
               options={MASSING_OPTIONS.map(option => ({ value: option.value, label: t(option.labelKey) }))}
-              onValueChange={value => setMassing(value as FootprintMassingMode)}
+              onValueChange={value => choose({ massing: value as FootprintMassingMode })}
             />
           )}
           <div className="flex flex-wrap items-center gap-1.5">

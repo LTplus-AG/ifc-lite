@@ -209,6 +209,28 @@ test('Load brings in terrain, then buildings; loading again replaces both', asyn
   expectSceneMatchesCategories();
 });
 
+test('the choices survive the panel being mounted again, as it is when a layer arrives', async () => {
+  const project = await projectAt(TOKYO);
+  const { root, loader } = await openReady(project);
+  const pick = (panel: HTMLElement, value: string) => panel.querySelector<HTMLInputElement>(`input[type="radio"][value="${value}"]`);
+  const terrain = (panel: HTMLElement) => panel.querySelector<HTMLElement>('fieldset input[type="checkbox"], fieldset [role="checkbox"]');
+  const isOn = (box: HTMLElement | null) => box instanceof HTMLInputElement ? box.checked : box?.getAttribute('aria-checked') === 'true';
+  click(pick(root, '200')!);
+  await waitFor(() => canLoad(root), '200 m is planned');
+  click(pick(root, 'planar')!);
+  click(terrain(root)!);
+  await loadAll(root);
+
+  cleanup();
+  const again = render(<WorldwideContextSection modelId={project.id} addModel={loader.addModel} removeModel={removeFederatedModel} />);
+  await waitFor(() => canLoad(again), 'the panel is back');
+  assert.deepEqual([pick(again, '200')?.checked, pick(again, 'planar')?.checked, isOn(terrain(again))], [true, true, false]);
+  pressLoad(again);
+  assert.deepEqual([state().siteContextRequest?.radius, state().siteContextRequest?.categories], [200, ['buildings']]);
+  assert.equal(state().siteContextLastChoice, null, 'the Swiss section keeps its own defaults');
+  await waitFor(() => state().siteContextAbort === null, 'the load ends');
+});
+
 // ---- The project changes while a source is downloading ----------------------
 
 const CHANGES: Array<{ what: string; change: () => Promise<() => void>; left: string[] }> = [

@@ -306,26 +306,30 @@ impl<'a> BComponents<'a> {
         })
     }
 
-    /// Regime-1 coincident-face probe across the components: the EXACT
-    /// [`on_surface_normal`] on every AABB-near component first, then the
-    /// snap-band [`near_on_surface_normal`] analogue (same priority order as
-    /// the binary path). Disjointness makes at most one component eligible.
+    /// Regime-1 coincident-face probe across the components: per component the
+    /// EXACT [`on_surface_normal`], then its snap-band analogue
+    /// [`near_on_surface_normal`]. Disjoint components have at most one eligible.
+    /// Cutters that touch can have more: one outside the host against its face,
+    /// and one inside whose face is flush with it. The second removes the host
+    /// there, so a co-oriented face wins whatever the order. Without one, an
+    /// exact hit comes before a near one, as in the binary path.
     fn surface_normal(&self, c: [f64; 3], n_own: [f64; 3], own: &Tri, own_exact: [&ImplicitPoint; 3], bands: &[NearBand]) -> Option<[f64; 3]> {
+        let (mut exact, mut near) = (None, None);
         for (k, comp) in self.comps.iter().enumerate() {
-            if self.point_in_aabb(k, c) {
-                if let Some(n) = on_surface_normal(c, n_own, comp) {
-                    return Some(n);
-                }
+            let hit = if self.point_in_aabb(k, c) { on_surface_normal(c, n_own, comp) } else { None };
+            let (first, hit) = if hit.is_some() {
+                (&mut exact, hit)
+            } else if self.point_in_surface_aabb(k, c, &bands[k]) {
+                (&mut near, near_on_surface_normal(c, n_own, own, own_exact, comp, &bands[k], &self.adjacency[k]))
+            } else {
+                continue;
+            };
+            if hit.is_some_and(|n| dot3(n_own, n) > 0.0) {
+                return hit;
             }
+            *first = first.or(hit);
         }
-        for (k, comp) in self.comps.iter().enumerate() {
-            if self.point_in_surface_aabb(k, c, &bands[k]) {
-                if let Some(n) = near_on_surface_normal(c, n_own, own, own_exact, comp, &bands[k], &self.adjacency[k]) {
-                    return Some(n);
-                }
-            }
-        }
-        None
+        exact.or(near)
     }
 
     fn all_closed(&self) -> bool {

@@ -31,7 +31,13 @@ import { readGeoRasterBundle, type GeoRasterMime } from '@/lib/terrain-imagery/r
 import { computeFullSourceHash } from '@/utils/sourceContentHash.js';
 import { getGlobalRenderer } from '../useBCF.js';
 import { isLandXmlSchema } from './landXmlSemantics.js';
-import { planTerrainDrape, terrainCrsOf, type TerrainDrapePlan } from './terrainImageryPlan.js';
+import {
+  planProjectedTerrainDrape,
+  planTerrainDrape,
+  siteContextTerrainCrs,
+  terrainCrsOf,
+  type TerrainDrapePlan,
+} from './terrainImageryPlan.js';
 
 /** A raster ready to drape, from a file or a tile mosaic. */
 export interface DrapeRaster {
@@ -76,16 +82,24 @@ async function toTerrainCrs(imageCrs: string, terrainCrs: string): Promise<Parse
   return { ok: true, value: (x, y) => converter.forward([x, y]) as [number, number] };
 }
 
-/** Loaded LandXML models with rendered geometry, optionally only `modelIds`. */
+function isSiteContextTerrainModel(model: FederatedModel): boolean {
+  const info = useViewerStore.getState().siteContextModels.get(model.id);
+  return info?.kind === 'terrain' && Boolean(model.spatialReference?.horizontal?.id);
+}
+
+/** Loaded LandXML or georeferenced site-context terrain models. */
 function terrainCandidates(): FederatedModel[] {
   return [...useViewerStore.getState().models.values()].filter(model => (
-    model.sourceSchema !== undefined && isLandXmlSchema(model.sourceSchema)
+    (model.sourceSchema !== undefined && isLandXmlSchema(model.sourceSchema))
+    || isSiteContextTerrainModel(model)
   ));
 }
 
 export function terrainModels(modelIds?: readonly string[]): FederatedModel[] {
   return terrainCandidates().filter(model => (
-    model.landXmlDocument && model.geometryResult && (!modelIds || modelIds.includes(model.id))
+    (model.landXmlDocument || isSiteContextTerrainModel(model))
+    && model.geometryResult
+    && (!modelIds || modelIds.includes(model.id))
   ));
 }
 
@@ -93,8 +107,8 @@ export function terrainModels(modelIds?: readonly string[]): FederatedModel[] {
 async function planModel(
   model: FederatedModel, raster: DrapeRaster,
 ): Promise<Parsed<{ plan: TerrainDrapePlan; drape: Omit<TerrainImageryDrape, 'textureId' | 'displayedGsd' | 'flatColour'> }>> {
-  const document = model.landXmlDocument!;
-  const terrainCrs = terrainCrsOf(document);
+  const document = model.landXmlDocument;
+  const terrainCrs = document ? terrainCrsOf(document) : siteContextTerrainCrs(model.spatialReference);
   if (!terrainCrs.ok) return terrainCrs;
   const imageCrs = raster.placement.crs;
   if (!imageCrs) {
@@ -112,10 +126,15 @@ async function planModel(
   if (geometry.meshes.some((mesh) => mesh.positions.length === 0 && mesh.indices.length > 0)) {
     return { ok: false, reason: 'The terrain\'s geometry has been released from memory; reload it to drape imagery.' };
   }
-  const plan = planTerrainDrape({
-    document, meshes: geometry.meshes, coordinateInfo: geometry.coordinateInfo,
-    ...(model.preAlignment ? { preAlignment: model.preAlignment } : {}),
-  }, projection.value);
+  const plan = document
+    ? planTerrainDrape({
+        document, meshes: geometry.meshes, coordinateInfo: geometry.coordinateInfo,
+        ...(model.preAlignment ? { preAlignment: model.preAlignment } : {}),
+      }, projection.value)
+    : planProjectedTerrainDrape({
+        spatialReference: model.spatialReference, meshes: geometry.meshes, coordinateInfo: geometry.coordinateInfo,
+        ...(model.preAlignment ? { preAlignment: model.preAlignment } : {}),
+      }, projection.value);
   if (!plan.ok) return plan;
   return {
     ok: true,
@@ -223,7 +242,7 @@ export async function drapeGeoRasterBundle(bundle: GeoRasterBundle): Promise<voi
       await addOrthophotoBackground(loaded);
       return;
     }
-    if (terrains.some(model => !model.landXmlDocument || !model.geometryResult
+    if (terrains.some(model => (!model.landXmlDocument && !isSiteContextTerrainModel(model)) || !model.geometryResult
       || (model.loadState !== undefined && model.loadState !== 'complete'))) {
       throw new Error('Terrain data is not ready. Wait for terrain loading to finish, or reload a failed terrain, then open its imagery again.');
     }

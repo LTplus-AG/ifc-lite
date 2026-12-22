@@ -1,0 +1,260 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import { resolveTransformOperation } from '@ifc-lite/geo';
+import { contextSnapshotFromCityModel, type CityModelData } from '../city-model.js';
+import { elevationTargetFrame } from '../elevation-snapshot.js';
+import type { ContextSnapshot } from '../snapshot-types.js';
+
+/**
+ * Worldwide terrain from Mapterhorn's public Terrarium tiles: Copernicus 30 m everywhere,
+ * national lidar models where they are open. Every tile shares one Web Mercator lattice,
+ * so neighbouring tiles join into a single grid and need no seam.
+ */
+const TILES = 'https://tiles.mapterhorn.com';
+const TILE_PIXELS = 512;
+const GLOBAL_ZOOM = 12;
+const MAX_ZOOM = 17;
+const MAX_TILES = 9;
+const MAX_SAMPLES = 65_536;
+const HALF_WORLD = 20_037_508.342789244;
+const ZERO_METRES = 32_768;
+
+type Bounds = readonly [number, number, number, number];
+/** RGBA bytes of one lossless tile; the host supplies the image decoder. */
+export type DecodeTile = (bytes: Blob) => Promise<Uint8ClampedArray>;
+
+export interface MapterhornBudget {
+  maxRequests: number;
+  maxBytes: number;
+  maxTileBytes: number;
+}
+export const DEFAULT_MAPTERHORN_BUDGET: MapterhornBudget = {
+  maxRequests: 36,
+  maxBytes: 24 * 1024 * 1024,
+  maxTileBytes: 4 * 1024 * 1024,
+};
+
+interface TileReadOptions {
+  bounds: Bounds;
+  decodeTile: DecodeTile;
+  budget?: Partial<MapterhornBudget>;
+  signal?: AbortSignal;
+  timeoutMs?: number;
+  fetch?: (url: string, init?: RequestInit) => Promise<Response>;
+}
+
+export interface TerrainTileOptions extends TileReadOptions {
+  buildHeightGrid(bytes: Uint8Array): CityModelData;
+  decoderVersion: string;
+}
+
+interface Lattice extends Window {
+  step: number;
+  usage: { requests: number; bytes: number };
+  /** Height at a world pixel, or null where no tile is published. */
+  heightAt(px: number, py: number): number | null;
+}
+
+interface Window { zoom: number; left: number; top: number; width: number; height: number }
+
+/** Pixel window, including the ring of neighbours whose centres enclose the bounds. */
+function windowAt([west, south, east, north]: Bounds, zoom: number): Window {
+  const world = TILE_PIXELS * 2 ** zoom;
+  const x = (lon: number) => (lon + 180) / 360 * world;
+  const y = (lat: number) => (1 - Math.asinh(Math.tan(lat * Math.PI / 180)) / Math.PI) / 2 * world;
+  const left = Math.max(0, Math.floor(x(west) - 0.5)), top = Math.max(0, Math.floor(y(north) - 0.5));
+  return { zoom, left, top, width: Math.min(world - 1, Math.ceil(x(east) - 0.5)) - left + 1, height: Math.min(world - 1, Math.ceil(y(south) - 0.5)) - top + 1 };
+}
+
+function tilesOf({ left, top, width, height }: Window): Array<{ x: number; y: number }> {
+  const tiles: Array<{ x: number; y: number }> = [];
+  for (let y = Math.floor(top / TILE_PIXELS); y * TILE_PIXELS < top + height; y++) {
+    for (let x = Math.floor(left / TILE_PIXELS); x * TILE_PIXELS < left + width; x++) tiles.push({ x, y });
+  }
+  return tiles;
+}
+
+async function readBoundedTileBlob(
+  response: Response,
+  cap: number,
+  usage: { bytes: number },
+  maxTotalBytes: number,
+): Promise<Blob> {
+  const contentLength = response.headers.get('content-length');
+  if (contentLength && /^\d+$/.test(contentLength)) {
+    const declared = Number(contentLength);
+    if (declared > cap || declared > maxTotalBytes - usage.bytes) {
+      await response.body?.cancel();
+      throw new Error('Terrain tile exceeds transfer byte budget');
+    }
+  }
+  if (!response.body) {
+    const buffer = await response.arrayBuffer();
+    if (buffer.byteLength > cap || buffer.byteLength > maxTotalBytes - usage.bytes) {
+      throw new Error('Terrain tile exceeds transfer byte budget');
+    }
+    usage.bytes += buffer.byteLength;
+    return new Blob([buffer], { type: response.headers.get('content-type') || 'image/webp' });
+  }
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let length = 0;
+  try {
+    for (;;) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      length += chunk.value.byteLength;
+      usage.bytes += chunk.value.byteLength;
+      if (length > cap || usage.bytes > maxTotalBytes) {
+        throw new Error('Terrain tile exceeds transfer byte budget');
+      }
+      chunks.push(chunk.value);
+    }
+  } finally {
+    await reader.cancel();
+    reader.releaseLock();
+  }
+  const bytes = new Uint8Array(length);
+  let offset = 0;
+  for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+  return new Blob([bytes], { type: response.headers.get('content-type') || 'image/webp' });
+}
+
+/** The finest published lattice that covers the bounds within the sample budget. */
+async function readLattice(options: TileReadOptions): Promise<Lattice> {
+  const { bounds } = options;
+  if (bounds.some(value => !Number.isFinite(value)) || bounds[0] >= bounds[2] || bounds[1] >= bounds[3]
+    || bounds[0] < -180 || bounds[2] > 180 || bounds[1] < -85 || bounds[3] > 85) {
+    throw new Error('Terrain needs finite site bounds within [-180..180, -85..85]');
+  }
+  const budget = { ...DEFAULT_MAPTERHORN_BUDGET, ...options.budget };
+  if (!Object.values(budget).every(value => Number.isSafeInteger(value) && value > 0)) {
+    throw new Error('Terrain budget limits must be positive safe integers');
+  }
+  const timeoutMs = options.timeoutMs ?? 30_000;
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1) throw new Error('Terrain timeout must be a positive safe integer');
+  const timeout = AbortSignal.timeout(timeoutMs);
+  const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
+  const usage = { requests: 0, bytes: 0 };
+  const readTile = async (zoom: number, { x, y }: { x: number; y: number }): Promise<Uint8ClampedArray | null> => {
+    signal.throwIfAborted();
+    if (usage.requests >= budget.maxRequests) throw new Error('Terrain tile request budget exceeded');
+    usage.requests += 1;
+    const response = await (options.fetch ?? fetch)(`${TILES}/${zoom}/${x}/${y}.webp`, {
+      signal, redirect: 'error', credentials: 'omit', referrerPolicy: 'no-referrer',
+    });
+    if (response.status === 404) {
+      await response.body?.cancel();
+      return null;
+    }
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw new Error(`Terrain tiles unavailable (HTTP ${response.status})`);
+    }
+    const blob = await readBoundedTileBlob(response, budget.maxTileBytes, usage, budget.maxBytes);
+    signal.throwIfAborted();
+    const pixels = await options.decodeTile(blob);
+    if (pixels.length !== TILE_PIXELS ** 2 * 4) throw new Error('Terrain tile has an unexpected size');
+    return pixels;
+  };
+
+  let window = windowAt(bounds, MAX_ZOOM);
+  while (window.zoom > 0 && (window.width * window.height > MAX_SAMPLES || tilesOf(window).length > MAX_TILES)) {
+    window = windowAt(bounds, window.zoom - 1);
+  }
+  // Detail above the global zoom exists only where a national model is open.
+  let tiles = await Promise.all(tilesOf(window).map(tile => readTile(window.zoom, tile)));
+  while (window.zoom > GLOBAL_ZOOM && tiles.includes(null)) {
+    signal.throwIfAborted();
+    window = windowAt(bounds, window.zoom - 1);
+    tiles = await Promise.all(tilesOf(window).map(tile => readTile(window.zoom, tile)));
+  }
+  if (tiles.every(tile => tile === null)) throw new Error('No terrain is published for this area');
+
+  const index = new Map(tilesOf(window).map(({ x, y }, at) => [`${x}/${y}`, tiles[at]]));
+  return {
+    ...window, usage, step: 2 * HALF_WORLD / (TILE_PIXELS * 2 ** window.zoom),
+    heightAt(px, py) {
+      const pixels = index.get(`${Math.floor(px / TILE_PIXELS)}/${Math.floor(py / TILE_PIXELS)}`);
+      if (!pixels) return null;
+      const at = ((py % TILE_PIXELS) * TILE_PIXELS + px % TILE_PIXELS) * 4;
+      return pixels[at] * 256 + pixels[at + 1] + pixels[at + 2] / 256 - ZERO_METRES;
+    },
+  };
+}
+
+/** Ground height at projected points, so buildings can stand on terrain that is not loaded as a model. */
+export async function readTerrainGround(options: TileReadOptions & { crs: string }): Promise<(x: number, y: number) => number | null> {
+  const { step, heightAt } = await readLattice(options);
+  const operation = await resolveTransformOperation({
+    source: { crs: { name: options.crs }, axisOrder: 'east-north' }, target: { crs: { name: 'EPSG:3857' }, axisOrder: 'east-north' },
+    requestedToleranceMetres: 1, accuracyPolicy: 'allow-unestablished', verticalPolicy: 'context-preview-unconverted',
+  });
+  if (operation.kind === 'refused') throw new Error(`Terrain placement refused: ${operation.reason}`);
+  return (x, y) => {
+    const point = operation.transform([x, y, 0]);
+    if (!point) return null;
+    const px = (point[0] + HALF_WORLD) / step - 0.5, py = (HALF_WORLD - point[1]) / step - 0.5;
+    const left = Math.floor(px), top = Math.floor(py), fx = px - left, fy = py - top;
+    const [a, b, c, d] = [heightAt(left, top), heightAt(left + 1, top), heightAt(left, top + 1), heightAt(left + 1, top + 1)];
+    if (a === null || b === null || c === null || d === null) return null;
+    return (a * (1 - fx) + b * fx) * (1 - fy) + (c * (1 - fx) + d * fx) * fy;
+  };
+}
+
+export async function prepareTerrainTileSnapshot(options: TerrainTileOptions): Promise<ContextSnapshot> {
+  const { bounds } = options;
+  const { zoom, left, top, width, height, step, usage, heightAt } = await readLattice(options);
+  const target = elevationTargetFrame(bounds);
+  const operation = await resolveTransformOperation({
+    source: { crs: { name: 'EPSG:3857' }, axisOrder: 'east-north' }, target: { crs: { name: target }, axisOrder: 'east-north' },
+    requestedToleranceMetres: 1, accuracyPolicy: 'allow-unestablished', verticalPolicy: 'context-preview-unconverted',
+  });
+  if (operation.kind === 'refused') throw new Error(`Terrain placement refused: ${operation.reason}`);
+  const positions: number[][] = [];
+  const valid: boolean[] = [];
+  for (let row = 0; row < height; row++) for (let column = 0; column < width; column++) {
+    const px = left + column, py = top + row;
+    const sample = heightAt(px, py), z = sample ?? 0;
+    const point = operation.transform([(px + 0.5) * step - HALF_WORLD, HALF_WORLD - (py + 0.5) * step, z]);
+    if (!point) throw new Error('Terrain lies outside the admitted projection area');
+    positions.push([point[0], point[1], z]);
+    valid.push(sample !== null);
+  }
+  const model = options.buildHeightGrid(new TextEncoder().encode(JSON.stringify({ width, height, positions, valid,
+    metadata: { format: 'HeightGrid', referenceSystem: target, sourceKind: 'mixed-relief' } })));
+  const id = `mapterhorn:${zoom}/${left}/${top}/${width}x${height}`;
+  const spacing = step * Math.cos((bounds[1] + bounds[3]) / 2 * Math.PI / 180);
+  const complete = model.complete && valid.every(Boolean);
+  const xs = positions.map(point => point[0]), ys = positions.map(point => point[1]);
+  const extent = (): [number, number, number, number] => [
+    xs.reduce((a, b) => Math.min(a, b)),
+    ys.reduce((a, b) => Math.min(a, b)),
+    xs.reduce((a, b) => Math.max(a, b)),
+    ys.reduce((a, b) => Math.max(a, b)),
+  ];
+  const snapshot = await contextSnapshotFromCityModel(model, {
+    id, name: 'Worldwide terrain', format: 'HeightGrid', providerId: 'mapterhorn', datasetId: 'mapterhorn-terrain', release: null,
+    rights: { display: 'allow', analysis: 'allow', export: 'allow', offline: 'allow', cache: 'allow' },
+    // Exact where only the Copernicus base exists. National models keep their own datum, so there this
+    // is a ballpark step of about a metre: stated in the operation and shown as a warning.
+    outputFrame: { crs: target, verticalCrs: 'EPSG:3855' },
+    originalFrame: { crs: 'EPSG:3857', verticalCrs: null, horizontalUnitToMetres: 1, verticalUnitToMetres: 1, axes: ['east', 'north', 'up'] },
+    operation: { kind: 'converted', description: `${operation.operation.description}; ${zoom === GLOBAL_ZOOM ? 'source EGM2008 heights unchanged' : 'national heights taken as EGM2008 without a geoid correction'}.`, accuracyMetres: null },
+    attribution: [{ datasetId: 'mapterhorn-terrain', text: '© Mapterhorn; produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved; national sources as listed',
+      licence: 'Open data, per source', termsUrl: 'https://mapterhorn.com/attribution', restrictions: [], termsVerifiedOn: '2026-12-19' }],
+    provenance: { decoderVersion: options.decoderVersion, zoom, sampleSpacingMetres: spacing, transport: { ...usage }, requestedBounds: [...bounds] },
+  });
+  const layer = snapshot.layers[0];
+  layer.complete = complete;
+  layer.coverage = { status: complete ? 'complete' : 'partial', requestedExtent: extent(), receivedExtent: complete ? extent() : null,
+    reasons: complete ? [] : ['Some terrain tiles are not published for this area.'] };
+  layer.provenance = { ...layer.provenance,
+    ...(complete ? { terrainReplacement: { compatibilityKey: `${target}/unknown/mapterhorn/${zoom}`, sourceId: id } } : {}),
+    receivedTerrainCoverage: { frame: 'EPSG:4326', complete, patches: complete ? [{ bounds: [...bounds], sourceId: id }] : [] } };
+  layer.issues.push({ code: 'context-heights-approximate', severity: 'warning',
+    message: `Context terrain at about ${spacing.toFixed(1)} m spacing. Heights keep each source's own vertical datum and can differ from the project datum by a metre or more. Not survey data.` });
+  return snapshot;
+}

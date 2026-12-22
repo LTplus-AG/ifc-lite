@@ -1,0 +1,136 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * Reads the overlay state a whole-set record carries. It comes back from a
+ * change file and goes into the model, so every row is rebuilt from checked
+ * fields. A malformed row is left out with a warning (#13382, #14584).
+ */
+
+import { PropertyValueType, type Property } from '@ifc-lite/data';
+import { propertyRows, quantityRows } from './set-history-rows.js';
+import type { PropertyMutation, QuantityMutation, SetOverlaySnapshot } from './types.js';
+
+type Kind = SetOverlaySnapshot['kind'];
+type Fields = Record<string, unknown>;
+
+/** One side of a record's `setOverlay`, or null when its shape is unusable. Without
+ * `checkRows` only the row keys are kept, which is all `before` is used for. */
+export function readSetOverlay(value: unknown, kind: Kind, setName: string | undefined, checkRows = false): SetOverlaySnapshot | null {
+  if (!isRecord(value) || setName === undefined || value.kind !== kind || value.setName !== setName) return null;
+  const { entityId, masked, entries, created } = value;
+  if (typeof entityId !== 'number' || !Number.isSafeInteger(entityId) || typeof masked !== 'boolean' || !Array.isArray(entries)) return null;
+  const members = isRecord(created) ? created[kind === 'property' ? 'properties' : 'quantities'] : undefined;
+  if (created !== null && !Array.isArray(members)) return null;
+  const prefix = `${entityId}:${setName}:`;
+  const rows = <M>(read: (row: Fields, name: string) => M | undefined): Array<[string, M]> => {
+    const result: Array<[string, M]> = [];
+    let skipped = 0;
+    for (const entry of entries as unknown[]) {
+      const key: unknown = Array.isArray(entry) ? entry[0] : undefined;
+      const row: unknown = Array.isArray(entry) ? entry[1] : undefined;
+      const parsed = typeof key === 'string' && key.startsWith(prefix) && isRecord(row) ? read(row, key.slice(prefix.length)) : undefined;
+      if (parsed === undefined) skipped++;
+      else result.push([key as string, parsed]);
+    }
+    if (skipped && checkRows) console.warn(`[applyMutations] Skipped ${skipped} malformed edit(s) of set "${setName}"`);
+    return result;
+  };
+  const keyOnly = () => ({ operation: 'DELETE' as const });
+  const base = { entityId, setName, masked };
+  const id = isRecord(created) && typeof created.globalId === 'string' ? created.globalId : undefined;
+  const list = checkRows && Array.isArray(members) ? members as unknown[] : [];
+  if (kind === 'property') return {
+    ...base, kind,
+    entries: rows<PropertyMutation>(checkRows ? (row, name) => propertyEdit(row, name, setName) : keyOnly),
+    created: created === null ? null : {
+      name: setName, globalId: id ?? '',
+      properties: propertyRows(list, setName).map(row => ({ ...row, type: row.type ?? PropertyValueType.String })),
+    },
+  };
+  return {
+    ...base, kind,
+    entries: rows<QuantityMutation>(checkRows ? (row, name) => quantityEdit(row, name, setName) : keyOnly),
+    created: created === null ? null : {
+      name: setName, ...(id !== undefined && { globalId: id }),
+      quantities: quantityRows(list.map(row => isRecord(row) ? { ...row, quantityType: row.type } : row), setName)
+        .map(({ quantityType, ...row }) => ({ ...row, type: quantityType })),
+    },
+  };
+}
+
+function quantityEdit(row: Fields, name: string, setName: string): QuantityMutation | undefined {
+  if (row.operation === 'DELETE') return { operation: 'DELETE' };
+  if (row.operation !== 'SET') return undefined;
+  const [read] = quantityRows([{ ...row, name }], setName);
+  if (!read) return undefined;
+  const { value, quantityType, unit } = read;
+  return {
+    operation: 'SET', value, quantityType, ...(unit !== undefined && { unit }),
+    ...(typeof row.unitRemoved === 'boolean' && { unitRemoved: row.unitRemoved }),
+  };
+}
+
+function propertyEdit(row: Fields, name: string, setName: string): PropertyMutation | undefined {
+  if (row.operation !== 'SET' && row.operation !== 'DELETE') return undefined;
+  // How a rename hides and names records of the file: all of it is right, or the row is not used.
+  const { removedId, removedIds } = row;
+  const renameRemoval = (['member', 'vacated'] as const).find(known => known === row.renameRemoval);
+  if (row.renameRemoval !== undefined && !renameRemoval) return undefined;
+  if (removedId !== undefined && !isId(removedId)) return undefined;
+  if (removedIds !== undefined && !(Array.isArray(removedIds) && removedIds.every(isId))) return undefined;
+  const origin = row.renamedFrom === undefined ? undefined : renameOrigin(row.renamedFrom, setName);
+  if (row.renamedFrom !== undefined && !origin) return undefined;
+  const rename = {
+    ...(renameRemoval && { renameRemoval }),
+    ...(removedId !== undefined && { removedId }),
+    ...(removedIds !== undefined && { removedIds: removedIds as number[] }),
+    ...(row.deleteAll === true && { deleteAll: true as const }),
+    ...(row.renameDestination === true && { renameDestination: true as const }),
+    ...(origin && { renamedFrom: origin }),
+  };
+  if (row.operation === 'DELETE') return { operation: 'DELETE', ...rename };
+  const [read] = propertyRows([{ ...row, name, type: row.valueType }], setName);
+  if (!read) return undefined;
+  const { value, type, unit, dataType } = read;
+  return {
+    operation: 'SET', ...rename, value, ...(type !== undefined && { valueType: type }),
+    ...(unit !== undefined && { unit }), ...(dataType !== undefined && { dataType }),
+  };
+}
+
+const STRUCTURES: ReadonlyArray<Property['structure']> = ['enumerated', 'bounded', 'list', 'table', 'reference', 'complex'];
+
+function renameOrigin(value: unknown, setName: string): PropertyMutation['renamedFrom'] | undefined {
+  if (!isRecord(value) || typeof value.psetName !== 'string' || !isRecord(value.property)) return undefined;
+  const { sourceId, property } = value;
+  if (sourceId !== undefined && !isId(sourceId)) return undefined;
+  const [read] = propertyRows([property], setName);
+  if (!read) return undefined;
+  const { values, unitSiScale, unitSiOffset } = property;
+  const structure = STRUCTURES.find(known => known === property.structure);
+  return {
+    psetName: value.psetName,
+    ...(sourceId !== undefined && { sourceId }),
+    property: {
+      ...read,
+      type: read.type ?? PropertyValueType.String,
+      ...(Array.isArray(values) && values.every(item => typeof item === 'string') && { values }),
+      ...(typeof unitSiScale === 'number' && { unitSiScale }),
+      ...(typeof unitSiOffset === 'number' && { unitSiOffset }),
+      ...(property.dataTypeMixed === true && { dataTypeMixed: true as const }),
+      ...(structure !== undefined && { structure }),
+    },
+    ...(value.edited === true && { edited: true }),
+    ...(value.unitChanged === true && { unitChanged: true }),
+  };
+}
+
+function isId(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+}
+
+function isRecord(value: unknown): value is Fields {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}

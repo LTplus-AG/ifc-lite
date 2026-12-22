@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /** Replay of whole-set records from their journaled overlay state (#14584). */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { PropertyValueType, QuantityType } from '@ifc-lite/data';
 import { MutablePropertyView } from './mutable-property-view.js';
 import { propertyKey, quantityKey, type Mutation } from './types.js';
@@ -110,10 +110,91 @@ describe('replaying a whole-set record (#14584)', () => {
     expect(() => open().applyMutations(rows.map(row => ({ ...row, psetName: SET })))).toThrow(/predefined property set/);
   });
 
+  it('leaves a file that has only the predefined set as it was', () => {
+    const session = open();
+    carry(session, 1, { Note: 'edited' });
+    const lining = { name: SET, globalId: 'g1', predefined: true as const, properties: [{ name: 'LiningDepth', type: PropertyValueType.Real, value: 0.1 }] };
+    const fresh = new MutablePropertyView(null, 'm');
+    fresh.setOnDemandExtractor(() => [lining]);
+    const before = fresh.getForEntity(1);
+    fresh.importMutations(session.exportMutations());
+    expect(fresh.getForEntity(1)).toEqual(before);
+    expect(before.map(set => [set.globalId, set.predefined])).toEqual([['g1', true]]);
+    // The edit has no ordinary set to land on: it is kept, but neither listed nor given a set.
+    expect(fresh.getPropertyMutationsForSet(1, SET).map(([name]) => name)).toEqual(['Note']);
+    expect(fresh.getPropertyValue(1, SET, 'LiningDepth')).toBe(0.1);
+    expect(() => fresh.setProperty(1, SET, 'LiningDepth', 0.2, PropertyValueType.Real)).toThrow(/predefined property set/);
+  });
+
   it('refuses a whole new set that would replace a predefined one', () => {
     const session = new MutablePropertyView(null, 'm');
     session.createPropertySet(1, SET, [{ name: 'A', value: 1 }]);
     expect(() => open().importMutations(session.exportMutations())).toThrow(/predefined property set/);
+  });
+});
+
+describe('malformed rows in the recorded state of a set (#14584)', () => {
+  /** Replay one record whose own `newValue` is fine, with the given state after it. */
+  function load(type: 'CREATE_PROPERTY_SET' | 'CREATE_QUANTITY', newValue: unknown, created: object | null, entries: unknown[]) {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const side = { kind: type === 'CREATE_QUANTITY' ? 'quantity' : 'property', entityId: 7, setName: 'Set', masked: false };
+    const view = new MutablePropertyView(null, 'm');
+    try {
+      view.importMutations(JSON.stringify({ mutations: [{
+        id: 'm1', type, timestamp: 1, modelId: 'm', entityId: 7, psetName: 'Set', newValue,
+        setOverlay: { before: { ...side, created: null, entries: [] }, after: { ...side, created, entries } },
+      }] }));
+      return { view, warnings: warn.mock.calls.map(([text]) => String(text)) };
+    } finally { warn.mockRestore(); }
+  }
+  const good = { operation: 'SET', value: 'g', valueType: PropertyValueType.Label };
+
+  it.each([
+    ['a value that is none', { name: 'Bad', value: { not: 'a value' } }, { operation: 'SET', value: { not: 'a value' } }],
+    ['an unknown type', { name: 'Bad', value: 'x', type: 99 }, { operation: 'SET', value: 'x', valueType: 99 }],
+    ['no row at all', null, null],
+    ['a rename origin that is none', { value: 'no name' }, { ...good, renamedFrom: { psetName: 'Set', property: { name: 'Old', value: {} } } }],
+    ['record ids that are none', 'text', { operation: 'DELETE', renameRemoval: 'member', removedIds: ['1'] }],
+  ])('keeps the good property rows beside %s', (_what, member, edit) => {
+    const { view, warnings } = load('CREATE_PROPERTY_SET', [{ name: 'Good', value: 'g', type: PropertyValueType.Label }],
+      { name: 'Set', globalId: 'g', properties: [member, { name: 'Good', value: 'g', type: PropertyValueType.Label }] },
+      [[propertyKey(7, 'Set', 'Bad'), edit], [propertyKey(7, 'Set', 'Good'), good], [propertyKey(7, 'Set', 'Gone'), { operation: 'DELETE' }]]);
+    expect(view.getForEntity(7).map(set => set.properties.map(p => [p.name, p.value]))).toEqual([[['Good', 'g']]]);
+    expect(view.getPropertyMutationsForSet(7, 'Set')).toEqual([['Good', good], ['Gone', { operation: 'DELETE' }]]);
+    expect(warnings).toContain('[applyMutations] Skipped 1 malformed row(s) of created set "Set"');
+    expect(warnings).toContain('[applyMutations] Skipped 1 malformed edit(s) of set "Set"');
+  });
+
+  it.each([
+    ['a value that is no number', { name: 'Bad', value: 'wide', type: 0 }, { operation: 'SET', value: 'wide' }],
+    ['an unknown type', { name: 'Bad', value: 1, type: 99 }, { operation: 'SET', value: 1, quantityType: 99 }],
+    ['an unknown operation', null, { operation: 'ADD', value: 1 }],
+  ])('keeps the good quantity rows beside %s', (_what, member, edit) => {
+    const area = { operation: 'SET', value: 2, quantityType: QuantityType.Area };
+    const { view, warnings } = load('CREATE_QUANTITY', [{ name: 'Good', value: 2, quantityType: QuantityType.Area }],
+      { name: 'Set', quantities: [member, { name: 'Good', value: 2, type: QuantityType.Area }] },
+      [[quantityKey(7, 'Set', 'Bad'), edit], [quantityKey(7, 'Set', 'Good'), area]]);
+    expect(view.getQuantitiesForEntity(7)).toEqual([{ name: 'Set', quantities: [{ name: 'Good', value: 2, type: QuantityType.Area }] }]);
+    expect(view.getQuantityMutation(7, 'Set', 'Bad')).toBeUndefined();
+    expect(view.getQuantityMutation(7, 'Set', 'Good')).toEqual(area);
+    expect(warnings).toContain('[applyMutations] Skipped 1 malformed row(s) of created set "Set"');
+    expect(warnings).toContain('[applyMutations] Skipped 1 malformed edit(s) of set "Set"');
+  });
+
+  it('keeps everything a renamed member carries', () => {
+    const session = open(false);
+    session.renameProperty([1], { psetName: SET, propName: 'Note' }, { psetName: SET, propName: 'Remark' });
+    const rows = session.getPropertyMutationsForSet(1, SET);
+    const after = session.createPropertySet(2, SET, [{ name: 'Remark', value: 'base' }], true).setOverlay!.after;
+    if (after.kind !== 'property') throw new Error('Expected a property set');
+    after.created = null;
+    after.entries = rows.map(([name, row]) => [propertyKey(2, SET, name), { ...row }]);
+    session.restoreSetOverlay(after);
+    const fresh = open(false);
+    fresh.importMutations(session.exportMutations());
+    expect(fresh.getPropertyMutationsForSet(2, SET)).toEqual(session.getPropertyMutationsForSet(2, SET));
+    expect(ordinary(fresh, 2)).toEqual(ordinary(session, 2));
+    expect(ordinary(session, 2)).toEqual([{ Remark: 'base', Keep: 'base' }]);
   });
 });
 

@@ -8,31 +8,20 @@
  * alone gives other values than the session had (#14584).
  */
 
+import { readSetOverlay } from './set-overlay-rows.js';
 import type { Mutation, PropertyMutation, QuantityMutation, SetOverlaySnapshot } from './types.js';
 
 type Rows = Map<string, PropertyMutation | QuantityMutation>;
 type SetOverlay = NonNullable<Mutation['setOverlay']>;
 
-function isSnapshot(value: unknown, kind: SetOverlaySnapshot['kind'], setName: string | undefined): value is SetOverlaySnapshot {
-  if (!value || typeof value !== 'object') return false;
-  const side = value as Partial<SetOverlaySnapshot>;
-  if (side.kind !== kind || side.setName !== setName || !Number.isSafeInteger(side.entityId)
-    || typeof side.masked !== 'boolean' || !Array.isArray(side.entries)) return false;
-  const prefix = `${side.entityId}:${setName}:`;
-  const created: unknown = side.created;
-  const members: unknown = created && typeof created === 'object'
-    ? Reflect.get(created, kind === 'property' ? 'properties' : 'quantities') : undefined;
-  return (created === null || Array.isArray(members))
-    && side.entries.every((entry: unknown) => Array.isArray(entry) && typeof entry[0] === 'string' && entry[0].startsWith(prefix)
-      && (entry[1]?.operation === 'SET' || entry[1]?.operation === 'DELETE'));
-}
-
 /** The recorded sides of a whole-set edit, or null for a record without usable
- * ones (hand-built, or older than #5965), which replays from its own fields. */
+ * ones (hand-built, or older than #5965), which replays from its own fields.
+ * Only `after` reaches the model, so only its rows are checked one by one. */
 export function recordedSetOverlay(mutation: Mutation, kind: SetOverlaySnapshot['kind']): SetOverlay | null {
   const { setOverlay, psetName } = mutation;
-  return setOverlay && isSnapshot(setOverlay.before, kind, psetName) && isSnapshot(setOverlay.after, kind, psetName)
-    ? setOverlay : null;
+  const before = readSetOverlay(setOverlay?.before, kind, psetName);
+  const after = readSetOverlay(setOverlay?.after, kind, psetName, true);
+  return before && after && { before, after };
 }
 
 /** A row that names a record of the file the journal was written for. */

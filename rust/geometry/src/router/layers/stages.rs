@@ -167,15 +167,14 @@ impl ReadyLayerSlice {
         // Which layer a face on an interface bounds is read from its winding. A
         // closed face set that doesn't say it is closed keeps the authored one
         // until the per-element pass, which can't orient the open slabs any more.
-        let touches_interface = slice::has_interface_face(&self.host, &self.planes);
-        if touches_interface {
+        if slice::touches_interface(&self.host, &self.planes, 3) {
             crate::orient_mesh_outward(&mut self.host);
         }
         let collection = slice::slice_mesh_into_layers(&self.host, &self.layers, &self.planes);
         // The other layers may only touch the host: then one slab is all of it.
         let sliced = match collection.sub_meshes.len() {
             0 => false,
-            1 => touches_interface,
+            1 => slice::touches_interface(&self.host, &self.planes, 1),
             _ => true,
         };
         LayerSliceResult { collection, sliced }

@@ -9,9 +9,10 @@ use crate::mesh::{SubMesh, SubMeshCollection};
 use crate::Mesh;
 use nalgebra::Point3;
 
-/// Whether a triangle of `mesh` lies on one of `planes`, within the tolerance the
-/// slabs are cut with.
-pub(super) fn has_interface_face(mesh: &Mesh, planes: &[Plane]) -> bool {
+/// Whether a triangle of `mesh` has `corners` or more of its corners on one of
+/// `planes`, within the tolerance the slabs are cut with. With all three, it is a
+/// face on that interface.
+pub(super) fn touches_interface(mesh: &Mesh, planes: &[Plane], corners: usize) -> bool {
     let clipper = ClippingProcessor::new();
     planes.iter().any(|plane| {
         let eps = clipper.clip_eps(mesh, plane);
@@ -22,7 +23,7 @@ pub(super) fn has_interface_face(mesh: &Mesh, planes: &[Plane]) -> bool {
                 plane.signed_distance(&point).abs() <= eps
             })
         };
-        mesh.indices.chunks_exact(3).any(|triangle| triangle.iter().all(on_plane))
+        mesh.indices.chunks_exact(3).any(|triangle| triangle.iter().filter(|index| on_plane(index)).count() >= corners)
     })
 }
 

@@ -113,7 +113,10 @@ fn surface_basis(degree: usize, t: f64, knots: &[f64], count: usize) -> Vec<(usi
 /// rounding, which is measured against `size`: a fixed floor also dropped small
 /// weights that are valid (#14225). Terms of one sign have `sum == size`.
 fn is_denominator(sum: f64, size: f64) -> bool {
-    sum.abs() > tol::WEIGHT_CANCEL_ULPS * f64::EPSILON * size
+    /// Above the rounding of one basis build and one sum at any admitted
+    /// degree. Unit: `f64::EPSILON` times `size`.
+    const CANCEL_ULPS: f64 = 16.0;
+    sum.abs() > CANCEL_ULPS * f64::EPSILON * size
 }
 
 /// Evaluate the same ordered weighted sum using precomputed axis samples (#5321).

@@ -7,11 +7,9 @@ import type { StoreApi } from './types.js';
 import { getModelForRef, type ModelLike } from './model-compat.js';
 import { collectSpatialSubtreeElementsWithIfcSpace } from '../../store/basketVisibleSet.js';
 import { toGlobalIdForRef, toGlobalIdFromModels } from '../../store/globalId.js';
-import { spatialSubtreeRelationships } from '../../store/basketVisibleSet.refs.js';
+import { expandsToContents, spatialSubtreeRelationships } from '../../store/basketVisibleSet.refs.js';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
-import { effectiveContextType } from '../../components/viewer/EntityContextMenu.effective-selection.js';
 import { resolvePresentationIds } from '../../lib/presentation/resolvePresentationIds.js';
-import { isSpaceLikeSpatialTypeName, isSpatialStructureTypeName } from '@ifc-lite/data';
 
 /**
  * If `ref` points to a spatial structure element (storey, building, etc.),
@@ -23,10 +21,7 @@ function expandSpatialRef(ref: EntityRef, model: ModelLike, view: MutablePropert
   // Native-metadata-only models have no parsed data store — visibility
   // expansion isn't possible, fall back to the single ref.
   if (!dataStore) return [ref.expressId];
-  const typeName = effectiveContextType(dataStore, view, ref.expressId);
-  if (!isSpatialStructureTypeName(typeName) || isSpaceLikeSpatialTypeName(typeName)) {
-    return [ref.expressId];
-  }
+  if (!expandsToContents(dataStore, view, ref.expressId)) return [ref.expressId];
 
   const hierarchy = dataStore.spatialHierarchy;
   if (!hierarchy) return [ref.expressId];

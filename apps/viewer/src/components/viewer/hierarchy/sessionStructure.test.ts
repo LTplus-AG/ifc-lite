@@ -232,6 +232,60 @@ it('a parsed container retyped to a product and moved takes its contents along (
   assert.deepEqual(tree(), { ...parsed, [SITE]: { children: [ANNEX], elements: [] }, [ANNEX]: { children: [BUILDING], elements: [] } });
 });
 
+const sorted = (ids: Iterable<number>) => [...ids].sort((a, b) => a - b);
+/** What isolate() through the SDK adapter and the basket make of one entity. */
+function expansion(expressId: number): { isolated: number[]; basket: number[] } {
+  useViewerStore.setState({ isolatedEntities: null }); // isolating the same set twice clears it
+  createVisibilityAdapter({ getState: useViewerStore.getState, subscribe: useViewerStore.subscribe }).isolate([{ modelId: 'm', expressId }]);
+  return {
+    isolated: sorted(useViewerStore.getState().isolatedEntities ?? []),
+    basket: sorted(expandRefToElements(useViewerStore.getState(), { modelId: 'm', expressId }).map(ref => ref.expressId)),
+  };
+}
+
+for (const route of ['edit view', 'app action'] as const) {
+  // The app's retype action also overrides the class the entity table reports.
+  const retype = (id: number, type: string) => {
+    view.setEntityType(id, type);
+    if (route === 'app action') store.entities.setTypeOverride(id, type);
+  };
+
+  it(`isolate and the basket still expand a parsed container retyped to a product or room, ${route} (#14428)`, () => {
+    for (const [id, contents] of [[SITE, [6, 7, 17]], [BUILDING, [6, 7, 17]], [STOREY_1, [6]], [STOREY_2, [7, 17]]] as const) {
+      for (const type of ['IfcWall', 'IfcSpace']) {
+        retype(id, type);
+        assert.deepEqual(expansion(id), { isolated: [...contents], basket: sorted([id, ...contents]) }, `#${id} as ${type}`);
+        view.removeTypeMutation(id);
+        store.entities.setTypeOverride(id, null);
+      }
+    }
+  });
+
+  it(`isolate and the basket expand a product retyped to a Building as the panel lists it, ${route} (#14428)`, () => {
+    retype(6, 'IfcBuilding');
+    aggregate(SITE, [6]);
+    setStoreys([STOREY_1]);
+    aggregate(6, [STOREY_2]);
+    const node = nodesOf(project()).find(({ expressId }) => expressId === 6)!;
+    assert.deepEqual(sorted(nodesOf(node).flatMap(({ elements }) => elements)), [7, 17]);
+    assert.deepEqual(expansion(6), { isolated: [7, 17], basket: [6, 7, 17] });
+    view.deleteEntity(6);
+    assert.deepEqual(expansion(6), { isolated: [6], basket: [6] }, 'deleted');
+  });
+}
+
+it('isolate and the basket expand a created container until it is deleted, and nothing under a deleted one (#14428)', () => {
+  const created = newBuilding();
+  aggregate(SITE, [created]);
+  setStoreys([STOREY_1]);
+  aggregate(created, [STOREY_2]);
+  assert.deepEqual(expansion(created), { isolated: [7, 17], basket: sorted([created, 7, 17]) });
+  view.deleteEntity(created);
+  assert.deepEqual(expansion(created), { isolated: [created], basket: [created] });
+  view.deleteEntity(BUILDING);
+  assert.deepEqual(expansion(BUILDING), { isolated: [BUILDING], basket: [BUILDING] });
+});
+
 it('containers that hold themselves or each other are listed at most once (#14428)', () => {
   aggregate(ANNEX, [ANNEX]);
   assert.deepEqual(panel(), PARSED, 'a parsed Building holding itself');

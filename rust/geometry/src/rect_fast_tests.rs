@@ -331,3 +331,78 @@ fn redundant_whole_wall_opening_defers() {
         "an interior window must still fire the fast path"
     );
 }
+
+/// A slot that reaches into the wall by no more than the grid can hold used to be
+/// dropped like one that misses it, and the window beside it was still cut.
+#[test]
+fn an_opening_thinner_than_the_grid_defers() {
+    for at in [0.0f64, 300.0, 900.0] {
+        let base = [at; 3];
+        let near_eps = ((at + 4.0) / 2_097_152.0).max(SNAP_GRID);
+        let window = opening(base, 1.5, 2.5, 0.5, 2.0);
+        let slot = opening(base, 3.0, 3.0 + near_eps * 0.9, 0.5, 2.0);
+        let mut st = RectFastStats::default();
+        assert!(subtract_rect_openings(&wall(base), &[window, slot], &mut st).is_none(), "at {at}");
+        assert_eq!((st.fired, st.defer_near_edge), (0, 1), "at {at}");
+    }
+}
+
+#[test]
+fn an_opening_that_only_touches_the_host_is_still_a_no_op() {
+    let base = [0.0; 3];
+    let (window, mut beside) = (opening(base, 1.5, 2.5, 0.5, 2.0), opening(base, 0.2, 1.0, 0.5, 2.0));
+    beside.0[1] = f64::from(0.2f32); // starts on the back face
+    let mut st = RectFastStats::default();
+    let cut = subtract_rect_openings(&wall(base), &[window, beside], &mut st).expect("fires");
+    assert_eq!((st.fired, st.openings_cut), (1, 1));
+    assert_eq!(open_edges(&cut), 0);
+}
+
+#[test]
+fn an_open_shell_is_not_a_box() {
+    let base = [0.0; 3];
+    let whole = wall(base);
+    let window = opening(base, 1.5, 2.5, 0.5, 2.0);
+    let fires = |host: &Mesh| {
+        let mut st = RectFastStats::default();
+        let cut = subtract_rect_openings(host, &[window], &mut st);
+        assert_eq!(st.defer_host_not_box, u64::from(cut.is_none()));
+        cut.is_some()
+    };
+    for lost in 0..12 {
+        for twice in (0..12).filter(|&t| t != lost) {
+            // Twelve triangles on all six faces, one of them listed twice.
+            let mut open = whole.clone();
+            let copy: [u32; 3] = std::array::from_fn(|k| whole.indices[twice * 3 + k]);
+            open.indices[lost * 3..lost * 3 + 3].copy_from_slice(&copy);
+            assert!(!fires(&open), "triangle {lost} missing, {twice} twice");
+        }
+    }
+    let mut doubled = whole.clone();
+    doubled.indices.extend_from_within(..);
+    assert!(!fires(&doubled), "every triangle twice");
+    // Still boxes: wound inwards, or a corner off by less than the plane tolerance.
+    let mut inward = whole.clone();
+    inward.indices.chunks_exact_mut(3).for_each(|t| t.swap(1, 2));
+    assert!(fires(&inward));
+    let mut off = whole.clone();
+    off.positions[0] += 5e-5;
+    assert!(fires(&off));
+}
+
+#[test]
+fn an_opening_bound_that_is_not_a_number_defers() {
+    let base = [0.0; 3];
+    for bound in 0..6 {
+        let mut window = opening(base, 1.5, 2.5, 0.5, 2.0);
+        if bound < 3 { window.0[bound] = f64::NAN } else { window.1[bound - 3] = f64::NAN }
+        let mut st = RectFastStats::default();
+        assert!(subtract_rect_openings(&wall(base), &[window], &mut st).is_none(), "bound {bound}");
+        assert_eq!((st.fired, st.defer_near_edge), (0, 1));
+    }
+    // An infinite bound is a box without end, clamped to the host.
+    let mut window = opening(base, 1.5, 2.5, 0.5, 2.0);
+    window.1[0] = f64::INFINITY;
+    let cut = subtract_rect_openings(&wall(base), &[window], &mut RectFastStats::default()).unwrap();
+    assert_eq!(open_edges(&cut), 0);
+}

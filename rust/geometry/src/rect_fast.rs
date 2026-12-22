@@ -29,6 +29,7 @@
 //! gate that replaces a hard dependency on the per-element local frame).
 
 use crate::mesh::Mesh;
+use crate::mesh_check::{signed_volume, Degenerate, EdgeLedger, VertexKey};
 
 /// The kernel's canonical reconcile grid. Power of two ⇒ the snap is an exact
 /// f64 op ⇒ bit-deterministic native==wasm.
@@ -206,11 +207,31 @@ fn aligned_box(mesh: &Mesh) -> Option<AlignedBox> {
             return None; // an interior / protruding triangle ⇒ not a clean box
         }
     }
-    if seen_face.iter().all(|&s| s) {
-        Some(AlignedBox { min, max })
-    } else {
-        None
+    (seen_face.iter().all(|&s| s) && covers_box_once(mesh, min, max, PLANE_TOL))
+        .then_some(AlignedBox { min, max })
+}
+
+/// Whether `mesh`, whose triangles all lie on the faces of the box `min..max`,
+/// covers that surface once. Corners first move onto the planes they are within
+/// `tol` of. A closed surface there winds `n` times around the inside and has `n`
+/// times the volume of the box, so closed edges and `n = ±1` rule out a missing
+/// triangle, also when another one is listed twice in its place.
+fn covers_box_once(mesh: &Mesh, min: [f64; 3], max: [f64; 3], tol: f64) -> bool {
+    let mut squared = Mesh::new();
+    squared.indices = mesh.indices.clone();
+    squared.positions = mesh.positions.clone();
+    for p in squared.positions.chunks_exact_mut(3) {
+        for (k, c) in p.iter_mut().enumerate() {
+            if f64::from(*c) <= min[k] + tol {
+                *c = min[k] as f32;
+            } else if f64::from(*c) >= max[k] - tol {
+                *c = max[k] as f32;
+            }
+        }
     }
+    let edges = EdgeLedger::build(&squared, VertexKey::BitsZeroFolded, Degenerate::SkipTriangle);
+    let volume: f64 = (0..3).map(|k| max[k] - min[k]).product();
+    edges.directed_closed() && ((signed_volume(&squared) / volume).abs() - 1.0).abs() < 0.5
 }
 
 /// Result of the cut: a watertight `Mesh`, or `None` to defer to the exact
@@ -262,12 +283,19 @@ pub fn subtract_rect_openings(
     let near_eps = (mag * (1.0 / 2_097_152.0)).max(SNAP_GRID);
 
     // Clamp every opening to the host shell (a cutter extended through the wall
-    // pokes past) and keep only those that overlap on all 3 axes. A
-    // non-overlapping opening is a no-op (the SILENT NO-OP case) — drop it.
+    // pokes past) and keep only those that overlap on all 3 axes. An opening
+    // that misses the host is a no-op (the SILENT NO-OP case) — drop it. One that
+    // reaches in by no more than `near_eps` is too thin for this grid, but not
+    // nothing: defer.
     let smin = [snap(bx.min[0]), snap(bx.min[1]), snap(bx.min[2])];
     let smax = [snap(bx.max[0]), snap(bx.max[1]), snap(bx.max[2])];
     let mut clamped: Vec<[[f64; 3]; 2]> = Vec::with_capacity(openings.len());
     for (omn, omx) in openings {
+        // `max` and `min` below would replace a NaN bound by the host's edge.
+        if omn.iter().chain(omx).any(|c| c.is_nan()) {
+            stats.defer_near_edge += 1;
+            return None;
+        }
         let mut cmn = [0.0; 3];
         let mut cmx = [0.0; 3];
         let mut overlaps = true;
@@ -296,6 +324,9 @@ pub fn subtract_rect_openings(
         }
         if overlaps {
             clamped.push([cmn, cmx]);
+        } else if (0..3).all(|k| cmx[k] > cmn[k]) {
+            stats.defer_near_edge += 1;
+            return None;
         }
     }
     if clamped.is_empty() {
@@ -342,14 +373,18 @@ pub fn subtract_rect_openings(
 /// Coplanar-merge an analytic cut, but never trade an exactly closed cut for an
 /// open one. Consolidation's size rules (needle, ring noise) drop the rim faces
 /// of a thin residual web, such as the ~40 um left between two openings an
-/// author kept apart (#7942), and tear the mesh open.
+/// author kept apart (#7942), and tear the mesh open. A cut with openings that
+/// touch along a line is closed but has four faces at that edge, so it is not
+/// [`strict_closed_mesh`]; there the merged mesh's directed edges must cancel.
 pub(crate) fn consolidate_keeping_closed(cut: Mesh) -> Mesh {
     use crate::exact_topology::strict_closed_mesh;
-    if !strict_closed_mesh(&cut) {
-        return crate::csg::ClippingProcessor::consolidate_coplanar(cut);
-    }
     let merged = crate::csg::ClippingProcessor::consolidate_coplanar(cut.clone());
-    if strict_closed_mesh(&merged) {
+    let closed = if strict_closed_mesh(&cut) {
+        strict_closed_mesh(&merged)
+    } else {
+        EdgeLedger::build(&merged, VertexKey::BitsZeroFolded, Degenerate::Reject).directed_closed()
+    };
+    if closed {
         merged
     } else {
         cut

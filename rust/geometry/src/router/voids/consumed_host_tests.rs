@@ -175,6 +175,28 @@ fn thin_residual_between_rect_openings_stays_closed() {
     }
 }
 
+/// The same web, and a third opening that touches the second one along one corner
+/// line. Four faces meet at that line, so the cut is closed but not
+/// `strict_closed_mesh`, and the merge used to replace it unchecked: 8 open edges.
+#[test]
+fn thin_residual_beside_a_corner_touching_opening_stays_closed() {
+    use crate::mesh_check::{Degenerate, EdgeLedger, VertexKey};
+    for gap in WEB_GAPS {
+        let boxes = [
+            ([-2.0, -0.3, -0.5], [-gap, 0.3, 3.5]),
+            ([gap, -0.3, -0.5], [1.0, 0.3, 2.0]),
+            ([1.0, -0.3, 2.0], [1.5, 0.3, 2.5]),
+        ];
+        let ctx = context(boxes.into_iter().map(|(a, b)| rect(a, b)).collect(), None);
+        assert_eq!(ctx.merged_openings.len(), 3);
+        let router = GeometryRouter::new();
+        let out = router.apply_void_context(web_wall(), &ctx, 1);
+        assert_eq!(router.take_rect_fast_stats().fired, 1, "gap {gap}: must come from rect_fast");
+        let edges = EdgeLedger::build(&out, VertexKey::BitsZeroFolded, Degenerate::Reject);
+        assert!(edges.directed_closed(), "gap {gap}: {} open edges", edges.unbalanced().count());
+    }
+}
+
 #[test]
 fn thin_residual_between_param_openings_is_rejected_and_stays_closed() {
     for gap in WEB_GAPS {

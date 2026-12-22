@@ -1389,7 +1389,11 @@ authored reference indices; retained or removed references need those indices.
 
 The ordinary entity getters keep their mutable-array contract. Reference
 lookups conservatively recheck a record after its attribute array is exposed,
-including later edits through a retained alias. Pure readers can use
+including later edits through a retained alias. Every lookup rechecks all such
+records, so many lookups can cost more than one scan.
+`view.getReferenceLookupSize()` reports about how many values one
+`getNewEntitiesReferencing` and one `getAttributeOverrideEntityIds` call read
+together. Pure readers can use
 `readNewEntity`, `readNewEntities`, and `readNewEntitiesOfType`. These return
 frozen copies, so a write through a borrowed array throws instead of editing a
 record behind the reference index. Reference-query results are borrows too.

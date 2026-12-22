@@ -132,12 +132,11 @@ export class MutableOverlayState {
         : [...this.overriddenEntities.referencing(referencedId)].filter(row => !createdTypes || createdTypes.some(type => type.toUpperCase() === row.type.toUpperCase()));
       return [...new Set([...rows.map(row => row.expressId), ...this.overriddenSourceIds])];
     }
-    return [...new Set([
-      ...this.attributeKeysByEntity.keys(),
-      ...this.positionalAttrMutations.keys(),
-      ...this.typeMutations.keys(),
-    ])];
+    return [...new Set([...this.attributeKeysByEntity.keys(), ...this.positionalAttrMutations.keys(), ...this.typeMutations.keys()])];
   }
+  /** About how many values one `getNewEntitiesReferencing` and one `getAttributeOverrideEntityIds`
+   * read together: created rows whose arrays a caller holds (one each until first read) and edited source ids. */
+  getReferenceLookupSize(): number { return this.newEntities.refreshSize() + this.overriddenEntities.refreshSize() + this.overriddenSourceIds.size; }
 
   /** Possible references introduced by overrides. Combine with authored/source
    * reference candidates and verify through the effective record grammar. */

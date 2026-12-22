@@ -591,3 +591,25 @@ fn closing_knots_survive_cancellation_in_the_grid_range() {
         assert!(points.iter().any(|p| (p.x - x).abs() < 1e-9 && (p.y - 1.0).abs() < 1e-9), "{points:?}");
     }
 }
+
+/// A uniform cubic whose control points alternate between y = 1 and -1. Its
+/// knot spans, each over two finest steps long, keep the uniform samples:
+/// broken at its knots, the budget left some of them two segments, 0.21 off.
+#[test]
+fn a_smooth_curve_of_many_spans_keeps_its_uniform_samples() {
+    let points: String =
+        (0..43).map(|i| format!("#{}=IFCCARTESIANPOINT(({i}.,{}.,0.));\n", i + 100, if i % 2 == 0 { 1 } else { -1 })).collect();
+    let refs: Vec<_> = (0..43).map(|i| format!("#{}", i + 100)).collect();
+    let knots: Vec<_> = (0..=40).map(|i| format!("{i}.")).collect();
+    let content = format!(
+        "{points}#10=IFCBSPLINECURVEWITHKNOTS(3,({}),.UNSPECIFIED.,.F.,.F.,(4,{}4),({}),.UNSPECIFIED.);\n",
+        refs.join(","),
+        "1,".repeat(39),
+        knots.join(",")
+    );
+    let mut decoder = EntityDecoder::new(&content);
+    let curve = decoder.decode_by_id(10).unwrap();
+    let parsed = parse_bspline_curve(&curve, &mut decoder).unwrap().unwrap();
+    let worst = worst_chord_deviation(&sample_knot_curve(&content), &parsed);
+    assert!(worst < 0.09, "{worst} off the curve");
+}

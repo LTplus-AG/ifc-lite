@@ -330,48 +330,67 @@ fn a_non_finite_knot_refuses_the_curve() {
     assert!(sample_bspline_curve_polyline(&curve, &mut decoder, TessellationQuality::Medium).is_err());
 }
 
-/// A smooth wave of `spans` cubic Bezier spans, each from crest to trough
-/// (y = 1 to -1 over one unit of x), with the point of span `i` at `u`.
-fn wave(spans: usize) -> (String, impl Fn(usize, f64) -> Point3<f64>) {
-    let sign = |i: usize| if i % 2 == 0 { 1.0 } else { -1.0 };
-    let mut points = vec![(0.0, 1.0)];
-    for i in 0..spans {
-        let (x, y) = (i as f64, sign(i));
-        points.extend([(x + 0.5, y), (x + 0.5, -y), (x + 1.0, -y)]);
+/// One cubic Bezier span of a wave, one unit of x long: the x of its inner
+/// control points and the y of all four. `flips` turns every other span over.
+struct Wave {
+    x: [f64; 2],
+    y: [f64; 4],
+    flips: bool,
+}
+
+/// Half a period per span, from crest to trough: smooth, with every span's
+/// middle an inflection on the chord between its ends.
+const HALF_PERIOD: Wave = Wave { x: [0.5, 0.5], y: [1.0, 1.0, -1.0, -1.0], flips: true };
+/// A full period per span: smooth, and flat at every knot and every middle.
+const FULL_PERIOD: Wave = Wave { x: [1.0 / 3.0, 2.0 / 3.0], y: [0.0, 1.0, -1.0, 0.0], flips: false };
+
+impl Wave {
+    fn control(&self, span: usize, i: usize) -> Point3<f64> {
+        let sign = if self.flips && span % 2 == 1 { -1.0 } else { 1.0 };
+        Point3::new(span as f64 + [0.0, self.x[0], self.x[1], 1.0][i], sign * self.y[i], 0.0)
     }
-    let records: String =
-        points.iter().enumerate().map(|(i, (x, y))| format!("#{}=IFCCARTESIANPOINT(({x:?},{y:?},0.));\n", i + 100)).collect();
-    let refs: Vec<_> = (0..points.len()).map(|i| format!("#{}", i + 100)).collect();
-    let knots: Vec<_> = (0..=spans).map(|i| format!("{i}.")).collect();
-    let mults: Vec<_> = (0..=spans).map(|i| if i == 0 || i == spans { "4" } else { "3" }).collect();
-    let content = format!(
-        "{records}#10=IFCBSPLINECURVEWITHKNOTS(3,({}),.UNSPECIFIED.,.F.,.F.,({}),({}),.UNSPECIFIED.);\n",
-        refs.join(","),
-        mults.join(","),
-        knots.join(",")
-    );
-    let at = move |i: usize, u: f64| {
+
+    fn at(&self, span: usize, u: f64) -> Point3<f64> {
         let v = 1.0 - u;
-        let (b0, b1, b2, b3) = (v * v * v, 3.0 * v * v * u, 3.0 * v * u * u, u * u * u);
-        Point3::new(i as f64 + 0.5 * (b1 + b2) + b3, sign(i) * (b0 + b1 - b2 - b3), 0.0)
-    };
-    (content, at)
+        let basis = [v * v * v, 3.0 * v * v * u, 3.0 * v * u * u, u * u * u];
+        Point3::from((0..4).map(|i| self.control(span, i).coords * basis[i]).sum::<nalgebra::Vector3<f64>>())
+    }
+
+    fn content(&self, spans: usize) -> String {
+        let mut points = vec![self.control(0, 0)];
+        points.extend((0..spans).flat_map(|span| (1..4).map(move |i| self.control(span, i))));
+        let records: String =
+            points.iter().enumerate().map(|(i, p)| format!("#{}=IFCCARTESIANPOINT(({:?},{:?},0.));\n", i + 100, p.x, p.y)).collect();
+        let refs: Vec<_> = (0..points.len()).map(|i| format!("#{}", i + 100)).collect();
+        let knots: Vec<_> = (0..=spans).map(|i| format!("{i}.")).collect();
+        let mults: Vec<_> = (0..=spans).map(|i| if i == 0 || i == spans { "4" } else { "3" }).collect();
+        format!(
+            "{records}#10=IFCBSPLINECURVEWITHKNOTS(3,({}),.UNSPECIFIED.,.F.,.F.,({}),({}),.UNSPECIFIED.);\n",
+            refs.join(","),
+            mults.join(","),
+            knots.join(",")
+        )
+    }
 }
 
 #[test]
-fn a_wave_keeps_its_curvature_between_crest_and_trough() {
-    // Each span's middle is an inflection on the chord from crest to trough,
-    // so a middle probe alone took the span for straight and drew a zigzag,
-    // 0.129 off. 16 spans did so on the plain grid too, without a knot break.
-    for (quality, counts, within) in [
-        (TessellationQuality::Medium, &[3, 9, 12, 16, 17, 20, 22, 24][..], 0.065),
-        (TessellationQuality::High, &[17, 20, 24][..], 0.025),
+fn a_wave_keeps_its_curvature() {
+    use TessellationQuality::{High, Low, Medium};
+    // The largest error allowed is just above that of the plain grid, or of
+    // following the wave where the plain grid's middles all met its axis (16
+    // spans). A full period is 0.289 high, so 0.2 is well short of flat.
+    for (name, wave, quality, cases) in [
+        ("half", HALF_PERIOD, Medium, &[(3, 0.01), (9, 0.031), (12, 0.017), (16, 0.021), (17, 0.045), (20, 0.058), (22, 0.055), (24, 0.05)][..]),
+        ("half", HALF_PERIOD, High, &[(17, 0.021), (20, 0.01), (24, 0.017), (33, 0.027), (44, 0.043)][..]),
+        ("full", FULL_PERIOD, Low, &[(11, 0.041)][..]),
+        ("full", FULL_PERIOD, Medium, &[(8, 0.006), (16, 0.022), (21, 0.038), (22, 0.041), (23, 0.045), (42, 0.15), (44, 0.16)][..]),
+        ("full", FULL_PERIOD, High, &[(39, 0.055), (45, 0.043), (50, 0.053)][..]),
     ] {
-        for &spans in counts {
-            let (content, at) = wave(spans);
+        for &(spans, within) in cases {
+            let content = wave.content(spans);
             let mut decoder = EntityDecoder::new(&content);
             let curve = decoder.decode_by_id(10).expect("the curve decodes");
-            let (first, last) = (at(0, 0.0), at(spans - 1, 1.0));
+            let (first, last) = (wave.at(0, 0.0), wave.at(spans - 1, 1.0));
             let mut edge = |start: Point3<f64>, end: Point3<f64>, forward: bool| {
                 let mut points = sample_bspline_edge_curve(&curve, &start, forward, &mut decoder, quality).expect("the curve reads");
                 points.push(end);
@@ -380,15 +399,15 @@ fn a_wave_keeps_its_curvature_between_crest_and_trough() {
             let forward = edge(first, last, true);
             let mut reversed = edge(last, first, false);
             reversed.reverse();
-            assert_eq!(forward, reversed, "{quality:?}, {spans} spans: both directions share their points");
+            assert_eq!(forward, reversed, "{name} {quality:?}, {spans} spans: both directions share their points");
             let worst = (0..spans)
-                .flat_map(|i| (0..=32).map(move |j| (i, j as f64 / 32.0)))
-                .map(|(i, u)| {
-                    let p = at(i, u);
+                .flat_map(|span| (0..=32).map(move |j| (span, f64::from(j) / 32.0)))
+                .map(|(span, u)| {
+                    let p = wave.at(span, u);
                     forward.windows(2).map(|w| chord_distance(&p, &w[0], &w[1])).fold(f64::INFINITY, f64::min)
                 })
                 .fold(0.0, f64::max);
-            assert!(worst < within, "{quality:?}, {spans} spans, {} points: {worst} off the wave", forward.len());
+            assert!(worst < within, "{name} {quality:?}, {spans} spans, {} points: {worst} off the wave", forward.len());
         }
     }
 }

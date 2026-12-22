@@ -7,7 +7,7 @@
 //! material, with the ray-parity point-in-solid test it relies on.
 
 use super::super::flush::flush_band_at;
-use super::super::geom::parity::PARITY_RAY_DIR as RAY_DIR;
+use super::super::geom::parity::{ParityRay, PARITY_RAY_DIR as RAY_DIR};
 use super::frame::PrismFrame;
 use super::kit::{dot, lerp, V2, V3};
 use super::plane2::{pip, seg_cross_param};
@@ -20,6 +20,7 @@ use super::ptri::PTri;
 /// Möller–Trumbore crossing parity of `point` against the triangle list (with
 /// precomputed AABBs). Odd ⇒ inside the solid.
 pub(super) fn point_inside(tris: &[PTri], aabbs: &[(V3, V3)], point: V3) -> bool {
+    let ray = ParityRay::new(point, RAY_DIR, 1.0e-12);
     let mut crossings = 0usize;
     for (t, (_lo, hi)) in tris.iter().zip(aabbs) {
         // Cheap reject: every component of `RAY_DIR` is positive, so a hit
@@ -28,14 +29,7 @@ pub(super) fn point_inside(tris: &[PTri], aabbs: &[(V3, V3)], point: V3) -> bool
         if hi[0] < point[0] || hi[1] < point[1] || hi[2] < point[2] {
             continue;
         }
-        let Some(dist) = super::super::geom::parity::ray_triangle_param(
-            point, RAY_DIR, t.p[0], t.p[1], t.p[2], 1.0e-12, 1.0e-9,
-        ) else {
-            continue;
-        };
-        if dist > 1.0e-9 {
-            crossings += 1;
-        }
+        crossings += usize::from(ray.crosses(&t.p));
     }
     crossings % 2 == 1
 }

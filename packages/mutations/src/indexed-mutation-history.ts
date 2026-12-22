@@ -99,7 +99,9 @@ class History {
     } else if (this.base?.has(id) && !this.removed.has(id)) {
       const next = this.next(id);
       if (id === this.inheritedTail) this.inheritedTail = this.previous(id);
-      this.removed.set(id, { mutation: structuredClone(this.base.get(id)), beforeId: next !== null && this.base.has(next) ? next : null });
+      // A restored row keeps its id but sits in this draft's tail, so it is no base successor.
+      const inBase = next !== null && !this.nodes.has(next) && this.base.has(next);
+      this.removed.set(id, { mutation: structuredClone(this.base.get(id)), beforeId: inBase ? next : null });
       this.reads.delete(id);
     } else return;
     this.length--; this.order = undefined;
@@ -203,10 +205,11 @@ export function historyForEntity(rows: Mutation[], entityId: number): Mutation[]
   const store = stores.get(rows);
   return store ? store.entityIds(entityId).map(id => store.get(id)) : rows.filter(row => row.entityId === entityId);
 }
-export function purgeEntityHistory(rows: Mutation[], entityId: number): Mutation[] {
+/** Take one entity's rows out of the journal, or only those of `type`, without visiting other rows. */
+export function purgeEntityHistory(rows: Mutation[], entityId: number, type?: Mutation['type']): Mutation[] {
   const store = stores.get(rows);
   if (!store) throw new Error('Expected an indexed mutation journal');
-  const removed = historyForEntity(rows, entityId);
+  const removed = historyForEntity(rows, entityId).filter(row => type === undefined || row.type === type);
   for (const row of removed) store.erase(row.id);
   return removed;
 }

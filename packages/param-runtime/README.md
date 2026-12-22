@@ -26,6 +26,8 @@ fresh worker. The timed-out definition, or a worker that failed to start,
 fails at once for `retryAfterMs` (default 30 seconds) and is retried by the
 same evaluator after that. A new evaluator skips the cooldown, so keep
 reusing the existing one.
-The evaluator supports the `block`, `extrude` and `revolve` solids of `ifcx-param` 0.4.0. A stale
+The evaluator is `ifcx-param` 0.5.0: it supports the `block`, `extrude` and `revolve` solids, and
+`difference` and `union` of them, which ifc-lite's boolean kernel computes. A boolean the kernel
+cannot compute reports `kernelBoolean`; one that needs too much work stays pending. A stale
 group with shared generated children keeps its stored bake and reports a
 pending diagnostic.

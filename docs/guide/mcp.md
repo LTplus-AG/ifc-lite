@@ -109,6 +109,13 @@ Two presets ship out of the box:
 - **Read-only** (`read`, `validate`, `export`) is what `--read-only` selects; it omits `mutate`.
 
 A scope can also carry an optional `modelIds` allowlist to restrict a session to specific models.
+It covers files too. Without `--allow` (`allowedPaths`), the folder of a loaded
+model is an allowed folder only for a token that may read the model; the working
+and temp folders are allowed as well. The file of a loaded model outside the
+allowlist cannot be opened, with or without `--allow`. To give such a session
+another folder, set `--allow <folder>`. `--allow` replaces the default folders
+for every token, so name every folder that is still needed, including those of
+the models and the working and temp folders.
 
 ### Model inputs
 

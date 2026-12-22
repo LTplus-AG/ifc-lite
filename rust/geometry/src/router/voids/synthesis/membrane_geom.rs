@@ -265,32 +265,41 @@ const BARYCENTRIC_SLACK: f64 = 1.0e-9;
 /// coverage test does not widen with the cutter's depth. Unit: model units (m).
 const LATERAL_INSET_MAX: f64 = 1.0e-3;
 
-/// How far apart rounding may leave the two solids' copies of one outline, as
-/// a fraction of the largest coordinate: at least eight f32 steps. Unit: dimensionless.
-const ROUNDING_REL: f64 = 8.0 * f32::EPSILON as f64;
+/// The least it reaches far out, as a fraction of the largest coordinate: at
+/// least eight f32 steps. Unit: dimensionless.
+const LATERAL_INSET_REL: f64 = 8.0 * f32::EPSILON as f64;
+
+/// How far apart rounding may leave the two solids' copies of one outline, in
+/// f32 steps at the largest coordinate. Rounding moves each copy by at most
+/// half a step per axis, so the two lie less than two steps apart. Two steps
+/// are 0.015 mm at 100 m from the origin (there [`ROUNDING_MIN`] is more) and
+/// 0.12 mm at 900 m. No wider: a seam that stays is an extra inner face, but a
+/// real offset taken for rounding is lost geometry. Unit: f32 steps.
+const ROUNDING_STEPS: f64 = 2.0;
 
 /// The same near the origin, where f32 steps are finer than the digits a file
 /// writes: outlines written with four decimals. Below the smallest bucket
 /// cell. Unit: model units (m).
 const ROUNDING_MIN: f64 = 1.0e-4;
 
-/// [`ROUNDING_REL`] at the largest coordinate of a cutter's `positions`, at
+/// [`ROUNDING_STEPS`] at the largest coordinate of a cutter's `positions`, at
 /// least [`ROUNDING_MIN`] and at most a bucket cell.
 fn rounding_slack(positions: &[f32], cell: f64) -> f64 {
     let far = positions
         .iter()
         .fold(0.0_f32, |a, x| if x.abs() > a { x.abs() } else { a });
-    cell.min(ROUNDING_MIN.max(far as f64 * ROUNDING_REL))
+    let step = (far.next_up() - far) as f64;
+    cell.min(ROUNDING_MIN.max(ROUNDING_STEPS * step))
 }
 
 /// How far in a triangle's corners are sampled; its edges are probed twice
-/// as far out. [`LATERAL_INSET_MAX`], or [`ROUNDING_REL`] at the triangle's
+/// as far out. [`LATERAL_INSET_MAX`], or [`LATERAL_INSET_REL`] at the triangle's
 /// largest coordinate where that is more (so rounding apart the two solids'
 /// positions is not read as an overhang), and in any case at most a bucket
 /// cell.
 pub(super) fn lateral_inset(q: &[[f64; 3]; 3], cell: f64) -> f64 {
     let far = q.iter().flatten().fold(0.0_f64, |a, x| if x.abs() > a { x.abs() } else { a });
-    cell.min(LATERAL_INSET_MAX.max(far * ROUNDING_REL))
+    cell.min(LATERAL_INSET_MAX.max(far * LATERAL_INSET_REL))
 }
 
 /// Three points just outside edge `e` (corner `e` to the next), pushed

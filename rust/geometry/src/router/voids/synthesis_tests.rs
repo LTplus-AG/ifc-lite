@@ -816,22 +816,24 @@ fn remove_internal_membrane_removes_a_seam_one_f32_step_apart() {
 fn remove_internal_membrane_keeps_the_end_caps_of_a_thin_sheared_solid() {
     let n = Vector3::new(0.0, 0.0, 1.0);
     let mut opened = Vec::new();
-    for (degrees, length, depth) in [
-        (25.0_f64, 4.5, 0.005),
-        (25.0, 4.5, 0.002),
-        (25.0, 4.5, 0.0003),
-        (25.0, 1.2, 0.001),
-        (20.0, 8.0, 0.005),
-        (15.0, 8.0, 0.005),
-        (15.0, 4.5, 0.002),
-        (10.0, 6.0, 0.002),
-        (5.0, 8.0, 0.001),
+    for (at, degrees, length, depth) in [
+        (12.0, 25.0_f64, 4.5, 0.005),
+        (12.0, 25.0, 4.5, 0.002),
+        (12.0, 25.0, 4.5, 0.0003),
+        (12.0, 25.0, 1.2, 0.001),
+        (12.0, 20.0, 8.0, 0.005),
+        (12.0, 15.0, 8.0, 0.005),
+        (12.0, 15.0, 4.5, 0.002),
+        (12.0, 10.0, 6.0, 0.002),
+        (12.0, 5.0, 8.0, 0.001),
+        (400.0, 25.0, 4.5, 0.0003),
+        (900.0, 25.0, 4.5, 0.0005),
     ] {
         let rise = degrees.to_radians().tan();
         let mut cutter = Mesh::new();
         for dz in [0.0, depth] {
             for (x, y) in [(0.0, 0.0), (1.0, 0.0), (1.0, length), (0.0, length)] {
-                cutter.add_vertex(Point3::new(12.0 + x, 7.0 + y, y * rise + dz), n);
+                cutter.add_vertex(Point3::new(at + x, at + y, y * rise + dz), n);
             }
         }
         for i in 0..4 {
@@ -848,7 +850,7 @@ fn remove_internal_membrane_keeps_the_end_caps_of_a_thin_sheared_solid() {
         ] {
             let out = GeometryRouter::remove_internal_membrane(&cutter, n);
             if out.indices != cutter.indices {
-                opened.push((degrees, length, depth, winding));
+                opened.push((at, degrees, length, depth, winding));
             }
         }
     }
@@ -972,16 +974,18 @@ fn remove_internal_membrane_removes_a_seam_one_f32_step_apart_far_out() {
     assert!(kept.is_empty(), "seam triangles left: {kept:#?}");
 }
 
-/// Two unit squares glued at z = 0, the upper one 1.5 mm aside: more than
-/// rounding moves an outline at any of these distances, so both caps stay.
+/// Two unit squares glued at z = 0, the upper one 0.8 or 1.5 mm aside: more
+/// than rounding moves an outline at any of these distances, so both caps stay.
 /// This bounds how far outside a cap a sample may lie and still count as
-/// covered.
+/// covered. A slack of eight f32 steps took 0.8 mm for rounding from 400 m out.
 #[test]
 fn remove_internal_membrane_keeps_a_seam_shifted_by_more_than_rounding() {
     for c in [0.0, 137.0, 400.0, 900.0] {
-        let square = |shift: f64| SQUARE.map(|(x, y)| (c + x + shift, c + y));
-        let (left, seam) = seam_left(&square(0.0), &square(0.0015), 1.0, false);
-        assert_eq!((left, seam), (4, 4), "at {c}");
+        for shift in [0.0008, 0.0015] {
+            let square = |shift: f64| SQUARE.map(|(x, y)| (c + x + shift, c + y));
+            let (left, seam) = seam_left(&square(0.0), &square(shift), 1.0, false);
+            assert_eq!((left, seam), (4, 4), "{shift} aside at {c}");
+        }
     }
 }
 

@@ -69,7 +69,7 @@ impl GeometryRouter {
     /// same area, and its two facings have the same outline: where their
     /// outline edges differ, no opposite cap may reach past one where its own
     /// facing does not (see [`membrane_tris`]). Areas and outlines may differ by
-    /// what [`Seams::slack`] moves them (0.1 mm, or a few f32 steps far from the
+    /// what [`Seams::slack`] moves them (0.1 mm, or two f32 steps far from the
     /// origin), since the two solids can be written, placed or rounded apart.
     ///
     /// Comparing lateral footprints is not enough. Centroid boxes made

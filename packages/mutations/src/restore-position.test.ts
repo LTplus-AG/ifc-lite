@@ -6,8 +6,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import { MutablePropertyView } from './mutable-property-view.js';
 import { recordCompoundMutation, undoRecordedMutationOperations } from './compound-recording.js';
+import { cooperativeOverlay } from './cooperative-overlay-access.js';
 import { EntityOrder } from './entity-order.js';
 import { restoreOverlay, snapshotOverlay } from './overlay-snapshot.js';
+import { sparseOverlay } from './sparse-overlay.js';
 
 const WALL = 'IfcWall', STOREY = 900;
 const never = () => { throw new Error('Expected compound inverse'); };
@@ -289,4 +291,15 @@ it('deleting a record that the same transaction created does not visit the other
   // Building the full order in each transaction links at least 200,000 records.
   expect(calls).toBeLessThan(transactions * 20);
   expect(view.getNewEntities()).toHaveLength(4000 + transactions);
+});
+
+it('finds the neighbours of a record after a deleted one was added again at the end (#14449)', () => {
+  const view = session(5), again = structuredClone(view.getNewEntity(2)!);
+  const { newEntities: draft } = sparseOverlay(cooperativeOverlay(view).capture()).state;
+  for (const id of [2, 4, 5]) draft.delete(id);
+  draft.set(2, again);
+  draft.delete(3);
+  expect([...draft.keys()]).toEqual([1, 2]);
+  expect(draft.neighboursOf(1)).toEqual({ previous: null, next: 2 });
+  expect(draft.neighboursOf(2)).toEqual({ previous: 1, next: null });
 });

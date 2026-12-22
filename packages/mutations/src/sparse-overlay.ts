@@ -157,6 +157,9 @@ function sparseMap<K, V, T extends Map<K, V>>(base: T): { value: T; changes(): C
     if (name === 'has') return has;
     if (name === 'set') return (key: K, next: V) => {
       if (!has(key)) {
+        // A record set again moves to the end. The recorded neighbours no longer
+        // describe that order and could lead in a circle, so number it in full.
+        if (baseEntities && removed.has(key)) completeOrder();
         size++; keyOrder?.append(key); inserted.add(key); order?.append(key as number); own?.append(key as number);
         if (ranks?.has(key as number)) ranks = undefined;
       }

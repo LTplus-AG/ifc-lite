@@ -39,18 +39,33 @@ function rebuildSpatialProject(
 ): SpatialNode {
   const inventory = readStoreyInventory(store, view);
   const live = new Map(inventory.storeys.map((storey) => [storey.expressId, storey]));
-  // Direct containment, live, element by element: a parsed element stays listed unless a
-  // containment relationship now places it on another storey or it was deleted (a partial or
+  // Direct members, live, element by element: a parsed element stays listed unless a
+  // relationship now places it in another container or it was deleted (a partial or
   // native source may list contents with no relationship behind them), and whatever live
-  // containment places on the storey is added.
+  // relationships place in the container is added: what it contains, then what it
+  // aggregates and nothing contains (#14614).
+  const deleted = view.getTombstones();
   const containerOf = new Map<number, number>();
   for (const rel of inventory.relationships) {
     if (rel.type === 'IFCRELCONTAINEDINSPATIALSTRUCTURE') for (const child of rel.children) containerOf.set(child, rel.parent);
   }
-  const contained = (storeyId: number, parsed: readonly number[] = []): number[] => [...new Set([
-    ...parsed.filter((id) => (containerOf.get(id) ?? storeyId) === storeyId && !view.isDeleted(id)),
-    ...(inventory.outgoing.get(storeyId) ?? []).filter((rel) => rel.type === 'IFCRELCONTAINEDINSPATIALSTRUCTURE').flatMap((rel) => rel.children),
-  ])];
+  const decomposes = (type: string) => type === 'IFCRELAGGREGATES' || type === 'IFCRELNESTS';
+  const holderOf = (id: number) => containerOf.get(id) ?? inventory.incoming.get(id)?.find((rel) => decomposes(rel.type))?.parent;
+  const isContainer = (id: number) => isSpatialStructureTypeName(effectiveContextType(store, view, id));
+  const members = (containerId: number, parsed: readonly number[] = []): number[] => {
+    const listed = new Set(parsed.filter((id) => (holderOf(id) ?? containerId) === containerId && !deleted.has(id)));
+    const held = inventory.outgoing.get(containerId) ?? [];
+    for (const rel of held) {
+      if (rel.type !== 'IFCRELCONTAINEDINSPATIALSTRUCTURE') continue;
+      for (const id of rel.children) if (!listed.has(id) && !isContainer(id)) listed.add(id);
+    }
+    for (const rel of held) {
+      if (!decomposes(rel.type)) continue;
+      // A part parsed as a container keeps its own row when it is retyped.
+      for (const id of rel.children) if (!listed.has(id) && !parsedNodes.has(id) && holderOf(id) === containerId && !isContainer(id)) listed.add(id);
+    }
+    return [...listed];
+  };
 
   /** A container created this session, which the parsed tree cannot hold. */
   const created = (expressId: number): SpatialNode => ({
@@ -87,12 +102,11 @@ function rebuildSpatialProject(
       if (next !== child) changed = true;
       if (next) children.push(next);
     }
-    if (!storey && !changed) return node;
-    if (!storey) return { ...node, children };
-    const name = effectiveTreeEntityName(store, view, node.expressId, node.name);
-    // Live direct containment: an element moved here (or away) this session is listed where it now is.
-    const elements = contained(node.expressId, node.elements);
+    // An element moved here (or away) this session is listed where it now is.
+    const elements = members(node.expressId, node.elements);
     const sameElements = elements.length === node.elements.length && elements.every((id, i) => id === node.elements[i]);
+    if (!storey) return changed || !sameElements ? { ...node, children, elements } : node;
+    const name = effectiveTreeEntityName(store, view, node.expressId, node.name);
     const elevation = record?.elevation ?? node.elevation;
     if (!changed && sameElements && name === node.name && elevation === node.elevation) return node;
     return { ...node, children, name, elevation, elements };
@@ -128,7 +142,7 @@ export function effectiveStoreyRows(
 /**
  * Storeys added this session to a source with no project tree (#9013): the
  * parsed `byStorey` rows cannot list them, so they come from the overlay,
- * with their live direct containment.
+ * with their live direct members.
  */
 export function addedStoreyRows(
   store: IfcDataStore, view: MutablePropertyView | null | undefined, hierarchy: SpatialHierarchy,
@@ -137,8 +151,7 @@ export function addedStoreyRows(
   const inventory = readStoreyInventory(store, view);
   return inventory.storeys
     .filter((storey) => view.getNewEntity(storey.expressId) && !hierarchy.byStorey.has(storey.expressId))
-    .map((storey) => [storey.expressId, [...new Set((inventory.outgoing.get(storey.expressId) ?? [])
-      .filter((rel) => rel.type === 'IFCRELCONTAINEDINSPATIALSTRUCTURE').flatMap((rel) => rel.children))], undefined]);
+    .map((storey) => [storey.expressId, effectiveSpatialMembers(store, view, storey.expressId), undefined]);
 }
 
 export interface LiveStoreyRow {

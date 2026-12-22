@@ -77,12 +77,21 @@ impl QuickCollector {
         // under one structure, by one link or by containment and reference
         // together, is one row and counts once in `element_count` (#14048).
         let mut element_rows: HashSet<(u32, u32)> = HashSet::new();
+        // Elements a structure aggregates directly, in file order. They are its
+        // elements too unless something contains them (#14614); an element
+        // several links aggregate belongs to the first, whatever its class.
+        let mut aggregated: HashSet<u32> = HashSet::new();
+        let mut aggregated_elements: Vec<(u32, u32)> = Vec::new();
         for (parent_id, child_ids) in quick_aggregate_links {
-            if !spatial_nodes.contains_key(&parent_id) {
-                continue;
-            }
+            let spatial_parent = spatial_nodes.contains_key(&parent_id);
             for child_id in child_ids {
                 if !spatial_nodes.contains_key(&child_id) {
+                    if aggregated.insert(child_id) && spatial_parent {
+                        aggregated_elements.push((parent_id, child_id));
+                    }
+                    continue;
+                }
+                if !spatial_parent {
                     continue;
                 }
                 if let Some(parent) = spatial_nodes.get_mut(&parent_id) {
@@ -94,6 +103,9 @@ impl QuickCollector {
             }
         }
         for (parent_id, element_ids) in quick_containment_links {
+            for child_id in &element_ids {
+                aggregated.remove(child_id);
+            }
             if !spatial_nodes.contains_key(&parent_id) {
                 continue;
             }
@@ -121,6 +133,14 @@ impl QuickCollector {
                     if let Some(parent) = spatial_nodes.get_mut(&parent_id) {
                         parent.elements.push(child_id);
                     }
+                }
+            }
+        }
+        // `aggregated` now holds only what no containment names.
+        for (parent_id, child_id) in aggregated_elements {
+            if aggregated.contains(&child_id) && element_rows.insert((parent_id, child_id)) {
+                if let Some(parent) = spatial_nodes.get_mut(&parent_id) {
+                    parent.elements.push(child_id);
                 }
             }
         }

@@ -122,10 +122,9 @@ pub(super) fn build_spatial_hierarchy(
 
     let lookups = build_element_lookups(
         relationships,
-        &entity_map,
+        &maps.members,
         &nodes_map,
         &project_reachable,
-        is_spatial_type,
         is_building_like_spatial_type,
         is_space_like_spatial_type,
     );
@@ -147,7 +146,8 @@ pub(super) fn build_spatial_hierarchy(
 // aggregated instance of any of the three already built a node via
 // build_spatial_nodes_recursive's blind children_ids walk - only the orphan fill
 // (SpatialMaps::rescue_orphans) and the containment promotion added by #3965
-// (SpatialMaps::split, mirrored in build_element_lookups) depend on this list.
+// (SpatialMaps::split) depended on this list. Since #14614 split reads it for
+// aggregated children too: only a spatial one is a node, any other is an element.
 pub(super) const SPATIAL_TYPES: [&str; 17] = [
     "IFCPROJECT",
     "IFCSITE",
@@ -195,8 +195,11 @@ fn is_space_like_spatial_type(type_upper: &str) -> bool {
 struct SpatialMaps {
     /// Spatial parent -> spatial children, aggregated or promoted.
     spatial_children: FxHashMap<u32, Vec<u32>>,
-    /// Spatial container -> contained (non-spatial) elements.
+    /// Spatial container -> its direct (non-spatial) elements.
     element_containment: FxHashMap<u32, Vec<u32>>,
+    /// The same as `(container, element)` rows: the contained ones in file
+    /// order, then those a container aggregates and nothing contains.
+    members: Vec<(u32, u32)>,
     /// Each spatial child's one canonical parent.
     canonical_parent: FxHashMap<u32, u32>,
 }
@@ -213,7 +216,7 @@ impl SpatialMaps {
     // aggregated and contained spatial children into one deduped set (#3965).
     fn split(relationships: &[Relationship], entity_map: &FxHashMap<u32, &EntityMetadata>) -> Self {
         let mut spatial_children_map: FxHashMap<u32, Vec<u32>> = FxHashMap::default();
-        let mut element_containment_map: FxHashMap<u32, Vec<u32>> = FxHashMap::default();
+        let mut members: Vec<(u32, u32)> = Vec::new();
 
         // Each spatial child gets exactly ONE canonical parent. Without this, a
         // space aggregated under one storey AND contained under a different one
@@ -240,28 +243,34 @@ impl SpatialMaps {
         let mut canonical_parent: FxHashMap<u32, u32> =
             resolve_aggregate_canonical_parents(relationships);
 
+        let is_spatial = |id: &u32| entity_map.get(id).is_some_and(|e| is_spatial_type(&e.type_name));
+        let is_project = |id: &u32| {
+            entity_map.get(id).is_some_and(|e| e.type_name.eq_ignore_ascii_case("IFCPROJECT"))
+        };
+        let mut aggregated_members: Vec<(u32, u32)> = Vec::new();
+        let mut contained: FxHashSet<u32> = FxHashSet::default();
+
         for rel in relationships {
             let rel_type_upper = rel.rel_type.to_uppercase();
             if rel_type_upper == "IFCRELAGGREGATES" {
-                // Spatial hierarchy: parent -> child spatial nodes. Only the
-                // canonical (first-seen) aggregates edge feeds the tree; a
+                // Only the canonical (first-seen) aggregates edge feeds the tree; a
                 // duplicate aggregates edge naming a different parent for the same
                 // child is dropped here. The walk removes repeated same-parent edges.
-                if canonical_parent.get(&rel.related_id) == Some(&rel.relating_id) {
+                if canonical_parent.get(&rel.related_id) != Some(&rel.relating_id) {
+                    continue;
+                }
+                if is_spatial(&rel.related_id) {
+                    // Spatial hierarchy: parent -> child spatial nodes.
                     spatial_children_map
                         .entry(rel.relating_id)
                         .or_default()
                         .push(rel.related_id);
+                } else if is_spatial(&rel.relating_id) && entity_map.contains_key(&rel.related_id) {
+                    // A child without a row may be a container that cannot be read.
+                    aggregated_members.push((rel.relating_id, rel.related_id));
                 }
             } else if rel_type_upper == "IFCRELCONTAINEDINSPATIALSTRUCTURE" {
-                let target_is_spatial = entity_map
-                    .get(&rel.related_id)
-                    .map(|e| {
-                        let target_type_upper = e.type_name.to_uppercase();
-                        is_spatial_type(&target_type_upper) && target_type_upper != "IFCPROJECT"
-                    })
-                    .unwrap_or(false);
-                if target_is_spatial {
+                if is_spatial(&rel.related_id) && !is_project(&rel.related_id) {
                     // Promote: a contained spatial child becomes a tree node,
                     // unless an IfcRelAggregates edge already claimed it for a
                     // (possibly different) parent - aggregation always wins, per
@@ -279,16 +288,23 @@ impl SpatialMaps {
                     }
                 } else {
                     // Element containment: spatial container -> elements
-                    element_containment_map
-                        .entry(rel.relating_id)
-                        .or_default()
-                        .push(rel.related_id);
+                    contained.insert(rel.related_id);
+                    members.push((rel.relating_id, rel.related_id));
                 }
             }
         }
+        // An element a container aggregates directly is its member too, unless
+        // something contains it (#14614): the rule of packages/parser's builder.
+        // `insert` also drops a repeated edge.
+        members.extend(aggregated_members.into_iter().filter(|(_, id)| contained.insert(*id)));
+        let mut element_containment: FxHashMap<u32, Vec<u32>> = FxHashMap::default();
+        for &(container, element) in &members {
+            element_containment.entry(container).or_default().push(element);
+        }
         Self {
             spatial_children: spatial_children_map,
-            element_containment: element_containment_map,
+            element_containment,
+            members,
             canonical_parent,
         }
     }

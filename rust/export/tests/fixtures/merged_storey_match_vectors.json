@@ -386,6 +386,16 @@
    "matches": {"Pl1": null, "Pl2": "Al1", "Pl3": "Al2", "Px": "Aa", "Py": "Ab"}
   },
   {
+   "name": "more_heights_than_names_but_no_shift",
+   "why": "Heights fit three storeys and names one, but no storey stands where the EG of the other model does, so nothing says the names are shifted.",
+   "models": [
+    {"unit": "$", "buildings": [{"key": "A", "name": "H", "storeys": [{"key": "Ax", "name": "X", "elevation": "0."}, {"key": "Aeg", "name": "EG", "elevation": "3."}, {"key": "Ay", "name": "Y", "elevation": "6."}, {"key": "Az", "name": "Z", "elevation": "9."}]}]},
+    {"unit": "$", "buildings": [{"key": "P", "name": "H", "storeys": [{"key": "Pa", "name": "A", "elevation": "0."}, {"key": "Peg", "name": "EG", "elevation": "1.5"}, {"key": "Pb", "name": "B", "elevation": "6."}, {"key": "Pc", "name": "C", "elevation": "9."}]}]}
+   ],
+   "matches": {"Pa": "Ax", "Peg": "Aeg", "Pb": "Ay", "Pc": "Az"},
+   "moved": ["\"EG\" (1.5 m) into \"EG\" (3 m)"]
+  },
+  {
    "name": "names_shifted_in_one_of_two_buildings",
    "why": "Haus B counts as the first model does.",
    "models": [

@@ -224,31 +224,78 @@ fn a_point_whose_ray_meets_a_face_diagonal_is_inside_the_opening() {
     assert_eq!(point_inside_mesh_agreed(&mesh, point), Some(true));
 }
 
-/// A sliver too thin for the float test shares the edge the ray meets, and the exact
-/// side gives the crossing to the sliver. It used to be counted nowhere.
+/// The square `|x| + |y| <= 1` in the plane z = 1, with a sliver of height `h` along
+/// its diagonal.
+fn square_with_a_sliver(h: f64) -> [[V3; 3]; 4] {
+    let (a, b, m) = ([-1.0, 0.0, 1.0], [1.0, 0.0, 1.0], [0.0, h, 1.0]);
+    let (low, high) = ([0.0, -1.0, 1.0], [0.0, 1.0, 1.0]);
+    [[b, a, low], [a, b, m], [b, high, m], [high, a, m]]
+}
+
+fn crossings(tris: &[[V3; 3]], origin: V3, dir: V3, det_eps: f64) -> usize {
+    tris.iter().filter(|t| ray_crosses_triangle(origin, dir, t, det_eps)).count()
+}
+
+/// The float test cannot tell the sides of a sliver's edge apart, or skips it. The
+/// exact side gives the crossing to one triangle: the ray through the shared edge
+/// was counted nowhere for the thinnest ones and twice for those a bit thicker.
 #[test]
 fn a_ray_through_the_edge_of_a_sliver_crosses_the_surface_once() {
-    let ray = |origin: V3, tris: &[[V3; 3]], det_eps| {
-        tris.iter().filter(|t| ray_crosses_triangle(origin, [0.0, 0.0, 1.0], t, det_eps)).count()
-    };
-    for h in [1e-3, 1e-7, 1e-10, 1e-14, 1e-40] {
+    let origin = [-2.42890165743609, -1.8165755789999998, -0.30463833500000015];
+    assert_eq!(crossings(&square_with_a_sliver(1e-7), origin, PARITY_RAY_DIR, 1e-9), 1);
+    for h in [1e-3, 1e-5, 1e-6, 1e-7, 1e-8, 1e-10, 1e-14, 1e-40] {
         for flip in [false, true] {
-            // A square in the plane z = 1, with the sliver `a b m` along its diagonal.
-            let (a, b, m) = ([-1.0, 0.0, 1.0], [1.0, 0.0, 1.0], [0.0, h, 1.0]);
-            let (low, high) = ([0.0, -1.0, 1.0], [0.0, 1.0, 1.0]);
-            let mut tris = [[b, a, low], [a, b, m], [b, high, m], [high, a, m]];
+            let mut tris = square_with_a_sliver(h);
             if flip {
                 tris.iter_mut().for_each(|t| t.swap(1, 2));
             }
-            for det_eps in [1e-9, 1e-12] {
+            for (det_eps, dir) in [1e-9, 1e-12].into_iter().flat_map(|e| [(e, [0.0, 0.0, 1.0]), (e, PARITY_RAY_DIR)]) {
                 for x in [-0.5, 0.0, 0.25] {
                     for y in [0.0, h * 0.25, h, 2.0 * h, -h] {
-                        let name = format!("h {h} flip {flip} eps {det_eps} at {x}, {y}");
-                        assert_eq!(ray([x, y, 0.0], &tris, det_eps), 1, "{name}");
-                        assert_eq!(ray([x, y, 2.0], &tris, det_eps), 0, "behind: {name}");
+                        let along = |t: f64| std::array::from_fn(|k| [x, y, 1.0][k] + t * dir[k]);
+                        let name = format!("h {h} flip {flip} eps {det_eps} dir {dir:?} at {x}, {y}");
+                        for t in [1.0, 2.3] {
+                            assert_eq!(crossings(&tris, along(-t), dir, det_eps), 1, "{name}");
+                            assert_eq!(crossings(&tris, along(t), dir, det_eps), 0, "behind: {name}");
+                        }
                     }
                 }
             }
         }
+    }
+}
+
+/// The same square closed to a pyramid with its tip at z = -1. Every ray leaves it
+/// at the sliver.
+#[test]
+fn a_point_whose_ray_leaves_through_a_sliver_is_inside() {
+    let tip = [0.0, 0.0, -1.0];
+    for h in [1e-5, 1e-6, 1e-7, 1e-8, 1e-10] {
+        let [bottom, sliver, right, left] = square_with_a_sliver(h);
+        let (a, b, low, high) = (sliver[0], sliver[1], bottom[2], right[1]);
+        let tris = [bottom, sliver, right, left, [b, low, tip], [low, a, tip], [a, high, tip], [high, b, tip]];
+        for i in 0..1500 {
+            let (x, y) = (f64::from(i % 50) * 0.01 - 0.25, h * f64::from(i % 7) / 6.0);
+            let t = 0.1 + f64::from(i / 50) * 0.01;
+            let point = std::array::from_fn(|k| [x, y, 1.0][k] - t * PARITY_RAY_DIR[k]);
+            for det_eps in [1e-9, 1e-12] {
+                let n = crossings(&tris, point, PARITY_RAY_DIR, det_eps);
+                assert_eq!(n, 1, "h {h} eps {det_eps} point {point:?}");
+            }
+        }
+    }
+}
+
+/// Far from the origin `origin + dir` is rounded, so the exact test sees a line that is
+/// turned a little. The float test must use that line too: here the two triangles at an
+/// edge differ in size, one is decided by each test, and the ray was counted nowhere.
+#[test]
+fn a_far_ray_through_an_edge_crosses_the_surface_once() {
+    let at = |x: f64, y: f64| [3e5 + x, 1.5e5 + y, 8.0];
+    let tris = [[at(1.0, 0.0), at(-1.0, 0.0), at(0.0, -100.0)], [at(-1.0, 0.0), at(1.0, 0.0), at(0.0, 1.0)]];
+    for i in 0..400 {
+        let on = at(f64::from(i / 20) * 0.04 - 0.4, f64::from(i % 20 - 10) * 1.8e-10);
+        let origin = std::array::from_fn(|k| on[k] - 300.0 * PARITY_RAY_DIR[k]);
+        assert_eq!(crossings(&tris, origin, PARITY_RAY_DIR, 1e-9), 1, "{i}: {origin:?}");
     }
 }

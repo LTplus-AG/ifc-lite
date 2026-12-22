@@ -27,7 +27,7 @@ pub(super) fn exact_seg_hits_tri(q1: [f64; 3], q2: [f64; 3], t: &Tri) -> bool {
 /// `Zero` when it misses `t`. Of the two triangles at an edge it meets exactly, it
 /// passes one. One copy for every caller: the exact test inside it is large.
 #[inline(never)]
-pub(crate) fn side_of_edges(q1: [f64; 3], q2: [f64; 3], t: &Tri) -> Sign {
+fn side_of_edges(q1: [f64; 3], q2: [f64; 3], t: &Tri) -> Sign {
     let side = edge_side(q1, q2, t[0], t[1]);
     if side == edge_side(q1, q2, t[1], t[2]) && side == edge_side(q1, q2, t[2], t[0]) {
         side

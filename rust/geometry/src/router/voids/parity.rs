@@ -6,8 +6,7 @@
 
 use super::mesh_point;
 use super::NORMALIZE_EPSILON;
-use crate::kernel::arrangement::{exact_ray_hits_tri, side_of_edges};
-use crate::kernel::Sign;
+use crate::kernel::arrangement::exact_ray_hits_tri;
 use crate::math::aabb::Aabb3f32;
 use crate::math::v3::{self, V3};
 use crate::{Mesh, Point3, Vector3};
@@ -72,18 +71,29 @@ fn ray_triangle_hit(
 /// [`ray_triangle_param`] accepts a shared edge from both sides, which counts
 /// one crossing twice, so within the slack of an edge the exact side decides.
 /// [`PARITY_RAY_DIR`] is a decimal fraction, so real coordinates can get there.
-/// Below `det_eps`, a sliver or a face along the ray, the quotients are noise and
-/// the exact test decides alone: its neighbour leaves a shared edge to it.
+/// The slack is a share of the triangle, and rounding is a larger share of a thin
+/// one: it grows as the determinant shrinks. Below `det_eps` the quotients are
+/// noise and the exact test decides alone.
+///
+/// The float test ignores a hit up to 1e-9 ahead of the origin; the exact test, on
+/// purpose, does not. On a sliver that distance is itself rounding, so a cutoff could
+/// drop a real crossing. An origin that close is on the surface: either answer is right.
 pub(crate) fn ray_crosses_triangle(origin: V3, dir: V3, t: &[V3; 3], det_eps: f64) -> bool {
-    const EDGE_SLACK: f64 = 1e-9;
+    const SLACK: f64 = 1e-9;
     let [a, b, c] = *t;
-    let det = v3::dot(v3::sub(b, a), v3::cross(dir, v3::sub(c, a)));
-    if det.abs() < det_eps {
-        return exact_ray_hits_tri(origin, v3::add(origin, dir), t);
+    // The exact test takes the line through `far`, which is rounded. Both must see one line.
+    let far = v3::add(origin, dir);
+    let dir = v3::sub(far, origin);
+    let det = v3::dot(v3::sub(b, a), v3::cross(dir, v3::sub(c, a))).abs();
+    if det >= det_eps {
+        let slack = SLACK.max(SLACK / det);
+        match ray_triangle_hit(origin, dir, a, b, c, det_eps, slack) {
+            None => return false,
+            Some((dist, edge)) if edge > slack => return dist > 1e-9,
+            Some(_) => {}
+        }
     }
-    ray_triangle_hit(origin, dir, a, b, c, det_eps, EDGE_SLACK).is_some_and(|(dist, edge)| {
-        dist > 1e-9 && (edge > EDGE_SLACK || side_of_edges(origin, v3::add(origin, dir), t) != Sign::Zero)
-    })
+    exact_ray_hits_tri(origin, far, t)
 }
 
 /// Whether the infinite line through `point` along `axis` crosses any

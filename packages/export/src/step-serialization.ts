@@ -247,6 +247,7 @@ export class TextEditValue extends String {}
  */
 export function textEdit(value: unknown): string {
   const text = String(value);
+  // Typed as `string` to fit the shared attribute maps; `serializeStringSlot` recognises the object with `instanceof`.
   return text === '' ? '$' : (new TextEditValue(text) as unknown as string);
 }
 

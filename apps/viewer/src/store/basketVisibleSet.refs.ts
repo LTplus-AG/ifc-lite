@@ -17,7 +17,7 @@ import type { EntityRef } from './types.js';
 import { entityRefToString, stringToEntityRef } from './types.js';
 import type { ViewerState } from './index.js';
 import { toGlobalIdFromModels } from './globalId.js';
-import { collectAggregatedDescendants, type AggregationRelationships } from '../utils/aggregation.js';
+import { collectAggregatedDescendants, getAggregatedChildren, type AggregationRelationships } from '../utils/aggregation.js';
 import { effectiveContextType } from '../components/viewer/EntityContextMenu.effective-selection.js';
 import { effectiveSpatialMembers, originalType } from '../lib/effective-spatial-members.js';
 import { effectiveSpatialChildren, sessionSpatialStructure } from '../lib/effective-spatial-children.js';
@@ -70,6 +70,8 @@ interface SpatialSubtreeRelationships extends AggregationRelationships {
   isLiveStorey?: (containerId: number) => boolean;
   /** A container the parsed tree lacks that has geometry of its own: a room, or a product retyped to a container. */
   hasOwnGeometry?: (containerId: number) => boolean;
+  /** The entity has a Representation in the file: a Site's terrain, or an assembly saved as a Building (#14614). */
+  hasRepresentation?: (expressId: number) => boolean;
   /** A container the session added to the parsed tree: created, retyped to one, or attached to the project. */
   isAddedContainer?: (containerId: number) => boolean;
 }
@@ -81,8 +83,10 @@ export function spatialSubtreeRelationships(
   store: IfcDataStore | null | undefined,
   view: MutablePropertyView | null | undefined,
 ): SpatialSubtreeRelationships | undefined {
-  const relationships = ownedAggregationRelationships(store, view);
-  if (!store || !relationships || !view?.hasPendingChanges()) return relationships;
+  const owned = ownedAggregationRelationships(store, view);
+  if (!store || !owned) return owned;
+  const relationships = { ...owned, hasRepresentation: (id: number) => store.entities?.hasGeometry?.(id) ?? false };
+  if (!view?.hasPendingChanges()) return relationships;
   const liveType = (id: number) => view.isDeleted(id) ? '' : effectiveContextType(store, view, id);
   return {
     ...relationships,
@@ -107,6 +111,23 @@ export function expandsToContents(store: IfcDataStore, view: MutablePropertyView
     .some(type => isSpatialStructureTypeName(type) && !isSpaceLikeSpatialTypeName(type));
 }
 
+/**
+ * What isolation and the basket take for an entity that `expandsToContents`
+ * rules out: the entity, and for a room also the elements it aggregates
+ * directly, with their parts (#14614). They make up the room, as the parts of
+ * an assembly retyped to one do; what it only contains, such as its furniture,
+ * stays out.
+ */
+export function entityWithRoomParts(store: IfcDataStore, view: MutablePropertyView | null | undefined, expressId: number): number[] {
+  const isRoom = [originalType(store, view, expressId), effectiveContextType(store, view ?? null, expressId)].some(isSpaceLikeSpatialTypeName);
+  if (!isRoom) return [expressId];
+  const relationships = ownedAggregationRelationships(store, view);
+  const aggregated = new Set(getAggregatedChildren(relationships, expressId));
+  // Of those, the members: an element something else contains belongs there.
+  const parts = effectiveSpatialMembers(store, view, expressId).filter((id) => aggregated.has(id));
+  return [...new Set([expressId, ...parts.flatMap((id) => [id, ...collectAggregatedDescendants(relationships, id)])])];
+}
+
 export function expandRefToElements(state: ViewerStateSnapshot, ref: EntityRef): EntityRef[] {
   const dataStore = getDataStoreForModel(state, ref.modelId);
   if (!dataStore) return [ref];
@@ -122,7 +143,7 @@ export function expandRefToElements(state: ViewerStateSnapshot, ref: EntityRef):
     return ids.map((expressId) => ({ modelId: ref.modelId, expressId }));
   }
 
-  return [ref];
+  return entityWithRoomParts(dataStore, view, ref.expressId).map((expressId) => ({ modelId: ref.modelId, expressId }));
 }
 
 function toGlobalId(modelId: string, expressId: number, state: ViewerStateSnapshot): number {
@@ -311,7 +332,7 @@ export function collectSpatialSubtreeElementsWithIfcSpace(
     const [id, node] = stack.pop()!;
     if (visited.has(id)) continue;
     visited.add(id);
-    if (withContainers || (node ? isSpaceLikeSpatialType(node.type) : relationships?.hasOwnGeometry?.(id))) add(id);
+    if (withContainers || (node ? isSpaceLikeSpatialType(node.type) || relationships?.hasRepresentation?.(id) : relationships?.hasOwnGeometry?.(id))) add(id);
     addMembers(id, node?.elements ?? []);
     const parsed = new Map((node?.children ?? []).map(child => [child.expressId, child]));
     for (const child of relationships?.childrenOf?.(id, [...parsed.keys()]) ?? parsed.keys()) {

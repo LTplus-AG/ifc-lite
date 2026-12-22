@@ -2,8 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { IfcDataStore } from '@ifc-lite/parser';
-import { IfcTypeEnum } from '@ifc-lite/data';
+import { normalizeIfcTypeName, type IfcDataStore } from '@ifc-lite/parser';
+import { IfcTypeEnum, isSpatialStructureTypeName } from '@ifc-lite/data';
 import type { EffectiveEntityIndex } from './effective-index.js';
 import type { parquetRelationshipRows } from './parquet-relationship-rows.js';
 
@@ -24,11 +24,22 @@ export function parquetSpatialRows(
 ): SpatialRow[] {
   const parentOf = new Map<number, number>();
   const containerOf = new Map<number, number>();
+  const wholeOf = new Map<number, number>();
   for (let i = 0; i < relationships.RelId.length; i++) {
     const source = relationships.SourceId[i]!;
     const target = relationships.TargetId[i]!;
-    if (relationships.RelType[i] === 'IfcRelAggregates') parentOf.set(target, source);
+    if (relationships.RelType[i] === 'IfcRelAggregates') {
+      parentOf.set(target, source);
+      if (!wholeOf.has(target)) wholeOf.set(target, source);
+    }
     if (relationships.RelType[i] === 'IfcRelContainedInSpatialStructure') containerOf.set(target, source);
+  }
+
+  // An element a container aggregates directly is its member too, unless
+  // something contains it: the rule of the parsed hierarchy (#14614).
+  const isSpatial = (id: number) => isSpatialStructureTypeName(normalizeIfcTypeName(effective.typeOf(id) ?? ''));
+  for (const [id, whole] of wholeOf) {
+    if (!containerOf.has(id) && isSpatial(whole) && !isSpatial(id)) containerOf.set(id, whole);
   }
 
   const rows: SpatialRow[] = [];

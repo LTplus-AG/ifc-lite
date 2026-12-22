@@ -869,6 +869,13 @@ for (const storey of storeysOf(hierarchy.project)) {
 const storeyId = hierarchy.elementToStorey.get(wallId);
 ```
 
+The elements of a container (`SpatialNode.elements`, and `byStorey`, `byBuilding`,
+`bySite` and `bySpace`) are those `IfcRelContainedInSpatialStructure` places in it,
+followed by those it aggregates directly with `IfcRelAggregates` and that no
+containment relationship names. An element that is both contained and aggregated is
+listed once, under the container that contains it. An aggregated container, such as
+a building under a site, is a child node instead.
+
 ## Schema Support
 
 IFC2X3, IFC4 and IFC4X3 are parsed with the same pipeline. `SCHEMA_REGISTRY`

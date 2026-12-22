@@ -2,20 +2,15 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { edgeSurvives, isSpaceLikeSpatialTypeName, isStoreyLikeSpatialTypeName, RelationshipType } from '@ifc-lite/data';
+import { isSpaceLikeSpatialTypeName, isStoreyLikeSpatialTypeName, RelationshipType } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
+import { effectiveSpatialEdges } from './effective-spatial-edges.js';
 import type { EffectiveSpatialContext } from './effective-spatial-members.js';
 import { normalizeIfcTypeName } from './ifc-schema.js';
 
 /** The relationships a product reaches its storey through, in the order they are tried. */
 const PARENT_RELATIONS = [RelationshipType.ContainsElements, RelationshipType.Aggregates] as const;
 type ParentRelation = (typeof PARENT_RELATIONS)[number];
-/** Nesting counts as aggregation: the parser files `IfcRelNests` under `Aggregates` too (`REL_TYPE_MAP`). */
-const RELATION_TYPES: ReadonlyMap<string, ParentRelation> = new Map<string, ParentRelation>([
-  ['IFCRELCONTAINEDINSPATIALSTRUCTURE', RelationshipType.ContainsElements],
-  ['IFCRELAGGREGATES', RelationshipType.Aggregates],
-  ['IFCRELNESTS', RelationshipType.Aggregates],
-]);
 
 /** Resolve a product's containing storey after queued containment and aggregate edits. */
 export function effectiveStoreyId(
@@ -41,28 +36,12 @@ export function effectiveStoreyResolver(
   if (!spatial) return () => undefined;
   if (!context) return (expressId) => spatial.elementToStorey.get(expressId);
 
-  const superseded = (id: number) => context.isDeleted(id)
-    || context.relationships.supersededSourceIds.has(id);
   const isStorey = (id: number) => isStoreyLikeSpatialTypeName(normalizeIfcTypeName(context.typeName(id)));
   const isSpace = (id: number) => isSpaceLikeSpatialTypeName(normalizeIfcTypeName(context.typeName(id)));
 
-  const queuedParents = new Map<ParentRelation, Map<number, number[]>>(
-    PARENT_RELATIONS.map((type) => [type, new Map<number, number[]>()]),
-  );
-  for (const relation of context.relationships.relationships) {
-    const type = RELATION_TYPES.get(relation.relationshipType.toUpperCase());
-    const parents = type === undefined ? undefined : queuedParents.get(type);
-    if (!parents) continue;
-    for (const id of relation.related) parents.set(id, [...(parents.get(id) ?? []), ...relation.relating]);
-  }
-  /** Live parents of `id` through one relationship type: source edges in file order, then queued ones. */
-  const parentsOf = (id: number, type: ParentRelation): number[] => {
-    const edges = store.relationships.inverse.getEdges(id, type);
-    // A graph that files a nesting only as `Nests` counts as well (#9352).
-    const nested = type === RelationshipType.Aggregates ? store.relationships.inverse.getEdges(id, RelationshipType.Nests) : [];
-    const parents = [...edges, ...nested].filter((edge) => edgeSurvives(edge, superseded)).map((edge) => edge.target);
-    return [...new Set([...parents, ...(queuedParents.get(type)?.get(id) ?? [])])].filter((parent) => !context.isDeleted(parent));
-  };
+  const edges = effectiveSpatialEdges(store, context);
+  const parentsOf = (id: number, type: ParentRelation): number[] =>
+    type === RelationshipType.ContainsElements ? edges.containers(id) : edges.wholes(id);
 
   const loopOf = aggregationLoops((id) => parentsOf(id, RelationshipType.Aggregates));
   /**

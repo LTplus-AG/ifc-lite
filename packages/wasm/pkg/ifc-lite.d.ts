@@ -163,7 +163,8 @@ export class GridAxisCollection {
 }
 
 /**
- * One grid axis: tag + endpoints in renderer Y-up world space (metres).
+ * One grid axis: tag + the points it runs through, in renderer Y-up world
+ * space (metres).
  */
 export class GridAxisJs {
     private constructor();
@@ -174,13 +175,20 @@ export class GridAxisJs {
      */
     readonly axisId: number;
     /**
-     * End endpoint `[x, y, z]` in renderer Y-up world space (metres).
+     * End endpoint `[x, y, z]` in renderer Y-up world space (metres). On a
+     * curved axis the line from `start` to `end` is a chord; use `points`.
      */
     readonly end: Float32Array;
     /**
      * Express ID of the owning `IfcGrid`.
      */
     readonly gridId: number;
+    /**
+     * Every point the axis runs through, `[x0,y0,z0, x1,y1,z1, …]` in curve
+     * order, in renderer Y-up world space (metres): two for a straight axis,
+     * more for an arc or a curve of several segments.
+     */
+    readonly points: Float32Array;
     /**
      * Start endpoint `[x, y, z]` in renderer Y-up world space (metres).
      */
@@ -352,7 +360,7 @@ export class IfcAPI {
      */
     parseGridAxesInFrame(content: string, frame: RtcFrame): GridAxisCollection;
     /**
-     * Parse the file and return structured per-axis data (tag + endpoints) in
+     * Parse the file and return structured per-axis data (tag + points) in
      * the renderer's Y-up world space (RTC-subtracted, metres). Use this when
      * you also need the axis tags (to render grid bubbles / labels).
      */
@@ -364,12 +372,13 @@ export class IfcAPI {
     /**
      * Parse the file and return every `IfcGridAxis` as a flat `Float32Array`
      * of 3D line-list vertices `[x0,y0,z0, x1,y1,z1, …]` (one segment per
-     * axis) in the renderer's Y-up world space (RTC-subtracted, metres). Feed
-     * straight to a line pipeline (e.g. `renderer.setLineOverlay('grid', …)`).
+     * straight axis, several for an arc or a curve of several segments) in the
+     * renderer's Y-up world space (RTC-subtracted, metres). Feed straight to
+     * a line pipeline (e.g. `renderer.setLineOverlay('grid', …)`).
      *
      * Returns an empty array when the file has no grids, so the caller can
-     * clear the overlay cheaply. An axis with a malformed endpoint, or a grid
-     * whose authored placement cannot be resolved, is omitted (#7779).
+     * clear the overlay cheaply. An axis whose curve cannot be read whole, or
+     * a grid whose authored placement cannot be resolved, is omitted (#7779).
      */
     parseGridLines(content: string): Float32Array;
     /**
@@ -2057,6 +2066,7 @@ export interface InitOutput {
     readonly gridaxisjs_axisId: (a: number) => number;
     readonly gridaxisjs_end: (a: number) => any;
     readonly gridaxisjs_gridId: (a: number) => number;
+    readonly gridaxisjs_points: (a: number) => any;
     readonly gridaxisjs_start: (a: number) => any;
     readonly gridaxisjs_tag: (a: number, b: number) => void;
     readonly ifcapi_addGlobalKeyPlan: (a: number, b: number, c: number, d: number, e: number) => void;

@@ -340,6 +340,7 @@ describe('GeometryProcessor main-thread WASM streaming and axis decoding', () =>
               gridId: 10,
               axisId: 101,
               tag: 'A',
+              points: new Float32Array([0, 0, 0, 5, 0, 5, 10, 0, 0]),
               start: new Float32Array([0, 0, 0]),
               end: new Float32Array([10, 0, 0]),
               free: axis0Free,
@@ -349,6 +350,7 @@ describe('GeometryProcessor main-thread WASM streaming and axis decoding', () =>
             gridId: 10,
             axisId: 102,
             tag: 'B',
+            points: new Float32Array([0, 0, 5, 10, 0, 5]),
             start: new Float32Array([0, 0, 5]),
             end: new Float32Array([10, 0, 5]),
             free: axis1Free,
@@ -359,8 +361,8 @@ describe('GeometryProcessor main-thread WASM streaming and axis decoding', () =>
 
       const decoded = processor.parseGridAxes(new Uint8Array([73, 70, 67]));
       expect(decoded).toEqual([
-        { gridId: 10, axisId: 101, tag: 'A', start: [0, 0, 0], end: [10, 0, 0] },
-        { gridId: 10, axisId: 102, tag: 'B', start: [0, 0, 5], end: [10, 0, 5] },
+        { gridId: 10, axisId: 101, tag: 'A', points: new Float32Array([0, 0, 0, 5, 0, 5, 10, 0, 0]), start: [0, 0, 0], end: [10, 0, 0] },
+        { gridId: 10, axisId: 102, tag: 'B', points: new Float32Array([0, 0, 5, 10, 0, 5]), start: [0, 0, 5], end: [10, 0, 5] },
       ]);
       expect(axis0Free).toHaveBeenCalledTimes(1);
       expect(axis1Free).toHaveBeenCalledTimes(1);

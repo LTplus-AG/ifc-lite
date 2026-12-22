@@ -1186,9 +1186,9 @@ describe('renderFrame hands its targets and results from step to step (#13378)',
         mock.method(chain, 'encode', (frame: { edl: unknown; outlineTheme?: unknown }) => { posted.push(frame); });
         h.render();
         h.render({ hiddenIds: new Set([42]) });
-        assert.deepEqual(posted.map((frame) => frame.edl), [h.renderer['edlOptions'], null]);
+        assert.deepStrictEqual(posted.map((frame) => frame.edl), [h.renderer['edlOptions'], null]);
         assert.equal(posted[0].outlineTheme, h.renderer['overlayTheme']);
-        assert.deepEqual([drawn[1].primaryPlane, drawn[1].clip.sectionPlane, drawn[1].clip.clipBox], [null, null, null]);
+        assert.deepStrictEqual([drawn[1].primaryPlane, drawn[1].clip.sectionPlane, drawn[1].clip.clipBox], [null, null, null]);
         h.renderer.destroy();
     });
 
@@ -1230,7 +1230,7 @@ describe('renderFrame hands its targets and results from step to step (#13378)',
             h.render();
             assert.equal(h.renderer.getDiagnostics().lastError, '');
             const { view, resolveTarget, storeOp } = mainColour(h);
-            assert.deepEqual([resolveTarget, storeOp], [undefined, 'store'], 'the main pass keeps its samples');
+            assert.deepStrictEqual([resolveTarget, storeOp], [undefined, 'store'], 'the main pass keeps its samples');
             assert.equal(encoded.length, 1);
             assert.equal(encoded[0].colorView, view);
             const result = { view, canvas: h.stats.canvasViews[0], ...encoded[0] };
@@ -1244,6 +1244,29 @@ describe('renderFrame hands its targets and results from step to step (#13378)',
         const single = draw(false);
         assert.equal(single.view, single.canvas);
         assert.equal(single.resolveTarget, undefined);
+    });
+
+    it('leaves the MSAA resolve to the splat pass when an external layer draws before it', () => {
+        const h = makeHarness();
+        withMsaa(h);
+        seedBatches(h);
+        const encoded: { by: string; colorView: unknown; resolveTarget: unknown }[] = [];
+        h.renderer.setExternalTileLayer({
+            encode: ({ colorView, resolveTarget }) => { encoded.push({ by: 'tiles', colorView, resolveTarget }); return { drawCalls: 1, triangles: 0, resolved: true }; },
+            pick: async () => null, getResidentGpuBytes: () => 0, getTriangleCount: () => 0, destroy() {},
+        });
+        const layer = h.renderer['gaussianLayer'];
+        mock.method(layer, 'frameReady', () => true);
+        mock.method(layer, 'glassRecorder', () => null);
+        mock.method(layer, 'encode', ({ colorView, resolveTarget }: { colorView: unknown; resolveTarget?: unknown }) => { encoded.push({ by: 'splats', colorView, resolveTarget }); });
+        h.render();
+        assert.equal(h.renderer.getDiagnostics().lastError, '');
+        assert.deepEqual(encoded.map((e) => e.by), ['tiles', 'splats']);
+        assert.ok(encoded.every((e) => e.colorView === MSAA_VIEW));
+        assert.equal(encoded[0].resolveTarget, undefined, 'the tiles keep the samples the splats blend over');
+        assert.ok(h.stats.canvasViews[0]);
+        assert.equal(encoded[1].resolveTarget, h.stats.canvasViews[0]);
+        h.renderer.destroy();
     });
 
     it('culls the instances again for the colour view, unless an orthographic frame did and drew no shadows since', () => {

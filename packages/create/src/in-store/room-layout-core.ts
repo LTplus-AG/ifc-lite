@@ -33,6 +33,9 @@ const errorMessage = (error: unknown): string => error instanceof Error
   ? error.message || error.name || 'Edit failed'
   : String(error).replace(/^\w+:\s*/, '');
 
+/** The engine refused to give a room outline more corners than it allows (#14200). */
+export const isCornerLimitError = (error: unknown): error is Error => error instanceof Error && error.name === 'TooManyVertices';
+
 function distToSeg(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
   const dx = bx - ax, dy = by - ay;
   const len2 = dx * dx + dy * dy || 1e-9;
@@ -149,6 +152,7 @@ export function applyLayoutOp(h: RoomPlate, op: LayoutOp, tol: number): boolean 
           return true;
         } catch (dissolveError) {
           const reason = errorMessage(dissolveError);
+          let cornerLimit: Error | null = null;
           for (const r of h.snapshot() as Room[]) {
             const k = r.outline.findIndex((q) => Math.hypot(q[0] - op.at[0], q[1] - op.at[1]) <= tol);
             if (k < 0) continue;
@@ -156,9 +160,14 @@ export function applyLayoutOp(h: RoomPlate, op: LayoutOp, tol: number): boolean 
             for (const idx of [k, (k - 1 + r.outline.length) % r.outline.length]) {
               const b = bounds[idx];
               if (!b) continue;
-              try { removeEdge(h, b.edge); return true; } catch (error) { console.debug('[room.place] enclosing wall retained', errorMessage(error)); }
+              try { removeEdge(h, b.edge); return true; } catch (error) {
+                if (isCornerLimitError(error)) cornerLimit = error;
+                console.debug('[room.place] wall retained', errorMessage(error));
+              }
             }
           }
+          // This wall does separate two rooms: say why it stays.
+          if (cornerLimit) throw cornerLimit;
           throw new Error(`no wall here separates two rooms (${reason})`);
         }
       }

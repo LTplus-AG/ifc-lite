@@ -4,7 +4,7 @@
 
 /** The native Room footprint policy shared by all hosts (#6232 D5). */
 import { polygonArea as polyArea } from './polygon-2d.js';
-import { readFaces, flattenRoomRects, type RoomPlate, type RoomPlateFactory, type LayoutFace, type Room, type Boundary, type Pt } from './room-layout-core.js';
+import { isCornerLimitError, readFaces, flattenRoomRects, type RoomPlate, type RoomPlateFactory, type LayoutFace, type Room, type Boundary, type Pt } from './room-layout-core.js';
 export interface RoomWallRect { corners: Pt[]; centreline: [Pt, Pt]; thickness: number }
 
 /** Convex hull (Andrew's monotone chain), CCW, of a plan point cloud. */
@@ -66,7 +66,8 @@ export function perimeterWalls(hull: Pt[], thickness = 0.2): RoomWallRect[] | nu
   return out.length >= 3 ? out : null;
 }
 
-/** Merge every pair of rooms that share a wall, until none do. */
+/** Merge every pair of rooms that share a wall, until none do. Throws when the union would have too many corners:
+ * the largest room so far is not the storey's footprint. */
 function mergeAll(h: RoomPlate): void {
   for (let guard = h.roomIds().length; guard > 0; guard--) {
     const rooms = new Set(h.roomIds());
@@ -75,7 +76,11 @@ function mergeAll(h: RoomPlate): void {
       for (const b of h.boundingElements(room.face) as Boundary[]) {
         const across = h.neighborAcross(b.edge);
         if (across === undefined || across === room.face || !rooms.has(across)) continue;
-        try { h.mergeFaces(b.edge); merged = true; } catch (error) { console.debug('[room.footprint] enclosing wall retained', error); continue; }
+        try { h.mergeFaces(b.edge); merged = true; } catch (error) {
+          if (isCornerLimitError(error)) throw error;
+          console.debug('[room.footprint] enclosing wall retained', error);
+          continue;
+        }
         break;
       }
       if (merged) break;

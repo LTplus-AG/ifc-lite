@@ -238,6 +238,25 @@ it('a primary that fails before it has a frame releases the added model', async 
   assert.ok(state().models.get(ADDED)?.geometryResult);
 });
 
+for (const kind of ['flat', 'instanced'] as const) for (const when of ['while it loads', 'after it failed'] as const) {
+  it(`a primary that fails after drawing something, ${kind}: a model added ${when} lands beside what is left`, async () => {
+    const end = deferred(), primary = scene('primary', SITE, kind, { end });
+    scene('added', NEIGHBOUR, kind);
+    await act(async () => {
+      const opening = openPrimary();
+      await ends(primary.meshed.promise);
+      await giveTime();
+      const early = when === 'while it loads' ? addIfc() : null;
+      await giveTime();
+      end.reject(new Error('the kernel failed'));
+      await ends(opening);
+      await ends(early ?? addIfc());
+    });
+    assert.equal(state().models.get(PRIMARY)?.loadState, 'error');
+    assertPlaced(SITE, NEIGHBOUR);
+  });
+}
+
 for (const [what, stop, left] of [
   ['cancelling the primary', () => cancelPrimary(), () => []],
   ['cancelling the added model', () => state().activeLoadCanceller!(), () => [PRIMARY]],

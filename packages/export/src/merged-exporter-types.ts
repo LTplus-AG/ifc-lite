@@ -11,6 +11,7 @@ import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { CompleteEntityIndex, ExportEntityRef } from './entity-iteration.js';
 import type { StepGeoreferencingOptions } from './step-coordinate-options.js';
 import type { InheritedUnits } from './merged-inherited-units.js';
+import type { DeclaredUnits } from './merged-declared-units.js';
 import type { ComparedUnit } from './merged-unit-verdict.js';
 import type { PrimaryContextState } from './merged-context.js';
 import type { MintedRecords, GeorefNormalizePlan } from './merged-georef-normalize.js';
@@ -53,6 +54,8 @@ export interface MergeSetup {
   parentClaims: InverseClaims;
   primaryScale: number;
   primaryUnits?: ProjectUnits;
+  /** The first model's units as the merge compares them, unless it compares none. */
+  primaryDeclared?: DeclaredUnits;
   assumeShared: boolean;
   normalize: boolean;
   mergeSites?: 'single' | 'by-name';
@@ -72,6 +75,8 @@ export type ModelMode = {
   effectiveScale: number;
   /** The units that keep an incompatible model apart. */
   differing?: readonly ComparedUnit[];
+  /** The unit types in which a compatible model differs, whose values are merged unconverted. */
+  dropped?: readonly string[];
 } & (
   | {
       normalized: true;

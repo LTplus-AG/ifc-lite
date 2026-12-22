@@ -22,6 +22,7 @@ interface Case {
   first: Units;
   later: Units;
   apart: string[];
+  dropped: string[];
 }
 
 // NOT guarded by existsSync: a missing fixture means the pin is not enforced.
@@ -60,7 +61,8 @@ describe('merged unit-verdict parity vectors', () => {
         .toEqual(apart ? { projects: 2, walls: 3, storeys: 3 } : { projects: 1, walls: 2, storeys: 2 });
       expect(stats.federatedModelCount).toBe(apart ? 1 : 0);
       expect(stats.normalizedModelCount).toBe(0);
-      expect(stats.warnings.map(w => /^1 model\(s\) had (.*) units differing/.exec(w)?.[1])).toEqual(apart ? [c.apart.join(', ')] : []);
+      expect(stats.warnings.map(w => /^1 model\(s\) (?:had (.*) units differing|were merged .* these units differ: ([A-Z, ]*)\.)/.exec(w)?.slice(1)))
+        .toEqual([...(apart ? [[c.apart.join(', '), undefined]] : []), ...(c.dropped.length > 0 ? [[undefined, c.dropped.join(', ')]] : [])]);
     }
   });
 });

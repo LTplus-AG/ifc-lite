@@ -491,7 +491,7 @@ containers.
 |------|--------|---------|--------|
 | `--out <file>` | path | required | Output file path |
 | `--schema` | `IFC2X3` / `IFC4` / `IFC4X3` | `IFC4` | Output schema version |
-| `--unit-reconciliation` | `auto` / `normalize` / `assume-shared` | `auto` | How to handle models whose length, plane angle, area or volume unit differs from the first file. `auto` federates them as separate projects; `normalize` rescales other length units into the first file's unit and converts no angles; `assume-shared` forces one project without rescaling |
+| `--unit-reconciliation` | `auto` / `normalize` / `assume-shared` | `auto` | How to handle models whose length, plane angle, area or volume unit differs from the first file. `auto` federates them as separate projects; `normalize` rescales other length units into the first file's unit and converts no angles; `assume-shared` forces one project without rescaling. Other units, such as mass or currency, are never converted; a warning names those that differ |
 | `--merge-sites` | `single` / `by-name` | combined heuristic | How `IfcSite` records are matched across models |
 | `--merge-buildings` | `single` / `by-name` | combined heuristic | How `IfcBuilding` records are matched |
 | `--merge-storeys` | `by-name` / `by-elevation` / `by-name-then-elevation` | combined heuristic | How `IfcBuildingStorey` records are matched |

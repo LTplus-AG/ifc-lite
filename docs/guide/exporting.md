@@ -939,9 +939,16 @@ controls the result:
 | `'normalize'` | Rescales every length-valued datum of a model in another length unit into the first model's unit, then unifies it — the output is **one single-unit `IfcProject`** that opens correctly everywhere. `stats.normalizedModelCount` reports how many models were rescaled. It converts no angles, so a model in another plane angle unit is federated as in `'auto'`. |
 | `'assume-shared'` | Forces one project without rescaling. Use only when units are already normalised; mixing real units this way mis-scales geometry. |
 
-A model that declares no plane angle unit is read in radians. Area and volume
-units are compared only when both models declare one. A declared unit whose scale
-cannot be resolved agrees with no other.
+An undeclared unit is read as SI: radians, square metres, cubic metres. Conversion
+factors that agree to 0.1 % are the same unit, since files round them (a degree as
+`1.745E-2`). Two declared units without a readable scale are the same when they
+have the same name.
+
+Other units (mass, time, force, pressure, power, flow, temperature, currency, ...)
+do not keep a model apart, and **no mode converts their values**: a model in grams
+merged into one in kilograms keeps its numbers. `stats.warnings` names the unit
+types in which the models differ. So does an area or volume unit that `normalize`
+leaves unconverted because the length units agree.
 
 A federated file is only read correctly by software that applies each project's
 own units. ifc-lite's geometry currently reads the whole file in the first

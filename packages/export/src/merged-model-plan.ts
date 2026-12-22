@@ -32,7 +32,8 @@ import type {
   MergeStoreAccess, ModelMergePlan, ModelMode, ModelVisibility,
 } from './merged-exporter-types.js';
 import { buildSpatialLookup, unifySpatialEntities } from './merged-spatial-unify.js';
-import { differingUnits } from './merged-unit-verdict.js';
+import { readDeclaredUnits } from './merged-declared-units.js';
+import { differingUnits, droppedUnits } from './merged-unit-verdict.js';
 
 import { validateStepTargetSchema } from '@ifc-lite/data';
 
@@ -74,7 +75,9 @@ export function buildMergeSetup(
   const primaryScale = resolveUnitScale(firstModel);
   const firstModelOffset = modelOffsets.get(firstModel.id)!;
   const firstModelInfraMap = access.findInfrastructureEntities(firstModel.dataStore);
-  const primaryUnits = readProfileProjectUnits(firstModel.dataStore);
+  const primaryUnits = options.unitReconciliation === 'normalize'
+    ? readProfileProjectUnits(firstModel.dataStore)
+    : undefined;
 
   return {
     modelOffsets,
@@ -96,6 +99,7 @@ export function buildMergeSetup(
     parentClaims: new InverseClaims(targetFamily),
     primaryScale,
     primaryUnits,
+    primaryDeclared: options.unitReconciliation === 'assume-shared' ? undefined : readDeclaredUnits(firstModel.dataStore),
     assumeShared: options.unitReconciliation === 'assume-shared',
     normalize: options.unitReconciliation === 'normalize',
     mergeSites: options.mergeSites,
@@ -123,10 +127,11 @@ export function resolveModelMode(
   included?: ReadonlySet<number>,
 ): ModelMode {
   const modelScale = resolveUnitScale(model);
-  const differing = isFirstModel || setup.assumeShared ? [] : differingUnits(
-    { units: readProfileProjectUnits(model.dataStore), length: modelScale },
-    { units: setup.primaryUnits, length: setup.primaryScale },
-  );
+  const first = isFirstModel ? undefined : setup.primaryDeclared;
+  const declared = first && readDeclaredUnits(model.dataStore);
+  const differing = first && declared
+    ? differingUnits({ units: declared, length: modelScale }, { units: first, length: setup.primaryScale }) : [];
+  const dropped = (normalized: boolean) => (first && declared ? droppedUnits(declared, first, normalized) : []);
   const anglesAgree = !differing.includes('plane angle');
   if (differing.length === 0 || (setup.normalize && anglesAgree && !differing.includes('length'))) {
     return {
@@ -136,6 +141,7 @@ export function resolveModelMode(
       volumeFactor: 1,
       effectiveScale: setup.assumeShared ? setup.primaryScale : modelScale,
       normalized: false,
+      dropped: [...differing.map(unit => `${unit.toUpperCase()}UNIT`), ...dropped(false)],
     };
   }
   if (setup.normalize && anglesAgree) {
@@ -155,6 +161,7 @@ export function resolveModelMode(
         profileFactors: factors.profileFactors,
         effectiveScale: setup.primaryScale,
         normalized: true,
+        dropped: dropped(true),
         georef: planGeorefNormalize(model.dataStore, setup.minted, modelScale, setup.primaryScale),
       };
     }

@@ -10,7 +10,7 @@ export function readProfileProjectUnits({ source, entityIndex }: IfcDataStore): 
 }
 
 /** The declared unit's SI scale, or NaN when the project declares the unit but its scale cannot be resolved. */
-export function declaredScale(units: ProjectUnits | undefined, unitType: string, measure: string): number | undefined {
+function declaredScale(units: ProjectUnits | undefined, unitType: string, measure: string): number | undefined {
   const scale = units?.resolvedForUnitType(unitType)?.siScale;
   if (units?.unitForMeasure(measure) === null || (scale !== undefined && (!Number.isFinite(scale) || scale <= 0))) return NaN;
   return scale;

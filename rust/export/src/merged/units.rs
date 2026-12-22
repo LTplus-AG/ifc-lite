@@ -4,8 +4,8 @@
 //! `unitsCompatible`).
 //!
 //! Two models are *compatible* when their length, plane angle, area and volume
-//! units have the same SI scale within a relative tolerance
-//! ([`differing_units`]); only compatible models are unified into one project /
+//! units have the same SI scale within a relative tolerance, or the same name
+//! where no scale can be read ([`differing_units`]); only compatible models are unified into one project /
 //! unit space, where a later model's `IfcUnitAssignment` is dropped.
 //! Genuine cross-unit rescaling (`unitReconciliation: 'normalize'`) is not done
 //! natively in this iteration — the caller gates it to the JS path — so the
@@ -13,8 +13,11 @@
 //! and an incompatible-unit model is federated (kept as its own project) rather
 //! than silently mis-scaled.
 
-use ifc_lite_core::{EntityDecoder, ProjectUnits};
+use std::collections::BTreeSet;
 
+use ifc_lite_core::EntityDecoder;
+
+use super::declared_units::{DeclaredUnit, DeclaredUnits};
 use super::MergedModel;
 
 /// How to reconcile models whose units differ from the first model's.
@@ -32,8 +35,13 @@ pub enum UnitReconciliation {
     AssumeShared,
 }
 
-/// Relative tolerance for comparing two unit scale factors (JS `1e-6`).
+/// Relative tolerance for comparing two length unit scale factors (JS `1e-6`).
 const UNIT_SCALE_TOLERANCE: f64 = 1e-6;
+
+/// The same for the other units. Files round a conversion factor: a degree as
+/// 1.745E-2, a cubic inch as 1.639E-05. The nearest units, degree and gon, are
+/// 10 % apart.
+const DECLARED_SCALE_TOLERANCE: f64 = 1e-3;
 
 /// The unit verdict for one input model of a merged export.
 pub struct ModelUnitMode {
@@ -47,6 +55,9 @@ pub struct ModelUnitMode {
     pub federated: bool,
     /// The units that keep a federated model apart.
     pub(super) differing: Vec<ComparedUnit>,
+    /// The unit types in which a compatible model differs, whose values are
+    /// merged unconverted.
+    pub(super) dropped: Vec<String>,
     /// `Normalize` was requested but the model was federated instead.
     pub rescale_required: bool,
 }
@@ -60,26 +71,29 @@ pub fn resolve_model_modes(
     primary_scale: f64,
 ) -> Vec<ModelUnitMode> {
     let compare = reconciliation != UnitReconciliation::AssumeShared && models.len() > 1;
-    let first = models.first().filter(|_| compare).map(|m| ProjectScales::resolve(m.content, primary_scale));
+    let first = models.first().filter(|_| compare).map(|m| DeclaredUnits::read(m.content));
     models
         .iter()
         .enumerate()
         .map(|(i, model)| {
             let source_scale = resolve_length_scale(model.content);
-            let unified = |scale| ModelUnitMode {
-                compatible: true, scale, source_scale, federated: false, differing: Vec::new(), rescale_required: false,
+            let unified = |scale, dropped| ModelUnitMode {
+                compatible: true, scale, source_scale, federated: false, differing: Vec::new(), dropped, rescale_required: false,
             };
             // The first model anchors the merge. AssumeShared unifies regardless
             // of the declared units, so the model's entities join the FIRST
             // model's unit space: report `primary_scale`, not the model's own.
-            let Some(first) = first.as_ref().filter(|_| i > 0) else { return unified(primary_scale) };
-            let differing = differing_units(&ProjectScales::resolve(model.content, source_scale), first);
+            let Some(first) = first.as_ref().filter(|_| i > 0) else { return unified(primary_scale, Vec::new()) };
+            let declared = DeclaredUnits::read(model.content);
+            let differing = differing_units(&declared, source_scale, first, primary_scale);
             let normalize = reconciliation == UnitReconciliation::Normalize;
             // `normalize` unifies models of one length and plane angle unit
             // without rescaling their areas and volumes (#12720).
             let agree = |unit: &ComparedUnit| normalize && matches!(unit, ComparedUnit::Area | ComparedUnit::Volume);
             if differing.iter().all(agree) {
-                return unified(source_scale);
+                let mut dropped = dropped_units(&declared, first);
+                dropped.extend(differing.iter().map(|unit| format!("{}UNIT", unit.name().to_uppercase())));
+                return unified(source_scale, dropped);
             }
             ModelUnitMode {
                 compatible: false,
@@ -87,6 +101,7 @@ pub fn resolve_model_modes(
                 source_scale,
                 federated: true,
                 differing,
+                dropped: Vec::new(),
                 rescale_required: normalize,
             }
         })
@@ -113,51 +128,66 @@ impl ComparedUnit {
     }
 }
 
-/// The SI scales of one model's project units, `None` for an undeclared one. An
-/// undeclared plane angle unit is the radian, as the geometry reads it.
-struct ProjectScales {
-    length: f64,
-    plane_angle: f64,
-    area: Option<f64>,
-    volume: Option<f64>,
-}
+/// What an undeclared unit is read as: a coherent SI unit (rad, m², m³, kg).
+static SI: DeclaredUnit = DeclaredUnit { scale: 1.0, name: String::new() };
 
-impl ProjectScales {
-    fn resolve(content: &[u8], length: f64) -> Self {
-        let units = ProjectUnits::resolve_file(&mut EntityDecoder::new(content));
-        Self {
-            length,
-            plane_angle: declared_scale(&units, "PLANEANGLEUNIT", "IFCPLANEANGLEMEASURE").unwrap_or(1.0),
-            area: declared_scale(&units, "AREAUNIT", "IFCAREAMEASURE"),
-            volume: declared_scale(&units, "VOLUMEUNIT", "IFCVOLUMEMEASURE"),
-        }
+/// Whether two units are one. Two without a readable scale are when both records
+/// give the same name.
+fn agree(a: Option<&DeclaredUnit>, b: Option<&DeclaredUnit>) -> bool {
+    let (a, b) = (a.unwrap_or(&SI), b.unwrap_or(&SI));
+    if a.scale.is_nan() && b.scale.is_nan() {
+        return !a.name.is_empty() && a.name == b.name;
     }
+    scales_equal(a.scale, b.scale, DECLARED_SCALE_TOLERANCE)
 }
 
-/// The SI scale of the unit declared for `measure`, `None` when none is
-/// declared, or NaN when the declared one cannot be resolved.
-pub(in crate::merged) fn declared_scale(units: &ProjectUnits, unit_type: &str, measure: &str) -> Option<f64> {
-    if units.unit_for_measure(measure).is_none() {
-        return Some(f64::NAN);
-    }
-    let scale = units.resolved_for_unit_type(unit_type)?.si_scale;
-    Some(if scale.is_finite() && scale > 0.0 { scale } else { f64::NAN })
-}
-
-/// The units in which `later` differs from `first`. A unit whose scale cannot
-/// be resolved agrees with none, and an undeclared area or volume unit with any.
-/// Area and volume are compared only between models of one length unit, since a
-/// differing length already decides. The TypeScript twin is `differingUnits`; both read
+/// The compared units in which `later` differs from `first`; each comes with its
+/// length scale. Area and volume are compared only between models of one length
+/// unit, since a differing length already decides. The TypeScript twin is
+/// `differingUnits`; both are held to
 /// `tests/fixtures/merged_unit_verdict_vectors.json`.
-fn differing_units(later: &ProjectScales, first: &ProjectScales) -> Vec<ComparedUnit> {
-    let same_length = units_compatible(later.length, first.length);
-    let differ = |a: Option<f64>, b: Option<f64>| same_length && a.zip(b).is_some_and(|(a, b)| !units_compatible(a, b));
+fn differing_units(later: &DeclaredUnits, later_length: f64, first: &DeclaredUnits, first_length: f64) -> Vec<ComparedUnit> {
+    let same_length = units_compatible(later_length, first_length);
+    let differ = |unit_type: &str| !agree(later.get(unit_type), first.get(unit_type));
     [
         (ComparedUnit::Length, !same_length),
-        (ComparedUnit::PlaneAngle, !units_compatible(later.plane_angle, first.plane_angle)),
-        (ComparedUnit::Area, differ(later.area, first.area)),
-        (ComparedUnit::Volume, differ(later.volume, first.volume)),
+        (ComparedUnit::PlaneAngle, differ("PLANEANGLEUNIT")),
+        (ComparedUnit::Area, same_length && differ("AREAUNIT")),
+        (ComparedUnit::Volume, same_length && differ("VOLUMEUNIT")),
     ].into_iter().filter_map(|(unit, differs)| differs.then_some(unit)).collect()
+}
+
+/// Decided by [`differing_units`], or no one unit.
+const NOT_DROPPED: [&str; 5] = ["LENGTHUNIT", "PLANEANGLEUNIT", "AREAUNIT", "VOLUMEUNIT", "USERDEFINED"];
+
+/// The other unit types in which a merged `later` differs from `first`. No value
+/// in them is converted, so the merge only warns. Twin of `droppedUnits`.
+fn dropped_units(later: &DeclaredUnits, first: &DeclaredUnits) -> Vec<String> {
+    let unit_types: BTreeSet<&str> = later.unit_types().chain(first.unit_types()).collect();
+    let differs = |unit_type: &str| {
+        let (a, b) = (later.get(unit_type), first.get(unit_type));
+        // A currency or a named unit has no SI unit that a silent model could mean.
+        let silent = a.is_none() && b.is_some_and(|b| b.scale.is_nan());
+        !NOT_DROPPED.contains(&unit_type) && !silent && !agree(a, b)
+    };
+    unit_types.into_iter().filter(|unit_type| differs(unit_type)).map(str::to_string).collect()
+}
+
+/// What the later models' units come to: the ones kept apart, and the ones
+/// merged without their other units. Twin of `UnitWarnings`.
+#[derive(Default)]
+pub(super) struct UnitNotes {
+    pub(super) federated: BTreeSet<ComparedUnit>,
+    pub(super) dropped: BTreeSet<String>,
+    pub(super) dropped_count: usize,
+}
+
+impl UnitNotes {
+    pub(super) fn note(&mut self, mode: &ModelUnitMode) {
+        self.federated.extend(&mode.differing);
+        self.dropped.extend(mode.dropped.iter().cloned());
+        self.dropped_count += usize::from(!mode.dropped.is_empty());
+    }
 }
 
 /// Resolve a model's length unit SI scale (metres per length unit, e.g. `0.001`
@@ -178,9 +208,13 @@ pub(super) fn primary_scale(models: &[super::MergedModel]) -> f64 {
     models.first().map_or(1.0, |m| resolve_length_scale(m.content))
 }
 
-/// True when two unit scales are equal within [`UNIT_SCALE_TOLERANCE`] (JS
-/// `unitsCompatible`): identical, both zero, or within a relative epsilon.
+/// True when two length unit scales are equal within [`UNIT_SCALE_TOLERANCE`]
+/// (JS `unitScalesEqual`): identical, both zero, or within a relative epsilon.
 pub fn units_compatible(a: f64, b: f64) -> bool {
+    scales_equal(a, b, UNIT_SCALE_TOLERANCE)
+}
+
+fn scales_equal(a: f64, b: f64, tolerance: f64) -> bool {
     if a == b {
         return true;
     }
@@ -188,7 +222,7 @@ pub fn units_compatible(a: f64, b: f64) -> bool {
     if max == 0.0 {
         return true;
     }
-    (a - b).abs() <= max * UNIT_SCALE_TOLERANCE
+    (a - b).abs() <= max * tolerance
 }
 
 #[cfg(test)]

@@ -19,6 +19,7 @@ struct Case {
     first: Units,
     later: Units,
     apart: Vec<String>,
+    dropped: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -65,8 +66,10 @@ fn merged_unit_verdict_parity_vectors() {
         let (out, stats) = export_merged_models(&models, &opts);
         let written = |ty: &str| out.matches(&format!("={ty}(")).count();
         let apart = !case.apart.is_empty();
-        let warnings: Vec<String> =
-            apart.then(|| format!("1 model(s) had incompatible {} units and were federated as separate IfcProject instances (relaxing IfcSingleProjectInstance).", case.apart.join(", "))).into_iter().collect();
+        let federated =
+            apart.then(|| format!("1 model(s) had incompatible {} units and were federated as separate IfcProject instances (relaxing IfcSingleProjectInstance).", case.apart.join(", ")));
+        let dropped = (!case.dropped.is_empty()).then(|| format!("1 model(s) were merged into the first model's project although these units differ: {}. The merge does not convert them, so the values are now read in the first model's units.", case.dropped.join(", ")));
+        let warnings: Vec<String> = federated.into_iter().chain(dropped).collect();
         let got = (written("IFCPROJECT"), written("IFCWALL"), written("IFCBUILDINGSTOREY"), stats.federated_model_count, stats.unit_rescale_required);
         let want = if apart { (2, 3, 3, 1, normalize) } else { (1, 2, 2, 0, false) };
         if got != want || stats.warnings != warnings {

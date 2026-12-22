@@ -34,7 +34,7 @@ import {
 import { applyRelMemberStrip, applyRetypes } from './merged-inverse-claims.js';
 import { movedStoreysWarning } from './merged-storey-match.js';
 import type { MergeExportResult, MergeModelInput, MergeSetup, ModelMergePlan, ModelMode } from './merged-exporter-types.js';
-import type { FederatedModels } from './merged-unit-verdict.js';
+import type { UnitWarnings } from './merged-unit-verdict.js';
 
 /** Source schemas the IFC4 length registry does not fully cover (see #1475 review). */
 const NORMALIZE_UNCOVERED_SCHEMAS = new Set(['IFC4X3', 'IFC5']);
@@ -213,16 +213,14 @@ export function buildMergeStats(
   modelCount: number,
   totalEntityCount: number,
   fileSize: number,
-  federated: FederatedModels,
+  unitWarnings: UnitWarnings,
   normalizedModelCount: number,
   normalizeWarnings: Set<string>,
   droppedContainerCount: number,
 ): MergeExportResult['stats'] {
-  const warnings: string[] = [];
-  if (federated.count > 0) warnings.push(federated.warning());
-  warnings.push(...normalizeWarnings);
+  const warnings = [...unitWarnings.warnings(), ...normalizeWarnings];
   return {
     modelCount, totalEntityCount, fileSize,
-    federatedModelCount: federated.count, normalizedModelCount, droppedContainerCount, warnings,
+    federatedModelCount: unitWarnings.federatedCount, normalizedModelCount, droppedContainerCount, warnings,
   };
 }

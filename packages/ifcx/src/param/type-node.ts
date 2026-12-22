@@ -69,7 +69,7 @@ export function typeNodes(composed: ReadonlyMap<string, ComposedNode>): Map<stri
   const types = new Map<string, string | undefined>();
   const add = (path: string): void => {
     const code = classCode(composed.get(path));
-    const typeClass = code && (isTypeClass(code) ? code : `${code}Type`);
+    const typeClass = code && (isTypeClass(code) ? code : `${code.replace(/StandardCase$/, '')}Type`);
     if (!typeClass || isTypeClass(typeClass)) types.set(path, typeClass);
   };
   for (const node of composed.values()) {

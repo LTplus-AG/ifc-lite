@@ -370,6 +370,7 @@ export async function settleGeometryStreamFailure(ctx: GeometryStreamFailureCont
   if (await tryResourceRetry(err, kind, 'geometry_processing', failureProps)) return;
   // A stale deployment gets the reload notice, not a generic error (#5609). #7955: a retained run out of memory words its own, and retries exact.
   const kernelFailure = geometryKernel.loadFailure?.(err), geometryError = kernelFailure?.message ?? formatLoadError(err, file.name, 'geometry_processing');
+  stream.state.keepDrawnInstances();
   // Terminal, like the outer catch: a model left 'streaming-geometry' reads as still loading (and resumable).
   updateModel(modelId, { loadState: 'error', loadError: geometryError });
   if (surfaceStaleDeployment(err)) noteStaleDeploymentLoadFailure(file); // resumed after the reload

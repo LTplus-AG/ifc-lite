@@ -15,7 +15,7 @@ import { useTranslation } from '@/i18n';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { useViewerStore } from '@/store';
-import { SITE_CONTEXT_RADII, type SiteContextRadius } from '@/store/slices/siteContextSlice';
+import { SITE_CONTEXT_RADII, siteContextCategoryFor, type SiteContextRadius } from '@/store/slices/siteContextSlice';
 import type { FederationAddModelOptions } from '@/hooks/modelLoadOptions';
 import { CONTEXT_VISUAL_STYLES, type ContextVisualStyle } from '@/lib/site-context/context-lookdev';
 import { applySiteContextVisualStyle } from '@/lib/site-context/apply-lookdev-style';
@@ -161,8 +161,9 @@ export function WorldwideContextSection({ modelId, addModel, removeModel, onConf
             <legend className="text-xs text-muted-foreground">{t('siteContext.section.categories')}</legend>
             {KINDS.map(kind => {
               const choice = choices.find(layer => layer.kind === kind);
-              const result = categories[kind];
-              const loaded = result?.modelId ? models.get(result.modelId) : undefined;
+              const record = categories[kind];
+              const result = siteContextCategoryFor(record, modelId);
+              const loaded = record?.modelId ? models.get(record.modelId) : undefined;
               const source = loadedFrom(kind);
               const unavailable = plan.unavailable.includes(kind);
               const planned = plannedFrom(kind);
@@ -249,7 +250,7 @@ export function WorldwideContextSection({ modelId, addModel, removeModel, onConf
                   {loaded && (
                     <>
                       <Checkbox
-                        containerClassName="text-xs"
+                        containerClassName="ml-6 text-xs"
                         label={t('siteContext.worldwide.showLayer', { layer: t(`siteContext.category.${kind}`) })}
                         checked={loaded.visible}
                         onCheckedChange={checked => useViewerStore.getState().setModelVisibility(loaded.id, checked)}

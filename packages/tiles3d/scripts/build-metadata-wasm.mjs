@@ -5,12 +5,19 @@
 /** Optional small context runtime. JS/types remain available to wasm-free consumers. */
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { withLicenseHeader } from '../../../scripts/lib/license-header.mjs';
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 const probe = spawnSync('wasm-pack', ['--version'], { stdio: 'ignore' });
 if (probe.error?.code === 'ENOENT') {
-  console.log('[tiles3d] context metadata WASM not built: wasm-pack unavailable; metadata will report unsupported until the artifact is supplied');
+  // The same switch scripts/build-wasm.sh reads: this build may not skip.
+  if (process.env.IFC_LITE_REQUIRE_FRESH_WASM === '1') {
+    console.error('[tiles3d] wasm-pack not found. This build requires fresh context metadata WASM.');
+    process.exit(1);
+  }
+  console.log(existsSync(new URL('../src/metadata-wasm/ifc_lite_context_bg.wasm', import.meta.url))
+    ? '[tiles3d] wasm-pack unavailable; using the context metadata WASM already on disk'
+    : '[tiles3d] context metadata WASM not built: wasm-pack unavailable; metadata will report unsupported until the artifact is supplied');
 } else {
   const build = spawnSync('wasm-pack', ['build', 'rust/context', '--target', 'web', '--out-dir', '../../packages/tiles3d/src/metadata-wasm', '--out-name', 'ifc_lite_context', '--features', 'wasm'], { cwd: root, stdio: 'inherit' });
   if (build.status !== 0) process.exit(build.status ?? 1);

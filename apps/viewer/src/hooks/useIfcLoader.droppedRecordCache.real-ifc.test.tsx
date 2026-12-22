@@ -7,14 +7,17 @@ import { after, it, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { Blob as NativeBlob } from 'node:buffer';
 import { existsSync, readFileSync } from 'node:fs';
-import type { RefObject } from 'react';
+import { act, useRef, type RefObject } from 'react';
 import type { Renderer } from '@ifc-lite/renderer';
 import { computeSourceFingerprint } from '@ifc-lite/cache';
 import { getCached, deleteCached } from '@/services/cacheService.js';
 import { useViewerStore } from '@/store';
-import { markInstancedShardsUnreadable } from '@/store/instancedShardQueue';
+import { enqueueInstancedShards, instancedShardDrops, instancedShardGeneration } from '@/store/instancedShardQueue';
+import { useInstancedShardDrain } from '@/components/viewer/useInstancedShardDrain';
+import { cleanup, render } from '@/test/render.js';
 import { resolveLoadTessellationTier } from '@/store/constants.js';
 import { setGlobalRendererRef } from '@/hooks/useBCF';
+import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { toast } from '@/components/ui/toast';
 import { buildGeometryCacheKey } from './geometryCacheKey.js';
 import { compactGeometryExpected } from '../utils/compactGeometryLoad.js';
@@ -42,16 +45,32 @@ it('a model with a dropped record warns and is not cached, so a reopen warns aga
   assert.ok(notices.some(n => n.startsWith('C20-dropped.ifc loaded with missing records')), notices.join(' | '));
 });
 
-it('a model with a part that could not be read is not cached', { skip }, async () => {
-  // Marked as the drain does, once the load has named its model.
-  const stop = useViewerStore.subscribe((s) => { if (s.activeModelId) markInstancedShardsUnreadable(s.activeModelId); });
-  try {
-    await loadWithoutCaching(new Uint8Array(readFileSync(fixture)), 'C20-unreadable-part.ifc');
-  } finally { stop(); }
-});
+/** The viewport's drain, on the renderer the load uses. */
+function Drain() {
+  useInstancedShardDrain({ rendererRef: useRef(getGlobalRenderer()), isInitialized: true, gpuRecoveryEpoch: 0, geometryKernel: 'exact', geometry: null,
+    cameraFittedRef: useRef(true), cameraSnapshotRef: useRef(null), geometryBoundsRef: useRef({ min: { x: 0, y: 0, z: 0 }, max: { x: 1, y: 1, z: 1 } }),
+    finalBoundsRefittedRef: useRef(true), lastFitPolicyKindRef: useRef(null), lastGeometryRef: useRef(null) });
+  return null;
+}
+
+for (const removed of [false, true]) {
+  it(`a model with a part that could not be read is not cached${removed ? ', also when it is removed before the write' : ''}`, { skip }, async () => {
+    const before = instancedShardDrops().unreadable;
+    let sent = false;
+    const stop = useViewerStore.subscribe((s) => {
+      if (sent || !s.activeModelId || !s.geometryStreamingActive) return;
+      sent = true;
+      enqueueInstancedShards(s.activeModelId, [new ArrayBuffer(12)], instancedShardGeneration());
+    });
+    try {
+      await loadWithoutCaching(new Uint8Array(readFileSync(fixture)), 'C20-unreadable-part.ifc', { mount: () => { render(<Drain />); }, removed });
+      assert.equal(instancedShardDrops().unreadable, before + 1);
+    } finally { stop(); cleanup(); }
+  });
+}
 
 /** Load the file, wait past an ordinary load's cache write, and return the notices shown. */
-async function loadWithoutCaching(bytes: Uint8Array<ArrayBuffer>, name: string): Promise<string[]> {
+async function loadWithoutCaching(bytes: Uint8Array<ArrayBuffer>, name: string, { mount, removed = false }: { mount?: () => void; removed?: boolean } = {}): Promise<string[]> {
   const file = new File([bytes], name, { lastModified: 4321 });
   const state = useViewerStore.getState();
   const key = buildGeometryCacheKey(bytes.length, computeSourceFingerprint(bytes).hex,
@@ -60,19 +79,29 @@ async function loadWithoutCaching(bytes: Uint8Array<ArrayBuffer>, name: string):
   const notices: string[] = [];
   mock.method(toast, 'info', (message: string) => { notices.push(message); });
   // A settled scene, so a cache write would start straight after finalize.
-  const scene = new Proxy({ hasQueuedMeshes: () => false, hasStreamingFragments: () => false,
+  let busy = removed; // holds the write back until the model is gone
+  const scene = new Proxy({ hasQueuedMeshes: () => busy, hasStreamingFragments: () => false,
     isFinalizeInProgress: () => false } as Record<string, unknown>, {
     get: (target, k) => (k === 'then' ? undefined : typeof k === 'string' && k in target ? target[k] : () => undefined),
   });
-  const renderer = new Proxy({ getScene: () => scene } as Record<string, unknown>, {
+  const renderer = new Proxy({ getScene: () => scene, getGPUDevice: () => ({}) } as Record<string, unknown>, {
     get: (target, k) => (k === 'then' ? undefined : typeof k === 'string' && k in target ? target[k] : () => undefined),
   }) as unknown as Renderer;
   setGlobalRendererRef({ current: renderer } as RefObject<Renderer | null>);
   const transport = installRealCacheCompressionTransport();
   try {
     await deleteCached(key);
-    const model = await harness.load(file);
-    assert.equal(model.loadState, 'complete');
+    mount?.();
+    if (removed) {
+      const stop = useViewerStore.subscribe((s) => {
+        if (!busy || !s.activeModelId || s.models.get(s.activeModelId)?.loadState !== 'complete') return;
+        busy = false;
+        s.removeModel(s.activeModelId);
+      });
+      await act(async () => harness.hook?.loadFile(file, { kind: 'primary' }));
+      stop();
+      assert.equal(busy, false, 'the model was complete, then removed');
+    } else assert.equal((await harness.load(file)).loadState, 'complete');
     // Long enough for the settled-scene write of an ordinary load to land.
     const deadline = performance.now() + 15000;
     while (performance.now() < deadline) {

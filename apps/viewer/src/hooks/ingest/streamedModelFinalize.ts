@@ -149,7 +149,7 @@ export function finalizeStreamedModel(ctx: StreamedFinalizeContext, outcome: Geo
         loadState: 'complete', loadPath: 'wasm', tessellationTier: loadTessellationTier, skipSmallCuts: skipSmallCutsAtLoad,
       }, allInstancedShards, allGpuParametricBlobs));
       // Background, like the primary write; compaction waits so the write keeps the raw length.
-      if (cacheMeshes && !isStale()) void whenSceneSettled(isCurrent).then((settled) => settled && !hasUnreadableInstancedShards(modelId) ? writeCache(cacheMeshes) : undefined).finally(() => compactSourceAfterLoad(dataStore));
+      if (cacheMeshes && !isStale()) void whenSceneSettled(isCurrent).then((settled) => settled && !hasUnreadableInstancedShards(modelId, ctx.live.shardGeneration) ? writeCache(cacheMeshes) : undefined).finally(() => compactSourceAfterLoad(dataStore));
       else compactSourceAfterLoad(dataStore);
       return;
     }
@@ -166,7 +166,7 @@ export function finalizeStreamedModel(ctx: StreamedFinalizeContext, outcome: Geo
       if (isStale()) return; // finalize awaited the identity pass (#7022)
 
       // A load missing a part that could not be read is not stored: the next open would miss it again.
-      if ((opfsCacheable || cacheable) && await whenSceneSettled(isCurrent) && !hasUnreadableInstancedShards(modelId)) {
+      if ((opfsCacheable || cacheable) && await whenSceneSettled(isCurrent) && !hasUnreadableInstancedShards(modelId, ctx.live.shardGeneration)) {
         applyColorUpdatesToMeshes(allMeshes, cumulativeColorUpdates);
         let opfsWritten = false;
         const opfsCapturedScene = ctx.opfsCapturedScene();

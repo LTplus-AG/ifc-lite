@@ -16,7 +16,7 @@ import { appearanceInstanceScene } from '@/test/appearance-instance-scene.js';
 import { buildShardBytes } from '@/test/instanced-shard-fixture.js';
 import { cleanup, render } from '@/test/render.js';
 import { getToasts, dismiss } from '@/components/ui/toast-store';
-import { completeInstancedShardSupply, discardInstancedShards, enqueueInstancedShards, hasUnreadableInstancedShards, instancedShardDrops, instancedShardSupplyToken, subscribeInstancedShardSupply } from '@/store/instancedShardQueue';
+import { completeInstancedShardSupply, discardInstancedShards, enqueueInstancedShards, instancedShardDrops, instancedShardSupplyToken, subscribeInstancedShardSupply } from '@/store/instancedShardQueue';
 import { useInstancedShardDrain, type InstancedShardDrainParams } from './useInstancedShardDrain.js';
 
 const box = { min: { x: 0, y: 0, z: 0 }, max: { x: 1, y: 1, z: 1 } };
@@ -59,11 +59,9 @@ it('tells the user once per load that a part is missing, and draws the rest', as
 
   for (const again of [() => discardInstancedShards(), () => discardInstancedShards('m')]) { // a new session, or the model removed
     again();
-    assert.equal(hasUnreadableInstancedShards('m'), false);
     for (const toast of getToasts()) dismiss(toast.id);
     await load([new ArrayBuffer(12)]);
     assert.equal(messages().length, 1, 'the same model id is a new load');
-    assert.equal(hasUnreadableInstancedShards('m'), true);
   }
 });
 

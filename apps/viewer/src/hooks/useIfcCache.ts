@@ -299,8 +299,7 @@ export function useIfcCache() {
       // Clear corrupted cache entry if we have the key
       if (cacheKey) {
         try {
-          await deleteCached(cacheKey, writeOfHit(cacheResult));
-          console.log('[useIfcCache] Cleared corrupted cache entry:', cacheKey);
+          await deleteCached(cacheKey, writeOfHit(cacheResult)); // a copy stored since this read stays
         } catch (cleanupErr) {
           console.warn('[useIfcCache] Failed to delete corrupted cache entry:', cacheKey, cleanupErr);
         }

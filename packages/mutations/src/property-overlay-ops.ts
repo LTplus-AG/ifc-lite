@@ -58,8 +58,7 @@ export function readPropertiesForEntity(
   const result: OverlayPropertySet[] = [];
   const seenPsets = new Set<string>();
   const basePsets = baseProvider
-    ? attached(ctx.detachedSets, entityId, 'property', baseProvider(ctx.resolveBaseEntityId(entityId)),
-      () => ctx.originalPropertySets(entityId))
+    ? attached(ctx.detachedSets, entityId, 'property', baseProvider(ctx.resolveBaseEntityId(entityId)), () => ctx.originalPropertySets(entityId))
     : ctx.getBasePropertiesForEntity(entityId);
 
   const hiddenBySet = new Map<string, RenameHiddenIds | undefined>();

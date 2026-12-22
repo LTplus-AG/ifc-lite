@@ -1023,23 +1023,24 @@ describe('renderFrame wiring into the frame-setup helpers (#14180)', () => {
         assert.deepEqual(culled[0], eyeFrustum.planes);
     });
 
-    it('renders through the two hosts it built, not through new ones (#14248)', () => {
+    it('renders through the hosts it built, not through new ones (#14248)', () => {
         const h = makeHarness();
         const fields = h.renderer as unknown as Record<string, object>;
-        const reads = { _frameVisibilityHost: 0, _framePassesHost: 0 };
-        for (const name of ['_frameVisibilityHost', '_framePassesHost'] as const) {
+        const reads = { _frameVisibilityHost: 0, _framePassesHost: 0, _frameEncodeHost: 0 };
+        for (const name of ['_frameVisibilityHost', '_framePassesHost', '_frameEncodeHost'] as const) {
             fields[name] = new Proxy(fields[name], { get(host, member) { reads[name]++; return Reflect.get(host, member); } });
         }
         try {
             h.render();
             assert.ok(reads._frameVisibilityHost > 0, 'the visibility step reads the cached host');
             assert.ok(reads._framePassesHost > 0, 'the passes step reads the cached host');
+            assert.ok(reads._frameEncodeHost > 0, 'the main and post passes read the cached host');
         } finally {
             h.renderer.destroy();
         }
     });
 
-    it('builds its two hosts once, and every member keeps reading and writing the live renderer (#14207)', () => {
+    it('builds its hosts once, and every member keeps reading and writing the live renderer (#14207)', () => {
         const h = makeHarness();
         const fields = h.renderer as unknown as Record<string, unknown>;
         // Members whose renderer field has another name; the rest are called the same.
@@ -1051,9 +1052,10 @@ describe('renderFrame wiring into the frame-setup helpers (#14180)', () => {
             activePickSection: '_activePickSection', sectionExcludedIds: '_sectionExcludedIds', gpuVisibility: '_gpuVisibility',
             activePickExtraPlanes: '_activePickExtraPlanes', activePickClipBox: '_activePickClipBox',
         };
-        const hosts = [fields._frameVisibilityHost, fields._framePassesHost] as Record<string, unknown>[];
+        const names = ['_frameVisibilityHost', '_framePassesHost', '_frameEncodeHost'];
+        const hosts = names.map((name) => fields[name]) as Record<string, unknown>[];
         h.render();
-        assert.deepEqual([fields._frameVisibilityHost === hosts[0], fields._framePassesHost === hosts[1]], [true, true]);
+        assert.deepEqual(names.map((name, i) => fields[name] === hosts[i]), [true, true, true]);
         try {
             for (const host of hosts) {
                 for (const [member, { get, set, value }] of Object.entries(Object.getOwnPropertyDescriptors(host))) {
@@ -1071,6 +1073,163 @@ describe('renderFrame wiring into the frame-setup helpers (#14180)', () => {
         } finally {
             h.renderer.destroy();
         }
+    });
+});
+
+describe('renderFrame hands its targets and results from step to step (#13378)', () => {
+    /** Answers these pipeline getters instead of the harness's (which has no MSAA). */
+    function withPipeline(h: Harness, answers: Record<string, unknown>) {
+        const fields = h.renderer as unknown as Record<string, object>;
+        fields.pipeline = new Proxy(fields.pipeline, { get: (target, key) => (key in answers ? answers[key as string] : Reflect.get(target, key)) });
+    }
+    const MSAA_VIEW = { label: 'msaa' } as unknown as GPUTextureView;
+    const withMsaa = (h: Harness) => withPipeline(h, { getSampleCount: () => 4, getMultisampleTextureView: () => MSAA_VIEW, getDepthFormat: () => 'depth24plus-stencil8' });
+    /** The colour attachment of the frame's (first) main pass, which also writes object ids. */
+    const mainColour = (h: Harness) => [...h.stats.renderPasses.find((p) => [...p.descriptor.colorAttachments].length === 2)!.descriptor.colorAttachments][0]!;
+
+    it('draws into the MSAA target, and leaves the resolve to an external layer when there is one', () => {
+        const seed = (h: Harness) => {
+            sceneOf(h).appendToBatches([triangle(1, GREY), triangle(2, [0.2, 0.4, 0.8, 0.5])], h.renderer['device'].getDevice(), h.renderer['pipeline'] as never, false);
+            for (const b of sceneOf(h).getBatchedMeshes()) b.bounds = undefined;
+        };
+        const alone = makeHarness();
+        withMsaa(alone);
+        seed(alone);
+        alone.render({ clearColor: [0.25, 0.5, 0.75, 1] });
+        const { view, resolveTarget, storeOp, clearValue } = mainColour(alone);
+        assert.deepEqual(clearValue, { r: 0.25, g: 0.5, b: 0.75, a: 1 });
+        assert.equal(view, MSAA_VIEW);
+        assert.equal(resolveTarget, alone.stats.canvasViews[0]);
+        assert.equal(storeOp, 'discard');
+
+        const h = makeHarness();
+        withMsaa(h);
+        seed(h);
+        const encoded: { stage: unknown; colorView: unknown; resolveTarget: unknown }[] = [];
+        h.renderer.setExternalTileLayer({
+            supportsStageSplit: true,
+            encode: ({ stage, colorView, resolveTarget: resolve }) => { encoded.push({ stage, colorView, resolveTarget: resolve }); return { drawCalls: 5, triangles: 0, resolved: true }; },
+            pick: async () => null, getResidentGpuBytes: () => 0, getTriangleCount: () => 0, destroy() {},
+        });
+        h.render();
+        assert.equal(h.renderer.getDiagnostics().lastError, '');
+        assert.equal(mainColour(h).resolveTarget, undefined);
+        assert.equal(mainColour(h).storeOp, 'store');
+        assert.equal(encoded.length, 2);
+        assert.deepEqual(encoded.map((e) => e.stage), ['opaque', 'transparent'], 'the opaque stage goes in before the glass, the rest after the pass');
+        assert.ok(encoded.every((e) => e.colorView === MSAA_VIEW));
+        assert.equal(encoded[0].resolveTarget, undefined);
+        assert.equal(encoded[1].resolveTarget, h.stats.canvasViews[0]);
+        assert.equal(h.renderer.getFrameStats()!.drawCalls, alone.renderer.getFrameStats()!.drawCalls + 10, 'both stages count');
+        alone.renderer.destroy();
+        h.renderer.destroy();
+    });
+
+    it('follows the canvas layout before it draws, and counts one skip for a frame it cannot draw', () => {
+        const h = makeHarness();
+        const canvas = h.renderer.getCanvas();
+        const device = h.renderer['device'];
+        const steps: string[] = [];
+        mock.method(h.renderer.getCamera(), 'setAspect', (aspect: number) => { steps.push(`aspect ${aspect}`); });
+        mock.method(device, 'configureContext', () => { steps.push(`configure ${canvas.width}x${canvas.height}`); });
+        withPipeline(h, { resize: (width: number, height: number) => { steps.push(`resize ${width}x${height}`); } });
+        const layout = (width: number, height: number) => { canvas.getBoundingClientRect = () => ({ width, height }) as DOMRect; };
+
+        layout(300, 200);
+        h.render();
+        assert.deepEqual(steps.slice(0, 3), ['aspect 1.5', 'configure 300x200', 'resize 300x200']);
+        assert.equal(h.stats.submissions, 1);
+        assert.equal(h.renderer.getDiagnostics().skips, 0);
+
+        layout(300, 5);
+        assert.equal(h.renderer.renderWithResult(), false);
+        assert.equal(h.renderer.getDiagnostics().skips, 1, 'a collapsed canvas');
+        assert.equal(canvas.height, 200, 'keeps the buffer it had');
+
+        layout(300, 200);
+        const context = mock.method(device, 'ensureContext', () => false);
+        assert.equal(h.renderer.renderWithResult(), false);
+        assert.equal(h.renderer.getDiagnostics().skips, 2, 'a context that is not ready');
+        assert.equal(h.stats.submissions, 1);
+        context.mock.restore();
+        h.render({ maxPixelRatio: 0.5 });
+        assert.equal(h.stats.submissions, 2);
+        assert.deepEqual([canvas.width, canvas.height, h.renderer['pixelRatio']], [150, 100, 0.5]);
+        h.renderer.destroy();
+    });
+
+    it('gives the overlays this frame\'s bounds and clip, and runs EDL only over points it drew', () => {
+        const h = makeHarness();
+        h.renderer.setModelBounds(UNIT_BOUNDS);
+        h.renderer.addPointClouds([{ expressId: 42, chunk: {
+            pointCount: 1, positions: new Float32Array([0, 0, 0]),
+            bbox: { min: [0, 0, 0], max: [0, 0, 0] },
+        } }]);
+        h.renderer.setEdlOptions({ enabled: true });
+        type OverlayFrame = { modelBounds: unknown; primaryPlane: { flipped: boolean } | null; clip: { sectionPlane: unknown; clipBox: unknown }; canvasWidth: number };
+        const drawn: OverlayFrame[] = [];
+        mock.method(h.renderer['overlays'], 'draw', (_pass: unknown, frame: OverlayFrame) => { drawn.push(frame); });
+        const clipBox = { enabled: true, min: [-1, -1, -1] as [number, number, number], max: [1, 1, 1] as [number, number, number] };
+
+        h.render({ sectionPlane: { axis: 'down', position: 50, enabled: true, flipped: true }, clipBox, hiddenIds: new Set([42]) });
+        assert.equal(h.renderer['postPasses'], null, 'an empty frame builds no post passes');
+        assert.deepEqual(drawn[0].modelBounds, h.renderer.getModelBounds());
+        assert.equal(drawn[0].primaryPlane?.flipped, true);
+        assert.ok(drawn[0].clip.sectionPlane);
+        assert.deepEqual(drawn[0].clip.clipBox, clipBox);
+        assert.equal(drawn[0].canvasWidth, 256);
+
+        h.render();
+        const chain = h.renderer['postPasses'];
+        assert.ok(chain, 'drawn points are enough to build them');
+        const posted: { edl: unknown; outlineTheme?: unknown }[] = [];
+        mock.method(chain, 'encode', (frame: { edl: unknown; outlineTheme?: unknown }) => { posted.push(frame); });
+        h.render();
+        h.render({ hiddenIds: new Set([42]) });
+        assert.deepEqual(posted.map((frame) => frame.edl), [h.renderer['edlOptions'], null]);
+        assert.equal(posted[0].outlineTheme, h.renderer['overlayTheme']);
+        assert.deepEqual([drawn[1].primaryPlane, drawn[1].clip.sectionPlane, drawn[1].clip.clipBox], [null, null, null]);
+        h.renderer.destroy();
+    });
+
+    it('keeps the sky pass, and gives the resolve and the outline what the frame drew', () => {
+        const h = makeHarness();
+        seedBatches(h);
+        const environment = { skyEnabled: true };
+        h.render({ environment });
+        const sky = h.renderer['skyPass'];
+        assert.ok(sky);
+        const resolved: unknown[][] = [];
+        (h.renderer as unknown as Record<string, unknown>).rasterResolve = {
+            jitter: () => [0, 0], sceneView: () => ({}), clearColor: (colour: unknown) => colour, submitted: () => false, destroy() {},
+            encodeTemporal: (...args: unknown[]) => { resolved.push(args); return undefined; }, encode() {},
+        };
+        const posted: { selectionOutline: { selected: Mesh[] } }[] = [];
+        mock.method(h.renderer['postPasses']!, 'encode', (frame: { selectionOutline: { selected: Mesh[] } }) => { posted.push(frame); });
+        const before = h.renderer['_visibilityVersion'];
+        h.render({ environment, selectedId: 1, hiddenIds: new Set([3]) });
+        assert.equal(h.renderer['skyPass'], sky, 'built once');
+        assert.equal(posted[0].selectionOutline.selected.length, 1);
+        const [, , , samples, visibilityVersion, , , options, drawnEnvironment] = resolved[0];
+        assert.deepEqual([samples, visibilityVersion], [1, before + 1]);
+        assert.equal((options as RenderOptions).selectedId, 1);
+        assert.equal((drawnEnvironment as { skyEnabled: boolean }).skyEnabled, true);
+        h.renderer.destroy();
+    });
+
+    it('describes the captured frame in a diagnostic capture', async () => {
+        const h = makeHarness();
+        withMsaa(h);
+        seedBatches(h);
+        const pending = h.renderer.captureColorFrame(true);
+        h.render();
+        const metadata = (await pending)?.metadata as { sampleCount: number; useMSAA: boolean; gaussianPass: boolean; viewport: number[]; passes: unknown[]; postpass: { edl: unknown } } | undefined;
+        assert.ok(metadata);
+        assert.deepEqual([metadata.sampleCount, metadata.useMSAA, metadata.gaussianPass], [4, true, false]);
+        assert.deepEqual(metadata.viewport, [0, 0, 256, 256]);
+        assert.ok(metadata.passes.length > 0, 'the pass trace recorded before it is kept');
+        assert.deepEqual(metadata.postpass.edl, h.renderer['edlOptions']);
+        h.renderer.destroy();
     });
 });
 

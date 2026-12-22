@@ -5,8 +5,9 @@
 use super::super::frame_parts::mesh_bounds;
 use super::super::rtc_offset::raw_coordinate::{is_raw_face_set, rtc_rebase_benefits};
 use super::super::GeometryRouter;
+use crate::processors::{swept_frame::is_survey_coordinate, swept_vertex::is_boolean};
 use crate::Mesh;
-use ifc_lite_core::{DecodedEntity, EntityDecoder};
+use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcType};
 
 /// The nearest f32 that does not shrink the interval: rounds a minimum down
 /// and a maximum up, so an f32 box always encloses the f64 geometry.
@@ -57,6 +58,22 @@ fn publish_object_frame_bounds(
         }
     }
     mesh.local_bounds = Some(bounds);
+}
+
+/// Whether an item's vertices are computed, not listed: the swept solids and
+/// CSG primitives [`crate::processors::swept_vertex::first_vertex`] reads, and
+/// booleans.
+fn is_computed_solid(kind: &IfcType) -> bool {
+    is_boolean(kind)
+        || matches!(
+            kind,
+            IfcType::IfcExtrudedAreaSolid
+                | IfcType::IfcExtrudedAreaSolidTapered
+                | IfcType::IfcRevolvedAreaSolid
+                | IfcType::IfcSweptDiskSolid
+                | IfcType::IfcBlock
+                | IfcType::IfcSphere
+        )
 }
 
 fn is_finite3(point: (f64, f64, f64)) -> bool {
@@ -113,6 +130,10 @@ impl GeometryRouter {
     /// MappingTarget that moves or turns the source leaves it far from the
     /// item's raw coordinates. The anchor depends on the item alone, so the
     /// source meshes the same for every occurrence (#12201 follow-up).
+    ///
+    /// A computed solid still at survey coordinates after the model RTC takes
+    /// its own anchor in every mode: the native frame is that of a moved
+    /// `IfcSite`, if only by a height, wherever the solids on it lie.
     pub(crate) fn raw_item_rebase(
         &self,
         item: &DecodedEntity,
@@ -148,7 +169,8 @@ impl GeometryRouter {
         let shifted = (point.0 - offset_meters.0, point.1 - offset_meters.1, point.2 - offset_meters.2);
         let rtc_benefits = rtc_rebase_benefits(point, shifted);
         // An item the model RTC already brings near keeps that rebase.
-        if anchored_rule && crate::coord_is_large(point) && crate::coord_is_large(shifted) {
+        let far_solid = is_survey_coordinate(shifted) && is_computed_solid(&item.ifc_type);
+        if (anchored_rule || far_solid) && crate::coord_is_large(point) && crate::coord_is_large(shifted) {
             if let Some(anchor) = referenced_centre
                 .or_else(|| self.representation_item_anchor_meters(item, decoder))
                 .filter(|anchor| is_finite3(*anchor))

@@ -217,7 +217,10 @@ centre of a raw face set. The model RTC is used when the original probe is large
 reduces its largest absolute component. That rebase marks the mesh `rtc_applied`. With the local
 frame on, an item whose probe is large both before and after the model RTC is
 instead rebased by its own metre-rounded anchor, carried in the mesh's f64
-`origin` (#10835).
+`origin` (#10835). A swept solid, CSG primitive or boolean that is still more
+than 10 km out after the model RTC takes that anchor with the local frame off
+too: the native frame of a moved `IfcSite` does not bring near a solid whose own
+`Position` or profile holds survey coordinates.
 `finish_item_mesh` validates indices, scales to metres and publishes
 object-frame `local_bounds`, reconstructed in f64 and rounded outward to f32.
 The processor's `rtc_applied` flag prevents final placement subtracting twice.

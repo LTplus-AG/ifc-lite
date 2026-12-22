@@ -248,7 +248,8 @@ export function GeoreferencingPanel({ georef, modelId, enableEditing, schemaVers
       { field: 'orthogonalHeight', value: mergedConversion?.orthogonalHeight ?? 0, oldValue: mergedConversion?.orthogonalHeight },
       { field: 'xAxisAbscissa', value: mergedConversion?.xAxisAbscissa ?? 1, oldValue: mergedConversion?.xAxisAbscissa },
       { field: 'xAxisOrdinate', value: mergedConversion?.xAxisOrdinate ?? 0, oldValue: mergedConversion?.xAxisOrdinate },
-      { field: 'scale', value: mergedConversion?.scale ?? 1, oldValue: mergedConversion?.scale },
+      // Unset, the store writes the Scale that bridges the project and map units (georefCompletion).
+      ...(mergedConversion?.scale === undefined ? [] : [{ field: 'scale', value: mergedConversion.scale, oldValue: mergedConversion.scale }]),
     ], batch);
     setConversionOpen(true);
     requestAlignmentReload();

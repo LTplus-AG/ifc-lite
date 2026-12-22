@@ -29,6 +29,8 @@ export interface SceneCompactHost {
   finalizeInProgress: boolean;
   nextBatchId: number;
   streamingFragments: readonly BatchedMesh[];
+  /** Triangle indices a stream may still draw as fragments; past it a mesh waits for the finalize (`Scene.limitStreamingFragments`). */
+  streamingFragmentIndexBudget: number;
   streamedBucketKeys: ReadonlySet<string>;
   meshQueue: MeshData[];
   meshDataMap: Map<number, MeshData[]>;

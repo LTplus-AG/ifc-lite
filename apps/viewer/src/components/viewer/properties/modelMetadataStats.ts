@@ -22,7 +22,7 @@ import type { GeometryResult } from '@ifc-lite/geometry';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { countEffectiveEntityTypes } from '@ifc-lite/data';
 import { collectEffectivePhysicalEntityIds } from '@/lib/physical-objects';
-import { collectMeshedIds, countShapedObjects } from '@/lib/object-count';
+import { countShapedObjects, sharedMeshedIds } from '@/lib/object-count';
 import { ownedAggregationRelationships } from '@/utils/entity-ownership';
 
 export interface ModelStats {
@@ -57,7 +57,7 @@ export function computeModelStats(
   }
   const storeys = countEffectiveEntityTypes(dataStore, geometry.mutationView).get('IFCBUILDINGSTOREY') ?? 0;
   const meshedIds = new Set<number>();
-  for (const globalId of collectMeshedIds(geometryResult)) {
+  for (const globalId of geometryResult ? sharedMeshedIds(geometryResult) : []) {
     const localId = geometry.toLocalId(globalId);
     if (localId !== undefined) meshedIds.add(localId);
   }

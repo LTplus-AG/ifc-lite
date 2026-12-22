@@ -29,6 +29,26 @@ export type FinalizeScene = Pick<Scene,
   | 'limitStreamingFragments'
 >;
 
+/** Finalizes under way per scene. */
+const underWay = new WeakMap<object, number>();
+
+/**
+ * Raise `scene.finalizeInProgress`; the returned function takes this claim back, once. Two finalizes can overlap
+ * (a second model ends while the first still settles), and the flag stays up until the last one ends.
+ */
+export function claimFinalize(scene: Pick<Scene, 'finalizeInProgress'>): () => void {
+  underWay.set(scene, (underWay.get(scene) ?? 0) + 1);
+  scene.finalizeInProgress = true;
+  let held = true;
+  return () => {
+    if (!held) return;
+    held = false;
+    const left = underWay.get(scene)! - 1;
+    underWay.set(scene, left);
+    scene.finalizeInProgress = left > 0;
+  };
+}
+
 function regroupStreamed(scene: FinalizeScene): FinalizeRegroup {
   return regroupStreamedBuckets<PrecisionBucket>({
     buckets: scene.buckets,
@@ -116,17 +136,43 @@ export function finalizeStreamingAsync(
     trace?.end(span);
     return Promise.resolve();
   }
-  scene.compact?.settle(device, pipeline); if (!scene.snapshots.hydrating && scene.compact && !scene.compact.unsettled && (scene.compact.took || scene.compact.size > 0)) scene.snapshots.clearAdoptedCompactBatches();
+  const settleStart = performance.now();
+  const claimed = scene.snapshots.armedCapture; // the capture armed before this finalize, if any
+  const compact = scene.compact;
+  compact?.settle(device, pipeline, true); if (!scene.snapshots.hydrating && compact && !compact.unsettled && (compact.took || compact.size > 0)) scene.snapshots.clearAdoptedCompactBatches();
   scene.instancePool.trim();
-  // A compact load with no stream (all on pages, queued, or moved to buckets by the settle): no rebuild, but its armed capture ends here (`not-exact`).
-  if (!scene.hasStreamingFragments()) { freeCodec(); if (scene.compact?.took) scene.snapshots.completeCapture(scene.snapshots.beginFinalize(0), trace, span); trace?.end(span); return Promise.resolve(); }
+  const rebuild = (sliceStart: number) => rebuildStreamed(scene, device, pipeline, freeCodec, budgetMs, trace, span, claimed, sliceStart);
+  if (!compact?.moving) return rebuild(settleStart);
+
+  // The settle's moves to buckets come first, a slice per task: the re-group below reads the buckets they
+  // fill. Until then the pages and fragments draw every mesh, and nothing has been detached: there is
+  // nothing to roll back, and the moves contain their own failures.
+  const release = claimFinalize(scene);
+  const moveSlice = (sliceStart: number): Promise<void> => {
+    const left = budgetMs - (performance.now() - sliceStart);
+    if ((left > 0 || budgetMs <= 0) && compact.stepMoves(left)) {
+      release(); // the rebuild claims it again, in this task
+      return rebuild(sliceStart);
+    }
+    return yieldToTask().then(() => moveSlice(performance.now()));
+  };
+  return moveSlice(settleStart);
+}
+
+/** Re-group the streamed meshes and rebuild their buckets, time-sliced; the first slice began at `firstSliceStart`. */
+function rebuildStreamed(
+  scene: FinalizeScene, device: GPUDevice, pipeline: RenderPipeline, freeCodec: () => void,
+  budgetMs: number, trace: LoadTrace | undefined, span: number, claimed: object | null, firstSliceStart: number,
+): Promise<void> {
+  // A compact load with no stream (all on pages or queued): no rebuild, but its armed capture ends here (`not-exact`).
+  if (!scene.hasStreamingFragments()) { freeCodec(); if (scene.compact?.took) scene.snapshots.completeCapture(claimed, trace, span); trace?.end(span); return Promise.resolve(); }
   // Mark the rebuild as in-flight: the preamble empties streamingFragments
   // synchronously, so settle-sensitive consumers need this flag until the
   // time-sliced rebuild swaps the new batch array in.
-  scene.finalizeInProgress = true;
+  const release = claimFinalize(scene);
 
   const oldFragments = scene.streamingFragments;
-  const claimed = scene.snapshots.beginFinalize(oldFragments.length); // the capture armed before this finalize, if any
+  perfTally('render.finalize', oldFragments.length, 'fragments'); // #6957
   const assembling = scene.streamWork.beginFinalize(oldFragments); // retired by this finalize's own end
   const oldBatches = scene.batchedMeshes;
   const fragmentSet = new Set(oldFragments);
@@ -140,8 +186,8 @@ export function finalizeStreamingAsync(
   // each chunked continuation — must therefore run under its own try/catch
   // that explicitly calls `reject`, mirroring finalizeStreamingInner's
   // try/finally contract: restore oldFragments/oldBatches and the bucket
-  // map, free only what this attempt created, and always clear
-  // finalizeInProgress.
+  // map, free only what this attempt created, and always release
+  // its claim on finalizeInProgress.
   return new Promise<void>((resolve, reject) => {
     // Every batch this attempt creates, paired with the bucket that now owns
     // it and the value it displaced. processChunk publishes each batch into
@@ -176,13 +222,13 @@ export function finalizeStreamingAsync(
       regroup?.rollback();
       scene.streamingFragments = [...oldFragments, ...scene.streamingFragments]; // + any streamed in meanwhile
       scene.batchedMeshes = oldBatches;
-      scene.finalizeInProgress = false;
+      release();
       scene.streamWork.endFinalize(assembling); freeCodec();
     }
 
     function processChunk(): void {
       try {
-        const chunkStart = performance.now();
+        const chunkStart = chunks === 0 ? firstSliceStart : performance.now();
         chunks++;
         while (keyIdx < pendingKeys.length) {
           const key = pendingKeys[keyIdx++];
@@ -227,7 +273,7 @@ export function finalizeStreamingAsync(
         retireFinalizedBatches(scene, retired); scene.bumpPickGeometryRevision();
         scene.fragmentPieces.retainOnly(scene.batchedMeshes); // a batch built here may already have a record
         perfCount('render.finalize.batches', createdOwned.length);
-        scene.finalizeInProgress = false;
+        release();
         scene.limitStreamingFragments(Number.POSITIVE_INFINITY);
         scene.streamWork.endFinalize(assembling); freeCodec();
         scene.snapshots.completeCapture(claimed, trace, span);
@@ -256,7 +302,12 @@ export function finalizeStreamingAsync(
     }
 
     // --- Async: rebuild batches in time-sliced chunks ---
-    // Start first chunk immediately (no setTimeout delay)
-    processChunk();
+    // Settling compact pages and regrouping can consume the entire first
+    // slice. Yield only once ownership and rollback are established. Zero
+    // retains the one-bucket-per-turn contract, including the first turn.
+    if (budgetMs > 0 && performance.now() - firstSliceStart >= budgetMs) {
+      chunks++;
+      void yieldToTask().then(processChunk).catch(reject);
+    } else processChunk();
   });
 }

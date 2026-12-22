@@ -56,4 +56,6 @@ export interface PackedOnDemandMaps {
 export type WorkerStorePayload = Omit<DataStoreTransport, 'entityIndex'> & {
   entityIndex: DataStoreTransport['entityIndex'] | PackedIndex | ColumnsByTypeIndex | IndexReference;
   packedOnDemand?: PackedOnDemandMaps;
+  /** The host did not opt in to lazy views: build a plain `Map` from each packed on-demand map. */
+  plainOnDemand?: true;
 };

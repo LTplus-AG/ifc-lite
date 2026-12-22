@@ -11,6 +11,7 @@ import type { StringTable } from './string-table.js';
 import { IfcTypeEnum, EntityFlags, IfcTypeEnumFromString, IfcTypeEnumToString } from './types.js';
 import { IFC_ENTITY_NAMES } from './ifc-entity-names.js';
 import { exactNameOfRow } from './exact-type-name.js';
+import { idRowLookup } from './id-row-lookup.js';
 
 /** Convert UPPERCASE IFC type name to PascalCase using the generated schema name map */
 function normalizeIfcUpperCase(upper: string): string {
@@ -238,7 +239,7 @@ export function entityTableFromColumns(columns: EntityTableColumns, strings: Str
   };
   let idsSorted = true;
   for (let i = 1; i < count; i++) { if (expressId[i] <= expressId[i - 1]) { idsSorted = false; break; } }
-  let idToIndex: Map<number, number> | null = null;
+  let rowOfId: ((id: number) => number) | null = null;
   const indexOfId = (id: number): number => {
     if (idsSorted) {
       let lo = 0, hi = count - 1;
@@ -250,8 +251,7 @@ export function entityTableFromColumns(columns: EntityTableColumns, strings: Str
       }
       return -1;
     }
-    if (!idToIndex) { idToIndex = new Map(); for (let i = 0; i < count; i++) idToIndex.set(expressId[i], i); }
-    return idToIndex.get(id) ?? -1;
+    return (rowOfId ??= idRowLookup(expressId, count))(id);
   };
   const typeOverrides = new Map<number, string>();
   let typeRevision = 0;

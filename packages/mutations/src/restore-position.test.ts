@@ -6,6 +6,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { MutablePropertyView } from './mutable-property-view.js';
 import { recordCompoundMutation, undoRecordedMutationOperations } from './compound-recording.js';
+import { EntityOrder } from './entity-order.js';
 import { restoreOverlay, snapshotOverlay } from './overlay-snapshot.js';
 
 const WALL = 'IfcWall', STOREY = 900;
@@ -165,6 +166,42 @@ describe('restoring inside a transaction (#14449)', () => {
     expectOrder(view, range(7));
   });
 
+  it('returns a record the draft created and deleted before its own later records', () => {
+    // The record before it is the last one the base still has, also in a draft of a draft.
+    for (const nested of [false, true]) for (const gone of [[], [4], [4, 3], [3, 4], [1, 2, 3, 4]]) {
+      const view = session(4);
+      const edit = (draft: MutablePropertyView) => {
+        for (const id of gone) draft.deleteEntity(id);
+        const first = draft.createEntity(WALL, ['first', `#${STOREY}`]);
+        const second = draft.createEntity(WALL, ['second', `#${STOREY}`]);
+        const row = structuredClone(first);
+        draft.deleteEntity(first.expressId);
+        draft.restoreNewEntity(row);
+        expectOrder(draft, [...range(4).filter(id => !gone.includes(id)), first.expressId, second.expressId]);
+      };
+      view.runAtomic(draft => { if (nested) draft.runAtomic(edit); else edit(draft); });
+      expectOrder(view, [...range(4).filter(id => !gone.includes(id)), 5, 6]);
+    }
+  });
+
+  it('a draft in a draft finds the records the outer draft added and deleted', () => {
+    const view = session(3);
+    view.runAtomic(outer => {
+      const kept = outer.createEntity(WALL, ['kept', `#${STOREY}`]).expressId;
+      const dropped = outer.createEntity(WALL, ['dropped', `#${STOREY}`]).expressId;
+      outer.deleteEntity(dropped);
+      outer.runAtomic(draft => {
+        const rows = [draft.createEntity(WALL, ['a', `#${STOREY}`]), draft.createEntity(WALL, ['b', `#${STOREY}`])];
+        const [a, b] = rows.map(row => structuredClone(row));
+        draft.deleteEntity(a.expressId);
+        draft.deleteEntity(kept);
+        draft.restoreNewEntity(a);
+        expectOrder(draft, [1, 2, 3, a.expressId, b.expressId]);
+      });
+    });
+    expectOrder(view, [1, 2, 3, 6, 7]);
+  });
+
   it('publishes the draft order when a record is deleted and restored next to one restored earlier', () => {
     const view = session(2);
     const [first, second] = view.getNewEntities().map(row => structuredClone(row));
@@ -236,4 +273,20 @@ it('undoing many deletes does not visit all added records per restored record (#
   // per record would be at least total * count = 1,600,000 calls.
   expect(calls).toBeLessThan(total * 40);
   expectOrder(view, range(total));
+});
+
+it('deleting a record that the same transaction created does not visit the other added records (#14449)', () => {
+  const view = session(4000), transactions = 50, links = vi.spyOn(EntityOrder.prototype, 'append');
+  let calls: number;
+  try {
+    for (let i = 0; i < transactions; i++) view.runAtomic(draft => {
+      const { expressId } = draft.createEntity(WALL, ['temporary', `#${STOREY}`]);
+      draft.createEntity(WALL, ['kept', `#${STOREY}`]);
+      draft.deleteEntity(expressId);
+    });
+    calls = links.mock.calls.length;
+  } finally { links.mockRestore(); }
+  // Building the full order in each transaction links at least 200,000 records.
+  expect(calls).toBeLessThan(transactions * 20);
+  expect(view.getNewEntities()).toHaveLength(4000 + transactions);
 });

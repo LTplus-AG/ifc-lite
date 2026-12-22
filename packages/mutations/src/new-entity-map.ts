@@ -181,6 +181,8 @@ export class NewEntityMap extends Map<number, NewEntity> {
   creationOrderEnd(): number { this.settle(); return this.order?.end ?? 0; }
   positionOf(id: number): number { this.settle(); return this.order?.positionOf(id) ?? Infinity; }
   neighboursOf(id: number): EntityNeighbours | undefined { return this.order?.neighboursOf(id); }
+  /** The last record in creation order; null when there is none. */
+  lastId(): number | null { return this.order?.last ?? null; }
 
   /** Put a restored record back between its former neighbours. The other
    * records are visited once, by the next ordered read, however many records

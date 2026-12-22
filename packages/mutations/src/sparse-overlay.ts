@@ -50,6 +50,11 @@ function sparseMap<K, V, T extends Map<K, V>>(base: T): { value: T; changes(): C
   const ordering = (): Map<number, number> | undefined => !moved ? undefined
     : ranks ??= new Map(order!.ids().map((id, i) => [id, i]));
   const gone = new Map<number, EntityNeighbours>();
+  // Order of the draft's own records only, built by the first delete of one.
+  let own: EntityOrder | undefined;
+  // Last live record of the base. Records only leave the base part of a draft,
+  // so this moves towards the front and skips each deleted record once.
+  let baseEnd: number | null | undefined;
   const positionOf = (id: number): number => ordering()?.get(id) ?? (base instanceof NewEntityMap
     ? inserted.has(id as K) ? base.creationOrderEnd() + localEntities!.positionOf(id) : base.positionOf(id) : Infinity);
   let size = base.size;
@@ -79,16 +84,22 @@ function sparseMap<K, V, T extends Map<K, V>>(base: T): { value: T; changes(): C
   const completeOrder = () => order ??= EntityOrder.from(keys() as Iterable<number>);
   // Without an order of its own the draft follows the links of its base. Each
   // deleted record keeps its live neighbours, so a run of them is one step.
+  const live = (at: number | null, side: keyof EntityNeighbours): number | null => {
+    while (at !== null && removed.has(at as K)) at = (gone.get(at) ?? baseEntities!.neighboursOf(at))?.[side] ?? null;
+    return at;
+  };
+  const ownOrder = () => own ??= EntityOrder.from(inserted as Iterable<number>);
+  const lastOfBase = () => baseEnd = live(baseEnd === undefined ? baseEntities!.lastId() : baseEnd, 'previous');
+  const lastId = (): number | null => order ? order.last : inserted.size ? ownOrder().last : lastOfBase();
   const neighboursOf = (id: number): EntityNeighbours | undefined => {
-    if (order || inserted.has(id as K)) return completeOrder().neighboursOf(id);
+    if (order) return order.neighboursOf(id);
+    if (inserted.has(id as K)) {
+      const links = ownOrder().neighboursOf(id)!;
+      return links.previous !== null ? links : { previous: lastOfBase(), next: links.next };
+    }
     const links = baseEntities?.neighboursOf(id);
     if (!links) return undefined;
-    const live = (side: keyof EntityNeighbours): number | null => {
-      let at = links[side];
-      while (at !== null && removed.has(at as K)) at = (gone.get(at) ?? baseEntities!.neighboursOf(at))?.[side] ?? null;
-      return at;
-    };
-    return { previous: live('previous'), next: live('next') ?? (inserted.values().next().value as number | undefined) ?? null };
+    return { previous: live(links.previous, 'previous'), next: live(links.next, 'next') ?? (inserted.values().next().value as number | undefined) ?? null };
   };
   // Read-only borrowers see an unmodified row in place. They never receive a
   // mutable alias (borrows are frozen copies), so the row needs no private copy
@@ -122,6 +133,7 @@ function sparseMap<K, V, T extends Map<K, V>>(base: T): { value: T; changes(): C
       if (before.size) restoreOrder(restoreEntityOrder(keys() as Iterable<number>, before));
     };
     if (name === 'neighboursOf' && localEntities) return neighboursOf;
+    if (name === 'lastId' && localEntities) return lastId;
     if (name === 'place' && localEntities) return (id: number, former: EntityNeighbours) => {
       completeOrder().place(id, former);
       // Publishing re-inserts a row that was deleted and restored here, so it
@@ -145,7 +157,7 @@ function sparseMap<K, V, T extends Map<K, V>>(base: T): { value: T; changes(): C
     if (name === 'has') return has;
     if (name === 'set') return (key: K, next: V) => {
       if (!has(key)) {
-        size++; keyOrder?.append(key); inserted.add(key); order?.append(key as number);
+        size++; keyOrder?.append(key); inserted.add(key); order?.append(key as number); own?.append(key as number);
         if (ranks?.has(key as number)) ranks = undefined;
       }
       reads.set(key, next); localEntities?.set(key as number, next as NewEntity); return value;
@@ -155,9 +167,10 @@ function sparseMap<K, V, T extends Map<K, V>>(base: T): { value: T; changes(): C
       keyOrder?.remove(key, rawKeys);
       if (order) order.remove(key as number);
       else if (baseEntities && !inserted.has(key)) gone.set(key as number, neighboursOf(key as number)!);
+      own?.remove(key as number);
       size--; inserted.delete(key); removed.add(key); reads.delete(key); localEntities?.delete(key as number); return true;
     };
-    if (name === 'clear') return () => { for (const key of keys()) removed.add(key); keyOrder = undefined; order = ranks = undefined; moved = false; inserted.clear(); reads.clear(); localEntities?.clear(); size = 0; };
+    if (name === 'clear') return () => { for (const key of keys()) removed.add(key); keyOrder = undefined; order = own = ranks = undefined; moved = false; inserted.clear(); reads.clear(); localEntities?.clear(); size = 0; };
     if (name === 'keys') return keys;
     if (name === 'values') return values;
     if (name === 'entries' || name === Symbol.iterator) return entries;

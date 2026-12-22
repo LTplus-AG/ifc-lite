@@ -33,6 +33,8 @@ export class EntityOrder {
     this.links.delete(id);
   }
 
+  get last(): number | null { return this.tail; }
+
   positionOf(id: number): number { return this.links.get(id)?.position ?? Infinity; }
 
   neighboursOf(id: number): EntityNeighbours | undefined {

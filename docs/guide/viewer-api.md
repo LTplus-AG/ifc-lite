@@ -223,6 +223,8 @@ ifc-lite analyze model.ifc --viewer 3456 \
 | `--json` | Machine-readable output |
 | `--out <file>` | Write the results as JSON to a file |
 
+If the viewer cannot be reached or refuses a command, `analyze` prints the error to stderr, stops sending commands and exits with code 1. The matches are still reported.
+
 ### Rules File
 
 Run multiple analysis rules in one pass using a JSON file:

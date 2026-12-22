@@ -11,7 +11,7 @@ import { parsePropertyValue, type PropertySet, type QuantitySet } from './encodi
 export function propertyDisplayValue(property: PropertySet['properties'][number], units: ProjectUnits, overrides: Record<string, string>, projectUnitsAvailable = true, locale = 'en') {
   // The parser reads IfcLogical `.U.` as a Logical-typed null; print the stated answer, not the empty dash (#12556).
   const parsed = parsePropertyValue(property.value === null && property.type === PropertyValueType.Logical ? '.U.' : property.value);
-  const display = resolveMeasureDisplay(property.value, property.dataType, units, overrides, projectUnitsAvailable);
+  const display = resolveMeasureDisplay(property.value, property.dataType, units, overrides, projectUnitsAvailable, property.unit);
   // A number with a unit prints by the one measure rule whether or not it was converted (#9950); text,
   // booleans and unit-less numbers keep their parsed display.
   const measured = display.converted ?? (display.unit && typeof property.value === 'number' && Number.isFinite(property.value) ? property.value : null);

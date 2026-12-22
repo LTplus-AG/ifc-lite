@@ -6,6 +6,7 @@ import type { CoordinateInfo, GeometryResult } from '@ifc-lite/geometry';
 import { totalYupOffset } from '@ifc-lite/geometry/world-frame';
 import { toast } from '../../components/ui/toast.js';
 import { resolve } from '../../i18n/registry.js';
+import { getGlobalRenderer, isGlobalRendererConfigured, subscribeGlobalRenderer } from '../../lib/renderer-ref.js';
 import { UnboundedPreAdmissionError, UnboundedSessionCoordinator } from '../../lib/unbounded/unbounded-coordinator.js';
 import { useViewerStore } from '../../store/index.js';
 import { waitRendererReady } from '../sceneSnapshotLoad.js';
@@ -75,8 +76,24 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' |
   let published = false;
   let warned = false;
   const owns = () => useViewerStore.getState().models.get(modelId)?.isUnboundedStreaming === true;
-  const session = new UnboundedSessionCoordinator(file, renderer, (sessionSignal) =>
-    waitRendererReady(() => sessionSignal.aborted || (!published && (!isCurrent() || signal.aborted)), RENDERER_START_MS),
+  const session = new UnboundedSessionCoordinator(
+    file,
+    renderer,
+    (sessionSignal) => waitRendererReady(() => sessionSignal.aborted || (!published && (!isCurrent() || signal.aborted)), RENDERER_START_MS),
+    (onRendererChanged) => {
+      const read = () => {
+        const current = getGlobalRenderer();
+        return current && current.getGPUDevice() && current.getPipeline() && isGlobalRendererConfigured(current) ? current : null;
+      };
+      const unsub = subscribeGlobalRenderer(() => onRendererChanged(read()));
+      try {
+        onRendererChanged(read());
+      } catch (error) {
+        unsub();
+        throw error;
+      }
+      return unsub;
+    },
   );
   const dispose = () => {
     unsubscribe?.();

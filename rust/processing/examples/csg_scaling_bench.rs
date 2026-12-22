@@ -41,7 +41,7 @@ use std::time::Instant;
 #[path = "csg_scaling_bench/sweep.rs"]
 mod sweep;
 
-use sweep::{iterations, speedup};
+use sweep::{fixture_arg, iterations, speedup};
 
 /// Replay ONE captured job through the production CSG path. Returns the output
 /// triangle-index count — a deterministic fingerprint of the work performed.
@@ -63,8 +63,14 @@ fn run_pool(jobs: &[CapturedCsgJob], threads: usize) -> (u128, usize) {
 }
 
 fn main() -> ExitCode {
-    let fixture = std::env::args()
-        .nth(1)
+    let fixture = match fixture_arg(std::env::args().skip(1)) {
+        Ok(fixture) => fixture,
+        Err(message) => {
+            eprintln!("{message}");
+            return ExitCode::from(2);
+        }
+    };
+    let fixture = fixture
         .or_else(|| std::env::var("CSG_BENCH_FIXTURE").ok())
         .unwrap_or_else(|| "tests/models/ara3d/C20-Institute-Var-2.ifc".to_string());
     let iters = match iterations(std::env::var("CSG_BENCH_ITERS").ok().as_deref()) {

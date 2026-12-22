@@ -27,17 +27,17 @@ type Settings = Required<Omit<ReadRhino3dmOptions, 'locateFile' | 'onProgress'>>
 
 /** Read every object once, releasing each wrapper before the next. Objects that draw nothing are dropped. */
 function readObjects(api: ReadApi, file: RFile, tables: DocumentTables, opts: Settings, report: Report): Map<string, ObjectRow> {
-  const rows = new Map<string, ObjectRow>(), table = file.objects();
+  const rows = new Map<string, ObjectRow>(), table = file.objects;
   const context = { api, scale: tables.document.metersPerUnit, subdLevel: opts.subdLevel, report };
   try {
     const total = table.count, step = Math.max(1, Math.floor(total / 100));
     opts.onProgress?.(0, total);
-    for (let i = 0; i < total; i++) {
-      const object = table.get(i);
+    let i = 0;
+    for (const object of table) {
       let attributes, geometry;
       try {
-        attributes = object?.attributes(); geometry = object?.geometry();
-        const type = geometry?.constructor.name ?? 'Object';
+        attributes = object?.attributes; geometry = object?.geometry;
+        const type = geometry instanceof api.InstanceReferenceGeometry ? 'InstanceReference' : geometry?.constructor.name ?? 'Object';
         // The binding answers null for an object it cannot wrap; count it rather than fail the file.
         if (!attributes || !geometry) report.skip(`${type}:unreadable`);
         const part = attributes && geometry ? extractGeometry(geometry, type, context) : null;
@@ -47,18 +47,19 @@ function readObjects(api: ReadApi, file: RFile, tables: DocumentTables, opts: Se
           const look = readLook(api, attributes, layer), appearance = resolveAppearance(look, tables, null);
           const hiddenByObject = !attributes.visible || attributes.mode.value === api.ObjectMode.Hidden.value;
           const hiddenByLayer = tables.layers[layer].hidden;
-          rows.set(attributes.id, {
-            id: attributes.id, name: attributes.name, type, layer, layerPath: tables.layers[layer].fullPath,
+          rows.set(attributes.objectId, {
+            id: attributes.objectId, name: attributes.name, type, layer, layerPath: tables.layers[layer].fullPath,
             hidden: hiddenByObject || hiddenByLayer, hiddenByObject, hiddenByLayer,
             // No value here is ever empty: openNURBS removes a key whose value is set to the empty
             // string, so every reader of this user text sees a key as stated or absent, never blank.
-            groups: attributes.getGroupList(), userStrings: attributes.getUserStrings(),
+            groups: attributes.getGroupList() ?? [], userStrings: attributes.getUserStrings(),
             material: tables.materials[appearance.material]?.name ?? '',
             member: attributes.isInstanceDefinitionObject, look, appearance, part,
           });
         }
       } finally { dispose(geometry); dispose(attributes); dispose(object); }
-      if ((i + 1) % step === 0 || i + 1 === total) opts.onProgress?.(i + 1, total);
+      i++;
+      if (i % step === 0 || i === total) opts.onProgress?.(i, total);
     }
   } finally { dispose(table); }
   return rows;
@@ -70,7 +71,7 @@ function readBlocks(api: ReadApi, file: RFile, rows: Map<string, ObjectRow>, tab
   const claimed = new Set<string>();
   // `fades` once for the file, not once per definition: it depends on the instances, not the members.
   const context: BlockContext = { tables, fades: inheritableFade(rows.values(), tables), report };
-  const blocks = new Map(tableRows(file.instanceDefinitions(), (definition): [string, Block] => {
+  const blocks = new Map(tableRows(file.instanceDefinitions, (definition): [string, Block] => {
     const ids = definition.getObjectIds();
     for (const id of ids) claimed.add(id);
     const members = ids.flatMap(id => rows.get(id) ?? []);

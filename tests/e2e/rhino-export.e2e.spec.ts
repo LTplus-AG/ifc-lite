@@ -45,15 +45,16 @@ interface RhinoRuntime {
 }
 interface Rhino3dmFile {
   archiveVersion: number;
-  settings(): { modelUnitSystem: unknown };
-  layers(): { count: number; get(i: number): { fullPath: string } };
-  objects(): { count: number; get(i: number): Rhino3dmObject };
-  strings(): { count: number; get(i: number): [string, string] };
+  settings: { modelUnitSystem: unknown };
+  layers: { count: number; get(i: number): { fullPath: string } };
+  objects: Iterable<Rhino3dmObject> & { count: number };
+  strings: { count: number; getKey(i: number): string; getValue(i: number): string };
   delete(): void;
 }
+interface Point3d { X: number; Y: number; Z: number }
 interface Rhino3dmObject {
-  attributes(): { layerIndex: number; getUserString(key: string): string | null };
-  geometry(): { getBoundingBox?(accurate: boolean): { min: number[]; max: number[]; delete(): void } } & { constructor: { name: string } };
+  attributes: { layerIndex: number; getUserString(key: string): string | null };
+  geometry: { getBoundingBox?(accurate: boolean): { Min: Point3d; Max: Point3d } } & { constructor: { name: string } };
 }
 
 let runtime: Promise<RhinoRuntime> | undefined;
@@ -80,21 +81,20 @@ async function readBack(bytes: Uint8Array): Promise<ReadBack> {
   const file = rhino.File3dm.fromByteArray(bytes);
   if (!file) throw new Error('rhino3dm could not read the downloaded .3dm');
   try {
-    const layers = file.layers();
+    const layers = file.layers;
     const layerPaths = Array.from({ length: layers.count }, (_, i) => layers.get(i).fullPath);
-    const unit = file.settings().modelUnitSystem;
+    const unit = file.settings.modelUnitSystem;
     const unitSystem = Object.keys(rhino.UnitSystem).find((name) => rhino.UnitSystem[name] === unit) ?? String(unit);
-    const strings = file.strings();
-    const documentStrings = Object.fromEntries(Array.from({ length: strings.count }, (_, i) => strings.get(i)));
-    const table = file.objects();
-    const objects = Array.from({ length: table.count }, (_, i) => {
-      const obj = table.get(i);
-      const attrs = obj.attributes();
-      const geometry = obj.geometry();
+    const strings = file.strings;
+    const documentStrings = Object.fromEntries(Array.from({ length: strings.count }, (_, i) => [strings.getKey(i), strings.getValue(i)]));
+    const table = file.objects;
+    const objects = Array.from(table, obj => {
+      const attrs = obj.attributes;
+      const geometry = obj.geometry;
       let extent: number | null = null;
       if (geometry.constructor.name === 'Mesh' && geometry.getBoundingBox) {
         const box = geometry.getBoundingBox(true);
-        try { extent = Math.max(...box.max.map((v, axis) => v - box.min[axis])); } finally { box.delete(); }
+        extent = Math.max(box.Max.X - box.Min.X, box.Max.Y - box.Min.Y, box.Max.Z - box.Min.Z);
       }
       return {
         layer: layerPaths[attrs.layerIndex] ?? `#${attrs.layerIndex}`,

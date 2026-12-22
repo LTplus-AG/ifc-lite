@@ -26,7 +26,7 @@ export function buildHelp(version: string): string {
                    --coordinates local|world --layers spatial-class|class|presentation
                    --properties all|attributes|none --3dm-version 7|8
                    --no-instancing --no-spaces --no-normals --layer-slicing
-    schedule  <file.ifc> --type T --columns "H=path,..."  Tabular schedule of one class (csv/json/md/html)
+    schedule  <file.ifc> --type T --columns "H=path,..."  Tabular schedule of one class (csv/json/md/html) or IFC 4D task schedule report
               [--preset door|window|space|wall|material-takeoff]  default type+columns (flags override)
               [--where PsetName.Prop=Value] [--format csv|json|md|html]  path = attr | Pset.Prop | Qto.Qty
               [--sort "Header[:asc|desc],..."]  multi-key row sort by column HEADER (numbers numeric, nulls last)
@@ -35,10 +35,12 @@ export function buildHelp(version: string): string {
                  (without --group-by: grand total only; CSV/md label the group column, JSON marks __row)
               [--spec spec.json]  load a saved schedule definition (beats --preset; an explicit flag beats both)
               [--save spec.json]  persist this invocation's resolved definition for --spec reuse
+              tasks <file.ifc> [--json] [--format table|json|csv]  IFC 4D work schedule report (tasks, start/finish dates, dependencies, calendars)
     diagnose-geometry <file.ifc> [--json]        CSG / opening diagnostics (failures, classification)
                       [--product ID|GUID] [--type T]  Filter worst-hosts detail to one product/type
     extract-entities <file.ifc> --out F          Isolate entities into a small, viewable standalone IFC
-                      [--product ID|GUID] [--storey S] [--detect] [--view]  by GUID/type/storey or auto-triage
+                      [--product ID|GUID] [--type T] [--storey S] [--detect] [--view]  by GUID/type/storey or auto-triage
+                      Preserves attached materials, property sets, types, documents and approvals (not redaction; use anonymize)
     anonymize <file.ifc> --out F                 Export selected objects + context as an anonymized IFC
                       [--id N,...] [--guid G,...] [--type T] [--storey S]
                       [--keep-psets] [--keep-names] [--keep-other-names] [--keep-currency]
@@ -153,6 +155,9 @@ export function buildHelp(version: string): string {
     ifc-lite schedule model.ifc --preset door --format html > doors.html
     ifc-lite schedule model.ifc --preset door --save door-schedule.json
     ifc-lite schedule model.ifc --spec door-schedule.json --format json
+    ifc-lite schedule tasks model.ifc
+    ifc-lite schedule tasks model.ifc --json
+    ifc-lite schedule tasks model.ifc --format csv
     ifc-lite diagnose-geometry model.ifc --json
     ifc-lite diagnose-geometry model.ifc --type IfcWall
     ifc-lite diagnose-geometry model.ifc --product 0YvCT2_$X3_xJG3rzD8L_8
@@ -316,7 +321,7 @@ export function buildCommandHelp(version: string, command: string): string | nul
       '    One row per entity, plan footprint as WKB; EPSG CRS when IfcMapConversion resolves',
       '', '  Experimental:',
       '    --kernel exact|retained       Geometry kernel (default: exact)',
-      '    --retained-engine DIR        Staged engine; or IFCLITE_RETAINED_ENGINE (Node >=20.6)',
+      '    --retained-engine DIR        Staged engine; or IFCLITE_RETAINED_ENGINE (engine minimum 20.6, CLI requires Node >=22)',
       '    --retained-report FILE       Deterministic JSON coverage and refusals',
       '    Retained requires --format obj; fully presented products are final.',
       '    Otherwise shape-only, marked PresentationObligationsUnmet.',

@@ -190,16 +190,53 @@ export function reviewPacks(dir, binding, review, state, run = command) {
   return digest(bytes);
 }
 
-export function openReceipt(dir, binding, inputs) {
+// The failed run published all npm packages, then exactly this prefix of
+// 35.1.0. Never infer a new write set from the registry.
+export const publishedCrates = Object.freeze({
+  'ifc-lite-core': 'cadde9c45704fa1c3c5111331f8f704b50d10c28e9c9e833791146321ef460e8',
+  'ifc-lite-clash': 'd4cfc0df8e7d3f3ac7b5f9560ada298332c79112ca0491ea72be66d90469c9fd',
+  'ifc-lite-geometry': '2b115172d35c48fe5eb4619d1304d10f9c990e8f92dc0db95c50dbbc675e4d63',
+  'ifc-lite-processing': 'a1f9bcc6152c537eb638ea2288f76387bc7b61c7117155ea8e89365a246c745b',
+  'ifc-lite-landxml': 'ec026bb98c8d79c90a7b6db41a8a16981fd6c3ccc5b32c72d77e19c535d017e9',
+  'ifc-lite-export': 'c90c189ecb0dc7069943590736be2daed1c634cb4f24ec45b366cfe629c55c64',
+  'ifc-lite-ffi': '1f57b23c806faafe4138b5e07525ca1ef4a2f3a7d8ef34fb70438480cb894b4c'
+});
+export const lastCrates = Object.freeze(['ifc-lite-ifcx-kernel', 'ifc-lite-wasm', 'ifc-lite-geometry-runtime']);
+assert.deepEqual([...Object.keys(publishedCrates), ...lastCrates], train.cratesInOrder);
+const priorHash = '3dd7149e01d5dca31b57202dd604de8fa1cd404895bb8144d97e1262a88b6f65';
+
+function finalReceipt(binding, review, prior) {
+  assert.equal(binding.phase, 'continue');
+  assert.ok(prior, 'missing pinned npm evidence');
+  assert.equal(digest(JSON.stringify(prior)), priorHash, 'unexpected npm receipt');
+  return { binding, review, attempt: 1, publishedCrates, absentCrates: lastCrates, prior };
+}
+
+// Keep the signed-off npm evidence intact. The new receipt binds the
+// three remaining writes to a new reviewed controller and review run.
+export function reviewFinal(dir, binding, review) {
+  const file = join(dir, 'receipt.json');
+  const bytes = readFileSync(file);
+  assert.equal(digest(bytes), priorHash, 'unexpected npm receipt');
+  const prior = JSON.parse(bytes);
+  openReceipt(dir, prior.binding, { review_run: '50855108274', receipt: priorHash });
+  const next = JSON.stringify(finalReceipt(binding, review, prior));
+  writeFileSync(file, next);
+  return digest(next);
+}
+
+export function openReceipt(dir, binding, inputs, final = false) {
   assert.deepEqual(readdirSync(dir).sort(), ['packs', 'receipt.json']);
   assert.ok(lstatSync(join(dir, 'packs')).isDirectory());
   const file = join(dir, 'receipt.json');
   assert.ok(lstatSync(file).isFile());
   const bytes = readFileSync(file);
   assert.equal(digest(bytes), inputs.receipt, 'review receipt mismatch');
-  const receipt = JSON.parse(bytes);
-  assert.deepEqual(receipt.binding, binding);
-  assert.equal(receipt.review, inputs.review_run);
+  const parsed = JSON.parse(bytes);
+  assert.deepEqual(parsed.binding, binding);
+  assert.equal(parsed.review, inputs.review_run);
+  if (final) assert.deepEqual(parsed, finalReceipt(binding, inputs.review_run, parsed.prior));
+  const receipt = final ? parsed.prior : parsed;
   assert.equal(receipt.attempt, 1);
   assert.deepEqual(receipt.absentCrates, train.cratesInOrder);
   const selected = selectPlan(binding.phase, receipt.plan);

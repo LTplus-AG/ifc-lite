@@ -9,7 +9,7 @@
  * placement. Pure functions: nothing is cached between calls.
  */
 
-import { evaluateSplatSphericalHarmonics } from '@luma.gl/splats';
+import { evaluateSplatSphericalHarmonics } from '@luma.gl/engine/splats';
 import type { NormalizedGaussianAttributes } from './gaussian-attributes.js';
 import { GaussianSplatError } from './gaussian-errors.js';
 

@@ -253,7 +253,21 @@ pub(in crate::router::voids) fn opening_engulfs_host_solid(host: &Mesh, opening:
             host_centroid
         };
         if !point_inside_mesh(opening, sample) {
-            return false;
+            // #14414: on a thin panel the radial inset can move less than a
+            // micron along its thickness. A host face snapped to the kernel
+            // grid may then still lie outside the unsnapped opening. Retry
+            // with a half-cell minimum per axis, never past the centroid.
+            let half_cell = crate::kernel::mesh_bridge::SNAP_GRID * 0.5;
+            let mut retry = sample;
+            for axis in 0..3 {
+                let delta = to_centroid[axis];
+                if (sample[axis] - vertex[axis]).abs() < half_cell {
+                    retry[axis] = vertex[axis] + delta.clamp(-half_cell, half_cell);
+                }
+            }
+            if retry == sample || !point_inside_mesh(opening, retry) {
+                return false;
+            }
         }
     }
     true

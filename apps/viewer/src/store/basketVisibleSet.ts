@@ -12,16 +12,14 @@ import type { EntityRef } from './types.js';
 import { stringToEntityRef } from './types.js';
 import type { ViewerState } from './index.js';
 import { getViewerState } from './viewerStoreHandle.js';
-import { toGlobalIdFromModels } from './globalId.js';
+import { computeVisibilityIsolation } from '../lib/visibility/effective-empty';
 import { resolveViewHiddenEntities, retypedClasses } from '../lib/visibility/structural-view';
 import { isMeshTypeVisible, isTypeVisible } from './typeVisibilityFilter.js';
 import { instancedPassDrawn } from '../lib/visibility/visible-bounds';
 import { getGlobalRenderer, readInstancedSceneRevision } from '../lib/renderer-ref.js';
-import type { AggregationRelationships } from '../utils/aggregation.js';
 import { objectIdentity } from '../utils/objectIdentity.js';
 import {
   basketToGlobalIds,
-  collectIfcBuildingStoreyElementsWithIfcSpace,
   dedupeRefs,
   expandRefToElements,
   getEntityTypeName,
@@ -92,41 +90,6 @@ export function invalidateVisibleBasketCache(): void {
   _visibleCache = null;
 }
 
-function computeStoreyIsolation(state: ViewerStateSnapshot): Set<number> | null {
-  if (state.selectedStoreys.size === 0) return null;
-
-  const ids = new Set<number>();
-
-  if (state.models.size > 0) {
-    for (const [, model] of state.models) {
-      const hierarchy = model.ifcDataStore?.spatialHierarchy;
-      if (!hierarchy) continue;
-      const relationships = model.ifcDataStore?.relationships as AggregationRelationships | undefined;
-      const offset = model.idOffset ?? 0;
-      for (const storeyId of state.selectedStoreys) {
-        const localStoreyId = hierarchy.byStorey.has(storeyId) ? storeyId : storeyId - offset;
-        const storeyElementIds = collectIfcBuildingStoreyElementsWithIfcSpace(hierarchy, localStoreyId, relationships);
-        if (!storeyElementIds) continue;
-        for (const localId of storeyElementIds) {
-          ids.add(toGlobalIdFromModels(state.models, model.id, localId));
-        }
-      }
-    }
-  } else if (state.ifcDataStore?.spatialHierarchy) {
-    const hierarchy = state.ifcDataStore.spatialHierarchy;
-    const relationships = state.ifcDataStore.relationships as AggregationRelationships | undefined;
-    for (const storeyId of state.selectedStoreys) {
-      const storeyElementIds = collectIfcBuildingStoreyElementsWithIfcSpace(hierarchy, storeyId, relationships);
-      if (!storeyElementIds) continue;
-      for (const id of storeyElementIds) {
-        ids.add(id);
-      }
-    }
-  }
-
-  return ids.size > 0 ? ids : null;
-}
-
 /**
  * The isolation ALLOWLIST currently in force, in global-id space: storey
  * selection ∩ class filter ∩ manual isolation, or `null` when no isolation
@@ -142,25 +105,7 @@ function computeStoreyIsolation(state: ViewerStateSnapshot): Set<number> | null 
  * what stops a third copy appearing.
  */
 export function computeIsolationFilterSet(state: ViewerStateSnapshot): Set<number> | null {
-  // Collect all active filter sets and intersect them
-  const filters: Set<number>[] = [];
-  const storeyIsolation = computeStoreyIsolation(state);
-  if (storeyIsolation !== null) filters.push(storeyIsolation);
-  if (state.classFilter !== null) filters.push(state.classFilter.ids);
-  if (state.isolatedEntities !== null) filters.push(state.isolatedEntities);
-
-  if (filters.length === 0) return null;
-  if (filters.length === 1) return filters[0];
-
-  // Intersect all active filters — start from smallest for efficiency
-  const sorted = filters.sort((a, b) => a.size - b.size);
-  const intersection = new Set<number>();
-  for (const id of sorted[0]) {
-    if (sorted.every((s) => s.has(id))) {
-      intersection.add(id);
-    }
-  }
-  return intersection;
+  return computeVisibilityIsolation(state);
 }
 
 function getVisibleGlobalIds(state: ViewerStateSnapshot): Set<number> {

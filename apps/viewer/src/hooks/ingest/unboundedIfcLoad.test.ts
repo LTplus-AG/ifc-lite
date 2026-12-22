@@ -6,7 +6,7 @@ import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
 import { afterEach, it } from 'node:test';
 import type { Renderer } from '@ifc-lite/renderer';
-import { getGlobalRenderer, setGlobalRendererRef } from '@/lib/renderer-ref.js';
+import { getGlobalRenderer, markGlobalRendererConfigured, setGlobalRendererRef } from '@/lib/renderer-ref.js';
 import { useViewerStore } from '@/store/index.js';
 import { retryWebGPU } from '../useWebGPU.js';
 import { loadUnboundedIfc } from './unboundedIfcLoad.js';
@@ -592,4 +592,559 @@ it('disables optional streaming on model 0 when restoring a multi-model federati
   } finally {
     useViewerStore.getState().clearAllModels();
   }
+});
+
+function makeStubRenderer(
+  initialDevice: GPUDevice | null,
+  onSetExternalTileLayer?: (next: unknown) => void,
+  options?: { callbackBeforeInstall?: boolean },
+) {
+  let device = initialDevice;
+  type StubLayer = {
+    getStats?: () => { hlodBoxCount: number };
+    hasTile?: (id: number) => boolean;
+    destroy?: () => void;
+    onCameraFrame?: ((eye: readonly [number, number, number], fovY: number, vpH: number) => void) | null;
+  };
+  let layer: StubLayer | null = null;
+  let renderCalls = 0;
+  let fitCalls = 0;
+  let position = { x: 10, y: 20, z: 30 };
+  let target = { x: 0, y: 0, z: 0 };
+  let up = { x: 0, y: 1, z: 0 };
+  let fov = Math.PI / 4;
+  let projectionMode: 'perspective' | 'orthographic' = 'perspective';
+  let orthoSize = 15;
+  const deviceLostListeners = new Set<(info: { message: string; reason: string }) => void>();
+  const renderer = {
+    getGPUDevice: () => device,
+    getPipeline: () => (device ? {} : null),
+    getExternalTileLayer: () => layer,
+    setExternalTileLayer: (next: StubLayer | null) => {
+      if (options?.callbackBeforeInstall) onSetExternalTileLayer?.(next);
+      if (layer && layer !== next) layer.destroy?.();
+      layer = next;
+      if (!options?.callbackBeforeInstall) onSetExternalTileLayer?.(next);
+    },
+    onDeviceLost: (listener: (info: { message: string; reason: string }) => void) => {
+      deviceLostListeners.add(listener);
+      return () => { deviceLostListeners.delete(listener); };
+    },
+    getCamera: () => ({
+      getPosition: () => ({ ...position }),
+      getTarget: () => ({ ...target }),
+      getUp: () => ({ ...up }),
+      getFOV: () => fov,
+      getProjectionMode: () => projectionMode,
+      getOrthoSize: () => orthoSize,
+      setPosition: (x: number, y: number, z: number) => { position = { x, y, z }; },
+      setTarget: (x: number, y: number, z: number) => { target = { x, y, z }; },
+      setUp: (x: number, y: number, z: number) => { up = { x, y, z }; },
+      setFOV: (next: number) => { fov = next; },
+      setProjectionMode: (mode: 'perspective' | 'orthographic') => { projectionMode = mode; },
+      setOrthoSize: (size: number) => { orthoSize = size; },
+      fitToBounds: (min: { x: number; y: number; z: number }, max: { x: number; y: number; z: number }) => {
+        fitCalls++;
+        target = { x: (min.x + max.x) / 2, y: (min.y + max.y) / 2, z: (min.z + max.z) / 2 };
+        position = { x: max.x + 7, y: max.y + 5, z: max.z + 7 };
+      },
+    }),
+    requestRender: () => { renderCalls++; },
+  } as unknown as Renderer;
+  return {
+    renderer,
+    setDevice: (next: GPUDevice | null) => { device = next; },
+    emitDeviceLost: () => {
+      if (layer) { layer.destroy?.(); layer = null; }
+      device = null;
+      for (const listener of [...deviceLostListeners]) listener({ message: 'simulated gpu loss', reason: 'unknown' });
+    },
+    unmount: () => {
+      if (layer) { layer.destroy?.(); layer = null; }
+      device = null;
+    },
+    layer: () => layer,
+    renderCalls: () => renderCalls,
+    fitCalls: () => fitCalls,
+    cameraPose: () => ({ position: { ...position }, target: { ...target }, projectionMode, orthoSize }),
+  };
+}
+
+it('preserves complete previews and custom camera poses across remounts during finalizeCold and post-index, and fits initial bounds when no preview exists', async () => {
+  withWebGPU();
+  await withFakeGpuGlobals(async (device1) => {
+    const { encodeTilePayload } = await import('../../lib/unbounded/tile-codec.js');
+    const device2 = { ...device1, label: 'device-2' } as unknown as GPUDevice;
+    const device3 = { ...device1, label: 'device-3' } as unknown as GPUDevice;
+    const device4 = { ...device1, label: 'device-4' } as unknown as GPUDevice;
+    const { file, blocks } = await makeWarmFixture('remount-cold.ifc');
+    const emptyU32 = new Uint32Array(0);
+    const preamble = new TextEncoder().encode("ISO-10303-21;HEADER;FILE_SCHEMA(('IFC4'));ENDSEC;DATA;");
+    const makePreviewBuffer = () => encodeTilePayload({
+      tileId: 0, originYup: [0, 0, 0], boundsMin: [0, 0, 0], boundsMax: [5, 5, 5],
+      productIds: Uint32Array.of(1), productColors: Uint32Array.of(0xff123456),
+      opaquePages: [], transparentPages: [], prototypes: [], instancedGroups: [], flatTriangles: 1, instanceCount: 0,
+    });
+
+    const runScenario = async (mode: 'preview-finalize-remount' | 'no-preview-unmounted-at-complete' | 'initial-attach-race') => {
+      let releaseFinalize!: () => void;
+      const finalizeGate = new Promise<void>((resolve) => { releaseFinalize = resolve; });
+      let finalizeReached!: () => void;
+      const onFinalizeReached = new Promise<void>((resolve) => { finalizeReached = resolve; });
+      let releaseScan!: () => void;
+      const scanGate = new Promise<void>((resolve) => { releaseScan = resolve; });
+      let scanReached!: () => void;
+      const onScanReached = new Promise<void>((resolve) => { scanReached = resolve; });
+      let writtenTile0Bytes = 0;
+      const errors: string[] = [];
+      const r2 = makeStubRenderer(device2);
+      let triggerInitialReplace = mode === 'initial-attach-race';
+      const r1 = makeStubRenderer(device1, (next) => {
+        if (next && triggerInitialReplace) {
+          triggerInitialReplace = false;
+          setGlobalRendererRef({ current: r2.renderer });
+        }
+      }, { callbackBeforeInstall: mode === 'initial-attach-race' });
+      const r3 = makeStubRenderer(device3);
+      const r4 = makeStubRenderer(device4);
+
+      Object.defineProperty(navigator, 'storage', {
+        configurable: true,
+        value: { getDirectory: async () => ({}), estimate: async () => ({ quota: 10 * 1024 * 1024 * 1024, usage: 0 }), persist: async () => true },
+      });
+      Object.defineProperty(globalThis, 'Worker', {
+        configurable: true,
+        value: class {
+          onmessage?: (event: MessageEvent) => void;
+          postMessage(rawMsg: { id?: number; kind?: string; tileId?: number; buffer?: ArrayBuffer }, transfer?: Transferable[]) {
+            const msg = transfer?.length ? structuredClone(rawMsg, { transfer }) : rawMsg;
+            queueMicrotask(() => {
+              if (msg.kind === 'probeSyncAccessHandle') this.onmessage?.(new MessageEvent('message', { data: { id: msg.id, ok: true, supported: true } }));
+              else if (msg.kind === 'checkWarm') this.onmessage?.(new MessageEvent('message', { data: { id: msg.id, ok: true, hit: false } }));
+              else if (msg.kind === 'scout') {
+                this.onmessage?.(new MessageEvent('message', { data: { kind: 'scoutDone', scout: {
+                  schema: 'IFC4', lengthScale: 0.001, planeAngleToRadians: Math.PI / 180, rtcZup: [0, 0, 0], needsShift: false,
+                  preamble, blocks, firstProductIds: mode === 'no-preview-unmounted-at-complete' ? emptyU32 : Uint32Array.of(1), repMapIds: emptyU32,
+                  voidKeys: emptyU32, voidVals: emptyU32, styleKeys: emptyU32, styleVals: emptyU32,
+                  matKeys: emptyU32, matVals: emptyU32, typeKeys: emptyU32, typeVals: emptyU32,
+                  window0BoundsMin: [0, 0, 0], window0BoundsMax: [5, 5, 5],
+                } } }));
+              } else if (msg.kind === 'mesh') {
+                this.onmessage?.(new MessageEvent('message', { data: {
+                  kind: 'tile', heapBytes: 1024,
+                  result: { buffer: makePreviewBuffer(), missingDependencies: false, missingProducts: [], failedProducts: [] },
+                } }));
+              } else if (msg.kind === 'scanFull') {
+                scanReached();
+                void scanGate.then(() => {
+                  this.onmessage?.(new MessageEvent('message', { data: {
+                    kind: 'scanBatch', bytesScanned: file.size, totalEntities: 1,
+                    batch: {
+                      props: { keys: emptyU32, values: emptyU32 }, types: { keys: emptyU32, values: emptyU32 },
+                      voids: { keys: emptyU32, values: emptyU32 }, styles: { keys: emptyU32, values: emptyU32 },
+                      materials: { keys: emptyU32, values: emptyU32 }, tileProducts: { keys: emptyU32, values: emptyU32 },
+                      guid: { hi: emptyU32, lo: emptyU32, ids: emptyU32 },
+                    },
+                  } }));
+                  queueMicrotask(() => {
+                    this.onmessage?.(new MessageEvent('message', { data: {
+                      kind: 'scanComplete',
+                      result: {
+                        blocks, knownRepMapIds: emptyU32, stripeHashes: ['0123456789abcdef'],
+                        tiles: [{ tileId: 1, min: [0, 0, 0], max: [10, 10, 10], sampleProductId: 1, productCount: 1, rgba8: 0 }],
+                        spatialTree: { nodes: [] }, boundsMinYup: [0, 0, 0], boundsMaxYup: [10, 10, 10],
+                        totalEntities: 1, totalProducts: 1, oversizedIdCount: 0, truncatedRecordCount: 0,
+                      },
+                    } }));
+                  });
+                });
+              } else if (msg.kind === 'writeCachedTile') {
+                writtenTile0Bytes = msg.buffer?.byteLength ?? 0;
+                this.onmessage?.(new MessageEvent('message', { data: { id: msg.id, ok: true } }));
+              } else if (msg.kind === 'finalizeCold') {
+                finalizeReached();
+                void finalizeGate.then(() => {
+                  this.onmessage?.(new MessageEvent('message', { data: { id: msg.id, ok: true } }));
+                });
+              } else if (msg.id !== undefined) {
+                this.onmessage?.(new MessageEvent('message', { data: { id: msg.id, ok: true } }));
+              }
+            });
+          }
+          terminate() {}
+        },
+      });
+
+      setGlobalRendererRef({ current: r1.renderer });
+      useViewerStore.getState().clearAllModels();
+      try {
+        const controller = new AbortController();
+        const outcome = await loadUnboundedIfc({
+          file, modelId: 'remount-model', signal: controller.signal, isCurrent: () => !controller.signal.aborted,
+          begin: () => {
+            useViewerStore.getState().upsertModel({
+              id: 'remount-model', name: file.name, ifcDataStore: null, geometryResult: null,
+              visible: true, collapsed: false, schemaVersion: 'IFC4', loadedAt: 0, fileSize: file.size,
+              idOffset: 0, maxExpressId: 0xffffffff, loadState: 'streaming-geometry', isUnboundedStreaming: true,
+            });
+          },
+          publish: () => {}, settle: () => {}, onError: (msg) => { errors.push(msg); },
+        });
+        assert.equal(outcome, 'handled');
+        controller.abort();
+        await onScanReached;
+
+        const layer1 = r1.layer();
+        if (mode === 'initial-attach-race') {
+          assert.equal(layer1, null, 'superseded r1 must release its layer when r2 replaced it during initial attach');
+          assert.ok(r2.layer(), 'replacement r2 installed before watch subscription must be reconciled immediately');
+          assert.equal(r2.layer()?.hasTile?.(0), true, 'reconciled r2 layer must carry tile 0 preview');
+          assert.equal(useViewerStore.getState().models.get('remount-model')?.interactiveReady, true);
+          releaseScan();
+          releaseFinalize();
+          await new Promise<void>((resolve, reject) => {
+            const timer = setTimeout(() => reject(new Error('timed out waiting for index completion after initial-attach race')), 2000);
+            const unsub = useViewerStore.subscribe((s) => {
+              if (s.models.get('remount-model')?.geometryLoadState === 'interactive') { clearTimeout(timer); unsub(); resolve(); }
+            });
+          });
+          assert.deepEqual(errors, []);
+          assert.equal(r2.layer()?.getStats?.().hlodBoxCount, 1);
+          return;
+        }
+        assert.ok(layer1, 'initial renderer must hold the tile layer');
+
+        if (mode === 'preview-finalize-remount') {
+          assert.equal(layer1?.hasTile?.(0), true, 'initial layer must carry tile 0 preview');
+          r1.renderer.getCamera().setPosition(42, 18, 99);
+          r1.renderer.getCamera().setTarget(1, 2, 3);
+          r1.renderer.getCamera().setProjectionMode('orthographic');
+          r1.renderer.getCamera().setOrthoSize(27);
+
+          // Advance past writeCachedTile(0) into finalizeCold, then remount before finalizeCold completes.
+          releaseScan();
+          await onFinalizeReached;
+          assert.ok(writtenTile0Bytes > 0, 'window-0 preview blob must have been written to OPFS');
+
+          r1.unmount();
+          setGlobalRendererRef(null);
+          setGlobalRendererRef({ current: r2.renderer }, { awaitingConfiguration: true });
+          assert.equal(r2.layer(), null, 'unconfigured replacement renderer must not attach early');
+          markGlobalRendererConfigured(r2.renderer);
+          const layer2 = r2.layer();
+          assert.ok(layer2 && layer2 !== layer1, 'configured replacement renderer must receive a fresh tile layer during finalizeCold');
+          assert.equal(layer2?.hasTile?.(0), true, 'complete preview must survive OPFS writeCachedTile transfer during finalizeCold');
+          assert.deepEqual(r2.cameraPose(), { position: { x: 42, y: 18, z: 99 }, target: { x: 1, y: 2, z: 3 }, projectionMode: 'orthographic', orthoSize: 27 });
+
+          releaseFinalize();
+          await new Promise<void>((resolve, reject) => {
+            const timer = setTimeout(() => reject(new Error('timed out waiting for index completion after finalizeCold remount')), 2000);
+            const unsub = useViewerStore.subscribe((s) => {
+              if (s.models.get('remount-model')?.geometryLoadState === 'interactive') { clearTimeout(timer); unsub(); resolve(); }
+            });
+          });
+          assert.deepEqual(errors, [], 'remount during finalizeCold must not fail indexing');
+          assert.equal(r2.layer()?.getStats?.().hlodBoxCount, 1, 'completed index must install HLOD boxes on the replacement layer');
+          assert.deepEqual(r2.cameraPose().position, { x: 42, y: 18, z: 99 }, 'interactive preview load must keep user camera pose on index completion');
+
+          // Second remount after indexing completes must preserve HLOD boxes and camera pose.
+          const layer2BeforeUnmount = r2.layer();
+          assert.ok(layer2BeforeUnmount);
+          r2.unmount();
+          setGlobalRendererRef(null);
+          setGlobalRendererRef({ current: r3.renderer });
+          assert.ok(r3.layer() && r3.layer() !== layer2BeforeUnmount, 'post-index remount must attach a distinct tile layer');
+          assert.equal(r3.layer()?.getStats?.().hlodBoxCount, 1, 'post-index remount must re-install HLOD boxes');
+          assert.deepEqual(r3.cameraPose().position, { x: 42, y: 18, z: 99 });
+          assert.ok(r3.renderCalls() > 0, 'post-index remount must request a render');
+
+          useViewerStore.getState().clearAllModels();
+          assert.equal(r3.layer(), null, 'clearing model must detach active replacement layer');
+          setGlobalRendererRef({ current: r4.renderer });
+          assert.equal(r4.layer(), null, 'disposed session must not attach to future renderers');
+        } else {
+          r1.unmount();
+          setGlobalRendererRef(null);
+          releaseScan();
+          releaseFinalize();
+          await new Promise<void>((resolve, reject) => {
+            const timer = setTimeout(() => reject(new Error('timed out waiting for index completion while unmounted')), 2000);
+            const unsub = useViewerStore.subscribe((s) => {
+              if (s.models.get('remount-model')?.geometryLoadState === 'interactive') { clearTimeout(timer); unsub(); resolve(); }
+            });
+          });
+          assert.deepEqual(errors, [], 'finishing scan while viewport is unmounted must not fail the session');
+          setGlobalRendererRef({ current: r2.renderer });
+          assert.ok(r2.layer(), 'mounting replacement renderer after scan completes must attach fresh layer');
+          assert.equal(r2.layer()?.getStats?.().hlodBoxCount, 1, 'delayed mount must immediately bind saved HLOD boxes');
+          assert.deepEqual(r2.cameraPose().position, { x: 17, y: 15, z: 17 }, 'no-preview load must preserve the full-bounds fit (distinct from scout bounds 12,10,12) on delayed mount');
+          assert.deepEqual(r2.cameraPose().target, { x: 5, y: 5, z: 5 });
+        }
+      } finally {
+        useViewerStore.getState().clearAllModels();
+      }
+    };
+
+    await runScenario('preview-finalize-remount');
+    await runScenario('no-preview-unmounted-at-complete');
+    await runScenario('initial-attach-race');
+  });
+});
+
+it('cancels demand immediately on unmount, recovers in-place WebGPU device loss, and handles reentrant attachment safely', async () => {
+  withWebGPU();
+  await withFakeGpuGlobals(async (device1) => {
+    const device2 = { ...device1, label: 'recovered-device' } as unknown as GPUDevice;
+    const device3 = { ...device1, label: 'nested-device' } as unknown as GPUDevice;
+    const { hashStripeSample } = await import('../../lib/unbounded/unbounded-stripe-hash.js');
+    const { encodeTilePayload, serializeTilesMeta } = await import('../../lib/unbounded/tile-codec.js');
+    const { file, warmPayload: baseWarm } = await makeWarmFixture('device-recovery.ifc');
+    const warmPayload = {
+      ...baseWarm,
+      manifest: {
+        ...baseWarm.manifest,
+        stripeHashes: [hashStripeSample(new Uint8Array(await file.arrayBuffer()))],
+        tileCount: 3,
+        totalProducts: 3,
+        totalEntities: 3,
+        boundsMaxYup: [8, 2, 2] as const,
+      },
+      tilesMetaBuf: serializeTilesMeta([
+        { tileId: 1, min: [0, 0, 0], max: [2, 2, 2], sampleProductId: 1, productCount: 1, rgba8: 0 },
+        { tileId: 2, min: [3, 0, 0], max: [5, 2, 2], sampleProductId: 2, productCount: 1, rgba8: 0 },
+        { tileId: 3, min: [6, 0, 0], max: [8, 2, 2], sampleProductId: 3, productCount: 1, rgba8: 0 },
+      ]),
+    };
+
+    let unmounted = false;
+    let readsAfterUnmount = 0;
+    const pendingReads: Array<() => void> = [];
+    const tileBuffer = (tileId: number) => encodeTilePayload({
+      tileId, originYup: [0, 0, 0], boundsMin: [0, 0, 0], boundsMax: [2, 2, 2],
+      productIds: Uint32Array.of(tileId), productColors: Uint32Array.of(0xff123456),
+      opaquePages: [], transparentPages: [], prototypes: [], instancedGroups: [], flatTriangles: 1, instanceCount: 0,
+    });
+    const r1 = makeStubRenderer(device1);
+    const r3 = makeStubRenderer(device3);
+    let triggerNestedToR3 = false;
+    const r2 = makeStubRenderer(device2, (next) => {
+      if (next && triggerNestedToR3) {
+        triggerNestedToR3 = false;
+        setGlobalRendererRef({ current: r3.renderer });
+      }
+    });
+
+    Object.defineProperty(navigator, 'storage', {
+      configurable: true,
+      value: { getDirectory: async () => ({}), estimate: async () => ({ quota: 10 * 1024 * 1024 * 1024, usage: 0 }), persist: async () => true },
+    });
+    Object.defineProperty(globalThis, 'Worker', {
+      configurable: true,
+      value: class {
+        onmessage?: (event: MessageEvent) => void;
+        postMessage(msg: { id: number; kind?: string; tileId?: number }) {
+          if (msg.kind === 'readCachedTile' && (msg.tileId ?? 0) > 0) {
+            if (unmounted) readsAfterUnmount++;
+            pendingReads.push(() => {
+              this.onmessage?.(new MessageEvent('message', { data: { id: msg.id, ok: true, buffer: tileBuffer(msg.tileId!) } }));
+            });
+            return;
+          }
+          queueMicrotask(() => {
+            if (msg.kind === 'probeSyncAccessHandle') this.onmessage?.(new MessageEvent('message', { data: { id: msg.id, ok: true, supported: true } }));
+            else if (msg.kind === 'checkWarm') this.onmessage?.(new MessageEvent('message', { data: { id: msg.id, ok: true, ...warmPayload } }));
+            else if (msg.kind === 'readCachedTile') this.onmessage?.(new MessageEvent('message', { data: { id: msg.id, ok: true, buffer: null } }));
+            else this.onmessage?.(new MessageEvent('message', { data: { id: msg.id, ok: true } }));
+          });
+        }
+        terminate() {}
+      },
+    });
+    setGlobalRendererRef({ current: r1.renderer });
+    useViewerStore.getState().clearAllModels();
+    try {
+      const controller = new AbortController();
+      await loadUnboundedIfc({
+        file, modelId: 'warm-recovery', signal: controller.signal, isCurrent: () => !controller.signal.aborted,
+        begin: () => {
+          useViewerStore.getState().upsertModel({
+            id: 'warm-recovery', name: file.name, ifcDataStore: null, geometryResult: null,
+            visible: true, collapsed: false, schemaVersion: 'IFC4', loadedAt: 0, fileSize: file.size,
+            idOffset: 0, maxExpressId: 0xffffffff, loadState: 'streaming-geometry', isUnboundedStreaming: true,
+          });
+        },
+        publish: () => {}, settle: () => {}, onError: () => {},
+      });
+      controller.abort();
+      const layer1 = r1.layer();
+      assert.ok(layer1, 'warm load must attach initial layer');
+      assert.equal(layer1?.getStats?.().hlodBoxCount, 3);
+
+      // Drive demand on layer1 so OPFS tile reads are in flight, then unmount before they resolve.
+      layer1?.onCameraFrame?.([10, 20, 30], Math.PI / 4, 800);
+      assert.ok(pendingReads.length > 0, 'demand must start OPFS reads while mounted');
+      unmounted = true;
+      r1.unmount();
+      setGlobalRendererRef(null);
+      while (pendingReads.length > 0) pendingReads.shift()!();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      assert.equal(readsAfterUnmount, 0, 'unmounting must immediately abort demand so no further tile reads start while unmounted');
+
+      // Re-mount on r1 with device1 and verify camera stays untouched.
+      unmounted = false;
+      r1.renderer.getCamera().setPosition(7, 8, 9);
+      const fitsBefore = r1.fitCalls();
+      r1.setDevice(device1);
+      setGlobalRendererRef({ current: r1.renderer });
+      const recoveredLayer = r1.layer();
+      assert.ok(recoveredLayer, 'remounting after null must attach a fresh layer');
+      assert.equal(recoveredLayer?.getStats?.().hlodBoxCount, 3);
+
+      // In-place WebGPU device loss must immediately abort demand during the pending recovery window.
+      recoveredLayer?.onCameraFrame?.([10, 20, 30], Math.PI / 4, 800);
+      assert.ok(pendingReads.length > 0, 'demand must start reads before GPU device loss');
+      unmounted = true;
+      r1.emitDeviceLost();
+      while (pendingReads.length > 0) pendingReads.shift()!();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      assert.equal(readsAfterUnmount, 0, 'GPU device loss must abort demand immediately while recovery is pending');
+      unmounted = false;
+
+      // Completing recovery swaps GPUDevice and notifies global renderer readiness.
+      r1.setDevice(device2);
+      markGlobalRendererConfigured(r1.renderer);
+      const layer2 = r1.layer();
+      assert.ok(layer2 && layer2 !== recoveredLayer, 'recovered GPUDevice must receive a new tile layer');
+      assert.equal(layer2?.getStats?.().hlodBoxCount, 3, 'recovered layer must restore HLOD boxes');
+      assert.equal(r1.fitCalls(), fitsBefore, 'in-place device recovery must preserve the existing camera without refitting');
+      assert.deepEqual(r1.cameraPose().position, { x: 7, y: 8, z: 9 });
+
+      // Explicitly clearing the layer while device2 is unchanged must not silently re-steal it.
+      r1.renderer.setExternalTileLayer(null);
+      markGlobalRendererConfigured(r1.renderer);
+      assert.equal(r1.layer(), null, 'same renderer + same device must not steal an explicitly cleared layer');
+
+      // Nested reentrant transition r1 -> r2 -> r3 inside setExternalTileLayer must drain and land on r3.
+      triggerNestedToR3 = true;
+      setGlobalRendererRef({ current: r2.renderer });
+      assert.equal(r2.layer(), null, 'intermediate renderer must release its layer when nested r3 supersedes it');
+      assert.ok(r3.layer(), 'nested r3 notification during rebind must not be dropped');
+      assert.equal(r3.layer()?.getStats?.().hlodBoxCount, 3);
+
+      // Pre-install synchronous disposal (matching replaceRendererExternalTileLayer live-exit ordering)
+      // must uninstall the destroyed layer and never resurrect a renderer watcher.
+      let disposeOnAttach = false;
+      const rDispose = makeStubRenderer(device1, (next) => {
+        if (next && disposeOnAttach) {
+          disposeOnAttach = false;
+          useViewerStore.getState().clearAllModels();
+        }
+      }, { callbackBeforeInstall: true });
+      disposeOnAttach = true;
+      setGlobalRendererRef({ current: rDispose.renderer });
+      assert.equal(rDispose.layer(), null, 'pre-install synchronous dispose must uninstall the destroyed layer from the renderer slot');
+      const rAfterDispose = makeStubRenderer(device2);
+      setGlobalRendererRef({ current: rAfterDispose.renderer });
+      assert.equal(rAfterDispose.layer(), null, 'disposed session must not keep a resurrected renderer watcher');
+    } finally {
+      useViewerStore.getState().clearAllModels();
+    }
+  });
+});
+
+it('retains warm preview across initial reconciliation and aborts before onReady if replacement GPU allocation fails', async () => {
+  withWebGPU();
+  await withFakeGpuGlobals(async (device1) => {
+    const { hashStripeSample } = await import('../../lib/unbounded/unbounded-stripe-hash.js');
+    const { encodeTilePayload } = await import('../../lib/unbounded/tile-codec.js');
+    const { UnboundedSessionCoordinator } = await import('../../lib/unbounded/unbounded-coordinator.js');
+    const { file, warmPayload: baseWarm } = await makeWarmFixture('warm-initial-reconcile.ifc');
+    const warmPayload = {
+      ...baseWarm,
+      manifest: { ...baseWarm.manifest, stripeHashes: [hashStripeSample(new Uint8Array(await file.arrayBuffer()))] },
+    };
+    const tile0 = () => encodeTilePayload({
+      tileId: 0, originYup: [0, 0, 0], boundsMin: [0, 0, 0], boundsMax: [1, 1, 1],
+      productIds: Uint32Array.of(1), productColors: Uint32Array.of(0xff123456),
+      opaquePages: [], transparentPages: [], prototypes: [], instancedGroups: [], flatTriangles: 1, instanceCount: 0,
+    });
+    Object.defineProperty(navigator, 'storage', {
+      configurable: true,
+      value: { getDirectory: async () => ({}), estimate: async () => ({ quota: 10 * 1024 * 1024 * 1024, usage: 0 }), persist: async () => true },
+    });
+    Object.defineProperty(globalThis, 'Worker', {
+      configurable: true,
+      value: class {
+        onmessage?: (event: MessageEvent) => void;
+        postMessage(msg: { id: number; kind?: string; tileId?: number }) {
+          queueMicrotask(() => {
+            if (msg.kind === 'probeSyncAccessHandle') this.onmessage?.(new MessageEvent('message', { data: { id: msg.id, ok: true, supported: true } }));
+            else if (msg.kind === 'checkWarm') this.onmessage?.(new MessageEvent('message', { data: { id: msg.id, ok: true, ...warmPayload } }));
+            else if (msg.kind === 'readCachedTile' && msg.tileId === 0) this.onmessage?.(new MessageEvent('message', { data: { id: msg.id, ok: true, buffer: tile0() } }));
+            else this.onmessage?.(new MessageEvent('message', { data: { id: msg.id, ok: true } }));
+          });
+        }
+        terminate() {}
+      },
+    });
+
+    // 1. Warm hit reconciled onto r2 during initial attach preserves tile 0 preview.
+    const device2 = { ...device1, label: 'warm-r2' } as unknown as GPUDevice;
+    const r2 = makeStubRenderer(device2);
+    const r1 = makeStubRenderer(device1);
+    let warmReadyPreview = false;
+    const okCoord = new UnboundedSessionCoordinator(
+      file, r1.renderer, async () => r1.renderer,
+      (listener) => { listener(r2.renderer); return () => {}; },
+    );
+    await okCoord.start({
+      onAdmitted: () => {}, onProgress: () => {}, onIndexComplete: () => {}, onWarning: () => {}, onError: () => {},
+      onReady: ({ hasPreview }) => { warmReadyPreview = hasPreview; },
+    });
+    assert.equal(r1.layer(), null);
+    assert.equal(r2.layer()?.hasTile?.(0), true, 'warm-cache initial reconciliation must upload tile 0 onto replacement layer');
+    assert.equal(warmReadyPreview, true, 'onReady must report hasPreview from active reconciled layer');
+    okCoord.dispose();
+
+    // 2. Replacement GPU allocation failure during initial reconciliation propagates the original
+    // error once through loadUnboundedIfc (never double-reported or masked as AbortError) and never publishes.
+    const brokenDevice = { ...device1, createBuffer: () => { throw new Error('simulated GPU OOM'); } } as unknown as GPUDevice;
+    const rBroken = makeStubRenderer(brokenDevice);
+    let swapToBroken = true;
+    const rInit = makeStubRenderer(device1, (next) => {
+      if (next && swapToBroken) {
+        swapToBroken = false;
+        setGlobalRendererRef({ current: rBroken.renderer });
+      }
+    }, { callbackBeforeInstall: true });
+    let publishCalls = 0;
+    const reportedErrors: string[] = [];
+    setGlobalRendererRef({ current: rInit.renderer });
+    useViewerStore.getState().clearAllModels();
+    try {
+      const controller = new AbortController();
+      await assert.rejects(loadUnboundedIfc({
+        file, modelId: 'warm-oom', signal: controller.signal, isCurrent: () => !controller.signal.aborted,
+        begin: () => {
+          useViewerStore.getState().upsertModel({
+            id: 'warm-oom', name: file.name, ifcDataStore: null, geometryResult: null,
+            visible: true, collapsed: false, schemaVersion: 'IFC4', loadedAt: 0, fileSize: file.size,
+            idOffset: 0, maxExpressId: 0xffffffff, loadState: 'streaming-geometry', isUnboundedStreaming: true,
+          });
+        },
+        publish: () => { publishCalls++; },
+        settle: () => {},
+        onError: (msg) => { reportedErrors.push(msg); },
+      }), /simulated GPU OOM/);
+      assert.equal(publishCalls, 0, 'failed initial reconciliation must never publish an ended dataStore');
+      assert.deepEqual(reportedErrors, [], 'startup failure must propagate via rejection only, never double-reporting through onError');
+      assert.equal(rInit.layer(), null);
+      assert.equal(rBroken.layer(), null);
+      const rLater = makeStubRenderer(device2);
+      setGlobalRendererRef({ current: rLater.renderer });
+      assert.equal(rLater.layer(), null, 'watcher subscription must be cleaned up when initial reconciliation throws');
+    } finally {
+      useViewerStore.getState().clearAllModels();
+    }
+  });
 });

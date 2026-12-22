@@ -6,6 +6,8 @@ Designed for both **humans** and **LLM terminals** (Claude Code, Cursor, Windsur
 
 ## Installation
 
+Upgrade to Node.js 22 or later before installing this version. If you still use Node.js 20, stay on the previous `@ifc-lite/cli@0.53.x` series.
+
 ```bash
 npm install -g @ifc-lite/cli
 ```
@@ -572,6 +574,30 @@ ifc-lite schedule tests/models/ara3d/AC20-FZK-Haus.ifc --spec door-schedule.json
 
 A missing value is an empty CSV/Markdown cell or a JSON `null`. CSV/Markdown/HTML cells are escaped for their format (RFC-4180 CSV escaping with a formula-injection guard, `|`/backslash/newline escaping for Markdown, full HTML-entity escaping for HTML), since model text is untrusted.
 
+#### `schedule tasks` — IFC 4D Task Schedule Report
+
+Read IFC 4D construction schedule entities (`IfcWorkPlan`, `IfcWorkSchedule`, `IfcTask`, `IfcTaskTime`, `IfcRelSequence`, `IfcWorkCalendar`) and report tasks with start/finish timestamps, dependency edges, and assigned products:
+
+```bash
+# Human-readable summary, work schedules, tasks, and dependencies
+ifc-lite schedule tasks model.ifc
+
+# Full machine-readable JSON report (work schedules, calendars, tasks, dependencies, diagnostics)
+ifc-lite schedule tasks model.ifc --json
+
+# Task-level CSV report
+ifc-lite schedule tasks model.ifc --format csv
+```
+
+**Flags:**
+
+| Flag | Description |
+|------|-------------|
+| `--json` | Shorthand for `--format json` (cannot be combined with a different `--format`) |
+| `--format <fmt>` | `table` (default), `json`, or `csv` |
+
+Each task resolves `start` and `finish` within one coherent `IfcTaskTime` date family (`Schedule` → `Actual` → `Early` → `Late`), never mixing endpoints across families or fabricating dates from work-time durations, records which `IfcTaskTime` attribute supplied each value (`startSource` / `finishSource`), and preserves the full `taskTime` record in `--json`. Product assignments include both `IfcRelAssignsToProcess` inputs and `IfcRelAssignsToProduct` outputs. Sequence dependencies referencing missing or duplicate task `GlobalId`s are kept unresolved and flagged with an `unresolved-task-reference` warning rather than attached to an arbitrary match. On IFC2X3 models, task metadata, work schedule names, product links, and sequence edges are still reported along with a warning diagnostic explaining that `IfcScheduleTimeControl` dates, `IfcWorkControl` date/duration fields, and `IfcWorkCalendar` entities are not resolved.
+
 ---
 
 ### `diagnose-geometry` - Geometry Diagnostics
@@ -625,7 +651,9 @@ ifc-lite extract-entities model.ifc --detect --report --json
 ifc-lite extract-entities model.ifc --type IfcStair --out stairs.ifc --view
 ```
 
-Selectors are unioned. The output carries each selected product's full forward reference closure plus the shared context roots (IfcProject, units, geometric contexts, and the backward closure of the selection's spatial-ancestor chain — only the spatial structures the selection actually sits under, not every spatial-structure instance in the model), spatial-containment relations, and each kept host's openings and fillers (IfcRelVoidsElement / IfcRelFillsElement), so the subset parses and renders on its own.
+Selectors are combined. The standalone IFC includes the selected products, their referenced records, project context, spatial ancestors, openings and fillers. It retains materials, property and quantity sets, types, templates, classifications, documents, libraries and approvals. Shared relationships list only retained objects.
+
+> **Review the file before sharing.** Extraction can retain identifying information in shared definitions, spatial ancestors, hosted elements, owner histories and the STEP header. Use `ifc-lite anonymize` to remove identifying data and inspect the result.
 
 **Flags:**
 
@@ -2113,7 +2141,7 @@ The `semantic` command reads JSON/SPARQL providers, generates shared profile art
 | `structural` | Read analysis models, members, connections, loads, reactions and physical links |
 | `props` | All properties for a single entity |
 | `export` | Export data / geometry / energy / city model |
-| `schedule` | Tabular schedule of one class (csv/json/md/html) |
+| `schedule` | Tabular schedule of one class (csv/json/md/html) or IFC 4D task schedule report |
 | `diagnose-geometry` | CSG / opening diagnostics (failures, classification) |
 | `extract-entities` | Isolate entities into a small, viewable standalone IFC |
 | `anonymize` | Export selected objects + context as an anonymized IFC |
@@ -2170,7 +2198,8 @@ Unsupported native Review mode is refused before graph effects on CLI/viewer hos
 ### Experimental retained OBJ export
 
 The default `export --format obj` and explicit `--kernel exact` use the same exact engine.
-Retained export requires Node 20.6 or later and an independently built engine directory
+The CLI requires Node.js 22 or later. The retained engine checks its own minimum of Node.js 20.6.
+Retained export requires an independently built engine directory
 prepared with `scripts/stage-cli-retained-engine.mjs`; the npm CLI includes no SMLib code.
 
 ```bash

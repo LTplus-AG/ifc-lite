@@ -5,7 +5,7 @@
 import { RhinoReadError } from './types.js';
 
 const MAGIC = '3D Geometry File Format ';
-/** Rhino 8. rhino3dm 8.35.0 has not been tried on a newer archive. */
+/** Keep the supported archive range independent of the runtime version. */
 const NEWEST_ARCHIVE_VERSION = 80;
 
 export const NOT_3DM_MESSAGE = 'Not a Rhino .3dm file, or the file is damaged.';

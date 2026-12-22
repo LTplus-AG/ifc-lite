@@ -342,7 +342,7 @@ export class DrawingNamespace {
     [key: string]: unknown;
   }> {
     const mod = await loadDrawing2D();
-    return mod as unknown as ReturnType<typeof this.math> extends Promise<infer T> ? T : never;
+    return mod as Awaited<ReturnType<DrawingNamespace['math']>>;
   }
 
   // --------------------------------------------------------------------------

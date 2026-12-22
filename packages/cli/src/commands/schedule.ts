@@ -172,9 +172,18 @@ const SCHEDULE_VALUE_FLAGS = new Set([
 ]);
 
 export async function scheduleCommand(args: string[]): Promise<void> {
+  if (args[0] === 'tasks') {
+    const { scheduleTasksCommand } = await import('./schedule-tasks.js');
+    await scheduleTasksCommand(args.slice(1));
+    return;
+  }
+
   const [filePath] = positionals(args, SCHEDULE_VALUE_FLAGS);
   if (!filePath) {
-    fatal('Usage: ifc-lite schedule <file.ifc> --type IfcDoor --columns "Name=Name, Mark=Pset_DoorCommon.Reference" [--where PsetName.Prop=Value] [--format csv|json]');
+    fatal(
+      'Usage: ifc-lite schedule <file.ifc> --type IfcDoor --columns "Name=Name, Mark=Pset_DoorCommon.Reference" [--where PsetName.Prop=Value] [--format csv|json]\n' +
+      '       ifc-lite schedule tasks <file.ifc> [--json] [--format table|json|csv]',
+    );
   }
 
   // --spec loads a saved definition (see schedule-spec.ts); its fields sit
@@ -191,7 +200,7 @@ export async function scheduleCommand(args: string[]): Promise<void> {
 
   const typeRaw = getFlag(args, '--type') ?? spec?.type ?? preset?.type;
   if (!typeRaw) {
-    fatal('--type is required (or pass --preset/--spec), e.g. --type IfcDoor or --preset door');
+    fatal('--type is required (or pass --preset/--spec), e.g. --type IfcDoor or --preset door; for IFC 4D task schedules run `ifc-lite schedule tasks <file.ifc>`');
   }
   const type = normalizeTypeName(typeRaw);
 

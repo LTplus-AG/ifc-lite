@@ -12,14 +12,24 @@ const LF = 0x0A;
 const CR = 0x0D;
 
 export interface HeaderSkip extends Skip {
-  /** Set for a header string that never closed: `next` is the line break it ends at. */
+  /** Set for a header string that never closed: `next` is the line break or the `;` it ends at. */
   unclosed?: true;
 }
+
+/** What one scan knows about the HEADER it walks. */
+export interface HeaderScan {
+  /** Set by the scan where the header ends, at the first `#id=`. */
+  over: boolean;
+  /** A quote before this offset was read as text of a string, and is text. */
+  textTo: number;
+}
+
+export const headerScan = (): HeaderScan => ({ over: false, textTo: 0 });
 
 /**
  * Skip a string or a comment outside a record; the caller has tested
  * `opensLiteralOrComment`. HEADER records carry no `#`, so a scan for records
- * walks them byte by byte, `inHeader` up to the first `#id=`.
+ * walks them byte by byte, up to the first `#id=`.
  *
  * In `FILE_NAME('Bob's.ifc')` the second quote is an apostrophe that is not
  * doubled. Skipping only to it left the scan's idea of "inside a string"
@@ -28,39 +38,44 @@ export interface HeaderSkip extends Skip {
  * any other quote is text of it.
  *
  * Read on like that, a string can run into DATA. It ends at the line `ENDSEC;`
- * with `DATA` after it, and, once a quote in it proved to be text, before a line
- * that begins with `#id=`: at the first line break behind the last quote, so
- * that a comment around that line is one. Nothing is dropped, so nothing is
- * reported.
+ * with `DATA` after it, and, once a quote in it proved to be text, also at
+ * these:
+ * - `;ENDSEC;DATA` within a line, at its first `;`. The quote is then often a
+ *   closing one, as an edition 3 anchor (`<name>='text';`) is no parameter.
+ * - A line that begins with `#id=`, at the first line break behind the last
+ *   quote, so that a comment around that line is one.
+ *
+ * Nothing is dropped, so nothing is reported.
  *
  * `UnboundedStreamScanner` reads a header string the same way (`section.rs`).
  * The scan worker holds a copy as `skipHeaderQuoteAt` (scan-worker-lexing.ts).
  */
-export function skipOutsideRecord(buf: Uint8Array, pos: number, len: number, inHeader: boolean): HeaderSkip {
-  if (!inHeader || buf[pos] !== QUOTE) return skipLexical(buf, pos, len);
+export function skipOutsideRecord(buf: Uint8Array, pos: number, len: number, header: HeaderScan): HeaderSkip {
+  if (header.over || buf[pos] !== QUOTE) return skipLexical(buf, pos, len);
+  if (pos < header.textTo) return { next: pos + 1, lines: 0, stop: false };
   const to = (next: number): Skip => ({ next, lines: countNewlines(buf, pos, next), stop: false });
-  let stray = false; // a quote in it proved to be text
+  let stray = -1; // the last quote in it that proved to be text
   let broken = -1; // the first line break behind its last quote
-  let declared = -1; // that line break for the first line that begins with `#id=`
+  let ending = -1; // where it ends if it does not close
   let p = pos + 1;
-  while (p < len) {
-    if (stray && declared >= 0) return { ...to(declared), unclosed: true };
+  while (p < len && (stray < 0 || ending < 0)) {
     const b = buf[p];
     if (b === QUOTE) {
       broken = -1;
       if (isPageQuoteOperand(buf, p)) { p++; continue; }
       if (buf[p + 1] === QUOTE) { p += 2; continue; }
       if (stringParameterEnd(buf, p, len) !== QUOTE_STRAY) return to(p + 1);
-      stray = true;
+      stray = p;
       p = pastComments(buf, p + 1, len);
       continue;
     }
+    if (b === SEMICOLON && ending < 0 && dataFollows(buf, p + 1, len)) ending = p;
     if (b !== LF && b !== CR) { p++; continue; }
     const lineBreak = p;
     if (broken < 0) broken = p;
     while (p < len && isSpaceByte(buf[p])) p++;
     for (;;) {
-      if (declared < 0 && declarationAt(buf, p, len)) declared = broken;
+      if (ending < 0 && declarationAt(buf, p, len)) ending = broken;
       let end = pastWord(buf, p, 'ENDSEC');
       if (end < 0) break;
       p = skipTrivia(buf, end, len).next;
@@ -72,8 +87,21 @@ export function skipOutsideRecord(buf: Uint8Array, pos: number, len: number, inH
       if (buf[p] === SEMICOLON || buf[p] === LPAREN) return { ...to(lineBreak), unclosed: true };
     }
   }
-  if (declared >= 0) return { ...to(declared), unclosed: true };
-  return { ...to(len), stop: true };
+  if (ending < 0) return { ...to(len), stop: true };
+  header.textTo = stray < 0 ? len : stray;
+  return { ...to(ending), unclosed: true };
+}
+
+/** Whether `ENDSEC;DATA` stands at `from`, with nothing but white space in it. */
+function dataFollows(buf: Uint8Array, from: number, len: number): boolean {
+  const pastSpace = (p: number): number => {
+    while (p < len && isSpaceByte(buf[p])) p++;
+    return p;
+  };
+  let p = pastWord(buf, pastSpace(from), 'ENDSEC');
+  if (p < 0 || buf[p = pastSpace(p)] !== SEMICOLON) return false;
+  p = pastWord(buf, pastSpace(p + 1), 'DATA');
+  return p >= 0 && (buf[p = pastSpace(p)] === SEMICOLON || buf[p] === LPAREN);
 }
 
 /** Past the comments that directly follow `from`, or `from`. */

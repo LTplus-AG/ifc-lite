@@ -92,6 +92,24 @@ describe('an unescaped apostrophe in the header loses no record', () => {
         }
       });
 
+    it.each([
+      ['a closing quote is missing', "FILE_SCHEMA(('IFC4';"],
+      ['an apostrophe is not doubled', "FILE_NAME('Bob's.ifc);"],
+      ['valid, with an ANCHOR section', "FILE_SCHEMA(('IFC4'));ENDSEC;ANCHOR;<a>='x';"],
+      ['valid, with two anchors and a REFERENCE section', "FILE_SCHEMA(('IFC4'));ENDSEC;ANCHOR;<a>='x';<b>='y';ENDSEC;REFERENCE;"],
+    ])('a file on one line: %s', (_name, header) => {
+      for (const marker of ['ENDSEC;DATA;', "endsec ; Data ('x',('IFC4'));"]) {
+        const text = `ISO-10303-21;HEADER;${header}${marker}${DATA.replaceAll('\n', '')}ENDSEC;END-ISO-10303-21;`;
+        expect(ids(text, scan)).toEqual({ ids: [1, 2, 3], malformed: 0 });
+      }
+    });
+
+    it('a comment around the line a header string ends at does not hide the strings after it', () => {
+      const header = "FILE_NAME('Bob's.ifc);\n/*\n#9=IFCX($);\n*/\nFILE_SCHEMA(('IFC4 /* '));";
+      expect(ids(file(header, DATA), scan)).toEqual({ ids: [1, 2, 3], malformed: 0 });
+      expect(ids(file(header.replace("Bob's", 'Bob'), DATA), scan)).toEqual({ ids: [1, 2, 3], malformed: 0 });
+    });
+
     it('without ENDSEC it ends before the first record, and a comment stays one', () => {
       const text = "HEADER;\nFILE_NAME('Bob's.ifc);\nDATA;\n/*\n#9=IFCX($);\n*/\n#1=IFCX($);\n#2=IFCX(', ',$);\n";
       expect(ids(text, scan)).toEqual({ ids: [1, 2], malformed: 0 });
@@ -121,8 +139,17 @@ describe('an unescaped apostrophe in the header loses no record', () => {
   it.each([
     "FILE_NAME('Bob's.ifc','','','','','','');", "FILE_NAME('Haus (Bob's Kopie).ifc','','','','','','');",
     "FILE_NAME('Bob's.ifc);", "FILE_NAME('Bob's.ifc);\nENDSEC;\n/* it's 'data', */", "FILE_SCHEMA(('IFC4'", "FILE_SCHEMA(('IFC4');",
+    "FILE_SCHEMA(('IFC4'));\nENDSEC;\nANCHOR;\n<a>='x';",
   ])('the envelope check still finds DATA and the footer: %j', (header) => {
     const bytes = new TextEncoder().encode(file(header, DATA));
+    expect(inspectStepEnvelope(bytes)).toEqual({ data: true, footer: true, dataContent: true });
+  });
+
+  it.each([
+    "FILE_NAME('Bob's.ifc','','','','','','');", "FILE_NAME('Bob's.ifc);", "FILE_SCHEMA(('IFC4');",
+    "FILE_SCHEMA(('IFC4'));ENDSEC;ANCHOR;<a>='x';",
+  ])('and in a file on one line: %j', (header) => {
+    const bytes = new TextEncoder().encode(file(header, DATA).replaceAll('\n', ''));
     expect(inspectStepEnvelope(bytes)).toEqual({ data: true, footer: true, dataContent: true });
   });
 });

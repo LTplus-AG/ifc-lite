@@ -104,38 +104,40 @@ export const WORKER_LEXING = `
 
   // Mirrors skipOutsideRecord in step-header-quotes.ts for a string: where the
   // scan goes on from the quote at q, or -1 when it never closes. Advances the
-  // line counter over what it passes. The scan sets headerOver at the first
-  // declaration.
+  // line counter over what it passes. headerOver, which the scan sets at the
+  // first declaration, and headerTextTo mirror HeaderScan.
   var headerOver = false;
+  var headerTextTo = 0;
   function skipHeaderQuoteAt(q) {
     var end = headerStringEndAt(q);
     for (var n = q; n < end; n++) if (buf[n] === 0x0A) line++;
     return end;
   }
   function headerStringEndAt(q) {
+    if (!headerOver && q < headerTextTo) return q + 1;
     var savedLine = line;
-    var stray = false;
+    var stray = -1;
     var broken = -1;
-    var declared = -1;
+    var ending = -1;
     var p = q + 1;
-    while (p < len) {
-      if (stray && declared >= 0) return declared;
+    while (p < len && (stray < 0 || ending < 0)) {
       var b = buf[p];
       if (b === 0x27) {
         broken = -1;
         if (isPageQuoteOperandAt(p)) { p++; continue; }
         if (buf[p + 1] === 0x27) { p += 2; continue; }
         if (headerOver || stringParameterEndAt(p) !== 0) return p + 1;
-        stray = true;
+        stray = p;
         p = pastCommentsAt(p + 1);
         continue;
       }
+      if (!headerOver && b === 0x3B && ending < 0 && dataFollowsAt(p + 1)) ending = p;
       if (headerOver || (b !== 0x0A && b !== 0x0D)) { p++; continue; }
       var lineBreak = p;
       if (broken < 0) broken = p;
       while (p < len && isSpaceByteAt(p)) p++;
       for (;;) {
-        if (declared < 0 && declarationAt(p)) declared = broken;
+        if (ending < 0 && declarationAt(p)) ending = broken;
         var end = pastWordAt(p, 'ENDSEC');
         if (end < 0) break;
         p = pastTriviaAt(end);
@@ -147,8 +149,19 @@ export const WORKER_LEXING = `
         if (buf[p] === 0x3B || buf[p] === 0x28) return lineBreak;
       }
     }
-    return declared;
+    if (ending >= 0) headerTextTo = stray < 0 ? len : stray;
+    return ending;
 
+    function dataFollowsAt(a) {
+      a = pastWordAt(pastSpaceAt(a), 'ENDSEC');
+      if (a < 0 || buf[a = pastSpaceAt(a)] !== 0x3B) return false;
+      a = pastWordAt(pastSpaceAt(a + 1), 'DATA');
+      return a >= 0 && (buf[a = pastSpaceAt(a)] === 0x3B || buf[a] === 0x28);
+    }
+    function pastSpaceAt(a) {
+      while (a < len && isSpaceByteAt(a)) a++;
+      return a;
+    }
     // These leave the line counter as it was.
     function pastTriviaAt(a) {
       var t = skipTriviaAt(a);

@@ -20,7 +20,7 @@ import {
   skipTrivia,
   upperKeywordByte,
 } from './step-lexing.js';
-import { skipOutsideRecord } from './step-header-quotes.js';
+import { headerScan, skipOutsideRecord } from './step-header-quotes.js';
 import {
   QUOTE_CLOSES, QUOTE_STRAY, recordCloseOffset, resyncAtRecordStart,
   semicolonClosesRecord, stringParameterEnd, UNBALANCED_RECORD,
@@ -118,7 +118,7 @@ export class StepTokenizer {
     // because each site only knew about its own exit, never the scan's final
     // state.
     let stopped = false;
-    let inHeader = true;
+    const header = headerScan();
     let declOpen = false;
 
     while (pos < len) {
@@ -175,7 +175,7 @@ export class StepTokenizer {
         // below) cannot leave it stuck armed with nothing left to clear it.
         if (pos >= len) continue;
         if (buf[pos] !== EQUALS) { declOpen = false; continue; }
-        inHeader = false;
+        header.over = true;
         pos++;
 
         // Storage contract, not just overflow: see express-id.ts (#3395).
@@ -381,7 +381,7 @@ export class StepTokenizer {
         // entity bodies, so newline is the commonest byte this chain sees.
         // The byte values are mutually exclusive, so order is
         // semantics-neutral. See step-header-quotes for what is skipped and why.
-        const skip = skipOutsideRecord(buf, pos, len, inHeader);
+        const skip = skipOutsideRecord(buf, pos, len, header);
         line += skip.lines;
         pos = skip.next;
         if (skip.stop) { stopped = true; break; }

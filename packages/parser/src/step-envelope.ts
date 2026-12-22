@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { isKeywordLeadByte, isSpaceByte, opensLiteralOrComment, skipTrivia } from './step-lexing.js';
-import { skipOutsideRecord } from './step-header-quotes.js';
+import { headerScan, skipOutsideRecord } from './step-header-quotes.js';
 
 /**
  * Check section markers in their lexical context without decoding the whole file.
@@ -18,6 +18,7 @@ export function inspectStepEnvelope(bytes: Uint8Array): { data: boolean; footer:
   let inData = false;
   let dataContent = false;
   let lastSyntax = 59;
+  const strings = headerScan();
   const keyword = (at: number, word: string): number => {
     if (at > 0 && (isKeywordLeadByte(bytes[at - 1]) || (bytes[at - 1] >= 48 && bytes[at - 1] <= 57) || bytes[at - 1] === 95)) return -1;
     for (let j = 0; j < word.length; j++) if (bytes[at + j] !== word.charCodeAt(j)) return -1;
@@ -26,10 +27,11 @@ export function inspectStepEnvelope(bytes: Uint8Array): { data: boolean; footer:
   };
   for (let i = 0; i < len;) {
     if (opensLiteralOrComment(bytes, i, len)) {
-      const skip = skipOutsideRecord(bytes, i, len, !data);
+      strings.over = data;
+      const skip = skipOutsideRecord(bytes, i, len, strings);
       if (bytes[i] === 39 && inData) dataContent = true; // a quote is content, even one left unterminated
       if (skip.stop) return { data, footer: false, dataContent };
-      if (skip.unclosed) { depth = 0; lastSyntax = 59; } // at the line break before `ENDSEC;`
+      if (skip.unclosed) { depth = 0; lastSyntax = 59; } // at a line break or a `;`
       else if (bytes[i] === 39) lastSyntax = 39;
       i = skip.next;
       continue;

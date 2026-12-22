@@ -88,7 +88,8 @@ const DECODER_NOTES: Record<string, (count: number) => string> = {
   parent_footprint_suppressed: count => `${count} ground outlines were left out because the building has detailed surfaces.`,
 };
 
-function decoderIssues(diagnostics: CityModelData['diagnostics']): SiteContextIssue[] {
+/** One issue per remark that needs a look, then one per kind of routine note. */
+export function decoderIssues(diagnostics: CityModelData['diagnostics']): SiteContextIssue[] {
   const issues: SiteContextIssue[] = [];
   const notes = new Map<string, number>();
   for (const { code, object_id: id, message } of diagnostics) {

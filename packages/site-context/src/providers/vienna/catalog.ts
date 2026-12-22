@@ -5,7 +5,7 @@
 import type { ContextDatasetDescriptor } from '../../catalog/types.js';
 import type { ContextSourceFrame } from '../../snapshot-types.js';
 
-const VIENNA_INDEX = 'https://data.wien.gv.at/daten/geo';
+export const VIENNA_INDEX = 'https://data.wien.gv.at/daten/geo';
 const VIENNA_DOWNLOADS = 'https://www.wien.gv.at/ma41datenviewer/downloads/geodaten/';
 const VIENNA_FRAME: ContextSourceFrame = {
   crs: 'EPSG:31256', verticalCrs: 'EPSG:8881', horizontalUnitToMetres: 1,
@@ -43,5 +43,5 @@ export const VIENNA_BUILDINGS_DATASET = dataset(
 
 export const VIENNA_TERRAIN_DATASET = dataset(
   'terrain', 'wien-dgm-1m', 'stadt-wien-dgm-v1',
-  'Municipal 1 m bare-earth DGM, sampled at 4 m', 'dgm_tif', 'height-grid',
+  'Municipal 1 m bare-earth DGM', 'dgm_tif', 'height-grid',
 );

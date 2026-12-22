@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { TessellationQuality } from '@ifc-lite/geometry';
+import type { WorldwideAnchor } from '@/store/slices/siteContextSlice';
 import type { LandXmlGeorefAssumptions } from './ingest/landXmlGeorefAssumptions.js';
 
 /** Terminal Gaussian load result; publication alone is not completion. */
@@ -87,7 +88,7 @@ export interface SiteContextArrival {
   /** The finite area owns one source per category and may identify the project's building. */
   wholeCategory?: boolean;
   /** Recorded with the model, so a changed project location retires it from the moment it is registered. */
-  worldwideAnchor?: { modelId: string; declaration: string };
+  worldwideAnchor?: WorldwideAnchor;
   /** False once the run was cancelled, replaced or detached: its model is then not adopted. */
   isCurrent(): boolean;
 }

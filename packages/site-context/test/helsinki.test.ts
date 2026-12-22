@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { readFileSync } from 'node:fs';
+import { gunzipSync } from 'node:zlib';
 import { expect, it, vi } from 'vitest';
 import * as siteContext from '../src/index.js';
 
@@ -61,6 +62,7 @@ it('requests one metre samples for a 500 m square', async () => {
   const fetchStub = vi.fn<typeof fetch>(async () => new Response(null, { status: 503 }));
   expect(await loadHelsinkiTerrain([25499000, 6670000, 25499500, 6670500], undefined, fetchStub))
     .toMatchObject({ kind: 'gap', code: 'source-unavailable' });
+  expect(fetchStub.mock.calls[0][1]).toMatchObject({ referrerPolicy: 'no-referrer' });
   const params = new URL(String(fetchStub.mock.calls[0][0])).searchParams;
   const [west, south, east, north] = (params.get('bbox') ?? '').split(',').map(Number);
   expect([west, south, east, north]).toEqual([25499000, 6670000, 25499500, 6670500]);
@@ -107,4 +109,31 @@ it('keeps missing samples in a partial grid and reports a fully missing crop as 
   expect(partial.nodata.slice(0, 6)).toEqual(new Uint8Array([1, 1, 1, 1, 1, 0]));
   expect(await loadHelsinkiTerrain(island, undefined, async () => withMissingSamples(true)))
     .toMatchObject({ kind: 'gap', code: 'no-data' });
+});
+
+const footprintBounds = [25499117, 6670178, 25499217, 6670278] as const;
+function recordedMunicipalFetch(matched?: number): typeof fetch {
+  return async url => {
+    expect(new URL(String(url)).pathname).toMatch(/\/wfs$/);
+    const bytes = gunzipSync(readFileSync(new URL('./fixtures/helsinki-suomenlinna-footprints.json.gz', import.meta.url)));
+    const collection = JSON.parse(bytes.toString('utf8'));
+    if (matched !== undefined) collection.numberMatched = matched;
+    return Response.json(collection);
+  };
+}
+
+it('retains native register footprint IDs and reports clipped WFS results as partial', async () => {
+  expect(siteContext.loadHelsinkiVectors).toBeTypeOf('function');
+  const result = await siteContext.loadHelsinkiVectors('buildings', footprintBounds, undefined, recordedMunicipalFetch(401));
+  expect(result).toMatchObject({ kind: 'vectors', horizontalCrs: 'EPSG:3879', verticalCrs: null, complete: false });
+  if (result.kind !== 'vectors') throw new Error(result.code);
+  expect(result.features).toHaveLength(7);
+  expect(new Set(result.features.map(feature => feature.id)).size).toBe(7);
+});
+
+it('accepts a GeoServer confirmed empty offshore response without a CRS tag', async () => {
+  expect(siteContext.loadHelsinkiVectors).toBeTypeOf('function');
+  const result = await siteContext.loadHelsinkiVectors('buildings', footprintBounds, undefined,
+    async () => Response.json({ type: 'FeatureCollection', features: [], numberMatched: 0, crs: null }));
+  expect(result).toMatchObject({ kind: 'vectors', complete: true, features: [] });
 });

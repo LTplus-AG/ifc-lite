@@ -6,7 +6,8 @@ import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
 import { configureCrsLoaders } from '@ifc-lite/geo';
 import { WORLDWIDE_CONTEXT_CATALOG } from '@ifc-lite/site-context';
-import { constantDatumGrid, WESTERTOREN } from '@/test/datum-grid';
+import { datumGrid, WESTERTOREN } from '@/test/datum-grid';
+import proj4 from 'proj4';
 import { deferred } from '@/test/race';
 import { writeArrayBuffer } from 'geotiff';
 import type { CoordinateInfo } from '@ifc-lite/geometry';
@@ -156,6 +157,9 @@ test('the rotated project centre selects native IGN datasets only with declared 
         ['buildings', 'overture-footprints-preview', true],
       ],
     );
+    assert.deepEqual(unknownHeight?.streetscape, {
+      queries: [{ provider: 'france', bounds: [653100, 6861900, 653400, 6862200] }], unplaced: [],
+    });
 
     // Configured operator services still refuse unknown vertical datum.
     Object.assign(import.meta.env, {
@@ -626,6 +630,55 @@ test('buildWorldwideLayerFile forwards projectedCenter and refuses terrain missi
   }
 });
 
+test('street plans ask the site’s own country, in capped boxes that do not give the position away (#13883)', async () => {
+  const original = useViewerStore.getState().models;
+  const crs = 'EPSG:32631';
+  proj4.defs('EPSG:2154', '+proj=lcc +lat_1=49 +lat_2=44 +lat_0=46.5 +lon_0=3 +x_0=700000 +y_0=6600000 +ellps=GRS80 +units=m');
+  const bounds = { min: { x: 0, y: 0, z: 0 }, max: { x: 0, y: 0, z: 0 } };
+  const coordinateInfo: CoordinateInfo = {
+    shiftedBounds: bounds, originalBounds: bounds, originShift: { x: 0, y: 0, z: 0 }, hasLargeCoordinates: false,
+  };
+  const base = fixtureModel('maastricht');
+  const locate = async (lon: number, lat: number) => {
+    const [eastings, northings] = proj4('EPSG:4326', crs, [lon, lat]);
+    const model = {
+      ...base, geometryResult: { meshes: [], totalVertices: 0, totalTriangles: 0, coordinateInfo },
+      spatialReference: spatialReferenceFromIfc({
+        coordinateInfo, lengthUnitScale: 1, projectedCRS: { id: 3, name: crs, mapUnitScale: 1 },
+        mapConversion: { id: 1, sourceCRS: 2, targetCRS: 3, eastings, northings,
+          orthogonalHeight: 1, xAxisAbscissa: 1, xAxisOrdinate: 0, scale: 1 },
+      }),
+    };
+    useViewerStore.setState({ models: new Map([[base.id, model]]) });
+    return worldwideContextPlan.resolveWorldwideContextPlan(base.id, 500);
+  };
+  try {
+    // The French catalogue box holds Maastricht as well.
+    const maastricht = await locate(5.69, 50.85);
+    assert.ok(maastricht && WORLDWIDE_CONTEXT_CATALOG.datasets.some(dataset => dataset.adapterId === 'ign-france-v1'
+      && dataset.coverage.bounds.some(([w, s, e, n]) => w <= maastricht.lon && maastricht.lon <= e && s <= maastricht.lat && maastricht.lat <= n)));
+    assert.equal(maastricht.streetscape.queries.some(query => query.provider === 'france'), false);
+
+    const requests = new Map<string, number>();
+    for (let step = 0; step < 20; step++) {
+      const site = await locate(4.8 + step * 0.0001, 45.75);
+      const france = site?.streetscape.queries.find(query => query.provider === 'france');
+      assert.ok(site && france);
+      assert.equal(france.limitedRadius, 450);
+      const [west, south, east, north] = france.bounds;
+      assert.deepEqual([east - west, north - south], [1000, 1000]);
+      const [x, y] = proj4('EPSG:4326', 'EPSG:2154', [site.lon, site.lat]);
+      assert.ok(x - west >= 450 && east - x >= 450 && y - south >= 450 && north - y >= 450, 'the box reaches the stated radius');
+      requests.set(france.bounds.join(), (requests.get(france.bounds.join()) ?? 0) + 1);
+    }
+    // 148 m of sites, eight metres apart, on a 100 m grid.
+    assert.ok(requests.size <= 3, `${requests.size} different boxes`);
+  } finally {
+    useViewerStore.setState({ models: original });
+    clearWorldwideContextPlanCache();
+  }
+});
+
 test('a declared height system without measured terrain nearby gets the approximate worldwide layers', async t => {
   restoreAfter(t);
   // Lower Manhattan: no catalogued source has NAVD88 heights.
@@ -776,7 +829,7 @@ test('a site in RD New is found with the datum grid and not guessed without it',
   showOnly(model);
   assert.deepEqual(await planAsNewSubscriber(model.id, 100), { status: 'failed', value: null });
 
-  configureCrsLoaders({ gridFile: async () => constantDatumGrid(WESTERTOREN.shift) });
+  configureCrsLoaders({ gridFile: async () => datumGrid(WESTERTOREN) });
   const { value } = await planAsNewSubscriber(model.id, 100);
   assert.ok(value);
   const [lon, lat] = WESTERTOREN.wgs84;

@@ -24,16 +24,16 @@ const MAX_SIDE = 1000;
 const MAX_SAMPLES = 500 * 500;
 const MAX_BYTES = 8 * 1024 * 1024;
 
-class TransferLimit extends Error {}
+export class TransferLimit extends Error {}
 
-async function readBounded(response: Response, signal: AbortSignal): Promise<ArrayBuffer> {
+export async function readHelsinkiResponse(response: Response, signal: AbortSignal, maxBytes: number): Promise<ArrayBuffer> {
   if (!response.body) throw new Error('Missing WCS response body');
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
   let length = 0;
   let done = false;
   try {
-    if (Number(response.headers.get('content-length')) > MAX_BYTES) throw new TransferLimit();
+    if (Number(response.headers.get('content-length')) > maxBytes) throw new TransferLimit();
     for (;;) {
       signal.throwIfAborted();
       const part = await reader.read();
@@ -42,7 +42,7 @@ async function readBounded(response: Response, signal: AbortSignal): Promise<Arr
         break;
       }
       length += part.value.byteLength;
-      if (length > MAX_BYTES) throw new TransferLimit();
+      if (length > maxBytes) throw new TransferLimit();
       chunks.push(part.value);
     }
   } finally {
@@ -91,12 +91,12 @@ export async function loadHelsinkiTerrain(
   const deadline = AbortSignal.timeout(15_000);
   const operation = signal ? AbortSignal.any([signal, deadline]) : deadline;
   try {
-    const response = await fetchImpl(url, { signal: operation, credentials: 'omit', redirect: 'error', cache: 'no-store' });
+    const response = await fetchImpl(url, { signal: operation, credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', cache: 'no-store' });
     if (!response.ok || !/^image\/tiff(?:;|$)/i.test(response.headers.get('content-type') ?? '')) {
       void response.body?.cancel().catch(() => { /* swallow-ok: unusable response */ });
       return gap('source-unavailable');
     }
-    const buffer = await readBounded(response, operation);
+    const buffer = await readHelsinkiResponse(response, operation, MAX_BYTES);
     bytes = buffer.byteLength;
     const raster = await decodeHelsinkiRaster(buffer, extent, width, height, operation);
     operation.throwIfAborted();

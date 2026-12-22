@@ -82,6 +82,7 @@ export function PrecisionGridBadge({ crsName }: PrecisionGridBadgeProps) {
           <div className="mt-1 text-2xs opacity-80">
             {t('properties.precisionGrid.loadedDetail', { filename: spec.filename })}
           </div>
+          <div className="mt-1 text-2xs opacity-80">{spec.attribution.text} · {spec.attribution.licence}</div>
         </TooltipContent>
       </Tooltip>
     );

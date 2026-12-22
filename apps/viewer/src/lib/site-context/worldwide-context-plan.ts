@@ -26,8 +26,11 @@ import { restartCrsNetwork } from '@/lib/geo/crs-network';
 import { resolveProjectionId } from '@/lib/geo/reproject';
 import { useViewerStore } from '@/store';
 import { configuredContextServices, contextServiceCapabilities, footprintGroundPolicy } from './context-services';
+import { coarseGeographic, coarseProjected } from './request-boxes';
 import { registerSiteContextCleanup } from './session-cleanup';
 import type { TerrainGroundGrid } from '@/hooks/ingest/regionalContextClient';
+import type { StreetscapeArea } from './streetscape-plan';
+import { planStreetscapeQueries, streetscapeArea, type StreetscapeQueries } from './streetscape-queries';
 import { extractTerrainGroundGrid } from './terrain-ground-grid';
 import { captureSiteContextAnchorInputs, modelPlacement } from './site-context-anchor';
 
@@ -42,6 +45,9 @@ export interface WorldwideContextPlanResult {
   layers: WorldwideLayer[];
   /** Kinds whose detailed source could not be placed; the planned layer, if any, is the approximate one. */
   unavailable: WorldwideLayer['kind'][];
+  streetscape: StreetscapeQueries;
+  /** Where the street plan asks for what its own services leave out. */
+  streetscapeFallback: StreetscapeArea;
 }
 
 type Dataset = ContextPlan['layers'][number]['patches'][number]['choices'][number];
@@ -50,12 +56,14 @@ export interface WorldwideLayer {
   dataset: Dataset;
   bounds: WorldwideContextPlanResult['bounds'];
   approximatePreview?: boolean;
+  fallback?: WorldwideLayer;
 }
 
 const AREA_ADAPTERS: Readonly<Record<string, { provider: string; maxWidth: number }>> = {
   'berlin-lod2': { provider: 'berlin-lod2', maxWidth: 1000 },
   'berlin-dgm1': { provider: 'berlin-dgm1', maxWidth: 1000 },
   'helsinki-v1': { provider: 'helsinki', maxWidth: 500 },
+  'ea-dtm-cog-v1': { provider: 'england-cog', maxWidth: 1000 },
   'ign-france-v1': { provider: 'ign-france', maxWidth: 2000 },
   [THREE_D_BAG_AREA_ADAPTER_ID]: { provider: '3dbag-area', maxWidth: 2000 },
 };
@@ -80,35 +88,22 @@ export function buildWorldwideLayerFile(
 }
 
 const DEFAULT_ADAPTERS = [...Object.keys(AREA_ADAPTERS), GLOBAL_ELEVATION_ADAPTER_ID, FOOTPRINT_PREVIEW_ADAPTER_ID];
-const DEFAULT_CAPABILITIES = ['cityjson-2.0', '3dbag-rd-area', 'citygml-1.0', 'height-grid'];
+const DEFAULT_CAPABILITIES = ['cityjson-2.0', '3dbag-rd-area', 'citygml-1.0', 'height-grid', 'ea-dtm-cog-v1'];
 
 /** Worldwide sources whose heights and outlines are approximate, whoever serves them. */
 const isApproximate = (dataset: Dataset) => dataset.adapterId === GLOBAL_ELEVATION_ADAPTER_ID || dataset.adapterId === FOOTPRINT_PREVIEW_ADAPTER_ID;
 
-/** Providers are asked for a box on this grid, so a request never carries the building's exact position. */
-const REQUEST_GRID_METRES = 100;
-
-/** The degree-grid cell around the site, widened by whole steps: the box must depend on the cell alone, or its width gives the position away. */
-function coarseGeographic(lon: number, lat: number, radius: number): WorldwideContextPlanResult['bounds'] {
-  const around = (value: number, step: number, metresPerDegree: number) => {
-    const cell = Math.floor(value / step);
-    const reach = Math.ceil(radius / (step * metresPerDegree));
-    return [cell - reach, cell + 1 + reach].map(edge => Number((edge * step).toFixed(3)));
-  };
-  const [south, north] = around(lat, 0.001, 111_320);
-  const metresPerDegree = 111_320 * Math.cos((Math.max(Math.abs(south), Math.abs(north)) * Math.PI) / 180);
-  const lonStep = [0.001, 0.002, 0.005, 0.01].find(step => step * metresPerDegree >= REQUEST_GRID_METRES) ?? 0.02;
-  const [west, east] = around(lon, lonStep, metresPerDegree);
-  return [Math.max(-180, west), Math.max(-80, south), Math.min(180, east), Math.min(84, north)];
-}
-
-/** The same for a projected box. Where the provider admits no box that wide, it is centred on the cell instead and may miss up to 50 m on a side. */
-function coarseProjected(e: number, n: number, radius: number, maxWidth: number): WorldwideContextPlanResult['bounds'] {
-  const grid = REQUEST_GRID_METRES;
-  // Both shapes start from the same cell: two grids would narrow the position when a site is loaded at two radii.
-  const [x, y] = [e, n].map(value => (Math.floor(value / grid) + 0.5) * grid);
-  const reach = grid + 2 * radius <= maxWidth ? grid / 2 + radius : radius;
-  return [x - reach, y - reach, x + reach, y + reach];
+/** Convert centre (lon, lat) + metric radius into a finite geographic bounding box. */
+export function boundsAroundWgs84(lon: number, lat: number, radiusMetres: number): [number, number, number, number] {
+  const clampedLat = Math.max(-79.9, Math.min(83.9, lat));
+  const dLat = radiusMetres / 111_320;
+  const cos = Math.max(0.05, Math.cos((clampedLat * Math.PI) / 180));
+  const dLon = Math.min(0.12, radiusMetres / (111_320 * cos));
+  const south = Math.max(-80, clampedLat - dLat);
+  const north = Math.min(84, clampedLat + dLat);
+  const west = Math.max(-180, lon - dLon);
+  const east = Math.min(180, lon + dLon);
+  return [west, south, east, north];
 }
 
 /** Resolve WGS84 site coordinates and run declarative worldwide provider planning. */
@@ -172,14 +167,17 @@ export async function resolveWorldwideContextPlan(
     if (kind !== 'terrain' && kind !== 'buildings') continue;
     // Measured sources first; the approximate worldwide ones stand in where none can be used.
     const choices = [...patches[0]?.choices ?? []].sort((a, b) => Number(isApproximate(a)) - Number(isApproximate(b)));
+    let preferred: WorldwideLayer | undefined;
     for (const dataset of choices) {
       if (!patches.every(patch => patch.choices.some(choice =>
         choice.providerId === dataset.providerId && choice.datasetId === dataset.datasetId))) continue;
       try {
         const extent = await layerBounds(dataset, crs, projected, geoBounds, radiusMetres);
         if (!extent) continue;
-        layers.push({ kind, dataset, bounds: extent, ...(isApproximate(dataset) ? { approximatePreview: true } : {}) });
-        break;
+        const candidate: WorldwideLayer = { kind, dataset, bounds: extent, ...(isApproximate(dataset) ? { approximatePreview: true } : {}) };
+        if (preferred) { preferred.fallback = candidate; break; }
+        preferred = candidate;
+        layers.push(preferred);
       } catch (error) {
         console.warn('[site-context] Could not plan the provider extent:', error);
         unreachable.add(kind);
@@ -187,9 +185,18 @@ export async function resolveWorldwideContextPlan(
       }
     }
   }
+  const degreeCell = coarseGeographic(lon, lat, 0);
+  const streetscape = await planStreetscapeQueries({
+    lon, lat, radius: radiusMetres, degreeCell,
+    metreCell: target => metreCell(target, crs, projected),
+    // Every projected reader admits at least 1 km per side.
+    project: (target, radius) => nativeBounds(target, crs, projected, radius, 1000),
+  });
+  if (cache && streetscape.unplaced.length) cache.expires = 0;
   const unavailable = [...unreachable].filter(kind => layers.every(layer => layer.kind !== kind || layer.approximatePreview));
   return captureSiteContextAnchorInputs(modelId).placement === inputs.placement
-    ? { lon, lat, crs, projectedCenter: [projected[0], projected[1]], verticalCrs, bounds: geoBounds, placementKey: inputs.placement, layers, unavailable }
+    ? { lon, lat, crs, projectedCenter: [projected[0], projected[1]], verticalCrs, bounds: geoBounds, placementKey: inputs.placement, layers, unavailable,
+        streetscape, streetscapeFallback: streetscapeArea(degreeCell, radiusMetres, 'osm') }
     : null;
 }
 
@@ -204,6 +211,16 @@ async function layerBounds(
   if (!adapter) return wgs84;
   const target = dataset.frame.crs;
   if (!target || dataset.frame.horizontalUnitToMetres !== 1 || radius * 2 > adapter.maxWidth) return null;
+  return nativeBounds(target, crs, projected, radius, adapter.maxWidth);
+}
+
+async function nativeBounds(
+  target: string,
+  crs: string,
+  projected: readonly [number, number, number],
+  radius: number,
+  maxWidth: number,
+): Promise<WorldwideContextPlanResult['bounds']> {
   const sourceProjection = target === crs ? null : await resolveProjectionId(crs);
   const targetProjection = target === crs ? null : await resolveProjectionId(target);
   if (target !== crs && (!sourceProjection || !targetProjection)) throw new Error(`No projection from ${crs} to ${target}`);
@@ -211,7 +228,18 @@ async function layerBounds(
     ? proj4(sourceProjection, targetProjection, [projected[0], projected[1]])
     : projected;
   const [e, n] = point;
-  return Number.isFinite(e) && Number.isFinite(n) ? coarseProjected(e, n, radius, adapter.maxWidth) : null;
+  if (!Number.isFinite(e) || !Number.isFinite(n)) throw new Error(`The site has no position in ${target}`);
+  return coarseProjected(e, n, radius, maxWidth);
+}
+
+/** The 100 m cell of a provider's metre grid, as the WGS84 box around it. */
+async function metreCell(target: string, crs: string, projected: readonly [number, number, number]): Promise<WorldwideContextPlanResult['bounds']> {
+  const [west, south, east, north] = await nativeBounds(target, crs, projected, 0, 1000);
+  const projection = await resolveProjectionId(target);
+  if (!projection) throw new Error(`No projection from ${target} to EPSG:4326`);
+  const corners = [[west, south], [west, north], [east, south], [east, north]].map(corner => proj4(projection, 'EPSG:4326', corner));
+  const lons = corners.map(corner => corner[0]), lats = corners.map(corner => corner[1]);
+  return [Math.min(...lons), Math.min(...lats), Math.max(...lons), Math.max(...lats)];
 }
 
 export function buildThreeDBagAreaRequestFile(bounds: [number, number, number, number]): File {

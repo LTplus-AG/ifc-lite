@@ -66,7 +66,7 @@ export function sampleTerrainGroundGrid(grid: TerrainGroundGrid, x: number, y: n
   }
   return Number.isFinite(weighted) ? weighted : null;
 }
-export const REGIONAL_AREA_PROVIDERS = ['ign-france', 'berlin-lod2', 'berlin-dgm1', 'helsinki'] as const;
+export const REGIONAL_AREA_PROVIDERS = ['ign-france', 'berlin-lod2', 'berlin-dgm1', 'helsinki', 'england-cog'] as const;
 export type RegionalAreaProvider = typeof REGIONAL_AREA_PROVIDERS[number];
 export interface RegionalAreaRequest {
   provider: RegionalAreaProvider;

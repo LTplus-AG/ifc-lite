@@ -120,7 +120,8 @@ describe('ScriptPanel — toolbar and output console', () => {
     const ui = mountScriptPanel();
     const toggle = () => [...ui.querySelectorAll('button[aria-expanded]')].find((b) => b.textContent?.includes(resolve('scriptPanel.output.header')));
     assert.ok(ui.textContent?.includes(resolve('scriptPanel.output.header')));
-    assert.equal(toggle(), undefined, 'an empty Output has nothing to fold');
+    // Compare a boolean: printing a failing DOM element drags in the whole React tree and never ends.
+    assert.equal(toggle() === undefined, true, 'an empty Output has nothing to fold');
 
     act(() => useViewerStore.getState().setScriptError('Fire rating is missing'));
     assert.ok(toggle(), 'an error opens Output');

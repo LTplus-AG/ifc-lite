@@ -24,6 +24,33 @@ pub(super) fn weight_row(row: &[AttributeValue]) -> Option<Vec<f64>> {
     numbers(row, |v| v.as_float().filter(|w| w.is_finite() && *w > 0.0))
 }
 
+/// Scale rational weights so the largest lies in [1, 2), unless they are all
+/// `ORDINARY`. One factor for the whole curve or surface leaves a NURBS
+/// unchanged, and weights near `f64::MAX` overflowed its weighted sums
+/// (#14225). It is a power of two, which divides exactly down to `LEAST`; a
+/// weight that far below the largest is raised to it. That moves no point
+/// another weight holds, but it must not become 0: at a point it holds alone
+/// it is the denominator.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(super) fn normalise_weights(rows: &mut [Vec<f64>]) {
+    /// `f64`'s exponent bits: a normal value masked by them is the power of
+    /// two at or below it.
+    const EXPONENT: u64 = 0x7FF0_0000_0000_0000;
+    /// Far below any weight that moves a point, and still normal once
+    /// multiplied by a basis value and a coordinate.
+    const LEAST: f64 = 1e-280;
+    /// Weights whose sums and products stay far inside `f64`'s range.
+    const ORDINARY: std::ops::RangeInclusive<f64> = 1e-100..=1e100;
+    if rows.iter().flatten().all(|weight| ORDINARY.contains(weight)) {
+        return;
+    }
+    let largest = rows.iter().flatten().copied().fold(f64::MIN_POSITIVE, f64::max);
+    let scale = f64::from_bits(largest.to_bits() & EXPONENT);
+    for weight in rows.iter_mut().flatten() {
+        *weight = (*weight / scale).max(LEAST);
+    }
+}
+
 /// Parse rational weights from IfcRationalBSplineSurfaceWithKnots.
 /// Attribute 12: WeightsData (LIST of LIST of REAL), mandatory.
 ///
@@ -39,6 +66,7 @@ pub(crate) fn parse_rational_weights(bspline: &DecodedEntity) -> Result<Vec<Vec<
     for row in rows {
         weights.push(row.as_list().and_then(weight_row).ok_or_else(malformed)?);
     }
+    normalise_weights(&mut weights);
     Ok(weights)
 }
 

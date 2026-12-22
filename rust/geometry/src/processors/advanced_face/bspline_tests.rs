@@ -514,3 +514,26 @@ fn a_tiny_edge_weight_keeps_the_surface_edge_14225() {
     let points = quarter_cylinder([1e-12, 1.0, 1.0]);
     assert!(points[0][0] == 1.0 && points[0][1] == 0.0, "the first edge left its controls: {:?}", points[0]);
 }
+
+/// #14225: weights are scaled by one power of two for the whole grid, exactly,
+/// and only when they need it. The range `f64` cannot hold ends at 1e-280.
+#[test]
+fn weights_scale_by_one_exact_factor_only_when_extreme_14225() {
+    let scaled = |rows: &[&[f64]]| {
+        let mut rows: Vec<Vec<f64>> = rows.iter().map(|row| row.to_vec()).collect();
+        super::super::bspline_parse::normalise_weights(&mut rows);
+        rows
+    };
+    let top = 2f64.powi(1023);
+    // Ordinary weights keep their bits.
+    assert_eq!(scaled(&[&[1.0, 0.7], &[3e-7, 1e100]]), [[1.0, 0.7], [3e-7, 1e100]]);
+    // One factor across rows, finite at both ends of the range.
+    assert_eq!(scaled(&[&[top, 0.7 * top], &[3e-7 * top, 1e200]]), [[1.0, 0.7], [3e-7, 1e200 / top]]);
+    assert_eq!(scaled(&[&[f64::MAX], &[top]]), [[f64::MAX / top], [1.0]]);
+    let least = f64::MIN_POSITIVE;
+    assert_eq!(scaled(&[&[least, 1.5 * least]]), [[1.0, 1.5]]);
+    // Ratios past f64's range stay positive.
+    assert_eq!(scaled(&[&[f64::MAX, least, f64::from_bits(1)]]), [[f64::MAX / top, 1e-280, 1e-280]]);
+    let subnormal = scaled(&[&[f64::from_bits(1), f64::from_bits(4)]]);
+    assert_eq!(subnormal[0][1] / subnormal[0][0], 4.0);
+}

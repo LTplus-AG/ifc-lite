@@ -44,9 +44,6 @@ pub(super) fn with_knot_breaks(
     if !(lo.is_finite() && hi.is_finite() && lo < hi) {
         return grid.to_vec();
     }
-    // Coalescing can put the midpoint of a merged span in an original
-    // interval whose denominator vanishes in the basis evaluator.
-    let bends = |t, a, b| valid_bend(knots, &bends, t, a, b);
     let distinct = distinct_knots(knots);
     // A rejected bend costs a full curve evaluation too. Check the budget
     // before probing so long straight runs cannot make this scan quadratic.
@@ -131,12 +128,6 @@ fn order(points: &mut Vec<f64>) {
     points.dedup();
 }
 
-// Keep one copy of the evaluator and chord test across all probe sites.
-#[cfg_attr(target_arch = "wasm32", inline(never))]
-fn valid_bend(knots: &[f64], bends: &impl Fn(f64, f64, f64) -> bool, t: f64, a: f64, b: f64) -> bool {
-    probe_valid(knots, t) && bends(t, a, b)
-}
-
 /// The chord strictly containing `t`. Grid points and trimmed-out knots
 /// need no probe.
 #[cfg_attr(target_arch = "wasm32", inline(never))]
@@ -165,8 +156,7 @@ fn take_grid_slots(grid: &[f64], mut breaks: Vec<f64>, cap: usize) -> Option<Vec
     // previous break took can be taken already (0 is never a slot).
     let mut taken = 0;
     for knot in breaks {
-        // The grid has no even step once a sample was left out of it. An end
-        // is no slot, so a break nearer to one than to its neighbour joins.
+        // An end is no slot: a break nearer to one than to its neighbour joins.
         let after = grid.partition_point(|&t| t < knot);
         let (left, right) = (knot - grid[after - 1], grid[after] - knot);
         let near = if right < left || (right == left && after <= last) { after } else { after - 1 };
@@ -211,23 +201,18 @@ pub(super) fn chord_distance(p: &Point3<f64>, a: &Point3<f64>, b: &Point3<f64>) 
     (p - (a + ab * s)).norm()
 }
 
-/// Level zero uses half-open knot spans. At a repeated knot the interval
-/// on its right determines whether a probe can produce a nonzero basis.
-#[cfg_attr(target_arch = "wasm32", inline(never))]
-pub(super) fn probe_valid(knots: &[f64], t: f64) -> bool {
-    let i = knots.partition_point(|&k| k <= t);
-    i == 0 || i == knots.len() || knots[i] - knots[i - 1] >= tol::BASIS_EPS
-}
-
-/// Distinct knot values with their multiplicities. Knots closer than the
-/// evaluator's zero denominator ([`tol::BASIS_EPS`]) are one knot, valued at
-/// the last of them: the evaluator gives every basis 0 inside such a sliver
-/// of a span, so a sample at its start would land on the origin.
+/// Distinct knot values with their multiplicities. Knots within
+/// [`tol::KNOT_MERGE_EPS`] of the range (of one unit, on a longer range) are
+/// one knot, valued at the last of them: a corner split into a sliver of a
+/// span is still one corner. A fixed distance merged every knot of a tiny
+/// range (#14262).
 fn distinct_knots(knots: &[f64]) -> Vec<(f64, usize)> {
+    let range = knots.last().zip(knots.first()).map_or(0.0, |(hi, lo)| hi - lo);
+    let hair = tol::KNOT_MERGE_EPS * range.min(1.0);
     let mut distinct: Vec<(f64, usize)> = Vec::new();
     for &knot in knots {
         match distinct.last_mut() {
-            Some((value, multiplicity)) if (knot - *value).abs() < tol::BASIS_EPS => {
+            Some((value, multiplicity)) if knot == *value || (knot - *value).abs() < hair => {
                 *value = knot;
                 *multiplicity += 1;
             }

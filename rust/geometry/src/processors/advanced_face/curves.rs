@@ -11,8 +11,8 @@ use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
 
 use super::bspline::evaluate_bspline_curve;
 use super::bspline_budget::{MAX_BSPLINE_CURVE_CONTROL_POINTS, MAX_BSPLINE_DEGREE, MAX_BSPLINE_EDGE_SEGMENTS};
-use super::bspline_parse::{expand_knots, numbers, point_row, weight_row};
-use super::curve_breaks::{bend_test, chord_distance, probe_valid, span_depths, turns_at, with_knot_breaks};
+use super::bspline_parse::{expand_knots, normalise_weights, numbers, point_row, weight_row};
+use super::curve_breaks::{bend_test, chord_distance, span_depths, turns_at, with_knot_breaks};
 use super::curve_refine::refine_span;
 
 /// Extract a CartesianPoint's coordinates from a VertexPoint entity.
@@ -64,11 +64,15 @@ pub(super) fn parse_curve_knots(curve: &DecodedEntity) -> Result<Option<(Vec<i64
 /// path applies (#7687). A missing, short, non-numeric or non-positive entry
 /// refuses the curve (#7750): sampling it unweighted drew a different curve.
 fn parse_curve_weights(curve: &DecodedEntity, control_points: usize) -> Result<Vec<f64>, Refused> {
-    curve
+    let weights = curve
         .list_at(slot::IfcRationalBSplineCurveWithKnots::WEIGHTS_DATA)
         .filter(|row| row.len() == control_points)
         .and_then(weight_row)
-        .ok_or(Refused)
+        .ok_or(Refused)?;
+    let mut rows = [weights];
+    normalise_weights(&mut rows);
+    let [weights] = rows;
+    Ok(weights)
 }
 
 /// Read a parameter trim from an `IfcTrimmedCurve.Trim1/Trim2` SELECT list:
@@ -300,7 +304,7 @@ fn sample_between(
         Some((a, b)) => {
             let lo = a.min(b).max(t_min);
             let hi = a.max(b).min(t_max);
-            if hi - lo > tol::TRIM_SPAN_MIN { (lo, hi) } else { (t_min, t_max) }
+            if hi - lo > tol::TRIM_SPAN_MIN * (t_max - t_min).min(1.0) { (lo, hi) } else { (t_min, t_max) }
         }
         None => (t_min, t_max),
     };
@@ -312,9 +316,7 @@ fn sample_between(
     // Reconstructing the last parameter from the range can lose t_hi to cancellation.
     let mut grid = Vec::with_capacity(seeds + 1);
     grid.push(t_lo);
-    // The evaluator has no basis in a knot span too short to divide by.
-    let interior = (1..seeds).map(|i| t_lo + (t_hi - t_lo) * (i as f64 / seeds as f64));
-    grid.extend(interior.filter(|&t| probe_valid(&parsed.knots, t)));
+    grid.extend((1..seeds).map(|i| t_lo + (t_hi - t_lo) * (i as f64 / seeds as f64)));
     grid.push(t_hi);
     let refine = tolerance.is_finite() && tolerance > 0.0;
     // A circular arc turning by `step` has sagitta / chord = tan(step / 4) / 2.

@@ -35,8 +35,6 @@
 //!   large-coordinate files can miss coincidences. C3 decides whether
 //!   these become metres (scaled by `length_unit_scale`) or relative to the
 //!   coordinate magnitude.
-//! - [`PARAM_END_MARGIN`] is absolute in the B-spline surface sampler, so a
-//!   knot range under 1e-6 collapses to its start (#14262).
 //! - [`PARTIAL_VOID_EPS`] and [`MIN_PROFILE_DIMENSION`] are 1e-3 *model
 //!   units* but are written (and were commented) as 1 mm: a micrometre in a
 //!   mm file. C3 decides whether they take `length_unit_scale`.
@@ -204,17 +202,20 @@ pub const SAMPLE_COINCIDENT_SQ: f64 = 1e-12;
 pub const SAMPLE_END_COINCIDENT_SQ: f64 = 1e-18;
 
 /// A trim span of at most this is empty and falls back to the full domain.
-/// Unit: curve parameter units.
+/// Unit: curve parameter units, scaled by a domain shorter than one.
 pub const TRIM_SPAN_MIN: f64 = 1e-12;
 
 /// The last sampled surface parameter stays this far inside the span end so
-/// the evaluator never reads on the closing knot. Unit: absolute parameter
-/// units (open policy questions).
+/// the evaluator never reads on the closing knot. Unit: parameter units,
+/// scaled by a domain shorter than one.
 pub const PARAM_END_MARGIN: f64 = 1e-6;
 
-/// A B-spline basis value or knot-span denominator below this is zero. Unit:
-/// dimensionless.
+/// A B-spline basis value below this is zero. Unit: dimensionless.
 pub const BASIS_EPS: f64 = 1e-10;
+
+/// Knots closer than this are one knot to the curve sampler's corner search.
+/// Unit: parameter units, scaled by a knot range shorter than one.
+pub const KNOT_MERGE_EPS: f64 = 1e-10;
 
 /// A loop point farther than this fraction of its loops' size from a curved
 /// B-spline surface is not on it, and the face is not trimmed. Unit:

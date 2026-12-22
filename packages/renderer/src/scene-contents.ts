@@ -228,10 +228,17 @@ export interface SceneContents {
   ): { min: [number, number, number]; max: [number, number, number] } | null;
 
   // ─── Instanced geometry ──────────────────────────────────────────────
+  /**
+   * Upload one decoded shard. `upcoming` is how many opaque occurrences the
+   * caller will upload after it: a stored scene knows its total, so a requested
+   * GPU instance pool engages before the first upload instead of re-uploading
+   * every template once the threshold is crossed.
+   */
   addInstancedShard(
     device: GPUDevice,
     shard: DecodedInstancedShard,
     modelIndex?: number,
+    upcoming?: number,
   ): void;
   getAllInstancedMeshData(): MeshData[];
   getInstancedMeshDataPieces(expressId: number): MeshData[] | undefined;

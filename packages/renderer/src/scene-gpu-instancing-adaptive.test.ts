@@ -98,6 +98,31 @@ describe('adaptive GPU instance pool', () => {
     assert.equal(gpu.instanced, pool.gpuBytes() + first.instanceBuffer.size + first.vertexBuffer.size + first.indexBuffer.size, 'the shared base mesh and stand-in are counted once');
   });
 
+  it('#12980 engages before the first upload when the occurrences known to follow reach the threshold', () => {
+    const scene = new Scene();
+    const { device: d, buffers } = device();
+    scene.setGpuInstancing(true, 6);
+    scene.addInstancedShard(d, shard(4, 100), 0, 4);
+    const pool = scene.getGpuInstancePool();
+    assert.ok(pool, 'engaged by the first shard: a stored scene is uploaded once, never migrated');
+    assert.equal(pool.occurrenceCount, 4);
+    const live = buffers.filter((b) => !b.destroyed).length;
+    scene.addInstancedShard(d, shard(4, 200), 0, 0);
+    assert.equal(scene.getGpuInstancePool(), pool, 'the later shard joins the same pool');
+    assert.equal(pool.occurrenceCount, 8);
+    assert.equal(scene.getInstancingStats().seen, 8, 'announced occurrences are counted once, when they upload');
+    assert.ok(buffers.filter((b) => !b.destroyed).length <= live + 2, 'no table was replaced for the later shard');
+  });
+
+  it('#12980 a load whose announced occurrences stay below the threshold keeps the per-template path', () => {
+    const scene = new Scene();
+    const { device: d } = device();
+    scene.setGpuInstancing(true, 10);
+    scene.addInstancedShard(d, shard(4, 100), 0, 4);
+    scene.addInstancedShard(d, shard(4, 200), 0, 0);
+    assert.ok(scene.getGpuInstancePool() === null);
+  });
+
   it('a scene clear waits for the next load\'s threshold again; a release blocks engagement', () => {
     const scene = new Scene();
     const { device: d } = device();

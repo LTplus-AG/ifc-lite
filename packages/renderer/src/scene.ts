@@ -1719,10 +1719,10 @@ export class Scene {
    * Takes an ALREADY-DECODED shard (the worker/main layer that receives the raw
    * IFNS bytes owns `decodeInstancedShard`), so this module keeps only a
    * type-only dependency on @ifc-lite/geometry and the Scene stays focused on
-   * GPU upload.
+   * GPU upload. `upcoming`: opaque occurrences known to follow (`SceneContents`).
    */
-  addInstancedShard(device: GPUDevice, shard: DecodedInstancedShard, modelIndex = 0): void {
-    addInstancedShardIn(this, Scene.bridge, device, shard, modelIndex);
+  addInstancedShard(device: GPUDevice, shard: DecodedInstancedShard, modelIndex = 0, upcoming = 0): void {
+    addInstancedShardIn(this, Scene.bridge, device, shard, modelIndex, upcoming);
   }
   unionInstancedWorldAabb(eid: number, dv: DataView, matOffset: number, anchors: Float64Array, lmnx: number, lmny: number, lmnz: number, lmxx: number, lmxy: number, lmxz: number): { minX: number; minY: number; minZ: number; maxX: number; maxY: number; maxZ: number } {
     return unionInstanceBounds(this.boundingBoxes, eid, dv, matOffset, anchors, lmnx, lmny, lmnz, lmxx, lmxy, lmxz);

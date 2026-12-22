@@ -38,7 +38,7 @@
 import { MathUtils } from './math.js';
 import { OPAQUE_ALPHA_CUTOFF } from './overlay-routing.js';
 import type { Mat4 } from './types.js';
-import type { DecodedInstancedShard, DecodedInstance } from '@ifc-lite/geometry';
+import type { DecodedInstancedShard } from '@ifc-lite/geometry';
 
 /**
  * Constant IFC Z-up → WebGL Y-up swap `(x, y, z) → (x, z, -y)`, column-major
@@ -225,62 +225,113 @@ export function writeInstanceRecord(
  * the SAME 0.99 cutoff as the flat opaque/transparent split (overlay-routing.ts).
  */
 export function prepareInstancedRender(shard: DecodedInstancedShard): InstancedRenderTemplate[] {
-  const byTemplate: DecodedInstance[][] = shard.templates.map(() => []);
-  for (const inst of shard.instances) {
+  const { templates, instances } = shard;
+  // One counting pass sizes every column, so grouping allocates nothing per occurrence.
+  const counts = new Uint32Array(templates.length);
+  const styled = new Uint8Array(templates.length);
+  for (const inst of instances) {
     // Glass/transparent → flat transparent pipeline, not the opaque instanced one.
     if (inst.color[3] < OPAQUE_ALPHA_CUTOFF) continue;
-    const bucket = byTemplate[inst.templateIndex];
-    // Defensive: a corrupt templateIndex would otherwise throw; drop it loudly-safe.
-    if (bucket) bucket.push(inst);
+    // Defensive: a corrupt templateIndex is dropped (a typed-array write out of range is a no-op).
+    counts[inst.templateIndex]++;
+    if (inst.appearanceStyleId !== undefined) styled[inst.templateIndex] = 1;
   }
 
+  const byTemplate: (TemplateColumns | undefined)[] = [];
   const out: InstancedRenderTemplate[] = [];
-  for (let t = 0; t < shard.templates.length; t++) {
-    const tmpl = shard.templates[t];
-    const insts = byTemplate[t];
-    if (!insts || insts.length === 0) continue;
-
-    const buffer = new ArrayBuffer(insts.length * INSTANCE_STRIDE_BYTES);
-    const dv = new DataView(buffer);
-    const entityIds = new Uint32Array(insts.length);
-    const canonicalAnchors = new Float64Array(insts.length * 3);
-    const canonicalMatrixTranslations = new Float32Array(insts.length * 3);
-    // The shard's stride already answered "does anything here name an item"
-    // (the encoder derives it from the data), so a model with none pays no
-    // per-template allocation and no zero-fill for a column that would be all
-    // zeros — these live for the model's lifetime, one per template per shard.
-    const itemIds = shard.carriesItemIds ? new Uint32Array(insts.length) : undefined;
-    const appearanceStyleIds = insts.some((i) => i.appearanceStyleId !== undefined) ? new Uint32Array(insts.length) : undefined;
-    for (let i = 0; i < insts.length; i++) {
-      const inst = insts[i];
-      const mat = composeInstanceMatrix(inst.transform, tmpl.origin);
-      const anchor = composeInstanceAnchor(inst.transform, tmpl.origin);
-      // Every occurrence starts unselected; the flags carry only its finish (#5984).
-      const flags = packInstanceFinish(inst.metallic, inst.roughness);
-      writeInstanceRecord(dv, i * INSTANCE_STRIDE_BYTES, mat, inst.entityId, inst.color, flags);
-      entityIds[i] = inst.entityId >>> 0;
-      canonicalAnchors.set(anchor, i * 3);
-      canonicalMatrixTranslations.set([mat[12], mat[13], mat[14]], i * 3);
-      if (itemIds) itemIds[i] = (inst.itemId ?? 0) >>> 0;
-      if (appearanceStyleIds) appearanceStyleIds[i] = inst.appearanceStyleId ?? 0;
-    }
-
-    out.push({
-      templateIndex: t,
-      positions: tmpl.positions,
-      normals: tmpl.normals,
-      indices: tmpl.indices,
-      origin: tmpl.origin,
+  for (let t = 0; t < templates.length; t++) {
+    const count = counts[t];
+    byTemplate.push(undefined);
+    if (count === 0) continue;
+    const { positions, normals, indices, origin } = templates[t];
+    const buffer = new ArrayBuffer(count * INSTANCE_STRIDE_BYTES);
+    const prepared: InstancedRenderTemplate = {
+      templateIndex: t, positions, normals, indices, origin,
       instanceBuffer: buffer,
-      instanceCount: insts.length,
-      entityIds,
-      itemIds,
-      appearanceStyleIds,
-      canonicalAnchors,
-      canonicalMatrixTranslations,
-    });
+      instanceCount: count,
+      entityIds: new Uint32Array(count),
+      // The shard's stride already answered "does anything here name an item"
+      // (the encoder derives it from the data), so a model with none pays no
+      // per-template allocation and no zero-fill for a column that would be all
+      // zeros — these live for the model's lifetime, one per template per shard.
+      itemIds: shard.carriesItemIds ? new Uint32Array(count) : undefined,
+      appearanceStyleIds: styled[t] ? new Uint32Array(count) : undefined,
+      canonicalAnchors: new Float64Array(count * 3),
+      canonicalMatrixTranslations: new Float32Array(count * 3),
+    };
+    byTemplate[t] = { prepared, f32: new Float32Array(buffer), u32: new Uint32Array(buffer), next: 0 };
+    out.push(prepared);
+  }
+
+  for (const inst of instances) {
+    if (inst.color[3] < OPAQUE_ALPHA_CUTOFF) continue;
+    const columns = byTemplate[inst.templateIndex];
+    if (!columns) continue;
+    const { prepared, f32, u32 } = columns;
+    const i = columns.next++;
+    const o = i * INSTANCE_STRIDE_WORDS;
+    writeInstanceMatrix(f32, o, inst.transform, prepared.origin);
+    u32[o + 16] = inst.entityId;
+    f32[o + 17] = inst.color[0]; f32[o + 18] = inst.color[1]; f32[o + 19] = inst.color[2]; f32[o + 20] = inst.color[3];
+    // Every occurrence starts unselected; the flags carry only its finish (#5984).
+    u32[o + 21] = packInstanceFinish(inst.metallic, inst.roughness);
+    prepared.entityIds[i] = inst.entityId;
+    writeInstanceAnchor(prepared.canonicalAnchors, i * 3, inst.transform, prepared.origin);
+    prepared.canonicalMatrixTranslations[i * 3] = f32[o + 12];
+    prepared.canonicalMatrixTranslations[i * 3 + 1] = f32[o + 13];
+    prepared.canonicalMatrixTranslations[i * 3 + 2] = f32[o + 14];
+    if (prepared.itemIds) prepared.itemIds[i] = inst.itemId ?? 0;
+    if (prepared.appearanceStyleIds) prepared.appearanceStyleIds[i] = inst.appearanceStyleId ?? 0;
   }
   return out;
+}
+
+const INSTANCE_STRIDE_WORDS = INSTANCE_STRIDE_BYTES / 4;
+
+/** One template's output columns while its occurrences are written. */
+interface TemplateColumns {
+  prepared: InstancedRenderTemplate;
+  f32: Float32Array;
+  u32: Uint32Array;
+  next: number;
+}
+
+/**
+ * {@link composeInstanceMatrix} written in place, bit-for-bit, without its six
+ * allocations per occurrence. The swap only permutes and negates rows, so the
+ * one rounded product is the translation column. An affine row of exact `+0`s
+ * makes every zero the full product yields `+0`, which `+ 0` reproduces. Any
+ * other last row, or a non-finite coefficient (it spreads through the full
+ * product's zero terms), takes the full product.
+ */
+function writeInstanceMatrix(out: Float32Array, o: number, rm: Float32Array, origin: readonly [number, number, number]): void {
+  if (rm[15] !== 1 || !Object.is(rm[12], 0) || !Object.is(rm[13], 0) || !Object.is(rm[14], 0)) {
+    out.set(composeInstanceMatrix(rm, origin), o);
+    return;
+  }
+  const ox = Math.fround(origin[0]), oy = Math.fround(origin[1]), oz = Math.fround(origin[2]);
+  for (let c = 0; c < 3; c++) {
+    const d = o + c * 4;
+    out[d] = rm[c] + 0;
+    out[d + 1] = rm[8 + c] + 0;
+    out[d + 2] = -rm[4 + c] + 0;
+    out[d + 3] = 0;
+  }
+  out[o + 12] = ox * rm[0] + oy * rm[1] + oz * rm[2] + rm[3] + 0;
+  out[o + 13] = ox * rm[8] + oy * rm[9] + oz * rm[10] + rm[11] + 0;
+  out[o + 14] = -(ox * rm[4] + oy * rm[5] + oz * rm[6] + rm[7]) + 0;
+  out[o + 15] = 1;
+  let probe = 0;
+  for (let k = 0; k < 16; k++) probe += out[o + k] * 0;
+  if (probe !== 0) out.set(composeInstanceMatrix(rm, origin), o);
+}
+
+/** {@link composeInstanceAnchor} written in place. */
+function writeInstanceAnchor(out: Float64Array, o: number, rm: Float32Array, origin: readonly [number, number, number]): void {
+  const x = origin[0], y = origin[1], z = origin[2];
+  out[o] = rm[0] * x + rm[1] * y + rm[2] * z + rm[3];
+  out[o + 1] = rm[8] * x + rm[9] * y + rm[10] * z + rm[11];
+  out[o + 2] = -(rm[4] * x + rm[5] * y + rm[6] * z + rm[7]);
 }
 
 /** Per-template cull metadata (structurally satisfied by InstancedTemplateGPU). */

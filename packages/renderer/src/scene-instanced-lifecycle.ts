@@ -142,6 +142,7 @@ export function addInstancedShardIn(
   device: GPUDevice,
   shard: DecodedInstancedShard,
   modelIndex = 0,
+  upcoming = 0,
 ): void {
   if (shard.instances.some((instance) => scene.instanceSuppression.owns(instance.entityId))) {
     throw new Error('Cannot append geometry to a retained appearance occurrence');
@@ -150,8 +151,9 @@ export function addInstancedShardIn(
   scene.bumpPickGeometryRevision();
   const prepared = prepareInstancedRender(shard);
   scene.instancePool.setOnPipelineRejected((rejectedDevice) => recoverGpuInstancePoolRejection(scene, rejectedDevice));
-  if (scene.instancePool.wantsEngage(prepared.reduce((n, t) => n + t.instanceCount, 0))) {
-    engageGpuInstancePool(scene, device); // a requested pool crossed its threshold
+  const incoming = prepared.reduce((n, t) => n + t.instanceCount, 0);
+  if (scene.instancePool.wantsEngage(incoming, upcoming)) {
+    engageGpuInstancePool(scene, device, upcoming); // a requested pool crossed its threshold
   }
   // Selected ids whose occurrences arrived in THIS shard (selection recorded
   // before the shard streamed in) — their flags are written after upload.

@@ -84,7 +84,7 @@ pub(crate) fn parse_transformation_operator(
     let axis1 = slot::IfcCartesianTransformationOperator::AXIS1.index();
     let x_axis_raw = bounded_axis(entity, axis1, decoder)?.unwrap_or_else(Vector3::x);
 
-    let y_axis_raw = decoder
+    let y_ratios = decoder
         .direction3_at(entity, slot::IfcCartesianTransformationOperator::AXIS2.index())?
         .map(|d| {
             // In 2D, Z projects out exactly. Drop it before bounding so it
@@ -93,9 +93,9 @@ pub(crate) fn parse_transformation_operator(
             if is_2d {
                 y.z = 0.0;
             }
-            bounded_direction(y)
+            y
         });
-    let x_axis_raw = base_axis_2d_x(entity, is_2d, x_axis_raw, y_axis_raw);
+    let x_axis_raw = base_axis_2d_x(entity, is_2d, x_axis_raw, y_ratios.map(bounded_direction));
 
     // Get Axis3 (raw local Z, attribute 4 for 3D), defaulting to +Z. The 2D
     // subtypes have no Axis3 attribute (attr 4 is Scale2 there), so the 2D
@@ -127,7 +127,7 @@ pub(crate) fn parse_transformation_operator(
     // the Z-X plane (undefined) keeps Z × X. An omitted 2D Axis2 is
     // IfcOrthogonalComplement(Axis1), i.e. Z × X.
     let cross_y = z_axis.cross(&x_axis).normalize();
-    let y_arg = match y_axis_raw {
+    let y_arg = match y_ratios {
         None if !is_2d => Some(Vector3::new(0.0, 1.0, 0.0)),
         authored => authored,
     };
@@ -165,15 +165,19 @@ Ok(transform)
 /// ratio would turn into a direction. An exact zero adds nothing, so
 /// (1e200, -1, 0) against Axis1 = +X is still a mirror. An Axis2 that does not
 /// pass, nearly parallel to the Z-X plane, takes `cross_y`.
+///
+/// `y_arg` holds the ratios as authored. [`bounded_direction`] would round a
+/// ratio far below the largest to zero, (1e308, -1e-200, 0) for one, and with it
+/// the side. Only the projection squares them, so only it takes the bounded ones.
 fn second_axis(
     y_arg: Option<Vector3<f64>>,
     x_axis: &Vector3<f64>,
     z_axis: &Vector3<f64>,
     cross_y: &Vector3<f64>,
 ) -> Vector3<f64> {
-    let Some(raw) = y_arg else { return *cross_y };
+    let Some(ratios) = y_arg else { return *cross_y };
     let (mut along, mut uncertain, mut largest) = (0.0, 0.0, 0.0_f64);
-    for (ratio, component) in raw.iter().zip(cross_y.iter()) {
+    for (ratio, component) in ratios.iter().zip(cross_y.iter()) {
         let term = ratio * component;
         along += term;
         if component.abs() > tol::COARSE_DIRECTION_MIN_LEN {
@@ -189,6 +193,7 @@ fn second_axis(
     // A mirror. The projection keeps its frozen output bits where it lies on that
     // line. A short one is mostly rounding, and one made with an Axis1 nearly
     // parallel to Axis3 leans out of it, so those take the line itself.
+    let raw = bounded_direction(ratios);
     let projected = raw - z_axis * raw.dot(z_axis);
     let projected = projected - x_axis * projected.dot(x_axis);
     let projected = projected / projected.norm();
@@ -242,12 +247,13 @@ fn bounded_axis(
 /// `try_normalize` returned a ZERO vector instead of refusing, and the frame
 /// built from it had a NaN or zero column. Scale such a direction down by an
 /// exact power of two, only far enough to bring its largest ratio to ~2^500:
-/// squares stay finite, and the small ratios stay normal, so no ratio is
-/// rounded. Every later product, sum and normalization then carries the same
-/// bits as the unscaled direction wherever that was finite. (Dividing by the
-/// largest ratio rounded each ratio, and pushing it to ~1 made a mixed-magnitude
-/// direction's small ratios subnormal.) Directions up to ~2^500 are untouched
-/// (frozen corpus), and tiny ratios keep the canonical fallback axis (#7955).
+/// squares stay finite, and a ratio is rounded only where it is more than ~2^1500
+/// times smaller than the largest. Every later product, sum and normalization
+/// then carries the same bits as the unscaled direction wherever that was finite.
+/// (Dividing by the largest ratio rounded each ratio, and pushing it to ~1 made a
+/// mixed-magnitude direction's small ratios subnormal.) Directions up to ~2^500
+/// are untouched (frozen corpus), and tiny ratios keep the canonical fallback
+/// axis (#7955).
 #[inline]
 fn bounded_direction(v: Vector3<f64>) -> Vector3<f64> {
     let k = binary_exponent(v.amax()) - 500;

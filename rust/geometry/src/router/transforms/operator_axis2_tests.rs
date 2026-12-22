@@ -428,6 +428,30 @@ fn a_tiny_tilt_in_an_axis_aligned_frame_is_a_mirror_14257() {
     }
 }
 
+// Bringing 1E308 down to ~2^500 takes a ratio below about 1E-166 to zero. The
+// side is read from the authored ratios, so the mirror stays.
+#[test]
+fn a_mirror_survives_beside_a_huge_ratio_14257() {
+    for tilt in ["1.E-160", "1.E-200", "1.E-307"] {
+        for (sign, det) in [("-", -1.0), ("", 1.0)] {
+            for (axis1, axis2, axis3) in [
+                ("$", format!("1.E308,{sign}{tilt},0."), "$"),
+                ("$", format!("-1.E308,{sign}{tilt},0."), "$"),
+                ("1.,0.", format!("1.E308,{sign}{tilt}"), "$"),
+                ("0.,3.,0.", format!("0.,1.E308,{sign}{tilt}"), "2.,0.,0."),
+            ] {
+                let m = operator_with_axes(axis1, &axis2, axis3);
+                assert_orthonormal(&m, &axis2);
+                assert!(
+                    (m.determinant() - det).abs() < 1e-12,
+                    "{axis1} {axis2} {axis3}: det {}",
+                    m.determinant()
+                );
+            }
+        }
+    }
+}
+
 // Axis1 nearly parallel to Axis3 fixes X only to about 1e-8 off perpendicular.
 // Projecting off Z and then X carried that error into Y, enlarged by how close
 // Axis2 lies to X: Y leaned 0.4 degrees towards Z.

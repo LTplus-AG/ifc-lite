@@ -138,6 +138,17 @@ The customisation system itself does not make network calls. The default local-f
 
 5. **Third-party map and geodata services.** Some viewer features ask services outside the deployment directly from the browser: the hosted icon font, map tiles for georeferenced models, the 3D world context, projection and terrain lookups (epsg.io, cdn.proj.org, Open-Meteo), and the Swiss [Site context](site-context.md) and Surface runoff sections. bSDD lookups go through the deployment's `/api/bsdd` proxy. Site context and Surface runoff send map coordinates derived from the model (the site centre and chosen radius, or the bounding box of the area the flood check reads) to the federal geodata services (geo.admin.ch), and only when you click their load, drape or run controls; no model file, property value or GlobalId is sent. A deployment turns all of these off with the `privacy.third-party` feature.
 
+   Outside Switzerland, Site context loads its [worldwide surroundings](site-context.md#worldwide-surroundings) from the services the site and the chosen layers call for:
+
+   - worldwide terrain, and the ground under worldwide buildings: Mapterhorn (`tiles.mapterhorn.com`), or Microsoft Planetary Computer (`planetarycomputer.microsoft.com`, `elevationeuwest.blob.core.windows.net`) when Mapterhorn cannot be read
+   - worldwide buildings: Overture Maps (`stac.overturemaps.org`, `overturemaps-us-west-2.s3.us-west-2.amazonaws.com`)
+   - Netherlands: 3DBAG (`api.3dbag.nl`)
+   - France: IGN Géoplateforme (`data.geopf.fr`)
+   - Berlin: the state's geodata service (`gdi.berlin.de`)
+   - Helsinki: City of Helsinki (`kartta.hel.fi`)
+
+   These requests go out only when you choose **Load site context** or open a context source file. A panel request names a box around the site, or the map tiles and file ranges that cover it. The box is placed on a grid of at least 100 m and depends only on the grid cell the site lies in, so it does not carry the building's exact position. No model file, property value or GlobalId is sent. The `privacy.third-party` feature turns this off as well. A deployment can replace the two worldwide sources with its own service (`VITE_ELEVATION_SERVICE_URL`, `VITE_FOOTPRINT_SERVICE_URL`).
+
 6. **IFCRender in the Render panel.** Preparing a shot and importing a result happen locally. Copy actions place the selected image or brief on your system clipboard. Pasting into the import area uses only the image you paste. **Open Gemini** opens a link without attaching anything. **Share images and brief** opens your device’s share sheet with the numbered images and prompt. Choose a destination only if you have permission to share those inputs. The viewer cannot control which apps appear or retrieve results from Gemini.
 
    If you choose **Gemini API**, confirm the inputs and click **Generate**, the browser sends the reviewed images and prompt directly to Google using your key. Images can include a selection guide, reference photo and previous result. The prompt can include material cues and lighting. Review visible text, dimensions and surroundings before sharing. The viewer does not attach the IFC file, camera metadata, model identifiers or coordinates. Use a restricted key on a trusted deployment. The key stays in memory across model changes and closing Render. Remove it under **Settings → API keys → Gemini**, reload or leave the page to clear it. Review [Google’s processing terms](https://ai.google.dev/gemini-api/terms) before sharing project information.

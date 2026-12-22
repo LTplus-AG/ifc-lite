@@ -19,7 +19,6 @@ export interface TerrainGroundGrid {
   /** Explicit tag when sampled from an approximate context terrain (`context-heights-approximate`), never measured data. */
   approximateHeights?: boolean;
 }
-
 /** Bilinear ground sample requiring finite values at every corner with non-zero weight and cell coverage. */
 export function sampleTerrainGroundGrid(grid: TerrainGroundGrid, x: number, y: number): number | null {
   const { minE, minN, maxE, maxN, cols, rows, heights, cellCovered } = grid;
@@ -67,8 +66,17 @@ export function sampleTerrainGroundGrid(grid: TerrainGroundGrid, x: number, y: n
   }
   return Number.isFinite(weighted) ? weighted : null;
 }
+export const REGIONAL_AREA_PROVIDERS = ['ign-france', 'berlin-lod2', 'berlin-dgm1', 'helsinki'] as const;
+export type RegionalAreaProvider = typeof REGIONAL_AREA_PROVIDERS[number];
+export interface RegionalAreaRequest {
+  provider: RegionalAreaProvider;
+  layer: 'terrain' | 'buildings';
+  bounds: [number, number, number, number];
+}
 export type RegionalContextRequest =
   | { provider: 'prepared-footprints'; bounds: [number, number, number, number]; targetCrs: string; massing?: FootprintMassingMode; groundGrid?: TerrainGroundGrid }
+  | RegionalAreaRequest
+  | { provider: '3dbag-area'; bounds: [number, number, number, number] }
   | { provider: '3dbag'; bagId: string }
   | { provider: 'basemap' }
   | { provider: 'copernicus-pilot'; bounds: [number, number, number, number] };

@@ -1,8 +1,9 @@
 --- a/rust/city-model/src/parse.rs
 +++ b/rust/city-model/src/parse.rs
-@@ -110,7 +110,7 @@
-     let mut vertices = Vec::with_capacity(raw.len());
-     for vertex in raw {
+@@ -122,7 +122,7 @@
+         if is_3dbag {
+             bag::check_grid_vertex(vertex)?;
+         }
          let p = triple(vertex)?;
 -        let transformed = std::array::from_fn(|k| p[k] + translate[k]);
 +        let transformed = std::array::from_fn(|k| p[k] * scale[k] + translate[k]);

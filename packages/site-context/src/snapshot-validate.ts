@@ -6,7 +6,7 @@ import { validateSnapshotHierarchy } from './snapshot-hierarchy.js';
 import { createCrsEngine } from '@ifc-lite/geo';
 import { finiteTriplet, SiteContextFormatError } from './glb-frame.js';
 import type { ContextSnapshot } from './snapshot-types.js';
-import { array, epsg, finite, jsonObject, object, requireCondition as check, spend, string, type ValidationBudget } from './snapshot-validation-data.js';
+import { array, epsg, finite, jsonObject, object, requireCondition as check, spend, string, SNAPSHOT_METADATA_WORK_LIMIT, type ValidationBudget } from './snapshot-validation-data.js';
 
 // Isolated engine: caller-installed definition/grid loaders cannot introduce network I/O.
 const projectionEngine = createCrsEngine();
@@ -157,7 +157,7 @@ export function validateContextSnapshot(value: unknown): asserts value is Contex
   // Every feature brings its own outline and source records, so a dense city earns a larger allowance.
   const features = (Array.isArray(snapshot.layers) ? snapshot.layers : [])
     .reduce((count: number, layer: { features?: unknown } | null) => count + (Array.isArray(layer?.features) ? layer.features.length : 0), 0);
-  const budget = { remaining: Math.min(64_000_000, 2_000_000 + 4_000 * features) };
+  const budget = { remaining: Math.min(64_000_000, SNAPSHOT_METADATA_WORK_LIMIT + 4_000 * features) };
   // Across all meshes: at most 32 Mi scalar elements before allocating encoded buffers.
   const geometryBudget = { remaining: 32 * 1024 * 1024 };
   const sourceIds = new Set<string>();

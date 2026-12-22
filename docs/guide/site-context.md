@@ -10,7 +10,8 @@ map for the parcel, with its ÖREB extract link, through
 3D Tiles through `@ifc-lite/tiles3d`.
 
 This is the headless core. Showing the context in the viewer and writing it
-into IFC build on the same document and GLB format.
+into IFC build on the same document and GLB format. Outside Switzerland, the viewer
+offers [worldwide surroundings](#worldwide-surroundings) from other public sources.
 
 ## In the viewer
 
@@ -26,10 +27,54 @@ any other. A scene holds one model per layer: a layer that loads replaces the
 earlier model of the same layer, after the new one is in. A layer you did not
 request, or one that fails to load, keeps its earlier model, which may still sit
 around a different building; the section names that building when it does. When the model cannot host site context yet (no georeferencing, a
-CRS that does not resolve to LV95, another height datum, a site outside
-Switzerland), the section says why and what to fix. A deployment that turns
+CRS that does not resolve to LV95, another height datum), the section says why
+and what to fix. Outside Switzerland it offers the
+[worldwide surroundings](#worldwide-surroundings) instead. A deployment that turns
 off the `privacy.third-party` feature hides the section (see
 [Configuring the Viewer for a Deployment](viewer-deployment-config.md)).
+
+### Worldwide surroundings
+
+For a georeferenced model outside Switzerland, the **Site context** section offers
+terrain and buildings from other public sources. Pick a radius (100, 200, 300 or
+500 m), tick **Terrain**, **Buildings** or both, then choose **Load site context**.
+**Cancel** stops a load that is running.
+
+The panel picks one source per layer and shows which kind it is before you load.
+A detailed regional source is used where the model declares the same height system:
+
+| Area | Buildings | Terrain | Height system |
+|---|---|---|---|
+| Netherlands | 3DBAG LoD2.2 | worldwide source | NAP (EPSG:5709) |
+| Mainland France | IGN BD TOPO | IGN RGE ALTI | IGN69 (EPSG:5720) |
+| Berlin | LoD2 | DGM1 | DHHN2016 (EPSG:7837) |
+| Helsinki, radius up to 200 m | worldwide source | elevation model 2021 | N2000 (EPSG:3900) |
+
+Everywhere else, and for every model that declares no height system, the panel offers
+the worldwide sources, marked as approximate: Mapterhorn terrain, with Copernicus
+terrain from Microsoft Planetary Computer when Mapterhorn cannot be read, and Overture
+Maps building footprints. Their heights can differ from the project's by a metre or more.
+**3D massing** applies to these footprints only: **Estimated 3D** (the default) also
+estimates missing heights, **Source heights** raises only buildings with a recorded
+height, and **Flat 2D** draws outlines. Footprints that cannot be placed vertically
+are left out and reported.
+
+- **Source temporarily unavailable** means that the site could not be converted to the
+  coordinate system of a detailed source, for example because its datum grid did not
+  download. The worldwide source is offered in its place until **Try again** succeeds.
+- Building footprints are never drawn with an approximate datum shift. If the model's own
+  coordinate system needs a datum grid and it does not download, the layer says so.
+- Coverage of most sources is only confirmed on load. A layer that fails says so; the
+  viewer does not switch it to another source by itself.
+- Each layer has its own show/hide box, its source credits under **Data** and its gaps
+  under **Issues**. Read the issues before you interpret a gap or judge shadows.
+- Changing the model's georeference or closing the model removes the loaded surroundings.
+
+The panel does not send the site's position before you choose **Load site context**.
+Requests then name a box placed on a grid of at least 100 m, so they do not carry the
+building's exact position. A source at its size limit, such as Berlin at 500 m, can
+reach up to 50 m less on one side. The [privacy page](privacy.md#what-flows-over-the-network) names the services. See
+[Berlin city context](berlin-context.md) for that provider's coverage and height checks.
 
 ### Surface runoff
 
@@ -261,6 +306,14 @@ identity and provenance. Ordinary local files still establish no usage rights by
 default. The source remains RD New / NAP, and a compatible federation operation is
 required before placing it with another model. A single-building response does
 not certify neighborhood coverage.
+
+`fetchThreeDBagArea`, `fetchFranceContext`, `fetchBerlinLod2`, `fetchBerlinDgm1` and
+`loadHelsinkiTerrain` read a bounded area from the sources behind the viewer's
+[worldwide surroundings](#worldwide-surroundings). The
+[package README](https://github.com/LTplus-AG/ifc-lite/tree/main/packages/site-context#readme)
+has the frames and limits of the 3DBAG, Berlin and Helsinki readers. The catalogue also
+lists Vienna and England. The package has no reader for them yet, and the viewer does
+not load them.
 
 `prepareBasemapContext()` refuses before network access: the current publisher
 terms permit runtime service use but prohibit the persistent storage used by the
@@ -534,9 +587,10 @@ GeoParquet preparation service when the host configures
 
 Descriptor files cannot name URLs, paths or credentials. When an operator service
 is configured, the worker verifies the artifact SHA-256 before using the shared
-intermediate adapter and canonical loader. This is explicitly a
-planar visualization: nullable source heights remain properties, and Z=0 is not
-measured ground. All use permissions remain unknown; preview does not grant permission for
+intermediate adapter and canonical loader. In the panel, a configured service needs a
+declared height system, and its 3D modes need terrain loaded first. A descriptor without a
+`massing` mode is explicitly a planar visualization: nullable source heights remain
+properties, and Z=0 is not measured ground. All use permissions remain unknown; preview does not grant permission for
 export, offline or persistent cache. Frozen export remains refused until those
 permissions are explicitly allowed. Source notices and rights-review warnings
 remain visible. The server guide describes opt-in fixed-manifest configuration.

@@ -4,6 +4,7 @@
 
 //! Owned, bounded CityJSON 1.1/2.0 admission. Coordinates remain source XYZ;
 //! renderers add each feature's f64 origin before applying their axis/CRS frame.
+mod bag;
 mod citygml;
 mod citygml_geometry;
 mod citygml_lookup;
@@ -21,7 +22,7 @@ pub use citygml::parse_citygml;
 pub use height_grid::{build_height_grid, parse_height_grid, HeightGrid};
 pub use height_grid_seam::{build_height_grid_seam, parse_height_grid_seam, GridLatticeKey, SeamBridgeInput, SeamSide};
 pub use limits::{Limits, ParseOptions};
-pub use parse::parse_cityjson;
+pub use parse::{parse_3dbag_cityjson, parse_cityjson};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 

@@ -13,7 +13,10 @@ import { getLegacySourceMutationView, isLegacySourceRef, LEGACY_MUTATION_MODEL_I
 import type { Mutation, PropertyValue } from '@ifc-lite/mutations';
 import { PropertyValueType, QuantityType } from '@ifc-lite/data';
 import { validatePropertyDataType } from '@ifc-lite/export';
-import { georefCompletion } from '@/lib/geo/complete-position.js';
+import { extractGeoreferencingOnDemand } from '@ifc-lite/parser';
+import { georefCompletion, type GeorefCompletion } from '@/lib/geo/complete-position.js';
+import { followMapUnit } from '@/lib/geo/map-unit-change.js';
+import { isFilledGeorefValue, noteGeorefEdit } from './georef-edit-notes.js';
 import { pruneStashByModel } from './mutation-mesh-stash.js';
 import { mirroredSession, propertyBefore, rememberPublishedEdit } from './mutation-room-history.js';
 import { isGeorefMutation, pruneMutationHistory } from './mutation-history-prune.js';
@@ -40,7 +43,7 @@ export const createDataActions = (set: MutationSet, get: MutationGet): DataActio
     get().setGeorefFields(modelId, entity, [{ field, value, oldValue }]);
   },
 
-  setGeorefFields: (modelId, entity, fields, batch) => {
+  setGeorefFields: (modelId, entity, fields, batch, options) => {
     if (fields.length === 0) return;
     if (!canMutate(get(), modelId)) return;
     set((state) => {
@@ -51,13 +54,25 @@ export const createDataActions = (set: MutationSet, get: MutationGet): DataActio
         entityMuts[entry.field] = entry.value;
       }
       // An edit that leaves the georeference incomplete completes it here, in the same undo step (see complete-position.ts).
-      type Written = { entity: 'projectedCRS' | 'mapConversion'; field: string; value: string | number; oldValue?: string | number };
+      type Written = { entity: 'projectedCRS' | 'mapConversion'; field: string; value: string | number; oldValue?: string | number; filled?: boolean };
       const written: Written[] = fields.map((f) => ({ entity, ...f }));
       const pending = { ...modelMuts, [entity]: entityMuts } as GeorefMutationData;
-      for (const done of georefCompletion(state.models.get(modelId)?.ifcDataStore, pending, state.mutationViews.get(modelId))) {
-        pending[done.entity] = { ...pending[done.entity], [done.field]: done.value };
-        written.push(done);
+      const wasPending = (of: Written['entity'], field: string) => (modelMuts[of] as Record<string, string | number | undefined> | undefined)?.[field];
+      const fill = (filled: readonly GeorefCompletion[]) => {
+        for (const done of filled) {
+          pending[done.entity] = { ...pending[done.entity], [done.field]: done.value };
+          written.push({ ...done, oldValue: wasPending(done.entity, done.field), filled: true });
+        }
+      };
+      const dataStore = state.models.get(modelId)?.ifcDataStore;
+      // A new map unit first: the offsets and the Scale it changes are then no longer missing (see map-unit-change.ts).
+      if (entity === 'projectedCRS') {
+        fill(followMapUnit(dataStore, modelMuts, pending, {
+          keepPlace: options?.keepPlace === true,
+          scaleFilled: isFilledGeorefValue(state.undoStacks.get(modelId), 'georef.mapConversion.scale', modelMuts.mapConversion?.scale),
+        }));
       }
+      fill(georefCompletion(dataStore, pending, state.mutationViews.get(modelId)));
       newGeorefMuts.set(modelId, pending);
 
       // Track undo
@@ -72,6 +87,12 @@ export const createDataActions = (set: MutationSet, get: MutationGet): DataActio
         newValue: entry.value,
         propName: entry.field,
         psetName: entry.entity,
+      }));
+      const source = dataStore ? extractGeoreferencingOnDemand(dataStore)?.source : undefined;
+      const noRecord = source === 'ePSetMapConversion' || source === 'siteLocation';
+      nextMutations.forEach((mutation, i) => noteGeorefEdit(mutation, {
+        filled: written[i].filled === true,
+        undoClears: noRecord && wasPending(written[i].entity, written[i].field) === undefined,
       }));
       // An edit and its completion are one undo step (and one row in the Changes panel).
       const batchId = batch ?? (nextMutations.length > 1 ? newMutationBatchId() : null);

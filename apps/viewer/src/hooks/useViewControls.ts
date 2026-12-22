@@ -183,7 +183,7 @@ function useViewControls({
       x: rect.width / 2 - adjustedCenterX * scale,
       y: rect.height / 2 - adjustedCenterY * scale,
     });
-  }, [drawing, fitBounds, sheetEnabled, activeSheet, sectionPlane.axis]);
+  }, [drawing, fitBounds, sheetEnabled, activeSheet, sectionPlane.axis, containerRef, writeTransform]);
 
   // Track axis changes for forced fit-to-view
   const lastFitAxisRef = useRef(sectionPlane.axis);
@@ -201,7 +201,7 @@ function useViewControls({
       setNeedsFit(true);
       cachedSheetTransformRef.current = null;
     }
-  }, [planeKey]);
+  }, [planeKey, cachedSheetTransformRef]);
 
   // A panel resize (#8802 R3b): until the user frames the view themselves,
   // refit, so a dock that opens short and then grows, or is dragged taller,
@@ -229,7 +229,7 @@ function useViewControls({
     });
     observer.observe(container);
     return () => observer.disconnect();
-  }, [panelVisible, status]); // Re-run when the container can (re)appear, as the wheel handler does
+  }, [panelVisible, status, containerRef, writeTransform]); // Re-run when the container can (re)appear, as the wheel handler does
 
   // Track previous sheet mode to detect toggle
   const prevSheetEnabledRef = useRef(sheetEnabled);
@@ -245,7 +245,7 @@ function useViewControls({
         return () => clearTimeout(timeout);
       }
     }
-  }, [sheetEnabled, status, drawing, fitToView]);
+  }, [sheetEnabled, status, drawing, fitToView, containerRef, cachedSheetTransformRef]);
 
   // Track everything the cached transform is actually derived FROM
   // (`calculateDrawingTransform(drawingBounds, viewport, activeSheet.scale)`
@@ -304,7 +304,7 @@ function useViewControls({
         return () => clearTimeout(timeout);
       }
     }
-  }, [status, drawing, fitToView, isPinned, needsFit, sectionPlane.axis, panelVisible, sheetEnabled]);
+  }, [status, drawing, fitToView, isPinned, needsFit, sectionPlane.axis, panelVisible, sheetEnabled, containerRef]);
 
   return {
     viewTransform,

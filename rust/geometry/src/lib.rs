@@ -300,7 +300,7 @@ pub use router::{
     local_frame_set_enabled_override, meshed_representations, ClassificationStats, UNATTRIBUTED_PRODUCT_ID,
     GEOMETRY_DIAGNOSTICS_SCHEMA_VERSION, FACETED_BREP_DEDUP_FACE_LIMIT,
     BudgetRefusal, ClassificationSummary, GeometryDiagnostics, GeometryProcessor, GeometryRouter, HostBbox,
-    HostOpeningDiagnostic, ItemDedupCache, MappedInstancePlan, OpeningDiagnostic, OpeningKindDiag,
+    HostOpeningDiagnostic, ItemDedupCache, ItemFailureCounts, ItemFailures, MappedInstancePlan, ProductFailures, OpeningDiagnostic, OpeningKindDiag,
     ReasonCount, RectFastSummary, RectParam, RouterConfig, SharedMappedItemCache, AccountedMappedItemCache, SharedBrepSignatureCache, WorstHost,
 };
 

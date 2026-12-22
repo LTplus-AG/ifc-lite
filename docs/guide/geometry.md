@@ -1153,13 +1153,19 @@ A product reports its failed booleans even when it produces no mesh. It reports
 each failed `IfcBooleanResult` or `IfcBooleanClippingResult` item once, however
 often its representation reaches the item. Products that share an item, or have
 identical ones, each report it, also when the later ones reuse the first one's
-mesh from the item cache.
+mesh from the item cache. `productsWithFailures` counts each of these products.
+Failures caused by the per-product CSG budget can still vary between runs,
+because a product that reuses a mesh spends none of its budget on it.
 
-Two cases differ. A product placed from an `IfcMappedItem` whose source mesh, or
+Some cases differ. A product placed from an `IfcMappedItem` whose source mesh, or
 instanced template, came from another product does not repeat the failures inside
 that source, so that count can vary with thread timing. A failed boolean inside
 an `IfcCsgSolid` is not tracked per item, so one product can report it more than
-once when its meshing is retried.
+once when its meshing is retried. It has no known product either: it raises
+`totalCsgFailures` and `failuresByReason`, but not `productsWithFailures`.
+
+The counts are exact. The Rust record lists, such as
+`ProducedElementMeshes::csg_failures`, keep the first 64 records of an item.
 
 These counts start with geometry diagnostics schema 7 and pipeline diagnostics
 schema 3. Earlier versions could miss failures, so their totals are not
@@ -1168,7 +1174,9 @@ comparable. Merging batches of both versions adds the totals.
 In a custom Rust product driver, call
 `GeometryRouter::discard_retried_csg_failures` before repeating a strategy.
 It drops the reports the next attempt records again, and keeps the item reports
-for `finish_product_csg_failures`.
+for `finish_product_csg_failures`. `finish_product_failures` returns the items
+apart from the other records: add them to an `ItemFailureCounts` under the
+product's id to get exact totals without copying an item's records per product.
 
 ## Pipeline refusal diagnostics
 

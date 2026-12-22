@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Terminal-aware final diagnostic drain without replaying processor callbacks.
 use super::GeometryRouter;
-use super::diagnostics::UNATTRIBUTED_PRODUCT_ID;
+use super::diagnostics::{ItemFailures, ProductFailures, UNATTRIBUTED_PRODUCT_ID};
 use crate::BoolFailure;
 use rustc_hash::FxHashMap;
 use std::cell::{Cell, RefCell};
@@ -13,10 +13,10 @@ pub(super) struct CsgScopeState {
     /// id (ordered, so every platform drains them alike). A strategy retry
     /// meets the same items again and adds nothing, so only a final drain
     /// takes these (#14192).
-    pub(super) item_reports: RefCell<BTreeMap<u32, Vec<BoolFailure>>>,
+    pub(super) item_reports: RefCell<BTreeMap<u32, ItemFailures>>,
     /// Records dropped because the product already holds the item's report.
     /// Only its change is read (`cut_cache::admission`).
-    pub(super) repeated: Cell<usize>,
+    pub(super) repeated: Cell<u64>,
     pub(super) csg_product_depth: Cell<u32>,
     pub(super) csg_product_drained: Cell<bool>,
     pub(super) csg_opaque_unscoped: Cell<bool>,
@@ -130,22 +130,13 @@ impl GeometryRouter {
         let current = self.csg_failures.borrow();
         let stopped = self.stopped_csg_failures.borrow();
         let items = self.csg_scope.item_reports.borrow();
-        let reports = current.values().chain(stopped.values());
-        reports.chain(items.values()).map(Vec::len).sum()
+        let logged: usize = current.values().chain(stopped.values()).map(Vec::len).sum();
+        logged + items.values().map(ItemFailures::total).sum::<u64>() as usize
     }
 
-    /// Add the item reports ahead of the processor logs already in `target`.
-    /// The boolean processor's log is swept before the CSG solid's, and its
-    /// item reports keep that place.
+    /// Add the item reports to `target`. The router does not know their product.
     fn add_item_reports(&self, target: &mut FxHashMap<u32, Vec<BoolFailure>>) {
-        let reports = self.csg_scope.item_reports.take();
-        if reports.is_empty() {
-            return;
-        }
-        let logged = target.entry(UNATTRIBUTED_PRODUCT_ID).or_default();
-        let mut ordered: Vec<BoolFailure> = reports.into_values().flatten().collect();
-        ordered.append(logged);
-        *logged = ordered;
+        copy_item_records(target, self.csg_scope.item_reports.take().into_values());
     }
 
     fn park_recorded_csg_failures(&self) {
@@ -237,10 +228,38 @@ impl GeometryRouter {
     pub fn finish_product_csg_failures(
         &self,
     ) -> Result<FxHashMap<u32, Vec<BoolFailure>>, crate::resource::ProgramStop> {
-        let failures = self.take_csg_failures_checked()?;
-        self.csg_scope.csg_product_drained.set(true);
-        Ok(failures)
+        let ProductFailures { mut records, items } = self.finish_product_failures()?;
+        copy_item_records(&mut records, items);
+        Ok(records)
     }
+
+    /// [`Self::finish_product_csg_failures`] with the failures of the product's
+    /// boolean items kept apart, one entry per item and still shared with other
+    /// products. The caller knows the product: it can attribute them, or count
+    /// them with [`ItemFailureCounts::add`](crate::ItemFailureCounts::add).
+    pub fn finish_product_failures(&self) -> Result<ProductFailures, crate::resource::ProgramStop> {
+        let records = self.drain_attempt_checked()?;
+        let items = self.csg_scope.item_reports.take().into_values().collect();
+        self.csg_scope.csg_product_drained.set(true);
+        Ok(ProductFailures { records, items })
+    }
+}
+
+/// Copy the kept records of `items` ahead of the processor logs already in
+/// `target`: the boolean processor's log is swept before the CSG solid's, and
+/// its item reports keep that place.
+fn copy_item_records(
+    target: &mut FxHashMap<u32, Vec<BoolFailure>>,
+    items: impl IntoIterator<Item = ItemFailures>,
+) {
+    let mut ordered: Vec<BoolFailure> =
+        items.into_iter().flat_map(|item| item.records().to_vec()).collect();
+    if ordered.is_empty() {
+        return;
+    }
+    let logged = target.entry(UNATTRIBUTED_PRODUCT_ID).or_default();
+    ordered.append(logged);
+    *logged = ordered;
 }
 
 #[cold]
@@ -260,7 +279,7 @@ struct ProductReports<'a> {
     parent: Option<FxHashMap<u32, Vec<BoolFailure>>>,
     depth: u32,
     parent_drained: bool,
-    parent_items: Option<BTreeMap<u32, Vec<BoolFailure>>>,
+    parent_items: Option<BTreeMap<u32, ItemFailures>>,
 }
 impl Drop for ProductReports<'_> {
     fn drop(&mut self) {

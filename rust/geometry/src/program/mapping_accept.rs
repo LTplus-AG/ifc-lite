@@ -343,7 +343,7 @@ impl<'a> MappingControl<'a> {
                 self.action = Action::Merge(control.merging(item.item(), mesh, router));
                 return;
             }
-            Err(error) => self.drop_or_fail(item.item(), error, router),
+            Err(error) => self.drop_or_fail(item.item(), control.failed(item.item(), error, router), router),
         };
         self.reduce(event, router);
     }

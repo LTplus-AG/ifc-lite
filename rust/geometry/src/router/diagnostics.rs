@@ -150,7 +150,8 @@ pub struct WorstHost {
 /// - 5: work-budget refusals carry budget, demand and product/source identity separately from unsupported items.
 /// - 6: silent_no_ops uses measured area and volume instead of equal triangle counts (#10510).
 /// - 7: total_csg_failures / failures_by_reason count a failed boolean item once for every
-///   product that uses it, also without a mesh or from the item cache (#4083, #14192, #14193).
+///   product that uses it, also without a mesh or from the item cache, and
+///   products_with_failures counts those products (#4083, #14192, #14193).
 pub const GEOMETRY_DIAGNOSTICS_SCHEMA_VERSION: u32 = 7;
 
 const LEGACY_CUT_SCHEMA_VERSION: u32 = 5;
@@ -279,6 +280,10 @@ mod budget;
 pub use budget::BudgetRefusal;
 pub(crate) use budget::BudgetProductIdentity;
 mod attribution;
+mod item_failures;
+pub use item_failures::{ItemFailureCounts, ItemFailures, ProductFailures};
+#[cfg(test)]
+mod item_failures_tests;
 mod processor_failures;
 mod unsupported_items;
 pub use unsupported_items::format_unsupported_breakdown;

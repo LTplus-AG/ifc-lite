@@ -148,6 +148,15 @@ impl ChildControl {
             Self::Cache(_) => Merging::Styled(item.id, mesh),
         }
     }
+
+    /// The `error` that ended `item`, once the boolean failures of a plain item
+    /// are reported. The cache controller reports its own.
+    fn failed(self, item: &DecodedEntity, error: crate::Error, router: &GeometryRouter) -> crate::Error {
+        if let Self::Item(_, mark) = self {
+            router.finish_failed_item(item, mark, &error);
+        }
+        error
+    }
 }
 
 enum Merging {

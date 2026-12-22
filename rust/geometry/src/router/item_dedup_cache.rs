@@ -4,7 +4,8 @@
 
 //! [`ItemDedupCache`] and its backing [`ItemDedupCacheState`].
 
-use crate::{BoolFailure, Mesh};
+use super::diagnostics::ItemFailures;
+use crate::Mesh;
 use rustc_hash::FxHashMap;
 use std::sync::{Arc, Mutex};
 
@@ -24,18 +25,18 @@ pub(super) use mapped::MappedKey;
 /// threads/batches.
 ///
 /// An entry also holds the CSG failures recorded while its mesh was built. A hit
-/// reports them again for its own product, so every product that uses a failed
+/// shares them with its own product, so every product that uses a failed
 /// boolean reports it, whether it meshed the item or reused it (#4083). Nothing
-/// about a failure is shared outside an entry, so what an item reports depends
-/// neither on element order nor on which of two racing misses published.
+/// about a failure is shared outside an entry, so neither element order nor the
+/// winner of two racing misses decides whether an item reports.
 pub type ItemDedupCache = Arc<ItemDedupCacheState>;
 
 /// One published item. See [`ItemDedupCache`].
 pub(super) struct CachedItem {
     pub(super) mesh: Mesh,
     pub(super) rep: Option<u128>,
-    /// Empty, and then unallocated, for an item that lost nothing.
-    pub(super) reports: Box<[BoolFailure]>,
+    /// `None` for an item that lost nothing.
+    pub(super) reports: Option<ItemFailures>,
 }
 
 /// Backing state behind [`ItemDedupCache`]. Opaque outside this crate: every

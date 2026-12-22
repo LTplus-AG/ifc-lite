@@ -201,6 +201,10 @@ fn issue_14193_each_wall_without_a_mesh_reports_its_failure() {
                 outputs.iter().all(|out| out.meshes.is_empty()),
                 "neither wall has geometry"
             );
+            assert_eq!(
+                diagnostics.products_with_failures, diagnostics.total_csg_failures,
+                "each wall reports once, under its own id"
+            );
             failures.push(diagnostics.total_csg_failures);
         }
         assert_eq!(failures, if split { vec![1, 1] } else { vec![2] });
@@ -270,7 +274,7 @@ fn f2_repeated_plans_count_each_omitted_type_record_once_per_load_8341() {
     assert_eq!((diag.refused_input_elements, diag.refused_prepass_records), (0, 0));
     let json = serde_json::to_value(&diag).unwrap();
     assert_eq!(json["omittedTypeRecords"], 2);
-    assert_eq!(json["schemaVersion"], 2, "the prepass-only report uses the current wire schema");
+    assert_eq!(json["schemaVersion"], ifc_lite_processing::PIPELINE_DIAGNOSTICS_SCHEMA_VERSION, "the prepass-only report uses the current wire schema");
 }
 
 #[test]

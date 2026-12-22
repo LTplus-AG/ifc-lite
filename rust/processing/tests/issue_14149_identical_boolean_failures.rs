@@ -96,6 +96,10 @@ fn assert_each_wall_reports(content: &str, what: &str) {
             FAILING_WALLS,
             "{what}, {label}: one UnsupportedOperand per wall"
         );
+        assert_eq!(
+            result.stats.products_with_failures, FAILING_WALLS,
+            "{what}, {label}: each failure names its wall"
+        );
     }
 }
 
@@ -346,5 +350,47 @@ fn a_georeferenced_item_is_reported_once_across_frames_14192() {
             );
             assert_eq!(unsupported_operand_count(&result), 2, "workers={workers}");
         }
+    }
+}
+
+/// The wall's boolean loses one cutter, then the next cutter cannot be read, so
+/// the item ends in an error. Every strategy meets the same error: one report,
+/// whether the item is reached directly or through a map.
+#[test]
+fn an_item_that_fails_after_a_lost_cutter_is_reported_once_14192() {
+    let records = format!("#35=IFCBOOLEANRESULT(.DIFFERENCE.,#14,#31);\n#36=IFCEXTRUDEDAREASOLID($,#5,#16,1.0);\n{MAPPED}");
+    let broken = one_wall().replace("(.DIFFERENCE.,#31,#33)", "(.DIFFERENCE.,#35,#36)");
+    let source = with_records(&broken, &records);
+    for item in ["#30", "#61"] {
+        for siblings in ["", "#14,"] {
+            let source = source.replace("(#14,#30)", &format!("({siblings}{item})"));
+            for result in every_entry_point(&source) {
+                assert_eq!(
+                    result.meshes.iter().any(|m| m.express_id == 10),
+                    !siblings.is_empty(),
+                    "{siblings}{item}: the failed item meshes nothing"
+                );
+                assert_eq!(unsupported_operand_count(&result), 1, "{siblings}{item}");
+                assert_eq!(result.stats.total_csg_failures, 1, "{siblings}{item}");
+            }
+        }
+    }
+}
+
+/// An item that lost three cutters counts all three, for each wall that uses it.
+#[test]
+fn an_item_with_three_lost_cutters_counts_each_per_wall_4083() {
+    let chain = "\
+#90=IFCBOOLEANRESULT(.DIFFERENCE.,#14,#31);
+#91=IFCBOOLEANRESULT(.DIFFERENCE.,#90,#31);
+#92=IFCBOOLEANRESULT(.DIFFERENCE.,#91,#31);
+";
+    let source = TWINS
+        .replace("(#14,#30)", "(#92)")
+        .replace("(#44,#50)", "(#92)");
+    for result in every_entry_point(&with_records(&source, chain)) {
+        assert_eq!(result.stats.total_csg_failures, 6);
+        assert_eq!(unsupported_operand_count(&result), 6);
+        assert_eq!(result.stats.products_with_failures, 2);
     }
 }

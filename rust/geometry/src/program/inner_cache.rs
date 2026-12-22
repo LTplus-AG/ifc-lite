@@ -116,18 +116,23 @@ impl CacheControl {
                 let control = ItemControl::new(self.offset).member(self.member);
                 State::Child(context, if self.mapped_source { control.in_mapped_source() } else { control })
             }
-            (State::Child(mut context, mut item), CacheReply::Item { step, discard_mapped }) => {
+            (State::Child(mut context, mut control), CacheReply::Item { step, discard_mapped }) => {
                 if discard_mapped {
                     context = CacheContext::Uncached;
                 }
-                item.accept(step, router);
-                match item.take_result() {
-                    None => State::Child(context, item),
+                control.accept(step, router);
+                match control.take_result() {
+                    None => State::Child(context, control),
                     Some(Ok(mesh)) => match router.accept_local_item_cache(mesh, &mut context) {
                         Ok(mesh) => State::Hash(context, mesh),
                         Err(error) => State::Complete(Err(error)),
                     },
-                    Some(Err(error)) => State::Complete(Err(error)),
+                    Some(Err(error)) => {
+                        if let CacheContext::Structural { failure_mark, .. } = context {
+                            router.finish_failed_item(item, failure_mark, &error);
+                        }
+                        State::Complete(Err(error))
+                    }
                 }
             }
             (State::Publishing(context), CacheReply::Hash(mesh, rep)) => {

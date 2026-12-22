@@ -2105,7 +2105,7 @@ Exposing a Boolean recorder does not make a wrapper's additional private log
 scoped: known recorder storage is captured separately before callback drains.
 Each returned callback batch is retained before the next callback runs, so a
 later callback's unwind cannot discard already-drained reports.
-Canonical and resumable publication call `finish_product_csg_failures` only after
+Canonical and resumable publication call `finish_product_failures` only after
 all product work. Before repeating a strategy they call
 `discard_retried_csg_failures`, which drops the reports the next attempt records
 again, keeps the item reports for the final drain, and cannot mark a

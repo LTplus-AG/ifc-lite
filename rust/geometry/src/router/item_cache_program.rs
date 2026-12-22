@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Representation-item cache admission and publication, split around the
 //! selected item work that [`crate::program`] drives between them.
+use super::diagnostics::ItemFailures;
 use super::item_dedup_cache::{CachedItem, MappedKey};
 use super::transforms::instancing_enabled;
 use super::GeometryRouter;
-use crate::{BoolFailure, InstanceMeta, Mesh};
+use crate::{Error, InstanceMeta, Mesh};
 use ifc_lite_core::{DecodedEntity, EntityDecoder};
 use std::sync::Arc;
 
@@ -27,7 +28,7 @@ pub(crate) enum CacheContext {
 
 pub(crate) enum CacheAdmission {
     /// The cached mesh, and the failures recorded while it was built.
-    Hit(Mesh, Vec<BoolFailure>),
+    Hit(Mesh, Option<ItemFailures>),
     Miss(CacheContext),
 }
 
@@ -57,34 +58,43 @@ impl GeometryRouter {
         }
     }
 
-    /// Take the failures `item` recorded since `before`, usually none. `None` if
-    /// its processor counts failures but exposes no recorder to take them
-    /// from; they then stay in its own log.
-    fn take_item_reports(&self, item: &DecodedEntity, before: usize) -> Option<Vec<BoolFailure>> {
+    /// Report what `item` recorded since `mark` before it failed with `error`:
+    /// the next strategy meets the item again and fails alike. A program stop
+    /// ends the product instead, and its records stay with the stopped ones.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn finish_failed_item(&self, item: &DecodedEntity, mark: Option<usize>, error: &Error) {
+        if !matches!(error, Error::ProgramStopped(_)) && !crate::resource::is_stopped() {
+            self.finish_mapped_boolean(item, mark);
+        }
+    }
+
+    /// Take the failures `item` recorded since `before`, usually none. The outer
+    /// `None` is for a processor that counts failures but exposes no recorder to
+    /// take them from; they then stay in its own log.
+    fn take_item_reports(&self, item: &DecodedEntity, before: usize) -> Option<Option<ItemFailures>> {
         let processor = self.processor_for(&item.ifc_type)?;
         if processor.bool_failure_count() <= before {
-            return Some(Vec::new());
+            return Some(None);
         }
         let recorder = processor.boolean_recorder()?;
-        Some(recorder.take_failures_since(before))
+        Some(ItemFailures::new(recorder.take_failures_since(before)))
     }
 
     /// Give the current product the failures of `item`, meshed or cached. A
     /// product reports an item once, however often its walks and strategies
     /// reach it. A repeat is only counted, because a cut that lost an operand
     /// must not enter the cut cache.
-    pub(crate) fn report_item(&self, item: u32, reports: Vec<BoolFailure>) {
+    pub(crate) fn report_item(&self, item: u32, reports: Option<ItemFailures>) {
         use std::collections::btree_map::Entry;
-        if reports.is_empty() {
-            return;
-        }
+        let Some(reports) = reports else { return };
         match self.csg_scope.item_reports.borrow_mut().entry(item) {
             Entry::Vacant(entry) => {
                 entry.insert(reports);
             }
             Entry::Occupied(_) => {
                 let repeated = &self.csg_scope.repeated;
-                repeated.set(repeated.get() + reports.len());
+                repeated.set(repeated.get() + reports.total());
             }
         }
     }
@@ -132,7 +142,7 @@ impl GeometryRouter {
                 .cloned();
             if let Some(entry) = hit {
                 let mesh = stamp_direct_instance(entry.mesh.clone(), entry.rep);
-                return Ok(CacheAdmission::Hit(mesh, entry.reports.to_vec()));
+                return Ok(CacheAdmission::Hit(mesh, entry.reports.clone()));
             }
             // Snapshot this processor's failure log before building, so
             // publication can tell which records this item added (#4083).
@@ -150,7 +160,7 @@ impl GeometryRouter {
                 if let Some((mesh, rep)) = hit {
                     // A leaf that recorded a failure is never published here.
                     let mesh = stamp_direct_instance((*mesh).clone(), rep);
-                    return Ok(CacheAdmission::Hit(mesh, Vec::new()));
+                    return Ok(CacheAdmission::Hit(mesh, None));
                 }
                 return Ok(CacheAdmission::Miss(CacheContext::Mapped { key, source: None }));
             }
@@ -227,12 +237,10 @@ impl GeometryRouter {
         // strategy retry, which may not mesh the item again, and reach the final
         // drain even if the product meshes nothing (#14192, #14193).
         let reports = match failure_mark {
-            Some(before) => self.take_item_reports(item, before).map(|reports| {
-                let entry = reports.clone().into_boxed_slice();
-                self.report_item(item.id, reports);
-                entry
-            }),
-            None => Some(Box::default()),
+            Some(before) => self
+                .take_item_reports(item, before)
+                .inspect(|reports| self.report_item(item.id, reports.clone())),
+            None => Some(None),
         };
 
         // Cache the freshly-meshed item under its structural hash. Exclusions:

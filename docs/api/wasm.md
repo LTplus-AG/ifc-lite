@@ -457,7 +457,7 @@ The global instance plan is opt-in; nothing changes until it is installed.
 
 `getPipelineDiagnostics()` returns a plain object with `schemaVersion: 3`.
 In version 3, `totalCsgFailures` counts a failed boolean item once for every
-product that uses it. Since version 2, `silentNoOps` counts clean rectangular cuts whose area and
+product that uses it, and `productsWithFailures` counts those products. Since version 2, `silentNoOps` counts clean rectangular cuts whose area and
 volume stayed within 0.1% of the original. Version 1 used equal triangle counts.
 Its additive fields `refusedInputElements` count attempted jobs that refused
 input (a retry counts again), while `refusedPrepassRecords` counts distinct

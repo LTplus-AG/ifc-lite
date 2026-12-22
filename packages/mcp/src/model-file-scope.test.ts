@@ -7,6 +7,7 @@
  * go through the server, as a client sends them.
  */
 
+import { existsSync } from 'node:fs';
 import { link, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -206,7 +207,8 @@ describe('with --allow on a folder that holds several models', () => {
     await symlink(at('tower'), at('folder'));
     await link(at('tower', 'tower.ifc'), at('hard.ifc'));
     const paths = [at('tower', 'tower.ifc'), at('symbolic.ifc'), at('folder', 'tower.ifc'), at('hard.ifc'), `${at('bridge')}/../tower/./tower.ifc`];
-    if (process.platform === 'darwin' || process.platform === 'win32') paths.push(at('TOWER', 'Tower.IFC'));
+    // The same file where the file system ignores case.
+    if (existsSync(at('TOWER', 'Tower.IFC'))) paths.push(at('TOWER', 'Tower.IFC'));
     for (const path of paths) {
       expect(await limited.refused('model_load', { file_path: path, model_id: 'bridge' })).toEqual(notPermitted(path));
     }

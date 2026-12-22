@@ -11,7 +11,8 @@ import { resolve } from '@/i18n/registry';
 import { IfcParser, extractGeoreferencingOnDemand } from '@ifc-lite/parser';
 import { readFile } from 'node:fs/promises';
 import { en } from '@/i18n/en';
-import { model, parse } from '@/test/georef-roundtrip-fixture';
+import { exportText, model, parse } from '@/test/georef-roundtrip-fixture';
+import { rawMapConversionScale } from '@/test/ifc-definition-position';
 import { cleanup, click, press, render, settle, type, waitFor } from '@/test/render.js';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture.js';
 import { useViewerStore } from '@/store';
@@ -167,13 +168,11 @@ it('#14151 applies a searched terrain height at the ground storey above a baseme
 
 it('"Add coordinates" on a CRS-only millimetre model bridges millimetres to the metre map unit', async () => {
   markMapWebglUnsupported('probe_no_context');
-  const { model, parse, exportText } = await import('@/test/georef-roundtrip-fixture');
   const data = await parse(model({ unit: 'mm', georef: "#69=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);\n#70=IFCPROJECTEDCRS('EPSG:2056',$,$,$,$,$,#69);" }));
   useViewerStore.setState({ ...fixtureModels({ ...fixtureModel('m'), ifcDataStore: data }), editEnabled: true, georefMutations: new Map() });
   render(<GeoreferencingPanel georef={extractGeoreferencingOnDemand(data)} modelId="m" schemaVersion="IFC4" enableEditing lengthUnitScale={0.001} />);
   await choose('Add Coordinates');
-  const reopened = extractGeoreferencingOnDemand(await parse(await exportText('m', data)));
-  assert.equal(reopened?.mapConversion?.scale, 0.001, 'a Scale of 1 is 1000 times too large in every other tool');
+  assert.equal(rawMapConversionScale(await exportText('m', data)), '0.001', 'the Scale argument in the file: 1 is 1000 times too large in every other tool');
 });
 
 it('#14602 picking an EPSG code in the panel converts a millimetre position, and a typed Scale is saved', async () => {
@@ -189,6 +188,7 @@ it('#14602 picking an EPSG code in the panel converts a millimetre position, and
   type(input, '2056');
   await choose('2056');
   await settle();
+  assert.equal(rawMapConversionScale(await exportText('m', data)), '0.001', 'the Scale argument in the file');
   const { eastings, northings, orthogonalHeight, scale } = useViewerStore.getState().georefMutations.get('m')?.mapConversion ?? {};
   assert.deepEqual({ eastings, northings, orthogonalHeight, scale }, { eastings: 2600000, northings: 1200000, orthogonalHeight: 400, scale: 0.001 });
   // The repair in the issue: Scale is a row the user can type 0.001 into.

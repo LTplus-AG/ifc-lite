@@ -128,6 +128,38 @@ test('#13035 a deadline kills the worker; queued work retries on a fresh one; th
   await assert.rejects(evaluator.evaluate(request(4)), /disposed/);
 });
 
+test('ifcx-param#34 the documents of a file are sent until the worker holds it', async () => {
+  let failures = 1;
+  let freed = 0;
+  const files = createParamFiles(() => {
+    if (failures-- > 0) throw new Error('not now');
+    return { free: () => { freed++; }, evaluate: (_digest, _path, nodes) => {
+      if (JSON.parse(nodes).width === 2) throw new Error('Invalid mesh');
+      return { status: 'pending', message: 'later', path: '#' };
+    } };
+  });
+  const worker = new TestWorker(message => message.type === 'init' ? { type: 'ready' }
+    : message.type === 'release' ? void files.release(message.file) : files.evaluate(message).message);
+  const evaluator = createIfcxEvaluator({ createWorker: () => worker });
+  const later = { status: 'pending', message: 'later' };
+  try {
+    await assert.rejects(evaluator.evaluate(request(1)), /not now/);
+    assert.deepEqual(await evaluator.evaluate(request(1)), later);
+    await assert.rejects(evaluator.evaluate(request(2)), /Invalid mesh/);
+    assert.deepEqual(await evaluator.evaluate(request(3)), later);
+    evaluator.release!(FILE);
+    assert.equal(freed, 1);
+    // A file whose requests all failed can still be held.
+    await assert.rejects(evaluator.evaluate(request(2)), /Invalid mesh/);
+    evaluator.release!(FILE);
+    assert.equal(freed, 2);
+    assert.deepEqual(worker.requests.flatMap(message => message.type === 'evaluate' ? [!!message.open] : []),
+      [true, true, false, false, true]);
+  } finally {
+    evaluator.dispose();
+  }
+});
+
 test('#13035 a failed start cools down instead of starting a worker per occurrence', async () => {
   let starts = 0;
   const evaluator = createIfcxEvaluator({

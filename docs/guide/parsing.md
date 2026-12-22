@@ -557,11 +557,15 @@ An evaluation that needs too much is `pending`, which is no error of the file:
 | Time for one occurrence | 30 s | `requestTimeoutMs` |
 | Time for all occurrences of a file | 120 s | `fileTimeoutMs` |
 | Start of the worker | 120 s | `startTimeoutMs` |
-| Memory one evaluation adds | 384 MiB, about 1 GiB with its result | none |
+| Memory one evaluation adds, without its bake | 384 MiB | none |
+
+The bake and its boolean operations have no memory watchdog. The output limit of
+ifcx-param and the operation budget of the geometry kernel bound them.
 
 The per-file limits of ifcx-param, such as 100,000 instances, count over all
 occurrences of a parse. Occurrences are evaluated in the order of their paths, so
-the ones left `pending` are the same each time.
+a per-file limit leaves the same ones `pending` each time. The watchdogs depend on
+the computer, and a worker that had to be replaced counts the limits from the start.
 
 For typed parametric occurrences, the reader checks authored input ownership
 before comparing input hashes. After those checks, a derived stamp that is
@@ -572,7 +576,11 @@ a conditional bake that emitted no children. Required envelopes still apply.
 An inheritance cycle or a truncated inherited input reports `unverified` with
 that code and keeps the stored geometry without dispatching an evaluator.
 Two inheritance branches carrying a single ancestor’s input share one
-authored opinion. Separate authors conflict even when their values match.
+authored opinion when the reader checks a stored bake. Separate authors conflict
+even when their values match. An evaluation is stricter: ifcx-param refuses a
+value that two branches supply, also from a single ancestor, with
+`inheritsConflict`, and inheritance more than 8 edges deep with `unsupported`.
+Both report `failed` and keep the stored geometry.
 A forbidden type override or conflicting inherited
 input produces an invalid diagnostic and keeps the stored geometry. The reader
 also checks v1 output markers, content digests and node paths. Unlisted meshes in the

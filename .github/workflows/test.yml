@@ -3934,11 +3934,11 @@ jobs:
 
       # `ifcx-param-slice` is off by default too: only scripts/build-wasm.sh
       # compiles it, for the separate pkg-ifcx-param payload. The integration
-      # test includes the source file, so its unit tests run here as well; the
-      # name makes a rename or removal fail the step (#14214).
+      # tests include the source files, so their unit tests run here as well; the
+      # names make a rename or removal fail the step (#14214).
       - name: Rust tests and Clippy (ifc-lite-wasm ifcx-param-slice feature)
         run: |
-          cargo test --locked -p ifc-lite-wasm --features ifcx-param-slice --test ifcx_param_slice
+          cargo test --locked -p ifc-lite-wasm --features ifcx-param-slice --test ifcx_param_slice --test ifcx_param_file
           cargo clippy --locked -p ifc-lite-wasm --features ifcx-param-slice --all-targets -- -D warnings
 
       # rust/python is excluded from the workspace (its own lockfile), so

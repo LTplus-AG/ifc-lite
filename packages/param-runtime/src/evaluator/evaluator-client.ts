@@ -78,7 +78,8 @@ export function createEvaluatorClient(options: EvaluatorClientOptions) {
 
   const requestTimeoutMs = positive(options.requestTimeoutMs ?? 30_000);
   const fileTimeoutMs = positive(options.fileTimeoutMs ?? 120_000);
-  const opened = new Set<number>();
+  // The files this worker was asked about, and whether it has answered with a result and so holds the file.
+  const opened = new Map<number, boolean>();
   let started = false;
   void ready.then(() => { started = true; }, () => { /* swallow-ok: evaluate reports the start failure */ });
   // One request at a time, so a queued request's deadline starts when the worker can take it,
@@ -112,12 +113,13 @@ export function createEvaluatorClient(options: EvaluatorClientOptions) {
         const left = fileTimeoutMs - file.spentMs;
         const stopped = () => new EvaluatorTimeoutError(`The evaluation of this file stopped after ${fileTimeoutMs} ms`, true);
         if (left <= 0) throw stopped();
-        const open = opened.has(file.id) ? undefined : file.source;
-        opened.add(file.id);
+        // Sent again after an error reply. A worker that holds the file ignores it.
+        const open = opened.get(file.id) ? undefined : file.source;
+        if (open) opened.set(file.id, false);
         const start = Date.now();
         inFlight = input;
         try {
-          return await rpc.request<WorkerResult>(
+          const result = await rpc.request<WorkerResult>(
             id => ({ type: 'evaluate', id, file: file.id, open, input } satisfies EvaluatorWorkerInbound),
             {
               timeoutMs: Math.min(requestTimeoutMs, left),
@@ -125,6 +127,8 @@ export function createEvaluatorClient(options: EvaluatorClientOptions) {
                 : new EvaluatorTimeoutError(`The evaluation did not finish within ${requestTimeoutMs} ms`),
             },
           );
+          opened.set(file.id, true);
+          return result;
         } finally {
           inFlight = undefined;
           file.spentMs += Date.now() - start;

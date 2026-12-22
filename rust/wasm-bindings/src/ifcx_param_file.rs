@@ -57,13 +57,31 @@ unsafe impl GlobalAlloc for CountingAllocator {
     }
 }
 
-/// The live bytes one load or evaluation may add, as the `ifcx-param` npm package has it: with the
-/// copies its result takes, a call stays at about 1 GiB.
+/// The live bytes one load or evaluation may add, as the `ifcx-param` npm package has it. The bake
+/// and its booleans come on top: the crate does not ask there, and `limitOutput` and the budget of
+/// the kernel bound them.
 const CALL_BYTES: usize = 384 << 20;
 
 /// The live bytes past which nothing starts: what is left of the 4 GiB a wasm module can address is
 /// about what one call can take.
 const FULL_BYTES: usize = 3 << 30;
+
+/// Keeps a quarter of the live bytes free, at least 1 MiB, asked again once half of that is used.
+/// The allocator grows the linear memory by 64 KiB where it runs out, and each growth costs about
+/// the same whatever its size.
+fn keep_ahead() {
+    static ASKED: AtomicUsize = AtomicUsize::new(0);
+    let live = LIVE.load(Ordering::Relaxed);
+    if live >= ASKED.load(Ordering::Relaxed) {
+        let ahead = (live / 4).max(1 << 20);
+        let mut room: Vec<u8> = Vec::new();
+        // Where there is no such room, the allocator still finds what it can.
+        let _ = room.try_reserve_exact(ahead);
+        // Used, so that the compiler keeps the allocation. Freed, it stays in the linear memory.
+        std::hint::black_box(&room);
+        ASKED.store(live + ahead / 2, Ordering::Relaxed);
+    }
+}
 
 /// The embedded documents and supplied meshes of a file, by the digest of their bytes, and the live
 /// bytes past which the call in progress stops.
@@ -92,7 +110,9 @@ impl Resolve for Documents {
         Some(&self.meshes)
     }
 
+    /// Asked at each step of a load or an evaluation, so the memory grows here too.
     fn exhausted(&self) -> bool {
+        keep_ahead();
         LIVE.load(Ordering::Relaxed) > self.stop_at.get()
     }
 }

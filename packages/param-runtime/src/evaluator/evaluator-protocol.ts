@@ -12,7 +12,7 @@ export type WorkerResult = EvaluationResult;
 
 export type EvaluatorWorkerInbound =
   | { type: 'init' }
-  /** `open` holds what the file embeds, with the first request of `file` this worker gets. */
+  /** `open` holds what the file embeds, with each request of `file` until this worker answers one with a result. */
   | { type: 'evaluate'; id: number; file: number; open?: EvaluationFile; input: WorkerInput }
   | { type: 'release'; file: number };
 

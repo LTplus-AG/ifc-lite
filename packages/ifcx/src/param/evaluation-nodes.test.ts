@@ -74,6 +74,16 @@ it('ifcx-param#34 the paths come in the order of their UTF-16 code units, whatev
   assert.deepEqual(seen.map(request => request.path), BASINS);
 });
 
+it('ifcx-param#34 an attribute of another key without a canonical form is left out and stops nothing', async () => {
+  const seen = await requests(data => {
+    const type = data.find(node => node.path === BASIN_TYPE)!;
+    Object.assign(type.attributes!, { 'acme::text': '\ud800', 'acme::nested': { list: [1, '\udc00'] }, 'acme::note': 'kept' });
+  });
+  assert.deepEqual(seen.map(request => request.path), BASINS);
+  const { attributes } = (JSON.parse(seen[0].nodesJson) as Record<string, Required<IfcxNode>>)[BASIN_TYPE];
+  assert.deepEqual(Object.keys(attributes).filter(key => key.startsWith('acme::')), ['acme::note']);
+});
+
 it('ifcx-param#34 supplied meshes of the project reach the evaluator', async () => {
   const mesh = '{"faceVertexIndices":[0,1,2],"points":[[0,0,0],[1,0,0],[0,1,0]]}';
   const name = `mesh:${createHash('sha256').update(mesh).digest('hex')}`;

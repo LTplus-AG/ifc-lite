@@ -96,6 +96,17 @@ async function waitForOpfsWrite(page: Page): Promise<Record<string, unknown> | u
     ?.spans.find((s) => s.name === 'cache.writeSceneSnapshot')?.attrs);
 }
 
+/**
+ * A user's click as soon as the load reports complete. The scene's finalize usually still follows, and its last camera
+ * fit voids a pick in flight, so what this selects is not asserted. It must not cost the load its saved scene (#14580).
+ */
+async function clickBeforeSettled(page: Page): Promise<void> {
+  const box = await page.locator('canvas[data-viewport="main"]').boundingBox();
+  if (!box) throw new Error('Render canvas missing');
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+}
+
+/** Call once the scene has settled (written or adopted): before that the camera may still move under the click. */
 async function pickOnCanvas(page: Page, preferred?: [number, number]): Promise<{ fraction: [number, number]; expressId: number }> {
   const canvas = page.locator('canvas[data-viewport="main"]');
   const box = await canvas.boundingBox();
@@ -162,9 +173,10 @@ test.describe('OPFS instant reopen and offline app shell', () => {
       await openAndWaitComplete(coldPage, tempIfc);
       const coldIdentity = await readColdIdentity();
       expect(coldIdentity).toBe(JSON.stringify(['AC20-FZK-Haus-e2e.ifc', originalBytes.length, stamp.getTime()]));
-      const coldPick = await pickOnCanvas(coldPage);
+      await clickBeforeSettled(coldPage);
       const writeAttrs = await waitForOpfsWrite(coldPage);
       expect(writeAttrs).toMatchObject({ outcome: 'written', storage: 'opfs' });
+      const coldPick = await pickOnCanvas(coldPage);
       const coldDigest = await readDigest(coldPage, FZK_PROPERTY_ENTITY);
       expect(coldDigest.entityCount, '#12981 cold entity index is populated').toBeGreaterThan(0);
       expect(coldDigest.storeys.length).toBeGreaterThan(0);
@@ -253,11 +265,11 @@ test.describe('OPFS instant reopen and offline app shell', () => {
 
     const coldPage = await context.newPage();
     await coldPage.goto('/?perfTrace=1');
-    // IFC annotations overlay the centre of this fixture. Pick the compact roof mesh.
-    await openAndWaitComplete(coldPage, fixturePath, { hideSymbolic: true });
-    const coldPick = await pickOnCanvas(coldPage);
+    await openAndWaitComplete(coldPage, fixturePath, { hideSymbolic: true }); // annotations overlay the centre
+    await clickBeforeSettled(coldPage);
     const writeAttrs = await waitForOpfsWrite(coldPage);
     expect(writeAttrs).toMatchObject({ outcome: 'written', storage: 'opfs' });
+    const coldPick = await pickOnCanvas(coldPage); // the compact roof mesh
     const coldDigest = await readDigest(coldPage, coldPick.expressId);
     expect(coldDigest.entityCount, '#12981 cold entity index is populated').toBeGreaterThan(0);
     expect(coldDigest.sampleType).toBe('IfcSlab');

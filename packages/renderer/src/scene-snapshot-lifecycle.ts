@@ -252,7 +252,8 @@ export class SceneSnapshotLifecycle {
         nextSplitId: scene.nextSplitId,
         sourceOf: (piece) => scene.modelTranslations.sourceMesh(piece),
         pristine: scene.dirtyBuckets.size === 0 && scene.coldBuckets.size === 0 && scene.texturedMeshes.length === 0
-          && scene.meshes.length === 0 && x === 0 && y === 0 && z === 0 && scene.compact?.settled !== false, // no page work left that could move a mesh into a bucket
+          && scene.meshes.every((mesh) => mesh.hydrated === true) // pick and highlight copies of queued pieces (#14580); any other mesh is geometry the snapshot lacks
+          && x === 0 && y === 0 && z === 0 && scene.compact?.settled !== false, // no page work left that could move a mesh into a bucket
         paged: scene.compact?.paged ?? [],
         sharedFrameOrigins: scene.sharedFrameOrigins,
         activeBuckets: scene.activeBucketKey,

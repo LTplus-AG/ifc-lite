@@ -9,13 +9,14 @@
  * data. Nothing is fetched before the user chooses to load.
  */
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Mountain } from 'lucide-react';
 import { useTranslation } from '@/i18n';
 import { Button } from '@/components/ui/button';
 import { isFeatureEnabled } from '@/lib/features';
 import { useViewerStore } from '@/store';
 import { useIfc } from '@/hooks/useIfc';
+import { crsNetworkStarts, restartCrsNetwork, subscribeCrsNetworkStarts } from '@/lib/geo/crs-network';
 import { GEOREF_FOCUS_CLASS, useGeorefSectionFocus } from '@/lib/site-context/georef-section-focus';
 import {
   captureSiteContextAnchorInputs,
@@ -34,24 +35,28 @@ const importContextLoader: SwissContextLoader = () => import('@/lib/site-context
  * is returned only while the inputs that produced it are still the current
  * ones: after a switch of model or a georeference edit the surface has no
  * anchor (and so no Load) until the new one resolves, never the old centre
- * paired with the new model (#10481 review).
+ * paired with the new model (#10481 review). A position that could not be worked
+ * out is tried again whenever the projection engine starts over.
  */
 export function useSiteContextAnchor(modelId: string): SiteContextAnchor | null {
   const models = useViewerStore((s) => s.models);
   const mutations = useViewerStore((s) => s.georefMutations);
   const override = useViewerStore((s) => s.anchorModelIdOverride);
   const inputs = captureSiteContextAnchorInputs(modelId);
-  const [result, setResult] = useState<{ inputs: typeof inputs; anchor: SiteContextAnchor | null } | null>(null);
+  const starts = useSyncExternalStore(subscribeCrsNetworkStarts, crsNetworkStarts);
+  const [result, setResult] = useState<{ inputs: typeof inputs; starts: number; anchor: SiteContextAnchor | null } | null>(null);
   useEffect(() => {
     let live = true;
     const captured = captureSiteContextAnchorInputs(modelId);
     void resolveSiteContextAnchor(modelId).then(
-      (anchor) => { if (live) setResult({ inputs: captured, anchor: !anchor.ok && anchor.reason === 'stale' ? null : anchor }); },
-      (error: unknown) => { console.warn('[site-context] anchor resolution failed:', error); if (live) setResult({ inputs: captured, anchor: null }); },
+      (anchor) => { if (live) setResult({ inputs: captured, starts, anchor: !anchor.ok && anchor.reason === 'stale' ? null : anchor }); },
+      (error: unknown) => { console.warn('[site-context] anchor resolution failed:', error); if (live) setResult({ inputs: captured, starts, anchor: null }); },
     );
     return () => { live = false; };
-  }, [modelId, models, mutations, override, inputs.placement]);
-  return result && result.inputs.modelId === modelId && siteContextAnchorInputsCurrent(result.inputs) ? result.anchor : null;
+  }, [modelId, models, mutations, override, inputs.placement, starts]);
+  if (!result || result.inputs.modelId !== modelId || !siteContextAnchorInputsCurrent(result.inputs)) return null;
+  const retrying = result.starts !== starts && result.anchor?.ok === false && result.anchor.reason === 'position-unknown';
+  return retrying ? { ok: false, reason: 'loading' } : result.anchor;
 }
 
 export function SiteContextSection({ modelId, editable = false, onConfirmVerticalDatum, loadContext = importContextLoader }: {
@@ -95,6 +100,13 @@ export function SiteContextSection({ modelId, editable = false, onConfirmVertica
         <p className="text-xs text-muted-foreground" data-testid="site-context-waiting" data-reason={anchor.reason}>
           {t(anchor.reason === 'loading' ? 'siteContext.worldwide.planning' : 'unboundedStreaming.readOnlyReason')}
         </p>
+      ) : anchor.reason === 'position-unknown' ? (
+        <div className="space-y-1" data-testid="site-context-refusal" data-reason={anchor.reason}>
+          <p role="alert" className="text-xs text-error">{t('siteContext.worldwide.locationFailed')}</p>
+          <Button type="button" size="sm" variant="outline" className="h-6 px-2 text-2xs" onClick={restartCrsNetwork}>
+            {t('siteContext.worldwide.retry')}
+          </Button>
+        </div>
       ) : (
         <>
           <div className="space-y-1" data-testid="site-context-refusal" data-reason={anchor.reason}>

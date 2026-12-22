@@ -38,7 +38,7 @@ export type SiteContextAnchor =
     /** The model's own building for the buildings layer: its EGID, else its footprint in EPSG:2056. */
     subject?: { egid?: string; footprint?: Array<Array<{ x: number; y: number }>> };
   }
-  | { ok: false; reason: 'not-georeferenced' | 'unknown-crs' | 'outside-switzerland' | 'height-datum' | 'height-unknown' | 'loading' | 'streaming' | 'stale'; detail?: string };
+  | { ok: false; reason: 'not-georeferenced' | 'unknown-crs' | 'position-unknown' | 'outside-switzerland' | 'height-datum' | 'height-unknown' | 'loading' | 'streaming' | 'stale'; detail?: string };
 
 /** The placement a model's geometry is in: the reference it was aligned to, else its own. */
 export function modelPlacement(model: FederatedModel, mutations = useViewerStore.getState().georefMutations.get(model.id)): {
@@ -65,12 +65,12 @@ function projectedCentre(model: FederatedModel, frame: ModelSpatialPlacement): r
 type Lv95ProjectionResult =
   | { kind: 'lv95'; point: { x: number; y: number } }
   | { kind: 'outside' }
-  | { kind: 'unknown-crs' };
+  | { kind: 'position-unknown' };
 
 async function projectToLv95(crs: string, e: number, n: number): Promise<Lv95ProjectionResult> {
   if (crs === 'EPSG:2056') return { kind: 'lv95', point: { x: e, y: n } };
   const [from, to] = await Promise.all([resolveProjectionId(crs), resolveProjectionId('EPSG:2056')]);
-  if (!from || !to) return { kind: 'unknown-crs' };
+  if (!from || !to) return { kind: 'position-unknown' };
   try {
     const [x, y] = proj4(from, to, [e, n]);
     if (Number.isFinite(x) && Number.isFinite(y)) return { kind: 'lv95', point: { x, y } };
@@ -82,8 +82,8 @@ async function projectToLv95(crs: string, e: number, n: number): Promise<Lv95Pro
     if (Number.isFinite(lon) && Number.isFinite(lat) && Math.abs(lon) <= 180 && Math.abs(lat) <= 90) {
       return { kind: 'outside' };
     }
-  } catch { /* swallow-ok: non-projectable coordinates fall through to unknown-crs */ }
-  return { kind: 'unknown-crs' };
+  } catch { /* swallow-ok: non-projectable coordinates fall through to position-unknown */ }
+  return { kind: 'position-unknown' };
 }
 
 async function toLv95(crs: string, e: number, n: number): Promise<{ x: number; y: number } | null> {
@@ -177,10 +177,11 @@ export async function resolveSiteContextAnchor(modelId: string): Promise<SiteCon
   // `own` reference still answers the CRS-name and map-unit questions below.
   const rendered = canonicalRendererPlacement(frame);
   const projected = projectedCentre(model, rendered);
-  const lv95 = projected ? await projectToLv95(crs, projected[0], projected[1]) : { kind: 'unknown-crs' as const };
+  const lv95 = projected ? await projectToLv95(crs, projected[0], projected[1]) : { kind: 'position-unknown' as const };
   if (!siteContextAnchorInputsCurrent(inputs)) return { ok: false, reason: 'stale' };
   if (lv95.kind === 'outside') return { ok: false, reason: 'outside-switzerland' };
-  if (lv95.kind === 'unknown-crs') return { ok: false, reason: 'unknown-crs', detail: crs };
+  // The CRS is named, but its definition or datum grid could not be had, or the coordinates do not fit it.
+  if (lv95.kind === 'position-unknown') return { ok: false, reason: 'position-unknown', detail: crs };
   const centre = lv95.point;
   let plan;
   try { plan = await planSwissContextAtSite(centre, 1, ['terrain']); }

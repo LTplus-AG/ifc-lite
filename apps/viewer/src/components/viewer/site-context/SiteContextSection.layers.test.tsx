@@ -8,6 +8,7 @@ import { readFileSync } from 'node:fs';
 import { afterEach, test } from 'node:test';
 import { act } from 'react';
 import proj4 from 'proj4';
+import { configureCrsLoaders } from '@ifc-lite/geo';
 import type { CoordinateInfo } from '@ifc-lite/geometry';
 import { IfcParser, extractGeoreferencingOnDemand } from '@ifc-lite/parser';
 import { cleanup, click, render, settle, waitFor } from '@/test/render';
@@ -107,6 +108,35 @@ test('SiteContextSection does not call a model that is only streamed, or still l
     assert.equal(root.querySelector('[data-testid="site-context-waiting"]')?.getAttribute('data-reason'), reason);
     assert.equal(root.querySelector('[data-testid="site-context-refusal"]'), null);
   }
+});
+
+test('SiteContextSection offers another try when the position cannot be worked out, and goes on from there', async (t) => {
+  // A code the bundled list does not have, so its definition is looked up online.
+  let definition: string | null = null;
+  const loaders = configureCrsLoaders({ epsgDefinition: async () => definition });
+  t.after(() => { configureCrsLoaders(loaders); });
+  const model = georeferencedModel('new-york', 'EPSG:99999', 583_960, 4_507_380, 5);
+  useViewerStore.setState({ models: new Map([[model.id, model]]) });
+  const root = render(<SiteContextSection modelId={model.id} editable />);
+  const failed = () => root.querySelector('[data-testid="site-context-refusal"][data-reason="position-unknown"] [role="alert"]')?.textContent
+    === resolve('siteContext.worldwide.locationFailed');
+  const tryAgain = () => {
+    const retry = buttonByText(root, resolve('siteContext.worldwide.retry'));
+    assert.ok(retry);
+    click(retry);
+    assert.equal(root.querySelector('[data-testid="site-context-waiting"]')?.getAttribute('data-reason'), 'loading');
+  };
+
+  await waitFor(failed, 'the failure is shown');
+  assert.equal(root.textContent?.includes('LV95'), false, 'nothing is said about Swiss coordinates');
+
+  tryAgain();
+  await waitFor(failed, 'still offline: the failure is shown again');
+
+  definition = '+proj=utm +zone=18 +datum=WGS84 +units=m +no_defs';
+  tryAgain();
+  await waitFor(() => root.querySelector('[data-testid="worldwide-context-section"]') !== null, 'the worldwide layers are offered');
+  assert.equal(root.querySelector('[data-testid="site-context-refusal"]'), null);
 });
 
 test('SiteContextSection preserves modelId, editable and onConfirmVerticalDatum for Paris worldwide flow', async () => {

@@ -28,6 +28,9 @@ const NEARER: [[f64; 3]; 2] = [[20_000.0, 7_000.0, 0.0], [100_000.0, 60_000.0, 0
 
 /// Metres, and cubic metres: a tenth of the smallest error reported at 20 km.
 const TOLERANCE: f64 = 2e-4;
+/// Cubic metres, for a wall cut in a turned frame: the cut moves each vertex to
+/// a grid of 2^-16 m, so the two faces of 14 m2 can lose or gain that much.
+const CUT_TOLERANCE: f64 = 5e-4;
 
 /// File units per metre for the units longer than one.
 const KILOMETRE: f64 = 0.001;
@@ -112,6 +115,23 @@ fn model(item: u32, records: &str, unit: f64) -> String {
     )
 }
 
+/// `text`, in metres, with its product placed relative to an `IfcSite` at
+/// `at`, turned by `angle` in plan.
+fn on_site(text: &str, at: [f64; 3], angle: f64) -> String {
+    let product = "#8=IFCLOCALPLACEMENT($,#5);\n";
+    assert!(text.contains(product), "the product is placed at the origin");
+    let site = format!(
+        "#8=IFCLOCALPLACEMENT(#901,#5);\n\
+         #900=IFCSITE('0Site00000000000000001',$,'S',$,$,#901,$,$,.ELEMENT.,$,$,$,$,$);\n\
+         #901=IFCLOCALPLACEMENT($,#902);\n#902=IFCAXIS2PLACEMENT3D(#903,#7,#904);\n\
+         #903=IFCCARTESIANPOINT(({}));\n#904=IFCDIRECTION(({}));\n\
+         #905=IFCRELAGGREGATES('0Aggregates00000000001',$,$,$,#1,(#900));\n\
+         #906=IFCRELCONTAINEDINSPATIALSTRUCTURE('0Contained000000000001',$,$,$,(#{PRODUCT}),#900);\n",
+        list(&at), list(&[angle.cos(), angle.sin(), 0.0]),
+    );
+    text.replace(product, &site)
+}
+
 /// Closed or not, how large and where: world coordinates in f64.
 struct Measured {
     rtc: [f64; 3],
@@ -124,8 +144,9 @@ struct Measured {
 fn measure(result: &ProcessingResult) -> Option<Measured> {
     let rtc = result.frame.rtc_offset();
     let rtc = [rtc.0, rtc.1, rtc.2];
+    // The frame of a moved site can also be turned.
     let world = |mesh: &MeshData, i: u32| -> [f64; 3] {
-        std::array::from_fn(|k| rtc[k] + mesh.origin[k] + f64::from(mesh.positions[3 * i as usize + k]))
+        result.frame.to_world(std::array::from_fn(|k| mesh.origin[k] + f64::from(mesh.positions[3 * i as usize + k])))
     };
     let mut vertices = Vec::new();
     for mesh in result.meshes.iter().filter(|m| m.express_id == PRODUCT) {
@@ -162,6 +183,11 @@ struct Cases(Vec<String>);
 
 impl Cases {
     fn check(&mut self, name: &str, text: &str, volume: f64, min: [f64; 3], max: [f64; 3]) {
+        self.check_within(TOLERANCE, name, text, volume, min, max);
+    }
+
+    /// [`Self::check`] with `cubic_metres` allowed for the volume.
+    fn check_within(&mut self, cubic_metres: f64, name: &str, text: &str, volume: f64, min: [f64; 3], max: [f64; 3]) {
         for per_element in [false, true] {
             let name = format!("{name}, {} positions", if per_element { "per-element" } else { "absolute" });
             let Some(got) = run(text, per_element) else {
@@ -173,7 +199,7 @@ impl Cases {
                 self.0.push(format!("{name}: a vertex is not finite"));
                 continue;
             }
-            if (got.volume - volume).abs() > TOLERANCE {
+            if (got.volume - volume).abs() > cubic_metres {
                 self.0.push(format!("{name}: {:.4} m3, expected {volume:.4}", got.volume));
             }
             let miss = (0..3).map(|k| (got.min[k] - min[k]).abs().max((got.max[k] - max[k]).abs())).fold(0.0, f64::max);
@@ -185,10 +211,31 @@ impl Cases {
 
     /// `ring` extruded by 3 m at `at`, whichever record carries `at`.
     fn wall(&mut self, name: &str, text: &str, ring: &[[f64; 2]], at: [f64; 3], volume: f64) {
+        self.wall_within(TOLERANCE, name, text, ring, at, volume);
+    }
+
+    /// [`Self::wall`] with `cubic_metres` allowed for the volume.
+    fn wall_within(&mut self, cubic_metres: f64, name: &str, text: &str, ring: &[[f64; 2]], at: [f64; 3], volume: f64) {
         let side = |axis: usize, pick: fn(f64, f64) -> f64| ring.iter().map(|p| p[axis]).reduce(pick).unwrap() + at[axis];
         let min = [side(0, f64::min), side(1, f64::min), at[2]];
         let max = [side(0, f64::max), side(1, f64::max), at[2] + 3.0];
-        self.check(name, text, volume, min, max);
+        self.check_within(cubic_metres, name, text, volume, min, max);
+    }
+
+    /// The corners of [`window`] in a wall `thick` deep, moved by `place`.
+    fn window_corners(&mut self, name: &str, text: &str, thick: f64, place: impl Fn([f64; 3]) -> [f64; 3]) {
+        for per_element in [false, true] {
+            let corners = run(text, per_element).map(|m| m.vertices).unwrap_or_default();
+            for (x, z) in [(2.0, 1.0), (3.0, 1.0), (2.0, 2.0), (3.0, 2.0)] {
+                for y in [0.0, thick] {
+                    let corner = place([x, y, z]);
+                    let found = corners.iter().any(|v| (0..3).all(|k| (v[k] - corner[k]).abs() < TOLERANCE));
+                    if !found {
+                        self.0.push(format!("{name}: no corner of the window at ({x}, {y}, {z})"));
+                    }
+                }
+            }
+        }
     }
 
     /// The same curved solid near the origin and at `at`: equal volumes, and
@@ -287,18 +334,7 @@ fn a_window_in_a_survey_wall_is_cut_where_it_is_drawn() {
                 let how = |position| if position { "Position" } else { "profile" };
                 let name = format!("{grid}, wall by {}, window by {}", how(wall_in_position), how(window_in_position));
                 cases.wall(&name, &text, &ring, at, 4.2);
-                for per_element in [false, true] {
-                    let corners = run(&text, per_element).map(|m| m.vertices).unwrap_or_default();
-                    for (x, z) in [(2.0, 1.0), (3.0, 1.0), (2.0, 2.0), (3.0, 2.0)] {
-                        for y in [0.0, 0.3] {
-                            let corner = [at[0] + x, at[1] + y, at[2] + z];
-                            let found = corners.iter().any(|v| (0..3).all(|k| (v[k] - corner[k]).abs() < TOLERANCE));
-                            if !found {
-                                cases.0.push(format!("{name}: no corner of the window at ({x}, {y}, {z})"));
-                            }
-                        }
-                    }
-                }
+                cases.window_corners(&name, &text, 0.3, |p| std::array::from_fn(|k| at[k] + p[k]));
             }
         }
     }
@@ -403,6 +439,85 @@ fn a_boolean_of_survey_solids_keeps_its_size() {
     cases.finish();
 }
 
+/// Sites that are moved while the solids on them hold survey coordinates of
+/// their own: only a height, a height and a turn, a shift in plan as well.
+const SITES: [([f64; 3], f64); 3] =
+    [([0.0, 0.0, 400.0], 0.0), ([0.0, 0.0, 400.0], 0.5), ([120.0, -80.0, 400.0], 0.5)];
+
+/// The native pipeline takes a moved site as the frame of the model, which
+/// leaves such a solid as far from the origin of that frame as it was.
+#[test]
+fn a_survey_wall_on_a_moved_site_keeps_its_size() {
+    let mut cases = Cases::default();
+    let (thick, thin) = (rect(0.0, 0.0, 5.0, 0.3), rect(0.0, 0.0, 5.0, 0.2));
+    let walls = [("Swiss grid", &thick, SWISS, 4.5), ("UTM, 0.3 m", &thick, UTM, 4.5), ("UTM, 0.2 m", &thin, UTM, 3.0),
+        ("20 km", &thick, NEARER[0], 4.5), ("100 km", &thick, NEARER[1], 4.5)];
+    for (site, angle) in SITES {
+        for (grid, ring, at, volume) in walls {
+            let drawn = moved(ring, at);
+            let world = turned(&drawn, angle);
+            let lowest = [site[0], site[1], site[2] + at[2]];
+            let name = format!("{grid}, site at {site:?} turned by {angle}");
+            let text = model(20, &extrusion(20, ring, at, 3.0, 1.0), 1.0);
+            cases.wall(&format!("{name}, by Position"), &on_site(&text, site, angle), &world, lowest, volume);
+            let text = model(20, &extrusion(20, &drawn, [0.0, 0.0, at[2]], 3.0, 1.0), 1.0);
+            cases.wall(&format!("{name}, by profile"), &on_site(&text, site, angle), &world, lowest, volume);
+        }
+    }
+    cases.finish();
+}
+
+#[test]
+fn a_window_in_a_survey_wall_on_a_moved_site_is_cut_where_it_is_drawn() {
+    let mut cases = Cases::default();
+    // The 0.2 m wall in UTM has no thickness on the f32 grid there.
+    for (grid, thick, at) in [("Swiss grid", 0.3, SWISS), ("UTM", 0.3, UTM), ("UTM", 0.2, UTM)] {
+        let ring = rect(0.0, 0.0, 5.0, thick);
+        for (site, angle) in SITES {
+            let text = model(20, &(extrusion(20, &ring, at, 3.0, 1.0) + &window(EXTRA, true, at)), 1.0);
+            let text = on_site(&text, site, angle);
+            let name = format!("{grid}, {thick} m, site at {site:?} turned by {angle}");
+            let lowest = [site[0], site[1], site[2] + at[2]];
+            let world = turned(&moved(&ring, at), angle);
+            cases.wall_within(CUT_TOLERANCE, &name, &text, &world, lowest, thick * (5.0 * 3.0 - 1.0));
+            cases.window_corners(&name, &text, thick, |p| {
+                let [x, y] = turned(&[[at[0] + p[0], at[1] + p[1]]], angle)[0];
+                [site[0] + x, site[1] + y, lowest[2] + p[2]]
+            });
+        }
+    }
+    cases.finish();
+}
+
+#[test]
+fn other_survey_solids_on_a_moved_site_keep_their_size() {
+    let mut cases = Cases::default();
+    let (ring, end) = (rect(0.0, 0.0, 5.0, 0.3), rect(0.0, 0.0, 5.0, 0.1));
+    for (grid, at) in [("Swiss grid", SWISS), ("UTM", UTM)] {
+        for (site, angle) in SITES {
+            let world = turned(&moved(&ring, at), angle);
+            let lowest = [site[0], site[1], site[2] + at[2]];
+            let mut solid = |kind: &str, item: u32, records: String, volume: f64| {
+                let name = format!("{grid}, {kind}, site at {site:?} turned by {angle}");
+                cases.wall(&name, &on_site(&model(item, &records, 1.0), site, angle), &world, lowest, volume);
+            };
+            let position = placement(21, at, 1.0);
+            solid("block", 20, format!("#20=IFCBLOCK(#21,5.,0.3,3.);\n{position}"), 4.5);
+            let tapered = format!("#20=IFCEXTRUDEDAREASOLIDTAPERED(#23,#21,#7,3.,#{EXTRA});\n{position}")
+                + &profile(23, &ring, 1.0)
+                + &profile(EXTRA, &end, 1.0);
+            solid("tapered", 20, tapered, 3.0);
+            // The whole wall, minus a block 1 m wide and high through it.
+            let block = extrusion(600, &rect(2.0, -1.0, 1.0, 2.0), [at[0], at[1], at[2] + 1.0], 1.0, 1.0);
+            let holed = format!("#{EXTRA}=IFCBOOLEANRESULT(.DIFFERENCE.,#20,#600);\n")
+                + &extrusion(20, &ring, at, 3.0, 1.0)
+                + &block;
+            solid("boolean", EXTRA, holed, 4.2);
+        }
+    }
+    cases.finish();
+}
+
 /// In a unit longer than a metre a survey coordinate is a small number:
 /// 2,600 km, 3,355 miles. The f32 grid there is as coarse as it is in metres.
 #[test]
@@ -433,6 +548,8 @@ fn walls_near_the_origin_are_measured_exactly() {
     cases.wall("mm", &model(20, &extrusion(20, &ring, [0.0; 3], 3.0, 1000.0), 1000.0), &ring, [0.0; 3], 4.5);
     let cut = extrusion(20, &ring, [0.0; 3], 3.0, 1.0) + &window(EXTRA, true, [0.0; 3]);
     cases.wall("with a window", &model(20, &cut, 1.0), &ring, [0.0; 3], 4.2);
+    let site = [120.0, -80.0, 400.0];
+    cases.wall("with a window, on a moved site", &on_site(&model(20, &cut, 1.0), site, 0.0), &ring, site, 4.2);
     cases.finish();
 }
 

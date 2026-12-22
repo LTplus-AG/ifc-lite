@@ -39,27 +39,36 @@ test('the image credit is in the viewport for as long as the images are', () => 
 
 test('messages in the viewport stay above the credits, at any height of theirs, and come down when they go', () => {
   const original = globalThis.ResizeObserver;
+  const { innerHeight } = window;
   const reports: Array<() => void> = [];
+  const observed: Element[] = [];
   globalThis.ResizeObserver = class {
     constructor(report: () => void) { reports.push(report); }
-    observe() {} unobserve() {} disconnect() {}
+    observe(target: Element) { observed.push(target); } unobserve() {} disconnect() {}
   } as unknown as typeof ResizeObserver;
   try {
     const id = showImagery();
     const root = render(<div><ViewportHud /><SiteContextAttribution /><Toaster variant="absolute" /></div>);
     const credits = root.querySelector<HTMLElement>('[data-testid="site-context-attribution"]')!;
     const region = credits.closest<HTMLElement>('[data-hud-region]')!;
-    const reserved = () => document.documentElement.style.getPropertyValue('--viewport-credits-height');
+    const reserved = (edge = 'viewport') => document.documentElement.style.getPropertyValue(`--${edge}-credits-height`);
+    // 300 px of the window are below the viewport, as with a docked panel.
+    window.innerHeight = 1100;
     region.getBoundingClientRect = () => ({ bottom: 800 }) as DOMRect;
-    for (const [top, height] of [[737.5, '63px'], [640, '160px']] as const) {
+    for (const [top, height, windowHeight] of [[737.5, '63px', '363px'], [640, '160px', '460px']] as const) {
       credits.getBoundingClientRect = () => ({ top }) as DOMRect;
       act(() => reports.forEach(report => report()));
       assert.equal(reserved(), height);
+      assert.equal(reserved('window'), windowHeight);
     }
-    assert.match(root.querySelector('[data-toast-anchor]')!.className, /bottom-\[calc\(var\(--viewport-credits-height\)/);
+    assert.match(root.querySelector('[data-toast-anchor]')!.className, /bottom-\(--viewport-message-bottom\)/);
+    assert.deepEqual(observed.filter(target => target === credits || target === region || target === region.parentElement),
+      [credits, region, region.parentElement], 'each observed once, however often sizes are reported');
     hideImagery(id);
     assert.equal(reserved(), '');
+    assert.equal(reserved('window'), '');
   } finally {
     globalThis.ResizeObserver = original;
+    window.innerHeight = innerHeight;
   }
 });

@@ -37,23 +37,33 @@ export function siteContextAttributionTexts(
 const CC_BY_4 = 'CC BY 4.0';
 
 /**
- * Tell the viewport's messages how high the credits reach, so that they stay above them
- * (`Toaster`): the credits must be readable for as long as the data shows.
+ * Tell messages how high the credits reach, so that they stay above them: the credits must be
+ * readable for as long as the data shows. Measured from the viewport's bottom edge for `Toaster`,
+ * and from the window's for `ErrorReportHost`; a panel docked below the viewport is the difference.
  */
-function keepMessagesAbove(credits: HTMLElement): () => void {
+function keepMessagesAbove(credits: HTMLParagraphElement): () => void {
   const root = document.documentElement;
+  let region: HTMLElement | null = null;
   const update = () => {
-    const region = credits.closest('[data-hud-region]');
-    if (!region) return; // Not placed yet; its first size reports again.
-    observer.observe(region, { box: 'border-box' });
-    const height = region.getBoundingClientRect().bottom - credits.getBoundingClientRect().top;
-    root.style.setProperty('--viewport-credits-height', `${Math.ceil(height)}px`);
+    if (!region) {
+      region = credits.closest<HTMLElement>('[data-hud-region]');
+      if (!region) return; // Not placed yet; its first size reports again.
+      // Once only: observing again restarts the observation, which reports again.
+      observer.observe(region, { box: 'border-box' });
+      // The whole viewport: a docked panel moves the credits without resizing them.
+      if (region.parentElement) observer.observe(region.parentElement);
+    }
+    const { top } = credits.getBoundingClientRect();
+    const reach = (bottom: number) => `${Math.ceil(bottom - top)}px`;
+    root.style.setProperty('--viewport-credits-height', reach(region.getBoundingClientRect().bottom));
+    root.style.setProperty('--window-credits-height', reach(window.innerHeight));
   };
   const observer = new ResizeObserver(update);
   observer.observe(credits);
   return () => {
     observer.disconnect();
     root.style.removeProperty('--viewport-credits-height');
+    root.style.removeProperty('--window-credits-height');
   };
 }
 

@@ -386,6 +386,9 @@ fn chord_distance(p: &Point3<f64>, a: &Point3<f64>, b: &Point3<f64>) -> f64 {
     (p - (a + ab * s)).norm()
 }
 
+mod trimmed;
+pub(super) use trimmed::sample_bspline_trimmed;
+
 #[cfg(test)]
 #[path = "curves_tests.rs"]
 mod tests;

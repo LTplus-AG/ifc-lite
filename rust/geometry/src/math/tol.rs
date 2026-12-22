@@ -301,6 +301,11 @@ pub const ARC_COINCIDENT_REL: f64 = 1e-6;
 /// circle when the end points coincide). Unit: radians.
 pub const ARC_SWEEP_MIN: f64 = 1e-9;
 
+/// A turn stated against the walking direction is a whole one within this, two
+/// pi written to eight significant digits. Anything further off is the short
+/// arc across the zero angle. Unit: radians.
+pub(crate) const STATED_TURN_EPS: f64 = 1e-8;
+
 /// Turning angle of one segment of an advanced-face edge curve at `Medium`:
 /// 12 degrees, 30 segments per full circle (divided by the quality's density
 /// factor). Circle and ellipse edges are walked at this step; a B-spline edge

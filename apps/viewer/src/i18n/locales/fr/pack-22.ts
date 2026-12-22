@@ -42,6 +42,7 @@ export const pack22Fr = {
   'layersPanel.draft.publish': 'Publier',
   'layersPanel.draft.publishSessionEdits': 'Publier les modifications de la session',
   'layersPanel.draft.localRefNote': 'Fige les modifications en attente dans une couche adressée par contenu sur la référence locale « {ref} » et l’empile sur la composition.',
+  'layersPanel.draft.otherModels': 'Publier recharge la pile de couches et fermerait les autres modèles ouverts. Exportez les modifications à conserver dans ces modèles, puis fermez-les.',
   'layersPanel.draft.entityCountPhrase': { one: '{count} entité modifiée', many: '{count} d’entités modifiées', other: '{count} entités modifiées' },
   'layersPanel.draft.editCountPhrase': { one: '{count} modification', many: '{count} de modifications', other: '{count} modifications' },
   'layersPanel.draft.publishedPartialUnresolved': 'Publié sur « {ref} », hors {entityPhrase} (aucune identité stable). Les modifications en attente ont été conservées ; la couche n’a pas été empilée.',

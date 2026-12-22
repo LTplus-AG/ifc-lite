@@ -20,6 +20,7 @@ import { toast } from '@/components/ui/toast';
 import { DEFAULT_LOCAL_REF } from '@/lib/layers/browser-store';
 import { publishLocalLayerDraft } from '@/lib/layers/draft-workflow';
 import { pendingCompositionMutations } from '@/lib/layers/pending';
+import { publishClosesModels } from '@/lib/layers/publish-scope';
 import { Users } from 'lucide-react';
 
 const AUTHOR_STORAGE_KEY = 'ifc-lite:layer-author';
@@ -44,6 +45,7 @@ export function LayerDraftSection() {
   const collabSession = useViewerStore((s) => s.collabSession);
   const collabDraftBaseline = useViewerStore((s) => s.collabDraftBaseline);
   const collabPeers = useViewerStore((s) => s.collabPeers);
+  const closesModels = useViewerStore(publishClosesModels);
   const [intent, setIntent] = useState('');
   const [author, setAuthor] = useState(storedAuthor);
   const [busy, setBusy] = useState(false);
@@ -177,7 +179,7 @@ export function LayerDraftSection() {
               <Button
                 size="sm"
                 className="h-7 gap-1 px-2 text-2xs"
-                disabled={busy || intent.trim().length === 0}
+                disabled={busy || closesModels || intent.trim().length === 0}
                 onClick={() => void publish()}
               >
                 <UploadCloud className="size-3" aria-hidden />
@@ -185,6 +187,7 @@ export function LayerDraftSection() {
               </Button>
             )}
           </div>
+          {closesModels && <p role="status" className="text-2xs text-warn">{t('layersPanel.draft.otherModels')}</p>}
           {pendingCount > 0 && (
             <p className="text-2xs text-muted-foreground">
               {t('layersPanel.draft.localRefNote', { ref: DEFAULT_LOCAL_REF })}
@@ -196,7 +199,7 @@ export function LayerDraftSection() {
                 size="sm"
                 variant="outline"
                 className="h-7 gap-1 self-start px-2 text-2xs"
-                disabled={busy || intent.trim().length === 0}
+                disabled={busy || closesModels || intent.trim().length === 0}
                 onClick={() => void publishSession()}
               >
                 <Users className="size-3" aria-hidden />

@@ -45,6 +45,7 @@ export const pack25Ru = {
   "layersPanel.draft.publish": "Опубликовать",
   "layersPanel.draft.publishSessionEdits": "Опубликовать изменения сессии",
   "layersPanel.draft.localRefNote": "Фиксирует ожидающие правки как слой с адресацией по содержимому на локальной ссылке '{ref}' и добавляет его в стек композиции.",
+  "layersPanel.draft.otherModels": "Публикация перезагружает стек слоёв и закрыла бы остальные открытые модели. Экспортируйте изменения, которые нужно сохранить в них, затем закройте эти модели.",
   "layersPanel.draft.entityCountPhrase": {
     few: "{count} изменённых сущностей",
     many: "{count} изменённых сущностей",

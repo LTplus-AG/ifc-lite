@@ -27,6 +27,7 @@ import { getBrowserLayerStore, DEFAULT_LOCAL_REF } from '@/lib/layers/browser-st
 import { publishViewerDraft } from '@/lib/layers/publish';
 import { pendingCompositionMutations } from '@/lib/layers/pending';
 import { whileLayerPublishes } from '@/lib/layers/publish-lock';
+import { publishClosesModels } from '@/lib/layers/publish-scope';
 import { flowPublishEligibility, flowPublishIntent, writingNodes, FLOW_PUBLISH_AUTHOR_KIND, mutationsInRun, countPendingOutsideRun } from '@/lib/flow/publish-provenance';
 import { FLOW_BUTTON } from './flow-button';
 
@@ -54,6 +55,7 @@ export function FlowPublishButton({ registry, lastRun, lastError }: FlowPublishB
   const { addIfcxOverlays } = useIfc();
   const runWindow = useViewerStore((s) => s.flowLastRunWindow);
   const mutationVersion = useViewerStore((s) => s.mutationVersion);
+  const closesModels = useViewerStore(publishClosesModels);
   const [busy, setBusy] = useState(false);
 
   // Re-counted on every mutation, so an edit made after the run disables
@@ -68,8 +70,8 @@ export function FlowPublishButton({ registry, lastRun, lastError }: FlowPublishB
     // eslint-disable-next-line react-hooks/exhaustive-deps -- mutationVersion is the change signal for the store read above
   }, [runWindow, mutationVersion]);
   const eligibility = useMemo(
-    () => flowPublishEligibility(lastRun, lastError, pendingOutsideRun, pendingInRun, runWindow?.writingNodes?.length ?? 0),
-    [lastRun, lastError, pendingOutsideRun, pendingInRun, runWindow],
+    () => flowPublishEligibility(lastRun, lastError, pendingOutsideRun, pendingInRun, runWindow?.writingNodes?.length ?? 0, closesModels),
+    [lastRun, lastError, pendingOutsideRun, pendingInRun, runWindow, closesModels],
   );
   // Provenance comes from the graph AS RUN (`runWindow.doc`), never the working
   // copy: an edit after the run, such as a changed tracking key, must not be
@@ -86,8 +88,13 @@ export function FlowPublishButton({ registry, lastRun, lastError }: FlowPublishB
       const now = useViewerStore.getState();
       return countPendingOutsideRun([...now.undoStacks.values()].flat(), runWindow, now.georefMutations.size);
     };
+    /** Run again before the scene is replaced: a model may have been added while the layer was written. */
+    const refuseToCloseModels = () => {
+      if (publishClosesModels(useViewerStore.getState())) throw new Error(t('layersPanel.draft.otherModels'));
+    };
     try {
       const store = await getBrowserLayerStore();
+      refuseToCloseModels();
       // Re-checked AFTER the await: an edit made while the layer store opened
       // would otherwise be swept up by the clear below (#5380 review).
       if (outsideNow() > 0) {
@@ -120,7 +127,7 @@ export function FlowPublishButton({ registry, lastRun, lastError }: FlowPublishB
       // The edits are not cleared here, though a failure after the scene reset has dropped them.
       // Native edits wait while it runs: one made then would be in no layer and lost with the scene reset (#12340).
       const file = new File([json], fileName, { type: 'application/json' });
-      const load = await whileLayerPublishes(useViewerStore, () => addIfcxOverlays([file], { offerRetry: false }));
+      const load = await whileLayerPublishes(useViewerStore, () => addIfcxOverlays([file], { offerRetry: false, beforePrimaryReset: refuseToCloseModels }));
       if (load !== 'loaded') {
         toast.error(t('flowPanel.publish.notLoaded', { ref: DEFAULT_LOCAL_REF }));
         return;

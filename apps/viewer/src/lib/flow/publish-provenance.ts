@@ -21,7 +21,7 @@ export interface FlowPublishEligibility {
 
 /** Disabled before a successful run, or after a run that wrote nothing. */
 export function flowPublishEligibility(
-  lastRun: RunResult | null, lastError: string | null, pendingOutsideRun = 0, pendingInRun = 1, priorWriteCount = 0,
+  lastRun: RunResult | null, lastError: string | null, pendingOutsideRun = 0, pendingInRun = 1, priorWriteCount = 0, closesModels = false,
 ): FlowPublishEligibility {
   if (!lastRun) return { canPublish: false, reason: lastError ? 'flowPanel.publish.reason.failed' : 'flowPanel.publish.reason.noRun' };
   if (!lastRun.ok) return { canPublish: false, reason: 'flowPanel.publish.reason.failed' };
@@ -31,6 +31,7 @@ export function flowPublishEligibility(
   // published (the publish clears them) or undone. Publishing again would
   // send an empty layer (#5380 review).
   if (pendingInRun === 0) return { canPublish: false, reason: 'flowPanel.publish.reason.nothingPending' };
+  if (closesModels) return { canPublish: false, reason: 'layersPanel.draft.otherModels' };
   // Publishing moves the run's edits into a layer and then clears the pending
   // set. Removing only the run's edits from a shared overlay is not possible
   // in general — a manual edit can touch the very property the run wrote — so

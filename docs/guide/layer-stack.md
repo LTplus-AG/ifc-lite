@@ -28,6 +28,7 @@ Edit properties of the composed model as usual (see [Mutations](./mutations.md))
 
 - The edits become a new content-addressed layer on the browser's local ref `local`, and the layer is stacked on top.
 - Edits to entities without a stable identity, or with no layer representation, stay out of the layer. The layer is still published to `local`, but it is not stacked, and the pending edits are kept.
+- With other models open, **Publish** is disabled: stacking the layer loads the composition again as the only model, which would close the others. Export the changes to keep in them, close them, and publish then. The draft stays as it is.
 - In a live collaboration session, **Publish session edits** freezes the session's edits since joining (or since the last publish). When other peers have been in the session since then, the author kind is **Hybrid**.
 
 Published layers and refs are stored in the browser's IndexedDB, so they survive a reload. Without IndexedDB they last only for the session.

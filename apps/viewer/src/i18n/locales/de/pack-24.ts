@@ -38,6 +38,7 @@ export const pack24De = {
   'layersPanel.draft.publish': 'Veröffentlichen',
   'layersPanel.draft.publishSessionEdits': 'Sitzungsbearbeitungen veröffentlichen',
   'layersPanel.draft.localRefNote': 'Friert die ausstehenden Bearbeitungen als inhaltsadressierte Ebene auf der lokalen Ref „{ref}“ ein und legt sie auf die Zusammensetzung.',
+  'layersPanel.draft.otherModels': 'Veröffentlichen lädt den Ebenenstapel neu und würde die anderen offenen Modelle schließen. Änderungen, die dort erhalten bleiben sollen, zuerst exportieren und diese Modelle dann schließen.',
   'layersPanel.draft.entityCountPhrase': { one: '{count} bearbeitete Entität', other: '{count} bearbeitete Entitäten' },
   'layersPanel.draft.editCountPhrase': { one: '{count} Bearbeitung', other: '{count} Bearbeitungen' },
   'layersPanel.draft.publishedPartialUnresolved': 'Auf „{ref}“ veröffentlicht, aber wegen fehlender stabiler Identität blieb Folgendes außen vor: {entityPhrase}. Ausstehende Bearbeitungen wurden behalten; die Ebene wurde nicht gestapelt.',

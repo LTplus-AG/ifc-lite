@@ -43,6 +43,7 @@ export const pack27It = {
   'layersPanel.draft.publish': 'Pubblica',
   'layersPanel.draft.publishSessionEdits': 'Pubblica le modifiche della sessione',
   'layersPanel.draft.localRefNote': 'Congela le modifiche in sospeso come layer indirizzato per contenuto sul ref locale «{ref}» e lo impila sulla composizione.',
+  'layersPanel.draft.otherModels': 'La pubblicazione ricarica lo stack di layer e chiuderebbe gli altri modelli aperti. Esporta le modifiche da conservare in quei modelli, poi chiudili.',
   'layersPanel.draft.entityCountPhrase': {
     one: '{count} entità modificata',
     many: '{count} entità modificate',

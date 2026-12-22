@@ -453,7 +453,9 @@ fn issue_5684_mixed_item_rtc_frames_merge_after_placement() {
 
 #[test]
 fn shared_brep_cache_preserves_the_local_frame_policy_10835() {
-    let points = MEMBER_POINTS.map(|p| [p[0] + 10000.0, p[1], p[2]]);
+    // Between 1 km and 10 km out. Farther out both policies take the item's own
+    // anchor, and their meshes no longer differ.
+    let points = MEMBER_POINTS.map(|p| [p[0] + 5000.0, p[1], p[2]]);
     let source = fixture(Shape::Brep, &points, MEMBER_FACES, [0.0; 3], false);
     let cache = GeometryRouter::new_dedup_cache();
     let signatures = GeometryRouter::new_brep_signature_cache();

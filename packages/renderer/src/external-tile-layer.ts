@@ -174,7 +174,7 @@ export function computeNativeTransparentSplitDepth(
   return count > 0 ? (minZ + maxZ) * 0.5 : undefined;
 }
 
-/** Shared `Renderer.render()` bridge keeping `renderer.ts` under its module-size budget. */
+/** Encodes the external layer for one frame of `Renderer.renderFrame`. */
 export function encodeExternalTileLayer(
   layer: ExternalTileLayer, device: GPUDevice, encoder: GPUCommandEncoder,
   colorView: GPUTextureView, resolveTarget: GPUTextureView | undefined,

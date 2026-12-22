@@ -126,6 +126,41 @@ interface BimFileAttachment {
   hasTextContent: boolean;
 }
 
+// ── STEP export options ───────────────────────────────────────────────
+//
+// Extracted by the generator from the sources below — these declarations are
+// the engine's own text, not a copy maintained in the generator:
+//   packages/data/src/file-schema-identifier.ts
+//   packages/sdk/src/namespaces/export.ts
+
+declare namespace BimExport {
+  export interface ExportStepOptions {
+    schema?: StepTargetIdentifier;
+    filename?: string;
+    includeMutations?: boolean;
+    visibleOnly?: boolean;
+  }
+
+  /** Common literal targets or a normalized identifier returned by validateStepTargetSchema. */
+  export type StepTargetIdentifier<Family extends StepTargetSchemaFamily = StepTargetSchemaFamily> =
+    Family extends 'IFC5'
+      ? 'IFC5'
+      : ValidatedStepIdentifier<Family> | `${Family extends 'IFC4' ? 'IFC4' | 'IFC4X1' | 'IFC4X2' : Family}${StepRevisionSuffix}`;
+
+  /** Canonical STEP export target schema family. */
+  export type StepTargetSchemaFamily = 'IFC2X3' | 'IFC4' | 'IFC4X3' | 'IFC5';
+
+  type ValidatedStepIdentifier<Family extends StepTargetSchemaFamily> = string & {
+    readonly __validatedStepFamily: Family;
+  };
+
+  type StepRevisionSuffix = '' | `_${StepRevision}` | `_${StepRevision}${StepDigit}` | `_${StepRevision}_${StepRevision}`;
+
+  type StepRevision = `${'ADD' | 'TC' | 'RC'}${StepDigit}`;
+
+  type StepDigit = '0' | '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9';
+}
+
 // ── Script result surface types ───────────────────────────────────────
 //
 // Extracted by the generator from the sources below — these declarations are
@@ -2506,7 +2541,7 @@ declare const bim: {
     /** Export entities to JSON array */
     json(entities: BimEntity[], columns: string[]): Record<string, unknown>[];
     /** Export entities to IFC STEP text. Omit `entities` for the whole model; an empty list is a filter that matched nothing and is refused. Pass filename to auto-download a valid .ifc file */
-    ifc(entities?: BimEntity[], options?: { schema?: "IFC2X3" | "IFC4" | "IFC4X3"; filename?: string; includeMutations?: boolean; visibleOnly?: boolean }): string | Uint8Array;
+    ifc(entities?: BimEntity[], options?: BimExport.ExportStepOptions): string | Uint8Array;
     /** Trigger a browser file download with the given content. mimeType defaults to text/plain. */
     download(content: string, filename: string, mimeType?: string): void;
   };

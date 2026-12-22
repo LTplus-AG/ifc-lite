@@ -1,6 +1,7 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+import { releaseContextBudgetsAfterRendererDestroyed } from '@/lib/site-context/context-budget-session';
 
 /**
  * 3D viewport component
@@ -275,7 +276,9 @@ export function Viewport({
     return () => {
       aborted = true;
       unregisterAgentViewport();
+      // eslint-disable-next-line react-hooks/exhaustive-deps -- The frame to cancel is the latest one, not the one at setup.
       if (refs.animationFrameRef.current !== null) {
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- As above: the latest frame.
         cancelAnimationFrame(refs.animationFrameRef.current);
       }
       if (resizeObserver) {
@@ -284,12 +287,14 @@ export function Viewport({
       unsubscribeViewportHealth?.();
       setIsInitialized(false);
       rendererRef.current = null;
+      const disposedScene = renderer.getScene();
       renderer.destroy();
+      releaseContextBudgetsAfterRendererDestroyed(disposedScene, new Set(useViewerStore.getState().models.keys()));
       forgetAppliedRenderPaths();
       clearGlobalRefs();
       clearViewportDebugHooks();
     };
-    // Note: selectedEntityId is intentionally NOT in dependencies
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- One renderer per canvas: a re-run destroys it and drops the model. The callbacks read refs.
   }, [setSelectedEntityId]);
 
   useViewportRuntimeHooks({

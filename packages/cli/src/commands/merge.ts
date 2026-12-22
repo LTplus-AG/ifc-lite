@@ -16,6 +16,7 @@ import { guardOutputs } from '../same-file.js';
 import { writeFile } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { loadIfcFile } from '../loader.js';
+import { validateStepTargetSchema, type ResolvedStepTargetSchema } from '@ifc-lite/data';
 import { getFlag, hasFlag, fatal, printJson } from '../output.js';
 
 const UNIT_RECONCILIATION_MODES = ['auto', 'normalize', 'assume-shared'] as const;
@@ -27,8 +28,6 @@ type RootContainerMode = typeof ROOT_CONTAINER_MODES[number];
 const STOREY_MODES = ['by-name', 'by-elevation', 'by-name-then-elevation'] as const;
 type StoreyMode = typeof STOREY_MODES[number];
 
-const MERGE_SCHEMAS = ['IFC2X3', 'IFC4', 'IFC4X3', 'IFC5'] as const;
-const isMergeSchema = (v: string): v is (typeof MERGE_SCHEMAS)[number] => (MERGE_SCHEMAS as readonly string[]).includes(v);
 /** The schemas the conversion pre-check previews; as in MCP model_merge, IFC5 is not previewed. */
 const previewed = (v: string | undefined): v is 'IFC2X3' | 'IFC4' | 'IFC4X3' => v === 'IFC2X3' || v === 'IFC4' || v === 'IFC4X3';
 
@@ -37,14 +36,22 @@ export async function mergeCommand(args: string[]): Promise<void> {
   if (!outPath) fatal('--out is required: ifc-lite merge <file1.ifc> <file2.ifc> --out merged.ifc');
 
   // Read as convert reads it, so a lowercase value is neither passed on nor let past the pre-check (#12710).
-  if (hasFlag(args, '--schema') && getFlag(args, '--schema') === undefined) {
-    fatal(`--schema requires a value: one of ${MERGE_SCHEMAS.join(', ')}`);
+  const rawSchema = getFlag(args, '--schema');
+  if (hasFlag(args, '--schema') && rawSchema === undefined) {
+    fatal('--schema requires a value: one of IFC2X3, IFC4, IFC4X3, IFC5');
   }
-  const schema = getFlag(args, '--schema')?.toUpperCase();
-  if (schema !== undefined && !isMergeSchema(schema)) fatal(`--schema must be one of: ${MERGE_SCHEMAS.join(', ')}`);
+  let resolvedSchema: ResolvedStepTargetSchema | undefined;
+  if (rawSchema !== undefined) {
+    try {
+      resolvedSchema = validateStepTargetSchema(rawSchema);
+    } catch {
+      fatal('--schema must be one of: IFC2X3, IFC4, IFC4X3, IFC5 (or a standard _ADD/_TC/_RC revision such as IFC4X3_ADD2)');
+    }
+  }
+  const schema = resolvedSchema?.family;
   const jsonOutput = hasFlag(args, '--json');
 
-  // How to reconcile models whose length unit differs from the first file's.
+  // How to reconcile models whose project units differ from the first file's.
   // 'auto' (default) federates them as separate projects; 'normalize' rescales
   // them into the first file's unit for one single-unit project; 'assume-shared'
   // forces one project without rescaling.
@@ -128,7 +135,7 @@ export async function mergeCommand(args: string[]): Promise<void> {
 
   const exporter = new MergedExporter(models);
   const result = exporter.export({
-    schema: target,
+    schema: resolvedSchema?.normalized ?? target,
     unitReconciliation,
     mergeSites: mergeSitesFlag,
     mergeBuildings: mergeBuildingsFlag,

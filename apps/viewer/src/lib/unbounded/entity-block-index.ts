@@ -80,6 +80,8 @@ export class EntityBlockIndex {
 
   get blockCount(): number { return this.len; }
   get isDisjoint(): boolean { return this.disjoint; }
+  /** Highest express id in a finalized index; 0 when it holds no block. */
+  get maxId(): number { return this.prefixMaxIds[this.len - 1] ?? 0; }
 
   appendBatch(
     minIds: Uint32Array,

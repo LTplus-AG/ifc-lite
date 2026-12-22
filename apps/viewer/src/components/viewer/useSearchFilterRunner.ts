@@ -39,7 +39,7 @@ export function useSearchFilterRunner({
   noRulesErrorMessage,
 }: UseSearchFilterRunnerParams) {
   const runController = useRef<AbortController | null>(null);
-  const willAutoRun = autoRunPending && filterRuleCount > 0 && !searchFilterRunning;
+  const willAutoRun = autoRunPending && filterRuleCount > 0;
   const [progress, setProgress] = useState<{ scanned: number; total: number } | null>(
     () => (willAutoRun ? { scanned: 0, total: 0 } : null),
   );
@@ -95,8 +95,10 @@ export function useSearchFilterRunner({
     if (!autoRunPending) return;
     setAutoRunPending(false);
     if (totalRuleCount(searchFilter.groups) === 0) {
+      runController.current?.abort();
       setSearchFilterResult(null);
-    } else if (!searchFilterRunning) {
+    } else {
+      // A handoff replaces the running filter; its rows would belong to the old rules.
       runController.current?.abort();
       const controller = new AbortController();
       runController.current = controller;
@@ -110,7 +112,6 @@ export function useSearchFilterRunner({
     autoRunPending,
     handleFilterSettled,
     searchFilter,
-    searchFilterRunning,
     searchQuery,
     setAutoRunPending,
     setSearchFilterResult,

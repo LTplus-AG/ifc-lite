@@ -19,11 +19,35 @@
 
 /// The `FILE_SCHEMA` identifier to write for a schema family label.
 pub(crate) fn file_schema_identifier(schema: &str) -> &str {
-    if schema == "IFC4X3" {
+    if schema.eq_ignore_ascii_case("IFC4X3") {
         "IFC4X3_ADD2"
     } else {
         schema
     }
+}
+
+/// Validate and normalize an optional explicit STEP target schema.
+///
+/// `None` preserves implicit re-export semantics (keep the source file's own
+/// `FILE_SCHEMA`). `Some(target)` must name a supported STEP `FILE_SCHEMA`
+/// family or standard revision recognized by [`ifc_lite_core::SchemaFamily::of_file_schema`]
+/// (`IFC2X3`, `IFC4`, `IFC4X1`, `IFC4X2`, `IFC4X3`, standard `_ADD`/`_TC`/`_RC`
+/// revisions such as `IFC4X3_ADD2`, or `IFC5`). Unsupported explicit targets
+/// fail closed with [`std::io::ErrorKind::InvalidInput`] before any output is
+/// written instead of falling back to `IFC4` or leaking into `FILE_SCHEMA`.
+pub(crate) fn validate_target_schema(target: Option<&str>) -> std::io::Result<Option<String>> {
+    let Some(target) = target else {
+        return Ok(None);
+    };
+    if ifc_lite_core::SchemaFamily::of_file_schema(target).is_none() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!(
+                "unsupported target schema {target:?}: expected IFC2X3, IFC4, IFC4X3 (or IFC4X3_ADD2), or IFC5 (standard _ADD/_TC/_RC revisions accepted)"
+            ),
+        ));
+    }
+    Ok(Some(target.trim().to_ascii_uppercase()))
 }
 
 /// The `FILE_SCHEMA` token a STEP writer declares: the source's own first

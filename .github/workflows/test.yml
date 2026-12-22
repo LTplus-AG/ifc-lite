@@ -3067,6 +3067,10 @@ jobs:
         if: steps.scope.outputs.eligible == 'true'
         env:
           IFC_LITE_REQUIRE_FIXTURES: "1"
+          # The fast-lane build uses the prebuilt engine and has no wasm-pack,
+          # so tiles3d ships no context WASM. The CLI tests that need it may
+          # skip here only; `node-tests` runs them in every merge batch.
+          IFC_LITE_ALLOW_MISSING_CONTEXT_WASM: "1"
         run: node scripts/ci-node-test-shards.mjs --shadow-run
       - name: Upload Turbo test timings
         if: always() && steps.scope.outputs.eligible == 'true' && hashFiles('.turbo/runs/*.json') != ''

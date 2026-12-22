@@ -102,6 +102,12 @@ fn issue_6692_rigid_root_refuses_invalid_ownership_and_reports_without_partial_p
         assert!(plan.replacements.is_empty());
         assert!(plan.new_entities.is_empty());
     }
+    // The same rule, and so the same reason, as on the scaled path (#14203).
+    super::tests::refused(
+        &source,
+        &source.replace("#30,#45", "$,#45"),
+        "represented product #50 has no ObjectPlacement",
+    );
 }
 
 #[test]

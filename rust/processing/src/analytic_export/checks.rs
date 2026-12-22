@@ -4,7 +4,7 @@
 
 //! Source-path geometry checks. These are not fabrication-code checks.
 
-use super::SweptDiskOccurrence;
+use super::{DirectrixMetrics, SweptDiskOccurrence};
 use ifc_lite_geometry::analytic::{AnalyticCurveSegment, AnalyticStatus};
 use serde::Serialize;
 
@@ -113,6 +113,24 @@ pub fn check_swept_disk(
     occurrence: &SweptDiskOccurrence,
     options: &SweptDiskCheckOptions,
 ) -> Result<SweptDiskCheckReport, SweptDiskCheckError> {
+    check_with(occurrence, options, None)
+}
+
+/// [`check_swept_disk`] for a caller that already holds this occurrence's
+/// [`SweptDiskOccurrence::directrix_metrics`]; validation order is unchanged.
+pub(super) fn check_swept_disk_measured(
+    occurrence: &SweptDiskOccurrence,
+    options: &SweptDiskCheckOptions,
+    metrics: &DirectrixMetrics,
+) -> Result<SweptDiskCheckReport, SweptDiskCheckError> {
+    check_with(occurrence, options, Some(metrics))
+}
+
+fn check_with(
+    occurrence: &SweptDiskOccurrence,
+    options: &SweptDiskCheckOptions,
+    measured: Option<&DirectrixMetrics>,
+) -> Result<SweptDiskCheckReport, SweptDiskCheckError> {
     options.validate()?;
     let mut report = SweptDiskCheckReport {
         source_modified: occurrence.source_modified,
@@ -127,9 +145,19 @@ pub fn check_swept_disk(
         report.skipped_reason = Some("directrix has no segments".into());
         return Ok(report);
     }
-    let Some(metrics) = occurrence.directrix_metrics() else {
-        report.skipped_reason = Some("directrix measurements are unavailable".into());
-        return Ok(report);
+    let computed;
+    let metrics = match measured {
+        Some(metrics) => metrics,
+        None => match occurrence.directrix_metrics() {
+            Some(metrics) => {
+                computed = metrics;
+                &computed
+            }
+            None => {
+                report.skipped_reason = Some("directrix measurements are unavailable".into());
+                return Ok(report);
+            }
+        },
     };
     if !occurrence.radius.is_finite() || occurrence.radius <= 0.0 {
         report.skipped_reason = Some("world disk radius is invalid".into());

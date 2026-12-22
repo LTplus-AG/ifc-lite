@@ -10,6 +10,7 @@ import {
   type MaterialAssignment,
   type PropertyValue,
 } from './schema.js';
+import { noteChild } from './child-history.js';
 import { assertStructuredName, getEntity } from './entity-core.js';
 
 /* ------------------------------------------------------------------ */
@@ -51,16 +52,35 @@ export function setChild(doc: Y.Doc, path: string, role: string, childPath: stri
   if (!entity) throw new Error(`@ifc-lite/collab: entity "${path}" not found`);
   const children = entity.get(ENTITY_KEY.CHILDREN) as Y.Map<string> | undefined;
   if (!children) throw new Error(`@ifc-lite/collab: entity "${path}" missing children map`);
-  children.set(role, childPath);
+  const previous = children.get(role);
+  doc.transact(() => {
+    if (previous !== childPath) {
+      if (previous !== undefined) noteChild(doc, path, role, previous, false);
+      // Another peer may set the same role now: then this child was displaced.
+      noteChild(doc, path, role, childPath, false);
+    }
+    children.set(role, childPath);
+  });
 }
 
+/**
+ * Take the child under `role` away, like an IFCX `null` edge: unless something
+ * else holds the child, it leaves the model with its subtree, though not the
+ * document. A role without a child here is noted as well, since the entity may
+ * inherit one under it. Returns whether there was a child to remove.
+ */
 export function removeChild(doc: Y.Doc, path: string, role: string): boolean {
   const entity = getEntity(doc, path);
-  if (!entity) return false;
-  const children = entity.get(ENTITY_KEY.CHILDREN) as Y.Map<string> | undefined;
-  if (!children || !children.has(role)) return false;
-  children.delete(role);
-  return true;
+  const children = entity?.get(ENTITY_KEY.CHILDREN) as Y.Map<string> | undefined;
+  if (!children) return false;
+  const previous = children.get(role);
+  doc.transact(() => {
+    noteChild(doc, path, role, null, true);
+    if (previous === undefined) return;
+    noteChild(doc, path, role, previous, true);
+    children.delete(role);
+  });
+  return previous !== undefined;
 }
 
 /** Set or update a `role → inherited path` entry on an entity. */

@@ -166,7 +166,7 @@ export function CommandPalette({ open, onOpenChange, surfaceContext, initialQuer
   // Cesium only has something to show once a model carries georeferencing.
   const cesiumAvailable = useViewerStore((s) => s.cesiumAvailable);
 
-  const { t, locale, revision } = useTranslation();
+  const { t, revision } = useTranslation();
   const { runExport, dialog: exportDialog, extensionExporters } = useExportRunner();
 
   // ── Command definitions ── (data table: `commandPaletteCommands.ts`)
@@ -193,14 +193,14 @@ export function CommandPalette({ open, onOpenChange, surfaceContext, initialQuer
     activateBottomPanel,
     runExport,
     extensionExporters,
-  }), ...dockDestinations.commands], [open, agentActive, dockDestinations.commands, execute, recentFiles, extensionCommands, extensionHost, currentExtensionHost, canEditInSession, cesiumAvailable, runExport, extensionExporters, prerequisites, copyClipboard, renderStatus, fileHost, gpuStatus, errorReportDestination, retainedReportHost, splitWidth, placementGeoref, surfaceContext, toolHosts, inlineSearchHost, locale, revision]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- the availability checks read these hosts, stores and the catalogue live, so each one marks a possible change
+  }), ...dockDestinations.commands], [open, agentActive, dockDestinations.commands, execute, recentFiles, extensionCommands, extensionHost, currentExtensionHost, canEditInSession, cesiumAvailable, runExport, extensionExporters, prerequisites, copyClipboard, renderStatus, fileHost, gpuStatus, errorReportDestination, retainedReportHost, splitWidth, placementGeoref, surfaceContext, toolHosts, inlineSearchHost, revision]);
   useLayoutEffect(() => {
     if (!agentActive) return;
     return registerAgentCommandHost(() => commands);
   }, [agentActive, commands]);
   // ── Search: score, filter, sort ──
-  // When searching, results are FLAT sorted by relevance — no category grouping.
-  // When browsing (no query), results are grouped by category.
+  // Searching gives one flat list by relevance; browsing (no query) groups by category.
   const { grouped, flatItems } = useMemo(() => {
     if (!query.trim()) return browseCommands(commands, recentIds);
     const groups: { category: string; items: FlatItem[] }[] = [];

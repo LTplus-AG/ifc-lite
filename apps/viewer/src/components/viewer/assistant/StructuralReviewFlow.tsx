@@ -29,6 +29,7 @@ export function useStructuralReview<R extends { validate(): void }>(label: strin
       if (base.owner.current.mounted) { setWrites('failed'); base.refuse(error); }
     });
   };
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- the write path loads once per card; retrying is the Prepare button
   useEffect(fetchWrites, []);
   const loadWrites = () => { setWrites('loading'); fetchWrites(); };
   const prepare = (build: () => R) => {

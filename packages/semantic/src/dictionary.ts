@@ -16,14 +16,18 @@ export function profileToDictionary(profile = DEFAULT_PROFILE, unsupported?: unk
     classes: Object.entries(profile.types).map(([name, definition]) => ({ name, definition: structuredClone(definition) })),
     ...(unsupported ? { unsupported: structuredClone(unsupported) } : {}) };
 }
-export function dictionaryToProfile(value: unknown): DictionaryImport {
+/** The envelope and its terms; `assertProfile` checks each term's definition once the profile is built. */
+function assertDictionary(value: unknown): asserts value is SemanticDictionary {
   if (!isObject(value) || typeof value.id !== 'string' || typeof value.version !== 'string' || typeof value.vocabulary !== 'string'
     || !Array.isArray(value.properties) || !Array.isArray(value.classes) || value.unsupported !== undefined && !Array.isArray(value.unsupported)) throw new Error('Expected a neutral semantic dictionary envelope');
   if (value.properties.length > 500 || value.classes.length > 100) throw new Error('Dictionary exceeds the supported profile limits');
   if (Object.keys(value).some(key => !['id', 'version', 'vocabulary', 'properties', 'classes', 'unsupported'].includes(key))) throw new Error('Unsupported neutral dictionary member');
   for (const term of [...value.properties, ...value.classes]) if (!isObject(term) || typeof term.name !== 'string' || !isObject(term.definition)
     || Object.keys(term).some(key => !['name', 'definition'].includes(key))) throw new Error('Invalid neutral dictionary term');
-  const dictionary = value as unknown as SemanticDictionary;
+}
+export function dictionaryToProfile(value: unknown): DictionaryImport {
+  assertDictionary(value);
+  const dictionary = value;
   const unique = (names: string[]) => new Set(names).size === names.length;
   if (!unique(dictionary.properties.map(term => term.name)) || !unique(dictionary.classes.map(term => term.name))) throw new Error('Duplicate dictionary term name');
   const profile: ProfileDefinition = { id: dictionary.id, version: dictionary.version, vocabulary: dictionary.vocabulary,

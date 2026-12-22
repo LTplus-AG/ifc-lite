@@ -8,7 +8,7 @@
  * own footprint (to find the subject building).
  */
 
-import type { MapPoint } from './types.js';
+import type { MapPoint, SiteContextFeature } from './types.js';
 
 /**
  * Least overlap for a footprint match: the intersection must cover at least
@@ -164,4 +164,46 @@ export function matchFootprint(rings: MapPoint[][], candidates: FootprintCandida
   }
   if (best) best.alsoAbove = above - 1;
   return { best, bestOverlap };
+}
+
+/** Classify ownership candidates for a rectangular project envelope. A candidate must
+ * cover most of both envelopes so a wall or a small annex cannot hide a whole building. */
+export function matchContextSubject(
+  ring: readonly MapPoint[],
+  features: readonly SiteContextFeature[],
+): { index: number; overlap: number }[] {
+  const origin = ring[0];
+  if (ring.length !== 4 || !origin) return [];
+  const local = ring.map(point => ({ x: point.x - origin.x, y: point.y - origin.y }));
+  const area = Math.abs(ringArea(local));
+  if (!Number.isFinite(area) || area <= 0) return [];
+  const bounds = {
+    minX: Math.min(...local.map(point => point.x)), maxX: Math.max(...local.map(point => point.x)),
+    minY: Math.min(...local.map(point => point.y)), maxY: Math.max(...local.map(point => point.y)),
+  };
+  const matches: { index: number; overlap: number }[] = [];
+  for (const [index, feature] of features.entries()) {
+    if (!feature.mesh?.indices.length) continue;
+    const { positions } = feature.mesh;
+    const dx = feature.origin[0] - origin.x;
+    const dy = feature.origin[1] - origin.y;
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (let i = 0; i < positions.length; i += 3) {
+      minX = Math.min(minX, positions[i] + dx);
+      maxX = Math.max(maxX, positions[i] + dx);
+      minY = Math.min(minY, positions[i + 1] + dy);
+      maxY = Math.max(maxY, positions[i + 1] + dy);
+    }
+    if (maxX < bounds.minX || minX > bounds.maxX || maxY < bounds.minY || minY > bounds.maxY) continue;
+    const vertices = new Float64Array(positions.length);
+    for (let i = 0; i < positions.length; i += 3) {
+      vertices[i] = positions[i] + dx;
+      vertices[i + 1] = positions[i + 1] + dy;
+      vertices[i + 2] = positions[i + 2];
+    }
+    const hull = baseFootprint(vertices);
+    const overlap = overlapArea(local, hull) / Math.max(area, Math.abs(ringArea(hull)));
+    if (overlap >= 0.8) matches.push({ index, overlap });
+  }
+  return matches;
 }

@@ -37,10 +37,12 @@ export interface Material {
   metallic: number;
   roughness: number;
   transparency?: number;
+  /** Opt-in smooth interpolated vertex normals instead of flat derivative normals (e.g. terrain). */
+  smoothNormals?: boolean;
 }
 
-/** IFC-authored metallic/roughness (#5582); an absent field keeps the renderer's default. */
-export type MeshFinish = Partial<Pick<Material, 'metallic' | 'roughness'>>;
+/** IFC-authored metallic/roughness (#5582) plus opt-in smooth shading; absent fields keep defaults. */
+export type MeshFinish = Partial<Pick<Material, 'metallic' | 'roughness' | 'smoothNormals'>>;
 
 export interface Mesh {
   expressId: number;

@@ -218,7 +218,7 @@ export function BCFServerDialog({ open, onOpenChange }: BCFServerDialogProps) {
         if (isCurrent()) setProgress(null);
       }
     });
-  }, [runPull, projects, selectedProjectId, replaceCount, setBcfProject, setBcfError, onOpenChange]);
+  }, [runPull, projects, selectedProjectId, replaceCount, setBcfProject, setBcfError, onOpenChange, t]);
 
   useEffect(() => () => {
     sessionGenerationRef.current += 1;

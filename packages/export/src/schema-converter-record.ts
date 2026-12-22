@@ -14,6 +14,7 @@ import { deterministicGlobalId, getSchemaRegistryForVersion } from '@ifc-lite/pa
 import { missingTypeRoute, resolveUnrepresentedEntity } from './schema-untranslatable.js';
 import {
   BY_NAME_ATTR_REMAP_TYPES,
+  isFacilityTarget,
   isGridPlacementInSourceLayout,
   remapRenamedAttributesByName,
 } from './schema-converter-attr-remap.js';
@@ -171,9 +172,9 @@ export function convertRecord(
         finalAttrs = `${finalAttrs}${paddedSlots(toSchema, newType, currentCount, tgtAttrs.length)}`;
       }
     } else if (isGridPlacementInSourceLayout(entityType, args.length, tgtAttrs.length) || (entityType !== newType
-      && (newType === 'IFCBUILDINGSTOREY' || BY_NAME_ATTR_REMAP_TYPES.has(entityType) || (toSchema === 'IFC2X3' && mepIfc2x3Types().has(entityType))))) {
+      && (isFacilityTarget(newType) || BY_NAME_ATTR_REMAP_TYPES.has(entityType) || (toSchema === 'IFC2X3' && mepIfc2x3Types().has(entityType))))) {
       // MEP controls need ControlElementId, never the source PredefinedType (#8019).
-      if (newType === 'IFCBUILDINGSTOREY') diagnostics?.forms.omitStoreyAttributes(entityType, args, srcAttrs, tgtAttrs);
+      if (isFacilityTarget(newType)) diagnostics?.forms.omitFacilityAttributes(entityType, args, srcAttrs, tgtAttrs);
       const remapped = remapRenamedAttributesByName(finalAttrs, srcAttrs, tgtAttrs, maxReferenceId);
       if (remapped === null) throw new Error('Schema conversion refused an invalid STEP argument list.');
       finalAttrs = remapped;

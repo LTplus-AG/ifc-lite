@@ -69,8 +69,20 @@ fn oblique_pair(
     aperture_hi: f64,
     wider_ccw: bool,
 ) -> (PrismFrame, Vec<PTri>) {
-    let (s, c) = 23.0_f64.to_radians().sin_cos();
-    let w = 2.411;
+    oblique_pair_at(23.0, 2.411, end, finish, aperture_hi, wider_ccw)
+}
+
+/// [`oblique_pair`] in a wall turned `degrees` about +Z, with the cap at
+/// depth `w`.
+fn oblique_pair_at(
+    degrees: f64,
+    w: f64,
+    end: usize,
+    finish: (f64, f64),
+    aperture_hi: f64,
+    wider_ccw: bool,
+) -> (PrismFrame, Vec<PTri>) {
+    let (s, c) = degrees.to_radians().sin_cos();
     let planes = if end == 0 { vec![w, w + 0.012] } else { vec![w - 0.012, w] };
     let (lo, hi) = ([1.0, 1.0], [aperture_hi, 2.0]);
     let pf = PrismFrame {
@@ -151,4 +163,40 @@ fn oblique_paired_cap_tries_both_mutually_contained_faces_11351() {
             );
         }
     }
+}
+
+#[test]
+fn oblique_paired_cap_deferral_ignores_source_winding_across_frames_11351() {
+    // Generated sweep: wall angle, cap depth, how far the finish reaches into
+    // the aperture, and how wide the aperture is. Reversing both source
+    // shells swaps the signed-area groups but moves no face, so the deferral
+    // must come out the same for either winding at every case. The 23° /
+    // 2.411 m case of #11351 is in the sweep, so the sweep cannot pass by
+    // never deferring.
+    let mut deferred = 0;
+    let mut cases = 0;
+    for degrees in [7.0, 23.0, 41.0, 58.0, 76.0] {
+        for w in [0.3, 2.411, 17.5] {
+            for reach in [1.25, 1.5, 1.9] {
+                for aperture_hi in [2.0, 3.2] {
+                    for end in [0, 1] {
+                        let [ccw, cw] = [true, false].map(|wider_ccw| {
+                            let (pf, tris) =
+                                oblique_pair_at(degrees, w, end, (0.0, reach), aperture_hi, wider_ccw);
+                            has_oblique_paired_cap(&pf, &tris)
+                        });
+                        assert_eq!(
+                            ccw, cw,
+                            "{degrees}° w={w} reach={reach} aperture_hi={aperture_hi} end={end}",
+                        );
+                        cases += 1;
+                        deferred += usize::from(ccw);
+                    }
+                }
+            }
+        }
+    }
+    let (pf, tris) = oblique_pair_at(23.0, 2.411, 0, (0.0, 1.5), 2.0, false);
+    assert!(has_oblique_paired_cap(&pf, &tris), "the #11351 case must defer");
+    assert!(deferred > 0, "no case of {cases} deferred");
 }

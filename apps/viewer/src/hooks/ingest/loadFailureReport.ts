@@ -77,12 +77,13 @@ export async function settleKernelRefusal(
  * Call as the load starts: shards are counted from then, since a model id can
  * be reused and the shard registry remembers every id that ever had shards.
  */
-export function failedPlaceholderDiscard(modelId: string): (file: File | undefined) => void {
+export function failedPlaceholderDiscard(modelId: string): (file: File | undefined, placeholderFile?: File) => void {
   const shardsAtStart = instancedShardRevision(modelId);
-  return (file) => {
+  return (file, placeholderFile = file) => {
     const state = useViewerStore.getState();
     const model = state.models.get(modelId);
-    if (!file || !model || (model.sourceFile ?? file) !== file || model.loadState !== 'error') return;
+    const ownsRow = model !== undefined && (placeholderFile !== file ? model.sourceFile === placeholderFile : (model.sourceFile ?? file) === file);
+    if (!file || !ownsRow || model.loadState !== 'error') return;
     if (model.geometryResult || model.ifcDataStore || instancedShardRevision(modelId) !== shardsAtStart) return;
     if (model.loadError === 'cancelled' || (model.sourceFile && isStaleDeploymentLoadFailure(file))) return; // reload-resume reopens only a model with its own file
     state.removeModel(modelId);

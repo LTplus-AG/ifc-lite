@@ -78,6 +78,36 @@ it('#9411 reference candidates include numeric references before and inside a sp
   for (const id of [300, 400]) expect(view.getAttributeOverrideReferenceCandidates(id)).toEqual([rel.expressId]);
 });
 
+it('#14468 reports what a reference lookup reads, before and inside a sparse draft', () => {
+  const view = new MutablePropertyView(null, 'lookup-size');
+  const rows = [1, 2, 3].map(i => view.createEntity('IfcCartesianPoint', [[i, 0, 0]]));
+  expect(view.getReferenceLookupSize()).toBe(0);
+  for (const { expressId } of rows) expect(view.getNewEntity(expressId)?.attributes).toHaveLength(1);
+  // Three rows of five values: the attributes, the point and its coordinates.
+  expect([...view.getNewEntitiesReferencing(9)]).toEqual([]);
+  expect(view.getReferenceLookupSize()).toBe(15);
+  view.setAttribute(10000, 'Name', 'edited source row');
+  expect(view.getReferenceLookupSize()).toBe(16);
+  view.runAtomic(draft => {
+    expect(draft.getReferenceLookupSize()).toBe(16);
+    draft.setAttribute(10001, 'Name', 'edited in the draft');
+    expect(draft.getReferenceLookupSize()).toBe(17);
+  });
+  const unread = view.createEntity('IfcCartesianPoint', [[4, 0, 0]]);
+  view.runAtomic(draft => {
+    // The draft reads its own copy of a row twice per lookup.
+    expect(draft.getNewEntity(unread.expressId)?.attributes).toHaveLength(1);
+    expect([...draft.getNewEntitiesReferencing(9)]).toEqual([]);
+    expect(draft.getReferenceLookupSize()).toBe(17 + 2 * 5);
+  });
+  expect(view.getReferenceLookupSize()).toBe(17);
+  // A deleted row leaves with its own size.
+  view.getNewEntity(rows[0].expressId)!.attributes.push(Array(100).fill(0));
+  expect([...view.getNewEntitiesReferencing(9)]).toEqual([]);
+  expect(view.getReferenceLookupSize()).toBe(118);
+  view.deleteEntity(rows[0].expressId);
+  expect(view.getReferenceLookupSize()).toBe(12);
+});
 
 it('#8452 typed queries skip empty override indexes and retain unknown source candidates', () => {
   const view = new MutablePropertyView(null, 'empty-typed-overrides');

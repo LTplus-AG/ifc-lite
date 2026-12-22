@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "loadFile's geometry engine setup, split out of useIfcLoader.ts (#13379), must let a current load go on to parse and stream",
+  "key": "apps/viewer/src/hooks/ingest/geometryEngineSetup.ts",
+  "mutation": "tests/evidence/cleanup-p07-ifc-loader-engine-setup/stop-after-engine-init.oracle.patch",
+  "test": "apps/viewer/src/hooks/useIfcLoader.emptyStep.test.tsx"
+}

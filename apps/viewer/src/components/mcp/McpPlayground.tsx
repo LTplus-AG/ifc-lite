@@ -12,6 +12,8 @@
 
 import { type CSSProperties, type ReactNode, useCallback, useRef, useState } from 'react';
 import { ArrowLeft, Upload, AlertTriangle, Trash2 } from 'lucide-react';
+import { HiddenFileInput } from '@/components/ui/hidden-file-input';
+import { PlainButton } from '@/components/ui/plain-button';
 import { Spinner } from '@/components/ui/spinner';
 import { cn } from '@/lib/utils';
 import { useTranslation } from '@/i18n';
@@ -191,13 +193,13 @@ function TopBar({ onClose, hasModel }: { onClose: () => void; hasModel: boolean 
           {t('mcp.mcpPlayground.playgroundPath')}
         </span>
         {hasModel && (
-          <button
+          <PlainButton
             onClick={onClose}
             className="inline-flex items-center gap-1 rounded border border-stage-light/15 px-2 py-1 text-2xs hover:bg-stage-light/5 text-stage-paper-muted"
             style={mono}
           >
             <Trash2 size={11} /> {t('mcp.mcpPlayground.unload')}
-          </button>
+          </PlainButton>
         )}
       </div>
     </div>
@@ -227,7 +229,7 @@ function SampleList({
           const isLoading = loadingId === s.id;
           return (
             <li key={s.id}>
-              <button
+              <PlainButton
                 onClick={() => onPick(s)}
                 disabled={loadingId !== null}
                 className={cn(
@@ -252,7 +254,7 @@ function SampleList({
                 <span style={mono} className="shrink-0 text-2xs text-stage-paper-muted">
                   {formatFileBytes(s.approxBytes)}
                 </span>
-              </button>
+              </PlainButton>
             </li>
           );
         })}
@@ -296,11 +298,9 @@ function DropZone({
       >
         <Upload size={14} />
         <span className="text-xs">{t('mcp.mcpPlayground.dropHint')}</span>
-        <input
+        <HiddenFileInput
           ref={inputRef}
-          type="file"
           accept=".ifc,.ifczip"
-          className="hidden"
           disabled={disabled}
           onChange={(e) => {
             const f = e.target.files?.[0];

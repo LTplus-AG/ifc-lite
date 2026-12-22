@@ -5,7 +5,7 @@
 /**
  * The `loadFile` cache read: find a servable geometry-cache entry for this
  * source and adopt it, primary or federated. Moved out of `useIfcLoader.ts`
- * (module-size budget); behaviour is unchanged.
+ * (module-size budget).
  *
  * Server is PRIMARY-ONLY; the cache serves both roles (a federated hit
  * registers through finalizeModel like a fresh federated parse).
@@ -63,13 +63,18 @@ export async function loadFromLocalCache(opts: LocalCacheLoadOptions): Promise<b
   } = opts;
   setProgress({ phase: 'Checking cache', percent: 5 });
   const lookupEpoch = instancedShardSupplyToken(modelId).epoch; // before the lookups' awaits: a removal during them supersedes the load
-  // One guard for a hit and a miss: the model's removal since the lookup began (reads, a compact-code wait) supersedes the load. `loadFromCache`
+  // Checked after the lookup and again before a miss leaves the loop: the model's removal since the lookup began (reads, a compact-code wait) supersedes the load. `loadFromCache`
   // checks its own epoch too; the federated read through `isStale`. A compact entry `loadFromCache` rejected (corrupt; deleted) after the source check
   // passed sends the lookup on to the f32 one behind it; a failed source check does not (the file changed: a legacy f32 entry would serve stale geometry).
   const removedSinceLookup = () => instancedShardSupplyToken(modelId).epoch !== lookupEpoch;
+  const endedByRemoval = () => {
+    if (!removedSinceLookup()) return false;
+    if (!isStale()) { activity.cancelled = true; settleLoadUi(); }
+    return true;
+  };
   for (let rejectedKey = '', loadRejected = false; ; loadRejected = false) {
     const { entry: cacheResult, key: servedKey } = await trace.span('cache.lookup', () => findServableCacheEntry(compactKey, cacheKeyFor, getCached, compactSizeForLoad, rejectedKey));
-    if (removedSinceLookup()) { if (!isStale()) { activity.cancelled = true; settleLoadUi(); } return true; } // parse nothing
+    if (endedByRemoval()) return true; // parse nothing
     if (cacheResult) { // never the rejected entry, even if its delete failed: the lookup counts it as absent
       // The O(1) spread key only KEYS the lookup — it can't see a
       // byte-length-preserving in-place edit between its sample windows —
@@ -164,6 +169,7 @@ export async function loadFromLocalCache(opts: LocalCacheLoadOptions): Promise<b
         loadRejected = true; // passed the source check, then not adopted: the next servable entry may serve
       }
     }
+    if (endedByRemoval()) return true; // removed while an unusable entry was read or deleted: no reparse (#14229)
     if (!loadRejected || servedKey !== cacheKeyFor(true)) break; // only a compact entry has one behind it
     rejectedKey = servedKey;
   }

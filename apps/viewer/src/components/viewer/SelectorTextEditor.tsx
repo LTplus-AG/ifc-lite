@@ -62,7 +62,7 @@ export function SelectorTextEditor({ groups, onChange, schemaVersion }: Selector
         ? { tone: 'warning', lines: [t('searchModal.filterSelector.appliedWithoutParts'), ...unsupported] }
         : null,
     );
-  }, [onChange, schemaVersion, text]);
+  }, [onChange, schemaVersion, t, text]);
 
   // Round-trips class-name / GlobalId groups back to selector text — a `+`
   // added via the builder's "Add group" button shows up here without

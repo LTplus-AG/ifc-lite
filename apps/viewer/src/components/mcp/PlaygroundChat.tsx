@@ -10,6 +10,9 @@ import { modelSwapNotice, type SwapModelRef } from './playground-model-swap.js';
 import { anthropicErrorMessage } from '@/lib/llm/anthropic-client';
 import { ArrowUp, Paperclip, RefreshCcw, Square, X } from 'lucide-react';
 import { useAsyncRun } from '@/hooks/useAsyncRun';
+import { HiddenFileInput } from '@/components/ui/hidden-file-input';
+import { PlainButton } from '@/components/ui/plain-button';
+import { Textarea } from '@/components/ui/textarea';
 import { cn } from '@/lib/utils';
 import { useTranslation } from '@/i18n';
 import { resolveLiveMessage, type LiveTranslationMessage } from '@/i18n/live-message';
@@ -88,11 +91,13 @@ export function PlaygroundChat({
   }
   const next = nextRef.current;
   useEffect(() => {
+    // Read now: React may run the updater after the ref below has moved on.
+    const previous = lastLoaded.current;
+    if (next !== null) lastLoaded.current = next;
     setMessages((prior) => {
-      const notice = modelSwapNotice(lastLoaded.current, next, prior.length);
+      const notice = modelSwapNotice(previous, next, prior.length);
       return notice ? [...prior, notice] : prior;
     });
-    if (next !== null) lastLoaded.current = next;
   }, [next]);
 
   useEffect(() => {
@@ -297,8 +302,7 @@ export function PlaygroundChat({
                 <Paperclip size={11} />
                 <span className="max-w-45 truncate" title={f.name}>{f.name}</span>
                 <span className="text-stage-light/40">{formatFileBytes(f.size)}</span>
-                <button
-                  type="button"
+                <PlainButton
                   onClick={() => {
                     playgroundUploads.remove(f.name);
                     setPendingNames((prev) => prev.filter((n) => n !== f.name));
@@ -307,7 +311,7 @@ export function PlaygroundChat({
                   aria-label={t('mcp.playgroundChat.removeFile', { name: f.name })}
                 >
                   <X size={10} />
-                </button>
+                </PlainButton>
               </span>
             ))}
           </div>
@@ -315,20 +319,17 @@ export function PlaygroundChat({
 
         <div className="flex items-end gap-2 rounded-md border border-stage-light/15 bg-stage-light/3 px-2.5 py-2">
           {/* Attach */}
-          <button
-            type="button"
+          <PlainButton
             onClick={() => fileInputRef.current?.click()}
             className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded text-stage-light/55 hover:bg-stage-light/5 hover:text-stage-light"
             title={t('mcp.playgroundChat.attachFileTitle')}
           >
             <Paperclip size={14} />
-          </button>
-          <input
+          </PlainButton>
+          <HiddenFileInput
             ref={fileInputRef}
-            type="file"
             multiple
             accept=".ids,.xml,.json,.csv,.txt,.ifc,.bcf,.bcfzip,.md"
-            className="hidden"
             onChange={(e) => {
               if (e.target.files) {
                 void attachFiles(e.target.files);
@@ -336,7 +337,7 @@ export function PlaygroundChat({
               }
             }}
           />
-          <textarea
+          <Textarea
             value={input} aria-label={t('mcp.playgroundChat.messageLabel')}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => {
@@ -356,10 +357,10 @@ export function PlaygroundChat({
             }
             disabled={!model || isStreaming}
             rows={1}
-            className="min-h-7 max-h-32 flex-1 resize-none bg-transparent text-sm outline-none placeholder:text-stage-light/30"
+            className="block min-h-7 max-h-32 w-auto flex-1 resize-none rounded-none border-0 p-0 placeholder:text-stage-light/30 disabled:opacity-100"
             style={{ fontFamily: '"Bricolage Grotesque", system-ui, sans-serif' }}
           />
-          <button
+          <PlainButton
             type={canStop ? 'button' : 'submit'}
             onClick={canStop ? stop : undefined}
             disabled={!canStop && ((!input.trim() && pendingAttachments.length === 0) || !model || !keys.anthropicKey)}
@@ -367,7 +368,7 @@ export function PlaygroundChat({
             aria-label={t(canStop ? 'chat.panel.stopGeneratingTooltip' : 'mcp.playgroundChat.send')}
           >
             {canStop ? <Square size={14} fill="currentColor" /> : <ArrowUp size={14} />}
-          </button>
+          </PlainButton>
         </div>
         <p className="mt-1.5 text-2xs text-stage-light/40">
           {!isStreaming && dispatching

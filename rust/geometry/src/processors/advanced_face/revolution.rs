@@ -188,15 +188,24 @@ fn angular_extent(boundary: &[Point3<f64>], axis_origin: Point3<f64>,
     if boundary.is_empty() {
         (0.0, TAU)
     } else {
+        // A boundary point on the axis (a dome's apex, a cone's tip) has no
+        // angle: `atan2(0, 0)` is 0, a spurious sample at θ = 0 that splits
+        // the empty gap and rotates a partial span into it. It is skipped, as
+        // `natural_angle` skips an on-axis profile point, and so is a point
+        // whose angle is not finite, which made the span (NaN, NaN).
         let mut angles: Vec<f64> = boundary
             .iter()
-            .map(|p| {
+            .filter_map(|p| {
                 let v = p - axis_origin;
-                let mut a = v.dot(&axis_y).atan2(v.dot(&axis_x));
+                let (rx, ry) = (v.dot(&axis_x), v.dot(&axis_y));
+                if rx.hypot(ry) <= 1e-9 {
+                    return None;
+                }
+                let mut a = ry.atan2(rx);
                 if a < 0.0 {
                     a += TAU;
                 }
-                a
+                a.is_finite().then_some(a)
             })
             .collect();
         angles.sort_by(|a, b| crate::cmp_f64_nan_last(*a, *b)); // #7674

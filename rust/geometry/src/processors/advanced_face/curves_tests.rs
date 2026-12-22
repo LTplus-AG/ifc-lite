@@ -103,6 +103,14 @@ fn degree_one_past_the_bound_is_rejected() {
     );
 }
 
+/// The charge counts the lowest basis level too: `degree + 1` levels. Without
+/// it these are 2 and 52.
+#[test]
+fn curve_visits_count_every_basis_level() {
+    use super::super::bspline_budget::curve_visits;
+    assert_eq!((curve_visits(2, 3), curve_visits(3, 100)), (3, 64));
+}
+
 /// #4901 review: a `ControlPointsList` naming ONE MILLION points must be
 /// rejected before any of them is decoded — none of the referenced entities
 /// exist in this file at all, so a version of this check that ran AFTER

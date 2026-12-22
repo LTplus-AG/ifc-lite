@@ -47,7 +47,7 @@ function isCatalogEntry(node: ComposedNode, composed: ReadonlyMap<string, Compos
     && !inherits.some(([edge, target]) => edge.endsWith('Type') || composed.get(target)?.attributes.has(key)));
 }
 
-const isMaterialEdge = (name: string): boolean => name.toLowerCase() === 'material';
+export const isMaterialEdge = (name: string): boolean => name.toLowerCase() === 'material';
 
 /**
  * The nodes that define a type, by path, with the class of the type. Such a node

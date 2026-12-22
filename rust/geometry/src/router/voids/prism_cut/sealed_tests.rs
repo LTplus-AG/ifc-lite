@@ -61,14 +61,15 @@ fn every_void_former_in_a_slab_is_cut_at_any_turn_14136() {
     }
 }
 
-/// One opening with an enclosed solid and one that goes through: the first
-/// becomes a cavity, the second is still cut by the stages.
+/// One opening with an enclosed solid and one that goes through is no cavity:
+/// the stages cut it whole.
 #[test]
-fn an_opening_is_split_where_only_some_solids_are_enclosed() {
+fn an_opening_with_a_solid_that_goes_through_is_not_split_14136() {
     let router = GeometryRouter::new();
     let host = slab(2.0, axis_frame());
     let mut solids = framed_box_mesh([-1.0, 0.0, -0.194], axis_frame(), [0.25, 0.25, 0.106]);
     solids.merge(&framed_box_mesh([1.0, 0.0, -0.2], axis_frame(), [0.25, 0.25, 0.4]));
+    assert!(!splits(&host, vec![vertical(solids.clone())]));
     let cut = router.apply_void_context(host.clone(), &ctx_of(vec![vertical(solids)]), 1);
     assert!(watertight(&cut));
     let removed = mesh_volume(&host) - mesh_volume(&cut);

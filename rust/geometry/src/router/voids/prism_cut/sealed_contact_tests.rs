@@ -287,25 +287,35 @@ fn an_undecided_inside_check_leaves_the_former_to_the_stages_14136() {
     assert_eq!(cavities(&host, &[vertical(moved(&former, [0.0, -0.5, 0.0]))], at), 1, "control");
 }
 
-/// What `rejoin` returns to be cut from the result, and whether it left that
-/// result alone.
-fn rejoined(former: &Mesh, cut: Mesh) -> (usize, bool) {
-    let before = cut.triangle_count();
+/// Whether the former can be added to `cut` as a cavity.
+fn rejoined(former: &Mesh, cut: Mesh, a_cut_failed: bool) -> bool {
     let ctx = ctx_of(vec![mesh_opening(former.clone(), Some(Vector3::z()))]);
     let found = split(&slab(), &ctx, Default::default()).expect("premise: a cavity of the uncut slab");
-    let (joined, reached) = found.cavities.rejoin(cut, true);
-    (reached.map_or(0, |ctx| ctx.merged_openings.len()), joined.triangle_count() == before)
+    found.cavities.rejoin(cut, true, a_cut_failed).is_some()
 }
 
 /// After the stages have cut the host, the same checks run against the result.
 #[test]
-fn a_cavity_the_cut_result_reaches_is_cut_from_it_instead_14136() {
+fn a_cavity_the_cut_result_reaches_is_not_added_to_it_14136() {
     let lines: &[f64] = &[-2.0, -0.5, 0.5, 2.0];
     let with_shaft = || cells([lines, lines, &[-0.4, 0.0]], |[x, y, _]| x != 1 || y != 1);
     let former = |x: f64| block([x, -0.2, -0.3], [x + 0.4, 0.2, -0.1]);
-    assert_eq!(rejoined(&former(-0.2), with_shaft()), (1, true), "in the shaft");
-    assert_eq!(rejoined(&former(0.5), with_shaft()), (1, true), "touching the shaft");
-    assert_eq!(rejoined(&former(1.0), with_shaft()), (0, false), "clear of the shaft");
+    assert!(!rejoined(&former(-0.2), with_shaft(), false), "in the shaft");
+    assert!(!rejoined(&former(0.5), with_shaft(), false), "touching the shaft");
+    assert!(rejoined(&former(1.0), with_shaft(), false), "clear of the shaft");
+
+    // Without every `step`-th triangle, counted from the far side.
+    let lines: Vec<f64> = (0..=12).map(|i| -2.0 + i as f64 / 3.0).collect();
+    let without = |step: usize| {
+        let mut cut = cells([&lines, &lines, &[-0.4, 0.0]], |_| true);
+        let kept = cut.indices.chunks_exact(3).enumerate().filter(|(i, _)| (i + 1) % step != 0);
+        cut.indices = kept.flat_map(|(_, t)| t).copied().collect();
+        cut
+    };
+    let triangles = without(usize::MAX).triangle_count();
+    assert!(!rejoined(&former(1.0), without(triangles), false), "one triangle missing");
+    assert!(rejoined(&former(1.0), without(triangles), true), "one triangle missing where a cut failed");
+    assert!(!rejoined(&former(1.0), without(8), true), "a torn result");
     let (host, former) = undecided();
-    assert_eq!(rejoined(&former, host), (1, true), "undecided");
+    assert!(!rejoined(&former, host, true), "undecided");
 }

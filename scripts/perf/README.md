@@ -11,7 +11,7 @@ bundles left the tree in #9054.
 ## Enclosed voids need no boolean cut (#14136)
 
 **Shipped: `prism_cut::sealed` takes vertical openings that lie wholly inside
-the host out before the cut stages and adds their surfaces as cavities.** A
+the host out of the cut and adds their surfaces as cavities.** A
 slab part with 1,564 cast-in void formers was cut one row at a time from a
 host that grew with every row, until the element's incidence budget ended: 269
 of 339 cuts failed with `OperandTooLarge`, and the cuts that did run did most
@@ -32,6 +32,12 @@ Lessons:
   openings, all of them failing, each fallback leaving fragments (106,621
   triangles instead of 4,372). A part cut out of a model must keep the
   placement chain, or it measures a different path.
+- **A shorter list of openings is a different cut.** The planned 2D cut of the
+  shafts is captured for one set of openings. Taking the formers out before it
+  ran lost that plan, and 151 round shafts then went through the exact kernel:
+  58 times the work, and an open slab. The formers now come out only after the
+  planned cuts have accepted or declined the host, and the attempt is dropped
+  when its result is open.
 - **A cavity needs a closed container.** Boolean operands lose nearly
   collinear cap points that the side faces keep. The open host made the later
   winding pass turn the cavities outward, which added their volume.

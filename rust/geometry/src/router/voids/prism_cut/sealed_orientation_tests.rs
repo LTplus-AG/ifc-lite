@@ -40,12 +40,11 @@ fn split_off(host: &Mesh, formers: &[Mesh]) -> Option<Split> {
     split(host, &ctx_of(openings), Default::default())
 }
 
-/// Join the cavities to `cut` and run the winding pass: the volume that leaves,
-/// and how many formers are still to be cut.
-fn finished(split: Split, cut: Mesh, host_was_cut: bool) -> (f64, usize) {
-    let (mut mesh, reached) = split.cavities.rejoin(cut, host_was_cut);
+/// Join the cavities to `cut` and run the winding pass: the volume that leaves.
+fn finished(split: Split, cut: Mesh, host_was_cut: bool) -> f64 {
+    let mut mesh = split.cavities.rejoin(cut, host_was_cut, false).expect("the cavities can be added");
     orient_mesh_outward(&mut mesh);
-    (signed_volume(&mesh), reached.map_or(0, |ctx| ctx.merged_openings.len()))
+    signed_volume(&mesh)
 }
 
 fn assert_volume(what: &str, volume: f64, expected: f64) {
@@ -56,7 +55,7 @@ fn assert_volume(what: &str, volume: f64, expected: f64) {
 fn a_cavity_is_removed_whichever_way_the_host_is_wound_14136() {
     for (what, host) in [("outward", slab()), ("inward", reversed(slab()))] {
         let split = split_off(&host, &[former(0.0, 0.0)]).expect("a cavity");
-        assert_volume(what, finished(split, host, false).0, SLAB - FORMER);
+        assert_volume(what, finished(split, host, false), SLAB - FORMER);
     }
 }
 
@@ -67,7 +66,7 @@ fn each_cavity_follows_the_body_it_lies_in_14136() {
     host.merge(&reversed(moved(&block([-1.0, -1.0, -0.4], [1.0, 1.0, 0.0]), [5.0, 0.0, 0.0])));
     let split = split_off(&host, &[former(0.0, 0.0), former(5.0, 0.0)]).expect("two cavities");
     assert_eq!(split.cavities.0.len(), 2);
-    assert_volume("two bodies", finished(split, host, false).0, SLAB + 1.6 - 2.0 * FORMER);
+    assert_volume("two bodies", finished(split, host, false), SLAB + 1.6 - 2.0 * FORMER);
 }
 
 /// The kernel turns its operands outward, so the cut host can face the other
@@ -77,9 +76,7 @@ fn a_cavity_follows_the_cut_host_it_is_joined_to_14136() {
     for (from, host) in [("outward", slab()), ("inward", reversed(slab()))] {
         for (to, cut) in [("outward", slab_with_shaft()), ("inward", reversed(slab_with_shaft()))] {
             let split = split_off(&host, &[former(1.25, 1.25)]).expect("a cavity");
-            let (volume, left) = finished(split, cut, true);
-            assert_eq!(left, 0);
-            assert_volume(&format!("{from} to {to}"), volume, SLAB - 0.4 - FORMER);
+            assert_volume(&format!("{from} to {to}"), finished(split, cut, true), SLAB - 0.4 - FORMER);
         }
     }
 }
@@ -102,22 +99,18 @@ fn no_more_cavities_are_taken_out_than_the_winding_pass_can_tell_14136() {
     let formers = grid_of_400();
     let below = divided_slab(60);
     let split = split_off(&below, &formers).expect("affordable");
-    assert_volume("14,880 triangles", finished(split, below, false).0, 160.0 - 400.0 * FORMER);
+    assert_volume("14,880 triangles", finished(split, below, false), 160.0 - 400.0 * FORMER);
     let above = divided_slab(75);
     assert_eq!(above.triangle_count(), 23_100);
-    let split = split_off(&above, &formers);
-    if let Some(split) = split {
-        let (volume, left) = finished(split, above, false);
-        assert_volume("23,100 triangles", volume, 160.0 - (400 - left) as f64 * FORMER);
+    if let Some(split) = split_off(&above, &formers) {
+        assert_volume("23,100 triangles", finished(split, above, false), 160.0 - 400.0 * FORMER);
         panic!("the winding pass can afford this now; raise the size");
     }
 }
 
 /// The other openings can divide the host further before the cavities return.
 #[test]
-fn cavities_the_cut_host_makes_unaffordable_are_cut_instead_14136() {
+fn cavities_the_cut_host_makes_unaffordable_are_not_added_to_it_14136() {
     let split = split_off(&divided_slab(1), &grid_of_400()).expect("affordable");
-    let (volume, left) = finished(split, divided_slab(75), true);
-    assert_volume("grown host", volume, 160.0 - (400 - left) as f64 * FORMER);
-    assert_eq!(left, 400);
+    assert!(split.cavities.rejoin(divided_slab(75), true, false).is_none());
 }

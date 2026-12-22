@@ -55,11 +55,23 @@ export function createClashFocus(options: {
     if (mode === 'isolate') installClashIsolation(new Set(globalIds));
     else if (mode === 'ghost') installClashGhost(new Set(globalIds));
     else {
-      // Highlight keeps the model as it is: release only an isolation or ghost
-      // clash itself installed, never a tree isolation or X-ray someone else
-      // owns (#13864).
-      releaseOwnedClashVisibility(useViewerStore.getState());
+      // The clashing elements must always be visible, so Highlight clears every
+      // isolation and X-ray, whoever installed it (#13864).
+      const state = useViewerStore.getState();
+      state.clearIsolation();
+      state.clearGhost();
+      state.setClashVisibilityOwned(null);
     }
+  };
+  /**
+   * Paint the pair over the lens colours. Call it after the visibility is set:
+   * a ghosted element must not get its lens colour back, which would draw it solid.
+   */
+  const paintPair = (colors: ReadonlyMap<number, [number, number, number, number]>): void => {
+    const state = useViewerStore.getState();
+    state.setPendingColorUpdates(
+      new Map([...restoreOverridesForGhosting(state.lensAppliedColors, state.ghostExceptEntities), ...colors]),
+    );
   };
   /** `signal`: a capture that owns this focus; its cancellation drops the pending framing. */
   const focusClashes = (clashes: readonly Clash[], mode: ClashFocusMode = 'highlight', signal?: AbortSignal) =>
@@ -78,7 +90,6 @@ export function createClashFocus(options: {
     state.addEntitiesToSelection([...refs].reverse());
     const colors = buildClashPairColors(a ? clash.a.ref : null, b ? clash.b.ref : null);
     state.setClashHighlightColors(colors);
-    state.setPendingColorUpdates(colors);
     let contactDrawn = false;
     const elA = a && (elementsByIdentity.current.get(elementIdentity(clash.a)) ?? resolveClashElementOnDemand(clash.a));
     const elB = b && (elementsByIdentity.current.get(elementIdentity(clash.b)) ?? resolveClashElementOnDemand(clash.b));
@@ -104,6 +115,7 @@ export function createClashFocus(options: {
       state.setClashOverlapBox(clash.bounds ? { min: clash.bounds.min, max: clash.bounds.max } : null);
     }
     applyFocusMode(globalIds, mode);
+    paintPair(colors);
     state.setClashSelectedId(clash.id);
     const framing = clash.bounds ? clashFramingBounds(clash.bounds) : null;
     requestAnimationFrame(() => {
@@ -130,17 +142,15 @@ export function createClashFocus(options: {
             // Ghost ghosts the rest of the scene, as before; Isolate and
             // Highlight leave their visibility alone. In every mode the pair is
             // recorded so the frame draws it tinted and see-through.
-            const ghostAll = mode === 'ghost';
             s.setClashSolid(
               { positions: result.positions, indices: result.indices }, result.volumeM3,
               new Set(globalIds),
             );
-            const ghostExceptEntities = ghostAll ? new Set<number>() : null;
-            if (ghostExceptEntities) installClashGhost(ghostExceptEntities);
+            if (mode === 'ghost') installClashGhost(new Set<number>());
             // Keep the pair's two clash colours: drawn see-through, they still
             // tell which two elements clash, with the solid inside them.
             s.setClashHighlightColors(colors);
-            s.setPendingColorUpdates(new Map([...restoreOverridesForGhosting(s.lensAppliedColors, ghostExceptEntities), ...colors]));
+            paintPair(colors);
             s.setClashContactLines(null);
             s.setClashOverlapBox(null);
           } else {

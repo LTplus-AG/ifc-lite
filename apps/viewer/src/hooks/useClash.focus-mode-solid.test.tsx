@@ -12,8 +12,8 @@
  * and after it:
  *
  *  - Isolate: only the pair stays visible;
- *  - Highlight: the model stays as it was, a tree isolation and hidden
- *    elements included;
+ *  - Highlight: nothing is isolated or ghosted, whoever set it, so the pair is
+ *    always visible; elements hidden by hand stay hidden;
  *  - Ghost: the whole scene ghosted, as before;
  *  - in every mode the pair leaves the renderer's selection (selected elements
  *    draw opaque, exempt from any fade), keeps its two clash colours, and only
@@ -110,6 +110,7 @@ async function seed(): Promise<Clash> {
   useViewerStore.setState({
     models: new Map([['A', model]]), activeModelId: 'A', clashResult: null, clashRawResult: null,
     clashSelectedId: null, isolatedEntities: null, ghostExceptEntities: null, hiddenEntities: new Set<number>(),
+    lensAppliedColors: null, pendingColorUpdates: null,
   });
   const container = document.createElement('div');
   document.body.appendChild(container);
@@ -126,15 +127,32 @@ afterEach(async () => {
   root = null;
   if (current) await act(async () => current.unmount());
   useViewerStore.getState().clearAllModels();
+  useViewerStore.setState({ lensAppliedColors: null, pendingColorUpdates: null });
 });
 
-/** Focus the clash, return the state before the solid and after it. */
-async function focus(clash: Clash, mode: ClashFocusMode) {
+const LENS_GREEN: [number, number, number, number] = [0, 0.8, 0.2, 1];
+/** A lens that colours every wall. */
+function applyLens(): void {
+  const lens = new Map([1, 2, WALL_C].map((id) => [id, LENS_GREEN] as const));
+  useViewerStore.setState({ lensAppliedColors: lens, pendingColorUpdates: lens });
+}
+
+/** The renderer draws a coloured element solid, so a ghosted one must not carry a lens colour. */
+function assertNoGhostedElementIsPainted(clash: Clash, s = useViewerStore.getState()): void {
+  for (const id of s.pendingColorUpdates?.keys() ?? []) {
+    if (pairOf(clash).includes(id)) continue;
+    assert.ok(s.ghostExceptEntities === null || s.ghostExceptEntities.has(id), `ghosted element ${id} is not painted solid`);
+  }
+}
+
+/** Focus the clash, return the state before the solid and after it. `whileComputing` runs in between. */
+async function focus(clash: Clash, mode: ClashFocusMode, whileComputing?: () => void) {
   let before!: ReturnType<typeof useViewerStore.getState>;
   await act(async () => {
     api!.focusClash(clash, mode);
     before = useViewerStore.getState(); // synchronously: the state a clash without a solid keeps
     assert.equal(before.clashSolidStatus, 'computing');
+    whileComputing?.();
   });
   for (let i = 0; i < 200 && useViewerStore.getState().clashSolidStatus === 'computing'; i++) {
     await act(async () => { await new Promise((r) => setTimeout(r, 5)); });
@@ -201,15 +219,15 @@ describe('clash focus keeps the chosen mode when the overlap solid arrives (#138
     assertPairKeepsItsColours(clash);
   });
 
-  it('Highlight: the model stays as it was, a tree isolation and hidden elements included', async (t) => {
+  it('Highlight: a tree isolation is cleared, hidden elements stay hidden', async (t) => {
     if (!ensureWasm(t)) return;
     const clash = await seed();
     const treeIsolation = new Set([...pairOf(clash), WALL_C]);
     const hidden = new Set([99]);
     useViewerStore.setState({ isolatedEntities: treeIsolation, hiddenEntities: hidden });
     const { before, after } = await focus(clash, 'highlight');
-    assert.deepEqual(sorted(before.isolatedEntities), sorted(treeIsolation), 'no solid yet: the tree isolation stands');
-    assert.deepEqual(sorted(after.isolatedEntities), sorted(treeIsolation), 'with the solid: the tree isolation stands');
+    assert.equal(before.isolatedEntities, null, 'no solid yet: the tree isolation is cleared');
+    assert.equal(after.isolatedEntities, null, 'with the solid: still nothing isolated');
     assert.deepEqual(sorted(after.hiddenEntities), [99], 'hidden elements stay hidden');
     assert.equal(after.ghostExceptEntities, null, 'nothing is ghosted');
     const alpha = frameTransparency();
@@ -217,6 +235,72 @@ describe('clash focus keeps the chosen mode when the overlap solid arrives (#138
     assert.equal(alpha?.has(WALL_C) ?? false, false, 'the rest of the model is drawn as before');
     assertPairOutOfFrameSelection(clash);
     assertPairKeepsItsColours(clash);
+  });
+
+  it('Highlight shows a pair that an isolation from elsewhere leaves out', async (t) => {
+    if (!ensureWasm(t)) return;
+    const clash = await seed();
+    useViewerStore.getState().setIsolatedEntities(new Set([WALL_C]));
+    const { before, after } = await focus(clash, 'highlight');
+    for (const [when, s] of [['before', before], ['after', after]] as const) {
+      for (const id of pairOf(clash)) assert.ok(s.isEntityVisible(id), `pair member ${id} is visible ${when} the solid`);
+      assert.equal(s.isolatedEntities, null);
+    }
+  });
+
+  for (const first of ['ghost', 'isolate'] as const) {
+    it(`a group in Highlight releases what a single clash in ${first} installed`, async (t) => {
+      if (!ensureWasm(t)) return;
+      const clash = await seed();
+      const { after } = await focus(clash, first);
+      assert.ok(after.ghostExceptEntities ?? after.isolatedEntities, `setup: ${first} is on`);
+      // The BCF group snapshot focuses through this same call.
+      await act(async () => { await api!.focusClashes([clash], 'highlight')?.frameReady; });
+      const s = useViewerStore.getState();
+      assert.equal(s.ghostExceptEntities, null, 'nothing stays ghosted');
+      assert.equal(s.isolatedEntities, null, 'nothing stays isolated');
+      assert.equal(s.clashVisibilityOwned, null);
+    });
+  }
+
+  it('Highlight clears an X-ray from elsewhere, so no faded element turns solid under a lens', async (t) => {
+    if (!ensureWasm(t)) return;
+    const clash = await seed();
+    applyLens();
+    useViewerStore.getState().setGhostExceptEntities(new Set([99]));
+    const { before, after } = await focus(clash, 'highlight');
+    for (const s of [before, after]) {
+      assert.equal(s.ghostExceptEntities, null, 'the X-ray is cleared at once');
+      assertNoGhostedElementIsPainted(clash, s);
+    }
+  });
+
+  it('an X-ray switched on while the solid is computed keeps its elements faded under a lens', async (t) => {
+    if (!ensureWasm(t)) return;
+    const clash = await seed();
+    applyLens();
+    const { after } = await focus(clash, 'highlight', () => useViewerStore.getState().setGhostExceptEntities(new Set([99])));
+    assert.deepEqual(sorted(after.ghostExceptEntities), [99], 'setup: the X-ray is on');
+    assertNoGhostedElementIsPainted(clash, after);
+  });
+
+  for (const mode of ['highlight', 'isolate'] as const) {
+    it(`${mode} keeps the lens colours from the click on`, async (t) => {
+      if (!ensureWasm(t)) return;
+      const clash = await seed();
+      applyLens();
+      const { before, after } = await focus(clash, mode);
+      assert.deepEqual(before.pendingColorUpdates?.get(WALL_C), LENS_GREEN, 'no solid yet: the lens colour is still there');
+      assert.deepEqual(after.pendingColorUpdates, before.pendingColorUpdates, 'the solid changes no colour');
+      assertPairKeepsItsColours(clash);
+    });
+  }
+
+  it('reuses the frame selection while nothing changes', async (t) => {
+    if (!ensureWasm(t)) return;
+    const clash = await seed();
+    await focus(clash, 'highlight');
+    assert.equal(frameOptions().selectedIds, frameOptions().selectedIds, 'an orbit frame allocates no new selection set');
   });
 
   it('Highlight from a clean state leaves everything visible', async (t) => {

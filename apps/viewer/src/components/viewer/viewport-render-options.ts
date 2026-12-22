@@ -106,7 +106,7 @@ export function withClashSolidSeeThrough(
 }
 
 type FrameSelection = { selectedId: number | null; selectedIds: Set<number> };
-let solidPairSelection: { base: FrameSelection; ids: ReadonlySet<number>; result: FrameSelection } | null = null;
+let solidPairSelection: { selectedId: number | null; selectedIds: Set<number>; ids: ReadonlySet<number>; result: FrameSelection } | null = null;
 
 /**
  * Take the clashing pair out of the FRAME's selection while its overlap solid
@@ -114,19 +114,23 @@ let solidPairSelection: { base: FrameSelection; ids: ReadonlySet<number>; result
  * from every fade, so a selected pair would cover the solid. The clash paint
  * usually does this already (`preserveClashPaintInSelection`), but only while
  * the applied colours match, which a lens switched off afterwards breaks. The
- * store's selection, and with it the Inspector, is left alone.
+ * store's selection, and with it the Inspector, is left alone. Memoized on the
+ * two selection fields, because `base` itself is a new object every frame.
  */
 export function withoutClashSolidPair(base: FrameSelection, ids: ReadonlySet<number> | null | undefined): FrameSelection {
   if (!ids?.size) {
     solidPairSelection = null;
     return base;
   }
-  if (solidPairSelection?.base === base && solidPairSelection.ids === ids) return solidPairSelection.result;
+  const { selectedId, selectedIds } = base;
+  if (solidPairSelection?.selectedId === selectedId && solidPairSelection.selectedIds === selectedIds && solidPairSelection.ids === ids) {
+    return solidPairSelection.result;
+  }
   const result = {
-    selectedId: base.selectedId != null && ids.has(base.selectedId) ? null : base.selectedId,
-    selectedIds: new Set([...base.selectedIds].filter((id) => !ids.has(id))),
+    selectedId: selectedId != null && ids.has(selectedId) ? null : selectedId,
+    selectedIds: new Set([...selectedIds].filter((id) => !ids.has(id))),
   };
-  solidPairSelection = { base, ids, result };
+  solidPairSelection = { selectedId, selectedIds, ids, result };
   return result;
 }
 

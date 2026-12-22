@@ -62,7 +62,23 @@ export { contextSnapshotFromFootprintIntermediate, type FootprintMassingOptions 
 
 export { readElevationMosaic, splitDatelineBounds } from './providers/elevation-mosaic.js';
 export type { ElevationMosaicGap, ElevationMosaicResult } from './providers/elevation-mosaic.js';
-export type { ElevationCogSource, ElevationWindowGrid, ElevationWindowOptions, ElevationGapCode } from './providers/elevation-types.js';
+export type { ElevationCogSource, ElevationTransport, ElevationWindowGrid, ElevationWindowOptions, ElevationGapCode } from './providers/elevation-types.js';
+export { createElevationGridSampler } from './providers/elevation-planetary.js';
+export {
+  DEFAULT_MAPTERHORN_BUDGET,
+  prepareTerrainTileSnapshot,
+  readTerrainGround,
+  type DecodeTile,
+  type MapterhornBudget,
+  type TerrainTileOptions,
+} from './providers/mapterhorn.js';
+export {
+  DEFAULT_OVERTURE_BUDGET,
+  readOvertureFootprints,
+  type OvertureBudget,
+  type OvertureFootprintOptions,
+  type OvertureFootprints,
+} from './providers/overture.js';
 
 export { prepareElevationSnapshot, type ElevationSnapshotOptions } from './elevation-snapshot.js';
 export type { FrozenContextManifest } from './frozen-types.js';

@@ -39,8 +39,8 @@ pub(super) fn plan_sampled_appearance(bytes: &[u8], spec: &AppearanceRequest, so
         Some(evaluated::prepare(bytes,spec,&mut source)?)
     } else { None };
     let spec=normalization.as_ref().map_or(spec,|n|n.request());
+    // plan_with_source has already passed texture_budget::preflight on this source.
     let mut plan = plan_with_source(bytes,spec,&mut source)?;
-    texture_budget::preflight(&mut source)?;
     let textures = source.texture_index(bytes);
     let mut styles = page_source::appearance(bytes, &mut source);
     if let Some(normalized)=&normalization { normalized.patch_styles(&mut source,&mut styles)?; }
@@ -83,10 +83,10 @@ pub(super) fn plan_sampled_appearance(bytes: &[u8], spec: &AppearanceRequest, so
             if old.is_some_and(|map| map.tex_coords.iter().flatten().any(|v| !v.is_finite())) {
                 return Err("Source texture coordinates are non-finite".into());
             }
-            let old_raster = match old.map(|map| &map.texture) {
-                Some(TextureSource::Decoded(image)) => Some((Raster::new(image.width, image.height, &image.rgba)?, [image.repeat_s, image.repeat_t])),
-                Some(TextureSource::Image(image)) => Some((*supplied.get(image.url.as_str())
-                    .ok_or_else(|| format!("Missing pixels for source IFC texture #{}", old.unwrap().texture_id))?, [image.repeat_s, image.repeat_t])),
+            let old_raster = match old.map(|map| (map.texture_id, &map.texture)) {
+                Some((_, TextureSource::Decoded(image))) => Some((Raster::new(image.width, image.height, &image.rgba)?, [image.repeat_s, image.repeat_t])),
+                Some((texture_id, TextureSource::Image(image))) => Some((*supplied.get(image.url.as_str())
+                    .ok_or_else(|| format!("Missing pixels for source IFC texture #{texture_id}"))?, [image.repeat_s, image.repeat_t])),
                 None => None,
             };
             sampler.begin_item(&mut source, product, item, &points, &triangles, mesh)?;
@@ -159,7 +159,7 @@ fn bind_images(plan: &mut AppearancePlan, images: &[AppearanceItemImage], source
     for (index, image) in images.iter().enumerate() {
         let mut attributes = master_image.attributes.clone(); attributes[IMAGE_URL_REFERENCE] = json!(image.image_uri);
         let (image_id, style_id) = if index == 0 {
-            plan.created.iter_mut().find(|e| e.express_id == master_image.express_id).unwrap().attributes = attributes;
+            plan.created.iter_mut().find(|e| e.express_id == master_image.express_id).ok_or("Missing planned image")?.attributes = attributes;
             (master_image.express_id, master_style.express_id)
         } else {
             let image_id = add(plan, "IfcImageTexture", attributes);

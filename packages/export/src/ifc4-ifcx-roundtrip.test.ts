@@ -276,6 +276,9 @@ describe('IFC4 -> IFCX -> IFC4 lossless round-trip', () => {
     expect(() => new Ifc5Exporter(withExtraSec).export({ preserveStep: true })).toThrow(/Unsupported STEP section/);
 
     const preserved = new Ifc5Exporter(store).export({ preserveStep: true, includeGeometry: false });
+    expect(() => exportApi.exportIfcxToStep(preserved.content, { nativeSchema: 'IFC5' as never })).toThrow(/unsupported target schema/);
+    const restored = exportApi.exportIfcxToStep(preserved.content, { nativeSchema: 'IFC4_ADD2_TC1' });
+    expect(new TextDecoder().decode(restored.content)).toContain("FILE_SCHEMA(('IFC4'));");
     expect(() => exportApi.exportIfcxToStep(preserved.content, { schema: 'IFC2X3' })).toThrow(/IFC4 STEP provenance/);
 
     // Statement injection in chunk, header, and instance

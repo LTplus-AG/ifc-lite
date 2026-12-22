@@ -10,6 +10,7 @@
  * entities to include, and delegates to the appropriate exporter.
  */
 
+import { validateStepTargetSchema, type StepTargetIdentifier } from '@ifc-lite/data';
 import { escapeCsvCell } from '@ifc-lite/export';
 import { findPropertyInSets, findQuantityInSets } from '@ifc-lite/query';
 import type { BimBackend, EntityRef, EntityData, EntityAttributeData, PropertySetData, QuantitySetData } from '../types.js';
@@ -21,7 +22,7 @@ export interface ExportCsvOptions {
 }
 
 export interface ExportStepOptions {
-  schema?: 'IFC2X3' | 'IFC4' | 'IFC4X3';
+  schema?: StepTargetIdentifier;
   filename?: string;
   includeMutations?: boolean;
   visibleOnly?: boolean;
@@ -178,7 +179,7 @@ export class ExportNamespace {
 
   /**
    * Export entities to IFC STEP format.
-   * Supports IFC2X3, IFC4, and IFC4X3 (IFC 4.3) schemas.
+   * Accepts IFC2X3, IFC4, IFC4X3 and their supported revisions, plus IFC5.
    *
    * `refs` carries the same null-vs-empty distinction the wasm exporters got
    * in #4364/#4386/#4659: OMIT it (or pass `undefined`/`null`) for "no
@@ -205,7 +206,11 @@ export class ExportNamespace {
         + 'Refusing to export the whole model instead. Omit the argument to export the whole model.',
       );
     }
-    const content = this.backend.export.ifc(refs ?? undefined, options);
+    const target = validateStepTargetSchema(options.schema);
+    const forwarded = target && options.schema !== target.normalized
+      ? { ...options, schema: target.normalized }
+      : options;
+    const content = this.backend.export.ifc(refs ?? undefined, forwarded);
     if (options.filename) {
       this.backend.export.download(content, options.filename, 'application/x-step;charset=utf-8;');
     }

@@ -47,12 +47,20 @@ pub fn solve_adjacency(rooms: &mut [Room]) -> usize {
             if b.len() < 3 {
                 continue;
             }
+            let (c, n, area) = (center(b), newell_normal(b), polygon_area(b));
+            // Huge finite coordinates (~1e200) overflow the Newell cross terms to inf, so the
+            // unit normal is inf/inf = NaN (and the area inf). NaN makes every `>` rejection
+            // below false and the first candidate "best", pairing the face with another room's
+            // unrelated face. Such a face is not a candidate.
+            if !(c.iter().chain(&n).all(|v| v.is_finite()) && area.is_finite()) {
+                continue;
+            }
             faces.push(AdjFace {
                 ri,
                 fi,
-                c: center(b),
-                n: newell_normal(b),
-                area: polygon_area(b),
+                c,
+                n,
+                area,
                 face_id: f.identifier.clone(),
                 room_id: room.identifier.clone(),
             });
@@ -173,5 +181,30 @@ mod tests {
         // Room B's face must reference [FaceA, RoomA], the mirror image.
         let objs_b = bc_b.boundary_condition_objects.as_ref().expect("room B objects");
         assert_eq!(objs_b.as_slice(), ["FaceA".to_string(), "RoomA".to_string()].as_slice());
+    }
+
+    /// All-finite input whose Newell normal overflows: a 1e200 square's cross terms reach inf,
+    /// so its unit normal is inf/inf = NaN. NaN fails every `>` rejection and the face took the
+    /// first candidate as its "best": here it claimed room A's wall, so the genuinely facing
+    /// A↔B pair was never made and room N got a bogus `Surface` boundary.
+    #[test]
+    fn a_non_finite_face_is_never_paired() {
+        let mut rooms = facing_rooms();
+        let nan_face = Face3D::new(vec![
+            [0.0, 0.0, 0.0],
+            [1e200, 0.0, 0.0],
+            [1e200, 1e200, 0.0],
+            [0.0, 1e200, 0.0],
+        ]);
+        assert!(newell_normal(&nan_face.boundary).iter().any(|v| v.is_nan()), "precondition: NaN normal");
+        rooms.insert(
+            0,
+            Room::new("RoomN".to_string(), vec![Face::new("FaceN".to_string(), nan_face, "Wall", "Outdoors")]),
+        );
+        let created = solve_adjacency(&mut rooms);
+        assert_eq!(created, 2, "only the genuine A↔B pair");
+        assert_eq!(rooms[0].faces[0].boundary_condition.ty, "Outdoors");
+        let objs_a = rooms[1].faces[0].boundary_condition.boundary_condition_objects.as_ref().expect("room A objects");
+        assert_eq!(objs_a.as_slice(), ["FaceB".to_string(), "RoomB".to_string()].as_slice());
     }
 }

@@ -84,6 +84,7 @@ export async function loadWasmModel(ctx: WasmModelLoadContext): Promise<void> {
     maxMeshOnlySize: CACHE_MESH_ONLY_MAX_SIZE,
   }));
 
+  const sceneOffset = () => sharedRtcOffsetForAdd(() => useViewerStore.getState().models.values(), metadataAbort.signal);
   // Texture-carrying .ifcZIPs bypass the cache READ (#1781): the format
   // cannot persist UVs/textures, so any existing entry — including one
   // written before texture support shipped — would serve the model
@@ -91,7 +92,7 @@ export async function loadWasmModel(ctx: WasmModelLoadContext): Promise<void> {
   if (cachePlan.shouldCache && !textureBitmaps) {
     b.loadStage = 'cache-lookup';
     if (await loadFromLocalCache({ ...branch, target, buffer: source.buffer, dropSourceBuffer: () => { source.buffer = new ArrayBuffer(0); }, format: b.format, compactKey, cacheKeyFor, compactSizeForLoad,
-      cacheTier: cachePlan.tier, loadTessellationTier, skipSmallCuts: skipSmallCutsAtLoad, isResourceRetryLoad, activity, earlyScout,
+      cacheTier: cachePlan.tier, loadTessellationTier, skipSmallCuts: skipSmallCutsAtLoad, isResourceRetryLoad, activity, earlyScout, sceneOffset,
       placementIdentity: () => identity.placementIdentity, loadFromCache, loadFederatedFromCache, revalidateServedCacheHit }) || isStale()) return;
   }
 
@@ -99,7 +100,7 @@ export async function loadWasmModel(ctx: WasmModelLoadContext): Promise<void> {
     if (!b.serverAttempted && await tryServer({ byteLength: b.loadedBufferByteLength })) return;
   }
   if (b.format === 'ifc' && !await localAdmission.admit(b.loadedBufferByteLength)) return;
-  const shared = target.kind === 'federated' ? await sharedRtcOffsetForAdd(() => useViewerStore.getState().models.values(), metadataAbort.signal) : {};
+  const shared = target.kind === 'federated' ? await sceneOffset() : {};
   if (!shared || isStale()) return;
   setProgress({ phase: 'Starting geometry streaming', percent: 10 });
   let opfsCapturedScene: import('../sceneSnapshotWrite.js').CapturedScene | null = null;
@@ -189,7 +190,7 @@ export async function loadWasmModel(ctx: WasmModelLoadContext): Promise<void> {
     // The streamed finalize (ingest/streamedModelFinalize.ts): publish, then the cache write.
     const finalizeStreamed = (outcome: GeometryStreamOutcome) => finalizeStreamedModel({
       file, modelId, target, trace, isStale, isCurrent, describeSession, session: () => session.currentSession, dataStorePromise, scanOutcome, facts, live,
-      cachePlan, cacheKeyFor, saveToCache, sourceBuffer: () => source.buffer, placementIdentity: () => identity.placementIdentity,
+      sharedRtcOffset: shared.rtcOffset, cachePlan, cacheKeyFor, saveToCache, sourceBuffer: () => source.buffer, placementIdentity: () => identity.placementIdentity,
       sampledFingerprint: sourceKeyFingerprint.hex, headBuf, mergeLayers: mergeLayersAtLoad, loadTessellationTier, skipSmallCuts: skipSmallCutsAtLoad,
       opfsWriteEligible, opfsCapturedScene: () => opfsCapturedScene, coldCaptureMod, coldSceneCapture, noteCacheTier: (tier) => { resolvedCacheTier = tier; },
       finalize: finalizeModel, compactSourceAfterLoad, updateModel, showLoadError, activity, modelCompletion: b.modelCompletion, appearanceLoad: b.appearanceLoad,

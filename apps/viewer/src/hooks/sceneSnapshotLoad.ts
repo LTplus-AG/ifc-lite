@@ -20,6 +20,7 @@ import { announceAdoptedInstancedShards, completeInstancedShardSupply, enqueueIn
 import { tellPartMissing } from '../components/viewer/tell-part-missing.js';
 import { fitCameraToSnapshot, type SnapshotCameraFit, setPendingSceneSnapshot, withdrawPendingSceneSnapshot } from '../components/viewer/sceneSnapshotOwnership.js';
 import { userMovedCamera } from '../components/viewer/streamingBounds.js';
+import { assertCachedInOwnFrame } from './ingest/cachedModelFrame.js';
 import { peekAuthoritativeScoutFit } from './ingest/earlyScoutSlot.js';
 import { tapSceneSnapshot } from '../lib/perf/sceneIdentityTap.js';
 import { recordFirstVisible } from '../lib/perf/loadTrace.js';
@@ -204,7 +205,7 @@ export function attestAdoptedShards(modelId: string, adopted: Pick<AdoptedSceneS
 
 /**
  * Draw the entry's finished scene, or return null so the hit streams. Throws, with nothing
- * drawn, when the entry holds a shard that cannot be read: the caller drops the entry and
+ * drawn, when the entry holds a shard that cannot be read or sits at a distant model's offset: the caller drops the entry and
  * the file is read again, instead of showing the model without that part.
  */
 export async function adoptCachedSceneSnapshot(
@@ -233,6 +234,7 @@ export async function adoptCachedSceneSnapshot(
   // The last awaits: a reset or discard of the model since adoption began supersedes the snapshot itself,
   // whatever the optional isStale says. Nothing is adopted or uploaded; the hit streams instead.
   if (isStale?.() || !instancedShardSupplyCurrent(modelId, supply)) return null;
+  assertCachedInOwnFrame(cacheResult, shards);
   const decodedShards = shards.map((bytes) => decodeInstancedShard(new Uint8Array(bytes)));
   // The viewport hides the stored type index's ids under the current toggles before the first frame.
   const typeToken = {};

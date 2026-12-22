@@ -18,6 +18,8 @@ import { instancedShardModelRemoved, instancedShardSupplyToken } from '@/store/i
 import { decideCacheHit, decideCacheLoadOutcome } from '../cacheTier.js';
 import { getCached, deleteCached, type useIfcCache } from '../useIfcCache.js';
 import { getViewerSchemaVersion } from './viewerModelIngest.js';
+import { joinSceneOffset } from './cachedModelFrame.js';
+import type { sharedRtcOffsetForAdd } from './pendingPrimarySession.js';
 import type { ServedCacheHit } from './cacheRevalidation.js';
 import type { EarlyGeometryScout } from './earlyScoutSlot.js';
 import { LOAD_COMPLETE, watchLoadSupersession, type createModelLoadActivity } from '../modelLoadCanceller.js';
@@ -47,6 +49,8 @@ export interface LocalCacheLoadOptions extends Omit<LoadBranchContext, 'targetKi
   isResourceRetryLoad: boolean;
   activity: ReturnType<typeof createModelLoadActivity>;
   earlyScout: EarlyGeometryScout | null;
+  /** The offset the scene is drawn against, once known; null when the load was aborted first. */
+  sceneOffset(): ReturnType<typeof sharedRtcOffsetForAdd>;
   /** The load's identity pass, read once the hit is served. */
   placementIdentity(): Promise<string | undefined>;
   loadFromCache: CacheOps['loadFromCache'];
@@ -102,9 +106,12 @@ export async function loadFromLocalCache(opts: LocalCacheLoadOptions): Promise<b
         earlyScout?.supersede(setGeometryResult);
         const supersededHit = { success: false, meshCount: 0, totalVertices: 0, totalTriangles: 0, superseded: true };
         const cacheLoadResult = target.kind === 'federated'
-          ? await loadFederatedFromCache(cacheResult, servedKey, buffer, () => isStale() || removedSinceLookup(), trace, (hit) => {
+          ? await loadFederatedFromCache(cacheResult, servedKey, buffer, () => isStale() || removedSinceLookup(), trace, async (hit) => {
+            const scene = await opts.sceneOffset();
+            // Meshed again: this load ended (checked below), or the entry does not reach that far.
+            if (!scene || isStale() || removedSinceLookup() || !joinSceneOffset(hit, scene.rtcOffset)) return false;
             federatedHitStore = hit.dataStore;
-            return finalizeModel(hit.dataStore, hit.geometry, getViewerSchemaVersion(hit.dataStore), { loadState: 'complete', cacheState: 'hit',
+            await finalizeModel(hit.dataStore, hit.geometry, getViewerSchemaVersion(hit.dataStore), { loadState: 'complete', cacheState: 'hit',
               loadPath: 'cache', tessellationTier: loadTessellationTier, skipSmallCuts: skipSmallCutsAtLoad }, hit.instancedShards);
           }).then((result) => (!result.success && removedSinceLookup() ? supersededHit : result))
           : await loadFromCache(cacheResult, file.name, modelId, servedKey, buffer, () => isStale(), trace);

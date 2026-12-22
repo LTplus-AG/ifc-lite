@@ -160,5 +160,36 @@ for (const [name, dir] of bundles) {
       assert.throws(() => encode(mesh({ color: values([1, 0]) })), /invalid length 2, expected an array of length 4/);
       assert.throws(() => encode(mesh({ indices: values([0, 'x', 2]) })), /invalid type: string "x", expected u32/);
     });
+
+    // Typed arrays are copied by their internal length. The property here
+    // answers with the true length and counts how often it is read.
+    const ownLength = (array, reads) => Object.defineProperty(array, 'length', {
+      get() { reads.count++; return array.byteLength / array.BYTES_PER_ELEMENT; },
+    });
+
+    it('a rejected byte array is copied by its internal length', async () => {
+      await load();
+      const reads = { count: 0 };
+      const bytes = ownLength(new Uint8Array(8), reads);
+      // Not iterable, so the reader reports it as bytes.
+      Object.defineProperty(bytes, Symbol.iterator, { value: undefined });
+      assert.throws(() => encode(mesh({ positions: bytes })), /invalid type: byte array, expected a sequence/);
+      assert.equal(reads.count, 0);
+    });
+
+    it('a retained run copies its ids by their internal length', async () => {
+      await load();
+      const reads = { count: 0 };
+      const ids = ownLength(Uint32Array.of(1, 2), reads);
+      const stop = new Error('options were read');
+      const session = new wasm.RetainedModelSession();
+      try {
+        // The first event follows the options and precedes any kernel worker.
+        await assert.rejects(session.run(ifc, { detail: 'view', ids }, () => { throw stop; }), error => error === stop);
+      } finally {
+        session.free();
+      }
+      assert.equal(reads.count, 0);
+    });
   });
 }

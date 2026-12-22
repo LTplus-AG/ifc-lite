@@ -81,7 +81,11 @@ describe.skipIf(!existsSync(fixturePath))('extractLengthUnitScale shared parity 
       }
       if (c.unknownPrefix !== undefined) {
         expect(unit.source).toBe('default');
-        expect(reports).toEqual([expect.stringContaining(`Unrecognized SI prefix "${c.unknownPrefix}"`)]);
+        // The unit of a conversion factor is read without the prefix; only the unit itself falls back to metres.
+        const assumed = c.ifc.includes('IFCCONVERSIONBASEDUNIT') ? 'reading the unit without a prefix' : 'defaulting to meters';
+        expect(reports).toEqual([
+          `units: Unrecognized SI prefix "${c.unknownPrefix}", ${assumed} (unconfirmed — see issue #2104)`,
+        ]);
       } else {
         expect(reports.join()).not.toContain('Unrecognized SI prefix');
       }

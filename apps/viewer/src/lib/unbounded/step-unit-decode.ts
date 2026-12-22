@@ -12,6 +12,7 @@ import {
   parseRefList,
   scanStepRecordsBytes,
   scanStepRecordsBytesWithState,
+  type StepScanStateResult,
   splitStepArgs,
   stripStepComments,
   unescapeStepString,
@@ -200,6 +201,11 @@ export function collectNextUnitHopRefs(unitRecs: ReadonlyMap<number, DecodedStep
   return Array.from(ids);
 }
 
+/** Whether a scan to the end of the file started on the wrong side of a quote. */
+function isMisread(st: StepScanStateResult): boolean {
+  return st.endedInQuote || st.endedInComment || st.unquotedPageOperand;
+}
+
 function scanTailUnitRecords(
   tailBytes: Uint8Array, out: Map<number, DecodedStepRecord>, precedingBytes: Uint8Array,
 ): void {
@@ -211,7 +217,8 @@ function scanTailUnitRecords(
   });
   // A PAGE operand mistaken for an opening quote can balance the closing
   // quote at EOF, leaving records from inside the literal in the first pass.
-  const misread = st.endedInQuote || st.unquotedPageOperand;
+  // So can a `/*` in the text of a literal, which hides the quotes behind it.
+  const misread = isMisread(st);
   if (!misread && st.strayQuotes === 0) {
     for (const [k, v] of firstPass) out.set(k, v);
     return;
@@ -227,7 +234,7 @@ function scanTailUnitRecords(
   // A damaged tail can have stray quotes in both passes. The misread one has
   // more, or as many and takes records for text.
   const fewer = st.strayQuotes - st2.strayQuotes || retry.size - firstPass.size;
-  const useRetry = !st2.endedInQuote && (misread || fewer > 0);
+  const useRetry = !isMisread(st2) && (misread || fewer > 0);
   for (const [k, v] of (useRetry ? retry : firstPass)) out.set(k, v);
 }
 

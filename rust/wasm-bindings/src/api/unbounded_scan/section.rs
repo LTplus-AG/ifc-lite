@@ -32,6 +32,9 @@ enum Gap {
     Star,
 }
 
+/// Whether trivia may stand before the byte of [`DATA_START`] at `at`.
+fn between_tokens(at: usize) -> bool { matches!(at, 1 | 7 | 8 | 12) }
+
 #[derive(Default)]
 pub(super) struct SectionTracker {
     tok: [u8; FILE_END.len()],
@@ -80,14 +83,17 @@ impl SectionTracker {
     pub fn read_header_string(&mut self, text: &[u8]) -> Option<(usize, bool)> {
         for (i, &b) in text.iter().enumerate() {
             let at = usize::from(self.data_start);
-            let between_tokens = matches!(at, 7 | 8 | 12);
-            // Behind the ENDSEC a comment is one, and a quote in it is text.
+            // Behind the ENDSEC a comment is one, and a quote in it is text. At
+            // the line's start it may be text itself: it ends with the line,
+            // and a quote in it is one.
+            let ends_gap = at == 1 && matches!(b, b'\'' | b'\n' | b'\r');
             let gap = match (self.data_gap, b) {
+                _ if ends_gap => Gap::None,
                 (Gap::Slash, b'*') => Gap::Comment,
                 (Gap::Comment | Gap::Star, b'*') => Gap::Star,
                 (Gap::Star, b'/') => { self.data_gap = Gap::None; continue; }
                 (Gap::Comment | Gap::Star, _) => Gap::Comment,
-                (Gap::None, b'/') if between_tokens => Gap::Slash,
+                (Gap::None, b'/') if between_tokens(at) => Gap::Slash,
                 _ => Gap::None,
             };
             if gap != Gap::None { self.data_gap = gap; continue; }
@@ -106,7 +112,7 @@ impl SectionTracker {
             }
             if DATA_START[at] == b.to_ascii_uppercase() || (at == 0 && line_break) {
                 self.data_start = at as u8 + 1;
-            } else if !(is_step_space(b) && (at == 1 || between_tokens)) {
+            } else if !(is_step_space(b) && between_tokens(at)) {
                 self.data_start = u8::from(line_break);
             }
             if b == b'\'' { return Some((i, false)); }

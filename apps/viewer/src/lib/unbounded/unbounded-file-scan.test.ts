@@ -119,7 +119,8 @@ describe('STEP window protocol (#13165)', () => {
       ["FILE_SCHEMA(('IFC2X3'", 'IFC4'],
     ];
     for (const [text, schemaName] of strings) {
-      for (const data of ['\nENDSEC;\nDATA;', "\r\n ENDSEC ;/* it's 'data', */ data /**/ ;", "\nENDSEC;\nDATA('it',('IFC4'));"]) {
+      for (const data of ['\nENDSEC;\nDATA;', "\r\n ENDSEC ;/* it's 'data', */ data /**/ ;", "\nENDSEC;\nDATA('it',('IFC4'));",
+        '\n/* end */ ENDSEC;\nDATA;', '\n /* a *//**/\n\tENDSEC;DATA;']) {
         const preamble = 'ISO-10303-21;\nHEADER;\n' + text + data;
         const file = enc.encode(preamble + "\n#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);\n#2=IFCWALL(', ','a');\n" + end);
         assert.deepEqual(readStepPreamble(file), enc.encode(preamble), text + data);
@@ -128,6 +129,11 @@ describe('STEP window protocol (#13165)', () => {
       }
     }
     assert.throws(() => readStepPreamble(enc.encode("HEADER;\nFILE_NAME('Bob's.ifc);\nENDSEC;\n/* DATA;")), /DATA/);
+    // Text that only looks like the start of DATA, or like a comment.
+    for (const name of ["'a\nENDSEC / ;\nDATA;'", "'Bob'\n/ENDSEC;\nDATA;'", "'a\n/* b'", "'a\n/* b\nc'"]) {
+      const preamble = `HEADER;\nFILE_NAME(${name},'');\nENDSEC;\nDATA;`;
+      assert.deepEqual(readStepPreamble(enc.encode(preamble + "\n#1=IFCWALL('a');\n")), enc.encode(preamble), name);
+    }
   });
 
   it('reads every record of a block that the scanner indexes behind a damaged one', () => {
@@ -159,6 +165,21 @@ describe('STEP window protocol (#13165)', () => {
     for (const tail of [record + unit, record + damaged + unit, record + unit + damaged, record + damaged + unit + damaged]) {
       const bytes = enc.encode(tail + "#45=IFCWALL('c','d');\n" + end);
       for (let split = 3; split < record.length; split++) {
+        const units = detectUnitsFromHeadTail(enc.encode(header), bytes.subarray(split), bytes.subarray(split - 3, split));
+        assert.equal(units.lengthScale, 0.001, `${tail} from ${split}`);
+      }
+    }
+  });
+
+  it('reads the units of a tail that starts in a string or holds text that looks like a comment', () => {
+    const unit = '#43=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);\n';
+    const wall = (name: string) => `#41=IFCWALL('a','${name}');\n`;
+    for (const tail of [
+      wall('/* big') + unit, wall('5\\S\\\'') + unit + "ENDSEC;\nDATA('y',('IFC4'));\n#44=IFCWALL($);\n",
+      wall('a') + "#44=IFCWALL('it's /* big');\n" + unit,
+    ]) {
+      const bytes = enc.encode(tail + end);
+      for (let split = 3; split < tail.indexOf('\n'); split++) {
         const units = detectUnitsFromHeadTail(enc.encode(header), bytes.subarray(split), bytes.subarray(split - 3, split));
         assert.equal(units.lengthScale, 0.001, `${tail} from ${split}`);
       }

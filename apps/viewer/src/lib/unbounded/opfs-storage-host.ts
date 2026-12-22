@@ -12,9 +12,9 @@ import type { SerializedRingState } from './tile-cache-ring.js';
 export const UNBOUNDED_OPFS_ROOT_DIR = 'ifc-lite-unbounded-v1';
 /**
  * Bumped to 2 alongside `TMT2` (`suppressHlod`) and `UTL2` (prototype hash) write-format changes (#13206).
- * Bumped to 3 because older indexes can lack records behind an apostrophe that is not doubled.
+ * Bumped to 4 because older indexes can lack records behind an apostrophe that is not doubled.
  */
-export const UNBOUNDED_MANIFEST_VERSION = 3;
+export const UNBOUNDED_MANIFEST_VERSION = 4;
 
 export interface OpfsDirLike {
   openSync(name: string): Promise<SyncAccessHandleLike>;

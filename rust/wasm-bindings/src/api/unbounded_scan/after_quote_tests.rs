@@ -73,6 +73,12 @@ fn an_unescaped_apostrophe_in_the_header_loses_nothing() {
         "FILE_SCHEMA(('IFC4'",
         "FILE_SCHEMA(('IFC4' /* c */\r",
         "FILE_NAME('a.ifc);\nENDSEC;\nENDSEC / ;",
+        // Text that only looks like the start of DATA, or like a comment.
+        "FILE_NAME('a\nENDSEC / ;\nDATA;\n#9=IFCWALL(9);','',(''),(''),'','','');",
+        "FILE_NAME('Bob'\n/ENDSEC;\nDATA;\n#9=IFCWALL(9);','',(''),(''),'','','');",
+        "FILE_NAME('a\n/* b','',(''),(''),'','','');",
+        "FILE_NAME('a\n/* b\nc','',(''),(''),'','','');",
+        "FILE_NAME('Bob's\n/* b.ifc);",
         // An edition 3 anchor is a string outside parentheses.
         "FILE_NAME('a','',(''),(''),'','','');\nENDSEC;\nANCHOR;\n<a>='x';\n<b>='y';",
     ] {
@@ -113,11 +119,23 @@ fn an_unclosed_header_string_ends_at_every_form_of_the_data_marker() {
     for marker in [
         "\nENDSEC;\nDATA;", "\r\n  endsec ; data ;", "\nENDSEC;DATA;", "\nENDSEC/**/;/***/DATA/* ; */;",
         "\nENDSEC;\nDATA('it',('IFC4'));", "\nENDSEC;\nDATA /* c */ ('it's',('IFC4'));",
+        "\n/* end */ ENDSEC;\nDATA;", "\n /* a *//**/\n\tENDSEC;DATA;",
     ] {
         for header in ["FILE_NAME('Bob's.ifc);", "FILE_NAME('a.ifc);", "FILE_SCHEMA(('IFC4'"] {
             let text = format!("ISO-10303-21;\nHEADER;\n{header}{marker}\n{data}ENDSEC;\nEND-ISO-10303-21;\n");
             check(&text, &[1, 2], 0);
         }
+    }
+}
+
+/// The `\S\` before the marker belongs to the header string, not to the first
+/// string of DATA. A push can end between the two.
+#[test]
+fn an_unclosed_header_string_leaves_nothing_to_the_first_string_of_data() {
+    let text = "HEADER;\nFILE_NAME('5\\S\\\nENDSEC;\nDATA;\n#1=IFCWALL('',$);\n#2=IFCWALL('b',$);\nENDSEC;\nEND-ISO-10303-21;\n";
+    for width in 1..=text.len() {
+        let found = scan(text, width);
+        assert_eq!((found.entities, found.truncated, found.incomplete), (2, 0, false), "width {width}");
     }
 }
 

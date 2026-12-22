@@ -15,19 +15,22 @@ export function isStepSpaceCode(ch: number): boolean {
   return ch === 32 || ch === 9 || ch === 10 || ch === 13 || ch === 11 || ch === 12;
 }
 
+/** Past the comment that opens at `pos`, or the end of the slice. */
+function pastComment(bytes: Uint8Array, pos: number): number {
+  const len = bytes.length;
+  let i = pos + 2;
+  while (i + 1 < len && !(bytes[i] === 42 && bytes[i + 1] === 47)) i++;
+  return i + 1 < len ? i + 2 : len;
+}
+
 export function skipStepTriviaBytes(bytes: Uint8Array, pos: number): number {
   let i = pos;
   const len = bytes.length;
   while (i < len) {
     const ch = bytes[i]!;
-    if (isStepSpaceCode(ch)) { i++; continue; }
-    if (ch === 47 && i + 1 < len && bytes[i + 1] === 42) {
-      i += 2;
-      while (i + 1 < len && !(bytes[i] === 42 && bytes[i + 1] === 47)) i++;
-      i = i + 1 < len ? i + 2 : len;
-      continue;
-    }
-    break;
+    if (isStepSpaceCode(ch)) i++;
+    else if (ch === 47 && i + 1 < len && bytes[i + 1] === 42) i = pastComment(bytes, i);
+    else break;
   }
   return i;
 }
@@ -133,6 +136,31 @@ function pastWord(bytes: Uint8Array, pos: number, word: string): number {
 }
 
 /**
+ * Past white space, and past comments that hold no quote and no line break.
+ * Any other may be text of the string that is being read.
+ */
+function pastLineComments(bytes: Uint8Array, pos: number): number {
+  const len = bytes.length;
+  for (let i = pos; ;) {
+    while (i < len && isStepSpaceCode(bytes[i]!)) i++;
+    if (bytes[i] !== 47 || bytes[i + 1] !== 42) return i;
+    let end = i + 2;
+    while (end < len && bytes[end] !== 39 && bytes[end] !== 10 && bytes[end] !== 13
+      && !(bytes[end] === 42 && bytes[end + 1] === 47)) end++;
+    if (bytes[end] !== 42) return i;
+    i = end + 2;
+  }
+}
+
+/** Whether the trivia from `from` up to `to` holds a line break outside its comments. */
+function breaksLine(bytes: Uint8Array, from: number, to: number): boolean {
+  for (let i = from; i < to; i = bytes[i] === 47 ? pastComment(bytes, i) : i + 1) {
+    if (bytes[i] === 10 || bytes[i] === 13) return true;
+  }
+  return false;
+}
+
+/**
  * Past the `;` of the HEADER statement at `start`, or -1 when the slice ends
  * first. A string that does not close runs on, at most to the line `ENDSEC;`
  * with `DATA` after it. The statement then ends at that `DATA`.
@@ -157,12 +185,14 @@ export function nextHeaderStatement(bytes: Uint8Array, start: number): number {
       // Outside parentheses a string is no parameter: `<name>='text';`.
       const at = depth > 0 ? strayQuoteEnd(bytes, i) : -1;
       inQuote = at >= 0;
+      const lineStart = inQuote && breaksLine(bytes, i + 1, at);
       i = inQuote ? at : i + 1;
-      continue;
+      if (!lineStart) continue;
+    } else {
+      i++;
+      if (ch !== 10 && ch !== 13) continue;
     }
-    i++;
-    if (ch !== 10 && ch !== 13) continue;
-    while (i < len && isStepSpaceCode(bytes[i]!)) i++;
+    i = pastLineComments(bytes, i);
     for (let p = pastWord(bytes, i, 'ENDSEC'); p >= 0; p = pastWord(bytes, i, 'ENDSEC')) {
       i = skipStepTriviaBytes(bytes, p);
       if (bytes[i] !== 59) break;

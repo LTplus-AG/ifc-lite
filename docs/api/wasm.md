@@ -573,8 +573,8 @@ before anything else is an apostrophe that is not doubled, as in `'Bob's'`.
 The scanner then omits the whole record with its edges and counts one loss in
 `truncatedRecordCount`. If the apostrophe stands right before the closing quote
 (`'Smiths''`), the string runs on, and every record up to and including the
-next one with a quote is omitted for that one loss. In the header such an
-apostrophe loses nothing.
+next one with a quote is omitted for that one loss. In a header with line
+breaks such an apostrophe loses nothing.
 The scanner captures up to 2,048 raw bytes of the `GlobalId` literal.
 If it exceeds the limit, the scanner omits the hash and reports truncation
 while still reading later attributes and relationship edges. If the scanner

@@ -767,7 +767,7 @@ describe('OpfsStorageController cold/warm lifecycle (#13165, #13194)', () => {
     // Warm hit with matching size & lastModified.
     const warm = await ctrl.checkWarm({ key, fileSize, lastModified });
     assert.equal(warm.hit, true);
-    assert.equal(warm.manifest?.version, 3, 'an index from before the apostrophe fix must not be reused');
+    assert.equal(warm.manifest?.version, 4, 'an index from before the apostrophe fix must not be reused');
     assert.ok(warm.spatialTreeBuf, 'SPT2 spatial_tree.bin must round-trip on warm reopen');
     const restoredTree = deserializeSpatialTree(warm.spatialTreeBuf);
     assert.equal(restoredTree?.nodes.length, 2);
@@ -802,7 +802,7 @@ describe('OpfsStorageController cold/warm lifecycle (#13165, #13194)', () => {
     assert.equal((await ctrl.checkWarm({ key, fileSize, lastModified: lastModified + 1 })).hit, false);
     assert.equal((await ctrl.checkWarm({ key, fileSize: fileSize + 1, lastModified })).hit, false);
     const savedManifestBytes = host.dirs.get(key)!.get('manifest.json')!;
-    const legacyManifest = { ...JSON.parse(new TextDecoder().decode(savedManifestBytes)), version: 2 };
+    const legacyManifest = { ...JSON.parse(new TextDecoder().decode(savedManifestBytes)), version: 3 };
     host.dirs.get(key)!.set('manifest.json', enc.encode(JSON.stringify(legacyManifest)));
     assert.equal(
       (await ctrl.checkWarm({ key, fileSize, lastModified })).hit,

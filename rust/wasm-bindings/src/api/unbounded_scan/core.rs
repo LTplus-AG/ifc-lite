@@ -230,7 +230,11 @@ impl UnboundedStreamScannerCore {
                 let start = i;
                 let quote = if self.rec_active { find_byte(&chunk[i..], b'\'') } else {
                     match self.section.read_header_string(&chunk[i..]) {
-                        Some((data, true)) => { self.in_quote = false; i += data; continue; }
+                        Some((data, true)) => {
+                            self.in_quote = false;
+                            self.quote_tail = [0; 3];
+                            i += data; continue;
+                        }
                         quote => quote.map(|(at, _)| at),
                     }
                 };

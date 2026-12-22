@@ -85,6 +85,8 @@ impl UnboundedStreamScannerCore {
                 self.after_quote = Trivia;
                 return i + 1;
             }
+            // The `/` is text, so the marker does not begin a line here.
+            self.section.expect_data(false);
         } else if b == b'/' {
             self.pending_slash = true;
             return i + 1;

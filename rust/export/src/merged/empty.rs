@@ -155,25 +155,26 @@ fn plan_container_drops(models: &[MergedModel], ctx: &DropCtx) -> DropPlan {
         let mode = ctx.modes.get(i);
         let compatible = mode.is_some_and(|m| m.compatible);
         let mut remap: HashMap<u32, u32> = HashMap::new();
+        let mut apart: HashSet<u32> = HashSet::new();
         if i > 0 && compatible {
             let mut skip: HashSet<u32> = HashSet::new();
-            ctx.spatial_lookup.unify(
+            apart = ctx.spatial_lookup.unify(
                 &index,
                 &mut remap,
                 &mut skip,
                 ctx.merge_sites,
                 ctx.merge_buildings,
                 ctx.merge_storeys,
-            );
+            ).apart;
         }
 
-        let canon = canonical_containers(&index, &included, &remap, compatible, i, &mut guid_node);
+        let canon = canonical_containers(&index, &included, &remap, &apart, compatible, i, &mut guid_node);
         graph.nodes.extend(canon.values().copied());
         // GlobalId unification the emit loop is sure to repeat (#5937).
         let schemas = (crate::schema_convert::canon(&detect_schema(model.content)), crate::schema_convert::canon(ctx.schema));
         let scale = mode.map_or(1.0, |m| m.scale);
         let salt = super::plan::model_salt(model, i);
-        let guid_model = GuidModel { index: &index, included: &included, remap: &remap, first: i == 0, compatible, base, scale, origin: &ctx.origins[i], salt: &salt, schemas };
+        let guid_model = GuidModel { index: &index, included: &included, remap: &remap, apart: &apart, first: i == 0, compatible, base, scale, origin: &ctx.origins[i], salt: &salt, schemas };
         let mut resolved = guids.plan(&guid_model);
         resolved.extend(remap.iter().map(|(&k, &v)| (k, v)));
         let withheld = claims.withheld(&index, &included, &resolved, base, i > 0 && compatible);
@@ -216,6 +217,7 @@ fn canonical_containers(
     index: &ModelIndex,
     included: &HashSet<u32>,
     remap: &HashMap<u32, u32>,
+    apart: &HashSet<u32>,
     compatible: bool,
     model: usize,
     guid_node: &mut HashMap<String, Node>,
@@ -231,7 +233,7 @@ fn canonical_containers(
         }
         let node = if let Some(&target) = remap.get(&id) {
             (0, target)
-        } else if compatible {
+        } else if compatible && !apart.contains(&id) {
             match index.line_bytes(id).and_then(|b| extract_global_id_fast(ty, b)) {
                 Some(guid) => *guid_node.entry(guid).or_insert((model, id)),
                 None => (model, id),

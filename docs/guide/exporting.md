@@ -929,13 +929,13 @@ empty string.
 
 #### Mixed units
 
-A merged project has one unit assignment, the first model's. When a model
-declares another length, plane angle, area or volume unit, `unitReconciliation`
-controls the result:
+A merged project has one unit assignment, the first model's. When a later model
+has another length unit, or holds values in another plane angle, area or volume
+unit, `unitReconciliation` controls the result:
 
 | Mode | Behaviour |
 |------|-----------|
-| `'auto'` (default) | Unit-aware: models that agree in all four units are unified; a differing-unit model is **federated** as its own `IfcProject`, with its own units, so its numbers keep their meaning. The output then holds more than one `IfcProject` (flagged in `stats.warnings`, with the units that differ). |
+| `'auto'` (default) | Unit-aware: models whose values can be read in the first model's units are unified; a differing-unit model is **federated** as its own `IfcProject`, with its own units, so its numbers keep their meaning. The output then holds more than one `IfcProject` (flagged in `stats.warnings`, with the units that differ), which strict validators reject. |
 | `'normalize'` | Rescales every length-valued datum of a model in another length unit into the first model's unit, then unifies it — the output is **one single-unit `IfcProject`** that opens correctly everywhere. `stats.normalizedModelCount` reports how many models were rescaled. It converts no angles, so a model in another plane angle unit is federated as in `'auto'`. |
 | `'assume-shared'` | Forces one project without rescaling. Use only when units are already normalised; mixing real units this way mis-scales geometry. |
 
@@ -943,6 +943,14 @@ An undeclared unit is read as SI: radians, square metres, cubic metres. Conversi
 factors that agree to 0.1 % are the same unit, since files round them (a degree as
 `1.745E-2`). Two declared units without a readable scale are the same when they
 have the same name.
+
+A different plane angle, area or volume unit only counts when the later model
+holds a value in it, since otherwise nothing can be misread. Angles are typed
+angle values, the parameters of trimmed curves other than lines, and angle
+attributes such as those of revolved solids, sloped profiles and alignment
+segments; areas and volumes are typed values and quantities. In doubt the unit
+counts as used. The conversion factor of a unit is not a value. When a later
+model is itself a merged file with several projects, each of them has to fit.
 
 Other units (mass, time, force, pressure, power, flow, temperature, currency, ...)
 do not keep a model apart, and **no mode converts their values**: a model in grams
@@ -992,8 +1000,9 @@ keeps its storeys, even when the first model has storeys of the same names. An
 IFC4X3 facility such as `IfcBridge` places its storeys as a building does, but is
 itself only unified by GlobalId. A repeated GlobalId does not decide when the two
 storeys agree in neither name nor height and another storey of the matched
-building agrees in both, as in two projects made from one template. All
-names are matched before any elevation is looked at. By elevation, two storeys
+building agrees in both, as in two projects made from one template. A container
+whose GlobalId does not decide, and that matches nothing else, is written on its
+own with a new GlobalId. All names are matched before any elevation is looked at. By elevation, two storeys
 are one when each is the other's single nearest and they are at most 0.5 m
 apart, whatever the model's length unit; two equally near storeys match neither.
 

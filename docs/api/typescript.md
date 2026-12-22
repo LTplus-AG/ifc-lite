@@ -629,8 +629,8 @@ class MergedExporter {
 
 `MergeExportOptions.unitReconciliation` controls mixed units:
 
-- `'auto'` (default): a model with a different length, plane angle, area or volume unit is federated as its own `IfcProject`
-- `'normalize'`: rescale a model with a different length unit into the first model's unit (one single-unit project); a model with a different plane angle unit is still federated
+- `'auto'` (default): a model with a different length unit, or with values in a different plane angle, area or volume unit, is federated as its own `IfcProject`
+- `'normalize'`: rescale a model with a different length unit into the first model's unit (one single-unit project); a model with values in a different plane angle unit is still federated
 - `'assume-shared'`: force one project without rescaling
 
 Spatial matching is tunable per container type via `mergeSites` / `mergeBuildings` (`'single' | 'by-name'`) and `mergeStoreys` (`'by-name' | 'by-elevation' | 'by-name-then-elevation'`).

@@ -272,7 +272,8 @@ pub(super) fn reconcile_global_ids<'a>(index: &ModelIndex<'a>, compatible: bool,
             .filter(|r| r.can_unify && r.unified)
             .map(|r| (r, &r.source));
         let later = ctx.origin.record(index.line_bytes(id));
-        match match_copy(copies, ty, &later) {
+        let onto = if plan.unclear_guids.contains(&id) { Match::Apart } else { match_copy(copies, ty, &later) };
+        match onto {
             Match::Apart => { plan.kept_apart.insert(id); }
             Match::Onto(prior) if first_local => {
                 prior.source.adopt_shape(ty, &later);
@@ -374,7 +375,7 @@ impl GuidMinter {
 #[path = "content_key.rs"]
 pub(super) mod content_key;
 #[path = "content_norm.rs"]
-mod content_norm;
+pub(super) mod content_norm;
 #[path = "content_shape.rs"]
 mod content_shape;
 #[path = "duplicate_sets.rs"]

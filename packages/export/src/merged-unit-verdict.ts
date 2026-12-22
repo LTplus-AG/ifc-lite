@@ -11,6 +11,7 @@
 import { unitScalesEqual } from './merged-context.js';
 import type { DeclaredUnit, DeclaredUnits } from './merged-declared-units.js';
 import type { ModelMode } from './merged-exporter-types.js';
+import type { ValueUnit } from './merged-unit-values.js';
 
 /** The compared project units, in the order warnings name them. */
 const COMPARED_UNITS = ['length', 'plane angle', 'area', 'volume'] as const;
@@ -22,7 +23,7 @@ const DECLARED_SCALE_TOLERANCE = 1e-3;
 /** What an undeclared unit is read as: a coherent SI unit (rad, m², m³, kg). */
 const SI: DeclaredUnit = { scale: 1, name: '' };
 
-/** A model's declared units and its length unit in metres. */
+/** A project's declared units and its length unit in metres. */
 export interface UnitSource {
   units: DeclaredUnits;
   length: number;
@@ -35,18 +36,21 @@ function agree(a: DeclaredUnit = SI, b: DeclaredUnit = SI): boolean {
 }
 
 /**
- * The compared units in which `later` differs from `first`. Area and volume are
+ * The compared units in which a project of the `later` model differs from `first`. Area and volume are
  * compared only between models of one length unit, since a differing length
- * already decides.
+ * already decides. The other units count only if the later model `holds` a value
+ * in them: without one nothing can be misread, and the first model's own values
+ * keep their unit.
  */
-export function differingUnits(later: UnitSource, first: UnitSource): ComparedUnit[] {
-  const differ = (unitType: string) => !agree(later.units.get(unitType), first.units.get(unitType));
+export function differingUnits(later: readonly UnitSource[], first: UnitSource, holds: (unitType: ValueUnit) => boolean): ComparedUnit[] {
+  const differ = (project: UnitSource, unitType: ValueUnit) =>
+    !agree(project.units.get(unitType), first.units.get(unitType)) && holds(unitType);
+  const sameLength = later.every(project => unitScalesEqual(project.length, first.length));
   const differing: ComparedUnit[] = [];
-  const sameLength = unitScalesEqual(later.length, first.length);
   if (!sameLength) differing.push('length');
-  if (differ('PLANEANGLEUNIT')) differing.push('plane angle');
-  if (sameLength && differ('AREAUNIT')) differing.push('area');
-  if (sameLength && differ('VOLUMEUNIT')) differing.push('volume');
+  if (later.some(project => differ(project, 'PLANEANGLEUNIT'))) differing.push('plane angle');
+  if (sameLength && later.some(project => differ(project, 'AREAUNIT'))) differing.push('area');
+  if (sameLength && later.some(project => differ(project, 'VOLUMEUNIT'))) differing.push('volume');
   return differing;
 }
 
@@ -71,13 +75,17 @@ export function droppedUnits(later: DeclaredUnits, first: DeclaredUnits, normali
 /** What the later models' units come to: the ones kept apart, and the ones merged without their other units. */
 export class UnitWarnings {
   federatedCount = 0;
+  /** An already merged model can bring several. */
+  private federatedProjects = 0;
   private droppedCount = 0;
   private readonly federated = new Set<ComparedUnit>();
   private readonly dropped = new Set<string>();
 
   note(mode: ModelMode): void {
-    if (!mode.compatible) this.federatedCount++;
-    else if (mode.dropped?.length) this.droppedCount++;
+    if (!mode.compatible) {
+      this.federatedCount++;
+      this.federatedProjects += mode.projects ?? 1;
+    } else if (mode.dropped?.length) this.droppedCount++;
     for (const unit of mode.differing ?? []) this.federated.add(unit);
     for (const unitType of mode.dropped ?? []) this.dropped.add(unitType);
   }
@@ -101,7 +109,7 @@ export class UnitWarnings {
         `single-unit project when dimensional unit scales can be resolved, or 'assume-shared' when units are already normalised.`;
     return `${this.federatedCount} model(s) had ${units} units differing from the first model and were ` +
       `federated as separate IfcProject roots, each with its own units. The output ` +
-      `therefore contains ${this.federatedCount + 1} IfcProject instances, which intentionally relaxes ` +
+      `therefore contains ${this.federatedProjects + 1} IfcProject instances, which intentionally relaxes ` +
       `the IfcSingleProjectInstance rule (SIZEOF(IfcProject) <= 1). Some viewers ` +
       `only show the first project, or read every project in its units. ${advice}`;
   }

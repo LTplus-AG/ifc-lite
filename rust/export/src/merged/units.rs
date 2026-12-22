@@ -5,7 +5,8 @@
 //!
 //! Two models are *compatible* when their length, plane angle, area and volume
 //! units have the same SI scale within a relative tolerance, or the same name
-//! where no scale can be read ([`differing_units`]); only compatible models are unified into one project /
+//! where no scale can be read, or when the later model holds no value in the
+//! differing unit ([`differing_units`]); only compatible models are unified into one project /
 //! unit space, where a later model's `IfcUnitAssignment` is dropped.
 //! Genuine cross-unit rescaling (`unitReconciliation: 'normalize'`) is not done
 //! natively in this iteration — the caller gates it to the JS path — so the
@@ -18,6 +19,7 @@ use std::collections::BTreeSet;
 use ifc_lite_core::EntityDecoder;
 
 use super::declared_units::{DeclaredUnit, DeclaredUnits};
+use super::unit_values::holds_value_in;
 use super::MergedModel;
 
 /// How to reconcile models whose units differ from the first model's.
@@ -71,7 +73,7 @@ pub fn resolve_model_modes(
     primary_scale: f64,
 ) -> Vec<ModelUnitMode> {
     let compare = reconciliation != UnitReconciliation::AssumeShared && models.len() > 1;
-    let first = models.first().filter(|_| compare).map(|m| DeclaredUnits::read(m.content));
+    let first = models.first().filter(|_| compare).map(|m| DeclaredUnits::read(m.content).swap_remove(0));
     models
         .iter()
         .enumerate()
@@ -84,14 +86,21 @@ pub fn resolve_model_modes(
             // of the declared units, so the model's entities join the FIRST
             // model's unit space: report `primary_scale`, not the model's own.
             let Some(first) = first.as_ref().filter(|_| i > 0) else { return unified(primary_scale, Vec::new()) };
-            let declared = DeclaredUnits::read(model.content);
-            let differing = differing_units(&declared, source_scale, first, primary_scale);
+            // Every project of an already merged model must fit, as they all fold into the first model's.
+            let projects: Vec<_> = DeclaredUnits::read(model.content).into_iter().enumerate()
+                .filter(|(project, units)| *project == 0 || !units.is_empty())
+                .map(|(project, units)| {
+                    let length = if project == 0 { source_scale } else { units.get("LENGTHUNIT").map_or(1.0, |unit| unit.scale) };
+                    (units, length)
+                })
+                .collect();
+            let differing = differing_units(&projects, first, primary_scale, |unit| holds_value_in(model.content, unit));
             let normalize = reconciliation == UnitReconciliation::Normalize;
             // `normalize` unifies models of one length and plane angle unit
             // without rescaling their areas and volumes (#12720).
             let agree = |unit: &ComparedUnit| normalize && matches!(unit, ComparedUnit::Area | ComparedUnit::Volume);
             if differing.iter().all(agree) {
-                let mut dropped = dropped_units(&declared, first);
+                let mut dropped = dropped_units(&projects[0].0, first);
                 dropped.extend(differing.iter().map(|unit| format!("{}UNIT", unit.name().to_uppercase())));
                 return unified(source_scale, dropped);
             }
@@ -141,19 +150,25 @@ fn agree(a: Option<&DeclaredUnit>, b: Option<&DeclaredUnit>) -> bool {
     scales_equal(a.scale, b.scale, DECLARED_SCALE_TOLERANCE)
 }
 
-/// The compared units in which `later` differs from `first`; each comes with its
-/// length scale. Area and volume are compared only between models of one length
-/// unit, since a differing length already decides. The TypeScript twin is
-/// `differingUnits`; both are held to
+/// The compared units in which a project of the `later` model differs from
+/// `first`; each comes with its length scale. Area and volume are compared only
+/// between models of one length unit, since a differing length already decides.
+/// The other units count only if the later model `holds` a value in them: without
+/// one nothing can be misread, and the first model's own values keep their unit.
+/// The TypeScript twin is `differingUnits`; both are held to
 /// `tests/fixtures/merged_unit_verdict_vectors.json`.
-fn differing_units(later: &DeclaredUnits, later_length: f64, first: &DeclaredUnits, first_length: f64) -> Vec<ComparedUnit> {
-    let same_length = units_compatible(later_length, first_length);
-    let differ = |unit_type: &str| !agree(later.get(unit_type), first.get(unit_type));
+fn differing_units(
+    later: &[(DeclaredUnits, f64)], first: &DeclaredUnits, first_length: f64, holds: impl Fn(ComparedUnit) -> bool,
+) -> Vec<ComparedUnit> {
+    let same_length = later.iter().all(|&(_, length)| units_compatible(length, first_length));
+    let differ = |unit_type: &str, unit| {
+        later.iter().any(|(units, _)| !agree(units.get(unit_type), first.get(unit_type))) && holds(unit)
+    };
     [
         (ComparedUnit::Length, !same_length),
-        (ComparedUnit::PlaneAngle, differ("PLANEANGLEUNIT")),
-        (ComparedUnit::Area, same_length && differ("AREAUNIT")),
-        (ComparedUnit::Volume, same_length && differ("VOLUMEUNIT")),
+        (ComparedUnit::PlaneAngle, differ("PLANEANGLEUNIT", ComparedUnit::PlaneAngle)),
+        (ComparedUnit::Area, same_length && differ("AREAUNIT", ComparedUnit::Area)),
+        (ComparedUnit::Volume, same_length && differ("VOLUMEUNIT", ComparedUnit::Volume)),
     ].into_iter().filter_map(|(unit, differs)| differs.then_some(unit)).collect()
 }
 

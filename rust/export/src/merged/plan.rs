@@ -230,6 +230,8 @@ pub(super) struct ModelPlan {
     pub(super) local_guids: HashMap<u32, String>,
     /// Local express ids that repeat an earlier GlobalId with other content (#12648): re-stamped, and reported.
     pub(super) kept_apart: HashSet<u32>,
+    /// Containers no GlobalId may join (`spatial::Unified::apart`).
+    pub(super) unclear_guids: HashSet<u32>,
     /// Unified records whose equivalence was verified by content (#12648, #12720), eligible for type-set pruning.
     pub(super) verified_types: HashSet<u32>,
     /// Shared containers unified onto an earlier record with the same GlobalId whose own attributes differed (#12661).
@@ -308,7 +310,7 @@ pub(super) fn build_plan(
         }
         // Unify spatial containers. Aggregations they make redundant are
         // stripped at emit time, on the final line (`single_parents`, #5727).
-        let moved = ctx.spatial_lookup.unify(
+        let unified = ctx.spatial_lookup.unify(
             index,
             &mut plan.shared_remap,
             &mut plan.skip,
@@ -316,7 +318,8 @@ pub(super) fn build_plan(
             ctx.merge_buildings,
             ctx.merge_storeys,
         );
-        plan.moved_storeys = moved.into_iter().filter(|(id, _)| ctx.included.contains(id)).map(|(_, text)| text).collect();
+        plan.unclear_guids = unified.apart;
+        plan.moved_storeys = unified.moved.into_iter().filter(|(id, _)| ctx.included.contains(id)).map(|(_, text)| text).collect();
     }
 
     // Reconcile GlobalIds for every model — including the first, whose two rooted

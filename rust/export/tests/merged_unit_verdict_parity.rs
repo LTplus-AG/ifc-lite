@@ -15,6 +15,7 @@ struct Fixture {
 #[serde(rename_all = "camelCase")]
 struct Case {
     name: String,
+    schema: Option<String>,
     unit_reconciliation: Option<String>,
     first: Units,
     later: Units,
@@ -23,16 +24,18 @@ struct Case {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Units {
     records: Vec<String>,
     assigned: Vec<String>,
+    second_project: Option<Vec<String>>,
 }
 
 fn guid(key: &str) -> String {
     format!("{key:0<22}")
 }
 
-fn model(units: &Units, tag: &str, wall: &str) -> String {
+fn model(units: &Units, tag: &str, wall: &str, schema: &str) -> String {
     let id = |suffix: &str| guid(&format!("{tag}{suffix}"));
     let mut lines = units.records.clone();
     lines.extend([
@@ -43,7 +46,11 @@ fn model(units: &Units, tag: &str, wall: &str) -> String {
         format!("#24=IFCRELAGGREGATES('{}',$,$,$,#21,(#22));", id("a")),
         format!("#25=IFCRELCONTAINEDINSPATIALSTRUCTURE('{}',$,$,$,(#23),#22);", id("c")),
     ]);
-    ifc_lite_testkit::step_file("IFC4", &lines)
+    if let Some(second) = &units.second_project {
+        lines.push(format!("#30=IFCUNITASSIGNMENT(({}));", second.join(",")));
+        lines.push(format!("#31=IFCPROJECT('{}',$,'Q',$,$,$,$,$,#30);", id("q")));
+    }
+    ifc_lite_testkit::step_file(schema, &lines)
 }
 
 #[test]
@@ -52,7 +59,8 @@ fn merged_unit_verdict_parity_vectors() {
     assert!(!fixture.cases.is_empty());
     let mut failures = Vec::new();
     for case in &fixture.cases {
-        let texts = [model(&case.first, "m0", "v"), model(&case.later, "m1", "w"), model(&case.first, "m2", "w")];
+        let schema = case.schema.as_deref().unwrap_or("IFC4");
+        let texts = [model(&case.first, "m0", "v", schema), model(&case.later, "m1", "w", schema), model(&case.first, "m2", "w", schema)];
         let models: Vec<MergedModel> =
             texts.iter().enumerate().map(|(i, t)| MergedModel { content: t.as_bytes(), id: format!("m{i}"), included: None }).collect();
         let unit_reconciliation = match case.unit_reconciliation.as_deref() {

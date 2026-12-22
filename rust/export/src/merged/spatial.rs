@@ -130,7 +130,10 @@ struct RootContainers {
     ids: Vec<u32>,
     /// Lowercased, in record order.
     by_name: HashMap<String, Vec<u32>>,
+    /// Those whose GlobalId no other of these has.
     by_guid: HashMap<String, u32>,
+    /// Every GlobalId, also a repeated one.
+    guids: HashSet<String>,
 }
 
 impl RootContainers {
@@ -145,6 +148,7 @@ impl RootContainers {
             }
             guids.push((extract_global_id_fast(ty, line.as_bytes()), id));
         }
+        found.guids = guids.iter().filter_map(|(guid, _)| guid.clone()).collect();
         found.by_guid = by_unique_guid(guids.into_iter());
         found
     }
@@ -190,6 +194,15 @@ fn ids_of<'i>(index: &'i ModelIndex, ty: &'i str) -> impl Iterator<Item = u32> +
     index.order.iter().copied().filter(move |id| index.type_of.get(id).is_some_and(|t| t == ty))
 }
 
+/// What [`SpatialLookup::unify`] says besides the matches.
+pub(super) struct Unified {
+    /// The storeys that joined one at another height, as [`match_storeys`] returns them.
+    pub(super) moved: Vec<(u32, String)>,
+    /// Containers whose GlobalId the first model has, but which does not say
+    /// which container is meant: the GlobalId pass must not join them by it.
+    pub(super) apart: HashSet<u32>,
+}
+
 /// First-model spatial index used to match later models' containers onto it.
 pub(super) struct SpatialLookup {
     sites: RootContainers,
@@ -213,8 +226,7 @@ impl SpatialLookup {
 
     /// Match `later`'s `IfcSite` / `IfcBuilding` / `IfcBuildingStorey` onto the
     /// first model's, recording each match in `shared_remap` (local id →
-    /// first-model id) and `skip` (the local line is not emitted). Returns the
-    /// storeys that joined one at another height, as [`match_storeys`] does.
+    /// first-model id) and `skip` (the local line is not emitted).
     pub(super) fn unify(
         &self,
         later: &ModelIndex,
@@ -223,12 +235,26 @@ impl SpatialLookup {
         site_strategy: ContainerMergeStrategy,
         building_strategy: ContainerMergeStrategy,
         storey_strategy: StoreyMergeStrategy,
-    ) -> Vec<(u32, String)> {
+    ) -> Unified {
+        let mut apart = HashSet::new();
+        let mut keep_apart = |ty: &str, guids: &HashSet<String>, joined: &dyn Fn(u32, &str) -> bool| {
+            for id in ids_of(later, ty) {
+                let guid = later.line_bytes(id).and_then(|line| extract_global_id_fast(ty, line));
+                if guid.is_some_and(|guid| guids.contains(&guid) && !joined(id, &guid)) {
+                    apart.insert(id);
+                }
+            }
+        };
         let sites = self.sites.match_all(later, "IFCSITE", later.site_count, site_strategy);
+        keep_apart("IFCSITE", &self.sites.guids, &|id, _| sites.contains_key(&id));
         let mut buildings = HashMap::new();
         let mut facility_of = HashMap::new();
         for (ty, first) in FACILITY_TYPES.into_iter().zip(&self.facilities) {
             let matches = first.match_all(later, ty, ids_of(later, ty).count(), building_strategy);
+            // A facility other than a building is left to the GlobalId pass, so only a match by GlobalId counts.
+            keep_apart(ty, &first.guids, &|id, guid| {
+                matches.get(&id).is_some_and(|joined| ty == "IFCBUILDING" || first.by_guid.get(guid) == Some(joined))
+            });
             facility_of.extend(matches.iter().map(|(&id, &first)| (id, first)));
             if ty == "IFCBUILDING" {
                 buildings = matches;
@@ -236,11 +262,13 @@ impl SpatialLookup {
         }
         let rows = read_storeys(later, |_| true, self.metres_per_unit);
         let storeys = match_storeys(&self.storeys, &rows, storey_strategy, |id| facility_of.get(&id).copied());
+        let guids: HashSet<String> = self.storeys.rows.iter().filter_map(|row| row.guid.clone()).collect();
+        keep_apart("IFCBUILDINGSTOREY", &guids, &|id, _| storeys.pairs.iter().any(|&(joined, _)| joined == id));
         for (id, first) in sites.into_iter().chain(storeys.pairs).chain(buildings) {
             shared_remap.insert(id, first);
             skip.insert(id);
         }
-        storeys.moved
+        Unified { moved: storeys.moved, apart }
     }
 }
 

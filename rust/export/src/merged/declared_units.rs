@@ -8,7 +8,7 @@
 
 use std::{borrow::Cow, cell::RefCell, collections::BTreeMap};
 
-use ifc_lite_core::{resolve_unit_by_ref, slot, DecodedEntity, EntityDecoder};
+use ifc_lite_core::{resolve_unit_by_ref, slot, DecodedEntity, EntityDecoder, EntityScanner};
 
 use super::guid::content_key::{content_key_normalized, MemberLookup};
 
@@ -35,19 +35,40 @@ impl DeclaredUnits {
         self.0.keys().map(String::as_str)
     }
 
-    pub(super) fn read(content: &[u8]) -> Self {
+    pub(super) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// The units of each project of the model: an already merged file can have
+    /// several. The first is the one its length scale comes from.
+    pub(super) fn read(content: &[u8]) -> Vec<Self> {
         let mut decoder = EntityDecoder::new(content);
+        let first = decoder.project_id();
+        let mut projects: Vec<u32> = first.into_iter().collect();
+        let mut scanner = EntityScanner::new(content);
+        while let Some((id, keyword, ..)) = scanner.next_entity() {
+            if keyword.eq_ignore_ascii_case("IFCPROJECT") && first != Some(id) {
+                projects.push(id);
+            }
+        }
+        if projects.is_empty() {
+            return vec![Self(BTreeMap::new())];
+        }
+        projects.into_iter().map(|project| Self::of_project(&mut decoder, project)).collect()
+    }
+
+    fn of_project(decoder: &mut EntityDecoder, project: u32) -> Self {
         let mut declared = BTreeMap::new();
-        for id in assigned_units(&mut decoder).unwrap_or_default() {
+        for id in assigned_units(decoder, project).unwrap_or_default() {
             let Ok(unit) = decoder.decode_by_id(id) else { continue };
             let Some((unit_type, mut name, has_scale)) = identify(&unit) else { continue };
             let derived = unit.ifc_type.as_str() == "IFCDERIVEDUNIT";
-            let resolved = if has_scale { resolve_unit_by_ref(&mut decoder, id) } else { None };
-            let resolved = resolved.filter(|_| !derived || elements_resolve(&mut decoder, &unit));
+            let resolved = if has_scale { resolve_unit_by_ref(decoder, id) } else { None };
+            let resolved = resolved.filter(|_| !derived || elements_resolve(decoder, &unit));
             let scale = resolved.map_or(f64::NAN, |(_, unit, _)| unit.si_scale);
             let scale = if scale.is_finite() && scale > 0.0 { scale } else { f64::NAN };
             if derived && scale.is_nan() {
-                name = content_key(&mut decoder, id).unwrap_or_default();
+                name = content_key(decoder, id).unwrap_or_default();
             }
             declared.entry(unit_type).or_insert(DeclaredUnit { scale, name });
         }
@@ -55,8 +76,7 @@ impl DeclaredUnits {
     }
 }
 
-fn assigned_units(decoder: &mut EntityDecoder) -> Option<Vec<u32>> {
-    let project = decoder.project_id()?;
+fn assigned_units(decoder: &mut EntityDecoder, project: u32) -> Option<Vec<u32>> {
     let assignment = decoder.decode_by_id(project).ok()?.ref_at(slot::IfcProject::UNITS_IN_CONTEXT)?;
     let assignment = decoder.decode_by_id(assignment).ok()?;
     if assignment.ifc_type.as_str() != "IFCUNITASSIGNMENT" {

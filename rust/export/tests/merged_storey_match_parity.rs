@@ -25,6 +25,7 @@ struct Case {
     matches: BTreeMap<String, Option<String>>,
     #[serde(default)]
     moved: Vec<String>,
+    buildings: Option<usize>,
 }
 
 #[derive(Deserialize, Default)]
@@ -32,6 +33,8 @@ struct Case {
 struct CaseOptions {
     merge_buildings: Option<String>,
     merge_storeys: Option<String>,
+    #[serde(default)]
+    drop_empty_containers: bool,
 }
 
 #[derive(Deserialize)]
@@ -58,6 +61,8 @@ struct Storey {
     guid: Option<String>,
     name: String,
     elevation: String,
+    #[serde(default)]
+    empty: bool,
 }
 
 impl Storey {
@@ -68,7 +73,7 @@ impl Storey {
 
 impl Model {
     fn all_storeys(&self) -> Vec<&Storey> {
-        self.buildings.iter().flat_map(|b| &b.storeys).chain(&self.storeys).collect()
+        self.buildings.iter().flat_map(|b| &b.storeys).chain(&self.storeys).filter(|s| !s.empty).collect()
     }
 }
 
@@ -95,6 +100,9 @@ impl Lines {
 
     fn storey(&mut self, s: &Storey) -> String {
         let id = self.add(format!("IFCBUILDINGSTOREY('{}',$,'{}',$,$,$,$,$,.ELEMENT.,{})", s.global_id(), s.name, s.elevation));
+        if s.empty {
+            return id;
+        }
         let wall = self.add(format!("IFCWALL('{}',$,'W',$,$,$,$,$,$)", guid(&format!("w{}", s.key))));
         self.add(format!("IFCRELCONTAINEDINSPATIALSTRUCTURE('{}',$,$,$,({wall}),{id})", guid(&format!("c{}", s.key))));
         id
@@ -126,9 +134,9 @@ fn render(model: &Model, tag: &str, schema: &str) -> String {
     ifc_lite_testkit::step_file(schema, &lines.0)
 }
 
-/// The record of the storey each wall is in, by the wall's GlobalId, and how many storeys are written.
-fn storey_of_walls(out: &str) -> (HashMap<String, u32>, usize) {
-    let (mut guids, mut containments, mut storeys) = (HashMap::new(), Vec::new(), 0);
+/// The record of the storey each wall is in, by the wall's GlobalId, and how many storeys and buildings are written.
+fn storey_of_walls(out: &str) -> (HashMap<String, u32>, usize, usize) {
+    let (mut guids, mut containments, mut storeys, mut buildings) = (HashMap::new(), Vec::new(), 0, 0);
     let mut scanner = EntityScanner::new(out);
     while let Some((id, keyword, start, end)) = scanner.next_entity() {
         let record = StepRecord::parse(&out.as_bytes()[start..end]).expect("a readable record");
@@ -136,13 +144,14 @@ fn storey_of_walls(out: &str) -> (HashMap<String, u32>, usize) {
             guids.insert(id, guid.into_owned());
         }
         storeys += usize::from(keyword == "IFCBUILDINGSTOREY");
+        buildings += usize::from(keyword == "IFCBUILDING" || keyword == "IFCBRIDGE");
         if keyword == "IFCRELCONTAINEDINSPATIALSTRUCTURE" {
             let walls: Vec<u32> = StepListItems::of_list(record.attr(4).unwrap()).unwrap().filter_map(parse_ref).collect();
             containments.push((walls, record.ref_at(5).unwrap()));
         }
     }
     let homes = containments.iter().flat_map(|(walls, storey)| walls.iter().map(|wall| (guids[wall].clone(), *storey)));
-    (homes.collect(), storeys)
+    (homes.collect(), storeys, buildings)
 }
 
 #[test]
@@ -168,11 +177,15 @@ fn merged_storey_match_parity_vectors() {
                 Some("by-elevation") => StoreyMergeStrategy::ByElevation,
                 Some(other) => panic!("{}: mergeStoreys {other:?}", case.name),
             },
+            drop_empty_containers: case.options.drop_empty_containers,
             schema: Some(schema.to_string()),
             ..MergedOptions::default()
         };
         let (out, stats) = export_merged_models(&models, &opts);
-        let (homes, storeys) = storey_of_walls(&out);
+        let (homes, storeys, buildings) = storey_of_walls(&out);
+        if case.buildings.is_some_and(|expected| expected != buildings) {
+            failures.push(format!("{}: {buildings} buildings written, not {:?}", case.name, case.buildings));
+        }
         let (first, later) = (case.models[0].all_storeys(), case.models[1].all_storeys());
         let home_of = |s: &Storey| homes[&guid(&format!("w{}", s.key))];
         assert_eq!(case.matches.len(), later.len(), "{}: every later storey has an expectation", case.name);

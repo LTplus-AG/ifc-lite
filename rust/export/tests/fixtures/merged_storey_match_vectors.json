@@ -4,6 +4,7 @@
   "Read by rust/export/tests/merged_storey_match_parity.rs and packages/export/src/merged-storey-match.parity.test.ts. Each renders the two `models` to STEP: a project in metres with the SI prefix `unit`, one site, its `buildings` (IfcBuilding, or the facility `type`) with their `storeys`, the `storeys` no relationship places, and one wall per storey.",
   "`key` names a container, and its GlobalId is `guid` or else `key`, padded with zeros to 22 characters. `elevation` is the raw STEP token. `schema` is that of the models and the merge, IFC4 when absent.",
   "`matches` gives every storey of the later model the first model's storey its wall must end up in, or null when the storey must be written on its own.",
+  "A storey that is `empty` has no wall and no entry in `matches`: with the option `dropEmptyContainers` it must not be written. `buildings`, where given, is how many buildings and facilities must be written.",
   "`moved` lists what the merge must warn about: the later storeys that joined one at another height, as the warning puts them. Absent, there must be no such warning.",
   "The expectations come from the rule in storey_match.rs, not from either exporter's output."
  ],
@@ -240,6 +241,86 @@
     {"unit": "$", "buildings": [{"key": "Q", "name": "Haus B", "storeys": [{"key": "Qeg", "name": "EG", "elevation": "0."}], "guid": "X"}]}
    ],
    "matches": {"Qeg": "Beg"}
+  },
+  {
+   "name": "repeated_global_id_of_the_first_model_joins_nothing",
+   "why": "Neither name nor height says which of the two is meant, so the roof stays a storey of its own instead of joining the first of them.",
+   "models": [
+    {"unit": "$", "buildings": [{"key": "A", "name": "H", "storeys": [{"key": "Aeg", "name": "EG", "elevation": "0.", "guid": "X"}, {"key": "Aog", "name": "1.OG", "elevation": "3.", "guid": "X"}]}]},
+    {"unit": "$", "buildings": [{"key": "P", "name": "H", "storeys": [{"key": "Pro", "name": "Roof", "elevation": "9.", "guid": "X"}]}]}
+   ],
+   "matches": {"Pro": null}
+  },
+  {
+   "name": "repeated_global_id_of_the_later_model_joins_nothing",
+   "why": "The first of the two is not the one that is meant.",
+   "models": [
+    {"unit": "$", "buildings": [{"key": "A", "name": "H", "storeys": [{"key": "Aeg", "name": "EG", "elevation": "0.", "guid": "X"}, {"key": "Aog", "name": "1.OG", "elevation": "3."}]}]},
+    {"unit": "$", "buildings": [{"key": "P", "name": "H", "storeys": [{"key": "Pro", "name": "Roof", "elevation": "9.", "guid": "X"}, {"key": "Pat", "name": "Attic", "elevation": "6.", "guid": "X"}]}]}
+   ],
+   "matches": {"Pro": null, "Pat": null}
+  },
+  {
+   "name": "contradicting_global_id_whose_storey_is_taken",
+   "why": "The GlobalId names 1.OG, name and height say EG, and the other EG has taken that one.",
+   "models": [
+    {"unit": "$", "buildings": [{"key": "A", "name": "H", "storeys": [{"key": "Aeg", "name": "EG", "elevation": "0."}, {"key": "Aog", "name": "1.OG", "elevation": "3."}]}]},
+    {"unit": "$", "buildings": [{"key": "P", "name": "H", "storeys": [{"key": "Peg", "name": "EG", "elevation": "0."}, {"key": "Pe2", "name": "EG", "elevation": "0.", "guid": "Aog"}]}]}
+   ],
+   "matches": {"Peg": "Aeg", "Pe2": null}
+  },
+  {
+   "name": "repeated_global_id_joins_no_building",
+   "why": "Haus C is neither Haus A nor Haus B.",
+   "models": [
+    {"unit": "$", "buildings": [{"key": "A", "name": "Haus A", "storeys": [{"key": "Aeg", "name": "EG", "elevation": "0."}], "guid": "X"}, {"key": "B", "name": "Haus B", "storeys": [{"key": "Beg", "name": "EG", "elevation": "0."}], "guid": "X"}]},
+    {"unit": "$", "buildings": [{"key": "C", "name": "Haus C", "storeys": [{"key": "Ceg", "name": "EG", "elevation": "0."}], "guid": "X"}]}
+   ],
+   "buildings": 3,
+   "matches": {"Ceg": null}
+  },
+  {
+   "name": "repeated_global_id_joins_no_facility",
+   "why": "The same for bridges, which only their GlobalId joins.",
+   "schema": "IFC4X3",
+   "models": [
+    {"unit": "$", "buildings": [{"type": "IFCBRIDGE", "key": "A", "name": "Bridge A", "storeys": [{"key": "Aeg", "name": "EG", "elevation": "0."}], "guid": "X"}, {"type": "IFCBRIDGE", "key": "B", "name": "Bridge B", "storeys": [{"key": "Beg", "name": "EG", "elevation": "0."}], "guid": "X"}]},
+    {"unit": "$", "buildings": [{"type": "IFCBRIDGE", "key": "C", "name": "Bridge C", "storeys": [{"key": "Ceg", "name": "EG", "elevation": "0."}], "guid": "X"}]}
+   ],
+   "buildings": 3,
+   "matches": {"Ceg": null}
+  },
+  {
+   "name": "empty_storey_with_a_repeated_global_id_is_dropped",
+   "why": "The roof is not the EG, whose wall must not keep it.",
+   "options": {"dropEmptyContainers": true},
+   "models": [
+    {"unit": "$", "buildings": [{"key": "A", "name": "H", "storeys": [{"key": "Aeg", "name": "EG", "elevation": "0.", "guid": "X"}, {"key": "Aog", "name": "1.OG", "elevation": "3.", "guid": "X"}]}]},
+    {"unit": "$", "buildings": [{"key": "P", "name": "H", "storeys": [{"key": "Peg", "name": "EG", "elevation": "0."}, {"key": "Pro", "name": "Roof", "elevation": "9.", "guid": "X", "empty": true}]}]}
+   ],
+   "matches": {"Peg": "Aeg"}
+  },
+  {
+   "name": "repeated_global_id_of_a_facility_matched_by_name",
+   "why": "The storeys go by the bridge's name, but the bridge itself must not join Bridge A by the GlobalId both have.",
+   "schema": "IFC4X3",
+   "models": [
+    {"unit": "$", "buildings": [{"type": "IFCBRIDGE", "key": "A", "name": "Bridge A", "storeys": [{"key": "Aeg", "name": "EG", "elevation": "0."}], "guid": "X"}, {"type": "IFCBRIDGE", "key": "B", "name": "Bridge B", "storeys": [{"key": "Beg", "name": "EG", "elevation": "0."}], "guid": "X"}]},
+    {"unit": "$", "buildings": [{"type": "IFCBRIDGE", "key": "C", "name": "Bridge B", "storeys": [{"key": "Ceg", "name": "EG", "elevation": "0."}], "guid": "X"}]}
+   ],
+   "buildings": 3,
+   "matches": {"Ceg": "Beg"}
+  },
+  {
+   "name": "building_of_a_storey_with_a_repeated_global_id_is_not_empty",
+   "why": "Haus Z holds the roof, which joins nothing, so only the empty attic goes.",
+   "options": {"mergeBuildings": "by-name", "dropEmptyContainers": true},
+   "models": [
+    {"unit": "$", "buildings": [{"key": "A", "name": "H", "storeys": [{"key": "Aeg", "name": "EG", "elevation": "0."}, {"key": "Aog", "name": "1.OG", "elevation": "3."}]}]},
+    {"unit": "$", "buildings": [{"key": "Z", "name": "Haus Z", "storeys": [{"key": "Pro", "name": "Roof", "elevation": "9.", "guid": "Aeg"}, {"key": "Pat", "name": "Attic", "elevation": "6.", "guid": "Aeg", "empty": true}]}]}
+   ],
+   "buildings": 2,
+   "matches": {"Pro": null}
   },
   {
    "name": "global_ids_shared_through_a_template",

@@ -25,6 +25,8 @@ pub(super) struct GuidModel<'a, 'c> {
     pub(super) included: &'a HashSet<u32>,
     /// Left out before GlobalId reconciliation: the spatial remap's keys.
     pub(super) remap: &'a HashMap<u32, u32>,
+    /// Containers no GlobalId may join (`spatial::Unified::apart`).
+    pub(super) apart: &'a HashSet<u32>,
     pub(super) first: bool,
     pub(super) compatible: bool,
     pub(super) base: u32,
@@ -127,7 +129,8 @@ impl<'c> PlannerGuids<'c> {
                     let copies = std::iter::once(prior).chain(self.copies.get(g).into_iter().flatten())
                         .filter(|(_, scale, ..)| units_compatible(*scale, self.primary_scale))
                         .map(|copy| (copy, copy.3.as_ref()));
-                    match match_copy(copies, ty, &later) {
+                    let onto = if m.apart.contains(id) { Match::Apart } else { match_copy(copies, ty, &later) };
+                    match onto {
                         Match::Onto(&(final_id, _, container, ref target)) if first_local && container == is_container_type(ty) => {
                             target.adopt_shape(ty, &later);
                             unified.insert(*id, final_id);

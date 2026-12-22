@@ -33,7 +33,10 @@ export interface RootContainerLookup {
   ids: number[];
   /** Lowercased, in record order. */
   byName: Map<string, number[]>;
+  /** Those whose GlobalId no other of these has. */
   byGuid: Map<string, number>;
+  /** Every GlobalId, also a repeated one. */
+  guids: ReadonlySet<string | null>;
 }
 
 /** Shared, model-independent state computed once per merge. */
@@ -75,6 +78,8 @@ export type ModelMode = {
   effectiveScale: number;
   /** The units that keep an incompatible model apart. */
   differing?: readonly ComparedUnit[];
+  /** How many projects a federated model has. */
+  projects?: number;
   /** The unit types in which a compatible model differs, whose values are merged unconverted. */
   dropped?: readonly string[];
 } & (

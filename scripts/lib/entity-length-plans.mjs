@@ -41,14 +41,19 @@ function formatRow(legacy, typeUpper, slots) {
  * types whose `getEntityLengthPlan(type, 'IFC2X3')` differs (including `&[]`
  * when IFC2X3 has no dimensional slots).
  */
-export function entityLengthPlanSection({ getEntityLengthPlan, universe }) {
+export function entityLengthPlanSection({ getEntityLengthPlan, getAngleSlots, universe }) {
   const defaultRows = [];
   const legacyRows = [];
+  const angleRows = [[], []];
   for (const typeUpper of [...universe.keys()].sort()) {
     const def = encodePlan(getEntityLengthPlan(typeUpper));
     const leg = encodePlan(getEntityLengthPlan(typeUpper, 'IFC2X3'));
     if (def.length > 0) defaultRows.push(formatRow(false, typeUpper, def));
     if (JSON.stringify(leg) !== JSON.stringify(def)) legacyRows.push(formatRow(true, typeUpper, leg));
+    [undefined, 'IFC2X3'].forEach((schema, i) => {
+      const slots = getAngleSlots(typeUpper, schema);
+      if (slots.length > 0) angleRows[i].push(`    (${i === 1}, ${JSON.stringify(typeUpper)}, &[${slots.join(', ')}]),`);
+    });
   }
   const rows = [...defaultRows, ...legacyRows].join('\n');
   return `/// Dimensional attribute kind for unit-scaled content comparison (\`getEntityLengthPlan\`, #12720).
@@ -71,5 +76,11 @@ pub type DimensionalSlotRow = (bool, &'static str, &'static [(u8, DimSlotKind)])
 /// \`(legacy_ifc2x3, UPPERCASE type, &[(slot, kind)])\`, sorted by \`(legacy_ifc2x3, type)\`.
 pub static DIMENSIONAL_SLOTS: &[DimensionalSlotRow] = &[
 ${rows}
+];
+
+/// \`(ifc2x3, UPPERCASE type, slots)\` with a bare plane angle or curve parameter, sorted by \`(ifc2x3, type)\`
+/// (\`getAngleSlots\`). A type without a row under its schema has none.
+pub static ANGLE_SLOTS: &[(bool, &str, &[u8])] = &[
+${angleRows.flat().join('\n')}
 ];`;
 }

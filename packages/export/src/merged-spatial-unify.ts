@@ -138,7 +138,8 @@ function readRootContainers(dataStore: IfcDataStore, access: SpatialStoreAccess,
     if (named) named.push(id);
     else byName.set(name, [id]);
   }
-  return { ids, byName, byGuid: byUniqueGuid(ids, id => globalIdOfToken(access.extractStepAttribute(id, dataStore, 0))) };
+  const guidOf = (id: number) => globalIdOfToken(access.extractStepAttribute(id, dataStore, 0));
+  return { ids, byName, byGuid: byUniqueGuid(ids, guidOf), guids: new Set(ids.map(guidOf)) };
 }
 
 /**
@@ -199,7 +200,9 @@ function matchRootContainers(
  * Match a subsequent model's spatial entities (Site, Building, Storey) to the
  * first model's equivalents; matched entities are remapped and skipped.
  * `metresPerUnit` is the length unit `dataStore`'s elevations are written in.
- * Returns the storeys that joined one at another height, as `matchStoreys` does.
+ * Returns the storeys that joined one at another height, as `matchStoreys` does,
+ * and the containers `apart`: the first model has their GlobalId, but it does not
+ * say which container is meant, so the GlobalId pass must not join them by it.
  */
 export function unifySpatialEntities(
   dataStore: IfcDataStore,
@@ -210,15 +213,16 @@ export function unifySpatialEntities(
   skipEntityIds: Set<number>,
   mergeModes: Pick<MergeSetup, 'mergeSites' | 'mergeBuildings' | 'mergeStoreys'>,
   access: SpatialStoreAccess,
-): Map<number, string> {
+): { moved: Map<number, string>; apart: Set<number> } {
   const rootMatches = (typeUpper: string, first: RootContainerLookup, mode: 'single' | 'by-name' | undefined) =>
     matchRootContainers(access.findEntitiesByType(dataStore, typeUpper), dataStore, first, mode, access.extractStepAttribute);
   const sites = rootMatches('IFCSITE', lookup.sites, mergeModes.mergeSites);
   const facilities = new Map([...lookup.facilities].map(([type, first]) => [type, rootMatches(type, first, mergeModes.mergeBuildings)]));
   const buildings = facilities.get('IFCBUILDING')!;
   const facilityOf = new Map([...facilities.values()].flatMap(matches => [...matches]));
+  const laterStoreys = readStoreys(dataStore, access, metresPerUnit);
   const { matches: storeys, moved } = matchStoreys(
-    lookup.storeys, readStoreys(dataStore, access, metresPerUnit),
+    lookup.storeys, laterStoreys,
     mergeModes.mergeStoreys ?? 'by-name-then-elevation', id => facilityOf.get(id),
   );
   for (const matches of [sites, buildings, storeys]) {
@@ -227,5 +231,22 @@ export function unifySpatialEntities(
       skipEntityIds.add(id);
     }
   }
-  return moved;
+
+  const guidOf = (id: number) => globalIdOfToken(access.extractStepAttribute(id, dataStore, 0));
+  const apart = new Set<number>();
+  const keepApart = (ids: readonly number[], guids: ReadonlySet<string | null>, joined: (id: number, guid: string) => boolean) => {
+    for (const id of ids) {
+      const guid = guidOf(id);
+      if (guid !== null && guids.has(guid) && !joined(id, guid)) apart.add(id);
+    }
+  };
+  keepApart(access.findEntitiesByType(dataStore, 'IFCSITE'), lookup.sites.guids, id => sites.has(id));
+  keepApart(laterStoreys.rows.map(row => row.id), new Set(lookup.storeys.rows.map(row => row.guid)), id => storeys.has(id));
+  for (const [type, first] of lookup.facilities) {
+    const matches = facilities.get(type)!;
+    // A facility other than a building is left to the GlobalId pass, so only a match by GlobalId counts.
+    keepApart(access.findEntitiesByType(dataStore, type), first.guids, (id, guid) =>
+      matches.has(id) && (type === 'IFCBUILDING' || first.byGuid.get(guid) === matches.get(id)));
+  }
+  return { moved, apart };
 }

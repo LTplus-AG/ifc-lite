@@ -1,10 +1,10 @@
 {
  "about": [
   "Shared cross-language pin for which project units keep a later model of a merge in its own IfcProject (rust/export/src/merged/units.rs, packages/export/src/merged-unit-verdict.ts).",
-  "Read by rust/export/tests/merged_unit_verdict_parity.rs and packages/export/src/merged-unit-verdict.parity.test.ts. Each merges three models with dropEmptyContainers: `first`, `later`, and one more in the units of `first`. A model is its unit `records`, an assignment of the `assigned` ones, a project, and one storey holding one wall. The second and third wall share a GlobalId.",
-  "`apart` names the units that keep `later` apart, in the order the warning names them; empty when it merges.",
+  "Read by rust/export/tests/merged_unit_verdict_parity.rs and packages/export/src/merged-unit-verdict.parity.test.ts. Each merges three models with dropEmptyContainers: `first`, `later`, and one more in the units of `first`. A model is its unit `records`, an assignment of the `assigned` ones, a project, and one storey holding one wall. `schema` is IFC4 unless given. A `secondProject` is the units of one more project without content. The second and third wall share a GlobalId.",
+  "`apart` names the units that keep `later` apart, in the order the warning names them; empty when it merges. Besides length, a unit keeps `later` apart only if one of its records has a value in it.",
   "`dropped` names the unit types a merging `later` loses without a conversion, in the order the warning names them.",
-  "When `later` merges, the third wall unifies onto the second and leaves its storey empty: one project, two walls, two storeys. When it is kept apart, nothing of the merged project may unify onto it: two projects, three walls, three storeys.",
+  "When `later` merges, the third wall unifies onto the second and leaves its storey empty: one project, two walls, two storeys. When it is kept apart, nothing of the merged project may unify onto it: two projects, three walls, three storeys, and one more project with a `secondProject`.",
   "The expectations come from the units, not from either exporter's output."
  ],
  "cases": [
@@ -20,7 +20,7 @@
    "name": "degrees_and_radians",
    "why": "A quarter turn is 90 in one file and 1.571 in the other.",
    "first": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCCONVERSIONBASEDUNIT(#5,.PLANEANGLEUNIT.,'DEGREE',#6);", "#5=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);", "#6=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(0.0174532925199433),#7);", "#7=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);"], "assigned": ["#1", "#2", "#3", "#4"]},
-   "later": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);"], "assigned": ["#1", "#2", "#3", "#4"]},
+   "later": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);", "#10=IFCPROPERTYSINGLEVALUE('Slope',$,IFCPLANEANGLEMEASURE(1.),$);"], "assigned": ["#1", "#2", "#3", "#4"]},
    "apart": ["plane angle"],
    "dropped": []
   },
@@ -28,7 +28,7 @@
    "name": "radians_and_degrees",
    "why": "The same, the other way round.",
    "first": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);"], "assigned": ["#1", "#2", "#3", "#4"]},
-   "later": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCCONVERSIONBASEDUNIT(#5,.PLANEANGLEUNIT.,'DEGREE',#6);", "#5=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);", "#6=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(0.0174532925199433),#7);", "#7=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);"], "assigned": ["#1", "#2", "#3", "#4"]},
+   "later": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCCONVERSIONBASEDUNIT(#5,.PLANEANGLEUNIT.,'DEGREE',#6);", "#5=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);", "#6=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(0.0174532925199433),#7);", "#7=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);", "#10=IFCPROPERTYSINGLEVALUE('Slope',$,IFCPLANEANGLEMEASURE(1.),$);"], "assigned": ["#1", "#2", "#3", "#4"]},
    "apart": ["plane angle"],
    "dropped": []
   },
@@ -36,7 +36,7 @@
    "name": "degrees_and_no_angle_unit",
    "why": "A file without a plane angle unit is read in radians.",
    "first": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCCONVERSIONBASEDUNIT(#5,.PLANEANGLEUNIT.,'DEGREE',#6);", "#5=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);", "#6=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(0.0174532925199433),#7);", "#7=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);"], "assigned": ["#1", "#2", "#3", "#4"]},
-   "later": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);"], "assigned": ["#1", "#2", "#3"]},
+   "later": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#10=IFCPROPERTYSINGLEVALUE('Slope',$,IFCPLANEANGLEMEASURE(1.),$);"], "assigned": ["#1", "#2", "#3"]},
    "apart": ["plane angle"],
    "dropped": []
   },
@@ -57,10 +57,157 @@
    "dropped": []
   },
   {
+   "name": "degrees_and_radians_without_angles",
+   "why": "A model without an angle has nothing to misread.",
+   "first": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCCONVERSIONBASEDUNIT(#5,.PLANEANGLEUNIT.,'DEGREE',#6);", "#5=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);", "#6=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(0.0174532925199433),#7);", "#7=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);"], "assigned": ["#1", "#2", "#3", "#4"]},
+   "later": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);"], "assigned": ["#1", "#2", "#3", "#4"]},
+   "apart": [],
+   "dropped": []
+  },
+  {
+   "name": "no_angle_unit_and_degrees_without_angles",
+   "why": "The factor of the degree is not an angle of the model.",
+   "first": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);"], "assigned": ["#1", "#2", "#3"]},
+   "later": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCCONVERSIONBASEDUNIT(#5,.PLANEANGLEUNIT.,'DEGREE',#6);", "#5=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);", "#6=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(0.0174532925199433),#7);", "#7=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);"], "assigned": ["#1", "#2", "#3", "#4"]},
+   "apart": [],
+   "dropped": []
+  },
+  {
+   "name": "angle_in_the_first_model_only",
+   "why": "The first model's angles keep their unit.",
+   "first": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCCONVERSIONBASEDUNIT(#5,.PLANEANGLEUNIT.,'DEGREE',#6);", "#5=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);", "#6=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(0.0174532925199433),#7);", "#7=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);", "#10=IFCPROPERTYSINGLEVALUE('Slope',$,IFCPLANEANGLEMEASURE(1.),$);"], "assigned": ["#1", "#2", "#3", "#4"]},
+   "later": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);"], "assigned": ["#1", "#2", "#3", "#4"]},
+   "apart": [],
+   "dropped": []
+  },
+  {
+   "name": "typed_positive_angle",
+   "why": "Any typed angle counts.",
+   "first": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCCONVERSIONBASEDUNIT(#5,.PLANEANGLEUNIT.,'DEGREE',#6);", "#5=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);", "#6=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(0.0174532925199433),#7);", "#7=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);"], "assigned": ["#1", "#2", "#3", "#4"]},
+   "later": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);", "#10=IFCPROPERTYSINGLEVALUE('Slope',$,IFCPOSITIVEPLANEANGLEMEASURE(1.),$);"], "assigned": ["#1", "#2", "#3", "#4"]},
+   "apart": ["plane angle"],
+   "dropped": []
+  },
+  {
+   "name": "revolved_solid",
+   "why": "Its angle is written without a type.",
+   "first": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCCONVERSIONBASEDUNIT(#5,.PLANEANGLEUNIT.,'DEGREE',#6);", "#5=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);", "#6=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(0.0174532925199433),#7);", "#7=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);"], "assigned": ["#1", "#2", "#3", "#4"]},
+   "later": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);", "#10=IFCREVOLVEDAREASOLID(#11,$,#12,1.5707963);", "#11=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,10.,10.);", "#12=IFCAXIS1PLACEMENT(#13,$);", "#13=IFCCARTESIANPOINT((0.,0.,0.));"], "assigned": ["#1", "#2", "#3", "#4"]},
+   "apart": ["plane angle"],
+   "dropped": []
+  },
+  {
+   "name": "profile_with_a_slope",
+   "why": "So is a flange slope.",
+   "first": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCCONVERSIONBASEDUNIT(#5,.PLANEANGLEUNIT.,'DEGREE',#6);", "#5=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);", "#6=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(0.0174532925199433),#7);", "#7=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);"], "assigned": ["#1", "#2", "#3", "#4"]},
+   "later": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);", "#10=IFCISHAPEPROFILEDEF(.AREA.,$,$,100.,200.,6.,9.,$,$,0.1);"], "assigned": ["#1", "#2", "#3", "#4"]},
+   "apart": ["plane angle"],
+   "dropped": []
+  },
+  {
+   "name": "profile_without_a_slope",
+   "why": "An empty slope is no angle.",
+   "first": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCCONVERSIONBASEDUNIT(#5,.PLANEANGLEUNIT.,'DEGREE',#6);", "#5=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);", "#6=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(0.0174532925199433),#7);", "#7=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);"], "assigned": ["#1", "#2", "#3", "#4"]},
+   "later": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);", "#10=IFCISHAPEPROFILEDEF(.AREA.,$,$,100.,200.,6.,9.,$,$,$);"], "assigned": ["#1", "#2", "#3", "#4"]},
+   "apart": [],
+   "dropped": []
+  },
+  {
+   "name": "alignment_segment",
+   "why": "Its start direction is an angle, in a type only IFC4X3 has.",
+   "schema": "IFC4X3",
+   "first": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCCONVERSIONBASEDUNIT(#5,.PLANEANGLEUNIT.,'DEGREE',#6);", "#5=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);", "#6=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(0.0174532925199433),#7);", "#7=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);"], "assigned": ["#1", "#2", "#3", "#4"]},
+   "later": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);", "#10=IFCALIGNMENTHORIZONTALSEGMENT($,$,#11,0.5,0.,0.,10.,$,.LINE.);", "#11=IFCCARTESIANPOINT((0.,0.));"], "assigned": ["#1", "#2", "#3", "#4"]},
+   "apart": ["plane angle"],
+   "dropped": []
+  },
+  {
+   "name": "cross_profile_with_slopes",
+   "why": "A list of slopes is a list of angles.",
+   "schema": "IFC4X3",
+   "first": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCCONVERSIONBASEDUNIT(#5,.PLANEANGLEUNIT.,'DEGREE',#6);", "#5=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);", "#6=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(0.0174532925199433),#7);", "#7=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);"], "assigned": ["#1", "#2", "#3", "#4"]},
+   "later": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);", "#10=IFCOPENCROSSPROFILEDEF(.CURVE.,$,.T.,(1.,1.),(0.02,0.02),$,$);"], "assigned": ["#1", "#2", "#3", "#4"]},
+   "apart": ["plane angle"],
+   "dropped": []
+  },
+  {
+   "name": "arc_trimmed_by_parameters",
+   "why": "The parameters of a circle are angles.",
+   "first": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCCONVERSIONBASEDUNIT(#5,.PLANEANGLEUNIT.,'DEGREE',#6);", "#5=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);", "#6=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(0.0174532925199433),#7);", "#7=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);"], "assigned": ["#1", "#2", "#3", "#4"]},
+   "later": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);", "#10=IFCTRIMMEDCURVE(#11,(IFCPARAMETERVALUE(0.)),(IFCPARAMETERVALUE(1.5707963)),.T.,.PARAMETER.);", "#11=IFCCIRCLE(#12,5.);", "#12=IFCAXIS2PLACEMENT3D(#13,$,$);", "#13=IFCCARTESIANPOINT((0.,0.,0.));"], "assigned": ["#1", "#2", "#3", "#4"]},
+   "apart": ["plane angle"],
+   "dropped": []
+  },
+  {
+   "name": "line_trimmed_by_parameters",
+   "why": "Those of a line are not.",
+   "first": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCCONVERSIONBASEDUNIT(#5,.PLANEANGLEUNIT.,'DEGREE',#6);", "#5=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);", "#6=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(0.0174532925199433),#7);", "#7=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);"], "assigned": ["#1", "#2", "#3", "#4"]},
+   "later": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);", "#10=IFCTRIMMEDCURVE(#11,(IFCPARAMETERVALUE(0.)),(IFCPARAMETERVALUE(5.)),.T.,.PARAMETER.);", "#11=IFCLINE(#12,#13);", "#12=IFCCARTESIANPOINT((0.,0.,0.));", "#13=IFCVECTOR(#14,1.);", "#14=IFCDIRECTION((1.,0.,0.));"], "assigned": ["#1", "#2", "#3", "#4"]},
+   "apart": [],
+   "dropped": []
+  },
+  {
+   "name": "other_area_and_volume_units_without_values",
+   "why": "The same for areas and volumes.",
+   "first": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);"], "assigned": ["#1", "#2", "#3", "#4"]},
+   "later": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,.MILLI.,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,.MILLI.,.CUBIC_METRE.);", "#4=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);"], "assigned": ["#1", "#2", "#3", "#4"]},
+   "apart": [],
+   "dropped": []
+  },
+  {
+   "name": "typed_area_and_volume",
+   "why": "A property counts like a quantity.",
+   "first": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);"], "assigned": ["#1", "#2", "#3", "#4"]},
+   "later": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,.MILLI.,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,.MILLI.,.CUBIC_METRE.);", "#4=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);", "#10=IFCPROPERTYSINGLEVALUE('A',$,IFCAREAMEASURE(1.),$);", "#11=IFCPROPERTYSINGLEVALUE('V',$,IFCVOLUMEMEASURE(1.),$);"], "assigned": ["#1", "#2", "#3", "#4"]},
+   "apart": ["area", "volume"],
+   "dropped": []
+  },
+  {
+   "name": "second_project_in_another_angle_unit",
+   "why": "An already merged model: its first project agrees, its second does not.",
+   "first": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCCONVERSIONBASEDUNIT(#5,.PLANEANGLEUNIT.,'DEGREE',#6);", "#5=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);", "#6=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(0.0174532925199433),#7);", "#7=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);"], "assigned": ["#1", "#2", "#3", "#4"]},
+   "later": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCCONVERSIONBASEDUNIT(#5,.PLANEANGLEUNIT.,'DEGREE',#6);", "#5=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);", "#6=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(0.0174532925199433),#7);", "#7=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);", "#8=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);", "#10=IFCPROPERTYSINGLEVALUE('Slope',$,IFCPLANEANGLEMEASURE(1.),$);"], "assigned": ["#1", "#2", "#3", "#4"], "secondProject": ["#1", "#2", "#3", "#8"]},
+   "apart": ["plane angle"],
+   "dropped": []
+  },
+  {
+   "name": "second_project_in_another_length_unit",
+   "why": "The same for lengths.",
+   "first": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCCONVERSIONBASEDUNIT(#5,.PLANEANGLEUNIT.,'DEGREE',#6);", "#5=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);", "#6=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(0.0174532925199433),#7);", "#7=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);"], "assigned": ["#1", "#2", "#3", "#4"]},
+   "later": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCCONVERSIONBASEDUNIT(#5,.PLANEANGLEUNIT.,'DEGREE',#6);", "#5=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);", "#6=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(0.0174532925199433),#7);", "#7=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);", "#8=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);"], "assigned": ["#1", "#2", "#3", "#4"], "secondProject": ["#8", "#2", "#3", "#4"]},
+   "apart": ["length"],
+   "dropped": []
+  },
+  {
+   "name": "second_project_in_the_same_units",
+   "why": "Both fold into the first model's project.",
+   "first": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCCONVERSIONBASEDUNIT(#5,.PLANEANGLEUNIT.,'DEGREE',#6);", "#5=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);", "#6=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(0.0174532925199433),#7);", "#7=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);"], "assigned": ["#1", "#2", "#3", "#4"]},
+   "later": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCCONVERSIONBASEDUNIT(#5,.PLANEANGLEUNIT.,'DEGREE',#6);", "#5=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);", "#6=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(0.0174532925199433),#7);", "#7=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);", "#10=IFCPROPERTYSINGLEVALUE('Slope',$,IFCPLANEANGLEMEASURE(1.),$);"], "assigned": ["#1", "#2", "#3", "#4"], "secondProject": ["#1", "#2", "#3", "#4"]},
+   "apart": [],
+   "dropped": []
+  },
+  {
+   "name": "normalize_with_projects_of_two_length_units",
+   "why": "One factor cannot rescale both.",
+   "unitReconciliation": "normalize",
+   "first": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCCONVERSIONBASEDUNIT(#5,.PLANEANGLEUNIT.,'DEGREE',#6);", "#5=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);", "#6=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(0.0174532925199433),#7);", "#7=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);"], "assigned": ["#1", "#2", "#3", "#4"]},
+   "later": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCCONVERSIONBASEDUNIT(#5,.PLANEANGLEUNIT.,'DEGREE',#6);", "#5=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);", "#6=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(0.0174532925199433),#7);", "#7=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);", "#8=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);"], "assigned": ["#1", "#2", "#3", "#4"], "secondProject": ["#8", "#2", "#3", "#4"]},
+   "apart": ["length"],
+   "dropped": []
+  },
+  {
+   "name": "square_foot_through_a_derived_unit",
+   "why": "A factor given in metres to the power of 2 is a factor in square metres.",
+   "first": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#4=IFCCONVERSIONBASEDUNIT(#5,.AREAUNIT.,'SQUARE FOOT',#6);", "#5=IFCDIMENSIONALEXPONENTS(2,0,0,0,0,0,0);", "#6=IFCMEASUREWITHUNIT(IFCAREAMEASURE(0.09290304),#7);", "#7=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);"], "assigned": ["#1", "#4"]},
+   "later": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#4=IFCCONVERSIONBASEDUNIT(#5,.AREAUNIT.,'ft2',#6);", "#5=IFCDIMENSIONALEXPONENTS(2,0,0,0,0,0,0);", "#6=IFCMEASUREWITHUNIT(IFCAREAMEASURE(0.09290304),#7);", "#7=IFCDERIVEDUNIT((#8),.USERDEFINED.,'square metre');", "#8=IFCDERIVEDUNITELEMENT(#9,2);", "#9=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);", "#11=IFCQUANTITYAREA('Area',$,$,1.,$);"], "assigned": ["#1", "#4"]},
+   "apart": [],
+   "dropped": []
+  },
+  {
    "name": "unreadable_angle_unit",
    "why": "A unit that cannot be resolved cannot be shown to agree with one that can.",
    "first": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);"], "assigned": ["#1", "#2", "#3", "#4"]},
-   "later": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCCONVERSIONBASEDUNIT(#5,.PLANEANGLEUNIT.,'TURN',#6);", "#5=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);"], "assigned": ["#1", "#2", "#3", "#4"]},
+   "later": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCCONVERSIONBASEDUNIT(#5,.PLANEANGLEUNIT.,'TURN',#6);", "#5=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);", "#10=IFCPROPERTYSINGLEVALUE('Slope',$,IFCPLANEANGLEMEASURE(1.),$);"], "assigned": ["#1", "#2", "#3", "#4"]},
    "apart": ["plane angle"],
    "dropped": []
   },
@@ -68,7 +215,7 @@
    "name": "square_metres_and_square_millimetres",
    "why": "One length unit does not make one area unit.",
    "first": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);"], "assigned": ["#1", "#2", "#3", "#4"]},
-   "later": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,.MILLI.,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);"], "assigned": ["#1", "#2", "#3", "#4"]},
+   "later": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,.MILLI.,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);", "#11=IFCQUANTITYAREA('Area',$,$,1.,$);"], "assigned": ["#1", "#2", "#3", "#4"]},
    "apart": ["area"],
    "dropped": []
   },
@@ -92,7 +239,7 @@
    "name": "no_area_unit_and_square_millimetres",
    "why": "An undeclared area unit is square metres, not square millimetres.",
    "first": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);"], "assigned": ["#1", "#3", "#4"]},
-   "later": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,.MILLI.,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);"], "assigned": ["#1", "#2", "#3", "#4"]},
+   "later": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,.MILLI.,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);", "#11=IFCQUANTITYAREA('Area',$,$,1.,$);"], "assigned": ["#1", "#2", "#3", "#4"]},
    "apart": ["area"],
    "dropped": []
   },
@@ -100,7 +247,7 @@
    "name": "square_millimetres_and_no_area_unit",
    "why": "The same, the other way round.",
    "first": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,.MILLI.,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);"], "assigned": ["#1", "#2", "#3", "#4"]},
-   "later": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);"], "assigned": ["#1", "#3", "#4"]},
+   "later": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);", "#11=IFCQUANTITYAREA('Area',$,$,1.,$);"], "assigned": ["#1", "#3", "#4"]},
    "apart": ["area"],
    "dropped": []
   },
@@ -132,7 +279,7 @@
    "name": "degree_and_gon",
    "why": "The rounding allowance does not reach the nearest other unit.",
    "first": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCCONVERSIONBASEDUNIT(#5,.PLANEANGLEUNIT.,'DEGREE',#6);", "#5=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);", "#6=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(0.0174532925199433),#7);", "#7=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);"], "assigned": ["#1", "#2", "#3", "#4"]},
-   "later": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCCONVERSIONBASEDUNIT(#5,.PLANEANGLEUNIT.,'DEGREE',#6);", "#5=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);", "#6=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(0.015707963267949),#7);", "#7=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);"], "assigned": ["#1", "#2", "#3", "#4"]},
+   "later": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCCONVERSIONBASEDUNIT(#5,.PLANEANGLEUNIT.,'DEGREE',#6);", "#5=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);", "#6=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(0.015707963267949),#7);", "#7=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);", "#10=IFCPROPERTYSINGLEVALUE('Slope',$,IFCPLANEANGLEMEASURE(1.),$);"], "assigned": ["#1", "#2", "#3", "#4"]},
    "apart": ["plane angle"],
    "dropped": []
   },
@@ -148,7 +295,7 @@
    "name": "degree_given_in_degrees",
    "why": "One DEGREE is not one radian.",
    "first": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);"], "assigned": ["#1", "#2", "#3"]},
-   "later": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCCONVERSIONBASEDUNIT(#5,.PLANEANGLEUNIT.,'DEG',#6);", "#5=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);", "#6=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(1.),#7);", "#7=IFCCONVERSIONBASEDUNIT(#5,.PLANEANGLEUNIT.,'DEGREE',#8);", "#8=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(0.0174532925199433),#9);", "#9=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);"], "assigned": ["#1", "#2", "#3", "#4"]},
+   "later": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCCONVERSIONBASEDUNIT(#5,.PLANEANGLEUNIT.,'DEG',#6);", "#5=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);", "#6=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(1.),#7);", "#7=IFCCONVERSIONBASEDUNIT(#5,.PLANEANGLEUNIT.,'DEGREE',#8);", "#8=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(0.0174532925199433),#9);", "#9=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);", "#10=IFCPROPERTYSINGLEVALUE('Slope',$,IFCPLANEANGLEMEASURE(1.),$);"], "assigned": ["#1", "#2", "#3", "#4"]},
    "apart": ["plane angle"],
    "dropped": []
   },
@@ -164,7 +311,7 @@
    "name": "other_context_dependent_unit",
    "why": "Two names without a scale cannot be shown to agree.",
    "first": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCCONTEXTDEPENDENTUNIT(#5,.PLANEANGLEUNIT.,'DEG');", "#5=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);"], "assigned": ["#1", "#2", "#3", "#4"]},
-   "later": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCCONTEXTDEPENDENTUNIT(#5,.PLANEANGLEUNIT.,'GON');", "#5=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);"], "assigned": ["#1", "#2", "#3", "#4"]},
+   "later": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCCONTEXTDEPENDENTUNIT(#5,.PLANEANGLEUNIT.,'GON');", "#5=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);", "#10=IFCPROPERTYSINGLEVALUE('Slope',$,IFCPLANEANGLEMEASURE(1.),$);"], "assigned": ["#1", "#2", "#3", "#4"]},
    "apart": ["plane angle"],
    "dropped": []
   },
@@ -172,7 +319,7 @@
    "name": "context_dependent_unit_and_radians",
    "why": "A declared unit without a scale is not the undeclared one.",
    "first": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);"], "assigned": ["#1", "#2", "#3"]},
-   "later": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCCONTEXTDEPENDENTUNIT(#5,.PLANEANGLEUNIT.,'DEG');", "#5=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);"], "assigned": ["#1", "#2", "#3", "#4"]},
+   "later": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCCONTEXTDEPENDENTUNIT(#5,.PLANEANGLEUNIT.,'DEG');", "#5=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);", "#10=IFCPROPERTYSINGLEVALUE('Slope',$,IFCPLANEANGLEMEASURE(1.),$);"], "assigned": ["#1", "#2", "#3", "#4"]},
    "apart": ["plane angle"],
    "dropped": []
   },
@@ -292,7 +439,7 @@
    "name": "cubic_metres_and_cubic_millimetres",
    "why": "One length unit does not make one volume unit.",
    "first": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);"], "assigned": ["#1", "#2", "#3", "#4"]},
-   "later": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,.MILLI.,.CUBIC_METRE.);", "#4=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);"], "assigned": ["#1", "#2", "#3", "#4"]},
+   "later": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,.MILLI.,.CUBIC_METRE.);", "#4=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);", "#12=IFCQUANTITYVOLUME('Volume',$,$,1.,$);"], "assigned": ["#1", "#2", "#3", "#4"]},
    "apart": ["volume"],
    "dropped": []
   },
@@ -300,7 +447,7 @@
    "name": "all_but_length_differ",
    "why": "Every differing unit is named.",
    "first": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCCONVERSIONBASEDUNIT(#5,.PLANEANGLEUNIT.,'DEGREE',#6);", "#5=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);", "#6=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(0.0174532925199433),#7);", "#7=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);"], "assigned": ["#1", "#2", "#3", "#4"]},
-   "later": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,.MILLI.,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,.MILLI.,.CUBIC_METRE.);", "#4=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);"], "assigned": ["#1", "#2", "#3", "#4"]},
+   "later": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,.MILLI.,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,.MILLI.,.CUBIC_METRE.);", "#4=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);", "#10=IFCPROPERTYSINGLEVALUE('Slope',$,IFCPLANEANGLEMEASURE(1.),$);", "#11=IFCQUANTITYAREA('Area',$,$,1.,$);", "#12=IFCQUANTITYVOLUME('Volume',$,$,1.,$);"], "assigned": ["#1", "#2", "#3", "#4"]},
    "apart": ["plane angle", "area", "volume"],
    "dropped": []
   },
@@ -316,7 +463,7 @@
    "name": "length_and_angle_differ",
    "why": "Both are named.",
    "first": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCCONVERSIONBASEDUNIT(#5,.PLANEANGLEUNIT.,'DEGREE',#6);", "#5=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);", "#6=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(0.0174532925199433),#7);", "#7=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);"], "assigned": ["#1", "#2", "#3", "#4"]},
-   "later": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);"], "assigned": ["#1", "#2", "#3", "#4"]},
+   "later": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);", "#10=IFCPROPERTYSINGLEVALUE('Slope',$,IFCPLANEANGLEMEASURE(1.),$);"], "assigned": ["#1", "#2", "#3", "#4"]},
    "apart": ["length", "plane angle"],
    "dropped": []
   },
@@ -325,7 +472,7 @@
    "why": "normalize keeps a model with another plane angle unit apart.",
    "unitReconciliation": "normalize",
    "first": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCCONVERSIONBASEDUNIT(#5,.PLANEANGLEUNIT.,'DEGREE',#6);", "#5=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);", "#6=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(0.0174532925199433),#7);", "#7=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);"], "assigned": ["#1", "#2", "#3", "#4"]},
-   "later": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);"], "assigned": ["#1", "#2", "#3", "#4"]},
+   "later": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);", "#10=IFCPROPERTYSINGLEVALUE('Slope',$,IFCPLANEANGLEMEASURE(1.),$);"], "assigned": ["#1", "#2", "#3", "#4"]},
    "apart": ["plane angle"],
    "dropped": []
   },
@@ -334,7 +481,7 @@
    "why": "normalize converts the lengths of no model whose angles it cannot convert.",
    "unitReconciliation": "normalize",
    "first": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCCONVERSIONBASEDUNIT(#5,.PLANEANGLEUNIT.,'DEGREE',#6);", "#5=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);", "#6=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(0.0174532925199433),#7);", "#7=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);"], "assigned": ["#1", "#2", "#3", "#4"]},
-   "later": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);"], "assigned": ["#1", "#2", "#3", "#4"]},
+   "later": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);", "#10=IFCPROPERTYSINGLEVALUE('Slope',$,IFCPLANEANGLEMEASURE(1.),$);"], "assigned": ["#1", "#2", "#3", "#4"]},
    "apart": ["length", "plane angle"],
    "dropped": []
   },
@@ -343,7 +490,7 @@
    "why": "normalize unifies models of one length unit without rescaling (#12720).",
    "unitReconciliation": "normalize",
    "first": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);"], "assigned": ["#1", "#2", "#3", "#4"]},
-   "later": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,.MILLI.,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,.MILLI.,.CUBIC_METRE.);", "#4=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);"], "assigned": ["#1", "#2", "#3", "#4"]},
+   "later": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,.MILLI.,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,.MILLI.,.CUBIC_METRE.);", "#4=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);", "#11=IFCQUANTITYAREA('Area',$,$,1.,$);", "#12=IFCQUANTITYVOLUME('Volume',$,$,1.,$);"], "assigned": ["#1", "#2", "#3", "#4"]},
    "apart": [],
    "dropped": ["AREAUNIT", "VOLUMEUNIT"]
   },

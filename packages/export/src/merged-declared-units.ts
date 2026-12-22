@@ -57,13 +57,29 @@ function conversionScale(read: ReadEntity, attributes: readonly unknown[], depth
   switch (unit.type.toUpperCase()) {
     case 'IFCSIUNIT': return usable(value) * siScale(unit.attributes);
     case 'IFCCONVERSIONBASEDUNIT': return usable(value) * conversionScale(read, unit.attributes, depth + 1);
+    case 'IFCDERIVEDUNIT': return usable(value) * derivedScale(read, unit.attributes, depth + 1);
     default: return NaN;
   }
 }
 
-export function readDeclaredUnits({ source, entityIndex }: IfcDataStore): DeclaredUnits {
-  const declared = new Map<string, DeclaredUnit>();
-  if (!source) return declared;
+/** The SI scale of a derived unit a conversion factor is given in: a square foot as 0.0929 metres to the power of 2. */
+function derivedScale(read: ReadEntity, attributes: readonly unknown[], depth: number): number {
+  if (!Array.isArray(attributes[0]) || attributes[0].length === 0) return NaN;
+  return attributes[0].reduce((product: number, id: unknown) => {
+    const element = read(id);
+    const unit = element && read(element.attributes[0]);
+    const exponent = element?.attributes[1];
+    if (!unit || typeof exponent !== 'number') return NaN;
+    const type = unit.type.toUpperCase();
+    const scale = type === 'IFCSIUNIT' ? siScale(unit.attributes)
+      : type === 'IFCCONVERSIONBASEDUNIT' ? conversionScale(read, unit.attributes, depth + 1) : NaN;
+    return product * scale ** exponent;
+  }, 1);
+}
+
+/** The units of each project of the model: an already merged file can have several. The first is the one its length scale comes from. */
+export function readDeclaredUnits({ source, entityIndex }: IfcDataStore): [DeclaredUnits, ...DeclaredUnits[]] {
+  if (!source) return [new Map()];
   const extractor = new EntityExtractor(source);
   const read: ReadEntity = id => {
     // @raw-entity-enumeration-ok MergedExporter reads a reparsed effective STEP snapshot, so its source units are current
@@ -75,12 +91,19 @@ export function readDeclaredUnits({ source, entityIndex }: IfcDataStore): Declar
     const ref = entityIndex.byId.get(id);
     return ref && source.decodeUtf8(ref.byteOffset, ref.byteOffset + ref.byteLength);
   };
-  // @raw-entity-enumeration-ok the same snapshot's own project
-  const project = read(entityIndex.byType.get('IFCPROJECT')?.[0]);
-  const members = read(project?.attributes[8])?.attributes[0];
-  if (!Array.isArray(members)) return declared;
   const parsed = extractProjectUnits(source, entityIndex);
+  // @raw-entity-enumeration-ok the same snapshot's own projects
+  const [first, ...others] = entityIndex.byType.get('IFCPROJECT') ?? [];
+  const unitsOf = (project: number | undefined, isFirst: boolean) =>
+    projectUnits(read(read(project)?.attributes[8])?.attributes[0], read, text, isFirst ? parsed : undefined);
+  return [unitsOf(first, true), ...others.map(id => unitsOf(id, false))];
+}
 
+function projectUnits(
+  members: unknown, read: ReadEntity, text: (id: number) => string | undefined, parsed: ReturnType<typeof extractProjectUnits> | undefined,
+): DeclaredUnits {
+  const declared = new Map<string, DeclaredUnit>();
+  if (!Array.isArray(members)) return declared;
   for (const member of members) {
     const unit = read(member);
     if (!unit) continue;
@@ -99,8 +122,8 @@ export function readDeclaredUnits({ source, entityIndex }: IfcDataStore): Declar
         scale = conversionScale(read, attributes);
         break;
       case 'IFCDERIVEDUNIT':
-        // The table's entry is the first of this type, and so is the one kept here.
-        scale = usable(parsed.resolvedForUnitType(unitType)?.siScale);
+        // The table's entry is the first of this type in the first project, and so is the one kept here.
+        scale = parsed ? usable(parsed.resolvedForUnitType(unitType)?.siScale) : derivedScale(read, attributes, 0);
         name = Number.isNaN(scale) ? stepContentKey(text(member) ?? '', text) ?? '' : '';
         break;
       case 'IFCCONVERSIONBASEDUNITWITHOFFSET':

@@ -9,8 +9,8 @@
 //! - **Project / infrastructure unification** — later models' `IfcProject` and
 //!   the first `IfcUnitAssignment` / representation contexts are dropped and
 //!   their references redirected to the first model's. Only a compatible model's:
-//!   one with the first model's length, plane angle, area and volume units
-//!   ([`units`]).
+//!   one with the first model's length unit, and without values in another plane
+//!   angle, area or volume unit ([`units`]).
 //! - **Spatial unification** — `IfcSite` / `IfcBuilding` / `IfcBuildingStorey`
 //!   are matched onto the first model's by name / elevation ([`spatial`]).
 //! - **GlobalId reconciliation** — a rooted entity that duplicates a prior
@@ -48,6 +48,7 @@ mod single_parents;
 mod spatial;
 mod storey_match;
 mod type_sets;
+mod unit_values;
 mod units;
 mod warnings;
 

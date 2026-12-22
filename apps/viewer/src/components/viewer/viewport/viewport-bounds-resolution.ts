@@ -28,6 +28,20 @@ export interface ViewportBoundsContext {
   ifcDataStoreRef: RefObject<IfcDataStore | null>;
 }
 
+/**
+ * The whole model for Home, the preset views and the Fit All fallback. A large
+ * streamed model has no meshes, so nothing fills `geometryBoundsRef` for it:
+ * its tile layer knows the box, drawn tiles included (#14545).
+ */
+export function wholeModelBounds(
+  ctx: Pick<ViewportBoundsContext, 'rendererRef' | 'geometryBoundsRef'>,
+): BoundingBox3D {
+  const streamed = ctx.rendererRef.current?.getExternalTileLayer?.()?.getBounds?.();
+  if (!streamed) return ctx.geometryBoundsRef.current;
+  const { min, max } = streamed;
+  return { min: { x: min[0], y: min[1], z: min[2] }, max: { x: max[0], y: max[1], z: max[2] } };
+}
+
 const BUILDING_EXTENT_EXCLUDED_TYPES = new Set(['IfcSite', 'IfcSpace']);
 
 /**
@@ -108,7 +122,7 @@ export function computeSceneFitBounds(
   return fitAllBounds({
     directSnapshotBounds: elementVisibility ? directFit?.fitBounds : directFit?.sceneBounds,
     meshes: ctx.geometryRef.current ?? [],
-    wholeScene: ctx.geometryBoundsRef.current,
+    wholeScene: wholeModelBounds(ctx),
     typeOf: (id) => typeNameOfGlobalId(useViewerStore.getState(), id, ctx.ifcDataStoreRef.current),
     instancedIds: ctx.rendererRef.current?.getScene().getInstancedEntityIds() ?? [],
     instancedDrawn: instancedPassDrawn(useViewerStore.getState()),
@@ -183,5 +197,5 @@ export function computeBuildingExtentBounds(
   // When any model is hidden, never fall back to unfiltered whole-scene/GPU bounds; use shown-only scene fit (#13182).
   return bounds ?? (inHiddenModel
     ? computeSceneFitBounds(ctx, renderer, false)
-    : (ctx.rendererRef.current?.getModelBounds() ?? ctx.geometryBoundsRef.current));
+    : (ctx.rendererRef.current?.getModelBounds() ?? wholeModelBounds(ctx)));
 }

@@ -176,6 +176,19 @@ fn formers_that_overlap_are_no_cavities_14136() {
     expect("two of three overlap", &slab(), &formers, 1);
 }
 
+/// Two formers glued into one mesh whose triangles alternate do not come apart
+/// into shells. Taken as one solid, the wall between them would stay.
+#[test]
+fn glued_formers_that_do_not_come_apart_are_no_cavity_14136() {
+    let a = block([0.0, 0.0, -0.3], [0.5, 0.5, -0.2]);
+    let mut glued = a.clone();
+    glued.merge(&moved(&a, [0.5, 0.0, 0.0]));
+    let (first, second) = glued.indices.split_at(glued.indices.len() / 2);
+    glued.indices = first.chunks_exact(3).zip(second.chunks_exact(3)).flat_map(|(s, t)| [s, t].concat()).collect();
+    assert!(EdgeLedger::closed_shell_ranges(&glued).is_none(), "premise: no separate shells");
+    expect("glued", &slab(), &[vertical(glued)], 0);
+}
+
 #[test]
 fn a_former_inside_another_is_no_cavity_14136() {
     let outer = block([-0.5, -0.5, -0.35], [0.5, 0.5, -0.05]);
@@ -223,6 +236,19 @@ fn a_former_within_the_weld_grid_of_a_face_is_no_cavity_14136() {
         let side = block([0.5, 1.2, -0.3], [1.0 + past, 1.7, -0.1]);
         expect(&format!("side face, {past}"), &l_slab(), &[vertical(side)], 0);
     }
+}
+
+/// A host kept in raw coordinates 20 km out, where f32 steps are 2 mm: 1 mm of
+/// authored cover is stored as 2 mm, which proves no clearance.
+#[test]
+fn stored_rounding_far_from_the_origin_is_no_clearance_14136() {
+    let host = cells([&[19_998.0, 20_001.0, 20_002.0], &[-2.0, 1.0, 2.0], &[-0.4, 0.0]], |[x, y, _]| x != 1 || y != 1);
+    let former = |to: f64| block([to - 0.5, 1.2, -0.3], [to, 1.7, -0.1]);
+    let near = former(20_000.999);
+    let gap = 20_001.0 - f64::from(near.bounds().1.x);
+    assert!(gap > CONTACT_MARGIN, "premise: stored {gap} apart");
+    assert_eq!(cavities(&host, &[vertical(near)], &PLACEMENTS[0]), 0);
+    assert_eq!(cavities(&host, &[vertical(former(20_000.9))], &PLACEMENTS[0]), 1, "control");
 }
 
 /// A former and a slab whose top face has a slit 80 um wide exactly where the

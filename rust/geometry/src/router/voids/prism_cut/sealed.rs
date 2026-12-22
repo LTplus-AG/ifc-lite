@@ -25,8 +25,8 @@
 
 use super::super::admission::min_opening_volume;
 use super::super::aligned_bodies::shell;
-use super::super::geom::{enclosing_winding_agreed, topology_defect_count};
-use super::super::{translate_cutter_mesh, CutterKind, VoidContext, MIXED_ROUTE_DEFECT_FLOOR};
+use super::super::geom::enclosing_winding_agreed;
+use super::super::{translate_cutter_mesh, CutterKind, VoidContext};
 use super::detect::opening_aabb_obb;
 use super::frame::{obb_overlaps, PrismFrame};
 use super::kit::{add, cross, dot, normalize, scale, sub, V3};
@@ -134,18 +134,12 @@ impl SealedCavities {
     /// when they are not certain to be cavities of that result: it is open, it
     /// has too many triangles to tell them by, or a stage extended an opening
     /// past its authored end and reached one.
-    ///
-    /// With `a_cut_failed`, a few open seams pass, as many as `staged` allows a
-    /// planar cut's residual. That opening fails among all of them as well, and
-    /// the seams it leaves are no reason to cut the enclosed ones too.
-    pub(in crate::router::voids) fn rejoin(self, mut cut: Mesh, host_was_cut: bool, a_cut_failed: bool) -> Option<Mesh> {
+    pub(in crate::router::voids) fn rejoin(self, mut cut: Mesh, host_was_cut: bool) -> Option<Mesh> {
         let Self(mut solids, margin) = self;
         // Closed as the final winding pass sees it: it knows no cavity of an
         // open shell.
         let verdict = orient_mesh_outward_verdict(&mut cut.clone());
-        let closed = verdict.all_closed && verdict.all_orientable;
-        let few_seams = a_cut_failed && topology_defect_count(&cut) <= MIXED_ROUTE_DEFECT_FLOOR;
-        if !(closed || few_seams) {
+        if !(verdict.all_closed && verdict.all_orientable) {
             return None;
         }
         if host_was_cut {

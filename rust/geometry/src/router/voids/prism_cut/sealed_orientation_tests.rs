@@ -42,7 +42,7 @@ fn split_off(host: &Mesh, formers: &[Mesh]) -> Option<Split> {
 
 /// Join the cavities to `cut` and run the winding pass: the volume that leaves.
 fn finished(split: Split, cut: Mesh, host_was_cut: bool) -> f64 {
-    let mut mesh = split.cavities.rejoin(cut, host_was_cut, false).expect("the cavities can be added");
+    let mut mesh = split.cavities.rejoin(cut, host_was_cut).expect("the cavities can be added");
     orient_mesh_outward(&mut mesh);
     signed_volume(&mesh)
 }
@@ -112,5 +112,5 @@ fn no_more_cavities_are_taken_out_than_the_winding_pass_can_tell_14136() {
 #[test]
 fn cavities_the_cut_host_makes_unaffordable_are_not_added_to_it_14136() {
     let split = split_off(&divided_slab(1), &grid_of_400()).expect("affordable");
-    assert!(split.cavities.rejoin(divided_slab(75), true, false).is_none());
+    assert!(split.cavities.rejoin(divided_slab(75), true).is_none());
 }

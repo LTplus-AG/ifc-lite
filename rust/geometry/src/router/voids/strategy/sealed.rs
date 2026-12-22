@@ -28,7 +28,7 @@ pub(super) fn try_cut(execution: &Execution, host: &Mesh, ctx: &VoidContext, ele
         if host_is_cut {
             mesh = provisional.run_stages(&[HostStage::Prism], mesh, &rest, element_id);
         }
-        cavities.rejoin(mesh, host_is_cut, provisional.has_failures())
+        cavities.rejoin(mesh, host_is_cut)
     });
     let Some(mesh) = mesh else {
         budget::restore_counters(counters);

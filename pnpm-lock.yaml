@@ -966,8 +966,8 @@ importers:
         specifier: ^7.1.0
         version: 7.1.0
       '@ifc-lite/geometry':
-        specifier: ^10.1.0
-        version: 10.1.0
+        specifier: ^11.3.0
+        version: 11.3.0
       '@ifc-lite/parser':
         specifier: ^11.2.0
         version: 11.2.0
@@ -1094,8 +1094,8 @@ importers:
         specifier: ^7.1.0
         version: 7.1.0
       '@ifc-lite/geometry':
-        specifier: ^10.1.0
-        version: 10.1.0
+        specifier: ^11.3.0
+        version: 11.3.0
       '@ifc-lite/parser':
         specifier: ^11.2.0
         version: 11.2.0
@@ -3927,6 +3927,9 @@ packages:
   '@ifc-lite/data@7.2.1':
     resolution: {integrity: sha512-CDsAap96Z3B03haRx/K94InRVA8poMdDFf07EU1xDGnDUDfHCfqG/ER/r/CkXVr/vA9VP0XfbLto21albrCiww==}
 
+  '@ifc-lite/data@7.4.0':
+    resolution: {integrity: sha512-RKXv63o2yywXKBzjFfy4n+1NEper/4/pe9vXmMgbz3rwPvTIZM6xsYxuMMBuUz4m9QLZgsc6hDshJeilZGU9Ww==}
+
   '@ifc-lite/encoding@2.4.0':
     resolution: {integrity: sha512-nrwbL4rvjKH7MR+YWVuV+rYj2oGbzW3QM5UfHYPgZWpA1koBDU1kH3mqTeaL//yxYV7cQmx2eKDEP66IyAzjbQ==}
 
@@ -3946,6 +3949,9 @@ packages:
   '@ifc-lite/geometry@10.1.0':
     resolution: {integrity: sha512-IoHib1tR6T8/LP05fegpS6TAq6AWEJkHyCaXG4+KKX9vyXVilHoHjHuq1Y782YMyfKVJnP5pmvJTsNVnT0GayA==}
 
+  '@ifc-lite/geometry@11.3.0':
+    resolution: {integrity: sha512-vvIG/QCq7sl4/Gg/VZtvgxPGf6k9We06RujFL65XUAHdq6/xcKhC33x8hNFcdrwhIKSaSjNFaG4RwH/K7n5KOQ==}
+
   '@ifc-lite/ifcx@4.7.1':
     resolution: {integrity: sha512-Y8qTn7CeY/6WXrfwGljFZOftieAyRROgdLmXuQB0ouBGq3LyMaGiSC9wYJ5ZzGiSYcLoAP5fhxmlVRRVy8RQ6A==}
 
@@ -3954,6 +3960,9 @@ packages:
 
   '@ifc-lite/load-trace@0.4.0':
     resolution: {integrity: sha512-Y5THw7nMWTzpb/VwDgtYqg4VaR78fvd5qr6UurAEh+PkFgtH4C/KLHyMlRZ5lyrTMLC7X7VYyDhOeva6CO+K/A==}
+
+  '@ifc-lite/load-trace@0.4.1':
+    resolution: {integrity: sha512-kKeHlBozRvCBF0AgxGYd+M6kaYcLHFMDzMZRYZxobpSV+mnImEMlsWE2qd/NT7L/e+hbBi3EhP2bbLLjCKMgKA==}
 
   '@ifc-lite/mutations@4.2.0':
     resolution: {integrity: sha512-CUNWCIZz5B6JYCe9oqDF0wkYfv9+hyx64246h8OjCYjeY4E4N67KNWTspBS1QIG2wtN+qoCbNdPU8Sc/e9Wjlg==}
@@ -3976,11 +3985,17 @@ packages:
   '@ifc-lite/wasm-lifecycle@0.3.0':
     resolution: {integrity: sha512-+ct/FwFMwdDqB/AU5xZ3xxqkpApBEcpzrltqF6PgNvUgf1mdNHqdhhByJ5/5lj73HaO9Tug/fUMeAFNp6XHu+g==}
 
+  '@ifc-lite/wasm-lifecycle@0.3.1':
+    resolution: {integrity: sha512-uhEzyLuQRp4CqZQRHfmaekUi76IG1uzwvpVWqLPizjN3skqoX1u1WGn/IyhnJ9EwsR+sIWnrPDr5bb3YXxE/+w==}
+
   '@ifc-lite/wasm@14.1.1':
     resolution: {integrity: sha512-a4dkG0LyBC4wFAbL3T3H9pF3OoL+RNluXBRyJYihvrYxskFL3Pz95E5sEYrHEvvI7Cs15w5aNoPgAPsnNKz9kQ==}
 
   '@ifc-lite/wasm@16.0.0':
     resolution: {integrity: sha512-jDqsKL8vVYgHxlnlOey7nkrPJA5vvhoP14X3hGPMgMguD4csGubYMkOL8ld7OTtiT2HQcw5XUpvpZHPhU/3wfg==}
+
+  '@ifc-lite/wasm@18.0.0':
+    resolution: {integrity: sha512-jx1LEYOgdwziby2S6egt+7RvnvF8o7hx3/cSayoCRzB9tgV+oxWFGAdMHepFikkUmdGrm9GlPMxrduJo+3lxkg==}
 
   '@img/colour@1.1.0':
     resolution: {integrity: sha512-Td76q7j57o/tLVdgS746cYARfSyxk8iEfRxewL9h4OMzYhbW4TAcppl0mT4eyqXddh6L/jwoM75mo7ixa/pCeQ==}
@@ -9788,6 +9803,10 @@ snapshots:
     dependencies:
       '@ifc-lite/encoding': 2.5.1
 
+  '@ifc-lite/data@7.4.0':
+    dependencies:
+      '@ifc-lite/encoding': 2.5.1
+
   '@ifc-lite/encoding@2.4.0': {}
 
   '@ifc-lite/encoding@2.5.0': {}
@@ -9823,6 +9842,16 @@ snapshots:
     optionalDependencies:
       '@tauri-apps/api': 2.12.5
 
+  '@ifc-lite/geometry@11.3.0':
+    dependencies:
+      '@ifc-lite/data': 7.4.0
+      '@ifc-lite/load-trace': 0.4.1
+      '@ifc-lite/wasm': 18.0.0
+      '@ifc-lite/wasm-lifecycle': 0.3.1
+      fflate: 0.8.3
+    optionalDependencies:
+      '@tauri-apps/api': 2.13.0
+
   '@ifc-lite/ifcx@4.7.1':
     dependencies:
       '@ifc-lite/data': 7.1.0
@@ -9838,6 +9867,8 @@ snapshots:
       '@noble/hashes': 2.5.1
 
   '@ifc-lite/load-trace@0.4.0': {}
+
+  '@ifc-lite/load-trace@0.4.1': {}
 
   '@ifc-lite/mutations@4.2.0':
     dependencies:
@@ -9885,9 +9916,13 @@ snapshots:
 
   '@ifc-lite/wasm-lifecycle@0.3.0': {}
 
+  '@ifc-lite/wasm-lifecycle@0.3.1': {}
+
   '@ifc-lite/wasm@14.1.1': {}
 
   '@ifc-lite/wasm@16.0.0': {}
+
+  '@ifc-lite/wasm@18.0.0': {}
 
   '@img/colour@1.1.0': {}
 

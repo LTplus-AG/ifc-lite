@@ -26,6 +26,7 @@ import type { IfcDataStore, EntityExtractor } from '@ifc-lite/parser';
 import type { EffectiveEntityIndex } from './effective-index.js';
 import { escapeStepString, textEdit, toStepReal } from './step-serialization.js';
 import type { ExportPass, StepExportOptions } from './step-exporter.js';
+import { targetCrsOf } from './step-georef-target.js';
 import { reportMapUnitUnsupported, resolveMapUnitReference } from './step-map-unit.js';
 
 /**
@@ -115,9 +116,13 @@ export function applyGeoreferencingMutations(
     (typeName) => pass.effective.byType.get(typeName) ?? [],
   );
 
+  // A CRS edit is about the CRS the conversion targets, which is the one the reader reports; else the file's first.
+  const targetCrsId = existingMcIds.length ? targetCrsOf(pass.effective, ctx, existingMcIds[0]) : undefined;
+  const editedCrsId = targetCrsId !== undefined && existingCrsIds?.includes(targetCrsId) ? targetCrsId : existingCrsIds?.[0];
+
   // Modify existing IfcProjectedCRS
-  if (gm.projectedCRS && existingCrsIds?.length) {
-    const entityId = existingCrsIds[0];
+  if (gm.projectedCRS && editedCrsId !== undefined) {
+    const entityId = editedCrsId;
     if (!pass.modifiedAttributes.has(entityId)) {
       pass.modifiedAttributes.set(entityId, new Map());
     }

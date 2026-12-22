@@ -62,7 +62,7 @@ export function useGeorefSectionFocus(modelId: string, section: GeorefSection, r
     const element = ref.current;
     if (!matches || !ready || !element) return;
     pending = null;
-    element.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
+    element.scrollIntoView?.({ block: 'start', behavior: 'smooth' });
     element.setAttribute(GEOREF_FOCUS_ATTRIBUTE, '');
     (element.querySelector<HTMLElement>('button:not([disabled])') ?? element).focus({ preventScroll: true });
     if (highlight.current) clearTimeout(highlight.current);

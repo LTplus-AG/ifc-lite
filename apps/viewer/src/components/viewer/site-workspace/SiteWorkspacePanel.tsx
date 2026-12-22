@@ -177,7 +177,8 @@ export function SiteWorkspacePanel({ onClose }: { onClose: () => void }) {
         </div>
       </div>
 
-      <div id="site-workspace-content" role="tabpanel" aria-labelledby={`site-workspace-tab-${tab}`} className="min-h-0 flex-1 overflow-auto">
+      {/* `relative` contains the visually hidden labels: without it they stretch the app frame, and scrolling to a section moves the whole app. */}
+      <div id="site-workspace-content" role="tabpanel" aria-labelledby={`site-workspace-tab-${tab}`} className="relative min-h-0 flex-1 overflow-auto">
         {tab === 'location' && <SiteWorkspaceLocation modelId={hostModelId} />}
         {tab === 'placement' && placementAvailable && <PlacementPanel />}
         {tab === 'layers' && thirdPartyEnabled && (hostModelId ? <div className="flex flex-col gap-2 p-2"><SiteContextSection modelId={hostModelId} editable={placementAvailable && modelEditEnabled} onConfirmVerticalDatum={georefEditable ? handleConfirmVerticalDatum : undefined} /><FloodCheckSection key={hostModelId} modelId={hostModelId} /></div> : <p className="p-3 text-xs text-muted-foreground">{t('siteContext.command.noModel')}</p>)}

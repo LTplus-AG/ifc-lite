@@ -302,9 +302,9 @@ fn sample_between(
     // Reconstructing the last parameter from the range can lose t_hi to cancellation.
     let mut grid = Vec::with_capacity(seeds + 1);
     grid.push(t_lo);
-    for i in 1..seeds {
-        grid.push(t_lo + (t_hi - t_lo) * (i as f64 / seeds as f64));
-    }
+    // The evaluator has no basis in a knot span too short to divide by.
+    let interior = (1..seeds).map(|i| t_lo + (t_hi - t_lo) * (i as f64 / seeds as f64));
+    grid.extend(interior.filter(|&t| probe_valid(&parsed.knots, t)));
     grid.push(t_hi);
     let refine = tolerance.is_finite() && tolerance > 0.0;
     // A circular arc turning by `step` has sagitta / chord = tan(step / 4) / 2.
@@ -325,7 +325,7 @@ fn sample_between(
     let mut prev = lo.1;
     for (&t, &depth) in breaks[1..].iter().zip(&depths) {
         let hi = (t, parsed.at(t));
-        refine_span(parsed, lo, hi, depth, &off_chord, &mut |t, pt| {
+        refine_span(parsed, lo, hi, None, depth, &off_chord, &mut |t, pt| {
             if t < t_hi && (pt - prev).norm_squared() >= tol::SAMPLE_COINCIDENT_SQ {
                 points.push(pt);
                 prev = pt;
@@ -342,21 +342,34 @@ fn sample_between(
 /// Emit the right end of each accepted chord in increasing parameter order.
 /// Depth is bounded by log2(MAX_BSPLINE_EDGE_SEGMENTS * density), at most
 /// nine subdivisions on a path. No file references are followed here.
+/// `mid` is the span's middle sample when its parent already evaluated it.
 fn refine_span(
     curve: &BSplineCurve,
     lo: (f64, Point3<f64>),
     hi: (f64, Point3<f64>),
+    mid: Option<(f64, Point3<f64>)>,
     depth: u32,
     off_chord: &impl Fn(&Point3<f64>, &Point3<f64>, &Point3<f64>) -> bool,
     emit: &mut impl FnMut(f64, Point3<f64>),
 ) {
     if depth > 0 {
-        let t = f64::midpoint(lo.0, hi.0);
-        if probe_valid(&curve.knots, t) {
-            let mid = (t, curve.at(t));
-            if off_chord(&mid.1, &lo.1, &hi.1) {
-                refine_span(curve, lo, mid, depth - 1, off_chord, emit);
-                refine_span(curve, mid, hi, depth - 1, off_chord, emit);
+        let probe = |a: f64, b: f64| {
+            let t = f64::midpoint(a, b);
+            probe_valid(&curve.knots, t).then(|| (t, curve.at(t)))
+        };
+        let off = |p: &(f64, Point3<f64>)| off_chord(&p.1, &lo.1, &hi.1);
+        if let Some(mid) = mid.or_else(|| probe(lo.0, hi.0)) {
+            let (mut left, mut right) = (None, None);
+            let mut split = off(&mid);
+            // The middle of an S lies on its chord; its quarters do not. With
+            // one level left the halves could not follow them anyway.
+            if !split && depth > 1 {
+                (left, right) = (probe(lo.0, mid.0), probe(mid.0, hi.0));
+                split = left.iter().chain(&right).any(off);
+            }
+            if split {
+                refine_span(curve, lo, mid, left, depth - 1, off_chord, emit);
+                refine_span(curve, mid, hi, right, depth - 1, off_chord, emit);
                 return;
             }
         }

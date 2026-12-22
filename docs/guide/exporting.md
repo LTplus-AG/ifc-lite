@@ -1131,9 +1131,11 @@ the geometry is the one the file stores.
 
 ```typescript
 import { exportParametricIfcx } from '@ifc-lite/create';
+import type { IfcxFile } from '@ifc-lite/ifcx';
 
-// The layers of one model as parsed JSON, the weakest first.
-const { content, issues } = await exportParametricIfcx([file], { schema: 'IFC4X3' });
+const layer: IfcxFile = JSON.parse(await file.text());
+// The layers of one model, the weakest first.
+const { content, issues } = await exportParametricIfcx([layer], { schema: 'IFC4X3' });
 for (const { effect, path, message } of issues) console.warn(effect, path, message);
 ```
 
@@ -1164,6 +1166,10 @@ class, which is written as its base: `IfcWallStandardCase` as `IfcWall`.
 
 - An instance is dropped when its values changed after its geometry was stored,
   and when its class is not that of its type. Its error does not stop the export.
+- When the name of an edge to a type does not fit the class of the occurrence, such as
+  `wallType` on an `IfcValve`, the export still counts the inputs that come through that
+  edge. It can then drop an instance that is current, or write one whose stored geometry
+  is out of date. `issues` names the edge in both cases, so check such an occurrence.
 - A stored mesh that does not match its digest, or whose indices are not
   triangles of its points, is left out, and the other meshes of the element stay.
 - A type that pins no definition is not written, and its occurrences are written

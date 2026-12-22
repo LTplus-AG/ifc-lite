@@ -36,6 +36,7 @@ export interface Relationship {
   type: string;
   relatingObject: number;
   relatedObjects: number[];
+  // Public type: `any` stays so existing callers keep compiling.
   attributes?: Record<string, any>;
 }
 

@@ -366,7 +366,8 @@ pub(super) fn classify_type(ty: &IfcType) -> u8 {
         | IfcType::IfcRepresentationContext => K_CONTEXT,
         IfcType::IfcProductDefinitionShape => K_PROD_SHAPE,
         IfcType::IfcUnitAssignment => K_UNIT_ASSIGN,
-        IfcType::IfcOpeningElement => K_OPENING,
+        // Every cutting volume, as `is_opening` in the export crate: none is a body to draw.
+        _ if ty.is_subtype_of(IfcType::IfcOpeningElement) || ty.is_subtype_of(IfcType::IfcVoidingFeature) => K_OPENING,
         _ if ty.is_subtype_of(IfcType::IfcFacilityPart) => K_SPATIAL_LAST,
         _ if ty.is_subtype_of(IfcType::IfcFacility) => K_SPATIAL_FIRST + 4,
         _ => 0,

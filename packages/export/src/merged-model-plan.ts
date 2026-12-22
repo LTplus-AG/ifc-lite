@@ -32,6 +32,8 @@ import type {
   MergeStoreAccess, ModelMergePlan, ModelMode, ModelVisibility,
 } from './merged-exporter-types.js';
 import { buildSpatialLookup, unifySpatialEntities } from './merged-spatial-unify.js';
+import { readDeclaredUnits } from './merged-declared-units.js';
+import { differingUnits, droppedUnits } from './merged-unit-verdict.js';
 
 import { validateStepTargetSchema } from '@ifc-lite/data';
 
@@ -89,13 +91,15 @@ export function buildMergeSetup(
       firstModelOffset,
     ),
     keptContexts: [],
+    movedStoreys: [],
     applications: new Map(),
     minted: new MintedRecords(nextAvailableId),
     firstProjectIds: access.findEntitiesByType(firstModel.dataStore, 'IFCPROJECT'),
-    spatialLookup: buildSpatialLookup(firstModel.dataStore, access),
+    spatialLookup: buildSpatialLookup(firstModel.dataStore, access, primaryScale),
     parentClaims: new InverseClaims(targetFamily),
     primaryScale,
     primaryUnits,
+    primaryDeclared: options.unitReconciliation === 'assume-shared' ? undefined : readDeclaredUnits(firstModel.dataStore),
     assumeShared: options.unitReconciliation === 'assume-shared',
     normalize: options.unitReconciliation === 'normalize',
     mergeSites: options.mergeSites,
@@ -112,7 +116,10 @@ export function buildMergeSetup(
   };
 }
 
-/** Decide how one model folds into the merge from its length unit and reconciliation mode. */
+/**
+ * Decide how one model folds into the merge from its project units and reconciliation mode. `normalize` converts no
+ * angles, and unifies models of one length unit without rescaling their areas and volumes (#12720).
+ */
 export function resolveModelMode(
   model: MergeModelInput,
   isFirstModel: boolean,
@@ -120,7 +127,13 @@ export function resolveModelMode(
   included?: ReadonlySet<number>,
 ): ModelMode {
   const modelScale = resolveUnitScale(model);
-  if (isFirstModel || setup.assumeShared || unitScalesEqual(modelScale, setup.primaryScale)) {
+  const first = isFirstModel ? undefined : setup.primaryDeclared;
+  const declared = first && readDeclaredUnits(model.dataStore);
+  const differing = first && declared
+    ? differingUnits({ units: declared, length: modelScale }, { units: first, length: setup.primaryScale }) : [];
+  const dropped = (normalized: boolean) => (first && declared ? droppedUnits(declared, first, normalized) : []);
+  const anglesAgree = !differing.includes('plane angle');
+  if (differing.length === 0 || (setup.normalize && anglesAgree && !differing.includes('length'))) {
     return {
       compatible: true,
       lengthFactor: 1,
@@ -128,9 +141,10 @@ export function resolveModelMode(
       volumeFactor: 1,
       effectiveScale: setup.assumeShared ? setup.primaryScale : modelScale,
       normalized: false,
+      dropped: [...differing.map(unit => `${unit.toUpperCase()}UNIT`), ...dropped(false)],
     };
   }
-  if (setup.normalize) {
+  if (setup.normalize && anglesAgree) {
     const factors = contentUnitFactors(
       readProfileProjectUnits(model.dataStore),
       setup.primaryUnits,
@@ -147,11 +161,12 @@ export function resolveModelMode(
         profileFactors: factors.profileFactors,
         effectiveScale: setup.primaryScale,
         normalized: true,
+        dropped: dropped(true),
         georef: planGeorefNormalize(model.dataStore, setup.minted, modelScale, setup.primaryScale),
       };
     }
   }
-  return { compatible: false, lengthFactor: 1, areaFactor: 1, volumeFactor: 1, effectiveScale: modelScale, normalized: false };
+  return { compatible: false, lengthFactor: 1, areaFactor: 1, volumeFactor: 1, effectiveScale: modelScale, normalized: false, differing };
 }
 
 /** One written rel per single-valued inverse (#5471, #5726, #5774). */
@@ -206,6 +221,7 @@ export function planMergedContainerDrops(
     if (!source || source.length === 0) return EMPTY_MODEL_VIEW;
     const entities = getCompleteEntityIndex(model.dataStore);
     const mode = resolveModelMode(model, index === 0, setup);
+    const metres = mode.lengthFactor * mode.effectiveScale;
     const sharedRemap = new Map<number, number>();
     const infraRemap = new Map<number, number>();
     if (index > 0 && mode.compatible) {
@@ -216,12 +232,11 @@ export function planMergedContainerDrops(
         infraRemap, new Set(), offset,
       );
       unifySpatialEntities(
-        model.dataStore, setup.spatialLookup, setup.firstModelOffset, mode.lengthFactor,
+        model.dataStore, setup.spatialLookup, setup.firstModelOffset, metres,
         sharedRemap, new Set(), setup, access,
       );
     }
     const visibility = access.computeIncludedEntityIds(model, options, entities, source);
-    const metres = mode.lengthFactor * mode.effectiveScale;
     const claimParents = () => {
       const typeOf = (id: number) => entities.get(id)!.type.toUpperCase();
       const from = (model.dataStore.schemaVersion as IfcSchemaVersion) || 'IFC4';
@@ -269,7 +284,8 @@ export function planMergedModel(
   visibility?: TypeSetVisibility | null,
   modelIndex = 0,
 ): ModelMergePlan {
-  const { compatible, lengthFactor } = mode;
+  const { compatible } = mode;
+  const metres = mode.lengthFactor * mode.effectiveScale;
   const source = model.dataStore.source!;
   const sharedRemap = new Map<number, number>();
   const skipEntityIds = new Set<number>();
@@ -297,15 +313,15 @@ export function planMergedModel(
       sharedRemap, skipEntityIds, offset,
     );
     if (folded) setup.keptContexts.push(...kept.map(id => id + offset));
-    unifySpatialEntities(
-      model.dataStore, setup.spatialLookup, setup.firstModelOffset, lengthFactor,
+    const moved = unifySpatialEntities(
+      model.dataStore, setup.spatialLookup, setup.firstModelOffset, metres,
       sharedRemap, skipEntityIds, setup, access,
     );
+    for (const [id, text] of moved) if (!visibility || visibility.included.has(id)) setup.movedStoreys.push(text);
   }
 
   if (!isFirstModel) {
     const seenLocal = new Set<string>();
-    const metres = mode.lengthFactor * mode.effectiveScale;
     for (const [id, guid] of localGuids) {
       if (skipEntityIds.has(id) || (visibility && !visibility.included.has(id))) continue;
       const firstLocal = !seenLocal.has(guid);
@@ -314,7 +330,7 @@ export function planMergedModel(
       const type = (completeIndex.get(id)?.type ?? '').toUpperCase();
       if (!compatible || !canUnifyConvertedType(type, sourceSchema, targetSchema)) continue;
       const later = recordOrigin(origin, id);
-      const prior = guidToFinalId.match(guid, type, later, copy => copy.canUnify && unitScalesEqual(copy.scale, setup.primaryScale));
+      const prior = guidToFinalId.match(guid, type, later, copy => copy.canUnify && copy.unified);
       if (prior === 'apart') keptApart.add(id);
       if (prior === undefined || prior === 'apart' || !firstLocal) continue;
       if (!isSharedContainerType(type)) {

@@ -2,13 +2,15 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-use super::super::broadphase::tris_aabb;
+use super::super::broadphase::{tris_aabb, Aabb};
 use super::super::interner::{Interner, Vid};
+use super::super::near_band::NearBand;
 use super::super::rational::point_of;
 use super::classify::{
-    boolean_vids, boolean_vids_components, cross3, rotate_min_first, sub_f64, to_f64_pt,
-    BComponents,
+    boolean_vids, boolean_vids_components, cross3, dot3, on_surface_tri, rotate_min_first, sub_f64,
+    to_f64_pt, BComponents,
 };
+use super::coincident::coincident_planes;
 use super::ray_parity::{operand_extent, point_inside, ray_dir};
 use super::{arrange, arrange_many, Arrangement, BoolOp, Tri};
 use num_traits::ToPrimitive;
@@ -63,6 +65,8 @@ pub fn union_all(meshes: &[&[Tri]]) -> (Vec<Tri>, bool) {
     // against it below (an O(N) rescan repeated per-probe, not just per-mesh).
     let aabbs: Vec<_> = meshes.iter().map(|m| tris_aabb(m)).collect();
     let mut f64_cache: Vec<Option<[f64; 3]>> = vec![None; arr.interner.len()];
+    let mut band = NearBand::default();
+    meshes.iter().for_each(|m| band.observe_tris(m));
     // Owner map: oriented (winding-preserving) Vid key → lowest mesh index that
     // KEEPS that face. A later mesh's identical co-oriented copy is dropped.
     let mut owner: HashMap<[Vid; 3], usize> = HashMap::new();
@@ -82,7 +86,7 @@ pub fn union_all(meshes: &[&[Tri]]) -> (Vec<Tri>, bool) {
             ];
             let n = cross3(sub_f64(p1, p0), sub_f64(p2, p0));
             // outer side just past the face along +n
-            let outer = offset_point(c, n, exts[k]);
+            let outer = offset_point(c, n, exts[k], &band);
             // on the union boundary iff the outer side is outside ALL other meshes
             let on_boundary = (0..meshes.len())
                 .filter(|&m| m != k)
@@ -90,7 +94,10 @@ pub fn union_all(meshes: &[&[Tri]]) -> (Vec<Tri>, bool) {
                     !ray_may_hit_aabb(outer, exts[m], aabbs[m])
                         || !point_inside(outer, meshes[m], exts[m], aabbs[m])
                 });
-            let mut keep_this = on_boundary;
+            // Two meshes can split the face they share along different
+            // diagonals. The Vid key below then differs, although the surface
+            // is the same: the earlier mesh keeps it.
+            let mut keep_this = on_boundary && !(0..k).any(|m| on_co_oriented_face(c, n, meshes[m], &aabbs[m]));
             if keep_this {
                 let key = rotate_min_first(tri);
                 match owner.get(&key) {
@@ -143,14 +150,24 @@ fn ray_may_hit_aabb(p: [f64; 3], far_l: f64, (lo, hi): ([f64; 3], [f64; 3])) -> 
     true
 }
 
+/// Does `c` lie exactly on a face of `tris` that is turned the same way as `n`?
+/// A rounded centroid is only sure to stay on an axis-aligned plane.
+fn on_co_oriented_face(c: [f64; 3], n: [f64; 3], tris: &[Tri], (lo, hi): &Aabb) -> bool {
+    (0..3).all(|i| c[i] >= lo[i] && c[i] <= hi[i])
+        && tris.iter().any(|t| on_surface_tri(c, t).is_some_and(|m| coincident_planes(n, m) && dot3(n, m) > 0.0))
+}
+
 /// Step `step·n̂` off `c` along the unit-normalised `dir`. Deterministic FMA-free
-/// f64 (mirrors [`solid_side`]'s probe).
-fn offset_point(c: [f64; 3], dir: [f64; 3], far_l: f64) -> [f64; 3] {
-    let len = (dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]).sqrt();
+/// f64 (mirrors [`solid_side`]'s probe). The step stays within the near-coplanar
+/// band: a wider gap is a real one, and far from the origin the fraction of the
+/// extent alone would step across it.
+fn offset_point(c: [f64; 3], dir: [f64; 3], far_l: f64, band: &NearBand) -> [f64; 3] {
+    let nn = dot3(dir, dir);
+    let len = nn.sqrt();
     if len == 0.0 {
         return c;
     }
-    let step = far_l * (1.0 / 1_048_576.0);
+    let step = (far_l * (1.0 / 1_048_576.0)).min(band.scaled_band2(dir, nn).sqrt() / len);
     [
         c[0] + dir[0] / len * step,
         c[1] + dir[1] / len * step,

@@ -22,6 +22,8 @@ export function UnboundedStreamingBanner() {
     const model = getUnboundedStreamingModel(state.models);
     return model ? (model.fileSize ?? 0) : null;
   });
+  // The notice for these can be dismissed or pushed out, so the number stays here.
+  const uncut = useViewerStore((state) => getUnboundedStreamingModel(state.models)?.uncutPartCount ?? 0);
 
   if (fileSize === null) return null;
 
@@ -36,7 +38,7 @@ export function UnboundedStreamingBanner() {
   // Order 5: after edit-mode (0), level (1), section (2), measurements (3) and retained-geometry (4).
   return (
     <HudItem region="top-left" order={5}>
-      <HudSurface className="flex max-w-xs items-center px-2 py-1 text-xs">
+      <HudSurface className="flex max-w-xs flex-col gap-1 px-2 py-1 text-xs">
         <output
           title={t('unboundedStreaming.chip.title')}
           aria-label={ariaLabel}
@@ -46,6 +48,11 @@ export function UnboundedStreamingBanner() {
           <HardDrive aria-hidden className="h-3.5 w-3.5 shrink-0" />
           <span className="truncate font-medium text-foreground">{label}</span>
         </output>
+        {uncut > 0 && (
+          <p data-unbounded-uncut-parts="true" className="text-muted-foreground">
+            {t('unboundedStreaming.uncutParts', { count: uncut, countDisplay: String(uncut) })}
+          </p>
+        )}
       </HudSurface>
     </HudItem>
   );

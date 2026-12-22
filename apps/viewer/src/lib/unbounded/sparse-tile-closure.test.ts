@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { EntityBlockIndex } from './entity-block-index.js';
-import { installTileClosure, scoutLookup, sparseReads } from './sparse-tile-closure.js';
+import { installTileClosure, isRecoverableClosureLimitError, findLenders, scoutLookup, sparseReads } from './sparse-tile-closure.js';
 
 const MiB = 1024 * 1024;
 const base = 53 * 2 ** 30 + 17;
@@ -111,6 +111,7 @@ describe('sparse tile reads (#13165)', () => {
   it('does not detach the scout index or confuse a material selection with its association', async () => {
     const lookup = scoutLookup({
       typeKeys: Uint32Array.of(24, 11), typeVals: Uint32Array.of(60, 61),
+      wholeKeys: new Uint32Array(0), wholeVals: new Uint32Array(0),
       matKeys: Uint32Array.of(24), matVals: Uint32Array.of(40),
       styleKeys: Uint32Array.of(25, 24, 11), styleVals: Uint32Array.of(31, 32, 15),
       voidKeys: Uint32Array.of(8), voidVals: Uint32Array.of(48),
@@ -179,6 +180,7 @@ describe('sparse tile reads (#13165)', () => {
       styleKeys: new Uint32Array(0), styleVals: new Uint32Array(0),
       matKeys: new Uint32Array(0), matVals: new Uint32Array(0),
       typeKeys: new Uint32Array(0), typeVals: new Uint32Array(0),
+      wholeKeys: new Uint32Array(0), wholeVals: new Uint32Array(0),
     };
     const res = await installTileClosure(
       api as never,
@@ -240,12 +242,86 @@ describe('sparse tile reads (#13165)', () => {
       file: new Source(), index,
       lookup: async () => ({
         voidKeys: none, voidVals: none, styleKeys: none, styleVals: none,
-        matKeys: none, matVals: none, typeKeys: none, typeVals: none,
+        matKeys: none, matVals: none, typeKeys: none, typeVals: none, wholeKeys: none, wholeVals: none,
       }),
     }, Uint32Array.of(first, first + depth));
     assert.equal(missingCount, 0);
     assert.equal(installed.size, 2 * depth);
     assert.equal(reads[0], 2 * size);
     assert.ok(reads.reduce((sum, n) => sum + n, 0) <= 4 * size);
+  });
+
+  describe('openings of a whole reach its parts (#845)', () => {
+    /** Mesh nothing: every record is there and refers to nothing. */
+    function close(products: number[], wholes: [part: number, whole: number][], voids: [host: number, opening: number][]) {
+      const none = new Uint32Array(0);
+      const column = (pairs: [number, number][], side: 0 | 1) => Uint32Array.from(pairs, pair => pair[side]);
+      const visited = new Set<number>();
+      const api = {
+        sparseExpand(ids: Uint32Array, depth: number) {
+          if (depth) for (const id of ids) visited.add(id);
+          return none;
+        },
+      };
+      const lookup = scoutLookup({
+        wholeKeys: column(wholes, 0), wholeVals: column(wholes, 1),
+        voidKeys: column(voids, 0), voidVals: column(voids, 1),
+        styleKeys: none, styleVals: none, matKeys: none, matVals: none, typeKeys: none, typeVals: none,
+      });
+      return installTileClosure(api as never, { file: new Blob(), index: blocks([]), lookup }, Uint32Array.from(products))
+        .then(({ voids: { keys, counts, values } }) => {
+          let at = 0;
+          const openings = Object.fromEntries(Array.from(keys, (key, i) => [key, [...values.subarray(at, at += counts[i]!)].sort((a, b) => a - b)]));
+          return { openings, visited };
+        });
+    }
+
+    it('gives a part its own openings and those of every whole above it, each once', async () => {
+      const { openings, visited } = await close(
+        [10, 11, 12],
+        [[10, 20], [11, 20], [20, 30], [10, 21]],
+        [[10, 1], [20, 2], [30, 3], [21, 2], [10, 3], [40, 4]],
+      );
+      assert.deepEqual(openings, { 10: [1, 2, 3], 11: [2, 3] });
+      assert.deepEqual([1, 2, 3].filter(id => !visited.has(id)), [], 'the openings themselves join the tile');
+      assert.deepEqual([4, 20, 21, 30].filter(id => visited.has(id)), [], 'a whole is not a geometry root of the tile');
+    });
+
+    it('names the wholes that lend openings, and no others', async () => {
+      const none = new Uint32Array(0), lookup = scoutLookup({
+        wholeKeys: Uint32Array.of(10, 11, 12, 20, 21, 13), wholeVals: Uint32Array.of(20, 21, 22, 30, 30, 13),
+        voidKeys: Uint32Array.of(30, 12, 13), voidVals: Uint32Array.of(1, 2, 3),
+        styleKeys: none, styleVals: none, matKeys: none, matVals: none, typeKeys: none, typeVals: none,
+      });
+      assert.deepEqual([...await findLenders(Uint32Array.of(10, 11, 12, 13), lookup)], [[10, [30]], [11, [30]], [12, []]], 'the only whole of #13 is itself');
+    });
+
+    it('stops asking for wholes when the rows are beyond the budget', async () => {
+      let asked = 0;
+      const none = new Uint32Array(0), rows = new Uint32Array(100_000);
+      const lookup = async (ids: Uint32Array) => {
+        asked++;
+        return { voidKeys: none, voidVals: none, styleKeys: rows, styleVals: rows, matKeys: none, matVals: none,
+          typeKeys: none, typeVals: none, wholeKeys: ids, wholeVals: ids.map(id => id + 1) };
+      };
+      assert.deepEqual([...await findLenders(Uint32Array.of(10), lookup)], [[10, [13]]]);
+      assert.equal(asked, 3);
+    });
+
+    it('ends on a cycle of wholes', async () => {
+      const { openings } = await close([10], [[10, 20], [20, 30], [30, 10], [30, 30]], [[30, 3], [20, 2]]);
+      assert.deepEqual(openings, { 10: [2, 3] });
+    });
+
+    it('reports a limit instead of leaving the hole closed', async () => {
+      const chain = Array.from({ length: 80 }, (_, i): [number, number] => [100 + i, 101 + i]);
+      await assert.rejects(close([100], chain, [[180, 1]]), isRecoverableClosureLimitError);
+      // Too many pairs for one batch, and fine for half of it.
+      const parts = Array.from({ length: 32 }, (_, i) => 1000 + i);
+      const wholes = parts.map((part): [number, number] => [part, 1]);
+      const holes = Array.from({ length: 10_000 }, (_, i): [number, number] => [1, 10_000 + i]);
+      await assert.rejects(close(parts, wholes, holes), isRecoverableClosureLimitError);
+      assert.equal((await close(parts.slice(16), wholes, holes)).openings[1031]?.length, 10_000);
+    });
   });
 });

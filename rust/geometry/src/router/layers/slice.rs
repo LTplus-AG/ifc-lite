@@ -48,7 +48,11 @@ pub(super) fn slice_mesh_into_layers(
     //    a twice-clipped middle band diverge from its neighbour at the second
     //    interface, leaving open T-junction edges.
     //
-    // `clip_mesh` keeps the half-space the plane normal points INTO and builds a
+    //  - A face that lies on an interface, such as the back of a recess as deep as
+    //    a layer, goes to the one layer it bounds. In both, two materials would
+    //    lie on each other there and the area would count twice.
+    //
+    // `clip_half` keeps the half-space the plane normal points INTO and builds a
     // fresh `Mesh` (origin [0,0,0]); the input mesh + planes are in the element's
     // local frame (#1114), so the origin is restored on each band below.
     let mut remainder = mesh.clone();
@@ -65,8 +69,8 @@ pub(super) fn slice_mesh_into_layers(
                 let flipped = Plane::new(plane.point, -plane.normal);
                 // band = remainder below the interface; remainder = above it.
                 match (
-                    clipper.clip_mesh(&remainder, &flipped),
-                    clipper.clip_mesh(&remainder, plane),
+                    clipper.clip_half(&remainder, &flipped),
+                    clipper.clip_half(&remainder, plane),
                 ) {
                     (Ok(band), Ok(rest)) => {
                         remainder = rest;

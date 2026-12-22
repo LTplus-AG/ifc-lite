@@ -317,30 +317,28 @@ fn wall_555268_7_openings_cuts_take_effect() {
     let _ = mn;
 }
 
-/// Wall #555433 ("Muro básico:STB 30") carries 3 openings, one of which
-/// (#555493) is a non-rectangular facade-scale void whose world-aligned
-/// bounding box engulfs the wall on every axis while its real profile excludes
-/// the wall. The Manifold kernel errors on the grazing/coplanar cutter and
-/// returns the un-cut host — which is the correct result (IfcOpenShell keeps the
-/// wall) — but the recorded failure used to trigger the rectangular AABB
-/// fallback, which cut the engulfing box and collapsed the wall to a 1.5%-volume
-/// sliver (bbox_iou 0.01 vs IOS). The near-engulf guard now keeps the un-cut
-/// host when CSG produced no change and the opening engulfs the wall. The wall
-/// is ~0.30 × 9.015 × 4.292 m; assert it survives at near-full extent.
+/// Wall #555433 ("Muro básico:STB 30") is 9.015 x 0.300 x 4.292 m and carries
+/// three openings. By their IFC profiles:
+///
+/// - #555452 is a chase 7.95 m long, 0.15 m deep and 0.3 m high, extruded
+///   along the wall's height: 0.35775 m3.
+/// - #555493 is a facade-scale L whose bounding box engulfs the wall while its
+///   profile only touches the top and one end: 0 m3. The #635 box fallback once
+///   cut that bounding box and left a 1.5% sliver, hence the near-engulf guard.
+/// - #555517 reaches 2 mm into the foot of the wall over 8.73 m: 0.005238 m3.
+///
+/// The extension used to stretch the chase, longer than the wall is high, from
+/// floor to ceiling: 6.487 m3 at the full extent.
 #[test]
-fn wall_555433_engulfing_opening_does_not_collapse_wall() {
+fn wall_555433_keeps_its_volume_behind_the_chase() {
     let mesh = mesh_or_skip!(555433);
-    let (mn, mx) = bbox(&mesh.positions).expect(
-        "engulfing-opening fallback deleted the wall — the near-engulf guard in \
-         apply_void_context regressed",
-    );
+    let (mn, mx) = bbox(&mesh.positions).expect("openings deleted the wall");
     let ext = (mx.0 - mn.0, mx.1 - mn.1, mx.2 - mn.2);
-    // IfcOpenShell keeps the full wall extent (0.30, 9.015, 4.292); the two
-    // genuine small openings don't change it. Require no collapse.
-    assert!(
-        ext.1 > 8.5 && ext.2 > 4.0,
-        "wall collapsed after engulfing-opening cut: extent ({}, {}, {})",
-        ext.0, ext.1, ext.2
-    );
-    let _ = mn;
+    assert!((ext.0 - 0.300).abs() < 1e-3, "thickness: {}", ext.0);
+    assert!((ext.1 - 9.015).abs() < 1e-3, "length: {}", ext.1);
+    assert!((ext.2 - 4.292).abs() < 1e-3, "height: {}", ext.2);
+    // 11.607714 uncut. The 3e-4 is the f32 step over the wall's surface, as
+    // for wall_552611.
+    let volume = mesh_volume(&mesh);
+    assert!((volume - 11.244726).abs() < 3e-4, "volume {volume}, exact 11.244726");
 }

@@ -290,6 +290,11 @@ impl EdgeLedger {
         !self.rejected && self.uses.values().all(|&u| u == (1, 1))
     }
 
+    /// No edge is used twice in the same direction, so no triangle is listed twice.
+    pub(crate) fn each_direction_once(&self) -> bool {
+        self.uses.values().all(|&(f, r)| f <= 1 && r <= 1)
+    }
+
     /// Edges whose total use count is not two (open or non-manifold).
     pub fn undirected_defects(&self) -> usize {
         self.uses.values().filter(|&&(f, r)| f + r != 2).count()

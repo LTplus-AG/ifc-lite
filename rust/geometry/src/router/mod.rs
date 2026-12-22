@@ -46,6 +46,7 @@ pub use diagnostics::{
 };
 pub use item_dedup_cache::{ItemDedupCache, ItemDedupCacheState};
 pub use mapped_cache_ownership::AccountedMappedItemCache;
+pub(crate) use processor::mesh_in_rtc_frame;
 pub use processor::GeometryProcessor;
 pub use transforms::local_frame_set_enabled_override;
 pub use voids::{take_bool2d_stats, take_prism_defers, take_prism_stats, RectParam};

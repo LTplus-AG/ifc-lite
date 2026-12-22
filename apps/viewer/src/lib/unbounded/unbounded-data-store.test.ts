@@ -547,6 +547,7 @@ describe('OpfsStorageClient (#13165)', () => {
         blocks, preamble: new TextEncoder().encode('DATA;'), firstProductIds: empty, repMapIds: empty,
         voidKeys: empty, voidVals: empty, styleKeys: empty, styleVals: empty,
         matKeys: empty, matVals: empty, typeKeys: empty, typeVals: empty,
+        wholeKeys: empty, wholeVals: empty,
         window0BoundsMin: [0, 0, 0], window0BoundsMax: [0, 0, 0],
       },
     });
@@ -720,6 +721,8 @@ describe('OpfsStorageController cold/warm lifecycle (#13165, #13194)', () => {
       typeVals: new Uint32Array([6000]),
       voidKeys: new Uint32Array([4200]),
       voidVals: new Uint32Array([7000]),
+      wholeKeys: new Uint32Array([4200, 4200]),
+      wholeVals: new Uint32Array([3100, 3000]),
       styleKeys: new Uint32Array([4200]),
       styleVals: new Uint32Array([8000]),
       matKeys: new Uint32Array([4200]),
@@ -767,7 +770,7 @@ describe('OpfsStorageController cold/warm lifecycle (#13165, #13194)', () => {
     // Warm hit with matching size & lastModified.
     const warm = await ctrl.checkWarm({ key, fileSize, lastModified });
     assert.equal(warm.hit, true);
-    assert.equal(warm.manifest?.version, 2, 'manifest version must be bumped to 2 for TMT2/UTL2 (#13206)');
+    assert.equal(warm.manifest?.version, 3, 'manifest version must be bumped to 3 for the wholes table (#845)');
     assert.ok(warm.spatialTreeBuf, 'SPT2 spatial_tree.bin must round-trip on warm reopen');
     const restoredTree = deserializeSpatialTree(warm.spatialTreeBuf);
     assert.equal(restoredTree?.nodes.length, 2);
@@ -781,6 +784,8 @@ describe('OpfsStorageController cold/warm lifecycle (#13165, #13194)', () => {
     assert.equal(ctrl.findTileForProduct(-5), null);
     const side = ctrl.lookupTileSideData(new Uint32Array([4200]));
     assert.deepEqual(Array.from(side.voidVals), [7000]);
+    assert.deepEqual(Array.from(side.wholeKeys), [4200, 4200]);
+    assert.deepEqual(Array.from(side.wholeVals), [3000, 3100]);
     assert.deepEqual(Array.from(side.styleVals), [8000]);
     assert.deepEqual(Array.from(side.matVals), [9000]);
     assert.deepEqual(Array.from(side.typeKeys), [4200]);
@@ -802,13 +807,12 @@ describe('OpfsStorageController cold/warm lifecycle (#13165, #13194)', () => {
     assert.equal((await ctrl.checkWarm({ key, fileSize, lastModified: lastModified + 1 })).hit, false);
     assert.equal((await ctrl.checkWarm({ key, fileSize: fileSize + 1, lastModified })).hit, false);
     const savedManifestBytes = host.dirs.get(key)!.get('manifest.json')!;
-    const legacyManifest = { ...JSON.parse(new TextDecoder().decode(savedManifestBytes)), version: 1 };
-    host.dirs.get(key)!.set('manifest.json', enc.encode(JSON.stringify(legacyManifest)));
-    assert.equal(
-      (await ctrl.checkWarm({ key, fileSize, lastModified })).hit,
-      false,
-      'legacy v1 manifest must be treated as a cache miss after v2 TMT2/UTL2 bump (#13206)',
-    );
+    // v1 has other tile bytes (#13206); v2 tiles show parts of an aggregate without the whole's openings (#845).
+    for (const version of [1, 2]) {
+      const legacyManifest = { ...JSON.parse(new TextDecoder().decode(savedManifestBytes)), version };
+      host.dirs.get(key)!.set('manifest.json', enc.encode(JSON.stringify(legacyManifest)));
+      assert.equal((await ctrl.checkWarm({ key, fileSize, lastModified })).hit, false, `v${version} manifest must be a cache miss`);
+    }
     host.dirs.get(key)!.set('manifest.json', savedManifestBytes);
 
     // Cold re-scan without optional hlod/protos/spatialTree must clear stale files & truncate reused ring segments (#13194).

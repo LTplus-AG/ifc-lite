@@ -521,6 +521,9 @@ session with `sparseBegin` and release it with `sparseEnd` in a `finally` block.
      `IfcMaterialDefinitionRepresentation` → styled representation and styles.
      The scanner's material ID alone does not identify either inverse record.
    - Host → `IfcRelVoidsElement` → opening and its geometry for relationship cuts.
+     A part of an `IfcRelAggregates` whole is also cut by the openings of every
+     whole above it. Follow the scanner's `wholeKeys` → `wholeVals` upwards, stop at
+     a whole already seen, and pass each opening once per product in ascending order.
 
    For example, a wall can reach solid `#11` through its representation, but
    `#15=IFCSTYLEDITEM(#11,(#14),$);` points back to that solid. Register
@@ -592,7 +595,15 @@ A direct occurrence association takes precedence.
 Follow the selection through lists, layers or constituents and look up
 inverse records for the underlying materials too. Install both kinds of
 relationship records without expanding their `RelatedObjects` lists
-into unrelated products. The style, type and material indexes each
+into unrelated products.
+
+The `wholeKeys` and `wholeVals` pairs map each part to the whole that
+`IfcRelAggregates` gives it. Use them to find the openings that cut a part.
+`aggParents` and `aggChildren` serve the spatial tree only and stop at 65,536
+pairs per file. Openings, their subtypes and `IfcVoidingFeature` cut other
+products, so they never appear in `prodIds`.
+
+The style, type, material and whole indexes each
 accept up to 1,048,576 pairs per chunk. Dropped edges and clipped fields
 on the same record contribute one loss in total.
 

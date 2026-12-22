@@ -151,7 +151,7 @@ impl<'a> Capture<'a> {
             footprints: std::mem::take(&mut self.footprints),
             residual,
         };
-        let poll = self.complete(Ok(OpeningOutput::Planar(Some(cut))));
+        let poll = self.complete(Ok(OpeningOutput::Planar(Some(cut.anchored()))));
         self.next = Some(poll);
         Ok(())
     }

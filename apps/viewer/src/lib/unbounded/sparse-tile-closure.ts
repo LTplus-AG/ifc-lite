@@ -87,8 +87,125 @@ export function scoutLookup(columns: SideData): LookupSides {
     const [styleKeys, styleVals] = select(columns.styleKeys, columns.styleVals);
     const [matKeys, matVals] = select(columns.matKeys, columns.matVals);
     const [typeKeys, typeVals] = select(columns.typeKeys, columns.typeVals);
-    return { voidKeys, voidVals, styleKeys, styleVals, matKeys, matVals, typeKeys, typeVals };
+    const [wholeKeys, wholeVals] = select(columns.wholeKeys, columns.wholeVals);
+    return {
+      voidKeys, voidVals, styleKeys, styleVals, matKeys, matVals, typeKeys, typeVals, wholeKeys, wholeVals,
+    };
   };
+}
+
+function addPairs(to: Map<number, number[]>, keys: Uint32Array, values: Uint32Array): void {
+  for (let i = 0; i < keys.length; i++) {
+    const list = to.get(keys[i]!);
+    if (list) list.push(values[i]!); else to.set(keys[i]!, [values[i]!]);
+  }
+}
+
+/**
+ * Walk from the products to every whole above them (#845). `unfinished` holds
+ * the wholes at which the walk stopped, because it reached a limit; `tooDeep`
+ * says that it was the number of levels.
+ */
+async function walkWholes(products: ReadonlySet<number>, own: SideData, lookup: LookupSides) {
+  const openingsOf = new Map<number, number[]>(), wholesOf = new Map<number, number[]>();
+  const known = new Set(products);
+  let sides = own;
+  for (let level = 0; ; level++) {
+    addPairs(openingsOf, sides.voidKeys, sides.voidVals);
+    addPairs(wholesOf, sides.wholeKeys, sides.wholeVals);
+    const above = new Set(sides.wholeVals);
+    for (const whole of above) if (known.has(whole)) above.delete(whole);
+    for (const whole of above) known.add(whole);
+    const tooDeep = above.size > 0 && level >= MAX_ROUNDS;
+    if (above.size === 0 || tooDeep || known.size > MAX_IDS) return { openingsOf, wholesOf, unfinished: above, tooDeep };
+    try {
+      sides = await lookup(Uint32Array.from(above).sort());
+    } catch (error) {
+      if (!isRecoverableClosureLimitError(error)) throw error;
+      return { openingsOf, wholesOf, unfinished: above, tooDeep: false };
+    }
+  }
+}
+
+/** The product and every whole above it, each once. */
+function chainOf(product: number, wholesOf: ReadonlyMap<number, readonly number[]>): Set<number> {
+  const chain = new Set([product]);
+  // Iterating a Set also visits what the loop adds, and a cycle adds nothing new.
+  for (const host of chain) for (const whole of wholesOf.get(host) ?? []) chain.add(whole);
+  return chain;
+}
+
+/** Stands for the wholes of every product that has more levels above it than a tile follows. No record has this ID. */
+const TOO_DEEP = 0;
+/** The wholes that lend openings to each product, ascending. */
+export type Lenders = ReadonlyMap<number, readonly number[]>;
+
+/** All rows of a reply: they count against the budget of the walk that asked for them. */
+function rowCount(sides: SideData): number {
+  return sides.styleKeys.length + sides.matKeys.length + sides.voidKeys.length + sides.typeKeys.length + sides.wholeKeys.length;
+}
+
+/**
+ * Which wholes lend openings to each product that has a whole; empty if none
+ * does. A whole at which the walk stopped counts, because it may lend some. No
+ * entries at all if the records of the products themselves are beyond a limit.
+ */
+export async function findLenders(products: Uint32Array, source: LookupSides): Promise<Lenders> {
+  let remaining = MAX_IDS;
+  // Rows that are already here are used, so only the next question is refused.
+  const lookup: LookupSides = async ids => {
+    if (remaining < 0) throw new RangeError('IFC tile inverse edge budget exceeded');
+    const sides = await source(ids);
+    remaining -= rowCount(sides);
+    return sides;
+  };
+  const ids = Uint32Array.from(new Set(products)).sort();
+  let own: SideData;
+  try {
+    own = await lookup(ids);
+  } catch (error) {
+    if (!isRecoverableClosureLimitError(error)) throw error;
+    return new Map();
+  }
+  const { openingsOf, wholesOf, unfinished, tooDeep } = await walkWholes(new Set(ids), own, lookup);
+  const lenders = new Map<number, readonly number[]>();
+  for (const product of ids) {
+    const chain = chainOf(product, wholesOf);
+    chain.delete(product);
+    if (chain.size === 0) continue;
+    lenders.set(product, tooDeep && [...chain].some(whole => unfinished.has(whole)) ? [TOO_DEEP]
+      : [...chain].filter(whole => openingsOf.has(whole) || unfinished.has(whole)).sort((a, b) => a - b));
+  }
+  return lenders;
+}
+
+/**
+ * The openings that cut each product: its own and those of every whole above
+ * it, each once and ascending, as the full prepass orders them. A whole only
+ * lends its openings and never joins the tile. Beyond a limit this throws, so
+ * the batch is split. Without `inherit`, only the product's own openings count.
+ */
+async function collectVoids(products: ReadonlySet<number>, own: SideData, lookup: LookupSides, inherit: boolean) {
+  const none = new Uint32Array();
+  const sides = inherit ? own : { ...own, wholeKeys: none, wholeVals: none };
+  const { openingsOf, wholesOf, unfinished } = await walkWholes(products, sides, lookup);
+  if (unfinished.size) throw new RangeError('IFC tile dependency budget exceeded');
+  const hosts: number[] = [], openings: number[] = [];
+  let remaining = MAX_IDS;
+  for (const product of products) {
+    const cuts = new Set<number>();
+    for (const host of chainOf(product, wholesOf)) {
+      const lent = openingsOf.get(host) ?? [];
+      remaining -= 1 + lent.length;
+      if (remaining < 0) throw new RangeError('IFC tile dependency budget exceeded');
+      for (const opening of lent) cuts.add(opening);
+    }
+    for (const opening of [...cuts].sort((a, b) => a - b)) {
+      hosts.push(product);
+      openings.push(opening);
+    }
+  }
+  return { ...packVoidArgs(products, Uint32Array.from(hosts), Uint32Array.from(openings)), own: openingsOf };
 }
 
 // sparseExpand already returns ascending IDs. Preserve that buffer on the
@@ -170,12 +287,14 @@ export function sparseReads(index: EntityBlockIndex, ids: Uint32Array, budget: B
  * Walk one batch using explicit inverse roots. Each round asks OPFS for
  * inverse edges of *newly reached* items, including nested materials.
  * Fetch associations last so their other RelatedObjects never join the tile.
+ * `inherit: false` leaves out the openings of the wholes above each product.
  */
 export async function installTileClosure(
   api: IfcAPI,
   source: TileSource,
   products: Uint32Array,
   blockCache: TileBlockCache = new TileBlockCache(),
+  inherit = true,
 ) {
   const budget = { bytes: MAX_READ, probes: { remaining: 262_144 } };
   const syncReader = makeSyncBlobReader();
@@ -183,13 +302,13 @@ export async function installTileClosure(
   const associations = new Set<number>();
   let missingCount = 0;
   const empty = new Uint32Array();
-  let voids = packVoidArgs(new Set(), empty, empty);
+  let voids = { ...packVoidArgs(new Set(), empty, empty), own: new Map<number, number[]>() };
   let frontier = Uint32Array.from(new Set(products)).sort();
   let remainingEdges = MAX_IDS;
 
   async function lookup(ids: Uint32Array): Promise<SideData> {
     const sides = await source.lookup(ids);
-    remainingEdges -= sides.styleKeys.length + sides.matKeys.length + sides.voidKeys.length + sides.typeKeys.length;
+    remainingEdges -= rowCount(sides);
     if (remainingEdges < 0) throw new RangeError('IFC tile inverse edge budget exceeded');
     return sides;
   }
@@ -241,7 +360,7 @@ export async function installTileClosure(
       if (seen.size + next.size > MAX_IDS) throw new RangeError('IFC tile dependency budget exceeded');
     };
     if (round === 0) {
-      voids = packVoidArgs(seen, sides.voidKeys, sides.voidVals);
+      voids = await collectVoids(seen, sides, lookup, inherit);
       for (const opening of voids.openingIds) enqueue(opening);
     }
     // The prepass reads RelatingType by ID. Query its material without

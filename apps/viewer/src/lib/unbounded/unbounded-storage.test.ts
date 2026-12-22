@@ -404,6 +404,13 @@ describe('unbounded external storage primitives', () => {
     dvCorrupt.setUint32(firstGroupStart + 8, 2, true);
     assert.equal(decodeTilePayload(corruptFlag), null, 'invalid UTL2 hasHash flag must be rejected');
 
+    // Parts left uncut travel with the tile (#14136). Without any, the bytes stay the same.
+    assert.deepEqual(encodeTilePayload({ ...payload, uncutProductIds: new Uint32Array() }), encoded);
+    assert.equal(decoded.uncutProductIds, undefined);
+    const uncutBuf = encodeTilePayload({ ...payload, uncutProductIds: Uint32Array.of(101, 202) });
+    assert.deepEqual([...decodeTilePayload(uncutBuf)!.uncutProductIds!], [101, 202]);
+    assert.equal(decodeTilePayload(uncutBuf.slice(0, -4)), null, 'a cut-off list must be rejected');
+
     // Backward compatibility: legacy UTL1 blob (12-byte instanced group header, no hash fields) still decodes.
     const v1Buf = new ArrayBuffer(108 + 12 + instBytes.byteLength);
     const v1Dv = new DataView(v1Buf);

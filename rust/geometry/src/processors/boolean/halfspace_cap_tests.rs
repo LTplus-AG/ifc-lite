@@ -836,3 +836,27 @@ fn a_part_above_the_plane_keeps_its_corners_beside_a_welded_section() {
         assert!(ledger.strictly_paired(), "offset {offset}, plate first {plate_first}: the cap must meet the wall");
     }
 }
+
+/// `cap_welds_ulp_twin_section_corner`, for corners that lie anywhere against
+/// the weld grid: twins one f32 step apart can fall on two sides of a cell
+/// boundary, and the section still has to chain. A gable wall lost a whole
+/// roof slope this way, for about one width in a thousand.
+#[test]
+fn cap_welds_twins_on_two_sides_of_a_cell_boundary() {
+    let uncapped = (0..2000u16)
+        .filter(|&i| {
+            let x = 1.0 + f32::from(i) * 1.0e-4;
+            let twin = f32::from_bits(x.to_bits() + 1);
+            let mut m = unit_box();
+            m.indices.drain(0..6); // the z = 0 face
+            for (k, p) in m.positions.as_chunks_mut::<3>().0.iter_mut().enumerate() {
+                if p[0] == 1.0 {
+                    // Triangles 6 and 7 are the x = 1 wall.
+                    p[0] = if (18..24).contains(&k) { twin } else { x };
+                }
+            }
+            !cap_half_space_clip(&mut m, Point3::new(0.5, 0.5, 0.0), Vector3::new(0.0, 0.0, 1.0))
+        })
+        .count();
+    assert_eq!(uncapped, 0);
+}

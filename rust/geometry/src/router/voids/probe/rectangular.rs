@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Rectangular profile admission and its exact oriented box.
+use super::super::geom::BOX_TOL;
 use super::{unwrap_solid, GeometryRouter, RectParam, RectProbe, UnwrapPolicy};
 use crate::placement::Axis2Placement;
 use crate::{Point3, Vector3};
@@ -50,6 +51,9 @@ struct RectProfile {
     center: [f64; 2],
     direction: [f64; 2],
     rectangular: bool,
+    /// The farthest an authored corner lies from the same corner of the
+    /// rectangle, in file units.
+    corner_error: f64,
 }
 
 impl GeometryRouter {
@@ -69,7 +73,7 @@ impl GeometryRouter {
                 let x_dim = profile.get_float(3)?;
                 let y_dim = profile.get_float(4)?;
                 let (off_x, off_y, cos_t, sin_t) = rect_profile_position(profile, decoder)?;
-                Some(RectProfile { dimensions: [x_dim, y_dim], center: [off_x, off_y], direction: [cos_t, sin_t], rectangular: true })
+                Some(RectProfile { dimensions: [x_dim, y_dim], center: [off_x, off_y], direction: [cos_t, sin_t], rectangular: true, corner_error: 0.0 })
             }
             IfcType::IfcArbitraryClosedProfileDef => {
                 // OuterCurve (attr 2) must be an axis-aligned rectangle polyline.
@@ -147,7 +151,18 @@ impl GeometryRouter {
                 let (cos_t, sin_t) = (e0.0 / xd, e0.1 / xd);
                 let cx = (p[0].0 + p[1].0 + p[2].0 + p[3].0) * 0.25;
                 let cy = (p[0].1 + p[1].1 + p[2].1 + p[3].1) * 0.25;
-                Some(RectProfile { dimensions: [xd, yd], center: [cx, cy], direction: [cos_t, sin_t], rectangular })
+                // The rectangle runs along the first edge and is centred on the
+                // corners' mean, with the winding of the authored ring.
+                let turn = (e0.0 * e1.1 - e0.1 * e1.0).signum();
+                let corner_error = [(-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)]
+                    .iter()
+                    .zip(p)
+                    .map(|(&(a, b), q)| {
+                        let (along, across) = (a * xd, b * yd * turn);
+                        len((cx + cos_t * along - sin_t * across - q.0, cy + sin_t * along + cos_t * across - q.1))
+                    })
+                    .fold(0.0, f64::max);
+                Some(RectProfile { dimensions: [xd, yd], center: [cx, cy], direction: [cos_t, sin_t], rectangular, corner_error })
             }
             _ => None,
         }
@@ -174,7 +189,7 @@ impl GeometryRouter {
         let chain = chain?;
 
         let profile = decoder.resolve_ref(solid.get(0)?).ok()??;
-        let RectProfile { dimensions: [x_dim, y_dim], center: [off_x, off_y], direction: [cos_t, sin_t], rectangular } =
+        let RectProfile { dimensions: [x_dim, y_dim], center: [off_x, off_y], direction: [cos_t, sin_t], rectangular, corner_error } =
             self.read_rect_profile_for(&profile, decoder, purpose)?;
         let depth = solid.get_float(3)?;
         if !(x_dim.is_finite() && y_dim.is_finite() && depth.is_finite() && x_dim > 0.0 && y_dim > 0.0 && depth > 0.0) {
@@ -223,6 +238,12 @@ impl GeometryRouter {
         let center_native = m.transform_point(&center_local);
         let s = self.unit_scale();
         let (rx, ry, rz) = self.rtc_offset();
+        // The parametric cut takes this box for the opening. The angle and length
+        // limits of the profile reader alone let a corner of a door 2 m high lie
+        // 10 mm off; the alignment test only reads the axes.
+        if matches!(purpose, RectProbe::Cut) && corner_error * su.max(sv) * s > BOX_TOL {
+            return None;
+        }
         let frame = RectParam {
             r: Matrix3::from_columns(&[uu, vv, ww]),
             center: Point3::new(

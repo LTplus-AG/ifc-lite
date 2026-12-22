@@ -137,6 +137,12 @@ export const toast = {
   success: (message: string, action?: Toast['action'], key?: string): void => { addToast('success', message, action ? null : 3000, action, key); },
   error: (message: string, key?: string): void => { addToast('error', message, null, undefined, key); },
   info: (message: string, action?: Toast['action']): void => { addToast('info', message, action ? null : 3000, action); },
+  /** Something the user should know but cannot act on. It stays until dismissed, by the user or
+   *  with the returned function. A later one with the same key replaces it. */
+  notice: (message: string, key: string): (() => void) => {
+    const id = addToast('info', message, null, undefined, key);
+    return () => dismiss(id);
+  },
   /**
    * An error about an in-progress tool gesture, which means nothing once the
    * tool is gone (#6233): it dismisses itself after `durationMs`, and the

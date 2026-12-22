@@ -5,6 +5,7 @@
 use super::super::frame_parts::mesh_bounds;
 use super::super::rtc_offset::raw_coordinate::{is_raw_face_set, rtc_rebase_benefits};
 use super::super::GeometryRouter;
+use crate::processors::swept_frame::is_survey_coordinate;
 use crate::Mesh;
 use ifc_lite_core::{DecodedEntity, EntityDecoder};
 
@@ -113,6 +114,10 @@ impl GeometryRouter {
     /// MappingTarget that moves or turns the source leaves it far from the
     /// item's raw coordinates. The anchor depends on the item alone, so the
     /// source meshes the same for every occurrence (#12201 follow-up).
+    ///
+    /// An item still at survey coordinates after the model RTC takes its own
+    /// anchor in every mode: the native frame is that of a moved `IfcSite`, if
+    /// only by a height, wherever the items on it lie.
     pub(crate) fn raw_item_rebase(
         &self,
         item: &DecodedEntity,
@@ -148,7 +153,8 @@ impl GeometryRouter {
         let shifted = (point.0 - offset_meters.0, point.1 - offset_meters.1, point.2 - offset_meters.2);
         let rtc_benefits = rtc_rebase_benefits(point, shifted);
         // An item the model RTC already brings near keeps that rebase.
-        if anchored_rule && crate::coord_is_large(point) && crate::coord_is_large(shifted) {
+        let still_far = is_survey_coordinate(shifted);
+        if (anchored_rule || still_far) && crate::coord_is_large(point) && crate::coord_is_large(shifted) {
             if let Some(anchor) = referenced_centre
                 .or_else(|| self.representation_item_anchor_meters(item, decoder))
                 .filter(|anchor| is_finite3(*anchor))

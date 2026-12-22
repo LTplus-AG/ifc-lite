@@ -2,7 +2,8 @@
 //! Geometry-only classification of already admitted occurrence probes.
 use crate::program::opening::OpeningBounds;
 use crate::router::voids::geom::{
-    bounds_are_the_box, infer_opening_frame, is_axis_aligned_direction, is_rectangular_box_mesh,
+    bounds_are_the_box, bounds_can_replace_the_box, infer_opening_frame, is_axis_aligned_direction,
+    is_rectangular_box_mesh,
 };
 use crate::router::voids::{CutterKind, RectParam, aligned_bodies::{AlignedBodies, AlignedOpening}};
 use std::sync::Arc;
@@ -114,8 +115,10 @@ fn classify_item(
                 frame.aligned_bodies = AlignedBodies::for_opening(hosts, &opening);
             }
             CutterKind::DiagonalRectangular(mesh, frame)
-        } else {
+        } else if bounds_can_replace_the_box(&mesh) {
             CutterKind::Rectangular(min, max, dir)
+        } else {
+            CutterKind::NonRectangular(mesh, min, max, dir)
         }
     } else if clean_box {
         CutterKind::Rectangular(min, max, dir)

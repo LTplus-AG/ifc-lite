@@ -28,6 +28,13 @@ export function completeTile(result: EncodedTile): boolean {
   return !result.missingDependencies && !result.missingProducts.length && !result.failedProducts.length;
 }
 
+/** Parts drawn without the openings of their wholes (#14136). Not a failure: the tile is drawn. */
+export class UncutPartsWarning extends Error {
+  constructor(readonly productIds: Uint32Array) {
+    super(productIds.length + ' IFC parts drawn without their openings');
+  }
+}
+
 const PERMANENT_TILE_BUDGET_PATTERN = /^(?:RangeError:\s*)?(?:IFC tile mesh budget exceeded|IFC product count exceeds tile budget)$/;
 
 function isPermanentTileBudgetError(error: unknown): boolean {
@@ -249,6 +256,7 @@ export class TileDemand {
         onWarning(new Error(message));
       }
     }
+    if (payload.uncutProductIds) onWarning(new UncutPartsWarning(payload.uncutProductIds));
     if (!this.wanted(id)) return;
     for (const existing of this.resident) {
       if (!layer.hasTile(existing)) this.resident.delete(existing);

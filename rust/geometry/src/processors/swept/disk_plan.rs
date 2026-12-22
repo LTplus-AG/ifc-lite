@@ -13,9 +13,23 @@ pub(crate) struct SweptDiskPlan {
     pub(super) tangents: Option<Vec<Vector3<f64>>>,
     pub(super) miter_chords: bool,
     pub(super) arc_tangents: Vec<ArcTangents>,
+    /// `curve_points` were rebased by the RTC offset in f64 (`Mesh::rtc_applied`).
+    pub(super) rtc_applied: bool,
 }
 
 impl SweptDiskPlan {
+    /// Move the directrix into the RTC frame in f64, before any ring is
+    /// narrowed: a disk has no Position, so survey coordinates sit in the
+    /// curve. Tangents are directions and stay.
+    pub(super) fn in_rtc_frame(mut self, rtc_file_units: Option<(f64, f64, f64)>) -> Self {
+        if let Some((x, y, z)) = rtc_file_units {
+            let offset = Vector3::new(x, y, z);
+            self.curve_points.iter_mut().for_each(|point| *point -= offset);
+            self.rtc_applied = true;
+        }
+        self
+    }
+
     pub(crate) fn evaluate(&self) -> Mesh {
         // Generate tube mesh by sweeping circle along curve
         // 24 segments around the circle at Medium; scaled by quality.
@@ -33,7 +47,7 @@ impl SweptDiskPlan {
             positions,
             normals: Vec::new(),
             indices,
-            rtc_applied: false,
+            rtc_applied: self.rtc_applied,
             origin: [0.0; 3],
             welded_in_object_frame: false,
             plane_tags: None,

@@ -6,18 +6,19 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 import { encodeTilePayload, type UnboundedTileMeta } from './tile-codec.js';
-import { TileDemand } from './unbounded-tile-demand.js';
+import { TileDemand, UncutPartsWarning } from './unbounded-tile-demand.js';
 import { DEFAULT_MAX_RESIDENT_TILES } from './unbounded-demand-scheduler.js';
 
 function meta(tileId: number, x: number): UnboundedTileMeta {
   return { tileId, min: [x, 0, 0], max: [x + 2, 2, 2], productCount: 1, sampleProductId: tileId + 200, rgba8: 0 };
 }
 
-function encoded(tileId: number, flatTriangles = 0) {
+function encoded(tileId: number, flatTriangles = 0, uncut: number[] = []) {
   return encodeTilePayload({
     tileId, originYup: [0, 0, 0], boundsMin: [0, 0, 0], boundsMax: [1, 1, 1],
     productIds: Uint32Array.of(tileId + 200), productColors: Uint32Array.of(0xff123456),
     opaquePages: [], transparentPages: [], prototypes: [], instancedGroups: [], flatTriangles, instanceCount: 0,
+    uncutProductIds: Uint32Array.from(uncut),
   });
 }
 
@@ -243,6 +244,24 @@ describe('streaming demand (#13165)', () => {
       assert.deepEqual(meshed, [1], 'failed empty tile must not spin-retry on camera movement');
     } finally {
       controller.abort();
+    }
+  });
+
+  it('draws and caches a tile with an uncut part, and names it again when it comes from the cache (#14136)', async () => {
+    const tile = encoded(1, 2, [201]);
+    for (const cached of [false, true]) {
+      const { demand, visible, saved, meshed, warnings, controller } = setup(
+        [meta(1, 0)], async () => (cached ? tile : null), 0, () => tile,
+      );
+      try {
+        demand.update([1, 1, 1], 800, 0);
+        await setImmediate();
+        assert.deepEqual([visible.has(1), saved, meshed, warnings.length], [true, cached ? [] : [1], cached ? [] : [1], 1]);
+        assert.ok(warnings[0] instanceof UncutPartsWarning, 'not the message for failed products');
+        assert.deepEqual([...warnings[0].productIds], [201]);
+      } finally {
+        controller.abort();
+      }
     }
   });
 

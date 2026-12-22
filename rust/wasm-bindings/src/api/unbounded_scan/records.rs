@@ -89,11 +89,7 @@ impl UnboundedStreamScannerCore {
             (REL_CONTAINED, 4) => { self.rel_elem_count = self.rel_elem_count.saturating_add(1); }
             (REL_CONTAINED, 5) if self.rel_depth == 1 => { self.rel_single_id = ref_id; }
             (REL_AGGREGATES, 4) if self.rel_depth == 1 => { self.rel_single_id = ref_id; }
-            (REL_AGGREGATES, 5) => {
-                let room = MAX_AGGREGATE_EDGES.saturating_sub(self.agg_edges_emitted);
-                self.push_rel_bounded(V_REL_TARGETS, room, ref_id);
-            }
-            (REL_PROPS | REL_TYPES | REL_MATERIALS, 4) => {
+            (REL_AGGREGATES, 5) | (REL_PROPS | REL_TYPES | REL_MATERIALS, 4) => {
                 self.push_rel_bounded(V_REL_TARGETS, MAX_REL_TARGETS, ref_id);
             }
             (REL_PROPS, 5) if self.rel_depth == 1 || self.rel_depth == 3 => {
@@ -316,10 +312,12 @@ impl UnboundedStreamScannerCore {
             }
             REL_AGGREGATES if single > 0 => {
                 let room = MAX_AGGREGATE_EDGES.saturating_sub(self.agg_edges_emitted);
-                let take = self.v(V_REL_TARGETS).len().min(room);
-                for &child in &self.v(V_REL_TARGETS)[..take] {
-                    out.push_cols(COL_AGG_PARENTS, &[single, child]);
-                }
+                let targets = self.v(V_REL_TARGETS);
+                let take = targets.len().min(room);
+                for &child in &targets[..take] { out.push_cols(COL_AGG_PARENTS, &[single, child]); }
+                // The tree is small and capped; the openings of a whole cut every part (#845).
+                let all_kept = targets.iter().all(|&part| out.push_bounded_pair(COL_WHOLE_KEYS, MAX_REL_TARGETS, part, single));
+                hit_cap = take < targets.len() || !all_kept;
                 self.agg_edges_emitted += take;
             }
             REL_PROPS => {

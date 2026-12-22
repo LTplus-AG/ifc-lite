@@ -182,6 +182,8 @@ export interface FederatedModel extends ModelLoadReportFields {
   retainedGeometry?: import('./retainedGeometry.js').RetainedGeometrySummary;
   /** True when opened via read-only unbounded OPFS/WebGPU streaming (#13165). */
   isUnboundedStreaming?: boolean;
+  /** Streamed parts seen so far that are drawn without the openings of the element they belong to (#14136). */
+  uncutPartCount?: number;
   /** Geometry-first readiness for large desktop loads. */
   geometryLoadState?: GeometryLoadState;
   /** Metadata availability state for lazy desktop loads. */

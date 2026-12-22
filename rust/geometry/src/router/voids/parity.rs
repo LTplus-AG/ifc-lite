@@ -6,6 +6,7 @@
 
 use super::mesh_point;
 use super::NORMALIZE_EPSILON;
+use crate::kernel::arrangement::exact_ray_hits_tri;
 use crate::math::aabb::Aabb3f32;
 use crate::math::v3::{self, V3};
 use crate::{Mesh, Point3, Vector3};
@@ -31,6 +32,20 @@ pub(crate) fn ray_triangle_param(
     det_eps: f64,
     bary_eps: f64,
 ) -> Option<f64> {
+    ray_triangle_hit(origin, dir, a, b, c, det_eps, bary_eps).map(|(t, _)| t)
+}
+
+/// [`ray_triangle_param`] and the smallest barycentric coordinate of the hit.
+#[inline]
+fn ray_triangle_hit(
+    origin: V3,
+    dir: V3,
+    a: V3,
+    b: V3,
+    c: V3,
+    det_eps: f64,
+    bary_eps: f64,
+) -> Option<(f64, f64)> {
     let e1 = v3::sub(b, a);
     let e2 = v3::sub(c, a);
     let pvec = v3::cross(dir, e2);
@@ -49,7 +64,46 @@ pub(crate) fn ray_triangle_param(
     if v < -bary_eps || u + v > 1.0 + bary_eps {
         return None;
     }
-    Some(v3::dot(e2, qvec) * inv_det)
+    Some((v3::dot(e2, qvec) * inv_det, u.min(v).min(1.0 - u - v)))
+}
+
+/// Whether the forward ray crosses `t`, for counting crossings. The slack of
+/// [`ray_triangle_param`] accepts a shared edge from both sides, which counts
+/// one crossing twice, so within the slack of an edge the exact side decides.
+/// [`PARITY_RAY_DIR`] is a decimal fraction, so real coordinates can get there.
+/// The slack is a share of the triangle, and rounding is a larger share of a thin
+/// one: it grows as the determinant shrinks. That covers the rounding while an edge
+/// length times the distance from `origin` to a corner stays below about 5e5 m²; beyond
+/// that the quick test may differ from the exact one. Below `det_eps`, and at zero,
+/// the quotients are noise and the exact test decides alone.
+///
+/// The distance to the hit is a length, not a share, and has its own bound. Its numerator is
+/// `(c-a) . ((origin-a) x (b-a))`, and all its roundings together stay below 48 units of
+/// 2^-53, or 5.4e-15, times the lengths of the three. Below 1e-14 times that product,
+/// the exact test decides whether the hit is ahead of the origin or behind it.
+pub(crate) fn ray_crosses_triangle(origin: V3, dir: V3, t: &[V3; 3], det_eps: f64) -> bool {
+    const SLACK: f64 = 1e-9;
+    let [a, b, c] = *t;
+    // The exact test takes the line through `far`, which is rounded. Both must see one line.
+    let far = v3::add(origin, dir);
+    let dir = v3::sub(far, origin);
+    let (e1, e2) = (v3::sub(b, a), v3::sub(c, a));
+    let det = v3::dot(e1, v3::cross(dir, e2)).abs();
+    if det >= det_eps.max(f64::MIN_POSITIVE) {
+        let slack = SLACK.max(SLACK / det);
+        match ray_triangle_hit(origin, dir, a, b, c, det_eps, slack) {
+            None => return false,
+            Some((dist, edge)) if edge > slack => {
+                let size = v3::norm(e1) * v3::norm(e2) * v3::norm(v3::sub(origin, a));
+                if dist.abs() * det > 1e-14 * size {
+                    return dist > 0.0;
+                }
+            }
+            Some(_) => {}
+        }
+    }
+    // Two equal corners span no area, so no line passes all three edges on one side.
+    a != b && b != c && c != a && exact_ray_hits_tri(origin, far, t)
 }
 
 /// Whether the infinite line through `point` along `axis` crosses any
@@ -179,28 +233,15 @@ fn parity_along(mesh: &Mesh, point: Point3<f64>, dir: Vector3<f64>) -> bool {
         ) else {
             continue;
         };
-        if let Some(t) = ray_triangle_param(
-            point.into(),
-            dir.into(),
-            a.into(),
-            b.into(),
-            c.into(),
-            1e-9,
-            1e-9,
-        ) {
-            if t > 1e-9 {
-                crossings += 1;
-            }
-        }
+        let tri = [a.into(), b.into(), c.into()];
+        crossings += usize::from(ray_crosses_triangle(point.into(), dir.into(), &tri, 1e-9));
     }
     crossings % 2 == 1
 }
 
 /// Forward-ray crossing parity: `true` when `point` lies inside the closed
 /// `mesh`. Casts a ray in a fixed off-axis direction and counts triangle
-/// crossings ahead of the origin — an odd count means inside. The skewed
-/// direction keeps the ray from grazing axis-aligned shared edges/vertices
-/// (the common case for box cutters), so the parity stays reliable.
+/// crossings ahead of the origin — an odd count means inside.
 pub(in crate::router::voids) fn point_inside_mesh(mesh: &Mesh, point: Point3<f64>) -> bool {
     parity_along(mesh, point, PARITY_DIR_A)
 }

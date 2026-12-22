@@ -224,6 +224,8 @@ pub struct ProcessingStats {
     /// Elements whose geometry read a record refused by input admission: it
     /// holds a REAL the double range cannot represent (`1.E400`), so that
     /// geometry failed closed instead of carrying an infinity (#7678, D3).
+    /// With `ProcessingRequest::drop_non_finite`, also elements that lost a
+    /// mesh whose coordinates were not finite.
     /// Counted on the native pass. Omitted from the wire when zero, so a
     /// clean file's response is byte-identical to before.
     #[serde(default, skip_serializing_if = "is_zero")]

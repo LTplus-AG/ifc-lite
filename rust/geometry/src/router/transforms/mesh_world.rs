@@ -12,10 +12,11 @@ use nalgebra::Matrix4;
 // mapped translation into vertices can visibly perturb small IFC features.
 pub(crate) const LARGE_MAPPED_ORIGIN_M: f64 = 1_000.0;
 
-// Beyond 1,000 km an absolute f32 coordinate has 6 cm spacing or worse, which
-// no longer holds an opening or a host face (#6478). Nearer RTC-frame meshes keep
-// the absolute frame the native router has always used.
-pub(crate) const FAR_RTC_FRAME_M: f64 = 1_000_000.0;
+// Beyond this distance from the frame origin a mesh is stored in its own local
+// frame. The exact cuts allow for the f32 spacing at the operands' coordinates,
+// so what they allow grows with the distance: a 2 mm sheet was cut wrongly from
+// 5 km on, a 20 mm wall from 40 km on.
+pub(crate) const FAR_RTC_FRAME_M: f64 = LARGE_MAPPED_ORIGIN_M;
 
 #[inline]
 fn source_point<const HAS_ORIGIN: bool>(chunk: &[f32], origin: [f64; 3]) -> Point3<f64> {
@@ -109,16 +110,12 @@ impl GeometryRouter {
     /// during raw world-coordinate triangulation are guarded by `rtc_applied`.
     #[inline]
     pub(crate) fn transform_mesh_world(&self, mesh: &mut Mesh, transform: &Matrix4<f64>) {
-        // Native normally keeps absolute f32 vertices, but an intermediate
-        // mapped origin at this scale needs the same local frame as the viewer.
-        // Opening cutters also use this policy when their mapped origin is large.
+        // Native normally keeps absolute f32 vertices, but a mesh far from the
+        // frame origin needs the same local frame as the viewer. Opening cutters
+        // use this policy too.
         let frame = self.world_frame();
-        let needs_local_frame = frame.needs_local_frame(mesh, transform);
-        frame.transform_mesh_world_framed(
-            mesh,
-            transform,
-            self.local_frame_enabled() || needs_local_frame,
-        );
+        let framed = self.local_frame_enabled() || frame.needs_local_frame(mesh, transform);
+        frame.transform_mesh_world_framed(mesh, transform, framed);
     }
 
     /// The captured RTC frame that world placement and its predicates use.
@@ -186,16 +183,17 @@ impl WorldFrame {
 
     /// Whether a mesh placed by `transform` must be stored in a per-mesh local
     /// frame: its mapped origin is large ([`Self::mapped_origin_needs_local_frame`]),
-    /// or the model RTC offset leaves it at least [`FAR_RTC_FRAME_M`] from the
-    /// RTC origin. In the second case absolute f32 positions would sit on a
-    /// coarse grid (0.5 m at 5,000 km), quantising host geometry and collapsing
-    /// opening cutters into degenerate boxes (#6478). Shared by host and cutter
-    /// placement so both are framed before any f32 cast.
+    /// or its centre lies at least [`FAR_RTC_FRAME_M`] from the origin of the
+    /// output frame, with or without a model RTC offset. In the second case
+    /// absolute f32 positions would sit on a coarse grid (4 mm at 50 km, 0.5 m
+    /// at 5,000 km), quantising host geometry and collapsing opening cutters
+    /// into degenerate boxes (#6478). Shared by host and cutter placement so
+    /// both are framed before any f32 cast.
     pub(crate) fn needs_local_frame(&self, mesh: &Mesh, transform: &Matrix4<f64>) -> bool {
         if self.mapped_origin_needs_local_frame(mesh, transform) {
             return true;
         }
-        if !self.has_rtc_offset() || mesh.is_empty() {
+        if mesh.is_empty() {
             return false;
         }
         let (min, max) = mesh.bounds();

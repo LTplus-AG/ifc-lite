@@ -25,6 +25,13 @@ export class UnboundedPreAdmissionError extends Error {
   }
 }
 
+/** The file is not the one that was indexed. What was reported about its tiles no longer counts. */
+export class StaleIndexWarning extends Error {
+  constructor() {
+    super('The local IFC file changed. Rebuilding the streaming index.');
+  }
+}
+
 export interface SessionCallbacks {
   /** Only now may the loader replace a displayed model. */
   onAdmitted: () => void;
@@ -47,10 +54,12 @@ export async function meshPreviewTile(
   file: File, scout: ScoutResult, frame: TileFrame, signal: AbortSignal, onWarning: (error: Error) => void,
 ): Promise<{ buffer: ArrayBuffer; complete: boolean } | null> {
   if (!scout.firstProductIds.length) return null;
-  const { blocks, voidKeys, voidVals, styleKeys, styleVals, matKeys, matVals, typeKeys, typeVals } = scout;
+  const {
+    blocks, voidKeys, voidVals, styleKeys, styleVals, matKeys, matVals, typeKeys, typeVals, wholeKeys, wholeVals,
+  } = scout;
   const meshers = new RecyclingMesherPool({
     file, blocks, frame, wasmModule: null,
-    scout: { voidKeys, voidVals, styleKeys, styleVals, matKeys, matVals, typeKeys, typeVals },
+    scout: { voidKeys, voidVals, styleKeys, styleVals, matKeys, matVals, typeKeys, typeVals, wholeKeys, wholeVals },
   });
   try {
     const result = await meshers.mesh({

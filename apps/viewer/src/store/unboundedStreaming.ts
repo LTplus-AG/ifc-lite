@@ -17,6 +17,7 @@ export interface UnboundedStreamingModelLike {
   readonly name?: string;
   readonly fileSize?: number;
   readonly isUnboundedStreaming?: boolean;
+  readonly uncutPartCount?: number;
 }
 
 /** True when any open model is backed by the read-only unbounded streaming pipeline. */

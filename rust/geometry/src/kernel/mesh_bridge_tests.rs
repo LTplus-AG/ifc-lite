@@ -767,7 +767,7 @@ fn volume_checked_lenient_batch(host: &Mesh, cutters: &[&Mesh]) -> (BatchSubtrac
     let h = orient_outward(mesh_to_tris(host));
     let components: Vec<Vec<Tri>> = cutters.iter().map(|m| {
         let mut c = mesh_to_tris(m);
-        promote_cutter_verts_onto_host_faces(&mut c, &h);
+        promote_operand_onto_host_faces(&mut c, &h);
         orient_outward(c)
     }).collect();
     let refs: Vec<&[Tri]> = components.iter().map(Vec::as_slice).collect();

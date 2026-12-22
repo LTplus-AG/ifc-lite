@@ -232,6 +232,7 @@ export async function writeOpfsColdSnapshot(params: WriteOpfsColdSnapshotParams)
     }
     if (sourceTransfer.kind === 'blocked') {
       // The storey lists the reopening render builds read each storey's own record.
+      // @raw-entity-enumeration-ok the snapshot stores the immutable source, not the live session's edits
       const storeys = [...dataStore.spatialHierarchy?.byStorey.keys() ?? []].flatMap((id) => dataStore.entityIndex.byId.get(id) ?? []);
       sourceTransfer = storeReadableAtReopen(sourceTransfer, storeys, (start, end) => dataStore.source.slice(start, end));
     }

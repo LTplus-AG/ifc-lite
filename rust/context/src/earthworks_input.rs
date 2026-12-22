@@ -84,13 +84,18 @@ fn validate_pad<'a>(pad: &'a GradingPadInput, terrain: &TerrainMeshInput) -> Res
         .windows(2)
         .map(|e| (e[1][0] - e[0][0]).hypot(e[1][1] - e[0][1]))
         .sum::<f64>();
+    let area_m2 = area.abs();
+    let allowance_m2 = (area_m2 + perimeter_m) * 1e-6;
+    // Rounding alone could hide all of it, on the terrain or beside it.
+    if area_m2 <= allowance_m2 {
+        return Err(format!("grading pad '{}' is too thin to compute", pad.id));
+    }
     let tris: Vec<[[f64; 2]; 3]> = triangulate_ccw(&open)?.into_iter().map(|t| t.map(|i| open[i])).collect();
     // An outline that runs around some ground twice would count it twice.
     if covers_twice(&tris, perimeter_m * TOUCHING) {
         return Err(format!("the outline of grading pad '{}' covers the same ground twice", pad.id));
     }
-    let (bounds, area_m2) = (bounds_2d(open.iter().copied()), area.abs());
-    let allowance_m2 = (area_m2 + perimeter_m) * 1e-6;
+    let bounds = bounds_2d(open.iter().copied());
     Ok(ValidatedPad { input: pad, closed_ccw, perimeter_m, area_m2, allowance_m2, tris, bounds })
 }
 

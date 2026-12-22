@@ -25,7 +25,7 @@ export interface GradingPadInput {
   target_elevation_m: number;
   /**
    * Optional horizontal:vertical batter slope ratio (e.g. 1.5 = 1V:1.5H).
-   * 0 or absent leaves the pad edge vertical. A negative ratio is refused.
+   * 0 or absent leaves the pad edge vertical. A negative or non-finite ratio is refused.
    */
   batter_slope_ratio?: number;
 }
@@ -110,6 +110,9 @@ export interface EarthworksResult {
 
 /** Run exact analytical earthworks cut/fill calculation in the shared Rust/WASM engine. */
 export async function computeSiteEarthworks(request: EarthworksRequest): Promise<EarthworksResult> {
+  // JSON has no NaN or infinity. They would turn into null, which means no slope.
+  const endless = request.pads.find((pad) => typeof pad?.batter_slope_ratio === 'number' && !Number.isFinite(pad.batter_slope_ratio));
+  if (endless) throw new RangeError(`batter_slope_ratio of grading pad '${endless.id}' must be a finite number`);
   const json = await computeContextEarthworks(JSON.stringify(request));
   return JSON.parse(json) as EarthworksResult;
 }

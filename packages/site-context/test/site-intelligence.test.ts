@@ -15,6 +15,17 @@ import { skipWithoutContextWasm } from '../../tiles3d/test/context-wasm.js';
 
 const skip = skipWithoutContextWasm();
 
+describe('site-context earthworks requests', () => {
+  it('refuses a slope ratio that JSON cannot hold (#14219)', async () => {
+    const terrain = { origin: [0, 0, 100], positions: [0, 0, 0, 50, 0, 0, 0, 50, 0], indices: [0, 1, 2] } as const;
+    const pad = { id: 'pit', polygon_xy: [[5, 5], [9, 5], [9, 9], [5, 5]], target_elevation_m: 98 } as const;
+    for (const batter_slope_ratio of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      await expect(computeSiteEarthworks({ terrain, pads: [{ ...pad, batter_slope_ratio }] }))
+        .rejects.toThrow("batter_slope_ratio of grading pad 'pit' must be a finite number");
+    }
+  });
+});
+
 describe('site-context intelligence engines (Rust/WASM)', () => {
   it.skipIf(skip)('computes exact analytical earthworks cut/fill volumes and LandXML TIN via Rust WASM', async () => {
     // 10m x 10m sloped plane z = x (0..10), pad at z = 5 -> exact cut = 125 m3, fill = 125 m3

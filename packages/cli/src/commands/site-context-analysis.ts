@@ -57,6 +57,10 @@ function validateEarthworksRequest(raw: Record<string, unknown>): EarthworksRequ
   if (!Array.isArray(raw.pads)) {
     throw new SiteContextFormatError('--earthworks input requires a pads array');
   }
+  // Checked here because --out-landxml sets the field before the core sees it.
+  if (raw.include_landxml !== undefined && typeof raw.include_landxml !== 'boolean') {
+    throw new SiteContextFormatError('--earthworks include_landxml must be true or false when provided');
+  }
   const value: unknown = raw;
   return value as EarthworksRequest;
 }

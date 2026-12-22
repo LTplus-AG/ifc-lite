@@ -57,18 +57,21 @@ returns cut and fill volumes, the graded surface and LandXML.
   Looking faces up by place, grading and wall construction use the remaining
   allowance.
 - The graded surface covers the terrain exactly once. Terrain that covers the
-  same ground twice, pads that leave it, and batters that run into another pad
-  are refused. This also holds for requests that only ask for the volumes.
+  same ground twice, pads that leave it, and cut batters that cover the same
+  ground as fill batters are refused. This also holds for requests that only ask
+  for the volumes. Where another pad is in the way of a batter, the pad's edge
+  stands vertical.
 - An outline that covers the same ground twice, two pads with one id, a negative
   `batter_slope_ratio` and unknown field names are refused.
 - A batter ends where it first meets the ground along its slope. Its toe turns at
   every terrain edge that it crosses. Where the slope never meets the ground, the
   pad's edge stands vertical and `vertical_batter_length_m` reports how much of
   the outline that is. An edge that two pads share gets no batter and is not part of
-  that length, also with a step between them. `vertical_batter_corners` counts the outer corners with no
-  slope of their own and a step beside them, down or up to the ground or another
-  pad's slope. Neither counts a place where the slope of a deeper pad (cut) or a
-  higher pad (fill) cuts off the pad's own slope right at the edge or corner.
+  that length, also with a step between them. `vertical_batter_corners` counts the
+  outer corners with no slope of their own and a step beside them, down or up to
+  the ground or another pad's slope. Neither counts a place where the slope of a
+  deeper pad (cut) or a higher pad (fill) cuts off the pad's own slope right at
+  the edge or corner.
 - Around an outer corner the slope is made of faces at most 30 degrees apart, and
   every face keeps the requested ratio. `batter_footprint_width_m` is the farthest
   real reach, and `batter_edge_width_m` the farthest straight out from an edge. On

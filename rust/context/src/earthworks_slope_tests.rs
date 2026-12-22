@@ -131,6 +131,15 @@ fn an_outline_that_covers_ground_twice_is_refused() {
     assert!((result.total_cut_volume_m3 - 300.0).abs() < 1e-6, "{}", result.total_cut_volume_m3);
 }
 
+/// Rounding is allowed about a micrometre of the outline, which was more than all of
+/// a thinner pad: it cut nothing, even beside the terrain.
+#[test]
+fn a_pad_that_rounding_could_hide_is_refused() {
+    let beside = |width: f64| solve(flat(), vec![pad("p", &rect(500.0, 0.0, 500.0 + width, 50.0), 9.0, None)]).unwrap_err();
+    assert!(beside(1e-6).contains("too thin"), "{}", beside(1e-6));
+    assert!(beside(1e-5).contains("not completely on the terrain"), "{}", beside(1e-5));
+}
+
 #[test]
 fn requests_that_cannot_be_meant_are_refused() {
     let square = || rect(20.0, 20.0, 30.0, 30.0);

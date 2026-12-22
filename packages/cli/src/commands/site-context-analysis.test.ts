@@ -245,6 +245,27 @@ describe.skipIf(skipContextWasm)('CLI site-context analysis subcommands', () => 
     expect(existsSync(output)).toBe(false);
   });
 
+  it('refuses an include_landxml that is not true or false (#14219)', async () => {
+    const dir = await makeTempDir();
+    const input = join(dir, 'request.json');
+    const output = join(dir, 'report.json');
+    const landxml = join(dir, 'graded.xml');
+    await writeFile(input, JSON.stringify({ ...SLOPED_PAD_REQUEST, include_landxml: 'false' }));
+    let stderr = '';
+    vi.spyOn(process.stderr, 'write').mockImplementation((chunk: string | Uint8Array) => {
+      stderr += typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8');
+      return true;
+    });
+    vi.spyOn(process, 'exit').mockImplementation(() => { throw new Error('exit'); });
+    for (const more of [[], ['--out-landxml', landxml]]) {
+      stderr = '';
+      await expect(siteContextCommand(['--earthworks', input, '--out', output, ...more])).rejects.toThrow('exit');
+      expect(stderr).toContain('include_landxml must be true or false');
+    }
+    expect(existsSync(output)).toBe(false);
+    expect(existsSync(landxml)).toBe(false);
+  });
+
   it('dates the LandXML file and leaves its text out of the report (#14219)', async () => {
     const dir = await makeTempDir();
     captureStdout();

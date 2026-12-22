@@ -328,7 +328,7 @@ parseSymbolicRepresentations(content: string): SymbolicRepresentationCollection;
 diagnoseGeometry(content: Uint8Array): any;                           // CSG / opening diagnostics
 ```
 
-Grid endpoints must be `IfcCartesianPoint` records with two or three finite numeric coordinates; two-dimensional points use zero elevation. A malformed endpoint omits that axis. Grid and alignment overlays omit an item whose authored placement cannot be resolved. A genuinely absent placement keeps the identity transform. Omitted items are not reported; the result simply has fewer entries.
+A grid axis is drawn along its `AxisCurve`: `parseGridLines` gives one segment for a straight axis and several for an arc or a curve of several segments, and `GridAxisJs.points` gives the same course as `[x0,y0,z0, x1,y1,z1, …]` (`start` and `end` are its ends). `IfcPolyline`, `IfcIndexedPolyCurve`, `IfcTrimmedCurve` of a line, circle or ellipse, `IfcCircle` and an `IfcCompositeCurve` of these are read. An axis on any other curve, or on one that lists or is drawn with more than 4,096 points, is omitted. Its points must have two or three finite numeric coordinates; two-dimensional points use zero elevation. A malformed point omits that axis. Grid and alignment overlays omit an item whose authored placement cannot be resolved. A genuinely absent placement keeps the identity transform. Omitted items are not reported; the result simply has fewer entries.
 
 Grid, alignment, and symbolic parsing can instead reuse the exact effective
 mesh-producer RTC frame (after any federation override):

@@ -4,13 +4,14 @@
 
 import type { Point2D } from './types.js';
 import type { GridSymbol } from './grid-symbols.js';
-import { GRID_DXF_LAYER } from './grid-symbols.js';
+import { GRID_DXF_LAYER, gridSymbolPath } from './grid-symbols.js';
 import type { DxfWriter } from './dxf/writer.js';
 import { sampleCircle } from './dxf/geom.js';
 
 /**
- * Writes the grid on its own `IFC-GRID` layer (#12776): the axis LINE on a chain-dotted
- * linetype, a CIRCLE-approximating closed POLYLINE per bubble, and the tag (when it has one) as centred TEXT.
+ * Writes the grid on its own `IFC-GRID` layer (#12776): the axis LINE (an open POLYLINE when
+ * it is bent or curved) on a chain-dotted linetype, a CIRCLE-approximating closed POLYLINE per
+ * bubble, and the tag (when it has one) as centred TEXT.
  */
 export function writeGridSymbols(
   writer: DxfWriter,
@@ -20,8 +21,11 @@ export function writeGridSymbols(
 ): void {
   if (symbols.length === 0) return;
   const layer = writer.layer(GRID_DXF_LAYER, color, 'CENTER');
-  for (const { line, bubbles, tag, tagHeight } of symbols) {
-    writer.addLine(map(line.start), map(line.end), layer);
+  for (const symbol of symbols) {
+    const { bubbles, tag, tagHeight } = symbol;
+    const path = gridSymbolPath(symbol).map(map);
+    if (path.length === 2) writer.addLine(path[0], path[1], layer);
+    else writer.addPolyline(path, layer, false);
     for (const { center, radius } of bubbles) {
       writer.addPolyline(sampleCircle(center.x, center.y, radius).map(map), layer, true);
       if (!tag) continue;

@@ -274,8 +274,8 @@ export interface MeshTextureRef {
 export type TessellationQuality = 'lowest' | 'low' | 'medium' | 'high' | 'highest';
 
 /**
- * One resolved structural grid axis (`IfcGridAxis`), with its tag and the two
- * endpoints of its curve in the renderer's Y-up world frame (RTC-subtracted,
+ * One resolved structural grid axis (`IfcGridAxis`), with its tag and the
+ * points its curve runs through in the renderer's Y-up world frame (RTC-subtracted,
  * metres) — the same frame the streamed meshes render in, so grids overlay the
  * model by construction. See issue #945.
  */
@@ -286,9 +286,14 @@ export interface GridAxis {
   axisId: number;
   /** Axis tag (e.g. `"A"`, `"1"`); empty string when unauthored. */
   tag: string;
+  /**
+   * Every point the axis runs through, `[x0,y0,z0, x1,y1,z1, …]` in curve order:
+   * two for a straight axis, more for an arc or a curve of several segments.
+   */
+  points: Float32Array;
   /** Start endpoint `[x, y, z]` in renderer Y-up world space (metres). */
   start: [number, number, number];
-  /** End endpoint `[x, y, z]` in renderer Y-up world space (metres). */
+  /** End endpoint `[x, y, z]` in renderer Y-up world space (metres). On a curved axis `start` to `end` is a chord. */
   end: [number, number, number];
 }
 

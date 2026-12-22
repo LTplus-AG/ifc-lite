@@ -10,7 +10,7 @@ use super::malformed_opening_repair::{opening_obb_if_malformed, OpeningBox};
 use super::{bool2d_path, CutterKind};
 #[allow(unused_imports)] // rustdoc link target
 use crate::program::openings::execute::Execution;
-use crate::Point3;
+use crate::{GeometryRouter, Point3};
 use nalgebra::Matrix3;
 
 /// Pre-computed per-element void subtraction data.
@@ -42,6 +42,20 @@ pub(crate) struct VoidContext {
 impl VoidContext {
     pub(crate) fn is_noop(&self) -> bool {
         self.openings.is_empty()
+    }
+
+    /// The context without the openings marked in `dropped` (one flag for each of
+    /// `openings`), the others grouped as they are for a host that never had
+    /// those. The plans describe the full set, so they are not carried over.
+    pub(super) fn without(&self, dropped: &[bool]) -> VoidContext {
+        let kept = self.openings.iter().zip(dropped).filter(|(_, dropped)| !**dropped);
+        let openings: Vec<CutterKind> = kept.map(|(opening, _)| opening.clone()).collect();
+        VoidContext {
+            merged_openings: GeometryRouter::merge_rectangular_openings(&openings),
+            openings,
+            param: None,
+            bool2d: None,
+        }
     }
 
     /// Rectangular openings in the merged set: what every cut path records as

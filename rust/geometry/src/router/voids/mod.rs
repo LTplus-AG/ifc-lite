@@ -6,7 +6,7 @@
 //! ([`VoidContext`]), as an ordered chain of statically dispatched stages:
 //!
 //! - A, whole-host strategies on the host as it arrived, first acceptance
-//!   wins: Partition, ParamRect, Bool2d, Sealed, Prism (`strategy::HOST_STAGES`). A residual a
+//!   wins: Partition, ParamRect, Bool2d, Idle, Sealed, Prism (`strategy::HOST_STAGES`). A residual a
 //!   strategy leaves is cut by recursion on its result.
 //! - The origin/frame step: the host's world bounds are captured and host and
 //!   cutters are moved into one origin-0 frame.

@@ -10,19 +10,19 @@ use super::super::super::geom::{parity::PARITY_RAY_DIR, point_inside_mesh_agreed
 use super::super::tests::{ctx_of, rot_z_frame};
 use super::*;
 
-pub(super) type P = [f64; 3];
+pub(in super::super) type P = [f64; 3];
 
-struct Placement {
-    name: &'static str,
+pub(in super::super) struct Placement {
+    pub(in super::super) name: &'static str,
     /// Turn in plan.
-    degrees: f64,
-    host_origin: P,
+    pub(in super::super) degrees: f64,
+    pub(in super::super) host_origin: P,
     /// Where the openings' own origin lies from the host's.
-    opening_offset: P,
+    pub(in super::super) opening_offset: P,
 }
 
 const SURVEY: P = [2_600_000.25, 1_200_000.75, 431.3];
-const PLACEMENTS: [Placement; 4] = [
+pub(in super::super) const PLACEMENTS: [Placement; 4] = [
     Placement { name: "at the origin", degrees: 0.0, host_origin: [0.0; 3], opening_offset: [0.0; 3] },
     Placement { name: "turned", degrees: 48.0, host_origin: [0.0; 3], opening_offset: [0.0; 3] },
     Placement { name: "at survey coordinates", degrees: 0.0, host_origin: SURVEY, opening_offset: [10.1, -7.3, 1.7] },
@@ -31,7 +31,7 @@ const PLACEMENTS: [Placement; 4] = [
 
 /// The closed surface of the filled cells of a grid, with a face wherever a
 /// filled cell meets an empty one. Neighbouring faces share their corners.
-pub(super) fn cells(lines: [&[f64]; 3], filled: impl Fn([usize; 3]) -> bool) -> Mesh {
+pub(in super::super) fn cells(lines: [&[f64]; 3], filled: impl Fn([usize; 3]) -> bool) -> Mesh {
     let mut mesh = Mesh::new();
     let count = lines.map(|l| l.len() - 1);
     let is_filled = |c: [usize; 3]| (0..3).all(|k| c[k] < count[k]) && filled(c);
@@ -65,12 +65,12 @@ pub(super) fn cells(lines: [&[f64]; 3], filled: impl Fn([usize; 3]) -> bool) -> 
     mesh
 }
 
-pub(super) fn block(lo: P, hi: P) -> Mesh {
+pub(in super::super) fn block(lo: P, hi: P) -> Mesh {
     cells([&[lo[0], hi[0]], &[lo[1], hi[1]], &[lo[2], hi[2]]], |_| true)
 }
 
 /// 4 x 4 m, 400 mm thick, top face at zero.
-pub(super) fn slab() -> Mesh {
+pub(in super::super) fn slab() -> Mesh {
     block([-2.0, -2.0, -0.4], [2.0, 2.0, 0.0])
 }
 
@@ -79,19 +79,19 @@ fn l_slab() -> Mesh {
     cells([&[-2.0, 1.0, 2.0], &[-2.0, 1.0, 2.0], &[-0.4, 0.0]], |[x, y, _]| x != 1 || y != 1)
 }
 
-pub(super) fn moved(mesh: &Mesh, by: P) -> Mesh {
+pub(in super::super) fn moved(mesh: &Mesh, by: P) -> Mesh {
     let mut out = mesh.clone();
     out.positions.iter_mut().enumerate().for_each(|(i, c)| *c = (f64::from(*c) + by[i % 3]) as f32);
     out
 }
 
-fn turned([x, y, z]: P, degrees: f64) -> P {
+pub(in super::super) fn turned([x, y, z]: P, degrees: f64) -> P {
     let [u, v, _] = rot_z_frame(degrees.to_radians());
     [x * u[0] + y * v[0], x * u[1] + y * v[1], z]
 }
 
 /// `mesh` turned by `degrees` and stored relative to `offset` from `origin`.
-fn placed(mesh: &Mesh, degrees: f64, origin: P, offset: P) -> Mesh {
+pub(in super::super) fn placed(mesh: &Mesh, degrees: f64, origin: P, offset: P) -> Mesh {
     let mut out = mesh.clone();
     for (values, offset) in [(&mut out.positions, offset), (&mut out.normals, [0.0; 3])] {
         for c in values.chunks_exact_mut(3) {

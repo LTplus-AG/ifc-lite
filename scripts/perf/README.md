@@ -42,6 +42,14 @@ Lessons:
   collinear cap points that the side faces keep. The open host made the later
   winding pass turn the cavities outward, which added their volume. No
   exception for "only a few seams" is safe: a small tear counts the same.
+- **Look at why a cut tears before allowing for the tear.** The one that left
+  the slab open cut nothing: both of its openings were already holes in the
+  profile, so their walls lay in the holes' walls. `prism_cut::idle` finds
+  such an opening: no host triangle projects into its footprint.
+- **Leaving out an opening that removes nothing is still a different cut.** Done
+  for every host, it changed dozens of ordinary walls in the local models and
+  left two of them open. It is done only where nothing is left to cut, or where
+  an open result is dropped anyway.
 
 ## An interval pre-filter cannot certify "on the plane" (#14233)
 

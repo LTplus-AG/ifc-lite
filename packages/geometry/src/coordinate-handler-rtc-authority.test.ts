@@ -144,7 +144,7 @@ describe('CoordinateHandler authoritative WASM RTC state (#4799)', () => {
     expect(batch[0].positions[0]).toBe(-250005);
   });
 
-  it('retains sampled later-batch bounds for validated near-origin known-false WASM', () => {
+  it('reads every later-batch vertex for validated near-origin known-false WASM (#14443)', () => {
     const handler = new CoordinateHandler();
     handler.setWasmMetadata(1, null);
     handler.processMeshesIncremental([mesh(1, [0, 0, 0, 1, 1, 1])]);
@@ -152,11 +152,11 @@ describe('CoordinateHandler authoritative WASM RTC state (#4799)', () => {
 
     const info = handler.getFinalCoordinateInfo();
     expect(info.originShift).toEqual({ x: 0, y: 0, z: 0 });
-    expect(info.originalBounds.max.x).toBe(4);
+    expect(info.originalBounds.max.x).toBe(900);
     expect(info.lengthUnitScale).toBe(1);
   });
 
-  it('does not sample known-false bounds when a zero-centroid model spans the threshold', () => {
+  it('keeps full known-false bounds when a zero-centroid model spans the threshold', () => {
     const handler = new CoordinateHandler();
     const threshold = NORMAL_COORD_THRESHOLD_M;
     handler.setWasmMetadata(1, null);
@@ -168,7 +168,7 @@ describe('CoordinateHandler authoritative WASM RTC state (#4799)', () => {
     expect(info.originalBounds.max.x).toBe(3 * threshold);
   });
 
-  it('does not sample known-false bounds unless every component is inside the threshold', () => {
+  it('keeps full known-false bounds when one component is outside the threshold', () => {
     const handler = new CoordinateHandler();
     const threshold = NORMAL_COORD_THRESHOLD_M;
     handler.setWasmMetadata(1, null);
@@ -196,7 +196,7 @@ describe('CoordinateHandler authoritative WASM RTC state (#4799)', () => {
     expect(valid.positions[0]).toBe(-5);
   });
 
-  it('reset clears authority and sampling before a differently framed model', () => {
+  it('reset clears authority and the validated frame before a differently framed model', () => {
     const handler = new CoordinateHandler();
     handler.setWasmMetadata(1, { x: 0, y: 0, z: 0 });
     handler.processMeshesIncremental([mesh(1, [0, 0, 0, 1, 1, 1])]);

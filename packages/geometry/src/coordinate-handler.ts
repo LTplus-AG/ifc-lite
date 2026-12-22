@@ -24,13 +24,11 @@ import {
     boundsWithinNormalThreshold,
     buildCoordinateInfo,
     calculateBoundsCentroid,
-    calculateBoundsFast,
-    calculateBoundsFiltered,
     createZeroBounds,
     expandBoundsInPlace,
     hasValidBounds,
-    isBoundsPoisoned,
     offsetVec3,
+    scanBounds,
     shiftBoundsBy,
     shiftPositionsInPlace,
 } from './coordinate-bounds.js';
@@ -47,20 +45,18 @@ export class CoordinateHandler {
     private accumulatedBounds: AABB | null = null;
     private shiftCalculated: boolean = false;
 
-    // Count of batches where the fast-path result failed `isBoundsPoisoned`
-    // and `calculateBounds` fell back to the filtered slow path (#5210).
-    // Recovery is silent by design — the corrupted vertex is filtered out,
-    // not reported to the caller — so this is the only signal that the
-    // mesher emitted a qualifying vertex at all. Surfaced on `CoordinateInfo`
-    // via `getCurrentCoordinateInfo`/`getFinalCoordinateInfo`.
+    // Count of batches after the frame decision that held a vertex outside
+    // MAX_REASONABLE_COORD (#5210). The vertex is filtered out, not reported
+    // to the caller, so this is the only signal that the mesher emitted one.
+    // Surfaced on `CoordinateInfo`.
     private boundsRecoveryFallbackCount: number = 0;
 
     // Authoritative pre-pass state. Undefined is reserved for native producers
     // that cannot report their coordinate frame and therefore need inference.
     private wasmRtcApplied: boolean | undefined = undefined;
-    // Sampling is a separate bounds policy: a validated near-origin WASM model
-    // can use it even when the pre-pass authoritatively applied no RTC shift.
-    private fastBoundsEligible: boolean = false;
+    // Set once the first batch settled the frame of a producer whose later
+    // batches need no shift: they are filtered at MAX_REASONABLE_COORD only.
+    private frameValidated: boolean = false;
     // Active threshold used by both bounds validation and position cleanup.
     private activeThreshold: number = MAX_REASONABLE_COORD;
 
@@ -79,49 +75,22 @@ export class CoordinateHandler {
     private siteOrigin: Vec3 | undefined = undefined;
 
     /**
-     * #5210: the fast path samples without the per-vertex filter, so its
-     * per-batch result is checked once instead. A bound outside
-     * MAX_REASONABLE_COORD (or non-finite) means a sampled vertex was garbage;
-     * only a batch empty on EVERY axis is clean (a one-axis NaN is not empty).
-     */
-    private isBoundsPoisoned(b: AABB): boolean {
-        return isBoundsPoisoned(b, this.MAX_REASONABLE_COORD);
-    }
-
-    /**
-     * Calculate bounding box from all meshes (filtering out corrupted values)
+     * Calculate the bounding box over every vertex of all meshes (filtering out corrupted values)
      * @param meshes - Meshes to calculate bounds from
      * @param maxCoord - Optional max coordinate threshold (default: MAX_REASONABLE_COORD).
-     *   NOTE: Not applied on the established sampling path (see below).
+     *   NOTE: Not applied once the frame is validated: a long infrastructure
+     *   model may reach past the first batch's 10 km threshold, so later batches
+     *   drop only garbage, and a batch that held any is counted (#5210).
      */
     calculateBounds(meshes: MeshData[], maxCoord?: number): AABB {
-        // PERF: Once the initial frame/bounds decision validates a producer,
-        // sample instead of filtering every vertex (~380M Number.isFinite +
-        // Math.abs calls avoided across 63.5M vertices). The sampled result is
-        // checked once per batch (#5210): a poisoned batch is recomputed through
-        // the filtered path and counted, so one garbage vertex costs one batch
-        // instead of poisoning the accumulator for the rest of the load. The
-        // recompute filters at MAX_REASONABLE_COORD, the criterion that tripped
-        // it, so it drops only the garbage and keeps what the fast path keeps.
-        if (this.fastBoundsEligible && this.shiftCalculated) {
-            const sampled = this.calculateBoundsFast(meshes);
-            if (!this.isBoundsPoisoned(sampled)) return sampled;
-            this.boundsRecoveryFallbackCount++;
-            maxCoord = this.MAX_REASONABLE_COORD;
-        }
-
-        return calculateBoundsFiltered(meshes, maxCoord ?? this.MAX_REASONABLE_COORD);
+        if (this.frameValidated && this.shiftCalculated) return this.scanValidatedBatch(meshes);
+        return scanBounds(meshes, maxCoord ?? this.MAX_REASONABLE_COORD).bounds;
     }
 
-    /**
-     * Fast bounds calculation using vertex sampling.
-     * Used after the initial coordinate-frame decision validates sampling.
-     * Samples first and last vertex of each mesh instead of scanning all vertices.
-     * For 208K meshes this is ~416K vertex checks vs 63.5M = ~150x faster.
-     * Accuracy is excellent because meshes are localized objects.
-     */
-    private calculateBoundsFast(meshes: MeshData[]): AABB {
-        return calculateBoundsFast(meshes);
+    private scanValidatedBatch(meshes: MeshData[]): AABB {
+        const { bounds, dropped } = scanBounds(meshes, this.MAX_REASONABLE_COORD);
+        if (dropped) this.boundsRecoveryFallbackCount++;
+        return bounds;
     }
 
     /** Check if coordinate shift is needed */
@@ -272,10 +241,9 @@ export class CoordinateHandler {
                 this.originShift = centroid;
             }
 
-            // Keep the established WASM fast path independent of whether
-            // RTC was actually needed. Unknown native producers retain the
-            // legacy inference behavior; shifted data remains fully checked.
-            this.fastBoundsEligible = wasmRtcApplied ||
+            // Independent of whether RTC was actually needed. Unknown native
+            // producers retain the legacy inference behavior.
+            this.frameValidated = wasmRtcApplied ||
                 (this.wasmRtcApplied === false && !requiresShift && withinThreshold &&
                     this.originShift.x === 0 && this.originShift.y === 0 && this.originShift.z === 0);
             this.shiftCalculated = true;
@@ -292,19 +260,18 @@ export class CoordinateHandler {
      * Fast incremental path for trusted native batches.
      *
      * Desktop native streaming already emits site-local coordinates, so the JS
-     * layer does not need to re-run RTC detection, outlier filtering, or
-     * position shifting for every vertex. We only need lightweight bounds
-     * accumulation so the viewport can fit the camera while streaming.
+     * layer does not need to re-run RTC detection or position shifting. We only
+     * need the bounds, so the viewport can fit the camera while streaming.
      */
     processTrustedMeshesIncremental(batch: MeshData[]): void {
-        const batchBounds = this.calculateBoundsFast(batch);
+        const batchBounds = this.scanValidatedBatch(batch);
         if (!hasValidBounds(batchBounds)) {
             return;
         }
 
         this.accumulateBatchBounds(batchBounds);
         this.originShift = { x: 0, y: 0, z: 0 };
-        this.fastBoundsEligible = true;
+        this.frameValidated = true;
         this.shiftCalculated = true;
         this.activeThreshold = NORMAL_COORD_THRESHOLD_M;
     }
@@ -378,7 +345,7 @@ export class CoordinateHandler {
         this.shiftCalculated = false;
         this.originShift = { x: 0, y: 0, z: 0 };
         this.wasmRtcApplied = undefined;
-        this.fastBoundsEligible = false;
+        this.frameValidated = false;
         this.activeThreshold = this.MAX_REASONABLE_COORD;
         this.appliedWasmRtcOffset = null;
         this.wasmRtcFrame = undefined;

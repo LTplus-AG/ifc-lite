@@ -29,12 +29,10 @@ export interface CoordinateInfo {
    */
   hasLargeCoordinates: boolean;
   /**
-   * Number of batches (#5210) where the fast bounds path sampled a vertex
-   * beyond `MAX_REASONABLE_COORD` and `calculateBounds` fell back to the
-   * filtered slow path for that batch. Recovery is silent to the caller —
-   * the corrupted vertex is dropped, not reported — so this is the only way
-   * to learn that the mesher emitted a qualifying vertex at all. `0` means
-   * every batch stayed on the fast path.
+   * Number of batches after the first (#5210) that held a vertex beyond
+   * `MAX_REASONABLE_COORD` or a non-finite one. The corrupted vertex is left
+   * out of the bounds, not reported, so this is the only way to learn that the
+   * mesher emitted one at all. `0` means every later batch was clean.
    */
   boundsRecoveryFallbackCount?: number;
   /** RTC offset applied by WASM in IFC coordinates (Z-up). */

@@ -38,25 +38,6 @@ export const NORMAL_COORD_THRESHOLD_M = 10000;
  */
 export const MAX_REASONABLE_COORD = 1e7;
 
-/** Check if a coordinate value is finite and within the reasonable coordinate limit. */
-function isReasonableValue(value: number, maxCoord: number = MAX_REASONABLE_COORD): boolean {
-    return Number.isFinite(value) && Math.abs(value) < maxCoord;
-}
-
-/**
- * #5210: the fast path samples without the per-vertex filter, so its
- * per-batch result is checked once instead. A bound outside
- * MAX_REASONABLE_COORD (or non-finite) means a sampled vertex was garbage;
- * only a batch empty on EVERY axis is clean (a one-axis NaN is not empty).
- */
-export function isBoundsPoisoned(bounds: AABB, maxCoord: number = MAX_REASONABLE_COORD): boolean {
-    if (bounds.min.x > bounds.max.x && bounds.min.y > bounds.max.y && bounds.min.z > bounds.max.z) {
-        return false;
-    }
-    return ![bounds.min.x, bounds.min.y, bounds.min.z, bounds.max.x, bounds.max.y, bounds.max.z]
-        .every((v) => isReasonableValue(v, maxCoord));
-}
-
 /** True when `bounds` contains at least one finite point. */
 export function hasValidBounds(bounds: AABB): boolean {
     return bounds.min.x !== Infinity && bounds.max.x !== -Infinity;
@@ -128,94 +109,49 @@ export function buildCoordinateInfo(
 }
 
 /**
- * Calculate bounding box across all vertices of `meshes`, folding per-mesh
- * local origins into world coordinates and filtering out non-finite or
- * outlier vertices beyond `threshold`.
+ * Bounding box over every vertex of `meshes`, folding per-mesh local origins
+ * into world coordinates. A vertex with a non-finite component, or one at or
+ * beyond `threshold`, is left out and reported through `dropped`.
+ *
+ * Every vertex is read on purpose: sampling the first and last vertex of a mesh
+ * made a model's bounds depend on which batch arrived first (#14443). The loop
+ * runs on the main thread for every streamed batch, so it keeps its state in
+ * locals and tests a vertex with plain comparisons (all false for NaN).
  */
-export function calculateBoundsFiltered(
+export function scanBounds(
     meshes: MeshData[],
     threshold: number = MAX_REASONABLE_COORD,
-): AABB {
-    const bounds: AABB = {
-        min: { x: Infinity, y: Infinity, z: Infinity },
-        max: { x: -Infinity, y: -Infinity, z: -Infinity },
-    };
+): { bounds: AABB; dropped: boolean } {
+    let minX = Infinity, minY = Infinity, minZ = Infinity;
+    let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+    let dropped = false;
 
     for (const mesh of meshes) {
         const positions = mesh.positions;
         // world = origin + position (per-element local frame); without folding
         // the origin, bounds collapse to each element's local frame near 0.
         const o = mesh.origin;
-        const ox = o ? o[0] : 0;
-        const oy = o ? o[1] : 0;
-        const oz = o ? o[2] : 0;
+        const ox = o ? o[0] : 0, oy = o ? o[1] : 0, oz = o ? o[2] : 0;
         for (let i = 0; i < positions.length; i += 3) {
             const x = positions[i] + ox;
             const y = positions[i + 1] + oy;
             const z = positions[i + 2] + oz;
-
-            const coordsFinite = Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z);
-            const withinThreshold = coordsFinite &&
-                Math.abs(x) < threshold && Math.abs(y) < threshold && Math.abs(z) < threshold;
-
-            if (withinThreshold) {
-                bounds.min.x = Math.min(bounds.min.x, x);
-                bounds.min.y = Math.min(bounds.min.y, y);
-                bounds.min.z = Math.min(bounds.min.z, z);
-                bounds.max.x = Math.max(bounds.max.x, x);
-                bounds.max.y = Math.max(bounds.max.y, y);
-                bounds.max.z = Math.max(bounds.max.z, z);
+            if (x > -threshold && x < threshold && y > -threshold && y < threshold && z > -threshold && z < threshold) {
+                if (x < minX) minX = x;
+                if (x > maxX) maxX = x;
+                if (y < minY) minY = y;
+                if (y > maxY) maxY = y;
+                if (z < minZ) minZ = z;
+                if (z > maxZ) maxZ = z;
+            } else {
+                dropped = true;
             }
         }
     }
 
-    return bounds;
-}
-
-/**
- * Fast bounds calculation sampling only the first and last vertex of each mesh.
- */
-export function calculateBoundsFast(meshes: MeshData[]): AABB {
-    let minX = Infinity, minY = Infinity, minZ = Infinity;
-    let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
-
-    for (const mesh of meshes) {
-        const positions = mesh.positions;
-        const len = positions.length;
-        if (len < 3) continue;
-        // world = origin + position (per-element local frame); without the
-        // origin every element's sampled verts sit near 0 -> bounds collapse.
-        const o = mesh.origin;
-        const ox = o ? o[0] : 0, oy = o ? o[1] : 0, oz = o ? o[2] : 0;
-
-        // Sample first vertex
-        const x0 = positions[0] + ox;
-        const y0 = positions[1] + oy;
-        const z0 = positions[2] + oz;
-        if (x0 < minX) minX = x0;
-        if (y0 < minY) minY = y0;
-        if (z0 < minZ) minZ = z0;
-        if (x0 > maxX) maxX = x0;
-        if (y0 > maxY) maxY = y0;
-        if (z0 > maxZ) maxZ = z0;
-
-        // Sample last vertex (if different from first)
-        if (len >= 6) {
-            const x1 = positions[len - 3] + ox;
-            const y1 = positions[len - 2] + oy;
-            const z1 = positions[len - 1] + oz;
-            if (x1 < minX) minX = x1;
-            if (y1 < minY) minY = y1;
-            if (z1 < minZ) minZ = z1;
-            if (x1 > maxX) maxX = x1;
-            if (y1 > maxY) maxY = y1;
-            if (z1 > maxZ) maxZ = z1;
-        }
-    }
-
     return {
-        min: { x: minX, y: minY, z: minZ },
-        max: { x: maxX, y: maxY, z: maxZ },
+        bounds: { min: { x: minX, y: minY, z: minZ }, max: { x: maxX, y: maxY, z: maxZ } },
+        dropped,
     };
 }
 

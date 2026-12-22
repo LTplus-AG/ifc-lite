@@ -349,3 +349,7 @@ mod tests;
 #[cfg(test)]
 #[path = "sealed_contact_tests.rs"]
 mod contact_tests;
+
+#[cfg(test)]
+#[path = "sealed_orientation_tests.rs"]
+mod orientation_tests;

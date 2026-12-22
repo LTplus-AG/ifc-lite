@@ -6,11 +6,11 @@
 //! the cut stages. Every case runs at every one of [`PLACEMENTS`] and has a
 //! control 20 mm clear of the contact, which is a cavity.
 
-use super::super::super::geom::parity::PARITY_RAY_DIR;
+use super::super::super::geom::{parity::PARITY_RAY_DIR, point_inside_mesh_agreed};
 use super::super::tests::{ctx_of, rot_z_frame};
 use super::*;
 
-type P = [f64; 3];
+pub(super) type P = [f64; 3];
 
 struct Placement {
     name: &'static str,
@@ -31,7 +31,7 @@ const PLACEMENTS: [Placement; 4] = [
 
 /// The closed surface of the filled cells of a grid, with a face wherever a
 /// filled cell meets an empty one. Neighbouring faces share their corners.
-fn cells(lines: [&[f64]; 3], filled: impl Fn([usize; 3]) -> bool) -> Mesh {
+pub(super) fn cells(lines: [&[f64]; 3], filled: impl Fn([usize; 3]) -> bool) -> Mesh {
     let mut mesh = Mesh::new();
     let count = lines.map(|l| l.len() - 1);
     let is_filled = |c: [usize; 3]| (0..3).all(|k| c[k] < count[k]) && filled(c);
@@ -65,12 +65,12 @@ fn cells(lines: [&[f64]; 3], filled: impl Fn([usize; 3]) -> bool) -> Mesh {
     mesh
 }
 
-fn block(lo: P, hi: P) -> Mesh {
+pub(super) fn block(lo: P, hi: P) -> Mesh {
     cells([&[lo[0], hi[0]], &[lo[1], hi[1]], &[lo[2], hi[2]]], |_| true)
 }
 
 /// 4 x 4 m, 400 mm thick, top face at zero.
-fn slab() -> Mesh {
+pub(super) fn slab() -> Mesh {
     block([-2.0, -2.0, -0.4], [2.0, 2.0, 0.0])
 }
 
@@ -79,7 +79,7 @@ fn l_slab() -> Mesh {
     cells([&[-2.0, 1.0, 2.0], &[-2.0, 1.0, 2.0], &[-0.4, 0.0]], |[x, y, _]| x != 1 || y != 1)
 }
 
-fn moved(mesh: &Mesh, by: P) -> Mesh {
+pub(super) fn moved(mesh: &Mesh, by: P) -> Mesh {
     let mut out = mesh.clone();
     out.positions.iter_mut().enumerate().for_each(|(i, c)| *c = (f64::from(*c) + by[i % 3]) as f32);
     out

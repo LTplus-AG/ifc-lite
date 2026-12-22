@@ -132,6 +132,10 @@ pnpm test
 pnpm dev
 ```
 
+Without `wasm-pack`, the build leaves out the tiles3d context WASM, and the
+tests that need it fail with a message saying so. To skip them, run
+`IFC_LITE_ALLOW_MISSING_CONTEXT_WASM=1 pnpm test`.
+
 ## Project Structure
 
 ```

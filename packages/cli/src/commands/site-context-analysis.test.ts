@@ -2,17 +2,14 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { skipWithoutContextWasm } from '../../../tiles3d/test/context-wasm.js';
 import { siteContextCommand } from './site-context.js';
 
-// The prebuilt-WASM PR build has no wasm-pack, so it cannot supply this file. Only a job that sets
-// the variable may skip; anywhere else a missing file fails these tests (#14364).
-const contextWasm = new URL('../../../tiles3d/dist/metadata-wasm/ifc_lite_context_bg.wasm', import.meta.url);
-const skipContextWasm = process.env.IFC_LITE_ALLOW_MISSING_CONTEXT_WASM === '1' && !existsSync(contextWasm);
+const skipContextWasm = skipWithoutContextWasm();
 
 const tempDirs: string[] = [];
 

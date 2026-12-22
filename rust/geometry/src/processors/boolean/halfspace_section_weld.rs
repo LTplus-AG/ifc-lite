@@ -104,8 +104,11 @@ pub(super) fn weld_section(
 /// of the cap: a T-junction along the section, or a hole the width of the
 /// cell where the two are not in line. A plane 1.6 mm above the base of a
 /// finely faceted arc wall leaves such pairs 0.11 mm apart, one where each
-/// quad's diagonal crosses the plane (ISSUE_129 #61300, 0.17 mm cells). A
-/// vertex that only shares a cell with the section, such as a corner of a
+/// quad's diagonal crosses the plane (ISSUE_129 #61300, 0.17 mm cells).
+///
+/// `clip_eps` is the reach, measured from the plane, not the distance moved:
+/// a vertex within it can move by up to one weld cell along each axis. Beyond
+/// it a vertex that only shares a cell with the section, such as a corner of a
 /// thin part just above the plane, stays where it is. The reach has to be the
 /// one [`weld_clipped_section`] admits with: two vertices the clip kept just
 /// behind the plane, in one cell, otherwise leave a slit of no width beside

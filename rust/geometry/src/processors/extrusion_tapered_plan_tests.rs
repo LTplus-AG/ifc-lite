@@ -195,6 +195,7 @@ fn upward_frustum_transform_is_unchanged_bit_for_bit() {
             direction,
             depth,
             position,
+            ..
         } = &plan
         else {
             panic!("regions")

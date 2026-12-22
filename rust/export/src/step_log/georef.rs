@@ -25,6 +25,7 @@ use super::wire::GeorefMutations;
 const WITHOUT_CONTEXT: &str = "Cannot create IfcMapConversion: no IfcGeometricRepresentationContext is available to reference as SourceCRS. The IfcProjectedCRS is unaffected.";
 const WITHOUT_CRS: &str = "Cannot create IfcMapConversion: no IfcProjectedCRS was requested and none exists in the file to reference as TargetCRS. Nothing was written.";
 const UNPLANNED_REFUSAL: &str = "Georeferencing was not exported:";
+const CRS_BESIDE_ANOTHER_TARGET: &str = "Cannot create IfcProjectedCRS: the file's IfcMapConversion targets another coordinate reference system (such as an IfcGeographicCRS), which this export cannot edit or replace. Nothing was written.";
 const INCOMPLETE_MAP_CONVERSION: &str = "Cannot create IfcMapConversion from a partial edit: Eastings, Northings and OrthogonalHeight are all required.";
 const PARTIAL_FACTORS: &str = "Cannot write IfcMapConversionScaled: FactorX, FactorY and FactorZ are all mandatory and must be finite numbers, and the triple given was not. The factors were not written.";
 const FACTORS_ON_UNSCALED: &str = "Cannot write FactorX/FactorY/FactorZ onto an existing IfcMapConversion: they exist only on IfcMapConversionScaled, and this edit does not change the class. The factors were not written.";
@@ -263,6 +264,10 @@ pub(crate) fn apply(pass: &mut Pass<'_, '_>, g: &GeorefMutations, file_schema: &
     // A CRS edit is about the CRS the conversion targets, which is the one the reader reports; else the file's first.
     let target = mc_ids.first().and_then(|&id| target_crs(pass, id));
     let edited_crs = target.filter(|t| crs_ids.contains(t)).or_else(|| crs_ids.first().copied());
+    // `refuseCrsBesideAnotherTarget`: nothing would reference the CRS this edit creates, and a new position would go to the conversion onto the other one.
+    if g.projected_crs.is_some() && crs_ids.is_empty() && target.is_some_and(|t| pass.has(t)) {
+        return Err(Unwritable(format!("{UNPLANNED_REFUSAL} {CRS_BESIDE_ANOTHER_TARGET}")));
+    }
 
     if let (Some(crs), Some(id)) = (&g.projected_crs, edited_crs) {
         // Text is text (`$`, `*`, `#12` stay strings, as on the create path); only an empty value clears the slot.
@@ -327,10 +332,8 @@ pub(crate) fn apply(pass: &mut Pass<'_, '_>, g: &GeorefMutations, file_schema: &
         pass.georef_lines.push((crs_id, format!("#{crs_id}=IFCPROJECTEDCRS({},{unit_ref});", fields.join(","))));
         pass.new_entity_count += 1;
         if let Some(&mc_id) = mc_ids.first() {
-            // `linkConversionToCrs`: the file's own conversion takes the new CRS unless it targets another live one.
-            if !target.is_some_and(|t| pass.has(t)) {
-                edit_existing(pass, mc_id, vec![("TargetCRS".to_string(), format!("#{crs_id}"))]);
-            }
+            // `linkConversionToCrs`: the file's own conversion has no live target here (refused above), so it takes the new CRS.
+            edit_existing(pass, mc_id, vec![("TargetCRS".to_string(), format!("#{crs_id}"))]);
         } else if let Some(mc) = &g.map_conversion {
             create_map_conversion(pass, crs_id, mc, &g.source_crs, file_schema)?;
         } else if g.source_crs.is_empty() {

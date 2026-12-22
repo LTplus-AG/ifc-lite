@@ -8,7 +8,6 @@
 
 use super::bspline_budget::{curve_visits, note_curve_capped};
 use super::curves::{parse_bspline_curve, parse_curve_knots, sample_whole, BSplineCurve};
-use crate::math::tol;
 use crate::{Error, Point3, Result, TessellationQuality};
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder};
 
@@ -48,7 +47,7 @@ fn has_positive_multiplicities(curve: &DecodedEntity) -> bool {
 /// Whether the knots describe one connected curve over the control points,
 /// the rule of `IfcConstraintsParamBSpline`: `points + degree + 1` of them,
 /// none decreasing, at most `degree + 1` equal at either end and `degree`
-/// between, and a domain the evaluator can divide by. Other knots still
+/// between, and a domain that is not empty. Other knots still
 /// sample to something, but not to the authored curve.
 fn has_consistent_knots(curve: &BSplineCurve) -> bool {
     let (p, n, knots) = (curve.degree, curve.control_points.len(), &curve.knots);
@@ -56,5 +55,5 @@ fn has_consistent_knots(curve: &BSplineCurve) -> bool {
         && knots.len() == n + p + 1
         && knots.windows(2).all(|pair| pair[0] <= pair[1])
         && (1..n).all(|i| knots[i] < knots[i + p])
-        && knots[n] - knots[p] >= tol::BASIS_EPS
+        && knots[p] < knots[n]
 }

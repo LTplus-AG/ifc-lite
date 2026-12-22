@@ -4,7 +4,6 @@
 
 //! Halving one span of a B-spline edge's samples until its chord follows it.
 
-use super::curve_breaks::probe_valid;
 use super::curves::BSplineCurve;
 use crate::Point3;
 
@@ -29,33 +28,32 @@ pub(super) fn refine_span(
     emit: &mut impl FnMut(f64, Point3<f64>),
 ) {
     if depth > 0 {
-        let probe = |t: f64| probe_valid(&curve.knots, t).then(|| (t, curve.at(t)));
+        let probe = |t: f64| (t, curve.at(t));
         let off = |p: &(f64, Point3<f64>)| off_chord(&p.1, &lo.1, &hi.1);
-        if let Some(mid) = mid.or_else(|| probe(f64::midpoint(lo.0, hi.0))) {
-            let (mut left, mut right) = (None, None);
-            let mut split = off(&mid);
-            // With one level left the halves could not follow the bend.
-            if !split && depth > 1 {
-                let next = curve.knots.partition_point(|&k| k <= lo.0);
-                let across = curve.knots.get(next).is_some_and(|&k| k < hi.0);
-                let more = if across { 3 } else { curve.degree.saturating_sub(2) };
-                if more > 0 {
-                    left = probe(f64::midpoint(lo.0, mid.0));
-                    split = left.as_ref().is_some_and(off);
-                }
-                if more > 1 && !split {
-                    right = probe(f64::midpoint(mid.0, hi.0));
-                    split = right.as_ref().is_some_and(off);
-                }
-                if more > 2 && !split {
-                    split = probe(lo.0 + 0.382 * (hi.0 - lo.0)).as_ref().is_some_and(off);
-                }
+        let mid = mid.unwrap_or_else(|| probe(f64::midpoint(lo.0, hi.0)));
+        let (mut left, mut right) = (None, None);
+        let mut split = off(&mid);
+        // With one level left the halves could not follow the bend.
+        if !split && depth > 1 {
+            let next = curve.knots.partition_point(|&k| k <= lo.0);
+            let across = curve.knots.get(next).is_some_and(|&k| k < hi.0);
+            let more = if across { 3 } else { curve.degree.saturating_sub(2) };
+            if more > 0 {
+                left = Some(probe(f64::midpoint(lo.0, mid.0)));
+                split = left.as_ref().is_some_and(off);
             }
-            if split {
-                refine_span(curve, lo, mid, left, depth - 1, off_chord, emit);
-                refine_span(curve, mid, hi, right, depth - 1, off_chord, emit);
-                return;
+            if more > 1 && !split {
+                right = Some(probe(f64::midpoint(mid.0, hi.0)));
+                split = right.as_ref().is_some_and(off);
             }
+            if more > 2 && !split {
+                split = off(&probe(lo.0 + 0.382 * (hi.0 - lo.0)));
+            }
+        }
+        if split {
+            refine_span(curve, lo, mid, left, depth - 1, off_chord, emit);
+            refine_span(curve, mid, hi, right, depth - 1, off_chord, emit);
+            return;
         }
     }
     emit(hi.0, hi.1);

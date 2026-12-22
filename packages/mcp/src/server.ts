@@ -129,8 +129,12 @@ export class MCPServer implements ProtocolDomain {
     };
     this.viewer = opts.viewer ?? new ViewerManager((id) => (id ? this.registry.get(id) : null));
     // Selection changes ripple out as resource updates so subscribed agents
-    // see live picks without polling.
+    // see live picks without polling. A pick in a model the scope does not
+    // permit is not announced; the id comes from the viewer, since `model` is
+    // null once that model is unloaded.
     this.viewer.onSelection((_sel, model) => {
+      const shown = this.viewer.state()?.modelId;
+      if (shown && !modelAllowed(this.scope, shown)) return;
       const uri = model
         ? `ifc-lite://model/${model.id}/viewer/selection`
         : 'ifc-lite://viewer/selection';

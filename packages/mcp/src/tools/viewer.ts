@@ -23,7 +23,7 @@
 
 import type { EntityRef } from '@ifc-lite/sdk';
 import type { Tool } from './types.js';
-import { findByGlobalId, okResult, resolveGlobalIds, resolveModel } from './util.js';
+import { findByGlobalId, okResult, resolveGlobalIds, resolveModel, viewerShowsHiddenModel } from './util.js';
 import { ToolErrorCode, ToolExecutionError } from '../errors.js';
 import { expandAssemblyRefs } from './viewer-assembly-expansion.js';
 import { READ_ONLY, VIEWER_DISPLAY } from './annotations.js';
@@ -82,6 +82,9 @@ const viewerOpen: Tool = {
     const viewer = requireViewer(ctx);
     const m = resolveModel(ctx, input.model_id as string | undefined);
     const port = (input.port as number | undefined) ?? 0;
+    if (viewerShowsHiddenModel(ctx)) {
+      throw new ToolExecutionError({ code: ToolErrorCode.UNSUPPORTED_OPERATION, message: 'The viewer has a different model open.' });
+    }
     const state = await viewer.open(m, port);
     // Swap streaming adapters into the headless backend so subsequent
     // bim.viewer.* and bim.visibility.* calls hit this viewer instance.
@@ -119,6 +122,7 @@ const viewerStatus: Tool = {
     const viewer = requireViewer(ctx);
     const state = viewer.state();
     if (!state) return okResult('Viewer is closed.', { open: false });
+    if (viewerShowsHiddenModel(ctx)) return okResult('Viewer is open.', { open: true, modelId: null, selection: [] });
     return okResult(`Viewer open at ${state.url} (${state.clientCount} client${state.clientCount === 1 ? '' : 's'} connected).`, { open: true, ...state });
   },
 };

@@ -43,6 +43,12 @@ export function firstAllowedModel(ctx: ToolContext): LoadedModel | undefined {
   return ctx.registry.list().find((m) => modelAllowed(ctx.scope, m.id));
 }
 
+/** Whether the open viewer shows a model the token may not read. A call may then learn that a viewer is open, and no more. */
+export function viewerShowsHiddenModel(ctx: ToolContext): boolean {
+  const modelId = ctx.viewer?.state()?.modelId;
+  return Boolean(modelId) && !modelAllowed(ctx.scope, modelId!);
+}
+
 export function resolveModel(ctx: ToolContext, modelId?: string): LoadedModel {
   if (ctx.registry.count() === 0) {
     throw new ToolExecutionError({

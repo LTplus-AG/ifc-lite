@@ -7,7 +7,7 @@ import type { Catalogue } from '../../registry';
 export const propertiesRu = {
   "properties.georef.projectedOnly": "Выберите проекцию с линейными единицами, например местную зону UTM.",
   "properties.georef.locationContext": "Место и окружение",
-  "properties.georef.searchCity": "Поиск по городу, стране или коду EPSG",
+  "properties.georef.searchCity": "Поиск по стране, региону или коду EPSG",
   "properties.georef.placeModel": "Разместить модель",
   "properties.georef.placeHelp": "Выберите город для просмотра карты или найдите систему координат.",
   "properties.georef.placeAt": "Разместить у метки {city}",
@@ -130,7 +130,7 @@ export const propertiesRu = {
   "properties.epsgLookup.description": "Поиск по коду, названию, стране или геодезическому датуму",
   "properties.epsgLookup.searchPlaceholder": "напр. 2056, UTM, Швейцария, Токио...",
   "properties.epsgLookup.searchInputLabel": "Поиск систем координат",
-  "properties.epsgLookup.noResults": "Системы координат не найдены",
+  "properties.epsgLookup.noResults": "Системы координат не найдены. Попробуйте название страны на английском или код EPSG.",
   "properties.epsgLookup.searchUnavailable": "Поиск недоступен",
   "properties.materialTotals.fallbackName": "Материал #{id}",
   "properties.materialTotals.totalsHeading": "Итоговые суммы",

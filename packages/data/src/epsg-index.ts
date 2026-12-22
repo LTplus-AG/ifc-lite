@@ -13,7 +13,8 @@ let epsgByCodePromise: Promise<ReadonlyMap<string, EpsgIndexEntry>> | null = nul
 let epsgDatasetVersionPromise: Promise<string> | null = null;
 
 function normalizeQuery(query: string): string {
-  return query.trim().toLowerCase();
+  // The index holds bare codes, so "EPSG:2056" has to search for "2056".
+  return query.trim().toLowerCase().replace(/^epsg[\s:]*(?=\d+$)/, '');
 }
 
 function normalizeLimit(limit: number | undefined, fallback = 25): number {
@@ -47,7 +48,8 @@ function scoreEntry(entry: EpsgIndexEntry, query: string): number {
   if (entry.searchText.includes(query)) score += 50;
   if (tokens.length > 1 && tokenMatches === tokens.length) score += 120;
   else score += tokenMatches * 20;
-  if (!entry.deprecated) score += 10;
+  // Only orders real matches: on its own it would make every current entry a result.
+  if (score > 0 && !entry.deprecated) score += 10;
 
   return score;
 }

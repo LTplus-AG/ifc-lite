@@ -7,7 +7,7 @@ import type { Catalogue } from '../../registry';
 export const propertiesIt = {
   "properties.georef.projectedOnly": "Scegli un sistema proiettato con unità lineari, ad esempio la zona UTM locale.",
   "properties.georef.locationContext": "Posizione e contesto",
-  "properties.georef.searchCity": "Cerca città, paesi o codici EPSG",
+  "properties.georef.searchCity": "Cerca paesi, regioni o codici EPSG",
   "properties.georef.placeModel": "Posiziona modello",
   "properties.georef.placeHelp": "Scegli una città per visualizzare la mappa o cerca un sistema di coordinate.",
   "properties.georef.placeAt": "Posiziona sul segnaposto di {city}",
@@ -131,7 +131,7 @@ export const propertiesIt = {
   "properties.epsgLookup.description": "Cerca per codice, nome, paese o datum",
   "properties.epsgLookup.searchPlaceholder": "es. 2056, UTM, Svizzera, Tokyo...",
   "properties.epsgLookup.searchInputLabel": "Cerca sistemi di riferimento delle coordinate",
-  "properties.epsgLookup.noResults": "Nessun sistema di riferimento delle coordinate trovato",
+  "properties.epsgLookup.noResults": "Nessun sistema di riferimento delle coordinate trovato. Prova il nome di un paese in inglese o un codice EPSG.",
   "properties.epsgLookup.searchUnavailable": "Ricerca non disponibile",
   "properties.materialTotals.fallbackName": "Materiale #{id}",
   "properties.materialTotals.totalsHeading": "Totali",

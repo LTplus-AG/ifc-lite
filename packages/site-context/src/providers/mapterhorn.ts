@@ -156,6 +156,7 @@ async function readLattice(options: TileReadOptions): Promise<Lattice> {
     const blob = await readBoundedTileBlob(response, budget.maxTileBytes, usage, budget.maxBytes);
     signal.throwIfAborted();
     const pixels = await options.decodeTile(blob);
+    signal.throwIfAborted();
     if (pixels.length !== TILE_PIXELS ** 2 * 4) throw new Error('Terrain tile has an unexpected size');
     return pixels;
   };
@@ -198,9 +199,18 @@ export async function readTerrainGround(options: TileReadOptions & { crs: string
     if (!point) return null;
     const px = (point[0] + HALF_WORLD) / step - 0.5, py = (HALF_WORLD - point[1]) / step - 0.5;
     const left = Math.floor(px), top = Math.floor(py), fx = px - left, fy = py - top;
-    const [a, b, c, d] = [heightAt(left, top), heightAt(left + 1, top), heightAt(left, top + 1), heightAt(left + 1, top + 1)];
-    if (a === null || b === null || c === null || d === null) return null;
-    return (a * (1 - fx) + b * fx) * (1 - fy) + (c * (1 - fx) + d * fx) * fy;
+    let z = 0;
+    for (const [column, row, weight] of [
+      [left, top, (1 - fx) * (1 - fy)], [left + 1, top, fx * (1 - fy)],
+      [left, top + 1, (1 - fx) * fy], [left + 1, top + 1, fx * fy],
+    ]) {
+      // A pixel that does not contribute may lie on a tile that is not published.
+      if (weight === 0) continue;
+      const height = heightAt(column, row);
+      if (height === null) return null;
+      z += weight * height;
+    }
+    return z;
   };
 }
 

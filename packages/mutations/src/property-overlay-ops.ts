@@ -298,15 +298,16 @@ export function removePropertyOverlay(
   return mutation;
 }
 
-/** Create a new property set in the overlay and stamp before/after snapshots for undo. */
+/** Create a new property set in the overlay and stamp before/after snapshots for undo. `besidePredefined` lets
+ * a name pass that a predefined set also has: only for a copy, which puts the set's own rows back right after. */
 export function createPropertySetOverlay(
   ctx: PropertyOverlayContext,
   entityId: number,
   psetName: string,
   properties: Array<{ name: string; value: PropertyValue; type?: PropertyValueType; unit?: string; dataType?: string }>,
-  rename?: { name?: string; maskBase?: boolean; origins: Map<string, PropertyMutation['renamedFrom']> },
+  rename?: { name?: string; maskBase?: boolean; origins: Map<string, PropertyMutation['renamedFrom']> }, besidePredefined = false,
 ): Mutation {
-  ctx.refusePredefinedSet(entityId, psetName, 'replace');
+  if (!besidePredefined) ctx.refusePredefinedSet(entityId, psetName, 'replace');
   const preserved = properties.map(prop => {
     guardRenameKey(ctx, entityId, psetName, prop.name, 'create property set', psetName);
     const prior = rename?.maskBase ? undefined : readPropertyMutation(ctx.propertyMutations, ctx.propertyTargets, entityId, psetName, prop.name);

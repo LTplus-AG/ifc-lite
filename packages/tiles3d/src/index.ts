@@ -44,6 +44,7 @@ export {
   clipContextTerrain,
   planContextCorridor,
   extrudeContextMassing,
+  computeContextEarthworks,
   analyzeContextShadows,
   evaluateGeoidGridPoints,
   certifyGeodeticControls,

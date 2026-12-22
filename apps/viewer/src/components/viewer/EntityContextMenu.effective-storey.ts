@@ -22,7 +22,7 @@ export function sameEffectiveStoreyIds(
 }
 
 /** Direct members of a storey after relationship edits, tombstones and creates. */
-export function effectiveStoreyMemberIds(
+function effectiveStoreyMemberIds(
   store: IfcDataStore,
   view: MutablePropertyView | null,
   storeyId: number,

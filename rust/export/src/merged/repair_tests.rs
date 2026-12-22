@@ -21,6 +21,7 @@ fn reference(
     }
     warnings::push_merge_warnings(
         &mut stats,
+        &run.unit_notes,
         run.refused_refs_total,
         run.unrepresented_types_kept,
         &schema,

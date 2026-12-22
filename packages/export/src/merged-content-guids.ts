@@ -186,10 +186,11 @@ function compareCodePoints(a: string, b: string): number {
   return a.length - b.length;
 }
 
-/** What an emitted GlobalId resolves to: the record that wrote it, its unit scale, and whether a later repeat may unify onto it. */
+/** What an emitted GlobalId resolves to: the record that wrote it, and whether a later repeat may unify onto it. */
 export interface GuidRecord extends GuidShapeSource, RecordOrigin {
   finalId: number;
-  scale: number;
+  /** Written into the merged project, in its units, rather than kept in a project of its own. */
+  unified: boolean;
   canUnify: boolean;
 }
 

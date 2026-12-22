@@ -260,6 +260,76 @@ model's rotation (with `rotationApplied: false`). With buildings it adds
 matched, the tile requests, bytes and cache hits, the triangles per part,
 the model footprint used for matching, and the layer's issues.
 
+### Cut and fill for grading pads
+
+Run `ifc-lite site-context --earthworks request.json --out report.json --out-landxml graded.xml`
+to grade a terrain and write the resulting surface as a LandXML 1.2 TIN.
+Omit `--out-landxml` for a JSON report alone. The same request object works
+with `computeSiteEarthworks` from `@ifc-lite/site-context`.
+
+In this example, a 10 m square slopes from 400 m to 410 m. A level pad at
+405 m cuts 125 m³ and fills 125 m³. Net volume is cut minus fill.
+
+```json
+{
+  "terrain": {
+    "origin": [2683000, 1247000, 400],
+    "positions": [0,0,0, 10,0,10, 10,10,10, 0,10,0],
+    "indices": [0,1,2, 0,2,3]
+  },
+  "pads": [{
+    "id": "pad",
+    "polygon_xy": [[2683000,1247000], [2683010,1247000], [2683010,1247010], [2683000,1247010], [2683000,1247000]],
+    "target_elevation_m": 405
+  }],
+  "include_graded_mesh": true
+}
+```
+
+Terrain positions are XYZ offsets from the origin in metres. Pad rings use
+absolute projected XY coordinates and must close. Elevations use the same
+vertical datum throughout.
+
+An optional `batter_slope_ratio` gives horizontal run per metre of rise for the
+slopes around a pad. Without it, or with 0, the pad edge stands vertical. Cut, fill
+and net volumes cover the pads only. The ground moved for the slopes is reported
+separately: `batter_cut_volume_m3` and `batter_fill_volume_m3` per pad, and
+`total_batter_cut_volume_m3` and `total_batter_fill_volume_m3` for the request. Add
+both parts for the whole earthworks. A level site at 100 m with a 10 m square pad at
+98 m and a ratio of 1 cuts 200 m³ on the pad and 88.57 m³ for its slopes.
+
+`batter_edge_width_m` is how far a slope reaches straight out from an edge, and
+`batter_footprint_width_m` how far it reaches anywhere. On a hillside a slope around a
+corner may run on much farther than along the edges. Where a slope never meets the
+ground, or another pad is in its way, the ground stands vertical instead:
+`vertical_batter_length_m` is how much of the edge that is, and
+`vertical_batter_corners` at how many outer corners. An edge that two pads share gets
+no slope, and the length leaves it out: any step there is the difference between the
+two levels in the request. Neither number counts places where the pad has its own
+slope, but the slope of a deeper pad (cut) or a higher pad (fill) cuts it off right at
+the edge or corner. The ground can stand vertical there although both are 0.
+
+Use `include_landxml: true` to return the XML string through the API. LandXML 1.2
+requires a date and a time, so the request must then also set `landxml_date`
+(`YYYY-MM-DD`) and `landxml_time` (`HH:MM:SS`). The CLI fills in the current UTC date
+and time if the request sets neither. With `--out-landxml` the XML goes to that file
+only, and `landxml_surface` in the JSON report is `null`.
+
+Pads must fit entirely on the terrain and may share edges. These requests are refused:
+
+- overlapping pad interiors, or a pad outline that covers the same ground twice
+- missing ground under a pad, or a pad only thousandths of a millimetre wide
+- a cut slope and a fill slope that cover the same ground
+- duplicate pad ids and unknown field names
+- a negative `batter_slope_ratio`
+- LandXML without both a date and a time
+- work beyond the shared clipping budget; simplify the pad outlines or crop the
+  terrain around the site
+- a surface with too many long, flat slope faces to check for overlaps. On a terrain
+  grid with 0.5 m spacing, a 100 m by 60 m pad with slopes of 1:3 reaches this limit
+  at a depth of about 8 m if it is turned by 30° against the grid. A pad along the
+  grid can be much deeper. Terrain with a wider spacing or steeper slopes help.
+
 ## From TypeScript
 
 ```ts

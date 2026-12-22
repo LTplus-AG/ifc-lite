@@ -28,7 +28,7 @@ use std::sync::Arc;
 
 /// The flat transport's mesh table.
 ///
-/// `-parquet-v6` (issue #3888; `-parquet-v11` since #5130): the `vertex_start`/`vertex_count` and
+/// `-parquet-v6` (issue #3888; `-parquet-v9` since #5130): the `vertex_start`/`vertex_count` and
 /// `index_start`/`index_count` columns no longer name a block this row OWNS.
 /// Several rows can point at ONE shared block — the rotation-aware shape
 /// sharing `/optimized` has carried since #3575, brought to the flat route —
@@ -43,9 +43,9 @@ use std::sync::Arc;
 ///   `local_frame_enabled` in `rust/geometry/src/router/transforms/mod.rs` is
 ///   opt-in on native via `IFC_LITE_LOCAL_FRAME`, and a deployment that sets
 ///   it has emitted non-zero origins here since #1841. On v6 the column
-///   carries real values wherever a shape is shared, and from v10 / v11 on for
-///   every mesh 1 km or more from the frame origin in either layout, on every
-///   deployment, so reading it is MANDATORY rather than merely recommended.
+///   carries real values wherever a shape is shared, and in either layout for
+///   every mesh 1 km or more from the frame origin, on every deployment, so
+///   reading it is MANDATORY rather than merely recommended.
 /// - `rot0..rot8` are absent on a v5 blob. Absent means identity, which is
 ///   exactly v5's behaviour; a v6 writer always emits them, identity included.
 ///
@@ -152,7 +152,7 @@ impl<'a> MeshRow<'a> {
     ///
     /// Here rather than at the call site so the field order is stated once,
     /// next to the schema whose column order it feeds. On every unshared row,
-    /// which is every row of a `-parquet-v10` payload, the block is `mesh`'s own.
+    /// which is every row of a `-parquet-v8` payload, the block is `mesh`'s own.
     pub fn new(mesh: &'a crate::types::MeshData, placement: RowPlacement) -> Self {
         Self {
             express_id: mesh.express_id,

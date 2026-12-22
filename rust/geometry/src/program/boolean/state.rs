@@ -102,8 +102,10 @@ pub(super) enum Frame {
     /// The base of a batched polygonal chain is meshed.
     AfterBatch { walk: Walk, cutters: Vec<DecodedEntity>, mark: usize },
     Steps(Steps),
-    /// A solid second operand is meshed: read the late unit scale.
-    AfterStep { steps: Steps, operator: BoolOp, host: Mesh },
+    /// A solid second operand is meshed: read the late unit scale. `mark`:
+    /// the failure log before that operand, which a dropped cutter rewinds
+    /// to (#14115).
+    AfterStep { steps: Steps, operator: BoolOp, host: Mesh, mark: usize },
     /// The solid/solid boolean over the meshed host and operand.
     Solid { steps: Steps, plan: SolidBooleanPlan, host: Mesh, second: Value },
     /// A DIFFERENCE by a plane half-space: the clip.

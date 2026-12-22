@@ -135,8 +135,12 @@ pub enum BoolFailureReason {
     /// diagnostics rather than as a silently missing element.
     DifferenceEmptiedHost,
     /// A boolean operand's `IfcRepresentationItem` type has no meshing branch
-    /// in `BooleanClippingProcessor::leaf_operand`, so the operand
-    /// resolved to an EMPTY mesh. Carries the operand's IFC type name.
+    /// in `BooleanClippingProcessor::leaf_operand`, so the operand resolved
+    /// to an EMPTY mesh; or (#14115) an operand inside a SECOND operand
+    /// could not be meshed, so the SecondOperand of the enclosing step the
+    /// continuation picks (never one whose loss could over-cut) resolved to
+    /// an EMPTY mesh. Carries the IFC type name of the operand that did not
+    /// mesh.
     ///
     /// As a FIRST operand this is a real element-geometry loss: the base solid
     /// is empty, the whole boolean result is empty, and the element renders
@@ -259,7 +263,7 @@ impl fmt::Display for BoolFailureReason {
                 "CSG kernel output passed validate_mesh but failed the closure audit; rejected under csg_topology_gate (#3440)",
             ),
             BoolFailureReason::UnsupportedOperand(ty) => {
-                write!(f, "boolean operand type '{ty}' has no processor; operand meshed empty")
+                write!(f, "boolean operand type '{ty}' has no processor or did not mesh; operand meshed empty")
             }
             BoolFailureReason::NonManifoldRejected {
                 over_used,

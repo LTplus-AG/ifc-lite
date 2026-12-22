@@ -105,14 +105,15 @@ impl ProfileProcessor {
         self.active_quality.get()
     }
 
-    /// Charge one nested-curve visit against the entry call's budget.
+    /// Charge nested-curve visits against the entry call's budget: one per
+    /// curve, and a B-spline's sampling work on top.
     ///
     /// `MAX_CURVE_DEPTH` bounds one path; this bounds the whole traversal. An
     /// acyclic composite-curve DAG fans out `2^depth` with nothing cyclic and
     /// nothing failing, so neither a cycle guard nor the `?` propagation in the
     /// segment loops can see it.
-    fn spend_curve_node(&self) -> Result<()> {
-        match self.curve_budget.get().checked_sub(1) {
+    fn spend_curve_nodes(&self, visits: u32) -> Result<()> {
+        match self.curve_budget.get().checked_sub(visits) {
             Some(left) => {
                 self.curve_budget.set(left);
                 Ok(())
@@ -332,14 +333,15 @@ impl ProfileProcessor {
         Ok(result)
     }
 
-    /// Process any supported curve type into 2D points
+    /// Process an area profile's curve into 2D points; it may hold B-spline
+    /// segments (#14115).
     #[inline]
     fn process_curve(
         &self,
         curve: &DecodedEntity,
         decoder: &mut EntityDecoder,
     ) -> Result<Vec<Point2<f64>>> {
-        self.process_curve_with_depth(curve, decoder, 0)
+        self.process_curve_with_depth(curve, decoder, 0, true)
     }
 
     /// Get 3D points from a curve (for swept disk solid, etc.) at the given
@@ -351,8 +353,7 @@ impl ProfileProcessor {
         decoder: &mut EntityDecoder,
         quality: TessellationQuality,
     ) -> Result<Vec<Point3<f64>>> {
-        self.active_quality.set(quality);
-        self.curve_budget.set(MAX_CURVE_NODES);
+        self.set_tessellation_quality(quality);
         self.get_curve_points_with_depth(curve, decoder, 0)
     }
 }

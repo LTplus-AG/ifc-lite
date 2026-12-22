@@ -138,3 +138,31 @@ fn shared_curve_traverses_each_occurrence_with_its_own_sense_13373() {
     assert_eq!(planar, xs.map(|x| Point2::new(x, 2.)));
     assert_eq!(spatial, xs.map(|x| Point3::new(x, 2., 0.)));
 }
+
+/// A B-spline segment charges its sampling work to the traversal budget, and
+/// a profile that runs out is refused on record (#14115).
+#[test]
+fn bspline_sampling_spends_the_traversal_budget_14115() {
+    let content = "\
+        #1=IFCCARTESIANPOINT((1.,2.));\
+        #2=IFCCARTESIANPOINT((1.,1.));\
+        #3=IFCCARTESIANPOINT((2.,1.));\
+        #4=IFCBSPLINECURVEWITHKNOTS(2,(#1,#2,#3),.UNSPECIFIED.,.F.,.F.,(3,3),(0.,1.),.UNSPECIFIED.);\
+        #5=IFCPOLYLINE((#1,#2,#3));";
+    let mut decoder = EntityDecoder::new(content);
+    let processor = ProfileProcessor::new(IfcSchema::new());
+    let mut spent = |id: u32, budget: u32| {
+        let curve = decoder.decode_by_id(id).unwrap();
+        processor.curve_budget.set(budget);
+        processor.process_curve(&curve, &mut decoder).map(|_| budget - processor.curve_budget.get())
+    };
+    let _ = crate::processors::take_curve_capped();
+    assert_eq!(spent(5, 1).unwrap(), 1, "a polyline is one visit");
+    let cost = spent(4, 100).unwrap();
+    assert!(cost > 1, "the sampling must be charged on top of the visit, spent {cost}");
+    assert_eq!(spent(4, cost).unwrap(), cost, "the exact budget is enough");
+    assert!(!crate::processors::take_curve_capped());
+    let err = spent(4, cost - 1).expect_err("one visit short");
+    assert!(err.to_string().contains("Curve traversal exceeded"), "{err}");
+    assert!(crate::processors::take_curve_capped(), "the refusal is reported");
+}

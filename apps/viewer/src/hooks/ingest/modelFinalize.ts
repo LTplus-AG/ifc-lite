@@ -48,6 +48,8 @@ export type FinalizePatch = {
   postAlignmentReframe?: boolean;
   federatedLandXmlStreamingPlan?: FederatedLandXmlStreamingFinalization;
   landXmlAssumptions?: LandXmlGeorefAssumptions;
+  /** Primary loads: runs the registry publication, with whatever the caller publishes in the same store flush around it. */
+  publishWith?: (publish: () => void) => void;
 } & Pick<ModelLoadReportFields, 'loadPath' | 'tessellationTier' | 'skipSmallCuts'>;
 
 export type FinalizeModel = (
@@ -257,22 +259,25 @@ export function createModelFinalizer(ctx: ModelFinalizerContext): FinalizeModel 
       idOffset = registerModelOffset(modelId, maxExpressId);
     }
 
-    trace.span('finalize.publish', () => updateModel(modelId, {
-      ifcDataStore: dataStore,
-      landXmlDocument: patch?.landXmlDocument,
-      sourceSchema: patch?.sourceSchema,
-      geometryResult,
-      schemaVersion,
-      idOffset,
-      maxExpressId,
-      loadState: patch?.loadState ?? 'complete', geometryLoadState: 'complete', // #14111: readiness gates (triangle counts) read this before loadState
-      cacheState: patch?.cacheState ?? 'none',
-      loadError: patch?.loadError ?? null,
-      pointCloudHandleId: patch?.pointCloudHandleId, gaussianSplat: patch?.gaussianSplat,
-      ...(patch?.spatialReference ? { spatialReference: patch.spatialReference } : {}),
-      ...buildModelLoadReportPatch(live.loadDiagnostics, live.format, patch, live.omittedTypeRecords),
-    }));
-    activity.published = true;
-    live.modelCompletion?.settleModel();
+    const publish = () => {
+      trace.span('finalize.publish', () => updateModel(modelId, {
+        ifcDataStore: dataStore,
+        landXmlDocument: patch?.landXmlDocument,
+        sourceSchema: patch?.sourceSchema,
+        geometryResult,
+        schemaVersion,
+        idOffset,
+        maxExpressId,
+        loadState: patch?.loadState ?? 'complete', geometryLoadState: 'complete', // #14111: readiness gates (triangle counts) read this before loadState
+        cacheState: patch?.cacheState ?? 'none',
+        loadError: patch?.loadError ?? null,
+        pointCloudHandleId: patch?.pointCloudHandleId, gaussianSplat: patch?.gaussianSplat,
+        ...(patch?.spatialReference ? { spatialReference: patch.spatialReference } : {}),
+        ...buildModelLoadReportPatch(live.loadDiagnostics, live.format, patch, live.omittedTypeRecords),
+      }));
+      activity.published = true;
+      live.modelCompletion?.settleModel();
+    };
+    if (patch?.publishWith) patch.publishWith(publish); else publish();
   };
 }

@@ -266,6 +266,7 @@ export async function writeOpfsColdSnapshot(params: WriteOpfsColdSnapshotParams)
       fullSourceHash,
       sourceContentKey: contentKey,
       sceneSnapshotKey: captured.key,
+      worldView: false, // refused above otherwise
       gpuBuffer,
       metaBuffer,
       sourceBuffer,

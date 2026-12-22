@@ -220,3 +220,18 @@ for (const failUpload of [false, true]) {
     assert.equal(spans[1]!.attrs?.shards, decodedShards.length);
   });
 }
+
+it('#12980 announces the opaque occurrences still to upload, so the scene can engage its instance pool before the first shard', () => {
+  const { scene, device, pipeline } = appearanceInstanceScene([]);
+  const snapshot: SceneSnapshot = { policy: scene.sceneSnapshotPolicy(), pieceCount: 0, paged: new Uint32Array(), nextSplitId: 0, sharedFrameOrigins: [], activeBuckets: [], batches: [] };
+  const decodedShards = [61, 62, 63].map((id) => decodeInstancedShard(shardBytes(id)));
+  decodedShards[1]!.instances[0]!.color[3] = 0.5; // transparent: drawn flat, never pooled
+  const upcoming: unknown[] = [];
+  const adopted = Object.assign(Object.create(scene) as typeof scene, {
+    adoptSceneSnapshot: () => ({}), abandonSceneSnapshot() {}, commitDirectSnapshot: () => true, removeInstancedTemplatesForModel() {},
+    addInstancedShard: (...args: unknown[]) => { upcoming.push(args[3]); },
+  });
+  const renderer = { getScene: () => adopted, clearCaches() {}, requestRender() {} };
+  assert.ok(commitOpfsSceneSnapshot(renderer, device, pipeline, { snapshot, decodedShards }, 'opfs-upcoming', NOOP_LOAD_TRACE));
+  assert.deepEqual(upcoming, [1, 1, 0]);
+});

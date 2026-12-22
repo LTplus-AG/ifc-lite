@@ -345,6 +345,7 @@ export async function writeOpfsSnapshotEntry(opts: {
   fullSourceHash?: string;
   sourceContentKey?: string;
   sceneSnapshotKey: string;
+  worldView?: false;
   gpuBuffer: ArrayBuffer;
   metaBuffer: ArrayBuffer;
   sourceBuffer: ArrayBuffer;
@@ -367,6 +368,7 @@ export async function writeOpfsSnapshotEntry(opts: {
     fullSourceHash: opts.fullSourceHash,
     sourceContentKey: opts.sourceContentKey,
     sceneSnapshotKey: opts.sceneSnapshotKey,
+    ...(opts.worldView === false ? { worldView: false } : {}),
     totalBytes,
     createdAt: now,
     lastAccessedAt: now,

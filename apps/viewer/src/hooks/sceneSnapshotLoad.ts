@@ -10,7 +10,7 @@
  */
 
 import { BufferReader, readInstancedShards, SectionType, type openGeometryChunksV13 } from '@ifc-lite/cache';
-import { decodeSceneSnapshot, type Renderer, type SceneContents } from '@ifc-lite/renderer/core';
+import { decodeSceneSnapshot, OPAQUE_ALPHA_CUTOFF, type Renderer, type SceneContents } from '@ifc-lite/renderer/core';
 import { decodeInstancedShard, type CoordinateInfo, type DecodedInstancedShard, type MeshData } from '@ifc-lite/geometry';
 import type { LoadTrace } from '@ifc-lite/load-trace';
 import type { StoreApi } from 'zustand';
@@ -117,16 +117,23 @@ const rendererReady = waitRendererReady;
 export function uploadSnapshotShards(scene: Pick<SceneContents, 'addInstancedShard'>, device: GPUDevice, modelId: string, shards: readonly (ArrayBuffer | DecodedInstancedShard)[]): boolean {
   if (shards.length > 0) noteInstancedShardModel(modelId);
   let all = true;
-  for (const data of shards) {
+  const attempt = (step: () => void) => {
     try {
-      const shard = 'templates' in data ? data : decodeInstancedShard(new Uint8Array(data));
-      if (shard) scene.addInstancedShard(device, shard, 0);
-      else all = false;
+      step();
     } catch (err) {
       all = false;
       console.warn('[useIfcCache] snapshot shard upload failed (device lost?), skipping:', err);
     }
-  }
+  };
+  const decoded: DecodedInstancedShard[] = [];
+  for (const data of shards) attempt(() => { decoded.push('templates' in data ? data : decodeInstancedShard(new Uint8Array(data))); });
+  // The whole set is known, so the scene can pick its instancing path before the first upload.
+  const occurrences = decoded.map(({ instances }) => instances.reduce((n, { color }) => n + (color[3] >= OPAQUE_ALPHA_CUTOFF ? 1 : 0), 0));
+  let upcoming = occurrences.reduce((sum, n) => sum + n, 0);
+  decoded.forEach((shard, i) => {
+    upcoming -= occurrences[i];
+    attempt(() => scene.addInstancedShard(device, shard, 0, upcoming));
+  });
   // Partly drawn (or not at all): the scene's set is no longer any backing's, even before commit.
   if (!all) unattestInstancedShards(modelId);
   return all;

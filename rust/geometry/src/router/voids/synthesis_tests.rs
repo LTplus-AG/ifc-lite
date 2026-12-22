@@ -430,9 +430,9 @@ fn remove_internal_membrane_removes_one_triangle_caps() {
 /// both ways at the step, overlapping where the narrow one stands. The wide
 /// cap is not split there, so removing the narrow side alone would open the
 /// cutter: the step is a real face, and both caps stay. This guards the
-/// equal-area rule: the wide cap covers the narrow one, so coverage alone
-/// would remove it. (The centroid footprints never matched here, so the
-/// test passes before the vertex-footprint change too.)
+/// per-region rule: the wide cap covers the narrow one, but part of the wide
+/// cap is uncovered, so their shared region stays; removing covered triangles
+/// one by one would take the narrow cap.
 #[test]
 fn remove_internal_membrane_keeps_the_step_of_a_stepped_cutter() {
     let wide = [(0.0, 0.0), (2.0, 0.0), (2.0, 1.0), (0.0, 1.0)];
@@ -440,6 +440,78 @@ fn remove_internal_membrane_keeps_the_step_of_a_stepped_cutter() {
     cutter.merge(&prism(&SQUARE, 0.0, 1.0, [false, false]));
     let out = GeometryRouter::remove_internal_membrane(&cutter, Vector3::new(0.0, 0.0, 1.0));
     assert_eq!(out.indices, cutter.indices, "no cap at the step is removed");
+}
+
+/// The lower prism twice and one upper prism, glued at z = 0. Every cap repeats
+/// an opposite one, so all are covered and no outline differs, but two caps
+/// face up and one down: removing all three leaves the doubled lower walls
+/// open against single upper ones. Only the equal-area rule sees that. The
+/// second cutter is far out, where rounding could move more area than the caps
+/// have, so its allowance must stay below the half a doubled cap makes.
+#[test]
+fn remove_internal_membrane_keeps_the_seam_of_a_doubled_solid() {
+    let ring: Vec<(f64, f64)> = (0..72)
+        .map(|i| {
+            let a = std::f64::consts::TAU * i as f64 / 72.0;
+            (1000.0 + 0.05 * a.cos(), 1000.0 + 0.05 * a.sin())
+        })
+        .collect();
+    for (footprint, half, seam) in [(&SQUARE[..], 1.0, 6), (&ring[..], 5.0, 210)] {
+        let mut cutter = prism(footprint, -half, 0.0, [false, false]);
+        cutter.merge(&prism(footprint, -half, 0.0, [false, false]));
+        cutter.merge(&prism(footprint, 0.0, half, [false, false]));
+        assert_eq!(
+            caps_at(&cutter, 0.0),
+            seam,
+            "premise: the lower cap twice, the upper once"
+        );
+        let out = GeometryRouter::remove_internal_membrane(&cutter, Vector3::new(0.0, 0.0, 1.0));
+        assert_eq!(
+            out.indices, cutter.indices,
+            "caps that do not pair up are not a membrane"
+        );
+    }
+}
+
+/// Two triangular prisms whose facing caps slope 10 degrees in opposite
+/// directions, crossing at the height of their centroids: on one side of that
+/// line they overlap, on the other they leave a gap. Seen along the axis the
+/// caps repeat each other, with equal areas, one bucket and one outline. Only
+/// the plane check in `CapTri::holds` keeps them.
+#[test]
+fn remove_internal_membrane_keeps_caps_that_cross() {
+    let (footprint, n) = (
+        [(0.0, 0.0), (1.0, 0.0), (0.5, 0.75)],
+        Vector3::new(0.0, 0.0, 1.0),
+    );
+    let mut cutter = Mesh::new();
+    for upper in [false, true] {
+        let base = cutter.vertex_count() as u32;
+        for top in [false, true] {
+            for (x, y) in footprint {
+                let slope = (y - 0.25) * 10.0_f64.to_radians().tan();
+                let z = match (upper, top) {
+                    (false, false) => -1.0,
+                    (false, true) => slope,
+                    (true, false) => -slope,
+                    (true, true) => 1.0,
+                };
+                cutter.add_vertex(Point3::new(x, y, z), n);
+            }
+        }
+        for i in 0..3 {
+            let j = (i + 1) % 3;
+            cutter.add_triangle(base + i, base + j, base + 3 + j);
+            cutter.add_triangle(base + i, base + 3 + j, base + 3 + i);
+        }
+        cutter.add_triangle(base, base + 2, base + 1);
+        cutter.add_triangle(base + 3, base + 4, base + 5);
+    }
+    let out = GeometryRouter::remove_internal_membrane(&cutter, n);
+    assert_eq!(
+        out.indices, cutter.indices,
+        "caps on different planes are not a membrane"
+    );
 }
 
 /// A single sheared solid (a skylight in a pitched roof): a 1.0 x 2.4 m

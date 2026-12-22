@@ -198,3 +198,24 @@ fn notes_count_towards_the_metadata_limit() {
         assert_eq!(least(&noted) - least(&without), text, "{code}");
     }
 }
+
+/// #14048: a page follows the same rules as any other CityJSON.
+#[test]
+fn a_geometry_without_a_lod_in_a_page_is_reported() {
+    let mut input = page(1);
+    let geometries = input["CityObjects"]["part"]["geometry"]
+        .as_array_mut()
+        .unwrap();
+    let mut without = geometries[0].clone();
+    without.as_object_mut().unwrap().remove("lod");
+    geometries.push(without);
+    let model = bag(&input);
+    assert!(!model.complete);
+    let found: Vec<_> = model
+        .diagnostics
+        .iter()
+        .filter(|d| d.code == "missing_lod")
+        .collect();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].object_id.as_deref(), Some("part"));
+}

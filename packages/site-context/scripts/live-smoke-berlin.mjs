@@ -40,6 +40,7 @@ if (isMainThread) {
   if (process.env.BERLIN_WASM_JS && process.env.BERLIN_WASM_BINARY) {
     const wasm = await import(pathToFileURL(resolve(process.env.BERLIN_WASM_JS)));
     await wasm.default({ module_or_path: await readFile(process.env.BERLIN_WASM_BINARY) });
+    await wasm.initExtras?.();
     parser = new wasm.IfcAPI();
   }
   const cache = new Map();

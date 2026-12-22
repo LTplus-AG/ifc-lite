@@ -15,13 +15,16 @@ import { afterEach, before, test } from 'node:test';
 import { act } from 'react';
 import { configureCrsLoaders } from '@ifc-lite/geo';
 import type { CoordinateInfo } from '@ifc-lite/geometry';
+import type { SiteContextIssue } from '@ifc-lite/site-context';
 import { removeFederatedModel } from '@/hooks/ingest/federationRemove';
 import type { FederationAddModelOptions } from '@/hooks/modelLoadOptions';
 import { resolve } from '@/i18n/registry';
-import { clearWorldwideContextPlanCache } from '@/lib/site-context/worldwide-context-plan';
+import { loadWorldwideContext } from '@/lib/site-context/worldwide-context-load';
+import { clearWorldwideContextPlanCache, getWorldwideContextPlanSnapshot } from '@/lib/site-context/worldwide-context-plan';
 import { useViewerStore, type FederatedModel } from '@/store';
 import { ensureMutationAuthoringRuntime } from '@/store/slices/mutationSlice.lazy';
 import { parseIfcBytes } from '@/test/georef-check-fixture';
+import { datumGrid, WESTERTOREN } from '@/test/datum-grid';
 import { deferred, type Deferred } from '@/test/race';
 import { cleanup, click, render, settle, waitFor } from '@/test/render';
 import { arriveInScene, expectSceneMatchesCategories } from '@/test/site-context-scene';
@@ -99,13 +102,19 @@ class Loader {
   /** Every model that got as far as the scene, also those taken out again. */
   readonly arrived: string[] = [];
   finished = 0;
+  /** What every source remarks about its own data. */
+  issues: SiteContextIssue[] = [];
+  /** The credit of every loaded layer, in place of a made-up one. */
+  credit: { datasetId: string; text: string } | null = null;
   private readonly downloads = new Map<Kind, Deferred<void>>();
   private readonly arrivals = new Map<Kind, Deferred<void>>();
-  private readonly failures = new Map<Kind, { how: 'report' | 'throw'; message: string }>();
+  private readonly failures = new Map<Kind, { how: 'report' | 'throw'; message: string; always?: boolean }>();
 
   holdDownload(kind: Kind): Deferred<void> { return this.hold(this.downloads, kind); }
   holdAfterArrival(kind: Kind): Deferred<void> { return this.hold(this.arrivals, kind); }
   fail(kind: Kind, how: 'report' | 'throw', message: string): void { this.failures.set(kind, { how, message }); }
+  /** Every source of this kind fails from now on. */
+  failAlways(kind: Kind, message: string): void { this.failures.set(kind, { how: 'report', message, always: true }); }
 
   readonly addModel = async (file: File, options: FederationAddModelOptions): Promise<string | null> => {
     const source: { provider: string; layer?: Kind } = JSON.parse(await file.text());
@@ -114,13 +123,15 @@ class Loader {
     const id = `${kind}-${this.calls.length}`;
     try {
       await this.next(this.downloads, kind)?.promise;
-      const failure = this.next(this.failures, kind);
+      const failure = this.failures.get(kind);
+      if (!failure?.always) this.failures.delete(kind);
       if (failure?.how === 'throw') throw new Error(failure.message);
       if (failure) {
         options.onError?.(failure.message);
         return null;
       }
-      arriveInScene(id, kind, options.siteContextArrival);
+      arriveInScene(id, kind, options.siteContextArrival, this.issues,
+        [{ ...this.credit ?? { datasetId: source.provider, text: `Loaded from ${source.provider}` }, licence: 'Test', termsUrl: 'https://example.com/', restrictions: [], termsVerifiedOn: null }]);
       this.arrived.push(id);
       await this.next(this.arrivals, kind)?.promise;
       return id;
@@ -147,9 +158,30 @@ class Loader {
 type Key = Parameters<typeof resolve>[0];
 const button = (root: HTMLElement, key: Key) =>
   [...root.querySelectorAll('button')].find(element => element.textContent?.trim() === resolve(key));
+const standIn = (key: Key) => resolve('siteContext.worldwide.fallback').replace('{source}', resolve(key));
+const next = (key: Key) => resolve('siteContext.worldwide.next').replace('{source}', resolve(key));
+/** Chooses how far the surroundings reach, and waits for the plan. */
+async function choose(root: HTMLElement, radius: number): Promise<void> {
+  const option = root.querySelector(`input[type="radio"][value="${radius}"]`);
+  assert.ok(option);
+  click(option);
+  await waitFor(() => canLoad(root), `${radius} m is planned`);
+}
 const canLoad = (root: HTMLElement) => button(root, 'siteContext.section.load')?.disabled === false;
 const says = (root: HTMLElement, key: Key) => (root.textContent ?? '').includes(resolve(key));
 const alerts = (root: HTMLElement) => [...root.querySelectorAll('[role="alert"]')].map(element => element.textContent);
+
+/** Who is credited under Data for a layer. */
+const credited = (root: HTMLElement, kind: Kind) => {
+  const layer = root.querySelectorAll('fieldset > div')[kind === 'terrain' ? 0 : 1];
+  const data = [...layer.querySelectorAll('details')].find(element => element.querySelector('summary')?.textContent === resolve('siteContext.card.attribution'));
+  return [...data?.querySelectorAll('p') ?? []].map(line => line.textContent?.split(' · ')[0]);
+};
+
+/** The issues of each layer that has any, as listed. */
+const issuesListed = (root: HTMLElement) => [...root.querySelectorAll('details')]
+  .filter(element => element.querySelector('summary')?.textContent?.includes(resolve('siteContext.card.issues')))
+  .map(element => [...element.querySelectorAll('p')].map(line => line.textContent));
 
 const state = () => useViewerStore.getState();
 const scene = () => [...state().models.keys()];
@@ -164,9 +196,16 @@ function open(project: FederatedModel): { root: HTMLElement; loader: Loader } {
   return { root, loader };
 }
 
+const sitePlan = (root: HTMLElement) => [...root.querySelectorAll('label')]
+  .find(label => label.textContent?.includes(resolve('siteContext.plan.load')))?.querySelector<HTMLElement>('input, [role="checkbox"]') ?? null;
+
 async function openReady(project: FederatedModel) {
   const panel = open(project);
   await waitFor(() => canLoad(panel.root), 'the panel offers Load');
+  // The site plan runs in a worker, which Node does not have; StreetscapeSources.test.tsx covers its part of the panel.
+  const plan = sitePlan(panel.root);
+  assert.ok(plan);
+  click(plan);
   return panel;
 }
 
@@ -224,7 +263,7 @@ test('the choices survive the panel being mounted again, as it is when a layer a
   cleanup();
   const again = render(<WorldwideContextSection modelId={project.id} addModel={loader.addModel} removeModel={removeFederatedModel} />);
   await waitFor(() => canLoad(again), 'the panel is back');
-  assert.deepEqual([pick(again, '200')?.checked, pick(again, 'planar')?.checked, isOn(terrain(again))], [true, true, false]);
+  assert.deepEqual([pick(again, '200')?.checked, pick(again, 'planar')?.checked, isOn(terrain(again)), isOn(sitePlan(again))], [true, true, false, false]);
   pressLoad(again);
   assert.deepEqual([state().siteContextRequest?.radius, state().siteContextRequest?.categories], [200, ['buildings']]);
   assert.equal(state().siteContextLastChoice, null, 'the Swiss section keeps its own defaults');
@@ -331,10 +370,7 @@ for (const { kind, other, how } of [
     assert.deepEqual(loader.calls.map(call => call.kind), ['terrain', 'buildings']);
     assert.deepEqual(contextKinds(), [other]);
     assert.deepEqual(alerts(root), [resolve('siteContext.worldwide.loadFailed')]);
-    const issues = [...root.querySelectorAll('details')]
-      .find(element => element.querySelector('summary')?.textContent?.includes(resolve('siteContext.card.issues')));
-    assert.ok(issues, 'the panel lists the issue');
-    assert.deepEqual([...issues.querySelectorAll('p')].map(element => element.textContent), [message]);
+    assert.deepEqual(issuesListed(root), [[message]], 'the panel lists the issue');
     expectSceneMatchesCategories();
 
     await loadAll(root);
@@ -342,6 +378,167 @@ for (const { kind, other, how } of [
     assert.deepEqual(alerts(root), [], 'a later success clears the failure');
   });
 }
+
+test('when another source stands in, the panel describes the one that is loaded', async () => {
+  const { root, loader } = await openReady(await projectAt(PARIS));
+  loader.issues = [{ code: 'own', severity: 'info', message: 'Heights are estimated' }];
+  loader.fail('buildings', 'report', 'HTTP 503 from the national service');
+  await loadAll(root);
+
+  assert.deepEqual(loader.calls.map(call => call.kind), ['terrain', 'buildings', 'buildings'], 'the approximate source is asked next');
+  assert.ok(says(root, 'siteContext.source.buildingsWorldwide'));
+  assert.ok(root.textContent?.includes(next('siteContext.source.buildingsMeasured')), 'Load asks the national service again');
+  assert.match(root.textContent ?? '', /Loaded from prepared-footprints[^]*BD TOPO/, 'both are credited');
+  assert.equal(root.textContent?.includes(next('siteContext.source.terrainMeasured')), false);
+  assert.ok(says(root, 'siteContext.source.terrainMeasured'), 'the terrain came from the planned source');
+  assert.ok(says(root, 'siteContext.worldwide.caveat'));
+  assert.ok(says(root, 'siteContext.worldwide.standsIn'));
+  const listed = () => issuesListed(root).at(-1);
+  assert.deepEqual(listed(), ['HTTP 503 from the national service', 'Heights are estimated'], 'the cause comes before the remarks of the source');
+
+  const download = loader.holdDownload('terrain');
+  pressLoad(root);
+  await waitFor(() => Boolean(button(root, 'siteContext.section.cancel')), 'Cancel is offered');
+  click(button(root, 'siteContext.section.cancel')!);
+  await letGo(download, loader, 4);
+  assert.deepEqual(listed(), ['HTTP 503 from the national service', 'Heights are estimated'], 'a cancelled load keeps the cause');
+
+  await loadAll(root);
+  assert.ok(says(root, 'siteContext.source.buildingsMeasured'));
+  assert.equal(root.textContent?.includes(next('siteContext.source.buildingsMeasured')), false);
+  assert.equal(says(root, 'siteContext.worldwide.standsIn'), false, 'a later success clears the notice');
+  assert.equal(says(root, 'siteContext.worldwide.caveat'), false);
+});
+
+test('a measured layer is not replaced by the approximate source while its own service is down', async () => {
+  const { root, loader } = await openReady(await projectAt(PARIS));
+  loader.issues = [{ code: 'own', severity: 'warning', message: 'One building is missing' }];
+  await choose(root, 200);
+  await loadAll(root);
+  // A smaller area lies within the layer in the scene.
+  await choose(root, 100);
+  loader.fail('buildings', 'report', 'HTTP 503 from the national service');
+  await loadAll(root);
+  assert.deepEqual(loader.calls.map(call => call.provider), Array(4).fill('ign-france'), 'the approximate source is not asked');
+  assert.deepEqual(scene().sort(), ['buildings-2', 'project', 'terrain-3']);
+  assert.ok(says(root, 'siteContext.source.buildingsMeasured'));
+  assert.deepEqual(alerts(root), [resolve('siteContext.worldwide.loadFailed')]);
+  assert.deepEqual(issuesListed(root).at(-1), ['HTTP 503 from the national service', 'One building is missing'], 'its known gaps stay listed');
+  expectSceneMatchesCategories();
+
+  // The layer in the scene does not cover a wider area.
+  await choose(root, 300);
+  loader.fail('buildings', 'report', 'HTTP 503 from the national service');
+  await loadAll(root);
+  assert.ok(says(root, 'siteContext.worldwide.standsIn'));
+  assert.equal(root.textContent?.includes(standIn('siteContext.source.buildingsWorldwide')), false, 'the source in the scene is not named a second time');
+  expectSceneMatchesCategories();
+});
+
+test('a measured layer also stays when only an approximate source can be planned', async () => {
+  const { root, loader } = await openReady(await projectAt(PARIS));
+  await loadAll(root);
+  const plan = getWorldwideContextPlanSnapshot('project', 100);
+  const approximate = plan?.layers.find(layer => layer.kind === 'buildings')?.fallback;
+  assert.ok(plan && approximate?.approximatePreview);
+  await act(() => loadWorldwideContext('project', plan, 100, [approximate], 'source-heights', loader.addModel, removeFederatedModel, false));
+  assert.equal(loader.calls.length, 2, 'the approximate source is not asked');
+  assert.deepEqual(scene().sort(), ['buildings-2', 'project', 'terrain-1']);
+  assert.match(issuesListed(root).at(-1)?.[0] ?? '', /detailed layer already loaded stays/);
+});
+
+test('before loading, the panel names the source that may stand in and the datum grid behind the position', async () => {
+  const { root } = await openReady(await projectAt(PARIS));
+  assert.ok(root.textContent?.includes(standIn('siteContext.source.buildingsWorldwide')));
+  assert.ok(root.textContent?.includes(standIn('siteContext.source.terrainWorldwide')));
+  assert.match(root.textContent ?? '', /Overture Maps Foundation/, 'with its credit under Data');
+  assert.doesNotMatch(root.textContent ?? '', /Datum grid/, 'Lambert-93 needs none');
+  await loadAll(root);
+  assert.equal(root.textContent?.includes(standIn('siteContext.source.buildingsWorldwide')), false, 'a detailed layer that is loaded stays');
+  assert.match(root.textContent ?? '', /Loaded from ign-france/);
+  assert.doesNotMatch(root.textContent ?? '', /Overture Maps Foundation|BD TOPO/, 'only the loaded source is credited');
+
+  await choose(root, 300);
+  assert.ok(root.textContent?.includes(standIn('siteContext.source.buildingsWorldwide')), 'it does not cover a wider area');
+  assert.ok(root.textContent?.includes(next('siteContext.source.buildingsMeasured')));
+  assert.match(root.textContent ?? '', /Loaded from ign-france[^]*BD TOPO[^]*Overture Maps Foundation/, 'all three are credited under Data');
+});
+
+test('a layer keeps its credit while it is loaded again, and when that fails', async () => {
+  const { root, loader } = await openReady(await projectAt(PARIS));
+  await loadAll(root);
+  const both = () => assert.deepEqual([credited(root, 'terrain'), credited(root, 'buildings')], [['Loaded from ign-france'], ['Loaded from ign-france']]);
+  both();
+  const download = loader.holdDownload('buildings');
+  loader.fail('buildings', 'report', 'HTTP 503 from the national service');
+  pressLoad(root);
+  await waitFor(() => loader.calls.length === 4, 'the buildings are requested again');
+  both();
+  await letGo(download, loader, 4);
+  await waitFor(() => canLoad(root), 'the load is over');
+  assert.deepEqual(alerts(root), [resolve('siteContext.worldwide.loadFailed')]);
+  both();
+});
+
+test('a loaded credit that carries its date is not repeated for the next load', async () => {
+  const { root, loader } = await openReady(await projectAt(PARIS));
+  const [planned] = credited(root, 'buildings');
+  assert.match(planned ?? '', /BD TOPO/);
+  loader.credit = { datasetId: 'bd-topo-buildings', text: `${planned} (updated 2026-03-02)` };
+  await loadAll(root);
+  await choose(root, 300);
+  assert.ok(root.textContent?.includes(next('siteContext.source.buildingsMeasured')), 'the wider area is planned');
+  const texts = credited(root, 'buildings');
+  assert.equal(texts[0], loader.credit.text);
+  assert.equal(texts.filter(text => text?.includes('BD TOPO')).length, 1);
+  assert.match(texts[1] ?? '', /Overture Maps Foundation/, 'the stand-in is still credited');
+});
+
+test('approximate layers keep their credits when loading them again fails', async () => {
+  const { root, loader } = await openReady(await projectAt(TOKYO));
+  await loadAll(root);
+  loader.fail('terrain', 'report', 'HTTP 503');
+  loader.fail('buildings', 'throw', 'HTTP 503');
+  await loadAll(root);
+  assert.equal(alerts(root).length, 2);
+  assert.deepEqual([credited(root, 'terrain'), credited(root, 'buildings')], [['Loaded from copernicus-pilot'], ['Loaded from prepared-footprints']]);
+});
+
+test('a layer that stands in is credited before the planned source, also when both fail on the next load', async () => {
+  const { root, loader } = await openReady(await projectAt(PARIS));
+  loader.fail('buildings', 'report', 'HTTP 503 from the national service');
+  await loadAll(root);
+  const before = credited(root, 'buildings');
+  assert.equal(before[0], 'Loaded from prepared-footprints');
+  assert.match(before[1] ?? '', /BD TOPO/);
+  loader.failAlways('buildings', 'HTTP 503');
+  await loadAll(root);
+  assert.equal(says(root, 'siteContext.worldwide.loadFailed'), true);
+  assert.deepEqual(credited(root, 'buildings'), before);
+});
+
+test('a detailed layer around one project does not hide what may stand in for another', async () => {
+  const { root, loader } = await openReady(await projectAt(PARIS));
+  await loadAll(root);
+  const other = await projectAt({ ...PARIS, east: PARIS.east + 2_000 }, 'other');
+  act(() => useViewerStore.setState(({ models }) => ({ models: new Map([...models, ['other', other]]) })));
+  cleanup();
+  const second = render(<WorldwideContextSection modelId="other" addModel={loader.addModel} removeModel={removeFederatedModel} />);
+  await waitFor(() => canLoad(second), 'the other project is planned');
+  assert.ok(second.textContent?.includes(next('siteContext.source.buildingsMeasured')));
+  loader.failAlways('buildings', 'HTTP 503');
+  await loadAll(second);
+  assert.equal(credited(second, 'buildings')[0], 'Loaded from ign-france', 'it is still in the scene');
+  assert.ok(second.textContent?.includes(standIn('siteContext.source.buildingsWorldwide')));
+});
+
+test('the panel credits the datum grid that places a Dutch project', async t => {
+  const loaders = configureCrsLoaders({ gridFile: async () => datumGrid(WESTERTOREN) });
+  t.after(() => { configureCrsLoaders(loaders); });
+  const [east, north] = WESTERTOREN.projected;
+  const { root } = await openReady(await projectAt({ crs: WESTERTOREN.crs, east, north, height: 2, verticalDatum: 'NAP' }));
+  assert.match(root.textContent ?? '', /Datum grid nl_nsgi_rdtrans2018\.tif[^·]*NSGI/);
+});
 
 test('a long list of issues is cut after ten, and says how many are left', async () => {
   const { root } = await openReady(await projectAt(TOKYO));
@@ -405,6 +602,7 @@ test('approximate layers carry their caveat before anything is loaded', async ()
   assert.ok(says(root, 'siteContext.worldwide.caveat'));
   assert.ok(says(root, 'siteContext.source.terrainWorldwide'));
   assert.ok(says(root, 'siteContext.source.buildingsWorldwide'));
+  assert.match(root.textContent ?? '', /© Mapterhorn/, 'the browser asks its tiles');
   assert.equal(loader.calls.length, 0);
 });
 

@@ -60,7 +60,7 @@ function startRun(options: Partial<SiteContextArrival> = {}, kind: 'terrain' | '
     categories: [kind], imagery: false, startedAt: 0,
   }, run);
   return {
-    run, anchorModelId: 'project', wholeCategory: true, worldwideAnchor: { modelId: 'project', declaration: 'position 1' },
+    run, anchorModelId: 'project', wholeCategory: true, worldwideAnchor: { modelId: 'project', declaration: 'position 1', radius: 100, approximate: true },
     isCurrent: () => useViewerStore.getState().siteContextAbort === run && !run.signal.aborted,
     ...options,
   };
@@ -139,7 +139,7 @@ test('the project position is on the record in the same step that registers the 
   await load('city', 'same-crs', startRun());
   stop();
   assert.ok(seen.length > 0);
-  assert.deepEqual(seen[0], { modelId: 'project', declaration: 'position 1' });
+  assert.deepEqual(seen[0], { modelId: 'project', declaration: 'position 1', radius: 100, approximate: true });
   assert.deepEqual(new Set(seen).size, 1, 'and no later step changes it');
 });
 

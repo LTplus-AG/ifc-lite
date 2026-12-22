@@ -146,8 +146,20 @@ The customisation system itself does not make network calls. The default local-f
    - France: IGN Géoplateforme (`data.geopf.fr`)
    - Berlin: the state's geodata service (`gdi.berlin.de`)
    - Helsinki: City of Helsinki (`kartta.hel.fi`)
+   - England: Environment Agency terrain on Source Cooperative (`data.source.coop`)
 
    These requests go out only when you choose **Load site context** or open a context source file. A panel request names a box around the site, or the map tiles and file ranges that cover it. The box depends only on the radius and on the grid cell the site lies in. The cell is at least 100 m wide and the same for every source and radius, so the requests do not carry the building's exact position, not even together. No model file, property value or GlobalId is sent. The `privacy.third-party` feature turns this off as well. A deployment can replace the two worldwide sources with its own service (`VITE_ELEVATION_SERVICE_URL`, `VITE_FOOTPRINT_SERVICE_URL`).
+
+   **Load site plan** in the same panel, on by default, asks these services for streets, water, bridges, trees, vegetation and, in the Netherlands and Helsinki, building outlines. The panel names them under the checkbox before you load:
+
+   - every site: OpenFreeMap (`tiles.openfreemap.org`), which serves OpenStreetMap data, for whatever the services below leave out
+   - Netherlands: Kadaster BAG and BGT via PDOK (`api.pdok.nl`)
+   - France: IGN Géoplateforme (`data.geopf.fr`), and for sites in and right beside Paris the city's tree inventory (`opendata.paris.fr`)
+   - Berlin: the state's geodata service (`gdi.berlin.de`)
+   - Helsinki: City of Helsinki (`kartta.hel.fi`)
+   - Vienna: Stadt Wien (`data.wien.gv.at`)
+
+   Sites within a few kilometres of the Dutch or French border may also ask the neighbour's service. The boxes follow the same rule: they depend only on the grid cell the site lies in, and a service that is asked for more than one layer always gets boxes around the same cell.
 
 6. **IFCRender in the Render panel.** Preparing a shot and importing a result happen locally. Copy actions place the selected image or brief on your system clipboard. Pasting into the import area uses only the image you paste. **Open Gemini** opens a link without attaching anything. **Share images and brief** opens your device’s share sheet with the numbered images and prompt. Choose a destination only if you have permission to share those inputs. The viewer cannot control which apps appear or retrieve results from Gemini.
 

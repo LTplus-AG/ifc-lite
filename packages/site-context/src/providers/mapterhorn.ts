@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { resolveTransformOperation, type CrsEngine } from '@ifc-lite/geo';
+import type { SiteContextAttribution } from '../attribution.js';
 import { contextSnapshotFromCityModel, type CityModelData } from '../city-model.js';
 import { elevationTargetFrame } from '../elevation-snapshot.js';
 import type { ContextSnapshot } from '../snapshot-types.js';
@@ -20,6 +21,12 @@ const MAX_TILES = 9;
 const MAX_SAMPLES = 65_536;
 const HALF_WORLD = 20_037_508.342789244;
 const ZERO_METRES = 32_768;
+
+export const MAPTERHORN_CREDIT: SiteContextAttribution = {
+  datasetId: 'mapterhorn-terrain',
+  text: '© Mapterhorn; produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved; national sources as listed',
+  licence: 'Open data, per source', termsUrl: 'https://mapterhorn.com/attribution', restrictions: [], termsVerifiedOn: '2026-12-19',
+};
 
 type Bounds = readonly [number, number, number, number];
 /** RGBA bytes of one lossless tile; the host supplies the image decoder. */
@@ -253,8 +260,7 @@ export async function prepareTerrainTileSnapshot(options: TerrainTileOptions): P
     outputFrame: { crs: target, verticalCrs: 'EPSG:3855' },
     originalFrame: { crs: 'EPSG:3857', verticalCrs: null, horizontalUnitToMetres: 1, verticalUnitToMetres: 1, axes: ['east', 'north', 'up'] },
     operation: { kind: 'converted', description: `${operation.operation.description}; ${zoom === GLOBAL_ZOOM ? 'source EGM2008 heights unchanged' : 'national heights taken as EGM2008 without a geoid correction'}.`, accuracyMetres: null },
-    attribution: [{ datasetId: 'mapterhorn-terrain', text: '© Mapterhorn; produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved; national sources as listed',
-      licence: 'Open data, per source', termsUrl: 'https://mapterhorn.com/attribution', restrictions: [], termsVerifiedOn: '2026-12-19' }],
+    attribution: [MAPTERHORN_CREDIT],
     provenance: { decoderVersion: options.decoderVersion, zoom, sampleSpacingMetres: spacing, transport: { ...usage }, requestedBounds: [...bounds] },
   });
   const layer = snapshot.layers[0];

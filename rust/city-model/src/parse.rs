@@ -77,6 +77,9 @@ fn chosen_lod(geometries: &[Value], options: &ParseOptions) -> Option<String> {
 /// Input admission is all-or-error for resource budgets. Unsupported geometry
 /// and refused surfaces produce explicit diagnostics and `complete = false`.
 /// No CRS or vertical datum is inferred: metadata is retained verbatim.
+///
+/// Every problem is listed, unlike in CityGML: callers look up in the list which
+/// objects have a refused surface.
 pub fn parse_cityjson(bytes: &[u8], options: &ParseOptions) -> Result<CityModel, CityError> {
     parse(bytes, options, false)
 }
@@ -201,12 +204,15 @@ fn parse(bytes: &[u8], options: &ParseOptions, is_3dbag: bool) -> Result<CityMod
         let mut origin = None;
         if let Some(geometries) = geometries {
             let selected = chosen_lod(geometries, options);
-            let mut found = false;
+            let (mut found, mut without) = (false, 0);
             for (index, geometry) in geometries.iter().enumerate() {
-                if lod(&geometry["lod"]) != selected {
+                let own = lod(&geometry["lod"]);
+                // A GeometryInstance has no LoD to compare. It is refused below.
+                if own != selected && geometry["type"] != "GeometryInstance" {
+                    without += usize::from(own.is_none());
                     continue;
                 }
-                found = true;
+                found |= own == selected;
                 process_geometry(
                     geometry,
                     index,
@@ -219,13 +225,8 @@ fn parse(bytes: &[u8], options: &ParseOptions, is_3dbag: bool) -> Result<CityMod
                     &mut out,
                 )?;
             }
-            if !found && !geometries.is_empty() {
-                budget.diagnose(
-                    &mut out,
-                    Some(id),
-                    "missing_lod",
-                    format!("Requested LoD {:?} is unavailable", selected),
-                )?;
+            if let Some(message) = missing_lod(&selected, found || geometries.is_empty(), without) {
+                budget.diagnose(&mut out, Some(id), "missing_lod", message)?;
             }
         }
         feature.origin = origin.unwrap_or([0.0; 3]);
@@ -235,6 +236,20 @@ fn parse(bytes: &[u8], options: &ParseOptions, is_3dbag: bool) -> Result<CityMod
         bag::suppress_parent_footprints(objects, &mut budget, &mut out)?;
     }
     Ok(out)
+}
+
+/// What an object lacks at the selected LoD, in one message. `without` counts its
+/// geometries left out because they have no LoD, which `preferred_lod` cannot ask for.
+fn missing_lod(selected: &Option<String>, found: bool, without: usize) -> Option<String> {
+    let left_out = format!("Geometries without a LoD left out: {without}");
+    match (found, without) {
+        (true, 0) => None,
+        (true, _) => Some(left_out),
+        (false, 0) => Some(format!("Requested LoD {selected:?} is unavailable")),
+        (false, _) => Some(format!(
+            "Requested LoD {selected:?} is unavailable. {left_out}"
+        )),
+    }
 }
 
 #[allow(clippy::too_many_arguments)]

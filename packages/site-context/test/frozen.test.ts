@@ -54,6 +54,13 @@ describe('#13091 frozen rendered context package', () => {
     expect(replay.sources[0].rights.analysis).toBe('unknown');
     expect(replay.layers[0].complete).toBe(false);
   });
+  it('freezes a snapshot with almost 16 MiB of JSON', async () => {
+    const original = sample(); const [layer] = original.layers; const [feature] = layer.features;
+    layer.features = Array.from({ length: 17 }, (_, i) => ({ ...feature, id: `building:${i}`, name: 'x'.repeat(480_000), mesh: null }));
+    const bytes = await context.encodeContextSnapshotGlb(original);
+    const manifest = await context.freezeContextSnapshot(bytes);
+    expect((await context.verifyFrozenContextSnapshot(bytes, JSON.stringify(manifest))).layers[0].features).toHaveLength(17);
+  }, 60_000);
   it('rejects byte tampering before accepting geometry or metadata', async () => {
     const bytes = await context.encodeContextSnapshotGlb(sample()); const manifest = await context.freezeContextSnapshot(bytes);
     const changed = bytes.slice();changed[changed.length-1]^=1;

@@ -28,6 +28,8 @@ import { useViewerStore } from '@/store';
 import { configuredContextServices, contextServiceCapabilities, footprintGroundPolicy } from './context-services';
 import { registerSiteContextCleanup } from './session-cleanup';
 import type { TerrainGroundGrid } from '@/hooks/ingest/regionalContextClient';
+import type { StreetscapeArea } from './streetscape-plan';
+import { planStreetscapeQueries, streetscapeArea, type StreetscapeQueries } from './streetscape-queries';
 import { extractTerrainGroundGrid } from './terrain-ground-grid';
 import { geographicBox, projectedBox, requestCell, type RequestBox } from './request-boxes';
 import { captureSiteContextAnchorInputs, modelPlacement } from './site-context-anchor';
@@ -43,6 +45,9 @@ export interface WorldwideContextPlanResult {
   layers: WorldwideLayer[];
   /** Kinds whose detailed source could not be placed; the planned layer, if any, is the approximate one. */
   unavailable: WorldwideLayer['kind'][];
+  streetscape: StreetscapeQueries;
+  /** Where the street plan asks for what its own services leave out. */
+  streetscapeFallback: StreetscapeArea;
 }
 
 type Dataset = ContextPlan['layers'][number]['patches'][number]['choices'][number];
@@ -51,12 +56,14 @@ export interface WorldwideLayer {
   dataset: Dataset;
   bounds: WorldwideContextPlanResult['bounds'];
   approximatePreview?: boolean;
+  fallback?: WorldwideLayer;
 }
 
 const AREA_ADAPTERS: Readonly<Record<string, { provider: string; maxWidth: number }>> = {
   'berlin-lod2': { provider: 'berlin-lod2', maxWidth: 1000 },
   'berlin-dgm1': { provider: 'berlin-dgm1', maxWidth: 1000 },
   'helsinki-v1': { provider: 'helsinki', maxWidth: 1000 },
+  'ea-dtm-cog-v1': { provider: 'england-cog', maxWidth: 1000 },
   'ign-france-v1': { provider: 'ign-france', maxWidth: 2000 },
   [THREE_D_BAG_AREA_ADAPTER_ID]: { provider: '3dbag-area', maxWidth: 2000 },
 };
@@ -81,10 +88,23 @@ export function buildWorldwideLayerFile(
 }
 
 const DEFAULT_ADAPTERS = [...Object.keys(AREA_ADAPTERS), GLOBAL_ELEVATION_ADAPTER_ID, FOOTPRINT_PREVIEW_ADAPTER_ID];
-const DEFAULT_CAPABILITIES = ['cityjson-2.0', '3dbag-rd-area', 'citygml-1.0', 'height-grid'];
+const DEFAULT_CAPABILITIES = ['cityjson-2.0', '3dbag-rd-area', 'citygml-1.0', 'height-grid', 'ea-dtm-cog-v1'];
 
 /** Worldwide sources whose heights and outlines are approximate, whoever serves them. */
 const isApproximate = (dataset: Dataset) => dataset.adapterId === GLOBAL_ELEVATION_ADAPTER_ID || dataset.adapterId === FOOTPRINT_PREVIEW_ADAPTER_ID;
+
+/** Convert centre (lon, lat) + metric radius into a finite geographic bounding box. */
+export function boundsAroundWgs84(lon: number, lat: number, radiusMetres: number): [number, number, number, number] {
+  const clampedLat = Math.max(-79.9, Math.min(83.9, lat));
+  const dLat = radiusMetres / 111_320;
+  const cos = Math.max(0.05, Math.cos((clampedLat * Math.PI) / 180));
+  const dLon = Math.min(0.12, radiusMetres / (111_320 * cos));
+  const south = Math.max(-80, clampedLat - dLat);
+  const north = Math.min(84, clampedLat + dLat);
+  const west = Math.max(-180, lon - dLon);
+  const east = Math.min(180, lon + dLon);
+  return [west, south, east, north];
+}
 
 /** Resolve WGS84 site coordinates and run declarative worldwide provider planning. */
 export async function resolveWorldwideContextPlan(
@@ -148,14 +168,17 @@ export async function resolveWorldwideContextPlan(
     if (kind !== 'terrain' && kind !== 'buildings') continue;
     // Measured sources first; the approximate worldwide ones stand in where none can be used.
     const choices = [...patches[0]?.choices ?? []].sort((a, b) => Number(isApproximate(a)) - Number(isApproximate(b)));
+    let preferred: WorldwideLayer | undefined;
     for (const dataset of choices) {
       if (!patches.every(patch => patch.choices.some(choice =>
         choice.providerId === dataset.providerId && choice.datasetId === dataset.datasetId))) continue;
       try {
         const extent = await layerBounds(dataset, cell, geoBounds, radiusMetres);
         if (!extent) continue;
-        layers.push({ kind, dataset, bounds: extent, ...(isApproximate(dataset) ? { approximatePreview: true } : {}) });
-        break;
+        const candidate: WorldwideLayer = { kind, dataset, bounds: extent, ...(isApproximate(dataset) ? { approximatePreview: true } : {}) };
+        if (preferred) { preferred.fallback = candidate; break; }
+        preferred = candidate;
+        layers.push(preferred);
       } catch (error) {
         console.warn('[site-context] Could not plan the provider extent:', error);
         unreachable.add(kind);
@@ -163,9 +186,14 @@ export async function resolveWorldwideContextPlan(
       }
     }
   }
+  const streetscape = await planStreetscapeQueries({
+    radius: radiusMetres, cell, project: (target, radius) => projectedBox(cell, radius, target),
+  });
+  if (cache && streetscape.unplaced.length) cache.expires = 0;
   const unavailable = [...unreachable].filter(kind => layers.every(layer => layer.kind !== kind || layer.approximatePreview));
   return captureSiteContextAnchorInputs(modelId).placement === inputs.placement
-    ? { lon, lat, crs, projectedCenter: [projected[0], projected[1]], verticalCrs, bounds: geoBounds, placementKey: inputs.placement, layers, unavailable }
+    ? { lon, lat, crs, projectedCenter: [projected[0], projected[1]], verticalCrs, bounds: geoBounds, placementKey: inputs.placement, layers, unavailable,
+        streetscape, streetscapeFallback: streetscapeArea(cell, radiusMetres, 'osm') }
     : null;
 }
 

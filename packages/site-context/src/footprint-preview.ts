@@ -20,7 +20,7 @@ import { array, object, string, finite, jsonObject, requireCondition as check } 
 function admit(value: unknown): CityModelData {
   const model = object(value, 'footprint intermediate');
   const features = array(model.features, 'features', 50_000);
-  jsonObject(value, 'footprint intermediate', { remaining: 64 * 1024 * 1024 });
+  jsonObject(value, 'footprint intermediate', { remaining: 64 * 1024 * 1024, of: 'footprint intermediate' });
   const metadata = object(model.metadata, 'metadata');
   check(metadata.artifact_kind === 'context-footprint-intermediate-v1'
     && metadata.horizontal_crs === 'OGC:CRS84' && metadata.height_reference === 'unknown'

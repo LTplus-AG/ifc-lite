@@ -9,10 +9,19 @@ export const WESTERTOREN = { crs: 'EPSG:28992', projected: [120_700.723, 487_525
 /** From Ordnance Survey's published test points for OSTN15. */
 export const LONDON = { crs: 'EPSG:27700', projected: [530_624.974, 178_388.464], wgs84: [-0.1199255718, 51.48936564611], shift: [1.8492128, -5.6939498] } as const;
 
-/** A datum grid from 10° W to 10° E and 40° to 60° N with one shift everywhere, as cdn.proj.org would serve it. */
-export function constantDatumGrid([latitude, longitude]: readonly [number, number]): ArrayBuffer {
-  const pixels = Array.from({ length: 4 }, () => [latitude, longitude]).flat();
+const [WEST, NORTH, STEP] = [-12, 60, 20];
+
+/**
+ * A datum grid from 12° W to 8° E and 40° to 60° N, as cdn.proj.org would serve it. It is exact at the
+ * surveyed point and changes by half an arc-second per degree both ways, so that a grid read upside
+ * down or mirrored puts the point tens of metres off.
+ */
+export function datumGrid({ wgs84: [lon, lat], shift: [latitude, longitude] }: typeof WESTERTOREN | typeof LONDON): ArrayBuffer {
+  const pixels = [NORTH, NORTH - STEP].flatMap(row => [WEST, WEST + STEP].flatMap(column => {
+    const change = (row - (lat - latitude / 3600) + column - (lon - longitude / 3600)) / 2;
+    return [latitude + change, longitude + change];
+  }));
   return writeArrayBuffer(new Float32Array(pixels), {
-    width: 2, height: 2, SamplesPerPixel: [2], ModelPixelScale: [20, 20, 0], ModelTiepoint: [0, 0, 0, -10, 60, 0], GeographicTypeGeoKey: 4326,
+    width: 2, height: 2, SamplesPerPixel: [2], ModelPixelScale: [STEP, STEP, 0], ModelTiepoint: [0, 0, 0, WEST, NORTH, 0], GeographicTypeGeoKey: 4326,
   }) as ArrayBuffer;
 }

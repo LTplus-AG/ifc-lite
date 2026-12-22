@@ -4,7 +4,7 @@
 
 /**
  * The official area sources behind the worldwide panel, one layer per request: IGN (France),
- * Berlin buildings and ground, and Helsinki ground. Only the network is replaced; the source
+ * Berlin buildings and ground, Helsinki ground and England ground. Only the network is replaced; the source
  * readers and the WASM decoder are the real ones, and the French and Finnish answers are
  * recorded ones.
  */
@@ -318,6 +318,33 @@ test('a Helsinki area without a single height is refused by name', async t => {
   assert.equal(freed.callCount(), 0);
 });
 
+// ---- England ---------------------------------------------------------------
+
+test('England ground is drawn from the published grid, up to the tile that is missing', async t => {
+  const tile = recorded('england-dtm-tile.tif');
+  t.mock.method(globalThis, 'fetch', async (input: string | URL, init?: RequestInit) => {
+    if (!String(input).endsWith('/TQ38sw_DTM_1m.tif')) return new Response(null, { status: 404 });
+    if (init?.method === 'HEAD') return new Response(null, { headers: { etag: '"tile"', 'content-length': String(tile.length) } });
+    const range = /^bytes=(\d+)-(\d+)$/.exec(new Headers(init?.headers).get('range') ?? '');
+    assert.ok(range);
+    const body = tile.slice(Number(range[1]), Number(range[2]) + 1);
+    return new Response(body, { status: 206, headers: {
+      etag: '"tile"', 'content-length': String(body.length), 'content-range': `bytes ${range[1]}-${range[2]}/${tile.length}`,
+    } });
+  });
+  const snapshot = await decodeRegionalArea({ provider: 'england-cog', layer: 'terrain', bounds: [534_960, 182_400, 535_040, 182_480] });
+
+  assert.deepEqual([snapshot.frame.crs, snapshot.frame.verticalCrs], ['EPSG:27700', 'EPSG:5701']);
+  const [layer] = snapshot.layers;
+  const points = drawnPoints(layer);
+  assert.deepEqual([range(points, 0), range(points, 1)], [[534_959.5, 534_999.5], [182_399.5, 182_480.5]]);
+  // Row 2519 and column 4959 of the tile: 215 rows and 95 columns into its block.
+  assert.ok(rounded(points).includes(`534959.50,182480.50,${(215 * 0.5 + 95 * 0.25).toFixed(2)}`));
+  assert.equal(layer.complete, false);
+  assert.ok(layer.issues.some(issue => issue.message === 'TQ38se_DTM_1m: HTTP 404'));
+  await assertEncodes(snapshot);
+});
+
 // ---- A service that does not answer ----------------------------------------
 
 /** Areas no other test loads: IGN keeps complete answers for the session. */
@@ -328,6 +355,7 @@ const UNREACHABLE: Record<RegionalAreaProvider, Array<Omit<RegionalAreaRequest, 
   ],
   'berlin-lod2': [{ layer: 'buildings', bounds: BERLIN, says: /Berlin LoD2 catalogue unavailable: .*503/ }],
   'berlin-dgm1': [{ layer: 'terrain', bounds: BERLIN, says: /Berlin DGM fallback unavailable: .*503/ }],
+  'england-cog': [{ layer: 'terrain', bounds: [530_900, 179_900, 531_100, 180_100], says: /503/ }],
   helsinki: [{ layer: 'terrain', bounds: HELSINKI, says: /Helsinki elevation unavailable: source-unavailable/ }],
 };
 

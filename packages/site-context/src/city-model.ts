@@ -14,7 +14,8 @@ export interface CityModelData {
   version: string;
   metadata: { [key: string]: JsonValue };
   complete: boolean;
-  diagnostics: Array<{ code: string; object_id: string | null; message: string }>;
+  /** For CityGML at most 1,000 per file. A last entry `diagnostics_not_listed` then has the number of the others in `count`. */
+  diagnostics: Array<{ code: string; object_id: string | null; message: string; count?: number }>;
   features: Array<{
     id: string; object_type: string; parents: string[]; children: string[];
     attributes: JsonValue; origin: [number, number, number];
@@ -88,14 +89,19 @@ const DECODER_NOTES: Record<string, (count: number) => string> = {
   parent_footprint_suppressed: count => `${count} ground outlines were left out because the building has detailed surfaces.`,
 };
 
-function decoderIssues(diagnostics: CityModelData['diagnostics']): SiteContextIssue[] {
+/** One issue per remark that needs a look, then one per kind of routine note, then the number of remarks left out. */
+export function decoderIssues(diagnostics: CityModelData['diagnostics'], limit = Infinity): SiteContextIssue[] {
   const issues: SiteContextIssue[] = [];
   const notes = new Map<string, number>();
-  for (const { code, object_id: id, message } of diagnostics) {
-    if (Object.hasOwn(DECODER_NOTES, code)) notes.set(code, (notes.get(code) ?? 0) + 1);
+  let unlisted = 0;
+  for (const { code, object_id: id, message, count } of diagnostics) {
+    if (code === 'diagnostics_not_listed') unlisted += count ?? 1;
+    else if (Object.hasOwn(DECODER_NOTES, code)) notes.set(code, (notes.get(code) ?? 0) + 1);
+    else if (issues.length >= limit) unlisted++;
     else issues.push({ code, severity: 'warning', message: `${id ? `${id}: ` : ''}${message}` });
   }
   for (const [code, count] of notes) issues.push({ code, severity: 'info', message: DECODER_NOTES[code](count), count });
+  if (unlisted) issues.push({ code: 'diagnostics_not_listed', severity: 'warning', message: `${unlisted} further decoder remarks are not listed.`, count: unlisted });
   return issues;
 }
 

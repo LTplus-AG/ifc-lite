@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from 'vitest';
 import * as siteContext from '../src/index.js';
 import type { ThreeDBagAreaOptions } from '../src/index.js';
 
-const { fetchThreeDBagArea } = siteContext;
+const { fetchThreeDBagArea, readDutchBagFootprints } = siteContext;
 const bounds: ThreeDBagAreaOptions['bounds'] = [120600, 487100, 120800, 487300];
 const item = 'https://api.3dbag.nl/collections/pand/items';
 const first = 'NL.IMBAG.Pand.0363100012168595';
@@ -225,5 +225,76 @@ describe('3DBAG area query', () => {
     expect(result.source.provenance).toMatchObject({ pages: 3, uniqueParents: 149, uniqueParts: 151, reportedMatches: [296] });
     expect(result.coverage.status).toBe('partial');
     expect(new Set(result.pages.map(bytes => JSON.stringify(JSON.parse(new TextDecoder().decode(bytes)).transform))).size).toBe(3);
+  });
+});
+
+describe('PDOK BAG footprints', () => {
+  const ring = [[120600, 487100], [120610, 487100], [120610, 487110], [120600, 487100]];
+  function item(id: string, status = 'Pand in gebruik') {
+    return { type: 'Feature', properties: { identificatie: id, status }, geometry: { type: 'Polygon', coordinates: [ring] } };
+  }
+  function response(features: ReturnType<typeof item>[], next?: URL, crs = '<http://www.opengis.net/def/crs/EPSG/0/28992>', numberMatched?: number) {
+    return Response.json({ type: 'FeatureCollection', numberMatched, numberReturned: features.length, features, links: next ? [{ rel: 'next', href: next.href }] : [] },
+      { headers: { 'Content-Crs': crs } });
+  }
+
+  it('follows the pages and leaves out demolished buildings', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>().mockImplementationOnce(async input => {
+      const next = new URL(String(input));
+      next.searchParams.set('cursor', 'next');
+      return response([item(first.slice(-16)), item(second.slice(-16), 'Pand gesloopt')], next, undefined, 3);
+    }).mockImplementationOnce(async () => response([item('0363100012168596')]));
+    const result = await readDutchBagFootprints({ bounds, fetch });
+    const inUse = { status: 'Pand in gebruik', polygons: [[ring]], elevation: null };
+    expect(result.footprints).toEqual([first, 'NL.IMBAG.Pand.0363100012168596'].map(parentId => ({ parentId, ...inUse })));
+    expect(result.coverage.status).toBe('complete');
+    expect(result.receipt).toMatchObject({ excluded: 1, pages: 2 });
+    expect(fetch.mock.calls[0][1]).toMatchObject({ cache: 'default', redirect: 'error' });
+  });
+
+  it('keeps buildings out of use, under conversion or with an unused demolition permit', async () => {
+    const statuses = ['Pand buiten gebruik', 'Verbouwing pand', 'Sloopvergunning verleend', 'Pand gesloopt', 'Bouwvergunning verleend'];
+    const { footprints, receipt } = await readDutchBagFootprints({ bounds,
+      fetch: async () => response(statuses.map((status, i) => item(String(363100012168595 + i).padStart(16, '0'), status))) });
+    expect(footprints.map(footprint => footprint.status)).toEqual(statuses.slice(0, 3));
+    expect(receipt.excluded).toBe(2);
+  });
+
+  it('keeps truncated BAG pages drawable without claiming the full extent (#13876)', async () => {
+    const fetch = async () => response([item(first.slice(-16))], undefined, undefined, 2);
+    const result = await readDutchBagFootprints({ bounds, fetch });
+    expect(result.footprints).toHaveLength(1);
+    expect(result.coverage).toMatchObject({ status: 'partial', receivedExtent: null });
+    expect(result.coverage.reasons.join(' ')).toMatch(/2 matches.*1 distinct/);
+  });
+
+  it('retains a drawable supplement on a widened cursor and refuses an undeclared CRS', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>(async input => {
+      const next = new URL(String(input));
+      next.searchParams.set('cursor', 'next');
+      next.searchParams.set('bbox', '0,0,1,1');
+      return response([item(first.slice(-16))], next);
+    });
+    const result = await readDutchBagFootprints({ bounds, fetch });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(result.coverage.status).toBe('partial');
+    expect(result.footprints).toHaveLength(1);
+    const refused = await readDutchBagFootprints({ bounds, fetch: async () => response([item(first.slice(-16))], undefined, '') });
+    expect(refused.footprints).toHaveLength(0);
+    expect(refused.coverage.status).toBe('unknown');
+  });
+
+  it('rejects the exact abort reason without returning an earlier footprint page', async () => {
+    const controller = new AbortController();
+    const reason = new Error('building selection changed');
+    let requests = 0;
+    const fetch: typeof globalThis.fetch = async input => {
+      if (++requests === 2) controller.abort(reason);
+      const next = new URL(String(input));
+      next.searchParams.set('cursor', 'next');
+      return response([item(first.slice(-16))], next);
+    };
+    await expect(readDutchBagFootprints({ bounds, signal: controller.signal, fetch })).rejects.toBe(reason);
+    expect(requests).toBe(2);
   });
 });

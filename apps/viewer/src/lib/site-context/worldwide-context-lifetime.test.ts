@@ -38,7 +38,8 @@ test('an edit of only the georeference removes the surroundings of a model with 
   assert.ok(declaration);
   const run = new AbortController();
   arriveInScene('surroundings', 'buildings', {
-    run, anchorModelId: 'project', isCurrent: () => true, wholeCategory: true, worldwideAnchor: { modelId: 'project', declaration },
+    run, anchorModelId: 'project', isCurrent: () => true, wholeCategory: true,
+    worldwideAnchor: { modelId: 'project', declaration, radius: 100, approximate: false },
   });
   watchWorldwideContextPlacement();
 

@@ -4,9 +4,12 @@ Owned CityJSON 1.1/2.0 parsing and tessellation shared by native and wasm caller
 `parse_cityjson(bytes, &ParseOptions::default())` returns serializable `CityModel`.
 
 Each source CityObject survives with its exact ID, type, parents, children and
-attributes. Highest numeric LoD is selected per object; `preferred_lod` selects an
-exact alternative. MultiSurface, CompositeSurface, Solid, MultiSolid and
-CompositeSolid boundaries use the IFC geometry crate's production polygon
+attributes. Its other members, such as `address` and `geographicalExtent`, are not
+read, and `complete` says nothing about them. Highest numeric LoD is selected per
+object; `preferred_lod` selects an exact alternative. A geometry without a LoD is
+used only if no geometry of the object has one and none is preferred; otherwise it
+is left out, and one `missing_lod` diagnostic per object gives their number.
+MultiSurface, CompositeSurface, Solid, MultiSolid and CompositeSolid boundaries use the IFC geometry crate's production polygon
 triangulator with holes, dominant-plane projection and independent area coverage
 validation. Solid shells are rendered as authored surfaces; this is not a solid
 validity or watertightness certification.
@@ -128,6 +131,17 @@ generic attribute that repeats another property's name, `sourceId` or `sourceNod
 is stored as `generic:<name>`;
 object hierarchy and polygon/source identities remain available.
 
+Each source attribute is a record with its `value`. If a name repeats, the record
+holds the last value, and its `earlierValues` lists the records before it in
+document order. A `genericAttributeSet` is a record with `type`, its members in
+`attributes` and no `value`; sets can hold sets. Generic attributes without a name or
+a value are left out with an `attribute_refused` diagnostic that gives their number,
+including the members of a set without a name.
+
+Structured properties, such as addresses and external references, and the attributes
+of boundary surfaces, doors, windows, rooms and installations are not read. They have
+no diagnostic, and `complete` says nothing about them.
+
 Metadata includes `format: "CityGML"`, raw `referenceSystem`, `axisLabels`,
 `uomLabels` and all explicit coordinate declarations with source XML node indices.
 Dimensions inherit through ancestors, with a CityModel envelope fallback; without
@@ -141,7 +155,12 @@ DTDs, custom entities, remote XLink fetching and duplicate gml:id are refused.
 This is a building-focused subset, not general CityGML conformance. Non-building
 city objects (including relief TINs), ADE, appearance, OrientableSurface, implicit
 geometry, curved geometry, unsupported GML elements and unsupported reference
-targets produce explicit incomplete diagnostics. LinearRing references and old
+targets produce explicit incomplete diagnostics. Unsupported city objects in
+`cityObjectMember`, `gml:featureMember` and `gml:featureMembers` are counted per
+type, one diagnostic each, listed before unresolved members. A member that links to
+a building of the same file is resolved. At most 1,000 problems are listed; a last
+`diagnostics_not_listed` diagnostic gives the number of any others, in its message
+and in JSON also as `count`. LinearRing references and old
 `gml:coordinates` representations are refused. Solid validity and watertightness
 are not certified. A configurable XML node limit supplements byte, depth, event,
 reference, source-vertex, polygon, metadata and output budgets.
@@ -166,8 +185,9 @@ before serde allocation and calls that same primitive. `HeightGrid` contains
 and raw `metadata`. Metadata is retained verbatim; the caller supplies its source,
 CRS, vertical datum and operation provenance. There is no vertical conversion.
 
-A fixed cell diagonal generates only triangles whose three source samples are
-valid. No-data samples are never interpolated, inserted in the output or bridged
+Every cell is split along the same diagonal, except where one end of it has no
+data: the other diagonal then draws the three samples that are left. Only triangles
+whose three source samples are valid are generated. No-data samples are never interpolated, inserted in the output or bridged
 by filling. Missing samples produce an explicit diagnostic and `complete=false`.
 All-missing grids produce an explicit empty mesh. Coordinate positions determine
 positive-Z winding for either raster row/column sign, but the whole grid must turn

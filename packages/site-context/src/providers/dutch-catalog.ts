@@ -3,6 +3,10 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { ContextBounds, ContextDatasetDescriptor } from '../catalog/types.js';
+import { BGT_CREDIT } from './bgt.js';
+
+/** RD New (EPSG:28992) metres. */
+export type DutchContextBounds = readonly [west: number, south: number, east: number, north: number];
 
 const BGT_ENDPOINT = 'https://api.pdok.nl/kadaster/bgt/ogc/v1';
 
@@ -25,8 +29,7 @@ export const DUTCH_TREES_DATASET: ContextDatasetDescriptor = {
   coverage: { bounds: DUTCH_BANDS, confidence: 'hint' },
   status: 'supported', health: 'unknown', requiredCapabilities: ['bgt-context'],
   frame: { crs: 'EPSG:28992', verticalCrs: null, horizontalUnitToMetres: 1, verticalUnitToMetres: null, axes: null },
-  attribution: [{ datasetId: 'bgt-vegetatieobject_punt', text: 'Kadaster (LV-BGT), via PDOK', licence: 'CC0-1.0',
-    termsUrl: `${BGT_ENDPOINT}?f=html`, restrictions: [], termsVerifiedOn: '2026-12-16' }],
+  attribution: [{ ...BGT_CREDIT, datasetId: 'bgt-vegetatieobject_punt' }],
   policyId: 'pdok-bgt-cc0', rights: { display: 'allow', analysis: 'allow', export: 'allow', offline: 'allow', cache: 'allow' },
   endpoint: { urls: [`${BGT_ENDPOINT}/collections/vegetatieobject_punt`], hosts: ['api.pdok.nl'], credentialScope: null },
   quality: { geometry: '2D tree points; display symbols with unspecified heights', placement: 'declared', acquiredOn: null },

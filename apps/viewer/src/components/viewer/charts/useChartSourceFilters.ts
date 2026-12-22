@@ -19,6 +19,7 @@
  */
 import { useEffect, useMemo, useState } from 'react';
 import type { ChartSourceFilter, ChartSpec } from '@ifc-lite/charts';
+import type { Lens } from '@ifc-lite/lens';
 import { useViewerStore } from '@/store';
 import { toGlobalIdFromModels } from '@/store/globalId';
 import { evaluatorModelsFromState, definedModelTagIdsOf } from '@/lib/model-tags/evaluator-models';
@@ -33,6 +34,7 @@ export type ChartSourceFilterState = ChartFilterResolution;
 export type ChartSourceFilters = ReadonlyMap<string, ChartSourceFilterState>;
 
 const EMPTY: ChartSourceFilters = new Map();
+const NO_LENSES: readonly Lens[] = [];
 
 export function useChartSourceFilters(charts: readonly ChartSpec[]): ChartSourceFilters {
   const models = useViewerStore((s) => s.models);
@@ -53,11 +55,15 @@ export function useChartSourceFilters(charts: readonly ChartSpec[]): ChartSource
     return byKey;
   }, [charts]);
   const selectors = useMemo(() => [...filters.keys()], [filters]);
+  // A grouping rule matches through a saved Lens; only then does a Lens edit rescan.
+  const readsGroupings = useMemo(() => [...filters.values()].some((filter) =>
+    filter.groups?.some((group) => group.rules.some((rule) => rule.kind === 'customGrouping'))), [filters]);
+  const savedLenses = useViewerStore((s) => (readsGroupings ? s.savedLenses : NO_LENSES));
 
   // A result belongs to the exact inputs that produced it. A replacement
   // model or changed filter must show "resolving" on its first commit.
-  const request = useMemo(() => ({ id: Symbol(), selectors, filters, models, modelTags, modelTagAssignments, mutationVersion, schemaVersion }),
-    [selectors, filters, models, modelTags, modelTagAssignments, mutationVersion, schemaVersion]);
+  const request = useMemo(() => ({ id: Symbol(), selectors, filters, models, modelTags, modelTagAssignments, savedLenses, mutationVersion, schemaVersion }),
+    [selectors, filters, models, modelTags, modelTagAssignments, savedLenses, mutationVersion, schemaVersion]);
   const [resolved, setResolved] = useState<{ requestId: symbol; filters: ChartSourceFilters }>();
 
   const resolvingForSelectors = useMemo(() => {
@@ -71,7 +77,7 @@ export function useChartSourceFilters(charts: readonly ChartSpec[]): ChartSource
     if (selectors.length === 0) return;
 
     const live = useViewerStore.getState();
-    const evaluatorModels = evaluatorModelsFromState({ ...request, mutationViews: live.mutationViews, savedLenses: live.savedLenses });
+    const evaluatorModels = evaluatorModelsFromState({ ...request, mutationViews: live.mutationViews });
     const definedModelTagIds = definedModelTagIdsOf(request);
     // The evaluator's default cap (5,000) exists to bound an UNBOUNDED search;
     // a chart filter has a known, finite universe — every expressId the

@@ -24,8 +24,8 @@ export function useSemanticPilot(execute: ValidationExecutor = validateInWorker)
   const { document, results, graph, revisions, profile, setDocument, setGraph, setResults, setFindings, setRevisions } = session;
   const [busy, setBusy] = useState(false); const [error, setError] = useState(''); const [diagnostic, setDiagnostic] = useState('');
   const current = useRef<AbortController | null>(null); const { loadFile } = useIfcLoader();
-  useEffect(() => () => current.current?.abort(), []);
-  useEffect(() => { current.current?.abort(); }, [profile]);
+  // Unmounting or switching profile aborts the running request.
+  useEffect(() => () => current.current?.abort(), [profile]);
   async function run(action: (signal: AbortSignal) => Promise<void>) {
     current.current?.abort(); const controller = new AbortController(); current.current = controller;
     setBusy(true); setError(''); setDiagnostic('');

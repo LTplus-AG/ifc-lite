@@ -46,7 +46,8 @@ interface E2EWindow {
   __ifc_lite_render_frame__?: () => { timestamp: number; batchesDrawn: number; instancedDrawn: number } | undefined;
   __ifc_lite_compact_stats__?: () => { pages: number; decoded: { meshes: number } } | null;
   __ifc_lite_render_stats__?: () => { gpu: { meshes: number } };
-  __e2e_finalize_hold__?: { held(): number; release(): void };
+  __e2e_finalize_hold__?: { held(): number; release(): number };
+  __e2e_pick_finalize__?: () => string;
 }
 
 async function openAndWaitComplete(page: Page, filePath: string, { hideSymbolic = false } = {}): Promise<void> {
@@ -117,30 +118,52 @@ async function holdFinalize(page: Page): Promise<void> {
     Object.assign(globalThis, { setTimeout: holdingSet, clearTimeout: holdingClear });
     (globalThis as unknown as E2EWindow).__e2e_finalize_hold__ = {
       held: () => held.size,
-      release: () => { released = true; const runs = [...held.values()]; held.clear(); for (const run of runs) run(); },
+      release: () => { released = true; const runs = [...held.values()]; held.clear(); for (const run of runs) run(); return runs.length; },
     };
   });
 }
 
 /**
  * Click after the last upload and let the finalize run while that pick is still in flight: its mesh copies are in the
- * scene, and they must not cost the load its saved scene (#14580). A finished pick would already have freed most of them,
- * so the finalize starts in the very step that sees them. The pick itself is void once the finalize fits the camera.
+ * scene, and they must not cost the load its saved scene (#14580). A finished pick frees most of them, so the page itself
+ * releases the finalize, armed before the click: the pick makes its copies before it reads its result back with
+ * `mapAsync`, and cannot go on until that is done. The scene holds no copies before the click, so a read-back that finds
+ * some has found this click's. The pick itself is void once the finalize fits the camera.
  */
 async function finalizeDuringPick(page: Page): Promise<void> {
   await expect.poll(() => page.evaluate(() => (globalThis as unknown as E2EWindow).__e2e_finalize_hold__!.held()),
     { timeout: LOAD_TIMEOUT_MS, message: '#14580 the finalize waits for the click' }).toBe(1);
   const box = await page.locator('canvas[data-viewport="main"]').boundingBox();
   if (!box) throw new Error('Render canvas missing');
-  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
-  await page.waitForFunction(() => {
+  const bytesBefore = await page.evaluate(() => {
     const g = globalThis as unknown as E2EWindow;
-    const copyBytes = g.__ifc_lite_render_stats__!().gpu.meshes;
-    if (copyBytes === 0) return false;
-    console.log(`[e2e] finalize released with ${copyBytes} bytes of pick copies`);
-    g.__e2e_finalize_hold__!.release();
-    return true;
-  }, null, { timeout: 30_000 });
+    const copyBytes = () => g.__ifc_lite_render_stats__!().gpu.meshes;
+    const nativeMapAsync = GPUBuffer.prototype.mapAsync;
+    let emptyReadBacks = 0;
+    let found = 0;
+    let released = false;
+    GPUBuffer.prototype.mapAsync = function (this: GPUBuffer, ...args: Parameters<GPUBuffer['mapAsync']>) {
+      const result = nativeMapAsync.apply(this, args);
+      found = copyBytes();
+      if (found === 0) emptyReadBacks++;
+      else {
+        GPUBuffer.prototype.mapAsync = nativeMapAsync;
+        queueMicrotask(() => { // after the pick's own step, before its result can arrive
+          console.log(`[e2e] finalize released with ${found} bytes of pick copies`);
+          released = g.__e2e_finalize_hold__!.release() === 1;
+        });
+      }
+      return result;
+    };
+    g.__e2e_pick_finalize__ = () => released ? 'finalize released during the pick'
+      : found > 0 ? `finalize never released, although the pick made ${found} bytes of copies`
+        : `the pick made no copies (${emptyReadBacks} GPU read-backs since the click was armed)`;
+    return copyBytes();
+  });
+  expect(bytesBefore, '#14580 no mesh copies before the click').toBe(0);
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await expect.poll(() => page.evaluate(() => (globalThis as unknown as E2EWindow).__e2e_pick_finalize__!()),
+    { timeout: 30_000, message: '#14580 the click lets the finalize run' }).toBe('finalize released during the pick');
 }
 
 /**

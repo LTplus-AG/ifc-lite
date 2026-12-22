@@ -23,6 +23,7 @@ import { createDefinitionChecker } from '@/lib/param-definition/check-client';
 import { DEFINITION_BYTE_LIMIT, exceedsDefinitionLimit, type DefinitionMessage } from '@/lib/param-definition/check';
 import { isDefinitionDirty, markDefinitionSaved, openDefinition, requestDefinition, setDefinitionText, useDefinitionSession } from '@/lib/param-definition/session';
 import { CodeEditor } from '../CodeEditor';
+import { CodePanelBar } from '../code-panel-bar';
 import { definitionLanguage } from './definition-language';
 import { DefinitionMessages, messageText } from './DefinitionMessages';
 import { EmbeddedDefinitionsMenu } from './EmbeddedDefinitionsMenu';
@@ -96,20 +97,20 @@ export function DefinitionPanel() {
         if (file) void openFile(file);
       }} />
       {name !== null && (
-        <div className="flex shrink-0 flex-wrap items-center gap-2 border-b px-2 py-1.5">
+        <CodePanelBar>
           {openButton}
           {modelMenu}
           <Button size="sm" variant="outline" onClick={save}>{t('paramDefinition.save')}</Button>
-          <span className="min-w-0 truncate text-xs font-medium">{name}</span>
+          <span className="min-w-0 max-w-60 truncate text-xs font-medium" title={name}>{name}</span>
           {dirty && <span className="text-xs text-muted-foreground">{t('paramDefinition.unsaved')}</span>}
-        </div>
+        </CodePanelBar>
       )}
-      {refusal && <p role="alert" className="shrink-0 border-b px-2 py-1 text-xs font-medium">{refusal}</p>}
+      {refusal && <CodePanelBar><p role="alert" className="order-last basis-full py-1 text-xs font-medium">{refusal}</p></CodePanelBar>}
       {name === null
         ? <EmptyState className="min-h-0 flex-1" icon={<Braces />} title={t('paramDefinition.empty.title')}
             description={t('paramDefinition.empty.description')} action={<>{openButton}{modelMenu}</>} />
         : <>
-            <div className="min-h-0 flex-1 overflow-hidden">
+            <div className="min-h-34 flex-1 overflow-hidden">
               <DefinitionEditor key={openId} onSave={save} onView={(next) => { view.current = next; }} />
             </div>
             <DefinitionMessages onSelect={goTo} />

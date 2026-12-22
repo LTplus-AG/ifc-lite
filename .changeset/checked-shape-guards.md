@@ -7,4 +7,4 @@
 '@ifc-lite/semantic': patch
 ---
 
-Replace double type casts with type guards that run the existing checks. No behaviour change.
+Remove double type casts, most of them in favour of the checks that already run. No behaviour change.

@@ -22,6 +22,17 @@ describe('idRowLookup', () => {
     }
   });
 
+  it('stays cheap on ids chosen to hash to one slot', () => {
+    // 0x0e8b2f51 undoes the hash multiplier: all 4,096 ids start at slot 0.
+    const ids = Uint32Array.from({ length: 4_096 }, (_, i) => Math.imul(0x0e8b2f51, (i >> 7) * 2 ** 20 + (i & 127)));
+    ids[4_095] = ids[0]; // a repeat, placed after the Map took over
+    let reads = 0;
+    const counted = new Proxy(ids, { get: (target, key) => (reads++, Reflect.get(target, key)) });
+    const rowOf = idRowLookup(counted, ids.length);
+    expect(reads).toBeLessThan(ids.length * 100);
+    expect([rowOf(ids[0]), rowOf(ids[1]), rowOf(ids[4_094]), rowOf(5)]).toEqual([4_095, 1, 4_094, -1]);
+  });
+
   it('reads only the first `count` ids', () => {
     const rowOf = idRowLookup(Uint32Array.from([7, 3, 9]), 2);
     expect([rowOf(7), rowOf(3), rowOf(9)]).toEqual([0, 1, -1]);

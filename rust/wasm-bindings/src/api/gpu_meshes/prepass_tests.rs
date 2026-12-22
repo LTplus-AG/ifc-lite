@@ -253,7 +253,7 @@ fn every_pipeline_picks_the_frame_from_one_sample_window() {
     // GRID_OFFSET_M east of the anchor, not 100 km west of it.
     let axes = crate::api::grid_lines::extract_grid_axes(&content, None);
     assert_eq!(axes.len(), 1, "expected one grid axis");
-    let x = axes[0].start[0];
+    let x = axes[0].points[0][0];
     assert!(
         (x - GRID_OFFSET_M as f32).abs() < 1e-3,
         "grid axis x must be {GRID_OFFSET_M} in the mesh frame, got {x}",
@@ -341,11 +341,11 @@ fn explicit_overlay_frame_wins_when_partial_head_and_full_source_diverge() {
     assert_eq!(standalone.len(), 1);
     assert_eq!(explicit.len(), 1);
     assert!(
-        (standalone[0].start[0] - explicit[0].start[0]).abs() > 90_000.0,
+        (standalone[0].points[0][0] - explicit[0].points[0][0]).abs() > 90_000.0,
         "premise: the full-source overlay detector must pick the tail frame"
     );
     assert!(
-        (explicit[0].start[0] - GRID_OFFSET_M as f32).abs() < 1e-3,
+        (explicit[0].points[0][0] - GRID_OFFSET_M as f32).abs() < 1e-3,
         "the selected streaming frame must place the grid in the subsequent mesh frame"
     );
 }

@@ -10,6 +10,16 @@
 
 use super::*;
 
+impl GridAxis3D {
+    fn start(&self) -> [f32; 3] {
+        self.points[0]
+    }
+
+    fn end(&self) -> [f32; 3] {
+        self.points[self.points.len() - 1]
+    }
+}
+
 // Minimal IFC4 grid: one IfcGrid (placement at origin) with a single
 // IfcGridAxis "A" whose AxisCurve is a 2-point IfcPolyline
 // (0,0)->(10,0), metres.
@@ -41,16 +51,20 @@ fn extracts_local_grid_axis() {
     let a = &axes[0];
     assert_eq!(a.tag, "A", "axis tag preserved");
     // Start (0,0,0) → renderer (0,0,-0).
-    assert!(a.start[0].abs() < 1e-4, "start x≈0, got {}", a.start[0]);
-    assert!(a.start[1].abs() < 1e-4, "start y≈0, got {}", a.start[1]);
-    assert!(a.start[2].abs() < 1e-4, "start z≈0, got {}", a.start[2]);
+    assert!(a.start()[0].abs() < 1e-4, "start x≈0, got {}", a.start()[0]);
+    assert!(a.start()[1].abs() < 1e-4, "start y≈0, got {}", a.start()[1]);
+    assert!(a.start()[2].abs() < 1e-4, "start z≈0, got {}", a.start()[2]);
     // End (10,0,0) IFC → renderer Y-up (10, 0, -0).
     assert!(
-        (a.end[0] - 10.0).abs() < 1e-3,
+        (a.end()[0] - 10.0).abs() < 1e-3,
         "end renderer-x ≈10, got {}",
-        a.end[0]
+        a.end()[0]
     );
-    assert!(a.end[1].abs() < 1e-3, "end elevation ≈0, got {}", a.end[1]);
+    assert!(
+        a.end()[1].abs() < 1e-3,
+        "end elevation ≈0, got {}",
+        a.end()[1]
+    );
 }
 
 #[test]
@@ -62,20 +76,16 @@ fn explicit_model_rtc_overrides_standalone_grid_detection() {
         }),
     );
     assert_eq!(axes.len(), 1);
-    assert!((axes[0].start[0] + 5.0).abs() < 1e-4);
-    assert!((axes[0].end[0] - 5.0).abs() < 1e-4);
+    assert!((axes[0].start()[0] + 5.0).abs() < 1e-4);
+    assert!((axes[0].end()[0] - 5.0).abs() < 1e-4);
 }
 
 #[test]
 fn flat_line_list_is_even_xyz_triples() {
-    // Mirror the flat line-list `parseGridLines` builds, without invoking
-    // the wasm method (js_sys types don't link on the native test target).
+    // The flat line-list `parseGridLines` returns, without the wasm method
+    // (js_sys types don't link on the native test target).
     let axes = extract_grid_axes(LOCAL_GRID, None);
-    let mut verts: Vec<f32> = Vec::new();
-    for a in &axes {
-        verts.extend_from_slice(&a.start);
-        verts.extend_from_slice(&a.end);
-    }
+    let verts = line_vertices(&axes);
     assert!(!verts.is_empty(), "grid must emit line vertices");
     assert_eq!(verts.len() % 3, 0, "vertices must be xyz triples");
     assert_eq!((verts.len() / 3) % 2, 0, "line-list = even vertex count");
@@ -132,7 +142,7 @@ END-ISO-10303-21;
     let a = &axes[0];
     // The grid origin maps to ~origin after RTC (within a few metres of the
     // wall sample used to detect the offset).
-    for c in a.start.iter().chain(a.end.iter()) {
+    for c in a.start().iter().chain(a.end().iter()) {
         assert!(
             c.abs() < 1000.0,
             "render-frame coord must be near origin after RTC, got {c}"
@@ -141,7 +151,7 @@ END-ISO-10303-21;
 
     let raw = extract_grid_axes(content, Some(MeshFrame::RawIfc));
     assert!(
-        raw[0].start[0] > 1_000_000.0,
+        raw[0].start()[0] > 1_000_000.0,
         "an explicit known-false frame must not fall back to standalone RTC detection",
     );
 }
@@ -204,7 +214,7 @@ END-ISO-10303-21;
 fn millimetre_axis_endpoint_is_scaled_and_yup_swapped() {
     let axes = extract_grid_axes(&millimetre_grid("", "#5"), None);
     assert_eq!(axes.len(), 1, "expected one grid axis");
-    let end = axes[0].end;
+    let end = axes[0].end();
     assert!(
         (end[0] - 10.0).abs() < 1e-3,
         "renderer x = ifc x in metres (10), got {}",
@@ -221,7 +231,7 @@ fn millimetre_axis_endpoint_is_scaled_and_yup_swapped() {
         end[2]
     );
     // The start is the polyline's origin, which no scale or swap can move.
-    assert_eq!(axes[0].start, [0.0, 0.0, -0.0]);
+    assert_eq!(axes[0].start(), [0.0, 0.0, -0.0]);
 }
 
 /// The same axis under a grid placement translated by `(5, 6, 7)` m. The
@@ -243,8 +253,8 @@ fn millimetre_axis_endpoint_composes_with_a_translated_placement() {
     );
     let axes = extract_grid_axes(&content, None);
     assert_eq!(axes.len(), 1, "expected one grid axis");
-    let start = axes[0].start;
-    let end = axes[0].end;
+    let start = axes[0].start();
+    let end = axes[0].end();
     // Local origin lands on the placement itself: IFC (5,6,7) -> (5, 7, -6).
     assert!((start[0] - 5.0).abs() < 1e-3, "start renderer x = 5, got {}", start[0]);
     assert!((start[1] - 7.0).abs() < 1e-3, "start renderer y = 7, got {}", start[1]);
@@ -355,7 +365,7 @@ fn overlays_are_rebased_by_the_bounds_fallback_frame_the_meshes_use() {
 
     let axes = extract_grid_axes(content, None);
     assert_eq!(axes.len(), 1, "expected one grid axis");
-    assert_in_mesh_frame("grid axis start", axes[0].start[0]);
+    assert_in_mesh_frame("grid axis start", axes[0].start()[0]);
 
     let alignment =
         crate::api::alignment_lines::extract_alignment_line_vertices(content, None);
@@ -378,7 +388,7 @@ fn issue_7779_grid_endpoint_admission_uses_canonical_points() {
         let content = LOCAL_GRID.replace("#11=IFCCARTESIANPOINT((10.,0.));", record);
         let axes = extract_grid_axes(&content, frame);
         assert_eq!(axes.len(), 1);
-        assert_eq!(axes[0].end, [10., elevation, 0.]);
+        assert_eq!(axes[0].end(), [10., elevation, 0.]);
     }
     for record in [
         "#11=IFCCARTESIANPOINT((10.,0.,'bad'));",
@@ -412,7 +422,7 @@ fn issue_7779_grid_bad_placement_skips_only_its_grid() {
         let axes = extract_grid_axes(&content, frame);
         assert_eq!(axes.len(), 1, "{placement}");
         assert_eq!(axes[0].grid_id, 21);
-        assert_eq!(axes[0].end, [10., 0., 0.]);
+        assert_eq!(axes[0].end(), [10., 0., 0.]);
     }
 }
 
@@ -422,7 +432,10 @@ fn issue_7779_grid_bad_placement_skips_only_its_grid() {
 fn issue_14108_indexed_polycurve_axes_resolve_like_polyline_axes() {
     let content = include_str!("../../../processing/tests/fixtures/issue_14108_indexed_grid.ifc");
     let axes = extract_grid_axes(content, Some(MeshFrame::RawIfc));
-    let got: Vec<_> = axes.iter().map(|a| (a.tag.as_str(), a.start, a.end)).collect();
+    let got: Vec<_> = axes
+        .iter()
+        .map(|a| (a.tag.as_str(), a.start(), a.end()))
+        .collect();
     let expected = [
         ("A", [1., 3., -2.], [1., 3., -12.]),
         ("B", [-4., 3., -2.], [-4., 3., -12.]),
@@ -432,7 +445,7 @@ fn issue_14108_indexed_polycurve_axes_resolve_like_polyline_axes() {
     assert_eq!(got, expected);
 }
 
-// #14108: this API shares the bounded endpoint reader, so the cap holds here too.
+// #14108: this API shares the bounded curve reader, so the cap holds here too.
 #[test]
 fn issue_14108_an_axis_curve_past_the_point_cap_is_refused() {
     let content = include_str!("../../../processing/tests/fixtures/issue_14108_indexed_grid.ifc");
@@ -440,4 +453,47 @@ fn issue_14108_an_axis_curve_past_the_point_cap_is_refused() {
     let count = |content: &str| extract_grid_axes(content, Some(MeshFrame::RawIfc)).len();
     assert_eq!(count(&list(4096)), 4);
     assert_eq!(count(&list(4097)), 3);
+}
+
+// #14579: an arc axis reached the 3D overlay as its chord, one segment. The
+// line list and the per-axis points both follow the curve now, in mesh frame.
+#[test]
+fn issue_14579_an_arc_axis_follows_its_curve() {
+    let content = include_str!("../../../processing/tests/fixtures/issue_14108_indexed_grid.ifc")
+        .replace(
+            "((0.,0.),(10000.,0.))",
+            "((0.,0.),(5000.,5000.),(10000.,0.))",
+        )
+        .replace(
+            "INDEXEDPOLYCURVE(#50,$",
+            "INDEXEDPOLYCURVE(#50,(IFCARCINDEX((1,2,3)))",
+        );
+    let axes = extract_grid_axes(&content, Some(MeshFrame::RawIfc));
+    assert_eq!(axes.len(), 4);
+    let arc = &axes[0].points;
+    assert!(
+        arc.len() > 8,
+        "a half circle needs more than {} points",
+        arc.len()
+    );
+    // Grid-local (5, 0) is world (1, 7), render (1, 3, -7).
+    for p in arc {
+        let radius = (p[0] - 1.).hypot(p[2] + 7.);
+        assert!(
+            (radius - 5.).abs() < 1e-3 && (p[1] - 3.).abs() < 1e-5,
+            "{p:?} is off the arc"
+        );
+    }
+    let vertices = line_vertices(&axes);
+    assert_eq!(
+        vertices.len(),
+        6 * (arc.len() - 1 + 3),
+        "three straight axes and the arc"
+    );
+    assert_eq!(
+        vertices[3..6],
+        arc[1],
+        "each segment ends where the next one starts"
+    );
+    assert_eq!(vertices[6..9], arc[1]);
 }

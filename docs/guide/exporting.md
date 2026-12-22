@@ -1172,7 +1172,8 @@ class, which is written as its base: `IfcWallStandardCase` as `IfcWall`.
   representation: `Clearance.service` is a clearance, and a `Void` is reported.
 
 The promise rejects when the file has no `IfcProject`, when IFC does not allow the
-nesting of its spatial nodes, and when a spatial node is mirrored or scaled.
+nesting of its spatial nodes, when a spatial node is mirrored or scaled, and when two
+nodes have one GlobalId: a path that is a GlobalId is kept, and can be that of a UUID path.
 
 Properties, catalogue entries, ports, materials, classifications, colours,
 georeferencing and openings are not written yet, and are reported. Unlike

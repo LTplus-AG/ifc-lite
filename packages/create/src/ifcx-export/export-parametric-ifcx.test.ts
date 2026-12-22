@@ -289,20 +289,28 @@ describe('exportParametricIfcx: types and structure', () => {
     ['a building without a storey', { B: 'b' }, [node('b', 'IfcBuilding', { children: { V: 'v' } }), node('v', 'IfcValve')], 1, [null]],
     ['a building with storeys', { B: 'b' }, [
       node('b', 'IfcBuilding', { children: { V: 'v', Two: 's2', One: 's1' } }), node('s1', 'IfcBuildingStorey'), node('s2', 'IfcBuildingStorey'), node('v', 'IfcValve'),
-    ], 2, ['One']],
+    ], 2, ['Two']],
+    ['an element beside two buildings', { V: 'v', B: 'b', A: 'a' }, [
+      node('a', 'IfcBuilding', { children: { One: 's1' } }), node('b', 'IfcBuilding', { children: { Two: 's2' } }),
+      node('s1', 'IfcBuildingStorey'), node('s2', 'IfcBuildingStorey'), node('v', 'IfcValve'),
+    ], 2, ['Two'], 2],
+    ['an element beside a building that is made and one of the file', { V: 'v', S: 's', T: 't' }, [
+      node('t', 'IfcSite', { children: { B: 'b' } }), node('b', 'IfcBuilding', { children: { Two: 's2' } }), node('s2', 'IfcBuildingStorey'),
+      node('s', 'IfcSite', { children: { One: 's1' } }), node('s1', 'IfcBuildingStorey'), node('v', 'IfcValve'),
+    ], 2, ['One'], 2, 2],
     ['an element beside a building', { V: 'v', B: 'b' }, [
       node('b', 'IfcBuilding', { children: { One: 's1' } }), node('s1', 'IfcBuildingStorey'), node('v', 'IfcValve'),
     ], 1, ['One']],
     ['a storey and an element in a site', { S: 's' }, [
       node('s', 'IfcSite', { children: { V: 'v', One: 's1' } }), node('s1', 'IfcBuildingStorey'), node('v', 'IfcValve'),
     ], 1, ['One']],
-  ])('finds or makes a storey with %s', async (_, children, nodes, storeys, storeyNames) => {
+  ])('finds or makes a storey with %s', async (_, children, nodes, storeys, storeyNames, buildings = 1, sites = 1) => {
     const file = await readBack((await exportParametricIfcx([model([node(PROJECT, 'IfcProject', { children }), ...nodes])], { schema: 'IFC4' })).content);
-    expect(['IfcProject', 'IfcSite', 'IfcBuilding', 'IfcBuildingStorey'].map(type => file.of(type).length)).toEqual([1, 1, 1, storeys]);
+    expect(['IfcProject', 'IfcSite', 'IfcBuilding', 'IfcBuildingStorey'].map(type => file.of(type).length)).toEqual([1, sites, buildings, storeys]);
     expect(file.of('IfcRelContainedInSpatialStructure').map(({ attributes }) => file.get(attributes[5]).attributes[2])).toEqual(storeyNames);
     // Every level but the project is a part of exactly one other.
     const parts = file.of('IfcRelAggregates').flatMap(({ attributes }) => attributes[5] as number[]);
-    expect(parts).toHaveLength(2 + storeys);
+    expect(parts).toHaveLength(sites + buildings + storeys);
     expect(new Set(parts).size).toBe(parts.length);
   });
 
@@ -364,6 +372,17 @@ describe('exportParametricIfcx: strings and reports', () => {
     const ids = guids(content).filter(id => id.startsWith('IFCVALVE '));
     expect(new Set(ids).size).toBe(2);
     expect(ids).toContain(`IFCVALVE ${uuidToIfcGuid(uuid)}`);
+  });
+
+  it('stops when two nodes that are written have one GlobalId, and names it', async () => {
+    const uuid = '00000000-0000-4000-8000-0000000000aa';
+    const kept = uuidToIfcGuid(uuid);
+    const both = (first: string, second: string) => exportParametricIfcx([storeyModel({ A: node(uuid, first), B: node(kept, second) })], { schema: 'IFC4' });
+    await expect(both('IfcWall', 'IfcValve')).rejects.toThrow(kept);
+    // One that is not written takes nothing from the other.
+    const { content, issues } = await both('IfcWall', 'IfcKerb');
+    expect(guids(content)).toContain(`IFCWALL ${kept}`);
+    expect(dropped(issues)).toEqual([[kept, 'classNotInSchema']]);
   });
 
   it('leaves out an occurrence whose class is not that of its type, by the classes that are written', async () => {

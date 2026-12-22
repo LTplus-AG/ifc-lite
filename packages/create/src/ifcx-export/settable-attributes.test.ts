@@ -89,6 +89,14 @@ describe('stated attributes', () => {
     expect(statedValues(ifc4x3, 'IfcDoor', 'type', stated)).toMatchObject({ fault: undefined, values: { OperationType: '.LIFTING_HORIZONTAL.' } });
   });
 
+  it('leaves out an enumeration value that is no string, and goes on', () => {
+    for (const PredefinedType of [JSON.parse('{"toString":null}'), ['TEE'], 3, null]) {
+      const { values, skipped, deprecated, fault } = statedValues(ifc4x3, 'IfcCableCarrierFitting', 'occurrence', { PredefinedType, Tag: 'x' });
+      expect({ values, deprecated, fault }).toEqual({ values: { Tag: "'x'" }, deprecated: [], fault: undefined });
+      expect(skipped).toEqual(['PredefinedType has a value its IFC type does not take']);
+    }
+  });
+
   it('refuses USERDEFINED without its text', () => {
     expect(statedValues(ifc4, 'IfcValve', 'type', { PredefinedType: 'USERDEFINED' }).fault?.message).toContain('ElementType');
     expect(statedValues(ifc4, 'IfcValve', 'type', { PredefinedType: 'USERDEFINED', ElementType: 'mine' }).fault).toBeUndefined();

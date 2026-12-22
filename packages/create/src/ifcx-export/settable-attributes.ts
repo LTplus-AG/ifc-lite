@@ -162,6 +162,11 @@ export function statedValues(
       result.fault ??= { code: 'stringLength', message: `${name} has more than ${LABEL_LENGTH} characters` };
       continue;
     }
+    // Before the value becomes a string: a list of one member would pass for the member.
+    if (typeof kind !== 'string' && typeof value !== 'string') {
+      result.skipped.push(`${name} has a value its IFC type does not take`);
+      continue;
+    }
     const key = typeof kind !== 'string' && `${entity.name.replace(/Type$/, '')}.${String(value)}`;
     const replacement = key && deprecated.replacements.get(key);
     if (replacement || (key && deprecated.tolerated.test(key))) {

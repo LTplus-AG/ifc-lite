@@ -33,6 +33,7 @@ export function int(value: number): StepToken {
 /** The records of a STEP file. Attributes are given by name and written in the order of the target schema. */
 export class StepRecords {
   private readonly lines: string[] = [];
+  private readonly guids = new Set<StepToken>();
 
   constructor(readonly schema: TargetSchema) {}
 
@@ -46,6 +47,12 @@ export class StepRecords {
     if (!entity || entity.abstract) throw new Error(`${name} cannot be written in ${this.schema.name}`);
     for (const key of Object.keys(attributes)) {
       if (!entity.attributes.includes(key)) throw new Error(`${name} has no attribute ${key} in ${this.schema.name}`);
+    }
+    const { GlobalId } = attributes;
+    if (GlobalId !== undefined) {
+      // The path of a node that is a GlobalId is kept, and can be the one that a UUID path of the same file gives.
+      if (this.guids.has(GlobalId)) throw new Error(`Two entities of the output have the GlobalId ${GlobalId}`);
+      this.guids.add(GlobalId);
     }
     const reference = asToken(`#${this.lines.length + 1}`);
     this.lines.push(`${reference}=${name.toUpperCase()}(${entity.attributes.map(key => attributes[key] ?? '$').join(',')});`);

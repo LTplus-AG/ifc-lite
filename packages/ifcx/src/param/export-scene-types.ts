@@ -121,7 +121,7 @@ export interface ExportScene {
   /** `undefined` for what the file does not state. */
   header: { id: string | undefined; author: string | undefined; timestamp: string | undefined };
   projectPath: string;
-  /** Parents before children, siblings in the order of the file. */
+  /** Parents before children, siblings in the order in which their parent names them, not by their position in `data`. */
   spatial: ExportSpatialNode[];
   /** Hosts before what they host. Whoever writes them drops what a dropped element hosts. */
   elements: ExportElement[];

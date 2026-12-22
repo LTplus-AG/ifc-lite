@@ -20,8 +20,6 @@ interface Level {
   parent: Level | undefined;
   children: Level[];
   synthesized: boolean;
-  /** Place in the file. A synthesized level comes after the written ones. */
-  order: number;
   elements: StepToken[];
 }
 
@@ -61,7 +59,7 @@ export class SpatialStructure {
   ) {
     this.project = {
       anchor: scene.projectPath, className: 'IfcProject', entity: project, placement: undefined,
-      parent: undefined, children: [], synthesized: false, order: 0, elements: [],
+      parent: undefined, children: [], synthesized: false, elements: [],
     };
     for (const node of scene.spatial) this.write(node, report);
     // A building found later in the file does not change what an earlier one gets.
@@ -120,7 +118,7 @@ export class SpatialStructure {
     const parent = this.missingAbove(node, above);
     const placement = this.placements.local(parent.placement, frame.matrix);
     this.levels.set(node, this.add({
-      anchor: node.path, className: node.className, parent, synthesized: false, order: node.order, placement,
+      anchor: node.path, className: node.className, parent, synthesized: false, placement,
       entity: this.records.add(node.className, {
         GlobalId: nodeGuid(node.path), Name: nameOf(node.name, node.path, report), ObjectPlacement: placement,
         CompositionType: enumeration('ELEMENT'),
@@ -146,28 +144,31 @@ export class SpatialStructure {
     if (existing) return existing;
     const placement = this.placements.local(parent.placement);
     return this.add({
-      anchor, className, parent, synthesized: true, order: Infinity, placement,
+      anchor, className, parent, synthesized: true, placement,
       entity: this.records.add(className, {
         GlobalId: roleGuid(parent.anchor, role), ObjectPlacement: placement, CompositionType: enumeration('ELEMENT'),
       }),
     });
   }
 
-  /** The first level of a class in the order of the file, a synthesized one only without another. */
-  private first(className: string, matches: (level: Level) => boolean = () => true): Level | undefined {
-    let found: Level | undefined;
-    for (const level of this.all) {
-      if (level.className === className && matches(level) && (!found || level.order < found.order)) found = level;
+  /**
+   * The first level of a class by the tree from the project down, depth first: the children of a level in the order in
+   * which its node names them, synthesized ones last. The position in `data` does not count.
+   */
+  private first(className: string): Level | undefined {
+    const stack = [this.project];
+    for (let level = stack.pop(); level; level = stack.pop()) {
+      if (level.className === className) return level;
+      for (const last of [true, false]) {
+        for (let i = level.children.length - 1; i >= 0; i--) if (level.children[i].synthesized === last) stack.push(level.children[i]);
+      }
     }
-    return found;
+    return undefined;
   }
 
+  /** The first storey in a building itself, not in a building below it. */
   private storeyOf(building: Level): Level {
-    return this.first('IfcBuildingStorey', storey => {
-      let at = storey.parent;
-      while (at && at.className !== 'IfcBuilding') at = at.parent;
-      return at === building;
-    }) ?? this.synthesize(building, 'IfcBuildingStorey');
+    return building.children.find(({ className }) => className === 'IfcBuildingStorey') ?? this.synthesize(building, 'IfcBuildingStorey');
   }
 
   /** Where something without a storey goes: its building, else the first one, else one that is made for it. */

@@ -180,7 +180,7 @@ function siUnits(records: StepRecords): StepToken {
  * can disagree is left out. `issues` names everything that is.
  *
  * The result is a promise because tables of the target schema load on demand. It rejects when the file has no
- * `IfcProject`, or a spatial node with a transform IFC cannot hold.
+ * `IfcProject`, or a spatial node with a transform IFC cannot hold, and when two entities would have one GlobalId.
  */
 export async function exportParametricIfcx(
   layers: readonly IfcxFile[], { schema: name }: ParametricIfcxExportOptions,

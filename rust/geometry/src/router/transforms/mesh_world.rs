@@ -4,6 +4,7 @@
 
 //! Final mesh world transform: f32 local-frame relativization + RTC fold + inverse-transpose normals.
 
+use super::super::frame_parts::position_extent;
 use super::super::GeometryRouter;
 use crate::{Mesh, Point3, Vector3};
 use nalgebra::Matrix4;
@@ -379,28 +380,6 @@ impl WorldFrame {
         transform_normals(mesh, transform);
     }
 
-}
-
-/// The box around `positions` as `[min; 3]` and `[max; 3]`, `None` without any.
-#[inline]
-fn position_extent(positions: &[f32]) -> Option<[f32; 6]> {
-    if positions.is_empty() {
-        return None;
-    }
-    let mut min = [f32::INFINITY; 3];
-    let mut max = [f32::NEG_INFINITY; 3];
-    for chunk in positions.chunks_exact(3) {
-        for k in 0..3 {
-            let value = chunk[k];
-            if value < min[k] {
-                min[k] = value;
-            }
-            if value > max[k] {
-                max[k] = value;
-            }
-        }
-    }
-    Some([min[0], min[1], min[2], max[0], max[1], max[2]])
 }
 
 #[inline]

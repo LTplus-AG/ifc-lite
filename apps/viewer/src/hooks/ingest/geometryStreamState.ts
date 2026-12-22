@@ -275,6 +275,8 @@ export class GeometryStreamState {
   keepDrawnInstances(): void {
     const { targetKind, modelId, appendGeometryBatch } = this.ctx;
     if (targetKind !== 'primary' || this.totalInstancedShardCount === 0) return;
+    // An element can have both: its shard is out, but no hash came for it, only the flat mesh that may still wait here.
+    this.publishMeshes(performance.now(), this.finalCoordinateInfo ?? undefined, true);
     if (!useViewerStore.getState().geometryResult) appendGeometryBatch(modelId, [], this.finalCoordinateInfo ?? undefined);
     this.foldInstancedEvidence();
   }

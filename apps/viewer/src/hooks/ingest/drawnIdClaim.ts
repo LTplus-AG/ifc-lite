@@ -11,7 +11,8 @@
 
 import { federationRegistry } from '@ifc-lite/renderer/core';
 import { useViewerStore } from '@/store';
-import { getGpuParametricEntityIds } from '@/store/gpuParametricQueue';
+import { getRetainedGpuParametricBlobs } from '@/store/gpuParametricQueue';
+import { extractIfgpLocalEntityIds } from '@/components/viewer/gpu-parametric-dispatch';
 import { getMaxExpressId } from './viewerModelIngest.js';
 
 /**
@@ -23,11 +24,14 @@ export function claimDrawnIds(modelId: string): void {
   const model = models.get(modelId), geometry = model?.geometryResult;
   if (!model || !geometry || federationRegistry.hasModel(modelId)) return;
   // Instances have no flat mesh, and without the data model only these maps know their ids.
-  const maxExpressId = Math.max(
+  let maxExpressId = Math.max(
     getMaxExpressId(model.ifcDataStore, geometry.meshes, geometry.pointClouds, geometry.instancedGeometryAabbs),
     getMaxExpressId(null, [], [], geometry.instancedGeometryHashes),
-    [...getGpuParametricEntityIds(modelId) ?? []].reduce((max, id) => Math.max(max, id), 0),
   );
+  // A GPU blob may be drawn after the load failed, so the queued and in-flight ones count too.
+  for (const blob of getRetainedGpuParametricBlobs(modelId)) {
+    for (const id of extractIfgpLocalEntityIds(blob)) maxExpressId = Math.max(maxExpressId, id);
+  }
   try {
     registerModelOffset(modelId, maxExpressId);
     updateModel(modelId, { maxExpressId });

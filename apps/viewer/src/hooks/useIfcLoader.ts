@@ -368,9 +368,10 @@ export function useIfcLoader() {
       await settleLoadFailure({ file, fileName, target, modelId, options, initialized, loadStage, isStale, activity, tryResourceRetry, updateModel, showLoadError,
         settleLoadUi: () => settleLoadUi() }, err);
     } finally {
+      primarySession?.settle(false); // before the scout clears the slot: it claims the ids of what is drawn there or still queued (#14549)
       if (!activity.published && isCurrent()) earlyScout?.clearProvisionalIfActive(setGeometryResult);
       earlyScout?.cancel();
-      settleResumable?.(); primarySession?.settle(false);
+      settleResumable?.();
       if (target.kind === 'primary' && pendingPrimarySessionRef.current === sessionOwner) pendingPrimarySessionRef.current = null;
       metadataAbort.abort();
       releaseCanceller(); // #1959: every exit releases its ownership; freeing waits for the parser's raw handle (geometryHandleDisposal)

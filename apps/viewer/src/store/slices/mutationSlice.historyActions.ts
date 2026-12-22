@@ -17,6 +17,7 @@ import { replayHistory } from './mutation-history-replay.js';
 import { dropFromChangeSets, newChangeSet, parseChangeSetFile } from './mutation-history-record.js';
 import type { MutationSlice } from './mutationSlice.types.js';
 import type { MutationApi, MutationGet, MutationSet } from './mutationSlice.editor.js';
+import type { ViewerState } from '../index.js';
 
 type HistoryActions = Pick<MutationSlice,
   | 'undo' | 'redo' | 'canUndo' | 'canRedo' | 'invalidateHistoryForEntity' | 'createChangeSet'
@@ -109,14 +110,10 @@ export const createHistoryActions = (set: MutationSet, get: MutationGet, api: Mu
     // Schedule-only case: a generated schedule OR an edited parsed
     // schedule counts as a pending edit even if the user hasn't touched
     // any properties.
-    const cross = get() as unknown as {
-      scheduleSourceModelId?: string | null;
-      scheduleIsEdited?: boolean;
-      scheduleData?: { tasks: Array<{ expressId?: number }> } | null;
-    };
-    if (cross.scheduleSourceModelId !== modelId) return false;
-    if (cross.scheduleIsEdited) return true;
-    const tasks = cross.scheduleData?.tasks;
+    const { scheduleSourceModelId, scheduleIsEdited, scheduleData } = get();
+    if (scheduleSourceModelId !== modelId) return false;
+    if (scheduleIsEdited) return true;
+    const tasks = scheduleData?.tasks;
     if (!tasks) return false;
     for (const t of tasks) if (!t.expressId || t.expressId <= 0) return true;
     return false;
@@ -149,11 +146,8 @@ export const createHistoryActions = (set: MutationSet, get: MutationGet, api: Mu
     // badge, even when no generated tasks exist. Users need some signal
     // that "edits are pending export"; a single +1 keeps the count
     // honest without inflating for every individual field change.
-    const cross = get() as unknown as {
-      scheduleData?: { tasks: Array<{ expressId?: number }> } | null;
-      scheduleIsEdited?: boolean;
-    };
-    const tasks = cross.scheduleData?.tasks;
+    const { scheduleData, scheduleIsEdited } = get();
+    const tasks = scheduleData?.tasks;
     let hasGenerated = false;
     if (tasks) {
       for (const t of tasks) {
@@ -163,7 +157,7 @@ export const createHistoryActions = (set: MutationSet, get: MutationGet, api: Mu
         }
       }
     }
-    if (cross.scheduleIsEdited && !hasGenerated) count++;
+    if (scheduleIsEdited && !hasGenerated) count++;
     return count;
   },
 
@@ -174,13 +168,8 @@ export const createHistoryActions = (set: MutationSet, get: MutationGet, api: Mu
     // Also discard pending schedule edits owned by this model. Done via
     // the schedule slice's own action so its invariants (range, playback,
     // expanded rows) stay consistent.
-    const cross = get() as unknown as {
-      scheduleSourceModelId?: string | null;
-      clearGeneratedSchedule?: () => number;
-    };
-    if (cross.scheduleSourceModelId === modelId && cross.clearGeneratedSchedule) {
-      cross.clearGeneratedSchedule();
-    }
+    const cross: Partial<ViewerState> = get(); // a store of this slice alone has no schedule
+    if (cross.scheduleSourceModelId === modelId) cross.clearGeneratedSchedule?.();
 
     set((state) => {
       const newUndoStacks = new Map(state.undoStacks);
@@ -219,7 +208,7 @@ export const createHistoryActions = (set: MutationSet, get: MutationGet, api: Mu
     for (const modelId of get().mutationViews.keys()) clearViewAndTypeOverrides(get, modelId);
 
     // Schedule slice handles its own state transitions.
-    const cross = get() as unknown as { clearGeneratedSchedule?: () => number };
+    const cross: Partial<ViewerState> = get(); // a store of this slice alone has no schedule
     cross.clearGeneratedSchedule?.();
 
     set((state) => ({

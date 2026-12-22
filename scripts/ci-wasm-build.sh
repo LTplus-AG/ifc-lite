@@ -17,4 +17,9 @@ node scripts/ci-wasm-cache.mjs clean
 # engine build below (and turbo's rerun of it) leaves diff-wasm on its default
 # features.
 bash scripts/test-diff-decode-leaks.sh --build-only
+# Without wasm-pack the two builds below normally succeed without building.
+# Here that must fail: what this script leaves behind is what gets stored.
+export IFC_LITE_REQUIRE_FRESH_WASM=1
 bash scripts/build-wasm.sh
+# The tiles3d context runtime: a run that uses the entry has no wasm-pack.
+node packages/tiles3d/scripts/build-metadata-wasm.mjs

@@ -81,26 +81,20 @@ pub(crate) fn parse_transformation_operator(
     // Get Axis1 (raw local X, attribute 0), defaulting to +X when absent/null.
     // Directions are read under the leaf rule: one that does not read is
     // refused and counted, never a ratio of 0.
-    let x_axis_raw = decoder
-        .direction3_at(entity, slot::IfcCartesianTransformationOperator::AXIS1.index())?
-        .map_or_else(|| Vector3::new(1.0, 0.0, 0.0), |d| bounded_direction(Vector3::from(d)).0);
+    let axis1 = slot::IfcCartesianTransformationOperator::AXIS1.index();
+    let x_axis_raw = bounded_axis(entity, axis1, decoder)?.unwrap_or_else(Vector3::x);
 
-    // Keep the rescale factor for the absolute projection threshold below.
-    let (y_axis_raw, y_scale) = match decoder
+    let y_axis_raw = decoder
         .direction3_at(entity, slot::IfcCartesianTransformationOperator::AXIS2.index())?
-    {
-        Some(d) => {
+        .map(|d| {
             // In 2D, Z projects out exactly. Drop it before bounding so it
             // cannot shrink a usable XY direction until its square is zero.
             let mut y = Vector3::from(d);
             if is_2d {
                 y.z = 0.0;
             }
-            let (v, scale) = bounded_direction(y);
-            (Some(v), scale)
-        }
-        None => (None, 1.0),
-    };
+            bounded_direction(y)
+        });
     let x_axis_raw = base_axis_2d_x(entity, is_2d, x_axis_raw, y_axis_raw);
 
     // Get Axis3 (raw local Z, attribute 4 for 3D), defaulting to +Z. The 2D
@@ -109,9 +103,8 @@ pub(crate) fn parse_transformation_operator(
     let z_axis_raw = if is_2d {
         Vector3::new(0.0, 0.0, 1.0)
     } else {
-        decoder
-            .direction3_at(entity, slot::IfcCartesianTransformationOperator3D::AXIS3.index())?
-            .map_or_else(|| Vector3::new(0.0, 0.0, 1.0), |d| bounded_direction(Vector3::from(d)).0)
+        let axis3 = slot::IfcCartesianTransformationOperator3D::AXIS3.index();
+        bounded_axis(entity, axis3, decoder)?.unwrap_or_else(Vector3::z)
     };
 
     // Orthonormalize (Gram-Schmidt), guarding every normalize so a malformed
@@ -138,7 +131,7 @@ pub(crate) fn parse_transformation_operator(
         None if !is_2d => Some(Vector3::new(0.0, 1.0, 0.0)),
         authored => authored,
     };
-    let y_axis = second_axis(y_arg, y_scale, &x_axis, &z_axis, &cross_y);
+    let y_axis = second_axis(y_arg, &x_axis, &z_axis, &cross_y);
 
     // Build transformation matrix. Each axis is scaled by its
     // per-axis factor (Scale / Scale2 / Scale3) so non-uniform
@@ -161,41 +154,47 @@ Ok(transform)
 }
 
 /// IfcSecondProjAxis: the supplied (or default) Axis2 projected perpendicular to
-/// Z and X when it DISAGREES with Z × X (a mirror), else `cross_y` verbatim.
-/// `y_scale` is the factor [`bounded_direction`] scaled Axis2 down by; the
-/// projection is admitted as the unscaled Axis2 would have been.
+/// Z and X. That leaves only the line of `cross_y` (Z × X), so Axis2 decides one
+/// thing: whether Y is `cross_y` or, for a mirror, its opposite.
+///
+/// The decision is relative to Axis2's own ratios, so it does not depend on their
+/// magnitude (#14257). Axis2's component along `cross_y` has to exceed
+/// [`tol::COARSE_DIRECTION_MIN_LEN`] of the largest ratio it is built from. A
+/// term whose `cross_y` component is itself below that tolerance counts as
+/// uncertainty in full: the component can be nothing but rounding, which a huge
+/// ratio would turn into a direction. An exact zero adds nothing, so
+/// (1e200, -1, 0) against Axis1 = +X is still a mirror. An Axis2 that does not
+/// pass, nearly parallel to the Z-X plane, takes `cross_y`.
 fn second_axis(
     y_arg: Option<Vector3<f64>>,
-    y_scale: f64,
     x_axis: &Vector3<f64>,
     z_axis: &Vector3<f64>,
     cross_y: &Vector3<f64>,
 ) -> Vector3<f64> {
-    match y_arg {
-        Some(raw) => {
-            let projected = raw - z_axis * raw.dot(z_axis);
-            let projected = projected - x_axis * projected.dot(x_axis);
-            // Admit the projection as the unscaled Axis2 would have been
-            // admitted: a rescaled huge Axis2 keeps its authored mirror. Its
-            // projection can be small enough that its squared norm underflows,
-            // so it is brought to unit magnitude by an exact power of two first.
-            let unit = if y_scale == 1.0 {
-                projected.try_normalize(tol::COARSE_DIRECTION_MIN_LEN)
-            } else {
-                let pm = projected.amax();
-                let e = binary_exponent(pm).clamp(-1022, 1022);
-                let u = projected * pow2(-e);
-                (pm > 0.0 && u.norm() * pow2(e) * y_scale > tol::COARSE_DIRECTION_MIN_LEN)
-                    .then(|| u.normalize())
-            };
-            match unit {
-                // Consistent with the right-handed frame (dot ≈ 1): keep the
-                // cross product verbatim.
-                Some(v) if v.dot(cross_y) < 1.0 - 1e-9 => v,
-                _ => *cross_y,
-            }
+    let Some(raw) = y_arg else { return *cross_y };
+    let (mut along, mut uncertain, mut largest) = (0.0, 0.0, 0.0_f64);
+    for (ratio, component) in raw.iter().zip(cross_y.iter()) {
+        let term = ratio * component;
+        along += term;
+        if component.abs() > tol::COARSE_DIRECTION_MIN_LEN {
+            largest = largest.max(ratio.abs());
+        } else {
+            uncertain += term.abs();
         }
-        None => *cross_y,
+    }
+    let mirror = along < -(uncertain + tol::COARSE_DIRECTION_MIN_LEN * largest);
+    if !mirror {
+        return *cross_y;
+    }
+    // A mirror. The projection keeps its frozen output bits where it is well
+    // conditioned; a short one is mostly rounding, so it takes the exact line.
+    let projected = raw - z_axis * raw.dot(z_axis);
+    let projected = projected - x_axis * projected.dot(x_axis);
+    let length = projected.norm();
+    if length > tol::COARSE_DIRECTION_MIN_LEN * raw.norm().max(1.0) {
+        projected / length
+    } else {
+        -*cross_y
     }
 }
 
@@ -212,11 +211,28 @@ fn base_axis_2d_x(
     let axis1_absent = entity.attr(slot::IfcCartesianTransformationOperator::AXIS1)
         .is_none_or(|attr| matches!(attr, AttributeValue::Null | AttributeValue::Derived));
     match y_axis_raw {
-        Some(d) if is_2d && axis1_absent && d.xy().norm() > 1e-9 => {
-            Vector3::new(d.y, -d.x, 0.0)
+        Some(d) if is_2d && axis1_absent && d.xy().amax() > 0.0 => {
+            let x = Vector3::new(d.y, -d.x, 0.0);
+            // `operator_xz_axes` refuses a raw X this short, but it is still the
+            // direction Axis2 fixes: bring it to unit magnitude (#14257).
+            if x.norm() > tol::AXIS_MIN_LEN {
+                x
+            } else {
+                x / x.amax()
+            }
         }
         _ => x_axis_raw,
     }
+}
+
+/// The direction at attribute `index` of `entity`, through [`bounded_direction`].
+fn bounded_axis(
+    entity: &DecodedEntity,
+    index: usize,
+    decoder: &mut EntityDecoder,
+) -> Result<Option<Vector3<f64>>> {
+    let ratios = decoder.direction3_at(entity, index)?;
+    Ok(ratios.map(|d| bounded_direction(Vector3::from(d))))
 }
 
 /// An `IfcDirection` carries only a direction, but its ratios are any finite
@@ -230,14 +246,13 @@ fn base_axis_2d_x(
 /// largest ratio rounded each ratio, and pushing it to ~1 made a mixed-magnitude
 /// direction's small ratios subnormal.) Directions up to ~2^500 are untouched
 /// (frozen corpus), and tiny ratios keep the canonical fallback axis (#7955).
-/// Returns the rescaled direction and its factor.
 #[inline]
-fn bounded_direction(v: Vector3<f64>) -> (Vector3<f64>, f64) {
+fn bounded_direction(v: Vector3<f64>) -> Vector3<f64> {
     let k = binary_exponent(v.amax()) - 500;
     if k > 0 {
-        (v * pow2(-k), pow2(k))
+        v * pow2(-k)
     } else {
-        (v, 1.0)
+        v
     }
 }
 

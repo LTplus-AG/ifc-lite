@@ -135,8 +135,8 @@ fn omitted_axis2_of_a_2d_operator_is_the_orthogonal_complement() {
 // `try_normalize` returned (0,0,0): Axis3 gave a NaN Y column, Axis2 a zero
 // one (det 0), and a 2D Axis2 collapsed X and Y. For these axis-aligned or
 // otherwise non-degenerate cases the frame matches the same direction at unit
-// magnitude. (A huge Axis2 parallel to a non-axis-aligned Axis1 is already
-// degenerate, det 0, at base; it is not claimed here.)
+// magnitude. (An Axis2 nearly parallel to Axis1 is covered by the #14257 tests
+// at the end of this file.)
 #[test]
 fn huge_direction_ratios_build_the_unit_magnitude_frame_14048() {
     let cases = [
@@ -207,30 +207,30 @@ fn scaled_ratios(ratios: [f64; 3], k: i32) -> String {
 // The review's Axis2, two ULPs off the diagonal Axis1 at ~1e102, scaled by
 // 2^400 so it is rescaled. Dividing it by its largest ratio rounded each ratio
 // on its own, by as much as the authored difference, and Y left the plane
-// perpendicular to X (X·Y = -0.7071, det -0.7071). The exact rescale builds
-// the frame the unscaled direction builds: orthonormal, det -1. This pins this
-// one input; it makes no claim about main's absolute admission at large
-// magnitudes in general.
+// perpendicular to X (X·Y = -0.7071, det -0.7071). The exact rescale builds the
+// frame the unscaled direction builds. That frame is Z × X: a tilt of two ULPs
+// is not a mirror at any magnitude (#14257).
 #[test]
-fn rescaled_axis2_ulps_off_a_diagonal_axis1_builds_the_unscaled_mirror_14048() {
+fn rescaled_axis2_ulps_off_a_diagonal_axis1_builds_the_unscaled_frame_14048() {
     // Parsed, not written as literals: the first is not its shortest form.
     let [a, b] = ["1.0000000000000001E102", "9.999999999999999E101"].map(|r| r.parse::<f64>().unwrap());
     let m = nearly_parallel_axis2(&scaled_ratios([a, b, 0.0], 400));
-    let [x, y, z] = [0, 1, 2].map(|c| Vector3::new(m[(0, c)], m[(1, c)], m[(2, c)]));
-    for (name, axis) in [("X", x), ("Y", y), ("Z", z)] {
-        assert!((axis.norm() - 1.0).abs() < 1e-12, "|{name}| = {} in {m:?}", axis.norm());
-    }
-    assert!(x.dot(&y).abs() < 1e-12, "X·Y = {} in {m:?}", x.dot(&y));
-    assert!(y.dot(&z).abs() < 1e-12, "Y·Z = {} in {m:?}", y.dot(&z));
-    assert!((m.determinant() + 1.0).abs() < 1e-12, "det {} in {m:?}", m.determinant());
+    assert_orthonormal(&m, "E102 * 2^400");
+    assert!(
+        (m.determinant() - 1.0).abs() < 1e-12,
+        "det {} in {m:?}",
+        m.determinant()
+    );
+    assert_eq!(
+        bits(&m),
+        bits(&nearly_parallel_axis2(&scaled_ratios([a, b, 0.0], 0)))
+    );
 }
 
 // An Axis2 close to Axis1, whose projection (~1.4e-6) is admitted at both
 // magnitudes, authored at ~1 and scaled by an exact power of two (2^700) past
 // the rescale threshold: one direction, so one frame, bit for bit. Dividing by
 // the largest ratio rounded the second ratio and moved the projected Y.
-// (A closer pair is not comparable: at ~1 its projection falls under the
-// absolute admission threshold and takes Z × X, as on main.)
 #[test]
 fn power_of_two_scaled_axis2_builds_the_same_frame_bits_14048() {
     let unit = nearly_parallel_axis2(&scaled_ratios([1.000001, 0.999999, 0.0], 0));
@@ -279,5 +279,164 @@ fn rescaled_2d_axis2_still_fixes_the_base_x_axis_14048() {
         let m = parse_transformation_operator(&entity, &mut decoder).expect("operator should parse");
         assert_eq!([m[(0, 0)], m[(1, 0)], m[(2, 0)]], [0.0, -1.0, 0.0], "Z={z}: X in {m:?}");
         assert_eq!([m[(0, 1)], m[(1, 1)], m[(2, 1)]], [1.0, 0.0, 0.0], "Z={z}: Y in {m:?}");
+    }
+}
+
+/// Every pair of columns perpendicular and every column of unit length.
+fn assert_orthonormal(m: &Matrix4<f64>, label: &str) {
+    let linear = m.fixed_view::<3, 3>(0, 0);
+    let error = (linear.transpose() * linear - nalgebra::Matrix3::identity()).amax();
+    assert!(error < 1e-9, "{label}: not orthonormal by {error}: {m:?}");
+}
+
+/// `ratios` (STEP reals, comma separated) times `10^k`, as decimal text: what a
+/// file holds, so each scale rounds on its own.
+fn times_ten_to(ratios: &str, k: i32) -> String {
+    let scale = |ratio: &str| {
+        let (mantissa, exponent) = ratio.split_once('E').unwrap_or((ratio, "0"));
+        format!("{mantissa}E{}", exponent.parse::<i32>().unwrap() + k)
+    };
+    ratios.split(',').map(scale).collect::<Vec<_>>().join(",")
+}
+
+/// The operator whose axes have these ratios; `$` omits one. Two ratios in
+/// `axis2` make it a 2D operator, whose Axis3 must then be `$`.
+fn operator_with_axes(axis1: &str, axis2: &str, axis3: &str) -> Matrix4<f64> {
+    let two_d = axis2.split(',').count() == 2;
+    let (mut content, mut refs) = (String::new(), Vec::new());
+    for (id, ratios) in [(1, axis1), (2, axis2), (3, axis3)] {
+        if ratios == "$" {
+            refs.push("$".to_string());
+        } else {
+            content.push_str(&format!("#{id}=IFCDIRECTION(({ratios}));\n"));
+            refs.push(format!("#{id}"));
+        }
+    }
+    let (point, kind, last) = if two_d {
+        ("0.,0.", "2D", String::new())
+    } else {
+        ("0.,0.,0.", "3D", format!(",{}", refs[2]))
+    };
+    content.push_str(&format!(
+        "#4=IFCCARTESIANPOINT(({point}));\n\
+         #5=IFCCARTESIANTRANSFORMATIONOPERATOR{kind}({},{},#4,${last});\n",
+        refs[0], refs[1]
+    ));
+    let mut decoder = EntityDecoder::new(&content);
+    let entity = decoder.decode_by_id(5).unwrap();
+    parse_transformation_operator(&entity, &mut decoder).expect("operator should parse")
+}
+
+// #14257: Axis2 was admitted when its projection was longer than an absolute
+// 1e-6. From a magnitude of about 1e10 the rounding left by the projection is
+// longer than that, and Y was built from it.
+#[test]
+fn axis2_parallel_to_axis1_is_refused_at_every_scale_14257() {
+    // Two ULPs at most: at E16, E19 and E22 the two ratios even parse to the
+    // same number, so no rule that admits the tilt elsewhere could be consistent.
+    let digits = "1.0000000000000001,9.999999999999999E-1";
+    let flat = operator_with_axes("1.,1.", "1.,1.", "$");
+    let spatial = operator_with_axes("1.,1.,0.", "1.,1.,0.", "$");
+    assert!((spatial.determinant() - 1.0).abs() < 1e-12, "{spatial:?}");
+    for k in [0, 12, 16, 19, 20, 22, 50, 102, 120, 150, 300, -150, -300] {
+        let axis2 = times_ten_to(digits, k);
+        assert_eq!(
+            bits(&operator_with_axes("1.,1.", &axis2, "$")),
+            bits(&flat),
+            "2D {axis2}"
+        );
+        let m = operator_with_axes("1.,1.,0.", &format!("{axis2},0."), "$");
+        assert_eq!(bits(&m), bits(&spatial), "3D {axis2}: {m:?}");
+    }
+    // The issue's other report: det was 0.034.
+    let m = operator_with_axes("$", "1.E12,0.,0.", "1.,2.,3.");
+    assert_orthonormal(&m, "1E12");
+    assert!(
+        (m.determinant() - 1.0).abs() < 1e-12,
+        "det {}",
+        m.determinant()
+    );
+}
+
+// One direction, one frame: `10^k` times the same ratios is the same Axis2, so
+// it is a mirror at every `k` or at none, and the frame does not move.
+#[test]
+fn axis2_builds_the_same_frame_at_every_scale_14257() {
+    // (Axis1, Axis2, Axis3, mirror). (1,2,3) and (3,0,-1) give Z × X = (2,-10,6).
+    let cases = [
+        ("$", "0.,-1.,0.", "$", true),
+        ("$", "0.3,-0.7,0.2", "$", true),
+        ("$", "0.3,0.7,0.2", "$", false),
+        // 1e-7 off Axis1 = +X, but nothing in it rounds.
+        ("$", "1.,-1.E-7,0.", "$", true),
+        ("1.,2.,3.", "0.2,-1.,0.6", "3.,0.,-1.", false),
+        ("1.,2.,3.", "-0.2,1.,-0.6", "3.,0.,-1.", true),
+        // Along Axis1, against it, and in the plane of Axis1 and Axis3.
+        ("1.,2.,3.", "0.1,0.2,0.3", "3.,0.,-1.", false),
+        ("1.,2.,3.", "-0.7,-1.4,-2.1", "3.,0.,-1.", false),
+        ("1.,2.,3.", "0.4,0.2,0.2", "3.,0.,-1.", false),
+        ("$", "1.,0.,0.", "1.,2.,3.", false),
+        // 2D, where Axis2 alone also fixes X.
+        ("$", "0.,-1.", "$", false),
+        ("$", "-0.3,-0.4", "$", false),
+        ("1.,0.", "0.3,-0.4", "$", true),
+        ("1.,2.", "0.1,0.2", "$", false),
+    ];
+    let mut wrong = Vec::new();
+    for (axis1, axis2, axis3, mirror) in cases {
+        let det = if mirror { -1.0 } else { 1.0 };
+        let unit = operator_with_axes(axis1, axis2, axis3);
+        for k in -300..=300 {
+            let m = operator_with_axes(axis1, &times_ten_to(axis2, k), axis3);
+            if (m.determinant() - det).abs() < 1e-9 && (m - unit).amax() < 1e-9 {
+                assert_orthonormal(&m, axis2);
+            } else {
+                wrong.push((axis1, axis2, axis3, k, m.determinant()));
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} wrong frames, first {:?}",
+        wrong.len(),
+        &wrong[..wrong.len().min(8)]
+    );
+}
+
+// The control: an ordinary mirror keeps the bits of the plain projection, and a
+// quarter turn whose sine carries f64 or f32 rounding stays a turn, whether +Y is
+// omitted or authored.
+#[test]
+fn ordinary_axis2_keeps_its_output_bits_14257() {
+    for (axis1, axis2, axis3) in [
+        ("$", "0.,-1.,0.", "$"),
+        ("$", "0.3,-0.7,0.2", "$"),
+        ("1.,2.,3.", "-0.2,1.,-0.6", "3.,0.,-1."),
+        ("0.6,0.8,0.", "0.8,-0.6,0.", "$"),
+    ] {
+        let m = operator_with_axes(axis1, axis2, axis3);
+        let [x, y, z] = [0, 1, 2].map(|c| Vector3::new(m[(0, c)], m[(1, c)], m[(2, c)]));
+        let raw = Vector3::from_iterator(axis2.split(',').map(|r| r.parse::<f64>().unwrap()));
+        let projected = raw - z * raw.dot(&z);
+        let projected = (projected - x * projected.dot(&x)).normalize();
+        assert_eq!(
+            y.map(f64::to_bits),
+            projected.map(f64::to_bits),
+            "{axis1} {axis2} {axis3}: {m:?}"
+        );
+        assert!(
+            (m.determinant() + 1.0).abs() < 1e-12,
+            "{axis2}: det {}",
+            m.determinant()
+        );
+    }
+    for axis1 in ["-6.123E-17,1.,0.", "-4.371139E-8,1.,0."] {
+        for axis2 in ["$", "0.,1.,0."] {
+            let m = operator_with_axes(axis1, axis2, "$");
+            assert!(
+                (m.determinant() - 1.0).abs() < 1e-12,
+                "{axis1} {axis2}: {m:?}"
+            );
+        }
     }
 }

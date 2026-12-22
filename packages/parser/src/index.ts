@@ -88,6 +88,7 @@ export type { EntityTable, IfcSourceHeader, IfcStoreBase, SpatialHierarchy } fro
 export { parseSourceHeader } from './source-header.js';
 export { detectSchemaVersion, schemaFromIdentifier } from './schema-family.js';
 export type { ExtractedProperty } from './property-value-parser.js';
+export { singleValueIntegerDigits } from './current-property-record.js';
 export { ComplexPropertyBudget, COMPLEX_PROPERTY_BUDGET_MARKER } from './property-complex-value.js';
 export { complexPropertyCuts } from './complex-property-store.js';
 export { attachDataStoreAccessors, type IfcStoreData } from './data-store-accessors.js';

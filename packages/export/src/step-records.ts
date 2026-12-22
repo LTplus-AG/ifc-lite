@@ -6,3 +6,4 @@
 export { effectiveReferencers } from './edit-ownership.js';
 export { effectiveCreatedRecord, effectiveSourceRecord } from './effective-source-record.js';
 export { serializeStepValue } from './step-serialization.js';
+export { unroundedPropertyValue } from './unrounded-property-value.js';

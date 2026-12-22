@@ -22,7 +22,7 @@ import { IFCX_VERSION } from '@ifc-lite/data';
 import { convertEntityType, type IfcSchemaVersion } from './schema-converter.js';
 import { getEffectiveEntityIndex } from './effective-index.js';
 import { Ifc5AppearanceWriter } from './ifc5-appearance.js';
-import { IFCX_APPEARANCE_SCHEMAS } from '@ifc-lite/ifcx';
+import { IFCX_APPEARANCE_SCHEMAS, stringifyIfcx } from '@ifc-lite/ifcx';
 import { buildMaterialAttribute } from './ifc5-material.js';
 import { collectRequiredImports, generateUuid, stepTypeToClassName } from './ifc5-export-helpers.js';
 import { readPsetsForIfc5, writePsetProperties, type PsetPropertySinks } from './ifc5-pset-properties.js';
@@ -128,7 +128,7 @@ export class Ifc5Exporter {
     const emittedNodes = new Map<number, IfcxNodeOutput>();
     let propertyCount = 0;
     let meshCount = 0;
-    const sinks: PsetPropertySinks = { unrepresentedPropertySets: [], propertyCollisions: [] };
+    const sinks: PsetPropertySinks = { unrepresentedPropertySets: [], propertyCollisions: [], roundedIntegers: [] };
 
     // Find the project entity so we can create a root node pointing to it
     let projectExpressId: number | null = null;
@@ -284,9 +284,7 @@ export class Ifc5Exporter {
       data: nodes,
     };
 
-    const content = options.prettyPrint !== false
-      ? JSON.stringify(file, null, 2)
-      : JSON.stringify(file);
+    const content = stringifyIfcx(file, options.prettyPrint !== false);
 
     return {
       content,
@@ -298,6 +296,7 @@ export class Ifc5Exporter {
         skippedCount: sinks.unrepresentedPropertySets.length,
         unrepresentedPropertySets: sinks.unrepresentedPropertySets,
         propertyCollisions: sinks.propertyCollisions,
+        roundedIntegers: sinks.roundedIntegers,
       },
     };
   }

@@ -26,13 +26,22 @@
  *    not write it. The one exception is the set of a parametric object's
  *    stored inputs: the file carries no parametric data, so it must not claim
  *    that reserved name and gets the `user::` form `IfcxWriter` writes.
+ *
+ * An integer beyond 2^53 keeps every digit under both keys (#14585): as text in
+ * the typed record, and as a bare JSON number under the flat and `user::` keys,
+ * which hold bare values. The bare form is REPORTED ({@link RoundedInteger}),
+ * since a reader that parses JSON numbers as doubles rounds it.
  */
 
-import { PropertyValueType } from '@ifc-lite/data';
+import { PropertyValueType, type PropertyValue } from '@ifc-lite/data';
 import { extractPropertiesOnDemand, type IfcDataStore } from '@ifc-lite/parser';
 import { PARAMETER_VALUES_SET, type MutablePropertyView } from '@ifc-lite/mutations';
-import { EXPORTED_VALUES_PREFIX, PROPERTY_TYPE_NAMES, V5A_ATTR_PREFIX, type TypedPropertyValue } from '@ifc-lite/ifcx';
+import {
+  EXPORTED_VALUES_PREFIX, PROPERTY_TYPE_NAMES, V5A_ATTR_PREFIX, ifcxPropertyValue, integerRounding, isTypedPropertyValue,
+  type RoundedInteger, type TypedPropertyValue,
+} from '@ifc-lite/ifcx';
 import { IFC5_KNOWN_PROP_NAMES, recordIfEmptyPset, type UnrepresentedPropertySet } from './ifc5-export-helpers.js';
+import { unroundedPropertyValue } from './unrounded-property-value.js';
 
 /** A flat official-schema key two psets on one entity disagreed on (#5376). */
 export interface PropertyCollision {
@@ -51,18 +60,21 @@ export interface PropertyCollision {
 
 interface PsetLike {
   name: string;
-  properties: ReadonlyArray<{ name: string; value: unknown; type: PropertyValueType }>;
+  properties: ReadonlyArray<{ name: string; value: PropertyValue; type: PropertyValueType }>;
 }
 
 /** Sinks this pass reports into, shared across the whole export. */
 export interface PsetPropertySinks {
   unrepresentedPropertySets: UnrepresentedPropertySet[];
   propertyCollisions: PropertyCollision[];
+  roundedIntegers: RoundedInteger[];
 }
 
-/** IFCX uses native JSON types rather than IFC wrapped types. */
-function toIfcxValue(value: unknown, type: PropertyValueType): unknown {
+/** IFCX uses native JSON types rather than IFC wrapped types, except for an integer beyond 2^53. */
+function toIfcxValue(value: PropertyValue, type: PropertyValueType): PropertyValue | TypedPropertyValue {
   if (value === null || value === undefined) return null;
+  const exact = ifcxPropertyValue(value, type);
+  if (exact !== value) return exact;
   switch (type) {
     case PropertyValueType.Real:
       return Number(value);
@@ -84,7 +96,17 @@ function typedScalar(value: unknown): string | number | boolean | null {
 
 /** Read an entity's effective psets, falling back to on-demand extraction when the parser deferred properties. */
 export function readPsetsForIfc5(dataStore: IfcDataStore, mutationView: MutablePropertyView | null, entityId: number, applyMutations: boolean): readonly PsetLike[] {
-  if (mutationView && applyMutations) return mutationView.getForEntity(entityId);
+  const view = applyMutations ? mutationView : null;
+  return effectivePsets(dataStore, view, entityId).map((pset) => ({
+    name: pset.name,
+    properties: pset.properties.map((prop) => ({
+      name: prop.name, type: prop.type, value: unroundedPropertyValue(dataStore, view, entityId, pset.name, prop),
+    })),
+  }));
+}
+
+function effectivePsets(dataStore: IfcDataStore, view: MutablePropertyView | null, entityId: number): readonly PsetLike[] {
+  if (view) return view.getForEntity(entityId);
   const eager = dataStore.properties?.getForEntity(entityId) ?? [];
   return eager.length > 0 ? eager : (dataStore.onDemandPropertyMap?.has(entityId) ? extractPropertiesOnDemand(dataStore, entityId) : eager);
 }
@@ -111,7 +133,7 @@ export function writePsetProperties(
       if (!onlyKnownProperties && pset.name === PARAMETER_VALUES_SET) {
         attributes[`${EXPORTED_VALUES_PREFIX}${prop.name}`] = value;
       } else if (!onlyKnownProperties) {
-        const typed: TypedPropertyValue = { type: PROPERTY_TYPE_NAMES[prop.type] ?? 'IfcLabel', value: typedScalar(value) };
+        const typed: TypedPropertyValue = isTypedPropertyValue(value) ? value : { type: PROPERTY_TYPE_NAMES[prop.type] ?? 'IfcLabel', value: typedScalar(value) };
         attributes[`${V5A_ATTR_PREFIX}${pset.name}::${prop.name}`] = typed;
       }
       if (known) {
@@ -126,6 +148,8 @@ export function writePsetProperties(
         }
         attributes[flatKey] = value;
       }
+      const rounding = integerRounding(prop.value, prop.type, known || pset.name === PARAMETER_VALUES_SET);
+      if (rounding) sinks.roundedIntegers.push({ entityId, psetName: pset.name, propertyName: prop.name, ...rounding });
       written++;
     }
   }

@@ -114,10 +114,10 @@
  */
 
 import { getSchemaRegistryForVersion } from '@ifc-lite/parser';
-import { PropertyValueType } from '@ifc-lite/data';
+import { PropertyValueType, largeIntegerDigits } from '@ifc-lite/data';
 import { ifc4Registry } from './ifc4-registry.js';
 import { getSelectDefinedLeaves } from './select-qualification.js';
-import { largeIntegerDigits, serializeTypedMarker, toStepInteger } from './step-serialization.js';
+import { serializeTypedMarker, toStepInteger } from './step-serialization.js';
 import { serializePropertyValue } from './property-value-serialization.js';
 
 /** The SELECT `IfcPropertySingleValue.NominalValue` is declared as. */

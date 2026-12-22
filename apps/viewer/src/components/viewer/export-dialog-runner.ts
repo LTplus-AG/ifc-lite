@@ -12,7 +12,7 @@ import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { ExportFormat, ExportSurface } from '@/lib/analytics-export-events';
 import { trackExportCompleted } from '@/lib/analytics';
-import { lostPropertyCollisionsNote, unrepresentedPsetsNote } from '@/lib/export/changed-model-export';
+import { lostPropertyCollisionsNote, roundedIntegersNote, unrepresentedPsetsNote } from '@/lib/export/changed-model-export';
 import { exportableModels } from '@/lib/export/capture-export';
 import { downloadFile, modelExportFilename } from '@/lib/export/download';
 import { landXmlIfcExportOutcome, type LandXmlIfcDownloadInput } from '@/lib/export/landXmlIfcDownload.js';
@@ -327,7 +327,8 @@ export async function executeExportDialog(params: ExecuteExportDialogParams): Pr
       const suffix = changesOnly ? '_changes' : (visibleOnly ? '_visible' : '_export');
       downloadFile(result.content, modelExportFilename(selectedModel.name, 'ifcx', suffix), 'application/json');
 
-      const losses = unrepresentedPsetsNote(result.stats.skippedCount) + lostPropertyCollisionsNote(result.stats.propertyCollisions);
+      const losses = unrepresentedPsetsNote(result.stats.skippedCount) + lostPropertyCollisionsNote(result.stats.propertyCollisions)
+        + roundedIntegersNote(result.stats.roundedIntegers);
       const ifcxMsg = `Exported IFCX: ${result.stats.nodeCount} nodes, ${result.stats.meshCount} meshes, ${result.stats.propertyCount} properties${losses}`;
       if (losses) toast.info(ifcxMsg); // #5201, #5376: not a plain success
       else toast.success(ifcxMsg);

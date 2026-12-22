@@ -115,6 +115,17 @@ export function lostPropertyCollisionsNote(collisions: readonly { valueLost: boo
   return ` — ${lost} propert${lost === 1 ? 'y' : 'ies'} shared a name across property sets, and only one value was kept`;
 }
 
+/**
+ * Toast suffix for integers beyond 2^53 whose session value was already
+ * rounded, so the file does not have the exact integer (#14585). One written
+ * with every digit is not a loss, so it is not counted.
+ */
+export function roundedIntegersNote(rounded: readonly { valueLost: boolean }[]): string {
+  const lost = rounded.filter((r) => r.valueLost).length;
+  if (lost === 0) return '';
+  return ` — ${lost} integer${lost === 1 ? '' : 's'} beyond 2^53 ${lost === 1 ? 'was' : 'were'} written rounded`;
+}
+
 /** Production dependency set for `buildChangedArtifacts`. */
 export const defaultBuildArtifactsDeps: BuildArtifactsDeps = {
   resolveStepDataStore: ensureModelExportReady,

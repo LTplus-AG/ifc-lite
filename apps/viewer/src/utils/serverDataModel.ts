@@ -18,6 +18,7 @@ import {
   comparePropertyValues,
   PropertyValueType,
   QuantityType,
+  largeIntegerDigits,
   type PropertyTable,
   type PropertySet,
   type PropertyValue,
@@ -122,7 +123,7 @@ export function convertServerDataModel(
     switch (p.property_type) {
       case 'boolean': type = PropertyValueType.Boolean; value = raw === 'true'; break;
       case 'logical': type = PropertyValueType.Logical; value = raw === 'true' ? true : raw === 'false' ? false : null; break;
-      case 'integer': type = PropertyValueType.Integer; value = raw === '' ? null : Number(raw); break;
+      case 'integer': type = PropertyValueType.Integer; value = raw === '' ? null : largeIntegerDigits(raw) ?? Number(raw); break;
       case 'real':
       case 'number': type = PropertyValueType.Real; value = raw === '' ? null : Number(raw); break;
       case 'null': type = PropertyValueType.String; value = null; break;

@@ -6,7 +6,7 @@
  * Shared option, result, and document types for IFC5 (IFCX) export.
  */
 
-import type { IfcxEncodedImage } from '@ifc-lite/ifcx';
+import type { IfcxEncodedImage, RoundedInteger } from '@ifc-lite/ifcx';
 import type { UnrepresentedPropertySet } from './ifc5-export-helpers.js';
 import type { PropertyCollision } from './ifc5-pset-properties.js';
 
@@ -67,6 +67,8 @@ export interface Ifc5ExportResult {
     unrepresentedPropertySets: UnrepresentedPropertySet[];
     /** Official-schema flat keys two psets on one entity disagreed on (#5376). With `onlyKnownProperties: false` every value also went out pset-qualified (`valueLost: false`). */
     propertyCollisions: PropertyCollision[];
+    /** Integer properties beyond 2^53 that are, or will be read as, rounded numbers (#14585). */
+    roundedIntegers: RoundedInteger[];
   };
 }
 

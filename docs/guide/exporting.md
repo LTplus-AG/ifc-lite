@@ -1172,6 +1172,16 @@ materials, property sets, and georeferencing) plus a compact
 restores the exact IFCX document while reconciling pending `MutablePropertyView`
 attribute, property, property-set, and entity-deletion edits.
 
+An integer property beyond 2^53, such as `1234567890123456789`, keeps every
+digit. Under a pset-qualified key (`onlyKnownProperties: false`) the file holds
+it as text, `{ "type": "IfcInteger", "value": "1234567890123456789" }`. An
+official `bsi::ifc::prop::*` key holds a bare value, so there it is a JSON
+number with all digits. `JSON.parse` rounds such a number, so
+`result.stats.roundedIntegers` lists each one; `valueLost: true` marks an
+integer that the session itself held only as a rounded number. To read a file
+with all digits, use `parseIfcxJson` from `@ifc-lite/ifcx` in place of
+`JSON.parse`. The readers in this repository do.
+
 A Rust-side variant is also available as `GeometryProcessor.exportIfcx(bytes, onlyKnownProperties?, pretty?)`.
 
 The low-level `IfcxWriter` in `@ifc-lite/ifcx` accepts an optional

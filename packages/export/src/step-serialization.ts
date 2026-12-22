@@ -23,7 +23,7 @@
 
 import { serializeValue, type IfcAttributeValue, type SchemaRegistry } from '@ifc-lite/parser';
 import { ifc4Registry } from './ifc4-registry.js';
-import { QuantityType, formatStepReal, escapeStepString, isCompleteStepNumericLiteral } from '@ifc-lite/data';
+import { QuantityType, formatStepReal, escapeStepString, isCompleteStepNumericLiteral, largeIntegerDigits } from '@ifc-lite/data';
 
 /**
  * Re-exported so every existing `import { escapeStepString } from
@@ -105,14 +105,6 @@ function coerceLogical(value: string | number | boolean): boolean | null {
   if (t === 'TRUE' || t === '.T.' || t === 'T' || t === '1') return true;
   if (t === 'FALSE' || t === '.F.' || t === 'F' || t === '0') return false;
   return null;
-}
-
-/**
- * INTEGER digits a double cannot hold (`'1234567890123456789'`), which a copied
- * record or property carries as text and which are written as they stand.
- */
-export function largeIntegerDigits(value: unknown): string | null {
-  return typeof value === 'string' && /^[+-]?\d+$/.test(value) && !Number.isSafeInteger(Number(value)) ? value : null;
 }
 
 /**

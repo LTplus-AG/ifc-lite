@@ -20,7 +20,7 @@
  * the entity itself is deleted since, its nodes say so with `ifclite::deleted`.
  */
 
-import { IFCLITE_ATTR, type IfcxFile, type IfcxHeader, type IfcxNode } from '@ifc-lite/ifcx';
+import { IFCLITE_ATTR, stringifyIfcx, type IfcxFile, type IfcxHeader, type IfcxNode } from '@ifc-lite/ifcx';
 import * as Y from 'yjs';
 import { childRecords, edgeOpinions, goneHolders, readChildHistory, type ChildHistory, type EdgePast } from '../doc/child-history.js';
 import { entityToJSON, iterEntities } from '../doc/entity.js';
@@ -145,5 +145,5 @@ function writeChildren(
 
 /** Serialize an IfcxFile to a string. */
 export function serializeIfcx(file: IfcxFile, pretty = true): string {
-  return pretty ? JSON.stringify(file, null, 2) : JSON.stringify(file);
+  return stringifyIfcx(file, pretty);
 }

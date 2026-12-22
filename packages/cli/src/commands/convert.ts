@@ -140,6 +140,7 @@ export async function convertCommand(args: string[]): Promise<void> {
     const warnings = [
       ...result.stats.unrepresentedPropertySets.map((u) => `Property set "${u.psetName}" on #${u.entityId} has no native IFC5 properties (preserved in STEP provenance).`),
       ...result.stats.propertyCollisions.map((c) => `Property "${c.propertyName}" on #${c.entityId} collided across ${c.psetNames.join(', ')}${c.valueLost ? ' (value overwritten)' : ''}.`),
+      ...result.stats.roundedIntegers.map((r) => `Integer "${r.propertyName}" of ${r.psetName} on #${r.entityId} is beyond 2^53${r.valueLost ? ' and was written rounded' : ': the file has every digit, but a reader that parses JSON numbers as doubles rounds it'}.`),
     ];
     const content = Buffer.from(result.content, 'utf-8');
     await writeFile(outPath, content);

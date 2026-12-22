@@ -169,6 +169,8 @@ describe('convertServerDataModel', () => {
           { property_name: 'IsExternal', property_value: 'true', property_type: 'boolean', data_type: 'IFCBOOLEAN' },
           { property_name: 'U', property_value: '0.24', property_type: 'real', data_type: 'IFCTHERMALTRANSMITTANCEMEASURE' },
           { property_name: 'Manufacturer', property_value: 'ACME', property_type: 'string', data_type: 'IFCLABEL' },
+          { property_name: 'Tag', property_value: '1234567890123456789', property_type: 'integer', data_type: 'IFCINTEGER' },
+          { property_name: 'Count', property_value: '4294967297', property_type: 'integer', data_type: 'IFCINTEGER' },
           { property_name: 'Deflection', property_value: 'Table (1 rows)', property_type: 'string', data_type_mixed: true, values: ['1', '10'] },
         ] }],
       ]),
@@ -199,6 +201,9 @@ describe('convertServerDataModel', () => {
     assert.equal(byName('U').value, 0.24);
     assert.equal(byName('U').dataType, 'IFCTHERMALTRANSMITTANCEMEASURE');
     assert.equal(byName('Manufacturer').value, 'ACME');
+    // #14585: a double cannot hold it, so it stays text, as the STEP parser's digits do.
+    assert.equal(byName('Tag').value, '1234567890123456789');
+    assert.equal(byName('Count').value, 4294967297);
     // #5224: a table's explicit "no single dataType" survives; others don't gain it.
     assert.equal(byName('Deflection').dataTypeMixed, true);
     assert.equal(byName('Deflection').dataType, undefined);

@@ -16,6 +16,8 @@ import { EXPORTED_VALUES_PREFIX, PARAM_PREFIX, parameterValueReader, withoutStat
 
 export { mirroredFlatPropertyKeys };
 import {
+  holdsInteger,
+  largeIntegerDigits,
   StringTable,
   PropertyTableBuilder,
   PropertyValueType,
@@ -275,6 +277,8 @@ function convertPropertyValue(value: unknown): {
 } {
   // Typed records (#1031) expose their actual scalar, not a JSON blob.
   if (isTypedPropertyValue(value)) {
+    const digits = holdsInteger(value.type) ? largeIntegerDigits(value.value) : null;
+    if (digits !== null) return { propType: PropertyValueType.Integer, propValue: digits };
     return convertPropertyValue(value.value);
   }
 

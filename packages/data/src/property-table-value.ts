@@ -6,6 +6,7 @@
  * Value reading and comparison helpers for columnar `PropertyTable`.
  */
 
+import { largeIntegerDigits } from './large-integer.js';
 import type { StringTable } from './string-table.js';
 import { PropertyValueType } from './types.js';
 import type { PropertyTableColumns, PropertyValue } from './property-table.js';
@@ -31,6 +32,29 @@ function warnListParseFailureOnce(listStr: string, err: unknown): void {
   );
 }
 
+type IntegerColumns = Pick<PropertyTableColumns, 'valueInt' | 'valueReal' | 'valueString'>;
+
+/**
+ * Store an Integer row. `valueInt` is 32 bits wide, so an integer outside it
+ * goes to `valueReal`, and one a double cannot hold either keeps its digits
+ * in `valueString` (#14585). Assigned to `valueInt`, it would wrap around.
+ */
+export function writeIntegerColumns(columns: IntegerColumns, idx: number, value: PropertyValue, strings: StringTable): void {
+  const digits = largeIntegerDigits(value);
+  if (digits !== null) columns.valueString[idx] = strings.intern(digits);
+  else if (Number.isInteger(value) && value !== ((value as number) | 0)) columns.valueReal[idx] = value as number;
+  else columns.valueInt[idx] = value as number;
+}
+
+/** Read what {@link writeIntegerColumns} stored: a number, or the digits as text beyond 2^53. */
+export function readIntegerColumns(columns: IntegerColumns, idx: number, strings: StringTable): number | string {
+  const si = columns.valueString[idx];
+  const digits = si > 0 && si < strings.count ? largeIntegerDigits(strings.get(si)) : null;
+  if (digits !== null) return digits;
+  const wide = columns.valueReal[idx];
+  return Number.isInteger(wide) && wide !== (wide | 0) ? wide : columns.valueInt[idx];
+}
+
 /** Decode a single row's value from a `PropertyTable` using its string table. */
 export function getPropertyValue(
   table: PropertyTableColumns,
@@ -51,7 +75,7 @@ export function getPropertyValue(
     case PropertyValueType.Real:
       return table.valueReal[idx];
     case PropertyValueType.Integer:
-      return table.valueInt[idx];
+      return readIntegerColumns(table, idx, strings);
     case PropertyValueType.Boolean:
     case PropertyValueType.Logical: {
       const boolVal = table.valueBool[idx];
@@ -116,6 +140,16 @@ export function comparePropertyValues(propValue: PropertyValue, operator: string
       case '!=':
         return propValue !== value;
     }
+  }
+
+  // An integer beyond 2^53 is held as its digits. Against a number it compares as one, and two of them compare exactly.
+  const digits = largeIntegerDigits(propValue), otherDigits = largeIntegerDigits(value);
+  if ((digits !== null && typeof value === 'number') || (otherDigits !== null && typeof propValue === 'number')) {
+    return comparePropertyValues(Number(propValue), operator, Number(value));
+  }
+  if (digits !== null && otherDigits !== null && /^[<>]=?$/.test(operator)) {
+    const difference = BigInt(digits) - BigInt(otherDigits);
+    return comparePropertyValues(difference < 0n ? -1 : difference > 0n ? 1 : 0, operator, 0);
   }
 
   if (typeof propValue === 'string' && typeof value === 'string') {

@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { IfcAttributeValue } from '@ifc-lite/data';
+import { carryIntegerDigits } from './decoded-step-kind.js';
 import { getAttributeNamesForSchema, normalizeIfcTypeName } from './ifc-schema.js';
 import type { SchemaEntityNameSnapshot } from './schema-entity-name.js';
 
@@ -98,6 +99,7 @@ function literalReadValues(values: unknown[], checkArray?: ReturnType<Materializ
           copies.set(value, copy);
           const converted = source === values ? convertedValues.get(value) : undefined;
           if (converted) convertedValues.set(copy, converted);
+          carryIntegerDigits(value, copy);
           pending.push({ source: value, target: copy });
         }
         target[index] = copy;

@@ -11,8 +11,8 @@
  * (#2472, #2488).
  */
 
-import { PropertyValueType, formatStepReal } from '@ifc-lite/data';
-import { escapeStepString, largeIntegerDigits, toStepInteger } from './step-serialization.js';
+import { PropertyValueType, formatStepReal, largeIntegerDigits } from '@ifc-lite/data';
+import { escapeStepString, toStepInteger } from './step-serialization.js';
 
 /**
  * Serialize a property value to STEP format (e.g. IFCLABEL, IFCREAL, etc.).

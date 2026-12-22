@@ -14,7 +14,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert';
 import { buildStepSeedSource } from './step-seed.js';
-import type { IfcDataStore } from '@ifc-lite/parser';
+import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
 
 function makeFakeStore(): IfcDataStore {
   const rows = new Map<number, { guid: string; name: string; desc: string; objType: string; type: string }>([
@@ -256,5 +256,23 @@ describe('collab step-seed spatial hierarchy (buildChildrenByPath)', () => {
     const project = Array.from(source.entities).find((e) => e.guid === 'GUID-PROJ')!;
     assert.ok(project.attributes, 'seeded project must carry attributes');
     assert.ok(!('bsi::ifc::prop::Elevation' in project.attributes));
+  });
+
+  it('seeds an integer beyond 2^53 with every digit of the file (#14585)', async () => {
+    const bytes = new TextEncoder().encode(`ISO-10303-21;
+HEADER;
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCWALL('0WALL00000000000000000',$,'Wall',$,$,$,$,$,$);
+#2=IFCPROPERTYSINGLEVALUE('Tag',$,IFCINTEGER(1234567890123456789),$);
+#3=IFCPROPERTYSET('0PSET00000000000000000',$,'Pset_Tracking',$,(#2));
+#4=IFCRELDEFINESBYPROPERTIES('0REL000000000000000001',$,$,$,(#1),#3);
+ENDSEC;
+END-ISO-10303-21;
+`);
+    const store = await new IfcParser().parseColumnar(bytes.buffer as ArrayBuffer, { disableWorkerScan: true });
+    const wall = Array.from(buildStepSeedSource(store).entities).find((e) => e.guid === '0WALL00000000000000000')!;
+    assert.deepEqual({ ...wall.psets!.Pset_Tracking.Tag as object }, { type: 'IFCINTEGER', value: '1234567890123456789' });
   });
 });

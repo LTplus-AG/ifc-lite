@@ -18,6 +18,7 @@ import type { EntityExtractor } from './entity-extractor.js';
 import { PropertyValueType } from '@ifc-lite/data';
 import type { PropertyValue } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
+import { typedIntegerDigits } from './decoded-step-kind.js';
 import { resolvePropertyReferenceValue } from './property-reference-value.js';
 import { ComplexPropertyBudget, resolveComplexPropertyValue } from './property-complex-value.js';
 
@@ -84,7 +85,7 @@ function memberValues(members: unknown[]): { values: string[]; types: Array<stri
     const types: Array<string | undefined> = [];
     for (const m of members) {
         const typed = Array.isArray(m) && m.length === 2;
-        const v = typed ? String(m[1]) : String(m);
+        const v = typed ? typedIntegerDigits(m) ?? String(m[1]) : String(m);
         if (v === 'null' || v === 'undefined') continue;
         values.push(v);
         types.push(typed ? String(m[0]).toUpperCase() : undefined);
@@ -142,22 +143,18 @@ export function parsePropertyValue(propEntity: IfcEntity): ParsedIfcPropertyValu
 
         case 'IFCPROPERTYBOUNDEDVALUE': {
             // [Name, Description, UpperBoundValue, LowerBoundValue, Unit, SetPointValue]
-            const upper = extractNumericValue(attrs[2]);
-            const lower = extractNumericValue(attrs[3]);
-            const setPoint = extractNumericValue(attrs[5]);
-            const displayValue = setPoint ?? upper ?? lower;
-            let display = displayValue != null ? String(displayValue) : '';
-            if (lower != null && upper != null) {
-                display += ` [${lower} – ${upper}]`;
+            // `attrs` holds copies of typed values, so the digits are read from the record.
+            const [upperText, lowerText, setPointText] = [2, 3, 5].map((slot) => numberText(propEntity.attributes?.[slot]));
+            let display = setPointText ?? upperText ?? lowerText ?? '';
+            if (lowerText != null && upperText != null) {
+                display += ` [${lowerText} – ${upperText}]`;
             }
             // Surface every defined bound as a candidate value — IDS
             // bounded-property checks pass when ANY of the bounds /
             // setpoint matches the constraint, per upstream ifctester.
             const candidates: string[] = [];
-            if (lower != null) candidates.push(String(lower));
-            if (upper != null && upper !== lower) candidates.push(String(upper));
-            if (setPoint != null && setPoint !== lower && setPoint !== upper) {
-                candidates.push(String(setPoint));
+            for (const text of [lowerText, upperText, setPointText]) {
+                if (text != null && !candidates.includes(text)) candidates.push(text);
             }
             // Carry the IFC-declared measure tag so the IDS-side data
             // type comparison and unit conversion both work.
@@ -172,7 +169,7 @@ export function parsePropertyValue(propEntity: IfcEntity): ParsedIfcPropertyValu
                 inferDataType(attrs[2]) ||
                 inferDataType(attrs[3]);
             return {
-                type: displayValue != null ? 1 : 0,
+                type: display ? 1 : 0,
                 value: display || null,
                 structure: 'bounded',
                 ...(candidates.length > 0 ? { values: candidates } : {}),
@@ -310,6 +307,13 @@ export function extractNumericValue(attr: unknown): number | null {
     if (typeof attr === 'number') return attr;
     if (Array.isArray(attr) && attr.length === 2 && typeof attr[1] === 'number') return attr[1];
     return null;
+}
+
+/** The number of a possibly typed STEP value as text, with every digit of an INTEGER beyond 2^53. */
+function numberText(attr: IfcAttributeValue | undefined): string | null {
+    const value = attr === undefined ? undefined : parsedWriteValue(attr);
+    const number = extractNumericValue(value);
+    return typedIntegerDigits(value) ?? (number === null ? null : String(number));
 }
 
 /** Copy the optional parts of a decoded value onto an extracted property. */

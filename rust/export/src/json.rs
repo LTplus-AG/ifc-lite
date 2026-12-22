@@ -36,12 +36,19 @@ pub(crate) fn finite_json_number(n: f64) -> Value {
     if n.is_finite() { json!(n) } else { json!(n.to_string()) }
 }
 
+/// The largest integer below which every integer is an exact `f64`.
+const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
+
 /// Coerce a rendered property value to a typed JSON value by the primitive it
 /// was written as. A type-tag allowlist here once missed most IFC measures, so
 /// `IFCTHERMALTRANSMITTANCEMEASURE(0.24)` exported as a string (#7681).
 pub(crate) fn typed_value(p: &PropValue) -> Value {
     match p.kind {
+        // `f64` rounds an integer beyond 2^53, so that one is written from its digits (#14585).
         ValueKind::Number => {
+            if let Some(i) = p.value.parse::<i64>().ok().filter(|i| i.unsigned_abs() > MAX_SAFE_INTEGER) {
+                return json!(i);
+            }
             p.value.parse::<f64>().map(finite_json_number).unwrap_or_else(|_| json!(p.value))
         }
         ValueKind::Bool => json!(p.value == "true"),
@@ -173,5 +180,19 @@ END-ISO-10303-21;\n";
         let length = quantities.iter().find(|q| q["name"] == "Length").expect("Length quantity present");
         assert!(!length["value"].is_null(), "an out-of-range REAL must not collapse to null");
         assert_eq!(length["value"], json!("inf"));
+    }
+
+    /// #14585: the JSON, JSON-LD and IFCX exports read a number as `f64`, which
+    /// rounded `IFCINTEGER(1234567890123456789)` to `1234567890123456800`.
+    #[test]
+    fn an_integer_beyond_2_53_is_written_with_every_digit() {
+        let shown = |value: &str| {
+            typed_value(&PropValue { name: "P".into(), value: value.into(), value_type: "IFCINTEGER".into(), kind: ValueKind::Number }).to_string()
+        };
+        assert_eq!(shown("1234567890123456789"), "1234567890123456789");
+        assert_eq!(shown("-9007199254740993"), "-9007199254740993");
+        assert_eq!(shown("0.24"), "0.24");
+        // Below 2^53 the output stays as it was.
+        assert_eq!(shown("9007199254740991"), "9007199254740991.0");
     }
 }

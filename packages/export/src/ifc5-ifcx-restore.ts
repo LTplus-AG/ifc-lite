@@ -11,13 +11,14 @@
  */
 
 import { asSourceBytes, extractPropertiesOnDemand, type IfcDataStore } from '@ifc-lite/parser';
-import { IfcTypeEnum } from '@ifc-lite/data';
+import { IfcTypeEnum, PropertyValueType, type Property } from '@ifc-lite/data';
 import { ifcGuidToUuid, isValidIfcGuid } from '@ifc-lite/encoding';
 import type { EffectiveChange, MutablePropertyView } from '@ifc-lite/mutations';
-import { ATTR, IFCLITE_ATTR, V5A_ATTR_PREFIX, blake3Digest, composeIfcx, type IfcxFile, type IfcxNode } from '@ifc-lite/ifcx';
+import { ATTR, IFCLITE_ATTR, V5A_ATTR_PREFIX, blake3Digest, composeIfcx, ifcxPropertyValue, integerRounding, parseIfcxJson, stringifyIfcx, type IfcxFile, type IfcxNode, type RoundedInteger } from '@ifc-lite/ifcx';
 import type { Ifc5ExportOptions, Ifc5ExportResult } from './ifc5-exporter.js';
 import { IFCX_DOC_CHUNK_PREFIX, IFCX_DOC_PSET_NAME } from './ifcx-step-native.js';
 import { utf8ByteLength } from './ifc5-step-roundtrip.js';
+import { unroundedPropertyValue } from './unrounded-property-value.js';
 import { withoutComments } from './step-comment-skip.js';
 
 interface StoredIfcxPayload {
@@ -165,7 +166,7 @@ function parseStoredPayload(props: Array<{ name: string; value: unknown }>): { p
   if (indexedChunks.length === 0) return undefined;
   indexedChunks.sort((a, b) => a.idx - b.idx);
   for (let i = 0; i < indexedChunks.length; i++) if (indexedChunks[i].idx !== i) throw new Error(`Missing or duplicate chunk ${IFCX_DOC_CHUNK_PREFIX}${i} in ${IFCX_DOC_PSET_NAME}.`);
-  const parsed = JSON.parse(indexedChunks.map((c) => c.text).join('')) as StoredIfcxPayload;
+  const parsed = parseIfcxJson(indexedChunks.map((c) => c.text).join('')) as StoredIfcxPayload;
   if (!isPlainObject(parsed) || parsed.formatVersion !== 1 || !isPlainObject(parsed.header) || typeof parsed.header.ifcxVersion !== 'string'
     || !Array.isArray(parsed.imports) || !isPlainObject(parsed.schemas) || !Array.isArray(parsed.data)
     || (parsed.guidToPath !== undefined && !isPlainObject(parsed.guidToPath))
@@ -256,6 +257,15 @@ export function tryRestoreIfcxFromStep(dataStore: IfcDataStore, mutationView: Mu
     return mesh;
   };
 
+  // Only this session's edits are reported: the rest of the document goes back as it came.
+  const roundedIntegers: RoundedInteger[] = [];
+  const propertyPatch = (entityId: number, setName: string, key: string, prop: Pick<Property, 'name' | 'value' | 'type'>): unknown => {
+    const value = unroundedPropertyValue(dataStore, mutationView, entityId, setName, prop);
+    const rounding = integerRounding(value, prop.type, !key.startsWith(V5A_ATTR_PREFIX));
+    if (rounding) roundedIntegers.push({ entityId, psetName: setName, propertyName: prop.name, ...rounding });
+    return ifcxPropertyValue(value, prop.type) ?? null;
+  };
+
   let meshCount = 0, propertyCount = 0;
   const restoredData: IfcxNode[] = parsed.data.map((node, idx) => {
     const refId = meshRefByIndex.get(idx);
@@ -310,11 +320,14 @@ export function tryRestoreIfcxFromStep(dataStore: IfcDataStore, mutationView: Mu
         if (change.deleted) patch[key] = null;
         else {
           const mut = mutationView.getPropertyMutation?.(change.entityId, change.setName, change.name);
-          patch[key] = mut ? (mut.value ?? null) : (change.newValue ?? null);
+          patch[key] = mut ? propertyPatch(change.entityId, change.setName, key, { name: change.name, value: mut.value ?? null, type: mut.valueType ?? PropertyValueType.String }) : (change.newValue ?? null);
         }
       } else if (change.kind === 'pset-added' && change.setName) {
         const pset = mutationView.getForEntity(change.entityId).find((s) => s.name === change.setName);
-        if (pset) for (const prop of pset.properties) patch[resolvePropKey(targetPath, change.setName, prop.name)] = prop.value ?? null;
+        if (pset) for (const prop of pset.properties) {
+          const key = resolvePropKey(targetPath, change.setName, prop.name);
+          patch[key] = propertyPatch(change.entityId, change.setName, key, prop);
+        }
       } else if (change.kind === 'pset-deleted' && change.setName) {
         // Members are keyed by set name. IFCX -> STEP gives each element unique
         // set names, so a detach by GlobalId removes exactly that set. A replayed
@@ -337,9 +350,9 @@ export function tryRestoreIfcxFromStep(dataStore: IfcDataStore, mutationView: Mu
     ...(isPlainObject(parsed.extraTopLevel) ? parsed.extraTopLevel : {}),
     header: parsed.header, imports: parsed.imports, schemas: parsed.schemas, data: restoredData,
   };
-  const content = options.prettyPrint !== false ? JSON.stringify(file, null, 2) : JSON.stringify(file);
+  const content = stringifyIfcx(file, options.prettyPrint !== false);
   return {
     content,
-    stats: { nodeCount: restoredData.length, propertyCount, meshCount, fileSize: utf8ByteLength(content), skippedCount: 0, unrepresentedPropertySets: [], propertyCollisions: [] },
+    stats: { nodeCount: restoredData.length, propertyCount, meshCount, fileSize: utf8ByteLength(content), skippedCount: 0, unrepresentedPropertySets: [], propertyCollisions: [], roundedIntegers },
   };
 }

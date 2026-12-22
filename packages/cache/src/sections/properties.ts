@@ -7,7 +7,7 @@
  */
 
 import type { PropertyTable, PropertyValue, StringTable } from '@ifc-lite/data';
-import { comparePropertyValues, groupPropertySetsByInstance, PropertyValueType } from '@ifc-lite/data';
+import { comparePropertyValues, groupPropertySetsByInstance, PropertyValueType, readIntegerColumns } from '@ifc-lite/data';
 import { BufferWriter, BufferReader } from '../utils/buffer-utils.js';
 
 /**
@@ -109,7 +109,7 @@ export function readProperties(reader: BufferReader, strings: StringTable): Prop
       case PropertyValueType.Real:
         return valueReal[idx];
       case PropertyValueType.Integer:
-        return valueInt[idx];
+        return readIntegerColumns({ valueInt, valueReal, valueString }, idx, strings);
       case PropertyValueType.Boolean:
       case PropertyValueType.Logical:
         const boolVal = valueBool[idx];

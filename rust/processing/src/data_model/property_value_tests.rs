@@ -61,3 +61,18 @@ fn a_reference_to_a_class_ifc4x3_dropped_reads_its_name() {
     assert_eq!(property_reference_label(&mut decoder, 10), "Door Style A");
     assert_eq!(property_reference_label(&mut decoder, 99), "#99", "a dangling target still reads as present");
 }
+
+/// #14585: `as_float` rounded an INTEGER beyond 2^53, so the server and the
+/// flat exports disagreed with the file. A REAL is a double and stays one.
+#[test]
+fn an_integer_beyond_2_53_keeps_its_digits() {
+    let integer = |name: &str, i: i64| AttributeValue::Typed { name: name.into(), value: Box::new(AttributeValue::Integer(i)) };
+    for i in [1_234_567_890_123_456_789, -9_007_199_254_740_993, i64::MAX] {
+        assert_eq!(resolve_single_value(&integer("IFCINTEGER", i)), (i.to_string(), "integer".into(), Some("IFCINTEGER".into())));
+        assert_eq!(super::number_text(&integer("IFCCOUNTMEASURE", i)), Some(i.to_string()));
+    }
+    assert_eq!(resolve_single_value(&integer("IFCINTEGER", 7)).0, "7");
+    let real = AttributeValue::Typed { name: "IFCREAL".into(), value: Box::new(AttributeValue::Float(2.5)) };
+    assert_eq!(resolve_single_value(&real).0, "2.5");
+    assert_eq!(super::number_text(&AttributeValue::String("7".into())), None);
+}

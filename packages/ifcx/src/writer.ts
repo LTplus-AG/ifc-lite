@@ -12,6 +12,7 @@ import type { IfcxFile, IfcxNode, IfcxHeader } from './types.js';
 import type { DerivedEntities, EntityTable, PropertyTable, SpatialHierarchy } from '@ifc-lite/data';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { IFCX_VERSION } from '@ifc-lite/data';
+import { ifcxPropertyValue, integerRounding, stringifyIfcx, USER_PREFIX, type RoundedInteger } from './integer-json.js';
 import { collectRequiredImports } from './writer-imports.js';
 import { writerEntities } from './writer-entities.js';
 import { hasSpatialRelationshipEdits, indexSpatialEdges } from './writer-spatial.js';
@@ -76,6 +77,8 @@ export interface IfcxExportResult {
     nodeCount: number;
     propertyCount: number;
     fileSize: number;
+    /** Integer properties beyond 2^53 that are, or will be read as, rounded numbers. */
+    roundedIntegers: RoundedInteger[];
   };
 }
 
@@ -94,7 +97,8 @@ export class IfcxWriter {
    */
   export(options: IfcxExportOptions = {}): IfcxExportResult {
     const header = this.createHeader(options);
-    const nodes = this.collectNodes(options);
+    const roundedIntegers: RoundedInteger[] = [];
+    const nodes = this.collectNodes(options, roundedIntegers);
 
     const file: IfcxFile = {
       header,
@@ -103,9 +107,7 @@ export class IfcxWriter {
       data: nodes,
     };
 
-    const content = options.prettyPrint !== false
-      ? JSON.stringify(file, null, 2)
-      : JSON.stringify(file);
+    const content = stringifyIfcx(file, options.prettyPrint !== false);
 
     let propertyCount = 0;
     for (const node of nodes) {
@@ -120,6 +122,7 @@ export class IfcxWriter {
         nodeCount: nodes.length,
         propertyCount,
         fileSize: new TextEncoder().encode(content).length,
+        roundedIntegers,
       },
     };
   }
@@ -140,7 +143,7 @@ export class IfcxWriter {
   /**
    * Collect all nodes for export
    */
-  private collectNodes(options: IfcxExportOptions): IfcxNode[] {
+  private collectNodes(options: IfcxExportOptions, roundedIntegers: RoundedInteger[]): IfcxNode[] {
     const nodes: IfcxNode[] = [];
     const { spatialHierarchy, mutationView, idToPath } = this.data;
     const rows = writerEntities(this.data, options.applyMutations !== false);
@@ -211,7 +214,7 @@ export class IfcxWriter {
 
       // Add properties if requested
       if (options.includeProperties !== false) {
-        const props = this.getPropertiesForEntity(expressId, options);
+        const props = this.getPropertiesForEntity(expressId, options, roundedIntegers);
         for (const [key, value] of Object.entries(props)) {
           attributes[key] = value;
         }
@@ -239,28 +242,19 @@ export class IfcxWriter {
    */
   private getPropertiesForEntity(
     entityId: number,
-    options: IfcxExportOptions
+    options: IfcxExportOptions,
+    roundedIntegers: RoundedInteger[],
   ): Record<string, unknown> {
     const result: Record<string, unknown> = {};
     const { mutationView, properties } = this.data;
 
-    // Get properties from mutation view if available and applying mutations
-    if (mutationView && options.applyMutations !== false) {
-      const psets = mutationView.getForEntity(entityId);
-      for (const pset of psets) {
-        for (const prop of pset.properties) {
-          const key = `user::${pset.name}::${prop.name}`;
-          result[key] = prop.value;
-        }
-      }
-    } else if (properties) {
-      // Get properties from table
-      const psets = properties.getForEntity(entityId);
-      for (const pset of psets) {
-        for (const prop of pset.properties) {
-          const key = `user::${pset.name}::${prop.name}`;
-          result[key] = prop.value;
-        }
+    // The mutation view is the effective state; the table is the file's.
+    const source = mutationView && options.applyMutations !== false ? mutationView : properties;
+    for (const pset of source?.getForEntity(entityId) ?? []) {
+      for (const prop of pset.properties) {
+        result[`${USER_PREFIX}${pset.name}::${prop.name}`] = ifcxPropertyValue(prop.value, prop.type);
+        const rounding = integerRounding(prop.value, prop.type, true);
+        if (rounding) roundedIntegers.push({ entityId, psetName: pset.name, propertyName: prop.name, ...rounding });
       }
     }
 

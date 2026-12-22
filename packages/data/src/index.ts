@@ -14,6 +14,7 @@ export type { ExactTypeNameSource } from './exact-type-name.js';
 export { resolvedTypeName } from './resolved-type-name.js';
 export type { EntityTable, EntityTableColumns } from './entity-table.js';
 export { PropertyTableBuilder, propertyTableFromColumns, propertyTableToColumns, comparePropertyValues } from './property-table.js';
+export { readIntegerColumns } from './property-table-value.js';
 export { groupPropertySetsByInstance } from './group-property-sets.js';
 export type { PropertyTable, PropertyTableColumns, PropertySet, Property, PropertyValue } from './property-table.js';
 export { QuantityTableBuilder, quantityTableFromColumns, quantityTableToColumns } from './quantity-table.js';
@@ -77,6 +78,7 @@ export {
   escapeStepString,
 } from './step-serializers.js';
 export { isCompleteStepNumericLiteral } from './step-numeric-literal.js';
+export { holdsInteger, largeIntegerDigits } from './large-integer.js';
 export {
   fileSchemaIdentifier,
   validateStepTargetSchema,

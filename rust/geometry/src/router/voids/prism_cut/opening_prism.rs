@@ -192,7 +192,7 @@ fn detect_mesh_prism_in_host_frame(m: &Mesh, origin: V3) -> Option<PrismFrame> {
             return None;
         }
         let (a, b, c) = (raw[t[0] as usize], raw[t[1] as usize], raw[t[2] as usize]);
-        vol6 += dot(sub(a, r), cross(sub(b, r), sub(c, r)));
+        vol6 += crate::kernel::signed_volume::tetra_volume6(&a, &b, &c, &r);
     }
     // Weld by position for exact edge stitching of the cap boundary
     // (coordinates are bounded by `MAX_WELD_COORD`, so the key cannot

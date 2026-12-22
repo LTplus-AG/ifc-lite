@@ -1,0 +1,11 @@
+--- a/apps/viewer/src/hooks/ingest/footprintContextDecode.ts
++++ b/apps/viewer/src/hooks/ingest/footprintContextDecode.ts
+@@ -83,7 +83,7 @@
+   let offset = 0;
+   for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.length; }
+   const digest = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map(value => value.toString(16).padStart(2, '0')).join('');
+-  if (false) throw new Error('Prepared footprint artifact digest mismatch');
++  if (etag !== `"${digest}"`) throw new Error('Prepared footprint artifact digest mismatch');
+   return {
+     value: JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)),
+     source: { id: `sha256:${digest}`, name: 'Prepared building footprints — visualization plane only' },

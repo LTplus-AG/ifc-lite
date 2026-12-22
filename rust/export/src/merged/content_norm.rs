@@ -324,7 +324,7 @@ pub(super) fn keyed_record<'a>(line: &'a [u8], src: &KeySource<'a, '_>) -> Optio
 }
 
 #[path = "content_scale.rs"]
-mod scale;
+pub(in crate::merged) mod scale;
 
 #[cfg(test)]
 #[path = "content_norm_tests.rs"]

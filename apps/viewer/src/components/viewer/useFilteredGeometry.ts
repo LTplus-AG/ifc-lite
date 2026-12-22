@@ -74,6 +74,7 @@ export function useFilteredGeometry(
     return sawTypeGeometryRef.current;
     // geometryContentVersion bumps per streaming batch — picks up type geometry
     // that arrives in a later batch even when the meshes array is mutated in place.
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- streamed batches append to the same meshes array, so only this version reveals a first type mesh
   }, [mergedGeometryResult, geometryContentVersion]);
 
   // Does the model carry any PLACED occurrence (class 0)? Used to decide whether
@@ -103,6 +104,7 @@ export function useFilteredGeometry(
     }
     occGeoScanLenRef.current = meshes.length;
     return sawOccurrenceRef.current;
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- streamed batches append to the same meshes array, so only this version reveals a first placed mesh
   }, [mergedGeometryResult, geometryContentVersion]);
 
   // An adopted scene snapshot draws before its meshes decode: its stored type
@@ -178,6 +180,7 @@ export function useFilteredGeometry(
     unionRef.current = { parts: [meshes, stored], result };
     return result;
     // geometryContentVersion: a batch can land in a list mutated in place.
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- streamed batches append to the same meshes array, and the index must scan them
   }, [mergedGeometryResult, geometryContentVersion, typeVisibility, structuralViewMode, retypedClasses, effectiveViewMode, hasPlaced, snapshotIndex]);
   // Adoption paints once the viewport below has committed these ids.
   useEffect(() => { acknowledgeSnapshotTypeIndex(snapshotIndex); }, [snapshotIndex, typeHidden]);

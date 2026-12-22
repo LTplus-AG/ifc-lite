@@ -16,6 +16,8 @@ import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { Crosshair, SquareX, ListChecks, Filter } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
+import { PlainButton } from '@/components/ui/plain-button';
+import { Checkbox } from '@/components/ui/checkbox';
 import { useViewerStore } from '@/store';
 import { toGlobalIdFromModels } from '@/store/globalId';
 import { cn } from '@/lib/utils';
@@ -183,9 +185,8 @@ export function SearchModalText({ results, availableModelIds, onClose }: SearchM
         <Filter className="h-3 w-3 text-muted-foreground" />
         <span className="mr-1 text-muted-foreground">{t('searchModal.text.fieldLabel')}</span>
         {FIELD_FILTERS.map((f) => (
-          <button
+          <PlainButton
             key={f.value}
-            type="button"
             onClick={() => setSearchFieldFilter(f.value)}
             className={cn(
               'rounded border px-2 py-0.5 transition-colors',
@@ -195,7 +196,7 @@ export function SearchModalText({ results, availableModelIds, onClose }: SearchM
             )}
           >
             {t(f.labelKey)}
-          </button>
+          </PlainButton>
         ))}
         {hasModelChips && (
           <>
@@ -206,9 +207,8 @@ export function SearchModalText({ results, availableModelIds, onClose }: SearchM
               const model = models.get(id);
               const label = model?.name ?? id.slice(0, 6);
               return (
-                <button
+                <PlainButton
                   key={id}
-                  type="button"
                   onClick={() => toggleSearchModelFilter(id, availableModelIds)}
                   className={cn(
                     'rounded border px-2 py-0.5 transition-colors',
@@ -219,17 +219,16 @@ export function SearchModalText({ results, availableModelIds, onClose }: SearchM
                   title={id}
                 >
                   {label}
-                </button>
+                </PlainButton>
               );
             })}
             {searchModelFilter !== null && (
-              <button
-                type="button"
+              <PlainButton
                 onClick={clearSearchModelFilter}
                 className="ml-1 text-2xs text-muted-foreground underline hover:text-foreground"
               >
                 {t('searchModal.text.resetModelFilter')}
-              </button>
+              </PlainButton>
             )}
           </>
         )}
@@ -308,13 +307,12 @@ export function SearchModalText({ results, availableModelIds, onClose }: SearchM
                   )}
                   onMouseEnter={() => setSearchHighlightIndex(vRow.index)}
                 >
-                  <input
-                    type="checkbox"
+                  <Checkbox
                     checked={isChecked}
                     onClick={(e) => e.stopPropagation()}
-                    onChange={() => toggleAdditive(r)}
+                    onCheckedChange={() => toggleAdditive(r)}
                     aria-label={t('searchModal.text.toggleRowAriaLabel', { name: r.name || r.globalId })}
-                    className="shrink-0 cursor-pointer"
+                    className="size-3.5 cursor-pointer"
                   />
                   <Badge variant="secondary" className="shrink-0 font-mono text-2xs uppercase">
                     {r.typeName}

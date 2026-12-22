@@ -82,7 +82,7 @@ export function MeasureToolbar() {
 
   const handleClear = useCallback(async () => {
     if (await confirmDialog({ description: t('measure.clearAllConfirm'), destructive: true })) clearMeasurements();
-  }, [clearMeasurements, t]);
+  }, [clearMeasurements, confirmDialog, t]);
 
   return (
     <HudItem region="top-center" order={0}>

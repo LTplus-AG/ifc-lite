@@ -71,10 +71,6 @@ export function AssistantPanel() {
   const stale = useViewerStore(() => state.snapshot ? !evidenceIsCurrent(state.snapshot) : true);
   // Held outside the panel so a draft survives the narrow-layout sheet and host switches.
   const prompt = useAssistantDraft(s => s.text);
-  useEffect(() => {
-    const draft = useAssistantDraft.getState();
-    if (draft.intent && draft.intent.evidenceId !== state.snapshot?.id) useAssistantDraft.setState({ intent: null });
-  }, [state.snapshot?.id]);
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [picking, setPicking] = useState(false);
   const [attachments, setAttachments] = useState(NO_ATTACHMENTS);

@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "loadFile's WASM path, split out of useIfcLoader.ts (#13379), must re-check staleness after the local cache lookup resolves: a Cancel at the cache miss must not repaint progress or reach the parse",
+  "key": "apps/viewer/src/hooks/ingest/wasmModelLoad.ts",
+  "mutation": "tests/evidence/cleanup-p07-ifc-loader-cache-miss-stale/resume-after-cache-miss-cancel.oracle.patch",
+  "test": "apps/viewer/src/hooks/useIfcLoader.cacheMissCancel.test.tsx"
+}

@@ -17,6 +17,7 @@ use serde_json::Value;
 
 use super::base::pvt;
 use super::jsval::{format_step_real, js_to_number, json_number, json_to_js_string, step_integer};
+use super::values::large_integer_digits;
 use crate::generated::step_log_tables::{BaseKind, ValueMember, ValueType, IFC_VALUE_MEMBERS};
 use crate::step_text::quoted;
 
@@ -204,8 +205,10 @@ fn accepted_bases(ty: u8) -> Option<&'static [BaseKind]> {
 fn fits_base(value: &Value, base: BaseKind) -> bool {
     match base {
         BaseKind::String => value.is_string(),
-        BaseKind::Real | BaseKind::Number => json_number(value).is_some_and(f64::is_finite),
-        BaseKind::Integer => json_number(value).is_some_and(|n| n.fract() == 0.0 && step_integer(n).is_some()),
+        BaseKind::Real => json_number(value).is_some_and(f64::is_finite),
+        BaseKind::Number => json_number(value).is_some_and(f64::is_finite) || large_integer_digits(value).is_some(),
+        // An integer beyond 2^53 comes as text, so that its digits stay exact.
+        BaseKind::Integer => large_integer_digits(value).is_some() || json_number(value).is_some_and(|n| n.fract() == 0.0 && step_integer(n).is_some()),
         BaseKind::Boolean | BaseKind::Logical => value.is_boolean(),
         BaseKind::Binary => false,
     }
@@ -238,7 +241,7 @@ fn declared_type(value: &Value, ty: u8, data_type: Option<&str>) -> Option<&'sta
     if !fits_base(value, base) {
         return None;
     }
-    if member.constrained && !satisfies(member.name, json_number(value).unwrap_or(f64::NAN)) {
+    if member.constrained && !satisfies(member.name, js_to_number(value)) {
         return (!member.relaxed.is_empty()).then_some(member.relaxed);
     }
     Some(member.name)
@@ -273,7 +276,7 @@ pub(crate) fn serialize_property_value(value: &Value, ty: u8) -> String {
                 "$".to_string()
             }
         }
-        pvt::INTEGER => match step_integer(js_round(js_to_number(value))) {
+        pvt::INTEGER => match large_integer_digits(value).or_else(|| step_integer(js_round(js_to_number(value)))) {
             Some(digits) => format!("IFCINTEGER({digits})"),
             None => "$".to_string(),
         },

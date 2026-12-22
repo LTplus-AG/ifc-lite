@@ -1,0 +1,12 @@
+diff --git a/apps/viewer/src/hooks/ingest/modelInitialize.ts b/apps/viewer/src/hooks/ingest/modelInitialize.ts
+--- a/apps/viewer/src/hooks/ingest/modelInitialize.ts
++++ b/apps/viewer/src/hooks/ingest/modelInitialize.ts
+@@ -78,7 +78,7 @@ export function createModelInitializer(ctx: ModelInitializerContext) {
+   const initializeModel = (mode?: 'unbounded') => {
+     if (session.initialized) return;
+     commitPrimarySession();
+-
++    session.initialized = true;
+     // Reset all viewer state before loading new file — PRIMARY ONLY. A
+     // federated add must never wipe model #1; it joins the existing map.
+     if (target.kind === 'primary') {

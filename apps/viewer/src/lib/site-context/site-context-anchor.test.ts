@@ -192,3 +192,50 @@ for (const change of ['selected', 'reference-mutation'] as const) {
     } finally { configureCrsLoaders(previous); }
   });
 }
+
+// #13091: the shared Swiss adapter reports coverage without throwing through UI.
+test('context anchor outside Swiss coverage returns the existing refusal', async()=>{
+  const model=swissModel('outside',1,'LN02');
+  model.spatialReference=spatialReferenceFromIfc({
+    mapConversion:{...conversion,eastings:1_000_000,northings:1_000_000},
+    projectedCRS:{id:3,name:'EPSG:2056',mapUnitScale:1,verticalDatum:'LN02'},
+    lengthUnitScale:1,coordinateInfo:FRAME,
+  });
+  seed(model);
+  assert.deepEqual(await resolveSiteContextAnchor('outside'),{ok:false,reason:'outside-switzerland'});
+});
+
+test('non-Swiss IFC with a non-LN02 vertical datum resolves to outside-switzerland so worldwide context is reachable', async () => {
+  const previous = configureCrsLoaders({
+    epsgDefinition: async (code) => code === '25832'
+      ? '+proj=utm +zone=32 +ellps=GRS80 +towgs84=0,0,0,0,0,0,0 +units=m +no_defs +type=crs'
+      : null,
+  });
+  try {
+    const karlsruheRef = spatialReferenceFromIfc({
+      mapConversion: { id: 1, sourceCRS: 2, targetCRS: 3, eastings: 456_000, northings: 5_428_000, orthogonalHeight: 115 },
+      projectedCRS: { id: 3, name: 'EPSG:25832', mapUnitScale: 1, verticalDatum: 'EPSG:3855' },
+      lengthUnitScale: 1,
+      coordinateInfo: FRAME,
+    });
+    const karlsruhe = {
+      ...fixtureModel('karlsruhe'),
+      ifcDataStore: undefined,
+      loadedAt: 1,
+      spatialReference: karlsruheRef,
+      geometryResult: { meshes: [], coordinateInfo: FRAME },
+    } as unknown as FederatedModel;
+    seed(karlsruhe);
+    assert.deepEqual(await resolveSiteContextAnchor('karlsruhe'), { ok: false, reason: 'outside-switzerland' });
+
+    const nonIfcOutside = {
+      ...karlsruhe,
+      id: 'karlsruhe-city',
+      spatialReference: { ...karlsruheRef, vertical: undefined, sourceMetadata: { format: 'context-snapshot' } },
+    } as unknown as FederatedModel;
+    seed(nonIfcOutside);
+    assert.deepEqual(await resolveSiteContextAnchor('karlsruhe-city'), { ok: false, reason: 'outside-switzerland' });
+  } finally {
+    configureCrsLoaders(previous);
+  }
+});

@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: MPL-2.0
 import { generateIfcGuid } from '@ifc-lite/encoding';
 import type { StoreEditor } from '@ifc-lite/mutations';
-import type { IfcDataStore } from '@ifc-lite/parser';
+import { relatingValue, type IfcDataStore } from '@ifc-lite/parser';
 import type { AuthoringGuidOptions } from './anchor.js';
 import { AnchorEntityReader } from './resolve-anchor.js';
 import { liveEntityConforms } from './resolve-relations.js';
 import { refId } from './host-geometry-frame.js';
+import { refToken } from './copy-frame.js';
+import { refList } from './style-entity-reader.js';
 
 /** Occurrence operation plus an independent style/type for mirrored doors.
  * A shared IfcDoorStyle (IFC2X3) or IfcDoorType must keep unselected users' hand. */
@@ -27,7 +29,7 @@ export function mirrorDoorHandedness(
   // Snapshot membership before emitting relationships of the same class.
   for (const id of [...reader.ids('IFCRELDEFINESBYTYPE')]) {
     const rel = reader.entity(id)!;
-    const related = rel.attributes[4], typeId = refId(rel.attributes[5]);
+    const related = rel.attributes[4], typeId = refId(relatingValue(store, id, rel.attributes[5], view));
     if (!Array.isArray(related) || typeId === null) continue;
     const selected = related.filter(value => doors.has(refId(value) ?? -1));
     if (!selected.length) continue;
@@ -40,7 +42,7 @@ export function mirrorDoorHandedness(
     if (slot < 0 || operation === null) continue;
     let clone = clones.get(typeId);
     if (clone === undefined) {
-      const attributes = [...structuredClone(type.attributes)];
+      const attributes = withReferences(type);
       attributes[type.names.indexOf('GlobalId')] = generateIfcGuid(options.guidRandom);
       const nameSlot = type.names.indexOf('Name');
       if (nameSlot >= 0 && typeof attributes[nameSlot] === 'string') attributes[nameSlot] += ' (mirrored)';
@@ -51,13 +53,26 @@ export function mirrorDoorHandedness(
     const remaining = related.filter(value => !doors.has(refId(value) ?? -1)).map(value => `#${refId(value)}`);
     if (remaining.length) editor.setPositionalAttribute(id, 4, remaining);
     else editor.removeEntity(id);
-    const attributes = [...structuredClone(rel.attributes)];
+    const attributes = withReferences(rel);
     attributes[rel.names.indexOf('GlobalId')] = generateIfcGuid(options.guidRandom);
-    attributes[4] = selected;
+    attributes[4] = selected.map(value => refToken(refId(value)));
     attributes[5] = `#${clone}`;
     editor.addEntity(rel.type, attributes as Parameters<StoreEditor['addEntity']>[1]);
   }
   carryTypeAssociations(store, editor, reader, clones, referencing);
+}
+
+/** The attributes for a new record. References read from the file are plain numbers, which a
+ * new record would save as numbers, so the slots that hold references get reference tokens. */
+function withReferences(entity: { readonly attributes: readonly unknown[]; readonly names: readonly string[] }): unknown[] {
+  const attributes = [...structuredClone(entity.attributes)];
+  const owner = entity.names.indexOf('OwnerHistory');
+  if (owner >= 0) attributes[owner] = refToken(refId(attributes[owner]));
+  for (const name of ['HasPropertySets', 'RepresentationMaps']) {
+    const slot = entity.names.indexOf(name);
+    if (slot >= 0 && Array.isArray(attributes[slot])) attributes[slot] = refList(attributes[slot]).map(refToken);
+  }
+  return attributes;
 }
 
 function flipped(value: unknown): string | null {

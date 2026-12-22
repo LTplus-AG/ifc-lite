@@ -46,5 +46,6 @@ export function useListProviders(): ListProviders {
 
   return useMemo(() => prepareListProviders({ models, ifcDataStore, geometryResult, zoneSets,
     zoneAssignments, zoneApportionment, toGlobalId, mutationViews }, renderFrame),
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- mutationVersion is the change key for edits made in place inside the same mutationViews map
   [models, ifcDataStore, geometryResult, renderFrame, zoneSets, zoneAssignments, zoneApportionment, toGlobalId, mutationViews, mutationVersion]);
 }

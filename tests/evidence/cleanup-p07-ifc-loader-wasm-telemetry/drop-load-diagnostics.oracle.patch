@@ -1,0 +1,12 @@
+diff --git a/apps/viewer/src/hooks/ingest/wasmLoadTelemetry.ts b/apps/viewer/src/hooks/ingest/wasmLoadTelemetry.ts
+--- a/apps/viewer/src/hooks/ingest/wasmLoadTelemetry.ts
++++ b/apps/viewer/src/hooks/ingest/wasmLoadTelemetry.ts
+@@ -81,7 +81,7 @@ export function captureWasmModelLoaded(telemetry: WasmLoadTelemetry): void {
+       // payload (both read the streaming `complete` event's diagnostics),
+       // so the spread below is a same-value overwrite, not a conflicting one.
+       ...buildModelLoadedGeometryProps({
+-        diagnostics: null,
++        diagnostics: loadDiagnostics,
+         skippedHungElements,
+         tessellationTier: loadTessellationTier,
+         skipSmallCuts: skipSmallCutsAtLoad,

@@ -52,6 +52,7 @@ export function AppearanceCapturePanel() {
   const target = useIfcAuthoringTarget();
   const denialReason = useMutationDenialReason(target.modelId || undefined);
   const candidates = useMemo(() => nativeCapturedSurfaces(models).map(item => ({...item,
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `t` keeps its identity when the active catalogue is replaced, so revision is what retranslates the labels
     label: t('appearance.capture.surfaceLabel', {modelName:item.modelName,n:formatLocaleNumber(locale,item.ordinal+1),triangleCount:formatLocaleNumber(locale,item.mesh.indices.length/3)})})), [models,t,locale,revision]);
   const excludedSurfaces = useMemo(() => [...models.values()].reduce((count, model) => count
     + (model.geometryResult?.meshes ?? []).filter(mesh => !mesh.textureRef).length, 0), [models]);

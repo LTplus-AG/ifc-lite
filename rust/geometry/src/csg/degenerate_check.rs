@@ -32,14 +32,6 @@ fn finite_bounds(mesh: &Mesh) -> Option<(Point3<f64>, Point3<f64>)> {
     Some((min, max))
 }
 
-/// Two `f32` steps at the larger magnitude of `lo` and `hi`: the rounding a
-/// kernel vertex on the host's boundary can pick up on its way back to `f32`.
-fn f32_rounding_slack(lo: f64, hi: f64) -> f64 {
-    let m = lo.abs().max(hi.abs()) as f32;
-    let step = f32::from_bits(m.to_bits() + 1) - m;
-    2.0 * f64::from(step)
-}
-
 impl ClippingProcessor {
     /// Heuristic: does this look like a botched CSG difference?
     ///
@@ -100,9 +92,13 @@ impl ClippingProcessor {
         // 0.2 mm of slack, but `f32` steps there are 0.5 mm, so in `f32` the
         // slack vanished and one rounding step read as a wrong piece.
         (0..3).any(|axis| {
-            let slack = ((host_max[axis] - host_min[axis]) * 0.01)
-                .max(f32_rounding_slack(host_min[axis], host_max[axis]));
-            res_min[axis] + slack < host_min[axis] || res_max[axis] > host_max[axis] + slack
+            // #14284: allow exactly one outward rounding step per face.
+            // Even opposite ends of a thin wall can have different spacings.
+            let (lo, hi) = (host_min[axis], host_max[axis]);
+            let slack = (hi - lo) * 0.01;
+            let lower = (lo - slack).min(f64::from((lo as f32).next_down()));
+            let upper = (hi + slack).max(f64::from((hi as f32).next_up()));
+            res_min[axis] < lower || res_max[axis] > upper
         })
     }
 }

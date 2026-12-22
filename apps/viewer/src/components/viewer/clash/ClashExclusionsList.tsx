@@ -10,6 +10,8 @@
  */
 
 import { X } from 'lucide-react';
+import { PlainButton } from '@/components/ui/plain-button';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { useTranslation, type TranslationKey } from '@/i18n';
@@ -48,26 +50,25 @@ export function ClashExclusionsList({ exclusions, suppressedCount, countOf, onSe
           const n = countOf(rule);
           return (
             <li key={rule.id} className="flex items-center gap-1.5">
-              <input
-                type="checkbox"
+              <Checkbox
                 checked={rule.enabled}
-                onChange={(e) => onSetEnabled(rule.id, e.target.checked)}
+                onCheckedChange={(enabled) => onSetEnabled(rule.id, enabled)}
                 aria-label={t('clashPanel.excluded.toggleAriaLabel', { action: t(rule.enabled ? 'clashPanel.action.disable' : 'clashPanel.action.enable'), label: rule.label })}
-                className="h-3 w-3 shrink-0 accent-primary"
+                className="h-3 w-3"
               />
               <span className="shrink-0 rounded bg-muted px-1 py-0.5 text-2xs uppercase tracking-wide text-muted-foreground">{t(EXCLUSION_KIND_LABEL_KEY[rule.kind])}</span>
               <span className={cn('truncate', !rule.enabled && 'text-muted-foreground line-through')}>{rule.label}</span>
               <span className="ml-auto shrink-0 tabular-nums text-muted-foreground">
                 {rule.enabled ? t('clashPanel.excluded.countHidden', { count: n }) : t('clashPanel.excluded.countWouldHide', { count: n })}
               </span>
-              <button
+              <PlainButton
                 onClick={() => onRemove(rule.id)}
                 aria-label={t('clashPanel.excluded.removeAriaLabel', { label: rule.label })}
                 title={t('clashPanel.excluded.removeTooltip')}
                 className="shrink-0 text-muted-foreground hover:text-foreground"
               >
                 <X className="h-3 w-3" />
-              </button>
+              </PlainButton>
             </li>
           );
         })}

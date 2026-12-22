@@ -9,7 +9,29 @@ use super::super::admission::accept_cut;
 use super::super::sweep::mesh_to_keep;
 use crate::{ClippingProcessor, GeometryRouter, Mesh};
 
+/// Run a speculative cut and, unless it is kept, discard the failures it
+/// recorded. The cluster then falls back to the sequential exact path, which
+/// records its own; a refused attempt's failures reached `post::finish` as
+/// phantoms and blocked the cut cache (#14048).
+pub(super) fn rolled_back(clipper: &ClippingProcessor, attempt: impl FnOnce() -> bool) -> bool {
+    let checkpoint = clipper.failure_count();
+    let kept = attempt();
+    if !kept {
+        clipper.truncate_failures(checkpoint);
+    }
+    kept
+}
+
 pub(super) fn subtract(
+    result: &mut Mesh,
+    cands: &[UnionCand],
+    members: &[usize],
+    clipper: &ClippingProcessor,
+) -> bool {
+    rolled_back(clipper, || subtract_union(result, cands, members, clipper))
+}
+
+fn subtract_union(
     result: &mut Mesh,
     cands: &[UnionCand],
     members: &[usize],

@@ -187,8 +187,8 @@ impl ClippingProcessor {
         self.failures.borrow().len()
     }
 
-    /// Discard the failures of a cut replaced by a certified same-host retry.
-    #[cfg(feature = "csg_manifold_gate")]
+    /// Discard the failures of a cut replaced by a certified same-host retry, or
+    /// of a speculative cut whose result was not kept.
     pub(crate) fn truncate_failures(&self, checkpoint: usize) {
         self.failures.borrow_mut().truncate(checkpoint);
     }
@@ -441,7 +441,8 @@ impl ClippingProcessor {
     /// magnitude is tracked per axis rather than maxed over all three, and why
     /// `near_band_from_extent` is deliberately not reused.
     pub fn clip_mesh(&self, mesh: &Mesh, plane: &Plane) -> Result<Mesh> {
-        self.clip_mesh_with(mesh, plane, false)
+        self.clip_mesh_with_eps(mesh, plane, false)
+            .map(|(clipped, _)| clipped)
     }
 
     /// One half of a closed mesh that is cut in two along `plane`: like
@@ -449,15 +450,25 @@ impl ClippingProcessor {
     /// with the half whose material it bounds. `clip_mesh` keeps such a face in
     /// both halves, because each counts the plane as its own.
     pub(crate) fn clip_half(&self, mesh: &Mesh, plane: &Plane) -> Result<Mesh> {
-        self.clip_mesh_with(mesh, plane, true)
+        self.clip_mesh_with_eps(mesh, plane, true)
+            .map(|(clipped, _)| clipped)
     }
 
+    /// The epsilon [`Self::clip_mesh`] classifies `mesh` against `plane` with.
+    pub(crate) fn clip_eps(&self, mesh: &Mesh, plane: &Plane) -> f64 {
+        plane_eps::PlaneEps::new(mesh, self.epsilon).for_normal(&plane.normal)
+    }
+
+    /// [`Self::clip_mesh`], or [`Self::clip_half`] for `one_half`, also
+    /// returning the epsilon it classified with: a kept vertex lies up to that
+    /// far behind `plane`, so whoever looks for the section on the result has
+    /// to look that far too.
     #[cfg_attr(target_arch = "wasm32", inline(never))]
-    fn clip_mesh_with(&self, mesh: &Mesh, plane: &Plane, one_half: bool) -> Result<Mesh> {
+    pub(crate) fn clip_mesh_with_eps(&self, mesh: &Mesh, plane: &Plane, one_half: bool) -> Result<(Mesh, f64)> {
         record_csg_op(3, mesh.triangle_count(), 0);
         let mut result = Mesh::new();
 
-        let eps = plane_eps::PlaneEps::new(mesh, self.epsilon).for_normal(&plane.normal);
+        let eps = self.clip_eps(mesh, plane);
 
         // Process each triangle
         let vert_count = mesh.positions.len() / 3;
@@ -517,7 +528,7 @@ impl ClippingProcessor {
             }
         }
 
-        Ok(result)
+        Ok((result, eps))
     }
 }
 

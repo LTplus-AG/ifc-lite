@@ -6,7 +6,7 @@
 //! the plane clip. Reading the entity (and every default/refusal it carries)
 //! happens here; the mesh numerics consume the owned plan afterwards.
 
-use super::halfspace_cap::cap_half_space_clip;
+use super::halfspace_cap::cap_clipped_section;
 use crate::csg::{ClippingProcessor, Plane};
 use crate::placement::Axis2Placement;
 use crate::{Error, Mesh, Point3, Result, Vector3};
@@ -90,14 +90,14 @@ impl HalfSpacePlan {
 
         let plane = Plane::new(self.point, clip_normal);
         let processor = ClippingProcessor::new();
-        let mut clipped = processor.clip_mesh(mesh, &plane)?;
+        let (mut clipped, clip_eps) = processor.clip_mesh_with_eps(mesh, &plane, false)?;
         // The plane clip removes the half-space but leaves the cut cross-section
         // OPEN (the BSP kernel's polygon cap was deleted with the BSP port in
-        // #1024). Re-close it. `cap_half_space_clip` reports whether it closed
+        // #1024). Re-close it. `cap_clipped_section` reports whether it closed
         // the cut; nothing consumes that yet, and the mesh is returned either
         // way since an uncapped-but-otherwise-valid mesh is the least-bad
         // output (see the fn's own doc).
-        let _capped = cap_half_space_clip(&mut clipped, self.point, clip_normal);
+        let _capped = cap_clipped_section(&mut clipped, self.point, clip_normal, clip_eps);
         Ok(clipped)
     }
 

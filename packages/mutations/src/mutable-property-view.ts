@@ -184,8 +184,8 @@ export class MutablePropertyView extends MutableOverlayState {
   }
   createPropertySet(
     entityId: number, psetName: string,
-    properties: Array<{ name: string; value: PropertyValue; type?: PropertyValueType; unit?: string; dataType?: string }>,
-  ): Mutation { return createPropertySetOverlay(this.overlayContext(), entityId, psetName, properties); }
+    properties: Array<{ name: string; value: PropertyValue; type?: PropertyValueType; unit?: string; dataType?: string }>, besidePredefined = false,
+  ): Mutation { return createPropertySetOverlay(this.overlayContext(), entityId, psetName, properties, undefined, besidePredefined); }
   deletePropertySet(entityId: number, psetName: string): Mutation { return deletePropertySetOverlay(this.overlayContext(), entityId, psetName); }
   // --- Quantities ---
   private getBaseQuantitiesForEntity(entityId: number): QuantitySet[] {

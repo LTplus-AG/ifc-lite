@@ -56,8 +56,7 @@ export function CostDetail({ graph, itemRef, backend, onSelectTargets }: CostDet
     () => graph.CostItems.find((i) => i.ref.expressId === itemRef.expressId),
     [graph, itemRef],
   );
-  // `graph` is not read by the callback, but a refreshed graph means the
-  // backend's underlying store changed, so the evaluation must recompute.
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- a refreshed graph means the store under the backend changed, so the evaluation must run again
   const evaluation = useMemo(() => backend.evaluateItem(itemRef), [backend, itemRef, graph]);
   const quantities = useMemo(() => {
     const qIds = new Set(item?.CostQuantities?.map((r) => r.expressId) ?? []);

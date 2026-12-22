@@ -1,0 +1,12 @@
+diff --git a/apps/viewer/src/hooks/ingest/wasmModelLoad.ts b/apps/viewer/src/hooks/ingest/wasmModelLoad.ts
+--- a/apps/viewer/src/hooks/ingest/wasmModelLoad.ts
++++ b/apps/viewer/src/hooks/ingest/wasmModelLoad.ts
+@@ -120,7 +120,7 @@ export async function loadWasmModel(ctx: WasmModelLoadContext): Promise<void> {
+   // The load's geometry engine (ingest/geometryEngineSetup.ts): configured from the cache key's snapshot.
+   const engine = await setUpGeometryEngine({ targetKind: target.kind, fileSizeMB, loadedBufferByteLength: b.loadedBufferByteLength, trace, isStale, isCurrent, geometryKernel, streamingFileOoc, loadTessellationTier, skipSmallCutsAtLoad,
+     mergeLayersAtLoad, retry: isResourceRetryLoad || options?.tierOverride !== undefined, compactSizeForLoad, onDisposer: (handle) => { b.geometryHandle = handle; }, setStage: (stage) => { b.loadStage = stage; } });
+-  if (!engine) return; // a newer load may supersede this one between the engine's own stale check and here
++  if (!engine || isStale()) return; // a newer load may supersede this one between the engine's own stale check and here
+   const { geometryProcessor, parserBrowser, globalPlanArmed, willUseWorkerPool } = engine;
+ 
+   // Allocate (or reuse) a SharedArrayBuffer so the parser worker and

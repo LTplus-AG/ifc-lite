@@ -196,16 +196,23 @@ fn outline(
     let mut sides = Vec::with_capacity(2);
     for side in [1., -1.] {
         let mut edge = vec![];
+        // The first and last outline point at each vertex: a join's ends, or
+        // the cap point itself. Each join (and its round-join arc budget) is
+        // computed once and then read by the advance check below.
+        let mut ends = Vec::with_capacity(points.len());
         for (i, &p) in points.iter().enumerate() {
             if closed || (i > 0 && i < count) {
-                edge.extend(join(
+                let corner = join(
                     [p, directions[(i + count - 1) % count], directions[i % count]],
                     side,
                     h,
                     state,
                     tolerance,
                     remaining,
-                )?);
+                )?;
+                let pair = corner.first().copied().zip(corner.last().copied());
+                ends.push(pair.ok_or("PDF stroke join has no outline point")?);
+                edge.extend(corner);
             } else {
                 let d = directions[if i == 0 { 0 } else { count - 1 }];
                 let cap = if state.line_cap == 2 {
@@ -213,29 +220,18 @@ fn outline(
                 } else {
                     [0.; 2]
                 };
-                edge.push(add(add(p, cap), scale([-d[1], d[0]], side * h)));
+                let point = add(add(p, cap), scale([-d[1], d[0]], side * h));
+                ends.push((point, point));
+                edge.push(point);
             }
         }
         // A wide inward offset may pass through a vertex and become a
         // positively wound but fictitious inner polygon. Every offset segment
         // must still advance along its original segment before classification.
-        for i in 0..count {
-            let p = points[i];
-            let q = points[(i + 1) % points.len()];
-            let d = directions[i];
-            let start = if closed || i > 0 {
-                *join([p, directions[(i + count - 1) % count], d], side, h, state, tolerance, remaining)?
-                    .last()
-                    .unwrap()
-            } else {
-                edge[0]
-            };
-            let end = if closed || i + 1 < count {
-                join([q, d, directions[(i + 1) % count]], side, h, state, tolerance, remaining)?[0]
-            } else {
-                *edge.last().unwrap()
-            };
-            if dot(sub(end, start), d) <= 0. {
+        for (i, d) in directions.iter().enumerate() {
+            let start = ends[i].1;
+            let end = ends[(i + 1) % points.len()].0;
+            if dot(sub(end, start), *d) <= 0. {
                 return Err("PDF stroke width collapses an offset segment".into());
             }
         }

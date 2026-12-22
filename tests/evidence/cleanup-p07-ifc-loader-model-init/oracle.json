@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "loadFile's model initializer, split out of useIfcLoader.ts (#13379), must run once per load so later steps keep the placeholder it made",
+  "key": "apps/viewer/src/hooks/ingest/modelInitialize.ts",
+  "mutation": "tests/evidence/cleanup-p07-ifc-loader-model-init/reinitialize-every-call.oracle.patch",
+  "test": "apps/viewer/src/hooks/useIfcLoader.emptyStep.test.tsx"
+}

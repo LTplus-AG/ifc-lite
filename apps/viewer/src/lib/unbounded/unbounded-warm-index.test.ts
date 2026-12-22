@@ -4,6 +4,7 @@
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { GEOMETRY_OUTPUT_REVISION } from '../../hooks/geometryCacheKey.js';
 import { EntityBlockIndex, serializeBlocksToBuffer } from './entity-block-index.js';
 import { UNBOUNDED_MANIFEST_VERSION, type UnboundedManifest } from './opfs-storage-host.js';
 import { serializeTilesMeta } from './tile-codec.js';
@@ -18,7 +19,8 @@ function warmRecord() {
   index.appendBatch(one, one, Uint32Array.of(55), Uint32Array.of(0), Uint32Array.of(20));
   const empty = { count: 0, fences: [] };
   const manifest: UnboundedManifest = {
-    version: UNBOUNDED_MANIFEST_VERSION, fingerprint: 'key', fileName: 'wall.ifc', fileSize: 104, lastModified: 0,
+    version: UNBOUNDED_MANIFEST_VERSION, geometryRevision: GEOMETRY_OUTPUT_REVISION,
+    fingerprint: 'key', fileName: 'wall.ifc', fileSize: 104, lastModified: 0,
     schema: 'IFC4', stripeHashes: ['0123456789abcdef'], lengthScale: 0.001, planeAngleToRadians: Math.PI / 180,
     knownRepMapIds: [0xffffffff], rtcZup: [0, 0, 0], needsShift: false,
     boundsMinYup: [0, 0, 0], boundsMaxYup: [1, 1, 1], tileCount: 1,

@@ -67,3 +67,50 @@ fn opposed_volume_requires_every_queried_component_closed_7292() {
     assert!(covers(&solid,[1.,0.5,0.5])&&covers(&uncertified,[1.,0.5,0.5]),"ordinary far host face stays present");
     assert!(uncertified.iter().flatten().all(|p|p.iter().all(|v|v.abs()<2.)),"the unrelated open triangle itself is not retained");
 }
+
+/// Three cutters, two of which touch only along an edge, merge into one solid
+/// with four faces on that edge. It is closed, so a cutter that has nothing to do
+/// with them is still judged by volume: the skin over its recess goes (#7292).
+#[test]
+fn a_union_with_an_edge_of_four_faces_counts_as_closed() {
+    use crate::kernel::{abutting::merge_abutting_components, arrangement::{box_mesh, difference_all_lenient_with_conformity}, signed_volume::signed_volume_of};
+    let _lock = crate::kernel::budget::GLOBAL_CAP_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _element = crate::kernel::budget::enter_element();
+    crate::kernel::budget::begin();
+    let depth = 1.0 / 65_536.0;
+    let host = box_mesh([0.0, 0.0, 0.0], [1.0, 2.0, 1.0]);
+    let cutters = merge_abutting_components(vec![
+        box_mesh([1.0, 0.0, 0.0], [2.0, 2.0, 1.0]),
+        box_mesh([0.0, 0.0, 1.0], [1.0, 2.0, 2.0]),
+        box_mesh([0.0, 0.0, 0.0], [1.0, 1.0, 1.0]),
+        box_mesh([0.25, 2.0 - depth, 0.25], [0.75, 3.0, 0.75]),
+    ]);
+    assert_eq!(cutters.len(), 2, "the three merge, the fourth stays alone");
+    assert!(cutters.iter().any(|c| !strict_closed(c)), "the union has an edge with four faces");
+    let refs: Vec<&[Tri]> = cutters.iter().map(Vec::as_slice).collect();
+    let (cut, _, conforming) = difference_all_lenient_with_conformity(&host, &refs);
+    assert!(conforming && !crate::kernel::budget::tripped());
+    let (volume, want) = (signed_volume_of(&cut), 1.0 - 0.25 * depth);
+    assert!((volume - want).abs() < 1e-9, "volume {volume}, not {want}");
+}
+
+/// Cutters that meet the same host face from both sides, not merged: the one inside
+/// decides, whatever the order. `subtract_many` merges such a pair, so they go to
+/// the arrangement directly.
+#[test]
+fn a_cutter_inside_a_shared_face_wins_over_one_outside_in_any_order() {
+    use crate::kernel::{arrangement::{box_mesh, difference_all_lenient_with_conformity}, signed_volume::signed_volume_of};
+    let _lock = crate::kernel::budget::GLOBAL_CAP_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _element = crate::kernel::budget::enter_element();
+    let host = box_mesh([0.0, 0.0, 0.0], [1.0, 2.0, 1.0]);
+    let outside = box_mesh([1.0, 0.0, 0.0], [2.0, 2.0, 1.0]);
+    let inside = box_mesh([0.0, 0.0, 0.0], [1.0, 1.0, 1.0]);
+    for order in [[&outside, &inside], [&inside, &outside]] {
+        crate::kernel::budget::begin();
+        let (cut, _, _) = difference_all_lenient_with_conformity(&host, &order.map(Vec::as_slice));
+        assert!(!crate::kernel::budget::tripped());
+        assert!(strict_closed(&cut), "open");
+        let volume = signed_volume_of(&cut);
+        assert!((volume - 1.0).abs() < 1e-12, "volume {volume}, not 1");
+    }
+}

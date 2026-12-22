@@ -17,6 +17,15 @@ pub(super) fn output_schema(models: &[MergedModel], opts: &MergedOptions) -> Str
         .unwrap_or_else(|| "IFC4".to_string())
 }
 
+/// Validate an explicit merge target schema before output; `None` keeps the
+/// first model's exact `FILE_SCHEMA` token (or `IFC4` when no model is given).
+pub(super) fn resolve_output_schema(models: &[MergedModel], opts: &MergedOptions) -> std::io::Result<String> {
+    if let Some(target) = crate::file_schema::validate_target_schema(opts.schema.as_deref())? {
+        return Ok(target);
+    }
+    Ok(output_schema(models, opts))
+}
+
 /// `schema` is the resolved target label. An explicit target family declares
 /// its file identifier (IFC4X3 is written as IFC4X3_ADD2, #5351); a label read
 /// off the first model (`opts.schema` is `None`) is that file's own token and

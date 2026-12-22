@@ -64,9 +64,9 @@ export function useCopyToClipboard(): {
         await navigator.clipboard.writeText(text);
         setCopiedKey(key ?? text);
         setTimeout(() => setCopiedKey((curr) => (curr === (key ?? text) ? null : curr)), 1400);
-      } catch {
-        // Older browsers — fall through silently. The install dialogs always
-        // show the snippet anyway so the user can manually select+copy.
+      } catch (error) {
+        // The install dialogs always show the snippet, so the user can still select and copy it.
+        console.warn('[useCopyToClipboard] Clipboard write refused:', error);
       }
     },
   };

@@ -144,6 +144,79 @@ npm install @duckdb/duckdb-wasm
 
 The fluent query API works without it.
 
+## Migrating from 2.x
+
+Query 3.0 replaces two public `any` types with real ones (#14301). Runtime
+behaviour is unchanged. Only TypeScript consumers are affected, and only where
+the compiler can now see a mistake.
+
+### `EntityQuery.whereProperty` takes a `PropertyValue`
+
+The comparison value is now `PropertyValue` from `@ifc-lite/data`:
+`string | number | boolean | null | PropertyValue[]`. Literals and typed
+values compile unchanged, and so does a value typed `any`. A value typed
+`unknown`, `undefined` or an object fails with
+`TS2345: Argument of type 'unknown' is not assignable to parameter of type 'PropertyValue'`.
+
+Narrow the value before passing it:
+
+```typescript
+import type { PropertyValue } from '@ifc-lite/data';
+
+declare const input: unknown; // for example a value read from JSON or a form
+
+function isPropertyValue(v: unknown): v is PropertyValue {
+  if (v === null) return true;
+  if (Array.isArray(v)) return v.every(isPropertyValue);
+  return typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean';
+}
+
+if (isPropertyValue(input)) {
+  const walls = query
+    .ofType('IfcWall')
+    .whereProperty('Pset_WallCommon', 'FireRating', '=', input)
+    .execute();
+}
+```
+
+The type also admits `null` and arrays, but a filter with either as its
+value never matches anything, not even with `!=`.
+
+If your package does not depend on `@ifc-lite/data`, name the type through
+the method instead: `Parameters<EntityQuery['whereProperty']>[3]`.
+
+A 2.x call that passed `undefined` matched nothing. Drop the filter instead
+of passing `undefined`.
+
+### `QueryInterface.getProperties` returns `Map<string, PropertySet>`
+
+The map values are now `PropertySet` from `@ifc-lite/parser`, not `any`.
+Under `strictNullChecks` (part of `strict`), `Map.get` returns
+`PropertySet | undefined`. Unchecked lookups compiled in 2.x and fail in 3.0.
+The error code depends on how the lookup is written:
+
+- Stored in a variable first, `const pset = iface.getProperties(id).get('Pset_WallCommon'); pset.name`
+  fails with `TS18048: 'pset' is possibly 'undefined'`.
+- Chained, `iface.getProperties(id).get('Pset_WallCommon').name` fails with
+  `TS2532: Object is possibly 'undefined'`.
+
+Check the lookup:
+
+```typescript
+import type { QueryInterface } from '@ifc-lite/query';
+
+declare const iface: QueryInterface;
+declare const id: number;
+
+const pset = iface.getProperties(id).get('Pset_WallCommon');
+if (pset) {
+  const fireRating = pset.properties.get('FireRating')?.value;
+}
+```
+
+Reading a member that `PropertySet` does not have now fails with `TS2339`.
+Consumers without `strictNullChecks` only see that error.
+
 ## API
 
 See the [Querying Guide](https://ifclite.dev/docs/guide/querying/) and [API Reference](https://ifclite.dev/docs/api/typescript/#ifc-litequery).

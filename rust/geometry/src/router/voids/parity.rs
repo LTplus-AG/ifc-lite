@@ -387,3 +387,7 @@ mod tests;
 #[cfg(test)]
 #[path = "parity_two_ray_tests.rs"]
 mod two_ray_tests;
+
+#[cfg(test)]
+#[path = "parity_winding_tests.rs"]
+mod winding_tests;

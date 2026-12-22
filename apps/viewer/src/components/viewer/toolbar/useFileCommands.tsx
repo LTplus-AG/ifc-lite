@@ -217,7 +217,8 @@ export function useFileCommands(): FileCommands {
     const newFilesAreIfcx = supportedFiles.every(isIfcxModelFile);
     const existingIsIfcx = isIfcxDataStore(ifcDataStore);
 
-    if (newFilesAreIfcx && existingIsIfcx) {
+    // The re-composed stack is loaded as the only model, so beside others the file becomes a model of its own.
+    if (newFilesAreIfcx && existingIsIfcx && useViewerStore.getState().models.size <= 1) {
       // Adding IFCX overlay(s) to existing IFCX model - re-compose with new layers
       console.log(`[toolbar] Adding ${supportedFiles.length} IFCX overlay(s) to existing IFCX model - re-composing`);
       addIfcxOverlays(supportedFiles).catch(logRefusedComposition);

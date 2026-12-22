@@ -1,0 +1,74 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * #14632: "Add model" with an IFCX file while the active model is IFCX, too. It lays the
+ * file on that model as a layer, and the new stack is loaded as the only model.
+ * With another model open that one was removed without a word.
+ */
+import '@/test/setup-dom.js';
+import 'fake-indexeddb/auto';
+import { afterEach, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { act } from 'react';
+import { cleanup, render, waitFor } from '@/test/render.js';
+import { useViewerStore, type FederatedModel } from '@/store';
+import { useFileCommands } from './useFileCommands.js';
+
+function Host() {
+  return <>{useFileCommands().fileInputs}</>;
+}
+
+const sample = (name: string) => new File([new Uint8Array(readFileSync(new URL(`../../../../public/samples/${name}`, import.meta.url)))], name);
+const state = () => useViewerStore.getState();
+const names = () => [...state().models.values()].map(({ name }) => name).sort();
+
+/** `param-slice.ifcx`, loaded beside `models` and active. */
+async function openIfcx(models: Map<string, FederatedModel>): Promise<HTMLElement> {
+  useViewerStore.setState({ loading: false, error: null, models, ifcDataStore: null });
+  const container = render(<Host />);
+  window.dispatchEvent(new CustomEvent('ifc-lite:add-model', { detail: sample('param-slice.ifcx') }));
+  await waitFor(() => names().includes('param-slice.ifcx') && !state().loading, 'the IFCX model is loaded');
+  act(() => state().setActiveModel([...state().models.values()].find(({ name }) => name === 'param-slice.ifcx')!.id));
+  assert.equal(state().ifcDataStore?.schemaVersion, 'IFC5');
+  return container;
+}
+
+function addModel(container: HTMLElement, file: File) {
+  const input = container.querySelector<HTMLInputElement>('#file-input-add');
+  assert.ok(input, 'the hidden Add model input is mounted');
+  Object.defineProperty(input, 'files', { configurable: true, value: [file] });
+  act(() => { input.dispatchEvent(new window.Event('change', { bubbles: true })); });
+}
+
+const house = () => new Map([['house', { id: 'house', name: 'house.ifc', loadedAt: 1, visible: true, collapsed: false, ifcDataStore: { schemaVersion: 'IFC4' } } as unknown as FederatedModel]]);
+
+afterEach(() => {
+  cleanup();
+  useViewerStore.setState({ models: new Map(), ifcDataStore: null, error: null });
+});
+
+it('keeps the other open models, and adds the file as a model of its own', async () => {
+  const container = await openIfcx(house());
+  addModel(container, sample('hello-wall.ifcx'));
+  await waitFor(() => names().includes('hello-wall.ifcx') || !names().includes('house.ifc'), 'the file is loaded');
+  assert.deepEqual(names(), ['hello-wall.ifcx', 'house.ifc', 'param-slice.ifcx']);
+});
+
+it('refuses a layer that needs its base file, and keeps every model', async () => {
+  const container = await openIfcx(house());
+  // One changed value of param-slice.ifcx: no class, no geometry.
+  addModel(container, sample('param-slice-lever-length.ifcx'));
+  await waitFor(() => Boolean(state().error) || names().length !== 2 || !names().includes('house.ifc'), 'the load has ended');
+  assert.deepEqual(names(), ['house.ifc', 'param-slice.ifcx']);
+  assert.match(state().error ?? '', /is an overlay file with no geometry\. Please load it together with a base IFCX file/);
+});
+
+it('still lays the file on an IFCX model that is open alone', async () => {
+  const container = await openIfcx(new Map());
+  addModel(container, sample('param-slice-lever-length.ifcx'));
+  await waitFor(() => state().layerStack.length === 2, 'the stack has two layers');
+  assert.equal(state().models.size, 1);
+});

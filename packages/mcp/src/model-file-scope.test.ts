@@ -177,6 +177,13 @@ describe('without --allow, when the token changes during a load', () => {
     expect(registry.list().map((model) => model.id)).toEqual(['tower', 'bridge']);
   });
 
+  it('takes a list with only an empty id as a limit', async () => {
+    const narrowed = await client();
+    hooks.parsed = () => narrowTo(narrowed.server, ['']);
+    const path = at('tower', 'annex.ifc');
+    expect(await narrowed.refused('model_load', { file_path: path, model_id: 'bridge' })).toEqual(outside(path));
+  });
+
   it('loads from a folder that still holds a model the token may read', async () => {
     await writeFile(at('bridge', 'annex.ifc'), ifcOf('annex'));
     const narrowed = await client();

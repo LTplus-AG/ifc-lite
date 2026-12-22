@@ -135,7 +135,11 @@ export async function resolveSafePath(
 export async function recheckLoadedFile(loaded: LoadedModel, ctx: PathContext, source: string): Promise<() => boolean> {
   const file = getLoadedSource(loaded);
   if (!file) return () => true;
-  const limit = () => (tokenOf(ctx)?.modelIds ?? []).join('\n');
+  // Empty without a limit, as in `modelAllowed`.
+  const limit = () => {
+    const ids = tokenOf(ctx)?.modelIds;
+    return ids?.length ? JSON.stringify(ids) : '';
+  };
   const checked = limit();
   if (checked) ensureWithinRoots(file.path, await buildAllowedRoots(ctx), source);
   await rejectHiddenSource(file.path, ctx, `'${source}'`, file);

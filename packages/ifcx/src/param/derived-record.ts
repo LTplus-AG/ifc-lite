@@ -51,7 +51,7 @@ const DEPENDENCIES: Record<string, Test> = {
 const HANDEDNESS = isOneOf('normal mirrored');
 
 /** The members of an occurrence's record of release 1.0. A member of a later release, such as `cuts`, is an error in
- * it. ifcx-param announces `bakeProfileDigest` for 1.0. `checkPorts` reads the two port members. */
+ * it, and so is `bakeProfileDigest`, which ifcx-param has not defined yet. `checkPorts` reads the two port members. */
 const DERIVED: Record<string, Test> = {
   inputsHash: isDigest,
   sourceHash: isDigest,
@@ -64,7 +64,6 @@ const DERIVED: Record<string, Test> = {
   portsDigest: () => true,
   context: value => isObject(value) && Object.keys(value as object).length > 0
     && Object.entries(value as object).every(([name, item]) => (name === 'handedness' ? HANDEDNESS : isObject)(item)),
-  bakeProfileDigest: isString,
 };
 
 /**

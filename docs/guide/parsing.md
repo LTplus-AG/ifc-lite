@@ -620,8 +620,7 @@ checked against its own marker, and is `invalid` on a node with a pin.
 A derived record of language `ifcx-param/1.0` may only hold the members the
 language gives it, each with its kind of value. Any other record is `invalid`
 with code `invalidStamp`, and `pointer` names the member at fault. The stored
-geometry stays. `bakeProfileDigest` is accepted, since ifcx-param announces it for
-this language. ifcx-param calls a missing member an error too. ifc-lite reports
+geometry stays. ifcx-param calls a missing member an error too. ifc-lite reports
 such a record as `unverified`, and can still evaluate the occurrence. The same
 holds for a record without ports whose definition, embedded in the file, declares
 some, and for one with ports whose definition declares none.

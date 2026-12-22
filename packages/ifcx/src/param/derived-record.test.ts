@@ -39,7 +39,7 @@ it('a derived record holds only the members of its role, each with its kind of v
   assert.equal(checkDerivedRecord({}), undefined, 'a missing member is no fault here');
   for (const good of [
     {}, { evaluator: 'a.b@1.0.0-rc.1+build.5' }, { context: { handedness: 'mirrored' } }, { context: { 'example.org/x': {} } },
-    { bakeProfileDigest: digest }, { outputDigest: {} },
+    { outputDigest: {} },
     { dependencies: { ...record.dependencies, meshes: [digest] } },
     // `checkPorts` reports these.
     { ports: 1, portsDigest: 1 },
@@ -52,6 +52,8 @@ it('a derived record holds only the members of its role, each with its kind of v
     [{ dependencies: { ...record.dependencies, meshes: [digest, digest] } }, '/dependencies'],
     [{ outputDigest: { 'a/b': digest } }, '/outputDigest'], [{ outputDigest: [digest] }, '/outputDigest'],
     [{ context: {} }, '/context'], [{ context: { handedness: 'left' } }, '/context'], [{ context: { x: 1 } }, '/context'],
+    // ifcx-param has the key in its core schema, but no 1.0 record holds it.
+    [{ bakeProfileDigest: digest }, '/bakeProfileDigest'],
     // Members of release 1.1.
     [{ baseKnown: false }, '/baseKnown'], [{ cuts: [] }, '/cuts'], [{ outputs: {} }, '/outputs'],
     [{ tolerance: 0.001 }, '/tolerance'], [{ 'a/b~c': 1 }, '/a~1b~0c'], [{ constructor: {} }, '/constructor'],

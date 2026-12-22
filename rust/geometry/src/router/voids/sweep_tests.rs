@@ -8,7 +8,6 @@
 //! transitively through full IFC-fixture integration tests, which never probed
 //! the boundary magnitude. Also `mesh_to_keep`'s three arms (#4692).
 
-use super::super::parity::point_inside_mesh;
 use super::*;
 use crate::csg::GroupReject;
 use crate::Vector3;
@@ -166,7 +165,7 @@ fn drop_faces_outside_host_keeps_a_grazing_sliver_within_centroid_clearance_5127
 /// whose ray runs through that corner read as OUTSIDE and its legitimate
 /// interior face was swept. How often a hit on a corner counts is up to the
 /// parity test, so this asserts only that the face stays; the rule that two
-/// rays must agree has its own test below.
+/// rays must agree has its own test in `parity.rs`.
 ///
 /// Positions are `f32`, so the corner sits at the origin and the host is
 /// 1 km on a side: the probe point, 1 m back along the ray, rounds by
@@ -193,20 +192,6 @@ fn drop_faces_outside_host_keeps_an_interior_face_whose_ray_grazes_a_corner() {
     result.add_triangle(3, 4, 5);
     let out = drop_faces_outside_host(result, &host);
     assert_eq!(out.triangle_count(), 2, "an interior face is never a shard");
-}
-
-/// Two rays must agree before a point is outside. The box has no +x face: the
-/// first ray leaves through the gap and misreads the point inside, the second
-/// one meets the bottom face. No ray comes near an edge, so this does not
-/// depend on how a hit there counts.
-#[test]
-fn a_point_is_outside_only_when_both_rays_say_so() {
-    let mut torn = box_mesh((0.0, 0.0, 0.0), (1.0, 1.0, 1.0));
-    torn.indices.truncate(30); // the +x face is the last of the six
-    let inside = Point3::new(0.5, 0.2, 0.2);
-    assert!(!point_inside_mesh(&torn, inside), "premise: the first ray misreads the point");
-    assert!(!point_outside_mesh_agreed(&torn, inside), "the second ray disagrees");
-    assert!(point_outside_mesh_agreed(&torn, Point3::new(2.0, 2.0, 2.0)), "both rays agree");
 }
 
 /// The component-overlap gate compares every pair of components, a cost the

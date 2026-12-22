@@ -7,7 +7,10 @@
     "(detectUnitsFromHeadTail).",
     "",
     "`source` is the file and its line `{units}` the case's records; #3 is the assigned unit. The value",
-    "of an IfcMeasureWithUnit is in its UnitComponent, which may be a conversion-based unit itself."
+    "of an IfcMeasureWithUnit is in its UnitComponent, which may be a conversion-based unit itself.",
+    "",
+    "`unknownPrefix` names an SI prefix that is not an IfcSIPrefix member: the unit is read without it and",
+    "the native reader reports it (#14565); the georeference reader leaves such a unit unresolved."
   ],
   "source": [
     "ISO-10303-21;",
@@ -97,6 +100,56 @@
         "#4=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(2.),#9);",
         "#8=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);",
         "#9=IFCSIUNIT(*,.PLANEANGLEUNIT.,.MILLI.,.RADIAN.);"
+      ]
+    },
+    {
+      "name": "milliradian",
+      "radians": 0.001,
+      "units": [
+        "#3=IFCSIUNIT(*,.PLANEANGLEUNIT.,.MILLI.,.RADIAN.);"
+      ]
+    },
+    {
+      "name": "milliradian in lower case",
+      "radians": 0.001,
+      "units": [
+        "#3=IFCSIUNIT(*,.planeangleunit.,.milli.,.radian.);"
+      ]
+    },
+    {
+      "name": "milliradian in mixed case",
+      "radians": 0.001,
+      "units": [
+        "#3=IFCSIUNIT(*,.PlaneAngleUnit.,.Milli.,.Radian.);"
+      ]
+    },
+    {
+      "name": "degree over milliradian in lower case",
+      "radians": 0.017453292519943295,
+      "units": [
+        "#3=IFCCONVERSIONBASEDUNIT(#8,.planeangleunit.,'degree',#4);",
+        "#4=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(17.453292519943295),#9);",
+        "#8=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);",
+        "#9=IFCSIUNIT(*,.planeangleunit.,.milli.,.radian.);"
+      ]
+    },
+    {
+      "name": "radian with an unknown prefix",
+      "radians": 1.0,
+      "unknownPrefix": "BANANA",
+      "units": [
+        "#3=IFCSIUNIT(*,.PLANEANGLEUNIT.,.BANANA.,.RADIAN.);"
+      ]
+    },
+    {
+      "name": "degree over a radian with an unknown prefix",
+      "radians": 0.017453292519943295,
+      "unknownPrefix": "BANANA",
+      "units": [
+        "#3=IFCCONVERSIONBASEDUNIT(#8,.PLANEANGLEUNIT.,'DEGREE',#4);",
+        "#4=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(0.017453292519943295),#9);",
+        "#8=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);",
+        "#9=IFCSIUNIT(*,.PLANEANGLEUNIT.,.BANANA.,.RADIAN.);"
       ]
     }
   ]

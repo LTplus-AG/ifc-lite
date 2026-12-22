@@ -4,7 +4,8 @@
 
 //! The one host-installed destination every scan diagnostic in this crate
 //! writes to (issue #3395's oversized-id refusals, and the malformed-record
-//! stop this module now shares the channel with).
+//! stop this module now shares the channel with). The unit readers report an
+//! unknown SI prefix here too (#14565).
 //!
 //! One sink, not one per diagnostic kind: [`super::oversized_ids`] and
 //! [`super::malformed_records`] both report a scan that came back short of
@@ -33,7 +34,7 @@ pub fn scan_report_events() -> u64 {
 }
 
 /// Route a diagnostic `message` to the installed sink, or stderr by default.
-pub(super) fn emit(message: &str) {
+pub(crate) fn emit(message: &str) {
     EMITTED.fetch_add(1, Ordering::SeqCst);
     match REPORT_SINK.get() {
         Some(sink) => sink(&format!("[ifc-lite] {message}")),

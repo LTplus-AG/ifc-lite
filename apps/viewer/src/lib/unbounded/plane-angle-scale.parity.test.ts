@@ -27,7 +27,7 @@ const doc: { source: string[]; cases: AngleVector[] } = JSON.parse(
 );
 
 describe('plane-angle unit shared vectors', () => {
-  assert.equal(doc.cases.length, 7);
+  assert.equal(doc.cases.length, 13);
   for (const vector of doc.cases) {
     it(vector.name, () => {
       const text = doc.source.join('\n').replace('{units}', () => vector.units.join('\n'));

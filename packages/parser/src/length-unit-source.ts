@@ -8,7 +8,8 @@
  *
  * `declared` when the project's IFCUNITASSIGNMENT declares a LENGTHUNIT
  * that resolves; `default` when the scale is the unconfirmed 1.0 (metres)
- * every other path falls back to (#2104).
+ * every other path falls back to (#2104), or rests on such a default because
+ * the unit a conversion factor is stated in has an unknown SI prefix (#14565).
  */
 export type LengthUnitSource = 'declared' | 'default';
 
@@ -21,7 +22,7 @@ export interface ResolvedLengthUnit {
 }
 
 export const declared = (scale: number): ResolvedLengthUnit => ({ scale, source: 'declared' });
-export const defaulted = (reason: string): ResolvedLengthUnit => ({ scale: 1.0, source: 'default', reason });
+export const defaulted = (reason: string, scale = 1.0): ResolvedLengthUnit => ({ scale, source: 'default', reason });
 
 /**
  * The sentence both channels carry for a unit that defaulted to metres: the

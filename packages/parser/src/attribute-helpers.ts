@@ -177,16 +177,6 @@ export function strictRef(value: unknown, allowTokens = true): number | null {
   return id !== undefined && Number.isSafeInteger(id) && id > 0 ? id : null;
 }
 
-/**
- * The value of an attribute that names one relating entity. Some files write it as a
- * one-item list, `(#20)`; the parser links such a row to #20 (`extractRelFast`), so a
- * reader of the decoded row must see the same reference (#14448). Any other value,
- * a longer list included, comes back unchanged and is no reference.
- */
-export function relatingValue(value: unknown): unknown {
-  return Array.isArray(value) && value.length === 1 ? value[0] : value;
-}
-
 export function getReferences(value: unknown): number[] | undefined {
   if (!Array.isArray(value)) return undefined;
   return value

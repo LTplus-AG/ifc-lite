@@ -50,7 +50,7 @@ export function readRelatedLists(
   for (const relId of reader.ids(relType.toUpperCase())) {
     const rel = reader.entity(relId);
     const related = rel?.attributes[4];
-    const relatingId = refId(relatingValue(rel?.attributes[5]));
+    const relatingId = refId(relatingValue(store, relId, rel?.attributes[5], view));
     if (!Array.isArray(related)) continue;
     // Explicit IFC unset is no assignment. Strict consumers may inventory
     // malformed targets without inventing a valid relating entity (#7332).

@@ -4,7 +4,10 @@
 
 import { strictRef } from './attribute-helpers.js';
 import { convertedValues } from './effective-entity-record.js';
-import { hasViewAttributeValue, type MetadataReadView } from './effective-metadata-record.js';
+import type { IfcDataStore } from './columnar-parser.js';
+import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
+import { hasViewAttributeValue, viewNewEntity, type MetadataReadView } from './effective-metadata-record.js';
+import { readSourcePropertyDefinitionValue } from './property-definition-refs.js';
 
 type Row = { readonly attributes: readonly unknown[] };
 
@@ -53,10 +56,26 @@ export function namesMember(view: MetadataReadView, id: number, record: Row, sub
   return list.some((value, index) => read(value, index) === subject);
 }
 
-/** The type a type relationship assigns, or null when it names none. A one-item list names
- * its item, as in the parser (#14448). Any other list names no type. */
-export function relatingTypeId(view: MetadataReadView, id: number, record: Row): number | null {
-  const target = record.attributes[5];
-  const list = Array.isArray(target) ? target : [target];
-  return list.length === 1 ? memberReader(view, id, list, TYPE)(list[0], 0) ?? null : null;
+/**
+ * The value of a slot 5 that names one entity, without the one-item list some files write
+ * around it: the parser links `(#20)` like `#20` (#14448). Decoded, `(20)` and `('#20')` look
+ * the same, but the parser links neither, so the bytes decide for a value from the file.
+ * An authored `{ literal: '#20' }` is saved as quoted text and names nothing: null.
+ * Every other value comes back unchanged; a list is no reference.
+ */
+export function relatingValue(store: IfcDataStore, id: number, value: unknown, view?: MetadataReadView | null): unknown {
+  const edits = view?.getPositionalMutationsForEntity(id), created = view && viewNewEntity(view, id);
+  const authored: unknown = edits?.has(5) ? edits.get(5) : created?.attributes[5];
+  if (authored && typeof authored === 'object' && 'literal' in authored) return null;
+  if (!Array.isArray(value) || value.length !== 1 || convertedValues.get(value)?.has(0)) return value;
+  if (created || edits?.has(5)) return value[0];
+  const ref = getEntityRefFromStore(store, id);
+  const written = ref && store.source?.length ? readSourcePropertyDefinitionValue(store.source, ref) : null;
+  return written?.plain && written.ids.length === 1 ? written.ids[0] : value;
+}
+
+/** The type a type relationship assigns, or null when it names none. */
+export function relatingTypeId(store: IfcDataStore, view: MetadataReadView, id: number, record: Row): number | null {
+  const target = relatingValue(store, id, record.attributes[5], view);
+  return memberReader(view, id, [target], TYPE)(target, 0) ?? null;
 }

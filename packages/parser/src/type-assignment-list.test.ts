@@ -77,8 +77,7 @@ it.each([
   expect(typeOf()).toBeNull();
   editor.setAttribute(11, 'Name', 'Renamed');
   expect(typeOf()).toBeNull();
-  // A decoded `20` cannot be told from `#20`, and quantities take it, listed or not.
-  if (target !== '(20)') expect(quantitySet()).not.toEqual(['Q20']);
+  expect(quantitySet()).not.toEqual(['Q20']);
 });
 
 it('follows an edit to the row, including a type written as a list', async () => {
@@ -92,12 +91,20 @@ it('follows an edit to the row, including a type written as a list', async () =>
 });
 
 it.each([
-  ['quoted text', [{ literal: '#20' }]],
-  ['two types', ['#20', '#21']],
-])('takes no type from an edited list with %s', async (_name, target) => {
+  ['a list with quoted text', [{ literal: '#20' }]],
+  ['quoted text', { literal: '#20' }],
+  ['a list with two types', ['#20', '#21']],
+])('takes no type from a row edited to %s', async (_name, target) => {
   const { editor, typeOf, quantitySet } = await open(row(40, '(#10)', '#20'));
   expect([typeOf(), quantitySet()]).toEqual([20, ['Q20']]);
   editor.setPositionalAttribute(40, 5, target);
+  expect(typeOf()).toBeNull();
+  expect(quantitySet()).not.toEqual(['Q20']);
+});
+
+it.each(['(20)', `('#20')`])('takes no type from a renamed row that lists %s', async target => {
+  const { editor, typeOf, quantitySet } = await open(row(40, '(#10)', target));
+  editor.setAttribute(40, 'Name', 'Renamed row');
   expect(typeOf()).toBeNull();
   expect(quantitySet()).not.toEqual(['Q20']);
 });
@@ -107,4 +114,13 @@ it('gives an element added to the row its listed type', async () => {
   expect(withoutView.type).toBeNull();
   editor.setPositionalAttribute(40, 4, ['#11', '#10']);
   expect([typeOf(), quantitySet()]).toEqual([20, ['Q20']]);
+});
+
+it.each([
+  ['the type', '#20', 20],
+  ['quoted text', { literal: '#20' }, null],
+])('reads an added row that names %s', async (_name, target, type) => {
+  const { editor, typeOf } = await open();
+  editor.addEntity('IfcRelDefinesByType', [guid(40), null, null, null, ['#10'], target]);
+  expect(typeOf()).toBe(type);
 });

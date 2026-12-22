@@ -182,8 +182,8 @@ function exceedsIndexedBounds(
 
 // An unassigned source row has no inverse edge. An explicit edit clearing
 // RelatingType, however, must still suppress the previous assignment.
-function assignmentTarget(view: MetadataReadView, id: number, record: EffectiveEntityRecord): number | null | undefined {
-  const target = relatingTypeId(view, id, record);
+function assignmentTarget(store: IfcDataStore, view: MetadataReadView, id: number, record: EffectiveEntityRecord): number | null | undefined {
+  const target = relatingTypeId(store, view, id, record);
   return target === null && !hasViewAttributeValue(view, id, 5, 'RelatingType') ? undefined : target;
 }
 
@@ -256,7 +256,7 @@ export function createTypeAssignmentResolver(
     if (!record || record.type.toUpperCase() !== TYPE_REL) continue;
     const members = relationMembers(view, id, record);
     if (!members) continue;
-    const target = assignmentTarget(view, id, record);
+    const target = assignmentTarget(store, view, id, record);
     if (target === undefined) continue;
     const edited = hasEditedAssignment(view, id);
     for (const ref of members) {
@@ -363,7 +363,7 @@ export function localPropertyTypeId(
       work.spent += ROW_WORK + (Array.isArray(members) ? members.length : 0);
       if (row?.type.toUpperCase() !== TYPE_REL) continue;
       if (namesMember(view, id, row, subject)) {
-        const target = assignmentTarget(view, id, row);
+        const target = assignmentTarget(store, view, id, row);
         if (target !== undefined) return target;
       }
     } catch (error) {

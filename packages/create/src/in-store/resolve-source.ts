@@ -252,7 +252,7 @@ function collectSourceAssociations(
         return typeof name !== 'string' || !(definition?.type.toUpperCase() === 'IFCELEMENTQUANTITY'
           ? deletedQuantities : deletedProperties).has(name);
       })
-      : [asRef(relatingValue(entity.attributes[5]))].filter((id): id is number => id !== null);
+      : [asRef(relatingValue(store, relId, entity.attributes[5], view))].filter((id): id is number => id !== null);
     const relatingExpressId = relatingExpressIds[0];
     // RelatingPropertyDefinition / RelatingType / etc. is required
     // by the schema, so a missing one is a hard skip. OwnerHistory

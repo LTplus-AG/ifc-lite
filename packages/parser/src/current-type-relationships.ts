@@ -124,9 +124,8 @@ export function readRelation(store: IfcDataStore, expressId: number, view: Metad
     const named = relationMembers(view, expressId, record), members = refIds(named, MAX_RELATION_REFERENCES, !named);
     const byType = record.type.toUpperCase() === 'IFCRELDEFINESBYTYPE';
     // RelatingPropertyDefinition may be a set of definitions (#7681); a type is always one.
-    const typeId = byType ? relatingTypeId(view, expressId, record) : null;
     const targets = byType
-        ? (typeId === null ? [] : [typeId])
+        ? [relatingTypeId(store, view, expressId, record)].filter(id => id !== null)
         : appendUnreadableDefinitions(store, expressId, target, view, propertyDefinitionsInModel(store, target, view));
     // A non-empty set none of whose members is a property definition holds
     // no definition for this reader to use; it is not an unreadable record.

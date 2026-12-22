@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { useMemo, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { Download, Play, Trash2, Upload } from 'lucide-react';
 import { HiddenFileInput } from '@/components/ui/hidden-file-input';
 import { Button } from '@/components/ui/button';
@@ -30,7 +30,8 @@ export function RecipeLibrary() {
   const { entries, status } = useAssistantRecipes();
   const host = useHostSnapshot();
   const label = useStepLabel();
-  const curated = useMemo(() => curatedRecipes(t), [t]);
+  // Not memoised on `t`: it keeps its identity across a language switch.
+  const curated = curatedRecipes(t);
   const [message, setMessage] = useState<{ alert: boolean; text: string } | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const start = (recipe: AssistantRecipe) => {

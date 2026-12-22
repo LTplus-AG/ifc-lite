@@ -185,6 +185,7 @@ export function useHierarchyTree({ models, ifcDataStore, isMultiModel, geometryR
       geometricIds, classTreeIds, authoredProducts, groupFilter, geometryReadyModelIds,
       georefMutations, mutationViews, materialSourceStores, presentationLayers.builder, layerGrouping, t('hierarchy.layerGrouping.unclassified'), t('hierarchy.layerGrouping.unavailable'), source => t('hierarchy.layerGrouping.noCode', { source: source || t('hierarchy.layerGrouping.classification') }),
     ),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the views are edited in place and `t` keeps its identity, so mutationVersion and localeRevision mark new content
     [groupingMode, models, ifcDataStore, isMultiModel, unifiedStoreys, sortMode,
       geometricIds, classTreeIds, authoredProducts, groupFilter, geometryReadyModelIds,
       georefMutations, mutationViews, mutationVersion, materialSourceStores, builderReady, presentationLayers.builder, layerGrouping, localeRevision, t],

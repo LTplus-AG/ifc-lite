@@ -46,7 +46,7 @@ export function AppearanceMeshPreview({ mesh, assetId, additionalMeshes = NO_PAR
       if (assetId) appearanceAssets.retain(assetId, lease);
       bitmap.current = assetId ? await appearanceAssets.decode(assetId, lease, signal) : null;
       signal.throwIfAborted();
-      if (!draw()) return;
+      if (!drawLatest.current()) return;
       view.fitToView();
       if (initialPlane) {
         const camera = view.getCamera(), target = camera.getTarget(), distance = camera.getDistance();
@@ -90,7 +90,9 @@ export function AppearanceMeshPreview({ mesh, assetId, additionalMeshes = NO_PAR
       view.render(); preview.projectMarkers(view); return true;
     } catch (error) { preview.failure.current?.(error instanceof Error ? error.message : String(error)); return false; }
   }
-  useEffect(() => { draw(); }, [triangles, selecting, faceSelection]);
+  // The upload resumes after decoding its image, so it must draw the mode chosen meanwhile, not the one it started in.
+  const drawLatest = useRef(draw); drawLatest.current = draw;
+  useEffect(() => { drawLatest.current(); }, [triangles, selecting, faceSelection]);
   return <div className="space-y-2">
     {preview.failed && <Button type="button" size="sm" variant="outline" disabled={disabled} onClick={preview.reload}>{t('appearance.meshPreview.reload')}</Button>}
     {regionControls && <div className="flex gap-2"><Button type="button" size="sm" variant={selecting ? 'secondary' : 'outline'} aria-pressed={selecting}

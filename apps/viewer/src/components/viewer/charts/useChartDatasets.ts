@@ -42,11 +42,12 @@ export function useChartDatasets(scope: ChartScope, elementFields: readonly Elem
     : null)));
   const elements = useMemo(
     () => buildElementsDataset(scope, elementFields, { models, activeModelId, pinboardEntities, mutationViews, mutationVersion, unitDisplayOverrides }),
-    // `visibility` is read inside the builder through the store; it is a dep so the memo invalidates.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the builder reads the visibility channels from the store
     [scope, elementFields, models, activeModelId, pinboardEntities, visibility, mutationViews, mutationVersion, unitDisplayOverrides],
   );
 
   const clashInputs = useViewerStore(useShallow((s) => ({ clashResult: s.clashResult, clashReviews: s.clashReviews, clashGroups: s.clashGroups, clashRunSeq: s.clashRunSeq, resolveGlobalIdInModel: s.resolveGlobalIdInModel })));
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- element names come from the mutation views, which are edited in place
   const clash = useMemo(() => buildClashDataset({ ...clashInputs, models, mutationViews }), [clashInputs, models, mutationViews, mutationVersion]);
 
   const bcfProject = useViewerStore((s) => s.bcfProject);

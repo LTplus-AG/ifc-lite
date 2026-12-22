@@ -74,6 +74,10 @@ describe('prepared footprint visualization contract', () => {
   });
 });
 
+it('refuses a national grid target whose datum grid is not loaded', async () => {
+  await expect(prepare(intermediate(), source, 'EPSG:28992')).rejects.toThrow(/datum grid that EPSG:28992 needs is not available/);
+});
+
 it('keeps declared credits and release visible without treating licence text as permission', async () => {
   const model = intermediate();
   model.metadata.attribution = '© Control source';

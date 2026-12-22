@@ -353,31 +353,33 @@ fn a_georeferenced_item_is_reported_once_across_frames_14192() {
     }
 }
 
-/// The wall's boolean loses one cutter, then the next cutter cannot be read.
-/// Either that ends the item in an error, or the cutter is dropped and the host
-/// kept (#14115), which is one more loss. Every strategy meets the same cutters,
-/// so each loss is reported once, whether the item is reached directly or through
-/// a map.
+/// A wall whose boolean loses an operand, with a further cutter that cannot be
+/// read. Every strategy meets the same operands, so each loss is reported
+/// once, whether the item is reached directly or through a map.
+/// - The base is lost: the item fails, so it has no mesh, and the cutter is
+///   never read.
+/// - A first cutter is lost: the unreadable one then either ends the item in an
+///   error, or is dropped with the host kept (#14115), which is one more loss.
 #[test]
 fn an_item_that_fails_after_a_lost_cutter_is_reported_once_14192() {
     let records = format!("#35=IFCBOOLEANRESULT(.DIFFERENCE.,#14,#31);\n#36=IFCEXTRUDEDAREASOLID($,#5,#16,1.0);\n{MAPPED}");
-    let broken = one_wall().replace("(.DIFFERENCE.,#31,#33)", "(.DIFFERENCE.,#35,#36)");
-    let source = with_records(&broken, &records);
+    let wall = with_records(&one_wall(), &records);
+    let source = |operands: &str, items: &str| {
+        wall.replace("(.DIFFERENCE.,#31,#33)", &format!("(.DIFFERENCE.,{operands})"))
+            .replace("(#14,#30)", &format!("({items})"))
+    };
     let meshes_wall = |result: &ProcessingResult| result.meshes.iter().any(|m| m.express_id == 10);
-    let alone = process_geometry(&source.replace("(#14,#30)", "(#30)"));
-    let host_kept = meshes_wall(&alone);
-    let losses = if host_kept { 2 } else { 1 };
-    for item in ["#30", "#61"] {
-        for siblings in ["", "#14,"] {
-            let source = source.replace("(#14,#30)", &format!("({siblings}{item})"));
-            for result in every_entry_point(&source) {
-                assert_eq!(
-                    meshes_wall(&result),
-                    host_kept || !siblings.is_empty(),
-                    "{siblings}{item}: every entry point keeps or drops the item alike"
-                );
-                assert_eq!(unsupported_operand_count(&result), losses, "{siblings}{item}");
-                assert_eq!(result.stats.total_csg_failures, losses, "{siblings}{item}");
+    let host_kept = meshes_wall(&process_geometry(&source("#35,#36", "#30")));
+    let cases = [("#31,#36", false, 1), ("#35,#36", host_kept, if host_kept { 2 } else { 1 })];
+    for (operands, item_meshes, losses) in cases {
+        for item in ["#30", "#61"] {
+            for siblings in ["", "#14,"] {
+                let case = format!("({operands}) in {siblings}{item}");
+                for result in every_entry_point(&source(operands, &format!("{siblings}{item}"))) {
+                    assert_eq!(meshes_wall(&result), item_meshes || !siblings.is_empty(), "{case}: a failed item meshes nothing");
+                    assert_eq!(unsupported_operand_count(&result), losses, "{case}");
+                    assert_eq!(result.stats.total_csg_failures, losses, "{case}");
+                }
             }
         }
     }

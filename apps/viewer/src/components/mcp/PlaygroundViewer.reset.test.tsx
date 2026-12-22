@@ -4,7 +4,7 @@
 
 /**
  * What the playground's 3D panel says when its model is replaced or closed: the
- * mesh count and the phase belong to one load and must not outlive it.
+ * mesh count, the phase and the meshes belong to one load and must not outlive it.
  *
  * The scene is real three.js over an inert WebGL context, because the panel
  * only loads geometry once a scene exists. No frame is ever drawn.
@@ -87,9 +87,11 @@ it('goes back to its empty state when the model is closed', async () => {
   const model = await wallModel('a.ifc');
   await act(async () => { root.render(<PlaygroundViewer model={model} ref={viewer} />); });
   assert.equal(viewer.current?.status().meshCount, 1, 'the first model is on screen');
+  assert.deepEqual(viewer.current?.show({}), { count: 1 }, 'and in the scene');
 
   await act(async () => { root.render(<PlaygroundViewer model={null} ref={viewer} />); });
   assert.equal(viewer.current?.status().meshCount, 0);
+  assert.deepEqual(viewer.current?.show({}), { count: 0 }, 'nothing of the closed model is left in the scene');
   assert.match(container.textContent ?? '', /load a model first/i);
 });
 
@@ -107,6 +109,7 @@ it('drops the old mesh count as soon as another model starts loading', async () 
 
   await act(async () => { root.render(<PlaygroundViewer model={second} ref={viewer} />); });
   assert.equal(viewer.current?.status().meshCount, 0, 'the old count does not describe the new model');
+  assert.deepEqual(viewer.current?.show({}), { count: 0 }, 'the old model does not stay up while the new one loads');
   assert.doesNotMatch(container.textContent ?? '', /load a model first/i, 'a load in progress is not an empty panel');
 
   await act(async () => { finish({ meshes: [triangle, triangle] }); });

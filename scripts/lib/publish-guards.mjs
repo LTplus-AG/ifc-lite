@@ -26,7 +26,14 @@
  *     Newly introduced or un-privatized public packages (and newly added
  *     trusted-publisher entries) are checked against registry.npmjs.org so an
  *     unbootstrapped package fails pre-merge instead of freezing the release.
+ *
+ * (d) PUBLISH CONFIG (#13830). The stable release packs every package and
+ *     verifyManifest (scripts/release-param-runtime.mjs) refuses an archive
+ *     whose `publishConfig` is not exactly `{ "access": "public" }`. Without
+ *     this guard, one package missing it stops the whole release after merge.
  */
+
+import { isDeepStrictEqual } from 'node:util';
 
 /** The dependency fields pnpm rewrites `catalog:` in when it packs. */
 export const DEP_FIELDS = ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies'];
@@ -186,6 +193,15 @@ export function findMissingTrustedPublishers(manifests, listed, listFile = 'scri
   }
   const stale = listed.filter((n) => !publicNames.has(n));
   return { problems, stale };
+}
+
+/** Guard (d). A problem per public package whose `publishConfig` the stable release would refuse. */
+export function findBadPublishConfigs(manifests) {
+  return manifests
+    .filter(({ json }) => json && !json.private && json.name && !isDeepStrictEqual(json.publishConfig, { access: 'public' }))
+    .map(({ path, json }) =>
+      `${path}: ${json.name} needs "publishConfig": { "access": "public" } and nothing else in it, ` +
+        `but has ${JSON.stringify(json.publishConfig) ?? 'none'}. The stable release refuses the packed archive otherwise.`);
 }
 
 /**

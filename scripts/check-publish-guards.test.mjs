@@ -17,6 +17,7 @@ import {
   collectAllRegistryPackages,
   computeNewlyIntroducedPublicPackages,
   encodeNpmPackageName,
+  findBadPublishConfigs,
   findMissingTrustedPublishers,
   findUnresolvedCatalogSpecs,
   parseWorkspaceCatalogs,
@@ -27,6 +28,7 @@ import {
   parseArgs,
   readBaseStateAtGitRef,
   resolveAutoBaseRef,
+  runGuards,
   runPublishGuards,
 } from './check-publish-guards.mjs';
 
@@ -56,7 +58,7 @@ function createFixtureRepo({ packages, trusted }) {
   git(dir, ['init', '-b', 'main']);
   writeFileSync(join(dir, 'pnpm-workspace.yaml'), 'packages:\n  - "packages/*"\n  - "apps/*"\n  - "examples/*"\n', 'utf8');
   for (const [relPath, manifest] of Object.entries(packages)) {
-    writeJson(join(dir, relPath), manifest);
+    writeJson(join(dir, relPath), { publishConfig: { access: 'public' }, ...manifest });
   }
   writeJson(join(dir, LIST_FILE), { packages: trusted });
   git(dir, ['add', '.']);
@@ -150,6 +152,21 @@ describe('publish-guards pure helpers', () => {
     assert.equal(problems.length, 1);
     assert.match(problems[0], new RegExp(trustCommand('@ifc-lite/bad').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
     assert.deepEqual(stale, ['@ifc-lite/retired']);
+  });
+
+  it('#13830 refuses a public package whose publishConfig the stable release would refuse', () => {
+    const pkg = (name, rest) => ({ path: `packages/${name}/package.json`, json: { name: `@ifc-lite/${name}`, ...rest } });
+    const problems = findBadPublishConfigs([
+      pkg('ok', { publishConfig: { access: 'public' } }),
+      pkg('internal', { private: true }),
+      pkg('missing', {}),
+      pkg('extra', { publishConfig: { access: 'public', tag: 'next' } }),
+    ]);
+    assert.deepEqual(problems.map((p) => p.split(':')[0]), ['packages/missing/package.json', 'packages/extra/package.json']);
+  });
+
+  it('#13830 every public package in this repository passes the publishConfig guard', () => {
+    assert.deepEqual(runGuards(join(dirname(SCRIPT_PATH), '..')).configProblems, []);
   });
 
   it('fails hard on confirmed HTTP 404 without retrying and includes the bootstrap remedy command', async () => {
@@ -365,7 +382,9 @@ describe('check-publish-guards git diff & CLI modes', () => {
     });
     try {
       const baseSha = git(dir, ['rev-parse', 'HEAD']);
-      writeJson(join(dir, 'packages/brand-new/package.json'), { name: '@ifc-lite/brand-new', version: '0.1.0' });
+      writeJson(join(dir, 'packages/brand-new/package.json'), {
+        name: '@ifc-lite/brand-new', version: '0.1.0', publishConfig: { access: 'public' },
+      });
       writeJson(join(dir, LIST_FILE), { packages: ['@ifc-lite/existing', '@ifc-lite/brand-new'] });
 
       await withMockRegistryServer(

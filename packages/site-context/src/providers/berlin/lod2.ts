@@ -4,7 +4,7 @@
 
 import type { ContextBounds } from '../../catalog/types.js';
 import { contextSnapshotFromCityModel, decoderIssues, type CityModelData, type CityModelSource } from '../../city-model.js';
-import { jsonObject, spend } from '../../snapshot-validation-data.js';
+import { FEATURE_METADATA_WORK_LIMIT, jsonObject, spend } from '../../snapshot-validation-data.js';
 import { validateContextSnapshot } from '../../snapshot-validate.js';
 import { BERLIN_COMPOUND, BERLIN_LOD2_DATASET, LOD2_FEED, LOD2_ROOT, berlinSource } from './catalog.js';
 import { berlinError, berlinRequest, coverage, type BerlinAreaOptions } from './request.js';
@@ -229,6 +229,8 @@ export async function berlinLod2Snapshot(result: BerlinLod2Result, parseCityGml:
   const decodedIds = new Set<string>();
   const diagnostics: CityModelData['diagnostics'][] = [];
   let scalars = 0;
+  // The rest of the shared budget is for the provenance of the source. With the share of 10,000 buildings
+  // this stays below what validateContextSnapshot allows.
   let metadataRemaining = 1_750_000;
   for (const [index, page] of result.pages.entries()) {
     try {
@@ -251,7 +253,11 @@ export async function berlinLod2Snapshot(result: BerlinLod2Result, parseCityGml:
         diagnostics.push(decoded.diagnostics);
         continue;
       }
-      const budget = { remaining: metadataRemaining };
+      // Kept only if the page is: a refused page adds nothing for the next one.
+      const budget = {
+        remaining: metadataRemaining + FEATURE_METADATA_WORK_LIMIT * loaded.features.length,
+        of: 'Berlin building metadata (attributes and provenance)',
+      };
       for (const [i, feature] of loaded.features.entries()) {
         // Persist display part ranges and coarse surface provenance. Per-surface decoder ledgers are transient.
         feature.provenance = { format: 'CityGML', version: decoded.version, surfaceCount: decoded.features[i].mesh.parts.length };

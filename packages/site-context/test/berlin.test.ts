@@ -188,6 +188,33 @@ describe('Berlin official city context', () => {
     expect(JSON.stringify(layer.issues)).not.toContain('page-3-');
   });
 
+  describe('metadata budget (#14048)', () => {
+    /** Each page has `count` buildings, each with a description of the page's length. */
+    const load = (count: number, lengths: number[]) => berlinLod2Snapshot({
+      pages: lengths.map((_, page) => Uint8Array.of(page)), source: berlinSource(BERLIN_LOD2_DATASET, 'CityGML', {}),
+      coverage: { status: 'complete', requestedExtent: bounds, receivedExtent: bounds, reasons: [] },
+      usage: { requests: 0, bytes: 0, tiles: 1, buildings: count * lengths.length },
+    }, ([page]) => ({
+      version: '1.0', metadata: { referenceSystem: compound }, complete: true, diagnostics: [],
+      features: Array.from({ length: count }, (_, i) => ({
+        id: `page-${page}-${i}`, object_type: 'Building', parents: [], children: [], origin: [391844, 5819714, 36] as [number, number, number],
+        attributes: { description: 'x'.repeat(lengths[page]) }, mesh: { positions: [], normals: [], indices: [], parts: [] },
+      })),
+    }));
+
+    it('grows with the buildings, so all pages load', async () => {
+      const [layer] = (await load(300, [3500, 3500])).layers;
+      expect(layer.features).toHaveLength(600);
+      expect(layer.complete).toBe(true);
+    });
+
+    it('does not grow for a page that is refused', async () => {
+      const [layer] = (await load(100, [22_500, 22_500, 21_000])).layers;
+      expect(layer.features.map(feature => feature.id)).toEqual(Array.from({ length: 100 }, (_, i) => `page-2-${i}`));
+      expect(layer.coverage.reasons).toEqual([1, 2].map(page => expect.stringContaining(`page ${page} omitted: Berlin building metadata`)));
+    });
+  });
+
   it('preserves WCS half-metre centres, north/south row order and missing samples', async () => {
     const result = await fetchBerlinDgm1({ bounds, fetch: async (input, init) => {
       expect(new URL(String(input)).searchParams.getAll('SUBSET')).toEqual(['E(391844,391846)', 'N(5819714,5819716)']);

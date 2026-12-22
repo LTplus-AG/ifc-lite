@@ -577,8 +577,8 @@ importers:
         specifier: ^3.0.5
         version: 3.0.5
       ifcx-param:
-        specifier: 0.4.0
-        version: 0.4.0
+        specifier: 0.5.0
+        version: 0.5.0
       jspdf:
         specifier: ^4.2.1
         version: 4.2.1
@@ -2378,8 +2378,8 @@ importers:
         specifier: ^7.0.6
         version: 7.1.1
       ifcx-param:
-        specifier: 0.4.0
-        version: 0.4.0
+        specifier: 0.5.0
+        version: 0.5.0
       ws:
         specifier: ^8.23.0
         version: 8.23.1
@@ -7081,8 +7081,8 @@ packages:
   ieee754@1.2.1:
     resolution: {integrity: sha512-dcyqhDvX1C46lXZcVqCpK+FtMRQVdIMN6/Df5js2zouUsqG7I6sFxitIC+7KYK29KdXOLHdu9zL4sFnoVQnqaA==}
 
-  ifcx-param@0.4.0:
-    resolution: {integrity: sha512-5adULgBtMudej3ogSXAsC16pGf2b5SXkiyWM8gResAxAE2IxsMNj6qiIUMC+r9I787qSFdhovEW/W2u4mDxu1A==}
+  ifcx-param@0.5.0:
+    resolution: {integrity: sha512-GUCb3uHmCNCzmvg0+eegSLtAbIr3ZUkt0R6vt6Qv9XDUlTPRRitzVN2KYI1LLBio08m08DhfW66lXcoAuUyGRg==}
     engines: {node: '>=20'}
     hasBin: true
 
@@ -12627,7 +12627,7 @@ snapshots:
 
   ieee754@1.2.1: {}
 
-  ifcx-param@0.4.0: {}
+  ifcx-param@0.5.0: {}
 
   immediate@3.0.6: {}
 

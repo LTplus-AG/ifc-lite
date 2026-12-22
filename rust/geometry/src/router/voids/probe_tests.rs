@@ -85,3 +85,48 @@ fn subdivision_at_the_start_of_the_ring_requires_a_straight_side() {
     assert!(probe("0.5,0.00001", "#1,#7,#2,#3,#4,#1").is_none());
     assert!(probe("-0.5,0.0", "#1,#7,#2,#3,#4,#1").is_none());
 }
+
+/// A 4-point `IFCPOLYLINE` profile through the given corners.
+fn quad_step(points: [(&str, &str); 4]) -> String {
+    let [a, b, c, d] = points.map(|(x, y)| format!("{x},{y}"));
+    format!(
+        "#1=IFCCARTESIANPOINT(({a}));\n\
+         #2=IFCCARTESIANPOINT(({b}));\n\
+         #3=IFCCARTESIANPOINT(({c}));\n\
+         #4=IFCCARTESIANPOINT(({d}));\n\
+         #5=IFCPOLYLINE((#1,#2,#3,#4));\n\
+         #6=IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,'Test',#5);\n"
+    )
+}
+
+fn read_quad(points: [(&str, &str); 4]) -> Option<(f64, f64, f64, f64, f64, f64)> {
+    let content = quad_step(points);
+    let mut decoder = EntityDecoder::new(&content);
+    let profile = decoder.decode_by_id(6).unwrap();
+    GeometryRouter::new().read_rect_profile_2d(&profile, &mut decoder)
+}
+
+/// Perpendicular first edges and an equal-length third edge do not make a
+/// rectangle: the third edge must run back along the first. A right triangle
+/// with a vertex at the midpoint of its leg, and a bowtie whose third edge
+/// repeats the first, both passed and were cut as a unit square.
+#[test]
+fn four_point_admission_requires_opposite_edges_to_run_back() {
+    assert!(read_quad([("0.0", "0.0"), ("1.0", "0.0"), ("1.0", "1.0"), ("0.0", "1.0")]).is_some());
+    assert_eq!(
+        read_quad([("0.0", "0.0"), ("1.0", "0.0"), ("1.0", "1.0"), ("1.0", "2.0")]),
+        None,
+        "a right triangle (midpoint on the vertical leg) is not a rectangle"
+    );
+    assert_eq!(
+        read_quad([("0.0", "0.0"), ("1.0", "0.0"), ("1.0", "1.0"), ("2.0", "1.0")]),
+        None,
+        "a bowtie whose third edge repeats the first is not a rectangle"
+    );
+    // Overflowing corners make every later edge test NaN, which no `>` refuses.
+    assert_eq!(
+        read_quad([("0.0", "0.0"), ("1.0", "0.0"), ("1.E999", "1.0"), ("1.E999", "1.0")]),
+        None,
+        "a non-finite corner has no box"
+    );
+}

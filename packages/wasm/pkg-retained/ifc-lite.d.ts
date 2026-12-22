@@ -2527,8 +2527,9 @@ export class SpacePlateHandle {
      * closing vertex). `source` `-1` marks a user-drawn room. Winding is
      * normalised to CCW; returns the new room patch. The room is its own
      * connected component — it does not merge into existing topology.
-     * Throws when `coords` has odd length or more than 16384 vertices (the
-     * same ceiling as the constructor's wall segments).
+     * Throws when `coords` has odd length, and `TooManyVertices` when it has
+     * more than 16384 vertices (the same ceiling as the constructor's wall
+     * segments).
      */
     addFace(coords: Float64Array | number[], source: number): any;
     /**
@@ -2584,7 +2585,8 @@ export class SpacePlateHandle {
     gapBoundary(face: number, factor: number): Float64Array;
     /**
      * Remove a shared wall, unioning the two rooms it separated. Returns the
-     * surviving room.
+     * surviving room. Throws `TooManyVertices` when that room would have more
+     * than 16384 corners.
      */
     mergeFaces(edge: number): any;
     /**
@@ -2627,7 +2629,8 @@ export class SpacePlateHandle {
      * enclosing wall (room ↔ exterior) → rejected (`BordersExterior`). This is
      * the "remove this wall and tidy up" affordance for the orphan cruft the
      * non-destructive wall arrangement leaves behind. Returns the rooms it
-     * changed (empty if the edge bounded no room).
+     * changed (empty if the edge bounded no room). Throws `TooManyVertices`
+     * when the union would have more than 16384 corners.
      */
     removeEdge(edge: number): any;
     /**
@@ -2647,7 +2650,8 @@ export class SpacePlateHandle {
      * Insert a new vertex at `(x, y)` on edge `edge`, subdividing it (no new
      * face). Returns the new vertex id — use it as a `splitFace` endpoint to
      * cut between points that weren't existing corners. Project `(x, y)` onto
-     * the edge to keep areas unchanged.
+     * the edge to keep areas unchanged. Throws `TooManyVertices` when a room
+     * would get more than 16384 corners.
      */
     splitEdge(edge: number, x: number, y: number): number;
     /**

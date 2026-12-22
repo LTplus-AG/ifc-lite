@@ -1188,7 +1188,7 @@ Native Room layout edits also enter ordinary Undo/Redo history when no IFC rooms
 
 For append-only authoring, `view.getMutationCount()` captures the current journal cursor and `view.getMutations(cursor)` reads its appended suffix. This bounds recording overhead by the current call; atomic graph preparation remains a separate cost. Viewer ordinary creation publishes its collaboration graph before adding local Undo history and restores its prepared overlay if publication refuses.
 
-Native Room SDK preparation raises `RoomCommandConflictError` when another Room command owns preparation or the model changes before commit. Callers may retry against current state. Abort signals retain their cancellation reason; no Room commit is published after cancellation.
+Native Room SDK preparation raises `RoomCommandConflictError` when another Room command owns preparation or the model changes before commit. Callers may retry against current state. A `footprint` or `edit` that would give a room more than 16,384 corners rejects with an error whose `name` is `TooManyVertices` and leaves the model unchanged. Abort signals retain their cancellation reason; no Room commit is published after cancellation.
 
 Hosts that use `createRoomCommandBackend` can call its asynchronous
 `prepareRoomCommand(modelId, storeyExpressId, command)` before asking for

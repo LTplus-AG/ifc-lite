@@ -71,6 +71,8 @@ export function GLBExportDialog({ surface, trigger }: GLBExportDialogProps) {
   const [lit, setLit] = useState(true);
 
   // Federated models except captures (#8568), else the legacy single model. Mirrors ExportDialog.
+  // Read outside the memo: `t` never changes identity, so it cannot refresh the name after a language switch.
+  const fallbackName = t('geometryExport.shared.currentModelFallbackName');
   const modelList = useMemo(() => {
     const list = exportableModels(models).map((m) => ({
       id: m.id,
@@ -81,13 +83,13 @@ export function GLBExportDialog({ surface, trigger }: GLBExportDialogProps) {
     if (list.length === 0 && legacyGeometryResult) {
       list.push({
         id: '__legacy__',
-        name: t('geometryExport.shared.currentModelFallbackName'),
+        name: fallbackName,
         geometryResult: legacyGeometryResult,
       });
     }
 
     return list;
-  }, [models, legacyGeometryResult, t]);
+  }, [models, legacyGeometryResult, fallbackName]);
   const { selectedModelId, setSelectedModelId, selectedModel } = useSelectedExportModel(modelList);
 
   const handleExport = useCallback(async (): Promise<ExportDialogShellResult> => {
@@ -163,7 +165,6 @@ export function GLBExportDialog({ surface, trigger }: GLBExportDialogProps) {
   }, [
     selectedModel,
     selectedModelId,
-    models,
     includeMetadata,
     lit,
     colorSource,

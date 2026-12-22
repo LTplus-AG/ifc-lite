@@ -117,6 +117,8 @@ export interface SpatialHierarchy {
  *   `{ real }` (`{ typed: { type: 'IfcReal', value: 450 } }`). The exporter also
  *   auto-qualifies unambiguous SELECT slots without a marker; this is the escape
  *   hatch for the ambiguous ones (a select with several REAL-backed members).
+ *   An INTEGER beyond 2^53 is given as text (`value: '1234567890123456789'`),
+ *   and its digits are written as they stand.
  */
 export type IfcAttributeValue =
   | string

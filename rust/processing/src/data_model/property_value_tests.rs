@@ -23,3 +23,41 @@ fn a_two_string_list_member_is_not_a_typed_value_core_4_7776() {
         None
     );
 }
+
+/// B212: a typed wrapper whose value is not a scalar (`IFCLABEL($)`,
+/// `IFCBINARY("0FF")`, a typed list) fell out of the typed branch into a
+/// `format!("{:?}")` of the whole wrapper, with no measure tag.
+#[test]
+fn a_typed_non_scalar_value_reads_without_debug_text() {
+    let typed = |name: &str, value: AttributeValue| AttributeValue::Typed { name: name.into(), value: Box::new(value) };
+    let shown = |v: &AttributeValue| {
+        let (value, kind, tag) = resolve_single_value(v);
+        (value, kind, tag)
+    };
+    assert_eq!(shown(&typed("IFCLABEL", AttributeValue::Null)), (String::new(), "null".into(), Some("IFCLABEL".into())));
+    assert_eq!(shown(&typed("IFCTEXT", AttributeValue::Derived)), (String::new(), "null".into(), Some("IFCTEXT".into())));
+    assert_eq!(
+        shown(&typed("IFCBINARY", AttributeValue::Binary("0FF".into()))),
+        ("0FF".into(), "string".into(), Some("IFCBINARY".into()))
+    );
+    let pair = AttributeValue::List(vec![AttributeValue::Float(1.0), AttributeValue::Float(2.5)]);
+    assert_eq!(shown(&typed("IFCCOMPLEXNUMBER", pair.clone())), ("1,2.5".into(), "string".into(), Some("IFCCOMPLEXNUMBER".into())));
+    assert_eq!(shown(&pair), ("1,2.5".into(), "string".into(), None));
+    assert_eq!(shown(&AttributeValue::EntityRef(42)), ("#42".into(), "string".into(), None));
+    assert_eq!(shown(&AttributeValue::List(vec![AttributeValue::Null])), (String::new(), "null".into(), None));
+}
+
+/// B212: a reference to a class IFC4X3 dropped (`IfcDoorStyle`) read the
+/// IFC4X3 layout only, found no `Name` and showed `#<id>`, where the browser's
+/// `getAttributeNamesAcrossSchemas` still reads the older schema's layout.
+#[test]
+fn a_reference_to_a_class_ifc4x3_dropped_reads_its_name() {
+    let ifc = "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC2X3'));\nENDSEC;\nDATA;\n\
+               #10=IFCDOORSTYLE('2O2Fr$t4X7Zf8NOew3FLOH',$,'Door Style A',$,$,$,$,$,.SINGLE_SWING_LEFT.,.WOOD.,.F.,.F.);\n\
+               ENDSEC;\nEND-ISO-10303-21;\n";
+    let bytes = ifc.as_bytes();
+    let index = std::sync::Arc::new(ifc_lite_core::build_entity_index(bytes));
+    let mut decoder = EntityDecoder::with_arc_index(bytes, index);
+    assert_eq!(property_reference_label(&mut decoder, 10), "Door Style A");
+    assert_eq!(property_reference_label(&mut decoder, 99), "#99", "a dangling target still reads as present");
+}

@@ -33,8 +33,9 @@ import {
   type CollabSession,
   type CollabSessionOptions,
 } from '../session.js';
+import { childHistoryMap, readChildHistory } from '../doc/child-history.js';
 import { entitiesMap, metaMap } from '../doc/schema.js';
-import { snapshotToIfcx } from '../snapshot/to-ifcx.js';
+import { writeSnapshot } from '../snapshot/to-ifcx.js';
 import { applyIfcxOverlay } from '../snapshot/from-ifcx.js';
 
 export interface ForkOptions {
@@ -178,7 +179,9 @@ export function mergeBranch(
   //
   // `applyIfcxOverlay` creates what is missing and writes the branch's
   // opinions on top of what is not, leaving parent state the branch
-  // snapshot says nothing about untouched. Deletions made on the branch
+  // snapshot says nothing about untouched. A child edge removed on the branch
+  // is a `null` there, so the child leaves the parent's model too (#14465).
+  // Deletions made on the branch
   // still do not propagate: an IFCX snapshot emits only what an entity
   // has, so a removal is indistinguishable from "no opinion" on the wire.
   //
@@ -201,7 +204,13 @@ export function mergeBranch(
   const parentEntities = entitiesMap(parent.doc);
   const branchEntities = entitiesMap(branch.session.doc);
   let droppedDeletions: number | null = null;
-  const ifcx = snapshotToIfcx(branch.session.doc);
+  // Child edges the branch had already lost at the fork are not its opinion:
+  // the parent may have set them again since.
+  const notes = childHistoryMap(branch.session.doc);
+  const history = readChildHistory(branch.session.doc, key => !fork || !existedAtFork(notes, key, fork));
+  // Deletions do not propagate (below), so neither does what a deleted entity had lost.
+  for (const holder of history.keys()) if (!branchEntities.has(holder)) history.delete(holder);
+  const ifcx = writeSnapshot(branch.session.doc, {}, history);
   if (fork) {
     droppedDeletions = 0;
     for (const path of parentEntities.keys()) {

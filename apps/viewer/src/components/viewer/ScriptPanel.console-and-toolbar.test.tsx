@@ -116,6 +116,18 @@ describe('ScriptPanel — toolbar and output console', () => {
     );
   });
 
+  it('gives Output one row without a toggle until a run has something to show (same fault as #14517)', () => {
+    const ui = mountScriptPanel();
+    const toggle = () => [...ui.querySelectorAll('button[aria-expanded]')].find((b) => b.textContent?.includes(resolve('scriptPanel.output.header')));
+    assert.ok(ui.textContent?.includes(resolve('scriptPanel.output.header')));
+    // Compare a boolean: printing a failing DOM element drags in the whole React tree and never ends.
+    assert.equal(toggle() === undefined, true, 'an empty Output has nothing to fold');
+
+    act(() => useViewerStore.getState().setScriptError('Fire rating is missing'));
+    assert.ok(toggle(), 'an error opens Output');
+    assert.ok(ui.textContent?.includes('Fire rating is missing'));
+  });
+
   it('renders formatted log entries, return JSON, and toggles console collapse', () => {
     useViewerStore.setState({
       scriptExecutionState: 'success',

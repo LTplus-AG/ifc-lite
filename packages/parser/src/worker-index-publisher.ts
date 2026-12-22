@@ -13,7 +13,7 @@
 import type { IfcDataStore } from './columnar-parser.js';
 import { CompactEntityIndex } from './compact-entity-index.js';
 import { compactEntityIndexToColumns, type CompactEntityIndexColumns } from './compact-entity-index-transport.js';
-import { toTransport, transportByteSize } from './data-store-transport.js';
+import { packedLookupBuffers, toTransport, transportByteSize } from './data-store-transport.js';
 import { LazyByTypeMap } from './lazy-by-type-map.js';
 import {
   PACKED_ID_LIST_BRAND,
@@ -160,7 +160,11 @@ export class WorkerIndexPublisher {
   private readonly enabled: boolean;
   private readonly preferColumnsByType: boolean;
 
-  constructor(mode: boolean | IndexTransportMode) {
+  /**
+   * `packLookups`: the receiver understands packed lookup columns (`ParserWorkerInputMessage.packedLookups`),
+   * so whole-model maps go as transferred typed columns whichever index `mode` was asked for.
+   */
+  constructor(mode: boolean | IndexTransportMode, private readonly packLookups = false) {
     this.enabled = Boolean(mode);
     this.preferColumnsByType = mode === 'columns-by-type-v1';
   }
@@ -204,7 +208,7 @@ export class WorkerIndexPublisher {
     const packedTransfers: Transferable[] = [];
     let packedOnDemand: PackedOnDemandMaps | undefined;
     let allMapsPacked = false;
-    if (this.preferColumnsByType) {
+    if (this.preferColumnsByType || this.packLookups) {
       packedOnDemand = {
         property: packIdListMap(store.onDemandPropertyMap, packedTransfers),
         quantity: packIdListMap(store.onDemandQuantityMap, packedTransfers),
@@ -219,7 +223,7 @@ export class WorkerIndexPublisher {
         && (!store.onDemandDocumentMap?.size || !!packedOnDemand.document);
     }
 
-    const envelope = toTransport(store, { byId, byType: [] }, allMapsPacked);
+    const envelope = toTransport(store, { byId, byType: [] }, allMapsPacked, this.packLookups);
     const entityIndex: PackedIndex | ColumnsByTypeIndex | IndexReference = reference
       ? { format: 'published-index-v1' } : packIndex(store, byId, this.preferColumnsByType, lazyByType);
     const primaryBuffers = new Set<ArrayBufferLike>([
@@ -228,7 +232,7 @@ export class WorkerIndexPublisher {
     // #3985: even a referenced index keeps its original ABs in this final
     // transfer list. Unreachable transfers detach/dispose worker ownership at
     // successful publication, without adding another main-thread index.
-    const transfers = final ? envelope.transfers : [];
+    const transfers = final ? envelope.transfers : packedLookupBuffers(envelope.payload);
     if (allMapsPacked) transfers.push(...packedTransfers);
     if (entityIndex.format === 'packed-index-v1') {
       transfers.push(entityIndex.ids.buffer as ArrayBuffer, entityIndex.offsets.buffer as ArrayBuffer);
@@ -243,7 +247,8 @@ export class WorkerIndexPublisher {
       + (entityIndex.format === 'packed-index-v1' ? entityIndex.ids.byteLength + entityIndex.offsets.byteLength : 0)
       + packedBytes;
     return {
-      payload: { ...envelope.payload, entityIndex, ...(allMapsPacked && packedOnDemand ? { packedOnDemand } : {}) },
+      payload: { ...envelope.payload, entityIndex, ...(allMapsPacked && packedOnDemand
+        ? { packedOnDemand, ...(this.preferColumnsByType ? {} : { plainOnDemand: true as const }) } : {}) },
       transfers,
       transportBytes,
     };

@@ -5,6 +5,22 @@ use super::{Cost, ProgramStop, Reservation};
 #[cfg(test)]
 thread_local! { static RESERVE_EVENTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
 
+/// One write per new header. Both standalone values and fresh vector
+/// backings pay this cost, with relocation bytes added by the vector.
+pub(crate) fn header_cost<T>(count: usize) -> Result<Cost, ProgramStop> {
+    let bytes = count
+        .checked_mul(std::mem::size_of::<T>())
+        .ok_or_else(super::overflow)?;
+    if bytes > isize::MAX as usize {
+        return Err(super::overflow());
+    }
+    Ok(Cost {
+        work: count as u64,
+        live_bytes: bytes as u64,
+        ..Cost::default()
+    })
+}
+
 /// Reserve before push; caller moves/retains this permit with the storage owner.
 /// Replaced old backing remains conservatively charged until owner destruction.
 /// Allocator rounding and bookkeeping overhead remain outside this accounting.
@@ -20,30 +36,20 @@ pub(crate) fn reserve_headers<T>(
         .len()
         .checked_add(additional)
         .ok_or_else(super::overflow)?;
-    let width = std::mem::size_of::<T>();
-    let backing = length.checked_mul(width).ok_or_else(super::overflow)?;
-    if backing > isize::MAX as usize {
-        return Err(super::overflow());
-    }
-    let growth = values.capacity() < length;
-    let copy_bytes = if growth {
-        values
-            .len()
-            .checked_mul(width)
-            .ok_or_else(super::overflow)? as u64
+    // On relocation every header is written once, including the old slice.
+    // Existing capacity only needs the additional writes.
+    let cost = if length > values.capacity() {
+        Cost {
+            copy_bytes: std::mem::size_of_val(values.as_slice()) as u64,
+            ..header_cost::<T>(length)?
+        }
     } else {
-        0
+        Cost {
+            work: additional as u64,
+            ..Cost::default()
+        }
     };
-    let work = u64::try_from(additional)
-        .map_err(|_| super::overflow())?
-        .checked_add(if growth { values.len() as u64 } else { 0 })
-        .ok_or_else(super::overflow)?;
-    let permit = super::charge(Cost {
-        work,
-        copy_bytes,
-        live_bytes: if growth { backing as u64 } else { 0 },
-        ..Cost::default()
-    })?;
+    let permit = super::charge(cost)?;
     #[cfg(test)]
     RESERVE_EVENTS.with(|events| events.set(events.get() + 1));
     values

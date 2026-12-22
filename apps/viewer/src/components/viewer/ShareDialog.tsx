@@ -138,13 +138,11 @@ export function ShareDialog({ open, onOpenChange }: ShareDialogProps) {
   // still gets its empty room, as on main, and reads the "left out" line.
   const noRoomToCreate = shareRefusesEveryModel(models, activeModelId, scope);
   const refusalId = useId();
-  const unshareable = useMemo(() => {
-    if (collabRoomId) return null;
-    const refused = unshareableModelsInScope(models, activeModelId, scope);
-    if (refused.length === 0) return null;
-    return t(noRoomToCreate ? 'shareDialog.shareSkipped.allRefused' : 'shareDialog.shareSkipped.noRecords',
-      { models: refused.join(', ') });
-  }, [models, activeModelId, scope, collabRoomId, noRoomToCreate, t]);
+  const refused = useMemo(() => (collabRoomId ? [] : unshareableModelsInScope(models, activeModelId, scope)),
+    [models, activeModelId, scope, collabRoomId]);
+  // Translated outside the memo: `t` keeps its identity across a language switch.
+  const unshareable = refused.length === 0 ? null
+    : t(noRoomToCreate ? 'shareDialog.shareSkipped.allRefused' : 'shareDialog.shareSkipped.noRecords', { models: refused.join(', ') });
   const isJoiner = Boolean(collabRoomId && collabRole && collabRole !== 'admin');
   // The room exists but the model is still going in: no invite until it has.
   const seedInFlight = Boolean(collabRoomId) && isCollabSeedInFlight(seedPhase);

@@ -79,8 +79,8 @@ export function dimensionElementRef(source: DrawingSnapSource | undefined): Dime
 function useMapping(p: UseDimension2DParams): DrawingViewMapping {
   const { drawing, viewTransform, axis, sheet } = p;
   const placement = useSheetPlacement(drawing, axis, sheet);
-  return useMemo(() => drawingViewMapping(viewTransform, axis, placement),
-    [viewTransform.x, viewTransform.y, viewTransform.scale, axis, placement]);
+  const { x, y, scale } = viewTransform;
+  return useMemo(() => drawingViewMapping({ x, y, scale }, axis, placement), [x, y, scale, axis, placement]);
 }
 
 export function useDimension2D(p: UseDimension2DParams) {
@@ -96,6 +96,7 @@ export function useDimension2D(p: UseDimension2DParams) {
   const [snap, setSnap] = useState<{ point: Point2D; mode: SnapMode; source: DrawingSnapSource } | null>(null);
   const [markers, setMarkers] = useState<Point2D[]>([]);
   const [hover, setHover] = useState<DimensionHover | null>(null);
+  // Slot n is written by the click that places point n, so a cancelled pair leaves nothing to clear.
   const refs = useRef<(Dimension2DElementRef | undefined)[]>([]);
   // `live` is the dimension object this drag last wrote; any other object under the id means the
   // markup was replaced mid-drag (restore, reset), which ends the drag without recording.
@@ -112,9 +113,8 @@ export function useDimension2D(p: UseDimension2DParams) {
   const { x: vx, y: vy, scale: vs } = p.viewTransform;
   const clip = useMemo(() => (viewport ? sheetViewportScreenRect(viewport, { x: vx, y: vy, scale: vs }) : null), [viewport, vx, vy, vs]);
 
-  // Leaving the tool (Esc, another tool) drops the preview and pending references.
+  // Leaving the tool (Esc, another tool) drops the preview.
   if (useChanged([toolActive]) && !toolActive) { setCursor(null); setSnap(null); setMarkers([]); }
-  useEffect(() => { if (points.length === 0) refs.current = []; }, [points.length]);
   // A new or regenerated drawing: the snapped cursor, snap glyph, key-point markers and hover note (its
   // "Other cut" verdict) belong to the old geometry and cut; hover otherwise updates only on pointer moves.
   if (useChanged([drawing])) { setCursor(null); setSnap(null); setMarkers([]); setHover(null); }

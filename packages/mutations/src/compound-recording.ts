@@ -77,16 +77,27 @@ export function undoRecordedMutationOperations(
       if (record) {
         // A later raw operation must be undone first, never erased by a
         // checkpoint. Matching the current tail establishes this order.
-        const suffix = history.slice(-record.written.length).map(m => m.id);
+        const state = access.capture();
+        // The compound itself may end in a hidden detach. Its final written
+        // row belongs to the checkpoint; only later hidden rows survive undo.
+        const finalId = record.written.at(-1);
+        const end = state.mutationHistory.findIndex(row => row.id === finalId) + 1;
+        const suffix = state.mutationHistory.slice(Math.max(0, end - record.written.length), end).map(m => m.id);
         if (suffix.length !== record.written.length || suffix.some((id, i) => id !== record.written[i])) {
           throw new Error('Compound history changed; refusing to erase intervening mutations');
         }
-        const state = access.capture();
+        const hidden = state.mutationHistory.slice(end);
+        state.mutationHistory = state.mutationHistory.slice(0, end);
         restoreCompoundInverse(state, record.inverse, record.written.length);
+        for (const row of hidden) state.mutationHistory.push(row);
         access.publish(state);
         consumed.add(record);
         reverted += record.written.length;
       } else {
+        // Rows the dispatcher itself writes (deleting a created entity journals
+        // a DELETE_ENTITY) are not history; hidden selector rows are. Rows it
+        // purges stay purged: a deleted entity's stash owns them until restore.
+        const prior = new Set(Array.from(access.capture().mutationHistory, row => row.id));
         const result: unknown = revertRaw(draft, last);
         if (result !== null && (typeof result === 'object' || typeof result === 'function')
           && 'then' in result && typeof result.then === 'function') {
@@ -94,7 +105,8 @@ export function undoRecordedMutationOperations(
           throw new TypeError('Undo dispatchers must be synchronous');
         }
         const state = access.capture();
-        state.mutationHistory = history.slice(0, -1);
+        // An undone selector still occupies its original undo checkpoint.
+        state.mutationHistory = state.mutationHistory.filter(row => row.id !== last.id && prior.has(row.id));
         access.publish(state);
         reverted++;
       }

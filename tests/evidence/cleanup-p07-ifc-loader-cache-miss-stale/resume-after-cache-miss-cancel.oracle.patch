@@ -1,0 +1,12 @@
+diff --git a/apps/viewer/src/hooks/ingest/wasmModelLoad.ts b/apps/viewer/src/hooks/ingest/wasmModelLoad.ts
+--- a/apps/viewer/src/hooks/ingest/wasmModelLoad.ts
++++ b/apps/viewer/src/hooks/ingest/wasmModelLoad.ts
+@@ -91,7 +91,7 @@ export async function loadWasmModel(ctx: WasmModelLoadContext): Promise<void> {
+     b.loadStage = 'cache-lookup';
+     if (await loadFromLocalCache({ ...branch, target, buffer: source.buffer, dropSourceBuffer: () => { source.buffer = new ArrayBuffer(0); }, format: b.format, compactKey, cacheKeyFor, compactSizeForLoad,
+       cacheTier: cachePlan.tier, loadTessellationTier, skipSmallCuts: skipSmallCutsAtLoad, isResourceRetryLoad, activity, earlyScout,
+-      placementIdentity: () => identity.placementIdentity, loadFromCache, loadFederatedFromCache, revalidateServedCacheHit })) return;
++      placementIdentity: () => identity.placementIdentity, loadFromCache, loadFederatedFromCache, revalidateServedCacheHit }) || isStale()) return;
+   }
+ 
+   if (target.kind === 'primary' && b.format === 'ifc' && !mergeLayersAtLoad && !textureBitmaps && serverUploadsEnabled() && geometryKernel.serverEnabled) {

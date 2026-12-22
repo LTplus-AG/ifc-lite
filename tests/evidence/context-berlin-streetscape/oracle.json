@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "A truncated municipal WFS layer must retain partial coverage.",
+  "key": "packages/site-context/src/providers/berlin/streetscape.ts",
+  "mutation": "tests/evidence/context-berlin-streetscape/admission.oracle.patch",
+  "test": "packages/site-context/test/berlin.test.ts"
+}

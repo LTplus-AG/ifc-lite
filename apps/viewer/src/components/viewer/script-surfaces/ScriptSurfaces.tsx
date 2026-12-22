@@ -23,6 +23,7 @@ export const ScriptSurfaces = memo(function ScriptSurfaces({ surfaces }: ScriptS
   if (!surfaces.length) return null;
   return (
     <div className="mt-1 flex flex-col gap-2 border-t border-border/50 pt-2" data-script-surfaces={surfaces.length}>
+      {/* Untrusted either way: the view validates the batch before it renders, so the cast grants nothing. */}
       {surfaces.map((batch, index) => (
         <A2uiMessagesView
           key={batch[0]?.createSurface.surfaceId ?? index}

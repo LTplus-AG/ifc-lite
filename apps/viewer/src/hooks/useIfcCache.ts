@@ -23,7 +23,7 @@ import { NOOP_LOAD_TRACE, type LoadTrace } from '@ifc-lite/load-trace';
 import { useShallow } from 'zustand/react/shallow';
 import { useViewerStore } from '../store/index.js';
 import { completeInstancedShardSupply, enqueueInstancedShards, instancedShardModelEpoch, instancedShardSupplyToken } from '../store/instancedShardQueue.js';
-import { getCached, setCached, deleteCached, type CacheResult } from '../services/cacheService.js';
+import { getCached, setCached, deleteCached, writeOfHit, type CacheResult } from '../services/cacheService.js';
 import { recordFirstVisible } from '../lib/perf/loadTrace.js';
 import { publishMetadataAtMark } from '../lib/geometry-restore-gate.js';
 import { yieldForPaint } from '@ifc-lite/data';
@@ -178,6 +178,8 @@ export function useIfcCache() {
           return { success: false, meshCount: 0, totalVertices: 0, totalTriangles: 0, superseded: true };
         }
 
+        // Before anything draws: an entry with a shard that cannot be read throws, is deleted and the file is parsed.
+        const shards = adopted ? [] : readCachedInstancedShards({ dataStore, cacheBuffer, cacheBlob, headerInfo, geometrySection }); // an adoption drew its own
         let allMeshes: MeshData[] = [];
         let superseded = false;
         let firstVisible: Promise<void> | undefined;
@@ -245,10 +247,8 @@ export function useIfcCache() {
         meshCount = allMeshes.length;
         trace.milestone('geometry.streamComplete');
 
-        // Restore the GPU-instancing shards (opaque repeated occurrences that
-        // were partitioned off the flat meshes).
-        const shards = readCachedInstancedShards({ dataStore, cacheBuffer, cacheBlob, headerInfo, geometrySection });
-        if (shards.length > 0 && !adopted) enqueueInstancedShards(modelId, shards, shardGeneration);
+        // The GPU-instancing shards (opaque repeated occurrences that were partitioned off the flat meshes).
+        if (shards.length > 0) enqueueInstancedShards(modelId, shards, shardGeneration);
         if (!adopted) completeInstancedShardSupply(modelId, shards.length, shardGeneration); // an adopted snapshot states its own
 
         // Measurement (post-pixel attribution): the store write, with its synchronous subscribers.
@@ -299,8 +299,7 @@ export function useIfcCache() {
       // Clear corrupted cache entry if we have the key
       if (cacheKey) {
         try {
-          await deleteCached(cacheKey);
-          console.log('[useIfcCache] Cleared corrupted cache entry:', cacheKey);
+          await deleteCached(cacheKey, writeOfHit(cacheResult)); // a copy stored since this read stays
         } catch (cleanupErr) {
           console.warn('[useIfcCache] Failed to delete corrupted cache entry:', cacheKey, cleanupErr);
         }
@@ -315,7 +314,7 @@ export function useIfcCache() {
       inflater.close();
       snapMod?.abandonAdoptedSceneSnapshot(adopted);
     }
-  }, [setProgress, setIfcDataStore, setGeometryResult]);
+  }, [setProgress, setIfcDataStore, setGeometryResult, appendGeometryBatch, setGeometryStreamingActive]);
 
   /**
    * Save parsed data and geometry to cache

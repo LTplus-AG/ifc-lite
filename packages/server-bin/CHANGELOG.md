@@ -1,5 +1,17 @@
 # @ifc-lite/server-bin
 
+## 5.0.1
+
+### Patch Changes
+
+- [#14106](https://github.com/LTplus-AG/ifc-lite/pull/14106) [`efd0705`](https://github.com/LTplus-AG/ifc-lite/commit/efd070554ff433743ae285cf58da1b148824a4bb) Thanks [@louistrue](https://github.com/louistrue)! - Property and quantity sets with one dangling member reference now keep their resolvable members in data exports instead of disappearing. Empty enumerated and list property values export as absent instead of an empty string, typed values such as `IFCLABEL($)` no longer render as internal debug text, and property references to classes removed in IFC4X3 (for example `IfcDoorStyle`) now show the target's name.
+  
+  The server's data model also resolves classification and document associations by target type: a classification association that points directly at an `IfcClassification` now reports its name, and a target of any other type no longer reads unrelated fields. Unnamed quantity sets are kept. The data-model cache moves to `v11`, so tables cached before this change are rebuilt on the next request.
+
+- [#14181](https://github.com/LTplus-AG/ifc-lite/pull/14181) [`abdca64`](https://github.com/LTplus-AG/ifc-lite/commit/abdca64d890e3e2de2563733f7d65127246cccf0) Thanks [@louistrue](https://github.com/louistrue)! - On a malformed file that reuses an `IfcSpace` or `IfcZone` express id for another product, the `properties` map now lands only on the space or zone mesh. Before, the other product with the same id received the space's properties too ([#14048](https://github.com/LTplus-AG/ifc-lite/issues/14048)).
+
+- [#14489](https://github.com/LTplus-AG/ifc-lite/pull/14489) [`cf53971`](https://github.com/LTplus-AG/ifc-lite/commit/cf53971c663a7e3b82afbe699bc3395d6b8fd90c) Thanks [@louistrue](https://github.com/louistrue)! - The server no longer answers from geometry, 2D symbols or data models it cached before the corrections in this release. Its cache keys move to `-json-v10`, `-parquet-v10` (default layout), `-parquet-v11` (shared shapes), `-parquet-optimized-v4`, `-datamodel-v11` and `-symbolic-v6`, with the matching metadata and progress entries, so each file is parsed once more on its next request.
+
 ## 5.0.0
 
 ### Major Changes

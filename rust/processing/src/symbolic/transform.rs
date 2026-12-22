@@ -321,7 +321,9 @@ pub(super) fn resolve_context_transform(
                                 frame
                             }
                         }
-                        Err(_) => Transform2D::unresolved(),
+                        // A refused WCS drops the symbol (#7678 D15); a
+                        // dangling one keeps it unresolved (#2256).
+                        Err(e) => Transform2D::undecodable(&e),
                     },
                     None => Transform2D::unresolved(),
                 }
@@ -331,9 +333,10 @@ pub(super) fn resolve_context_transform(
             Ok(context) if context.ifc_type == IfcType::IfcGeometricRepresentationSubContext => {
                 Transform2D::identity()
             }
-            // Dangling context_ref, or a ref resolving to neither
-            // Context nor SubContext: malformed data.
-            _ => Transform2D::unresolved(),
+            // A ref resolving to neither Context nor SubContext: malformed data.
+            Ok(_) => Transform2D::unresolved(),
+            // Refused by input admission (D15), or dangling (#2256).
+            Err(e) => Transform2D::undecodable(&e),
         },
         None => Transform2D::unresolved(),
     }

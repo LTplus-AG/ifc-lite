@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Main colour-pass sub-passes extracted from `Renderer.renderFrame` (`renderer.ts`):
+ * Main colour-pass sub-passes extracted from `Renderer.renderFrame` (`renderer-layer-frame.ts`):
  *   - `drawInstancedOpaqueSubpass` (frustum + contribution cull, GPU pool + per-template runs)
  *   - `drawTexturedSubpass` (per-mesh visibility, X-Ray/override tint, RTE origin)
  *   - `drawInstancedTransparentSubpass` (translucent override instanced pass)

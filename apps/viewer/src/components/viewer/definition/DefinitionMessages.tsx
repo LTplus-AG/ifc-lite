@@ -47,7 +47,7 @@ export function DefinitionMessages({ onSelect }: { onSelect: (message: Definitio
   const session = useDefinitionSession();
   const messages = session.check?.messages ?? [];
   return (
-    <section aria-label={t('paramDefinition.messages')} className="flex max-h-2/5 shrink-0 flex-col border-t">
+    <section aria-label={t('paramDefinition.messages')} className="flex max-h-2/5 min-h-0 flex-col border-t">
       <output className="block shrink-0 px-2 py-1 text-xs text-muted-foreground">{summary(t, session)}</output>
       {messages.length > 0 && (
         <ul className="min-h-0 overflow-y-auto border-t">

@@ -143,7 +143,7 @@ export function SearchModal() {
     <Dialog open={searchModalOpen} onOpenChange={(open) => setSearchModalOpen(open)}>
       <DialogContent
         hideCloseButton
-        className="max-w-4xl h-[80vh] p-0 gap-0 flex flex-col"
+        className="max-w-4xl h-4/5 p-0 gap-0 flex flex-col"
         onEscapeKeyDown={close}
       >
         <DialogTitle className="sr-only">{t('searchModal.shell.title')}</DialogTitle>

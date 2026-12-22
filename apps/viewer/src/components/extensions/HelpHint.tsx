@@ -21,6 +21,7 @@
 
 import { type ReactNode, useState } from 'react';
 import { HelpCircle } from 'lucide-react';
+import { PlainButton } from '@/components/ui/plain-button';
 import { Popover, PopoverContent, PopoverPortal, PopoverTrigger } from '@/components/ui/popover';
 import { usePortalContainer } from '@/components/ui/portal-container';
 import { cn } from '@/lib/utils';
@@ -62,8 +63,7 @@ export function HelpHint({
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <button
-          type="button"
+        <PlainButton
           aria-label={t('extensionsFlavors.helpHint.ariaLabel', { label })}
           aria-expanded={open}
           title={t('extensionsFlavors.helpHint.ariaLabel', { label })}
@@ -75,7 +75,7 @@ export function HelpHint({
           )}
         >
           <HelpCircle className="h-3.5 w-3.5" />
-        </button>
+        </PlainButton>
       </PopoverTrigger>
       <PopoverPortal container={portalContainer}>
         <PopoverContent
@@ -84,7 +84,7 @@ export function HelpHint({
           collisionPadding={VIEWPORT_PADDING}
           aria-label={label}
           style={{ maxWidth: 'var(--radix-popper-available-width)' }}
-          className="z-[70] w-72 rounded-md border bg-popover p-3 shadow-lg text-xs text-popover-foreground space-y-1.5 leading-relaxed"
+          className="z-(--z-modal) w-72 rounded-md border bg-popover p-3 shadow-lg text-xs text-popover-foreground space-y-1.5 leading-relaxed"
         >
           {children}
           {docLink && (

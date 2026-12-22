@@ -4,6 +4,7 @@
 
 import { useState } from 'react';
 import { Trash2, ChevronDown, ChevronUp, GripVertical, Pencil } from 'lucide-react';
+import { PlainButton } from '@/components/ui/plain-button';
 import { cn } from '@/lib/utils';
 import type { ColumnDefinition, DiscoveredColumns } from '@ifc-lite/lists';
 import {
@@ -78,7 +79,7 @@ export function SelectedColumns({
               </span>
               <ColSourceTag col={col} />
               {editable && (
-                <button
+                <PlainButton
                   onClick={() => setEditingId(editing ? null : col.id)}
                   aria-label={editing ? t('lists.builder.closeEditorAriaLabel') : t('lists.builder.editColumnAriaLabel')}
                   aria-pressed={editing}
@@ -88,31 +89,31 @@ export function SelectedColumns({
                   )}
                 >
                   <Pencil className="h-3.5 w-3.5" />
-                </button>
+                </PlainButton>
               )}
-              <button
+              <PlainButton
                 onClick={() => onMove(idx, -1)}
                 disabled={idx === 0}
                 aria-label={t('lists.builder.moveUpAriaLabel')}
                 className="shrink-0 text-muted-foreground hover:text-foreground disabled:opacity-25"
               >
                 <ChevronUp className="h-3.5 w-3.5" />
-              </button>
-              <button
+              </PlainButton>
+              <PlainButton
                 onClick={() => onMove(idx, 1)}
                 disabled={idx === columns.length - 1}
                 aria-label={t('lists.builder.moveDownAriaLabel')}
                 className="shrink-0 text-muted-foreground hover:text-foreground disabled:opacity-25"
               >
                 <ChevronDown className="h-3.5 w-3.5" />
-              </button>
-              <button
+              </PlainButton>
+              <PlainButton
                 onClick={() => { if (editing) setEditingId(null); onRemove(col.id); }}
                 aria-label={t('lists.builder.removeColumnAriaLabel')}
                 className="shrink-0 text-muted-foreground hover:text-destructive"
               >
                 <Trash2 className="h-3.5 w-3.5" />
-              </button>
+              </PlainButton>
             </div>
             {editing && editable && (
               <ColumnEditorPanel

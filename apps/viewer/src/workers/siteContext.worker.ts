@@ -15,6 +15,7 @@ import type { SiteContextLayer } from '@ifc-lite/site-context';
 // URL; the 3D Tiles reader loads it lazily, the first time a Draco tile is met.
 import dracoWasmUrl from '@ifc-lite/tiles3d/draco_decoder.wasm?url';
 import { buildingsReadBudget, type SiteContextWorkerRequest, type SiteContextWorkerResponse } from '../lib/site-context/site-context-job';
+import { dedicatedWorkerScope } from './dedicatedWorkerScope.js';
 
 /**
  * The geodata client, the core and their helpers load with the first build
@@ -30,10 +31,8 @@ const loadModules = () => Promise.all([
   import('../lib/site-context/site-context-glb'),
 ]);
 
-const scope = self as unknown as {
-  onmessage: ((event: MessageEvent<SiteContextWorkerRequest>) => void) | null;
-  postMessage(message: SiteContextWorkerResponse, transfer?: Transferable[]): void;
-};
+const scope = dedicatedWorkerScope<SiteContextWorkerRequest>();
+const post = (message: SiteContextWorkerResponse, transfer?: Transferable[]): void => scope.postMessage(message, transfer);
 
 const hasGeometry = (layer: SiteContextLayer): boolean =>
   layer.features.some((feature) => feature.mesh !== null && feature.mesh.indices.length > 0);
@@ -43,7 +42,7 @@ scope.onmessage = (event) => {
   if (message?.type !== 'build') return;
   const { id, request } = message;
   void loadModules().then(([
-    { createSwissGeodata }, { buildSiteContext, encodeSiteContextGlb, SiteContextCoverageError },
+    { createSwissGeodata }, { buildSwissContextFromPlan, planSwissContextAtSite, encodeSiteContextGlb, SiteContextCoverageError },
     { createSiteContextResponseCache, tilesCacheView }, { swisstopoFetch }, { categoryOrigin },
   ]) => {
     const counting = swisstopoFetch();
@@ -55,34 +54,39 @@ scope.onmessage = (event) => {
     const stats = () => ({ requests: counting.requests, bytes: counting.bytes, cacheHits: cache.hits });
     const subject = request.subject || request.egrid
       ? { subject: { ...request.subject, ...(request.egrid ? { egrid: request.egrid } : {}) } } : {};
-    return buildSiteContext({
-      centre: request.centre,
-      radius: request.radius,
-      layers: request.categories,
-      resolution: 'auto',
-      ...subject,
-      geodata,
-      buildings: {
-        fetch: counting.fetch,
-        cache: tilesCacheView(cache),
-        dracoModuleOptions: { locateFile: () => dracoWasmUrl },
-        ...buildingsReadBudget(request.radius),
-      },
-      onProgress: (progress) => scope.postMessage({ type: 'progress', id, progress }),
-      onLayer: (layer) => {
-        const bytes = encodeSiteContextGlb({
-          crs: 'EPSG:2056', verticalCrs: 'EPSG:5728', origin: categoryOrigin(request.centre, layer), layers: [layer],
-        });
-        scope.postMessage({
-          type: 'category', id, kind: layer.kind, bytes, hasGeometry: hasGeometry(layer),
-          complete: layer.complete, issues: layer.issues, attribution: layer.attribution,
-        }, [bytes.buffer as ArrayBuffer]);
-      },
-    }).then(
-      () => scope.postMessage({ type: 'complete', id, stats: stats() }),
+    return planSwissContextAtSite(request.centre, request.radius, request.categories).then((plan) =>
+      buildSwissContextFromPlan(plan, {
+        centre: request.centre,
+        radius: request.radius,
+        layers: request.categories,
+        resolution: 'auto',
+        ...subject,
+        geodata,
+        buildings: {
+          fetch: counting.fetch,
+          cache: tilesCacheView(cache),
+          dracoModuleOptions: { locateFile: () => dracoWasmUrl },
+          ...buildingsReadBudget(request.radius),
+        },
+        onProgress: (progress) => post({ type: 'progress', id, progress }),
+        onLayer: (layer) => {
+          const selected = plan.layers.find(entry => entry.kind === layer.kind);
+          layer.provenance = { ...layer.provenance, catalogRevision: plan.catalogRevision,
+            providerPlan: JSON.stringify(selected) };
+          const bytes = encodeSiteContextGlb({
+            crs: 'EPSG:2056', verticalCrs: 'EPSG:5728', origin: categoryOrigin(request.centre, layer), layers: [layer],
+          });
+          post({
+            type: 'category', id, kind: layer.kind, bytes, hasGeometry: hasGeometry(layer),
+            complete: layer.complete, issues: layer.issues, attribution: layer.attribution,
+          }, [bytes.buffer as ArrayBuffer]);
+        },
+      }),
+    ).then(
+      () => post({ type: 'complete', id, stats: stats() }),
       (error: unknown) => {
         console.error('[site-context] build failed:', error);
-        scope.postMessage({
+        post({
           type: 'error', id, message: error instanceof Error ? error.message : String(error),
           coverage: error instanceof SiteContextCoverageError, stats: stats(),
         });
@@ -90,6 +94,6 @@ scope.onmessage = (event) => {
     );
   }, (error: unknown) => {
     console.error('[site-context] worker modules failed to load:', error);
-    scope.postMessage({ type: 'error', id, message: `The site-context worker could not start: ${error instanceof Error ? error.message : String(error)}`, coverage: false, stats: { requests: 0, bytes: 0, cacheHits: 0 } });
+    post({ type: 'error', id, message: `The site-context worker could not start: ${error instanceof Error ? error.message : String(error)}`, coverage: false, stats: { requests: 0, bytes: 0, cacheHits: 0 } });
   });
 };

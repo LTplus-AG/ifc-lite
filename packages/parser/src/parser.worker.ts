@@ -296,7 +296,7 @@ self.onmessage = async (event: MessageEvent<ParserInbound>) => {
     const { WorkerIndexPublisher } = publisherMod.mod;
     // An unknown transport falls back to the legacy envelope, as main did for anything but packed-index-v1.
     const transport = data.indexTransport === 'packed-index-v1' || data.indexTransport === 'columns-by-type-v1' ? data.indexTransport : false;
-    const indexPublisher = new WorkerIndexPublisher(transport);
+    const indexPublisher = new WorkerIndexPublisher(transport, data.packedLookups === true);
     let publishedContentKey: string | null | undefined;
     let fingerprintChosen = false;
     const chooseContentKey = (store: IfcDataStore): string | null => {

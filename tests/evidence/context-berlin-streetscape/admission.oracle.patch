@@ -1,0 +1,7 @@
+--- a/packages/site-context/src/providers/berlin/streetscape.ts
++++ b/packages/site-context/src/providers/berlin/streetscape.ts
+@@ -167,3 +167,3 @@
+   const reasons: string[] = [];
+-  if (collection.numberMatched === -1) reasons.push(`Berlin ${kind} WFS response did not prove a complete feature count.`);
++  if (collection.numberMatched !== entries.length) reasons.push(`Berlin ${kind} WFS response did not prove a complete feature count.`);
+   if (omitted) reasons.push(`Berlin ${kind} WFS omitted ${omitted} malformed or repeated features.`);

@@ -1,0 +1,11 @@
+--- a/apps/server/src/context/elevation_catalog.rs
++++ b/apps/server/src/context/elevation_catalog.rs
+@@ -63,7 +63,7 @@
+         self.tiles.sort_by(|a,b| a.id.cmp(&b.id));
+         let encoded = serde_json::to_vec(&(1u32, &self.tiles)).map_err(|e| e.to_string())?;
+         let digest = format!("sha256:{}", hex::encode(Sha256::digest(encoded)));
+-        if false { return Err("elevation catalog digest mismatch".into()); }
++        if !self.digest.is_empty() && self.digest != digest { return Err("elevation catalog digest mismatch".into()); }
+         self.digest = digest;
+         Ok(self)
+     }

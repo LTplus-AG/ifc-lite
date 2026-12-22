@@ -5,7 +5,7 @@
 /**
  * How a source file's container rows hide and show what is nested in them,
  * when the source says so (a Rhino layer, #10214). Without a plan, a row's eye
- * acts on what the row holds directly, as for IFC.
+ * acts on all the row stands for, as for IFC, with no own states.
  *
  * Each row and member has an own state, as a Rhino layer and object do.
  * Hiding a row hides its whole subtree. Showing it brings back each nested row

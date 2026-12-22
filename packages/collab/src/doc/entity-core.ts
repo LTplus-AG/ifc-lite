@@ -4,6 +4,7 @@
 
 import { ATTR } from '@ifc-lite/ifcx';
 import * as Y from 'yjs';
+import { noteChild } from './child-history.js';
 import {
   ENTITY_KEY,
   entitiesMap,
@@ -194,12 +195,18 @@ export function createEntity(
 
 /**
  * Delete an entity. Yjs preserves the operation as a tombstone; observers
- * see a `delete` event.
+ * see a `delete` event. The children it still holds stay, as roots unless
+ * something else holds them, and are noted as not removed (`child-history.ts`).
  */
 export function deleteEntity(doc: Y.Doc, path: string): boolean {
   const ents = entitiesMap(doc);
-  if (!ents.has(path)) return false;
-  ents.delete(path);
+  const entity = ents.get(path);
+  if (!entity) return false;
+  doc.transact(() => {
+    const children = entity.get(ENTITY_KEY.CHILDREN) as Y.Map<string> | undefined;
+    children?.forEach((child, role) => { noteChild(doc, path, role, child, false); });
+    ents.delete(path);
+  });
   return true;
 }
 
@@ -256,11 +263,21 @@ export function promoteEntityType(
     if (typeof createdBy === 'string') meta.createdBy = createdBy;
   }
 
-  deleteEntity(doc, oldPath);
-  return createEntity(doc, newPath, {
-    ifcClass: newIfcClass,
-    attributes: carried,
-    children: carriedChildren,
-    meta,
+  return doc.transact(() => {
+    // The children go along: from here on only the new entity holds them, so
+    // they leave the model when it lets go of them. Another peer may promote
+    // the entity too: a child that only this one carried was not removed.
+    for (const [role, target] of Object.entries(carriedChildren)) {
+      noteChild(doc, oldPath, role, target, true);
+      noteChild(doc, newPath, role, target, false);
+    }
+    oldChildren?.clear();
+    deleteEntity(doc, oldPath);
+    return createEntity(doc, newPath, {
+      ifcClass: newIfcClass,
+      attributes: carried,
+      children: carriedChildren,
+      meta,
+    });
   });
 }

@@ -6,12 +6,18 @@
  * Browser OPFS host adapter and manifest types/validation for `OpfsStorageController`.
  */
 
+import { GEOMETRY_OUTPUT_REVISION } from '../../hooks/geometryCacheKey.js';
 import type { SyncAccessHandleLike } from './sorted-run-table.js';
 import type { SerializedRingState } from './tile-cache-ring.js';
 
 export const UNBOUNDED_OPFS_ROOT_DIR = 'ifc-lite-unbounded-v1';
-/** Bumped to 2 alongside `TMT2` (`suppressHlod`) and `UTL2` (prototype hash) write-format changes (#13206). */
-export const UNBOUNDED_MANIFEST_VERSION = 2;
+/**
+ * 2: `TMT2` (`suppressHlod`) and `UTL2` (prototype hash) write-format changes (#13206).
+ * 3: the manifest names its `geometryRevision` (#14048). A version-2 viewer (a rollback, a tab still open) does not
+ * compare that field: it would add its own tiles to the entry and write the revision it read back unchanged.
+ * Later geometry revisions need no raise here, because this build compares the field.
+ */
+export const UNBOUNDED_MANIFEST_VERSION = 3;
 
 export interface OpfsDirLike {
   openSync(name: string): Promise<SyncAccessHandleLike>;
@@ -33,6 +39,8 @@ export interface PairFenceMeta {
 
 export interface UnboundedManifest {
   version: number;
+  /** `GEOMETRY_OUTPUT_REVISION` of the build that meshed the tiles; any other value, or none, is a cache miss. */
+  geometryRevision: number;
   fingerprint: string;
   fileName: string;
   fileSize: number;
@@ -75,7 +83,7 @@ export interface AppendScanPayload {
 }
 
 export interface FinalizeColdPayload {
-  manifestBase: Omit<UnboundedManifest, 'version' | 'tableFences' | 'tileRing'>;
+  manifestBase: Omit<UnboundedManifest, 'version' | 'geometryRevision' | 'tableFences' | 'tileRing'>;
   blocksBuf: ArrayBuffer;
   tilesMetaBuf: ArrayBuffer;
   hlodBuf?: ArrayBuffer;
@@ -206,6 +214,7 @@ export function isValidUnboundedManifest(
   if (typeof m !== 'object' || m === null) return false;
   const cand = m as UnboundedManifest;
   if (cand.version !== UNBOUNDED_MANIFEST_VERSION || cand.fileSize !== expectedFileSize) return false;
+  if (cand.geometryRevision !== GEOMETRY_OUTPUT_REVISION) return false;
   if (expectedLastModified !== undefined && cand.lastModified !== expectedLastModified) return false;
   if (!Array.isArray(cand.stripeHashes)) return false;
   if (!isNonNegSafeInt(cand.totalEntities) || !isNonNegSafeInt(cand.totalProducts)

@@ -67,5 +67,5 @@ export function usePlacementMutationDrain(params: Params): void {
     }
     needsGpuRetry.current = false;
     renderer.requestRender();
-  }, [pending, isInitialized, gpuRecoveryEpoch, kind, clearPending]);
+  }, [pending, isInitialized, gpuRecoveryEpoch, kind, clearPending, rendererRef]);
 }

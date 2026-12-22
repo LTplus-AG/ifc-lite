@@ -10,6 +10,7 @@ import { useViewerStore } from '@/store';
 /** A draft survives closing; an operation belongs to one open target lifetime. */
 export function useAuthoringOperation(open: boolean, modelId: string,
   data: IfcDataStore | null | undefined, view: MutablePropertyView | undefined) {
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- each open target gets its own token, so a token held by an operation on the previous one stays inactive
   const token = useMemo(() => ({ active: false }), [open, modelId, data, view]);
   useLayoutEffect(() => { token.active = open; return () => { token.active = false; }; }, [token, open]);
   return useMemo(() => () => {
@@ -21,6 +22,7 @@ export function useAuthoringOperation(open: boolean, modelId: string,
 
 /** A committed dialog/source lease; model validity belongs to the operation's actual participants. */
 export function useDialogOperation(open: boolean, context: string) {
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- each open context gets its own token, so work started for the previous one stays inactive
   const token = useMemo(() => ({ active: false }), [open, context]);
   useLayoutEffect(() => { token.active = open; return () => { token.active = false; }; }, [token, open]);
   return useMemo(() => () => token.active, [token]);

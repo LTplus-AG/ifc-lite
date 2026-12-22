@@ -67,12 +67,17 @@ export type SetCachedFn = (
 /**
  * Function signature for deleting cached data
  */
-export type DeleteCachedFn = (key: string) => Promise<void>;
+export type DeleteCachedFn = (key: string, write?: SceneSnapshotWrite) => Promise<void>;
 
 /** Identifies one write of a cache entry. */
 export interface SceneSnapshotWrite {
   createdAt: number;
   fullSourceHash?: string;
+}
+
+/** The write a cache hit was read from; undefined for an entry that does not say. */
+export function writeOfHit(hit: CacheResult): SceneSnapshotWrite | undefined {
+  return hit.createdAt === undefined ? undefined : { createdAt: hit.createdAt, fullSourceHash: hit.fullSourceHash };
 }
 
 /**
@@ -159,10 +164,11 @@ export async function setCached(
 /**
  * Delete a cache entry by key
  * @param key - Cache key to delete
+ * @param write - Delete only the entry from this write; one stored since then stays
  */
-export async function deleteCached(key: string): Promise<void> {
+export async function deleteCached(key: string, write?: SceneSnapshotWrite): Promise<void> {
   const service = await getCacheService();
-  return service.deleteCached(key);
+  return service.deleteCached(key, write);
 }
 
 /** See {@link PutSceneSnapshotFn}. */

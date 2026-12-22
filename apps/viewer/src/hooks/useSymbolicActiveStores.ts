@@ -73,5 +73,6 @@ export function useSymbolicActiveStores(visibleOnly = false): SymbolicActiveStor
       });
     }
     return out;
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- edits patch the store's hierarchy maps in place and a finished load settles its RTC frame: both must hand consumers a new array
   }, [models, ifcDataStore, placement, geometryResult, loading, loadHold, mutationVersion, mutationViews, visibleOnly]);
 }

@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: MPL-2.0
+diff --git a/rust/geometry/src/processors/texture/source.rs b/rust/geometry/src/processors/texture/source.rs
+--- a/rust/geometry/src/processors/texture/source.rs
++++ b/rust/geometry/src/processors/texture/source.rs
+@@ -45,5 +45,5 @@
+     // (16384² RGBA ≈ 1 GiB) so a hostile/garbage file is rejected cleanly.
+     let width = entity.int_at(IfcPixelTexture::WIDTH.at(INDEXED_LAYOUT)?)?;
+-    let height = entity.int_at(IfcPixelTexture::WIDTH.at(INDEXED_LAYOUT)?)?;
++    let height = entity.int_at(IfcPixelTexture::HEIGHT.at(INDEXED_LAYOUT)?)?;
+     let components = entity.int_at(IfcPixelTexture::COLOUR_COMPONENTS.at(INDEXED_LAYOUT)?)?;
+     let max_dim = MAX_TEX_DIM as i64;

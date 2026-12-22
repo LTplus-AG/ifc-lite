@@ -10,6 +10,17 @@ import { retypeStepLine } from './retype.js';
 
 export type RetypedAssignmentFilter = (line: string, id: number, warnings: string[]) => string | null;
 
+// Frame an aggregate as a record so punctuation in comments stays trivia.
+const LIST_MARKER = '#0=IFCLIST';
+const readListSlots = (token: string | undefined) =>
+  token && token[skipStepTrivia(token, 0)] === '(' ? readStepSlots(`${LIST_MARKER}${token};`) : null;
+
+/** The type a RelatingType slot names. The parser also links one written as a one-item list, `(#20)` (#14448). */
+function relatingTypeRef(token: string | undefined): number | null {
+  const listed = readListSlots(token)?.slots;
+  return slotRef(listed?.length === 1 ? listed[0] : token);
+}
+
 /** Remove only assignments that a retype made incompatible in the source schema. */
 export function createRetypedAssignmentFilter(
   schema: IfcSchemaVersion,
@@ -58,13 +69,9 @@ export function createRetypedAssignmentFilter(
 
   return (line, id, warnings) => {
     const record = readStepSlots(line);
-    const typeId = slotRef(record?.slots[5]);
-    const rawMembers = record?.slots[4];
-    if (!record || typeId === null || !rawMembers || rawMembers[skipStepTrivia(rawMembers, 0)] !== '(') return line;
-    // Frame the aggregate as a record so punctuation in comments stays trivia.
-    const marker = '#0=IFCLIST';
-    const members = readStepSlots(`${marker}${rawMembers};`);
-    if (!members) return line;
+    const typeId = relatingTypeRef(record?.slots[5]);
+    const members = readListSlots(record?.slots[4]);
+    if (!record || typeId === null || !members) return line;
     const originalType = effective.get(typeId)?.type;
     if (!originalType) return line;
     const currentType = emittedType(typeId, originalType);
@@ -90,7 +97,7 @@ export function createRetypedAssignmentFilter(
     }
     warnings.push(summary);
     const slots = [...record.slots];
-    slots[4] = `${members.prefix.slice(marker.length)}${retained.join(',')}${members.suffix.slice(0, -1)}`;
+    slots[4] = `${members.prefix.slice(LIST_MARKER.length)}${retained.join(',')}${members.suffix.slice(0, -1)}`;
     return `${record.prefix}${slots.join(',')}${record.suffix}`;
   };
 }

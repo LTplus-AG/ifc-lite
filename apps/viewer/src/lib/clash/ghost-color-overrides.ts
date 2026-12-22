@@ -18,10 +18,8 @@
  * lens colour override renders opaque anyway, defeating the ghost.
  *
  * `focusClash` ghosts the whole model (BIMcollab-style) while a clash solid
- * is on screen, then restores the caller's lens colours verbatim. If any
- * lens/Pset/IDS colouring is active, that verbatim restore reintroduces the
- * promotion for every coloured entity, including the two clash parents —
- * exactly the "hard to see" complaint the solid presentation exists to fix.
+ * is on screen in Ghost mode. Restoring the caller's lens colours verbatim
+ * would reintroduce the promotion for every coloured entity and undo the ghost.
  *
  * This filters the override map down to only the entities NOT ghosted
  * (`ghostExceptEntities`'s members — X-Ray's "except" set is the one this
@@ -42,4 +40,13 @@ export function restoreOverridesForGhosting(
     }
   }
   return result;
+}
+
+/** The clash colours on top of the lens colours, without repainting a ghosted element. */
+export function clashPaintOverLens(
+  lens: ReadonlyMap<number, readonly [number, number, number, number]> | null,
+  ghostExceptEntities: ReadonlySet<number> | null,
+  clash: ReadonlyMap<number, [number, number, number, number]>,
+): Map<number, [number, number, number, number]> {
+  return new Map([...restoreOverridesForGhosting(lens, ghostExceptEntities), ...clash]);
 }

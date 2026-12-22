@@ -7,15 +7,15 @@
       "bytes": 59496
     },
     "AC20-FZK-Haus": {
-      "fnv1a64": "69ca258cde91b438",
+      "fnv1a64": "2ce5498e9b6bc217",
       "bytes": 440872
     },
     "BIMcollab_STR_IFC2X3": {
-      "fnv1a64": "8ec82103947a7411",
+      "fnv1a64": "54d87781e07391f4",
       "bytes": 172502
     },
     "IfcOpenHouse_IFC4": {
-      "fnv1a64": "13e89fe784138b39",
+      "fnv1a64": "ac862f6df7e4414a",
       "bytes": 66903
     },
     "c6-synthetic": {
@@ -27,8 +27,8 @@
       "bytes": 12511
     },
     "signal_IFC4X3_ADD2": {
-      "fnv1a64": "e4cb6a23d775798b",
-      "bytes": 176331
+      "fnv1a64": "7b55a095fbbcb613",
+      "bytes": 182203
     }
   }
 }

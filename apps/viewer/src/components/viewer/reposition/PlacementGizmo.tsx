@@ -83,7 +83,7 @@ export function PlacementGizmo({ disabled, onError }: { disabled: boolean; onErr
       const points = [[0.2, 0.2], [0.4, 0.2], [0.4, 0.4], [0.2, 0.4]].map(([u, v]) =>
         `${origin.x + (a.x - origin.x) * u + (b.x - origin.x) * v},${origin.y + (a.y - origin.y) * u + (b.y - origin.y) * v}`).join(' ');
       const name = axes.map((axis) => AXES[axis]).join('').toUpperCase();
-      return <polygon key={name} aria-label={t('repositionPanel.gizmo.dragPlaneAriaLabel', { plane: name })} points={points} fill="#14b8a655" stroke="#14b8a6"
+      return <polygon key={name} aria-label={t('repositionPanel.gizmo.dragPlaneAriaLabel', { plane: name })} points={points} className="fill-overlay-accent/33 stroke-overlay-accent"
         style={{ pointerEvents: 'auto', cursor: 'grab' }} onPointerDown={(event) => start(axes, event)} {...handlers} />;
     })}
     {tips.map((tip, axis) => tip && <g key={axis}>

@@ -1,0 +1,175 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/** The site plan as the worker reads it: the real readers and projection, with the network replaced. */
+
+import assert from 'node:assert/strict';
+import { test, type TestContext } from 'node:test';
+import type { StreetscapePlan, StreetscapeWorkerRequest } from '@/lib/site-context/streetscape-plan';
+import { datumGrid, WESTERTOREN } from '@/test/datum-grid';
+import { deferred } from '@/test/race';
+import { readPlanLayers } from './streetscapePlanRead';
+
+type Answer = (url: URL, signal: AbortSignal | null) => Response | Promise<Response>;
+
+const AMSTERDAM: StreetscapeWorkerRequest = {
+  bounds: [4.8835, 52.3695, 4.8865, 52.3713],
+  sources: [
+    { provider: 'bag', bounds: [120_600, 487_100, 120_800, 487_300] },
+    { provider: 'bgt', bounds: [120_600, 487_100, 120_800, 487_300] },
+  ],
+  fallback: { bounds: [4.8835, 52.3695, 4.8865, 52.3713] },
+};
+const VIENNA: StreetscapeWorkerRequest = {
+  bounds: [16.371, 48.207, 16.374, 48.209],
+  sources: [{ provider: 'vienna', bounds: [16.371, 48.207, 16.374, 48.209] }],
+  fallback: { bounds: [16.371, 48.207, 16.374, 48.209] },
+};
+
+const rd = (features: unknown[]) => Response.json(
+  { type: 'FeatureCollection', features, numberReturned: features.length, links: [] },
+  { headers: { 'Content-Crs': '<http://www.opengis.net/def/crs/EPSG/0/28992>' } },
+);
+
+/** A closed ring of `points` positions inside the requested box. */
+function ring(points: number): number[][] {
+  const open = Array.from({ length: points - 1 }, (_, i) => [120_600 + i % 200, 487_100 + Math.floor(i / 200) % 200]);
+  return [...open, open[0]];
+}
+const pand = (id: number) => ({
+  type: 'Feature', properties: { identificatie: String(363_100_012_168_595 + id).padStart(16, '0'), status: 'Pand in gebruik' },
+  geometry: { type: 'Polygon', coordinates: [ring(5)] },
+});
+const bgt = (id: string, points: number) => ({
+  type: 'Feature', id, geometry: { type: 'Polygon', coordinates: [ring(points)] },
+  properties: { lokaal_id: id, version: 'v1', status: 'bestaand', eind_registratie: null, termination_date: null, relatieve_hoogteligging: 0 },
+});
+
+/** A vector tile with a road from corner to corner and a lake on one side of it. */
+function roadTile(): Uint8Array<ArrayBuffer> {
+  const varint = (value: number): number[] => value < 128 ? [value] : [value & 127 | 128, ...varint(value >> 7)];
+  const field = (tag: number, body: number[]) => [tag << 3 | 2, ...varint(body.length), ...body];
+  const text = (value: string) => [...new TextEncoder().encode(value)];
+  const across = [9, 0, 0, 10, ...varint(8192), ...varint(8192)];
+  const beside = [9, 0, 0, 18, ...varint(8192), ...varint(8192), ...varint(8191), 0, 15];
+  const layer = (name: string, cls: string, type: number, geometry: number[]) => field(3, [
+    ...field(1, text(name)), ...field(2, [8, 1, ...field(2, [0, 0]), 24, type, ...field(4, geometry)]),
+    ...field(3, text('class')), ...field(4, field(1, text(cls))), 40, ...varint(4096), 120, 2]);
+  return Uint8Array.from([...layer('transportation', 'minor', 2, across), ...layer('water', 'lake', 3, beside)]);
+}
+
+/** Replaces the network. The datum grid of the Netherlands is served unless the test says otherwise. */
+function answering(t: TestContext, own: Record<string, Answer>): void {
+  const answers: Record<string, Answer> = { 'cdn.proj.org': () => new Response(datumGrid(WESTERTOREN)), ...own };
+  t.mock.method(console, 'warn', () => {});
+  t.mock.method(globalThis, 'fetch', async (input: string | URL | Request, init?: RequestInit) => {
+    const url = new URL(input instanceof Request ? input.url : input);
+    const key = Object.keys(answers).find(part => url.href.includes(part));
+    assert.ok(key, `unexpected request to ${url.href}`);
+    return answers[key](url, init?.signal ?? null);
+  });
+}
+
+const refused: Answer = () => new Response(null, { status: 503 });
+/** Never answers; only the caller's own deadline ends the request. */
+const hangs = (t: TestContext): Answer => (_url, signal) => new Promise((_resolve, reject) => {
+  // An open request keeps the process running; the timer of `AbortSignal.timeout` does not.
+  const connection = setInterval(() => {}, 1_000);
+  t.after(() => clearInterval(connection));
+  signal?.addEventListener('abort', () => reject(signal.reason), { once: true });
+});
+
+/** Vienna's answer with one tree, and a promise for the moment it has been read to the end. */
+function oneTree(): { answer: Answer; read: Promise<void> } {
+  const { promise, resolve } = deferred();
+  const body = JSON.stringify({ type: 'FeatureCollection', numberMatched: 1, crs: { properties: { name: 'urn:ogc:def:crs:EPSG::4326' } },
+    features: [{ geometry: { type: 'Point', coordinates: [16.372, 48.208] }, properties: { BAUM_ID: 1 } }] });
+  let sent = false;
+  const answer = () => new Response(new ReadableStream({
+    pull(stream) {
+      if (sent) {
+        stream.close();
+        // What is left to do with the answer waits for nothing else.
+        setImmediate(resolve);
+      } else stream.enqueue(new TextEncoder().encode(body));
+      sent = true;
+    },
+  }), { headers: { 'content-type': 'application/json' } });
+  return { answer, read: promise };
+}
+
+const summary = (plan: StreetscapePlan) =>
+  Object.fromEntries(plan.layers.map(layer => [layer.kind, [layer.status, layer.features.length]]));
+
+test('a service that hangs costs its own layers, not the ones that finished', async t => {
+  const trees = oneTree(), time = new AbortController();
+  answering(t, { 'data.wien.gv.at': trees.answer, '/bgt/': hangs(t), 'openfreemap.org': refused });
+  const reading = readPlanLayers({ ...AMSTERDAM, sources: [AMSTERDAM.sources[1], ...VIENNA.sources] }, time.signal);
+  await trees.read;
+  time.abort(new Error('Out of time'));
+  const plan = await reading;
+  assert.deepEqual(summary(plan), {
+    road: ['unknown', 0], water: ['unknown', 0], bridge: ['unknown', 0], tree: ['received', 1], vegetation: ['unknown', 0],
+  });
+  assert.ok(plan.layers.filter(layer => layer.kind !== 'tree').every(layer => layer.reasons.length > 0), 'each missing layer has a cause');
+});
+
+test('Dutch outlines lie where they were surveyed, not 170 m beside it', async t => {
+  const [east, north] = WESTERTOREN.projected;
+  const tower = { ...pand(0), geometry: { type: 'Polygon', coordinates: [[[east, north], [east + 5, north], [east + 5, north + 5], [east, north]]] } };
+  answering(t, { '/bag/': () => rd([tower]), '/bgt/': refused, 'openfreemap.org': refused });
+  const { geometry } = (await readPlanLayers(AMSTERDAM)).layers[0].features[0];
+  assert.ok(geometry.type === 'MultiPolygon');
+  const [lon, lat] = geometry.coordinates[0][0][0];
+  const metres = Math.hypot((lon - WESTERTOREN.wgs84[0]) * 111_320 * Math.cos(lat * Math.PI / 180), (lat - WESTERTOREN.wgs84[1]) * 111_320);
+  assert.ok(metres < 1, `${metres} m from the surveyed point`);
+});
+
+for (const arrives of [true, false]) {
+  test(`a datum grid that ${arrives ? 'is refused' : 'never arrives'} costs the layers that need it, and no other`, async t => {
+    const trees = oneTree(), time = new AbortController();
+    answering(t, {
+      'cdn.proj.org': arrives ? refused : hangs(t), '/bag/': () => rd([pand(0)]), '/bgt/': () => rd([bgt('street', 50)]), 'openfreemap.org': refused,
+      'data.wien.gv.at': trees.answer,
+    });
+    const reading = readPlanLayers({ ...AMSTERDAM, sources: [...AMSTERDAM.sources, ...VIENNA.sources] }, time.signal);
+    if (!arrives) {
+      await trees.read;
+      time.abort(new Error('Out of time'));
+    }
+    const plan = await reading;
+    assert.deepEqual([summary(plan).building, summary(plan).road, summary(plan).tree], [['unknown', 0], ['unknown', 0], ['received', 1]]);
+    assert.match(plan.layers.find(layer => layer.kind === 'building')?.reasons.join(' ') ?? '', /datum grid of EPSG:28992 is not available/);
+  });
+}
+
+test('a layer with too much detail is cut with a stated reason, and the others stay whole', async t => {
+  answering(t, {
+    '/bag/': () => rd([pand(0)]),
+    '/wegdeel/': () => rd([bgt('lane', 50), bgt('square', 120_000), bgt('street', 50)]),
+    '/waterdeel/': () => rd([bgt('canal', 40_000)]),
+    '/bgt/': () => rd([]),
+    'openfreemap.org': refused,
+  });
+  const plan = await readPlanLayers(AMSTERDAM);
+  assert.deepEqual([summary(plan).building, summary(plan).water, summary(plan).road], [['received', 1], ['received', 1], ['partial', 2]]);
+  const road = plan.layers.find(layer => layer.kind === 'road');
+  assert.deepEqual(road?.features.map(feature => feature.id), ['lane', 'street']);
+  assert.match(road?.reasons[0] ?? '', /1 of 3 features were left out/);
+});
+
+test('OpenFreeMap fills in what a service leaves out, with its own credit', async t => {
+  answering(t, {
+    'data.wien.gv.at': refused,
+    '.pbf': () => new Response(roadTile(), { headers: { 'content-type': 'application/x-protobuf' } }),
+    'openfreemap.org': () => Response.json({ tiles: ['https://tiles.openfreemap.org/planet/20261214_190122_pt/{z}/{x}/{y}.pbf'], maxzoom: 14 }),
+  });
+  const plan = await readPlanLayers(VIENNA);
+  assert.deepEqual([summary(plan).road, summary(plan).tree], [['received', 1], ['unknown', 0]]);
+  const [lake] = plan.layers.find(layer => layer.kind === 'water')?.features ?? [];
+  assert.equal(lake?.geometry.type, 'Polygon');
+  assert.deepEqual(lake?.outline?.map(line => line.length), [2], 'its shore, without the edges of the requested box');
+  assert.ok(plan.layers.find(layer => layer.kind === 'road')?.attribution.some(credit => credit.datasetId === 'osm-openmaptiles'));
+  assert.match(plan.layers.find(layer => layer.kind === 'tree')?.reasons.join(' ') ?? '', /Vienna tree inventory unavailable/);
+});

@@ -36,6 +36,12 @@ export function listReadsGeometry(list: ListDefinition): boolean {
     || list.groups.some((group) => group.rules.some((rule) => rule.kind === 'listCondition' && rule.source === 'geometry'));
 }
 
+/** `true` when a list reads a custom grouping, whose members come from a saved Lens. */
+function listReadsGroupings(list: ListDefinition): boolean {
+  return list.columns.some((c) => c.source === 'customGrouping')
+    || list.groups.some((group) => group.rules.some((rule) => rule.kind === 'customGrouping'));
+}
+
 /** Counts up each time `value` changes identity between renders. */
 function useVersionOf(value: unknown): number {
   const ref = useRef({ value, version: 0 });
@@ -109,15 +115,19 @@ export function useDocumentTables(document: DocumentSpec | null): ReadonlyMap<st
   ]);
   // Providers are rebuilt on every geometry batch; only a list reading world coordinates cares.
   const geometryVersion = useVersionOf(pairs);
+  // A Lens edit re-runs only the lists that read a grouping.
+  const groupingVersion = useVersionOf(useViewerStore((s) => s.savedLenses));
 
   const fingerprints = useMemo(() => {
     const byBlock = new Map<string, string>();
     for (const b of blocks) {
       const list = b.source.list;
-      byBlock.set(b.id, listReadsGeometry(list) ? `${listFingerprint(list)}|geometry:${geometryVersion}` : listFingerprint(list));
+      byBlock.set(b.id, listFingerprint(list)
+        + (listReadsGeometry(list) ? `|geometry:${geometryVersion}` : '')
+        + (listReadsGroupings(list) ? `|groupings:${groupingVersion}` : ''));
     }
     return byBlock;
-  }, [blocks, geometryVersion]);
+  }, [blocks, geometryVersion, groupingVersion]);
   // The distinct lists to run. A document edit re-runs the effect, which then finds nothing left to do.
   const wantedList = useMemo(() => [...new Set(fingerprints.values())].sort(), [fingerprints]);
 

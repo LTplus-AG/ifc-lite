@@ -1999,9 +1999,17 @@
     "value": "{entity} · {field}: {before} → {after}",
     "reason": "Placeholders and symbols only (middle dot, colon, arrow); no English prose."
   },
+  "siteContext.plan.label": {
+    "value": "{layer} · {count}",
+    "reason": "The placeholders already contain localized labels and counts."
+  },
   "siteContext.section.radius": {
     "value": "Radius",
     "reason": "Same-spelling German label or established UI term (Radius); reviewed against its feature meaning."
+  },
+  "siteContext.plan.vegetation": {
+    "value": "Vegetation",
+    "reason": "Shared established name for the mapped vegetation class."
   },
   "siteContext.section.radiusValue": {
     "value": "{radius} m",
@@ -2054,5 +2062,17 @@
   "siteContext.category.vegetation": {
     "value": "Vegetation",
     "reason": "siteContext.category.vegetation: „Vegetation“ is the German noun, spelled the same as in English."
+  },
+  "siteContext.style.topo": {
+    "value": "Topo",
+    "reason": "Short cartography label shared with the English interface."
+  },
+  "siteContext.trust.rmse": {
+    "value": "RMSE {xy} m XY / {z} m Z",
+    "reason": "International error acronym, SI units and axis notation."
+  },
+  "siteContext.world3d.osm": {
+    "value": "OSM 3D",
+    "reason": "OpenStreetMap abbreviation and dimension notation stay unchanged."
   }
 }

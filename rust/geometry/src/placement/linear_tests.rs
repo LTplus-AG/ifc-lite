@@ -216,6 +216,28 @@ ENDSEC;\nEND-ISO-10303-21;\n";
             assert!(metre[12] >= 5.0, "translation stays in file units: {metre:?}");
         }
     }
+
+    /// A writer must not bake a frame that rendering refuses (#14048): a
+    /// station or offset beyond the f32 range of a mesh.
+    #[test]
+    fn strict_local_frame_refuses_what_no_mesh_can_hold() {
+        let sampled = AUTHORED_IFC.replace("#8=IFCLINEARPLACEMENT($,#5,#7);", "#8=IFCLINEARPLACEMENT($,#5,$);");
+        for (position, admitted) in [
+            ("IFCLENGTHMEASURE(5.),$,3.E38,$", true),
+            ("IFCLENGTHMEASURE(1.E39),$,$,$", false),
+            ("IFCLENGTHMEASURE(5.),$,1.E39,$", false),
+        ] {
+            let content = sampled.replace("IFCLENGTHMEASURE(5.),$,$,$", position);
+            assert!(content.contains(position), "{position}");
+            let mut decoder = EntityDecoder::new(&content);
+            let placement = decoder.decode_by_id(8).expect("decode #8");
+            let strict = GeometryRouter::with_scale(1.0)
+                .resolve_linear_placement_local_strict(&placement, &mut decoder);
+            assert_eq!(strict.is_ok(), admitted, "{position}: {strict:?}");
+            assert_eq!(resolve_chain(&placement, &mut decoder).is_ok(), admitted, "{position}");
+            assert_eq!(decoder.refused_records() > 0, !admitted, "{position}");
+        }
+    }
 }
 
 mod sample_polyline_tests {

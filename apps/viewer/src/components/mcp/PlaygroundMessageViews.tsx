@@ -11,6 +11,7 @@ import { useState, type ReactNode } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { ChevronDown, ChevronRight, Wrench } from 'lucide-react';
+import { PlainButton } from '@/components/ui/plain-button';
 import { Spinner } from '@/components/ui/spinner';
 import { cn } from '@/lib/utils';
 import { useTranslation } from '@/i18n';
@@ -48,13 +49,13 @@ export function PlaygroundWelcome({
           </span>
           <div className="flex flex-col gap-1.5">
             {STARTER_PROMPTS.map((p) => (
-              <button
+              <PlainButton
                 key={p}
                 onClick={() => onPickPrompt(p)}
                 className="text-left text-xs leading-snug text-stage-light/80 underline-offset-4 hover:text-stage-accent hover:underline"
               >
                 ↳ {p}
-              </button>
+              </PlainButton>
             ))}
           </div>
         </div>
@@ -132,7 +133,7 @@ export function ToolCallView({ call, showDownload = true }: { call: ChatToolCall
         isErr ? 'border-stage-danger/40 bg-stage-danger/4' : 'border-stage-light/10 bg-stage-light/2.5',
       )}
     >
-      <button
+      <PlainButton
         onClick={() => setOpen((o) => !o)}
         className="flex w-full items-center gap-2 px-3 py-2 text-left"
       >
@@ -159,7 +160,7 @@ export function ToolCallView({ call, showDownload = true }: { call: ChatToolCall
             </>
           )}
         </span>
-      </button>
+      </PlainButton>
       {/* Inline download offer — present whenever the tool produced an
           artifact. Lives between the header and the collapsible details so
           it's never hidden behind a "click to expand" gesture. The

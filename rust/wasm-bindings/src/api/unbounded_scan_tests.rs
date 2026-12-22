@@ -375,7 +375,8 @@ fn clipped_global_id_and_other_losses_count_only_once() {
 }
 
 // #13169 r4898530929: the entire first attribute must be a literal.
-// Streamed relationships still emit their edges when the GlobalId is invalid.
+// A quote before anything but `,` or `)` closed no string, so such a record is
+// refused and counted, as `ifc_lite_core` refuses it.
 #[test]
 fn global_id_requires_an_attribute_boundary() {
     let guid = "0123456789abcdefghijkl";
@@ -392,14 +393,16 @@ fn global_id_requires_an_attribute_boundary() {
             let mut scanner = UnboundedStreamScanner::new(true);
             let mut ids = Vec::new();
             let mut edges = Vec::new();
+            let mut truncated = 0;
             for (i, piece) in src.as_bytes().chunks(width).enumerate() {
                 let out = scanner.process_chunk_internal(piece, (i * width) as u64, false);
                 ids.extend_from_slice(out.col(COL_GUID_IDS));
                 edges.extend_from_slice(out.col(COL_PROP_KEYS));
-                assert_eq!(out.truncated_record_count, 0);
+                truncated += out.truncated_record_count;
             }
             assert_eq!(ids, if valid { vec![1, 2, 3] } else { vec![3] }, "{suffix:?} at {width}");
-            assert_eq!(edges, [4]);
+            assert_eq!(edges, if valid { vec![4] } else { vec![] }, "{suffix:?} at {width}");
+            assert_eq!(truncated, if valid { 0 } else { 2 }, "{suffix:?} at {width}");
         }
     }
 }

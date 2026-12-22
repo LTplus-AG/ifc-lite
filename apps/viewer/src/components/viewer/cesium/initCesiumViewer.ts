@@ -34,6 +34,12 @@ export interface SetupCesiumDataSourceParams {
   onBasemapErrorListener: (remove: () => void) => void;
 }
 
+/** Where the attribution line and its popup go when something covers Cesium's own container. */
+export interface CreditHosts {
+  line: HTMLElement;
+  popup: HTMLElement;
+}
+
 /**
  * Configure the Cesium ion token (when set) and construct the Viewer instance
  * configured for transparent WebGPU compositing.
@@ -42,6 +48,7 @@ export function createCesiumViewer(
   Cesium: typeof import('cesium'),
   container: HTMLElement,
   ionToken: string,
+  credits?: CreditHosts,
 ): InstanceType<typeof import('cesium').Viewer> {
   // Configure Cesium ion token if provided
   if (ionToken) Cesium.Ion.defaultAccessToken = ionToken;
@@ -58,8 +65,8 @@ export function createCesiumViewer(
     timeline: false,
     navigationHelpButton: false,
     navigationInstructionsInitiallyVisible: false,
-    // Cesium ion ToS requires visible attribution — use a small container
-    // at bottom of the overlay rather than hiding credits entirely.
+    // Cesium ion and the map providers require visible attribution whose links work.
+    ...(credits && { creditContainer: credits.line, creditViewport: credits.popup }),
     msaaSamples: 1,
     requestRenderMode: true,
     maximumRenderTimeChange: Infinity,
@@ -69,7 +76,7 @@ export function createCesiumViewer(
 
 /**
  * Disable Cesium's built-in camera controls, enable terrain depth testing,
- * move attribution to top-left, and apply transparent compositing defaults.
+ * and apply transparent compositing defaults.
  */
 export function configureCesiumScene(
   Cesium: typeof import('cesium'),
@@ -90,16 +97,6 @@ export function configureCesiumScene(
   // Enable depth testing so the model (and other objects) get clipped
   // by terrain — prevents seeing underground portions.
   scene.globe.depthTestAgainstTerrain = true;
-
-  // Move credit/logo from bottom-left to top-left to avoid overlap
-  // with other UI elements.
-  const bottomContainer = viewer.bottomContainer as HTMLElement;
-  if (bottomContainer) {
-    bottomContainer.style.top = '0';
-    bottomContainer.style.bottom = 'auto';
-    bottomContainer.style.left = '0';
-    bottomContainer.style.right = 'auto';
-  }
 
   // Disable skybox/atmosphere/fog for transparent compositing.
   // (The Environment panel's Sky toggle re-enables atmosphere/sun/fog

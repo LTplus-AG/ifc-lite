@@ -18,6 +18,7 @@ import { resolve } from '@/i18n/registry';
 import { setGlobalRendererRef } from '@/lib/renderer-ref';
 import { useViewerStore } from '@/store';
 import { ended, hungRenderer, movableClock } from '@/test/hung-renderer';
+import { deferred } from '@/test/race.js';
 import { scanTestRenderer } from '@/test/scan-federation';
 import { useIfcLoader } from './useIfcLoader.js';
 
@@ -102,6 +103,29 @@ it('stays cancelled when the renderer becomes ready right after the Cancel', LIM
   await load();
   assert.equal(state().error, null, 'a cancelled load must not reach the spatial preflight');
   assert.equal(state().progress, null);
+  assert.equal(state().loading, false);
+});
+
+it('#14229 writes no progress when the renderer is ready only after the load was cancelled', LIMIT, async () => {
+  const { renderer } = scanTestRenderer();
+  const waiting = deferred(), ready = deferred();
+  renderer.whenReady = () => { waiting.resolve(); return ready.promise; };
+  setGlobalRendererRef({ current: renderer });
+  const phases: Array<string | undefined> = [];
+  await act(async () => {
+    const cancelled = ended(loader!.loadFile(truncatedE57(), { kind: 'primary', modelId: 'scan' }));
+    await Promise.race([waiting.promise, cancelled]);
+    assert.ok(waiting.settled(), 'the load must be waiting for the renderer');
+    state().activeLoadCanceller!();
+    const unsubscribe = useViewerStore.subscribe((now, before) => {
+      if (now.progress !== before.progress) phases.push(now.progress?.phase);
+    });
+    ready.resolve();
+    await cancelled.finally(unsubscribe);
+  });
+  assert.deepEqual(phases, []);
+  assert.equal(state().progress, null);
+  assert.equal(state().error, null);
   assert.equal(state().loading, false);
 });
 

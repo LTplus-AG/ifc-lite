@@ -281,7 +281,9 @@ impl AlignmentHandler {
                 };
                 match role {
                     PointRole::AlignmentStart => {
-                        alignment.alignment.start = Some(location);
+                        if alignment.alignment.start.replace(location).is_some() {
+                            return Err(invalid("duplicate Alignment Start"));
+                        }
                         Ok(())
                     }
                     PointRole::AlignPi => alignment.push_align_pi(location),

@@ -37,6 +37,7 @@ use serde::Serialize;
 use super::space_plate_input::{
     build_segments, build_wall_rects, edit_error_parts, resolve_build_options,
 };
+use super::space_plate_input::ring::build_face_ring;
 use wasm_bindgen::prelude::*;
 
 
@@ -265,12 +266,11 @@ impl SpacePlateHandle {
     /// closing vertex). `source` `-1` marks a user-drawn room. Winding is
     /// normalised to CCW; returns the new room patch. The room is its own
     /// connected component — it does not merge into existing topology.
+    /// Throws when `coords` has odd length or more than 16384 vertices (the
+    /// same ceiling as the constructor's wall segments).
     #[wasm_bindgen(js_name = addFace)]
     pub fn add_face(&mut self, coords: &[f64], source: i32) -> Result<JsValue, JsValue> {
-        if !coords.len().is_multiple_of(2) {
-            return Err(JsValue::from_str("coords length must be even (x, y per vertex)"));
-        }
-        let pts: Vec<[f64; 2]> = coords.chunks_exact(2).map(|c| [c[0], c[1]]).collect();
+        let pts = build_face_ring(coords).map_err(|e| JsValue::from_str(&e))?;
         let src = if source < 0 { None } else { Some(source as u32) };
         let patch = self.inner.add_face(&pts, src).map_err(edit_err)?;
         patches_to_js(vec![patch])

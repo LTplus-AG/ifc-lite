@@ -5,10 +5,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parse } from 'yaml';
 import {
   CATCH_ALL,
   OWN_JOB,
@@ -321,4 +322,31 @@ test('shadow preflight still declines package manifests, tsconfigs, apps, rust, 
     assert.match(pre.stdout, /unmapped paths:/, `${relPath} must report unmapped paths`);
     assert.ok(pre.stdout.includes(relPath), `${relPath} must be named in decline output`);
   }
+});
+
+test('only the advisory job may skip tests for a missing context WASM; the merge batch must run them (#14364)', () => {
+  const variable = 'IFC_LITE_ALLOW_MISSING_CONTEXT_WASM';
+  const dir = join(ROOT, '.github/workflows');
+  const setters = [];
+  for (const file of readdirSync(dir).filter((entry) => ['.yml', '.yaml'].some((ext) => entry.endsWith(ext)))) {
+    const workflow = parse(readFileSync(join(dir, file), 'utf8'));
+    if (workflow.env?.[variable] !== undefined) setters.push(file);
+    for (const [id, job] of Object.entries(workflow.jobs ?? {})) {
+      for (const holder of [job, ...(job.steps ?? [])]) {
+        if (holder.env?.[variable] !== undefined || holder.run?.includes(variable)) {
+          setters.push(`${file}:${id}=${holder.env?.[variable]}`);
+        }
+      }
+    }
+  }
+  assert.deepEqual(setters, ['test.yml:node-tests-selected=1']);
+
+  // Turbo drops undeclared variables, so without this the advisory job would still fail.
+  const turbo = JSON.parse(readFileSync(join(ROOT, 'turbo.json'), 'utf8'));
+  assert.equal(turbo.tasks.test.passThroughEnv.filter((declared) => declared === variable).length, 1);
+
+  // The CLI suite runs in `node-tests`, which the required aggregate waits for.
+  const { jobs } = parse(readFileSync(join(dir, 'test.yml'), 'utf8'));
+  assert.equal(jobs.test.needs.filter((needed) => needed === 'node-tests').length, 1);
+  assert.equal(assignment(['@ifc-lite/cli']).get('@ifc-lite/cli').length, 1);
 });

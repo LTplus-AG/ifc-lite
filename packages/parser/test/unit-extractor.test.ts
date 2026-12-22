@@ -123,6 +123,22 @@ describe('extractLengthUnitScale', () => {
     expect([unit.scale, unit.source]).toEqual([1, 'default']);
   });
 
+  it.each([
+    ['overflows', '1.E308', '.KILO.'],
+    ['rounds to zero', '1.E-320', '.ATTO.'],
+  ])('reads a conversion factor whose product %s as an unknown unit, in metres', (_, value, prefix) => {
+    const { source, entityIndex } = harness([
+      PROJECT,
+      '#2=IFCUNITASSIGNMENT((#3));',
+      "#3=IFCCONVERSIONBASEDUNIT(#4,.LENGTHUNIT.,'CUSTOM_UNIT',#5);",
+      '#4=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);',
+      `#5=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(${value}),#6);`,
+      `#6=IFCSIUNIT(*,.LENGTHUNIT.,${prefix},.METRE.);`,
+    ]);
+    const unit = resolveLengthUnit(source, entityIndex);
+    expect([unit.scale, unit.source]).toEqual([1, 'default']);
+  });
+
   it('defaults to metres when no length unit exists', () => {
     const { source, entityIndex } = harness([
       PROJECT,

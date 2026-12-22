@@ -325,11 +325,10 @@ function resolveLengthUnitForProjectId(
         return ref ? extractor.extractEntity(ref) : null;
       };
       const measure = read(unitAttrs[3])?.attributes ?? [];
-      const value = conversionValue(measure[0]);
-      const component = componentLengthScale(read, measure[1]) ?? 1.0;
+      const scale = conversionValue(measure[0]) * (componentLengthScale(read, measure[1]) ?? 1.0);
       // Parity with Rust, whose geometry refuses to mesh against an unusable factor: the unit is unknown.
-      return value > 0 && component > 0
-        ? declared(value * component)
+      return Number.isFinite(scale) && scale > 0
+        ? declared(scale)
         : defaulted('ConversionFactor is not a positive finite number');
     }
   }

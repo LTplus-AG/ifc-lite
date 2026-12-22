@@ -128,8 +128,9 @@ pub fn extract_length_unit_scale(decoder: &mut EntityDecoder, project_id: u32) -
 
 /// The metre scale of a conversion-based length unit's `ConversionFactor`
 /// (`IFCMEASUREWITHUNIT`), or the refusal of an unusable one: its own
-/// (see [`conversion_value`]) or that of a unit its `UnitComponent` chain
-/// names. [`resolve_length_unit`] is the one home of what callers do next.
+/// (see [`conversion_value`]), that of a unit its `UnitComponent` chain names,
+/// or a product that overflows or rounds to zero. [`resolve_length_unit`] is
+/// the one home of what callers do next.
 fn conversion_factor_length_scale(decoder: &mut EntityDecoder, factor_ref: u32) -> Result<f64> {
     let (value, component) = conversion_value(decoder, factor_ref)?;
     // ValueComponent is expressed in UnitComponent's units, so that unit's own
@@ -138,7 +139,15 @@ fn conversion_factor_length_scale(decoder: &mut EntityDecoder, factor_ref: u32) 
         Some(component) => component_length_scale(decoder, component, factor_ref, 0)?,
         None => None,
     };
-    Ok(value * component_scale.unwrap_or(1.0))
+    let scale = value * component_scale.unwrap_or(1.0);
+    if scale.is_finite() && scale > 0.0 {
+        Ok(scale)
+    } else {
+        Err(Error::UnusableUnitFactor {
+            factor: factor_ref,
+            overflowed: scale.is_infinite(),
+        })
+    }
 }
 
 /// The `ValueComponent` and `UnitComponent` of an `IFCMEASUREWITHUNIT` that

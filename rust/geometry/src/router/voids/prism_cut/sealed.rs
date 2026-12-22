@@ -31,7 +31,8 @@ use super::tjunction_close::close_dropped_slivers;
 use crate::mesh_check::{closed_enough_to_emit, EdgeLedger};
 use crate::{GeometryRouter, Mesh, Point3, TessellationQuality, Vector3};
 
-/// Clearance under which two surfaces count as touching: the batch pad.
+/// Clearance under which two surfaces count as touching: the batch pad. Far
+/// from the origin [`contact_margin`] widens it.
 const CONTACT_MARGIN: f64 = 1.0e-3;
 
 /// |z| of a unit depth direction from which an opening counts as vertical.
@@ -86,11 +87,11 @@ pub(in crate::router::voids) fn split(
     for (op, (opening, shells)) in ctx.merged_openings.iter().zip(shells).enumerate() {
         solids_of(op, opening, shells, host, quality, &mut solids);
     }
-    let triangles = triangles_of(host);
+    let (triangles, margin) = (triangles_of(host), contact_margin(host));
     for solid in solids.iter_mut().filter(|s| s.sealed) {
-        solid.sealed = lies_inside(solid, host, &triangles);
+        solid.sealed = lies_inside(solid, host, &triangles, margin);
     }
-    unseal_touching(&mut solids);
+    unseal_touching(&mut solids, margin);
     if !solids.iter().any(|s| s.sealed) {
         return None;
     }
@@ -123,9 +124,10 @@ impl SealedCavities {
         let mut reached = Vec::new();
         let mut cavities = Mesh::new();
         let triangles = if host_was_cut { triangles_of(&cut) } else { Vec::new() };
+        let margin = contact_margin(&cut);
         for solid in self.0 {
             let same_frame = solid.mesh.origin == cut.origin;
-            if host_was_cut && !(same_frame && lies_inside(&solid, &cut, &triangles)) {
+            if host_was_cut && !(same_frame && lies_inside(&solid, &cut, &triangles, margin)) {
                 reached.push(mesh_opening(solid.mesh, solid.depth));
             } else {
                 cavities.merge(&turned_inward(solid.mesh));
@@ -140,6 +142,15 @@ impl SealedCavities {
         });
         (cut, reached)
     }
+}
+
+/// [`CONTACT_MARGIN`], or four f32 steps at the host's largest coordinate. Two
+/// surfaces authored in contact can be stored one step apart, which is 2 mm at
+/// 20 km from the origin.
+fn contact_margin(host: &Mesh) -> f64 {
+    let (lo, hi) = host.bounds();
+    let reach = lo.iter().chain(hi.iter()).fold(0.0_f64, |far, &c| far.max(f64::from(c).abs()));
+    CONTACT_MARGIN.max(4.0 * reach * f64::from(f32::EPSILON))
 }
 
 fn is_vertical(opening: &CutterKind) -> bool {
@@ -190,7 +201,7 @@ fn solids_of(
                 let [u, v] = pf.slab_interior[0];
                 pf.lift(u, v, (pf.planes[0] + pf.planes[1]) * 0.5).into()
             }),
-            sealed: prism.is_some() && is_vertical(opening) && within_bounds(&mesh, host),
+            sealed: prism.is_some() && is_vertical(opening) && within_bounds(&mesh, host) && is_one_shell(&mesh),
             mesh,
         });
     }
@@ -206,6 +217,13 @@ fn mesh_opening(mesh: Mesh, depth: Option<Vector3<f64>>) -> CutterKind {
     CutterKind::NonRectangular(mesh, lo.cast::<f64>() + o, hi.cast::<f64>() + o, depth)
 }
 
+/// A cavity's surface is the solid's own, so it has to be one closed shell. The
+/// prism is found on a repaired copy: solids glued into one mesh pass there,
+/// and would leave the wall between them standing in the cavity.
+fn is_one_shell(mesh: &Mesh) -> bool {
+    EdgeLedger::closed_shell_ranges(mesh).is_some_and(|ranges| ranges.len() == 1)
+}
+
 /// Whether the solid's box lies strictly inside the host's: cheap, and false
 /// for every opening that goes through.
 fn within_bounds(solid: &Mesh, host: &Mesh) -> bool {
@@ -214,14 +232,15 @@ fn within_bounds(solid: &Mesh, host: &Mesh) -> bool {
 }
 
 /// Whether the solid is in the host's material with no host face near it.
-/// With no face near, one point speaks for the whole solid.
-fn lies_inside(solid: &Solid, host: &Mesh, triangles: &[[V3; 3]]) -> bool {
-    solid.bounds.as_ref().is_some_and(|b| !triangles.iter().any(|t| near_box(t, b)))
+/// With no face near, one point speaks for the whole solid. Where the two rays
+/// from it disagree, the solid is not taken as inside and stays with the stages.
+fn lies_inside(solid: &Solid, host: &Mesh, triangles: &[[V3; 3]], margin: f64) -> bool {
+    solid.bounds.as_ref().is_some_and(|b| !triangles.iter().any(|t| near_box(t, b, margin)))
         && point_inside_mesh_agreed(host, solid.centre) == Some(true)
 }
 
 /// Unseal every solid that touches another one, sealed or not.
-fn unseal_touching(solids: &mut [Solid]) {
+fn unseal_touching(solids: &mut [Solid], margin: f64) {
     let spheres: Vec<Option<(V3, f64)>> = solids.iter().map(|s| s.bounds.as_ref().map(sphere)).collect();
     let mut touching = vec![false; solids.len()];
     for i in 0..solids.len() {
@@ -231,8 +250,8 @@ fn unseal_touching(solids: &mut [Solid]) {
             }
             let (Some(a), Some(b)) = (&solids[i].bounds, &solids[j].bounds) else { continue };
             let (Some((ca, ra)), Some((cb, rb))) = (spheres[i], spheres[j]) else { continue };
-            let (d, reach) = (sub(ca, cb), ra + rb + CONTACT_MARGIN);
-            if dot(d, d) <= reach * reach && obb_overlaps(a, b, CONTACT_MARGIN) {
+            let (d, reach) = (sub(ca, cb), ra + rb + margin);
+            if dot(d, d) <= reach * reach && obb_overlaps(a, b, margin) {
                 touching[i] = true;
                 touching[j] = true;
             }
@@ -274,12 +293,12 @@ fn edge_obb(pf: &PrismFrame) -> Obb {
     (axes, lo, hi)
 }
 
-/// Whether `t` comes within [`CONTACT_MARGIN`] of the box. A triangle without
+/// Whether `t` comes within `margin` of the box. A triangle without
 /// a plane has no box of its own and counts as near.
-fn near_box(t: &[V3; 3], solid: &Obb) -> bool {
+fn near_box(t: &[V3; 3], solid: &Obb, margin: f64) -> bool {
     let (axes, lo, hi) = solid;
     let (tlo, thi) = extent(t, axes);
-    if (0..3).any(|k| tlo[k] > hi[k] + CONTACT_MARGIN || thi[k] < lo[k] - CONTACT_MARGIN) {
+    if (0..3).any(|k| tlo[k] > hi[k] + margin || thi[k] < lo[k] - margin) {
         return false;
     }
     let edge = sub(t[1], t[0]);
@@ -288,7 +307,7 @@ fn near_box(t: &[V3; 3], solid: &Obb) -> bool {
     };
     let axes = [e, cross(n, e), n];
     let (tlo, thi) = extent(t, &axes);
-    obb_overlaps(solid, &(axes, tlo, thi), CONTACT_MARGIN)
+    obb_overlaps(solid, &(axes, tlo, thi), margin)
 }
 
 fn extent(t: &[V3; 3], axes: &[V3; 3]) -> (V3, V3) {

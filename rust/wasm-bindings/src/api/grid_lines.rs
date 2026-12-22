@@ -15,8 +15,8 @@
 //!
 //! This module resolves each axis through the mesh transform pipeline — full
 //! `IfcLocalPlacement` chain (`resolve_scaled_placement`) + `lengthUnitScale`
-//! and RTC — and emits renderer **Y-up, metres** endpoints. The explicit-frame
-//! bindings consume the exact browser pre-pass frame and therefore line up by
+//! and RTC — and emits the points it runs through, renderer **Y-up, metres**.
+//! The explicit-frame bindings consume the exact browser pre-pass frame and therefore line up by
 //! construction. Legacy standalone bindings choose `MeshFrame::for_overlay`
 //! from the whole source; that best-effort choice can differ from an earlier
 //! streaming sample or a federation override. See `alignment_lines.rs`.
@@ -25,7 +25,7 @@ use super::IfcAPI;
 use ifc_lite_core::{
     build_entity_index, slot, DecodedEntity, EntityDecoder, EntityScanner, IfcType,
 };
-use ifc_lite_geometry::{grid_axis_endpoints, GeometryRouter};
+use ifc_lite_geometry::{GeometryRouter, GridAxisReader};
 use ifc_lite_processing::MeshFrame;
 use wasm_bindgen::prelude::*;
 
@@ -33,18 +33,27 @@ use wasm_bindgen::prelude::*;
 // PURE-RUST CORE (unit-testable without wasm-bindgen)
 // ═══════════════════════════════════════════════════════════════════════════
 
-/// One resolved grid axis: its tag plus the two endpoints of its curve, in the
-/// renderer's Y-up / RTC-subtracted / metres render frame.
+/// One resolved grid axis: its tag plus the points its curve runs through (two
+/// for a straight axis), in the renderer's Y-up / RTC-subtracted / metres render
+/// frame.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct GridAxis3D {
     pub grid_id: u32,
     pub axis_id: u32,
     pub tag: String,
-    pub start: [f32; 3],
-    pub end: [f32; 3],
+    /// At least two, in curve order.
+    pub points: Vec<[f32; 3]>,
 }
 
-/// Parse the file and resolve every `IfcGridAxis` into render-frame endpoints.
+/// Every axis as line-list vertices, one segment between each two points.
+fn line_vertices(axes: &[GridAxis3D]) -> Vec<f32> {
+    axes.iter()
+        .flat_map(|axis| axis.points.windows(2))
+        .flat_map(|segment| segment.iter().flatten().copied())
+        .collect()
+}
+
+/// Parse the file and resolve every `IfcGridAxis` into render-frame points.
 /// Returns an empty vec when the file has no grids (or none with a resolvable
 /// axis curve), so callers can clear the overlay cheaply.
 pub(crate) fn extract_grid_axes(content: &str, frame: Option<MeshFrame>) -> Vec<GridAxis3D> {
@@ -67,6 +76,7 @@ pub(crate) fn extract_grid_axes(content: &str, frame: Option<MeshFrame>) -> Vec<
         .rtc_offset();
 
     let mut out: Vec<GridAxis3D> = Vec::new();
+    let mut curves = GridAxisReader::default();
     let mut scanner = EntityScanner::new(content);
     while let Some((id, type_name, start, end)) = scanner.next_entity() {
         if !ifc_lite_core::keyword_eq(type_name, "IFCGRID") {
@@ -80,18 +90,29 @@ pub(crate) fn extract_grid_axes(content: &str, frame: Option<MeshFrame>) -> Vec<
         let Ok(matrix) = router.resolve_scaled_placement(&grid, &mut decoder) else {
             continue; // #7779 W1: an unreadable placement cannot draw at the origin.
         };
-        append_grid_axes(&grid, id, &mut decoder, unit_scale, &matrix, rtc, &mut out);
+        append_grid_axes(
+            &grid,
+            id,
+            &mut decoder,
+            &mut curves,
+            unit_scale,
+            &matrix,
+            rtc,
+            &mut out,
+        );
     }
     out
 }
 
 /// Walk an `IfcGrid`'s U/V/W axis lists, resolve each `IfcGridAxis` curve's
-/// endpoints through the render-frame transform, and push a [`GridAxis3D`] per
+/// points through the render-frame transform, and push a [`GridAxis3D`] per
 /// axis.
+#[allow(clippy::too_many_arguments)]
 fn append_grid_axes(
     grid: &DecodedEntity,
     grid_id: u32,
     decoder: &mut EntityDecoder,
+    curves: &mut GridAxisReader,
     unit_scale: f64,
     matrix: &[f64; 16],
     rtc: (f64, f64, f64),
@@ -124,18 +145,17 @@ fn append_grid_axes(
             let Ok(curve) = decoder.decode_by_id(curve_ref) else {
                 continue;
             };
-            let Some((p0, p1)) = grid_axis_endpoints(&curve, decoder) else {
+            let Some(points) = curves.points(&curve, decoder) else {
                 continue;
             };
-
-            let start = to_render_frame(p0, unit_scale, matrix, rtc);
-            let end = to_render_frame(p1, unit_scale, matrix, rtc);
             out.push(GridAxis3D {
                 grid_id,
                 axis_id,
                 tag,
-                start,
-                end,
+                points: points
+                    .into_iter()
+                    .map(|p| to_render_frame(p, unit_scale, matrix, rtc))
+                    .collect(),
             });
         }
     }
@@ -180,58 +200,50 @@ fn to_render_frame(
 // JS-FRIENDLY TYPES
 // ═══════════════════════════════════════════════════════════════════════════
 
-/// One grid axis: tag + endpoints in renderer Y-up world space (metres).
+/// One grid axis: tag + the points it runs through, in renderer Y-up world
+/// space (metres).
 #[wasm_bindgen]
-pub struct GridAxisJs {
-    grid_id: u32,
-    axis_id: u32,
-    tag: String,
-    start: [f32; 3],
-    end: [f32; 3],
-}
+pub struct GridAxisJs(GridAxis3D);
 
 #[wasm_bindgen]
 impl GridAxisJs {
     /// Express ID of the owning `IfcGrid`.
     #[wasm_bindgen(getter, js_name = gridId)]
     pub fn grid_id(&self) -> u32 {
-        self.grid_id
+        self.0.grid_id
     }
 
     /// Express ID of the `IfcGridAxis`.
     #[wasm_bindgen(getter, js_name = axisId)]
     pub fn axis_id(&self) -> u32 {
-        self.axis_id
+        self.0.axis_id
     }
 
     /// Axis tag (e.g. `"A"`, `"1"`); empty string when unauthored.
     #[wasm_bindgen(getter)]
     pub fn tag(&self) -> String {
-        self.tag.clone()
+        self.0.tag.clone()
+    }
+
+    /// Every point the axis runs through, `[x0,y0,z0, x1,y1,z1, …]` in curve
+    /// order, in renderer Y-up world space (metres): two for a straight axis,
+    /// more for an arc or a curve of several segments.
+    #[wasm_bindgen(getter)]
+    pub fn points(&self) -> js_sys::Float32Array {
+        js_sys::Float32Array::from(self.0.points.as_flattened())
     }
 
     /// Start endpoint `[x, y, z]` in renderer Y-up world space (metres).
     #[wasm_bindgen(getter)]
     pub fn start(&self) -> js_sys::Float32Array {
-        js_sys::Float32Array::from(&self.start[..])
+        js_sys::Float32Array::from(self.0.points.first().map_or(&[][..], |p| p))
     }
 
-    /// End endpoint `[x, y, z]` in renderer Y-up world space (metres).
+    /// End endpoint `[x, y, z]` in renderer Y-up world space (metres). On a
+    /// curved axis the line from `start` to `end` is a chord; use `points`.
     #[wasm_bindgen(getter)]
     pub fn end(&self) -> js_sys::Float32Array {
-        js_sys::Float32Array::from(&self.end[..])
-    }
-}
-
-impl From<&GridAxis3D> for GridAxisJs {
-    fn from(a: &GridAxis3D) -> Self {
-        Self {
-            grid_id: a.grid_id,
-            axis_id: a.axis_id,
-            tag: a.tag.clone(),
-            start: a.start,
-            end: a.end,
-        }
+        js_sys::Float32Array::from(self.0.points.last().map_or(&[][..], |p| p))
     }
 }
 
@@ -258,7 +270,7 @@ impl GridAxisCollection {
     /// Get the axis at `index`. Returns `undefined` for out-of-bounds index.
     #[wasm_bindgen(js_name = getAxis)]
     pub fn get_axis(&self, index: usize) -> Option<GridAxisJs> {
-        self.axes.get(index).map(GridAxisJs::from)
+        self.axes.get(index).cloned().map(GridAxisJs)
     }
 }
 
@@ -270,21 +282,16 @@ impl GridAxisCollection {
 impl IfcAPI {
     /// Parse the file and return every `IfcGridAxis` as a flat `Float32Array`
     /// of 3D line-list vertices `[x0,y0,z0, x1,y1,z1, …]` (one segment per
-    /// axis) in the renderer's Y-up world space (RTC-subtracted, metres). Feed
-    /// straight to a line pipeline (e.g. `renderer.setLineOverlay('grid', …)`).
+    /// straight axis, several for an arc or a curve of several segments) in the
+    /// renderer's Y-up world space (RTC-subtracted, metres). Feed straight to
+    /// a line pipeline (e.g. `renderer.setLineOverlay('grid', …)`).
     ///
     /// Returns an empty array when the file has no grids, so the caller can
-    /// clear the overlay cheaply. An axis with a malformed endpoint, or a grid
-    /// whose authored placement cannot be resolved, is omitted (#7779).
+    /// clear the overlay cheaply. An axis whose curve cannot be read whole, or
+    /// a grid whose authored placement cannot be resolved, is omitted (#7779).
     #[wasm_bindgen(js_name = parseGridLines)]
     pub fn parse_grid_lines(&self, content: String) -> js_sys::Float32Array {
-        let axes = extract_grid_axes(&content, None);
-        let mut verts: Vec<f32> = Vec::with_capacity(axes.len() * 6);
-        for a in &axes {
-            verts.extend_from_slice(&a.start);
-            verts.extend_from_slice(&a.end);
-        }
-        js_sys::Float32Array::from(&verts[..])
+        js_sys::Float32Array::from(&line_vertices(&extract_grid_axes(&content, None))[..])
     }
 
     /// Parse grid line vertices in the exact frame selected by the mesh pre-pass.
@@ -298,15 +305,10 @@ impl IfcAPI {
             &content,
             Some(super::overlay_frame::parse_overlay_frame(&frame)?),
         );
-        let mut verts: Vec<f32> = Vec::with_capacity(axes.len() * 6);
-        for a in &axes {
-            verts.extend_from_slice(&a.start);
-            verts.extend_from_slice(&a.end);
-        }
-        Ok(js_sys::Float32Array::from(&verts[..]))
+        Ok(js_sys::Float32Array::from(&line_vertices(&axes)[..]))
     }
 
-    /// Parse the file and return structured per-axis data (tag + endpoints) in
+    /// Parse the file and return structured per-axis data (tag + points) in
     /// the renderer's Y-up world space (RTC-subtracted, metres). Use this when
     /// you also need the axis tags (to render grid bubbles / labels).
     #[wasm_bindgen(js_name = parseGridAxes)]

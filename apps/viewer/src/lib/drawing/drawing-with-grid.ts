@@ -29,8 +29,9 @@ function gridOwner(
 
 /**
  * The IfcGridAxis lines of the symbolic stream as axes in the render frame. The stream
- * pairs are render `(x, z)` at the axis's elevation, the plan cutter's own frame. An axis is
- * two points, so its line is one segment.
+ * pairs are render `(x, z)` at the axis's elevation, the plan cutter's own frame. The lines of
+ * one axis are the segments of its curve, in curve order (`buildSymbolicDrawingLines`): one for a
+ * straight axis, several for a bent or curved one (#14579).
  */
 export function gridAxesFromLines(lines: readonly SymbolicDrawingLine[]): GridAxisWorld[] {
   const axes = new Map<number, GridAxisWorld>();
@@ -40,6 +41,9 @@ export function gridAxesFromLines(lines: readonly SymbolicDrawingLine[]): GridAx
     const elevation = line.worldY ?? 0;
     const known = axes.get(line.entityId);
     if (known) {
+      // An axis two grids list comes twice; only a segment that goes on from the last one is course.
+      if (known.end.x !== start.x || known.end.z !== start.y) continue;
+      (known.via ??= []).push(known.end);
       known.end = { x: end.x, y: elevation, z: end.y };
       continue;
     }
@@ -95,7 +99,7 @@ export function drawingWithGrid(
   const shift = (p: GridAxisWorld['start']) => ({ x: p.x + dx, y: p.y + dy, z: p.z + dz });
   const axes = gridAxesFromLines(symbolicLines)
     .filter((axis) => !hidden(axis.entityId))
-    .map((axis) => ({ ...axis, start: shift(axis.start), end: shift(axis.end) }));
+    .map((axis) => ({ ...axis, start: shift(axis.start), via: axis.via?.map(shift), end: shift(axis.end) }));
   if (axes.length === 0) return owned;
   if (view.axis === 'y') return withGridSymbols(owned, planGridSymbols(axes, view.flipped));
   const elevation = {

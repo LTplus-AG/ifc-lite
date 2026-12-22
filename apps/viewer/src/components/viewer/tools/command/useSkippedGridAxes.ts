@@ -1,0 +1,26 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import { pointerAim } from '@/lib/commands/modeling/snap-solve';
+import type { ModelingCommand, Workplane } from '@/lib/commands/modeling/types';
+import { storeyGrids } from '@/lib/snap/sources/ifc-grid-store';
+import { useViewerStore } from '@/store';
+
+/**
+ * How many grid axes of the active storey the running command's pointer cannot
+ * snap to: `extractGridAxesForStorey` reads straight axes only, while the
+ * viewport draws a curved one along its curve (#14579). 0 while the pointer
+ * does not snap to the storey at all.
+ */
+export function useSkippedGridAxes<G>(command: ModelingCommand<G> | null, gesture: G, plane: Workplane | null): number {
+  const session = useViewerStore((s) => s.session);
+  const models = useViewerStore((s) => s.models);
+  const snapEnabled = useViewerStore((s) => s.snapEnabled);
+  useViewerStore((s) => s.mutationVersion); // The view is edited in place; `storeyGrids` caches by its revision.
+  if (!command || !plane || !session?.storeyId || plane.spec.kind === 'section') return 0;
+  if (pointerAim(command, gesture, plane, snapEnabled, false) !== 'snap') return 0;
+  const store = models.get(session.modelId)?.ifcDataStore;
+  const view = useViewerStore.getState().mutationViews.get(session.modelId);
+  return store && view ? storeyGrids(store, view, session.storeyId).skippedAxes : 0;
+}

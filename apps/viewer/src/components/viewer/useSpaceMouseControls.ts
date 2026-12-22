@@ -22,7 +22,7 @@
  * else changes: the WebHID path above stays in use.
  */
 
-import { useEffect, type MutableRefObject } from 'react';
+import { useEffect, useEffectEvent, type MutableRefObject } from 'react';
 import type { Camera, Renderer } from '@ifc-lite/renderer';
 import type { MeshData } from '@ifc-lite/geometry';
 import { useViewerStore } from '@/store';
@@ -93,9 +93,10 @@ export function useSpaceMouseControls(params: UseSpaceMouseControlsParams): void
     isInitialized,
     geometryRef,
     selectedEntityIdRef,
-    calculateScale,
-    getPickOptions,
   } = params;
+  // Viewport recreates both callbacks on render; a connected device must not reconnect for that.
+  const calculateScale = useEffectEvent(params.calculateScale);
+  const getPickOptions = useEffectEvent(params.getPickOptions);
   const useDriver = useViewerStore((s) => s.spaceMouseUseDriver);
 
   useEffect(() => {
@@ -250,7 +251,7 @@ export function useSpaceMouseControls(params: UseSpaceMouseControlsParams): void
       void session?.close();
       session = null;
     };
-  }, [isInitialized]);
+  }, [isInitialized, rendererRef, geometryRef, selectedEntityIdRef]);
 
   // The opt-in 3Dconnexion driver path (#9131). Nothing from the SDK is
   // fetched unless the setting is on; turning it off disconnects.
@@ -292,5 +293,5 @@ export function useSpaceMouseControls(params: UseSpaceMouseControlsParams): void
       driver = null;
       setStatus('off');
     };
-  }, [isInitialized, useDriver]);
+  }, [isInitialized, useDriver, rendererRef, geometryRef, selectedEntityIdRef]);
 }

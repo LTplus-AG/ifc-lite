@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { registerEnglish, useTranslation } from '@/i18n';
 import { registryEn } from '@/i18n/catalogues/registry.en';
 import { finishHandoff, prepareHandoff } from '@/lib/registry/handoff-auth';
@@ -25,8 +25,6 @@ export default function RegistryLaunchRoute({ renderViewer }: {
   const [registryEnabled] = useState(isRegistryEnabled);
   const callback = normalizeRoutePath(new URL(href).pathname) === HANDOFF_CALLBACK;
   const [ready, setReady] = useState(false), [busy, setBusy] = useState(registryEnabled), [error, setError] = useState('');
-  const translate = useRef(t);
-  useEffect(() => { translate.current = t; }, [t]);
   useEffect(() => {
     window.history.replaceState(null, '', HANDOFF_PATH); clearRegistryLaunchLocation();
     if (!registryEnabled) return;
@@ -40,11 +38,12 @@ export default function RegistryLaunchRoute({ renderViewer }: {
           setReady(true);
         }
       }) : prepareHandoff(href, controller.signal).then(url => { controller.signal.throwIfAborted(); window.location.assign(url); });
-      void opening.catch((failure: unknown) => { if (!disposed) setError(failure instanceof Error ? failure.message : translate.current('registry.failed')); })
+      void opening.catch((failure: unknown) => { if (!disposed) setError(failure instanceof Error ? failure.message : t('registry.failed')); })
         .finally(() => { clearTimeout(timer); if (!disposed) setBusy(false); });
     });
     return () => { disposed = true; clearTimeout(timer); controller.abort(); };
-  }, [callback, href, registryEnabled]);
+  // `t` must keep its identity: a second run would abort the sign-in, whose stored request can be used only once.
+  }, [callback, href, registryEnabled, t]);
   if (ready) return renderViewer(<RegistryLaunchLoader />);
   return <main className="flex min-h-screen items-center justify-center bg-background p-6"><div className="max-w-md space-y-4 rounded-lg border p-6">
     <h1 className="text-xl font-semibold">{t('registry.launch.title')}</h1>

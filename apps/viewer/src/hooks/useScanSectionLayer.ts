@@ -221,9 +221,10 @@ export function useScanSectionLayer(params: UseScanSectionLayerParams): UseScanS
   // Fold every dependency the computation reads into one key so the
   // debounce timer restarts exactly when something relevant changed —
   // including custom-plane drags (position stays constant; normal/distance
-  // don't).
+  // don't) and a re-pick on the same face, which moves only the pick point
+  // and with it the drawing's 2D origin.
   const customKey = sectionPlane.custom
-    ? `${sectionPlane.custom.normal.join(',')}|${sectionPlane.custom.distance}|${sectionPlane.custom.tangent.join(',')}|${sectionPlane.custom.bitangent.join(',')}`
+    ? `${sectionPlane.custom.normal.join(',')}|${sectionPlane.custom.distance}|${sectionPlane.custom.pickedAt.join(',')}|${sectionPlane.custom.tangent.join(',')}|${sectionPlane.custom.bitangent.join(',')}`
     : '';
   // Includes the inline point-cloud count so a federated IFCx model whose
   // `geometryResult.pointClouds` populates AFTER registration (same
@@ -234,12 +235,7 @@ export function useScanSectionLayer(params: UseScanSectionLayerParams): UseScanS
 
   // Cheap presence check (map lookups, no O(n) point scan) — independent of
   // `enabled` so the UI can report "a scan is loaded, just hidden".
-  const hasPointCloud = useMemo(
-    () => collectScanSources(models, legacyPointClouds).length > 0,
-    // Keyed on `modelsKey` (a stable string), not `models` identity, since
-    // the Map reference can change without any visible-content change.
-    [modelsKey, legacyPointClouds, alignmentEnabled],
-  );
+  const hasPointCloud = collectScanSources(models, legacyPointClouds).length > 0;
 
   if (!enabled && selection !== EMPTY_SELECTION) setSelection(EMPTY_SELECTION);
   if ((!enabled || !outlineEnabled) && outline !== null) setOutline(null);
@@ -279,6 +275,7 @@ export function useScanSectionLayer(params: UseScanSectionLayerParams): UseScanS
     return () => {
       if (timerRef.current) clearTimeout(timerRef.current);
     };
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- `params` is a new object each render; `customKey` and `modelsKey` stand for its plane and for the model fields that matter here (id, visibility, cloud handle and count)
   }, [
     enabled,
     sectionPlane.axis,

@@ -59,6 +59,7 @@ export function ChangesPanel({ onClose }: { onClose?: () => void }) {
   const rows = useMemo(() => {
     pruneInverseMutationTargets(useViewerStore);
     return changeOperations(undoStacks, mutationBatchTags, inverseMutationTargets(useViewerStore));
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- the inverse targets are read from the live store, and an edit can change them without replacing the undo stacks
   }, [undoStacks, mutationBatchTags, mutationVersion]);
 
   const receipts = useModelChangeReceipts(state => state.entries);

@@ -44,6 +44,7 @@ const EMPTY_IDS = (): readonly number[] => [];
 
 export function DocumentPreview(props: DocumentPreviewProps) {
   const { revision } = useTranslation();
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- captureTranslation snapshots the active catalogue, which revision identifies
   const capturedLabels = useMemo(() => captureTranslation(), [revision]);
   const labels = props.labels ?? capturedLabels;
   const [imageFailures, setImageFailures] = useState<ReadonlySet<string>>(new Set());

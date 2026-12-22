@@ -135,7 +135,7 @@ export function useInformationValidation(): UseInformationValidationResult {
     setEditing(true);
     setRecentRuleSets(addRecentRuleSet(result.file.name, JSON.stringify(result.file, null, 2)));
     return { ok: true };
-  }, [setFile]);
+  }, [setEditing]);
 
   const loadFromRecent = useCallback((entry: RecentRuleSet) => {
     let parsed: unknown;
@@ -154,7 +154,7 @@ export function useInformationValidation(): UseInformationValidationResult {
     }
     if (!useViewerStore.getState().addValidationDefinition({ kind: 'rules', file: result.file })) return;
     setEditing(true);
-  }, [setFile, t]);
+  }, [setEditing, t]);
 
   const save = useCallback(() => {
     if (!file) return;
@@ -206,7 +206,7 @@ export function useInformationValidation(): UseInformationValidationResult {
     owner.committed();
     setEditing(true);
     return { ok: true };
-  }, [setFile]);
+  }, [setEditing]);
 
   const dismissIdsSummary = useCallback(() => setIdsSummary(null), []);
 
@@ -293,7 +293,7 @@ export function useInformationValidation(): UseInformationValidationResult {
         setProgress(null);
       }
     }
-  }, [file, cancel, bumpEpoch, stillWanted, setIdsValidationReport, t]);
+  }, [file, cancel, bumpEpoch, stillWanted, setIdsValidationReport, setEditing, t]);
 
   return {
     file, setFile, newRuleSet, openFromFile, loadFromRecent, save,

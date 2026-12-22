@@ -75,6 +75,7 @@ export function useExportDimensionGraphics(measurements: readonly {
   const dimensions2D = useViewerStore((s) => s.dimensions2D);
   const plane = useViewerStore((s) => s.drawing2DPlane);
   const overrides = useViewerStore((s) => s.unitDisplayOverrides);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- createExportDimensionGraphics snapshots these three from the live store
   return useMemo(() => createExportDimensionGraphics(measurements), [dimensions2D, plane, overrides, measurements]);
 }
 

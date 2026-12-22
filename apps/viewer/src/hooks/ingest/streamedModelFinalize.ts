@@ -33,6 +33,7 @@ import type { createStepScanOutcome } from './stepScanOutcome.js';
 import type { LoadFailureReporter } from './loadFailureReport.js';
 import { getMaxExpressId, getViewerSchemaVersion } from './viewerModelIngest.js';
 import type { FinalizeModel, LiveLoadFacts } from './modelFinalize.js';
+import { beyondInstanceReach } from './cachedModelFrame.js';
 import type { GeometryStreamOutcome } from './geometryStreamLoop.js';
 import type { StreamFacts } from './geometryStreamState.js';
 
@@ -107,9 +108,8 @@ export function finalizeStreamedModel(ctx: StreamedFinalizeContext, outcome: Geo
     const boundedPrimary = target.kind === 'primary' && useViewerStore.getState().boundedGeometryMode;
     const cacheableGeometry = !hasTexturedMeshes && allGpuParametricBlobs.length === 0 && !boundedPrimary
       && !skippedHungElements && !omittedTypeRecords && !scanOutcome.droppedRecords() && allMeshes.length > 0 && !!cacheCoordinateInfo;
-    // Instanced transforms are 32-bit: at another model's offset they may be too coarse to serve the model alone (#14592).
-    const atForeignOffset = !!ctx.sharedRtcOffset && allInstancedShards.length > 0;
-    const cacheable = cachePlan.shouldCache && cacheableGeometry && !atForeignOffset;
+    // Far from another model's offset the instanced positions are too coarse to serve the model alone (#14592).
+    const cacheable = cachePlan.shouldCache && cacheableGeometry && !(ctx.sharedRtcOffset && beyondInstanceReach(allInstancedShards));
     const writeCache = (meshes: MeshData[]) => cacheCoordinateInfo && trace.span('cache.write', () => saveToCache(cacheKeyFor(compactRecords.produced()), dataStore, {
       meshes, coordinateInfo: cacheCoordinateInfo,
       // A compact mesh is stored as its records (cache v29): counted from its row, never decoded.

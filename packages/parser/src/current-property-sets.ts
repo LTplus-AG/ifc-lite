@@ -104,8 +104,8 @@ function baseSets(sets: Sets): PropertySet[] {
 /** Current assignment, raw HasPropertySets, and ordinary property edits share one read. */
 export function readTypeProperties(store: IfcDataStore, id: number, view: PropertyReadView): TypePropertyInfo | null {
   if (view.isDeleted(id)) return null;
-  // Share current-type-relationships effective ordering/index with live type quantities
-  // and host type-cache keys, including exceptional and refused-read cases.
+  // Same row order as live type quantities. When those refuse the model, the
+  // element's own type rows still answer here.
   const typeId = resolveCurrentTypeIdForProperties(store, id, view);
   if (typeId === null) return null;
   const type = propertyRecord(store, typeId, view);

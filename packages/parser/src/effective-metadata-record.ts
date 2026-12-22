@@ -101,6 +101,18 @@ export function viewNewEntity(view: MetadataReadView, expressId: number) {
   return view.readNewEntity ? view.readNewEntity(expressId) : view.getNewEntity(expressId);
 }
 
+/** True when the view creates, retypes or changes any attribute of `expressId`. */
+export function isEditedRecord(
+  view: MetadataReadView,
+  expressId: number,
+  retypes?: ReadonlyMap<number, { readonly newType: string }>,
+): boolean {
+  return entityTypeMutation(view, expressId, retypes) !== undefined
+    || Boolean(viewNewEntity(view, expressId))
+    || view.getPositionalMutationsForEntity(expressId) !== null
+    || view.getAttributeMutationsForEntity(expressId).length > 0;
+}
+
 /** True when `slot` / `attrName` on `expressId` comes from a view edit or created row rather than source bytes. */
 export function hasViewAttributeValue(
   view: MetadataReadView,
@@ -147,6 +159,18 @@ function checkCachedAggregates(attributes: readonly unknown[], guard: Materializ
 /** sourceRecord is the immutable source snapshot already decoded during
  * coverage accounting; applying the view must not fetch those bytes twice. */
 export function effectiveMetadataRecord(
+  store: IfcDataStore,
+  expressId: number,
+  view?: MetadataReadView,
+  sourceRecord?: EffectiveEntityRecord,
+): EffectiveEntityRecord | null {
+  return guardedMetadataRecord(store, expressId, view, sourceRecord);
+}
+
+/** `effectiveMetadataRecord` for relationship readers that limit which lists they
+ * accept. The guard may throw, or skip a list: a fresh read then returns that list
+ * empty, while a row already cached keeps it, so callers must not rely on either. */
+export function guardedMetadataRecord(
   store: IfcDataStore,
   expressId: number,
   view?: MetadataReadView,

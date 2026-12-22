@@ -53,15 +53,26 @@ export function cloneEffectiveMetadata(view: MutablePropertyView, editor: StoreE
     const existingProperties = new Set(view.getForEntity(target).map(set => set.name));
     const existingQuantities = new Set(view.getQuantitiesForEntity(target).map(set => set.name));
     for (const set of properties) {
-      if (existingProperties.has(set.name)) continue;
+      if (existingProperties.has(set.name)) {
+        carrySharedPropertyEdits(view, source, target, set);
+        continue;
+      }
       const mutation = view.createPropertySet(target, set.name, set.members.map(property => ({ name: property.name, value: property.value, type: property.type, unit: property.unit })));
       retainDeletedMembers(view, mutation, changes);
+      if (view.isPropertySetDeleted(source, set.name)) retainDeletedSet(view, mutation);
       // The constructor preserves empty/null members; typed values also retain
       // their native declared data type through the normal mutation writer.
       for (const property of set.members) if (property.dataType !== undefined && !deletedProperties.has(propertyKey(source, set.name, property.name))) {
         view.setProperty(target, set.name, property.name, property.value, property.type, property.unit, false, property.dataType);
       }
       existingProperties.add(set.name);
+    }
+    // The source hides a saved set that the copy was not linked to. Once a host
+    // reads the copy through its source, only this mask keeps the set away.
+    for (const { kind, setName } of changes) {
+      if (setName === undefined) continue;
+      if (kind === 'pset-deleted' && !existingProperties.has(setName)) retainDeletedSet(view, view.deletePropertySet(target, setName));
+      if (kind === 'qset-deleted' && !existingQuantities.has(setName)) retainDeletedSet(view, view.deleteQuantitySet(target, setName));
     }
     for (const change of changes) {
       if (!change.deleted || change.setName === undefined) continue;
@@ -72,6 +83,7 @@ export function cloneEffectiveMetadata(view: MutablePropertyView, editor: StoreE
       if (existingQuantities.has(set.name)) continue;
       const mutation = view.createQuantitySet(target, set.name, set.members.map(quantity => ({ name: quantity.name, value: quantity.value, quantityType: quantity.type, unit: quantity.unit })));
       retainDeletedMembers(view, mutation, changes);
+      if (view.isQuantitySetDeleted(source, set.name)) retainDeletedSet(view, mutation);
       existingQuantities.add(set.name);
     }
   }
@@ -91,6 +103,28 @@ function namedMembers<S extends { name: string }, M extends { name: string }>(
     groups.set(set.name, group);
   }
   return [...groups.values()];
+}
+
+/** Whether both elements read a set of this name from the same saved record, by
+ * its GlobalId. A set that a builder wrote for the target has its own. */
+function readsSameSet(name: string, source: readonly { name: string; globalId?: string }[], target: readonly { name: string; globalId?: string }[]): boolean {
+  const saved = new Set(source.filter(set => set.name === name).map(set => set.globalId ?? ''));
+  return target.some(set => set.name === name && saved.has(set.globalId ?? ''));
+}
+
+/** The target already reads the source's saved set, without the session's edits.
+ * Give it the same edits over that set: the shared record stays untouched, and
+ * export writes the target its own set, with every unedited member as saved. */
+function carrySharedPropertyEdits(view: MutablePropertyView, source: number, target: number, set: { name: string; members: Parameters<MutablePropertyView['createPropertySet']>[2] }): void {
+  const edits = view.getPropertyMutationsForSet(source, set.name);
+  if (!edits.length || view.getPropertyMutationsForSet(target, set.name).length > 0
+    || !readsSameSet(set.name, view.getForEntity(source), view.getForEntity(target))) return;
+  const mutation = view.createPropertySet(target, set.name, set.members);
+  const after = mutation.setOverlay?.after;
+  if (after?.kind !== 'property') throw new Error('Property set creation must journal its set overlay');
+  after.created = null;
+  after.entries = edits.map(([name, edit]) => [propertyKey(target, set.name, name), { ...edit }]);
+  view.restoreSetOverlay(after);
 }
 
 /** A whole-set snapshot journals deleted members too, so Undo/Redo and export

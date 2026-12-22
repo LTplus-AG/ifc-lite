@@ -15,7 +15,7 @@ import 'fake-indexeddb/auto';
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import { act } from 'react';
-import type { SiteContextFeature, SiteContextLayer } from '@ifc-lite/site-context';
+import type { ContextSnapshot, SiteContextFeature, SiteContextLayer } from '@ifc-lite/site-context';
 import { federationRegistry } from '@ifc-lite/renderer/core';
 import { cleanup, click, render } from '@/test/render';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
@@ -29,6 +29,7 @@ import { applyInitialHiddenState } from '@/hooks/ingest/initialHiddenState';
 import { siteContextViewerModel, siteContextModelName } from './site-context-model';
 import { isAllowedSwisstopoUrl } from '@ifc-lite/site-context';
 import { buildingsReadBudget } from './site-context-job';
+import { hiddenContextBuildingCount, hideContextBuilding, restoreContextBuildings } from './building-visibility';
 import { createSiteContextResponseCache, tilesCacheView } from './response-cache';
 
 const initial = useViewerStore.getState();
@@ -241,6 +242,40 @@ test('worldwide buildings: the card shows no record id as a name and claims no S
   assert.doesNotMatch(host.textContent ?? '', /e1c66433|LN02/);
   act(() => { useViewerStore.getState().registerSiteContextModel('buildings', { ...info, legacySwiss: true }); });
   assert.match(host.textContent ?? '', /LN02/, 'the Swiss context still says so');
+});
+
+test('hiding one part of a split context building hides the whole building and counts it once', (t) => {
+  const base = buildingsLayer(null);
+  const [whole, partA] = base.features;
+  const source = { sourceId: 'overture', ifcType: 'IfcBuildingElementProxy' };
+  const features = [
+    { ...whole, ...source, sourceObjectId: 'tower' },
+    { ...partA, ...source, sourceObjectId: 'a', parentSourceObjectIds: ['tower'] },
+    { ...partA, ...source, id: 'b', sourceObjectId: 'b', parentSourceObjectIds: ['tower'] },
+    { ...partA, ...source, id: 'neighbour', sourceObjectId: 'neighbour' },
+  ];
+  const layer = { ...base, features } as unknown as ContextSnapshot['layers'][number];
+  const { dataStore } = siteContextViewerModel(DOC, layer, new ArrayBuffer(0), 0, {}, { layers: [layer] } as unknown as ContextSnapshot);
+  const maxExpressId = Math.max(...dataStore.entities.expressId);
+  const buildings = {
+    ...fixtureModel('context-parts', { idOffset: federationRegistry.registerModel('context-parts', maxExpressId) }),
+    ifcDataStore: dataStore, maxExpressId,
+  };
+  t.after(() => federationRegistry.unregisterModel(buildings.id));
+  useViewerStore.setState(fixtureModels(buildings));
+  const state = useViewerStore.getState();
+  state.registerSiteContextModel(buildings.id, {
+    kind: 'buildings', attribution: layer.attribution, issues: layer.issues, complete: true, origin: DOC.origin,
+    worldwideAnchor: { modelId: 'project', declaration: 'placement', radius: 100, approximate: true },
+  });
+  const ids = (...local: number[]) => new Set(local.map(id => state.toGlobalId(buildings.id, id)));
+  applyInitialHiddenState(buildings.id, [3]);
+
+  hideContextBuilding(buildings.id, 2);
+  assert.deepEqual(useViewerStore.getState().hiddenEntities, ids(3, 1, 2), 'the neighbour stays');
+  assert.equal(hiddenContextBuildingCount(useViewerStore.getState(), buildings.id), 1, 'one building, not its parts');
+  restoreContextBuildings(buildings.id);
+  assert.deepEqual(useViewerStore.getState().hiddenEntities, ids(3), 'what was hidden before stays hidden');
 });
 
 test('swissBUILDINGS3D\'s host is allowed, look-alikes and other hosts are not', () => {

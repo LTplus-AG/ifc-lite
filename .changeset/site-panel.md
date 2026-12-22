@@ -6,4 +6,4 @@ Location, placement, site layers, base map and environment are now together in o
 
 A model that names no height reference can have a matching one declared from the site layers. Heights are not converted, and a reference the file already names is never replaced.
 
-Buildings loaded as surroundings can be hidden one at a time and brought back together.
+Buildings loaded as surroundings can be hidden one at a time, each with all its parts, and brought back together.

@@ -2,16 +2,20 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { RelationshipType } from '@ifc-lite/data';
+import { resolvePresentationIds } from '@/lib/presentation/resolvePresentationIds';
 import { useViewerStore } from '@/store';
 import { toGlobalIdFromModels } from '@/store/globalId';
+import { collectAggregatedDescendants } from '@/utils/aggregation';
 
-const hiddenBuildings = new Map<string, Set<number>>();
+/** Per context model: each object hidden here, with the building it belongs to. */
+const hiddenBuildings = new Map<string, Map<number, number>>();
 type State = ReturnType<typeof useViewerStore.getState>;
 
 export function hiddenContextBuildingCount(state: State, modelId: string): number {
   if (!state.siteContextModels.has(modelId)) return 0;
   const owned = hiddenBuildings.get(modelId);
-  return owned ? [...owned].filter(id => state.hiddenEntities.has(id)).length : 0;
+  return owned ? new Set([...owned].filter(([id]) => state.hiddenEntities.has(id)).map(([, building]) => building)).size : 0;
 }
 
 const CONTEXT_BUILDING_TYPES = new Set(['IfcBuilding', 'IfcBuildingElementProxy']);
@@ -24,15 +28,34 @@ export function canHideContextBuilding(state: State, modelId: string, expressId:
     && typeName !== undefined && CONTEXT_BUILDING_TYPES.has(typeName);
 }
 
+/** Map data can split one building into many parts: the building a part belongs to, or the object itself. */
+function buildingOf(state: State, modelId: string, expressId: number): number {
+  const store = state.models.get(modelId)?.ifcDataStore;
+  let building = expressId;
+  for (const seen = new Set([building]); ;) {
+    const parent = store?.relationships.getRelated(building, RelationshipType.Aggregates, 'inverse')
+      .find(id => !seen.has(id) && CONTEXT_BUILDING_TYPES.has(store.entities.getTypeName(id)));
+    if (parent === undefined) return building;
+    seen.add(parent);
+    building = parent;
+  }
+}
+
+/** Hides the whole building, whichever part of it was picked. */
 export function hideContextBuilding(modelId: string, expressId: number): void {
   const state = useViewerStore.getState();
   if (!canHideContextBuilding(state, modelId, expressId)) return;
   const dataStore = state.models.get(modelId)?.ifcDataStore;
-  const globalId = toGlobalIdFromModels(state.models, modelId, expressId);
+  const building = buildingOf(state, modelId, expressId);
+  const parts = [building, ...collectAggregatedDescendants(dataStore?.relationships, building)]
+    .map(id => toGlobalIdFromModels(state.models, modelId, id));
+  // What is hidden already belongs to someone else, so restoring must not show it.
+  const ids = resolvePresentationIds(state.cameraCallbacks?.resolveHighlightIds, parts)
+    .filter(id => !state.hiddenEntities.has(id));
 
   let owned = hiddenBuildings.get(modelId);
   if (!owned) {
-    const hidden = new Set<number>();
+    const hidden = new Map<number, number>();
     hiddenBuildings.set(modelId, hidden);
     owned = hidden;
     const unsubscribe = useViewerStore.subscribe((next, previous) => {
@@ -41,7 +64,7 @@ export function hideContextBuilding(modelId: string, expressId: number): void {
         hidden.clear();
       } else if (next.hiddenEntities !== previous.hiddenEntities) {
         // A normal Show or Reset relinquishes ownership of these hidden ids.
-        for (const id of hidden) {
+        for (const id of hidden.keys()) {
           if (!next.hiddenEntities.has(id)) hidden.delete(id);
         }
       }
@@ -51,12 +74,12 @@ export function hideContextBuilding(modelId: string, expressId: number): void {
       }
     });
   }
-  owned.add(globalId);
-  state.hideEntity(globalId);
+  for (const id of ids) owned.set(id, building);
+  state.hideEntities(ids);
   state.clearEntitySelection();
 }
 
 export function restoreContextBuildings(modelId: string): void {
   const owned = hiddenBuildings.get(modelId);
-  if (owned?.size) useViewerStore.getState().showEntities([...owned]);
+  if (owned?.size) useViewerStore.getState().showEntities([...owned.keys()]);
 }

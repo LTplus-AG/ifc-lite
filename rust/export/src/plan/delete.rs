@@ -28,6 +28,9 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use super::index::{AttrRefs, FileIndex};
 use super::removal::RemovalReason;
 
+mod unhost;
+use unhost::feature_slot;
+
 pub(crate) struct DeleteResult {
     /// Every id dropped from the output: the requested deletions, cascaded
     /// relationships whose mandatory member set went empty, relationships
@@ -38,8 +41,8 @@ pub(crate) struct DeleteResult {
     /// index) -> the ids removed from that list. Rendered by the caller,
     /// together with whatever else the plan changes in the same list.
     pub(crate) stripped: HashMap<(u32, usize), HashSet<u32>>,
-    /// The openings and projections in `removed` with no element they
-    /// belong to left ([`hosted_feature`]).
+    /// The features in `removed` with no element they belong to left
+    /// ([`Cascade::unhost`]).
     pub(crate) unhosted: HashSet<u32>,
     /// Why each id in `removed` went: the first reason it was removed for.
     pub(crate) reasons: HashMap<u32, RemovalReason>,
@@ -92,41 +95,10 @@ pub(crate) fn is_layer_items(entity_type: &str, attr_name: &str) -> bool {
 /// whose last occurrence is deleted stays declared. The project is named too,
 /// for a schema the registry does not know. This is only the unreferenced
 /// rule: an object that names a removed record through a single-valued
-/// attribute still goes (step 1 of [`resolve_deletes`]), and openings and
-/// projections go with their host ([`hosted_feature`]).
+/// attribute still goes (step 1 of [`resolve_deletes`]), and a feature goes
+/// with its host ([`Cascade::unhost`]).
 fn prunable(file_schema: &str, entity_type: &str) -> bool {
     entity_type != "IFCPROJECT" && !ifc_lite_core::is_subtype_of_for_schema(file_schema, entity_type, "IFCOBJECTDEFINITION")
-}
-
-/// The opening or projection a removed `IfcRelVoidsElement` /
-/// `IfcRelProjectsElement` attached, once no relationship of that kind
-/// naming it survives. IFC requires each to belong to exactly one element
-/// (the mandatory `VoidsElements` / `ProjectsElements` inverse), so it goes
-/// with its host, or with the relationship itself, whatever else still names
-/// it. A second host that survives (a file breaking the one-host rule) keeps
-/// it, and so does an Add that names it. A patch on it does not: the patch
-/// is refused, as a patch on anything the plan deletes is. Every removed
-/// relationship asks, so the last one to go decides, in any order. `None`
-/// too while the feature's referrers are not collected yet:
-/// the relationship itself always names it. `rel_attrs` are the
-/// relationship's parsed attributes.
-fn hosted_feature(index: &FileIndex, file_schema: &str, rel_type: &str, rel_attrs: &[AttrRefs], removed: &HashSet<u32>) -> Option<u32> {
-    let attr = match rel_type {
-        "IFCRELVOIDSELEMENT" => "RelatedOpeningElement",
-        "IFCRELPROJECTSELEMENT" => "RelatedFeatureElement",
-        _ => return None,
-    };
-    let idx = super::attrs::attribute_index(file_schema, rel_type, attr)?;
-    let feature = rel_attrs.get(idx)?.scalar.filter(|&id| index.contains(id))?;
-    let rels = super::props_lookup::sharing_referrers(index, file_schema, feature, &[attr]);
-    if rels.is_empty() {
-        // Not collected yet. `prunable` never counts a feature, but once it
-        // goes the records it names need counts: asking for its own now
-        // collects them in the same pass as its referrers.
-        index.referrer_count(feature);
-        return None;
-    }
-    rels.iter().all(|r| removed.contains(r)).then_some(feature)
 }
 
 /// One list attribute of a surviving record as the cascade strips it.
@@ -143,6 +115,9 @@ struct ListStrip {
     stripped: HashSet<u32>,
     /// Whether emptying it takes the record out ([`is_mandatory_members_attr`]).
     mandatory: bool,
+    /// The attribute's name when its members are features the record ties to
+    /// a host ([`feature_slot`]).
+    features: Option<&'static str>,
 }
 
 /// The cascade's working state. See [`resolve_deletes`].
@@ -151,6 +126,10 @@ struct Cascade<'i> {
     file_schema: &'i str,
     removed: HashSet<u32>,
     reasons: HashMap<u32, RemovalReason>,
+    /// See [`DeleteResult::unhosted`].
+    unhosted: HashSet<u32>,
+    /// See [`resolve_deletes`].
+    feature_keepers: &'i HashSet<u32>,
     worklist: VecDeque<u32>,
     /// Per (referrer, attr index): the list as stripped so far. Filled for
     /// every top-level list of a referrer the first time a strip reaches
@@ -207,6 +186,7 @@ impl Cascade<'_> {
 /// stripped, so the ids that also appear there are kept apart.
 fn list_strips(index: &FileIndex, file_schema: &str, referrer: u32) -> Vec<(usize, ListStrip)> {
     let entity_type = index.type_of(referrer).unwrap_or_default();
+    let named = feature_slot(file_schema, &entity_type);
     let mut strips = Vec::new();
     for (idx, slot) in index.attrs(referrer).unwrap_or_default().into_iter().enumerate() {
         let Some(entries) = slot.list else { continue };
@@ -217,19 +197,21 @@ fn list_strips(index: &FileIndex, file_schema: &str, referrer: u32) -> Vec<(usiz
         let remaining = occurrences.values().sum();
         let nested = slot.nested.into_iter().collect();
         let mandatory = is_mandatory_members_attr(file_schema, &entity_type, idx);
-        strips.push((idx, ListStrip { occurrences, remaining, nested, stripped: HashSet::new(), mandatory }));
+        let features = named.filter(|&(i, _)| i == idx).map(|(_, attr)| attr);
+        strips.push((idx, ListStrip { occurrences, remaining, nested, stripped: HashSet::new(), mandatory, features }));
     }
     strips
 }
 
-/// `feature_keepers` are the records an Add names: an opening or projection
-/// among them stays when its host goes, since the Add needs it. Nothing else
-/// keeps a hostless feature, not even a patch on it (see [`hosted_feature`]).
+/// `feature_keepers` are the records an Add names: a feature among them
+/// stays when its host goes, since the Add needs it. Nothing else keeps a
+/// hostless feature, not even a patch on it (see [`Cascade::unhost`]).
 ///
 /// `resolve_deletes` also takes member removals that have nothing to do
 /// with a whole-object delete: a patch's copy-on-write detaching itself from
 /// a relationship it no longer wants. `extra_detach` is `(referrer, attr
-/// index, member to strip)`, one entry per such detach.
+/// index, member to strip)`, one entry per such detach. A feature detached
+/// from a relationship that survives loses its host like any other.
 ///
 /// Both sources write into the same per-`(referrer, attr index)` accumulator
 /// before any text is rendered, so a relationship that a delete's cascade
@@ -251,6 +233,8 @@ pub(crate) fn resolve_deletes(
         file_schema,
         removed: requested.clone(),
         reasons: requested.iter().map(|&id| (id, RemovalReason::Requested)).collect(),
+        unhosted: HashSet::new(),
+        feature_keepers,
         // In id order: the walk, and so which reason is found first, is the
         // same on every run.
         worklist: {
@@ -273,7 +257,6 @@ pub(crate) fn resolve_deletes(
     let mut orphaned: HashSet<u32> = HashSet::new();
     // [`prunable`] walks the schema's supertype chain; asked once per type.
     let mut prunable_by_type: HashMap<String, bool> = HashMap::new();
-    let mut unhosted: HashSet<u32> = HashSet::new();
 
     // Seed the explicit detaches before any whole-object deletion is
     // processed, so every strip the worklist loop below performs already
@@ -281,8 +264,10 @@ pub(crate) fn resolve_deletes(
     // only looks empty from one source's point of view. A detach strips
     // through a nested use (the writer drops the top-level entry).
     for &(referrer, idx, member) in extra_detach {
-        if !cascade.removed.contains(&referrer) {
-            cascade.strip(referrer, idx, member, true);
+        if !cascade.removed.contains(&referrer) && cascade.strip(referrer, idx, member, true) {
+            if let Some(attr) = cascade.lists.get(&(referrer, idx)).and_then(|list| list.features) {
+                cascade.unhost((idx, attr), member);
+            }
         }
     }
 
@@ -301,11 +286,10 @@ pub(crate) fn resolve_deletes(
 
         let dead_type = index.type_of(dead).unwrap_or_default();
         let dead_attrs = index.attrs(dead).unwrap_or_default();
-        // Recorded even when the feature already went another way, so which
-        // removal the worklist reaches first does not change the answer.
-        if let Some(feature) = hosted_feature(index, file_schema, &dead_type, &dead_attrs, &cascade.removed).filter(|id| !feature_keepers.contains(id)) {
-            unhosted.insert(feature);
-            cascade.mark_removed(feature, RemovalReason::Unhosted);
+        if let Some(slot) = feature_slot(file_schema, &dead_type) {
+            for feature in dead_attrs.get(slot.0).into_iter().flat_map(AttrRefs::refs) {
+                cascade.unhost(slot, feature);
+            }
         }
 
         // 2. `dead` no longer refers to anything; a target whose last
@@ -347,7 +331,7 @@ pub(crate) fn resolve_deletes(
         }
     }
 
-    let Cascade { removed, reasons, lists, .. } = cascade;
+    let Cascade { removed, reasons, unhosted, lists, .. } = cascade;
     let stripped = lists
         .into_iter()
         .filter(|((referrer, _), list)| !removed.contains(referrer) && !list.stripped.is_empty())

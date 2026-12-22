@@ -36,9 +36,11 @@ async function openIfcx(models: Map<string, FederatedModel>): Promise<HTMLElemen
   return container;
 }
 
-function addModel(container: HTMLElement, file: File) {
-  const input = container.querySelector<HTMLInputElement>('#file-input-add');
-  assert.ok(input, 'the hidden Add model input is mounted');
+const addModel = (container: HTMLElement, file: File) => choose(container, 'file-input-add', file);
+
+function choose(container: HTMLElement, id: string, file: File) {
+  const input = container.querySelector<HTMLInputElement>(`#${id}`);
+  assert.ok(input, 'the hidden file input is mounted');
   Object.defineProperty(input, 'files', { configurable: true, value: [file] });
   act(() => { input.dispatchEvent(new window.Event('change', { bubbles: true })); });
 }
@@ -63,7 +65,15 @@ it('refuses a layer that needs its base file, and keeps every model', async () =
   addModel(container, sample('param-slice-lever-length.ifcx'));
   await waitFor(() => Boolean(state().error) || names().length !== 2 || !names().includes('house.ifc'), 'the load has ended');
   assert.deepEqual(names(), ['house.ifc', 'param-slice.ifcx']);
-  assert.match(state().error ?? '', /is an overlay file with no geometry\. Please load it together with a base IFCX file/);
+  assert.match(state().error ?? '', /needs its base file\. Use Open with the base IFCX file, which closes the models that are open now, then Add model with this file\./);
+
+  // The way out it names.
+  choose(container, 'file-input-open', sample('param-slice.ifcx'));
+  await waitFor(() => names().join() === 'param-slice.ifcx' && !state().loading, 'the base file is open alone');
+  addModel(container, sample('param-slice-lever-length.ifcx'));
+  await waitFor(() => state().layerStack.length === 2 && !state().loading, 'the overlay is the second layer');
+  assert.equal(state().error, null);
+  assert.deepEqual(state().layerStack.at(-1)!.file.data, JSON.parse(await sample('param-slice-lever-length.ifcx').text()).data, 'on top of its base');
 });
 
 it('still lays the file on an IFCX model that is open alone', async () => {

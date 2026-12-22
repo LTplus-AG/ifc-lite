@@ -12,11 +12,12 @@
  */
 
 import { EntityExtractor, extractProjectUnits, SI_PREFIX_MULTIPLIERS, type IfcDataStore } from '@ifc-lite/parser';
+import { stepContentKey } from './merged-content-key.js';
 
 export interface DeclaredUnit {
   /** In SI, or NaN when the name is all there is to compare. */
   scale: number;
-  /** Uppercased; empty when the record has none. */
+  /** Uppercased; empty when the record has none. A derived unit without a readable scale goes by its content key. */
   name: string;
 }
 
@@ -69,6 +70,11 @@ export function readDeclaredUnits({ source, entityIndex }: IfcDataStore): Declar
     const ref = typeof id === 'number' ? entityIndex.byId.get(id) : undefined;
     return ref ? extractor.extractEntity(ref) : null;
   };
+  const text = (id: number): string | undefined => {
+    // @raw-entity-enumeration-ok the same snapshot's records
+    const ref = entityIndex.byId.get(id);
+    return ref && source.decodeUtf8(ref.byteOffset, ref.byteOffset + ref.byteLength);
+  };
   // @raw-entity-enumeration-ok the same snapshot's own project
   const project = read(entityIndex.byType.get('IFCPROJECT')?.[0]);
   const members = read(project?.attributes[8])?.attributes[0];
@@ -94,7 +100,8 @@ export function readDeclaredUnits({ source, entityIndex }: IfcDataStore): Declar
         break;
       case 'IFCDERIVEDUNIT':
         // The table's entry is the first of this type, and so is the one kept here.
-        [scale, name] = [usable(parsed.resolvedForUnitType(unitType)?.siScale), ''];
+        scale = usable(parsed.resolvedForUnitType(unitType)?.siScale);
+        name = Number.isNaN(scale) ? stepContentKey(text(member) ?? '', text) ?? '' : '';
         break;
       case 'IFCCONVERSIONBASEDUNITWITHOFFSET':
       case 'IFCCONTEXTDEPENDENTUNIT':

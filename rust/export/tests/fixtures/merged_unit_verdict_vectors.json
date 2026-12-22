@@ -217,6 +217,38 @@
    "dropped": ["VOLUMETRICFLOWRATEUNIT"]
   },
   {
+   "name": "same_derived_unit_without_a_scale",
+   "why": "A factor without a scale leaves the derived unit without one. The same factors, in any order and under other ids, are the same unit.",
+   "first": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCDERIVEDUNIT((#5,#6),.VOLUMETRICFLOWRATEUNIT.,$);", "#5=IFCDERIVEDUNITELEMENT(#3,1);", "#6=IFCDERIVEDUNITELEMENT(#7,-1);", "#7=IFCCONTEXTDEPENDENTUNIT(#8,.USERDEFINED.,'PERSON');", "#8=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);"], "assigned": ["#1", "#2", "#3", "#4"]},
+   "later": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCDERIVEDUNIT((#11,#9),.VOLUMETRICFLOWRATEUNIT.,$);", "#9=IFCDERIVEDUNITELEMENT(#3,1);", "#11=IFCDERIVEDUNITELEMENT(#12,-1);", "#12=IFCCONTEXTDEPENDENTUNIT(#13,.USERDEFINED.,'PERSON');", "#13=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);"], "assigned": ["#1", "#2", "#3", "#4"]},
+   "apart": [],
+   "dropped": []
+  },
+  {
+   "name": "other_derived_unit_without_a_scale",
+   "why": "The factor that cannot be read is the one that differs.",
+   "first": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCDERIVEDUNIT((#5,#6),.VOLUMETRICFLOWRATEUNIT.,$);", "#5=IFCDERIVEDUNITELEMENT(#3,1);", "#6=IFCDERIVEDUNITELEMENT(#7,-1);", "#7=IFCCONTEXTDEPENDENTUNIT(#8,.USERDEFINED.,'PERSON');", "#8=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);"], "assigned": ["#1", "#2", "#3", "#4"]},
+   "later": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCDERIVEDUNIT((#5,#6),.VOLUMETRICFLOWRATEUNIT.,$);", "#5=IFCDERIVEDUNITELEMENT(#3,1);", "#6=IFCDERIVEDUNITELEMENT(#7,-1);", "#7=IFCCONTEXTDEPENDENTUNIT(#8,.USERDEFINED.,'BED');", "#8=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);"], "assigned": ["#1", "#2", "#3", "#4"]},
+   "apart": [],
+   "dropped": ["VOLUMETRICFLOWRATEUNIT"]
+  },
+  {
+   "name": "derived_unit_with_and_without_a_scale",
+   "why": "The readable factors alone are not the unit.",
+   "first": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCDERIVEDUNIT((#5,#6),.VOLUMETRICFLOWRATEUNIT.,$);", "#5=IFCDERIVEDUNITELEMENT(#3,1);", "#6=IFCDERIVEDUNITELEMENT(#7,-1);", "#7=IFCCONTEXTDEPENDENTUNIT(#8,.USERDEFINED.,'PERSON');", "#8=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);"], "assigned": ["#1", "#2", "#3", "#4"]},
+   "later": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCDERIVEDUNIT((#5),.VOLUMETRICFLOWRATEUNIT.,$);", "#5=IFCDERIVEDUNITELEMENT(#3,1);"], "assigned": ["#1", "#2", "#3", "#4"]},
+   "apart": [],
+   "dropped": ["VOLUMETRICFLOWRATEUNIT"]
+  },
+  {
+   "name": "same_derived_unit_with_no_readable_factor",
+   "why": "As above, with no factor to read.",
+   "first": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCDERIVEDUNIT((#5),.INTEGERCOUNTRATEUNIT.,$);", "#5=IFCDERIVEDUNITELEMENT(#6,1);", "#6=IFCCONTEXTDEPENDENTUNIT(#7,.USERDEFINED.,'VEHICLE');", "#7=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);"], "assigned": ["#1", "#2", "#3", "#4"]},
+   "later": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCDERIVEDUNIT((#5),.INTEGERCOUNTRATEUNIT.,$);", "#5=IFCDERIVEDUNITELEMENT(#6,1);", "#6=IFCCONTEXTDEPENDENTUNIT(#7,.USERDEFINED.,'VEHICLE');", "#7=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);"], "assigned": ["#1", "#2", "#3", "#4"]},
+   "apart": [],
+   "dropped": []
+  },
+  {
    "name": "francs_and_euros",
    "why": "A currency has a name and no scale.",
    "first": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCMONETARYUNIT('CHF');"], "assigned": ["#1", "#2", "#3", "#4"]},

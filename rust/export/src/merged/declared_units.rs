@@ -6,16 +6,19 @@
 //! `IfcContextDependentUnit` as undeclared, and does not say which unit it could
 //! not resolve.
 
-use std::collections::BTreeMap;
+use std::{borrow::Cow, cell::RefCell, collections::BTreeMap};
 
 use ifc_lite_core::{resolve_unit_by_ref, slot, DecodedEntity, EntityDecoder};
+
+use super::guid::content_key::{content_key_normalized, MemberLookup};
 
 const CURRENCY: &str = "MONETARYUNIT";
 
 pub(super) struct DeclaredUnit {
     /// In SI, or NaN when the name is all there is to compare.
     pub(super) scale: f64,
-    /// Uppercased; empty when the record has none.
+    /// Uppercased; empty when the record has none. A derived unit without a
+    /// readable scale goes by its content key.
     pub(super) name: String,
 }
 
@@ -37,10 +40,15 @@ impl DeclaredUnits {
         let mut declared = BTreeMap::new();
         for id in assigned_units(&mut decoder).unwrap_or_default() {
             let Ok(unit) = decoder.decode_by_id(id) else { continue };
-            let Some((unit_type, name, has_scale)) = identify(&unit) else { continue };
+            let Some((unit_type, mut name, has_scale)) = identify(&unit) else { continue };
+            let derived = unit.ifc_type.as_str() == "IFCDERIVEDUNIT";
             let resolved = if has_scale { resolve_unit_by_ref(&mut decoder, id) } else { None };
+            let resolved = resolved.filter(|_| !derived || elements_resolve(&mut decoder, &unit));
             let scale = resolved.map_or(f64::NAN, |(_, unit, _)| unit.si_scale);
             let scale = if scale.is_finite() && scale > 0.0 { scale } else { f64::NAN };
+            if derived && scale.is_nan() {
+                name = content_key(&mut decoder, id).unwrap_or_default();
+            }
             declared.entry(unit_type).or_insert(DeclaredUnit { scale, name });
         }
         Self(declared)
@@ -55,6 +63,27 @@ fn assigned_units(decoder: &mut EntityDecoder) -> Option<Vec<u32>> {
         return None;
     }
     Some(assignment.attr(slot::IfcUnitAssignment::UNITS)?.as_list()?.iter().filter_map(|unit| unit.as_entity_ref()).collect())
+}
+
+/// Whether every factor of a derived unit resolves. Core leaves out the ones
+/// that do not, and the product of the rest is not this unit's scale.
+fn elements_resolve(decoder: &mut EntityDecoder, derived: &DecodedEntity) -> bool {
+    let Some(elements) = derived.attr(slot::IfcDerivedUnit::ELEMENTS).and_then(|e| e.as_list()) else { return false };
+    elements.iter().all(|element| {
+        let element = element.as_entity_ref().and_then(|id| decoder.decode_by_id(id).ok());
+        let unit = element.and_then(|element| element.ref_at(slot::IfcDerivedUnitElement::UNIT));
+        unit.is_some_and(|unit| resolve_unit_by_ref(decoder, unit).is_some())
+    })
+}
+
+/// The key the merge compares unit records by, from the source bytes.
+fn content_key(decoder: &mut EntityDecoder, id: u32) -> Option<String> {
+    let record = decoder.get_raw_bytes(id)?;
+    let decoder = RefCell::new(decoder);
+    content_key_normalized(record, &|member| {
+        let bytes = decoder.borrow_mut().get_raw_bytes(member);
+        bytes.map_or(MemberLookup::Missing, |bytes| MemberLookup::Found(Cow::Borrowed(bytes)))
+    })
 }
 
 /// A unit's type and name, and whether its record can give a scale.

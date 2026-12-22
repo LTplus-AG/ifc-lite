@@ -4,6 +4,7 @@
 
 import { useEffect, useState, type ReactNode } from 'react';
 import { Check, Download } from 'lucide-react';
+import { PlainButton } from '@/components/ui/plain-button';
 import { useTranslation } from '@/i18n';
 import { cn } from '@/lib/utils';
 import { playgroundFiles, formatBytes as formatFileBytes } from './playground-files';
@@ -39,7 +40,7 @@ export function InlineDownload({
 
   return (
     <div className="border-t border-stage-light/5 px-3 py-2">
-      <button aria-label={justSaved ? t('mcp.playgroundChat.savedLabel') : download.label}
+      <PlainButton aria-label={justSaved ? t('mcp.playgroundChat.savedLabel') : download.label}
         onClick={() => {
           playgroundFiles.download(download.fileId);
           setSavedAt(Date.now());
@@ -73,7 +74,7 @@ export function InlineDownload({
             </span>
           </span>
         </span>
-      </button>
+      </PlainButton>
     </div>
   );
 }

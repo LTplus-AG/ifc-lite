@@ -353,25 +353,31 @@ fn a_georeferenced_item_is_reported_once_across_frames_14192() {
     }
 }
 
-/// The wall's boolean loses one cutter, then the next cutter cannot be read, so
-/// the item ends in an error. Every strategy meets the same error: one report,
-/// whether the item is reached directly or through a map.
+/// The wall's boolean loses one cutter, then the next cutter cannot be read.
+/// Either that ends the item in an error, or the cutter is dropped and the host
+/// kept (#14115), which is one more loss. Every strategy meets the same cutters,
+/// so each loss is reported once, whether the item is reached directly or through
+/// a map.
 #[test]
 fn an_item_that_fails_after_a_lost_cutter_is_reported_once_14192() {
     let records = format!("#35=IFCBOOLEANRESULT(.DIFFERENCE.,#14,#31);\n#36=IFCEXTRUDEDAREASOLID($,#5,#16,1.0);\n{MAPPED}");
     let broken = one_wall().replace("(.DIFFERENCE.,#31,#33)", "(.DIFFERENCE.,#35,#36)");
     let source = with_records(&broken, &records);
+    let meshes_wall = |result: &ProcessingResult| result.meshes.iter().any(|m| m.express_id == 10);
+    let alone = process_geometry(&source.replace("(#14,#30)", "(#30)"));
+    let host_kept = meshes_wall(&alone);
+    let losses = if host_kept { 2 } else { 1 };
     for item in ["#30", "#61"] {
         for siblings in ["", "#14,"] {
             let source = source.replace("(#14,#30)", &format!("({siblings}{item})"));
             for result in every_entry_point(&source) {
                 assert_eq!(
-                    result.meshes.iter().any(|m| m.express_id == 10),
-                    !siblings.is_empty(),
-                    "{siblings}{item}: the failed item meshes nothing"
+                    meshes_wall(&result),
+                    host_kept || !siblings.is_empty(),
+                    "{siblings}{item}: every entry point keeps or drops the item alike"
                 );
-                assert_eq!(unsupported_operand_count(&result), 1, "{siblings}{item}");
-                assert_eq!(result.stats.total_csg_failures, 1, "{siblings}{item}");
+                assert_eq!(unsupported_operand_count(&result), losses, "{siblings}{item}");
+                assert_eq!(result.stats.total_csg_failures, losses, "{siblings}{item}");
             }
         }
     }

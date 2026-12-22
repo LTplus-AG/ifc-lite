@@ -7,7 +7,7 @@
 //! doing so would enclose another area, so here it is refused.
 
 use super::bspline_budget::{curve_visits, note_curve_capped};
-use super::curves::{parse_bspline_curve, sample_whole, BSplineCurve};
+use super::curves::{parse_bspline_curve, parse_curve_knots, sample_whole, BSplineCurve};
 use crate::math::tol;
 use crate::{Error, Point3, Result, TessellationQuality};
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder};
@@ -33,10 +33,16 @@ pub(crate) fn sample_bspline_profile_curve(
     parse_bspline_curve(curve, decoder)
         .ok()
         .flatten()
-        .filter(has_consistent_knots)
+        .filter(|parsed| has_consistent_knots(parsed) && has_positive_multiplicities(curve))
         .map(|parsed| sample_whole(&parsed, decoder, quality))
         .filter(|points| points.len() >= 2)
         .ok_or_else(|| Error::geometry(format!("B-spline curve #{} does not describe a profile segment", curve.id)))
+}
+
+/// Whether every authored knot counts at least once, the same rule: expanding
+/// the vector drops one that does not, so its absence shows nowhere else.
+fn has_positive_multiplicities(curve: &DecodedEntity) -> bool {
+    matches!(parse_curve_knots(curve), Ok(Some((multiplicities, _))) if multiplicities.iter().all(|&count| count > 0))
 }
 
 /// Whether the knots describe one connected curve over the control points,

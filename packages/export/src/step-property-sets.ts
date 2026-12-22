@@ -40,6 +40,8 @@ import type { ExportPass, SourceLineMutations, StepExportOptions } from './step-
 import { generateTypeQuantityCopy } from './step-type-owned-quantities.js';
 import type { ModificationKind } from './delta-modification-ledger.js';
 import { convertStepLine } from './schema-converter.js';
+import { isOmittedFromPassOutput } from './step-omission-predicates.js';
+import { splitRelationLines } from './step-relation-splits.js';
 
 
 /**
@@ -93,6 +95,10 @@ export function generatePropertyAndQuantitySetEntities(
   // An element this session created, such as a copied wall, is a new object: its sets get new GlobalIds (#9296).
   const keptGlobalIds = (host: number, replaces: SourceSetIds) =>
     options.freshEditedSetGlobalIds || pass.isOverlayCreated(host) ? undefined : keptSourceGlobalIds(pass, ctx, replaces, claimedGlobalIds);
+  // The relations a shared one is split into when an element left only some of its sets (#14583).
+  const splitLines = splitRelationLines(pass, options, ctx, freshGlobalId, isOmittedFromOutput ?? ((id) => isOmittedFromPassOutput(pass, id)));
+  pass.entities.push(...convertAppendedLines(pass, options, splitLines));
+  pass.newEntityCount += splitLines.length;
   for (const { entityId, psets, sourceMembers, sourceEnums, sourceUnits, replaces, sourceText } of pass.newPropertySets) {
     // Nothing may be emitted FOR an entity that gets no defining line —
     // see `willBeEmitted` (#1978, #2030, #2012).

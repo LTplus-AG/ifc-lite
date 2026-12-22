@@ -66,7 +66,7 @@ import { nominateDeliveredInPlaceEdits } from './in-place-nomination.js';
 import { decodeTypedPropertyRecord } from './schema-converter-typed-properties.js';
 import type { PropertySetContext } from './step-property-set-readers.js';
 import { retainSharedAtoms } from './step-shared-atom-retention.js';
-import { detachRelatedObjects } from './step-pset-copy-on-write.js';
+import { narrowSplitRelation } from './step-relation-splits.js';
 import type { ExportPass, SourceLineMutations, StepExportOptions } from './step-exporter.js';
 import { IFC_ENTITY_NAMES } from '@ifc-lite/data';
 
@@ -226,7 +226,7 @@ export function writeSourceEntityLines(
       let nextEntityText = mutated.text;
       // A shared IfcRelDefinesByProperties loses the elements that got their
       // own copy of its set this export; the rest keep the original (#5794).
-      const narrowed = detachRelatedObjects(pass, expressId, nextEntityText);
+      const narrowed = narrowSplitRelation(pass, expressId, nextEntityText);
       if (narrowed === null) continue;
       nextEntityText = narrowed;
 

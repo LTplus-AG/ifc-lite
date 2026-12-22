@@ -27,7 +27,7 @@
 import { deletePassesThroughMember, removedMemberIds, type MutablePropertyView } from '@ifc-lite/mutations';
 import { generateIfcGuid, type RandomSource } from '@ifc-lite/encoding';
 import type { ExportPass } from './step-export-types.js';
-import { filterHiddenRefsFromRelationshipLine } from './reference-collector.js';
+import { splitRelation, type DefinedRelation } from './step-relation-splits.js';
 import {
   type PropertySetContext,
   entityLineText,
@@ -83,9 +83,9 @@ export interface KeptSetGlobalIdOptions {
 
 /** What `settle` reads to tell whether anything else still names a set. */
 export interface RelationIndex {
-  /** Every effective IfcRelDefinesByProperties → its RelatedObjects. */
-  readonly relatedByRel: ReadonlyMap<number, readonly number[]>;
-  /** Element → the relations (and their set) that relate it. */
+  /** Every effective IfcRelDefinesByProperties → its related objects and sets. */
+  readonly relations: ReadonlyMap<number, DefinedRelation>;
+  /** Element → the relations (and each of their sets) that relate it. */
   readonly relDefinesByEntity: ReadonlyMap<number, ReadonlyArray<{ relId: number; psetId: number }>>;
 }
 
@@ -94,18 +94,18 @@ export interface RelationIndex {
  * relation's related element, or a type object's `HasPropertySets` entry.
  */
 export class SharedSetDetachments {
-  private readonly byRel = new Map<number, { setId: number; detached: Set<number> }>();
+  /** Relation → each set an element was taken off → those elements. */
+  private readonly byRel = new Map<number, Map<number, Set<number>>>();
   /** Type-owned set id → the type objects whose own copy replaces it. */
   private readonly typeOwned = new Map<number, Set<number>>();
 
   /** `entityId` gets its own copy of the set `relId` relates it to. */
   detach(relId: number, setId: number, entityId: number): void {
-    let entry = this.byRel.get(relId);
-    if (!entry) {
-      entry = { setId, detached: new Set() };
-      this.byRel.set(relId, entry);
-    }
-    entry.detached.add(entityId);
+    let bySet = this.byRel.get(relId);
+    if (!bySet) this.byRel.set(relId, bySet = new Map());
+    let detached = bySet.get(setId);
+    if (!detached) bySet.set(setId, detached = new Set());
+    detached.add(entityId);
   }
 
   /** Type object `typeId` drops `setId` from its `HasPropertySets`. */
@@ -120,8 +120,8 @@ export class SharedSetDetachments {
 
   /**
    * Decide, once every edit is collected, what each touched set becomes. A
-   * relation that still relates an element this export writes is narrowed at write time
-   * (`pass.detachedRelatedObjects`) and keeps its set and members; so does a
+   * relation that still relates an element this export writes is split at write time
+   * (`pass.relationSplits`) and keeps those sets and members; so does a
    * type-owned set another type object or a surviving relation still names.
    * Anything left with nobody is withheld with its member atoms, as before
    * #5794; `retainSharedAtoms` still rescues an atom another set names.
@@ -143,30 +143,24 @@ export class SharedSetDetachments {
       for (const memberId of memberIds) pass.skipPropertySetIds.add(memberId);
     };
     const candidates = new Set(this.typeOwned.keys());
-    const keptByRelation = new Set<number>();
-    const touchedSetByRel = new Map<number, number>();
-    for (const [relId, { setId, detached }] of this.byRel) {
-      touchedSetByRel.set(relId, setId);
-      candidates.add(setId);
-      const related = index.relatedByRel.get(relId) ?? [];
-      if (related.some((id) => !detached.has(id) && survives(id))) {
-        pass.detachedRelatedObjects.set(relId, detached);
-        keptByRelation.add(setId);
-        continue;
-      }
-      pass.skipRelationshipIds.add(relId);
+    for (const [relId, detached] of this.byRel) {
+      for (const setId of detached.keys()) candidates.add(setId);
+      const relation = index.relations.get(relId);
+      const split = relation ? splitRelation(relation, detached, survives) : null;
+      if (split) pass.relationSplits.set(relId, split);
+      else pass.skipRelationshipIds.add(relId);
     }
     if (candidates.size === 0) return;
 
     // A copied occurrence can have a separate relationship to the same set
     // (#9296). Withhold the definition only after checking every surviving
     // relationship and type owner, not just the relationship being detached.
-    const stillNamed = new Set(keptByRelation);
+    const stillNamed = new Set<number>();
     for (const [entityId, rels] of index.relDefinesByEntity) {
       if (!survives(entityId)) continue;
       for (const { relId, psetId } of rels) {
-        if (touchedSetByRel.has(relId) || !candidates.has(psetId)) continue;
-        if (!pass.skipRelationshipIds.has(relId)) stillNamed.add(psetId);
+        if (!candidates.has(psetId) || pass.skipRelationshipIds.has(relId)) continue;
+        if (!this.byRel.get(relId)?.get(psetId)?.has(entityId)) stillNamed.add(psetId);
       }
     }
     for (const [type, ids] of pass.effective.byType) {
@@ -385,15 +379,4 @@ export function retainReusedSourceMembers(pass: ExportPass): void {
       }
     }
   }
-}
-
-/**
- * Take the elements that got their own copy out of a shared relation's
- * `RelatedObjects`. `null` when nothing would remain, which `settle` rules out
- * for the effective relation; the caller withholds the line in that case.
- */
-export function detachRelatedObjects(pass: ExportPass, relId: number, line: string): string | null {
-  const detached = pass.detachedRelatedObjects.get(relId);
-  if (!detached) return line;
-  return filterHiddenRefsFromRelationshipLine(line, (id) => detached.has(id));
 }

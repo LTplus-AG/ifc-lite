@@ -32,6 +32,12 @@ test('panels keep their Close button in reach in German', async ({ page }) => {
     return Boolean(state && state.models.size > 0 && !state.loading);
   }, null, { timeout: 120_000 });
 
+  // An active lens adds Clear to the Lens header, the case that lost Close first.
+  await page.evaluate(() => {
+    const state = globalThis.__ifc_lite_viewer_store__.getState();
+    state.setActiveLens(state.savedLenses[0].id);
+  });
+
   for (const width of ['default', 'narrowest'] as const) {
     // The store keeps the width inside the limits the resize handle has.
     if (width === 'narrowest') await page.evaluate(() => globalThis.__ifc_lite_viewer_store__.getState().setSidebarWidthPct(0));
@@ -39,11 +45,18 @@ test('panels keep their Close button in reach in German', async ({ page }) => {
       await page.evaluate((panel) => globalThis.__ifc_lite_viewer_store__.getState().showWorkspacePanel(panel), id);
       const button = page.getByRole('button', { name: close, exact: true });
       await expect(button).toHaveCount(1);
-      await expect.poll(() => button.evaluate((el) => {
+      const inReach = () => button.evaluate((el) => {
         const box = el.getBoundingClientRect();
         const y = box.y + box.height / 2;
         return [box.left + 3, box.right - 3].every((x) => el.contains(document.elementFromPoint(x, y)));
-      }), { message: `${id} at its ${width} width shows Close` }).toBe(true);
+      });
+      await expect(async () => {
+        const message = `${id} at its ${width} width shows Close`;
+        expect(await inReach(), message).toBe(true);
+        // Other header buttons can arrive after Close and push it out.
+        await page.waitForTimeout(500);
+        expect(await inReach(), message).toBe(true);
+      }).toPass({ timeout: 10_000 });
       await button.click();
       await expect(button).toHaveCount(0);
     }

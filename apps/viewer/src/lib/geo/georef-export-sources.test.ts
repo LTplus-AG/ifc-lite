@@ -77,6 +77,11 @@ it('with two CRSs, a CRS edit goes to the one the conversion targets', async () 
   assert.match(text, /#70=IFCPROJECTEDCRS\('EPSG:21781',\$,\$,\$,\$,\$,#69\);/);
 });
 
+it('a position picked on a CRS-only millimetre model is right by the IFC definition too', async () => {
+  const source = model({ unit: 'mm', georef: "#69=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);\n#70=IFCPROJECTEDCRS('EPSG:2056',$,$,$,$,$,#69);" });
+  await check(source, () => edit('mapConversion', { eastings: 2600000, northings: 1200000, orthogonalHeight: 400 }), placed(2600000, 1200000, 400, 0));
+});
+
 for (const [name, tail] of [['rigid operation', "#72=IFCRIGIDOPERATION(#20,#70,IFCLENGTHMEASURE(2600000.),IFCLENGTHMEASURE(1200000.),400.);"]] as const) {
   it(`an untouched ${name} survives a rewrite`, async () => {
     const store = await parse(model({ schema: 'IFC4X3_ADD2', unit: 'm', georef: `#69=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);\n#70=IFCPROJECTEDCRS('EPSG:2056',$,$,$,$,$,#69);\n${tail}` }));

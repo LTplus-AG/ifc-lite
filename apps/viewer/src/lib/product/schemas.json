@@ -231,6 +231,14 @@
             "dataType": "Object",
             "optional": true
           },
+          "portsDigest": {
+            "dataType": "String",
+            "optional": true
+          },
+          "bakeProfileDigest": {
+            "dataType": "String",
+            "optional": true
+          },
           "cuts": {
             "dataType": "Array",
             "arrayRestrictions": {

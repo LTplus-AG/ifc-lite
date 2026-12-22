@@ -293,6 +293,18 @@ it('deleting a record that the same transaction created does not visit the other
   expect(view.getNewEntities()).toHaveLength(4000 + transactions);
 });
 
+it('restores a detached set and the position of a record together (#14449, #13829)', () => {
+  const view = session(3), globalId = 'imported-set-guid';
+  view.setOnDemandExtractor(id => id === 2
+    ? [{ name: 'Pset_Test', globalId, properties: [{ name: 'A', type: 0, value: 'x' }] }] : []);
+  view.deletePropertySet(2, 'Pset_Test', { globalId });
+  expect(view.getForEntity(2)).toEqual([]);
+  const restore = forget(view, [2]);
+  restore([2]);
+  expect(view.getForEntity(2)).toEqual([]);
+  expectOrder(view, range(3));
+});
+
 it('finds the neighbours of a record after a deleted one was added again at the end (#14449)', () => {
   const view = session(5), again = structuredClone(view.getNewEntity(2)!);
   const { newEntities: draft } = sparseOverlay(cooperativeOverlay(view).capture()).state;

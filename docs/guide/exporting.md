@@ -1133,7 +1133,7 @@ the geometry is the one the file stores.
 import { exportParametricIfcx } from '@ifc-lite/create';
 
 // The layers of one model as parsed JSON, the weakest first.
-const { content, issues } = exportParametricIfcx([file], { schema: 'IFC4X3' });
+const { content, issues } = await exportParametricIfcx([file], { schema: 'IFC4X3' });
 for (const { effect, path, message } of issues) console.warn(effect, path, message);
 ```
 

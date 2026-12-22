@@ -26,17 +26,17 @@ if (!canRun) console.warn(`[ifcx-export conformance] SKIPPED: ifcopenshell not i
 const catalog = JSON.parse(readFileSync(resolve(__dirname, '../../../../tests/vectors/ifcx-param/catalog-products.ifcx'), 'utf8')) as IfcxFile;
 
 describe.skipIf(!canRun)('exportParametricIfcx output is schema-conformant per IfcOpenShell', () => {
-  it.each(['IFC4', 'IFC4X3'] as const)('%s', schema => {
+  it.each(['IFC4', 'IFC4X3'] as const)('%s', async schema => {
     const folder = mkdtempSync(join(tmpdir(), 'ifc-lite-ifcx-export-'));
     try {
-      const paths = [catalog, house()].map((file, i) => {
-        const { content, issues } = exportParametricIfcx([file], { schema });
+      const paths = await Promise.all([catalog, house()].map(async (file, i) => {
+        const { content, issues } = await exportParametricIfcx([file], { schema });
         expect(issues.filter(({ effect }) => effect === 'dropped')).toEqual(
           i ? [{ path: 'room', code: 'unsupportedClass', effect: 'dropped', message: expect.any(String) }] : []);
         const path = join(folder, `${i}.ifc`);
         writeFileSync(path, content);
         return path;
-      });
+      }));
       const run = spawnSync(PYTHON, [SCRIPT, ...paths], { encoding: 'utf8' });
       expect(run.status, `${run.stdout}\n${run.stderr}`).toBe(0);
       expect(run.stdout).toContain('validated 2 file(s), 0 issues');

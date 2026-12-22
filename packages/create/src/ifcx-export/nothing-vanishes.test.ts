@@ -89,9 +89,9 @@ const BROKEN: Edit[] = [
 ];
 
 type Outcome = { content: string; reports: Set<string> } | 'stopped';
-function outcome(file: IfcxFile): Outcome {
+async function outcome(file: IfcxFile): Promise<Outcome> {
   try {
-    const { content, issues } = exportParametricIfcx([file], { schema: 'IFC4' });
+    const { content, issues } = await exportParametricIfcx([file], { schema: 'IFC4' });
     return { content: content.slice(content.indexOf('DATA;')), reports: new Set(issues.map(issue => JSON.stringify(issue))) };
   } catch (error) {
     // The export stops at a spatial structure that IFC cannot hold, which says more than a report.
@@ -101,26 +101,30 @@ function outcome(file: IfcxFile): Outcome {
 }
 
 /** The edits after which something is gone and `issues` says nothing. */
-function silent(original: IfcxFile, edits: readonly Edit[], isSeen: (before: Exclude<Outcome, 'stopped'>, after: Exclude<Outcome, 'stopped'>) => boolean): string[] {
-  const before = outcome(original);
+async function silent(original: IfcxFile, edits: readonly Edit[], isSeen: (before: Exclude<Outcome, 'stopped'>, after: Exclude<Outcome, 'stopped'>) => boolean): Promise<string[]> {
+  const before = await outcome(original);
   if (before === 'stopped') throw new Error('The unedited file has to export');
-  return original.data.flatMap(({ path }, i) => edits.flatMap(({ name, apply }) => {
-    const file = structuredClone(original);
-    const added = apply(file.data[i], file);
-    if (!added) return [];
-    file.data.push(...added);
-    const after = outcome(file);
-    return after === 'stopped' || isSeen(before, after) ? [] : [`${name} on ${path}`];
-  }));
+  const found: string[] = [];
+  for (const [i, { path }] of original.data.entries()) {
+    for (const { name, apply } of edits) {
+      const file = structuredClone(original);
+      const added = apply(file.data[i], file);
+      if (!added) continue;
+      file.data.push(...added);
+      const after = await outcome(file);
+      if (after !== 'stopped' && !isSeen(before, after)) found.push(`${name} on ${path}`);
+    }
+  }
+  return found;
 }
 const reported = (before: { reports: Set<string> }, after: { reports: Set<string> }): boolean => [...after.reports].some(report => !before.reports.has(report));
 
 describe.each([['the catalogue example', catalog], ['a house', house()]])('one edit of %s', (_, file) => {
-  it('adds nothing that neither the output nor the report shows', () => {
-    expect(silent(file, ADDITIONS, (before, after) => before.content !== after.content || reported(before, after))).toEqual([]);
+  it('adds nothing that neither the output nor the report shows', async () => {
+    expect(await silent(file, ADDITIONS, (before, after) => before.content !== after.content || reported(before, after))).toEqual([]);
   }, 120_000);
 
-  it('breaks no edge and removes no node without a report', () => {
-    expect(silent(file, BROKEN, reported)).toEqual([]);
+  it('breaks no edge and removes no node without a report', async () => {
+    expect(await silent(file, BROKEN, reported)).toEqual([]);
   }, 120_000);
 });

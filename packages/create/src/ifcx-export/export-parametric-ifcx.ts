@@ -176,9 +176,12 @@ function siUnits(records: StepRecords): StepToken {
  * geometry is what the file stores, and only where its digest matches. An instance whose stored geometry and values
  * can disagree is left out. `issues` names everything that is.
  *
- * @throws when the file has no `IfcProject`, or a spatial node with a transform IFC cannot hold.
+ * The result is a promise because tables of the target schema load on demand. It rejects when the file has no
+ * `IfcProject`, or a spatial node with a transform IFC cannot hold.
  */
-export function exportParametricIfcx(layers: readonly IfcxFile[], { schema: name }: ParametricIfcxExportOptions): ParametricIfcxExportResult {
+export async function exportParametricIfcx(
+  layers: readonly IfcxFile[], { schema: name }: ParametricIfcxExportOptions,
+): Promise<ParametricIfcxExportResult> {
   const schema = targetSchema(name);
   const scene = readExportScene(layers);
   const { types, occurrences } = plan(scene, schema);

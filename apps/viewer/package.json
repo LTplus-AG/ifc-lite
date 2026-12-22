@@ -155,7 +155,6 @@
   "devDependencies": {
     "@happy-dom/global-registrator": "^21.0.4",
     "@ifc-lite/source-fixture": "workspace:^",
-    "@posthog/browser-common": "^0.16.15",
     "@svgr/core": "^8.1.0",
     "@svgr/plugin-jsx": "^8.1.0",
     "@tailwindcss/postcss": "^4.3.5",

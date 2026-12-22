@@ -248,17 +248,14 @@ export async function berlinLod2Snapshot(result: BerlinLod2Result, parseCityGml:
       const imported = await contextSnapshotFromCityModel({
         ...decoded, metadata, diagnostics: [],
       }, horizontalSource);
-      const loaded = imported.layers.find(entry => entry.kind === 'buildings');
-      if (!loaded) {
-        diagnostics.push(decoded.diagnostics);
-        continue;
-      }
+      // No layer: the decoder read no building in the page, for example because of its namespace.
+      const { features, issues } = imported.layers.find(entry => entry.kind === 'buildings') ?? { features: [], issues: [] };
       // Kept only if the page is: a refused page adds nothing for the next one.
       const budget = {
-        remaining: metadataRemaining + FEATURE_METADATA_WORK_LIMIT * loaded.features.length,
+        remaining: metadataRemaining + FEATURE_METADATA_WORK_LIMIT * features.length,
         of: 'Berlin building metadata (attributes and provenance)',
       };
-      for (const [i, feature] of loaded.features.entries()) {
+      for (const [i, feature] of features.entries()) {
         // Persist display part ranges and coarse surface provenance. Per-surface decoder ledgers are transient.
         feature.provenance = { format: 'CityGML', version: decoded.version, surfaceCount: decoded.features[i].mesh.parts.length };
         spend(budget, 1);
@@ -267,13 +264,13 @@ export async function berlinLod2Snapshot(result: BerlinLod2Result, parseCityGml:
       }
       metadataRemaining = budget.remaining;
       scalars += pageScalars;
-      for (const feature of loaded.features) {
+      for (const feature of features) {
         decodedIds.add(feature.id);
         layer.features.push(feature);
       }
-      layer.issues.push(...loaded.issues);
+      layer.issues.push(...issues);
       diagnostics.push(decoded.diagnostics);
-      if (!decoded.complete) reasons.push(`Berlin LoD2 decoder omitted geometry in page ${index + 1}.`);
+      if (!decoded.complete) reasons.push(`Berlin LoD2 decoder ${features.length ? 'omitted geometry' : 'read no building'} in page ${index + 1}.`);
     } catch (error) {
       reasons.push(`Berlin LoD2 page ${index + 1} omitted: ${berlinError(error)}`);
     }

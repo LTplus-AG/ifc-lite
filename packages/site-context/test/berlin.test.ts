@@ -188,6 +188,23 @@ describe('Berlin official city context', () => {
     expect(JSON.stringify(layer.issues)).not.toContain('page-3-');
   });
 
+  it('is incomplete when the decoder read no building in an incomplete page (#14048)', async () => {
+    const result = { pages: [1, 2, 3].map(page => Uint8Array.of(page)), source: berlinSource(BERLIN_LOD2_DATASET, 'CityGML', {}),
+      coverage: { status: 'complete' as const, requestedExtent: bounds, receivedExtent: bounds, reasons: [] },
+      usage: { requests: 0, bytes: 0, tiles: 1, buildings: 1 } };
+    const building = { id: 'kept', object_type: 'Building', parents: [], children: [], origin: [391844, 5819714, 36] as [number, number, number],
+      attributes: {}, mesh: { positions: [], normals: [], indices: [], parts: [] } };
+    const [layer] = (await berlinLod2Snapshot(result, ([page]) => ({
+      // Page 3 has no buildings either, but nothing is missing there.
+      version: '1.0', metadata: { referenceSystem: compound }, complete: page !== 2, features: page === 1 ? [building] : [],
+      diagnostics: page === 2 ? [{ code: 'unsupported_city_object', object_id: 'lost', message: 'open' }] : [],
+    }))).layers;
+    expect(layer.features.map(feature => feature.id)).toEqual(['kept']);
+    expect(layer.complete).toBe(false);
+    expect(layer.coverage).toMatchObject({ status: 'partial', reasons: ['Berlin LoD2 decoder read no building in page 2.'] });
+    expect(layer.issues.map(issue => issue.code)).toEqual(['unsupported_city_object', 'berlin-lod2-gap']);
+  });
+
   describe('metadata budget (#14048)', () => {
     /** Each page has `count` buildings, each with a description of the page's length. */
     const load = (count: number, lengths: number[]) => berlinLod2Snapshot({

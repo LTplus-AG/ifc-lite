@@ -36,7 +36,7 @@ height or terrain placement is inferred. The local server preparation command
 uses these rings with the existing `ifc-lite-city-model` tessellator, preserving
 original WKB and nullable source heights in a footprint intermediate.
 
-## Massing
+## Massing and earthworks
 
 `massing::extrude_footprint_massing` extrudes footprint rings into walls, a roof
 and a floor. Add the returned `MassingMesh.origin` to each local f32 position to
@@ -44,6 +44,47 @@ recover source coordinates. The origin uses the normalized exterior ring's first
 XY and `base_elevation_m`. A positive foundation depth extends walls down to at
 least that depth below the base. Zero preserves the source minimum height.
 The solver refuses shapes that would collapse during rounding.
+
+`earthworks::compute_earthworks` grades pads into a terrain mesh and
+returns cut and fill volumes, the graded surface and LandXML.
+
+- Volumes, areas and totals cover the pads only. The ground moved for the slopes
+  around them is in the separate `batter_*_volume_m3` and
+  `total_batter_*_volume_m3` fields.
+- All pads share a budget of 50 million clipping and adjacency checks.
+  Each ring reserves up to its closed point count minus three triangles
+  against all terrain triangles, earlier pads and itself before triangulation.
+  Looking faces up by place, grading and wall construction use the remaining
+  allowance.
+- The graded surface covers the terrain exactly once. Terrain that covers the
+  same ground twice, pads that leave it, and batters that run into another pad
+  are refused. This also holds for requests that only ask for the volumes.
+- An outline that covers the same ground twice, two pads with one id, a negative
+  `batter_slope_ratio` and unknown field names are refused.
+- A batter ends where it first meets the ground along its slope. Its toe turns at
+  every terrain edge that it crosses. Where the slope never meets the ground, the
+  pad's edge stands vertical and `vertical_batter_length_m` reports how much of
+  the outline that is. `vertical_batter_corners` counts the outer corners with
+  ground beside them that got no slope.
+- Around an outer corner the slope is made of faces at most 30 degrees apart, and
+  every face keeps the requested ratio. `batter_footprint_width_m` is the farthest
+  real reach, and `batter_edge_width_m` the farthest straight out from an edge. On
+  a hillside a corner may reach much farther than the edges.
+- A cut that joins a courtyard to the outline is no edge of the pad: it gets no
+  slope and is not part of `perimeter_m`.
+- Where two cuts meet, the lower batter wins; where two fills meet, the higher
+  one. A cut batter that meets a fill batter is refused.
+- A vertical face closes every step between two neighbouring parts: around pads
+  without a batter, between terraces, and beside a batter that ends next to
+  another pad or where the toe jumps past a hump in the ground. Partial
+  shared edges split the adjoining pad faces at the ends of the step.
+- Positions are f32 relative to the request's origin. A request is refused if f32
+  would move a vertex by more than 5 mm sideways or 1 mm up or down, or change the
+  depth of a pad or the ground under its batters by more than 5 %.
+- Parts of the surface thinner than 0.01 mm are left out of both outputs.
+- LandXML holds every face of the graded mesh, with as many decimals (4 to 9) as
+  that needs. `landxml_date` and `landxml_time` are required with
+  `include_landxml`: the schema asks for both, and the caller owns the clock.
 
 `src/plan_check.rs` of `ifc-lite-city-model` provides the ring checks and the spatial index.
 This crate compiles the same file, so that it stays free of the geometry crate.

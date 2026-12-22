@@ -4,16 +4,21 @@
 
 /**
  * CLI runners for site-context engineering analyses:
+ * - `--earthworks`: exact analytical cut/fill volumes + optional LandXML 1.2 TIN export
  * - `--solar-shadow`: neighborhood Context-on-BIM and BIM-on-Neighbor solar shadow study
  * - `--certify-controls`: deterministic SHA-256 geodetic control-point placement receipt
  */
 
+import { resolve } from 'node:path';
 import {
   analyzeSiteSolarShadows,
   buildSunVectorStepsForDay,
   certifySiteControlPoints,
+  computeSiteEarthworks,
   SiteContextFormatError,
   type ControlCertificationRequest,
+  type EarthworksRequest,
+  type EarthworksResult,
   type SolarShadowRequest,
 } from '@ifc-lite/site-context';
 import { printJson } from '../output.js';
@@ -43,6 +48,17 @@ function parseJsonObject(bytes: Buffer, label: string): Record<string, unknown> 
     throw new SiteContextFormatError(`${label} input must be a JSON object`);
   }
   return parsed;
+}
+
+function validateEarthworksRequest(raw: Record<string, unknown>): EarthworksRequest {
+  if (!isPlainObject(raw.terrain) || !Array.isArray(raw.terrain.origin) || !Array.isArray(raw.terrain.positions) || !Array.isArray(raw.terrain.indices)) {
+    throw new SiteContextFormatError('--earthworks input requires a terrain object with origin, positions, and indices arrays');
+  }
+  if (!Array.isArray(raw.pads)) {
+    throw new SiteContextFormatError('--earthworks input requires a pads array');
+  }
+  const value: unknown = raw;
+  return value as EarthworksRequest;
 }
 
 function validateSolarShadowRequest(raw: Record<string, unknown>): SolarShadowCliRequest {
@@ -87,6 +103,79 @@ function validateControlCertificationRequest(raw: Record<string, unknown>): Cont
   }
   const value: unknown = raw;
   return value as ControlCertificationRequest;
+}
+
+/**
+ * LandXML 1.2 requires a date and a time and the core has no clock, so fill in the current UTC
+ * ones. A request that sets either is left alone; the core refuses one without the other.
+ */
+function withLandxmlTimestamp(request: EarthworksRequest): EarthworksRequest {
+  if (!request.include_landxml || request.landxml_date !== undefined || request.landxml_time !== undefined) return request;
+  const now = new Date().toISOString();
+  return { ...request, landxml_date: now.slice(0, 10), landxml_time: now.slice(11, 19) };
+}
+
+export async function runEarthworksCommand(
+  inputPath: string,
+  outputPath: string,
+  landxmlPath: string | undefined,
+  jsonOutput: boolean,
+): Promise<void> {
+  await assertDistinctContextOutput(inputPath, outputPath);
+  if (landxmlPath) {
+    await assertDistinctContextOutput(inputPath, landxmlPath, '--out-landxml');
+    if (resolve(outputPath) === resolve(landxmlPath)) {
+      throw new RangeError('--out-landxml must be distinct from --out');
+    }
+  }
+  const bytes = await readBoundedContextFile(inputPath, MAX_ANALYSIS_BYTES, '--earthworks');
+  const request = validateEarthworksRequest(parseJsonObject(bytes, '--earthworks'));
+  const result = await computeSiteEarthworks(withLandxmlTimestamp({
+    ...request,
+    include_landxml: Boolean(request.include_landxml || landxmlPath),
+  }));
+  if (landxmlPath && result.landxml_surface) {
+    await writeDistinctContextOutput(inputPath, landxmlPath, Buffer.from(result.landxml_surface, 'utf8'), outputPath, '--out-landxml');
+  }
+  const report = {
+    output: outputPath,
+    ...(landxmlPath ? { landxmlOutput: landxmlPath } : {}),
+    totalCutVolumeM3: result.total_cut_volume_m3,
+    totalFillVolumeM3: result.total_fill_volume_m3,
+    totalNetVolumeM3: result.total_net_volume_m3,
+    totalBatterCutVolumeM3: result.total_batter_cut_volume_m3,
+    totalBatterFillVolumeM3: result.total_batter_fill_volume_m3,
+    totalCutAreaM2: result.total_cut_area_m2,
+    totalFillAreaM2: result.total_fill_area_m2,
+    pads: result.pads,
+  };
+  // With --out-landxml the surface has its own file, so the report does not repeat it.
+  const reportFile = landxmlPath ? { ...result, landxml_surface: null } : result;
+  await writeDistinctContextOutput(inputPath, outputPath, Buffer.from(JSON.stringify(reportFile, null, 2) + '\n', 'utf8'), landxmlPath);
+  if (jsonOutput) {
+    printJson(report);
+    return;
+  }
+  process.stdout.write(
+    `site-context earthworks: pads only cut=${result.total_cut_volume_m3.toFixed(2)} m³ fill=${result.total_fill_volume_m3.toFixed(2)} m³ net=${result.total_net_volume_m3.toFixed(2)} m³ (${result.pads.length} pads); slopes around them cut=${result.total_batter_cut_volume_m3.toFixed(2)} m³ fill=${result.total_batter_fill_volume_m3.toFixed(2)} m³ -> ${outputPath}\n`,
+  );
+  for (const note of slopeNotes(result.pads)) process.stdout.write(`  ${note}\n`);
+}
+
+/** What the volumes do not show: pads without a slope somewhere, and slopes that run far out. */
+function slopeNotes(pads: EarthworksResult['pads']): string[] {
+  return pads.flatMap((pad) => {
+    const missing = [
+      ...(pad.vertical_batter_length_m > 0 ? [`along ${pad.vertical_batter_length_m.toFixed(2)} m of its edge`] : []),
+      ...(pad.vertical_batter_corners > 0 ? [`at ${pad.vertical_batter_corners} of its corners`] : []),
+    ];
+    return [
+      ...(missing.length > 0 ? [`pad ${pad.id}: no slope fits ${missing.join(' and ')}, the ground stands vertical there`] : []),
+      ...(pad.batter_footprint_width_m > 2 * pad.batter_edge_width_m
+        ? [`pad ${pad.id}: slopes reach ${pad.batter_footprint_width_m.toFixed(2)} m around a corner, ${pad.batter_edge_width_m.toFixed(2)} m along the edges`]
+        : []),
+    ];
+  });
 }
 
 export async function runSolarShadowCommand(

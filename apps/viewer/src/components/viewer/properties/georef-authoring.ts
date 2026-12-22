@@ -64,6 +64,12 @@ export function declareVerticalDatum(
   if (!wasEditing) useViewerStore.getState().exitModelWorkspace();
 }
 
+/** The map zone an EPSG entry names ("UTM zone 32N", "California zone 3 (ftUS)", "Greenland zone 7 west"), if any. */
+function mapZoneOf({ name, projection }: EpsgResult): string | undefined {
+  return /\bzone ((?:\d{1,3}[A-Z]{0,2}|[IVX]+)(?: (?:west|east))?)(?![\w.])/.exec(`${name} ${projection ?? ''}`)?.[1];
+}
+
+/** `original` is the CRS the pick replaces: its map zone goes with it, its height reference was chosen separately and stays. */
 export function epsgFields(result: EpsgResult, original?: ProjectedCRS) {
   const unit = result.unit.toUpperCase();
   const mapUnit = unit.includes('US') && (unit.includes('SURVEY') || unit.includes('FTUS'))
@@ -74,8 +80,13 @@ export function epsgFields(result: EpsgResult, original?: ProjectedCRS) {
     name: `EPSG:${result.code}`, description: result.name, geodeticDatum: result.datum,
     mapProjection: result.projection, mapUnit,
   };
-  return (Object.keys(values) as Array<keyof typeof values>).flatMap(field => {
-    const value = values[field];
-    return value ? [{ field, value, oldValue: original?.[field] }] : [];
-  });
+  const fields: Array<{ field: keyof typeof values | 'mapZone'; value: string; oldValue?: string }> =
+    (Object.keys(values) as Array<keyof typeof values>).flatMap(field => {
+      const value = values[field];
+      return value ? [{ field, value, oldValue: original?.[field] }] : [];
+    });
+  // Empty clears the attribute on export.
+  const mapZone = mapZoneOf(result) ?? '';
+  if (mapZone || original?.mapZone) fields.push({ field: 'mapZone', value: mapZone, oldValue: original?.mapZone });
+  return fields;
 }

@@ -377,10 +377,10 @@ export abstract class RendererState {
     /* @internal */ protected readonly deviationContext = (): DeviationComputeContext => ({ device: this.device, scene: this.scene, pointCloudRenderer: this.pointCloudRenderer, requestRender: () => this.requestRender() });
 
     /** The frame hosts, built once. Every field is read through `owner`: the constructor assigns some of them later, and recovery replaces the device. */
-    /* @internal */ protected readonly _frameVisibilityHost = this.createFrameVisibilityHost();
-    /* @internal */ protected readonly _framePassesHost = this.createFramePassesHost();
-    /* @internal */ protected readonly _frameEncodeHost = this.createFrameEncodeHost();
+    /* @internal */ protected readonly _frameVisibilityHost: RendererFrameVisibilityHost = this.createFrameVisibilityHost();
+    /* @internal */ protected readonly _framePassesHost: RendererFramePassesHost = this.createFramePassesHost();
+    /* @internal */ protected readonly _frameEncodeHost: DrawingBufferHost & RendererMainPassHost & RendererFramePostHost = this.createFrameEncodeHost();
 
     /** Built once; every field reads the live Renderer, because recovery replaces the device and the layer can change mid-pick. */
-    /* @internal */ protected readonly _pickingHost = this.createPickingHost();
+    /* @internal */ protected readonly _pickingHost: RendererPickingHost = this.createPickingHost();
 }

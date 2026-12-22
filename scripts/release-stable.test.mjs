@@ -172,6 +172,44 @@ test('dependents wait for registry visibility and provenance of prerequisites', 
   assert.ok(!f.writes.includes(sdk.name));
 });
 
+test('packages in one batch upload together and share one wait', async () => {
+  const f = fixture();
+  const parser = archiveRow(row('parser'));
+  f.candidate.batches = [[f.expected[0], parser], [f.expected[1]]];
+  f.candidate.priorLatest[parser.name] = '1.0.0';
+  const pending = [];
+  const writesAtWait = [];
+  await publishCandidate(f.candidate, {
+    ...f.dependencies,
+    publish: item => { f.writes.push(item.name); pending.push(item); },
+    wait: async () => {
+      writesAtWait.push([...f.writes]);
+      for (const item of pending.splice(0)) f.publicVersions.set(item.name, record(item));
+    },
+  });
+  // Both level-one uploads precede the first wait; the dependent follows it.
+  assert.deepEqual(writesAtWait[0], [data.name, parser.name]);
+  assert.deepEqual(f.writes, [data.name, parser.name, sdk.name]);
+});
+
+test('a failed upload stops later writes but still confirms the uploads before it', async () => {
+  const f = fixture();
+  const [parser, query] = ['parser', 'query'].map(name => archiveRow(row(name)));
+  f.candidate.batches = [[f.expected[0], parser, query], [f.expected[1]]];
+  for (const item of [parser, query]) f.candidate.priorLatest[item.name] = '1.0.0';
+  let inventory;
+  await assert.rejects(publishCandidate(f.candidate, {
+    ...f.dependencies,
+    publish: item => {
+      if (item.name === parser.name) throw new Error('npm refused parser');
+      f.put(item);
+    },
+    report: rows => { inventory = rows; },
+  }), /npm refused parser/);
+  assert.deepEqual(f.writes, [data.name]);
+  assert.deepEqual(inventory.map(item => item.status), ['published and verified', 'write attempted']);
+});
+
 test('#13830 metadata before download visibility never repeats a write', async t => {
   const f = fixture();
   const pkg = f.expected[0];

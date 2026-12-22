@@ -12,9 +12,17 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { classifyPaths, globalDependency, namedPaths, readersOf, withinBudget } from './node-select-scope.mjs';
+// The changed-test oracle removes newly added production files. Keep this test
+// loadable in that state so a missing module fails an assertion, not import.
+const scopeModule = await import('./node-select-scope.mjs').catch(() => null);
+const need = (name) => (...args) => {
+  assert.ok(scopeModule, 'node-select-scope must be available');
+  return scopeModule[name](...args);
+};
+const [classifyPaths, globalDependency, namedPaths, readersOf, withinBudget] =
+  ['classifyPaths', 'globalDependency', 'namedPaths', 'readersOf', 'withinBudget'].map(need);
 
-const isGlobal = globalDependency(['rust/**', 'scripts/build-wasm.sh', 'scripts/*worker-urls.*']);
+const isGlobal = (path) => globalDependency(['rust/**', 'scripts/build-wasm.sh', 'scripts/*worker-urls.*'])(path);
 
 test('docs, viewer source, scripts, Rust and READMEs do not stop the selection; global inputs and unknown files do', () => {
   const scope = classifyPaths([

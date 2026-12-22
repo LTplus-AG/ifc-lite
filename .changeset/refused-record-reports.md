@@ -1,0 +1,6 @@
+---
+"@ifc-lite/parser": patch
+"@ifc-lite/wasm": patch
+---
+
+A STEP record that is refused because it holds more than 256 attributes or 16,777,216 values is now reported when the file loads, and every reader treats it the same way. The parser logs each one once and leaves it out of the entity table, where a wall used to stay with its name but without attributes. It stays in the id index, so an export still writes it back. The Rust data model, which the server and the cache use, names the refused records in one warning. The fast reader for point lists now applies the same limits, so an oversized point list gives no geometry instead of geometry without properties.

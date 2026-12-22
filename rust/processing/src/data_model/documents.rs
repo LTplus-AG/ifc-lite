@@ -4,6 +4,7 @@
 
 //! Document association extraction.
 
+use super::refused::RefusedRecords;
 use super::jobs::SplitDecoder;
 use super::types::{DocumentAssociation, EntityJob};
 use ifc_lite_core::{slot, EntityDecoder, IfcType, SchemaVersion};
@@ -76,6 +77,7 @@ pub(super) fn extract_documents(
     rel_jobs: &[&EntityJob],
     content: &[u8],
     entity_index: &Arc<ifc_lite_core::EntityIndex>,
+    refused: &RefusedRecords,
 ) -> Vec<DocumentAssociation> {
     tracing::debug!(count = rel_jobs.len(), "Extracting documents");
     let ifc2x3 = ifc_lite_core::parser::header::first_declared_schema(content, SchemaVersion::from_file_schema)
@@ -84,7 +86,7 @@ pub(super) fn extract_documents(
     rel_jobs
         .par_iter()
         .map_init(
-            || SplitDecoder::new(content, entity_index),
+            || SplitDecoder::new(content, entity_index).reporting_to(refused),
             |split, job| {
                 let decoder = split.next_job(job);
                 let Ok(rel) = decoder.decode_at(job.start, job.end) else {

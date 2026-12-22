@@ -3,6 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { EntityRef } from './types.js';
+import type { IfcSourceBytes } from './source-bytes.js';
+import { refuseTooWideAtLoad } from './columnar-source-read.js';
 import type { ScannedEntityColumns } from './entity-refs-from-index.js';
 import type { CompactEntityIndex } from './compact-entity-index.js';
 import { compactEntityIndexFromColumns } from './compact-entity-index-transport.js';
@@ -54,6 +56,12 @@ export async function prepareColumnarEntities(
   yieldIfNeeded: () => Promise<void>,
   /** `ParseOptions.lazyIndexes`: back `byType` with a `LazyByTypeMap` over the primary columns. */
   lazyIndexes = false,
+  /** The bytes `input` points into. A record too wide to build is refused from
+   * them (#14546): it enters no bucket, so it is no row of the entity table and
+   * gives no edge. It stays in the id index: that lists the file's records, and
+   * an export writes them back from it. Read only in the loop below, never in a
+   * closure: the returned ones outlive the load and would keep the file (#2183). */
+  source?: Uint8Array | IfcSourceBytes,
 ) {
   assertRootDerivationIsLive();
 
@@ -268,15 +276,16 @@ export async function prepareColumnarEntities(
     // Helper records still remain in both complete indexes. They do not need
     // a transient EntityRef merely to copy their numeric fields back out.
     if (cat === CAT_SKIP) continue;
+    const ref = refs ? refs[i] : {
+      expressId: id, type, byteOffset: columns!.byteOffsets[i],
+      byteLength: columns!.byteLengths[i], lineNumber: 0,
+    };
+    if (source !== undefined && refuseTooWideAtLoad(source, ref)) continue;
     if (cat === CAT_PROPERTY_ENTITY) {
       if (censusTypeKey === 'IFCPROPERTYSET') propertySetIds.add(id);
       else if (censusTypeKey === 'IFCELEMENTQUANTITY') quantitySetIds.add(id);
       continue;
     }
-    const ref = refs ? refs[i] : {
-      expressId: id, type, byteOffset: columns!.byteOffsets[i],
-      byteLength: columns!.byteLengths[i], lineNumber: 0,
-    };
     if (cat === CAT_SPATIAL) spatialRefs.push(ref);
     else if (cat === CAT_GEOMETRY) geometryRefs.push(ref);
     else if (cat === CAT_HIERARCHY_REL) relationshipRefs.push(ref);

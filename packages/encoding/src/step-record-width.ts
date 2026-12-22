@@ -9,6 +9,12 @@ import { stepStringLiteralEnd } from './step-string-end.js';
  * `MAX_STEP_RECORD_TOKENS` in `ifc_lite_core::limits`, which says why each has
  * the value it has. Change them together: a record one reader builds and the
  * other refuses is an entity with geometry and no properties, or the reverse.
+ *
+ * Every reader that builds a whole record applies both bounds, and so does the
+ * Rust fast reader for point lists. A reader that takes single attributes from
+ * the bytes and builds nothing wide does not: the Rust fast paths for points,
+ * loops and faces, and the STEP rewriters in `@ifc-lite/export`, which carry a
+ * record over as text (#14546).
  */
 const MAX_STEP_RECORD_ATTRIBUTES = 256;
 const MAX_STEP_RECORD_TOKENS = 2 ** 24;

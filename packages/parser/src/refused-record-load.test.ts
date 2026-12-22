@@ -1,0 +1,78 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { refuseTooWideAtLoad } from './columnar-source-read.js';
+import { IfcParser } from './index.js';
+import { contiguousSourceBytes } from './source-bytes.js';
+
+const pad = (count: number) => ',$'.repeat(count);
+
+/** One good wall, then records of every bucket the loader fills, each wider than 256 attributes. */
+const step = (extra: number) => `ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;
+#1=IFCPROJECT('0Project0000000000000a',$,'P',$,$,$,$,$,$);
+#10=IFCWALL('0aBcDeFgHiJkLmNoPqRsT1',$,'Good',$,$,$,$,$,$);
+#11=IFCWALL('0aBcDeFgHiJkLmNoPqRsT2',$,'Wide wall',$,$,$,$,$,$${pad(extra)});
+#12=IFCBUILDINGSTOREY('0aBcDeFgHiJkLmNoPqRsT3',$,'Wide storey',$,$,$,$,$,.ELEMENT.,3.${pad(extra)});
+#13=IFCWALLTYPE('0aBcDeFgHiJkLmNoPqRsT4',$,'Wide type',$,$,$,$,$,$,.SOLIDWALL.${pad(extra)});
+#14=IFCZONE('0aBcDeFgHiJkLmNoPqRsT5',$,'Wide zone',$,$,$${pad(extra)});
+#20=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('x'),$);
+#21=IFCPROPERTYSET('0aBcDeFgHiJkLmNoPqRsT6',$,'Wide set',$,(#20)${pad(extra)});
+#22=IFCRELDEFINESBYPROPERTIES('0aBcDeFgHiJkLmNoPqRsT7',$,$,$,(#10),#21${pad(extra)});
+#23=IFCRELAGGREGATES('0aBcDeFgHiJkLmNoPqRsT8',$,$,$,#1,(#10)${pad(extra)});
+ENDSEC;\nEND-ISO-10303-21;\n`;
+const WIDE = [11, 12, 13, 14, 21, 22, 23];
+
+const load = (text: string) => new IfcParser().parseColumnar(
+  new TextEncoder().encode(text).buffer as ArrayBuffer, { disableWorkerScan: true });
+
+/** The ids the load reported as too wide, one per message. */
+function spyOnRefusals(): () => number[] {
+  const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+  return () => spy.mock.calls.map((call) => call.map(String).join(' '))
+    .filter((message) => message.includes('record holds more than'))
+    .map((message) => Number(/#(\d+): record holds more than 256 attributes/.exec(message)?.[1]));
+}
+
+afterEach(() => vi.restoreAllMocks());
+
+describe('a record too wide to build, when a file loads (#14546)', () => {
+  it('is reported once and is no row of the entity table', async () => {
+    const refusals = spyOnRefusals();
+    const store = await load(step(260));
+    expect(refusals()).toEqual(WIDE);
+    for (const id of WIDE) {
+      expect(store.entities.getGlobalId(id), `#${id}`).toBe('');
+      expect(store.entities.getTypeName(id), `#${id}`).toBe('Unknown');
+    }
+    expect(store.entities.getName(10)).toBe('Good');
+    // An export writes the file's records back from the id index.
+    expect(store.entityIndex.byId.has(11)).toBe(true);
+  });
+
+  it('says nothing about a file of ordinary records', async () => {
+    const refusals = spyOnRefusals();
+    const store = await load(step(0));
+    expect(refusals()).toEqual([]);
+    expect(store.entities.getName(11)).toBe('Wide wall');
+  });
+
+  it('counts attributes, not list members, text or comments', () => {
+    const refusals = spyOnRefusals();
+    const refused = (attributes: string) => {
+      const bytes = new TextEncoder().encode(`#7 = IFCWALL /* ( */ (${attributes});`);
+      const ref = { expressId: 7, type: 'IFCWALL', byteOffset: 0, byteLength: bytes.length, lineNumber: 1 };
+      const answers = [bytes, contiguousSourceBytes(bytes)].map((source) => refuseTooWideAtLoad(source, ref));
+      expect(answers[0]).toBe(answers[1]);
+      return answers[0];
+    };
+    const list = (count: number, value: string) => Array(count).fill(value).join(',');
+    for (const value of ['$', "'ä,(b'", '/* , */ 1', '(1,2)', "IFCLABEL('x')"]) {
+      expect(refused(list(256, value)), value).toBe(false);
+      expect(refused(list(257, value)), value).toBe(true);
+    }
+    expect(refused(`(${list(5000, '#1')}),#2`)).toBe(false);
+    expect(refusals()).toEqual(Array(10).fill(7));
+  });
+});

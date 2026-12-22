@@ -34,6 +34,7 @@ pub(super) use self::spatial_canonical_parent::{
     resolve_aggregate_canonical_parents_with_budget,
 };
 use self::spatial_tree::build_spatial_nodes_recursive;
+use super::refused::RefusedRecords;
 use super::types::{EntityMetadata, Relationship, SpatialHierarchyData, SpatialNode};
 use ifc_lite_core::EntityDecoder;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -46,6 +47,7 @@ pub(super) fn build_spatial_hierarchy(
     content: &[u8],
     entity_index: &Arc<ifc_lite_core::EntityIndex>,
     length_unit_scale: f64,
+    refused: &RefusedRecords,
 ) -> SpatialHierarchyData {
     let mut decoder = EntityDecoder::with_arc_index(content, entity_index.clone());
 
@@ -96,6 +98,7 @@ pub(super) fn build_spatial_hierarchy(
         &mut nodes_map,
         length_unit_scale,
     );
+    refused.collect(&decoder);
     // Check recursive links and rescued roots together. Skip the full tree scan in release.
     debug_assert!(
         {

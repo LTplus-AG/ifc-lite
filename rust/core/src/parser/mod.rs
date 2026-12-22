@@ -41,6 +41,7 @@ mod scanner;
 mod slots;
 mod tokenizer;
 mod tokenizer_budget;
+pub(crate) use tokenizer_budget::record_tail_fits;
 
 pub use keyword::{find_keyword, keyword_ends_with, keyword_eq, keyword_starts_with};
 pub use header::declared_schema_bounded;

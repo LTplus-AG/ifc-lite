@@ -10,6 +10,8 @@
 //!
 //! Performance: 3-5x faster than standard path for IfcTriangulatedFaceSet
 
+use crate::limits::{MAX_STEP_RECORD_ATTRIBUTES, MAX_STEP_RECORD_TOKENS};
+
 #[path = "fast_parse_comments.rs"]
 mod comments;
 
@@ -57,10 +59,12 @@ pub fn parse_indices_direct(bytes: &[u8]) -> Vec<u32> {
 /// Parse a whole point-list record's `CoordList` (attribute 0), found by depth, not by the
 /// last `))`: an IFC4X3 `TagList` after it ends in `))` and its digits became phantom
 /// vertices (core review behind #4577, finding 6). `None` when attribute 0 is not a list
-/// or the list is refused as corrupt (#5266).
+/// or the list is refused as corrupt (#5266), and `None` for a record wider than
+/// one may be, so the caller decodes it and gets that refusal (#14546).
 #[inline]
 pub fn extract_coordinate_list_from_entity(bytes: &[u8]) -> Option<Vec<f32>> {
-    coordinates::try_parse_coordinates_direct(coordinate_list_span(bytes)?)
+    let (list, rest) = split_coordinate_list(bytes)?;
+    coordinates::try_parse_coordinates_direct(list).filter(|values| within_record_width(values.len(), rest))
 }
 
 /// [`extract_coordinate_list_from_entity`] at f64 precision. A caller that
@@ -69,11 +73,25 @@ pub fn extract_coordinate_list_from_entity(bytes: &[u8]) -> Option<Vec<f32>> {
 /// f32 ULP (0.25 m at 2,600 km) before the offset is removed (#5698).
 #[inline]
 pub fn extract_coordinate_list_from_entity_f64(bytes: &[u8]) -> Option<Vec<f64>> {
-    coordinates::try_parse_coordinates_direct_f64(coordinate_list_span(bytes)?)
+    let (list, rest) = split_coordinate_list(bytes)?;
+    coordinates::try_parse_coordinates_direct_f64(list).filter(|values| within_record_width(values.len(), rest))
 }
 
-/// The bytes of attribute 0's balanced list, including its outer parentheses.
-fn coordinate_list_span(bytes: &[u8]) -> Option<&[u8]> {
+/// Whether a point-list record is inside the tokenizer's width bounds
+/// ([`crate::limits`]): `values` coordinates in attribute 0, `rest` the bytes
+/// after its list. Without a look at either in nearly every record, as `n`
+/// bytes hold at most `n` more values and `n` more attributes.
+#[inline]
+fn within_record_width(values: usize, rest: &[u8]) -> bool {
+    // The list is one value, each point one, each coordinate one.
+    let tokens = 1 + values / 3 * 4;
+    (rest.len() < MAX_STEP_RECORD_ATTRIBUTES && tokens + rest.len() <= MAX_STEP_RECORD_TOKENS)
+        || crate::parser::record_tail_fits(rest, tokens)
+}
+
+/// The bytes of attribute 0's balanced list, including its outer parentheses,
+/// and the bytes after it.
+fn split_coordinate_list(bytes: &[u8]) -> Option<(&[u8], &[u8])> {
     let head = crate::parser::argument_list_start(bytes)?;
     let open = crate::parser::skip_step_trivia(bytes, head)?;
     if bytes.get(open) != Some(&b'(') {
@@ -88,7 +106,7 @@ fn coordinate_list_span(bytes: &[u8]) -> Option<&[u8]> {
                 continue;
             }
             b'(' => depth += 1,
-            b')' if depth == 1 => return Some(&bytes[open..=i]),
+            b')' if depth == 1 => return Some((&bytes[open..=i], &bytes[i + 1..])),
             b')' => depth -= 1,
             _ => {}
         }

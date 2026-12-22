@@ -13,7 +13,7 @@ use std::borrow::Cow;
 use ifc_lite_core::parser::StepRecord;
 use ifc_lite_core::{measure_unit, slot, EntityDecoder, MeasureUnit, ProjectUnits};
 
-use super::super::units::{units_compatible, ModelUnitMode};
+use super::super::units::{declared_scale as project_scale, units_compatible, ModelUnitMode};
 use super::super::MergedModel;
 use crate::generated::value_forms::{ValueFormSlot, VALUE_FORM_SLOTS};
 use crate::schema_convert::{convert_step_line, holds_value, schema_attribute_names};
@@ -74,14 +74,6 @@ fn model_unit_scales(content: &[u8], length: f64) -> UnitFactors {
     let units = ProjectUnits::resolve_file(&mut decoder);
     let declared_scale = |kind: &str| units.resolved_for_unit_type(kind).map(|u| u.si_scale);
     let positive = |scale: &f64| scale.is_finite() && *scale > 0.0;
-    let derived = |kind, measure, power| {
-        if units.unit_for_measure(measure).is_none() {
-            return f64::NAN;
-        }
-        declared_scale(kind).map_or_else(|| length.powi(power), |scale| {
-            if positive(&scale) { scale } else { f64::NAN }
-        })
-    };
     let profile = |measure, implicit: &dyn Fn() -> f64| {
         let Some(MeasureUnit::Typed { unit_type, .. }) = measure_unit(measure) else {
             return f64::NAN;
@@ -95,8 +87,8 @@ fn model_unit_scales(content: &[u8], length: f64) -> UnitFactors {
     };
     UnitFactors {
         length,
-        area: derived("AREAUNIT", "IFCAREAMEASURE", 2),
-        volume: derived("VOLUMEUNIT", "IFCVOLUMEMEASURE", 3),
+        area: project_scale(&units, "AREAUNIT", "IFCAREAMEASURE").unwrap_or_else(|| length.powi(2)),
+        volume: project_scale(&units, "VOLUMEUNIT", "IFCVOLUMEMEASURE").unwrap_or_else(|| length.powi(3)),
         mass_per_length: profile("IFCMASSPERLENGTHMEASURE", &|| {
             units.unit_for_measure("IFCMASSMEASURE").map_or(f64::NAN, |u| u.si_scale) * length.recip()
         }),

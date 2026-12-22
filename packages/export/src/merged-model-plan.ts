@@ -32,6 +32,7 @@ import type {
   MergeStoreAccess, ModelMergePlan, ModelMode, ModelVisibility,
 } from './merged-exporter-types.js';
 import { buildSpatialLookup, unifySpatialEntities } from './merged-spatial-unify.js';
+import { differingUnits } from './merged-unit-verdict.js';
 
 import { validateStepTargetSchema } from '@ifc-lite/data';
 
@@ -73,9 +74,7 @@ export function buildMergeSetup(
   const primaryScale = resolveUnitScale(firstModel);
   const firstModelOffset = modelOffsets.get(firstModel.id)!;
   const firstModelInfraMap = access.findInfrastructureEntities(firstModel.dataStore);
-  const primaryUnits = options.unitReconciliation === 'normalize'
-    ? readProfileProjectUnits(firstModel.dataStore)
-    : undefined;
+  const primaryUnits = readProfileProjectUnits(firstModel.dataStore);
 
   return {
     modelOffsets,
@@ -113,7 +112,10 @@ export function buildMergeSetup(
   };
 }
 
-/** Decide how one model folds into the merge from its length unit and reconciliation mode. */
+/**
+ * Decide how one model folds into the merge from its project units and reconciliation mode. `normalize` converts no
+ * angles, and unifies models of one length unit without rescaling their areas and volumes (#12720).
+ */
 export function resolveModelMode(
   model: MergeModelInput,
   isFirstModel: boolean,
@@ -121,7 +123,12 @@ export function resolveModelMode(
   included?: ReadonlySet<number>,
 ): ModelMode {
   const modelScale = resolveUnitScale(model);
-  if (isFirstModel || setup.assumeShared || unitScalesEqual(modelScale, setup.primaryScale)) {
+  const differing = isFirstModel || setup.assumeShared ? [] : differingUnits(
+    { units: readProfileProjectUnits(model.dataStore), length: modelScale },
+    { units: setup.primaryUnits, length: setup.primaryScale },
+  );
+  const anglesAgree = !differing.includes('plane angle');
+  if (differing.length === 0 || (setup.normalize && anglesAgree && !differing.includes('length'))) {
     return {
       compatible: true,
       lengthFactor: 1,
@@ -131,7 +138,7 @@ export function resolveModelMode(
       normalized: false,
     };
   }
-  if (setup.normalize) {
+  if (setup.normalize && anglesAgree) {
     const factors = contentUnitFactors(
       readProfileProjectUnits(model.dataStore),
       setup.primaryUnits,
@@ -152,7 +159,7 @@ export function resolveModelMode(
       };
     }
   }
-  return { compatible: false, lengthFactor: 1, areaFactor: 1, volumeFactor: 1, effectiveScale: modelScale, normalized: false };
+  return { compatible: false, lengthFactor: 1, areaFactor: 1, volumeFactor: 1, effectiveScale: modelScale, normalized: false, differing };
 }
 
 /** One written rel per single-valued inverse (#5471, #5726, #5774). */
@@ -316,7 +323,7 @@ export function planMergedModel(
       const type = (completeIndex.get(id)?.type ?? '').toUpperCase();
       if (!compatible || !canUnifyConvertedType(type, sourceSchema, targetSchema)) continue;
       const later = recordOrigin(origin, id);
-      const prior = guidToFinalId.match(guid, type, later, copy => copy.canUnify && unitScalesEqual(copy.scale, setup.primaryScale));
+      const prior = guidToFinalId.match(guid, type, later, copy => copy.canUnify && copy.unified);
       if (prior === 'apart') keptApart.add(id);
       if (prior === undefined || prior === 'apart' || !firstLocal) continue;
       if (!isSharedContainerType(type)) {

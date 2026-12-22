@@ -143,7 +143,7 @@ impl<'c> PlannerGuids<'c> {
                 Some(_) => {}
                 None if repeated => written.push((g.clone(), None)),
                 None => {
-                    let known = m.schemas.0 == m.schemas.1 && can_unify_by_global_id(ty, None) && !type_sets.contains(id);
+                    let known = m.compatible && m.schemas.0 == m.schemas.1 && can_unify_by_global_id(ty, None) && !type_sets.contains(id);
                     written.push((g.clone(), known.then(|| (id.saturating_add(m.base), m.scale, is_container_type(ty), Rc::new(source(*id))))));
                 }
             }

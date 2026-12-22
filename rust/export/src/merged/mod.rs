@@ -20,7 +20,7 @@
 //!   the forward-reference closure ([`plan::resolve_included`]).
 //!
 //! Genuine cross-unit rescaling (`unitReconciliation: 'normalize'`) is deferred:
-//! a model whose length unit is incompatible with the first is **federated**
+//! a model whose units are incompatible with the first is **federated**
 //! (kept as its own project, never mis-scaled) and [`MergedStats::unit_rescale_required`]
 //! is set so the caller can gate that case to the JS path.
 

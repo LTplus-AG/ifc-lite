@@ -257,7 +257,6 @@ pub(super) struct PlanCtx<'a> {
     pub(super) merge_sites: ContainerMergeStrategy,
     pub(super) merge_buildings: ContainerMergeStrategy,
     pub(super) merge_storeys: StoreyMergeStrategy,
-    pub(super) primary_scale: f64,
     pub(super) guid_to_final: &'a HashMap<String, GuidRecord<'a>>,
     pub(super) schemas: (&'static str, &'static str),
     /// The model's source, for the content comparison (#12648).

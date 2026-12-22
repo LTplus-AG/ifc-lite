@@ -184,7 +184,7 @@ export class PlannerGuids {
         continue;
       }
       const type = model.typeOf(id);
-      const known = model.keepsGuids && canUnifyByGlobalId(type) && !typeSets.has(id);
+      const known = model.compatible && model.keepsGuids && canUnifyByGlobalId(type) && !typeSets.has(id);
       written.set(guid, known ? {
         finalId: id + model.offset, scale: model.effectiveScale, container: this.isContainer(type),
         modelId: model.modelId, localId: id, metres: model.metres, ...recordOrigin(model.origin, id),

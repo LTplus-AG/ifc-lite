@@ -73,14 +73,16 @@ pub(super) fn unmerged_tail(stats: &mut MergedStats, merged: usize, total: usize
 /// refused while resolving closures, and types kept unconverted.
 pub(super) fn push_merge_warnings(
     stats: &mut MergedStats,
+    federated_units: &BTreeSet<super::units::ComparedUnit>,
     refused_refs_total: usize,
     unrepresented_types_kept: BTreeSet<String>,
     schema: &str,
 ) {
     if stats.federated_model_count > 0 {
         stats.warnings.push(format!(
-            "{} model(s) had an incompatible length unit and were federated as separate IfcProject instances (relaxing IfcSingleProjectInstance).",
-            stats.federated_model_count
+            "{} model(s) had incompatible {} units and were federated as separate IfcProject instances (relaxing IfcSingleProjectInstance).",
+            stats.federated_model_count,
+            federated_units.iter().map(|unit| unit.name()).collect::<Vec<_>>().join(", ")
         ));
     }
 

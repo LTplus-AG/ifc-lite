@@ -27,6 +27,7 @@ import { getCompleteEntityIndex, type CompleteEntityIndex } from './entity-itera
 import { bakeMutatedModels, needsBake } from './merged-bake.js';
 import { armMergedModel } from './schema-converter-material-referent.js';
 import { SharedProductShapes } from './merged-shared-shape.js';
+import { FederatedModels } from './merged-unit-verdict.js';
 import { MergedGuids } from './merged-content-guids.js';
 import { fileSchemaIdentifier, validateStepTargetSchema, yieldForPaint } from '@ifc-lite/data';
 import { parseStepAttributeToken } from './merged-spatial-unify.js';
@@ -110,7 +111,7 @@ export class MergedExporter {
     const guidToFinalId = new MergedGuids();
     const sharedShapes = new SharedProductShapes(models);
     let isFirstModel = true;
-    let federatedModelCount = 0;
+    const federated = new FederatedModels();
     let normalizedModelCount = 0;
     const normalizeWarnings = new Set<string>();
     const [slotFill, ifc4Slots, enums] = [new Ifc2x3SlotFill(), new Ifc4SlotCheck(), mergedEnums(schema)];
@@ -124,7 +125,7 @@ export class MergedExporter {
       const completeIndex = getCompleteEntityIndex(model.dataStore);
       const visibility = this.computeIncludedEntityIds(model, options, completeIndex, source);
       const mode = resolveModelMode(model, isFirstModel, setup, visibility?.included);
-      if (!isFirstModel && !mode.compatible) federatedModelCount++;
+      if (!isFirstModel) federated.note(mode);
       if (mode.normalized) {
         normalizedModelCount++;
         collectNormalizeCaveats(model, this.models, normalizeWarnings, mode.georef);
@@ -180,7 +181,7 @@ export class MergedExporter {
       content,
       stats: buildMergeStats(
         this.models.length, allEntityLines.length, content.byteLength,
-        federatedModelCount, normalizedModelCount, normalizeWarnings, containerDrops?.count ?? 0,
+        federated, normalizedModelCount, normalizeWarnings, containerDrops?.count ?? 0,
       ),
     };
   }
@@ -194,7 +195,7 @@ export class MergedExporter {
       content,
       stats: buildMergeStats(
         this.models.length, doc.allEntityLines.length, content.byteLength,
-        doc.federatedModelCount, doc.normalizedModelCount, doc.normalizeWarnings, doc.droppedContainerCount,
+        doc.federated, doc.normalizedModelCount, doc.normalizeWarnings, doc.droppedContainerCount,
       ),
     };
   }
@@ -208,7 +209,7 @@ export class MergedExporter {
       content,
       stats: buildMergeStats(
         this.models.length, doc.allEntityLines.length, content.size,
-        doc.federatedModelCount, doc.normalizedModelCount, doc.normalizeWarnings, doc.droppedContainerCount,
+        doc.federated, doc.normalizedModelCount, doc.normalizeWarnings, doc.droppedContainerCount,
       ),
     };
   }
@@ -216,7 +217,7 @@ export class MergedExporter {
   private async collectMergedDocument(options: MergeExportOptions): Promise<{
     header: string;
     allEntityLines: string[];
-    federatedModelCount: number;
+    federated: FederatedModels;
     normalizedModelCount: number;
     normalizeWarnings: Set<string>;
     droppedContainerCount: number;
@@ -241,7 +242,7 @@ export class MergedExporter {
 
     let isFirstModel = true;
     let entitiesProcessed = 0;
-    let federatedModelCount = 0;
+    const federated = new FederatedModels();
     let normalizedModelCount = 0;
     const normalizeWarnings = new Set<string>(baked.warnings);
     const YIELD_INTERVAL = 2000;
@@ -266,7 +267,7 @@ export class MergedExporter {
       const completeIndex = getCompleteEntityIndex(model.dataStore);
       const visibility = this.computeIncludedEntityIds(model, options, completeIndex, source);
       const mode = resolveModelMode(model, isFirstModel, setup, visibility?.included);
-      if (!isFirstModel && !mode.compatible) federatedModelCount++;
+      if (!isFirstModel) federated.note(mode);
       if (mode.normalized) {
         normalizedModelCount++;
         collectNormalizeCaveats(model, this.models, normalizeWarnings, mode.georef);
@@ -334,7 +335,7 @@ export class MergedExporter {
     return {
       header,
       allEntityLines: placeObjectsForSchema(schema, allEntityLines),
-      federatedModelCount,
+      federated,
       normalizedModelCount,
       normalizeWarnings,
       droppedContainerCount: containerDrops?.count ?? 0,

@@ -11,6 +11,7 @@ import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { CompleteEntityIndex, ExportEntityRef } from './entity-iteration.js';
 import type { StepGeoreferencingOptions } from './step-coordinate-options.js';
 import type { InheritedUnits } from './merged-inherited-units.js';
+import type { ComparedUnit } from './merged-unit-verdict.js';
 import type { PrimaryContextState } from './merged-context.js';
 import type { MintedRecords, GeorefNormalizePlan } from './merged-georef-normalize.js';
 import type { WrittenApplications } from './merged-application.js';
@@ -69,6 +70,8 @@ export type ModelMode = {
   areaFactor: number;
   volumeFactor: number;
   effectiveScale: number;
+  /** The units that keep an incompatible model apart. */
+  differing?: readonly ComparedUnit[];
 } & (
   | {
       normalized: true;

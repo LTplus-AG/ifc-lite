@@ -12,7 +12,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use super::guid::{GuidMinter, GuidRecord, KeptApart, Origin};
 use super::plan::{build_plan, model_salt, ModelIndex, PlanCtx};
 use super::spatial::SpatialLookup;
-use super::units::{resolve_model_modes, ModelUnitMode};
+use super::units::{resolve_model_modes, ComparedUnit, ModelUnitMode};
 use super::{application, empty, first_model, orphan_shape, plan, single_parents, units, warnings};
 use super::{MergedModel, MergedOptions, MergedStats, UnitReconciliation};
 use crate::schema_detect::detect_schema;
@@ -32,7 +32,6 @@ pub(super) struct MergeSetup<'s, 'a> {
     canonical_project: Option<u32>,
     first_infra: HashMap<&'static str, u32>,
     spatial_lookup: SpatialLookup,
-    primary_scale: f64,
     modes: Vec<ModelUnitMode>,
     origins: Vec<Origin<'a>>,
     pub(super) drop_plan: Option<empty::DropPlan>,
@@ -51,7 +50,7 @@ impl<'s, 'a> MergeSetup<'s, 'a> {
         let modes = resolve_model_modes(models, opts.unit_reconciliation, primary_scale);
         let origins = Origin::all(models, &modes, crate::schema_convert::canon(schema), opts.unit_reconciliation == UnitReconciliation::Normalize); // #12648, #12720
         let drop_plan = empty::plan_drops_for_schema(models, opts, schema, &spatial_lookup, &modes, &origins);
-        Self { models, opts, schema, canonical_project, first_infra, spatial_lookup, primary_scale, modes, origins, drop_plan }
+        Self { models, opts, schema, canonical_project, first_infra, spatial_lookup, modes, origins, drop_plan }
     }
 }
 
@@ -64,6 +63,8 @@ pub(super) struct MergeRun<'r> {
     /// for why this is a diagnostic about the source file, not a completeness
     /// gap in the merge (#3752).
     refused_refs_total: usize,
+    /// The units that kept a federated model apart.
+    federated_units: BTreeSet<ComparedUnit>,
     upgrade: warnings::MergedUpgrade,
     upgrade_omissions: HashSet<u32>,
     /// #5116: a non-rooted type with no representation in the target schema
@@ -103,6 +104,7 @@ impl<'r> MergeRun<'r> {
         checks.typed_properties.enabled = true;
         Self {
             refused_refs_total: 0,
+            federated_units: BTreeSet::new(),
             upgrade: warnings::MergedUpgrade::default(),
             upgrade_omissions: HashSet::new(),
             unrepresented_types_kept: BTreeSet::new(),
@@ -152,8 +154,9 @@ impl<'r> MergeRun<'r> {
         // Unit mode. Counted here, not where the verdicts are resolved, so an
         // id-space break above still reports only the models actually merged.
         let mode = &setup.modes[i];
-        let (compatible, effective_scale) = (mode.compatible, mode.scale);
+        let compatible = mode.compatible;
         stats.federated_model_count += usize::from(mode.federated);
+        self.federated_units.extend(&mode.differing);
         stats.unit_rescale_required |= mode.rescale_required;
 
         // Empty spatial containers this model must not write (#3643). The plan
@@ -174,7 +177,6 @@ impl<'r> MergeRun<'r> {
             merge_sites: opts.merge_sites,
             merge_buildings: opts.merge_buildings,
             merge_storeys: opts.merge_storeys,
-            primary_scale: setup.primary_scale,
             guid_to_final: &self.guid_to_final,
             schemas: (crate::schema_convert::canon(&source_schema), crate::schema_convert::canon(schema)),
             origin: &setup.origins[i],
@@ -206,7 +208,6 @@ impl<'r> MergeRun<'r> {
             offset,
             is_first,
             compatible,
-            effective_scale,
             index: &index,
             plan: &plan,
             writes,
@@ -240,7 +241,7 @@ impl<'r> MergeRun<'r> {
         mut body: super::output::Body<'_>, out: super::output::Destination<'_>,
     ) -> std::io::Result<MergedStats> {
         stats.warnings.extend(super::storey_match::moved_storeys_warning(&self.moved_storeys));
-        warnings::push_merge_warnings(&mut stats, self.refused_refs_total, self.unrepresented_types_kept, schema);
+        warnings::push_merge_warnings(&mut stats, &self.federated_units, self.refused_refs_total, self.unrepresented_types_kept, schema);
         // The origin index and GUID comparisons are finished. Release them
         // before allocating the ownership graph or the conversion buffer.
         drop(self.guid_to_final);

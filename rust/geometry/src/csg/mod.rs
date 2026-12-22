@@ -440,8 +440,20 @@ impl ClippingProcessor {
     /// [`plane_eps`] for why it must scale with coordinate magnitude, why the
     /// magnitude is tracked per axis rather than maxed over all three, and why
     /// `near_band_from_extent` is deliberately not reused.
-    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub fn clip_mesh(&self, mesh: &Mesh, plane: &Plane) -> Result<Mesh> {
+        self.clip_mesh_with(mesh, plane, false)
+    }
+
+    /// One half of a closed mesh that is cut in two along `plane`: like
+    /// [`Self::clip_mesh`], except that a face lying ON the plane stays only
+    /// with the half whose material it bounds. `clip_mesh` keeps such a face in
+    /// both halves, because each counts the plane as its own.
+    pub(crate) fn clip_half(&self, mesh: &Mesh, plane: &Plane) -> Result<Mesh> {
+        self.clip_mesh_with(mesh, plane, true)
+    }
+
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn clip_mesh_with(&self, mesh: &Mesh, plane: &Plane, one_half: bool) -> Result<Mesh> {
         record_csg_op(3, mesh.triangle_count(), 0);
         let mut result = Mesh::new();
 
@@ -483,6 +495,12 @@ impl ClippingProcessor {
 
             // Clip triangle
             match plane_eps::clip_triangle_with_epsilon(&triangle, plane, eps) {
+                // Faces point away from their material, so a face on the plane
+                // that points into this half bounds the other one.
+                ClipResult::AllFront(tri)
+                    if one_half
+                        && [tri.v0, tri.v1, tri.v2].iter().all(|v| plane.signed_distance(v) <= eps)
+                        && tri.cross_product().dot(&plane.normal) > 0.0 => {}
                 ClipResult::AllFront(tri) => {
                     // Keep original triangle
                     add_triangle_to_mesh(&mut result, &tri);

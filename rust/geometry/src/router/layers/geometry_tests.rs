@@ -189,3 +189,82 @@ fn layer_gateway_slices_a_translated_extrusion_position() {
     assert_partition(1., [0.; 3], false, true, true);
     assert_partition(0.001, [5_000_000., 1_000_000., 300.], true, false, true);
 }
+
+/// A recess whose back lies on a layer interface. Its back is a face of the
+/// layer behind it and of no other: `behind` is that layer's place in the
+/// buildup. `from` and `to` are the recess's depth range in metres.
+fn assert_recess_back_has_one_layer(scale: f64, translation: [f64; 3], rotated: bool, from: f64, to: f64, behind: usize) {
+    let mut content = wall(scale, translation, rotated, false);
+    let size = 1. / scale;
+    let [x, y, z] = translation.map(|v| v / scale);
+    let z = z + size;
+    let reference = if rotated { "(0.,1.,0.)" } else { "(1.,0.,0.)" };
+    let depth = (to - from) / scale;
+    let middle = (from + to) / 2. / scale;
+    let records = format!(
+        "
+#20=IFCCARTESIANPOINT(({x},{y},{z}));
+#21=IFCDIRECTION({reference});
+#23=IFCAXIS2PLACEMENT3D(#20,$,#21);
+#24=IFCLOCALPLACEMENT($,#23);
+#25=IFCRECTANGLEPROFILEDEF(.AREA.,$,#27,{size},{depth});
+#26=IFCEXTRUDEDAREASOLID(#25,#2,#5,{size});
+#27=IFCAXIS2PLACEMENT2D(#28,$);
+#28=IFCCARTESIANPOINT((0.,{middle}));
+#29=IFCSHAPEREPRESENTATION($,'Body','SweptSolid',(#26));
+#30=IFCPRODUCTDEFINITIONSHAPE($,$,(#29));
+#31=IFCOPENINGELEMENT('opening',$,$,$,$,#24,#30,$,$);
+ENDSEC;"
+    );
+    content = content.replace("ENDSEC;", &records);
+    let voids = FxHashMap::from_iter([(9, vec![31])]);
+    let mut decoder = EntityDecoder::new(&content);
+    let element = decoder.decode_by_id(9).unwrap();
+    let router =
+        GeometryRouter::with_scale_and_rtc(scale, (translation[0], translation[1], translation[2]));
+    let output = router
+        .process_element_with_material_layers(&element, &mut decoder, &buildup(scale), &voids)
+        .unwrap()
+        .unwrap();
+
+    let back = if from < -0.15 { to } else { from };
+    let mut area = 0.;
+    let mut back_area = [0.; 3];
+    for (layer, sub) in output.sub_meshes.iter().enumerate() {
+        for triangle in sub.mesh.indices.chunks_exact(3) {
+            let points: [crate::Vector3<f64>; 3] =
+                std::array::from_fn(|i| local_point(&sub.mesh, triangle[i], rotated));
+            let triangle_area =
+                (points[1] - points[0]).cross(&(points[2] - points[0])).norm() * 0.5;
+            area += triangle_area;
+            if points.iter().all(|point| (point.y - back).abs() < 1e-5) {
+                back_area[layer] += triangle_area;
+            }
+        }
+    }
+    let mut expected_back = [0.; 3];
+    expected_back[behind] = 1.;
+    for (layer, (found, expected)) in back_area.iter().zip(expected_back).enumerate() {
+        assert!(
+            (found - expected).abs() < 1e-4,
+            "recess {from}..{to}: layer {layer} has {found} m2 of the back, not {expected}"
+        );
+    }
+    // The back takes the place of the square cut from the face. The recess adds
+    // its four sides, 1 m long each and as deep as it reaches into the wall.
+    let reach = to.min(0.15) - from.max(-0.15);
+    let expected = 28.2 + 4. * reach;
+    assert!((area - expected).abs() < 1e-4, "recess {from}..{to}: shell area {area}, not {expected}");
+}
+
+#[test]
+fn the_back_of_a_recess_on_an_interface_belongs_to_the_layer_behind_it() {
+    let survey = [5_000_000., 1_000_000., 300.];
+    for (scale, translation, rotated) in [(1., [0.; 3], false), (0.001, survey, true)] {
+        // Through the first layer, through the first two, and the same from the
+        // other face of the wall.
+        for (from, to, behind) in [(-0.35, -0.1, 1), (-0.35, 0.1, 2), (0.1, 0.35, 1), (-0.1, 0.35, 0)] {
+            assert_recess_back_has_one_layer(scale, translation, rotated, from, to, behind);
+        }
+    }
+}

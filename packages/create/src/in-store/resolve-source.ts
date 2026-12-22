@@ -13,7 +13,7 @@
  * backend layer can call it without needing parser internals.
  */
 
-import { EntityExtractor, effectiveStoreyId, propertyDefinitionsInModel, type IfcDataStore } from '@ifc-lite/parser';
+import { EntityExtractor, effectiveStoreyId, propertyDefinitionsInModel, relatingValue, type IfcDataStore } from '@ifc-lite/parser';
 import { type IfcAttributeValue, type StoreEditor } from '@ifc-lite/mutations';
 import { resolvedTypeName } from '@ifc-lite/data';
 import { asRef, createStyleEntityReader, refList } from './style-entity-reader.js';
@@ -252,7 +252,7 @@ function collectSourceAssociations(
         return typeof name !== 'string' || !(definition?.type.toUpperCase() === 'IFCELEMENTQUANTITY'
           ? deletedQuantities : deletedProperties).has(name);
       })
-      : [asRef(entity.attributes[5])].filter((id): id is number => id !== null);
+      : [asRef(relatingValue(entity.attributes[5]))].filter((id): id is number => id !== null);
     const relatingExpressId = relatingExpressIds[0];
     // RelatingPropertyDefinition / RelatingType / etc. is required
     // by the schema, so a missing one is a hard skip. OwnerHistory

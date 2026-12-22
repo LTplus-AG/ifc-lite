@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 import { generateIfcGuid } from '@ifc-lite/encoding';
 import type { StoreEditor } from '@ifc-lite/mutations';
-import type { IfcDataStore } from '@ifc-lite/parser';
+import { relatingValue, type IfcDataStore } from '@ifc-lite/parser';
 import type { AuthoringGuidOptions } from './anchor.js';
 import { AnchorEntityReader } from './resolve-anchor.js';
 import { liveEntityConforms } from './resolve-relations.js';
@@ -27,7 +27,7 @@ export function mirrorDoorHandedness(
   // Snapshot membership before emitting relationships of the same class.
   for (const id of [...reader.ids('IFCRELDEFINESBYTYPE')]) {
     const rel = reader.entity(id)!;
-    const related = rel.attributes[4], typeId = refId(rel.attributes[5]);
+    const related = rel.attributes[4], typeId = refId(relatingValue(rel.attributes[5]));
     if (!Array.isArray(related) || typeId === null) continue;
     const selected = related.filter(value => doors.has(refId(value) ?? -1));
     if (!selected.length) continue;

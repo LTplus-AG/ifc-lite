@@ -125,7 +125,7 @@ export {
 export { extractMaterials, getMaterialForElement, getMaterialNameForElement, type MaterialsData, type Material, type MaterialLayer, type MaterialLayerSet } from './material-extractor.js';
 export { materialAssignmentsAvailable } from './material-overlay.js';
 export { extractGeoreferenceCandidates, type GeoreferenceCandidates } from './georef-candidates.js';
-export { isUnrepresentableNumericValue } from './attribute-helpers.js';
+export { isUnrepresentableNumericValue, relatingValue } from './attribute-helpers.js';
 export { GEOREF_PSET_NAMES, georefPsetKey, georefPsetsInUse, isCountedValue, readEPSetMapConversion, type GeorefPsetKey } from './georef-epset.js';
 export { inferMapUnitScaleFromLabel } from './map-unit-label.js'; // the readers' MapUnit label table, for the exporter that writes one
 export { extractGeoreferenceCandidatesOnDemand } from './on-demand-georeferencing.js';

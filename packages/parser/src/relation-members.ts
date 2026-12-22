@@ -8,8 +8,13 @@ import { hasViewAttributeValue, type MetadataReadView } from './effective-metada
 
 type Row = { readonly attributes: readonly unknown[] };
 
+/** The two slots of a type relationship that name entities. */
+const MEMBERS = [4, 'RelatedObjects'] as const;
+const TYPE = [5, 'RelatingType'] as const;
+
 /**
- * The rule for one member of a type or property relationship (`RelatedObjects`, slot 4).
+ * The rule for one member of a type or property relationship (`RelatedObjects`, slot 4),
+ * and for the type it assigns (`RelatingType`, slot 5).
  * The on-demand readers of types, property sets and quantities use it, so they agree with
  * each other.
  *
@@ -19,10 +24,10 @@ type Row = { readonly attributes: readonly unknown[] };
  * was quoted. Quoted text that looks like a reference is left out (undefined). Any other
  * value that cannot name an element is null, and the strict reader refuses the row for it.
  */
-function memberReader(view: MetadataReadView, id: number, list: readonly unknown[]): (value: unknown, index: number) => number | null | undefined {
+function memberReader(view: MetadataReadView, id: number, list: readonly unknown[], [slot, name]: typeof MEMBERS | typeof TYPE = MEMBERS): (value: unknown, index: number) => number | null | undefined {
   const converted = convertedValues.get(list);
   let edited: boolean | undefined;
-  const fromFile = () => !(edited ??= hasViewAttributeValue(view, id, 4, 'RelatedObjects'));
+  const fromFile = () => !(edited ??= hasViewAttributeValue(view, id, slot, name));
   // The parser reads IFCINTEGER(12) as its class and its value.
   const typed = list.length === 2 && typeof list[0] === 'string' && /^IFC\w+$/i.test(list[0]) && fromFile();
   return (value, index) => {
@@ -46,4 +51,12 @@ export function namesMember(view: MetadataReadView, id: number, record: Row, sub
   if (!Array.isArray(list)) return false;
   const read = memberReader(view, id, list);
   return list.some((value, index) => read(value, index) === subject);
+}
+
+/** The type a type relationship assigns, or null when it names none. A one-item list names
+ * its item, as in the parser (#14448). Any other list names no type. */
+export function relatingTypeId(view: MetadataReadView, id: number, record: Row): number | null {
+  const target = record.attributes[5];
+  const list = Array.isArray(target) ? target : [target];
+  return list.length === 1 ? memberReader(view, id, list, TYPE)(list[0], 0) ?? null : null;
 }

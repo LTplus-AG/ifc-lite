@@ -42,14 +42,14 @@ const CYCLE_CHECK_VISIT_BUDGET = 2_000_000;
  */
 function aggregatedDescendants(
   childId: number,
-  relationships: RelationshipGraph,
+  childrenOf: (id: number) => readonly number[],
   budget: { visits: number },
 ): Set<number> | null {
   const visited = new Set<number>([childId]);
   const stack: number[] = [childId];
   while (stack.length > 0) {
     const current = stack.pop() as number;
-    for (const kid of relationships.getRelated(current, RelationshipType.Aggregates, 'forward')) {
+    for (const kid of childrenOf(current)) {
       if (--budget.visits < 0) return null;
       if (!visited.has(kid)) {
         visited.add(kid);
@@ -58,6 +58,26 @@ function aggregatedDescendants(
     }
   }
   return visited;
+}
+
+/**
+ * Which of the parents that aggregate `childId`, in declaration order, is its
+ * canonical one: the first that does not close a cycle back through the child
+ * (see `computeCanonicalParent`), else the first. `rejected` lists the
+ * candidates skipped before it. Null when the budget ran out. The edited
+ * session asks the same question of its own edges (`effectiveSpatialMemberIds`).
+ */
+export function chooseAggregateParent(
+  childId: number,
+  parents: readonly number[],
+  childrenOf: (id: number) => readonly number[],
+  budget: { visits: number } = { visits: CYCLE_CHECK_VISIT_BUDGET },
+): { parent: number; rejected: number[] } | null {
+  if (parents.length < 2) return { parent: parents[0], rejected: [] };
+  const descendants = aggregatedDescendants(childId, childrenOf, budget);
+  if (descendants === null) return null;
+  const at = parents.findIndex((parent) => !descendants.has(parent));
+  return at < 0 ? { parent: parents[0], rejected: [] } : { parent: parents[at], rejected: parents.slice(0, at) };
 }
 
 /**
@@ -110,6 +130,7 @@ export function computeCanonicalParent(
   const visitBudget = options.cycleCheckVisitBudget ?? CYCLE_CHECK_VISIT_BUDGET;
   const cycleBudget = { visits: visitBudget };
   let cycleBudgetExhausted = false;
+  const aggregatedChildren = (id: number) => relationships.getRelated(id, RelationshipType.Aggregates, 'forward');
 
   const claimFirstDeclaredParent = (
     predicate: (childId: number) => boolean,
@@ -124,7 +145,7 @@ export function computeCanonicalParent(
       // order here. This mirrors apps/server's `canonical_parent`
       // (`spatial.rs`), which does `entry(...).or_insert(...)` while
       // iterating relationships in file-scan order: first occurrence wins.
-      let winner = edges[0];
+      let winner = edges[0].target;
       if (relType === RelationshipType.Aggregates && edges.length > 1) {
         // A child named as the target of more than one IfcRelAggregates is
         // already a malformed file, but one shape needs a special rule: a
@@ -155,8 +176,10 @@ export function computeCanonicalParent(
         //
         // One descendant walk per contested child (not per candidate), under a
         // file-wide visit budget - see CYCLE_CHECK_VISIT_BUDGET.
-        const descendants = cycleBudgetExhausted ? null : aggregatedDescendants(childId, relationships, cycleBudget);
-        if (descendants === null) {
+        const choice = cycleBudgetExhausted
+          ? null
+          : chooseAggregateParent(childId, edges.map((edge) => edge.target), aggregatedChildren, cycleBudget);
+        if (choice === null) {
           if (!cycleBudgetExhausted) {
             cycleBudgetExhausted = true;
             log.warn(
@@ -164,25 +187,17 @@ export function computeCanonicalParent(
                 'remaining multi-parent children resolve to their first-declared IfcRelAggregates edge',
             );
           }
-        } else {
-          const rejected: number[] = [];
-          const nonCyclic = edges.find((edge) => {
-            const cyclic = descendants.has(edge.target);
-            if (cyclic) rejected.push(edge.target);
-            return !cyclic;
-          });
-          if (nonCyclic && nonCyclic !== winner) {
-            log.warn(
-              `Ignored ${rejected.length} aggregation back-edge cycle(s): #${childId} kept parent #${nonCyclic.target}, ` +
-                `not ${rejected.map((id) => `#${id}`).join(', ')} (each would have closed a cycle back through #${childId})`,
-            );
-            winner = nonCyclic;
-          }
+        } else if (choice.rejected.length > 0) {
+          log.warn(
+            `Ignored ${choice.rejected.length} aggregation back-edge cycle(s): #${childId} kept parent #${choice.parent}, ` +
+              `not ${choice.rejected.map((id) => `#${id}`).join(', ')} (each would have closed a cycle back through #${childId})`,
+          );
+          winner = choice.parent;
         }
       }
       // Inverse edges flip source/target, so `target` here is the original
       // relationship's `relating_id` (the parent).
-      canonicalParent.set(childId, winner.target);
+      canonicalParent.set(childId, winner);
     }
   };
 

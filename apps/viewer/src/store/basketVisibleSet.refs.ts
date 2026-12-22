@@ -70,6 +70,8 @@ interface SpatialSubtreeRelationships extends AggregationRelationships {
   isLiveStorey?: (containerId: number) => boolean;
   /** A container the parsed tree lacks that has geometry of its own: a room, or a product retyped to a container. */
   hasOwnGeometry?: (containerId: number) => boolean;
+  /** The entity has a Representation in the file: a Site's terrain, or an assembly saved as a Building (#14614). */
+  hasRepresentation?: (expressId: number) => boolean;
   /** A container the session added to the parsed tree: created, retyped to one, or attached to the project. */
   isAddedContainer?: (containerId: number) => boolean;
 }
@@ -81,8 +83,10 @@ export function spatialSubtreeRelationships(
   store: IfcDataStore | null | undefined,
   view: MutablePropertyView | null | undefined,
 ): SpatialSubtreeRelationships | undefined {
-  const relationships = ownedAggregationRelationships(store, view);
-  if (!store || !relationships || !view?.hasPendingChanges()) return relationships;
+  const owned = ownedAggregationRelationships(store, view);
+  if (!store || !owned) return owned;
+  const relationships = { ...owned, hasRepresentation: (id: number) => store.entities?.hasGeometry?.(id) ?? false };
+  if (!view?.hasPendingChanges()) return relationships;
   const liveType = (id: number) => view.isDeleted(id) ? '' : effectiveContextType(store, view, id);
   return {
     ...relationships,
@@ -315,7 +319,7 @@ export function collectSpatialSubtreeElementsWithIfcSpace(
     const [id, node] = stack.pop()!;
     if (visited.has(id)) continue;
     visited.add(id);
-    if (node ? isSpaceLikeSpatialType(node.type) : relationships?.hasOwnGeometry?.(id)) add(id);
+    if (node ? isSpaceLikeSpatialType(node.type) || relationships?.hasRepresentation?.(id) : relationships?.hasOwnGeometry?.(id)) add(id);
     addMembers(id, node?.elements ?? []);
     const parsed = new Map((node?.children ?? []).map(child => [child.expressId, child]));
     for (const child of relationships?.childrenOf?.(id, [...parsed.keys()]) ?? parsed.keys()) {

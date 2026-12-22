@@ -57,7 +57,7 @@ export interface SpatialNode {
   longName?: string;
   elevation?: number;
   children: SpatialNode[];
-  elements: number[];  // Direct contained elements
+  elements: number[];  // Direct elements: contained ones, then those aggregated here that nothing contains
 }
 
 export interface SpatialHierarchy {

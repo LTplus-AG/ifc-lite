@@ -7,7 +7,7 @@
 //! module-size ratchet. Built after the node tree so the storey ruling can
 //! tell a project-reachable storey from a rescued orphan (#4310).
 
-use super::super::types::{EntityMetadata, Relationship, SpatialNode};
+use super::super::types::{Relationship, SpatialNode};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 pub(super) struct ElementLookups {
@@ -17,15 +17,15 @@ pub(super) struct ElementLookups {
     pub space: Vec<(u32, u32)>,
 }
 
-/// `IFCRELCONTAINEDINSPATIALSTRUCTURE` pairs bucketed by container type.
+/// The `members` rows of `SpatialMaps` (`(container, element)`, never a spatial
+/// node as element) bucketed by container type.
 /// `project_reachable` is the node set BEFORE orphan rescue; only those
 /// storeys compete for the first-declared storey slot.
 pub(super) fn build_element_lookups(
     relationships: &[Relationship],
-    entity_map: &FxHashMap<u32, &EntityMetadata>,
+    members: &[(u32, u32)],
     nodes_map: &FxHashMap<u32, SpatialNode>,
     project_reachable: &FxHashSet<u32>,
-    is_spatial_type: impl Fn(&str) -> bool,
     is_building_like_spatial_type: impl Fn(&str) -> bool,
     is_space_like_spatial_type: impl Fn(&str) -> bool,
 ) -> ElementLookups {
@@ -59,46 +59,25 @@ pub(super) fn build_element_lookups(
     let mut orphan_storey_claimed: FxHashSet<u32> = FxHashSet::default();
     let mut element_to_orphan_storey: Vec<(u32, u32)> = Vec::new();
 
-    for rel in relationships {
-        if rel.rel_type.to_uppercase() == "IFCRELCONTAINEDINSPATIALSTRUCTURE" {
-            let spatial_id = rel.relating_id;
-            let element_id = rel.related_id;
-
-            // Skip a target that was promoted to a spatial-structure node above: it is
-            // not a leaf element, so it has no place in these element_to_* lookups
-            // (mirrors containedElements excluding containedSpatialChildren in
-            // packages/parser/src/spatial-hierarchy-builder.ts).
-            let target_is_spatial = entity_map
-                .get(&element_id)
-                .map(|e| {
-                    let target_type_upper = e.type_name.to_uppercase();
-                    is_spatial_type(&target_type_upper) && target_type_upper != "IFCPROJECT"
-                })
-                .unwrap_or(false);
-            if target_is_spatial {
-                continue;
-            }
-
-            if let Some(spatial_node) = nodes_map.get(&spatial_id) {
-                let type_upper = spatial_node.type_name.to_uppercase();
-                if type_upper == "IFCBUILDINGSTOREY" {
-                    // First-declared wins: an element already claimed by an
-                    // earlier-declared storey ignores every later-declared one.
-                    if !project_reachable.contains(&spatial_id) {
-                        if orphan_storey_claimed.insert(element_id) {
-                            element_to_orphan_storey.push((element_id, spatial_id));
-                        }
-                    } else if storey_claimed.insert(element_id) {
-                        element_to_storey.push((element_id, spatial_id));
-                    }
-                } else if is_building_like_spatial_type(&type_upper) {
-                    element_to_building.push((element_id, spatial_id));
-                } else if type_upper == "IFCSITE" {
-                    element_to_site.push((element_id, spatial_id));
-                } else if is_space_like_spatial_type(&type_upper) {
-                    element_to_space.push((element_id, spatial_id));
+    for &(spatial_id, element_id) in members {
+        let Some(spatial_node) = nodes_map.get(&spatial_id) else { continue };
+        let type_upper = spatial_node.type_name.to_uppercase();
+        if type_upper == "IFCBUILDINGSTOREY" {
+            // First-declared wins: an element already claimed by an
+            // earlier-declared storey ignores every later-declared one.
+            if !project_reachable.contains(&spatial_id) {
+                if orphan_storey_claimed.insert(element_id) {
+                    element_to_orphan_storey.push((element_id, spatial_id));
                 }
+            } else if storey_claimed.insert(element_id) {
+                element_to_storey.push((element_id, spatial_id));
             }
+        } else if is_building_like_spatial_type(&type_upper) {
+            element_to_building.push((element_id, spatial_id));
+        } else if type_upper == "IFCSITE" {
+            element_to_site.push((element_id, spatial_id));
+        } else if is_space_like_spatial_type(&type_upper) {
+            element_to_space.push((element_id, spatial_id));
         }
     }
 

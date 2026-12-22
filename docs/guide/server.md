@@ -684,6 +684,11 @@ interface SpatialNode {
 }
 ```
 
+`element_ids` lists what the node contains, then the elements it aggregates
+directly and that nothing contains, as `@ifc-lite/parser` does. The two differ in
+one case: the parser also reads `IfcRelNests` as aggregation, so an element that a
+container only nests is listed there and not here.
+
 ## Parquet Format
 
 The server uses Apache Parquet for efficient binary serialization.

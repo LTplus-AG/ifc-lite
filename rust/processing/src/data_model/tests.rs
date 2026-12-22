@@ -3266,3 +3266,59 @@ END-ISO-10303-21;
     let storey = nodes.iter().find(|n| n.entity_id == 2).unwrap();
     assert_eq!(storey.children_ids, [3]);
 }
+
+/// Storey #2 holds room #3; elements are #10 and up.
+fn aggregated_elements_model(records: &str) -> DataModel {
+    extract_data_model_checked(&format!(
+        r#"ISO-10303-21;
+HEADER;
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('Proj000000000000000001',$,'Project',$,$,$,$,$,$);
+#2=IFCBUILDINGSTOREY('Stor000000000000000001',$,'Storey',$,$,$,$,$,.ELEMENT.,$);
+#3=IFCSPACE('Spac000000000000000001',$,'Room',$,$,$,$,$,.ELEMENT.,$,$);
+#10=IFCELEMENTASSEMBLY('Assm000000000000000001',$,'A',$,$,$,$,$,$,$);
+#11=IFCBEAM('Beam000000000000000001',$,'B',$,$,$,$,$,$);
+#12=IFCBEAM('Beam000000000000000002',$,'C',$,$,$,$,$,$);
+#100=IFCRELAGGREGATES('Agg0000000000000000001',$,$,$,#1,(#2));
+#101=IFCRELAGGREGATES('Agg0000000000000000002',$,$,$,#2,(#3));
+{records}
+ENDSEC;
+END-ISO-10303-21;
+"#
+    ))
+}
+
+/// The nodes of the tree, by id, and the elements the storey and the room list.
+fn aggregated_elements_tree(dm: &DataModel) -> (Vec<u32>, Vec<u32>, Vec<u32>) {
+    let nodes = &dm.spatial_hierarchy.nodes;
+    let mut ids: Vec<u32> = nodes.iter().map(|n| n.entity_id).collect();
+    ids.sort_unstable();
+    let elements = |id| nodes.iter().find(|n| n.entity_id == id).unwrap().element_ids.clone();
+    (ids, elements(2), elements(3))
+}
+
+#[test]
+fn elements_a_container_aggregates_are_its_elements_not_nodes_14614() {
+    let dm = aggregated_elements_model(
+        "#102=IFCRELAGGREGATES('Agg0000000000000000003',$,$,$,#2,(#10));
+#103=IFCRELAGGREGATES('Agg0000000000000000004',$,$,$,#10,(#11));
+#104=IFCRELAGGREGATES('Agg0000000000000000005',$,$,$,#3,(#12));",
+    );
+    assert_eq!(aggregated_elements_tree(&dm), (vec![1, 2, 3], vec![10], vec![12]));
+    assert_eq!([10, 11, 12].map(|id| storey_of(&dm, id)), [Some(2); 3]);
+    assert_eq!(dm.spatial_hierarchy.element_to_space, [(12, 3)]);
+}
+
+#[test]
+fn an_aggregated_element_is_listed_once_and_containment_wins_14614() {
+    let dm = aggregated_elements_model(
+        "#102=IFCRELAGGREGATES('Agg0000000000000000003',$,$,$,#2,(#10,#11,#12,#12));
+#103=IFCRELAGGREGATES('Agg0000000000000000004',$,$,$,#3,(#12));
+#104=IFCRELCONTAINEDINSPATIALSTRUCTURE('Con0000000000000000001',$,$,$,(#10),#2);
+#105=IFCRELCONTAINEDINSPATIALSTRUCTURE('Con0000000000000000002',$,$,$,(#11),#3);",
+    );
+    assert_eq!(aggregated_elements_tree(&dm), (vec![1, 2, 3], vec![10, 12], vec![11]));
+    assert_eq!(dm.spatial_hierarchy.element_to_space, [(11, 3)]);
+}

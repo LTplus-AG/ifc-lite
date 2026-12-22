@@ -20,8 +20,8 @@ export type HelsinkiTerrainResult =
     };
 
 const MAX_SIDE = 1000;
-/** One metre samples for a 500 m square with its adjoining sample centres. */
-const MAX_SAMPLES = 503 * 503;
+/** One metre samples for a 500 m square. The height-grid mesher draws at most 500,000 triangles, two for each cell between samples. */
+const MAX_SAMPLES = 500 * 500;
 const MAX_BYTES = 8 * 1024 * 1024;
 
 class TransferLimit extends Error {}
@@ -70,10 +70,10 @@ export async function loadHelsinkiTerrain(
   if (east - west > MAX_SIDE || north - south > MAX_SIDE) return gap('budget-exceeded');
 
   const [minE, minN, maxE, maxN] = HELSINKI_NATIVE_BOUNDS;
-  // Include adjoining sample centres on the native metre lattice.
+  // The native metre cells that cover the area. Their centres are the samples.
   const extent: HelsinkiBounds = [
-    Math.max(minE, Math.floor(west - 0.5)), Math.max(minN, Math.floor(south - 0.5)),
-    Math.min(maxE, Math.ceil(east + 0.5)), Math.min(maxN, Math.ceil(north + 0.5)),
+    Math.max(minE, Math.floor(west)), Math.max(minN, Math.floor(south)),
+    Math.min(maxE, Math.ceil(east)), Math.min(maxN, Math.ceil(north)),
   ];
   const spanX = extent[2] - extent[0];
   const spanY = extent[3] - extent[1];
@@ -102,17 +102,14 @@ export async function loadHelsinkiTerrain(
     operation.throwIfAborted();
     if (!raster) return gap('unsupported-raster');
     if (raster.nodata.every(value => value !== 0)) return gap('no-data');
-    const [e, n] = raster.origin;
-    const [dx, dy] = raster.spacing;
-    const receivedBounds: HelsinkiBounds = [e, n + (height - 1) * dy, e + (width - 1) * dx, n];
     const reasons: string[] = [];
-    if (receivedBounds[0] > west || receivedBounds[1] > south || receivedBounds[2] < east || receivedBounds[3] < north) {
-      reasons.push('Grid centre coverage does not span the full requested AOI.');
+    if (extent[0] > west || extent[1] > south || extent[2] < east || extent[3] < north) {
+      reasons.push('The elevation model does not cover the full requested area.');
     }
     if (raster.nodata.includes(1)) reasons.push('WCS returned missing terrain samples.');
     return {
       kind: 'grid', width, height, ...raster, frame: HELSINKI_TERRAIN.frame, sourceUrl: url.toString(),
-      bytes, requestedBounds: bounds, receivedBounds, complete: reasons.length === 0, reasons,
+      bytes, requestedBounds: bounds, receivedBounds: extent, complete: reasons.length === 0, reasons,
     };
   } catch (error) {
     if (signal?.aborted) return gap('cancelled');

@@ -200,6 +200,21 @@ describe('convertMeshCollectionToBatch', () => {
     expect(collection.free).toHaveBeenCalledTimes(1);
   });
 
+  it('preserves a positions allocation failure through both releases (#14132)', () => {
+    const failure = new RangeError('positions allocation failed');
+    const mesh = {
+      ...fakeMesh({ expressId: 2 }),
+      get positions(): Float32Array { throw failure; },
+      free: vi.fn(() => { throw new Error('mesh still borrowed'); }),
+    };
+    const collection = fakeCollection([mesh]);
+    collection.free.mockImplementation(() => { throw new Error('collection still borrowed'); });
+
+    expect(() => convertMeshCollectionToBatch(asCollection(collection))).toThrow(failure);
+    expect(mesh.free).toHaveBeenCalledTimes(1);
+    expect(collection.free).toHaveBeenCalledTimes(1);
+  });
+
   it('skips null mesh slots', () => {
     const batch = convertMeshCollectionToBatch(
       asCollection(fakeCollection([null, fakeMesh({ expressId: 9 })]))

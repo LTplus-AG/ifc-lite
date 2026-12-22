@@ -315,7 +315,7 @@ export class WorkerParser {
       const input: ParserWorkerInputMessage = {
         type: 'parse',
         sourceFingerprint: options.sourceFingerprint,
-        // The lazy transport (CSR on-demand maps, column-backed byType) only under the opt-in.
+        packedLookups: true, // The lazy views (on-demand maps, column-backed byType) only under the opt-in:
         indexTransport: options.lazyIndexes === true ? 'columns-by-type-v1' : 'packed-index-v1',
         id,
         source,

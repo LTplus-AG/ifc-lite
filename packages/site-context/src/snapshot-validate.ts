@@ -6,7 +6,7 @@ import { validateSnapshotHierarchy } from './snapshot-hierarchy.js';
 import { createCrsEngine } from '@ifc-lite/geo';
 import { finiteTriplet, SiteContextFormatError } from './glb-frame.js';
 import type { ContextSnapshot } from './snapshot-types.js';
-import { array, epsg, finite, jsonObject, object, requireCondition as check, spend, string, type ValidationBudget } from './snapshot-validation-data.js';
+import { array, epsg, finite, jsonObject, metadataBudget, object, requireCondition as check, spend, string, type ValidationBudget } from './snapshot-validation-data.js';
 
 // Isolated engine: caller-installed definition/grid loaders cannot introduce network I/O.
 const projectionEngine = createCrsEngine();
@@ -154,9 +154,9 @@ export function validateContextSnapshot(value: unknown): asserts value is Contex
     check(!uniqueCapabilities.has(capability), 'required capabilities must be unique');
     uniqueCapabilities.add(capability);
   }
-  const budget = { remaining: 2_000_000 };
+  const budget = metadataBudget(snapshot.layers);
   // Across all meshes: at most 32 Mi scalar elements before allocating encoded buffers.
-  const geometryBudget = { remaining: 32 * 1024 * 1024 };
+  const geometryBudget = { remaining: 32 * 1024 * 1024, of: 'snapshot geometry' };
   const sourceIds = new Set<string>();
   for (const value of array(snapshot.sources, 'snapshot.sources', 10_000)) source(value, frame, sourceIds, budget);
   const layerKinds = new Set<string>();

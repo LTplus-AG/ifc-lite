@@ -78,6 +78,8 @@ export interface PlannerGuidModel {
   canUnify: (type: string) => boolean;
   /** Left out before GlobalId reconciliation: the unified IfcProject, a spatially unified container. */
   unifiedEarlier: (localId: number) => boolean;
+  /** A container whose GlobalId does not say which of the first model's is meant (`unifySpatialEntities`). */
+  hasUnclearGuid?: (localId: number) => boolean;
   /** In the output at all (visibility closure). */
   isIncluded: (localId: number) => boolean;
   /** Shape-adoption check matching `SharedProductShapes` so the planner sees adopted shapes (#13132). */
@@ -125,7 +127,7 @@ export class PlannerGuids {
       const prior = this.records.get(guid)!;
       if (model.isFirst || !model.compatible || prior === null || !model.canUnify(type)) continue;
       const later = recordOrigin(model.origin, id);
-      const onto = matchCopy([prior, ...this.copies.get(guid) ?? []], type, later, copy => this.isPrimaryUnit(copy.scale));
+      const onto = model.hasUnclearGuid?.(id) ? 'apart' : matchCopy([prior, ...this.copies.get(guid) ?? []], type, later, copy => this.isPrimaryUnit(copy.scale));
       // `isContainer` is the droppable set the plan decides on; `matchCopy` lets IfcProject and every spatial element unify without a content check.
       if (onto !== undefined && onto !== 'apart' && firstLocal && onto.container === this.isContainer(type)) {
         if (!isSharedContainerType(type)) {
@@ -184,7 +186,7 @@ export class PlannerGuids {
         continue;
       }
       const type = model.typeOf(id);
-      const known = model.keepsGuids && canUnifyByGlobalId(type) && !typeSets.has(id);
+      const known = model.compatible && model.keepsGuids && canUnifyByGlobalId(type) && !typeSets.has(id);
       written.set(guid, known ? {
         finalId: id + model.offset, scale: model.effectiveScale, container: this.isContainer(type),
         modelId: model.modelId, localId: id, metres: model.metres, ...recordOrigin(model.origin, id),

@@ -9,6 +9,7 @@
 
 import { RelationshipType, relationshipTypeName } from './relationship-type.js';
 import { binarySearchU32, buildShadowedColumns } from './relationship-graph-helpers.js';
+import { edgeMapLookup, edgeRowLookup, edgeRowMaps, packEdgeRows, type RelationshipEdgeRows } from './relationship-edge-rows.js';
 
 export interface Edge {
   target: number;
@@ -159,6 +160,8 @@ export interface RelationshipEdgesColumns {
   shadowedEdgeIndex?: Uint32Array;
   shadowedGroupOffsets?: Uint32Array;
   shadowedRelIds?: Uint32Array;
+  /** Stands in for `offsets` / `counts`, which are then empty; see `relationshipGraphToColumns`. */
+  rows?: RelationshipEdgeRows;
 }
 
 /**
@@ -256,21 +259,25 @@ function emptyRelationshipEdges(): RelationshipEdges {
  * the parser-worker transport layer.
  */
 export function relationshipEdgesFromColumns(columns: RelationshipEdgesColumns): RelationshipEdges {
-  const { offsets, counts, edgeTargets, edgeTypes, edgeRelIds, shadowedEdgeIndex, shadowedGroupOffsets, shadowedRelIds } = columns;
+  const { rows, edgeTargets, edgeTypes, edgeRelIds, shadowedEdgeIndex, shadowedGroupOffsets, shadowedRelIds } = columns;
+  let maps: Pick<RelationshipEdges, 'offsets' | 'counts'> | null = rows ? null : columns;
+  const allMaps = () => (maps ??= edgeRowMaps(rows!));
+  const lookup = rows ? edgeRowLookup(rows, edgeTargets.length) : edgeMapLookup(columns.offsets, columns.counts);
 
   const edges: RelationshipEdges = {
-    offsets,
-    counts,
+    get offsets() { return allMaps().offsets; },
+    get counts() { return allMaps().counts; },
     edgeTargets,
     edgeTypes,
     edgeRelIds,
 
     getEdges(entityId: number, type?: RelationshipType): Edge[] {
-      const o = offsets.get(entityId);
-      if (o === undefined) return [];
-      const c = counts.get(entityId)!;
+      const row = lookup.row(entityId);
+      if (row === undefined) return [];
+      const start = lookup.start(row);
+      const end = lookup.end(row);
       const out: Edge[] = [];
-      for (let i = o; i < o + c; i++) {
+      for (let i = start; i < end; i++) {
         if (type === undefined || edgeTypes[i] === type) {
           const edge: Edge = { target: edgeTargets[i], type: edgeTypes[i], relationshipId: edgeRelIds[i] };
           if (shadowedEdgeIndex !== undefined && shadowedGroupOffsets !== undefined && shadowedRelIds !== undefined) {
@@ -287,9 +294,10 @@ export function relationshipEdgesFromColumns(columns: RelationshipEdgesColumns):
     },
 
     getTargets(entityId: number, type?: RelationshipType): number[] {
-      const start = offsets.get(entityId);
-      if (start === undefined) return [];
-      const end = start + counts.get(entityId)!;
+      const row = lookup.row(entityId);
+      if (row === undefined) return [];
+      const start = lookup.start(row);
+      const end = lookup.end(row);
       const out: number[] = [];
       for (let i = start; i < end; i++) {
         if (type === undefined || edgeTypes[i] === type) out.push(edgeTargets[i]);
@@ -298,7 +306,7 @@ export function relationshipEdgesFromColumns(columns: RelationshipEdgesColumns):
     },
 
     hasAnyEdges(entityId: number): boolean {
-      return offsets.has(entityId);
+      return lookup.row(entityId) !== undefined;
     },
   };
   if (shadowedEdgeIndex !== undefined) Object.assign(edges, { shadowedEdgeIndex, shadowedGroupOffsets, shadowedRelIds });
@@ -354,12 +362,17 @@ export function relationshipGraphFromColumns(columns: RelationshipGraphColumns):
  * Extract the column data (CSR offsets, counts, parallel edge arrays) from
  * a `RelationshipGraph`. The returned typed arrays alias the source — they
  * detach from the source when used in a `postMessage` transfer list.
+ *
+ * `packRows` sends each half's row lookup as two fresh typed columns in place
+ * of the `offsets` / `counts` maps, for a receiver built with this package.
  */
-export function relationshipGraphToColumns(graph: RelationshipGraph): RelationshipGraphColumns {
+export function relationshipGraphToColumns(graph: RelationshipGraph, packRows = false): RelationshipGraphColumns {
   const toColumns = (edges: RelationshipEdges): RelationshipEdgesColumns => {
+    const rows = packRows ? packEdgeRows(edges.offsets, edges.counts, edges.edgeTargets.length) : undefined;
     const columns: RelationshipEdgesColumns = {
-      offsets: edges.offsets,
-      counts: edges.counts,
+      offsets: rows ? new Map() : edges.offsets,
+      counts: rows ? new Map() : edges.counts,
+      ...(rows ? { rows } : {}),
       edgeTargets: edges.edgeTargets,
       edgeTypes: edges.edgeTypes,
       edgeRelIds: edges.edgeRelIds,

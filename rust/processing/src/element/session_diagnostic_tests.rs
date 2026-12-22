@@ -95,7 +95,14 @@ fn type_map_polling_preserves_the_single_final_drain_order_across_distinct_proce
         &mut decoder, &router).unwrap();
     while execution.advance(&ctx, &mut decoder, &router).unwrap() {}
     let actual = execution.finish(&decoder, &router).unwrap();
-    assert_eq!(actual.csg_failures, expected, "polls must not reorder processor failure streams");
+    // The product owns its boolean items' reports; the CSG solid processor's
+    // log names no owner.
+    let reasons = |id: u32| actual.csg_failures[&id].iter().map(|failure| &failure.reason);
+    let published: Vec<_> = reasons(job.id).chain(reasons(ifc_lite_geometry::UNATTRIBUTED_PRODUCT_ID)).collect();
+    let drained: Vec<_> = ordered.iter().map(|failure| &failure.reason).collect();
+    assert_eq!(actual.csg_failures.len(), 2);
+    assert_eq!(published, drained, "polls must not reorder processor failure streams");
+    assert!(actual.csg_failures[&job.id].iter().all(|failure| failure.product_id == Some(job.id)));
     assert_eq!(actual.meshes.len(), 4);
     for (mesh, expected_volume) in actual.meshes.iter().zip(oracle_volumes) {
         assert!((volume(&mesh.positions, &mesh.indices) - expected_volume).abs() < 1e-12);

@@ -258,14 +258,15 @@ function applyMutation(
         }
       }
       break;
+    case 'DETACH_PROPERTY_SET':
+    case 'DETACH_QUANTITY_SET':
+      throw new Error('A name-based component cannot represent a set deletion by GlobalId.');
     case 'DELETE_PROPERTY_SET':
-      if (mutation.psetName) {
-        componentFor(entity).set(`pset:${mutation.psetName}`, null);
-      }
-      break;
     case 'DELETE_QUANTITY_SET':
+      if (mutation.setGlobalId !== undefined) throw new Error('A name-based component cannot represent a set deletion by GlobalId.');
       if (mutation.psetName) {
-        componentFor(entity).set(`qset:${mutation.psetName}`, null);
+        const kind = mutation.type === 'DELETE_PROPERTY_SET' ? 'pset' : 'qset';
+        componentFor(entity).set(`${kind}:${mutation.psetName}`, null);
       }
       break;
     case 'UPDATE_ATTRIBUTE':

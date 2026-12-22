@@ -200,6 +200,11 @@ describe('wasm-mesh-reader', () => {
         throw new Error('simulated mid-batch WASM trap');
       },
     });
+    // #14132: the failed getter can leave wasm-bindgen's borrow active.
+    second.free = () => {
+      second.freed++;
+      throw new Error('mesh still borrowed');
+    };
     const third = makeFakeHandle(30);
     const items = [first, second, third];
 

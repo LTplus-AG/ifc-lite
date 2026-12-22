@@ -96,10 +96,13 @@ test('configures transparent scene defaults, raises/retracts custom basemap warn
   assert.equal(viewer.scene.globe.depthTestAgainstTerrain, true);
   assert.equal(viewer.scene.globe.show, true);
   assert.equal(viewer.scene.fog.enabled, false);
-  assert.ok(
-    viewer.bottomContainer.style.top === '0' || viewer.bottomContainer.style.top === '0px',
-    `expected top-left attribution offset '0' or '0px', got '${viewer.bottomContainer.style.top}'`,
-  );
+  // The globe's own container ignores the pointer, so neither credit host may be inside it.
+  const { creditContainer, creditViewport } = viewer.options as Record<'creditContainer' | 'creditViewport', HTMLElement>;
+  for (const host of [creditContainer, creditViewport]) {
+    assert.ok(host.isConnected);
+    assert.equal(viewer.container.contains(host), false);
+  }
+  assert.notEqual(creditContainer, creditViewport);
   assert.deepEqual(viewer.imageryProviders, [provider]);
   assert.equal(provider.errorEvent.numberOfListeners, 1);
 

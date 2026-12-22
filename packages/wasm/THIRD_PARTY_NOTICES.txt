@@ -3883,12 +3883,12 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 
-=== aho-corasick 1.1.4 ===
+=== aho-corasick 1.1.5 ===
 Licence declaration: Unlicense OR MIT
 Source: registry+https://github.com/rust-lang/crates.io-index
 Scope: default pkg + pkg-retained; pkg-rhino; pkg-geoparquet; pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)
 Licence election: MIT
-Attribution: aho-corasick 1.1.4, licensed under MIT by maintainer default from Unlicense OR MIT
+Attribution: aho-corasick 1.1.5, licensed under MIT by maintainer default from Unlicense OR MIT
 
 --- COPYING (sha256 01c266bced4a434da0051174d6bee16a4c82cf634e2679b6155d40d75012390f) ---
 This project is dual-licensed under the Unlicense and MIT licenses.
@@ -5130,12 +5130,12 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 
-=== block-buffer 0.12.1 ===
+=== block-buffer 0.12.2 ===
 Licence declaration: MIT OR Apache-2.0
 Source: registry+https://github.com/rust-lang/crates.io-index
 Scope: default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)
 Licence election: MIT
-Attribution: block-buffer 0.12.1, licensed under MIT by maintainer default from MIT OR Apache-2.0
+Attribution: block-buffer 0.12.2, licensed under MIT by maintainer default from MIT OR Apache-2.0
 
 --- LICENSE-APACHE (sha256 a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5) ---
 Full text reproduced above under this SHA-256.
@@ -5435,12 +5435,12 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-=== bumpalo 3.20.2 ===
+=== bumpalo 3.20.4 ===
 Licence declaration: MIT OR Apache-2.0
 Source: registry+https://github.com/rust-lang/crates.io-index
 Scope: default pkg + pkg-retained; pkg-diff; pkg-rhino; pkg-geoparquet; pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)
 Licence election: MIT
-Attribution: bumpalo 3.20.2, licensed under MIT by maintainer default from MIT OR Apache-2.0
+Attribution: bumpalo 3.20.4, licensed under MIT by maintainer default from MIT OR Apache-2.0
 
 --- LICENSE-APACHE (sha256 a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2) ---
 Full text reproduced above under this SHA-256.
@@ -5687,12 +5687,12 @@ The `cfg_aliases!` macro uses a lot of the code from [`tectonic_cfg_support::tar
 ---
 
 
-=== cfg-if 1.0.4 ===
+=== cfg-if 1.0.5 ===
 Licence declaration: MIT OR Apache-2.0
 Source: registry+https://github.com/rust-lang/crates.io-index
 Scope: default pkg + pkg-retained; pkg-diff; pkg-rhino; pkg-geoparquet; pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)
 Licence election: MIT
-Attribution: cfg-if 1.0.4, licensed under MIT by maintainer default from MIT OR Apache-2.0
+Attribution: cfg-if 1.0.5, licensed under MIT by maintainer default from MIT OR Apache-2.0
 
 --- LICENSE-APACHE (sha256 a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2) ---
 Full text reproduced above under this SHA-256.
@@ -13134,12 +13134,12 @@ Scope: pkg-semantic (locked production closure, includes optional/target-specifi
 --- LICENSE (sha256 c5a7eb83ebc1223b53b073480fbbb2af9d7d4f3a23853ae5812b04f3f7d99e3e) ---
 Full text reproduced above under this SHA-256.
 
-=== pin-project-lite 0.2.17 ===
+=== pin-project-lite 0.2.19 ===
 Licence declaration: Apache-2.0 OR MIT
 Source: registry+https://github.com/rust-lang/crates.io-index
 Scope: default pkg + pkg-retained; pkg-diff; pkg-rhino; pkg-geoparquet; pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)
 Licence election: MIT
-Attribution: pin-project-lite 0.2.17, licensed under MIT by maintainer default from Apache-2.0 OR MIT
+Attribution: pin-project-lite 0.2.19, licensed under MIT by maintainer default from Apache-2.0 OR MIT
 
 --- LICENSE-APACHE (sha256 0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594) ---
 Full text reproduced above under this SHA-256.
@@ -13211,12 +13211,12 @@ Full text reproduced above under this SHA-256.
 --- LICENSE-MIT (sha256 23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3) ---
 Full text reproduced above under this SHA-256.
 
-=== proc-macro2 1.0.106 ===
+=== proc-macro2 1.0.107 ===
 Licence declaration: MIT OR Apache-2.0
 Source: registry+https://github.com/rust-lang/crates.io-index
 Scope: default pkg + pkg-retained; pkg-diff; pkg-rhino; pkg-geoparquet; pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)
 Licence election: MIT
-Attribution: proc-macro2 1.0.106, licensed under MIT by maintainer default from MIT OR Apache-2.0
+Attribution: proc-macro2 1.0.107, licensed under MIT by maintainer default from MIT OR Apache-2.0
 
 --- LICENSE-APACHE (sha256 62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a) ---
 Full text reproduced above under this SHA-256.
@@ -13255,12 +13255,12 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 
-=== quote 1.0.45 ===
+=== quote 1.0.47 ===
 Licence declaration: MIT OR Apache-2.0
 Source: registry+https://github.com/rust-lang/crates.io-index
 Scope: default pkg + pkg-retained; pkg-diff; pkg-rhino; pkg-geoparquet; pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)
 Licence election: MIT
-Attribution: quote 1.0.45, licensed under MIT by maintainer default from MIT OR Apache-2.0
+Attribution: quote 1.0.47, licensed under MIT by maintainer default from MIT OR Apache-2.0
 
 --- LICENSE-APACHE (sha256 62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a) ---
 Full text reproduced above under this SHA-256.
@@ -13996,12 +13996,12 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 
-=== regex-automata 0.4.14 ===
+=== regex-automata 0.4.19 ===
 Licence declaration: MIT OR Apache-2.0
 Source: registry+https://github.com/rust-lang/crates.io-index
 Scope: default pkg + pkg-retained; pkg-rhino; pkg-geoparquet; pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)
 Licence election: MIT
-Attribution: regex-automata 0.4.14, licensed under MIT by maintainer default from MIT OR Apache-2.0
+Attribution: regex-automata 0.4.19, licensed under MIT by maintainer default from MIT OR Apache-2.0
 
 --- LICENSE-APACHE (sha256 a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2) ---
 Full text reproduced above under this SHA-256.
@@ -14009,12 +14009,12 @@ Full text reproduced above under this SHA-256.
 --- LICENSE-MIT (sha256 6485b8ed310d3f0340bf1ad1f47645069ce4069dcc6bb46c7d5c6faf41de1fdb) ---
 Full text reproduced above under this SHA-256.
 
-=== regex-syntax 0.8.10 ===
+=== regex-syntax 0.8.12 ===
 Licence declaration: MIT OR Apache-2.0
 Source: registry+https://github.com/rust-lang/crates.io-index
 Scope: default pkg + pkg-retained; pkg-rhino; pkg-geoparquet; pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)
 Licence election: MIT
-Attribution: regex-syntax 0.8.10, licensed under MIT by maintainer default from MIT OR Apache-2.0
+Attribution: regex-syntax 0.8.12, licensed under MIT by maintainer default from MIT OR Apache-2.0
 
 --- LICENSE-APACHE (sha256 a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2) ---
 Full text reproduced above under this SHA-256.
@@ -14082,12 +14082,12 @@ use or other dealings in these Data Files or Software without prior
 written authorization of the copyright holder.
 
 
-=== regex 1.12.3 ===
+=== regex 1.13.2 ===
 Licence declaration: MIT OR Apache-2.0
 Source: registry+https://github.com/rust-lang/crates.io-index
 Scope: default pkg + pkg-retained; pkg-rhino; pkg-geoparquet; pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)
 Licence election: MIT
-Attribution: regex 1.12.3, licensed under MIT by maintainer default from MIT OR Apache-2.0
+Attribution: regex 1.13.2, licensed under MIT by maintainer default from MIT OR Apache-2.0
 
 --- LICENSE-APACHE (sha256 a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2) ---
 Full text reproduced above under this SHA-256.
@@ -14318,12 +14318,12 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-=== rustversion 1.0.22 ===
+=== rustversion 1.0.23 ===
 Licence declaration: MIT OR Apache-2.0
 Source: registry+https://github.com/rust-lang/crates.io-index
 Scope: default pkg + pkg-retained; pkg-diff; pkg-rhino; pkg-geoparquet; pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)
 Licence election: MIT
-Attribution: rustversion 1.0.22, licensed under MIT by maintainer default from MIT OR Apache-2.0
+Attribution: rustversion 1.0.23, licensed under MIT by maintainer default from MIT OR Apache-2.0
 
 --- LICENSE-APACHE (sha256 62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a) ---
 Full text reproduced above under this SHA-256.
@@ -14640,12 +14640,12 @@ Full text reproduced above under this SHA-256.
 --- LICENSE-MIT (sha256 23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3) ---
 Full text reproduced above under this SHA-256.
 
-=== sha1 0.10.6 ===
+=== sha1 0.10.7 ===
 Licence declaration: MIT OR Apache-2.0
 Source: registry+https://github.com/rust-lang/crates.io-index
 Scope: pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)
 Licence election: MIT
-Attribution: sha1 0.10.6, licensed under MIT by maintainer default from MIT OR Apache-2.0
+Attribution: sha1 0.10.7, licensed under MIT by maintainer default from MIT OR Apache-2.0
 
 --- LICENSE-APACHE (sha256 a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5) ---
 Full text reproduced above under this SHA-256.
@@ -14940,6 +14940,41 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 
+=== snap 1.1.2 ===
+Licence declaration: BSD-3-Clause
+Source: registry+https://github.com/rust-lang/crates.io-index
+Scope: default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)
+
+--- COPYING (sha256 7ca1297d23644e30bd489193a82a33f324e5fe33f25df4195649b91b883df967) ---
+Copyright 2011, The Snappy-Rust Authors. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+    * Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+    * Redistributions in binary form must reproduce the above
+copyright notice, this list of conditions and the following disclaimer
+in the documentation and/or other materials provided with the
+distribution.
+    * Neither the name of the copyright holder nor the names of its
+contributors may be used to endorse or promote products derived from
+this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+
 === socket2 0.6.3 ===
 Licence declaration: MIT OR Apache-2.0
 Source: registry+https://github.com/rust-lang/crates.io-index
@@ -15005,12 +15040,12 @@ Full text reproduced above under this SHA-256.
 --- https://raw.githubusercontent.com/oxigraph/oxigraph/7b54ff749c51baa729f7a733a2f02917823ff4a9/LICENSE-MIT (sha256 1f4f6736adc52ebfda18bb84947e0ef492bd86a408c0e83872efb75ed5e02838) ---
 Full text reproduced above under this SHA-256.
 
-=== syn 2.0.117 ===
+=== syn 2.0.119 ===
 Licence declaration: MIT OR Apache-2.0
 Source: registry+https://github.com/rust-lang/crates.io-index
 Scope: default pkg + pkg-retained; pkg-rhino; pkg-geoparquet; pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)
 Licence election: MIT
-Attribution: syn 2.0.117, licensed under MIT by maintainer default from MIT OR Apache-2.0
+Attribution: syn 2.0.119, licensed under MIT by maintainer default from MIT OR Apache-2.0
 
 --- LICENSE-APACHE (sha256 62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a) ---
 Full text reproduced above under this SHA-256.
@@ -15018,12 +15053,12 @@ Full text reproduced above under this SHA-256.
 --- LICENSE-MIT (sha256 23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3) ---
 Full text reproduced above under this SHA-256.
 
-=== syn 3.0.2 ===
+=== syn 3.0.10 ===
 Licence declaration: MIT OR Apache-2.0
 Source: registry+https://github.com/rust-lang/crates.io-index
 Scope: default pkg + pkg-retained; pkg-diff; pkg-rhino; pkg-geoparquet; pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)
 Licence election: MIT
-Attribution: syn 3.0.2, licensed under MIT by maintainer default from MIT OR Apache-2.0
+Attribution: syn 3.0.10, licensed under MIT by maintainer default from MIT OR Apache-2.0
 
 --- LICENSE-APACHE (sha256 62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a) ---
 Full text reproduced above under this SHA-256.
@@ -15260,12 +15295,12 @@ Full text reproduced above under this SHA-256.
 --- LICENSE-MIT (sha256 23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3) ---
 Full text reproduced above under this SHA-256.
 
-=== typenum 1.20.0 ===
+=== typenum 1.20.1 ===
 Licence declaration: MIT OR Apache-2.0
 Source: registry+https://github.com/rust-lang/crates.io-index
 Scope: default pkg + pkg-retained; pkg-rhino; pkg-geoparquet; pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)
 Licence election: MIT
-Attribution: typenum 1.20.0, licensed under MIT by maintainer default from MIT OR Apache-2.0
+Attribution: typenum 1.20.1, licensed under MIT by maintainer default from MIT OR Apache-2.0
 
 --- LICENSE (sha256 db11fec9946737df39ca3898d9cd8c10ec6f6c3a884a6802b0ad0b81b4e8f23a) ---
 MIT OR Apache-2.0
@@ -15497,12 +15532,12 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 
-=== unicode-ident 1.0.24 ===
+=== unicode-ident 1.0.27 ===
 Licence declaration: (MIT OR Apache-2.0) AND Unicode-3.0
 Source: registry+https://github.com/rust-lang/crates.io-index
 Scope: default pkg + pkg-retained; pkg-diff; pkg-rhino; pkg-geoparquet; pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)
 Licence election: MIT AND Unicode-3.0
-Attribution: unicode-ident 1.0.24, licensed under MIT AND Unicode-3.0 by maintainer default from (MIT OR Apache-2.0) AND Unicode-3.0
+Attribution: unicode-ident 1.0.27, licensed under MIT AND Unicode-3.0 by maintainer default from (MIT OR Apache-2.0) AND Unicode-3.0
 
 --- LICENSE-APACHE (sha256 62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a) ---
 Full text reproduced above under this SHA-256.
@@ -15924,12 +15959,12 @@ Software.
 --- LICENSE-MIT (sha256 23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3) ---
 Full text reproduced above under this SHA-256.
 
-=== wasip2 1.0.3+wasi-0.2.9 ===
+=== wasip2 1.0.4+wasi-0.2.12 ===
 Licence declaration: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
 Source: registry+https://github.com/rust-lang/crates.io-index
 Scope: default pkg + pkg-retained; pkg-rhino; pkg-geoparquet; pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)
 Licence election: MIT
-Attribution: wasip2 1.0.3+wasi-0.2.9, licensed under MIT by maintainer default from Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
+Attribution: wasip2 1.0.4+wasi-0.2.12, licensed under MIT by maintainer default from Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
 
 --- LICENSE-APACHE (sha256 a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2) ---
 Full text reproduced above under this SHA-256.
@@ -16806,12 +16841,12 @@ Full text reproduced above under this SHA-256.
 --- https://raw.githubusercontent.com/bytecodealliance/wasm-tools/d4e317f22c3bace76cb3205003bcc34b4929037d/LICENSE-MIT (sha256 23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3) ---
 Full text reproduced above under this SHA-256.
 
-=== zerocopy-derive 0.8.48 ===
+=== zerocopy-derive 0.8.66 ===
 Licence declaration: BSD-2-Clause OR Apache-2.0 OR MIT
 Source: registry+https://github.com/rust-lang/crates.io-index
 Scope: default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)
 Licence election: MIT
-Attribution: zerocopy-derive 0.8.48, licensed under MIT by maintainer default from BSD-2-Clause OR Apache-2.0 OR MIT
+Attribution: zerocopy-derive 0.8.66, licensed under MIT by maintainer default from BSD-2-Clause OR Apache-2.0 OR MIT
 
 --- LICENSE-APACHE (sha256 9d185ac6703c4b0453974c0d85e9eee43e6941009296bb1f5eb0b54e2329e9f3) ---
                                  Apache License
@@ -17074,12 +17109,12 @@ DEALINGS IN THE SOFTWARE.
 
 
 
-=== zerocopy 0.8.48 ===
+=== zerocopy 0.8.66 ===
 Licence declaration: BSD-2-Clause OR Apache-2.0 OR MIT
 Source: registry+https://github.com/rust-lang/crates.io-index
 Scope: default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)
 Licence election: MIT
-Attribution: zerocopy 0.8.48, licensed under MIT by maintainer default from BSD-2-Clause OR Apache-2.0 OR MIT
+Attribution: zerocopy 0.8.66, licensed under MIT by maintainer default from BSD-2-Clause OR Apache-2.0 OR MIT
 
 --- LICENSE-APACHE (sha256 9d185ac6703c4b0453974c0d85e9eee43e6941009296bb1f5eb0b54e2329e9f3) ---
 Full text reproduced above under this SHA-256.
@@ -17141,7 +17176,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 
-=== zip 9.9.0 ===
+=== zip 9.10.0 ===
 Licence declaration: MIT
 Source: registry+https://github.com/rust-lang/crates.io-index
 Scope: default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)

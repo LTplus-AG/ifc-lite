@@ -20,6 +20,7 @@ export function ModelSummary({ model, revision }: { model: LoadedPlaygroundModel
     const entityCount = counts.reduce((total, [, count]) => total + count, 0);
     counts.sort((a, b) => b[1] - a[1]);
     return { entityCount, top: counts.slice(0, 8).map(([type, count]) => ({ type, count })) };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- chat tools edit `model` in place; `revision` is what changes, so the counts are read again
   }, [model, revision]);
 
   return (

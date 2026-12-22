@@ -341,7 +341,7 @@ pub fn triangulate_polygon(points: &[Point2<f64>]) -> Result<Vec<usize>> {
     // earcutr. (A no-Steiner CDT was tried here and reverted: this function is
     // on the hot path for EVERY profile/face in the pipeline, and Bowyer-Watson
     // costs ~2x total CSG time on opening-heavy models. The quality CDT runs
-    // only on the consolidate path via triangulate_polygon_with_holes_refined,
+    // only on the consolidate path via triangulate_polygon_with_holes_refined_bounded,
     // which is where the sliver-prone cut faces are re-triangulated.)
     let mut vertices = Vec::with_capacity(n * 2);
     for p in points {
@@ -376,7 +376,7 @@ pub fn triangulate_polygon_with_holes(
 
     // earcutr. (See triangulate_polygon: the no-Steiner CDT here was reverted
     // for hot-path cost; the consolidate path uses the quality CDT via
-    // triangulate_polygon_with_holes_refined.)
+    // triangulate_polygon_with_holes_refined_bounded.)
     let total_points: usize = outer.len() + valid_holes.iter().map(|h| h.len()).sum::<usize>();
     let mut vertices = Vec::with_capacity(total_points * 2);
     for p in outer {
@@ -397,40 +397,30 @@ pub fn triangulate_polygon_with_holes(
     Ok(indices)
 }
 
-/// Quality-triangulate a polygon-with-holes WITH bounded Ruppert min-angle
-/// refinement (Steiner points allowed). Returns the augmented 2D vertex list
-/// (input vertices in `outer ++ holes` order, followed by Steiner points) and
-/// triangle indices into it.
-///
-/// Use this ONLY from callers that lift a generic vertex list to 3D (the
-/// coplanar-consolidation path), NOT from callers that map indices onto a fixed
-/// input ring — those must use [`triangulate_polygon_with_holes`]. Returns the
-/// outer+holes vertex list and an earcut index list (no Steiner) if the CDT
-/// declines, so the caller always gets a usable result. A caller that cannot
-/// afford earcut on a large declined ring uses
-/// [`triangulate_polygon_with_holes_refined_bounded`].
-///
-/// Refinement is interior-only and NEVER touches the outer/hole rings, so a
-/// region whose boundary is SHARED with neighbouring plane buckets (the
-/// consolidate path — the only caller) stays watertight at the seam (no
-/// boundary Steiner T-junction). See [`crate::cdt::triangulate_refined`] for
-/// why this is the only supported mode.
-pub fn triangulate_polygon_with_holes_refined(
-    outer: &[Point2<f64>],
-    holes: &[Vec<Point2<f64>>],
-) -> Result<(Vec<Point2<f64>>, Vec<usize>)> {
-    refined_impl(outer, holes, usize::MAX)
-}
-
 /// The most vertices [`triangulate_polygon_with_holes_refined_bounded`] hands
 /// to earcut. The rings the quality CDT declines include degenerate ones, and
 /// earcut can be quadratic on those: about a second at 3,500 vertices and
 /// minutes at 50,000, on one thread while the rest of the geometry pool waits.
 pub const EARCUT_FALLBACK_MAX_VERTICES: usize = 4096;
 
-/// [`triangulate_polygon_with_holes_refined`] with its earcut fallback limited
-/// to `max_earcut_vertices`: a larger ring set the quality CDT declines is an
-/// `Err`. At or below the limit the two functions are identical.
+/// Quality-triangulate a polygon-with-holes WITH bounded Ruppert min-angle
+/// refinement (Steiner points allowed). Returns the augmented 2D vertex list
+/// (input vertices in `outer ++ holes` order, followed by Steiner points) and
+/// triangle indices into it.
+///
+/// Use this ONLY from callers that lift a generic vertex list to 3D (the
+/// coplanar-consolidation path and the half-space section cap), NOT from
+/// callers that map indices onto a fixed input ring — those must use
+/// [`triangulate_polygon_with_holes`]. If the CDT declines, returns the
+/// outer+holes vertex list and an earcut index list (no Steiner, possibly
+/// empty for a degenerate ring) when the ring set has at most
+/// `max_earcut_vertices` vertices, and an `Err` past that: every caller
+/// passes [`EARCUT_FALLBACK_MAX_VERTICES`].
+///
+/// Refinement is interior-only and NEVER touches the outer/hole rings, so a
+/// region whose boundary is SHARED with neighbouring plane buckets stays
+/// watertight at the seam (no boundary Steiner T-junction). See
+/// [`crate::cdt::triangulate_refined`] for why this is the only supported mode.
 pub fn triangulate_polygon_with_holes_refined_bounded(
     outer: &[Point2<f64>],
     holes: &[Vec<Point2<f64>>],

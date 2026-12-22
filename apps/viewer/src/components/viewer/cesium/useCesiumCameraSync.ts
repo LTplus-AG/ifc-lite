@@ -95,5 +95,5 @@ export function useCesiumCameraSync({
         rafRef.current = null;
       }
     };
-  }, [status, terrainClipY]);
+  }, [status, terrainClipY, viewerRef, bridgeRef, cameraBridgeRef, rafRef]);
 }

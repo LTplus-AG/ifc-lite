@@ -139,6 +139,7 @@ pub(super) fn resolve<'c>(
     if let Some(quick) = scanned.quick.take().filter(|_| !req.is_cancelled()) {
         let length_unit_scale = unit_scales.geometry_length_scale();
         sink.on_bootstrap(&quick.finish(
+            content, &scanned.entity_index,
             length_unit_scale,
             &schema_version,
             scanned.total_entities,

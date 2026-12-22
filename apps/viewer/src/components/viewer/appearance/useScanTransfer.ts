@@ -35,7 +35,7 @@ export function useScanTransfer(work: ScanTransferWorkbench) {
     neighborhoodRadiusMetres: 0.03, minNeighbors: 4, maxNeighbors: 32, surfaceBandMetres: 0.003 });
   const [coverage, setCoverage] = useState<MeshTransferPlan['transfer'] | null>(null);
   const previewRun = useAsyncRun();
-  const busy = previewRun.busy;
+  const { busy, reset: resetPreviewRun } = previewRun;
   const [ready, setReady] = useState(false), [original, setOriginal] = useState(false);
   const [status, setStatus] = useState<ScanWorkflowMessage>(() => translated('appearance.scanTransfer.status.chooseObjects')), [error, setError] = useState(false);
   const planner = useRef<ReturnType<typeof createAppearancePlanner> | null>(null);
@@ -61,8 +61,8 @@ export function useScanTransfer(work: ScanTransferWorkbench) {
     setReady(false); setOriginal(false); setCoverage(null);
   }
   useEffect(() => {
-    previewRun.reset(); release();
-  }, [work.session, work.result, work.stale, settings, productIds, previewRun.reset]);
+    resetPreviewRun(); release();
+  }, [work.session, work.result, work.stale, settings, productIds, resetPreviewRun]);
   async function preview() {
     const session = work.session, registration = work.result, worker = planner.current;
     if (!session || !registration || work.stale || work.busy || !worker || busy) return;

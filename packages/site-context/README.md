@@ -417,6 +417,43 @@ source declarations to `contextSnapshotFromCityModel`; ordinary local files keep
 unknown rights by default. Host declarations never come from arbitrary file
 attributes.
 
+`fetchThreeDBagArea({ bounds, signal, fetch })` accepts an RD New bounding box
+at most 2 km on either side. It clips the query to the publisher's collection
+envelope. Coverage inside that envelope is a hint. Empty responses have unknown
+coverage, including when the query crosses the source boundary.
+
+The adapter starts with the exact bounding box and follows advancing pages.
+If the first response advertises more rows than fit in the request budget, it
+samples the four exact quadrants in a fixed order and alternates their cursors.
+This distributes a capped request across the study area. A first page
+exceeding its cap can retry the same window once at 25 rows. A 429 or 5xx stops further requests. Already
+admitted pages remain available as partial coverage, and caller cancellation
+rejects the entire query.
+
+The ceilings are 20 requests and 16 MiB of decoded response data charged
+across the query, 2 MiB per decoded page, 10 seconds per request, and 30 seconds
+overall. Each assembled page is capped at 3 MiB, 80,000 vertices, 512 CityObjects
+and 80,000 boundary references or lists. The assembled query is capped at 16 MiB,
+500,000 vertices, 4,000 CityObjects and 400,000 boundary references. The
+adapter also budgets the snapshot work of source attributes, hierarchy, and
+per-surface provenance, leaving headroom for query and source declarations.
+The reader stops admitting data at the applicable byte cap. The browser may
+buffer chunks before it observes cancellation.
+
+Each output CityJSON document keeps its own source transform. Decode each
+through the shared Rust decoder and combine the output in RD New + NAP.
+BAG IDs deduplicate whole parent records across quadrants, including their
+parts. Conflicting part membership is explicit partial coverage. Parts use
+LoD2.2 and parent footprints are excluded from the mesh. Carry decoder
+refusals forward when writing the snapshot.
+
+The receipt records admitted pages, charged bytes, and each query window's
+bounds, cursor completion and observed counts. The source publishes a live,
+unversioned API. Requests use `no-store`; the adapter adds no response or
+tile cache. Reuse an attributed frozen snapshot when repeatability is
+required and its source policy permits offline reuse. Hosts can offer an
+explicit alternative source when nothing is drawable.
+
 `prepareBasemapContext` always refuses snapshot preparation before fetching:
 current published service terms prohibit the persistent source storage used by
 the canonical viewer path, and emitted tile heights are unverified. The internal
@@ -490,3 +527,228 @@ the host injects the existing Rust height-grid boundary and decoder version.
 This keeps geometry in Rust and avoids separate CLI/browser projection paths.
 Actual received terrain triangles may replace compatible complete terrain;
 partial, incompatible, hidden or removed alternatives preserve/restore baseline.
+
+## Dutch contextual surfaces
+
+Pass RD New (EPSG:28992) bounds as `[west, south, east, north]` in metres to
+`readBgtContext({ bounds, signal })`. It accepts an optional fetch
+implementation for tests or alternate hosts.
+
+- BGT returns active water, road, bridge, and tree features with their original
+  2D coordinates, rings, feature IDs, local IDs, and versions. Clip full rings
+  to the requested area as needed. Inspect `gaps` before using the returned
+  partial coverage. The rolling API does not guarantee a common revision
+  across pages. BGT elevations stay null. Canal levels and bridge deck heights
+  require independent input. Grade comes from the signed BGT relative level,
+  with zero at grade; it carries no NAP height.
+  Tree points are symbols with unspecified heights and crown dimensions.
+  PDOK accepts CQL2 filtering on `eind_registratie`. If a service rejects the
+  filter, the adapter tries the unfiltered query once and applies lifecycle
+  checks locally in either case. Collections run concurrently with independent
+  budgets. The request accepts up to 2 km per side. Roads and trees can run
+  in up to 16 spatial windows each with stable registry-ID deduplication.
+  Water and bridge parts retain a single query each. There are up to eight
+  100-feature pages per window, 60 requests per subdivided collection, a
+  shared 15-second deadline and 16 MiB of decoded JSON allocations. Dense
+  or unavailable collections retain explicit
+  partial gaps. The direct API uses normal HTTP cache freshness and exposes
+  response timestamps; the adapter keeps no private result cache.
+
+The worldwide catalogue lists the BGT tree points. Its discovery bands follow the
+Dutch national map sheets and are hints; the collection results decide what is
+covered. The offline Amsterdam fixture preserves six captured OGC API pages for a
+200 m canal block.
+With spatial subdivision, a 900 m Rotterdam query returned 2,312 distinct active
+features. Road and tree windows closer to the centre run first; the road budget
+produced localized gaps while water, trees and bridge parts kept their results.
+
+### Current Dutch building footprints
+
+`readDutchBagFootprints({ bounds, signal, fetch })` queries
+Kadaster via PDOK in RD New using the same bounds as the 3DBAG area reader.
+The records preserve closed Polygon and MultiPolygon rings, including holes, for
+buildings that stand: in use or not, under conversion, or with a demolition permit that
+is not used yet. Elevations are unknown.
+
+The reader allows eight 250-record pages, 4 MiB of decoded response body,
+120,000 ring positions and 12 seconds for the query. Browser requests respect
+publisher HTTP freshness. The adapter adds no persistent or cross-query cache.
+Kadaster BAG via PDOK is marked Public Domain Mark 1.0. Carry the returned
+source descriptor into the footprint display and attribution.
+
+### French buildings and terrain
+
+`fetchFranceContext({ bounds, layers, signal, fetch })` reads IGN BD TOPO buildings
+and RGE ALTI terrain from the Géoplateforme for a rectangle in Lambert-93 metres
+(EPSG:2154) with sides of 4 to 2,000 m. Heights are IGN69 (EPSG:5720). The result is a
+provider-neutral snapshot. Both datasets are published under the
+[Etalab open licence 2.0](https://www.data.gouv.fr/pages/legal/licences/etalab-2-0).
+The catalogue coverage is a hint: the box reaches into neighbouring countries,
+where the service returns nothing.
+
+`fetchFranceStreetscape({ bounds, layers, signal, fetch })` reads IGN roads and water
+surfaces for the same kind of rectangle, and the city's inventoried trees in and right
+beside Paris. Each returned layer credits the newest update among its features, as the
+licence asks.
+
+### Berlin official buildings and terrain
+
+The worldwide catalogue lists both Berlin datasets under provider ID `berlin`.
+Dataset and adapter IDs are `berlin-lod2` for buildings
+and `berlin-dgm1` for terrain. The catalogue envelopes are planning hints. The
+live LoD2 inventory and DGM validity mask determine coverage inside a request.
+
+Run `fetchBerlinLod2({ bounds, signal, fetch })` and
+`fetchBerlinDgm1({ bounds, signal, fetch })` in a disposable worker. Both accept
+a positive [west, south, east, north] rectangle in EPSG:25833 metres with sides
+up to 1 km. Pass each LoD2 page to the shared WASM CityGML parser with preferred
+LoD `'2'` through `berlinLod2Snapshot(result, parseCityGml)`. For DGM, pass
+`result.bytes` to the WASM height-grid builder and use
+`contextSnapshotFromCityModel(model, result.source)`. Apply the result's
+coverage to the terrain layer and propagate its completeness and decoder
+diagnostics. A null grid or empty building result lets the host keep other
+layers available. On supersession, abort and terminate the worker to interrupt
+synchronous WASM work as well as network and inflate work.
+
+Both sources use ETRS89 / UTM zone 33N (EPSG:25833) and DHHN2016 normal heights
+(EPSG:7837). The Berlin CityGML compound declaration is verified before mesh
+admission. Supply a compatible IFC height before overlaying; a projected
+horizontal CRS alone does not establish the IFC's vertical reference. See
+[Berlin provider evidence](../../docs/guide/berlin-context.md).
+
+`readBerlinStreetscape({ bounds, layers, signal, fetch })` reads the official
+Berlin road, water, bridge and street tree inputs for a WGS84 rectangle up to
+500 m per side. It reports coverage for each requested layer. These 2D source
+locations and shapes are display inputs. The result carries no terrain or
+bridge deck elevations.
+
+## Helsinki city context
+
+`HELSINKI_CONTEXT_CATALOG` contains the terrain descriptor. Pass it to
+`planContext` with adapter `helsinki-v1` enabled. Geographic bounds are discovery hints. Native requests use
+`loadHelsinkiTerrain(bounds, signal?, fetch?)` with
+`[minE, minN, maxE, maxN]` in ETRS-GK25 metres (EPSG:3879) and preserve
+N2000 heights (EPSG:3900). Run it and the existing height-grid mesher in
+the caller's worker. The result gives the first sample's centre, signed
+steps, dimensions, Float32 height samples and a byte mask where 1 means
+missing. Pass valid samples through to the mesher and keep baseline
+coverage when a grid is partial or the provider returns a gap. Valid zero
+and negative heights are retained. N2000 heights require an independently
+placed IFC model in a compatible vertical datum.
+
+The source is the City of Helsinki 2021 1 m elevation model via
+[WCS](https://avoindata.suomi.fi/data/en_GB/dataset/0cecd391-1461-4246-b119-02069ca18177/resource/ff0231c8-9281-4405-8e5a-addf5b2151f5).
+Attribute the City of Helsinki, link [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/),
+and indicate cropping, sampling or other modifications when sharing.
+The GeoTIFF declares the horizontal frame while the official dataset
+declares N2000. The capability and coverage requests accept anonymous CORS
+requests. The adapter uses one bounded WCS coverage request with omitted
+credentials and redirects refused. It asks the server for a coarser grid
+when needed. The server's coarse resampling method is unqualified.
+The caps are 1,000 m per requested side, 253,009 samples, 8 MiB response
+body, 8 MiB padded TIFF blocks, 256 TIFF blocks and a 15 s deadline.
+A single AOI grid avoids overlapping tile samples. The service is mutable
+and the tested responses supplied neither ETag nor Last-Modified, so the
+adapter bypasses the HTTP cache and stores no reusable payloads.
+
+### Qualification
+
+Checked against the live service on 16 December 2026. A 100 m grid on the
+Suomenlinna shore ranged from −5.14 to 9.45 m, and an open-water grid was all
+valid zeros. Treat these water values as source elevations without
+assuming a shoreline mask, surveyed bathymetry or a water-level model.
+On rock in Munkkiniemi, the closest grid
+sample to [NLS benchmark 44444](https://tiedostopalvelu.maanmittauslaitos.fi/tp/julkinen/lataus/tuotteet/kiintopisterekisteri/pistekortit/4/44444-MML-kiintopistekortti.pdf)
+was 20.28 m versus 20.848 m for the N2000 bolt. PROJ converted its
+published ETRS-TM35FIN position to E 25492766.59, N 6676788.68.
+The registry lists approximate horizontal positioning and a lost mark,
+and the recorded height is for the bolt. This is a frame screening
+check without a survey-grade error bound.
+
+### Municipal vectors
+
+`loadHelsinkiVectors(layer, bounds, signal?, fetch?)` reads the official
+building outlines (`buildings`) and street-area polygons (`roads`)
+in native 2D, EPSG:3879.
+These sources carry no vertical placement. The city WFS uses anonymous
+CORS, and its [open-data policy](https://www.hel.fi/en/decision-making/information-on-helsinki/maps-and-geospatial-data/make-better-use-of-geospatial-data/open-geographic-data)
+requires City of Helsinki credit under CC BY 4.0. The loader checks the
+response CRS, admits up to 400 features and 100,000 points in a 4 MiB
+body, sorts by the stable city field and preserves provider feature IDs.
+Each call has a 15 s deadline. Browser HTTP caching uses
+revalidation. The tested WFS replies provided no ETag or Last-Modified.
+
+The city's water polygons are larger than that body limit, so the reader leaves
+them out. Take the shoreline from another source.
+
+## England terrain
+
+`loadEnglandContext({ bounds, signal, fetch })` returns a format 2 snapshot in
+British National Grid (EPSG:27700) with heights in Ordnance Datum Newlyn (EPSG:5701). Pass
+`[west, south, east, north]` in metres, at most 1,000 m per side. The terrain is the
+Environment Agency's 2022 composite 1 m bare-earth model, read in byte ranges from the
+cloud-optimized copy that Rebalance Earth hosts on Source Cooperative. One request is
+limited to 128 requests, 16 MiB and 15 seconds. Samples the survey does not have stay
+missing and are listed as a gap. Show the credits of the layer.
+
+## Vienna municipal context
+
+The catalogue lists the city's LoD2.1 buildings and terrain model. The package has no reader for them yet. The city's downloads send no CORS header, so a browser needs a relay for them.
+
+`readViennaTrees({ bounds, signal, fetch })` reads the municipal [tree inventory](https://www.data.gv.at/katalog/dataset/c91a4635-8b7d-43fe-9b27-d95dec8392a7) for a WGS84 rectangle of at most 0.014° by 0.009°. That service answers browsers directly. A query is limited to 1,500 records, 4 MiB and ten seconds. When the city does not return every tree, the reader also asks for the inner half of the area, and reports the gap. Each point keeps its municipal ID, position and, if given, species. The points carry no elevation.
+
+## Shared OSM streetscape fallback
+
+Use `readOsmStreetscape({ bounds, layers, signal })` only for the requested
+classes that municipal or national sources leave uncovered. The bounds are
+WGS84 degrees in west, south, east, north order, limited to a 500 m AOI on
+each side.
+
+The adapter reads a versioned [OpenFreeMap](https://openfreemap.org/)
+OpenMapTiles release directly over CORS and returns clipped WGS84 geometry.
+It accepts up to four z14 tiles, 2 MiB per decoded tile and 4 MiB across tiles
+within one 15-second deadline. A worker reuses up to 8 MiB of immutable
+versioned tiles in memory, with normal HTTP cache freshness. Each result
+preserves the release, tile URLs, attribution and fragment identities.
+Display the three credits of `streetscapeCredits('osm', bounds)` with their links:
+OpenFreeMap, [© OpenMapTiles](https://openmaptiles.org/) and
+Data © OpenStreetMap contributors with the [ODbL notice](https://www.openstreetmap.org/copyright).
+Persistent export requires an ODbL distribution workflow.
+
+Transportation supplies centre lines and source bridge segments. Water
+and vegetation may include polygons, with source holes preserved when
+clipping to an AOI. Tile geometry is generalized. Individual tree points
+are returned only when supplied. Unknown classes are explicit coverage gaps.
+There are no elevations or shadow occluders. A bridge or tunnel class may
+declare relative grade. Ordinary OSM roads retain unknown grade. Use an
+independent source for terrain placement or individual tree dimensions.
+
+Run `node packages/site-context/scripts/osm-streetscape-smoke.mjs` after
+building the package. On December 16, 2026, release `20261214_190122_pt`
+returned the counts below, and warm reads used no network requests. A separate
+browser CORS fetch loaded the TileJSON manifest and the decoded Paris tile. No
+integrated viewer rendering was required for the transport check.
+
+| AOI | Roads / water / bridges / vegetation |
+| --- | ---: |
+| Amsterdam | 59 / 6 / 1 / 12 |
+| Paris | 164 / 2 / 4 / 44 |
+| London | 39 / 1 / 9 / 1 |
+| Berlin | 58 / 2 / 0 / 11 |
+| Vienna | 92 / 3 / 3 / 28 |
+| Helsinki | 86 / 33 / 0 / 5 |
+
+None of these samples supplied individual tree points.
+
+## Street plan services and credits
+
+`streetscapeCredits(provider, bounds)` returns the credits, with links, of the
+services a street-plan query over `bounds` contacts. Show them before loading and
+beside the result. The Paris tree inventory is asked for, and credited, only in and
+right beside Paris.
+
+`nearCountry('NL' | 'FR', lon, lat)` tells whether a site lies in the Netherlands or
+mainland France, or within a few kilometres of the border. Ask it before a national
+service: the catalogue boxes also hold the neighbours. The outlines are generalized
+from Kadaster Bestuurlijke Gebieden (CC BY 4.0) and IGN Admin Express COG (Licence
+Ouverte 2.0) and are no reference for the border itself.

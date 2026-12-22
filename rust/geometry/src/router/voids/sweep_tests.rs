@@ -158,3 +158,67 @@ fn drop_faces_outside_host_keeps_a_grazing_sliver_within_centroid_clearance_5127
     let far = drop_faces_outside_host(sliver(0.002), &host);
     assert_eq!(far.triangle_count(), 1, "the same sliver 2 mm off the host is a shard and is swept");
 }
+
+/// A parity ray through a host vertex can count every facet at that vertex.
+/// `box_mesh` meets its `max` corner with five triangles; turning the top
+/// face's diagonal leaves four, an even count, so a point strictly inside
+/// whose ray runs through that corner read as OUTSIDE and its legitimate
+/// interior face was swept. How often a hit on a corner counts is up to the
+/// parity test, so this asserts only that the face stays; the rule that two
+/// rays must agree has its own test in `parity.rs`.
+///
+/// Positions are `f32`, so the corner sits at the origin and the host is
+/// 1 km on a side: the probe point, 1 m back along the ray, rounds by
+/// ~4e-8 m, inside a 1e-9 barycentric slack of a 1 km facet, which reaches
+/// all four corner facets (near 10 m the rounding misses the corner).
+#[test]
+fn drop_faces_outside_host_keeps_an_interior_face_whose_ray_grazes_a_corner() {
+    let mut host = box_mesh((-1000.0, -1000.0, -1000.0), (0.0, 0.0, 0.0));
+    // The top face is vertices 4..8 (corners 4, 5, 6, 7): split it along 5-7
+    // instead of 4-6, so corner 6 = (0, 0, 0) is in one top triangle.
+    host.indices[6..12].copy_from_slice(&[4, 5, 7, 5, 6, 7]);
+    let dir = super::super::parity::PARITY_RAY_DIR;
+    let grazing = Point3::new(-dir[0], -dir[1], -dir[2]);
+    let n = Vector3::new(0.0, 0.0, 1.0);
+    let mut result = Mesh::with_capacity(6, 6);
+    result.add_vertex(grazing, n);
+    result.add_vertex(Point3::new(-5.0, -5.0, -5.0), n);
+    result.add_vertex(Point3::new(-5.0, -6.0, -5.0), n);
+    result.add_triangle(0, 1, 2);
+    // Anchor: inside, so the all-dropped bailout cannot mask a wrong drop.
+    result.add_vertex(Point3::new(-2.0, -2.0, -2.0), n);
+    result.add_vertex(Point3::new(-3.0, -2.0, -2.0), n);
+    result.add_vertex(Point3::new(-2.0, -3.0, -2.0), n);
+    result.add_triangle(3, 4, 5);
+    let out = drop_faces_outside_host(result, &host);
+    assert_eq!(out.triangle_count(), 2, "an interior face is never a shard");
+}
+
+/// The component-overlap gate compares every pair of components, a cost the
+/// result x host budget does not bound. Past that budget it reports overlap,
+/// which skips the sweep, instead of comparing ~2e6 pairs.
+#[test]
+fn overlapping_components_bails_past_the_pair_budget() {
+    let tetra = |x: f64| {
+        let n = Vector3::new(0.0, 0.0, 1.0);
+        let mut m = Mesh::with_capacity(4, 12);
+        m.add_vertex(Point3::new(x, 0.0, 0.0), n);
+        m.add_vertex(Point3::new(x + 0.5, 0.0, 0.0), n);
+        m.add_vertex(Point3::new(x, 0.5, 0.0), n);
+        m.add_vertex(Point3::new(x, 0.0, 0.5), n);
+        for t in [[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]] {
+            m.add_triangle(t[0], t[1], t[2]);
+        }
+        m
+    };
+    let disjoint = |count: usize| {
+        let mut m = Mesh::new();
+        for i in 0..count {
+            m.merge(&tetra(i as f64));
+        }
+        m
+    };
+    assert!(!overlapping_components(&disjoint(3)), "disjoint components do not overlap");
+    // 2001 components make 2_001_000 pairs, one past SWEEP_COST_BUDGET.
+    assert!(overlapping_components(&disjoint(2001)), "over the pair budget the sweep is skipped");
+}

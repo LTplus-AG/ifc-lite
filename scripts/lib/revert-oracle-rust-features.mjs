@@ -60,7 +60,9 @@
  * and the gated test still never compiles. `planRuns()` therefore reads the
  * crate's `[features] default = [...]` and passes it down; a `not(...)` over
  * a default-on feature, or one evaluated with no known default set, still
- * throws. A `not(...)` nested inside `any(...)`/`all(...)` remains unhandled.
+ * throws. `any(feature = "a", not(feature = "b"))` is read too (#14200): it
+ * holds whenever `a` is on, whatever `b` is, so `[a]` is its combo. Any other
+ * `not(...)` inside `any(...)`/`all(...)` remains unhandled.
  * Rather than silently returning
  * `[]` for a shape it cannot correctly turn into a combo (the previous,
  * defective behavior — see `UnhandledCfgShapeError` below), this module now
@@ -68,10 +70,10 @@
  * `any(all(...))`), `cfg_attr(feature = "x", test)`, and an attribute sitting
  * between `#[cfg(...)]` and `#[test]`, and FAILS LOUDLY, naming the file, the
  * line, and the unhandled shape, rather than silently planning a run that
- * never compiles the gated test in. `parseCfgExpr` still reads only the
- * three shapes it always has (bare, `any(...)`, `all(...)`, none containing
- * `not(`); anything else is a `detectRequiredFeatureCombos` bug loudly
- * surfaced, never a quiet gap.
+ * never compiles the gated test in. `parseCfgExpr` reads only the shapes named
+ * above (bare, `any(...)`, `all(...)`, a whole-expression `not(...)`, and
+ * `any(...)` with `not(...)` beside a positive arm); anything else is a
+ * `detectRequiredFeatureCombos` bug loudly surfaced, never a quiet gap.
  */
 
 import { readFileSync } from 'node:fs';
@@ -237,8 +239,9 @@ function lineOf(text, index) {
  *   TOGETHER for the expression to hold. `all(a, b)` -> `[[a, b]]`;
  *   `any(a, b)` and a bare `feature = "a"` both -> `[[a], [b]]` / `[[a]]`,
  *   since any one name alone is enough.
- * @throws {UnhandledCfgShapeError} if `expr` contains a `not(...)` or nests
- *   `any(`/`all(` beyond one level — shapes this parser does not evaluate.
+ * @throws {UnhandledCfgShapeError} if `expr` contains a `not(...)` that is
+ *   neither the whole expression nor beside a positive arm of an `any(...)`, or
+ *   nests `any(`/`all(` beyond one level — shapes this parser does not evaluate.
  */
 export function parseCfgExpr(expr, context = {}, defaultFeatures = null) {
   // A whole-expression `not(...)` holds exactly when the features it names are
@@ -260,6 +263,15 @@ export function parseCfgExpr(expr, context = {}, defaultFeatures = null) {
       throw new UnhandledCfgShapeError(`not(...) over default feature "${onByDefault[0]}"`, expr, context);
     }
     return [];
+  }
+  // One arm is enough for any(...), so turning on a positive arm compiles the
+  // test in whatever the not(...) arms say. Without a positive arm there is
+  // nothing to turn on, and the shape is refused below.
+  const anyArms = expr.match(/^\s*any\s*\(([\s\S]*)\)\s*$/)?.[1];
+  const positiveArms = anyArms?.replace(/\bnot\s*\(\s*feature\s*=\s*"[^"]+"\s*\)/g, '');
+  if (positiveArms !== anyArms && !positiveArms.includes('(')) {
+    const names = [...positiveArms.matchAll(/feature\s*=\s*"([^"]+)"/g)].map((m) => [m[1]]);
+    if (names.length > 0) return names;
   }
   if (/\bnot\s*\(/.test(expr)) throw new UnhandledCfgShapeError('not(...)', expr, context);
   const outer = expr.match(/^\s*(any|all)\s*\((.*)\)\s*$/s);

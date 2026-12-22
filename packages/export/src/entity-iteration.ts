@@ -55,8 +55,8 @@ export interface CompleteEntityIndex {
  */
 export function getCompleteEntityIndex(dataStore: Pick<IfcDataStore, 'entityIndex' | 'deferredEntityIndex'>): CompleteEntityIndex {
   // @raw-entity-enumeration-ok combines primary and deferred SOURCE records; createEffectiveEntityIndex folds in the overlay afterward
-  const byId = dataStore.entityIndex.byId as unknown as CompleteEntityIndex;
-  const deferred = dataStore.deferredEntityIndex as unknown as CompleteEntityIndex | undefined;
+  const byId: CompleteEntityIndex = dataStore.entityIndex.byId;
+  const deferred: CompleteEntityIndex | undefined = dataStore.deferredEntityIndex;
   if (!deferred || deferred.size === 0) {
     return byId;
   }

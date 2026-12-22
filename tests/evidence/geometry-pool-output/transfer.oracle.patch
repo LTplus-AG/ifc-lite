@@ -1,0 +1,7 @@
+--- a/packages/geometry/src/pool-output.ts
++++ b/packages/geometry/src/pool-output.ts
+@@ -91,3 +91,3 @@
+           wasmHeapBytes: msg.wasmHeapBytes,
+-          meshBytes: msg.wasmHeapBytes,
++          meshBytes: msg.meshBytes,
+         });

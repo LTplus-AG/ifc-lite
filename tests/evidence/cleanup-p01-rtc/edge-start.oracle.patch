@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: MPL-2.0
+diff --git a/rust/geometry/src/router/rtc_offset/first_vertex.rs b/rust/geometry/src/router/rtc_offset/first_vertex.rs
+--- a/rust/geometry/src/router/rtc_offset/first_vertex.rs
++++ b/rust/geometry/src/router/rtc_offset/first_vertex.rs
+@@ -87,5 +87,5 @@
+                 .and_then(|attr| decoder.resolve_ref(attr).ok().flatten())?;
+             let vertex = edge
+-                .attr(slot::IfcEdge::EDGE_END.index())
++                .attr(slot::IfcEdge::EDGE_START.index())
+                 .and_then(|attr| decoder.resolve_ref(attr).ok().flatten())?;
+             let point_id = vertex.ref_at(slot::IfcVertexPoint::VERTEX_GEOMETRY.index())?;

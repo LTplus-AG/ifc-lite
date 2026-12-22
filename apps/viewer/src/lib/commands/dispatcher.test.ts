@@ -60,6 +60,22 @@ describe('layered keyboard dispatcher (#5841)', () => {
     assert.equal(theme, 1, 'global shortcut returns after the modal closes');
   });
 
+  it('keeps global shortcuts while a closed dialog or menu waits in the page (#14151)', async () => {
+    const { registerKeyboardCommand } = await loadDispatcher();
+    let hides = 0;
+    cleanups.push(registerKeyboardCommand('visibility.hideSelection', () => { hides++; }));
+    // Cesium's "Data attribution" dialog: there from the start, inside an overlay that is not displayed.
+    const overlay = document.createElement('div');
+    overlay.style.display = 'none';
+    overlay.innerHTML = '<div role="dialog" aria-modal="true"></div><div role="menu"></div>';
+    document.body.append(overlay);
+    key(window, 'Delete');
+    assert.equal(hides, 1, 'a dialog nobody sees blocks nothing');
+    overlay.style.display = 'block';
+    key(window, 'Delete');
+    assert.equal(hides, 1, 'the opened dialog does');
+  });
+
   it('applies one text-entry guard while allowing an explicitly scoped command', async () => {
     const { registerKeyboardCommand } = await loadDispatcher();
     let theme = 0;

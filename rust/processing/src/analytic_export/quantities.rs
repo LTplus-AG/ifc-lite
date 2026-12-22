@@ -4,7 +4,8 @@
 
 //! Nominal circular-section quantities from exact world-space directrices.
 
-use super::{check_swept_disk, DirectrixMetrics, SweptDiskCheckOptions, SweptDiskFindingCode, SweptDiskOccurrence};
+use super::checks::check_swept_disk_measured;
+use super::{DirectrixMetrics, SweptDiskCheckOptions, SweptDiskFindingCode, SweptDiskOccurrence};
 use ifc_lite_geometry::analytic::{AnalyticExtrusion, AnalyticStatus, ProfileLoopKind};
 use serde::Serialize;
 
@@ -48,7 +49,7 @@ impl SweptDiskNominalQuantities {
         // Reuse the source-geometry check: gaps, degenerate segments and arcs
         // tighter than the disk cannot represent one nominal swept solid.
         // Sharp tangent changes remain valid mitred joins.
-        let checks = check_swept_disk(disk, &SweptDiskCheckOptions::default()).ok()?;
+        let checks = check_swept_disk_measured(disk, &SweptDiskCheckOptions::default(), metrics).ok()?;
         if checks.skipped_reason.is_some() || checks.findings.iter().any(|finding|
             finding.code != SweptDiskFindingCode::TangentDiscontinuity
         ) {

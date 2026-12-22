@@ -125,12 +125,13 @@ function fixture(t) {
 
 // Exercise the real release-all entry point, including its spawned arguments.
 // The isolated PATH supplies only local command doubles and system tar.
-function writer(s, registryPlan, rejection, args = []) {
+function writer(s, registryPlan, rejection, args = [], fence = null) {
   const { root, dir } = s;
   mkdirSync(join(root, 'scripts/lib'), { recursive: true });
   for (const file of ['release-all', 'release-param-runtime', 'lib/is-main-entry', 'lib/npm-publish-result', 'lib/release-recovery-fence']) {
     copyFileSync('scripts/' + file + '.mjs', join(root, 'scripts', file + '.mjs'));
   }
+  if (fence) writeFileSync(join(root, 'scripts/lib/release-recovery-fence.mjs'), fence);
   write(join(root, 'registry.json'), registryPlan);
   writeFileSync(join(root, 'commands'), '');
   writeFileSync(join(root, 'git'), '#!/bin/sh\nif [ "$1" = rev-parse ]; then echo "$GITHUB_SHA"; fi\n', { mode: 0o755 });
@@ -270,12 +271,10 @@ test('#13830 an unchanged push on the guarded train skips publication, stale app
   assert.deepEqual(s.writes, []);
 });
 
-test('#13830 neither stable writer can bypass the recovery fence', t => {
+test('#13830 neither stable writer can bypass an active recovery fence', t => {
   const s = fixture(t);
-  mkdirSync(join(s.root, 'scripts/lib'), { recursive: true });
-  write(join(s.root, 'scripts/lib/param-recovery-train.json'), { root: '17.1.0' });
   for (const flag of ['--stable-npm', '--stable-crates']) {
-    assert.deepEqual(writer(s, full, /recovery fence holds main/, [flag]), []);
+    assert.deepEqual(writer(s, full, /recovery fence holds main/, [flag], "export const recoveryFence = () => 'recovery fence holds main';\n"), []);
   }
 });
 
@@ -286,18 +285,16 @@ test('#13830 ordinary releases still run the standard npm and crates steps', t =
   assert.deepEqual(writer(s, full), ['release:npm', 'check:rust-semver', 'release:crates']);
 });
 
-test('the stable workflow consumes a read-only candidate and keeps the recovery writers separate', () => {
+test('the stable workflow consumes a read-only candidate', () => {
   assert.equal(route('17.0.0', ''), 'ordinary');
   assert.equal(route('17.1.0', ''), 'guarded');
   assert.equal(route('17.2.0', 'stale'), 'guarded');
   const workflow = parse(readFileSync('.github/workflows/release.yml', 'utf8'));
   const job = workflow.jobs.release;
   const candidate = workflow.jobs['stable-candidate'];
-  const recovery = workflow.jobs['recovery-execute'];
   assert.deepEqual(candidate.permissions, { contents: 'read' });
   assert.equal(candidate.environment, undefined);
   assert.deepEqual(job.needs, ['route', 'stable-candidate']);
   assert.equal(job.environment, 'release-publish');
   assert.equal(job.permissions['id-token'], 'write');
-  assert.equal(recovery.if, "needs.route.outputs.mode == 'execute'");
 });

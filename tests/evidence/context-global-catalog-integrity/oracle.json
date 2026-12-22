@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Prepared elevation catalog pins must match the declared canonical digest.",
+  "key": "apps/server/src/context/elevation_catalog.rs",
+  "mutation": "tests/evidence/context-global-catalog-integrity/behaviour.oracle.patch",
+  "test": "apps/server/src/context/elevation_catalog_tests.rs"
+}

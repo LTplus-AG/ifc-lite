@@ -61,13 +61,9 @@ export const AxisHelper = forwardRef<AxisHelperRef, AxisHelperProps>(({ rotation
     },
   }), []);
 
-  useEffect(() => {
-    applyRotation(rotationX, rotationY);
-    return () => {
-      if (rafRef.current !== null) {
-        cancelAnimationFrame(rafRef.current);
-      }
-    };
+  // The markup below already carries the initial rotation; only a pending frame needs releasing.
+  useEffect(() => () => {
+    if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
   }, []);
 
   // Convert from WebGL convention (Y-up) to IFC display convention (Z-up)

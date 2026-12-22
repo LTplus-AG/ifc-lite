@@ -97,7 +97,7 @@ function triple(value: unknown): Vec3 | null {
   const v = unwrapTyped(value);
   if (!Array.isArray(v) || v.length < 2) return null;
   const n = [v[0], v[1], v.length > 2 ? v[2] : 0].map((c) => unwrapTyped(c));
-  return n.every((c) => typeof c === 'number' && Number.isFinite(c)) ? (n as unknown as Vec3) : null;
+  return n.every((c): c is number => typeof c === 'number' && Number.isFinite(c)) ? (n as [number, number, number]) : null;
 }
 
 interface Entity {

@@ -1,0 +1,12 @@
+diff --git a/apps/viewer/src/hooks/ingest/stepDataModelParse.ts b/apps/viewer/src/hooks/ingest/stepDataModelParse.ts
+--- a/apps/viewer/src/hooks/ingest/stepDataModelParse.ts
++++ b/apps/viewer/src/hooks/ingest/stepDataModelParse.ts
+@@ -163,7 +163,7 @@ export function startStepDataModelParse(ctx: StepDataModelParseContext) {
+         memoryAccounting.recordPhase({ phase: 'parser-worker-fallback' });
+         return runMainThreadParser();
+       })
+-      .then(dataStore => { onFullDataStore(dataStore); })
++      .then(dataStore => { if (!isStale()) scanOutcome.settle(dataStore, toast.info); onFullDataStore(dataStore); })
+       .catch((err) => {
+         if (metadataAbort.signal.aborted || isStale()) return;
+         marks.metadataFailedMs = trace.milestone('parser.failed');

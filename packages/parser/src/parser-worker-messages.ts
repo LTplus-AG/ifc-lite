@@ -15,6 +15,11 @@ export interface ParserWorkerInputMessage {
   type: 'parse';
   sourceFingerprint?: SharedArrayBuffer;
   indexTransport?: IndexTransportMode;
+  /**
+   * The host hydrates whole-model lookups from typed columns (`packedOnDemand`, relationship `rows`,
+   * `packedElementTo*`). An older worker ignores this and sends them as maps and pair arrays.
+   */
+  packedLookups?: boolean;
   id: string;
   source: SharedArrayBuffer | IfcSourceTransfer;
   /** Optional yieldIntervalMs override (forwarded to parseColumnar). */

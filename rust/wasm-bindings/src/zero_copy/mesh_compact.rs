@@ -254,8 +254,13 @@ fn cell_window(bounds: &[f64; 6], cell_q: i64, step: f64) -> Result<([i32; 3], [
         cell[axis] = c as i32;
         window[axis] = c as i64 * cell_q - half_q;
         // Absolute node first, then the integer window, as `weld_mesh` places each vertex.
-        let lo = round_half_up(bounds[axis] / step) as i64 - window[axis];
-        let hi = round_half_up(bounds[axis + 3] / step) as i64 - window[axis];
+        // `as i64` saturates a huge (finite) bound at `i64::MAX`, and subtracting a negative window
+        // from that overflows: a debug panic, and in release a wrapped `hi` that slips under `Q_MAX`.
+        let lo = (round_half_up(bounds[axis] / step) as i64).checked_sub(window[axis]);
+        let hi = (round_half_up(bounds[axis + 3] / step) as i64).checked_sub(window[axis]);
+        let (Some(lo), Some(hi)) = (lo, hi) else {
+            return Err(Refusal::Extent);
+        };
         // A thin solid can lose its thickness while retaining nearly all its surface area (#11579).
         if lo == hi && bounds[axis] < bounds[axis + 3] {
             return Err(Refusal::Collapse);

@@ -9,7 +9,7 @@
  */
 export function makeAbortError(message = 'Parser worker terminated'): Error {
   if (typeof DOMException !== 'undefined') {
-    return new DOMException(message, 'AbortError') as unknown as Error;
+    return new DOMException(message, 'AbortError');
   }
   const err = new Error(message);
   err.name = 'AbortError';

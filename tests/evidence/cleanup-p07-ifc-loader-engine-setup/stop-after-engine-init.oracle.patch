@@ -1,0 +1,12 @@
+diff --git a/apps/viewer/src/hooks/ingest/geometryEngineSetup.ts b/apps/viewer/src/hooks/ingest/geometryEngineSetup.ts
+--- a/apps/viewer/src/hooks/ingest/geometryEngineSetup.ts
++++ b/apps/viewer/src/hooks/ingest/geometryEngineSetup.ts
+@@ -90,7 +90,7 @@ export async function setUpGeometryEngine(ctx: GeometryEngineContext) {
+       return null;
+     }),
+   ]));
+-  if (isStale() || fileSizeMB >= 0) return null;
++  if (isStale()) return null;
+   setStage('parse');
+   // #924: RTC-invariant per-entity geometry fingerprints for model-compare.
+   geometryProcessor.enableGeometryHashes();

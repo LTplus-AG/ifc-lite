@@ -7,21 +7,19 @@ import { EntityExtractor } from './entity-extractor.js';
 import type { MetadataReadView } from './effective-metadata-record.js';
 import { extractPsetsFromIds, type TypePropertyInfo } from './on-demand-extractors.js';
 import { propertyDefinitionRefsOfValue } from './property-definition-refs.js';
-import { propertyRecord, propertyReference, type PropertyReadView } from './current-property-record.js';
+import { namesMember } from './relation-members.js';
+import { inversePropertyRelationships, propertyRecord, propertyReference, type PropertyReadView } from './current-property-record.js';
 import { appendSetsFromSecondSource, setIdentityKey } from './property-set-merge.js';
 import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
 import { getInheritanceChain } from './ifc-schema.js';
 import { PREDEFINED_PROPERTY_SET_CLASSES, isReadingPredefinedSetNames, readPredefinedPropertySetNames } from './predefined-property-set.js';
+import { resolveCurrentTypeIdForProperties } from './current-type-relationships.js';
 
 const MAX_PROPERTY_REFERENCES = 262_144;
 type Sets = TypePropertyInfo['properties'];
 
 function relations(store: IfcDataStore, view: PropertyReadView, subject: number, type: string, edge: RelationshipType): number[] {
-  const candidates = new Set<number>();
-  for (const row of store.relationships?.inverse.getEdges(subject, edge) ?? []) {
-    candidates.add(row.relationshipId);
-    for (const shadowed of row.shadowedRelationshipIds ?? []) candidates.add(shadowed);
-  }
+  const candidates = new Set(inversePropertyRelationships(store, subject, edge));
   const created = view.getNewEntitiesReferencing?.(subject) ?? view.getNewEntities();
   const retypes = view.getTypeMutations?.();
   for (const row of created) if ((retypes?.get(row.expressId)?.newType ?? row.type).toUpperCase() === type) candidates.add(row.expressId);
@@ -34,8 +32,7 @@ function relations(store: IfcDataStore, view: PropertyReadView, subject: number,
     return left === right ? a - b : left - right;
   }).filter(id => {
     const row = propertyRecord(store, id, view);
-    return row?.type.toUpperCase() === type && Array.isArray(row.attributes[4])
-      && row.attributes[4].some(value => propertyReference(value) === subject);
+    return row?.type.toUpperCase() === type && namesMember(view, id, row, subject);
   });
 }
 
@@ -101,14 +98,19 @@ export function readPropertySets(store: IfcDataStore, id: number, view?: Metadat
 }
 
 function baseSets(sets: Sets): PropertySet[] {
-  return sets.map(set => ({ ...set, globalId: set.globalId ?? '', properties: set.properties.map(prop => ({ ...prop, type: prop.type as PropertyValueType })) }));
+  return sets.map(set => {
+    const out = { ...set, globalId: set.globalId ?? '', properties: set.properties.map(prop => ({ ...prop, type: prop.type as PropertyValueType })) };
+    if ('expressId' in set) Object.defineProperty(out, 'expressId', { value: set.expressId });
+    return out;
+  });
 }
 
 /** Current assignment, raw HasPropertySets, and ordinary property edits share one read. */
 export function readTypeProperties(store: IfcDataStore, id: number, view: PropertyReadView): TypePropertyInfo | null {
   if (view.isDeleted(id)) return null;
-  const relation = relations(store, view, id, 'IFCRELDEFINESBYTYPE', RelationshipType.DefinesByType)[0];
-  const typeId = relation === undefined ? null : propertyReference(propertyRecord(store, relation, view)?.attributes[5]);
+  // Same row order as live type quantities. When those refuse the model, the
+  // element's own type rows still answer here.
+  const typeId = resolveCurrentTypeIdForProperties(store, id, view);
   if (typeId === null) return null;
   const type = propertyRecord(store, typeId, view);
   if (!type || !getInheritanceChain(type.type).includes('IfcTypeObject')) return null;

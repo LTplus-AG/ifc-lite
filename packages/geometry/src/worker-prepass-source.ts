@@ -52,6 +52,8 @@ export type FinalizeStyleArgs = [
   relMaterialSpans: Uint32Array, voidSpans: Uint32Array,
   fillsSpans: Uint32Array, aggregateSpans: Uint32Array,
   planeAngleToRadians: number,
+  /** Ignored by a wasm build that predates the parameter. */
+  definesByTypeSpans: Uint32Array,
 ];
 
 /** A missing/foreign token never authorizes reuse, even for equal-size sources.

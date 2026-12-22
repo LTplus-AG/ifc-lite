@@ -181,7 +181,7 @@ JSON/SSE endpoints it's on `metadata`; for the Parquet endpoints it's in the
     `layer_slicing=true`, e.g. `71c9…34c9-default` or `71c9…34c9-ignore_all-qhigh`.
     Both resolve it through the same function, so a key one accepts the other
     accepts, and anything else (a bare SHA-256, an internal storage key with a
-    `-json-v9` or `-parquet-v8` suffix) is a `400 BAD_REQUEST` from both.
+    `-json-v10` or `-parquet-v10` suffix) is a `400 BAD_REQUEST` from both.
     `GET` returns the entry for that exact variant. `DELETE` removes every
     variant of that source file (all opening filters, quality levels and
     transports), since they are all derived from one file. Before #5750
@@ -515,8 +515,8 @@ the server's resident memory and finishes materially sooner than the default
 variant; the table it produces is the same one either way, byte for byte. The
 harness and the measured deltas are in `scripts/perf/README.md` under #9582.
 
-The two variants are separate cache entries (`-datamodel-v9` and
-`-datamodel-rooted-v9`), and each is served only to a request that names it, so
+The two variants are separate cache entries (`-datamodel-v11` and
+`-datamodel-rooted-v11`), and each is served only to a request that names it, so
 send the SAME value to the parse route, to `/cache/check`, and to
 `GET /api/v1/parse/data-model/{key}`. A rooted parse writes only the rooted
 table; fetching without the parameter afterwards asks for the full one and
@@ -733,7 +733,7 @@ Two further consequences:
   Under `shared-shapes` it carries the placement.
 - **Send the same parameter to `/cache/check/{hash}` and
   `/cache/geometry/{hash}`.** The two layouts are cached separately
-  (`-parquet-v8` / `-parquet-v9`) and never cross-serve, so a check that omits
+  (`-parquet-v10` / `-parquet-v11`) and never cross-serve, so a check that omits
   it answers about the other entry. `@ifc-lite/server-client` does this for you.
 
 #### Sharing across stream batches (opt-in)
@@ -772,7 +772,7 @@ reordered batch.
 - **Requires `parquet_layout=shared-shapes`.** Without the rotation columns
   nothing can be placed, so `stream_shapes=cross-batch` on the default layout
   answers `400`. Every other route ignores the parameter.
-- **Cache.** Both stream modes fill the same `-parquet-v9` entry, a whole-model
+- **Cache.** Both stream modes fill the same `-parquet-v11` entry, a whole-model
   blob with one row group per batch, which `/cache/geometry/{hash}` serves and
   `decodeParquetGeometry` decodes either way. A cache hit replays to a
   cross-batch client batch by batch, bases included. A batch-local client
@@ -832,19 +832,19 @@ Cache keys are derived from file content:
 # {filter} is the opening filter (e.g. "default"); a non-default tessellation
 # quality appends a "-q{level}" suffix after it, and layer_slicing=true a
 # "-layers" suffix after that
-{SHA256}-{filter}-json-v9             # POST /parse JSON response
-{SHA256}-{filter}-parquet-v8          # Geometry (default layout)
-{SHA256}-{filter}-parquet-v9          # Geometry (parquet_layout=shared-shapes)
-{SHA256}-{filter}-parquet-metadata-v6 # Metadata header
-{SHA256}-{filter}-datamodel-v9        # Properties & hierarchy
-{SHA256}-{filter}-datamodel-rooted-v9 # Same, rooted-only entities table (data_model_entities=rooted)
-{SHA256}-{filter}-symbolic-v5         # 2D symbol stream
+{SHA256}-{filter}-json-v10            # POST /parse JSON response
+{SHA256}-{filter}-parquet-v10         # Geometry (default layout)
+{SHA256}-{filter}-parquet-v11         # Geometry (parquet_layout=shared-shapes)
+{SHA256}-{filter}-parquet-metadata-v7 # Metadata header
+{SHA256}-{filter}-datamodel-v11       # Properties & hierarchy
+{SHA256}-{filter}-datamodel-rooted-v11 # Same, rooted-only entities table (data_model_entities=rooted)
+{SHA256}-{filter}-symbolic-v6         # 2D symbol stream
 
 # POST /parse/parquet/optimized has its own pair (issue #3889): the optimized
 # payload is quantized and deduplicated, so a hit on one route must never
 # satisfy the other. Both pairs are built from the same geometry pipeline, so
-# a bump of -parquet-v8 almost always needs a bump of -parquet-optimized-v3.
-# It shares the flat route's -datamodel-v9 above rather than having a data
+# a bump of -parquet-v10 almost always needs a bump of -parquet-optimized-v4.
+# It shares the flat route's -datamodel-v11 above rather than having a data
 # model of its own: since #5129 this route writes one too, gated on
 # has_current_data_model before a replay (the same #3869 rule the flat route
 # already applied, now also checked by the ?sha256= probe below) so a hit
@@ -852,8 +852,8 @@ Cache keys are derived from file content:
 # entry with no data model behind it.
 # The optimized key ignores parquet_layout: this route has only ever emitted
 # one payload shape, so there is no second namespace to select between.
-{SHA256}-{filter}-parquet-optimized-v3          # Optimized geometry
-{SHA256}-{filter}-parquet-optimized-metadata-v4 # Optimized metadata header (v3: data_model_stats, #5129; v4: header-only schema_version, #7691)
+{SHA256}-{filter}-parquet-optimized-v4          # Optimized geometry
+{SHA256}-{filter}-parquet-optimized-metadata-v5 # Optimized metadata header (v3: data_model_stats, #5129; v4: header-only schema_version, #7691; v5: moves with the geometry)
 ```
 
 The two geometry keys are LAYOUTS, not versions: they coexist, and a request
@@ -1346,10 +1346,140 @@ try {
 - [API Reference](../api/typescript.md) - Complete API documentation
 - [Architecture](../architecture/overview.md) - System design details
 
-Symbolic sidecars are cached under `-symbolic-v5` and full JSON responses under
-`-json-v9`, which carry direct fill provenance, each fill's authored `style` and lower-first
-space/zone bounded ranges with labelled reference values (#13749). Existing Parquet geometry keys stay valid;
+Symbolic sidecars are cached under `-symbolic-v6` and full JSON responses under
+`-json-v10`, which carry direct fill provenance, each fill's authored `style` and lower-first
+space/zone bounded ranges with labelled reference values (#13749). The Parquet geometry keys are versioned separately;
 a replay needs current symbolic metadata, so stale sidecars trigger a reparse.
 Older symbol JSON remains decodable with unknown item provenance.
 
 Parse endpoints accept `?layer_slicing=true` to opt into material-layer wall slicing; omitted or false preserves unsliced geometry and its cache entries.
+
+## Pinned elevation catalog preparation
+
+The opt-in elevation relay consumes either the bundled regional pilot catalog or
+an operator-prepared catalog selected at startup with
+`IFC_LITE_ELEVATION_CATALOG=/absolute/path/catalog.json`. Enable the relay with
+`IFC_LITE_ELEVATION_RELAY=1`. Catalog admission validates every canonical
+Copernicus S3 host/path, tile bounds, ETag and byte length before serving ranges;
+request URLs cannot choose another upstream host.
+
+Prepare a metadata-only catalog explicitly, without starting an HTTP listener or
+downloading rasters:
+
+```sh
+cargo run -p ifc-lite-server -- context-elevation-prepare --official-listing --max-pages 1000 --output ./copernicus-catalog.json
+cargo run -p ifc-lite-server -- context-elevation-prepare --manifest ./supplied-catalog.json --output ./validated-catalog.json
+```
+
+Official preparation enumerates ListObjectsV2 on the fixed public Copernicus
+GLO-30 bucket and retains only canonical root DEM TIFF objects. Auxiliary and
+preview rasters are omitted. It refuses an incomplete result: at most 1000 pages,
+1000 objects per page, 256 MiB of listing metadata, 40,000 DEM pins, 20 seconds
+per response and 15 minutes overall. A supplied JSON manifest and the final
+catalog each have a 32 MiB limit. Output is an atomic local file replacement;
+failed preparation never publishes a partial catalog. The SHA-256 digest covers
+the schema version and canonical sorted pins, including ETag and byte length.
+Keep an earlier file to roll back; runtime catalog changes require a restart.
+
+The browser queries the same admitted catalog through
+`GET /api/context/elevation/catalog?west=7&south=46&east=8&north=47`.
+It returns `{schemaVersion,revision,digest,tiles}`, where each tile contains
+`{id,url,etag,byteLength,bounds,lastModified}` and the digest identifies the full
+catalog snapshot. Queries return at most 64 intersecting pins and refuse larger
+results with HTTP 413, requiring subdivision. Bounds must be finite and ordered;
+split dateline queries. Range requests use
+`GET /api/context/elevation/{id}?start=0&end=1023` and the same source identity.
+
+An enumerated object proves pinned source availability only. It does not qualify
+its raster pixels, browser codecs, vertical accuracy, ocean coverage or polar
+coverage. Existing DSM/EGM2008 notices, missing-data refusal and per-window
+network/decode budgets still apply; a global catalog does not certify worldwide
+trusted elevation.
+
+### Experimental prepared footprint service
+
+A separate opt-in route serves the existing bounded local GeoParquet preparation
+artifact. Configure fixed operator paths before starting the server:
+
+```sh
+IFC_LITE_FOOTPRINT_SERVICE=1 \
+IFC_LITE_FOOTPRINT_MANIFEST=/absolute/path/to/manifest.json \
+IFC_LITE_FOOTPRINT_CACHE=/absolute/path/to/context-artifacts \
+cargo run -p ifc-lite-server --profile server-release
+```
+
+`GET /api/context/footprints?west=8&south=47&east=8.01&north=47.01`
+returns the complete `footprints.citymodel.json` intermediate. Its strong ETag is
+the artifact SHA-256, independently verified by the browser. Responses preserve
+release, source digest, attribution, source geometry/WKB and height declarations;
+they do not expose operator filesystem paths. Missing local coverage returns 404,
+invalid or excessive bounds return 400, unavailable/over-budget preparation returns
+422, concurrent preparation returns 429 and a 30-second deadline returns 504.
+Requests never supply a source URL, manifest path, cache path or credentials.
+
+Each geographic axis is capped at 0.25 degrees; west greater than east denotes a
+small dateline-crossing query. Preparation retains the local pilot's limits:
+8 shards, 64 MiB source bytes, 128 MiB declared decoded bytes, 100,000 scanned
+rows, 64 row groups and a 16 MiB artifact. One blocking preparation runs at a
+time, with overload rejection instead of a waiting queue. Cancellation and timeout
+set the preparation cancellation flag; its permit remains occupied until the
+blocking work exits. Durable publication is atomic and immutable; subsequent
+identical requests reuse the verified artifact. Admission and source reading
+still run per request. Cache limits remain 32 transactions and 256 MiB. Before a new transaction,
+verified cold owned entries are evicted under the same cross-process lock used
+by readers and writers. Successful cache reads refresh recency. Unknown files,
+symlinks or corrupt catalogs are preserved and refused; frozen packages outside
+the cache are never evicted. Cache artifact paths are not an archival contract.
+
+A viewer file can select this fixed adapter through its canonical model loader:
+
+```json
+{"type":"IfcLiteContextSource","version":1,"provider":"prepared-footprints","bounds":[8,47,8.01,47.01],"targetCrs":"EPSG:32632"}
+```
+
+Set `VITE_FOOTPRINT_SERVICE_URL` in the viewer build to make the site-context panel
+read footprints from this service instead of the public Overture release; use
+`/api/context/footprints` for a same-origin route. Descriptor files fall back to
+that path when it is unset. Prefer a same-origin reverse proxy. A cross-origin host
+must allow the viewer origin and expose the `ETag` response header. Browser
+requests omit credentials and refuse redirects. The worker verifies the bounded
+artifact, projects it into the explicit metre CRS using the shared decoder and
+returns a context GLB through `useIfcLoader.loadFile`; file descriptors cannot
+supply a URL or alternate loading path.
+
+These are **visualization-plane footprints**: Z=0 is unmeasured, source height
+attributes do not become extrusion or ground elevation, vertical datum is unknown
+and horizontal conversion accuracy is unestablished. Declared source licence text
+establishes no artifact usage permission: all use permissions remain unknown.
+The viewer shows that warning without inventing a source ban; frozen export
+requires explicit allow permissions and remains refused. HTTP responses use `private,
+no-store`; the operator's internal preparation cache remains bounded and local.
+Artifact-specific ODbL classification and obligations remain an external/public
+release qualification gate. Local opt-in preview does not certify worldwide
+coverage, accurate site placement or public serving rights.
+
+### Context operations: staged catalog rollback, quotas and metrics
+
+- **Staged catalog promotion, quarantine and rollback:** Manage immutable
+  catalog pointers atomically without mutating live pins in place:
+
+```sh
+cargo run -p ifc-lite-server -- context-catalog-ops stage /var/lib/ifc-context ./candidate-catalog.json
+cargo run -p ifc-lite-server -- context-catalog-ops promote /var/lib/ifc-context sha256:<digest>
+cargo run -p ifc-lite-server -- context-catalog-ops revoke /var/lib/ifc-context sha256:<digest> "bad datum or revoked terms"
+cargo run -p ifc-lite-server -- context-catalog-ops rollback /var/lib/ifc-context
+```
+
+  Revoked digests are persisted and can never be re-promoted or restored via
+  rollback. Note that `context-catalog-ops` updates only `active.json` in the
+  operations directory; the live elevation relay reads `IFC_LITE_ELEVATION_CATALOG`
+  (or the committed catalog when unset) at startup rather than `active.json`. To
+  withdraw a revoked digest from serving, point `IFC_LITE_ELEVATION_CATALOG` at
+  a staged catalog that omits the revoked pins and restart the server.
+- **Per-tenant quotas & redacted metrics:** Both context endpoints apply
+  hashed-key per-tenant sliding-window request/egress caps (returning HTTP 429
+  without storing or logging raw tokens). When `IFC_METRICS_ENABLED=1`,
+  `GET /api/v1/metrics` appends redacted Prometheus counters (`ifc_context_requests_total`,
+  `ifc_context_egress_bytes_total`, `ifc_context_inflight_requests`,
+  `ifc_context_prep_cache_total`, `ifc_context_prep_scan_bytes_total`,
+  `ifc_context_prep_wall_ms_total`, and `ifc_context_catalog_info`).

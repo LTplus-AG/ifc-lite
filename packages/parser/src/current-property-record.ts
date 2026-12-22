@@ -1,7 +1,7 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
-import type { IfcAttributeValue, PropertySet } from '@ifc-lite/data';
+import type { IfcAttributeValue, PropertySet, RelationshipType } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
 import { EntityExtractor, type IfcEntity } from './entity-extractor.js';
 import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
@@ -10,8 +10,18 @@ import { effectiveMetadataRecord, type MetadataReadView } from './effective-meta
 /** Optional sparse indexes keep a property lookup local to its subject. */
 export interface PropertyReadView extends MetadataReadView {
   getAttributeOverrideEntityIds?(types?: readonly string[], referencedId?: number): number[];
+  /** About how many values one `getAttributeOverrideEntityIds` and one `getNewEntitiesReferencing` read together. */
+  getReferenceLookupSize?(): number;
   getNewEntitiesReferencing?(id: number): Iterable<{ expressId: number; type: string }>;
   getForEntity?(id: number, base?: (baseId: number) => PropertySet[]): PropertySet[];
+}
+
+// Duplicate graph edges can represent different source rows after an edit.
+export function* inversePropertyRelationships(store: IfcDataStore, subject: number, kind: RelationshipType) {
+  for (const edge of store.relationships?.inverse?.getEdges(subject, kind) ?? []) {
+    yield edge.relationshipId;
+    yield* edge.shadowedRelationshipIds ?? [];
+  }
 }
 
 export function propertyReference(value: unknown): number | null {

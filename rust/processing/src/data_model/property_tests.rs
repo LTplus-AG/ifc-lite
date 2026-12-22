@@ -154,3 +154,57 @@ fn the_shared_budget_vector_reads_the_same_through_the_decoder() {
         assert_eq!(decoded, server_sets(&extract_data_model(&ifc)), "{name}");
     }
 }
+
+/// B212: one dangling `HasProperties` member used to drop the whole set
+/// (`resolve_ref_list(..).ok()?`), siblings and all, while the server table
+/// and the browser keep the members that resolve.
+#[test]
+fn a_dangling_member_leaves_its_siblings_in_the_set() {
+    let ifc = file(
+        "#20=IFCPROPERTYSINGLEVALUE('Kept',$,IFCLABEL('yes'),$);\n\
+         #30=IFCPROPERTYSET('Pset0000000000000000B212',$,'Pset_Dangling',$,(#20,#999));",
+    );
+    for scope in [PropertyScope::SingleValueOnly, PropertyScope::AllKinds] {
+        let (_, sets) = decode_all(&ifc, scope);
+        assert_eq!(sets.len(), 1, "the set survives its dangling member");
+        let names: Vec<_> = sets[0].properties.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["Kept"]);
+    }
+    let server = extract_data_model(&ifc);
+    assert_eq!(server.property_sets[0].properties.len(), 1, "same answer as the server table");
+}
+
+/// B212: an enumerated or list value with nothing in it -- `$`, `()` or only
+/// nulls -- is the `null` kind, as the browser's `values.join(', ') || null`
+/// is. A `string` kind with an empty value read as a present empty string, and
+/// the flat exports emitted it as a phantom property.
+#[test]
+fn an_empty_enumerated_or_list_value_is_the_null_kind() {
+    let ifc = file(
+        "#20=IFCPROPERTYENUMERATEDVALUE('EnumAbsent',$,$,$);\n\
+         #21=IFCPROPERTYENUMERATEDVALUE('EnumEmpty',$,(),$);\n\
+         #22=IFCPROPERTYLISTVALUE('ListNulls',$,($,$),$);\n\
+         #23=IFCPROPERTYLISTVALUE('ListAbsent',$,$,$);\n\
+         #24=IFCPROPERTYLISTVALUE('ListFull',$,(IFCLABEL('a')),$);\n\
+         #25=IFCPROPERTYENUMERATEDVALUE('EnumBlank',$,(IFCLABEL('')),$);\n\
+         #30=IFCPROPERTYSET('Pset0000000000000000B212',$,'Pset_Empty',$,(#20,#21,#22,#23,#24,#25));",
+    );
+    let dm = extract_data_model(&ifc);
+    let kinds: Vec<_> = dm.property_sets[0]
+        .properties
+        .iter()
+        .map(|p| (p.property_name.as_str(), p.property_value.as_str(), p.property_type.as_str(), p.values.is_some()))
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            ("EnumAbsent", "", "null", false),
+            ("EnumEmpty", "", "null", false),
+            ("ListNulls", "", "null", false),
+            ("ListAbsent", "", "null", false),
+            ("ListFull", "a", "string", true),
+            // `[''].join(', ') || null`: null, with its one candidate kept.
+            ("EnumBlank", "", "null", true),
+        ]
+    );
+}

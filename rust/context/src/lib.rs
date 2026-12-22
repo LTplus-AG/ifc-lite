@@ -5,12 +5,26 @@
 //! Shared bounded EXT_structural_metadata decoding. No provider or IFC runtime dependency.
 pub mod coverage;
 pub mod corridor;
+pub mod earthworks;
 pub mod geoid;
 pub mod massing;
 pub mod solar_shadow;
 pub mod terrain_clip;
 mod footprint;
+mod earthworks_batter;
+mod earthworks_corners;
+mod earthworks_edges;
+mod earthworks_ground;
+mod earthworks_index;
+mod earthworks_input;
+mod earthworks_mesh;
+mod earthworks_toe;
+mod earthworks_volume;
+mod earthworks_walls;
+mod earthworks_work;
 pub(crate) mod geom2d;
+mod geom2d_clip;
+mod landxml_tin;
 mod overlap;
 // Shared as source: depending on the crate would pull in the IFC geometry runtime.
 #[allow(dead_code)]
@@ -167,6 +181,15 @@ pub fn extrude_context_massing(input_json: &str) -> Result<String, wasm_bindgen:
         .collect::<Result<_, _>>()
         .map_err(|e| wasm_bindgen::JsValue::from_str(&e))?;
     serde_json::to_string(&meshes).map_err(|e| wasm_bindgen::JsValue::from_str(&e.to_string()))
+}
+
+#[cfg(feature = "wasm")]
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn compute_context_earthworks(input_json: &str) -> Result<String, wasm_bindgen::JsValue> {
+    if input_json.len() > MAX_BYTES { return Err(wasm_bindgen::JsValue::from_str("earthworks input exceeds 32 MiB")); }
+    let req: earthworks::EarthworksRequest = serde_json::from_str(input_json).map_err(|e| wasm_bindgen::JsValue::from_str(&e.to_string()))?;
+    let res = earthworks::compute_earthworks(&req).map_err(|e| wasm_bindgen::JsValue::from_str(&e))?;
+    serde_json::to_string(&res).map_err(|e| wasm_bindgen::JsValue::from_str(&e.to_string()))
 }
 
 #[cfg(feature = "wasm")]

@@ -21,6 +21,7 @@ import { shortcutLabel } from '@/lib/commands/shortcut-label';
 import { launchModelCommand } from '@/lib/commands/modeling/keys-workspace';
 import { readTransformSelection, selectionRenderCentre } from '@/lib/commands/modeling/commands/element-transform-shared';
 import { useProjectorTick } from '@/components/viewport-ui/scene';
+import { PlainButton } from '@/components/ui/plain-button';
 
 /** Screen offset of the handle pair from the selection's centre. */
 const OFFSET = { dx: 18, dy: -18 };
@@ -52,8 +53,7 @@ export function TransformHandles() {
   if (!at) return null;
 
   const handle = (id: 'element.move' | 'element.rotate', Icon: typeof Move, label: string, dx: number) => (
-    <button
-      type="button"
+    <PlainButton
       data-transform-handle={id}
       aria-label={label}
       title={label}
@@ -63,7 +63,7 @@ export function TransformHandles() {
       style={{ left: at.x + OFFSET.dx + dx, top: at.y + OFFSET.dy, transform: 'translate(-50%, -50%)' }}
     >
       <Icon aria-hidden className="h-3.5 w-3.5" />
-    </button>
+    </PlainButton>
   );
 
   return (

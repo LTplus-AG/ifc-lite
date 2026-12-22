@@ -108,6 +108,14 @@ function coerceLogical(value: string | number | boolean): boolean | null {
 }
 
 /**
+ * INTEGER digits a double cannot hold (`'1234567890123456789'`), which a copied
+ * record or property carries as text and which are written as they stand.
+ */
+export function largeIntegerDigits(value: unknown): string | null {
+  return typeof value === 'string' && /^[+-]?\d+$/.test(value) && !Number.isSafeInteger(Number(value)) ? value : null;
+}
+
+/**
  * Serialize the inner value of a type-qualified token according to the resolved
  * EXPRESS primitive of its declared type. REAL/NUMBER always carry a decimal
  * point; BOOLEAN/LOGICAL emit `.T.`/`.F.`/`.U.`; STRING/BINARY are quoted.
@@ -116,9 +124,12 @@ function coerceLogical(value: string | number | boolean): boolean | null {
 function serializeInnerByBase(value: string | number | boolean, base: string | null): string {
   switch (base) {
     case 'REAL':
-    case 'NUMBER':
       return toStepReal(Number(value));
+    case 'NUMBER':
+      return largeIntegerDigits(value) ?? toStepReal(Number(value));
     case 'INTEGER': {
+      const large = largeIntegerDigits(value);
+      if (large !== null) return large;
       const n = Math.trunc(Number(value));
       const digits = toStepInteger(n);
       if (digits === null) throw new Error(`Cannot write ${n} as a STEP INTEGER: it is not a finite value below 1e21`);
@@ -247,6 +258,7 @@ export class TextEditValue extends String {}
  */
 export function textEdit(value: unknown): string {
   const text = String(value);
+  // Typed as `string` to fit the shared attribute maps; `serializeStringSlot` recognises the object with `instanceof`.
   return text === '' ? '$' : (new TextEditValue(text) as unknown as string);
 }
 

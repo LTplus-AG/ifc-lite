@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "loadFile's WASM path, split out of useIfcLoader.ts (#13379), must mark a primary load as streaming while its geometry streams",
+  "key": "apps/viewer/src/hooks/ingest/wasmModelLoad.ts",
+  "mutation": "tests/evidence/cleanup-p07-ifc-loader-wasm-model/never-mark-streaming.oracle.patch",
+  "test": "apps/viewer/src/hooks/useIfcLoader.instanceOnly.test.tsx"
+}

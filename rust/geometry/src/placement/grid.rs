@@ -6,7 +6,7 @@
 
 use super::chain_walk::GridCtx;
 use super::grid_frame::GridPlacementLayout;
-use super::{missing, sampled, unsupported, PlacementResult};
+use super::{admit_mesh_range, missing, sampled, unsupported, PlacementResult};
 use crate::profiles::ProfileProcessor;
 use crate::{Point2, Point3, TessellationQuality, Vector2, Vector3};
 use ifc_lite_core::{slot, AttributeValue, DecodedEntity, EntityDecoder, IfcSchema, IfcType, Logical};
@@ -49,6 +49,8 @@ fn try_resolve_grid_intersection(
 ) -> PlacementResult<Matrix4<f64>> {
     let p = grid_intersection_point(location, decoder)?
         .ok_or_else(|| missing(decoder, placement.id, "a resolvable grid intersection"))?;
+
+    admit_mesh_range([p.x, p.y, p.z], location.id, decoder)?;
 
     // Orientation from PlacementRefDirection:
     //   • IfcDirection              → its XY is local +X directly.

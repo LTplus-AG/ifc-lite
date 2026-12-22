@@ -10,6 +10,7 @@ import { PropertyValueType } from '@ifc-lite/data';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import { ATTR, IFCLITE_ATTR, composeIfcx, type IfcxFile } from '@ifc-lite/ifcx';
 import { Ifc5Exporter, exportIfcxToStep } from './ifc5-exporter.js';
+import { tryRestoreIfcxFromStep } from './ifc5-ifcx-restore.js';
 
 const TRI = { points: [[0, 0, 0], [4.125, 0, 0], [4.125, 0, 3], [0, 0, 3]], faceVertexIndices: [0, 1, 2, 0, 2, 3] };
 
@@ -196,6 +197,30 @@ describe('Native IFCX -> IFC4 -> IFCX lossless round-trip', () => {
     expect(longAttrs?.has(`bsi::ifc::v5a::Pset_WallCommon::${longProp}B`)).toBe(false);
     expect(longAttrs?.has(`bsi::ifc::v5a::${longPset}A::Old`)).toBe(false); expect(longAttrs?.get(`bsi::ifc::v5a::${longPset}A::Added`)).toBe(5);
     expect(comp.has('del-wall')).toBe(false);
+  });
+
+  it('restores IFCX with a selective detach, which removes only the uniquely named set (#13912)', async () => {
+    const frag: IfcxFile = {
+      header: { id: 'frag', ifcxVersion: 'ifcx_alpha', dataVersion: '1', author: '', timestamp: 'not-a-date' },
+      imports: [], schemas: {},
+      data: [{ path: 'wall', attributes: {
+        [ATTR.CLASS]: { code: 'IfcWall', uri: 'u' }, 'bsi::ifc::prop::Name': 'Wall',
+        'bsi::ifc::v5a::Pset_WallCommon::IsExternal': true, 'bsi::ifc::v5a::Pset_Custom::Note': 'keep',
+      } }],
+    };
+    const store = await parseStep(exportIfcxToStep(frag).content);
+    const view = new MutablePropertyView(store.properties, 'test');
+    view.setOnDemandExtractor((id) => extractPropertiesOnDemand(store, id));
+    const wallId = store.entities.expressId[[...Array(store.entities.count).keys()].find((i) => store.entities.getName(store.entities.expressId[i]) === 'Wall')!];
+    const common = view.getForEntity(wallId).find((set) => set.name === 'Pset_WallCommon')!;
+    view.deletePropertySet(wallId, 'Pset_WallCommon', { globalId: common.globalId });
+    // IFCX -> STEP gives each element unique set names, so the restore path stays exact.
+    expect(extractPropertiesOnDemand(store, wallId).filter((set) => set.name === 'Pset_WallCommon')).toHaveLength(1);
+    const restored = tryRestoreIfcxFromStep(store, view, { preserveStep: true });
+    expect(restored).toBeDefined();
+    const wall = composeIfcx(JSON.parse(restored!.content) as IfcxFile).get('wall')!;
+    expect(wall.attributes.has('bsi::ifc::v5a::Pset_WallCommon::IsExternal')).toBe(false);
+    expect(wall.attributes.get('bsi::ifc::v5a::Pset_Custom::Note')).toBe('keep');
   });
 
   it('refuses direct non-IFC4 target schema for native IFCX', () => {

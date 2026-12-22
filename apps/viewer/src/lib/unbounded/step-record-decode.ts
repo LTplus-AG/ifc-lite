@@ -20,6 +20,10 @@ import {
   IfcTypeEnumToString,
 } from '@ifc-lite/data';
 import { decodeIfcString, isStepPageQuoteOperand } from '@ifc-lite/encoding';
+import {
+  findRecordEnd, isPageOperand, isStepSpaceCode, nextDeclaration, nextHeaderStatement, pageTail, pastWord,
+  skipStepTriviaBytes, strayQuoteEnd,
+} from './step-record-lexing.js';
 
 export interface DecodedStepRecord {
   expressId: number;
@@ -30,85 +34,41 @@ export interface DecodedStepRecord {
 
 const UTF8_DECODER = new TextDecoder('utf-8');
 
-function isStepSpaceCode(ch: number): boolean {
-  return ch === 32 || ch === 9 || ch === 10 || ch === 13 || ch === 11 || ch === 12;
-}
-
 function isIdentCode(ch: number): boolean {
   return (ch >= 65 && ch <= 90) || (ch >= 97 && ch <= 122) || (ch >= 48 && ch <= 57) || ch === 95;
 }
 
-function skipStepTriviaBytes(bytes: Uint8Array, pos: number): number {
-  let i = pos;
-  const len = bytes.length;
-  while (i < len) {
-    const ch = bytes[i]!;
-    if (isStepSpaceCode(ch)) { i++; continue; }
-    if (ch === 47 && i + 1 < len && bytes[i + 1] === 42) {
-      i += 2;
-      while (i + 1 < len && !(bytes[i] === 42 && bytes[i + 1] === 47)) i++;
-      i = i + 1 < len ? i + 2 : len;
-      continue;
-    }
-    break;
-  }
-  return i;
+interface StepHeader {
+  schema: string | null;
+  /** Past the DATA statement, or -1 when the slice ends before it. */
+  dataStart: number;
 }
 
-// Copy at most three bytes so continuation state never pins a read window.
-function pageTail(bytes: Uint8Array, prior?: Uint8Array): Uint8Array {
-  if (!prior || bytes.length >= 3) return Uint8Array.from(bytes.subarray(-3));
-  return Uint8Array.of(...prior.subarray(bytes.length - 3), ...bytes);
-}
-
-// Byte equivalent of isStepPageQuoteOperand. PAGE consumes its operand before
-// doubled-quote handling, so the last apostrophe in '5\S\'' closes the string.
-function isPageOperand(bytes: Uint8Array, pos: number, prior?: Uint8Array): boolean {
-  if (pos < 3 && prior) {
-    bytes = pageTail(bytes.subarray(0, pos), prior);
-    pos = bytes.length;
-  }
-  return pos >= 3 && bytes[pos - 3] === 92 && bytes[pos - 2] === 83 && bytes[pos - 1] === 92;
-}
-
-function findRecordTerminatorBytes(bytes: Uint8Array, start: number): number {
-  let inQuote = false;
-  let inComment = false;
-  const len = bytes.length;
-  for (let i = start; i < len; i++) {
-    const ch = bytes[i]!;
-    if (inComment) {
-      if (ch === 42 && i + 1 < len && bytes[i + 1] === 47) { inComment = false; i++; }
-      continue;
-    }
-    if (inQuote) {
-      if (ch === 39 && !isPageOperand(bytes, i)) {
-        if (i + 1 < len && bytes[i + 1] === 39) { i++; continue; }
-        inQuote = false;
-      }
-      continue;
-    }
-    if (ch === 47 && i + 1 < len && bytes[i + 1] === 42) { inComment = true; i++; continue; }
-    if (ch === 39) { inQuote = true; continue; }
-    if (ch === 59 /* ; */) return i;
-  }
-  return -1;
-}
-
-/** Preserve the original bytes through the first DATA statement, ignoring header literals and comments. */
-export function readStepPreamble(head: Uint8Array): Uint8Array {
-  let pos = 0;
-  while (pos < head.length) {
+/** Read the statements up to DATA, ignoring header literals and comments. */
+function readStepHeader(head: Uint8Array): StepHeader {
+  let schema: string | null = null;
+  for (let pos = 0; ;) {
     const start = skipStepTriviaBytes(head, pos);
-    const end = findRecordTerminatorBytes(head, start);
-    if (end < 0) break;
-    if (UTF8_DECODER.decode(head.subarray(start, start + 4)).toUpperCase() === 'DATA') {
-      const next = skipStepTriviaBytes(head, start + 4);
-      if (next === end || head[next] === 40) return head.slice(0, end + 1);
+    pos = nextHeaderStatement(head, start);
+    if (pos < 0) return { schema, dataStart: -1 };
+    let p = start;
+    while (p < pos && isIdentCode(head[p]!)) p++;
+    const keyword = UTF8_DECODER.decode(head.subarray(start, p)).toUpperCase();
+    p = skipStepTriviaBytes(head, p);
+    if (keyword === 'DATA' && (p === pos - 1 || head[p] === 40)) return { schema, dataStart: pos };
+    if (keyword === 'FILE_SCHEMA' && head[p] === 40 && schema === null) {
+      const outer = splitStepArgs(UTF8_DECODER.decode(head.subarray(p, pos - 1)));
+      const schemas = splitStepArgs(outer[0] ?? '');
+      if (schemas[0]) schema = unescapeStepString(schemas[0]);
     }
-    pos = end + 1;
   }
-  throw new Error('No complete STEP DATA statement in the scout window');
+}
+
+/** Preserve the original bytes through the first DATA statement. */
+export function readStepPreamble(head: Uint8Array): Uint8Array {
+  const { dataStart } = readStepHeader(head);
+  if (dataStart < 0) throw new Error('No complete STEP DATA statement in the scout window');
+  return head.slice(0, dataStart);
 }
 
 /** Decode a STEP string literal (`'...'`), un-doubling `''` before running `decodeIfcString`. */
@@ -138,6 +98,11 @@ export interface StepScanStateResult {
   endedInComment: boolean;
   /** A PAGE operand cannot open a literal. The scan may have started inside one. */
   unquotedPageOperand: boolean;
+  /**
+   * Quotes that close no string, or that stand between records. Without damage
+   * there is one only when the scan started inside a literal.
+   */
+  strayQuotes: number;
 }
 
 /**
@@ -146,14 +111,23 @@ export interface StepScanStateResult {
  * and returns final lexical state so mid-file slices can verify quote parity.
  */
 export function scanStepRecordsBytesWithState(bytes: Uint8Array, opts: StepScanOptions): StepScanStateResult {
-  let schema: string | null = null;
   const len = bytes.length;
-  let i = 0;
+  const header = opts.captureHeaderSchema ? readStepHeader(bytes) : null;
+  const schema = header?.schema ?? null;
+  // Set behind the header and behind each record: no string stands there.
+  let inData = header !== null && header.dataStart >= 0;
+  let i = inData ? header!.dataStart : 0;
   let inQuote = Boolean(opts.initialInQuote);
   let unquotedPageOperand = false;
+  let strayQuotes = 0;
   const prior = inQuote ? opts.initialPagePrefix : undefined;
   let inComment = Boolean(opts.initialInComment);
   let atRecordBoundary = opts.initialAtRecordBoundary ?? (!inQuote && !inComment);
+
+  const result = (): StepScanStateResult => ({
+    schema, endedInQuote: inQuote, endedInComment: inComment, unquotedPageOperand, strayQuotes,
+    endedPagePrefix: inQuote ? pageTail(bytes, prior) : undefined,
+  });
 
   while (i < len) {
     const ch = bytes[i]!;
@@ -166,6 +140,7 @@ export function scanStepRecordsBytesWithState(bytes: Uint8Array, opts: StepScanO
       if (ch === 39 && !isPageOperand(bytes, i, prior)) {
         if (i + 1 < len && bytes[i + 1] === 39) { i += 2; continue; }
         inQuote = false;
+        if (strayQuoteEnd(bytes, i) >= 0) strayQuotes++;
       }
       i++;
       continue;
@@ -173,34 +148,17 @@ export function scanStepRecordsBytesWithState(bytes: Uint8Array, opts: StepScanO
     if (ch === 47 && i + 1 < len && bytes[i + 1] === 42) { inComment = true; i += 2; continue; }
     if (ch === 39) {
       if (isPageOperand(bytes, i, opts.initialPagePrefix)) unquotedPageOperand = true;
-      inQuote = true;
-      atRecordBoundary = false;
+      if (inData) strayQuotes++;
+      else { inQuote = true; atRecordBoundary = false; }
       i++;
       continue;
     }
     if (ch === 59 /* ; */) { atRecordBoundary = true; i++; continue; }
     if (isStepSpaceCode(ch)) { i++; continue; }
 
-    if (atRecordBoundary && opts.captureHeaderSchema && schema === null && (ch === 70 || ch === 102)) {
-      let p = i;
-      while (p < len && isIdentCode(bytes[p]!)) p++;
-      if (UTF8_DECODER.decode(bytes.subarray(i, p)).toUpperCase() === 'FILE_SCHEMA') {
-        p = skipStepTriviaBytes(bytes, p);
-        if (p < len && bytes[p] === 40) {
-          const endSemi = findRecordTerminatorBytes(bytes, p);
-          if (endSemi !== -1) {
-            const outer = splitStepArgs(UTF8_DECODER.decode(bytes.subarray(p, endSemi)));
-            const schemas = splitStepArgs(outer[0] ?? '');
-            if (schemas[0]) schema = unescapeStepString(schemas[0]);
-            i = endSemi + 1;
-            atRecordBoundary = true;
-            continue;
-          }
-        }
-      }
-    }
-
-    if (atRecordBoundary && ch === 35 /* # */) {
+    // The parameters of the next DATA are strings again.
+    if (atRecordBoundary && pastWord(bytes, i, 'ENDSEC') >= 0) inData = false;
+    if ((atRecordBoundary || inData) && ch === 35 /* # */) {
       const start = i;
       let p = i + 1;
       let idVal = 0;
@@ -212,37 +170,39 @@ export function scanStepRecordsBytesWithState(bytes: Uint8Array, opts: StepScanO
         digits++;
         p++;
       }
-      if (digits > 0 && digits <= 10 && idVal > 0 && (!opts.targetIds || opts.targetIds.has(idVal))) {
+      p = skipStepTriviaBytes(bytes, p);
+      if (digits > 0 && (bytes[p] === 61 /* = */ || bytes[p] === 39)) {
+        const typeStart = bytes[p] === 61 ? skipStepTriviaBytes(bytes, p + 1) : p;
+        p = typeStart;
+        while (p < len && isIdentCode(bytes[p]!)) p++;
+        const typeEnd = p;
         p = skipStepTriviaBytes(bytes, p);
-        if (p < len && bytes[p] === 61 /* = */) {
-          p = skipStepTriviaBytes(bytes, p + 1);
-          const typeStart = p;
-          while (p < len && isIdentCode(bytes[p]!)) p++;
-          const upperType = UTF8_DECODER.decode(bytes.subarray(typeStart, p)).toUpperCase();
-          if (!opts.targetTypes || opts.targetTypes.has(upperType)) {
-            p = skipStepTriviaBytes(bytes, p);
-            if (p < len && bytes[p] === 40 /* ( */) {
-              const endSemi = findRecordTerminatorBytes(bytes, p);
-              if (endSemi !== -1) {
-                const body = UTF8_DECODER.decode(bytes.subarray(p, endSemi));
-                const stop = opts.onRecord({ expressId: idVal, upperType, body, localOffset: start });
-                if (stop === true) return { schema, endedInQuote: inQuote, endedInComment: inComment, unquotedPageOperand };
-                i = endSemi + 1;
-                atRecordBoundary = true;
-                continue;
-              }
-            }
-          }
+        // No string stands before the `(`.
+        const end = bytes[p] === 39 ? { kind: 'stray' as const, at: p + 1 } : findRecordEnd(bytes, p);
+        if (end.kind === 'cut') {
+          ({ inQuote, inComment } = end);
+          return result();
         }
+        inData = true;
+        atRecordBoundary = true;
+        if (end.kind === 'stray') {
+          strayQuotes++;
+          i = nextDeclaration(bytes, end.at);
+          continue;
+        }
+        i = end.at + 1;
+        if (bytes[p] !== 40 /* ( */ || digits > 10 || idVal === 0 || (opts.targetIds && !opts.targetIds.has(idVal))) continue;
+        const upperType = UTF8_DECODER.decode(bytes.subarray(typeStart, typeEnd)).toUpperCase();
+        if (opts.targetTypes && !opts.targetTypes.has(upperType)) continue;
+        const body = UTF8_DECODER.decode(bytes.subarray(p, end.at));
+        if (opts.onRecord({ expressId: idVal, upperType, body, localOffset: start }) === true) return result();
+        continue;
       }
     }
     atRecordBoundary = false;
     i++;
   }
-  return {
-    schema, endedInQuote: inQuote, endedInComment: inComment, unquotedPageOperand,
-    endedPagePrefix: inQuote ? pageTail(bytes, prior) : undefined,
-  };
+  return result();
 }
 
 export function scanStepRecordsBytes(bytes: Uint8Array, opts: StepScanOptions): string | null {

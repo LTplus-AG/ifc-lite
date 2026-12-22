@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import type { Mutation } from './types.js';
 import type { OverlaySnapshotHistory, OverlaySnapshotV1 } from './overlay-snapshot-types.js';
+import { checkDetachedFields } from './detached-sets.js';
 
 export function record(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new TypeError('Expected an overlay snapshot record.');
@@ -14,6 +15,12 @@ function id(value: unknown, minimum = 1): void { if (typeof value !== 'number' |
 function tuple(value: unknown, length: number): unknown[] { const row = list(value); if (row.length !== length) throw new TypeError('Invalid snapshot row length.'); return row; }
 function optionalText(value: unknown): void { if (value !== undefined) text(value); }
 function optionalEnum(value: unknown): void { if (value !== undefined) id(value, 0); }
+function detached(value: unknown): void {
+  const row = record(value);
+  text(row.name); text(row.globalId);
+  if (row.expressId !== undefined) id(row.expressId);
+  if (!row.globalId.trim() || (row.kind !== 'property' && row.kind !== 'quantity')) throw new TypeError('Invalid detached set.');
+}
 function edit(value: unknown): void {
   const row = record(value);
   if (row.operation !== 'SET' && row.operation !== 'DELETE') throw new TypeError('Invalid snapshot mutation operation.');
@@ -74,6 +81,12 @@ function journal(value: unknown): void {
   const ids = new Set<string>();
   for (const item of list(value)) {
     const row = record(item); text(row.id); text(row.type); text(row.modelId); id(row.entityId);
+    if (row.setExpressId !== undefined) id(row.setExpressId);
+    // Undo and redo restore these sides (#13912).
+    if (row.setOverlay !== undefined) {
+      const overlay = record(row.setOverlay);
+      for (const side of [overlay.before, overlay.after]) if (side !== undefined) checkDetachedFields(record(side));
+    }
     if (!row.id || ids.has(row.id) || typeof row.timestamp !== 'number' || !Number.isFinite(row.timestamp)) throw new TypeError('Invalid snapshot journal identity or timestamp.');
     ids.add(row.id);
   }
@@ -120,6 +133,7 @@ export function validateSnapshot(value: unknown): asserts value is OverlaySnapsh
     for (const item of list(created[kind])) { const row = tuple(item, 2); id(row[0]); sets(row[1], kind); }
     for (const item of list(deleted[kind])) { const row = tuple(item, 2); id(row[0]); text(row[1]); }
   }
+  for (const item of list(state.detachedSets ?? [])) { const row = tuple(item, 2); id(row[0]); detached(row[1]); }
   for (const item of list(state.createdEntities)) entity(item);
   for (const item of list(state.tombstones)) id(item);
   for (const item of list(state.aliases)) { const row = tuple(item, 2); id(row[0]); id(row[1]); }
@@ -135,11 +149,12 @@ export function validateSnapshot(value: unknown): asserts value is OverlaySnapsh
       for (const item of list(created[kind])) sets(item, kind);
       for (const item of list(deleted[kind])) text(item);
     }
+    for (const row of list(rows.detachedSets ?? [])) detached(row);
     journal(rows.journal);
   }
 }
 
-const replayableTypes = new Set(['CREATE_PROPERTY', 'UPDATE_PROPERTY', 'DELETE_PROPERTY', 'CREATE_PROPERTY_SET', 'DELETE_PROPERTY_SET', 'CREATE_QUANTITY', 'UPDATE_QUANTITY', 'DELETE_QUANTITY', 'DELETE_QUANTITY_SET', 'UPDATE_ATTRIBUTE', 'UPDATE_POSITIONAL_ATTRIBUTE', 'UPDATE_ENTITY_TYPE', 'CREATE_ENTITY', 'DELETE_ENTITY']);
+const replayableTypes = new Set(['CREATE_PROPERTY', 'UPDATE_PROPERTY', 'DELETE_PROPERTY', 'CREATE_PROPERTY_SET', 'DELETE_PROPERTY_SET', 'DETACH_PROPERTY_SET', 'DETACH_QUANTITY_SET', 'CREATE_QUANTITY', 'UPDATE_QUANTITY', 'DELETE_QUANTITY', 'DELETE_QUANTITY_SET', 'UPDATE_ATTRIBUTE', 'UPDATE_POSITIONAL_ATTRIBUTE', 'UPDATE_ENTITY_TYPE', 'CREATE_ENTITY', 'DELETE_ENTITY']);
 
 /** Host-only or unknown records drop the whole undo history; edits remain valid. */
 export function validateHistory(value: unknown, dto: OverlaySnapshotV1): OverlaySnapshotHistory {

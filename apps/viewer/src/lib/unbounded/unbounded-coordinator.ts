@@ -349,7 +349,7 @@ export class UnboundedSessionCoordinator {
     const { tiles, blocks, knownRepMapIds, spatialTree, boundsMinYup, boundsMaxYup,
       totalEntities, totalProducts, oversizedIdCount, truncatedRecordCount } = result;
     const scanMs = performance.now() - started;
-    store.setSpatialHierarchy(buildSpatialHierarchyFacade(spatialTree));
+    store.setSpatialHierarchy(buildSpatialHierarchyFacade(spatialTree, frame.lengthScale));
     const meshers = this.meshers = new RecyclingMesherPool({
       file: this.file, blocks, frame: { ...frame, repMapIds: knownRepMapIds }, wasmModule: null,
     }, ids => opfs.lookupTileSideData(ids, scanTransfers({ ids })));

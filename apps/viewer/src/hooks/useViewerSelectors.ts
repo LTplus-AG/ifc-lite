@@ -59,6 +59,7 @@ export function useVisibilityState(typeHidden?: TypeHiddenIds) {
     const masked = resolveViewHiddenEntities({ models, ifcDataStore, mutationViews, structuralViewMode,
       hiddenEntities: modelHiddenEntities(models, userHiddenEntities, toGlobalId), toGlobalId });
     return withClassHiddenRetypes({ models, ifcDataStore, mutationViews, toGlobalId }, masked, typeVisibility);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- edits change the mutation views in place, and a geometry batch can land in a hidden model's mesh list in place
   }, [models, userHiddenEntities, toGlobalId, geometryContentVersion, structuralViewMode, ifcDataStore, mutationVersion, mutationViews, typeVisibility]);
   // Separate, so a streamed batch's type-hidden ids do not re-run the structural mask over every entity.
   const hiddenEntities = useMemo(() => withTypeHidden(viewHidden, typeHidden), [viewHidden, typeHidden]);
@@ -95,6 +96,7 @@ export function useRetypedClasses(): RetypedClasses {
     const next = retypedClasses({ models, ifcDataStore, mutationViews, toGlobalId });
     if (!shallow(previous.current, next)) previous.current = next;
     return previous.current;
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- a retype edits its mutation view in place
   }, [active, models, ifcDataStore, mutationViews, mutationVersion, toGlobalId]);
 }
 

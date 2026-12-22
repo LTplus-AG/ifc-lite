@@ -42,6 +42,14 @@ fn center_y(points: &[f32]) -> f32 {
     (min + max) * 0.5
 }
 
+fn x_range(points: &[f32]) -> (f32, f32) {
+    points
+        .chunks_exact(2)
+        .fold((f32::INFINITY, f32::NEG_INFINITY), |(min, max), xy| {
+            (min.min(xy[0]), max.max(xy[0]))
+        })
+}
+
 // #7914: x=cos(t) reaches 1 inside each of these trims. Rotation about X
 // cannot remove that extremum, even when both projected endpoints coincide.
 #[test]
@@ -72,13 +80,16 @@ fn issue_7914_projected_arcs_retain_interior_extrema_and_reversed_trims() {
                 .expect("symbolic extraction must complete");
             assert_eq!(data.polylines.len(), 1);
             let points = &data.polylines[0].points;
-            let max_x = points
-                .chunks_exact(2)
-                .map(|xy| xy[0])
-                .fold(f32::NEG_INFINITY, f32::max);
+            let (min_x, max_x) = x_range(points);
             assert!(
                 max_x > 0.99,
                 "interior extremum lost: {axis}, {start}..{end}, {points:?}"
+            );
+            // The arc also ends at its trims: the far side is not drawn.
+            let end_x = start.cos().min(end.cos()) as f32;
+            assert!(
+                (min_x - end_x).abs() < 0.0001,
+                "drawn past a trim: {axis}, {start}..{end}, {points:?}"
             );
         }
     }
@@ -135,6 +146,7 @@ fn mixed_geometry(unit: f64, z: f64) -> String {
 
 // #7914: all five primitives share a plane and center. The conic and each
 // vertex-list consumer must use the same Z coupling, with one unit conversion.
+// Each is 2 m wide, so a second or a missing conversion shows in its size.
 #[test]
 fn issue_7914_circle_polyline_indexed_curve_and_fills_stay_aligned() {
     for unit in [1.0, 0.001] {
@@ -149,7 +161,12 @@ fn issue_7914_circle_polyline_indexed_curve_and_fills_stay_aligned() {
         let data = extract_symbolic_data(&source).expect("symbolic extraction must complete");
         assert_eq!(data.circles.len() + data.polylines.len(), 3);
         assert_eq!(data.fills.len(), 2);
+        let two_metres_wide = |points: &[f32]| {
+            let (min_x, max_x) = x_range(points);
+            (max_x - min_x - 2.0).abs() < 0.0001
+        };
         for line in &data.polylines {
+            assert!(two_metres_wide(&line.points), "line: {:?}", line.points);
             assert!(
                 (center_y(&line.points) - 10.0).abs() < 0.0001,
                 "line center: {:?}",
@@ -158,8 +175,10 @@ fn issue_7914_circle_polyline_indexed_curve_and_fills_stay_aligned() {
         }
         for circle in &data.circles {
             assert!((circle.center_y - 10.0).abs() < 0.0001);
+            assert!((circle.radius - 1.0).abs() < 0.0001);
         }
         for fill in &data.fills {
+            assert!(two_metres_wide(&fill.points), "fill: {:?}", fill.points);
             assert!(
                 (center_y(&fill.points) - 10.0).abs() < 0.0001,
                 "fill center: {:?}",

@@ -127,6 +127,7 @@ async function probeSyncAccessHandleViaWorker(): Promise<boolean> {
 
 async function defaultProbeSyncAccessHandle(): Promise<boolean> {
   const proto = typeof FileSystemFileHandle !== 'undefined'
+    // The method exists only in some browsers and in workers, so the DOM types omit it here.
     ? (FileSystemFileHandle.prototype as unknown as { createSyncAccessHandle?: unknown })
     : null;
   if (typeof proto?.createSyncAccessHandle === 'function') {

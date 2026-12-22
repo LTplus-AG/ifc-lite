@@ -41,9 +41,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
 
 use super::geom::mesh_signed_volume;
-use super::{world_host_bounds, VoidContext};
+use super::VoidContext;
 use crate::bool2d::{subtract_multiple_2d_counted, subtract_staged_2d_counted};
 use crate::extrusion::{apply_transform, extrude_profile, extrude_profile_watertight};
+use crate::math::winding::rewind_if_mirrored;
 use crate::mesh::Mesh;
 use crate::profile::Profile2D;
 use crate::program::openings::execute::Execution;
@@ -117,11 +118,25 @@ impl Execution {
             )))
         };
 
+        // Every build below runs in the host mesh's OWN frame: fold its per-element
+        // origin into the transform so the result carries the SAME `origin` (world =
+        // origin + position). On the native/world default `mesh.origin` is 0 and this
+        // is the absolute world build; under the wasm local-frame default it keeps the
+        // cut near its own origin (f32-precise for a georeferenced host — the #1297
+        // precondition) instead of collapsing to coarse absolute-world coordinates.
+        let origin = mesh.origin;
+        let mut wt = cut.wt;
+        wt[(0, 3)] -= origin[0];
+        wt[(1, 3)] -= origin[1];
+        wt[(2, 3)] -= origin[2];
+
         // (1) No-hole solid: reconcile transform + profile recovery against the
         // real (pre-cut) host mesh. A clipped / mis-recovered host mismatches here
         // and defers, so the emitted geometry can only ever be a true extrusion.
+        // Built in absolute f32 world, a 0.2 m slab 5,000 km out quantized to
+        // zero volume and false-rejected the fast path (#14048).
         let mut solid = extrude_profile(&cut.host_profile, cut.depth, transform).ok()?;
-        apply_transform(&mut solid, &cut.wt);
+        apply_transform(&mut solid, &wt);
         if !reconcile_solid(mesh, &solid) {
             return None;
         }
@@ -147,20 +162,12 @@ impl Execution {
         }
 
         // (3) Re-extrude the holed profile (watertight CDT caps) into the host's
-        // OWN frame: fold the host mesh's per-element origin into the transform so
-        // the result carries the SAME `origin` (world = origin + position). On the
-        // native/world default `mesh.origin` is 0 and this is the absolute world
-        // build; under the wasm local-frame default it keeps the cut near its own
-        // origin (f32-precise for a georeferenced host — the #1297 precondition)
-        // instead of collapsing to coarse absolute-world coordinates. Hygiene +
-        // the watertight self-check run in this frame (small coords, precise).
-        let origin = mesh.origin;
-        let mut wt = cut.wt;
-        wt[(0, 3)] -= origin[0];
-        wt[(1, 3)] -= origin[1];
-        wt[(2, 3)] -= origin[2];
+        // own frame. Hygiene + the watertight self-check run in this frame (small
+        // coords, precise).
         let mut out = extrude_profile_watertight(&holed, cut.depth, transform).ok()?;
         apply_transform(&mut out, &wt);
+        // A host mapped through a mirror has a mirroring `wt`.
+        rewind_if_mirrored(&mut out.indices, &wt);
         out.origin = origin;
         out.clean_degenerate();
         if !crate::exact_topology::strict_closed_mesh(&out) {
@@ -175,6 +182,7 @@ impl Execution {
                 }
                 let mut correction = extrude_profile_watertight(profile, cut.depth, transform).ok()?;
                 apply_transform(&mut correction, &wt);
+                rewind_if_mirrored(&mut correction.indices, &wt);
                 correction.origin = origin;
                 Some(correction)
             })
@@ -188,14 +196,15 @@ impl Execution {
 }
 
 /// Reconcile the no-hole re-extruded `solid` against the real host `mesh` by
-/// world AABB (per axis) and signed volume. Validates that the recovered profile
-/// and composed transform reproduce the host — catching clipped hosts, unit / RTC
-/// mistakes, and profiles the processor tessellates differently.
+/// AABB (per axis) and signed volume, both in the host's own frame. Validates that
+/// the recovered profile and composed transform reproduce the host — catching
+/// clipped hosts, unit / RTC mistakes, and profiles the processor tessellates
+/// differently.
 fn reconcile_solid(host: &Mesh, solid: &Mesh) -> bool {
-    let (hmn, hmx) = world_host_bounds(host); // folds host.origin
-    let (smn, smx) = solid.bounds(); // solid is absolute (origin 0)
-    let hmn = [hmn.0, hmn.1, hmn.2];
-    let hmx = [hmx.0, hmx.1, hmx.2];
+    let (hmn, hmx) = host.bounds(); // the solid shares host.origin
+    let (smn, smx) = solid.bounds();
+    let hmn = [hmn.x, hmn.y, hmn.z];
+    let hmx = [hmx.x, hmx.y, hmx.z];
     let smn = [smn.x, smn.y, smn.z];
     let smx = [smx.x, smx.y, smx.z];
     for k in 0..3 {

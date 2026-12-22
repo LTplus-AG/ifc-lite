@@ -98,11 +98,42 @@ fn split_across_dropped_slivers(
     h_eps: f64,
     repair: Repair,
 ) {
-    let Some(plan) = Plan::new(mesh, kept, slivers, h_eps, repair) else {
+    let Some(mut plan) = Plan::new(mesh, kept, slivers, h_eps, repair) else {
         return;
     };
+    let mut split = emit_all(mesh, &mut plan, kept, h_eps, repair);
+    // The folded edges get their own pass over that result, so every triangle
+    // still on one is split at the same list. If one of them refuses, the list
+    // goes and the pass starts again: splitting only its neighbours would open
+    // a solid that was closed. Each retry has fewer lists, so this ends.
+    while plan.start_folded_pass() {
+        let (positions, normals) = (mesh.positions.len(), mesh.normals.len());
+        let mut tris = kept.clone();
+        let folded_split = emit_all(mesh, &mut plan, &mut tris, h_eps, repair);
+        if !plan.drop_refused() {
+            *kept = tris;
+            split |= folded_split;
+            break;
+        }
+        mesh.positions.truncate(positions);
+        mesh.normals.truncate(normals);
+    }
+    if split {
+        // Triangle count and order changed: a stale tag would mis-bucket
+        // `consolidate_coplanar` (see `Mesh::plane_tags`).
+        mesh.plane_tags = None;
+    }
+}
 
-    // Re-emit the kept triangles, fanning each one that sits on a split edge.
+/// Re-emit the kept triangles, fanning each one that sits on a split edge.
+/// Returns whether any was split.
+fn emit_all(
+    mesh: &mut Mesh,
+    plan: &mut Plan,
+    kept: &mut Vec<u32>,
+    h_eps: f64,
+    repair: Repair,
+) -> bool {
     let mut out: Vec<u32> = Vec::with_capacity(kept.len() + 6);
     let mut split = false;
     for tri in kept.chunks_exact(3) {
@@ -111,14 +142,10 @@ fn split_across_dropped_slivers(
             out.extend_from_slice(&tri); // no edge can lie on a long edge
             continue;
         }
-        split |= emit(mesh, &plan, tri, 0, h_eps, repair, &mut out);
+        split |= emit(mesh, plan, tri, 0, h_eps, repair, &mut out);
     }
     *kept = out;
-    if split {
-        // Triangle count and order changed: a stale tag would mis-bucket
-        // `consolidate_coplanar` (see `Mesh::plane_tags`).
-        mesh.plane_tags = None;
-    }
+    split
 }
 
 /// Push `tri`, split along the first of its edges that carries apexes. Each
@@ -133,56 +160,63 @@ fn split_across_dropped_slivers(
 /// to remove.
 fn emit(
     mesh: &mut Mesh,
-    plan: &Plan,
+    plan: &mut Plan,
     tri: [u32; 3],
     depth: u32,
     h_eps: f64,
     repair: Repair,
     out: &mut Vec<u32>,
 ) -> bool {
-    if depth < 4 {
-        for e in 0..3 {
-            let (u, v, w) = (tri[e], tri[(e + 1) % 3], tri[(e + 2) % 3]);
-            let Some((list, forward)) = plan.apexes(mesh, u, v) else {
-                continue;
-            };
-            let (lo, hi) = if forward { (u, v) } else { (v, u) };
-            // Coordinate-only matches across another face may require a new
-            // vertex/normal/UV. Index-only cleanup cannot make that change.
-            if repair == Repair::ExactIndexed
-                && list.iter().any(|a| a.source.0 != lo || a.source.1 != hi)
-            {
-                continue;
-            }
-            let ordered: Vec<Apex> = if forward {
-                list.to_vec()
-            } else {
-                list.iter().rev().copied().collect()
-            };
-            let pw = pos_of(mesh, w);
-            if repair == Repair::ExactIndexed && !pw.iter().all(|v| v.is_finite()) {
-                continue; // invalid geometry keeps the legacy index-only path
-            }
-            let mut points = vec![pos_of(mesh, u)];
-            points.extend(ordered.iter().map(|a| a.key.map(|c| f32::from_bits(c) as f64)));
-            points.push(pos_of(mesh, v));
-            if points.windows(2).any(|s| height(s[0], s[1], pw).is_none_or(|h| h < h_eps)) {
-                continue;
-            }
-            let mut chain = vec![u];
-            for apex in ordered {
-                chain.push(if repair == Repair::ExactIndexed {
-                    apex.source.2
-                } else {
-                    apex_vertex(mesh, &apex, lo, hi)
-                });
-            }
-            chain.push(v);
-            for s in chain.windows(2) {
-                emit(mesh, plan, [s[0], s[1], w], depth + 1, h_eps, repair, out);
-            }
-            return true;
+    for e in 0..3 {
+        let (u, v, w) = (tri[e], tri[(e + 1) % 3], tri[(e + 2) % 3]);
+        let Some((list, forward)) = plan.apexes(mesh, u, v) else {
+            continue;
+        };
+        let (lo, hi) = if forward { (u, v) } else { (v, u) };
+        // Coordinate-only matches across another face may require a new
+        // vertex/normal/UV. Index-only cleanup cannot make that change.
+        if repair == Repair::ExactIndexed
+            && list.iter().any(|a| a.source.0 != lo || a.source.1 != hi)
+        {
+            continue;
         }
+        let ordered: Vec<Apex> = if forward {
+            list.to_vec()
+        } else {
+            list.iter().rev().copied().collect()
+        };
+        let pw = pos_of(mesh, w);
+        if repair == Repair::ExactIndexed && !pw.iter().all(|v| v.is_finite()) {
+            continue; // invalid geometry keeps the legacy index-only path
+        }
+        let mut points = vec![pos_of(mesh, u)];
+        points.extend(
+            ordered
+                .iter()
+                .map(|a| a.key.map(|c| f32::from_bits(c) as f64)),
+        );
+        points.push(pos_of(mesh, v));
+        if depth == 4
+            || points
+                .windows(2)
+                .any(|s| height(s[0], s[1], pw).is_none_or(|h| h < h_eps))
+        {
+            plan.refuse(mesh, u, v);
+            continue;
+        }
+        let mut chain = vec![u];
+        for apex in ordered {
+            chain.push(if repair == Repair::ExactIndexed {
+                apex.source.2
+            } else {
+                apex_vertex(mesh, &apex, lo, hi)
+            });
+        }
+        chain.push(v);
+        for s in chain.windows(2) {
+            emit(mesh, plan, [s[0], s[1], w], depth + 1, h_eps, repair, out);
+        }
+        return true;
     }
     out.extend_from_slice(&tri);
     false

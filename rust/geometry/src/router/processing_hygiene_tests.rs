@@ -129,6 +129,109 @@ fn watertight_keeps_each_solids_own_apex_on_an_edge_spelled_with_either_zero_141
     assert_pair_is_repaired_like_each_solid_alone(SourceHygiene::Watertight, 0.25);
 }
 
+/// A closed prism on the edge (0,0)-(1,0) with cap points at `xs`, a zero-area
+/// cap ear per entry of `ears`, and its far corner at `far`. The four rings of
+/// vertices are bottom cap, top cap, wall bottom, wall top; `minus(ring, i)`
+/// says which of the edge's vertices spell `y` as `-0.0`.
+fn prism_on_edge(
+    xs: &[f32],
+    ears: &[[u32; 3]],
+    far: [f32; 2],
+    minus: impl Fn(u32, u32) -> bool,
+) -> Mesh {
+    let n = xs.len() as u32 + 3;
+    let mut mesh = Mesh::new();
+    for ring in 0..4 {
+        for (i, x) in [0.0, 1.0].iter().chain(xs).enumerate() {
+            let y = if minus(ring, i as u32) { -0.0 } else { 0.0 };
+            mesh.positions.extend([*x, y, (ring % 2) as f32]);
+        }
+        mesh.positions.extend([far[0], far[1], (ring % 2) as f32]);
+    }
+    mesh.normals = [0.0, 0.0, 1.0].repeat(4 * n as usize);
+    for [a, b, c] in std::iter::once([1, 0, n - 1]).chain(ears.iter().copied()) {
+        mesh.indices.extend([a, b, c, b + n, a + n, c + n]);
+    }
+    let mut outline: Vec<u32> = (2..n - 1).collect();
+    outline.sort_by(|a, b| xs[*a as usize - 2].total_cmp(&xs[*b as usize - 2]));
+    outline.insert(0, 0);
+    outline.extend([1, n - 1]);
+    for (k, a) in outline.iter().enumerate() {
+        let (a, b) = (a + 2 * n, outline[(k + 1) % outline.len()] + 2 * n);
+        mesh.indices.extend([a, b, b + n, a, b + n, a + n]);
+    }
+    if far[1] < 0.0 {
+        for t in mesh.indices.chunks_exact_mut(3) {
+            t.swap(1, 2);
+        }
+    }
+    mesh
+}
+
+/// Every solid is closed after its own repair. Repair them as one element and
+/// each must still be closed.
+fn assert_solids_stay_closed_together(what: &str, solids: &[Mesh]) {
+    let mut all = Mesh::new();
+    let mut ranges = Vec::new();
+    for solid in solids {
+        let mut alone = solid.clone();
+        SourceHygiene::Watertight.apply(&mut alone);
+        assert!(
+            crate::exact_topology::strict_closed_mesh(&alone),
+            "control: {what}"
+        );
+        let offset = all.vertex_count() as u32;
+        all.positions.extend_from_slice(&solid.positions);
+        all.normals.extend_from_slice(&solid.normals);
+        all.indices.extend(solid.indices.iter().map(|i| i + offset));
+        ranges.push(offset..all.vertex_count() as u32);
+    }
+    SourceHygiene::Watertight.apply(&mut all);
+    for (k, range) in ranges.iter().enumerate() {
+        // A piece keeps a corner of the triangle it was cut from.
+        let mut solid = all.clone();
+        solid.indices = all
+            .indices
+            .chunks_exact(3)
+            .filter(|t| t.iter().any(|i| range.contains(i)))
+            .flatten()
+            .copied()
+            .collect();
+        assert!(
+            crate::exact_topology::strict_closed_mesh(&solid),
+            "{what}: solid {k} was opened"
+        );
+    }
+}
+
+/// The second solid has no cap point of its own, spells the edge `-0.0`, and
+/// its long, low cap triangle cannot be split at the first one's cap point. So
+/// its wall must not be split there either. The second case is 15 mm thick with
+/// the cap point 1 mm from the corner.
+#[test]
+fn watertight_leaves_a_neighbour_closed_when_one_of_its_splits_is_refused_14122() {
+    for (x, far) in [
+        (0.5, [3.0, -4.0 / 65536.0]),
+        (1.0 / 1024.0, [9.0, -1.0 / 64.0]),
+    ] {
+        let first = prism_on_edge(&[x], &[[0, 1, 2]], [0.5, 1.0], |_, _| false);
+        let neighbour = prism_on_edge(&[], &[], far, |_, _| true);
+        assert_solids_stay_closed_together("refused split", &[first, neighbour]);
+    }
+}
+
+/// Two solids split the edge differently, one spelling it `+0.0` and one
+/// `-0.0`. A third one mixes both spellings between its cap and its wall: after
+/// the first split, both must still be split at the same points.
+#[test]
+fn watertight_splits_a_mixed_spelling_solid_alike_on_cap_and_wall_14122() {
+    let ears = [[0, 1, 2], [2, 1, 3]];
+    let first = prism_on_edge(&[0.5, 0.75], &ears, [0.5, 1.0], |_, _| false);
+    let second = prism_on_edge(&[0.5, 0.625], &ears, [0.5, -1.0], |_, _| true);
+    let mixed = prism_on_edge(&[], &[], [2.0, 0.5], |ring, i| (i == 0) == (ring < 2));
+    assert_solids_stay_closed_together("mixed spelling", &[first, second, mixed]);
+}
+
 #[test]
 fn issue_7292_boolean_operand_open_invalid_and_nonfinite_keep_legacy_cleanup() {
     let mut mesh = Mesh::new();

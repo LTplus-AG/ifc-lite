@@ -56,6 +56,9 @@ pub(super) struct Plan {
     /// repair may only reuse a face's own apex, never one from another face.
     folded: Splits,
     on_chain: Vec<bool>,
+    /// Which of the two this pass reads.
+    fold: bool,
+    refused: Vec<(Key, Key)>,
 }
 
 impl Plan {
@@ -105,6 +108,8 @@ impl Plan {
             spelled,
             folded,
             on_chain,
+            fold: false,
+            refused: Vec::new(),
         })
     }
 
@@ -112,29 +117,51 @@ impl Plan {
         self.on_chain.get(i as usize).copied().unwrap_or(true)
     }
 
-    /// The apexes to split edge `u`-`v` at, sorted from its min key to its max
-    /// key, and whether `u` is the min key.
+    /// Look edges up folded from now on, or `false` when no folded edge is left.
+    pub(super) fn start_folded_pass(&mut self) -> bool {
+        self.fold = true;
+        !self.folded.is_empty()
+    }
+
+    /// Note that a triangle could not be split at the folded edge `u`-`v`. A
+    /// refusal at an edge as spelled leaves that triangle whole and no more.
+    pub(super) fn refuse(&mut self, mesh: &Mesh, u: u32, v: u32) {
+        if self.fold {
+            let edge = canon(key_of(mesh, u, true), key_of(mesh, v, true));
+            self.refused.push(edge);
+        }
+    }
+
+    /// Drop the lists refused in this pass, and whether there were any.
+    pub(super) fn drop_refused(&mut self) -> bool {
+        for edge in &self.refused {
+            self.folded.remove(edge);
+        }
+        let any = !self.refused.is_empty();
+        self.refused.clear();
+        any
+    }
+
+    /// The apexes to split edge `u`-`v` at in this pass, sorted from its min key
+    /// to its max key, and whether `u` is the min key.
     ///
-    /// The edge as spelled comes first. Two closed solids back to back can
+    /// The edges as spelled come first. Two closed solids back to back can
     /// spell their shared edge differently, each with its own apexes; splitting
-    /// both at one folded list would open both. The folded edge is for a face
-    /// whose own spelling has nothing to split at. Triangles that spell the
-    /// edge the same way always get the same list.
+    /// both at one folded list would open both. The folded edges are for what
+    /// that pass leaves whole.
     pub(super) fn apexes(&self, mesh: &Mesh, u: u32, v: u32) -> Option<(&[Apex], bool)> {
         // A split edge joins two chain vertices; skip keying any other.
         if !self.on_chain(u) || !self.on_chain(v) {
             return None;
         }
-        for (splits, fold) in [(&self.spelled, false), (&self.folded, true)] {
-            if splits.is_empty() {
-                continue;
-            }
-            let (ku, kv) = (key_of(mesh, u, fold), key_of(mesh, v, fold));
-            if let Some(list) = splits.get(&canon(ku, kv)) {
-                return Some((list.as_slice(), ku <= kv));
-            }
-        }
-        None
+        let splits = if self.fold {
+            &self.folded
+        } else {
+            &self.spelled
+        };
+        let (ku, kv) = (key_of(mesh, u, self.fold), key_of(mesh, v, self.fold));
+        let list = splits.get(&canon(ku, kv))?;
+        Some((list.as_slice(), ku <= kv))
     }
 }
 

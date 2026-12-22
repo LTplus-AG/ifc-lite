@@ -22,9 +22,11 @@ export interface HeaderScan {
   over: boolean;
   /** A quote before this offset was read as text of a string, and is text. */
   textTo: number;
+  /** Past the comments behind the quote at `textTo`: a string from there goes on here. */
+  goOn: number;
 }
 
-export const headerScan = (): HeaderScan => ({ over: false, textTo: 0 });
+export const headerScan = (): HeaderScan => ({ over: false, textTo: 0, goOn: 0 });
 
 /**
  * Skip a string or a comment outside a record; the caller has tested
@@ -40,8 +42,9 @@ export const headerScan = (): HeaderScan => ({ over: false, textTo: 0 });
  * Read on like that, a string can run into DATA. It ends at the line `ENDSEC;`
  * with `DATA` after it, and, once a quote in it proved to be text, also at
  * these:
- * - `;ENDSEC;DATA` within a line, at its first `;`. The quote is then often a
- *   closing one, as an edition 3 anchor (`<name>='text';`) is no parameter.
+ * - `;ENDSEC;DATA` within a line, at its first `;`, also with a comment in it.
+ *   The quote is then often a closing one, as an edition 3 anchor
+ *   (`<name>='text';`) is no parameter.
  * - A line that begins with `#id=`, at the first line break behind the last
  *   quote, so that a comment around that line is one.
  *
@@ -57,7 +60,8 @@ export function skipOutsideRecord(buf: Uint8Array, pos: number, len: number, hea
   let stray = -1; // the last quote in it that proved to be text
   let broken = -1; // the first line break behind its last quote
   let ending = -1; // where it ends if it does not close
-  let p = pos + 1;
+  let p = pos === header.textTo && header.goOn > pos ? header.goOn : pos + 1;
+  let goOn = 0;
   while (p < len && (stray < 0 || ending < 0)) {
     const b = buf[p];
     if (b === QUOTE) {
@@ -66,7 +70,7 @@ export function skipOutsideRecord(buf: Uint8Array, pos: number, len: number, hea
       if (buf[p + 1] === QUOTE) { p += 2; continue; }
       if (stringParameterEnd(buf, p, len) !== QUOTE_STRAY) return to(p + 1);
       stray = p;
-      p = pastComments(buf, p + 1, len);
+      p = goOn = pastComments(buf, p + 1, len);
       continue;
     }
     if (b === SEMICOLON && ending < 0 && dataFollows(buf, p + 1, len)) ending = p;
@@ -89,14 +93,24 @@ export function skipOutsideRecord(buf: Uint8Array, pos: number, len: number, hea
   }
   if (ending < 0) return { ...to(len), stop: true };
   header.textTo = stray < 0 ? len : stray;
+  header.goOn = goOn;
   return { ...to(ending), unclosed: true };
 }
 
-/** Whether `ENDSEC;DATA` stands at `from`, with nothing but white space in it. */
+/**
+ * Whether `ENDSEC;DATA` stands at `from`, with white space and comments between
+ * its parts. A comment with a quote or a `;` in it is not passed.
+ */
 function dataFollows(buf: Uint8Array, from: number, len: number): boolean {
   const pastSpace = (p: number): number => {
-    while (p < len && isSpaceByte(buf[p])) p++;
-    return p;
+    for (;;) {
+      while (p < len && isSpaceByte(buf[p])) p++;
+      if (!opensComment(buf, p, len)) return p;
+      let q = p + 2;
+      while (q < len && buf[q] !== QUOTE && buf[q] !== SEMICOLON && !(buf[q] === 0x2A && buf[q + 1] === 0x2F)) q++;
+      if (buf[q] !== 0x2A) return p;
+      p = q + 2;
+    }
   };
   let p = pastWord(buf, pastSpace(from), 'ENDSEC');
   if (p < 0 || buf[p = pastSpace(p)] !== SEMICOLON) return false;

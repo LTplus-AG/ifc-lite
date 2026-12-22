@@ -105,9 +105,10 @@ export const WORKER_LEXING = `
   // Mirrors skipOutsideRecord in step-header-quotes.ts for a string: where the
   // scan goes on from the quote at q, or -1 when it never closes. Advances the
   // line counter over what it passes. headerOver, which the scan sets at the
-  // first declaration, and headerTextTo mirror HeaderScan.
+  // first declaration, headerTextTo and headerGoOn mirror HeaderScan.
   var headerOver = false;
   var headerTextTo = 0;
+  var headerGoOn = 0;
   function skipHeaderQuoteAt(q) {
     var end = headerStringEndAt(q);
     for (var n = q; n < end; n++) if (buf[n] === 0x0A) line++;
@@ -119,7 +120,8 @@ export const WORKER_LEXING = `
     var stray = -1;
     var broken = -1;
     var ending = -1;
-    var p = q + 1;
+    var p = !headerOver && q === headerTextTo && headerGoOn > q ? headerGoOn : q + 1;
+    var goOn = 0;
     while (p < len && (stray < 0 || ending < 0)) {
       var b = buf[p];
       if (b === 0x27) {
@@ -128,7 +130,7 @@ export const WORKER_LEXING = `
         if (buf[p + 1] === 0x27) { p += 2; continue; }
         if (headerOver || stringParameterEndAt(p) !== 0) return p + 1;
         stray = p;
-        p = pastCommentsAt(p + 1);
+        p = goOn = pastCommentsAt(p + 1);
         continue;
       }
       if (!headerOver && b === 0x3B && ending < 0 && dataFollowsAt(p + 1)) ending = p;
@@ -149,7 +151,7 @@ export const WORKER_LEXING = `
         if (buf[p] === 0x3B || buf[p] === 0x28) return lineBreak;
       }
     }
-    if (ending >= 0) headerTextTo = stray < 0 ? len : stray;
+    if (ending >= 0) { headerTextTo = stray < 0 ? len : stray; headerGoOn = goOn; }
     return ending;
 
     function dataFollowsAt(a) {
@@ -159,8 +161,14 @@ export const WORKER_LEXING = `
       return a >= 0 && (buf[a = pastSpaceAt(a)] === 0x3B || buf[a] === 0x28);
     }
     function pastSpaceAt(a) {
-      while (a < len && isSpaceByteAt(a)) a++;
-      return a;
+      for (;;) {
+        while (a < len && isSpaceByteAt(a)) a++;
+        if (!opensCommentAt(a)) return a;
+        var z = a + 2;
+        while (z < len && buf[z] !== 0x27 && buf[z] !== 0x3B && !(buf[z] === 0x2A && buf[z + 1] === 0x2F)) z++;
+        if (buf[z] !== 0x2A) return a;
+        a = z + 2;
+      }
     }
     // These leave the line counter as it was.
     function pastTriviaAt(a) {

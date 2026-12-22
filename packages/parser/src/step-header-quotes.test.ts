@@ -19,14 +19,14 @@ function tokenizer(scan: (t: StepTokenizer) => Iterable<ScannedEntityRef>) {
   };
 }
 
-function worker(buf: Uint8Array): Scan {
+function worker(buf: Uint8Array, view: unknown = Uint8Array): Scan {
   const source = WORKER_CODE.replace('$' + '{MAX_EXPRESS_ID}', String(MAX_EXPRESS_ID));
   let posted: Record<'offsets' | 'lengths' | 'lines', ArrayBuffer> & { count: number; malformedRecords: number } | undefined;
   const self = {
     onmessage: null as ((e: { data: ArrayBuffer }) => void) | null,
     postMessage(data: NonNullable<typeof posted>) { posted = data; },
   };
-  new Function('self', source)(self);
+  new Function('self', 'Uint8Array', source)(self, view);
   self.onmessage!({ data: buf.slice().buffer });
   if (!posted) throw new Error('WORKER_CODE never posted a result');
   const [offsets, lengths, lines] = [posted.offsets, posted.lengths, posted.lines].map((b) => new Uint32Array(b));
@@ -41,6 +41,22 @@ const FAST = [
   ['WORKER_CODE', worker],
 ] as const;
 const ALL = [...FAST, ['scanEntities', tokenizer((t) => t.scanEntities())]] as const;
+
+/** How many bytes `scan` reads of `text`, each time it reads one. */
+function reads(text: string, scan: (buf: Uint8Array, view?: unknown) => unknown): number {
+  let count = 0;
+  const counted = (bytes: Uint8Array): Uint8Array => new Proxy(bytes, {
+    get(target, key) {
+      if (typeof key === 'string' && /^\d+$/.test(key)) count++;
+      const value: unknown = Reflect.get(target, key, target);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+  const bytes = new TextEncoder().encode(text);
+  if (scan === worker) worker(bytes, function view(data: ArrayBuffer) { return counted(new Uint8Array(data)); });
+  else scan(counted(bytes));
+  return count;
+}
 
 const file = (header: string, data: string): string =>
   `ISO-10303-21;\nHEADER;\n${header}\nENDSEC;\nDATA;\n${data}ENDSEC;\nEND-ISO-10303-21;\n`;
@@ -97,8 +113,9 @@ describe('an unescaped apostrophe in the header loses no record', () => {
       ['an apostrophe is not doubled', "FILE_NAME('Bob's.ifc);"],
       ['valid, with an ANCHOR section', "FILE_SCHEMA(('IFC4'));ENDSEC;ANCHOR;<a>='x';"],
       ['valid, with two anchors and a REFERENCE section', "FILE_SCHEMA(('IFC4'));ENDSEC;ANCHOR;<a>='x';<b>='y';ENDSEC;REFERENCE;"],
+      ['valid, with a comment behind an anchor', "FILE_SCHEMA(('IFC4'));ENDSEC;ANCHOR;<a>='x';/* c */"],
     ])('a file on one line: %s', (_name, header) => {
-      for (const marker of ['ENDSEC;DATA;', "endsec ; Data ('x',('IFC4'));"]) {
+      for (const marker of ['ENDSEC;DATA;', 'ENDSEC/* a */;/* b *//* c */ DATA /**/;', "endsec ; Data ('x',('IFC4'));"]) {
         const text = `ISO-10303-21;HEADER;${header}${marker}${DATA.replaceAll('\n', '')}ENDSEC;END-ISO-10303-21;`;
         expect(ids(text, scan)).toEqual({ ids: [1, 2, 3], malformed: 0 });
       }
@@ -147,9 +164,20 @@ describe('an unescaped apostrophe in the header loses no record', () => {
 
   it.each([
     "FILE_NAME('Bob's.ifc','','','','','','');", "FILE_NAME('Bob's.ifc);", "FILE_SCHEMA(('IFC4');",
-    "FILE_SCHEMA(('IFC4'));ENDSEC;ANCHOR;<a>='x';",
+    "FILE_SCHEMA(('IFC4'));ENDSEC;ANCHOR;<a>='x';", "FILE_SCHEMA(('IFC4'));ENDSEC;ANCHOR;<a>='x';/* c */",
   ])('and in a file on one line: %j', (header) => {
     const bytes = new TextEncoder().encode(file(header, DATA).replaceAll('\n', ''));
     expect(inspectStepEnvelope(bytes)).toEqual({ data: true, footer: true, dataContent: true });
+  });
+});
+
+describe.each([...ALL, ['inspectStepEnvelope', inspectStepEnvelope]] as const)('%s reads each part of a header a fixed number of times', (_label, scan) => {
+  it.each([
+    ["\\S\\'\n/*\n#1=\n*/\n", ''],
+    ["/*;endsec;data;'/**/", 'x'],
+    ["' ;/*", ''],
+  ])('%j', (part, end) => {
+    const count = (times: number): number => reads(`HEADER;\nX('${part.repeat(times)}${end}`, scan);
+    expect(count(48)).toBeLessThan(6 * count(12));
   });
 });

@@ -69,6 +69,7 @@ const CHUNK_LABEL_KEYS = {
   'Charts panel': 'viewerShell.chunkLabel.chartsPanel',
   'Solar analysis': 'solarAnalysis.title',
   'Environment panel': 'viewportLighting.sunSkyPanel.header.title',
+  'Site panel': 'ribbon.view.siteGroup',
   'Assistant panel': 'assistant.title',
   'Point cloud panel': 'pointCloudPanel.title',
   'Load report panel': 'loadReportPanel.title',

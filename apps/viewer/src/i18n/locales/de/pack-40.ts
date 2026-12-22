@@ -293,7 +293,7 @@ export const pack40De = {
   "siteContext.card.subjectMatchFootprint": "sein Grundriss überdeckt das Modell zu {overlap} %",
   "siteContext.card.showSubject": "Einblenden",
   "siteContext.card.hideSubject": "Wieder ausblenden",
-  "siteContext.refusal.addHint": "Oben Georeferenzierung hinzufügen: das Koordinatensystem wählen (für Schweizer Standorte EPSG:2056 · CH1903+ / LV95) und das Modell dann auf der Karte platzieren.",
+  "siteContext.refusal.addHint": "Zuerst Georeferenzierung hinzufügen: das Koordinatensystem wählen (für Schweizer Standorte EPSG:2056 · CH1903+ / LV95) und das Modell dann auf der Karte platzieren.",
   "siteContext.command.noModel": "Zuerst ein Modell öffnen: Die Umgebung wird um ein Modell herum geladen.",
   "siteContext.ribbon.label": "Umgebung",
   "siteContext.ribbon.tooltip": "Gelände und Nachbargebäude um ein georeferenziertes Modell",

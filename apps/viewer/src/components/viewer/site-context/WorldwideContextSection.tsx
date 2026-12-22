@@ -35,6 +35,7 @@ import { isKeptLayer, worldwideAnchorDeclaration } from '@/lib/site-context/worl
 import { IssueList } from './IssueList';
 import { LabeledChoice } from './LabeledChoice';
 import { RegionalCoverageSummary } from './RegionalCoverageSummary';
+import { RestoreContextBuildings } from './ContextBuildingVisibility';
 import { StreetscapeCredit, StreetscapeReach } from './StreetscapeCredit';
 import { StreetscapePlanView } from './StreetscapePlanView';
 import { WorldContextToggle } from './WorldContextToggle';
@@ -244,12 +245,20 @@ export function WorldwideContextSection({ modelId, addModel, removeModel, onConf
                     </details>
                   )}
                   {loaded && (
-                    <Checkbox
-                      containerClassName="text-xs"
-                      label={t('siteContext.worldwide.showLayer', { layer: t(`siteContext.category.${kind}`) })}
-                      checked={loaded.visible}
-                      onCheckedChange={checked => useViewerStore.getState().setModelVisibility(loaded.id, checked)}
-                    />
+                    <>
+                      <Checkbox
+                        containerClassName="text-xs"
+                        label={t('siteContext.worldwide.showLayer', { layer: t(`siteContext.category.${kind}`) })}
+                        checked={loaded.visible}
+                        onCheckedChange={checked => useViewerStore.getState().setModelVisibility(loaded.id, checked)}
+                      />
+                      {kind === 'buildings' && (
+                        <>
+                          <RestoreContextBuildings modelId={loaded.id} />
+                          <p className="text-2xs text-muted-foreground">{t('siteContext.worldwide.hideContextBuildingHint')}</p>
+                        </>
+                      )}
+                    </>
                   )}
                 </div>
               );

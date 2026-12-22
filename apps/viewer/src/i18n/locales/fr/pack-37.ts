@@ -245,7 +245,7 @@ export const pack37Fr = {
   "siteContext.card.subjectMatchFootprint": "son emprise recouvre le modèle à {overlap} %",
   "siteContext.card.showSubject": "Afficher",
   "siteContext.card.hideSubject": "Masquer à nouveau",
-  "siteContext.refusal.addHint": "Ajoutez un géoréférencement ci-dessus : choisissez le système de coordonnées (pour les sites suisses, EPSG:2056 · CH1903+ / MN95), puis placez le modèle sur la carte.",
+  "siteContext.refusal.addHint": "Ajoutez d’abord un géoréférencement : choisissez le système de coordonnées (pour les sites suisses, EPSG:2056 · CH1903+ / MN95), puis placez le modèle sur la carte.",
   "siteContext.command.noModel": "Ouvrez d’abord un modèle : le contexte du site est chargé autour d’un modèle.",
   "siteContext.ribbon.label": "Contexte du site",
   "siteContext.ribbon.tooltip": "Terrain et bâtiments voisins autour d’un modèle géoréférencé",

@@ -268,7 +268,7 @@ export const pack45It = {
   "siteContext.card.subjectMatchFootprint": "la sua impronta si sovrappone al modello per il {overlap} %",
   "siteContext.card.showSubject": "Mostra",
   "siteContext.card.hideSubject": "Nascondi di nuovo",
-  "siteContext.refusal.addHint": "Aggiungi la georeferenziazione qui sopra: scegli il sistema di coordinate (per i siti svizzeri EPSG:2056 · CH1903+ / MN95), poi posiziona il modello sulla mappa.",
+  "siteContext.refusal.addHint": "Aggiungi prima la georeferenziazione: scegli il sistema di coordinate (per i siti svizzeri EPSG:2056 · CH1903+ / MN95), poi posiziona il modello sulla mappa.",
   "siteContext.command.noModel": "Apri prima un modello: il contesto del sito viene caricato attorno a un modello.",
   "siteContext.ribbon.label": "Contesto del sito",
   "siteContext.ribbon.tooltip": "Terreno ed edifici vicini attorno a un modello georeferenziato",

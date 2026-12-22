@@ -317,7 +317,7 @@ export const pack44Ru = {
   "siteContext.card.subjectMatchFootprint": "его контур перекрывает модель на {overlap} %",
   "siteContext.card.showSubject": "Показать",
   "siteContext.card.hideSubject": "Скрыть снова",
-  "siteContext.refusal.addHint": "Добавьте геопривязку выше: выберите систему координат (для участков в Швейцарии EPSG:2056 · CH1903+ / LV95), затем разместите модель на карте.",
+  "siteContext.refusal.addHint": "Сначала добавьте геопривязку: выберите систему координат (для участков в Швейцарии EPSG:2056 · CH1903+ / LV95), затем разместите модель на карте.",
   "siteContext.command.noModel": "Сначала откройте модель: окружение участка загружается вокруг модели.",
   "siteContext.ribbon.label": "Окружение",
   "siteContext.ribbon.tooltip": "Рельеф и соседние здания вокруг геопривязанной модели",

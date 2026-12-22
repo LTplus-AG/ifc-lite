@@ -15,10 +15,12 @@ offers [worldwide surroundings](#worldwide-surroundings) from other public sourc
 
 ## In the viewer
 
-The **Site context** section of a model's Georeference panel (in the
-Information panel) loads the same layers around a georeferenced model. The
-**Site context** ribbon button and the **Load site context** palette command
-open that section; neither fetches anything. Pick a radius (100, 200, 300 or
+The **Site** panel, opened from the View tab, keeps location, placement,
+layers, base map and environment together. Its **Layers** tab loads the same
+layers around a georeferenced model, as does the **Site context** section of
+the Georeference panel in the Information panel. The **Site context** ribbon
+button and the **Load site context** palette command open that tab; neither
+fetches anything. Pick a radius (100, 200, 300 or
 500 m), the layers to include (**Terrain**, **Parcel**, **Buildings**) and
 whether to **Drape aerial imagery**, then choose **Load site context**.
 Requests go from the browser straight to geo.admin.ch, only on that click.
@@ -117,7 +119,7 @@ and casts no shadows.
 
 ### Surface runoff
 
-Below Site context, the same panel shows a **Surface runoff** section for an
+Below Site context, the same tab shows a **Surface runoff** section for an
 IFC model placed in Switzerland. The **Runoff** ribbon button and the
 **Surface runoff check** palette command open it. It offers two things, each
 only on a click:

@@ -147,9 +147,9 @@ fn ray_may_hit_aabb(p: [f64; 3], far_l: f64, (lo, hi): ([f64; 3], [f64; 3])) -> 
 }
 
 /// Step `step·n̂` off `c` along the unit-normalised `dir`. Deterministic FMA-free
-/// f64 (mirrors [`solid_side`]'s probe). The step stays within the near-coplanar
-/// band: a wider gap is a real one, and far from the origin the fraction of the
-/// extent alone would step across it.
+/// f64. The step is the same fraction of the extent as in [`solid_side`]'s probe,
+/// but stays within the near-coplanar band: a wider gap is a real one, and far
+/// from the origin the fraction alone would step across it.
 fn offset_point(c: [f64; 3], dir: [f64; 3], far_l: f64, band: &NearBand) -> [f64; 3] {
     let nn = dot3(dir, dir);
     let len = nn.sqrt();

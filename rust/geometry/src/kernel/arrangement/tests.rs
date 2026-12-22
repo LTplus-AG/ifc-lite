@@ -279,6 +279,7 @@ fn union_of_two_boxes(at: f64, gap: f64, side: f64) -> (usize, f64) {
     (boundary + nonmanifold, crate::kernel::signed_volume::signed_volume_of(&u))
 }
 
+/// #14476: the step beside a face went across a real gap far from the origin.
 #[test]
 fn nary_union_keeps_a_gap_far_from_the_origin() {
     // 1 / 1024 m apart at 1 km and 1 / 128 m at 8 km: wider than the band there.

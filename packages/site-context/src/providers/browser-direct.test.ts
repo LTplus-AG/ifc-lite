@@ -110,6 +110,43 @@ describe('Mapterhorn browser-direct terrain', () => {
     expect(sample(500_000, 5_246_839.812012)).toBeCloseTo(443, 2);
   });
 
+  it('reads the last column of a tile whose neighbours are not published', async () => {
+    const sample = await readTerrainGround({
+      bounds: [8.608, 47.334, 8.618, 47.344],
+      crs: 'EPSG:3857',
+      decodeTile: async () => terrariumPixels(412.5),
+      fetch: async url => (url.endsWith('/12/2145/1434.webp') ? new Response(new Uint8Array([1])) : new Response(null, { status: 404 })),
+    });
+    // Centre of the last column and row of tile 2145/1434: only that pixel carries weight.
+    const [x, y] = [958_816.5281807147, 5_997_564.541996606];
+    expect(sample(x, y)).toBe(412.5);
+    // Halfway to the row above (one zoom 12 pixel is 19.1 m), two published pixels share the weight.
+    expect(sample(x, y + 9.55)).toBeCloseTo(412.5, 6);
+    // One metre further east or south, a pixel of a missing tile carries weight.
+    expect(sample(x + 1, y)).toBeNull();
+    expect(sample(x, y - 1)).toBeNull();
+  });
+
+  it('rejects when the read is cancelled or times out while a tile is being decoded', async () => {
+    const cancelledRead = () => {
+      const controller = new AbortController();
+      return {
+        bounds: [8.53, 47.37, 8.54, 47.38] as const,
+        signal: controller.signal,
+        decodeTile: async () => { controller.abort(new Error('user cancelled')); return terrariumPixels(100); },
+        fetch: async () => new Response(new Uint8Array(4)),
+      };
+    };
+    await expect(readTerrainGround({ ...cancelledRead(), crs: 'EPSG:32632' })).rejects.toThrow(/user cancelled/);
+    await expect(prepareTerrainTileSnapshot({ ...cancelledRead(), buildHeightGrid: fakeHeightGrid, decoderVersion: 'test-1' }))
+      .rejects.toThrow(/user cancelled/);
+    // The reader's own time limit counts too, without any signal from the caller.
+    await expect(readTerrainGround({
+      ...cancelledRead(), signal: undefined, crs: 'EPSG:32632', timeoutMs: 40,
+      decodeTile: async () => { await new Promise(resolve => { setTimeout(resolve, 120); }); return terrariumPixels(100); },
+    })).rejects.toThrow(/timeout/i);
+  });
+
   it('rejects oversized tile bytes, polar bounds, all-404 areas, and honours AbortSignal', async () => {
     await expect(prepareTerrainTileSnapshot({
       bounds: [8, 86, 8.1, 86.1],

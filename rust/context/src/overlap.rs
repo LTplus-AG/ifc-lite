@@ -4,22 +4,35 @@
 
 //! The ground that the faces of one surface share, measured as area.
 
+use crate::geom2d_clip::apart;
 use crate::plan_check::{bounds, cross, overlap, Bins, TooLarge, MAX_TESTS, P2};
 
 /// Scratch memory for one check.
 const MAX_CHECK_BYTES: usize = 256 * 1024 * 1024;
 
-/// The pieces of ground that lie under two faces at once.
-pub(crate) fn shared_ground(count: usize, face: impl Fn(usize) -> [P2; 3]) -> Result<Vec<Vec<P2>>, String> {
-    let mut pieces = Vec::new();
-    each_overlap(count, face, MAX_CHECK_BYTES, |piece| pieces.push(piece.to_vec()))
-        .map_err(|_| "surface is too complex to check for overlapping faces")?;
-    Ok(pieces)
+/// Hand every piece of ground that lies under two faces at once to `found`, which
+/// may refuse it. None is kept here: there can be millions.
+pub(crate) fn shared_ground(
+    count: usize,
+    face: impl Fn(usize) -> [P2; 3],
+    found: impl FnMut(&[P2]) -> Result<(), String>,
+) -> Result<(), String> {
+    each_overlap(count, face, MAX_CHECK_BYTES, found)
 }
 
 /// How much ground lies under two faces at once.
 pub(crate) fn shared_area(count: usize, face: impl Fn(usize) -> [P2; 3]) -> Result<f64, String> {
-    Ok(shared_ground(count, face)?.iter().map(|piece| outline_area(piece)).sum())
+    let mut area = 0.0;
+    shared_ground(count, face, |piece| {
+        area += outline_area(piece);
+        Ok(())
+    })?;
+    Ok(area)
+}
+
+/// How much ground two triangles share. None if they only meet in shared corners.
+pub(crate) fn pair_area(a: &[P2; 3], b: &[P2; 3]) -> f64 {
+    if overlap(a, b, 0.0) { outline_area(&shared(a, b)) } else { 0.0 }
 }
 
 pub(crate) fn outline_area(outline: &[P2]) -> f64 {
@@ -33,24 +46,31 @@ fn each_overlap(
     count: usize,
     triangle: impl Fn(usize) -> [P2; 3],
     max_bytes: usize,
-    mut found: impl FnMut(&[P2]),
-) -> Result<(), TooLarge> {
-    let bins = Bins::new(count, |i| bounds(triangle(i)), max_bytes)?;
-    let mut remaining = MAX_TESTS;
+    mut found: impl FnMut(&[P2]) -> Result<(), String>,
+) -> Result<(), String> {
+    let too_large = |_: TooLarge| "surface is too complex to check for overlapping faces".to_string();
+    let boxes: Vec<[f64; 4]> = (0..count).map(|i| bounds(triangle(i))).collect();
+    let bins = Bins::new(count, |i| boxes[i], max_bytes).map_err(too_large)?;
+    let mut remaining = MAX_TESTS as u64;
     for cell in 0..bins.size * bins.size {
-        let items = bins.candidates(cell, &mut remaining)?;
+        let items = bins.at(cell);
+        // Every pair of a cell has its boxes compared, which is paid for before the
+        // first one. That is far less work than a full test, so eight count as one.
+        // Thin slanting faces share many cells, and few of their pairs come closer.
+        let pairs = items.len() as u64 * (items.len() as u64).saturating_sub(1) / 2;
+        remaining = remaining.checked_sub(pairs.div_ceil(8)).ok_or_else(|| too_large(TooLarge))?;
         for (k, &i) in items.iter().enumerate() {
             let a = triangle(i as usize);
             for &j in &items[k + 1..] {
-                let b = triangle(j as usize);
-                if !overlap(&a, &b, 0.0) {
-                    continue;
-                }
+                let (p, q) = (boxes[i as usize], boxes[j as usize]);
+                if apart(p, q) { continue; }
                 // A pair shares several bins. The one with the corner of both boxes counts.
-                let (p, q) = (bounds(a), bounds(b));
                 let corner = [p[0].max(q[0]), p[1].max(q[1])];
-                if bins.cells([corner[0], corner[1], corner[0], corner[1]]).next() == Some(cell) {
-                    found(&shared(&a, &b));
+                if bins.cells([corner[0], corner[1], corner[0], corner[1]]).next() != Some(cell) { continue; }
+                remaining = remaining.checked_sub(1).ok_or_else(|| too_large(TooLarge))?;
+                let b = triangle(j as usize);
+                if overlap(&a, &b, 0.0) {
+                    found(&shared(&a, &b))?;
                 }
             }
         }
@@ -106,6 +126,7 @@ mod tests {
             let mut sum = 0.0;
             each_overlap(all.len(), |i| all[i], BYTES, |o| {
                 sum += outline_area(o);
+                Ok(())
             })
             .unwrap();
             sum
@@ -116,6 +137,13 @@ mod tests {
         assert!((area(&[half, half, far]) - 0.5).abs() < 1e-12);
         assert!((area(&[half, [[0.0, 0.0], [0.0, 2.0], [2.0, 0.0]], far, far]) - 1.0).abs() < 1e-12);
         assert_eq!(area(&[half, [[1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]]), 0.0);
+        // The first refusal ends the walk.
+        let mut seen = 0;
+        let refused = shared_ground(3, |_| half, |_| {
+            seen += 1;
+            Err("enough".into())
+        });
+        assert_eq!((refused, seen), (Err("enough".to_string()), 1));
         // Far narrower than any tolerance, and still all of its area.
         let sliver = [[0.0, 0.0], [1000.0, 0.0], [0.0, 0.0008]];
         assert!((area(&[sliver, sliver]) - 0.4).abs() < 1e-9);

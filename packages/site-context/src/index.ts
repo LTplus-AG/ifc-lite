@@ -102,6 +102,15 @@ export {
   type CorridorWindowResult,
 } from './corridor.js';
 export {
+  computeSiteEarthworks,
+  type TerrainMeshInput,
+  type GradingPadInput,
+  type EarthworksRequest,
+  type PadEarthworksSummary,
+  type GradedTerrainMesh,
+  type EarthworksResult,
+} from './earthworks.js';
+export {
   buildSunVectorStepsForDay,
   analyzeSiteSolarShadows,
   type ShadowCasterRole,

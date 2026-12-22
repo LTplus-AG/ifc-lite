@@ -63,7 +63,7 @@ The optional 3D World toggle uses the existing Cesium overlay.
 | Package / Crate | Ownership |
 | --- | --- |
 | `rust/city-model` | CityJSON/CityGML decoding, 3D face triangulation, height-grid meshing, and same-lattice terrain seam stitching (`height_grid_seam.rs`) |
-| `rust/context` | Footprint WKB decoding, prism massing & glTF 2.0 `.glb` encoding (`massing.rs`), corridor planning (`corridor.rs`), solar/shadow ray occlusion (`solar_shadow.rs`), and `IFCG` v1 binary vertical shift grids (`geoid.rs`) |
+| `rust/context` | Footprint WKB decoding, prism massing & glTF 2.0 `.glb` encoding (`massing.rs`), corridor planning (`corridor.rs`), analytical cut-and-fill earthworks (`earthworks.rs`), solar/shadow ray occlusion (`solar_shadow.rs`), and `IFCG` v1 binary vertical shift grids (`geoid.rs`) |
 | `packages/geo` | Executable browser/Node CRS operation contract (`resolveTransformOperation`), compound WKT/EPSG normalization, `IFCG` v1 shift-grid decoder (`vertical-grid.ts`), and PROJ-verified controls |
 | `packages/tiles3d` | Bounded 3D Tiles 1.0/1.1 traversal (explicit + implicit `QUADTREE`/`OCTREE` `.subtree`), `ADD`/`REPLACE` refinement, and `TilesetCameraSession` |
 | `packages/site-context` | Declarative `WORLDWIDE_CONTEXT_CATALOG`, coverage planner, elevation/footprint/regional adapters (3DBAG, IGN, Berlin, Helsinki, PLATEAU, Copernicus), solar shadow analysis, control-point certification, and frozen offline package replay |
@@ -71,7 +71,7 @@ The optional 3D World toggle uses the existing Cesium overlay.
 | `packages/drawing-2d` | Context-aware 2D architectural site sections (`site-section.ts`) for existing/graded terrain, neighbor cuts/silhouettes, and parcel markers |
 | `packages/renderer` | Shared `ContextBudgetLedger` admission/eviction accounting without provider-specific logic |
 | `apps/server` | Opt-in pinned elevation catalog relay, bounded GeoParquet footprint preparation service, staged catalog ops, per-tenant quotas, and redacted Prometheus metrics (`apps/server/src/context/mod.rs`) |
-| `apps/viewer` & `packages/cli` | Canonical load orchestration (`WorldwideContextSection`, `ContextBudgetSession`, look-dev presets, `GeodeticTrustBadge`) and headless CLI workflows (`--import-footprints`, `--plan-corridor`, `--solar-shadow`, `--certify-controls`) |
+| `apps/viewer` & `packages/cli` | Canonical load orchestration (`WorldwideContextSection`, `ContextBudgetSession`, look-dev presets, `GeodeticTrustBadge`) and headless CLI workflows (`--import-footprints`, `--plan-corridor`, `--earthworks`, `--solar-shadow`, `--certify-controls`) |
 
 ## 3. Coordinate Operations and Vertical Policy
 
@@ -128,7 +128,7 @@ conditionals in viewer or renderer code:
 | **Regional Terrain** | **Switzerland** swissALTI3D; **France** IGN RGE ALTI (IGN69); **Berlin** DGM1 (DHHN2016); **Helsinki** 2021 elevation model (N2000). The viewer uses a regional source only where the model declares the same vertical datum, and otherwise the approximate worldwide source. **Vienna** and **England** are catalogue entries without a reader. |
 | **Terrain Replacement Masks** | Shared Rust subtracts the union of actual received triangle footprints (not dataset bounding boxes) when a higher-quality terrain with matching datum/sampling is active; hiding or removing the regional model restores the baseline. |
 | **3D Tiles 1.1 Streaming** | `TilesetCameraSession` supports bounded explicit camera-window replay through the CLI. It assigns stable local identities from a declared source property and keeps the previous resident set if it cannot adopt a complete replacement. The viewer loads finite context snapshots. |
-| **Corridors & Solar** | `rust/context/src/corridor.rs` consumes LandXML/IFC alignments across southern and multi-frame UTM partitions (refusing polar and unsplit antimeridian boxes). `site-section.ts` cuts terrain, neighbor meshes, silhouettes, and parcel ticks into SVG layers. `solar_shadow.rs` + `solar-analysis.ts` compute AABB-accelerated direct sun hours and right-to-light neighbor impact. |
+| **Corridors, Earthworks & Solar** | `rust/context/src/corridor.rs` consumes LandXML/IFC alignments across southern and multi-frame UTM partitions (refusing polar and unsplit antimeridian boxes). `earthworks.rs` splits triangles along exact `dz = 0` contours for analytical cut/fill volumes and LandXML 1.2 export. `site-section.ts` cuts terrain, neighbor meshes, silhouettes, and parcel ticks into SVG layers. `solar_shadow.rs` + `solar-analysis.ts` compute AABB-accelerated direct sun hours and right-to-light neighbor impact. |
 
 ## 5. Bounded Sessions, Storage, and Server Operations
 

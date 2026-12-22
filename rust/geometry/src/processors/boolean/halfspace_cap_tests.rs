@@ -879,3 +879,46 @@ fn a_corner_welded_across_a_cell_boundary_keeps_one_id() {
         .count();
     assert_eq!(uncapped, 0);
 }
+
+/// The same fault in one weld: `B` joins `A` across the cell boundary, `C`
+/// opens the cell `B` lies in, and the next copy of `B` must still be `B`.
+#[test]
+fn a_repeated_vertex_welds_to_the_same_id_after_another_one_shares_its_cell() {
+    let (a, b, c) = ([0.4, 0.0, 0.0], [0.6, 0.0, 0.0], [1.2, 0.0, 0.0]);
+    let mut mesh = Mesh::new();
+    mesh.positions.extend([a, b, c, b].concat());
+    let (_, _, welded) = weld_section(&mesh, Point3::origin(), Vector3::z(), 1.0);
+    assert_eq!(welded[1], welded[0], "B is within a quarter cell of A");
+    assert_eq!(welded[3], welded[1], "one point, one id");
+}
+
+/// A round column of 64 sides cut half a millimetre above its base. Each side
+/// is two triangles, their diagonals leaning left and right in turn, so beside
+/// every second edge the plane crosses two diagonals, one on each side and
+/// 0.005 mm away: three corners of the section inside one weld cell.
+#[test]
+fn a_closed_64_sided_prism_cut_just_above_its_base_gets_its_face() {
+    const SIDES: u32 = 64;
+    let mut prism = Mesh::new();
+    for z in [0.0, 3.0] {
+        for i in 0..SIDES {
+            let a = std::f64::consts::TAU * f64::from(i) / f64::from(SIDES);
+            prism.positions.extend([(0.3 * a.cos()) as f32, (0.3 * a.sin()) as f32, z]);
+            prism.normals.extend([0.0, 0.0, 1.0]);
+        }
+    }
+    for i in 0..SIDES {
+        let (b0, b1) = (i, (i + 1) % SIDES);
+        let (t0, t1) = (b0 + SIDES, b1 + SIDES);
+        prism.indices.extend(if i % 2 == 0 { [b0, b1, t1, b0, t1, t0] } else { [b0, b1, t0, b1, t1, t0] });
+        if (1..SIDES - 1).contains(&i) {
+            prism.indices.extend([0, b1, b0, SIDES, t0, t1]);
+        }
+    }
+    let closed = |m: &Mesh| EdgeLedger::build(m, VertexKey::GridMul(1.0e5), Degenerate::SkipTriangle).strictly_paired();
+    assert!(closed(&prism), "the prism is closed");
+    let plane = Point3::new(0.0, 0.0, 0.0005);
+    let mut cut = ClippingProcessor::new().clip_mesh(&prism, &Plane::new(plane, Vector3::z())).unwrap();
+    assert!(cap_half_space_clip(&mut cut, plane, Vector3::z()));
+    assert!(closed(&cut), "the new face meets the cut sides");
+}

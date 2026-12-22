@@ -39,6 +39,8 @@ mod structural_member;
 pub(crate) mod structural_face_plan;
 pub(crate) mod surface;
 pub(crate) mod swept;
+pub(crate) mod swept_frame;
+pub(crate) mod swept_vertex;
 mod tessellated;
 pub(crate) use tessellated::{polygonal_plan, referenced_point_centre, triangulated_plan};
 #[cfg(any(all(test, any(not(target_arch = "wasm32"), feature = "wasm_source_capture")), feature = "retained-runtime"))]

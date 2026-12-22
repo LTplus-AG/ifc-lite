@@ -285,7 +285,7 @@ impl SweptDiskSolidProcessor {
         }
 
         let segments = quality.swept_disk_segments(radius * decoder.length_unit_scale());
-        Ok(Some(SweptDiskPlan { curve_points, radius, inner_radius, segments, tangents, miter_chords, arc_tangents }))
+        Ok(Some(SweptDiskPlan { curve_points, radius, inner_radius, segments, tangents, miter_chords, arc_tangents, rtc_applied: false }))
     }
 }
 
@@ -294,8 +294,8 @@ impl GeometryProcessor for SweptDiskSolidProcessor {
         quality: crate::TessellationQuality, rtc_file_units: Option<(f64, f64, f64)>)
         -> Option<crate::Result<crate::program::OwnedConstructor>> {
         use crate::program::constructor::Constructor;
-        if rtc_file_units.is_some() { return None; }
-        Some(self.lower(entity, decoder, quality).map(|plan| crate::program::OwnedConstructor::new(plan.map_or(Constructor::Empty, Constructor::SweptDisk))))
+        Some(self.lower(entity, decoder, quality).map(|plan| crate::program::OwnedConstructor::new(
+            plan.map_or(Constructor::Empty, |plan| Constructor::SweptDisk(plan.in_rtc_frame(rtc_file_units))))))
     }
 
     fn process(

@@ -339,6 +339,7 @@ const toRendererMesh = (m: ServerMeshData) => ({
   expressId: m.express_id,
   ifcType: m.ifc_type,
   positions: m.positions,
+  origin: m.origin, // the place of a mesh far out: a vertex is origin + position
   normals: m.normals,
   indices: m.indices,
   color: m.color,
@@ -728,9 +729,9 @@ byte for byte.
 
 Two further consequences:
 
-- **`origin_x/y/z` must be read.** On the default layout from a stock server it
-  is zero on every row, so a decoder could ignore it and be accidentally right.
-  Under `shared-shapes` it carries the placement.
+- **`origin_x/y/z` must be read**, as on the default layout. There it is zero for
+  most meshes, so a decoder that ignores it goes wrong only on meshes 1 km or
+  more out. Under `shared-shapes` it carries the placement of every shared shape.
 - **Send the same parameter to `/cache/check/{hash}` and
   `/cache/geometry/{hash}`.** The two layouts are cached separately
   (`-parquet-v8` / `-parquet-v9`) and never cross-serve, so a check that omits
@@ -1171,6 +1172,7 @@ const toRendererMesh = (m: ServerMeshData) => ({
   expressId: m.express_id,
   ifcType: m.ifc_type,
   positions: m.positions,
+  origin: m.origin, // the place of a mesh far out: a vertex is origin + position
   normals: m.normals,
   indices: m.indices,
   color: m.color,

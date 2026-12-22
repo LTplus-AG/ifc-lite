@@ -11,7 +11,7 @@ use super::brep_voids::brep_with_voids_shell_kind;
 use super::half_space_plan::HalfSpacePlan;
 use super::BooleanClippingProcessor;
 use crate::diagnostics::{BoolFailureReason, BoolOp};
-use crate::router::builtin_processor;
+use crate::router::{builtin_processor, mesh_in_rtc_frame};
 use crate::{Error, Mesh, Point3, Result, TessellationQuality, Vector3};
 use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcType};
 
@@ -97,10 +97,11 @@ impl BooleanClippingProcessor {
     pub(crate) fn half_space_plane_or_record(
         &self,
         half_space: &DecodedEntity,
+        rtc_file_units: Option<(f64, f64, f64)>,
         decoder: &mut EntityDecoder,
     ) -> Option<(Point3<f64>, Vector3<f64>, bool)> {
         let plane = HalfSpacePlan::lower(half_space, decoder)
-            .map(HalfSpacePlan::components)
+            .map(|plan| plan.in_rtc_frame(rtc_file_units).components())
             .ok();
         if plane.is_none() {
             self.record_failure(
@@ -134,6 +135,9 @@ impl BooleanClippingProcessor {
     /// node's operator is, so naming one would claim an attribution that path
     /// does not have.
     ///
+    /// `rtc_file_units` is the frame of the whole item: every operand is
+    /// meshed in it, so host and cutter meet where both are precise.
+    ///
     /// `IfcCsgSolid` and the boolean types never arrive here: the continuation
     /// dispatches them as frames, carrying `depth` and the cycle guard.
     pub(crate) fn leaf_operand(
@@ -142,6 +146,7 @@ impl BooleanClippingProcessor {
         operand: &DecodedEntity,
         decoder: &mut EntityDecoder,
         quality: TessellationQuality,
+        rtc_file_units: Option<(f64, f64, f64)>,
     ) -> Result<(Mesh, bool)> {
         match &operand.ifc_type {
             IfcType::IfcCsgSolid | IfcType::IfcBooleanResult | IfcType::IfcBooleanClippingResult => {
@@ -160,13 +165,13 @@ impl BooleanClippingProcessor {
             }
             other => match builtin_processor(other.clone(), &self.schema) {
                 Some(processor) => {
-                    let outer = processor.process(operand, decoder, &self.schema, quality)?;
+                    let outer = mesh_in_rtc_frame(processor.as_ref(), operand, decoder, &self.schema, quality, rtc_file_units)?;
                     // A cutter is the solid IFC defines, not its Outer shell
                     // alone (#7786). The BASE operand (`BoolOp::Unknown`) keeps
                     // the shell: the same item meshes that way outside a boolean.
                     if op != BoolOp::Unknown {
                         if let Some(kind) = brep_with_voids_shell_kind(other) {
-                            return Ok(self.without_voids(kind, op, operand, outer, decoder, quality));
+                            return Ok(self.without_voids(kind, op, operand, outer, decoder, quality, rtc_file_units));
                         }
                     }
                     Ok((outer, false))

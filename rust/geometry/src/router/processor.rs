@@ -125,6 +125,37 @@ pub trait GeometryProcessor {
     }
 }
 
+/// Mesh `entity` with `rtc_file_units` subtracted from its coordinates: in f64
+/// where `processor` can, or from the finished mesh, which then shares the
+/// frame but not the precision. `None` is a plain [`GeometryProcessor::process`].
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(crate) fn mesh_in_rtc_frame(
+    processor: &dyn GeometryProcessor,
+    entity: &DecodedEntity,
+    decoder: &mut EntityDecoder,
+    schema: &IfcSchema,
+    quality: TessellationQuality,
+    rtc_file_units: Option<(f64, f64, f64)>,
+) -> Result<Mesh> {
+    let Some(rtc) = rtc_file_units else {
+        return processor.process(entity, decoder, schema, quality);
+    };
+    if let Some(plan) = processor.lower_owned(entity, decoder, quality, Some(rtc)) {
+        return plan?.evaluate();
+    }
+    if let Some(mesh) = processor.process_in_rtc_frame(entity, decoder, schema, quality, rtc) {
+        return mesh;
+    }
+    let mut mesh = processor.process(entity, decoder, schema, quality)?;
+    for vertex in mesh.positions.chunks_exact_mut(3) {
+        for (value, offset) in vertex.iter_mut().zip([rtc.0, rtc.1, rtc.2]) {
+            *value = (f64::from(*value) - offset) as f32;
+        }
+    }
+    mesh.rtc_applied = true;
+    Ok(mesh)
+}
+
 // The RTC-hook regression lives beside the trait on purpose: a test-only
 // override implementing `process_in_rtc_frame` cannot compile against a tree
 // where the hook does not exist, so a whole-file production revert (the CI

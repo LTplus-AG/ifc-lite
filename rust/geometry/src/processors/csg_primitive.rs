@@ -16,7 +16,7 @@ use nalgebra::Point3;
 
 use super::boolean::BooleanClippingProcessor;
 use super::sphere::SphereProcessor;
-use crate::router::GeometryProcessor;
+use crate::router::{mesh_in_rtc_frame, GeometryProcessor};
 
 #[path = "primitive_plan.rs"]
 pub(crate) mod plan;
@@ -59,8 +59,8 @@ impl GeometryProcessor for BlockProcessor {
         _quality: crate::TessellationQuality, rtc_file_units: Option<(f64, f64, f64)>)
         -> Option<crate::Result<crate::program::OwnedConstructor>> {
         use crate::program::constructor::Constructor;
-        if rtc_file_units.is_some() { return None; }
-        Some(self.lower(entity, decoder).map(|plan| crate::program::OwnedConstructor::new(Constructor::Block(plan))))
+        Some(self.lower(entity, decoder).map(|plan| crate::program::OwnedConstructor::new(
+            Constructor::Block(plan.in_rtc_frame(rtc_file_units)))))
     }
 
     fn process(
@@ -154,20 +154,25 @@ pub(crate) fn resolve_tree_root(
     }
 }
 
-/// Mesh a CSG primitive tree root returned by [`resolve_tree_root`].
+/// Mesh a CSG primitive tree root returned by [`resolve_tree_root`], in the
+/// frame `rtc_file_units` moves it to.
 pub(crate) fn primitive_root_mesh(
     root: &DecodedEntity,
     decoder: &mut EntityDecoder,
     schema: &IfcSchema,
     quality: TessellationQuality,
+    rtc_file_units: Option<(f64, f64, f64)>,
 ) -> Result<Mesh> {
-    match root.ifc_type {
-        IfcType::IfcBlock => BlockProcessor::new().process(root, decoder, schema, quality),
-        IfcType::IfcSphere => SphereProcessor::new().process(root, decoder, schema, quality),
-        ref other => Err(Error::geometry(format!(
-            "Unsupported IfcCsgSolid TreeRootExpression: {other}"
-        ))),
-    }
+    let processor: &dyn GeometryProcessor = match root.ifc_type {
+        IfcType::IfcBlock => &BlockProcessor,
+        IfcType::IfcSphere => &SphereProcessor,
+        ref other => {
+            return Err(Error::geometry(format!(
+                "Unsupported IfcCsgSolid TreeRootExpression: {other}"
+            )))
+        }
+    };
+    mesh_in_rtc_frame(processor, root, decoder, schema, quality, rtc_file_units)
 }
 
 impl GeometryProcessor for CsgSolidProcessor {

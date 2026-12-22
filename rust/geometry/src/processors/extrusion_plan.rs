@@ -5,6 +5,7 @@
 //! Circular/curved boundaries may already be sampled at the selected quality;
 //! this plan does not claim an analytic retained surface representation.
 
+use crate::processors::swept_frame::{anchor_far_profile, rebase_position};
 use crate::{
     extrusion::{apply_transform, extrude_regions},
     profile::Profile2D,
@@ -14,8 +15,10 @@ use crate::{
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder};
 use nalgebra::Matrix4;
 
-/// Raw file-unit regions and production-decoded parameters, before unit scale,
-/// object/mapping placement or RTC publication. Source IDs retain attribution.
+/// Raw file-unit regions and production-decoded parameters, before unit scale
+/// and object/mapping placement. An RTC frame, and the anchor of a profile
+/// drawn far out, are already folded into `position` in f64. Source IDs retain
+/// attribution.
 /// Empty profiles short-circuit before direction/depth/Position admission.
 #[derive(Debug, Clone)]
 pub(crate) enum ExtrusionPlan {
@@ -36,6 +39,8 @@ pub(crate) enum ExtrusionPlan {
         direction: Vector3<f64>,
         depth: f64,
         position: Option<Matrix4<f64>>,
+        /// `position` holds the RTC offset (`Mesh::rtc_applied`).
+        rtc_applied: bool,
     },
 }
 
@@ -43,6 +48,7 @@ pub(super) fn lower(
     entity: &DecodedEntity,
     decoder: &mut EntityDecoder,
     quality: TessellationQuality,
+    rtc_file_units: Option<(f64, f64, f64)>,
     profile_processor: &ProfileProcessor,
 ) -> Result<ExtrusionPlan> {
     let profile_attr = entity
@@ -70,13 +76,15 @@ pub(super) fn lower(
         decoder,
         "ExtrudedAreaSolid",
     )?;
+    let anchor = anchor_far_profile(&mut regions, decoder);
     Ok(ExtrusionPlan::Regions {
         source_id: entity.id,
         profile_id: profile.id,
         regions,
         direction,
         depth,
-        position,
+        position: rebase_position(position, anchor, rtc_file_units),
+        rtc_applied: rtc_file_units.is_some(),
     })
 }
 
@@ -91,6 +99,7 @@ impl ExtrusionPlan {
                 direction,
                 depth,
                 position,
+                rtc_applied,
                 ..
             } => {
                 let transform = super::extrusion_local_transform(direction, *depth);
@@ -98,6 +107,7 @@ impl ExtrusionPlan {
                 if let Some(position) = position {
                     apply_transform(&mut mesh, position);
                 }
+                mesh.rtc_applied = *rtc_applied;
                 Ok(mesh)
             }
         }

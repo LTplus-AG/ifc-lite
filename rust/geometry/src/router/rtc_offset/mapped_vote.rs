@@ -10,7 +10,7 @@
 //! placement, the median stays zero and the source is narrowed to f32 at
 //! survey magnitude: a 12 mm feature collapses onto the ~0.25 m f32 grid.
 
-use super::GeometryRouter;
+use super::{GeometryRouter, SampledVertex, VertexSource};
 use crate::representation::{
     Flow, MappedLevel, NestedMaps, RepresentationWalk, Select, WalkCtx, WalkRefusal, WalkVisitor,
 };
@@ -20,7 +20,7 @@ use nalgebra::{Matrix4, Point3};
 impl GeometryRouter {
     /// First vertex of a mapped item's source, in the frame of the
     /// representation holding `item` (raw file units, like the direct items'
-    /// vertices `sample_first_geometry_vertex` returns).
+    /// vertices `sample_vertex` returns).
     ///
     /// Follows `MappingSource → MappedRepresentation → Items` to the first item
     /// that yields a vertex, composing each level's `mapped_item_transform`
@@ -29,32 +29,35 @@ impl GeometryRouter {
     /// only, so the walk is a single chain: iterative, bounded by the shared
     /// [`MAX_MAPPED_ITEM_DEPTH`] (the router's mapped-item cap) and a visited
     /// set that ends a cycle early. A chain that breaks, cycles, runs past the
-    /// cap or has an unresolvable transform abstains (`None`), and the element
-    /// falls back to its placement vote exactly as before. A structural
+    /// cap or has an unresolvable transform before any item answered abstains
+    /// (`None`), and the element falls back to its placement vote exactly as
+    /// before. An item that did answer is drawn whatever becomes of the maps
+    /// beside it, so its vertex stays the vote. A structural
     /// member's bare `IfcFace` votes, as on the direct path (#9668).
     pub(super) fn mapped_item_first_vertex(
         &self,
         item: &DecodedEntity,
         element: &DecodedEntity,
         decoder: &mut EntityDecoder,
-    ) -> Option<(f64, f64, f64)> {
+    ) -> Option<SampledVertex> {
         let mut vote = FirstVertex { router: self, element, transform: Matrix4::identity(), vertex: None, abstain: false };
         let walk = RepresentationWalk {
             select: Select::Any,
             nested: NestedMaps::FirstChain { max_depth: MAX_MAPPED_ITEM_DEPTH },
         };
         walk.mapped_item(item, decoder, &mut vote);
-        vote.vertex.filter(|_| !vote.abstain)
+        vote.vertex
     }
 }
 
 /// Composes each level's `mapped_item_transform` along the chain and takes the
-/// first item that yields a vertex. A level whose transform fails abstains.
+/// first item that lists its vertices, or without one the first whose vertex is
+/// computed. A level whose transform fails abstains.
 struct FirstVertex<'a> {
     router: &'a GeometryRouter,
     element: &'a DecodedEntity,
     transform: Matrix4<f64>,
-    vertex: Option<(f64, f64, f64)>,
+    vertex: Option<SampledVertex>,
     abstain: bool,
 }
 
@@ -78,18 +81,20 @@ impl WalkVisitor for FirstVertex<'_> {
     }
 
     fn item(&mut self, item: &DecodedEntity, _at: &WalkCtx<'_>, decoder: &mut EntityDecoder) -> Flow {
-        let vertex = match item.ifc_type == ifc_lite_core::IfcType::IfcFace
-            && self.router.member_face_selected(item, self.element)
-        {
-            true => self.router.face_first_vertex(item, decoder),
-            false => self.router.item_first_vertex(item, decoder),
-        };
-        let Some((x, y, z)) = vertex else {
+        if self.abstain {
+            return Flow::Stop;
+        }
+        let Some(((x, y, z), source)) = self.router.item_vertex(item, self.element, decoder) else {
             return Flow::Continue;
         };
         let p = self.transform.transform_point(&Point3::new(x, y, z));
-        self.vertex = Some((p.x, p.y, p.z));
-        Flow::Stop
+        let vertex = ((p.x, p.y, p.z), source);
+        if source == VertexSource::Listed {
+            self.vertex = Some(vertex);
+            return Flow::Stop;
+        }
+        self.vertex.get_or_insert(vertex);
+        Flow::Continue
     }
 }
 
@@ -115,7 +120,7 @@ mod tests {
             let root = decoder.decode_by_id(10).unwrap();
             let vote = GeometryRouter::new().mapped_item_first_vertex(&root, &root, &mut decoder);
             if items == ",(#1)" {
-                assert_eq!(vote, Some((5000000., 2., 3.)), "valid first-chain control");
+                assert_eq!(vote, Some(((5000000., 2., 3.), VertexSource::Listed)), "valid first-chain control");
             } else {
                 assert_eq!(vote, None, "malformed nested Items must abstain");
             }
@@ -129,5 +134,21 @@ mod tests {
             );
             assert!(decoder.get_cached(2).is_none());
         }
+    }
+
+    /// The solid beside the broken nested map is drawn, so it votes.
+    #[test]
+    fn a_computed_vertex_votes_beside_a_nested_map_that_breaks() {
+        let model = "#10=IFCMAPPEDITEM(#20,$);\
+            #20=IFCREPRESENTATIONMAP($,#30);\
+            #30=IFCSHAPEREPRESENTATION($,'Body','SolidModel',(#40,#50));\
+            #40=IFCMAPPEDITEM(#60,$);#60=IFCREPRESENTATIONMAP($,#70);\
+            #70=IFCSHAPEREPRESENTATION($,'Body','Brep');\
+            #50=IFCBLOCK(#51,1.,1.,1.);#51=IFCAXIS2PLACEMENT3D(#1,$,$);\
+            #1=IFCCARTESIANPOINT((5000000.,2.,3.));";
+        let mut decoder = EntityDecoder::new(model);
+        let root = decoder.decode_by_id(10).unwrap();
+        let vote = GeometryRouter::new().mapped_item_first_vertex(&root, &root, &mut decoder);
+        assert_eq!(vote, Some(((5000000., 2., 3.), VertexSource::Computed)));
     }
 }

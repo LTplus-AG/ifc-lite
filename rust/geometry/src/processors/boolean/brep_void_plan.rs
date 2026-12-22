@@ -47,12 +47,13 @@ impl ShellPlan {
         kind: ShellKind,
         decoder: &mut EntityDecoder,
         quality: TessellationQuality,
+        rtc_file_units: Option<(f64, f64, f64)>,
     ) -> Result<Self> {
         let entity = DecodedEntity::new(id, kind.ifc_type(), vec![AttributeValue::EntityRef(id)]);
         match kind {
-            ShellKind::Faceted => faceted_plan::lower(&entity, decoder, None).map(Self::Faceted),
+            ShellKind::Faceted => faceted_plan::lower(&entity, decoder, rtc_file_units).map(Self::Faceted),
             ShellKind::Advanced => {
-                advanced_plan::lower_brep(&entity, decoder, quality, None).map(Self::Advanced)
+                advanced_plan::lower_brep(&entity, decoder, quality, rtc_file_units).map(Self::Advanced)
             }
         }
     }
@@ -111,6 +112,12 @@ pub(crate) enum VoidPreparation {
 impl VoidShellPlan {
     /// Own all shell definitions for later execution. This eager opt-in path
     /// can decode later shells before an earlier shell evaluates empty.
+    ///
+    /// The shells get no frame to rebase by: this plan belongs to
+    /// [`crate::construction`], which keeps raw file units and applies no
+    /// model offset, and its Outer is lowered the same way. An item that is
+    /// rebased goes through [`BooleanClippingProcessor`] instead, which passes
+    /// the frame of the item to the Outer and to every void shell.
     pub(crate) fn lower(
         operand: &DecodedEntity,
         shell_kind: ShellKind,
@@ -121,7 +128,7 @@ impl VoidShellPlan {
         for value in void_refs(operand).unwrap_or_default() {
             let (shell, reports) = diagnostic_capture::capture(|| {
                 let id = value.as_entity_ref().ok_or(VoidFault::NotReference)?;
-                ShellPlan::lower(id, shell_kind, decoder, quality)
+                ShellPlan::lower(id, shell_kind, decoder, quality, None)
                     .map_err(|_| VoidFault::ShellDidNotMesh)
             });
             let terminal = shell.is_err();

@@ -45,6 +45,7 @@ use super::{world_host_bounds, VoidContext};
 use crate::bool2d::{subtract_multiple_2d_counted, subtract_staged_2d_counted};
 use crate::extrusion::{apply_transform, extrude_profile, extrude_profile_watertight};
 use crate::mesh::Mesh;
+use crate::processors::swept_frame::{is_survey_coordinate, rebase_position, shift_regions};
 use crate::profile::Profile2D;
 use crate::program::openings::execute::Execution;
 use nalgebra::{Matrix4, Point2, Vector3};
@@ -97,6 +98,27 @@ pub(crate) struct Bool2dCut {
     /// exact-kernel context, cut on the re-extruded host after the 2D subtract.
     /// `None` when every opening was eligible (pure 2D result).
     pub(crate) residual: Option<Box<VoidContext>>,
+}
+
+impl Bool2dCut {
+    /// Move a profile drawn at survey coordinates to its own first point,
+    /// and the footprints with it: the re-extrusion writes f32 vertices in the
+    /// profile's frame before `wt` places them, which at survey coordinates
+    /// has a 0.25 m grid. A nearer profile is left as it is.
+    pub(crate) fn anchored(mut self) -> Self {
+        let Some(anchor) = self.host_profile.outer.first().map(|point| point.coords) else {
+            return self;
+        };
+        let moved: [f64; 3] =
+            std::array::from_fn(|row| self.wt[(row, 0)] * anchor.x + self.wt[(row, 1)] * anchor.y);
+        if !is_survey_coordinate((moved[0], moved[1], moved[2])) || moved.iter().any(|v| !v.is_finite()) {
+            return self;
+        }
+        shift_regions(std::slice::from_mut(&mut self.host_profile), anchor);
+        self.footprints.iter_mut().flatten().for_each(|point| *point -= anchor);
+        self.wt = rebase_position(Some(self.wt), Some(anchor), None).unwrap_or(self.wt);
+        self
+    }
 }
 
 impl Execution {

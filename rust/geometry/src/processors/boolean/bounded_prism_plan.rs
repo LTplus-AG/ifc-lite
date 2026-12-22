@@ -66,4 +66,12 @@ impl BoundedPrismPlan {
             z_axis,
         }))
     }
+
+    /// The same prism with `rtc_file_units` subtracted from its origin in f64.
+    pub(crate) fn in_rtc_frame(mut self, rtc_file_units: Option<(f64, f64, f64)>) -> Self {
+        if let Some((x, y, z)) = rtc_file_units {
+            self.origin -= Vector3::new(x, y, z);
+        }
+        self
+    }
 }

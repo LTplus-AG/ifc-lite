@@ -60,12 +60,16 @@ export function resolveModel(ctx: ToolContext, modelId?: string): LoadedModel {
     throw new ToolExecutionError({
       code: ToolErrorCode.MODEL_REQUIRED,
       message: 'Multiple models loaded; pass `model_id` to pick one.',
-      details: { available: ctx.registry.list().map((m) => m.id) },
+      details: { available: listAllowedModelIds(ctx) },
     });
   }
   const only = ctx.registry.resolve();
   if (!only) throw new ToolExecutionError({ code: ToolErrorCode.MODEL_NOT_FOUND, message: 'No model available.' });
-  return assertModelAccess(ctx, only);
+  if (!modelAllowed(ctx.scope, only.id)) {
+    // The caller did not name this model, so the error does not either.
+    throw new ToolExecutionError({ code: ToolErrorCode.PERMISSION_DENIED, message: 'The loaded model is not permitted for this token.' });
+  }
+  return only;
 }
 
 /**

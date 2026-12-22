@@ -8,7 +8,8 @@
  * `ModelingCommand.hud`; this places them. The bar always names the command,
  * shows its typed fields (`CommandFieldsBar`) and offers a close button for
  * touch users, who have no Escape. The hint also says how to aim through to
- * the workplane, or that the pointer is doing so (#9201).
+ * the workplane, or that the pointer is doing so (#9201), and how many grid axes
+ * of the storey the pointer does not snap to (#14579).
  */
 
 import { useEffect } from 'react';
@@ -22,6 +23,7 @@ import { isApplePlatform } from '@/lib/commands/chord';
 import { CommandFieldsBar } from './CommandFieldsBar';
 import { SnapHud } from './SnapHud';
 import { useAimKey } from './useAimKey';
+import { useSkippedGridAxes } from './useSkippedGridAxes';
 import { PlainButton } from '@/components/ui/plain-button';
 
 /** Tier 0: one row. Tier 1 (the fallback, never measured): stacked rows that wrap inside the lane. */
@@ -43,6 +45,7 @@ export function CommandBar() {
   const { measureRef, tier } = useHudBarTier(TIER_STACKED);
   const snapEnabled = useViewerStore((s) => s.snapEnabled);
   useAimKey(command);
+  const skippedAxes = useSkippedGridAxes(command, gesture, ctx?.workplane ?? null);
   if (!command || !ctx) return null;
   const hint = command.hud.hint?.(gesture);
   const aim = aimHint(command, gesture, ctx.workplane, snapEnabled, snap);
@@ -52,7 +55,7 @@ export function CommandBar() {
         <CommandBarContent tier={TIER_ROW} measuring />
       </div>
       <CommandBarContent tier={tier} />
-      {(hint || aim) && (
+      {(hint || aim || skippedAxes > 0) && (
         <HudItem region="bottom-center" order={0}>
           <HudHint className="text-center">
             {hint && <div>{t(hint)}</div>}
@@ -61,6 +64,7 @@ export function CommandBar() {
                 {t(aim.key, { key: isApplePlatform() ? '⌥' : 'Alt' })}
               </div>
             )}
+            {skippedAxes > 0 && <div data-skipped-grid-axes>{t('modelingCommand.snap.skippedGridAxes', { count: skippedAxes })}</div>}
           </HudHint>
         </HudItem>
       )}

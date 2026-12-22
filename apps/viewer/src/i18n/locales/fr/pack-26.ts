@@ -268,6 +268,10 @@ export const pack26Fr = {
   "modelingCommand.closeAria": "Quitter la commande",
   "modelingCommand.aim.tag": "Sur le plan de travail",
   "modelingCommand.snap.increment": "Incrément {step} · Alt pour suspendre",
+  "modelingCommand.snap.skippedGridAxes": {
+    one: "{count} axe de grille de cet étage est courbe ou illisible : les points ne s’y accrochent pas",
+    other: "{count} axes de grille de cet étage sont courbes ou illisibles : les points ne s’y accrochent pas",
+  },
   "modelingCommand.aim.holdAlt": "Maintenez {key} pour ignorer les accrochages et les surfaces : le point se place sur le plan de travail",
   "modelingCommand.aim.altHeld": "{key} maintenue : le point se place sur le plan de travail, en ignorant les accrochages et les surfaces devant",
   "modelingCommand.aim.snapOff": "L’accrochage est désactivé : le point se place sur le plan de travail, en ignorant les surfaces devant",

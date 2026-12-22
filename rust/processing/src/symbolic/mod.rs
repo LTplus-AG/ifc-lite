@@ -225,6 +225,7 @@ fn extract_symbolic_data_into_frame<T>(
     let (styled_items, type_of) = build_prepass_indexes(content, &mut decoder);
 
     let mut scanner = EntityScanner::new(content);
+    let mut grid_curves = ifc_lite_geometry::GridAxisReader::default();
 
     while let Some((id, type_name, start, end)) = scanner.next_entity() {
         #[cfg(test)]
@@ -258,6 +259,7 @@ fn extract_symbolic_data_into_frame<T>(
                 unit_scale,
                 &grid_transform,
                 rebase,
+                &mut grid_curves,
                 out,
             );
             continue;

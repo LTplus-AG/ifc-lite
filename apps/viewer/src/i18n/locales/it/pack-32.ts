@@ -199,6 +199,10 @@ export const pack32It = {
   "modelingCommand.closeAria": "Esci dal comando",
   "modelingCommand.aim.tag": "Sul piano di lavoro",
   "modelingCommand.snap.increment": "Incremento {step} · Alt per sospendere",
+  "modelingCommand.snap.skippedGridAxes": {
+    one: "{count} asse della griglia di questo piano è curvo o illeggibile: i punti non vi si agganciano",
+    other: "{count} assi della griglia di questo piano sono curvi o illeggibili: i punti non vi si agganciano",
+  },
   "modelingCommand.aim.holdAlt": "Tieni premuto {key} per ignorare gli agganci e le superfici: il punto viene posizionato sul piano di lavoro",
   "modelingCommand.aim.altHeld": "{key} premuto: il punto viene posizionato sul piano di lavoro, ignorando gli agganci e le superfici davanti",
   "modelingCommand.aim.snapOff": "L’aggancio è disattivato: il punto viene posizionato sul piano di lavoro, ignorando le superfici davanti",

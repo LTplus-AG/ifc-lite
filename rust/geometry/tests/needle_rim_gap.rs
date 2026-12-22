@@ -4,7 +4,7 @@
 
 //! A long steel member cut at a slope keeps its 0.46 mm wide face. The needle
 //! filter used to drop both triangles of such a face while its neighbours kept all
-//! four corners, which left a gap as long as the beam (#NEEDLE, found with #14475).
+//! four corners, which left a gap as long as the beam (#14623, found with #14475).
 //!
 //! `needle_gaps_tests.rs` has the cases below the IFC level.
 

@@ -5,6 +5,7 @@
 // the element to that type, so an edit that reads the row again must find it too.
 import { expect, it } from 'vitest';
 import { RelationshipType } from '@ifc-lite/data';
+import { generateIfcGuid } from '@ifc-lite/encoding';
 import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import { newStorey, exportText, parse } from './wall-join-mesh.oracle.js';
 import { addWallToStore } from './wall.js';
@@ -119,4 +120,26 @@ it.each([
   expect(typesOf(doors[0])).toHaveLength(1);
   expect(typesOf(doors[0])).not.toEqual([typeId]);
   expect(typesOf(doors[1])).toEqual(typesOf(doors[0]));
+});
+
+// `[20]` is what a copied decoded row holds. It is saved as the number `(20)`, so it names no type.
+it.each([
+  ['an edited row', 'a number', (id: number) => [id], false],
+  ['an added row', 'a number', (id: number) => [id], false],
+  ['an edited row', 'a reference', (id: number) => [`#${id}`], true],
+  ['an added row', 'a reference', (id: number) => [`#${id}`], true],
+])('shows the same type before and after saving when %s lists %s', async (where, _name, list, linked) => {
+  const s = await newStorey('IFC4');
+  const [typed, untyped] = [1, 5].map(y => addWallToStore(s.editor, s.anchor, { Start: [2, y, 0], End: [8, y, 0], Thickness: .2, Height: 3 }).wallId);
+  const anchor = resolveAuthoringAnchor(s.store, s.view);
+  const [first, next] = ['First', 'Next'].map(Name => addElementTypeToStore(s.editor, anchor, { Type: 'IfcWallType', Name, PredefinedType: 'STANDARD' }).typeId);
+  assignTypeInStore(s.editor, anchor, first, [typed], []);
+  const { store, view, editor, typesInFile } = await reopenListed(s, ref => ref);
+  const wall = where === 'an edited row' ? typed : untyped;
+  if (wall === typed) editor.setPositionalAttribute(store.entityIndex.byType.get('IFCRELDEFINESBYTYPE')![0], 5, list(next));
+  else editor.addEntity('IfcRelDefinesByType', [generateIfcGuid(), null, null, null, [`#${wall}`], list(next)]);
+  const shown = readRelatedLists(store, 'IfcRelDefinesByType', view).filter(list => list.relatedIds.includes(wall));
+  expect(shown.map(list => list.relatingId)).toEqual(linked ? [next] : []);
+  expect(exportText({ store, view, schema: 'IFC4' })).toContain(`,(#${wall}),(${linked ? '#' : ''}${next}));`);
+  expect((await typesInFile())(wall)).toEqual(linked ? [next] : []);
 });

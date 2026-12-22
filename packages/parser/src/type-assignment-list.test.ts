@@ -93,6 +93,7 @@ it('follows an edit to the row, including a type written as a list', async () =>
 it.each([
   ['a list with quoted text', [{ literal: '#20' }]],
   ['quoted text', { literal: '#20' }],
+  ['a list with a number', [21]],
   ['a list with two types', ['#20', '#21']],
 ])('takes no type from a row edited to %s', async (_name, target) => {
   const { editor, typeOf, quantitySet } = await open(row(40, '(#10)', '#20'));
@@ -118,7 +119,9 @@ it('gives an element added to the row its listed type', async () => {
 
 it.each([
   ['the type', '#20', 20],
+  ['the type in a list', ['#20'], 20],
   ['quoted text', { literal: '#20' }, null],
+  ['a number in a list', [20], null],
 ])('reads an added row that names %s', async (_name, target, type) => {
   const { editor, typeOf } = await open();
   editor.addEntity('IfcRelDefinesByType', [guid(40), null, null, null, ['#10'], target]);

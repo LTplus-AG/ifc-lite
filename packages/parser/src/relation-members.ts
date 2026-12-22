@@ -60,7 +60,8 @@ export function namesMember(view: MetadataReadView, id: number, record: Row, sub
  * The value of a slot 5 that names one entity, without the one-item list some files write
  * around it: the parser links `(#20)` like `#20` (#14448). Decoded, `(20)` and `('#20')` look
  * the same, but the parser links neither, so the bytes decide for a value from the file.
- * An authored `{ literal: '#20' }` is saved as quoted text and names nothing: null.
+ * An authored list counts only with a `#20` token in it, because `[20]` is saved as the number
+ * `(20)`. An authored `{ literal: '#20' }` is saved as quoted text and names nothing: null.
  * Every other value comes back unchanged; a list is no reference.
  */
 export function relatingValue(store: IfcDataStore, id: number, value: unknown, view?: MetadataReadView | null): unknown {
@@ -68,7 +69,7 @@ export function relatingValue(store: IfcDataStore, id: number, value: unknown, v
   const authored: unknown = edits?.has(5) ? edits.get(5) : created?.attributes[5];
   if (authored && typeof authored === 'object' && 'literal' in authored) return null;
   if (!Array.isArray(value) || value.length !== 1 || convertedValues.get(value)?.has(0)) return value;
-  if (created || edits?.has(5)) return value[0];
+  if (created || edits?.has(5)) return typeof value[0] === 'string' && /^#\d+$/.test(value[0]) ? value[0] : value;
   const ref = getEntityRefFromStore(store, id);
   const written = ref && store.source?.length ? readSourcePropertyDefinitionValue(store.source, ref) : null;
   return written?.plain && written.ids.length === 1 ? written.ids[0] : value;

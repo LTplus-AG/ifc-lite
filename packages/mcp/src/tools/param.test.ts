@@ -21,6 +21,8 @@ const SCOPES = {
 
 let session: Awaited<ReturnType<typeof liveToolSession>>;
 let basin: string;
+/** The flex cases of that example, which a release of the package may add to. */
+let cases: number;
 
 const structured = (r: CallToolResult) => r.structuredContent as Record<string, unknown>;
 const texts = (r: CallToolResult) => r.content.map((c) => ('text' in c ? c.text : ''));
@@ -29,6 +31,7 @@ beforeAll(async () => {
   // Read-only on purpose: every tool must work without the mutate scope.
   session = await liveToolSession(0, true);
   basin = structured(await session.call('param_examples', { id: BASIN })).doc as string;
+  cases = (JSON.parse(basin) as { flex: unknown[] }).flex.length;
 });
 
 describe('param_* tools over MCP', () => {
@@ -42,7 +45,7 @@ describe('param_* tools over MCP', () => {
   it('checks a clean definition and repeats the structured result as JSON text', async () => {
     const r = await session.call('param_check', { doc: basin });
     expect(r.isError).toBeFalsy();
-    expect(structured(r)).toMatchObject({ ok: true, diagnostics: [], summary: { inputs: 7, cases: 3 } });
+    expect(structured(r)).toMatchObject({ ok: true, diagnostics: [], summary: { inputs: 7, cases } });
     expect(JSON.parse(texts(r).at(-1)!)).toEqual(structured(r));
   });
 
@@ -101,7 +104,7 @@ describe('param_* tools over MCP', () => {
     const oversized = await session.call('param_check', { doc: JSON.stringify({ form: 'source', id: 'x'.repeat(4_194_304) }) });
     expect(oversized.isError).toBeFalsy();
     expect(structured(oversized)).toMatchObject({ ok: false, diagnostics: [{ diagnostic: { code: 'limitEmbedded' } }] });
-    expect(structured(await session.call('param_cases', { doc: basin }))).toMatchObject({ ok: true, summary: { cases: 3, passed: 3 } });
+    expect(structured(await session.call('param_cases', { doc: basin }))).toMatchObject({ ok: true, summary: { cases, passed: cases } });
   });
 
   it('survives a document nested far past the limit, given as an object', async () => {

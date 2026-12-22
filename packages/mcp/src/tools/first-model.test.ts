@@ -10,9 +10,12 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { fullScope, type AuthScope } from '../auth/scope.js';
 import { DEFAULT_CONFIG, InMemoryModelRegistry, NOOP_PROGRESS, SILENT_LOGGER, type LoadedModel, type ToolContext } from '../context.js';
+import { PromptRegistry } from '../prompts/types.js';
+import { ResourceRegistry } from '../resources/types.js';
 import { MCPServer } from '../server.js';
 import { ViewerManager, type ViewerState } from '../viewer-manager.js';
 import { bsddTools } from './bsdd.js';
+import { ToolRegistry } from './types.js';
 
 /** The models that were used, in the order of the calls. */
 let used: string[];
@@ -68,7 +71,8 @@ it('the viewer opened at start shows a model the scope permits', async () => {
   const opened: string[] = [];
   const viewer = new ViewerManager(() => null);
   viewer.open = async (m) => { opened.push(m.id); return {} as ViewerState; };
-  const start = (registry: InMemoryModelRegistry) => new MCPServer({ version: 'test', registry, scope, viewer }).maybeAutoOpenViewer({ autoOpen: true });
+  const none = { tools: new ToolRegistry(), resources: new ResourceRegistry(), prompts: new PromptRegistry() };
+  const start = (registry: InMemoryModelRegistry) => new MCPServer({ version: 'test', registry, scope, viewer, ...none }).maybeAutoOpenViewer({ autoOpen: true });
   expect(await start(registryOf('another'))).toBe(null);
   await start(registryOf('another', 'readable'));
   expect(opened).toEqual(['readable']);

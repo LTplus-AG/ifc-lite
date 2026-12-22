@@ -16,6 +16,7 @@ import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { fullScope, type AuthScope } from '../auth/scope.js';
 import { DEFAULT_CONFIG, InMemoryModelRegistry, NOOP_PROGRESS, SILENT_LOGGER, type LoadedModel, type ToolContext } from '../context.js';
 import { loadIfcModelFromBytes } from '../loader.js';
+import { PromptRegistry } from '../prompts/types.js';
 import { PROTOCOL_VERSION, type JsonRpcMessage } from '../protocol/index.js';
 import { buildDefaultResourceRegistry } from '../resources/index.js';
 import { MCPServer } from '../server.js';
@@ -126,7 +127,7 @@ describe('a viewer on a model the token may not read', () => {
     const uris = ['ifc-lite://viewer/selection', 'ifc-lite://model/hidden-model/viewer/selection'];
     const announced = async (scope: AuthScope) => {
       const sent: JsonRpcMessage[] = [];
-      const server = new MCPServer({ version: 'test', registry: ctx.registry, resources: buildDefaultResourceRegistry(), scope, viewer });
+      const server = new MCPServer({ version: 'test', registry: ctx.registry, tools: buildDefaultToolRegistry(), resources: buildDefaultResourceRegistry(), prompts: new PromptRegistry(), scope, viewer });
       server.attach({ send: (message) => { sent.push(message); } });
       let id = 0;
       const request = (method: string, params: unknown) => server.handleMessage({ jsonrpc: '2.0', id: ++id, method, params });

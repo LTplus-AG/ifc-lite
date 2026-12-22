@@ -122,3 +122,18 @@ fn typed_marker_base_lookup_ignores_spelling_8312() {
     assert_eq!(typed_marker("ifcboolean", &json!("false")).unwrap(), "IFCBOOLEAN(.F.)");
     assert_eq!(typed_marker("COUNTMEASURE", &json!(3)).unwrap(), "IFCCOUNTMEASURE(3.)");
 }
+
+/// An INTEGER beyond 2^53 arrives as text and keeps its digits; smaller text
+/// and every REAL keep the form they had. Twin of the case in
+/// `step-serialization.test.ts`.
+#[test]
+fn typed_marker_keeps_the_digits_of_a_large_integer() {
+    use super::super::values::typed_marker;
+    for digits in ["1234567890123456789", "-9007199254740993", "+9007199254740993"] {
+        assert_eq!(typed_marker("IfcInteger", &json!(digits)).unwrap(), format!("IFCINTEGER({digits})"));
+        assert_eq!(typed_marker("IfcCountMeasure", &json!(digits)).unwrap(), format!("IFCCOUNTMEASURE({digits})"));
+    }
+    assert_eq!(typed_marker("IfcInteger", &json!("9007199254740991")).unwrap(), "IFCINTEGER(9007199254740991)");
+    assert_eq!(typed_marker("IfcCountMeasure", &json!("3")).unwrap(), "IFCCOUNTMEASURE(3.)");
+    assert_eq!(typed_marker("IfcReal", &json!("3")).unwrap(), "IFCREAL(3.)");
+}

@@ -47,6 +47,16 @@ fn coerce_logical(value: &Value) -> Option<bool> {
     }
 }
 
+/// `largeIntegerDigits`: INTEGER digits an `f64` cannot hold, which a copied
+/// record carries as text and which are written as they stand.
+fn large_integer_digits(value: &Value) -> Option<String> {
+    let text = value.as_str()?;
+    let digits = text.strip_prefix(['+', '-']).unwrap_or(text);
+    let integer = !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit());
+    // `!Number.isSafeInteger`: 2^53 and up.
+    (integer && js_to_number(value).abs() >= 9_007_199_254_740_992.0).then(|| text.to_string())
+}
+
 /// `serializeTypedMarker`: `IFC<TYPE>(<inner>)`, the inner value written for
 /// the type's EXPRESS base.
 pub(crate) fn typed_marker(type_name: &str, value: &Value) -> Result<String, Unwritable> {
@@ -61,13 +71,20 @@ pub(crate) fn typed_marker(type_name: &str, value: &Value) -> Result<String, Unw
         return Err(Unwritable(format!("Cannot write {type_name:?} as a STEP type name: it is not an IFC identifier")));
     }
     let inner = match express_base(&token) {
-        Some("REAL") | Some("NUMBER") => to_step_real(js_to_number(value))?,
-        Some("INTEGER") => {
-            let n = js_to_number(value).trunc();
-            step_integer(n).ok_or_else(|| {
-                Unwritable(format!("Cannot write {} as a STEP INTEGER: it is not a finite value below 1e21", js_number_to_string(n)))
-            })?
-        }
+        Some("REAL") => to_step_real(js_to_number(value))?,
+        Some("NUMBER") => match large_integer_digits(value) {
+            Some(digits) => digits,
+            None => to_step_real(js_to_number(value))?,
+        },
+        Some("INTEGER") => match large_integer_digits(value) {
+            Some(digits) => digits,
+            None => {
+                let n = js_to_number(value).trunc();
+                step_integer(n).ok_or_else(|| {
+                    Unwritable(format!("Cannot write {} as a STEP INTEGER: it is not a finite value below 1e21", js_number_to_string(n)))
+                })?
+            }
+        },
         Some("BOOLEAN") => if coerce_logical(value) == Some(true) { ".T." } else { ".F." }.to_string(),
         Some("LOGICAL") => match coerce_logical(value) {
             Some(true) => ".T.".to_string(),

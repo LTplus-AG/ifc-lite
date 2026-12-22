@@ -26,8 +26,8 @@ const PRODUCTS: &str = include_str!("../fixtures/expansion-vessel-catalog.json")
 /// moves them, and so does an ifcx-param version with other mesh rules. The plate's is in
 /// `rust/wasm-bindings/tests/ifcx_param_slice.rs` and
 /// `scripts/lib/wasm-ifcx-param-slice-contracts.mjs` too.
-const PLATE_BODY: &str = "sha256-0000000000000000000000000000000000000000000000000000000000000001";
-const VESSEL_BODY: &str = "sha256-0000000000000000000000000000000000000000000000000000000000000000";
+const PLATE_BODY: &str = "sha256-6a1297d2f5017040e204d22bfba2e4b000c588602faa1d9e633c01fb24a750ca";
+const VESSEL_BODY: &str = "sha256-4f5ab119c742d587038ad57522bf2d031cd3cd8d51a8b7535e947474502cbfac";
 
 /// [`IfcLiteKernel`], keeping what each `difference` was asked and answered.
 #[derive(Default)]

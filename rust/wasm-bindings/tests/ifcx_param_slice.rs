@@ -140,4 +140,4 @@ fn a_difference_bakes() {
 
 /// The one `rust/ifcx-kernel/tests/booleans` pins.
 const DRILLED_PLATE: &str =
-    "sha256-0000000000000000000000000000000000000000000000000000000000000001";
+    "sha256-6a1297d2f5017040e204d22bfba2e4b000c588602faa1d9e633c01fb24a750ca";

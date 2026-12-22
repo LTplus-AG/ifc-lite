@@ -111,6 +111,6 @@ export function runIfcxParamSliceContracts(test, skip) {
     const plate = readFileSync(new URL('../../rust/ifcx-kernel/tests/fixtures/drilled-plate.json', import.meta.url), 'utf8');
     const result = evaluateIfcxParamSlice(plate, '{}', ['Body']);
     assert.equal(result.status, 'ok', result.message);
-    assert.equal(result.children[0].outputDigest, 'sha256-0000000000000000000000000000000000000000000000000000000000000001');
+    assert.equal(result.children[0].outputDigest, 'sha256-6a1297d2f5017040e204d22bfba2e4b000c588602faa1d9e633c01fb24a750ca');
   });
 }

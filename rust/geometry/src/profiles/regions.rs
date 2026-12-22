@@ -26,7 +26,7 @@ use std::cell::Cell;
 use crate::profile::Profile2D;
 use crate::tessellation::TessellationQuality;
 use crate::{Error, Result};
-use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcType, ProfileCategory};
+use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType, ProfileCategory};
 
 impl ProfileProcessor {
     /// Process `profile` into its disjoint areas, each an outer ring plus
@@ -86,7 +86,7 @@ impl ProfileProcessor {
                 == Some(ProfileCategory::Composite) =>
             {
                 // IfcCompositeProfileDef: ProfileType, ProfileName, Profiles, Label
-                let profiles_attr = profile.get(2).ok_or_else(|| {
+                let profiles_attr = profile.attr(slot::IfcCompositeProfileDef::PROFILES).ok_or_else(|| {
                     Error::geometry("Composite profile missing Profiles".to_string())
                 })?;
                 let sub_profiles = decoder.resolve_ref_list(profiles_attr)?;
@@ -236,7 +236,7 @@ pub(super) fn derived_parent(
     decoder: &mut EntityDecoder,
 ) -> Result<DecodedEntity> {
     let parent_attr = profile
-        .get(2)
+        .attr(slot::IfcDerivedProfileDef::PARENT_PROFILE)
         .ok_or_else(|| Error::geometry("Derived profile missing ParentProfile".to_string()))?;
     decoder
         .resolve_ref(parent_attr)?

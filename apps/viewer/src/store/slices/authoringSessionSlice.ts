@@ -68,9 +68,12 @@ export interface AuthoringSession {
   readonly sidebarRestore: SidebarRestore | null;
   /** Plan or Split was picked in this session, so a width fallback explains itself (#9296). */
   readonly layoutPicked?: boolean;
+  /** Georeferencing starts in the existing 3D view without changing layout preferences. */
+  readonly startIn3D?: boolean;
 }
 
 export interface EnterModelWorkspaceOptions {
+  startIn3D?: boolean;
   modelId?: string;
   storeyId?: number;
   command?: CommandId;
@@ -167,8 +170,8 @@ function launch(set: Set, get: Get, api: StoreApi<ViewerState>, id: CommandId): 
 function sameCommandContext(before: AuthoringSession | null, after: AuthoringSession | null): boolean {
   if (before === after) return true;
   if (!before || !after) return false;
-  const { layoutPicked: _beforeLayout, ...beforeContext } = before;
-  const { layoutPicked: _afterLayout, ...afterContext } = after;
+  const { layoutPicked: _beforeLayout, startIn3D: _before3D, ...beforeContext } = before;
+  const { layoutPicked: _afterLayout, startIn3D: _after3D, ...afterContext } = after;
   return shallow(beforeContext, afterContext);
 }
 
@@ -221,7 +224,7 @@ export const createAuthoringSessionSlice: StateCreator<ViewerState, [], [], Auth
         && getSplitWidth() > 0 && !splitFits(getSplitWidth())) s.setSidebarMode('collapsed');
       persistModelLayout(modelLayout);
       const session = get().session;
-      set(session ? { modelLayout, session: { ...session, layoutPicked: modelLayout !== '3d' } } : { modelLayout });
+      set(session ? { modelLayout, session: { ...session, startIn3D: false, layoutPicked: modelLayout !== '3d' } } : { modelLayout });
     },
 
     enterModelWorkspace: (opts = {}) => {
@@ -251,6 +254,7 @@ export const createAuthoringSessionSlice: StateCreator<ViewerState, [], [], Auth
           phase: 'idle',
           snap: { profile: 'modeling' },
           sidebarRestore,
+          ...(opts.startIn3D && { startIn3D: true }),
         },
       });
       if (opts.command) get().startCommand(opts.command);
@@ -268,7 +272,7 @@ export const createAuthoringSessionSlice: StateCreator<ViewerState, [], [], Auth
     },
 
     setSessionStorey: (storeyId) => {
-      patchSession(set, { storeyId, workplane: { kind: 'storey', storeyId, offset: 0 }, planeRaisedForRoof: false, planeHeightPinned: false });
+      patchSession(set, { startIn3D: false, storeyId, workplane: { kind: 'storey', storeyId, offset: 0 }, planeRaisedForRoof: false, planeHeightPinned: false });
       settleRoofPlane(set, get);
       const active = get().session?.activeCommandId;
       if (active) launch(set, get, api, active);

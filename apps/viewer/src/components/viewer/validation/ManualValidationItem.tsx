@@ -17,6 +17,7 @@
 
 import { ArrowDown, ArrowUp, Trash2 } from 'lucide-react';
 import { useTranslation, type TranslationKey } from '@/i18n';
+import { PlainButton } from '@/components/ui/plain-button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { IconButton } from '@/components/ui/icon-button';
@@ -48,7 +49,7 @@ export function ManualValidationAnswerRow({ item, answer, canAnswer, onVerdict, 
   return (
     <li className="flex flex-col gap-1.5 border-b border-border/60 py-2 last:border-b-0" data-testid="manual-check" data-status={status ?? 'unanswered'}>
       <div className="flex flex-wrap items-start gap-2">
-        <div className="min-w-[10rem] flex-1">
+        <div className="min-w-40 flex-1">
           <div className="text-xs font-medium break-words">{checkName}</div>
           {item.description && <div className="text-2xs text-muted-foreground break-words">{item.description}</div>}
         </div>
@@ -57,22 +58,20 @@ export function ManualValidationAnswerRow({ item, answer, canAnswer, onVerdict, 
           {MANUAL_VERDICTS.map((verdict) => {
             const active = status === verdict;
             return (
-              <button
+              <PlainButton
                 key={verdict}
-                type="button"
                 aria-pressed={active}
                 disabled={!canAnswer}
                 onClick={() => onVerdict(active ? null : verdict)}
                 className={cn(
-                  'inline-flex h-7 items-center gap-1 rounded border px-2 text-2xs transition-colors',
-                  'focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50',
+                  'inline-flex h-7 items-center gap-1 rounded border px-2 text-2xs disabled:opacity-50',
                   active ? 'font-semibold text-foreground' : 'border-border text-muted-foreground hover:bg-muted/60',
                 )}
                 style={active ? { borderColor: RING_COLORS[verdict], backgroundColor: `${RING_COLORS[verdict]}1f` } : undefined}
               >
                 <VerdictIcon bucket={verdict} className="h-3 w-3" />
                 {t(VERDICT_LABEL[verdict])}
-              </button>
+              </PlainButton>
             );
           })}
         </fieldset>
@@ -90,7 +89,7 @@ export function ManualValidationAnswerRow({ item, answer, canAnswer, onVerdict, 
         disabled={!canAnswer}
         onChange={(e) => onComment(e.target.value)}
         rows={1}
-        className="min-h-[28px] px-2 py-1 text-xs"
+        className="min-h-7 px-2 py-1 text-xs"
       />
     </li>
   );

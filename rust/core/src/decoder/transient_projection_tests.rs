@@ -69,8 +69,12 @@ fn transient_string_projection_validates_unused_tail_3987() {
     assert!(indexed(source).decode_string_by_id_transient(1, 2).is_err());
 }
 
-// #3987: a supplied index can map a requested id onto another declared id.
-// Requested cache hits bypass parsing; parsed-id hits happen AFTER validation.
+// #3987 + #13690: transient string projection must match `decode_by_id`
+// cache/span precedence without adding cache entries:
+// - injected requested-id cache hits bypass parsing;
+// - parsed-id hits only fire when the cached entry came from that exact span;
+// - a different duplicate span decodes its own record instead of returning an
+//   earlier cached span for the same declared id.
 #[test]
 fn transient_string_projection_preserves_alias_cache_precedence_3987() {
     let records = [
@@ -86,17 +90,25 @@ fn transient_string_projection_preserves_alias_cache_precedence_3987() {
         source.push_str(record);
         spans.push((start, source.len()));
     }
+    let mut donor = EntityDecoder::new(&source);
+    let injected_one = donor.decode_at(spans[0].0, spans[0].1).unwrap();
+    let mut injected = rustc_hash::FxHashMap::default();
+    injected.insert(1, Arc::new(injected_one));
+
     let mut decoder = EntityDecoder::new(&source);
-    decoder.decode_at(spans[0].0, spans[0].1).unwrap();
+    decoder.inject_shared_cache(&injected);
     decoder.decode_at(spans[1].0, spans[1].1).unwrap();
     let mut index = EntityIndex::default();
     index.insert(1, (source.len() + 10, 0));
+    index.insert(2, spans[1]);
+    index.insert(8, spans[1]);
     index.insert(9, spans[2]);
     index.insert(10, spans[3]);
     index.insert(11, (source.len() + 10, 0));
     decoder.set_entity_index(Arc::new(index));
     assert_eq!(decoder.decode_string_by_id_transient(1, 2).unwrap().as_deref(), Some("requested cache"));
-    assert_eq!(decoder.decode_string_by_id_transient(9, 2).unwrap().as_deref(), Some("parsed cache"));
+    assert_eq!(decoder.decode_string_by_id_transient(8, 2).unwrap().as_deref(), Some("parsed cache"));
+    assert_eq!(decoder.decode_string_by_id_transient(9, 2).unwrap().as_deref(), Some("uncached alias"));
     assert!(decoder.decode_string_by_id_transient(10, 2).is_err());
     let original = decoder.decode_at_uncached(source.len() + 10, 0).unwrap_err();
     assert_eq!(decoder.decode_string_by_id_transient(11, 2).unwrap_err().to_string(), original.to_string());

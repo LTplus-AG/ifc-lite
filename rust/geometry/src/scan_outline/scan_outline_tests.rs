@@ -325,6 +325,16 @@ fn every_accepted_cell_budget_traces_without_panicking() {
     assert!(ScanOutlineOptions { max_cells: floor - 1, ..Default::default() }.validate().is_err());
 }
 
+/// `min_cells` is public and may run before `validate()` has bounded
+/// `open_radius_cells`: it saturates instead of overflowing `usize`, and the
+/// saturated floor is still refused.
+#[test]
+fn min_cells_saturates_before_validation() {
+    let opts = ScanOutlineOptions { open_radius_cells: u32::MAX, ..Default::default() };
+    assert_eq!(opts.min_cells(), usize::MAX);
+    assert!(opts.validate().is_err());
+}
+
 /// Review of #6883: options that size work or memory by a cell count are
 /// bounded, so a typo cannot allocate gigabytes or run for seconds.
 #[test]

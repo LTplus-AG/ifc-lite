@@ -5,6 +5,8 @@
 import type { TranslationValue } from '../types';
 
 export const pack04En = {
+  'cesiumGeo.placement.visualAdjustment': 'Adjust placement in 3D',
+  'cesiumGeo.placement.openFailed': 'Could not open placement editing. Try again.',
   // CesiumPlacementGizmo / GeoreferenceTab
   'cesiumGeo.placement.requiresProjectedCrs': 'Moving georeferencing requires a projected CRS. Geographic coordinates use angles, not metres.',
   'cesiumGeo.placement.headerTitle': 'Move Georef',
@@ -13,6 +15,14 @@ export const pack04En = {
   'cesiumGeo.placement.dragXYLabel': 'DRAG XY',
   'cesiumGeo.placement.dragPlaneAriaLabel': 'Drag Eastings and Northings',
   'cesiumGeo.placement.dragHeightAriaLabel': 'Drag OrthogonalHeight',
+  'cesiumGeo.placement.dragRotationAriaLabel': 'Drag to rotate the model',
+  'cesiumGeo.placement.pivotLabel': 'Rotation pivot',
+  'cesiumGeo.placement.pivotCenter': 'Model center',
+  'cesiumGeo.placement.pivotOrigin': 'IFC origin',
+  'cesiumGeo.placement.pivotPicked': 'Picked point',
+  'cesiumGeo.placement.pivotPick': 'Pick pivot in 3D',
+  'cesiumGeo.placement.pivotPickHint': 'Click a model surface or the plane at the model base. Press Esc to cancel.',
+  'cesiumGeo.placement.rotationInvalid': 'Enter a valid angle for this placement.',
   'cesiumGeo.placement.deltaELabel': 'Delta E',
   'cesiumGeo.placement.deltaNLabel': 'Delta N',
   'cesiumGeo.placement.deltaZLabel': 'Delta Z',
@@ -20,7 +30,8 @@ export const pack04En = {
   'cesiumGeo.placement.xAxisAngleLabel': 'XAxis angle',
   'cesiumGeo.placement.mapAbsoluteWarning':
     "This model's geometry already sits at its declared map anchor. Small XY drags inside ~10 km of the anchor have no visible effect (the guard keeps neutralising it) — use the map-pick tool to relocate it in one step instead.",
-  'cesiumGeo.placement.dragHint': 'Drag the pad on the model to move Eastings/Northings. Drag the knob to change height.',
+  'cesiumGeo.placement.moveHint': 'Drag the pad to move Eastings/Northings or the yellow knob to change height.',
+  'cesiumGeo.placement.dragHint': 'Drag the pad to move Eastings/Northings, the yellow knob to change height, or the white ring to rotate.',
   'cesiumGeo.placement.nudgeOneMeter': 'Nudge 1 m',
   'cesiumGeo.placement.nudgeNorthAriaLabel': 'Nudge north',
   'cesiumGeo.placement.nudgeNorthLabel': 'N+',
@@ -67,6 +78,7 @@ export const pack04En = {
   'cesiumGeo.overlay.noCustomBasemapWarning': 'No custom basemap is configured. Add a tile URL in Environment > Base map.',
   'cesiumGeo.overlay.customBasemapUnavailable': 'That tile URL could not be used as a basemap.',
   'cesiumGeo.overlay.noCustomTilesetWarning': 'No custom 3D Tiles URL is configured. Add one in Environment > Base map.',
+  "cesiumGeo.overlay.osmUnavailable": "OSM Buildings coverage may be incomplete. Neighbouring shadows may be missing.",
   'cesiumGeo.overlay.initFailed': 'Cesium initialization failed',
   // AxisHelper
   'cesiumGeo.axisHelper.labelX': 'X',

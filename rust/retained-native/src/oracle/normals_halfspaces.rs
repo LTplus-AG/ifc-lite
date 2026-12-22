@@ -2,12 +2,9 @@
 //! #7955 M6: independent source normals for the cut plane and boundary walls.
 //! Decode IFC source edges, never the retained prism or its tessellation.
 use super::Surface;
-use super::super::{bounded_source::Clip, clipping::Edge, math::*};
+use super::super::{bounded_source::{orientation, Clip}, clipping::Edge, math::*};
 use ifc_lite_core::EntityDecoder;
 
-fn handedness(frame: &[f64;16]) -> f64 {
-    dot(vector(frame,[1.,0.,0.]),cross(vector(frame,[0.,1.,0.]),vector(frame,[0.,0.,1.]))).signum()
-}
 pub(super) fn surfaces(id: u32, world: &[f64;16], decoder: &mut EntityDecoder<'_>) -> Result<Vec<Surface>,String> {
     let clip = Clip::read(id,world,decoder).ok_or("unresolved halfspace normal source")?;
     // Clip's removed material is n.x <= c. Its outward normal is +n;
@@ -19,7 +16,9 @@ pub(super) fn surfaces(id: u32, world: &[f64;16], decoder: &mut EntityDecoder<'_
     let Some(edges) = clip.edges else {return Ok(result)};
     let area: f64 = edges.iter().map(Edge::integral).sum();
     if !area.is_finite() || area == 0. {return Err("invalid halfspace boundary area".into());}
-    let sign = area.signum()*handedness(&clip.frame);
+    // The boundary's Position frame is separate from the plane's, and not yet validated:
+    // a singular or non-finite one has no side to orient the walls to.
+    let sign = area.signum()*orientation(&clip.frame).ok_or("singular halfspace boundary frame")?;
     let d = vector(&clip.frame,[0.,0.,1.]);
     for edge in edges {
         result.push(match edge {

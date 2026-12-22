@@ -1,0 +1,4 @@
+*
+!.gitignore
+!ifc_lite_context.js
+!ifc_lite_context.d.ts

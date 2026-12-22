@@ -3,6 +3,13 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { FlowNode } from '@ifc-lite/flow';
+import {
+  hasExactKeys,
+  isFlowPosition,
+  isNonEmptyString,
+  isPlainRecord,
+  parseNodeUpdatePatch,
+} from './flow-envelope-guards';
 
 export type FlowPatchOperation =
   | { op: 'addNode'; alias: string; type: string; pos: [number, number] }
@@ -17,14 +24,8 @@ export type FlowPatchOperation =
 /** Debug proposals cite the failing nodes of the captured run; review checks them against native diagnostics. */
 export interface FlowPatchDiagnosis { nodes: string[]; explanation: string }
 export interface FlowPatch { version: 1; kind: 'flow.patch'; operations: FlowPatchOperation[]; diagnosis?: FlowPatchDiagnosis }
-const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
-const string = (value: unknown): value is string => typeof value === 'string' && value.length > 0 && value.length <= 200;
+const string = (value: unknown): value is string => isNonEmptyString(value, 200);
 const pair = (value: unknown): value is [string, string] => Array.isArray(value) && value.length === 2 && value.every(string);
-const position = (value: unknown): value is [number, number] => Array.isArray(value) && value.length === 2
-  && value.every(v => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= 100_000);
-function fields(value: Record<string, unknown>, names: string[]): boolean {
-  return Object.keys(value).length === names.length && names.every(name => Object.hasOwn(value, name));
-}
 
 /** Bound every JSON value before passing it to native graph validation. */
 export function isBoundedFlowJson(value: unknown): boolean {
@@ -47,10 +48,49 @@ export function isBoundedFlowJson(value: unknown): boolean {
   return true;
 }
 
-function isDiagnosis(value: unknown): value is FlowPatchDiagnosis {
-  return record(value) && fields(value, ['nodes', 'explanation']) && Array.isArray(value.nodes)
-    && value.nodes.length > 0 && value.nodes.length <= 20 && value.nodes.every(string)
-    && typeof value.explanation === 'string' && value.explanation.trim().length > 0 && value.explanation.length <= 2000;
+function parseDiagnosis(value: unknown): FlowPatchDiagnosis | null {
+  if (!isPlainRecord(value) || !hasExactKeys(value, ['nodes', 'explanation']) || !Array.isArray(value.nodes)
+    || value.nodes.length === 0 || value.nodes.length > 20 || !value.nodes.every(string)
+    || typeof value.explanation !== 'string' || value.explanation.trim().length === 0 || value.explanation.length > 2000) {
+    return null;
+  }
+  return { nodes: [...value.nodes], explanation: value.explanation };
+}
+
+function parseOperation(value: Record<string, unknown>): FlowPatchOperation | null {
+  switch (value.op) {
+    case 'addNode':
+      if (!hasExactKeys(value, ['op', 'alias', 'type', 'pos']) || !string(value.alias) || !string(value.type) || !isFlowPosition(value.pos)) return null;
+      return { op: 'addNode', alias: value.alias, type: value.type, pos: [value.pos[0], value.pos[1]] };
+    case 'removeNode':
+      if (!hasExactKeys(value, ['op', 'node']) || !string(value.node)) return null;
+      return { op: 'removeNode', node: value.node };
+    case 'moveNode':
+      if (!hasExactKeys(value, ['op', 'node', 'pos']) || !string(value.node) || !isFlowPosition(value.pos)) return null;
+      return { op: 'moveNode', node: value.node, pos: [value.pos[0], value.pos[1]] };
+    case 'setParam':
+      if (!hasExactKeys(value, ['op', 'node', 'param', 'value']) || !string(value.node) || !string(value.param)) return null;
+      return { op: 'setParam', node: value.node, param: value.param, value: value.value };
+    case 'unsetParam':
+      if (!hasExactKeys(value, ['op', 'node', 'param']) || !string(value.node) || !string(value.param)) return null;
+      return { op: 'unsetParam', node: value.node, param: value.param };
+    case 'connect':
+      if (!hasExactKeys(value, ['op', 'from', 'to']) || !pair(value.from) || !pair(value.to)) return null;
+      return { op: 'connect', from: [value.from[0], value.from[1]], to: [value.to[0], value.to[1]] };
+    case 'disconnect':
+      if (!hasExactKeys(value, ['op', 'to']) || !pair(value.to)) return null;
+      return { op: 'disconnect', to: [value.to[0], value.to[1]] };
+    case 'rename':
+      if (!hasExactKeys(value, ['op', 'name']) || !string(value.name)) return null;
+      return { op: 'rename', name: value.name };
+    case 'updateNode': {
+      if (!hasExactKeys(value, ['op', 'node', 'patch']) || !string(value.node)) return null;
+      const patch = parseNodeUpdatePatch(value.patch);
+      return patch ? { op: 'updateNode', node: value.node, patch } : null;
+    }
+    default:
+      return null;
+  }
 }
 
 /** A complete envelope only: never promote a partial response or executable code. */
@@ -59,25 +99,24 @@ export function parseFlowPatch(text: string): FlowPatch {
   const trimmed = text.trim();
   const fenced = /^```(?:json)?\s*\n([\s\S]*?)\n```$/.exec(trimmed);
   const raw: unknown = JSON.parse(fenced ? fenced[1] : trimmed);
-  if (!isBoundedFlowJson(raw) || !record(raw)
-    || !(fields(raw, ['version', 'kind', 'operations']) || fields(raw, ['version', 'kind', 'operations', 'diagnosis']))
+  if (!isBoundedFlowJson(raw) || !isPlainRecord(raw)
+    || !(hasExactKeys(raw, ['version', 'kind', 'operations']) || hasExactKeys(raw, ['version', 'kind', 'operations', 'diagnosis']))
     || raw.version !== 1 || raw.kind !== 'flow.patch' || !Array.isArray(raw.operations)
     || !raw.operations.length || raw.operations.length > 50) throw new Error('Invalid bounded Flow patch envelope');
-  if (raw.diagnosis !== undefined && !isDiagnosis(raw.diagnosis)) throw new Error('Invalid Flow patch diagnosis');
-  for (const value of raw.operations) {
-    if (!record(value)) throw new Error('Invalid Flow operation');
-    const valid = value.op === 'addNode' ? fields(value, ['op', 'alias', 'type', 'pos']) && string(value.alias) && string(value.type) && position(value.pos)
-      : value.op === 'removeNode' ? fields(value, ['op', 'node']) && string(value.node)
-      : value.op === 'moveNode' ? fields(value, ['op', 'node', 'pos']) && string(value.node) && position(value.pos)
-      : value.op === 'setParam' ? fields(value, ['op', 'node', 'param', 'value']) && string(value.node) && string(value.param)
-      : value.op === 'unsetParam' ? fields(value, ['op', 'node', 'param']) && string(value.node) && string(value.param)
-      : value.op === 'connect' ? fields(value, ['op', 'from', 'to']) && pair(value.from) && pair(value.to)
-      : value.op === 'disconnect' ? fields(value, ['op', 'to']) && pair(value.to)
-      : value.op === 'rename' ? fields(value, ['op', 'name']) && string(value.name)
-      : value.op === 'updateNode' ? fields(value, ['op', 'node', 'patch']) && string(value.node) && record(value.patch)
-        && Object.keys(value.patch).length > 0 && Object.keys(value.patch).every(key => ['label', 'lacing', 'tracking', 'trackingKey'].includes(key))
-      : false;
-    if (!valid) throw new Error(`Invalid Flow operation: ${String(value.op)}`);
+  let diagnosis: FlowPatchDiagnosis | undefined;
+  if (raw.diagnosis !== undefined) {
+    const parsed = parseDiagnosis(raw.diagnosis);
+    if (!parsed) throw new Error('Invalid Flow patch diagnosis');
+    diagnosis = parsed;
   }
-  return raw as unknown as FlowPatch;
+  const operations: FlowPatchOperation[] = [];
+  for (const value of raw.operations) {
+    if (!isPlainRecord(value)) throw new Error('Invalid Flow operation');
+    const operation = parseOperation(value);
+    if (!operation) throw new Error(`Invalid Flow operation: ${String(value.op)}`);
+    operations.push(operation);
+  }
+  return diagnosis
+    ? { version: 1, kind: 'flow.patch', operations, diagnosis }
+    : { version: 1, kind: 'flow.patch', operations };
 }

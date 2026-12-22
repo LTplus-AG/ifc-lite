@@ -6,6 +6,7 @@ import { useMemo } from 'react';
 import { useViewerStore } from '@/store';
 import { toGlobalIdFromModels } from '@/store/globalId';
 import { useOverlayChannelGate } from '@/hooks/useOverlayChannelGate';
+import { gridLineHidden } from '@/lib/grids/grid-axis-owners';
 import { storeyGridAxes } from '@/lib/snap/sources/ifc-grid-store';
 import type { GridAxisSegment } from '@ifc-lite/create';
 
@@ -25,8 +26,8 @@ export function usePlanGridAxes(): readonly GridAxisSegment[] {
     const model = models.get(session.modelId);
     const view = useViewerStore.getState().mutationViews.get(session.modelId);
     if (!model?.ifcDataStore || !view || !model.visible) return [];
-    const hidden = (id: number) => hiddenEntities.has(toGlobalIdFromModels(models, session.modelId, id));
-    return storeyGridAxes(model.ifcDataStore, view, session.storeyId)
-      .filter((axis) => !hidden(axis.gridId) && !hidden(axis.axisId));
+    const hidden = gridLineHidden(model.ifcDataStore, view,
+      (id) => hiddenEntities.has(toGlobalIdFromModels(models, session.modelId, id)));
+    return storeyGridAxes(model.ifcDataStore, view, session.storeyId).filter((axis) => !hidden(axis.axisId));
   }, [session?.modelId, session?.storeyId, models, mutationVersion, hiddenEntities, grid]);
 }

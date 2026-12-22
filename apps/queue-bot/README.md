@@ -386,7 +386,9 @@ Workflow approvals read only the window and pick the latest unedited, unmarked `
 - the earliest check suite on that commit, which GitHub creates and the author cannot backdate (commit dates can be backdated, so they are not used);
 - the time the reader first saw the PR at that head (`CommandCursor.heads`, kept in DO storage). A suite dates the commit, not the moment it became the PR's head: a commit pushed elsewhere first, or a force-push back to an older head, carries old suites, and an approval of the head in between would otherwise bind to it.
 
-When there is no check suite yet, or the reader has not seen the head before, the head is unknown for older comments: `prHeadSha` is null and the approval does not count. The maintainer comments again.
+A maintainer may approve a same-repository workflow PR before the queue first sees it. For that first read only, the latest [repository activity](https://docs.github.com/en/rest/repos/repos#list-repository-activities) for the exact branch can establish when it reached the current SHA. The push or branch creation must strictly precede the winning approval comment. The check suite is still required. This only binds that comment and leaves the first-seen time for other commands unchanged.
+
+If the evidence is missing or ambiguous (including a push in the same second), the approval does not count. The maintainer comments again.
 
 ### Crash safety
 

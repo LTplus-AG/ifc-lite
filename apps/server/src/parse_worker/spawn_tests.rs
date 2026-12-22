@@ -449,10 +449,6 @@ async fn a_client_paused_at_complete_does_not_hold_up_the_data_model() {
     use crate::services::process_streaming;
     use crate::types::StreamEvent;
     use futures::StreamExt as _;
-    let state = crate::parity_tests::test_state("complete-then-model").await;
-    let dir = std::env::temp_dir().join(format!("ifc-lite-complete-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let frames = dir.join("frames");
     let complete = StreamEvent::Complete {
         stats: Default::default(),
         metadata: Default::default(),
@@ -461,41 +457,52 @@ async fn a_client_paused_at_complete_does_not_hold_up_the_data_model() {
         building_transform: None,
         symbolic_data: Default::default(),
     };
-    let mut bytes = Vec::new();
-    write_frame(&mut bytes, Tag::Event, &to_cbor(&complete).unwrap()).unwrap();
-    // Larger than a pipe: it is read only if the server reads on.
-    write_frame(&mut bytes, Tag::DataModel, &vec![0u8; 2 << 20]).unwrap();
-    std::fs::write(&frames, &bytes).unwrap();
-    let worker = stand_in(
-        "complete",
-        &format!(
-            "cat '{}'; exec sleep 30",
-            frames.display()
-        ),
-    );
-    let fill = crate::routes::parse::DataModelFill::begin(&state, "complete", Default::default());
-    let mut stream = process_streaming(
-        &Mode::Process(worker),
-        stream_job(JobKind::StreamWithDataModel),
-        Bytes::from_static(b"x"),
-        0,
-        None,
-        None,
-        Some(fill),
-    );
-    let first = stream.next().await.expect("Complete");
-    assert!(matches!(first, StreamEvent::Complete { .. }), "{first:?}");
-    // The client holds `Complete` and reads no further.
-    let key = crate::routes::parse::cache_keys::data_model_cache_key("complete", Default::default());
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
-    while state.cache.lookup(&key).await.unwrap().is_none() {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "the data model is stuck behind a client paused at Complete"
+    let error = StreamEvent::Error { message: "symbolic extraction failed".into(), code: None };
+    for (name, ending) in [("complete", complete), ("symbolic-error", error)] {
+        let state = crate::parity_tests::test_state(name).await;
+        let frames = std::env::temp_dir().join(format!("ifc-lite-{name}-{}", std::process::id()));
+        let mut bytes = Vec::new();
+        write_frame(&mut bytes, Tag::Event, &to_cbor(&ending).unwrap()).unwrap();
+        // Larger than a pipe: it is read only if the server reads on.
+        write_frame(&mut bytes, Tag::DataModel, &vec![0u8; 2 << 20]).unwrap();
+        std::fs::write(&frames, &bytes).unwrap();
+        let worker = stand_in(
+            name,
+            &format!(
+                "cat '{}'; exec sleep 30",
+                frames.display()
+            ),
         );
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        let fill = crate::routes::parse::DataModelFill::begin(&state, name, Default::default());
+        let mut stream = process_streaming(
+            &Mode::Process(worker.clone()),
+            stream_job(JobKind::StreamWithDataModel),
+            Bytes::from_static(b"x"),
+            0,
+            None,
+            None,
+            Some(fill),
+        );
+        let first = stream.next().await.expect("terminal event");
+        assert_eq!(std::mem::discriminant(&first), std::mem::discriminant(&ending));
+        // The client holds the terminal event and reads no further.
+        let key = crate::routes::parse::cache_keys::data_model_cache_key(name, Default::default());
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while state.cache.lookup(&key).await.unwrap().is_none() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the data model is stuck behind a client paused at the terminal event"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let eof = tokio::time::timeout(Duration::from_secs(2), stream.next())
+            .await
+            .unwrap_or_else(|_| panic!("client stream stayed open after {name}"));
+        assert!(eof.is_none(), "unexpected event after {name}: {eof:?}");
+        drop(stream);
+        std::fs::remove_file(frames).unwrap();
+        std::fs::remove_file(worker).unwrap();
     }
-    drop(stream);
 }
 
 /// #13710 review: the silence bound times the worker, not the client. A
@@ -616,4 +623,455 @@ fn a_budget_turns_on_the_eager_purge_in_server_and_worker() {
     };
     assert_eq!(worker(1 << 30), Some("0".into()), "a limited worker's purge delay");
     assert_eq!(worker(0), None, "an unlimited worker keeps mimalloc's default");
+}
+
+/// #13710: a broken worker must not populate the cache after a failed batch.
+#[cfg(unix)]
+#[tokio::test]
+async fn unreadable_batch_aborts_the_pending_model_and_releases_admission() {
+    use crate::parity_tests::released;
+    use crate::services::process_streaming;
+    use crate::types::StreamEvent;
+    use futures::StreamExt as _;
+
+    let state = crate::parity_tests::test_state("bad-batch").await;
+    let guard = Arc::new(state.admission.acquire(0).await.unwrap());
+    let weak = Arc::downgrade(&guard);
+    let fill = crate::routes::parse::DataModelFill::begin(&state, "bad-batch", Default::default());
+    let key = crate::routes::parse::cache_keys::data_model_cache_key("bad-batch", Default::default());
+    assert!(state.data_model_in_flight.contains(&key));
+    let mut bytes = Vec::new();
+    write_frame(&mut bytes, Tag::Batch, b"bad").unwrap();
+    write_frame(&mut bytes, Tag::DataModel, &vec![0u8; 2 << 20]).unwrap();
+    let frames = std::env::temp_dir().join(format!("ifc-bad-batch-{}", std::process::id()));
+    std::fs::write(&frames, bytes).unwrap();
+    let worker = stand_in("bad-batch", &format!("cat '{}'; exec sleep 30", frames.display()));
+    let mut stream = process_streaming(
+        &Mode::Process(worker.clone()),
+        stream_job(JobKind::StreamWithDataModel),
+        Bytes::from_static(b"x"),
+        0,
+        None,
+        Some(guard),
+        Some(fill),
+    );
+    let result = tokio::time::timeout(Duration::from_secs(10), async {
+        (stream.next().await, stream.next().await)
+    }).await;
+    drop(stream);
+    std::fs::remove_file(frames).unwrap();
+    std::fs::remove_file(worker).unwrap();
+    let (first, next) = result.expect("client waited for the worker after an error");
+    assert!(matches!(first, Some(StreamEvent::Error { message, .. }) if message.contains("unreadable batch")));
+    assert!(next.is_none(), "unexpected event after error: {next:?}");
+    assert!(released(&weak, Duration::from_secs(5)).await);
+    assert!(!state.data_model_in_flight.contains(&key));
+    assert!(state.cache.lookup(&key).await.unwrap().is_none());
+}
+
+struct CreditProbeSource {
+    frames: std::collections::VecDeque<Frame>,
+    credit: Arc<tokio::sync::Semaphore>,
+    delivered: Arc<std::sync::atomic::AtomicUsize>,
+    permits_at_close_input: Arc<std::sync::atomic::AtomicUsize>,
+    permits_at_drop: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl CreditProbeSource {
+    fn new(
+        frames: Vec<Frame>,
+    ) -> (
+        Self,
+        Arc<tokio::sync::Semaphore>,
+        Arc<std::sync::atomic::AtomicUsize>,
+        Arc<std::sync::atomic::AtomicUsize>,
+        Arc<std::sync::atomic::AtomicUsize>,
+    ) {
+        let credit = Arc::new(tokio::sync::Semaphore::new(1));
+        let delivered = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let permits_at_close_input = Arc::new(std::sync::atomic::AtomicUsize::new(usize::MAX));
+        let permits_at_drop = Arc::new(std::sync::atomic::AtomicUsize::new(usize::MAX));
+        let source = Self {
+            frames: frames.into(),
+            credit: Arc::clone(&credit),
+            delivered: Arc::clone(&delivered),
+            permits_at_close_input: Arc::clone(&permits_at_close_input),
+            permits_at_drop: Arc::clone(&permits_at_drop),
+        };
+        (source, credit, delivered, permits_at_close_input, permits_at_drop)
+    }
+}
+
+impl Drop for CreditProbeSource {
+    fn drop(&mut self) {
+        self.permits_at_drop
+            .store(self.credit.available_permits(), Ordering::SeqCst);
+    }
+}
+
+impl crate::services::streaming_pump::FrameSource for CreditProbeSource {
+    async fn next_frame(&mut self) -> Result<Option<(Frame, FrameCredit)>, ApiError> {
+        let Some(frame) = self.frames.pop_front() else {
+            return Ok(None);
+        };
+        let permit = Arc::clone(&self.credit).acquire_owned().await.unwrap();
+        self.delivered.fetch_add(1, Ordering::SeqCst);
+        Ok(Some((frame, FrameCredit::from_permit(permit))))
+    }
+
+    fn close_input(&mut self) {
+        self.permits_at_close_input
+            .store(self.credit.available_permits(), Ordering::SeqCst);
+    }
+
+    async fn stop(&mut self) -> Option<ApiError> { None }
+    async fn finish(&mut self) -> Result<(), ApiError> { Ok(()) }
+}
+
+struct DuplexPipeSource {
+    frames: crate::parse_worker::pipe::Frames,
+    delivered: Arc<AtomicBool>,
+}
+
+impl crate::services::streaming_pump::FrameSource for DuplexPipeSource {
+    async fn next_frame(&mut self) -> Result<Option<(Frame, FrameCredit)>, ApiError> {
+        let next = self.frames.recv().await.transpose()?;
+        if next.is_some() {
+            self.delivered.store(true, Ordering::SeqCst);
+        }
+        Ok(next)
+    }
+
+    fn close_input(&mut self) {}
+    async fn stop(&mut self) -> Option<ApiError> { None }
+    async fn finish(&mut self) -> Result<(), ApiError> { Ok(()) }
+}
+
+fn event_frame(event: &crate::types::StreamEvent) -> Frame {
+    let payload = crate::parse_worker::protocol::to_cbor(event).unwrap();
+    Frame { tag: Tag::Event, payload: payload.into() }
+}
+
+fn sample_complete() -> crate::types::StreamEvent {
+    crate::types::StreamEvent::Complete {
+        stats: Default::default(),
+        metadata: Default::default(),
+        mesh_coordinate_space: None,
+        site_transform: None,
+        building_transform: None,
+        symbolic_data: Default::default(),
+    }
+}
+
+/// Aborting `pump_frames` while suspended at `tx.reserve().await` must drop
+/// the worker before releasing the unsent frame credit, for both non-terminal
+/// and terminal events with a pending data model, without letting `read_frames`
+/// consume a trailing byte.
+#[tokio::test]
+async fn abort_at_reserve_closes_worker_before_releasing_credit() {
+    use crate::services::streaming_pump::pump_frames;
+    use crate::types::StreamEvent;
+    use tokio::io::AsyncWriteExt as _;
+
+    let progress = StreamEvent::Progress {
+        processed: 1,
+        total: 2,
+        current_type: "IfcWall".into(),
+    };
+    let symbolic_error = StreamEvent::Error {
+        message: "symbolic extraction failed".into(),
+        code: None,
+    };
+    let cases = [
+        ("non-terminal-no-model", progress.clone(), false),
+        ("non-terminal-with-model", progress, true),
+        ("complete-with-model", sample_complete(), true),
+        ("symbolic-error-with-model", symbolic_error.clone(), true),
+    ];
+
+    for (name, event, with_model) in cases {
+        let state = crate::parity_tests::test_state(name).await;
+        let key = crate::routes::parse::cache_keys::data_model_cache_key(name, Default::default());
+        let fill = with_model
+            .then(|| crate::routes::parse::DataModelFill::begin(&state, name, Default::default()));
+        let (source, sem, delivered, _, permits_at_drop) =
+            CreditProbeSource::new(vec![event_frame(&event)]);
+        let (tx, _rx) = mpsc::channel(1);
+        tx.try_send((StreamEvent::Start { total_estimate: 0 }, FrameCredit::default()))
+            .unwrap();
+
+        let mut pump = Box::pin(pump_frames(source, tx, fill));
+        assert!(
+            futures::poll!(pump.as_mut()).is_pending(),
+            "{name}: pump did not suspend at tx.reserve"
+        );
+        assert_eq!(delivered.load(Ordering::SeqCst), 1, "{name}: frame not read");
+        assert_eq!(
+            sem.available_permits(),
+            0,
+            "{name}: credit released while still suspended at tx.reserve"
+        );
+
+        drop(pump);
+        assert_eq!(
+            permits_at_drop.load(Ordering::SeqCst),
+            0,
+            "{name}: worker dropped after credit was released"
+        );
+        assert_eq!(sem.available_permits(), 1, "{name}: credit leaked on abort");
+        assert!(!state.data_model_in_flight.contains(&key));
+    }
+
+    // End-to-end duplex(1) witness: `read_frames` must neither consume the
+    // trailing byte while parked at `tx.reserve()` nor after `pump` is aborted.
+    for (name, ending) in [
+        ("duplex-complete", sample_complete()),
+        ("duplex-symbolic-error", symbolic_error),
+    ] {
+        let state = crate::parity_tests::test_state(name).await;
+        let fill = crate::routes::parse::DataModelFill::begin(&state, name, Default::default());
+        let (mut writer, reader) = tokio::io::duplex(1);
+        let (frames, fed) = crate::parse_worker::pipe::read_frames(
+            reader,
+            4096,
+            4096,
+            Some(Duration::from_secs(5)),
+        );
+        drop(fed);
+
+        let mut encoded = Vec::new();
+        write_frame(
+            &mut encoded,
+            Tag::Event,
+            &crate::parse_worker::protocol::to_cbor(&ending).unwrap(),
+        )
+        .unwrap();
+        writer.write_all(&encoded).await.unwrap();
+        writer.write_all(&encoded[..1]).await.unwrap();
+
+        let delivered = Arc::new(AtomicBool::new(false));
+        let source = DuplexPipeSource { frames, delivered: Arc::clone(&delivered) };
+        let (tx, _rx) = mpsc::channel(1);
+        tx.try_send((StreamEvent::Start { total_estimate: 0 }, FrameCredit::default()))
+            .unwrap();
+
+        let mut pump = Box::pin(pump_frames(source, tx, Some(fill)));
+        while !delivered.load(Ordering::SeqCst) {
+            assert!(futures::poll!(pump.as_mut()).is_pending());
+            tokio::task::yield_now().await;
+        }
+        tokio::task::yield_now().await;
+
+        let trailing = writer.write_all(&encoded[1..2]);
+        tokio::pin!(trailing);
+        assert!(
+            futures::poll!(&mut trailing).is_pending(),
+            "{name}: reader consumed trailing byte before tx.reserve resolved"
+        );
+        drop(pump);
+        let err = tokio::time::timeout(Duration::from_secs(2), trailing)
+            .await
+            .expect("reader did not close after pump abort")
+            .unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::BrokenPipe);
+    }
+}
+
+/// Dropping the client receiver while `pump_frames` is suspended at
+/// `tx.reserve().await` must close worker input (or drop the worker when no
+/// data model is owed) before releasing credit, while preserving data-model
+/// delivery when owed.
+#[tokio::test]
+async fn receiver_drop_at_reserve_closes_input_before_releasing_credit() {
+    use crate::services::streaming_pump::pump_frames;
+    use crate::types::StreamEvent;
+
+    let progress = StreamEvent::Progress {
+        processed: 1,
+        total: 2,
+        current_type: "IfcWall".into(),
+    };
+    let symbolic_error = StreamEvent::Error {
+        message: "symbolic extraction failed".into(),
+        code: None,
+    };
+
+    // Without a pending data model, receiver drop drops worker before credit.
+    {
+        let (source, sem, delivered, _, permits_at_drop) =
+            CreditProbeSource::new(vec![event_frame(&progress)]);
+        let (tx, rx) = mpsc::channel(1);
+        tx.try_send((StreamEvent::Start { total_estimate: 0 }, FrameCredit::default()))
+            .unwrap();
+        let pump = pump_frames(source, tx, None);
+        tokio::pin!(pump);
+        assert!(futures::poll!(&mut pump).is_pending());
+        assert_eq!(delivered.load(Ordering::SeqCst), 1);
+        assert_eq!(sem.available_permits(), 0);
+        drop(rx);
+        tokio::time::timeout(Duration::from_secs(2), pump)
+            .await
+            .expect("pump did not finish on receiver drop");
+        assert_eq!(
+            permits_at_drop.load(Ordering::SeqCst),
+            0,
+            "worker dropped after credit on receiver drop"
+        );
+        assert_eq!(sem.available_permits(), 1);
+    }
+
+    // With a pending data model, receiver drop closes input before releasing
+    // credit, then continues to cache the DataModel frame and drops worker
+    // before releasing the final credit.
+    for (name, event) in [
+        ("rx-drop-progress", progress),
+        ("rx-drop-complete", sample_complete()),
+        ("rx-drop-symbolic-error", symbolic_error),
+    ] {
+        let state = crate::parity_tests::test_state(name).await;
+        let key = crate::routes::parse::cache_keys::data_model_cache_key(name, Default::default());
+        let fill = crate::routes::parse::DataModelFill::begin(&state, name, Default::default());
+        let model_frame = Frame { tag: Tag::DataModel, payload: Bytes::from_static(b"parquet") };
+        let (source, sem, delivered, permits_at_close_input, permits_at_drop) =
+            CreditProbeSource::new(vec![event_frame(&event), model_frame]);
+        let (tx, rx) = mpsc::channel(1);
+        tx.try_send((StreamEvent::Start { total_estimate: 0 }, FrameCredit::default()))
+            .unwrap();
+        let pump = pump_frames(source, tx, Some(fill));
+        tokio::pin!(pump);
+        assert!(futures::poll!(&mut pump).is_pending());
+        assert_eq!(delivered.load(Ordering::SeqCst), 1);
+        assert_eq!(sem.available_permits(), 0);
+
+        drop(rx);
+        tokio::time::timeout(Duration::from_secs(2), pump)
+            .await
+            .expect("pump did not finish after receiver drop");
+        assert_eq!(
+            permits_at_close_input.load(Ordering::SeqCst),
+            0,
+            "{name}: credit released before worker.close_input()"
+        );
+        assert_eq!(
+            permits_at_drop.load(Ordering::SeqCst),
+            0,
+            "{name}: worker dropped after final credit was released"
+        );
+        assert_eq!(sem.available_permits(), 1, "{name}: credit leaked");
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while state.cache.lookup(&key).await.unwrap().is_none() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "{name}: data model was not cached after receiver drop at reserve"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+}
+
+/// Terminal exits without a data model and post-model idle exits must drop the
+/// worker before releasing credit; terminal delivery with a pending model must
+/// release credit only after `tx.reserve()` completes and still cache the model.
+#[tokio::test]
+async fn terminal_and_idle_exit_drop_worker_before_credit() {
+    use crate::services::streaming_pump::pump_frames;
+    use crate::types::StreamEvent;
+
+    let symbolic_error = StreamEvent::Error {
+        message: "symbolic extraction failed".into(),
+        code: None,
+    };
+
+    // `terminal && data_model.is_none()` (including corrupt batch clearing fill).
+    for (name, frame, with_model) in [
+        ("term-complete", event_frame(&sample_complete()), false),
+        ("term-symbolic-error", event_frame(&symbolic_error), false),
+        (
+            "term-corrupt-batch",
+            Frame { tag: Tag::Batch, payload: Bytes::from_static(b"bad") },
+            true,
+        ),
+    ] {
+        let state = crate::parity_tests::test_state(name).await;
+        let key = crate::routes::parse::cache_keys::data_model_cache_key(name, Default::default());
+        let fill = with_model
+            .then(|| crate::routes::parse::DataModelFill::begin(&state, name, Default::default()));
+        let (source, sem, _, _, permits_at_drop) = CreditProbeSource::new(vec![frame]);
+        let (tx, mut rx) = mpsc::channel(1);
+        tokio::time::timeout(Duration::from_secs(2), pump_frames(source, tx, fill))
+            .await
+            .expect("terminal pump timed out");
+        assert_eq!(
+            permits_at_drop.load(Ordering::SeqCst),
+            0,
+            "{name}: worker dropped after credit on terminal exit"
+        );
+        assert_eq!(sem.available_permits(), 1);
+        assert!(rx.recv().await.is_some());
+        assert!(rx.recv().await.is_none());
+        assert!(!state.data_model_in_flight.contains(&key));
+    }
+
+    // `Ok(slot) if terminal` with pending model: credit stays held at reserve,
+    // releases once delivered, closes client stream, caches DataModel, and drops
+    // worker before releasing DataModel's credit on idle exit.
+    for (name, ending) in [
+        ("deliver-complete", sample_complete()),
+        ("deliver-symbolic-error", symbolic_error),
+    ] {
+        let state = crate::parity_tests::test_state(name).await;
+        let key = crate::routes::parse::cache_keys::data_model_cache_key(name, Default::default());
+        let fill = crate::routes::parse::DataModelFill::begin(&state, name, Default::default());
+        let model_frame = Frame { tag: Tag::DataModel, payload: Bytes::from_static(b"parquet") };
+        let (source, sem, delivered, _, permits_at_drop) =
+            CreditProbeSource::new(vec![event_frame(&ending), model_frame]);
+        let (tx, mut rx) = mpsc::channel(1);
+        tx.try_send((StreamEvent::Start { total_estimate: 0 }, FrameCredit::default()))
+            .unwrap();
+
+        let task = tokio::spawn(pump_frames(source, tx, Some(fill)));
+        while delivered.load(Ordering::SeqCst) == 0 {
+            tokio::task::yield_now().await;
+        }
+        tokio::task::yield_now().await;
+        assert_eq!(
+            sem.available_permits(),
+            0,
+            "{name}: credit released before tx.reserve() succeeded"
+        );
+
+        let (start, _) = rx.recv().await.expect("prefilled start");
+        assert!(matches!(start, StreamEvent::Start { .. }));
+        let (got, _held_credit) = tokio::time::timeout(Duration::from_secs(2), rx.recv())
+            .await
+            .expect("terminal event timed out")
+            .expect("missing terminal event");
+        assert_eq!(std::mem::discriminant(&got), std::mem::discriminant(&ending));
+        // Hold `_held_credit` while checking client EOF and DataModel delivery!
+        let eof = tokio::time::timeout(Duration::from_secs(2), rx.recv())
+            .await
+            .expect("client channel stayed open after terminal event");
+        assert!(eof.is_none(), "{name}: unexpected trailing event");
+        tokio::time::timeout(Duration::from_secs(2), task)
+            .await
+            .expect("pump did not finish after DataModel")
+            .unwrap();
+        assert_eq!(
+            permits_at_drop.load(Ordering::SeqCst),
+            0,
+            "{name}: worker dropped after DataModel credit on idle exit"
+        );
+        assert_eq!(sem.available_permits(), 1);
+        drop(_held_credit);
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while state.cache.lookup(&key).await.unwrap().is_none() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "{name}: data model was not cached"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
 }

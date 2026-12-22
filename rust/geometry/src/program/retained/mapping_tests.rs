@@ -157,7 +157,7 @@ fn h2a2_styled_direct_items_keep_geometry_identity_without_mapped_wrappers() {
     let plan = program.finish().unwrap();
     let binding = &plan.values[0].presentation()[0];
     assert_eq!((binding.geometry_id,binding.style_source_id,binding.representation_map), (13,13,None));
-    assert!(binding.template && !binding.placeholder && binding.texture_pending.is_none());
+    assert!(binding.template && !binding.placeholder && !binding.texture_pending);
 }
 #[test]
 fn h2a2_logical_template_reuse_does_not_consume_the_exact_template_claim() {

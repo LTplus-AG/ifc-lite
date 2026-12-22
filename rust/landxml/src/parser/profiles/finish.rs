@@ -15,12 +15,12 @@ use super::super::{Code, PairListTarget, TinHandler, ProfileCurveCapture};
 use super::values::{station_elevation, station_elevation_count, station_elevations};
 
 impl TinHandler<'_> {
-    pub(super) fn finish_profile_point(
+    pub(in super::super) fn finish_profile_point(
         &mut self,
         text: &str,
         curve: Option<ProfileCurveCapture>,
     ) -> Result<()> {
-        self.reserve_profile_points(1)?;
+        self.profile_points_seen.reserve(1)?;
         let (station, elevation) = station_elevation(text, "profile point")?;
         let has_curve = curve.is_some();
         if has_curve {
@@ -63,11 +63,13 @@ impl TinHandler<'_> {
         Ok(())
     }
 
-    pub(super) fn finish_pair_list(&mut self, text: &str, target: PairListTarget) -> Result<()> {
+    pub(in super::super) fn finish_pair_list(&mut self, text: &str, target: PairListTarget) -> Result<()> {
         let pair_count = station_elevation_count(text, "PntList2D")?;
         match target {
-            PairListTarget::GradeLine => self.reserve_profile_points(pair_count)?,
-            PairListTarget::CrossSectionSegment => self.reserve_cross_section_points(pair_count)?,
+            PairListTarget::GradeLine => self.profile_points_seen.reserve(pair_count)?,
+            PairListTarget::CrossSectionSegment => {
+                self.cross_section_points_seen.reserve(pair_count)?
+            }
         }
         let pairs = station_elevations(text, "PntList2D")?;
         match target {
@@ -140,13 +142,22 @@ impl TinHandler<'_> {
         Ok(())
     }
 
-    pub(super) fn finish_cross_section_point(
+    pub(in super::super) fn finish_cross_section_point(
         &mut self,
         text: &str,
         capture: CrossSectionPointCapture,
     ) -> Result<()> {
-        let has_coordinates = !text.trim().is_empty();
-        if !has_coordinates && capture.pnt_ref.is_none() {
+        // Coordinates are split on XML (ASCII) whitespace, so only that can
+        // make the text empty: a lone `&#xA0;` is content that is not a
+        // number, not an absent coordinate pair (#14048).
+        let has_coordinates = text.split_ascii_whitespace().next().is_some();
+        // A blank `pntRef=""` names no point, so it cannot stand in for
+        // coordinates any more than an absent one (#14048).
+        let has_point_reference = capture
+            .pnt_ref
+            .as_deref()
+            .is_some_and(|reference| !reference.trim().is_empty());
+        if !has_coordinates && !has_point_reference {
             return Err(error(
                 Code::InvalidSemantic,
                 "CrossSectPnt requires coordinates or pntRef",

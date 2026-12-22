@@ -31,6 +31,7 @@ import {
 } from '@ifc-lite/ids';
 import { scopedIdsAccessor } from '@/lib/ids/scoped-accessor';
 import { createDataAccessor } from '@ifc-lite/ids/bridge';
+import { postWorkerMessage } from './workerScope.js';
 
 import {
   overlayResolverFromSnapshot,
@@ -85,7 +86,7 @@ export type IdsWorkerResponse =
   | { type: 'error'; id: number; message: string };
 
 const post = (msg: IdsWorkerResponse) => {
-  (self as unknown as Worker).postMessage(msg);
+  postWorkerMessage(msg);
 };
 
 self.onmessage = async (event: MessageEvent<IdsWorkerRequest>) => {

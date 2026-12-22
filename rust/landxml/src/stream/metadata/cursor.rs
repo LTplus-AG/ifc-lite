@@ -87,16 +87,21 @@ impl MetadataCursor {
         let LandXmlMetadataStreamEvent::Record(record) = event else {
             return Ok(Some(event));
         };
-        let value = record.serialize_value().map_err(|value| {
+        let serialization_failed = |value: serde_json::Error| {
             crate::xml::error(
                 crate::LandXmlDiagnosticCode::InvalidSemantic,
                 format!("stream metadata serialization failed: {value}"),
             )
-        })?;
-        if value.len() + 1024 < MAX_LANDXML_STREAM_EVENT_BYTES {
+        };
+        // Count first: almost every record fits one event, and only a record
+        // that must be fragmented needs its JSON kept.
+        let value_len = record
+            .serialized_value_len()
+            .map_err(serialization_failed)?;
+        if value_len + 1024 < MAX_LANDXML_STREAM_EVENT_BYTES {
             return Ok(Some(LandXmlMetadataStreamEvent::Record(record)));
         }
-        if value.len() > MAX_LANDXML_STREAM_METADATA_RECORD_BYTES {
+        if value_len > MAX_LANDXML_STREAM_METADATA_RECORD_BYTES {
             return Err(crate::xml::error(
                 crate::LandXmlDiagnosticCode::LimitExceeded,
                 "metadata record exceeds bounded fragmentation limit",
@@ -104,7 +109,7 @@ impl MetadataCursor {
         }
         self.pending_record = Some(PendingRecordFragments {
             record: record.wire_name().to_owned(),
-            payload: value,
+            payload: record.serialize_value().map_err(serialization_failed)?,
             offset: 0,
             sequence: 0,
         });
@@ -129,7 +134,7 @@ impl MetadataCursor {
                     .take_plan()
                     .expect("completed plan cursor owns its document");
                 self.plan_derived = None;
-                self.plan = Some(PlanStreamParts::without_header(plan));
+                self.plan = Some(PlanStreamParts::records(plan));
                 continue;
             }
             if let Some(parts) = self.plan.as_mut() {
@@ -147,7 +152,7 @@ impl MetadataCursor {
                     .take_document()
                     .expect("completed alignment cursor owns its document");
                 self.alignment_derived = None;
-                self.alignment = Some(AlignmentStreamParts::without_header(alignment));
+                self.alignment = Some(AlignmentStreamParts::records(alignment));
                 continue;
             }
             if let Some(parts) = self.alignment.as_mut() {

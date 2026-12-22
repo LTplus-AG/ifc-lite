@@ -79,6 +79,8 @@ impl MappingControl<'_> {
                     decoder,
                     map,
                     Some(router.rtc_offset()),
+                    // A mapped source's item, as `select_plain` meshes it.
+                    true,
                 )));
             }
             Action::Enter(item) | Action::EnterStyled(item) => {

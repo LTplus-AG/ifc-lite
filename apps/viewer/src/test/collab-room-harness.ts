@@ -10,9 +10,8 @@
  * document, a real `MemoryBlobStore`, the real IFCX importer
  * (`parseIfcxViewerModel`) and the real model/data slices, so a test's
  * assertions are about what a joiner's store ends up holding — not about
- * which functions were called. Shared by the synthetic two-copy test
- * (`room-reconstruct.test.ts`) and the real-fixture one
- * (`room-two-copies.ac20.test.ts`).
+ * which functions were called. Used by `room-reconstruct.test.ts` and the
+ * multi-model room suites.
  */
 
 import assert from 'node:assert/strict';

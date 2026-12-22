@@ -16,6 +16,7 @@
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import type { ColumnDefinition } from '@ifc-lite/lists';
 import type { SelectModifiers } from '@/hooks/useEntityListMultiSelect';
+import { PlainButton } from '@/components/ui/plain-button';
 import { useTranslation } from '@/i18n/useTranslation';
 import { cn } from '@/lib/utils';
 import type { VisibilityChannel } from '@/lib/visibility/ownership';
@@ -53,21 +54,19 @@ export function ListGroupHeaderRow({
   const indent = 2 + item.level * LEVEL_INDENT_PX;
   return (
     <div className="group absolute left-0 top-0 flex w-full" style={{ transform }}>
-      <button
-        type="button"
+      <PlainButton
         aria-expanded={expanded}
         aria-label={t(expanded ? 'lists.resultsTable.collapseGroupAriaLabel' : 'lists.resultsTable.expandGroupAriaLabel', { name: item.label })}
-        className="absolute top-1/2 z-[1] -translate-y-1/2 rounded-sm p-[5px] text-muted-foreground hover:bg-foreground/10 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+        className="absolute top-1/2 z-1 flex size-6 -translate-y-1/2 items-center justify-center rounded-sm text-muted-foreground hover:bg-foreground/10"
         style={{ left: indent }}
         onClick={() => onToggleExpand(item.key)}
       >
         {expanded ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
-      </button>
-      <button
-        type="button"
+      </PlainButton>
+      <PlainButton row
         aria-pressed={selected}
         className={cn(
-          'flex w-full cursor-pointer select-none border-b border-border/40 bg-muted/50 text-left hover:bg-muted/70',
+          'flex cursor-pointer select-none transition-none border-b border-border/40 bg-muted/50 hover:bg-muted/70',
           selected && 'bg-primary/15 hover:bg-primary/20',
         )}
         // Keyboard activation keeps its modifiers (a synthesized click may not).
@@ -93,7 +92,7 @@ export function ListGroupHeaderRow({
             )}
           </span>
         ))}
-      </button>
+      </PlainButton>
       <ListRowVisibilityActions name={item.label} active={visibility} onAction={onVisibilityAction} firstColumnWidth={columnWidths[0] ?? 0} />
     </div>
   );

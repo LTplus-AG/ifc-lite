@@ -12,6 +12,9 @@
 import { useState, type ReactNode } from 'react';
 import type { IDSConstraint } from '@ifc-lite/ids';
 import type { ValueInput } from '@ifc-lite/ids-authoring';
+import { PlainButton } from '@/components/ui/plain-button';
+import { TEXT_LINK_CLASS } from '@/components/ui/text-link';
+import { cn } from '@/lib/utils';
 import { useTranslation } from '@/i18n';
 import { NamePicker, type PickerOption } from './NamePicker';
 import { ValueEditor } from './ValueEditor';
@@ -33,8 +36,8 @@ export function NameField({ label, constraint, options, required, labelAction, o
   const { t } = useTranslation();
   const literal = !constraint || constraint.type === 'simpleValue';
   const [advanced, setAdvanced] = useState(!literal);
-  const toggle = <button type="button" className="text-2xs text-primary hover:underline" aria-pressed={advanced}
-    onClick={() => setAdvanced((v) => !v)}>{advanced ? t('idsStudio.field.usePicker') : t('idsStudio.field.useRestriction')}</button>;
+  const toggle = <PlainButton className={cn(TEXT_LINK_CLASS, 'text-2xs')} aria-pressed={advanced}
+    onClick={() => setAdvanced((v) => !v)}>{advanced ? t('idsStudio.field.usePicker') : t('idsStudio.field.useRestriction')}</PlainButton>;
   if (advanced || !literal) {
     return <div className="space-y-0.5">
       {literal && <div className="flex justify-end">{toggle}</div>}
@@ -45,8 +48,8 @@ export function NameField({ label, constraint, options, required, labelAction, o
   return <div className="space-y-0.5">
     <NamePicker label={label} value={value} options={options} onPick={onPick} emptyText={t('idsStudio.picker.empty')}
       labelAction={<span className="flex items-center gap-2">{labelAction}{toggle}</span>} />
-    {!required && constraint && <button type="button" className="text-2xs text-muted-foreground hover:underline" onClick={() => onCommit(null)}>
+    {!required && constraint && <PlainButton className="text-2xs text-muted-foreground hover:underline" onClick={() => onCommit(null)}>
       {t('common.clear')}
-    </button>}
+    </PlainButton>}
   </div>;
 }

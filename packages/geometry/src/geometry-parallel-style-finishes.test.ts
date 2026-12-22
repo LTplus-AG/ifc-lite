@@ -124,7 +124,7 @@ function installWorkers(): void {
     });
     created.push(worker);
     return worker;
-  }) as unknown as typeof Worker;
+  });
 }
 
 async function runToCompletion(): Promise<StreamingGeometryEvent[]> {
@@ -142,6 +142,27 @@ async function runToCompletion(): Promise<StreamingGeometryEvent[]> {
 }
 
 describe('processParallel sharded pre-pass #5582 finishes', () => {
+  it('drains queued jobs after styles and before stream-end on both workers (#13378)', async () => {
+    installWorkers();
+    await runToCompletion();
+    const streams = created.filter(w => w.received.some(m => m.type === 'stream-start'));
+    expect(streams).toHaveLength(2);
+    for (const [i, worker] of streams.entries()) {
+      const messages = worker.received.filter(m =>
+        ['set-entity-index', 'stream-start', 'set-styles', 'stream-chunk', 'stream-end'].includes(String(m.type)));
+      expect(messages.map(m => m.type)).toEqual([
+        'set-entity-index', 'stream-start', 'set-styles', 'stream-chunk', 'stream-end',
+      ]);
+      expect(messages[3].jobsFlat).toEqual(new Uint32Array(jobFor(i + 1)));
+    }
+    const styles = streams.map(w => w.received.find(m => m.type === 'set-styles')!);
+    const [finishes0, finishes1] = styles.map(s => s.styleFinishes);
+    expect(finishes0).toBeInstanceOf(Float32Array);
+    expect(finishes1).toBeInstanceOf(Float32Array);
+    expect(finishes0).not.toBe(finishes1);
+    expect((finishes0 as Float32Array).buffer).not.toBe((finishes1 as Float32Array).buffer);
+  });
+
   it('merges slice finishes with the colour winner, finalizes with them, and broadcasts styleFinishes', async () => {
     installWorkers();
     const events = await runToCompletion();

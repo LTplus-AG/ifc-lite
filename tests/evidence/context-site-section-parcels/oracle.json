@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "2D site section computes exact linear interpolation along section plane for parcel markers.",
+  "key": "packages/drawing-2d/src/site-section.ts",
+  "mutation": "tests/evidence/context-site-section-parcels/behaviour.oracle.patch",
+  "test": "packages/drawing-2d/src/site-section.test.ts"
+}

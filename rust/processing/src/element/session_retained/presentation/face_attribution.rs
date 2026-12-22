@@ -2,10 +2,10 @@
 //! Source-surface incidence (#7955 M11-F, spec §3.3). A regularized Boolean
 //! result satisfies ∂(A∘B) ⊆ ∂A ∪ ∂B, so every output triangle lies on one
 //! operand source face. Pure f64 geometry: no kernel, SDK, repair or guessing;
-//! only curve foot points charge the product budget.
+//! only curve foot points and authored-row scans charge the product budget.
 use super::face_coincidence::coincident;
 use super::face_curve::Curve;
-use ifc_lite_geometry::resource::ProgramStop;
+use ifc_lite_geometry::resource::{self, ProgramStop};
 
 /// Preregistered in tests/fixtures/cli-retained/tolerances.d/m11-f.json.
 pub(crate) const INCIDENCE_PLANAR_M: f64 = 1e-6;
@@ -24,6 +24,9 @@ pub(crate) enum Support {
     Cylinder { center: [f64; 2], radius: f64, generator: [f64; 3], outward: f64 },
     /// Every point at `radius` from a curve: a swept-disk wall, outward away from it.
     Tube { curve: Curve, radius: f64 },
+    /// A face-set row with no Newell normal: every triangle dropped, or only zero-area
+    /// slivers are left. It has no plane, so nothing is incident to it (#14048).
+    NoPlane,
 }
 /// One profile boundary curve in the evaluation XY plane, in request (outer
 /// counter-clockwise, inner clockwise) order, so material is always on the left.
@@ -155,11 +158,22 @@ impl Segment {
             Self::Arc { center, radius, x, nz, start, sweep } => {
                 let [a, b, m] = [start, start + sweep, start + sweep / 2.].map(|t| Self::arc_point(center, radius, x, nz, t));
                 let side = |p: [f64; 2]| (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
-                let full = sweep.abs() >= std::f64::consts::TAU - 1e-12;
-                let inside = (q[0] - center[0]).hypot(q[1] - center[1]) < radius
-                    && (full || side(q) * side(m) > 0.);
-                let turn = if inside { std::f64::consts::TAU * (nz * sweep).signum() } else { 0. };
-                if full { turn } else { chord(a, b) + turn }
+                let direction = (nz * sweep).signum();
+                let in_circle = (q[0] - center[0]).hypot(q[1] - center[1]) < radius;
+                if sweep.abs() >= std::f64::consts::TAU - 1e-12 {
+                    return if in_circle { std::f64::consts::TAU * direction } else { 0. };
+                }
+                // One orientation of `q` against the chord decides both the chord angle and
+                // the side the arc bulges to. Rounded apart, they disagree near the chord
+                // and miscount by a full turn (#14048).
+                let orientation = side(q);
+                let along = (a[0] - q[0]) * (b[0] - q[0]) + (a[1] - q[1]) * (b[1] - q[1]);
+                if orientation == 0. {
+                    // On the chord line: half a turn between its ends, none beyond them.
+                    return if along < 0. { std::f64::consts::PI * direction } else { 0. };
+                }
+                let inside = in_circle && orientation * side(m) > 0.;
+                orientation.atan2(along) + if inside { std::f64::consts::TAU * direction } else { 0. }
             }
         }
     }
@@ -227,7 +241,7 @@ impl Support {
                 let r = Self::radial(*center, *generator, p);
                 Some((r[0].hypot(r[1]) - radius).abs())
             }
-            Self::Tube { .. } => None,
+            Self::Tube { .. } | Self::NoPlane => None,
         }
     }
     /// Distance from `p` and the outward unit normal at its foot, from one foot point.
@@ -243,6 +257,7 @@ impl Support {
                 let d = sub(p, curve.closest(p)?);
                 ((dot(d, d).sqrt() - radius).abs(), unit(d))
             }
+            Self::NoPlane => (f64::INFINITY, None),
         })
     }
 }
@@ -272,6 +287,10 @@ pub(crate) fn candidates(operands: &[Operand], part: &[V; 3], chord: f64) -> Res
         let centroid = std::array::from_fn(|i| (corners[0][i] + corners[1][i] + corners[2][i]) / 3.);
         for (f, face) in operand.faces.iter().enumerate() {
             if operand.incident(face, &corners, normal, chord)? {
+                // Holding a point scans every authored piece of a row (#14048).
+                if let Extent::Row { triangles, .. } = &face.extent {
+                    resource::charge(resource::Cost { work: triangles.len() as u64, ..Default::default() })?.retain();
+                }
                 matches.push(((o, f), operand.contains(face, centroid, operand.stretch * (chord + INCIDENCE_CURVED_EXTRA_M))));
             }
         }

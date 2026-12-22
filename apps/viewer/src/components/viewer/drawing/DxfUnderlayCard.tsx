@@ -12,6 +12,9 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from '@/components/ui/collapsible';
+import { RangeInput } from '@/components/ui/range-input';
+import { Checkbox } from '@/components/ui/checkbox';
+import { PlainButton } from '@/components/ui/plain-button';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
 import { resolveEffectiveGeoreferenced } from '@/hooks/dxfUnderlayMath';
@@ -179,14 +182,13 @@ export function UnderlayCard({
         <Label className="text-2xs text-muted-foreground w-12" title={t('drawingUnderlay.dxf.opacityHint')}>
           {t('drawingUnderlay.dxf.opacityLabel')}
         </Label>
-        <input
-          type="range"
+        <RangeInput
           min={0.1}
           max={1}
           step={0.05}
           value={state.opacity}
           onChange={(e) => setDxfUnderlayOpacity(state.id, Number.parseFloat(e.target.value))}
-          className="flex-1 h-1.5 accent-primary"
+          className="flex-1"
           title={t('drawingUnderlay.dxf.opacityHint')}
         />
         <span className="text-2xs text-muted-foreground w-8 text-right">{Math.round(state.opacity * 100)}%</span>
@@ -216,11 +218,9 @@ export function UnderlayCard({
             <span className="text-2xs text-muted-foreground">
               {t('drawingUnderlay.dxf.georefToggleLabel')}{isAuto ? t('drawingUnderlay.dxf.georefAutoSuffix') : ''}
             </span>
-            <input
-              type="checkbox"
+            <Checkbox
               checked={effectiveChecked}
-              onChange={(e) => setDxfUnderlayGeoreferenced(state.id, e.target.checked)}
-              className="accent-primary"
+              onCheckedChange={(checked) => setDxfUnderlayGeoreferenced(state.id, checked)}
             />
           </label>
         );
@@ -229,20 +229,20 @@ export function UnderlayCard({
       {/* DXF layers */}
       <Collapsible open={layersOpen} onOpenChange={setLayersOpen}>
         <CollapsibleTrigger asChild>
-          <button className="flex items-center gap-1 text-xs font-medium w-full px-1 py-0.5 hover:text-primary">
+          <PlainButton row className="flex items-center gap-1 text-xs font-medium px-1 py-0.5 hover:text-primary">
             {layersOpen ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
             {t('drawingUnderlay.dxf.layersSectionLabel')}
-          </button>
+          </PlainButton>
         </CollapsibleTrigger>
         <CollapsibleContent>
           <div className="space-y-0.5 pl-2 max-h-48 overflow-y-auto">
             {underlay.layers.map((layer) => {
               const layerVisible = state.layerVisibility[layer.name] ?? layer.visible;
               return (
-                <button
+                <PlainButton row
                   key={layer.name}
                   onClick={() => toggleDxfUnderlayLayer(state.id, layer.name)}
-                  className="flex items-center gap-1.5 w-full px-1 py-0.5 rounded hover:bg-muted text-left"
+                  className="flex items-center gap-1.5 px-1 py-0.5 rounded hover:bg-muted"
                   title={t(layerVisible ? 'drawingUnderlay.dxf.hideLayerTitle' : 'drawingUnderlay.dxf.showLayerTitle', { name: layer.name })}
                 >
                   {layerVisible ? (
@@ -260,7 +260,7 @@ export function UnderlayCard({
                   <span className="text-2xs text-muted-foreground ml-auto shrink-0">
                     {layer.paths.length + layer.fills.length + layer.texts.length}
                   </span>
-                </button>
+                </PlainButton>
               );
             })}
           </div>
@@ -269,10 +269,10 @@ export function UnderlayCard({
       {/* Placement */}
       <Collapsible open={placementOpen} onOpenChange={setPlacementOpen}>
         <CollapsibleTrigger asChild>
-          <button className="flex items-center gap-1 text-xs font-medium w-full px-1 py-0.5 hover:text-primary">
+          <PlainButton row className="flex items-center gap-1 text-xs font-medium px-1 py-0.5 hover:text-primary">
             {placementOpen ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
             {t('drawingUnderlay.dxf.placementSectionLabel')}
-          </button>
+          </PlainButton>
         </CollapsibleTrigger>
         <CollapsibleContent>
           <div className="grid grid-cols-2 gap-1.5 pl-2 pr-1 pt-1">

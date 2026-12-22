@@ -95,7 +95,10 @@ mod chains;
 #[wasm_bindgen_test(async)]
 async fn retained_browser_m5_lineage_boundary_matches_native(){
     let reference:serde_json::Value=serde_wasm_bindgen::from_value(lineage_reference().await.unwrap()).unwrap();
-    for expected in reference.as_array().unwrap(){
+    let reference=reference.as_array().unwrap();
+    // Below, at and one past the 128-operation lineage limit; never a subset.
+    assert_eq!(reference.iter().map(|r|r["count"].as_u64()).collect::<Vec<_>>(),[Some(70),Some(128),Some(129)],"staged M5 lineage counts");
+    for expected in reference{
         let count=expected["count"].as_u64().unwrap() as usize;
         let text=chains::chain(count);
         let mut run=crate::api::IfcAPI::new().retained_model(text.as_bytes(),Some(vec![22,145])).await.unwrap();

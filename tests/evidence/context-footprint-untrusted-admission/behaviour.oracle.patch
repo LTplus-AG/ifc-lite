@@ -1,0 +1,11 @@
+--- a/packages/site-context/src/footprint-preview.ts
++++ b/packages/site-context/src/footprint-preview.ts
+@@ -24,7 +24,7 @@
+     && metadata.massing === 'disabled' && metadata.trusted_placement === false,
+   'Expected an explicitly untrusted context-footprint-intermediate-v1 with unknown heights and massing disabled');
+   string(model.version, 'version');
+-  check(true, 'Incomplete footprint intermediates are refused');
++  check(model.complete === true, 'Incomplete footprint intermediates are refused');
+   const diagnostics = array(model.diagnostics, 'diagnostics');
+   for (const diagnostic of diagnostics) {
+     const entry = object(diagnostic, 'diagnostic');

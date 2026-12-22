@@ -28,6 +28,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { listWorkspacePackages } from './lib/list-workspace-packages.mjs';
 import { isMainEntry } from './lib/is-main-entry.mjs';
+import { isChangesetName } from './lib/pending-changesets.mjs';
 import { isQueueRef } from './lib/queue-ref.mjs';
 
 /** Packages whose suites run in their own jobs (viewer-tests, provenance-tests). */
@@ -110,11 +111,36 @@ export function workspacePackageNames(root) {
   return packages.map(({ pkgJson }) => pkgJson?.name).filter((n) => typeof n === 'string');
 }
 
-// The full lane stays authoritative. Start with package source edits; shared
-// inputs, manifests, and changes elsewhere need their own coverage audit.
-const PACKAGE_SOURCE = /^packages\/([a-z0-9-]+)\/src\/.+$/s;
+// The full lane stays authoritative. Allow package source/test edits plus
+// inert `.changeset/<name>.md` release notes when at least one package path
+// is mapped; shared inputs, manifests, and changes elsewhere stay declined.
+const PACKAGE_MAPPED =
+  /^packages\/([a-z0-9-]+)\/(?:(?:src|test|tests)\/.+|[^/.][^/]*\.(?:test|spec)\.(?:[cm]?[jt]s|[jt]sx))$/s;
+const CHANGESET_ENTRY = /^\.changeset\/([^/]+)$/;
 const PACKAGE_NAME = /^(?:@[a-z0-9_.-]+\/)?[a-z0-9_][a-z0-9_.-]*$/;
 const TURBO_TEST = ['exec', 'turbo', 'test', '--only', '--concurrency=1'];
+
+function isInertChangeset(path) {
+  const match = CHANGESET_ENTRY.exec(path);
+  return match !== null && isChangesetName(match[1]);
+}
+
+function classifyShadowPaths(paths) {
+  if (!paths.length) return { reason: 'empty diff' };
+  const dirs = new Set();
+  const unmapped = [];
+  for (const path of paths) {
+    const match = PACKAGE_MAPPED.exec(path);
+    if (match) {
+      dirs.add(match[1]);
+    } else if (!isInertChangeset(path)) {
+      unmapped.push(path);
+    }
+  }
+  if (unmapped.length) return { reason: 'unmapped paths: ' + JSON.stringify(unmapped) };
+  if (!dirs.size) return { reason: 'no mapped package paths (only inert release metadata)' };
+  return { dirs: [...dirs] };
+}
 
 function capture(command, args) {
   return execFileSync(command, args, { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
@@ -141,10 +167,9 @@ function inputs() {
 
   const paths = capture('git', ['diff', '--name-only', '--no-renames', '-z', base, 'HEAD', '--'])
     .split('\0').slice(0, -1);
-  if (!paths.length) return { reason: 'empty diff' };
-  const unmapped = paths.filter((path) => !PACKAGE_SOURCE.test(path));
-  if (unmapped.length) return { reason: 'unmapped paths: ' + JSON.stringify(unmapped) };
-  return { base, dirs: [...new Set(paths.map((path) => PACKAGE_SOURCE.exec(path)[1]))] };
+  const classified = classifyShadowPaths(paths);
+  if (classified.reason) return classified;
+  return { base, dirs: classified.dirs };
 }
 
 function packageTests(plan) {

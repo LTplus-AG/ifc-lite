@@ -12,7 +12,12 @@ mod openings;
 #[derive(Clone, Debug)]
 pub struct Plane { pub entity: u32, pub point: [f64; 3], pub normal: [f64; 3] }
 impl Plane {
-    pub fn excess(&self, point: [f64; 3]) -> f64 { dot(self.normal, sub(point, self.point)).max(0.) }
+    /// How far `point` lies past the plane; a non-finite distance is infinite, never `0`
+    /// (`NaN.max(0.)` is `0.`, and callers fold with `max`, which drops a `NaN` too).
+    pub fn excess(&self, point: [f64; 3]) -> f64 {
+        let distance = dot(self.normal, sub(point, self.point));
+        if distance.is_finite() { distance.max(0.) } else { f64::INFINITY }
+    }
     fn equation(&self) -> ([f64; 3], f64) { (self.normal, dot(self.normal, self.point)) }
 }
 pub struct ClipPart {

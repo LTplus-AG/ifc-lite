@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Service catalog rows cannot substitute arbitrary source URLs for their pinned identities.",
+  "key": "packages/site-context/src/providers/elevation-catalog-service.ts",
+  "mutation": "tests/evidence/context-service-catalog-admission/behaviour.oracle.patch",
+  "test": "packages/site-context/src/providers/elevation-catalog-service.test.ts"
+}

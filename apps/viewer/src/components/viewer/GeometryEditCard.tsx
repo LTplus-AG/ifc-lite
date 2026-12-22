@@ -38,6 +38,7 @@ import { IconButton } from '@/components/ui/icon-button';
 import { GeometryAxisRow } from './GeometryAxisRow';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { toast } from '@/components/ui/toast';
+import { PlainButton } from '@/components/ui/plain-button';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
 
@@ -209,16 +210,15 @@ export function GeometryEditCard({ modelId, entityId, entityLabel }: GeometryEdi
 
   return (
     <div className="border border-overlay-accent/40 bg-overlay-accent/5">
-      <button
-        type="button"
+      <PlainButton row
         onClick={() => setExpanded((v) => !v)}
-        className="flex items-center gap-2 w-full text-left px-2 py-1.5 text-xs font-semibold tracking-wide uppercase text-foreground hover:bg-overlay-accent-soft"
+        className="flex items-center gap-2 px-2 py-1.5 text-xs font-semibold tracking-wide uppercase text-foreground hover:bg-overlay-accent-soft"
         aria-expanded={expanded}
       >
         <MoveIcon className="h-3.5 w-3.5 shrink-0" />
         <span className="flex-1">{t('geometryExport.editCard.header')}</span>
         {expanded ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
-      </button>
+      </PlainButton>
 
       {expanded && (
         <div className="px-2 pb-2 space-y-2">

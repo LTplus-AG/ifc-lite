@@ -167,7 +167,7 @@ fn rows(product: &ShapeOnlyProduct, model: &super::ModelSource<'_>, tolerances: 
             // An unreadable mesh, or a dropped triangle with area (the row gate fails), explains nothing.
             None => dropped_explain = false,
             Some(_) if !row_area_holds => dropped_explain = false,
-            Some(_) => match face_set_dropped_triangles::dropped_triangle_edges(&set, &part.positions, &part.indices) {
+            Some(_) => match face_set_dropped_triangles::dropped_triangle_edges_by_row(&set, &part.positions, &part.indices, &keys) {
                 Some(edges) => dropped_edges += edges,
                 None => dropped_explain = false,
             },

@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Disable reverse-direction match in linesEqual (line-segment-ops.ts) so reversed duplicate segments are kept and fail line-merger.test.ts (#13375).",
-  "key": "packages/drawing-2d/src/line-segment-ops.ts",
-  "mutation": "tests/evidence/drawing-2d-line-segment-ops/skip-reverse-dedupe.oracle.patch",
-  "test": "packages/drawing-2d/src/line-merger.test.ts"
-}

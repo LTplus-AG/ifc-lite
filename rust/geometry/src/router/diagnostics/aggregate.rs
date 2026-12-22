@@ -34,17 +34,21 @@ pub fn aggregate_diagnostics(
     budget_refusals: (u64, Vec<BudgetRefusal>),
 ) -> GeometryDiagnostics {
     let (total_budget_refusals, budget_refusals) = budget_refusals;
-    let total_csg_failures = csg_failures.values().map(Vec::len).sum::<usize>() as u64;
+    let total_csg_failures = csg_failures.values().map(|fails| fails.len() as u64).sum::<u64>();
     let products_with_failures = count_attributed_products(csg_failures);
     let hosts_with_openings = host_diags.len() as u64;
 
+    // Widen before summing: on wasm32 a `usize` sum could wrap.
+    let (rectangular, diagonal, non_rectangular) = (
+        classification.rectangular as u64,
+        classification.diagonal as u64,
+        classification.non_rectangular as u64,
+    );
     let classification = ClassificationSummary {
-        rectangular: classification.rectangular as u64,
-        diagonal: classification.diagonal as u64,
-        non_rectangular: classification.non_rectangular as u64,
-        total: (classification.rectangular
-            + classification.diagonal
-            + classification.non_rectangular) as u64,
+        rectangular,
+        diagonal,
+        non_rectangular,
+        total: rectangular + diagonal + non_rectangular,
     };
 
     let mut by_reason: FxHashMap<&'static str, u64> = FxHashMap::default();

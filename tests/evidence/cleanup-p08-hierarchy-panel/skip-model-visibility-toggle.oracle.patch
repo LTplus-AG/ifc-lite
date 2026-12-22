@@ -1,7 +1,0 @@
---- a/apps/viewer/src/components/viewer/hierarchy/useHierarchyActions.ts
-+++ b/apps/viewer/src/components/viewer/hierarchy/useHierarchyActions.ts
-@@ -100,3 +100,3 @@
-     if (model) {
--      setModelVisibility(modelId, model.visible);
-+      setModelVisibility(modelId, !model.visible);
-     }

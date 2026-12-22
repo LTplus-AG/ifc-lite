@@ -185,15 +185,21 @@ impl BroadPhaseCursor {
         (0, self.b_pos.capacity())
     }
 
-    /// Emit up to `page_limit` candidate pairs: `[start_ordinal, accepted, dropped, done_u32, a0, b0, ...]`.
+    /// Return `[start_ordinal, accepted, dropped, done_u32, a0, b0, ...]`.
+    /// Accepted and dropped pairs share the page limit. Once the cap is reached,
+    /// a page may contain only a dropped count. Keep reading until done.
+    /// A zero limit inspects the cursor without advancing it.
     pub fn next_page_packed(&mut self, page_limit: usize) -> Vec<u32> {
         let start_ordinal = self.emitted_total as u32;
-        let cap = if self.done || page_limit == 0 { 4 } else { 4 + page_limit.min(32_768) * 2 };
-        let mut out = Vec::with_capacity(cap);
+        let remaining = self.max_pairs - self.emitted_total;
+        let reserve = if self.done { 0 } else { page_limit.min(remaining).min(32_768) };
+        let mut out = Vec::with_capacity(4 + reserve * 2);
         out.extend_from_slice(&[start_ordinal, 0, 0, u32::from(self.done)]);
         if self.done || page_limit == 0 {
             return out;
         }
+        // Both counts must fit in the packed header, including on 64-bit hosts.
+        let page_limit = u32::try_from(page_limit).unwrap_or(u32::MAX);
         let mut accepted: u32 = 0;
         let mut dropped: u32 = 0;
         let outer = self.group_b.as_deref().unwrap_or(&self.group_a);
@@ -245,11 +251,11 @@ impl BroadPhaseCursor {
                 out.push(b_global);
                 self.emitted_total += 1;
                 accepted += 1;
-                if (accepted as usize) >= page_limit && self.emitted_total < self.max_pairs {
-                    break;
-                }
             } else {
-                dropped = dropped.saturating_add(1);
+                dropped += 1;
+            }
+            if accepted + dropped == page_limit {
+                break;
             }
         }
         out[1..4].copy_from_slice(&[accepted, dropped, u32::from(self.done)]);

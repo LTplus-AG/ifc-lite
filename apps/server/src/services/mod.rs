@@ -28,6 +28,7 @@ pub mod parquet_optimized;
 pub mod parquet_replay_batches;
 pub mod processor;
 pub mod streaming;
+pub(crate) mod streaming_pump;
 mod worker_stream;
 
 pub use data_model::{

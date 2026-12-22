@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { freeWasmInstanceQuietly } from '@ifc-lite/geometry';
 import { UnboundedStreamScanner, type UnboundedScanChunk } from '@ifc-lite/wasm';
 import { EntityBlockIndex } from './entity-block-index.js';
 import { readStepPreamble } from './step-record-decode.js';
@@ -89,7 +90,7 @@ export async function scoutFile(file: FileSource): Promise<ScoutResult> {
     }
     appendIndex(index, maps, scanner.finish());
   } finally {
-    scanner.free();
+    freeWasmInstanceQuietly(scanner);
   }
   const n = Math.max(1, Math.min(resolved, 256));
   const needsShift = Math.hypot(...sum) / n > 10_000;
@@ -159,7 +160,7 @@ export async function* scanFile(
       yield { kind: 'scanBatch', batch, bytesScanned: file.size, totalEntities };
     }
   } finally {
-    scanner.free();
+    freeWasmInstanceQuietly(scanner);
   }
   return {
     totalEntities, oversizedIdCount, truncatedRecordCount, totalProducts: binner.totalProducts,

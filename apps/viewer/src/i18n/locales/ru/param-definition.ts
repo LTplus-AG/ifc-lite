@@ -1,0 +1,48 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import type { Catalogue } from '../../registry';
+
+export const paramDefinitionRu = {
+  'paramDefinition.mode': 'Редактируемый код',
+  'paramDefinition.mode.script': 'Скрипт',
+  'paramDefinition.mode.definition': 'Параметрическое определение',
+  'paramDefinition.open': 'Открыть файл определения',
+  'paramDefinition.fromModel': 'Скопировать из модели',
+  'paramDefinition.fromModel.reading': 'Чтение модели…',
+  'paramDefinition.fromModel.none': 'Загруженные модели IFCX не содержат определений.',
+  'paramDefinition.fromModel.failed': 'Не удалось прочитать определения: {reason}',
+  'paramDefinition.save': 'Сохранить в файл',
+  'paramDefinition.unsaved': 'несохранённые изменения',
+  'paramDefinition.editor': 'Текст определения',
+  'paramDefinition.empty.title': 'Определение не открыто',
+  'paramDefinition.empty.description': 'Откройте определение ifcx-param (JSON), чтобы изменить его текст и увидеть ошибки. Загруженная модель не изменяется.',
+  'paramDefinition.replace.description': 'В {name} есть несохранённые изменения. При открытии другого определения они будут потеряны.',
+  'paramDefinition.replace.confirm': 'Отменить и открыть',
+  'paramDefinition.tooLarge': 'Определение больше 4 МиБ, максимального размера для проверки.',
+  'paramDefinition.fileTooLarge': 'Файл {name} не открыт: он больше 4 МиБ.',
+  'paramDefinition.unreadable': 'Файл {name} не открыт: это не текст в кодировке UTF-8.',
+  'paramDefinition.status.checking': 'Проверка…',
+  'paramDefinition.status.clean': 'Ошибок нет',
+  'paramDefinition.status.errors': { one: '{count} ошибка', few: '{count} ошибки', many: '{count} ошибок', other: '{count} ошибки' },
+  'paramDefinition.status.notes': { one: '{count} примечание', few: '{count} примечания', many: '{count} примечаний', other: '{count} примечания' },
+  'paramDefinition.status.listed': 'Показаны первые {count}.',
+  'paramDefinition.status.pending': 'Проверка остановилась на {path}: ей потребовалось слишком много времени или памяти, поэтому результат неизвестен.',
+  'paramDefinition.status.failed': 'Не удалось выполнить проверку: {reason}',
+  'paramDefinition.messages': 'Сообщения',
+  'paramDefinition.severity.info': 'Примечание',
+  'paramDefinition.position': 'Строка {line}, столбец {column}',
+  'paramDefinition.unsupported': 'Пока не поддерживается этим вычислителем: {detail}',
+  'paramDefinition.problem.end': 'Текст JSON обрывается слишком рано',
+  'paramDefinition.problem.member': 'Ожидалось имя поля в двойных кавычках',
+  'paramDefinition.problem.colon': 'После имени поля ожидалось ":"',
+  'paramDefinition.problem.comma': 'Ожидалась "," или закрывающая скобка',
+  'paramDefinition.problem.value': 'Ожидалось значение JSON',
+  'paramDefinition.problem.trailing': 'Лишний текст после конца документа',
+  'paramDefinition.problem.control': 'Переводы строк и управляющие символы в строке нужно экранировать',
+  'paramDefinition.problem.escape': 'Недопустимая escape-последовательность в строке',
+  'paramDefinition.problem.number': 'Число слишком велико',
+  'paramDefinition.problem.duplicate': 'Это имя поля встречается в объекте дважды',
+  'paramDefinition.problem.depth': 'Вложенность документа превышает 600 уровней',
+} satisfies Catalogue;

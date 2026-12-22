@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Publish the raw mine patterns instead of the filtered ones in HostSuggestionFeed.handle (host-suggestions.ts), so suggestions an installed extension already covers reach listeners and fail host-suggestions.test.ts.",
-  "key": "apps/viewer/src/services/extensions/host-suggestions.ts",
-  "mutation": "tests/evidence/viewer-services-extension-host-suggestions/publish-unfiltered-patterns.oracle.patch",
-  "test": "apps/viewer/src/services/extensions/host-suggestions.test.ts"
-}

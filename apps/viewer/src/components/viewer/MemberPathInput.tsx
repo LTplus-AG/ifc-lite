@@ -13,6 +13,7 @@
 import { useState } from 'react';
 import { useChanged } from '@/hooks/useChanged';
 import { useTranslation } from '@/i18n';
+import { Input } from '@/components/ui/input';
 
 function memberPathFromText(text: string): string[] | undefined {
   const names = text.split('/').map((s) => s.trim()).filter((s) => s.length > 0);
@@ -36,7 +37,7 @@ export function MemberPathInput({
     if ((next ?? []).join('\u0000') !== (value ?? []).join('\u0000')) onChange(next);
   };
   return (
-    <input
+    <Input
       value={text}
       onChange={(e) => setText(e.target.value)}
       onBlur={commit}
@@ -45,7 +46,7 @@ export function MemberPathInput({
       aria-label={t('searchModal.filterEditors.memberPath.ariaLabel')}
       title={t('searchModal.filterEditors.memberPath.title')}
       spellCheck={false}
-      className="h-7 w-24 rounded border border-border bg-transparent px-1 font-mono text-2xs"
+      className="h-7 w-24 rounded px-1 font-mono text-2xs shadow-none"
     />
   );
 }

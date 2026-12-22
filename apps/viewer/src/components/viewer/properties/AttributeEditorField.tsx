@@ -15,6 +15,8 @@
 
 import { useCallback, useRef, useState } from 'react';
 import { Check, PenLine } from 'lucide-react';
+import { Input } from '@/components/ui/input';
+import { PlainButton } from '@/components/ui/plain-button';
 import { IconButton } from '@/components/ui/icon-button';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { useViewerStore } from '@/store';
@@ -106,7 +108,7 @@ export function AttributeEditorField({ modelId, entityId, attrName, currentValue
     return (
       <div className="flex flex-1 flex-col gap-0.5 min-w-0">
         <div className="flex items-center gap-1 min-w-0">
-          <input
+          <Input
             ref={inputRef}
             value={value}
             aria-label={attrName}
@@ -115,7 +117,7 @@ export function AttributeEditorField({ modelId, entityId, attrName, currentValue
             onChange={(e) => { setValue(e.target.value); setError(null); }}
             onKeyDown={handleKeyDown}
             onBlur={save}
-            className="flex-1 min-w-0 h-6 px-1.5 text-sm font-mono bg-card border border-overlay-accent/40 outline-none focus:ring-1 focus:ring-overlay-accent aria-[invalid=true]:border-danger-border"
+            className="h-6 min-w-0 flex-1 border-overlay-accent/40 bg-card px-1.5 py-0 font-mono focus-visible:ring-overlay-accent aria-[invalid=true]:border-danger-border"
           />
           <IconButton
             label={t('properties.panel.saveAttributeLabel', { attrName })}
@@ -132,14 +134,13 @@ export function AttributeEditorField({ modelId, entityId, attrName, currentValue
 
   return (
     <div className="flex flex-1 items-center gap-1 min-w-0 group/attr">
-      <button
-        type="button"
-        className="font-medium whitespace-nowrap truncate flex-1 min-w-0 cursor-text border-0 bg-transparent p-0 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
+      <PlainButton
+        className="font-medium whitespace-nowrap truncate flex-1 min-w-0 cursor-text text-left"
         title={currentValue}
         onClick={begin}
       >
         {currentValue || <span className="text-muted-foreground italic">{t('properties.panel.attributeEditor.emptyValue')}</span>}
-      </button>
+      </PlainButton>
       <IconButton
         label={t('properties.panel.attributeEditor.editTooltip')}
         tooltipSide="left"

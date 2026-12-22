@@ -2,7 +2,6 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { getOrCreateMutationView } from '@/sdk/adapters/mutation-view';
 import { useToolDialog, type ToolDialogProps } from './useToolDialog';
 /**
  * Data Connector UI - Import data from CSV files and map to IFC properties
@@ -24,12 +23,8 @@ import {
 import { Separator } from '@/components/ui/separator';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
-import { canMutateData } from '@/store/mutation-permission';
-import { useMutationDenialReason } from '@/hooks/useMutationDenialReason';
-import { defaultAuthoringModelId } from '@/lib/model-placement/history';
 import { PropertyValueType } from '@ifc-lite/data';
 import {
-  CsvConnector,
   type CsvRow,
   type MatchResult,
   type ImportStats,
@@ -48,36 +43,38 @@ import { DataConnectorFooter, DataConnectorHeader } from './DataConnectorDialogC
 import {
   buildCsvDataMapping,
   buildPreviewData,
-  COLUMN_TYPES,
+  buildReviewTableMapping,
   computeMatchStats,
+  deriveConnectorStep,
   filterAutoDetectedMappings,
   parseCsvDraft,
   REVIEW_KEYS,
   type CsvColumn,
   type MatchType,
 } from './data-connector-helpers';
-import { useAuthoringOperation } from './authoring-operation';
-import { mutationViewIdentity } from '@/utils/configureMutationView';
 import { importCsvDraft } from './import-csv-draft';
+import { useDataConnectorModel } from './useDataConnectorModel';
 
 export function DataConnector(props: ToolDialogProps) {
   const { t } = useTranslation();
-  const models = useViewerStore(s => s.models);
-  // Also get legacy single-model state for backward compatibility
-  const legacyIfcDataStore = useViewerStore((s) => s.ifcDataStore);
-  const legacyGeometryResult = useViewerStore((s) => s.geometryResult);
 
   const fileReadGeneration = useRef(0);
   const [draftGeneration, setDraftGeneration] = useState(0);
   const scrollAreaRef = useRef<HTMLDivElement>(null);
   const { trigger } = props;
   const [open, setOpen] = useToolDialog(props);
-  const activeModelId = useViewerStore(s => s.activeModelId);
-  const [selectedModelId, setSelectedModelId] = useState<string>('');
-  // Importing data edits properties in place, like the Properties panel (#9296).
-  // Read reactively: a transient gate (a layer publish, #12340) clears without another change to the model.
-  const editDenial = useMutationDenialReason(selectedModelId, 'data');
-  const canEditInSession = editDenial === null;
+  const {
+    modelList,
+    selectedModelId,
+    setSelectedModelId,
+    selectedModel,
+    selectedView,
+    editDenial,
+    canEditInSession,
+    isCurrent,
+    isDraftCurrent,
+    csvConnector,
+  } = useDataConnectorModel({ open, draftGeneration, fileReadGeneration });
 
   // Raw CSV content
   const [csvContent, setCsvContent] = useState<string>('');
@@ -108,73 +105,10 @@ export function DataConnector(props: ToolDialogProps) {
   const [review, setReview] = useState<ChangeConversion | null>(null);
   const [aiMapping, setAiMapping] = useState<TableMapping | null>(null);
 
-  // Get list of models - includes both federated models and legacy single-model
-  const modelList = useMemo(() => {
-    const list = Array.from(models.values()).map((m) => ({
-      id: m.id,
-      name: m.name,
-    }));
-
-    // If no models in Map but legacy data exists, add a synthetic entry
-    if (list.length === 0 && legacyIfcDataStore) {
-      list.push({
-        id: '__legacy__',
-        name: 'Current Model',
-      });
-    }
-
-    return list;
-  }, [models, legacyIfcDataStore]);
-
-  // Get selected model's data - supports both federated and legacy mode
-  const selectedModel = useMemo(() => {
-    if (selectedModelId === '__legacy__' && legacyIfcDataStore && legacyGeometryResult) {
-      // Return a synthetic FederatedModel-like object for legacy mode
-      return {
-        id: '__legacy__',
-        name: 'Current Model',
-        ifcDataStore: legacyIfcDataStore,
-        geometryResult: legacyGeometryResult,
-        visible: true,
-        collapsed: false,
-      };
-    }
-    return models.get(selectedModelId);
-  }, [models, selectedModelId, legacyIfcDataStore, legacyGeometryResult]);
-
-  // Default to the active model: Undo replays the active model's history (#5958).
-  if (open && !modelList.some(model => model.id === selectedModelId)) {
-    const fallbackId = defaultAuthoringModelId(modelList, activeModelId);
-    if (fallbackId !== selectedModelId) setSelectedModelId(fallbackId);
-  }
-  const selectedMutationView = useViewerStore((s) => s.getMutationView(selectedModelId));
-  const selectedView = mutationViewIdentity(selectedMutationView ?? undefined);
-  const isCurrent = useAuthoringOperation(open, selectedModelId, selectedModel?.ifcDataStore, selectedView);
-  const isDraftCurrent = useCallback(() => isCurrent() && draftGeneration === fileReadGeneration.current, [isCurrent, draftGeneration]);
   if (useChanged([isDraftCurrent])) { setIsProcessing(false); setImportProgress(null); }
   if (useChanged([selectedModelId, selectedModel?.ifcDataStore, selectedView])) {
     setImportDirty(true); setImportStats(null); setMatchResults(null); setAiMapping(null); setReview(null); setError(null);
   }
-
-  // Ensure mutation view exists for selected model
-  useEffect(() => {
-    if (!open || !selectedModel?.ifcDataStore || !selectedModelId) return;
-    getOrCreateMutationView(useViewerStore, selectedModelId);
-  }, [open, selectedModel?.ifcDataStore, selectedModelId]);
-
-  // Create CsvConnector instance
-  const csvConnector = useMemo(() => {
-    if (!selectedModel?.ifcDataStore || !selectedMutationView) return null;
-
-    const dataStore = selectedModel.ifcDataStore;
-
-    return new CsvConnector(
-      dataStore.entities,
-      selectedMutationView,
-      dataStore.strings || null,
-      () => isDraftCurrent() && canMutateData(useViewerStore.getState(), selectedModelId)
-    );
-  }, [isDraftCurrent, selectedModel, selectedModelId, selectedMutationView]);
 
   // Parse CSV file
   const handleFileSelect = useCallback((e: ChangeEvent<HTMLInputElement>) => {
@@ -231,7 +165,7 @@ export function DataConnector(props: ToolDialogProps) {
     setError(null);
     setImportDirty(true);
     setAiMapping(null);
-  }, []);
+  }, [setSelectedModelId]);
 
   // Add a mapping row
   const addMapping = useCallback(() => {
@@ -319,10 +253,12 @@ export function DataConnector(props: ToolDialogProps) {
   // Review as changes: the same mapping, converted to checked changes with the model's current values expected.
   const handleReview = useCallback(() => {
     if (!reviewKey || !matchColumn) return;
-    const columns = mappings.filter((m) => (m.sourceColumn || m.targetProperty) && COLUMN_TYPES[m.valueType]) // blank halves refuse as invalid-mapping
-      .map((m) => ({ column: m.sourceColumn, target: 'property' as const, pset: m.targetPset, name: m.targetProperty, valueType: COLUMN_TYPES[m.valueType]! }));
-    const mapping: TableMapping = { version: 1, kind: 'table.mapping', title: t('tableChanges.importTitle', { file: fileName }),
-      identity: { column: matchColumn, key: reviewKey }, columns };
+    const mapping = buildReviewTableMapping(
+      t('tableChanges.importTitle', { file: fileName }),
+      matchColumn,
+      reviewKey,
+      mappings,
+    );
     setReview(tableToModelChanges(useViewerStore.getState(), { modelId: selectedModelId, rows: tableRows, mapping }));
   }, [reviewKey, matchColumn, mappings, fileName, selectedModelId, tableRows, t]);
   const { suggesting, handleSuggest } = useTableSuggestion({ isDraftCurrent, selectedModelId, headers, tableRows,
@@ -362,12 +298,10 @@ export function DataConnector(props: ToolDialogProps) {
   const previewData = useMemo(() => buildPreviewData(parsedRows, csvColumns), [parsedRows, csvColumns]);
 
   // Derive the current step for the step indicator
-  const currentStep = useMemo(() => {
-    if (importStats) return 3;
-    if (csvColumns.length > 0 && matchColumn && mappings.length > 0) return 2;
-    if (csvColumns.length > 0) return 1;
-    return 0;
-  }, [csvColumns.length, matchColumn, mappings.length, importStats]);
+  const currentStep = useMemo(
+    () => deriveConnectorStep(csvColumns.length, matchColumn, mappings.length, Boolean(importStats)),
+    [csvColumns.length, matchColumn, mappings.length, importStats],
+  );
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>

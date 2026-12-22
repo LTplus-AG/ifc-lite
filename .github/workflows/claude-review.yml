@@ -676,13 +676,11 @@ jobs:
   # started with the push and POLLED for the review marker for up to 25 minutes
   # on a runner of its own -- measured at ~4.6 runner-slot-hours a day of a job
   # whose only work is two API reads. It now `needs: review`, so it starts when
-  # the lane has FINISHED (posted its marker, failed, or was skipped for a fork,
-  # a draft or `CLAUDE_REVIEW_ENABLED` unset) and reads once, with a short
-  # propagation budget from scripts/review-lane-budget.mjs instead of a budget
-  # sized to outlast the lane. `if: always()` because a lane that was skipped or
-  # failed is EXACTLY what this gate exists to report: absence must not read as
-  # success, and a gate that only ran when the lane succeeded would be silent on
-  # every head the lane never reached.
+  # the lane has FINISHED and reads with a short propagation budget from
+  # scripts/review-lane-budget.mjs. `if: always()` keeps the gate tests running
+  # even when review is disabled. Only skip polling when the switch is off AND
+  # the lane skipped (#14089). Failures and enabled fork/draft skips still need
+  # the gate's usual verdict.
   #
   # Same check name, same steps, same verdicts (scripts/check-review-posted.mjs
   # is unchanged); CONTRIBUTING.md's `Review posted` table still applies. The
@@ -714,6 +712,7 @@ jobs:
       issues: write
     env:
       HAS_MERGIFY_TOKEN: ${{ secrets.MERGIFY_TOKEN != '' }}
+      REVIEW_LANE_DISABLED: ${{ vars.CLAUDE_REVIEW_ENABLED != 'true' && needs.review.result == 'skipped' }}
     steps:
       # THE GATE RUNS FROM THE PR; ITS AUTHORITY COMES FROM THE BASE BRANCH.
       #
@@ -805,6 +804,7 @@ jobs:
       # alternative is a job that can never run on the change that adds it.
       - name: Take the reviewer allowlist from the base branch
         id: cfg
+        if: env.REVIEW_LANE_DISABLED != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -825,6 +825,7 @@ jobs:
 
       - name: Check a review was actually posted for this head
         id: gate
+        if: env.REVIEW_LANE_DISABLED != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
@@ -857,7 +858,7 @@ jobs:
       # re-reviewed, while the omitted files were read by nobody and CodeRabbit
       # must still look at the PR.
       - name: Mark covered so CodeRabbit can stand down
-        if: always() && steps.gate.outputs.full == 'true'
+        if: always() && env.REVIEW_LANE_DISABLED != 'true' && steps.gate.outputs.full == 'true'
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
@@ -897,13 +898,16 @@ jobs:
       # when the gate could not read its own inputs. Without this a PR carrying
       # the label from an earlier head would keep it through any number of
       # refused runs. A head that degrades from full to partial clears it here
-      # for the same reason.
+      # for the same reason. A disabled lane has no gate outputs to inspect.
       - name: Clear the stand-down label when this head is not fully reviewed
-        if: always() && steps.gate.outputs.full == 'false'
+        if: always() && (env.REVIEW_LANE_DISABLED == 'true' || steps.gate.outputs.full == 'false')
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          if [[ "$REVIEW_LANE_DISABLED" == 'true' ]]; then
+            echo "::notice::Claude review lane is disabled (CLAUDE_REVIEW_ENABLED != 'true'); skipping review-posted polling and clearing any stale llm-reviewed label."
+          fi
           gh api "repos/${{ github.repository }}/issues/${{ github.event.pull_request.number }}/labels/llm-reviewed" \
             --method DELETE --silent \
             || echo "Nothing to clear."

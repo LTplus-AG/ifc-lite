@@ -1,9 +1,0 @@
---- a/scripts/review/lib/unreviewable-rows.mjs
-+++ b/scripts/review/lib/unreviewable-rows.mjs
-@@ -60,5 +60,5 @@
-  * @param {{reason?: string, kind?: string}} u
-  */
- export function isUnread(u) {
--  return u?.reason === OMITTED_FOR_PROMPT_REASON;
-+  return u?.kind ? u.kind === UNREVIEWABLE_UNREAD : u?.reason === OMITTED_FOR_PROMPT_REASON;
- }

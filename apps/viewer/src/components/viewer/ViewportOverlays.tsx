@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { PlainButton } from '@/components/ui/plain-button';
 import { useViewerStore } from '@/store';
 import { goHomeFromStore } from '@/store/homeView';
 import { emitCameraInteracted } from '@/lib/tours/events';
@@ -368,12 +369,11 @@ function BasepointToggleButton() {
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <button
-          type="button"
+        <PlainButton
           onClick={toggleShowModelBasepoints}
           aria-label={showModelBasepoints ? t('viewportLighting.overlays.basepointToggle.hide') : t('viewportLighting.overlays.basepointToggle.showAria')}
           className={cn(
-            'h-6 w-6 inline-flex items-center justify-center border transition-colors',
+            'h-6 w-6 inline-flex items-center justify-center border',
             showModelBasepoints
               ? 'border-active-border bg-popover/80 active-overlay text-active'
               : 'border-border bg-popover/80 text-muted-foreground hover:bg-muted',
@@ -381,7 +381,7 @@ function BasepointToggleButton() {
           aria-pressed={showModelBasepoints}
         >
           <Crosshair className="h-3 w-3" />
-        </button>
+        </PlainButton>
       </TooltipTrigger>
       <TooltipContent side="top" className="text-xs">
         {showModelBasepoints ? t('viewportLighting.overlays.basepointToggle.hide') : t('viewportLighting.overlays.basepointToggle.showTooltip')}

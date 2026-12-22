@@ -70,5 +70,9 @@ fn quaternion_from_column_major(m: &[f64; 16]) -> [f32; 4] {
 }
 
 pub(super) fn bounds_midpoint(min: [f64; 3], max: [f64; 3]) -> [f64; 3] {
-    std::array::from_fn(|axis| (min[axis] + max[axis]) * 0.5)
+    // Halve before adding: `(min + max) * 0.5` overflows to infinity once both
+    // bounds pass `f64::MAX / 2`, and the root translation would serialize as
+    // `null`. Halving is exact outside the subnormal range, so every real
+    // coordinate gets the same bits as before.
+    std::array::from_fn(|axis| min[axis] * 0.5 + max[axis] * 0.5)
 }

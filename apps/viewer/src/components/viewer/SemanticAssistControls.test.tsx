@@ -36,9 +36,24 @@ const find = (ui: HTMLElement, selector: string, text: string) => {
 test('#6920 attached texts are session-only, numbered S1..S9 and removable; saved reviews show whether their revision context is still current', async () => {
   await seedSemanticModels(2);
   const errors: string[] = [];
-  const ui = render(<SemanticAssistControls onError={message => errors.push(message)} />);
-  input(ui.querySelector('textarea')!, 'Doors shall be EI30.');
-  click(find(ui, 'button', 'Attach text'));
+  // Attaching session text must not submit an enclosing form (#13381).
+  let submissions = 0;
+  const ui = render(
+    <form onSubmit={event => { event.preventDefault(); submissions++; }}>
+      <SemanticAssistControls onError={message => errors.push(message)} />
+    </form>,
+  );
+  const field = ui.querySelector('textarea')!;
+  const attach = find(ui, 'button', 'Attach text');
+  assert.ok(attach instanceof HTMLButtonElement);
+  assert.equal(attach.disabled, true);
+  input(field, 'Doors shall be EI30.');
+  assert.equal(attach.disabled, false);
+  click(attach);
+  assert.equal(submissions, 0);
+  assert.equal(attach.type, 'button');
+  assert.equal(field.value, '');
+  assert.equal(attach.disabled, true);
   assert.deepEqual(useSemanticSourceTexts.getState().sources.map(source => [source.id, source.title]), [['S1', 'Pasted specification']]);
   click(find(ui, 'button', 'Attach current records'));
   assert.deepEqual(useSemanticSourceTexts.getState().sources.map(source => source.id), ['S1', 'S2']);

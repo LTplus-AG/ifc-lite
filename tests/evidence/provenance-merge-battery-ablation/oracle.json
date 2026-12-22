@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Leave the spatial rule enabled in the ablation so it refuses the pinned containment schedule before replay (#13375).",
-  "key": "packages/provenance/src/merge-battery-ablation.ts",
-  "mutation": "tests/evidence/provenance-merge-battery-ablation/predicate.oracle.patch",
-  "test": "packages/provenance/test/merge-battery-experiments.test.ts"
-}

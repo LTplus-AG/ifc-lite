@@ -20,6 +20,9 @@ export function TriangleCountRow({ modelId, globalId }: { modelId: string; globa
   const ready = modelTrianglesReady({ models, geometryResult }, modelId, counts);
   const count = globalId === undefined ? modelTriangleCount(state, modelId, counts)
     : counts && ready ? counts.get(globalId) ?? 0 : null;
+  // #14111: an unbounded stream never finishes geometry, so say why there is no count.
+  const streaming = count === null && models.get(modelId)?.isUnboundedStreaming === true;
   return <InspectorRow label={t('properties.modelMetadata.triangles')}
-    value={count === null ? '—' : formatLocaleNumber(locale, count)} copy={false} />;
+    value={count !== null ? formatLocaleNumber(locale, count)
+      : streaming ? t('properties.modelMetadata.trianglesStreaming') : '—'} copy={false} />;
 }

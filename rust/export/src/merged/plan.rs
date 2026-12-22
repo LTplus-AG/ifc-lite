@@ -142,28 +142,29 @@ pub fn resolve_included(
 ) -> HashSet<u32> {
     match roots {
         None => {
-            // Every line, plus the highest id a line NAMES. A dangling `#N` has
-            // no line but `rewrite_refs` still moves it to `N + offset`, so
-            // `next_offset` must clear it (the `Some(roots)` closure below keeps
-            // such targets too). The scan also counts oversized refs (PR #3766).
+            // Every line, plus `#0` and the highest id any line names: `rewrite_refs`
+            // still shifts dangling `#N` by `offset`, so `place_model` must clear them
+            // (as `Some(roots)` does). Also counts oversized refs (PR #3766).
             let mut keep: HashSet<u32> = index.order.iter().copied().collect();
-            let (mut uncounted, mut refs, mut top) = (0usize, Vec::new(), 0u32);
+            let (mut uncounted, mut refs, mut top, mut has_zero) = (0usize, Vec::new(), 0u32, false);
             let refused = refused.unwrap_or(&mut uncounted);
             for &id in &index.order {
-                if let Some(bytes) = index.line_bytes(id) {
-                    refs.clear();
-                    refs_in_line_counted(bytes, &mut refs, refused);
-                    top = refs.iter().copied().fold(top, u32::max);
+                let Some(bytes) = index.line_bytes(id) else { continue };
+                refs.clear();
+                refs_in_line_counted(bytes, &mut refs, refused);
+                for &r in &refs {
+                    if r == 0 { has_zero = true; } else { top = top.max(r); }
                 }
             }
-            if top != 0 {
-                keep.insert(top);
-            }
+            if top != 0 { keep.insert(top); }
+            if has_zero { keep.insert(0); }
             keep
         }
         Some(roots) => {
             let mut keep: HashSet<u32> = HashSet::new();
-            let mut stack: Vec<u32> = roots.clone();
+            // Missing selection roots emit nothing. Only actual records and their
+            // references (including dangling ones) need space in the merged output.
+            let mut stack: Vec<u32> = roots.iter().copied().filter(|id| index.line_of.contains_key(id)).collect();
             let mut refs = Vec::new();
             while let Some(id) = stack.pop() {
                 if !keep.insert(id) {
@@ -187,22 +188,27 @@ pub fn resolve_included(
     }
 }
 
-/// The EXPRESS-id offset the NEXT model would use, or `None` when placing this
-/// model would push the merged id space past `u32::MAX`. Wrapping the offset
-/// would silently duplicate ids and rewrite references to the wrong entities
-/// (CR #2952), so a `None` here stops the merge instead.
-///
-/// Bound by the largest VISIBLE id, not the largest id in the file: an excluded high id is
-/// never emitted, so it must not consume id space or omit a later model that
-/// would actually fit (CR #2952). A dangling id an emitted line names does
-/// count (`resolve_included` keeps it), or the next model's entity takes it.
-///
-/// Single home for the rule because two callers must agree on it exactly: the
-/// emit loop, and the empty-container pre-pass (#3643), which has to stop at
-/// the same model — a plan covering models that are never emitted would keep a
-/// container only the unmerged tail fills, and count it as dropped.
-pub(super) fn next_offset(offset: u32, included: &HashSet<u32>) -> Option<u32> {
-    offset.checked_add(included.iter().copied().max().unwrap_or(0))
+/// Placement of one model in the merged EXPRESS-id space: additive `base`
+/// offset, first final id the model can occupy (`None` when empty), and
+/// occupied high-water mark after it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct ModelPlacement { pub(super) base: u32, pub(super) first_id: Option<u32>, pub(super) next: Option<u32> }
+
+/// Checked placement for a model after `high_water`, or `None` on `u32::MAX`
+/// overflow (CR #2952). Ordinary 1-based models keep `base = prev_max`; models
+/// including `#0` advance to `prev_max + 1`. Shared by emission and drop pre-pass (#3643).
+pub(super) fn place_model(high_water: Option<u32>, included: &HashSet<u32>) -> Option<ModelPlacement> {
+    let Some(max_local) = included.iter().copied().max() else {
+        return Some(ModelPlacement { base: high_water.unwrap_or(0), first_id: None, next: high_water });
+    };
+    let has_zero = included.contains(&0);
+    let base = match high_water {
+        None => 0,
+        Some(prev) if has_zero => prev.checked_add(1)?,
+        Some(prev) => prev,
+    };
+    let next = base.checked_add(max_local)?;
+    Some(ModelPlacement { base, first_id: Some(if has_zero { base } else { base + 1 }), next: Some(next) })
 }
 
 /// Match this model's `IfcSite` / `IfcBuilding` / `IfcBuildingStorey` onto the

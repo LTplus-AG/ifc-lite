@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { PlainButton } from '@/components/ui/plain-button';
 import type React from 'react';
 import { useEffect, useRef } from 'react';
 
@@ -46,8 +47,7 @@ export function ColumnResizeHandle({ columnId, width, title, setWidthOverrides }
   });
 
   return (
-    <button
-      type="button"
+    <PlainButton
       aria-label={title}
       onMouseDown={startResize}
       onDoubleClick={resetWidth}

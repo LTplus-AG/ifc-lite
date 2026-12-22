@@ -12,6 +12,7 @@ import { useId } from 'react';
 import { ArrowDown, ArrowUp, Trash2 } from 'lucide-react';
 import type { RequirementOptionality } from '@ifc-lite/ids';
 import { describeFacet, type Section, type StudioDocument, type Uuid } from '@ifc-lite/ids-authoring';
+import { Radio } from '@/components/ui/radio';
 import { Button } from '@/components/ui/button';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { useViewerStore } from '@/store';
@@ -56,7 +57,7 @@ export function FacetEditor({ doc, specIndex, section, facetIndex, facetId }: {
       <legend className="text-2xs text-muted-foreground">{t('idsStudio.facet.optionality')}</legend>
       <div role="radiogroup" className="flex flex-wrap gap-2">
         {choices.map((value) => <label key={value} className="flex items-center gap-1 text-xs">
-          <input type="radio" name={`${id}-optionality`} checked={requirement.optionality === value}
+          <Radio name={`${id}-optionality`} checked={requirement.optionality === value}
             onChange={() => dispatch([setOptionalityOp(facetId, value)])} />{t(OPTIONALITY[value].label)}
         </label>)}
       </div>

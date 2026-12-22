@@ -167,7 +167,15 @@ impl GeometryRouter {
     /// parallel per-vertex UV array stays in sync.
     pub(crate) fn finish_type_map(&self, untextured: SourceParts, textured: Vec<TexturedPart>,
         origin: Option<&Matrix4<f64>>) -> Result<TypeParts> {
+        let untextured = untextured.into_parts()?;
         let mut out: TypeParts = Vec::new();
+        // Retained output: admit its headers before the pushes, as every
+        // other accumulator under an account does.
+        if crate::resource::is_active() {
+            let plain = untextured.iter().filter(|mesh| !mesh.is_empty()).count();
+            let parts = textured.len().saturating_add(plain);
+            crate::resource::reserve_headers(&mut out, parts)?.retain();
+        }
         for (mut mesh, uvs, texture) in textured {
             if let Some(origin) = origin {
                 self.transform_mesh_local(&mut mesh, origin);
@@ -175,7 +183,7 @@ impl GeometryRouter {
             mesh.clean_degenerate();
             out.push((mesh, uvs, Some(texture)));
         }
-        for mut mesh in untextured.into_parts()?.into_iter().filter(|mesh| !mesh.is_empty()) {
+        for mut mesh in untextured.into_iter().filter(|mesh| !mesh.is_empty()) {
             if let Some(origin) = origin {
                 self.transform_mesh_local(&mut mesh, origin);
             }
@@ -191,28 +199,42 @@ impl GeometryRouter {
     /// Whether an orphan map has an item the exact type-map walk can mesh.
     /// This only applies exact's dispatch selection; it never executes geometry.
     /// Invalid or budget-limited sources return `None` and remain candidates so
-    /// the retained walk reports their fault.
+    /// the retained walk reports their fault: a cycle, nesting past
+    /// [`ifc_lite_core::MAX_MAPPED_ITEM_DEPTH`], an unreadable `MappingOrigin`
+    /// or `MappingTarget`, and an exhausted mapped-attempt or Items budget,
+    /// each of which the exact walk refuses.
     #[doc(hidden)]
     pub fn type_map_has_exact_mesh_items(&self, map_id: u32, decoder: &mut EntityDecoder)
         -> Option<bool> {
-        let mut pending = vec![map_id];
-        let mut visited = rustc_hash::FxHashSet::default();
-        let mut budget = LogicalBudget::default();
-        while let Some(id) = pending.pop() {
-            // This is an existence predicate, not accumulated geometry. A
-            // repeated map has the same dispatch answer on every path.
-            if !visited.insert(id) { continue; }
-            budget.commit();
-            let map = decoder.decode_by_id(id).ok()?;
-            let (_, items) = self.admit_type_map(&map, decoder, &mut budget).ok()?;
-            for item in items {
-                if item.ifc_type == ifc_lite_core::IfcType::IfcMappedItem {
-                    pending.push(item.ref_at(slot::IfcMappedItem::MAPPING_SOURCE)?);
-                } else if self.processor_for(&item.ifc_type).is_some() {
+        self.map_has_exact_mesh_items(map_id, &mut Vec::new(), &mut LogicalBudget::default(), decoder)
+    }
+
+    /// One map of [`Self::type_map_has_exact_mesh_items`], entered below the
+    /// maps on `path`. A map shared by two paths is walked on each, as the
+    /// exact walk does and pays for; only a map repeated on one path cycles.
+    fn map_has_exact_mesh_items(&self, map_id: u32, path: &mut Vec<u32>, budget: &mut LogicalBudget,
+        decoder: &mut EntityDecoder) -> Option<bool> {
+        if path.contains(&map_id) || path.len() > ifc_lite_core::MAX_MAPPED_ITEM_DEPTH as usize {
+            return None;
+        }
+        budget.commit();
+        let map = decoder.decode_by_id(map_id).ok()?;
+        self.mapping_origin_frame(&map, decoder).ok()?;
+        let (_, items) = self.admit_type_map(&map, decoder, budget).ok()?;
+        path.push(map_id);
+        for item in items {
+            if item.ifc_type == ifc_lite_core::IfcType::IfcMappedItem {
+                budget.mapped_attempt().ok()?;
+                crate::representation::mapped_transform::mapping_target(&item, decoder).ok()?;
+                let source = item.ref_at(slot::IfcMappedItem::MAPPING_SOURCE)?;
+                if self.map_has_exact_mesh_items(source, path, budget, decoder)? {
                     return Some(true);
                 }
+            } else if self.processor_for(&item.ifc_type).is_some() {
+                return Some(true);
             }
         }
+        path.pop();
         Some(false)
     }
 }

@@ -10,7 +10,7 @@ import { matchesAny } from './ci-path-coverage.mjs';
  * Judge one PR. Never throws: a fault while gathering inputs is an `unknown`
  * verdict naming it, so one unreadable PR neither passes nor stops the sweep.
  */
-export function evaluatePr(io, { pr, headSha, mainTip, ceilings, globs, measured = null, readMeasured = null, prRun = null, baseRef = null, baseSha = null }) {
+export function evaluatePr(io, { pr, headSha, mainTip, ceilings, globs, measured = null, readMeasured = null, prRun = null, baseRef = null }) {
   const record = { pr, head: headSha, mainTip, testedBase: null, prRun: null };
   try {
     const replay = prRun ? io.prMeasurement(headSha, prRun, pr) : null;
@@ -22,7 +22,11 @@ export function evaluatePr(io, { pr, headSha, mainTip, ceilings, globs, measured
       if (!diff || diff.capped) throw new Error('the replayed run has no complete tested PR diff');
       files = diff.files;
     } else {
-      files = io.prFiles(pr, headSha, baseRef, baseSha);
+      // The PR's file list is pinned to the PR's own base commit
+      // (`pull.base.sha`), read by prFiles itself. That commit lags main's
+      // tip for every PR behind main, so `mainTip` is never the pin: it is
+      // only what staleness is judged against.
+      files = io.prFiles(pr, headSha, baseRef);
     }
     const rel = prRelevance(files, globs);
     const nativeRequired = files.some((file) => matchesAny(file, globs.nativeGlobs));

@@ -1,9 +1,13 @@
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
-use super::{appearance::{decode_request}, IfcAPI};
+use super::{appearance::{decode_request, AppearanceOperation}, IfcAPI};
 use ifc_lite_processing::appearance::{plan_page_appearance, PageAppearanceRequest};
 use wasm_bindgen::prelude::*;
+
+impl AppearanceOperation for PageAppearanceRequest {
+    const NAME: &'static str = "appearance";
+}
 
 fn page_output(content: &[u8], request_json: &str, rgba: &[u8]) -> Result<Vec<u8>, String> {
     let request: PageAppearanceRequest = decode_request(request_json)?;

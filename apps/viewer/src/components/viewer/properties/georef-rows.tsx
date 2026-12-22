@@ -22,6 +22,9 @@
 
 import { useState, useCallback, useMemo, useRef, useEffect, useId } from 'react';
 import { Check, X, PenLine } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { PlainButton } from '@/components/ui/plain-button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { Badge } from '@/components/ui/badge';
 import { IconButton } from '@/components/ui/icon-button';
@@ -33,11 +36,12 @@ import { parseLocalizedRotationDegrees } from './georeference-angle';
 function ValueCell({ clickable, onClick, label, buttonRef, children }: { clickable: boolean | undefined; onClick: () => void; label: string; buttonRef: React.Ref<HTMLButtonElement>; children: React.ReactNode }) {
   const className = 'group/valuecell flex items-start gap-1 min-w-0 text-right';
   if (!clickable) return <div className={className}>{children}</div>;
-  return <button ref={buttonRef} type="button" aria-label={label} onClick={onClick} className={`${className} bg-transparent border-0 p-0 cursor-pointer`}>{children}</button>;
+  return <PlainButton ref={buttonRef} aria-label={label} onClick={onClick} className={`${className} cursor-pointer`}>{children}</PlainButton>;
 }
 
 // ── Field-specific assistance data ─────────────────────────────────────
 
+const VALUE_INPUT = 'h-auto min-w-0 flex-1 bg-card px-1.5 py-0.5 font-mono text-xs text-foreground';
 const COMMON_DATUMS = ['WGS84', 'ETRS89', 'NAD83', 'NAD27', 'GRS80', 'Bessel 1841', 'Clarke 1866'];
 const COMMON_PROJECTIONS = ['Transverse Mercator', 'UTM', 'Lambert Conformal Conic', 'Mercator', 'Stereographic', 'Oblique Mercator'];
 const MAP_UNITS = ['METRE', 'FOOT', 'US SURVEY FOOT'];
@@ -181,7 +185,7 @@ export function GeorefRow({ label, value, defaultValue, suffix, isComputed, isNu
 
   const rowBody = (
     <>
-      <span className="text-xs text-muted-foreground shrink-0 pt-0.5 flex items-center gap-0.5 min-w-[110px]">
+      <span className="text-xs text-muted-foreground shrink-0 pt-0.5 flex items-center gap-0.5 min-w-27.5">
         {isComputed && (
           <Tooltip>
             <TooltipTrigger asChild>
@@ -214,7 +218,7 @@ export function GeorefRow({ label, value, defaultValue, suffix, isComputed, isNu
                     {hint.suggestions?.map(s => <option key={s} value={s}>{s}</option>)}
                   </select>
                 ) : (
-                  <input
+                  <Input
                     ref={editControlRef as React.Ref<HTMLInputElement>}
                     aria-label={label}
                     aria-describedby={hint.helpTextKey ? helpId : undefined}
@@ -222,7 +226,7 @@ export function GeorefRow({ label, value, defaultValue, suffix, isComputed, isNu
                     onChange={e => setEditValue(e.target.value)}
                     onKeyDown={handleKeyDown}
                     placeholder={hint.placeholderKey ? t(hint.placeholderKey) : undefined}
-                    className="flex-1 min-w-0 text-xs font-mono px-1.5 py-0.5 border border-input bg-card text-foreground outline-none focus:ring-1 focus:ring-ring placeholder:text-muted-foreground/60"
+                    className={VALUE_INPUT}
                   />
                 )}
                 <IconButton label={t('properties.georef.saveField', { field: label })} onClick={() => commitEdit()} className="h-5 w-5 p-0.5 text-ok hover:bg-ok-surface shrink-0">
@@ -236,13 +240,16 @@ export function GeorefRow({ label, value, defaultValue, suffix, isComputed, isNu
               {hint.suggestions && !hint.isSelect && (
                 <div className="flex flex-wrap gap-1">
                   {hint.suggestions.map(s => (
-                    <button
+                    <Button
                       key={s}
+                      type="button"
+                      variant="outline"
+                      size="segment"
                       onClick={() => selectSuggestion(s)}
-                      className="text-xs font-mono px-1.5 py-0.5 border border-border text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
+                      className="font-mono text-muted-foreground"
                     >
                       {s}
-                    </button>
+                    </Button>
                   ))}
                 </div>
               )}
@@ -335,7 +342,7 @@ export function AngleRow({ angle, editable, onAngleChange }: AngleRowProps) {
 
   const rowBody = (
     <>
-      <span className="text-xs text-muted-foreground pt-0.5 flex items-start gap-0.5 min-w-[110px] flex-1">
+      <span className="text-xs text-muted-foreground pt-0.5 flex items-start gap-0.5 min-w-27.5 flex-1">
         <Tooltip>
           <TooltipTrigger asChild>
             <span className="text-xs text-muted-foreground">*</span>
@@ -348,7 +355,7 @@ export function AngleRow({ angle, editable, onAngleChange }: AngleRowProps) {
         {editing ? (
           <div className="flex flex-col gap-1 w-full">{/* no stopPropagation needed: see GeorefRow */}
             <div className="flex items-center gap-1">
-              <input
+              <Input
                 ref={inputRef}
                 aria-label={label}
                 aria-describedby={`${conventionId} ${axesNoteId}`}
@@ -356,7 +363,7 @@ export function AngleRow({ angle, editable, onAngleChange }: AngleRowProps) {
                 onChange={e => setEditValue(e.target.value)}
                 onKeyDown={handleKeyDown}
                 placeholder="0.0"
-                className="flex-1 min-w-0 text-xs font-mono px-1.5 py-0.5 border border-input bg-card text-foreground outline-none focus:ring-1 focus:ring-ring placeholder:text-muted-foreground/60"
+                className={VALUE_INPUT}
               />
               <span className="text-xs text-muted-foreground">{t('properties.georef.degUnit')}</span>
               <IconButton label={t('properties.georef.saveField', { field: label })} onClick={commitEdit} className="h-5 w-5 p-0.5 text-ok hover:bg-ok-surface shrink-0">

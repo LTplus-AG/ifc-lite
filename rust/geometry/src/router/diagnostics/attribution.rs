@@ -26,9 +26,11 @@ pub const UNATTRIBUTED_PRODUCT_ID: u32 = 0;
 /// One home, called from `aggregate_diagnostics` and from both pipelines'
 /// legacy scalar (`ProcessingStats.products_with_failures`, the wasm console
 /// summary), so the two cannot drift.
+/// A product key with an empty record list is not a failing product: callers
+/// that merge maps with `entry(..).or_default().extend(..)` can leave one.
 pub fn count_attributed_products(csg_failures: &FxHashMap<u32, Vec<BoolFailure>>) -> u64 {
     csg_failures
-        .keys()
-        .filter(|id| **id != UNATTRIBUTED_PRODUCT_ID)
+        .iter()
+        .filter(|(id, fails)| **id != UNATTRIBUTED_PRODUCT_ID && !fails.is_empty())
         .count() as u64
 }

@@ -52,6 +52,16 @@ export interface EntityIndexSink {
  * could start a redundant scan. Use a null deadline when a File parser has not
  * started yet and must wait for its source. Release is idempotent; late indexes pass through.
  */
+export interface RetainedEntityIndex {
+  ids: Uint32Array;
+  starts: Uint32Array;
+  lengths: Uint32Array;
+  oversizedIdCount?: number;
+  malformedRecordCount?: number;
+  typeIndices?: Uint16Array;
+  typeStrings?: string[];
+}
+
 export function forwardEntityIndexTo(
   resolveSink: () => EntityIndexSink | null | undefined,
   deferUntilWorkerFinishes = false,
@@ -59,6 +69,7 @@ export function forwardEntityIndexTo(
 ) {
   let ready = !deferUntilWorkerFinishes;
   let pending: Parameters<EntityIndexSink['setEntityIndex']> | undefined;
+  let latest: RetainedEntityIndex | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const forward = (
     ids: Uint32Array,
@@ -69,6 +80,7 @@ export function forwardEntityIndexTo(
     typeIndices?: Uint16Array,
     typeStrings?: string[],
   ): void => {
+    latest = { ids, starts, lengths, oversizedIdCount, malformedRecordCount, typeIndices, typeStrings };
     const args: Parameters<EntityIndexSink['setEntityIndex']> = [
       ids, starts, lengths, oversizedIdCount, malformedRecordCount, typeIndices, typeStrings,
     ];
@@ -82,8 +94,14 @@ export function forwardEntityIndexTo(
     pending = undefined;
     if (args) forward(...args);
   };
+  const getLatest = (): RetainedEntityIndex | undefined => latest;
+  const clear = (): void => {
+    if (timer !== undefined) { clearTimeout(timer); timer = undefined; }
+    pending = undefined;
+    latest = undefined;
+  };
   if (deferUntilWorkerFinishes && maximumWaitMs !== null) timer = setTimeout(release, maximumWaitMs);
-  return Object.assign(forward, { release });
+  return Object.assign(forward, { release, getLatest, clear });
 }
 
 /** One immutable-source fingerprint slot per load; never cache or reuse it. */

@@ -12,17 +12,18 @@
  */
 
 import { useCallback, useState, useMemo } from 'react';
-import { Palette, Plus, ChevronDown, ChevronRight, Check, Copy, PenTool, Flame, Building2, Wrench, Printer, type LucideIcon } from 'lucide-react';
+import { Palette, Plus, Check, Copy, PenTool, Flame, Building2, Wrench, Printer, type LucideIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
   Collapsible,
   CollapsibleContent,
-  CollapsibleTrigger,
 } from '@/components/ui/collapsible';
+import { PlainButton } from '@/components/ui/plain-button';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
 import type { GraphicOverrideRule } from '@ifc-lite/drawing-2d';
 import { CustomRuleItem, PresetRuleItem } from './DrawingRuleItems';
+import { CollapsibleSectionHeader } from './CollapsibleSectionHeader';
 
 // Icon mapping for presets
 const PRESET_ICONS: Record<string, LucideIcon> = {
@@ -122,23 +123,14 @@ export function DrawingSettingsPanel() {
       <div className="flex-1 overflow-y-auto">
         {/* Presets Section */}
         <Collapsible open={presetsOpen} onOpenChange={setPresetsOpen}>
-          <CollapsibleTrigger asChild>
-            <button className="w-full flex items-center justify-between px-4 py-2 hover:bg-muted/50 transition-colors">
-              <span className="text-sm font-medium">{t('drawingUnderlay.settings.presetsHeading')}</span>
-              {presetsOpen ? (
-                <ChevronDown className="h-4 w-4 text-muted-foreground" />
-              ) : (
-                <ChevronRight className="h-4 w-4 text-muted-foreground" />
-              )}
-            </button>
-          </CollapsibleTrigger>
+          <CollapsibleSectionHeader title={t('drawingUnderlay.settings.presetsHeading')} />
           <CollapsibleContent>
             <div className="px-4 pb-3 space-y-1">
               {/* Built-in presets */}
               {graphicOverridePresets.map((preset) => (
-                <button
+                <PlainButton row
                   key={preset.id}
-                  className={`w-full flex items-center gap-2 px-2 py-1.5 rounded transition-colors text-sm ${
+                  className={`flex items-center gap-2 px-2 py-1.5 rounded text-sm ${
                     activePresetId === preset.id
                       ? 'bg-primary/10 text-primary'
                       : 'hover:bg-muted text-foreground'
@@ -150,7 +142,7 @@ export function DrawingSettingsPanel() {
                   </div>
                   <span className="flex-1 text-left font-medium">{preset.name}</span>
                   {activePresetId === preset.id && <Check className="h-3.5 w-3.5" />}
-                </button>
+                </PlainButton>
               ))}
             </div>
           </CollapsibleContent>
@@ -183,21 +175,8 @@ export function DrawingSettingsPanel() {
         {/* Custom Rules Section */}
         <Collapsible open={customRulesOpen} onOpenChange={setCustomRulesOpen}>
           <div className="border-t">
-            <CollapsibleTrigger asChild>
-              <button className="w-full flex items-center justify-between px-4 py-2 hover:bg-muted/50 transition-colors">
-                <span className="text-sm font-medium">{t('drawingUnderlay.settings.customRulesHeading')}</span>
-                <div className="flex items-center gap-2">
-                  <span className="text-xs text-muted-foreground">
-                    {t('drawingUnderlay.settings.customRulesCount', { count: customOverrideRules.length })}
-                  </span>
-                  {customRulesOpen ? (
-                    <ChevronDown className="h-4 w-4 text-muted-foreground" />
-                  ) : (
-                    <ChevronRight className="h-4 w-4 text-muted-foreground" />
-                  )}
-                </div>
-              </button>
-            </CollapsibleTrigger>
+            <CollapsibleSectionHeader title={t('drawingUnderlay.settings.customRulesHeading')}
+          meta={t('drawingUnderlay.settings.customRulesCount', { count: customOverrideRules.length })} />
             <CollapsibleContent>
               <div className="px-4 pb-4 space-y-2">
                 {customOverrideRules.length === 0 ? (

@@ -334,3 +334,259 @@ fn test_resample_loop_preserves_total_length() {
     // (chords cut corners). Allow up to 5% loss.
     assert!(total > 26.5 && total <= 28.0 + 1e-6, "resampled perimeter = {}", total);
 }
+
+/// #14048. Every extrusion entry point refuses a NaN or infinite depth: `depth <= 0.0`
+/// is false for both, so each returned `Ok` with NaN / infinite cap and
+/// side-wall `z` coordinates.
+#[test]
+fn every_extrusion_entry_point_refuses_non_finite_depth() {
+    let square = create_rectangle(2.0, 2.0);
+    let with_voids = crate::profile::Profile2DWithVoids::from_profile(square.clone());
+    for depth in [f64::NAN, f64::INFINITY] {
+        assert!(extrude_profile(&square, depth, None).is_err(), "extrude_profile {depth}");
+        assert!(extrude_profile_watertight(&square, depth, None).is_err(), "watertight {depth}");
+        assert!(extrude_profile_with_voids(&with_voids, depth, None).is_err(), "with_voids {depth}");
+        assert!(extrude_profile_lofted(&square, &square, depth, None).is_err(), "lofted {depth}");
+    }
+}
+
+/// #14048. Side walls face outward at survey-scale profile coordinates too. A 0.1 m
+/// CCW square at 1e8 m has `2·area = +0.02`, but the unanchored shoelace
+/// `a.x·b.y − b.x·a.y` cancels to −4 there, so every wall faced into the solid.
+#[test]
+fn side_walls_face_outward_at_survey_scale_profile_coordinates() {
+    let square_at = |o: f64| {
+        Profile2D::new(vec![
+            Point2::new(o, o),
+            Point2::new(o + 0.1, o),
+            Point2::new(o + 0.1, o + 0.1),
+            Point2::new(o, o + 0.1),
+        ])
+    };
+    // The f32 mesh cannot hold 0.1 m at 1e8 m, so compare the side-wall
+    // normals (translation invariant) with the same square at the origin,
+    // whose walls `assert_side_walls_outward` checks geometrically.
+    let side_normals = |mesh: &Mesh| -> Vec<[f32; 3]> {
+        mesh.normals.chunks_exact(3).filter(|n| n[2].abs() < 0.5).map(|n| [n[0], n[1], n[2]]).collect()
+    };
+    let near = extrude_profile(&square_at(0.0), 1.0, None).unwrap();
+    assert_side_walls_outward(&near);
+    let far = extrude_profile(&square_at(1.0e8), 1.0, None).unwrap();
+    let lofted = extrude_profile_lofted(&square_at(1.0e8), &square_at(1.0e8), 1.0, None).unwrap();
+    for (label, mesh) in [("extrude", &far), ("lofted", &lofted)] {
+        let (want, got) = (side_normals(&near), side_normals(mesh));
+        assert_eq!(want.len(), got.len(), "{label}: side-wall vertex count");
+        for (w, g) in want.iter().zip(&got) {
+            let dot = w[0] * g[0] + w[1] * g[1] + w[2] * g[2];
+            assert!(dot > 0.99, "{label}: side normal {g:?} disagrees with {w:?}");
+        }
+    }
+}
+
+/// #14048. A zero-perimeter loop (one repeated point) still resamples to `target`
+/// points: returning the short input made the lofted pair mismatch, tripping
+/// the outer-loop length assertion and silently dropping every hole wall.
+#[test]
+fn resample_loop_of_a_repeated_point_returns_target_points() {
+    let p = Point2::new(0.25, -0.5);
+    assert_eq!(resample_loop(&[p, p, p], 4), vec![p; 4]);
+}
+
+/// #14048. Finite coordinates whose squared edge lengths overflow (above ~1e154)
+/// resample to finite points; the `+inf` perimeter turned the first sample
+/// into `0 · inf = NaN`.
+#[test]
+fn resample_loop_survives_squared_length_overflow() {
+    let pts = [Point2::new(-1e200, 0.0), Point2::new(1e200, 0.0), Point2::new(0.0, 1e200)];
+    let out = resample_loop(&pts, 6);
+    assert_eq!(out.len(), 6);
+    assert!(out.iter().all(|p| p.x.is_finite() && p.y.is_finite()), "{out:?}");
+    assert_eq!(out[0], pts[0]);
+}
+
+/// A lofted hole whose loop collapses to a point at either end (fewer
+/// vertices than its partner, or the same count) still gets its side walls,
+/// facing into the cavity (#14048). With the apex at the BOTTOM the
+/// zero-area bottom loop read as CCW and turned every wall inside out.
+#[test]
+fn lofted_hole_collapsing_to_a_point_keeps_outward_walls_14048() {
+    let square = vec![
+        Point2::new(-1.0, -1.0),
+        Point2::new(-1.0, 1.0),
+        Point2::new(1.0, 1.0),
+        Point2::new(1.0, -1.0),
+    ];
+    let apex = Point2::new(0.0, 0.0);
+    let with_hole = |hole: Vec<Point2<f64>>| {
+        let mut p = create_rectangle(10.0, 10.0);
+        p.add_hole(hole);
+        p
+    };
+    let depth = 2.0f32;
+    let cases = [
+        ("top apex, 3 points", with_hole(square.clone()), with_hole(vec![apex; 3]), depth),
+        ("bottom apex, 4 points", with_hole(vec![apex; 4]), with_hole(square.clone()), 0.0),
+        ("bottom apex, 3 points", with_hole(vec![apex; 3]), with_hole(square.clone()), 0.0),
+    ];
+    for (label, start, end, apex_z) in cases {
+        let mesh = extrude_profile_lofted(&start, &end, f64::from(depth), None).unwrap();
+        let at = |i: u32| {
+            let b = i as usize * 3;
+            nalgebra::Vector3::new(mesh.positions[b], mesh.positions[b + 1], mesh.positions[b + 2])
+        };
+        let is_apex = |i: u32| at(i) == nalgebra::Vector3::new(0.0, 0.0, apex_z);
+        let mut walls = 0;
+        for t in mesh.indices.chunks_exact(3) {
+            // A wall spans the depth and touches the apex; caps lie flat.
+            let spans = t.iter().any(|&i| at(i).z == 0.0) && t.iter().any(|&i| at(i).z == depth);
+            if !(spans && t.iter().any(|&i| is_apex(i))) {
+                continue;
+            }
+            walls += 1;
+            let normal = (at(t[1]) - at(t[0])).cross(&(at(t[2]) - at(t[0])));
+            let centroid = (at(t[0]) + at(t[1]) + at(t[2])) / 3.0;
+            // The cavity is around the axis, so its walls face toward it.
+            assert!(
+                normal.x * centroid.x + normal.y * centroid.y < 0.0,
+                "{label}: wall {t:?} faces into the solid (normal {normal:?})"
+            );
+            let shaded = nalgebra::Vector3::new(
+                mesh.normals[t[0] as usize * 3],
+                mesh.normals[t[0] as usize * 3 + 1],
+                mesh.normals[t[0] as usize * 3 + 2],
+            );
+            assert!(shaded.dot(&normal) > 0.0, "{label}: shading normal {shaded:?} opposes winding");
+        }
+        assert_eq!(walls, 4, "{label}: one wall triangle per hole edge up to the apex");
+    }
+}
+
+/// #14048: the LONGER loop (the one that is not resampled) is checked too. Its
+/// ±5e307 span overflows the perimeter, which was only checked on the
+/// shorter, resampled loop, so the loft returned non-finite geometry.
+#[test]
+fn lofted_longer_loop_with_an_overflowing_perimeter_is_refused_14048() {
+    let huge = Profile2D::new(vec![
+        Point2::new(-5e307, 0.0),
+        Point2::new(5e307, 0.0),
+        Point2::new(5e307, 1.0),
+        Point2::new(-5e307, 1.0),
+    ]);
+    let small = Profile2D::new(vec![Point2::new(0.0, 0.0), Point2::new(1.0, 0.0), Point2::new(0.0, 1.0)]);
+    for (start, end) in [(&huge, &small), (&small, &huge)] {
+        let result = extrude_profile_lofted(start, end, 2.0, None);
+        assert!(matches!(result, Err(Error::InvalidProfile(_))), "{result:?}");
+    }
+}
+
+/// #14048: finite f64 loops whose coordinates leave the f32 mesh range
+/// (|x| > ~3.4e38) are refused rather than stored as infinities.
+#[test]
+fn lofted_output_beyond_the_f32_range_is_refused_14048() {
+    let square = |s: f64| create_rectangle(s, s);
+    let result = extrude_profile_lofted(&square(1e39), &square(2e39), 2.0, None);
+    assert!(matches!(result, Err(Error::InvalidProfile(_))), "{result:?}");
+}
+
+/// #14048. Depth and profile points must fit the f32 mesh. A unit square at
+/// depth 1e39 came back `Ok` with 12 infinite position components, and a NaN
+/// outer corner, which the aspect-ratio bounding box ignores, skipped the caps
+/// and came back with 4 NaN positions and 24 NaN normals.
+#[test]
+fn extrusion_beyond_the_f32_range_is_refused_14048() {
+    let with_voids = |p: &Profile2D| crate::profile::Profile2DWithVoids::from_profile(p.clone());
+    let square = create_rectangle(1.0, 1.0);
+    assert!(extrude_profile(&square, 1e39, None).is_err(), "extrude_profile");
+    assert!(extrude_profile_watertight(&square, 1e39, None).is_err(), "watertight");
+    assert!(extrude_profile_with_voids(&with_voids(&square), 1e39, None).is_err(), "with_voids");
+    assert!(extrude_profile_lofted(&square, &square, 1e39, None).is_err(), "lofted");
+
+    let nan_corner = Profile2D::new(vec![
+        Point2::new(0.0, 0.0),
+        Point2::new(100000.0, 0.0),
+        Point2::new(100000.0, 1.0),
+        Point2::new(f64::NAN, 1.0),
+    ]);
+    let result = extrude_profile(&nan_corner, 2.0, None);
+    assert!(matches!(result, Err(Error::InvalidProfile(_))), "extrude_profile: {result:?}");
+    let result = extrude_profile_with_voids(&with_voids(&nan_corner), 2.0, None);
+    assert!(matches!(result, Err(Error::InvalidProfile(_))), "with_voids: {result:?}");
+}
+
+/// #14048. Lofting a unit square up to a point given as five copies keeps the
+/// whole square as its base: the collapsed loop takes the square's vertex
+/// count. The square was resampled by arc length up to five points instead,
+/// which cut three of its corners and left a base of area 0.8.
+#[test]
+fn lofted_square_to_a_longer_collapsed_loop_keeps_its_corners_14048() {
+    let square = Profile2D::new(vec![
+        Point2::new(0.0, 0.0),
+        Point2::new(1.0, 0.0),
+        Point2::new(1.0, 1.0),
+        Point2::new(0.0, 1.0),
+    ]);
+    let apex = Profile2D::new(vec![Point2::new(0.5, 0.5); 5]);
+    let mesh = extrude_profile_lofted(&square, &apex, 1.0, None).unwrap();
+    let on_base = |i: u32| mesh.positions[i as usize * 3 + 2] == 0.0;
+    let base_area2: f32 = mesh
+        .indices
+        .chunks_exact(3)
+        .zip(triangle_area2s(&mesh))
+        .filter(|(t, _)| t.iter().all(|&i| on_base(i)))
+        .map(|(_, a)| a)
+        .sum();
+    assert!((base_area2 - 2.0).abs() < 1e-5, "base area {}", base_area2 / 2.0);
+}
+
+/// Twice the area of each triangle, from the mesh's f32 positions.
+fn triangle_area2s(mesh: &Mesh) -> Vec<f32> {
+    let v = |i: u32| {
+        let b = i as usize * 3;
+        nalgebra::Vector3::new(mesh.positions[b], mesh.positions[b + 1], mesh.positions[b + 2])
+    };
+    mesh.indices
+        .chunks_exact(3)
+        .map(|t| (v(t[1]) - v(t[0])).cross(&(v(t[2]) - v(t[0]))).norm())
+        .collect()
+}
+
+/// #14048. A lofted quad pinched on its bottom edge (`v0 == v1`) still emits its one
+/// real triangle, and one pinched on its top edge emits no zero-area triangle.
+/// The quad normal came from `(v1 − v0) × (v3 − v0)` alone, so the bottom
+/// pinch skipped the whole quad (a crack) and the top pinch kept a collapsed
+/// half.
+#[test]
+fn lofted_pinched_quads_keep_their_real_triangle_only() {
+    let pinched = Profile2D::new(vec![
+        Point2::new(0.0, 0.0),
+        Point2::new(0.0, 0.0),
+        Point2::new(1.0, 0.0),
+        Point2::new(0.0, 1.0),
+    ]);
+    let open = Profile2D::new(vec![
+        Point2::new(0.0, 0.0),
+        Point2::new(0.5, 0.0),
+        Point2::new(1.0, 0.0),
+        Point2::new(0.0, 1.0),
+    ]);
+    let side_area2 = |mesh: &Mesh| -> f32 {
+        let caps = |t: &[u32]| t.iter().all(|&i| mesh.positions[i as usize * 3 + 2] == 0.0)
+            || t.iter().all(|&i| mesh.positions[i as usize * 3 + 2] == 1.0);
+        mesh.indices
+            .chunks_exact(3)
+            .zip(triangle_area2s(mesh))
+            .filter(|(t, _)| !caps(t))
+            .map(|(_, a)| a)
+            .sum()
+    };
+    // Lateral surface of the prism over the right triangle (0,0)-(1,0)-(0,1),
+    // depth 1: legs 1 + 1, hypotenuse √2. Twice that area is 2·(2 + √2).
+    let want = 2.0 * (2.0 + std::f32::consts::SQRT_2);
+    for (bottom, top) in [(&pinched, &open), (&open, &pinched)] {
+        let mesh = extrude_profile_lofted(bottom, top, 1.0, None).unwrap();
+        let got = side_area2(&mesh);
+        assert!((got - want).abs() < 1e-5, "side area2 {got} != {want}");
+        let collapsed = triangle_area2s(&mesh).into_iter().filter(|&a| a == 0.0).count();
+        assert_eq!(collapsed, 0, "zero-area triangles emitted");
+    }
+}

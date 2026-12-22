@@ -15,7 +15,7 @@
 import { describe, it, expect } from 'vitest';
 import { firstBlownRung, SIZES, BUDGET_MS, ATTEMPTS } from './index.js';
 
-/** The fixture shape the consuming suites use: a digit run plus one non-digit. */
+/** The consuming suite's fixture shape: a digit run plus one non-digit. */
 const hostile = (n: number): string => `-${'9'.repeat(n)}X`;
 
 /** Linear: one pass, rejects on the trailing character. */
@@ -41,7 +41,7 @@ const quadratic = (v: string): boolean => {
 
 describe('the ladder is a real instrument', () => {
   it('exposes the shape the consuming suites pin their comments to', () => {
-    // These are quoted as figures in both consumers' docblocks; changing one
+    // These are quoted as figures in the consumer's docblock; changing one
     // without re-recording those figures is meant to red here.
     expect(BUDGET_MS).toBe(500);
     expect(ATTEMPTS).toBe(3);

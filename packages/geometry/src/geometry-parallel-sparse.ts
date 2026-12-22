@@ -93,6 +93,11 @@ export class SparsePool {
     this.send();
   }
 
+  /** Drop the pending backing before allocating a whole-file fallback SAB on refusal. */
+  clearSource(): void {
+    this.source = null;
+  }
+
   /** The shared index columns: the workers look ids up in them from JS and never build an index inside wasm. */
   offerIndex(ids: SharedArrayBuffer, starts: SharedArrayBuffer, lengths: SharedArrayBuffer): void {
     if (this.ready) return;
@@ -127,9 +132,9 @@ export class SparsePool {
 
   private send(): void {
     const { index, facts, source, budgetBytes } = this;
-    if (this.ready || !index || !facts || !source) return;
-    this.ready = true;
+    if (this.ready || !index || !facts) return;
     if (this.refused !== null) {
+      this.ready = true;
       console.warn(`[stream][ooc] whole-file path: the file has ${this.refused}`);
       this.host.shareIndex(index.ids, index.starts, index.lengths);
       this.source = null; // a refused pool never reads it: don't pin the (compressed) backing through the whole-file load
@@ -138,6 +143,8 @@ export class SparsePool {
       this.host.onReady();
       return;
     }
+    if (!source) return;
+    this.ready = true;
     // Shared, so N workers (and a replacement) read one copy of the preamble.
     const preamble = new Uint8Array(new SharedArrayBuffer(facts.preamble.byteLength));
     preamble.set(facts.preamble);

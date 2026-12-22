@@ -11,7 +11,7 @@
 //!   polygon, each within `STEP_TOLERANCE` of it, through at least
 //!   `MIN_TOTAL_TURN` in all (a 135 degree bay window of three faces turns
 //!   90). Ring links turn by at most 65 degrees, so the polygon has six or
-//!   more sides;
+//!   more sides (enforced too, `MIN_SIDES`: joined rings skip that test);
 //! - every face lies at one distance (the apothem) from a common axis, within
 //!   the distance tolerance (a least-squares fit of the axis and apothem to
 //!   the face lines). Equal turns about one apothem make equal sides, so the
@@ -35,6 +35,10 @@ use nalgebra::{Matrix3, Vector3};
 use std::f64::consts::{PI, TAU};
 
 const MIN_SEEN_FACES: usize = 3;
+/// The fewest sides of a faceted column. Ring links turn by at most
+/// `ring::MAX_TURN`, but rings about one centre join without that test, so
+/// a joined ring that lost faces can turn by a square's 90 degrees.
+const MIN_SIDES: usize = 6;
 const MIN_TOTAL_TURN: f64 = 2.094; // 120 degrees
 /// Share of the polygon's step each turn may be off (never under 2 degrees).
 const STEP_TOLERANCE: f64 = 0.15;
@@ -62,7 +66,7 @@ fn axis_and_apothem(ring: &Ring) -> Option<(P2, f64)> {
         b += row * v2::dot(f.normal, f.mid);
     }
     let s = m.lu().solve(&b)?;
-    (s[2] > 0.).then_some(([s[0], s[1]], s[2]))
+    (s.iter().all(|v| v.is_finite()) && s[2] > 0.).then_some(([s[0], s[1]], s[2]))
 }
 
 /// The faceted column `ring` is, if it is one; its faces' voxels are the
@@ -76,7 +80,14 @@ pub(crate) fn prism(ring: &Ring, regions: &[Region], voxels: &VoxelSet, params: 
     let seen = steps(ring);
     let mut sorted = seen.clone();
     sorted.sort_by(f64::total_cmp);
-    let n = (TAU / sorted[sorted.len() / 2]).round() as usize;
+    let median = sorted[sorted.len() / 2];
+    if !(median > 0.) {
+        return None;
+    }
+    let n = (TAU / median).round() as usize;
+    if n < MIN_SIDES {
+        return None;
+    }
     let step = TAU / n as f64;
     let tolerance = (STEP_TOLERANCE * step).max(MIN_STEP_TOLERANCE);
     if seen.iter().any(|s| (s - step).abs() > tolerance) || (k - 1) as f64 * step < MIN_TOTAL_TURN - tolerance {

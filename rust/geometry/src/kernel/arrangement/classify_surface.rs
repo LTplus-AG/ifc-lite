@@ -50,6 +50,7 @@ pub(super) fn near_plane_normal(c: [f64; 3], t: &Tri, band: &NearBand) -> Option
     if d * d > band.scaled_band2(n, nn) { None } else { Some(n) }
 }
 
+#[cfg(test)]
 fn near_on_surface_tri(c: [f64; 3], t: &Tri, band: &NearBand) -> Option<[f64; 3]> {
     near_plane_normal(c, t, band).filter(|&n| point_in_tri_proj(c, t, n))
 }
@@ -194,12 +195,19 @@ pub(super) fn has_nonopposed_surface(c: [f64; 3], n_own: [f64; 3], own: &Tri, ow
 /// A near shared face must fit the same plane band over its entire arranged
 /// triangle and that SAME finite opposite triangle. A centroid alone can hide
 /// an interior patch beside a tilted face or beyond its finite outline.
+#[cfg(test)]
 pub(super) fn near_shared_surface_tri(c: [f64; 3], own: &Tri, own_exact: [&ImplicitPoint; 3], other: &Tri, band: &NearBand) -> Option<[f64; 3]> {
     near_on_surface_tri(c, other, band).filter(|&n| {
-        whole_cell_band(own, other, n, band) && own_exact.into_iter().all(|point| {
-            !budget::tripped() && symbolic_point_in_tri_proj(point, other, n)
-        }) && !budget::tripped() && local_band_or_parallel(c, own, own_exact, other, n)
+        whole_cell_band(own, other, n, band) && near_shared_vertices_in(own_exact, other, n)
+            && !budget::tripped() && local_band_or_parallel(c, own, own_exact, other, n)
     })
+}
+
+/// The arranged triangle's original symbolic vertices all project inside
+/// `other`: the finite-containment step of a near shared face, shared by the
+/// single-face and pair paths of `finite_patch::near_shared_patch`.
+pub(super) fn near_shared_vertices_in(own_exact: [&ImplicitPoint; 3], other: &Tri, n: [f64; 3]) -> bool {
+    own_exact.into_iter().all(|point| !budget::tripped() && symbolic_point_in_tri_proj(point, other, n))
 }
 
 #[path = "classify_centroid.rs"]

@@ -96,7 +96,9 @@ use crate::kernel::budget::incidence_work as work;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// Exact-position key. `+ 0.0` folds `-0.0` onto `0.0`, so two vertices that
-/// compare equal as `f64` share a key.
+/// compare equal as `f64` share a key, as exact predicates see them. The one
+/// position key of the plane weld: `finite`, `incidence` and `source_axes`
+/// read it too.
 pub(super) type Key = [u64; 3];
 pub(super) fn key(p: &[f64; 3]) -> Key {
     [
@@ -299,12 +301,14 @@ impl<'a> Guard<'a> {
 
 
 impl Guard<'_> {
-    pub(super) fn retains(&mut self, original: [f64; 3], target: [f64; 3], selected: super::Tri, cutter: Option<&super::finite::CutterEdges>) -> Result<bool, work::Exhausted> {
+    /// `selected` is the face `selection::select` returned from this guard's
+    /// own `faces`, so it is identified by address, not by comparing triangles.
+    pub(super) fn retains(&mut self, original: [f64; 3], target: [f64; 3], selected: &Face, cutter: Option<&super::finite::CutterEdges>) -> Result<bool, work::Exhausted> {
         let mut face_index = None;
         let mut on = Vec::new();
         for (i, face) in self.faces.iter().enumerate() {
             work::spend(1)?;
-            if face_index.is_none() && face.t == selected { face_index = Some(i); }
+            if face_index.is_none() && std::ptr::eq(face, selected) { face_index = Some(i); }
             if face.raw_offset(&original) == 0.0 { on.push(i); }
         }
         let index = face_index.expect("selected nondegenerate host face is present");

@@ -7,6 +7,8 @@ import { Image as ImageIcon, Paperclip, Send, Square, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { IconButton } from '@/components/ui/icon-button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { HiddenFileInput } from '@/components/ui/hidden-file-input';
+import { Textarea } from '@/components/ui/textarea';
 import { useTranslation } from '@/i18n';
 import { shortcutLabel } from '@/lib/commands/shortcut-label';
 import type { UsageInfo } from '@/lib/llm/stream-client';
@@ -113,13 +115,11 @@ export function ChatComposer({
 
       <div className="shrink-0 border-t p-2">
         <div className="flex items-end gap-1.5">
-          <input
+          <HiddenFileInput
             ref={fileInputRef}
-            type="file"
             accept={attachmentAccept}
             multiple
             onChange={onFileUpload}
-            className="hidden"
           />
           <IconButton
             label={canAttachInput ? t('chat.panel.attachTooltipEnabled') : t('chat.panel.attachTooltipDisabled')}
@@ -131,7 +131,7 @@ export function ChatComposer({
             <Paperclip className="h-3.5 w-3.5" />
           </IconButton>
 
-          <textarea
+          <Textarea
             ref={inputRef}
             value={inputText}
             aria-label={t('chat.panel.messageLabel')}
@@ -144,7 +144,7 @@ export function ChatComposer({
                 })
               : t('chat.panel.placeholderDefault')}
             rows={1}
-            className="flex-1 resize-none rounded-md border border-input bg-background text-foreground placeholder:text-muted-foreground px-3 py-1.5 text-sm min-h-8 max-h-30 focus:outline-none focus:ring-1 focus:ring-ring"
+            className="min-h-8 max-h-30 w-auto flex-1 resize-none bg-background py-1.5"
             style={{ height: 'auto', overflow: 'hidden' }}
             disabled={needsByokKey}
           />

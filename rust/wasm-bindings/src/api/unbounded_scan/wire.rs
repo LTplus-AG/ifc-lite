@@ -58,7 +58,14 @@ pub const M_NON_DRAWABLE: usize = 11;
 pub const UNSUPPORTED_ITEM: u32 = 1;
 pub const MEMBER_FACE: u32 = 2;
 pub const M_EVICTED_NON_DRAWABLE: usize = 12;
-pub const MAP_COUNT: usize = 13;
+// The previous generation of M_NON_DRAWABLE, then both generations of the
+// skipped-body topology (faces, loops, bounds, shells, point lists). A B-rep
+// writes millions of those, so they get their own budget and cannot evict a
+// body's own direct items. Each value is MEMBER_FACE or UNSUPPORTED_ITEM.
+pub const M_NON_DRAWABLE_OLD: usize = 13;
+pub const M_SKIPPED_ITEMS: usize = 14;
+pub const M_SKIPPED_ITEMS_OLD: usize = 15;
+pub const MAP_COUNT: usize = 16;
 
 pub const V_SHARED_PARENTS: usize = 0;
 pub const V_POINT_PAIRS: usize = 1;

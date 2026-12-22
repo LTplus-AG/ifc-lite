@@ -1,0 +1,555 @@
+diff --git a/dist/splats/splat-data.cjs b/dist/splats/splat-data.cjs
+index 810afa9c53c16dcdf0d51de1f9ae0840444ccbe8..938f13eeda833ad6094e9a1f67c86d64cb48c8ae 100644
+--- a/dist/splats/splat-data.cjs
++++ b/dist/splats/splat-data.cjs
+@@ -65,7 +65,8 @@ class GPUSplatData {
+     this.device = device;
+     this.source = source;
+     this.length = length;
+-    this.sphericalHarmonicsDegree = getSplatSourceSphericalHarmonicsDegree(source, length);
++    // ifc-lite #9018 gpu-columns: GPU-only or packed coefficients state their degree explicitly.
++    this.sphericalHarmonicsDegree = source.gpuColumns?.sphericalHarmonics || source.sphericalHarmonicsEncoding === "float16x2" ? source.sphericalHarmonicsDegree ?? 0 : getSplatSourceSphericalHarmonicsDegree(source, length);
+     this.sourceInfo = {
+       sourceBatchIndex: source.sourceBatchIndex ?? 0,
+       sourceRowIndexOffset: rowIndexBase,
+@@ -81,19 +82,26 @@ class GPUSplatData {
+       return vector;
+     };
+     try {
+-      this.positions = track(createSplatGPUVector(device, "positions", source.positions, "float32x3", length));
+-      this.scales = track(createSplatGPUVector(device, "scales", source.scales, "float32x3", length));
+-      this.rotations = track(createSplatGPUVector(device, "rotations", source.rotations, "float32x4", length));
+-      const colorFormat = source.colors instanceof Float32Array ? "float32x4" : "unorm8x4";
+-      this.colors = track(createSplatGPUVector(device, "colors", source.colors, colorFormat, length));
+-      this.opacities = track(createSplatGPUVector(device, "opacities", source.opacities, "float32", length));
++      // ifc-lite #9018 gpu-columns >>>
++      const gpu = source.gpuColumns ?? {};
++      const vector = (name, values, format, count) => gpu[name] ? adoptSplatGPUVector(name, gpu[name], format, count) : createSplatGPUVector(device, name, values, format, count);
++      this.positions = track(vector("positions", source.positions, "float32x3", length));
++      this.scales = track(vector("scales", source.scales, "float32x3", length));
++      this.rotations = track(vector("rotations", source.rotations, "float32x4", length));
++      const colorFormat = source.colorFormat ?? (source.colors instanceof Float32Array ? "float32x4" : "unorm8x4");
++      this.colors = track(vector("colors", source.colors, colorFormat, length));
++      this.opacities = track(vector("opacities", source.opacities, "float32", length));
+       this.rowIndices = track(createSplatGPUVector(device, "rowIndices", rowIndices, "uint32", length));
+-      if (source.semanticIds) {
+-        this.semanticIds = track(createSplatGPUVector(device, "semanticIds", source.semanticIds, "uint32", length));
++      if (source.semanticIds || gpu.semanticIds) {
++        this.semanticIds = track(vector("semanticIds", source.semanticIds, "uint32", length));
+       }
+-      if (source.sphericalHarmonics) {
++      this.sphericalHarmonicsEncoding = source.sphericalHarmonicsEncoding ?? "float32";
++      if (gpu.sphericalHarmonics) {
++        this.sphericalHarmonics = track(adoptSplatGPUVector("sphericalHarmonics", gpu.sphericalHarmonics, "float32", gpu.sphericalHarmonics.byteLength / 4));
++      } else if (source.sphericalHarmonics) {
+         this.sphericalHarmonics = track(createSplatGPUVector(device, "sphericalHarmonics", source.sphericalHarmonics, "float32", source.sphericalHarmonics.length));
+       }
++      // <<< ifc-lite #9018 gpu-columns
+       this.table = new import_api2.GPUTable({
+         vectors: {
+           positions: this.positions,
+@@ -183,6 +191,19 @@ class GPUSplatData {
+     }
+     this.currentRevision++;
+   }
++  // ifc-lite #9018 gpu-columns >>>
++  /** Writes values into one column's GPU buffer at a byte offset, without a CPU copy or a re-sort. */
++  writeGPUColumn(name, values, byteOffset) {
++    if (this.isDestroyed) {
++      throw new Error("Cannot update destroyed Gaussian splat data");
++    }
++    const vector = this[name];
++    if (!vector || name === "rowIndices") {
++      throw new Error(`Unknown Gaussian splat column ${name}`);
++    }
++    vector.data[0].buffer.write(values, byteOffset);
++  }
++  // <<< ifc-lite #9018 gpu-columns
+   /** Updates complete source rows beginning at a batch-local row offset. */
+   updateRows(rowOffset, update) {
+     this.update({ ...update, rowOffset });
+@@ -224,7 +245,10 @@ function makeGPUSplatData(device, source) {
+ }
+ function getSplatSourceLength(source) {
+   const length = source.positions.length / 3;
+-  if (!Number.isInteger(length) || source.scales.length !== length * 3 || source.rotations.length !== length * 4 || source.colors.length !== length * 4 || source.opacities.length !== length || source.semanticIds && source.semanticIds.length !== length) {
++  // ifc-lite #9018 gpu-columns: a column held only on the GPU has no CPU array to check.
++  const gpu = source.gpuColumns ?? {};
++  const rows = (name, stride) => gpu[name] ? gpu[name].byteLength === length * stride * 4 : source[name]?.length === length * stride;
++  if (!Number.isInteger(length) || !rows("scales", 3) || !rows("rotations", 4) || (gpu.colors ? gpu.colors.byteLength !== length * ((source.colorFormat ?? (source.colors instanceof Float32Array ? "float32x4" : "unorm8x4")) === "unorm8x4" ? 4 : 16) : source.colors?.length !== length * 4) || source.opacities.length !== length || source.semanticIds && source.semanticIds.length !== length) {
+     throw new Error("SplatSource columns must contain matching Gaussian splat rows");
+   }
+   return length;
+@@ -251,6 +275,11 @@ function getSplatSourceSphericalHarmonicsDegree(source, rowCount) {
+   }
+   return inferredDegree;
+ }
++// ifc-lite #9018 gpu-columns >>>
++function adoptSplatGPUVector(name, buffer, format, length) {
++  return new import_api2.GPUVector({ type: "buffer", name, buffer, format, length, ownsBuffer: true });
++}
++// <<< ifc-lite #9018 gpu-columns
+ function createSplatGPUVector(device, name, values, format, length) {
+   const usage = import_api.Buffer.VERTEX | import_api.Buffer.COPY_DST | import_api.Buffer.COPY_SRC | (device.type === "webgpu" ? import_api.Buffer.STORAGE : 0);
+   const buffer = device.createBuffer({
+diff --git a/dist/splats/splat-data.d.ts b/dist/splats/splat-data.d.ts
+index f65f76cb119e6b88a52677e733ab78f391352503..59b173bf3f0c1cab5ccedd661c5d67812a9833bb 100644
+--- a/dist/splats/splat-data.d.ts
++++ b/dist/splats/splat-data.d.ts
+@@ -1,4 +1,4 @@
+-import { type Device } from '@luma.gl/core/api';
++import { type Buffer, type Device } from '@luma.gl/core/api';
+ import { GPUVector, GPUTable, type GPURecordBatchSourceInfo } from '@luma.gl/graph/api';
+ import { type SplatSphericalHarmonicsDegree } from "./splat-spherical-harmonics.js";
+ /** Framework-independent, decoded Gaussian splat columns for one source batch. */
+@@ -6,11 +6,11 @@ export type SplatSource = {
+     /** Packed world-space XYZ centers, one Float32 triplet per splat. */
+     positions: Float32Array;
+     /** Packed linear one-sigma XYZ scales, one Float32 triplet per splat. */
+-    scales: Float32Array;
++    scales?: Float32Array;
+     /** Packed quaternion rotations in `[w, x, y, z]` order. */
+-    rotations: Float32Array;
++    rotations?: Float32Array;
+     /** Packed RGBA colors as normalized Uint8 values or unclamped linear Float32 radiance. */
+-    colors: Uint8Array | Float32Array;
++    colors?: Uint8Array | Float32Array;
+     /** Decoded linear opacity values, without source-format logit encoding. */
+     opacities: Float32Array;
+     /** Optional compact semantic class identifier for each source row. */
+@@ -23,6 +23,12 @@ export type SplatSource = {
+     sourceBatchIndex?: number;
+     /** Zero-based global row index of the first source row. */
+     rowIndexBase?: number;
++    /** ifc-lite #9018: filled GPU buffers whose ownership moves to the batch; their CPU arrays may be omitted. */
++    gpuColumns?: Partial<Record<'positions' | 'scales' | 'rotations' | 'colors' | 'opacities' | 'semanticIds' | 'sphericalHarmonics', Buffer>>;
++    /** ifc-lite #9018: format of `gpuColumns.colors` when no CPU colours are given. */
++    colorFormat?: 'unorm8x4' | 'float32x4';
++    /** ifc-lite #9018: 'float16x2' packs two half coefficients per 32-bit word (row-major, no per-row padding). */
++    sphericalHarmonicsEncoding?: 'float32' | 'float16x2';
+ };
+ /** Typed GPU columns retained by one prepared Gaussian splat batch. */
+ export type GPUSplatVectors = {
+@@ -119,6 +125,10 @@ export declare class GPUSplatData {
+     get destroyed(): boolean;
+     /** Updates complete source rows without reallocating owned GPU buffers or changing row identity. */
+     update(update: SplatDataUpdate): void;
++    /** ifc-lite #9018: encoding of the spherical-harmonic GPU column. */
++    readonly sphericalHarmonicsEncoding: 'float32' | 'float16x2';
++    /** ifc-lite #9018: write one column's GPU buffer at a byte offset, without a CPU copy or re-sort. */
++    writeGPUColumn(name: 'positions' | 'scales' | 'rotations' | 'colors' | 'opacities' | 'semanticIds' | 'sphericalHarmonics', values: ArrayBufferView, byteOffset: number): void;
+     /** Updates complete source rows beginning at a batch-local row offset. */
+     updateRows(rowOffset: number, update: Omit<SplatDataUpdate, 'rowOffset'>): void;
+     /** Releases each owned source-column allocation exactly once. */
+diff --git a/dist/splats/splat-data.js b/dist/splats/splat-data.js
+index 4fa95b2875368bea72439a6269313eb1162dbb1e..476247706eb395a43534143b33344b5262f37f99 100644
+--- a/dist/splats/splat-data.js
++++ b/dist/splats/splat-data.js
+@@ -48,7 +48,10 @@ export class GPUSplatData {
+         this.device = device;
+         this.source = source;
+         this.length = length;
+-        this.sphericalHarmonicsDegree = getSplatSourceSphericalHarmonicsDegree(source, length);
++        // ifc-lite #9018 gpu-columns: GPU-only or packed coefficients state their degree explicitly.
++        this.sphericalHarmonicsDegree = source.gpuColumns?.sphericalHarmonics || source.sphericalHarmonicsEncoding === 'float16x2'
++            ? (source.sphericalHarmonicsDegree ?? 0)
++            : getSplatSourceSphericalHarmonicsDegree(source, length);
+         this.sourceInfo = {
+             sourceBatchIndex: source.sourceBatchIndex ?? 0,
+             sourceRowIndexOffset: rowIndexBase,
+@@ -64,19 +67,29 @@ export class GPUSplatData {
+             return vector;
+         };
+         try {
+-            this.positions = track(createSplatGPUVector(device, 'positions', source.positions, 'float32x3', length));
+-            this.scales = track(createSplatGPUVector(device, 'scales', source.scales, 'float32x3', length));
+-            this.rotations = track(createSplatGPUVector(device, 'rotations', source.rotations, 'float32x4', length));
+-            const colorFormat = source.colors instanceof Float32Array ? 'float32x4' : 'unorm8x4';
+-            this.colors = track(createSplatGPUVector(device, 'colors', source.colors, colorFormat, length));
+-            this.opacities = track(createSplatGPUVector(device, 'opacities', source.opacities, 'float32', length));
++            // ifc-lite #9018 gpu-columns >>>
++            const gpu = source.gpuColumns ?? {};
++            const vector = (name, values, format, count) => gpu[name]
++                ? adoptSplatGPUVector(name, gpu[name], format, count)
++                : createSplatGPUVector(device, name, values, format, count);
++            this.positions = track(vector('positions', source.positions, 'float32x3', length));
++            this.scales = track(vector('scales', source.scales, 'float32x3', length));
++            this.rotations = track(vector('rotations', source.rotations, 'float32x4', length));
++            const colorFormat = source.colorFormat ?? (source.colors instanceof Float32Array ? 'float32x4' : 'unorm8x4');
++            this.colors = track(vector('colors', source.colors, colorFormat, length));
++            this.opacities = track(vector('opacities', source.opacities, 'float32', length));
+             this.rowIndices = track(createSplatGPUVector(device, 'rowIndices', rowIndices, 'uint32', length));
+-            if (source.semanticIds) {
+-                this.semanticIds = track(createSplatGPUVector(device, 'semanticIds', source.semanticIds, 'uint32', length));
++            if (source.semanticIds || gpu.semanticIds) {
++                this.semanticIds = track(vector('semanticIds', source.semanticIds, 'uint32', length));
+             }
+-            if (source.sphericalHarmonics) {
++            this.sphericalHarmonicsEncoding = source.sphericalHarmonicsEncoding ?? 'float32';
++            if (gpu.sphericalHarmonics) {
++                this.sphericalHarmonics = track(adoptSplatGPUVector('sphericalHarmonics', gpu.sphericalHarmonics, 'float32', gpu.sphericalHarmonics.byteLength / 4));
++            }
++            else if (source.sphericalHarmonics) {
+                 this.sphericalHarmonics = track(createSplatGPUVector(device, 'sphericalHarmonics', source.sphericalHarmonics, 'float32', source.sphericalHarmonics.length));
+             }
++            // <<< ifc-lite #9018 gpu-columns
+             this.table = new GPUTable({
+                 vectors: {
+                     positions: this.positions,
+@@ -170,6 +183,19 @@ export class GPUSplatData {
+         }
+         this.currentRevision++;
+     }
++    // ifc-lite #9018 gpu-columns >>>
++    /** Writes values into one column's GPU buffer at a byte offset, without a CPU copy or a re-sort. */
++    writeGPUColumn(name, values, byteOffset) {
++        if (this.isDestroyed) {
++            throw new Error('Cannot update destroyed Gaussian splat data');
++        }
++        const vector = this[name];
++        if (!vector || name === 'rowIndices') {
++            throw new Error(`Unknown Gaussian splat column ${name}`);
++        }
++        vector.data[0].buffer.write(values, byteOffset);
++    }
++    // <<< ifc-lite #9018 gpu-columns
+     /** Updates complete source rows beginning at a batch-local row offset. */
+     updateRows(rowOffset, update) {
+         this.update({ ...update, rowOffset });
+@@ -211,10 +237,13 @@ export function makeGPUSplatData(device, source) {
+ }
+ function getSplatSourceLength(source) {
+     const length = source.positions.length / 3;
++    // ifc-lite #9018 gpu-columns: a column held only on the GPU has no CPU array to check.
++    const gpu = source.gpuColumns ?? {};
++    const rows = (name, stride) => gpu[name] ? gpu[name].byteLength === length * stride * 4 : source[name]?.length === length * stride;
+     if (!Number.isInteger(length) ||
+-        source.scales.length !== length * 3 ||
+-        source.rotations.length !== length * 4 ||
+-        source.colors.length !== length * 4 ||
++        !rows('scales', 3) ||
++        !rows('rotations', 4) ||
++        (gpu.colors ? gpu.colors.byteLength !== length * ((source.colorFormat ?? (source.colors instanceof Float32Array ? 'float32x4' : 'unorm8x4')) === 'unorm8x4' ? 4 : 16) : source.colors?.length !== length * 4) ||
+         source.opacities.length !== length ||
+         (source.semanticIds && source.semanticIds.length !== length)) {
+         throw new Error('SplatSource columns must contain matching Gaussian splat rows');
+@@ -243,6 +272,11 @@ function getSplatSourceSphericalHarmonicsDegree(source, rowCount) {
+     }
+     return inferredDegree;
+ }
++// ifc-lite #9018 gpu-columns >>>
++function adoptSplatGPUVector(name, buffer, format, length) {
++    return new GPUVector({ type: 'buffer', name, buffer, format, length, ownsBuffer: true });
++}
++// <<< ifc-lite #9018 gpu-columns
+ function createSplatGPUVector(device, name, values, format, length) {
+     const usage = Buffer.VERTEX |
+         Buffer.COPY_DST |
+diff --git a/dist/splats/splat-renderer.cjs b/dist/splats/splat-renderer.cjs
+index 26b40bb3f290360a8d1434e3e11959ba0078a81b..2c0a85ef9cbb53342de82d2aae050936738a3d91 100644
+--- a/dist/splats/splat-renderer.cjs
++++ b/dist/splats/splat-renderer.cjs
+@@ -137,6 +137,9 @@ class SplatRenderer {
+       semanticFilter: props.semanticFilter,
+       sortMode: props.sortMode ?? "global",
+       depthConvention: props.depthConvention ?? "standard",
++      // ifc-lite KHR cameraDistance >>>
++      sortMetric: props.sortMetric ?? "projected-depth",
++      // <<< ifc-lite KHR cameraDistance
+       depthIntervalSamples: props.depthIntervalSamples,
+       alphaCutoff: props.alphaCutoff ?? props.opacityThreshold ?? 1 / 255,
+       screenSizeCutoffPixels: props.screenSizeCutoffPixels ?? 0,
+@@ -260,6 +263,11 @@ class SplatRenderer {
+     if (props.depthConvention !== void 0) {
+       this.setResolvedProp("depthConvention", props.depthConvention);
+     }
++    // ifc-lite KHR cameraDistance >>>
++    if (props.sortMetric !== void 0) {
++      this.setResolvedProp("sortMetric", props.sortMetric);
++    }
++    // <<< ifc-lite KHR cameraDistance
+     if (props.sortMode !== void 0) {
+       this.setResolvedProp("sortMode", props.sortMode);
+     }
+@@ -519,6 +527,11 @@ class SplatRenderer {
+     this.requiresUniformUpdate = true;
+     if (propertyName === "cameraPosition" || propertyName === "sphericalHarmonicsDegree") {
+       this.requiresWebGLSourceUpdate = this.device.type !== "webgpu";
++      // ifc-lite KHR cameraDistance >>>
++      if (propertyName === "cameraPosition" && this.props.sortMetric === "camera-distance") {
++        this.requiresUpdate = true;
++      }
++      // <<< ifc-lite KHR cameraDistance
+       return;
+     }
+     if (propertyName === "gaussianSupportRadius" || propertyName === "exposure" || propertyName === "toneMapping" || propertyName === "radiusScale" && this.props.screenSizeCutoffPixels <= 0 && typeof previousValue === "number" && previousValue >= 0 && typeof value === "number" && value >= 0 || (propertyName === "kernel2DSize" || propertyName === "maxScreenSpaceSplatSize") && this.props.screenSizeCutoffPixels <= 0 || propertyName === "viewportSize" && this.props.sortMode !== "tile" && this.props.screenSizeCutoffPixels <= 0) {
+@@ -552,6 +565,10 @@ class SplatRenderer {
+     const requiresTileProjection = this.props.sortMode === "tile";
+     const tileColumns = Math.max(Math.ceil(this.props.viewportSize[0] / import_splat_sort.SPLAT_TILE_SIZE_PIXELS), 1);
+     const matrix = this.props.modelViewProjectionMatrix;
++    // ifc-lite KHR cameraDistance >>>
++    const byCameraDistance = this.props.sortMetric === "camera-distance";
++    const [cameraX, cameraY, cameraZ] = this.props.cameraPosition;
++    // <<< ifc-lite KHR cameraDistance
+     for (const [batchIndex, batch] of this.batches.entries()) {
+       const { positions, scales, rotations, colors, opacities } = batch.source;
+       const colorAlphaScale = colors instanceof Float32Array ? 1 : 1 / 255;
+@@ -560,7 +577,8 @@ class SplatRenderer {
+         if (!(0, import_splat_filter.acceptsSplatSemantic)(this.props.semanticFilter, batch, batchRowIndex)) {
+           continue;
+         }
+-        const opacity = opacities[batchRowIndex] * colors[batchRowIndex * 4 + 3] * colorAlphaScale * this.props.alphaScale;
++        // ifc-lite #9018 gpu-columns: GPU-only colours carry alpha one.
++        const opacity = opacities[batchRowIndex] * (colors ? colors[batchRowIndex * 4 + 3] * colorAlphaScale : 1) * this.props.alphaScale;
+         if (!Number.isFinite(opacity) || opacity < this.props.alphaCutoff) {
+           continue;
+         }
+@@ -610,8 +628,15 @@ class SplatRenderer {
+           const tileRow = Math.max(0, Math.floor(screenPositionY / import_splat_sort.SPLAT_TILE_SIZE_PIXELS));
+           tileIndex = tileRow * tileColumns + tileColumn;
+         }
+-        const projectedDepth = clipPositionW !== 0 ? clipPositionZ / clipPositionW : clipPositionZ;
+-        const depth = this.props.depthConvention === "reverse" ? -projectedDepth : projectedDepth;
++        // ifc-lite KHR cameraDistance >>>
++        let depth;
++        if (byCameraDistance) {
++          depth = Math.sqrt((positionX - cameraX) ** 2 + (positionY - cameraY) ** 2 + (positionZ - cameraZ) ** 2);
++        } else {
++          const projectedDepth = clipPositionW !== 0 ? clipPositionZ / clipPositionW : clipPositionZ;
++          depth = this.props.depthConvention === "reverse" ? -projectedDepth : projectedDepth;
++        }
++        // <<< ifc-lite KHR cameraDistance
+         let reference = cachedBatchReferences[batchRowIndex];
+         if (reference) {
+           reference.depth = depth;
+diff --git a/dist/splats/splat-renderer.d.ts b/dist/splats/splat-renderer.d.ts
+index 76b7014c064181143e85106cc2e346b7b84636da..c419b6a3b20e3666dc7b52ba81cef1531f2a1196 100644
+--- a/dist/splats/splat-renderer.d.ts
++++ b/dist/splats/splat-renderer.d.ts
+@@ -24,6 +24,8 @@ export type SplatRendererProps = {
+     sortMode?: SplatSortMode;
+     /** Projected-depth convention for alpha ordering, independent of depthCompare. Defaults to standard. */
+     depthConvention?: 'standard' | 'reverse';
++    /** Back-to-front sort metric: 'camera-distance' orders by Euclidean distance from cameraPosition (KHR_gaussian_splatting). */
++    sortMetric?: 'projected-depth' | 'camera-distance';
+     /** WebGPU only. Fixed render-target sample count for opt-in depth-interval filtering. */
+     depthIntervalSamples?: number;
+     /** Bound depth and side for a depth-interval draw; the texture remains caller-owned. */
+@@ -100,6 +102,7 @@ type ResolvedSplatRendererProps = {
+     semanticFilter?: SplatSemanticFilter;
+     sortMode: SplatSortMode;
+     depthConvention: 'standard' | 'reverse';
++    sortMetric: 'projected-depth' | 'camera-distance';
+     depthIntervalSamples?: number;
+     alphaCutoff: number;
+     screenSizeCutoffPixels: number;
+diff --git a/dist/splats/splat-renderer.js b/dist/splats/splat-renderer.js
+index 321340d79a3615056aed8a4928546e5dda82bac1..313378ebf66df82edf1f29af8d8b08f9ad5bac30 100644
+--- a/dist/splats/splat-renderer.js
++++ b/dist/splats/splat-renderer.js
+@@ -105,6 +105,9 @@ export class SplatRenderer {
+             semanticFilter: props.semanticFilter,
+             sortMode: props.sortMode ?? 'global',
+             depthConvention: props.depthConvention ?? 'standard',
++            // ifc-lite KHR cameraDistance >>>
++            sortMetric: props.sortMetric ?? 'projected-depth',
++            // <<< ifc-lite KHR cameraDistance
+             depthIntervalSamples: props.depthIntervalSamples,
+             alphaCutoff: props.alphaCutoff ?? props.opacityThreshold ?? 1 / 255,
+             screenSizeCutoffPixels: props.screenSizeCutoffPixels ?? 0,
+@@ -234,6 +237,11 @@ export class SplatRenderer {
+         if (props.depthConvention !== undefined) {
+             this.setResolvedProp('depthConvention', props.depthConvention);
+         }
++        // ifc-lite KHR cameraDistance >>>
++        if (props.sortMetric !== undefined) {
++            this.setResolvedProp('sortMetric', props.sortMetric);
++        }
++        // <<< ifc-lite KHR cameraDistance
+         if (props.sortMode !== undefined) {
+             this.setResolvedProp('sortMode', props.sortMode);
+         }
+@@ -509,6 +517,11 @@ export class SplatRenderer {
+         this.requiresUniformUpdate = true;
+         if (propertyName === 'cameraPosition' || propertyName === 'sphericalHarmonicsDegree') {
+             this.requiresWebGLSourceUpdate = this.device.type !== 'webgpu';
++            // ifc-lite KHR cameraDistance >>>
++            if (propertyName === 'cameraPosition' && this.props.sortMetric === 'camera-distance') {
++                this.requiresUpdate = true;
++            }
++            // <<< ifc-lite KHR cameraDistance
+             return;
+         }
+         if (propertyName === 'gaussianSupportRadius' ||
+@@ -555,6 +568,10 @@ export class SplatRenderer {
+         const requiresTileProjection = this.props.sortMode === 'tile';
+         const tileColumns = Math.max(Math.ceil(this.props.viewportSize[0] / SPLAT_TILE_SIZE_PIXELS), 1);
+         const matrix = this.props.modelViewProjectionMatrix;
++        // ifc-lite KHR cameraDistance >>>
++        const byCameraDistance = this.props.sortMetric === 'camera-distance';
++        const [cameraX, cameraY, cameraZ] = this.props.cameraPosition;
++        // <<< ifc-lite KHR cameraDistance
+         for (const [batchIndex, batch] of this.batches.entries()) {
+             const { positions, scales, rotations, colors, opacities } = batch.source;
+             const colorAlphaScale = colors instanceof Float32Array ? 1 : 1 / 255;
+@@ -563,9 +580,9 @@ export class SplatRenderer {
+                 if (!acceptsSplatSemantic(this.props.semanticFilter, batch, batchRowIndex)) {
+                     continue;
+                 }
++                // ifc-lite #9018 gpu-columns: GPU-only colours carry alpha one.
+                 const opacity = opacities[batchRowIndex] *
+-                    colors[batchRowIndex * 4 + 3] *
+-                    colorAlphaScale *
++                    (colors ? colors[batchRowIndex * 4 + 3] * colorAlphaScale : 1) *
+                     this.props.alphaScale;
+                 if (!Number.isFinite(opacity) || opacity < this.props.alphaCutoff) {
+                     continue;
+@@ -617,8 +634,16 @@ export class SplatRenderer {
+                     const tileRow = Math.max(0, Math.floor(screenPositionY / SPLAT_TILE_SIZE_PIXELS));
+                     tileIndex = tileRow * tileColumns + tileColumn;
+                 }
+-                const projectedDepth = clipPositionW !== 0 ? clipPositionZ / clipPositionW : clipPositionZ;
+-                const depth = this.props.depthConvention === 'reverse' ? -projectedDepth : projectedDepth;
++                // ifc-lite KHR cameraDistance >>>
++                let depth;
++                if (byCameraDistance) {
++                    depth = Math.sqrt((positionX - cameraX) ** 2 + (positionY - cameraY) ** 2 + (positionZ - cameraZ) ** 2);
++                }
++                else {
++                    const projectedDepth = clipPositionW !== 0 ? clipPositionZ / clipPositionW : clipPositionZ;
++                    depth = this.props.depthConvention === 'reverse' ? -projectedDepth : projectedDepth;
++                }
++                // <<< ifc-lite KHR cameraDistance
+                 let reference = cachedBatchReferences[batchRowIndex];
+                 if (reference) {
+                     reference.depth = depth;
+diff --git a/dist/splats/splat-shaders.cjs b/dist/splats/splat-shaders.cjs
+index fb0605af3dbd876a21a4d11610b10a78caa59316..27914546feaaa6d64a5d997dc1d739e9c0751bd2 100644
+--- a/dist/splats/splat-shaders.cjs
++++ b/dist/splats/splat-shaders.cjs
+@@ -244,13 +244,32 @@ const SPLAT_STORAGE_WGSL_BASE = (
+ 
+ ${import_splat_spherical_harmonics.SPLAT_SPHERICAL_HARMONIC_BASIS_WGSL}
+ 
++// ifc-lite #9018 float16x2 >>>
++fn splatHalfCoefficient(index : u32) -> f32 {
++  let pair = unpack2x16float(bitcast<u32>(splatSphericalHarmonics[index >> 1u]));
++  return select(pair.x, pair.y, (index & 1u) == 1u);
++}
++// <<< ifc-lite #9018 float16x2
++
+ fn evaluateSplatSphericalHarmonics(
+   color : vec3<f32>,
+   position : vec3<f32>,
+   rowIndex : u32
+ ) -> vec3<f32> {
+-  let coefficientCount = arrayLength(&splatSphericalHarmonics) /
+-    max(arrayLength(&splatOpacities), 1u);
++  // ifc-lite #9018 float16x2 >>>
++  // Float32 storage holds exactly rows * (9 | 24 | 45 | 72) words. Anything else is float16x2: two halves per
++  // word, row-major without per-row padding, so the stored count is the largest of 9 / 24 / 45 that fits.
++  // Halves are always finite (the writer falls back to float32 otherwise), so no word is an f32 NaN.
++  let shRows = max(arrayLength(&splatOpacities), 1u);
++  let shWords = arrayLength(&splatSphericalHarmonics);
++  var coefficientCount = shWords / shRows;
++  let shFloat32 = shWords == shRows * coefficientCount &&
++    (coefficientCount == 9u || coefficientCount == 24u || coefficientCount == 45u || coefficientCount == 72u);
++  if (!shFloat32) {
++    let halves = (2u * shWords) / shRows;
++    coefficientCount = select(select(select(0u, 9u, halves >= 9u), 24u, halves >= 24u), 45u, halves >= 45u);
++  }
++  // <<< ifc-lite #9018 float16x2
+   let requestedBasisCount =
+     (splat.sphericalHarmonicsDegree + 1u) * (splat.sphericalHarmonicsDegree + 1u) - 1u;
+   let basisCount = min(coefficientCount / 3u, requestedBasisCount);
+@@ -264,11 +283,20 @@ fn evaluateSplatSphericalHarmonics(
+   var evaluatedColor = color;
+   for (var basisIndex = 0u; basisIndex < basisCount; basisIndex++) {
+     let coefficientOffset = rowIndex * coefficientCount + basisIndex * 3u;
+-    let coefficients = vec3<f32>(
+-      splatSphericalHarmonics[coefficientOffset],
+-      splatSphericalHarmonics[coefficientOffset + 1u],
+-      splatSphericalHarmonics[coefficientOffset + 2u]
+-    );
++    var coefficients : vec3<f32>;
++    if (shFloat32) {
++      coefficients = vec3<f32>(
++        splatSphericalHarmonics[coefficientOffset],
++        splatSphericalHarmonics[coefficientOffset + 1u],
++        splatSphericalHarmonics[coefficientOffset + 2u]
++      );
++    } else {
++      coefficients = vec3<f32>(
++        splatHalfCoefficient(coefficientOffset),
++        splatHalfCoefficient(coefficientOffset + 1u),
++        splatHalfCoefficient(coefficientOffset + 2u)
++      );
++    }
+     evaluatedColor += coefficients *
+       getSplatSphericalHarmonicBasis(basisIndex, normalizedDirection);
+   }
+diff --git a/dist/splats/splat-shaders.js b/dist/splats/splat-shaders.js
+index 5a0a4847bd5a6f442b89cdef6d3afe1aea7f9179..e86efd2c0795c3a135b65031618d669134e4190d 100644
+--- a/dist/splats/splat-shaders.js
++++ b/dist/splats/splat-shaders.js
+@@ -213,13 +213,32 @@ ${SPLAT_WGSL_SHARED}
+ 
+ ${SPLAT_SPHERICAL_HARMONIC_BASIS_WGSL}
+ 
++// ifc-lite #9018 float16x2 >>>
++fn splatHalfCoefficient(index : u32) -> f32 {
++  let pair = unpack2x16float(bitcast<u32>(splatSphericalHarmonics[index >> 1u]));
++  return select(pair.x, pair.y, (index & 1u) == 1u);
++}
++// <<< ifc-lite #9018 float16x2
++
+ fn evaluateSplatSphericalHarmonics(
+   color : vec3<f32>,
+   position : vec3<f32>,
+   rowIndex : u32
+ ) -> vec3<f32> {
+-  let coefficientCount = arrayLength(&splatSphericalHarmonics) /
+-    max(arrayLength(&splatOpacities), 1u);
++  // ifc-lite #9018 float16x2 >>>
++  // Float32 storage holds exactly rows * (9 | 24 | 45 | 72) words. Anything else is float16x2: two halves per
++  // word, row-major without per-row padding, so the stored count is the largest of 9 / 24 / 45 that fits.
++  // Halves are always finite (the writer falls back to float32 otherwise), so no word is an f32 NaN.
++  let shRows = max(arrayLength(&splatOpacities), 1u);
++  let shWords = arrayLength(&splatSphericalHarmonics);
++  var coefficientCount = shWords / shRows;
++  let shFloat32 = shWords == shRows * coefficientCount &&
++    (coefficientCount == 9u || coefficientCount == 24u || coefficientCount == 45u || coefficientCount == 72u);
++  if (!shFloat32) {
++    let halves = (2u * shWords) / shRows;
++    coefficientCount = select(select(select(0u, 9u, halves >= 9u), 24u, halves >= 24u), 45u, halves >= 45u);
++  }
++  // <<< ifc-lite #9018 float16x2
+   let requestedBasisCount =
+     (splat.sphericalHarmonicsDegree + 1u) * (splat.sphericalHarmonicsDegree + 1u) - 1u;
+   let basisCount = min(coefficientCount / 3u, requestedBasisCount);
+@@ -233,11 +252,20 @@ fn evaluateSplatSphericalHarmonics(
+   var evaluatedColor = color;
+   for (var basisIndex = 0u; basisIndex < basisCount; basisIndex++) {
+     let coefficientOffset = rowIndex * coefficientCount + basisIndex * 3u;
+-    let coefficients = vec3<f32>(
+-      splatSphericalHarmonics[coefficientOffset],
+-      splatSphericalHarmonics[coefficientOffset + 1u],
+-      splatSphericalHarmonics[coefficientOffset + 2u]
+-    );
++    var coefficients : vec3<f32>;
++    if (shFloat32) {
++      coefficients = vec3<f32>(
++        splatSphericalHarmonics[coefficientOffset],
++        splatSphericalHarmonics[coefficientOffset + 1u],
++        splatSphericalHarmonics[coefficientOffset + 2u]
++      );
++    } else {
++      coefficients = vec3<f32>(
++        splatHalfCoefficient(coefficientOffset),
++        splatHalfCoefficient(coefficientOffset + 1u),
++        splatHalfCoefficient(coefficientOffset + 2u)
++      );
++    }
+     evaluatedColor += coefficients *
+       getSplatSphericalHarmonicBasis(basisIndex, normalizedDirection);
+   }

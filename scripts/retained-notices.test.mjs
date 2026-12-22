@@ -125,10 +125,12 @@ test('Refs #7955 notice check discovers a new locked production dependency', t =
   assert.throws(() => checkNotices(f.root), /inventory inputs changed/);
 });
 
-test('Refs #7955 changing the emsdk pin requires notice review', t => {
+test('#7955 #14278 changing the emsdk pin requires a full notice refresh even with a Cargo bump', t => {
   const f = fixture(t);
   f.change('.github/workflows/geometry-platform.yml', text => text.replace('c'.repeat(40), 'd'.repeat(40)));
-  assert.throws(() => checkNotices(f.root), /inventory inputs changed/);
+  assert.throws(() => checkNotices(f.root), /inventory inputs changed.*--refresh --sdk .*--emscripten/);
+  bumpExternal(f);
+  assert.throws(() => checkNotices(f.root), /inventory inputs changed.*--refresh --sdk .*--emscripten/);
 });
 
 test('Refs #7955 removing a declared closure component cannot be hidden by regenerating outputs', t => {
@@ -210,11 +212,11 @@ function bumpExternal(f) {
     license: 'MIT', manifest_path: join(f.root, 'crate-src/Cargo.toml') }] });
 }
 
-test('Refs #7955 cargo-only refresh reuses SDK/toolchain components for a Cargo.lock bump', t => {
+test('#7955 #14278 a Cargo.lock bump recommends the cargo-only refresh and reuses SDK/toolchain components', t => {
   const f = fixture(t);
   const before = f.manifest();
   const metadata = bumpExternal(f);
-  assert.throws(() => checkNotices(f.root), /inventory inputs changed/);
+  assert.throws(() => notices.main(['--check'], f.root), /inventory inputs changed.*node scripts\/retained-notices\.mjs --refresh --cargo-only/);
   refreshCargoOnly(f.root, metadata);
   checkNotices(f.root, false);
   assert.doesNotThrow(() => checkNotices(f.root));
@@ -519,10 +521,17 @@ test('Refs #7955 explicit Apache election wins over the MIT default', () => {
 });
 test('Refs #7955 MIT default retains mandatory Unicode and bundled terms', () => {
   for (const [license, election] of [['(MIT OR Apache-2.0) AND Unicode-3.0', 'MIT AND Unicode-3.0'],
+    ['(Apache-2.0 OR MIT) AND BSD-3-Clause', 'MIT AND BSD-3-Clause'],
     ['MIT OR Apache-2.0 plus bundled components', 'MIT']]) {
     const [resolved] = notices.resolveElections([policyComponent(license)], [mitPolicy], () => mitText);
     assert.equal(resolved.license, license);
     assert.equal(resolved.election, election);
+  }
+  assert.throws(() => notices.resolveElections([policyComponent('(Apache-2.0 OR MIT) AND BSD-3-Clause', 'Apache text only')],
+    [mitPolicy], () => 'Apache text only'), /without verified election/);
+  for (const unsupported of ['MIT AND (Apache-2.0 OR BSD-3-Clause)', '(Apache-2.0 OR MIT) AND (BSD-3-Clause OR ISC)']) {
+    assert.throws(() => notices.resolveElections([policyComponent(unsupported)], [mitPolicy], () => mitText),
+      /without verified election/);
   }
   assert.doesNotThrow(() => notices.resolveElections([policyComponent('Public domain / CC0-1.0 dedication in source')], [], () => ''));
 });

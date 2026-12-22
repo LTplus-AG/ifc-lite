@@ -18,6 +18,7 @@ import { StepExporter } from './step-exporter.js';
 import { MergedExporter } from './merged-exporter.js';
 import { convertStepLine } from './schema-converter.js';
 import { splitTopLevelStepArguments } from './step-argument-parser.js';
+import { Ifc2x3SlotFill } from './schema-converter-ifc2x3-slots.js';
 
 interface Vector {
   why: string;
@@ -156,4 +157,29 @@ describe('IFC2X3 downgrade settles the slots IFC2X3 requires a value in (#4714)'
       expect(unfilledFrom(merged.stats.warnings), JSON.stringify(merged.stats.warnings)).toBe(1);
     });
   }
+});
+
+describe('Ifc2x3SlotFill frames the record past a commented head (#14048)', () => {
+  it('fills a required enum after a head comment holding `(` or `=` (#14048)', () => {
+    const line = "#10/* ( = */=IFCFOOTING('2O2Fr$t4X7Zf8NOew3FLOH',$,'F',$,$,$,$,$,$);";
+    expect(new Ifc2x3SlotFill().apply(line)).toBe("#10/* ( = */=IFCFOOTING('2O2Fr$t4X7Zf8NOew3FLOH',$,'F',$,$,$,$,$,.NOTDEFINED.);");
+  });
+});
+
+it('fills or counts OwnerHistory alongside the enum on a commented footing (#14316)', () => {
+  const line = "#10/* ( = */=IFCFOOTING/* = */('2O2Fr$t4X7Zf8NOew3FLOH',$,'F',$,$,$,$,$,$)/* ) */;";
+  const filled = "#10/* ( = */=IFCFOOTING/* = */('2O2Fr$t4X7Zf8NOew3FLOH',#5,'F',$,$,$,$,$,.NOTDEFINED.)/* ) */;";
+  const fill = new Ifc2x3SlotFill();
+  fill.prefer('#5');
+  expect(fill.apply(line)).toBe(filled);
+  const existing = filled.replace('#5,', '#6,');
+  expect(fill.apply(existing)).toBe(existing);
+  const point = '#11/* ( = */=IFCCARTESIANPOINT((1.,2.,3.));';
+  expect(fill.apply(point)).toBe(point);
+  expect(fill.warnings()).toEqual([]);
+
+  const missing = new Ifc2x3SlotFill();
+  expect(missing.apply(line)).toBe(filled.replace('#5,', '$,'));
+  expect(missing.apply(existing)).toBe(existing);
+  expect(missing.warnings()).toEqual([expect.stringMatching(/^1 record\(s\) keep \$ in OwnerHistory/)]);
 });

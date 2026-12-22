@@ -56,10 +56,9 @@ pub(super) fn admissible(
     let old=live_winding(ring,keep,usize::MAX);
     if old==0||live_winding(ring,keep,i)!=old{return false;}
     for k in 0..ring.len() {
-        if !keep[k]||k==i {continue;}
-        if k!=prev&&k!=next&&(!finite(ring[k])||inside(a,b,c,ring[k],w)){return false;}
+        if !keep[k] || k == i || k == prev { continue; }
+        if k != next && inside(a,b,c,ring[k],w) { return false; }
         let Some(j)=(1..ring.len()).map(|d|(k+d)%ring.len()).find(|&j|keep[j])else{return false};
-        if k==prev||k==i {continue;} // Only old a-b and b-c are replaced.
         if chord_conflict(a,c,ring[k],ring[j]){return false;}
     }
     for contour in other {

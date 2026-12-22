@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Omitting the + 1 revision bump in rollbackAssistantScriptTurn reissues a stale scriptEditorRevision across rollback, failing scriptSlice.test.ts (#13379).",
-  "key": "apps/viewer/src/store/slices/scriptSlice.editor-ops.ts",
-  "mutation": "tests/evidence/viewer-store-script-editor-ops/skip-rollback-revision-bump.oracle.patch",
-  "test": "apps/viewer/src/store/slices/scriptSlice.test.ts"
-}

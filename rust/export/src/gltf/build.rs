@@ -40,10 +40,27 @@ impl MeshView<'_> {
 }
 
 pub(super) fn view_ok(v: &MeshView) -> bool {
-    !v.indices.is_empty()
-        && v.positions.len() >= 9
-        && v.positions.len().is_multiple_of(3)
-        && v.normals.len() == v.positions.len()
+    geometry_ok(v.positions, v.normals, v.indices)
+}
+
+/// The one geometry-sanity gate every glTF assembler applies (in-memory,
+/// multi-buffer, and both bounded passes, which must agree mesh for mesh):
+/// non-empty, matching normals, whole `TRIANGLES` (glTF 2.0 requires an index
+/// count divisible by 3), and every index naming one of the mesh's own
+/// vertices (§3.7.2.1; an out-of-range index is copied into the BIN chunk
+/// verbatim, and in the quantized path also truncated to `u16`).
+pub(super) fn geometry_ok(positions: &[f32], normals: &[f32], indices: &[u32]) -> bool {
+    if indices.is_empty()
+        || positions.len() < 9
+        || !positions.len().is_multiple_of(3)
+        || normals.len() != positions.len()
+        || !indices.len().is_multiple_of(3)
+    {
+        return false;
+    }
+    // The max over the block rather than an early-exit `any`: the fold vectorises.
+    let max_index = indices.iter().fold(0u32, |m, &i| m.max(i));
+    (max_index as usize) < positions.len() / 3
 }
 
 /// One template, its exact occurrence indices, and its inverse world placement.
@@ -97,11 +114,7 @@ fn gltf_scene_center(visible: &[&MeshView<'_>]) -> [f64; 3] {
     if visible.is_empty() {
         [0.0, 0.0, 0.0]
     } else {
-        [
-            (wmin[0] + wmax[0]) * 0.5,
-            (wmin[1] + wmax[1]) * 0.5,
-            (wmin[2] + wmax[2]) * 0.5,
-        ]
+        super::nodes::bounds_midpoint(wmin, wmax)
     }
 }
 

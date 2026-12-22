@@ -40,6 +40,7 @@ import { FileUp } from 'lucide-react';
 import { Spinner } from '@/components/ui/spinner';
 import { Button } from '@/components/ui/button';
 import { toast } from '@/components/ui/toast';
+import { HiddenFileInput } from '@/components/ui/hidden-file-input';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
 import { posthog } from '@/lib/analytics';
@@ -101,12 +102,10 @@ export function DxfUnderlayPanel({ onCenterOnModel, planViewActive, georeference
       {/* The inspector tab (#5495) carries the title; no panel-owned header. */}
       {/* Content */}
       <div className="flex-1 overflow-y-auto p-3 space-y-3">
-        <input
+        <HiddenFileInput
           ref={fileInputRef}
-          type="file"
           accept=".dxf"
           multiple
-          className="hidden"
           onChange={handleFileChange}
         />
         <label className="block space-y-1 text-xs">

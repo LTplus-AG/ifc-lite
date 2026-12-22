@@ -7,7 +7,7 @@
 export { SceneOverlayRoot } from './SceneOverlayRoot';
 export { OverlayDefs, OVERLAY_GLOW_FILTER, OVERLAY_ARROWHEAD_ACCENT_MARKER, OVERLAY_ARROWHEAD_INK_MARKER } from './OverlayDefs';
 export { SceneProjector } from './projector';
-export { useSceneProjector } from './SceneProjectorProvider';
+export { useSceneProjector, wakeSceneProjectors } from './SceneProjectorProvider';
 export { useSceneLayer } from './SceneLayers';
 export { useWorldAnchor, defaultApplyTransform } from './useWorldAnchor';
 export type { WorldAnchorHandle, UseWorldAnchorOptions } from './useWorldAnchor';

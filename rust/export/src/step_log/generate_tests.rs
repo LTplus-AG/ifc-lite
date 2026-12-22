@@ -73,9 +73,9 @@ fn declared_data_type_gates_enumerated_tokens_like_ts() {
 fn overlay_prop_mut_data_type_routes_through_collect_and_generate() {
     let run = |ty: u8, data_type: Option<&str>| {
         let src = Source::index(FIXTURE);
-        let mut base = BaseSets::new(&src, &[8].into_iter().collect());
+        let mut base = BaseSets::new(&src, "IFC4", &[8].into_iter().collect());
         let mut overlay = Overlay::default();
-        overlay.set_property(&mut base, 8, "Pset_WallCommon", prop(ty, "EXISTING", data_type));
+        overlay.set_property(&mut base, 8, "Pset_WallCommon", prop(ty, "EXISTING", data_type)).expect("an ordinary set");
         let mut pass = Pass::new(&src, "IFC4", overlay);
         let collected = collect(&mut pass, &mut base).expect("collect");
         generate(&mut pass, collected).expect("generate");

@@ -19,6 +19,7 @@ import type { LayerStackEntry } from '@/store/slices/layerStackSlice';
 import { pathTail } from '@/lib/layers/stack';
 import { Ghost } from 'lucide-react';
 import { ACTIVE_BORDERED_STATE_CLASS } from '@/components/ui/active-state';
+import { PlainButton } from '@/components/ui/plain-button';
 
 type ChangeKind = 'added' | 'deleted' | 'modified';
 
@@ -137,11 +138,10 @@ export function LayerDiffView({ entry, diff }: { entry: LayerStackEntry; diff: S
         <span className="truncate text-2xs font-medium" title={entry.name}>
           {t('layersPanel.diffView.title', { name: entry.name })}
         </span>
-        <button
-          type="button"
+        <PlainButton
           onClick={toggleGhost}
           aria-pressed={ghosting}
-          className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-1.5 py-px text-2xs font-medium leading-none transition-colors ${
+          className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-1.5 py-px text-2xs font-medium leading-none ${
             ghosting
               ? ACTIVE_BORDERED_STATE_CLASS
               : 'border-border text-muted-foreground hover:bg-muted/60'
@@ -149,24 +149,23 @@ export function LayerDiffView({ entry, diff }: { entry: LayerStackEntry; diff: S
         >
           <Ghost className="size-2.5" aria-hidden />
           {t(ghosting ? 'layersPanel.diffView.ghostingOn' : 'layersPanel.diffView.ghostingOff')}
-        </button>
+        </PlainButton>
       </div>
       <div className="flex items-center gap-1 pb-1.5">
         {counts.map(({ kind, count }) => {
           const m = KIND_META[kind];
           const active = kindFilter === kind;
           return (
-            <button
+            <PlainButton
               key={kind}
-              type="button"
               disabled={count === 0}
               onClick={() => setKindFilter(active ? null : kind)}
-              className={`rounded-full border px-1.5 py-px text-2xs font-medium leading-none transition-colors disabled:opacity-40 ${
+              className={`rounded-full border px-1.5 py-px text-2xs font-medium leading-none disabled:opacity-40 ${
                 active ? m.chip : 'border-border text-muted-foreground hover:bg-muted/60'
               }`}
             >
               {t(m.countKey, { count })}
-            </button>
+            </PlainButton>
           );
         })}
       </div>
@@ -179,11 +178,10 @@ export function LayerDiffView({ entry, diff }: { entry: LayerStackEntry; diff: S
           {visible.slice(0, ROW_LIMIT).map((row) => {
             const m = KIND_META[row.kind];
             return (
-              <button
+              <PlainButton
                 key={`${row.kind}:${row.path}`}
-                type="button"
                 onClick={() => selectPath(row.path)}
-                className="group flex items-start gap-1.5 rounded px-1 py-0.5 text-left transition-colors hover:bg-muted/60"
+                className="group flex items-start gap-1.5 rounded px-1 py-0.5 text-left hover:bg-muted/60"
                 title={row.path}
               >
                 <span className={`mt-1.5 size-1.5 shrink-0 rounded-full ${m.dot}`} aria-hidden />
@@ -195,7 +193,7 @@ export function LayerDiffView({ entry, diff }: { entry: LayerStackEntry; diff: S
                     </span>
                   )}
                 </span>
-              </button>
+              </PlainButton>
             );
           })}
           {visible.length > ROW_LIMIT && (

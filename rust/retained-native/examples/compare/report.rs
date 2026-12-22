@@ -2,7 +2,7 @@
 use super::metrics::{bbox_deviation, relative, Metrics};
 use ifc_lite_retained_native::ShapeOnlyProduct;
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default)]
 pub struct Report {
@@ -62,7 +62,7 @@ pub struct Report {
     pub source_area: Option<f64>,
 }
 #[path = "unverified.rs"]
-mod unverified;
+pub(crate) mod unverified;
 use unverified::{face_set_closure_summary, says_unverified, unverified_summary};
 impl Report {
     // One comparison row combines both independently measured sides and source expectations.
@@ -109,6 +109,7 @@ impl Report {
         self.source_area = self.area_authorities.get(model, shape.product_id).or_else(|| (shape.cuts == 0 && bands == 0)
             .then(|| ifc_lite_retained_native::oracle::faces::uncut(sources.analytic, shape.product_id)).flatten()
             .map(|faces| faces.values().map(|face| face.area_m2).sum()));
+        let source_volume = authority.map(|a| (a.volume, a.bbox)).or(if opening.is_some() { None } else { source });
         let [source_rel, vol, area, bbox, source_bbox] = self.check_measurements(
             open,
             &format!("{model}:{}", shape.product_id),
@@ -117,7 +118,7 @@ impl Report {
             actual,
             compared,
             exact,
-            authority.map(|a| (a.volume, a.bbox)).or(if opening.is_some() { None } else { source }),
+            source_volume,
             tolerances,
             exact_report_only,
         );
@@ -143,6 +144,9 @@ impl Report {
                 _ => {}
             }
         }
+        // Every measurement check above still ran; only the missing source is added.
+        let source_checked = source_volume.is_some() || opening.is_some() || bounded.is_some();
+        self.record_analytic_omission(&product_label, sources.analytic, shape.product_id, source_checked);
         for result in results.iter().filter(|r| says_unverified(r.family, &results)) {
             self.unverified.push(json!({"product": product_label, "family": result.family, "gated": result.gated, "reason": result.reason}));
         }
@@ -360,6 +364,29 @@ impl Report {
             }
         }
         [source_rel, vol, area, bbox, source_bbox]
+    }
+    /// #14048: a model's universe. Two empty sets are equal, so a model with nothing to
+    /// compare (empty, unparseable, an LFS pointer, project-only) passed every gate.
+    /// Refusal-only models have candidates, so this asks for candidates, not publications.
+    pub fn check_universe(&mut self, model: &str, candidates: &BTreeSet<u32>, seen: &BTreeSet<u32>) {
+        if candidates.is_empty() {
+            self.universe_mismatch.push(format!(
+                "{model}: no canonical product candidates (empty, unparseable, an LFS pointer or project-only)"
+            ));
+        }
+        if candidates != seen {
+            self.universe_mismatch.push(format!("{model}: scheduler/outcome universe differs"));
+        }
+    }
+    /// #14048: the process verdict. `--gate` fails on any violation, universe mismatch or
+    /// absent fixture. Under `IFC_LITE_REQUIRE_FIXTURES=1` an absent fixture fails every
+    /// run, a `--manifest` shard included, not only a later check of its summary.
+    pub fn failure(&self, gate: bool, require_fixtures: bool) -> Option<String> {
+        if require_fixtures && !self.skipped.is_empty() {
+            return Some(format!("IFC_LITE_REQUIRE_FIXTURES=1 but fixtures are absent: {}", self.skipped.join("; ")));
+        }
+        let failed = !self.violations.is_empty() || !self.universe_mismatch.is_empty() || !self.skipped.is_empty();
+        (gate && failed).then(|| "native comparison gate failed; see summary.json".to_owned())
     }
     pub fn summary(&self) -> Value {
         json!({"schema":"ifc-lite.native-retained-comparison/1", "candidates":self.candidates,

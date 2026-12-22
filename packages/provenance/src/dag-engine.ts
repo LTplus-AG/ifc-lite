@@ -6,7 +6,7 @@
  * Incremental DAG engine for node-hash-v0 (packages/provenance/SPEC.md):
  * memoized recompute through the dependency graph with cache-hit telemetry.
  *
- * `ProvenanceDag` is a thin, store-agnostic wrapper over {@link computeNodeHash}
+ * `ProvenanceDag` is a thin, store-agnostic wrapper over `computeNodeHash`
  * (`./node-hash.js`) that adds a general dependency graph so a caller doesn't have to
  * hand-write "which ancestors does this leaf feed" propagation logic for
  * every DAG shape.

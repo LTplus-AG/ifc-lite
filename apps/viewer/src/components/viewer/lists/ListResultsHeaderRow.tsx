@@ -12,6 +12,7 @@ import type { Dispatch, SetStateAction } from 'react';
 import { ArrowUp, ArrowDown, ChevronDown } from 'lucide-react';
 import type { ColumnDefinition } from '@ifc-lite/lists';
 import { cn } from '@/lib/utils';
+import { PlainButton } from '@/components/ui/plain-button';
 import { useTranslation } from '@/i18n/useTranslation';
 import { ColumnHeaderMenu } from './ColumnHeaderMenu';
 import { ColumnResizeHandle } from './ColumnResizeHandle';
@@ -63,7 +64,7 @@ export function ListResultsHeaderRow({
             )}
             style={{ width: columnWidths[colIdx] }}
           >
-            <button className="flex min-w-0 flex-1 items-center gap-1 hover:text-foreground" onClick={() => onHeaderClick(colIdx)}>
+            <PlainButton className="flex min-w-0 flex-1 items-center gap-1 hover:text-foreground" onClick={() => onHeaderClick(colIdx)}>
               {groupedBy && <ChevronDown className="h-3 w-3 shrink-0 text-primary" aria-label={t('lists.resultsTable.groupedAriaLabel')} />}
               {groupedBy && groupColumnIds.length > 1 && (
                 <span className="shrink-0 text-2xs font-semibold tabular-nums text-primary" aria-label={t('lists.resultsTable.groupingLevelAriaLabel', { level: groupLevel + 1 })}>
@@ -73,7 +74,7 @@ export function ListResultsHeaderRow({
               <span className="truncate">{col.label ?? col.propertyName}{unit ? ` (${unit})` : ''}</span>
               {summed && <span className="text-primary">{t('lists.resultsTable.sumIcon')}</span>}
               {sortCol === colIdx && (sortDir === 'asc' ? <ArrowUp className="h-3 w-3 shrink-0" /> : <ArrowDown className="h-3 w-3 shrink-0" />)}
-            </button>
+            </PlainButton>
             {onToggleGroup && (
               <ColumnHeaderMenu
                 isNumeric={numericCols[colIdx]}

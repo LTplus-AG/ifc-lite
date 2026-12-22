@@ -143,10 +143,7 @@ function metaMapOf(doc: SeedMetaDoc): { get(key: string): unknown; set(key: stri
   // Top-level shared type `TOP.META` from @ifc-lite/collab's doc schema. Free
   // form and NOT emitted by `snapshotToIfcx` (that reads only header/imports/
   // schemas), so stamping here is invisible to the joiner's IFCX rebuild.
-  return doc.getMap('meta') as unknown as {
-    get(key: string): unknown;
-    set(key: string, value: unknown): unknown;
-  };
+  return doc.getMap<unknown>('meta');
 }
 
 /** Stamp the seed attempt into the room. Called once, after the attempt. */
@@ -181,7 +178,7 @@ export function interruptedSeedMarker(at: string): GeometrySeedMarker {
  */
 export function readGeometrySeedMarker(doc: SeedMetaDoc): GeometrySeedMarker | null {
   const raw = metaMapOf(doc).get(GEOMETRY_SEED_META_KEY);
-  if (!raw || typeof raw !== 'object') return null;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const rec = raw as Record<string, unknown>;
   const num = (v: unknown): number | null =>
     typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null;

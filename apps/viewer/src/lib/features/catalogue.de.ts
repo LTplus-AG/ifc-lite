@@ -58,6 +58,7 @@ export const FEATURE_CATALOGUE_DE: Readonly<Record<FeatureId, FeatureText>> = {
   'check.bcf': { label: 'BCF-Themen', description: 'Der Bereich BCF: Themen, Kommentare und Ansichtspunkte, auch die Verbindung zu BCF-Servern.' },
   'check.validation': { label: 'Datenprüfung', description: 'Der Bereich Datenprüfung: IDS-Prüfungen und regelbasierte Informationsprüfungen.' },
   'check.ids-authoring': { label: 'IDS erstellen', description: 'Der Bereich IDS Studio zum Schreiben von IDS-Dokumenten.' },
+  'check.solar': { label: 'Solaranalyse', description: 'Sonneneinstrahlung, Schattenstunden und Photovoltaikplanung.' },
   'check.clash': { label: 'Kollisionsprüfung', description: 'Der Bereich Kollisionen.' },
   'check.review': { label: 'Prüfbereich', description: 'Der Bereich Review, der die Befunde der Prüfbereiche sammelt.' },
   'check.load-report': { label: 'Ladebericht', description: 'Der Bereich Ladebericht: Geometriediagnose für die geladenen Modelle.' },

@@ -338,7 +338,7 @@ export class OpfsStorageController {
   } {
     const s = this.requireReadySession();
     // Bound each reply while reading the table, before allocating transferable arrays.
-    const maxPairs = 65_536;
+    const maxPairs = 262_144;
     const voids = s.voids.lookupSortedKeys(sortedIds, maxPairs);
     const styles = s.styles.lookupSortedKeys(sortedIds, maxPairs);
     const types = s.types.lookupSortedKeys(sortedIds, maxPairs);

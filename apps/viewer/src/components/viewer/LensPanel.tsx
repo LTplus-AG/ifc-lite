@@ -25,6 +25,7 @@ import { Button } from '@/components/ui/button';
 import { IconButton } from '@/components/ui/icon-button';
 import { EmptyState } from '@/components/ui/empty-state';
 import { toast } from '@/components/ui/toast';
+import { HiddenFileInput } from '@/components/ui/hidden-file-input';
 import { tourAnchor, TOUR_ANCHORS } from '@/lib/tours/anchors';
 import { useViewerStore } from '@/store';
 import { useLensDiscovery } from '@/hooks/useLensDiscovery';
@@ -254,7 +255,7 @@ export function LensPanel({ onClose }: LensPanelProps) {
           >
             <Upload className="h-3.5 w-3.5" />
           </IconButton>
-          <input ref={fileInputRef} type="file" accept=".json" className="hidden" onChange={handleImport} />
+          <HiddenFileInput ref={fileInputRef} accept=".json" onChange={handleImport} />
           {activeLensId && (
             <Button
               variant="ghost"

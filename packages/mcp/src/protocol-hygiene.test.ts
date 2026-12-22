@@ -239,6 +239,8 @@ describe('instructions and manifest', () => {
     const { init } = await initialized();
     expect(new TextEncoder().encode(init.instructions).length).toBeLessThan(4096);
     expect(init.instructions).not.toMatch(/All tools accept/);
+    // Last, so a client that truncates the text keeps the conventions.
+    expect(init.instructions.indexOf('Parametric definitions')).toBeGreaterThan(init.instructions.indexOf('\nConventions\n'));
     const registered = new Set(buildDefaultToolRegistry().list().map((t) => t.name));
     const named = [...init.instructions.matchAll(/\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b/g)].map((m) => m[0]);
     const notTools = new Set(['model_id', 'global_id', 'express_id', 'list_changed', 'spatial-tree', 'property-sets']);

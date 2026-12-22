@@ -25,7 +25,13 @@ pub(super) fn apply(product: &mut ShapeOnlyProduct, context: &Context<'_>)
     -> Result<[Requirement; 1], RetainedExecutionError> {
     for part in &mut product.parts {
         require_frame(part)?;
-        part.normals = Some(mesh::corner_normals(part, context.angle_degrees, context.resources, &mut product._storage)?);
+        // `prepare` already charged this buffer to the product; fill it in place
+        // rather than charging and holding a second one for the same corners.
+        let normals = match part.normals.take() {
+            Some(prepared) => mesh::fill_corner_normals(part, prepared, context.angle_degrees, context.resources)?,
+            None => mesh::corner_normals(part, context.angle_degrees, context.resources, &mut product._storage)?,
+        };
+        part.normals = Some(normals);
     }
     Ok([Requirement::SurfaceNormals])
 }

@@ -58,7 +58,7 @@ fn rust_entity_trivia_matches_shared_vectors() {
 
 #[test]
 fn rust_typed_value_trivia_matches_shared_vectors() {
-    let mut checked = 0;
+    let (mut checked, mut strings_checked) = (0, 0);
     for case in cases() {
         if case["trivia"].as_str() != Some("typedValue") {
             continue;
@@ -71,17 +71,22 @@ fn rust_typed_value_trivia_matches_shared_vectors() {
         let result = parse_entity(&owned);
 
         if !accepted {
-            // Rust rejects the whole record where TypeScript falls through to
-            // its plain-string branch; the shared property is only that
-            // NEITHER reads attribute 0 as a typed value. Both shapes pass.
-            if let Ok((_, _, args)) = result {
-                if let Some(arg) = args.first() {
-                    assert!(
-                        !matches!(arg, Token::TypedValue(..)),
-                        "case `{name}`: {record:?} must not read as a typed value, got {arg:?}"
-                    );
-                }
+            // A rejected vector with a `stringValue` is a quoted look-alike:
+            // the record is well formed and attribute 0 is exactly that text.
+            if let Some(text) = case["stringValue"].as_str() {
+                strings_checked += 1;
+                let (_, _, args) = result
+                    .unwrap_or_else(|e| panic!("case `{name}`: expected {record:?} to parse: {e}"));
+                assert_eq!(args, [Token::String(text.as_bytes())], "case `{name}`");
+                continue;
             }
+            // Every other rejection: Rust refuses the whole record where
+            // TypeScript falls through to its plain-string branch. Both are
+            // refusals to read a typed value, which is the shared property.
+            assert!(
+                result.is_err(),
+                "case `{name}`: expected {record:?} to be rejected, got {result:?}"
+            );
             continue;
         }
         let (_, _, args) =
@@ -89,14 +94,15 @@ fn rust_typed_value_trivia_matches_shared_vectors() {
         let want_type = case["typeName"]
             .as_str()
             .expect("an accepted typedValue case carries typeName");
-        match args.first() {
-            Some(Token::TypedValue(type_name, _)) => assert_eq!(
+        match args.as_slice() {
+            [Token::TypedValue(type_name, _)] => assert_eq!(
                 *type_name,
                 want_type.as_bytes(),
                 "case `{name}`: typed value type name"
             ),
-            other => panic!("case `{name}`: expected a TypedValue, got {other:?}"),
+            other => panic!("case `{name}`: expected one TypedValue, got {other:?}"),
         }
     }
     assert!(checked >= 5, "expected the typedValue cases, found {checked}");
+    assert!(strings_checked >= 2, "expected the quoted look-alikes, found {strings_checked}");
 }

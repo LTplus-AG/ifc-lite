@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { useState } from 'react';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Button } from '@/components/ui/button';
 import { useTranslation } from '@/i18n/useTranslation';
 import { useViewerStore } from '@/store';
@@ -27,15 +28,15 @@ export function GroupLifecycleReview({ proposal, origin }: { proposal: GroupProp
   return <section aria-label={t('groupReview.title')} className="mx-3 my-2 rounded border border-border p-3 text-xs space-y-2">
     <h3 className="font-medium">{proposal.title}</h3><p>{t('groupReview.hint')}</p>
     <ul className="space-y-2 max-h-64 overflow-auto">{proposal.operations.map((operation, index) => <li key={index}>
-      <label className="flex items-center gap-2"><input type="checkbox" checked={approved.has(index)} disabled={!!receipt}
-        onChange={event => {
+      <label className="flex items-center gap-2"><Checkbox checked={approved.has(index)} disabled={!!receipt}
+        onCheckedChange={checked => {
           const next = new Set(approved);
-          if (event.target.checked) next.add(index); else next.delete(index);
+          if (checked) next.add(index); else next.delete(index);
           setApproved(next); if (review) prepare(next);
         }} />{t(`groupReview.op.${operation.op}`)}</label>
       <pre className="whitespace-pre-wrap break-words">{JSON.stringify(operation, null, 2)}</pre>
     </li>)}</ul>
-    {!receipt && <label className="flex items-center gap-2"><input type="checkbox" checked={acknowledged} onChange={event => setAcknowledged(event.target.checked)} />{t('groupReview.acknowledgement')}</label>}
+    {!receipt && <label className="flex items-center gap-2"><Checkbox checked={acknowledged} onCheckedChange={setAcknowledged} />{t('groupReview.acknowledgement')}</label>}
     {!receipt && <Button size="sm" variant="outline" disabled={!approved.size} onClick={() => prepare()}>{t('groupReview.prepare')}</Button>}
     {review && <>
       <output className="block">{t('groupReview.population', { created: delta.filter(row => !row.before).length,

@@ -153,10 +153,18 @@ pub(super) fn prepare_prism(op: &CutterKind, host: &Mesh) -> Option<PrismFrame> 
     }
 }
 
+/// Largest host-local coordinate magnitude (9e12 m) whose 1 µm weld key
+/// stays well inside `i64` (saturation starts near 9.22e12 m).
+const MAX_WELD_COORD: f64 = 9.0e12;
+
 /// Detect the reconciled cutter's prism from host-local vertices, signed
 /// volume and welded cap-boundary topology. Invalid coordinates/indices
 /// keep the existing exact-kernel fallback.
 fn detect_mesh_prism_in_host_frame(m: &Mesh, origin: V3) -> Option<PrismFrame> {
+    // `chunks_exact` would silently drop a trailing partial triple.
+    if !m.positions.len().is_multiple_of(3) || !m.indices.len().is_multiple_of(3) {
+        return None;
+    }
     // Host-local f64 verts (cutter origin folded, host origin removed).
     let o = m.origin;
     let vc = m.positions.len() / 3;
@@ -167,21 +175,28 @@ fn detect_mesh_prism_in_host_frame(m: &Mesh, origin: V3) -> Option<PrismFrame> {
             c[1] as f64 + o[1] - origin[1],
             c[2] as f64 + o[2] - origin[2],
         ];
-        if p.iter().any(|x| !x.is_finite()) {
+        // Also refuses coordinates whose µm weld key below would saturate
+        // `i64` and collapse distinct vertices (|x| / 1e-6 near 2^63).
+        if p.iter().any(|x| !(x.abs() < MAX_WELD_COORD)) {
             return None;
         }
         raw.push(p);
     }
-    // Enclosed volume from the raw (per-face-vertex) soup.
+    // Enclosed volume from the raw (per-face-vertex) soup, about a local
+    // vertex: summing `a·(b×c)` about the world origin cancels
+    // catastrophically once the cutter sits far from it.
+    let r = raw.first().copied().unwrap_or([0.0; 3]);
     let mut vol6 = 0.0;
     for t in m.indices.chunks_exact(3) {
         if t.iter().any(|&i| i as usize >= vc) {
             return None;
         }
         let (a, b, c) = (raw[t[0] as usize], raw[t[1] as usize], raw[t[2] as usize]);
-        vol6 += dot(a, cross(b, c));
+        vol6 += dot(sub(a, r), cross(sub(b, r), sub(c, r)));
     }
-    // Weld by position for exact edge stitching of the cap boundary.
+    // Weld by position for exact edge stitching of the cap boundary
+    // (coordinates are bounded by `MAX_WELD_COORD`, so the key cannot
+    // saturate).
     let mut wverts: Vec<V3> = Vec::new();
     let mut wmap: FxHashMap<(i64, i64, i64), usize> = FxHashMap::default();
     let q = |x: f64| (x / 1.0e-6).round() as i64;

@@ -70,11 +70,3 @@ pub(super) struct GeometryBuilder {
     /// one bad child cannot desynchronise the enclosing document parser.
     pub(super) invalid: bool,
 }
-
-pub(super) fn properties(attributes: &Attributes) -> super::super::model::LandXmlProperties {
-    attributes
-        .iter()
-        .filter(|(name, _)| !name.starts_with("xmlns"))
-        .map(|(name, value)| (name.clone(), value.clone()))
-        .collect()
-}

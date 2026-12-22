@@ -35,12 +35,16 @@ impl SmlibWorker {
                     },
                 )?;
                 let (min, max) = bounds(&mesh.positions);
-                // Straight pipe: independent analytic cylinder bounds.
-                if !curved
-                    && (0..3).any(|i| {
-                        (min[i] - [-0.25, -0.25, 0.][i]).abs() > 0.002
-                            || (max[i] - [0.25, 0.25, 5.][i]).abs() > 0.002
-                    })
+                // Independent analytic bounds: a cylinder, or a quarter torus
+                // whose end caps lie in the planes y = 0 and x = 0. An empty
+                // mesh has infinite bounds, so it fails here too.
+                let (low, high) = if curved {
+                    ([0., 0., -0.25], [4.25, 4.25, 0.25])
+                } else {
+                    ([-0.25, -0.25, 0.], [0.25, 0.25, 5.])
+                };
+                if (0..3)
+                    .any(|i| (min[i] - low[i]).abs() > 0.002 || (max[i] - high[i]).abs() > 0.002)
                 {
                     return Err(WorkerError::Unqualified(
                         "rational pipe bounds witness failed",

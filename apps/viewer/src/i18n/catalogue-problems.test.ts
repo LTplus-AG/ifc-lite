@@ -11,6 +11,7 @@ import { flowReviewEn } from './catalogues/flow-review.en';
 import { registerEnglish } from './registry';
 import { messageParameters } from './__tests__/message-parameters';
 import { lazyMessageParameters } from './lazy-catalogue-shape';
+import { requiredModule } from './__tests__/required-module';
 
 describe('checkCatalogue (#4785)', () => {
   it('accepts a partial catalogue that keeps every placeholder, in any word order', () => {
@@ -217,5 +218,12 @@ it('shared common.* UI labels exist across all shipped locales without retired d
   ] as const;
   for (const key of retiredDuplicates) {
     assert.equal(key in en, false, `retired duplicate key still present in en: ${key}`);
+  }
+});
+
+it('startup metadata matches every lazy definition-editor key and placeholder (LTplus-AG/ifcx-param#34)', async () => {
+  const { paramDefinitionEn } = await requiredModule(() => import('./catalogues/param-definition.en'), 'the definition-editor catalogue exists');
+  for (const [key, value] of Object.entries(paramDefinitionEn)) {
+    assert.deepEqual(lazyMessageParameters(key), messageParameters(value), key);
   }
 });

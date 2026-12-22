@@ -123,9 +123,9 @@ JSON, unsupported format/version, invalid references, alignment, triangle
 indices and invalid scalar values throw `RhinoSceneError`. Writing an archive
 version other than 7 or 8 also throws `RhinoSceneError`.
 
-The MIT-licensed `rhino3dm@8.35.0` runtime is pinned and imported lazily through
+The MIT-licensed `rhino3dm@9.3.0-beta.0` runtime is pinned and imported lazily through
 the package's `#rhino-factory` import: `rhino3dm/rhino3dm.module.js` in browsers,
-`rhino3dm` in Node. Importing this package loads neither the runtime nor its WASM. Initialization is shared across
+`rhino3dm` in Node.js 22 or later. Importing this package loads neither the runtime nor its WASM. Initialization is shared across
 writes, and the first call's `locateFile` applies to that runtime. Failed
 initialization can be retried. A browser build must serve the WASM separately;
 Vite does not automatically copy it from this dynamic import.
@@ -144,7 +144,7 @@ spec's “Object identity” section. Rhino generates GUIDs and timestamps, so
 
 Tests round-trip archives 7 and 8, including blocks, non-symmetric transforms,
 earth anchors and survey-scale vertex precision. The heap-growth check is
-skipped on 8.35.0: its heap views and wasmMemory are closure-private, with no
+skipped on 9.3.0-beta.0: its heap views and wasmMemory are closure-private, with no
 exported heap-size API. Three repeated writes and recovery from a thrown
 progress callback are still exercised.
 
@@ -152,7 +152,7 @@ The writer validates and parses the scene once and returns `{ bytes, warnings, o
 
 The writer sets `EarthAnchorPoint.earthBasepointElevationZero` to
 `BasepointZero.MeanSeaLevel` because IFC `RefElevation` is above mean sea level.
-In rhino3dm 8.35.0 this setting works in memory but does not survive archive
+In rhino3dm 9.3.0-beta.0 this setting works in memory but does not survive archive
 write/read: [openNURBS writes an unset coordinate system into the newer field](https://github.com/mcneel/opennurbs/blob/8.x/opennurbs_3dm_settings.cpp#L4088-L4091),
 which overrides the legacy value when read. Expected-failure tests track this
 upstream limitation for archive versions 7 and 8.

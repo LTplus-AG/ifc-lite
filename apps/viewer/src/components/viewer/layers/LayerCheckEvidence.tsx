@@ -20,6 +20,7 @@ import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
 import { LayerRegistryClient, RegistryError } from '@/lib/layers/registry-client';
 import { downloadBlob } from '@/lib/export/download';
+import { PlainButton } from '@/components/ui/plain-button';
 
 interface ReportEntity {
   entityType: string;
@@ -146,27 +147,25 @@ export function LayerCheckEvidence({ digest }: { digest: string }) {
         ) : (
           <span>{t('layersPanel.checkEvidence.notIdsReport')}</span>
         )}
-        <button
-          type="button"
+        <PlainButton
           onClick={download}
           className="ml-auto inline-flex items-center gap-0.5 rounded px-1 hover:bg-muted/60"
           aria-label={t('layersPanel.checkEvidence.downloadAriaLabel')}
         >
           <Download className="size-2.5" aria-hidden />
           {t('layersPanel.checkEvidence.downloadLabel')}
-        </button>
+        </PlainButton>
       </div>
       {shown.map(({ spec, entity }, i) => {
         const linkable = entity.globalId !== undefined && pathToId?.has(entity.globalId);
         const reason = failureReasonOf(entity);
         return (
-          <button
+          <PlainButton
             key={`${entity.globalId ?? entity.entityName ?? 'entity'}-${i}`}
-            type="button"
             disabled={!linkable}
             onClick={() => entity.globalId && selectEntity(entity.globalId)}
             className={`rounded border bg-card/40 px-1 py-0.5 text-left text-2xs ${
-              linkable ? 'hover:bg-muted/60' : 'cursor-default opacity-70'
+              linkable ? 'hover:bg-muted/60' : 'disabled:cursor-default opacity-70'
             }`}
             title={
               linkable
@@ -178,7 +177,7 @@ export function LayerCheckEvidence({ digest }: { digest: string }) {
             <span className="text-muted-foreground"> · {entity.entityType}</span>
             {spec && <span className="text-muted-foreground"> · {spec}</span>}
             {reason && <span className="block truncate text-muted-foreground">{reason}</span>}
-          </button>
+          </PlainButton>
         );
       })}
       {failures.length > shown.length && (

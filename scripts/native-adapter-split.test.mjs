@@ -104,6 +104,14 @@ test('the judge fails a skipped job, a masked failure, a missing verdict or two 
   const half = greenNeeds();
   half['na-cli-parity'].outputs.steps = JSON.stringify({ ...ok(jobLaneSteps('na-cli-parity')), 'cli-parity': { outcome: 'failure' } });
   assert.ok(judge(half).problems.includes('CLI_RETAINED=failure'));
+  // na-cli-parity stages its own engine: a failed or absent stage is red, never a pass.
+  const stageFailed = greenNeeds();
+  stageFailed['na-cli-parity'].outputs.steps = JSON.stringify({ ...ok(jobLaneSteps('na-cli-parity')), 'cli-stage': { outcome: 'failure' } });
+  assert.ok(judge(stageFailed).problems.includes('CLI_RETAINED=failure'));
+  const stageAbsent = greenNeeds();
+  const { 'cli-stage': _stage, ...rest } = ok(jobLaneSteps('na-cli-parity'));
+  stageAbsent['na-cli-parity'].outputs.steps = JSON.stringify(rest);
+  assert.ok(judge(stageAbsent).problems.includes('CLI_RETAINED=absent'));
 });
 
 const EIGHTEEN = [

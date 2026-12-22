@@ -17,7 +17,7 @@ const DIRECT_SOLID_TAG: u128 = 1u128 << 127;
 
 /// Publication capability retained by the cache controller while the item runs.
 pub(crate) enum CacheContext {
-    Structural { key: u128, failure_mark: Option<usize> },
+    Structural { key: u128, failure_mark: Option<usize>, op_mark: u64 },
     Mapped { key: MappedKey, source: Option<Arc<Mesh>> },
     Uncached,
 }
@@ -76,7 +76,10 @@ impl GeometryRouter {
             // records added by this item can be retracted at publication.
             let failure_mark = self.processors.get(&item.ifc_type, self.schema)
                 .map(|p| p.bool_failure_count());
-            return Ok(CacheAdmission::Miss(CacheContext::Structural { key, failure_mark }));
+            // #14149: and the budget consultation count, so publication can
+            // tell whether the item's result could depend on the budget.
+            let op_mark = crate::kernel::budget::op_sequence();
+            return Ok(CacheAdmission::Miss(CacheContext::Structural { key, failure_mark, op_mark }));
         }
 
         if let (true, Some(cache)) = (mapped_leaf, &self.item_dedup_cache) {
@@ -144,8 +147,8 @@ impl GeometryRouter {
         let Some(cache) = &self.item_dedup_cache else {
             return stamp_direct_instance(mesh, rep);
         };
-        let (key, failure_mark) = match context {
-            CacheContext::Structural { key, failure_mark } => (key, failure_mark),
+        let (key, failure_mark, op_mark) = match context {
+            CacheContext::Structural { key, failure_mark, op_mark } => (key, failure_mark, op_mark),
             CacheContext::Mapped { key, source: Some(source) } => {
                 if !source.is_empty() && !crate::kernel::budget::tripped() {
                     cache.mapped.insert(key, source, rep);
@@ -158,8 +161,26 @@ impl GeometryRouter {
         // router keeps it: the item-dedup cache's `diagnostic_claimed` set
         // (shared with every router built from the same
         // `enable_content_dedup_shared` cache) lets exactly one racing router
-        // keep the diagnostic for one `item_dedup_key`; every other one
-        // retracts its own copy of the same logical operation's record.
+        // keep the diagnostic for one claim; every other one retracts its own
+        // copy of the same logical operation's record.
+        //
+        // The claim follows what later occurrences of the content see
+        // (#14149). An item claims for itself only when its result is EMPTY
+        // and BUDGET-INDEPENDENT: no budget-governed boolean ran for it and no
+        // code path asked whether the budget had tripped (the budget's
+        // `op_sequence` is unchanged since admission). Such a result is the
+        // same in every trip state and never cached, so every identical item
+        // misses and records, sequential or raced, and only re-runs of the
+        // SAME item collapse. Every other result keeps the content claim it
+        // had before #14149, so its counting is exactly as before: a
+        // budget-dependent result can come back empty in one element and not
+        // another (a tripped intersection), and whether a twin trips can
+        // itself depend on scheduling (a cache hit spends no budget, a miss
+        // does), so a per-item claim there would make totals depend on order
+        // and thread count. Known limit (#14192): a claim can be won by an
+        // attempt whose records are later discarded, so an item instance
+        // shared with a product that meshes nothing still counts 0 or 1 by
+        // schedule.
         //
         // Fixes ONLY the double-count half of #4083: two racing MISSES each
         // computing (and each initially recording) the same tear now collapse
@@ -168,8 +189,12 @@ impl GeometryRouter {
         // regardless of what the warm MISS recorded.
         if let Some(before) = failure_mark {
             if let Some(processor) = self.processor_for(&item.ifc_type) {
-                if processor.bool_failure_count() > before && !cache.claim_diagnostic(key) {
-                    processor.truncate_bool_failures_to(before);
+                if processor.bool_failure_count() > before {
+                    let independent = crate::kernel::budget::op_sequence() == op_mark;
+                    let owner = (mesh.positions.is_empty() && independent).then_some(item.id);
+                    if !cache.claim_diagnostic(key, owner) {
+                        processor.truncate_bool_failures_to(before);
+                    }
                 }
             }
         }

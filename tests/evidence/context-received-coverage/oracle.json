@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Partial received rectangles cannot replace baseline terrain.",
+  "key": "rust/context/src/coverage.rs",
+  "mutation": "tests/evidence/context-received-coverage/behaviour.oracle.patch",
+  "test": "rust/context/src/coverage_tests.rs"
+}

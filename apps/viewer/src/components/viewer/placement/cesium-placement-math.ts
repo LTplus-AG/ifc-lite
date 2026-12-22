@@ -45,11 +45,3 @@ export function axisAngleDegrees(conversion: Pick<MapConversion, 'xAxisAbscissa'
     Math.atan2(conversion.xAxisOrdinate ?? 0, conversion.xAxisAbscissa ?? 1) * 180 / Math.PI,
   );
 }
-
-export function axisFromAngleDegrees(angleDegrees: number): Pick<MapConversion, 'xAxisAbscissa' | 'xAxisOrdinate'> {
-  const radians = angleDegrees * Math.PI / 180;
-  return {
-    xAxisAbscissa: Math.round(Math.cos(radians) * 1_000_000) / 1_000_000,
-    xAxisOrdinate: Math.round(Math.sin(radians) * 1_000_000) / 1_000_000,
-  };
-}

@@ -8,8 +8,9 @@
  */
 
 import { isFeatureEnabled } from '@/lib/features';
-import { useMemo } from 'react';
-import { FileBox, BookMarked } from 'lucide-react';
+import { useMemo, useRef } from 'react';
+import { Button } from '@/components/ui/button';
+import { FileBox, BookMarked, MapPin } from 'lucide-react';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { PropertySetCard } from './PropertySetCard';
 import { GeoreferencingPanel } from './GeoreferencingPanel';
@@ -53,6 +54,7 @@ const STAT_PENDING = '—';
 /** IFC (and source-model) metadata: file info, schema version, entity counts, etc. */
 function IfcModelMetadataPanel({ model }: { model: FederatedModel }) {
   const { t, locale, revision } = useTranslation();
+  const location = useRef<HTMLDivElement>(null);
   const dataStore = model.ifcDataStore;
   const selectedLandXmlSource = useViewerStore((state) => state.selectedLandXmlSource);
   const setSelectedLandXmlSource = useViewerStore((state) => state.setSelectedLandXmlSource);
@@ -212,6 +214,15 @@ function IfcModelMetadataPanel({ model }: { model: FederatedModel }) {
             <span aria-hidden="true">·</span>
             <span className="shrink-0 font-mono">{sourceTag}</span>
           </>}
+          {ifc && dataStore && (
+            <Button type="button" size="segment" variant="outline" className="ml-auto min-h-6 gap-1 px-1.5 text-xs" onClick={() => {
+              location.current?.scrollIntoView({ block: 'start' });
+              location.current?.focus({ preventScroll: true });
+            }}>
+              <MapPin aria-hidden="true" />
+              {t('properties.georef.locationContext')}
+            </Button>
+          )}
         </div>
       </div>
 
@@ -328,7 +339,7 @@ function IfcModelMetadataPanel({ model }: { model: FederatedModel }) {
         {/* Georeferencing — kept at the bottom because it embeds a
             tall location map; placing it earlier would push the
             statistics + project metadata below the fold. */}
-        <GeoreferencingPanel georef={georef} modelId={model.id} enableEditing={georefEditable} schemaVersion={model.schemaVersion} coordinateInfo={model.geometryResult?.coordinateInfo} geometryResult={model.geometryResult} lengthUnitScale={unitInfo?.scale} />
+        <div ref={location} tabIndex={-1}><GeoreferencingPanel georef={georef} modelId={model.id} enableEditing={georefEditable} schemaVersion={model.schemaVersion} coordinateInfo={model.geometryResult?.coordinateInfo} geometryResult={model.geometryResult} lengthUnitScale={unitInfo?.scale} storeyElevations={dataStore?.spatialHierarchy?.storeyElevations} /></div>
       </ScrollArea>
     </div>
   );

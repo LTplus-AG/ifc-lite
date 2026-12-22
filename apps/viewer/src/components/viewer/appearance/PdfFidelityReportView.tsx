@@ -69,7 +69,7 @@ export function PdfFidelityReportView({ report, userUnit }: { report: PdfFidelit
     return <p role="alert" className="text-2xs text-destructive">{t('appearance.pdfFidelity.rasterOnlyNotice')}</p>;
   }
   if (report.exact) {
-    return <output className="block text-2xs text-green-700 dark:text-green-400">{t('appearance.pdfFidelity.exactSummary', {
+    return <output className="block text-2xs text-ok">{t('appearance.pdfFidelity.exactSummary', {
       count: report.convertiblePaths, pathCount: formatLocaleNumber(locale, report.convertiblePaths),
     })}</output>;
   }
@@ -90,7 +90,7 @@ export function PdfFidelityReportView({ report, userUnit }: { report: PdfFidelit
         pathCount: formatLocaleNumber('en', report.convertiblePaths),
       });
   return <div aria-live="polite" aria-atomic="true" className="space-y-1 text-2xs">
-    <p className="text-amber-700 dark:text-amber-400">{summary}</p>
+    <p className="text-warn">{summary}</p>
     <ul className="list-disc pl-4" aria-label={t('appearance.pdfFidelity.omissionsAriaLabel')}>{visible.map(entry => <OmissionRow key={entry.kind} entry={entry} userUnit={userUnit} />)}</ul>
     {invisible > 0 && <p className="text-muted-foreground">{t('appearance.pdfFidelity.invisibleItemsNote', {
       count: invisible, itemCount: formatLocaleNumber(locale, invisible),

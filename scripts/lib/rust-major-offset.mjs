@@ -48,11 +48,12 @@ export const OFFSET_FILE_NAME = 'rust-major-offset.json';
 
 /**
  * Reject incomplete scans. Every internal workspace dependency needs a root
- * literal, including ifc-lite-ifcx-kernel (#13017). The total also counts
- * member declarations that inherit those versions via workspace = true.
+ * literal, including ifc-lite-ifcx-kernel (#13017) and ifc-lite-city-model. The
+ * total also counts member declarations that inherit those versions via
+ * workspace = true.
  */
 export const MIN_WORKSPACE_PACKAGES = 20;
-export const MIN_WORKSPACE_DEP_LITERALS = 9;
+export const MIN_WORKSPACE_DEP_LITERALS = 10;
 export const MIN_TOTAL_DEP_DECLARATIONS = 15;
 
 /**

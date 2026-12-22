@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Streaming Parquet batch events must keep mesh_count and batch_number in their distinct fields rather than swapping them.",
-  "key": "apps/server/src/routes/parse/parquet_stream/live.rs",
-  "mutation": "tests/evidence/cleanup-p02-server-giant-fns/stream-batch-fields.oracle.patch",
-  "test": "apps/server/src/routes/parse/parquet_stream_tests.rs"
-}

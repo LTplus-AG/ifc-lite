@@ -8,8 +8,6 @@
  */
 
 import {
-  ChevronDown,
-  ChevronRight,
   Compass,
   Edit3,
   Plus,
@@ -31,7 +29,6 @@ import {
 import {
   Collapsible,
   CollapsibleContent,
-  CollapsibleTrigger,
 } from '@/components/ui/collapsible';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import {
@@ -39,6 +36,7 @@ import {
   type DrawingSheet,
   type TitleBlockLayout,
 } from '@ifc-lite/drawing-2d';
+import { CollapsibleSectionHeader } from './CollapsibleSectionHeader';
 
 const TITLE_BLOCK_LAYOUT_OPTIONS: { value: TitleBlockLayout; labelKey: TranslationKey }[] = [
   { value: 'standard', labelKey: 'sheetsPdf.sheetSetup.layoutStandard' },
@@ -76,16 +74,7 @@ export function SheetTitleBlockSection({
 
   return (
     <Collapsible open={open} onOpenChange={onOpenChange}>
-      <CollapsibleTrigger asChild>
-        <button className="w-full flex items-center justify-between px-4 py-2 hover:bg-muted/50 transition-colors border-b">
-          <span className="text-sm font-medium">{t('sheetsPdf.sheetSetup.titleBlockHeading')}</span>
-          {open ? (
-            <ChevronDown className="h-4 w-4 text-muted-foreground" />
-          ) : (
-            <ChevronRight className="h-4 w-4 text-muted-foreground" />
-          )}
-        </button>
-      </CollapsibleTrigger>
+      <CollapsibleSectionHeader className="border-b" title={t('sheetsPdf.sheetSetup.titleBlockHeading')} />
       <CollapsibleContent>
         <div className="px-4 py-3 space-y-3">
           <div>
@@ -144,19 +133,7 @@ export function SheetScaleBarSection({
 
   return (
     <Collapsible open={open} onOpenChange={onOpenChange}>
-      <CollapsibleTrigger asChild>
-        <button className="w-full flex items-center justify-between px-4 py-2 hover:bg-muted/50 transition-colors border-b">
-          <div className="flex items-center gap-2">
-            <Compass className="h-4 w-4 text-muted-foreground" />
-            <span className="text-sm font-medium">{t('sheetsPdf.sheetSetup.scaleBarNorthArrowHeading')}</span>
-          </div>
-          {open ? (
-            <ChevronDown className="h-4 w-4 text-muted-foreground" />
-          ) : (
-            <ChevronRight className="h-4 w-4 text-muted-foreground" />
-          )}
-        </button>
-      </CollapsibleTrigger>
+      <CollapsibleSectionHeader className="border-b" icon={Compass} title={t('sheetsPdf.sheetSetup.scaleBarNorthArrowHeading')} />
       <CollapsibleContent>
         <div className="px-4 py-3 space-y-3">
           {/* Scale Bar Toggle */}
@@ -211,21 +188,8 @@ export function SheetTemplatesSection({
 
   return (
     <Collapsible open={open} onOpenChange={onOpenChange}>
-      <CollapsibleTrigger asChild>
-        <button className="w-full flex items-center justify-between px-4 py-2 hover:bg-muted/50 transition-colors border-b">
-          <span className="text-sm font-medium">{t('sheetsPdf.sheetSetup.savedTemplatesHeading')}</span>
-          <div className="flex items-center gap-2">
-            <span className="text-xs text-muted-foreground">
-              {savedSheetTemplates.length}
-            </span>
-            {open ? (
-              <ChevronDown className="h-4 w-4 text-muted-foreground" />
-            ) : (
-              <ChevronRight className="h-4 w-4 text-muted-foreground" />
-            )}
-          </div>
-        </button>
-      </CollapsibleTrigger>
+      <CollapsibleSectionHeader className="border-b" title={t('sheetsPdf.sheetSetup.savedTemplatesHeading')}
+          meta={savedSheetTemplates.length} />
       <CollapsibleContent>
         <div className="px-4 py-3 space-y-3">
           {/* Save current as template */}

@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Skipping drawingWithLevelMarkers in executeDrawingCutAndOverlays omits storey level markers on vertical sections, failing useDrawingGeneration.levelMarkers.test.tsx (#13379).",
-  "key": "apps/viewer/src/hooks/drawingSectionSetup.ts",
-  "mutation": "tests/evidence/viewer-drawing-section-setup/skip-level-markers.oracle.patch",
-  "test": "apps/viewer/src/hooks/useDrawingGeneration.levelMarkers.test.tsx"
-}

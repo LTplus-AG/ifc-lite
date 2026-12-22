@@ -5,7 +5,7 @@
 /** Main-realm terminal assembly for the shared bounded LandXML cursor passes. */
 
 import { IfcAPI } from '@ifc-lite/wasm';
-import type { CoordinateInfo, MeshData, ModelSpatialReference } from '@ifc-lite/geometry';
+import { freeWasmInstanceQuietly, type CoordinateInfo, type MeshData, type ModelSpatialReference } from '@ifc-lite/geometry';
 import type { LandXmlDeclaredCrs } from './landXmlRenderFrame.js';
 import type { LandXmlGeorefAssumptions } from './landXmlGeorefAssumptions.js';
 import {
@@ -160,6 +160,6 @@ export async function parseLandXmlBlobInCurrentRealm(
     );
   } finally {
     sourceAssembler.abort();
-    api.free();
+    freeWasmInstanceQuietly(api);
   }
 }

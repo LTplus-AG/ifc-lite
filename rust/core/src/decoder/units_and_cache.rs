@@ -15,7 +15,27 @@ impl EntityDecoder<'_> {
     /// geometry cache probe must not scan the project or diagnose a unit
     /// that the selected processor would never have read.
     pub fn cached_unit_scales(&self) -> Option<(f64, f64)> {
-        Some((self.length_unit_scale_cache?, self.plane_angle_to_radians_cache?))
+        Some((self.cached_length_unit_scale()?, self.cached_plane_angle_to_radians()?))
+    }
+
+    /// A cached unit scale when it still answers for this decoder's mode: a
+    /// seeded one always does; a resolved one only under the `strict_reals`
+    /// mode it was resolved in. A lossless read keeps a value (an unusable
+    /// length factor, a unit record holding `1.E400`) that a strict read
+    /// refuses, so a decoder switched to strict must resolve again.
+    #[inline]
+    fn cached_unit_scale(&self, cache: Option<f64>, resolved_strict: bool) -> Option<f64> {
+        cache.filter(|_| self.unit_scales_seeded || resolved_strict == self.strict_reals)
+    }
+
+    #[inline]
+    fn cached_length_unit_scale(&self) -> Option<f64> {
+        self.cached_unit_scale(self.length_unit_scale_cache, self.length_unit_scale_strict)
+    }
+
+    #[inline]
+    fn cached_plane_angle_to_radians(&self) -> Option<f64> {
+        self.cached_unit_scale(self.plane_angle_to_radians_cache, self.plane_angle_strict)
     }
 
     /// Multiplier that converts file plane-angle units to radians.
@@ -29,7 +49,7 @@ impl EntityDecoder<'_> {
     /// Without it, `value.to_radians()` is correct only for DEGREE files
     /// and silently shrinks arcs on RADIAN files (issue #820).
     pub fn plane_angle_to_radians(&mut self) -> f64 {
-        if let Some(cached) = self.plane_angle_to_radians_cache {
+        if let Some(cached) = self.cached_plane_angle_to_radians() {
             return cached;
         }
 
@@ -40,6 +60,7 @@ impl EntityDecoder<'_> {
             None => 1.0,
         };
         self.plane_angle_to_radians_cache = Some(scale);
+        self.plane_angle_strict = self.strict_reals;
         scale
     }
 
@@ -52,7 +73,7 @@ impl EntityDecoder<'_> {
     /// e.g. a curve-tessellation chord-deviation budget that stays constant in
     /// millimetres whether the file is authored in mm or m.
     pub fn length_unit_scale(&mut self) -> f64 {
-        if let Some(cached) = self.length_unit_scale_cache {
+        if let Some(cached) = self.cached_length_unit_scale() {
             return cached;
         }
 
@@ -73,6 +94,7 @@ impl EntityDecoder<'_> {
             _ => 1.0,
         };
         self.length_unit_scale_cache = Some(scale);
+        self.length_unit_scale_strict = self.strict_reals;
         scale
     }
 
@@ -97,12 +119,14 @@ impl EntityDecoder<'_> {
             || self.plane_angle_to_radians_cache != Some(plane_angle_to_radians)
         {
             // Length scale controls sample density and angles shape the curve.
+            self.bump_derived_cache_revision();
             self.linear_basis_cache.clear();
             // World transforms can include a sampled linear placement.
             self.placement_transform_cache.clear();
         }
         self.length_unit_scale_cache = Some(length_unit_scale);
         self.plane_angle_to_radians_cache = Some(plane_angle_to_radians);
+        self.unit_scales_seeded = true;
     }
 
     /// Resolve entity reference (follow #ID)
@@ -163,9 +187,19 @@ impl EntityDecoder<'_> {
         self.revoke_cache_authority();
         self.execution_owner.changed();
         self.clear_derived_state();
+        if shared.is_empty() {
+            return;
+        }
+        self.clear_override_invalidated_memos();
         self.cache.reserve(shared.len());
+        let prov = self.cache_provenance.get_or_insert_with(Default::default);
+        prov.injected_ids.reserve(shared.len());
         for (&id, entity) in shared.iter() {
             self.cache.insert(id, Arc::clone(entity));
+            prov.injected_ids.insert(id);
+            if !prov.unverified_spans.is_empty() {
+                prov.unverified_spans.remove(&id);
+            }
         }
     }
 
@@ -179,10 +213,51 @@ impl EntityDecoder<'_> {
         end: usize,
     ) -> Result<Arc<DecodedEntity>> {
         if let Some(arc) = self.cache.get(&id) {
-            return Ok(Arc::clone(arc));
+            let is_injected = self.is_injected_override(id);
+            if let Some(index) = self.entity_index.as_ref() {
+                let canonical = index.lookup(id);
+                if (!is_injected
+                    && start < end
+                    && end <= self.content.len()
+                    && canonical == Some((start, end)))
+                    || (is_injected && canonical.is_none() && start == 0 && end == 0)
+                {
+                    return Ok(Arc::clone(arc));
+                }
+            } else if !is_injected && self.unverified_span(id) == Some((start, end)) {
+                return Ok(Arc::clone(arc));
+            } else if is_injected && start == 0 && end == 0 {
+                // Establish source membership before granting the cache-only
+                // synthetic `(0, 0)` exception so behavior matches an already-
+                // indexed decoder (#13690).
+                let arc = Arc::clone(arc);
+                self.build_index();
+                if self
+                    .entity_index
+                    .as_ref()
+                    .and_then(|index| index.lookup(id))
+                    .is_none()
+                {
+                    return Ok(arc);
+                }
+            }
         }
         let entity = self.decode_at(start, end)?;
-        // A lossless read of a refused record is deliberately left uncached.
-        Ok(self.cache.get(&id).map(Arc::clone).unwrap_or_else(|| Arc::new(entity)))
+        // Reuse the cached Arc only when it matches this exact span (not a
+        // different duplicate's canonical entry, not an injected override, and
+        // not when admission left an unrepresentable record uncached).
+        if !self.is_injected_override(id) {
+            let span_matches = if let Some(index) = self.entity_index.as_ref() {
+                index.lookup(id) == Some((start, end))
+            } else {
+                self.unverified_span(id) == Some((start, end))
+            };
+            if span_matches {
+                if let Some(arc) = self.cache.get(&id) {
+                    return Ok(Arc::clone(arc));
+                }
+            }
+        }
+        Ok(Arc::new(entity))
     }
 }

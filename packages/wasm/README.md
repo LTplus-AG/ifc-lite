@@ -71,6 +71,26 @@ null matrix; unsupported sources and bounded output are reported by `status`
 and `diagnostics`. CSG operands carry
 `source_modified=true` because their final body can differ.
 
+## City and elevation context
+
+The full build includes `IfcAPI.parseCityJsonBytes(bytes, preferredLod?)`,
+`parseCityGmlBytes(bytes, preferredLod?)`, `buildHeightGridBytes(bytes)` and `buildHeightGridSeamBytes(bytes)`.
+Each returns bounded JSON describing the shared Rust city-model intermediate
+representation, except that `buildHeightGridSeamBytes` returns `undefined` when
+the two grids have no seam to bridge: test for that before parsing. All methods
+can throw on invalid or over-budget input. Check
+`complete` and `diagnostics` before claiming complete geometry. Free the `IfcAPI`
+handle in `finally`, including on parse failure.
+
+CityJSON preserves source transforms, object IDs, attributes, hierarchy and
+surface semantics. CityGML supports the documented building subset of versions
+1/2, rejects DTD/entity expansion and reports unsupported geometry. Neither
+method performs CRS or height conversion. Height-grid input carries projected
+metre positions and a validity mask; triangles never fill invalid samples.
+The site-context package adapts these records to typed snapshot buffers; it does
+not duplicate Rust parsing or triangulation. Reduced builds without the
+`city-model` feature omit these bindings.
+
 ## Meshes (pre-pass + job batches)
 
 Geometry runs as a single pre-pass (one scan that produces a flat job list
@@ -604,3 +624,18 @@ the existing geometric pairing check;
 rejected groups remain flat. Render each input exactly once, through its shard
 or its flat mesh. The viewer flushes every 256 completed products and at session
 completion. CLI OBJ export continues to bake every occurrence.
+
+## Solar analysis
+
+The viewer loads `@ifc-lite/wasm/solar` on demand. Its native implementation lives in
+`rust/solar`. Initialise the module with its default export before creating a
+`SolarScene`. Supply placed, Y-up metre geometry as triangle lists to `add`
+and call `review` to generate receiving surfaces. Add context blockers with
+reserved model IDs `@osm` and `@terrain` before calling `calculate` once with
+selected face keys, the civil-day intervals and study inputs. Free the scene
+in a `finally` block. The separate `solarInput` function accepts JSON for
+`weather`, `buildings`, `terrain` and `layout` operations. `surroundings` takes
+the `buildings` input and only reports whether it can be built. It does not
+apply the limit on drawn triangles, and it compares buildings with IFC roofs only
+if the input has `footprints`, so `buildings` can still refuse accepted input. The viewer's
+`lib/solar-analysis/scene.ts` demonstrates the worker boundary.

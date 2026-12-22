@@ -15,7 +15,7 @@ import type { GeometryResult, MeshData, TessellationQuality } from '@ifc-lite/ge
 import { meshTriangleCount, meshVertexCount } from '@ifc-lite/geometry/compact';
 import type { LoadTrace } from '@ifc-lite/load-trace';
 import { type ViewerState, useViewerStore } from '@/store';
-import { completeInstancedShardSupply } from '@/store/instancedShardQueue';
+import { completeInstancedShardSupply, hasUnreadableInstancedShards } from '@/store/instancedShardQueue';
 import { whenSceneSettled } from '@/lib/scene-settled';
 import { classifyLoadError } from '../../lib/load-errors.js';
 import { formatLoadError } from '../../lib/load-error-message.js';
@@ -149,7 +149,7 @@ export function finalizeStreamedModel(ctx: StreamedFinalizeContext, outcome: Geo
         loadState: 'complete', loadPath: 'wasm', tessellationTier: loadTessellationTier, skipSmallCuts: skipSmallCutsAtLoad,
       }, allInstancedShards, allGpuParametricBlobs));
       // Background, like the primary write; compaction waits so the write keeps the raw length.
-      if (cacheMeshes && !isStale()) void whenSceneSettled(isCurrent).then((settled) => settled ? writeCache(cacheMeshes) : undefined).finally(() => compactSourceAfterLoad(dataStore));
+      if (cacheMeshes && !isStale()) void whenSceneSettled(isCurrent).then((settled) => settled && !hasUnreadableInstancedShards(modelId) ? writeCache(cacheMeshes) : undefined).finally(() => compactSourceAfterLoad(dataStore));
       else compactSourceAfterLoad(dataStore);
       return;
     }
@@ -165,7 +165,8 @@ export function finalizeStreamedModel(ctx: StreamedFinalizeContext, outcome: Geo
       }, allInstancedShards));
       if (isStale()) return; // finalize awaited the identity pass (#7022)
 
-      if ((opfsCacheable || cacheable) && await whenSceneSettled(isCurrent)) {
+      // A load missing a part that could not be read is not stored: the next open would miss it again.
+      if ((opfsCacheable || cacheable) && await whenSceneSettled(isCurrent) && !hasUnreadableInstancedShards(modelId)) {
         applyColorUpdatesToMeshes(allMeshes, cumulativeColorUpdates);
         let opfsWritten = false;
         const opfsCapturedScene = ctx.opfsCapturedScene();

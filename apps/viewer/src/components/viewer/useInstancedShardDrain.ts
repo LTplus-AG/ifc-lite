@@ -29,7 +29,7 @@ import { activeLoadTrace } from '@/lib/perf/activeLoadTrace';
 import { useViewerStore } from '@/store';
 import { toast } from '@/components/ui/toast-store';
 import { resolve as t } from '@/i18n/registry';
-import { drainInstancedShards, hasPendingInstancedShards, instancedShardGeneration, noteDroppedInstancedShards, subscribeInstancedShards } from '@/store/instancedShardQueue';
+import { drainInstancedShards, hasPendingInstancedShards, markInstancedShardsUnreadable, noteDroppedInstancedShards, subscribeInstancedShards } from '@/store/instancedShardQueue';
 import { applyFederationOffsetToShard } from './instancedFederationOffset.js';
 import { fitInstanceOnlyBounds, instanceOnlyLoadPossible } from './streamingInstancedBounds.js';
 import type { Bounds } from './streamingBounds.js';
@@ -75,8 +75,6 @@ export function useInstancedShardDrain(params: InstancedShardDrainParams): void 
 function subscribeDrain(latest: MutableRefObject<InstancedShardDrainParams>, schedule: MutableRefObject<(() => void) | null>): () => void {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let failures = 0;
-  /** Models already reported as incomplete, with the queue generation: one message per load, not one per shard. */
-  const reported = new Map<string, number>();
   const drain = () => {
     timer = undefined;
     const p = latest.current;
@@ -113,7 +111,6 @@ function subscribeDrain(latest: MutableRefObject<InstancedShardDrainParams>, sch
             unreadable.push(modelId);
             dropped++;
             settle(pending, 'dropped');
-            pending.onUnreadable?.();
             continue;
           }
           // CRITICAL: never let a shard upload throw out of the drain.
@@ -138,9 +135,7 @@ function subscribeDrain(latest: MutableRefObject<InstancedShardDrainParams>, sch
         noteDroppedInstancedShards('ownerless', ownerless.length, ownerless);
         noteDroppedInstancedShards('unreadable', unreadable.length, unreadable);
         for (const modelId of new Set(unreadable)) {
-          if (reported.get(modelId) === instancedShardGeneration()) continue;
-          reported.set(modelId, instancedShardGeneration());
-          toast.error(t('modelLoad.partUnreadable', { model: liveModels.get(modelId)?.name ?? modelId }));
+          if (markInstancedShardsUnreadable(modelId)) toast.error(t('modelLoad.partUnreadable', { model: liveModels.get(modelId)?.name ?? modelId }));
         }
         if (uploaded === 0) { if (dropped > 0 || ownerless.length > 0) renderer.requestRender(); return; }
         if (instanceOnlyLoadPossible(p.geometryKernel, scene) && p.geometry?.length === 0 && !p.appearanceSourceGeometry?.length

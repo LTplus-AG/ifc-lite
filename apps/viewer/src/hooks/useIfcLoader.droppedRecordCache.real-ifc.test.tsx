@@ -12,6 +12,7 @@ import type { Renderer } from '@ifc-lite/renderer';
 import { computeSourceFingerprint } from '@ifc-lite/cache';
 import { getCached, deleteCached } from '@/services/cacheService.js';
 import { useViewerStore } from '@/store';
+import { markInstancedShardsUnreadable } from '@/store/instancedShardQueue';
 import { resolveLoadTessellationTier } from '@/store/constants.js';
 import { setGlobalRendererRef } from '@/hooks/useBCF';
 import { toast } from '@/components/ui/toast';
@@ -37,7 +38,21 @@ it('a model with a dropped record warns and is not cached, so a reopen warns aga
   const text = readFileSync(fixture, 'latin1');
   const end = text.lastIndexOf('ENDSEC;');
   const bytes = new Uint8Array(Buffer.from(`${text.slice(0, end)}#99999999=IFCWALL('0Dropped0000000000000a',$,'d',$,$,$,$,$,$)\n${text.slice(end)}`, 'latin1'));
-  const file = new File([bytes.buffer], 'C20-dropped.ifc', { lastModified: 4321 });
+  const notices = await loadWithoutCaching(bytes, 'C20-dropped.ifc');
+  assert.ok(notices.some(n => n.startsWith('C20-dropped.ifc loaded with missing records')), notices.join(' | '));
+});
+
+it('a model with a part that could not be read is not cached', { skip }, async () => {
+  // Marked as the drain does, once the load has named its model.
+  const stop = useViewerStore.subscribe((s) => { if (s.activeModelId) markInstancedShardsUnreadable(s.activeModelId); });
+  try {
+    await loadWithoutCaching(new Uint8Array(readFileSync(fixture)), 'C20-unreadable-part.ifc');
+  } finally { stop(); }
+});
+
+/** Load the file, wait past an ordinary load's cache write, and return the notices shown. */
+async function loadWithoutCaching(bytes: Uint8Array<ArrayBuffer>, name: string): Promise<string[]> {
+  const file = new File([bytes], name, { lastModified: 4321 });
   const state = useViewerStore.getState();
   const key = buildGeometryCacheKey(bytes.length, computeSourceFingerprint(bytes).hex,
     state.mergeLayers, undefined, state.geometryMode === 'fast',
@@ -58,11 +73,10 @@ it('a model with a dropped record warns and is not cached, so a reopen warns aga
     await deleteCached(key);
     const model = await harness.load(file);
     assert.equal(model.loadState, 'complete');
-    assert.ok(notices.some(n => n.startsWith('C20-dropped.ifc loaded with missing records')), notices.join(' | '));
     // Long enough for the settled-scene write of an ordinary load to land.
     const deadline = performance.now() + 15000;
     while (performance.now() < deadline) {
-      assert.ok(!(await getCached(key)), 'a model the scanner reported short is not cached');
+      assert.ok(!(await getCached(key)), 'an incomplete model is not cached');
       await new Promise<void>(resolve => setTimeout(resolve, 100));
     }
   } finally {
@@ -70,4 +84,5 @@ it('a model with a dropped record warns and is not cached, so a reopen warns aga
     await transport.dispose();
     await deleteCached(key);
   }
-});
+  return notices;
+}

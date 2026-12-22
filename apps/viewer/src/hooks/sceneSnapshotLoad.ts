@@ -217,10 +217,10 @@ export async function adoptCachedSceneSnapshot(
   // A snapshot without its type index would draw hidden classes until the meshes decode: stream instead.
   if (!snapshot || !host?.fitBounds || !host.sceneBounds || !host.typeIndex || isStale?.()) return null;
   const shards = await readSnapshotShards(entry, host.shards);
-  const decodedShards = shards.map((bytes) => decodeInstancedShard(new Uint8Array(bytes)));
   // The last awaits: a reset or discard of the model since adoption began supersedes the snapshot itself,
   // whatever the optional isStale says. Nothing is adopted or uploaded; the hit streams instead.
   if (isStale?.() || !instancedShardSupplyCurrent(modelId, supply)) return null;
+  const decodedShards = shards.map((bytes) => decodeInstancedShard(new Uint8Array(bytes)));
   // The viewport hides the stored type index's ids under the current toggles before the first frame.
   const typeToken = {};
   if (!(await installSnapshotTypeIndex(typeToken, host.typeIndex)) || isStale?.() || !instancedShardSupplyCurrent(modelId, supply)) return failClosed(typeToken);

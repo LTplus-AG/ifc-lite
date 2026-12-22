@@ -127,6 +127,55 @@ fn groups_follow_the_boxes() {
     assert_eq!(found, [vec![zero, one, half], vec![nine]]);
 }
 
+/// A box whose face has a point just off one edge, and the thin triangle between the two.
+fn box_with_a_thin_triangle(height: f64) -> (Vec<Tri>, Tri) {
+    let mut tris = box_mesh([0.0; 3], [1.0; 3]);
+    let (a, b, c) = ([0.0; 3], [1.0, 0.0, 0.0], [1.0, 0.0, 1.0]);
+    let at = tris.iter().position(|t| *t == [a, b, c]).expect("a face");
+    tris.swap_remove(at);
+    let near = [0.5, 0.0, height];
+    tris.extend([[b, c, near], [c, a, near]]);
+    (tris, [a, b, near])
+}
+
+#[test]
+fn a_thin_gap_is_closed() {
+    let (mut tris, thin) = box_with_a_thin_triangle(3.0 / 65_536.0);
+    assert_eq!(open_edges(&tris).len(), 3);
+    let closed = close_thin_gaps(tris.clone(), &mut Pairs::default()).expect("few pairs");
+    assert!(open_edges(&closed).is_empty());
+    assert_eq!(closed.len(), 14);
+    assert_volume(&closed, 1.0);
+    // One that is there twice goes.
+    tris.extend([thin, thin]);
+    let closed = close_thin_gaps(tris, &mut Pairs::default()).expect("few pairs");
+    assert!(open_edges(&closed).is_empty());
+    assert_eq!(closed.len(), 14);
+}
+
+#[test]
+fn a_wide_gap_stays_open() {
+    let (tris, _) = box_with_a_thin_triangle(64.0 / 65_536.0);
+    let same = close_thin_gaps(tris.clone(), &mut Pairs::default()).expect("few pairs");
+    assert_eq!(same, tris);
+}
+
+/// Two gaps that meet in one point.
+#[test]
+fn gaps_that_touch_are_closed_one_by_one() {
+    let (mut tris, _) = box_with_a_thin_triangle(3.0 / 65_536.0);
+    let (a, up, c) = ([0.0; 3], [0.0, 0.0, 1.0], [0.0, 1.0, 1.0]);
+    let at = tris.iter().position(|t| *t == [a, up, c]).expect("a face");
+    tris.swap_remove(at);
+    let near = [0.0, 3.0 / 65_536.0, 0.5];
+    tris.extend([[up, c, near], [c, a, near]]);
+    assert_eq!(open_edges(&tris).len(), 5);
+    let closed = close_thin_gaps(tris, &mut Pairs::default()).expect("few pairs");
+    assert!(open_edges(&closed).is_empty());
+    assert_eq!(closed.len(), 16);
+    assert_volume(&closed, 1.0);
+}
+
 /// One count for the whole call.
 #[test]
 fn too_many_pairs_stop_the_call() {

@@ -17,6 +17,9 @@
 //!   the corners of all operands move like that, between operands whose boxes come this close.
 //!   So a corner on a whole micrometre can move by that much. More than 32 m off the middle the
 //!   distance grows with the coordinates.
+//! - **Thin gaps**: where two surfaces cross, the kernel can leave out a triangle a few micrometres
+//!   wide or less. Such a gap is closed between the corners around it. One wider than 31
+//!   micrometres is not, and the result is rejected.
 //! - **Triangles** are the kernel's own. Flat faces are not merged again (provisional).
 //! - **Failures**: a call that spends its work budget leaves the instance pending. The budget is
 //!   for one call: a [`Kernel`] is not told where an instance starts, so it cannot keep one for

@@ -24,6 +24,7 @@ import type { OpfsWorkerRequest, OpfsWorkerResponse } from '../services/opfs-cac
 import { encodeOpfsMeta } from '../services/opfs-cache/opfs-meta-codec.js';
 import { encodeOpfsSource } from '../services/opfs-cache/opfs-source-codec.js';
 import { useViewerStore } from '../store/index.js';
+import { buildShardBytes } from '../test/instanced-shard-fixture.js';
 import { resolveLoadTessellationTier } from '../store/constants.js';
 import { buildGeometryCacheKey, buildOpfsOptionsKey } from './geometryCacheKey.js';
 import { tryOpfsFastReopen } from './opfsReopen.js';
@@ -67,7 +68,7 @@ function replace(t: TestContext, target: object, key: PropertyKey, value: unknow
   t.after(() => { if (before) Object.defineProperty(target, key, before); else Reflect.deleteProperty(target, key); });
 }
 
-async function storeModel(worldView: false | undefined, crs = ''): Promise<{ file: File; key: string }> {
+async function storeModel(worldView: false | undefined, crs = '', shards: ArrayBuffer[] = []): Promise<{ file: File; key: string }> {
   const text = `ISO-10303-21;
 HEADER;
 FILE_DESCRIPTION((''),'2;1');
@@ -94,7 +95,7 @@ END-ISO-10303-21;`;
   }).arrayBuffer();
   const coordinateInfo = { originShift: bounds.min, originalBounds: bounds, shiftedBounds: bounds, hasLargeCoordinates: false };
   disk.files = new Map([
-    ['gpu.bin', encodeOpfsGpuSnapshot(policy, new Uint8Array(snapshot), [])],
+    ['gpu.bin', encodeOpfsGpuSnapshot(policy, new Uint8Array(snapshot), shards)],
     ['meta.bin', encodeOpfsMeta(dataStore, { totalVertices: 0, totalTriangles: 0, meshCount: 0, maxExpressId: 7, coordinateInfo }, { analysis: { meshes: [], instanced: {} } })],
     ['source.bin', encodeOpfsSource(dataStore.source.toTransferable())],
   ]);
@@ -122,6 +123,7 @@ it('#12980 the stored scene of an empty viewer draws before its metadata, which 
   const scene = {
     sceneSnapshotPolicy: () => policy.split('~')[0],
     adoptSceneSnapshot: () => ({}), abandonSceneSnapshot() {},
+    addInstancedShard: () => { events.push('part'); }, removeInstancedTemplatesForModel() {},
     commitDirectSnapshot: () => { events.push('drawn'); return direct = true; },
     hasDirectSnapshot: () => direct, clearDirectSnapshot: () => { direct = false; events.push('cleared'); },
     setDirectSnapshotHidden: () => false,
@@ -195,6 +197,18 @@ it('#12980 the stored scene of an empty viewer draws before its metadata, which 
     assert.deepEqual(events, ['begin', 'drawn', 'metadata', 'cleared']);
     assert.deepEqual(disk.purged, [key], 'kept, it would draw and withdraw again on every open');
   });
+
+  for (const [entry, worldView, before] of [['draws first', false, ['begin']], ['is validated first', undefined, []]] as const) {
+    await t.test(`a stored model with a part that cannot be read is never drawn, and is read from the file again (an entry that ${entry})`, async () => {
+      reset();
+      disk.metadata = Promise.resolve();
+      const { file, key } = await storeModel(worldView, '', [buildShardBytes(7), new ArrayBuffer(12)]);
+      assert.equal(await reopen(file, neverPublished), 'miss', 'the ordinary load reads the file, and tells the user if the part is still missing');
+      assert.deepEqual(events, before, 'nothing of the stored scene was drawn');
+      assert.equal(hasActiveDirectSnapshotOwner(), false);
+      assert.deepEqual(disk.purged, [key], 'kept, it would be refused on every open');
+    });
+  }
 
   await t.test('an entry without the World View record validates its metadata before it resets or draws', async t => {
     reset();

@@ -115,7 +115,10 @@ describe('GPU instance draw groups and palette', () => {
     const groups = new DrawGroups();
     const ids = [base, ...variants].map((p, slot) => groups.join(slot, geo(p, normals), 1));
     assert.equal(new Set(ids).size, ids.length);
+    const hashes = () => ids.map((id) => groups.at(id)!.hashes);
+    assert.deepEqual(hashes(), ids.map(() => null), 'joining reads a sample: no full hash while the arrays can be compared');
     groups.releaseCpu();
+    assert.equal(new Set(hashes().map(String)).size, ids.length, 'the release leaves each group its own full hashes');
     [base, ...variants].forEach((p, i) => assert.equal(groups.join(100 + i, geo(p, normals), 1), ids[i], 'rejoins its own group'));
     groups.releaseCpu();
     const unseen = groups.join(200, geo(base.map((v, i) => (i === 7 ? v + 0.5 : v)), normals), 1);

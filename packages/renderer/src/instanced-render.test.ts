@@ -19,6 +19,7 @@ import {
   packInstanceFinish,
 } from './instanced-render.js';
 import { OPAQUE_ALPHA_CUTOFF } from './overlay-routing.js';
+import { MathUtils } from './math.js';
 
 // --- frame helpers (independent re-derivation of the expected world coord) ---
 
@@ -497,20 +498,23 @@ describe('prepareInstancedRender — per-occurrence finish (#5984)', () => {
 
 describe('prepareInstancedRender writes exactly what the compose functions return (#12980)', () => {
   const color: [number, number, number, number] = [0.1, 0.2, 0.3, 1];
-  const cases: Record<string, { transform: Float32Array; origin: [number, number, number] }> = {
+  // `fullProducts`: an affine placement is written directly; only one the direct form cannot reproduce pays for matrix products.
+  const cases: Record<string, { transform: Float32Array; origin: [number, number, number]; fullProducts?: true }> = {
     'rotation with a fractional origin': { transform: rowMajorRotZ(0.7), origin: [1234.5678, -9.87654321, 0.1] },
     'signed zeros': { transform: new Float32Array([-0, 1, -0, -0, -1, -0, 0, 0, -0, 0, 1, -0, 0, 0, 0, 1]), origin: [0, -0, 0] },
-    'a negative zero in the last row': { transform: new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -0, 0, 0, 1]), origin: [0, 0, 0] },
-    'a projective last row': { transform: new Float32Array([1, 0, 0, 5, 0, 1, 0, 6, 0, 0, 1, 7, 0.1, 0.2, 0.3, 2]), origin: [1, 2, 3] },
-    'an infinite coefficient': { transform: new Float32Array([1, 0, 0, Infinity, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]), origin: [1, 2, 3] },
-    'a NaN coefficient': { transform: new Float32Array([1, 0, 0, 0, 0, NaN, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]), origin: [1, 2, 3] },
+    'a negative zero in the last row': { transform: new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -0, 0, 0, 1]), origin: [0, 0, 0], fullProducts: true },
+    'a projective last row': { transform: new Float32Array([1, 0, 0, 5, 0, 1, 0, 6, 0, 0, 1, 7, 0.1, 0.2, 0.3, 2]), origin: [1, 2, 3], fullProducts: true },
+    'an infinite coefficient': { transform: new Float32Array([1, 0, 0, Infinity, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]), origin: [1, 2, 3], fullProducts: true },
+    'a NaN coefficient': { transform: new Float32Array([1, 0, 0, 0, 0, NaN, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]), origin: [1, 2, 3], fullProducts: true },
   };
-  for (const [name, { transform, origin }] of Object.entries(cases)) {
-    it(name, () => {
+  for (const [name, { transform, origin, fullProducts = false }] of Object.entries(cases)) {
+    it(name, (t) => {
+      const multiply = t.mock.method(MathUtils, 'multiply');
       const template = { expressId: 0, color, origin, positions: new Float32Array(9), normals: new Float32Array(9), indices: new Uint32Array(3) };
       const [prepared] = prepareInstancedRender({
         templates: [template], instances: [{ templateIndex: 0, entityId: 7, color, transform }], carriesItemIds: false,
       } as unknown as Parameters<typeof prepareInstancedRender>[0]);
+      assert.strictEqual(multiply.mock.callCount() > 0, fullProducts, 'full matrix products');
       const matrix = composeInstanceMatrix(transform, origin);
       const written = new Float32Array(prepared!.instanceBuffer, 0, 16);
       for (let k = 0; k < 16; k++) assert.ok(Object.is(written[k], matrix[k]), `matrix[${k}]: ${written[k]} vs ${matrix[k]}`);

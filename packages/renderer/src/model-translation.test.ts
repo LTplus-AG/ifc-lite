@@ -459,7 +459,8 @@ describe('ModelTranslations yaw (#4890)', () => {
     writeRecord(view, [[1, 0, 0], [0, 1, 0], [0, 0, 1]], [4, 2, -3]);
     const anchors = new Float64Array([4.1, 2, -3]), matrixTranslations = new Float32Array([4, 2, -3]);
     const place = () => translations.placeInstances(data, 0, STRIDE, anchors, matrixTranslations);
-    assert.equal(place(), false, 'an unmoved model has nothing to rewrite');
+    const unread = new Proxy(anchors, { get: (_, key) => assert.fail(`an unmoved model's anchors are not copied, but ${String(key)} was read`) });
+    assert.equal(translations.placeInstances(data, 0, STRIDE, unread, matrixTranslations), false, 'an unmoved model has nothing to rewrite');
     view.setFloat32(48, 6, true); anchors[0] += 2;
     translations.set(0, [10, 0, 0]);
     assert.equal(place(), true);

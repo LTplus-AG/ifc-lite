@@ -219,6 +219,12 @@ jobs:
           MERGIFY_TEST_JOB_NAME: validate (ifc4x3)
         run: pnpm --filter @ifc-lite/create exec vitest run src/ifcopenshell-ifc4x3-conformance.test.ts
 
+      - name: Grade the IFC4 and IFC4X3 export of IFCX files with IfcOpenShell
+        env:
+          MERGIFY_TOKEN: ${{ secrets.MERGIFY_TOKEN }}
+          MERGIFY_TEST_JOB_NAME: validate (ifcx export)
+        run: pnpm --filter @ifc-lite/create exec vitest run src/ifcx-export/ifcopenshell-conformance.test.ts
+
   terrain-imagery:
     # #5942 (mapping spec §15.5): a draped terrain exported as .ifcZIP must
     # reopen in IfcOpenShell with its texture resolved on the TIN faces, the

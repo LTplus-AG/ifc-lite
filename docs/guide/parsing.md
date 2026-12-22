@@ -631,7 +631,7 @@ occurrence inherits through the edge named after its class (`valveType` for
 `IfcValve`), a classless node that another classless node inherits through a
 `*Type` edge, or a node with its own `ifcxparam::row` or `ifcxparam::catalog` and
 no `*Type` edge. An element whose class has no type class in IFC stays an
-element. This holds for files without `ifcxparam::` keys too. Occurrences still
+element. A `StandardCase` class has the type class of its base. This holds for files without `ifcxparam::` keys too. Occurrences still
 draw the geometry they inherit, also when only their type lists them. A type node
 that carries a derived record or baked children is `invalid`.
 

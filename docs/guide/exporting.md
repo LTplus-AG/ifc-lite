@@ -1122,6 +1122,45 @@ relationshipType }` records. This replaces the parsed `spatialHierarchy` for
 child links, so containment edits appear in the IFCX file. The writer reports
 an error if it detects an edited spatial relationship without these edges.
 
+### IFCX with parametric products to IFC4 or IFC4.3
+
+`exportParametricIfcx` in `@ifc-lite/create` writes an IFCX file with
+[ifcx-param](https://www.npmjs.com/package/ifcx-param) data as IFC4 ADD2 TC1 or
+IFC4.3 ADD2. It follows the export mapping of ifcx-param and evaluates nothing:
+the geometry is the one the file stores.
+
+```typescript
+import { exportParametricIfcx } from '@ifc-lite/create';
+
+// The layers of one model as parsed JSON, the weakest first.
+const { content, issues } = exportParametricIfcx([file], { schema: 'IFC4X3' });
+for (const { effect, path, message } of issues) console.warn(effect, path, message);
+```
+
+- Product types become `IfcSanitaryTerminalType` and the like, linked to their
+  occurrences. Occurrences that show the same geometry share the representation
+  maps of the type. A mirrored occurrence gets its own geometry.
+- Clearance envelopes become a `Clearance` representation with one
+  `IfcShapeAspect` each.
+- A missing site, building or storey is added.
+- Two exports of a model have the same GlobalIds, in both schemas.
+- IFC attributes come from `ifcxparam::ifc` alone, and only those that
+  ifcx-param lists as settable.
+- A class or enumeration value that IFC4.3 deprecates is written as the one its
+  documentation names instead, and reported: `IfcElectricDistributionBoard` as
+  `IfcDistributionBoard`, a cable carrier `TEE` as `JUNCTION`. Without such a
+  replacement the node is dropped.
+
+`issues` names every node that is not in the output (`dropped`) and everything a
+written node lost or has as something else (`loss`). An instance is dropped when its values changed after
+its geometry was stored. Geometry that does not match its digest is left out.
+The export throws when the file has no `IfcProject`, when IFC does not allow the
+nesting of its spatial nodes, and when a spatial node is mirrored or scaled.
+
+Properties, catalogue entries, ports, materials, classifications, colours,
+georeferencing and openings are not written yet, and are reported. Unlike
+`exportIfcxToStep`, the output does not embed the IFCX document.
+
 ## OpenUSD (.usda) Export
 
 Export a model as a real **OpenUSD ASCII** (`.usda`) stage — distinct from IFCX, which is

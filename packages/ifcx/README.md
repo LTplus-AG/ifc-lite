@@ -38,6 +38,13 @@ package's existing format adapter. Display buffers preserve the current Float32
 staging and Y-up frame while the internal import owner retains original source
 coefficients and traversal identities.
 
+## Read a file for an export
+
+`readExportScene(layers)` gives an exporter what a composed file holds: spatial
+nodes, elements, product types, checked geometry and stated IFC attributes, with a
+list of what it left out. `exportParametricIfcx` in `@ifc-lite/create` writes
+the result as IFC4 or IFC4.3.
+
 ## Auto-detect format
 
 ```typescript

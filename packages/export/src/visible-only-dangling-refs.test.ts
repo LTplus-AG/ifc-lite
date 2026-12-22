@@ -1124,6 +1124,18 @@ describe('host-feature relations holding a list', () => {
     }
   });
 
+  it('does not let a feature that hosts itself outlive its opening', () => {
+    const row = (id: number, host: string, feature: string): [number, string, string] =>
+      [id, 'IFCRELVOIDSELEMENT', `#${id}=IFCRELVOIDSELEMENT('0voidS0000000000000${id}',$,$,$,${host},${feature});\n`];
+    const itself = row(22, '#6', '#6');
+    // Through its opening, and directly; a plain reference and a list agree.
+    for (const wall of ['#3', '(#3)']) {
+      expect(shown([row(20, wall, '#5'), row(21, '#5', '#6'), itself], [], [3])).toEqual([4, 7]);
+      expect(shown([row(20, wall, '#6'), itself], [], [3])).toEqual([4, 5, 7]);
+      expect(shown([row(20, wall, '#5'), row(21, '#5', '#6'), itself], [], [4])).toEqual([3, 5, 6, 7]);
+    }
+  });
+
   it('hides an opening when any wall in the list is hidden', () => {
     for (const hosts of [['#3', '#4'], ['#4', '#3']]) for (const hidden of [3, 4]) {
       expect(shown([], [add(hosts, '#5')], [hidden])).toEqual([hidden === 3 ? 4 : 3, 6, 7]);

@@ -102,7 +102,7 @@ function computeSccs(
  * A malformed or edited relation can hold a list where one reference belongs.
  * Such a list still hides a feature when any host it names is hidden, but it
  * never brings one into the export, and it counts for nothing on a feature that
- * a valid relation hosts (#14411).
+ * a valid relation to another known product hosts (#14411).
  */
 export function propagateOpeningVisibility(
   dataStore: IfcDataStore,
@@ -289,9 +289,10 @@ export function propagateOpeningVisibility(
   }
 
   if (listedEdges.length > 0) {
-    // A valid relation to a known product decides alone.
+    // A valid relation to another known product decides alone.
     const validHosts = new Map<number, number[]>();
     for (const { hostId, featureId } of edges) {
+      if (hostId === featureId) continue;
       if (!roots.has(hostId) && !hiddenProductIds.has(hostId)) continue;
       const hosts = validHosts.get(featureId);
       if (hosts) hosts.push(hostId);

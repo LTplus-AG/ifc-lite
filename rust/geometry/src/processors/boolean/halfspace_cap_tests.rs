@@ -1055,6 +1055,24 @@ fn a_repeated_vertex_welds_to_the_same_id_after_another_one_shares_its_cell() {
     assert_eq!(welded[3], welded[1], "one point, one id");
 }
 
+/// `B` joins `A` across a cell boundary, and then two later corners each come to
+/// stand for the weld, from one cell further on. It must not go on into a third
+/// cell: the corners at both ends would become one, 2.8 cells apart.
+#[test]
+fn a_weld_never_reaches_beyond_two_cells() {
+    use super::halfspace_section_weld::{snap_to_section, weld_clipped_section};
+    let (off, near, on) = (0.2_f32, 0.05, 0.0);
+    let corners = [[0.4, 0.0, off], [0.6, 0.0, off], [1.4, 0.0, near], [-0.4, 0.0, near], [1.6, 0.0, on], [2.4, 0.0, on]];
+    let mut mesh = Mesh::new();
+    mesh.positions.extend(corners.concat());
+    let (pos, on_plane, welded) = weld_clipped_section(&mesh, Point3::origin(), Vector3::z(), 1.0, 0.1);
+    assert_eq!(welded, [0, 0, 0, 0, 1, 1]);
+    snap_to_section(&mut mesh, Point3::origin(), Vector3::z(), 0.1, (&pos, &on_plane, &welded));
+    for (moved, corner) in mesh.positions.as_chunks::<3>().0.iter().zip(corners) {
+        assert!((moved[0] - corner[0]).abs() <= 2.0, "{corner:?} moved to {moved:?}");
+    }
+}
+
 /// A round column of 64 sides cut half a millimetre above its base. Each side
 /// is two triangles, their diagonals leaning left and right in turn, so beside
 /// every second edge the plane crosses two diagonals, one on each side and

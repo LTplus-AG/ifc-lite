@@ -131,13 +131,8 @@ pub fn plan_pdf_fill_annotation_with_clip(
     digest.bytes(b"\0");
     digest.bytes(source_ifc_sha256.as_bytes());
     digest.bytes(serde_json::to_vec(r).map_err(|e| e.to_string())?);
-    // The clip selects which page content converts, so it is request
-    // identity, bound exactly as the prepared page binds it (#14048). An
-    // unclipped plan keeps its digest.
-    if let Some(clip) = conversion_clip_pdf {
-        digest.bytes(b"conversion-clip-pdf\0");
-        digest.bytes(serde_json::to_vec(&clip).map_err(|e| e.to_string())?);
-    }
+    crate::pdf_vector::conversion_clip::bind(&mut digest, conversion_clip_pdf)
+        .map_err(|e| e.to_string())?;
     Ok(PdfFillAnnotationPlan {
         plan: author.plan,
         annotation_id: annotation,

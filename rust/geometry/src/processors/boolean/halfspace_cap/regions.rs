@@ -117,9 +117,10 @@ fn immediate_holes(
 /// What [`fill`] made of the outer rings of one section.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Fill {
-    /// A ring with area stayed open, or no ring received triangles.
+    /// A triangulation failed, or no ring received triangles.
     Open,
-    /// Every ring with area received triangles. A ring without area did not.
+    /// Some rings received triangles. The others are flat: they have no area,
+    /// or their triangulation succeeded without a triangle.
     BesideFlatRing,
     /// Every outer ring received triangles.
     Whole,

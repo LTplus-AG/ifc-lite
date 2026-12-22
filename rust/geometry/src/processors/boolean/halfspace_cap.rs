@@ -59,8 +59,8 @@ pub(crate) fn disabled() -> bool {
 /// `+clip_normal` material). A closed cap then moves the cut wall's section
 /// vertices onto the weld ([`snap_to_section`]). A failed walk or triangulation
 /// leaves any successful regions in place, but the section stays unsnapped
-/// and the verdict is false. A ring without area has nothing to fill: the
-/// verdict is false, but the other rings' caps still meet their walls.
+/// and the verdict is false. A flat ring ([`Fill::BesideFlatRing`]) also makes
+/// the verdict false, but the other rings' caps still meet their walls.
 ///
 /// `clip_eps` is the epsilon the clip classified with
 /// ([`crate::csg::ClippingProcessor::clip_mesh_with_eps`]), taken on the HOST:

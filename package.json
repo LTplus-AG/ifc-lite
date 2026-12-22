@@ -146,7 +146,7 @@
     "@vercel/functions": "4.0.5",
     "gltf-validator": "2.0.0-dev.3.10",
     "knip": "^6.45.1",
-    "oxlint": "^1.93.0",
+    "oxlint": "^1.99.0",
     "tsx": "^4.23.15",
     "turbo": "^2.11.11",
     "typedoc": "^0.28.20",

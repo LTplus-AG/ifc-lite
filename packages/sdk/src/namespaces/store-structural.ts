@@ -41,6 +41,8 @@ export interface StoreStructuralNamespace {
 }
 
 /** Synchronous forwarding; implementations stay in the lazy host chunk. */
+// The other half of the merge above, safe for the same reason; oxlint reports both.
+// eslint-disable-next-line typescript/no-unsafe-declaration-merging
 export class StoreStructuralNamespace extends StoreGroupNamespace {
   static {
     const methods = {

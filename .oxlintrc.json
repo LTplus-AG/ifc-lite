@@ -87,6 +87,9 @@
     "eslint/no-loss-of-precision": "error",
     "oxc/erasing-op": "off",
     "oxc/only-used-in-recursion": "warn",
+    // A focusable separator with a value is the ARIA window splitter, a widget:
+    // the dividers here resize by arrow key. `tabpanel` is the rule's default.
+    "jsx-a11y/no-noninteractive-tabindex": ["warn", { "roles": ["separator", "tabpanel"] }],
     // #12212: the one real hit (FederationAlignmentControls) is fixed, and
     // non-React functions named `use*` were renamed so the rule cannot misread them.
     "react/rules-of-hooks": "error",

@@ -60,6 +60,20 @@ export function getSpatialNodeElements(
   descendantSpaceCache: Map<number, Set<number>>,
   view?: MutablePropertyView | null,
 ): number[] {
+  const elements = directElements(spatialNode, dataStore, nodeType, descendantSpaceCache, view);
+  if (!elements.length || !spatialNode.children?.length) return elements;
+  // A contained room retyped to a product already has a row of its own (#14441).
+  const containers = new Set(spatialNode.children.map((child) => child.expressId));
+  return elements.filter((id) => !containers.has(id));
+}
+
+function directElements(
+  spatialNode: SpatialNode,
+  dataStore: IfcDataStore,
+  nodeType: NodeType,
+  descendantSpaceCache: Map<number, Set<number>>,
+  view?: MutablePropertyView | null,
+): number[] {
   if (isSpaceLikeSpatialType(spatialNode.type)) {
     return effectiveSpatialMembers(dataStore, view, spatialNode.expressId);
   }

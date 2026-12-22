@@ -1,0 +1,167 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * #14441: after a session edit, the rows of the hierarchy panel and the
+ * collector behind the eye, isolation and basket list the same contents.
+ */
+
+import '@/test/setup-dom.js';
+import assert from 'node:assert/strict';
+import { beforeEach, it } from 'node:test';
+import { MutablePropertyView } from '@ifc-lite/mutations';
+import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
+import { createVisibilityAdapter } from '@/sdk/adapters/visibility-adapter';
+import { useViewerStore } from '@/store';
+import { expandRefToElements } from '@/store/basketVisibleSet.refs';
+import { fixtureModel, fixtureModels } from '@/test/store-fixture';
+import { FIXTURE_MODEL, guid } from '../anonymized-export/anonymized-export-fixture.test-support';
+import { createSpatialSubtreeResolver } from './nodeVisibility';
+import { buildTreeData } from './treeDataBuilder';
+import type { TreeNode } from './types';
+import { buildUnifiedStoreys } from './unifiedStoreys';
+
+// Site 2 > Building 3 > storey 4 (wall 6, room 95 by containment) and storey 5 (walls 7, 17, room 91 with wall 92).
+// Site 2 > empty Building 89. Building 97 > storey 98 (wall 99) has no parent, so the tree does not list it.
+const SITE = 2, BUILDING = 3, STOREY_1 = 4, STOREY_2 = 5, WALL = 6, REL_STOREYS = 87, ANNEX = 89, ROOM = 91, ROOM_WALL = 92;
+const REL_ROOM = 93, CONTAINED_ROOM = 95, OUTSIDE = 97, OUTSIDE_STOREY = 98, OUTSIDE_WALL = 99, MAX_ID = 110;
+const building = (id: number) => `#${id}=IFCBUILDING('${guid(id)}',$,'B${id}',$,$,$,$,$,.ELEMENT.,$,$,$);`;
+const wall = (id: number) => `#${id}=IFCWALL('${guid(id)}',$,'W${id}',$,$,$,$,$);`;
+const room = (id: number) => `#${id}=IFCSPACE('${guid(id)}',$,'R${id}',$,$,$,$,$,.ELEMENT.,$,$);`;
+const aggregates = (id: number, parent: number, child: number) => `#${id}=IFCRELAGGREGATES('${guid(id)}',$,$,$,#${parent},(#${child}));`;
+const contains = (id: number, parent: number, child: number) => `#${id}=IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid(id)}',$,$,$,(#${child}),#${parent});`;
+const SOURCE = FIXTURE_MODEL.replace('ENDSEC;\nEND-ISO', `${[
+  building(ANNEX), aggregates(90, SITE, ANNEX),
+  room(ROOM), wall(ROOM_WALL), aggregates(REL_ROOM, STOREY_2, ROOM), contains(94, ROOM, ROOM_WALL),
+  room(CONTAINED_ROOM), contains(96, STOREY_1, CONTAINED_ROOM),
+  building(OUTSIDE), `#${OUTSIDE_STOREY}=IFCBUILDINGSTOREY('${guid(OUTSIDE_STOREY)}',$,'Outside',$,$,$,$,$,.ELEMENT.,9000.);`,
+  wall(OUTSIDE_WALL), aggregates(100, OUTSIDE, OUTSIDE_STOREY), contains(101, OUTSIDE_STOREY, OUTSIDE_WALL),
+].join('\n')}\nENDSEC;\nEND-ISO`);
+
+let store: IfcDataStore;
+let view: MutablePropertyView;
+let nextGuid = 300;
+
+beforeEach(async () => {
+  store = await new IfcParser().parseColumnar(new TextEncoder().encode(SOURCE).buffer);
+  view = new MutablePropertyView(null, 'm');
+  view.setExpressIdWatermark(MAX_ID);
+  const { models } = fixtureModels({ ...fixtureModel('m'), ifcDataStore: store, maxExpressId: MAX_ID });
+  useViewerStore.setState({ models, mutationViews: new Map([['m', view]]) });
+});
+
+const sorted = (ids: Iterable<number>) => [...ids].sort((a, b) => a - b);
+/** As the app does it: the class the entity table reports changes too. */
+const retype = (id: number, type: string) => {
+  view.setEntityType(id, type);
+  store.entities.setTypeOverride(id, type);
+};
+const aggregate = (parent: number, child: number) => view.createEntity('IfcRelAggregates',
+  [guid(nextGuid++), null, null, null, `#${parent}`, [`#${child}`]]);
+const treeRows = () => buildTreeData(useViewerStore.getState().models, null, { has: () => true }, false, [],
+  undefined, undefined, undefined, undefined, () => view);
+
+/** With a second model open: the ids in the shared storey list, and the Site and Building rows below the models. */
+function federated(): { storeys: number[]; levels: number[] } {
+  const models = new Map([...useViewerStore.getState().models, ['empty', fixtureModel('empty')]]);
+  const overlay = (modelId: string) => modelId === 'm' ? view : null;
+  const unified = buildUnifiedStoreys(models, undefined, undefined, undefined, undefined, overlay);
+  const rows = buildTreeData(models, null, { has: () => true }, true, [], undefined, undefined, undefined, undefined, overlay);
+  return {
+    storeys: sorted(unified.flatMap(level => level.storeys.map(storey => storey.storeyId))),
+    levels: sorted(rows.filter(row => row.type === 'IfcSite' || row.type === 'IfcBuilding').flatMap(row => row.expressIds)),
+  };
+}
+
+function isolate(expressId: number): number[] {
+  useViewerStore.setState({ isolatedEntities: null }); // isolating the same set twice clears it
+  createVisibilityAdapter({ getState: useViewerStore.getState, subscribe: useViewerStore.subscribe }).isolate([{ modelId: 'm', expressId }]);
+  return sorted(useViewerStore.getState().isolatedEntities ?? []);
+}
+
+/** Row ids under each Site, Building and storey, by id. Asserts what must hold after every edit. */
+function panel(): Record<number, number[]> {
+  const rows = treeRows();
+  const ids = rows.flatMap(row => row.expressIds);
+  assert.deepEqual(ids.filter((id, i) => ids.indexOf(id) !== i), [], 'nothing is listed twice');
+  const subtree = createSpatialSubtreeResolver(useViewerStore.getState().models, null, () => view);
+  const isLevel = (row: TreeNode) => ['IfcSite', 'IfcBuilding', 'IfcBuildingStorey'].includes(row.type);
+  const contents: Record<number, number[]> = {};
+  rows.forEach((row, i) => {
+    if (!isLevel(row)) return;
+    const [id] = row.expressIds;
+    let end = i + 1;
+    while (end < rows.length && rows[end].depth > row.depth) end++;
+    const listed = contents[id] = sorted(rows.slice(i + 1, end).filter(below => !isLevel(below)).flatMap(below => below.expressIds));
+    const basket = expandRefToElements(useViewerStore.getState(), { modelId: 'm', expressId: id }).map(ref => ref.expressId);
+    assert.deepEqual(sorted(basket.filter(other => other !== id)), listed, `basket of #${id}`);
+    assert.deepEqual(isolate(id), listed.length ? listed : [id], `isolate #${id}`);
+    if (row.type === 'IfcBuildingStorey') assert.deepEqual(sorted(subtree(row)), listed, `eye of #${id}`);
+  });
+  return contents;
+}
+
+const LEVEL_1 = [WALL, CONTAINED_ROOM], LEVEL_2 = [7, 17, ROOM, ROOM_WALL], ALL = sorted([...LEVEL_1, ...LEVEL_2]);
+const PARSED = { [SITE]: ALL, [BUILDING]: ALL, [STOREY_1]: LEVEL_1, [STOREY_2]: LEVEL_2, [ANNEX]: [] };
+
+it('an unrelated edit leaves the rows and the collector as parsed (#14441)', () => {
+  assert.deepEqual(panel(), PARSED);
+  view.setAttribute(WALL, 'Name', 'Renamed');
+  assert.deepEqual(panel(), PARSED);
+});
+
+it('a retyped Site, Building, storey or room keeps its row and contents, once (#14441)', () => {
+  for (const id of [SITE, BUILDING, ANNEX, STOREY_1, STOREY_2, ROOM, CONTAINED_ROOM]) {
+    for (const type of ['IfcWall', 'IfcSpace']) {
+      retype(id, type);
+      assert.deepEqual(panel(), PARSED, `#${id} as ${type}`);
+      view.removeTypeMutation(id);
+      store.entities.setTypeOverride(id, null);
+    }
+  }
+  assert.deepEqual(panel(), PARSED, 'undone');
+});
+
+it('a storey retyped to IfcBuilding is a Building row with its contents (#14441)', () => {
+  retype(STOREY_1, 'IfcBuilding');
+  assert.deepEqual(panel(), PARSED);
+  assert.equal(treeRows().find(row => row.expressIds[0] === STOREY_1)?.type, 'IfcBuilding');
+});
+
+it('a Building retyped to IfcBuildingStorey is a storey row, in the storey list too (#14441)', () => {
+  retype(ANNEX, 'IfcBuildingStorey');
+  assert.deepEqual(panel(), PARSED);
+  assert.equal(treeRows().find(row => row.expressIds[0] === ANNEX)?.type, 'IfcBuildingStorey');
+  assert.deepEqual(federated(), { storeys: [STOREY_1, STOREY_2, ANNEX], levels: [SITE, BUILDING] });
+});
+
+it('with several models open, a retyped storey is in the storey list or the tree, not both (#14441)', () => {
+  assert.deepEqual(federated(), { storeys: [STOREY_1, STOREY_2], levels: [SITE, BUILDING, ANNEX] });
+  retype(STOREY_1, 'IfcBuilding');
+  assert.deepEqual(federated(), { storeys: [STOREY_2], levels: [SITE, BUILDING, STOREY_1, ANNEX] });
+  retype(STOREY_1, 'IfcWall');
+  assert.deepEqual(federated(), { storeys: [STOREY_1, STOREY_2], levels: [SITE, BUILDING, ANNEX] });
+});
+
+it('a wall retyped to IfcSpace counts as a room of its storey (#14441)', () => {
+  retype(WALL, 'IfcSpace');
+  assert.deepEqual(panel(), PARSED);
+});
+
+it('a storey that also aggregates itself follows its other parent (#14441)', () => {
+  view.setPositionalAttribute(REL_STOREYS, 5, [`#${STOREY_1}`]);
+  aggregate(STOREY_2, STOREY_2);
+  aggregate(ANNEX, STOREY_2);
+  assert.deepEqual(panel(), { ...PARSED, [BUILDING]: LEVEL_1, [ANNEX]: LEVEL_2 });
+});
+
+it('a Building outside the project tree isolates as itself until the session attaches it (#14441)', () => {
+  assert.deepEqual(isolate(OUTSIDE), [OUTSIDE]);
+  view.setAttribute(WALL, 'Name', 'Renamed');
+  assert.deepEqual(isolate(OUTSIDE), [OUTSIDE], 'an unrelated edit changes nothing');
+  aggregate(SITE, OUTSIDE);
+  assert.deepEqual(panel(), {
+    ...PARSED, [SITE]: sorted([...ALL, OUTSIDE_WALL]), [OUTSIDE]: [OUTSIDE_WALL], [OUTSIDE_STOREY]: [OUTSIDE_WALL],
+  });
+});

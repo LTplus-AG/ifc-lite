@@ -15,24 +15,21 @@
  */
 
 import { derivedState } from '@/lib/derived-state';
-import { sessionSpatialStructure } from '@/lib/effective-spatial-children';
+import { parsedSpatialNodes, sessionSpatialStructure } from '@/lib/effective-spatial-children';
 import { effectiveSpatialMembers } from '@/lib/effective-spatial-members';
 import { effectiveContextType } from '@/components/viewer/EntityContextMenu.effective-selection';
-import { IfcTypeEnum, IfcTypeEnumFromString, isStoreyLikeSpatialTypeName, type SpatialHierarchy, type SpatialNode } from '@ifc-lite/data';
+import { IfcTypeEnum, IfcTypeEnumFromString, isSpaceLikeSpatialTypeName, isSpatialStructureTypeName, isStoreyLikeSpatialTypeName, type SpatialHierarchy, type SpatialNode } from '@ifc-lite/data';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
-import type { IfcDataStore } from '@ifc-lite/parser';
+import { normalizeIfcTypeName, type IfcDataStore } from '@ifc-lite/parser';
 import { effectiveStoreyElevation, readStoreyInventory } from '@ifc-lite/create';
 import { effectiveTreeEntityName } from './effectiveTypeEntities.js';
-import { indexSpatialNodes } from './spatialElements.js';
 
 export function effectiveSpatialProject(store: IfcDataStore, view: MutablePropertyView | null | undefined): SpatialNode | undefined {
   const project = store.spatialHierarchy?.project;
   if (!project || !view?.hasPendingChanges()) return project;
-  let index: Map<number, SpatialNode> | undefined;
-  const parsedNodes = () => index ??= indexSpatialNodes(project); // only when an edit is resolved
   return derivedState(store, view, project,
-    (tracked, structure) => rebuildSpatialProject(store, tracked, project, parsedNodes(), structure),
-    () => sessionSpatialStructure(store, view, parsedNodes));
+    (tracked, structure) => rebuildSpatialProject(store, tracked, project, parsedSpatialNodes(project), structure),
+    () => sessionSpatialStructure(store, view));
 }
 
 function rebuildSpatialProject(
@@ -61,9 +58,21 @@ function rebuildSpatialProject(
     children: [], elements: contained(expressId),
   });
 
-  const rebuild = (node: SpatialNode): SpatialNode | null => {
-    const storey = node.type === IfcTypeEnum.IfcBuildingStorey;
-    if (storey && !live.has(node.expressId)) return null;
+  // A retyped container shows its new class if that is a Site, Building, storey
+  // or facility; as a room or product it keeps the row it had (#14441).
+  const retyped = new Map([...view.getTypeMutations()].map(([id, { newType }]) => [id, normalizeIfcTypeName(newType)]));
+  const typeOf = ({ expressId, type }: SpatialNode): IfcTypeEnum => {
+    const now = expressId === project.expressId ? undefined : retyped.get(expressId);
+    return now && isSpatialStructureTypeName(now) && !isSpaceLikeSpatialTypeName(now) && now !== 'IfcProject'
+      ? IfcTypeEnumFromString(now) : type;
+  };
+
+  const rebuild = (parsed: SpatialNode): SpatialNode | null => {
+    const type = typeOf(parsed);
+    const node = type === parsed.type ? parsed : { ...parsed, type };
+    const storey = type === IfcTypeEnum.IfcBuildingStorey;
+    const record = live.get(node.expressId);
+    if (storey && !record && !retyped.has(node.expressId)) return null;
     const held = structure.get(node.expressId);
     const current = held ? held.map((id) => parsedNodes.get(id) ?? created(id)) : node.children ?? [];
     let changed = held !== undefined;
@@ -75,13 +84,13 @@ function rebuildSpatialProject(
     }
     if (!storey && !changed) return node;
     if (!storey) return { ...node, children };
-    const record = live.get(node.expressId)!;
     const name = effectiveTreeEntityName(store, view, node.expressId, node.name);
     // Live direct containment: an element moved here (or away) this session is listed where it now is.
     const elements = contained(node.expressId, node.elements);
     const sameElements = elements.length === node.elements.length && elements.every((id, i) => id === node.elements[i]);
-    if (!changed && sameElements && name === node.name && record.elevation === node.elevation) return node;
-    return { ...node, children, name, elevation: record.elevation, elements };
+    const elevation = record?.elevation ?? node.elevation;
+    if (!changed && sameElements && name === node.name && elevation === node.elevation) return node;
+    return { ...node, children, name, elevation, elements };
   };
 
   return rebuild(project) ?? project;
@@ -97,26 +106,18 @@ export function effectiveStoreyRows(
 ): Array<[number, readonly number[], SpatialNode | undefined]> {
   if (!project || project === hierarchy.project) return [...hierarchy.byStorey.entries()].map(([id, elements]) => [id, elements, undefined]);
   // Every level the parsed rows had (IFC4.3 facility parts included), plus storeys added this session.
+  // A storey retyped to a Building is a row of the tree instead (#14441).
+  const wasStorey = (id: number) => parsedSpatialNodes(hierarchy.project).get(id)?.type === IfcTypeEnum.IfcBuildingStorey;
   const rows: Array<[number, readonly number[], SpatialNode | undefined]> = [...index.values()]
-    .filter((node) => node.type === IfcTypeEnum.IfcBuildingStorey || hierarchy.byStorey.has(node.expressId))
+    .filter((node) => node.type === IfcTypeEnum.IfcBuildingStorey || (hierarchy.byStorey.has(node.expressId) && !wasStorey(node.expressId)))
     .map((node) => [node.expressId, node.type === IfcTypeEnum.IfcBuildingStorey ? node.elements : hierarchy.byStorey.get(node.expressId) ?? [], node]);
   // A partial source can list a level in `byStorey` that its tree never had.
   // Only a level the parsed tree had can have been deleted; the others stay.
-  const parsed = treeIds(hierarchy.project);
+  const parsed = parsedSpatialNodes(hierarchy.project);
   for (const [id, elements] of hierarchy.byStorey) {
     if (!index.has(id) && !parsed.has(id)) rows.push([id, elements, undefined]);
   }
   return rows;
-}
-
-function treeIds(root: SpatialNode | undefined): Set<number> {
-  const ids = new Set<number>();
-  const stack = root ? [root] : [];
-  for (let node = stack.pop(); node; node = stack.pop()) {
-    ids.add(node.expressId);
-    stack.push(...node.children);
-  }
-  return ids;
 }
 
 /**

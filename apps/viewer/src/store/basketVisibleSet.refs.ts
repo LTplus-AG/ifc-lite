@@ -20,7 +20,7 @@ import { toGlobalIdFromModels } from './globalId.js';
 import { collectAggregatedDescendants, type AggregationRelationships } from '../utils/aggregation.js';
 import { effectiveContextType } from '../components/viewer/EntityContextMenu.effective-selection.js';
 import { effectiveSpatialMembers } from '../lib/effective-spatial-members.js';
-import { effectiveSpatialChildren } from '../lib/effective-spatial-children.js';
+import { effectiveSpatialChildren, sessionSpatialStructure } from '../lib/effective-spatial-children.js';
 
 type ViewerStateSnapshot = ViewerState;
 
@@ -67,10 +67,10 @@ interface SpatialSubtreeRelationships extends AggregationRelationships {
   membersOf?: (containerId: number) => number[];
   /** Spatial containers under one container this session, given its parsed ones. */
   childrenOf?: (containerId: number, parsed: readonly number[]) => number[];
-  isNewStorey?: (containerId: number) => boolean;
-  isNewSpace?: (containerId: number) => boolean;
-  /** A live container, also one the parsed tree lacks: created or retyped to one this session. */
-  isLiveContainer?: (containerId: number) => boolean;
+  isLiveStorey?: (containerId: number) => boolean;
+  isLiveSpace?: (containerId: number) => boolean;
+  /** A container the session added to the parsed tree: created, retyped to one, or attached to the project. */
+  isAddedContainer?: (containerId: number) => boolean;
 }
 
 /** Use the same model and edit session for containment and decomposition (#14246).
@@ -82,14 +82,17 @@ export function spatialSubtreeRelationships(
 ): SpatialSubtreeRelationships | undefined {
   const relationships = ownedAggregationRelationships(store, view);
   if (!store || !relationships || !view?.hasPendingChanges()) return relationships;
-  const isNew = (id: number, type: string) => !view.isDeleted(id) && view.getNewEntity(id)?.type.toUpperCase() === type;
+  const liveType = (id: number) => view.isDeleted(id) ? '' : effectiveContextType(store, view, id);
   return {
     ...relationships,
     membersOf: id => effectiveSpatialMembers(store, view, id),
     childrenOf: effectiveSpatialChildren(store, view, relationships),
-    isNewStorey: id => isNew(id, 'IFCBUILDINGSTOREY'),
-    isNewSpace: id => isNew(id, 'IFCSPACE'),
-    isLiveContainer: id => !view.isDeleted(id) && isSpatialStructureTypeName(effectiveContextType(store, view, id)),
+    isLiveStorey: id => liveType(id) === 'IfcBuildingStorey',
+    isLiveSpace: id => liveType(id) === 'IfcSpace',
+    isAddedContainer: id => isSpatialStructureTypeName(liveType(id)) && (
+      Boolean(view.getNewEntity(id) || view.getEntityTypeMutation(id))
+      // A container in the file but outside its project tree counts once the session attaches it (#14441).
+      || [...sessionSpatialStructure(store, view).values()].some(children => children.includes(id))),
   };
 }
 
@@ -250,7 +253,7 @@ export function collectIfcBuildingStoreyElementsWithIfcSpace(
   storeyId: number,
   relationships?: SpatialSubtreeRelationships
 ): number[] | null {
-  if (!hierarchy.byStorey.has(storeyId) && !relationships?.isNewStorey?.(storeyId)) return null;
+  if (!hierarchy.byStorey.has(storeyId) && !relationships?.isLiveStorey?.(storeyId)) return null;
   return collectSpatialSubtreeElementsWithIfcSpace(hierarchy, storeyId, relationships);
 }
 
@@ -262,7 +265,7 @@ export function collectSpatialSubtreeElementsWithIfcSpace(
   if (!hierarchy?.project) return null;
 
   const startNode = findSpatialNode(hierarchy.project, expressId);
-  if (!startNode && !relationships?.isLiveContainer?.(expressId)) return null;
+  if (!startNode && !relationships?.isAddedContainer?.(expressId)) return null;
 
   const combined: number[] = [];
   const seen = new Set<number>();
@@ -294,7 +297,7 @@ export function collectSpatialSubtreeElementsWithIfcSpace(
     const [id, node] = stack.pop()!;
     if (visited.has(id)) continue;
     visited.add(id);
-    if (node ? node.type === IfcTypeEnum.IfcSpace : relationships?.isNewSpace?.(id)) add(id);
+    if (node ? node.type === IfcTypeEnum.IfcSpace : relationships?.isLiveSpace?.(id)) add(id);
     addMembers(id, node?.elements ?? []);
     const parsed = new Map((node?.children ?? []).map(child => [child.expressId, child]));
     for (const child of relationships?.childrenOf?.(id, [...parsed.keys()]) ?? parsed.keys()) {

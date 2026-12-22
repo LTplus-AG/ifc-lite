@@ -12,6 +12,7 @@
 #[path = "common/enclosed_slab.rs"]
 mod enclosed_slab;
 use enclosed_slab::*;
+use ifc_lite_processing::ProcessingResult;
 
 type Ring = Vec<[f64; 2]>;
 
@@ -41,7 +42,14 @@ type Pose = (f64, f64);
 
 /// The L-shaped `host` with `holes` in its profile, voided by `openings`, each
 /// a ring and its span through the thickness.
-fn host(entity: (&str, &str), axis: &str, holes: &[Ring], openings: &[(Ring, [f64; 2])], (degrees, shift): Pose) -> String {
+fn host(entity: (&str, &str), axis: &str, holes: &[Ring], openings: &[(Ring, [f64; 2])], pose: Pose) -> String {
+    host_of(entity, axis, (outline(Body::LShaped), holes), openings, pose)
+}
+
+/// [`host`] with any `outer` ring.
+fn host_of(
+    entity: (&str, &str), axis: &str, (outer, holes): (&[[f64; 2]], &[Ring]), openings: &[(Ring, [f64; 2])], (degrees, shift): Pose,
+) -> String {
     let (sin, cos) = degrees.to_radians().sin_cos();
     let mut next = 1_000;
     let mut lines = String::new();
@@ -56,7 +64,7 @@ fn host(entity: (&str, &str), axis: &str, holes: &[Ring], openings: &[(Ring, [f6
         let closed: Vec<String> = points.iter().chain(&points[..1]).map(|id| format!("#{id}")).collect();
         add(format!("IFCPOLYLINE(({}))", closed.join(",")))
     };
-    let outer = polyline(&mut add, outline(Body::LShaped));
+    let outer = polyline(&mut add, outer);
     let inner: Vec<String> = holes.iter().map(|ring| format!("#{}", polyline(&mut add, ring))).collect();
     for (i, (ring, [lo, hi])) in openings.iter().enumerate() {
         let ring = polyline(&mut add, ring);
@@ -72,7 +80,11 @@ fn host(entity: (&str, &str), axis: &str, holes: &[Ring], openings: &[(Ring, [f6
     let model = without_the_middle_opening(&model(entity, Body::LShaped, axis, THICKNESS, 0.5));
     let profile = "IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,#200)";
     assert!(model.contains(profile));
-    let model = model.replace(profile, &format!("IFCARBITRARYPROFILEDEFWITHVOIDS(.AREA.,$,#{outer},({}))", inner.join(",")));
+    let shape = match inner.join(",") {
+        none if none.is_empty() => format!("IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,#{outer})"),
+        holes => format!("IFCARBITRARYPROFILEDEFWITHVOIDS(.AREA.,$,#{outer},({holes}))"),
+    };
+    let model = model.replace(profile, &shape);
     model.replace("ENDSEC;\nEND-ISO", &format!("{lines}ENDSEC;\nEND-ISO"))
 }
 
@@ -82,15 +94,16 @@ const UP: &str = "(0.,0.,1.)";
 const THROUGH: [f64; 2] = [0.0, THICKNESS];
 const POSES: [Pose; 4] = [(0.0, 0.0), (31.0, 40.0), (48.0, 40.0), (75.0, 0.0)];
 
+fn triangles(result: &ProcessingResult) -> usize {
+    result.meshes.iter().filter(|m| m.express_id == HOST).map(|m| m.indices.len() / 3).sum()
+}
+
 /// Left out, a duplicate also leaves the host's own faces as they were.
 #[test]
 fn an_opening_whose_hole_is_in_the_profile_changes_nothing_14136() {
     let holes = [STEPPED.to_vec(), second()];
     let duplicates = [(inner(0.0), THROUGH), (second(), THROUGH)];
     let solid = |n: usize| (outline_area(Body::LShaped) - STEPPED_AREA - if n == 2 { 0.56 } else { 0.0 }) * THICKNESS;
-    let triangles = |r: &ifc_lite_processing::ProcessingResult| -> usize {
-        r.meshes.iter().filter(|m| m.express_id == HOST).map(|m| m.indices.len() / 3).sum()
-    };
     for (entity, axis, what) in [(SLAB, UP, "slab"), (WALL, "(0.,-1.,0.)", "wall")] {
         for (n, pose) in (1..=2).flat_map(|n| POSES.map(|pose| (n, pose))) {
             let what = format!("{what}, {n} duplicates, at {pose:?}");
@@ -130,6 +143,28 @@ fn an_opening_that_reaches_past_the_hole_is_cut_14136() {
             let openings = [(opening.clone(), THROUGH)];
             let result = processed(&host(SLAB, UP, std::slice::from_ref(&hole), &openings, pose), &what);
             assert_volume(&what, &result, (area - removed) * THICKNESS);
+        }
+    }
+}
+
+/// A wall whose profile already leaves out the door at its end, as Revit writes
+/// it: the hole is open on that side, and the door reaches past the wall's end.
+/// A door 1 mm lower or narrower than the hole has nothing to remove either.
+#[test]
+fn a_door_in_a_hole_open_at_the_end_of_the_wall_changes_nothing_14136() {
+    // Heights from left to right, the wall's length upwards.
+    let wall = [[-0.98, -0.75], [-0.88, -0.75], [-0.88, -0.69], [1.32, -0.69], [1.32, -0.75], [2.67, -0.75], [2.67, 1.16], [-0.98, 1.16]];
+    let door = |lower: f64, narrower: f64| (rect([-0.88, -1.49], [1.32 - lower, -0.69 - narrower]), [-1.5, 1.5]);
+    let built = |doors: &[(Ring, [f64; 2])], pose, what: &str| {
+        let result = processed(&host_of(WALL, "(0.,-1.,0.)", (&wall, &[]), doors, pose), what);
+        assert_volume(what, &result, (3.65 * 1.91 - 2.2 * 0.06) * THICKNESS);
+        triangles(&result)
+    };
+    for pose in POSES {
+        let plain = built(&[], pose, &format!("no door, at {pose:?}"));
+        for (door, what) in [(door(0.0, 0.0), "as the hole"), (door(0.001, 0.0), "1 mm lower"), (door(0.0, 0.001), "1 mm narrower")] {
+            let what = format!("{what}, at {pose:?}");
+            assert_eq!(built(&[door], pose, &what), plain, "{what}: triangles");
         }
     }
 }

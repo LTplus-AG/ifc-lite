@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { act } from 'react';
 import type { CoordinateInfo } from '@ifc-lite/geometry';
 import { resolve } from '@/i18n/registry';
-import { IfcParser } from '@ifc-lite/parser';
+import { IfcParser, extractGeoreferencingOnDemand } from '@ifc-lite/parser';
 import { readFile } from 'node:fs/promises';
 import { cleanup, click, render, settle, type, waitFor } from '@/test/render.js';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture.js';
@@ -153,4 +153,15 @@ it('#14151 applies a searched terrain height at the ground storey above a baseme
   await waitFor(() => button(apply)?.disabled === false, 'terrain and projected coordinates');
   await choose(apply);
   assert.equal(useViewerStore.getState().georefMutations.get('m')?.mapConversion?.orthogonalHeight, 100);
+});
+
+it('"Add coordinates" on a CRS-only millimetre model bridges millimetres to the metre map unit', async () => {
+  markMapWebglUnsupported('probe_no_context');
+  const { model, parse, exportText } = await import('@/test/georef-roundtrip-fixture');
+  const data = await parse(model({ unit: 'mm', georef: "#69=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);\n#70=IFCPROJECTEDCRS('EPSG:2056',$,$,$,$,$,#69);" }));
+  useViewerStore.setState({ ...fixtureModels({ ...fixtureModel('m'), ifcDataStore: data }), editEnabled: true, georefMutations: new Map() });
+  render(<GeoreferencingPanel georef={extractGeoreferencingOnDemand(data)} modelId="m" schemaVersion="IFC4" enableEditing lengthUnitScale={0.001} />);
+  await choose('Add Coordinates');
+  const reopened = extractGeoreferencingOnDemand(await parse(await exportText('m', data)));
+  assert.equal(reopened?.mapConversion?.scale, 0.001, 'a Scale of 1 is 1000 times too large in every other tool');
 });

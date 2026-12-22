@@ -101,8 +101,11 @@ export function SiteWorkspacePanel({ onClose }: { onClose: () => void }) {
     && isVerticalDatumTarget(hostModelId, siteContextModels);
   const handleConfirmVerticalDatum = useCallback((verticalCrs: string) => {
     if (!hostModelId || !georefEditable || !mergedCRS) return;
+    const wasEditing = useViewerStore.getState().editEnabled;
     if (saveGeorefField(hostModelId, t, 'projectedCRS', 'verticalDatum', verticalCrs, mergedCRS.verticalDatum)) {
       posthog.capture('georeference_set', { method: 'crs_field', entity: 'projectedCRS', field: 'verticalDatum' });
+      // The write needs the Model workspace, but one declaration is no request to start modelling.
+      if (!wasEditing) useViewerStore.getState().exitModelWorkspace();
     }
   }, [georefEditable, hostModelId, mergedCRS, t]);
 

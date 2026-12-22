@@ -18,7 +18,7 @@ import { pathToFileURL } from 'node:url';
 const EXTRAS = 'packages/wasm/pkg-extras/ifc-lite-extras';
 /** Size of the blocks that use up the heap, in bytes. */
 const BLOCK = 512;
-/** Every column must be this long: `useUpHeap` can leave a few blocks free. */
+/** Every column must be this long: `exhaustHeap` can leave a few blocks free. */
 const MIN_COLUMN = 4 * BLOCK;
 /** One `u8` and one `u32` per element: `levels` and `skippedIds` are the shortest columns. */
 const SIMPLIFIED = MIN_COLUMN;
@@ -36,7 +36,7 @@ export async function runSimplifiedGettersContract(test, rootDir) {
 
 function checkSimplifiedGetters({ IfcAPI, SimplifiedMeshes }, wasm) {
   const { memory } = wasm;
-  // wasm-bindgen's allocator export: `(size, align)`. `useUpHeap` fails if this
+  // wasm-bindgen's allocator export: `(size, align)`. `exhaustHeap` fails if this
   // is ever a function that does not allocate.
   const malloc = wasm.__wbindgen_malloc ?? wasm.__wbindgen_export;
   const api = new IfcAPI();
@@ -55,13 +55,13 @@ function checkSimplifiedGetters({ IfcAPI, SimplifiedMeshes }, wasm) {
       }
 
       const views = [], clones = [];
-      useUpHeap(malloc, memory);
+      exhaustHeap(malloc, memory);
       for (const name of columns) {
         let column;
         // One read: a clone leaves free memory behind, where a second would fit.
         if (grew(memory, () => { column = meshes[name]; })) {
           clones.push(name);
-          useUpHeap(malloc, memory);
+          exhaustHeap(malloc, memory);
         }
         if (column.buffer === memory.buffer) views.push(name);
       }
@@ -84,7 +84,7 @@ function grew(memory, action) {
  * first, then the allocator grows the memory by a fixed step. The number of
  * blocks one step holds tells when the next step is due.
  */
-function useUpHeap(malloc, memory) {
+function exhaustHeap(malloc, memory) {
   const take = () => grew(memory, () => assert.notEqual(malloc(BLOCK, 8), 0, 'out of WASM memory'));
   /** Blocks that fit before the memory grows: never more than the whole memory holds. */
   const untilGrowth = () => {

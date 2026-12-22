@@ -61,7 +61,10 @@ pub(super) fn intersects(triangle: &Triangle, min: &Point3<f64>, max: &Point3<f6
     let normal = edges[0].cross(&edges[2]);
     let offset = a.dot(&normal);
     let radius = projection(&half, &axes, &normal);
-    let slack = SAT_EPSILON.max(center.x.abs().max(center.y.abs()).max(center.z.abs()) * 1e-6);
+    // Scale by the box-plane magnitude, |center| AND |half| as on the box
+    // axes: an origin-centred box has |center| ~ 0 but planes at +-|half|.
+    let magnitude = (0..3).map(|i| center[i].abs().max(half[i].abs())).fold(0.0, f64::max);
+    let slack = SAT_EPSILON.max(magnitude * 1e-6);
     let plane_slack = slack * normal.norm().max(1.0);
     if offset.abs() > radius + plane_slack {
         return false;

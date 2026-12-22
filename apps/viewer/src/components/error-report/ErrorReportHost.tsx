@@ -5,6 +5,7 @@
 import { pendingReport, recentReport, subscribeRecentReport } from '@/lib/error-reports/pending';
 import { Suspense, useEffect, useSyncExternalStore } from 'react';
 import { lazyChunk } from '@/lib/lazy-chunk';
+import { PlainButton } from '@/components/ui/plain-button';
 import { useTranslation } from '@/i18n';
 import { dismissErrorReport, getReportPrompt, offerErrorReport, subscribeReportPrompt } from '@/lib/error-reports/context';
 import { openErrorReportDestination, registerErrorReportHost } from '@/lib/error-reports/destination';
@@ -27,15 +28,15 @@ export function ErrorReportHost() {
       window.removeEventListener('unhandledrejection', onError);
     };
   }, []);
-  if (!prompt) return recentId ? <button type="button" className="fixed bottom-12 right-4 z-50 rounded border bg-background px-3 py-2 text-sm shadow" onClick={reopenRecent}>{t('errorReport.viewRecent')}</button> : null;
+  if (!prompt) return recentId ? <PlainButton className="fixed bottom-12 right-4 z-50 rounded border bg-background px-3 py-2 text-sm shadow" onClick={reopenRecent}>{t('errorReport.viewRecent')}</PlainButton> : null;
   if (prompt.open) return <Suspense fallback={<output>{t('errorReport.loading')}</output>}>
     <ErrorReportDialog context={prompt.context} onClose={dismissErrorReport} />
   </Suspense>;
   return <aside aria-label={t('errorReport.invite')} className="fixed bottom-12 right-4 z-50 max-w-sm rounded-lg border bg-background p-4 shadow-lg">
     <p className="text-sm font-medium">{t('errorReport.invite')}</p>
     <p className="my-2 text-xs text-muted-foreground">{t('errorReport.intro')}</p>
-    <button type="button" className="mr-3 rounded border px-3 py-1 text-sm" onClick={() => openErrorReportDestination()}>{t('errorReport.open')}</button>
-    <button type="button" className="text-sm" onClick={dismissErrorReport}>{t('errorReport.dismiss')}</button>
-    {recentId && <button type="button" className="mt-2 block text-sm underline" onClick={reopenRecent}>{t('errorReport.viewRecent')}</button>}
+    <PlainButton className="mr-3 rounded border px-3 py-1 text-sm" onClick={() => openErrorReportDestination()}>{t('errorReport.open')}</PlainButton>
+    <PlainButton className="text-sm" onClick={dismissErrorReport}>{t('errorReport.dismiss')}</PlainButton>
+    {recentId && <PlainButton className="mt-2 block text-sm underline" onClick={reopenRecent}>{t('errorReport.viewRecent')}</PlainButton>}
   </aside>;
 }

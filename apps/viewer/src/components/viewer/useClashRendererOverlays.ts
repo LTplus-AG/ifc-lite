@@ -39,7 +39,7 @@ export function useClashRendererOverlays(
     }, () => renderer.setClashContactLines(null));
     // isInitialized: if a clash is focused before the renderer mounts, this effect
     // bails early; depend on it so the indicator is (re)sent once it is ready.
-  }, [clashOverlapBox, clashContactLines, showClashRegionBox, isInitialized, gpuRecoveryEpoch]);
+  }, [clashOverlapBox, clashContactLines, showClashRegionBox, isInitialized, gpuRecoveryEpoch, rendererRef]);
   // The focused clash's TRUE intersection volume (BIMcollab Zoom / Solibri
   // style opaque solid), when the kernel resolved one. Independent of the
   // box/lines buffer above — the solid draws through its own pipeline so it
@@ -73,5 +73,5 @@ export function useClashRendererOverlays(
         renderer.setClashIntersectionSolid(null);
       }
     }, () => renderer.setClashIntersectionSolid(null));
-  }, [clashSelectedId, clashSolidMesh, clashSolidStatus, isInitialized, gpuRecoveryEpoch]);
+  }, [clashSelectedId, clashSolidMesh, clashSolidStatus, isInitialized, gpuRecoveryEpoch, rendererRef]);
 }

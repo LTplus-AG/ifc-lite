@@ -211,4 +211,36 @@ describe('SearchInline controller behavior', () => {
     assert.strictEqual(useViewerStore.getState().selectedEntityId, 1020);
     assert.strictEqual(useViewerStore.getState().searchOpen, false);
   });
+
+  it('keeps a newer selection when the models or camera change while cycling, and still steps', async () => {
+    seedModels();
+    let framed = 0;
+    const cameraCallbacks = () => ({ frameSelection: () => { framed += 1; } });
+    useViewerStore.setState({ cameraCallbacks: cameraCallbacks() });
+    const container = render(<SearchInline />);
+    const input = container.querySelector<HTMLInputElement>('input[role="combobox"]')!;
+    const settleTimers = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 110)); });
+
+    type(input, 'Wall');
+    press(input, 'Enter');
+    await settleTimers();
+    assert.strictEqual(useViewerStore.getState().selectedEntityId, 1010);
+    assert.strictEqual(framed, 1);
+    act(() => useViewerStore.getState().stepVimCycle(1));
+    await settleTimers();
+    assert.strictEqual(useViewerStore.getState().selectedEntityId, 1011, 'a step selects the next hit');
+    assert.strictEqual(framed, 2);
+
+    // The user picks another element, then toggles a model and the viewport re-registers its camera.
+    act(() => useViewerStore.setState({ selectedEntity: { modelId: 'm1', expressId: 20 }, selectedEntityId: 1020 }));
+    act(() => useViewerStore.setState((state) => ({ models: new Map(state.models), cameraCallbacks: cameraCallbacks() })));
+    await settleTimers();
+    assert.strictEqual(useViewerStore.getState().selectedEntityId, 1020, 'the newer selection stays');
+    assert.strictEqual(framed, 2, 'the camera does not move');
+
+    act(() => useViewerStore.getState().stepVimCycle(-1));
+    await settleTimers();
+    assert.strictEqual(useViewerStore.getState().selectedEntityId, 1010, 'stepping still works afterwards');
+    assert.strictEqual(framed, 3);
+  });
 });

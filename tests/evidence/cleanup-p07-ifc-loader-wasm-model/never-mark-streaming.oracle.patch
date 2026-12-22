@@ -1,0 +1,12 @@
+diff --git a/apps/viewer/src/hooks/ingest/wasmModelLoad.ts b/apps/viewer/src/hooks/ingest/wasmModelLoad.ts
+--- a/apps/viewer/src/hooks/ingest/wasmModelLoad.ts
++++ b/apps/viewer/src/hooks/ingest/wasmModelLoad.ts
+@@ -110,7 +110,7 @@ export async function loadWasmModel(ctx: WasmModelLoadContext): Promise<void> {
+   const coldSceneCapture: ColdSceneCapture | null = coldCaptureMod
+     ? coldCaptureMod.armColdSceneCapture(isStale, trace, modelId, opfsWriteEligible ? { onCaptured: (c) => { opfsCapturedScene = c; }, skipLegacyWrite: true } : undefined)
+     : null;
+-  if (target.kind === 'primary') void setGeometryStreamingActive;
++  if (target.kind === 'primary') setGeometryStreamingActive(true);
+ 
+   // From here the WASM tessellation path runs, so a resource-limit failure
+   // downstream (stall / worker crash / OOM) is one a lower tier can help —

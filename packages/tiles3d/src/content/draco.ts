@@ -51,8 +51,6 @@ interface DracoDecoder {
 
 export type DracoLoader = () => Promise<DracoDecoderModule>;
 
-type DecoderFactory = (options: Record<string, unknown>) => Promise<unknown>;
-
 let shared: { promise: Promise<DracoDecoderModule>; failed: boolean } | undefined;
 
 /**
@@ -75,11 +73,9 @@ export function defaultDracoLoader(moduleOptions: Record<string, unknown> = {}):
   return () => {
     if (!shared) {
       const promise = import('draco3d/draco_decoder_nodejs.js').then((m) => {
-        // CommonJS module: native ESM puts module.exports on `default`, bundlers may not.
-        const ns = m as unknown as { default?: unknown; DracoDecoderModule?: unknown };
-        const factory = typeof ns.default === 'function' ? ns.default : ns.DracoDecoderModule;
+        const factory = typeof m.default === 'function' ? m.default : m.DracoDecoderModule;
         if (typeof factory !== 'function') throw new Error('draco3d decoder module has no factory export');
-        return (factory as DecoderFactory)({ ...moduleOptions }) as Promise<DracoDecoderModule>;
+        return factory({ ...moduleOptions }) as Promise<DracoDecoderModule>;
       });
       const entry = { promise, failed: false };
       promise.catch(() => { entry.failed = true; });

@@ -12,6 +12,7 @@
 
 import { localViewerToProjected, type ModelSpatialReference } from '@ifc-lite/geometry';
 import proj4 from 'proj4';
+import { planSwissContextAtSite, SiteContextCoverageError } from '@ifc-lite/site-context';
 import { useViewerStore, type FederatedModel } from '@/store';
 import { totalYupOffset } from '@/lib/geo/coordinate-frame';
 import { resolveProjectionId } from '@/lib/geo/reproject';
@@ -22,7 +23,6 @@ import { siteContextHeightRefusal } from '@/hooks/ingest/ifcGeorefAssumptions';
 import { modelEgid, modelFootprint } from './site-context-subject';
 
 /** Switzerland and Liechtenstein in LV95, generously: swisstopo's terrain and cadastre cover this. */
-const SWISS_EXTENT = { minE: 2_480_000, maxE: 2_840_000, minN: 1_070_000, maxN: 1_300_000 };
 
 export type SiteContextAnchor =
   | {
@@ -62,22 +62,35 @@ function projectedCentre(model: FederatedModel, frame: ModelSpatialPlacement): r
   return localViewerToProjected(frame.spatialReference, point, totalYupOffset(frame.coordinateInfo));
 }
 
-async function toLv95(crs: string, e: number, n: number): Promise<{ x: number; y: number } | null> {
-  if (crs === 'EPSG:2056') return { x: e, y: n };
+type Lv95ProjectionResult =
+  | { kind: 'lv95'; point: { x: number; y: number } }
+  | { kind: 'outside' }
+  | { kind: 'unknown-crs' };
+
+async function projectToLv95(crs: string, e: number, n: number): Promise<Lv95ProjectionResult> {
+  if (crs === 'EPSG:2056') return { kind: 'lv95', point: { x: e, y: n } };
   const [from, to] = await Promise.all([resolveProjectionId(crs), resolveProjectionId('EPSG:2056')]);
-  if (!from || !to) return null;
+  if (!from || !to) return { kind: 'unknown-crs' };
   try {
     const [x, y] = proj4(from, to, [e, n]);
-    return Number.isFinite(x) && Number.isFinite(y) ? { x, y } : null;
+    if (Number.isFinite(x) && Number.isFinite(y)) return { kind: 'lv95', point: { x, y } };
   } catch (error) {
     console.warn(`[site-context] ${crs} → EPSG:2056 failed:`, error);
-    return null;
   }
+  try {
+    const [lon, lat] = proj4(from, 'EPSG:4326', [e, n]);
+    if (Number.isFinite(lon) && Number.isFinite(lat) && Math.abs(lon) <= 180 && Math.abs(lat) <= 90) {
+      return { kind: 'outside' };
+    }
+  } catch { /* swallow-ok: non-projectable coordinates fall through to unknown-crs */ }
+  return { kind: 'unknown-crs' };
 }
 
-export function insideSwitzerland(centre: { x: number; y: number }): boolean {
-  return centre.x >= SWISS_EXTENT.minE && centre.x <= SWISS_EXTENT.maxE && centre.y >= SWISS_EXTENT.minN && centre.y <= SWISS_EXTENT.maxN;
+async function toLv95(crs: string, e: number, n: number): Promise<{ x: number; y: number } | null> {
+  const result = await projectToLv95(crs, e, n);
+  return result.kind === 'lv95' ? result.point : null;
 }
+
 
 function verticalDeclared(reference: ModelSpatialReference): boolean {
   return reference.vertical !== undefined || (typeof reference.sourceMetadata?.verticalDatum === 'string' && reference.sourceMetadata.verticalDatum.trim() !== '');
@@ -149,21 +162,33 @@ export async function resolveSiteContextAnchor(modelId: string): Promise<SiteCon
     const name = frame.spatialReference.sourceMetadata?.projectedCrsName;
     return { ok: false, reason: 'unknown-crs', detail: typeof name === 'string' ? name : undefined };
   }
+  // Check horizontal coverage before Swiss-only LN02 vertical-datum refusals so
+  // georeferenced models outside Switzerland (e.g. EPSG:25832 + EPSG:3855) reach
+  // WorldwideContextSection instead of failing with a Swiss LN02 refusal.
+  // Renderer-space bounds and meshes are east/up/south metres: project them through the canonical
+  // renderer frame, as federation does, not a source's native axes or units (#10481 review). The raw
+  // `own` reference still answers the CRS-name and map-unit questions below.
+  const rendered = canonicalRendererPlacement(frame);
+  const projected = projectedCentre(model, rendered);
+  const lv95 = projected ? await projectToLv95(crs, projected[0], projected[1]) : { kind: 'unknown-crs' as const };
+  if (!siteContextAnchorInputsCurrent(inputs)) return { ok: false, reason: 'stale' };
+  if (lv95.kind === 'outside') return { ok: false, reason: 'outside-switzerland' };
+  if (lv95.kind === 'unknown-crs') return { ok: false, reason: 'unknown-crs', detail: crs };
+  const centre = lv95.point;
+  let plan;
+  try { plan = await planSwissContextAtSite(centre, 1, ['terrain']); }
+  catch (error) {
+    if (error instanceof SiteContextCoverageError) return { ok: false, reason: 'outside-switzerland' };
+    throw error;
+  }
+  if (!siteContextAnchorInputsCurrent(inputs)) return { ok: false, reason: 'stale' };
+  if (plan.layers.every(layer => layer.status === 'unavailable')) return { ok: false, reason: 'outside-switzerland' };
   // Heights are judged on what the load places against, not on the selected model alone (#10481 review).
   const heights = siteContextPlacementReference(own.spatialReference) ?? own.spatialReference;
   const declaredOther = siteContextHeightRefusal(heights);
   if (declaredOther) return { ok: false, reason: 'height-datum', detail: declaredOther };
   // LN02 is assumed for an IFC model that states no datum; for any other format nothing is assumed.
   if (!verticalDeclared(heights) && heights.sourceMetadata?.format !== 'ifc') return { ok: false, reason: 'height-unknown' };
-  // Renderer-space bounds and meshes are east/up/south metres: project them through the canonical
-  // renderer frame, as federation does, not a source's native axes or units (#10481 review). The raw
-  // `own` reference still answers the CRS-name and map-unit questions below.
-  const rendered = canonicalRendererPlacement(frame);
-  const projected = projectedCentre(model, rendered);
-  const centre = projected ? await toLv95(crs, projected[0], projected[1]) : null;
-  if (!siteContextAnchorInputsCurrent(inputs)) return { ok: false, reason: 'stale' };
-  if (!centre) return { ok: false, reason: 'unknown-crs', detail: crs };
-  if (!insideSwitzerland(centre)) return { ok: false, reason: 'outside-switzerland' };
   const egid = modelEgid(model.ifcDataStore);
   let footprint: Array<{ x: number; y: number }> | null = null;
   if (!egid) {

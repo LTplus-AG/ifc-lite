@@ -2,10 +2,10 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-use crate::citygml_geometry;
 use crate::limits::{check, Budget};
 use crate::xml_tree::{self, invalid, Node, Tree, GML, XLINK};
-use crate::{CityError, CityFeature, CityMesh, CityModel, ParseOptions};
+use crate::{citygml_attributes, citygml_geometry};
+use crate::{CityError, CityFeature, CityMesh, CityModel, Diagnostic, ParseOptions};
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -44,16 +44,41 @@ pub(crate) fn building(node: &Node) -> bool {
                 | "http://www.opengis.net/citygml/building/2.0"
         )
 }
-/// Record a CityGML problem, capped in number and (by the budget) in size.
+/// The most problems that are listed one by one.
+const MAX_LISTED: usize = 1000;
+/// Record a CityGML problem, capped in number and (by the budget) in size. The
+/// ones past the cap are counted, and [`report_unlisted`] gives their number.
+/// Pass the message as `format_args!`.
 pub(crate) fn report(
     budget: &mut Budget<'_>,
     out: &mut CityModel,
     id: Option<&str>,
     code: &str,
-    message: impl Into<String>,
+    message: impl std::fmt::Display,
 ) -> Result<(), CityError> {
-    check(out.diagnostics.len() + 1, 1000, "CityGML diagnostics")?;
-    budget.diagnose(out, id, code, message)
+    if out.diagnostics.len() >= MAX_LISTED {
+        budget.unlisted += 1;
+        return Ok(());
+    }
+    budget.diagnose(out, id, code, message.to_string())
+}
+const NOT_LISTED: &str = "diagnostics_not_listed";
+const NOT_LISTED_TEXT: &str = "Problems found but not listed: ";
+/// The number in the diagnostic of [`report_unlisted`]. A new public field of
+/// [`Diagnostic`] would break its users, so the text is where the number is kept.
+pub(crate) fn not_listed(diagnostic: &Diagnostic) -> Option<usize> {
+    if diagnostic.code != NOT_LISTED {
+        return None;
+    }
+    let number = diagnostic.message.strip_prefix(NOT_LISTED_TEXT)?;
+    number.parse().ok()
+}
+fn report_unlisted(budget: &mut Budget<'_>, out: &mut CityModel) -> Result<(), CityError> {
+    if budget.unlisted == 0 {
+        return Ok(());
+    }
+    let message = format!("{NOT_LISTED_TEXT}{}", budget.unlisted);
+    budget.diagnose(out, None, NOT_LISTED, message)
 }
 fn coordinates(tree: &Tree, budget: &mut Budget<'_>) -> Result<Value, CityError> {
     let mut declarations = Vec::new();
@@ -98,50 +123,33 @@ fn coordinates(tree: &Tree, budget: &mut Budget<'_>) -> Result<Value, CityError>
     metadata["coordinateDeclarations"] = Value::Array(declarations);
     Ok(metadata)
 }
-fn attrs(tree: &Tree, root: usize) -> Value {
-    let mut attributes = Map::new();
-    let mut generics = Map::new();
-    for &child in &tree.nodes[root].children {
-        let n = &tree.nodes[child];
-        if n.children.is_empty()
-            && (city_namespace(&n.namespace) || *n.namespace == *GML)
-            && !n.text.trim().is_empty()
-        {
-            let value = json!({"value":n.text.trim(),"uom":n.attr("","uom"),"codeSpace":n.attr("","codeSpace"),"namespace":&*n.namespace});
-            attributes.insert(n.name.clone(), value);
-        } else if n.namespace.contains("/generics/") && n.name.ends_with("Attribute") {
-            if let Some(name) = n.attr("", "name") {
-                if let Some(value) = n
-                    .children
-                    .iter()
-                    .map(|&i| &tree.nodes[i])
-                    .find(|v| v.name == "value" && v.namespace == n.namespace)
-                {
-                    generics.insert(
-                        name.into(),
-                        json!({"value":value.text.trim(),"type":n.name}),
-                    );
-                }
-            }
-        }
-    }
-    attributes.insert("sourceNode".into(), json!(root));
-    attributes.insert("sourceId".into(), json!(tree.nodes[root].attr(GML, "id")));
-    // Generic names are free text: one that repeats a modelled property or a
-    // source identity field is kept beside it, never instead of it.
-    for (name, value) in generics {
-        let mut key = name;
-        while attributes.contains_key(&key) {
-            key.insert_str(0, "generic:");
-        }
-        attributes.insert(key, value);
-    }
-    Value::Object(attributes)
+fn appearance(node: &Node) -> bool {
+    node.namespace.contains("/appearance/")
+}
+/// Whether a node holds objects of the city, in CityGML's own member property or
+/// in one of GML's general ones.
+fn member(node: &Node) -> bool {
+    (city_namespace(&node.namespace) && node.name == "cityObjectMember")
+        || node.is(GML, "featureMember")
+        || node.is(GML, "featureMembers")
+}
+/// Whether `href` leads to a building of this file. Every one of them is loaded.
+fn loaded(tree: &Tree, href: &str) -> bool {
+    let target = href.strip_prefix('#').and_then(|id| tree.ids.get(id));
+    target.is_some_and(|&target| building(&tree.nodes[target]))
+}
+/// Whether `target` in the member `node` is no unsupported object of its own: an
+/// appearance is reported once for the file, and addresses are not reported.
+fn passed_over(node: &Node, target: &Node) -> bool {
+    let address = city_namespace(&target.namespace) && target.name == "Address";
+    *node.namespace == *GML && (address || appearance(target))
 }
 fn unsupported(tree: &Tree, budget: &mut Budget<'_>, out: &mut CityModel) -> Result<(), CityError> {
     let mut seen: BTreeSet<&str> = BTreeSet::new();
+    let mut objects: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut unresolved: Vec<(&str, &str)> = Vec::new();
     for node in &tree.nodes {
-        if node.namespace.contains("/appearance/") {
+        if appearance(node) {
             if seen.insert("appearance") {
                 report(
                     budget,
@@ -163,32 +171,37 @@ fn unsupported(tree: &Tree, budget: &mut Budget<'_>, out: &mut CityModel) -> Res
                 out,
                 None,
                 "unsupported_ade",
-                format!("Unsupported XML application namespace {}", node.namespace),
+                format_args!("Unsupported XML application namespace {}", node.namespace),
             )?;
         }
-        if city_namespace(&node.namespace) && node.name == "cityObjectMember" {
-            if let Some(href) = node.attr(XLINK, "href") {
-                report(
-                    budget,
-                    out,
-                    None,
-                    "unresolved_city_object_member",
-                    format!("Unsupported or unresolved cityObjectMember xlink:href {href}"),
-                )?;
-            }
+        if member(node) {
+            let href = node.attr(XLINK, "href").filter(|href| !loaded(tree, href));
+            unresolved.extend(href.map(|href| (node.name.as_str(), href)));
             for &child in &node.children {
                 let target = &tree.nodes[child];
-                if !building(target) {
-                    report(
-                        budget,
-                        out,
-                        None,
-                        "unsupported_city_object",
-                        format!("Unsupported CityGML object {}", target.name),
-                    )?;
+                if !building(target) && !passed_over(node, target) {
+                    *objects.entry(&target.name).or_default() += 1;
                 }
             }
         }
+    }
+    // One line per type: a city can have more trees than buildings. They come
+    // before the links.
+    for (name, count) in objects {
+        let mut message = format!("Unsupported CityGML object {name}");
+        if count > 1 {
+            message.push_str(&format!(" ({count} objects)"));
+        }
+        report(budget, out, None, "unsupported_city_object", message)?;
+    }
+    for (name, href) in unresolved {
+        report(
+            budget,
+            out,
+            None,
+            "unresolved_city_object_member",
+            format_args!("Unsupported or unresolved {name} xlink:href {href}"),
+        )?;
     }
     Ok(())
 }
@@ -259,8 +272,7 @@ pub fn parse_citygml(bytes: &[u8], options: &ParseOptions) -> Result<CityModel, 
             }
             parent = tree.nodes[p].parent;
         }
-        let attributes = attrs(&tree, i);
-        budget.metadata(&attributes)?;
+        let attributes = citygml_attributes::read(&tree, i, id, &mut budget, &mut out)?;
         budget.text(id.len() + tree.nodes[i].name.len())?;
         let mut feature = CityFeature {
             id: id.clone(),
@@ -283,5 +295,40 @@ pub fn parse_citygml(bytes: &[u8], options: &ParseOptions) -> Result<CityModel, 
     for f in &mut out.features {
         f.children = children.remove(&f.id).unwrap_or_default();
     }
+    report_unlisted(&mut budget, &mut out)?;
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    /// #14048: at most `MAX_LISTED` problems are listed, and the others are counted.
+    #[test]
+    fn problems_past_the_listed_ones_are_only_counted() {
+        struct Text<'a>(&'a Cell<usize>);
+        impl std::fmt::Display for Text<'_> {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                self.0.set(self.0.get() + 1);
+                f.write_str("problem")
+            }
+        }
+        let options = ParseOptions::default();
+        let mut budget = Budget::new(&options.limits);
+        let mut out = CityModel {
+            version: "2.0".into(),
+            metadata: Value::Null,
+            features: Vec::new(),
+            complete: true,
+            diagnostics: Vec::new(),
+        };
+        let built = Cell::new(0);
+        for _ in 0..MAX_LISTED + 5 {
+            report(&mut budget, &mut out, None, "code", Text(&built)).unwrap();
+        }
+        assert_eq!(built.get(), MAX_LISTED);
+        assert_eq!(out.diagnostics.len(), MAX_LISTED);
+        assert_eq!(budget.unlisted, 5);
+    }
 }

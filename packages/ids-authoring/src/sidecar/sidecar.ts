@@ -128,6 +128,7 @@ export function parseSidecar(json: string): StudioSidecar {
   if (errors.length) {
     throw new Error(`IDS Studio sidecar is incomplete or invalid: ${errors[0].path} ${errors[0].message}`);
   }
+  // `validateSidecarShape` checked the shape above; the snapshot is deliberately checked only in part.
   return value as unknown as StudioSidecar;
 }
 

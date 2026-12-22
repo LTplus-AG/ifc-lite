@@ -31,7 +31,8 @@ fn source_point<const HAS_ORIGIN: bool>(chunk: &[f32], origin: [f64; 3]) -> Poin
 }
 
 impl GeometryRouter {
-    /// Transform mesh by a local matrix without applying model RTC.
+    /// Transform mesh by a local matrix without applying model RTC. A mirroring
+    /// matrix also reverses the triangle order, so an outward solid stays outward.
     ///
     /// Use this for nested representation transforms (for example IfcMappedItem
     /// mapping targets). RTC belongs to the final model/world coordinate step, not
@@ -98,7 +99,7 @@ impl GeometryRouter {
                 chunk[2] = t.z as f32;
             });
         }
-
+        crate::math::winding::rewind_if_mirrored(&mut mesh.indices, transform);
         transform_normals(mesh, transform);
     }
 
@@ -385,7 +386,6 @@ impl WorldFrame {
 
         transform_normals(mesh, transform);
     }
-
 }
 
 #[inline]

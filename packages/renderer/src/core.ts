@@ -18,6 +18,8 @@ export * from './renderer.js';
 export { projectRasterDiffuseIrradiance, type RasterDiffuseIrradiance } from './raster-irradiance.js';
 export { isRenderablePointCloud } from './renderable-coordinates.js';
 export { loadCompactPages } from './compact-page-deps.js';
+export { ContextBudgetLedger } from './context-budget.js';
+export type { ContextBudgetAmounts, ContextBudgetReservation } from './context-budget-types.js';
 export type {
   ExternalPickRectPrePass,
   ExternalPickRectReadback,

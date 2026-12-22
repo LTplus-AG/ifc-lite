@@ -30,6 +30,7 @@ pub fn export_merged_models_with_logs(
     logs: &[Option<&MutationLog>],
     opts: &MergedOptions,
 ) -> io::Result<(String, MergedStats)> {
+    let _ = crate::file_schema::validate_target_schema(opts.schema.as_deref())?;
     let mut baked: Vec<Option<Vec<u8>>> = Vec::with_capacity(models.len());
     let mut georef_dropped = 0usize;
     // `hasGeorefEdits`: an empty `georefMutations: {}` requests nothing, so nothing is dropped.

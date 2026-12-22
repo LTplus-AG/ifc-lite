@@ -2,12 +2,12 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { existsSync } from 'node:fs';
 import { expect, it } from 'vitest';
 import * as context from '../src/index.js';
 import type { ElevationWindowGrid } from '../src/providers/elevation-types.js';
+import { skipWithoutContextWasm } from '../../tiles3d/test/context-wasm.js';
 
-const available = existsSync(new URL('../../tiles3d/dist/metadata-wasm/ifc_lite_context_bg.wasm', import.meta.url));
+const skip = skipWithoutContextWasm();
 const bounds: [number, number, number, number] = [7.205, 46.785, 7.215, 46.795];
 function grid(): ElevationWindowGrid {
   const frame = { crs: 'EPSG:4326', verticalCrs: 'EPSG:3855', horizontalUnitToMetres: null,
@@ -24,12 +24,12 @@ function grid(): ElevationWindowGrid {
 }
 
 // #13091: actual Rust WASM partitioning consumes only decoded-sample evidence.
-it.skipIf(!available)('certifies a fully decoded surface within pixel centres, not the catalog rectangle', async () => {
+it.skipIf(skip)('certifies a fully decoded surface within pixel centres, not the catalog rectangle', async () => {
   const result = await context.planElevationWindowCoverage(bounds, grid(), 'frame3855/DSM');
   expect(result).toEqual({ complete: true, issues: [], patches: [{ bounds, sourceId: 'control-grid' }] });
 });
 
-it.skipIf(!available)('retains baseline for nodata, clipped halos and unreceived edge regions', async () => {
+it.skipIf(skip)('retains baseline for nodata, clipped halos and unreceived edge regions', async () => {
   for (const change of ['nodata', 'halo', 'extent', 'nonfinite']) {
     const value = grid();
     if (change === 'nodata') value.nodata[4] = 1;

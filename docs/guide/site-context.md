@@ -10,7 +10,8 @@ map for the parcel, with its ÖREB extract link, through
 3D Tiles through `@ifc-lite/tiles3d`.
 
 This is the headless core. Showing the context in the viewer and writing it
-into IFC build on the same document and GLB format.
+into IFC build on the same document and GLB format. Outside Switzerland, the viewer
+offers [worldwide surroundings](#worldwide-surroundings) from other public sources.
 
 ## In the viewer
 
@@ -26,10 +27,93 @@ any other. A scene holds one model per layer: a layer that loads replaces the
 earlier model of the same layer, after the new one is in. A layer you did not
 request, or one that fails to load, keeps its earlier model, which may still sit
 around a different building; the section names that building when it does. When the model cannot host site context yet (no georeferencing, a
-CRS that does not resolve to LV95, another height datum, a site outside
-Switzerland), the section says why and what to fix. A deployment that turns
+CRS that does not resolve to LV95, another height datum), the section says why
+and what to fix. Outside Switzerland it offers the
+[worldwide surroundings](#worldwide-surroundings) instead. A deployment that turns
 off the `privacy.third-party` feature hides the section (see
 [Configuring the Viewer for a Deployment](viewer-deployment-config.md)).
+
+### Worldwide surroundings
+
+For a georeferenced model outside Switzerland, the **Site context** section offers
+terrain and buildings from other public sources. Pick a radius (100, 200, 300 or
+500 m), tick **Terrain**, **Buildings** or both, then choose **Load site context**.
+**Cancel** stops a load that is running.
+
+The panel picks one source per layer and shows which kind it is before you load.
+A detailed regional source is used where the model declares the same height system:
+
+| Area | Buildings | Terrain | Height system |
+|---|---|---|---|
+| Netherlands | 3DBAG LoD2.2 | worldwide source | NAP (EPSG:5709) |
+| Mainland France | IGN BD TOPO | IGN RGE ALTI | IGN69 (EPSG:5720) |
+| Berlin, radius up to 300 m | LoD2 | DGM1 | DHHN2016 (EPSG:7837) |
+| England, radius up to 300 m | worldwide source | Environment Agency LiDAR | ODN (EPSG:5701) |
+| Helsinki, radius up to 300 m | worldwide source | elevation model 2021 | N2000 (EPSG:3900) |
+
+Everywhere else, and for every model that declares no height system, the panel offers
+the worldwide sources, marked as approximate: Mapterhorn terrain, with Copernicus
+terrain from Microsoft Planetary Computer when Mapterhorn cannot be read, and Overture
+Maps building footprints. Their heights can differ from the project's by a metre or more.
+**3D massing** applies to these footprints only: **Estimated 3D** (the default) also
+estimates missing heights, **Source heights** raises only buildings with a recorded
+height, and **Flat 2D** draws outlines. Footprints that cannot be placed vertically
+are left out and reported.
+
+- Under each detailed source the panel names the one that is asked if it fails, before you
+  load. Where the site or a source is placed with a national datum grid, the panel credits
+  that grid beside the position.
+- **Source temporarily unavailable** means that the site could not be converted to the
+  coordinate system of a detailed source, for example because its datum grid did not
+  download. The worldwide source is offered in its place until **Try again** succeeds.
+- Building footprints are never drawn with an approximate datum shift. If the model's own
+  coordinate system needs a datum grid and it does not download, the layer says so.
+- Coverage of most sources is only confirmed on load. Where a detailed source fails, the
+  viewer loads the next eligible one, usually the approximate worldwide source. The layer
+  then says so and describes the source it loaded; the cause is listed under **Issues**. A
+  layer without any usable source says so.
+- When you load the same site again at the same or a smaller radius and a detailed source
+  fails, its layer from the previous load stays, with its issues.
+- Each layer has its own show/hide box, its source credits under **Data** and its gaps
+  under **Issues**. Read the issues before you interpret a gap or judge shadows.
+- Changing the model's georeference or closing the model removes the loaded surroundings.
+
+The panel does not send the site's position before you choose **Load site context**.
+Requests then name a box around the grid cell of at least 100 m that the site lies in,
+the same cell for every source and radius, so they do not carry the building's exact
+position. Where a detailed source does not serve a box that holds the whole radius, such
+as Berlin at 500 m, the panel offers the worldwide source instead. The [privacy page](privacy.md#what-flows-over-the-network) names the services. See
+[Berlin city context](berlin-context.md) for that provider's coverage and height checks.
+
+### Site plan
+
+Outside Switzerland, **Load site plan** also draws a 2D plan of streets, water,
+bridges, trees and vegetation around the site, with a cross at the project centre. In the
+Netherlands and Helsinki it also draws building outlines. It is on by default. The panel
+lists the services it will ask, with their licences, under the checkbox before you load.
+Untick it to ask none of them.
+
+| Site | Services |
+|---|---|
+| Netherlands | Kadaster BAG and BGT, via PDOK |
+| Mainland France | IGN BD TOPO, and in and right beside Paris the city's tree inventory |
+| Berlin | the city's roads, water, bridges and trees |
+| Helsinki | the city's street areas and building outlines |
+| Vienna | the city's tree inventory |
+| Everywhere | OpenFreeMap (OpenStreetMap data) for whatever the others leave out |
+
+A site within a few kilometres of the Dutch or French border may also ask the neighbour's
+service. **Radius** beside a service, before loading, or beside a loaded layer means that
+it covers less than the selected radius: OpenFreeMap and Berlin accept at most 500 m per
+side, Vienna about 1 km, and the others are asked for at most 430 m around the site.
+
+Each layer shows its count, its coverage details and its credit. A service that fails or
+does not answer in time costs only its own layers, and OpenFreeMap stands in where it
+can. A layer with too much detail is cut and marked as partial. A service whose position
+could not be worked out is named with **Try again**. The Dutch layers need the
+datum grid of their coordinate system. When it does not download they are left out and say
+why, because they would lie beside their true position. The plan carries no measured heights
+and casts no shadows.
 
 ### Surface runoff
 
@@ -150,6 +234,13 @@ ifc-lite site-context --import-city-model source.gml --out context.glb --json
 ```
 
 The `.gml` extension selects CityGML; other filenames are parsed as CityJSON.
+A CityGML property that occurs more than once shows its last value, with the ones
+before it in `earlierValues`.
+
+The reported completeness says nothing about data that the parser does not read:
+addresses, external references, and in CityGML also the attributes of boundary
+surfaces, doors, windows, rooms and installations.
+
 Inputs must be regular local files of at most 64 MiB. The output is always
 schema 2; `--format` and generation flags conflict with import. Original source
 IDs, attributes, parser diagnostics and completeness are retained. Declared
@@ -214,6 +305,76 @@ model's rotation (with `rotationApplied: false`). With buildings it adds
 matched, the tile requests, bytes and cache hits, the triangles per part,
 the model footprint used for matching, and the layer's issues.
 
+### Cut and fill for grading pads
+
+Run `ifc-lite site-context --earthworks request.json --out report.json --out-landxml graded.xml`
+to grade a terrain and write the resulting surface as a LandXML 1.2 TIN.
+Omit `--out-landxml` for a JSON report alone. The same request object works
+with `computeSiteEarthworks` from `@ifc-lite/site-context`.
+
+In this example, a 10 m square slopes from 400 m to 410 m. A level pad at
+405 m cuts 125 m³ and fills 125 m³. Net volume is cut minus fill.
+
+```json
+{
+  "terrain": {
+    "origin": [2683000, 1247000, 400],
+    "positions": [0,0,0, 10,0,10, 10,10,10, 0,10,0],
+    "indices": [0,1,2, 0,2,3]
+  },
+  "pads": [{
+    "id": "pad",
+    "polygon_xy": [[2683000,1247000], [2683010,1247000], [2683010,1247010], [2683000,1247010], [2683000,1247000]],
+    "target_elevation_m": 405
+  }],
+  "include_graded_mesh": true
+}
+```
+
+Terrain positions are XYZ offsets from the origin in metres. Pad rings use
+absolute projected XY coordinates and must close. Elevations use the same
+vertical datum throughout.
+
+An optional `batter_slope_ratio` gives horizontal run per metre of rise for the
+slopes around a pad. Without it, or with 0, the pad edge stands vertical. Cut, fill
+and net volumes cover the pads only. The ground moved for the slopes is reported
+separately: `batter_cut_volume_m3` and `batter_fill_volume_m3` per pad, and
+`total_batter_cut_volume_m3` and `total_batter_fill_volume_m3` for the request. Add
+both parts for the whole earthworks. A level site at 100 m with a 10 m square pad at
+98 m and a ratio of 1 cuts 200 m³ on the pad and 88.57 m³ for its slopes.
+
+`batter_edge_width_m` is how far a slope reaches straight out from an edge, and
+`batter_footprint_width_m` how far it reaches anywhere. On a hillside a slope around a
+corner may run on much farther than along the edges. Where a slope never meets the
+ground, or another pad is in its way, the ground stands vertical instead:
+`vertical_batter_length_m` is how much of the edge that is, and
+`vertical_batter_corners` at how many outer corners. An edge that two pads share gets
+no slope, and the length leaves it out: any step there is the difference between the
+two levels in the request. Neither number counts places where the pad has its own
+slope, but the slope of a deeper pad (cut) or a higher pad (fill) cuts it off right at
+the edge or corner. The ground can stand vertical there although both are 0.
+
+Use `include_landxml: true` to return the XML string through the API. LandXML 1.2
+requires a date and a time, so the request must then also set `landxml_date`
+(`YYYY-MM-DD`) and `landxml_time` (`HH:MM:SS`). The CLI fills in the current UTC date
+and time if the request sets neither. With `--out-landxml` the XML goes to that file
+only, and `landxml_surface` in the JSON report is `null`.
+
+Pads must fit entirely on the terrain and may share edges. These requests are refused:
+
+- overlapping pad interiors, or a pad outline that covers the same ground twice
+- missing ground under a pad, or a pad only thousandths of a millimetre wide
+- a cut slope and a fill slope that cover the same ground
+- duplicate pad ids and unknown field names
+- a negative `batter_slope_ratio`
+- LandXML without both a date and a time
+- work beyond the shared clipping budget; simplify the pad outlines or crop the
+  terrain around the site
+- a surface with too many long, flat slope faces to check for overlaps. On a terrain
+  grid with 0.5 m spacing, a 100 m by 60 m pad with slopes of 1:3 reaches this limit
+  at a depth of about 8 m if it is turned by 30° against the grid. A pad along the
+  grid can be much deeper. Terrain with a wider spacing or steeper slopes help.
+
 ## From TypeScript
 
 ```ts
@@ -262,9 +423,17 @@ default. The source remains RD New / NAP, and a compatible federation operation 
 required before placing it with another model. A single-building response does
 not certify neighborhood coverage.
 
+`fetchThreeDBagArea`, `fetchFranceContext`, `fetchBerlinLod2`, `fetchBerlinDgm1`,
+`loadEnglandContext` and `loadHelsinkiTerrain` read a bounded area from the sources behind the viewer's
+[worldwide surroundings](#worldwide-surroundings). The
+[package README](https://github.com/LTplus-AG/ifc-lite/tree/main/packages/site-context#readme)
+has the frames and limits of these readers. The catalogue also lists Vienna's buildings
+and terrain. The package has no reader for them yet, and the viewer does not load them.
+
 `prepareBasemapContext()` refuses before network access: the current publisher
 terms permit runtime service use but prohibit the persistent storage used by the
-viewer file path.
+viewer file path. See [worldwide context architecture](../architecture/worldwide-context.md)
+for exact supported sources, coverage boundaries, and unresolved control points.
 
 ## What is in the file
 
@@ -411,7 +580,9 @@ snapshot codec and canonical viewer file loader:
 ifc-lite site-context --import-footprints footprints.citymodel.json --target-crs EPSG:32619 --out footprints.glb --json
 ```
 
-The target must be an explicit projected metre CRS. By default (`--massing planar`),
+The target must be an explicit projected metre CRS. The import runs offline, so it refuses a CRS
+whose exact position needs a datum grid, such as EPSG:28992 or EPSG:27700; use the UTM zone
+instead. By default (`--massing planar`),
 this produces a planar footprint preview where zero is a visualization plane rather
 than ground elevation. Opt-in 3D massing modes are also available via `--massing`:
 
@@ -455,22 +626,40 @@ companion flag noted below):
   directory using either the pinned catalog or an explicit `--elevation-service`
   relay, refusing credentials, redirects and pre-existing output directories.
 
-## Browser relief through a scoped service
+## Browser-direct worldwide relief and optional scoped service
 
-On the existing Rust server, `IFC_LITE_ELEVATION_RELAY=1` enables
+Without any operator service configured (`VITE_ELEVATION_SERVICE_URL` unset), the
+Worldwide panel loads terrain directly in the browser from public Mapterhorn
+Terrarium tiles (`https://tiles.mapterhorn.com`, Copernicus 30 m worldwide and
+open national models where published) under finite request/byte/sample caps, and
+falls back automatically to Copernicus GLO-30 COG range reads via Microsoft
+Planetary Computer (`https://planetarycomputer.microsoft.com` anonymous SAS token
+and `https://elevationeuwest.blob.core.windows.net`) if primary terrain tiles are
+unavailable. Setting `VITE_ELEVATION_SERVICE_URL=planetary-computer` selects
+Planetary Computer directly. Browser-direct requests still depend on upstream
+public networks and `privacy.third-party`, carry approximate EGM2008/source-datum
+warnings, and make no guarantee of universal coverage, unlimited traffic, or zero
+upstream cost.
+
+Esri World Imagery draping outside Switzerland is **off by default** until Esri's
+terms are confirmed; a deployment opts in only by setting
+`VITE_ESRI_WORLD_IMAGERY=confirmed`, which displays Esri's required attribution
+while imagery is draped. Swiss swisstopo imagery is unaffected.
+
+When an operator configures `VITE_ELEVATION_SERVICE_URL` to a scoped relay route
+(for example `/api/context/elevation` or a trusted HTTPS prefix; HTTP allowed for
+localhost development), the browser uses that service instead of direct public
+tiles. On the existing Rust server, `IFC_LITE_ELEVATION_RELAY=1` enables
 `GET /api/context/elevation/{source_id}?start=N&end=M`. It accepts only the shared
 admitted-source catalog, caps each range at 2 MiB and concurrent transfers at four,
 and enforces a 15-second whole-transfer deadline. Exact ETag, source length, range
 and body length are required; arbitrary URLs, forwarded client headers, redirects
 and full-file fallback are refused. The route uses the server's existing bearer
 policy and configured CORS origins, with readable range validators. It is off by
-default and has no public unauthenticated exception.
-
-The viewer uses a same-origin endpoint by default; an operator may explicitly set
-`VITE_ELEVATION_SERVICE_URL` to a trusted HTTPS route prefix (HTTP is allowed for
-localhost development). Bearer-protected deployments require a credential
-integration; the current worker does not embed or forward a bearer secret and
-reports protected/unavailable service rather than bypassing authentication.
+default and has no public unauthenticated exception. Bearer-protected deployments
+require a credential integration; the current worker does not embed or forward a
+bearer secret and reports protected/unavailable service rather than bypassing
+authentication.
 Source URLs, original EGM2008 heights, DSM classification, uncertainty and licence
 notices remain attached. An operator-prepared global catalog supplies individually
 pinned Copernicus objects through bounded AOI queries. The committed two-tile
@@ -490,21 +679,33 @@ regional sources retain or restore baseline geometry. Unknown identity never
 authorizes removal; a dataset rectangle never removes neighboring buildings.
 
 
-### Prepared footprint service
+### Browser-direct Overture footprints and optional prepared service
 
-An `IfcLiteContextSource` descriptor can request the operator's bounded local
-GeoParquet preparation service:
+Without `VITE_FOOTPRINT_SERVICE_URL`, the Worldwide panel reads public Overture
+Maps GeoParquet building and building-part releases directly in the browser via
+bounded HTTP range requests (`https://stac.overturemaps.org` and
+`https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/...`),
+producing the same `context-footprint-intermediate-v1` schema as the operator
+service, seating massed buildings on Mapterhorn terrain (with Copernicus
+fallback; if terrain ground is unavailable, 3D placement is suppressed with an
+explicit warning instead of placing buildings at Z=0 while retaining any
+existing placed layers, and Flat 2D plan mode remains available), and preserving
+ODbL 1.0 attribution and source records.
+
+An `IfcLiteContextSource` descriptor can also target an operator's bounded local
+GeoParquet preparation service when the host configures
+`VITE_FOOTPRINT_SERVICE_URL` (`/api/context/footprints` for a same-origin route):
 
 ```json
 {"type":"IfcLiteContextSource","version":1,"provider":"prepared-footprints","bounds":[-71.068,42.353,-71.058,42.363],"targetCrs":"EPSG:32619"}
 ```
 
-The host configures the service endpoint using `VITE_FOOTPRINT_SERVICE_URL`, or
-routes `/api/context/footprints` on the same origin. Descriptor files cannot name
-URLs, paths or credentials. The worker verifies the artifact SHA-256 before
-using the shared intermediate adapter and canonical loader. This is explicitly a
-planar visualization: nullable source heights remain properties, and Z=0 is not
-measured ground. All use permissions remain unknown; preview does not grant permission for
+Descriptor files cannot name URLs, paths or credentials. When an operator service
+is configured, the worker verifies the artifact SHA-256 before using the shared
+intermediate adapter and canonical loader. In the panel, a configured service needs a
+declared height system, and its 3D modes need terrain loaded first. A descriptor without a
+`massing` mode is explicitly a planar visualization: nullable source heights remain
+properties, and Z=0 is not measured ground. All use permissions remain unknown; preview does not grant permission for
 export, offline or persistent cache. Frozen export remains refused until those
 permissions are explicitly allowed. Source notices and rights-review warnings
 remain visible. The server guide describes opt-in fixed-manifest configuration.

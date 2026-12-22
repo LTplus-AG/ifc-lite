@@ -1,5 +1,13 @@
 # @ifc-lite/validate
 
+## 0.1.4
+
+### Patch Changes
+
+- [#14281](https://github.com/LTplus-AG/ifc-lite/pull/14281) [`ee07486`](https://github.com/LTplus-AG/ifc-lite/commit/ee074867ea331e666b101b4bfb3001ec82b0f078) Thanks [@goodguy1963](https://github.com/goodguy1963)! - Count Unicode code points when validating EXPRESS string widths without allocating an array.
+
+- [#14244](https://github.com/LTplus-AG/ifc-lite/pull/14244) [`af1ff4f`](https://github.com/LTplus-AG/ifc-lite/commit/af1ff4f827954b9131005539361205833d7a2fc7) Thanks [@louistrue](https://github.com/louistrue)! - Speed up uniqueness checks for large sets of references and simple values, reuse resolved attributes during validation, and identify UNIQUE constraints in invalid aggregate messages.
+
 ## 0.1.3
 
 ### Patch Changes

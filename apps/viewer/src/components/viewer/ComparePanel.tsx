@@ -116,11 +116,10 @@ export function ComparePanel({ onClose }: ComparePanelProps) {
       clearCompare();
     }
     if (ids.length === 0) return;
-    if (!baseModelId || !ids.includes(baseModelId)) {
-      setBaseModelId(ids[0]);
-    }
-    if (ids.length > 1 && (!headModelId || !ids.includes(headModelId) || headModelId === ids[0])) {
-      const other = ids.find((id) => id !== ids[0]);
+    const base = baseModelId && ids.includes(baseModelId) ? baseModelId : ids[0];
+    if (base !== baseModelId) setBaseModelId(base);
+    if (ids.length > 1 && (!headModelId || !ids.includes(headModelId) || headModelId === base)) {
+      const other = ids.find((id) => id !== base);
       if (other) setHeadModelId(other);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps

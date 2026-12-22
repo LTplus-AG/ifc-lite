@@ -41,12 +41,14 @@ impl IfcAPI {
         fills_spans: &[u32],
         aggregate_spans: &[u32],
         plane_angle_to_radians: f64,
+        defines_by_type_spans: Option<Vec<u32>>,
     ) -> Result<JsValue, JsValue> {
         let source = self.source_bytes_arc();
         self.finalize_prepass_styles(
             &source, orphan_ids, orphan_colors, geom_ids, geom_colors,
             colour_map_spans, material_def_spans, rel_material_spans,
             void_spans, fills_spans, aggregate_spans, plane_angle_to_radians,
+            defines_by_type_spans,
         )
     }
 }

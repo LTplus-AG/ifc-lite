@@ -34,6 +34,7 @@ import {
   type MergeConflict,
   type MergeResult,
 } from '@ifc-lite/extensions';
+import { PlainButton } from '@/components/ui/plain-button';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { useExtensionHost } from '@/sdk/ExtensionHostProvider';
@@ -199,7 +200,7 @@ export function FlavorMergeDialog({ open, theirs, onClose, onMerged }: FlavorMer
               })}
             </div>
 
-            <ul className="divide-y border rounded max-h-[420px] overflow-y-auto">
+            <ul className="divide-y border rounded max-h-105 overflow-y-auto">
               {mergeResult.conflicts.map((conflict) => {
                 const key = conflictKey(conflict);
                 const choice = resolutions[key]
@@ -304,7 +305,7 @@ function ResolutionChip({
   return (
     // The styled rich-content choice participates in the dialog's radio group.
     // eslint-disable-next-line jsx-a11y/prefer-tag-over-role
-    <button type="button" role="radio"
+    <PlainButton role="radio"
       onClick={onClick}
       aria-checked={active}
       aria-label={t('extensionsFlavors.flavorMergeDialog.pickAriaLabel', { label })}
@@ -320,7 +321,7 @@ function ResolutionChip({
       <div className="font-mono text-xs mt-0.5 break-all line-clamp-3">
         {formatValue(value)}
       </div>
-    </button>
+    </PlainButton>
   );
 }
 

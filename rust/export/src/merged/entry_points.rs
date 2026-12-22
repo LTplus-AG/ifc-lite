@@ -10,24 +10,24 @@ pub fn export_merged(models: &[&[u8]], opts: &MergedOptions) -> String {
     })
 }
 
-/// Like [`export_merged`] but also returns coverage stats.
-pub fn export_merged_with_stats(models: &[&[u8]], opts: &MergedOptions) -> (String, MergedStats) {
-    let inputs: Vec<MergedModel> = models
+fn whole_models<'a>(models: &[&'a [u8]]) -> Vec<MergedModel<'a>> {
+    models
         .iter()
         .enumerate()
         .map(|(i, &content)| MergedModel { content, id: i.to_string(), included: None })
-        .collect();
-    export_merged_models(&inputs, opts)
+        .collect()
 }
 
-/// Merge whole models into a STEP file, returning `InvalidData` with the
-/// record diagnostic if conversion is refused.
+/// Like [`export_merged`] but also returns coverage stats.
+pub fn export_merged_with_stats(models: &[&[u8]], opts: &MergedOptions) -> (String, MergedStats) {
+    export_merged_models(&whole_models(models), opts)
+}
+
+/// Merge whole models into a STEP file, returning `InvalidInput` if an explicit
+/// target schema is unsupported, or `InvalidData` with the record diagnostic if
+/// conversion is refused.
 pub fn try_export_merged(models: &[&[u8]], opts: &MergedOptions) -> std::io::Result<String> {
-    let (out, stats) = export_merged_with_stats(models, opts);
-    if out.is_empty() {
-        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, stats.warnings.join("\n")));
-    }
-    Ok(out)
+    super::emit_text(&whole_models(models), opts).map(|(out, _)| out)
 }
 
 #[cfg(test)]

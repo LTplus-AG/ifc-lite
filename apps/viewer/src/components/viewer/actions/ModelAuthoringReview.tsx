@@ -11,8 +11,9 @@
  * with undo (`ReceiptSummary`).
  */
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Box, Crosshair, Hammer } from 'lucide-react';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Button } from '@/components/ui/button';
 import { IconButton } from '@/components/ui/icon-button';
 import { useTranslation, type TranslationKey } from '@/i18n';
@@ -39,14 +40,15 @@ const AUTHORING_STATUS: Record<AuthoringRowStatus, { key: TranslationKey; tone: 
 };
 
 function Row({ row, batch, checked, onToggle }: { row: AuthoringRow; batch: ModelAuthoringBatch; checked: boolean; onToggle: (on: boolean) => void }) {
+  const checkboxId = useId();
   const { t } = useTranslation();
   const summary = authoringRowSummary(row, batch, t);
   const operation = t(`modelAuthoring.op.${row.op.op}`);
   const status = AUTHORING_STATUS[row.status];
   return <li className="grid grid-cols-[auto_1fr_auto] items-start gap-x-2 gap-y-0.5 border-b border-border/60 py-1.5 last:border-0">
-    <label className="-mt-0.5 inline-flex h-6 w-6 cursor-pointer items-center justify-center"><input type="checkbox" className="h-4 w-4" checked={checked} disabled={row.status !== 'ready'}
+    <label htmlFor={checkboxId} className="-mt-0.5 inline-flex h-6 w-6 cursor-pointer items-center justify-center"><Checkbox id={checkboxId} checked={checked} disabled={row.status !== 'ready'}
       aria-label={t('modelAuthoring.approveRow', { operation, subject: summary.subject })}
-      onChange={(event) => onToggle(event.target.checked)} /></label>
+      onCheckedChange={onToggle} /></label>
     <div className="min-w-0">
       <p className="break-words"><span className="font-medium">{operation}</span> <span className="text-muted-foreground">{summary.subject}</span></p>
       <p className="break-words"><span className="line-through text-muted-foreground">{summary.before}</span>

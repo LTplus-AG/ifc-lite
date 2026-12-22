@@ -200,7 +200,7 @@ impl<'j> ProductState<'j> {
         let mut publication = session_run::Publication::new(router);
         router.with_product_csg_scope(|| {
             owner.read_work(decoder, router, || active.with_scope(|| {
-                publication.output = Some(match router.finish_product_csg_failures() {
+                publication.output = Some(match router.finish_product_failures() {
                     Ok(failures) => self.publish(failures, degenerate::dropped_this_element()),
                     Err(stop) => {
                         self.remember_stop(stop);

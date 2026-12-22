@@ -98,7 +98,7 @@ export function ExportDialog({ surface, trigger, initialChangesOnly = false }: E
   const [applyMutations, setApplyMutations] = useState(true);
   const [changesOnly, setChangesOnly] = useState(initialChangesOnly);
   const [visibleOnly, setVisibleOnly] = useState(false);
-  // How a merged export reconciles models with different length units.
+  // How a merged export reconciles models with different length, angle, area or volume units.
   const [unitReconciliation, setUnitReconciliation] = useState<UnitReconciliationMode>('auto');
   const [onlyKnownProperties, setOnlyKnownProperties] = useState(true);
   const [exportProgress, setExportProgress] = useState<ExportProgressState | null>(null);

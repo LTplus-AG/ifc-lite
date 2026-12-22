@@ -22,8 +22,9 @@ pub(super) fn extrusion_rounding_bound(
     half_extents: Vector3<f64>,
     unit_scale: f64,
 ) -> Option<Vector3<f64>> {
-    // CPU extrusion transforms preserve index order under reflection. The
-    // compute shader flips winding there, so this IFC element must use CPU.
+    // The compute shader flips winding under any reflection. The CPU does so
+    // where a mapping is applied, not in the extrusion's own transform, and the
+    // two orders are not compared, so a reflected element stays on the CPU.
     if !(placed.fixed_view::<3, 3>(0, 0).determinant() > 0.0)
         || !is_affine_invertible_f32(&mat4_to_affine3x4(placed))
         || !(unit_scale as f32).is_normal()
@@ -325,8 +326,19 @@ pub(super) fn profile_widths(profile: &Profile2D, cx: f64, cy: f64) -> Option<([
 
 #[cfg(test)]
 mod tests {
-    use super::{profile_widths, Profile2D};
-    use nalgebra::Point2;
+    use super::{extrusion_rounding_bound, profile_widths, Profile2D};
+    use nalgebra::{Matrix4, Point2, Vector3};
+
+    #[test]
+    fn a_reflected_placement_stays_on_the_cpu_12952() {
+        // The CPU mesher keeps index order under a reflection; the shader
+        // flips it. A placed frame with det <= 0 must not reach the GPU.
+        let half = Vector3::new(1., 1., 1.);
+        let id = Matrix4::identity();
+        assert!(extrusion_rounding_bound(&id, &id, &id, half, 1.).is_some());
+        let mirror = Matrix4::new_nonuniform_scaling(&Vector3::new(1., 1., -1.));
+        assert!(extrusion_rounding_bound(&id, &id, &mirror, half, 1.).is_none());
+    }
 
     #[test]
     fn ambiguous_polygon_topologies_do_not_get_gpu_caps_12952() {

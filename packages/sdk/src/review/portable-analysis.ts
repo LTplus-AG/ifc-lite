@@ -176,21 +176,25 @@ const isFrame = (v: unknown): v is NonNullable<SavedAnalysisRunBase['frame']> =>
 
 /** Strict: one invalid row refuses the whole run rather than reconciling a subset of it as if it were the run. */
 export function decodeSavedAnalysisRun(v: unknown): SavedAnalysisRun | null {
-  if (!record(v) || v.version !== 1 || !text(v.id, false, 200) || !date(v.capturedAt) || !date(v.savedAt)) return null;
-  if (!oneOf(v.freshness, ['current', 'stale', 'unknown']) || !(v.edited === null || bool(v.edited)) || !bool(v.placementRecorded)) return null;
-  if (v.placementRecorded ? !isFrame(v.frame) : v.frame !== null) return null;
-  if (!list(v.models, SAVED_RUN_LIMITS.models, isModel)) return null;
+  return isSavedAnalysisRun(v) ? v : null;
+}
+
+function isSavedAnalysisRun(v: unknown): v is SavedAnalysisRun {
+  if (!record(v) || v.version !== 1 || !text(v.id, false, 200) || !date(v.capturedAt) || !date(v.savedAt)) return false;
+  if (!oneOf(v.freshness, ['current', 'stale', 'unknown']) || !(v.edited === null || bool(v.edited)) || !bool(v.placementRecorded)) return false;
+  if (v.placementRecorded ? !isFrame(v.frame) : v.frame !== null) return false;
+  if (!list(v.models, SAVED_RUN_LIMITS.models, isModel)) return false;
   const keys = new Set((v.models as SavedRunModel[]).map(model => model.key));
-  if (keys.size !== v.models.length) return null;
+  if (keys.size !== v.models.length) return false;
   // A placement-stamped run recorded where every model sat: one without its placement could never be checked for a move.
-  if (v.placementRecorded && (v.models as SavedRunModel[]).some(model => model.placement === undefined)) return null;
+  if (v.placementRecorded && (v.models as SavedRunModel[]).some(model => model.placement === undefined)) return false;
   // A frame model is one the run did not examine: its key never names a run model, and no two share one.
   const others = isFrame(v.frame) ? v.frame.others : [];
-  if (new Set([...keys, ...others.map(other => other.key)]).size !== keys.size + others.length) return null;
-  if (v.examined !== null && !list(v.examined, SAVED_RUN_LIMITS.models, key => typeof key === 'string' && keys.has(key))) return null;
-  if (v.kind === 'clash') return isClashResult(v.result, keys) ? v as unknown as SavedAnalysisRun : null;
+  if (new Set([...keys, ...others.map(other => other.key)]).size !== keys.size + others.length) return false;
+  if (v.examined !== null && !list(v.examined, SAVED_RUN_LIMITS.models, key => typeof key === 'string' && keys.has(key))) return false;
+  if (v.kind === 'clash') return isClashResult(v.result, keys);
   if (v.kind === 'validation') {
-    return isValidationReport(v.report, keys) && (v.ruleSet === null || isRuleSet(v.ruleSet)) ? v as unknown as SavedAnalysisRun : null;
+    return isValidationReport(v.report, keys) && (v.ruleSet === null || isRuleSet(v.ruleSet));
   }
-  return null;
+  return false;
 }

@@ -6,7 +6,7 @@
 //! placement, CRS/vertical operations, resampling and border halos belong to the
 //! caller; this primitive never invents a height or fills a no-data sample.
 use crate::limits::{check, Budget};
-use crate::plan_check::{first_overlap, steps_forward};
+use crate::plan_check::{first_overlap, steps_forward, P2};
 use crate::quantize::{localize, localize_upward, too_large, upward};
 use crate::{CityError, CityFeature, CityMesh, CityMeshPart, CityModel, Diagnostic, Limits};
 use ifc_lite_geometry::math::v3::{dot, sub, V3};
@@ -94,24 +94,45 @@ fn metadata_bytes(value: &Value, limits: &Limits) -> Result<usize, CityError> {
     Ok(counter.bytes)
 }
 
-/// A fixed b--c diagonal, with triangle winding determined by source coordinates
-/// rather than raster row sign. All emitted normals face source +Z.
-fn triangles(width: usize, height: usize) -> impl Iterator<Item = [usize; 3]> {
+/// The corners `a, b, c, d` of every lattice cell, row by row.
+fn cells([width, height]: [usize; 2]) -> impl Iterator<Item = [usize; 4]> {
     (0..height - 1).flat_map(move |row| {
-        (0..width - 1).flat_map(move |col| {
+        (0..width - 1).map(move |col| {
             let a = row * width + col;
-            let b = a + 1;
-            let c = a + width;
-            let d = c + 1;
-            [[a, b, c], [b, d, c]]
+            [a, a + 1, a + width, a + width + 1]
         })
     })
 }
+
+/// Whether exactly one end of the usual b--c diagonal is missing, so that only
+/// the a--d diagonal can draw the other three original samples.
+fn crossed([a, b, c, d]: [usize; 4], valid: &impl Fn(usize) -> bool) -> bool {
+    valid(a) && valid(d) && valid(b) != valid(c)
+}
+
+/// The triangles that have three valid samples. Winding is resolved from source
+/// coordinates independently of the chosen diagonal. All normals face source +Z.
+fn triangles(size: [usize; 2], valid: impl Fn(usize) -> bool) -> impl Iterator<Item = [usize; 3]> {
+    cells(size).flat_map(move |cell| {
+        let [a, b, c, d] = cell;
+        let pair = if crossed(cell, &valid) { [[a, b, d], [a, d, c]] } else { [[a, b, c], [b, d, c]] };
+        pair.map(|t| t.iter().all(|&i| valid(i)).then_some(t))
+    })
+    .flatten()
+}
+
+/// Whether a triangle on either diagonal stays inside its own cell.
+fn is_convex([a, b, c, d]: [P2; 4]) -> bool {
+    let turns = [[a, b, c], [b, d, c], [a, b, d], [a, d, c]]
+        .map(|[p, q, r]| (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]));
+    turns.iter().all(|&t| t > 0.0) || turns.iter().all(|&t| t < 0.0)
+}
+
 /// The feature origin: the first sample that any complete triangle uses. None
 /// when there is no such triangle, so nothing is emitted.
 pub(crate) fn feature_origin(grid: &HeightGrid) -> Option<V3> {
-    triangles(grid.width, grid.height)
-        .find(|t| t.iter().all(|&i| grid.valid[i]))
+    triangles([grid.width, grid.height], |i| grid.valid[i])
+        .next()
         .and_then(|t| t.into_iter().min())
         .map(|i| grid.positions[i])
 }
@@ -126,18 +147,23 @@ fn oriented(grid: &HeightGrid, triangle: [usize; 3]) -> Result<([usize; 3], V3, 
 /// Whether a lattice covers no ground twice, read from the vertices it draws.
 /// `at` and `valid` address it row by row.
 pub(crate) fn covers_once(
-    [width, height]: [usize; 2],
+    size: [usize; 2],
     at: impl Fn(usize) -> V3,
     valid: impl Fn(usize) -> bool,
     max_bytes: usize,
 ) -> Result<bool, CityError> {
     let plan = |i: usize| [at(i)[0], at(i)[1]];
-    if steps_forward(width, height, plan) {
+    // `steps_forward` speaks for the b--c diagonal. A crossed cell is as good
+    // where its triangle cannot leave the cell.
+    if steps_forward(size[0], size[1], plan)
+        && cells(size).all(|cell| !crossed(cell, &valid) || is_convex(cell.map(plan)))
+    {
         return Ok(true);
     }
-    let visible = || triangles(width, height).filter(|t| t.iter().all(|&i| valid(i)));
+    let visible = || triangles(size, &valid);
     let count = visible().count();
-    let spare = max_bytes.checked_sub(product(count, size_of::<[usize; 3]>())?)
+    let spare = max_bytes
+        .checked_sub(product(count, size_of::<[usize; 3]>())?)
         .ok_or_else(|| CityError::Limit("height-grid triangle scratch bytes".into()))?;
     let mut drawn = Vec::with_capacity(count);
     drawn.extend(visible());
@@ -156,8 +182,18 @@ fn skew_grid_reserves_triangle_scratch_before_collection() {
     };
     let result = covers_once([2, 2], |i| points[i], valid, 0);
     assert!(matches!(result, Err(CityError::Limit(reason)) if reason.contains("triangle scratch")));
-    assert_eq!(visits.get(), 6);
+    assert_eq!(visits.get(), 10);
     assert!(covers_once([2, 2], |i| points[i], |_| true, 1024).unwrap());
+}
+
+/// Beside a missing sample the other diagonal draws the cell. Where the cell is bent inwards that
+/// triangle lies on its neighbours, although the lattice steps forward. `build_height_grid` already
+/// refuses this grid for its winding, so only this test shows that `covers_once` sees it too.
+#[test]
+fn other_diagonal_of_a_bent_cell_covers_its_neighbours() {
+    let at = |i: usize| if i == 4 { [0.4, 1.6, 0.0] } else { [(i % 3) as f64, (i / 3) as f64, 0.0] };
+    assert!(covers_once([3, 3], at, |_| true, 1 << 20).unwrap());
+    assert!(!covers_once([3, 3], at, |i| i != 6, 1 << 20).unwrap());
 }
 
 fn validate(grid: &HeightGrid, limits: &Limits) -> Result<(usize, usize), CityError> {
@@ -208,6 +244,7 @@ pub fn parse_height_grid(bytes: &[u8], limits: &Limits) -> Result<CityModel, Cit
 /// serialized metadata), not the caller's entire runtime/allocator heap.
 pub fn build_height_grid(grid: &HeightGrid, limits: &Limits) -> Result<CityModel, CityError> {
     let (count, source_bytes) = validate(grid, limits)?;
+    let size = [grid.width, grid.height];
     check(
         add(source_bytes, product(count, 4)?)?,
         limits.max_bytes,
@@ -216,10 +253,7 @@ pub fn build_height_grid(grid: &HeightGrid, limits: &Limits) -> Result<CityModel
     let mut mapping = vec![u32::MAX; count];
     let mut triangle_count = 0usize;
     let mut winding = None;
-    for triangle in triangles(grid.width, grid.height) {
-        if !triangle.iter().all(|&i| grid.valid[i]) {
-            continue;
-        }
+    for triangle in triangles(size, |i| grid.valid[i]) {
         let (triangle, _, turn) = oriented(grid, triangle)?;
         // One lattice turns one way. Where it does not, rows or columns run back
         // over themselves and cells would lie on top of each other.
@@ -272,10 +306,7 @@ pub fn build_height_grid(grid: &HeightGrid, limits: &Limits) -> Result<CityModel
         mesh.uvs.push((row as f64 / v_denom) as f32);
     }
     let mut normals = vec![[0.0f64; 3]; vertices];
-    for triangle in triangles(grid.width, grid.height) {
-        if !triangle.iter().all(|&i| grid.valid[i]) {
-            continue;
-        }
+    for triangle in triangles(size, |i| grid.valid[i]) {
         let (triangle, normal, _) = oriented(grid, triangle)?;
         let points = triangle.map(|i| grid.positions[i]);
         localize_upward(points, origin, normal, "height-grid triangle")?;
@@ -291,7 +322,7 @@ pub fn build_height_grid(grid: &HeightGrid, limits: &Limits) -> Result<CityModel
         k => std::array::from_fn(|axis| f64::from(mesh.positions[k as usize * 3 + axis])),
     };
     let spare = limits.max_bytes - source_bytes - buffers;
-    if !covers_once([grid.width, grid.height], drawn, |i| grid.valid[i], spare)? {
+    if !covers_once(size, drawn, |i| grid.valid[i], spare)? {
         return Err(invalid("height grid folds back over itself"));
     }
     for normal in normals {

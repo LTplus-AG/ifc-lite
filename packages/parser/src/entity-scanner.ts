@@ -6,7 +6,7 @@ import { WASM_SOURCE_BYTE_LIMIT } from './wasm-source-limit.js';
 
 import { safeUtf8Decode, yieldForPaint } from '@ifc-lite/data';
 import { buildEntityRefsFromIndex, buildEntityColumnsFromIndex, type ScannedEntityColumns } from './entity-refs-from-index.js';
-import { buildScanReport, isScanCount, reportScanDiagnostics, type EntityScanReport } from './scan-report.js';
+import { buildScanReport, isScanCount, reportDamagedHeader, reportScanDiagnostics, type EntityScanReport } from './scan-report.js';
 import { scanEntitiesInWorker } from './scan-worker-inline.js';
 import { isSourceBytes, type IfcSourceBytes } from './source-bytes.js';
 import { StepTokenizer } from './tokenizer.js';
@@ -254,6 +254,7 @@ async function scanEntities(
 
   reportScanDiagnostics(scanPath, oversizedIdCount, malformedRecordCount,
     preScanCountUnreported, options.onDiagnostic);
+  if (uint8Buffer && (scanPath === 'worker' || scanPath === 'tokenizer')) reportDamagedHeader(uint8Buffer, options.onDiagnostic);
   const report = buildScanReport(scanPath, processed,
     oversizedReported ? oversizedIdCount : null, malformedReported ? malformedRecordCount : null);
   // Legacy listeners must see uncertainty too, including invalid counters from

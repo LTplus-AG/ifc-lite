@@ -201,8 +201,11 @@ impl AttributeValue {
         match self {
             AttributeValue::EntityRef(_) => Some(std::slice::from_ref(self)),
             AttributeValue::List(items) => Some(items),
-            AttributeValue::Typed { name, value } => match &**value {
-                AttributeValue::List(set) if &**name == "IFCPROPERTYSETDEFINITIONSET" => Some(set),
+            // Only `IfcPropertySetDefinitionSet` is unwrapped: any other typed
+            // value names no reference, whether it wraps a set
+            // (`IFCOTHERSET((#1))`) or one reference (`IFCLABEL(#1)`, #14169).
+            AttributeValue::Typed { name, value } if &**name == "IFCPROPERTYSETDEFINITIONSET" => match &**value {
+                AttributeValue::List(set) => Some(set),
                 // `IFCPROPERTYSETDEFINITIONSET(#1)`: a wrapper round one reference.
                 AttributeValue::EntityRef(_) => Some(std::slice::from_ref(&**value)),
                 _ => None,

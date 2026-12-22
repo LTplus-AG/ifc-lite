@@ -8,8 +8,8 @@
 //! is self-contained (one function, no scanner state) and has no reason to
 //! live inline.
 
-use crate::parser::header::{close_paren, find_keyword_then, is_ident, Then, MAX_HEADER_BYTES};
-use crate::parser::lexical::{is_step_space, skip_step_comment, skip_step_trivia};
+use crate::parser::header::{close_paren, data_keyword, is_ident, MAX_HEADER_BYTES};
+use crate::parser::lexical::{skip_step_comment, skip_step_trivia};
 use crate::step_encoding::step_string_literal_end;
 
 /// Locate the byte offset of the first character after `DATA;` (skipping the
@@ -28,7 +28,7 @@ use crate::step_encoding::step_string_literal_end;
 /// description or filename. Escaped single quotes (`''`) are treated as a
 /// pair of in-string characters per ISO 10303-21.
 ///
-/// The keyword is read by [`find_keyword_then`], the header reader's finder:
+/// The keyword is read by [`find_keyword_then`](crate::parser::header::find_keyword_then), the header reader's finder:
 /// case-insensitive, on identifier boundaries (the `DATA` in `METADATA;` is
 /// not the marker), with trivia allowed before the `;` (`DATA ;`), and the
 /// ed.3 `DATA('name',(...));` form (CORE-9).
@@ -51,7 +51,8 @@ use crate::step_encoding::step_string_literal_end;
 ///
 /// Two answers differ from that search alone. A `DATA` keyword right after
 /// `=`, with no `HEADER;` before it, is a record's type, not the marker, and
-/// the search goes on past it.
+/// the search goes on past it ([`data_keyword`], shared with the header
+/// schema reader).
 /// A file longer than the window whose marker is not in it, or whose ed.3
 /// marker list closes past it, has its header walked by
 /// [`marker_past_window`], so a header longer than the window is still
@@ -62,23 +63,11 @@ pub(super) fn data_section_start(bytes: &[u8]) -> usize {
     // that legitimately lack a HEADER section. The bounded header readers
     // use the same window.
     let window = &bytes[..bytes.len().min(MAX_HEADER_BYTES)];
-    // Where `HEADER;` is, looked up on the first DATA hit only: a headerless
-    // file with no DATA keyword never pays a second pass over the window.
-    let (mut from, mut header) = (0, None);
-    while let Some(hit) = find_keyword_then(&window[from..], b"DATA", Then::ParenOrSemicolon) {
-        let (start, then) = (from + hit.start, from + hit.then);
-        // `#7=DATA('x');` with no `HEADER;` before it is a record whose type
-        // is DATA, not the marker: a DATA section handed over without its
-        // HEADER keeps the records before it (#12748 follow-up). After a
-        // `HEADER;` the hit stands, as it always did.
-        let header = *header.get_or_insert_with(|| find_keyword_then(window, b"HEADER", Then::Semicolon).map(|hit| hit.start));
-        if header.is_none_or(|header| header > start) && last_token_byte(window, from, start) == Some(b'=') {
-            from = then;
-            continue;
-        }
-        match marker_end(window, then) {
-            Some(end) => return end,
-            None => break,
+    // A record named DATA before any `HEADER;` is skipped there (#12748
+    // follow-up); the header schema reader ends the header at the same hit.
+    if let Some(hit) = data_keyword(window) {
+        if let Some(end) = marker_end(window, hit.then) {
+            return end;
         }
     }
     if bytes.len() > MAX_HEADER_BYTES {
@@ -95,27 +84,6 @@ fn marker_end(text: &[u8], then: usize) -> Option<usize> {
     }
     let semicolon = skip_step_trivia(text, close_paren(text, then)? + 1)?;
     (text.get(semicolon) == Some(&b';')).then_some(semicolon + 1)
-}
-
-/// The last byte in `text[from..to]` outside trivia (a literal's last byte is
-/// its closing `'`).
-fn last_token_byte(text: &[u8], from: usize, to: usize) -> Option<u8> {
-    let (mut i, mut last) = (from, None);
-    while i < to {
-        match text[i] {
-            b'\'' => {
-                i = step_string_literal_end(text, i).unwrap_or(to);
-                last = Some(b'\'');
-            }
-            b'/' if text.get(i + 1) == Some(&b'*') => i = skip_step_comment(text, i).unwrap_or(to),
-            b if is_step_space(b) => i += 1,
-            b => {
-                last = Some(b);
-                i += 1;
-            }
-        }
-    }
-    last
 }
 
 /// How far into a file [`marker_past_window`] reads: 16 times the header

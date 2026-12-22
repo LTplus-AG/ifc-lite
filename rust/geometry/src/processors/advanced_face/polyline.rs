@@ -5,10 +5,10 @@
 //! Standalone curve -> polyline sampler used as the surface-of-revolution generator profile.
 
 use crate::math::tol;
-use crate::{scale_segments, Point3, TessellationQuality};
+use crate::{Point3, TessellationQuality};
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder};
 
-use super::conics::{read_axis2_placement_frame, sample_circle_edge_curve};
+use super::conics::{Conic, Span};
 use super::curves::{
     resolve_present, sample_bspline_curve_polyline,
     sample_bspline_edge_curve_range, trim_parameter_range, Refused,
@@ -72,7 +72,6 @@ fn sample_curve_polyline_guarded(
     if depth >= MAX_BASIS_CURVE_DEPTH || !visited.insert(curve.id) {
         return Ok(Vec::new());
     }
-    use std::f64::consts::TAU;
     let kind = curve.ifc_type.as_str().to_uppercase();
     // The rational variant shares attributes 0-7 with the plain one and adds
     // WeightsData, which `parse_bspline_curve` reads (#7750).
@@ -80,41 +79,10 @@ fn sample_curve_polyline_guarded(
         return sample_bspline_curve_polyline(curve, decoder, quality);
     }
     if kind == "IFCLINE" {
-        let [x, y, z] = decoder
-            .point3_at(curve, slot::IfcLine::PNT.index())
-            .map_err(|_| Refused)?
-            .ok_or(Refused)?;
-        let start = Point3::new(x, y, z);
-        let vector = resolve_present(curve.attr(slot::IfcLine::DIR), decoder)?.ok_or(Refused)?;
-        if !vector.ifc_type.as_str().eq_ignore_ascii_case("IFCVECTOR") {
-            return Err(Refused);
-        }
-        let [x, y, z] = decoder
-            .direction3_at(&vector, slot::IfcVector::ORIENTATION.index())
-            .map_err(|_| Refused)?
-            .ok_or(Refused)?;
-        let dir = nalgebra::Vector3::new(x, y, z)
-            .try_normalize(tol::DIRECTION_MIN_LEN).ok_or(Refused)?;
-        let mag = vector.real_at(slot::IfcVector::MAGNITUDE).unwrap_or(1.0);
-        return Ok(vec![start, start + dir * mag]);
+        return sample_line(curve, decoder);
     }
     if kind == "IFCCIRCLE" {
-        let radius = curve.real_at(slot::IfcCircle::RADIUS).unwrap_or(0.0);
-        if radius <= 0.0 {
-            return Ok(Vec::new());
-        }
-        let Some(placement) = resolve_present(curve.attr(slot::IfcCircle::POSITION), decoder)? else {
-            return Ok(Vec::new());
-        };
-        let (center, axis_z, axis_x) = read_axis2_placement_frame(&placement, decoder)?;
-        let axis_y = axis_z.cross(&axis_x);
-        let n = scale_segments(24, 8, 96, quality);
-        return Ok((0..=n)
-            .map(|i| {
-                let a = TAU * (i as f64) / (n as f64);
-                center + axis_x * (radius * a.cos()) + axis_y * (radius * a.sin())
-            })
-            .collect());
+        return Conic::Circle.sample(curve, decoder, quality, Span::Full);
     }
     if kind == "IFCPOLYLINE" {
         let refs = match curve.attr(slot::IfcPolyline::POINTS).and_then(|a| a.as_list()) {
@@ -124,23 +92,7 @@ fn sample_curve_polyline_guarded(
         return polyline_points(refs, decoder);
     }
     if kind == "IFCELLIPSE" {
-        let r1 = curve.real_at(slot::IfcEllipse::SEMI_AXIS1).unwrap_or(0.0);
-        let r2 = curve.real_at(slot::IfcEllipse::SEMI_AXIS2).unwrap_or(0.0);
-        if r1 <= 0.0 || r2 <= 0.0 {
-            return Ok(Vec::new());
-        }
-        let Some(placement) = resolve_present(curve.attr(slot::IfcEllipse::POSITION), decoder)? else {
-            return Ok(Vec::new());
-        };
-        let (center, axis_z, axis_x) = read_axis2_placement_frame(&placement, decoder)?;
-        let axis_y = axis_z.cross(&axis_x);
-        let n = scale_segments(24, 8, 96, quality);
-        return Ok((0..=n)
-            .map(|i| {
-                let a = TAU * (i as f64) / (n as f64);
-                center + axis_x * (r1 * a.cos()) + axis_y * (r2 * a.sin())
-            })
-            .collect());
+        return Conic::Ellipse.sample(curve, decoder, quality, Span::Full);
     }
     if kind == "IFCTRIMMEDCURVE" {
         let Some(basis) = resolve_present(curve.attr(slot::IfcTrimmedCurve::BASIS_CURVE), decoder)? else {
@@ -165,18 +117,10 @@ fn sample_curve_polyline_guarded(
         let p1 = read_trim_point(slot::IfcTrimmedCurve::TRIM1)?;
         let p2 = read_trim_point(slot::IfcTrimmedCurve::TRIM2)?;
 
-        if basis_kind == "IFCCIRCLE" {
+        if basis_kind == "IFCCIRCLE" || basis_kind == "IFCELLIPSE" {
             if let (Some(p_start), Some(p_end)) = (p1, p2) {
-                // Edge-loop callers consume `start..pre_end` and rely on the
-                // *next* edge to add the end vertex. When this helper is used
-                // standalone (e.g. as a surface-of-revolution generator
-                // profile) we have to append the terminal point ourselves so
-                // the polyline isn't truncated by one segment.
-                // Per CodeRabbit feedback on PR #605.
-                let mut pts =
-                    sample_circle_edge_curve(&basis, &p_start, &p_end, sense, decoder, quality)?;
-                pts.push(p_end);
-                return Ok(pts);
+                let kind = if basis_kind == "IFCCIRCLE" { Conic::Circle } else { Conic::Ellipse };
+                return kind.sample(&basis, decoder, quality, Span::Trimmed(&p_start, &p_end, sense));
             }
         }
         if basis_kind == "IFCBSPLINECURVEWITHKNOTS" || basis_kind == "IFCRATIONALBSPLINECURVEWITHKNOTS" {
@@ -207,6 +151,35 @@ fn sample_curve_polyline_guarded(
         return sample_curve_polyline_guarded(&basis, decoder, quality, depth + 1, visited);
     }
     Ok(Vec::new())
+}
+
+/// An `IfcLine` as the segment from its point along its vector.
+fn sample_line(curve: &DecodedEntity, decoder: &mut EntityDecoder) -> Result<Vec<Point3<f64>>, Refused> {
+    let [x, y, z] = decoder
+        .point3_at(curve, slot::IfcLine::PNT.index())
+        .map_err(|_| Refused)?
+        .ok_or(Refused)?;
+    let start = Point3::new(x, y, z);
+    let vector = resolve_present(curve.attr(slot::IfcLine::DIR), decoder)?.ok_or(Refused)?;
+    if !vector.ifc_type.as_str().eq_ignore_ascii_case("IFCVECTOR") {
+        return Err(Refused);
+    }
+    let [x, y, z] = decoder
+        .direction3_at(&vector, slot::IfcVector::ORIENTATION.index())
+        .map_err(|_| Refused)?
+        .ok_or(Refused)?;
+    // Ratios whose squared length overflows are rescaled first: normalised
+    // raw, `(1e200, 0, 0)` divides by an infinite norm into a zero vector
+    // and the line collapses onto its start point.
+    let dir = nalgebra::Vector3::from(crate::math::v3::unoverflowed([x, y, z]))
+        .try_normalize(tol::DIRECTION_MIN_LEN).ok_or(Refused)?;
+    let mag = vector.real_at(slot::IfcVector::MAGNITUDE).unwrap_or(1.0);
+    let end = start + dir * mag;
+    // A magnitude that carries the end past f64 range draws no segment.
+    if !(end.x.is_finite() && end.y.is_finite() && end.z.is_finite()) {
+        return Err(Refused);
+    }
+    Ok(vec![start, end])
 }
 
 /// The points of an `IfcPolyline` (or any point-reference list), in order.

@@ -75,6 +75,7 @@ export const pack27Fr = {
   "unboundedStreaming.chip.ariaWithSize": "Mode streaming lecture seule pour grands fichiers ({size})",
   "unboundedStreaming.error.webgpu": "Le streaming des grands modèles IFC nécessite la vue 3D WebGPU, qui n’est pas disponible dans ce navigateur. Le modèle n’a pas été ouvert.",
   "unboundedStreaming.error.rendererUnavailable": "La vue 3D WebGPU n’a pas pu démarrer ; ce grand modèle IFC n’a donc pas pu être diffusé en streaming. Le modèle n’a pas été ouvert.",
+  "modelLoad.partUnreadable": "Une partie de « {model} » n’a pas pu être lue et manque dans la vue 3D. Essayez de rouvrir le fichier.",
   "newIfc.title": "Réviser le nouveau fichier IFC",
   "newIfc.scope": "Créer uniquement un nouveau projet, un site et un bâtiment natifs ainsi que les étages fournis. Les unités et altitudes doivent être fournies ; aucune géométrie d’élément ni exigence de conception n’est déduite.",
   "newIfc.noUndo": "Cette action crée un fichier distinct. Le téléchargement et le remplacement d’une session de la visionneuse ne sont pas des modifications de création et ne disposent pas de l’annulation du modèle.",

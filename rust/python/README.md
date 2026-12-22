@@ -354,8 +354,9 @@ a physical section area. Each source sweep separately carries
 radius, centreline length and bend angles, geometric checks, and reusable
 `source` identity. For complete paths, radii are effective world values in
 metres; an unsupported transform retains source radii in metres and does not
-establish a world circular radius. If a file's unit conversion makes a radius
-non-finite, the binding raises `ValueError` instead of returning JSON `null`.
+establish a world circular radius. If a file's unit conversion leaves a radius
+unrepresentable in metres, the row has no sweeps and its
+`geometry_unavailable_reason` says so; JSON never carries a `null` radius.
 Mapped repetitions remain separate, while repeated
 uses of one representation map share a source key. If the independent definition
 output budget is exhausted, `source` is `None` with a row diagnostic; the

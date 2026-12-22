@@ -20,7 +20,7 @@ export const meshUniformsWgsl = `
           model: mat4x4<f32>,
           baseColor: vec4<f32>,
           metallicRoughness: vec2<f32>, // x = metallic, y = roughness (mesh-material.ts)
-          transmission: vec2<f32>,      // x = 1: authored translucent, drawn as glass; y = pad
+          transmission: vec2<f32>,      // x = 1: authored translucent (glass); y = 1: smooth vertex normals
           sectionPlane: vec4<f32>,      // xyz = plane normal, w = plane distance
           flags: vec4<u32>,             // x = isSelected, y = section/clip bits; z, w unused (0) since #5746 dropped the derivative edges
           clipBoxMin: vec4<f32>,        // xyz = clip-box min corner (world), w = pad

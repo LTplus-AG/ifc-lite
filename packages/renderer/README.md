@@ -216,3 +216,60 @@ same scene ID space. Omit ownership for reference layers. Clear or replace using
 the existing upload methods; `sectionClipped` and pick visibility filters apply.
 Labels use their laid-out glyph quads and clip with their anchor; fills retain
 holes. This ownership applies to single-point picks, not rectangle selection.
+
+## Hard context admission budgets
+
+`ContextBudgetLedger` is the source-neutral accounting boundary for context
+imports and later tile refinement. It does not schedule sources or evict BIM.
+The Scene's existing GPU residency policy remains a soft target; this ledger
+refuses context allocations that would cross its own hard capacities.
+
+Reserve full `{ inFlightBytes, decodedBytes, gpuBytes, textureBytes, entityIds }`
+amounts before fetch/decode, including conservative estimates for unknown sizes.
+`tryReserve(ledger.generation, amounts)` returns a reservation or a reason-coded
+refusal. `reservation.adjust(nextAmounts)` replaces the entire reservation
+atomically: reserve increases before allocation, and reduce amounts after the
+corresponding physical buffers have been released. Include decompressed,
+queued/staged CPU data and actual GPU allocation sizes. The constructor option
+`gpuTextureBytes` bounds GPU and texture bytes together; it defaults to the
+`gpuBytes` capacity. `maxReservations` defaults to 4,096 to bound ledger metadata,
+including zero-byte reservations. Values must be nonnegative safe integers.
+
+`reservation.adopt(dispose)` transfers synchronous cleanup ownership after
+admission. Keep a coarse parent or prior AOI reservation alive until its
+replacement is adopted, then call its `release()`. `nextGeneration()` rejects
+stale reservation updates and adoption while keeping stale live work charged.
+Terminate pending workers, abort requests and free their allocations before
+releasing their reservations or disposing the ledger. Generation changes alone
+never claim that pending work's memory is free. A stale returned payload passed
+to `adopt` is disposed immediately; failed cleanup remains charged and retryable.
+Do not attach a second payload to an already-adopted reservation.
+
+FederationRegistry allocates numeric ranges. Reserve the full source range plus
+fixed containers once per context session, rather than charging each chunk for
+that same range. Released or decreased identity capacity remains retired until
+the next generation, so eviction cannot recycle semantic identities within a
+session. Live ranges from older generations remain charged until release. This
+ledger does not retain selection/property metadata: the source-key owner keeps
+it independently, within its own admitted limits.
+
+`release()` is idempotent after successful cleanup. `ledger.dispose()` attempts
+every registered resource disposer, aggregates failures and retains failed
+owners' charges for retry. Disposers must tolerate retry after a partial failure.
+A successful teardown returns live bytes, identities and reservations to zero.
+This primitive does not enforce cumulative transport/request quotas, network
+concurrency or source LoD policy; those remain with the bounded source planner.
+
+The viewer's `context-budget-session` binds snapshot reservations to the existing
+shared Scene owner. Removal requests keep charges until the geometry rebuild
+has actually destroyed old flat/partial buffers. Viewport destruction keeps
+charges for models still retained in the store, so a remount cannot start a new
+unaccounted copy. An unrelated BIM rebuild cannot refund a pending context load.
+
+Current host coverage is finite snapshot admission: source bytes, unique known
+typed-array buffers, a conservative build-copy allowance and a conservative GPU
+upload allowance. It does not measure whole JS/Rust worker heaps. Scene batches
+can combine BIM/context and later selection/partial caches or texture attachment
+can allocate outside import admission; those derived allocations still need
+renderer ownership attribution before a whole-session context GPU hard-cap claim
+is justified. No device-wide allocator interception or BIM eviction is used.

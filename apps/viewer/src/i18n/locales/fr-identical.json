@@ -2303,6 +2303,10 @@
     "value": "Terrain",
     "reason": "French uses the same spelling « Terrain » for this contextual label; reviewed against its feature meaning."
   },
+  "siteContext.plan.label": {
+    "value": "{layer} · {count}",
+    "reason": "The placeholders already contain localized labels and counts."
+  },
   "siteContext.section.radiusValue": {
     "value": "{radius} m",
     "reason": "Runtime placeholders with mathematical notation, axis letters, version prefix or unit symbols; no English prose."
@@ -2362,5 +2366,17 @@
   "paramDefinition.mode.script": {
     "value": "Script",
     "reason": "“Script” is the standard French term for a program written in the editor."
+  },
+  "siteContext.style.topo": {
+    "value": "Topo",
+    "reason": "Short cartography label shared with the English interface."
+  },
+  "siteContext.trust.rmse": {
+    "value": "RMSE {xy} m XY / {z} m Z",
+    "reason": "International error acronym, SI units and axis notation."
+  },
+  "siteContext.world3d.osm": {
+    "value": "OSM 3D",
+    "reason": "OpenStreetMap abbreviation and dimension notation stay unchanged."
   }
 }

@@ -256,7 +256,7 @@ export async function runConversation(opts: RunOpts): Promise<void> {
       model: opts.modelId,
       max_tokens: MAX_TOKENS,
       system: SYSTEM_PROMPT,
-      tools: opts.tools as unknown as Parameters<typeof client.messages.create>[0]['tools'],
+      tools: opts.tools,
       messages: apiMessages as Parameters<typeof client.messages.create>[0]['messages'],
     }, { signal: opts.signal });
     opts.signal.throwIfAborted();

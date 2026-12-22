@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { resolveTransformOperation } from '@ifc-lite/geo';
+import { resolveTransformOperation, type CrsEngine } from '@ifc-lite/geo';
 import { contextSnapshotFromCityModel, type CityModelData, type CityModelSource } from './city-model.js';
 import {
   decodeWkbPolygons,
@@ -11,7 +11,8 @@ import {
   samplePolygonGroundElevation,
   type Polygon2D,
 } from './footprint-rings.js';
-import { extrudeEach, mergeExtrudedParts, type RustMassingMesh } from './footprint-massing.js';
+import { extrudeBatch, mergeExtrudedParts, type RustMassingMesh } from './footprint-massing.js';
+import { createFootprintHierarchy } from './footprint-hierarchy.js';
 import { SiteContextFormatError } from './glb-validation.js';
 import { array, object, string, finite, jsonObject, requireCondition as check } from './snapshot-validation-data.js';
 
@@ -19,7 +20,7 @@ import { array, object, string, finite, jsonObject, requireCondition as check } 
 function admit(value: unknown): CityModelData {
   const model = object(value, 'footprint intermediate');
   const features = array(model.features, 'features', 50_000);
-  jsonObject(value, 'footprint intermediate', { remaining: 64 * 1024 * 1024 });
+  jsonObject(value, 'footprint intermediate', { remaining: 64 * 1024 * 1024, of: 'footprint intermediate' });
   const metadata = object(model.metadata, 'metadata');
   check(metadata.artifact_kind === 'context-footprint-intermediate-v1'
     && metadata.horizontal_crs === 'OGC:CRS84' && metadata.height_reference === 'unknown'
@@ -77,6 +78,9 @@ function admit(value: unknown): CityModelData {
   return value as CityModelData;
 }
 
+/** Used only for buildings with a storey count but no height, and marked as estimated. */
+const STOREY_METRES = 3.2;
+
 export interface FootprintMassingOptions {
   /** 'planar' keeps Z=0 footprints; 'source-heights' extrudes features carrying source_height;
    * 'estimated' also extrudes missing-height features using estimatedHeightMetres and tags them visibly. */
@@ -108,10 +112,13 @@ function projectPolygons(
   );
 }
 
-/** Explicit visualization projection. Ground placement is never inferred; massing is strictly opt-in. */
+/**
+ * Explicit visualization projection. Ground placement is never inferred; massing is strictly opt-in.
+ * A target whose datum shift needs a grid (RD New, British National Grid) is refused unless `engine` can load it.
+ */
 export async function contextSnapshotFromFootprintIntermediate(
   value: unknown, source: Pick<CityModelSource, 'id' | 'name'>, targetCrs: string,
-  massing?: FootprintMassingOptions,
+  massing?: FootprintMassingOptions, engine?: CrsEngine,
 ) {
   const model = admit(value);
   if (!/^EPSG:[1-9]\d{0,8}$/.test(targetCrs)) throw new SiteContextFormatError('Footprint preview requires an explicit target EPSG projected metre CRS');
@@ -122,10 +129,14 @@ export async function contextSnapshotFromFootprintIntermediate(
   const operation = await resolveTransformOperation({
     source: { crs: { name: 'EPSG:4326' }, axisOrder: 'east-north' },
     target: { crs: { name: targetCrs }, axisOrder: 'east-north' },
-    requestedToleranceMetres: 1, accuracyPolicy: 'allow-unestablished', allowApproximate: true,
+    requestedToleranceMetres: 1, accuracyPolicy: 'allow-unestablished',
     verticalPolicy: 'context-preview-unconverted',
-  });
-  if (operation.kind !== 'supported') throw new SiteContextFormatError(`Footprint preview projection refused: ${operation.reason}`);
+  }, engine);
+  if (operation.kind !== 'supported') {
+    throw new SiteContextFormatError(operation.reason === 'required-grid-unavailable'
+      ? `The datum grid that ${targetCrs} needs is not available, so the building footprints cannot be placed.`
+      : `Footprint preview projection refused: ${operation.reason}`);
+  }
   const target = operation.operation.target;
   if (target.horizontalKind !== 'projected' || target.nativeUnitToMetres !== 1 || target.verticalCrsId !== null) {
     throw new SiteContextFormatError('Footprint preview target must be a projected metre CRS without an asserted vertical datum');
@@ -139,16 +150,26 @@ export async function contextSnapshotFromFootprintIntermediate(
   const externalParents = model.features.some(feature => feature.parents.some(parent => !ids.has(parent)));
   const massingMode = massing?.mode ?? 'planar';
   const estHeight = massing?.estimatedHeightMetres ?? 9;
+  const replacedByParts = new Set<string>();
   const expectedParts = new Map<number, number>();
   const MAX_MASSING_PARTS = 50_000;
   const MAX_MASSING_RING_VERTICES = 2_000_000;
   let totalMassingVertices = 0;
-  const extrudeRequests: Array<{
+  type ExtrudeRequest = {
     featureIndex: number;
     groundZ: number | null;
     foundationDepth: number;
     input: Record<string, unknown>;
-  }> = [];
+  };
+  type FeatureExtrusionPlan = {
+    featureIndex: number;
+    featureId: string;
+    selectedChildren: string[];
+    requests: ExtrudeRequest[];
+    ringVertices: number;
+    unplacedGroundParts: number;
+  };
+  const extrusionPlans = new Map<string, FeatureExtrusionPlan>();
   const features = model.features.map((feature, featureIndex) => {
     const origin = project(feature.origin);
     const positions: number[] = [];
@@ -160,12 +181,18 @@ export async function contextSnapshotFromFootprintIntermediate(
     const attrs = feature.attributes as Record<string, unknown>;
     const srcHeight = typeof attrs.source_height === 'number' && Number.isFinite(attrs.source_height) ? attrs.source_height : null;
     const srcMin = typeof attrs.source_min_height === 'number' && Number.isFinite(attrs.source_min_height) ? attrs.source_min_height : 0;
+    const floors = typeof attrs.source_num_floors === 'number' && Number.isFinite(attrs.source_num_floors) && attrs.source_num_floors > 0 && attrs.source_num_floors <= 300
+      ? attrs.source_num_floors : null;
+    const selectedChildren = massingMode !== 'planar' ? feature.children.filter(child => ids.has(child)) : [];
     let unplacedGroundParts = 0;
-    if (massingMode !== 'planar' && massing?.extrude && positions.length >= 9) {
+    const requests: ExtrudeRequest[] = [];
+    let ringVertices = 0;
+    const hasOutline = positions.length >= 9 || (typeof attrs.source_wkb_hex === 'string' && attrs.source_wkb_hex.length > 0);
+    if (massingMode !== 'planar' && massing?.extrude && hasOutline) {
       const heightSpec = srcHeight !== null && srcHeight > srcMin
         ? { kind: 'source-attribute', height_m: srcHeight, min_height_m: srcMin }
         : massingMode === 'estimated'
-          ? { kind: 'estimated', height_m: estHeight }
+          ? { kind: 'estimated', height_m: floors ? floors * STOREY_METRES : estHeight }
           : null;
       if (heightSpec) {
         const explicitPolys = extractExplicitPolygons(feature, attrs);
@@ -185,21 +212,14 @@ export async function contextSnapshotFromFootprintIntermediate(
         if (missingGround > 0) {
           unplacedGroundParts = missingGround;
         } else if (validPolys.length > 0) {
-          if (extrudeRequests.length + validPolys.length > MAX_MASSING_PARTS) {
-            throw new SiteContextFormatError(`Footprint massing exceeds finite part budget (${MAX_MASSING_PARTS})`);
-          }
-          expectedParts.set(featureIndex, validPolys.length);
           for (let partIndex = 0; partIndex < validPolys.length; partIndex++) {
             const rings = validPolys[partIndex];
-            for (const ring of rings) totalMassingVertices += ring.length;
-            if (totalMassingVertices > MAX_MASSING_RING_VERTICES) {
-              throw new SiteContextFormatError(`Footprint massing exceeds finite vertex budget (${MAX_MASSING_RING_VERTICES})`);
-            }
+            for (const ring of rings) ringVertices += ring.length;
             // Source WKB and feature attributes stay once on the feature; pass only geometry, height and compact part ID.
             const compactId = validPolys.length === 1 && feature.id.length <= 64
               ? feature.id
               : `f${featureIndex}#${partIndex}`;
-            extrudeRequests.push({
+            requests.push({
               featureIndex,
               groundZ: partGrounds[partIndex]!,
               foundationDepth: srcMin === 0 ? foundationDepth : 0,
@@ -215,31 +235,61 @@ export async function contextSnapshotFromFootprintIntermediate(
         }
       }
     }
+    extrusionPlans.set(feature.id, { featureIndex, featureId: feature.id, selectedChildren, requests, ringVertices, unplacedGroundParts });
     return { ...feature, origin, parents: feature.parents.filter(parent => ids.has(parent)), children: feature.children.filter(child => ids.has(child)),
       attributes: { source: feature.attributes, source_parents: feature.parents, source_children: feature.children,
         massing_mode: massingMode, estimated_height: false,
         ...(unplacedGroundParts > 0 ? { unplaced_ground_parts: unplacedGroundParts } : {}),
-        source_coordinates: { crs: 'OGC:CRS84', origin: feature.origin, positions: feature.mesh.positions } },
+        // The source outline stays in source_wkb_hex; the flat mesh is repeated only where it is drawn.
+        ...(massingMode === 'planar' ? { source_coordinates: { crs: 'OGC:CRS84', origin: feature.origin, positions: feature.mesh.positions } } : {}) },
       mesh: { ...feature.mesh, positions, normals } };
   });
-  let estimatedCount = 0;
-  let extrudedCount = 0;
-  let groundedCount = 0;
+  let totalPartsQueued = 0;
+  const enqueuePlan = (plan: FeatureExtrusionPlan, queue: ExtrudeRequest[]): void => {
+    if (plan.requests.length === 0) return;
+    if (totalPartsQueued + plan.requests.length > MAX_MASSING_PARTS) {
+      throw new SiteContextFormatError(`Footprint massing exceeds finite part budget (${MAX_MASSING_PARTS})`);
+    }
+    if (totalMassingVertices + plan.ringVertices > MAX_MASSING_RING_VERTICES) {
+      throw new SiteContextFormatError(`Footprint massing exceeds finite vertex budget (${MAX_MASSING_RING_VERTICES})`);
+    }
+    totalPartsQueued += plan.requests.length;
+    totalMassingVertices += plan.ringVertices;
+    expectedParts.set(plan.featureIndex, plan.requests.length);
+    for (const req of plan.requests) queue.push(req);
+  };
+  const hierarchy = createFootprintHierarchy(new Map(
+    [...extrusionPlans.values()].map(plan => [plan.featureId, {
+      featureIndex: plan.featureIndex,
+      featureId: plan.featureId,
+      selectedChildren: plan.selectedChildren,
+      hasRequests: plan.requests.length > 0,
+    }]),
+  ));
+  const extrudeRequests: ExtrudeRequest[] = [];
+  for (const plan of extrusionPlans.values()) {
+    // Defer a parent only when every selected child can extrude or be replaced by descendants.
+    if (!hierarchy.deferrableParents.has(plan.featureId)) enqueuePlan(plan, extrudeRequests);
+  }
+  type MergedExtrusion = ReturnType<typeof mergeExtrudedParts>;
+  const extrudedResults = new Map<string, { featureIndex: number; merged: MergedExtrusion }>();
   const refusals: CityModelData['diagnostics'] = [];
-  if (extrudeRequests.length > 0 && massing?.extrude) {
-    const results = await extrudeEach(extrudeRequests.map(request => request.input), massing.extrude);
+  const applyExtrusionBatch = async (batch: ExtrudeRequest[], allowAllRefused: boolean): Promise<unknown> => {
+    if (batch.length === 0 || !massing?.extrude) return undefined;
+    const { results, allRefusedError } = await extrudeBatch(batch.map(request => request.input), massing.extrude);
+    if (allRefusedError !== undefined && !allowAllRefused) throw allRefusedError;
     const grouped = new Map<number, Array<{ mesh: RustMassingMesh; groundZ: number | null; foundationDepth: number }>>();
-    for (let i = 0; i < extrudeRequests.length; i++) {
+    for (let i = 0; i < batch.length; i++) {
       const result = results[i];
       if ('refused' in result) {
-        const feature = features[extrudeRequests[i].featureIndex];
+        const feature = features[batch[i].featureIndex];
         refusals.push({ code: 'footprint-massing-refused', object_id: feature.id, message: result.refused });
         const attributes = feature.attributes as Record<string, unknown>;
         attributes.refused_massing_parts = Number(attributes.refused_massing_parts ?? 0) + 1;
         continue;
       }
       const extruded = result.mesh;
-      const req = extrudeRequests[i];
+      const req = batch[i];
       let list = grouped.get(req.featureIndex);
       if (!list) { list = []; grouped.set(req.featureIndex, list); }
       list.push({ mesh: extruded, groundZ: req.groundZ, foundationDepth: req.foundationDepth });
@@ -250,18 +300,47 @@ export async function contextSnapshotFromFootprintIntermediate(
       // A building with a refused part keeps its flat outline instead of a partial body.
       if (entries.length !== expectedCount) continue;
       const merged = mergeExtrudedParts(entries);
-      targetFeature.origin = merged.origin;
-      targetFeature.mesh = merged.mesh;
-      const targetAttrs = targetFeature.attributes as Record<string, unknown>;
-      targetAttrs.estimated_height = merged.estimated;
-      targetAttrs.height_provenance = merged.heightProvenance;
-      if (merged.groundElevation !== null) {
-        targetAttrs.ground_elevation_m = merged.groundElevation;
-        groundedCount++;
-      }
-      extrudedCount++;
-      if (merged.estimated) estimatedCount++;
+      extrudedResults.set(targetFeature.id, { featureIndex, merged });
     }
+    return allRefusedError;
+  };
+  const hasDeferredParents = [...hierarchy.deferrableParents].some(id => (extrusionPlans.get(id)?.requests.length ?? 0) > 0);
+  let recoverableAllRefusedError = await applyExtrusionBatch(extrudeRequests, hasDeferredParents);
+  // Resolve replacement bottom-up incrementally in O(V + E) cumulative work across all waves.
+  let readyIds = hierarchy.settleInitial(extrudedResults);
+  while (readyIds.length > 0) {
+    const waveRequests: ExtrudeRequest[] = [];
+    for (const id of readyIds) enqueuePlan(extrusionPlans.get(id)!, waveRequests);
+    const waveAllRefusedError = await applyExtrusionBatch(waveRequests, true);
+    if (waveAllRefusedError !== undefined && recoverableAllRefusedError === undefined) {
+      recoverableAllRefusedError = waveAllRefusedError;
+    }
+    readyIds = hierarchy.settleWave(readyIds, extrudedResults);
+  }
+  for (const id of hierarchy.collectSuppressed(extrudedResults)) {
+    replacedByParts.add(id);
+  }
+  let estimatedCount = 0;
+  let extrudedCount = 0;
+  let groundedCount = 0;
+  for (const [featureId, { featureIndex, merged }] of extrudedResults) {
+    if (replacedByParts.has(featureId)) continue;
+    const targetFeature = features[featureIndex];
+    targetFeature.origin = merged.origin;
+    targetFeature.mesh = merged.mesh;
+    const targetAttrs = targetFeature.attributes as Record<string, unknown>;
+    targetAttrs.estimated_height = merged.estimated;
+    targetAttrs.height_provenance = merged.heightProvenance;
+    if (merged.groundElevation !== null) {
+      targetAttrs.ground_elevation_m = merged.groundElevation;
+      groundedCount++;
+    }
+    extrudedCount++;
+    if (merged.estimated) estimatedCount++;
+  }
+  if (extrudedCount === 0) {
+    if (recoverableAllRefusedError !== undefined) throw recoverableAllRefusedError;
+    if (expectedParts.size >= 2 && refusals.length > 0) throw new Error(refusals[0].message);
   }
   const warning = extrudedCount > 0
     ? groundedCount > 0
@@ -282,6 +361,12 @@ export async function contextSnapshotFromFootprintIntermediate(
     operation: { kind: 'converted', description: `${operation.operation.description}; ${warning}`, accuracyMetres: null },
     provenance: { originalMetadata: model.metadata, transformOperation: JSON.parse(JSON.stringify(operation.operation)) },
   });
+  for (const layer of snapshot.layers) for (const feature of layer.features) {
+    if (replacedByParts.has(feature.sourceObjectId ?? '')) feature.mesh = null;
+  }
+  for (const layer of snapshot.layers) {
+    layer.issues.push({ code: 'context-heights-approximate', severity: 'warning', message: 'Buildings stand on context terrain, not on surveyed ground.' });
+  }
   snapshot.originHeight = { terrainHeight: null, reason: warning };
   return snapshot;
 }

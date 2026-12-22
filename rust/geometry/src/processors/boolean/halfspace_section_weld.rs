@@ -24,7 +24,8 @@ fn point(c: &[f32; 3]) -> Point3<f64> {
 }
 
 /// Weld the mesh's vertices on a grid of `weld_eps`, as (position, on the cut
-/// plane, per mesh vertex id). The first vertex in a cell stands for it,
+/// plane, per mesh vertex id). Vertices within a quarter cell of each other
+/// also weld across a cell boundary. The first vertex in a cell stands for it,
 /// unless it is off the plane ([`lies_on_plane`]) and a later one in the cell
 /// is on it: then that one does, so neither the cap nor the welded section
 /// is built at a corner that only lies near the plane.
@@ -42,11 +43,31 @@ pub(super) fn weld_section(
     let mut on_plane: Vec<bool> = Vec::new();
     let mut exact: Vec<bool> = Vec::new();
     let mut welded: Vec<u32> = Vec::with_capacity(vcount);
+    // The other side of a cell boundary that `c` is within a quarter cell of,
+    // or 0. Two copies of a section vertex differ by an f32 step, and a cell
+    // boundary between them would leave the section unchained and uncapped.
+    let across = |c: f32| -> i64 {
+        let cells = c as f64 / weld_eps;
+        let off = cells - cells.round();
+        if off.abs() > 0.25 { off.signum() as i64 } else { 0 }
+    };
     for c in mesh.positions.as_chunks::<3>().0 {
         let key = (quant(c[0]), quant(c[1]), quant(c[2]));
         let p = point(c);
-        let id = match weld.get(&key) {
-            Some(&id) => {
+        let found = weld.get(&key).copied().or_else(|| {
+            let (dx, dy, dz) = (across(c[0]), across(c[1]), across(c[2]));
+            (1..8).find_map(|m| {
+                let step = |bit: i64, d: i64| if m & bit != 0 { d } else { 0 };
+                let shift = (step(1, dx), step(2, dy), step(4, dz));
+                if shift == (0, 0, 0) {
+                    return None;
+                }
+                let id = *weld.get(&(key.0 + shift.0, key.1 + shift.1, key.2 + shift.2))?;
+                ((pos.get(id as usize)? - p).amax() <= 0.25 * weld_eps).then_some(id)
+            })
+        });
+        let id = match found {
+            Some(id) => {
                 let cell = (exact.get_mut(id as usize), on_plane.get_mut(id as usize), pos.get_mut(id as usize));
                 if let (Some(exact), Some(on), Some(at)) = cell {
                     if !*exact && lies_on_plane(p, plane_point, n) {

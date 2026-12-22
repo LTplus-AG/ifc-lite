@@ -27,6 +27,8 @@ import { forgetInstancedShardsBeforeReset, noteInstancedShardModel } from './ins
 export interface PendingInstancedShard {
   readonly modelId: string;
   readonly bytes: ArrayBuffer;
+  /** Called when these bytes cannot be decoded: the producer drops what it read them from. */
+  readonly onUnreadable?: () => void;
 }
 
 export interface InstancedShardQueueEvent {
@@ -55,7 +57,7 @@ const listeners = new Set<Listener>();
 // Bumped by every full discard (session reset, all models cleared). A load
 // captures it after its own reset; its shards are refused once it is behind.
 let generation = 0;
-const drops = { superseded: 0, ownerless: 0 };
+const drops = { superseded: 0, ownerless: 0, unreadable: 0 };
 
 /** Shards that were refused or dropped instead of uploaded, by reason. */
 export function instancedShardDrops(): Readonly<typeof drops> {
@@ -96,14 +98,14 @@ function modelIdsOf(shards: readonly PendingInstancedShard[]): Set<string> {
  * a reset or full clear has since superseded are refused here, so they cannot
  * sit in the queue holding their buffers. Required, so no producer can skip it.
  */
-export function enqueueInstancedShards(modelId: string, shards: readonly ArrayBuffer[], fromGeneration: number | InstancedShardSupplyToken): void {
+export function enqueueInstancedShards(modelId: string, shards: readonly ArrayBuffer[], fromGeneration: number | InstancedShardSupplyToken, onUnreadable?: () => void): void {
   if (shards.length === 0) return;
   if (!supplyCurrent(modelId, fromGeneration)) {
     noteDroppedInstancedShards('superseded', shards.length, [modelId]);
     return;
   }
   noteInstancedShardModel(modelId);
-  const added = shards.map((bytes) => ({ modelId, bytes }));
+  const added = shards.map((bytes) => ({ modelId, bytes, onUnreadable }));
   for (const shard of added) pending.push(shard);
   emit({ kind: 'enqueued', modelIds: new Set([modelId]), shards: added });
 }

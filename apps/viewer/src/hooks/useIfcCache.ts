@@ -248,7 +248,9 @@ export function useIfcCache() {
         // Restore the GPU-instancing shards (opaque repeated occurrences that
         // were partitioned off the flat meshes).
         const shards = readCachedInstancedShards({ dataStore, cacheBuffer, cacheBlob, headerInfo, geometrySection });
-        if (shards.length > 0 && !adopted) enqueueInstancedShards(modelId, shards, shardGeneration);
+        // An entry with a part that cannot be read must not serve the next open: it is parsed from the file then.
+        const dropEntry = () => { if (cacheKey) void deleteCached(cacheKey).catch((err: unknown) => console.warn('[useIfcCache] Failed to delete unreadable cache entry:', cacheKey, err)); };
+        if (shards.length > 0 && !adopted) enqueueInstancedShards(modelId, shards, shardGeneration, dropEntry);
         if (!adopted) completeInstancedShardSupply(modelId, shards.length, shardGeneration); // an adopted snapshot states its own
 
         // Measurement (post-pixel attribution): the store write, with its synchronous subscribers.

@@ -3,10 +3,12 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { describe, expect, it } from 'vitest';
+import { scanIfcEntities } from './entity-scanner.js';
 import { MAX_EXPRESS_ID } from './express-id.js';
 import { WORKER_CODE } from './scan-worker-source.js';
 import type { ScannedEntityRef } from './scan-entities-balanced.js';
 import { inspectStepEnvelope } from './step-envelope.js';
+import { readHeader } from './step-header-quotes.js';
 import { StepTokenizer } from './tokenizer.js';
 
 interface Scan { records: { offset: number; length: number; line: number }[]; malformed: number }
@@ -172,11 +174,75 @@ describe('an unescaped apostrophe in the header loses no record', () => {
   });
 });
 
+const TWO = "#1=IFCWALL('a');\n#2=IFCWALL($);\n";
+const EDITION_3 = "FILE_SCHEMA(('IFC4'));\nENDSEC;\nANCHOR;\n<a>='x';\n";
+
+describe('a header that is clean by the standard is read by it alone', () => {
+  // The Rust scan (`scanEntitiesFastBytes`) finds #1 and #2 in each of them.
+  const CLEAN = [
+    ['an anchor text that begins a comment', `${EDITION_3}<b>='/*';`],
+    ['the same behind a REFERENCE section', `${EDITION_3}<b>='/*';\nENDSEC;\nREFERENCE;\n#10=<x.ifc#y>;`],
+    ['the lines ENDSEC; and DATA; in a string', "FILE_NAME('a\nENDSEC;\nDATA;\n#9=IFCZ(9);\nb','c');"],
+    ['a comment with a ; before DATA', `${EDITION_3}ENDSEC;/* ; */`],
+    ['an anchor with a tag', `${EDITION_3}<b>='/*'{c:'/*'};`],
+  ] as const;
+  const DAMAGED = [
+    ['two apostrophes in one string', "FILE_NAME('Bob's and Ann's.ifc','');"],
+    ['one in the file name and one in the author', "FILE_NAME('Bob's.ifc','',('Ann's'),(''),'','','');"],
+    ['two before a closing quote', "FILE_NAME('the Smiths'','',('the Bakers''),(''),'','','');"],
+    ['two, and an anchor', `FILE_NAME('Bob's','Ann's');\n${EDITION_3}`],
+    ['one', "FILE_NAME('Bob's.ifc','x');"],
+    ['one, and a missing closing quote', "FILE_NAME('Bob's.ifc);"],
+    ['a parenthesis missing', "FILE_SCHEMA(('IFC4');"],
+  ] as const;
+  const forms = (header: string): string[] => {
+    const text = file(header, TWO).replace('ENDSEC;/* ; */\nENDSEC;', 'ENDSEC;/* ; */');
+    return header.includes('\nENDSEC;\nDATA;') ? [text] : [text, text.replaceAll('\n', '')];
+  };
+
+  describe.each(ALL)('%s', (_label, scan) => {
+    it.each([...CLEAN, ...DAMAGED])('%s', (_name, header) => {
+      for (const text of forms(header)) expect(ids(text, scan)).toEqual({ ids: [1, 2], malformed: 0 });
+    });
+  });
+
+  it.each([...CLEAN, ...DAMAGED])('the envelope check: %s', (_name, header) => {
+    for (const text of forms(header)) {
+      expect(inspectStepEnvelope(new TextEncoder().encode(text))).toEqual({ data: true, footer: true, dataContent: true });
+    }
+  });
+
+  it.each([...CLEAN.map((c) => [...c, 'clean'] as const), ...DAMAGED.map((c) => [...c, 'damaged'] as const)])(
+    'warns only when the header is damaged: %s', async (_name, header, state) => {
+      for (const text of forms(header)) {
+        const bytes = new TextEncoder().encode(text);
+        expect(readHeader(bytes)).toBe(state);
+        const messages: string[] = [];
+        await scanIfcEntities(bytes.buffer, { onDiagnostic: (message) => messages.push(message) });
+        expect(messages.filter((m) => m.includes('the file header is damaged'))).toHaveLength(state === 'damaged' ? 1 : 0);
+      }
+    });
+
+  it('a file that ends or goes on without DATA is not called damaged', () => {
+    for (const text of ['', TWO, "HEADER;\nFILE_NAME('a');\n", `HEADER;\nFILE_NAME('a');\n${TWO}`]) {
+      expect(readHeader(new TextEncoder().encode(text))).toBe('open');
+    }
+  });
+
+  it('reads no more than the start of a file whose header does not end', () => {
+    for (const text of ["HEADER;\nX('", 'HEADER;\n/*', 'HEADER;\n']) {
+      expect(reads(text + ' x'.repeat(1 << 20), readHeader)).toBeLessThan(6 << 20);
+    }
+  });
+});
+
 describe.each([...ALL, ['inspectStepEnvelope', inspectStepEnvelope]] as const)('%s reads each part of a header a fixed number of times', (_label, scan) => {
   it.each([
     ["\\S\\'\n/*\n#1=\n*/\n", ''],
     ["/*;endsec;data;'/**/", 'x'],
     [';/*', ''],
+    ["',/**/'", ''],
+    ['\');ENDSEC;/**/X(\'', ''],
   ])('%j', (part, end) => {
     const count = (times: number): number => reads(`HEADER;\nX('${part.repeat(times)}${end}`, scan);
     expect(count(48)).toBeLessThan(6 * count(12));

@@ -105,8 +105,9 @@ export const WORKER_LEXING = `
   // Mirrors skipOutsideRecord in step-header-quotes.ts for a string: where the
   // scan goes on from the quote at q, or -1 when it never closes. Advances the
   // line counter over what it passes. headerOver, which the scan sets at the
-  // first declaration, headerTextTo and headerGoOn mirror HeaderScan.
+  // first declaration, headerRead, headerTextTo and headerGoOn mirror HeaderScan.
   var headerOver = false;
+  var headerRead = false;
   var headerTextTo = 0;
   var headerGoOn = 0;
   function skipHeaderQuoteAt(q) {
@@ -115,8 +116,9 @@ export const WORKER_LEXING = `
     return end;
   }
   function headerStringEndAt(q) {
-    if (!headerOver && q < headerTextTo) return q + 1;
     var savedLine = line;
+    if (!headerOver && !headerRead) { headerRead = true; headerOver = headerIsClean(); }
+    if (!headerOver && q < headerTextTo) return q + 1;
     var stray = -1;
     var broken = -1;
     var ending = -1;
@@ -154,6 +156,46 @@ export const WORKER_LEXING = `
     if (ending >= 0) { headerTextTo = stray < 0 ? len : stray; headerGoOn = goOn; }
     return ending;
 
+    // Mirrors readHeader in step-header-quotes.ts: whether it is 'clean'.
+    function headerIsClean() {
+      var whole = len;
+      len = Math.min(len, 1 << 20);
+      var clean = readsClean();
+      len = whole;
+      return clean;
+    }
+    function readsClean() {
+      var depth = 0;
+      var ended = false;
+      var starts = true;
+      for (var p = pastTriviaAt(0); p < len; p = pastTriviaAt(p)) {
+        if (starts) {
+          var a = pastWordAt(p, 'ENDSEC');
+          if (a >= 0 && buf[a = pastTriviaAt(a)] === 0x3B) { ended = true; p = a + 1; continue; }
+          a = ended ? pastWordAt(p, 'DATA') : -1;
+          if (a >= 0 && (buf[a = pastTriviaAt(a)] === 0x3B || buf[a] === 0x28)) return true;
+          starts = ended = false;
+        }
+        var b = buf[p];
+        if (b === 0x27) {
+          for (p++; p < len; p++) {
+            if (buf[p] !== 0x27 || isPageQuoteOperandAt(p)) continue;
+            if (p + 1 < len && buf[p + 1] === 0x27) p++; else break;
+          }
+          if (p >= len) return false;
+          var after = buf[pastTriviaAt(p + 1)];
+          if (depth > 0 ? stringParameterEndAt(p) !== 1 : after !== 0x3B && after !== 0x7B && after !== 0x7D) return false;
+          p++;
+          continue;
+        }
+        if (declarationAt(p) && buf[pastTriviaAt(buf.indexOf(0x3D, p) + 1)] !== 0x3C) return false;
+        if (b === 0x28) depth++;
+        if ((b === 0x29 && --depth < 0) || (b === 0x3B && depth > 0)) return false;
+        starts = b === 0x3B;
+        p++;
+      }
+      return false;
+    }
     function dataFollowsAt(a) {
       a = pastWordAt(pastSpaceAt(a), 'ENDSEC');
       if (a < 0 || buf[a = pastSpaceAt(a)] !== 0x3B) return false;

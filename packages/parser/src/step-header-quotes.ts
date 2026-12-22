@@ -2,12 +2,15 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { countNewlines, isPageQuoteOperand, isSpaceByte, opensComment, skipComment, skipLexical, skipTrivia, type Skip } from './step-lexing.js';
-import { declarationAt, QUOTE_STRAY, stringParameterEnd } from './step-record-boundary.js';
+import {
+  countNewlines, isPageQuoteOperand, isSpaceByte, opensComment, skipComment, skipGap, skipLexical, skipStringLiteral, skipTrivia, type Skip,
+} from './step-lexing.js';
+import { declarationAt, QUOTE_CLOSES, QUOTE_STRAY, stringParameterEnd } from './step-record-boundary.js';
 
 const QUOTE = 0x27; // '\''
 const SEMICOLON = 0x3B; // ';'
 const LPAREN = 0x28; // '('
+const RPAREN = 0x29; // ')'
 const LF = 0x0A;
 const CR = 0x0D;
 
@@ -18,15 +21,61 @@ export interface HeaderSkip extends Skip {
 
 /** What one scan knows about the HEADER it walks. */
 export interface HeaderScan {
-  /** Set by the scan where the header ends, at the first `#id=`. */
+  /** Set where the header ends, at the first `#id=`, or at once for a clean one: every quote is then read by the standard. */
   over: boolean;
+  /** Whether `readHeader` was asked. */
+  read: boolean;
   /** A quote before this offset was read as text of a string, and is text. */
   textTo: number;
   /** Past the comments behind the quote at `textTo`: a string from there goes on here. */
   goOn: number;
 }
 
-export const headerScan = (): HeaderScan => ({ over: false, textTo: 0, goOn: 0 });
+export const headerScan = (): HeaderScan => ({ over: false, read: false, textTo: 0, goOn: 0 });
+
+/** How far `readHeader` reads. No real header is near this long. */
+const HEADER_LIMIT = 1 << 20;
+
+/**
+ * Read the header by the standard alone, up to `ENDSEC;` and `DATA`.
+ *
+ * `damaged` when a string is followed by what may not follow one, or the
+ * parentheses do not balance. Reaching DATA is not enough: two apostrophes
+ * that are not doubled pair up, and the quotes after them read as if nothing
+ * was wrong. `open` when it ends before DATA without either.
+ */
+export function readHeader(buf: Uint8Array): 'clean' | 'damaged' | 'open' {
+  const len = Math.min(buf.length, HEADER_LIMIT);
+  let depth = 0;
+  let ended = false; // behind an ENDSEC;
+  let starts = true; // at the start of a statement
+  for (let p = skipGap(buf, 0, len); p >= 0 && p < len; p = skipGap(buf, p, len)) {
+    if (starts) {
+      let q = pastWord(buf, p, 'ENDSEC');
+      if (q >= 0 && buf[q = skipGap(buf, q, len)] === SEMICOLON) { ended = true; p = q + 1; continue; }
+      q = ended ? pastWord(buf, p, 'DATA') : -1;
+      if (q >= 0 && (buf[q = skipGap(buf, q, len)] === SEMICOLON || buf[q] === LPAREN)) return 'clean';
+      starts = ended = false;
+    }
+    const b = buf[p];
+    if (b === QUOTE) {
+      p = skipStringLiteral(buf, p, len);
+      if (p < 0) return len < buf.length ? 'open' : 'damaged';
+      // Outside parentheses it is the value of an edition 3 anchor: `<a>='x';`, `<a>='x'{b:'y'};`
+      const closes = depth > 0 ? stringParameterEnd(buf, p - 1, len) === QUOTE_CLOSES
+        : [SEMICOLON, 0x7B, 0x7D].includes(buf[skipGap(buf, p, len)]);
+      if (!closes) return 'damaged';
+      continue;
+    }
+    // Not the `#10=<...>;` of a REFERENCE section.
+    if (declarationAt(buf, p, len) && buf[skipGap(buf, buf.indexOf(0x3D, p) + 1, len)] !== 0x3C) return 'open';
+    if (b === LPAREN) depth++;
+    if ((b === RPAREN && --depth < 0) || (b === SEMICOLON && depth > 0)) return 'damaged';
+    starts = b === SEMICOLON;
+    p++;
+  }
+  return 'open';
+}
 
 /**
  * Skip a string or a comment outside a record; the caller has tested
@@ -36,8 +85,8 @@ export const headerScan = (): HeaderScan => ({ over: false, textTo: 0, goOn: 0 }
  * In `FILE_NAME('Bob's.ifc')` the second quote is an apostrophe that is not
  * doubled. Skipping only to it left the scan's idea of "inside a string"
  * inverted for the rest of the file, which dropped records with nothing
- * reported. So a header string closes only as a parameter does (#7541), and
- * any other quote is text of it.
+ * reported. So unless the header is clean (`readHeader`), a string in it
+ * closes only as a parameter does (#7541), and any other quote is text of it.
  *
  * Read on like that, a string can run into DATA. It ends at the line `ENDSEC;`
  * with `DATA` after it, and, once a quote in it proved to be text, also at
@@ -48,12 +97,16 @@ export const headerScan = (): HeaderScan => ({ over: false, textTo: 0, goOn: 0 }
  * - A line that begins with `#id=`, at the first line break behind the last
  *   quote, so that a comment around that line is one.
  *
- * Nothing is dropped, so nothing is reported.
+ * No record is refused, so none is counted; `reportDamagedHeader` warns.
  *
  * `UnboundedStreamScanner` reads a header string the same way (`section.rs`).
  * The scan worker holds a copy as `skipHeaderQuoteAt` (scan-worker-lexing.ts).
  */
 export function skipOutsideRecord(buf: Uint8Array, pos: number, len: number, header: HeaderScan): HeaderSkip {
+  if (!header.over && !header.read && buf[pos] === QUOTE) {
+    header.read = true;
+    header.over = readHeader(buf) === 'clean';
+  }
   if (header.over || buf[pos] !== QUOTE) return skipLexical(buf, pos, len);
   if (pos < header.textTo) return { next: pos + 1, lines: 0, stop: false };
   const to = (next: number): Skip => ({ next, lines: countNewlines(buf, pos, next), stop: false });

@@ -27,7 +27,7 @@ export function inspectStepEnvelope(bytes: Uint8Array): { data: boolean; footer:
   };
   for (let i = 0; i < len;) {
     if (opensLiteralOrComment(bytes, i, len)) {
-      strings.over = data;
+      if (data) strings.over = true;
       const skip = skipOutsideRecord(bytes, i, len, strings);
       if (bytes[i] === 39 && inData) dataContent = true; // a quote is content, even one left unterminated
       if (skip.stop) return { data, footer: false, dataContent };

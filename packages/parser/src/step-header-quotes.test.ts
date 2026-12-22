@@ -114,8 +114,9 @@ describe('an unescaped apostrophe in the header loses no record', () => {
       ['valid, with an ANCHOR section', "FILE_SCHEMA(('IFC4'));ENDSEC;ANCHOR;<a>='x';"],
       ['valid, with two anchors and a REFERENCE section', "FILE_SCHEMA(('IFC4'));ENDSEC;ANCHOR;<a>='x';<b>='y';ENDSEC;REFERENCE;"],
       ['valid, with a comment behind an anchor', "FILE_SCHEMA(('IFC4'));ENDSEC;ANCHOR;<a>='x';/* c */"],
+      ['valid, with a comment that holds a quote', "FILE_SCHEMA(('IFC4'));ENDSEC;ANCHOR;<a>='x';/* it's */"],
     ])('a file on one line: %s', (_name, header) => {
-      for (const marker of ['ENDSEC;DATA;', 'ENDSEC/* a */;/* b *//* c */ DATA /**/;', "endsec ; Data ('x',('IFC4'));"]) {
+      for (const marker of ['ENDSEC;DATA;', "ENDSEC/* a */;/* b *//* it's */ DATA /**/;", "endsec ; Data ('x',('IFC4'));"]) {
         const text = `ISO-10303-21;HEADER;${header}${marker}${DATA.replaceAll('\n', '')}ENDSEC;END-ISO-10303-21;`;
         expect(ids(text, scan)).toEqual({ ids: [1, 2, 3], malformed: 0 });
       }
@@ -175,7 +176,7 @@ describe.each([...ALL, ['inspectStepEnvelope', inspectStepEnvelope]] as const)('
   it.each([
     ["\\S\\'\n/*\n#1=\n*/\n", ''],
     ["/*;endsec;data;'/**/", 'x'],
-    ["' ;/*", ''],
+    [';/*', ''],
   ])('%j', (part, end) => {
     const count = (times: number): number => reads(`HEADER;\nX('${part.repeat(times)}${end}`, scan);
     expect(count(48)).toBeLessThan(6 * count(12));

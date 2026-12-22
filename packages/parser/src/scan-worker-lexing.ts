@@ -165,7 +165,7 @@ export const WORKER_LEXING = `
         while (a < len && isSpaceByteAt(a)) a++;
         if (!opensCommentAt(a)) return a;
         var z = a + 2;
-        while (z < len && buf[z] !== 0x27 && buf[z] !== 0x3B && !(buf[z] === 0x2A && buf[z + 1] === 0x2F)) z++;
+        while (z < len && buf[z] !== 0x3B && !(buf[z] === 0x2A && buf[z + 1] === 0x2F)) z++;
         if (buf[z] !== 0x2A) return a;
         a = z + 2;
       }

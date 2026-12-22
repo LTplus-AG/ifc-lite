@@ -99,7 +99,7 @@ export function skipOutsideRecord(buf: Uint8Array, pos: number, len: number, hea
 
 /**
  * Whether `ENDSEC;DATA` stands at `from`, with white space and comments between
- * its parts. A comment with a quote or a `;` in it is not passed.
+ * its parts. A comment with a `;` in it is not passed.
  */
 function dataFollows(buf: Uint8Array, from: number, len: number): boolean {
   const pastSpace = (p: number): number => {
@@ -107,7 +107,7 @@ function dataFollows(buf: Uint8Array, from: number, len: number): boolean {
       while (p < len && isSpaceByte(buf[p])) p++;
       if (!opensComment(buf, p, len)) return p;
       let q = p + 2;
-      while (q < len && buf[q] !== QUOTE && buf[q] !== SEMICOLON && !(buf[q] === 0x2A && buf[q + 1] === 0x2F)) q++;
+      while (q < len && buf[q] !== SEMICOLON && !(buf[q] === 0x2A && buf[q + 1] === 0x2F)) q++;
       if (buf[q] !== 0x2A) return p;
       p = q + 2;
     }

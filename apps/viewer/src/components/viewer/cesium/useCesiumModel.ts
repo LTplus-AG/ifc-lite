@@ -224,7 +224,9 @@ export function useCesiumModel({
       clearTimeout(deferTimer);
       stopOnViewerRetire();
     };
-  }, [status, bridgeVersion, geometryResult, geometryContentVersion, placementKey, visibilityVersion, ghostVersion]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- coordinateInfo reaches the globe through the bridge: useCesiumBridge rebuilds on it and bumps bridgeVersion, and exporting before that would pair the new coordinates with the old bridge.
+  }, [status, bridgeVersion, geometryResult, geometryContentVersion, placementKey, visibilityVersion, ghostVersion,
+    viewerRef, viewerLifetimeRef, bridgeRef, setCesiumGlbLoaded]);
 
   // ─── Effect 2d: Update model matrix (instant, no reload) ────────────────
   // When terrain placement or georef changes, just update the
@@ -247,7 +249,7 @@ export function useCesiumModel({
     // Depend on bridgeVersion so the matrix is rebuilt with the *new* bridge
     // after async createCesiumBridge replaces it. Placement is baked into
     // bridge.modelOrigin.height by Effect 2.
-  }, [mapConversion, projectedCRS, coordinateInfo, lengthUnitScale, bridgeVersion]);
+  }, [mapConversion, projectedCRS, coordinateInfo, lengthUnitScale, bridgeVersion, bridgeRef, viewerRef, viewerLifetimeRef]);
 
   const invalidate = useCallback(() => {
     cesiumModelRef.current = null;

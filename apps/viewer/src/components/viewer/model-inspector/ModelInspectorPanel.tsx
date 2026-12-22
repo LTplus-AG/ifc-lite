@@ -108,19 +108,19 @@ function ModelInspectorBody({ onClose, forceDefaults = false }: { onClose?: () =
       {!hasModel || !target.inSession || !mode ? (
         <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
           {!hasModel ? (
-            <p className="max-w-[16rem] text-xs text-muted-foreground">{t('modelInspector.empty.noModel')}</p>
+            <p className="max-w-64 text-xs text-muted-foreground">{t('modelInspector.empty.noModel')}</p>
           ) : !target.inSession ? (
             <>
-              <p className="max-w-[16rem] text-xs text-muted-foreground">{t('modelInspector.empty.noSession')}</p>
+              <p className="max-w-64 text-xs text-muted-foreground">{t('modelInspector.empty.noSession')}</p>
               <Button size="sm" variant="outline" disabled={!canEdit} onClick={() => enter()}>
                 <EditElement aria-hidden className="h-3.5 w-3.5" />
                 {t('common.model')}
               </Button>
             </>
           ) : kindlessCommand ? (
-            <p data-model-inspector-command className="max-w-[16rem] text-xs text-muted-foreground">{t('modelInspector.empty.command')}</p>
+            <p data-model-inspector-command className="max-w-64 text-xs text-muted-foreground">{t('modelInspector.empty.command')}</p>
           ) : (
-            <p data-model-inspector-idle className="max-w-[16rem] text-xs text-muted-foreground">{t('modelInspector.empty.idle')}</p>
+            <p data-model-inspector-idle className="max-w-64 text-xs text-muted-foreground">{t('modelInspector.empty.idle')}</p>
           )}
         </div>
       ) : (

@@ -118,6 +118,20 @@ it('leaving the tool drops the in-progress dimension and its preview', () => {
   assert.equal(useViewerStore.getState().dimensions2D.length, 0);
 });
 
+it('a cancelled snapped point leaves no element reference on the next dimension', async () => {
+  useViewerStore.setState({ ...(await wallModel()), drawing2D: drawing(), annotation2DActiveTool: 'dimension' });
+  const canvas = render(<Harness />).firstElementChild!;
+  mouseDown(canvas, { clientX: 4, clientY: 3 }); // snaps to the wall corner
+  act(() => useViewerStore.getState().cancelDimension2D());
+  // Three clicks well clear of the wall: nothing to refer to.
+  mouseDown(canvas, { clientX: 100, clientY: 600 });
+  mouseDown(canvas, { clientX: 300, clientY: 600 });
+  mouseDown(canvas, { clientX: 200, clientY: 700 });
+  const [dim] = useViewerStore.getState().dimensions2D;
+  assert.ok(dim, 'a dimension was placed');
+  assert.equal(dim.refs, undefined);
+});
+
 it('with Select, a dimension is selected, dragged and deleted like other markup', () => {
   useViewerStore.setState({ drawing2D: drawing(), annotation2DActiveTool: 'none',
     dimensions2D: [{ id: 'd1', a: { x: 0, y: 0 }, b: { x: 4, y: 0 }, offset: -1, orientation: 'aligned', plane: PLANE }] });

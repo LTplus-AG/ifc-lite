@@ -53,7 +53,8 @@
 use super::output_cap::SymbolicAccumulator;
 use super::output_cap_types::SymbolicTruncationReason;
 use super::primitives::{
-    SymbolicData, SymbolicFillArea, SymbolicGridAxis, SymbolicPolyline, SymbolicText,
+    SymbolicCircle, SymbolicData, SymbolicFillArea, SymbolicGridAxis, SymbolicPolyline,
+    SymbolicText,
 };
 
 /// Test-only constructors and the refusal counter, kept HERE rather than in
@@ -223,14 +224,19 @@ fn a_file_that_fits_is_not_marked_truncated() {
     // that marks EVERY extraction truncated, which would make the diagnostic
     // worthless in the direction that matters -- a consumer would show
     // "results incomplete" on every drawing and learn to ignore it.
-    let mut out = SymbolicAccumulator::with_limit(500);
-    super::extract_symbolic_data_into(&hostile_dag(0).into_bytes(), &mut out);
+    //
+    // The drawing holds exactly as many primitives as the cap allows: reaching
+    // the cap is not exceeding it.
+    const LIMIT: usize = 500;
+    let mut out = SymbolicAccumulator::with_limit(LIMIT);
+    super::extract_symbolic_data_into(&flat_multi_item_dag(1, LIMIT).into_bytes(), &mut out);
     let out = out.into_data().expect("symbolic extraction must complete");
+    assert_eq!(out.polylines.len(), LIMIT, "nothing may be dropped");
     assert!(
         out.truncated.is_none(),
-        "an extraction that never reached the cap must not report truncation"
+        "an extraction that dropped nothing must not report truncation: {:?}",
+        out.truncated
     );
-    assert!(out.truncated.is_none());
 }
 
 #[test]
@@ -883,37 +889,72 @@ fn the_wire_spellings_match_serde() {
 // `parse_axis2_placement_2d` and `resolve_mapping_target`
 // deliberately do not refuse a non-finite ambient placement, so every
 // CONSUMER of a resolved placement must guard itself. Only `push_circle` did.
-// The four tests below call `push_grid_axis`/`push_polyline`/`push_text`/
-// `push_fill` DIRECTLY, with no caller in between, to prove the refusal lives
-// at the accumulator's own chokepoint and not merely in whichever caller
-// happened to check first. Each was run against the pre-fix accumulator (the
-// `valid` check reverted to `true`) and confirmed to fail before the fix
-// landed -- see the PR comment for the mutation diff and its RED output.
+// The five tests below call every `push_*` DIRECTLY, with no caller in
+// between, to prove the refusal lives at the accumulator's own chokepoint and
+// not merely in whichever caller happened to check first. Each one places the
+// non-finite value in every coordinate its `push_*` checks, or in one of a
+// list, so a check that skips a coordinate fails.
 // ────────────────────────────────────────────────────────────────────────────
 
 #[test]
 fn push_grid_axis_refuses_a_non_finite_endpoint_directly_at_the_push() {
-    let mut acc = SymbolicAccumulator::with_limits(500, 1_000_000);
-    acc.push_grid_axis(SymbolicGridAxis {
+    let axis = |endpoints| SymbolicGridAxis {
         express_id: 1,
         grid_express_id: 1,
         tag: "A".to_string(),
-        endpoints: [0.0, 0.0, f32::NAN, 1.0],
+        endpoints,
         world_y: f32::NAN,
-    });
-    acc.push_grid_axis(SymbolicGridAxis {
-        express_id: 2,
-        grid_express_id: 1,
-        tag: "B".to_string(),
-        endpoints: [0.0, 0.0, 1.0, 1.0],
-        world_y: f32::NAN,
-    });
+    };
+    let finite = [0.0, 0.0, 1.0, 1.0];
+    let mut acc = SymbolicAccumulator::with_limits(500, 1_000_000);
+    for bad in 0..finite.len() {
+        let mut endpoints = finite;
+        endpoints[bad] = f32::NAN;
+        acc.push_grid_axis(axis(endpoints));
+    }
+    acc.push_grid_axis(axis(finite));
     let out = acc.into_data().expect("symbolic extraction must complete");
+    let kept: Vec<_> = out.grid_axes.iter().map(|a| a.endpoints).collect();
     assert_eq!(
-        out.grid_axes.len(),
-        1,
+        kept,
+        [finite],
         "a non-finite endpoint must be refused at push_grid_axis while a \
          finite one beside it is kept"
+    );
+}
+
+#[test]
+fn push_circle_refuses_a_non_finite_centre_or_radius_directly_at_the_push() {
+    let circle = |[x, y, radius]: [f32; 3]| {
+        SymbolicCircle::full(
+            1,
+            "IfcCircle".to_string(),
+            x,
+            y,
+            radius,
+            f32::NAN,
+            "Plan".to_string(),
+        )
+    };
+    let finite = [0.0, 0.0, 1.0];
+    let mut acc = SymbolicAccumulator::with_limits(500, 1_000_000);
+    for bad in 0..finite.len() {
+        let mut values = finite;
+        values[bad] = f32::INFINITY;
+        acc.push_circle(circle(values));
+    }
+    acc.push_circle(circle(finite));
+    let out = acc.into_data().expect("symbolic extraction must complete");
+    let kept: Vec<_> = out
+        .circles
+        .iter()
+        .map(|c| [c.center_x, c.center_y, c.radius])
+        .collect();
+    assert_eq!(
+        kept,
+        [finite],
+        "a non-finite centre or radius must be refused at push_circle while a \
+         finite circle beside it is kept"
     );
 }
 
@@ -947,12 +988,11 @@ fn push_polyline_refuses_a_non_finite_point_directly_at_the_push() {
 
 #[test]
 fn push_text_refuses_a_non_finite_anchor_directly_at_the_push() {
-    let mut acc = SymbolicAccumulator::with_limits(500, 1_000_000);
-    acc.push_text(SymbolicText {
+    let text = |x, y| SymbolicText {
         express_id: 1,
         ifc_type: "IfcTextLiteral".to_string(),
-        x: f32::NAN,
-        y: 0.0,
+        x,
+        y,
         dir_x: 1.0,
         dir_y: 0.0,
         height: 1.0,
@@ -962,26 +1002,16 @@ fn push_text_refuses_a_non_finite_anchor_directly_at_the_push() {
         color: [0.0, 0.0, 0.0, 1.0],
         target_px: 0.0,
         representation: "Plan".to_string(),
-    });
-    acc.push_text(SymbolicText {
-        express_id: 2,
-        ifc_type: "IfcTextLiteral".to_string(),
-        x: 0.0,
-        y: 0.0,
-        dir_x: 1.0,
-        dir_y: 0.0,
-        height: 1.0,
-        content: "b".to_string(),
-        alignment: String::new(),
-        world_y: f32::NAN,
-        color: [0.0, 0.0, 0.0, 1.0],
-        target_px: 0.0,
-        representation: "Plan".to_string(),
-    });
+    };
+    let mut acc = SymbolicAccumulator::with_limits(500, 1_000_000);
+    acc.push_text(text(f32::NAN, 0.0));
+    acc.push_text(text(0.0, f32::NAN));
+    acc.push_text(text(2.0, 3.0));
     let out = acc.into_data().expect("symbolic extraction must complete");
+    let kept: Vec<_> = out.texts.iter().map(|t| (t.x, t.y)).collect();
     assert_eq!(
-        out.texts.len(),
-        1,
+        kept,
+        [(2.0, 3.0)],
         "a non-finite x/y anchor must be refused at push_text while a finite \
          text beside it is kept"
     );

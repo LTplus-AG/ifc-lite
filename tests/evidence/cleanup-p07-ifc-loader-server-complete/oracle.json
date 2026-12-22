@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "loadFile's server-load completion, split out of useIfcLoader.ts (#13379), must finalize the served model so it is registered and its late properties publish",
+  "key": "apps/viewer/src/hooks/ingest/serverLoadComplete.ts",
+  "mutation": "tests/evidence/cleanup-p07-ifc-loader-server-complete/skip-server-finalize.oracle.patch",
+  "test": "apps/viewer/src/hooks/useIfcLoader.modelProperties.test.tsx"
+}

@@ -101,9 +101,9 @@ pub(super) fn has_zero_mantissa(token: &[u8]) -> bool {
 }
 
 /// Result of resolving and normalising a member record for [`content_key_normalized`].
-pub(super) enum MemberLookup<'m> { Missing, Unverified, Found(Cow<'m, [u8]>) }
+pub(in crate::merged) enum MemberLookup<'m> { Missing, Unverified, Found(Cow<'m, [u8]>) }
 
-pub(super) type NormalizedMembers<'m> = &'m dyn Fn(u32) -> MemberLookup<'m>;
+pub(in crate::merged) type NormalizedMembers<'m> = &'m dyn Fn(u32) -> MemberLookup<'m>;
 
 /// Which references a record keys by content: none, leaf property/quantity (expands
 /// explicit unit/enumeration refs and keeps `$` distinct from `#`), derived unit
@@ -164,7 +164,7 @@ fn keys(keyed: Keyed, depth: i32, attribute: usize) -> bool {
 
 /// Key a STEP record and its members in the merge's primary unit and target schema (#12720).
 /// An unverified or over-budget record has no key.
-pub(super) fn content_key_normalized(record: &[u8], members: NormalizedMembers<'_>) -> Option<String> {
+pub(in crate::merged) fn content_key_normalized(record: &[u8], members: NormalizedMembers<'_>) -> Option<String> {
     let parsed = StepRecord::parse(record);
     let keyword = parsed.as_ref().and_then(|r| r.keyword());
     let keyed = keyword.map_or(Keyed::None, keyed_kind);

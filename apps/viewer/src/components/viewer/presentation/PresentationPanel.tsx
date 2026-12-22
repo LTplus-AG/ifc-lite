@@ -284,7 +284,7 @@ export function PresentationPanel() {
         >
           <div className="flex h-full items-stretch gap-2 pr-1">
             {basketViews.length === 0 && (
-              <div className="h-full min-w-[340px] rounded-md border border-dashed text-xs text-muted-foreground px-3 py-2 flex items-center">
+              <div className="h-full min-w-85 rounded-md border border-dashed text-xs text-muted-foreground px-3 py-2 flex items-center">
                 {t('presentationPanel.emptyStripHint')}
               </div>
             )}

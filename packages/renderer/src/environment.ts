@@ -236,7 +236,7 @@ export function resolveEnvironment(env?: LightingEnvironment): ResolvedEnvironme
 }
 
 /** Byte size of the packed environment UBO (must match the WGSL struct). */
-export const ENVIRONMENT_UNIFORM_SIZE = 224;
+export const ENVIRONMENT_UNIFORM_SIZE = 240;
 
 /** `probe` if it holds exactly the expected count of float32-representable numbers, else null. */
 function validDiffuseIrradiance(probe: RasterDiffuseIrradiance | null | undefined): RasterDiffuseIrradiance | null {
@@ -247,6 +247,8 @@ function validDiffuseIrradiance(probe: RasterDiffuseIrradiance | null | undefine
   }
   return probe;
 }
+/** Subtle exponential horizon fog density (1/m) when procedural sky is active. */
+const SKY_HORIZON_FOG_DENSITY = 0.00065;
 
 /**
  * Pack the resolved environment into the `Environment` WGSL struct layout:
@@ -257,6 +259,7 @@ function validDiffuseIrradiance(probe: RasterDiffuseIrradiance | null | undefine
  *   groundColor: vec3  + fillIntensity: f32     → floats 12..15
  *   rimIntensity: f32  + sunSoftness: f32 + probe enable + pad → floats 16..19
  *   diffuse probe: 9 padded RGB coefficients    → floats 20..55
+ *   fogColor: vec3     + fogDensity: f32        → floats 56..59
  */
 export function packEnvironmentUniforms(
   env: ResolvedEnvironment,
@@ -291,5 +294,9 @@ export function packEnvironmentUniforms(
     buf[offset + 2] = probe ? probe[i * 3 + 2] : 0;
     buf[offset + 3] = 0;
   }
+  buf[56] = env.sky.horizon[0];
+  buf[57] = env.sky.horizon[1];
+  buf[58] = env.sky.horizon[2];
+  buf[59] = env.skyEnabled ? SKY_HORIZON_FOG_DENSITY : 0;
   return buf;
 }

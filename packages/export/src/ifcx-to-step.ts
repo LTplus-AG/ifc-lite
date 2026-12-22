@@ -10,7 +10,7 @@
  * deletions back onto the preserved STEP records).
  */
 
-import { escapeStepString } from '@ifc-lite/data';
+import { escapeStepString, validateStepTargetSchema, type StepTargetIdentifier } from '@ifc-lite/data';
 import { composeIfcx, IFCLITE_ATTR, type IfcxFile, type IfcxNode } from '@ifc-lite/ifcx';
 import { getIfcRootTypes } from './subset-roots.js';
 import { readStepSlots, replaceStepArgument } from './step-argument-parser.js';
@@ -39,7 +39,9 @@ export type StepTargetSchema = 'IFC2X3' | 'IFC4' | 'IFC4X3';
 
 export interface IfcxToStepOptions {
   /** Desired target STEP schema; defaults to the preserved STEP schema when STEP-backed. */
-  schema?: StepTargetSchema;
+  schema?: StepTargetIdentifier<StepTargetSchema>;
+  /** IFC4 revision for native documents only. Cannot be combined with schema. STEP-backed input retains its authored header. */
+  nativeSchema?: StepTargetIdentifier<'IFC4'>;
   /** Override FILE_NAME timestamp when IFCX edits are reconciled onto STEP records. */
   timeStamp?: string;
   /** Reconcile native IFCX Name/Description edits and deletions onto STEP records (default: true). */
@@ -145,6 +147,17 @@ export function exportIfcxToStep(
   input: Uint8Array | string | IfcxFile,
   options: IfcxToStepOptions = {},
 ): IfcxToStepResult {
+  const requestedTarget = validateStepTargetSchema(options.schema);
+  if (requestedTarget?.family === 'IFC5') {
+    throw new Error('unsupported target schema "IFC5": exportIfcxToStep targets STEP schemas IFC2X3, IFC4, or IFC4X3 (or IFC4X3_ADD2)');
+  }
+  const nativeFallback = validateStepTargetSchema(options.nativeSchema);
+  if (nativeFallback && nativeFallback.family !== 'IFC4') {
+    throw new Error('unsupported target schema for nativeSchema: expected IFC4 or an IFC4 revision');
+  }
+  if (requestedTarget && nativeFallback) {
+    throw new Error('Cannot specify both schema and nativeSchema. Choose one target option.');
+  }
   const file = parseIfcxInput(input);
 
   // Resolve latest STEP header, instance records, record chunks, deletions, and null masks per path.
@@ -221,18 +234,19 @@ export function exportIfcxToStep(
     if (headerByPath.size || instanceByPath.size || chunkRecordsByPath.size) {
       throw new Error(`IFCX document carries STEP provenance records without an active ${IFCX_STEP_HEADER}.`);
     }
-    if (options.schema && options.schema !== 'IFC4') {
+    const nativeTarget = requestedTarget ?? nativeFallback;
+    if (nativeTarget && nativeTarget.family !== 'IFC4') {
       throw new Error(
-        `Native IFCX converts to IFC4 directly; omit schema to emit IFC4 first before converting to ${options.schema}.`,
+        `Native IFCX converts to IFC4 directly; omit schema to emit IFC4 first before converting to ${nativeTarget.normalized}.`,
       );
     }
-    return exportNativeIfcxToStep(file, { timeStamp: options.timeStamp });
+    return exportNativeIfcxToStep(file, { timeStamp: options.timeStamp, schemaToken: nativeTarget?.token });
   }
 
   const preservedSchema = readPreservedStepSchema(header.schemaVersion, header.statements);
-  if (options.schema && options.schema !== preservedSchema) {
+  if (requestedTarget && requestedTarget.family !== preservedSchema) {
     throw new Error(
-      `IFCX carries ${preservedSchema} STEP provenance; reconstruct ${preservedSchema} first before converting to ${options.schema}.`,
+      `IFCX carries ${preservedSchema} STEP provenance; reconstruct ${preservedSchema} first before converting to ${requestedTarget.normalized}.`,
     );
   }
 

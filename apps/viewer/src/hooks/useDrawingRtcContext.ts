@@ -30,5 +30,6 @@ export function useDrawingRtcContext(store: object | null): DrawingRtcState {
     if (!store) return { context: null, key: null };
     const context = roomDrawingRtcContext(store);
     return { context, key: roomDrawingContextKey(store, context) };
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- overlayRtcContextFor reads these from the live store; any of them can settle a pending frame
   }, [store, loading, geometryResult, models]);
 }

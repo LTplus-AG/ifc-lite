@@ -34,6 +34,7 @@ import {
 } from '@ifc-lite/extensions';
 import { useViewerStore } from '@/store';
 import { downloadFile } from '@/lib/export/download';
+import { Textarea } from '@/components/ui/textarea';
 import { Button } from '@/components/ui/button';
 import { useExtensionHost } from '@/sdk/ExtensionHostProvider';
 import { toast } from '@/components/ui/toast';
@@ -307,8 +308,8 @@ export function PrivacyPanel() {
                     )],
                   ])}
                 </div>
-                <textarea
-                  className="w-full min-h-[160px] rounded border bg-background p-2 font-mono text-2xs leading-relaxed"
+                <Textarea
+                  className="block min-h-40 rounded border-border bg-background p-2 font-mono text-2xs leading-relaxed"
                   value={overlayDraft}
                   onChange={(e) => {
                     setOverlayDraft(e.target.value);

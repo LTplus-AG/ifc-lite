@@ -17,6 +17,7 @@
 
 import { useSyncExternalStore, type ReactNode } from 'react';
 import { RefreshCw } from 'lucide-react';
+import { PlainButton } from '@/components/ui/plain-button';
 import { useTranslation } from '@/i18n';
 import { reloadKeepingOpenModels } from '@/lib/reload-resume';
 import { getDeploymentNotice, subscribeStaleDeployment } from '@/lib/stale-deployment';
@@ -28,19 +29,18 @@ export function StaleDeploymentNotice(): ReactNode {
   return (
     <div
       role="alert"
-      className="fixed left-1/2 top-4 z-[9999] flex max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-3 rounded-md border border-border bg-popover px-3 py-2 text-xs text-popover-foreground shadow-lg"
+      className="fixed left-1/2 top-4 z-9999 flex max-w-screen -translate-x-1/2 items-center gap-3 rounded-md border border-border bg-popover px-3 py-2 text-xs text-popover-foreground shadow-lg"
     >
       <span>{t(notice === 'offline' ? 'viewerShell.staleDeployment.offline'
         : notice === 'reconnected' ? 'viewerShell.staleDeployment.reconnected'
           : 'viewerShell.staleDeployment.notice')}</span>
-      {notice !== 'offline' && <button
-        type="button"
+      {notice !== 'offline' && <PlainButton
         onClick={() => reloadKeepingOpenModels('user')}
         className="inline-flex shrink-0 items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs transition-colors hover:bg-accent"
       >
         <RefreshCw className="h-3 w-3" aria-hidden />
         {t('viewerShell.chunkError.reload')}
-      </button>}
+      </PlainButton>}
     </div>
   );
 }

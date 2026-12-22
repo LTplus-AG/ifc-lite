@@ -29,8 +29,7 @@ fn marks(segment: &Segment) -> Vec<[f64; 2]> {
     match *segment {
         Segment::Line { a, b } => vec![a, b],
         Segment::Arc { center, radius, x, nz, start, sweep } => [0., 0.25, 0.5, 0.75, 1.].iter()
-            .map(|f| { let (sin, cos) = (start + f * sweep).sin_cos();
-                [center[0] + radius * (x[0] * cos - nz * x[1] * sin), center[1] + radius * (x[1] * cos + nz * x[0] * sin)] })
+            .map(|f| Segment::arc_point(center, radius, x, nz, start + f * sweep))
             .collect(),
     }
 }

@@ -261,7 +261,8 @@ export class HttpClient {
       try {
         this.requestCount++;
         options.onSend?.();
-        const res = await this.fetchImpl(url, { headers, signal: attemptCtl.signal });
+        const { fetchImpl } = this; // Called without a receiver: a browser's own `fetch` refuses any other `this`.
+        const res = await fetchImpl(url, { headers, signal: attemptCtl.signal });
         if (res.ok) {
           const out: CachedResponse = {
             status: res.status,

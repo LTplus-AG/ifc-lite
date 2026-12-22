@@ -9,8 +9,9 @@ import { strictRef } from './attribute-helpers.js';
 import {
   effectiveMetadataRecord, entityTypeMutation, hasDefinitionTargetEdit,
   matchesSourceIndexScope, sourceIndexScope, viewNewEntity,
-  type MetadataReadView, type SourceIndexScope,
+  SOURCE_ONLY_VIEW, type MetadataReadView, type SourceIndexScope,
 } from './effective-metadata-record.js';
+import { namesMember, relationMembers } from './relation-members.js';
 import { readSourcePropertyDefinitionValue } from './property-definition-refs.js';
 import { selectionRelationshipEditIds } from './selection-relationship-edits.js';
 import { legacyMissingRelationships } from './selection-relationship-ids.js';
@@ -77,13 +78,7 @@ function unindexedRowMembers(store: IfcDataStore, relId: number): ReadonlySet<nu
     cache.members.set(relId, null);
     return null;
   }
-  const members = new Set<number>();
-  if (Array.isArray(entity.attributes[4])) {
-    for (const member of entity.attributes[4]) {
-      const id = strictRef(member);
-      if (id !== null) members.add(id);
-    }
-  }
+  const members = new Set((relationMembers(SOURCE_ONLY_VIEW, relId, entity) ?? []).filter(id => id !== null));
   cache.members.set(relId, members);
   return members;
 }
@@ -185,8 +180,7 @@ function relationHasDanglingTarget(store: IfcDataStore, relId: number, ownerId: 
   const record = effectiveMetadataRecord(store, relId, view);
   return !!record
     && record.type.toUpperCase() === 'IFCRELDEFINESBYPROPERTIES'
-    && Array.isArray(record.attributes[4])
-    && record.attributes[4].some(member => strictRef(member) === ownerId)
+    && namesMember(view, relId, record, ownerId)
     && effectiveRelationHasInvalidTarget(store, relId, record.attributes[5], view, retypes);
 }
 
@@ -214,10 +208,9 @@ function editedDanglingOwners(store: IfcDataStore, view: MetadataReadView): Read
   for (const relId of candidates) {
     if (view.isDeleted(relId)) continue;
     const record = effectiveMetadataRecord(store, relId, view);
-    if (!record || record.type.toUpperCase() !== 'IFCRELDEFINESBYPROPERTIES' || !Array.isArray(record.attributes[4])) continue;
+    if (!record || record.type.toUpperCase() !== 'IFCRELDEFINESBYPROPERTIES') continue;
     if (!effectiveRelationHasInvalidTarget(store, relId, record.attributes[5], view, retypes)) continue;
-    for (const member of record.attributes[4]) {
-      const ownerId = strictRef(member);
+    for (const ownerId of relationMembers(view, relId, record) ?? []) {
       if (ownerId !== null) owners.add(ownerId);
     }
   }

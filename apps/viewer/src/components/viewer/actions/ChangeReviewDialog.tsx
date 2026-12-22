@@ -53,7 +53,7 @@ export function ConversionSummary({ conversion }: { conversion: ChangeConversion
 export function ChangeReviewDialog({ conversion, origin, onClose }: { conversion: ChangeConversion | null; origin: string; onClose: () => void }) {
   const { t } = useTranslation();
   return <Dialog open={conversion !== null} onOpenChange={(open) => { if (!open) onClose(); }}>
-    <DialogContent className="sm:max-w-2xl max-h-[85vh] flex flex-col gap-3">
+    <DialogContent className="sm:max-w-2xl max-h-17/20 flex flex-col gap-3">
       <DialogHeader>
         <DialogTitle>{t('tableChanges.dialogTitle')}</DialogTitle>
         <DialogDescription>{t('tableChanges.dialogDescription')}</DialogDescription>

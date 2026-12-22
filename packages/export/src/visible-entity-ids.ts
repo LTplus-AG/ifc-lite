@@ -5,38 +5,16 @@
 /**
  * Visibility classification for a visible-only STEP export: which entities
  * seed the reference closure (`roots`) and which hidden products it must not
- * walk into (`hiddenProductIds`), with hidden status carried from a building
- * element to its openings. The closure walk itself is
+ * walk into (`hiddenProductIds`). `./host-feature-visibility.ts` carries that
+ * status from a building element to its openings. The closure walk itself is
  * `collectReferencedEntityIds` in `./reference-collector.ts`, which
  * re-exports this module's entry point.
  */
 
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { EffectiveEntityIndex } from './effective-index.js';
-import { INFRASTRUCTURE_TYPES, getProductTypes } from './entity-type-sets.js';
-import { extractRefsFromBytes } from './reference-byte-scan.js';
-import { stepArgumentListOpenInBytes } from './step-record-frame.js';
-
-/**
- * Spatial structure entity types — always included as roots.
- * Covers IFC4 and IFC4X3 (bridges, roads, railways, marine facilities).
- * Derived from all subtypes of IfcSpatialElement in the IFC schema,
- * excluding IfcSpace (which users can toggle visibility on).
- */
-const SPATIAL_STRUCTURE_TYPES = new Set([
-  'IFCPROJECT',
-  // IFC4 spatial structure
-  'IFCSITE', 'IFCBUILDING', 'IFCBUILDINGSTOREY',
-  // IFC4X3 spatial structure (subtypes of IfcFacility / IfcSpatialElement)
-  'IFCBRIDGE', 'IFCBRIDGEPART',
-  'IFCFACILITY', 'IFCFACILITYPART', 'IFCFACILITYPARTCOMMON',
-  'IFCMARINEFACILITY', 'IFCMARINEPART',
-  'IFCRAILWAY', 'IFCRAILWAYPART',
-  'IFCROAD', 'IFCROADPART',
-  // Abstract spatial types (rarely instantiated but handle gracefully)
-  'IFCSPATIALELEMENT', 'IFCSPATIALSTRUCTUREELEMENT', 'IFCSPATIALZONE',
-  'IFCEXTERNALSPATIALELEMENT', 'IFCEXTERNALSPATIALSTRUCTUREELEMENT',
-]);
+import { getProductTypes, isUnconditionalRootType } from './entity-type-sets.js';
+import { propagateOpeningVisibility } from './host-feature-visibility.js';
 
 // ---------------------------------------------------------------------------
 // Visibility classification
@@ -79,22 +57,11 @@ export function getVisibleEntityIds(
       ? index.effectiveType(expressId, entityRef.type)
       : entityRef.type.toUpperCase();
 
-    // Always include infrastructure entities (units, contexts, owner history)
-    if (INFRASTRUCTURE_TYPES.has(typeUpper)) {
-      roots.add(expressId);
-      continue;
-    }
-
-    // Always include spatial structure (project, site, building, storey, facility)
-    if (SPATIAL_STRUCTURE_TYPES.has(typeUpper)) {
-      roots.add(expressId);
-      continue;
-    }
-
-    // Always include relationship entities as roots.
-    // Relationships reference products (not vice versa), so they must be roots
-    // for properties, materials, and type definitions to be reachable.
-    if (typeUpper.startsWith('IFCREL')) {
+    // Always include infrastructure (units, contexts, owner history), spatial
+    // structure (project, site, building, storey, facility), and relationships
+    // (relationships reference products, not vice versa, so they must be roots
+    // for properties, materials, and type definitions to be reachable).
+    if (isUnconditionalRootType(typeUpper)) {
       roots.add(expressId);
       continue;
     }
@@ -132,95 +99,12 @@ export function getVisibleEntityIds(
     // exclusively-referenced geometry is excluded.
   }
 
-  // Propagate hidden status to openings whose parent element is hidden.
-  // IfcRelVoidsElement(_, _, _, _, #RelatingElement, #RelatedOpening) — if
-  // the relating element is hidden, the opening must be excluded too.
-  propagateOpeningExclusions(dataStore, roots, hiddenProductIds, index);
+  // Propagate visibility between host elements and their hosted features
+  // (openings via IfcRelVoidsElement, projections via IfcRelProjectsElement):
+  // under isolation, a visible host carries its non-hidden features; when a
+  // host is hidden, its hosted features are excluded unless another visible
+  // host supports them.
+  propagateOpeningVisibility(dataStore, roots, hiddenProductIds, hiddenIds, isolatedIds, index);
 
   return { roots, hiddenProductIds };
-}
-
-/**
- * Propagate hidden status from building elements to their openings.
- *
- * Uses byte-level scanning on IfcRelVoidsElement entities (via byType index)
- * to extract the last two #ID refs (RelatingBuildingElement, RelatedOpening).
- *
- * An overlay-created relation cannot use that last-two-of-the-bytes trick
- * (there are no bytes), nor can it safely use the last two of `refsOf` --
- * `refsOf` is a UNION of the creation payload and every queued mutation ref
- * (see its own doc), so once the relation is edited after creation a
- * mutation ref lands after BOTH creation-payload refs, and "last two" no
- * longer lines up with (RelatingBuildingElement, RelatedOpeningElement)
- * (#2347). For those, resolve each end BY ATTRIBUTE NAME via
- * `effectiveAttributeRef`, which reads the current override for that named
- * slot instead of a positional guess out of the union.
- */
-function propagateOpeningExclusions(
-  dataStore: IfcDataStore,
-  roots: Set<number>,
-  hiddenProductIds: Set<number>,
-  index?: EffectiveEntityIndex,
-): void {
-  const source = dataStore.source;
-  // Deliberately NOT an early return on an empty source. The overlay-authored
-  // branch below reads no bytes at all -- it serves refs straight from the
-  // creation payload -- so bailing here would drop opening-exclusion
-  // propagation for relations that exist only in an overlay. The guard this
-  // replaced (`if (!source) return`) never fired in practice, because even a
-  // zero-length Uint8Array is truthy; keeping the byte check scoped to the byte
-  // scan is what preserves that behaviour. See #2339.
-  // @raw-entity-enumeration-ok Step export supplies effective relationship buckets; MergeExporter reparses edits before this fallback
-  const relVoidsIds = (index?.byType ?? dataStore.entityIndex.byType).get('IFCRELVOIDSELEMENT') ?? [];
-  if (relVoidsIds.length === 0) return;
-  const refs: number[] = [];
-
-  for (const relId of relVoidsIds) {
-    // @raw-entity-enumeration-ok selected ids come from the effective bucket or a baked merge input above
-    const entityRef = index ? index.get(relId) : dataStore.entityIndex.byId.get(relId);
-    if (!entityRef) continue;
-
-    let relatingElementId: number | undefined;
-    let relatedOpeningId: number | undefined;
-
-    const authored = index?.refsOf(relId);
-    if (authored && index && typeof index.effectiveAttributeRef === 'function') {
-      relatingElementId = index.effectiveAttributeRef(relId, 'RelatingBuildingElement');
-      relatedOpeningId = index.effectiveAttributeRef(relId, 'RelatedOpeningElement');
-    } else if (authored) {
-      // Fallback for an index that only answers `refsOf` (e.g. a
-      // create-only test double). Exact as long as the relation was never
-      // edited after creation -- the same last-two rule the byte scan uses.
-      refs.length = 0;
-      refs.push(...authored);
-      if (refs.length >= 2) {
-        relatingElementId = refs[refs.length - 2];
-        relatedOpeningId = refs[refs.length - 1];
-      }
-    } else {
-      // Only the byte scan needs bytes.
-      if (source.byteLength === 0) continue;
-      // Hand the byte scan an already-narrowed record, as the closure walk
-      // does. `slice` is a `subarray` on a contiguous source, so this is the
-      // same zero-copy read, and the scan below indexes the span from 0.
-      const span = source.slice(entityRef.byteOffset, entityRef.byteOffset + entityRef.byteLength);
-      // Skip the leading #ID=TYPE( (a head comment may hold a `(`, #13707).
-      const parenPos = stepArgumentListOpenInBytes(span);
-      if (parenPos === -1) continue;
-      refs.length = 0;
-      extractRefsFromBytes(span, parenPos, span.length - parenPos, refs);
-      if (refs.length >= 2) {
-        relatingElementId = refs[refs.length - 2];
-        relatedOpeningId = refs[refs.length - 1];
-      }
-    }
-
-    if (relatingElementId === undefined || relatedOpeningId === undefined) continue;
-
-    if (hiddenProductIds.has(relatingElementId)) {
-      hiddenProductIds.add(relatedOpeningId);
-      roots.delete(relId);
-      roots.delete(relatedOpeningId);
-    }
-  }
 }

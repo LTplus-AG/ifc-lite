@@ -1,6 +1,6 @@
 {
   "format": 2,
-  "manifestSha256": "22398b8c298dc8a0c3f1734ef400f6e0c4303bc43f26f2a125e998470bb871e3",
+  "manifestSha256": "8840f5bc5b903694dd9009e59165d66a0d728c54f7bfbb0f847926b8ab8acb79",
   "inputs": {
     "cargoClosures": {
       "ifc-lite-wasm": [
@@ -18,9 +18,9 @@
         },
         {
           "name": "aho-corasick",
-          "version": "1.1.4",
+          "version": "1.1.5",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "ddd31a130427c27518df266943a5308ed92d4b226cc639f5a8f1002816174301"
+          "checksum": "c982642fa9e8606056828ee9a8505737230110bb1099153c79efe865c59d12ba"
         },
         {
           "name": "android_system_properties",
@@ -144,9 +144,9 @@
         },
         {
           "name": "block-buffer",
-          "version": "0.12.1",
+          "version": "0.12.2",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "d2f6c7dbe95a6ed67ad9f18e57daf93a2f034c524b99fd2b76d18fdfeb6660aa"
+          "checksum": "b0f73270c90b44a606fe795a9343b4dcdde2ba004e100a2657480afc6c70dfd7"
         },
         {
           "name": "bnum",
@@ -156,9 +156,9 @@
         },
         {
           "name": "bumpalo",
-          "version": "3.20.2",
+          "version": "3.20.4",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "5d20789868f4b01b2f2caec9f5c4e0213b41e3e5702a50157d699ae31ced2fcb"
+          "checksum": "87a0cf66fd1eb2fb7b822cb78370d82303750809bc6ba855f3f58e517d3238db"
         },
         {
           "name": "bytemuck",
@@ -180,9 +180,9 @@
         },
         {
           "name": "cfg-if",
-          "version": "1.0.4",
+          "version": "1.0.5",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "9330f8b2ff13f34540b44e946ef35111825727b38d33286ef986142615121801"
+          "checksum": "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
         },
         {
           "name": "cfg_aliases",
@@ -762,9 +762,9 @@
         },
         {
           "name": "pin-project-lite",
-          "version": "0.2.17",
+          "version": "0.2.19",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd"
+          "checksum": "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
         },
         {
           "name": "pkg-config",
@@ -786,9 +786,9 @@
         },
         {
           "name": "proc-macro2",
-          "version": "1.0.106",
+          "version": "1.0.107",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "8fd00f0bb2e90d81d1044c2b32617f68fcb9fa3bb7640c23e9c748e53fb30934"
+          "checksum": "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9"
         },
         {
           "name": "quick-xml",
@@ -798,9 +798,9 @@
         },
         {
           "name": "quote",
-          "version": "1.0.45",
+          "version": "1.0.47",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "41f2619966050689382d2b44f664f4bc593e129785a36d6ee376ddf37259b924"
+          "checksum": "1fbf4db142a473a8d80c26bbf18454ed458bf8d26c8219c331daecfdbd079001"
         },
         {
           "name": "r-efi",
@@ -846,21 +846,21 @@
         },
         {
           "name": "regex",
-          "version": "1.12.3",
+          "version": "1.13.2",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "e10754a14b9137dd7b1e3e5b0493cc9171fdd105e0ab477f51b72e7f3ac0e276"
+          "checksum": "9807af0e638c12e753aa1b4e601791bf2a8f71274023c8bbeec12fc149950857"
         },
         {
           "name": "regex-automata",
-          "version": "0.4.14",
+          "version": "0.4.19",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "6e1dd4122fc1595e8162618945476892eefca7b88c52820e74af6262213cae8f"
+          "checksum": "41d60ef07df457506a0a1a2073112eb4aae5733dbd2813c3da77d1b0fd441158"
         },
         {
           "name": "regex-syntax",
-          "version": "0.8.10",
+          "version": "0.8.12",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "dc897dd8d9e8bd1ed8cdad82b5966c3e0ecae09fb1907d58efaa013543185d0a"
+          "checksum": "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
         },
         {
           "name": "rustc-hash",
@@ -876,9 +876,9 @@
         },
         {
           "name": "rustversion",
-          "version": "1.0.22",
+          "version": "1.0.23",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "b39cdef0fa800fc44525c84ccb54a029961a8215f9619753635a9c0d2538d46d"
+          "checksum": "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
         },
         {
           "name": "ryu",
@@ -983,6 +983,12 @@
           "checksum": "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
         },
         {
+          "name": "snap",
+          "version": "1.1.2",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "199905e6153d6405f9728fe44daace35f8f837bbf830bb6e85fbd5828709a886"
+        },
+        {
           "name": "socket2",
           "version": "0.6.3",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -990,15 +996,15 @@
         },
         {
           "name": "syn",
-          "version": "2.0.117",
+          "version": "2.0.119",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "e665b8803e7b1d2a727f4023456bbbbe74da67099c585258af0ad9c5013b9b99"
+          "checksum": "872831b642d1a07999a962a351ed35b955ea2cfc8f3862091e2a240a84f17297"
         },
         {
           "name": "syn",
-          "version": "3.0.2",
+          "version": "3.0.10",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "a207d6d6a2b7fc470b80443726053f18a2481b7e1eee970597051596567987a3"
+          "checksum": "4ae9ccbea3a7b0b09443036490c8f34a8b1b760fd345e5c0dae0aac718faea79"
         },
         {
           "name": "thiserror",
@@ -1068,15 +1074,15 @@
         },
         {
           "name": "typenum",
-          "version": "1.20.0",
+          "version": "1.20.1",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "40ce102ab67701b8526c123c1bab5cbe42d7040ccfd0f64af1a385808d2f43de"
+          "checksum": "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
         },
         {
           "name": "unicode-ident",
-          "version": "1.0.24",
+          "version": "1.0.27",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "e6e4313cd5fcd3dad5cafa179702e2b244f760991f45397d14d4ebf38247da75"
+          "checksum": "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
         },
         {
           "name": "unicode-normalization",
@@ -1116,9 +1122,9 @@
         },
         {
           "name": "wasip2",
-          "version": "1.0.3+wasi-0.2.9",
+          "version": "1.0.4+wasi-0.2.12",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "20064672db26d7cdc89c7798c48a0fdfac8213434a1186e5ef29fd560ae223d6"
+          "checksum": "b67efb37e106e55ce722a510d6b5f9c17f083e5fc79afc2badeb12cc313d9487"
         },
         {
           "name": "wasip3",
@@ -1284,15 +1290,15 @@
         },
         {
           "name": "zerocopy",
-          "version": "0.8.48",
+          "version": "0.8.66",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "eed437bf9d6692032087e337407a86f04cd8d6a16a37199ed57949d415bd68e9"
+          "checksum": "cba8a86aee14fc8cc6c208af60854b3d4ab7185a9a369a12c648faa2716ff42a"
         },
         {
           "name": "zerocopy-derive",
-          "version": "0.8.48",
+          "version": "0.8.66",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "70e3cd084b1788766f53af483dd21f93881ff30d7320490ec3ef7526d203bad4"
+          "checksum": "f89bca3b96ceb3cfcb4572790402f977442270d252b9a8504ebc258760c55f94"
         },
         {
           "name": "zeroize",
@@ -1308,9 +1314,9 @@
         },
         {
           "name": "zip",
-          "version": "9.9.0",
+          "version": "9.10.0",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "07db37dec4a7c468df4723fba4cadb4822d1d0f10dbea367100b6a6881b2a9c9"
+          "checksum": "9fffaf455379727f22cc7e9c3cbb53957829e61d7d92d8462d626e7f9114d304"
         },
         {
           "name": "zlib-rs",
@@ -1352,15 +1358,15 @@
       "ifc-lite-diff-wasm": [
         {
           "name": "bumpalo",
-          "version": "3.20.2",
+          "version": "3.20.4",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "5d20789868f4b01b2f2caec9f5c4e0213b41e3e5702a50157d699ae31ced2fcb"
+          "checksum": "87a0cf66fd1eb2fb7b822cb78370d82303750809bc6ba855f3f58e517d3238db"
         },
         {
           "name": "cfg-if",
-          "version": "1.0.4",
+          "version": "1.0.5",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "9330f8b2ff13f34540b44e946ef35111825727b38d33286ef986142615121801"
+          "checksum": "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
         },
         {
           "name": "futures-channel",
@@ -1424,27 +1430,27 @@
         },
         {
           "name": "pin-project-lite",
-          "version": "0.2.17",
+          "version": "0.2.19",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd"
+          "checksum": "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
         },
         {
           "name": "proc-macro2",
-          "version": "1.0.106",
+          "version": "1.0.107",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "8fd00f0bb2e90d81d1044c2b32617f68fcb9fa3bb7640c23e9c748e53fb30934"
+          "checksum": "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9"
         },
         {
           "name": "quote",
-          "version": "1.0.45",
+          "version": "1.0.47",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "41f2619966050689382d2b44f664f4bc593e129785a36d6ee376ddf37259b924"
+          "checksum": "1fbf4db142a473a8d80c26bbf18454ed458bf8d26c8219c331daecfdbd079001"
         },
         {
           "name": "rustversion",
-          "version": "1.0.22",
+          "version": "1.0.23",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "b39cdef0fa800fc44525c84ccb54a029961a8215f9619753635a9c0d2538d46d"
+          "checksum": "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
         },
         {
           "name": "ryu-js",
@@ -1490,15 +1496,15 @@
         },
         {
           "name": "syn",
-          "version": "3.0.2",
+          "version": "3.0.10",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "a207d6d6a2b7fc470b80443726053f18a2481b7e1eee970597051596567987a3"
+          "checksum": "4ae9ccbea3a7b0b09443036490c8f34a8b1b760fd345e5c0dae0aac718faea79"
         },
         {
           "name": "unicode-ident",
-          "version": "1.0.24",
+          "version": "1.0.27",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "e6e4313cd5fcd3dad5cafa179702e2b244f760991f45397d14d4ebf38247da75"
+          "checksum": "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
         },
         {
           "name": "wasm-bindgen",
@@ -1546,9 +1552,9 @@
         },
         {
           "name": "aho-corasick",
-          "version": "1.1.4",
+          "version": "1.1.5",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "ddd31a130427c27518df266943a5308ed92d4b226cc639f5a8f1002816174301"
+          "checksum": "c982642fa9e8606056828ee9a8505737230110bb1099153c79efe865c59d12ba"
         },
         {
           "name": "android_system_properties",
@@ -1672,9 +1678,9 @@
         },
         {
           "name": "block-buffer",
-          "version": "0.12.1",
+          "version": "0.12.2",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "d2f6c7dbe95a6ed67ad9f18e57daf93a2f034c524b99fd2b76d18fdfeb6660aa"
+          "checksum": "b0f73270c90b44a606fe795a9343b4dcdde2ba004e100a2657480afc6c70dfd7"
         },
         {
           "name": "bnum",
@@ -1684,9 +1690,9 @@
         },
         {
           "name": "bumpalo",
-          "version": "3.20.2",
+          "version": "3.20.4",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "5d20789868f4b01b2f2caec9f5c4e0213b41e3e5702a50157d699ae31ced2fcb"
+          "checksum": "87a0cf66fd1eb2fb7b822cb78370d82303750809bc6ba855f3f58e517d3238db"
         },
         {
           "name": "bytemuck",
@@ -1708,9 +1714,9 @@
         },
         {
           "name": "cfg-if",
-          "version": "1.0.4",
+          "version": "1.0.5",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "9330f8b2ff13f34540b44e946ef35111825727b38d33286ef986142615121801"
+          "checksum": "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
         },
         {
           "name": "cfg_aliases",
@@ -2236,9 +2242,9 @@
         },
         {
           "name": "pin-project-lite",
-          "version": "0.2.17",
+          "version": "0.2.19",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd"
+          "checksum": "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
         },
         {
           "name": "pkg-config",
@@ -2260,15 +2266,15 @@
         },
         {
           "name": "proc-macro2",
-          "version": "1.0.106",
+          "version": "1.0.107",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "8fd00f0bb2e90d81d1044c2b32617f68fcb9fa3bb7640c23e9c748e53fb30934"
+          "checksum": "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9"
         },
         {
           "name": "quote",
-          "version": "1.0.45",
+          "version": "1.0.47",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "41f2619966050689382d2b44f664f4bc593e129785a36d6ee376ddf37259b924"
+          "checksum": "1fbf4db142a473a8d80c26bbf18454ed458bf8d26c8219c331daecfdbd079001"
         },
         {
           "name": "r-efi",
@@ -2308,21 +2314,21 @@
         },
         {
           "name": "regex",
-          "version": "1.12.3",
+          "version": "1.13.2",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "e10754a14b9137dd7b1e3e5b0493cc9171fdd105e0ab477f51b72e7f3ac0e276"
+          "checksum": "9807af0e638c12e753aa1b4e601791bf2a8f71274023c8bbeec12fc149950857"
         },
         {
           "name": "regex-automata",
-          "version": "0.4.14",
+          "version": "0.4.19",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "6e1dd4122fc1595e8162618945476892eefca7b88c52820e74af6262213cae8f"
+          "checksum": "41d60ef07df457506a0a1a2073112eb4aae5733dbd2813c3da77d1b0fd441158"
         },
         {
           "name": "regex-syntax",
-          "version": "0.8.10",
+          "version": "0.8.12",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "dc897dd8d9e8bd1ed8cdad82b5966c3e0ecae09fb1907d58efaa013543185d0a"
+          "checksum": "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
         },
         {
           "name": "rustc-hash",
@@ -2338,9 +2344,9 @@
         },
         {
           "name": "rustversion",
-          "version": "1.0.22",
+          "version": "1.0.23",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "b39cdef0fa800fc44525c84ccb54a029961a8215f9619753635a9c0d2538d46d"
+          "checksum": "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
         },
         {
           "name": "ryu",
@@ -2427,16 +2433,22 @@
           "checksum": "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
         },
         {
-          "name": "syn",
-          "version": "2.0.117",
+          "name": "snap",
+          "version": "1.1.2",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "e665b8803e7b1d2a727f4023456bbbbe74da67099c585258af0ad9c5013b9b99"
+          "checksum": "199905e6153d6405f9728fe44daace35f8f837bbf830bb6e85fbd5828709a886"
         },
         {
           "name": "syn",
-          "version": "3.0.2",
+          "version": "2.0.119",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "a207d6d6a2b7fc470b80443726053f18a2481b7e1eee970597051596567987a3"
+          "checksum": "872831b642d1a07999a962a351ed35b955ea2cfc8f3862091e2a240a84f17297"
+        },
+        {
+          "name": "syn",
+          "version": "3.0.10",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "4ae9ccbea3a7b0b09443036490c8f34a8b1b760fd345e5c0dae0aac718faea79"
         },
         {
           "name": "thiserror",
@@ -2488,15 +2500,15 @@
         },
         {
           "name": "typenum",
-          "version": "1.20.0",
+          "version": "1.20.1",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "40ce102ab67701b8526c123c1bab5cbe42d7040ccfd0f64af1a385808d2f43de"
+          "checksum": "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
         },
         {
           "name": "unicode-ident",
-          "version": "1.0.24",
+          "version": "1.0.27",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "e6e4313cd5fcd3dad5cafa179702e2b244f760991f45397d14d4ebf38247da75"
+          "checksum": "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
         },
         {
           "name": "unicode-xid",
@@ -2530,9 +2542,9 @@
         },
         {
           "name": "wasip2",
-          "version": "1.0.3+wasi-0.2.9",
+          "version": "1.0.4+wasi-0.2.12",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "20064672db26d7cdc89c7798c48a0fdfac8213434a1186e5ef29fd560ae223d6"
+          "checksum": "b67efb37e106e55ce722a510d6b5f9c17f083e5fc79afc2badeb12cc313d9487"
         },
         {
           "name": "wasip3",
@@ -2686,15 +2698,15 @@
         },
         {
           "name": "zerocopy",
-          "version": "0.8.48",
+          "version": "0.8.66",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "eed437bf9d6692032087e337407a86f04cd8d6a16a37199ed57949d415bd68e9"
+          "checksum": "cba8a86aee14fc8cc6c208af60854b3d4ab7185a9a369a12c648faa2716ff42a"
         },
         {
           "name": "zerocopy-derive",
-          "version": "0.8.48",
+          "version": "0.8.66",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "70e3cd084b1788766f53af483dd21f93881ff30d7320490ec3ef7526d203bad4"
+          "checksum": "f89bca3b96ceb3cfcb4572790402f977442270d252b9a8504ebc258760c55f94"
         },
         {
           "name": "zeroize",
@@ -2710,9 +2722,9 @@
         },
         {
           "name": "zip",
-          "version": "9.9.0",
+          "version": "9.10.0",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "07db37dec4a7c468df4723fba4cadb4822d1d0f10dbea367100b6a6881b2a9c9"
+          "checksum": "9fffaf455379727f22cc7e9c3cbb53957829e61d7d92d8462d626e7f9114d304"
         },
         {
           "name": "zlib-rs",
@@ -2766,9 +2778,9 @@
         },
         {
           "name": "aho-corasick",
-          "version": "1.1.4",
+          "version": "1.1.5",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "ddd31a130427c27518df266943a5308ed92d4b226cc639f5a8f1002816174301"
+          "checksum": "c982642fa9e8606056828ee9a8505737230110bb1099153c79efe865c59d12ba"
         },
         {
           "name": "android_system_properties",
@@ -2892,9 +2904,9 @@
         },
         {
           "name": "block-buffer",
-          "version": "0.12.1",
+          "version": "0.12.2",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "d2f6c7dbe95a6ed67ad9f18e57daf93a2f034c524b99fd2b76d18fdfeb6660aa"
+          "checksum": "b0f73270c90b44a606fe795a9343b4dcdde2ba004e100a2657480afc6c70dfd7"
         },
         {
           "name": "bnum",
@@ -2904,9 +2916,9 @@
         },
         {
           "name": "bumpalo",
-          "version": "3.20.2",
+          "version": "3.20.4",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "5d20789868f4b01b2f2caec9f5c4e0213b41e3e5702a50157d699ae31ced2fcb"
+          "checksum": "87a0cf66fd1eb2fb7b822cb78370d82303750809bc6ba855f3f58e517d3238db"
         },
         {
           "name": "bytemuck",
@@ -2928,9 +2940,9 @@
         },
         {
           "name": "cfg-if",
-          "version": "1.0.4",
+          "version": "1.0.5",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "9330f8b2ff13f34540b44e946ef35111825727b38d33286ef986142615121801"
+          "checksum": "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
         },
         {
           "name": "cfg_aliases",
@@ -3456,9 +3468,9 @@
         },
         {
           "name": "pin-project-lite",
-          "version": "0.2.17",
+          "version": "0.2.19",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd"
+          "checksum": "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
         },
         {
           "name": "pkg-config",
@@ -3480,15 +3492,15 @@
         },
         {
           "name": "proc-macro2",
-          "version": "1.0.106",
+          "version": "1.0.107",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "8fd00f0bb2e90d81d1044c2b32617f68fcb9fa3bb7640c23e9c748e53fb30934"
+          "checksum": "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9"
         },
         {
           "name": "quote",
-          "version": "1.0.45",
+          "version": "1.0.47",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "41f2619966050689382d2b44f664f4bc593e129785a36d6ee376ddf37259b924"
+          "checksum": "1fbf4db142a473a8d80c26bbf18454ed458bf8d26c8219c331daecfdbd079001"
         },
         {
           "name": "r-efi",
@@ -3528,21 +3540,21 @@
         },
         {
           "name": "regex",
-          "version": "1.12.3",
+          "version": "1.13.2",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "e10754a14b9137dd7b1e3e5b0493cc9171fdd105e0ab477f51b72e7f3ac0e276"
+          "checksum": "9807af0e638c12e753aa1b4e601791bf2a8f71274023c8bbeec12fc149950857"
         },
         {
           "name": "regex-automata",
-          "version": "0.4.14",
+          "version": "0.4.19",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "6e1dd4122fc1595e8162618945476892eefca7b88c52820e74af6262213cae8f"
+          "checksum": "41d60ef07df457506a0a1a2073112eb4aae5733dbd2813c3da77d1b0fd441158"
         },
         {
           "name": "regex-syntax",
-          "version": "0.8.10",
+          "version": "0.8.12",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "dc897dd8d9e8bd1ed8cdad82b5966c3e0ecae09fb1907d58efaa013543185d0a"
+          "checksum": "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
         },
         {
           "name": "rustc-hash",
@@ -3558,9 +3570,9 @@
         },
         {
           "name": "rustversion",
-          "version": "1.0.22",
+          "version": "1.0.23",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "b39cdef0fa800fc44525c84ccb54a029961a8215f9619753635a9c0d2538d46d"
+          "checksum": "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
         },
         {
           "name": "ryu",
@@ -3647,16 +3659,22 @@
           "checksum": "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
         },
         {
-          "name": "syn",
-          "version": "2.0.117",
+          "name": "snap",
+          "version": "1.1.2",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "e665b8803e7b1d2a727f4023456bbbbe74da67099c585258af0ad9c5013b9b99"
+          "checksum": "199905e6153d6405f9728fe44daace35f8f837bbf830bb6e85fbd5828709a886"
         },
         {
           "name": "syn",
-          "version": "3.0.2",
+          "version": "2.0.119",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "a207d6d6a2b7fc470b80443726053f18a2481b7e1eee970597051596567987a3"
+          "checksum": "872831b642d1a07999a962a351ed35b955ea2cfc8f3862091e2a240a84f17297"
+        },
+        {
+          "name": "syn",
+          "version": "3.0.10",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "4ae9ccbea3a7b0b09443036490c8f34a8b1b760fd345e5c0dae0aac718faea79"
         },
         {
           "name": "thiserror",
@@ -3708,15 +3726,15 @@
         },
         {
           "name": "typenum",
-          "version": "1.20.0",
+          "version": "1.20.1",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "40ce102ab67701b8526c123c1bab5cbe42d7040ccfd0f64af1a385808d2f43de"
+          "checksum": "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
         },
         {
           "name": "unicode-ident",
-          "version": "1.0.24",
+          "version": "1.0.27",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "e6e4313cd5fcd3dad5cafa179702e2b244f760991f45397d14d4ebf38247da75"
+          "checksum": "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
         },
         {
           "name": "unicode-xid",
@@ -3750,9 +3768,9 @@
         },
         {
           "name": "wasip2",
-          "version": "1.0.3+wasi-0.2.9",
+          "version": "1.0.4+wasi-0.2.12",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "20064672db26d7cdc89c7798c48a0fdfac8213434a1186e5ef29fd560ae223d6"
+          "checksum": "b67efb37e106e55ce722a510d6b5f9c17f083e5fc79afc2badeb12cc313d9487"
         },
         {
           "name": "wasip3",
@@ -3906,15 +3924,15 @@
         },
         {
           "name": "zerocopy",
-          "version": "0.8.48",
+          "version": "0.8.66",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "eed437bf9d6692032087e337407a86f04cd8d6a16a37199ed57949d415bd68e9"
+          "checksum": "cba8a86aee14fc8cc6c208af60854b3d4ab7185a9a369a12c648faa2716ff42a"
         },
         {
           "name": "zerocopy-derive",
-          "version": "0.8.48",
+          "version": "0.8.66",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "70e3cd084b1788766f53af483dd21f93881ff30d7320490ec3ef7526d203bad4"
+          "checksum": "f89bca3b96ceb3cfcb4572790402f977442270d252b9a8504ebc258760c55f94"
         },
         {
           "name": "zeroize",
@@ -3930,9 +3948,9 @@
         },
         {
           "name": "zip",
-          "version": "9.9.0",
+          "version": "9.10.0",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "07db37dec4a7c468df4723fba4cadb4822d1d0f10dbea367100b6a6881b2a9c9"
+          "checksum": "9fffaf455379727f22cc7e9c3cbb53957829e61d7d92d8462d626e7f9114d304"
         },
         {
           "name": "zlib-rs",
@@ -3974,9 +3992,9 @@
       "ifc-lite-semantic-wasm": [
         {
           "name": "aho-corasick",
-          "version": "1.1.4",
+          "version": "1.1.5",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "ddd31a130427c27518df266943a5308ed92d4b226cc639f5a8f1002816174301"
+          "checksum": "c982642fa9e8606056828ee9a8505737230110bb1099153c79efe865c59d12ba"
         },
         {
           "name": "anyhow",
@@ -3998,15 +4016,15 @@
         },
         {
           "name": "bumpalo",
-          "version": "3.20.2",
+          "version": "3.20.4",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "5d20789868f4b01b2f2caec9f5c4e0213b41e3e5702a50157d699ae31ced2fcb"
+          "checksum": "87a0cf66fd1eb2fb7b822cb78370d82303750809bc6ba855f3f58e517d3238db"
         },
         {
           "name": "cfg-if",
-          "version": "1.0.4",
+          "version": "1.0.5",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "9330f8b2ff13f34540b44e946ef35111825727b38d33286ef986142615121801"
+          "checksum": "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
         },
         {
           "name": "chacha20",
@@ -4310,9 +4328,9 @@
         },
         {
           "name": "pin-project-lite",
-          "version": "0.2.17",
+          "version": "0.2.19",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd"
+          "checksum": "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
         },
         {
           "name": "prettyplease",
@@ -4322,9 +4340,9 @@
         },
         {
           "name": "proc-macro2",
-          "version": "1.0.106",
+          "version": "1.0.107",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "8fd00f0bb2e90d81d1044c2b32617f68fcb9fa3bb7640c23e9c748e53fb30934"
+          "checksum": "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9"
         },
         {
           "name": "quick-xml",
@@ -4334,9 +4352,9 @@
         },
         {
           "name": "quote",
-          "version": "1.0.45",
+          "version": "1.0.47",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "41f2619966050689382d2b44f664f4bc593e129785a36d6ee376ddf37259b924"
+          "checksum": "1fbf4db142a473a8d80c26bbf18454ed458bf8d26c8219c331daecfdbd079001"
         },
         {
           "name": "r-efi",
@@ -4364,21 +4382,21 @@
         },
         {
           "name": "regex",
-          "version": "1.12.3",
+          "version": "1.13.2",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "e10754a14b9137dd7b1e3e5b0493cc9171fdd105e0ab477f51b72e7f3ac0e276"
+          "checksum": "9807af0e638c12e753aa1b4e601791bf2a8f71274023c8bbeec12fc149950857"
         },
         {
           "name": "regex-automata",
-          "version": "0.4.14",
+          "version": "0.4.19",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "6e1dd4122fc1595e8162618945476892eefca7b88c52820e74af6262213cae8f"
+          "checksum": "41d60ef07df457506a0a1a2073112eb4aae5733dbd2813c3da77d1b0fd441158"
         },
         {
           "name": "regex-syntax",
-          "version": "0.8.10",
+          "version": "0.8.12",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "dc897dd8d9e8bd1ed8cdad82b5966c3e0ecae09fb1907d58efaa013543185d0a"
+          "checksum": "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
         },
         {
           "name": "rustc-hash",
@@ -4388,9 +4406,9 @@
         },
         {
           "name": "rustversion",
-          "version": "1.0.22",
+          "version": "1.0.23",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "b39cdef0fa800fc44525c84ccb54a029961a8215f9619753635a9c0d2538d46d"
+          "checksum": "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
         },
         {
           "name": "ryu-js",
@@ -4436,9 +4454,9 @@
         },
         {
           "name": "sha1",
-          "version": "0.10.6",
+          "version": "0.10.7",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "e3bf829a2d51ab4a5ddf1352d8470c140cadc8301b2ae1789db023f01cedd6ba"
+          "checksum": "a978451301f4db1d02937a4ab3ccce137717b81826e79b7d49ffe3244a13c3b8"
         },
         {
           "name": "sha2",
@@ -4490,15 +4508,15 @@
         },
         {
           "name": "syn",
-          "version": "2.0.117",
+          "version": "2.0.119",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "e665b8803e7b1d2a727f4023456bbbbe74da67099c585258af0ad9c5013b9b99"
+          "checksum": "872831b642d1a07999a962a351ed35b955ea2cfc8f3862091e2a240a84f17297"
         },
         {
           "name": "syn",
-          "version": "3.0.2",
+          "version": "3.0.10",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "a207d6d6a2b7fc470b80443726053f18a2481b7e1eee970597051596567987a3"
+          "checksum": "4ae9ccbea3a7b0b09443036490c8f34a8b1b760fd345e5c0dae0aac718faea79"
         },
         {
           "name": "thiserror",
@@ -4514,15 +4532,15 @@
         },
         {
           "name": "typenum",
-          "version": "1.20.0",
+          "version": "1.20.1",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "40ce102ab67701b8526c123c1bab5cbe42d7040ccfd0f64af1a385808d2f43de"
+          "checksum": "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
         },
         {
           "name": "unicode-ident",
-          "version": "1.0.24",
+          "version": "1.0.27",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "e6e4313cd5fcd3dad5cafa179702e2b244f760991f45397d14d4ebf38247da75"
+          "checksum": "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
         },
         {
           "name": "unicode-xid",
@@ -4544,9 +4562,9 @@
         },
         {
           "name": "wasip2",
-          "version": "1.0.3+wasi-0.2.9",
+          "version": "1.0.4+wasi-0.2.12",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "20064672db26d7cdc89c7798c48a0fdfac8213434a1186e5ef29fd560ae223d6"
+          "checksum": "b67efb37e106e55ce722a510d6b5f9c17f083e5fc79afc2badeb12cc313d9487"
         },
         {
           "name": "wasip3",
@@ -5288,7 +5306,7 @@
     },
     {
       "name": "aho-corasick",
-      "version": "1.1.4",
+      "version": "1.1.5",
       "license": "Unlicense OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet; pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)",
@@ -5701,7 +5719,7 @@
     },
     {
       "name": "block-buffer",
-      "version": "0.12.1",
+      "version": "0.12.2",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
@@ -5749,7 +5767,7 @@
     },
     {
       "name": "bumpalo",
-      "version": "3.20.2",
+      "version": "3.20.4",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "scope": "default pkg + pkg-retained; pkg-diff; pkg-rhino; pkg-geoparquet; pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)",
@@ -5844,7 +5862,7 @@
     },
     {
       "name": "cfg-if",
-      "version": "1.0.4",
+      "version": "1.0.5",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "scope": "default pkg + pkg-retained; pkg-diff; pkg-rhino; pkg-geoparquet; pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)",
@@ -8053,7 +8071,7 @@
     },
     {
       "name": "pin-project-lite",
-      "version": "0.2.17",
+      "version": "0.2.19",
       "license": "Apache-2.0 OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "scope": "default pkg + pkg-retained; pkg-diff; pkg-rhino; pkg-geoparquet; pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)",
@@ -8129,7 +8147,7 @@
     },
     {
       "name": "proc-macro2",
-      "version": "1.0.106",
+      "version": "1.0.107",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "scope": "default pkg + pkg-retained; pkg-diff; pkg-rhino; pkg-geoparquet; pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)",
@@ -8162,7 +8180,7 @@
     },
     {
       "name": "quote",
-      "version": "1.0.45",
+      "version": "1.0.47",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "scope": "default pkg + pkg-retained; pkg-diff; pkg-rhino; pkg-geoparquet; pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)",
@@ -8330,7 +8348,7 @@
     },
     {
       "name": "regex-automata",
-      "version": "0.4.14",
+      "version": "0.4.19",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet; pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)",
@@ -8349,7 +8367,7 @@
     },
     {
       "name": "regex-syntax",
-      "version": "0.8.10",
+      "version": "0.8.12",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet; pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)",
@@ -8373,7 +8391,7 @@
     },
     {
       "name": "regex",
-      "version": "1.12.3",
+      "version": "1.13.2",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet; pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)",
@@ -8430,7 +8448,7 @@
     },
     {
       "name": "rustversion",
-      "version": "1.0.22",
+      "version": "1.0.23",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "scope": "default pkg + pkg-retained; pkg-diff; pkg-rhino; pkg-geoparquet; pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)",
@@ -8672,7 +8690,7 @@
     },
     {
       "name": "sha1",
-      "version": "0.10.6",
+      "version": "0.10.7",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "scope": "pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)",
@@ -8851,6 +8869,20 @@
       ]
     },
     {
+      "name": "snap",
+      "version": "1.1.2",
+      "license": "BSD-3-Clause",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "notices": [
+        {
+          "origin": "COPYING",
+          "file": "texts/7ca1297d23644e30bd489193a82a33f324e5fe33f25df4195649b91b883df967.txt",
+          "sha256": "7ca1297d23644e30bd489193a82a33f324e5fe33f25df4195649b91b883df967"
+        }
+      ]
+    },
+    {
       "name": "socket2",
       "version": "0.6.3",
       "license": "MIT OR Apache-2.0",
@@ -8947,7 +8979,7 @@
     },
     {
       "name": "syn",
-      "version": "2.0.117",
+      "version": "2.0.119",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet; pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)",
@@ -8966,7 +8998,7 @@
     },
     {
       "name": "syn",
-      "version": "3.0.2",
+      "version": "3.0.10",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "scope": "default pkg + pkg-retained; pkg-diff; pkg-rhino; pkg-geoparquet; pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)",
@@ -9169,7 +9201,7 @@
     },
     {
       "name": "typenum",
-      "version": "1.20.0",
+      "version": "1.20.1",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet; pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)",
@@ -9193,7 +9225,7 @@
     },
     {
       "name": "unicode-ident",
-      "version": "1.0.24",
+      "version": "1.0.27",
       "license": "(MIT OR Apache-2.0) AND Unicode-3.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "scope": "default pkg + pkg-retained; pkg-diff; pkg-rhino; pkg-geoparquet; pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)",
@@ -9341,7 +9373,7 @@
     },
     {
       "name": "wasip2",
-      "version": "1.0.3+wasi-0.2.9",
+      "version": "1.0.4+wasi-0.2.12",
       "license": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet; pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)",
@@ -9980,7 +10012,7 @@
     },
     {
       "name": "zerocopy-derive",
-      "version": "0.8.48",
+      "version": "0.8.66",
       "license": "BSD-2-Clause OR Apache-2.0 OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
@@ -10004,7 +10036,7 @@
     },
     {
       "name": "zerocopy",
-      "version": "0.8.48",
+      "version": "0.8.66",
       "license": "BSD-2-Clause OR Apache-2.0 OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
@@ -10066,7 +10098,7 @@
     },
     {
       "name": "zip",
-      "version": "9.9.0",
+      "version": "9.10.0",
       "license": "MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",

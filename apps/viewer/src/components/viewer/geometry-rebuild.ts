@@ -3,6 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import type { SceneContents } from '@ifc-lite/renderer';
 import type { MeshData } from '@ifc-lite/geometry';
+import { useViewerStore } from '@/store';
+import { releaseContextBudgetsAfterSceneCleanup } from '@/lib/site-context/context-budget-session';
 import { supersedeReleasedReplays } from '@/lib/geometry-backing/released-scene-replay';
 import { noteSceneGeometry } from '@/lib/released-mesh-provenance';
 import { hasActiveDirectSnapshotOwner } from './sceneSnapshotOwnership.js';
@@ -56,6 +58,9 @@ export function pruneRemovedInstancedModels(
     for (const b of scene.getGpuTessellatedBatches()) gpuModels.add(b.modelIndices?.[0] ?? 0);
     for (const idx of gpuModels) if (!present.has(idx)) scene.removeGpuTessellatedModel(idx);
   }
+  // Scene has synchronously destroyed old flat/partial buffers. Store removal
+  // alone is too early: React's geometry effect runs after that store write.
+  releaseContextBudgetsAfterSceneCleanup(scene, new Set(useViewerStore.getState().models.keys()));
 }
 
 /**
@@ -67,4 +72,5 @@ export function clearSceneSupersedingReplays(scene: Pick<SceneContents, 'clear'>
   supersedeReleasedReplays();
   noteSceneGeometry([]); // the cleared scene draws nothing: a released device recovery must not draw an unloaded model back
   scene.clear();
+  releaseContextBudgetsAfterSceneCleanup(scene, new Set(useViewerStore.getState().models.keys()));
 }

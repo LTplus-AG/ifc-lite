@@ -14,7 +14,7 @@
  * happens when the user presses that button.
  */
 import { trackExportCompleted } from '@/lib/analytics';
-import { useEffect, useState } from 'react';
+import { useSyncExternalStore } from 'react';
 import { downloadBlob, prependUtf8Bom } from '../../lib/export/download';
 
 export interface PlaygroundFile {
@@ -122,11 +122,12 @@ class FileStore {
 
 export const playgroundFiles = new FileStore();
 
+const subscribe = (listener: () => void) => playgroundFiles.subscribe(listener);
+const list = () => playgroundFiles.list();
+
 /** React hook for components that want to render the file list reactively. */
 export function usePlaygroundFiles(): PlaygroundFile[] {
-  const [files, setFiles] = useState<PlaygroundFile[]>(() => playgroundFiles.list());
-  useEffect(() => playgroundFiles.subscribe(() => setFiles(playgroundFiles.list())), []);
-  return files;
+  return useSyncExternalStore(subscribe, list, list);
 }
 
 export function formatBytes(bytes: number): string {

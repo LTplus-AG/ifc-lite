@@ -57,9 +57,17 @@ function matches(chord: KeyChord, event: KeyboardEvent, key: string, double: boo
   return key === chord.key;
 }
 
+/** Whether the page draws `element`: a closed dialog can stay in the page under `display: none`. */
+function isDisplayed(element: Element): boolean {
+  for (let at: Element | null = element; at; at = at.parentElement) if (getComputedStyle(at).display === 'none') return false;
+  return true;
+}
+
 function openLayer(): KeyboardLayer | null {
-  if (document.querySelector('[role="dialog"][aria-modal="true"], [role="alertdialog"]')) return 'modal';
-  if (document.querySelector('[role="menu"], [role="listbox"], [data-state="open"][role="dialog"]')) return 'popover';
+  // Cesium keeps its closed "Data attribution" dialog in the page as long as the 3D world is on.
+  const isOpen = (selector: string) => [...document.querySelectorAll(selector)].some(isDisplayed);
+  if (isOpen('[role="dialog"][aria-modal="true"], [role="alertdialog"]')) return 'modal';
+  if (isOpen('[role="menu"], [role="listbox"], [data-state="open"][role="dialog"]')) return 'popover';
   return null;
 }
 

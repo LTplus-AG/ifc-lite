@@ -16,6 +16,7 @@
  */
 
 import { decodeStepStringLiteral, splitStepTopLevel } from '@ifc-lite/encoding';
+import { serializeStepValue } from '@ifc-lite/export/step-records';
 import type { IfcAttributeValue, MutablePropertyView } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
 
@@ -63,6 +64,12 @@ function parseStepToken(token: string): IfcAttributeValue {
   }
   const typed = /^([A-Za-z][A-Za-z0-9_]*)\((.*)\)$/s.exec(t);
   if (typed) {
+    // An INTEGER a double cannot hold stays text, wherever the writer writes that text back as it stands.
+    const digits = typed[2].trim(), type = typed[1].toUpperCase();
+    if (/^[+-]?\d+$/.test(digits) && !Number.isSafeInteger(Number(digits))) {
+      const exact = { typed: { type, value: digits } };
+      if (serializeStepValue(exact) === `${type}(${digits})`) return exact;
+    }
     const inner = parseStepToken(typed[2]);
     const value = inner !== null && typeof inner === 'object' && 'real' in inner ? inner.real
       : inner === '.T.' ? true : inner === '.F.' ? false : inner;

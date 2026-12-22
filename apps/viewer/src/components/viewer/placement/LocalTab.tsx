@@ -92,6 +92,7 @@ export function LocalTab() {
   const instanceRevision = useInstancedMembershipRevision(role !== null);
   const prompt = useMemo(
     () => (role ? pickPrompt(t, role, before, reference, models, hidden, isolated) : t('repositionPanel.previewPrompt')),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- revision keys the locale, and instanceRevision keys the instance ids repositionInstanceIds() reads from the renderer.
     [t, revision, role, before, reference, models, hidden, isolated, instanceRevision],
   );
 

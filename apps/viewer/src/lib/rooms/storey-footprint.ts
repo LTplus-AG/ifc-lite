@@ -4,11 +4,17 @@
 
 /** Viewer runtime adapter for the canonical native Room footprint policy. */
 import { SpacePlateHandle } from '@ifc-lite/wasm';
+import { editError, editRefusal } from '@/lib/space-edit-error';
 import { storeyFootprintFaceInStore } from '../../../../../packages/create/src/in-store/room-footprint-native.js';
-import type { LayoutFace } from '../../../../../packages/create/src/in-store/room-layout-core.js';
+import type { LayoutFace, RoomPlateFactory } from '../../../../../packages/create/src/in-store/room-layout-core.js';
 import type { WallRect } from '@/lib/wall-rects-from-meshes';
 export { exteriorPerimeter, perimeterWalls } from '../../../../../packages/create/src/in-store/room-footprint-native.js';
 
-export function storeyFootprintFace(walls: readonly WallRect[], weld: number): LayoutFace | null {
-  return storeyFootprintFaceInStore(SpacePlateHandle, walls, weld);
+/** Throws a translated reason when the storey's outline would have too many corners. */
+export function storeyFootprintFace(walls: readonly WallRect[], weld: number, factory: RoomPlateFactory = SpacePlateHandle): LayoutFace | null {
+  try {
+    return storeyFootprintFaceInStore(factory, walls, weld);
+  } catch (error) {
+    throw editError(error).code === 'TooManyVertices' ? new Error(editRefusal(error)) : error;
+  }
 }

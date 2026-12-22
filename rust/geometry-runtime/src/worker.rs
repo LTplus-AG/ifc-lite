@@ -136,7 +136,7 @@ impl SmlibWorker {
         }
         let abi = self.call(KernelCommand::AbiVersion)?;
         if abi.as_slice() != VERSION.to_le_bytes() {
-            return Err(WorkerError::Protocol("unsupported SMLib ABI"));
+            return Err(self.poison("unsupported SMLib ABI"));
         }
         let bytes = self.call(KernelCommand::CreateSession)?;
         self.session = u64::from_le_bytes(self.fixed(bytes)?);

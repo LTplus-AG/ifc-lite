@@ -43,6 +43,8 @@ function toDraft(state: DraftState): FacetDraft | null {
   }
 }
 
+const NO_VERSIONS: readonly IFCVersion[] = [];
+
 export function AddFacetMenu({ specId, section }: { specId: Uuid; section: Section }) {
   const { t } = useTranslation();
   const doc = useViewerStore((s) => s.idsStudioState?.doc ?? null);
@@ -52,11 +54,13 @@ export function AddFacetMenu({ specId, section }: { specId: Uuid; section: Secti
   const [state, setState] = useState<DraftState | null>(null);
   const specIndex = doc ? doc.nodes.specs.findIndex((n) => n.id === specId) : -1;
   const spec = doc && specIndex >= 0 ? doc.ids.specifications[specIndex] : undefined;
-  const versions: readonly IFCVersion[] = spec?.ifcVersions ?? [];
+  const versions: readonly IFCVersion[] = spec?.ifcVersions ?? NO_VERSIONS;
+  // Read outside the memo: `t` never changes identity, so it cannot refresh the badge after a language switch.
+  const abstractLabel = t('idsStudio.picker.abstract');
   const entities = useMemo(() => (spec ? applicabilityEntities(spec) : []), [spec]);
   const entityPicks = useMemo(() => (gate && state && (state.type === 'entity' || state.type === 'partOf')
-    ? entityOptions(gate, versions).map((e) => ({ value: e.name, ...(e.abstract ? { dim: true, badges: [{ label: t('idsStudio.picker.abstract'), tone: 'warn' as const }] } : {}) }))
-    : []), [gate, versions, state, t]);
+    ? entityOptions(gate, versions).map((e) => ({ value: e.name, ...(e.abstract ? { dim: true, badges: [{ label: abstractLabel, tone: 'warn' as const }] } : {}) }))
+    : []), [gate, versions, state, abstractLabel]);
   if (!gate || !spec) return null;
   const label = section === 'applicability' ? t('idsStudio.spec.addApplicability') : t('idsStudio.spec.addRequirement');
   const submit = (next: DraftState) => {

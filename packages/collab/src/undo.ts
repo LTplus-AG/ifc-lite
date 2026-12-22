@@ -9,6 +9,7 @@
  */
 
 import * as Y from 'yjs';
+import { childHistoryMap } from './doc/child-history.js';
 import {
   LOCAL_ORIGIN,
   UNDO_ORIGIN,
@@ -38,7 +39,7 @@ export function createUndoManager(doc: Y.Doc, opts: UndoOptions = {}): UndoContr
   const trackedOrigins = new Set<unknown>(opts.trackedOrigins ?? [LOCAL_ORIGIN]);
 
   const manager = new Y.UndoManager(
-    [entitiesMap(doc), relationshipsMap(doc), geometryMap(doc)],
+    [entitiesMap(doc), relationshipsMap(doc), geometryMap(doc), childHistoryMap(doc)],
     {
       trackedOrigins,
       captureTimeout: opts.captureTimeout ?? 500,

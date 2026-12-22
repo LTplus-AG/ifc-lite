@@ -41,8 +41,9 @@ test('HDR diffuse lighting follows the probe and SDR ignores it (#13207)', async
           layout: 'auto', vertex: { module, entryPoint: 'witnessVertex' },
           fragment: { module, entryPoint: 'witnessFragment', targets: [{ format }] },
         });
-        const uniform = device.createBuffer({ size: 224, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-        device.queue.writeBuffer(uniform, 0, new Float32Array(uniforms[index === 0 ? 0 : 1]));
+        const environment = new Float32Array(uniforms[index === 0 ? 0 : 1]);
+        const uniform = device.createBuffer({ size: environment.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+        device.queue.writeBuffer(uniform, 0, environment);
         const group = device.createBindGroup({ layout: pipeline.getBindGroupLayout(1), entries: [{ binding: 0, resource: { buffer: uniform } }] });
         const size = { width: 2, height: 1 };
         const target = device.createTexture({ size, format, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC });

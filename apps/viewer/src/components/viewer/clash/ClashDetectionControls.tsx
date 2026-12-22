@@ -4,6 +4,8 @@
 
 import { Copy, Crosshair, Play } from 'lucide-react';
 import type { ClashMode } from '@ifc-lite/clash';
+import { PlainButton } from '@/components/ui/plain-button';
+import { Input } from '@/components/ui/input';
 import type { ClashPreset } from '@/lib/clash/persistence';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
@@ -69,25 +71,25 @@ export function ClashDetectionControls({
         </div>
         <label className="flex items-center gap-1 text-xs text-muted-foreground" title={t('clashPanel.tolLabelTooltip')}>
           {t('clashPanel.help.tolAbbrev')}
-          <input
+          <Input
             type="number"
             step={0.001}
             min={0}
             value={tolerance}
             onChange={(e) => onSetTolerance(Number(e.target.value))}
-            className="w-16 rounded border border-border bg-transparent px-1.5 py-0.5 text-foreground"
+            className="h-auto w-16 rounded border-border px-1.5 py-0.5 text-xs text-foreground shadow-none"
           />
         </label>
         {mode === 'clearance' && (
           <label className="flex items-center gap-1 text-xs text-muted-foreground" title={t('clashPanel.gapLabelTooltip')}>
             {t('clashPanel.help.gapAbbrev')}
-            <input
+            <Input
               type="number"
               step={0.01}
               min={0}
               value={clearance}
               onChange={(e) => onSetClearance(Number(e.target.value))}
-              className="w-16 rounded border border-border bg-transparent px-1.5 py-0.5 text-foreground"
+              className="h-auto w-16 rounded border-border px-1.5 py-0.5 text-xs text-foreground shadow-none"
             />
           </label>
         )}
@@ -131,7 +133,7 @@ export function ClashDetectionControls({
       {presets.length > 0 && (
         <div className="flex flex-wrap gap-1.5">
           {presets.map((p) => (
-            <button
+            <PlainButton
               key={p.id}
               disabled={running || shapeOnly}
               onClick={() => void onRunPreset(p.id)}
@@ -143,7 +145,7 @@ export function ClashDetectionControls({
             >
               <span className="h-1.5 w-1.5 rounded-full" style={{ background: SEVERITY[p.severity].color }} />
               {p.name}
-            </button>
+            </PlainButton>
           ))}
         </div>
       )}

@@ -13,6 +13,7 @@
 
 import { Fragment } from 'react';
 import { LayoutGrid, SlidersHorizontal } from 'lucide-react';
+import { PlainButton } from '@/components/ui/plain-button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import {
   DropdownMenu,
@@ -160,16 +161,13 @@ export function ActivityBarOverflow({
       <Tooltip>
         <TooltipTrigger asChild>
           <DropdownMenuTrigger asChild>
-            <button
-              type="button"
+            <PlainButton
               data-rail-overflow=""
               // aria-description is a global WAI-ARIA 1.3 property.
-              // eslint-disable-next-line jsx-a11y/role-supports-aria-props
               aria-description={label}
               className={cn(
                 'relative h-9 w-11 shrink-0 inline-flex flex-col items-center justify-center gap-0.5 rounded-md transition-colors',
                 'text-muted-foreground hover:bg-muted hover:text-foreground',
-                'focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring',
               )}
             >
               <span className="flex items-center gap-0.5 text-2xs leading-none tabular-nums">
@@ -182,7 +180,7 @@ export function ActivityBarOverflow({
               {anyOpen && (
                 <span className="absolute left-0 top-0 h-1.5 w-1.5 rounded-full bg-primary ring-1 ring-background" aria-hidden />
               )}
-            </button>
+            </PlainButton>
           </DropdownMenuTrigger>
         </TooltipTrigger>
         <TooltipContent side="left">

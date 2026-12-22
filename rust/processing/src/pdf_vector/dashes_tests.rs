@@ -139,6 +139,21 @@ fn issue_4583_dash_boundary_exactly_at_seam_does_not_merge_caps() {
 }
 
 #[test]
+fn issue_14202_unused_off_interval_preserves_the_open_run() {
+    // Compare the endpoints used by the stroke planner before meshing.
+    for gap in [4., 1e9] {
+        let runs = expand(&square(true), false, true, &[15.99995, gap], 0., &mut 4_000_000).unwrap();
+        assert_eq!(runs.len(), 1);
+        let run = &runs[0];
+        assert!(!run.closed);
+        assert_eq!(run.points.first(), Some(&[0., 0.]));
+        let [x, y] = *run.points.last().unwrap();
+        assert_eq!(x, 0.);
+        assert!((y - 0.00005).abs() < 1e-14, "gap {gap} ended at {y}");
+    }
+}
+
+#[test]
 fn issue_4583_decimal_cycle_boundary_at_seam_does_not_create_a_phantom_join() {
     let side = 0.07500000000000001;
     let commands = vec![

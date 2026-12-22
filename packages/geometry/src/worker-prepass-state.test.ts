@@ -22,7 +22,8 @@ const wasm = vi.hoisted(() => {
   const installs = vi.fn<(bytes: Uint8Array) => void>();
   const shardedPrepass = vi.fn<() => void>();
   const stashFinishes = vi.fn<(ids: Uint32Array, finishes: Float32Array) => void>();
-  const finalize = vi.fn<(bytes: Uint8Array) => object>(() => ({}));
+  const finalize = vi.fn<(bytes: Uint8Array, ...rest: unknown[]) => object>(() => ({}));
+  const finalizeFromSource = vi.fn<(...args: unknown[]) => object>(() => ({}));
   const emptyShard = () => ({
     ids: new Uint32Array(), starts: new Uint32Array(), lengths: new Uint32Array(), classes: new Uint8Array(), handoff: 0,
   });
@@ -32,9 +33,10 @@ const wasm = vi.hoisted(() => {
     scanEntityIndexShard() { return emptyShard(); }
     buildPrePassStreamingSharded() { shardedPrepass(); }
     setPrepassGeometryFinishes(ids: Uint32Array, finishes: Float32Array) { stashFinishes(ids, finishes); }
-    finalizePrepassStyles(bytes: Uint8Array) { return finalize(bytes); }
+    finalizePrepassStyles(bytes: Uint8Array, ...rest: unknown[]) { return finalize(bytes, ...rest); }
+    finalizePrepassStylesFromSource(...args: unknown[]) { return finalizeFromSource(...args); }
   }
-  return { installs, shardedPrepass, stashFinishes, finalize, MockIfcAPI };
+  return { installs, shardedPrepass, stashFinishes, finalize, finalizeFromSource, MockIfcAPI };
 });
 
 vi.mock('@ifc-lite/wasm', () => ({ IfcAPI: wasm.MockIfcAPI }));
@@ -53,6 +55,7 @@ beforeEach(() => {
   wasm.stashFinishes.mockClear();
   wasm.finalize.mockReset();
   wasm.finalize.mockImplementation(() => ({}));
+  wasm.finalizeFromSource.mockClear();
   vi.spyOn(console, 'warn').mockImplementation(() => undefined);
 });
 afterEach(() => vi.restoreAllMocks());
@@ -138,6 +141,7 @@ describe('WorkerPrepass copy retries (#14144)', () => {
       orphanIds: new Uint32Array(), orphanColors: new Float32Array(), geomIds, geomColors: new Float32Array(4), geomFinishes,
       colourMapSpans: new Uint32Array(), materialDefSpans: new Uint32Array(), relMaterialSpans: new Uint32Array(),
       voidSpans: new Uint32Array(), fillsSpans: new Uint32Array(), aggregateSpans: new Uint32Array(), planeAngleToRadians: 1,
+      definesByTypeSpans: new Uint32Array(),
     };
     new WorkerPrepass().finalize(new IfcAPI(), message);
 
@@ -152,5 +156,34 @@ describe('WorkerPrepass copy retries (#14144)', () => {
     expect(firstStash).toBeLessThan(firstFinalize);
     expect(firstFinalize).toBeLessThan(secondStash);
     expect(secondStash).toBeLessThan(secondFinalize);
+  });
+});
+
+describe('WorkerPrepass finalize arguments (#14048)', () => {
+  const definesByTypeSpans = Uint32Array.of(31, 400, 60);
+  const message = (sharedBuffer: SharedArrayBuffer, sourceSessionId?: string): GeometryWorkerFinalizeStylesMessage => ({
+    type: 'finalize-styles', sharedBuffer, sourceSessionId,
+    orphanIds: new Uint32Array(), orphanColors: new Float32Array(), geomIds: new Uint32Array(), geomColors: new Float32Array(),
+    colourMapSpans: new Uint32Array(), materialDefSpans: new Uint32Array(), relMaterialSpans: new Uint32Array(),
+    voidSpans: new Uint32Array(), fillsSpans: new Uint32Array(), aggregateSpans: new Uint32Array(), planeAngleToRadians: 1,
+    definesByTypeSpans,
+  });
+
+  it('passes the type relations as the last argument, on the shared view and on the copy retry', () => {
+    wasm.finalize.mockImplementation((bytes) => {
+      if (bytes.buffer instanceof SharedArrayBuffer) throw new TypeError('shared view refused');
+      return {};
+    });
+    new WorkerPrepass().finalize(new IfcAPI(), message(new SharedArrayBuffer(8)));
+    expect(wasm.finalize.mock.calls.map((args) => args.at(-1))).toEqual([definesByTypeSpans, definesByTypeSpans]);
+  });
+
+  it('passes the type relations as the last argument when the installed source is reused', () => {
+    const prepass = new WorkerPrepass();
+    const api = new IfcAPI();
+    prepass.scan(api, scanMessage('load'));
+    prepass.finalize(api, message(new SharedArrayBuffer(8), 'load'));
+    expect(wasm.finalize).not.toHaveBeenCalled();
+    expect(wasm.finalizeFromSource.mock.calls.map((args) => args.at(-1))).toEqual([definesByTypeSpans]);
   });
 });

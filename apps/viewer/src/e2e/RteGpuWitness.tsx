@@ -372,7 +372,7 @@ export function RteGpuWitness() {
   }, []);
 
   return (
-    <main style={{ background: '#0b1020', color: '#e8eefc', minHeight: '100vh', padding: 24, fontFamily: 'ui-monospace, monospace' }}>
+    <main className="min-h-screen bg-background p-6 font-mono text-foreground">
       <h1>RTE GPU witness (#5049)</h1>
       <p>Hardware-only production-renderer acceptance. Software adapters are reported as skipped, never passed.</p>
       <canvas ref={canvasRef} width={640} height={480} style={{ display: 'block', width: 640, height: 480 }} />

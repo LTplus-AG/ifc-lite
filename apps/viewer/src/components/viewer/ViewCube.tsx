@@ -97,13 +97,6 @@ export const ViewCube = forwardRef<ViewCubeRef, ViewCubeProps>(
       },
     }), []);
 
-    // Initial rotation from props (only on mount)
-    useEffect(() => {
-      if (rotationContainerRef.current) {
-        rotationContainerRef.current.style.transform = cubeTransform(rotationX, rotationY);
-      }
-    }, []); // Empty deps - only set initial rotation
-
     const half = size / 2;
     const band = facesOnly ? 0 : VIEW_CUBE_EDGE_BAND_PX;
     // The label's room: the whole face, less its 1px frame and 2px of air each

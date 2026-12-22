@@ -19,6 +19,7 @@ import assert from 'node:assert/strict';
 import { IfcTypeEnum, PropertyValueType, QuantityType } from '@ifc-lite/data';
 import { extractLengthUnitScale } from '@ifc-lite/parser';
 import { collectAnnotationEntityIds } from '../../components/viewer/hierarchy/hierarchyGeometry.js';
+import { GEOMETRY_OUTPUT_REVISION } from '../../hooks/geometryCacheKey.js';
 import { getIfcLengthUnitScale } from '../geo/effective-georef.js';
 import { EntityBlockIndex } from './entity-block-index.js';
 import { fnv1a64Ascii } from './sorted-guid-table.js';
@@ -42,7 +43,7 @@ import {
   decodeQuantityRecord,
   parseStepTypedValue,
 } from './unbounded-hydration-extract.js';
-import { wrapBrowserDir } from './opfs-storage-host.js';
+import { UNBOUNDED_MANIFEST_VERSION, wrapBrowserDir } from './opfs-storage-host.js';
 import {
   OpfsStorageController,
   type OpfsDirLike,
@@ -220,7 +221,7 @@ class SparseVirtualFile implements UnboundedFileReader {
 function makeManifestBase(
   fileSize: number,
   lastModified: number,
-): Omit<UnboundedManifest, 'version' | 'tableFences' | 'tileRing'> {
+): Omit<UnboundedManifest, 'version' | 'geometryRevision' | 'tableFences' | 'tileRing'> {
   return {
     fingerprint: 'fp-test',
     fileName: 'campus-50gb.ifc',
@@ -767,7 +768,7 @@ describe('OpfsStorageController cold/warm lifecycle (#13165, #13194)', () => {
     // Warm hit with matching size & lastModified.
     const warm = await ctrl.checkWarm({ key, fileSize, lastModified });
     assert.equal(warm.hit, true);
-    assert.equal(warm.manifest?.version, 2, 'manifest version must be bumped to 2 for TMT2/UTL2 (#13206)');
+    assert.equal(warm.manifest?.version, UNBOUNDED_MANIFEST_VERSION);
     assert.ok(warm.spatialTreeBuf, 'SPT2 spatial_tree.bin must round-trip on warm reopen');
     const restoredTree = deserializeSpatialTree(warm.spatialTreeBuf);
     assert.equal(restoredTree?.nodes.length, 2);
@@ -809,8 +810,8 @@ describe('OpfsStorageController cold/warm lifecycle (#13165, #13194)', () => {
       false,
       'legacy v1 manifest must be treated as a cache miss after v2 TMT2/UTL2 bump (#13206)',
     );
-    host.dirs.get(key)!.set('manifest.json', savedManifestBytes);
 
+    // The stale entry is still there, so this also covers replacing it (#14048).
     // Cold re-scan without optional hlod/protos/spatialTree must clear stale files & truncate reused ring segments (#13194).
     host.dirs.get(key)!.set('protos.bin', new Uint8Array([99, 98, 97]));
     await ctrl.beginCold({ key });
@@ -827,12 +828,41 @@ describe('OpfsStorageController cold/warm lifecycle (#13165, #13194)', () => {
     assert.equal(warm2.spatialTreeBuf, undefined, 'stale spatial_tree.bin must be cleared on cold re-scan');
     assert.equal(ctrl.readCachedTile(1), null, 'reused ring segments must start empty on cold re-scan');
     assert.deepEqual(warm2.manifest?.tileRing.segSizes, [0, 0, 0]);
+    assert.deepEqual([...host.dirs.keys()], [key], 'the re-scan must reuse the directory, not add a second copy');
 
     await ctrl.invalidate(key);
     assert.equal((await ctrl.checkWarm({ key, fileSize, lastModified })).hit, false);
     // Invalidating an absent key (NotFoundError) succeeds silently.
     await ctrl.invalidate('never-existed');
   });
+
+  // #14048: one test per manifest, so a red run names every one that is served. `undefined` drops the field.
+  const current = GEOMETRY_OUTPUT_REVISION;
+  for (const [name, change, hit] of [
+    ['as written', {}, true],
+    ['of version 2 with the current geometry revision', { version: 2, geometryRevision: current }, false],
+    ['of the previous geometry revision', { geometryRevision: current - 1 }, false],
+    ['of a later geometry revision', { geometryRevision: current + 1 }, false],
+    ['with the geometry revision as a string', { geometryRevision: String(current) }, false],
+    ['without a geometry revision', { geometryRevision: undefined }, false],
+  ] as const) {
+    it(`${hit ? 'serves' : 'does not serve'} the tiles of a manifest ${name} (#14048)`, async () => {
+      const host = new MemoryOpfsHost();
+      const ctrl = new OpfsStorageController(host);
+      const key = 'geometry-revision';
+      await ctrl.beginCold({ key });
+      await ctrl.finalizeCold({
+        manifestBase: makeManifestBase(1024, 1),
+        blocksBuf: new Uint8Array([1]).buffer,
+        tilesMetaBuf: new Uint8Array([2]).buffer,
+      });
+      ctrl.close();
+      const files = host.dirs.get(key)!;
+      const written = JSON.parse(new TextDecoder().decode(files.get('manifest.json')!));
+      files.set('manifest.json', enc.encode(JSON.stringify({ ...written, ...change })));
+      assert.equal((await ctrl.checkWarm({ key, fileSize: 1024, lastModified: 1 })).hit, hit);
+    });
+  }
 
   it('validates batches atomically, rejects retry after failed finalize, propagates invalidation/short-write errors, and serializes worker RPC (#13194)', async () => {
     const host = new MemoryOpfsHost();

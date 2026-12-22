@@ -300,3 +300,31 @@ fn an_admission_refusal_inside_the_chain_drops_the_symbol() {
         assert!(t.tx.is_nan() && t.ty.is_nan(), "{what}: {t:?}");
     }
 }
+
+/// A `ContextOfItems` that names neither a context nor a subcontext is
+/// malformed: the elevation is unresolved and the plan position kept, whether
+/// or not the product has a body. A subcontext is the control: it inherits its
+/// WCS and stays at a genuine zero.
+#[test]
+fn a_context_of_the_wrong_type_is_unresolved() {
+    let body = "#1=IFCSHAPEREPRESENTATION(#3,'Annotation','Annotation2D',(#9));\n\
+                #2=IFCSHAPEREPRESENTATION(#5,'Annotation','Annotation2D',(#9));\n\
+                #3=IFCAXIS2PLACEMENT3D(#4,$,$);\n#4=IFCCARTESIANPOINT((5.,6.,7.));\n\
+                #5=IFCGEOMETRICREPRESENTATIONSUBCONTEXT('Body','Model',*,*,*,*,#6,$,.MODEL_VIEW.,$);\n";
+    let content = format!("{HEADER}{body}{FOOTER}");
+    let mut decoder = EntityDecoder::new(&content);
+    for policy in [
+        ContextWcsPolicy::Compose,
+        ContextWcsPolicy::IgnoreForProductBody,
+    ] {
+        let mut resolve = |id| {
+            let rep = decoder.decode_by_id(id).expect("representation decodes");
+            resolve_context_transform(&rep, &mut decoder, 1.0, policy)
+        };
+        let wrong = resolve(1);
+        assert!(wrong.tz.is_nan(), "{policy:?}: {wrong:?}");
+        assert_eq!((wrong.tx, wrong.ty), (0.0, 0.0), "{policy:?}: {wrong:?}");
+        let subcontext = resolve(2);
+        assert_eq!(subcontext.tz, 0.0, "{policy:?}: {subcontext:?}");
+    }
+}

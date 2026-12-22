@@ -21,7 +21,7 @@ import { unpackShardResultMessage } from './geometry-parallel-ooc-dispatch.js';
 import {
   PREPASS_CLASS_STYLED_ITEM, PREPASS_CLASS_INDEXED_COLOUR_MAP, PREPASS_CLASS_MATERIAL_DEF_REPR,
   PREPASS_CLASS_REL_ASSOCIATES_MATERIAL, PREPASS_CLASS_REL_VOIDS, PREPASS_CLASS_REL_FILLS, PREPASS_CLASS_REL_AGGREGATES,
-  extractPrepassSpanLists,
+  PREPASS_CLASS_REL_DEFINES_BY_TYPE, extractPrepassSpanLists,
 } from './prepass-routing.js';
 import { mergeShardStyleSlices, type MergedShardStyles, type StylesSlice } from './shard-style-merge.js';
 import { stitchShards, type ShardColumns, type StitchedShards } from './shard-stitch.js';
@@ -63,6 +63,7 @@ interface SupportSpans {
   colourMapSpans: Uint32Array; materialDefSpans: Uint32Array;
   relMaterialSpans: Uint32Array; voidSpans: Uint32Array;
   fillsSpans: Uint32Array; aggregateSpans: Uint32Array;
+  definesByTypeSpans: Uint32Array;
 }
 
 export class ShardedPrepass {
@@ -195,6 +196,7 @@ export class ShardedPrepass {
       voidSpans: spanLists.get(PREPASS_CLASS_REL_VOIDS)!,
       fillsSpans: spanLists.get(PREPASS_CLASS_REL_FILLS)!,
       aggregateSpans: spanLists.get(PREPASS_CLASS_REL_AGGREGATES)!,
+      definesByTypeSpans: spanLists.get(PREPASS_CLASS_REL_DEFINES_BY_TYPE)!,
     };
     const styledSpans = spanLists.get(PREPASS_CLASS_STYLED_ITEM)!;
     const styledCount = styledSpans.length / 3;

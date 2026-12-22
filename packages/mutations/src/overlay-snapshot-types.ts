@@ -1,6 +1,7 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+import type { DetachedSet } from './detached-sets.js';
 import type { PropertySet, QuantitySet } from '@ifc-lite/data';
 import type { AttributeMutation, EntityTypeMutation, IfcAttributeValue, Mutation, NewEntity, PropertyMutation, QuantityMutation } from './types.js';
 
@@ -15,6 +16,7 @@ export interface ForgottenEntityOverlayV1 {
   positional: Array<[number, IfcAttributeValue]>;
   retype: EntityTypeMutation | null;
   createdSets: { property: PropertySet[]; quantity: QuantitySet[] };
+  detachedSets?: DetachedSet[];
   deletedSets: { property: string[]; quantity: string[] };
   journal: Mutation[];
 }
@@ -42,6 +44,7 @@ export interface OverlaySnapshotV1 {
     positional: Array<[number, number, IfcAttributeValue]>;
     retypes: Array<[number, EntityTypeMutation]>;
     createdSets: { property: Array<[number, PropertySet]>; quantity: Array<[number, QuantitySet]> };
+    detachedSets?: Array<[number, DetachedSet]>;
     deletedSets: { property: Array<[number, string]>; quantity: Array<[number, string]> };
     createdEntities: NewEntity[];
     tombstones: number[];

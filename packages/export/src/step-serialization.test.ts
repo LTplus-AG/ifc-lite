@@ -60,6 +60,17 @@ describe('serializeTypedMarker', () => {
     expect(serializeStepValue({ typed: { type: 'IfcLengthMeasure', value: 3 } })).toBe('IFCLENGTHMEASURE(3.)');
   });
 
+  it('writes the digits of an integer beyond 2^53 as given, not the nearest double', () => {
+    for (const digits of ['1234567890123456789', '-9007199254740993', '+9007199254740993']) {
+      expect(serializeTypedMarker('IfcInteger', digits)).toBe(`IFCINTEGER(${digits})`);
+      expect(serializeTypedMarker('IfcCountMeasure', digits)).toBe(`IFCCOUNTMEASURE(${digits})`);
+    }
+    // Smaller text, and every REAL, keeps the form it had.
+    expect(serializeTypedMarker('IfcInteger', '9007199254740991')).toBe('IFCINTEGER(9007199254740991)');
+    expect(serializeTypedMarker('IfcCountMeasure', '3')).toBe('IFCCOUNTMEASURE(3.)');
+    expect(serializeTypedMarker('IfcReal', '3')).toBe('IFCREAL(3.)');
+  });
+
   // The marker accepts `value: string`, so a caller may copy a STEP token or a
   // word straight from the parser. Boolean/logical inner values must normalize
   // rather than fall to JS truthiness (`'.F.'` is a truthy string).

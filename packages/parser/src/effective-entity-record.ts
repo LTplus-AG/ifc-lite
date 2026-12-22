@@ -6,6 +6,11 @@ import type { IfcAttributeValue } from '@ifc-lite/data';
 import { getAttributeNamesForSchema, normalizeIfcTypeName } from './ifc-schema.js';
 import type { SchemaEntityNameSnapshot } from './schema-entity-name.js';
 
+/** Check a row up front and each aggregate before allocating its copy. The
+ * returned check throws to refuse the row, or returns false to read that
+ * aggregate as an empty list without scanning it. */
+export type MaterializationGuard = (attributes: readonly unknown[]) => (array: readonly unknown[]) => boolean;
+
 /** The pending edits a read model must fold into one entity record. */
 export interface EntityRecordEdits {
   /** Class a queued `setEntityType` gives the entity, when present. */
@@ -56,6 +61,7 @@ export function resolveEffectiveEntityRecord(
   edits: EntityRecordEdits,
   schemaVersion: string | undefined,
   snapshot?: SchemaEntityNameSnapshot,
+  beforeMaterialize?: MaterializationGuard,
 ): EffectiveEntityRecord {
   const type = edits.retype ? normalizeIfcTypeName(edits.retype) : entity.type;
   const names = getAttributeNamesForSchema(type, schemaVersion, snapshot);
@@ -67,12 +73,17 @@ export function resolveEffectiveEntityRecord(
     if (index >= 0) attributes[index] = value;
   }
   for (const [index, value] of edits.positional) attributes[index] = value;
-  return { type, attributes: literalReadValues(attributes), names };
+  const checkArray = beforeMaterialize?.(attributes);
+  return { type, attributes: literalReadValues(attributes, checkArray), names };
 }
+
+/** Where a read list holds a value that was authored as `{ literal }` or `{ typed }`.
+ * Once read, such a value looks like a plain string or a list. */
+export const convertedValues = new WeakMap<readonly unknown[], Set<number>>();
 
 /** Read literal markers at every aggregate level without changing authored
  * values, recursing on the JS stack, or revisiting shared/cyclic arrays. */
-function literalReadValues(values: unknown[]): unknown[] {
+function literalReadValues(values: unknown[], checkArray?: ReturnType<MaterializationGuard>): unknown[] {
   const result: unknown[] = new Array(values.length);
   const copies = new WeakMap<unknown[], unknown[]>([[values, result]]);
   const pending = [{ source: values, target: result }];
@@ -81,11 +92,19 @@ function literalReadValues(values: unknown[]): unknown[] {
     source.forEach((value, index) => {
       if (Array.isArray(value)) {
         let copy = copies.get(value);
-        if (!copy) { copy = new Array(value.length); copies.set(value, copy); pending.push({ source: value, target: copy }); }
+        if (!copy) {
+          if (checkArray && !checkArray(value)) { target[index] = []; return; }
+          copy = new Array(value.length);
+          copies.set(value, copy);
+          const converted = source === values ? convertedValues.get(value) : undefined;
+          if (converted) convertedValues.set(copy, converted);
+          pending.push({ source: value, target: copy });
+        }
         target[index] = copy;
       } else {
-        target[index] = value && typeof value === 'object' && 'literal' in value && typeof value.literal === 'string'
-          ? value.literal : value;
+        const isLiteral = value && typeof value === 'object' && 'literal' in value && typeof value.literal === 'string';
+        target[index] = isLiteral ? value.literal : value;
+        if (isLiteral && target !== result) convertedValues.set(target, (convertedValues.get(target) ?? new Set()).add(index));
       }
     });
   }

@@ -4,13 +4,14 @@
 
 mod regions;
 
-use super::halfspace_section_weld::{snap_to_section, weld_section};
+use self::regions::Fill;
+use super::halfspace_section_weld::{snap_to_section, weld_clipped_section};
 use crate::math::tol;
 use crate::mesh_check::EdgeLedger;
 use crate::{Mesh, Point3, Vector3};
 
 // Test-only seam for the `filled == attempted` accounting
-// (`cap_half_space_clip`, below): forces `triangulate_polygon_with_holes_refined`
+// (`cap_clipped_section`, below): forces `triangulate_polygon_with_holes_refined_bounded`
 // to fail for one specific OUTER ring index, so a "partial cap" (some outer
 // regions triangulate, one CDT-fails) is reproducible without needing to
 // construct real degenerate geometry that trips earcutr/CDT internals — the
@@ -26,7 +27,7 @@ thread_local! {
 }
 
 /// Set which outer-ring index (0-based, in processing order) should fail
-/// triangulation on the NEXT `cap_half_space_clip` call. `None` disables it.
+/// triangulation on the NEXT `cap_clipped_section` call. `None` disables it.
 /// Test-only; see [`FORCE_CDT_FAIL_ON_RING`].
 #[cfg(test)]
 pub(crate) fn force_cdt_fail_on_ring_for_test(ring: Option<usize>) {
@@ -51,14 +52,22 @@ pub(crate) fn disabled() -> bool {
 ///
 /// A watertight host clipped by a plane has exactly one open boundary — the
 /// section, lying on the cut plane. We weld coincident vertices on a grid of
-/// 1e-5 of the mesh diagonal ([`weld_section`]), chain the on-plane boundary
+/// 1e-5 of the mesh diagonal ([`weld_clipped_section`]), chain the on-plane boundary
 /// half-edges into loops, classify them into outer rings and holes by
 /// even-odd nesting, triangulate each region with the kernel's CDT, and
 /// append the result wound to face `-clip_normal` (away from the kept
 /// `+clip_normal` material). A closed cap then moves the cut wall's section
 /// vertices onto the weld ([`snap_to_section`]). A failed walk or triangulation
 /// leaves any successful regions in place, but the section stays unsnapped
-/// and the verdict is false.
+/// and the verdict is false. A flat ring ([`Fill::BesideFlatRing`]) also makes
+/// the verdict false, but the other rings' caps still meet their walls.
+///
+/// `clip_eps` is the epsilon the clip classified with
+/// ([`crate::csg::ClippingProcessor::clip_mesh_with_eps`]), taken on the HOST:
+/// the clip keeps a vertex up to that far behind the plane, so the section can
+/// run through it. A host edge that touches the plane can sit there: an
+/// extrusion rounds its depth to f32 before it is placed. A cap that looks
+/// less far loses the ring at that edge and leaves the cut open (#14118).
 ///
 /// Returns whether the cut was actually closed. This MUST be measured, never
 /// seeded: the #2171 TS clipper set `capped: true` up front and relied on the
@@ -70,10 +79,11 @@ pub(crate) fn disabled() -> bool {
 /// `false` from having never called this, not inherit a seeded `true`.
 #[must_use = "capped must be measured (this bool), never seeded — a discarded \
               result is exactly the #2171 bug where a caller assumed `true`"]
-pub(crate) fn cap_half_space_clip(
+pub(crate) fn cap_clipped_section(
     mesh: &mut Mesh,
     plane_point: Point3<f64>,
     clip_normal: Vector3<f64>,
+    clip_eps: f64,
 ) -> bool {
     // Escape hatch: revert to the pre-fix (uncapped) plane clip without a
     // rebuild, should the section cap ever misbehave on an unforeseen host.
@@ -88,13 +98,15 @@ pub(crate) fn cap_half_space_clip(
         None => return false,
     };
 
-    // Diagonal-relative tolerance for "lies on the cut plane".
-    let (mn, mx) = mesh.bounds();
-    let diag =
-        ((mx.x - mn.x).powi(2) + (mx.y - mn.y).powi(2) + (mx.z - mn.z).powi(2)).sqrt() as f64;
-    let on_plane_eps = (diag * 1.0e-5).max(1.0e-6);
+    // A non-finite vertex has no place on the weld grid (a NaN coordinate
+    // quantises to cell 0) and no section through it is closed.
+    if mesh.positions.iter().any(|c| !c.is_finite()) {
+        return false;
+    }
+    // Diagonal-relative spatial weld spacing, independent of plane admission.
+    let weld_eps = (bounds_diagonal(mesh) * 1.0e-5).max(1.0e-6);
 
-    // Weld coincident vertices on a spatial grid tied to the on-plane tolerance,
+    // Weld coincident vertices on a diagonal-relative spatial grid,
     // NOT exact f32 bits. Exact-bit welding is too strict for the layer path: the
     // innermost slab is built by TWO successive plane clips (after_prev, then the
     // FLIPPED before_next), and each clip regenerates the section vertices via
@@ -103,23 +115,52 @@ pub(crate) fn cap_half_space_clip(
     // ~1 ULP — both flagged on-plane yet left UNWELDED by an exact-bits key. That
     // 1-ULP gap breaks the boundary chain: a sub-loop dead-ends and is dropped,
     // leaving open edges (a non-watertight slab → "see inside" / no 2D fill).
-    // Quantising to on_plane_eps (orders of magnitude finer than any real wall
+    // Quantising to weld_eps (orders of magnitude finer than any real wall
     // feature) snaps the ULP-twins into one bucket so the loop closes.
     // Single-plane callers (opening cuts) have no such twins, so genuinely
     // distinct corners stay in distinct buckets.
-    let (pos, on_plane, welded) = weld_section(mesh, plane_point, n, on_plane_eps);
+    let (pos, on_plane, welded) = weld_clipped_section(mesh, plane_point, n, weld_eps, clip_eps);
 
     let Some(boundary) = section_loops(&mesh.indices, &welded, &on_plane) else {
         return false;
     };
     // A partial chain must not suppress other rings. The cap can contribute
     // triangles even when the section as a whole remains open.
-    let filled = regions::fill(mesh, &pos, &boundary.loops, -n);
-    let capped = filled && boundary.complete;
-    if capped {
-        snap_to_section(mesh, plane_point, n, (&pos, &on_plane, &welded));
+    let fill = regions::fill(mesh, &pos, &boundary.loops, -n);
+    if !boundary.complete || fill == Fill::Open {
+        return false;
     }
-    capped
+    snap_to_section(mesh, plane_point, n, clip_eps, (&pos, &on_plane, &welded));
+    fill == Fill::Whole
+}
+
+/// [`cap_clipped_section`] on a mesh with no larger host: the epsilon is the
+/// one a clip of `mesh` itself uses.
+#[cfg(test)]
+pub(crate) fn cap_half_space_clip(
+    mesh: &mut Mesh,
+    plane_point: Point3<f64>,
+    clip_normal: Vector3<f64>,
+) -> bool {
+    let plane = crate::csg::Plane::new(plane_point, clip_normal);
+    let clip_eps = crate::csg::ClippingProcessor::new().clip_eps(mesh, &plane);
+    cap_clipped_section(mesh, plane_point, clip_normal, clip_eps)
+}
+
+/// The bounding-box diagonal of `mesh`, whose positions are all finite.
+///
+/// It is taken in f32 as it always was, so every existing weld grid stays bit
+/// for bit, unless that overflows: a span past ~1.8e19 squares to infinity in
+/// f32, and an infinite tolerance quantised every vertex into one weld cell.
+/// Then it is taken in f64, where no finite f32 span overflows.
+fn bounds_diagonal(mesh: &Mesh) -> f64 {
+    let (mn, mx) = mesh.bounds();
+    let narrow = ((mx.x - mn.x).powi(2) + (mx.y - mn.y).powi(2) + (mx.z - mn.z).powi(2)).sqrt();
+    if narrow.is_finite() {
+        return f64::from(narrow);
+    }
+    let span = |lo: f32, hi: f32| f64::from(hi) - f64::from(lo);
+    (span(mn.x, mx.x).powi(2) + span(mn.y, mx.y).powi(2) + span(mn.z, mx.z).powi(2)).sqrt()
 }
 
 struct Boundary {

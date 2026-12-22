@@ -1,0 +1,9 @@
+--- a/packages/site-context/src/providers/berlin/lod2.ts
++++ b/packages/site-context/src/providers/berlin/lod2.ts
+@@ -68,5 +68,5 @@
+     }
+   }
+   if (!Number.isFinite(extent[0])) throw new Error('Berlin LoD2 object lacks declared ENU coordinates');
+-  return { id, xml: building };
++  return intersects(extent, bounds) ? { id, xml: building } : null;
+ }

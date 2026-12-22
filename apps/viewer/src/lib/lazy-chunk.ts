@@ -59,6 +59,7 @@ export function lazyChunk<T extends ComponentType<any>>(
       if (!isChunkLoadError(err)) throw err;
       recoverChunkLoad();
       console.warn('[lazy-chunk] chunk unavailable; rendering nothing until reload', err);
+      // The placeholder ignores its props, so it can stand in for any component type T.
       return { default: unavailable(err) as unknown as T };
     }),
   );

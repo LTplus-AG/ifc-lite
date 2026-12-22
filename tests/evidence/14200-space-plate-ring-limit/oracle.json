@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "For #14200, without the shared check a native add_face or a run of small edits can give a room ring any number of vertices.",
+  "key": "rust/geometry/src/space_dcel/ring_limit.rs",
+  "mutation": "tests/evidence/14200-space-plate-ring-limit/unlimited-ring.oracle.patch",
+  "test": "rust/geometry/src/space_dcel/ring_limit_tests.rs"
+}

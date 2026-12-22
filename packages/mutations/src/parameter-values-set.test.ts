@@ -25,6 +25,7 @@ describe('the IfcxParam_Values set', () => {
     'deleting a value': v => v.deleteProperty(1, PARAMETER_VALUES_SET, 'length'),
     'replacing the set': v => v.createPropertySet(1, PARAMETER_VALUES_SET, [{ name: 'length', value: 3 }]),
     'deleting the set': v => v.deletePropertySet(1, PARAMETER_VALUES_SET),
+    'detaching the set by GlobalId': v => v.deletePropertySet(1, PARAMETER_VALUES_SET, { globalId: PARAMETER_VALUES_SET }),
     'renaming a value': v => v.renameProperty([1], { psetName: PARAMETER_VALUES_SET, propName: 'length' }, { psetName: PARAMETER_VALUES_SET, propName: 'size' }),
     'renaming the set': v => v.renameProperty([1], { psetName: PARAMETER_VALUES_SET }, { psetName: 'Pset_Other' }),
     'moving a property into the set': v => v.renameProperty([1], { psetName: 'Pset_Own', propName: 'Width' }, { psetName: PARAMETER_VALUES_SET, propName: 'Width' }),
@@ -47,6 +48,16 @@ describe('the IfcxParam_Values set', () => {
     const v = view();
     v.setProperty(2, PARAMETER_VALUES_SET, 'length', 3, PropertyValueType.Real);
     expect(v.getPropertyValue(2, PARAMETER_VALUES_SET, 'length')).toBe(3);
+  });
+
+  it('#13829 still detaches an ordinary namesake on the same object by its GlobalId', () => {
+    const table = new PropertyTableBuilder(new StringTable());
+    for (const psetGlobalId of [PARAMETER_VALUES_SET, 'own-gid']) {
+      table.add({ entityId: 1, psetName: PARAMETER_VALUES_SET, psetGlobalId, propName: 'length', propType: PropertyValueType.Real, value: 2 });
+    }
+    const v = new MutablePropertyView(table.build(), 'm');
+    v.deletePropertySet(1, PARAMETER_VALUES_SET, { globalId: 'own-gid' });
+    expect(v.getBasePropertiesForEntity(1).map(set => set.globalId)).toEqual([PARAMETER_VALUES_SET]);
   });
 
   it('leaves the other sets of the object editable', () => {

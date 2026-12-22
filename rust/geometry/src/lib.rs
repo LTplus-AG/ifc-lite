@@ -84,6 +84,7 @@ pub mod analytic;
 mod axis_projection;
 mod curve_source;
 mod grid_axis;
+mod indexed_curve;
 mod trimmed_curve;
 mod sweep_range;
 pub(crate) mod gradient;
@@ -243,6 +244,7 @@ pub use diagnostics::{BoolFailure, BoolFailureReason, BoolOp, PendingDiagnosticS
 pub use error::{Error, Result};
 pub use float_order::cmp_f64_nan_last;
 pub use grid_axis::grid_axis_endpoints;
+pub use indexed_curve::sample_indexed_segments;
 pub use geom_hash::{
     hash_mesh_world, GeometryClosure, GeometryHasher, DEFAULT_GEOM_HASH_TOLERANCE,
     MIN_GEOM_HASH_TOLERANCE,
@@ -301,7 +303,7 @@ pub use router::{
     local_frame_set_enabled_override, meshed_representations, ClassificationStats, UNATTRIBUTED_PRODUCT_ID,
     GEOMETRY_DIAGNOSTICS_SCHEMA_VERSION, FACETED_BREP_DEDUP_FACE_LIMIT,
     BudgetRefusal, ClassificationSummary, GeometryDiagnostics, GeometryProcessor, GeometryRouter, HostBbox,
-    HostOpeningDiagnostic, ItemDedupCache, MappedInstancePlan, OpeningDiagnostic, OpeningKindDiag,
+    HostOpeningDiagnostic, ItemDedupCache, ItemFailureCounts, ItemFailures, MappedInstancePlan, ProductFailures, OpeningDiagnostic, OpeningKindDiag,
     ReasonCount, RectFastSummary, RectParam, RouterConfig, SharedMappedItemCache, AccountedMappedItemCache, SharedBrepSignatureCache, WorstHost,
 };
 

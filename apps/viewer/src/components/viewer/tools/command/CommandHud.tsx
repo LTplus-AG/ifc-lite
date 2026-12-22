@@ -22,6 +22,7 @@ import { isApplePlatform } from '@/lib/commands/chord';
 import { CommandFieldsBar } from './CommandFieldsBar';
 import { SnapHud } from './SnapHud';
 import { useAimKey } from './useAimKey';
+import { PlainButton } from '@/components/ui/plain-button';
 
 /** Tier 0: one row. Tier 1 (the fallback, never measured): stacked rows that wrap inside the lane. */
 const TIER_ROW = 0;
@@ -84,8 +85,7 @@ export function CommandBarContent({ tier, measuring = false }: { tier: number; m
     </span>
   );
   const close = (
-    <button
-      type="button"
+    <PlainButton
       onClick={() => endCommand('cancel')}
       aria-label={t('modelingCommand.closeAria')}
       title={t('modelingCommand.closeAria')}
@@ -93,7 +93,7 @@ export function CommandBarContent({ tier, measuring = false }: { tier: number; m
       className="rounded-sm p-1 text-muted-foreground hover:bg-accent hover:text-accent-foreground"
     >
       <X aria-hidden className="h-3.5 w-3.5" />
-    </button>
+    </PlainButton>
   );
   const tag = measuring ? {} : { 'data-command-id': command.id, 'data-bar-tier': tier };
   if (tier === TIER_ROW) {

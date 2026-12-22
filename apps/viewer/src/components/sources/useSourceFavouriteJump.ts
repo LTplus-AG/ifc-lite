@@ -147,6 +147,7 @@ export function useSourceFavouriteJump({
   }, [
     allFiles,
     filesHaveMore,
+    foldersHaveMore,
     loadingFiles,
     loadingFolders,
     renameFavourite,

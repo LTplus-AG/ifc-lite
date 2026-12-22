@@ -13,6 +13,10 @@ use super::bspline::evaluate_bspline_curve;
 use super::bspline_budget::{MAX_BSPLINE_CURVE_CONTROL_POINTS, MAX_BSPLINE_DEGREE, MAX_BSPLINE_EDGE_SEGMENTS};
 use super::bspline_parse::expand_knots;
 
+pub(super) fn finite_point(p: &Point3<f64>) -> bool {
+    p.x.is_finite() && p.y.is_finite() && p.z.is_finite()
+}
+
 /// Extract a CartesianPoint's coordinates from a VertexPoint entity.
 pub(super) fn extract_vertex_coords(vertex: &DecodedEntity, decoder: &mut EntityDecoder) -> Option<Point3<f64>> {
     let point_attr = vertex.get(slot::IfcVertexPoint::VERTEX_GEOMETRY.index())?;
@@ -385,6 +389,9 @@ fn chord_distance(p: &Point3<f64>, a: &Point3<f64>, b: &Point3<f64>) -> f64 {
     let s = if len_sq > 0.0 { ((p - a).dot(&ab) / len_sq).clamp(0.0, 1.0) } else { 0.0 };
     (p - (a + ab * s)).norm()
 }
+
+mod trimmed;
+pub(super) use trimmed::sample_bspline_trimmed;
 
 #[cfg(test)]
 #[path = "curves_tests.rs"]

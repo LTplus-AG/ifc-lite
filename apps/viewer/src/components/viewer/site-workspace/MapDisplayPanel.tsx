@@ -10,6 +10,7 @@ import { useTranslation } from '@/i18n';
 import { isFeatureEnabled, subscribeFeatureSelection } from '@/lib/features';
 import { useViewerStore } from '@/store';
 import { GroundXrayControls } from '@/components/viewer/GroundXrayControls';
+import { WorldContextToggle } from '@/components/viewer/site-context/WorldContextToggle';
 import { CustomBasemapEditor } from '@/components/viewer/CustomBasemapEditor';
 import { CustomTilesetEditor } from '@/components/viewer/CustomTilesetEditor';
 
@@ -34,6 +35,7 @@ export function MapDisplayPanel() {
 
   return (
     <div className="flex flex-col gap-2 p-3 text-xs">
+      <WorldContextToggle forBaseMap />
       <div className="flex flex-col gap-1">
         <span className="text-2xs uppercase tracking-wider text-muted-foreground">{t('viewportLighting.sunSkyPanel.cesium.baseMapLabel')}</span>
         <Select value={source} onValueChange={(value) => setSource(value as CesiumDataSource)}>

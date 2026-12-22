@@ -6,6 +6,9 @@
 
 use super::mesh_point;
 use super::NORMALIZE_EPSILON;
+use crate::kernel::arrangement::exact_ray_hits_tri;
+use crate::kernel::predicates::orient3d_explicit;
+use crate::kernel::Sign;
 use crate::math::aabb::Aabb3f32;
 use crate::math::v3::{self, V3};
 use crate::{Mesh, Point3, Vector3};
@@ -50,6 +53,90 @@ pub(crate) fn ray_triangle_param(
         return None;
     }
     Some(v3::dot(e2, qvec) * inv_det)
+}
+
+/// The forward ray whose crossings are counted, with everything that is the same for
+/// each triangle. The slack of [`ray_triangle_param`] accepts a shared edge from both
+/// sides, which counts one crossing twice, so within the slack of an edge the exact
+/// side decides.
+/// [`PARITY_RAY_DIR`] is a decimal fraction, so real coordinates can get there.
+/// The slack is a share of the triangle, and rounding is a larger share of a thin
+/// one: it grows as the determinant shrinks. That covers the rounding while an edge
+/// length times the distance from `origin` to a corner stays below about 5e5 m²; beyond
+/// that the quick test may differ from the exact one. Below `det_eps`, and at zero,
+/// the quotients are noise and the exact test decides alone.
+///
+/// The distance to the hit is a length, not a share, and has its own bound. Its numerator is
+/// `(c-a) . ((origin-a) x (b-a))`, and all its roundings together stay below 48 units of
+/// 2^-53, or 5.4e-15, times the lengths of the three. Below 1e-14 times that product,
+/// the exact test decides whether the hit is ahead of the origin or behind it.
+///
+/// The ray starts [`Self::SKIN`] ahead of the point it is asked for. A probe on a face of the
+/// solid is off it by its own rounding, and the sign of that must not decide.
+pub(crate) struct ParityRay {
+    origin: V3,
+    far: V3,
+    dir: V3,
+    det_min: f64,
+}
+
+impl ParityRay {
+    /// In metres. Moving the start keeps the quick and the exact test on one rule.
+    const SKIN: f64 = 1e-9;
+
+    pub(crate) fn new(point: V3, dir: V3, det_eps: f64) -> Self {
+        let origin = v3::add(point, v3::scale(dir, Self::SKIN));
+        // The exact test takes the line through `far`, which is rounded. Both must see one line.
+        let far = v3::add(origin, dir);
+        Self { origin, far, dir: v3::sub(far, origin), det_min: det_eps.max(f64::MIN_POSITIVE) }
+    }
+
+    /// Whether the ray crosses `t`. The steps are those of [`ray_triangle_param`].
+    #[inline]
+    pub(crate) fn crosses(&self, t: &[V3; 3]) -> bool {
+        const SLACK: f64 = 1e-9;
+        let [a, b, c] = *t;
+        let (e1, e2) = (v3::sub(b, a), v3::sub(c, a));
+        let pvec = v3::cross(self.dir, e2);
+        let det = v3::dot(e1, pvec);
+        if det.abs() >= self.det_min {
+            // From 1 on, the quotient is not above `SLACK`.
+            let slack = if det.abs() >= 1.0 { SLACK } else { SLACK / det.abs() };
+            let inv_det = 1.0 / det;
+            let tvec = v3::sub(self.origin, a);
+            let u = v3::dot(tvec, pvec) * inv_det;
+            if !(-slack..=1.0 + slack).contains(&u) {
+                return false;
+            }
+            let qvec = v3::cross(tvec, e1);
+            let v = v3::dot(self.dir, qvec) * inv_det;
+            if v < -slack || u + v > 1.0 + slack {
+                return false;
+            }
+            if u.min(v).min(1.0 - u - v) > slack {
+                let dist = v3::dot(e2, qvec) * inv_det;
+                let size = v3::norm(e1) * v3::norm(e2) * v3::norm(tvec);
+                if dist.abs() * det.abs() > 1e-14 * size {
+                    return dist > 0.0;
+                }
+            }
+        }
+        self.crosses_exactly(t)
+    }
+
+    /// Whether the ray passes `t`, a triangle it [`Self::crosses`], from behind: out of the
+    /// solid `t` bounds. The start is then off the plane of `t`, and its exact side holds
+    /// also at an edge and on a sliver, where the rounded normal need not.
+    fn leaves_through(&self, t: &[V3; 3]) -> bool {
+        orient3d_explicit(t[0], t[1], t[2], self.origin) == Sign::Positive
+    }
+
+    #[cold]
+    fn crosses_exactly(&self, t: &[V3; 3]) -> bool {
+        let [a, b, c] = *t;
+        // Two equal corners span no area, so no line passes all three edges on one side.
+        a != b && b != c && c != a && exact_ray_hits_tri(self.origin, self.far, t)
+    }
 }
 
 /// Whether the infinite line through `point` along `axis` crosses any
@@ -182,32 +269,29 @@ const PARITY_DIR_B: Vector3<f64> = Vector3::new(-0.412_889_7, 0.734_115_3, -0.53
 /// disagree (see [`point_inside_mesh_agreed`], which this implies).
 pub(in crate::router::voids) fn enclosing_winding_agreed(mesh: &Mesh, point: Point3<f64>) -> Option<i32> {
     let along = |dir: Vector3<f64>| -> i32 {
-        crossings(mesh, point, dir)
-            .map(|[a, b, c]| if (b - a).cross(&(c - a)).dot(&dir) > 0.0 { 1 } else { -1 })
-            .sum()
+        let ray = ParityRay::new(point.into(), dir.into(), 1e-9);
+        crossings(mesh, &ray).map(|t| if ray.leaves_through(&t) { 1 } else { -1 }).sum()
     };
     let winding = along(PARITY_DIR_A);
     (winding.abs() == 1 && along(PARITY_DIR_B) == winding).then_some(winding)
 }
 
 fn parity_along(mesh: &Mesh, point: Point3<f64>, dir: Vector3<f64>) -> bool {
-    crossings(mesh, point, dir).count() % 2 == 1
+    crossings(mesh, &ParityRay::new(point.into(), dir.into(), 1e-9)).count() % 2 == 1
 }
 
-/// The triangles of `mesh` the ray from `point` along `dir` passes through.
-fn crossings(mesh: &Mesh, point: Point3<f64>, dir: Vector3<f64>) -> impl Iterator<Item = [Point3<f64>; 3]> + '_ {
+/// The triangles of `mesh` that `ray` crosses.
+fn crossings<'a>(mesh: &'a Mesh, ray: &'a ParityRay) -> impl Iterator<Item = [V3; 3]> + 'a {
     mesh.indices.chunks_exact(3).filter_map(move |tri| {
-        let [a, b, c] = [mesh_point(mesh, tri[0])?, mesh_point(mesh, tri[1])?, mesh_point(mesh, tri[2])?];
-        let t = ray_triangle_param(point.into(), dir.into(), a.into(), b.into(), c.into(), 1e-9, 1e-9)?;
-        (t > 1e-9).then_some([a, b, c])
+        let corner = |i: usize| mesh_point(mesh, tri[i]).map(V3::from);
+        let t = [corner(0)?, corner(1)?, corner(2)?];
+        ray.crosses(&t).then_some(t)
     })
 }
 
 /// Forward-ray crossing parity: `true` when `point` lies inside the closed
 /// `mesh`. Casts a ray in a fixed off-axis direction and counts triangle
-/// crossings ahead of the origin — an odd count means inside. The skewed
-/// direction keeps the ray from grazing axis-aligned shared edges/vertices
-/// (the common case for box cutters), so the parity stays reliable.
+/// crossings ahead of the origin — an odd count means inside.
 pub(in crate::router::voids) fn point_inside_mesh(mesh: &Mesh, point: Point3<f64>) -> bool {
     parity_along(mesh, point, PARITY_DIR_A)
 }
@@ -301,26 +385,5 @@ pub(in crate::router::voids) fn mesh_vertex_centroid(mesh: &Mesh) -> Option<Poin
 mod tests;
 
 #[cfg(test)]
-mod two_ray_tests {
-    use super::*;
-
-    /// Two rays must agree before a point is outside. The unit box has no +x
-    /// face: the first ray leaves through the gap and misreads the point
-    /// inside, the second one meets the bottom face. No ray comes near an edge,
-    /// so this does not depend on how a hit there counts.
-    #[test]
-    fn a_point_is_outside_only_when_both_rays_say_so() {
-        let mut torn = Mesh::new();
-        for (x, y) in [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)] {
-            torn.positions.extend_from_slice(&[x, y, 0.0, x, y, 1.0]);
-        }
-        // Even vertices are the bottom corners, each followed by its top one.
-        for [a, b, c, d] in [[0, 6, 4, 2], [1, 3, 5, 7], [0, 2, 3, 1], [4, 6, 7, 5], [0, 1, 7, 6]] {
-            torn.indices.extend_from_slice(&[a, b, c, a, c, d]);
-        }
-        let inside = Point3::new(0.5, 0.2, 0.2);
-        assert!(!point_inside_mesh(&torn, inside), "premise: the first ray misreads the point");
-        assert!(!point_outside_mesh_agreed(&torn, inside), "the second ray disagrees");
-        assert!(point_outside_mesh_agreed(&torn, Point3::new(2.0, 2.0, 2.0)), "both rays agree");
-    }
-}
+#[path = "parity_two_ray_tests.rs"]
+mod two_ray_tests;

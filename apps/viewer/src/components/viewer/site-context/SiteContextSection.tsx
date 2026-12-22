@@ -9,7 +9,7 @@
  * data. Nothing is fetched before the user chooses to load.
  */
 
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
 import { Mountain } from 'lucide-react';
 import { useTranslation } from '@/i18n';
 import { Button } from '@/components/ui/button';
@@ -70,6 +70,7 @@ export function SiteContextSection({ modelId, editable = false, onConfirmVertica
   const { t } = useTranslation();
   const anchor = useSiteContextAnchor(modelId);
   const sectionRef = useRef<HTMLElement>(null);
+  const titleId = useId();
   const isContextModel = useViewerStore((s) => s.siteContextModels.has(modelId));
   const { addModel, removeModel } = useIfc();
 
@@ -82,13 +83,13 @@ export function SiteContextSection({ modelId, editable = false, onConfirmVertica
   return (
     <section
       ref={sectionRef}
-      aria-labelledby={`site-context-${modelId}`}
+      aria-labelledby={titleId}
       data-testid="site-context-section"
       className={`border-t border-border px-3 py-2 space-y-2 ${GEOREF_FOCUS_CLASS}`}
     >
       <div className="flex items-center gap-2">
         <Mountain className="h-3 w-3 text-muted-foreground shrink-0" />
-        <h3 id={`site-context-${modelId}`} className="text-xs font-semibold text-foreground">
+        <h3 id={titleId} className="text-xs font-semibold text-foreground">
           {t('siteContext.section.title')}
         </h3>
       </div>

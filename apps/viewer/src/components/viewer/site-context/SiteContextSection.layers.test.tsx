@@ -205,7 +205,7 @@ test('SiteContextSection preserves modelId, editable and onConfirmVerticalDatum 
   assert.equal(abortController.signal.aborted, true);
 
   // Per-layer visibility toggle updates the loaded terrain model in store.
-  const showTerrain = [...root.querySelectorAll('label')].find(el => el.textContent?.includes('Show Terrain'));
+  const showTerrain = [...root.querySelectorAll('label')].find(el => el.textContent?.includes('Terrain visible in 3D'));
   const checkbox = showTerrain?.querySelector<HTMLInputElement>('input[type="checkbox"]');
   assert.ok(checkbox, 'the terrain can be hidden');
   assert.equal(checkbox.checked, true);
@@ -279,7 +279,7 @@ test('SiteContextSection retains Swiss capabilities, per-layer visibility, parti
   assert.equal(abortController.signal.aborted, true);
 
   // Per-layer visibility toggle updates loaded Swiss parcel model.
-  const showParcel = [...root.querySelectorAll('label')].find(el => el.textContent?.includes('Show Parcel'));
+  const showParcel = [...root.querySelectorAll('label')].find(el => el.textContent?.includes('Parcel visible in 3D'));
   const checkbox = showParcel?.querySelector<HTMLInputElement>('input[type="checkbox"]');
   assert.ok(checkbox, 'the parcels can be hidden');
   click(checkbox);
@@ -350,6 +350,58 @@ test('a Swiss attempt that fails late does not put an error over a newer one tha
   assert.equal(root.querySelector('[role="alert"]') === null, true, 'no error is shown');
 });
 
+test('one outage is reported once, and only for the model it was loaded for', async () => {
+  const zurich = georeferencedModel('zurich', 'EPSG:2056', 2683100, 1247900, 410, 'LN02');
+  const bern = georeferencedModel('bern', 'EPSG:2056', 2600000, 1199700, 540, 'LN02');
+  useViewerStore.setState({ models: new Map([[zurich.id, zurich], [bern.id, bern]]) });
+  const failRun = (anchorModelId: string, categories: ('terrain' | 'parcel' | 'buildings')[], reason: string) => act(() => {
+    const run = new AbortController();
+    const { beginSiteContextRequest, finishSiteContextRequest } = useViewerStore.getState();
+    beginSiteContextRequest({ anchorModelId, centre: { x: 0, y: 0 }, radius: 100, categories, imagery: false, startedAt: 0 }, run);
+    finishSiteContextRequest(run, { requests: 7, bytes: 0, cacheHits: 0, elapsedMs: 0 }, reason);
+  });
+  failRun(zurich.id, ['terrain', 'parcel', 'buildings'], 'offline');
+  const alerts = async (modelId: string) => {
+    cleanup();
+    const root = render(<SiteContextSection modelId={modelId} editable />);
+    await waitFor(() => Boolean(buttonByText(root, 'Load site context')), 'the Swiss section is ready');
+    return [...root.querySelectorAll('[role="alert"]')].map(el => el.textContent);
+  };
+  assert.deepEqual(await alerts(zurich.id), ['offline']);
+  act(() => useViewerStore.setState({ siteContextError: 'offline' }));
+  assert.deepEqual(await alerts(zurich.id), ['offline'], 'the reason of the whole run is not repeated per layer');
+  assert.deepEqual(await alerts(bern.id), []);
+
+  failRun(bern.id, ['terrain'], 'too slow');
+  assert.deepEqual(await alerts(bern.id), ['too slow'], 'layers this run did not ask for keep the failure of their own model');
+  assert.deepEqual(await alerts(zurich.id), ['offline']);
+
+  act(() => useViewerStore.getState().setSiteContextError(null, zurich.id, null));
+  assert.equal(useViewerStore.getState().siteContextStats, null, 'the figures of the other run are gone');
+  assert.deepEqual(await alerts(bern.id), ['too slow']);
+});
+
+test('a layer that fails after its old model was removed during the reload still says why', async () => {
+  const bern = georeferencedModel('bern', 'EPSG:2056', 2600000, 1199700, 540, 'LN02');
+  const oldTerrain = { ...fixtureModel('old-terrain'), visible: true };
+  useViewerStore.setState({
+    models: new Map([[bern.id, bern], [oldTerrain.id, oldTerrain]]),
+    siteContextCategories: { terrain: { status: 'done', modelId: oldTerrain.id, anchorModelId: bern.id, requestedFor: bern.id, issues: [], attribution: [] } },
+  });
+  const root = render(<SiteContextSection modelId={bern.id} editable />);
+  await waitFor(() => Boolean(buttonByText(root, 'Load site context')), 'the Swiss section is ready');
+  act(() => {
+    const run = new AbortController();
+    useViewerStore.getState().beginSiteContextRequest({ anchorModelId: bern.id, centre: { x: 0, y: 0 }, radius: 100, categories: ['terrain'], imagery: false, startedAt: 0 }, run);
+    useViewerStore.getState().removeModel(oldTerrain.id);
+    assert.equal(useViewerStore.getState().siteContextCategories.terrain?.modelId, undefined, 'the removal reset the record');
+    useViewerStore.getState().setSiteContextCategory(run, 'terrain', { status: 'error', issues: [{ code: 'site-context-failed', severity: 'error', message: 'no geometry' }] });
+    useViewerStore.getState().finishSiteContextRequest(run, null);
+  });
+  await waitFor(() => Boolean(buttonByText(root, 'Load site context')) && !buttonByText(root, 'Cancel'), 'the section shows that the run has ended');
+  assert.deepEqual([...root.querySelectorAll('[role="alert"]')].map(el => el.textContent), ['no geometry']);
+});
+
 test('SiteContextSection preserves Flat 2D plan-only option and keeps existing buildings layer on terrain outage', async () => {
   proj4.defs('EPSG:32654', '+proj=utm +zone=54 +datum=WGS84 +units=m +no_defs');
   const tokyo = georeferencedModel('tokyo', 'EPSG:32654', 388_000, 3_950_000, 12, 'EPSG:3855');
@@ -364,6 +416,7 @@ test('SiteContextSection preserves Flat 2D plan-only option and keeps existing b
         status: 'error',
         modelId: existingBuildings.id,
         anchorModelId: tokyo.id,
+        requestedFor: tokyo.id,
         issues: [{
           code: 'footprint-terrain-ground-unavailable',
           severity: 'warning',
@@ -394,7 +447,7 @@ test('SiteContextSection preserves Flat 2D plan-only option and keeps existing b
   assert.equal(planarRadio.checked, true);
 
   // Existing placed buildings layer remains controllable despite the outage alert.
-  const showBuildings = [...root.querySelectorAll('label')].find(el => el.textContent?.includes('Show Buildings'));
+  const showBuildings = [...root.querySelectorAll('label')].find(el => el.textContent?.includes('Buildings visible in 3D'));
   const checkbox = showBuildings?.querySelector<HTMLInputElement>('input[type="checkbox"]');
   assert.ok(checkbox, 'existing buildings layer visibility toggle must remain available');
   assert.equal(checkbox.checked, true);

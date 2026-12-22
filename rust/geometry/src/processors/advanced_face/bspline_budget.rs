@@ -90,8 +90,8 @@ pub(super) const MAX_BSPLINE_EDGE_SEGMENTS: usize = 128;
 const CURVE_EVALUATIONS: u64 = 16 * MAX_BSPLINE_EDGE_SEGMENTS as u64;
 
 /// Evaluation terms that count as one curve visit of a profile's traversal
-/// budget. An arc written as a NURBS costs 2 visits, a cubic with 100 control
-/// points about 50.
+/// budget. An arc written as a NURBS costs 3 visits, a cubic with 100 control
+/// points 64.
 const CURVE_TERMS_PER_VISIT: u64 = 16384;
 
 /// What sampling a curve of `degree` over `points` control points charges to
@@ -100,7 +100,7 @@ const CURVE_TERMS_PER_VISIT: u64 = 16384;
 /// target refuses the same file.
 pub(super) fn curve_visits(degree: usize, points: usize) -> u32 {
     let (p, n) = (degree.min(MAX_BSPLINE_DEGREE) as u64, points.min(MAX_BSPLINE_CURVE_CONTROL_POINTS) as u64);
-    let terms = CURVE_EVALUATIONS * (p * (n + p) + n);
+    let terms = CURVE_EVALUATIONS * ((p + 1) * (n + p) + n);
     terms.div_ceil(CURVE_TERMS_PER_VISIT).max(1) as u32
 }
 

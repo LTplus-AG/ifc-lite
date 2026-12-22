@@ -325,9 +325,9 @@ fn issue_14115_a_csg_cutter_whose_root_does_not_mesh_keeps_the_host() {
 
 #[test]
 fn issue_14115_a_bspline_whose_knots_do_not_fit_its_points_refuses_the_profile() {
-    // Each vector still indexes a parameter domain, but not that of three
-    // control points at this degree: it would sample to another curve, and a
-    // cutter would remove another area.
+    // None is a knot vector of three control points at this degree by the
+    // schema's rule. Most still index some parameter domain, so they would
+    // sample to another curve and a cutter would remove another area.
     for (degree, multiplicities, knots) in [
         (2, "(4,3)", "(0.,1.)"),
         (2, "(3,4)", "(0.,1.)"),
@@ -339,6 +339,8 @@ fn issue_14115_a_bspline_whose_knots_do_not_fit_its_points_refuses_the_profile()
         (1, "(2,2,1)", "(0.,0.5,1.)"),
         (1, "(1,2,2)", "(0.,0.5,1.)"),
         (0, "(1,1,1,1)", "(0.,0.3,0.6,1.)"),
+        (2, "(3,0,3)", "(0.,0.5,1.)"),
+        (2, "(3,-1,3)", "(0.,0.5,1.)"),
     ] {
         let data = format!(
             "{HOST}{CUTTER}#60=IFCBSPLINECURVEWITHKNOTS({degree},(#32,#33,#34),.UNSPECIFIED.,.F.,.F.,{multiplicities},{knots},\

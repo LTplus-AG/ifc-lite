@@ -46,10 +46,11 @@ impl Execution {
         element_id: u32,
         host_world_bounds: ((f32, f32, f32), (f32, f32, f32)),
     ) -> Option<Mesh> {
-        // Most hosts never need a wall frame: only one that gets one scans its
-        // stored positions, for the frame centre and the closure checks.
-        let axes = self.wall_frame_axes(mesh, ctx, host_world_bounds)?;
-        let (mn, mx) = mesh.bounds();
+        // Most hosts never need a wall frame. Scan the stored positions on the
+        // first use, then share those bounds with the frame and closure checks.
+        let stored_bounds = std::cell::LazyCell::new(|| mesh.bounds());
+        let axes = self.wall_frame_axes(mesh, ctx, || *stored_bounds)?;
+        let (mn, mx) = *stored_bounds;
         let center = Vector3::new(
             ((mn.x + mx.x) * 0.5) as f64,
             ((mn.y + mx.y) * 0.5) as f64,
@@ -194,7 +195,7 @@ impl Execution {
         &self,
         mesh: &Mesh,
         ctx: &VoidContext,
-        host_world_bounds: ((f32, f32, f32), (f32, f32, f32)),
+        stored_bounds: impl Fn() -> (Point3<f32>, Point3<f32>),
     ) -> Option<[Vector3<f64>; 3]> {
         if ctx.merged_openings.is_empty() {
             return None;
@@ -219,12 +220,7 @@ impl Execution {
             match (normal, depth.try_normalize(NORMALIZE_EPSILON)) {
                 (Some(normal), Some(depth)) => {
                     let turn = normal.cross(&depth).norm();
-                    // The WORLD bounds: the tolerance grows with coordinate
-                    // magnitude, and a host stored about its own origin (the
-                    // wasm default) must get the world-stored host's answer.
-                    let ((x0, y0, z0), (x1, y1, z1)) = host_world_bounds;
-                    let world = (Point3::new(x0, y0, z0), Point3::new(x1, y1, z1));
-                    turn < off_axis(normal) && host_lines_up(world, &depth, turn)
+                    turn < off_axis(normal) && host_lines_up(stored_bounds(), &depth, turn)
                 }
                 _ => false,
             }

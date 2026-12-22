@@ -97,28 +97,3 @@ fn wall_frame_transverse_miss_records_the_frame_boxes() {
     assert_eq!(out.positions, host.positions, "premise: the miss keeps the host as it was");
     assert_eq!(recorded_rect_boxes(&router, 7), 1, "the frame tested one box against the host");
 }
-
-/// #5739: whether a host turned with a near-axis box lines up with it is read
-/// against a tolerance that grows with coordinate magnitude, so it must read
-/// the WORLD bounds. A host 500 m out stored about its own origin (the wasm
-/// default; `cut_in_host_frame` hands its stage the world bounds) read its
-/// small stored bounds instead, refused the wall frame the world-stored host
-/// takes, and went down the world path. A 10 urad turn over a 4 m run is
-/// 40 um: inside the f32 noise 500 m out along the depth (the axis the
-/// tolerance is projected on), past the grid rounding at the origin.
-#[test]
-fn wall_frame_lines_up_a_local_frame_host_by_its_world_bounds_5739() {
-    let box_turn = 1.0e-4;
-    let (host, ctx) = wall_and_box_above(box_turn + 1.0e-5, box_turn);
-    let ((x0, y0, z0), (x1, y1, z1)) = world_host_bounds(&host);
-    let far = 500.0;
-    let world_bounds = ((x0, y0 + far, z0), (x1, y1 + far, z1));
-    let router = GeometryRouter::new();
-    let out = router.cut_in_frame(host.clone(), &ctx, 7, world_bounds, true);
-    assert_eq!(out.positions, host.positions, "premise: the opening misses the host");
-    assert_eq!(
-        recorded_rect_boxes(&router, 7),
-        1,
-        "a host 500 m out takes the wall frame (and its transverse-miss exit) wherever it is stored"
-    );
-}

@@ -33,7 +33,7 @@ use super::idle::idle;
 use super::kit::{add, cross, dot, normalize, scale, sub, V3};
 use super::opening_prism::prepare_prism;
 use super::tjunction_close::close_dropped_slivers;
-use crate::mesh_check::{closed_enough_to_emit, EdgeLedger};
+use crate::mesh_check::{closed_enough_to_emit, edge_connected, EdgeLedger};
 use crate::mesh_orient::{affords_cavities, orient_mesh_outward_verdict};
 use crate::{GeometryRouter, Mesh, Point3, TessellationQuality, Vector3};
 
@@ -236,9 +236,11 @@ fn mesh_opening(mesh: Mesh, depth: Option<Vector3<f64>>) -> CutterKind {
 
 /// A cavity's surface is the solid's own, so it has to be one closed shell. The
 /// prism is found on a repaired copy: solids glued into one mesh pass there,
-/// and would leave the wall between them standing in the cavity.
+/// and would leave the wall between them standing in the cavity. The ranges
+/// follow the triangles' order: two shells in turn read as one, and only their
+/// edges tell them apart.
 pub(super) fn is_one_shell(mesh: &Mesh) -> bool {
-    EdgeLedger::closed_shell_ranges(mesh).is_some_and(|ranges| ranges.len() == 1)
+    EdgeLedger::closed_shell_ranges(mesh).is_some_and(|ranges| ranges.len() == 1) && edge_connected(&triangles_of(mesh))
 }
 
 /// Whether the solid's box lies strictly inside the host's: cheap, and false

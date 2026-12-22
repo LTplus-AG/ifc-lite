@@ -101,17 +101,17 @@ fn a_window_already_in_a_wall_is_idle_14136() {
     expect("a door below it", &wall, block([-0.5, 0.0, 0.0], [0.5, 0.3, 2.1]), y, false);
 }
 
-/// Two rectangles joined by a neck of 20 um, the left one over a hole and the
+/// Two rectangles joined by a neck of 10 um, the left one over a hole and the
 /// right one in material, within a single face of the host: no edge of the host
 /// comes more than the margin inside.
 #[test]
 fn an_opening_with_a_neck_as_thin_as_the_margin_is_not_decided_14136() {
     let z: &[f64] = &[-0.4, 0.0];
-    let ys: &[f64] = &[-0.5, -0.2, 0.3, 0.300_02, 0.45, 0.5];
+    let ys: &[f64] = &[-0.5, -0.2, 0.299_99, 0.3, 0.5];
     let opening = cells([&[-1.0, 0.0, 0.1, 0.3], ys, z], |[x, y, _]| match x {
         0 => true,
         1 => y == 2,
-        _ => (1..=3).contains(&y),
+        _ => (1..=2).contains(&y),
     });
     let host = cells([&[-2.0, -1.0, 0.0, 2.0], &[-2.0, -0.5, 0.5, 2.0], z], |[x, y, _]| x != 1 || y != 1);
     assert_eq!(left(&host, &[(opening, Z)], &PLACEMENTS[0]), 1);
@@ -141,6 +141,60 @@ fn an_opening_whose_parts_only_share_a_corner_is_not_decided_14136() {
     let lines: &[f64] = &[-0.5, 0.5, 0.9];
     let opening = cells([lines, lines, &[-0.4, 0.0]], |[x, y, _]| x == y);
     assert_eq!(left(&slab_with_hole(), &[(opening, Z)], &PLACEMENTS[0]), 1);
+}
+
+/// The triangles of `a` and `b` in turn, or all of `a` first.
+fn both(a: &Mesh, b: &Mesh, in_turn: bool) -> Mesh {
+    let mut out = a.clone();
+    out.merge(b);
+    if in_turn {
+        let (first, second) = out.indices.split_at(a.indices.len());
+        out.indices = first.chunks_exact(3).zip(second.chunks_exact(3)).flat_map(|(s, t)| [s, t].concat()).collect();
+    }
+    out
+}
+
+/// One opening of two solids, the first in the hole and the second in material,
+/// within a single face of the host. In turn, their triangles close only at
+/// the end, like those of one shell.
+#[test]
+fn an_opening_of_two_solids_is_idle_only_if_both_are_14136() {
+    let host = slab_with_hole();
+    let in_hole = block([-0.4, -0.2, -0.5], [0.0, 0.2, 0.1]);
+    let in_material = block([1.1, 0.1, -0.5], [1.2, 0.2, 0.1]);
+    for in_turn in [true, false] {
+        let what = if in_turn { "in turn" } else { "one after the other" };
+        expect(what, &host, both(&in_hole, &in_material, in_turn), Z, false);
+        expect(what, &host, both(&in_material, &in_hole, in_turn), Z, false);
+    }
+    let also_in_hole = block([0.1, -0.2, -0.5], [0.4, 0.2, 0.1]);
+    expect("both in the hole", &host, both(&in_hole, &also_in_hole, false), Z, true);
+}
+
+/// The outline is taken from the sides used once, so it says what the face
+/// covers only for a face in one layer.
+#[test]
+fn a_face_that_is_not_what_its_outline_encloses_is_not_decided_14136() {
+    let is_decided = |face: &[[V2; 3]]| Footprint::new(face.to_vec(), SNAP_GRID).is_some();
+    let quad = |[x0, y0]: V2, [x1, y1]: V2| [[[x0, y0], [x1, y0], [x1, y1]], [[x0, y0], [x1, y1], [x0, y1]]];
+    let [a, b, c, d]: [V2; 4] = [[0.0, 0.0], [2.0, 0.0], [2.0, 2.0], [0.0, 2.0]];
+    assert!(is_decided(&[[a, b, c], [a, c, d]]), "a square");
+    assert!(!is_decided(&[[a, b, c], [a, c, [1.5, 0.5]]]), "folded back over its diagonal");
+    assert!(!is_decided(&[[a, b, c], [a, b, [1.0, 0.5]]]), "two layers on one side of an edge");
+    assert!(!is_decided(&[[a, b, c], [a, b, [1.0, 0.5]], [b, a, a]]), "the same, the edge closed by a collapsed triangle");
+    assert!(!is_decided(&[[a, b, c], [a, c, d], quad([4.0, 0.0], [5.0, 1.0])[0]]), "in two pieces");
+    assert!(!is_decided(&[[a, [1.0, 0.0], b], [a, b, [1.0, 0.0]]]), "flat, without an outline");
+    // To the right, up, to the left, and down across its own beginning.
+    let corners: [(V2, V2); 7] = [
+        ([0.0, 0.0], [3.0, 1.0]), ([3.0, 0.0], [4.0, 1.0]), ([3.0, 1.0], [4.0, 3.0]), ([3.0, 3.0], [4.0, 4.0]),
+        ([2.0, 3.0], [3.0, 4.0]), ([1.0, 3.0], [2.0, 4.0]), ([1.0, -1.0], [2.0, 3.0]),
+    ];
+    let strip: Vec<_> = corners.iter().flat_map(|&(lo, hi)| quad(lo, hi)).collect();
+    assert!(!is_decided(&strip), "a strip across itself");
+    assert!(is_decided(&strip[..12]), "the strip without its last part");
+    let missed = |t: [V2; 3]| Footprint::new(strip.clone(), SNAP_GRID).is_some_and(|f| !f.is_entered_by(&t));
+    assert!(!missed([[-3.0, 0.0], [5.0, 0.0], [1.5, -4.0]]), "covers the end past the crossing, and enters nowhere else");
+    assert!(!missed([[1.1, 0.7], [1.3, 0.7], [1.2, 0.9]]), "where two layers lie, which even-odd takes for outside");
 }
 
 /// Where stored coordinates are 1 mm apart, a wall in the hole's wall and one

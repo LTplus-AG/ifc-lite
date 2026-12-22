@@ -243,6 +243,18 @@ describe('declaredNominalValueType: which source tokens are written back', () =>
     expect(declaredNominalValueType(2.5, PropertyValueType.Integer, 'IFCINTEGER')).toBeNull();
   });
 
+  it('writes the digits of an integer beyond 2^53 given as text, under its own type', () => {
+    const digits = '1234567890123456789';
+    expect(serializeNominalValue(digits, PropertyValueType.Integer, 'IFCINTEGER')).toBe(`IFCINTEGER(${digits})`);
+    expect(serializeNominalValue(digits, PropertyValueType.Integer, undefined)).toBe(`IFCINTEGER(${digits})`);
+    expect(serializeNominalValue(digits, PropertyValueType.Integer, 'IFCCOUNTMEASURE')).toBe(`IFCCOUNTMEASURE(${digits})`);
+    expect(serializeNominalValue(digits, PropertyValueType.Integer, 'IFCPOSITIVEINTEGER')).toBe(`IFCPOSITIVEINTEGER(${digits})`);
+    expect(serializeNominalValue(`-${digits}`, PropertyValueType.Integer, 'IFCPOSITIVEINTEGER')).toBe(`IFCINTEGER(-${digits})`);
+    // Smaller text, and text under a string type, keep the form they had.
+    expect(serializeNominalValue('5', PropertyValueType.Integer, 'IFCINTEGER')).toBe('IFCINTEGER(5)');
+    expect(serializeNominalValue(digits, PropertyValueType.String, 'IFCLABEL')).toBe(`IFCLABEL('${digits}')`);
+  });
+
   it('rejects the property kinds that are not a single scalar IfcValue', () => {
     expect(declaredNominalValueType('external', PropertyValueType.Enum, 'IFCLABEL')).toBeNull();
     expect(declaredNominalValueType('#42', PropertyValueType.Reference, 'IFCIDENTIFIER')).toBeNull();

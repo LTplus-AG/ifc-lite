@@ -9,14 +9,9 @@
 19 rust/geometry/src/curve_source.rs
 5 rust/geometry/src/processors/swept/disk.rs
 3 rust/geometry/src/processors/swept/surface_curve.rs
-12 rust/geometry/src/processors/texture/mod.rs
 8 rust/geometry/src/profiles/curves_3d.rs
-4 rust/geometry/src/router/annotation.rs
 2 rust/geometry/src/router/instancing.rs
 3 rust/geometry/src/router/mapped_item.rs
-15 rust/geometry/src/router/rtc_offset.rs
-2 rust/geometry/src/router/rtc_offset/raw_coordinate.rs
-1 rust/geometry/src/router/transforms/mod.rs
 7 rust/geometry/src/router/voids/probe.rs
 5 rust/geometry/src/trimmed_curve.rs
 10 rust/geometry/src/router/voids/probe/rectangular.rs

@@ -33,6 +33,61 @@ Lessons:
   Its FZK cost came from this tier, so dropping the tier kept the gain and
   removed the cost.
 
+## Compact uploads and the first finalize slice
+
+A fixed mesh cap prolonged the queue drain. Timing every small arrival also
+added render turns on the largest model. Instead, check elapsed placement time
+during bursts above the flat upload limit, keep the unconsumed suffix in place,
+and register the same placed shell for picking. Smaller arrivals stay whole.
+Share the frame with flat uploads and count page settlement and regrouping
+against the first asynchronous rebuild slice.
+
+A shorter callback gap does not prove visible progress. Check visible changes
+separately from timing, and verify the settled camera and geometry before
+attributing a faster run to the renderer.
+
+## Moving settled compact groups in slices
+
+When a stream ends, compact groups whose bucket stays f32, or already holds f32
+meshes, move from pages to buckets. Done in one task this was the longest pause
+of the load. Move them in chunks of about 6,144 triangle indices (`MOVE_CHUNK_INDICES`),
+each leaving its page and joining its bucket in the same task, and re-group once
+all have moved. An entity's meshes in one group stay in one chunk: the lattice
+check judges them together.
+
+This shortens the pause and leaves the settle time where it was. A slice ends
+only after a whole chunk, so the chunk size sets how far it can run past the
+frame budget. Chunks two and four times as large cost the same in total and ran
+past it by more. The measurements are in the pull request (#14456).
+
+Slicing makes every state between two chunks visible, so check what a frame
+draws there and what else can arrive there. Two defects passed the timing runs:
+a cached load that had spent its first-paint budget stopped drawing the moved
+meshes until the swap, and pages owed a rebuild kept the viewer waiting for a
+drain that waited for the next finalize.
+
+## Parser lookups as typed columns (#14404)
+
+The parser worker hands the viewer two stores per load, one when the spatial
+tree is ready and the finished one. Both carried whole-model lookups as `Map`s
+or arrays of pairs: relationship offsets and counts, element to storey, element
+to container, and the on-demand property maps. Structured clone rebuilds those
+entry by entry on the main thread, in the second after a large model settles.
+
+The lookups now cross as transferred typed columns. Relationship rows are read
+from the columns. Each remaining lookup becomes its plain `Map` when something
+first reads it, and the columns are let go. The viewer's annotation cache key
+hashed a printed line per element while a panel rendered; it now sums a numeric
+hash per pair. The gain grows with the number of records: clear on the largest
+model, small on a mid-size one, none on a small one. The measurements are in the
+pull request (#14456).
+
+**Lesson:** what `postMessage` costs the receiver follows the number of entries,
+not bytes. Replacing a `Map` or an array of pairs with two transferred arrays
+removes the work, where slicing the hydration would only have moved it. An
+earlier attempt that sent the unchanged hierarchy once instead of twice cut
+unpack time a little and left the worst gap alone, because a larger pause hid it.
+
 ## Thin wall containment after translation (#14414)
 
 A centroid-directed inset can advance too little along a thin panel's depth to

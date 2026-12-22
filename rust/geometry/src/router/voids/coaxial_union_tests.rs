@@ -772,3 +772,49 @@ fn reversing_penetration_negates_and_swaps_depth_limits_13373() {
         assert!((compute_signed_area(&shapes[0].outer).abs() - 2.0).abs() < 1e-6);
     }
 }
+
+/// Cut one cluster straight through `cut_overlapping_cluster`, as the prepass
+/// does once a cluster passed admission against possibly stale host bounds.
+fn cut_cluster(host: &Mesh, cands: &[UnionCand]) -> (Mesh, Vec<bool>, bool, ClippingProcessor) {
+    let execution = crate::program::openings::execute::Execution::new(crate::TessellationQuality::Medium);
+    let clipper = ClippingProcessor::new();
+    let (mut result, mut consumed, mut mutated) = (host.clone(), vec![false; cands.len()], false);
+    let members: Vec<usize> = (0..cands.len()).collect();
+    execution.cut_overlapping_cluster(&mut result, cands, &members, &mut consumed, &mut mutated, &clipper);
+    (result, consumed, mutated, clipper)
+}
+
+/// #14048: a refused speculative cut (here: the cluster misses the host, as
+/// after an earlier cluster removed that end) recorded `NoBoundsOverlap` and
+/// never rolled it back. The cluster then defers to the sequential path, which
+/// records its own; the phantom reached `post::finish` and blocked the cache.
+/// Both the multi-slab prism subtract and the 3D union fallback run here.
+#[test]
+fn refused_coaxial_cluster_leaves_no_phantom_failures_14048() {
+    let host = box_mesh([10.0, 10.0, 10.0], [11.0, 11.0, 11.0]);
+    let cand = |idx, lo: [f64; 3], hi: [f64; 3]| UnionCand { idx, mesh: box_mesh(lo, hi), dir: Vector3::y(), lo, hi };
+    // Two depth bands along +Y: a multi-slab cluster, fused then subtracted.
+    let cands = [
+        cand(0, [-0.6, -0.4, -0.6], [0.2, 0.4, 0.6]),
+        cand(1, [-0.2, -0.4, -0.6], [0.6, 0.0, 0.6]),
+    ];
+    let (result, consumed, mutated, clipper) = cut_cluster(&host, &cands);
+    assert!(!mutated && consumed.iter().all(|&c| !c));
+    assert_eq!(result.positions, host.positions);
+    assert_eq!(clipper.failure_count(), 0, "{:?}", clipper.take_failures());
+}
+
+/// #14048: the same leak on the non-coaxial route, which goes straight to the
+/// 3D union fallback.
+#[test]
+fn refused_union3d_cluster_leaves_no_phantom_failures_14048() {
+    let host = box_mesh([10.0, 10.0, 10.0], [11.0, 11.0, 11.0]);
+    let cands = [
+        UnionCand { idx: 0, mesh: box_mesh([-0.6, -0.4, -0.6], [0.6, 0.4, 0.6]), dir: Vector3::y(), lo: [-0.6, -0.4, -0.6], hi: [0.6, 0.4, 0.6] },
+        UnionCand { idx: 1, mesh: box_mesh([-1.6, -0.15, -0.4], [-0.4, 0.15, 0.4]), dir: Vector3::x(), lo: [-1.6, -0.15, -0.4], hi: [-0.4, 0.15, 0.4] },
+    ];
+    let (result, consumed, mutated, clipper) = cut_cluster(&host, &cands);
+    assert!(!mutated && consumed.iter().all(|&c| !c));
+    assert_eq!(result.positions, host.positions);
+    assert_eq!(clipper.failure_count(), 0, "{:?}", clipper.take_failures());
+}

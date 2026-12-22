@@ -8,6 +8,7 @@
 
 import { type ReactNode, useState } from 'react';
 import { ArrowUpRight, Check, Copy } from 'lucide-react';
+import { PlainButton } from '@/components/ui/plain-button';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { useTranslation } from '@/i18n';
 import { CLIENTS, makeConfigSnippet, makeDeepLink } from './data';
@@ -37,7 +38,7 @@ export function InstallSection(): ReactNode {
         </div>
 
         {goose && (
-          <button
+          <PlainButton
             onClick={() => setOpenClient('goose')}
             className="group mt-6 flex w-full items-center justify-between gap-4 rounded-md border px-6 py-5 text-left transition-colors hover:bg-stage-light/5"
             style={{ borderColor: 'var(--stage-rule)' }}
@@ -48,7 +49,7 @@ export function InstallSection(): ReactNode {
               <span className="text-sm" style={{ color: 'var(--stage-paper-dim)' }}>{goose.blurb}</span>
             </div>
             <ArrowUpRight size={16} style={{ color: 'var(--stage-paper-dim)' }} className="transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
-          </button>
+          </PlainButton>
         )}
       </div>
 
@@ -75,7 +76,7 @@ function BigClientCard({
   onOpen: () => void;
 }): ReactNode {
   const { t } = useTranslation(); return (
-    <button
+    <PlainButton
       onClick={onOpen}
       className="group relative flex flex-col gap-6 overflow-hidden rounded-xl border p-7 text-left transition-all hover:-translate-y-0.5"
       style={{ borderColor: 'var(--stage-rule)', background: 'var(--stage-raised)' }}
@@ -112,7 +113,7 @@ function BigClientCard({
         </code>
         <ArrowUpRight size={16} className="transition-transform group-hover:translate-x-1 group-hover:-translate-y-1" style={{ color: 'var(--stage-paper)' }} />
       </div>
-    </button>
+    </PlainButton>
   );
 }
 
@@ -144,14 +145,14 @@ function BigInstallDetail({ client }: { client: McpClient }): ReactNode {
           <code style={{ ...mono, color: 'var(--stage-paper-dim)' }} className="text-2xs">
             {client.configHint}
           </code>
-          <button
+          <PlainButton
             onClick={() => copy(snippet, `b-${client.id}`)}
             className="inline-flex items-center gap-1.5 rounded px-2 py-1 text-2xs hover:bg-stage-light/5"
             style={{ ...mono, color: copiedKey === `b-${client.id}` ? 'var(--stage-accent)' : 'var(--stage-paper)' }}
           >
             {copiedKey === `b-${client.id}` ? <Check size={12} /> : <Copy size={12} />}
             {copiedKey === `b-${client.id}` ? t('mcp.mcpLanding.copied') : t('common.copy')}
-          </button>
+          </PlainButton>
         </div>
         <pre className="overflow-x-auto px-4 py-4 text-xs leading-stage-reading" style={{ ...mono, color: 'var(--stage-paper)' }}>
           {snippet}

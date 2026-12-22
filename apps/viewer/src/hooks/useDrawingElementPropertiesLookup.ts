@@ -88,5 +88,6 @@ export function useDrawingElementPropertiesLookup(
       if (!cache.has(symbol.entityId)) cache.set(symbol.entityId, getProperties(symbol.entityId));
     }
     return (entityId: number) => cache.get(entityId);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- property edits change the mutation views in place
   }, [drawing, models, views, revision, ifcDataStore, overrideEngine, overridesEnabled]);
 }

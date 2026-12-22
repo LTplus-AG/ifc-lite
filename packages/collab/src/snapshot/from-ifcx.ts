@@ -11,7 +11,7 @@
  */
 
 import type { IfcxFile, IfcxNode, ParamDiagnostic } from '@ifc-lite/ifcx';
-import { IFCLITE_ATTR, storedBakeDiagnostics } from '@ifc-lite/ifcx';
+import { storedBakeDiagnostics } from '@ifc-lite/ifcx';
 import * as Y from 'yjs';
 import {
   createEntity,
@@ -28,6 +28,7 @@ import {
   setPropertyValue,
   setQuantityValue,
 } from '../doc/entity.js';
+import { childHistoryMap, noteGoneHolder } from '../doc/child-history.js';
 import { createGeometry, upsertGeometry, type GeometryType } from '../doc/geometry.js';
 import {
   ENTITY_KEY,
@@ -35,12 +36,12 @@ import {
   assertSchemaInvariants,
   metaMap,
 } from '../doc/schema.js';
-import { inflateStructuredAttributes } from './structured-attrs.js';
+import { decodeNode, mergeNodes, nodesByPath, onlyLostEdges, type DecodedNode } from './decode-node.js';
 import type { ModelSlotRef } from '../doc/model-slot.js';
 import { clearOverlayTombstones, readOverlayTombstones, resurrectionBlocked, writeOverlayTombstone } from './overlay-tombstones.js';
 import { qualifyNode, writeIfcxFileMeta } from './slot-ifcx.js';
 import { snapshotToIfcx } from './to-ifcx.js';
-import { setClassifications, setMaterials, readIfcClass } from './overlay-entity-attrs.js';
+import { setClassifications, setMaterials } from './overlay-entity-attrs.js';
 
 export interface SeedOptions {
   /** Origin tag for the seeding transaction. Defaults to SEED_ORIGIN. */
@@ -96,17 +97,33 @@ export function seedFromIfcx(doc: Y.Doc, input: IfcxInput, opts: SeedOptions = {
       // universe; retaining them would block a same-path entity in this
       // freshly seeded snapshot.
       clearOverlayTombstones(doc);
+      childHistoryMap(doc).clear();
     }
 
     // Stash file-level metadata so we can re-emit it during snapshotting —
     // per slot, so a second IFC5 model does not overwrite the first's.
     writeIfcxFileMeta(meta, opts.slot, file);
 
-    for (const node of file.data ?? []) {
-      const decoded = decodeNode(opts.slot ? qualifyNode(opts.slot, node) : node, false);
+    const qualified = (node: IfcxNode) => (opts.slot ? qualifyNode(opts.slot, node) : node);
+    for (const nodes of nodesByPath(file.data ?? [])) {
+      if (onlyLostEdges(nodes)) {
+        const path = qualified(nodes[0]).path;
+        if (!hasEntity(doc, path)) noteGoneHolder(doc, path, nodes.map(node => qualified(node).children ?? {}));
+        continue;
+      }
+      const [first, ...later] = nodes;
+      const decoded = decodeNode(qualified(later.length > 0 ? mergeNodes(first, later) : first), false);
       if (!decoded) continue;
       restoreGeometryCarriers(doc, decoded, createGeometry);
+      // An entity the doc already has is left as it is, edges included.
+      if (hasEntity(doc, decoded.path)) continue;
       createNodeEntity(doc, decoded);
+      for (const node of later) {
+        for (const [role, target] of Object.entries(qualified(node).children ?? {})) {
+          if (target === null) removeChild(doc, decoded.path, role);
+          else setChild(doc, decoded.path, role, target);
+        }
+      }
     }
   }, opts.origin ?? SEED_ORIGIN);
 
@@ -114,88 +131,8 @@ export function seedFromIfcx(doc: Y.Doc, input: IfcxInput, opts: SeedOptions = {
 }
 
 /* ------------------------------------------------------------------ */
-/* Node decoding — shared by the seeder and the overlay applier         */
+/* Writing a decoded node, shared by the seeder and the overlay applier */
 /* ------------------------------------------------------------------ */
-
-interface DecodedNode {
-  path: string;
-  ifcClass?: string;
-  inflated: ReturnType<typeof inflateStructuredAttributes>;
-  children: Record<string, string>;
-  inherits: Record<string, string>;
-  /** The node's `ifclite::deleted` opinion, if it carries one. */
-  tombstone?: boolean;
-  /** Roles/keys the node explicitly nulls out — IFCX removal opinions. */
-  removedAttributes: string[];
-  removedChildren: string[];
-  removedInherits: string[];
-}
-
-interface RawIfcxNode {
-  path?: string;
-  attributes?: Record<string, unknown>;
-  children?: Record<string, unknown>;
-  inherits?: Record<string, unknown>;
-}
-
-/**
- * `stripTombstone` splits the two readers apart. The overlay applier
- * acts on `ifclite::deleted` and must not leave the marker behind as an
- * ordinary attribute (the same reason `bakeLayers` strips it from
- * survivors). `seedFromIfcx` has never interpreted it and must keep
- * storing it verbatim: it seeds live session docs in `apps/viewer` and
- * `snapshot/worker.ts`, and quietly dropping an attribute there would be
- * a behaviour change on a far more common path than this fix touches.
- */
-function decodeNode(node: IfcxNode, stripTombstone: boolean): DecodedNode | undefined {
-  const rawNode = node as RawIfcxNode;
-  const path = rawNode.path;
-  if (!path) return undefined;
-
-  // Null attribute values are removal opinions (minimal layers); with
-  // nothing beneath them to remove, they mean "absent" — never store
-  // them as values.
-  const rawAttributes: Record<string, unknown> = {};
-  const removedAttributes: string[] = [];
-  let tombstone: boolean | undefined;
-  for (const [key, value] of Object.entries(rawNode.attributes ?? {})) {
-    if (key === IFCLITE_ATTR.DELETED) {
-      if (typeof value === 'boolean') tombstone = value;
-      if (stripTombstone) continue;
-    }
-    if (value === null) removedAttributes.push(key);
-    else rawAttributes[key] = value;
-  }
-  // Re-inflate structured branches the snapshot writer folded into
-  // namespaced attributes (#1031); the shape-gated remainder stays
-  // in the flat attributes branch.
-  const inflated = inflateStructuredAttributes(rawAttributes);
-
-  const children: Record<string, string> = {};
-  const removedChildren: string[] = [];
-  for (const [role, target] of Object.entries(rawNode.children ?? {})) {
-    if (typeof target === 'string') children[role] = target;
-    else if (target === null) removedChildren.push(role);
-  }
-  const inherits: Record<string, string> = {};
-  const removedInherits: string[] = [];
-  for (const [role, target] of Object.entries(rawNode.inherits ?? {})) {
-    if (typeof target === 'string') inherits[role] = target;
-    else if (target === null) removedInherits.push(role);
-  }
-
-  return {
-    path,
-    ifcClass: readIfcClass(rawNode.attributes),
-    inflated,
-    children,
-    inherits,
-    tombstone,
-    removedAttributes,
-    removedChildren,
-    removedInherits,
-  };
-}
 
 /**
  * A carrier with the embedded geometry record recreates the geometry map
@@ -244,6 +181,7 @@ function createNodeEntity(doc: Y.Doc, decoded: DecodedNode): void {
       ...inflated.meta,
     },
   });
+  for (const role of decoded.removedChildren) removeChild(doc, decoded.path, role);
 }
 
 /* ------------------------------------------------------------------ */
@@ -268,7 +206,9 @@ export interface OverlayOptions {
  * the seeder does, and writes existing entities' opinions on top: values
  * overwrite, anything unmentioned is left alone. `null` removes a FLAT
  * attribute, child or inherit ONLY: a nulled pset/quantity property
- * survives, silently (pinned in `test/apply-ifcx-overlay.test.ts`).
+ * survives, silently (pinned in `test/apply-ifcx-overlay.test.ts`). A child
+ * removed that way is out of the model, but not out of the doc: see
+ * `doc/child-history.ts`.
  *
  * Deliberately NOT part of `seedFromIfcx`'s option surface: the seeder is
  * additive-and-idempotent (`apps/viewer`, `snapshot/worker.ts` seed a

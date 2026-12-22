@@ -1,5 +1,33 @@
 # @ifc-lite/create
 
+## 7.0.0
+
+### Major Changes
+
+- [#14477](https://github.com/LTplus-AG/ifc-lite/pull/14477) [`dd9b2e0`](https://github.com/LTplus-AG/ifc-lite/commit/dd9b2e0e075e2b6c203477d274c4adaa1cd18d29) Thanks [@louistrue](https://github.com/louistrue)! - An edit can no longer give a room in a space plate more than 16,384 corners ([#14200](https://github.com/LTplus-AG/ifc-lite/issues/14200)). A call that would do so now throws an error whose `name` is `TooManyVertices`, and the plate stays as it was:
+  
+  - `@ifc-lite/wasm`: `SpacePlateHandle.addFace`, `splitEdge`, `mergeFaces` and `removeEdge`.
+  - `@ifc-lite/create`: `applyLayoutOp`, for `split` and `remove`. `storeyFootprintFaceInStore`, when the storey's rooms, merged into one outline, have more corners than that; leftover inner walls count too.
+  - `@ifc-lite/sdk`: `roomCommand`, for `footprint` and `edit`, now rejects in the same cases.
+  
+  These calls used to return for such a room, so handle the error: check `error.name === 'TooManyVertices'`, keep the plate, and tell the user to simplify the outline or to keep the wall between the two rooms. A room with up to 16,384 corners stays valid, but a `split` adds a corner for each end that lies on a wall between two corners. A room with 16,383 or 16,384 corners can therefore not be cut from one such point to another.
+  
+  In Rust, `SpacePlate::add_face`, `split_edge`, `merge_faces` and `remove_edge` return the new variant `EditError::TooManyVertices`. Add it to any exhaustive `match` on `EditError`.
+  
+  The viewer names the reason in the user's language when it refuses a layout edit or a footprint because of this limit.
+
+### Patch Changes
+
+- [#14117](https://github.com/LTplus-AG/ifc-lite/pull/14117) [`53af6b4`](https://github.com/LTplus-AG/ifc-lite/commit/53af6b4f834af08ed6fb925fea7b6d879df75031) Thanks [@louistrue](https://github.com/louistrue)! - Read `IfcGridAxis` curves written as `IfcIndexedPolyCurve`, the form Revit's IFC4 export uses. `parseGridAxes`, `parseGridLines`, `parseSymbolicRepresentations` and `extractGridAxesForStorey` previously skipped these axes, so such a model showed no grid.
+
+- [#14420](https://github.com/LTplus-AG/ifc-lite/pull/14420) [`d125b19`](https://github.com/LTplus-AG/ifc-lite/commit/d125b1962eded60b0eb22f99de809d6a57c61ee0) Thanks [@louistrue](https://github.com/louistrue)! - Separate placement reference parsing from editing so the viewer can read placements without loading the attachment editing code at startup.
+- Updated dependencies [[`5bafd86`](https://github.com/LTplus-AG/ifc-lite/commit/5bafd861c669af1582ccc421a694cadb7678756c), [`4b0e220`](https://github.com/LTplus-AG/ifc-lite/commit/4b0e2204bb47299d49e4cdff5e4c158ed28bba7f), [`023a7f5`](https://github.com/LTplus-AG/ifc-lite/commit/023a7f58a9c482c0b5dcce8353b587c18b1b6eb3), [`728d735`](https://github.com/LTplus-AG/ifc-lite/commit/728d7351158c9c5dea66533ab0e4466b0f5060d8), [`885759c`](https://github.com/LTplus-AG/ifc-lite/commit/885759ca55bacaed43c7835fbf771cd4420ff879), [`9c065bf`](https://github.com/LTplus-AG/ifc-lite/commit/9c065bf93143cd36728b6f676c804e51de7cc126), [`4091ebb`](https://github.com/LTplus-AG/ifc-lite/commit/4091ebb49cbb6709fb9a4d082747cff54d974c82), [`4ddc911`](https://github.com/LTplus-AG/ifc-lite/commit/4ddc9118ffdebbce924002dd89466b3c20e1836a), [`b1a6c05`](https://github.com/LTplus-AG/ifc-lite/commit/b1a6c05c1c7a48311bf8fd9a3c75d9a283e9c669), [`38a75ea`](https://github.com/LTplus-AG/ifc-lite/commit/38a75ea47106df8a532815b4e49ed6bd15831f6d), [`f09906a`](https://github.com/LTplus-AG/ifc-lite/commit/f09906a093a610b154fdef157c17bb5ad8a42b59), [`2fc6943`](https://github.com/LTplus-AG/ifc-lite/commit/2fc6943f005f4324db51236bf2b663df10a76930), [`52c36b6`](https://github.com/LTplus-AG/ifc-lite/commit/52c36b6ed3864244d463837f57652c86958041d2), [`40fe077`](https://github.com/LTplus-AG/ifc-lite/commit/40fe077b958239d4119ec42db3749da0cc8ec467), [`9c7ec9b`](https://github.com/LTplus-AG/ifc-lite/commit/9c7ec9b01590e506c84a940ef5853bfecb8a6125), [`93ef908`](https://github.com/LTplus-AG/ifc-lite/commit/93ef908ca5484e8f7788f1c33b6e84a0d4475498), [`18bded3`](https://github.com/LTplus-AG/ifc-lite/commit/18bded39c271d6d39ed986be95ba06a098b9c4ab), [`1caeaff`](https://github.com/LTplus-AG/ifc-lite/commit/1caeaffa000ac308709bb4b4ced55d2721c53771), [`344cbe0`](https://github.com/LTplus-AG/ifc-lite/commit/344cbe0b1d8367af4de8cab7562d20d3ed952933), [`ccb7fdb`](https://github.com/LTplus-AG/ifc-lite/commit/ccb7fdb514d0de9e0110e45325feba1841fe4faf), [`999d6ed`](https://github.com/LTplus-AG/ifc-lite/commit/999d6ed9a16497b2c085141693b2a91b35b99d0d), [`b4ba0fe`](https://github.com/LTplus-AG/ifc-lite/commit/b4ba0fe113ed629f55646795e7c7360ad3de5356), [`82000b1`](https://github.com/LTplus-AG/ifc-lite/commit/82000b159d84657af4af53111fc3c773b01803bf), [`64dde22`](https://github.com/LTplus-AG/ifc-lite/commit/64dde22e39b72c737a7d20242e3c8e1ab2cb77c8), [`2ef7bf9`](https://github.com/LTplus-AG/ifc-lite/commit/2ef7bf911fe350d6500d1c633910534d35bd4a1d), [`1dbc12f`](https://github.com/LTplus-AG/ifc-lite/commit/1dbc12fa70d2533aed33e58d8691b8145e5c1238), [`999d6ed`](https://github.com/LTplus-AG/ifc-lite/commit/999d6ed9a16497b2c085141693b2a91b35b99d0d), [`a4e2a63`](https://github.com/LTplus-AG/ifc-lite/commit/a4e2a63887e7bb2e41d3a5b5439f291dd2120d9e), [`14bebcb`](https://github.com/LTplus-AG/ifc-lite/commit/14bebcbd7d010a206b3ceb89b645db2e1b29fc78), [`7061662`](https://github.com/LTplus-AG/ifc-lite/commit/70616625f8e6fe2a3a824f8b0ba1e9eb7d469c3c), [`e4d7904`](https://github.com/LTplus-AG/ifc-lite/commit/e4d790488a9511dcc218608f64c2a40963a8a1f9), [`9bc3a06`](https://github.com/LTplus-AG/ifc-lite/commit/9bc3a06314ab20360515881d8a86748af77ad70c), [`ddf580f`](https://github.com/LTplus-AG/ifc-lite/commit/ddf580f8b078e59756252315902bd0f9a4479b61), [`5a58cb8`](https://github.com/LTplus-AG/ifc-lite/commit/5a58cb8a8020d5c5a5cf1fb395afb16987b70373), [`4091ebb`](https://github.com/LTplus-AG/ifc-lite/commit/4091ebb49cbb6709fb9a4d082747cff54d974c82), [`099359d`](https://github.com/LTplus-AG/ifc-lite/commit/099359d4f316d93b56b61a7a5b45de5a141d4dd7), [`f48af71`](https://github.com/LTplus-AG/ifc-lite/commit/f48af71d9eb80019c59c0724640e219dbef67af4)]:
+  - @ifc-lite/geometry@11.3.0
+  - @ifc-lite/export@9.0.0
+  - @ifc-lite/parser@11.5.2
+  - @ifc-lite/data@7.4.0
+  - @ifc-lite/mutations@5.2.0
+
 ## 6.4.2
 
 ### Patch Changes

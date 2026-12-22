@@ -102,7 +102,7 @@ export function useMeshEditDrain(params: MeshEditDrainParams): void {
       renderer.requestRender();
     }
     clearPendingMeshRemovals();
-  }, [pendingMeshRemovals, isInitialized, gpuRecoveryEpoch, clearPendingMeshRemovals, pruneGeometryMeshes]);
+  }, [pendingMeshRemovals, isInitialized, gpuRecoveryEpoch, clearPendingMeshRemovals, pruneGeometryMeshes, rendererRef]);
 
   // ─── Re-meshed elements (replaceEntityMeshes) ─────────────────────────
   useEffect(() => {
@@ -152,7 +152,8 @@ export function useMeshEditDrain(params: MeshEditDrainParams): void {
     renderer.clearCaches();
     renderer.requestRender();
     clearPendingMeshEdits();
-  }, [pendingMeshEdits, geometry, geometryReplacementVersion, isInitialized, gpuRecoveryEpoch, isStreaming, clearPendingMeshEdits]);
+  }, [pendingMeshEdits, geometry, geometryReplacementVersion, isInitialized, gpuRecoveryEpoch, isStreaming, clearPendingMeshEdits,
+    rendererRef, processedMeshIdsRef, lastGeometryLengthRef, lastGeometryRef, lastReplacementVersionRef]);
 
   // Declared AFTER the edit drain, so that drain still reads the tick of the
   // previous committed render, the one the main effect last consumed.

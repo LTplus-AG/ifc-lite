@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { useCallback, useEffect, useMemo, useRef, type RefObject } from 'react';
+import { useCallback, useMemo, type RefObject } from 'react';
 import type { PickResult, Renderer } from '@ifc-lite/renderer/core';
 import type { CoordinateInfo, MeshData } from '@ifc-lite/geometry';
 import { loadedInstancedModelIndices } from '@/lib/visibility/model-hidden-entities.js';
@@ -110,12 +110,8 @@ export function useViewportRuntimeHooks(p: UseViewportRuntimeHooksParams): void 
   const handlePickForSelection = useCallback((pickResult: PickResult | null) => {
     selectPickedGlobalId(pickResult?.expressId ?? null);
   }, []);
-  const handlePickForSelectionRef = useRef(handlePickForSelection);
-  useEffect(() => { handlePickForSelectionRef.current = handlePickForSelection; }, [handlePickForSelection]);
 
   const handleMultiSelect = useCallback((globalId: number) => toggleGlobalIdInSelection(globalId), []);
-  const handleMultiSelectRef = useRef(handleMultiSelect);
-  useEffect(() => { handleMultiSelectRef.current = handleMultiSelect; }, [handleMultiSelect]);
 
   const activeMeasurementRef = useLatestRef(activeMeasurement);
   const snapEnabledRef = useLatestRef(snapEnabled);
@@ -138,13 +134,13 @@ export function useViewportRuntimeHooks(p: UseViewportRuntimeHooksParams): void 
     hoverTooltipsEnabledRef: refs.hoverTooltipsEnabledRef, isInteractingRef: refs.isInteractingRef,
     lastClickTimeRef: refs.lastClickTimeRef, lastClickPosRef: refs.lastClickPosRef,
     lastCameraStateRef: refs.lastCameraStateRef,
-    handlePickForSelection: (pickResult) => handlePickForSelectionRef.current(pickResult),
+    handlePickForSelection,
     setHoverState, clearHover, setRectSelection: p.setRectSelection, openContextMenu,
     startMeasurement, updateMeasurement, finalizeMeasurement,
     setSnapTarget, setSnapVisualization, setEdgeLock, updateEdgeLockPosition, clearEdgeLock,
     incrementEdgeLockStrength, setMeasurementConstraintEdge, updateConstraintActiveAxis,
     updateMeasurementScreenCoords, updateCameraRotationRealtime: p.updateCameraRotationRealtime,
-    toggleSelection: (entityId: number) => handleMultiSelectRef.current(entityId),
+    toggleSelection: handleMultiSelect,
     calculateScale: p.calculateScale, getPickOptions: p.getPickOptions,
     hasPendingMeasurements: p.hasPendingMeasurements,
     setSectionPlaneFromFace: p.setSectionPlaneFromFace, setSectionPickMode: p.setSectionPickMode,
@@ -161,7 +157,7 @@ export function useViewportRuntimeHooks(p: UseViewportRuntimeHooksParams): void 
     clearColorRef: lighting.clearColorRef, sectionPlaneRef: refs.sectionPlaneRef,
     sectionRangeRef: refs.sectionRangeRef, geometryRef: refs.geometryRef,
     isInteractingRef: refs.isInteractingRef,
-    handlePickForSelection: (pickResult) => handlePickForSelectionRef.current(pickResult),
+    handlePickForSelection,
     openContextMenu, getPickOptions: p.getPickOptions,
   });
 

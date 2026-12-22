@@ -10,7 +10,6 @@ struct Image {
     op_cap: u64,
     elem_count: u64,
     elem_cap: u64,
-    op_sequence: u64,
     refunded: u64,
 }
 impl Image {
@@ -21,7 +20,6 @@ impl Image {
             op_cap: OP_CAP.with(Cell::get),
             elem_count: ELEM_COUNT.with(Cell::get),
             elem_cap: ELEM_CAP.with(Cell::get),
-            op_sequence: super::op_sequence::op_sequence(),
             refunded: refund::refunded(),
         }
     }
@@ -31,7 +29,6 @@ impl Image {
         OP_CAP.with(|value| value.set(self.op_cap));
         ELEM_COUNT.with(|value| value.set(self.elem_count));
         ELEM_CAP.with(|value| value.set(self.elem_cap));
-        super::op_sequence::set(self.op_sequence);
         refund::restore(self.refunded);
     }
     fn record_peaks(&self) {

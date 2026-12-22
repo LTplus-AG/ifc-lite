@@ -45,10 +45,9 @@ pub(crate) use test_profile::TestProfile;
 
 #[path = "budget_state.rs"]
 mod state;
-mod op_sequence;
 mod effective;
 mod refund;
-pub(crate) use {op_sequence::op_sequence, refund::{element_tripped, refund_element}};
+pub(crate) use refund::{element_tripped, refund_element};
 pub use effective::{effective_element_cap, effective_op_cap};
 pub use state::ElementState;
 
@@ -194,7 +193,6 @@ pub fn element_cap() -> Option<u64> {
 /// the cap. Call once at every public boolean entry in [`crate::csg`].
 #[inline]
 pub fn begin() {
-    op_sequence::bump();
     incidence_work::begin();
     crate::progress::tick();
     // Fold the just-finished op's count into the global peak (calibration).
@@ -255,7 +253,6 @@ pub struct ElementScope {
     op_cap: u64,
     elem_count: u64,
     elem_cap: u64,
-    op_sequence: u64,
     refunded: u64,
     /// Not `Send`: the scope restores the thread-locals of the thread that
     /// opened it, so it must be dropped there.
@@ -272,7 +269,6 @@ pub fn enter_element() -> ElementScope {
         op_cap: OP_CAP.with(Cell::get),
         elem_count: ELEM_COUNT.with(Cell::get),
         elem_cap: ELEM_CAP.with(Cell::get),
-        op_sequence: op_sequence(),
         refunded: refund::refunded(),
         _thread_bound: PhantomData,
     };
@@ -298,7 +294,6 @@ impl Drop for ElementScope {
         OP_CAP.with(|c| c.set(self.op_cap));
         ELEM_COUNT.with(|c| c.set(self.elem_count));
         ELEM_CAP.with(|c| c.set(self.elem_cap));
-        op_sequence::set(self.op_sequence);
         refund::restore(self.refunded);
     }
 }
@@ -361,10 +356,8 @@ pub fn note_escalation() {
 /// trips immediately (its `COUNT` resets per [`begin`], but `ELEM_COUNT` does
 /// not), so the element's remaining cuts bail to the #635 AABB fallback, unless
 /// a refused opening union reopens it once ([`refund_element`], #14136).
-/// Every call (like every [`begin`]) bumps [`op_sequence`] (#14149).
 #[inline]
 pub fn tripped() -> bool {
-    op_sequence::bump();
     incidence_work::tripped() || COUNT.with(|c| c.get()) >= OP_CAP.with(|c| c.get())
         || ELEM_COUNT.with(|c| c.get()) >= ELEM_CAP.with(|c| c.get())
 }
@@ -388,7 +381,6 @@ pub fn element_count() -> u64 {
 pub(crate) fn snapshot_counters() -> (u64, u64, incidence_work::Snapshot) {
     (COUNT.with(|c| c.get()), ELEM_COUNT.with(|c| c.get()), incidence_work::snapshot())
 }
-// Leaves `op_sequence` advanced on purpose: it only ever reads as "budget-dependent", never falsely independent (#14149).
 pub(crate) fn restore_counters((op, elem, incidence): (u64, u64, incidence_work::Snapshot)) {
     incidence_work::restore(incidence);
     COUNT.with(|c| c.set(op));

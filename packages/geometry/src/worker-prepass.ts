@@ -192,7 +192,7 @@ export class WorkerPrepass {
     const args: FinalizeStyleArgs = [
       m.orphanIds, m.orphanColors, m.geomIds, m.geomColors,
       m.colourMapSpans, m.materialDefSpans, m.relMaterialSpans,
-      m.voidSpans, m.fillsSpans, m.aggregateSpans, m.planeAngleToRadians,
+      m.voidSpans, m.fillsSpans, m.aggregateSpans, m.planeAngleToRadians, m.definesByTypeSpans,
     ];
     const sourceApi: SourcePrepassApi = ifcApi;
     const callFinalize = (bytes: Uint8Array) => this.applied && canReuseWorkerSource(this.sessionId, m.sourceSessionId) && sourceApi.finalizePrepassStylesFromSource

@@ -206,6 +206,7 @@ export const pack37It = {
   'roomLayout.refused.shape': 'Un locale qui non è un contorno estruso in verticale, quindi la sua forma non può essere modificata: usa Aggiorna locali o ridisegnalo',
   'roomLayout.refused.storey': 'Un locale qui non si trova su un piano, quindi la sua forma non può essere modificata',
   'roomLayout.refused.merge': 'Non è stato possibile rimuovere uno dei locali uniti',
+  'roomLayout.refused.corners': 'Il contorno del locale avrebbe troppi vertici',
   'roomLayout.more.label': 'Altro',
   'roomLayout.more.title': 'Impronta, Automatico su ogni piano, saldatura dei vertici e diagnostica dei varchi',
   'roomLayout.footprint.label': 'Impronta',

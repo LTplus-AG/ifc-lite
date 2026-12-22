@@ -45,11 +45,16 @@ fn process_element_only(content: &str, host_id: u32) -> Option<Mesh> {
 /// Open boundary edges (directed half-edges that do not pair), vertices welded
 /// on a 1 mm grid. A watertight solid returns 0.
 fn open_boundary_edges(m: &Mesh) -> usize {
+    open_boundary_edges_on(m, 1.0e-3)
+}
+
+/// [`open_boundary_edges`] on a grid of `cell` mesh units.
+fn open_boundary_edges_on(m: &Mesh, cell: f64) -> usize {
     let key = |i: usize| -> (i64, i64, i64) {
         (
-            (m.positions[i * 3] as f64 * 1.0e3).round() as i64,
-            (m.positions[i * 3 + 1] as f64 * 1.0e3).round() as i64,
-            (m.positions[i * 3 + 2] as f64 * 1.0e3).round() as i64,
+            (m.positions[i * 3] as f64 / cell).round() as i64,
+            (m.positions[i * 3 + 1] as f64 / cell).round() as i64,
+            (m.positions[i * 3 + 2] as f64 / cell).round() as i64,
         )
     };
     let mut vid: HashMap<(i64, i64, i64), u32> = HashMap::new();
@@ -141,4 +146,198 @@ fn assert_edge_clip_mesh(mesh: &Mesh, label: &str) {
     let expected = height * width * (depth - width / 2.0);
     let volume = signed_volume(mesh);
     assert!((volume / expected - 1.0).abs() < 1e-5, "{label}: volume={volume}, expected={expected}");
+}
+
+/// [`clipped_outline`] of the rectangle `x` by `y`.
+fn clipped_prism(
+    x: [&str; 2],
+    y: [&str; 2],
+    z0: &str,
+    depth: &str,
+    point: &str,
+    normal: &str,
+) -> String {
+    let ([x0, x1], [y0, y1]) = (x, y);
+    clipped_outline(
+        &[[x0, y0], [x1, y0], [x1, y1], [x0, y1]],
+        z0,
+        depth,
+        point,
+        normal,
+    )
+}
+
+/// An `IfcMember` (#30): the prism of `outline`, `depth` high from `z0`, less
+/// the half-space of the plane through `point` along `normal`.
+fn clipped_outline(
+    outline: &[[&str; 2]],
+    z0: &str,
+    depth: &str,
+    point: &str,
+    normal: &str,
+) -> String {
+    let corners: String = (100..)
+        .zip(outline)
+        .map(|(id, [x, y])| format!("#{id}=IFCCARTESIANPOINT(({x},{y}));\n"))
+        .collect();
+    let ring: String = (100..)
+        .zip(outline)
+        .map(|(id, _)| format!("#{id},"))
+        .collect();
+    format!(
+        "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC2X3'));\nENDSEC;\nDATA;\n\
+         #3=IFCCARTESIANPOINT((0.,0.,0.));\n#4=IFCAXIS2PLACEMENT3D(#3,$,$);\n\
+         #5=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#4,$);\n\
+         #6=IFCGEOMETRICREPRESENTATIONSUBCONTEXT('Body','Model',*,*,*,*,#5,$,.MODEL_VIEW.,$);\n\
+         {corners}#14=IFCPOLYLINE(({ring}#100));\n#15=IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,'',#14);\n\
+         #16=IFCDIRECTION((0.,0.,1.));\n#17=IFCCARTESIANPOINT((0.,0.,{z0}));\n\
+         #18=IFCAXIS2PLACEMENT3D(#17,$,$);\n#19=IFCEXTRUDEDAREASOLID(#15,#18,#16,{depth});\n\
+         #20=IFCCARTESIANPOINT(({point}));\n#21=IFCDIRECTION(({normal}));\n\
+         #23=IFCAXIS2PLACEMENT3D(#20,#21,$);\n#24=IFCPLANE(#23);\n#25=IFCHALFSPACESOLID(#24,.T.);\n\
+         #26=IFCBOOLEANCLIPPINGRESULT(.DIFFERENCE.,#19,#25);\n\
+         #27=IFCSHAPEREPRESENTATION(#6,'Body','Clipping',(#26));\n\
+         #28=IFCPRODUCTDEFINITIONSHAPE($,$,(#27));\n#29=IFCLOCALPLACEMENT($,#4);\n\
+         #30=IFCMEMBER('0000000000000000000000',$,'m',$,$,#29,#28,$);\nENDSEC;\nEND-ISO-10303-21;\n"
+    )
+}
+
+/// The member of [`clipped_prism`] drawn through an `IfcMappedItem`, with the
+/// half-space on the other side of its plane (`AgreementFlag` `.F.`).
+fn mapped_with_the_other_side(ifc: &str) -> String {
+    let mut out = ifc.to_string();
+    for (from, to) in [
+        ("IFCHALFSPACESOLID(#24,.T.)", "IFCHALFSPACESOLID(#24,.F.)"),
+        (
+            "#28=IFCPRODUCTDEFINITIONSHAPE($,$,(#27));",
+            "#28=IFCPRODUCTDEFINITIONSHAPE($,$,(#34));\n\
+             #31=IFCREPRESENTATIONMAP(#4,#27);\n\
+             #32=IFCCARTESIANTRANSFORMATIONOPERATOR3D($,$,#3,1.,$);\n\
+             #33=IFCMAPPEDITEM(#31,#32);\n\
+             #34=IFCSHAPEREPRESENTATION(#6,'Body','MappedRepresentation',(#33));",
+        ),
+    ] {
+        assert_eq!(out.matches(from).count(), 1, "{from}");
+        out = out.replace(from, to);
+    }
+    out
+}
+
+/// #14118: a host edge that touches the clip plane lies beside it by the f32
+/// rounding of the extrusion, or by the author's own. The clip keeps such an
+/// edge when it is behind the plane by less than its epsilon. The section runs
+/// through the edge, so the cap has to look as far as the clip did, or the
+/// ring stays broken there and the whole cut is left open.
+#[test]
+fn a_host_edge_the_clip_kept_behind_the_plane_still_closes_the_section_14118() {
+    let cases = [
+        // The top is drawn at 37.50011: 3082.5641 in f32, less 3045.0641.
+        (
+            "rounded depth",
+            clipped_prism(
+                ["-30.", "30."],
+                ["-37.5", "162.5"],
+                "-3045.0641",
+                "3082.5641",
+                "0.,0.,0.",
+                "0.,-1.,-1.",
+            ),
+            0.01,
+            60.0 * (200.0 * 3045.0641 - 12_500.0),
+        ),
+        // The same cut as a mapped member, its plane facing the other way.
+        (
+            "mapped, other side",
+            mapped_with_the_other_side(&clipped_prism(
+                ["-30.", "30."],
+                ["-37.5", "162.5"],
+                "-3045.0641",
+                "3082.5641",
+                "0.,0.,0.",
+                "0.,1.,1.",
+            )),
+            0.01,
+            60.0 * (200.0 * 3045.0641 - 12_500.0),
+        ),
+        // Same edge, but the long part is removed. The part that stays is
+        // small, and its own coordinates give an epsilon that is too short.
+        (
+            "long part removed",
+            clipped_prism(
+                ["-30.", "30."],
+                ["-37.5", "162.5"],
+                "-3045.0643",
+                "3082.5643",
+                "0.,0.,0.",
+                "0.,1.,1.",
+            ),
+            0.01,
+            60.0 * 200.0 * 200.0 / 2.0,
+        ),
+        // Authored 0.0000225 beside the plane, as exporters do.
+        (
+            "authored offset",
+            clipped_prism(
+                ["2.25E-5", "60."],
+                ["-89.", "39."],
+                "0.",
+                "825.",
+                "0.,0.,0.",
+                "-1.,0.,1.",
+            ),
+            0.01,
+            128.0 * (60.0 * 825.0 - 1_800.0),
+        ),
+        // A metre file: 1.8 micrometres, over the clip's fixed 1e-6 floor.
+        (
+            "metres",
+            clipped_prism(
+                ["0.", "11.0577"],
+                ["-0.25", "0."],
+                "0.",
+                "0.9",
+                "1.8E-6,0.,0.",
+                "0.998,0.067,0.",
+            ),
+            1.0e-4,
+            0.9 * (0.25 * 11.0577 - 0.067 / 0.998 * 0.25 * 0.25 / 2.0),
+        ),
+    ];
+    let failed: Vec<String> = cases
+        .iter()
+        .filter_map(|(label, ifc, cell, expected)| {
+            let mesh = process_element_only(ifc, 30)
+                .unwrap_or_else(|| panic!("{label}: the member should process"));
+            let (open, volume) = (open_boundary_edges_on(&mesh, *cell), signed_volume(&mesh));
+            let solid = open == 0 && (volume / expected - 1.0).abs() < 1.0e-5;
+            (!solid).then(|| {
+                format!("{label}: {open} open edges, volume {volume}, expected {expected}")
+            })
+        })
+        .collect();
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
+/// #14118: two corners 0.07 mm apart, both kept 0.00035 mm behind the plane,
+/// share one 0.084 mm weld cell. The cap is built on one of them, so the walls
+/// have to move onto that one as well, or a slit of no width stays open beside
+/// the cap.
+#[test]
+fn two_corners_the_clip_kept_in_one_weld_cell_leave_no_slit_14118() {
+    let outline = [
+        ["8000.", "0."],
+        ["0.", "0."],
+        ["0.", "-250."],
+        ["3999.98", "-250."],
+        ["4000.05", "-250."],
+        ["8000.", "-250."],
+    ];
+    let ifc = clipped_outline(&outline, "0.", "2500.", "0.,-250.,2499.9995", "0.,-1.,-1.");
+    let mesh = process_element_only(&ifc, 30).expect("the member should process");
+    assert_eq!(open_boundary_edges_on(&mesh, 0.01), 0);
+    let volume = signed_volume(&mesh);
+    let expected = 8000.0 * (250.0 * 2249.9995 + 31_250.0);
+    assert!(
+        (volume / expected - 1.0).abs() < 1.0e-5,
+        "volume {volume}, expected {expected}"
+    );
 }

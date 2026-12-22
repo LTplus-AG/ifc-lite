@@ -12,23 +12,19 @@
 //! (#2622). Deliberately the same formulation as the clash narrow phase, not
 //! a new one.
 //!
+//! The half-space section cap (`processors/boolean/halfspace_cap.rs`) looks
+//! for the cut with the epsilon this clip used, passed on by
+//! `ClippingProcessor::clip_mesh_with_eps`: the clip keeps a vertex up to that
+//! far behind the plane, and a cap that looks less far leaves the cut open
+//! (#14118). Its weld spacing is a separate, diagonal-relative length.
+//!
 //! This does NOT mean the crate now has a single plane-epsilon formulation.
-//! Two neighbours keep their own, both pre-existing and untouched here;
-//! converging either needs its own change with its own evidence:
+//! One neighbour keeps its own, pre-existing and untouched here; converging it
+//! needs its own change with its own evidence:
 //!
 //! - `router/voids/aabb_clip.rs` — max over axes, scaled by `1e-6` rather than
 //!   `2^-22`, against a hand-rolled copy of `clip_triangle`'s body that does
 //!   not route through [`clip_triangle_with_epsilon`].
-//! - `processors/boolean/halfspace_cap.rs:87` — `on_plane_eps =
-//!   (diag * 1e-5).max(1e-6)`, evaluated immediately after this clip on the
-//!   half-space path. It is sized by a different quantity (the mesh's bounding
-//!   box DIAGONAL, i.e. its size) than the one here (the mesh's coordinate
-//!   MAGNITUDE, i.e. its offset), so no fixed ratio holds between them: for a
-//!   mesh near its local origin `diag * 1e-5` is ~42x looser
-//!   (`1e-5 / 2^-22 ~= 41.9`), while for a far-offset mesh this module's
-//!   epsilon overtakes it. Either way there is no interaction to reason about
-//!   — it runs on the clip's OUTPUT and only decides cap-ring membership; it
-//!   never revisits a front/back verdict.
 //!
 //! # The floor, and its known unit-divergence limitation
 //!

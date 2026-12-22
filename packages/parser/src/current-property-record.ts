@@ -10,6 +10,8 @@ import { effectiveMetadataRecord, type MetadataReadView } from './effective-meta
 /** Optional sparse indexes keep a property lookup local to its subject. */
 export interface PropertyReadView extends MetadataReadView {
   getAttributeOverrideEntityIds?(types?: readonly string[], referencedId?: number): number[];
+  /** About how many values one `getAttributeOverrideEntityIds` and one `getNewEntitiesReferencing` read together. */
+  getReferenceLookupSize?(): number;
   getNewEntitiesReferencing?(id: number): Iterable<{ expressId: number; type: string }>;
   getForEntity?(id: number, base?: (baseId: number) => PropertySet[]): PropertySet[];
 }

@@ -16,16 +16,22 @@ import {
   summarizeCorridorCoverage,
   WORLDWIDE_CONTEXT_CATALOG,
 } from '../src/index.js';
+import * as siteContext from '../src/index.js';
 
 describe('worldwide context catalog, PLATEAU reuse, dateline relief, massing & corridors', () => {
   it('plans regional providers in CH/NL/JP and falls back to global Copernicus + footprint preview elsewhere', () => {
-    const allAdapters = ['swiss-v1', '3dbag-api-single-building-v1', PLATEAU_ADAPTER_ID, GLOBAL_ELEVATION_ADAPTER_ID, FOOTPRINT_PREVIEW_ADAPTER_ID];
-    const allCaps = ['cityjson-2.0', 'explicit-building-id', 'citygml-2.0', 'elevation-relay', 'footprint-service'];
+    const { THREE_D_BAG_AREA_ADAPTER_ID } = siteContext;
+    const allAdapters = ['swiss-v1', THREE_D_BAG_AREA_ADAPTER_ID, PLATEAU_ADAPTER_ID, GLOBAL_ELEVATION_ADAPTER_ID, FOOTPRINT_PREVIEW_ADAPTER_ID];
+    const allCaps = ['cityjson-2.0', '3dbag-rd-area', 'citygml-2.0', 'elevation-relay', 'footprint-service'];
 
     // Zurich -> swisstopo preferred over Copernicus
     const ch = planContext({ bounds: [8.53, 47.36, 8.55, 47.38], layers: ['terrain', 'buildings'], availableAdapters: allAdapters, availableCapabilities: allCaps }, WORLDWIDE_CONTEXT_CATALOG);
     expect(ch.layers[0].patches[0].choices[0].providerId).toBe('swisstopo');
     expect(ch.layers[0].patches[0].choices.some((c) => c.providerId === 'copernicus')).toBe(true);
+
+    const nl = planContext({ bounds: [4.88, 52.36, 4.9, 52.38], layers: ['buildings'], availableAdapters: allAdapters, availableCapabilities: allCaps }, WORLDWIDE_CONTEXT_CATALOG);
+    expect(nl.layers[0].patches[0].choices[0].adapterId).toBe(THREE_D_BAG_AREA_ADAPTER_ID);
+    expect(nl.layers[0].gaps.some(gap => gap.reason === 'coverage-hint')).toBe(true);
 
     // Tokyo -> PLATEAU buildings + Copernicus terrain
     const jp = planContext({ bounds: [139.75, 35.67, 139.77, 35.69], layers: ['terrain', 'buildings'], availableAdapters: allAdapters, availableCapabilities: allCaps }, WORLDWIDE_CONTEXT_CATALOG);

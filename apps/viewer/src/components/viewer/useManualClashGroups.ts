@@ -193,7 +193,7 @@ export function useManualClashGroups({
       return;
     }
     setDialog({ mode: 'addToGroup', groupId });
-  }, [selected, resolved]);
+  }, [selected, resolved, t]);
 
   const submitDialog = useCallback((name: string): boolean => {
     if (!dialog) return false;

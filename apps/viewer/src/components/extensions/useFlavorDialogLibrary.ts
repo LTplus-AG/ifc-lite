@@ -32,6 +32,7 @@ export function useFlavorDialogLibrary(host: ExtensionHostService, open: boolean
     if (!open) return;
     void load();
     const off = host.flavors.onChange(() => void refresh());
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- a request counter, not a DOM node: cleanup must bump its latest value to retire the newest load
     return () => { sequence.current++; off(); };
   }, [host, open, load, refresh]);
   return { ...(library.host === host ? library : { flavors: [], activeId: undefined, phase: 'loading' as const }), refresh };

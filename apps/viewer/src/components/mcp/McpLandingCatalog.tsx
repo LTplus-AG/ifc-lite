@@ -8,6 +8,7 @@
 
 import { type ReactNode, useMemo, useState } from 'react';
 import { ArrowUpRight, Check, ChevronRight, Copy } from 'lucide-react';
+import { PlainButton } from '@/components/ui/plain-button';
 import { cn } from '@/lib/utils';
 import { useTranslation } from '@/i18n';
 import {
@@ -52,7 +53,7 @@ export function CatalogSection(): ReactNode {
               {CATEGORY_ORDER.map((cat) => {
                 const isActive = activeCat === cat;
                 return (
-                  <button
+                  <PlainButton
                     key={cat}
                     onClick={() => setActiveCat(cat)}
                     className={cn(
@@ -74,7 +75,7 @@ export function CatalogSection(): ReactNode {
                     >
                       {(grouped.get(cat) ?? []).length.toString().padStart(2, '0')}
                     </span>
-                  </button>
+                  </PlainButton>
                 );
               })}
             </div>
@@ -110,7 +111,7 @@ function CatalogToolRow({ tool }: { tool: CatalogTool }): ReactNode {
   const signature = useMemo(() => buildSignature(tool.name, params), [tool.name, params]);
   return (
     <li id={tool.name} className="scroll-mt-16">
-      <button
+      <PlainButton
         onClick={() => setOpen((o) => !o)}
         className="grid w-full grid-cols-12 items-center gap-4 px-6 py-4 text-left transition-colors hover:bg-stage-light/2.5"
         aria-expanded={open}
@@ -131,7 +132,7 @@ function CatalogToolRow({ tool }: { tool: CatalogTool }): ReactNode {
             style={{ color: 'var(--stage-paper-dim)' }}
           />
         </div>
-      </button>
+      </PlainButton>
       {open && <CatalogToolDetail tool={tool} signature={signature} params={params} example={example} />}
     </li>
   );
@@ -230,14 +231,14 @@ function CatalogToolDetail({
           <span className="text-2xs uppercase tracking-stage-caps-22" style={{ ...mono, color: 'var(--stage-paper-dim)' }}>
             {t('mcp.mcpLanding.exampleCall')}
           </span>
-          <button
+          <PlainButton
             onClick={() => copy(example, `ex-${tool.name}`)}
             className="inline-flex items-center gap-1 text-2xs"
             style={{ ...mono, color: copiedKey === `ex-${tool.name}` ? 'var(--stage-accent)' : 'var(--stage-paper-dim)' }}
           >
             {copiedKey === `ex-${tool.name}` ? <Check size={12} /> : <Copy size={12} />}
             {copiedKey === `ex-${tool.name}` ? t('mcp.mcpLanding.copied') : t('mcp.mcpLanding.copyJsonRpc')}
-          </button>
+          </PlainButton>
         </div>
         <pre
           className="overflow-x-auto rounded-md border p-3 text-xs leading-stage-reading"
@@ -259,7 +260,7 @@ function CatalogToolDetail({
             // also copy the deep link to clipboard for sharing
             const url = new URL(window.location.href);
             url.hash = tool.name;
-            void navigator.clipboard?.writeText(url.toString()).catch(() => undefined);
+            void copy(url.toString(), `link-${tool.name}`);
           }}
         >
           {t('mcp.mcpLanding.toolShareLink', { name: tool.name })}

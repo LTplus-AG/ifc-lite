@@ -3,10 +3,10 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 use super::super::{
-    element_count, element_peak, enter_element, note_escalation, op_sequence, reset_peak, tripped,
+    element_count, element_peak, enter_element, note_escalation, reset_peak, tripped,
     ElementState, GLOBAL_CAP_LOCK,
 };
-use super::{element_tripped, refund_element, refunded, ELEM_CAP};
+use super::{refund_element, refunded, ELEM_CAP};
 
 fn spend(n: u64) {
     (0..n).for_each(|_| note_escalation());
@@ -62,15 +62,6 @@ fn nested_elements_and_polls_keep_their_own_refund() {
     });
     assert_eq!((element_count(), refunded()), (6, 4));
     polled.with_scope(|| assert_eq!((element_count(), refunded()), (0, 7)));
-}
-
-/// A caller that only asks this question must still read as budget-dependent.
-#[test]
-fn asking_for_the_element_trip_counts_as_a_budget_consultation() {
-    let _scope = enter_element();
-    let before = op_sequence();
-    assert!(!element_tripped());
-    assert_ne!(op_sequence(), before);
 }
 
 /// The peak calibrates the cap, so it reports work the element ran after a

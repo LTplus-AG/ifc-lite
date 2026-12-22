@@ -157,13 +157,13 @@ export function MeasureQuantities() {
               className="flex items-baseline gap-2 whitespace-nowrap"
               title={r.provenance.join('\n')}
             >
-              <span className="w-[5.5rem] shrink-0 font-mono text-2xs uppercase tracking-wider text-muted-foreground">
+              <span className="w-22 shrink-0 font-mono text-2xs uppercase tracking-wider text-muted-foreground">
                 {QUANTITY_TYPE_LABEL_KEY[r.quantityType] ? t(QUANTITY_TYPE_LABEL_KEY[r.quantityType]) : r.quantityType}{' '}
                 {BASIS_LABEL_KEY[r.basis] ? t(BASIS_LABEL_KEY[r.basis]!) : ''}
               </span>
               <span className="font-mono text-2xs tabular-nums">{render(r.total, r.quantityType)}</span>
               {r.contributing < elements && (
-                <span className="font-mono text-2xs text-amber-600 dark:text-amber-500">
+                <span className="font-mono text-2xs text-warn">
                   {r.contributing}/{elements}
                 </span>
               )}
@@ -178,12 +178,12 @@ export function MeasureQuantities() {
               className="flex items-baseline gap-2 whitespace-nowrap"
               title={t('measure.quantities.volumeMeshTitle')}
             >
-              <span className="w-[5.5rem] shrink-0 font-mono text-2xs uppercase tracking-wider text-muted-foreground">
+              <span className="w-22 shrink-0 font-mono text-2xs uppercase tracking-wider text-muted-foreground">
                 {t('measure.quantities.volumeMeshLabel')}
               </span>
               <span className="font-mono text-2xs tabular-nums">{render(geometry.total, 2)}</span>
               {geometry.unproved > 0 && (
-                <span className="font-mono text-2xs text-amber-600 dark:text-amber-500">
+                <span className="font-mono text-2xs text-warn">
                   {geometry.proved}/{elements}
                 </span>
               )}
@@ -195,12 +195,12 @@ export function MeasureQuantities() {
               className="flex items-baseline gap-2 whitespace-nowrap"
               title={t('measure.quantities.areaMeshTitle')}
             >
-              <span className="w-[5.5rem] shrink-0 font-mono text-2xs uppercase tracking-wider text-muted-foreground">
+              <span className="w-22 shrink-0 font-mono text-2xs uppercase tracking-wider text-muted-foreground">
                 {t('measure.quantities.areaMeshLabel')}
               </span>
               <span className="font-mono text-2xs tabular-nums">{render(meshArea.total, 1)}</span>
               {meshArea.withoutMesh > 0 && (
-                <span className="font-mono text-2xs text-amber-600 dark:text-amber-500">
+                <span className="font-mono text-2xs text-warn">
                   {meshArea.withMesh}/{elements}
                 </span>
               )}
@@ -219,14 +219,14 @@ export function MeasureQuantities() {
               className="flex items-baseline gap-2 whitespace-nowrap"
               title={[t(DERIVED_WEIGHT_TITLE_KEY[r.basis as Exclude<WeightBasis, 'declared'>]), ...r.provenance].join('\n')}
             >
-              <span className="w-[5.5rem] shrink-0 font-mono text-2xs uppercase tracking-wider text-muted-foreground">
+              <span className="w-22 shrink-0 font-mono text-2xs uppercase tracking-wider text-muted-foreground">
                 {t(DERIVED_WEIGHT_LABEL_KEY[r.basis as Exclude<WeightBasis, 'declared'>])}
               </span>
               <span className="font-mono text-2xs tabular-nums">
                 {render(r.total, MEASURABLE_QUANTITY_TYPES.Weight)}
               </span>
               {r.contributing < elements && (
-                <span className="font-mono text-2xs text-amber-600 dark:text-amber-500">
+                <span className="font-mono text-2xs text-warn">
                   {r.contributing}/{elements}
                 </span>
               )}

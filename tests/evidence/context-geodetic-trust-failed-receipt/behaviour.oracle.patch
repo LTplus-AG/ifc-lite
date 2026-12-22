@@ -1,0 +1,11 @@
+--- a/apps/viewer/src/lib/site-context/geodetic-trust.ts
++++ b/apps/viewer/src/lib/site-context/geodetic-trust.ts
+@@ -123,7 +123,7 @@
+   const verticalCrs = frame ? (frame.verticalCrs ?? null) : (info.legacySwiss ? 'EPSG:5728' : null);
+   const verifiedSourceDigests = collectVerifiedSourceGridDigests(info);
+ 
+-  if (false && effectiveReceipt && effectiveReceipt.passed === false) {
++  if (effectiveReceipt && effectiveReceipt.passed === false) {
+     const validReceiptDigests = (effectiveReceipt.grid_digests ?? [])
+       .filter(isValidSha256)
+       .map((digest) => digest.toLowerCase());

@@ -19,9 +19,15 @@ pub(super) enum Contact {
 }
 
 /// The flush band where this cutter sits. One value per cutter, so the skin
-/// sample and the facet test draw the same line.
+/// sample and the facet test draw the same line. Read at all eight corners of
+/// the frame box: on a turned frame `lo` and `hi` can both sit nearer the
+/// origin than a mixed corner (half as far at 45 degrees).
 pub(super) fn flush_band(f: &CutterFrame) -> f64 {
-    flush_band_at([f.lo, f.hi].iter().map(|p| f.point_at(p.x, p.y, p.z).coords.amax()).fold(0.0, f64::max))
+    let corner = |i: usize| {
+        let pick = |k: usize, lo: f64, hi: f64| if i >> k & 1 == 0 { lo } else { hi };
+        f.point_at(pick(0, f.lo.x, f.hi.x), pick(1, f.lo.y, f.hi.y), pick(2, f.lo.z, f.hi.z))
+    };
+    flush_band_at((0..8).map(|i| corner(i).coords.amax()).fold(0.0, f64::max))
 }
 
 /// The contact of a host facet with the cap at `cap` along the axis, judged

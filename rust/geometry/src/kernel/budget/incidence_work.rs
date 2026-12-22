@@ -43,7 +43,6 @@ pub(super) fn element_tripped() -> bool {
 }
 /// Charge BEFORE work. On exhaustion the sticky budget trip makes callers
 /// reject the whole boolean; an incomplete connectivity answer is never used.
-/// No `op_sequence` bump: callers run inside a boolean that `budget::begin` already bumped (#14149).
 pub(crate) fn spend(units: usize) -> Result<(), Exhausted> {
     if tripped() { return Err(Exhausted); }
     let n = u64::try_from(units).unwrap_or(u64::MAX);

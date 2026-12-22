@@ -293,6 +293,19 @@ export function extractRelationshipRefGroupsIndexed(line: string): Array<number 
   return record === null ? [] : record.slots.map(refGroupFromArg);
 }
 
+/** Every reference inside each list slot of `line`, nested lists included;
+ * empty for a slot that holds no list. */
+export function extractRelationshipListRefsIndexed(line: string): number[][] {
+  const listRefs = (attr: string): number[] => {
+    const list = unwrapStepListSlot(attr);
+    return list === null ? [] : splitStepListBody(list.body).flatMap((item) => {
+      const ref = item.match(BARE_REF_RE);
+      return ref ? [Number(ref[1])] : listRefs(item);
+    });
+  };
+  return (readStepSlots(line)?.slots ?? []).map(listRefs);
+}
+
 /**
  * Parse `line` into the position-aligned shape, then — when `entityIndex` can
  * answer for `entityId` — let it splice in a queued positional or

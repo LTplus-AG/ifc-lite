@@ -14,7 +14,7 @@
 //! amount is a count over the operands, so every target refunds the same.
 //! The separate incidence-traversal guard is not refunded.
 
-use super::{incidence_work, op_sequence, ELEM_CAP, ELEM_COUNT};
+use super::{incidence_work, ELEM_CAP, ELEM_COUNT};
 use std::cell::Cell;
 
 thread_local! {
@@ -42,10 +42,8 @@ pub(super) fn element_spent() -> u64 {
 
 /// Whether the ELEMENT is out of budget, so that no later boolean of it can
 /// succeed. [`super::tripped`] is also true after one boolean reached its own
-/// limit, which says nothing about the next one. Like `tripped`, every call
-/// bumps [`op_sequence`]: the caller's result depends on the budget (#14149).
+/// limit, which says nothing about the next one.
 pub(crate) fn element_tripped() -> bool {
-    op_sequence::bump();
     incidence_work::element_tripped() || ELEM_COUNT.with(Cell::get) >= ELEM_CAP.with(Cell::get)
 }
 

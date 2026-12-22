@@ -12,7 +12,13 @@ pub(crate) mod kernel_grid;
 /// Finite, exact nondegenerate, nonempty triangles with exactly one forward and
 /// reverse use of every geometric edge. Numeric signed zero shares one key.
 /// Conservatively rejects valid soups with unsplit collinear T-junctions.
-pub(crate) fn strict_closed(tris:impl IntoIterator<Item=[[f64;3];3]>)->bool{
+pub(crate) fn strict_closed(tris:impl IntoIterator<Item=[[f64;3];3]>)->bool{closed_with_uses(tris,1)}
+
+/// [`strict_closed`], but an edge may also be used twice each way: two parts of
+/// one solid that touch along it.
+pub(crate) fn closed_touching_edges(tris:impl IntoIterator<Item=[[f64;3];3]>)->bool{closed_with_uses(tris,2)}
+
+fn closed_with_uses(tris:impl IntoIterator<Item=[[f64;3];3]>,max:usize)->bool{
     let mut edges=FxHashMap::<([u64;3],[u64;3]),(usize,usize)>::default();
     let mut any=false;
     for tri in tris{
@@ -24,10 +30,10 @@ pub(crate) fn strict_closed(tris:impl IntoIterator<Item=[[f64;3];3]>)->bool{
             let(a,b)=(points[i],points[(i+1)%3]);if a==b{return false;}
             let(key,forward)=if a<b{((a,b),true)}else{((b,a),false)};
             let counts=edges.entry(key).or_default();if forward{counts.0+=1;}else{counts.1+=1;}
-            if counts.0>1||counts.1>1{return false;}
+            if counts.0>max||counts.1>max{return false;}
         }
     }
-    any&&edges.values().all(|&counts|counts==(1,1))
+    any&&edges.values().all(|&(forward,reverse)|forward==reverse)
 }
 
 /// Actual indexed local f32 positions; placement/origin never enter the keys.

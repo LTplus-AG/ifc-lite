@@ -170,7 +170,7 @@ export function useMeasure2D({
       isPanning.current = true;
       lastPanPoint.current = { x: e.clientX, y: e.clientY };
     }
-  }, [measure2DMode, screenToDrawing, findSnapPoint, setMeasure2DStart, setMeasure2DCurrent]);
+  }, [containerRef, measure2DMode, screenToDrawing, findSnapPoint, setMeasure2DStart, setMeasure2DCurrent]);
 
   const handleMouseMove = useCallback((e: React.MouseEvent) => {
     const rect = containerRef.current?.getBoundingClientRect();
@@ -208,7 +208,7 @@ export function useMeasure2D({
         y: prev.y + dy,
       }));
     }
-  }, [measure2DMode, measure2DStart, measure2DShiftLocked, measure2DLockedAxis, screenToDrawing, findSnapPoint, setMeasure2DSnapPoint, setMeasure2DCurrent, applyOrthogonalConstraint]);
+  }, [containerRef, setViewTransform, measure2DMode, measure2DStart, measure2DShiftLocked, measure2DLockedAxis, screenToDrawing, findSnapPoint, setMeasure2DSnapPoint, setMeasure2DCurrent, applyOrthogonalConstraint]);
 
   const handleMouseUp = useCallback(() => {
     isMouseButtonDown.current = false;
@@ -240,7 +240,7 @@ export function useMeasure2D({
         setMeasure2DCurrent(currentPoint);
       }
     }
-  }, [measure2DMode, measure2DStart, screenToDrawing, findSnapPoint, setMeasure2DCurrent]);
+  }, [containerRef, measure2DMode, measure2DStart, screenToDrawing, findSnapPoint, setMeasure2DCurrent]);
 
   return {
     handleMouseDown,

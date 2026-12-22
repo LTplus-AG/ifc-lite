@@ -15,6 +15,7 @@ function emptySnapshot(): EffectiveChangesSnapshot {
     positionalAttrMutations: new Map(),
     typeMutations: new Map(),
     newPsets: new Map(),
+    // Pre-#13829 snapshots omit detachedSets.
     deletedPsets: new Set(),
     newQsets: new Map(),
     deletedQsets: new Set(),

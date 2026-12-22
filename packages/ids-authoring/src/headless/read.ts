@@ -47,6 +47,14 @@ function isRecord(v: unknown): v is Record<string, unknown> {
  * `writeStudioDocument` audits what it serialises.
  */
 export function parseStudioDocument(value: unknown): StudioDocument {
+  assertStudioShape(value);
+  const problems = verifyNodeIndex(value);
+  if (problems.length > 0) throw new Error(`inconsistent node index: ${problems[0]}`);
+  return value;
+}
+
+/** Establishes every field `verifyNodeIndex` reads; the facets' own content is not checked. */
+function assertStudioShape(value: unknown): asserts value is StudioDocument {
   if (!isRecord(value)) throw new Error('a Studio document must be a JSON object');
   if (value.schemaVersion !== 1) throw new Error(`unsupported Studio document schemaVersion ${String(value.schemaVersion)}`);
   if (!isUuid(value.docId)) throw new Error('docId must be a UUID');
@@ -71,9 +79,4 @@ export function parseStudioDocument(value: unknown): StudioDocument {
   }
   const [nodeError] = validateNodeIndexShape(nodes);
   if (nodeError) throw new Error(`invalid node index: ${nodeError.path} ${nodeError.message}`);
-  // The checks above establish every field `verifyNodeIndex` reads.
-  const doc = value as unknown as StudioDocument;
-  const problems = verifyNodeIndex(doc);
-  if (problems.length > 0) throw new Error(`inconsistent node index: ${problems[0]}`);
-  return doc;
 }

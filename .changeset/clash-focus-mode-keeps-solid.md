@@ -1,0 +1,5 @@
+---
+"@ifc-lite/viewer": patch
+---
+
+Selecting a clash in Isolate or Highlight mode no longer ends up looking like Ghost, and the magenta overlap volume now shows in every mode. When the true overlap volume was solid, focusing the clash ghosted the whole model whatever "On select" mode was chosen, dropped the two clash colours, and the selected pair was still drawn opaque over the volume. Now Isolate keeps only the clashing pair visible, Highlight shows the rest of the model as well (it clears any isolation or X-ray), and Ghost behaves as before. Every mode also switches off storey Solo and a storey or class filter, so the clashing pair is always visible; they stay off after the clash is closed. Selecting a single clash leaves exploded storeys exploded. In every mode the pair keeps its two clash colours, drawn see-through, so it is clear which two elements clash and the volume inside them stays visible. Active lens colours no longer disappear while the volume is being computed in Highlight and Isolate. The pair keeps its clash colours when the lens changes or is switched off. The selection itself, and the Properties panel, are unchanged.

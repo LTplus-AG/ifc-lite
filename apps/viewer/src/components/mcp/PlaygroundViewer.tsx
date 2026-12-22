@@ -82,11 +82,8 @@ export async function loadPlaygroundGeometry(
       cb.setPhaseMsg({ key: 'mcp.playgroundViewer.extractingGeometry' });
       const source = await playgroundGeometrySource(model);
       if (cb.isCancelled()) return;
-      // @raw-entity-enumeration-ok the mesher requires the index parsed from source.bytes, which already includes pending edits.
-      const result = await processor.process(
-        source.bytes,
-        source.store.entityIndex.byId as unknown as Map<number, unknown>,
-      );
+      // source.bytes already includes pending edits; the mesher reads nothing else.
+      const result = await processor.process(source.bytes);
       if (cb.isCancelled()) return;
       const meshes = result.meshes ?? [];
       console.log('[playground-viewer] geometry result:', {
@@ -179,7 +176,7 @@ export const PlaygroundViewer = forwardRef<ViewerController, PlaygroundViewerPro
     // closure, so leaving it out would hand the dispatcher a controller that
     // reports `webglUnavailable: false` forever — the exact loop #2412 fixes,
     // just moved one level down.
-    [meshCount, unavailable],
+    [meshCount, sceneHandleRef, unavailable],
   );
 
   // Load geometry whenever the model changes (and the component is mounted —

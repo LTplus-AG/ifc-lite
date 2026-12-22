@@ -57,12 +57,14 @@ function finalize(source: FederatedModel, spatialReference?: ModelSpatialReferen
 
 describe('authored IFC vertical declarations (#8042/R58-F2)', () => {
   it('refuses unreconciled named declarations in actual parsed IFC during both load and re-alignment', async () => {
+    const recognized = new Map([['DHHN2016', 'EPSG:7837'], ['NAVD88', 'EPSG:5703']]);
     for (const [sourceName, targetName] of [['DHHN92', 'DHHN2016'], ['DHHN2016', 'DHHN92'], ['DHHN92', 'NAVD88']]) {
       const target = await model('anchor', targetName);
       const source = await model('revision', sourceName);
       const sourceRef = placement(source).spatialReference;
       const targetRef = placement(target).spatialReference;
-      assert.equal(sourceRef.vertical, undefined, 'unrecognized names must not acquire invented EPSG IDs');
+      assert.equal(sourceRef.vertical?.id, recognized.get(sourceName));
+      assert.equal(targetRef.vertical?.id, recognized.get(targetName));
       assert.equal(sourceRef.sourceMetadata?.verticalDatum, sourceName);
       assert.equal(targetRef.sourceMetadata?.verticalDatum, targetName);
       assert.deepEqual(sourceRef.localToProjected, targetRef.localToProjected);

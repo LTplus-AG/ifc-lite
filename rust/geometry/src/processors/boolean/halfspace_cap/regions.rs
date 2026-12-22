@@ -114,18 +114,31 @@ fn immediate_holes(
     holes
 }
 
+/// What [`fill`] made of the outer rings of one section.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Fill {
+    /// A ring with area stayed open, or no ring received triangles.
+    Open,
+    /// Every ring with area received triangles. A ring without area did not.
+    BesideFlatRing,
+    /// Every outer ring received triangles.
+    Whole,
+}
+
 /// Triangulate all even-depth rings. Keep successful regions even if another
-/// fails, but report success only if every outer ring received triangles.
+/// fails, but report [`Fill::Whole`] only if every outer ring received
+/// triangles.
 pub(super) fn fill(
     mesh: &mut Mesh,
     positions: &[Point3<f64>],
     loops: &[Vec<u32>],
     outward: Vector3<f64>,
-) -> bool {
+) -> Fill {
     let (plane, rings) = SectionPlane::project(positions, loops, outward);
     let depth = nesting_depths(&rings);
     let mut attempted = 0usize;
     let mut filled = 0usize;
+    let mut flat = 0usize;
     for (i, ring) in rings.iter().enumerate() {
         if !depth[i].is_multiple_of(2) {
             continue;
@@ -135,6 +148,7 @@ pub(super) fn fill(
         let area = compute_signed_area(ring);
         if area == 0.0 || !area.is_finite() {
             attempted += 1;
+            flat += usize::from(area == 0.0);
             continue;
         }
         let mut outer = ring.clone();
@@ -158,10 +172,20 @@ pub(super) fn fill(
         };
         // No triangles is no cap: appended, its vertices were orphans and the
         // ring counted as filled.
-        if let Some((vertices, indices)) = result.ok().filter(|(_, indices)| !indices.is_empty()) {
-            plane.append(mesh, &vertices, &indices);
-            filled += 1;
+        match result {
+            Ok((_, indices)) if indices.is_empty() => flat += 1,
+            Ok((vertices, indices)) => {
+                plane.append(mesh, &vertices, &indices);
+                filled += 1;
+            }
+            Err(_) => {}
         }
     }
-    attempted > 0 && filled == attempted
+    if filled == 0 || filled + flat < attempted {
+        Fill::Open
+    } else if flat > 0 {
+        Fill::BesideFlatRing
+    } else {
+        Fill::Whole
+    }
 }

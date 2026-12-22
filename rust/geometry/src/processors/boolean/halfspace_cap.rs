@@ -4,6 +4,7 @@
 
 mod regions;
 
+use self::regions::Fill;
 use super::halfspace_section_weld::{snap_to_section, weld_clipped_section};
 use crate::math::tol;
 use crate::mesh_check::EdgeLedger;
@@ -58,7 +59,8 @@ pub(crate) fn disabled() -> bool {
 /// `+clip_normal` material). A closed cap then moves the cut wall's section
 /// vertices onto the weld ([`snap_to_section`]). A failed walk or triangulation
 /// leaves any successful regions in place, but the section stays unsnapped
-/// and the verdict is false.
+/// and the verdict is false. A ring without area has nothing to fill: the
+/// verdict is false, but the other rings' caps still meet their walls.
 ///
 /// `clip_eps` is the epsilon the clip classified with
 /// ([`crate::csg::ClippingProcessor::clip_mesh_with_eps`]), taken on the HOST:
@@ -124,12 +126,12 @@ pub(crate) fn cap_clipped_section(
     };
     // A partial chain must not suppress other rings. The cap can contribute
     // triangles even when the section as a whole remains open.
-    let filled = regions::fill(mesh, &pos, &boundary.loops, -n);
-    let capped = filled && boundary.complete;
-    if capped {
-        snap_to_section(mesh, plane_point, n, clip_eps, (&pos, &on_plane, &welded));
+    let fill = regions::fill(mesh, &pos, &boundary.loops, -n);
+    if !boundary.complete || fill == Fill::Open {
+        return false;
     }
-    capped
+    snap_to_section(mesh, plane_point, n, clip_eps, (&pos, &on_plane, &welded));
+    fill == Fill::Whole
 }
 
 /// [`cap_clipped_section`] on a mesh with no larger host: the epsilon is the

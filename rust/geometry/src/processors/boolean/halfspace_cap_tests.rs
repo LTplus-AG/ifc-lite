@@ -953,6 +953,33 @@ fn a_three_point_collinear_section_cannot_count_as_a_cap_14118() {
     assert_eq!(mesh.normals, before.normals);
 }
 
+/// A straight three-point ring beside the faceted wall: that ring has no area
+/// to fill, so the verdict is false, but the wall's own cap must still meet
+/// the wall. Only the three edges of the straight ring stay open.
+#[test]
+fn a_straight_ring_beside_a_wall_leaves_the_walls_cap_closed_14118() {
+    let clip_normal = Vector3::z();
+    let plane_point = Point3::new(0.0, 0.0, 0.0016);
+    let wall = faceted_prism([0.0, 0.0]);
+    let mut mesh =
+        ClippingProcessor::new().clip_mesh(&wall, &Plane::new(plane_point, clip_normal)).unwrap();
+    let z = 0.0016_f32;
+    let flat = cone(&[[40., 0., z], [41., 0., z], [42., 0., z]], [41., 1., 1.]);
+    let base = (mesh.positions.len() / 3) as u32;
+    mesh.positions.extend_from_slice(&flat.positions);
+    mesh.normals.extend_from_slice(&flat.normals);
+    mesh.indices.extend(flat.indices.iter().map(|i| i + base));
+
+    let capped = cap_half_space_clip(&mut mesh, plane_point, clip_normal);
+    let open = EdgeLedger::build(&mesh, VertexKey::GridMul(1.0e5), Degenerate::SkipTriangle).unbalanced().count();
+    assert_eq!(open, 3, "only the straight ring may stay open");
+    // 400 facets of radius 12.5, from the plane up to 3.2.
+    let section = 200.0 * 12.5_f64.powi(2) * (std::f64::consts::TAU / 400.0).sin();
+    let volume = signed_volume(&mesh) - signed_volume(&flat);
+    assert!((volume - section * (3.2 - 0.0016)).abs() < 0.01, "wall volume {volume}");
+    assert!(!capped, "a ring without area is not capped");
+}
+
 #[test]
 fn a_real_rounded_section_survives_but_a_wide_off_plane_ring_does_not_14118() {
     // At 1000, rounding z to f32 loses more than the absolute tolerance.

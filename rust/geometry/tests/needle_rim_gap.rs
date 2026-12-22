@@ -4,13 +4,13 @@
 
 //! A long steel member cut at a slope keeps its 0.46 mm wide face. The needle
 //! filter used to drop both triangles of such a face while its neighbours kept all
-//! four corners, which left a gap as long as the beam (found with #14475).
+//! four corners, which left a gap as long as the beam (#NEEDLE, found with #14475).
 //!
 //! `needle_gaps_tests.rs` has the cases below the IFC level.
 
 use ifc_lite_core::{build_entity_index, EntityDecoder};
 use ifc_lite_geometry::mesh_check::{is_watertight, signed_volume};
-use ifc_lite_geometry::{GeometryRouter, Mesh};
+use ifc_lite_geometry::{BoolFailureReason, GeometryRouter, Mesh};
 use ifc_lite_testkit::step_file;
 
 mod voids_common;
@@ -19,7 +19,9 @@ use voids_common::production::build_void_index_like_production;
 const BEAM: u32 = 50;
 
 /// A 4.5 m bar of 100 x 50 mm with a 0.46 mm step along its upper side. A
-/// half-space at a slope of 1:5 takes its far end off at 4.4 m. The opening is
+/// half-space at a slope of 1:5 takes its far end off at 4.4 m. It has a boundary,
+/// 2 x 2 m, because the kernel subtracts only a bounded one and consolidates the
+/// result: a plain `IfcHalfSpaceSolid` clips triangle by triangle. The opening is
 /// 30 mm wide and 1 m long and goes through the bar's lower half. `unit` is how
 /// many file units make a metre.
 fn beam_ifc(unit: f64, opening: bool) -> String {
@@ -63,7 +65,12 @@ fn beam_ifc(unit: f64, opening: bool) -> String {
         "#24=IFCDIRECTION((-0.2,0.,1.));".to_string(),
         "#25=IFCAXIS2PLACEMENT3D(#23,#24,$);".to_string(),
         "#26=IFCPLANE(#25);".to_string(),
-        "#27=IFCHALFSPACESOLID(#26,.F.);".to_string(),
+        "#27=IFCPOLYGONALBOUNDEDHALFSPACE(#26,.F.,#5,#44);".to_string(),
+        format!("#40=IFCCARTESIANPOINT(({},{}));", n(-1.0), n(-1.0)),
+        format!("#41=IFCCARTESIANPOINT(({},{}));", n(1.0), n(-1.0)),
+        format!("#42=IFCCARTESIANPOINT(({},{}));", n(1.0), n(1.0)),
+        format!("#43=IFCCARTESIANPOINT(({},{}));", n(-1.0), n(1.0)),
+        "#44=IFCPOLYLINE((#40,#41,#42,#43,#40));".to_string(),
         "#28=IFCBOOLEANCLIPPINGRESULT(.DIFFERENCE.,#22,#27);".to_string(),
         "#29=IFCSHAPEREPRESENTATION(#4,'Body','Clipping',(#28));".to_string(),
         "#30=IFCPRODUCTDEFINITIONSHAPE($,$,(#29));".to_string(),
@@ -103,9 +110,18 @@ fn load(unit: f64, opening: bool) -> Mesh {
     let voids = build_void_index_like_production(&content);
     assert_eq!(voids.len(), usize::from(opening));
     let beam = decoder.decode_by_id(BEAM).expect("decode the beam");
-    router
+    let mesh = router
         .process_element_with_voids(&beam, &mut decoder, &voids)
-        .expect("mesh the beam")
+        .expect("mesh the beam");
+    let failures = router.take_csg_failures();
+    assert!(
+        failures
+            .values()
+            .flatten()
+            .all(|f| f.reason != BoolFailureReason::PolygonalBoundedHalfSpaceFallback),
+        "the kernel makes the sloped cut, not the plane clip: {failures:?}"
+    );
+    mesh
 }
 
 #[test]

@@ -16,9 +16,11 @@
 //! a ring have one triangle that closes them. That triangle comes from the cut
 //! face's own triangulation, so it covers no opening.
 //!
-//! Not covered: a needle that is alone on its plane (`emit_triangle` drops it,
-//! which is what removes the #1007 flap), a neighbour that splits one of the long
-//! edges, and rim vertices the ring weld already merged.
+//! Not covered: a needle that never went through a region (`emit_triangle` drops
+//! it: one alone on its plane, which is what removes the #1007 flap, or any on a
+//! plane whose 2D union came back empty), a neighbour that splits one of the long
+//! edges, rim vertices the ring weld already merged, and a short edge within
+//! `Corners::reach`.
 
 use crate::csg::consolidate::supported_cells;
 use crate::mesh::Mesh;
@@ -63,26 +65,32 @@ pub(in crate::csg::consolidate) fn close_needle_gaps(output: &mut Mesh, dropped:
             nearby.extend(ids);
         }
     }
-    let edges_with = |needles: &[([u32; 3], &Needle)]| {
-        let mut soup = nearby.clone();
-        soup.extend(needles.iter().flat_map(|(ids, _)| ids));
-        EdgeLedger::build_raw(&[], &soup, VertexKey::Index, Degenerate::SkipTriangle)
+    let edges_of = |ids: &[u32]| EdgeLedger::build_raw(&[], ids, VertexKey::Index, Degenerate::SkipTriangle);
+    let needle_edges = |needles: &[([u32; 3], &Needle)]| {
+        edges_of(&needles.iter().flat_map(|(ids, _)| *ids).collect::<Vec<u32>>())
     };
+    // The mesh stays as it is while needles are left out, so only theirs are recounted.
+    let (around, mut own) = (edges_of(&nearby), needle_edges(&needles));
     // First without the needles that would leave an edge open, so none of them
     // stands in the way of a good one; then without any that crowds an edge.
     // Each round drops all it finds at once: the order of `dropped` is no input.
     let rules: [fn((u32, u32)) -> bool; 2] = [|(_, back)| back > 0, |uses| uses == (1, 1)];
     for fits in rules {
         loop {
-            let (edges, before) = (edges_with(&needles), needles.len());
-            needles.retain(|(ids, _)| sides(ids).iter().all(|&(a, b)| fits(edges.directed_uses(a, b))));
+            let before = needles.len();
+            needles.retain(|(ids, _)| {
+                sides(ids).iter().all(|&(a, b)| {
+                    let (mesh, needle) = (around.directed_uses(a, b), own.directed_uses(a, b));
+                    fits((mesh.0 + needle.0, mesh.1 + needle.1))
+                })
+            });
             if needles.len() == before {
                 break;
             }
+            own = needle_edges(&needles);
         }
     }
     // Needles that only close each other are a loose sheet, not a gap in the mesh.
-    let edges = edges_with(&[]);
     let mut held: FxHashSet<(Key3, Key3)> = FxHashSet::default();
     let mut found = true;
     while found {
@@ -90,7 +98,7 @@ pub(in crate::csg::consolidate) fn close_needle_gaps(output: &mut Mesh, dropped:
         needles.retain(|&(ids, (v, normal))| {
             let joined = sides(&ids)
                 .iter()
-                .any(|&(a, b)| edges.directed_uses(b, a).0 > 0 || held.contains(&(b, a)));
+                .any(|&(a, b)| around.directed_uses(b, a).0 > 0 || held.contains(&(b, a)));
             if joined {
                 held.extend(sides(&ids));
                 supported_cells::append(output, v, normal);
@@ -112,10 +120,13 @@ fn single(p: &Point3<f64>) -> [f32; 3] {
     [p.x as f32, p.y as f32, p.z as f32]
 }
 
-/// The needles' corners by x. Two buckets lift one corner from their own bases,
-/// so it can differ by a few f32 steps between them.
+/// The needles' corners. Two buckets lift one corner from their own bases, so it
+/// can differ by a few f32 steps between them.
 struct Corners {
-    points: Vec<[f32; 3]>,
+    /// Each point once, with its rank by x, y and z as its id, sorted along `axis`.
+    points: Vec<(u32, [f32; 3])>,
+    /// Where the points spread most. On a wall at constant x, x tells none apart.
+    axis: usize,
     /// 2^-21 of the largest coordinate, which is 4 to 8 of its f32 steps.
     reach: f32,
 }
@@ -124,17 +135,28 @@ impl Corners {
     fn new(needles: &[Needle]) -> Self {
         let mut points: Vec<[f32; 3]> = needles.iter().flat_map(|(v, _)| v.iter().map(single)).collect();
         points.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])).then(a[2].total_cmp(&b[2])));
+        points.dedup();
         let largest = points.iter().flatten().fold(0.0f32, |m, v| m.max(v.abs()));
-        Self { points, reach: largest * (1.0 / 2_097_152.0) }
+        let spread = [0usize, 1, 2].map(|k| {
+            let along = points.iter().map(|p| p[k]);
+            along.clone().fold(f32::MIN, f32::max) - along.fold(f32::MAX, f32::min)
+        });
+        let axis = (1..3).fold(0usize, |widest, k| if spread[k] > spread[widest] { k } else { widest });
+        let mut points: Vec<(u32, [f32; 3])> = (0..).zip(points).collect();
+        points.sort_by(|(_, a), (_, b)| a[axis].total_cmp(&b[axis]));
+        Self { points, axis, reach: largest * (1.0 / 2_097_152.0) }
     }
 
-    /// The first corner within reach of `p` along every axis.
+    /// The lowest id within reach of `p` along every axis.
     fn find(&self, p: [f32; 3]) -> Option<u32> {
-        let first = self.points.partition_point(|q| q[0] < p[0] - self.reach);
-        (first..self.points.len())
-            .take_while(|&i| self.points[i][0] <= p[0] + self.reach)
-            .find(|&i| (0..3).all(|k| (self.points[i][k] - p[k]).abs() <= self.reach))
-            .map(|i| i as u32)
+        let (axis, reach) = (self.axis, self.reach);
+        let first = self.points.partition_point(|(_, q)| q[axis] < p[axis] - reach);
+        self.points[first..]
+            .iter()
+            .take_while(|(_, q)| q[axis] <= p[axis] + reach)
+            .filter(|(_, q)| (0..3).all(|k| (q[k] - p[k]).abs() <= reach))
+            .map(|&(id, _)| id)
+            .min()
     }
 }
 

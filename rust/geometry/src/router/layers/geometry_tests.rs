@@ -323,3 +323,31 @@ fn the_back_of_a_groove_belongs_to_the_layer_behind_it_in_either_winding() {
         }
     }
 }
+
+/// Slivers of the host on an interface give the layer beside it no slab: without
+/// area, their winding says nothing about the side they belong to.
+#[test]
+fn slivers_on_an_interface_are_no_layer() {
+    use super::stack::VisualLayer;
+    let layers = [100, 101].map(|material_id| VisualLayer { material_id, thickness_m: 0.3 });
+    let plane = crate::csg::Plane::new(crate::Point3::new(0., 0.3, 0.), crate::Vector3::y());
+    // A box 4 x 0.3 x 3 that ends on the interface, wound outward.
+    let corners = |y: f32| [[0., y, 0.], [4., y, 0.], [4., y, 3.], [0., y, 3.]];
+    let mut host = Mesh::new();
+    host.positions = [corners(0.), corners(0.3)].concat().concat();
+    host.indices = vec![
+        0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6, 0, 5, 1, 0, 4, 5, 1, 6, 2, 1, 5, 6, 2, 7, 3, 2, 6, 7, 3, 4, 0, 3, 7, 4,
+    ];
+    // Three points on the face at the interface: in line, and 1 um out of line
+    // with either winding.
+    for (offset, swap) in [(0., false), (1e-6, false), (1e-6, true)] {
+        let mut host = host.clone();
+        host.positions.extend([1., 0.3, 1., 2., 0.3, 1. + offset, 3., 0.3, 1.]);
+        host.indices.extend(if swap { [8, 10, 9] } else { [8, 9, 10] });
+        let ids = |mesh: &Mesh| -> Vec<u32> {
+            let slabs = super::slice::slice_mesh_into_layers(mesh, &layers, std::slice::from_ref(&plane));
+            slabs.sub_meshes.iter().map(|sub| sub.geometry_id).collect()
+        };
+        assert_eq!(ids(&host), [100], "offset {offset}, swapped {swap}");
+    }
+}

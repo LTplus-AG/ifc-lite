@@ -32,8 +32,8 @@ pub(super) fn touches_interface(mesh: &Mesh, planes: &[Plane], corners: usize) -
 /// `geometry_id` is the corresponding layer's `material_id` (0 if the
 /// layer was an air gap / had no associated material).
 ///
-/// Empty slabs (plane missed the mesh, or clipper returned nothing) are
-/// dropped — callers should treat an empty result as "fall back to
+/// Slabs without a surface (plane missed the mesh, or clipper returned nothing
+/// but slivers) are dropped — callers should treat an empty result as "fall back to
 /// unsliced mesh".
 pub(super) fn slice_mesh_into_layers(
     mesh: &Mesh,
@@ -107,7 +107,9 @@ pub(super) fn slice_mesh_into_layers(
 
         slab.origin = mesh.origin;
 
-        if !slab.is_empty() {
+        // Slivers of the host that lie on an interface can end up on either side
+        // of it. A slab of nothing else is no layer.
+        if slab.has_surface() {
             out.sub_meshes.push(SubMesh::new(layer.material_id, slab));
         }
     }

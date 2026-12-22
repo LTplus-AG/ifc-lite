@@ -1159,7 +1159,8 @@ written node lost or has as something else (`loss`), and what a reader should
 know about a node that is all there (`notice`). Edges that lead nowhere are in it
 too. It leaves out what says how the file was made and nothing about the
 building: embedded definitions, bake settings, stamps, the formulas of
-`ifcxparam::bind` and `usd::usdgeom::visibility`.
+`ifcxparam::bind` and `usd::usdgeom::visibility`. Nor does it name a `StandardCase`
+class, which is written as its base: `IfcWallStandardCase` as `IfcWall`.
 
 - An instance is dropped when its values changed after its geometry was stored,
   and when its class is not that of its type. Its error does not stop the export.

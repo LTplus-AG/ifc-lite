@@ -201,3 +201,22 @@ it('takes a mesh without a bake as its name says, and leaves out one that its tr
   assert.deepEqual(wall.meshes.map(({ name, part }) => [name, part]), [['Clearance.service', undefined], ['Void', undefined], ['Body', 'Air'], ['Body', 'Core']]);
   assert.deepEqual(issues.map(({ path, code }) => [path, code]), [['wall', 'geometryNotWritten']]);
 });
+
+it('leaves out a mesh whose face counts do not cover its indices, and takes an empty list of counts as triangles', () => {
+  const points = [[0, 0, 0], [1, 0, 0], [0, 2, 0], [0, 0, 3]];
+  const faceVertexIndices = [0, 2, 1, 0, 1, 3];
+  const code = (code: string) => ({ 'bsi::ifc::class': { code } });
+  const wall = (path: string, mesh: object): IfcxNode => ({ path, attributes: { ...code('IfcWall'), 'usd::usdgeom::mesh': mesh } });
+  const { elements, issues } = readExportScene([layer(
+    { path: 'project', children: { A: 'few', B: 'many', C: 'hollow', D: 'none', E: 'bare', F: 'empty', G: 'all' }, attributes: code('IfcProject') },
+    wall('few', { points, faceVertexIndices, faceVertexCounts: [3] }),
+    wall('many', { points, faceVertexIndices, faceVertexCounts: [3, 3, 3] }),
+    wall('hollow', { points: [], faceVertexIndices: [], faceVertexCounts: [3, 3] }),
+    wall('none', { points: [], faceVertexIndices: [], faceVertexCounts: [] }),
+    wall('bare', { points: [], faceVertexIndices: [] }),
+    wall('empty', { points, faceVertexIndices, faceVertexCounts: [] }),
+    wall('all', { points, faceVertexIndices, faceVertexCounts: [3, 3] }),
+  )]);
+  assert.deepEqual(elements.map(({ path, meshes }) => [path, meshes.length]), [['few', 0], ['many', 0], ['hollow', 0], ['none', 0], ['bare', 0], ['empty', 1], ['all', 1]]);
+  assert.deepEqual(issues.map(({ path, code }) => [path, code]), ['few', 'many', 'hollow'].map(path => [path, 'geometryNotWritten']));
+});

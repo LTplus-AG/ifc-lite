@@ -27,8 +27,12 @@ function triangles(value: unknown): Pick<ExportMesh, 'points' | 'indices'> | str
   const mesh = paramRecord(value);
   const { points, faceVertexIndices: indices, faceVertexCounts: counts } = mesh ?? {};
   if (!Array.isArray(points) || !Array.isArray(indices)) return 'has no points or no faces';
+  if (counts !== undefined) {
+    if (!Array.isArray(counts) || !counts.every(count => count === 3)) return 'has faces that are no triangles';
+    // An empty list says the same as none: triangles.
+    if (counts.length && counts.length * 3 !== indices.length) return 'has face counts that do not match its indices';
+  }
   if (!indices.length) return points.length ? 'has points and no faces' : undefined;
-  if (counts !== undefined && !(Array.isArray(counts) && counts.every(count => count === 3))) return 'has faces that are no triangles';
   if (indices.length % 3) return 'has an incomplete triangle';
   if (!points.every(p => Array.isArray(p) && p.length === 3 && p.every(Number.isFinite))) return 'has a point that is no triple of numbers';
   if (!indices.every(i => Number.isInteger(i) && i >= 0 && i < points.length)) return 'has a face that names no point';

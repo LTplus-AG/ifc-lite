@@ -36,11 +36,6 @@ pub(crate) fn is_survey_coordinate(point: (f64, f64, f64)) -> bool {
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(super) fn anchor_far_profile(regions: &mut [Profile2D], decoder: &mut EntityDecoder) -> Option<Vector2<f64>> {
     let first = regions.first()?.outer.first()?.coords;
-    // The unit is looked up only for a profile that could be that far out: no
-    // length unit in use is longer than a metre.
-    if first.x.abs().max(first.y.abs()) <= SURVEY_COORD_THRESHOLD_METERS {
-        return None;
-    }
     let scale = decoder.length_unit_scale();
     if !is_survey_coordinate((first.x * scale, first.y * scale, 0.0)) || !first.x.is_finite() || !first.y.is_finite() {
         return None;

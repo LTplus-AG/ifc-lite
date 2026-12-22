@@ -29,6 +29,11 @@ const NEARER: [[f64; 3]; 2] = [[20_000.0, 7_000.0, 0.0], [100_000.0, 60_000.0, 0
 /// Metres, and cubic metres: a tenth of the smallest error reported at 20 km.
 const TOLERANCE: f64 = 2e-4;
 
+/// File units per metre for the units longer than one.
+const KILOMETRE: f64 = 0.001;
+const MILE: f64 = 1.0 / METRES_PER_MILE;
+const METRES_PER_MILE: f64 = 1_609.344;
+
 const PRODUCT: u32 = 10;
 /// Free entity ids for the records of a single test.
 const EXTRA: u32 = 500;
@@ -77,15 +82,27 @@ fn extrusion(id: u32, ring: &[[f64; 2]], at: [f64; 3], depth: f64, unit: f64) ->
         + &profile(id + 3, ring, unit)
 }
 
+/// The length unit `#4`, of which a metre has `unit`.
+fn length_unit(unit: f64) -> String {
+    let si = |id: u32, prefix: &str| format!("#{id}=IFCSIUNIT(*,.LENGTHUNIT.,{prefix},.METRE.);\n");
+    if unit == MILE {
+        return format!(
+            "#4=IFCCONVERSIONBASEDUNIT(#13,.LENGTHUNIT.,'MILE',#14);\n#13=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);\n\
+             #14=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE({METRES_PER_MILE:?}),#15);\n"
+        ) + &si(15, "$");
+    }
+    si(4, if unit == 1.0 { "$" } else if unit == KILOMETRE { ".KILO." } else { ".MILLI." })
+}
+
 /// A model of one proxy, placed at the origin, whose body is item `#item`.
 fn model(item: u32, records: &str, unit: f64) -> String {
-    let prefix = if unit == 1.0 { "$" } else { ".MILLI." };
+    let length_unit = length_unit(unit);
     format!(
         "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\n\
          FILE_NAME('','2026-01-01T00:00:00',(''),(''),'','','');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n\
          #1=IFCPROJECT('0Project00000000000001',$,'P',$,$,$,$,(#2),#3);\n\
          #2=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#5,$);\n\
-         #3=IFCUNITASSIGNMENT((#4));\n#4=IFCSIUNIT(*,.LENGTHUNIT.,{prefix},.METRE.);\n\
+         #3=IFCUNITASSIGNMENT((#4));\n{length_unit}\
          #5=IFCAXIS2PLACEMENT3D(#6,$,$);\n#6=IFCCARTESIANPOINT((0.,0.,0.));\n#7=IFCDIRECTION((0.,0.,1.));\n\
          #8=IFCLOCALPLACEMENT($,#5);\n\
          #{PRODUCT}=IFCBUILDINGELEMENTPROXY('0Proxy0000000000000001',$,'E',$,$,#8,#11,$,$);\n\
@@ -376,6 +393,27 @@ fn a_boolean_of_survey_solids_keeps_its_size() {
             let block = extrusion(600, &moved(&rect(2.0, -1.0, 1.0, 2.0), by), [position[0], position[1], at[2] + 1.0], 1.0, 1.0);
             let holed = format!("#{EXTRA}=IFCBOOLEANRESULT(.DIFFERENCE.,#20,#600);\n") + &wall + &block;
             cases.wall(&format!("{grid}, minus a block, by {how}"), &model(EXTRA, &holed, 1.0), &ring, at, 4.2);
+        }
+    }
+    cases.finish();
+}
+
+/// In a unit longer than a metre a survey coordinate is a small number:
+/// 2,600 km, 3,355 miles. The f32 grid there is as coarse as it is in metres.
+#[test]
+fn a_survey_wall_in_a_large_unit_keeps_its_size() {
+    let mut cases = Cases::default();
+    let ring = rect(0.0, 0.0, 5.0, 0.3);
+    for (name, unit) in [("km", KILOMETRE), ("miles", MILE)] {
+        cases.wall(&format!("{name}, near the origin"), &model(20, &extrusion(20, &ring, [0.0; 3], 3.0, unit), unit), &ring, [0.0; 3], 4.5);
+        for (grid, at) in [("Swiss grid", SWISS), ("UTM", UTM)] {
+            let text = model(20, &extrusion(20, &ring, at, 3.0, unit), unit);
+            cases.wall(&format!("{grid}, {name}, by Position"), &text, &ring, at, 4.5);
+            let at = flat(at);
+            let text = model(20, &extrusion(20, &moved(&ring, at), [0.0; 3], 3.0, unit), unit);
+            cases.wall(&format!("{grid}, {name}, by profile"), &text, &ring, at, 4.5);
+            let text = model(20, &extrusion(20, &moved(&ring, at), at.map(|v| -v), 3.0, unit), unit);
+            cases.wall(&format!("{grid}, {name}, by profile, Position back at the origin"), &text, &ring, [0.0; 3], 4.5);
         }
     }
     cases.finish();

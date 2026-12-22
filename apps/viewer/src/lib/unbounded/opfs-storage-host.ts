@@ -6,6 +6,7 @@
  * Browser OPFS host adapter and manifest types/validation for `OpfsStorageController`.
  */
 
+import { GEOMETRY_OUTPUT_REVISION } from '../../hooks/geometryCacheKey.js';
 import type { SyncAccessHandleLike } from './sorted-run-table.js';
 import type { SerializedRingState } from './tile-cache-ring.js';
 
@@ -33,6 +34,8 @@ export interface PairFenceMeta {
 
 export interface UnboundedManifest {
   version: number;
+  /** `GEOMETRY_OUTPUT_REVISION` of the build that meshed the tiles; any other value, or none, is a cache miss. */
+  geometryRevision: number;
   fingerprint: string;
   fileName: string;
   fileSize: number;
@@ -75,7 +78,7 @@ export interface AppendScanPayload {
 }
 
 export interface FinalizeColdPayload {
-  manifestBase: Omit<UnboundedManifest, 'version' | 'tableFences' | 'tileRing'>;
+  manifestBase: Omit<UnboundedManifest, 'version' | 'geometryRevision' | 'tableFences' | 'tileRing'>;
   blocksBuf: ArrayBuffer;
   tilesMetaBuf: ArrayBuffer;
   hlodBuf?: ArrayBuffer;
@@ -206,6 +209,7 @@ export function isValidUnboundedManifest(
   if (typeof m !== 'object' || m === null) return false;
   const cand = m as UnboundedManifest;
   if (cand.version !== UNBOUNDED_MANIFEST_VERSION || cand.fileSize !== expectedFileSize) return false;
+  if (cand.geometryRevision !== GEOMETRY_OUTPUT_REVISION) return false;
   if (expectedLastModified !== undefined && cand.lastModified !== expectedLastModified) return false;
   if (!Array.isArray(cand.stripeHashes)) return false;
   if (!isNonNegSafeInt(cand.totalEntities) || !isNonNegSafeInt(cand.totalProducts)

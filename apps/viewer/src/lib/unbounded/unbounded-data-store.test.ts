@@ -19,6 +19,7 @@ import assert from 'node:assert/strict';
 import { IfcTypeEnum, PropertyValueType, QuantityType } from '@ifc-lite/data';
 import { extractLengthUnitScale } from '@ifc-lite/parser';
 import { collectAnnotationEntityIds } from '../../components/viewer/hierarchy/hierarchyGeometry.js';
+import { GEOMETRY_OUTPUT_REVISION } from '../../hooks/geometryCacheKey.js';
 import { getIfcLengthUnitScale } from '../geo/effective-georef.js';
 import { EntityBlockIndex } from './entity-block-index.js';
 import { fnv1a64Ascii } from './sorted-guid-table.js';
@@ -220,7 +221,7 @@ class SparseVirtualFile implements UnboundedFileReader {
 function makeManifestBase(
   fileSize: number,
   lastModified: number,
-): Omit<UnboundedManifest, 'version' | 'tableFences' | 'tileRing'> {
+): Omit<UnboundedManifest, 'version' | 'geometryRevision' | 'tableFences' | 'tileRing'> {
   return {
     fingerprint: 'fp-test',
     fileName: 'campus-50gb.ifc',
@@ -809,8 +810,20 @@ describe('OpfsStorageController cold/warm lifecycle (#13165, #13194)', () => {
       false,
       'legacy v1 manifest must be treated as a cache miss after v2 TMT2/UTL2 bump (#13206)',
     );
-    host.dirs.get(key)!.set('manifest.json', savedManifestBytes);
 
+    // #14048: tiles meshed under another geometry revision, or before the manifest named one, are not replayed.
+    const { geometryRevision, ...unmarkedManifest } = JSON.parse(new TextDecoder().decode(savedManifestBytes));
+    for (const stale of [{ ...unmarkedManifest, geometryRevision: GEOMETRY_OUTPUT_REVISION - 1 }, unmarkedManifest]) {
+      host.dirs.get(key)!.set('manifest.json', enc.encode(JSON.stringify(stale)));
+      assert.equal(
+        (await ctrl.checkWarm({ key, fileSize, lastModified })).hit,
+        false,
+        `tiles of geometry revision ${stale.geometryRevision} must be a cache miss (#14048)`,
+      );
+    }
+    assert.equal(geometryRevision, GEOMETRY_OUTPUT_REVISION);
+
+    // The stale entry is still there, so this also covers replacing it (#14048).
     // Cold re-scan without optional hlod/protos/spatialTree must clear stale files & truncate reused ring segments (#13194).
     host.dirs.get(key)!.set('protos.bin', new Uint8Array([99, 98, 97]));
     await ctrl.beginCold({ key });
@@ -827,6 +840,7 @@ describe('OpfsStorageController cold/warm lifecycle (#13165, #13194)', () => {
     assert.equal(warm2.spatialTreeBuf, undefined, 'stale spatial_tree.bin must be cleared on cold re-scan');
     assert.equal(ctrl.readCachedTile(1), null, 'reused ring segments must start empty on cold re-scan');
     assert.deepEqual(warm2.manifest?.tileRing.segSizes, [0, 0, 0]);
+    assert.deepEqual([...host.dirs.keys()], [key], 'the re-scan must reuse the directory, not add a second copy');
 
     await ctrl.invalidate(key);
     assert.equal((await ctrl.checkWarm({ key, fileSize, lastModified })).hit, false);

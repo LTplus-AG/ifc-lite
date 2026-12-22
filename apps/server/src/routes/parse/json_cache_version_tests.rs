@@ -182,7 +182,8 @@ async fn post_parquet(state: &AppState, uri: &str) -> (bool, Value) {
 /// ONE under its previous key and the other three under their current keys: a
 /// miss can then only come from the entry under test. The control plants all
 /// four under current keys and must replay. The old keys are written out. The
-/// old symbols are v5, which lacks indexed-curve grid axes (#14117).
+/// old symbols are v5, which lacks indexed-curve grid axes (#14117), the old data
+/// model is v10, whose spatial child lists can repeat an element (#14060).
 #[tokio::test]
 async fn issue_14048_parquet_entries_cached_before_the_geometry_fixes_are_not_replayed() {
     let key = request_cache_key(
@@ -228,18 +229,20 @@ async fn issue_14048_parquet_entries_cached_before_the_geometry_fixes_are_not_re
     for (route, uri, [body, header], [old_body, old_header]) in &routes {
         let (old_body, old_header) = (format!("{key}{old_body}"), format!("{key}{old_header}"));
         let old_symbols = format!("{key}-symbolic-v5");
-        for (case, body, header, symbols, replays) in [
-            ("control", body, header, &symbols, true),
-            ("old body", &old_body, header, &symbols, false),
-            ("old header", body, &old_header, &symbols, false),
-            ("old symbols", body, header, &old_symbols, false),
+        let old_model = format!("{key}-datamodel-v10");
+        for (case, body, header, symbols, model, replays) in [
+            ("control", body, header, &symbols, &data_model, true),
+            ("old body", &old_body, header, &symbols, &data_model, false),
+            ("old header", body, &old_header, &symbols, &data_model, false),
+            ("old symbols", body, header, &old_symbols, &data_model, false),
+            ("old data model", body, header, &symbols, &old_model, false),
         ] {
             let state = test_state(&format!("14048-{route}-{}", case.replace(' ', "-"))).await;
             for (entry, value) in [
                 (body, PLANTED_BODY),
                 (header, br#"{"stats":{"from_cache":false}}"#.as_slice()),
                 (symbols, b"{}".as_slice()),
-                (&data_model, b"DATA-MODEL".as_slice()),
+                (model, b"DATA-MODEL".as_slice()),
             ] {
                 state.cache.set_bytes(entry, value).await.unwrap();
             }

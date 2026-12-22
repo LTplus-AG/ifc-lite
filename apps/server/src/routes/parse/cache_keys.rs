@@ -43,7 +43,7 @@ pub(crate) fn cache_key_from_parts(
 ///
 /// Lives beside [`cache_key_from_parts`] because that is what it protects. The
 /// hash a client supplies is concatenated into `{hash}-{filter}{quality}` and
-/// the namespace suffix (`-parquet-v10`, `-datamodel-v10`, ...) is appended after
+/// the namespace suffix (`-parquet-v10`, `-datamodel-v11`, ...) is appended after
 /// it, so a caller-shaped string is a caller-shaped cache key. Checking the
 /// shape keeps the value to the one job it has, naming a file.
 ///
@@ -142,10 +142,10 @@ pub(crate) fn parquet_geometry_key(cache_key: &str, layout: ParquetLayout) -> St
 /// The flat Parquet metadata entry (the `X-IFC-Metadata` header) for a request
 /// cache key. THE definition of that suffix, for the same reason as above.
 ///
-/// NOT keyed by layout, and not versioned alongside the geometry: it holds the
-/// metadata header, whose shape #3888 did not touch and which is identical for
-/// both layouts of the same file. A hit needs the geometry entry too, so the
-/// layouts still cannot cross-serve.
+/// NOT keyed by layout: it holds the metadata header, which is identical for both
+/// layouts of the same file. A hit needs the geometry entry too, so the layouts
+/// still cannot cross-serve. Raise it with the geometry keys whenever mesh output
+/// changes, or an old header can replay beside new meshes (see `v7`).
 ///
 /// `v5` with #4653: the header's `metadata.georeferencing` gained the
 /// `IfcMapConversionScaled` factors, and a `v4` header replays them as 1 (see
@@ -218,7 +218,7 @@ pub(crate) fn parquet_optimized_cache_key(cache_key: &str) -> String {
 /// Holds the serialized `X-IFC-Metadata` header, `optimization_stats` included,
 /// so a replay carries the same stats the live parse reported. Distinct from
 /// the flat route's `-parquet-metadata-v7` for the same reason the bodies are.
-/// A replay needs both entries, so bumping either one retires the pair.
+/// A replay needs both entries. Raising the body key means raising this one too (see `v5`).
 ///
 /// `v2` with #4653: the header's `metadata.georeferencing` gained the
 /// `IfcMapConversionScaled` factors. The body keeps `v1`: a metadata miss
@@ -242,15 +242,15 @@ pub(crate) fn parquet_optimized_metadata_cache_key(cache_key: &str) -> String {
 /// the reader (`get_data_model`): three separate literals could disagree, and a
 /// reader looking up a key nobody writes answers `202` forever.
 ///
-/// Advance this version when a cached table would preserve obsolete values.
-/// v10 restores direct materials and both tapered profile endpoints.
-/// v9 recomputes storey assignments for elements contained in spaces (#11468).
+/// Advance this version when a cached table would preserve obsolete values. v11: association,
+/// property and quantity table fixes (#14106), spatial child lists without duplicates (#14060).
+/// v10: direct materials, tapered profile ends. v9: storeys of elements in spaces (#11468).
 /// The entities variant (#6034) is a separate namespace. The full and rooted
 /// entries share a version and neither can answer for the other:
 /// a client that asked for the rooted table must not be handed 60 MB it asked
 /// not to download, and one that did not must not lose rows it looks up.
 pub(crate) fn data_model_cache_key(cache_key: &str, entities: DataModelEntities) -> String {
-    format!("{cache_key}-datamodel{}-v10", entities.cache_infix())
+    format!("{cache_key}-datamodel{}-v11", entities.cache_infix())
 }
 
 /// Where a background fill records why it refused a data model (#7675: a
@@ -334,8 +334,6 @@ pub(crate) async fn stored_size(cache: &DiskCache, key: &str) -> Result<u64, Api
 /// Build the symbolic-data cache key for a given file cache key.
 /// v2 requires direct fill provenance (#4459); v1 remains decodable but is
 /// not a fresh extraction for 3D routing. Geometry namespaces stay unchanged.
-/// v5 adds each fill's authored `style` (#12726); v4 entries lack it.
-/// v6 draws grid axes on an `IfcIndexedPolyCurve` (#14117); v5 entries lack those axes.
 /// v3 re-bases the stream by the mesh frame selection, placement-bounds
 /// fallback included (#4665). A v2 entry for a model the sampler cannot read
 /// is left unshifted, up to the whole offset away from the meshes.
@@ -345,6 +343,8 @@ pub(crate) async fn stored_size(cache: &DiskCache, key: &str) -> Result<u64, Api
 /// translation and the site rotation the meshes in the same response had
 /// dropped: it decodes cleanly and draws the 2D symbols hundreds of metres
 /// from the geometry they annotate.
+/// v5 adds each fill's authored `style` (#12726); v4 entries lack it.
+/// v6 draws grid axes on an `IfcIndexedPolyCurve` (#14117); v5 entries lack those axes.
 ///
 /// The 2D symbol stream (`IfcAnnotation` + `IfcGrid`) is cached separately
 /// from geometry so binary-transport endpoints (Parquet, optimized Parquet,

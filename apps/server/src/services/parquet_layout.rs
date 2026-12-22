@@ -21,8 +21,8 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Deserialize)]
 pub enum ParquetLayout {
     /// `-parquet-v10`: one block of vertices per mesh row, no rotation columns.
-    /// Byte-identical to what the route emitted before issue #3888. `v10` = `v8`'s schema with the
-    /// meshes corrected by #14116, #14195, #14198 and the geometry fixes released with them.
+    /// `v10` = `v8`'s schema with the meshes corrected by #14116, #14195, #14198 and the geometry
+    /// fixes released with them.
     #[default]
     #[serde(rename = "flat")]
     Flat,

@@ -103,7 +103,7 @@ fn the_two_layouts_never_share_a_cache_entry() {
 /// serving the pre-fix, uncollated bytes under the old `-parquet-v6` key
 /// forever. `Flat` has a number of its own, `-parquet-v10`.
 #[test]
-fn shared_shapes_geometry_key_ends_with_parquet_v7() {
+fn issue_5130_shared_shapes_geometry_key_is_not_the_pre_collation_one() {
     let shared = parquet_cache_key(
         "deadbeef",
         OpeningFilterMode::Default,
@@ -111,7 +111,7 @@ fn shared_shapes_geometry_key_ends_with_parquet_v7() {
         ParquetLayout::SharedShapes, false);
     assert!(
         shared.ends_with("-parquet-v11"),
-        "the #5130 content-hash stage must bump the shared-shapes namespace: {shared}"
+        "shared shapes must use their current key, not one from before #5130: {shared}"
     );
     let flat = parquet_cache_key(
         "deadbeef",
@@ -329,8 +329,8 @@ fn request_cache_key_separates_content_filter_and_quality() {
 fn data_model_cache_key_is_versioned_and_retires_the_previous_payload() {
     let request_key = "0ab20f4e4014-default";
     let key = data_model_cache_key(request_key, crate::services::DataModelEntities::All);
-    assert_eq!(key, format!("{request_key}-datamodel-v10"));
-    assert_ne!(key, format!("{request_key}-datamodel-v9"));
+    assert_eq!(key, format!("{request_key}-datamodel-v11"));
+    assert_ne!(key, format!("{request_key}-datamodel-v10"));
     assert_ne!(
         key,
         format!("{request_key}-datamodel-v5"),
@@ -348,8 +348,8 @@ fn issue_6034_data_model_variants_are_separate_entries_under_one_version() {
     let request_key = "0ab20f4e4014-default";
     let all = data_model_cache_key(request_key, DataModelEntities::All);
     let rooted = data_model_cache_key(request_key, DataModelEntities::Rooted);
-    assert_eq!(all, format!("{request_key}-datamodel-v10"));
-    assert_eq!(rooted, format!("{request_key}-datamodel-rooted-v10"));
+    assert_eq!(all, format!("{request_key}-datamodel-v11"));
+    assert_eq!(rooted, format!("{request_key}-datamodel-rooted-v11"));
     assert_ne!(all, rooted);
 }
 

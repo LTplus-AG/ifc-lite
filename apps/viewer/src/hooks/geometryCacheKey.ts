@@ -24,8 +24,10 @@ import { OPFS_SNAPSHOT_FORMAT_VERSION } from '../services/opfs-cache/opfs-format
 // profiles such as pavement courses were mirrored), read gradient-curve
 // stations as horizontal distance, and are wound outward.
 // 7: #14116 (survey-scale wall winding, collapsed lofted loops), #14195 (advanced-face
-// bounds, B-spline trims), #14198 (concave annotation fills) and the other geometry
-// fixes released with them changed meshes that revision-6 entries still hold.
+// bounds, B-spline trims), #14198 (concave annotation fills), the colours of materials
+// assigned only to a type in sharded loads (#14048) and the other geometry fixes released
+// with them changed meshes that revision-6 entries still hold. The tile store for very
+// large files checks this revision in its manifest.
 export const GEOMETRY_OUTPUT_REVISION = 7;
 
 /**

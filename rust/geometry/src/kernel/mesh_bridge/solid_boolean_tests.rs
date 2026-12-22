@@ -116,16 +116,24 @@ fn groups_follow_the_boxes() {
     let at = |x: f64| box_mesh([x, 0.0, 0.0], [x + 1.0, 1.0, 1.0]);
     // The third joins the first and the last; the second stands alone.
     let solids = [at(0.0), at(9.0), at(1.0), at(1.5)];
-    let found = groups(&solids, 1.0).expect("four boxes are few");
+    let found = groups(
+        solids.to_vec(),
+        1.0,
+        NearBand::default(),
+        &mut Pairs::default(),
+    )
+    .expect("four boxes are few");
     let [zero, nine, one, half] = solids;
     assert_eq!(found, [vec![zero, one, half], vec![nine]]);
 }
 
+/// One count for the whole call.
 #[test]
 fn too_many_pairs_stop_the_call() {
-    let side = (PAIR_LIMIT as f64).sqrt() as usize;
-    assert_eq!(within_pair_limit(side, side), Ok(()));
+    let mut pairs = Pairs::default();
+    assert_eq!(pairs.add(PAIR_LIMIT / 2, 1), Ok(()));
+    assert_eq!(pairs.add(PAIR_LIMIT / 4, 2), Ok(()));
     let stopped = Err(SolidBooleanFailure::BudgetTripped);
-    assert_eq!(within_pair_limit(side + 1, side + 1), stopped);
-    assert_eq!(within_pair_limit(usize::MAX, 2), stopped);
+    assert_eq!(pairs.add(1, 1), stopped);
+    assert_eq!(Pairs::default().add(usize::MAX, 2), stopped);
 }

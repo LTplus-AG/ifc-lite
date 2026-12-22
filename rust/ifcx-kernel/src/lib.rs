@@ -46,7 +46,7 @@ impl Kernel for IfcLiteKernel {
         }
         let mut host = [to_kernel(first)?];
         let mut cutters = all_to_kernel(others)?;
-        let middle = middle(host.iter().chain(&cutters));
+        let middle = middle(host.iter().chain(&cutters))?;
         shift(&mut host, middle);
         shift(&mut cutters, middle);
         let [host] = host;
@@ -57,7 +57,7 @@ impl Kernel for IfcLiteKernel {
 
     fn union(&mut self, operands: &[Mesh]) -> Result<Mesh, KernelFailure> {
         let mut solids = all_to_kernel(operands)?;
-        let middle = middle(solids.iter());
+        let middle = middle(solids.iter())?;
         shift(&mut solids, middle);
         let out = union_solids(&solids).map_err(failure)?;
         check::union(&solids, &out).map_err(rejected)?;
@@ -65,9 +65,13 @@ impl Kernel for IfcLiteKernel {
     }
 }
 
+/// The furthest middle of the operands, in kernel units: about 4 million km. Up to there f64 holds
+/// every step of the kernel's grid.
+const FURTHEST: f64 = 68_719_476_736.0;
+
 /// The middle of the box around the solids, in whole kernel units: moving there and back keeps a
 /// point on the grid. The kernel's distances grow with the coordinates, so it works from here.
-fn middle<'a>(solids: impl Iterator<Item = &'a Vec<Tri>>) -> [f64; 3] {
+fn middle<'a>(solids: impl Iterator<Item = &'a Vec<Tri>>) -> Result<[f64; 3], KernelFailure> {
     let (mut low, mut high) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
     for point in solids.flatten().flatten() {
         for ((low, high), v) in low.iter_mut().zip(&mut high).zip(point) {
@@ -75,15 +79,16 @@ fn middle<'a>(solids: impl Iterator<Item = &'a Vec<Tri>>) -> [f64; 3] {
             *high = high.max(*v);
         }
     }
-    [0, 1, 2].map(|k| {
-        let middle = ((low[k] + high[k]) / 2.0).round();
-        // No points, or one the kernel refuses anyway.
-        if middle.is_finite() {
-            middle
-        } else {
-            0.0
-        }
-    })
+    if low[0] > high[0] {
+        return Ok([0.0; 3]); // no points
+    }
+    let middle = [0, 1, 2].map(|k| ((low[k] + high[k]) / 2.0).round());
+    // A coordinate that is no number fails this too.
+    if middle.iter().all(|v| v.abs() <= FURTHEST) {
+        Ok(middle)
+    } else {
+        Err(rejected("the operands stand too far out"))
+    }
 }
 
 fn shift(solids: &mut [Vec<Tri>], middle: [f64; 3]) {

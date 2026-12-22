@@ -167,6 +167,35 @@ fn a_result_is_an_operand() {
     assert_volume(&whole, volume(&bored) + outside, 3e-5);
 }
 
+/// Two drills that cross in a block at many angles and offsets. Where they are united and snapped
+/// again before the cut, a thin triangle can fall flat; no result may come out open for it.
+#[test]
+fn crossing_drills_are_never_refused() {
+    let host = block([-0.5; 3], [0.5; 3]);
+    let drill = cylinder([0.0, 0.0, -1.0], 0.05, 2.0);
+    // Evenly spread over 0 to 1, differently for each `step`.
+    let spread = |k: u32, step: f64| (f64::from(k) * step).fract();
+    let mut refused = Vec::new();
+    let drills = if cfg!(debug_assertions) { 24 } else { 400 };
+    for k in 0..drills {
+        let of = |step: f64| spread(k + 1, step);
+        let first = turned(&drill, [of(0.618_034), of(0.754_878), 0.0]);
+        let mut second = turned(&drill, [of(0.569_84) - 1.2, of(0.819_173), of(0.671_044)]);
+        for p in &mut second.points {
+            p[0] += 0.12 * (of(0.549_7) - 0.5);
+        }
+        match IfcLiteKernel.difference(&host, &[first, second]) {
+            Ok(out) => assert_closed(&out),
+            Err(why) => refused.push((k, why)),
+        }
+    }
+    assert!(
+        refused.is_empty(),
+        "{} of {drills}: {refused:?}",
+        refused.len()
+    );
+}
+
 /// Placing can bring points together: the triangles there have no area, and the solid is closed.
 #[test]
 fn an_operand_with_triangles_without_area() {
@@ -238,8 +267,11 @@ fn a_spent_budget_is_pending() {
 fn an_operand_out_of_range_is_rejected() {
     let a = block([0.0; 3], [1.0; 3]);
     let far = block([0.5; 3], [1e300, 1.0, 1.0]);
+    // Its middle is so far from `a` that f64 has no micrometres left there.
+    let apart = block([1e12; 3], [1e12 + 1.0; 3]);
     for result in [
         IfcLiteKernel.difference(&a, std::slice::from_ref(&far)),
+        IfcLiteKernel.difference(&a, &[apart]),
         IfcLiteKernel.union(&[a.clone(), far]),
     ] {
         let Err(KernelFailure::Rejected(reason)) = result else {

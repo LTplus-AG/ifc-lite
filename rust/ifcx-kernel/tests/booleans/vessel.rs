@@ -48,29 +48,30 @@ impl Kernel for Watched {
     }
 }
 
-/// The points of `drilled` are the plate's and, on both faces, a ring at each hole. A hole passes
-/// the faces, so the kernel cuts its sides there: it may leave a point between two of a ring too.
-fn assert_drilled(plate: &Mesh, holes: &[Mesh], drilled: &Mesh) {
+/// The points of `drilled` are the plate's and, on both faces, a ring at each hole, where the row's
+/// numbers put it. A hole passes the faces, so the kernel cuts its sides there: it may leave a
+/// point between two of a ring too.
+fn assert_drilled(plate: &Mesh, drilled: &Mesh) {
+    use std::f64::consts::TAU;
     // The kernel's step and bake's rounding.
     const NEAR: f64 = 1.5e-6;
-    let level = |mesh: &Mesh, pick: fn(f64, f64) -> f64| {
-        mesh.points
-            .iter()
-            .map(|p| p[2])
-            .reduce(pick)
-            .expect("points")
+    let level = |pick: fn(f64, f64) -> f64| {
+        let heights = plate.points.iter().map(|p| p[2]);
+        heights.reduce(pick).expect("the plate has points")
     };
-    let faces = [level(plate, f64::min), level(plate, f64::max)];
+    // Eight holes of 18 mm on a circle of 160 mm, the first 22.5 degrees from the back.
+    let around = |[x, y]: [f64; 2], radius: f64, angle: f64| {
+        [x + radius * angle.cos(), y + radius * angle.sin()]
+    };
     let mut rings = Vec::new();
-    for hole in holes {
-        let foot = level(hole, f64::min);
-        assert!(foot < faces[0] && level(hole, f64::max) > faces[1]);
-        // Extrude names the ring at the foot in the order of its outline.
-        let ring: Vec<_> = hole.points.iter().filter(|p| p[2] == foot).collect();
-        assert_eq!(ring.len(), 32);
-        rings.extend(faces.map(|z| ring.iter().map(|p| [p[0], p[1], z]).collect::<Vec<_>>()));
+    for z in [level(f64::min), level(f64::max)] {
+        for hole in 0..8 {
+            let turn = 0.25 + 22.5 / 360.0 + f64::from(hole) / 8.0;
+            let centre = around([0.0; 2], 0.08, turn * TAU);
+            let ring = (0..32).map(|k| around(centre, 0.009, f64::from(k) / 32.0 * TAU));
+            rings.push(ring.map(|[x, y]| [x, y, z]).collect::<Vec<_>>());
+        }
     }
-    assert_eq!(rings.len(), 16);
 
     for want in plate.points.iter().chain(rings.iter().flatten()) {
         let found = drilled
@@ -155,7 +156,7 @@ fn the_vessel_of_2000_litres_bakes() {
     let want = volume(plate) - 8.0 * ngon_area(0.009) * 0.017;
     let got = volume(drilled);
     assert!((got - want).abs() < 1e-7, "volume {got}, expected {want}");
-    assert_drilled(plate, holes, drilled);
+    assert_drilled(plate, drilled);
 
     assert_eq!(bake.children()["Body"].output_digest, VESSEL_BODY);
 }

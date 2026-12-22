@@ -12,7 +12,8 @@ let bake = evaluation.bake(&mut ifc_lite_ifcx_kernel::IfcLiteKernel)?;
 `difference` or a `union`. Those run on ifc-lite's exact arrangement in f64:
 
 - Coordinates are snapped to 2^-20 m, so a corner on a whole micrometre survives the bake's
-  rounding unchanged. Each call works around the middle of its operands.
+  rounding unchanged. Each call works around the middle of its operands, and rejects one more than
+  about 4 million km from the origin.
 - A corner of a cutter within about 8 micrometres of the plane of a face of the first operand moves
   onto that plane, also where the face itself ends short of it. In a union the corners of all
   operands move like that, between operands whose boxes come this close. So such a corner can move

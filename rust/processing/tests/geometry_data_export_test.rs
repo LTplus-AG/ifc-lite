@@ -325,3 +325,35 @@ fn json_refuses_a_non_finite_coordinate_7770() {
     colored.elements.values_mut().next().unwrap().geometry.vertices[0][0] = f64::NEG_INFINITY;
     assert!(colored.to_json().is_err());
 }
+
+/// The weld grid must not run out. Its integer cell index stopped growing
+/// about 9e12 m from the origin, so there every vertex of a face shared one
+/// cell and the face was dropped without a word.
+#[test]
+fn a_far_away_triangle_keeps_its_vertices_and_face() {
+    let triangle = |origin: [f64; 3]| {
+        let positions = vec![0., 0., 0., 1., 0., 0., 0., 0., 1., 1., 0., 0.];
+        let indices = vec![0, 1, 2, 0, 3, 2];
+        let normals = vec![0.; 12];
+        MeshData::new(7, "IfcWall".into(), positions, normals, indices, [1.; 4]).with_origin(origin)
+    };
+    for origin in [
+        [0.0; 3],
+        [2_600_000.0, 1_200_000.0, 0.0],
+        [1e13, -1e13, 1e13],
+    ] {
+        let export = build_geometry_data_export(&[triangle(origin)], [0.0; 3], None);
+        let [x, y, z] = origin;
+        let wall = &export.elements[&7];
+        assert_eq!(
+            wall.vertices,
+            [[x, y, z], [x + 1.0, y, z], [x, y, z + 1.0]],
+            "{origin:?}"
+        );
+        assert_eq!(
+            wall.faces,
+            [[0, 1, 2], [0, 1, 2]],
+            "{origin:?}: vertex 3 welds onto vertex 1"
+        );
+    }
+}

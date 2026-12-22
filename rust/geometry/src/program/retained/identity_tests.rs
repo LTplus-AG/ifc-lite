@@ -68,3 +68,30 @@ fn issue_7955_identity_predicates_keep_the_first_fact_and_never_mutate_the_value
     }
     assert!(original.validate_identity().is_ok());
 }
+
+// The constructor combines the unit scale with the lowered source frame. No file
+// reaches this overflow: the reader refuses a placement beyond the f32 range
+// (#14048). So the lowered source is moved out here, turned by 45 degrees: its
+// inverse then stays finite at 1.414e308, while the scaled X would be 2e308.
+#[test]
+fn unit_scale_that_overflows_a_finite_source_frame_is_refused() {
+    let mut decoder = ifc_lite_core::EntityDecoder::new("#1=IFCCARTESIANPOINT((4.,0.,0.));
+#2=IFCAXIS2PLACEMENT3D(#1,$,#6);#3=IFCDIRECTION((0.,0.,1.));
+#4=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,0.002,0.004);#5=IFCEXTRUDEDAREASOLID(#4,#2,#3,0.003);
+#6=IFCDIRECTION((1.,1.,0.));");
+    let solid = decoder.decode_by_id(5).unwrap();
+    let mut source = crate::analytic::with_source_capture(|| {
+        crate::analytic::extract_analytic_extrusion(&solid, &mut decoder)
+    });
+    let kilometres = crate::math::mat4::col_major_array(&nalgebra::Matrix4::new_scaling(1000.));
+    for (x, overflows) in [(4., false), (2e305, true)] {
+        source.position_matrix.as_mut().unwrap()[12] = x;
+        let payload = RetainedRecipe::Extrusion(crate::document::RetainedExtrusion {
+            source: source.clone(), length_unit_scale: 1000.,
+        }).lower().unwrap();
+        assert!(payload.source_from_evaluation.iter().chain(&payload.evaluation_from_source)
+            .all(|value| value.is_finite()));
+        let composed = super::super::compose_frame(&kilometres, &payload.source_from_evaluation);
+        assert_eq!(composed.err(), overflows.then_some(ValueReason::NonfiniteComposition), "{x}");
+    }
+}

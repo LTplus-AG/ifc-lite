@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "Restoring two identical encoders preserves both request identities. Shortening the shared clip marker must break the independently reconstructed page and plan framing (#14203).",
+  "key": "rust/processing/src/pdf_vector/conversion_clip.rs",
+  "mutation": "tests/evidence/pdf-14203-conversion-clip/marker.oracle.patch",
+  "test": "rust/processing/src/appearance/pdf_fill_tests.rs"
+}

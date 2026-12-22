@@ -771,6 +771,73 @@ describe('canonical render submission result (#6709)', () => {
     });
 });
 
+it('a scene that cannot rebuild its instances sends the renderer to device recovery (#13378)', () => {
+    const h = makeHarness();
+    const lost: string[] = [];
+    h.renderer.onDeviceLost((info) => { lost.push(info.message); });
+    assert.equal(h.renderer.isDeviceLost(), false);
+    sceneOf(h).reportInstanceRecoveryFailure!(new Error('out of memory'));
+    assert.deepEqual(lost, ['out of memory']);
+    assert.equal(h.renderer.isDeviceLost(), true);
+    h.renderer.destroy();
+});
+
+describe('renderer members with no other test (#13378)', () => {
+    it('model bounds let go of a cleared point cloud', () => {
+        const h = makeHarness();
+        assert.ok(h.renderer.loadGeometry([triangle(1, GREY)]).ok);
+        const before = structuredClone(h.renderer.getModelBounds());
+        assert.ok(before);
+        h.renderer.addPointClouds([{ expressId: 42, chunk: {
+            pointCount: 1, positions: new Float32Array([900, 0, 0]), bbox: { min: [900, 0, 0], max: [900, 0, 0] },
+        } }]);
+        assert.notDeepEqual(h.renderer.getModelBounds(), before, 'precondition: the points widened the bounds');
+        h.renderer.clearPointClouds();
+        assert.deepEqual(h.renderer.getModelBounds(), before);
+        h.renderer.destroy();
+    });
+
+    it('counts a frame that fails before it encodes as skipped', () => {
+        const h = makeHarness();
+        const warn = mock.method(console, 'warn', () => {});
+        const camera = mock.method(h.renderer.getCamera(), 'getViewProjMatrix', () => { throw new Error('boom in setup'); });
+        assert.equal(h.renderer.renderWithResult(), false);
+        assert.equal(h.renderer.getDiagnostics().skips, 1);
+        camera.mock.restore(); warn.mock.restore();
+        h.render();
+        assert.equal(h.stats.submissions, 1);
+        assert.equal(h.renderer.getDiagnostics().skips, 1);
+        h.renderer.destroy();
+    });
+
+    it('a new theme repaints the clash colours already shown, and asks for a frame', () => {
+        const h = makeHarness();
+        assert.ok(h.renderer.loadGeometry([triangle(1, GREY)]).ok);
+        const theme = h.renderer['overlayTheme'];
+        sceneOf(h).setColorOverrides(new Map([[1, [...theme.clashA]]]), h.renderer['device'].getDevice(), h.renderer['pipeline'] as never);
+        h.renderer.consumeRenderRequest();
+        h.renderer.setOverlayTheme({ ...theme, clashA: [0, 1, 0, 1] });
+        assert.deepEqual(sceneOf(h).getColorOverrides()?.get(1), [0, 1, 0, 1]);
+        assert.equal(h.renderer.consumeRenderRequest(), true);
+        h.renderer.setOverlayTheme(h.renderer['overlayTheme']);
+        assert.equal(h.renderer.consumeRenderRequest(), true, 'also with nothing to repaint');
+        h.renderer.destroy();
+    });
+
+    it('hands the clash contact lines to the overlays, and clears them', () => {
+        const h = makeHarness();
+        const shown: unknown[] = [];
+        mock.method(h.renderer['overlays'], 'setClashContactLines', (lines: unknown) => { shown.push(lines); });
+        const lines = { vertices: new Float32Array([0, 0, 0, 1, 0, 0]) };
+        h.renderer.setClashContactLines(lines);
+        h.renderer.setClashContactLines(null);
+        assert.equal(shown.length, 2);
+        assert.equal(shown[0], lines);
+        assert.equal(shown[1], null);
+        h.renderer.destroy();
+    });
+});
+
 // #9002: render() is what notes the pick clip, so a cut change moves
 // getPickClipRevision() (the viewer's Measure Point Live reading, #8886). A
 // capture render's cleared or swapped clip is restored by the next frame, so it
@@ -807,6 +874,17 @@ describe('pick clip revision wiring (#9002)', () => {
         h.render(cut(2));
         assert.strictEqual(h.renderer.getPickClipRevision(), before);
         assert.notStrictEqual(during, before, 'a reading taken during the capture would survive the restore');
+    });
+
+    it('pieces read back for a ray stop answering it once the cut changes (#13378)', () => {
+        const h = makeHarness();
+        h.render(cut(2));
+        h.renderer.setReadbackRaycastMeshes([triangle(1, GREY)], { x: 100, y: 100 });
+        h.render(cut(2));
+        assert.strictEqual(h.renderer.readbackRaycastCovers(100, 100), true, 'precondition: the same view and cut');
+        h.render(cut(3));
+        assert.strictEqual(h.renderer.readbackRaycastCovers(100, 100), false, 'the new cut exposes other surfaces');
+        h.renderer.destroy();
     });
 
     it('a real cut change across a capture still bumps the revision', () => {

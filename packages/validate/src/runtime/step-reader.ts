@@ -8,7 +8,7 @@
  * references, INTEGER vs REAL, enumerations, typed values, `$` and `*`.
  */
 
-import { decodeStepStringLiteral } from '@ifc-lite/encoding';
+import { decodeStepStringLiteral, stepRecordWidthRefusal } from '@ifc-lite/encoding';
 import { BinaryValue, DERIVED, EnumValue, Ref, StepInteger, StepReal, Typed, UNKNOWN, type Aggregate, type Value } from './values.js';
 
 export class StepRecordError extends Error {
@@ -174,6 +174,8 @@ export function readStepRecord(text: string, resolve: TypeNameResolver = identit
   const type = c.word().toUpperCase();
   c.skip();
   if (text.charCodeAt(c.i) !== 40) c.fail("expected '('");
+  const refusal = stepRecordWidthRefusal(text, c.i + 1);
+  if (refusal !== undefined) c.fail(refusal);
   const attributes = c.list();
   c.skip();
   if (text[c.i] === ';') { c.i++; c.skip(); }

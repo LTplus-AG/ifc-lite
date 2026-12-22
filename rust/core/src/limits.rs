@@ -14,6 +14,30 @@
 //! there rather than here, because whoever needs it is adding a NEW walk
 //! somewhere else and will not open this file.
 
+/// Most attributes one STEP record may hold: [`crate::parse_entity`] refuses a
+/// wider one with [`crate::Error::RecordTooWide`] instead of building it.
+///
+/// IFC itself sets the bound: the widest entity in any supported schema holds
+/// 27 attributes (IFC2X3 `IfcStructuralSteelProfileProperties`), so no valid
+/// record is refused. List members are not attributes (a point list has one or
+/// two attributes however many points it holds) and count towards
+/// [`MAX_STEP_RECORD_TOKENS`] only.
+///
+/// `@ifc-lite/encoding` holds the same two numbers for the TypeScript readers
+/// (`step-record-width.ts`); change them together.
+pub const MAX_STEP_RECORD_ATTRIBUTES: usize = 256;
+
+/// Most values one STEP record may hold, at every nesting level: each
+/// attribute, list member and typed argument counts one, and so does each list
+/// or typed value that holds others.
+///
+/// Set by what a real record holds. A triangle in
+/// `IfcTriangulatedFaceSet.CoordIndex` is 4 values, so this admits about 4
+/// million triangles in ONE face set, 35 times the widest record in the fixture
+/// corpus. A bound of about a million would refuse terrain and scan meshes that
+/// load today.
+pub const MAX_STEP_RECORD_TOKENS: usize = 1 << 24;
+
 /// Maximum `IfcMappedItem` → `IfcRepresentationMap` → `MappedRepresentation.Items`
 /// nesting any walk in this workspace will follow.
 ///

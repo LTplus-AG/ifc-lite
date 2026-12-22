@@ -8,7 +8,7 @@ subtract_operand/through_slot Cut v=48 t=32 pos=8549716028687abd nrm=02952ae3a62
 subtract_operand/rotated_cutter Cut v=48 t=32 pos=c438b1716ef977d1 nrm=021c678802a24625 idx=79049dfdc969b6e5 failures=[]
 subtract_operand/disjoint Rejected(NoOverlap) failures=[NoBoundsOverlap]
 subtract_operand/empty_operand Rejected(NoOverlap) failures=[EmptyOperand]
-subtract_operand/near_coplanar_unbounded Cut v=996 t=332 pos=cfd9ae0e6b552e31 nrm=19a9888ae1c720fd idx=1e1f90ddb05e5c39 failures=[KernelError(..)] tripped=false
+subtract_operand/near_coplanar_unbounded Cut v=930 t=310 pos=ea21ecd0a6688922 nrm=52cb07eb23009765 idx=1ba6c6d4fa51f144 failures=[KernelError(..)] tripped=false
 subtract_operand/near_coplanar_cap1 Rejected(BudgetTripped) failures=[OperandTooLarge { polys_a: 288, polys_b: 12 }] tripped=true
 clip_mesh/z_half Ok v=42 t=14 pos=7655448fdef12c15 nrm=1c3bf81ce12aa5d5 idx=2997afc47d878fb4
 clip_mesh/oblique_111 Ok v=54 t=18 pos=8978974789ffca55 nrm=d74d68fd836c34f5 idx=de6938cda505d834

@@ -5,7 +5,7 @@
 import { resolveTransformOperation } from '@ifc-lite/geo';
 import type { SiteContextAttribution } from './attribution.js';
 import type { ContextUsePolicy, ContextSnapshot, ContextSnapshotFeature, ContextSnapshotLayer } from './snapshot-types.js';
-import type { JsonValue } from './types.js';
+import type { JsonValue, SiteContextIssue } from './types.js';
 import { SiteContextFormatError } from './glb-validation.js';
 import { validateContextSnapshot, validateSnapshotProjection } from './snapshot-validate.js';
 
@@ -82,6 +82,23 @@ function displayParts(parts: CityModelData['features'][number]['mesh']['parts'])
   return ranges;
 }
 
+/** Notes on geometry that is in the model. A crowded area has hundreds, so each kind is one line for all objects. */
+const DECODER_NOTES: Record<string, (count: number) => string> = {
+  surface_quantization_accepted: count => `${count} surfaces are slightly bent by the rounding of their coordinates and were kept.`,
+  parent_footprint_suppressed: count => `${count} ground outlines were left out because the building has detailed surfaces.`,
+};
+
+function decoderIssues(diagnostics: CityModelData['diagnostics']): SiteContextIssue[] {
+  const issues: SiteContextIssue[] = [];
+  const notes = new Map<string, number>();
+  for (const { code, object_id: id, message } of diagnostics) {
+    if (Object.hasOwn(DECODER_NOTES, code)) notes.set(code, (notes.get(code) ?? 0) + 1);
+    else issues.push({ code, severity: 'warning', message: `${id ? `${id}: ` : ''}${message}` });
+  }
+  for (const [code, count] of notes) issues.push({ code, severity: 'info', message: DECODER_NOTES[code](count), count });
+  return issues;
+}
+
 /**
  * Host-side admission adapter, not another parser. Source arrays originate in
  * shared Rust; this only uploads typed arrays and preserves its semantic records.
@@ -153,7 +170,7 @@ export async function contextSnapshotFromCityModel(
     if (!source.rights || Object.values(source.rights).includes('unknown')) {
       layer.issues.push({ code: 'source-terms-unknown', severity: 'warning', message: 'The source declaration does not establish all usage rights. Check the original source terms.' });
     }
-    for (const issue of model.diagnostics) layer.issues.push({ code: issue.code, severity: 'warning', message: `${issue.object_id ? `${issue.object_id}: ` : ''}${issue.message}` });
+    layer.issues.push(...decoderIssues(model.diagnostics));
   }
   validateContextSnapshot(snapshot);
   await validateSnapshotProjection(snapshot);

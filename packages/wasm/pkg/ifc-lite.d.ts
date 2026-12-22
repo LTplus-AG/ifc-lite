@@ -1221,6 +1221,10 @@ export class IfcAPI {
     */
     parseLandXmlTinBytes(data: Uint8Array | number[]): LandXmlTinDocumentJs;
     /**
+    * Decode one normalized 3DBAG CityJSON page for display using its declared source grid.
+    */
+    parseThreeDBagCityJsonBytes(bytes: Uint8Array | number[]): string;
+    /**
     * Create a calibrated image annotation through canonical native geometry.
     * Input is AnnotationPlaneRequest; output UTF-8 AnnotationPlanePlan JSON.
     * Does not mutate the IFC snapshot or decode the host-owned image.

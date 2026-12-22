@@ -110,7 +110,7 @@ const PINNED_SESSION_RESET_KEYS: readonly string[] = [
 /** The same, for `all-models-cleared`. */
 const PINNED_ALL_MODELS_CLEARED_KEYS: readonly string[] = [
   'structuralViewMode',
-  'siteContextAbort', 'siteContextCategories', 'siteContextModels', 'siteContextProgress', 'siteContextRequest', // site context: every context-model record goes with the models, no category stays reported loaded, and a running fetch ends (#10481 review)
+  'siteContextAbort', 'siteContextCategories', 'siteContextModels', 'siteContextProgress', 'siteContextRequest', 'siteContextVisualStyle', // site context: every context-model record goes with the models, no category stays reported loaded, a running fetch ends, and the visual style returns to its default (#10481 review)
   'floodCheck', // flood check: the result and its verdict colours go with the checked model
   'lcaOverrides', 'lcaColoursShown', // #13356 LCA: overrides name the cleared models' materials
   'serverPropertiesRuns', // #9538 model-owned optional property polling

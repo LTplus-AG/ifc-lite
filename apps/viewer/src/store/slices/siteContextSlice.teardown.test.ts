@@ -62,3 +62,15 @@ it('session-reset resets siteContextVisualStyle back to architectural-clay', () 
   useViewerStore.getState().resetViewerState();
   assert.equal(useViewerStore.getState().siteContextVisualStyle, 'architectural-clay');
 });
+
+it('all-models-cleared resets siteContextVisualStyle back to architectural-clay', () => {
+  const patch = contribution().teardown(
+    { kind: 'all-models-cleared' },
+    { ...loaded(), siteContextVisualStyle: 'shadow-study' },
+  );
+  assert.equal(patch.siteContextVisualStyle, 'architectural-clay');
+
+  useViewerStore.getState().setSiteContextVisualStyle('shadow-study');
+  useViewerStore.getState().clearAllModels();
+  assert.equal(useViewerStore.getState().siteContextVisualStyle, 'architectural-clay');
+});

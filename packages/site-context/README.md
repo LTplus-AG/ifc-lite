@@ -417,6 +417,43 @@ source declarations to `contextSnapshotFromCityModel`; ordinary local files keep
 unknown rights by default. Host declarations never come from arbitrary file
 attributes.
 
+`fetchThreeDBagArea({ bounds, signal, fetch })` accepts an RD New bounding box
+at most 2 km on either side. It clips the query to the publisher's collection
+envelope. Coverage inside that envelope is a hint. Empty responses have unknown
+coverage, including when the query crosses the source boundary.
+
+The adapter starts with the exact bounding box and follows advancing pages.
+If the first response advertises more rows than fit in the request budget, it
+samples the four exact quadrants in a fixed order and alternates their cursors.
+This distributes a capped request across the study area. A first page
+exceeding its cap can retry the same window once at 25 rows. A 429 or 5xx stops further requests. Already
+admitted pages remain available as partial coverage, and caller cancellation
+rejects the entire query.
+
+The ceilings are 20 requests and 16 MiB of decoded response data charged
+across the query, 2 MiB per decoded page, 10 seconds per request, and 30 seconds
+overall. Each assembled page is capped at 3 MiB, 80,000 vertices, 512 CityObjects
+and 80,000 boundary references or lists. The assembled query is capped at 16 MiB,
+500,000 vertices, 4,000 CityObjects and 400,000 boundary references. The
+adapter also budgets the snapshot work of source attributes, hierarchy, and
+per-surface provenance, leaving headroom for query and source declarations.
+The reader stops admitting data at the applicable byte cap. The browser may
+buffer chunks before it observes cancellation.
+
+Each output CityJSON document keeps its own source transform. Decode each
+through the shared Rust decoder and combine the output in RD New + NAP.
+BAG IDs deduplicate whole parent records across quadrants, including their
+parts. Conflicting part membership is explicit partial coverage. Parts use
+LoD2.2 and parent footprints are excluded from the mesh. Carry decoder
+refusals forward when writing the snapshot.
+
+The receipt records admitted pages, charged bytes, and each query window's
+bounds, cursor completion and observed counts. The source publishes a live,
+unversioned API. Requests use `no-store`; the adapter adds no response or
+tile cache. Reuse an attributed frozen snapshot when repeatability is
+required and its source policy permits offline reuse. Hosts can offer an
+explicit alternative source when nothing is drawable.
+
 `prepareBasemapContext` always refuses snapshot preparation before fetching:
 current published service terms prohibit the persistent source storage used by
 the canonical viewer path, and emitted tile heights are unverified. The internal
@@ -490,3 +527,91 @@ the host injects the existing Rust height-grid boundary and decoder version.
 This keeps geometry in Rust and avoids separate CLI/browser projection paths.
 Actual received terrain triangles may replace compatible complete terrain;
 partial, incompatible, hidden or removed alternatives preserve/restore baseline.
+
+## Dutch contextual surfaces
+
+The worldwide catalogue lists the BGT tree points of Kadaster. Their discovery bands
+follow the Dutch national map sheets and are hints. The package has no reader for them
+yet.
+
+### French buildings and terrain
+
+`fetchFranceContext({ bounds, layers, signal, fetch })` reads IGN BD TOPO buildings
+and RGE ALTI terrain from the Géoplateforme for a rectangle in Lambert-93 metres
+(EPSG:2154) with sides of 4 to 2,000 m. Heights are IGN69 (EPSG:5720). The result is a
+provider-neutral snapshot. Both datasets are published under the
+[Etalab open licence 2.0](https://www.data.gouv.fr/pages/legal/licences/etalab-2-0).
+The catalogue coverage is a hint: the box reaches into neighbouring countries,
+where the service returns nothing.
+
+### Berlin official buildings and terrain
+
+The worldwide catalogue lists both Berlin datasets under provider ID `berlin`.
+Dataset and adapter IDs are `berlin-lod2` for buildings
+and `berlin-dgm1` for terrain. The catalogue envelopes are planning hints. The
+live LoD2 inventory and DGM validity mask determine coverage inside a request.
+
+Run `fetchBerlinLod2({ bounds, signal, fetch })` and
+`fetchBerlinDgm1({ bounds, signal, fetch })` in a disposable worker. Both accept
+a positive [west, south, east, north] rectangle in EPSG:25833 metres with sides
+up to 1 km. Pass each LoD2 page to the shared WASM CityGML parser with preferred
+LoD `'2'` through `berlinLod2Snapshot(result, parseCityGml)`. For DGM, pass
+`result.bytes` to the WASM height-grid builder and use
+`contextSnapshotFromCityModel(model, result.source)`. Apply the result's
+coverage to the terrain layer and propagate its completeness and decoder
+diagnostics. A null grid or empty building result lets the host keep other
+layers available. On supersession, abort and terminate the worker to interrupt
+synchronous WASM work as well as network and inflate work.
+
+Both sources use ETRS89 / UTM zone 33N (EPSG:25833) and DHHN2016 normal heights
+(EPSG:7837). The Berlin CityGML compound declaration is verified before mesh
+admission. Supply a compatible IFC height before overlaying; a projected
+horizontal CRS alone does not establish the IFC's vertical reference. See
+[Berlin provider evidence](../../docs/guide/berlin-context.md).
+
+## Helsinki city context
+
+`HELSINKI_CONTEXT_CATALOG` contains the terrain descriptor. Pass it to
+`planContext` with adapter `helsinki-v1` enabled. Geographic bounds are discovery hints. Native requests use
+`loadHelsinkiTerrain(bounds, signal?, fetch?)` with
+`[minE, minN, maxE, maxN]` in ETRS-GK25 metres (EPSG:3879) and preserve
+N2000 heights (EPSG:3900). Run it and the existing height-grid mesher in
+the caller's worker. The result gives the first sample's centre, signed
+steps, dimensions, Float32 height samples and a byte mask where 1 means
+missing. Pass valid samples through to the mesher and keep baseline
+coverage when a grid is partial or the provider returns a gap. Valid zero
+and negative heights are retained. N2000 heights require an independently
+placed IFC model in a compatible vertical datum.
+
+The source is the City of Helsinki 2021 1 m elevation model via
+[WCS](https://avoindata.suomi.fi/data/en_GB/dataset/0cecd391-1461-4246-b119-02069ca18177/resource/ff0231c8-9281-4405-8e5a-addf5b2151f5).
+Attribute the City of Helsinki, link [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/),
+and indicate cropping, sampling or other modifications when sharing.
+The GeoTIFF declares the horizontal frame while the official dataset
+declares N2000. The capability and coverage requests accept anonymous CORS
+requests. The adapter uses one bounded WCS coverage request with omitted
+credentials and redirects refused. It asks the server for a coarser grid
+when needed. The server's coarse resampling method is unqualified.
+The caps are 1,000 m per requested side, 253,009 samples, 8 MiB response
+body, 8 MiB padded TIFF blocks, 256 TIFF blocks and a 15 s deadline.
+A single AOI grid avoids overlapping tile samples. The service is mutable
+and the tested responses supplied neither ETag nor Last-Modified, so the
+adapter bypasses the HTTP cache and stores no reusable payloads.
+
+### Qualification
+
+Checked against the live service on 16 December 2026. A 100 m grid on the
+Suomenlinna shore ranged from −5.14 to 9.45 m, and an open-water grid was all
+valid zeros. Treat these water values as source elevations without
+assuming a shoreline mask, surveyed bathymetry or a water-level model.
+On rock in Munkkiniemi, the closest grid
+sample to [NLS benchmark 44444](https://tiedostopalvelu.maanmittauslaitos.fi/tp/julkinen/lataus/tuotteet/kiintopisterekisteri/pistekortit/4/44444-MML-kiintopistekortti.pdf)
+was 20.28 m versus 20.848 m for the N2000 bolt. PROJ converted its
+published ETRS-TM35FIN position to E 25492766.59, N 6676788.68.
+The registry lists approximate horizontal positioning and a lost mark,
+and the recorded height is for the bolt. This is a frame screening
+check without a survey-grade error bound.
+
+## Vienna municipal context
+
+The catalogue lists the city's LoD2.1 buildings and terrain model. The package has no reader for them yet. The city's downloads send no CORS header, so a browser needs a relay for them.

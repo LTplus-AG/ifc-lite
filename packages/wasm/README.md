@@ -74,7 +74,8 @@ and `diagnostics`. CSG operands carry
 ## City and elevation context
 
 The lazy extras bundle provides `IfcAPI.parseCityJsonBytes(bytes, preferredLod?)`,
-`parseCityGmlBytes(bytes, preferredLod?)`, `buildHeightGridBytes(bytes)` and `buildHeightGridSeamBytes(bytes)`.
+`parseCityGmlBytes(bytes, preferredLod?)`, `parseThreeDBagCityJsonBytes(bytes)`,
+`buildHeightGridBytes(bytes)` and `buildHeightGridSeamBytes(bytes)`.
 After initializing the core, await `initExtras()` before calling these methods.
 Each returns bounded JSON describing the shared Rust city-model intermediate
 representation, except that `buildHeightGridSeamBytes` returns `undefined` when
@@ -84,7 +85,9 @@ can throw on invalid or over-budget input. Check
 handle in `finally`, including on parse failure.
 
 CityJSON preserves source transforms, object IDs, attributes, hierarchy and
-surface semantics. CityGML supports the documented building subset of versions
+surface semantics. Call `parseThreeDBagCityJsonBytes` with one normalized
+EPSG:7415 page at a time after establishing 3DBAG provenance. That
+entry point uses the declared source grid for display tessellation. CityGML supports the documented building subset of versions
 1/2, rejects DTD/entity expansion and reports unsupported geometry. Neither
 method performs CRS or height conversion. Height-grid input carries projected
 metre positions and a validity mask; triangles never fill invalid samples.

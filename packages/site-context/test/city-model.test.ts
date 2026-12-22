@@ -44,6 +44,17 @@ it('retains an undeclared local frame and preserves incomplete parser diagnostic
   expect(snapshot.layers[0].coverage.status).toBe('unknown');
 });
 
+it('gives one line per kind to notes on geometry that is there, and one per object to missing geometry', async () => {
+  const raw = model();
+  const repeat = (code: string, count: number) => Array.from({ length: count }, (_, i) => ({ code, object_id: `building-${i}`, message: `Surface ${i}` }));
+  raw.diagnostics = [...repeat('surface_quantization_accepted', 40), ...repeat('surface_refused', 2), ...repeat('parent_footprint_suppressed', 7)];
+  const [layer] = (await context.contextSnapshotFromCityModel(raw, { id: 'source', name: 'local.json' })).layers;
+  expect(layer.issues.filter(issue => issue.code !== 'source-terms-unknown').map(({ code, severity, count }) => [code, severity, count])).toEqual([
+    ['surface_refused', 'warning', undefined], ['surface_refused', 'warning', undefined],
+    ['surface_quantization_accepted', 'info', 40], ['parent_footprint_suppressed', 'info', 7],
+  ]);
+});
+
 it.each(['EPSG:4326', 'EPSG:2263', 'EPSG:999999'])('refuses unadmitted coordinate frames without relabeling them: %s', async reference => {
   await expect(context.contextSnapshotFromCityModel(model(reference), { id: 'source', name: 'source.json' })).rejects.toThrow();
 });

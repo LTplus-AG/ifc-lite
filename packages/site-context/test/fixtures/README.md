@@ -39,3 +39,9 @@ this is evidence-inventory verification, not a new geometry or viewer run.
 The Vitest test checks data admission, manifest consistency, research quarantine
 and acceptance-gap coverage. Root `pnpm test` and `pnpm typecheck` provide the
 existing runner wiring; there is no new gate or production export.
+
+`helsinki-suomenlinna.tif` is a 5 × 5 pixel, 1 m crop of the City of Helsinki
+2021 elevation model. CC BY 4.0. The only modification is cropping by request.
+Repeat it with WCS 1.0.0 `GetCoverage` on the [official API](https://kartta.hel.fi/ws/geoserver/avoindata/wcs),
+coverage `avoindata:Korkeusmalli_2021_1m`, CRS `EPSG:3879`, bounds
+`25499164,6670225,25499169,6670230`, width and height `5`, format `GeoTIFF`.

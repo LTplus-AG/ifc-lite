@@ -104,7 +104,11 @@ fn segmented_roof_walls_render_without_slivers_or_drops() {
              (depth limit). Expected a clipped wall up to z={want_zmax} mm.",
         );
 
-        let (mn, mx) = mesh.bounds();
+        // The place in the model is origin + position: in millimetres at scale
+        // 1.0 the walls are far enough out to carry their own origin.
+        let (mut mn, mut mx) = mesh.bounds();
+        mn.z += mesh.origin[2] as f32;
+        mx.z += mesh.origin[2] as f32;
         // #3440/#3871: an accept gate could reject the roof clip's kernel
         // result on one of these five walls, and `try_union_polygonal_chain`
         // would then treat the gate's un-cut fallback as a valid answer

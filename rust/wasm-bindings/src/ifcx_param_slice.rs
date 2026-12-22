@@ -83,12 +83,12 @@ pub(crate) fn evaluate_slice(
     Ok((evaluation, bake))
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub(crate) struct Diagnostic {
-    status: &'static str,
-    message: String,
+    pub(crate) status: &'static str,
+    pub(crate) message: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    code: Option<&'static str>,
+    pub(crate) code: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     path: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -102,7 +102,7 @@ const LISTED_LOAD_ERRORS: usize = 10;
 const LOAD_LIST_CAP: usize = 1_000;
 
 impl Diagnostic {
-    fn new(status: &'static str, message: String) -> Self {
+    pub(crate) fn new(status: &'static str, message: String) -> Self {
         Self {
             status,
             message,
@@ -112,7 +112,7 @@ impl Diagnostic {
         }
     }
 
-    fn located(mut self, code: Option<&'static str>, path: String) -> Self {
+    pub(crate) fn located(mut self, code: Option<&'static str>, path: String) -> Self {
         self.code = code;
         self.path = Some(path);
         self
@@ -121,7 +121,7 @@ impl Diagnostic {
     /// The first invalid member by field path locates the diagnostic and leads the message; an
     /// unsupported member does so only when nothing is invalid, since it is no error of the
     /// document. The message lists the first [`LISTED_LOAD_ERRORS`] errors and counts the rest.
-    fn load(errors: LoadErrors) -> Self {
+    pub(crate) fn load(errors: LoadErrors) -> Self {
         // The total counts the invalid members, past the 1,000 the list holds too. Unsupported
         // ones are only known from the list, so a full list of them gives a lower bound.
         let unsupported = errors
@@ -165,7 +165,7 @@ impl Diagnostic {
     }
 
     /// A watchdog stopped the work: the instance is neither evaluated nor wrong.
-    fn pending(self, path: String) -> Self {
+    pub(crate) fn pending(self, path: String) -> Self {
         Self {
             status: "pending",
             ..self
@@ -185,7 +185,7 @@ impl Diagnostic {
         }
     }
 
-    fn evaluation(error: Failure) -> Self {
+    pub(crate) fn evaluation(error: Failure) -> Self {
         let mut diagnostic = Self::new("evaluation-error", error.to_string());
         match error {
             Failure::Evaluation { code, path, at, .. } => {
@@ -230,7 +230,7 @@ impl Diagnostic {
         }
     }
 
-    fn bake(error: BakeError) -> Self {
+    pub(crate) fn bake(error: BakeError) -> Self {
         let diagnostic = Self::new("evaluation-error", error.to_string());
         match error {
             BakeError::Evaluation { code, path } => diagnostic.located(Some(code), path),
@@ -249,7 +249,7 @@ fn field_path(section: &str, name: &str) -> String {
     format!("#/{section}/{}", name.replace('~', "~0").replace('/', "~1"))
 }
 
-fn success(evaluation: &Evaluation, bake: &Bake) -> Result<JsValue, JsValue> {
+pub(crate) fn success(evaluation: &Evaluation, bake: &Bake) -> Result<JsValue, JsValue> {
     let records =
         jcs::canonical_string(&evaluation.records()).map_err(|error| error.to_string())?;
     parse_records_into(&records)?;

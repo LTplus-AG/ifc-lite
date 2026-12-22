@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { createWorkerRpc, type RpcWorker } from '@ifc-lite/wasm-lifecycle';
+import type { EvaluationFile } from '@ifc-lite/ifcx';
 import type {
   EvaluatorWorkerInbound, EvaluatorWorkerOutbound, WorkerInput, WorkerResult,
 } from './evaluator-protocol.js';
@@ -10,8 +11,13 @@ import type {
 export interface EvaluatorClientOptions {
   /** Worker factory for hosts that supply their own worker transport. */
   createWorker?: () => RpcWorker;
-  /** Deadline for evaluation. Defaults to 30 seconds. */
+  /** Deadline for the evaluation of one occurrence. Defaults to 30 seconds. */
   requestTimeoutMs?: number;
+  /**
+   * How long the evaluations of one file may take together, without the start of the worker. The
+   * occurrence that runs into it and those after it are pending. Defaults to 120 seconds.
+   */
+  fileTimeoutMs?: number;
   /** Deadline for fetching and instantiating WASM. Defaults to 120 seconds. */
   startTimeoutMs?: number;
   /**
@@ -24,6 +30,23 @@ export interface EvaluatorClientOptions {
 /** The request never reached a worker: the worker failed to start or died first. */
 export class EvaluatorUnavailableError extends Error {}
 
+/** A deadline passed. The occurrence is neither evaluated nor wrong. */
+export class EvaluatorTimeoutError extends Error {
+  /** `file` when the deadline was what the file had left, so this occurrence need not be a slow one. */
+  constructor(message: string, readonly file = false) {
+    super(message);
+  }
+}
+
+/** One parse of a file, as every worker that gets its requests knows it. */
+export interface FileSession {
+  id: number;
+  source: EvaluationFile;
+  spentMs: number;
+}
+
+const positive = (ms: number) => ms > 0 ? ms : Infinity;
+
 function outbound(data: unknown): EvaluatorWorkerOutbound | undefined {
   return data !== null && typeof data === 'object' ? data as EvaluatorWorkerOutbound : undefined;
 }
@@ -34,7 +57,6 @@ export function createEvaluatorClient(options: EvaluatorClientOptions) {
   const rpc = createWorkerRpc({
     worker,
     label: 'IFCX evaluator worker',
-    requestTimeoutMs: options.requestTimeoutMs ?? 30_000,
     onRequestTimeout: 'kill',
     decode: data => {
       const message = outbound(data);
@@ -54,6 +76,9 @@ export function createEvaluatorClient(options: EvaluatorClientOptions) {
     timeoutMs: options.startTimeoutMs ?? 120_000,
   });
 
+  const requestTimeoutMs = positive(options.requestTimeoutMs ?? 30_000);
+  const fileTimeoutMs = positive(options.fileTimeoutMs ?? 120_000);
+  const opened = new Set<number>();
   let started = false;
   void ready.then(() => { started = true; }, () => { /* swallow-ok: evaluate reports the start failure */ });
   // One request at a time, so a queued request's deadline starts when the worker can take it,
@@ -78,22 +103,39 @@ export function createEvaluatorClient(options: EvaluatorClientOptions) {
     get killedBy(): WorkerInput | undefined {
       return killedBy;
     },
-    evaluate(input: WorkerInput): Promise<WorkerResult> {
+    evaluate(input: WorkerInput, file: FileSession): Promise<WorkerResult> {
       const run = async () => {
         if (!rpc.alive) {
           const state = started ? 'stopped before this request ran' : 'failed to start';
           throw new EvaluatorUnavailableError(`IFCX evaluator worker ${state}: ${rpc.deadReason?.message}`);
         }
+        const left = fileTimeoutMs - file.spentMs;
+        const stopped = () => new EvaluatorTimeoutError(`The evaluation of this file stopped after ${fileTimeoutMs} ms`, true);
+        if (left <= 0) throw stopped();
+        const open = opened.has(file.id) ? undefined : file.source;
+        opened.add(file.id);
+        const start = Date.now();
         inFlight = input;
         try {
-          return await rpc.request<WorkerResult>(id => ({ type: 'evaluate', id, input } satisfies EvaluatorWorkerInbound));
+          return await rpc.request<WorkerResult>(
+            id => ({ type: 'evaluate', id, file: file.id, open, input } satisfies EvaluatorWorkerInbound),
+            {
+              timeoutMs: Math.min(requestTimeoutMs, left),
+              timeoutError: () => left < requestTimeoutMs ? stopped()
+                : new EvaluatorTimeoutError(`The evaluation did not finish within ${requestTimeoutMs} ms`),
+            },
+          );
         } finally {
           inFlight = undefined;
+          file.spentMs += Date.now() - start;
         }
       };
       const result = queue.then(run, run);
       queue = result.catch(() => { /* swallow-ok: the caller observes the rejection through result */ });
       return result;
+    },
+    release(file: number): void {
+      if (opened.delete(file)) rpc.notify({ type: 'release', file } satisfies EvaluatorWorkerInbound);
     },
     dispose(): void {
       rpc.dispose(new Error('IFCX evaluator is disposed'));

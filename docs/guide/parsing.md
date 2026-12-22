@@ -544,6 +544,25 @@ worker. A worker that times out or crashes is replaced on the next request. A
 failed worker start, or a definition whose evaluation killed the worker, fails
 at once for `retryAfterMs` (default 30 seconds) and is retried after that.
 
+The evaluator gets the nodes of an occurrence and the definitions, data packages
+and supplied meshes the file embeds. It checks the stored values before it
+evaluates: a value of the wrong kind, or values that no row of the catalog has,
+report `failed` with the code of ifcx-param, such as `valueType` or `rowNoMatch`,
+and the stored geometry stays.
+
+An evaluation that needs too much is `pending`, which is no error of the file:
+
+| Watchdog | Value | Option of `createIfcxEvaluator` |
+|----------|-------|---------------------------------|
+| Time for one occurrence | 30 s | `requestTimeoutMs` |
+| Time for all occurrences of a file | 120 s | `fileTimeoutMs` |
+| Start of the worker | 120 s | `startTimeoutMs` |
+| Memory one evaluation adds | 384 MiB, about 1 GiB with its result | none |
+
+The per-file limits of ifcx-param, such as 100,000 instances, count over all
+occurrences of a parse. Occurrences are evaluated in the order of their paths, so
+the ones left `pending` are the same each time.
+
 For typed parametric occurrences, the reader checks authored input ownership
 before comparing input hashes. After those checks, a derived stamp that is
 present but is not a JSON object reports `invalidStamp`. With a valid pin,

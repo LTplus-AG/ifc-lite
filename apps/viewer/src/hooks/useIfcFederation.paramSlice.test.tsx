@@ -21,6 +21,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { MeshData } from '@ifc-lite/geometry';
 import type { EvaluationRequest } from '@ifc-lite/ifcx';
+import type { IfcxParamFile } from '@ifc-lite/wasm/ifcx-param';
 import { resolveEntityRef, useViewerStore } from '@/store';
 import { buildTriangleGlb } from '@/test/triangle-glb.js';
 import { useIfcFederation } from './useIfcFederation.js';
@@ -43,16 +44,26 @@ const STALE = BASE.replace(`"${LEVER}":0.12`, `"${LEVER}":0.2`);
 /** The evaluator worker's body in process: init loads the payload, evaluate maps the result. */
 class InProcessWorker extends EventTarget {
   static evaluations = 0;
+  static released = 0;
+  private readonly files = new Map<number, IfcxParamFile>();
   constructor(private readonly options: { fail?: string } = {}) {
     super();
   }
-  postMessage(message: { type: 'init' } | { type: 'evaluate'; id: number; input: { definitionJson: string; valuesJson: string; profile: string[] } }) {
+  postMessage(message: { type: 'init' } | { type: 'release'; file: number } | {
+    type: 'evaluate'; id: number; file: number; open?: { documents: string[]; meshes: string[] };
+    input: { definitionDigest: string; path: string; nodesJson: string; profile: string[] };
+  }) {
+    if (message.type === 'release') {
+      InProcessWorker.released++;
+      this.files.get(message.file)?.free();
+      return;
+    }
     void this.answer(message).then(
       (data) => this.dispatchEvent(new MessageEvent('message', { data })),
       () => this.dispatchEvent(new Event('error')),
     );
   }
-  private async answer(message: Parameters<InProcessWorker['postMessage']>[0]) {
+  private async answer(message: Exclude<Parameters<InProcessWorker['postMessage']>[0], { type: 'release' }>) {
     const wasm = await import('@ifc-lite/wasm/ifcx-param');
     if (message.type === 'init') {
       wasm.initSync({ module: readFileSync(WASM) });
@@ -60,8 +71,9 @@ class InProcessWorker extends EventTarget {
     }
     InProcessWorker.evaluations++;
     if (this.options.fail) return { type: 'result', id: message.id, result: { status: 'failed', message: this.options.fail } };
-    const { definitionJson, valuesJson, profile } = message.input;
-    const result = wasm.evaluateIfcxParamSlice(definitionJson, valuesJson, profile);
+    if (message.open) this.files.set(message.file, new wasm.IfcxParamFile(message.open.documents, message.open.meshes));
+    const { definitionDigest, path, nodesJson, profile } = message.input;
+    const result = this.files.get(message.file)!.evaluate(definitionDigest, path, nodesJson, profile);
     if (result.status !== 'ok') return { type: 'result', id: message.id, result: { status: 'failed', message: result.message } };
     const meshes = result.children.map(({ name, invisible, mesh }) => ({ name, invisible, ...mesh }));
     return { type: 'result', id: message.id, result: { status: 'ok', sourceHash: result.sourceHash, records: result.records, meshes } };
@@ -193,7 +205,7 @@ describe('#13035 the viewer re-evaluates stale parametric IFCX', { skip: !BUILT 
 
 describe('#13035 viewer diagnostics for parametric IFCX', () => {
   const request = {
-    definitionJson: '{}', definitionDigest: 'sha256-d', valuesJson: '{}', profile: [],
+    file: { documents: [], meshes: [] }, definitionDigest: 'sha256-d', nodesJson: '{}', profile: [],
     occurrence: { expressId: 1, node: { path: 'p', attributes: new Map(), children: new Map() }, scene: new Map() },
   } as unknown as EvaluationRequest;
 

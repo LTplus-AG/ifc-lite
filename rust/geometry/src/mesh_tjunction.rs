@@ -62,7 +62,6 @@ impl Mesh {
         }
         self.indices = kept;
     }
-
 }
 
 fn exact_collinear(points: [[f64; 3]; 3]) -> bool {
@@ -78,36 +77,39 @@ fn canon(a: Key, b: Key) -> (Key, Key) {
     if a <= b { (a, b) } else { (b, a) }
 }
 
-/// `-0.0`'s bits folded to `+0.0`'s; every other bit pattern unchanged.
-fn fold(c: u32) -> u32 {
-    if c == 0x8000_0000 { 0 } else { c }
+/// `c`'s bits, with `-0.0` folded to `+0.0`, so a shared corner one face
+/// spells `-0.0` (a negated or mirrored coordinate) still meets its
+/// neighbour's `+0.0` on the long edge. Not folded for `ExactIndexed`: it can
+/// only reuse a face's own apex, and folding would merge the long edges of two
+/// faces into one entry that keeps the first face's apex alone.
+fn key_bits(c: f32, repair: Repair) -> u32 {
+    let bits = c.to_bits();
+    if bits == 0x8000_0000 && repair != Repair::ExactIndexed { 0 } else { bits }
 }
 
-/// Vertex `i`'s identity across faces: its f32 bits with `-0.0` folded to
-/// `+0.0`, so a shared corner one face spells `-0.0` (a negated or mirrored
-/// coordinate) still meets its neighbour's `+0.0` on the long edge.
-fn key_of(mesh: &Mesh, i: u32) -> Key {
+/// Vertex `i`'s identity across faces: the [`key_bits`] of its position.
+fn key_of(mesh: &Mesh, i: u32, repair: Repair) -> Key {
     let b = i as usize * 3;
-    [mesh.positions[b], mesh.positions[b + 1], mesh.positions[b + 2]].map(|c| fold(c.to_bits()))
+    [mesh.positions[b], mesh.positions[b + 1], mesh.positions[b + 2]].map(|c| key_bits(c, repair))
 }
 
-/// Every source vertex's [`key_of`], folded once in one vectorizable pass (the
-/// split keys each vertex many times). An appended apex copy is keyed directly.
-struct Keys(Vec<u32>);
+/// Every source vertex's [`key_of`], taken once in one pass (the split keys
+/// each vertex many times). An appended apex copy is keyed directly.
+struct Keys(Vec<u32>, Repair);
 
 impl Keys {
-    fn new(mesh: &Mesh) -> Self {
+    fn new(mesh: &Mesh, repair: Repair) -> Self {
         let whole = mesh.positions.len() / 3 * 3;
-        Self(mesh.positions[..whole].iter().map(|c| fold(c.to_bits())).collect())
+        Self(mesh.positions[..whole].iter().map(|&c| key_bits(c, repair)).collect(), repair)
     }
 
     fn of(&self, mesh: &Mesh, i: u32) -> Key {
         let b = i as usize * 3;
-        self.0.get(b..b + 3).map_or_else(|| key_of(mesh, i), |k| [k[0], k[1], k[2]])
+        self.0.get(b..b + 3).map_or_else(|| key_of(mesh, i, self.1), |k| [k[0], k[1], k[2]])
     }
 }
 
-/// The long edges to split, the folded keys, and which source vertices lie on
+/// The long edges to split, the vertex keys, and which source vertices lie on
 /// some chain (an appended apex copy is past the end and counts as on one).
 struct Plan<'a> {
     splits: &'a FxHashMap<(Key, Key), Vec<Apex>>,
@@ -192,7 +194,7 @@ fn split_across_dropped_slivers(
         if v3::dist(pa, pm) < h_eps || v3::dist(pc, pm) < h_eps {
             continue;
         }
-        let (ka, kc) = (key_of(mesh, a), key_of(mesh, c));
+        let (ka, kc) = (key_of(mesh, a, repair), key_of(mesh, c, repair));
         let (lo, hi, plo, phi) = if ka <= kc { (a, c, pa, pc) } else { (c, a, pc, pa) };
         let d = [phi[0] - plo[0], phi[1] - plo[1], phi[2] - plo[2]];
         let l2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
@@ -205,7 +207,7 @@ fn split_across_dropped_slivers(
             long_edges.push(LongEdge { edge, apexes: Vec::new() });
             long_edges.len() - 1
         });
-        let apex = Apex { key: key_of(mesh, m), t, source: (lo, hi, m), valid: false };
+        let apex = Apex { key: key_of(mesh, m, repair), t, source: (lo, hi, m), valid: false };
         let list = &mut long_edges[slot].apexes;
         if !list.iter().any(|x| x.key == apex.key) {
             list.push(apex);
@@ -220,7 +222,7 @@ fn split_across_dropped_slivers(
 
     // Only vertices on some chain can take part in a split; mark them once so
     // the rest of the mesh costs one key per vertex, not six per triangle.
-    let keys = Keys::new(mesh);
+    let keys = Keys::new(mesh, repair);
     let chain_keys: FxHashSet<Key> = long_edges.iter().flat_map(LongEdge::chain).collect();
     let on_chain: Vec<bool> =
         (0..mesh.positions.len() as u32 / 3).map(|i| chain_keys.contains(&keys.of(mesh, i))).collect();
@@ -386,7 +388,7 @@ fn apex_vertex(mesh: &mut Mesh, apex: &Apex, lo: u32, hi: u32) -> u32 {
     let len = (mix[0] * mix[0] + mix[1] * mix[1] + mix[2] * mix[2]).sqrt();
     let normal = if len > 1e-12 { mix.map(|c| c / len) } else { nl };
     let index = (mesh.positions.len() / 3) as u32;
-    // The source apex's own bits, not its folded key: the copy must be the
+    // The source apex's own bits, not its key: the copy must be the
     // same f32 point to bit-keyed consumers.
     let source = apex.source.2 as usize * 3;
     mesh.positions.extend_from_within(source..source + 3);

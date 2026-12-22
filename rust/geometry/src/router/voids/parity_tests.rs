@@ -183,3 +183,43 @@ fn c2_5_finish_shared_ray_keeps_both_legacy_directions() {
     assert_eq!(vector.map(f64::to_bits), legacy.map(f64::to_bits));
     assert_eq!(vector.map(f64::to_bits), PARITY_RAY_DIR.map(f64::to_bits));
 }
+
+/// A box from the origin to `corner`, which `f32` holds exactly.
+fn box_at_origin(corner: V3) -> Mesh {
+    let mut mesh = Mesh::new();
+    for v in crate::kernel::arrangement::box_mesh([0.0; 3], corner).iter().flatten() {
+        mesh.indices.push((mesh.positions.len() / 3) as u32);
+        mesh.positions.extend(v.map(|c| c as f32));
+    }
+    mesh
+}
+
+/// Every direction with components up to 2, from every point in and around a
+/// cube that is not on it. Many of these rays meet a face diagonal, an edge or a
+/// corner, and both triangles there used to count the crossing.
+#[test]
+fn a_ray_through_an_edge_crosses_the_surface_once() {
+    let cube = box_at_origin([4.0; 3]);
+    let range = |lo: i32, hi: i32| {
+        (lo..=hi).flat_map(move |x| (lo..=hi).flat_map(move |y| (lo..=hi).map(move |z| [x, y, z])))
+    };
+    for p in range(-1, 5) {
+        let inside = p.iter().all(|c| (1..=3).contains(c));
+        if !inside && p.iter().all(|c| (0..=4).contains(c)) {
+            continue; // on the surface
+        }
+        for dir in range(-2, 2).filter(|&d| d != [0; 3]) {
+            let odd = parity_along(&cube, p.map(f64::from).into(), dir.map(f64::from).into());
+            assert_eq!(odd, inside, "from {p:?} along {dir:?}");
+        }
+    }
+}
+
+/// The same with the direction production uses.
+#[test]
+fn a_point_whose_ray_meets_a_face_diagonal_is_inside_the_opening() {
+    let mesh = box_at_origin([987.0, 255.0, 2517.0].map(|c| c / 1024.0));
+    let point = [649.0, 17.0, 2007.0].map(|c| c / 1024.0).into();
+    assert!(point_inside_mesh(&mesh, point));
+    assert_eq!(point_inside_mesh_agreed(&mesh, point), Some(true));
+}

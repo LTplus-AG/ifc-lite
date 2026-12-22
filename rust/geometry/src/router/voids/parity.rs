@@ -6,6 +6,7 @@
 
 use super::mesh_point;
 use super::NORMALIZE_EPSILON;
+use crate::kernel::arrangement::line_passes_tri;
 use crate::math::aabb::Aabb3f32;
 use crate::math::v3::{self, V3};
 use crate::{Mesh, Point3, Vector3};
@@ -50,6 +51,19 @@ pub(crate) fn ray_triangle_param(
         return None;
     }
     Some(v3::dot(e2, qvec) * inv_det)
+}
+
+/// Whether the forward ray crosses `t`, for counting crossings. The slack of
+/// [`ray_triangle_param`] accepts a shared edge from both sides, which counts
+/// one crossing twice, so within the slack of an edge the exact side decides.
+/// [`PARITY_RAY_DIR`] is a decimal fraction, so real coordinates can get there.
+pub(crate) fn ray_crosses_triangle(origin: V3, dir: V3, t: &[V3; 3], det_eps: f64) -> bool {
+    const EDGE_SLACK: f64 = 1e-9;
+    let hit = |slack| {
+        ray_triangle_param(origin, dir, t[0], t[1], t[2], det_eps, slack).is_some_and(|d| d > 1e-9)
+    };
+    hit(EDGE_SLACK)
+        && (hit(-EDGE_SLACK) || line_passes_tri(origin, v3::add(origin, dir), t))
 }
 
 /// Whether the infinite line through `point` along `axis` crosses any
@@ -179,28 +193,15 @@ fn parity_along(mesh: &Mesh, point: Point3<f64>, dir: Vector3<f64>) -> bool {
         ) else {
             continue;
         };
-        if let Some(t) = ray_triangle_param(
-            point.into(),
-            dir.into(),
-            a.into(),
-            b.into(),
-            c.into(),
-            1e-9,
-            1e-9,
-        ) {
-            if t > 1e-9 {
-                crossings += 1;
-            }
-        }
+        let tri = [a.into(), b.into(), c.into()];
+        crossings += usize::from(ray_crosses_triangle(point.into(), dir.into(), &tri, 1e-9));
     }
     crossings % 2 == 1
 }
 
 /// Forward-ray crossing parity: `true` when `point` lies inside the closed
 /// `mesh`. Casts a ray in a fixed off-axis direction and counts triangle
-/// crossings ahead of the origin — an odd count means inside. The skewed
-/// direction keeps the ray from grazing axis-aligned shared edges/vertices
-/// (the common case for box cutters), so the parity stays reliable.
+/// crossings ahead of the origin — an odd count means inside.
 pub(in crate::router::voids) fn point_inside_mesh(mesh: &Mesh, point: Point3<f64>) -> bool {
     parity_along(mesh, point, PARITY_DIR_A)
 }

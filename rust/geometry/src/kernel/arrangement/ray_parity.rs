@@ -11,8 +11,7 @@ use super::Tri;
 
 /// EXACT segment–triangle intersection via `orient3d` (no epsilon): the segment
 /// `q1→q2` crosses triangle `t` iff its endpoints straddle `t`'s plane AND the
-/// line passes the same side of all three edges. A grazing hit (`orient3d == 0`)
-/// is rejected — the fixed generic ray direction makes those vanishingly rare.
+/// line passes the same side of all three edges ([`edge_side`] breaks a tie).
 pub(super) fn exact_seg_hits_tri(q1: [f64; 3], q2: [f64; 3], t: &Tri) -> bool {
     #[cfg(test)]
     SEG_TESTS.with(|c| c.set(c.get() + 1));
@@ -21,10 +20,43 @@ pub(super) fn exact_seg_hits_tri(q1: [f64; 3], q2: [f64; 3], t: &Tri) -> bool {
     if s1 == Sign::Zero || s2 == Sign::Zero || s1 == s2 {
         return false;
     }
-    let ea = orient3d_explicit(q1, q2, t[0], t[1]);
-    let eb = orient3d_explicit(q1, q2, t[1], t[2]);
-    let ec = orient3d_explicit(q1, q2, t[2], t[0]);
+    line_passes_tri(q1, q2, t)
+}
+
+/// Whether the line `q1→q2` passes the same side of all three edges of `t`. Of
+/// the two triangles at an edge it meets exactly, it passes one.
+pub(crate) fn line_passes_tri(q1: [f64; 3], q2: [f64; 3], t: &Tri) -> bool {
+    let ea = edge_side(q1, q2, t[0], t[1]);
+    let eb = edge_side(q1, q2, t[1], t[2]);
+    let ec = edge_side(q1, q2, t[2], t[0]);
     ea != Sign::Zero && ea == eb && eb == ec
+}
+
+/// The side of the edge `a→b` on which the segment `q1→q2` passes. When it passes
+/// exactly through the edge's line, the answer is the one for a far end moved by
+/// `(e, e², e³)` with a tiny `e > 0`. Every triangle sees the same moved segment,
+/// so the two triangles at an edge count one crossing and not none.
+#[inline]
+fn edge_side(q1: [f64; 3], q2: [f64; 3], a: [f64; 3], b: [f64; 3]) -> Sign {
+    match orient3d_explicit(q1, q2, a, b) {
+        Sign::Zero => tie_side(q1, a, b),
+        side => side,
+    }
+}
+
+/// The sign of the first of `e`, `e²`, `e³` that moves the segment off the line
+/// `a→b`. `Zero` only when `a == b` or `q1` lies on that line, and then `q1` is
+/// on the triangle's plane: no crossing.
+#[cold]
+fn tie_side(q1: [f64; 3], a: [f64; 3], b: [f64; 3]) -> Sign {
+    [(1, 2), (2, 0), (0, 1)]
+        .into_iter()
+        .map(|(i, j)| {
+            let [a, b, q1] = [a, b, q1].map(|p| [p[i], p[j]]);
+            Sign::from_f64(geometry_predicates::orient2d(b, a, q1))
+        })
+        .find(|&s| s != Sign::Zero)
+        .unwrap_or(Sign::Zero)
 }
 
 #[cfg(test)]
@@ -53,9 +85,10 @@ pub(super) fn operand_extent(tris: &[Tri]) -> f64 {
 /// near-equal and no pairwise ratio near a simple architectural slope (1:1
 /// roofs, axis planes). The previous direction had x≈y and dz/dx≈1 — nearly
 /// PARALLEL to 45° roof slopes/ridge edges, so a roof-clipped wall's ray grazed
-/// the roof and edge-crossings (rejected, not counted) miscounted parity → the
+/// the roof and miscounted parity (edge crossings were dropped then) → the
 /// sub-ridge gable triangle was wrongly judged inside the cutter and removed
-/// (the "missing wall" over-clip). Shared by [`point_inside`] and the
+/// (the "missing wall" over-clip). It is a decimal fraction, so whole-millimetre
+/// input can still meet an edge exactly; `edge_side` settles those. Shared by [`point_inside`] and the
 /// per-component AABB ray prefilter so they can never disagree.
 pub(super) fn ray_dir() -> [f64; 3] {
     [0.301_511_3, 0.557_328_1, 0.773_890_1]

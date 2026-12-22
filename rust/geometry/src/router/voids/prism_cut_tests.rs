@@ -1517,3 +1517,16 @@ fn face_coords_of_a_degenerate_strip_stay_finite() {
     pf.profiles[0].insert(2, [1.0, 0.0]);
     assert_eq!(face_coords(&pf, Face::Strip { k: 0, i: 1 }, [1.0, 0.0, 0.5]), [0.0, 0.5]);
 }
+
+/// The probe's fixed ray leaves the host through a face diagonal. Both triangles
+/// there used to count the crossing, so the probe read as outside.
+#[test]
+fn a_probe_whose_ray_meets_a_face_diagonal_is_inside_the_host() {
+    let corner = [987.0, 255.0, 2517.0].map(|c| c / 1024.0);
+    let tris: Vec<PTri> = crate::kernel::arrangement::box_mesh([0.0; 3], corner)
+        .into_iter()
+        .map(|p| PTri { p, n: [[0.0; 3]; 3] })
+        .collect();
+    let aabbs: Vec<_> = tris.iter().map(PTri::aabb).collect();
+    assert!(extension::point_inside(&tris, &aabbs, [649.0, 17.0, 2007.0].map(|c| c / 1024.0)));
+}

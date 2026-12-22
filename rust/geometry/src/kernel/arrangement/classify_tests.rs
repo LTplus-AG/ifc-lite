@@ -5,8 +5,11 @@
 //! Tests for the parity classifier, split out of `classify.rs` so that file
 //! stays inside its module-size budget (`*_tests.rs` is ratchet-exempt).
 
-use super::{operand_extent, point_inside, ray_dir, sound_far};
-use crate::kernel::arrangement::box_mesh;
+use super::{exact_seg_hits_tri, operand_extent, point_inside, ray_dir, sound_far};
+use crate::kernel::arrangement::{box_mesh, Tri};
+use crate::kernel::mesh_bridge::mesh_to_tris;
+use crate::mesh_check::{Degenerate, EdgeLedger, VertexKey};
+use crate::{ClippingProcessor, GroupCut, Mesh};
 
 /// The endpoint must end up strictly outside the box for EVERY sign pattern of
 /// the direction.
@@ -283,4 +286,119 @@ fn a_superset_aabb_matches_the_exact_box_and_a_shrunk_one_does_not() {
     // `p` is outside the solid, so the exact box (which extends far0 to truly
     // clear the mesh) must report it correctly as outside.
     assert!(!exact_verdict, "exact-box verdict for an exterior p should be `outside`");
+}
+
+// A parity segment that runs exactly through an edge must cross the surface
+// once there, not zero times and not twice.
+
+/// The fixed ray from the origin leaves this box through a face diagonal.
+#[test]
+fn a_point_whose_ray_meets_a_face_diagonal_is_inside() {
+    let (lo, hi) = ([-1.0; 3], [1.507_556_5, 2.786_640_5, 4.5]);
+    let tris = box_mesh(lo, hi);
+    assert!(point_inside([0.0; 3], &tris, operand_extent(&tris), (lo, hi)));
+}
+
+type P = [i64; 3];
+
+/// Six times the signed volume of the tetrahedron `a b c d`.
+fn det(a: P, b: P, c: P, d: P) -> i64 {
+    let [u, v, w] = [a, b, c].map(|p| [p[0] - d[0], p[1] - d[1], p[2] - d[2]]);
+    u[0] * (v[1] * w[2] - v[2] * w[1])
+        + u[1] * (v[2] * w[0] - v[0] * w[2])
+        + u[2] * (v[0] * w[1] - v[1] * w[0])
+}
+
+/// `None` for a point on the surface.
+fn inside_tetrahedron(p: P, [a, b, c, d]: [P; 4]) -> Option<bool> {
+    let turn = det(a, b, c, d).signum();
+    let sides = [det(p, b, c, d), det(a, p, c, d), det(a, b, p, d), det(a, b, c, p)]
+        .map(|s| s.signum() * turn);
+    if sides.contains(&-1) {
+        Some(false)
+    } else if sides.contains(&0) {
+        None
+    } else {
+        Some(true)
+    }
+}
+
+fn cube(range: std::ops::RangeInclusive<i64>) -> Vec<P> {
+    let r = || range.clone();
+    r().flat_map(|x| r().flat_map(move |y| r().map(move |z| [x, y, z]))).collect()
+}
+
+/// Every tetrahedron on the corners and the centre of a cube, every point of the
+/// 5 x 5 x 5 grid in it, every direction with components up to 2. About a third
+/// of these segments run through an edge or a corner. The truth is the signs of
+/// four integer determinants and casts no ray.
+#[test]
+fn parity_is_exact_on_every_segment_of_a_small_integer_grid() {
+    let mut corners: Vec<P> = cube(0..=1).iter().map(|p| p.map(|c| 4 * c - 2)).collect();
+    corners.push([0; 3]);
+    let (points, directions) = (cube(-2..=2), cube(-2..=2));
+    let (mut asked, mut wrong) = (0u32, 0u32);
+    for a in 0..9 {
+        for b in a + 1..9 {
+            for c in b + 1..9 {
+                for d in c + 1..9 {
+                    let t = [a, b, c, d].map(|i| corners[i]);
+                    if det(t[0], t[1], t[2], t[3]) == 0 {
+                        continue;
+                    }
+                    let faces: [Tri; 4] = [[0, 1, 2], [1, 0, 3], [2, 3, 0], [3, 2, 1]]
+                        .map(|f| f.map(|i| t[i].map(|x| x as f64)));
+                    for &p in &points {
+                        let Some(want) = inside_tetrahedron(p, t) else { continue };
+                        for dir in directions.iter().filter(|&&d| d != [0; 3]) {
+                            let far = [0, 1, 2].map(|k| (p[k] + 10 * dir[k]) as f64);
+                            let p = p.map(|x| x as f64);
+                            let hits = faces.iter().filter(|f| exact_seg_hits_tri(p, far, f)).count();
+                            asked += 1;
+                            wrong += u32::from((hits % 2 == 1) != want);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(asked > 500_000, "the grid shrank to {asked} segments");
+    assert_eq!(wrong, 0, "of {asked} segments");
+}
+
+/// Whole millimetres. The ray from a triangle of the niche's back meets a
+/// diagonal of the wall, and the back lost a triangle.
+#[test]
+fn a_niche_in_whole_millimetres_leaves_a_closed_wall() {
+    let solid = |lo: [i32; 3], hi: [i32; 3]| {
+        let mut m = Mesh::new();
+        let metres = |p: [i32; 3]| p.map(|c| f64::from((f64::from(c) / 1000.0) as f32));
+        for v in box_mesh(metres(lo), metres(hi)).iter().flatten() {
+            m.indices.push((m.positions.len() / 3) as u32);
+            m.positions.extend(v.map(|c| c as f32));
+            m.normals.extend([0.0, 0.0, 1.0]);
+        }
+        m
+    };
+    let wall = solid([47_490, 0, 0], [50_760, 300, 3_640]);
+    let niche = solid([48_617, -100, 1_034], [49_025, 167, 1_435]);
+    let GroupCut::Cut(cut) = ClippingProcessor::new().subtract_mesh(&wall, &niche) else {
+        panic!("the niche was not cut");
+    };
+    let ledger = EdgeLedger::build(&cut, VertexKey::BitsZeroFolded, Degenerate::Reject);
+    assert!(ledger.directed_closed(), "open mesh of {} triangles", cut.triangle_count());
+    let tris = mesh_to_tris(&cut);
+    let [ox, oy, oz] = tris[0][0];
+    let volume: f64 = tris
+        .iter()
+        .map(|t| {
+            let [a, b, c] = t.map(|v| [v[0] - ox, v[1] - oy, v[2] - oz]);
+            (a[0] * (b[1] * c[2] - b[2] * c[1])
+                + a[1] * (b[2] * c[0] - b[0] * c[2])
+                + a[2] * (b[0] * c[1] - b[1] * c[0]))
+                / 6.0
+        })
+        .sum();
+    let want = 3.27 * 0.3 * 3.64 - 0.408 * 0.167 * 0.401;
+    assert!((volume - want).abs() < 1e-4, "volume {volume}, expected {want}");
 }

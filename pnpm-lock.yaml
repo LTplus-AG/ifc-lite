@@ -2980,6 +2980,9 @@ importers:
       '@ifc-lite/tiles3d':
         specifier: workspace:^
         version: link:../tiles3d
+      '@mapbox/vector-tile':
+        specifier: ^3.0.0
+        version: 3.0.0
       earcut:
         specifier: ^3.2.4
         version: 3.2.4
@@ -2992,6 +2995,9 @@ importers:
       hyparquet:
         specifier: 1.35.2
         version: 1.35.2
+      pbf:
+        specifier: ^5.2.1
+        version: 5.2.1
     devDependencies:
       '@mergifyio/vitest':
         specifier: ^2026.11.8

@@ -26,10 +26,12 @@
     "@ifc-lite/geodata-ch": "workspace:^",
     "@ifc-lite/solar": "workspace:^",
     "@ifc-lite/tiles3d": "workspace:^",
+    "@mapbox/vector-tile": "^3.0.0",
     "earcut": "^3.2.4",
     "fzstd": "0.1.1",
     "geotiff": "^3.0.5",
-    "hyparquet": "1.35.2"
+    "hyparquet": "1.35.2",
+    "pbf": "^5.2.1"
   },
   "devDependencies": {
     "@mergifyio/vitest": "^2026.11.8",

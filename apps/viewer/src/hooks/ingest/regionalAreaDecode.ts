@@ -11,6 +11,8 @@ export async function decodeRegionalArea(request: RegionalAreaRequest): Promise<
   const { provider, layer, bounds } = request;
   const catalog = await import('@ifc-lite/site-context');
   switch (provider) {
+    case 'england-cog':
+      return catalog.loadEnglandContext({ bounds });
     case 'ign-france':
       return catalog.fetchFranceContext({ bounds, layers: [layer] });
     case 'berlin-lod2': {

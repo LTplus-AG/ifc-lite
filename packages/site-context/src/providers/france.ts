@@ -3,22 +3,32 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { yieldToTimer } from '@ifc-lite/data/yield';
-import { resolveCrs } from '@ifc-lite/geo';
 import { BudgetedFetcher } from '@ifc-lite/tiles3d';
 import type { ContextBounds, ContextDatasetDescriptor } from '../catalog/types.js';
 import { buildTerrainMeshes, sampleTerrain, type TerrainGrid } from '../terrain-mesh.js';
+import { jsonObject, spend } from '../snapshot-validation-data.js';
 import type { ContextSnapshot, ContextSnapshotLayer, ContextSnapshotSource } from '../snapshot-types.js';
-import { buildFranceBuilding, franceBuildingIdentity, FranceFootprintBudgetError, FRANCE_MAX_VERTICES, parseFranceBuildingPage } from './france-buildings.js';
-import { FRANCE_CONTEXT_DATASETS, FRANCE_FRAME, FRANCE_MAINLAND, FRANCE_WFS } from './france-catalog.js';
+import { buildFranceBuilding, franceBuildingIdentity, FranceFootprintBudgetError, FRANCE_MAX_VERTICES } from './france-buildings.js';
+import { creditLastUpdate, FRANCE_CONTEXT_DATASETS, FRANCE_FRAME, FRANCE_WFS } from './france-catalog.js';
+import { FranceResponseCache } from './france-cache.js';
+import { resolveFranceBounds } from './france-bounds.js';
+import { parseFranceWfsPage } from './france-wfs.js';
 import { decodeFranceTerrain, franceTerrainWindow } from './france-terrain.js';
 
 const PAGE_SIZE = 500;
-const PAGE_LIMIT = 12;
+const PAGE_LIMIT = 24;
+const TILE_PAGE_LIMIT = 4;
+const TILE_SIZE = 750;
+const CONCURRENCY = 3;
+// Leave room in v2's 2,000,000-unit JSON validation budget for the sources and terrain layer.
+const BUILDING_METADATA_BUDGET = 1_900_000;
+const DENSE_PAGE_SIZE = 1500;
+const BUILDING_FIELDS = 'cleabs,usage_1,hauteur,altitude_minimale_sol,altitude_minimale_toit,altitude_maximale_toit,methode_d_acquisition_altimetrique,precision_altimetrique,date_modification,geometrie';
 const MAX_BYTES = 16 * 1024 * 1024;
 const TIMEOUT = 30_000;
-const CACHE_TTL = 5 * 60_000;
-const CACHE_BYTES = 16 * 1024 * 1024;
-const CACHE_ENTRIES = 16;
+/** With several windows, so that a hanging one leaves the others their time. */
+const WINDOW_TIMEOUT = 7_000;
+const cache = new FranceResponseCache(16, 16 * 1024 * 1024);
 type FranceLayer = 'buildings' | 'terrain';
 
 export interface FranceContextOptions {
@@ -29,43 +39,6 @@ export interface FranceContextOptions {
   /** Optional injected transport for replay or measurement. Bypasses the shared live cache. */
   fetch?: typeof globalThis.fetch;
   cache?: 'session' | 'bypass';
-}
-
-interface CacheEntry {
-  pages: Uint8Array[];
-  bytes: number;
-  readOn: number;
-  stop?: 'page' | 'vertex';
-}
-const cache = new Map<string, CacheEntry>();
-let cachedBytes = 0;
-
-function forget(key: string, entry: CacheEntry) {
-  cache.delete(key);
-  cachedBytes -= entry.bytes;
-}
-
-function readCache(key: string): CacheEntry | undefined {
-  const entry = cache.get(key);
-  if (!entry) return undefined;
-  forget(key, entry);
-  if (Date.now() - entry.readOn >= CACHE_TTL) return undefined;
-  cache.set(key, entry);
-  cachedBytes += entry.bytes;
-  return entry;
-}
-
-function writeCache(key: string, pages: Uint8Array[], readOn: number, stop?: CacheEntry['stop']) {
-  const bytes = pages.reduce((total, page) => total + page.byteLength, 0);
-  if (bytes > CACHE_BYTES) return;
-  const old = cache.get(key);
-  if (old) forget(key, old);
-  for (const [oldKey, entry] of cache) {
-    if (cachedBytes + bytes <= CACHE_BYTES && cache.size < CACHE_ENTRIES) break;
-    forget(oldKey, entry);
-  }
-  cache.set(key, { pages, bytes, readOn, stop });
-  cachedBytes += bytes;
 }
 
 function makeLayer(kind: FranceLayer, bounds: ContextBounds, descriptor: ContextDatasetDescriptor): ContextSnapshotLayer {
@@ -85,18 +58,6 @@ function completeIfCovered(layer: ContextSnapshotLayer, received: ContextBounds)
   layer.coverage.receivedExtent = received;
 }
 
-/** The licence asks for the date of the last update. Each building carries its own; credit the newest one loaded. */
-function creditLastUpdate(layer: ContextSnapshotLayer) {
-  let newest = '';
-  for (const { provenance: { dateModification: date } } of layer.features) {
-    if (typeof date === 'string' && /^\d{4}-\d{2}-\d{2}/.test(date) && Number.isFinite(Date.parse(date)) && date > newest) newest = date;
-  }
-  if (!newest) return;
-  // The layer starts with the shared catalogue credit, so replace it instead of writing to it.
-  layer.attribution = layer.attribution.map(credit => ({ ...credit, restrictions: [...credit.restrictions],
-    text: `${credit.text} (updated ${newest.slice(0, 10)})` }));
-}
-
 function source(descriptor: ContextDatasetDescriptor, url: string): ContextSnapshotSource {
   return { id: `ign:${descriptor.datasetId}`, providerId: descriptor.providerId, datasetId: descriptor.datasetId,
     release: null, frame: descriptor.frame, rights: descriptor.rights,
@@ -105,24 +66,11 @@ function source(descriptor: ContextDatasetDescriptor, url: string): ContextSnaps
     provenance: { url, adapterRevision: descriptor.adapterRevision, sourceRevision: descriptor.sourceRevision } };
 }
 
-async function checkBounds(bounds: ContextBounds) {
-  if (!Array.isArray(bounds) || bounds.length !== 4 || !bounds.every(Number.isFinite)) throw new RangeError('Expected four finite Lambert-93 bounds');
-  const [w, s, e, n] = bounds;
-  if (e - w < 4 || e - w > 2000 || n - s < 4 || n - s > 2000) throw new RangeError('France context requires a 4–2000 m extent per axis');
-  const crs = await resolveCrs({ epsg: 2154 });
-  const [west, south, east, north] = FRANCE_MAINLAND;
-  for (const p of [[w, s], [w, n], [e, s], [e, n]] as const) {
-    const ll = crs?.toWgs84(p);
-    if (!ll || ll[0] < west || ll[0] > east || ll[1] < south || ll[1] > north) {
-      throw new RangeError('France context requires mainland IGN69 applicability (EPSG:5720)');
-    }
-  }
-}
-
-function pageUrl(bounds: ContextBounds, index: number): string {
+function pageUrl(bounds: ContextBounds, index: number, dense: boolean): string {
   const params = new URLSearchParams({ SERVICE: 'WFS', VERSION: '2.0.0', REQUEST: 'GetFeature',
     TYPENAMES: 'BDTOPO_V3:batiment', OUTPUTFORMAT: 'application/json', SRSNAME: 'EPSG:2154',
-    BBOX: `${bounds.join(',')},EPSG:2154`, COUNT: String(PAGE_SIZE), SORTBY: 'cleabs' });
+    BBOX: `${bounds.join(',')},EPSG:2154`, COUNT: String(dense ? DENSE_PAGE_SIZE : PAGE_SIZE), SORTBY: 'cleabs' });
+  if (dense) params.set('PROPERTYNAME', BUILDING_FIELDS);
   if (index) params.set('STARTINDEX', String(index));
   return `${FRANCE_WFS}?${params}`;
 }
@@ -132,102 +80,151 @@ function describeError(err: unknown) {
   return err instanceof Error ? err.message.slice(0, 300) : 'Unknown provider error';
 }
 
-function buildingWindows(bounds: ContextBounds): ContextBounds[] {
-  const [west, south, east, north] = bounds;
-  const countX = east - west > 800 ? 3 : 1;
-  const countY = north - south > 800 ? 3 : 1;
-  const dx = (east - west) / countX;
-  const dy = (north - south) / countY;
-  const windows: { bounds: ContextBounds; distance: number }[] = [];
-  for (let row = 0; row < countY; row++) {
-    for (let col = 0; col < countX; col++) {
-      windows.push({
-        bounds: [west + col * dx, south + row * dy,
-          col === countX - 1 ? east : west + (col + 1) * dx,
-          row === countY - 1 ? north : south + (row + 1) * dy],
-        distance: Math.hypot((col - (countX - 1) / 2) * dx, (row - (countY - 1) / 2) * dy),
-      });
-    }
+function axisCuts(min: number, max: number): number[] {
+  const cuts = [min];
+  if (max - min > 800) {
+    for (let cut = (Math.floor(min / TILE_SIZE) + 1) * TILE_SIZE; cut < max; cut += TILE_SIZE) cuts.push(cut);
   }
-  return windows.sort((a, b) => a.distance - b.distance).map(window => window.bounds);
+  return [...cuts, max];
 }
 
-class FrancePageBudgetError extends Error {}
+function buildingWindows([west, south, east, north]: ContextBounds): ContextBounds[] {
+  const xs = axisCuts(west, east);
+  const ys = axisCuts(south, north);
+  const x = (west + east) / 2;
+  const y = (south + north) / 2;
+  const windows: { bounds: ContextBounds; centre: boolean; distance: number }[] = [];
+  for (let row = 1; row < ys.length; row++) {
+    for (let col = 1; col < xs.length; col++) {
+      const bounds: ContextBounds = [xs[col - 1], ys[row - 1], xs[col], ys[row]];
+      windows.push({ bounds, centre: x >= bounds[0] && x < bounds[2] && y >= bounds[1] && y < bounds[3],
+        distance: Math.hypot((bounds[0] + bounds[2]) / 2 - x, (bounds[1] + bounds[3]) / 2 - y) });
+    }
+  }
+  return windows.sort((a, b) => Number(b.centre) - Number(a.centre) || a.distance - b.distance).map(window => window.bounds);
+}
 
-async function readBuildings(bounds: ContextBounds, layer: ContextSnapshotLayer, src: ContextSnapshotSource,
-  terrain: TerrainGrid | undefined, client: BudgetedFetcher, allowCache: boolean, signal: AbortSignal, caller?: AbortSignal) {
-  const key = `ign-france-v1/2:${pageUrl(bounds, 0)}:ground=${Boolean(terrain)}`;
-  const hit = allowCache ? readCache(key) : undefined;
+async function readBuildingWindow(bounds: ContextBounds, dense: boolean, client: BudgetedFetcher, allowCache: boolean,
+  signal: AbortSignal, caller?: AbortSignal) {
+  const key = `ign-france-v1/3:${pageUrl(bounds, 0, dense)}`;
+  const hit = allowCache ? cache.read(key) : undefined;
+  const observation = { bounds, matched: null as number | null, rows: 0, complete: false, cacheHit: Boolean(hit) };
   const pages: Uint8Array[] = [];
-  const ids = new Set<string>();
   const stamps: string[] = [];
-  const windows = buildingWindows(bounds);
-  const observations = windows.map(window => ({ bounds: window, matched: null as number | null, rows: 0, complete: false }));
-  let raw = 0, missing = 0, invalid = 0, duplicates = 0, overlap = 0, usedVertices = 0;
-  let admissionStop: CacheEntry['stop'];
+  const features = new Map<string, ReturnType<typeof franceBuildingIdentity>>();
+  let invalid = 0;
+  let duplicates = 0;
+  let failure: string | null = null;
+  const pageLimit = dense ? TILE_PAGE_LIMIT : PAGE_LIMIT;
   try {
-    for (const window of observations) {
-      const windowIds = new Set<string>();
-      let matched: number | null = null;
-      while (!window.complete) {
-        signal.throwIfAborted();
-        if (pages.length >= PAGE_LIMIT) throw new FrancePageBudgetError('The BD TOPO page limit was reached before the area query finished.');
-        if (hit?.stop === 'vertex' && pages.length === hit.pages.length) {
-          throw new FranceFootprintBudgetError('BD TOPO footprint budget exceeded');
-        }
-        const bytes = hit?.pages[pages.length] ?? await client.get(pageUrl(window.bounds, window.rows));
-        const page = parseFranceBuildingPage(bytes, PAGE_SIZE);
-        if (matched !== null && page.matched !== matched) throw new Error('BD TOPO changed its match count during paging');
-        matched = page.matched;
-        window.matched = matched;
-        window.rows += page.features.length;
-        if (matched !== null && window.rows > matched) throw new Error('BD TOPO returned more rows than its match count');
-        if (matched !== null && window.rows < matched && !page.features.length) throw new Error('BD TOPO stopped before its declared match count');
-        if (page.timestamp) stamps.push(page.timestamp);
-        pages.push(bytes);
-        raw += page.features.length;
-        for (const item of page.features) {
-          try {
-            const input = franceBuildingIdentity(item);
-            if (windowIds.has(input.id)) { duplicates++; continue; }
-            windowIds.add(input.id);
-            // WFS bbox selection keeps entire footprints that cross adjacent window edges.
-            if (ids.has(input.id)) { overlap++; continue; }
-            ids.add(input.id);
-            const result = buildFranceBuilding(input, src.id, FRANCE_MAX_VERTICES - usedVertices, terrain);
-            usedVertices += result.vertices;
-            if (!result.feature.mesh) missing++;
-            layer.features.push(result.feature);
-          } catch (err) {
-            if (err instanceof FranceFootprintBudgetError) throw err;
-            invalid++;
-          }
-        }
-        window.complete = window.rows === matched || (matched === null && !page.features.length);
-        // Let the worker receive cancellation between cached pages as well as live fetches.
-        if (!window.complete || window !== observations[observations.length - 1]) {
-          await yieldToTimer();
+    for (let i = 0; i < pageLimit; i++) {
+      signal.throwIfAborted();
+      const payload = hit?.pages[i] ?? await client.get(pageUrl(bounds, observation.rows, dense));
+      const page = parseFranceWfsPage(payload, dense ? DENSE_PAGE_SIZE : PAGE_SIZE);
+      if (observation.matched !== null && page.matched !== observation.matched) throw new Error('BD TOPO changed its match count while paging a window');
+      const rows = observation.rows + page.features.length;
+      if (page.matched !== null && (rows > page.matched || rows < page.matched && !page.features.length)) {
+        throw new Error('BD TOPO returned an inconsistent window row count');
+      }
+      observation.matched = page.matched;
+      observation.rows = rows;
+      if (page.timestamp) stamps.push(page.timestamp);
+      pages.push(payload);
+      for (const item of page.features) {
+        try {
+          const feature = franceBuildingIdentity(item);
+          if (features.has(feature.id)) duplicates++;
+          else features.set(feature.id, feature);
+        } catch {
+          invalid++;
         }
       }
+      observation.complete = rows === page.matched || (page.matched === null && !page.features.length);
+      if (observation.complete) break;
+      await yieldToTimer();
     }
   } catch (err) {
     caller?.throwIfAborted();
-    admissionStop = err instanceof FrancePageBudgetError ? 'page'
-      : err instanceof FranceFootprintBudgetError ? 'vertex' : undefined;
-    gap(layer, admissionStop ? 'ign-buildings-budget' : 'ign-buildings-incomplete', describeError(err));
+    failure = describeError(err);
   }
-  const reachedEnd = observations.every(window => window.complete);
+  const capped = !observation.complete && !failure;
+  if (allowCache && !hit && !failure && !duplicates && !invalid) cache.write(key, pages, Date.now());
+  return { observation, features, stamps, invalid, duplicates, capped, failure, readOn: hit?.readOn ?? Date.now() };
+}
+
+async function readBuildings(windows: ContextBounds[], bounds: ContextBounds, layer: ContextSnapshotLayer,
+  src: ContextSnapshotSource, terrain: Promise<TerrainGrid | undefined>, client: BudgetedFetcher, allowCache: boolean,
+  signal: AbortSignal, caller?: AbortSignal) {
+  const ids = new Set<string>();
+  const stamps: string[] = [];
+  const observations = [];
+  const failures = new Set<string>();
+  let raw = 0, missing = 0, invalid = 0, duplicates = 0, overlap = 0, usedVertices = 0, cachedWindows = 0, capped = 0;
+  let lastRead = 0;
+  let admissionLimit: 'vertices' | 'metadata' | null = null;
+  const metadataBudget = { remaining: BUILDING_METADATA_BUDGET };
+  // Hanging terrain may hold up the other windows once, no longer than one window may take.
+  let late: ReturnType<typeof setTimeout> | undefined;
+  const ground = windows.length === 1 ? [terrain]
+    : [terrain, new Promise<undefined>(done => { late = setTimeout(() => done(undefined), WINDOW_TIMEOUT); })];
+  for (let i = 0; i < windows.length && !admissionLimit; i += CONCURRENCY) {
+    // Read a small batch concurrently but admit it in geographic priority order.
+    const batch = await Promise.all(windows.slice(i, i + CONCURRENCY).map(window =>
+      readBuildingWindow(window, windows.length > 1, client, allowCache, signal, caller)));
+    const grid = await Promise.race(ground);
+    for (const item of batch) {
+      caller?.throwIfAborted();
+      observations.push(item.observation);
+      stamps.push(...item.stamps);
+      lastRead = Math.max(lastRead, item.readOn);
+      raw += item.observation.rows;
+      invalid += item.invalid;
+      duplicates += item.duplicates;
+      capped += Number(item.capped);
+      cachedWindows += Number(item.observation.cacheHit);
+      if (item.failure) failures.add(item.failure);
+      if (admissionLimit) continue;
+      for (const input of item.features.values()) {
+        if (ids.has(input.id)) { overlap++; continue; }
+        ids.add(input.id);
+        try {
+          const result = buildFranceBuilding(input, src.id, FRANCE_MAX_VERTICES - usedVertices, grid);
+          spend(metadataBudget, 1);
+          jsonObject(result.feature.attributes, 'IGN building attributes', metadataBudget);
+          jsonObject(result.feature.provenance, 'IGN building provenance', metadataBudget);
+          usedVertices += result.vertices;
+          if (!result.feature.mesh) missing++;
+          layer.features.push(result.feature);
+        } catch (err) {
+          if (err instanceof FranceFootprintBudgetError) { admissionLimit = 'vertices'; break; }
+          if (metadataBudget.remaining < 0) { admissionLimit = 'metadata'; break; }
+          invalid++;
+        }
+      }
+      // Yield between windows so cached or already-fetched neighbours can be cancelled.
+      await yieldToTimer();
+    }
+    if (signal.aborted) break;
+  }
+  clearTimeout(late);
+  const reachedEnd = observations.length === windows.length && observations.every(window => window.complete);
+  if (admissionLimit || capped || (!reachedEnd && client.exhausted())) {
+    gap(layer, 'ign-buildings-budget', 'BD TOPO reached its request, window page, byte, footprint or metadata budget.');
+  }
+  for (const failure of failures) gap(layer, 'ign-buildings-incomplete', failure);
+  if (!reachedEnd && !layer.coverage.reasons.length) gap(layer, 'ign-buildings-incomplete', 'BD TOPO did not finish the area query.');
   if (reachedEnd && raw === 0) gap(layer, 'ign-buildings-empty', 'BD TOPO returned no buildings; local source coverage is unconfirmed.');
   if (duplicates) gap(layer, 'ign-buildings-duplicate', 'Duplicate CLEABS within a query window were deduplicated; the live query may have changed.', duplicates);
   if (invalid) gap(layer, 'ign-buildings-invalid', 'Some BD TOPO footprints could not be meshed.', invalid);
   if (missing) gap(layer, 'ign-buildings-missing-height', 'Some BD TOPO footprints lack a usable height or base and have no volume.', missing);
-  // Cache one verified group, including a prefix stopped by our deterministic admission bounds.
-  // Errors and timeouts can heal at any time, and must never enter this cache.
-  if (allowCache && !hit && (reachedEnd || admissionStop) && !duplicates && !invalid) writeCache(key, pages, Date.now(), admissionStop);
+  src.provenance.geometry = 'Flat footprint extrusion using declared height to the highest gutter.';
+  src.provenance.featureBaseCodes = { default: 'Source altitude_minimale_sol when no feature base override is present',
+    RGE_ALTI: 'Ground sampled at the first exterior vertex', unavailable: 'Null; feature origin Z is a placeholder.' };
   src.provenance.responseTimestamps = stamps;
-  src.provenance.retrievedOn = new Date(hit?.readOn ?? Date.now()).toISOString();
-  layer.provenance = { matched: windows.length === 1 ? observations[0].matched : null, received: raw,
-    cacheHit: Boolean(hit), usedFootprintVertices: usedVertices, overlapRows: overlap, windows: observations };
+  src.provenance.retrievedOn = lastRead ? new Date(lastRead).toISOString() : null;
+  layer.provenance = { matched: windows.length === 1 ? observations[0]?.matched ?? null : null, received: raw,
+    cacheHit: observations.length > 0 && cachedWindows === observations.length, cachedWindows, requestedWindows: windows.length,
+    usedFootprintVertices: usedVertices, admissionLimit, overlapRows: overlap, windows: observations };
   completeIfCovered(layer, bounds);
 }
 
@@ -235,7 +232,7 @@ async function readTerrain(bounds: ContextBounds, layer: ContextSnapshotLayer, s
   client: BudgetedFetcher, allowCache: boolean, signal: AbortSignal, caller?: AbortSignal): Promise<TerrainGrid | undefined> {
   const window = franceTerrainWindow(bounds);
   const key = `ign-france-v1:${window.url}`;
-  const hit = allowCache ? readCache(key) : undefined;
+  const hit = allowCache ? cache.read(key) : undefined;
   try {
     signal.throwIfAborted();
     const bytes = hit?.pages[0] ?? await client.get(window.url);
@@ -250,7 +247,7 @@ async function readTerrain(bounds: ContextBounds, layer: ContextSnapshotLayer, s
         name: 'RGE ALTI bare earth', ifcType: 'IfcGeographicElement', origin: chunk.origin,
         mesh: chunk.mesh, attributes: {}, provenance: { cells: chunk.cells } });
     }
-    if (allowCache && !hit && meshes.chunks.length) writeCache(key, [bytes], Date.now());
+    if (allowCache && !hit && meshes.chunks.length) cache.write(key, [bytes], Date.now());
     src.provenance.retrievedOn = new Date(hit?.readOn ?? Date.now()).toISOString();
     layer.provenance = { cacheHit: Boolean(hit), samplingMetres: window.resolution,
       width: window.width, height: window.height, rasterExtent: window.extent };
@@ -267,15 +264,15 @@ async function readTerrain(bounds: ContextBounds, layer: ContextSnapshotLayer, s
 export async function fetchFranceContext(options: FranceContextOptions): Promise<ContextSnapshot> {
   options.signal?.throwIfAborted();
   const bounds: ContextBounds = Array.isArray(options.bounds) ? [...options.bounds] : options.bounds;
-  await checkBounds(bounds);
+  await resolveFranceBounds(bounds);
   options.signal?.throwIfAborted();
   const requested = new Set(options.layers ?? ['terrain', 'buildings']);
   if (!requested.size || [...requested].some(kind => kind !== 'buildings' && kind !== 'terrain')) throw new RangeError('Expected terrain and/or buildings');
   const signal = AbortSignal.any([AbortSignal.timeout(TIMEOUT), ...(options.signal ? [options.signal] : [])]);
   const allowCache = !options.fetch && options.cache !== 'bypass';
   const fetchPage = options.fetch ?? globalThis.fetch;
-  const makeClient = (maxBytes: number, maxRequests: number) => new BudgetedFetcher({ maxBytes, maxRequests,
-    timeoutMs: TIMEOUT, signal, fetch: async (url, init) => {
+  const makeClient = (maxBytes: number, maxRequests: number, timeoutMs = TIMEOUT) => new BudgetedFetcher({ maxBytes, maxRequests,
+    timeoutMs, signal, fetch: async (url, init) => {
       const response = await fetchPage(url, { ...init, redirect: 'error', credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store' });
       if (response.ok) {
         const expected = url.startsWith(FRANCE_WFS) ? 'application/json' : 'image/x-bil';
@@ -288,30 +285,31 @@ export async function fetchFranceContext(options: FranceContextOptions): Promise
     } });
   const window = franceTerrainWindow(bounds);
   const terrainClient = makeClient(window.width * window.height * 4, 1);
-  const buildingClient = makeClient(MAX_BYTES - 256 * 256 * 4, PAGE_LIMIT);
+  const windows = buildingWindows(bounds);
+  const buildingClient = makeClient(MAX_BYTES - 256 * 256 * 4, PAGE_LIMIT, windows.length > 1 ? WINDOW_TIMEOUT : TIMEOUT);
   const [buildings, terrain] = FRANCE_CONTEXT_DATASETS;
   const sources: ContextSnapshotSource[] = [];
   const layers: ContextSnapshotLayer[] = [];
-  let grid: TerrainGrid | undefined;
-  // Reserve the single terrain request before paging dense building blocks.
+  let pendingTerrain: Promise<TerrainGrid | undefined> = Promise.resolve(undefined);
   if (requested.has('terrain')) {
     const src = source(terrain, window.url);
     const layer = makeLayer('terrain', bounds, terrain);
-    grid = await readTerrain(bounds, layer, src, terrainClient, allowCache, signal, options.signal);
+    pendingTerrain = readTerrain(bounds, layer, src, terrainClient, allowCache, signal, options.signal);
     layers.push(layer);
     sources.push(src);
   }
   if (requested.has('buildings')) {
-    const src = source(buildings, pageUrl(buildingWindows(bounds)[0], 0));
+    const src = source(buildings, pageUrl(windows[0], 0, windows.length > 1));
     const layer = makeLayer('buildings', bounds, buildings);
-    await readBuildings(bounds, layer, src, grid, buildingClient, allowCache, signal, options.signal);
-    creditLastUpdate(layer);
+    await Promise.all([pendingTerrain, readBuildings(windows, bounds, layer, src, pendingTerrain, buildingClient, allowCache, signal, options.signal)]);
+    layer.attribution = creditLastUpdate(layer.attribution, layer.features.map(feature => feature.provenance.dateModification));
     layers.push(layer);
     sources.push(src);
   }
   options.signal?.throwIfAborted();
   const x = (bounds[0] + bounds[2]) / 2;
   const y = (bounds[1] + bounds[3]) / 2;
+  const grid = await pendingTerrain;
   const h = grid ? sampleTerrain(grid, x, y) : NaN;
   for (const layer of layers) {
     const { stats } = layer.kind === 'terrain' ? terrainClient : buildingClient;

@@ -185,8 +185,9 @@ before serde allocation and calls that same primitive. `HeightGrid` contains
 and raw `metadata`. Metadata is retained verbatim; the caller supplies its source,
 CRS, vertical datum and operation provenance. There is no vertical conversion.
 
-A fixed cell diagonal generates only triangles whose three source samples are
-valid. No-data samples are never interpolated, inserted in the output or bridged
+Every cell is split along the same diagonal, except where one end of it has no
+data: the other diagonal then draws the three samples that are left. Only triangles
+whose three source samples are valid are generated. No-data samples are never interpolated, inserted in the output or bridged
 by filling. Missing samples produce an explicit diagnostic and `complete=false`.
 All-missing grids produce an explicit empty mesh. Coordinate positions determine
 positive-Z winding for either raster row/column sign, but the whole grid must turn

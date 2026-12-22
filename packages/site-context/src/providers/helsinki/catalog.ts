@@ -28,5 +28,5 @@ export const HELSINKI_TERRAIN: ContextDatasetDescriptor = {
 };
 
 export const HELSINKI_CONTEXT_CATALOG: ContextCatalog = {
-  schemaVersion: 1, revision: 'helsinki-services-1', datasets: [HELSINKI_TERRAIN],
+  schemaVersion: 1, revision: 'helsinki-services-2', datasets: [HELSINKI_TERRAIN],
 };

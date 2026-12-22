@@ -80,7 +80,7 @@ export function regionalContextRequest(value: unknown): RegionalContextRequest {
       throw new Error('Invalid regional area descriptor');
     }
     const kind: Partial<Record<RegionalAreaProvider, 'buildings' | 'terrain'>> = {
-      'berlin-lod2': 'buildings', 'berlin-dgm1': 'terrain', helsinki: 'terrain',
+      'berlin-lod2': 'buildings', 'berlin-dgm1': 'terrain', helsinki: 'terrain', 'england-cog': 'terrain',
     };
     if (kind[areaProvider] && kind[areaProvider] !== layer) throw new Error('Context provider does not supply this layer');
     return { provider: areaProvider, layer, bounds: [bounds[0], bounds[1], bounds[2], bounds[3]] };

@@ -62,3 +62,28 @@ Rathausbrücke crossing, the public DGM subset contains 30.75 m NHN channel
 samples and approximately 32.6–33.5 m NHN adjacent surfaces. At the
 Mühlendamm downstream gauge area the separate subset returned
 31.21–32.26 m NHN. The mesh depicts the DGM surface through both windows.
+
+## Municipal streetscape inputs
+
+`readBerlinStreetscape` uses the [Detailnetz WFS](https://www.geoportal.de/info/cf374cd3-d0b8-3e6a-92c3-75e18dd595a1)
+for road centre lines and bridge traces, [ALKIS WFS](https://www.distributions.informationgrid.eu/trefferanzeige?docuuid=66e083ae-2564-3b82-9f77-0c770703f109&inspire=inspire_true&type=service)
+for water polygons, and [Baumbestand Berlin](https://daten.berlin.de/datensaetze?tags=GRIS)
+for official street tree points. The sources use [Datenlizenz Deutschland – Zero – Version 2.0](https://www.govdata.de/dl-de/zero-2-0).
+The result keeps source feature IDs and a stable segment ordinal for split
+bridge traces. Coordinates are CRS84 longitude/latitude. Bridge geometry is
+a horizontal line trace. It supplies no deck surface or elevation.
+
+The reader accepts a WGS84 rectangle up to 500 m per side, four
+selectable layer kinds, a 4 MiB response budget, at most 1,000 WFS features
+per layer, 80,000 positions and a 15-second request deadline. It requests only
+the selected kinds and preserves the coverage of successful layers when
+another layer fails. An authoritative zero-result response can omit the CRS.
+No persistent cache is created for these mutable WFS responses.
+
+Chromium 152 fetched all four municipal WFS calls cross-origin with credentials
+omitted. The Rathausbrücke–Mühlendamm capture returned
+35 road lines, four water polygons, three named bridge traces and 152 street
+tree points. Preußenpark returned 35 road lines and 306 trees, with authoritative
+empty water and bridge layers. Adlershof returned 11 road lines, three water
+polygons, 77 trees and an authoritative empty bridge layer. Repeated runs
+returned identical features.

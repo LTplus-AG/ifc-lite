@@ -211,34 +211,42 @@ describe('mainland IGN context', () => {
     }
   });
 
-  it('starts at the project, deduplicates across windows and replays a normal page-cap stop', async () => {
+  it('prioritizes the project, reuses spatial windows after a pan, and preserves a normal page cap', async () => {
     const dense: ContextBounds = [652210, 6861010, 654210, 6863010];
+    const shifted: ContextBounds = [652215, 6861015, 654215, 6863015];
     const raw = JSON.parse(buildings.toString());
     const requested: URLSearchParams[] = [];
+    const tileCounts = new Map<string, number>();
     const transport = vi.fn<typeof fetch>(async input => {
       const params = new URL(String(input)).searchParams;
       requested.push(params);
-      const index = requested.length;
-      const id = index <= 2 ? 'BATIMENTTEST1' : `BATIMENTTEST${index}`;
+      const tile = params.get('BBOX')!;
+      if (!tileCounts.has(tile)) tileCounts.set(tile, tileCounts.size + 1);
+      const tileIndex = tileCounts.get(tile)!;
+      const start = Number(params.get('STARTINDEX'));
+      const id = start === 0 ? 'BATIMENTTESTSHARED' : `BATIMENTTEST${tileIndex}ROW${start}`;
       const feature = { ...raw.features[0], properties: { ...raw.features[0].properties, cleabs: id } };
-      return wfs(JSON.stringify({ ...raw, numberMatched: index === 1 ? 1 : 50, numberReturned: 1, features: [feature] }));
+      return wfs(JSON.stringify({ ...raw, numberMatched: tileIndex === 1 ? 50 : 1, numberReturned: 1, features: [feature] }));
     });
     vi.stubGlobal('fetch', transport);
     try {
       const first = (await fetchFranceContext({ bounds: dense, layers: ['buildings'] })).layers[0];
       const [west, south, east, north] = requested[0].get('BBOX')!.split(',').slice(0, 4).map(Number);
-      expect((west + east) / 2).toBeCloseTo(653210, 8);
-      expect((south + north) / 2).toBeCloseTo(6862010, 8);
-      expect(requested[1].get('BBOX')).not.toBe(requested[0].get('BBOX'));
-      expect(first.provenance?.overlapRows).toBe(1);
-      expect(first.features).toHaveLength(11);
+      expect(west <= 653210 && east > 653210 && south <= 6862010 && north > 6862010).toBe(true);
+      expect(requested[0].get('COUNT')).toBe('1500');
+      expect(requested[0].get('PROPERTYNAME')).toContain('geometrie');
+      expect(first.provenance?.overlapRows).toBeGreaterThan(0);
+      expect(first.features).toHaveLength(4);
       expect(first.issues.map(issue => issue.code)).toEqual(['ign-buildings-budget']);
-      expect(transport).toHaveBeenCalledTimes(12);
+      const cold = transport.mock.calls.length;
       const second = (await fetchFranceContext({ bounds: dense, layers: ['buildings'] })).layers[0];
-      expect(transport).toHaveBeenCalledTimes(12);
+      expect(transport).toHaveBeenCalledTimes(cold);
       expect(second.provenance?.cacheHit).toBe(true);
       expect(second.coverage).toEqual(first.coverage);
       expect(second.features.map(f => f.id)).toEqual(first.features.map(f => f.id));
+      const moved = (await fetchFranceContext({ bounds: shifted, layers: ['buildings'] })).layers[0];
+      expect(moved.provenance?.cachedWindows).toBeGreaterThan(0);
+      expect(transport.mock.calls.length - cold).toBeLessThan(cold);
     } finally {
       vi.unstubAllGlobals();
     }
@@ -261,6 +269,52 @@ describe('mainland IGN context', () => {
       expect(transport).toHaveBeenCalledTimes(2);
     } finally {
       vi.unstubAllGlobals();
+    }
+  });
+
+  it('reads the buildings of every window while the terrain request hangs', async () => {
+    const deadline = new AbortController();
+    vi.spyOn(AbortSignal, 'timeout').mockReturnValue(deadline.signal);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      let done = false;
+      const run = fetchFranceContext({ bounds: [652210, 6861010, 654210, 6863010], fetch: async (input, init) => {
+        if (new URL(String(input)).pathname === '/wfs/ows') {
+          return wfs(JSON.stringify({ ...JSON.parse(buildings.toString()), numberMatched: 0, numberReturned: 0, features: [] }));
+        }
+        return new Promise((_resolve, reject) => init?.signal?.addEventListener('abort', () => reject(new Error('stopped'))));
+      } }).finally(() => { done = true; });
+      for (let i = 0; i < 100; i++) {
+        vi.advanceTimersByTime(100);
+        await new Promise(resolve => setImmediate(resolve));
+      }
+      expect(done, 'the terrain still hangs').toBe(false);
+      deadline.abort(new DOMException('Time is up', 'TimeoutError'));
+      while (!done) {
+        vi.advanceTimersByTime(100);
+        await new Promise(resolve => setImmediate(resolve));
+      }
+      const layer = (await run).layers.find(entry => entry.kind === 'buildings');
+      expect(layer?.provenance?.requestedWindows).toBeGreaterThan(4);
+      expect(layer?.provenance?.windows).toHaveLength(Number(layer?.provenance?.requestedWindows));
+    } finally {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    }
+  });
+
+  it('waits longer than seven seconds for the only building request', async () => {
+    vi.useFakeTimers();
+    try {
+      const { layers: [layer] } = await fetchFranceContext({ bounds, layers: ['buildings'], fetch: async (_url, init) => {
+        vi.advanceTimersByTime(10_000);
+        vi.useRealTimers();
+        init?.signal?.throwIfAborted();
+        return wfs();
+      } });
+      expect(layer.features).toHaveLength(200);
+    } finally {
+      vi.useRealTimers();
     }
   });
 

@@ -2,15 +2,16 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { readStreetscapePlan } from '@/hooks/ingest/streetscapeContextClient';
 import { findReferenceSpatialModel } from '@/hooks/ingest/federationAlign';
 import { watchLoadSupersession } from '@/hooks/modelLoadCanceller';
 import type { FederationAddModelOptions } from '@/hooks/modelLoadOptions';
-import { worldwideAnchorDeclaration, watchWorldwideContextPlacement } from './worldwide-context-lifetime';
+import { isKeptLayer, worldwideAnchorDeclaration, watchWorldwideContextPlacement } from './worldwide-context-lifetime';
 import { captureSiteContextAnchorInputs } from './site-context-anchor';
 import { useViewerStore } from '@/store';
 import type { SiteContextRadius } from '@/store/slices/siteContextSlice';
 import type { FootprintMassingMode } from '@/hooks/ingest/regionalContextClient';
-import { buildWorldwideLayerFile, type WorldwideContextPlanResult, type WorldwideLayer } from './worldwide-context-plan';
+import { boundsAroundWgs84, buildWorldwideLayerFile, type WorldwideContextPlanResult, type WorldwideLayer } from './worldwide-context-plan';
 
 export async function loadWorldwideContext(
   modelId: string,
@@ -20,10 +21,11 @@ export async function loadWorldwideContext(
   massing: FootprintMassingMode,
   addModel: (file: File, options: FederationAddModelOptions) => Promise<string | null>,
   removeModel: (modelId: string) => void,
+  includePlan = false,
 ): Promise<void> {
   const start = captureSiteContextAnchorInputs(modelId);
   const declaration = worldwideAnchorDeclaration(modelId);
-  if (start.placement !== plan.placementKey || !start.geometry || !declaration || !layers.length) return;
+  if (start.placement !== plan.placementKey || !start.geometry || !declaration || (!layers.length && !includePlan)) return;
   const store = useViewerStore.getState;
   const referenceId = findReferenceSpatialModel()?.modelId ?? modelId;
   const run = new AbortController();
@@ -48,28 +50,70 @@ export async function loadWorldwideContext(
   });
   watchWorldwideContextPlacement();
   try {
-    for (const layer of layers) {
+    categories: for (const layer of layers) {
       if (!isCurrent()) break;
-      let failure = '';
-      try {
-        const file = buildWorldwideLayerFile(layer, plan.crs, massing, plan.projectedCenter);
-        const added = await addModel(file, {
-          siteContextArrival: { run, anchorModelId: modelId, isCurrent, wholeCategory: true, worldwideAnchor: { modelId, declaration } },
-          onError: message => { failure = message; },
-          retryOperation: null,
-        });
-        if (!isCurrent()) {
-          if (added && store().siteContextCategories[layer.kind]?.modelId !== added) removeModel(added);
-          break;
+      store().setSiteContextProgress(run, {
+        stage: layer.kind === 'terrain' ? 'terrain-grid' : 'buildings',
+        message: layer.kind === 'terrain' ? 'Loading terrain…' : 'Loading buildings…',
+      });
+      const failures: string[] = [];
+      // A measured layer that covers this area stays: a source that is down now is no reason to draw it less exactly.
+      const keepsLayer = () => isKeptLayer(store().siteContextModels.get(store().siteContextCategories[layer.kind]?.modelId ?? '')?.worldwideAnchor,
+        modelId, declaration, radius);
+      if (layer.approximatePreview && keepsLayer()) failures.push('The detailed source is unavailable. The detailed layer already loaded stays.');
+      else for (const choice of layer.fallback ? [layer, layer.fallback] : [layer]) {
+        let failure = '';
+        try {
+          const file = buildWorldwideLayerFile(choice, plan.crs, massing, plan.projectedCenter);
+          const added = await addModel(file, {
+            siteContextArrival: {
+              run, anchorModelId: modelId, isCurrent, wholeCategory: true,
+              worldwideAnchor: { modelId, declaration, radius, approximate: choice.approximatePreview === true, ...(failures.length ? { standsIn: true } : {}) },
+            },
+            onError: message => { failure = message; },
+            retryOperation: null,
+          });
+          if (!isCurrent()) {
+            if (added && store().siteContextCategories[layer.kind]?.modelId !== added) removeModel(added);
+            break categories;
+          }
+          if (added && store().siteContextCategories[layer.kind]?.modelId === added) {
+            if (failures.length) {
+              const issues = [{ code: 'site-context-fallback', severity: 'warning' as const, message: failures.join(' ') },
+                ...store().siteContextCategories[layer.kind]?.issues ?? []];
+              store().setSiteContextCategory(run, layer.kind, { issues });
+              // A cancelled load restores the category from here.
+              store().updateSiteContextModel(added, { issues });
+            }
+            continue categories;
+          }
+          failure ||= 'The source could not be loaded at this location.';
+        } catch (error) {
+          failure = error instanceof Error ? error.message : String(error);
         }
-        if (added && store().siteContextCategories[layer.kind]?.modelId === added) continue;
-        failure ||= 'The source could not be loaded at this location.';
-      } catch (error) {
-        failure = error instanceof Error ? error.message : String(error);
+        failures.push(failure);
+        if (!isCurrent()) break categories;
+        if (keepsLayer()) break;
       }
       if (isCurrent()) store().setSiteContextCategory(run, layer.kind, {
-        status: 'error', issues: [{ code: 'site-context-load-failed', severity: 'error', message: failure }],
+        status: 'error', issues: [{ code: 'site-context-load-failed', severity: 'error', message: failures.join(' ') },
+          // The layer that stays in the scene keeps its known gaps.
+          ...store().siteContextModels.get(store().siteContextCategories[layer.kind]?.modelId ?? '')?.issues ?? []],
       });
+    }
+    if (includePlan && isCurrent()) {
+      store().setSiteContextProgress(run, { stage: 'vegetation', message: 'Loading the site plan…' });
+      try {
+        const streetPlan = await readStreetscapePlan({
+          // Drawn around the exact site. This box stays in the browser; the services get the coarse ones.
+          bounds: boundsAroundWgs84(plan.lon, plan.lat, radius),
+          sources: plan.streetscape.queries, fallback: plan.streetscapeFallback,
+        }, AbortSignal.any([run.signal, AbortSignal.timeout(45_000)]));
+        if (!isCurrent()) return;
+        store().setStreetscapePlan(run, { ...streetPlan, modelId, declaration, radius });
+      } catch (error) {
+        if (isCurrent()) store().failStreetscapePlan(run, { modelId, declaration, message: error instanceof Error ? error.message : String(error) });
+      }
     }
   } finally {
     unsubscribe();

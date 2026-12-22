@@ -11,11 +11,14 @@
 
 import type { ContextCatalog, ContextDatasetDescriptor } from '../catalog/types.js';
 import { BERLIN_DGM1_DATASET, BERLIN_LOD2_DATASET } from './berlin/catalog.js';
+import { DUTCH_BAG_FOOTPRINTS_DATASET } from './dutch-bag-footprints.js';
 import { DUTCH_TREES_DATASET } from './dutch-catalog.js';
-import { englandTerrainDataset } from './england-terrain-catalog.js';
+import { englandCogTerrainDataset } from './england-cog.js';
+import { VIENNA_TREES_DATASET } from './vienna/trees.js';
 import { VIENNA_BUILDINGS_DATASET, VIENNA_TERRAIN_DATASET } from './vienna/catalog.js';
 import { HELSINKI_CONTEXT_CATALOG } from './helsinki/catalog.js';
 import { FRANCE_CONTEXT_DATASETS } from './france-catalog.js';
+import { MAPTERHORN_CREDIT } from './mapterhorn.js';
 import { PLATEAU_CONTEXT_CATALOG } from './plateau.js';
 import { SWISS_CONTEXT_CATALOG } from './swiss-catalog.js';
 import { THREE_D_BAG_CONTEXT_CATALOG } from './three-d-bag.js';
@@ -44,7 +47,7 @@ const COPERNICUS_GLOBAL_DESCRIPTOR: ContextDatasetDescriptor = {
     termsUrl: 'https://spacedata.copernicus.eu/documents/20123/121286/CSCDA_ESA_Mission-specific+Annex.pdf',
     restrictions: ['DSM includes canopy and structures; EGM2008 heights unchanged; not survey truth.'],
     termsVerifiedOn: '2026-12-09',
-  }],
+  }, MAPTERHORN_CREDIT],
   policyId: 'copernicus-dem-licence',
   rights: { display: 'allow', analysis: 'allow', export: 'allow', offline: 'allow', cache: 'allow' },
   endpoint: { urls: ['https://copernicus-dem-30m.s3.amazonaws.com/'], hosts: ['copernicus-dem-30m.s3.amazonaws.com'], credentialScope: null },
@@ -91,10 +94,11 @@ export const WORLDWIDE_CONTEXT_CATALOG: ContextCatalog = {
     ...THREE_D_BAG_CONTEXT_CATALOG.datasets.map((d) => ({ ...d, priority: 15 })),
     ...FRANCE_CONTEXT_DATASETS,
     DUTCH_TREES_DATASET,
+    DUTCH_BAG_FOOTPRINTS_DATASET,
     BERLIN_LOD2_DATASET, BERLIN_DGM1_DATASET,
     ...HELSINKI_CONTEXT_CATALOG.datasets,
-    englandTerrainDataset,
-    VIENNA_BUILDINGS_DATASET, VIENNA_TERRAIN_DATASET,
+    VIENNA_BUILDINGS_DATASET, VIENNA_TERRAIN_DATASET, VIENNA_TREES_DATASET,
+    englandCogTerrainDataset,
     ...PLATEAU_CONTEXT_CATALOG.datasets,
     COPERNICUS_GLOBAL_DESCRIPTOR,
     FOOTPRINT_BASELINE_DESCRIPTOR,

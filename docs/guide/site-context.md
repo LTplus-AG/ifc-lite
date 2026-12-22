@@ -48,6 +48,7 @@ A detailed regional source is used where the model declares the same height syst
 | Netherlands | 3DBAG LoD2.2 | worldwide source | NAP (EPSG:5709) |
 | Mainland France | IGN BD TOPO | IGN RGE ALTI | IGN69 (EPSG:5720) |
 | Berlin, radius up to 300 m | LoD2 | DGM1 | DHHN2016 (EPSG:7837) |
+| England, radius up to 300 m | worldwide source | Environment Agency LiDAR | ODN (EPSG:5701) |
 | Helsinki, radius up to 300 m | worldwide source | elevation model 2021 | N2000 (EPSG:3900) |
 
 Everywhere else, and for every model that declares no height system, the panel offers
@@ -59,13 +60,20 @@ estimates missing heights, **Source heights** raises only buildings with a recor
 height, and **Flat 2D** draws outlines. Footprints that cannot be placed vertically
 are left out and reported.
 
+- Under each detailed source the panel names the one that is asked if it fails, before you
+  load. Where the site or a source is placed with a national datum grid, the panel credits
+  that grid beside the position.
 - **Source temporarily unavailable** means that the site could not be converted to the
   coordinate system of a detailed source, for example because its datum grid did not
   download. The worldwide source is offered in its place until **Try again** succeeds.
 - Building footprints are never drawn with an approximate datum shift. If the model's own
   coordinate system needs a datum grid and it does not download, the layer says so.
-- Coverage of most sources is only confirmed on load. A layer that fails says so; the
-  viewer does not switch it to another source by itself.
+- Coverage of most sources is only confirmed on load. Where a detailed source fails, the
+  viewer loads the next eligible one, usually the approximate worldwide source. The layer
+  then says so and describes the source it loaded; the cause is listed under **Issues**. A
+  layer without any usable source says so.
+- When you load the same site again at the same or a smaller radius and a detailed source
+  fails, its layer from the previous load stays, with its issues.
 - Each layer has its own show/hide box, its source credits under **Data** and its gaps
   under **Issues**. Read the issues before you interpret a gap or judge shadows.
 - Changing the model's georeference or closing the model removes the loaded surroundings.
@@ -76,6 +84,36 @@ the same cell for every source and radius, so they do not carry the building's e
 position. Where a detailed source does not serve a box that holds the whole radius, such
 as Berlin at 500 m, the panel offers the worldwide source instead. The [privacy page](privacy.md#what-flows-over-the-network) names the services. See
 [Berlin city context](berlin-context.md) for that provider's coverage and height checks.
+
+### Site plan
+
+Outside Switzerland, **Load site plan** also draws a 2D plan of streets, water,
+bridges, trees and vegetation around the site, with a cross at the project centre. In the
+Netherlands and Helsinki it also draws building outlines. It is on by default. The panel
+lists the services it will ask, with their licences, under the checkbox before you load.
+Untick it to ask none of them.
+
+| Site | Services |
+|---|---|
+| Netherlands | Kadaster BAG and BGT, via PDOK |
+| Mainland France | IGN BD TOPO, and in and right beside Paris the city's tree inventory |
+| Berlin | the city's roads, water, bridges and trees |
+| Helsinki | the city's street areas and building outlines |
+| Vienna | the city's tree inventory |
+| Everywhere | OpenFreeMap (OpenStreetMap data) for whatever the others leave out |
+
+A site within a few kilometres of the Dutch or French border may also ask the neighbour's
+service. **Radius** beside a service, before loading, or beside a loaded layer means that
+it covers less than the selected radius: OpenFreeMap and Berlin accept at most 500 m per
+side, Vienna about 1 km, and the others are asked for at most 430 m around the site.
+
+Each layer shows its count, its coverage details and its credit. A service that fails or
+does not answer in time costs only its own layers, and OpenFreeMap stands in where it
+can. A layer with too much detail is cut and marked as partial. A service whose position
+could not be worked out is named with **Try again**. The Dutch layers need the
+datum grid of their coordinate system. When it does not download they are left out and say
+why, because they would lie beside their true position. The plan carries no measured heights
+and casts no shadows.
 
 ### Surface runoff
 
@@ -315,13 +353,12 @@ default. The source remains RD New / NAP, and a compatible federation operation 
 required before placing it with another model. A single-building response does
 not certify neighborhood coverage.
 
-`fetchThreeDBagArea`, `fetchFranceContext`, `fetchBerlinLod2`, `fetchBerlinDgm1` and
-`loadHelsinkiTerrain` read a bounded area from the sources behind the viewer's
+`fetchThreeDBagArea`, `fetchFranceContext`, `fetchBerlinLod2`, `fetchBerlinDgm1`,
+`loadEnglandContext` and `loadHelsinkiTerrain` read a bounded area from the sources behind the viewer's
 [worldwide surroundings](#worldwide-surroundings). The
 [package README](https://github.com/LTplus-AG/ifc-lite/tree/main/packages/site-context#readme)
-has the frames and limits of the 3DBAG, Berlin and Helsinki readers. The catalogue also
-lists Vienna and England. The package has no reader for them yet, and the viewer does
-not load them.
+has the frames and limits of these readers. The catalogue also lists Vienna's buildings
+and terrain. The package has no reader for them yet, and the viewer does not load them.
 
 `prepareBasemapContext()` refuses before network access: the current publisher
 terms permit runtime service use but prohibit the persistent storage used by the

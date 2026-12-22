@@ -111,7 +111,7 @@ fn place_probe_parts(parts: Vec<Mesh>, mut probe: ProbePlacement) -> OpeningRepl
             // from the frame origin (#6478), would lose its fractional
             // translation when the world point is cast to f32; the void context
             // folds each cutter's origin into the host frame before cutting.
-            let framed = probe.frame.needs_local_frame(&mesh, &probe.placement);
+            let framed = probe.frame.needs_local_frame(&mut mesh, &probe.placement);
             probe.frame.transform_mesh_world_framed(&mut mesh, &probe.placement, framed);
             probe.placed.push(mesh);
         } else {

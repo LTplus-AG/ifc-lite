@@ -126,7 +126,7 @@ impl GeometryRouter {
 
     #[cfg(test)]
     pub(crate) fn needs_local_frame(&self, mesh: &Mesh, transform: &Matrix4<f64>) -> bool {
-        self.world_frame().needs_local_frame(mesh, transform)
+        self.world_frame().needs_local_frame(&mut mesh.clone(), transform)
     }
 
     #[cfg(test)]
@@ -189,19 +189,26 @@ impl WorldFrame {
     /// at 5,000 km), quantising host geometry and collapsing opening cutters
     /// into degenerate boxes (#6478). Shared by host and cutter placement so
     /// both are framed before any f32 cast.
-    pub(crate) fn needs_local_frame(&self, mesh: &Mesh, transform: &Matrix4<f64>) -> bool {
+    ///
+    /// Every mesh passes here right before it is placed, and placement publishes
+    /// the same box as `local_bounds` (#1474). It is stored here, so the vertices
+    /// are read once.
+    pub(crate) fn needs_local_frame(&self, mesh: &mut Mesh, transform: &Matrix4<f64>) -> bool {
         if self.mapped_origin_needs_local_frame(mesh, transform) {
             return true;
         }
-        if mesh.is_empty() {
+        let Some(extent) = position_extent(&mesh.positions) else {
             return false;
+        };
+        // With an origin, placement measures in f64 (#5792); a box that is
+        // already published (#5698) stays.
+        if mesh.origin == [0.0; 3] {
+            mesh.local_bounds = mesh.local_bounds.or(Some(extent));
         }
-        let (min, max) = mesh.bounds();
-        let centre = transform.transform_point(&Point3::new(
-            mesh.origin[0] + (min.x as f64 + max.x as f64) / 2.0,
-            mesh.origin[1] + (min.y as f64 + max.y as f64) / 2.0,
-            mesh.origin[2] + (min.z as f64 + max.z as f64) / 2.0,
-        ));
+        let mid = |axis: usize| {
+            mesh.origin[axis] + (extent[axis] as f64 + extent[axis + 3] as f64) / 2.0
+        };
+        let centre = transform.transform_point(&Point3::new(mid(0), mid(1), mid(2)));
         let rtc = self.pending_rtc_offset(mesh);
         [centre.x - rtc.0, centre.y - rtc.1, centre.z - rtc.2]
             .iter()
@@ -246,7 +253,8 @@ impl WorldFrame {
         // itself (issue #1474): `mesh.positions` is still untouched here — both
         // branches below only start mutating it in their own loops — so this is
         // exactly the object-space extent `transform` is about to bake into
-        // world space. A single extra min/max pass, no allocation.
+        // world space. One min/max pass, no allocation, and none at all when
+        // `needs_local_frame` has just stored the box.
         mesh.local_bounds = mesh.local_bounds.or_else(|| {
             if mesh.positions.is_empty() {
                 None
@@ -273,20 +281,7 @@ impl WorldFrame {
                     enclosing(max[2], false),
                 ])
             } else {
-                let mut min = [f32::INFINITY; 3];
-                let mut max = [f32::NEG_INFINITY; 3];
-                for chunk in mesh.positions.chunks_exact(3) {
-                    for k in 0..3 {
-                        let value = chunk[k];
-                        if value < min[k] {
-                            min[k] = value;
-                        }
-                        if value > max[k] {
-                            max[k] = value;
-                        }
-                    }
-                }
-                Some([min[0], min[1], min[2], max[0], max[1], max[2]])
+                position_extent(&mesh.positions)
             }
         });
         mesh.local_to_world = Some(crate::math::mat4::from_na(transform));
@@ -384,6 +379,28 @@ impl WorldFrame {
         transform_normals(mesh, transform);
     }
 
+}
+
+/// The box around `positions` as `[min; 3]` and `[max; 3]`, `None` without any.
+#[inline]
+fn position_extent(positions: &[f32]) -> Option<[f32; 6]> {
+    if positions.is_empty() {
+        return None;
+    }
+    let mut min = [f32::INFINITY; 3];
+    let mut max = [f32::NEG_INFINITY; 3];
+    for chunk in positions.chunks_exact(3) {
+        for k in 0..3 {
+            let value = chunk[k];
+            if value < min[k] {
+                min[k] = value;
+            }
+            if value > max[k] {
+                max[k] = value;
+            }
+        }
+    }
+    Some([min[0], min[1], min[2], max[0], max[1], max[2]])
 }
 
 #[inline]

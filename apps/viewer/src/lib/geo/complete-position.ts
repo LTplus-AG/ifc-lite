@@ -9,7 +9,7 @@
  * missing stores that 0 itself, where the user sees it, can undo it and collaborators receive it like any other field.
  */
 import { extractGeoreferencingOnDemand, type IfcDataStore, type MapConversion, type ProjectedCRS } from '@ifc-lite/parser';
-import { getIfcLengthUnitScale } from './effective-georef';
+import { getIfcLengthUnitScale, inferMapUnitScale } from './effective-georef';
 
 export type PositionField = 'eastings' | 'northings' | 'orthogonalHeight';
 const POSITION: readonly PositionField[] = ['eastings', 'northings', 'orthogonalHeight'];
@@ -63,7 +63,8 @@ const UNIT_NAMES: ReadonlyArray<readonly [number, string]> = [
  * georeference in property sets (`ePSet_MapConversion`), the rest of that georeference. The export writes the edit as
  * new IfcProjectedCRS and IfcMapConversion records, which readers prefer over the sets: a field left out there (the
  * CRS name, the rotation, the unit) would be lost on reopening. The sets' offsets are in the project unit unless they
- * name one, so that unit is stated.
+ * name one, so that unit is stated. A new conversion between different units also needs the Scale that bridges them:
+ * without it the viewer still sizes the model right, but by the IFC definition a millimetre model is 1000 times too large.
  */
 export function georefCompletion(
   dataStore: IfcDataStore | null | undefined,
@@ -73,11 +74,17 @@ export function georefCompletion(
   const position = positionCompletion(dataStore, pending, view)
     .map((done): GeorefCompletion => ({ entity: 'mapConversion', ...done }));
   const edited = Object.keys(pending?.mapConversion ?? {}).length + Object.keys(pending?.projectedCRS ?? {}).length > 0;
-  const file = edited && dataStore ? extractGeoreferencingOnDemand(dataStore) : null;
-  if (!dataStore || file?.source !== 'ePSetMapConversion' || file.mapConversion?.operation === 'rigidOperation') return position;
+  if (!edited || !dataStore) return position;
+  const file = extractGeoreferencingOnDemand(dataStore);
   const crs: Partial<ProjectedCRS> = pending?.projectedCRS ?? {};
-  if (!crs.name && !file.projectedCRS?.name) return position;
   const metres = getIfcLengthUnitScale(dataStore);
+  if (file?.source !== 'ePSetMapConversion' || file.mapConversion?.operation === 'rigidOperation' || (!crs.name && !file.projectedCRS?.name)) {
+    const editsRecord = file?.source === 'rigidOperation' || (file?.source === 'mapConversion' && !!file.mapConversion && !view?.isDeleted(file.mapConversion.id));
+    const creates = !editsRecord && (position.length > 0 || Object.keys(pending?.mapConversion ?? {}).length > 0);
+    const mapMetres = crs.mapUnit !== undefined ? inferMapUnitScale(crs.mapUnit) : file?.projectedCRS?.mapUnitScale;
+    const bridges = creates && pending?.mapConversion?.scale === undefined && mapMetres !== undefined && Math.abs(mapMetres - metres) > 1e-9;
+    return bridges ? [...position, { entity: 'mapConversion', field: 'scale', value: metres / mapMetres }] : position;
+  }
   const mapUnit = file.projectedCRS?.mapUnit ?? UNIT_NAMES.find(([scale]) => Math.abs(scale - metres) <= 1e-9 * scale)?.[1];
   const source = { ...file.projectedCRS, mapUnit };
   return [

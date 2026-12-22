@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: MPL-2.0
+diff --git a/rust/processing/src/pdf_vector/conversion_clip.rs b/rust/processing/src/pdf_vector/conversion_clip.rs
+--- a/rust/processing/src/pdf_vector/conversion_clip.rs
++++ b/rust/processing/src/pdf_vector/conversion_clip.rs
+@@ -35,3 +35,3 @@
+     if let Some(clip) = conversion_clip_pdf {
+-        writer.bytes(b"conversion-clip\0");
++        writer.bytes(b"conversion-clip-pdf\0");
+         writer.bytes(serde_json::to_vec(&clip)?);

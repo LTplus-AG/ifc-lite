@@ -321,3 +321,39 @@ fn the_side_of_a_close_hit_on_a_sliver_is_exact() {
     let origin = [5795.576276617356, -915.3601960951993, 29404.53573945984];
     assert_eq!(crossings(&[behind], origin, PARITY_RAY_DIR, 1e-9), 0);
 }
+
+/// The determinant of this sliver rounds to zero, and so does one coordinate of the
+/// hit: there is no quotient to compare. The exact side sees the crossing.
+#[test]
+fn a_sliver_with_a_determinant_of_zero_is_crossed_without_a_floor() {
+    let sliver = [
+        [-2.628280129402513, -0.6788895471191958, 1.3434414061960116],
+        [-3.082731002498334, -0.3375802266233769, 2.2950046012727707],
+        [-3.562652070597487, 0.022858147119195094, 3.2998991938039888],
+    ];
+    let dir = [0.3015113, 0.5573281, 0.7738901];
+    for det_eps in [1e-9, 0.0] {
+        assert_eq!(crossings(&[sliver], [-4.0, -2.0, 0.0], dir, det_eps), 1, "floor {det_eps}");
+    }
+}
+
+/// A triangle without area is not crossed: two equal corners, also on the ray itself,
+/// or three on one line, also through the ray's start.
+#[test]
+fn a_triangle_without_area_is_not_crossed() {
+    let origin = [0.25, 0.5, -1.0];
+    let far = v3::add(origin, PARITY_RAY_DIR);
+    let mut flat = vec![];
+    for a in [origin, far, [1.0, 2.0, 0.5]] {
+        for b in [origin, far, [1.0, 2.0, 0.5], [-3.0, 0.75, 4.0]] {
+            flat.extend([[a, a, b], [a, b, a], [b, a, a]]);
+        }
+    }
+    for a in [origin, [1.0, 2.0, 0.5], [0.5, 1.0, -0.25]] {
+        let step = [0.5, 0.25, 0.125];
+        flat.push([v3::sub(a, step), v3::add(a, step), v3::add(v3::add(a, step), step)]);
+    }
+    for t in &flat {
+        assert_eq!(crossings(&[*t], origin, PARITY_RAY_DIR, 1e-9), 0, "{t:?}");
+    }
+}

@@ -42,8 +42,11 @@ fn side_of_edges(q1: [f64; 3], q2: [f64; 3], t: &Tri) -> Sign {
 #[cold]
 pub(crate) fn exact_ray_hits_tri(q1: [f64; 3], q2: [f64; 3], t: &Tri) -> bool {
     let to = side_of_edges(q1, q2, t);
+    if to == Sign::Zero {
+        return false;
+    }
     let from = orient3d_explicit(t[0], t[1], t[2], q1);
-    to != Sign::Zero && from != Sign::Zero && from != to
+    from != Sign::Zero && from != to
 }
 
 /// The side of the edge `a→b` on which the segment `q1→q2` passes. When it passes

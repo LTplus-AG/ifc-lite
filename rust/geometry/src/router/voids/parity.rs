@@ -72,8 +72,10 @@ fn ray_triangle_hit(
 /// one crossing twice, so within the slack of an edge the exact side decides.
 /// [`PARITY_RAY_DIR`] is a decimal fraction, so real coordinates can get there.
 /// The slack is a share of the triangle, and rounding is a larger share of a thin
-/// one: it grows as the determinant shrinks. Below `det_eps` the quotients are
-/// noise and the exact test decides alone.
+/// one: it grows as the determinant shrinks. That covers the rounding while an edge
+/// length times the distance from `origin` to a corner stays below about 5e5 m²; beyond
+/// that the quick test may differ from the exact one. Below `det_eps`, and at zero,
+/// the quotients are noise and the exact test decides alone.
 ///
 /// The distance to the hit is a length, not a share, and has its own bound. Its numerator is
 /// `(c-a) . ((origin-a) x (b-a))`, and all its roundings together stay below 48 units of
@@ -87,7 +89,7 @@ pub(crate) fn ray_crosses_triangle(origin: V3, dir: V3, t: &[V3; 3], det_eps: f6
     let dir = v3::sub(far, origin);
     let (e1, e2) = (v3::sub(b, a), v3::sub(c, a));
     let det = v3::dot(e1, v3::cross(dir, e2)).abs();
-    if det >= det_eps {
+    if det >= det_eps.max(f64::MIN_POSITIVE) {
         let slack = SLACK.max(SLACK / det);
         match ray_triangle_hit(origin, dir, a, b, c, det_eps, slack) {
             None => return false,
@@ -100,7 +102,8 @@ pub(crate) fn ray_crosses_triangle(origin: V3, dir: V3, t: &[V3; 3], det_eps: f6
             Some(_) => {}
         }
     }
-    exact_ray_hits_tri(origin, far, t)
+    // Two equal corners span no area, so no line passes all three edges on one side.
+    a != b && b != c && c != a && exact_ray_hits_tri(origin, far, t)
 }
 
 /// Whether the infinite line through `point` along `axis` crosses any

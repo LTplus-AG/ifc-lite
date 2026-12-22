@@ -9,5 +9,6 @@ import { currentProjectUnitContext } from '@/lib/units/current-project-unit-cont
 /** Current unit context must not fall back to the source snapshot after refusal (#7353). */
 export function useCurrentProjectUnits(store: IfcDataStore | null, view: MutablePropertyView | undefined): CurrentProjectUnitResult {
   const revision = view?.getMutationRevision();
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- the mutation view is edited in place, so only its revision tells that a project unit changed
   return useMemo(() => currentProjectUnitContext(store, view), [store, view, revision]);
 }

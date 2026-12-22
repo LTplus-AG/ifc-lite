@@ -70,14 +70,6 @@ export function runUpdate({ root, searchDirs, allowlistPath, baseRef, all, allow
     );
   }
 
-  if (next.size === 0) {
-    fail(
-      `refusing to write an allowlist with 0 rows: ${files.length} files measured and none ` +
-        `over ${LIMIT} lines. That is either a genuinely clean tree — in which case delete ` +
-        `the allowlist deliberately — or a --root that scanned the wrong place.`,
-    );
-  }
-
   writeFileSync(allowlistPath, renderAllowlist(allowlistText, next));
 
   for (const row of lowered) console.log(`lowered:${row}`);

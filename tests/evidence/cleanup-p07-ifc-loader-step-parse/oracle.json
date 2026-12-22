@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "loadFile's STEP data-model parse, split out of useIfcLoader.ts (#13379), must settle the scan outcome so a dropped record still warns",
+  "key": "apps/viewer/src/hooks/ingest/stepDataModelParse.ts",
+  "mutation": "tests/evidence/cleanup-p07-ifc-loader-step-parse/skip-scan-settle.oracle.patch",
+  "test": "apps/viewer/src/hooks/useIfcLoader.emptyStep.test.tsx"
+}

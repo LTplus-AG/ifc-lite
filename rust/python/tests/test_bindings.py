@@ -397,7 +397,7 @@ def test_issue_5759_rebar_schedule_type_fallback_conflict_and_missing_geometry()
     assert empty_row["geometry_unavailable_reason"]
 
 
-def test_issue_5759_rebar_schedule_rejects_nonfinite_radius_before_json():
+def test_issue_5759_14048_rebar_schedule_refuses_radius_unrepresentable_in_metres():
     source = read(REBAR).decode()
     huge_unit = (
         "#3=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);\n"
@@ -409,8 +409,12 @@ def test_issue_5759_rebar_schedule_rejects_nonfinite_radius_before_json():
         "#6=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", huge_unit,
     )
     assert source_with_huge_unit != source
-    with pytest.raises(ValueError, match=r"rows\[125\]\.sweeps\[0\]\.radius_m is non-finite"):
-        ifclite_geom.rebar_schedule(source_with_huge_unit.encode())
+    # #14048: the analytic walk refuses the sweep before any radius reaches JSON,
+    # so the row is returned without sweeps and says why.
+    row = ifclite_geom.rebar_schedule(source_with_huge_unit.encode())["rows"][125]
+    assert row["sweeps"] == []
+    assert "disk radius is not representable in metres" in row["geometry_unavailable_reason"]
+    assert row["geometry_unavailable_reason"].startswith("product #125, solid #")
 
 
 def test_issue_5801_rebar_schedule_omits_overflowed_authored_measure():

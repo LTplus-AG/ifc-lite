@@ -1,5 +1,21 @@
 # @ifc-lite/mutations
 
+## 5.2.0
+
+### Minor Changes
+
+- [#14254](https://github.com/LTplus-AG/ifc-lite/pull/14254) [`52c36b6`](https://github.com/LTplus-AG/ifc-lite/commit/52c36b6ed3864244d463837f57652c86958041d2) Thanks [@louistrue](https://github.com/louistrue)! - IFCX type nodes of every class the IFC schema gives a type class, MEP included, are read as types (`IfcValveType`, `IfcPipeFittingType`), related to their occurrences by `IfcRelDefinesByType` and kept out of the spatial tree. The stored input values of a parametric object show as one `IfcxParam_Values` property set on the type and on each occurrence, with the IFC measure type where the file embeds the pinned definition; other `ifcxparam::` keys no longer show as properties. The set is read-only: `MutablePropertyView` refuses to change it, and `draftApplyOps` now rejects `set_property`/`set_attribute` on `IfcxParam_Values`. An IFCX export writes it as an ordinary `User IfcxParam_Values` set. `PropertyTable` rows can carry an IFC measure type. The `IfcxParam_Values` set is new, so existing callers that never wrote that name are not broken.
+
+- [#14405](https://github.com/LTplus-AG/ifc-lite/pull/14405) [`ccb7fdb`](https://github.com/LTplus-AG/ifc-lite/commit/ccb7fdb514d0de9e0110e45325feba1841fe4faf) Thanks [@louistrue](https://github.com/louistrue)! - `MutablePropertyView.subscribeOverlayChanges(listener)` calls the listener after every effective write to a view, including skip-history and remote writes that advance `getMutationRevision()` without any store notification, and returns the unsubscribe. It tells the listener nothing about the write: read what you need afterwards.
+
+- [#14468](https://github.com/LTplus-AG/ifc-lite/pull/14468) [`999d6ed`](https://github.com/LTplus-AG/ifc-lite/commit/999d6ed9a16497b2c085141693b2a91b35b99d0d) Thanks [@louistrue](https://github.com/louistrue)! - The new `getReferenceLookupSize()` on an edit view reports about how many values its lookups by reference read, so a caller can choose between many lookups and one index.
+
+### Patch Changes
+
+- [#14358](https://github.com/LTplus-AG/ifc-lite/pull/14358) [`9c7ec9b`](https://github.com/LTplus-AG/ifc-lite/commit/9c7ec9b01590e506c84a940ef5853bfecb8a6125) Thanks [@louistrue](https://github.com/louistrue)! - Share embedded definition validation between IFCX properties and evaluation. Keep derived parameter values read-only while allowing ordinary property sets of the same name.
+- Updated dependencies [[`52c36b6`](https://github.com/LTplus-AG/ifc-lite/commit/52c36b6ed3864244d463837f57652c86958041d2), [`93ef908`](https://github.com/LTplus-AG/ifc-lite/commit/93ef908ca5484e8f7788f1c33b6e84a0d4475498), [`82000b1`](https://github.com/LTplus-AG/ifc-lite/commit/82000b159d84657af4af53111fc3c773b01803bf), [`4091ebb`](https://github.com/LTplus-AG/ifc-lite/commit/4091ebb49cbb6709fb9a4d082747cff54d974c82)]:
+  - @ifc-lite/data@7.4.0
+
 ## 5.1.0
 
 ### Minor Changes

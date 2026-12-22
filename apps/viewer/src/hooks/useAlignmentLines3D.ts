@@ -115,6 +115,7 @@ function useActiveStores(): { id: string; store: IfcDataStore }[] {
       out.push({ id: '', store: ifcDataStore });
     }
     return out;
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- a settled load or RTC frame must hand the parse effect a new array, or a store it skipped as pending is never parsed
   }, [models, ifcDataStore, geometryResult, loading]);
 }
 

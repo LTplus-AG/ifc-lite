@@ -21,6 +21,7 @@ import { HudPopover, HudPopoverContent, HudPopoverTrigger, HudValueField } from 
 import { METRE_SYMBOL } from '../model-inspector/inspector-fields';
 import { formatStoreyElevation } from './StoreyPicker';
 import { Button } from '@/components/ui/button';
+import { PlainButton } from '@/components/ui/plain-button';
 
 type StoreyPlane = Extract<WorkplaneSpec, { kind: 'storey' }>;
 
@@ -77,8 +78,7 @@ export function PlanWorkplaneHeight() {
   return (
     <HudPopover>
       <HudPopoverTrigger asChild>
-        <button
-          type="button"
+        <PlainButton
           data-plan-height={plane.offset}
           title={t('modelWorkspace.height.title')}
           className={cn(
@@ -88,7 +88,7 @@ export function PlanWorkplaneHeight() {
         >
           <ArrowUpToLine aria-hidden className="h-3.5 w-3.5 shrink-0" />
           {t('modelWorkspace.height.value', { height: formatStoreyElevation(plane.offset) })}
-        </button>
+        </PlainButton>
       </HudPopoverTrigger>
       <HudPopoverContent align="start"><HeightPicker plane={plane} /></HudPopoverContent>
     </HudPopover>

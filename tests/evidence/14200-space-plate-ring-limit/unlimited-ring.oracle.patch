@@ -1,0 +1,11 @@
+diff --git a/rust/geometry/src/space_dcel/ring_limit.rs b/rust/geometry/src/space_dcel/ring_limit.rs
+--- a/rust/geometry/src/space_dcel/ring_limit.rs
++++ b/rust/geometry/src/space_dcel/ring_limit.rs
+@@ -21,6 +21,6 @@
+ /// Refuse a room ring of `vertices` vertices when it is over the limit.
+ pub(super) fn check_ring_len(vertices: usize) -> Result<(), EditError> {
+-    if false && vertices > MAX_FACE_VERTICES {
++    if vertices > MAX_FACE_VERTICES {
+         return Err(EditError::TooManyVertices);
+     }
+     Ok(())

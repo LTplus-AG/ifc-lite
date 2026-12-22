@@ -46,6 +46,7 @@ const ALL_SCOPE = { kind: 'all' as const };
 
 export function useDocumentData(document: DocumentSpec | null): DocumentData {
   const { revision } = useTranslation();
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- captureTranslation snapshots the active catalogue, which revision identifies
   const labels = useMemo(() => captureTranslation(), [revision]);
   const savedContent = useChartSourceContext();
   const models = useViewerStore((s) => s.models);
@@ -65,10 +66,12 @@ export function useDocumentData(document: DocumentSpec | null): DocumentData {
     const bound: Array<BindingContext['models'][number]> = [];
     for (const m of models.values()) if (m.ifcDataStore) bound.push({ id: m.id, name: m.name, store: m.ifcDataStore, view: mutationViews.get(m.id) });
     return { models: bound, activeModelId, today: new Date() };
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- bindings read the mutation views, which are edited in place
   }, [models, activeModelId, mutationViews, mutationVersion]);
 
   const { aggregations, chartMessages, chartErrors } = useMemo(() => {
     return prepareDocumentCharts(document, datasets, sourceFilters, savedContent);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- prepareDocumentCharts translates its messages through the registry, whose active catalogue revision identifies
   }, [document, datasets, sourceFilters, savedContent, revision]);
 
   const topics = useMemo(() => bcfProject?.topics ?? new Map<string, BCFTopic>(), [bcfProject]);

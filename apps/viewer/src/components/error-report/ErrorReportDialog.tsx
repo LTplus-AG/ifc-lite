@@ -10,6 +10,9 @@ import { isPublicSharingConsent } from '@ifc-lite/report-contract';
 import type { ReportDiagnostics, ReportReceipt, ReportSession } from '@ifc-lite/report-contract';
 import { useTranslation } from '@/i18n';
 import type { ReportContext } from '@/lib/error-reports/context';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Input } from '@/components/ui/input';
+import { Textarea } from '@/components/ui/textarea';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { ReportClient, ReportRequestError, safeAgreementUrl, safeIssueUrl } from '@/services/error-reports/client';
@@ -65,7 +68,7 @@ export function ErrorReportDialog({ context, onClose, client: injectedClient }: 
       }
     });
     return () => { controller.abort(); abort.current?.abort(); };
-  }, [client]);
+  }, [client, context.resumeReportId]);
 
   const publicationChanged = useChanged([client, receipt?.id, receipt?.status, receipt?.publicationHold, deleteState]);
   if (publicationChanged && receipt?.status === 'submitted' && !receipt.publicationHold && deleteState === 'idle') {
@@ -191,7 +194,7 @@ export function ErrorReportDialog({ context, onClose, client: injectedClient }: 
   const issueUrl = safeIssueUrl(receipt?.issueUrl);
   const agreementUrl = safeAgreementUrl(submission.current?.agreementReceipt?.pdfUrl ?? (receipt?.agreementAccepted ? `/api/reports/${receipt.id}/agreement.pdf` : undefined));
   return <Dialog open onOpenChange={open => { if (!open) void closeDialog(); }}>
-    <DialogContent className="ph-no-capture ph-mask max-h-[90vh] overflow-y-auto" hideCloseButton={busy || deleteState === 'deleting'} onEscapeKeyDown={event => { if (inFlight.current || deleting.current) event.preventDefault(); }} onPointerDownOutside={event => { if (inFlight.current || deleting.current) event.preventDefault(); }}>
+    <DialogContent className="ph-no-capture ph-mask max-h-9/10 overflow-y-auto" hideCloseButton={busy || deleteState === 'deleting'} onEscapeKeyDown={event => { if (inFlight.current || deleting.current) event.preventDefault(); }} onPointerDownOutside={event => { if (inFlight.current || deleting.current) event.preventDefault(); }}>
       <DialogHeader><DialogTitle>{t(receipt?.status === 'deleted' ? 'errorReport.deletedTitle' : receipt?.status === 'manual_review' ? 'errorReport.ndaRequestReceived' : receipt ? 'errorReport.sent' : review ? 'errorReport.reviewTitle' : 'errorReport.invite')}</DialogTitle>
         <DialogDescription>{t(receipt?.status === 'deleted' ? 'errorReport.deletedDescription' : receipt?.status === 'manual_review' ? 'errorReport.manual' : receipt ? 'errorReport.receivedDescription' : 'errorReport.intro')}</DialogDescription></DialogHeader>
       {receipt ? <div className="space-y-3">
@@ -214,14 +217,14 @@ export function ErrorReportDialog({ context, onClose, client: injectedClient }: 
       </div> : !session || restoring ? <div><output>{t(unavailable ? 'errorReport.unavailable' : 'errorReport.loading')}</output>{unavailable && <Button onClick={() => { void closeDialog(); }}>{t('common.close')}</Button>}</div> : <>
         {!review ? <div className="space-y-3 text-sm">
           <p>{t('errorReport.publicText')}</p>
-          <label className="block">{t('errorReport.title')}<input className="block w-full rounded border bg-background p-2" disabled={!!existing} value={title} maxLength={180} onChange={event => setTitle(event.target.value)} /></label>
-          <label className="block">{t('errorReport.description')}<textarea className="block min-h-24 w-full rounded border bg-background p-2" disabled={!!existing} value={description} maxLength={10000} onChange={event => setDescription(event.target.value)} /></label>
+          <label className="block">{t('errorReport.title')}<Input className="block h-auto rounded border-border bg-background p-2 disabled:opacity-100" disabled={!!existing} value={title} maxLength={180} onChange={event => setTitle(event.target.value)} /></label>
+          <label className="block">{t('errorReport.description')}<Textarea className="block min-h-24 rounded border-border bg-background p-2 disabled:opacity-100" disabled={!!existing} value={description} maxLength={10000} onChange={event => setDescription(event.target.value)} /></label>
           {!existing && <ReportIssueDestination correlation={context.correlation} enabled={!!session.issueLinkingEnabled} client={client} value={issueChoice} onChange={setIssueChoice} />}
           {existing ? <div>
             <p>{t('errorReport.resume')}</p>
             {existing.uploadSource && <p>{t('errorReport.source', { name: existing.uploadSource.name, size: existing.uploadSource.size })}</p>}
-            {(customApproved || (existing.uploadSource && existing.upload?.status !== 'ready')) && <label>{t('errorReport.chooseFile')}<input type="file" accept=".ifc,.ifczip,.ifcx" onChange={event => setAttachment({ ...attachment, file: event.target.files?.[0] })} /></label>}
-            {customApproved && <label className="block"><input type="checkbox" checked={attachment.uploadConsent} onChange={event => setAttachment({ ...attachment, uploadConsent: event.target.checked })} /> {t('errorReport.uploadConsent')}</label>}
+            {(customApproved || (existing.uploadSource && existing.upload?.status !== 'ready')) && <label>{t('errorReport.chooseFile')}<Input type="file" className="inline-block h-auto w-auto rounded-none border-0 p-0" accept=".ifc,.ifczip,.ifcx" onChange={event => setAttachment({ ...attachment, file: event.target.files?.[0] })} /></label>}
+            {customApproved && <label className="block"><Checkbox className="align-middle" checked={attachment.uploadConsent} onCheckedChange={checked => setAttachment({ ...attachment, uploadConsent: checked })} /> {t('errorReport.uploadConsent')}</label>}
             {!resumeFileValid && <p>{t('errorReport.resumeMismatch')}</p>}
           </div> : <ReportAttachment context={context} session={session} value={attachment} onChange={setAttachment} />}
           <Button disabled={!canReview} onClick={prepareReview}>{t('errorReport.review')}</Button>

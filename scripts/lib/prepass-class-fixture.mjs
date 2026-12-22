@@ -80,7 +80,7 @@ export const CLASS_CODE_MASK = 0x3f;
 export const CLASS_FLAG_GEOMETRY_JOB = 0x80;
 export const CLASS_FLAG_TYPE_CANDIDATE = 0x40;
 /** The classes the browser HOST builds span lists for (`HOST_SPAN_CLASSES`). */
-export const HOST_CONSUMED_CODES = [4, 5, 6, 7, 8, 9, 10];
+export const HOST_CONSUMED_CODES = [4, 5, 6, 7, 8, 9, 10, 12];
 /** Expected class byte per keyword, as the producer defines it today. */
 export const EXPECTED_CLASS = {
   IFCPROJECT: 2,

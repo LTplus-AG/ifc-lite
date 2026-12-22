@@ -50,7 +50,8 @@ import { binarySearchU32, iterateEffectiveEntities, RelationshipType, type Relat
 import type { IfcDataStore } from './columnar-parser.js';
 import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
 import { strictRef } from './attribute-helpers.js';
-import { effectiveMetadataRecord, hasDefinitionTargetEdit, retypedSourceType, type MetadataReadView } from './effective-metadata-record.js';
+import { relatingTypeId, relationMembers } from './relation-members.js';
+import { effectiveMetadataRecord, guardedMetadataRecord, hasDefinitionTargetEdit, retypedSourceType, type MetadataReadView } from './effective-metadata-record.js';
 import { propertyDefinitionsInModel } from './property-definition-members.js';
 import { propertyDefinitionRefsOfValue, readSourcePropertyDefinitionValue } from './property-definition-refs.js';
 import { getInheritanceChain, normalizeIfcTypeName } from './ifc-schema.js';
@@ -117,14 +118,14 @@ function appendUnreadableDefinitions(
 }
 
 export function readRelation(store: IfcDataStore, expressId: number, view: MetadataReadView, sourceRecord?: Parameters<typeof effectiveMetadataRecord>[3], budget?: RelationshipReadBudget): RelationRead {
-    const record = effectiveMetadataRecord(store, expressId, view, sourceRecord, budget?.chargeMembers);
+    const record = guardedMetadataRecord(store, expressId, view, sourceRecord, budget?.chargeMembers);
     if (!record) throw new CurrentQuantityRefusal('Native type relationship is unreadable');
     const target = record.attributes[5];
-    const members = refIds(record.attributes[4], MAX_RELATION_REFERENCES, true);
+    const named = relationMembers(view, expressId, record), members = refIds(named, MAX_RELATION_REFERENCES, !named);
     const byType = record.type.toUpperCase() === 'IFCRELDEFINESBYTYPE';
     // RelatingPropertyDefinition may be a set of definitions (#7681); a type is always one.
     const targets = byType
-        ? (typeof target === 'number' && Number.isSafeInteger(target) && target > 0 ? [target] : [])
+        ? [relatingTypeId(store, view, expressId, record)].filter(id => id !== null)
         : appendUnreadableDefinitions(store, expressId, target, view, propertyDefinitionsInModel(store, target, view));
     // A non-empty set none of whose members is a property definition holds
     // no definition for this reader to use; it is not an unreadable record.

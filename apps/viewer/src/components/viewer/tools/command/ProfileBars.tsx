@@ -25,6 +25,7 @@ import { HudDivider } from '../../../viewport-ui/hud';
 import { useReturnFocusAfterKeyboard } from '../../../viewport-ui/hud/returnFocusAfterKeyboard';
 import type { CommandContext, CommandHudProps } from '@/lib/commands/modeling/types';
 import { BeamPlaceBar } from './PlacementBars';
+import { PlainButton } from '@/components/ui/plain-button';
 
 /**
  * Which picker is open, for which running command. Not component state: the
@@ -52,8 +53,7 @@ function ProfilePicker({ owner, ctx, measuring }: { owner: ProfileOwner; ctx: Co
   return (
     <Popover modal open={!measuring && picked?.owner === owner && picked.ctx === ctx} onOpenChange={(open) => setPickerOpen(owner, ctx, open)}>
       <PopoverTrigger asChild>
-        <button
-          type="button"
+        <PlainButton
           tabIndex={measuring ? -1 : undefined}
           data-profile-picker={owner}
           title={t('profileSection.picker.title')}
@@ -62,7 +62,7 @@ function ProfilePicker({ owner, ctx, measuring }: { owner: ProfileOwner; ctx: Co
           <SectionPreview section={shown} size={16} />
           {t('profileSection.picker.button', { kind })}
           <ChevronDown aria-hidden className="h-3 w-3" />
-        </button>
+        </PlainButton>
       </PopoverTrigger>
       <PopoverPortal>
         <PopoverContent align="center" className="w-72 space-y-2 p-3" {...focusReturn} onKeyDown={(event) => event.stopPropagation()}>

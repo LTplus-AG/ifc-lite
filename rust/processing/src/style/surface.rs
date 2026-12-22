@@ -7,6 +7,7 @@
 //! surface-style rendering semantics — the coordinate/colour analogue of the
 //! single default-colour table (#913).
 
+use super::SpecularMaterial;
 use ifc_lite_core::{slot, AttributeValue, DecodedEntity, EntityDecoder, IfcType};
 
 const _: () = assert!(
@@ -137,22 +138,6 @@ pub fn extract_surface_style_colors(
 // (and did briefly disagree with it, review of #5582).
 // ---------------------------------------------------------------------------
 
-/// Metallic/roughness evidence read from one `IfcSurfaceStyleRendering`.
-/// Either field is `None` when the file carries no evidence for it; the
-/// renderer's `packMeshMaterial` then falls back to its own default
-/// (`DEFAULT_MATERIAL_METALLIC` / `DEFAULT_MATERIAL_ROUGHNESS`).
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct SpecularMaterial {
-    pub metallic: Option<f32>,
-    pub roughness: Option<f32>,
-}
-
-impl SpecularMaterial {
-    fn is_empty(&self) -> bool {
-        self.metallic.is_none() && self.roughness.is_none()
-    }
-}
-
 /// `ReflectanceMethod` values the IFC spec models as a conductor: a metal or
 /// mirror surface reflects via a coloured Fresnel term with no diffuse
 /// transmission, the physical signature `metallic = 1.0` encodes in the
@@ -282,7 +267,7 @@ fn rendering_specular_material(
             .filter(|(is_roughness, _)| *is_roughness)
             .map(|(_, value)| value.clamp(0.0, 1.0));
         let material = SpecularMaterial { metallic, roughness };
-        return (!material.is_empty()).then_some(material);
+        return material.has_finish().then_some(material);
     }
 
     let reflectance_is_metal = method.is_some_and(reflectance_method_is_metal);
@@ -314,7 +299,7 @@ fn rendering_specular_material(
         metallic,
         roughness: highlight_roughness.or(factor_roughness),
     };
-    (!material.is_empty()).then_some(material)
+    material.has_finish().then_some(material)
 }
 
 /// Extract the metallic/roughness pair from an `IfcSurfaceStyle`'s first

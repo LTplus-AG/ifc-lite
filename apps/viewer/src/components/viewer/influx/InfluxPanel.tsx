@@ -45,6 +45,7 @@ export function InfluxPanel() {
   // Views mutate in place (deletes, containment edits, Name edits) and only bump the version.
   const mutationVersion = useViewerStore(s => s.mutationVersion);
   const selectedId = useViewerStore(s => s.selectedEntityId);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- influxTargets reads exactly these from the live state, and the views are edited in place
   const targets = useMemo(() => influxTargets(useViewerStore.getState()), [models, ifcDataStore, mutationViews, mutationVersion]);
   const matchKey = useMemo(() => influxMatchKey(config.matchAttribute), [config.matchAttribute]);
   const joined = useMemo(() => data ? matchInfluxSeries(data.latest, targets, matchKey) : null, [data, targets, matchKey]);
@@ -61,6 +62,7 @@ export function InfluxPanel() {
   }, [data, config.guidTag]);
   const historyOf = (target: InfluxTarget) => historyByKey.get(matchKey(target)) ?? [];
   // Readings of sensors contained in a selected IfcSpace (#11992).
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- `selected` is rebuilt every render, so its two ids key it; containment is read from views edited in place
   const contained = useMemo(() => sensorsInSpace(useViewerStore.getState(), selected, targets), [selected?.modelId, selected?.expressId, targets, mutationViews, mutationVersion]);
   const sensorReadings = joined ? joined.matched.filter(item => contained.includes(item.target)) : [];
 

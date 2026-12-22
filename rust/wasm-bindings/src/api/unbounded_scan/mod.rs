@@ -6,6 +6,7 @@
 
 #![cfg(any(feature = "core", not(feature = "extras")))]
 
+mod after_quote;
 mod core;
 mod eviction;
 mod header;
@@ -172,3 +173,6 @@ fn chunk_output_to_js(out: &ChunkOutput) -> JsValue {
 #[cfg(test)]
 #[path = "../unbounded_scan_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod after_quote_tests;

@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "Ignoring roughness loses the authored zero for a style with no metallic value in both finish joins (#14203).",
+  "key": "rust/processing/src/style/specular_material.rs",
+  "mutation": "tests/evidence/style-14203-finish/roughness.oracle.patch",
+  "test": "rust/processing/src/style/finish_join_tests.rs"
+}

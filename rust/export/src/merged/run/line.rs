@@ -34,7 +34,6 @@ pub(super) struct ModelPass<'p, 'c> {
     pub(super) offset: u32,
     pub(super) is_first: bool,
     pub(super) compatible: bool,
-    pub(super) effective_scale: f64,
     pub(super) index: &'p ModelIndex<'c>,
     pub(super) plan: &'p ModelPlan,
     pub(super) writes: Writes<'p>,
@@ -165,7 +164,7 @@ impl<'r> MergeRun<'r> {
             final_text = replace_global_id(&final_text, &minted);
             emitted = minted;
         }
-        self.guid_to_final.insert(emitted.clone(), GuidRecord { final_id: id.saturating_add(offset), scale: pass.effective_scale,
+        self.guid_to_final.insert(emitted.clone(), GuidRecord { final_id: id.saturating_add(offset), unified: pass.compatible,
             can_unify: can_unify_by_global_id(ty, pass.converting.then_some(&final_text)), source: setup.origins[pass.i].record(pass.index.line_bytes(id)) });
         self.emitted_guids.insert(emitted);
         final_text

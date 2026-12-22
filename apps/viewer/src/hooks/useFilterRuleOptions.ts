@@ -152,6 +152,7 @@ export function useFilterRuleOptions(rules: readonly FilterRule[], modelIdOverri
     const cached = schemaEntry?.psetQto ?? null;
     if (!activeStore || !hasPropOrQty || selectedTypes.length === 0) return cached;
     return discoverPropertyAndQuantitySchema(activeStore, selectedTypes, activeView);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- property and quantity edits change `activeView` in place
   }, [activeStore, activeView, mutationVersion, hasPropOrQty, selectedTypes, schemaEntry?.psetQto]);
 
   return {

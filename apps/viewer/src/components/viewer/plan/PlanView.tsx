@@ -73,24 +73,28 @@ const selecting = () => useViewerStore.getState().activeTool === 'select';
 /** The session's resolved workplane and its storey's wall axes, kept current through edits. */
 function usePlanFrame(): { plane: Workplane | null; axes: WallAxis[] } {
   const session = useViewerStore((s) => s.session);
+  const modelId = session?.modelId ?? null;
+  const storeyId = session?.storeyId ?? null;
+  const workplane = session?.workplane ?? null;
   const models = useViewerStore((s) => s.models);
   const mutationVersion = useViewerStore((s) => s.mutationVersion);
   const placement = useViewerStore((s) => s.modelPlacement);
   const plane = useMemo(() => {
     void models; void placement; // a reload or a model move re-resolves the frame
-    if (!session?.workplane) return null;
-    const built = resolveWorkplane(useViewerStore.getState(), session.modelId, session.workplane);
+    if (modelId === null || !workplane) return null;
+    const built = resolveWorkplane(useViewerStore.getState(), modelId, workplane);
     return 'refused' in built ? null : built;
-  }, [session?.modelId, session?.workplane, models, placement]);
+  }, [modelId, workplane, models, placement]);
   const axes = useMemo(() => {
     void mutationVersion; // walls drawn or moved
-    if (!session || session.storeyId === null) return [];
+    if (modelId === null || storeyId === null) return [];
     const s = useViewerStore.getState();
-    const store = s.models.get(session.modelId)?.ifcDataStore;
-    const view = s.mutationViews.get(session.modelId);
+    const store = s.models.get(modelId)?.ifcDataStore;
+    const view = s.mutationViews.get(modelId);
     if (!store || !view) return [];
-    return storeyWallAxes(store, view, session.storeyId);
-  }, [session?.modelId, session?.storeyId, models, mutationVersion]);
+    return storeyWallAxes(store, view, storeyId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the model is read from the store, so models is its change key after a reload.
+  }, [modelId, storeyId, models, mutationVersion]);
   return { plane, axes };
 }
 

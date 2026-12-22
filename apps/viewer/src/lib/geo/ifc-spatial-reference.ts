@@ -47,6 +47,11 @@ export function crsAssumedFromName(name: string | undefined): string | undefined
 const VERTICAL_DATUM_ALIASES: Record<string, string> = {
   'NAVD88': 'EPSG:5703', 'NORTH AMERICAN VERTICAL DATUM 1988': 'EPSG:5703',
   'NAP': 'EPSG:5709', 'NORMAAL AMSTERDAMS PEIL': 'EPSG:5709',
+  'ODN': 'EPSG:5701', 'ORDNANCE DATUM NEWLYN': 'EPSG:5701',
+  'IGN69': 'EPSG:5720', 'NGF-IGN69': 'EPSG:5720',
+  'DHHN2016': 'EPSG:7837',
+  'WIENER NULL': 'EPSG:8881',
+  'N2000': 'EPSG:3900',
   // Switzerland: LN02 (levelling network 1902, what swissALTI3D and the
   // cadastral survey use) and LHN95 (the 1995 orthometric height network).
   // Not interchangeable: they differ by decimetres and more in the Alps.

@@ -8,9 +8,10 @@
  * durable receipt with undo. Shared by every producer of `model.changes`.
  */
 
+import { Checkbox } from '@/components/ui/checkbox';
 import { mutationDenialKey } from '@/store/mutation-permission';
 import { hasUnboundedStreamingModel } from '@/store/unboundedStreaming';
-import { useMemo, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 import { Crosshair, PencilLine, Undo2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { IconButton } from '@/components/ui/icon-button';
@@ -42,14 +43,15 @@ function shown(value: ChangeScalar | undefined, empty: string): string {
 }
 
 function Row({ row, checked, onToggle }: { row: PreviewRow; checked: boolean; onToggle: (on: boolean) => void }) {
+  const checkboxId = useId();
   const { t } = useTranslation();
   const name = useViewerStore((s) => row.modelId && row.expressId ? s.models.get(row.modelId)?.ifcDataStore?.entities.getName(row.expressId) : undefined);
   const after = row.change.op === 'property.delete' ? null : row.change.value;
   const status = STATUS[row.status];
   return <li className="grid grid-cols-[auto_1fr_auto] items-start gap-x-2 gap-y-0.5 border-b border-border/60 py-1.5 last:border-0">
-    <label className="-mt-0.5 inline-flex h-6 w-6 cursor-pointer items-center justify-center"><input type="checkbox" className="h-4 w-4" checked={checked} disabled={row.status !== 'ready'}
+    <label htmlFor={checkboxId} className="-mt-0.5 inline-flex h-6 w-6 cursor-pointer items-center justify-center"><Checkbox id={checkboxId} checked={checked} disabled={row.status !== 'ready'}
       aria-label={t('modelChanges.approveRow', { field: changeField(row.change), element: name || row.change.target.globalId })}
-      onChange={(event) => onToggle(event.target.checked)} /></label>
+      onCheckedChange={onToggle} /></label>
     <div className="min-w-0">
       <p className="truncate font-medium">{name || row.change.target.globalId}</p>
       <p className="text-muted-foreground break-words">{changeField(row.change)}</p>

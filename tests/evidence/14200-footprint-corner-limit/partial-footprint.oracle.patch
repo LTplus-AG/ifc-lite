@@ -1,0 +1,12 @@
+diff --git a/packages/create/src/in-store/room-footprint-native.ts b/packages/create/src/in-store/room-footprint-native.ts
+--- a/packages/create/src/in-store/room-footprint-native.ts
++++ b/packages/create/src/in-store/room-footprint-native.ts
+@@ -77,7 +77,7 @@
+         const across = h.neighborAcross(b.edge);
+         if (across === undefined || across === room.face || !rooms.has(across)) continue;
+         try { h.mergeFaces(b.edge); merged = true; } catch (error) {
+-          if (false && isCornerLimitError(error)) throw error;
++          if (isCornerLimitError(error)) throw error;
+           console.debug('[room.footprint] enclosing wall retained', error);
+           continue;
+         }

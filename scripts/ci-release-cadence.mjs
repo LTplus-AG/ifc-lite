@@ -24,7 +24,7 @@
  *     retried on the next run.
  *   - Once labelled, the PR keeps the label through every regeneration until
  *     it lands. Nothing strips it.
- *   - Neither path labels while the #13830 recovery fence is active
+ *   - Neither path labels while a recovery fence is active
  *     (lib/release-recovery-fence.mjs), by hand or not.
  * So the queue is entered once per window, and from then on only until that
  * release lands. Between a landing and the next window nothing is labelled.

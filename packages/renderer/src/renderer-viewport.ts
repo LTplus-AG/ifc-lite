@@ -2,6 +2,9 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import type { Camera } from './camera.js';
+import type { WebGPUDevice } from './device.js';
+import type { RenderPipeline } from './pipeline.js';
+import type { RenderOptions } from './types.js';
 
 /**
  * Default highest device-pixel ratio the drawing buffer follows. A 3x phone or
@@ -132,6 +135,54 @@ export class CanvasCssSize {
     this.observer = null;
     this.cached = null;
   }
+}
+
+/** What {@link syncDrawingBuffer} reads and writes on the renderer. */
+export interface DrawingBufferHost {
+  readonly canvas: HTMLCanvasElement;
+  readonly camera: Pick<Camera, 'setAspect'>;
+  readonly device: Pick<WebGPUDevice, 'getMaxTextureDimension' | 'configureContext' | 'ensureContext'>;
+  /** Non-null here: `renderFrame` returns before this without a pipeline. */
+  readonly pipeline: Pick<RenderPipeline, 'resize'> | null;
+  readonly canvasCssSize: Pick<CanvasCssSize, 'read'>;
+  readonly maxPixelRatio: number;
+  pixelRatio: number;
+}
+
+/**
+ * Bring the drawing buffer, camera aspect and depth targets to the canvas's
+ * layout and make the context usable. Null when this frame cannot be drawn; the
+ * caller counts the skip.
+ */
+export function syncDrawingBuffer(host: DrawingBufferHost, options: RenderOptions): DrawingBufferSize | null {
+  // Drawing buffer = the element's device-pixel size (capped ratio, clamped
+  // to the GPU's max texture dimension); see computeDrawingBufferSize (#5383).
+  const measured = measureDrawingBuffer(host.canvas, host.device.getMaxTextureDimension(), host.maxPixelRatio, options.maxPixelRatio, host.canvasCssSize.read(options.isInteracting !== true));
+  // Skip rendering while the canvas is collapsed or too small.
+  if (!measured || measured.height < 10) return null;
+  const { width, height } = measured;
+  host.pixelRatio = measured.pixelRatio;
+
+  // Update canvas pixel dimensions if needed
+  const dimensionsChanged = host.canvas.width !== width || host.canvas.height !== height;
+  if (dimensionsChanged) {
+    host.canvas.width = width;
+    host.canvas.height = height;
+    host.camera.setAspect(width / height);
+    // Force reconfigure when dimensions change
+    host.device.configureContext();
+    // Also resize the depth texture immediately
+    host.pipeline!.resize(width, height);
+  }
+
+  // Skip rendering if canvas is invalid
+  if (host.canvas.width === 0 || host.canvas.height === 0) return null;
+
+  // Ensure context is valid before rendering (handles HMR, focus changes, etc.)
+  if (!host.device.ensureContext()) {
+    return null; // Skip this frame, context will be ready next frame
+  }
+  return measured;
 }
 
 export function resizeRendererViewport(

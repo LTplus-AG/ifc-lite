@@ -20,12 +20,14 @@
 //! sibling; native consumers: the file next to the .ifc) resolves the reference
 //! ONCE per `texture_id` and shares the GPU upload.
 
-use ifc_lite_core::{DecodedEntity, EntityDecoder, EntityScanner, IfcType};
+use ifc_lite_core::slot::{IfcIndexedTriangleTextureMap as TriangleMap, IfcTextureVertexList};
+use ifc_lite_core::{DecodedEntity, EntityDecoder, EntityScanner};
 
 mod raster;
 mod raster_header;
+mod source;
 pub use raster::{embedded_raster_dimensions, MAX_TEX_DIM as MAX_TEXTURE_DIMENSION};
-use raster::{decode_raster_image, MAX_TEX_DIM};
+use source::resolve_surface_texture;
 use rustc_hash::FxHashMap;
 use std::sync::Arc;
 
@@ -127,146 +129,19 @@ impl ResolvedTextureMap {
     }
 }
 
-// NOTE: `IfcSurfaceTexture.TextureTransform` (IfcCartesianTransformationOperator2D)
-// is intentionally NOT applied. The authored `IfcTextureVertexList` coordinates
-// already map the image as intended (the buildingSMART annex-E reference renders
-// them ~1:1); applying the operator's Scale (e.g. 48 in the blob fixture)
-// over-tiles the texture into noise. If a future file genuinely needs a UV
-// rotation/offset we can revisit, but no test fixture requires it.
-
-/// Decode `IfcBlobTexture` → RGBA8. Attributes (IFC4):
-/// RepeatS(0), RepeatT(1), Mode(2), TextureTransform(3), Parameter(4),
-/// RasterFormat(5), RasterCode(6).
-fn decode_blob_texture(entity: &DecodedEntity) -> Option<MeshTexture> {
-    let bytes = texture_binary(entity.get(6)?)?;
-    if bytes.len() < 8 {
-        return None;
-    }
-    // Dispatch on the image's magic bytes (PNG or JPEG) rather than trusting the
-    // RasterFormat string spelling ('PNG' / 'JPG' / 'JPEG' all occur).
-    let (rgba, width, height) = decode_raster_image(&bytes)?;
-    Some(MeshTexture {
-        rgba: Arc::new(rgba),
-        width,
-        height,
-        repeat_s: entity.get_bool(0).unwrap_or(true),
-        repeat_t: entity.get_bool(1).unwrap_or(true),
-    })
-}
-
-/// Decode `IfcPixelTexture` → RGBA8. Attributes (IFC4):
-/// RepeatS(0), RepeatT(1), Mode(2), TextureTransform(3), Parameter(4),
-/// Width(5), Height(6), ColourComponents(7), Pixel(8 = list of BINARY).
-fn decode_pixel_texture(entity: &DecodedEntity) -> Option<MeshTexture> {
-    // Validate the signed values BEFORE casting — a malformed `-1` would become
-    // u32::MAX and try to reserve absurd memory. Bound the dimensions
-    // (16384² RGBA ≈ 1 GiB) so a hostile/garbage file is rejected cleanly.
-    let width = entity.get(5).and_then(|a| a.as_int())?;
-    let height = entity.get(6).and_then(|a| a.as_int())?;
-    let components = entity.get(7).and_then(|a| a.as_int())?;
-    let max_dim = MAX_TEX_DIM as i64;
-    if width <= 0
-        || height <= 0
-        || width > max_dim
-        || height > max_dim
-        || !(1..=4).contains(&components)
-    {
-        return None;
-    }
-    let width = width as u32;
-    let height = height as u32;
-    let components = components as usize;
-    let pixels = entity.get(8).and_then(|a| a.as_list())?;
-    let expected = (width as usize) * (height as usize);
-    // Reject a cardinality mismatch BEFORE decoding: a hostile file declaring
-    // tiny dimensions but carrying a huge Pixel list would otherwise decode
-    // (and allocate) the whole list just to fail the length check at the end.
-    if pixels.len() != expected {
-        return None;
-    }
-    let mut rgba = Vec::with_capacity(expected * 4);
-    for px in pixels.iter() {
-        let comp = texture_binary(px)?;
-        if comp.len() < components {
-            return None;
-        }
-        // Expand 1..=4 colour components to RGBA8.
-        let (r, g, b, a) = match components {
-            1 => (comp[0], comp[0], comp[0], 255),
-            2 => (comp[0], comp[0], comp[0], comp[1]),
-            3 => (comp[0], comp[1], comp[2], 255),
-            _ => (comp[0], comp[1], comp[2], comp[3]),
-        };
-        rgba.extend_from_slice(&[r, g, b, a]);
-    }
-    if rgba.len() != expected * 4 {
-        return None;
-    }
-    Some(MeshTexture {
-        rgba: Arc::new(rgba),
-        width,
-        height,
-        repeat_s: entity.get_bool(0).unwrap_or(true),
-        repeat_t: entity.get_bool(1).unwrap_or(true),
-    })
-}
-
-/// Read `IfcImageTexture` → an [`ImageTextureRef`] (#1781). Attributes (IFC4):
-/// RepeatS(0), RepeatT(1), Mode(2), TextureTransform(3), Parameter(4),
-/// URLReference(5). The URL is carried verbatim for the host layer to resolve;
-/// `TextureTransform` is intentionally ignored like the other subtypes (see the
-/// NOTE above `decode_step_binary`).
-fn read_image_texture(entity: &DecodedEntity) -> Option<ImageTextureRef> {
-    let url = entity.get(5).and_then(|a| a.as_string())?.trim().to_string();
-    if url.is_empty() {
-        return None;
-    }
-    Some(ImageTextureRef {
-        url,
-        repeat_s: entity.get_bool(0).unwrap_or(true),
-        repeat_t: entity.get_bool(1).unwrap_or(true),
-    })
-}
-
-/// Resolve an `IfcSurfaceTexture` subtype reference to a pixel source. Decoded
-/// results are cached per `build_texture_index` run: real files map ONE texture
-/// entity from dozens of `IfcIndexedTriangleTextureMap`s (one per face set), so
-/// without the cache the same image would decode once per face set.
-fn resolve_surface_texture(
-    texture_id: u32,
-    decoder: &mut EntityDecoder,
-    cache: &mut FxHashMap<u32, Option<TextureSource>>,
-) -> Option<TextureSource> {
-    if let Some(cached) = cache.get(&texture_id) {
-        return cached.clone();
-    }
-    let resolved = decoder.decode_by_id(texture_id).ok().and_then(|entity| {
-        match entity.ifc_type {
-            IfcType::IfcBlobTexture => decode_blob_texture(&entity)
-                .map(|t| TextureSource::Decoded(Arc::new(t))),
-            IfcType::IfcPixelTexture => decode_pixel_texture(&entity)
-                .map(|t| TextureSource::Decoded(Arc::new(t))),
-            IfcType::IfcImageTexture => read_image_texture(&entity).map(TextureSource::Image),
-            _ => None,
-        }
-    });
-    cache.insert(texture_id, resolved.clone());
-    resolved
-}
-
 /// Resolve a single `IfcIndexedTriangleTextureMap` entity into a
 /// [`ResolvedTextureMap`] keyed by the face set it maps to.
-/// Attributes: Maps(0 = list of IfcSurfaceTexture), MappedTo(1 = face set),
-/// TexCoords(2 = IfcTextureVertexList), TexCoordIndex(3 = list of 3 ints).
 fn resolve_triangle_texture_map(
     entity: &DecodedEntity,
     decoder: &mut EntityDecoder,
     texture_cache: &mut FxHashMap<u32, Option<TextureSource>>,
 ) -> Option<(u32, u32, ResolvedTextureMap)> {
-    let face_set_id = entity.get_ref(1)?;
+    // The caller supplies the scan buffer and decoder independently.
+    // Use generated indices here without assuming their records match.
+    let face_set_id = entity.ref_at(TriangleMap::MAPPED_TO.index())?;
 
-    // Maps[0] → surface texture.
-    let maps = entity.get(0)?.as_list()?;
+    // Use the first reference in Maps.
+    let maps = entity.attr(TriangleMap::MAPS.index())?.as_list()?;
     let texture_id = maps.iter().find_map(|m| m.as_entity_ref())?;
     let texture = resolve_surface_texture(texture_id, decoder, texture_cache)?;
 
@@ -275,16 +150,16 @@ fn resolve_triangle_texture_map(
     // whole map, not silently drop a row. Dropping one shifts every later row
     // left, and `tex_coord_index[n]` must stay parallel to triangle `n` in
     // build_flat_shaded_mesh_with_uvs — a compressed list scrambles all UVs.
-    let tvl_id = entity.get_ref(2)?;
+    let tvl_id = entity.ref_at(TriangleMap::TEX_COORDS.index())?;
     let tvl = decoder.decode_by_id(tvl_id).ok()?;
-    let coord_list = tvl.get(0)?.as_list()?;
+    // A reference can name a different record. Keep accepting the same
+    // list shape without asserting its owner in debug builds.
+    let coord_list = tvl.list_at(IfcTextureVertexList::TEX_COORDS_LIST.index())?;
     let tex_coords: Vec<[f32; 2]> = coord_list
         .iter()
         .map(|c| {
-            let uv = c.as_list()?;
-            let u = uv.first().and_then(|v| v.as_float())? as f32;
-            let v = uv.get(1).and_then(|v| v.as_float())? as f32;
-            Some([u, v])
+            let [u, v, ..] = c.as_list()? else { return None };
+            Some([u.as_float()? as f32, v.as_float()? as f32])
         })
         .collect::<Option<Vec<_>>>()?;
     if tex_coords.is_empty() {
@@ -296,7 +171,7 @@ fn resolve_triangle_texture_map(
     // spec — texture vertices then pair 1:1 with the face set's Coordinates and
     // its CoordIndex doubles as the UV index (`None` here; the mesher derives
     // the per-triangle index from the face set itself, #1781).
-    let tex_coord_index: Option<Vec<[u32; 3]>> = match entity.get(3) {
+    let tex_coord_index: Option<Vec<[u32; 3]>> = match entity.attr(TriangleMap::TEX_COORD_INDEX.index()) {
         Some(attr) if !attr.is_null() => {
             let index_attr = attr.as_list()?;
             let idx: Vec<[u32; 3]> = index_attr

@@ -9,6 +9,7 @@
  * its size budget (#5508).
  */
 import { Pencil, Timer, Trash2 } from 'lucide-react';
+import { PlainButton } from '@/components/ui/plain-button';
 import { IconButton } from '@/components/ui/icon-button';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
@@ -44,13 +45,12 @@ export function PresentationViewCard({
 }: PresentationViewCardProps) {
   const { t } = useTranslation();
   return (
-    <div className="relative w-[186px] h-full max-h-[130px] shrink-0 snap-start">
-      <button
-        type="button"
+    <div className="relative w-46.5 h-full max-h-32.5 shrink-0 snap-start">
+      <PlainButton
         aria-label={view.name}
         onClick={() => { if (!isEditing) onSelect(); }}
         className={cn(
-          'h-full w-full rounded-md border bg-card text-left overflow-hidden transition-colors',
+          'h-full w-full rounded-md border bg-card text-left overflow-hidden focus-visible:ring-2',
           isActive && 'ring-2 ring-primary border-primary',
         )}
       >
@@ -69,7 +69,7 @@ export function PresentationViewCard({
             {t('presentationPanel.activeBadge')}
           </div>
         )}
-      </button>
+      </PlainButton>
 
       <div className={cn('absolute inset-x-0 bottom-0 bg-scrim/60 text-scrim-foreground px-2 py-1', !isEditing && 'pointer-events-none')}>
         {isEditing ? (
@@ -118,7 +118,7 @@ export function PresentationViewCard({
         type="button"
         variant="secondary"
         size="icon-xs"
-        className="absolute top-1 right-[3.25rem]"
+        className="absolute top-1 right-13"
         label={t('presentationPanel.setTransitionTitle')}
         onClick={(e) => { e.stopPropagation(); onSetTransition(); }}
       >

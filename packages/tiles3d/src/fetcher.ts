@@ -109,7 +109,7 @@ export class BudgetedFetcher {
   policy?: UrlPolicy;
 
   constructor(private readonly opts: FetcherOptions) {
-    const f = opts.fetch ?? (globalThis.fetch as unknown as FetchLike | undefined);
+    const f: FetchLike | undefined = opts.fetch ?? globalThis.fetch;
     if (!f) throw new Error('No fetch implementation: pass options.fetch');
     this.fetchImpl = f;
     this.maxRequests = limit(opts.maxRequests, DEFAULT_MAX_REQUESTS, 'maxRequests');
@@ -164,9 +164,10 @@ export class BudgetedFetcher {
       controller.abort();
     }, this.timeoutMs);
     try {
-      const res = await this.fetchImpl(url, { signal: controller.signal, headers: this.opts.headers });
+      const { fetchImpl } = this; // Called without a receiver: a browser's own `fetch` refuses any other `this`.
+      const res = await fetchImpl(url, { signal: controller.signal, headers: this.opts.headers });
       if (!res.ok) {
-        await res.body?.cancel?.().catch(() => undefined);
+        await res.body?.cancel?.().catch(() => { /* swallow-ok: the HTTP status below is the error to report */ });
         throw new HttpError(url, res.status);
       }
       if (res.url && res.url !== url) this.policy?.check(res.url);
@@ -207,7 +208,7 @@ export class BudgetedFetcher {
       const { done, value } = await reader.read();
       if (done) break;
       if (value.byteLength > remaining()) {
-        await reader.cancel().catch(() => undefined);
+        await reader.cancel().catch(() => { /* swallow-ok: the exhausted budget below is the error to report */ });
         this.refuse();
       }
       this.stats.bytes += value.byteLength;

@@ -9,6 +9,7 @@
 
 import type { CSSProperties, MutableRefObject, ReactNode } from 'react';
 import { Box, ChevronDown, ChevronRight, Download, Trash2 } from 'lucide-react';
+import { PlainButton } from '@/components/ui/plain-button';
 import { cn } from '@/lib/utils';
 import { useTranslation } from '@/i18n';
 import type { LoadedPlaygroundModel } from './playground-dispatcher';
@@ -28,13 +29,13 @@ export function PlaygroundDownloadsPanel(): ReactNode {
         <span style={mono} className="text-2xs uppercase tracking-stage-caps-22 text-stage-paper-muted">
           {t('mcp.mcpPlayground.downloadsCount', { count: files.length })}
         </span>
-        <button
+        <PlainButton
           onClick={() => playgroundFiles.clear()}
           style={mono}
           className="text-2xs uppercase tracking-stage-caps-18 text-stage-paper-muted"
         >
           {t('mcp.mcpPlayground.clear')}
-        </button>
+        </PlainButton>
       </div>
       <ul className="flex flex-col gap-1.5">
         {files.map((f) => (
@@ -60,22 +61,22 @@ export function PlaygroundDownloadsPanel(): ReactNode {
                 {t('mcp.mcpPlayground.fromSource', { source: f.source })}
               </span>
               <div className="flex items-center gap-1">
-                <button
+                <PlainButton
                   onClick={() => playgroundFiles.remove(f.id)}
                   className="rounded p-1 text-stage-light/40 hover:bg-stage-light/5 hover:text-stage-light"
                   aria-label={t('mcp.mcpPlayground.removeAriaLabel')}
                   title={t('mcp.mcpPlayground.removeTitle')}
                 >
                   <Trash2 size={12} />
-                </button>
-                <button
+                </PlainButton>
+                <PlainButton
                   onClick={() => playgroundFiles.download(f.id)}
                   className="inline-flex items-center gap-1 rounded bg-stage-accent px-2 py-1 text-2xs font-semibold text-stage-night"
                   style={mono}
                 >
                   <Download size={11} />
                   {t('mcp.mcpPlayground.download')}
-                </button>
+                </PlainButton>
               </div>
             </div>
           </li>
@@ -103,7 +104,7 @@ export function PlaygroundViewerPanel({
   const { t } = useTranslation();
   return (
     <div className={cn('border-b border-stage-light/10 transition-[height]')}>
-      <button
+      <PlainButton
         onClick={onToggle}
         className="flex w-full items-center justify-between gap-3 px-4 py-2.5 hover:bg-stage-light/2.5"
       >
@@ -124,7 +125,7 @@ export function PlaygroundViewerPanel({
           )}
           {open ? <ChevronDown size={14} className="text-stage-paper-muted" /> : <ChevronRight size={14} className="text-stage-paper-muted" />}
         </span>
-      </button>
+      </PlainButton>
       {open && (
         <div className="relative h-90 w-full border-t border-stage-light/10">
           <PlaygroundViewer

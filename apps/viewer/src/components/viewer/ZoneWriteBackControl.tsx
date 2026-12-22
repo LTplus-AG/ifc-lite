@@ -86,6 +86,7 @@ export function ZoneWriteBackControl({ zoneSet }: { zoneSet: ZoneSet }) {
     }
     const withViews = (ids: ReadonlySet<string>) => new Set([...ids, ...views.keys()]);
     return { write, removeProperties: withViews(assigned), emit: withViews(members), removeZones: new Set(views.keys()) };
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- resolveEntityRef maps a global id through the live models, so loading or removing one changes the targets
   }, [assignments, views, models, zoneSet.id]);
   const writeDenial = useViewerStore(state => globalDenial ?? denialForTargets(state, targets.write));
   const removePropertiesDenial = useViewerStore(state => globalDenial ?? denialForTargets(state, targets.removeProperties));

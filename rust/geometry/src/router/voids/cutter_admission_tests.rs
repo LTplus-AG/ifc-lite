@@ -146,6 +146,26 @@ fn accept_cut_reads_removal_independent_of_host_winding_14048() {
 }
 
 #[test]
+fn accept_cut_keeps_the_sign_of_a_cut_whose_net_volume_turned_negative_14048() {
+    // A 10 m³ body and an inward-wound 4 m³ one read +6. Cutting the first down
+    // to 1 m³ leaves -3: 9 m³ are gone, but the magnitudes differ by only 3.
+    let body = |len: f64| GeometryRouter::make_box_mesh(Point3::new(0.0, 0.0, 0.0), Point3::new(len, 5.0, 1.0));
+    let mut inward = GeometryRouter::make_box_mesh(Point3::new(9.0, 0.0, 0.0), Point3::new(13.0, 1.0, 1.0));
+    for tri in inward.indices.chunks_exact_mut(3) {
+        tri.swap(1, 2);
+    }
+    let [host, over_cut] = [2.0, 0.2].map(|len| {
+        let mut mesh = body(len);
+        mesh.merge(&inward);
+        mesh
+    });
+    let mut result = host.clone();
+    assert!(!admission::accept_cut(&mut result, over_cut.clone(), 3.5), "9 m³ removed > 3.5 m³ bound");
+    assert_eq!(result.positions, host.positions);
+    assert!(admission::accept_cut(&mut result, over_cut, 9.5), "9 m³ removed <= 9.5 m³ bound");
+}
+
+#[test]
 fn admit_cutter_refuses_a_flat_cutter_whose_f32_extent_overflows_14048() {
     // x spans 4e38, past f32::MAX: the extent is +inf, and inf * 0 (the flat
     // y extent) is NaN, which `volume < min_volume` admitted in both precisions.

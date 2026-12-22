@@ -24,7 +24,7 @@
  */
 if (import.meta.env.DEV && typeof performance !== 'undefined') {
   try {
-    (performance as unknown as { measure?: unknown }).measure = undefined;
+    Object.assign(performance, { measure: undefined });
   } catch (err) {
     // `performance.measure` is read-only in some engines — surface it so a
     // failed patch (which leaves large models OOM-prone) isn't silently hidden.

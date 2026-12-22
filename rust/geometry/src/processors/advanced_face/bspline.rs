@@ -108,6 +108,14 @@ fn surface_basis(degree: usize, t: f64, knots: &[f64], count: usize) -> Vec<(usi
         .collect()
 }
 
+/// Whether a sum of weighted basis values is a real denominator, given `size`,
+/// the sum of their magnitudes. Weights of both signs can cancel and leave only
+/// rounding, which is measured against `size`: a fixed floor also dropped small
+/// weights that are valid (#14225). Terms of one sign have `sum == size`.
+fn is_denominator(sum: f64, size: f64) -> bool {
+    sum.abs() > tol::WEIGHT_CANCEL_ULPS * f64::EPSILON * size
+}
+
 /// Evaluate the same ordered weighted sum using precomputed axis samples (#5321).
 /// Skipping a zero factor is safe even with nonfinite values on the other axis:
 /// their product is zero or NaN, neither of which passes the existing threshold.
@@ -118,7 +126,7 @@ fn evaluate_bspline_surface(
     weights: Option<&[Vec<f64>]>,
 ) -> Point3<f64> {
     let mut result = Point3::new(0.0, 0.0, 0.0);
-    let mut weight_sum = 0.0;
+    let (mut weight_sum, mut weight_size) = (0.0, 0.0);
     for &(i, n_i) in u_basis {
         let Some(row) = control_points.get(i) else { continue };
         for &(j, n_j) in v_basis {
@@ -135,12 +143,11 @@ fn evaluate_bspline_surface(
                 result.y += weighted_basis * cp.y;
                 result.z += weighted_basis * cp.z;
                 weight_sum += weighted_basis;
+                weight_size += weighted_basis.abs();
             }
         }
     }
-    // Weights are validated > 0, so any other sum is a real denominator
-    // (as for the curve below), however small the weights under this point.
-    if weights.is_some() && weight_sum != 0.0 {
+    if weights.is_some() && is_denominator(weight_sum, weight_size) {
         result.x /= weight_sum;
         result.y /= weight_sum;
         result.z /= weight_sum;
@@ -275,7 +282,7 @@ pub(super) fn evaluate_bspline_curve(
     knots: &[f64],
 ) -> Point3<f64> {
     let mut result = Point3::new(0.0, 0.0, 0.0);
-    let mut weight_sum = 0.0;
+    let (mut weight_sum, mut weight_size) = (0.0, 0.0);
     // One table build for the whole curve point, not one per control point
     // (see `evaluate_bspline_surface` — same reasoning, #4901).
     let table = bspline_basis_table(degree, t, knots, control_points.len());
@@ -287,11 +294,10 @@ pub(super) fn evaluate_bspline_curve(
             result.y += weighted * cp.y;
             result.z += weighted * cp.z;
             weight_sum += weighted;
+            weight_size += weighted.abs();
         }
     }
-    // Weights are validated > 0, so any positive sum is a real denominator:
-    // a fixed floor collapsed a NURBS whose weights are all uniformly tiny.
-    if weights.is_some() && weight_sum > 0.0 {
+    if weights.is_some() && is_denominator(weight_sum, weight_size) {
         result.x /= weight_sum;
         result.y /= weight_sum;
         result.z /= weight_sum;

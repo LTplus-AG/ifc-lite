@@ -213,6 +213,10 @@ pub const PARAM_END_MARGIN: f64 = 1e-6;
 /// A B-spline basis value below this is zero. Unit: dimensionless.
 pub const BASIS_EPS: f64 = 1e-10;
 
+/// A sum of weighted B-spline basis values this close to 0 is the rounding of
+/// terms that cancel. Unit: `f64::EPSILON` times the sum of their magnitudes.
+pub const WEIGHT_CANCEL_ULPS: f64 = 16.0;
+
 /// Knots closer than this are one knot to the curve sampler's corner search.
 /// Unit: parameter units, scaled by a knot range shorter than one.
 pub const KNOT_MERGE_EPS: f64 = 1e-10;

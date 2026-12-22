@@ -15,6 +15,10 @@ import { encodeInstancedShard } from './packed-instanced-encoder.js';
 
 interface Batch { meshes: MeshData[]; instancedShards?: ArrayBuffer[]; instancedOccurrences?: number }
 let batches: Batch[] = [];
+/** What the pre-pass reports as subtracted from the model (IFC Z-up); undefined when it moved nothing. */
+let movedBy: [number, number, number] | undefined;
+/** Pool workers that already took their share of `batches`, and how many there are. */
+let served = 0, workerCount = 1;
 
 class PoolWorker extends EventTarget implements Worker {
   onmessage: Worker['onmessage'] = null;
@@ -27,7 +31,7 @@ class PoolWorker extends EventTarget implements Worker {
     if (message.type === 'prepass-streaming') {
       queueMicrotask(() => {
         const emit = (event: object) => reply({ type: 'prepass-stream', event });
-        emit({ type: 'meta', rtcOffset: new Float64Array(3), needsShift: false, unitScale: 1 });
+        emit({ type: 'meta', rtcOffset: Float64Array.from(movedBy ?? [0, 0, 0]), needsShift: movedBy !== undefined, unitScale: 1 });
         emit({ type: 'entity-index', ids: Uint32Array.of(1), starts: Uint32Array.of(0), lengths: Uint32Array.of(13) });
         emit({ type: 'styles', styleIds: new Uint32Array(), styleColors: new Uint8Array(),
           voidKeys: new Uint32Array(), voidCounts: new Uint32Array(), voidValues: new Uint32Array() });
@@ -36,21 +40,30 @@ class PoolWorker extends EventTarget implements Worker {
       });
     }
     if (message.type === 'stream-end') {
+      const own = served++;
       queueMicrotask(() => {
-        for (const batch of batches) reply({ type: 'batch', ...batch });
-        reply({ type: 'complete', totalMeshes: batches.length });
+        const share = batches.filter((_, i) => i % workerCount === own);
+        for (const batch of share) reply({ type: 'batch', ...batch });
+        reply({ type: 'complete', totalMeshes: share.length });
       });
     }
   }
 }
 
-async function loadBounds(input: Batch[]) {
+async function loadBounds(input: Batch[], options: { workers?: number; movedBy?: [number, number, number] } = {}) {
   batches = input;
+  served = 0;
+  workerCount = options.workers ?? 1;
+  movedBy = options.movedBy;
   const processor = new GeometryProcessor({ workerFactory: () => new PoolWorker(), workerWasm: Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0) });
   try {
-    const source = new TextEncoder().encode('#1=IFCWALL();');
-    for await (const event of processor.processAdaptive(source, { sizeThreshold: 0, workerCountOverride: 1 })) {
-      if (event.type === 'complete') return event.coordinateInfo.shiftedBounds;
+    // Padded, because the pool gives a very small file one worker only.
+    const source = new TextEncoder().encode('#1=IFCWALL();'.padEnd(64 * 1024));
+    for await (const event of processor.processAdaptive(source, { sizeThreshold: 0, workerCountOverride: workerCount })) {
+      if (event.type === 'complete') {
+        expect(served).toBe(workerCount);
+        return event.coordinateInfo.shiftedBounds;
+      }
     }
     throw new Error('the load did not complete');
   } finally {
@@ -77,6 +90,38 @@ const shard = (...transforms: number[][]): Batch => ({
   )],
 });
 const at = (x: number, y: number, z: number) => [1, 0, 0, x, 0, 1, 0, y, 0, 0, 1, z, 0, 0, 0, 1];
+
+/** A tilted, off-centre solid: no vertex sits on a corner of its box. */
+const SOLID = [0, 1, 1, 4, 0, 1, 3, 3, 0, 1, 2, 5, 2, 1, 4, 1, 0, 2];
+const solids = (transforms: number[][], origin: [number, number, number] = [10, 0, 0]): Batch => ({
+  meshes: [],
+  instancedOccurrences: transforms.length,
+  instancedShards: [encodeInstancedShard(
+    [{ positions: new Float32Array(SOLID), normals: new Float32Array(SOLID.length), indices: new Uint32Array([0, 1, 2, 3, 4, 5]), origin }],
+    transforms.map((transform, i) => ({ templateIndex: 0, entityId: 10 + i, color: [1, 1, 1, 1] as const, transform })),
+  )],
+});
+/** The same box, from every vertex of every placed solid. */
+function everyVertex(transforms: number[][], origin = [10, 0, 0]) {
+  const out = { min: { x: Infinity, y: Infinity, z: Infinity }, max: { x: -Infinity, y: -Infinity, z: -Infinity } };
+  for (const m of transforms.map((t) => new Float32Array(t))) {
+    for (let i = 0; i < SOLID.length; i += 3) {
+      const [a, b, c] = [SOLID[i] + origin[0], SOLID[i + 1] + origin[1], SOLID[i + 2] + origin[2]];
+      const row = (r: number) => m[r] * a + m[r + 1] * b + m[r + 2] * c + m[r + 3];
+      const at = { x: row(0), y: row(8), z: 0 - row(4) };
+      for (const k of ['x', 'y', 'z'] as const) {
+        out.min[k] = Math.min(out.min[k], at[k]);
+        out.max[k] = Math.max(out.max[k], at[k]);
+      }
+    }
+  }
+  return out;
+}
+/** Turned by `angle` about IFC Z, then moved. */
+const turned = (angle: number, x: number, y: number, z: number) => {
+  const c = Math.cos(angle), s = Math.sin(angle);
+  return [c, -s, 0, x, s, c, 0, y, 0, 0, 1, z, 0, 0, 0, 1];
+};
 
 beforeEach(() => {
   vi.stubGlobal('navigator', { hardwareConcurrency: 4, deviceMemory: 4 });
@@ -106,6 +151,82 @@ describe('bounds of GPU-instanced occurrences (#14443)', () => {
     const bounds = await loadBounds([shard([c, -c, 0, 0, c, c, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1])]);
     expect(bounds.max.x).toBeCloseTo(12 * c, 5);
     expect(bounds.min.z).toBeCloseTo(-12 * c, 5);
+  });
+
+  it.each([
+    ['mirrored', [-1, 0, 0, 5, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]],
+    ['scaled differently per axis', [2, 0, 0, 0, 0, 0.5, 0, 0, 0, 0, 3, 7, 0, 0, 0, 1]],
+    ['mirrored, scaled and turned', [-1.5, -1, 0, 5, 1, -0.5, 0, 2, 0.25, 0, 2, 0, 0, 0, 0, 1]],
+    ['axes swapped', [0, 0, 1, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1]],
+  ])('measures an occurrence that is %s', async (_name, transform) => {
+    expect(await loadBounds([solids([transform])])).toEqual(everyVertex([transform]));
+  });
+
+  it('measures a quarter turn with f32 noise like any other turn', async () => {
+    // cos(90 degrees) is 6e-17 and not 0, so two axes have a tiny second term.
+    const transforms = [turned(Math.PI / 2, 3, 4, 5), turned(Math.PI, -30, 0, 0)];
+    expect(await loadBounds([solids(transforms)])).toEqual(everyVertex(transforms));
+  });
+
+  it('gives the box over every vertex when most turned occurrences lie inside it', async () => {
+    const transforms = Array.from({ length: 200 }, (_, i) =>
+      turned(i * 0.7, 60 * Math.sin(i * 1.3), 60 * Math.cos(i * 2.1), 20 * Math.sin(i * 0.9)));
+    const expected = everyVertex(transforms);
+    expect(await loadBounds([solids(transforms)])).toEqual(expected);
+    expect(await loadBounds([solids([...transforms].reverse())])).toEqual(expected);
+    // Also when the box so far came from other shards.
+    expect(await loadBounds([solids(transforms.slice(0, 90)), solids(transforms.slice(90))])).toEqual(expected);
+  });
+
+  it('counts by box corners in a shard with a very large number of placed vertices', async () => {
+    // 60,000 vertices on a diagonal, 1,000 times: the box corner (10, 0) lies off the line.
+    const positions = new Float32Array(180_000);
+    for (let i = 0; i < 60_000; i++) positions[i * 3] = positions[i * 3 + 1] = (10 * i) / 59_999;
+    const c = Math.fround(Math.SQRT1_2);
+    const place = (count: number): Batch => ({
+      meshes: [], instancedOccurrences: count,
+      instancedShards: [encodeInstancedShard(
+        [{ positions, normals: new Float32Array(positions.length), indices: new Uint32Array([0, 1, 2]), origin: [0, 0, 0] }],
+        Array.from({ length: count }, (_, i) => ({ templateIndex: 0, entityId: i + 1, color: [1, 1, 1, 1] as const,
+          transform: [c, -c, 0, 0, c, c, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] })),
+      )],
+    });
+    // Turned by 45 degrees the diagonal runs along one axis, while the box corners reach 7.07 to each side of it.
+    expect((await loadBounds([place(1)])).max.x).toBeCloseTo(0, 5);
+    expect((await loadBounds([place(1_000)])).max.x).toBeCloseTo(10 * c, 5);
+  });
+
+  it.each([2, 3])('gives the box of one worker with %i workers', async (workers) => {
+    const transforms = Array.from({ length: 30 }, (_, i) => turned(i * 0.7, i * 3, -i, i % 7));
+    // Which local origin a mesh gets depends on the worker that builds it; f32 rounds each split differently.
+    const walls = (split: (i: number) => number): Batch[] => Array.from({ length: 6 }, (_, i) => ({
+      meshes: [{ ...flat().meshes[0], origin: [split(i), 0, 0],
+        positions: new Float32Array([0.1 - split(i), 0, 0, 120.3 + i / 3 - split(i), 1, 1, 0.1 - split(i), 2, 0]) }],
+    }));
+    const instances = [0, 1, 2].map((k) => solids(transforms.filter((_, i) => i % 3 === k)));
+    const one = await loadBounds([...walls(() => 0), ...instances]);
+    const many = await loadBounds([...instances, ...walls((i) => 40.7 * (i % workers))], { workers });
+    for (const side of ['min', 'max'] as const) {
+      for (const k of ['x', 'y', 'z'] as const) expect(many[side][k]).toBeCloseTo(one[side][k], 4);
+    }
+    expect(one.max.x).toBeGreaterThan(121);
+  });
+
+  describe('in a model moved to the origin', () => {
+    const moved = { movedBy: [2_600_000, 1_200_000, 0] as [number, number, number] };
+    const inside = [turned(0.3, 5, 5, 0), turned(1.1, -20, 8, 3), turned(2, 0, 0, 1)];
+    const far = turned(0.4, 2_600_000, 1_200_000, 0);
+
+    it('leaves out an occurrence beyond 100 km and keeps the rest, in every order', async () => {
+      const expected = everyVertex(inside);
+      expect(await loadBounds([solids([...inside, far])], moved)).toEqual(expected);
+      expect(await loadBounds([solids([far, ...inside])], moved)).toEqual(expected);
+      expect(await loadBounds([solids([far]), solids(inside)], moved)).toEqual(expected);
+    });
+
+    it('reports where the geometry is when all of it lies beyond 100 km', async () => {
+      expect(await loadBounds([solids([far])], moved)).toEqual(everyVertex([far]));
+    });
   });
 
   it('leaves out an occurrence placed at a garbage position', async () => {

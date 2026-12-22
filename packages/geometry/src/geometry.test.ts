@@ -612,7 +612,7 @@ describe('CoordinateHandler', () => {
       ]);
 
       expect(handler.getOriginShift()).toEqual({ x: 0, y: 0, z: 0 });
-      // Bounds are recomputed at the 10km threshold, dropping the outlier.
+      // The model counts as already local, so the bounds leave out what lies beyond 100 km.
       expect(handler.getFinalCoordinateInfo().originalBounds.max.x).toBe(3);
     });
 

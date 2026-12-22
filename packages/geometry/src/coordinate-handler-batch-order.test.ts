@@ -84,6 +84,14 @@ describe('model already moved to the origin: one limit in every batch (#14443)',
     expect(together).toEqual(first);
   });
 
+  it('covers geometry that lies beyond the limit as a whole, in every order', () => {
+    const far = [500_000, 500_100, 500_050].map((x, i) => () => mesh(i + 1, 1, [x, 0, 0]));
+    for (const [a, b, c] of ORDERS) {
+      const { min, max } = load([far[a]()], [far[b]()], [far[c]()]);
+      expect([min.x, max.x]).toEqual([500_000, 500_101]);
+    }
+  });
+
   it('keeps a 30 km railway whole, whichever end arrives first', () => {
     const pieces = [() => reach(1, 1_000), () => reach(2, 15_000), () => reach(3, 30_000)];
     for (const [a, b, c] of ORDERS) {

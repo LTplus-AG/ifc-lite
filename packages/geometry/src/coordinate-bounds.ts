@@ -14,11 +14,12 @@ import type { AABB, CoordinateInfo, Vec3 } from './coordinate-types.js';
  * The "normal coordinate" ceiling, in metres: 10 km, a generous campus/site.
  *
  * Two separate rules are keyed off it, and they must stay the same number:
- * `CoordinateHandler` uses it as the validation threshold once WASM RTC has
- * already shifted the model, and the viewer uses it as a per-vertex corruption
- * filter when computing bounds to fit the camera to (a vertex further than this
- * from its local origin is unshifted or garbage, and would blow the fit box out
- * so the model renders as a speck).
+ * `CoordinateHandler` uses it to decide whether geometry still needs a shift to
+ * the origin, and the viewer uses it as a per-vertex corruption filter when
+ * computing bounds to fit the camera to (a vertex further than this from its
+ * local origin is unshifted or garbage, and would blow the fit box out so the
+ * model renders as a speck). It does not limit the bounds `CoordinateHandler`
+ * reports: those use {@link RTC_LOCAL_LIMIT_M}.
  *
  * Exported because the viewer used to carry three unlinked copies of the
  * literal (`localParsingUtils`, `viewportUtils`, `useGeometryStreaming`), two of
@@ -43,10 +44,12 @@ export const MAX_REASONABLE_COORD = 1e7;
  * there, in metres: 100 km.
  *
  * Such a model can hold stray vertices that missed the move and still sit at
- * their map coordinates. Those lie at least 166 km out (the lowest UTM easting),
- * while the longest real models, roads and railways, reach some tens of
- * kilometres. One fixed limit for every batch keeps the box the same in every
- * batch order (#14443); it used to be 10 km for the first batch only.
+ * their map coordinates, mostly hundreds of kilometres out, while the longest
+ * real models, roads and railways, reach some tens of kilometres. The limit
+ * cannot tell the two apart for certain: the move already starts at 1 km, so a
+ * stray can also lie nearer than this and is then kept, and a real part further
+ * out is left out. One fixed limit for every batch keeps the box the same in
+ * every batch order (#14443); it used to be 10 km for the first batch only.
  */
 export const RTC_LOCAL_LIMIT_M = 100_000;
 

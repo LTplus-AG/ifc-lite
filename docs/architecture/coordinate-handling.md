@@ -92,7 +92,8 @@ Shifted:   (234.567, -108.766, 0.0)  ← GPU-friendly!
 | Constant | Value | Purpose |
 |----------|-------|---------|
 | `LARGE_COORD_THRESHOLD_METERS` | 1,000m (1km, was 10km before #4934) | Triggers RTC shift detection. Rust-side; ask `coord_is_large` rather than comparing against it, so the comparison (strictly greater, any axis, absolute value) stays in one place. One live exception, `ModelBounds::has_large_coordinates`, compares the six scaled bbox extents directly; it uses the same `>` so it agrees today, and routing it through the predicate is the obvious follow-up |
-| `NORMAL_COORD_THRESHOLD_M` | 10,000m | Max expected coordinate after RTC (TS, `packages/geometry/src/coordinate-handler.ts`) |
+| `NORMAL_COORD_THRESHOLD_M` | 10,000m | Above it, geometry that WASM did not move is shifted in TypeScript (TS, `packages/geometry/src/coordinate-bounds.ts`) |
+| `RTC_LOCAL_LIMIT_M` | 100,000m | Vertices of a moved model at or beyond it are left out of the model bounds (TS, `packages/geometry/src/coordinate-bounds.ts`) |
 | `MAX_REASONABLE_COORD` | 10,000,000m | Reject obviously corrupt values (TS, `CoordinateHandler`) |
 
 ## Architecture Overview
@@ -337,8 +338,9 @@ export class CoordinateHandler {
     // Authoritative pre-pass state. Undefined is reserved for native producers
     // that cannot report their coordinate frame and therefore need inference.
     private wasmRtcApplied: boolean | undefined = undefined;
-    // Active threshold used by both bounds validation and position cleanup.
-    private activeThreshold: number = 1e7;
+    // The box over all geometry, and the one over geometry within 100 km.
+    private allBounds: AABB = createEmptyBounds();
+    private localBounds: AABB = createEmptyBounds();
 
     /**
      * Record the world→render metadata the WASM pre-pass resolved for this
@@ -352,6 +354,11 @@ export class CoordinateHandler {
      * WASM metadata when `setWasmMetadata` has been called.
      */
     processMeshesIncremental(batch: MeshData[]): void;
+
+    /**
+     * Grow the bounds by GPU-instanced occurrences, which never become meshes
+     */
+    processInstancedShards(shards: readonly ArrayBuffer[]): void;
 
     /**
      * Coordinate info during (nullable) and after streaming
@@ -376,28 +383,32 @@ setWasmMetadata(lengthUnitScale: number | undefined, rtcOffset: Vec3 | null, exa
 }
 ```
 
-### Threshold Consistency
+### Limits for the Model Bounds
 
-**Critical**: The same threshold must be used for bounds calculation AND vertex cleanup.
-`processMeshesIncremental` derives it from `wasmRtcApplied` on every batch:
+The model bounds cover every vertex of the flat meshes and every occurrence of the
+GPU-instanced shards. They grow by plain unions, so they do not depend on the order in
+which batches arrive. The handler keeps two boxes:
 
-```typescript
-processMeshesIncremental(batch: MeshData[]): void {
-    // Applied WASM RTC uses the stricter post-RTC validation threshold.
-    // Known-not-applied and unknown native coordinates start broad.
-    this.activeThreshold = this.wasmRtcApplied === true
-        ? NORMAL_COORD_THRESHOLD_M
-        : this.MAX_REASONABLE_COORD;
+| Box | Leaves out |
+|-----|------------|
+| all geometry | non-finite vertices, and vertices at or beyond `MAX_REASONABLE_COORD` (10,000 km) |
+| local geometry | the same, and vertices at or beyond `RTC_LOCAL_LIMIT_M` (100 km) |
 
-    // Use same threshold for bounds...
-    const batchBounds = this.calculateBounds(batch, this.activeThreshold);
+A model already moved to the origin (`wasmRtcApplied`, or inferred for a native producer)
+reports the local box. That keeps out stray vertices that missed the move and still sit at
+their map coordinates. If all its geometry lies beyond 100 km, it reports the box over all
+geometry. Every other model always reports that box.
 
-    // ...and for vertex cleanup
-    for (const mesh of batch) {
-        this.shiftPositions(mesh.positions, this.originShift, this.activeThreshold);
-    }
-}
-```
+The 100 km limit has two known gaps. A real part more than 100 km from the origin is left
+out, and a stray nearer than that is counted.
+
+The limit applies to the bounds only. When the handler shifts vertices itself, it cleans up
+against `MAX_REASONABLE_COORD`.
+
+The handler decides that shift from the first batch with usable flat geometry: it shifts by
+the centre of that batch when WASM did not move the model and the centre distance or the
+size exceeds `NORMAL_COORD_THRESHOLD_M` (10 km). The shift, unlike the bounds, therefore
+depends on which batch arrives first. Instanced shards take no part in it.
 
 Native buffer streaming and adaptive native processing have no pre-pass decision and
 retain the legacy first-vertex vote; WASM callers set their authoritative frame first
@@ -561,7 +572,7 @@ const distance = Math.sqrt(
 |---------|--------------|----------|
 | Meshes at wrong position | RTC offset not applied consistently | Ensure all paths use same RTC offset |
 | Vertices scattered wildly | Per-vertex RTC decision | Fix to per-mesh decision |
-| Some meshes at origin | Threshold mismatch | Use consistent threshold for bounds and cleanup |
+| Some meshes at origin | Only part of the model was moved | Apply one shift to every mesh; see [Limits for the Model Bounds](#limits-for-the-model-bounds) |
 | Jittery rendering | RTC not applied | Check if `hasRtcOffset` returns true |
 
 ### Logging RTC Status
@@ -590,7 +601,7 @@ When adding a new geometry processing path:
 - [ ] Detect large coordinates using `detect_rtc_offset_for_file` - never re-derive the window from your own job list - and read the answer through `RtcVerdict` rather than re-judging the offset's magnitude. A path that starts on a PARTIAL entity index needs `resolve_partial_rtc`'s extra rung instead, or it drops to the bounds scan where a full-index re-detect would have found the offset
 - [ ] Hand the verdict to `MeshFrame::select` rather than choosing a frame yourself; that is the one place the site tier, the anchor and the wire tag are decided together
 - [ ] Apply RTC uniformly to entire mesh (not per-vertex decisions)
-- [ ] Use consistent thresholds (`NORMAL_COORD_THRESHOLD_M` 10 km, `MAX_REASONABLE_COORD` 10,000 km)
+- [ ] Use the shared limits: `NORMAL_COORD_THRESHOLD_M` (10 km) to decide a shift, `RTC_LOCAL_LIMIT_M` (100 km) for the bounds of a moved model, `MAX_REASONABLE_COORD` (10,000 km) for corrupt values
 - [ ] Surface RTC offset to callers via callbacks/return values
 - [ ] Include RTC offset in completion stats
 - [ ] Document which layer applies RTC (Rust vs TypeScript)

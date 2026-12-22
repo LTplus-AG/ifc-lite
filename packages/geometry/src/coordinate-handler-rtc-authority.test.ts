@@ -115,9 +115,11 @@ describe('CoordinateHandler authoritative WASM RTC state (#4799)', () => {
 
     const info = handler.getFinalCoordinateInfo();
     expect(info.originShift).toEqual({ x: 0, y: 0, z: 0 });
+    // Everything lies beyond the 100 km limit of a moved model. Until #14443 the
+    // box was then reported as zero; it now covers the geometry where it is.
     expect(info.originalBounds).toEqual({
-      min: { x: 0, y: 0, z: 0 },
-      max: { x: 0, y: 0, z: 0 },
+      min: { x: 500000, y: 5000000, z: 0 },
+      max: { x: 500010, y: 5000010, z: 5 },
     });
     expect(info.wasmRtcOffset).toEqual({ x: 0, y: 0, z: 0 });
     expect(info.lengthUnitScale).toBe(1);

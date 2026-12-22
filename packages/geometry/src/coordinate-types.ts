@@ -29,10 +29,12 @@ export interface CoordinateInfo {
    */
   hasLargeCoordinates: boolean;
   /**
-   * Number of batches (#5210) that held a vertex beyond
-   * `MAX_REASONABLE_COORD` or a non-finite one. The corrupted vertex is left
-   * out of the bounds, not reported, so this is the only way to learn that the
-   * mesher emitted one at all. `0` means every batch was clean.
+   * Number of flat batches and GPU-instanced shards (#5210), each counted
+   * once, that held a vertex at or beyond `MAX_REASONABLE_COORD` or a
+   * non-finite one. The corrupted vertex is left out of the bounds, not
+   * reported, so this is the only way to learn that the mesher emitted one at
+   * all. A vertex left out only for lying beyond `RTC_LOCAL_LIMIT_M`, and a
+   * shard that could not be read, are not counted.
    */
   boundsRecoveryFallbackCount?: number;
   /** RTC offset applied by WASM in IFC coordinates (Z-up). */

@@ -53,7 +53,7 @@ export class CoordinateHandler {
     private localBounds: AABB = createEmptyBounds();
     private shiftCalculated: boolean = false;
 
-    // Count of batches that held a vertex outside MAX_REASONABLE_COORD
+    // Count of flat batches and instanced shards that held a vertex outside MAX_REASONABLE_COORD
     // (#5210). The vertex is filtered out, not reported to the caller, so this
     // is the only signal that the mesher emitted one. Surfaced on `CoordinateInfo`.
     private boundsRecoveryFallbackCount: number = 0;
@@ -139,14 +139,13 @@ export class CoordinateHandler {
     }
 
     /**
-     * The model's box. A model known to be moved to the origin leaves out what
-     * lies beyond RTC_LOCAL_LIMIT_M. An inferred one does too, unless all its
-     * geometry lies out there: then the inference was wrong, not the geometry.
+     * The model's box. A model moved to the origin, known or inferred, leaves
+     * out what lies beyond RTC_LOCAL_LIMIT_M, unless all its geometry lies out
+     * there: a box around that is of more use than none.
      */
     private modelBounds(): AABB {
-        if (this.wasmRtcApplied === true) return this.localBounds;
-        if (this.localFrameInferred && hasValidBounds(this.localBounds)) return this.localBounds;
-        return this.allBounds;
+        const local = this.wasmRtcApplied === true || this.localFrameInferred;
+        return local && hasValidBounds(this.localBounds) ? this.localBounds : this.allBounds;
     }
 
     private shiftBatchPositions(meshes: MeshData[], shift: Vec3, threshold?: number): void {
@@ -254,7 +253,7 @@ export class CoordinateHandler {
     processInstancedShards(shards: readonly ArrayBuffer[]): void {
         for (const shard of shards) {
             try {
-                this.accumulate((limit) => scanInstancedShard(shard, limit));
+                this.accumulate((limit) => scanInstancedShard(shard, limit, this.localBounds));
             } catch (err) {
                 // The renderer skips an unreadable shard; it must not cost the batch its flat meshes.
                 console.warn('[CoordinateHandler] unreadable instanced shard left out of the bounds:', err);

@@ -117,7 +117,7 @@ import { getSchemaRegistryForVersion } from '@ifc-lite/parser';
 import { PropertyValueType } from '@ifc-lite/data';
 import { ifc4Registry } from './ifc4-registry.js';
 import { getSelectDefinedLeaves } from './select-qualification.js';
-import { serializeTypedMarker, toStepInteger } from './step-serialization.js';
+import { largeIntegerDigits, serializeTypedMarker, toStepInteger } from './step-serialization.js';
 import { serializePropertyValue } from './property-value-serialization.js';
 
 /** The SELECT `IfcPropertySingleValue.NominalValue` is declared as. */
@@ -192,9 +192,12 @@ function valueFitsBase(value: unknown, base: string): value is string | number |
     case 'STRING':
       return typeof value === 'string';
     case 'REAL':
-    case 'NUMBER':
       return typeof value === 'number' && Number.isFinite(value);
+    case 'NUMBER':
+      return (typeof value === 'number' && Number.isFinite(value)) || largeIntegerDigits(value) !== null;
     case 'INTEGER':
+      // An integer beyond 2^53 comes as text, so that its digits stay exact.
+      if (largeIntegerDigits(value) !== null) return true;
       // Below 1e21: `String(1e21)` is `1e+21`, no STEP INTEGER (#7679).
       return typeof value === 'number' && Number.isInteger(value) && toStepInteger(value) !== null;
     case 'BOOLEAN':
@@ -292,9 +295,9 @@ export function declaredNominalValueType(
   if (!accepted || !accepted.includes(base)) return null;
   if (!valueFitsBase(value, base)) return null;
   const constraint = CONSTRAINED_MEMBERS.get(name);
-  // `valueFitsBase` has already established a finite number for every base a
-  // constrained member resolves to (REAL / NUMBER / INTEGER) — not a coercion.
-  if (constraint && !constraint(value as number)) return relaxedMember(name, base);
+  // `valueFitsBase` has already established a finite number, or the digits of a
+  // large integer, for every base a constrained member resolves to.
+  if (constraint && !constraint(Number(value))) return relaxedMember(name, base);
   return name;
 }
 
@@ -336,7 +339,7 @@ export function validatePropertyDataType(value: string | number | boolean | null
   if (!['STRING', 'REAL', 'NUMBER', 'INTEGER', 'BOOLEAN', 'LOGICAL'].includes(base)) throw new Error('Property declaration requires a scalar IfcValue member');
   if (value !== null && !valueFitsBase(value, base)) throw new Error(`Property value does not fit ${name}`);
   const constraint = CONSTRAINED_MEMBERS.get(name);
-  if (value !== null && constraint && !constraint(value as number)) throw new Error(`Property value violates the domain of ${name}`);
+  if (value !== null && constraint && !constraint(Number(value))) throw new Error(`Property value violates the domain of ${name}`);
   const width = ifc4Registry().types[name]?.match(/^STRING\((\d+)\)/i);
   if (width && typeof value === 'string') {
     let count = 0;

@@ -125,12 +125,18 @@ describe('3DBAG area query', () => {
         const objects = fixture.features[0].CityObjects;
         objects[first + '-1'] = objects[first + '-0'];
         delete objects[first + '-0'];
+        Object.assign(objects[first], { children: [first + '-1'] });
+        fixture.features[0].vertices = [[50, 60, 0], [70, 60, 0], [50, 80, 0]];
         return Response.json(fixture);
       })
       .mockImplementation(async () => Response.json(page([second], 1)));
     const result = await fetchThreeDBagArea({ bounds, fetch });
     expect(result.source.provenance).toMatchObject({ uniqueParents: 2, uniqueParts: 2, overlaps: 2 });
     expect(result.coverage.reasons.join(' ')).toMatch(/conflicting parts.*first whole building/);
+    const pages = result.pages.map(bytes => JSON.parse(new TextDecoder().decode(bytes)));
+    expect(pages.flatMap(({ CityObjects }) => Object.keys(CityObjects))).toEqual([first, first + '-0', second, second + '-0']);
+    expect(pages.flatMap(({ CityObjects }) => CityObjects[first]?.children ?? [])).toEqual([first + '-0']);
+    expect(pages.flatMap(({ vertices }) => vertices)).toEqual([...feature(first).vertices, ...feature(second).vertices]);
     expect(result.coverage.status).toBe('partial');
   });
 

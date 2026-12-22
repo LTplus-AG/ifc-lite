@@ -14,7 +14,6 @@ import {
   FOOTPRINT_PREVIEW_ADAPTER_ID,
   GLOBAL_ELEVATION_ADAPTER_ID,
   planContext,
-  THREE_D_BAG_AREA_ADAPTER_ID,
   validateThreeDBagAreaBounds,
   WORLDWIDE_CONTEXT_CATALOG,
   type ContextPlan,
@@ -26,8 +25,10 @@ import { restartCrsNetwork } from '@/lib/geo/crs-network';
 import { resolveProjectionId } from '@/lib/geo/reproject';
 import { useViewerStore } from '@/store';
 import { configuredContextServices, contextServiceCapabilities, footprintGroundPolicy } from './context-services';
+import { declarableHeightReferences } from './regional-coverage';
 import { registerSiteContextCleanup } from './session-cleanup';
-import type { TerrainGroundGrid } from '@/hooks/ingest/regionalContextClient';
+import { AREA_ADAPTERS, DEFAULT_ADAPTERS, DEFAULT_CAPABILITIES } from './worldwide-adapters';
+import type { TerrainGroundGrid } from '@/hooks/ingest/terrainGroundGrid';
 import type { StreetscapeArea } from './streetscape-plan';
 import { planStreetscapeQueries, streetscapeArea, type StreetscapeQueries } from './streetscape-queries';
 import { extractTerrainGroundGrid } from './terrain-ground-grid';
@@ -41,6 +42,8 @@ export interface WorldwideContextPlanResult {
   projectedCenter?: readonly [number, number];
   bounds: [number, number, number, number];
   verticalCrs: string | null;
+  /** Height references the user may declare; empty unless the IFC names none at all. */
+  heightReferences?: string[];
   placementKey: string;
   layers: WorldwideLayer[];
   /** Kinds whose detailed source could not be placed; the planned layer, if any, is the approximate one. */
@@ -58,15 +61,6 @@ export interface WorldwideLayer {
   approximatePreview?: boolean;
   fallback?: WorldwideLayer;
 }
-
-const AREA_ADAPTERS: Readonly<Record<string, { provider: string; maxWidth: number }>> = {
-  'berlin-lod2': { provider: 'berlin-lod2', maxWidth: 1000 },
-  'berlin-dgm1': { provider: 'berlin-dgm1', maxWidth: 1000 },
-  'helsinki-v1': { provider: 'helsinki', maxWidth: 1000 },
-  'ea-dtm-cog-v1': { provider: 'england-cog', maxWidth: 1000 },
-  'ign-france-v1': { provider: 'ign-france', maxWidth: 2000 },
-  [THREE_D_BAG_AREA_ADAPTER_ID]: { provider: '3dbag-area', maxWidth: 2000 },
-};
 
 export function buildWorldwideLayerFile(
   layer: WorldwideLayer,
@@ -86,9 +80,6 @@ export function buildWorldwideLayerFile(
   if (adapter.provider === '3dbag-area') return buildThreeDBagAreaRequestFile(layer.bounds);
   return new File([JSON.stringify({ type: 'IfcLiteContextSource', version: 1, provider: adapter.provider, bounds: layer.bounds, layer: layer.kind })], `${adapter.provider}.context.json`, { type: 'application/json' });
 }
-
-const DEFAULT_ADAPTERS = [...Object.keys(AREA_ADAPTERS), GLOBAL_ELEVATION_ADAPTER_ID, FOOTPRINT_PREVIEW_ADAPTER_ID];
-const DEFAULT_CAPABILITIES = ['cityjson-2.0', '3dbag-rd-area', 'citygml-1.0', 'height-grid', 'ea-dtm-cog-v1'];
 
 /** Worldwide sources whose heights and outlines are approximate, whoever serves them. */
 const isApproximate = (dataset: Dataset) => dataset.adapterId === GLOBAL_ELEVATION_ADAPTER_ID || dataset.adapterId === FOOTPRINT_PREVIEW_ADAPTER_ID;
@@ -146,6 +137,7 @@ export async function resolveWorldwideContextPlan(
   const geoBounds = geographicBox(cell, radiusMetres);
   const height = frame.spatialReference.vertical?.id;
   const verticalCrs = height && own.spatialReference.vertical?.id === height ? height : null;
+  const heightReferences = declarableHeightReferences(own.spatialReference, geoBounds, height);
   const capabilities = [...DEFAULT_CAPABILITIES, ...contextServiceCapabilities()];
   const unreachable = new Set<WorldwideLayer['kind']>();
   const configured = configuredContextServices();
@@ -192,7 +184,7 @@ export async function resolveWorldwideContextPlan(
   if (cache && streetscape.unplaced.length) cache.expires = 0;
   const unavailable = [...unreachable].filter(kind => layers.every(layer => layer.kind !== kind || layer.approximatePreview));
   return captureSiteContextAnchorInputs(modelId).placement === inputs.placement
-    ? { lon, lat, crs, projectedCenter: [projected[0], projected[1]], verticalCrs, bounds: geoBounds, placementKey: inputs.placement, layers, unavailable,
+    ? { lon, lat, crs, projectedCenter: [projected[0], projected[1]], verticalCrs, heightReferences, bounds: geoBounds, placementKey: inputs.placement, layers, unavailable,
         streetscape, streetscapeFallback: streetscapeArea(cell, radiusMetres, 'osm') }
     : null;
 }

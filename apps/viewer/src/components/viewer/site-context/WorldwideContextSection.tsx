@@ -14,7 +14,6 @@ import { FOOTPRINT_PREVIEW_ADAPTER_ID, streetscapeCredits } from '@ifc-lite/site
 import { useTranslation } from '@/i18n';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
-import { SegmentedControl } from '@/components/ui/segmented-control';
 import { useViewerStore } from '@/store';
 import { SITE_CONTEXT_RADII, type SiteContextRadius } from '@/store/slices/siteContextSlice';
 import type { FederationAddModelOptions } from '@/hooks/modelLoadOptions';
@@ -31,9 +30,12 @@ import {
 } from '@/lib/site-context/worldwide-context-plan';
 import { PLAN_SOURCE_EPSG } from '@/lib/site-context/streetscape-plan';
 import { datumGridCredits } from '@/lib/geo/datum-grid-credits';
-import { loadWorldwideContext } from '@/lib/site-context/worldwide-context-load';
+import { FOOTPRINT_SOURCE_HEIGHTS_EMPTY, loadWorldwideContext } from '@/lib/site-context/worldwide-context-load';
 import { isKeptLayer, worldwideAnchorDeclaration } from '@/lib/site-context/worldwide-context-lifetime';
 import { IssueList } from './IssueList';
+import { LabeledChoice } from './LabeledChoice';
+import { RegionalCoverageSummary } from './RegionalCoverageSummary';
+import { RestoreContextBuildings } from './ContextBuildingVisibility';
 import { StreetscapeCredit, StreetscapeReach } from './StreetscapeCredit';
 import { StreetscapePlanView } from './StreetscapePlanView';
 import { WorldContextToggle } from './WorldContextToggle';
@@ -55,10 +57,12 @@ const SOURCE_KEY = {
   buildings: { measured: 'siteContext.source.buildingsMeasured', approximate: 'siteContext.source.buildingsWorldwide' },
 } as const;
 
-export function WorldwideContextSection({ modelId, addModel, removeModel }: {
+export function WorldwideContextSection({ modelId, addModel, removeModel, onConfirmVerticalDatum }: {
   modelId: string;
   addModel: (file: File, options: FederationAddModelOptions) => Promise<string | null>;
   removeModel: (modelId: string) => void;
+  /** Declares a matching height reference on the model; heights are not converted. */
+  onConfirmVerticalDatum?: (verticalCrs: string) => void;
 }) {
   const { t } = useTranslation();
   const models = useViewerStore(s => s.models);
@@ -133,22 +137,27 @@ export function WorldwideContextSection({ modelId, addModel, removeModel }: {
           <p className="text-xs text-muted-foreground">
             {plan.lat.toFixed(4)}°, {plan.lon.toFixed(4)}° · {plan.crs}{plan.verticalCrs && ` / ${plan.verticalCrs}`}
           </p>
-          {grids.length > 0 && (
-            <p className="text-2xs text-muted-foreground break-words">
-              {grids.map((credit, index) => <Fragment key={credit.text}>{index > 0 && ' · '}<StreetscapeCredit credit={credit} /></Fragment>)}
-            </p>
-          )}
           {!plan.verticalCrs && <p className="text-xs text-warn">{t('siteContext.worldwide.heightRequired')}</p>}
-          {KINDS.some(kind => loadedFrom(kind)?.approximate || plannedFrom(kind)?.approximatePreview) && <p className="text-2xs text-muted-foreground">{t('siteContext.worldwide.caveat')}</p>}
-          <SegmentedControl
+          {onConfirmVerticalDatum && !!plan.heightReferences?.length && (
+            <div className="space-y-1" data-testid="worldwide-confirm-height">
+              <div className="flex flex-wrap gap-1">
+                {plan.heightReferences.map(crs => (
+                  <Button key={crs} type="button" size="sm" variant="outline" className="h-6 px-2 text-2xs" disabled={busy} onClick={() => onConfirmVerticalDatum(crs)}>
+                    {t('siteContext.worldwide.confirmHeight', { crs })}
+                  </Button>
+                ))}
+              </div>
+              <p className="text-2xs text-muted-foreground">{t('siteContext.worldwide.confirmHeightHint')}</p>
+            </div>
+          )}
+          <LabeledChoice
             label={t('siteContext.section.radius')}
-            size="sm"
             value={String(radius)}
             disabled={busy}
             options={SITE_CONTEXT_RADII.map(r => ({ value: String(r), label: t('siteContext.section.radiusValue', { radius: r }) }))}
             onValueChange={value => choose({ radius: Number(value) as SiteContextRadius })}
           />
-          <fieldset className="min-w-0 space-y-2" disabled={busy}>
+          <fieldset className="min-w-0 space-y-3" disabled={busy}>
             <legend className="text-xs text-muted-foreground">{t('siteContext.section.categories')}</legend>
             {KINDS.map(kind => {
               const choice = choices.find(layer => layer.kind === kind);
@@ -166,6 +175,16 @@ export function WorldwideContextSection({ modelId, addModel, removeModel }: {
               const credits = new Map([...shown, ...next]
                 .map(credit => [`${credit.datasetId}:${credit.text}`, credit]));
               const unconfirmed = planned && planned.dataset.coverage.confidence !== 'verified' && ` · ${t('siteContext.worldwide.coverageUnconfirmed')}`;
+              // The footprints are the planned source, or stand in for a detailed one that failed.
+              const footprints = [choice, choice?.fallback].find(layer => layer?.dataset.adapterId === FOOTPRINT_PREVIEW_ADAPTER_ID);
+              const unplacedIssue = kind === 'buildings' && footprints && result?.status !== 'error'
+                ? result?.issues.find(issue => issue.code === FOOTPRINT_SOURCE_HEIGHTS_EMPTY)
+                : undefined;
+              const loadFootprintsAs = (mode: FootprintMassingMode) => {
+                if (!footprints) return;
+                choose({ massing: mode });
+                void loadWorldwideContext(modelId, plan, radius, [footprints], mode, addModel, removeModel, false);
+              };
               return (
                 <div key={kind} className="min-w-0 space-y-1">
                   <Checkbox
@@ -184,11 +203,6 @@ export function WorldwideContextSection({ modelId, addModel, removeModel }: {
                       {t('siteContext.worldwide.next', { source: t(SOURCE_KEY[kind][planned.approximatePreview ? 'approximate' : 'measured']) })}{unconfirmed}
                     </p>
                   )}
-                  {standIn && (
-                    <p className="text-2xs text-muted-foreground break-words">
-                      {t('siteContext.worldwide.fallback', { source: t(SOURCE_KEY[kind][standIn.approximatePreview ? 'approximate' : 'measured']) })}
-                    </p>
-                  )}
                   {unavailable && (
                     <div className="space-y-1">
                       <p className="text-2xs text-warn">{t('siteContext.worldwide.sourceUnavailable')}</p>
@@ -196,9 +210,28 @@ export function WorldwideContextSection({ modelId, addModel, removeModel }: {
                     </div>
                   )}
                   {source?.standsIn && <p className="text-2xs text-warn">{t('siteContext.worldwide.standsIn')}</p>}
-                  {result && <output className="block text-2xs text-muted-foreground">{t(`siteContext.status.${result.status}`)}</output>}
+                  {result && !(result.status === 'idle' && unplacedIssue) && (
+                    <output className="block text-2xs text-muted-foreground">{t(`siteContext.status.${result.status}`)}</output>
+                  )}
                   {result?.status === 'error' && <p role="alert" className="text-2xs text-error">{t('siteContext.worldwide.loadFailed')}</p>}
-                  <IssueList summary={t('siteContext.card.issues')} messages={result?.issues.map(issue => issue.message) ?? []} />
+                  {unplacedIssue && (
+                    <div
+                      data-testid="worldwide-footprints-unplaced-notice"
+                      className="rounded border border-border p-1.5 space-y-1 text-2xs text-muted-foreground break-words"
+                    >
+                      <output className="block text-foreground">{unplacedIssue.message}</output>
+                      <p>{t(loaded ? 'siteContext.worldwide.sourceHeightsKeptPreviousHint' : 'siteContext.worldwide.sourceHeightsEmptyHint')}</p>
+                      <div className="flex flex-wrap gap-1">
+                        <Button type="button" size="sm" variant="outline" className="h-6 px-2 text-2xs" data-testid="worldwide-try-estimated-3d" disabled={busy} onClick={() => loadFootprintsAs('estimated')}>
+                          {t('siteContext.worldwide.tryEstimated3d')}
+                        </Button>
+                        <Button type="button" size="sm" variant="outline" className="h-6 px-2 text-2xs" data-testid="worldwide-try-flat-2d" disabled={busy} onClick={() => loadFootprintsAs('planar')}>
+                          {t('siteContext.worldwide.tryFlat2d')}
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+                  <IssueList summary={t('siteContext.card.issues')} messages={result?.issues.filter(issue => issue !== unplacedIssue).map(issue => issue.message) ?? []} />
                   {credits.size > 0 && (
                     <details className="text-2xs text-muted-foreground break-words">
                       <summary>{t('siteContext.card.attribution')}</summary>
@@ -208,61 +241,64 @@ export function WorldwideContextSection({ modelId, addModel, removeModel }: {
                           <a href={credit.termsUrl} target="_blank" rel="noreferrer noopener" className="underline">{t('siteContext.card.terms')}</a>
                         </p>
                       ))}
+                      {standIn && (
+                        <p>{t('siteContext.worldwide.fallback', { source: t(SOURCE_KEY[kind][standIn.approximatePreview ? 'approximate' : 'measured']) })}</p>
+                      )}
                     </details>
                   )}
                   {loaded && (
-                    <Checkbox
-                      containerClassName="text-xs"
-                      label={t('siteContext.worldwide.showLayer', { layer: t(`siteContext.category.${kind}`) })}
-                      checked={loaded.visible}
-                      onCheckedChange={checked => useViewerStore.getState().setModelVisibility(loaded.id, checked)}
-                    />
+                    <>
+                      <Checkbox
+                        containerClassName="text-xs"
+                        label={t('siteContext.worldwide.showLayer', { layer: t(`siteContext.category.${kind}`) })}
+                        checked={loaded.visible}
+                        onCheckedChange={checked => useViewerStore.getState().setModelVisibility(loaded.id, checked)}
+                      />
+                      {kind === 'buildings' && (
+                        <>
+                          <RestoreContextBuildings modelId={loaded.id} />
+                          <p className="text-2xs text-muted-foreground">{t('siteContext.worldwide.hideContextBuildingHint')}</p>
+                        </>
+                      )}
+                    </>
                   )}
                 </div>
               );
             })}
+            <div className="min-w-0 space-y-1">
+              <Checkbox
+                containerClassName="text-xs" label={t('siteContext.plan.load')}
+                checked={sitePlan} onCheckedChange={checked => choose({ sitePlan: checked })}
+              />
+              {sitePlan && (
+                <div className="space-y-1 text-2xs text-muted-foreground break-words" data-testid="site-plan-sources">
+                  {plan.streetscape.unplaced.map(provider => (
+                    <p key={provider} className="text-warn">{streetscapeCredits(provider, plan.bounds)[0].text} · {t('siteContext.worldwide.sourceUnavailable')}</p>
+                  ))}
+                  {plan.streetscape.unplaced.length > 0 && retry}
+                  <details>
+                    <summary>{t('siteContext.card.attribution')}</summary>
+                    <p>{t('siteContext.plan.sources')}</p>
+                    <ul className="ml-4 list-disc">
+                      {planSources.flatMap(({ provider, bounds, limitedRadius }) => streetscapeCredits(provider, bounds).map(credit => (
+                        <li key={credit.datasetId}>
+                          <StreetscapeCredit credit={credit} />{limitedRadius !== undefined && <> <StreetscapeReach radius={limitedRadius} /></>}
+                        </li>
+                      )))}
+                    </ul>
+                  </details>
+                </div>
+              )}
+            </div>
           </fieldset>
-          <SegmentedControl
-            label={t('siteContext.style.label')}
-            size="sm"
-            value={visualStyle}
-            disabled={busy}
-            options={CONTEXT_VISUAL_STYLES.map(style => ({ value: style, label: t(STYLE_LABEL_KEY[style]) }))}
-            onValueChange={value => applySiteContextVisualStyle(value as ContextVisualStyle)}
-          />
           {choices.some(layer => layer.dataset.adapterId === FOOTPRINT_PREVIEW_ADAPTER_ID) && (
-            <SegmentedControl
+            <LabeledChoice
               label={t('siteContext.massing.label')}
-              size="sm"
               value={massing}
               disabled={busy}
               options={MASSING_OPTIONS.map(option => ({ value: option.value, label: t(option.labelKey) }))}
               onValueChange={value => choose({ massing: value as FootprintMassingMode })}
             />
-          )}
-          <Checkbox
-            containerClassName="text-xs" label={t('siteContext.plan.load')}
-            disabled={busy} checked={sitePlan} onCheckedChange={checked => choose({ sitePlan: checked })}
-          />
-          {sitePlan && (
-            <div className="text-2xs text-muted-foreground break-words" data-testid="site-plan-sources">
-              <p>{t('siteContext.plan.sources')}</p>
-              <ul className="ml-4 list-disc">
-                {planSources.flatMap(({ provider, bounds, limitedRadius }) => streetscapeCredits(provider, bounds).map(credit => (
-                  <li key={credit.datasetId}>
-                    <StreetscapeCredit credit={credit} />{limitedRadius !== undefined && <> <StreetscapeReach radius={limitedRadius} /></>}
-                  </li>
-                )))}
-              </ul>
-              {plan.streetscape.unplaced.length > 0 && (
-                <div className="space-y-1">
-                  {plan.streetscape.unplaced.map(provider => (
-                    <p key={provider} className="text-warn">{streetscapeCredits(provider, plan.bounds)[0].text} · {t('siteContext.worldwide.sourceUnavailable')}</p>
-                  ))}
-                  {retry}
-                </div>
-              )}
-            </div>
           )}
           <div className="flex flex-wrap items-center gap-1.5">
             <Button type="button" size="sm" className="h-7 px-2 text-xs" disabled={busy || (!layers.length && !sitePlan)} onClick={() => {
@@ -281,9 +317,6 @@ export function WorldwideContextSection({ modelId, addModel, removeModel }: {
               </Button>
             )}
           </div>
-          <p className="text-2xs text-muted-foreground">{t('siteContext.worldwide.privacy')}</p>
-          {streetPlan?.modelId === modelId && streetPlan.radius === radius
-            && streetPlan.declaration === worldwideAnchorDeclaration(modelId) && <StreetscapePlanView plan={streetPlan} />}
           {running && progress && <output className="block text-2xs text-muted-foreground">{t(progress.stage === 'terrain-grid' ? 'siteContext.worldwide.loadingTerrain'
               : progress.stage === 'buildings' ? 'siteContext.worldwide.loadingBuildings' : 'siteContext.worldwide.loadingPlan')}</output>}
           {planError?.modelId === modelId && (
@@ -296,6 +329,23 @@ export function WorldwideContextSection({ modelId, addModel, removeModel }: {
             </div>
           )}
           {error && <p role="alert" className="text-xs text-error">{error}</p>}
+          {KINDS.some(kind => loadedFrom(kind)?.approximate || plannedFrom(kind)?.approximatePreview) && <p className="text-2xs text-muted-foreground">{t('siteContext.worldwide.caveat')}</p>}
+          <p className="text-2xs text-muted-foreground">{t('siteContext.worldwide.privacy')}</p>
+          {grids.length > 0 && (
+            <p className="text-2xs text-muted-foreground break-words">
+              {grids.map((credit, index) => <Fragment key={credit.text}>{index > 0 && ' · '}<StreetscapeCredit credit={credit} /></Fragment>)}
+            </p>
+          )}
+          {streetPlan?.modelId === modelId && streetPlan.radius === radius
+            && streetPlan.declaration === worldwideAnchorDeclaration(modelId) && <StreetscapePlanView plan={streetPlan} />}
+          <LabeledChoice
+            label={t('siteContext.style.label')}
+            value={visualStyle}
+            disabled={busy}
+            options={CONTEXT_VISUAL_STYLES.map(style => ({ value: style, label: t(STYLE_LABEL_KEY[style]) }))}
+            onValueChange={value => applySiteContextVisualStyle(value as ContextVisualStyle)}
+          />
+          <RegionalCoverageSummary defaultOpen={false} />
         </>
       )}
     </div>

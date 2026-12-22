@@ -3,6 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { TessellationQuality } from '@ifc-lite/geometry';
+import type { Attribution } from '@ifc-lite/geodata-ch';
+import type { SiteContextIssue } from '@ifc-lite/site-context';
 import type { WorldwideAnchor } from '@/store/slices/siteContextSlice';
 import type { LandXmlGeorefAssumptions } from './ingest/landXmlGeorefAssumptions.js';
 
@@ -79,6 +81,16 @@ export interface ModelLoadOptions {
   siteContextArrival?: SiteContextArrival;
 }
 
+/** Structured detail when a valid footprint preview has zero 3D geometry solely because source heights/ground omitted all footprints. */
+export interface EmptyFootprintPreviewDetail {
+  kind: 'buildings';
+  unplacedCount: number;
+  totalCount: number;
+  message: string;
+  issues: readonly SiteContextIssue[];
+  attribution: readonly Attribution[];
+}
+
 /** Which fetch run a site-context load belongs to, so the one arrival step can tell a live run from a cancelled one. */
 export interface SiteContextArrival {
   /** The run's identity in the slice (`siteContextAbort`). */
@@ -91,6 +103,8 @@ export interface SiteContextArrival {
   worldwideAnchor?: WorldwideAnchor;
   /** False once the run was cancelled, replaced or detached: its model is then not adopted. */
   isCurrent(): boolean;
+  /** Panel-owned handler when a valid footprint preview yields 0/N placed 3D buildings in source-heights mode. Return true if handled inline so global load-error UI is not shown. */
+  onEmptyFootprintPreview?: (detail: EmptyFootprintPreviewDetail) => boolean;
 }
 
 /** Federation placement/display options share loader ownership and source handles. */

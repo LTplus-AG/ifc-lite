@@ -69,6 +69,34 @@ it('writes a node once, and names the second place', () => {
   assert.deepEqual(scene.issues.filter(({ code }) => code === 'sharedNode').map(issue => [issue.path, issue.effect]), [[path, 'dropped']]);
 });
 
+it('leaves out the one output whose digest is wrong or whose node is missing, and keeps the others', () => {
+  const names = (file: IfcxFile) => {
+    const { elements, issues } = readExportScene([file]);
+    const element = elements.find(({ name }) => name === 'Basin_3')!;
+    return [element.meshes.map(({ name }) => name), issues.filter(({ path, code }) => path === element.path && code === 'geometryNotVerified').length];
+  };
+  assert.deepEqual(names(catalog), [['Body', 'Clearance.functional', 'Clearance.installation'], 0]);
+  const body = (file: IfcxFile) => file.data.find(({ path }) => path === nodeOf(file, 'Basin_3').children!.Body)!;
+  const changed = structuredClone(catalog);
+  (body(changed).attributes!['usd::usdgeom::mesh'] as { points: number[][] }).points[0][0] += 0.001;
+  assert.deepEqual(names(changed), [['Clearance.functional', 'Clearance.installation'], 1]);
+  const missing = structuredClone(catalog);
+  missing.data = missing.data.filter(({ path }) => path !== body(catalog).path);
+  assert.deepEqual(names(missing), [['Clearance.functional', 'Clearance.installation'], 1]);
+});
+
+it('names each node that has no place in the tree, no class or no target, and nothing the elements use', () => {
+  const at = (file: IfcxFile) => readExportScene([file]).issues.filter(({ message }) => !message.startsWith('Not written'));
+  assert.deepEqual(at(catalog), []);
+  const code = (code: string) => ({ attributes: { 'bsi::ifc::class': { code } } });
+  const file = layer(
+    { path: 'project', children: { Group: 'group', Again: 'group', Gone: 'gone' }, ...code('IfcProject') },
+    { path: 'group', children: { W: 'wall' } }, { path: 'wall', ...code('IfcWall') }, { path: 'loose', attributes: { 'org.example::note': 1 } });
+  assert.deepEqual(at(file).map(({ path, code, effect }) => [path, code, effect]).sort(), [
+    ['group', 'sharedNode', 'dropped'], ['group', 'unsupportedClass', 'dropped'], ['loose', 'notInProject', 'dropped'], ['project', 'notMapped', 'loss'],
+  ]);
+});
+
 it('names a type edge that does not follow from the class of the occurrence', () => {
   const { path } = nodeOf(catalog, 'Basin_1');
   const scene = readExportScene([catalog, layer({ path, attributes: { 'bsi::ifc::class': { code: 'IfcTank' } } })]);

@@ -1149,10 +1149,14 @@ for (const { effect, path, message } of issues) console.warn(effect, path, messa
 - A class or enumeration value that IFC4.3 deprecates is written as the one its
   documentation names instead, and reported: `IfcElectricDistributionBoard` as
   `IfcDistributionBoard`, a cable carrier `TEE` as `JUNCTION`. Without such a
-  replacement the node is dropped.
+  replacement the node is dropped when the validation service of buildingSMART
+  refuses the value, and written as it is when only the documentation deprecates it.
+- An `IfcSpace` and a node without a class are not written. What stands below
+  them goes into the storey around them, at the same place.
 
-`issues` names every node that is not in the output (`dropped`) and everything a
-written node lost or has as something else (`loss`). An instance is dropped when its values changed after
+`issues` names every node that is not in the output (`dropped`), everything a
+written node lost or has as something else (`loss`), and what a reader should
+know about a node that is all there (`notice`). An instance is dropped when its values changed after
 its geometry was stored. Geometry that does not match its digest is left out.
 The export throws when the file has no `IfcProject`, when IFC does not allow the
 nesting of its spatial nodes, and when a spatial node is mirrored or scaled.

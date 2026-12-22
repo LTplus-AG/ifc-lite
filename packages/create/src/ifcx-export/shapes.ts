@@ -30,7 +30,7 @@ interface Shape {
 
 export type ReportLoss = (code: ExportIssue['code'], message: string) => void;
 
-/** Group the meshes of an element into representations. The names come sorted from the scene. */
+/** Group the meshes of an element into representations, one view for each identifier. The names come sorted from the scene. */
 export function shapesOf(element: ExportElement, report: ReportLoss): Shape[] {
   const shapes = new Map<string, Shape>();
   const cutting: string[] = [];
@@ -43,15 +43,24 @@ export function shapesOf(element: ExportElement, report: ReportLoss): Shape[] {
     const key = JSON.stringify([identifier, view]);
     let shape = shapes.get(key);
     if (!shape) shapes.set(key, shape = { identifier, view, parts: [] });
-    shape.parts.push({ mesh, part });
+    shape.parts.push({ mesh, part: mesh.part ?? part });
   }
   if (cutting.length) report('geometryNotWritten', `No opening is written, so ${cutting.join(', ')} is left out and the stored body stays as it was cut`);
-  return [...shapes.values()];
+  const chosen = new Map<string, Shape>();
+  for (const shape of shapes.values()) {
+    if (!chosen.has(shape.identifier) || shape.view === 'MODEL_VIEW') chosen.set(shape.identifier, shape);
+  }
+  for (const shape of shapes.values()) {
+    if (chosen.get(shape.identifier) !== shape) report('geometryNotWritten', `${shape.identifier} is written for one view, and not for ${shape.view}`);
+    // A single mesh is the whole body, whatever the node that holds it is called.
+    else if (shape.parts.length === 1 && shape.parts[0].mesh.part !== undefined) shape.parts[0].part = undefined;
+  }
+  return [...chosen.values()];
 }
 
 /** Equal for two occurrences that can share the maps of their type. */
 export function shapesKey(shapes: readonly Shape[]): string {
-  return JSON.stringify(shapes.map(({ identifier, view, parts }) => [identifier, view, parts.map(({ mesh }) => [mesh.name, mesh.key])]));
+  return JSON.stringify(shapes.map(({ identifier, view, parts }) => [identifier, view, parts.map(({ mesh, part }) => [mesh.name, mesh.key, part])]));
 }
 
 interface RepresentationMap {

@@ -108,7 +108,7 @@ describe('stated attributes', () => {
   it('leaves to the type what the type decides', () => {
     const type = statedValues(ifc4, 'IfcDoor', 'type', { PredefinedType: 'DOOR', OperationType: 'SINGLE_SWING_LEFT' }).values;
     const same = statedValues(ifc4, 'IfcDoor', 'occurrence', { PredefinedType: 'DOOR', OperationType: 'SINGLE_SWING_LEFT', OverallWidth: 1 }, type);
-    expect(same).toEqual({ values: { OverallWidth: '1.' }, skipped: [], replaced: [], fault: undefined });
+    expect(same).toEqual({ values: { OverallWidth: '1.' }, skipped: [], deprecated: [], fault: undefined });
     const other = statedValues(ifc4, 'IfcDoor', 'occurrence', { PredefinedType: 'GATE', OperationType: 'SINGLE_SWING_RIGHT' }, type);
     expect(other.values).toEqual({});
     expect(other.skipped).toHaveLength(2);
@@ -121,11 +121,25 @@ describe('stated attributes', () => {
       for (const member of ['type', 'occurrence'] satisfies Member[]) {
         const result = statedValues(ifc4x3, 'IfcCableCarrierFitting', member, { PredefinedType: stated });
         expect(result).toMatchObject({ values: { PredefinedType: `.${written}.` }, skipped: [], fault: undefined });
-        expect(result.replaced).toEqual([expect.stringContaining(written)]);
+        expect(result.deprecated).toEqual([expect.stringContaining(written)]);
         expect(statedValues(ifc4, 'IfcCableCarrierFitting', member, { PredefinedType: stated }))
-          .toEqual({ values: { PredefinedType: `.${stated}.` }, skipped: [], replaced: [], fault: undefined });
+          .toEqual({ values: { PredefinedType: `.${stated}.` }, skipped: [], deprecated: [], fault: undefined });
       }
     }
+  });
+
+  it('writes a value that only the documentation deprecates as it is, and says so', () => {
+    const notes = (schema: typeof ifc4, className: string, PredefinedType: string) => {
+      const { values, deprecated, fault } = statedValues(schema, className, 'type', { PredefinedType });
+      expect([values, fault]).toEqual([{ PredefinedType: `.${PredefinedType}.` }, undefined]);
+      return deprecated.length;
+    };
+    for (const schema of [ifc4, ifc4x3]) {
+      for (const value of ['COMPLEX', 'ELEMENT', 'PARTIAL']) expect(notes(schema, 'IfcBuildingElementProxy', value)).toBe(1);
+      expect(notes(schema, 'IfcSanitaryTerminal', 'WCSEAT')).toBe(1);
+      expect(notes(schema, 'IfcSanitaryTerminal', 'SINK')).toBe(0);
+    }
+    expect([notes(ifc4, 'IfcFooting', 'CAISSON_FOUNDATION'), notes(ifc4x3, 'IfcFooting', 'CAISSON_FOUNDATION')]).toEqual([0, 1]);
   });
 
   it('writes the class that replaces a deprecated one, with every value the old one had', () => {
@@ -141,11 +155,12 @@ describe('stated attributes', () => {
     expect(statedValues(ifc4, 'IfcWall', 'type', { PredefinedType: 'STANDARD' }).fault?.message).toContain('deprecated');
     expect(statedValues(ifc4x3, 'IfcBuildingElementProxy', 'type', { PredefinedType: 'PROVISIONFORVOID' }).fault?.message).toContain('deprecated');
     expect(statedValues(ifc4, 'IfcBuildingElementProxy', 'type', { PredefinedType: 'PROVISIONFORVOID' }).fault).toBeUndefined();
-    const construction = { ConstructionType: 'COMPOSITE' };
-    expect(statedValues(ifc4, 'IfcPile', 'occurrence', construction).values).toEqual({ ConstructionType: '.COMPOSITE.' });
-    expect(statedValues(ifc4x3, 'IfcPile', 'occurrence', construction)).toMatchObject({ values: {}, fault: undefined });
     for (const schema of [ifc4, ifc4x3]) {
-      expect(statedValues(schema, 'IfcReinforcingBar', 'occurrence', { SteelGrade: 'B500', BarLength: 1 }).values).toEqual({ BarLength: '1.' });
+      expect(statedValues(schema, 'IfcReinforcingBar', 'occurrence', { SteelGrade: 'B500', BarLength: 1, NominalDiameter: 1, BarSurface: 'PLAIN', Tag: 'T' }).values).toEqual({ Tag: "'T'" });
+      expect(statedValues(schema, 'IfcReinforcingBar', 'type', { BarLength: 1, NominalDiameter: 1 }).values).toEqual({ BarLength: '1.', NominalDiameter: '1.' });
+      expect(statedValues(schema, 'IfcReinforcingMesh', 'occurrence', { MeshLength: 1, LongitudinalBarSpacing: 1, TransverseBarNominalDiameter: 1 }).skipped).toHaveLength(3);
+      expect(statedValues(schema, 'IfcMechanicalFastener', 'occurrence', { NominalDiameter: 1, NominalLength: 1 }).skipped).toHaveLength(2);
+      expect(statedValues(schema, 'IfcPile', 'occurrence', { ConstructionType: 'COMPOSITE' })).toMatchObject({ values: {}, fault: undefined });
       expect(statedValues(schema, 'IfcStairFlight', 'occurrence', { NumberOfRisers: 3, NumberOfTreads: 2, RiserHeight: 1, TreadLength: 1 }).values).toEqual({});
     }
     const bar = { NominalDiameter: 0.01, SheathDiameter: 0.02 };

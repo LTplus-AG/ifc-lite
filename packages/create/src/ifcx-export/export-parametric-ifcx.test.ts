@@ -4,9 +4,10 @@
 
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import type { IfcxFile, IfcxNode } from '@ifc-lite/ifcx';
+import type { ExportElement, IfcxFile, IfcxNode } from '@ifc-lite/ifcx';
 import { model, moved, node, PROJECT, readBack, rows, TETRAHEDRON, volume, worldTriangles, type NodeOptions } from './__test__/ifcx-models.oracle.js';
 import { exportParametricIfcx } from './export-parametric-ifcx.js';
+import { shapesOf } from './shapes.js';
 
 const catalog = JSON.parse(readFileSync(
   new URL('../../../../tests/vectors/ifcx-param/catalog-products.ifcx', import.meta.url), 'utf8')) as IfcxFile;
@@ -185,7 +186,7 @@ describe('exportParametricIfcx: types and structure', () => {
     expect(dropped(ifc4x3.issues)).toEqual([['civil', 'classNotInSchema']]);
   });
 
-  it('writes the replacement of a deprecated class or value in IFC4.3, and reports it for type and occurrence', () => {
+  it('writes the replacement of a deprecated class or value in IFC4.3, and says so for type and occurrence', () => {
     const file = storeyModel({
       Board: node('board', 'IfcElectricDistributionBoard', { inherits: { electricDistributionBoardType: 'boards' } }),
       Tee: node('tee', 'IfcCableCarrierFitting', { attributes: { 'ifcxparam::ifc': { occurrence: { PredefinedType: 'TEE' } } } }),
@@ -193,7 +194,7 @@ describe('exportParametricIfcx: types and structure', () => {
     const replaced = (schema: 'IFC4' | 'IFC4X3') => {
       const { content, issues } = exportParametricIfcx([file], { schema });
       expect(dropped(issues)).toEqual([]);
-      return { content, paths: issues.filter(({ code }) => code === 'replaced').map(({ path }) => path) };
+      return { content, paths: issues.filter(({ code }) => code === 'deprecated').map(({ path }) => path) };
     };
     const ifc4 = replaced('IFC4');
     expect(ifc4.paths).toEqual([]);
@@ -205,6 +206,37 @@ describe('exportParametricIfcx: types and structure', () => {
     expect(ifc4x3.content).toMatch(/=IFCRELDEFINESBYTYPE\(/);
     expect(ifc4x3.content).toMatch(/=IFCCABLECARRIERFITTING\(.*\.JUNCTION\.\)/);
     expect(ifc4x3.content).not.toContain('IFCELECTRICDISTRIBUTIONBOARD');
+  });
+
+  it('writes a class that only the documentation deprecates, and says so', () => {
+    const { content, issues } = exportParametricIfcx([storeyModel({ F: node('f', 'IfcFurnishingElement') })], { schema: 'IFC4X3' });
+    expect(content).toContain('=IFCFURNISHINGELEMENT(');
+    expect(issues.map(({ path, code, effect }) => [path, code, effect])).toEqual([['f', 'deprecated', 'notice']]);
+  });
+
+  it('puts what stands in a space into the storey around it, at its place', async () => {
+    const space = node('space', 'IfcSpace', { transform: moved(1, 2, 3), children: { V: 'v' } });
+    const { content, issues } = exportParametricIfcx([storeyModel({ Room: space }, [node('v', 'IfcValve', { transform: moved(1, 0, 0), mesh: true })])], { schema: 'IFC4' });
+    expect(dropped(issues)).toEqual([['space', 'unsupportedClass']]);
+    const file = await readBack(content);
+    const [contained] = file.of('IfcRelContainedInSpatialStructure');
+    expect([contained.attributes[4], file.get(contained.attributes[5]).type]).toEqual([[file.of('IfcValve')[0].id], 'IFCBUILDINGSTOREY']);
+    expect(worldTriangles(file, file.of('IfcValve')[0]).flat()).toContainEqual([2, 2, 3]);
+  });
+
+  it('writes one view of a representation, and several meshes without a bake as named parts of one body', async () => {
+    const wall = node('wall', 'IfcWall', { children: { Core: 'core', Finish: 'finish' } });
+    const parts = ['core', 'finish'].map(path => node(path, undefined, { mesh: true }));
+    const file = await readBack(exportParametricIfcx([storeyModel({ Wall: wall }, parts)], { schema: 'IFC4' }).content);
+    expect(file.of('IfcShapeAspect').map(({ attributes }) => attributes[1])).toEqual(['Core', 'Finish']);
+    expect(file.of('IfcTriangulatedFaceSet')).toHaveLength(2);
+
+    const mesh = { points: TETRAHEDRON.points, indices: TETRAHEDRON.faceVertexIndices, key: 'k' };
+    const element = { meshes: ['Body', 'Body@PLAN_VIEW', 'Axis@PLAN_VIEW', 'Axis@SECTION_VIEW'].map(name => ({ ...mesh, name })) } as unknown as ExportElement;
+    const lost: string[] = [];
+    expect(shapesOf(element, (_, message) => lost.push(message)).map(({ identifier, view }) => [identifier, view]))
+      .toEqual([['Body', 'MODEL_VIEW'], ['Axis', 'PLAN_VIEW']]);
+    expect(lost).toHaveLength(2);
   });
 
   it.each(SCHEMAS)('refuses a generic flow class in %s, and takes the exact ones below it', schema => {
@@ -287,6 +319,16 @@ describe('exportParametricIfcx: strings and reports', () => {
   it('writes a string in NFC', () => {
     const { content } = exportParametricIfcx([storeyModel({ 'Tu\u0308r': node('d', 'IfcDoor') })], { schema: 'IFC4' });
     expect(content).toContain("'T\\X2\\00FC\\X0\\r'");
+  });
+
+  it('writes a fixed time stamp for a file that has none, so that two exports stay the same', () => {
+    for (const timestamp of ['', '2026-13-45T99:00:00Z', 'yesterday']) {
+      const file = storeyModel({});
+      file.header.timestamp = timestamp;
+      const { content, issues } = exportParametricIfcx([file], { schema: 'IFC4' });
+      expect(content).toContain("'model.ifc','1970-01-01T00:00:00Z',");
+      expect(issues.map(({ path }) => path)).toEqual([PROJECT]);
+    }
   });
 
   it('names every node and value that is left out', () => {

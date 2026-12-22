@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { ATTR, type ComposedNode } from '../types.js';
-import type { BakedNodeCheck } from './baked-nodes.js';
+import type { BakedNodeCheck, outputFaultReader } from './baked-nodes.js';
 import type { ExportElement, ExportIssueCode, ExportMesh } from './export-scene-types.js';
 import { PARAM_BAKED, PARAM_DERIVED, paramRecord } from './inputs-hash.js';
 import { determinant, IDENTITY, localMatrix, transformPoint, type Matrix } from './matrix.js';
@@ -32,13 +32,13 @@ function place(mesh: Pick<ExportMesh, 'points' | 'indices'>, matrix: Matrix): Pi
   return { points, indices };
 }
 
-function addMesh(element: ExportElement, name: string, node: ComposedNode, matrix: Matrix | undefined, report: Report): void {
+function addMesh(element: ExportElement, name: string, node: ComposedNode, matrix: Matrix | undefined, report: Report, part?: string): void {
   if (!matrix) return report('geometryNotWritten', `The transform of ${name} cannot be read`);
   const mesh = triangles(node.attributes.get(ATTR.MESH));
   if (typeof mesh === 'string') return report('geometryNotWritten', `The mesh of ${name} ${mesh}`);
   if (!mesh) return;
   const key = matrix === IDENTITY ? node.path : `${node.path} ${JSON.stringify(matrix)}`;
-  element.meshes.push({ name, key, ...place(mesh, matrix) });
+  element.meshes.push({ name, key, ...(part !== undefined && { part }), ...place(mesh, matrix) });
 }
 
 /** Whether the node shows colours of its own or from its material. */
@@ -46,23 +46,39 @@ export function hasColour(node: ComposedNode): boolean {
   return node.attributes.has(ATTR.DIFFUSE_COLOR) || node.attributes.has(ATTR.OPACITY);
 }
 
-/** Add what the bake stored for this element, unless a digest does not match or could not be checked. */
-export function addBakedMeshes(element: ExportElement, node: ComposedNode, check: BakedNodeCheck | undefined, report: Report): void {
+/**
+ * Add what the bake stored for this element. An output whose digest does not match stays out, and so does everything
+ * when the check could not finish. `used` gets the baked nodes that are the element's own.
+ */
+export function addBakedMeshes(
+  element: ExportElement, node: ComposedNode, check: BakedNodeCheck | undefined, faultOf: ReturnType<typeof outputFaultReader>,
+  used: Set<string>, report: Report,
+): void {
   if (!check) return;
-  if (check.error) return report('geometryNotVerified', `The stored geometry is left out: ${check.error.message}`);
   const recorded = paramRecord(paramRecord(node.attributes.get(PARAM_DERIVED))?.outputDigest);
   const names = recorded ? Object.keys(recorded) : [...node.children].filter(([, child]) => child.attributes.has(PARAM_BAKED)).map(([name]) => name);
+  for (const name of names) {
+    const child = node.children.get(name);
+    if (child) used.add(child.path);
+  }
+  const { error } = check;
+  if (error && error.code !== 'outputDigest') return report('geometryNotVerified', `The stored geometry is left out: ${error.message}`);
   for (const name of names.sort()) {
     const child = node.children.get(name);
-    if (child) addMesh(element, name, child, localMatrix(child), report);
+    const expected = recorded ? recorded[name] : paramRecord(child?.attributes.get(PARAM_BAKED))?.outputDigest;
+    const fault = error && faultOf(node, name, expected);
+    if (fault) report('geometryNotVerified', `${name} is left out: ${child ? fault.message : 'the file has no such node'}`);
+    else if (child) addMesh(element, name, child, localMatrix(child), report);
   }
 }
 
-/** Add a mesh that stands in the file without a bake, on the element or on a node without a class below it. */
-export function addAuthoredMesh(element: ExportElement, node: ComposedNode, matrix: Matrix | undefined, report: Report): void {
+/** Add a mesh that stands in the file without a bake, on the element or on a node without a class below it, its `part`. */
+export function addAuthoredMesh(
+  element: ExportElement, node: ComposedNode, matrix: Matrix | undefined, report: Report, part?: string,
+): void {
   if (element.parametric) return report('geometryNotWritten', `${node.path} is no part of the stored bake`);
   if (paramRecord(node.attributes.get(ATTR.VISIBILITY))?.visibility === 'invisible') {
     return report('geometryNotWritten', `${node.path} is invisible`);
   }
-  addMesh(element, 'Body', node, matrix, report);
+  addMesh(element, 'Body', node, matrix, report, part);
 }

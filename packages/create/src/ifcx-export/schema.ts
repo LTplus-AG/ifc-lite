@@ -15,12 +15,14 @@ export interface TargetSchema {
   isA(name: string, ancestor: string): boolean;
   /** The entity that occurrences of a class are written as, `undefined` when the export may not write one. */
   occurrenceEntity(className: string): IfcEntityInfo | undefined;
-  /** The class that is written in place of one the schema deprecates, when its documentation names one. */
-  replacementOf(className: string): string | undefined;
+  /** The class that is written for one the documentation deprecates: another that it names, or the class itself. */
+  writtenForDeprecated(className: string): string | undefined;
   /** The entity that types occurrences of a class, `undefined` without one that can be written. */
   typeEntity(className: string): IfcEntityInfo | undefined;
 }
 
+/** Classes that the documentation of both schemas deprecates and the validation service takes. */
+const TOLERATED = new Set(['IfcDistributionElement', 'IfcFurnishingElement']);
 /**
  * Classes that IFC4.3 deprecates, with the one class its documentation names instead. For `IfcCivilElement` it names
  * a choice. IFC4 deprecates the `StandardCase` classes alone, which are written as their base.
@@ -51,7 +53,8 @@ function build(name: ExportSchemaName): TargetSchema {
     return found?.abstract || TOO_GENERAL.has(base) || (name === 'IFC4X3' && DEPRECATED_4X3.has(base)) ? undefined : found;
   };
   return {
-    name, entity, isA, occurrenceEntity, replacementOf,
+    name, entity, isA, occurrenceEntity,
+    writtenForDeprecated: className => replacementOf(className) ?? (TOLERATED.has(className.replace(/Type$/, '')) ? className : undefined),
     typeEntity(className) {
       const base = occurrenceEntity(className.replace(/Type$/, ''));
       const type = base && entity(`${base.name}Type`);

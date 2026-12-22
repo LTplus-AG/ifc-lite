@@ -10,12 +10,15 @@ export interface ExportIssue {
   path: string;
   code: ExportIssueCode;
   message: string;
-  /** `dropped`: the node is not in the output. `loss`: the node is there, without what the message names or with another. */
-  effect: 'dropped' | 'loss';
+  /**
+   * `dropped`: the node is not in the output. `loss`: the node is there, without what the message names or with
+   * something else. `notice`: all of it is there, and the message says what a reader should know.
+   */
+  effect: 'dropped' | 'loss' | 'notice';
 }
 
 export type ExportIssueCode =
-  /** The class is no element, spatial element or project, or is an opening or another feature. */
+  /** No class, or one that is no element, site, building, storey or project, or is an opening or another feature. */
   | 'unsupportedClass'
   /** The node hangs under no written node, or under one that was dropped. */
   | 'notInProject'
@@ -33,7 +36,7 @@ export type ExportIssueCode =
   | 'geometryNotVerified'
   /** Geometry with no place in the output. */
   | 'geometryNotWritten'
-  /** Colours, georeferencing and other content with no row in the mapping. */
+  /** Colours, georeferencing, edges that lead nowhere and other content with no row in the mapping. */
   | 'notMapped'
   /** A transform that is no rotation, mirror and translation. */
   | 'placement'
@@ -41,8 +44,8 @@ export type ExportIssueCode =
   | 'attribute'
   /** A value the target enumeration lacks, or `USERDEFINED` without its text. */
   | 'enumeration'
-  /** A deprecated class or value, written as the one that replaces it. */
-  | 'replaced'
+  /** A class or value that the target schema deprecates, written as it is or as the one that replaces it. */
+  | 'deprecated'
   /** A string longer than its IFC type allows. */
   | 'stringLength';
 
@@ -50,6 +53,8 @@ export type ExportIssueCode =
 export interface ExportMesh {
   /** Child name on the element, such as `Body` or `Clearance.installation`. */
   name: string;
+  /** Name of the node that holds a mesh without a bake, when that is not the element. */
+  part?: string;
   /** Equal for two uses of the same stored geometry at the same place in the element. */
   key: string;
   points: readonly (readonly number[])[];

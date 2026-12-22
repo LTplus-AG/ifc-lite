@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { ATTR, IFCLITE_ATTR, type ComposedNode } from '../types.js';
+import { ATTR, IFCLITE_ATTR, type ComposedNode, type IfcxFile } from '../types.js';
 import { ownKeys } from './carrier.js';
 import { PARAM_BAKED, PARAM_DERIVED, paramRecord } from './inputs-hash.js';
 
@@ -27,4 +27,18 @@ export function unwrittenContent(node: ComposedNode): string[] {
   if ([node, ...bakes].some(({ inherits }) => inherits?.material)) keys.push('material');
   if (Object.keys(paramRecord(paramRecord(node.attributes.get(PARAM_DERIVED))?.ports) ?? {}).length) keys.push('ports');
   return keys.sort();
+}
+
+/** Children and materials that a node names and no layer holds, as the path of the node and the edge. */
+export function danglingEdges(layers: readonly IfcxFile[]): { path: string; edge: string; target: string }[] {
+  const known = new Set(layers.flatMap(({ data }) => data.map(({ path }) => path)));
+  const edges = new Map<string, { path: string; edge: string; target: string | null }>();
+  for (const { data } of layers) {
+    for (const { path, children, inherits } of data) {
+      const named = [...Object.entries(children ?? {}), ...Object.entries(inherits ?? {}).filter(([edge]) => edge === 'material')];
+      // A stronger layer replaces or removes the edge of a weaker one.
+      for (const [edge, target] of named) edges.set(JSON.stringify([path, edge]), { path, edge, target });
+    }
+  }
+  return [...edges.values()].flatMap(({ path, edge, target }) => (target === null || known.has(target) ? [] : [{ path, edge, target }]));
 }

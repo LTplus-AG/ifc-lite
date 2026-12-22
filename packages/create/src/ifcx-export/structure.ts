@@ -32,7 +32,6 @@ const PARENTS: Readonly<Record<string, readonly string[]>> = {
   IfcSite: ['IfcProject', 'IfcSite'],
   IfcBuilding: ['IfcProject', 'IfcSite', 'IfcBuilding'],
   IfcBuildingStorey: ['IfcProject', 'IfcSite', 'IfcBuilding', 'IfcBuildingStorey'],
-  IfcSpace: ['IfcProject', 'IfcSite', 'IfcBuilding', 'IfcBuildingStorey', 'IfcSpace'],
 };
 const ROLES = {
   IfcSite: ['#site', '#site/aggregates'],
@@ -73,11 +72,9 @@ export class SpatialStructure {
     return node && this.levels.get(node)?.placement;
   }
 
-  /** Contain an element in the storey or space above it, or in the storey its place in the file leads to. */
+  /** Contain an element in the storey above it, or in the one its place in the file leads to. */
   contain(element: StepToken, spatial: ExportSpatialNode | undefined): void {
-    const above = spatial && this.levels.get(spatial);
-    const level = above && ['IfcBuildingStorey', 'IfcSpace'].includes(above.className) ? above : this.defaultStorey(above);
-    level.elements.push(element);
+    this.defaultStorey(spatial && this.levels.get(spatial)).elements.push(element);
   }
 
   /** Write the relationships, once every element is contained. */
@@ -138,7 +135,6 @@ export class SpatialStructure {
   private missingAbove(node: ExportSpatialNode, above: Level): Level {
     const rank = (name: string): number => (LEVELS as readonly string[]).indexOf(name);
     let level = above;
-    if (rank(node.className) < 0) return level;
     for (const name of LEVELS.slice(rank(above.className) + 1, rank(node.className))) level = this.synthesize(level, name);
     return level;
   }

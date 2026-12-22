@@ -25,7 +25,7 @@ if (!canRun) console.warn(`[ifcx-export conformance] SKIPPED: ifcopenshell not i
 
 const catalog = JSON.parse(readFileSync(resolve(__dirname, '../../../../tests/vectors/ifcx-param/catalog-products.ifcx'), 'utf8')) as IfcxFile;
 
-/** What the catalogue example lacks: missing levels, a mirrored host, own geometry, a space and mandatory enumerations. */
+/** What the catalogue example lacks: missing levels, a mirrored host, own geometry, a space that is left out and mandatory enumerations. */
 const other = model([
   node(PROJECT, 'IfcProject', { children: { Loose: 'loose', House: 'house' } }),
   node('loose', 'IfcFurniture', { mesh: true }),
@@ -45,7 +45,8 @@ describe.skipIf(!canRun)('exportParametricIfcx output is schema-conformant per I
     try {
       const paths = [catalog, other].map((file, i) => {
         const { content, issues } = exportParametricIfcx([file], { schema });
-        expect(issues.filter(({ effect }) => effect === 'dropped')).toEqual([]);
+        expect(issues.filter(({ effect }) => effect === 'dropped')).toEqual(
+          i ? [{ path: 'room', code: 'unsupportedClass', effect: 'dropped', message: expect.any(String) }] : []);
         const path = join(folder, `${i}.ifc`);
         writeFileSync(path, content);
         return path;

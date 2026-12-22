@@ -199,7 +199,34 @@ function expectedOutputs(node: ComposedNode, defer: (check: () => void) => void)
   return outputs;
 }
 
-function checkNode(node: ComposedNode, verifyChild: ReturnType<typeof childVerifier>): BakedNodeCheck {
+type ChildVerifier = ReturnType<typeof childVerifier>;
+
+function verifyOutput(node: ComposedNode, name: string, expected: unknown, verifyChild: ChildVerifier): VerifiedChild {
+  const child = node.children.get(name);
+  // The marker and the path name the digest, so a wrong one shows without hashing the mesh.
+  if (!child || typeof expected !== 'string' || paramRecord(child.attributes.get(PARAM_BAKED))?.outputDigest !== expected
+      || child.path !== bakedPath(expected)) {
+    throw new CarrierError('outputDigest', name);
+  }
+  const verified = verifyChild(child);
+  if (verified.digest !== expected) throw new CarrierError('outputDigest', name);
+  return verified;
+}
+
+/** Why one output of a node cannot be used, for a reader that keeps the others when `checkBakedNodes` finds a digest wrong. */
+export function outputFaultReader(scene: ReadonlyMap<string, ComposedNode>, limits: PointLimits = POINT_LIMITS) {
+  const verifyChild = childVerifier(scene, limits);
+  return (node: ComposedNode, name: string, expected: unknown): CarrierError | undefined => {
+    try {
+      return verifyOutput(node, name, expected, verifyChild).inheritedOutput ? new CarrierError('unverified', name) : undefined;
+    } catch (error) {
+      if (error instanceof CarrierError) return error;
+      throw error;
+    }
+  };
+}
+
+function checkNode(node: ComposedNode, verifyChild: ChildVerifier): BakedNodeCheck {
   let unfinished: CarrierError | undefined;
   // A mismatch ends the check. A check that cannot finish waits, so it never hides a mismatch in a later output.
   const defer = (check: () => void): void => {
@@ -213,15 +240,8 @@ function checkNode(node: ComposedNode, verifyChild: ReturnType<typeof childVerif
   let emptyOutput = false;
   let inheritedOutput = false;
   for (const [name, expected] of Object.entries(expectedOutputs(node, defer))) {
-    const child = node.children.get(name);
-    // The marker and the path name the digest, so a wrong one shows without hashing the mesh.
-    if (!child || typeof expected !== 'string' || paramRecord(child.attributes.get(PARAM_BAKED))?.outputDigest !== expected
-        || child.path !== bakedPath(expected)) {
-      throw new CarrierError('outputDigest', name);
-    }
     defer(() => {
-      const verified = verifyChild(child);
-      if (verified.digest !== expected) throw new CarrierError('outputDigest', name);
+      const verified = verifyOutput(node, name, expected, verifyChild);
       if (verified.inheritedOutput) inheritedOutput = true;
       if (verified.topology === 'invalid' || (verified.topology === 'empty' && representationName(name) !== 'Body')) emptyOutput = true;
     });

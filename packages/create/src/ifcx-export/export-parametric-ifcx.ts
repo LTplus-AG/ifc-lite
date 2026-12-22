@@ -58,11 +58,19 @@ type Fault = { code: ExportIssue['code']; message: string };
 const APPLICATION = 'ifclite ifcx export';
 const VERSION = '1.0.0';
 
-function headerOf({ header }: ExportScene, schema: TargetSchema): string {
+const DATE_TIME = /^\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:?\d\d)?$/;
+
+function headerOf({ header, projectPath, issues }: ExportScene, schema: TargetSchema): string {
+  let { timestamp } = header;
+  if (!DATE_TIME.test(timestamp) || Number.isNaN(Date.parse(timestamp))) {
+    // The validation service refuses an empty one, and the time of the export would make two exports differ.
+    timestamp = '1970-01-01T00:00:00Z';
+    issues.push({ path: projectPath, code: 'notMapped', message: `The time stamp of the file is no date and time, and is written as ${timestamp}`, effect: 'loss' });
+  }
   return generateHeader({
     description: schema.name === 'IFC4' ? 'ViewDefinition [ReferenceView_V1.2]' : 'ViewDefinition [ReferenceView]',
     schema: fileSchemaIdentifier(schema.name),
-    filename: `${header.id}.ifc`, author: header.author, timeStamp: header.timestamp,
+    filename: `${header.id}.ifc`, author: header.author, timeStamp: timestamp,
     preprocessorVersion: `${APPLICATION} ${VERSION}`, originatingSystem: `LTplus AG - ${APPLICATION} - ${VERSION}`,
   });
 }
@@ -73,10 +81,10 @@ function plan(scene: ExportScene, schema: TargetSchema): { types: WrittenType[];
   const lose = (path: string, code: ExportIssue['code'], message: string): void => { scene.issues.push({ path, code, message, effect: 'loss' }); };
 
   /** Report what a written type or occurrence has not, or has as something else than the file states. */
-  const settle = (path: string, className: string, { skipped, replaced }: AttributeResult): void => {
-    const replacement = schema.replacementOf(className);
-    if (replacement) lose(path, 'replaced', `${className} is deprecated in ${schema.name} and written as ${replacement}`);
-    for (const message of replaced) lose(path, 'replaced', message);
+  const settle = (path: string, className: string, { skipped, deprecated }: AttributeResult): void => {
+    const as = schema.writtenForDeprecated(className);
+    const notices = [...as === undefined ? [] : [`${className} is deprecated in ${schema.name} and written as ${as === className ? 'it is' : as}`], ...deprecated];
+    for (const message of notices) scene.issues.push({ path, code: 'deprecated', message, effect: 'notice' });
     for (const message of skipped) lose(path, 'attribute', message);
   };
 

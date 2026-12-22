@@ -52,17 +52,21 @@ const KINDS: ReadonlyMap<string, Kind> = new Map<string, Kind>([
 ]);
 
 /**
- * What rule IFC102 of the buildingSMART validation service calls deprecated, of the attributes and values above. A
- * value is written as another of the same enumeration when the documentation of the schema names that one instead.
+ * What the documentation of a schema or rule IFC102 of the buildingSMART validation service calls deprecated, of the
+ * attributes and values above. Such an attribute is left out. A value is refused, or written as another of the same
+ * enumeration when the documentation names that one instead, or written as it is when the service takes it.
  */
-const DEPRECATED: Record<TargetSchema['name'], { attributes: RegExp; values: RegExp; replacements: ReadonlyMap<string, string> }> = {
+const DEPRECATED: Record<TargetSchema['name'], {
+  attributes: RegExp; values: RegExp; replacements: ReadonlyMap<string, string>; tolerated: RegExp;
+}> = {
   IFC4: {
-    attributes: /\.SteelGrade$|^IfcStairFlight\.(?:Number|Riser|Tread)|^IfcTendon(?:Type)?\.(?!Description|ElementType|ObjectType|PredefinedType|Tag)/,
+    attributes: /^IfcTendon(?:Type)?\.(?!Description|ElementType|ObjectType|PredefinedType|Tag)/,
     values: /^IfcWall(?:Type)?\.(?:POLYGONAL|STANDARD|ELEMENTEDWALL)$/,
     replacements: new Map(),
+    tolerated: /^IfcBuildingElementProxy\.(?:COMPLEX|ELEMENT|PARTIAL)$|^IfcSanitaryTerminal\.WCSEAT$/,
   },
   IFC4X3: {
-    attributes: /\.SteelGrade$|^IfcStairFlight\.(?:Number|Riser|Tread)|^IfcPile\.ConstructionType$|^IfcTendon\.(?:NominalDiameter|CrossSectionArea)$/,
+    attributes: /^IfcTendon\.(?:NominalDiameter|CrossSectionArea)$/,
     values: new RegExp(`^(?:${[
       'IfcWall(?:Type)?\\.(?:POLYGONAL|STANDARD)', 'IfcBuildingElementProxy(?:Type)?\\.PROVISIONFOR(?:SPACE|VOID)',
       'IfcFireSuppressionTerminal(?:Type)?\\.SPRINKLERDEFLECTOR', 'IfcGeographicElement(?:Type)?\\.SOIL_BORING_POINT',
@@ -71,8 +75,16 @@ const DEPRECATED: Record<TargetSchema['name'], { attributes: RegExp; values: Reg
       ['IfcCableCarrierFitting.TEE', 'JUNCTION'], ['IfcCableCarrierFitting.CROSS', 'JUNCTION'],
       ['IfcCableCarrierFitting.REDUCER', 'TRANSITION'],
     ]),
+    tolerated: /^IfcBuildingElementProxy\.(?:COMPLEX|ELEMENT|PARTIAL)$|^IfcSanitaryTerminal\.WCSEAT$|^IfcFooting\.CAISSON_FOUNDATION$/,
   },
 };
+
+/** The same in both schemas. The types of bars, meshes and fasteners keep their sizes. */
+const DEPRECATED_ATTRIBUTES = new RegExp(`^Ifc(?:${[
+  '.*\\.SteelGrade', 'StairFlight\\.(?:Number|Riser|Tread).*', 'Pile\\.ConstructionType',
+  'ReinforcingBar\\.(?:NominalDiameter|BarLength|BarSurface)', 'ReinforcingMesh\\.(?:Mesh|Longitudinal|Transverse).*',
+  'MechanicalFastener\\.Nominal(?:Diameter|Length)',
+].join('|')})$`);
 
 const entityOf = (schema: TargetSchema, className: string, member: Member): IfcEntityInfo | undefined => {
   const type = schema.typeEntity(className);
@@ -115,8 +127,8 @@ export interface AttributeResult {
   values: Record<string, StepToken>;
   /** Attributes left out, with the reason. */
   skipped: string[];
-  /** Deprecated values written as the one that replaces them. */
-  replaced: string[];
+  /** What became of a deprecated value that is written. */
+  deprecated: string[];
   /** Why the entity may not be written at all. */
   fault: { code: 'enumeration' | 'stringLength'; message: string } | undefined;
 }
@@ -130,7 +142,7 @@ const BY_TYPE = ['PredefinedType', 'OperationType', 'UserDefinedOperationType', 
 export function statedValues(
   schema: TargetSchema, className: string, member: Member, stated: StatedAttributes, typedBy?: Readonly<Record<string, StepToken>>,
 ): AttributeResult {
-  const result: AttributeResult = { values: {}, skipped: [], replaced: [], fault: undefined };
+  const result: AttributeResult = { values: {}, skipped: [], deprecated: [], fault: undefined };
   const entity = entityOf(schema, className, member);
   const deprecated = DEPRECATED[schema.name];
   for (const [name, statedValue] of Object.entries(stated)) {
@@ -140,7 +152,7 @@ export function statedValues(
       result.skipped.push(`${name} may not be set on ${className}`);
       continue;
     }
-    if (deprecated.attributes.test(`${entity.name}.${name}`)) {
+    if (deprecated.attributes.test(`${entity.name}.${name}`) || DEPRECATED_ATTRIBUTES.test(`${entity.name}.${name}`)) {
       result.skipped.push(`${name} of ${entity.name} is deprecated in ${schema.name}`);
       continue;
     }
@@ -148,10 +160,11 @@ export function statedValues(
       result.fault ??= { code: 'stringLength', message: `${name} has more than ${LABEL_LENGTH} characters` };
       continue;
     }
-    const replacement = typeof kind !== 'string' && deprecated.replacements.get(`${entity.name.replace(/Type$/, '')}.${String(value)}`);
-    if (replacement) {
-      result.replaced.push(`${name} ${String(value)} is deprecated in ${schema.name} and written as ${replacement}`);
-      value = replacement;
+    const key = typeof kind !== 'string' && `${entity.name.replace(/Type$/, '')}.${String(value)}`;
+    const replacement = key && deprecated.replacements.get(key);
+    if (replacement || (key && deprecated.tolerated.test(key))) {
+      result.deprecated.push(`${name} ${String(value)} is deprecated in ${schema.name} and written as ${replacement || 'it is'}`);
+      value = replacement || value;
     }
     const encoded = encode(kind, value);
     if (typeof kind !== 'string' && deprecated.values.test(`${entity.name}.${String(value)}`)) {

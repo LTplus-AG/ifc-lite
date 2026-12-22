@@ -12,10 +12,10 @@ import { composeIfcx } from '../composition.js';
 import { composeFederated } from '../federated-composition.js';
 import { LayerStack } from '../layer-stack.js';
 import { ATTR, type ComposedNode, type IfcxFile } from '../types.js';
-import { checkBakedNodes } from './baked-nodes.js';
+import { checkBakedNodes, outputFaultReader } from './baked-nodes.js';
 import { embeddedDefinitionReader, type EmbeddedDefinition } from './embedded-definitions.js';
 import { addAuthoredMesh, addBakedMeshes, hasColour, type Report } from './export-meshes.js';
-import { unwrittenContent } from './export-losses.js';
+import { danglingEdges, unwrittenContent } from './export-losses.js';
 import type { ExportElement, ExportIssue, ExportNode, ExportScene, ExportSpatialNode, ExportType, StatedAttributes } from './export-scene-types.js';
 import { instanceFault, pinnedDefinition } from './export-status.js';
 import { isGeneratedChild } from './generated-use.js';
@@ -26,7 +26,7 @@ import { typeNodes, typePathOf } from './type-node.js';
 export type * from './export-scene-types.js';
 
 const IFC_ATTRIBUTES = 'ifcxparam::ifc';
-const SPATIAL = new Set(['IfcSite', 'IfcBuilding', 'IfcBuildingStorey', 'IfcSpace']);
+const SPATIAL = new Set(['IfcSite', 'IfcBuilding', 'IfcBuildingStorey']);
 /** Bounds the walk over a file whose nodes share children many times over. */
 const MAX_VISITS = 10_000_000;
 
@@ -85,6 +85,11 @@ function envelopeKinds(definition: EmbeddedDefinition | undefined): ReadonlyMap<
   }));
 }
 
+/** Documents, which the pin names, and materials, which are reported where they are used. */
+function isAccessory({ attributes }: ComposedNode): boolean {
+  return ['ifcxparam::definition', 'ifcxparam::mesh', ATTR.MATERIAL].some(key => attributes.has(key));
+}
+
 interface Frame {
   node: ComposedNode;
   name: string;
@@ -120,6 +125,7 @@ export function readExportScene(layers: readonly IfcxFile[]): ExportScene {
   const typeClasses = typeNodes(composed);
   const getDefinition = embeddedDefinitionReader(composed);
   const bakes = checkBakedNodes(composed);
+  const faultOf = outputFaultReader(composed);
   const { header } = layers[0];
   const scene: ExportScene = {
     header: { id: header.id, author: header.author, timestamp: header.timestamp },
@@ -128,6 +134,8 @@ export function readExportScene(layers: readonly IfcxFile[]): ExportScene {
 
   const typeNames = new Map<string, string>();
   const written = new Set([project.path]);
+  /** Every node the tree leads to, and the baked nodes of the elements. */
+  const reached = new Set([project.path]);
 
   function readElement(frame: Frame, node: ComposedNode, className: string, matrix: Matrix | undefined): ExportElement {
     const { host, spatial, name } = frame;
@@ -152,7 +160,7 @@ export function readExportScene(layers: readonly IfcxFile[]): ExportScene {
       parametric: node.attributes.has(PARAM_REF) || node.attributes.has(PARAM_DERIVED),
       typePath, attributes: stated(node, 'occurrence'), meshes: [], envelopeKinds: envelopeKinds(definition),
     };
-    addBakedMeshes(element, node, bakes.get(node), lost);
+    addBakedMeshes(element, node, bakes.get(node), faultOf, reached, lost);
     if (node.attributes.has(ATTR.MESH)) addAuthoredMesh(element, node, IDENTITY, lost);
     return element;
   }
@@ -175,17 +183,20 @@ export function readExportScene(layers: readonly IfcxFile[]): ExportScene {
     let base: Matrix | undefined = IDENTITY;
     if (node !== project) {
       if (typeClasses.has(node.path)) { typeNames.set(node.path, name); continue; }
-      if (node.attributes.has('ifcxparam::definition') || node.attributes.has('ifcxparam::mesh')) continue;
       if (node.attributes.has(PARAM_BAKED)) { if (host) colourLoss(host, node); continue; }
+      const className = classOf(node);
+      if (!className && (isAccessory(node) || !order.has(node.path))) continue;
       const local = localMatrix(node);
       const matrix = local && frame.base && multiply(local, frame.base);
-      const className = classOf(node);
-      if (className && written.has(node.path)) {
+      const again = reached.has(node.path);
+      reached.add(node.path);
+      // A mesh node may serve many elements, and so may a node that groups such meshes.
+      if (className ? written.has(node.path) : again && !host) {
         report(node.path, 'dropped')('sharedNode', `The node is already written, and is left out below ${host?.path ?? spatial?.path ?? project.path}`);
         continue;
       }
       if (className) written.add(node.path);
-      reportContent(node);
+      if (!again) reportContent(node);
       if (className && SPATIAL.has(className) && !host) {
         const entry: ExportNode = { path: node.path, name, className, order: orderOf(node.path), matrix };
         scene.spatial.push(spatial = { ...entry, parent: spatial, elevation: matrix === IDENTITY ? undefined : matrix?.[3][2] });
@@ -198,10 +209,10 @@ export function readExportScene(layers: readonly IfcxFile[]): ExportScene {
         if (className) report(node.path, 'dropped')('unsupportedClass', `${className} has no place in the export`);
         else if (node.attributes.has(ATTR.MESH)) {
           if (host) {
-            addAuthoredMesh(host, node, matrix, report(host.path, 'loss'));
+            addAuthoredMesh(host, node, matrix, report(host.path, 'loss'), name);
             colourLoss(host, node);
           } else report(node.path, 'dropped')('geometryNotWritten', 'The geometry belongs to no element');
-        }
+        } else if (!again) report(node.path, 'dropped')('unsupportedClass', 'The node has no class. What stands below it is written without it');
       }
     }
     for (const [childName, child] of [...node.children].reverse()) stack.push({ node: child, name: childName, base, spatial, host });
@@ -216,9 +227,10 @@ export function readExportScene(layers: readonly IfcxFile[]): ExportScene {
       continue;
     }
     if (node.attributes.has('ifclite::georeference::v1')) report(node.path, 'loss')('notMapped', 'The georeference is not written');
-    const className = classOf(node);
-    if (className === undefined || className === 'IfcProject' || written.has(node.path)) continue;
-    report(node.path, 'dropped')('notInProject', 'The node is not below the project');
+    // A node without a place in the file is a stand-in for one that an edge names, which is reported below.
+    if (classOf(node) === 'IfcProject' || reached.has(node.path) || !order.has(node.path) || isAccessory(node)) continue;
+    report(node.path, 'dropped')('notInProject', 'The node is not below the project, or belongs to nothing there');
   }
+  for (const { path, edge, target } of danglingEdges(layers)) report(path, 'loss')('notMapped', `${edge} leads to ${target}, which the file does not hold`);
   return scene;
 }

@@ -144,9 +144,10 @@ export function SiteWorkspacePanel({ onClose }: { onClose: () => void }) {
             <span>{t('properties.modelMetadata.unknownModel')}</span>
             {hostModels.length > 1 ? (
               <Select value={hostModelId} onValueChange={selectHost}>
-                <SelectTrigger aria-label={t('properties.modelMetadata.unknownModel')} className="h-7 min-w-0 flex-1 text-xs text-foreground"><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  {hostModels.map((model) => <SelectItem key={model.id} value={model.id}>{model.name}</SelectItem>)}
+                <SelectTrigger aria-label={t('properties.modelMetadata.unknownModel')} className="h-7 min-w-0 flex-1 whitespace-normal text-left text-xs text-foreground wrap-anywhere [&>svg]:shrink-0"><SelectValue /></SelectTrigger>
+                {/* File names can be longer than a phone is wide: wrap them, so the list stays on screen. */}
+                <SelectContent style={{ maxWidth: 'var(--radix-select-content-available-width)' }}>
+                  {hostModels.map((model) => <SelectItem key={model.id} value={model.id} className="wrap-anywhere">{model.name}</SelectItem>)}
                 </SelectContent>
               </Select>
             ) : <span className="truncate font-medium text-foreground">{models.get(hostModelId)?.name}</span>}

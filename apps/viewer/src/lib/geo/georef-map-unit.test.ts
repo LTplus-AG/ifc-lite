@@ -13,7 +13,7 @@ import assert from 'node:assert/strict';
 import { extractGeoreferencingOnDemand } from '@ifc-lite/parser';
 import { useViewerStore } from '@/store';
 import { epsgFields } from '@/components/viewer/properties/georef-authoring';
-import { ifcDefinitionPosition } from '@/test/ifc-definition-position';
+import { ifcDefinitionPosition, rawMapConversionScale } from '@/test/ifc-definition-position';
 import { ePsets, exportText, model, near, parse, placed, viewerPosition, withModels, type Metres } from '@/test/georef-roundtrip-fixture';
 import { getEffectiveGeoreference } from './effective-georef';
 
@@ -51,10 +51,10 @@ async function staysPut(source: string, crs: typeof METRE, place: Metres | null,
     assert.notEqual(pending()?.projectedCRS?.name, `EPSG:${crs.code}`);
   });
   near(ifcDefinitionPosition(text), expected, 'by the IFC definition');
-  const reopened = await parse(text);
-  near(viewerPosition(reopened), expected, 'reopened');
-  const written = extractGeoreferencingOnDemand(reopened)?.mapConversion?.scale ?? 1;
-  assert.ok(Math.abs(written - scale) < 1e-12, `Scale is ${written}, expected ${scale}`);
+  near(viewerPosition(await parse(text)), expected, 'reopened');
+  const written = rawMapConversionScale(text);
+  if (scale === 0.001) assert.equal(written, '0.001', 'the Scale argument in the file');
+  else assert.ok(Math.abs(Number(written) - scale) < 1e-12, `Scale is ${written}, expected ${scale}`);
 }
 
 it('millimetre map to a metre CRS, Scale 1', () => staysPut(model({ unit: 'mm', georef: native('mm', '1.') }), METRE, HERE, 0.001));

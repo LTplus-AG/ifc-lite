@@ -884,7 +884,8 @@ fn a_corner_welded_across_a_cell_boundary_keeps_one_id() {
 /// opens the cell `B` lies in, and the next copy of `B` must still be `B`.
 #[test]
 fn a_repeated_vertex_welds_to_the_same_id_after_another_one_shares_its_cell() {
-    let (a, b, c) = ([0.4, 0.0, 0.0], [0.6, 0.0, 0.0], [1.2, 0.0, 0.0]);
+    use super::halfspace_section_weld::weld_section;
+    let [a, b, c] = [0.4_f32, 0.6, 1.2].map(|x| [x, 0.0, 0.0]);
     let mut mesh = Mesh::new();
     mesh.positions.extend([a, b, c, b].concat());
     let (_, _, welded) = weld_section(&mesh, Point3::origin(), Vector3::z(), 1.0);

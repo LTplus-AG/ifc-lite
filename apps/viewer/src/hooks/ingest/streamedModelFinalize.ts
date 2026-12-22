@@ -11,7 +11,7 @@
  */
 
 import type { IfcDataStore } from '@ifc-lite/parser';
-import type { GeometryResult, MeshData, TessellationQuality } from '@ifc-lite/geometry';
+import type { GeometryResult, MeshData, TessellationQuality, Vec3 } from '@ifc-lite/geometry';
 import { meshTriangleCount, meshVertexCount } from '@ifc-lite/geometry/compact';
 import type { LoadTrace } from '@ifc-lite/load-trace';
 import { type ViewerState, useViewerStore } from '@/store';
@@ -51,6 +51,8 @@ export interface StreamedFinalizeContext {
   scanOutcome: ReturnType<typeof createStepScanOutcome>;
   facts: Readonly<StreamFacts>;
   live: Pick<LiveLoadFacts, 'shardGeneration'>;
+  /** Another model's offset this one was meshed against (`sharedRtcOffsetForAdd`), if any. */
+  sharedRtcOffset: Vec3 | undefined;
   cachePlan: { tier: string; shouldCache: boolean };
   cacheKeyFor(compactRecords: boolean): string;
   saveToCache: ReturnType<typeof useIfcCache>['saveToCache'];
@@ -105,7 +107,9 @@ export function finalizeStreamedModel(ctx: StreamedFinalizeContext, outcome: Geo
     const boundedPrimary = target.kind === 'primary' && useViewerStore.getState().boundedGeometryMode;
     const cacheableGeometry = !hasTexturedMeshes && allGpuParametricBlobs.length === 0 && !boundedPrimary
       && !skippedHungElements && !omittedTypeRecords && !scanOutcome.droppedRecords() && allMeshes.length > 0 && !!cacheCoordinateInfo;
-    const cacheable = cachePlan.shouldCache && cacheableGeometry;
+    // Instanced transforms are 32-bit: at another model's offset they may be too coarse to serve the model alone (#14592).
+    const atForeignOffset = !!ctx.sharedRtcOffset && allInstancedShards.length > 0;
+    const cacheable = cachePlan.shouldCache && cacheableGeometry && !atForeignOffset;
     const writeCache = (meshes: MeshData[]) => cacheCoordinateInfo && trace.span('cache.write', () => saveToCache(cacheKeyFor(compactRecords.produced()), dataStore, {
       meshes, coordinateInfo: cacheCoordinateInfo,
       // A compact mesh is stored as its records (cache v29): counted from its row, never decoded.
@@ -117,7 +121,7 @@ export function finalizeStreamedModel(ctx: StreamedFinalizeContext, outcome: Geo
     }, ctx.sourceBuffer(), file.name, {
       // mtime guard plus the load's identity as the full-content
       // validation hash (#7022: no second pass in the write).
-      lastModified: file.lastModified, fullSourceHash: ctx.placementIdentity(),
+      lastModified: file.lastModified, fullSourceHash: ctx.placementIdentity(), ownFrame: !ctx.sharedRtcOffset,
     }));
     // A load with a part that cannot be read is not stored: the next open would miss it again. Asked of the bytes the
     // write would store, not of the drain: a model removed or reset first may never have had its parts decoded.

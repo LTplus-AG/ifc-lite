@@ -20,6 +20,7 @@ import {
   authoredEntityRefs,
   groupsFromAttributeValues,
   hasQueuedSourceMutation,
+  effectiveListRefs,
   effectiveSingleRef,
   sourceBackedRefGroups,
 } from './effective-index-refs.js';
@@ -201,6 +202,13 @@ export class OverlayIndex implements EffectiveEntityIndex {
     const entity = this.created.get(id);
     const type = this.retypes.get(id)?.newType ?? entity?.type ?? this.base.get(id)?.type;
     return effectiveSingleRef(this.view, id, type, attrName, sourceRef, entity?.attributes);
+  }
+
+  effectiveAttributeListRefs(id: number, attrName: string, sourceRefs?: readonly number[]): readonly number[] {
+    if (this.tombstones.has(id)) return [];
+    const entity = this.created.get(id);
+    const type = this.retypes.get(id)?.newType ?? entity?.type ?? this.base.get(id)?.type;
+    return effectiveListRefs(this.view, id, type, attrName, sourceRefs, entity?.attributes);
   }
 
   get byType(): Map<string, number[]> {

@@ -33,7 +33,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
+import { MutablePropertyView, StoreEditor, type IfcAttributeValue } from '@ifc-lite/mutations';
 import { asSourceBytes, type IfcDataStore } from '@ifc-lite/parser';
 import { getEffectiveEntityIndex } from './effective-index.js';
 import { StepExporter } from './step-exporter.js';
@@ -1048,3 +1048,90 @@ it.each(['edited host', 'edited opening', 'created host', 'created opening'])(
     }
   },
 );
+
+// #14411 — a list where one host or feature belongs may hide a feature, never add one.
+describe('host-feature relations holding a list', () => {
+  type Edit = (editor: StoreEditor) => void;
+  const relation = (type: string, host: string, feature: string): [number, string, string] =>
+    [20, type, `#20=${type}('0voidL000000000000000',$,$,$,${host},${feature});\n`];
+  const add = (host: IfcAttributeValue, feature: IfcAttributeValue, type = 'IfcRelVoidsElement'): Edit => editor => {
+    editor.addEntity(type, ['0voidM000000000000000', null, null, null, host, feature]);
+  };
+  const edit = (slot: number, value: IfcAttributeValue): Edit => editor => { editor.setPositionalAttribute(20, slot, value); };
+
+  /** Which of walls 3 and 4, openings 5 and 6 and door 7 (filling opening 5) the export holds. */
+  function shown(rows: Array<[number, string, string]>, edits: Edit[], hidden: number[], isolated?: number[]): number[] {
+    const store = buildParsedStore([
+      [1, 'IFCPROJECT', PROJECT],
+      [3, 'IFCWALL', "#3=IFCWALL('0walL0000000000000000',$,'Wall',$,$,$,$,$);\n"],
+      [4, 'IFCWALL', "#4=IFCWALL('0walM0000000000000000',$,'Other wall',$,$,$,$,$);\n"],
+      [5, 'IFCOPENINGELEMENT', "#5=IFCOPENINGELEMENT('0opnL0000000000000000',$,'Opening',$,$,$,$,$);\n"],
+      [6, 'IFCOPENINGELEMENT', "#6=IFCOPENINGELEMENT('0opnM0000000000000000',$,'Other opening',$,$,$,$,$);\n"],
+      [7, 'IFCDOOR', "#7=IFCDOOR('0dooL0000000000000000',$,'Door',$,$,$,$,$,$,$);\n"],
+      [8, 'IFCRELFILLSELEMENT', "#8=IFCRELFILLSELEMENT('0filL0000000000000000',$,$,$,#5,#7);\n"],
+      ...rows,
+    ]);
+    const view = new MutablePropertyView(null, 'test-model');
+    const editor = new StoreEditor(store, view);
+    for (const apply of edits) apply(editor);
+    const out = decode(new StepExporter(store, view).export({
+      schema: 'IFC4', visibleOnly: true, hiddenEntityIds: new Set(hidden),
+      isolatedEntityIds: isolated && new Set(isolated),
+    }).content);
+    expect(findDanglingRefs(out)).toEqual([]);
+    return [3, 4, 5, 6, 7].filter(id => out.includes(`\n#${id}=`));
+  }
+
+  const lists: Array<[string, IfcAttributeValue, IfcAttributeValue]> = [
+    ['one item', ['#3'], ['#5']],
+    ['a nested list', [['#3']], [['#5']]],
+    ['several items', ['#4', '#3'], ['#6', '#5']],
+  ];
+  const cases = lists.flatMap(([name, hosts, features]): Array<[string, Array<[number, string, string]>, Edit, boolean]> => [
+    [`${name} in an added host`, [], add(hosts, '#5'), false],
+    [`${name} in an added opening`, [], add('#3', features), name === 'several items'],
+    [`${name} in an edited host`, [relation('IFCRELVOIDSELEMENT', '#3', '#5')], edit(4, hosts), false],
+    [`${name} in an edited opening`, [relation('IFCRELVOIDSELEMENT', '#3', '#5')], edit(5, features), name === 'several items'],
+  ]);
+  it.each(cases)('hides the opening with its wall but never adds it: %s', (_name, rows, change, both) => {
+    // The door keeps its own visibility.
+    expect(shown(rows, [change], [3])).toEqual(both ? [4, 7] : [4, 6, 7]);
+    expect(shown(rows, [change], [], [3])).toEqual([3]);
+  });
+
+  it('hides an opening when any wall in the list is hidden', () => {
+    for (const hosts of [['#3', '#4'], ['#4', '#3']]) for (const hidden of [3, 4]) {
+      expect(shown([], [add(hosts, '#5')], [hidden])).toEqual([hidden === 3 ? 4 : 3, 6, 7]);
+    }
+  });
+
+  it('ignores an empty list', () => {
+    for (const change of [add([], '#5'), add('#3', [])]) {
+      expect(shown([], [change], [3])).toEqual([4, 5, 6, 7]);
+      expect(shown([], [change], [], [3])).toEqual([3]);
+    }
+  });
+
+  it('follows a valid relation over a list', () => {
+    const valid = relation('IFCRELVOIDSELEMENT', '#4', '#5');
+    for (const list of [add('#3', ['#5']), add(['#3'], '#5')]) {
+      expect(shown([valid], [list], [3])).toEqual([4, 5, 6, 7]);
+      expect(shown([valid], [list], [4])).toEqual([3, 6, 7]);
+      expect(shown([valid], [list], [], [4])).toEqual([4, 5]);
+      expect(shown([valid], [list], [], [3])).toEqual([3]);
+    }
+  });
+
+  it.each(['(#5)', '((#5))'])('hides through a file relation retyped from IfcRelAggregates holding %s', feature => {
+    const rows = [relation('IFCRELAGGREGATES', '#3', feature)];
+    const retype: Edit = editor => { expect(editor.setEntityType(20, 'IfcRelVoidsElement')).toBe(true); };
+    expect(shown(rows, [retype], [3])).toEqual([4, 6, 7]);
+    expect(shown(rows, [retype], [], [3])).toEqual([3]);
+  });
+
+  it('hides what only the hidden feature hosts', () => {
+    const projected = relation('IFCRELPROJECTSELEMENT', '#5', '#6');
+    expect(shown([projected], [add('#3', ['#5'])], [3])).toEqual([4, 7]);
+    expect(shown([projected], [add('#3', ['#5']), add('#4', '#6')], [3])).toEqual([4, 6, 7]);
+  });
+});

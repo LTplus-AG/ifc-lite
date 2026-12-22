@@ -14,7 +14,7 @@
 import { asSourceBytes, type IfcDataStore } from '@ifc-lite/parser';
 import type { EffectiveEntityIndex } from './effective-index.js';
 import { INFRASTRUCTURE_TYPES, getFeatureElementTypes, getProductTypes } from './entity-type-sets.js';
-import { extractRelationshipRefGroupsIndexed } from './reference-line-filter.js';
+import { extractRelationshipListRefsIndexed, extractRelationshipRefGroupsIndexed } from './reference-line-filter.js';
 
 /**
  * Spatial structure entity types — always included as roots.
@@ -221,6 +221,11 @@ function computeSccs(
  * `RelatedOpeningElement`, `RelatingElement` / `RelatedFeatureElement`) from
  * validated 6-slot STEP records and applies overlay mutations (both authored
  * and source-backed) via `effectiveAttributeRef` (#2347).
+ *
+ * An edited, created or retyped relation can hold a list where one reference
+ * belongs. Such a list still hides a feature when any host it names is hidden,
+ * but it never brings one into the export, and it counts for nothing on a
+ * feature that a valid relation hosts (#14411).
  */
 function propagateOpeningVisibility(
   dataStore: IfcDataStore,
@@ -255,6 +260,7 @@ function propagateOpeningVisibility(
   };
 
   const edges: HostFeatureEdge[] = [];
+  const listedEdges: HostFeatureEdge[] = [];
   const outgoing = new Map<number, HostFeatureEdge[]>();
   const hostedFeatures = new Set<number>();
   const nodes = new Set<number>();
@@ -268,11 +274,15 @@ function propagateOpeningVisibility(
 
       let relatingElementId: number | undefined;
       let relatedFeatureId: number | undefined;
+      let listedHosts: readonly number[] = [];
+      let listedFeatures: readonly number[] = [];
 
       const authored = index?.refsOf(relId);
       if (authored && index && typeof index.effectiveAttributeRef === 'function') {
         relatingElementId = index.effectiveAttributeRef(relId, hostAttr);
         relatedFeatureId = index.effectiveAttributeRef(relId, featureAttr);
+        listedHosts = index.effectiveAttributeListRefs?.(relId, hostAttr) ?? [];
+        listedFeatures = index.effectiveAttributeListRefs?.(relId, featureAttr) ?? [];
       } else if (authored) {
         // Fallback for a create-only test double that only answers `refsOf`.
         if (authored.length >= 2) {
@@ -291,18 +301,27 @@ function propagateOpeningVisibility(
           if (slots.length === 6) {
             if (typeof slots[4] === 'number') relatingElementId = slots[4];
             if (typeof slots[5] === 'number') relatedFeatureId = slots[5];
+            // Retyped from a relation whose attributes do hold lists.
+            if (entityRef.type.toUpperCase() !== relType) {
+              const lists = extractRelationshipListRefsIndexed(line);
+              listedHosts = lists[4];
+              listedFeatures = lists[5];
+            }
           }
         }
         if (index && typeof index.effectiveAttributeRef === 'function' && index.hasSourceMutation?.(relId)) {
           relatingElementId = index.effectiveAttributeRef(relId, hostAttr, relatingElementId);
           relatedFeatureId = index.effectiveAttributeRef(relId, featureAttr, relatedFeatureId);
+          listedHosts = index.effectiveAttributeListRefs?.(relId, hostAttr, listedHosts) ?? listedHosts;
+          listedFeatures = index.effectiveAttributeListRefs?.(relId, featureAttr, listedFeatures) ?? listedFeatures;
         }
       }
 
       // Infrastructure, spatial structure, and relationship entities are never
       // valid IfcElement hosts; ignoring them prevents malformed records from
       // promoting unrelated products under isolation.
-      if (relatingElementId !== undefined && relatedFeatureId !== undefined && !isUnconditionalRoot(relatingElementId)) {
+      if (relatingElementId !== undefined && relatedFeatureId !== undefined) {
+        if (isUnconditionalRoot(relatingElementId)) continue;
         const edge: HostFeatureEdge = { relId, hostId: relatingElementId, featureId: relatedFeatureId };
         edges.push(edge);
         nodes.add(relatingElementId);
@@ -311,11 +330,18 @@ function propagateOpeningVisibility(
         if (outList) outList.push(edge);
         else outgoing.set(relatingElementId, [edge]);
         hostedFeatures.add(relatedFeatureId);
+        continue;
+      }
+      for (const hostId of relatingElementId === undefined ? listedHosts : [relatingElementId]) {
+        if (isUnconditionalRoot(hostId)) continue;
+        for (const featureId of relatedFeatureId === undefined ? listedFeatures : [relatedFeatureId]) {
+          listedEdges.push({ relId, hostId, featureId });
+        }
       }
     }
   }
 
-  if (edges.length === 0) return;
+  if (edges.length === 0 && listedEdges.length === 0) return;
 
   const { sccs, compOf } = computeSccs(nodes, outgoing);
   const compCount = sccs.length;
@@ -386,10 +412,44 @@ function propagateOpeningVisibility(
     roots.delete(featureId);
   }
 
-  // Drop host-feature relations whose host or feature ended up hidden.
-  for (const edge of edges) {
-    if (hiddenProductIds.has(edge.hostId) || hiddenProductIds.has(edge.featureId)) {
-      roots.delete(edge.relId);
+  if (listedEdges.length > 0) {
+    // A valid relation to a known product decides alone.
+    const validHosts = new Map<number, number[]>();
+    for (const { hostId, featureId } of edges) {
+      if (!roots.has(hostId) && !hiddenProductIds.has(hostId)) continue;
+      const hosts = validHosts.get(featureId);
+      if (hosts) hosts.push(hostId);
+      else validHosts.set(featureId, [hostId]);
+    }
+    const listedOutgoing = new Map<number, number[]>();
+    for (const { hostId, featureId } of listedEdges) {
+      if (validHosts.has(featureId)) continue;
+      const features = listedOutgoing.get(hostId);
+      if (features) features.push(featureId);
+      else listedOutgoing.set(hostId, [featureId]);
+    }
+    // Hiding a feature hides what only it hosts, through either kind of relation.
+    const hidden = [...listedOutgoing.keys()].filter((id) => hiddenProductIds.has(id));
+    const seen = new Set(hidden);
+    for (let head = 0; head < hidden.length; head++) {
+      const orphaned = (outgoing.get(hidden[head]) ?? [])
+        .map((edge) => edge.featureId)
+        .filter((id) => validHosts.get(id)?.every((host) => hiddenProductIds.has(host)));
+      for (const id of [...(listedOutgoing.get(hidden[head]) ?? []), ...orphaned]) {
+        if (seen.has(id) || isUnconditionalRoot(id) || (!roots.has(id) && !hiddenProductIds.has(id))) continue;
+        hiddenProductIds.add(id);
+        roots.delete(id);
+        seen.add(id);
+        hidden.push(id);
+      }
     }
   }
+
+  // Drop host-feature relations left without a visible host and feature.
+  const pairs = [...edges, ...listedEdges];
+  const visibleRelations = new Set<number>();
+  for (const { relId, hostId, featureId } of pairs) {
+    if (!hiddenProductIds.has(hostId) && !hiddenProductIds.has(featureId)) visibleRelations.add(relId);
+  }
+  for (const { relId } of pairs) if (!visibleRelations.has(relId)) roots.delete(relId);
 }

@@ -121,8 +121,26 @@ export function sourceBackedRefGroups(
   return out;
 }
 
-/** Match the STEP writer's precedence for a single reference on either a
- * created row or a source row. A cleared override must not restore the source. */
+/** The value an edit or the creation payload gives one attribute, with the STEP
+ * writer's precedence, or undefined when the source row still decides. */
+function authoredAttribute(
+  view: MutablePropertyView,
+  id: number,
+  type: string,
+  attrName: string,
+  created?: readonly IfcAttributeValue[],
+): { value: IfcAttributeValue | string | undefined } | undefined {
+  const slot = getAttributeNamesAcrossSchemas(type).indexOf(attrName);
+  if (slot < 0) return { value: undefined };
+  const positional = view.getPositionalMutationsForEntity?.(id);
+  if (positional?.has(slot)) return { value: positional.get(slot) };
+  const named = view.getAttributeMutationsForEntity?.(id)?.find(edit => edit.name === attrName);
+  if (named) return { value: named.value };
+  return created ? { value: created[slot] } : undefined;
+}
+
+/** A single reference on either a created row or a source row. A cleared
+ * override must not restore the source. */
 export function effectiveSingleRef(
   view: MutablePropertyView,
   id: number,
@@ -132,11 +150,22 @@ export function effectiveSingleRef(
   created?: readonly IfcAttributeValue[],
 ): number | undefined {
   if (!type) return undefined;
-  const slot = getAttributeNamesAcrossSchemas(type).indexOf(attrName);
-  if (slot < 0) return undefined;
-  const positional = view.getPositionalMutationsForEntity?.(id);
-  if (positional?.has(slot)) return authoredSingleRef(positional.get(slot));
-  const named = view.getAttributeMutationsForEntity?.(id)?.find(edit => edit.name === attrName);
-  if (named) return authoredSingleRef(named.value);
-  return created ? authoredSingleRef(created[slot]) : sourceRef;
+  const authored = authoredAttribute(view, id, type, attrName, created);
+  return authored ? authoredSingleRef(authored.value) : sourceRef;
+}
+
+/** The references of an attribute that holds a list, nested ones included.
+ * Empty for a single reference, which {@link effectiveSingleRef} answers. */
+export function effectiveListRefs(
+  view: MutablePropertyView,
+  id: number,
+  type: string | undefined,
+  attrName: string,
+  sourceRefs: readonly number[] = [],
+  created?: readonly IfcAttributeValue[],
+): readonly number[] {
+  if (!type) return [];
+  const authored = authoredAttribute(view, id, type, attrName, created);
+  if (!authored) return sourceRefs;
+  return Array.isArray(authored.value) ? authoredEntityRefs(authored.value) : [];
 }

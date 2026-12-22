@@ -52,6 +52,7 @@ import { OverlayIndex } from './effective-index-overlay.js';
 import {
   authoredEntityRefs,
   hasQueuedSourceMutation,
+  effectiveListRefs,
   effectiveSingleRef,
   sourceBackedRefGroups,
 } from './effective-index-refs.js';
@@ -155,6 +156,13 @@ export interface EffectiveEntityIndex extends CompleteEntityIndex {
    * creation-payload value (or caller-supplied `sourceRef`) at that index.
    */
   effectiveAttributeRef(id: number, attrName: string, sourceRef?: number): number | undefined;
+  /**
+   * The references of the same attribute when its effective value is a list,
+   * else empty. A single-reference attribute never validly holds one, so a
+   * caller must not treat these as {@link effectiveAttributeRef} answers.
+   * Optional: absent on a test double without list values.
+   */
+  effectiveAttributeListRefs?(id: number, attrName: string, sourceRefs?: readonly number[]): readonly number[];
   /** Effective UPPERCASE-type → ids index: tombstones removed, retypes moved to
    *  their new class, overlay creations added. */
   readonly byType: Map<string, number[]>;
@@ -240,6 +248,9 @@ function sourceOnly(
     effectiveAttributeRef: view
       ? (id, attrName, sourceRef) => effectiveSingleRef(view, id, base.get(id)?.type, attrName, sourceRef)
       : (_id, _attrName, sourceRef) => sourceRef,
+    effectiveAttributeListRefs: view
+      ? (id, attrName, sourceRefs) => effectiveListRefs(view, id, base.get(id)?.type, attrName, sourceRefs)
+      : (_id, _attrName, sourceRefs = []) => sourceRefs,
     byType,
   };
 }

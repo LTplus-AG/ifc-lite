@@ -35,7 +35,7 @@ function memberReader(view: MetadataReadView, id: number, list: readonly unknown
   const typed = list.length === 2 && typeof list[0] === 'string' && /^IFC\w+$/i.test(list[0]) && fromFile();
   return (value, index) => {
     const isText = typeof value === 'string';
-    if (!(typed || converted?.has(index) || (isText && fromFile()))) return strictRef(value);
+    if (!(typed || converted?.has(index) || (isText && fromFile()))) return strictRef(isText ? value.trim() : value);
     return isText && /^#\d+$/.test(value) ? undefined : null;
   };
 }
@@ -69,7 +69,10 @@ export function relatingValue(store: IfcDataStore, id: number, value: unknown, v
   const authored: unknown = edits?.has(5) ? edits.get(5) : created?.attributes[5];
   if (authored && typeof authored === 'object' && 'literal' in authored) return null;
   if (!Array.isArray(value) || value.length !== 1 || convertedValues.get(value)?.has(0)) return value;
-  if (created || edits?.has(5)) return typeof value[0] === 'string' && /^#\d+$/.test(value[0]) ? value[0] : value;
+  if (created || edits?.has(5)) {
+    const token = typeof value[0] === 'string' ? value[0].trim() : '';
+    return /^#\d+$/.test(token) ? token : value;
+  }
   const ref = getEntityRefFromStore(store, id);
   const written = ref && store.source?.length ? readSourcePropertyDefinitionValue(store.source, ref) : null;
   return written?.plain && written.ids.length === 1 ? written.ids[0] : value;

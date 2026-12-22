@@ -121,8 +121,12 @@ impl State {
                     }
                 }
                 Frame::First(_) => {
+                    // Only a Boolean pushes `First`, and it stays in place until then.
                     let Some(Instruction::Boolean { first, second, plan }) = self.instructions[index].as_ref() else { unreachable!() };
                     let (first, second) = (*first, *second);
+                    // `Enter(first)` and any frames it pushed have run, so `first` has a
+                    // value (an earlier user may have stored it). `uses` still counts
+                    // this Boolean, so nothing has taken it.
                     if self.values[first].as_ref().unwrap().mesh.is_empty()
                         && matches!(plan.operator, BoolOp::Difference | BoolOp::Intersection) {
                         self.discard(second);
@@ -153,6 +157,7 @@ impl State {
                             let second = self.take(second)?;
                             self.boolean(plan, first, second)?
                         }
+                        // A leaf stores its value in `Enter` and pushes no `Finish`.
                         Instruction::Leaf(_) => unreachable!(),
                     };
                     self.values[index] = Some(value);

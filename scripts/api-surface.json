@@ -6211,6 +6211,7 @@
     "numberUnlessBlank: function",
     "parsePropertyValue: function",
     "splitStepTopLevel: function",
+    "stepRecordWidthRefusal: function",
     "stepStringLiteralEnd: function",
     "uuidFromSeed: function",
     "uuidToIfcGuid: function",

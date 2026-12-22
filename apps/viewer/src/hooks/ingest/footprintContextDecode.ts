@@ -17,7 +17,7 @@ import {
   type OvertureFootprints,
 } from '@ifc-lite/site-context';
 import { COPERNICUS_DIRECT_BUDGET, decodeTerrainTile } from './elevationContextDecode';
-import { sampleTerrainGroundGrid, type TerrainGroundGrid } from './regionalContextClient';
+import { sampleTerrainGroundGrid, type TerrainGroundGrid } from './terrainGroundGrid';
 import { FOOTPRINT_GROUND_UNAVAILABLE, FOOTPRINT_PREVIEW_UNPLACED } from '@/lib/site-context/site-context-snapshot';
 
 const BYTE_CAP = 16 * 1024 * 1024;

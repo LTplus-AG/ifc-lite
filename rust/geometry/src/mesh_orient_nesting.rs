@@ -120,6 +120,10 @@ fn cavities(spans: &[ClosedSpan], tris: &[usize], tri: &dyn Fn(usize) -> Tri) ->
         .collect();
     let mut work = 0usize;
     let mut out = vec![false; spans.len()];
+    // Refilled per candidate, allocated once per mesh.
+    let mut in_box: Vec<usize> = Vec::new();
+    let mut samples: Vec<[f64; 3]> = Vec::with_capacity(SAMPLES);
+    let mut containers: Vec<usize> = Vec::new();
     for (c, span) in spans.iter().enumerate() {
         let own = members(span);
         if span.authored == 0 || own.is_empty() {
@@ -127,13 +131,11 @@ fn cavities(spans: &[ClosedSpan], tris: &[usize], tri: &dyn Fn(usize) -> Tri) ->
         }
         // Containers by bounding box first (cheap); the candidate must have
         // one authored the other way round before any winding is summed.
-        let in_box: Vec<usize> = (0..spans.len())
-            .filter(|&o| o != c)
-            .filter(|&o| {
-                let (lo, hi) = boxes[o];
-                (0..3).all(|k| boxes[c].0[k] >= lo[k] && boxes[c].1[k] <= hi[k])
-            })
-            .collect();
+        in_box.clear();
+        in_box.extend((0..spans.len()).filter(|&o| o != c).filter(|&o| {
+            let (lo, hi) = boxes[o];
+            (0..3).all(|k| boxes[c].0[k] >= lo[k] && boxes[c].1[k] <= hi[k])
+        }));
         work = work.saturating_add(spans.len());
         if work > NESTING_WORK_BUDGET {
             return None;
@@ -144,10 +146,10 @@ fn cavities(spans: &[ClosedSpan], tris: &[usize], tri: &dyn Fn(usize) -> Tri) ->
         // Spread points of `c`: a shell is nested only when ALL of them are
         // inside, so one that merely overlaps another (a frame partly
         // embedded in a wall) is not taken for a cavity.
-        let samples: Vec<[f64; 3]> =
-            (0..SAMPLES).map(|k| tri(own[k * own.len() / SAMPLES])[k % 3]).collect();
-        let mut containers = Vec::new();
-        for o in in_box {
+        samples.clear();
+        samples.extend((0..SAMPLES).map(|k| tri(own[k * own.len() / SAMPLES])[k % 3]));
+        containers.clear();
+        for &o in &in_box {
             let theirs = members(&spans[o]);
             work = work.saturating_add(SAMPLES.saturating_mul(theirs.len()));
             if work > NESTING_WORK_BUDGET {

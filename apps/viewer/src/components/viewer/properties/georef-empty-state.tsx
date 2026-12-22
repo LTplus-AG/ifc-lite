@@ -27,7 +27,7 @@ import { GeorefReadOnlyNotices } from './georef-notices';
 import { SiteContextSection } from '../site-context/SiteContextSection';
 import { FloodCheckSection } from '../site-context/FloodCheckSection';
 
-export function GeorefEmptyState({ georef, modelId, editable, schemaNotice, coordinateInfo, storeyElevations, lengthUnitScale, onPlaced }: {
+export function GeorefEmptyState({ georef, modelId, editable, schemaNotice, coordinateInfo, storeyElevations, lengthUnitScale, onPlaced, showSurroundings = true }: {
   georef: GeoreferenceInfo | null | undefined;
   modelId: string | undefined;
   editable: boolean;
@@ -37,6 +37,7 @@ export function GeorefEmptyState({ georef, modelId, editable, schemaNotice, coor
   coordinateInfo?: CoordinateInfo;
   storeyElevations?: Map<number, number>;
   lengthUnitScale?: number;
+  showSurroundings?: boolean;
 }) {
   const { t } = useTranslation();
   const [choice, setChoice] = useState<PlacementCity | EpsgResult>();
@@ -71,8 +72,8 @@ export function GeorefEmptyState({ georef, modelId, editable, schemaNotice, coor
           </div>
         )}
       </div>
-      {!choice && modelId && <SiteContextSection modelId={modelId} editable={editable} />}
-      {!choice && modelId && <FloodCheckSection key={modelId} modelId={modelId} />}
+      {!choice && modelId && showSurroundings && <SiteContextSection modelId={modelId} editable={editable} />}
+      {!choice && modelId && showSurroundings && <FloodCheckSection key={modelId} modelId={modelId} />}
     </div>
   );
 }

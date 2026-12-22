@@ -2,16 +2,26 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { FOOTPRINT_PREVIEW_ADAPTER_ID } from '@ifc-lite/site-context';
 import { readStreetscapePlan } from '@/hooks/ingest/streetscapeContextClient';
 import { findReferenceSpatialModel } from '@/hooks/ingest/federationAlign';
 import { watchLoadSupersession } from '@/hooks/modelLoadCanceller';
-import type { FederationAddModelOptions } from '@/hooks/modelLoadOptions';
+import type { EmptyFootprintPreviewDetail, FederationAddModelOptions } from '@/hooks/modelLoadOptions';
 import { isKeptLayer, worldwideAnchorDeclaration, watchWorldwideContextPlacement } from './worldwide-context-lifetime';
 import { captureSiteContextAnchorInputs } from './site-context-anchor';
 import { useViewerStore } from '@/store';
 import type { SiteContextRadius } from '@/store/slices/siteContextSlice';
 import type { FootprintMassingMode } from '@/hooks/ingest/regionalContextClient';
+import { endsAtLimit } from './request-boxes';
 import { boundsAroundWgs84, buildWorldwideLayerFile, type WorldwideContextPlanResult, type WorldwideLayer } from './worldwide-context-plan';
+
+/** Issue code recorded inline when source-heights mode omits 0/N footprints without triggering a global model failure. */
+export const FOOTPRINT_SOURCE_HEIGHTS_EMPTY = 'footprint-source-heights-empty';
+
+const RADIUS_CUT = {
+  code: 'site-context-radius-cut', severity: 'warning' as const,
+  message: 'The surroundings end at 180° longitude, 84° north or 80° south, so part of the chosen radius may be missing.',
+};
 
 export async function loadWorldwideContext(
   modelId: string,
@@ -63,12 +73,26 @@ export async function loadWorldwideContext(
       if (layer.approximatePreview && keepsLayer()) failures.push('The detailed source is unavailable. The detailed layer already loaded stays.');
       else for (const choice of layer.fallback ? [layer, layer.fallback] : [layer]) {
         let failure = '';
+        let emptyFootprints: EmptyFootprintPreviewDetail | null = null;
+        const allowInlineEmptyFootprints =
+          choice.kind === 'buildings'
+          && choice.dataset.adapterId === FOOTPRINT_PREVIEW_ADAPTER_ID
+          && massing === 'source-heights';
         try {
           const file = buildWorldwideLayerFile(choice, plan.crs, massing, plan.projectedCenter);
           const added = await addModel(file, {
             siteContextArrival: {
               run, anchorModelId: modelId, isCurrent, wholeCategory: true,
               worldwideAnchor: { modelId, declaration, radius, approximate: choice.approximatePreview === true, ...(failures.length ? { standsIn: true } : {}) },
+              ...(allowInlineEmptyFootprints
+                ? {
+                  onEmptyFootprintPreview: (detail) => {
+                    if (!isCurrent()) return false;
+                    emptyFootprints = detail;
+                    return true;
+                  },
+                }
+                : {}),
             },
             onError: message => { failure = message; },
             retryOperation: null,
@@ -77,13 +101,49 @@ export async function loadWorldwideContext(
             if (added && store().siteContextCategories[layer.kind]?.modelId !== added) removeModel(added);
             break categories;
           }
+          if (emptyFootprints) {
+            const detail: EmptyFootprintPreviewDetail = emptyFootprints;
+            const prevModelId = store().siteContextCategories[layer.kind]?.modelId;
+            const prevModel = prevModelId && store().models.has(prevModelId)
+              ? store().siteContextModels.get(prevModelId)
+              : undefined;
+            const noticeIssue = {
+              code: FOOTPRINT_SOURCE_HEIGHTS_EMPTY,
+              severity: 'warning' as const,
+              message: detail.message,
+            };
+            // The preferred source failed before this fallback came back empty: say so, or the user only reads about footprints.
+            const sourceFailures = failures.length
+              ? [{ code: 'site-context-load-failed', severity: 'warning' as const, message: failures.join(' ') }]
+              : [];
+            if (prevModel && prevModelId) {
+              const priorIssues = prevModel.issues.filter(issue => issue.code !== FOOTPRINT_SOURCE_HEIGHTS_EMPTY);
+              store().setSiteContextCategory(run, layer.kind, {
+                status: prevModel.complete ? 'done' : 'partial',
+                modelId: prevModelId,
+                attribution: prevModel.attribution,
+                issues: [...priorIssues, ...sourceFailures, noticeIssue],
+              });
+            } else {
+              store().setSiteContextCategory(run, layer.kind, {
+                status: 'idle',
+                attribution: [...detail.attribution],
+                issues: [...sourceFailures, noticeIssue],
+              });
+            }
+            continue categories;
+          }
           if (added && store().siteContextCategories[layer.kind]?.modelId === added) {
-            if (failures.length) {
-              const issues = [{ code: 'site-context-fallback', severity: 'warning' as const, message: failures.join(' ') },
-                ...store().siteContextCategories[layer.kind]?.issues ?? []];
-              store().setSiteContextCategory(run, layer.kind, { issues });
+            const isCut = choice.bounds === plan.bounds && endsAtLimit(plan.bounds);
+            if (failures.length || isCut) {
+              const issues = [
+                ...(failures.length ? [{ code: 'site-context-fallback', severity: 'warning' as const, message: failures.join(' ') }] : []),
+                ...(isCut ? [RADIUS_CUT] : []),
+                ...store().siteContextCategories[layer.kind]?.issues ?? [],
+              ];
+              store().setSiteContextCategory(run, layer.kind, { issues, ...(isCut ? { status: 'partial' as const } : {}) });
               // A cancelled load restores the category from here.
-              store().updateSiteContextModel(added, { issues });
+              store().updateSiteContextModel(added, { issues, ...(isCut ? { complete: false } : {}) });
             }
             continue categories;
           }

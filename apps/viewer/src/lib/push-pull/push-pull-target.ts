@@ -187,6 +187,9 @@ function readShape(s: ViewerState, modelId: string, expressId: number): { shape:
  * storey to sit on, and a workplane for that storey.
  */
 export function readPushPullTarget(s: ViewerState, modelId: string, expressId: number): PushPullTarget | null {
+  // Context snapshots are display meshes. Resolving an edit target here would
+  // create a mutation view while React is rendering the selection handles.
+  if (s.siteContextModels.has(modelId)) return null;
   const storeyId = elementStoreyId(s, modelId, expressId);
   if (storeyId === null) return null;
   const plane = buildStoreyWorkplane(s, modelId, storeyId, 0);

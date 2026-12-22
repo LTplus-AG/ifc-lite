@@ -129,8 +129,12 @@ export class MCPServer implements ProtocolDomain {
     };
     this.viewer = opts.viewer ?? new ViewerManager((id) => (id ? this.registry.get(id) : null));
     // Selection changes ripple out as resource updates so subscribed agents
-    // see live picks without polling.
+    // see live picks without polling. A pick in a model the scope does not
+    // permit is not announced; the id comes from the viewer, since `model` is
+    // null once that model is unloaded.
     this.viewer.onSelection((_sel, model) => {
+      const shown = this.viewer.state()?.modelId;
+      if (shown && !modelAllowed(this.scope, shown)) return;
       const uri = model
         ? `ifc-lite://model/${model.id}/viewer/selection`
         : 'ifc-lite://viewer/selection';
@@ -191,7 +195,7 @@ export class MCPServer implements ProtocolDomain {
    * through to the next.
    *
    * No-ops (returns `null`) when auto-open resolves to `false`/`undefined`,
-   * or when no model is loaded yet. Errors from `ViewerManager.open()`
+   * or when no model the server's scope permits is loaded yet. Errors from `ViewerManager.open()`
    * propagate — callers that already have their own logging/fallback (the
    * CLI does) can catch and report; callers that don't want that risk can
    * check `registry.count()` first.
@@ -199,7 +203,7 @@ export class MCPServer implements ProtocolDomain {
   async maybeAutoOpenViewer(overrides?: { autoOpen?: boolean; port?: number }): Promise<ViewerState | null> {
     const autoOpen = overrides?.autoOpen ?? this.config.autoOpenViewer ?? false;
     if (!autoOpen) return null;
-    const model = this.registry.list()[0];
+    const model = this.registry.list().find((m) => modelAllowed(this.scope, m.id));
     if (!model) return null;
     const port = overrides?.port ?? this.config.viewerPort ?? 0;
     const state = await this.viewer.open(model, port);

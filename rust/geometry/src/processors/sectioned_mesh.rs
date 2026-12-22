@@ -19,6 +19,7 @@ use crate::{
     alignment::AlignmentFrame,
     extrusion_generic::{outward_is_right_hand, Ring},
     triangulation::triangulate_polygon_with_holes,
+    twisted_quad::add_twisted_quad,
     Mesh, Profile2D, Result,
 };
 
@@ -140,11 +141,13 @@ pub(super) fn emit_side_walls(
     }
 }
 
-/// One ring's wall quads. `flip` picks the quad's corner order, and with it
-/// the diagonal that splits a twisted (non-planar) quad, by frame handedness
-/// alone; that order faces out for a right-hand ring. `reverse` then flips
-/// the winding of both triangles, never the diagonal, so the surface (and the
-/// volume) does not depend on the authored winding.
+/// One ring's wall quads. `flip` picks the quad's corner order by frame
+/// handedness; that order faces out for a right-hand ring. `reverse` then
+/// flips the winding of the triangles.
+///
+/// A quad between sections of different cross-fall is twisted. It is split
+/// around its centre ([`add_twisted_quad`]), so the solid encloses the volume
+/// between the ruled surfaces, whatever the authored winding.
 fn stitch_ring(
     mesh: &mut Mesh,
     ring: &[Point2<f64>],
@@ -165,11 +168,15 @@ fn stitch_ring(
         if (ring[j1] - ring[j]).norm_squared() < 1e-20 {
             continue;
         }
-        let (p0, p1, p2, p3) = if flip {
-            (prev_ring[j1], prev_ring[j], this_ring[j], this_ring[j1])
+        let quad = if flip {
+            [prev_ring[j1], prev_ring[j], this_ring[j], this_ring[j1]]
         } else {
-            (prev_ring[j], prev_ring[j1], this_ring[j1], this_ring[j])
+            [prev_ring[j], prev_ring[j1], this_ring[j1], this_ring[j]]
         };
+        if add_twisted_quad(mesh, &quad, reverse) {
+            continue;
+        }
+        let [p0, p1, p2, p3] = quad;
         let n_face = compute_face_normal(&p0, &p1, &p2);
         let n_face = if reverse { -n_face } else { n_face };
         let v_base = (mesh.positions.len() / 3) as u32;

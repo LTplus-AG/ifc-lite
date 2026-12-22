@@ -56,3 +56,31 @@ export function followMapUnit(
   if (!options.keepPlace || !differs(from, to)) return scale;
   return [...POSITION.flatMap((field) => write(field, (conversion[field] * from) / to)), ...scale];
 }
+
+/**
+ * The map unit and Scale an edit that creates or moves the position must state when the file's CRS names no MapUnit.
+ * The viewer reads and writes those offsets as metres; by the IFC definition they are in the project unit, so other
+ * software would put a millimetre model 1000 times too near the origin. Stating METRE keeps every number, and the
+ * Scale is the one that draws the model as large as now. Nothing in a metre project, where both readings agree.
+ */
+export function stateMapUnit(
+  dataStore: IfcDataStore | null | undefined,
+  before: PendingGeoref | undefined,
+  after: PendingGeoref,
+  editedFields: readonly string[],
+): GeorefCompletion[] {
+  const was = getEffectiveGeoreference(dataStore, undefined, before);
+  const now = getEffectiveGeoreference(dataStore, undefined, after);
+  const crs = now?.projectedCRS;
+  const conversion = now?.mapConversion;
+  // A CRS record or a name to attach the unit to; a unit the file states (or property sets imply) stays the file's.
+  if (!now || !conversion || !crs?.name || crs.mapUnit !== undefined || crs.mapUnitScale !== undefined) return [];
+  const moves = !was?.mapConversion || POSITION.some((field) => editedFields.includes(field));
+  const project = now.lengthUnitScale ?? 1;
+  if (!moves || !differs(project, 1)) return [];
+  const scale = tidy(scaleFor(conversion, 1, 1, project));
+  return [
+    { entity: 'projectedCRS', field: 'mapUnit', value: 'METRE' },
+    ...(Number.isFinite(scale) && scale !== conversion.scale ? [{ entity: 'mapConversion', field: 'scale', value: scale } as const] : []),
+  ];
+}

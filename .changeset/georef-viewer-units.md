@@ -5,6 +5,7 @@
 Georeferences set in the Location settings are now right in other software too, also when project and map use different length units (#14602).
 
 - A new map position gets the `Scale` that converts project units to map units, for example `0.001` for a millimetre project on a metre map. Before, "Add Coordinates" and older versions of the EPSG choice wrote `Scale` 1, which IFClite corrects for on screen but other software does not.
+- Setting or moving the position on a coordinate system that names no map unit now states metres and the matching `Scale`. IFClite always read those numbers as metres, but other software reads them in the project unit.
 - Choosing a coordinate system with another map unit converts Eastings, Northings, height and `Scale`, so the model stays where it is. Before, the old numbers were kept and the model could move by a factor of 1000.
 - A `Scale` that IFClite filled in follows a later change of the map unit. A `Scale` you typed is not changed by choosing another map unit by hand.
 - Changing one value of a georeference stored in property sets (`ePSet_MapConversion`) keeps its rotation, scale, unit and coordinate system on export. Undoing the choice of a coordinate system on such a file no longer blocks the export.

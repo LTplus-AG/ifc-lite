@@ -223,6 +223,29 @@ describe('Native IFCX -> IFC4 -> IFCX lossless round-trip', () => {
     expect(wall.attributes.get('bsi::ifc::v5a::Pset_Custom::Note')).toBe('keep');
   });
 
+  it.each([
+    ['before the extractor is installed', false],
+    ['after the extractor is installed', true],
+  ])('keeps a namesake in restored IFCX when a detach replayed %s matches no set (#13829)', async (_when, installed) => {
+    const isExternal = 'bsi::ifc::v5a::Pset_WallCommon::IsExternal';
+    const store = await parseStep(exportIfcxToStep({
+      header: { id: 'frag', ifcxVersion: 'ifcx_alpha', dataVersion: '1', author: '', timestamp: 'not-a-date' },
+      imports: [], schemas: {},
+      data: [{ path: 'wall', attributes: { [ATTR.CLASS]: { code: 'IfcWall', uri: 'u' }, 'bsi::ifc::prop::Name': 'Wall', [isExternal]: true } }],
+    }).content);
+    const wallId = store.entities.expressId[[...Array(store.entities.count).keys()].find((i) => store.entities.getName(store.entities.expressId[i]) === 'Wall')!];
+    const journal = new MutablePropertyView(null, 'test');
+    journal.deletePropertySet(wallId, 'Pset_WallCommon', { globalId: 'absent' });
+    const view = new MutablePropertyView(store.properties, 'test');
+    const install = () => view.setOnDemandExtractor((id) => extractPropertiesOnDemand(store, id));
+    if (installed) install();
+    view.importMutations(journal.exportMutations());
+    if (!installed) install();
+    expect(view.getForEntity(wallId).map((set) => set.name)).toContain('Pset_WallCommon');
+    const restored = tryRestoreIfcxFromStep(store, view, { preserveStep: true });
+    expect(composeIfcx(JSON.parse(restored!.content) as IfcxFile).get('wall')!.attributes.get(isExternal)).toBe(true);
+  });
+
   it('refuses direct non-IFC4 target schema for native IFCX', () => {
     expect(() => exportIfcxToStep(makeNativeIfcx(), { schema: 'IFC2X3' })).toThrow(/Native IFCX converts to IFC4 directly/);
   });

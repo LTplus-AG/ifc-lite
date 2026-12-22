@@ -8268,6 +8268,7 @@
     "isQuantityProperty: function",
     "isTombstoned: function",
     "isTypedPropertyValue: function",
+    "parseBakedName: function",
     "parseFederatedIfcx: function",
     "parseIfcx: function",
     "parsePath: function",

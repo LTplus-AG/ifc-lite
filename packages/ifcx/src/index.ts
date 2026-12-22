@@ -36,6 +36,7 @@ export { storedBakeDiagnostics } from './param/stored-bake-diagnostics.js';
 export { EXPORTED_VALUES_PREFIX } from './param/parameter-values.js';
 export { IDENTITY_NAMESPACE } from './param/generated-use.js';
 export { readExportScene } from './param/export-scene.js';
+export { parseBakedName } from './param/export-meshes.js';
 export type {
   ExportElement, ExportIssue, ExportIssueCode, ExportMesh, ExportNode, ExportScene, ExportSpatialNode, ExportType, StatedAttributes,
 } from './param/export-scene.js';

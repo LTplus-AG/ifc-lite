@@ -123,7 +123,7 @@ describe('stated attributes', () => {
       for (const member of ['type', 'occurrence'] satisfies Member[]) {
         const result = statedValues(ifc4x3, 'IfcCableCarrierFitting', member, { PredefinedType: stated });
         expect(result).toMatchObject({ values: { PredefinedType: `.${written}.` }, skipped: [], fault: undefined });
-        expect(result.deprecated).toEqual([expect.stringContaining(written)]);
+        expect(result.deprecated).toEqual([{ name: `PredefinedType ${stated}`, as: written }]);
         expect(statedValues(ifc4, 'IfcCableCarrierFitting', member, { PredefinedType: stated }))
           .toEqual({ values: { PredefinedType: `.${stated}.` }, skipped: [], deprecated: [], fault: undefined });
       }

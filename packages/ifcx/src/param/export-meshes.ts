@@ -4,13 +4,21 @@
 
 import { ATTR, type ComposedNode } from '../types.js';
 import type { BakedNodeCheck, outputFaultReader } from './baked-nodes.js';
-import { representationName } from './evaluated-meshes.js';
 import type { ExportElement, ExportIssueCode, ExportMesh } from './export-scene-types.js';
 import { PARAM_BAKED, PARAM_DERIVED, paramRecord } from './inputs-hash.js';
 import { determinant, IDENTITY, localMatrix, transformPoint, type Matrix } from './matrix.js';
 
 /** Names of baked children that say which representation they are. */
 const REPRESENTATIONS = new Set(['Body', 'Clearance', 'FootPrint', 'Annotation', 'Axis', 'Void', 'BodyBase']);
+
+/** `<identifier>`, `@<target view>` and `.<part>`, where a part has no dot. */
+const NAME = /^([^@.]+)(?:@(.+?))?(?:\.([^.]+))?$/;
+
+/** What the name of a baked child says, `undefined` for one that names no representation, such as `Body.`. */
+export function parseBakedName(name: string): { identifier: string; view?: string; part?: string } | undefined {
+  const [, identifier, view, part] = NAME.exec(name) ?? [];
+  return identifier === undefined ? undefined : { identifier, view, part };
+}
 
 export type Report = (code: ExportIssueCode, message: string) => void;
 
@@ -56,8 +64,14 @@ export function addBakedMeshes(
 ): ReadonlySet<string> {
   if (!check) return new Set();
   const recorded = paramRecord(paramRecord(node.attributes.get(PARAM_DERIVED))?.outputDigest);
-  const names = recorded ? Object.keys(recorded) : [...node.children].filter(([, child]) => child.attributes.has(PARAM_BAKED)).map(([name]) => name);
+  const marked = [...node.children].filter(([, child]) => child.attributes.has(PARAM_BAKED)).map(([name]) => name);
+  const names = recorded ? Object.keys(recorded) : marked;
   const outputs = new Set(names);
+  // The marker of a mesh says what it is, and only the record says that it is the one of this element.
+  if (!recorded && node.attributes.has(PARAM_DERIVED)) {
+    report('geometryNotVerified', `The stored geometry is left out: the derived record has no digests of it${marked.length ? `, which names ${marked.sort().join(', ')}` : ''}`);
+    return outputs;
+  }
   const { error } = check;
   const faults = new Map(names.map(name => {
     const expected = recorded ? recorded[name] : paramRecord(node.children.get(name)?.attributes.get(PARAM_BAKED))?.outputDigest;
@@ -77,7 +91,8 @@ export function addBakedMeshes(
       continue;
     }
     if (fault) report('geometryNotVerified', `${name} inherits from a node that the file does not hold, and is written without what that one adds`);
-    if (child) addMesh(element, name, child, localMatrix(child), report);
+    if (!parseBakedName(name)) report('geometryNotWritten', `${name} is left out, since it is not the name of a representation`);
+    else if (child) addMesh(element, name, child, localMatrix(child), report);
   }
   return outputs;
 }
@@ -94,6 +109,6 @@ export function addAuthoredMesh(
     return report('geometryNotWritten', `${node.path} is invisible`);
   }
   // Such a name means the same with a bake and without one: a clearance or a void is no body.
-  const named = part !== undefined && REPRESENTATIONS.has(representationName(part));
+  const named = part !== undefined && REPRESENTATIONS.has(parseBakedName(part)?.identifier ?? '');
   addMesh(element, named ? part : 'Body', node, matrix, report, named ? undefined : part);
 }

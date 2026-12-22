@@ -1170,7 +1170,7 @@ building: embedded definitions, bake settings, stamps, the formulas of
 - A mesh without a bake is part of the `Body`, unless its name is that of another
   representation: `Clearance.service` is a clearance, and a `Void` is reported.
 
-The export throws when the file has no `IfcProject`, when IFC does not allow the
+The promise rejects when the file has no `IfcProject`, when IFC does not allow the
 nesting of its spatial nodes, and when a spatial node is mirrored or scaled.
 
 Properties, catalogue entries, ports, materials, classifications, colours,

@@ -11,6 +11,7 @@ import { fileSchemaIdentifier, generateHeader } from '@ifc-lite/data';
 import {
   readExportScene, type ExportElement, type ExportIssue, type ExportScene, type ExportType, type IfcxFile,
 } from '@ifc-lite/ifcx';
+import { append } from './append.js';
 import { frameOf, inMirroredParent, Placements, type Frame } from './frames.js';
 import { nodeGuid, roleGuid } from './identity.js';
 import { targetSchema, type ExportSchemaName, type TargetSchema } from './schema.js';
@@ -98,8 +99,10 @@ function plan(scene: ExportScene, schema: TargetSchema): { types: WrittenType[];
   /** Report what a written type or occurrence has not, or has as something else than the file states. */
   const settle = (path: string, className: string, { skipped, deprecated }: AttributeResult): void => {
     const as = schema.writtenForDeprecated(className);
-    const notices = [...as === undefined ? [] : [`${className} is deprecated in ${schema.name} and written as ${as === className ? 'it is' : as}`], ...deprecated];
-    for (const message of notices) scene.issues.push({ path, code: 'deprecated', message, effect: 'notice' });
+    const written = [...as === undefined ? [] : [{ name: className, as: as === className ? undefined : as }], ...deprecated];
+    for (const { name, as: other } of written) {
+      scene.issues.push({ path, code: 'deprecated', message: `${name} is deprecated in ${schema.name} and written as ${other ?? 'it is'}`, effect: other === undefined ? 'notice' : 'loss' });
+    }
     for (const message of skipped) lose(path, 'attribute', message);
   };
 
@@ -226,7 +229,7 @@ export async function exportParametricIfcx(
       Representation: typeMaps ? shapes.mapped(typeMaps) : shapes.own(occurrence.shapes, frame.mirrored, element.envelopeKinds),
     });
     entities.set(occurrence, { entity, placement });
-    if (host && element.generated) generated.set(host, [...generated.get(host) ?? [], entity]);
+    if (host && element.generated) append(generated, host, entity);
     else structure.contain(entity, element.spatial);
   }
   for (const [host, children] of generated) {

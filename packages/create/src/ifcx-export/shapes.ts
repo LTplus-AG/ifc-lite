@@ -2,13 +2,12 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { ExportElement, ExportIssue, ExportMesh } from '@ifc-lite/ifcx';
+import { parseBakedName, type ExportElement, type ExportIssue, type ExportMesh } from '@ifc-lite/ifcx';
+import { append } from './append.js';
 import type { Placements } from './frames.js';
 import { isTooLong } from './settable-attributes.js';
 import { bool, DERIVED, enumeration, int, list, real, str, type StepRecords, type StepToken } from './step-records.js';
 
-/** `<identifier>`, `@<target view>` and `.<part>`, where a part has no dot. */
-const BAKED_NAME = /^([^@.]+)(?:@(.+?))?(?:\.([^.]+))?$/;
 const VIEWS = new Set([
   'GRAPH_VIEW', 'SKETCH_VIEW', 'MODEL_VIEW', 'PLAN_VIEW', 'REFLECTED_PLAN_VIEW', 'SECTION_VIEW', 'ELEVATION_VIEW',
 ]);
@@ -36,7 +35,7 @@ export function shapesOf(element: ExportElement, report: ReportLoss): Shape[] {
   const shapes = new Map<string, Shape>();
   const cutting: string[] = [];
   for (const mesh of element.meshes) {
-    const [, identifier = mesh.name, view = 'MODEL_VIEW', part] = BAKED_NAME.exec(mesh.name) ?? [];
+    const { identifier, view = 'MODEL_VIEW', part } = parseBakedName(mesh.name)!;
     if (CUTTING.has(identifier)) {
       cutting.push(mesh.name);
       continue;
@@ -169,7 +168,7 @@ export class ShapeWriter {
     const envelopes = shape.identifier === CLEARANCE;
     const byPart = new Map<string, StepToken[]>();
     for (const [index, { part }] of shape.parts.entries()) {
-      if (part !== undefined) byPart.set(part, [...byPart.get(part) ?? [], items[index]]);
+      if (part !== undefined) append(byPart, part, items[index]);
     }
     for (const [part, partItems] of byPart) {
       const kind = envelopes ? kinds.get(part) : undefined;

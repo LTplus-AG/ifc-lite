@@ -51,7 +51,7 @@ export type ExportIssueCode =
 
 /** Triangles of one IFCX node, in the frame of the element that shows them. */
 export interface ExportMesh {
-  /** Child name on the element, such as `Body` or `Clearance.installation`. */
+  /** Child name on the element, such as `Body` or `Clearance.installation`, which `parseBakedName` can read. */
   name: string;
   /** Name of the node that holds a mesh without a bake, when that is not the element. */
   part?: string;

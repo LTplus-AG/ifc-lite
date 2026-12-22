@@ -22,8 +22,8 @@ export function roleGuid(anchor: string, role: Role): StepToken {
 /**
  * GlobalId of the entity of a node: the 128 bits of its path. A path that is a GlobalId already is kept.
  *
- * Any other path gets one from the role `#node`, which the export mapping has no row for yet. That includes a UUID in
- * upper case, since IFCX tells two paths apart by case and their entities must not share a GlobalId.
+ * Any other path gets one from the role `#node`. That includes a UUID in upper case, since IFCX tells two paths apart
+ * by case and their entities must not share a GlobalId.
  */
 export function nodeGuid(path: string): StepToken {
   if (isValidUuid(path) && path === path.toLowerCase()) return str(uuidToIfcGuid(path));

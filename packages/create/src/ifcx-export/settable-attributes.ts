@@ -129,8 +129,8 @@ export interface AttributeResult {
   values: Record<string, StepToken>;
   /** Attributes left out, with the reason. */
   skipped: string[];
-  /** What became of a deprecated value that is written. */
-  deprecated: string[];
+  /** Deprecated values that are written, with the other one that stands in the output, if one does. */
+  deprecated: { name: string; as: string | undefined }[];
   /** Why the entity may not be written at all. */
   fault: { code: 'enumeration' | 'stringLength'; message: string } | undefined;
 }
@@ -165,7 +165,7 @@ export function statedValues(
     const key = typeof kind !== 'string' && `${entity.name.replace(/Type$/, '')}.${String(value)}`;
     const replacement = key && deprecated.replacements.get(key);
     if (replacement || (key && deprecated.tolerated.test(key))) {
-      result.deprecated.push(`${name} ${String(value)} is deprecated in ${schema.name} and written as ${replacement || 'it is'}`);
+      result.deprecated.push({ name: `${name} ${String(value)}`, as: replacement || undefined });
       value = replacement || value;
     }
     const encoded = encode(kind, value);

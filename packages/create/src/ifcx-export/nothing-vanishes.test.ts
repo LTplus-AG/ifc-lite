@@ -66,6 +66,11 @@ const ADDITIONS: Edit[] = [
   inherit('common', [node('added', undefined, { attributes: { 'org.example::prop::Extra': 1 } })]),
   inherit('otherType', [node('added', 'IfcValve', { attributes: { 'bsi::ifc::prop::TypeName': 'V' } })]),
 ];
+/** Names the child of a node by its path from there, which no composition of layers follows. */
+const BY_NAME: Edit = {
+  name: 'path of child names',
+  apply: at => [node(`${at.path}/${Object.keys(at.children ?? {})[0] ?? 'None'}`, undefined, { attributes: { 'org.example::prop::Extra': 1 } })],
+};
 /** These lead nowhere, so the output alone cannot show them. */
 const BROKEN: Edit[] = [
   child('Steel', [], 'steel'), child('Lost', [], 'nowhere'), inherit('common', [], 'nowhere'), inherit('material', [], 'nowhere'), inherit('otherType', [], 'nowhere'),
@@ -89,9 +94,9 @@ const BROKEN: Edit[] = [
 ];
 
 type Outcome = { content: string; reports: Set<string> } | 'stopped';
-async function outcome(file: IfcxFile): Promise<Outcome> {
+async function outcome(...layers: IfcxFile[]): Promise<Outcome> {
   try {
-    const { content, issues } = await exportParametricIfcx([file], { schema: 'IFC4' });
+    const { content, issues } = await exportParametricIfcx(layers, { schema: 'IFC4' });
     return { content: content.slice(content.indexOf('DATA;')), reports: new Set(issues.map(issue => JSON.stringify(issue))) };
   } catch (error) {
     // The export stops at a spatial structure that IFC cannot hold, which says more than a report.
@@ -100,8 +105,10 @@ async function outcome(file: IfcxFile): Promise<Outcome> {
   }
 }
 
-/** The edits after which something is gone and `issues` says nothing. */
-async function silent(original: IfcxFile, edits: readonly Edit[], isSeen: (before: Exclude<Outcome, 'stopped'>, after: Exclude<Outcome, 'stopped'>) => boolean): Promise<string[]> {
+/** The edits after which something is gone and `issues` says nothing. `asLayer` has an edit in a second layer. */
+async function silent(
+  original: IfcxFile, edits: readonly Edit[], isSeen: (before: Exclude<Outcome, 'stopped'>, after: Exclude<Outcome, 'stopped'>) => boolean, asLayer = false,
+): Promise<string[]> {
   const before = await outcome(original);
   if (before === 'stopped') throw new Error('The unedited file has to export');
   const found: string[] = [];
@@ -111,7 +118,7 @@ async function silent(original: IfcxFile, edits: readonly Edit[], isSeen: (befor
       const added = apply(file.data[i], file);
       if (!added) continue;
       file.data.push(...added);
-      const after = await outcome(file);
+      const after = await (asLayer ? outcome(original, { ...file, data: [file.data[i], ...added] }) : outcome(file));
       if (after !== 'stopped' && !isSeen(before, after)) found.push(`${name} on ${path}`);
     }
   }
@@ -122,6 +129,10 @@ const reported = (before: { reports: Set<string> }, after: { reports: Set<string
 describe.each([['the catalogue example', catalog], ['a house', house()]])('one edit of %s', (_, file) => {
   it('adds nothing that neither the output nor the report shows', async () => {
     expect(await silent(file, ADDITIONS, (before, after) => before.content !== after.content || reported(before, after))).toEqual([]);
+  }, 120_000);
+
+  it('adds nothing in a second layer that neither the output nor the report shows', async () => {
+    expect(await silent(file, [...ADDITIONS, BY_NAME], (before, after) => before.content !== after.content || reported(before, after), true)).toEqual([]);
   }, 120_000);
 
   it('breaks no edge and removes no node without a report', async () => {

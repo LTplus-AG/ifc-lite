@@ -219,9 +219,10 @@ describe.each(['typed', 'bare'] as const)('#14583 the sets of an untouched eleme
 });
 
 it('#14583 no set is named by two relations in an IFC2X3 export', async () => {
-  // IFC2X3 has no relation naming several sets: the converter leaves such a slot `$` and warns, edited or not.
+  // IFC2X3 has no relation naming several sets, so each set gets one relation of its own (#14588).
   const s = await open(source(SPELLINGS.typed('#11,#13')));
   s.view.setProperty(1, 'Pset_A', 'N', 'x');
   const named = relations(save(s, { schema: 'IFC2X3' })).flatMap(rel => rel.sets);
   expect(new Set(named).size).toBe(named.length);
+  expect(named).toEqual(expect.arrayContaining([11, 13, 31]));
 });

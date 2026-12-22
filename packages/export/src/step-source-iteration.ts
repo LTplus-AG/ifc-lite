@@ -233,7 +233,7 @@ export function writeSourceEntityLines(
       let nextEntityText = mutated.text;
       // A shared IfcRelDefinesByProperties loses the elements that got their
       // own copy of its set this export; the rest keep the original (#5794).
-      const narrowed = narrowSplitRelation(pass, expressId, nextEntityText);
+      const narrowed = narrowSplitRelation(pass, expressId, nextEntityText, nextEntityText !== entityText);
       if (narrowed === null) continue;
       nextEntityText = narrowed;
 

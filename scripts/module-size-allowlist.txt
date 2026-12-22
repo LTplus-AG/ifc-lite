@@ -53,4 +53,4 @@
 # 400 (or gone), or a row kept for a file this change shrank under 400 or
 # removed. A hand-picked number fails; a shrink that landed in another PR
 # stays a note, and so does slack left on a row this change only lowered.
-  1010 packages/renderer/src/scene.ts
+  609 packages/renderer/src/scene.ts

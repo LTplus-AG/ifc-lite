@@ -6,9 +6,6 @@
  * Scene graph and mesh management
  */
 
-import { evictHighlightMeshesIn, removeInstancedEntityIn, removeMeshesForEntitiesIn, removeMeshesForEntityIn, type SceneEntityRemovalBridge } from './scene-entity-removal.js';
-import { recomputeInstancedBoundsIn, rotateMeshesForEntitiesIn, rotateMeshesForEntityIn, translateInstancedEntityIn, translateMeshesForEntitiesIn, translateMeshesForEntityIn, type SceneEntityTransformBridge } from './scene-entity-transforms.js';
-import { setModelRotationIn, setModelTranslationIn } from './scene-model-placement.js';
 import { unionEntityWorldBounds } from './released-entity-bounds.js';
 import {
   createBatchedMeshInScene, finishEphemeralStreamingInScene, isGeometryDataReleasedInScene,
@@ -21,10 +18,7 @@ import type { SceneCaptureCallback, SceneCaptureDrop, SceneSnapshot } from './sc
 import { createSceneAppearancePreview, rebindSceneAppearanceAccess, type SceneAppearanceAccess } from './scene-appearance-preview.js';
 import { AppearanceBuckets } from './scene-appearance-buckets.js';
 import { prepareSceneAuthoredOwner } from './scene-authored-owner.js';
-import type { TexturedMesh } from './textured-drawable.js';
 export type { TexturedMesh } from './textured-drawable.js';
-import { computeEntityLocalBounds, computeEntityTransform } from './scene-entity-bounds.js';
-import { hasRenderableTexture as isRenderableTexturedMesh, releaseTexturedMeshTexture as releaseTexturedGpuTexture, uploadTexturedMesh } from './scene-textured-upload.js';
 import { splitMeshForStreaming } from './scene-stream-split.js';
 import type { BatchedMesh, Vec3, PickClipState } from './types.js';
 import type { MeshData } from '@ifc-lite/geometry';
@@ -37,11 +31,8 @@ import { TopologyMemo } from './scene-precision.js';
 import { filterRefusedMeshes } from './renderable-coordinates.js';
 import { getMeshDataFromScene, getMeshDataPiecesFromScene, iterateMeshDataInScene, type SceneMeshDataRegistryBridge } from './scene-meshdata-registry.js';
 import { markOffLattice } from './scene-bucket-routing.js';
-import type { ResidentGpuBytes } from './render-stats.js';
 import { clearFlatGeometryForRebuildIn, clearFlatGeometryIn, type SceneClearFlatBridge } from './scene-clear-flat.js';
 import type { BatchQuantization } from './scene-derived-batches.js';
-import type { EntityColorTable } from './entity-color-table.js';
-import type { ModelYaw } from './model-translation.js';
 import { forgetEmptyModelFrames, rebuildSceneBatches } from './scene-batch-rebuild.js';
 import { claimFinalize, finalizeStreamingAsync as finalizeStreamingAsyncIn, finalizeStreamingInner } from './scene-finalize.js';
 import {
@@ -51,13 +42,8 @@ import {
 } from './scene-queue-and-bounds.js';
 import type { LoadTrace } from '@ifc-lite/load-trace';
 import { discardSceneGpuResourcesForRecovery, prepareSceneDeviceRecovery, restoreSceneGpuResourcesAfterRecovery, type SceneDeviceRecoveryPreparation } from './scene-device-recovery.js';
-import {
-  canPartitionBatchInScene, clearColorOverridesInScene,
-  getOrCreatePartialBatchInScene, getResidentGpuBytesInScene, setColorOverridesInScene,
-  type ScenePartialAndOverridesBridge,
-} from './scene-partial-and-overrides.js';
 import { freeSceneCodec, sceneCodecDevices } from './scene-core.js';
-import { SceneResidencyLayer } from './scene-residency-layer.js';
+import { SceneEntityLayer } from './scene-entity-layer.js';
 
 /**
  * One GPU-uploaded instanced template: unique geometry (slot-0 vertex + index
@@ -86,7 +72,7 @@ export type SceneInternalHostMember =
   | 'splitMeshForStreaming' | 'streamWork' | 'streamedBucketKeys' | 'streamingFragments' | 'subsetResidency'
   | 'texturedDevice' | 'texturedMeshes' | 'texturedSources' | 'triangleCounts' | 'unionInstancedWorldAabb'
   | 'writeInstanceFlags';
-export class Scene extends SceneResidencyLayer {
+export class Scene extends SceneEntityLayer {
   private appearanceAccess(device: GPUDevice, pipeline: RenderPipeline): SceneAppearanceAccess {
     return {
       meshes: () => this.texturedMeshes, data: this.meshDataMap,
@@ -306,172 +292,15 @@ export class Scene extends SceneResidencyLayer {
     forgetEmptyModelFrames(this.buckets, this.sharedFrameOrigins, this.compact?.pagedModels());
   }
 
-  /**
-   * Remove every mesh registered for `expressId` from the scene.
-   * Affected buckets are marked for rebuild on the next call to
-   * `rebuildPendingBatches`, so the GPU drops them on the next
-   * frame. Returns `true` when at least one mesh was removed.
-   *
-   * Used by the viewer's authoring actions (split, delete) to
-   * make tombstoned IFC entities disappear from the rendered
-   * scene — the previous v1 workaround was to hide them via
-   * `hiddenIds`, but that left the mesh in GPU memory and inside
-   * raycast bounds. This is the proper removal path.
-   *
-   * Notes:
-   *   - For color-merged meshes (`entityIds` naming other entities,
-   *     `hostsOtherEntities`) a single MeshData hosts many entities. We do NOT
-   *     drop the whole mesh in that case — that would also remove
-   *     the other entities — but we DO clear the bbox + meshDataMap
-   *     for the requested expressId, so picking and selection stop
-   *     finding the removed entity. Re-rendering the merged mesh
-   *     unchanged is the right behaviour because color-merged
-   *     batches are an optimisation: the geometry is still real;
-   *     the IFC tombstone just means we ignore it for queries.
-   */
-  removeMeshesForEntity(expressId: number): boolean {
-    return removeMeshesForEntityIn(this, Scene.bridge, expressId);
-  }
-
-  private removeInstancedEntity(expressId: number): boolean {
-    return removeInstancedEntityIn(this, Scene.bridge, expressId);
-  }
-
-  /**
-   * Bulk variant of `removeMeshesForEntity`. Avoids re-marking the
-   * same bucket key once per entity in the common "split N walls"
-   * batch. Returns the number of entities that had at least one
-   * dedicated mesh removed.
-   */
-  removeMeshesForEntities(expressIds: Iterable<number>): number {
-    return removeMeshesForEntitiesIn(this, expressIds);
-  }
-
-  /**
-   * Translate every mesh for `expressId` by `delta` in renderer
-   * world frame (Y-up). Modifies `positions` in place and marks
-   * the affected bucket(s) for re-batch on the next call to
-   * `rebuildPendingBatches`.
-   *
-   * Bounding boxes are cleared for the entity so the next bounds
-   * query recomputes from the new positions; raycast bounds will
-   * therefore lag by exactly one query, which is acceptable for
-   * the drag-end → fresh-pick interaction the gizmo drives.
-   *
-   * Returns `true` when at least one mesh was modified. Used by
-   * the viewer's `translateEntity` action to keep the rendered
-   * mesh in sync with the IFC coords mutation.
-   *
-   * Color-merged meshes (shared by many entities via per-vertex
-   * `entityIds`) cannot be translated for a single entity without
-   * walking the entityIds array vertex by vertex; this helper
-   * skips them and returns `false` so the caller can fall back
-   * to a full reload if needed.
-   */
-  translateMeshesForEntity(expressId: number, delta: [number, number, number], beforeWrite?: (mesh: MeshData) => void): boolean {
-    return translateMeshesForEntityIn(this, Scene.bridge, expressId, delta, beforeWrite);
-  }
-
-  /**
-   * Translate every GPU-instanced occurrence of `expressId` by `delta` in the
-   * renderer world frame. Instanced occurrences live in the per-template instance
-   * buffers (NOT meshDataMap), so the flat translate path can't reach them — this
-   * is what keeps repeated geometry (e.g. windows / mullions emitted via
-   * IfcMappedItem) lifting with its storey in Exploded mode (#1289).
-   *
-   * Mutates BOTH halves so every consumer stays consistent:
-   *   - the CPU instance record (so getInstancedMeshDataPieces / bounds / raycast
-   *     / measure / section / export see the new position), and
-   *   - the GPU instance buffer (so the occurrence renders at the new position).
-   * The cached world AABB is shifted by the same delta — every occurrence of the
-   * entity moves identically, so a recompute is unnecessary.
-   *
-   * Returns `true` when at least one occurrence moved. No-op (returns false) for
-   * a non-instanced id or a zero delta.
-   */
-  translateInstancedEntity(expressId: number, delta: [number, number, number]): boolean {
-    return translateInstancedEntityIn(this, expressId, delta);
-  }
-
-  protected recomputeInstancedBounds(expressId: number): void {
-    recomputeInstancedBoundsIn(this, expressId);
-  }
-
-  /** Drop the per-entity selection-highlight meshes for `expressId` (frozen
-   *  copies in `this.meshes`) + free their GPU buffers, so the highlight is
-   *  rebuilt from the entity's current geometry on the next render. Used after a
-   *  translate or removal, which mutate the underlying geometry but don't touch
-   *  these standalone highlight meshes. A pooled merge holding the entity (#9835)
-   *  is a frozen copy of it too, so it goes whole and is rebuilt the same way. */
-  evictHighlightMeshes(expressId: number, hydratedOnly = false): void {
-    evictHighlightMeshesIn(this, expressId, hydratedOnly);
-  }
-
-  /** Absolute workspace translation, renderer Y-up metres (#4226). */
-  getModelTranslation(modelIndex: number) { return this.modelTranslations.get(modelIndex); }
-  setModelTranslation(modelIndex: number, translation: readonly [number, number, number]): boolean {
-    return setModelTranslationIn(this, Scene.bridge, modelIndex, translation);
-  }
-
-  /** Absolute workspace yaw, renderer Y-up radians about the render-frame
-   *  pivot `(pivot[0], *, pivot[2])` — the GPU-instanced half of a whole-model
-   *  rotation (#4890); `angle === 0` clears it. Flat/authored/batched geometry
-   *  is rotated by the viewer's bake, not here. */
-  getModelRotation(modelIndex: number): ModelYaw | null { return this.modelTranslations.getYaw(modelIndex); }
-  setModelRotation(modelIndex: number, angle: number, pivot: readonly [number, number, number]): boolean {
-    return setModelRotationIn(this, Scene.bridge, modelIndex, angle, pivot);
-  }
-
-  /** Bulk variant of `translateMeshesForEntity`. */
-  translateMeshesForEntities(updates: Map<number, [number, number, number]>, beforeWrite?: (mesh: MeshData) => void): number {
-    return translateMeshesForEntitiesIn(this, updates, beforeWrite);
-  }
-
-  /**
-   * Rotate every flat mesh for `expressId` by `angleRad` about the renderer
-   * vertical (+Y) axis through `pivot` (renderer world, Y-up). This is the Y-up
-   * image of an IFC yaw about the storey-up Z axis. Modifies `positions` and
-   * `normals` in place and marks the affected bucket(s) for re-batch.
-   *
-   * Positions may live in a per-element local frame (`MeshData.origin`, world =
-   * origin + position), so the pivot is folded into each mesh's local frame
-   * before rotating; normals are direction vectors and rotate as-is.
-   *
-   * Same colour-merge caveat as `translateFlatMeshesForEntity` (skips meshes
-   * whose vertices belong to more than this entity). GPU-instanced occurrences
-   * are not rotated (the collab edit path only rotates flat/authored meshes).
-   * Returns true when a mesh was modified.
-   */
-  rotateMeshesForEntity(expressId: number, angleRad: number, pivot: [number, number, number], beforeWrite?: (mesh: MeshData) => void): boolean {
-    return rotateMeshesForEntityIn(this, Scene.bridge, expressId, angleRad, pivot, beforeWrite);
-  }
-
-  /** Bulk variant of `rotateMeshesForEntity`. */
-  rotateMeshesForEntities(updates: Map<number, { angle: number; pivot: [number, number, number] }>, beforeWrite?: (mesh: MeshData) => void): number {
-    return rotateMeshesForEntitiesIn(this, updates, beforeWrite);
-  }
-
   // Each helper accepts only its own narrow view of these private Scene operations.
-  private static readonly bridge:
-    SceneEntityRemovalBridge & SceneEntityTransformBridge & SceneReleaseAndColorsBridge
-    & ScenePartialAndOverridesBridge & SceneClearFlatBridge = {
-    tombstonedTemplates: (s) => s.tombstonedTemplates,
-    onGeometryChanged: (s) => { s.geometryChanges.changed(); },
+  private static readonly bridge: SceneReleaseAndColorsBridge & SceneClearFlatBridge = {
     markBucketDirty: (s, key) => { s.markBucketDirty(key); },
-    bumpInstancedEntityRevision: (s) => { s.instancedEntityRevision++; },
-    removeGpuEntity: (s, expressId) => s.removeGpuEntity(expressId),
-    bumpTemplateSelectedCount: (s, expressId, delta) => { s.bumpTemplateSelectedCount(expressId, delta); },
-    gpuBatches: (s) => s.gpuBatches,
     setStreamingFragmentIndexBudget: (s, value) => { s.streamingFragmentIndexBudget = value; },
     freeCodec: (s) => { freeSceneCodec(s); },
     setCodecDevice: (s, device) => { sceneCodecDevices.set(s, device); },
     sharedFrame: (s, modelIndex, meshes) => s.sharedFrame(modelIndex, meshes),
-    partialBatchCache: (s) => s.partialBatchCache,
-    partialBatchCacheKeys: (s) => s.partialBatchCacheKeys,
-    partialBatchCacheVersions: (s) => s.partialBatchCacheVersions,
     bumpColorOverrideGeneration: (s) => { s.colorOverrideGeneration++; },
     entityColorTable: (s) => s.entityColorTable,
-    externalGpuBytesProvider: (s) => s.externalGpuBytesProvider,
     resetStreamingFragmentIndexBudget: (s) => { s.streamingFragmentIndexBudget = Number.POSITIVE_INFINITY; },
     removeInstancedEntity: (s, id) => s.removeInstancedEntity(id),
     recomputeInstancedBounds: (s, id) => { s.recomputeInstancedBounds(id); },
@@ -679,57 +508,6 @@ export class Scene extends SceneResidencyLayer {
     return createBatchedMeshInScene(this, Scene.bridge, meshes, color, device, pipeline, bucketKey, quantization, frameOrigin, ownerKey);
   }
 
-  /**
-   * Whether this batch's entities can be drawn as separate sub-batches right
-   * now — the precondition for splitting a batch by per-entity X-Ray alpha
-   * (#4129) or by override promotion (#677, #9220).
-   *
-   * A batch is indivisible when:
-   * - its CPU geometry was released (GPU-resident mode) — nothing to re-merge;
-   * - a snapshot is hydrating: the partial builder has no pieces yet and hands
-   *   back the bucket's whole batch for every slot, so each subset would draw it;
-   * - it is neither the live batch of a warm bucket nor a batch with a piece
-   *   record (a fragment, or a replaced batch drawing until the finalize swap).
-   *   A cold bucket has had its `meshData` dropped, and a sub-batch or ephemeral
-   *   fragment has no piece list, so a subset would silently come back empty;
-   * - it holds a colour-merged piece (a recorded batch: among its own, #9270),
-   *   where many entities share ONE MeshData tagged per vertex. Such a piece is
-   *   registered under every contained id, so it would land whole in more than
-   *   one subset — the same geometry drawn twice, at two different alphas.
-   *
-   * A recorded batch cuts its subsets from its own pieces only (#9081, #9270), so
-   * each piece of a mesh split across batches is drawn once, by the batch holding it (#9254).
-   *
-   * The caller must fall back to drawing the batch whole when this is false.
-   */
-  canPartitionBatch(batch: BatchedMesh): boolean {
-    return canPartitionBatchInScene(this, batch);
-  }
-
-  /**
-   * Get or create a partial batch for a subset of visible elements from a batch
-   *
-   * PERFORMANCE FIX: Instead of creating 10,000+ individual meshes for partially visible batches,
-   * this creates a single sub-batch containing only the visible elements.
-   * The sub-batch is cached and reused until visibility changes.
-   *
-   * @param colorKey - The color key of the original batch (unique per bucket, used as cache key)
-   * @param visibleIds - Set of visible expressIds from this batch
-   * @param device - GPU device for buffer creation
-   * @param pipeline - Rendering pipeline
-   * @returns BatchedMesh containing only visible elements, or undefined if no visible elements
-   */
-  getOrCreatePartialBatch(
-    sourceBatchKey: string,
-    colorKey: string,
-    visibleIds: Set<number>,
-    device: GPUDevice,
-    pipeline: RenderPipeline,
-    visibilityEpoch?: number
-  ): BatchedMesh | undefined {
-    return getOrCreatePartialBatchInScene(this, Scene.bridge, sourceBatchKey, colorKey, visibleIds, device, pipeline, visibilityEpoch);
-  }
-
   // Finished-scene snapshot (scene-snapshot-lifecycle.ts).
   sceneSnapshotPolicy(): string { return this.snapshots.policy(); }
   isSceneSnapshotHydrating(): boolean { return this.snapshots.hydrating; }
@@ -742,115 +520,6 @@ export class Scene extends SceneResidencyLayer {
   adoptSceneSnapshot(snapshot: SceneSnapshot, device: GPUDevice, pipeline: RenderPipeline): object | null { return this.snapshots.adopt(snapshot, device, pipeline); }
   hydrateSceneSnapshot(adoption: object, meshes: readonly MeshData[]): boolean { if (!this.snapshots.hydrate(adoption, meshes)) return false; this.triangleCounts.noteSources(meshes); this.geometryChanges.changed(); return true; }
   abandonSceneSnapshot(adoption: object): void { this.snapshots.abandon(adoption); }
-
-  // ─── Colour overrides (#6076) ────────────────────────────────────────
-  // Overrides live in a per-entity colour table the base pass reads
-  // (entity-color-table.ts). Batches are never modified or copied, and a mesh
-  // streamed in later is painted by the ids it already carries.
-
-  /**
-   * Set colour overrides for lens / chart / IDS / compare / 4D colouring:
-   * rewrites the entity colour table (one `writeBuffer`) and the instanced
-   * occurrence records. No batch is built, rebuilt or destroyed. `pipeline`
-   * stays in the signature because `SceneContents` publishes it.
-   */
-  setColorOverrides(
-    overrides: Map<number, [number, number, number, number]>,
-    device: GPUDevice,
-    _pipeline: RenderPipeline
-  ): void {
-    setColorOverridesInScene(this, Scene.bridge, overrides, device);
-  }
-
-  /** Clear all color overrides — instant, no batch rebuild needed. */
-  clearColorOverrides(): void {
-    clearColorOverridesInScene(this, Scene.bridge);
-  }
-
-  /** Monotonic counter that changes whenever the colour-override set changes.
-   *  The render loop folds it into the partial sub-batch cache epoch so the
-   *  per-frame fast path stays correct across override changes. */
-  getColorOverrideGeneration(): number {
-    return this.colorOverrideGeneration;
-  }
-
-  /** The per-entity colour table the renderer binds at group(1) (#6076). */
-  getEntityColorTable(): EntityColorTable {
-    return this.entityColorTable;
-  }
-
-  /**
-   * Get the active expressId → RGBA override map, or null if none.
-   *
-   * Used by the renderer to promote overridden meshes/batches to the opaque
-   * pipeline (overlay-routing.ts): the table paints only depth-writing opaque
-   * draws, so an override on an entity that defaults to the transparent
-   * pipeline (IfcSpace, IfcOpeningElement, glass, …) is promoted to be seen.
-   *
-   * Returns a `ReadonlyMap` view: the renderer holds the only writeable
-   * reference (via `setColorOverrides`) so routing decisions stay in sync
-   * with the colour table written from the same data.
-   */
-  getColorOverrides(): ReadonlyMap<number, readonly [number, number, number, number]> | null {
-    return this.colorOverrides;
-  }
-
-  /** Drop the colour table's GPU buffer (device-loss recovery host); `setColorOverrides` re-uploads it. */
-  releaseColorOverrideGpu(): void { this.entityColorTable.releaseGpu(); }
-  setExternalGpuBytesProvider(fn: (() => number) | null): void { this.externalGpuBytesProvider = fn; }
-  /**
-   * GPU bytes currently held by the scene's mesh collections (issue #1682
-   * observability). Sums actual `GPUBuffer.size` values across colour batches
-   * (streaming fragments are members of `batchedMeshes`, so they are counted
-   * exactly once), cached partial sub-batches, hydrated individual meshes,
-   * textured meshes (plus a 4 B/texel texture estimate) and instanced
-   * templates. Instanced templates are counted even while hidden in the Types
-   * view: hiding does not free their buffers. O(collections) walk with no GPU
-   * calls, intended for on-demand telemetry, not per-frame use.
-   */
-  getResidentGpuBytes(): ResidentGpuBytes {
-    return getResidentGpuBytesInScene(this, Scene.bridge);
-  }
-
-  /**
-   * Build a textured mesh (#961): interleave position+normal+entityId+uv into one
-   * vertex buffer, upload the decoded RGBA8 texture, create a sampler honouring
-   * the IFC RepeatS/RepeatT wrap, and wire a bindGroup (uniform+texture+sampler).
-   * The per-frame uniform (viewProj/section/flags + colour tint) is written by
-   * the renderer each frame, mirroring how colour batches are driven.
-   */
-  /** True when the mesh can render through the textured pipeline: UVs plus
-   *  either a Rust-decoded image (#961) or a viewer-resolved ImageBitmap for
-   *  an external `IfcImageTexture` reference (#1781). A `textureRef` whose
-   *  image was NOT resolved (missing zip sibling) renders as ordinary
-   *  flat-colour geometry instead. */
-  private static hasRenderableTexture(meshData: MeshData): boolean {
-    return isRenderableTexturedMesh(meshData);
-  }
-
-  createTexturedMesh(meshData: MeshData, device: GPUDevice, pipeline: RenderPipeline): void {
-    uploadTexturedMesh(
-      {
-        rgbaTexturePool: this.rgbaTexturePool,
-        sharedTextures: this.sharedTextures,
-        modelTranslations: this.modelTranslations,
-        texturedMeshes: this.texturedMeshes,
-        texturedSources: this.texturedSources,
-        onUploadStarted: (uploadDevice) => { this.texturedDevice = uploadDevice; }, // reused when translating meshes
-        onGeometryChanged: () => this.bumpPickGeometryRevision(),
-      },
-      meshData,
-      device,
-      pipeline,
-    );
-  }
-
-  releaseTexturedMeshTexture(tm: Pick<TexturedMesh, 'texture' | 'sharedTextureKey'>): void {
-    releaseTexturedGpuTexture(
-      { rgbaTexturePool: this.rgbaTexturePool, sharedTextures: this.sharedTextures },
-      tm,
-    );
-  }
   resetReleasedForRebuild(): void { this.destroyAllInstancedTemplates(); this.gpuBatches.clear(); this.clearFlatGeometry(); this.setEphemeralStreamingMode(false); } // released device recovery (#10264): no flat, instanced, or GPU-tessellated piece, placements kept
   clear(): void {
     this.clearEpoch++; this.deferredInstancedCpuReleaseEpoch = null; this.modelTranslations.clear(); this.releasedMembership?.forget(this); // new content; clearFlatGeometry() moves replayEpoch
@@ -889,76 +558,6 @@ export class Scene extends SceneResidencyLayer {
   /** Get or compute world-space bounding box for an entity (unioned with GPU-tessellated bounds). */
   getEntityBoundingBox(expressId: number): BoundingBox | null {
     return getEntityBoundingBoxInScene(this, Scene.queueAndBoundsBridge, expressId);
-  }
-
-  /**
-   * Local (pre-placement, object-space) AABB for an entity (issue #1474) — the
-   * element's true, un-rotated extent, unlike {@link getEntityBoundingBox}'s
-   * world-space (axis-aligned-to-world) box. Y-up metres, same frame as
-   * `positions`. O(1): no vertex scan, reads `MeshData.localBounds` captured
-   * by the geometry pipeline.
-   *
-   * Unions `localBounds` across all of the entity's mesh pieces — safe with
-   * no reconciliation, since every piece of one element is already expressed
-   * in the same local frame (see `MeshData.localBounds` docs). For a
-   * GPU-instanced entity, unions the local box of every occurrence's
-   * template — one `expressId` can hold multiple occurrence records backed
-   * by DIFFERENT templates (e.g. a mapped-item assembly whose sub-items
-   * split across materials), not just repeats of one template, mirroring the
-   * flat-path union above.
-   *
-   * Returns `null` for a container/assembly with no mesh (e.g.
-   * `IfcElementAssembly`), or when not captured (older cached geometry).
-   */
-  getEntityLocalBounds(expressId: number): { min: [number, number, number]; max: [number, number, number] } | null {
-    return computeEntityLocalBounds(
-      this.meshDataMap.get(expressId),
-      this.instancedEntityMap.get(expressId),
-      this.instancedTemplateCpu,
-    );
-  }
-
-  /**
-   * The resolved local→world placement transform for an entity (issue
-   * #1474): row-major 4×4 (16 numbers), Y-up metres — pairs with
-   * {@link getEntityLocalBounds} to reconstruct the element's true oriented
-   * world box (an OBB), unlike {@link getEntityBoundingBox}'s pre-unioned
-   * world-axis-aligned box.
-   *
-   * A flat entity's mesh pieces all share one placement (one
-   * `IfcLocalPlacement` per element) — returns the first piece that carries
-   * one. For a GPU-instanced entity, reads the FIRST occurrence record's
-   * transform (from the packed instance buffer, column-major, transposed
-   * here so the public contract is row-major regardless of path).
-   *
-   * KNOWN LIMITATION: unlike {@link getEntityLocalBounds} (safe to union),
-   * a transform can't be meaningfully aggregated across multiple occurrence
-   * records — an entity whose shape is internally composed of several
-   * independently-placed mapped sub-items (e.g. a railing with repeated
-   * baluster geometry) has genuinely DIFFERENT per-occurrence transforms
-   * under one `expressId`. This returns one representative transform, not
-   * necessarily the "whole entity's" placement, for such cases.
-   *
-   * Returns `null` for a container/assembly with no mesh, or when not
-   * captured (older cached geometry, or the instancing template was released).
-   *
-   * Returns `Float64Array`, NOT `Float32Array`: `localToWorld` carries the
-   * placement's translation in the *original* (pre-RTC) coordinate frame,
-   * which for a building-scale/georeferenced model can be tens of thousands
-   * of metres from the origin — f32 there loses sub-millimetre precision
-   * (the exact fan-collapse failure mode `MeshData.origin` exists to avoid
-   * for `positions`). The flat path's source data is already f64
-   * (`piece.localToWorld` round-trips from Rust's `[f64; 16]`); the
-   * instanced path's source (the GPU instance buffer) is genuinely f32, so
-   * widening it here is lossless but doesn't recover precision already lost
-   * upstream in that path.
-   */
-  getEntityTransform(expressId: number): Float64Array | null {
-    return computeEntityTransform(
-      this.meshDataMap.get(expressId),
-      this.instancedEntityMap.get(expressId),
-      this.instancedTemplateCpu,
-    );
   }
 
   /**

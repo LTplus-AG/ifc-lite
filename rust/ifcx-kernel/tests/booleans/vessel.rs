@@ -48,6 +48,64 @@ impl Kernel for Watched {
     }
 }
 
+/// The points of `drilled` are the plate's and, on both faces, a ring at each hole. A hole passes
+/// the faces, so the kernel cuts its sides there: it may leave a point between two of a ring too.
+fn assert_drilled(plate: &Mesh, holes: &[Mesh], drilled: &Mesh) {
+    // The kernel's step and bake's rounding.
+    const NEAR: f64 = 1.5e-6;
+    let level = |mesh: &Mesh, pick: fn(f64, f64) -> f64| {
+        mesh.points
+            .iter()
+            .map(|p| p[2])
+            .reduce(pick)
+            .expect("points")
+    };
+    let faces = [level(plate, f64::min), level(plate, f64::max)];
+    let mut rings = Vec::new();
+    for hole in holes {
+        let foot = level(hole, f64::min);
+        assert!(foot < faces[0] && level(hole, f64::max) > faces[1]);
+        // Extrude names the ring at the foot in the order of its outline.
+        let ring: Vec<_> = hole.points.iter().filter(|p| p[2] == foot).collect();
+        assert_eq!(ring.len(), 32);
+        rings.extend(faces.map(|z| ring.iter().map(|p| [p[0], p[1], z]).collect::<Vec<_>>()));
+    }
+    assert_eq!(rings.len(), 16);
+
+    for want in plate.points.iter().chain(rings.iter().flatten()) {
+        let found = drilled
+            .points
+            .iter()
+            .any(|p| distance(*p, *want, *want) < NEAR);
+        assert!(found, "no point at {want:?}");
+    }
+    for p in &drilled.points {
+        let of_plate = plate.points.iter().any(|q| distance(*p, *q, *q) < NEAR);
+        let of_ring = rings.iter().any(|ring| {
+            let next = ring.iter().cycle().skip(1);
+            ring.iter()
+                .zip(next)
+                .any(|(a, b)| distance(*p, *a, *b) < NEAR)
+        });
+        assert!(of_plate || of_ring, "{p:?} is on no ring");
+    }
+}
+
+/// From `p` to the nearest place between `a` and `b`.
+fn distance(p: [f64; 3], a: [f64; 3], b: [f64; 3]) -> f64 {
+    let from_a = |q: [f64; 3]| [q[0] - a[0], q[1] - a[1], q[2] - a[2]];
+    let dot = |u: [f64; 3], v: [f64; 3]| u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
+    let (along, to) = (from_a(b), from_a(p));
+    let long = dot(along, along);
+    let t = if long > 0.0 {
+        (dot(to, along) / long).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let off = [0, 1, 2].map(|k| to[k] - t * along[k]);
+    dot(off, off).sqrt()
+}
+
 #[test]
 fn a_drilled_plate_bakes() {
     let bake = Definition::load(DRILLED_PLATE)
@@ -97,6 +155,7 @@ fn the_vessel_of_2000_litres_bakes() {
     let want = volume(plate) - 8.0 * ngon_area(0.009) * 0.017;
     let got = volume(drilled);
     assert!((got - want).abs() < 1e-7, "volume {got}, expected {want}");
+    assert_drilled(plate, holes, drilled);
 
     assert_eq!(bake.children()["Body"].output_digest, VESSEL_BODY);
 }

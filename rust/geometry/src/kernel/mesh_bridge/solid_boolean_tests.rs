@@ -22,7 +22,7 @@ fn unites_overlapping_boxes() {
 fn subtracts_a_through_hole() {
     let plate = box_mesh([0.0; 3], [4.0, 4.0, 1.0]);
     let hole = box_mesh([1.0, 1.0, -1.0], [2.0, 2.0, 2.0]);
-    assert_volume(&subtract_solid(&plate, &hole).expect("conforms"), 15.0);
+    assert_volume(&subtract_solids(&plate, &[hole]).expect("conforms"), 15.0);
 }
 
 /// Nothing left is a result, not a failure.
@@ -30,7 +30,7 @@ fn subtracts_a_through_hole() {
 fn an_engulfed_host_leaves_nothing() {
     let host = box_mesh([0.0; 3], [1.0; 3]);
     let cutter = box_mesh([-1.0; 3], [2.0; 3]);
-    assert_eq!(subtract_solid(&host, &cutter), Ok(Vec::new()));
+    assert_eq!(subtract_solids(&host, &[cutter]), Ok(Vec::new()));
 }
 
 /// f32 steps by 2^-14 here, so a `Mesh` operand would move this cut.
@@ -40,7 +40,7 @@ fn keeps_a_coordinate_f32_cannot_hold() {
     let host = box_mesh([1000.0, 0.0, 0.0], [1000.0625 + 64.0 * thin, 1.0, 1.0]);
     let x = 1000.0625 + 33.0 * thin;
     let cutter = box_mesh([x, -1.0, -1.0], [1001.0, 2.0, 2.0]);
-    let out = subtract_solid(&host, &cutter).expect("conforms");
+    let out = subtract_solids(&host, &[cutter]).expect("conforms");
     let max = out.iter().flatten().map(|p| p[0]).fold(f64::MIN, f64::max);
     assert_eq!(max, x);
     assert_ne!(f64::from(x as f32), x);
@@ -62,7 +62,7 @@ fn a_coordinate_out_of_range_is_refused() {
     for far in [1e300, f64::INFINITY, f64::NAN] {
         let b = box_mesh([0.0; 3], [far, 1.0, 1.0]);
         assert_eq!(
-            subtract_solid(&a, &b),
+            subtract_solids(&a, std::slice::from_ref(&b)),
             Err(SolidBooleanFailure::Nonconforming)
         );
         assert_eq!(
@@ -82,6 +82,50 @@ fn a_spent_budget_is_told_apart() {
         budget::note_escalation();
     }
     let stopped = Err(SolidBooleanFailure::BudgetTripped);
-    assert_eq!(subtract_solid(&a, &b), stopped);
+    assert_eq!(subtract_solids(&a, std::slice::from_ref(&b)), stopped);
     assert_eq!(union_solids(&[a, b]), stopped);
+}
+
+/// Cutters that overlap each other become one before the cut, and one that meets none stays by
+/// itself.
+#[test]
+fn cutters_may_overlap() {
+    let plate = box_mesh([0.0; 3], [8.0, 4.0, 1.0]);
+    let cutters = [
+        box_mesh([1.0, 1.0, -1.0], [2.0, 2.0, 2.0]),
+        box_mesh([6.0, 1.0, -1.0], [7.0, 2.0, 2.0]),
+        box_mesh([1.5, 1.5, -1.0], [2.5, 2.5, 2.0]),
+    ];
+    let out = subtract_solids(&plate, &cutters).expect("conforms");
+    assert_volume(&out, 32.0 - 1.0 - 1.75);
+}
+
+/// The gap is wider than the near band and narrower than the step that asks which side of a face
+/// is inside another solid, 160 units out. United together, both blocks would lose the face there.
+#[test]
+fn blocks_past_the_near_band_keep_their_faces() {
+    let gap = 16.0 / 65_536.0;
+    let a = box_mesh([0.0, 0.0, 144.0], [16.0, 16.0, 160.0]);
+    let b = box_mesh([0.0, 0.0, 160.0 + gap], [16.0, 16.0, 176.0]);
+    let whole: Vec<Tri> = a.iter().chain(&b).copied().collect();
+    assert_eq!(union_solids(&[a, b]), Ok(whole));
+}
+
+#[test]
+fn groups_follow_the_boxes() {
+    let at = |x: f64| box_mesh([x, 0.0, 0.0], [x + 1.0, 1.0, 1.0]);
+    // The third joins the first and the last; the second stands alone.
+    let solids = [at(0.0), at(9.0), at(1.0), at(1.5)];
+    let found = groups(&solids, 1.0).expect("four boxes are few");
+    let [zero, nine, one, half] = solids;
+    assert_eq!(found, [vec![zero, one, half], vec![nine]]);
+}
+
+#[test]
+fn too_many_pairs_stop_the_call() {
+    let side = (PAIR_LIMIT as f64).sqrt() as usize;
+    assert_eq!(within_pair_limit(side, side), Ok(()));
+    let stopped = Err(SolidBooleanFailure::BudgetTripped);
+    assert_eq!(within_pair_limit(side + 1, side + 1), stopped);
+    assert_eq!(within_pair_limit(usize::MAX, 2), stopped);
 }

@@ -108,21 +108,24 @@ fn round_operands() {
 }
 
 /// A cutter that ends a hair short of a face, on it, or past it leaves what its size says, less a
-/// skin no thicker than the kernel's reach. It never tears the plate or takes it away.
+/// skin of 8 micrometres at most over the 0.25 m2 of the hole. It never tears the plate or takes
+/// it away.
 #[test]
 fn faces_that_nearly_meet() {
+    // The skin, and half a kernel step on each side of the plate.
+    let within = 0.25 * 8e-6 + 2.0 * 0.5e-6;
     let plate = block([0.0; 3], [1.0, 1.0, 0.1]);
     for off in [-1e-3, -1e-5, -1e-6, -1e-9, 0.0, 1e-9, 1e-6, 1e-5, 1e-3] {
         let hole = block([0.25, 0.25, 0.05], [0.75, 0.75, 0.1 + off]);
         let out = difference(&plate, &[hole]);
-        assert_volume(&out, 0.1 - 0.25 * (0.05 + off.min(0.0)), 2e-5);
+        assert_volume(&out, 0.1 - 0.25 * (0.05 + off.min(0.0)), within);
     }
     // The same with both turned, where no coordinate is round.
     let turn = |m: &Mesh| turned(m, [0.3, 0.2, 0.1]);
     for off in [-1e-3, -1e-9, 0.0, 1e-9, 1e-3] {
         let hole = block([0.25, 0.25, 0.05], [0.75, 0.75, 0.1 + off]);
         let out = difference(&turn(&plate), &[turn(&hole)]);
-        assert_volume(&out, 0.1 - 0.25 * (0.05 + off.min(0.0)), 2e-5);
+        assert_volume(&out, 0.1 - 0.25 * (0.05 + off.min(0.0)), within);
     }
 }
 
@@ -135,6 +138,33 @@ fn operands_that_touch() {
         let other = block(other, other.map(|v| v + 1.0));
         assert_volume(&union(&[one.clone(), other]), 2.0, 1e-6);
     }
+}
+
+/// Two blocks 15 micrometres apart, 10 m off the origin and then 10 m high: both keep the faces
+/// they turn to each other.
+#[test]
+fn blocks_a_hair_apart_stay_whole() {
+    for (foot, top) in [(9.0, 11.0), (0.0, 20.0)] {
+        let low = block([0.0, 0.0, foot], [1.0, 1.0, 10.0]);
+        let high = block([0.0, 0.0, 10.000015], [1.0, 1.0, top]);
+        let out = union(&[low, high]);
+        assert_eq!(out.points.len(), 16);
+        assert_volume(&out, top - foot - 15e-6, 5e-6 * (top - foot));
+    }
+}
+
+/// The result of one boolean is the operand of the next.
+#[test]
+fn a_result_is_an_operand() {
+    let bar = turned(&block([-0.1, -0.1, -2.0], [0.1, 0.1, 2.0]), [0.6, 0.4, 0.0]);
+    let bored = difference(&cylinder([0.0, 0.0, -0.5], 0.5, 1.0), &[bar]);
+    let slot = block([-1.0, 0.2, -1.0], [1.0, 0.3, 1.0]);
+    let slotted = difference(&bored, std::slice::from_ref(&slot));
+    let whole = union(&[slotted.clone(), slot.clone()]);
+    let outside = volume(&difference(&slot, std::slice::from_ref(&bored)));
+    let want = volume(&slotted) + volume(&slot);
+    assert_volume(&whole, want, 3e-5);
+    assert_volume(&whole, volume(&bored) + outside, 3e-5);
 }
 
 /// Placing can bring points together: the triangles there have no area, and the solid is closed.
@@ -170,7 +200,8 @@ fn a_difference_can_leave_nothing() {
     assert_eq!(itself, Ok(Mesh::default()));
 }
 
-/// 50 km out, where the kernel reads a face as flat within 12 mm.
+/// 50 km out, where the kernel would read a face as flat within 12 mm if it worked from the
+/// origin.
 #[test]
 fn operands_far_out() {
     let at = |[x, y, z]: [f64; 3]| [x + 50_000.0, y - 50_000.0, z];

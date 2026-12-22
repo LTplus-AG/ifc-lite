@@ -12,10 +12,20 @@ let bake = evaluation.bake(&mut ifc_lite_ifcx_kernel::IfcLiteKernel)?;
 `difference` or a `union`. Those run on ifc-lite's exact arrangement in f64:
 
 - Coordinates are snapped to 2^-20 m, so a corner on a whole micrometre survives the bake's
-  rounding unchanged. A face within about 8 micrometres of a parallel one is taken to lie in its
-  plane, and further out than 32 m that distance grows with the coordinates.
-- A spent work budget leaves the instance pending. A result that is open, or whose volume its
-  operands rule out, is rejected.
+  rounding unchanged. Each call works around the middle of its operands.
+- A corner of a cutter within about 8 micrometres of the plane of a face of the first operand moves
+  onto that plane, also where the face itself ends short of it. In a union the corners of all
+  operands move like that, between operands whose boxes come this close. So such a corner can move
+  by up to 8 micrometres, and a part thinner than that can vanish. More than 32 m off the middle
+  the distance grows with the coordinates.
+- More than 4 m off the middle, the kernel looks further than those 8 micrometres to tell which side
+  of a face is inside another operand, so a gap a little wider can still be too narrow for it. Its
+  result is then open, and rejected.
+- A result that is open, or whose volume its operands rule out, is rejected. The volume is a coarse
+  test: it does not notice a hole that was not cut.
+- A call that spends its work budget leaves the instance pending. The budget is for one call, not
+  for one instance: the `Kernel` trait does not say where an instance starts. Natively,
+  `IFC_LITE_CSG_BUDGET` changes the budget, and with it which instances are pending.
 - Flat faces keep the kernel's triangles; they are not merged again.
 
 `cargo run -p ifc-lite-ifcx-kernel --example bake_writer -- apps/viewer/public/samples/param-slice.ifcx`

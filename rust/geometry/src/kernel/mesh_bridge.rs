@@ -21,7 +21,7 @@ mod batch_subtract;
 pub use batch_subtract::BatchSubtract;
 
 mod solid_boolean;
-pub use solid_boolean::{subtract_solid, union_solids, SolidBooleanFailure};
+pub use solid_boolean::{subtract_solids, union_solids, SolidBooleanFailure};
 
 /// f32-near-coplanar reconciliation snap grid, in the CALLER's unit — NOT
 /// metres (#2684): 15 µm on the METRE path (`router/voids`), 15 nm on the

@@ -11,15 +11,24 @@
 use super::super::arrangement::{
     difference_all_lenient_with_conformity, operands_admitted, union_all, Tri,
 };
+use super::super::broadphase::{tris_aabb, Aabb};
 use super::super::budget;
+use super::super::near_band::NearBand;
 use super::{
     orient_outward, promote_cutter_verts_onto_host_faces, promote_operands_mutually, snap,
 };
+use crate::union_find::UnionFind;
 
-/// Why [`union_solids`] or [`subtract_solid`] gave no triangles.
+/// The most pairs of triangles, or of boxes, that one call compares in a step the exact-work
+/// budget does not count: grouping the solids by their boxes, and moving the corners of one onto
+/// the near planes of another. A fixed count, so every target stops at the same operands.
+const PAIR_LIMIT: usize = 1 << 27;
+
+/// Why [`union_solids`] or [`subtract_solids`] gave no triangles.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SolidBooleanFailure {
-    /// The exact-work budget ([`budget`]) stopped the call.
+    /// The call's work limits stopped it: the exact-work budget ([`budget`]), or the pairs of
+    /// triangles it would have to compare.
     BudgetTripped,
     /// The arrangement did not conform, or refused an operand
     /// ([`operands_admitted`]): no result can be trusted.
@@ -28,28 +37,105 @@ pub enum SolidBooleanFailure {
 
 /// The union of closed solids. Coordinates are in the caller's unit and are snapped to the
 /// kernel's 2^-16 grid first, as every operand is.
+///
+/// Solids whose boxes stay clear of each other do not meet, so each group of the others is united
+/// by itself. One that meets no other comes back as it is, turned outwards.
 pub fn union_solids(operands: &[Vec<Tri>]) -> Result<Vec<Tri>, SolidBooleanFailure> {
     admit(operands.iter().map(Vec::as_slice))?;
     budget::begin();
-    let mut solids: Vec<Vec<Tri>> = operands.iter().map(|o| snapped(o)).collect();
-    promote_operands_mutually(&mut solids);
+    let mut out = Vec::new();
+    // Past the near band no corner moves and no face counts as touching.
+    for group in groups(operands, 1.0)? {
+        out.extend(unite(group)?);
+    }
+    finish(out, true)
+}
+
+/// `host` minus every solid of `cutters`, all closed, snapped as in [`union_solids`]. The cutters
+/// may overlap or touch.
+pub fn subtract_solids(
+    host: &[Tri],
+    cutters: &[Vec<Tri>],
+) -> Result<Vec<Tri>, SolidBooleanFailure> {
+    admit(std::iter::once(host).chain(cutters.iter().map(Vec::as_slice)))?;
+    budget::begin();
+    let host = orient_outward(snapped(host));
+    // The arrangement does not intersect one cutter with another, so those that may meet become
+    // one first. Three bands: two cutters can each move by one towards the same host plane.
+    let mut parts: Vec<Vec<Tri>> = Vec::new();
+    for mut group in groups(cutters, 3.0)? {
+        if group.len() == 1 {
+            parts.append(&mut group);
+        } else {
+            parts.push(snapped(&unite(group)?));
+        }
+    }
+    // Sheets without volume can unite to nothing.
+    parts.retain(|part| !part.is_empty());
+    let triangles = parts.iter().map(Vec::len).fold(0, usize::saturating_add);
+    within_pair_limit(triangles, host.len())?;
+    for part in &mut parts {
+        promote_cutter_verts_onto_host_faces(part, &host);
+        *part = orient_outward(std::mem::take(part));
+    }
+    let refs: Vec<&[Tri]> = parts.iter().map(Vec::as_slice).collect();
+    let (out, _, conforming) = difference_all_lenient_with_conformity(&host, &refs);
+    finish(out, conforming)
+}
+
+/// The union of solids that may meet, already on the grid.
+fn unite(mut solids: Vec<Vec<Tri>>) -> Result<Vec<Tri>, SolidBooleanFailure> {
+    if solids.len() > 1 {
+        let triangles = solids.iter().map(Vec::len).fold(0, usize::saturating_add);
+        within_pair_limit(triangles, triangles)?;
+        promote_operands_mutually(&mut solids);
+    }
     let solids: Vec<Vec<Tri>> = solids.into_iter().map(orient_outward).collect();
     let refs: Vec<&[Tri]> = solids.iter().map(Vec::as_slice).collect();
     let (out, conforming) = union_all(&refs);
     finish(out, conforming)
 }
 
-/// `host` minus `cutter`, both closed solids, snapped as in [`union_solids`]. Cutters that
-/// overlap or touch must be united first: the arrangement does not intersect a cutter with itself.
-pub fn subtract_solid(host: &[Tri], cutter: &[Tri]) -> Result<Vec<Tri>, SolidBooleanFailure> {
-    admit([host, cutter].into_iter())?;
-    budget::begin();
-    let host = orient_outward(snapped(host));
-    let mut cutter = snapped(cutter);
-    promote_cutter_verts_onto_host_faces(&mut cutter, &host);
-    let cutter = orient_outward(cutter);
-    let (out, _, conforming) = difference_all_lenient_with_conformity(&host, &[&cutter]);
-    finish(out, conforming)
+/// The solids on the grid, those together whose boxes come within `bands` near bands of each
+/// other, directly or through a third. Groups and their members keep the order of `solids`.
+fn groups(solids: &[Vec<Tri>], bands: f64) -> Result<Vec<Vec<Vec<Tri>>>, SolidBooleanFailure> {
+    let solids: Vec<Vec<Tri>> = solids
+        .iter()
+        .map(|s| snapped(s))
+        .filter(|s| !s.is_empty())
+        .collect();
+    let n = solids.len();
+    within_pair_limit(n, n)?;
+    let mut band = NearBand::default();
+    solids.iter().for_each(|s| band.observe_tris(s));
+    let reach = bands * band.radius();
+    let boxes: Vec<Aabb> = solids.iter().map(|s| tris_aabb(s)).collect();
+    let mut sets = UnionFind::new(n);
+    for (i, a) in boxes.iter().enumerate() {
+        for (j, b) in boxes.iter().enumerate().skip(i + 1) {
+            if (0..3).all(|k| a.0[k] - b.1[k] <= reach && b.0[k] - a.1[k] <= reach) {
+                sets.union(i as u32, j as u32);
+            }
+        }
+    }
+    let mut group_of = vec![None; n];
+    let mut groups: Vec<Vec<Vec<Tri>>> = Vec::new();
+    for (i, solid) in solids.into_iter().enumerate() {
+        let group = *group_of[sets.find(i as u32) as usize].get_or_insert_with(|| {
+            groups.push(Vec::new());
+            groups.len() - 1
+        });
+        groups[group].push(solid);
+    }
+    Ok(groups)
+}
+
+fn within_pair_limit(a: usize, b: usize) -> Result<(), SolidBooleanFailure> {
+    if a.saturating_mul(b) > PAIR_LIMIT {
+        Err(SolidBooleanFailure::BudgetTripped)
+    } else {
+        Ok(())
+    }
 }
 
 fn admit<'a>(mut operands: impl Iterator<Item = &'a [Tri]>) -> Result<(), SolidBooleanFailure> {

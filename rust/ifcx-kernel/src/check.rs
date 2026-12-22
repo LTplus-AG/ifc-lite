@@ -2,11 +2,13 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! What a boolean's operands say about its result.
+//! What a boolean's result must be, whatever the kernel did.
 //!
-//! Bake takes a kernel's mesh as it is, so the kernel has to notice a bad one itself. These tests
-//! allow for the distance the kernel may move a point and never for more, so they pass every
-//! result that is right and miss an error thinner than that.
+//! Bake takes a kernel's mesh as it is, so the kernel has to notice a bad one itself. That the
+//! result is closed is exact. That its volume follows from the operands is a coarse test against
+//! a solid lost or added as a whole: a hole that was not cut stays within its bounds. The volume
+//! the operands share would not narrow them, since it comes from the same intersections and
+//! always adds up. For those, the kernel's own report that they conform has to do.
 
 use std::collections::HashMap;
 
@@ -26,15 +28,17 @@ pub(crate) fn union(operands: &[Vec<Tri>], out: &[Tri]) -> Result<(), &'static s
     within(operands, out, largest, volumes.sum())
 }
 
-/// `first` minus `cutter` is no more than `first`, and lacks no more than `cutter`.
-pub(crate) fn difference(first: &[Tri], cutter: &[Tri], out: &[Tri]) -> Result<(), &'static str> {
+/// `first` minus `cutters` is no more than `first`, and lacks no more than all of `cutters`.
+pub(crate) fn difference(
+    first: &[Tri],
+    cutters: &[Vec<Tri>],
+    out: &[Tri],
+) -> Result<(), &'static str> {
+    let cutters = cutters.iter().map(Vec::as_slice);
     let whole = volume(first);
-    within(
-        [first, cutter].into_iter(),
-        out,
-        whole - volume(cutter),
-        whole,
-    )
+    let taken = cutters.clone().map(volume).sum::<f64>();
+    let operands = std::iter::once(first).chain(cutters);
+    within(operands, out, whole - taken, whole)
 }
 
 fn within<'a>(
@@ -43,6 +47,9 @@ fn within<'a>(
     least: f64,
     most: f64,
 ) -> Result<(), &'static str> {
+    if !closed(out) {
+        return Err("the result is not closed");
+    }
     let extent = operands
         .clone()
         .flatten()
@@ -51,9 +58,6 @@ fn within<'a>(
         .fold(0.0_f64, |m, v| m.max(v.abs()));
     // Twice: once for an operand's point, once for the face it is moved to.
     let reach = 2.0 * LEAST_REACH.max(3.0 * extent * FAR_REACH);
-    if open(out, reach) {
-        return Err("the result is not closed");
-    }
     let slack = reach * operands.map(area).sum::<f64>();
     let got = signed_volume(out);
     if got < least.max(0.0) - slack || got > most + slack {
@@ -62,46 +66,24 @@ fn within<'a>(
     Ok(())
 }
 
-/// Whether the edges without a partner enclose an area. A point one triangle has on the edge of
-/// the next leaves such edges too, but they run along each other and enclose none.
-fn open(tris: &[Tri], reach: f64) -> bool {
+/// Whether every edge runs as often one way as the other, by the exact places of its ends. An
+/// edge where two parts of a solid touch runs twice each way.
+fn closed(tris: &[Tri]) -> bool {
     type Point = [u64; 3];
     let mut edges: HashMap<(Point, Point), i64> = HashMap::new();
-    let mut order = Vec::new();
     for tri in tris {
+        // `+ 0.0` writes -0 as 0, which is the same place.
+        let corners = tri.map(|p| p.map(|v| (v + 0.0).to_bits()));
         for k in 0..3 {
-            let [a, b] = [tri[k], tri[(k + 1) % 3]];
-            let [ka, kb] = [a, b].map(|p| p.map(|v| (v + 0.0).to_bits()));
-            if ka == kb {
-                continue;
+            let (from, to) = (corners[k], corners[(k + 1) % 3]);
+            if from < to {
+                *edges.entry((from, to)).or_default() += 1;
+            } else if to < from {
+                *edges.entry((to, from)).or_default() -= 1;
             }
-            let (key, step) = if ka < kb {
-                ((ka, kb), 1)
-            } else {
-                ((kb, ka), -1)
-            };
-            *edges.entry(key).or_insert_with(|| {
-                order.push((key, if step > 0 { [a, b] } else { [b, a] }));
-                0
-            }) += step;
         }
     }
-    let Some(origin) = tris.first().map(|t| t[0]) else {
-        return false;
-    };
-    // In the triangles' order, so that every target adds up the same.
-    let (mut enclosed, mut length) = ([0.0; 3], 0.0);
-    for (key, [a, b]) in &order {
-        let times = edges[key] as f64;
-        if times != 0.0 {
-            let turn = cross(sub(*a, origin), sub(*b, origin));
-            for (sum, v) in enclosed.iter_mut().zip(turn) {
-                *sum += times * v / 2.0;
-            }
-            length += times.abs() * norm(sub(*b, *a));
-        }
-    }
-    norm(enclosed) > reach * length
+    edges.values().all(|&runs| runs == 0)
 }
 
 /// The volume a closed mesh encloses, whichever way it winds.
@@ -150,25 +132,39 @@ fn norm(a: [f64; 3]) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ifc_lite_geometry::kernel::arrangement::cube_mesh;
+    use ifc_lite_geometry::kernel::arrangement::{box_mesh, cube_mesh};
 
     #[test]
     fn a_missing_triangle_is_open() {
         let mut cube = cube_mesh(0.0, 1.0);
-        assert!(!open(&cube, 1e-6));
+        assert!(closed(&cube));
         cube.pop();
-        assert!(open(&cube, 1e-6));
-        assert!(!open(&[], 1e-6));
+        assert!(!closed(&cube));
+        assert!(closed(&[]));
     }
 
-    /// One triangle of the cube split at the middle of an edge its neighbour keeps whole.
+    /// Two boxes without the faces they turn to each other: what one opening encloses, the other
+    /// takes back, and the volume is right.
     #[test]
-    fn a_point_on_the_next_triangles_edge_is_not_open() {
-        let mut cube = cube_mesh(0.0, 1.0);
-        let [a, b, c] = cube.pop().expect("a cube has triangles");
-        let middle = [0, 1, 2].map(|k| (a[k] + b[k]) / 2.0);
-        cube.extend([[a, middle, c], [middle, b, c]]);
-        assert!(!open(&cube, 1e-6));
+    fn openings_that_face_each_other_are_open() {
+        let boxes = [
+            box_mesh([0.0; 3], [1.0; 3]),
+            box_mesh([0.0, 0.0, 1.125], [1.0, 1.0, 2.0]),
+        ];
+        let faces_the_other = |t: &Tri| t.iter().all(|p| p[2] == 1.0 || p[2] == 1.125);
+        let mut out: Vec<Tri> = boxes.iter().flatten().copied().collect();
+        assert_eq!(union(&boxes, &out), Ok(()));
+        out.retain(|t| !faces_the_other(t));
+        assert_eq!(out.len(), 20);
+        assert_eq!(union(&boxes, &out), Err("the result is not closed"));
+    }
+
+    /// Two cubes that share one edge.
+    #[test]
+    fn parts_may_touch_along_an_edge() {
+        let mut out = cube_mesh(0.0, 1.0);
+        out.extend(box_mesh([1.0, 1.0, 0.0], [2.0, 2.0, 1.0]));
+        assert!(closed(&out));
     }
 
     #[test]
@@ -179,8 +175,9 @@ mod tests {
         assert!(union(&both, &small).is_err());
         assert!(union(&both, &[]).is_err());
         assert!(union(&both, &cube_mesh(0.0, 3.0)).is_err());
-        assert!(difference(&big, &small, &big).is_ok());
-        assert!(difference(&big, &small, &[]).is_err());
-        assert!(difference(&small, &big, &[]).is_ok());
+        let [big, small] = both.map(|solid| [solid]);
+        assert!(difference(&big[0], &small, &big[0]).is_ok());
+        assert!(difference(&big[0], &small, &[]).is_err());
+        assert!(difference(&small[0], &big, &[]).is_ok());
     }
 }

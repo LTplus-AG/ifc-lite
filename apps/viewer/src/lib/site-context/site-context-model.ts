@@ -296,9 +296,16 @@ function buildTables(layer: SiteContextLayer, modelName: string, snapshot?: Cont
   const entities = new EntityTableBuilder(featureCount + 2, strings);
   const properties = new PropertyTableBuilder(strings);
   const relationships = new RelationshipGraphBuilder();
+  // A source may name one member `a.b` and also hold `b` within `a`. A lookup by name finds only the first of
+  // two equal names, so the second gets a number. Entities are added one after the other.
+  let named = { entityId: 0, names: new Set<string>() };
   const add: PropertySink = (entityId, psetName, propName, raw) => {
+    if (named.entityId !== entityId) named = { entityId, names: new Set() };
     for (const { name, type, value } of readableProperties(propName, raw)) {
-      properties.add({ entityId, psetName, psetGlobalId: '', propName: name, propType: type, value });
+      let free = name;
+      for (let n = 2; named.names.has(`${psetName}\0${free}`); n++) free = `${name} (${n})`;
+      named.names.add(`${psetName}\0${free}`);
+      properties.add({ entityId, psetName, psetGlobalId: '', propName: free, propType: type, value });
     }
   };
 

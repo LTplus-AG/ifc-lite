@@ -48,6 +48,7 @@ pub use validated_chain::ChainValidator;
 
 use crate::math::tol;
 use crate::axis_projection::perpendicular_x_axis;
+use crate::curve_source::admit_f32_range;
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
 use nalgebra::{Matrix4, Point3, Vector3};
 
@@ -206,9 +207,23 @@ impl Axis1Placement {
 
 /// The mandatory Location (attribute 0) under the leaf rule.
 fn location(placement: &DecodedEntity, decoder: &mut EntityDecoder) -> PlacementResult<[f64; 3]> {
-    decoder
-        .point3_at(placement, slot::IfcPlacement::LOCATION.index())?
+    mesh_point_at(placement, slot::IfcPlacement::LOCATION.index(), decoder)?
         .ok_or_else(|| missing(decoder, placement.id, "Location"))
+}
+
+/// `EntityDecoder::point3_at` for a point that places geometry. Meshes are f32,
+/// so a coordinate beyond that range (`1.E39`) is refused and counted like one
+/// beyond the f64 range (`1.E400`), which the decoder refuses itself.
+pub(crate) fn mesh_point_at(
+    entity: &DecodedEntity,
+    slot: usize,
+    decoder: &mut EntityDecoder,
+) -> ifc_lite_core::Result<Option<[f64; 3]>> {
+    let point = decoder.point3_at(entity, slot)?;
+    if point.is_some_and(|p| admit_f32_range(p).is_err()) {
+        return Err(decoder.refuse_record(entity.get_ref(slot).unwrap_or(entity.id)));
+    }
+    Ok(point)
 }
 
 /// A refused mandatory attribute (`$` or absent), counted once per record

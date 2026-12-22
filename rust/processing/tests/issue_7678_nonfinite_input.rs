@@ -239,13 +239,6 @@ fn an_overflowing_descriptive_real_on_the_product_keeps_its_mesh() {
 /// silently. The colour served is finite.
 #[test]
 fn an_overflowing_style_value_falls_back_and_is_counted() {
-    let styled = |red: &str| {
-        format!(
-            "{}#90=IFCCOLOURRGB($,{red},0.,0.);\n#91=IFCSURFACESTYLESHADING(#90,0.);\n\
-             #92=IFCSURFACESTYLE('s',.BOTH.,(#91));\n#93=IFCSTYLEDITEM(#203,(#92),$);\n",
-            wall(200, "4.", "3.", "0.,0.,1.", "1.,2.,0.")
-        )
-    };
     let finite = process_geometry(&file(&styled("1.")));
     let overflow = process_geometry(&file(&styled("1.E400")));
     let color = |r: &ifc_lite_processing::ProcessingResult| {
@@ -348,4 +341,263 @@ fn a_refused_length_unit_refuses_scaled_placements() {
     let router = ifc_lite_geometry::GeometryRouter::with_scale(f64::NAN);
     assert!(router.resolve_scaled_placement(&site, &mut decoder).is_err());
     assert!(router.resolve_scaled_placement_strict(&site, &mut decoder).is_err());
+}
+
+/// [`wall`] placed through an `IfcMappedItem` whose LocalOrigin is `origin`.
+fn mapped_wall(id: u32, origin: &str) -> String {
+    let i = |k: u32| id + k;
+    let (rep, map, pt, op, item, mapped) = (i(4), i(10), i(11), i(12), i(13), i(14));
+    let body = wall(id, "4.", "3.", "0.,0.,1.", "1.,2.,0.");
+    let direct = format!("IFCPRODUCTDEFINITIONSHAPE($,$,(#{rep}))");
+    assert!(body.contains(&direct));
+    format!(
+        "{}#{map}=IFCREPRESENTATIONMAP(#4,#{rep});
+#{pt}=IFCCARTESIANPOINT(({origin}));
+#{op}=IFCCARTESIANTRANSFORMATIONOPERATOR3D($,$,#{pt},$,$);
+#{item}=IFCMAPPEDITEM(#{map},#{op});
+#{mapped}=IFCSHAPEREPRESENTATION(#19,'Body','MappedRepresentation',(#{item}));
+",
+        body.replace(
+            &direct,
+            &format!("IFCPRODUCTDEFINITIONSHAPE($,$,(#{mapped}))")
+        )
+    )
+}
+
+/// [`wall`] whose extrusion has its own Position at `location`.
+fn positioned_wall(id: u32, location: &str) -> String {
+    let (pt, ax) = (id + 10, id + 11);
+    let body = wall(id, "4.", "3.", "0.,0.,1.", "1.,2.,0.");
+    let shared = format!("IFCEXTRUDEDAREASOLID(#{},#4,", id + 1);
+    assert!(body.contains(&shared));
+    format!(
+        "{}#{pt}=IFCCARTESIANPOINT(({location}));\n#{ax}=IFCAXIS2PLACEMENT3D(#{pt},$,$);\n",
+        body.replace(&shared, &format!("IFCEXTRUDEDAREASOLID(#{},#{ax},", id + 1))
+    )
+}
+
+/// [`wall`] placed 5 m along a 100 m line, `vertical` above it.
+fn linear_wall(id: u32, vertical: &str) -> String {
+    let i = |k: u32| id + k;
+    let (start, end, line, at, axis) = (i(10), i(11), i(12), i(13), i(14));
+    let body = wall(id, "4.", "3.", "0.,0.,1.", "1.,2.,0.");
+    let local = format!("IFCLOCALPLACEMENT(#21,#{})", i(7));
+    assert!(body.contains(&local));
+    format!(
+        "{}#{start}=IFCCARTESIANPOINT((0.,0.,0.));
+#{end}=IFCCARTESIANPOINT((100.,0.,0.));
+#{line}=IFCPOLYLINE((#{start},#{end}));
+#{at}=IFCPOINTBYDISTANCEEXPRESSION(IFCLENGTHMEASURE(5.),$,{vertical},$,#{line});
+#{axis}=IFCAXIS2PLACEMENTLINEAR(#{at},$,$);
+",
+        body.replace(&local, &format!("IFCLINEARPLACEMENT(#21,#{axis},$)"))
+    )
+}
+
+/// Checks each `(case, element 200, refused)` beside the good wall #100: a
+/// refused element leaves no mesh and counts once, an admitted one meshes, and
+/// every vertex is finite. Returns what is wrong, so one run names every case.
+fn wrong_outcomes(schema: &str, cases: &[(&str, String, bool)]) -> Vec<String> {
+    let neighbour = process_geometry(&file(&good(100))).meshes[0]
+        .positions
+        .clone();
+    let mut wrong = Vec::new();
+    for (case, body, refused) in cases {
+        let model = file(&format!("{}{body}", good(100))).replace("('IFC4')", schema);
+        let result = process_geometry(&model);
+        let ids: Vec<u32> = result.meshes.iter().map(|m| m.express_id).collect();
+        let counted = result.stats.refused_input_elements;
+        if ids.contains(&200) == *refused || !ids.contains(&100) || counted != u64::from(*refused) {
+            wrong.push(format!("{case}: meshes {ids:?}, {counted} refused"));
+        } else if !result
+            .meshes
+            .iter()
+            .all(|m| m.positions.iter().all(|v| v.is_finite()))
+        {
+            wrong.push(format!("{case}: non-finite vertex"));
+        } else if *refused && result.meshes[0].positions != neighbour {
+            wrong.push(format!("{case}: neighbour moved"));
+        }
+    }
+    wrong
+}
+
+/// `1.E39` fits an f64 but not the f32 of a mesh. A point that places geometry
+/// is refused for it like for `1.E400`, whichever record holds the point.
+#[test]
+fn a_placement_beyond_the_f32_range_refuses_its_element() {
+    let at = |location: &str| wall(200, "4.", "3.", "0.,0.,1.", location);
+    let wrong = wrong_outcomes(
+        "('IFC4')",
+        &[
+            ("ObjectPlacement", at("1.E39,2.,0."), true),
+            ("solid Position", positioned_wall(200, "0.,-1.E39,0."), true),
+            ("mapped LocalOrigin", mapped_wall(200, "0.,0.,1.E39"), true),
+            ("linear offset", linear_wall(200, "1.E39"), true),
+            ("ordinary ObjectPlacement", at("1.,2.,0."), false),
+            (
+                "ordinary solid Position",
+                positioned_wall(200, "0.,-1.,0."),
+                false,
+            ),
+            (
+                "ordinary mapped LocalOrigin",
+                mapped_wall(200, "0.,0.,1."),
+                false,
+            ),
+            ("ordinary linear offset", linear_wall(200, "1."), false),
+        ],
+    );
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The largest coordinates real files use are far inside the limit: a Swiss
+/// LV95 position and an earth-centred one, both in millimetres.
+#[test]
+fn national_grid_and_earth_centred_millimetres_still_mesh() {
+    for location in [
+        "2600000000.,1200000000.,400000.",
+        "6378137000.,-6378137000.,6356752000.",
+    ] {
+        let body = wall(200, "4000.", "3000.", "0.,0.,1.", location).replace(",0.2);", ",200.);");
+        let result = process_geometry(&file(&body).replace("$,.METRE.", ".MILLI.,.METRE."));
+        assert_eq!(result.stats.refused_input_elements, 0, "{location}");
+        let mesh = result
+            .meshes
+            .iter()
+            .find(|m| m.express_id == 200)
+            .expect(location);
+        assert!(
+            !mesh.positions.is_empty() && mesh.positions.iter().all(|v| v.is_finite()),
+            "{location}"
+        );
+    }
+}
+
+/// Element #200: a solid swept 20 m along a line, its two cross-section
+/// positions #210 and #211 spelled by the caller.
+fn sectioned(positions: String) -> String {
+    format!(
+        "#201=IFCCARTESIANPOINT((0.,0.,0.));\n#202=IFCCARTESIANPOINT((0.,20.,0.));\n#203=IFCPOLYLINE((#201,#202));\n\
+         #204=IFCRECTANGLEPROFILEDEF(.AREA.,$,#6,2.,0.5);\n{positions}\
+         #205=IFCSECTIONEDSOLIDHORIZONTAL(#203,(#204,#204),(#210,#211));\n\
+         #206=IFCSHAPEREPRESENTATION(#19,'Body','AdvancedSweptSolid',(#205));\n\
+         #207=IFCPRODUCTDEFINITIONSHAPE($,$,(#206));\n\
+         #200=IFCBUILDINGELEMENTPROXY('5Deck0000000000000200',$,'D',$,$,#21,#207,$,$);\n"
+    )
+}
+
+/// A cross-section station or offset beyond the f32 range refuses the solid,
+/// for the IFC4x1 `IfcDistanceExpression` and the IFC4x3 linear placement.
+#[test]
+fn a_section_position_beyond_the_f32_range_refuses_its_solid() {
+    let ifc4x1 = |values: &str| {
+        sectioned(format!(
+            "#210=IFCDISTANCEEXPRESSION(0.,0.,0.,0.,.T.);\n#211=IFCDISTANCEEXPRESSION({values},.T.);\n"
+        ))
+    };
+    let ifc4x3 = |values: &str| {
+        sectioned(format!(
+            "#212=IFCPOINTBYDISTANCEEXPRESSION(IFCLENGTHMEASURE(0.),$,$,$,#203);\n#210=IFCAXIS2PLACEMENTLINEAR(#212,$,$);\n\
+             #213=IFCPOINTBYDISTANCEEXPRESSION({values},#203);\n#211=IFCAXIS2PLACEMENTLINEAR(#213,$,$);\n"
+        ))
+    };
+    let wrong = wrong_outcomes(
+        "('IFC4X3_ADD2')",
+        &[
+            ("IFC4x1 station", ifc4x1("1.E39,0.,0.,0."), true),
+            ("IFC4x1 lateral", ifc4x1("20.,1.E39,0.,0."), true),
+            (
+                "IFC4x3 vertical",
+                ifc4x3("IFCLENGTHMEASURE(20.),$,-1.E39,$"),
+                true,
+            ),
+            (
+                "IFC4x3 longitudinal",
+                ifc4x3("IFCLENGTHMEASURE(20.),$,$,1.E39"),
+                true,
+            ),
+            ("ordinary IFC4x1", ifc4x1("20.,3.,1.,0."), false),
+            (
+                "ordinary IFC4x3",
+                ifc4x3("IFCLENGTHMEASURE(20.),3.,1.,$"),
+                false,
+            ),
+        ],
+    );
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// [`wall`] #200 with a surface style whose colour is (`red`, 0, 0).
+fn styled(red: &str) -> String {
+    format!(
+        "{}#90=IFCCOLOURRGB($,{red},0.,0.);\n#91=IFCSURFACESTYLESHADING(#90,0.);\n\
+         #92=IFCSURFACESTYLE('s',.BOTH.,(#91));\n#93=IFCSTYLEDITEM(#203,(#92),$);\n",
+        wall(200, "4.", "3.", "0.,0.,1.", "1.,2.,0.")
+    )
+}
+
+/// IFC limits a colour component to 0..1. One outside it is drawn at the nearer
+/// end; one beyond the f32 range is refused like `1.E400`, so the wall takes
+/// its default colour and the refusal is counted.
+#[test]
+fn a_colour_component_outside_zero_to_one_is_limited_or_refused() {
+    let run = |red: &str| {
+        let result = process_geometry(&file(&styled(red)));
+        let color = result
+            .meshes
+            .iter()
+            .find(|m| m.express_id == 200)
+            .expect("the wall meshes")
+            .color;
+        (color, result.stats.refused_prepass_records)
+    };
+    assert_eq!(
+        run("0.25"),
+        ([0.25, 0.0, 0.0, 1.0], 0),
+        "an ordinary colour is unchanged"
+    );
+    assert_eq!(run("7."), ([1.0, 0.0, 0.0, 1.0], 0));
+    assert_eq!(run("-7."), ([0.0, 0.0, 0.0, 1.0], 0));
+    let (color, refused) = run("1.E40");
+    assert_eq!(color, run("1.E400").0, "the default colour");
+    assert!(refused >= 1, "the refused colour is counted");
+}
+
+/// Text in a 2D symbol reads its colour as a fill does: a component outside
+/// 0..1 is drawn at the nearer end, `1.E39` included, and a predefined colour
+/// by its name.
+#[test]
+fn a_symbol_text_colour_is_limited_to_zero_to_one() {
+    let color = |colour: &str| {
+        let content = file(&format!(
+            "#200=IFCCARTESIANPOINT((10.,5.,0.));
+#201=IFCAXIS2PLACEMENT3D(#200,$,$);
+#202=IFCPLANAREXTENT(0.5,0.4);
+#203=IFCTEXTLITERALWITHEXTENT('Hello',#201,.RIGHT.,#202,'center');
+#204=IFCSHAPEREPRESENTATION(#19,'Annotation','Annotation2D',(#203));
+#205=IFCPRODUCTDEFINITIONSHAPE($,$,(#204));
+#206=IFCANNOTATION('6Text0000000000000206',$,'T',$,$,#21,#205);
+#210={colour};
+#211=IFCTEXTSTYLEFORDEFINEDFONT(#210,$);
+#212=IFCTEXTSTYLE('s',#211,$,$,.F.);
+#213=IFCSTYLEDITEM(#203,(#212),$);
+"
+        ));
+        let data = ifc_lite_processing::extract_symbolic_data(&content).expect("extracts");
+        assert_eq!(data.texts.len(), 1, "{colour}");
+        data.texts[0].color
+    };
+    let cases: [(&str, [f32; 4]); 4] = [
+        ("IFCCOLOURRGB($,0.25,0.5,0.75)", [0.25, 0.5, 0.75, 1.0]),
+        ("IFCCOLOURRGB($,1.E39,0.,0.)", [1.0, 0.0, 0.0, 1.0]),
+        ("IFCCOLOURRGB($,-0.5,0.25,2.)", [0.0, 0.25, 1.0, 1.0]),
+        ("IFCDRAUGHTINGPREDEFINEDCOLOUR('red')", [1.0, 0.0, 0.0, 1.0]),
+    ];
+    let wrong: Vec<_> = cases
+        .iter()
+        .map(|(colour, want)| (colour, color(colour), want))
+        .filter(|(_, got, want)| got != *want)
+        .collect();
+    assert!(wrong.is_empty(), "{wrong:?}");
 }

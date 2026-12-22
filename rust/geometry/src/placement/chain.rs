@@ -18,6 +18,7 @@
 
 use super::chain_walk::{climb, kind_of, Climb, Frame};
 use super::{grid, linear, missing, unsupported, Axis2Placement, PlacementResult};
+use crate::curve_source::admit_f32_range;
 use crate::math::mat4;
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder};
 use nalgebra::Matrix4;
@@ -154,7 +155,7 @@ pub fn chain(placement: &DecodedEntity, decoder: &mut EntityDecoder) -> Placemen
 pub(super) fn frame_matrix(frame: &Frame, decoder: &mut EntityDecoder) -> PlacementResult<Matrix4<f64>> {
     let entity = &frame.entity;
     let at = entity.id;
-    Ok(match frame.kind {
+    let local = match frame.kind {
         LinkKind::Local => {
             let rel = decoder
                 .resolve_optional(entity, slot::IfcLocalPlacement::RELATIVE_PLACEMENT.index())?
@@ -167,5 +168,11 @@ pub(super) fn frame_matrix(frame: &Frame, decoder: &mut EntityDecoder) -> Placem
                 .ok_or_else(|| missing(decoder, at, "a resolvable grid intersection"))?;
             grid::local_frame(entity, ctx, decoder)?
         }
-    })
+    };
+    // A sampled linear or grid origin is computed, not read as a Location, so
+    // an offset beyond the f32 range of a mesh shows only here.
+    if admit_f32_range([local[(0, 3)], local[(1, 3)], local[(2, 3)]]).is_err() {
+        return Err(decoder.refuse_record(at).into());
+    }
+    Ok(local)
 }

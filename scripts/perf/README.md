@@ -153,6 +153,24 @@ Lessons:
   behind dynamic imports so Rolldown `__vite__mapDeps` tables do not inflate
   `viewer-eager-js-bytes`.
 
+**Won again on reopen (local Mac, headless Chrome on Metal).** An entry that did not
+hold a world view now draws from `gpu.bin` alone; metadata decodes after the first frame, and an entry
+that then fails validation withdraws the scene and loads normally. The instance pool engages before the
+first stored shard instead of after its threshold (no second upload), the source fingerprint reads its
+windows concurrently, and the snapshot stores the hierarchy digest and the storeys' own source blocks,
+which the publishing render used to derive. Settled pixels, picks, hierarchy and property samples were
+identical in every run. The full click-to-selection time gained less than the first frame did, and on
+the smallest model it did not gain at all: work moved behind the first frame still runs before a click
+is answered. Judge a reopen by click-to-selection, not by the first frame or a pick probe.
+
+- A reopen runs its hot functions once, cold. A digest rewrite that was three times faster in a warm
+  microbenchmark saved nothing in the browser; storing its result did. Remove or store the work rather
+  than tune the loop, and measure in a fresh page.
+- A lazy field is built by the first object spread that copies it. `captureSettledGeometry` copies
+  property descriptors for that reason.
+- Remaining on the instance-heavy model: the per-template columns, bounds and geometry hashes that
+  `addInstancedShard` derives. They could be stored in the snapshot, which needs a format bump.
+
 ## Startup JS in one boot chunk (#13220)
 
 Non-recursive `codeSplitting` groups left Rolldown to give each module shared

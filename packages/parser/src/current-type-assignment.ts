@@ -5,7 +5,7 @@
 import { iterateEffectiveEntities, RelationshipType } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
 import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
-import { effectiveMetadataRecord, hasViewAttributeValue, viewNewEntity, type MetadataReadView } from './effective-metadata-record.js';
+import { effectiveMetadataRecord, entityTypeMutation, hasViewAttributeValue, viewNewEntity, type MetadataReadView } from './effective-metadata-record.js';
 import { inversePropertyRelationships, propertyReference, type PropertyReadView } from './current-property-record.js';
 import { getInheritanceChain, normalizeIfcTypeName } from './ifc-schema.js';
 import { selectionRelationshipEditIds } from './selection-relationship-edits.js';
@@ -188,6 +188,21 @@ function assignmentTarget(view: MetadataReadView, id: number, value: unknown): n
   return target === null && !hasViewAttributeValue(view, id, 5, 'RelatingType') ? undefined : target;
 }
 
+function isEditedRow(view: MetadataReadView, id: number): boolean {
+  return Boolean(viewNewEntity(view, id))
+    || view.getPositionalMutationsForEntity(id) !== null
+    || view.getAttributeMutationsForEntity(id).length > 0
+    || entityTypeMutation(view, id) !== undefined;
+}
+
+/** Members a recovered assignment covers. The parser records no edges for a
+ * source list holding a nested list, so an unedited row assigns nothing. Once
+ * the row is edited, only the nested member is unusable, like `$`. */
+function assignmentMembers(view: MetadataReadView, id: number, value: unknown): readonly unknown[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  return value.some(Array.isArray) && !isEditedRow(view, id) ? undefined : value;
+}
+
 /**
  * Revision-scoped eager `IfcRelDefinesByType` assignment index sharing the canonical
  * bucket/byte ordering across all stores and views. Used only for malformed-row recovery
@@ -238,16 +253,17 @@ export function createTypeAssignmentResolver(
   for (const id of ids) {
     let record: ReturnType<typeof effectiveMetadataRecord>;
     try {
-      record = effectiveMetadataRecord(store, id, view, undefined, budget.chargeMembers);
+      record = effectiveMetadataRecord(store, id, view, undefined, budget.chargeReadableMembers);
     } catch (error) {
       if (error instanceof CurrentQuantityRefusal) return EXHAUSTED_RESOLVER;
       throw error;
     }
-    if (!record || record.type.toUpperCase() !== TYPE_REL || !Array.isArray(record.attributes[4])) continue;
-    const rawMembers = record.attributes[4];
+    if (!record || record.type.toUpperCase() !== TYPE_REL) continue;
+    const members = assignmentMembers(view, id, record.attributes[4]);
+    if (!members) continue;
     const target = assignmentTarget(view, id, record.attributes[5]);
     if (target === undefined) continue;
-    for (const value of rawMembers) {
+    for (const value of members) {
       const ref = propertyReference(value);
       if (ref !== null && !firstBySubject.has(ref)) firstBySubject.set(ref, target);
     }
@@ -303,10 +319,10 @@ export function localPropertyTypeId(
   for (const id of [...candidates].sort(compare)) {
     if (view.isDeleted(id)) continue;
     try {
-      const row = effectiveMetadataRecord(store, id, view, undefined, budget.chargeMembers);
+      const row = effectiveMetadataRecord(store, id, view, undefined, budget.chargeReadableMembers);
       if (row?.type.toUpperCase() !== TYPE_REL) continue;
-      const members = row.attributes[4];
-      if (Array.isArray(members) && members.some(value => propertyReference(value) === subject)) {
+      const members = assignmentMembers(view, id, row.attributes[4]);
+      if (members?.some(value => propertyReference(value) === subject)) {
         const target = assignmentTarget(view, id, row.attributes[5]);
         if (target !== undefined) return target;
       }

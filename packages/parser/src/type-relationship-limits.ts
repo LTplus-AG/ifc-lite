@@ -98,7 +98,20 @@ export class RelationshipReadBudget {
     this.remaining = limit;
   }
 
+  /** Refuse a row holding any aggregate besides its members and targets. */
   readonly chargeMembers = (attributes: readonly unknown[]) => {
+    const isCharged = this.charge(attributes);
+    return (array: readonly unknown[]): boolean => {
+      if (!isCharged(array)) throw new CurrentQuantityRefusal('Unexpected aggregate in a type relationship');
+      return true;
+    };
+  };
+
+  /** Read a deeper aggregate as an empty list. Property recovery can then see
+   * that a member is malformed without losing the row's readable members. */
+  readonly chargeReadableMembers = (attributes: readonly unknown[]) => this.charge(attributes);
+
+  private charge(attributes: readonly unknown[]): (array: readonly unknown[]) => boolean {
     const members = Array.isArray(attributes[4]) ? attributes[4].length : 0;
     const target = attributes[5];
     const wrapped = wrappedTargetList(target);
@@ -108,12 +121,8 @@ export class RelationshipReadBudget {
       throw new CurrentQuantityRefusal(`Native type relationship references exceed the read limit of ${this.limit} references`, 'resource-limit');
     }
     this.remaining -= charge;
-    // Only these arrays were charged. Reject deeper arrays before allocating
-    // or scanning them, without a second pass through accessor-backed lists.
-    return (array: readonly unknown[]): void => {
-      if (array !== attributes[4] && array !== target && array !== wrapped?.list) {
-        throw new CurrentQuantityRefusal('Unexpected aggregate in a type relationship');
-      }
-    };
-  };
+    // Only these arrays were charged. Callers reject or skip deeper arrays before
+    // allocating or scanning them, without a second pass through accessor-backed lists.
+    return array => array === attributes[4] || array === target || array === wrapped?.list;
+  }
 }

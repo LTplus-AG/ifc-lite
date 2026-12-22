@@ -6,8 +6,10 @@ import type { IfcAttributeValue } from '@ifc-lite/data';
 import { getAttributeNamesForSchema, normalizeIfcTypeName } from './ifc-schema.js';
 import type { SchemaEntityNameSnapshot } from './schema-entity-name.js';
 
-/** Check a row up front and each aggregate before allocating its copy. */
-export type MaterializationGuard = (attributes: readonly unknown[]) => (array: readonly unknown[]) => void;
+/** Check a row up front and each aggregate before allocating its copy. The
+ * returned check throws to refuse the row, or returns false to read that
+ * aggregate as an empty list without scanning it. */
+export type MaterializationGuard = (attributes: readonly unknown[]) => (array: readonly unknown[]) => boolean;
 
 /** The pending edits a read model must fold into one entity record. */
 export interface EntityRecordEdits {
@@ -77,7 +79,7 @@ export function resolveEffectiveEntityRecord(
 
 /** Read literal markers at every aggregate level without changing authored
  * values, recursing on the JS stack, or revisiting shared/cyclic arrays. */
-function literalReadValues(values: unknown[], checkArray?: (array: readonly unknown[]) => void): unknown[] {
+function literalReadValues(values: unknown[], checkArray?: ReturnType<MaterializationGuard>): unknown[] {
   const result: unknown[] = new Array(values.length);
   const copies = new WeakMap<unknown[], unknown[]>([[values, result]]);
   const pending = [{ source: values, target: result }];
@@ -87,7 +89,7 @@ function literalReadValues(values: unknown[], checkArray?: (array: readonly unkn
       if (Array.isArray(value)) {
         let copy = copies.get(value);
         if (!copy) {
-          checkArray?.(value);
+          if (checkArray && !checkArray(value)) { target[index] = []; return; }
           copy = new Array(value.length);
           copies.set(value, copy);
           pending.push({ source: value, target: copy });

@@ -133,6 +133,17 @@ export function retypedSourceType(store: IfcDataStore, expressId: number, view: 
   return entityTypeMutation(view, expressId) ?? ref.type;
 }
 
+/** Give a cached row the aggregate checks an uncached read applies while
+ * copying, so an answer never depends on which reader decoded the row first. */
+function checkCachedAggregates(attributes: readonly unknown[], guard: MaterializationGuard): void {
+  const check = guard(attributes);
+  const seen = new Set<readonly unknown[]>([attributes]);
+  // Set iteration also visits the lists added here. Only checked lists are scanned.
+  for (const values of seen) {
+    for (const value of values) if (Array.isArray(value) && !seen.has(value) && check(value)) seen.add(value);
+  }
+}
+
 /** sourceRecord is the immutable source snapshot already decoded during
  * coverage accounting; applying the view must not fetch those bytes twice. */
 export function effectiveMetadataRecord(
@@ -156,7 +167,7 @@ export function effectiveMetadataRecord(
     }
     if (memo.rows.has(expressId)) {
       const record = memo.rows.get(expressId) ?? null;
-      if (record) beforeMaterialize?.(record.attributes);
+      if (record && beforeMaterialize) checkCachedAggregates(record.attributes, beforeMaterialize);
       return record;
     }
   }
@@ -168,13 +179,23 @@ export function effectiveMetadataRecord(
   }));
   if (!base) return null;
   const retype = view ? entityTypeMutation(view, expressId) : undefined;
+  let complete = true;
+  const guard: MaterializationGuard | undefined = beforeMaterialize && ((attributes) => {
+    const check = beforeMaterialize(attributes);
+    return (array) => {
+      const kept = check(array);
+      complete &&= kept;
+      return kept;
+    };
+  });
   const result = resolveEffectiveEntityRecord(base, {
     retype,
     named: view?.getAttributeMutationsForEntity(expressId).map(row => [row.name, namedMetadataValue(row.value, retype ?? base.type, row.name, store.schemaVersion)] as const) ?? [],
     positional: [...(view?.getPositionalMutationsForEntity(expressId) ?? [])].map(([index, value]) => [index, positionalMetadataValue(value)] as const),
-  }, store.schemaVersion, memo?.names, beforeMaterialize);
+  }, store.schemaVersion, memo?.names, guard);
   const normalized = { ...result, type: normalizeIfcTypeName(result.type) };
-  memo?.rows.set(expressId, normalized);
+  // A row with a skipped aggregate is one caller's view, not the shared record.
+  if (complete) memo?.rows.set(expressId, normalized);
   return normalized;
 }
 

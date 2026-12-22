@@ -1496,3 +1496,109 @@ ENDSEC;END-ISO-10303-21;`;
   assertCurrentTypeId(lenientStore, 1, lenientView, undefined);
   expect(lenientScans).toBe(2);
 });
+
+// #14409: a relationship row must read the same whichever reader decoded it
+// first. "warm" caches the row through an unguarded reader before the guarded
+// one; "guarded-first" runs the guarded reader, then the unguarded one.
+const NESTED_READ_ORDERS = ['cold', 'warm', 'guarded-first'] as const;
+type NestedReadOrder = typeof NESTED_READ_ORDERS[number];
+
+async function parseNestedMemberRows(rows: readonly string[]): Promise<IfcDataStore> {
+  const text = `ISO-10303-21;
+HEADER;FILE_DESCRIPTION((''),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('IFC4'));ENDSEC;
+DATA;
+#10=IFCWALL('0000000000000000000010',$,'Wall',$,$,$,$,$,.NOTDEFINED.);
+#11=IFCWALL('0000000000000000000011',$,'Other',$,$,$,$,$,.NOTDEFINED.);
+#20=IFCWALLTYPE('0000000000000000000020',$,'First',$,$,(#22),$,$,$,.NOTDEFINED.);
+#21=IFCWALLTYPE('0000000000000000000021',$,'Second',$,$,(#22),$,$,$,.NOTDEFINED.);
+#22=IFCPROPERTYSET('0000000000000000000022',$,'P',$,(#23));
+#23=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('REI60'),$);
+${rows.join('\n')}
+ENDSEC;END-ISO-10303-21;`;
+  return new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer, { disableWorkerScan: true });
+}
+
+function typeRow(id: number, members: string, target: string, description = '$'): string {
+  return `#${id}=IFCRELDEFINESBYTYPE('00000000000000000000${id}',$,$,${description},${members},${target});`;
+}
+
+/** Runs a guarded reader twice in the given order and returns both answers. */
+function readInOrder<T>(store: IfcDataStore, view: MetadataReadView, order: NestedReadOrder, guarded: () => T, row = 30): [T, T] {
+  if (order === 'warm') effectiveMetadataRecord(store, row, view);
+  const first = guarded();
+  if (order === 'guarded-first') effectiveMetadataRecord(store, row, view);
+  return [first, guarded()];
+}
+
+const EDITED_NESTED_MEMBERS: ReadonlyArray<IfcAttributeValue> = [['#10', []], [[], '#10'], ['#10', ['#11']], [10, []]];
+const SOURCE_NESTED_CASES = [
+  { rows: [typeRow(30, '(#10,())', '#20')], expected: undefined },
+  { rows: [typeRow(30, '(#10,())', '#20'), typeRow(31, '(#10)', '#21')], expected: 21 },
+  { rows: [typeRow(30, '(#10,(#11))', '#20'), typeRow(31, '(#10)', '#21')], expected: 21 },
+];
+
+/** Marks an unrelated row as over the limit, so only the element's own rows are read. */
+function withInventoryOverLimit(store: IfcDataStore): IfcDataStore {
+  const index = store.selectionRelationshipIndex!;
+  const typeRefusals = new Map(index.typeRefusals).set(39, 'Native type relationship references exceed the read limit');
+  return { ...store, selectionRelationshipIndex: { ...index, typeRefusals } };
+}
+
+for (const order of NESTED_READ_ORDERS) {
+  for (const [scope, prepare] of [['model-wide', (store: IfcDataStore) => store], ['element-only', withInventoryOverLimit]] as const) {
+    it(`keeps readable members of an edited list with a nested list (${scope} recovery, ${order})`, async () => {
+      const store = prepare(await parseNestedMemberRows([typeRow(30, '(#10)', '#20'), typeRow(39, '(#11)', '#21')]));
+      for (const members of EDITED_NESTED_MEMBERS) {
+        const view = new MutablePropertyView(null, 'm');
+        const editor = new StoreEditor(store, view);
+        editor.setPositionalAttribute(30, 4, members);
+        editor.setAttribute(10, 'Name', 'Renamed');
+        const types = readInOrder(store, view, order, () => extractTypePropertiesOnDemand(store, 10, view)?.typeId);
+        expect(types, JSON.stringify(members)).toEqual([20, 20]);
+        // The model-wide index must answer itself, not only through the element's rows.
+        assertCurrentTypeId(store, 10, view, scope === 'model-wide' ? 20 : undefined);
+        // The skipped member must not leak into the row other readers share.
+        const shared = effectiveMetadataRecord(store, 30, view)?.attributes[4];
+        expect(shared, JSON.stringify(members)).toEqual(members);
+      }
+    });
+
+    it(`ignores an unedited source row with a nested member list (${scope} recovery, ${order})`, async () => {
+      for (const { rows, expected } of SOURCE_NESTED_CASES) {
+        const store = prepare(await parseNestedMemberRows([...rows, typeRow(39, '(#11)', '#21')]));
+        const view = new MutablePropertyView(null, 'm');
+        new StoreEditor(store, view).setAttribute(10, 'Name', 'Renamed');
+        const types = readInOrder(store, view, order, () => extractTypePropertiesOnDemand(store, 10, view)?.typeId);
+        expect(types, rows.join(' ')).toEqual([expected, expected]);
+        assertCurrentTypeId(store, 10, view, scope === 'model-wide' ? expected ?? null : undefined);
+        expect(types[0], 'agrees with a read without edits').toBe(extractTypePropertiesOnDemand(store, 10)?.typeId);
+      }
+    });
+  }
+
+  it(`refuses quantities for an authored row with an unexpected list (${order})`, async () => {
+    const store = await parseNestedMemberRows([typeRow(39, '(#11)', '#21')]);
+    for (const [description, members] of [[null, ['#10', ['#11']]], [['Text'], ['#10']]] as const) {
+      const view = new MutablePropertyView(null, 'm');
+      const row = new StoreEditor(store, view).addEntity('IfcRelDefinesByType',
+        ['0000000000000000000040', null, null, description, members, '#20'] as IfcAttributeValue[]).expressId;
+      const statuses = readInOrder(store, view, order, () => readCurrentTypeQuantities(store, 10, view).status, row);
+      expect(statuses).toEqual(['unavailable', 'unavailable']);
+      expect(extractTypePropertiesOnDemand(store, 10, view)?.typeId).toBe(20);
+    }
+  });
+
+  it(`refuses quantities when replaced source coverage holds a nested list (${order})`, async () => {
+    const parsed = await parseNestedMemberRows([typeRow(30, '(#10,(#11))', '#20')]);
+    // Without its exceptional facts the replaced source row is read for coverage.
+    const store: IfcDataStore = { ...parsed, selectionRelationshipIndex: {
+      ...parsed.selectionRelationshipIndex!, unverifiedTypeRows: [], typeExceptionalReferences: new Map(), typeRefusals: new Map(),
+    } };
+    const view = new MutablePropertyView(null, 'm');
+    new StoreEditor(store, view).setPositionalAttribute(30, 4, ['#10']);
+    if (order === 'warm') effectiveMetadataRecord(store, 30, SOURCE_ONLY_VIEW);
+    const statuses = readInOrder(store, view, order, () => readCurrentTypeQuantities(store, 10, view).status);
+    expect(statuses).toEqual(['unavailable', 'unavailable']);
+    expect(extractTypePropertiesOnDemand(store, 10, view)?.typeId).toBe(20);
+  });
+}

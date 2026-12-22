@@ -71,9 +71,11 @@ impl Execution {
         let mut result = crate::facet_weld::weld_near_coplanar_facets(&mesh);
 
         // RectFast: the analytic cut of an axis-aligned box host, on the welded
-        // host and before the dense-host subdivision (see `rect_fast`).
+        // host and before the dense-host subdivision (see `rect_fast`). Only the
+        // wall-frame call comes with `allow_local_frame` off: a turned wall.
+        let turned = !allow_local_frame;
         if let Some(fast) =
-            rect_fast::try_cut(self, &result, ctx, element_id, host_bounds_capture, tris_before)
+            rect_fast::try_cut(self, &result, ctx, element_id, host_bounds_capture, tris_before, turned)
         {
             return fast;
         }

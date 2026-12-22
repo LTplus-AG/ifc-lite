@@ -139,13 +139,15 @@ struct AlignedBox {
     max: [f64; 3],
 }
 
+/// The fewest triangles a box can have.
+const BOX_TRIANGLES: usize = 12;
+
 /// Verify `mesh` is an axis-aligned box (every triangle normal ≈ ±X/±Y/±Z, and
 /// the surface spans exactly the AABB on all 6 sides) and return its AABB.
 /// Conservative: any deviation ⇒ `None` ⇒ defer to the exact kernel.
 fn aligned_box(mesh: &Mesh) -> Option<AlignedBox> {
-    if mesh.indices.len() < 36 {
-        // a box is ≥ 12 triangles; fewer can't be a closed box
-        return None;
+    if mesh.indices.len() < 3 * (BOX_TRIANGLES - 1) {
+        return None; // a box that lacks more than one triangle
     }
     let p = |i: u32| -> [f64; 3] {
         let b = i as usize * 3;
@@ -222,8 +224,10 @@ fn aligned_box(mesh: &Mesh) -> Option<AlignedBox> {
 /// around the inside and has `n` times the volume of the box, so closed edges and
 /// `n = 1` rule out a missing triangle, also when another one is listed twice in
 /// its place. Two faces may split the edge they share at different points: the cut
-/// does not reuse them. A gap that vanishes on the 0.1 mm grid of the closure check
-/// is a seam and not a missing face: the cut is made as if it were shut.
+/// does not reuse them. A gap within the tolerance of the closure check, up to about
+/// 0.25 mm, is a seam and not a missing face: the cut is made as if it were shut.
+///
+/// [`is_damaged_box`] takes the box with a hole: the cut is made on the whole one.
 fn covers_box_once(mesh: &Mesh, outward: Vec<u32>, min: [f64; 3], max: [f64; 3], tol: f64) -> bool {
     let mut squared = Mesh::new();
     squared.indices = outward;
@@ -238,7 +242,19 @@ fn covers_box_once(mesh: &Mesh, outward: Vec<u32>, min: [f64; 3], max: [f64; 3],
         }
     }
     let volume: f64 = (0..3).map(|k| max[k] - min[k]).product();
-    closed_enough_to_emit(&squared) && (signed_volume(&squared) / volume - 1.0).abs() < 0.5
+    (signed_volume(&squared) / volume - 1.0).abs() < 0.5
+        && (closed_enough_to_emit(&squared) || is_damaged_box(&squared))
+}
+
+/// Whether an open surface with about the volume of its box is that box with a hole.
+/// The exact kernel would keep the hole and leave more open edges where an opening
+/// meets it. No edge runs twice the same way: a triangle that is listed twice in place
+/// of a missing one is a broken mesh. A box with the fewest triangles may lack one:
+/// the edges without a partner form loops, so three of them outline a single triangle.
+fn is_damaged_box(squared: &Mesh) -> bool {
+    let edges = EdgeLedger::build(squared, VertexKey::GridDiv(1e-4), Degenerate::SkipTriangle);
+    edges.each_direction_once()
+        && (squared.triangle_count() >= BOX_TRIANGLES || edges.unbalanced().count() == 3)
 }
 
 /// Result of the cut: a watertight `Mesh`, or `None` to defer to the exact

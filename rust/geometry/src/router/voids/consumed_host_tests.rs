@@ -223,58 +223,104 @@ fn thin_residual_between_param_openings_is_rejected_and_stays_closed() {
     }
 }
 
-/// A window, and an opening beside the wall whose face the world's `f32` left 10 um
-/// inside it, in the frame of a wall that stands 60 m from the origin.
+/// (Cuts of the fast path, openings cut) for a wall and its openings. Closed walls
+/// get to the prism path first, so this starts after it, with the wall in the world.
+fn fast_path(host: Mesh, openings: Vec<CutterKind>) -> (u64, u64) {
+    let router = GeometryRouter::new();
+    let bounds = world_host_bounds(&host);
+    router.cut_in_frame(host, &context(openings, None), ID, bounds, true);
+    let stats = router.take_rect_fast_stats();
+    (stats.fired, stats.openings_cut)
+}
+
+/// A wall turned in plan 60 m from the origin, a window, and an opening beside the
+/// wall whose face is the wall's. In the wall's frame that face is off by the `f32`
+/// step of the world, 4 um, on either side.
 #[test]
 fn an_opening_beside_a_turned_wall_keeps_it_on_the_fast_path() {
-    let ctx = context(
-        vec![rect([-0.5, -0.3, 1.0], [0.5, 0.3, 2.0]), rect([1.0, 0.1 - 1e-5, 1.0], [1.5, 0.3, 2.0])],
-        None,
-    );
-    let at = |m: f32| ((-2.0, -0.1, 0.0), (m, 0.1, 3.0));
-    for (world, fired) in [(at(60.0), 1), (at(2.0), 0)] {
-        let router = GeometryRouter::new();
-        router.cut_in_frame(wall(), &ctx, ID, world, false);
-        let stats = router.take_rect_fast_stats();
-        assert_eq!((stats.fired, stats.openings_cut), (fired, fired));
+    use crate::router::voids::cutter::OpeningFrame;
+    for degrees in [17.0f64, 30.0, 38.0, 52.0, 71.0] {
+        for place in [[60.0, 5.0], [41.3, 47.7], [-58.9, 33.1]] {
+            let (sin, cos) = degrees.to_radians().sin_cos();
+            let turned = |mut mesh: Mesh| {
+                for p in mesh.positions.chunks_exact_mut(3) {
+                    let (x, y) = (f64::from(p[0]), f64::from(p[1]));
+                    p[0] = (cos * x - sin * y + place[0]) as f32;
+                    p[1] = (sin * x + cos * y + place[1]) as f32;
+                }
+                for n in mesh.normals.chunks_exact_mut(3) {
+                    let (x, y) = (f64::from(n[0]), f64::from(n[1]));
+                    (n[0], n[1]) = ((cos * x - sin * y) as f32, (sin * x + cos * y) as f32);
+                }
+                mesh
+            };
+            let opening = |mn: [f64; 3], mx: [f64; 3]| {
+                let mesh = GeometryRouter::make_box_mesh(Point3::from(mn), Point3::from(mx));
+                let frame = OpeningFrame::from_depth(Vector3::new(-sin, cos, 0.0)).expect("a direction");
+                CutterKind::DiagonalRectangular(turned(mesh), frame)
+            };
+            let openings = vec![opening([-0.5, -0.3, 1.0], [0.5, 0.3, 2.0]), opening([1.0, 0.1, 1.0], [1.5, 0.3, 2.0])];
+            assert_eq!(fast_path(turned(wall()), openings), (1, 1), "{degrees} degrees at {place:?}");
+        }
     }
 }
 
-/// The kernel gets a wall with a missing triangle as it is. It keeps the hole and
-/// cuts the window. Only where the window goes through the damaged face, the cut
-/// has more open edges than the three of the hole.
+/// On the axes the wall's own coordinates show its rounding. An opening that enters
+/// by more is a thin recess and goes to the exact kernel, however far out. The wall is
+/// 0.25 m thick, on the kernel's grid, so the facet weld does not move its faces.
 #[test]
-fn a_wall_with_a_missing_triangle_keeps_its_hole() {
+fn a_thin_recess_in_a_wall_on_the_axes_defers_far_from_the_origin() {
+    for (at, enters, fast) in
+        [(60.0, 5e-6, 1), (60.0, 12e-6, 0), (60.0, 18e-6, 0), (60.0, 22e-6, 0), (150.0, 10e-6, 1), (150.0, 44e-6, 0)]
+    {
+        let host = GeometryRouter::make_box_mesh(Point3::new(at - 2.0, -0.125, 0.0), Point3::new(at + 2.0, 0.125, 3.0));
+        let openings = vec![
+            rect([at - 0.5, -0.3, 1.0], [at + 0.5, 0.3, 2.0]),
+            rect([at + 1.0, 0.125 - enters, 1.0], [at + 1.5, 0.3, 2.0]),
+        ];
+        assert_eq!(fast_path(host, openings), (fast, fast), "{enters} at {at} m");
+    }
+}
+
+/// A wall that lacks a triangle is cut as the whole wall, also where the opening goes
+/// through the damaged face: closed, and with the volume of the wall less the window.
+/// With two missing it is not a box and the kernel keeps the holes.
+#[test]
+fn a_wall_with_a_missing_triangle_is_cut_as_a_whole_one() {
     use crate::mesh_check::{Degenerate, EdgeLedger, VertexKey};
     let open = |m: &Mesh| {
         EdgeLedger::build(m, VertexKey::GridDiv(1e-4), Degenerate::SkipTriangle).unbalanced().count()
     };
+    let window = || context(vec![rect([-0.5, -0.3, 1.0], [0.5, 0.3, 2.0])], None);
     for lost in 0..12 {
-        let mut host = wall();
-        let y = |k: usize| host.positions[host.indices[lost * 3 + k] as usize * 3 + 1];
-        let pierced = y(0) == y(1) && y(1) == y(2);
-        // Another triangle in three parts keeps the count of a whole box.
-        let split = (lost + 4) % 12 * 3;
-        let [a, b, c] = std::array::from_fn(|k| host.indices[split + k]);
-        let middle = (host.positions.len() / 3) as u32;
+        let mut eleven = wall();
+        eleven.indices.drain(lost * 3..lost * 3 + 3);
+        // Another triangle in three parts gives more triangles than a whole box has.
+        let mut finer = eleven.clone();
+        let split = (lost + 4) % 11 * 3;
+        let [a, b, c]: [u32; 3] = std::array::from_fn(|k| finer.indices[split + k]);
+        let middle = (finer.positions.len() / 3) as u32;
         for k in 0..3 {
-            let sum: f32 = [a, b, c].iter().map(|&i| host.positions[i as usize * 3 + k]).sum();
-            host.positions.push(sum / 3.0);
-            host.normals.push(host.normals[a as usize * 3 + k]);
+            let sum: f32 = [a, b, c].iter().map(|&i| finer.positions[i as usize * 3 + k]).sum();
+            finer.positions.push(sum / 3.0);
+            finer.normals.push(finer.normals[a as usize * 3 + k]);
         }
-        host.indices[split + 2] = middle;
-        host.indices.extend([b, c, middle, c, a, middle]);
-        host.indices.drain(lost * 3..lost * 3 + 3);
-        assert_eq!(open(&host), 3, "triangle {lost}: only the hole is open");
+        finer.indices[split + 2] = middle;
+        finer.indices.extend([b, c, middle, c, a, middle]);
+        for (name, host) in [("eleven", &eleven), ("finer", &finer)] {
+            assert_eq!(open(host), 3, "{name}, {lost}: only the hole is open");
+            let router = GeometryRouter::new();
+            let cut = router.apply_void_context(host.clone(), &window(), ID);
+            assert_eq!(router.take_rect_fast_stats().fired, 1, "{name}, {lost}");
+            assert_eq!(open(&cut), 0, "{name}, {lost}: open edges");
+            let volume = crate::mesh_check::signed_volume(&cut);
+            assert!((volume - (WALL_M3 - 0.2)).abs() < 1e-3, "{name}, {lost}: {volume} m3");
+        }
+        let mut ten = eleven;
+        ten.indices.drain(split..split + 3);
         let router = GeometryRouter::new();
-        let cut = router.apply_void_context(host, &context(vec![rect([-0.5, -0.3, 1.0], [0.5, 0.3, 2.0])], None), ID);
-        assert_eq!(router.take_rect_fast_stats().fired, 0, "triangle {lost}: not a whole box");
-        let reveal = cut.positions.chunks_exact(3).filter(|p| p[0].abs() < 0.51 && p[2] > 0.99 && p[2] < 2.01).count();
-        assert!(reveal > 0, "triangle {lost}: no window");
-        if pierced {
-            assert!(open(&cut) >= 3, "triangle {lost}: the hole was closed");
-        } else {
-            assert_eq!(open(&cut), 3, "triangle {lost}: more than the hole is open");
-        }
+        let cut = router.apply_void_context(ten, &window(), ID);
+        assert_eq!(router.take_rect_fast_stats().fired, 0, "ten, {lost}");
+        assert!(open(&cut) > 0, "ten, {lost}: the holes were closed");
     }
 }

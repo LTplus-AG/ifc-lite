@@ -420,19 +420,17 @@ fn a_box_with_a_reversed_face_is_a_box() {
     }
 }
 
-/// The front face in two parts, 31 um apart: a seam that vanishes on the 0.1 mm grid
-/// of the closure check, not a missing face.
+/// The front face in two parts: 31 um apart, a seam within the tolerance of the
+/// closure check, and 1 mm apart, a hole. The cut is made on the whole box.
 #[test]
-fn a_seam_in_a_face_is_not_a_missing_face() {
+fn a_gap_in_a_face_is_shut() {
     let base = [0.0; 3];
     let window = opening(base, 1.5, 2.5, 0.5, 2.0);
-    let fires = |gap: f64| {
+    for gap in [31e-6, 1e-3] {
         let mut st = RectFastStats::default();
-        let cut = subtract_rect_openings(&wall_in_two_parts(gap), &[window], &mut st);
-        cut.inspect(|cut| assert_eq!(open_edges(cut), 0)).is_some()
-    };
-    assert!(fires(31e-6));
-    assert!(!fires(1e-3));
+        let cut = subtract_rect_openings(&wall_in_two_parts(gap), &[window], &mut st).expect("fires");
+        assert_eq!(open_edges(&cut), 0, "gap {gap}");
+    }
 }
 
 /// [`wall`] with a front face that leaves out `x = 2.0 .. 2.0 + gap`.
@@ -475,18 +473,32 @@ fn a_host_with_an_edge_split_on_one_side_only_is_a_box() {
     }
 }
 
+/// A box that lacks a triangle is cut as the whole box, if it has twelve or more left
+/// or is a plain one with eleven. Fewer, or one listed twice, are not a box.
 #[test]
-fn an_open_shell_is_not_a_box() {
+fn a_box_without_one_triangle_is_cut_as_the_whole_box() {
     let base = [0.0; 3];
     let whole = wall(base);
     let window = opening(base, 1.5, 2.5, 0.5, 2.0);
+    let expected = subtract_rect_openings(&whole, &[window], &mut RectFastStats::default()).expect("fires");
     let fires = |host: &Mesh| {
         let mut st = RectFastStats::default();
         let cut = subtract_rect_openings(host, &[window], &mut st);
         assert_eq!(st.defer_host_not_box, u64::from(cut.is_none()));
-        cut.is_some()
+        cut.inspect(|cut| assert_eq!(cut.positions, expected.positions)).is_some()
     };
     for lost in 0..12 {
+        let mut eleven = whole.clone();
+        eleven.indices.drain(lost * 3..lost * 3 + 3);
+        assert!(fires(&eleven), "triangle {lost} missing");
+        for second in 0..11 {
+            let mut ten = eleven.clone();
+            ten.indices.drain(second * 3..second * 3 + 3);
+            assert!(!fires(&ten), "triangle {lost} missing, then {second}");
+            let mut finer = eleven.clone();
+            split_in_three(&mut finer, second);
+            assert!(fires(&finer), "triangle {lost} missing, {second} in three parts");
+        }
         for twice in (0..12).filter(|&t| t != lost) {
             // Twelve triangles on all six faces, one of them listed twice.
             let mut open = whole.clone();
@@ -502,9 +514,26 @@ fn an_open_shell_is_not_a_box() {
     let mut inward = whole.clone();
     inward.indices.chunks_exact_mut(3).for_each(|t| t.swap(1, 2));
     assert!(fires(&inward));
+    let mut one_inward = whole.clone();
+    one_inward.indices.swap(1, 2);
+    one_inward.indices.drain(33..);
+    assert!(fires(&one_inward), "and one missing");
     let mut off = whole.clone();
     off.positions[0] += 5e-5;
     assert!(fires(&off));
+}
+
+/// Put a corner in the middle of triangle `t`.
+fn split_in_three(mesh: &mut Mesh, t: usize) {
+    let [a, b, c]: [u32; 3] = std::array::from_fn(|k| mesh.indices[t * 3 + k]);
+    let middle = (mesh.positions.len() / 3) as u32;
+    for k in 0..3 {
+        let sum: f32 = [a, b, c].iter().map(|&i| mesh.positions[i as usize * 3 + k]).sum();
+        mesh.positions.push(sum / 3.0);
+        mesh.normals.push(mesh.normals[a as usize * 3 + k]);
+    }
+    mesh.indices[t * 3 + 2] = middle;
+    mesh.indices.extend([b, c, middle, c, a, middle]);
 }
 
 #[test]

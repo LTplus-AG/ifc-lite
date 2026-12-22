@@ -19,8 +19,10 @@ const REL_EPS: f64 = 1e-5;
 /// face wound the wrong way breaks the first. Two opposite faces wound the wrong
 /// way, such as both caps of a prism, cancel there and break the second.
 ///
-/// One case passes that the orienter would change: a separate closed body wound
-/// inward beside a larger one wound outward has the sums of a cavity.
+/// Two cases pass that the orienter would change. A separate closed body wound
+/// inward beside a larger one wound outward has the sums of a cavity. And a face
+/// below about a hundred-thousandth of the surface is lost in the rounding, such
+/// as the side of a small notch in a slab 100 m long.
 pub(super) fn reads_outward(mesh: &Mesh) -> bool {
     let point = |index: u32| {
         let at = index as usize * 3;

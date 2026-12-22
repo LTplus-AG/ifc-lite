@@ -17,7 +17,6 @@ import {
   collectAllRegistryPackages,
   computeNewlyIntroducedPublicPackages,
   encodeNpmPackageName,
-  findBadPublishConfigs,
   findMissingTrustedPublishers,
   findUnresolvedCatalogSpecs,
   parseWorkspaceCatalogs,
@@ -159,24 +158,34 @@ describe('publish-guards pure helpers', () => {
   });
 
   it('#13830 refuses a public package whose publishConfig or repository would stop the stable release', () => {
-    const pkg = (name, rest) => ({ path: `packages/${name}/package.json`, json: { name: `@ifc-lite/${name}`, ...rest } });
-    const problems = findBadPublishConfigs([
-      pkg('ok', PUBLIC),
-      pkg('own-dir', { ...PUBLIC, repository: { ...PUBLIC.repository, directory: 'packages/own-dir' } }),
-      pkg('internal', { private: true }),
-      pkg('no-access', { ...PUBLIC, publishConfig: undefined }),
-      pkg('extra', { ...PUBLIC, publishConfig: { access: 'public', tag: 'next' } }),
-      pkg('no-repository', { ...PUBLIC, repository: undefined }),
-      pkg('fork', { ...PUBLIC, repository: { type: 'git', url: 'https://github.com/someone/ifc-lite.git' } }),
-      pkg('wrong-dir', { ...PUBLIC, repository: { ...PUBLIC.repository, directory: 'packages/other' } }),
-    ]);
-    assert.deepEqual(problems.map((p) => p.match(/^packages\/([^/]+)\/package\.json: \S+ needs "(\w+)"/).slice(1)), [
-      ['no-access', 'publishConfig'],
-      ['extra', 'publishConfig'],
-      ['no-repository', 'repository'],
-      ['fork', 'repository'],
-      ['wrong-dir', 'repository'],
-    ]);
+    const manifests = {
+      ok: PUBLIC,
+      'own-dir': { ...PUBLIC, repository: { ...PUBLIC.repository, directory: 'packages/own-dir' } },
+      internal: { private: true, publishConfig: undefined, repository: undefined },
+      'no-access': { publishConfig: undefined },
+      extra: { publishConfig: { access: 'public', tag: 'next' } },
+      'no-repository': { repository: undefined },
+      fork: { repository: { type: 'git', url: 'https://github.com/someone/ifc-lite.git' } },
+      'wrong-dir': { repository: { ...PUBLIC.repository, directory: 'packages/other' } },
+    };
+    const dir = createFixtureRepo({
+      packages: Object.fromEntries(
+        Object.entries(manifests).map(([name, rest]) => [`packages/${name}/package.json`, { name: `@ifc-lite/${name}`, ...rest }]),
+      ),
+      trusted: Object.keys(manifests).map((name) => `@ifc-lite/${name}`),
+    });
+    try {
+      const problems = runGuards(dir).configProblems ?? [];
+      assert.deepEqual(problems.map((p) => p.match(/^packages\/([^/]+)\/package\.json: \S+ needs "(\w+)"/).slice(1)).sort(), [
+        ['extra', 'publishConfig'],
+        ['fork', 'repository'],
+        ['no-access', 'publishConfig'],
+        ['no-repository', 'repository'],
+        ['wrong-dir', 'repository'],
+      ]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('#13830 every public package in this repository passes the publishConfig and repository guard', () => {

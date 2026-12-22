@@ -8,6 +8,34 @@ Citations to `evidence/`, `tests/evidence/` and `docs/architecture/evidence/` pa
 at commit [`f98785c722`](https://github.com/LTplus-AG/ifc-lite/tree/f98785c722); the retained
 bundles left the tree in #9054.
 
+## Enclosed voids need no boolean cut (#14136)
+
+**Shipped: `prism_cut::sealed` takes vertical openings that lie wholly inside
+the host out before the cut stages and adds their surfaces as cavities.** A
+slab part with 1,564 cast-in void formers was cut one row at a time from a
+host that grew with every row, until the element's incidence budget ended: 269
+of 339 cuts failed with `OperandTooLarge`, and the cuts that did run did most
+of the work. A former touches no host face, so its cut result is known without
+traversing the host. The budget is unchanged. The PR has the before/after
+figures.
+
+Lessons:
+
+- **Many `OperandTooLarge` failures in one element are one event.** The budget
+  is per element and stays spent, so look at what the first cuts cost, not at
+  the ones that failed.
+- **World bounding boxes say nothing about a grid turned in plan.** Turned
+  rows overlap in world axes, so classification merged them and every
+  box-based separation test refused them. Measure along the solids' own edges.
+- **The placement decides which path runs.** The same part with its survey
+  placement on `IfcSite` is meshed axis-aligned: 1,566 separate rectangular
+  openings, all of them failing, each fallback leaving fragments (106,621
+  triangles instead of 4,372). A part cut out of a model must keep the
+  placement chain, or it measures a different path.
+- **A cavity needs a closed container.** Boolean operands lose nearly
+  collinear cap points that the side faces keep. The open host made the later
+  winding pass turn the cavities outward, which added their volume.
+
 ## An interval pre-filter cannot certify "on the plane" (#14233)
 
 **Shipped: `mixed::validate_one` checks supported seam endpoints with

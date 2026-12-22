@@ -378,6 +378,7 @@ host decides its geometry.
 
 | Stage | Steps, in order | Where |
 |---|---|---|
+| Before A | Sealed cavities: solids of vertical openings that lie wholly inside the host and touch neither its faces nor another opening are taken out, and hairline seams of the host are closed. The other openings run through the stages; each cavity is then checked against that result and its surface added, turned inward. One the result reaches is cut from it instead. | `Execution::apply_void_context`, `prism_cut::sealed` |
 | A, whole host | Partition (preserve untouched aligned wall bodies and pass the affected shell on), ParamRect (analytic box-minus-boxes in the host's placement frame), Bool2d (2D profile subtract and re-extrude, staged on a provisional child execution), Prism (analytic stepped-prism subtract). The first completed cut wins. Its residual openings run on that result. | `strategy::HOST_STAGES` |
 | Origin/frame | World host bounds captured for diagnostics; host and cutters moved into one origin-0 frame. | `apply_void_context` |
 | B, frame-local | WallLocalFrame (plan-rotated walls cut in their own frame, one retry on plane-snapped operands when the cut comes back open, or closed with slivers from an opening that only touches the host; a rejected retry restores the first run's diagnostics), facet weld, RectFast (axis-aligned box host, all-rectangular openings). | `Execution::cut_in_frame` |

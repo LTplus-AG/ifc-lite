@@ -69,6 +69,16 @@ fn close_material_seams(cut: &Mesh, host: &Mesh) -> Option<Mesh> {
     conflicts(&finished)?.is_empty().then_some(finished)
 }
 
+/// Close the seams the boolean-operand hygiene leaves in a host: it drops a
+/// cap sliver at a nearly collinear outline point the side faces keep, so the
+/// cap spans two side edges with one (#14136). No vertex moves. `None` when
+/// the mesh has no such seam or would stay open anywhere.
+pub(super) fn close_dropped_slivers(mesh: &Mesh) -> Option<Mesh> {
+    let exact = VertexKey::BitsZeroFolded;
+    let closed = close_t_junctions(mesh, crate::kernel::mesh_bridge::SNAP_GRID, exact, None)?;
+    EdgeLedger::build(&closed, exact, Degenerate::SkipTriangle).directed_closed().then_some(closed)
+}
+
 /// Split open edges at existing endpoints within `tol`. After a weld, ignore
 /// its endpoint band; on the exact keys even a very short sub-edge is real.
 /// Callers certify the resulting boundary in its original frame.

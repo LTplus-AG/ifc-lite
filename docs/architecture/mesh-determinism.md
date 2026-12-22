@@ -61,6 +61,8 @@ openings the disjoint batch plans, and on an open host the malformed recut and
 the flap clip give different meshes in either order. So the order is owned in
 exactly one place per stage, and nowhere else:
 
+- sealed cavities, taken out before stage A and rejoined after stage D:
+  `Execution::apply_void_context`;
 - stage A: the `strategy::HOST_STAGES` array;
 - stage B: the statement order of `Execution::cut_in_frame`;
 - stage C: the statement order of `ExactTail::run`;

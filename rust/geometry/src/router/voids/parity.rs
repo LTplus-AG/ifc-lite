@@ -32,20 +32,6 @@ pub(crate) fn ray_triangle_param(
     det_eps: f64,
     bary_eps: f64,
 ) -> Option<f64> {
-    ray_triangle_hit(origin, dir, a, b, c, det_eps, bary_eps).map(|(t, _)| t)
-}
-
-/// [`ray_triangle_param`] and the smallest barycentric coordinate of the hit.
-#[inline]
-fn ray_triangle_hit(
-    origin: V3,
-    dir: V3,
-    a: V3,
-    b: V3,
-    c: V3,
-    det_eps: f64,
-    bary_eps: f64,
-) -> Option<(f64, f64)> {
     let e1 = v3::sub(b, a);
     let e2 = v3::sub(c, a);
     let pvec = v3::cross(dir, e2);
@@ -64,12 +50,13 @@ fn ray_triangle_hit(
     if v < -bary_eps || u + v > 1.0 + bary_eps {
         return None;
     }
-    Some((v3::dot(e2, qvec) * inv_det, u.min(v).min(1.0 - u - v)))
+    Some(v3::dot(e2, qvec) * inv_det)
 }
 
-/// Whether the forward ray crosses `t`, for counting crossings. The slack of
-/// [`ray_triangle_param`] accepts a shared edge from both sides, which counts
-/// one crossing twice, so within the slack of an edge the exact side decides.
+/// The forward ray whose crossings are counted, with everything that is the same for
+/// each triangle. The slack of [`ray_triangle_param`] accepts a shared edge from both
+/// sides, which counts one crossing twice, so within the slack of an edge the exact
+/// side decides.
 /// [`PARITY_RAY_DIR`] is a decimal fraction, so real coordinates can get there.
 /// The slack is a share of the triangle, and rounding is a larger share of a thin
 /// one: it grows as the determinant shrinks. That covers the rounding while an edge
@@ -81,29 +68,59 @@ fn ray_triangle_hit(
 /// `(c-a) . ((origin-a) x (b-a))`, and all its roundings together stay below 48 units of
 /// 2^-53, or 5.4e-15, times the lengths of the three. Below 1e-14 times that product,
 /// the exact test decides whether the hit is ahead of the origin or behind it.
-pub(crate) fn ray_crosses_triangle(origin: V3, dir: V3, t: &[V3; 3], det_eps: f64) -> bool {
-    const SLACK: f64 = 1e-9;
-    let [a, b, c] = *t;
-    // The exact test takes the line through `far`, which is rounded. Both must see one line.
-    let far = v3::add(origin, dir);
-    let dir = v3::sub(far, origin);
-    let (e1, e2) = (v3::sub(b, a), v3::sub(c, a));
-    let det = v3::dot(e1, v3::cross(dir, e2)).abs();
-    if det >= det_eps.max(f64::MIN_POSITIVE) {
-        let slack = SLACK.max(SLACK / det);
-        match ray_triangle_hit(origin, dir, a, b, c, det_eps, slack) {
-            None => return false,
-            Some((dist, edge)) if edge > slack => {
-                let size = v3::norm(e1) * v3::norm(e2) * v3::norm(v3::sub(origin, a));
-                if dist.abs() * det > 1e-14 * size {
+pub(crate) struct ParityRay {
+    origin: V3,
+    far: V3,
+    dir: V3,
+    det_min: f64,
+}
+
+impl ParityRay {
+    pub(crate) fn new(origin: V3, dir: V3, det_eps: f64) -> Self {
+        // The exact test takes the line through `far`, which is rounded. Both must see one line.
+        let far = v3::add(origin, dir);
+        Self { origin, far, dir: v3::sub(far, origin), det_min: det_eps.max(f64::MIN_POSITIVE) }
+    }
+
+    /// Whether the ray crosses `t`. The steps are those of [`ray_triangle_param`].
+    #[inline]
+    pub(crate) fn crosses(&self, t: &[V3; 3]) -> bool {
+        const SLACK: f64 = 1e-9;
+        let [a, b, c] = *t;
+        let (e1, e2) = (v3::sub(b, a), v3::sub(c, a));
+        let pvec = v3::cross(self.dir, e2);
+        let det = v3::dot(e1, pvec);
+        if det.abs() >= self.det_min {
+            // From 1 on, the quotient is not above `SLACK`.
+            let slack = if det.abs() >= 1.0 { SLACK } else { SLACK / det.abs() };
+            let inv_det = 1.0 / det;
+            let tvec = v3::sub(self.origin, a);
+            let u = v3::dot(tvec, pvec) * inv_det;
+            if !(-slack..=1.0 + slack).contains(&u) {
+                return false;
+            }
+            let qvec = v3::cross(tvec, e1);
+            let v = v3::dot(self.dir, qvec) * inv_det;
+            if v < -slack || u + v > 1.0 + slack {
+                return false;
+            }
+            if u.min(v).min(1.0 - u - v) > slack {
+                let dist = v3::dot(e2, qvec) * inv_det;
+                let size = v3::norm(e1) * v3::norm(e2) * v3::norm(tvec);
+                if dist.abs() * det.abs() > 1e-14 * size {
                     return dist > 0.0;
                 }
             }
-            Some(_) => {}
         }
+        self.crosses_exactly(t)
     }
-    // Two equal corners span no area, so no line passes all three edges on one side.
-    a != b && b != c && c != a && exact_ray_hits_tri(origin, far, t)
+
+    #[cold]
+    fn crosses_exactly(&self, t: &[V3; 3]) -> bool {
+        let [a, b, c] = *t;
+        // Two equal corners span no area, so no line passes all three edges on one side.
+        a != b && b != c && c != a && exact_ray_hits_tri(self.origin, self.far, t)
+    }
 }
 
 /// Whether the infinite line through `point` along `axis` crosses any
@@ -224,6 +241,7 @@ const PARITY_DIR_A: Vector3<f64> =
 const PARITY_DIR_B: Vector3<f64> = Vector3::new(-0.412_889_7, 0.734_115_3, -0.538_662_1);
 
 fn parity_along(mesh: &Mesh, point: Point3<f64>, dir: Vector3<f64>) -> bool {
+    let ray = ParityRay::new(point.into(), dir.into(), 1e-9);
     let mut crossings = 0usize;
     for tri in mesh.indices.chunks_exact(3) {
         let (Some(a), Some(b), Some(c)) = (
@@ -234,7 +252,7 @@ fn parity_along(mesh: &Mesh, point: Point3<f64>, dir: Vector3<f64>) -> bool {
             continue;
         };
         let tri = [a.into(), b.into(), c.into()];
-        crossings += usize::from(ray_crosses_triangle(point.into(), dir.into(), &tri, 1e-9));
+        crossings += usize::from(ray.crosses(&tri));
     }
     crossings % 2 == 1
 }

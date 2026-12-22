@@ -233,7 +233,8 @@ fn square_with_a_sliver(h: f64) -> [[V3; 3]; 4] {
 }
 
 fn crossings(tris: &[[V3; 3]], origin: V3, dir: V3, det_eps: f64) -> usize {
-    tris.iter().filter(|t| ray_crosses_triangle(origin, dir, t, det_eps)).count()
+    let ray = ParityRay::new(origin, dir, det_eps);
+    tris.iter().filter(|t| ray.crosses(t)).count()
 }
 
 /// The float test cannot tell the sides of a sliver's edge apart, or skips it. The

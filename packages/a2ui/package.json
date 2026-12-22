@@ -20,6 +20,11 @@
       "import": "./dist/agent.js"
     }
   },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/LTplus-AG/ifc-lite.git",
+    "directory": "packages/a2ui"
+  },
   "publishConfig": {
     "access": "public"
   },

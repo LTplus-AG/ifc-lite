@@ -29,8 +29,10 @@
  *
  * (d) PUBLISH CONFIG (#13830). The stable release packs every package and
  *     verifyManifest (scripts/release-param-runtime.mjs) refuses an archive
- *     whose `publishConfig` is not exactly `{ "access": "public" }`. Without
- *     this guard, one package missing it stops the whole release after merge.
+ *     whose `publishConfig` is not exactly `{ "access": "public" }`. npm itself
+ *     refuses a publish with provenance whose `repository` is not the one the
+ *     provenance names. Either one, missing in one package, stops the release
+ *     after merge.
  */
 
 import { isDeepStrictEqual } from 'node:util';
@@ -195,13 +197,29 @@ export function findMissingTrustedPublishers(manifests, listed, listFile = 'scri
   return { problems, stale };
 }
 
-/** Guard (d). A problem per public package whose `publishConfig` the stable release would refuse. */
+const REPOSITORY = 'https://github.com/LTplus-AG/ifc-lite';
+
+/** Guard (d). A problem per public package whose `publishConfig` or `repository` would stop the stable release. */
 export function findBadPublishConfigs(manifests) {
-  return manifests
-    .filter(({ json }) => json && !json.private && json.name && !isDeepStrictEqual(json.publishConfig, { access: 'public' }))
-    .map(({ path, json }) =>
-      `${path}: ${json.name} needs "publishConfig": { "access": "public" } and nothing else in it, ` +
-        `but has ${JSON.stringify(json.publishConfig) ?? 'none'}. The stable release refuses the packed archive otherwise.`);
+  const problems = [];
+  for (const { path, json } of manifests) {
+    if (!json || json.private || !json.name) continue;
+    if (!isDeepStrictEqual(json.publishConfig, { access: 'public' })) {
+      problems.push(
+        `${path}: ${json.name} needs "publishConfig": { "access": "public" } and nothing else in it, ` +
+          `but has ${JSON.stringify(json.publishConfig) ?? 'none'}. The stable release refuses the packed archive otherwise.`,
+      );
+    }
+    const { url, directory } = json.repository ?? {};
+    const ownDirectory = path.replaceAll('\\', '/').replace(/\/package\.json$/, '');
+    if (url?.replace(/\.git$/, '') !== REPOSITORY || (directory !== undefined && directory !== ownDirectory)) {
+      problems.push(
+        `${path}: ${json.name} needs "repository": { "type": "git", "url": "${REPOSITORY}.git", "directory": "${ownDirectory}" }, ` +
+          `but has ${JSON.stringify(json.repository) ?? 'none'}. npm refuses a publish with provenance otherwise.`,
+      );
+    }
+  }
+  return problems;
 }
 
 /**

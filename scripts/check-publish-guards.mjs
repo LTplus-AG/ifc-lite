@@ -14,7 +14,8 @@
  *       trusted-publisher entry) must already exist on npm, because npm OIDC
  *       Trusted Publishing rejects a package's first publish with HTTP 404;
  *   (d) every public package must have exactly `publishConfig: { access: 'public' }`,
- *       which the stable release requires of each packed archive.
+ *       which the stable release requires of each packed archive, and name this
+ *       repository, which npm requires for a publish with provenance.
  *
  * Dependency-free on purpose: it runs in test.yml's `changes` job, before any
  * `pnpm install`, so a PR that would break the next release fails in seconds.
@@ -290,7 +291,7 @@ async function main() {
   const { manifests, catalogProblems, trustProblems, configProblems, stale, registryMode, baseRef, registryChecked, registryMissing, registryWarnings } = res;
   for (const p of catalogProblems) console.log(`::error title=Unresolved catalog spec::${p}`);
   for (const p of trustProblems) console.log(`::error title=No npm trusted publisher::${p}`);
-  for (const p of configProblems) console.log(`::error title=Bad publishConfig::${p}`);
+  for (const p of configProblems) console.log(`::error title=Bad publish metadata::${p}`);
   for (const p of registryMissing) console.log(`::error title=Unbootstrapped npm package::${p}`);
   for (const w of registryWarnings) console.log(`::warning title=npm registry check skipped::${w}`);
   for (const n of stale) console.log(`note: ${LIST_FILE} lists ${n}, which is no longer a public workspace package`);
@@ -299,7 +300,7 @@ async function main() {
     console.error(
       `\n❌ publish guards: ${catalogProblems.length} unresolved catalog spec(s), ` +
         `${trustProblems.length} public package(s) without a listed trusted publisher, ` +
-        `${configProblems.length} bad publishConfig(s), ` +
+        `${configProblems.length} publishConfig or repository problem(s), ` +
         `${registryMissing.length} unbootstrapped npm package(s).`,
     );
     process.exit(1);
@@ -312,7 +313,7 @@ async function main() {
         : registryMode === 'skipped-base-error'
           ? ', automatic npm registry check skipped (base read error)'
           : '';
-  console.log(`✅ publish guards: ${publicCount} public package(s) — catalog specs resolve, trusted publishers listed, publishConfig public${registryNote}.`);
+  console.log(`✅ publish guards: ${publicCount} public package(s) — catalog specs resolve, trusted publishers listed, publishConfig and repository set${registryNote}.`);
 }
 
 if (isMainEntry(import.meta.url)) await main();

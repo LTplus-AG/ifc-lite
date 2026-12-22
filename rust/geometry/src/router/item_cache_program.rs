@@ -86,13 +86,11 @@ impl GeometryRouter {
     /// reach it. A repeat is only counted, because a cut that lost an operand
     /// must not enter the cut cache.
     pub(crate) fn report_item(&self, item: u32, reports: Option<ItemFailures>) {
-        use std::collections::btree_map::Entry;
         let Some(reports) = reports else { return };
-        match self.csg_scope.item_reports.borrow_mut().entry(item) {
-            Entry::Vacant(entry) => {
-                entry.insert(reports);
-            }
-            Entry::Occupied(_) => {
+        let mut held = self.csg_scope.item_reports.borrow_mut();
+        match held.binary_search_by_key(&item, |(id, _)| *id) {
+            Err(at) => held.insert(at, (item, reports)),
+            Ok(_) => {
                 let repeated = &self.csg_scope.repeated;
                 repeated.set(repeated.get() + reports.total());
             }

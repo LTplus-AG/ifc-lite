@@ -31,11 +31,7 @@ impl ItemFailures {
         }
         let mut reasons: Vec<(&'static str, u64)> = Vec::new();
         for record in &records {
-            let label = record.reason.label();
-            match reasons.iter_mut().find(|(reason, _)| *reason == label) {
-                Some((_, count)) => *count += 1,
-                None => reasons.push((label, 1)),
-            }
+            count_reason(&mut reasons, record.reason.label(), 1);
         }
         records.truncate(MAX_ITEM_RECORDS);
         Some(Self(Arc::new(Recorded {
@@ -61,6 +57,14 @@ impl ItemFailures {
     }
 }
 
+/// Add `count` to `reason`. There are only as many entries as reason labels.
+fn count_reason(reasons: &mut Vec<(&'static str, u64)>, reason: &'static str, count: u64) {
+    match reasons.iter_mut().find(|(known, _)| *known == reason) {
+        Some((_, total)) => *total += count,
+        None => reasons.push((reason, count)),
+    }
+}
+
 /// One product's failures at its final drain, from
 /// [`GeometryRouter::finish_product_failures`](crate::GeometryRouter::finish_product_failures).
 #[derive(Debug)]
@@ -77,7 +81,7 @@ pub struct ProductFailures {
 /// one count per reason and the ids of the products, never the records.
 #[derive(Debug, Clone, Default)]
 pub struct ItemFailureCounts {
-    reasons: FxHashMap<&'static str, u64>,
+    reasons: Vec<(&'static str, u64)>,
     products: FxHashSet<u32>,
 }
 
@@ -90,19 +94,21 @@ impl ItemFailureCounts {
         if product != UNATTRIBUTED_PRODUCT_ID {
             self.products.insert(product);
         }
-        for (reason, count) in items.iter().flat_map(|item| item.0.reasons.iter()) {
-            *self.reasons.entry(*reason).or_insert(0) += count;
+        for item in items {
+            for &(reason, count) in item.0.reasons.iter() {
+                count_reason(&mut self.reasons, reason, count);
+            }
         }
     }
 
     /// Every counted failure.
     pub fn total(&self) -> u64 {
-        self.reasons.values().sum()
+        self.reasons.iter().map(|(_, count)| count).sum()
     }
 
     /// The counted failures by reason label, in no particular order.
     pub fn reasons(&self) -> impl Iterator<Item = (&'static str, u64)> + '_ {
-        self.reasons.iter().map(|(reason, count)| (*reason, *count))
+        self.reasons.iter().copied()
     }
 
     /// Products with a failure here or in `csg_failures`, each counted once.

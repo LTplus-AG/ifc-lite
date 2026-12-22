@@ -56,6 +56,20 @@ fn an_item_keeps_64_records_and_counts_all() {
 }
 
 #[test]
+fn item_reports_drain_by_item_id_and_a_repeat_is_only_counted() {
+    let router = GeometryRouter::new();
+    let lost = |count| ItemFailures::new(vec![failure(BoolFailureReason::EmptyOperand); count]);
+    for (item, count) in [(9, 1), (3, 3), (7, 2), (3, 5), (12, 4)] {
+        router.report_item(item, lost(count));
+    }
+    router.report_item(5, None);
+    assert_eq!((router.csg_failure_total(), router.csg_scope.repeated.get()), (10, 5));
+    let items = router.finish_product_failures().unwrap().items;
+    assert_eq!(items.iter().map(ItemFailures::total).collect::<Vec<_>>(), [3, 2, 1, 4]);
+    assert_eq!(router.csg_failure_total(), 0);
+}
+
+#[test]
 fn item_counts_join_the_other_failures_of_a_product() {
     let mut logs: FxHashMap<u32, Vec<BoolFailure>> = FxHashMap::default();
     logs.insert(10, vec![failure(BoolFailureReason::EmptyOperand)]);

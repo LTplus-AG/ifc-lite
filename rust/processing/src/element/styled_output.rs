@@ -72,9 +72,14 @@ impl FailedItems {
     /// Move them into `rest` as records of the product.
     pub(crate) fn record_in(&mut self, rest: &mut ProducedElementMeshes) {
         let (id, items) = (self.product_id, std::mem::take(&mut self.items));
-        if !items.is_empty() {
-            let records = items.iter().flat_map(|item| item.records().iter().cloned());
-            rest.csg_failures.entry(id).or_default().extend(records.map(|record| record.with_product_id(id)));
+        if items.is_empty() {
+            return;
+        }
+        let records = rest.csg_failures.entry(id).or_default();
+        for item in &items {
+            for record in item.records() {
+                records.push(record.clone().with_product_id(id));
+            }
         }
     }
 }

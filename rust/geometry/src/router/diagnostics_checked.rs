@@ -5,15 +5,14 @@ use super::diagnostics::{ItemFailures, ProductFailures, UNATTRIBUTED_PRODUCT_ID}
 use crate::BoolFailure;
 use rustc_hash::FxHashMap;
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
 
 #[derive(Default)]
 pub(super) struct CsgScopeState {
-    /// The current product's failures of its boolean items, one report per item
-    /// id (ordered, so every platform drains them alike). A strategy retry
+    /// The current product's failures of its boolean items, one report per item,
+    /// in item id order (so every platform drains them alike). A strategy retry
     /// meets the same items again and adds nothing, so only a final drain
     /// takes these (#14192).
-    pub(super) item_reports: RefCell<BTreeMap<u32, ItemFailures>>,
+    pub(super) item_reports: RefCell<Vec<(u32, ItemFailures)>>,
     /// Records dropped because the product already holds the item's report.
     /// Only its change is read (`cut_cache::admission`).
     pub(super) repeated: Cell<u64>,
@@ -131,12 +130,17 @@ impl GeometryRouter {
         let stopped = self.stopped_csg_failures.borrow();
         let items = self.csg_scope.item_reports.borrow();
         let logged: usize = current.values().chain(stopped.values()).map(Vec::len).sum();
-        logged + items.values().map(ItemFailures::total).sum::<u64>() as usize
+        logged + items.iter().map(|(_, item)| item.total()).sum::<u64>() as usize
     }
 
     /// Add the item reports to `target`. The router does not know their product.
     fn add_item_reports(&self, target: &mut FxHashMap<u32, Vec<BoolFailure>>) {
-        copy_item_records(target, self.csg_scope.item_reports.take().into_values());
+        copy_item_records(target, &self.take_item_failures());
+    }
+
+    /// Take the item reports in item id order.
+    fn take_item_failures(&self) -> Vec<ItemFailures> {
+        self.csg_scope.item_reports.take().into_iter().map(|(_, item)| item).collect()
     }
 
     fn park_recorded_csg_failures(&self) {
@@ -230,7 +234,7 @@ impl GeometryRouter {
         &self,
     ) -> Result<FxHashMap<u32, Vec<BoolFailure>>, crate::resource::ProgramStop> {
         let ProductFailures { mut records, items } = self.finish_product_failures()?;
-        copy_item_records(&mut records, items);
+        copy_item_records(&mut records, &items);
         Ok(records)
     }
 
@@ -240,7 +244,7 @@ impl GeometryRouter {
     /// them with [`ItemFailureCounts::add`](crate::ItemFailureCounts::add).
     pub fn finish_product_failures(&self) -> Result<ProductFailures, crate::resource::ProgramStop> {
         let records = self.drain_attempt_checked()?;
-        let items = self.csg_scope.item_reports.take().into_values().collect();
+        let items = self.take_item_failures();
         self.csg_scope.csg_product_drained.set(true);
         Ok(ProductFailures { records, items })
     }
@@ -249,14 +253,13 @@ impl GeometryRouter {
 /// Copy the kept records of `items` ahead of the processor logs already in
 /// `target`: the boolean processor's log is swept before the CSG solid's, and
 /// its item reports keep that place.
-fn copy_item_records(
-    target: &mut FxHashMap<u32, Vec<BoolFailure>>,
-    items: impl IntoIterator<Item = ItemFailures>,
-) {
-    let mut ordered: Vec<BoolFailure> =
-        items.into_iter().flat_map(|item| item.records().to_vec()).collect();
-    if ordered.is_empty() {
+fn copy_item_records(target: &mut FxHashMap<u32, Vec<BoolFailure>>, items: &[ItemFailures]) {
+    if items.is_empty() {
         return;
+    }
+    let mut ordered = Vec::new();
+    for item in items {
+        ordered.extend_from_slice(item.records());
     }
     let logged = target.entry(UNATTRIBUTED_PRODUCT_ID).or_default();
     ordered.append(logged);
@@ -280,7 +283,7 @@ struct ProductReports<'a> {
     parent: Option<FxHashMap<u32, Vec<BoolFailure>>>,
     depth: u32,
     parent_drained: bool,
-    parent_items: Option<BTreeMap<u32, ItemFailures>>,
+    parent_items: Option<Vec<(u32, ItemFailures)>>,
 }
 impl Drop for ProductReports<'_> {
     fn drop(&mut self) {

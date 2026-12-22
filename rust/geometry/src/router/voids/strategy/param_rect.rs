@@ -8,6 +8,7 @@
 use super::super::geom::{
     rotate_mesh_from_frame, rotate_mesh_into_frame, rotate_point, signed_permutation_map, thin_axis,
 };
+use super::super::frame_snap::frame_snap_tolerance;
 use super::super::hygiene;
 use super::{Cut, VoidContext};
 use crate::math::aabb::Aabb3;
@@ -125,7 +126,10 @@ impl Execution {
         }
 
         let mut stats = crate::rect_fast::RectFastStats::default();
-        let cut_f = crate::rect_fast::subtract_rect_openings(&host_f, &boxes, &mut stats)?;
+        let world_magnitude = host.center.coords.amax() + host.half.iter().copied().fold(0.0, f64::max);
+        let cut_f = crate::rect_fast::subtract_rect_openings_from_world(
+            &host_f, &boxes, frame_snap_tolerance(world_magnitude), &mut stats,
+        )?;
         let merged = crate::csg::ClippingProcessor::consolidate_coplanar(cut_f);
         // Emit as a local-frame mesh (small positions + origin), then run the SAME
         // hygiene the production output applies — in the small frame, where it is

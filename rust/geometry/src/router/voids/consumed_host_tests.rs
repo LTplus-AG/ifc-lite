@@ -222,3 +222,59 @@ fn thin_residual_between_param_openings_is_rejected_and_stays_closed() {
         assert!(crate::exact_topology::strict_closed_mesh(&out), "gap {gap}: open cut ({tris} tris)");
     }
 }
+
+/// A window, and an opening beside the wall whose face the world's `f32` left 10 um
+/// inside it, in the frame of a wall that stands 60 m from the origin.
+#[test]
+fn an_opening_beside_a_turned_wall_keeps_it_on_the_fast_path() {
+    let ctx = context(
+        vec![rect([-0.5, -0.3, 1.0], [0.5, 0.3, 2.0]), rect([1.0, 0.1 - 1e-5, 1.0], [1.5, 0.3, 2.0])],
+        None,
+    );
+    let at = |m: f32| ((-2.0, -0.1, 0.0), (m, 0.1, 3.0));
+    for (world, fired) in [(at(60.0), 1), (at(2.0), 0)] {
+        let router = GeometryRouter::new();
+        router.cut_in_frame(wall(), &ctx, ID, world, false);
+        let stats = router.take_rect_fast_stats();
+        assert_eq!((stats.fired, stats.openings_cut), (fired, fired));
+    }
+}
+
+/// The kernel gets a wall with a missing triangle as it is. It keeps the hole and
+/// cuts the window. Only where the window goes through the damaged face, the cut
+/// has more open edges than the three of the hole.
+#[test]
+fn a_wall_with_a_missing_triangle_keeps_its_hole() {
+    use crate::mesh_check::{Degenerate, EdgeLedger, VertexKey};
+    let open = |m: &Mesh| {
+        EdgeLedger::build(m, VertexKey::GridDiv(1e-4), Degenerate::SkipTriangle).unbalanced().count()
+    };
+    for lost in 0..12 {
+        let mut host = wall();
+        let y = |k: usize| host.positions[host.indices[lost * 3 + k] as usize * 3 + 1];
+        let pierced = y(0) == y(1) && y(1) == y(2);
+        // Another triangle in three parts keeps the count of a whole box.
+        let split = (lost + 4) % 12 * 3;
+        let [a, b, c] = std::array::from_fn(|k| host.indices[split + k]);
+        let middle = (host.positions.len() / 3) as u32;
+        for k in 0..3 {
+            let sum: f32 = [a, b, c].iter().map(|&i| host.positions[i as usize * 3 + k]).sum();
+            host.positions.push(sum / 3.0);
+            host.normals.push(host.normals[a as usize * 3 + k]);
+        }
+        host.indices[split + 2] = middle;
+        host.indices.extend([b, c, middle, c, a, middle]);
+        host.indices.drain(lost * 3..lost * 3 + 3);
+        assert_eq!(open(&host), 3, "triangle {lost}: only the hole is open");
+        let router = GeometryRouter::new();
+        let cut = router.apply_void_context(host, &context(vec![rect([-0.5, -0.3, 1.0], [0.5, 0.3, 2.0])], None), ID);
+        assert_eq!(router.take_rect_fast_stats().fired, 0, "triangle {lost}: not a whole box");
+        let reveal = cut.positions.chunks_exact(3).filter(|p| p[0].abs() < 0.51 && p[2] > 0.99 && p[2] < 2.01).count();
+        assert!(reveal > 0, "triangle {lost}: no window");
+        if pierced {
+            assert!(open(&cut) >= 3, "triangle {lost}: the hole was closed");
+        } else {
+            assert_eq!(open(&cut), 3, "triangle {lost}: more than the hole is open");
+        }
+    }
+}

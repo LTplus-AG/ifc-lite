@@ -5,6 +5,7 @@
 //! RectFast (stage B, after the facet weld): the analytic cellular cut of an
 //! axis-aligned box host whose openings are all axis-aligned rectangles.
 
+use super::super::frame_snap::frame_snap_tolerance;
 use super::super::{CutterKind, VoidContext};
 use crate::program::openings::execute::Execution;
 use crate::{Mesh, Point3};
@@ -28,7 +29,7 @@ pub(in crate::router::voids) fn try_cut(
     if !crate::rect_fast::enabled() {
         return None;
     }
-    let fast = execution.try_rect_fast(host, ctx)?;
+    let fast = execution.try_rect_fast(host, ctx, host_bounds)?;
     // Same per-host cut-effect snapshot the exact path records, so
     // fast-path hosts aren't missing from the diagnostics.
     execution.record_host_cut_effect(
@@ -47,7 +48,12 @@ impl Execution {
     /// through-cut and the host is a clean axis-aligned box; otherwise `None`
     /// (→ the exact kernel handles it). A mixed opening set defers the whole
     /// host rather than composing analytic + exact cuts.
-    fn try_rect_fast(&self, host: &Mesh, ctx: &VoidContext) -> Option<Mesh> {
+    fn try_rect_fast(
+        &self,
+        host: &Mesh,
+        ctx: &VoidContext,
+        (world_min, world_max): ((f32, f32, f32), (f32, f32, f32)),
+    ) -> Option<Mesh> {
         let (wmn, wmx) = host.bounds();
         let wall_min = Point3::new(wmn.x as f64, wmn.y as f64, wmn.z as f64);
         let wall_max = Point3::new(wmx.x as f64, wmx.y as f64, wmx.z as f64);
@@ -68,7 +74,13 @@ impl Execution {
             }
         }
         let mut stats = crate::rect_fast::RectFastStats::default();
-        let out = crate::rect_fast::subtract_rect_openings(host, &boxes, &mut stats);
+        let world_magnitude = [world_min, world_max]
+            .iter()
+            .flat_map(|p| [p.0, p.1, p.2])
+            .fold(0.0, |m, v| f64::from(v.abs()).max(m));
+        let out = crate::rect_fast::subtract_rect_openings_from_world(
+            host, &boxes, frame_snap_tolerance(world_magnitude), &mut stats,
+        );
         self.record_rect_fast(&stats);
         // The cellular cut conformingly splits EVERY face by ALL grid lines (so
         // adjacent cells share edges → watertight), which over-fragments faces an

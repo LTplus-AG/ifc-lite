@@ -168,8 +168,9 @@ fn aligned_box(mesh: &Mesh) -> Option<AlignedBox> {
     // corresponding min or max face plane — i.e. the mesh is exactly the AABB
     // shell, nothing protruding or interior.
     const PLANE_TOL: f64 = 1e-4;
+    let mut outward = mesh.indices.clone();
     let mut seen_face = [false; 6]; // -x,+x,-y,+y,-z,+z
-    for tri in mesh.indices.chunks_exact(3) {
+    for tri in outward.chunks_exact_mut(3) {
         let (a, b, c) = (p(tri[0]), p(tri[1]), p(tri[2]));
         let e1 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
         let e2 = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
@@ -206,20 +207,26 @@ fn aligned_box(mesh: &Mesh) -> Option<AlignedBox> {
         } else {
             return None; // an interior / protruding triangle ⇒ not a clean box
         }
+        // A face wound the wrong way is still that face: the cut makes its own winding.
+        if (n[axis] > 0.0) == on_min {
+            tri.swap(1, 2);
+        }
     }
-    (seen_face.iter().all(|&s| s) && covers_box_once(mesh, min, max, PLANE_TOL))
+    (seen_face.iter().all(|&s| s) && covers_box_once(mesh, outward, min, max, PLANE_TOL))
         .then_some(AlignedBox { min, max })
 }
 
-/// Whether `mesh`, whose triangles all lie on the faces of the box `min..max`,
-/// covers that surface once. Corners first move onto the planes they are within
-/// `tol` of. A closed surface there winds `n` times around the inside and has `n`
-/// times the volume of the box, so closed edges and `n = ±1` rule out a missing
-/// triangle, also when another one is listed twice in its place. Two faces may
-/// split the edge they share at different points: the cut does not reuse them.
-fn covers_box_once(mesh: &Mesh, min: [f64; 3], max: [f64; 3], tol: f64) -> bool {
+/// Whether `mesh`, whose triangles all lie on the faces of the box `min..max` and
+/// are wound outwards in `outward`, covers that surface once. Corners first move
+/// onto the planes they are within `tol` of. A closed surface there winds `n` times
+/// around the inside and has `n` times the volume of the box, so closed edges and
+/// `n = 1` rule out a missing triangle, also when another one is listed twice in
+/// its place. Two faces may split the edge they share at different points: the cut
+/// does not reuse them. A gap that vanishes on the 0.1 mm grid of the closure check
+/// is a seam and not a missing face: the cut is made as if it were shut.
+fn covers_box_once(mesh: &Mesh, outward: Vec<u32>, min: [f64; 3], max: [f64; 3], tol: f64) -> bool {
     let mut squared = Mesh::new();
-    squared.indices = mesh.indices.clone();
+    squared.indices = outward;
     squared.positions = mesh.positions.clone();
     for p in squared.positions.chunks_exact_mut(3) {
         for (k, c) in p.iter_mut().enumerate() {
@@ -231,7 +238,7 @@ fn covers_box_once(mesh: &Mesh, min: [f64; 3], max: [f64; 3], tol: f64) -> bool 
         }
     }
     let volume: f64 = (0..3).map(|k| max[k] - min[k]).product();
-    closed_enough_to_emit(&squared) && ((signed_volume(&squared) / volume).abs() - 1.0).abs() < 0.5
+    closed_enough_to_emit(&squared) && (signed_volume(&squared) / volume - 1.0).abs() < 0.5
 }
 
 /// Result of the cut: a watertight `Mesh`, or `None` to defer to the exact
@@ -245,6 +252,17 @@ fn covers_box_once(mesh: &Mesh, min: [f64; 3], max: [f64; 3], tol: f64) -> bool 
 pub fn subtract_rect_openings(
     host: &Mesh,
     openings: &[([f64; 3], [f64; 3])],
+    stats: &mut RectFastStats,
+) -> Option<Mesh> {
+    subtract_rect_openings_from_world(host, openings, 0.0, stats)
+}
+
+/// [`subtract_rect_openings`] on operands that were turned into the host's frame.
+/// `world_rounding` is how far the `f32` they had in the world moves a face.
+pub(crate) fn subtract_rect_openings_from_world(
+    host: &Mesh,
+    openings: &[([f64; 3], [f64; 3])],
+    world_rounding: f64,
     stats: &mut RectFastStats,
 ) -> Option<Mesh> {
     if openings.is_empty() {
@@ -282,13 +300,13 @@ pub fn subtract_rect_openings(
         .fold(0.0f64, f64::max);
     let near_eps = (mag * (1.0 / 2_097_152.0)).max(SNAP_GRID);
     // At most two f32 steps at that magnitude: rounding alone moves a face this far.
-    let rounding = mag * f64::from(f32::EPSILON);
+    let rounding = world_rounding.max(mag * f64::from(f32::EPSILON));
 
     // Clamp every opening to the host shell (a cutter extended through the wall
     // pokes past) and keep only those that overlap on all 3 axes. An opening
-    // that misses the host is a no-op (the SILENT NO-OP case) — drop it. One that
-    // reaches in by no more than `near_eps` is too thin for this grid, but not
-    // nothing: defer. Within `rounding` it is one whose face was put on the host's.
+    // that misses the host is a no-op (the SILENT NO-OP case) — drop it, also when
+    // it enters by no more than `rounding`: its face was put on the host's. Any
+    // other one within `near_eps` is too thin for this grid, but not nothing: defer.
     let smin = [snap(bx.min[0]), snap(bx.min[1]), snap(bx.min[2])];
     let smax = [snap(bx.max[0]), snap(bx.max[1]), snap(bx.max[2])];
     let mut clamped: Vec<[[f64; 3]; 2]> = Vec::with_capacity(openings.len());
@@ -301,7 +319,7 @@ pub fn subtract_rect_openings(
         let mut cmn = [0.0; 3];
         let mut cmx = [0.0; 3];
         let mut overlaps = true;
-        let mut touches = false;
+        let mut misses = false;
         let mut covers_full = true;
         for k in 0..3 {
             cmn[k] = snap(omn[k].max(bx.min[k]));
@@ -309,7 +327,9 @@ pub fn subtract_rect_openings(
             if cmx[k] - cmn[k] <= near_eps {
                 overlaps = false;
             }
-            touches |= omx[k].min(bx.max[k]) - omn[k].max(bx.min[k]) <= rounding;
+            misses |= omx[k] <= omn[k]
+                || omx[k] - bx.min[k] <= rounding
+                || bx.max[k] - omn[k] <= rounding;
             // Does the clamped opening reach the host edge-to-edge on this axis?
             if cmn[k] > smin[k] + near_eps || cmx[k] < smax[k] - near_eps {
                 covers_full = false;
@@ -328,7 +348,7 @@ pub fn subtract_rect_openings(
         }
         if overlaps {
             clamped.push([cmn, cmx]);
-        } else if !touches && (0..3).all(|k| cmx[k] > cmn[k]) {
+        } else if !misses {
             stats.defer_near_edge += 1;
             return None;
         }

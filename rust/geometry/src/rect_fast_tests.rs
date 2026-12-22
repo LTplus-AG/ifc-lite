@@ -332,18 +332,22 @@ fn redundant_whole_wall_opening_defers() {
     );
 }
 
-/// A slot that reaches into the wall by no more than the grid can hold used to be
-/// dropped like one that misses it, and the window beside it was still cut.
+/// A slot in the wall that is no wider than the grid can hold used to be dropped
+/// like an opening beside it, and the window was still cut. At 1 um both of its
+/// edges snap to one grid line.
 #[test]
 fn an_opening_thinner_than_the_grid_defers() {
     for at in [0.0f64, 300.0, 900.0] {
         let base = [at; 3];
         let near_eps = ((at + 4.0) / 2_097_152.0).max(SNAP_GRID);
         let window = opening(base, 1.5, 2.5, 0.5, 2.0);
-        let slot = opening(base, 3.0, 3.0 + near_eps * 0.9, 0.5, 2.0);
-        let mut st = RectFastStats::default();
-        assert!(subtract_rect_openings(&wall(base), &[window, slot], &mut st).is_none(), "at {at}");
-        assert_eq!((st.fired, st.defer_near_edge), (0, 1), "at {at}");
+        for width in [1e-6, near_eps * 0.9] {
+            let slot = opening(base, 3.0, 3.0 + width, 0.5, 2.0);
+            let mut st = RectFastStats::default();
+            let cut = subtract_rect_openings(&wall(base), &[window, slot], &mut st);
+            assert!(cut.is_none(), "{width} at {at}");
+            assert_eq!((st.fired, st.defer_near_edge), (0, 1), "{width} at {at}");
+        }
     }
 }
 
@@ -377,6 +381,74 @@ fn an_opening_on_the_host_face_up_to_rounding_is_still_a_no_op() {
         let alone = subtract_rect_openings(&host, &[window], &mut st).expect("fires");
         assert_eq!(cut.positions, alone.positions, "at {at}");
     }
+}
+
+/// Turned into the wall's frame, the coordinates are small but the noise is that of
+/// the world: 10 um at 60 m. Only an opening that enters from a face can be noise.
+#[test]
+fn an_opening_on_the_host_face_up_to_world_rounding_is_a_no_op() {
+    let base = [0.0; 3];
+    let (window, mut beside) = (opening(base, 1.5, 2.5, 0.5, 2.0), opening(base, 0.2, 1.0, 0.5, 2.0));
+    beside.0[1] = f64::from(0.2f32) - 1e-5;
+    let slot = opening(base, 3.0, 3.0 + 1e-5, 0.5, 2.0);
+    let fires = |other, rounding| {
+        let mut st = RectFastStats::default();
+        subtract_rect_openings_from_world(&wall(base), &[window, other], rounding, &mut st);
+        assert_eq!(st.openings_cut, st.fired);
+        st.fired == 1
+    };
+    assert!(fires(beside, 3e-5));
+    assert!(!fires(beside, 0.0));
+    assert!(!fires(slot, 3e-5));
+}
+
+/// A face wound the wrong way round, whole or one triangle of it, is still there.
+#[test]
+fn a_box_with_a_reversed_face_is_a_box() {
+    let base = [0.0; 3];
+    let window = opening(base, 1.5, 2.5, 0.5, 2.0);
+    let cut = |host: &Mesh| {
+        subtract_rect_openings(host, &[window], &mut RectFastStats::default()).expect("fires").positions
+    };
+    let whole = cut(&wall(base));
+    for t in 0..12 {
+        let mut one = wall(base);
+        one.indices.swap(t * 3 + 1, t * 3 + 2);
+        assert_eq!(cut(&one), whole, "triangle {t}");
+        one.indices.swap((t ^ 1) * 3 + 1, (t ^ 1) * 3 + 2);
+        assert_eq!(cut(&one), whole, "the face of triangle {t}");
+    }
+}
+
+/// The front face in two parts, 31 um apart: a seam that vanishes on the 0.1 mm grid
+/// of the closure check, not a missing face.
+#[test]
+fn a_seam_in_a_face_is_not_a_missing_face() {
+    let base = [0.0; 3];
+    let window = opening(base, 1.5, 2.5, 0.5, 2.0);
+    let fires = |gap: f64| {
+        let mut st = RectFastStats::default();
+        let cut = subtract_rect_openings(&wall_in_two_parts(gap), &[window], &mut st);
+        cut.inspect(|cut| assert_eq!(open_edges(cut), 0)).is_some()
+    };
+    assert!(fires(31e-6));
+    assert!(!fires(1e-3));
+}
+
+/// [`wall`] with a front face that leaves out `x = 2.0 .. 2.0 + gap`.
+fn wall_in_two_parts(gap: f64) -> Mesh {
+    let mut host = wall([0.0; 3]);
+    // The front is the third face, corners 8..12 and triangles 4 and 5.
+    host.indices.drain(12..18);
+    for (x0, x1) in [(0.0, 2.0), (2.0 + gap, 4.0)] {
+        let b = (host.positions.len() / 3) as u32;
+        for (x, z) in [(x0, 0.0), (x1, 0.0), (x1, 3.0), (x0, 3.0)] {
+            host.positions.extend([x as f32, 0.0, z]);
+            host.normals.extend([0.0, -1.0, 0.0]);
+        }
+        host.indices.extend([b, b + 1, b + 2, b, b + 2, b + 3]);
+    }
+    host
 }
 
 /// The front face has one more corner, half way along its top edge. The top face does

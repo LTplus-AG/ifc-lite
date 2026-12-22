@@ -128,7 +128,7 @@ export const propertiesDe = {
   "properties.epsgLookup.triggerButton": "EPSG",
   "properties.epsgLookup.title": "EPSG-Suche",
   "properties.epsgLookup.description": "Nach Code, Name, Land oder Bezugssystem suchen",
-  "properties.epsgLookup.searchPlaceholder": "z. B. 2056, UTM, Schweiz, Tokio…",
+  "properties.epsgLookup.searchPlaceholder": "z. B. 2056, UTM, Switzerland, Tokyo…",
   "properties.epsgLookup.searchInputLabel": "Koordinatenreferenzsysteme suchen",
   "properties.epsgLookup.noResults": "Keine Koordinatenreferenzsysteme gefunden. Versuche einen Ländernamen auf Englisch oder einen EPSG-Code.",
   "properties.epsgLookup.searchUnavailable": "Suche nicht verfügbar",

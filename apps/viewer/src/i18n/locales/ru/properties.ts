@@ -128,7 +128,7 @@ export const propertiesRu = {
   "properties.epsgLookup.triggerButton": "EPSG",
   "properties.epsgLookup.title": "Поиск EPSG",
   "properties.epsgLookup.description": "Поиск по коду, названию, стране или геодезическому датуму",
-  "properties.epsgLookup.searchPlaceholder": "напр. 2056, UTM, Швейцария, Токио...",
+  "properties.epsgLookup.searchPlaceholder": "напр. 2056, UTM, Switzerland, Tokyo...",
   "properties.epsgLookup.searchInputLabel": "Поиск систем координат",
   "properties.epsgLookup.noResults": "Системы координат не найдены. Попробуйте название страны на английском или код EPSG.",
   "properties.epsgLookup.searchUnavailable": "Поиск недоступен",

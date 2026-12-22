@@ -11,8 +11,13 @@ import type { SyncAccessHandleLike } from './sorted-run-table.js';
 import type { SerializedRingState } from './tile-cache-ring.js';
 
 export const UNBOUNDED_OPFS_ROOT_DIR = 'ifc-lite-unbounded-v1';
-/** Bumped to 2 alongside `TMT2` (`suppressHlod`) and `UTL2` (prototype hash) write-format changes (#13206). */
-export const UNBOUNDED_MANIFEST_VERSION = 2;
+/**
+ * 2: `TMT2` (`suppressHlod`) and `UTL2` (prototype hash) write-format changes (#13206).
+ * 3: the manifest names its `geometryRevision` (#14048). A version-2 viewer (a rollback, a tab still open) does not
+ * compare that field: it would add its own tiles to the entry and write the revision it read back unchanged.
+ * Later geometry revisions need no raise here, because this build compares the field.
+ */
+export const UNBOUNDED_MANIFEST_VERSION = 3;
 
 export interface OpfsDirLike {
   openSync(name: string): Promise<SyncAccessHandleLike>;

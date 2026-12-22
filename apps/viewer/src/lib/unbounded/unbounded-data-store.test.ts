@@ -43,7 +43,7 @@ import {
   decodeQuantityRecord,
   parseStepTypedValue,
 } from './unbounded-hydration-extract.js';
-import { wrapBrowserDir } from './opfs-storage-host.js';
+import { UNBOUNDED_MANIFEST_VERSION, wrapBrowserDir } from './opfs-storage-host.js';
 import {
   OpfsStorageController,
   type OpfsDirLike,
@@ -768,7 +768,7 @@ describe('OpfsStorageController cold/warm lifecycle (#13165, #13194)', () => {
     // Warm hit with matching size & lastModified.
     const warm = await ctrl.checkWarm({ key, fileSize, lastModified });
     assert.equal(warm.hit, true);
-    assert.equal(warm.manifest?.version, 2, 'manifest version must be bumped to 2 for TMT2/UTL2 (#13206)');
+    assert.equal(warm.manifest?.version, UNBOUNDED_MANIFEST_VERSION);
     assert.ok(warm.spatialTreeBuf, 'SPT2 spatial_tree.bin must round-trip on warm reopen');
     const restoredTree = deserializeSpatialTree(warm.spatialTreeBuf);
     assert.equal(restoredTree?.nodes.length, 2);
@@ -811,18 +811,6 @@ describe('OpfsStorageController cold/warm lifecycle (#13165, #13194)', () => {
       'legacy v1 manifest must be treated as a cache miss after v2 TMT2/UTL2 bump (#13206)',
     );
 
-    // #14048: tiles meshed under another geometry revision, or before the manifest named one, are not replayed.
-    const { geometryRevision, ...unmarkedManifest } = JSON.parse(new TextDecoder().decode(savedManifestBytes));
-    for (const stale of [{ ...unmarkedManifest, geometryRevision: GEOMETRY_OUTPUT_REVISION - 1 }, unmarkedManifest]) {
-      host.dirs.get(key)!.set('manifest.json', enc.encode(JSON.stringify(stale)));
-      assert.equal(
-        (await ctrl.checkWarm({ key, fileSize, lastModified })).hit,
-        false,
-        `tiles of geometry revision ${stale.geometryRevision} must be a cache miss (#14048)`,
-      );
-    }
-    assert.equal(geometryRevision, GEOMETRY_OUTPUT_REVISION);
-
     // The stale entry is still there, so this also covers replacing it (#14048).
     // Cold re-scan without optional hlod/protos/spatialTree must clear stale files & truncate reused ring segments (#13194).
     host.dirs.get(key)!.set('protos.bin', new Uint8Array([99, 98, 97]));
@@ -847,6 +835,34 @@ describe('OpfsStorageController cold/warm lifecycle (#13165, #13194)', () => {
     // Invalidating an absent key (NotFoundError) succeeds silently.
     await ctrl.invalidate('never-existed');
   });
+
+  // #14048: one test per manifest, so a red run names every one that is served. `undefined` drops the field.
+  const current = GEOMETRY_OUTPUT_REVISION;
+  for (const [name, change, hit] of [
+    ['as written', {}, true],
+    ['of version 2 with the current geometry revision', { version: 2, geometryRevision: current }, false],
+    ['of the previous geometry revision', { geometryRevision: current - 1 }, false],
+    ['of a later geometry revision', { geometryRevision: current + 1 }, false],
+    ['with the geometry revision as a string', { geometryRevision: String(current) }, false],
+    ['without a geometry revision', { geometryRevision: undefined }, false],
+  ] as const) {
+    it(`${hit ? 'serves' : 'does not serve'} the tiles of a manifest ${name} (#14048)`, async () => {
+      const host = new MemoryOpfsHost();
+      const ctrl = new OpfsStorageController(host);
+      const key = 'geometry-revision';
+      await ctrl.beginCold({ key });
+      await ctrl.finalizeCold({
+        manifestBase: makeManifestBase(1024, 1),
+        blocksBuf: new Uint8Array([1]).buffer,
+        tilesMetaBuf: new Uint8Array([2]).buffer,
+      });
+      ctrl.close();
+      const files = host.dirs.get(key)!;
+      const written = JSON.parse(new TextDecoder().decode(files.get('manifest.json')!));
+      files.set('manifest.json', enc.encode(JSON.stringify({ ...written, ...change })));
+      assert.equal((await ctrl.checkWarm({ key, fileSize: 1024, lastModified: 1 })).hit, hit);
+    });
+  }
 
   it('validates batches atomically, rejects retry after failed finalize, propagates invalidation/short-write errors, and serializes worker RPC (#13194)', async () => {
     const host = new MemoryOpfsHost();

@@ -7,21 +7,18 @@ import { EntityExtractor } from './entity-extractor.js';
 import type { MetadataReadView } from './effective-metadata-record.js';
 import { extractPsetsFromIds, type TypePropertyInfo } from './on-demand-extractors.js';
 import { propertyDefinitionRefsOfValue } from './property-definition-refs.js';
-import { propertyRecord, propertyReference, type PropertyReadView } from './current-property-record.js';
+import { inversePropertyRelationships, propertyRecord, propertyReference, type PropertyReadView } from './current-property-record.js';
 import { appendSetsFromSecondSource, setIdentityKey } from './property-set-merge.js';
 import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
 import { getInheritanceChain } from './ifc-schema.js';
 import { PREDEFINED_PROPERTY_SET_CLASSES, isReadingPredefinedSetNames, readPredefinedPropertySetNames } from './predefined-property-set.js';
+import { resolveCurrentTypeIdForProperties } from './current-type-relationships.js';
 
 const MAX_PROPERTY_REFERENCES = 262_144;
 type Sets = TypePropertyInfo['properties'];
 
 function relations(store: IfcDataStore, view: PropertyReadView, subject: number, type: string, edge: RelationshipType): number[] {
-  const candidates = new Set<number>();
-  for (const row of store.relationships?.inverse.getEdges(subject, edge) ?? []) {
-    candidates.add(row.relationshipId);
-    for (const shadowed of row.shadowedRelationshipIds ?? []) candidates.add(shadowed);
-  }
+  const candidates = new Set(inversePropertyRelationships(store, subject, edge));
   const created = view.getNewEntitiesReferencing?.(subject) ?? view.getNewEntities();
   const retypes = view.getTypeMutations?.();
   for (const row of created) if ((retypes?.get(row.expressId)?.newType ?? row.type).toUpperCase() === type) candidates.add(row.expressId);
@@ -107,8 +104,9 @@ function baseSets(sets: Sets): PropertySet[] {
 /** Current assignment, raw HasPropertySets, and ordinary property edits share one read. */
 export function readTypeProperties(store: IfcDataStore, id: number, view: PropertyReadView): TypePropertyInfo | null {
   if (view.isDeleted(id)) return null;
-  const relation = relations(store, view, id, 'IFCRELDEFINESBYTYPE', RelationshipType.DefinesByType)[0];
-  const typeId = relation === undefined ? null : propertyReference(propertyRecord(store, relation, view)?.attributes[5]);
+  // Share current-type-relationships effective ordering/index with live type quantities
+  // and host type-cache keys, including exceptional and refused-read cases.
+  const typeId = resolveCurrentTypeIdForProperties(store, id, view);
   if (typeId === null) return null;
   const type = propertyRecord(store, typeId, view);
   if (!type || !getInheritanceChain(type.type).includes('IfcTypeObject')) return null;

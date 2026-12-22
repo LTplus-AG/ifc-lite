@@ -112,28 +112,15 @@ fn is_container_type(type_upper: &str) -> bool {
 
 /// Plan which spatial containers the merge leaves holding nothing, or `None`
 /// when the caller did not ask for it ([`MergedOptions::drop_empty_containers`]).
-pub(super) fn plan_drops(
-    models: &[MergedModel],
-    opts: &MergedOptions,
-    spatial_lookup: &SpatialLookup,
-    modes: &[ModelUnitMode],
-    origins: &[Origin],
+pub(super) fn plan_drops_for_schema(
+    models: &[MergedModel], opts: &MergedOptions, schema: &str,
+    spatial_lookup: &SpatialLookup, modes: &[ModelUnitMode], origins: &[Origin],
 ) -> Option<DropPlan> {
-    if !opts.drop_empty_containers {
-        return None;
-    }
-    // The same primary unit and output schema `export_merged_models` resolves.
+    if !opts.drop_empty_containers { return None; }
     let primary_scale = super::units::primary_scale(models);
-    let schema = super::header::output_schema(models, opts);
     Some(plan_container_drops(models, &DropCtx {
-        spatial_lookup,
-        merge_sites: opts.merge_sites,
-        merge_buildings: opts.merge_buildings,
-        merge_storeys: opts.merge_storeys,
-        modes,
-        origins,
-        primary_scale,
-        schema: &schema,
+        spatial_lookup, merge_sites: opts.merge_sites, merge_buildings: opts.merge_buildings,
+        merge_storeys: opts.merge_storeys, modes, origins, primary_scale, schema,
     }))
 }
 
@@ -388,6 +375,13 @@ fn ref_list(arg: &str) -> Vec<u32> {
         Some(items) => items.filter_map(ifc_lite_core::parser::parse_ref).collect(),
         None => Vec::new(),
     }
+}
+
+#[cfg(test)]
+pub(super) fn plan_drops(
+    models: &[MergedModel], opts: &MergedOptions, spatial_lookup: &SpatialLookup, modes: &[ModelUnitMode], origins: &[Origin],
+) -> Option<DropPlan> {
+    plan_drops_for_schema(models, opts, &super::header::output_schema(models, opts), spatial_lookup, modes, origins)
 }
 
 #[cfg(test)]

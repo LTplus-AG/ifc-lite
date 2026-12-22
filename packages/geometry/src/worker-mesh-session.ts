@@ -7,6 +7,7 @@ import type { InCallHeartbeat } from './in-call-heartbeat.js';
 import type { GeometryWorkerProgressMessage, GeometryWorkerSliceDoneMessage } from './geometry-worker-protocol.js';
 import { packFlatBatch } from './flat-batch-pack.js'; // one vertex buffer per stream per batch
 import { postWorkerMessage } from './worker-post.js';
+import { freeWasmInstanceQuietly } from './wasm-instance-free.js';
 import { stageMeshCollection } from './wasm-mesh-reader.js';
 import { encodeSessionCompact, tagCompactMesh, takeSessionCompact } from './worker-compact.js';
 import { collectSessionGpuParametric, hasSessionGpuParametric, takeSessionGpuParametric } from './worker-gpu-parametric.js';
@@ -165,6 +166,7 @@ export function collectMeshes(
 ): void {
   if (wasmSpan !== undefined) traceGeometryWorkerMessage.end(wasmSpan); // absent: nested in consumePartitioned, which owns the collect span
   const collectSpan = wasmSpan === undefined ? -1 : traceGeometryWorkerMessage.begin('worker.batch.collect');
+  let collected = false;
   try {
     try {
       const geometryFingerprints = extractGeometryFingerprints(collection);
@@ -185,8 +187,11 @@ export function collectMeshes(
         session.diagnostics,
         collection.diagnostics as GeometryDiagnostics | undefined,
       );
+      collected = true;
     } finally {
-      collection.free();
+      // A throwing copy-to-JS getter can leave the collection borrowed (#14132).
+      if (collected) collection.free();
+      else freeWasmInstanceQuietly(collection);
     }
   } finally { traceGeometryWorkerMessage.end(collectSpan); }
 }
@@ -201,6 +206,7 @@ export type PartitionedBatchResult = {
 export function consumePartitioned(session: ProcessingSession, partitioned: PartitionedBatchResult, wasmSpan: number): void {
   traceGeometryWorkerMessage.end(wasmSpan);
   const collectSpan = traceGeometryWorkerMessage.begin('worker.batch.collect');
+  let collected = false;
   try {
     try {
       const collection = partitioned.takeMeshes();
@@ -216,8 +222,11 @@ export function consumePartitioned(session: ProcessingSession, partitioned: Part
       }
       session.pendingInstancedOccurrences += partitioned.instancedOccurrences ?? 0;
       collectSessionGpuParametric(session, partitioned);
+      collected = true;
     } finally {
-      partitioned.free?.();
+      // Preserve the inner failure even if the enclosing handle also fails to free.
+      if (collected) partitioned.free?.();
+      else freeWasmInstanceQuietly({ free: () => partitioned.free?.() });
     }
   } finally { traceGeometryWorkerMessage.end(collectSpan); }
 }

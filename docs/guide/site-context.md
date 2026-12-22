@@ -264,7 +264,8 @@ not certify neighborhood coverage.
 
 `prepareBasemapContext()` refuses before network access: the current publisher
 terms permit runtime service use but prohibit the persistent storage used by the
-viewer file path.
+viewer file path. See [worldwide context architecture](../architecture/worldwide-context.md)
+for exact supported sources, coverage boundaries, and unresolved control points.
 
 ## What is in the file
 
@@ -455,22 +456,40 @@ companion flag noted below):
   directory using either the pinned catalog or an explicit `--elevation-service`
   relay, refusing credentials, redirects and pre-existing output directories.
 
-## Browser relief through a scoped service
+## Browser-direct worldwide relief and optional scoped service
 
-On the existing Rust server, `IFC_LITE_ELEVATION_RELAY=1` enables
+Without any operator service configured (`VITE_ELEVATION_SERVICE_URL` unset), the
+Worldwide panel loads terrain directly in the browser from public Mapterhorn
+Terrarium tiles (`https://tiles.mapterhorn.com`, Copernicus 30 m worldwide and
+open national models where published) under finite request/byte/sample caps, and
+falls back automatically to Copernicus GLO-30 COG range reads via Microsoft
+Planetary Computer (`https://planetarycomputer.microsoft.com` anonymous SAS token
+and `https://elevationeuwest.blob.core.windows.net`) if primary terrain tiles are
+unavailable. Setting `VITE_ELEVATION_SERVICE_URL=planetary-computer` selects
+Planetary Computer directly. Browser-direct requests still depend on upstream
+public networks and `privacy.third-party`, carry approximate EGM2008/source-datum
+warnings, and make no guarantee of universal coverage, unlimited traffic, or zero
+upstream cost.
+
+Esri World Imagery draping outside Switzerland is **off by default** until Esri's
+terms are confirmed; a deployment opts in only by setting
+`VITE_ESRI_WORLD_IMAGERY=confirmed`, which displays Esri's required attribution
+while imagery is draped. Swiss swisstopo imagery is unaffected.
+
+When an operator configures `VITE_ELEVATION_SERVICE_URL` to a scoped relay route
+(for example `/api/context/elevation` or a trusted HTTPS prefix; HTTP allowed for
+localhost development), the browser uses that service instead of direct public
+tiles. On the existing Rust server, `IFC_LITE_ELEVATION_RELAY=1` enables
 `GET /api/context/elevation/{source_id}?start=N&end=M`. It accepts only the shared
 admitted-source catalog, caps each range at 2 MiB and concurrent transfers at four,
 and enforces a 15-second whole-transfer deadline. Exact ETag, source length, range
 and body length are required; arbitrary URLs, forwarded client headers, redirects
 and full-file fallback are refused. The route uses the server's existing bearer
 policy and configured CORS origins, with readable range validators. It is off by
-default and has no public unauthenticated exception.
-
-The viewer uses a same-origin endpoint by default; an operator may explicitly set
-`VITE_ELEVATION_SERVICE_URL` to a trusted HTTPS route prefix (HTTP is allowed for
-localhost development). Bearer-protected deployments require a credential
-integration; the current worker does not embed or forward a bearer secret and
-reports protected/unavailable service rather than bypassing authentication.
+default and has no public unauthenticated exception. Bearer-protected deployments
+require a credential integration; the current worker does not embed or forward a
+bearer secret and reports protected/unavailable service rather than bypassing
+authentication.
 Source URLs, original EGM2008 heights, DSM classification, uncertainty and licence
 notices remain attached. An operator-prepared global catalog supplies individually
 pinned Copernicus objects through bounded AOI queries. The committed two-tile
@@ -490,19 +509,30 @@ regional sources retain or restore baseline geometry. Unknown identity never
 authorizes removal; a dataset rectangle never removes neighboring buildings.
 
 
-### Prepared footprint service
+### Browser-direct Overture footprints and optional prepared service
 
-An `IfcLiteContextSource` descriptor can request the operator's bounded local
-GeoParquet preparation service:
+Without `VITE_FOOTPRINT_SERVICE_URL`, the Worldwide panel reads public Overture
+Maps GeoParquet building and building-part releases directly in the browser via
+bounded HTTP range requests (`https://stac.overturemaps.org` and
+`https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/...`),
+producing the same `context-footprint-intermediate-v1` schema as the operator
+service, seating massed buildings on Mapterhorn terrain (with Copernicus
+fallback; if terrain ground is unavailable, 3D placement is suppressed with an
+explicit warning instead of placing buildings at Z=0 while retaining any
+existing placed layers, and Flat 2D plan mode remains available), and preserving
+ODbL 1.0 attribution and source records.
+
+An `IfcLiteContextSource` descriptor can also target an operator's bounded local
+GeoParquet preparation service when the host configures
+`VITE_FOOTPRINT_SERVICE_URL` (`/api/context/footprints` for a same-origin route):
 
 ```json
 {"type":"IfcLiteContextSource","version":1,"provider":"prepared-footprints","bounds":[-71.068,42.353,-71.058,42.363],"targetCrs":"EPSG:32619"}
 ```
 
-The host configures the service endpoint using `VITE_FOOTPRINT_SERVICE_URL`, or
-routes `/api/context/footprints` on the same origin. Descriptor files cannot name
-URLs, paths or credentials. The worker verifies the artifact SHA-256 before
-using the shared intermediate adapter and canonical loader. This is explicitly a
+Descriptor files cannot name URLs, paths or credentials. When an operator service
+is configured, the worker verifies the artifact SHA-256 before using the shared
+intermediate adapter and canonical loader. This is explicitly a
 planar visualization: nullable source heights remain properties, and Z=0 is not
 measured ground. All use permissions remain unknown; preview does not grant permission for
 export, offline or persistent cache. Frozen export remains refused until those

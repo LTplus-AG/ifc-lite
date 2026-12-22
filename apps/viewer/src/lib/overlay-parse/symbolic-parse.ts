@@ -28,6 +28,7 @@
 import { GeometryProcessor } from '@ifc-lite/geometry';
 import {
   collectFlatSymbolic,
+  withSymbolicHandle,
   createEmptyFlatSymbolic,
   type FlatSymbolic,
 } from './symbolic-flat.js';
@@ -366,20 +367,18 @@ export async function parseSymbolicAnnotations(
     // FinalizationRegistry free them later against an already-grown/reused
     // shared dlmalloc heap, corrupting the allocator free-list.
     const collection = processor.parseSymbolicRepresentations(source, input.frame);
-    if (debugEnabled()) {
-      console.log(
-        `[annotations] parsed ${source.byteLength} bytes →`,
-        collection
-          ? `${collection.polylineCount} polylines, ${collection.circleCount} circles, ${collection.textCount} texts, ${collection.fillCount} fills`
-          : 'null',
-      );
-    }
     if (collection) {
-      try {
-        if (!collection.isEmpty) flat = collectFlatSymbolic(collection);
-      } finally {
-        collection.free();
-      }
+      withSymbolicHandle(collection, items => {
+        if (debugEnabled()) {
+          console.log(
+            `[annotations] parsed ${source.byteLength} bytes →`,
+            `${items.polylineCount} polylines, ${items.circleCount} circles, ${items.textCount} texts, ${items.fillCount} fills`,
+          );
+        }
+        if (!items.isEmpty) flat = collectFlatSymbolic(items);
+      });
+    } else if (debugEnabled()) {
+      console.log(`[annotations] parsed ${source.byteLength} bytes →`, 'null');
     }
   } finally {
     processor.dispose();

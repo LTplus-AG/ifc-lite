@@ -49,6 +49,29 @@ pub(super) fn convex(controls: &[[f64; 2]], remaining: &mut u64) -> Result<(), S
     }
     Ok(())
 }
+/// Which sides of the directed line `p -> q` a set of points occupies.
+#[derive(Clone, Copy)]
+struct Sides {
+    negative: bool,
+    zero: bool,
+    positive: bool,
+}
+impl Sides {
+    fn of<'a>(p: [f64; 2], q: [f64; 2], points: impl IntoIterator<Item = &'a [f64; 2]>) -> Self {
+        let mut sides = Sides { negative: false, zero: false, positive: false };
+        for x in points {
+            match sign(p, q, *x) {
+                Sign::Negative => sides.negative = true,
+                Sign::Zero => sides.zero = true,
+                Sign::Positive => sides.positive = true,
+            }
+        }
+        sides
+    }
+    fn all_strictly(self, s: Sign) -> bool {
+        !self.zero && if s == Sign::Negative { !self.positive } else { !self.negative }
+    }
+}
 fn strictly_separated(a: &Ring2D, b: &Ring2D) -> bool {
     let bounds = |ring: &Ring2D| {
         ring.iter().fold(
@@ -73,13 +96,10 @@ fn strictly_separated(a: &Ring2D, b: &Ring2D) -> bool {
                 if p == q {
                     continue;
                 }
-                let aa: Vec<_> = a.iter().map(|x| sign(p, q, *x)).collect();
-                let bb: Vec<_> = b.iter().map(|x| sign(p, q, *x)).collect();
-                for (near, far) in [(&aa, &bb), (&bb, &aa)] {
-                    if (near.iter().all(|s| *s != Sign::Negative)
-                        && far.iter().all(|s| *s == Sign::Negative))
-                        || (near.iter().all(|s| *s != Sign::Positive)
-                            && far.iter().all(|s| *s == Sign::Positive))
+                let (aa, bb) = (Sides::of(p, q, a), Sides::of(p, q, b));
+                for (near, far) in [(aa, bb), (bb, aa)] {
+                    if (!near.negative && far.all_strictly(Sign::Negative))
+                        || (!near.positive && far.all_strictly(Sign::Positive))
                     {
                         return true;
                     }
@@ -90,9 +110,9 @@ fn strictly_separated(a: &Ring2D, b: &Ring2D) -> bool {
     false
 }
 fn shared_endpoint_only(a: &Ring2D, b: &Ring2D, p: [f64; 2]) -> bool {
-    let aa: Vec<_> = a.iter().copied().filter(|q| *q != p).collect();
-    let bb: Vec<_> = b.iter().copied().filter(|q| *q != p).collect();
-    if aa.is_empty() || bb.is_empty() {
+    let aa = || a.iter().filter(move |q| **q != p);
+    let bb = || b.iter().filter(move |q| **q != p);
+    if aa().next().is_none() || bb().next().is_none() {
         return false;
     }
     let separates = |d: [f64; 2]| {
@@ -100,18 +120,17 @@ fn shared_endpoint_only(a: &Ring2D, b: &Ring2D, p: [f64; 2]) -> bool {
         if p == q || q.iter().any(|v| !v.is_finite()) {
             return false;
         }
-        let sa: Vec<_> = aa.iter().map(|x| sign(p, q, *x)).collect();
-        let sb: Vec<_> = bb.iter().map(|x| sign(p, q, *x)).collect();
-        (sa.iter().all(|s| *s == Sign::Positive) && sb.iter().all(|s| *s == Sign::Negative))
-            || (sa.iter().all(|s| *s == Sign::Negative) && sb.iter().all(|s| *s == Sign::Positive))
+        let (sa, sb) = (Sides::of(p, q, aa()), Sides::of(p, q, bb()));
+        (sa.all_strictly(Sign::Positive) && sb.all_strictly(Sign::Negative))
+            || (sa.all_strictly(Sign::Negative) && sb.all_strictly(Sign::Positive))
     };
-    for q in aa.iter().chain(&bb) {
+    for q in aa().chain(bb()) {
         if separates([p[1] - q[1], q[0] - p[0]]) {
             return true;
         }
     }
-    for x in &aa {
-        for y in &bb {
+    for x in aa() {
+        for y in bb() {
             let u = [x[0] - p[0], x[1] - p[1]];
             let v = [y[0] - p[0], y[1] - p[1]];
             let un = u[0].hypot(u[1]);

@@ -554,7 +554,7 @@ describe('unbounded external storage primitives', () => {
     assert.equal(decoded.nodes.find((n) => n.expressId === 1)?.parentId, 0, 'cycle edge 4->1 must be rejected in decoded payload');
     assert.equal(deserializeSpatialTree(bin.slice(0, 12)), null, 'truncated spatial_tree.bin returns null');
 
-    const facade = buildSpatialHierarchyFacade(decoded);
+    const facade = buildSpatialHierarchyFacade(decoded, 1);
     assert.equal(facade.project.expressId, 1);
     assert.equal(facade.project.type, IfcTypeEnum.IfcProject);
     assert.equal(facade.project.name, 'Campus');
@@ -600,7 +600,7 @@ describe('unbounded external storage primitives', () => {
     assert.ok(capDecoded);
     assert.equal(capDecoded.nodes.length, 16_384);
     assert.equal(capDecoded.truncated, true, 'truncated flag must survive spatial_tree.bin serialization');
-    assert.equal(buildSpatialHierarchyFacade(capDecoded).truncated, true);
+    assert.equal(buildSpatialHierarchyFacade(capDecoded, 1).truncated, true);
     assert.equal(decoded.truncated, undefined, 'untruncated tree must stay untruncated after roundtrip');
   });
 });

@@ -7,7 +7,7 @@
 use super::GeometryRouter;
 use crate::processors::{swept_frame::is_survey_coordinate, swept_vertex};
 use crate::{coord_is_large, Result};
-use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcType};
+use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
 
 /// Whether rebasing a raw item whose first vertex is `point` (metres, item
 /// frame) to `shifted` by the model RTC preserves precision.
@@ -47,7 +47,7 @@ impl GeometryRouter {
             // only; RTC detection deliberately abstains on these (#1526).
             IfcType::IfcBSplineSurfaceWithKnots
             | IfcType::IfcRationalBSplineSurfaceWithKnots => {
-                let rows = base.get(2)?.as_list()?;
+                let rows = base.list_at(slot::IfcBSplineSurface::CONTROL_POINTS_LIST.index())?;
                 let point_id = rows.first()?.as_list()?.first()?.as_entity_ref()?;
                 decoder.get_cartesian_point_fast(point_id)
             }
@@ -89,7 +89,6 @@ impl GeometryRouter {
         item: &DecodedEntity,
         decoder: &mut EntityDecoder,
     ) -> Option<(f64, f64, f64)> {
-        use ifc_lite_core::slot;
         let coordinates = match item.ifc_type {
             IfcType::IfcTriangulatedFaceSet | IfcType::IfcTriangulatedIrregularNetwork => {
                 item.attr(slot::IfcTriangulatedFaceSet::COORDINATES)

@@ -9,8 +9,9 @@ use super::GeometryRouter;
 use crate::coord_is_large;
 use crate::processors::{structural_edge, swept_frame::is_survey_coordinate, swept_vertex};
 use crate::representation::{is_drawing_camera_annotation, product_shape, ProductShape, Select};
-use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcType};
+use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
 
+mod first_vertex;
 mod mapped_vote;
 pub(in crate::router) mod raw_coordinate;
 mod sample_window;
@@ -73,7 +74,11 @@ impl GeometryRouter {
         entity: &DecodedEntity,
         decoder: &mut EntityDecoder,
     ) -> Option<(f64, f64, f64)> {
-        let has_rep = entity.get(6).map(|a| !a.is_null()).unwrap_or(false);
+        // This probe runs before product filtering. Do not assume an
+        // arbitrary scanned record is an IfcProduct.
+        let has_rep = entity
+            .attr(slot::IfcProduct::REPRESENTATION.index())
+            .is_some_and(|attr| !attr.is_null());
         // A drawing camera is never meshed, so its placement is no evidence of
         // where the model's geometry sits (#8211).
         if !has_rep || is_drawing_camera_annotation(entity) {
@@ -268,104 +273,21 @@ impl GeometryRouter {
             // A point item (the top-level loop's fast path; reached here only
             // inside a mapped source).
             IfcType::IfcCartesianPoint => decoder.get_cartesian_point_fast(item.id),
-            // Brep: attr 0 = Outer (IfcClosedShell)
             IfcType::IfcFacetedBrep
             | IfcType::IfcFacetedBrepWithVoids
             | IfcType::IfcAdvancedBrep
             | IfcType::IfcAdvancedBrepWithVoids => self.brep_first_vertex(item, decoder),
-            // Tessellated: attr 0 = Coordinates (IfcCartesianPointList3D)
             IfcType::IfcTriangulatedFaceSet
             | IfcType::IfcTriangulatedIrregularNetwork
             | IfcType::IfcPolygonalFaceSet => self.tessellated_first_vertex(item, decoder),
-            // Surface model: attr 0 = FbsmFaces / SbsmBoundary (set of shells)
             IfcType::IfcFaceBasedSurfaceModel | IfcType::IfcShellBasedSurfaceModel => {
-                let shell_id = item.get(0)?.as_list()?.first()?.as_entity_ref()?;
-                let shell = decoder.decode_by_id(shell_id).ok()?;
-                self.shell_first_vertex(&shell, decoder)
+                self.surface_model_first_vertex(item, decoder)
             }
             // Structural topology: faces, and a member's edges (#12087).
             IfcType::IfcFaceSurface | IfcType::IfcAdvancedFace => self.face_first_vertex(item, decoder),
             IfcType::IfcEdge | IfcType::IfcEdgeCurve | IfcType::IfcOrientedEdge => structural_edge::first_vertex(item, decoder),
             _ => None,
         }
-    }
-
-    /// Extract first vertex from a Brep entity (IfcFacetedBrep).
-    /// Navigates: Brep → ClosedShell → Face → FaceBound → PolyLoop → CartesianPoint
-    fn brep_first_vertex(
-        &self,
-        brep: &DecodedEntity,
-        decoder: &mut EntityDecoder,
-    ) -> Option<(f64, f64, f64)> {
-        let shell_id = brep.get_ref(0)?;
-        let shell = decoder.decode_by_id(shell_id).ok()?;
-        self.shell_first_vertex(&shell, decoder)
-    }
-
-    /// Extract first vertex from a shell entity (IfcClosedShell / IfcOpenShell).
-    fn shell_first_vertex(
-        &self,
-        shell: &DecodedEntity,
-        decoder: &mut EntityDecoder,
-    ) -> Option<(f64, f64, f64)> {
-        let faces = shell.get(0)?.as_list()?;
-        let face_id = faces.first()?.as_entity_ref()?;
-        let face = decoder.decode_by_id(face_id).ok()?;
-        self.face_first_vertex(&face, decoder)
-    }
-
-    fn face_first_vertex(
-        &self,
-        face: &DecodedEntity,
-        decoder: &mut EntityDecoder,
-    ) -> Option<(f64, f64, f64)> {
-        let bounds = face.get(0)?.as_list()?;
-        let bound_id = bounds.first()?.as_entity_ref()?;
-        let bound = decoder.decode_by_id(bound_id).ok()?;
-        let loop_id = bound.get_ref(0)?;
-        // Try fast cartesian point extraction from polyloop
-        if let Some(coords) = decoder.get_polyloop_coords_cached(loop_id) {
-            if let Some(&(x, y, z)) = coords.first() {
-                return Some((x, y, z));
-            }
-        }
-        // Fallback: decode the loop and get first point
-        let loop_entity = decoder.decode_by_id(loop_id).ok()?;
-        if loop_entity.ifc_type == IfcType::IfcPolyLoop {
-            let polygon = loop_entity.get(0)?.as_list()?;
-            let pt_id = polygon.first()?.as_entity_ref()?;
-            return decoder.get_cartesian_point_fast(pt_id);
-        }
-        if loop_entity.ifc_type == IfcType::IfcEdgeLoop {
-            let edge_id = loop_entity.get(0)?.as_list()?.first()?.as_entity_ref()?;
-            let oriented = decoder.decode_by_id(edge_id).ok()?;
-            let edge = oriented
-                .get(2)
-                .and_then(|attr| decoder.resolve_ref(attr).ok().flatten())?;
-            let vertex = edge
-                .get(0)
-                .and_then(|attr| decoder.resolve_ref(attr).ok().flatten())?;
-            let point_id = vertex.get_ref(0)?;
-            return decoder.get_cartesian_point_fast(point_id);
-        }
-        None
-    }
-
-    /// Extract first vertex from a tessellated entity.
-    /// Navigates: FaceSet → CartesianPointList3D → first coordinate triple
-    fn tessellated_first_vertex(
-        &self,
-        faceset: &DecodedEntity,
-        decoder: &mut EntityDecoder,
-    ) -> Option<(f64, f64, f64)> {
-        let coord_id = faceset.get_ref(0)?;
-        let coord_entity = decoder.decode_by_id(coord_id).ok()?;
-        let coord_list = coord_entity.get(0)?.as_list()?;
-        let first_triple = coord_list.first()?.as_list()?;
-        let x = first_triple.first()?.as_float()?;
-        let y = first_triple.get(1)?.as_float()?;
-        let z = first_triple.get(2)?.as_float()?;
-        Some((x, y, z))
     }
 }
 

@@ -20,6 +20,7 @@ import { activeLoadTrace } from '@/lib/perf/activeLoadTrace';
 import { isQuantizedEnabled } from '../../utils/quantizedConfig.js';
 import { runGpuUpload } from './gpu-upload-guard';
 import { geometryMeshKey } from './geometry-mesh-key';
+import { markContextGpuOwnership } from '@/lib/site-context/context-budget-session';
 
 export interface QueuePumpArgs {
   queuePumpTimerRef: MutableRefObject<ReturnType<typeof globalThis.setTimeout> | null>;
@@ -70,6 +71,7 @@ export interface UploadStreamingMeshesArgs {
   isIncremental: boolean;
   isNewFile: boolean;
   currentLevelY: ReadonlyMap<number, number> | undefined;
+  modelIdToIndex?: ReadonlyMap<string, number>;
   lastGeometryLengthRef: MutableRefObject<number>;
   processedMeshIdsRef: MutableRefObject<Set<string>>;
   ensureQueuePump: () => void;
@@ -92,6 +94,7 @@ export function extractAndUploadStreamingMeshes(args: UploadStreamingMeshesArgs)
     isIncremental,
     isNewFile,
     currentLevelY,
+    modelIdToIndex,
     lastGeometryLengthRef,
     processedMeshIdsRef,
     ensureQueuePump,
@@ -130,6 +133,7 @@ export function extractAndUploadStreamingMeshes(args: UploadStreamingMeshesArgs)
     newMeshes = trace.span('stream.place', () => placeNewMeshesAtCurrentLevel(arrived, currentLevelY ?? new Map()));
     const pipeline = renderer.getPipeline();
     if (pipeline) {
+      markContextGpuOwnership(scene, newMeshes, modelIdToIndex);
       if (isStreaming) {
         const queued = newMeshes;
         trace.span('stream.queue', () => scene.queueMeshes(queued));

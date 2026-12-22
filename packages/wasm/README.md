@@ -73,8 +73,9 @@ and `diagnostics`. CSG operands carry
 
 ## City and elevation context
 
-The full build includes `IfcAPI.parseCityJsonBytes(bytes, preferredLod?)`,
+The lazy extras bundle provides `IfcAPI.parseCityJsonBytes(bytes, preferredLod?)`,
 `parseCityGmlBytes(bytes, preferredLod?)`, `buildHeightGridBytes(bytes)` and `buildHeightGridSeamBytes(bytes)`.
+After initializing the core, await `initExtras()` before calling these methods.
 Each returns bounded JSON describing the shared Rust city-model intermediate
 representation, except that `buildHeightGridSeamBytes` returns `undefined` when
 the two grids have no seam to bridge: test for that before parsing. All methods
@@ -366,8 +367,11 @@ The closing edge participates in the pattern. PDF 1.0–1.7 retain caps where th
 first and last on-dash pieces meet at the closure seam; PDF 2.0 joins them.
 PDF.js's effective format version is bound into the page DTO; an unknown version
 reports `dashVersion`, and a PDF 1.x dash covering the complete closed perimeter
-reports `dashTopology`. Explicit close-path and close-and-stroke operators share
-the versioned behavior.
+reports `dashTopology`. A capped run that wraps the perimeter and returns to
+its start within coordinate rounding or a degenerate closed subpath under round
+caps also reports `dashTopology`. Preparation only spends seam work on selected
+paths and fails if the checks exceed the page budget. Explicit close-path and
+close-and-stroke operators share the versioned behavior.
 Combined fill and dashed-stroke paints can still refuse atomically when
 multiple run boundaries produce crossings outside the current fill-region
 qualifier.

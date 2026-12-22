@@ -1148,3 +1148,86 @@ it('retains warm preview across initial reconciliation and aborts before onReady
     }
   });
 });
+
+for (const [unit, lengthScale, elevations] of [
+  ['millimetre', 0.001, [0, 3500, 55700]],
+  ['metre', 1, [0, 3.5, 55.7]],
+] as const) {
+  for (const open of ['cold', 'warm'] as const) {
+    it(`gives storey elevations in metres for a ${unit} file on a ${open} open`, async () => {
+      withWebGPU();
+      await withFakeGpuGlobals(async (device) => {
+        const { UnboundedSessionCoordinator } = await import('../../lib/unbounded/unbounded-coordinator.js');
+        const tree = await import('../../lib/unbounded/unbounded-spatial-tree.js');
+        const { file, blocks, warmPayload } = await makeWarmFixture(`${unit}-${open}.ifc`);
+        // The scan reports, and the saved tree holds, the file's own numbers.
+        const spatialTree = { nodes: [
+          { expressId: 1, kind: tree.SPATIAL_PROJECT, elevation: Number.NaN, name: 'Project', parentId: 0, containedCount: 0 },
+          ...elevations.map((elevation, i) => (
+            { expressId: 10 + i, kind: tree.SPATIAL_STOREY, elevation, name: `Level ${i}`, parentId: 1, containedCount: 0 })),
+          { expressId: 20, kind: tree.SPATIAL_STOREY, elevation: Number.NaN, name: 'No elevation', parentId: 1, containedCount: 0 },
+        ] };
+        const { hit: _hit, ...saved } = warmPayload;
+        const warm = open === 'warm'
+          ? { hit: true, ...saved, manifest: { ...saved.manifest, lengthScale }, spatialTreeBuf: tree.serializeSpatialTree(spatialTree) }
+          : { hit: false };
+        const none = new Uint32Array(0);
+        const pairs = { keys: none, values: none };
+        Object.defineProperty(navigator, 'storage', {
+          configurable: true,
+          value: { getDirectory: async () => ({}), estimate: async () => ({ quota: 10 * 1024 ** 3, usage: 0 }), persist: async () => true },
+        });
+        Object.defineProperty(globalThis, 'Worker', { configurable: true, value: class {
+          onmessage?: (event: MessageEvent) => void;
+          postMessage(msg: { id?: number; kind?: string }) {
+            const reply = (data: object) => queueMicrotask(() => this.onmessage?.(new MessageEvent('message', { data })));
+            if (msg.kind === 'probeSyncAccessHandle') reply({ id: msg.id, ok: true, supported: true });
+            else if (msg.kind === 'checkWarm') reply({ id: msg.id, ok: true, ...warm });
+            else if (msg.kind === 'readCachedTile') reply({ id: msg.id, ok: true, buffer: null });
+            else if (msg.kind === 'scout') reply({ kind: 'scoutDone', scout: {
+              schema: 'IFC4', lengthScale, planeAngleToRadians: Math.PI / 180, rtcZup: [0, 0, 0], needsShift: false,
+              preamble: new TextEncoder().encode("ISO-10303-21;HEADER;FILE_SCHEMA(('IFC4'));ENDSEC;DATA;"),
+              blocks, firstProductIds: none, repMapIds: none, voidKeys: none, voidVals: none, styleKeys: none, styleVals: none,
+              matKeys: none, matVals: none, typeKeys: none, typeVals: none, window0BoundsMin: [0, 0, 0], window0BoundsMax: [1, 1, 1],
+            } });
+            else if (msg.kind === 'scanFull') {
+              reply({ kind: 'scanBatch', bytesScanned: file.size, totalEntities: 1, batch: {
+                props: pairs, types: pairs, voids: pairs, styles: pairs, materials: pairs, tileProducts: pairs,
+                guid: { hi: none, lo: none, ids: none },
+              } });
+              reply({ kind: 'scanComplete', result: {
+                blocks, knownRepMapIds: none, stripeHashes: ['0123456789abcdef'], spatialTree,
+                tiles: [{ tileId: 1, min: [0, 0, 0], max: [1, 1, 1], sampleProductId: 1, productCount: 1, rgba8: 0 }],
+                boundsMinYup: [0, 0, 0], boundsMaxYup: [1, 1, 1],
+                totalEntities: 1, totalProducts: 1, oversizedIdCount: 0, truncatedRecordCount: 0,
+              } });
+            } else if (msg.id !== undefined) reply({ id: msg.id, ok: true });
+          }
+          terminate() {}
+        } });
+        const { renderer } = makeStubRenderer(device);
+        const coordinator = new UnboundedSessionCoordinator(file, renderer, async () => renderer);
+        try {
+          let warmHit: boolean | undefined;
+          let indexed!: () => void, failed!: (error: Error) => void;
+          const indexing = new Promise<void>((resolve, reject) => { indexed = resolve; failed = reject; });
+          const store = await coordinator.start({
+            onAdmitted: () => {}, onReady: (ready) => { warmHit ??= ready.warmHit; }, onProgress: () => {},
+            onIndexComplete: () => indexed(), onWarning: () => {}, onError: (error) => failed(error),
+          });
+          await indexing;
+          assert.equal(warmHit, open === 'warm');
+          const hierarchy = store.spatialHierarchy;
+          assert.ok(hierarchy);
+          const rounded = (values: Iterable<readonly [number, number]>) => [...values].map(([id, m]) => [id, Number(m.toFixed(6))]);
+          assert.deepEqual(rounded(hierarchy.storeyElevations), [[10, 0], [11, 3.5], [12, 55.7]]);
+          assert.deepEqual(rounded(hierarchy.storeyHeights), [[10, 3.5], [11, 52.2]]);
+          assert.deepEqual(hierarchy.project.children.map((storey) => storey.elevation?.toFixed(3)), ['0.000', '3.500', '55.700', undefined]);
+          assert.equal(hierarchy.getStoreyByElevation(55.9), 12);
+        } finally {
+          coordinator.dispose();
+        }
+      });
+    });
+  }
+}

@@ -23,6 +23,9 @@ import { loadSiteContext } from '@/lib/site-context/site-context-fetch';
 import type { ModelLoadOptions } from '../modelLoadOptions.js';
 import { loadSiteContextModel } from './siteContextLoad';
 import { expectSceneMatchesCategories } from '@/test/site-context-scene';
+import { appearanceInstanceScene } from '@/test/appearance-instance-scene';
+import { contextBudgetLedger, markContextGpuOwnership } from '@/lib/site-context/context-budget-session';
+import { clearSceneSupersedingReplays } from '@/components/viewer/geometry-rebuild';
 
 const initial = useViewerStore.getState();
 
@@ -53,6 +56,8 @@ async function load(modelId: string, bytes: Uint8Array, options: Pick<ModelLoadO
       if (options.failFinalize) throw new Error('GPU upload failed');
       const model = { ...fixtureModel(modelId), name: 'context.glb', ifcDataStore: dataStore, geometryResult, loadedAt: Date.now() } as unknown as FederatedModel;
       useViewerStore.setState((s) => ({ models: new Map([...s.models, [modelId, model]]) }));
+      markContextGpuOwnership(budgetScene.scene, geometryResult.meshes);
+      budgetScene.scene.appendToBatches(geometryResult.meshes, budgetScene.device, budgetScene.pipeline, false);
       registered = true;
     },
     loadSibling: () => {}, onError: (_code, message) => { errors.push(message); },
@@ -78,8 +83,13 @@ class FakeWorker implements SiteContextWorkerLike {
   }
 }
 let worker: FakeWorker;
-beforeEach(() => { worker = new FakeWorker(); __setSiteContextWorkerFactoryForTest(() => worker); });
-afterEach(() => { __setSiteContextWorkerFactoryForTest(null); useViewerStore.setState(initial, true); });
+let budgetScene: ReturnType<typeof appearanceInstanceScene>;
+beforeEach(() => { budgetScene = appearanceInstanceScene([]); worker = new FakeWorker(); __setSiteContextWorkerFactoryForTest(() => worker); });
+afterEach(() => {
+  __setSiteContextWorkerFactoryForTest(null);
+  useViewerStore.setState(initial, true);
+  clearSceneSupersedingReplays(budgetScene.scene);
+});
 
 let next = 0;
 /** The panel: the real fetch orchestrator, its addModel the real shared loader. */
@@ -165,4 +175,69 @@ test('a terrain-only load around model B leaves the parcel loaded around model A
   assert.equal(state.siteContextCategories.parcel?.anchorModelId, 'A', 'loaded around A');
   assert.equal(state.siteContextCategories.terrain?.anchorModelId, 'B');
   expectSceneMatchesCategories();
+});
+
+test('multi-layer site-context GLB scopes persistent entityIds to plan.here without double-counting siblings', async () => {
+  const mkFeature = (id: string) => ({
+    id,
+    ifcType: 'IfcBuilding',
+    name: id,
+    origin: [2_600_000, 1_200_000, 500] as [number, number, number],
+    mesh: {
+      positions: new Float32Array([0, 0, 0, 10, 0, 0, 0, 10, 0]),
+      normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]),
+      indices: new Uint32Array([0, 1, 2]),
+    },
+    attributes: {},
+    provenance: {},
+  });
+  const multiDoc: SiteContextDocument = {
+    crs: 'EPSG:2056',
+    verticalCrs: 'EPSG:5728',
+    origin: [2_600_000, 1_200_000, 500],
+    layers: [
+      { kind: 'terrain', features: [mkFeature('terrain:1')], attribution: [], issues: [], complete: true },
+      {
+        kind: 'buildings',
+        features: Array.from({ length: 10 }, (_, i) => mkFeature(`bldg:${i}`)),
+        attribution: [],
+        issues: [],
+        complete: true,
+      },
+    ],
+  };
+  const multiBytes = encodeSiteContextGlb(multiDoc);
+  const siblingFiles: File[] = [];
+  const beforeIds = contextBudgetLedger.snapshot().used.entityIds;
+  await loadSiteContextModel({
+    buffer: multiBytes.slice().buffer,
+    modelId: 'multi-terrain',
+    fileName: 'multi.glb',
+    fileSizeMB: 0,
+    targetKind: 'federated',
+    totalStartTime: 0,
+    wasHidden: false,
+    trace: NOOP_LOAD_TRACE,
+    isStale: () => false,
+    setProgress: () => {},
+    settleLoadUi: () => {},
+    onPrimary: () => {},
+    finalize: async (dataStore, geometryResult) => {
+      const model = { ...fixtureModel('multi-terrain'), name: 'multi.glb', ifcDataStore: dataStore, geometryResult, loadedAt: Date.now() } as unknown as FederatedModel;
+      useViewerStore.setState((s) => ({ models: new Map([...s.models, ['multi-terrain', model]]) }));
+      markContextGpuOwnership(budgetScene.scene, geometryResult.meshes);
+      budgetScene.scene.appendToBatches(geometryResult.meshes, budgetScene.device, budgetScene.pipeline, false);
+    },
+    loadSibling: (file) => { siblingFiles.push(file); },
+    onError: (_code, msg) => { throw new Error(`unexpected error: ${msg}`); },
+  });
+  assert.equal(siblingFiles.length, 1);
+  const afterTerrainIds = contextBudgetLedger.snapshot().used.entityIds - beforeIds;
+  // Terrain layer has 1 feature (+2 overhead = 3 entityIds), NOT terrain + 10 buildings (13).
+  assert.equal(afterTerrainIds, 3);
+  const siblingBytes = new Uint8Array(await siblingFiles[0]!.arrayBuffer());
+  assert.equal(await load('multi-buildings', siblingBytes), 'multi-buildings');
+  const totalIds = contextBudgetLedger.snapshot().used.entityIds - beforeIds;
+  // Total entityIds across both models equals 3 (terrain) + 12 (10 buildings + 2) = 15, zero double counting.
+  assert.equal(totalIds, 15);
 });

@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "Reading EdgeEnd in place of EdgeStart moves the RTC anchor to a different authored point (#13373).",
+  "key": "rust/geometry/src/router/rtc_offset/first_vertex.rs",
+  "mutation": "tests/evidence/cleanup-p01-rtc/edge-start.oracle.patch",
+  "test": "rust/geometry/src/router/rtc_offset/structural_tests.rs"
+}

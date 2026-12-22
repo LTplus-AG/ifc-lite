@@ -126,7 +126,7 @@ export interface MergeModelInput {
 /** Options for merged STEP export. */
 export interface MergeExportOptions {
   /** IFC schema version for the output file (any version, will convert if needed) */
-  schema: 'IFC2X3' | 'IFC4' | 'IFC4X3' | 'IFC5';
+  schema: import('@ifc-lite/data').StepTargetIdentifier;
   description?: string;
   author?: string;
   organization?: string;

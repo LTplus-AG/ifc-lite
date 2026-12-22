@@ -374,3 +374,75 @@ fn a_count_running_past_its_buffer_is_refused_not_truncated() {
 
 #[path = "collada_conformance_tests.rs"]
 mod conformance;
+
+/// A finite origin that `scrub_nonfinite` passes but `f32` cannot hold: Y-up `y = 1e39` becomes the
+/// un-centred Z-up Z and cast to `inf`, which `<float_array>` (`xs:float`) cannot carry.
+#[test]
+fn a_coordinate_beyond_f32_is_refused_instead_of_emitting_inf() {
+    let (p, n, i, vc, ic, col, _) = one_quad();
+    let err = try_export_collada_from_meshes(&p, &n, &i, &vc, &ic, &col, &[0.0, 1e39, 0.0])
+        .expect_err("1e39 does not fit an xs:float");
+    assert!(matches!(err, ExportError::MalformedMeshInput { .. }), "{err:?}");
+}
+
+/// Horizontal bounds near `f64::MAX` overflowed `(min + max) * 0.5` to infinity, shifting every
+/// vertex to `-inf`. Halving first keeps the centre finite and the centred model at the origin.
+#[test]
+fn centring_bounds_near_f64_max_does_not_overflow() {
+    // A quad in the Y-up YZ plane: at x = 1e308 a unit X offset is lost to rounding, so the quad
+    // must vary in the other two axes to keep its triangles.
+    let (_, _, i, vc, ic, col, _) = one_quad();
+    let p = vec![0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0];
+    let n: Vec<f32> = std::iter::repeat_n([1.0f32, 0.0, 0.0], 4).flatten().collect();
+    let dae = try_export_collada_from_meshes(&p, &n, &i, &vc, &ic, &col, &[1e308, 0.0, 0.0])
+        .expect("centred coordinates fit f32");
+    let xml = String::from_utf8(dae).unwrap();
+    assert!(!xml.contains("inf"), "non-finite coordinate emitted");
+    let verts = parse_positions(&xml);
+    assert!(!verts.is_empty() && verts.iter().flatten().all(|c| c.is_finite() && c.abs() <= 1.0), "{verts:?}");
+}
+
+fn quads_at_heights(a: f64, b: f64) -> Result<Vec<u8>, ExportError> {
+    let (p, n, i, vc, ic, col, _) = one_quad();
+    try_export_collada_from_meshes(
+        &p.repeat(2), &n.repeat(2), &i.repeat(2), &vc.repeat(2), &ic.repeat(2),
+        &col.repeat(2), &[0., a, 0., 0., b, 0.],
+    )
+}
+
+#[test]
+fn dedup_cannot_hide_an_out_of_range_height_14123() {
+    for sign in [1., -1.] {
+        let (low, high) = (sign * 1e15, sign * 1e39);
+        for (a, b) in [(low, high), (high, low)] {
+            assert!(
+                matches!(quads_at_heights(a, b), Err(ExportError::MalformedMeshInput { .. })),
+                "expected refusal at heights {a} and {b}"
+            );
+        }
+    }
+}
+
+#[test]
+fn distinct_large_heights_keep_both_quads_14123() {
+    for sign in [1., -1.] {
+        let (a, b) = (sign * 1e15, sign * 2e15);
+        let xml = String::from_utf8(quads_at_heights(a, b).unwrap()).unwrap();
+        let vertices = parse_positions(&xml);
+        for z in [a, b] {
+            assert_eq!(vertices.iter().filter(|p| p[2] == z as f32).count(), 4);
+        }
+    }
+}
+
+#[test]
+fn large_horizontal_origin_preserves_the_centred_quad_14123() {
+    let (p, n, i, vc, ic, col, _) = one_quad();
+    for x in [1e15, -1e15] {
+        let dae = try_export_collada_from_meshes(&p, &n, &i, &vc, &ic, &col, &[x, 0., 0.]).unwrap();
+        let vertices = parse_positions(&String::from_utf8(dae).unwrap());
+        for edge in [-0.5, 0.5] {
+            assert_eq!(vertices.iter().filter(|v| v[0] == edge).count(), 2);
+        }
+    }
+}

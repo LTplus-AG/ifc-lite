@@ -9,6 +9,7 @@
 import { IfcTypeEnumFromString, isSpatialStructureType, walkPlacementChain } from '@ifc-lite/data';
 import { decodeStepStringLiteral } from '@ifc-lite/encoding';
 import { expandTypes, schemaFromIdentifier } from '@ifc-lite/parser';
+import { HOSTING_RELATION_TYPES } from './host-feature-relations.js';
 import { slotRef, stepString } from './schema-converter-structural-source.js';
 import { refsOutsideStrings, splitTopLevelArgs, STRUCTURE_RELATION_ATTRS, SubsetSelectionError } from './step-subset-relations.js';
 import { structureParents } from './step-subset-spatial-ancestors.js';
@@ -161,13 +162,13 @@ export function resolveStoreyArgument(token: string, parsed: ParsedStep, splitLi
 }
 
 const PART_WHOLE_RELATIONS = new Set(['IFCRELAGGREGATES', 'IFCRELNESTS']);
-const HOST_RELATIONS = new Set(['IFCRELVOIDSELEMENT', 'IFCRELFILLSELEMENT', 'IFCRELPROJECTSELEMENT', ...PART_WHOLE_RELATIONS]);
+const HOST_RELATIONS = new Set([...HOSTING_RELATION_TYPES, ...PART_WHOLE_RELATIONS]);
 
 /**
  * Opening -> host element (IfcRelVoidsElement), projection -> host
- * (IfcRelProjectsElement), filler -> opening
- * (IfcRelFillsElement), part -> whole (IfcRelAggregates / IfcRelNests under a
- * non-spatial whole). All five share the six-attribute shape with the relating
+ * (IfcRelProjectsElement), surface feature -> host (IfcRelAdheresToElement),
+ * filler -> opening (IfcRelFillsElement), part -> whole (IfcRelAggregates /
+ * IfcRelNests under a non-spatial whole). All of them share the six-attribute shape with the relating
  * object at index 4 and the related set at index 5. Relation records that do
  * not split into six attributes are skipped.
  */

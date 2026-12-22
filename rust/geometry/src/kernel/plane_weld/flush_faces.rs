@@ -48,35 +48,36 @@ pub(super) fn align(cutter: &mut [Tri], host: &[Tri]) -> usize {
         planes[axis].push(value);
     }
     for values in &mut planes {
-        values.sort_unstable_by(f64::total_cmp);
+        // The stable sort, because the engine already contains it for this comparison.
+        values.sort_by(f64::total_cmp);
         values.dedup();
     }
     let band = NearBand::from_operands(cutter, host);
-    let nearest = |axis: usize, value: f64| -> Option<f64> {
+    let nearest = |axis: usize, value: f64| -> Option<usize> {
         let mut normal = [0.0; 3];
         normal[axis] = 1.0;
         let values = &planes[axis];
         let at = values.partition_point(|&v| v < value);
         // On a tie the lower plane wins, whatever the face order.
-        let plane = values[at.saturating_sub(1)..values.len().min(at + 1)]
-            .iter()
-            .copied()
-            .min_by(|a, b| (a - value).abs().total_cmp(&(b - value).abs()))?;
-        let offset = plane - value;
+        let plane = (at.saturating_sub(1)..values.len().min(at + 1))
+            .min_by(|&a, &b| (values[a] - value).abs().total_cmp(&(values[b] - value).abs()))?;
+        let offset = values[plane] - value;
         (offset != 0.0 && offset * offset <= band.scaled_band2(normal, 1.0)).then_some(plane)
     };
-    let mut flush: Vec<(usize, usize, f64)> = Vec::new();
-    // Per host plane, the one cutter coordinate that may move onto it. `None`
-    // once a second coordinate, a host vertex or a shared host face forbids it.
-    let mut sources: FxHashMap<(usize, u64), Option<f64>> = FxHashMap::default();
+    // Cutter triangle, axis, and the host plane's place in `planes`.
+    let mut flush: Vec<(usize, usize, usize)> = Vec::new();
+    // Per host plane, the one cutter coordinate that may move onto it, and whether
+    // a second coordinate, a host vertex or a shared host face forbids the move.
+    let mut sources = planes.each_ref().map(|values| vec![None::<f64>; values.len()]);
+    let mut blocked = planes.each_ref().map(|values| vec![false; values.len()]);
     let host_vertices = crate::kernel::near_band::exact_vertex_set(host);
     for (i, t) in cutter.iter().enumerate() {
         let Some((axis, value)) = axis_plane(t) else { continue };
         let Some(plane) = nearest(axis, value) else { continue };
         flush.push((i, axis, plane));
-        let source = sources.entry((axis, plane.to_bits())).or_insert(Some(value));
-        if *source != Some(value) || t.iter().any(|p| host_vertices.contains(&vertex_bits(p))) {
-            *source = None;
+        let source = *sources[axis][plane].get_or_insert(value);
+        if source != value || t.iter().any(|p| host_vertices.contains(&vertex_bits(p))) {
+            blocked[axis][plane] = true;
         }
     }
     if flush.is_empty() {
@@ -88,18 +89,18 @@ pub(super) fn align(cutter: &mut [Tri], host: &[Tri]) -> usize {
     for &(i, axis, plane) in &flush {
         let leaves_shared_face = |corner: &[f64; 3]| {
             let mut foot = *corner;
-            foot[axis] = plane;
+            foot[axis] = planes[axis][plane];
             !shared.admits(*corner, foot, host)
         };
         if cutter[i].iter().any(leaves_shared_face) {
-            sources.insert((axis, plane.to_bits()), None);
+            blocked[axis][plane] = true;
         }
     }
-    flush.retain(|&(_, axis, plane)| sources[&(axis, plane.to_bits())].is_some());
+    flush.retain(|&(_, axis, plane)| !blocked[axis][plane]);
     let mut targets: FxHashMap<Key, [f64; 3]> = FxHashMap::default();
     for (i, axis, plane) in flush {
         for corner in &cutter[i] {
-            targets.entry(key(corner)).or_insert(*corner)[axis] = plane;
+            targets.entry(key(corner)).or_insert(*corner)[axis] = planes[axis][plane];
         }
     }
     let mut moved = 0;

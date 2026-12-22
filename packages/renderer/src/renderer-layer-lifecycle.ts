@@ -182,7 +182,7 @@ export abstract class RendererLifecycle extends RendererHosts {
     setReleasedSceneRebuild(rebuild: ReleasedSceneRebuild | null): void { this.recovery.releasedRebuild = rebuild; } // lets recoverDevice rebuild a released scene (#10264); null refuses it again
 
     /**
-     * `onLossDetected` for every `runGuardedGpuUpload` call below (#4885):
+     * `onLossDetected` for every `runGuardedGpuUpload` call of `RendererContent` (#4885):
      * a synchronous Safari-style `DOMException` (issue #2229) caught OUTSIDE
      * `render()` never otherwise reaches `handleDeviceLost` — only the async
      * `device.lost` promise and `render()`'s own catch do — so without this,

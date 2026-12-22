@@ -36,6 +36,7 @@ import {
 } from './profiles-flat.js';
 import {
   collectFlatSymbolic,
+  withSymbolicHandle,
   createEmptyFlatSymbolic,
   type FlatSymbolic,
   type SymbolicFilterMode,
@@ -112,12 +113,7 @@ function runSymbolicParse(
   // This worker outlives the job (it serves later ones until the client
   // terminates it), so leaving the handle to the FinalizationRegistry would
   // free it later against a grown or reused dlmalloc heap.
-  let flat: FlatSymbolic;
-  try {
-    flat = collectFlatSymbolic(collection, mode);
-  } finally {
-    collection.free();
-  }
+  const flat = withSymbolicHandle(collection, items => collectFlatSymbolic(items, mode));
   if (debug) {
     console.log(
       `[annotations] parsed ${source.byteLength} bytes → ${flat.polyOwner.length} polylines, `

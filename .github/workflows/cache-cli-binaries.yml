@@ -174,10 +174,13 @@ jobs:
                       tar.addfile(member, source)
           PY
           if command -v sha256sum >/dev/null 2>&1; then
-            sha256sum "$archive" > "$archive.sha256"
+            checksum=$(sha256sum "$archive")
           else
-            shasum -a 256 "$archive" > "$archive.sha256"
+            checksum=$(shasum -a 256 "$archive")
           fi
+          # Git Bash prints "<hash> *<file>". The publish job compares bytes
+          # with Linux output, so write that form on every runner.
+          printf '%s  %s\n' "${checksum%% *}" "$archive" > "$archive.sha256"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

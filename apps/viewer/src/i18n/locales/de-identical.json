@@ -2054,5 +2054,17 @@
   "siteContext.category.vegetation": {
     "value": "Vegetation",
     "reason": "siteContext.category.vegetation: „Vegetation“ is the German noun, spelled the same as in English."
+  },
+  "siteContext.style.topo": {
+    "value": "Topo",
+    "reason": "Short cartography label shared with the English interface."
+  },
+  "siteContext.trust.rmse": {
+    "value": "RMSE {xy} m XY / {z} m Z",
+    "reason": "International error acronym, SI units and axis notation."
+  },
+  "siteContext.world3d.osm": {
+    "value": "OSM 3D",
+    "reason": "OpenStreetMap abbreviation and dimension notation stay unchanged."
   }
 }

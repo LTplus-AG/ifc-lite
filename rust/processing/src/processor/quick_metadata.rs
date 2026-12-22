@@ -98,20 +98,15 @@ pub(super) fn extract_name(record: Option<&StepRecord<'_>>, fallback: &str) -> S
         .unwrap_or_else(|| fallback.to_string())
 }
 
-/// A spatial-node entry from its scanned record (name, and a storey's raw
-/// elevation). One call from the scan loop, kept out of line so the loop's
-/// own code (the hottest in the product) does not change shape with the
-/// reader behind it.
-#[inline(never)]
-pub(super) fn spatial_node_entry(bytes: &[u8], type_name: &str, id: u32) -> QuickSpatialNodeEntry {
-    let record = StepRecord::parse(bytes);
+/// Read a canonical spatial record after the scan has established ownership.
+pub(super) fn spatial_node_entry(record: StepRecord<'_>, type_name: &str, id: u32) -> QuickSpatialNodeEntry {
     let fallback = format!("{type_name} #{id}");
     QuickSpatialNodeEntry {
         express_id: id,
         type_name: type_name.to_string(),
-        name: extract_name(record.as_ref(), &fallback),
+        name: extract_name(Some(&record), &fallback),
         elevation: None,
-        raw_elevation: keyword_eq(type_name, "IFCBUILDINGSTOREY").then(|| read_storey_elevation(record.as_ref())),
+        raw_elevation: keyword_eq(type_name, "IFCBUILDINGSTOREY").then(|| read_storey_elevation(Some(&record))),
         children: Vec::new(),
         contained: Vec::new(),
         elements: Vec::new(),

@@ -92,8 +92,7 @@ import type {
  * recorder, which is the only way to prove that a control the user moved
  * actually reaches the exporter. That is not hypothetical here: the hidden-edges
  * switch once shipped frozen at its mount-time default because a `useCallback`
- * dependency array missed it, and the PDF came out byte-identical whatever the
- * user did. There is no exhaustive-deps lint in this repo to catch the next one.
+ * dependency array missed it, and the PDF came out byte-identical.
  */
 export type ViewPdfExporter = (input: ViewPdfExportInput) => Promise<ViewPdfExportResult>;
 
@@ -162,6 +161,7 @@ export function PdfViewExportDialog({ surface, trigger, exportViewPdf }: PdfView
   // move the view (notably the projection switch below).
   const zoom = useMemo(
     () => (open ? readViewZoom() : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the camera zoom is not store state, so a projection switch is what tells this memo to sample it again
     [open, projectionMode],
   );
 
@@ -219,7 +219,7 @@ export function PdfViewExportDialog({ surface, trigger, exportViewPdf }: PdfView
       console.debug('[pdf-view] page estimate failed:', err);
       return null;
     }
-  }, [camera, drawnMeshes, scaleFactor, showScaleStamp]);
+  }, [camera, drawnMeshes, scaleFactor, showScaleStamp, source]);
   const oversize = preview?.oversize ?? false;
   const canExport = camera !== null && drawnMeshes.length > 0 && scaleFactor !== null && !oversize;
 
@@ -283,8 +283,8 @@ export function PdfViewExportDialog({ surface, trigger, exportViewPdf }: PdfView
     // EVERY control the body reads belongs here - `showHiddenEdges` and
     // `renderMode` both. Omitting one does not merely stale the value, it
     // FREEZES it at the mount-time default, so the control moves in the UI and
-    // the exported sheet never changes. There is no exhaustive-deps lint in
-    // this repo to catch that, and no orchestrator test can see it: the option
+    // the exported sheet never changes. No
+    // orchestrator test can see it: the option
     // is honoured correctly one layer down. `PdfViewExportDialog.test.tsx`
     // drives the real dialog through the `exportViewPdf` seam for exactly this.
   }, [source, camera, scaleFactor, showHiddenEdges, renderMode, showScaleStamp, exportViewPdf, surface, t]);

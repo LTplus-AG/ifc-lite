@@ -249,7 +249,7 @@ finalizePrepassStylesFromSource(
   colourMapSpans: Uint32Array, materialDefSpans: Uint32Array,
   relMaterialSpans: Uint32Array, voidSpans: Uint32Array,
   fillsSpans: Uint32Array, aggregateSpans: Uint32Array,
-  planeAngleToRadians: number,
+  planeAngleToRadians: number, definesByTypeSpans?: Uint32Array,
 ): any;
 ```
 
@@ -1808,7 +1808,11 @@ requires. Explicit close-path and close-and-stroke operators use the same path.
 An absent, malformed or unsupported effective version reports the closed stroke
 as a `dashVersion` omission. A PDF 1.x dash that covers the entire closed
 perimeter reports `dashTopology` until coincident independent caps can be
-decomposed without weakening the topology qualifier.
+decomposed without weakening the topology qualifier. Under either version, a
+capped run that wraps the perimeter and returns to its start within coordinate
+rounding reports `dashTopology`, as does a degenerate closed subpath under round
+caps. Preparation skips seam checks outside the conversion clip and returns
+an error if it cannot complete the selected checks within the page allowance.
 Combined fill and
 dashed-stroke paints still pass the same region-composition qualifier; a page
 with multiple dash-run crossings that it cannot prove refuses atomically. Round arcs

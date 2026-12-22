@@ -7,25 +7,20 @@ import { useViewerStore, type ViewerState } from '@/store';
 import { selectLoadCanceller } from '@/store/slices/loadingSlice';
 import type { TranslationKey } from '@/i18n';
 
-export function bindLoadRecovery(s: ViewerState = useViewerStore.getState()) {
-  const cancel = selectLoadCanceller(s);
-  const { error, lastLoadRetry, loadErrorSeq } = s;
+type LoadErrorSnapshot = Pick<ViewerState, 'error' | 'lastLoadRetry' | 'loadErrorSeq'>;
+
+export function bindLoadErrorRecovery({ error, lastLoadRetry, loadErrorSeq }: LoadErrorSnapshot) {
   const errorIsCurrent = () => {
     const live = useViewerStore.getState();
     return error !== null && live.loadErrorSeq === loadErrorSeq
       && live.error === error && live.lastLoadRetry === lastLoadRetry;
   };
   return {
-    unavailable(action: 'cancel' | 'retry' | 'dismiss'): TranslationKey | null {
-      if (action === 'cancel') return cancel && selectLoadCanceller(useViewerStore.getState()) === cancel
-        ? null : 'commandPalette.availability.noLoad';
+    unavailable(action: 'retry' | 'dismiss'): TranslationKey | null {
       if (useViewerStore.getState().error === null) return 'commandPalette.availability.noLoadError';
       if (!errorIsCurrent()) return 'commandPalette.availability.loadErrorReplaced';
       if (action === 'retry' && !lastLoadRetry) return 'commandPalette.availability.noLoadRetry';
       return null;
-    },
-    cancel() {
-      if (cancel && selectLoadCanceller(useViewerStore.getState()) === cancel) cancel();
     },
     retry() {
       if (errorIsCurrent() && lastLoadRetry) {
@@ -42,4 +37,22 @@ export function bindLoadRecovery(s: ViewerState = useViewerStore.getState()) {
     },
   };
 }
+
+export function bindLoadRecovery(s: ViewerState = useViewerStore.getState()) {
+  const cancel = selectLoadCanceller(s);
+  const recovery = bindLoadErrorRecovery(s);
+  const currentCancel = () => cancel && selectLoadCanceller(useViewerStore.getState()) === cancel ? cancel : null;
+  return {
+    retry: recovery.retry,
+    dismiss: recovery.dismiss,
+    unavailable(action: 'cancel' | 'retry' | 'dismiss'): TranslationKey | null {
+      if (action === 'cancel') return currentCancel() ? null : 'commandPalette.availability.noLoad';
+      return recovery.unavailable(action);
+    },
+    cancel() {
+      currentCancel()?.();
+    },
+  };
+}
+
 export type LoadRecoveryBinding = ReturnType<typeof bindLoadRecovery>;

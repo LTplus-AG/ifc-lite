@@ -25,6 +25,17 @@ import { formatFileSize } from '@/lib/recent-files';
 import { SITE_CONTEXT_CATEGORIES, SITE_CONTEXT_RADII, type SiteContextCategoryStatus, type SiteContextRadius } from '@/store/slices/siteContextSlice';
 import { GEOREF_FOCUS_CLASS, useGeorefSectionFocus } from '@/lib/site-context/georef-section-focus';
 import { runForCurrentSiteContextAnchor, resolveSiteContextAnchor, captureSiteContextAnchorInputs, siteContextAnchorInputsCurrent, type SiteContextAnchor } from '@/lib/site-context/site-context-anchor';
+import { CONTEXT_VISUAL_STYLES, type ContextVisualStyle } from '@/lib/site-context/context-lookdev';
+import { applySiteContextVisualStyle } from '@/lib/site-context/apply-lookdev-style';
+import { WorldwideContextSection } from './WorldwideContextSection';
+import { WorldContextToggle } from './WorldContextToggle';
+
+const STYLE_LABEL_KEY: Record<ContextVisualStyle, 'siteContext.style.clay' | 'siteContext.style.natural' | 'siteContext.style.topo' | 'siteContext.style.shadow'> = {
+  'architectural-clay': 'siteContext.style.clay',
+  'satellite-natural': 'siteContext.style.natural',
+  'topographic-elevation': 'siteContext.style.topo',
+  'shadow-study': 'siteContext.style.shadow',
+};
 
 const CATEGORY_KEY = {
   terrain: 'siteContext.category.terrain',
@@ -83,6 +94,7 @@ export function SiteContextSection({ modelId, editable = false, loadContext = im
   const running = useViewerStore((s) => s.siteContextAbort !== null);
   const stats = useViewerStore((s) => s.siteContextStats);
   const error = useViewerStore((s) => s.siteContextError);
+  const visualStyle = useViewerStore((s) => s.siteContextVisualStyle);
   // One site context per scene: when it was loaded around another model, say so here.
   const otherAnchorName = useViewerStore((s) => {
     const other = Object.values(s.siteContextCategories).find((c) => c?.anchorModelId && c.anchorModelId !== modelId && s.models.has(c.anchorModelId) && c.modelId);
@@ -144,14 +156,23 @@ export function SiteContextSection({ modelId, editable = false, loadContext = im
           {editable && anchor.reason === 'not-georeferenced' && <p className="text-xs text-muted-foreground">{t('siteContext.refusal.addHint')}</p>}
           {editable && anchor.reason === 'outside-switzerland' && <p className="text-xs text-muted-foreground">{t('siteContext.refusal.outsideHint')}</p>}
           {editable && (anchor.reason === 'unknown-crs' || anchor.reason === 'height-unknown' || anchor.reason === 'height-datum') && <p className="text-xs text-muted-foreground">{t('siteContext.refusal.crsHint')}</p>}
+          {anchor.reason === 'outside-switzerland' && (
+            <WorldwideContextSection modelId={modelId} addModel={(file) => addModel(file).then(() => undefined)} />
+          )}
         </div>
       ) : (
         <>
           <p className="text-xs text-muted-foreground">{t('siteContext.section.intro')}</p>
+          <WorldContextToggle />
           <SegmentedControl
             label={t('siteContext.section.radius')} size="sm" value={String(radius)} disabled={running}
             options={SITE_CONTEXT_RADII.map((value) => ({ value: String(value), label: t('siteContext.section.radiusValue', { radius: value }) }))}
             onValueChange={(value) => setRadius(Number(value) as SiteContextRadius)}
+          />
+          <SegmentedControl
+            label={t('siteContext.style.label')} size="sm" value={visualStyle} disabled={running}
+            options={CONTEXT_VISUAL_STYLES.map((s) => ({ value: s, label: t(STYLE_LABEL_KEY[s]) }))}
+            onValueChange={(value) => applySiteContextVisualStyle(value as ContextVisualStyle)}
           />
           <fieldset className="space-y-1" disabled={running}>
             <legend className="text-xs text-muted-foreground">{t('siteContext.section.categories')}</legend>

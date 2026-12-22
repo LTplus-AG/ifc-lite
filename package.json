@@ -1,6 +1,6 @@
 {
   "name": "ifc-lite",
-  "version": "17.1.0",
+  "version": "18.0.0",
   "description": "High-performance browser IFC parser & renderer",
   "private": true,
   "type": "module",
@@ -156,7 +156,7 @@
     "yaml": "^2.9.1"
   },
   "engines": {
-    "node": ">=22.13 <23 || 24.x",
+    "node": ">=22.22.3 <23 || >=24.11.1 <25",
     "pnpm": ">=10.0.0"
   },
   "dependencies": {

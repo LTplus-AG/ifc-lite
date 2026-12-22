@@ -104,7 +104,7 @@ import { ModelTranslations, type ModelYaw } from './model-translation.js';
 import { unionInstancedWorldAabb as unionInstanceBounds } from './scene-instance-bounds.js';
 import { DerivedMeshProvenance } from './scene-derived-mesh-provenance.js';
 import { forgetEmptyModelFrames, rebuildSceneBatches } from './scene-batch-rebuild.js';
-import { finalizeStreamingAsync as finalizeStreamingAsyncIn, finalizeStreamingInner } from './scene-finalize.js';
+import { claimFinalize, finalizeStreamingAsync as finalizeStreamingAsyncIn, finalizeStreamingInner } from './scene-finalize.js';
 import { StreamingFragmentPieces } from './scene-fragment-pieces.js';
 import {
   createStreamingFragmentsInScene, flushPendingInScene, getAllMeshDataExpressIdsInScene,
@@ -448,7 +448,7 @@ export class Scene {
   // ones a finalize re-groups and rebuilds (#5358).
   streamedBucketKeys: Set<string> = new Set();
   /** Indices the transient streaming-fragment pass may still draw; see limitStreamingFragments. */
-  private streamingFragmentIndexBudget = Number.POSITIVE_INFINITY;
+  streamingFragmentIndexBudget = Number.POSITIVE_INFINITY; // read by compact-moves.ts
   /** Topology verdicts and fragment runs of the current stream (finalize assembles from them). */
   readonly streamWork = new StreamAssembly();
 
@@ -1347,11 +1347,11 @@ export class Scene {
     this.compact?.settle(device, pipeline); if (!this.snapshots.hydrating && this.compact && !this.compact.unsettled && (this.compact.took || this.compact.size > 0)) this.snapshots.clearAdoptedCompactBatches();
     this.instancePool.trim();
     if (!this.hasStreamingFragments()) { freeSceneCodec(this, device); return; }
-    this.finalizeInProgress = true;
+    const release = claimFinalize(this);
     try {
       finalizeStreamingInner(this, device, pipeline);
     } finally {
-      this.finalizeInProgress = false;
+      release();
       this.streamingFragmentIndexBudget = Number.POSITIVE_INFINITY;
       this.streamWork.endFinalize(); freeSceneCodec(this, device);
     }

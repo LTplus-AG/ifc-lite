@@ -655,20 +655,18 @@ test('WIRING: main\'s tip is checked again after the build, right before publish
   assert.match(step('Publish to the nightly dist-tag').if, /steps\.recheck\.outputs\.sha == steps\.target\.outputs\.sha/);
 });
 
-test('#13830: push classification cannot fill protected recovery or stable writer capacity', () => {
+test('#13830: push classification cannot fill nightly or stable writer capacity', () => {
   assert.deepEqual(release.concurrency, {
     // oxlint-disable-next-line no-template-curly-in-string -- literal workflow expression
-    group: "${{ github.event_name == 'push' && format('Release-route-{0}', github.run_id) || (inputs.operation == 'review' || inputs.operation == 'execute') && 'Release-protected-recovery' || 'Release-nightly' }}",
+    group: "${{ github.event_name == 'push' && format('Release-route-{0}', github.run_id) || 'Release-nightly' }}",
     queue: 'max',
   });
   assert.equal(release.jobs.route.concurrency, undefined);
-  assert.deepEqual(release.jobs.release.concurrency, { group: 'Release-protected-recovery', queue: 'max' });
-  assert.equal(release.jobs['recovery-execute'].concurrency, undefined);
-  assert.equal(release.jobs['recovery-tags'].concurrency, undefined);
+  assert.deepEqual(release.jobs.release.concurrency, { group: 'Release-stable', queue: 'max' });
 });
 
 test('#13830 a single-job rerun checks the triggering user even when route succeeded earlier', () => {
-  for (const name of ['nightly', 'recovery-review', 'recovery-execute', 'recovery-tags']) {
+  for (const name of ['nightly']) {
     const [guard, checkout] = release.jobs[name].steps;
     assert.equal(guard.if, undefined);
     assert.equal(guard['continue-on-error'], undefined);
@@ -682,9 +680,6 @@ test('#13830 a single-job rerun checks the triggering user even when route succe
     const denied = rerun('other');
     assert.equal(denied.status, 1, name);
     assert.match(denied.stderr, /::error::/);
-    // Recovery independently requires attempt 1 in its source check.
     assert.equal(rerun('louistrue').status, 0, name);
   }
-  assert.equal(release.jobs['recovery-scaffolds'].if,
-    "github.run_attempt == 1 && inputs.phase == 'continue' && needs.recovery-execute.result == 'success'");
 });

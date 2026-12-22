@@ -156,3 +156,48 @@ fn texture_rows_require_three_integer_indices() {
         assert_eq!(fb_plain[&21].tex_coord_index, Some(vec![[1, 2, 3]]), "{row}");
     }
 }
+
+/// #13373. A two-pixel luminance/alpha image distinguishes the width, height,
+/// component and repeat fields. An incomplete second triangle must invalidate
+/// its whole map without affecting the other face sets sharing the texture.
+#[test]
+fn indexed_textures_preserve_pixel_order_and_wrap_in_ifc4x1_and_ifc4x3_13373() {
+    for schema in ["IFC4X1", "IFC4X3"] {
+        let model = format!(
+            r#"ISO-10303-21;
+HEADER;
+FILE_SCHEMA(('{schema}'));
+ENDSEC;
+DATA;
+#1=IFCPIXELTEXTURE(.F.,.T.,'MODULATE',$,('x'),2,1,2,("012AB","034CD"));
+#2=IFCTEXTUREVERTEXLIST(((0.,0.),(1.,0.),(0.,1.)));
+#3=IFCIMAGETEXTURE(.T.,.F.,$,$,('x'),' tile.png ');
+#4=IFCINDEXEDTRIANGLETEXTUREMAP((#1),#20,#2,((2,1,3)));
+#5=IFCINDEXEDTRIANGLETEXTUREMAP((#1),#21,#2,((1,2,3),(1,2)));
+#6=IFCINDEXEDTRIANGLETEXTUREMAP((#3),#22,#2,$);
+ENDSEC;
+END-ISO-10303-21;"#
+        );
+        let mut decoder = EntityDecoder::new(&model);
+        let maps = build_texture_index(model.as_bytes(), &mut decoder);
+        assert!(!maps.contains_key(&21));
+        let pixel_map = &maps[&20];
+        assert_eq!(pixel_map.tex_coords, [[0., 0.], [1., 0.], [0., 1.]]);
+        assert_eq!(
+            pixel_map.tex_coord_index.as_deref(),
+            Some([[2, 1, 3]].as_slice())
+        );
+        let TextureSource::Decoded(pixel) = &pixel_map.texture else {
+            panic!("expected embedded pixels in {schema}");
+        };
+        assert_eq!((pixel.width, pixel.height), (2, 1));
+        assert_eq!(pixel.rgba.as_slice(), &[18, 18, 18, 171, 52, 52, 52, 205]);
+        assert!(!pixel.repeat_s && pixel.repeat_t);
+        let TextureSource::Image(image) = &maps[&22].texture else {
+            panic!("expected an external image in {schema}");
+        };
+        assert_eq!(image.url, "tile.png");
+        assert!(image.repeat_s && !image.repeat_t);
+        assert!(maps[&22].tex_coord_index.is_none());
+    }
+}

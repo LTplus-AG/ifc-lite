@@ -35,6 +35,7 @@ import { COPY_TO_STOREYS_EVENT } from '@/lib/actions/copy-to-storeys-open';
 import { Spinner } from '@/components/ui/spinner';
 import { Button } from '@/components/ui/button';
 import { StoreyContextControl } from './StoreyContextControl';
+import { PlainButton } from '@/components/ui/plain-button';
 
 const CopyToStoreys = lazyChunk(() => import('./storeys/CopyToStoreys').then(module => ({ default: module.CopyToStoreys })));
 
@@ -53,6 +54,7 @@ export function useWorkspaceStoreyGroups(): StoreyPickerGroup[] {
     if (!open) return [];
     const s = useViewerStore.getState();
     return editableModels(s).map((model) => ({ modelId: model.id, modelName: model.name, storeys: modelStoreys(s, model.id) }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- editableModels reads the loaded models from the store, so models is its change key.
   }, [open, models, mutationVersion]);
 }
 
@@ -109,16 +111,15 @@ export function WorkspaceStoreyControl() {
           >
             <span className="flex min-w-0 items-center gap-1">
               <HudPopoverTrigger asChild>
-                <button
-                  type="button"
+                <PlainButton
                   data-workspace-storey-chip
                   title={t('modelWorkspace.storey.pick')}
-                  className="inline-flex min-w-0 items-center gap-1.5 rounded-sm hover:text-foreground"
+                  className="inline-flex min-w-0 items-center gap-1.5 rounded-sm hover:text-foreground focus-visible:ring-inset"
                 >
                   <span className="min-w-0 truncate" title={name}>{name}</span>
                   {elevation && <span className="shrink-0 tabular-nums text-muted-foreground">{elevation}</span>}
                   <ChevronDown aria-hidden className="h-3 w-3 shrink-0 opacity-70" />
-                </button>
+                </PlainButton>
               </HudPopoverTrigger>
               {current && <StoreyContextControl />}
             </span>

@@ -1,6 +1,6 @@
 {
   "name": "ifc-lite-headless-workflows",
-  "version": "0.1.11",
+  "version": "0.1.12",
   "private": true,
   "type": "module",
   "description": "Complete developer workflows for IFC data, validation, editing, geometry and a cancellable local service",
@@ -24,6 +24,6 @@
     "tsx": "^4.23.15"
   },
   "engines": {
-    "node": ">=22.13 <23 || 24.x"
+    "node": ">=22.22.3 <23 || >=24.11.1 <25"
   }
 }

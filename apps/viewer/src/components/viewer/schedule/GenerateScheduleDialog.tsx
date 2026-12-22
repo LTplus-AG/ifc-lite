@@ -113,6 +113,7 @@ export function GenerateScheduleDialog({ open, onOpenChange }: GenerateScheduleD
   const preview = useMemo(() => {
     if (!canGenerate) return null;
     return generateScheduleFromSpatialHierarchy(activeStore, effectiveOptions, modelContext, mutationView);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- mutationVersion is the change key for edits made in place inside the same mutationView
   }, [activeStore, canGenerate, modelContext, effectiveOptions, mutationView, mutationVersion]);
 
   const canSubmit = !!preview && !preview.empty && preview.groupCount > 0 && !submitting;

@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { ALL_SKIPPED } from './revert-oracle-all-skipped.mjs';
 import { parseRunnerOutput } from './revert-oracle-runner-output.mjs';
 import { runTypecheckPlan } from './revert-oracle-type-only.mjs';
 import { preparePythonWheel } from './revert-oracle-python-wheel.mjs';
@@ -84,6 +85,20 @@ export function vitestListedFiles(output, dir) {
     .map((line) => resolve(dir, line));
 }
 
+const CONTEXT_WASM = 'packages/tiles3d/dist/metadata-wasm/ifc_lite_context_bg.wasm';
+
+/**
+ * Whether the test file needs the tiles3d context WASM and this checkout has
+ * none. The pull request build has no wasm-pack, so the oracle job never gets
+ * it; the merge batch does. Such a file's guarded tests skip here instead of
+ * failing the baseline, and the report names the reason (#14445).
+ */
+function lacksContextWasm(plan, root) {
+  if (plan.runner.family !== 'vitest' || existsSync(join(root, CONTEXT_WASM))) return false;
+  const file = resolve(plan.dir, plan.relFiles?.[0] ?? plan.file);
+  return existsSync(file) && readFileSync(file, 'utf8').includes('skipWithoutContextWasm');
+}
+
 export function runPlan(plan, root, label, log = console.log, timeoutMs = RUN_TIMEOUT_MS) {
   const started = Date.now();
   if (plan.typecheck) {
@@ -115,6 +130,7 @@ export function runPlan(plan, root, label, log = console.log, timeoutMs = RUN_TI
       toolchain: null,
     };
   }
+  const noContextWasm = lacksContextWasm(plan, root);
   const recordsExecution = plan.runner.family === 'node-test';
   const coverageDir = recordsExecution ? mkdtempSync(join(tmpdir(), 'revert-oracle-execution-')) : null;
   // Node 24 changed the default `node --test` reporter from TAP to spec even
@@ -134,6 +150,7 @@ export function runPlan(plan, root, label, log = console.log, timeoutMs = RUN_TI
       CI: '1',
       FORCE_COLOR: '0',
       NO_COLOR: '1',
+      ...(noContextWasm ? { IFC_LITE_ALLOW_MISSING_CONTEXT_WASM: '1' } : {}),
       ...(coverageDir ? { NODE_V8_COVERAGE: coverageDir } : {}),
     },
   };
@@ -201,6 +218,11 @@ export function runPlan(plan, root, label, log = console.log, timeoutMs = RUN_TI
   if (run.error?.code === 'ETIMEDOUT') {
     parsed.kind = 'timeout';
     parsed.evidence = [label === 'reverted' ? 'test hangs under mutation: likely leaked handle/timer' : `test hangs during ${label}`];
+  }
+  if (noContextWasm) {
+    const reason = 'the tiles3d context WASM is not built in this checkout, so the tests that need it cannot run here';
+    log(`  [${label}] ${reason}`);
+    if (parsed.kind === ALL_SKIPPED) parsed.evidence.unshift(reason);
   }
   parsed.rawExitCode = run.status;
   parsed.signal = run.signal ?? null;

@@ -10,11 +10,8 @@ import type { SyncAccessHandleLike } from './sorted-run-table.js';
 import type { SerializedRingState } from './tile-cache-ring.js';
 
 export const UNBOUNDED_OPFS_ROOT_DIR = 'ifc-lite-unbounded-v1';
-/**
- * Bumped to 2 alongside `TMT2` (`suppressHlod`) and `UTL2` (prototype hash) write-format changes (#13206).
- * Bumped to 4 because older indexes can lack records behind an apostrophe that is not doubled.
- */
-export const UNBOUNDED_MANIFEST_VERSION = 4;
+/** Bumped to 2 alongside `TMT2` (`suppressHlod`) and `UTL2` (prototype hash) write-format changes (#13206). */
+export const UNBOUNDED_MANIFEST_VERSION = 2;
 
 export interface OpfsDirLike {
   openSync(name: string): Promise<SyncAccessHandleLike>;

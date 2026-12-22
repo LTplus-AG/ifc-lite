@@ -128,7 +128,7 @@ export function nextDeclaration(bytes: Uint8Array, from: number): number {
 }
 
 /** Past the upper-case `word` when it stands at `pos` in either case, or -1. */
-function pastWord(bytes: Uint8Array, pos: number, word: string): number {
+export function pastWord(bytes: Uint8Array, pos: number, word: string): number {
   for (let k = 0; k < word.length; k++) {
     if (((bytes[pos + k] ?? 0) & 0xdf) !== word.charCodeAt(k)) return -1;
   }

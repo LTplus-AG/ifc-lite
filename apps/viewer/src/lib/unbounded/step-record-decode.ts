@@ -21,8 +21,8 @@ import {
 } from '@ifc-lite/data';
 import { decodeIfcString, isStepPageQuoteOperand } from '@ifc-lite/encoding';
 import {
-  findRecordEnd, isPageOperand, isStepSpaceCode, nextDeclaration, nextHeaderStatement, pageTail, skipStepTriviaBytes,
-  strayQuoteEnd,
+  findRecordEnd, isPageOperand, isStepSpaceCode, nextDeclaration, nextHeaderStatement, pageTail, pastWord,
+  skipStepTriviaBytes, strayQuoteEnd,
 } from './step-record-lexing.js';
 
 export interface DecodedStepRecord {
@@ -156,6 +156,8 @@ export function scanStepRecordsBytesWithState(bytes: Uint8Array, opts: StepScanO
     if (ch === 59 /* ; */) { atRecordBoundary = true; i++; continue; }
     if (isStepSpaceCode(ch)) { i++; continue; }
 
+    // The parameters of the next DATA are strings again.
+    if (atRecordBoundary && pastWord(bytes, i, 'ENDSEC') >= 0) inData = false;
     if ((atRecordBoundary || inData) && ch === 35 /* # */) {
       const start = i;
       let p = i + 1;

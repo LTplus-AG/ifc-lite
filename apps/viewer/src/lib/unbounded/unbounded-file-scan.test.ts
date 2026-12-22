@@ -177,6 +177,7 @@ describe('STEP window protocol (#13165)', () => {
     for (const tail of [
       wall('/* big') + unit, wall('5\\S\\\'') + unit + "ENDSEC;\nDATA('y',('IFC4'));\n#44=IFCWALL($);\n",
       wall('a') + "#44=IFCWALL('it's /* big');\n" + unit,
+      wall('a') + unit + "ENDSEC;\nDATA('/* y',('IFC4'));\n", wall('a') + unit + "ENDSEC;\nDATA('5\\S\\'',('IFC4'));\n",
     ]) {
       const bytes = enc.encode(tail + end);
       for (let split = 3; split < tail.indexOf('\n'); split++) {

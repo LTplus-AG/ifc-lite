@@ -9,13 +9,12 @@
  * (rust/core/src/units.rs) that drives geometry scaling on the server and the
  * wasm path. These cases pin TS↔Rust parity for the unit-resolution chain —
  * in particular the IfcMeasureWithUnit edge case where an unreadable
- * ValueComponent must default to 1.0 while STILL applying the UnitComponent
- * SI-prefix (a drift here means properties scale differently from meshes).
+ * ValueComponent makes the unit unknown: metres, reported as a default.
  */
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { RelationshipType } from '@ifc-lite/data';
-import { extractLengthUnitScale, resolveEntityLengthUnitScale } from '../src/unit-extractor.js';
+import { extractLengthUnitScale, resolveEntityLengthUnitScale, resolveLengthUnit } from '../src/unit-extractor.js';
 import type { EntityIndex, EntityRef } from '../src/types.js';
 
 /** Build source bytes + EntityIndex from a synthetic STEP DATA section. */
@@ -108,11 +107,10 @@ describe('extractLengthUnitScale', () => {
     expect(extractLengthUnitScale(source, entityIndex)).toBeCloseTo(0.0254, 10);
   });
 
-  it('defaults an unreadable ValueComponent to 1.0 but still applies the UnitComponent prefix (Rust parity)', () => {
-    // rust/core/src/units.rs treats a non-numeric ValueComponent as 1.0 and
-    // still resolves the UnitComponent SI-prefix. The TS extractor must do
-    // the same — falling through to metres here while the Rust side scales
-    // geometry by 0.001 would desync property scaling from mesh scaling.
+  it('reads an unreadable ValueComponent as an unknown unit, in metres (Rust parity)', () => {
+    // resolve_length_unit in rust/core reads the same file as metres and
+    // geometry refuses to mesh against it. The UnitComponent alone, 0.001
+    // here, is not the size of BROKEN_UNIT.
     const { source, entityIndex } = harness([
       PROJECT,
       '#2=IFCUNITASSIGNMENT((#3));',
@@ -121,7 +119,8 @@ describe('extractLengthUnitScale', () => {
       '#5=IFCMEASUREWITHUNIT($,#6);',
       '#6=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);',
     ]);
-    expect(extractLengthUnitScale(source, entityIndex)).toBeCloseTo(0.001, 10);
+    const unit = resolveLengthUnit(source, entityIndex);
+    expect([unit.scale, unit.source]).toEqual([1, 'default']);
   });
 
   it('defaults to metres when no length unit exists', () => {

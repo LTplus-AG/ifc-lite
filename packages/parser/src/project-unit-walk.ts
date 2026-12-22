@@ -43,8 +43,9 @@
  * kept by id ({@link once}). An element id read a second time is charged:
  * `Elements` is a SET, so a real unit never repeats one. So the free reads of
  * one walk parse each record at most twice (as a `Unit` and as a
- * `UnitComponent`), plus the top-level unit's own reads (at most three
- * records). Their bytes stay within twice the file size plus those three. A
+ * `UnitComponent`), plus the top-level unit's own reads: at most three
+ * records, or two for each unit of a conversion chain (YARD as 3 FOOT), which
+ * the depth cap ends. Their bytes stay within twice the file size plus those. A
  * nested unit is charged on every visit and never kept. A unit's SYMBOL
  * concatenates its elements' symbols, so a fan-out that a memo made cheap to
  * walk would still compose an output exponential in the depth. Bounding

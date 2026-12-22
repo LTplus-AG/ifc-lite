@@ -83,8 +83,8 @@ fn si_prefix_scale(unit: &DecodedEntity) -> f64 {
 /// # Returns
 /// Scale factor to apply to all coordinates (e.g., 0.001 for millimeters).
 /// An error when the length unit is an `IFCCONVERSIONBASEDUNIT` whose
-/// `ConversionFactor` is not a positive finite number (#7678): the declared
-/// unit is unknown, not metres.
+/// `ConversionFactor`, or that of a unit it is defined through, is not a
+/// positive finite number (#7678): the declared unit is unknown, not metres.
 ///
 /// A conversion-based unit resolves its NAME first (the exact ratios of
 /// [`get_conversion_based_unit_factor`]) and only then its declared factor.
@@ -127,32 +127,92 @@ pub fn extract_length_unit_scale(decoder: &mut EntityDecoder, project_id: u32) -
 }
 
 /// The metre scale of a conversion-based length unit's `ConversionFactor`
-/// (`IFCMEASUREWITHUNIT`), or the refusal of an unusable one.
+/// (`IFCMEASUREWITHUNIT`), or the refusal of an unusable one: its own
+/// (see [`conversion_value`]) or that of a unit its `UnitComponent` chain
+/// names. [`resolve_length_unit`] is the one home of what callers do next.
+fn conversion_factor_length_scale(decoder: &mut EntityDecoder, factor_ref: u32) -> Result<f64> {
+    let (value, component) = conversion_value(decoder, factor_ref)?;
+    // ValueComponent is expressed in UnitComponent's units, so that unit's own
+    // scale multiplies in. One that is no length unit is taken as metres.
+    let component_scale = match component {
+        Some(component) => component_length_scale(decoder, component, factor_ref, 0)?,
+        None => None,
+    };
+    Ok(value * component_scale.unwrap_or(1.0))
+}
+
+/// The `ValueComponent` and `UnitComponent` of an `IFCMEASUREWITHUNIT` that
+/// holds a length unit's conversion factor.
 ///
 /// A declared factor that is not a positive finite number is an error, never
 /// a metre default: an unreadable one read FOOT-like custom units as metres
 /// (3.28x), an overflowing `1.E400` as infinity (#7678, CORE-15).
-/// `ProjectUnits` (#4690) refuses too. [`resolve_length_unit`] is the one
-/// home of what callers do next.
-fn conversion_factor_length_scale(decoder: &mut EntityDecoder, factor_ref: u32) -> Result<f64> {
+/// `ProjectUnits` (#4690) refuses too.
+fn conversion_value(decoder: &mut EntityDecoder, factor_ref: u32) -> Result<(f64, Option<u32>)> {
     let unusable = |overflowed| Error::UnusableUnitFactor { factor: factor_ref, overflowed };
     // IFCMEASUREWITHUNIT: [0] ValueComponent, [1] UnitComponent
-    let measure_with_unit = decoder.decode_by_id(factor_ref).map_err(|_| unusable(false))?;
-    // `as_float` unwraps typed values and reads integers too.
-    let raw = measure_with_unit.real_at(slot::IfcMeasureWithUnit::VALUE_COMPONENT);
-    let conversion_value = raw
+    let measure = decoder
+        .decode_by_id(factor_ref)
+        .map_err(|_| unusable(false))?;
+    // `real_at` unwraps typed values and reads integers too.
+    let raw = measure.real_at(slot::IfcMeasureWithUnit::VALUE_COMPONENT);
+    let value = raw
         .filter(|v| v.is_finite() && *v > 0.0)
         .ok_or_else(|| unusable(raw == Some(f64::INFINITY)))?;
+    Ok((
+        value,
+        measure.ref_at(slot::IfcMeasureWithUnit::UNIT_COMPONENT),
+    ))
+}
 
-    // IMPORTANT: ValueComponent is expressed in UnitComponent's units.
-    // If UnitComponent is a prefixed SI unit (e.g., millimeters),
-    // we must multiply by that unit's scale factor.
-    let unit_component_scale = measure_with_unit
-        .ref_at(slot::IfcMeasureWithUnit::UNIT_COMPONENT)
-        .and_then(|component| decoder.decode_by_id(component).ok())
-        .filter(|component| component.ifc_type.as_str() == "IFCSIUNIT")
-        .map_or(1.0, |component| si_prefix_scale(&component));
-    Ok(conversion_value * unit_component_scale)
+/// How many conversion-based units a `UnitComponent` chain may name. Real
+/// files nest one or two; the cap ends a chain that loops.
+const MAX_COMPONENT_DEPTH: usize = 8;
+
+/// The metre scale of the `UnitComponent` of the factor `outer_factor`: an
+/// `IFCSIUNIT`, or a length `IFCCONVERSIONBASEDUNIT` (a chain of 66 `FOOT`),
+/// followed by name first and then by its own factor.
+///
+/// `Ok(None)` for anything else and for a chain past the cap. An error when a
+/// unit of the chain has an unusable factor: the size of the whole is then
+/// unknown, not metres. A unit with no `ConversionFactor` reference has no
+/// factor to name, so the error names `outer_factor`.
+/// Twin of `componentLengthScale` in packages/parser/src/unit-extractor.ts.
+fn component_length_scale(
+    decoder: &mut EntityDecoder,
+    unit_ref: u32,
+    outer_factor: u32,
+    depth: usize,
+) -> Result<Option<f64>> {
+    let Ok(unit) = decoder.decode_by_id(unit_ref) else {
+        return Ok(None);
+    };
+    match unit.ifc_type.as_str() {
+        "IFCSIUNIT" => Ok(Some(si_prefix_scale(&unit))),
+        "IFCCONVERSIONBASEDUNIT"
+            if depth < MAX_COMPONENT_DEPTH && is_unit_type(&unit, "LENGTHUNIT") =>
+        {
+            let named = unit
+                .string_at(slot::IfcConversionBasedUnit::NAME)
+                .and_then(get_conversion_based_unit_factor);
+            if named.is_some() {
+                return Ok(named);
+            }
+            let factor_ref = unit
+                .ref_at(slot::IfcConversionBasedUnit::CONVERSION_FACTOR)
+                .ok_or(Error::UnusableUnitFactor {
+                    factor: outer_factor,
+                    overflowed: false,
+                })?;
+            let (value, component) = conversion_value(decoder, factor_ref)?;
+            let Some(component) = component else {
+                return Ok(None);
+            };
+            let scale = component_length_scale(decoder, component, factor_ref, depth + 1)?;
+            Ok(scale.map(|scale| value * scale))
+        }
+        _ => Ok(None),
+    }
 }
 
 /// Resolve the length-unit scale ONLY when the full unit chain

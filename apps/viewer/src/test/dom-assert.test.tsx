@@ -51,6 +51,25 @@ test('a failed notEqual on a DOM node is short as well', () => {
   }
 });
 
+test('lists of DOM nodes are short in every deep comparison', () => {
+  for (const deepEqual of [looseAssert.deepEqual, looseAssert.deepStrictEqual, assert.deepEqual, assert.deepStrictEqual] as Compare[]) {
+    const error = failure(() => deepEqual([button()], []));
+    assert.ok(error.message.includes('[<button data-testid="save">] (1)'), error.message);
+    assert.equal(typeof error.actual, 'string');
+    deepEqual([], []);
+  }
+});
+
+test('a failed ok without a message names the value and does not quote the call', () => {
+  for (const ok of [looseAssert.ok, assert.ok] as Array<(value: unknown, message?: string) => void>) {
+    const error = failure(() => ok(null));
+    assert.equal(error.message, 'The expression evaluated to a falsy value: null');
+    assert.equal(error.code, 'ERR_ASSERTION');
+    assert.equal(failure(() => ok(null, 'own')).message, 'own');
+    ok(1);
+  }
+});
+
 test('the caller\'s own message and error are kept', () => {
   assert.equal(failure(() => assert.equal(button(), null, 'the button is gone')).message, 'the button is gone');
   const own = new RangeError('own');

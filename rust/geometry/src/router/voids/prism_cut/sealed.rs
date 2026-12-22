@@ -29,6 +29,7 @@ use super::super::geom::enclosing_winding_agreed;
 use super::super::{translate_cutter_mesh, CutterKind, VoidContext};
 use super::detect::opening_aabb_obb;
 use super::frame::{obb_overlaps, PrismFrame};
+use super::idle::idle;
 use super::kit::{add, cross, dot, normalize, scale, sub, V3};
 use super::opening_prism::prepare_prism;
 use super::tjunction_close::close_dropped_slivers;
@@ -118,15 +119,11 @@ pub(in crate::router::voids) fn split(
         return None;
     }
     solids.retain(|s| sealed[s.op]);
-    let rest: Vec<CutterKind> =
-        openings.iter().zip(&sealed).filter(|(_, sealed)| !**sealed).map(|(opening, _)| opening.clone()).collect();
-    let rest = VoidContext {
-        merged_openings: GeometryRouter::merge_rectangular_openings(&rest),
-        openings: rest,
-        param: None,
-        bool2d: None,
-    };
-    Some(Split { cavities: SealedCavities(solids, margin), rest, closed_host: close_dropped_slivers(host) })
+    // The attempt is dropped when its cut comes out open, so the idle openings
+    // can stay out of it here.
+    let idle = idle(host, ctx).unwrap_or_else(|| vec![false; openings.len()]);
+    let done: Vec<bool> = sealed.iter().zip(idle).map(|(&sealed, idle)| sealed || idle).collect();
+    Some(Split { cavities: SealedCavities(solids, margin), rest: ctx.without(&done), closed_host: close_dropped_slivers(host) })
 }
 
 impl SealedCavities {
@@ -179,7 +176,7 @@ fn is_vertical(opening: &CutterKind) -> bool {
 
 /// The closed shells of `opening` in the host's local frame, or its whole mesh
 /// when it does not come apart into closed shells.
-fn shells_of(opening: &CutterKind, origin: V3) -> Vec<Mesh> {
+pub(super) fn shells_of(opening: &CutterKind, origin: V3) -> Vec<Mesh> {
     let mut mesh = match opening {
         CutterKind::Rectangular(min, max, _) => {
             let local = |p: &Point3<f64>| Point3::new(p.x - origin[0], p.y - origin[1], p.z - origin[2]);
@@ -240,7 +237,7 @@ fn mesh_opening(mesh: Mesh, depth: Option<Vector3<f64>>) -> CutterKind {
 /// A cavity's surface is the solid's own, so it has to be one closed shell. The
 /// prism is found on a repaired copy: solids glued into one mesh pass there,
 /// and would leave the wall between them standing in the cavity.
-fn is_one_shell(mesh: &Mesh) -> bool {
+pub(super) fn is_one_shell(mesh: &Mesh) -> bool {
     EdgeLedger::closed_shell_ranges(mesh).is_some_and(|ranges| ranges.len() == 1)
 }
 
@@ -346,12 +343,12 @@ fn extent(t: &[V3; 3], axes: &[V3; 3]) -> (V3, V3) {
     (lo, hi)
 }
 
-fn indices_in_range(mesh: &Mesh) -> bool {
+pub(super) fn indices_in_range(mesh: &Mesh) -> bool {
     let vertices = mesh.positions.len() / 3;
     mesh.indices.iter().all(|&i| (i as usize) < vertices)
 }
 
-fn triangles_of(mesh: &Mesh) -> Vec<[V3; 3]> {
+pub(super) fn triangles_of(mesh: &Mesh) -> Vec<[V3; 3]> {
     let at = |i: u32| std::array::from_fn(|k| f64::from(mesh.positions[i as usize * 3 + k]));
     mesh.indices.chunks_exact(3).map(|t| [at(t[0]), at(t[1]), at(t[2])]).collect()
 }
@@ -373,7 +370,7 @@ mod tests;
 
 #[cfg(test)]
 #[path = "sealed_contact_tests.rs"]
-mod contact_tests;
+pub(super) mod contact_tests;
 
 #[cfg(test)]
 #[path = "sealed_orientation_tests.rs"]

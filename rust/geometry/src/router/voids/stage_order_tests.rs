@@ -19,6 +19,10 @@
 //! - the coaxial union before the disjoint-batch plan;
 //! - the touching-shell retry before the open-rim fallback.
 //!
+//! Idle has no place to pin: it accepts only a host whose openings all have
+//! nothing left to remove, and Sealed never accepts such a host. The tests here
+//! pin what it leaves alone.
+//!
 //! Not pinned here: the shard sweep's `host_mutated` gate. Forcing the sweep
 //! always on or always off changes no output in this crate's tests, and no
 //! host in the local corpus has a face the sweep would drop either way, so no
@@ -155,6 +159,46 @@ fn a_planned_cut_is_tried_before_sealed_cavities_14136() {
     assert!(prism_cut::sealed::split(&host, &ctx, Default::default()).is_some(), "the fixture has a cavity");
 }
 
+/// The plate with a second hole in its profile, and a second opening that lies
+/// in that hole.
+fn plate_with_an_idle_opening(other: CutterKind) -> (Mesh, VoidContext) {
+    let (_, planned) = plate_with_both_fast_paths();
+    let mut profile = planned.bool2d.unwrap().host_profile;
+    let hole = [[3.0, 1.0], [3.0, 2.0], [3.5, 2.0], [3.5, 1.0]];
+    profile.add_hole(hole.map(|[x, y]| Point2::new(x, y)).to_vec());
+    let host = crate::extrusion::extrude_profile_watertight(&profile, 0.2, None).unwrap();
+    let ctx = context(vec![other, mesh_cutter([3.0, 1.0, 0.0], [3.5, 2.0, 0.2], Some(Vector3::z()))]);
+    assert_eq!(prism_cut::idle::idle(&host, &ctx), Some(vec![false, true]), "the fixture has an idle opening");
+    (host, ctx)
+}
+
+fn run_stages(stages: &[strategy::HostStage], host: &Mesh, ctx: &VoidContext) -> (Vec<f32>, Vec<u32>) {
+    let out = Execution::new(Default::default()).run_stages(stages, host.clone(), ctx, 1);
+    (out.positions, out.indices)
+}
+
+/// Beside an opening that has to be cut, an idle one goes through the stages
+/// with it: without it the cut of the other is a different one, which left two
+/// walls of a local model open.
+#[test]
+fn an_idle_opening_beside_a_cut_changes_nothing_14136() {
+    let (host, ctx) = plate_with_an_idle_opening(mesh_cutter([1.0, 1.0, -0.5], [2.0, 2.0, 0.7], Some(Vector3::z())));
+    let without: Vec<_> = strategy::HOST_STAGES.into_iter().filter(|s| !matches!(s, strategy::HostStage::Idle)).collect();
+    assert_eq!(run_stages(&strategy::HOST_STAGES, &host, &ctx), run_stages(&without, &host, &ctx));
+    let shorter = ctx.without(&[false, true]);
+    assert_ne!(run_stages(&without, &host, &ctx), run_stages(&without, &host, &shorter), "the fixture tells the two apart");
+}
+
+/// Beside a cavity it is left out: the host has nothing to cut, and keeps its
+/// own triangles beside the cavity's twelve.
+#[test]
+fn an_idle_opening_beside_a_cavity_is_not_cut_14136() {
+    let (host, ctx) = plate_with_an_idle_opening(mesh_cutter([1.0, 1.0, 0.05], [2.0, 2.0, 0.15], Some(Vector3::z())));
+    let out = GeometryRouter::new().apply_void_context(host.clone(), &ctx, 1);
+    assert_eq!(out.triangle_count(), host.triangle_count() + 12);
+    assert!((mesh_signed_volume(&host).abs() - mesh_signed_volume(&out).abs() - 0.1).abs() < 1e-6);
+}
+
 /// A slab with a cavity and an opening that lies half in a hole of the profile.
 /// The cut of that opening leaves the slab torn, with no failure recorded. The
 /// slab then is what it is without the cavity stage, to the last bit: a cavity
@@ -181,12 +225,10 @@ fn a_cut_that_leaves_a_tear_keeps_the_slab_as_without_the_cavity_stage_14136() {
     let former = cutter(rect([0.4, 0.3], [0.9, 0.8]), [0.1, 0.3]);
     let ctx = context(vec![cutter(rect([-1.6, -1.2], [0.2, -0.7]), [0.0, 0.4]), former]);
     assert!(prism_cut::sealed::split(&host, &ctx, Default::default()).is_some(), "the fixture has a cavity");
-    let run = |stages: &[strategy::HostStage]| Execution::new(Default::default()).run_stages(stages, host.clone(), &ctx, 1);
     let without: Vec<_> = strategy::HOST_STAGES.into_iter().filter(|s| !matches!(s, strategy::HostStage::Sealed)).collect();
-    let expected = run(&without);
+    let expected = Execution::new(Default::default()).run_stages(&without, host.clone(), &ctx, 1);
     assert!(!crate::exact_topology::strict_closed_mesh(&expected), "the fixture's cut leaves a tear");
-    let out = run(&strategy::HOST_STAGES);
-    assert_eq!((out.positions, out.indices), (expected.positions, expected.indices));
+    assert_eq!(run_stages(&strategy::HOST_STAGES, &host, &ctx), (expected.positions, expected.indices));
 }
 
 /// ParamRect is tried before Bool2d: on a host both can cut, the parametric

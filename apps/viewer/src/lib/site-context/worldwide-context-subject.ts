@@ -38,7 +38,9 @@ export async function markWorldwideSubject(snapshot: ContextSnapshot, layer: Sit
   }
   const candidate = candidates[0];
   if (!candidate) return;
-  const feature = layer.features[candidate.index];
-  feature.subject = true;
-  feature.provenance.subjectMatch = { method: 'footprint', overlap: candidate.overlap };
+  for (const index of candidate.indices) {
+    const feature = layer.features[index];
+    feature.subject = true;
+    feature.provenance.subjectMatch = { method: 'footprint', overlap: candidate.overlap };
+  }
 }

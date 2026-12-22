@@ -101,7 +101,7 @@ pub use columnar_index::{ColumnLengthMismatch, ColumnarEntityIndex, SpanBeyondU3
 pub use compatibility::{is_exporter_stratum_alias, EXPORTER_STRATUM_ALIASES};
 pub use decoder::{build_entity_index, EntityDecoder, EntityIndex, GridAxisIndex};
 pub use dense_index::DenseEntityIndex;
-pub use error::{Error, Result};
+pub use error::{Error, RecordWidthLimit, Result};
 pub use fast_parse::{
     extract_coordinate_list_from_entity, extract_coordinate_list_from_entity_f64,
     extract_face_indices_from_entity, parse_coordinates_direct,

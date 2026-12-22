@@ -6,6 +6,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { buildSiteContext } from '../src/build.js';
+import { footprintCentroid } from '../src/parcel-layer.js';
 import { densifyRing, DRAPE_OFFSET, RIBBON_WIDTH } from '../src/parcel-mesh.js';
 import { paraboloid, squareParcel, stubGeodata, type StubOptions } from './stub-geodata.js';
 
@@ -122,6 +123,13 @@ describe('parcel attributes', () => {
     const footprint = [[{ x: 2_600_010, y: 1_199_990 }, { x: 2_600_014, y: 1_199_990 }, { x: 2_600_014, y: 1_199_994 }, { x: 2_600_010, y: 1_199_994 }]];
     await buildSiteContext({ centre: CENTRE, radius: 60, layers: ['parcel'], subject: { footprint }, geodata });
     expect(geodata.calls).toContain('parcelsAtPoint 2600012,1199992');
+  });
+
+  it('finds the centroid of a small footprint with many corners to the millimetre', () => {
+    const at = { x: 2_683_111.37, y: 1_247_923.81 };
+    const ring = Array.from({ length: 64 }, (_, i) => ({ x: at.x + 6 * Math.cos(i * Math.PI / 32), y: at.y + 6 * Math.sin(i * Math.PI / 32) }));
+    const centroid = footprintCentroid([ring]);
+    expect(Math.hypot(centroid.x - at.x, centroid.y - at.y)).toBeLessThan(1e-3);
   });
 });
 

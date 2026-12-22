@@ -195,6 +195,7 @@ fn core_bytes(error: &ifc_lite_core::Error) -> Option<u64> {
         | Error::Utf8(_)
         | Error::UnrepresentableReal(_)
         | Error::MalformedRecord(_)
+        | Error::RecordTooWide { .. }
         | Error::UnusableUnitFactor { .. } => 0,
     })
 }

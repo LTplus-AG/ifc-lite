@@ -38,6 +38,17 @@ export function listAllowedModelIds(ctx: ToolContext): string[] {
   return ctx.registry.list().filter((m) => modelAllowed(ctx.scope, m.id)).map((m) => m.id);
 }
 
+/** The first loaded model the caller's scope permits, for a tool that works the same on any model. */
+export function firstAllowedModel(ctx: ToolContext): LoadedModel | undefined {
+  return ctx.registry.list().find((m) => modelAllowed(ctx.scope, m.id));
+}
+
+/** Whether the open viewer shows a model the token may not read. A call may then learn that a viewer is open, and no more. */
+export function viewerShowsHiddenModel(ctx: ToolContext): boolean {
+  const modelId = ctx.viewer?.state()?.modelId;
+  return Boolean(modelId) && !modelAllowed(ctx.scope, modelId!);
+}
+
 export function resolveModel(ctx: ToolContext, modelId?: string): LoadedModel {
   if (ctx.registry.count() === 0) {
     throw new ToolExecutionError({
@@ -60,12 +71,16 @@ export function resolveModel(ctx: ToolContext, modelId?: string): LoadedModel {
     throw new ToolExecutionError({
       code: ToolErrorCode.MODEL_REQUIRED,
       message: 'Multiple models loaded; pass `model_id` to pick one.',
-      details: { available: ctx.registry.list().map((m) => m.id) },
+      details: { available: listAllowedModelIds(ctx) },
     });
   }
   const only = ctx.registry.resolve();
   if (!only) throw new ToolExecutionError({ code: ToolErrorCode.MODEL_NOT_FOUND, message: 'No model available.' });
-  return assertModelAccess(ctx, only);
+  if (!modelAllowed(ctx.scope, only.id)) {
+    // The caller did not name this model, so the error does not either.
+    throw new ToolExecutionError({ code: ToolErrorCode.PERMISSION_DENIED, message: 'The loaded model is not permitted for this token.' });
+  }
+  return only;
 }
 
 /**

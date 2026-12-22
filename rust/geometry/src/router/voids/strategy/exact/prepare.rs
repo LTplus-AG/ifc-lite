@@ -233,6 +233,7 @@ fn triangle_intersects_inset_box(
     for axis in 0..3 {
         for (bound, sign) in [(lower[axis], -1.0), (upper[axis], 1.0)] {
             let distance = |p: Point3<f64>| sign * (p[axis] - bound);
+            // Starts with three points; an empty clip result returns below.
             let mut previous = *polygon.last().unwrap();
             let mut previous_distance = distance(previous);
             for &point in &polygon {

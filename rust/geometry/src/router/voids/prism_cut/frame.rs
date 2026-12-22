@@ -44,6 +44,7 @@ impl PrismFrame {
     }
     #[inline]
     pub(super) fn d1(&self) -> f64 {
+        // K slabs have K+1 planes, so there is always a last one.
         *self.planes.last().unwrap()
     }
     #[inline]

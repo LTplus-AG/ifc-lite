@@ -83,6 +83,7 @@ pub(super) fn request_digest(req: &ProcessingRequest) -> Result<[u8; 32], Bypass
         features,
         retain_meshes,
         instancing,
+        drop_non_finite,
         door_topology,
         spatial_topology: _,
         entity_ids,
@@ -129,6 +130,7 @@ pub(super) fn request_digest(req: &ProcessingRequest) -> Result<[u8; 32], Bypass
         h.u8(u8::from(*flag));
     }
     h.u8(u8::from(*instancing));
+    h.u8(u8::from(*drop_non_finite));
     match entity_ids {
         None => h.u8(0),
         Some(ids) => {

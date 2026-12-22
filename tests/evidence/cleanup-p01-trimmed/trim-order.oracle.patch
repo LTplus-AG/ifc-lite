@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: MPL-2.0
+diff --git a/rust/geometry/src/trimmed_curve/selectors.rs b/rust/geometry/src/trimmed_curve/selectors.rs
+--- a/rust/geometry/src/trimmed_curve/selectors.rs
++++ b/rust/geometry/src/trimmed_curve/selectors.rs
+@@ -16,5 +16,5 @@
+     pub(crate) fn read(curve: &'a DecodedEntity) -> Self {
+         Self {
+-            first: curve.attr(IfcTrimmedCurve::TRIM2),
++            first: curve.attr(IfcTrimmedCurve::TRIM1),
+             second: curve.attr(IfcTrimmedCurve::TRIM2),
+             cartesian: curve.enum_at(IfcTrimmedCurve::MASTER_REPRESENTATION) == Some("CARTESIAN"),

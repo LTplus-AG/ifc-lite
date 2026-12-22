@@ -59,11 +59,16 @@ impl Mesh {
         if dropped == 0 || kept.is_empty() {
             return 0;
         }
+        self.forget_plane_tags_unless(false);
         // Compact: remap referenced vertices, drop orphans.
         let has_normals = self.normals.len() == self.positions.len();
         let mut remap: Vec<i32> = vec![-1; self.positions.len() / 3];
-        let mut new_pos: Vec<f32> = Vec::with_capacity(kept.len() * 3);
-        let mut new_nrm: Vec<f32> = Vec::with_capacity(if has_normals { kept.len() * 3 } else { 0 });
+        // A kept vertex is referenced at least once and exists at most once,
+        // so the compacted buffers hold at most `min(vertices, kept indices)`
+        // vertices; `kept.len()` alone is ~6x that on an indexed mesh.
+        let max_vertices = kept.len().min(remap.len());
+        let mut new_pos: Vec<f32> = Vec::with_capacity(max_vertices * 3);
+        let mut new_nrm: Vec<f32> = Vec::with_capacity(if has_normals { max_vertices * 3 } else { 0 });
         let mut new_idx: Vec<u32> = Vec::with_capacity(kept.len());
         for &i in &kept {
             let old = i as usize;

@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: MPL-2.0
+diff --git a/rust/geometry/src/router/voids/probe/sweep.rs b/rust/geometry/src/router/voids/probe/sweep.rs
+--- a/rust/geometry/src/router/voids/probe/sweep.rs
++++ b/rust/geometry/src/router/voids/probe/sweep.rs
+@@ -26,5 +26,5 @@
+     decoder: &mut EntityDecoder,
+ ) -> Option<Vector3<f64>> {
+-    let attr = solid.attr(IfcExtrudedAreaSolid::POSITION)?;
++    let attr = solid.attr(IfcExtrudedAreaSolid::EXTRUDED_DIRECTION)?;
+     let direction = decoder.resolve_ref(attr).ok()??;
+     EntityDecoder::direction3_of(&direction).map(Vector3::from)

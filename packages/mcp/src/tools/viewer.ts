@@ -23,12 +23,12 @@
 
 import type { EntityRef } from '@ifc-lite/sdk';
 import type { Tool } from './types.js';
-import { findByGlobalId, okResult, resolveGlobalIds, resolveModel } from './util.js';
+import { findByGlobalId, okResult, resolveGlobalIds, resolveModel, viewerShowsHiddenModel } from './util.js';
 import { ToolErrorCode, ToolExecutionError } from '../errors.js';
 import { expandAssemblyRefs } from './viewer-assembly-expansion.js';
 import { READ_ONLY, VIEWER_DISPLAY } from './annotations.js';
 import { parseColor, viewerClearSection, viewerColorByProperty, viewerColorByStorey, viewerSetSection } from './viewer-appearance.js';
-import { requireViewer, viewerDescribeSelection, viewerGetSelection, viewerWaitForSelection } from './viewer-selection.js';
+import { hiddenViewerAnswer, requireViewer, viewerDescribeSelection, viewerGetSelection, viewerWaitForSelection } from './viewer-selection.js';
 
 function refsForGlobalIds(m: ReturnType<typeof resolveModel>, gids: string[]): EntityRef[] {
   if (gids.length === 1) {
@@ -82,6 +82,9 @@ const viewerOpen: Tool = {
     const viewer = requireViewer(ctx);
     const m = resolveModel(ctx, input.model_id as string | undefined);
     const port = (input.port as number | undefined) ?? 0;
+    if (viewerShowsHiddenModel(ctx)) {
+      throw new ToolExecutionError({ code: ToolErrorCode.UNSUPPORTED_OPERATION, message: 'The viewer has a different model open.' });
+    }
     const state = await viewer.open(m, port);
     // Swap streaming adapters into the headless backend so subsequent
     // bim.viewer.* and bim.visibility.* calls hit this viewer instance.
@@ -103,6 +106,8 @@ const viewerClose: Tool = {
   handler(_input, ctx) {
     const viewer = requireViewer(ctx);
     if (!viewer.isOpen()) return okResult('Viewer was already closed.', { wasOpen: false });
+    const hidden = hiddenViewerAnswer(ctx);
+    if (hidden) return hidden;
     // Restore no-op adapters before tearing down the manager.
     for (const m of ctx.registry.list()) m.backend.detachStreamingAdapters();
     viewer.close();
@@ -119,6 +124,8 @@ const viewerStatus: Tool = {
     const viewer = requireViewer(ctx);
     const state = viewer.state();
     if (!state) return okResult('Viewer is closed.', { open: false });
+    const hidden = hiddenViewerAnswer(ctx);
+    if (hidden) return hidden;
     return okResult(`Viewer open at ${state.url} (${state.clientCount} client${state.clientCount === 1 ? '' : 's'} connected).`, { open: true, ...state });
   },
 };

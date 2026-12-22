@@ -896,18 +896,22 @@ fn collapsed_and_needle_components_are_not_closed_14048() {
 /// vertex, so the adjacency closes; the verdict must not certify a solid.
 #[test]
 fn a_non_finite_corner_proves_nothing_14048() {
-    for bad in [f32::NAN, f32::INFINITY] {
+    let mut control = cube_at(2.0, 1.0, &[]);
+    assert!(orient_mesh_outward_verdict(&mut control).is_single_closed_solid());
+    let cases = [f32::NAN, f32::INFINITY].map(|bad| [0, 1, 2].map(|axis| (bad, axis)));
+    for (bad, axis) in cases.into_iter().flatten() {
         let mut m = cube_at(2.0, 1.0, &[]);
         for p in m.positions.chunks_exact_mut(3) {
             if p == [3.0, 3.0, 3.0] {
-                p[0] = bad;
+                p[axis] = bad;
             }
         }
-        let mut control = cube_at(2.0, 1.0, &[]);
-        assert!(orient_mesh_outward_verdict(&mut control).is_single_closed_solid());
         let v = orient_mesh_outward_verdict(&mut m);
         assert_eq!(v.components, 1);
-        assert!(!v.all_closed && !v.all_orientable, "corner x = {bad}: {v:?}");
+        assert!(
+            !v.all_closed && !v.all_orientable,
+            "corner[{axis}] = {bad}: {v:?}"
+        );
         assert!(!v.is_single_closed_solid());
     }
 }

@@ -19,6 +19,7 @@ use census::record_csg_op;
 mod consolidate;
 mod degenerate_check;
 mod group_cut;
+mod half;
 mod normals;
 pub(crate) mod plane_eps;
 mod topology_diagnostic;
@@ -442,18 +443,6 @@ impl ClippingProcessor {
     /// `near_band_from_extent` is deliberately not reused.
     pub fn clip_mesh(&self, mesh: &Mesh, plane: &Plane) -> Result<Mesh> {
         self.clip_mesh_with_eps(mesh, plane, false)
-            .map(|(clipped, _)| clipped)
-    }
-
-    /// One half of a closed mesh that is cut in two along `plane`: like
-    /// [`Self::clip_mesh`], except for what only touches the plane. A face lying
-    /// ON it stays only with the half whose material it bounds, read from its
-    /// winding: `mesh` has to be wound outward. A triangle that reaches the plane
-    /// from the other half gives this one nothing. `clip_mesh` keeps the face in
-    /// both halves and a sliver without area of the triangle, because each half
-    /// counts the plane as its own.
-    pub(crate) fn clip_half(&self, mesh: &Mesh, plane: &Plane) -> Result<Mesh> {
-        self.clip_mesh_with_eps(mesh, plane, true)
             .map(|(clipped, _)| clipped)
     }
 

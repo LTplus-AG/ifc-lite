@@ -5,7 +5,7 @@
 //! Build ordered plane plans and retain certified cells as seam sources.
 use super::{
     buckets::{BucketKey, Buckets},
-    conform::PlanBucket,
+    conform::{Needle, PlanBucket},
     supported_cells,
 };
 use crate::mesh::Mesh;
@@ -33,6 +33,8 @@ pub(super) struct Planned {
     pub plans: Vec<PlanBucket>,
     pub supported_bids: FxHashSet<u32>,
     pub retained_cells: Mesh,
+    /// The needles a torn, unconformed emission left out.
+    pub dropped: Vec<Needle>,
 }
 
 // Step 2 — three phases over the SAME bucket map.
@@ -145,7 +147,7 @@ pub(super) fn build_with_cache(
         }
         plans.push(plan);
     }
-    Planned { plans, supported_bids, retained_cells }
+    Planned { plans, supported_bids, retained_cells, dropped: Vec::new() }
 }
 
 #[cfg(test)]

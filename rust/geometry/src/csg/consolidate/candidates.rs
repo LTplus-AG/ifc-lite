@@ -6,7 +6,7 @@
 use super::{
     buckets::Buckets,
     complete_conformed_candidate,
-    conform::{build_seam_map, close_needle_gaps, conform_plans, count_open_boundary_edges_at, emit_plans},
+    conform::{build_seam_map, conform_plans, count_open_boundary_edges_at, dropped_needles, emit_plans},
     count_open_boundary_edges, count_spike_triangles,
     plans::Planned,
     source_boundary,
@@ -36,7 +36,7 @@ use nalgebra::Vector3;
 // bucket's kept corners unconditionally cost +61% geometry time on
 // ISSUE_129 (1014 -> 1634 ms) for a map that ~85% of hosts never consult.
 pub(super) fn emit(planned: &mut Planned, buckets: &Buckets, supported: &supported_cells::Supported) -> Option<Mesh> {
-    let Planned { plans, supported_bids, retained_cells } = planned;
+    let Planned { plans, supported_bids, retained_cells, dropped } = planned;
     let (mut output, base_complete) = emit_plans(plans, false);
     supported_cells::append_mesh(&mut output, retained_cells);
     // A region that failed to triangulate is skipped, so an incomplete baseline
@@ -87,8 +87,8 @@ pub(super) fn emit(planned: &mut Planned, buckets: &Buckets, supported: &support
         // The established retries keep their output. Only a failed conform
         // tries the certified original source-boundary partition.
         if !accepted {
-            // `output` still is the unconformed one here.
-            close_needle_gaps(&mut output, plans);
+            // Looked at again once a result is adopted: see `needle_gaps`.
+            *dropped = dropped_needles(plans);
             if let Some(candidate) = source_boundary::build(plans, buckets) {
                 let source_indices = candidate.indices.clone();
                 if let Some(candidate) = complete_conformed_candidate(candidate, true, true) {

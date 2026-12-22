@@ -315,6 +315,16 @@ impl EdgeLedger {
         self.uses.get(&(lo, hi)).map_or(0, |&(f, r)| sign * (i64::from(f) - i64::from(r)))
     }
 
+    /// How often the edge is used `(a -> b, b -> a)`.
+    pub(crate) fn directed_uses(&self, a: Key3, b: Key3) -> (u32, u32) {
+        if a < b {
+            self.uses.get(&(a, b)).copied().unwrap_or_default()
+        } else {
+            let (f, r) = self.uses.get(&(b, a)).copied().unwrap_or_default();
+            (r, f)
+        }
+    }
+
     /// Edges with a net directed tally, oriented so the tally is positive.
     /// Iteration order is the map's: callers that need an order sort.
     pub fn unbalanced(&self) -> impl Iterator<Item = (Key3, Key3, i64)> + '_ {

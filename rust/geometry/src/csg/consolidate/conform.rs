@@ -27,8 +27,8 @@ mod raw;
 mod restore;
 mod snap;
 
-pub(super) use emit::emit_plans;
-pub(super) use needle_gaps::close_needle_gaps;
+pub(super) use emit::{dropped_needles, emit_plans};
+pub(super) use needle_gaps::{close_needle_gaps, Needle};
 pub(super) use open_edges::{count_open_boundary_edges_at, open_edge_endpoints_at};
 use raw::conform_raw_triangles;
 use restore::restore_welded;

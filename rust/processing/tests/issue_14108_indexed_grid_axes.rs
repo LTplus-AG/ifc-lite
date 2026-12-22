@@ -76,14 +76,21 @@ fn rows(count: usize) -> String {
 fn an_axis_curve_past_the_point_cap_is_refused_and_one_at_the_cap_is_not() {
     let tags = |content: &str| axes(content).into_iter().map(|a| a.0).collect::<Vec<_>>();
     let list = |count| GRID.replace("((0.,0.),(10000.,0.))", &rows(count));
-    assert_eq!(axes(&list(4096))[0], axes(GRID)[0], "only the ends matter");
+    assert_eq!(axes(&list(4096))[0], axes(GRID)[0], "the same two ends");
     assert_eq!(tags(&list(4097)), ["B", "1", "2"]);
 
-    let segments = |count| {
-        GRID.replace("INDEXEDPOLYCURVE(#50,$", &format!("INDEXEDPOLYCURVE(#50,({})", vec!["IFCLINEINDEX((1,2))"; count].join(",")))
+    // A chain of N segments runs through N + 1 points.
+    let segments = |count: usize| {
+        let chain: Vec<String> = (1..=count)
+            .map(|i| format!("IFCLINEINDEX(({i},{}))", i + 1))
+            .collect();
+        GRID.replace("((0.,0.),(10000.,0.))", &rows(4096)).replace(
+            "INDEXEDPOLYCURVE(#50,$",
+            &format!("INDEXEDPOLYCURVE(#50,({})", chain.join(",")),
+        )
     };
-    assert_eq!(tags(&segments(4096)), ["A", "B", "1", "2"]);
-    assert_eq!(tags(&segments(4097)), ["B", "1", "2"]);
+    assert_eq!(tags(&segments(4095)), ["A", "B", "1", "2"]);
+    assert_eq!(tags(&segments(4096)), ["B", "1", "2"]);
 
     let polyline = |count: usize| GRID.replace("((#59,#60))", &format!("(({}#60))", "#59,".repeat(count - 1)));
     assert_eq!(tags(&polyline(4096)), ["A", "B", "1", "2"]);

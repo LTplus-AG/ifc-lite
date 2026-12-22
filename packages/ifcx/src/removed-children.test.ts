@@ -426,18 +426,56 @@ describe('#14459 child paths with a slash', () => {
     ], [edges('p', { alias: 'd' }), edges('q', { c: null })]);
   });
 
-  it('removes nothing and warns where a lost alias has no end', () => {
-    const warn = mock.method(console, 'warn', () => {});
-    try {
-      const composed = composeIfcx(file([
-        edges('p', { alias: 'x/e' }), edges('x', { e: 'x/e/e' }), edges('q', { c: 'c' }), edges('c', {}),
-        edges('p', { alias: 'c' }), edges('p', { alias: null }), edges('q', { c: null }),
-      ]));
-      assert.deepEqual([...composed.keys()].sort(), ['c', 'p', 'q', 'x']);
-      assert.equal(warn.mock.calls.filter(call => /^\[ifcx\] .*lost child path/.test(String(call.arguments[0]))).length, 1);
-    } finally {
-      warn.mock.restore();
+  describe('where a lost alias takes too long to follow', () => {
+    /** Composes quietly, and returns the paths and how often it warned about a lost path. */
+    function compose(data: IfcxNode[]): [string[], number] {
+      const warn = mock.method(console, 'warn', () => {});
+      try {
+        const paths = [...composeIfcx(file(data)).keys()].sort();
+        return [paths, warn.mock.calls.filter(call => /^\[ifcx\] .*lost child path/.test(String(call.arguments[0]))).length];
+      } finally {
+        warn.mock.restore();
+      }
     }
+    const removal = [edges('q', { c: 'c' }), edges('c', {}), edges('q', { c: null })];
+
+    it('removes nothing and warns when the alias has no end', () => {
+      const data = [edges('p', { alias: 'x/e' }), edges('x', { e: 'x/e/e' }), edges('p', { alias: 'd' }), edges('d', {})];
+      assert.deepEqual(compose([...data, ...removal]), [['c', 'd', 'p', 'q', 'x'], 1]);
+      // Without a removal there is nothing to find out.
+      assert.deepEqual(compose(data), [['d', 'p', 'x'], 0]);
+    });
+
+    it('stays small when each step adds a long path', () => {
+      // A few kilobytes of file: without a count per segment this takes gigabytes.
+      const data = [edges('p', { alias: 'x/e' }), edges('x', { e: `x${'/e'.repeat(2000)}` }), edges('p', { alias: 'd' }), edges('d', {})];
+      assert.deepEqual(compose([...data, ...removal]), [['c', 'd', 'p', 'q', 'x'], 1]);
+      // One long alias that does end is followed: it names `c`.
+      const long = [edges('p', { alias: `x${'/self'.repeat(2000)}/c` }), edges('x', { self: 'x', c: 'c' }), edges('p', { alias: 'd' }), edges('d', {})];
+      assert.deepEqual(compose([...long, edges('c', {}), edges('x', { c: null })]), [['c', 'd', 'p', 'x'], 0]);
+    });
+
+    it('stays small when an edge name had very many targets', () => {
+      const many = Array.from({ length: 4000 }, (_, i) => `m${i}`);
+      const data = [
+        // The last former target leads through all of them again, without end.
+        edges('p', { alias: 'hub/e' }), ...[...many, 'hub/e/e', 'd'].map(target => edges('hub', { e: target })),
+        ...many.map(path => edges(path, {})), edges('p', { alias: 'd' }), edges('d', {}),
+      ];
+      const [paths, warnings] = compose([...data, ...removal]);
+      assert.equal(paths.length, 4005);
+      assert.equal(warnings, 1);
+    });
+
+    it('stays small when very many holders lost an alias with very many targets', () => {
+      const [holders, targets] = ['h', 't'].map(prefix => Array.from({ length: 3000 }, (_, i) => `${prefix}${i}`));
+      const [paths, warnings] = compose([
+        ...targets.map(path => edges('x', { e: path })), ...holders.map(path => edges(path, { alias: 'x/e' })),
+        ...holders.map(path => edges(path, { alias: 'd' })), ...targets.map(path => edges(path, {})), edges('d', {}), ...removal,
+      ]);
+      assert.equal(paths.length, 6004);
+      assert.equal(warnings, 1);
+    });
   });
 
   it('removes a node whose own path has a slash', () => {

@@ -88,8 +88,13 @@ export function mergeInherits(
   }
 }
 
+/** Whether a `null` removed any of these edges. */
+const byNull = (holders: ReadonlyMap<string, ReadonlyMap<string, boolean>>): boolean =>
+  [...holders.values()].some(names => [...names.values()].includes(true));
+
+const NONE: ReadonlySet<string> = new Set();
 const MAX_WORK = 1_048_576;
-/** For one alias, as in `resolveChildPaths`. */
+/** For one alias, the same number as in `resolveChildPaths`. */
 const MAX_ALIAS_STEPS = 65_536;
 
 /** What is left of an alias to follow, and every node or further alias where that much was left. */
@@ -108,7 +113,8 @@ interface Rest {
  */
 export function noteLostAliases(nodes: ReadonlyMap<string, AuthoredNode>, lost: LostEdges): void {
   const aliases = [...lost.children].filter(([target]) => target.includes('/') && !nodes.has(target));
-  if (!aliases.length) return;
+  // Without a removal nothing can go, so there is nothing to keep either.
+  if (!aliases.length || ![...lost.children.values()].some(byNull)) return;
 
   const formerChildren = new Map<string, Map<string, string[]>>();
   for (const [child, holders] of lost.children) {
@@ -123,39 +129,50 @@ export function noteLostAliases(nodes: ReadonlyMap<string, AuthoredNode>, lost: 
     }
   }
 
+  const parsed = new Map<string, ReturnType<typeof parsePath>>();
   let work = 0;
-  for (const [alias, holders] of aliases) {
-    const displaced = [...holders].flatMap(([holder, edges]) => [...edges].filter(([, byNull]) => !byNull).map(([name]) => [holder, name]));
-    if (!displaced.length) continue;
+  /** Every node the alias may have named, or nothing where that takes more than `limit`. */
+  function namedBy(alias: string, limit: number): Set<string> | undefined {
     const named = new Set<string>();
-    const limit = Math.min(work + MAX_ALIAS_STEPS, MAX_WORK);
     const steps: { at: string; rest: Rest }[] = [{ at: alias, rest: { name: '', next: null, seen: new Set() } }];
     for (let step = steps.pop(); step; step = steps.pop()) {
       const { at, rest } = step;
       if (rest.seen.has(at)) continue;
       rest.seen.add(at);
-      if (++work > limit) {
-        // Without the notes nobody can say which child was removed for good.
-        console.warn('[ifcx] A lost child path takes too long to follow; children removed with null are kept');
-        lost.children.clear();
-        return;
-      }
       if (at.includes('/') && !nodes.has(at)) {
-        const { root, segments } = parsePath(at);
-        if (!segments.length) continue;
-        steps.push({ at: root, rest: segments.reduceRight<Rest>((next, name) => ({ name, next, seen: new Set() }), rest) });
+        let path = parsed.get(at);
+        if (!path) parsed.set(at, path = parsePath(at));
+        // Count before anything is stored: a short file can name long paths again and again.
+        if ((work += path.segments.length + 1) > limit) return undefined;
+        if (!path.segments.length) continue;
+        steps.push({ at: path.root, rest: path.segments.reduceRight<Rest>((next, name) => ({ name, next, seen: new Set() }), rest) });
       } else if (!rest.next) {
         named.add(at);
       } else {
         const node = nodes.get(at);
         const child = node && Object.hasOwn(node.children, rest.name) ? node.children[rest.name] : null;
-        for (const target of [child, ...(formerChildren.get(at)?.get(rest.name) ?? [])]) {
-          if (typeof target === 'string') steps.push({ at: target, rest: rest.next });
-        }
-        for (const target of [...Object.values(node?.inherits ?? {}), ...(lost.inherits.get(at) ?? [])]) {
-          if (typeof target === 'string') steps.push({ at: target, rest });
-        }
+        const children = formerChildren.get(at)?.get(rest.name) ?? [];
+        const templates = Object.values(node?.inherits ?? {});
+        const formerTemplates = lost.inherits.get(at) ?? NONE;
+        if ((work += 1 + children.length + templates.length + formerTemplates.size) > limit) return undefined;
+        if (typeof child === 'string') steps.push({ at: child, rest: rest.next });
+        for (const target of children) steps.push({ at: target, rest: rest.next });
+        for (const target of templates) if (typeof target === 'string') steps.push({ at: target, rest });
+        for (const target of formerTemplates) steps.push({ at: target, rest });
       }
+    }
+    return named;
+  }
+
+  for (const [alias, holders] of aliases) {
+    const displaced = [...holders].flatMap(([holder, edges]) => [...edges].filter(([, removed]) => !removed).map(([name]) => [holder, name]));
+    if (!displaced.length) continue;
+    const named = namedBy(alias, Math.min(work + MAX_ALIAS_STEPS, MAX_WORK));
+    if (!named || (work += named.size * displaced.length) > MAX_WORK) {
+      // Without the notes nobody can say which child was removed for good.
+      console.warn('[ifcx] A lost child path takes too long to follow; children removed with null are kept');
+      lost.children.clear();
+      return;
     }
     for (const child of named) for (const [holder, name] of displaced) noteLostChild(lost, child, holder, name, false);
   }
@@ -209,7 +226,6 @@ function* mutualGroups(composed: ReadonlyMap<string, unknown>, below: Next, abov
 }
 
 type Edges = ReadonlyMap<string, ReadonlySet<string>>;
-const NONE: ReadonlySet<string> = new Set();
 
 /**
  * Whether `top`, which nothing holds any more, is above everything it was once
@@ -255,7 +271,6 @@ function definitionUse(composed: ReadonlyMap<string, ComposedNode>) {
  * or not it was itself below a removed one.
  */
 export function dropRemovedChildren(composed: Map<string, ComposedNode>, { children: lost }: LostEdges): void {
-  const byNull = (holders: Map<string, Map<string, boolean>>) => [...holders.values()].some(names => [...names.values()].includes(true));
   if (![...lost].some(([path, holders]) => composed.has(path) && byNull(holders))) return;
 
   // By path, not by object: composition leaves stubs with no children where it cuts a cycle.

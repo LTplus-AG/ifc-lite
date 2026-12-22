@@ -4,14 +4,16 @@
 
 //! Standalone curve -> polyline sampler used as the surface-of-revolution generator profile.
 
+use crate::curve_source::{trim_bound, CartesianTrimRead, TrimBound};
 use crate::math::tol;
+use crate::trimmed_curve::TrimSelectors;
 use crate::{Point3, TessellationQuality};
-use ifc_lite_core::{slot, DecodedEntity, EntityDecoder};
+use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
 
 use super::conics::{Conic, Span};
 use super::curves::{
-    resolve_present, sample_bspline_curve_polyline,
-    sample_bspline_edge_curve_range, trim_parameter_range, Refused,
+    resolve_present, sample_bspline_curve_polyline, sample_bspline_trimmed, trim_parameter_range,
+    Refused,
 };
 
 /// Sample points along a curve in 3D. Currently handles `IfcLine`, `IfcCircle`,
@@ -98,68 +100,97 @@ fn sample_curve_polyline_guarded(
         let Some(basis) = resolve_present(curve.attr(slot::IfcTrimmedCurve::BASIS_CURVE), decoder)? else {
             return Ok(Vec::new());
         };
-        let basis_kind = basis.ifc_type.as_str().to_uppercase();
-        let sense = curve.logical_at(slot::IfcTrimmedCurve::SENSE_AGREEMENT).unwrap_or(true);
-
-        let mut read_trim_point = |trim| -> Result<Option<Point3<f64>>, Refused> {
-            let Some(list) = curve.list_at(trim) else {
-                return Ok(None);
-            };
-            for value in list {
-                if let Some(id) = value.as_entity_ref() {
-                    let [x, y, z] = decoder.point3(id).map_err(|_| Refused)?;
-                    return Ok(Some(Point3::new(x, y, z)));
-                }
-            }
-            Ok(None)
-        };
-
-        let p1 = read_trim_point(slot::IfcTrimmedCurve::TRIM1)?;
-        let p2 = read_trim_point(slot::IfcTrimmedCurve::TRIM2)?;
-
-        if basis_kind == "IFCCIRCLE" || basis_kind == "IFCELLIPSE" {
-            if let (Some(p_start), Some(p_end)) = (p1, p2) {
-                let kind = if basis_kind == "IFCCIRCLE" { Conic::Circle } else { Conic::Ellipse };
-                return kind.sample(&basis, decoder, quality, Span::Trimmed(&p_start, &p_end, sense));
-            }
-        }
-        if basis_kind == "IFCBSPLINECURVEWITHKNOTS" || basis_kind == "IFCRATIONALBSPLINECURVEWITHKNOTS" {
-            if let Some(p_start) = p1 {
-                let range = trim_parameter_range(curve); // Parameter trims bound it, as in `edge_loop`.
-                let mut pts = sample_bspline_edge_curve_range(&basis, &p_start, sense, range, decoder, quality)?;
-                pts.extend(p2);
-                return Ok(pts);
-            }
-        }
-        if basis_kind == "IFCLINE" {
-            // A trimmed line is just the segment between its two cartesian trim
-            // points. Falling through to `sample_curve_polyline(&basis)` below
-            // would discard Trim1/Trim2 and sample the *raw* IfcLine, whose
-            // IfcVector magnitude is a tool-emitted unit length (e.g. Revit's
-            // 0.3048 = 1 ft) wholly unrelated to the trimmed extent. For a
-            // surface-of-revolution generator profile that inflates the
-            // revolved radius/extent ~50-70x (light-fixture #189538 hull 9.5x,
-            // proxy #209435 hull 3.2x in ISSUE_159).
-            if let (Some(p_start), Some(p_end)) = (p1, p2) {
-                return Ok(if sense {
-                    vec![p_start, p_end]
-                } else {
-                    vec![p_end, p_start]
-                });
-            }
+        if let Some(points) = sample_trimmed(curve, &basis, decoder, quality)? {
+            return Ok(points);
         }
         return sample_curve_polyline_guarded(&basis, decoder, quality, depth + 1, visited);
     }
     Ok(Vec::new())
 }
 
+/// An `IfcTrimmedCurve` between its two bounds, from `Trim1` to `Trim2`
+/// whatever `SenseAgreement` says (IFC4.3 `IfcTrimmedCurve`; on a line .F. only
+/// states that the parameter decreases). `None` for a basis without a
+/// parametrisation here, or without both bounds: the caller samples the basis.
+///
+/// `Trim1` and `Trim2` hold a point, a parameter or both. Sampling the basis
+/// where only parameters are given drew a full circle for an arc, and for a
+/// line its `IfcVector`, whose magnitude is a tool-emitted unit length (e.g.
+/// Revit's 0.3048 = 1 ft) unrelated to the trimmed extent (#14574).
+fn sample_trimmed(
+    curve: &DecodedEntity,
+    basis: &DecodedEntity,
+    decoder: &mut EntityDecoder,
+    quality: TessellationQuality,
+) -> Result<Option<Vec<Point3<f64>>>, Refused> {
+    let trims = TrimSelectors::read(curve);
+    let mut bound = |attr| {
+        trim_bound(
+            attr,
+            trims.cartesian,
+            CartesianTrimRead::CanonicalLeaf,
+            decoder,
+        )
+        .map_err(|_| Refused)
+    };
+    let (Some(first), Some(second)) = (bound(trims.first)?, bound(trims.second)?) else {
+        return Ok(None);
+    };
+    Ok(Some(match basis.ifc_type {
+        IfcType::IfcCircle => Conic::Circle.sample(
+            basis,
+            decoder,
+            quality,
+            Span::Trimmed(first, second, trims.sense),
+        )?,
+        IfcType::IfcEllipse => Conic::Ellipse.sample(
+            basis,
+            decoder,
+            quality,
+            Span::Trimmed(first, second, trims.sense),
+        )?,
+        IfcType::IfcLine => {
+            let (origin, v) = match (first, second) {
+                // Two points are the segment; the basis adds nothing.
+                (TrimBound::Point(_), TrimBound::Point(_)) => Default::default(),
+                _ => line_basis(basis, decoder)?,
+            };
+            let ends = [first, second].map(|bound| Point3::from(bound.on_line(origin, v)));
+            if !ends.iter().flat_map(|p| p.iter()).all(|c| c.is_finite()) {
+                return Err(Refused);
+            }
+            ends.to_vec()
+        }
+        IfcType::IfcBSplineCurveWithKnots | IfcType::IfcRationalBSplineCurveWithKnots => {
+            let range = trim_parameter_range(curve); // Parameter trims bound it, as in `edge_loop`.
+            sample_bspline_trimmed(basis, (first, second), trims.sense, range, decoder, quality)?
+        }
+        _ => return Ok(None),
+    }))
+}
+
 /// An `IfcLine` as the segment from its point along its vector.
 fn sample_line(curve: &DecodedEntity, decoder: &mut EntityDecoder) -> Result<Vec<Point3<f64>>, Refused> {
-    let [x, y, z] = decoder
+    let (origin, v) = line_basis(curve, decoder)?;
+    let end = Point3::from(TrimBound::Parameter(1.0).on_line(origin, v));
+    // A magnitude that carries the end past f64 range draws no segment.
+    if !end.iter().all(|c| c.is_finite()) {
+        return Err(Refused);
+    }
+    Ok(vec![origin.into(), end])
+}
+
+/// An `IfcLine`'s point and its vector, magnitude included. Stricter than the
+/// profile reader (`mesh_line_basis`): a direction that does not read refuses
+/// the line rather than running it along +X (#7779).
+fn line_basis(
+    curve: &DecodedEntity,
+    decoder: &mut EntityDecoder,
+) -> Result<([f64; 3], [f64; 3]), Refused> {
+    let origin = decoder
         .point3_at(curve, slot::IfcLine::PNT.index())
         .map_err(|_| Refused)?
         .ok_or(Refused)?;
-    let start = Point3::new(x, y, z);
     let vector = resolve_present(curve.attr(slot::IfcLine::DIR), decoder)?.ok_or(Refused)?;
     if !vector.ifc_type.as_str().eq_ignore_ascii_case("IFCVECTOR") {
         return Err(Refused);
@@ -174,12 +205,7 @@ fn sample_line(curve: &DecodedEntity, decoder: &mut EntityDecoder) -> Result<Vec
     let dir = nalgebra::Vector3::from(crate::math::v3::unoverflowed([x, y, z]))
         .try_normalize(tol::DIRECTION_MIN_LEN).ok_or(Refused)?;
     let mag = vector.real_at(slot::IfcVector::MAGNITUDE).unwrap_or(1.0);
-    let end = start + dir * mag;
-    // A magnitude that carries the end past f64 range draws no segment.
-    if !(end.x.is_finite() && end.y.is_finite() && end.z.is_finite()) {
-        return Err(Refused);
-    }
-    Ok(vec![start, end])
+    Ok((origin, (dir * mag).into()))
 }
 
 /// The points of an `IfcPolyline` (or any point-reference list), in order.

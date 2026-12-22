@@ -49,7 +49,7 @@ import { basename, join, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { isMainEntry } from '../lib/is-main-entry.mjs';
 import { writeDenseIfc } from './gen-dense-ifc.mjs';
-import { DIALOG_BUTTONS, GENERIC_MODEL_ERROR, MEMORY_WARNING, SERVER_FIRST, classify, expectFlags, mergeFinalSnapshot, optionErrors, parseSize, phaseOf, polledErrorEvent, runCleanup, sampleCpuGeometry, serverAttemptSummary, verdict, withTimeout } from './oom-load-probe-lib.mjs';
+import { DIALOG_BUTTONS, GENERIC_MODEL_ERROR, MEMORY_WARNING, SERVER_FIRST, buildProbeUrl, classify, expectFlags, mergeFinalSnapshot, optionErrors, parseSize, phaseOf, polledErrorEvent, runCleanup, sampleCpuGeometry, serverAttemptSummary, verdict, withTimeout } from './oom-load-probe-lib.mjs';
 import { CPU_GEOMETRY_PROBE, DIALOG_MARKS, NOTICES, PAGE_PROBE } from './oom-load-probe-page.mjs';
 import { installSourceTracker, trackerSummary } from './oom-load-probe-tracker.mjs';
 import { GPU_ARGS } from './retained-qual-browser.mjs';
@@ -179,7 +179,7 @@ export async function runProbe(opts) {
     }
     cg = cgroupOf(unit);
     if (!cg) throw new EnvError(`Chrome did not start inside scope ${unit}`);
-    const page = await openViewerPage(context, `${baseUrl}/?perfTrace=1&perfMem=1`);
+    const page = await openViewerPage(context, buildProbeUrl(baseUrl, opts.query));
     // Tab death is decided only from evidence about this page: its renderer crashed ('crash' is raised
     // when this page's renderer process dies), the page closed, or the browser exited. CDP exposes no
     // target-to-pid mapping (TargetInfo has no pid), so vanished process TYPES never decide it.
@@ -335,7 +335,7 @@ function cli() {
     seed: { type: 'string' }, cap: { type: 'string' }, 'device-memory': { type: 'string' }, cores: { type: 'string' },
     'cpu-quota': { type: 'string' }, gl: { type: 'string' }, expect: { type: 'string' }, out: { type: 'string' },
     'limit-min': { type: 'string' }, 'keep-fixture': { type: 'boolean' }, 'on-memory-dialog': { type: 'string' },
-    'watch-url': { type: 'string' }, 'expect-server-first': { type: 'boolean' },
+    'watch-url': { type: 'string' }, 'expect-server-first': { type: 'boolean' }, query: { type: 'string' },
   } });
   const fail = (m) => { console.error(`oom-load-probe: ${m}`); process.exit(2); };
   if (!v.dist || !existsSync(join(v.dist, 'index.html'))) fail('--dist must point at a built viewer (apps/viewer/dist)');
@@ -349,7 +349,7 @@ function cli() {
     seed: v.seed ? Number(v.seed) : 1, cap: v.cap, deviceMemory: v['device-memory'] ? Number(v['device-memory']) : null, cores,
     cpuQuota: v['cpu-quota'] ?? `${(cores ?? 4) * 100}%`, gl, expect: v.expect, out: v.out && resolve(v.out),
     limitMin: Number(v['limit-min'] ?? 10), keepFixture: Boolean(v['keep-fixture']), onMemoryDialog: v['on-memory-dialog'] ?? 'wait',
-    watchUrl: v['watch-url'], expectServerFirst: Boolean(v['expect-server-first']) };
+    watchUrl: v['watch-url'], expectServerFirst: Boolean(v['expect-server-first']), query: v.query };
   if (opts.expectServerFirst && !opts.watchUrl) fail('--expect-server-first needs --watch-url');
   try { preflight(); } catch (err) { fail(err.message); }
   runProbe(opts).then(({ result, outDir }) => {

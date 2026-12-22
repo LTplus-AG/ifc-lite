@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "perf_probe took a single-dash flag value as a cache directory, so --result-cache -j wrote under ./-j. (#14048)",
+  "key": "rust/processing/examples/bench/operand.rs",
+  "mutation": "tests/evidence/b229-perf-probe-flag-value/behaviour.oracle.patch",
+  "test": "rust/processing/tests/perf_probe_cli.rs"
+}

@@ -235,7 +235,7 @@ function checkMaintainer(user) {
 export function verifyWindow(binding, inputs, run, executionHead, approval, now) {
   assert.match(executionHead, shaPattern);
   const unit = { ...binding, run, executionHead, review: inputs.review_run, artifact: inputs.artifact_id, receipt: inputs.receipt };
-  const scope = binding.phase === 'bootstrap' ? 'four-only' : 'remaining-npm+crates+tags+releases';
+  const scope = binding.phase === 'bootstrap' ? 'four-only' : 'final-three-crates+tags+releases';
   assert.deepEqual(approval, { ...unit, scope, expires: approval.expires }, 'execution not approved');
   assert.ok(Number.isSafeInteger(approval.expires) && approval.expires > now, 'expired execution window');
 }

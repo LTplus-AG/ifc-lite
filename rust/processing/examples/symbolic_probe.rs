@@ -2,30 +2,15 @@
 //! Source-identical public symbolic probe for parent/integration comparisons.
 //! Usage: symbolic_probe model.ifc [iterations] [none|account|source|both].
 //! Authority setup, serialization and full-output hashing are outside timing.
+//! Builds at commits from #8045 on, where `extract_symbolic_data` returns
+//! `Result<_, ProgramStop>`; for an older pin, take this file from that era.
+use ifc_lite_core::hash::fnv1a64;
 use ifc_lite_core::EntityDecoder;
-use ifc_lite_geometry::resource::{
-    with_source_stop, ExecutionAccount, ExecutionPolicy, ProgramStop, ResourceLimits,
-};
+use ifc_lite_geometry::resource::{with_source_stop, ExecutionAccount, ExecutionPolicy, ResourceLimits};
 use ifc_lite_processing::{extract_symbolic_data, SymbolicData};
 use std::time::Instant;
 
 type ProbeResult<T> = Result<T, Box<dyn std::error::Error>>;
-
-// The parent API is infallible; the corrected API reports ProgramStop. Both
-// arms compile this identical adapter, including normalizing inside timing.
-trait SymbolicOutcome {
-    fn into_outcome(self) -> Result<SymbolicData, ProgramStop>;
-}
-impl SymbolicOutcome for SymbolicData {
-    fn into_outcome(self) -> Result<SymbolicData, ProgramStop> {
-        Ok(self)
-    }
-}
-impl SymbolicOutcome for Result<SymbolicData, ProgramStop> {
-    fn into_outcome(self) -> Result<SymbolicData, ProgramStop> {
-        self
-    }
-}
 
 #[derive(Clone, Copy)]
 enum Authority {
@@ -51,13 +36,13 @@ fn with_authority<T>(
     source: &[u8],
     operation: impl FnOnce() -> ProbeResult<T>,
 ) -> ProbeResult<T> {
-    if matches!(mode, Authority::None) {
-        return operation();
+    let bounded = || ExecutionAccount::new(ExecutionPolicy::Bounded(ResourceLimits::default()));
+    match mode {
+        Authority::None => return operation(),
+        Authority::Account => return bounded().scope(operation),
+        Authority::Source | Authority::Both => {}
     }
-    let account = ExecutionAccount::new(ExecutionPolicy::Bounded(ResourceLimits::default()));
-    if matches!(mode, Authority::Account) {
-        return account.scope(operation);
-    }
+    let account = matches!(mode, Authority::Both).then(bounded);
     // A live validated lexical source handle, over the same input bytes.
     // This measures ambient terminal polling, not source-borrow/cache transport.
     let decoder = EntityDecoder::new(source);
@@ -65,10 +50,9 @@ fn with_authority<T>(
     let work = lease.begin_synchronous_work(decoder.execution_identity())?;
     let scope = work.source_borrow_scope();
     with_source_stop(scope.resource_stop_handle(), || {
-        if matches!(mode, Authority::Both) {
-            account.source_scope(operation)
-        } else {
-            operation()
+        match account {
+            Some(account) => account.source_scope(operation),
+            None => operation(),
         }
     })
 }
@@ -78,7 +62,7 @@ fn with_authority<T>(
 #[inline(never)]
 fn timed_extract(source: &[u8]) -> ProbeResult<(SymbolicData, u128)> {
     let start = Instant::now();
-    let data = extract_symbolic_data(std::hint::black_box(source)).into_outcome()?;
+    let data = extract_symbolic_data(std::hint::black_box(source))?;
     Ok((data, start.elapsed().as_nanos()))
 }
 
@@ -100,16 +84,14 @@ fn main() -> ProbeResult<()> {
     let source = std::fs::read(path)?;
     for iteration in 0..iterations {
         let (data, elapsed_ns) = with_authority(authority, &source, || {
-            assert_eq!(
-                ifc_lite_geometry::resource::is_active(),
-                matches!(authority, Authority::Account | Authority::Both)
-            );
+            let expected = matches!(authority, Authority::Account | Authority::Both);
+            if ifc_lite_geometry::resource::is_active() != expected {
+                return Err(format!("{authority_name}: resource account active should be {expected}").into());
+            }
             timed_extract(&source)
         })?;
         let payload = serde_json::to_vec(&data)?;
-        let hash = payload.iter().fold(0xcbf29ce484222325_u64, |hash, byte| {
-            (hash ^ u64::from(*byte)).wrapping_mul(0x100000001b3)
-        });
+        let hash = fnv1a64(&payload);
         if let Some(path) = &capture {
             std::fs::write(path, &payload)?;
         }

@@ -99,13 +99,25 @@ GitHub approval history identifies the run and environment, not a specific
 job. Review each deployment prompt separately, including continuation tags.
 Stop if the runner cannot read the policy, bypass flag or approval history.
 
-#### State after bootstrap
+#### State after the partial Rust publication
 
-Runs 50341651473, 50728054604 and 50743189299 published seven prerequisites.
-Do not repeat bootstrap. After a write, retry missing registry reads only.
-Verify the downloaded SHA-512 before advancing. A conflicting record stops
+Run [50874252583](https://github.com/LTplus-AG/ifc-lite/actions/runs/50874252583)
+completed all 49 npm versions and the first seven crates through
+`ifc-lite-ffi` at 35.1.0. Cargo passed its plugin flag to Node before
+the script name, stopping before the kernel upload. Do not rerun that job
+or bootstrap. Use only `continue` for this recovery. Keep the two older
+Release deployments held. Inventory other writers before any dispatch.
+After a write, retry missing registry reads only. A conflicting record stops
 publication. Preserve approvals and safeguards on all runs using older YAML
 until those runs are terminal.
+
+The review downloads artifact `17463250999` from review `50855108274`.
+Its original receipt SHA-256 must be
+`3dd7149e01d5dca31b57202dd604de8fa1cd404895bb8144d97e1262a88b6f65`.
+If unavailable, stop. The new receipt embeds this evidence under `prior`
+and records the seven public crate checksums and three absent crates.
+Verify the fresh receipt and all original archives from the frozen tree.
+The original receipt cannot authorize another execution.
 
 #### Common recovery procedure
 
@@ -162,7 +174,7 @@ until those runs are terminal.
    | expires | expiry in integer Unix milliseconds |
 
    Set `scope` to `four-only` or
-   `remaining-npm+crates+tags+releases` for the corresponding phase.
+   `final-three-crates+tags+releases` for the corresponding phase.
    Include `executionHead` with the full execution workflow SHA. The guard
    checks expiry and the frozen working tree before writes. The environment
    approval is separate. Never reuse a record for a different run.
@@ -185,11 +197,19 @@ until those runs are terminal.
    SRI), `provenance` (SLSA predicate type, or null if absent on the manual
    package), in that order. The metadata check complements independent
    attestation verification. Repeat steps 2–4 with phase `continue` and
-   fresh approvals covering the remaining 41 approved archives, ten crates,
+   fresh approvals covering only the remaining 35.1.0 crates
+   (`ifc-lite-ifcx-kernel`, `ifc-lite-wasm`, `ifc-lite-geometry-runtime`),
    all 49 package tags on F (including the eight prerequisites), and the root
    release on the original 17.1.0 commit
    `e948ac6af24641e5466746d0f0eb865e8c458dd8`. Leave the server release intact. Obtain separate maintainer permission for the
    exact `ifc-lite-ifcx-kernel` 35.1.0 artifact before authorizing continuation.
+   The approved SHA-256 is `59920793e3669522ff993ad43864a01cb6642718673431b2afc51e3b4581a627`.
+   Require the hosted review to report this digest. The execution job repeats
+   the locked packaging check before crate writes. The npm step verifies all
+   49 public archives and latest tags without publishing. Cargo repacks on publication,
+   so a dedicated credential provider checks the final upload checksum too.
+   A mismatch stops publication and requires reconciliation. Verify the public
+   checksum again before tagging.
    The historical 35.0.0 gap is outside this train. Require npm, semver,
    crates and scaffold verification. Recheck the server binaries and checksums
    separately after the sidecar builds.

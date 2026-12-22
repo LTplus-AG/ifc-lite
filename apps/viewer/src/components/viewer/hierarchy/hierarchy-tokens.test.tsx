@@ -224,6 +224,7 @@ test('HierarchyNode and ModelHeaderRow preserve 24px spacing tokens and icon siz
         virtualRow={{ size: 32, start: 0 }}
         isSelected={false}
         nodeHidden={false}
+        visibilityAction="hide"
         isMultiModel={false}
         modelsCount={1}
         onNodeClick={() => {}}

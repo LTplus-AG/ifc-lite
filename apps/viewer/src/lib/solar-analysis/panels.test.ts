@@ -153,3 +153,97 @@ test('#14190 a panel edge that rounds past a cell boundary does not read the nex
   const [placed] = evaluateLayout([face], { ...spec, width: 0.2, height: 0.3, count: 1 }, [panel]);
   assert.ok(Math.abs(placed.energy - 100) < 1e-9);
 });
+
+// #14190 follow-ups, mirrored in rust/solar/src/panels/tests_14190.rs.
+const square = (size: number, count: number): PanelSpec => ({ count, width: size, height: size, watts: 430, margin: 0, gap: 0 });
+const at = (x: number, y: number, size: number, energy: number) => ({ key: 'roof', x, y, width: size, height: size, energy });
+
+test('#14190 one panel on an oversized uniform roof reaches its peak', () => {
+  // 350 x 350 one-metre positions exceed the 100,000 candidate budget.
+  assert.deepEqual(optimise([roof('roof', 350, 350, [100])], square(1, 1)), [at(0, 0, 1, 100)]);
+  // With slack, the centred grid origin is probed first, as in the WASM engine.
+  assert.deepEqual(optimise([roof('roof', 350.5, 350, [100])], square(1, 1)), [at(0.25, 0, 1, 100)]);
+  // Smaller 250 x 250 uniform roof (exceeds budget only after diagonal offsets) also succeeds.
+  assert.deepEqual(optimise([roof('roof', 250, 250, [100])], square(1, 1)), [at(0, 0, 1, 100)]);
+  // Cumulative candidate overflow across roofs probes the second roof too, matching Rust.
+  assert.deepEqual(
+    optimise([roof('first', 150, 150, [50, 100]), roof('second', 200, 200, [150])], square(1, 1)),
+    [{ key: 'second', x: 0, y: 0, width: 1, height: 1, energy: 150 }],
+  );
+  // Per-axis offset overflow: 40000 x 1 grid has 3 starts -> 120000 x offsets (> MAX_CANDIDATES).
+  assert.deepEqual(optimise([roof('roof', 40_000.5, 1, [100])], square(1, 1)), [at(0.25, 0, 1, 100)]);
+  assert.deepEqual(optimise([roof('roof', 1, 40_000.5, [100])], square(1, 1)), [at(0, 0.25, 1, 100)]);
+  // Non-square panel: portrait origin misses a cutout, rotated origin fits at peak.
+  const notched = roof('roof', 500, 500, [100], [
+    ...rectangle(0, 0, 500, 1.5),
+    ...rectangle(1.5, 1.5, 498.5, 498.5),
+  ]);
+  assert.deepEqual(
+    optimise([notched], { count: 1, width: 1, height: 2, watts: 430, margin: 0, gap: 0 }),
+    [{ key: 'roof', x: 0, y: 0, width: 2, height: 1, energy: 100 }],
+  );
+  // Earlier orientation overflows remaining budget, then later orientation enumerates a peak placement.
+  const rectSpec = { count: 1, width: 1, height: 2, watts: 430, margin: 0, gap: 0 };
+  assert.deepEqual(
+    optimise([
+      roof('a1', 49_990, 2, [100]),
+      roof('a2', 49_990, 2, [100]),
+      roof('b', 10, 3, [150], rectangle(0, 0, 10, 1)),
+    ], rectSpec),
+    [{ key: 'b', x: 0, y: 0, width: 2, height: 1, energy: 150 }],
+  );
+  // Rounding-aware peak comparison: (3 * 100.1) / 3 = 100.09999999999998 still reaches peak 100.1.
+  const wideSpec = { count: 1, width: 3, height: 1, watts: 430, margin: 0, gap: 0 };
+  const rounded = optimise([roof('roof', 999, 1000, new Array<number>(999).fill(100.1))], wideSpec);
+  assert.equal(rounded.length, 1);
+  assert.ok(Math.abs(rounded[0].energy - 100.1) < 1e-12);
+});
+
+test('#14190 oversized roofs without a peak probe keep the candidate budget', () => {
+  assert.throws(() => optimise([roof('roof', 350, 350, [100])], square(1, 2)), /candidate budget/);
+  // The origin lies in the weaker half.
+  assert.throws(() => optimise([roof('roof', 350, 350, [50, 100])], square(1, 1)), /candidate budget/);
+  assert.throws(() => optimise([roof('roof', 40_000.5, 1, [50, 100])], square(1, 1)), /candidate budget/);
+  assert.throws(() => optimise([roof('roof', 40_000.5, 1, [100])], square(1, 2)), /candidate budget/);
+  // Genuine small yield deficit (1e-6 relative) still rejects.
+  const deficit = new Array<number>(999).fill(100);
+  deficit[998] = 100.0001;
+  assert.throws(
+    () => optimise([roof('roof', 999, 1000, deficit)], { count: 1, width: 3, height: 1, watts: 430, margin: 0, gap: 0 }),
+    /candidate budget/,
+  );
+  // Earlier orientation overflow + later enumeration that never reaches peak still rejects.
+  const rectSpec = { count: 1, width: 1, height: 2, watts: 430, margin: 0, gap: 0 };
+  const nonPeakStrip = {
+    ...roof('b', 10, 3, [50, 150], rectangle(0, 0, 10, 1)),
+    nx: 1, ny: 2,
+  };
+  assert.throws(
+    () => optimise([roof('a1', 49_990, 2, [100]), roof('a2', 49_990, 2, [100]), nonPeakStrip], rectSpec),
+    /candidate budget/,
+  );
+  // The origin is off the roof.
+  const half = roof('roof', 350, 350, [100], rectangle(175, 0, 175, 350));
+  assert.throws(() => optimise([half], square(1, 1)), /candidate budget/);
+});
+
+test('#14190 grid validation accepts the producer\'s rounded column count', () => {
+  const check = (width: number, nx: number, cellSize: number) => evaluateLayout(
+    [{ ...roof('roof', width, 0.1, new Array<number>(nx).fill(100)), cellSize }], square(0.1, 1), [at(0, 0, 0.1, 0)]);
+  // 0.30000000000000004 / 0.1 rounds up to 3.0000000000000004, so nx = 4.
+  const width = 0.1 + 0.2;
+  assert.equal(Math.ceil(width / 0.1), 4);
+  assert.ok(Math.abs(check(width, 4, 0.1)[0].energy - 100) < 1e-9);
+  assert.throws(() => check(width, 3, 0.1), /Invalid grid/);
+  assert.equal(check(0.3, 3, 0.1).length, 1);
+  // A column past the face, or one short of it, stays invalid.
+  assert.throws(() => check(1, 2, 1), /Invalid grid/);
+  assert.throws(() => check(1.5, 1, 1), /Invalid grid/);
+});
+
+test('#14190 an overflowing setback area never fits an empty face', () => {
+  const face = roof('roof', 3e155, 3e155, [100], []);
+  const settings = { ...square(1e141, 1), margin: 1e155 };
+  assert.throws(() => evaluateLayout([face], settings, [at(1e155, 1e155, 1e141, 0)]), /footprint/);
+  assert.throws(() => optimise([face], settings), /candidate budget/);
+});

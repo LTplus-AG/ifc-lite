@@ -2,8 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { Decimal } from 'decimal.js';
-import type { CostDiagnostic, CostQuantityDimension } from './cost-types.js';
+import { Decimal } from 'decimal.js';
+import type { CostDiagnostic, CostQuantityDimension, CostSchemaVersion } from './cost-types.js';
 
 export interface EvaluatedCost {
   amount?: Decimal;
@@ -43,6 +43,51 @@ function combinedRateDimension(
   if (dimensions.size <= 1) return dimensions.values().next().value;
   report('INCOMPATIBLE_UNIT', 'Cannot combine cost rates with different quantity dimensions', valueId);
   return false;
+}
+
+function normalizeSameUnitOperands(
+  action: string,
+  operands: EvaluatedCost[],
+  valueId: number,
+  report: CostDiagnosticSink,
+  normalizeImplicitRate?: ImplicitRateNormalizer,
+): { operands: EvaluatedCost[]; rateDimension: CostQuantityDimension | undefined } | false {
+  const explicitRateDimensions = new Set(
+    operands.map(entry => entry.rateDimension).filter(entry => entry !== undefined),
+  );
+  if (explicitRateDimensions.size === 1 && normalizeImplicitRate) {
+    const dimension = explicitRateDimensions.values().next().value as CostQuantityDimension;
+    operands = operands.map(entry => entry.rateDimension === undefined && entry.currency !== undefined
+      ? normalizeImplicitRate(entry, dimension)
+      : entry);
+    if (operands.some(entry => entry.invalid || entry.amount === undefined)) return false;
+  }
+  if (operands.slice(1).some(entry => !sameIdentity(operands[0], entry))) {
+    const currencies = new Set(operands.map(entry => entry.currency).filter(Boolean));
+    report(currencies.size > 1 ? 'MIXED_CURRENCY' : 'INCOMPATIBLE_UNIT',
+      `Cannot ${action} values with different units`, valueId);
+    return false;
+  }
+  const rateDimension = combinedRateDimension(operands, valueId, report);
+  if (rateDimension === false) return false;
+  return { operands, rateDimension };
+}
+
+function moduloUnderflowed(
+  dividend: Decimal,
+  divisor: Decimal,
+  DecimalValue: Decimal.Constructor = Decimal,
+): boolean {
+  const leastPlace = Math.min(dividend.e - dividend.sd() + 1, divisor.e - divisor.sd() + 1);
+  if (leastPlace >= DecimalValue.minE) return false;
+  const Wide = Decimal.clone({
+    precision: DecimalValue.precision,
+    rounding: DecimalValue.rounding,
+    modulo: DecimalValue.modulo,
+    maxE: DecimalValue.maxE,
+    minE: Math.max(-9e15, leastPlace - 1),
+  });
+  return !new Wide(dividend).mod(new Wide(divisor)).isZero();
 }
 
 function multiplicationDimensions(
@@ -115,6 +160,8 @@ function divisionDimensions(
 export function combineCosts(
   operator: string, operands: EvaluatedCost[], valueId: number, report: CostDiagnosticSink,
   normalizeImplicitRate?: ImplicitRateNormalizer,
+  schemaVersion?: CostSchemaVersion,
+  DecimalValue?: Decimal.Constructor,
 ): EvaluatedCost {
   if (operands.length === 0) {
     report('MISSING_VALUE', `IfcCostValue #${valueId} has no arithmetic operands`, valueId);
@@ -126,25 +173,11 @@ export function combineCosts(
   }
   const amounts = operands.map(entry => entry.amount as Decimal);
   if (operator === 'ADD' || operator === 'SUBTRACT') {
-    const explicitRateDimensions = new Set(
-      operands.map(entry => entry.rateDimension).filter(entry => entry !== undefined),
+    const normalized = normalizeSameUnitOperands(
+      operator.toLowerCase(), operands, valueId, report, normalizeImplicitRate,
     );
-    if (explicitRateDimensions.size === 1 && normalizeImplicitRate) {
-      const dimension = explicitRateDimensions.values().next().value as CostQuantityDimension;
-      operands = operands.map(entry => entry.rateDimension === undefined && entry.currency !== undefined
-        ? normalizeImplicitRate(entry, dimension)
-        : entry);
-      if (operands.some(entry => entry.invalid || entry.amount === undefined)) return { invalid: true };
-    }
-    if (operands.slice(1).some(entry => !sameIdentity(operands[0], entry))) {
-      const currencies = new Set(operands.map(entry => entry.currency).filter(Boolean));
-      report(currencies.size > 1 ? 'MIXED_CURRENCY' : 'INCOMPATIBLE_UNIT',
-        `Cannot ${operator.toLowerCase()} values with different units`, valueId);
-      return { invalid: true };
-    }
-    const rateDimension = combinedRateDimension(operands, valueId, report);
-    if (rateDimension === false) return { invalid: true };
-    const normalizedAmounts = operands.map(entry => entry.amount as Decimal);
+    if (!normalized) return { invalid: true };
+    const normalizedAmounts = normalized.operands.map(entry => entry.amount as Decimal);
     let amount = normalizedAmounts[0];
     for (const next of normalizedAmounts.slice(1)) {
       const combined = operator === 'ADD' ? amount.plus(next) : amount.minus(next);
@@ -156,9 +189,9 @@ export function combineCosts(
       amount = combined;
     }
     return finite({
-      amount, currency: operands[0].currency, dimension: operands[0].dimension,
-      rateDimension, monetary: operands[0].monetary,
-      quantityApplied: operands.find(entry => entry.quantityApplied)?.quantityApplied,
+      amount, currency: normalized.operands[0].currency, dimension: normalized.operands[0].dimension,
+      rateDimension: normalized.rateDimension, monetary: normalized.operands[0].monetary,
+      quantityApplied: normalized.operands.find(entry => entry.quantityApplied)?.quantityApplied,
     }, valueId, report);
   }
   if (operator === 'MULTIPLY') {
@@ -201,6 +234,44 @@ export function combineCosts(
     return finite({
       amount, ...dimensions,
       quantityApplied: operands.find(entry => entry.quantityApplied)?.quantityApplied,
+    }, valueId, report);
+  }
+  if (operator === 'MODULO') {
+    if (schemaVersion !== 'IFC4X3') {
+      report('UNSUPPORTED_APPLIED_VALUE', 'Arithmetic operator MODULO is only supported in IFC4X3', valueId);
+      return { invalid: true };
+    }
+    for (const divisor of amounts.slice(1)) {
+      if (divisor.isZero()) {
+        report('DIVISION_BY_ZERO', `IfcCostValue #${valueId} computes modulo by zero`, valueId);
+        return { invalid: true };
+      }
+    }
+    const normalized = normalizeSameUnitOperands(
+      'compute modulo of', operands, valueId, report, normalizeImplicitRate,
+    );
+    if (!normalized) return { invalid: true };
+    // IfcAppliedValue in IFC4X3_ADD2 specifies two positive integers.
+    // As an extension, fold any nonempty list left to right and use truncated
+    // remainder (Decimal.ROUND_DOWN, dividend sign) for signed decimals.
+    const normalizedAmounts = normalized.operands.map(entry => entry.amount as Decimal);
+    let amount = normalizedAmounts[0];
+    for (const next of normalizedAmounts.slice(1)) {
+      const remainder = amount.mod(next);
+      if (!remainder.isFinite()) {
+        report('INVALID_NUMBER', `IfcCostValue #${valueId} produced a non-finite decimal`, valueId);
+        return { invalid: true };
+      }
+      if (remainder.isZero() && !amount.isZero() && moduloUnderflowed(amount, next, DecimalValue)) {
+        report('INVALID_NUMBER', `IfcCostValue #${valueId} underflowed during modulo`, valueId);
+        return { invalid: true };
+      }
+      amount = remainder;
+    }
+    return finite({
+      amount, currency: normalized.operands[0].currency, dimension: normalized.operands[0].dimension,
+      rateDimension: normalized.rateDimension, monetary: normalized.operands[0].monetary,
+      quantityApplied: normalized.operands.find(entry => entry.quantityApplied)?.quantityApplied,
     }, valueId, report);
   }
   report('UNSUPPORTED_APPLIED_VALUE', `Arithmetic operator ${operator || '(missing)'} is not supported`, valueId);

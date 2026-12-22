@@ -17176,7 +17176,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 
-=== zip 9.9.0 ===
+=== zip 9.10.0 ===
 Licence declaration: MIT
 Source: registry+https://github.com/rust-lang/crates.io-index
 Scope: default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)

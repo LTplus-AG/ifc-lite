@@ -8,15 +8,14 @@ import type { EvaluatedScene, EvaluationResult, Evaluator } from './evaluator.js
 import { generatedUseMembers } from './generated-use.js';
 import { checkBakedNodes, hasBakedChildren, matchesStoredOutputs } from './baked-nodes.js';
 import { carrier, compareStamp, matchesProfile, ownKeys, type BakeProfile } from './carrier.js';
-import { CarrierError, hashInputs, PARAM_DERIVED, PARAM_REF, paramRecord, sha256Digest } from './inputs-hash.js';
+import { CarrierError, hashInputs, PARAM_DERIVED, PARAM_REF, paramRecord } from './inputs-hash.js';
 import { jcsCanonicalString } from './jcs.js';
 import { applyEvaluatedMeshes, matchesRecordedOutputs, readEvaluationResult } from './evaluated-meshes.js';
 import { typeNodes } from './type-node.js';
+import { embeddedDefinitionReader, type EmbeddedDefinition, type EmbeddedDefinitionReader } from './embedded-definitions.js';
 
-const DEFINITION = 'ifcxparam::definition';
 const PROFILE = 'ifcxparam::bakeProfile';
 const DEFAULT_PROFILE = ['Body'];
-const DOCUMENT_NAME = /^definition:([0-9a-f]{64})$/;
 const DIGEST = /^sha256-[0-9a-f]{64}$/;
 
 /** Codes of a check that could not finish, so nothing is known to be wrong. */
@@ -31,22 +30,11 @@ function projectProfile(value: unknown): [Profile, string[]] {
 }
 
 function projectContext(composed: ReadonlyMap<string, ComposedNode>) {
-  const documents = new Map<string, string>();
   const profiles = new Map<ComposedNode, Map<Profile, string[] | null>>();
   const projects: ComposedNode[] = [];
   for (const node of composed.values()) {
     if (paramRecord(node.attributes.get(ATTR.CLASS))?.code !== 'IfcProject') continue;
     projects.push(node);
-    for (const [name, child] of node.children) {
-      const match = DOCUMENT_NAME.exec(name);
-      if (!match) continue;
-      const digest = `sha256-${match[1]}`;
-      const json = child.attributes.get(DEFINITION);
-      if (typeof json === 'string' && !documents.has(digest)
-          && sha256Digest(new TextEncoder().encode(json)) === digest) {
-        documents.set(digest, json);
-      }
-    }
   }
   // Keep the authored request for dispatch. When projects share a node,
   // propagate at most one original and one merged request per profile kind.
@@ -73,17 +61,10 @@ function projectContext(composed: ReadonlyMap<string, ComposedNode>) {
       if (!roots.has(child)) add(child, kind, names);
     }
   }
-  return { documents, profiles };
+  return profiles;
 }
 
-function readDefinition(json: string) {
-  const value: unknown = JSON.parse(json);
-  const doc = paramRecord(value);
-  const inputs = doc?.inputs === undefined ? {} : paramRecord(doc.inputs);
-  if (typeof doc?.id !== 'string' || typeof doc.version !== 'string' || inputs === undefined
-      || jcsCanonicalString(value) !== json) {
-    throw new Error('Invalid embedded parametric definition');
-  }
+function bakeDefinition(doc: EmbeddedDefinition) {
   const envelopes = paramRecord(doc.interface)?.envelopes;
   const named = paramRecord(envelopes) ?? {};
   const volumes = Array.isArray(envelopes) ? envelopes : Object.values(named);
@@ -94,7 +75,7 @@ function readDefinition(json: string) {
     ? doc.representations.filter(r => paramRecord(r)?.identifier === 'Clearance') : [];
   const clearance = volumes.length > 0 || entries.length > 0;
   const requiresClearance = [...volumes, ...entries].some(r => paramRecord(r)?.when === undefined);
-  return { id: doc.id, version: doc.version, inputs, clearance, requiresClearance, requiredEnvelopes };
+  return { clearance, requiresClearance, requiredEnvelopes };
 }
 
 function errorMessage(error: unknown): string {
@@ -105,6 +86,7 @@ function* staleOccurrences(
   composed: Map<string, ComposedNode>,
   pathToId: Map<string, number>,
   { onParamDiagnostic, evaluator }: IfcxParseOptions,
+  getDefinition: EmbeddedDefinitionReader,
 ) {
   const bakes = checkBakedNodes(composed);
   // Validate ownership even for classless types whose baked children were
@@ -119,8 +101,8 @@ function* staleOccurrences(
     bakes.delete(node);
   }
   if (bakes.size === 0) return;
-  const { documents, profiles } = projectContext(composed);
-  const definitions = new Map<string, ReturnType<typeof readDefinition>>();
+  const profiles = projectContext(composed);
+  const definitions = new Map<string, ReturnType<typeof bakeDefinition>>();
   for (const [node, bake] of bakes) {
     const path = node.path;
     const expressId = pathToId.get(path);
@@ -156,8 +138,8 @@ function* staleOccurrences(
       onParamDiagnostic?.({ path, status: 'invalid', message: 'Invalid parametric definition pin' });
       continue;
     }
-    const definitionJson = documents.get(pin.digest);
-    if (definitionJson === undefined) {
+    const embedded = getDefinition(pin.digest);
+    if (embedded === undefined) {
       onParamDiagnostic?.({ path, status: 'unresolved', message: 'Pinned parametric definition is unavailable',
         // The stored bake is all there is to show, so say if it could not be checked.
         ...(bake.error ? { code: bake.error.code } : {}) });
@@ -169,15 +151,17 @@ function* staleOccurrences(
     let profileChanged = false;
     let profile = DEFAULT_PROFILE;
     try {
-      let definition = definitions.get(pin.digest);
-      if (!definition) {
-        definition = readDefinition(definitionJson);
-        definitions.set(pin.digest, definition);
-      }
-      if (`${definition.id}@${definition.version}` !== pin.definition) {
+      const { document } = embedded;
+      if (document instanceof Error) throw document;
+      if (`${document.id}@${document.version}` !== pin.definition) {
         throw new Error('Embedded parametric definition does not match the pinned id and version');
       }
-      projection = hashInputs(projected.attributes, definition, projected.typedOwn);
+      let definition = definitions.get(pin.digest);
+      if (!definition) {
+        definition = bakeDefinition(document);
+        definitions.set(pin.digest, definition);
+      }
+      projection = hashInputs(projected.attributes, document, projected.typedOwn);
       if (!stamp) throw new CarrierError('invalidStamp', path);
       // A project's requested Clearance does not require an envelope on a handle.
       const requested = profiles.get(node);
@@ -230,7 +214,7 @@ function* staleOccurrences(
       continue;
     }
     yield {
-      node, expressId, stamp, definitionJson, profileChanged, definitionDigest: pin.digest,
+      node, expressId, stamp, definitionJson: embedded.json, profileChanged, definitionDigest: pin.digest,
       values: projection.values, profile, effective,
     };
   }
@@ -297,8 +281,9 @@ export function evaluateOccurrences(
   composed: Map<string, ComposedNode>,
   pathToId: Map<string, number>,
   options: IfcxParseOptions,
+  getDefinition = embeddedDefinitionReader(composed),
 ) {
-  const stale = staleOccurrences(composed, pathToId, options);
+  const stale = staleOccurrences(composed, pathToId, options, getDefinition);
   const { evaluator, onParamDiagnostic } = options;
   if (evaluator) return evaluateStale(stale, composed, evaluator, onParamDiagnostic);
   for (const { node } of stale) {

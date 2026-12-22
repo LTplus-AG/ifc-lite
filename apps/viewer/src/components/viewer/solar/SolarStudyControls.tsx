@@ -5,6 +5,7 @@
 import { useId, useState, useSyncExternalStore } from 'react';
 import { isPanelAvailable } from '@/lib/panels/availability';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import { useTranslation } from '@/i18n';
 import { setStudyEnabled } from '@/lib/solar-enable';
 import { isFeatureEnabled, subscribeFeatureSelection } from '@/lib/features';
@@ -87,10 +88,10 @@ function PlaybackControls() {
           </select>
         </label>
         <label className="flex items-center gap-1.5">
-          <input type="checkbox" disabled={!located && !daylightOnly} checked={daylightOnly} onChange={(event) => {
+          <Checkbox disabled={!located && !daylightOnly} checked={daylightOnly} onCheckedChange={(on) => {
             const state = useViewerStore.getState();
             state.setSolarPlaying(false);
-            state.setSolarDaylightOnly(event.currentTarget.checked);
+            state.setSolarDaylightOnly(on);
           }} />
           {t('viewportLighting.sunStudyControls.daylightOnly')}
         </label>

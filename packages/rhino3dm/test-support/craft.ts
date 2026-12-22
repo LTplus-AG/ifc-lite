@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { crc32 } from 'node:zlib';
-import { loadRhino, type Rhino } from '../src/runtime.js';
+import { loadRhino, point, transform, type Rhino } from '../src/runtime.js';
 import type { RhinoColor, RhinoImport, RhinoUserStrings, RhinoVector3 } from '../src/index.js';
 
 /**
@@ -13,7 +13,6 @@ import type { RhinoColor, RhinoImport, RhinoUserStrings, RhinoVector3 } from '..
 type Mesh = InstanceType<Rhino['Mesh']>;
 type Attributes = InstanceType<Rhino['ObjectAttributes']>;
 type Geometry = InstanceType<Rhino['GeometryBase']>;
-type Transform = InstanceType<Rhino['Transform']>;
 
 export interface AttributeSpec {
   name?: string; layer?: number; groups?: number[]; userStrings?: RhinoUserStrings; hidden?: boolean;
@@ -36,12 +35,16 @@ export class Craft {
   }
 
   units(name: keyof Rhino['UnitSystem']): this {
-    this.file.settings().modelUnitSystem = this.rhino.UnitSystem[name];
+    if (name === 'CustomUnits') {
+      this.file.settings.modelUnits = this.rhino.LengthUnit.fromCustomUnitSystem('custom', 1, this.rhino.UnitSystem.Meters);
+    } else {
+      this.file.settings.modelUnitSystem = this.rhino.UnitSystem[name];
+    }
     return this;
   }
 
   string(key: string, value: string): this {
-    this.file.strings().set(key, value);
+    this.file.strings.setString(key, value);
     return this;
   }
 
@@ -49,29 +52,29 @@ export class Craft {
     const layer = new this.rhino.Layer();
     layer.name = name;
     layer.color = rgba(spec.color ?? [0, 0, 0, 255]);
-    layer.visible = spec.visible ?? true;
+    layer.isVisible = spec.visible ?? true;
     if (spec.material !== undefined) layer.renderMaterialIndex = spec.material;
     if (spec.parent !== undefined) layer.parentLayerId = this.layerIds[spec.parent];
     for (const [key, value] of spec.userStrings ?? []) layer.setUserString(key, value);
-    const index = this.file.layers().add(layer);
-    this.layerIds[index] = this.file.layers().get(index).id;
+    this.file.layers.add(layer);
+    const index = this.file.layers.count - 1;
+    this.layerIds[index] = this.file.layers.get(index).id;
     return index;
   }
 
   material(name: string, diffuse: RhinoColor, transparency = 0): number {
-    const material = new this.rhino.Material(), table = this.file.materials();
+    const material = new this.rhino.Material(), table = this.file.materials;
     material.name = name;
-    (material as unknown as { diffuseColor: object }).diffuseColor = rgba(diffuse);
+    material.diffuseColor = rgba(diffuse);
     material.transparency = transparency;
     table.add(material);
     return table.count - 1;
   }
 
   group(name: string): number {
-    const group = new this.rhino.Group(), table = this.file.groups();
-    group.name = name;
-    table.add(group);
-    return table.count - 1;
+    const table = this.file.allGroups, index = table.addGroup();
+    table.get(index).name = name;
+    return index;
   }
 
   attributes(spec: AttributeSpec = {}): Attributes {
@@ -90,10 +93,10 @@ export class Craft {
 
   /** A mesh from vertices and faces of three or four vertex indices. */
   mesh(points: number[][], faces: number[][]): Mesh {
-    const mesh = new this.rhino.Mesh(), vertices = mesh.vertices(), list = mesh.faces();
-    for (const [x, y, z] of points) vertices.addPoint3d(x, y, z);
+    const mesh = new this.rhino.Mesh(), vertices = mesh.vertices, list = mesh.faces;
+    for (const [x, y, z] of points) vertices.add(x, y, z);
     for (const f of faces) {
-      if (f.length === 4) list.addQuadFace(f[0], f[1], f[2], f[3]); else list.addTriFace(f[0], f[1], f[2]);
+      if (f.length === 4) list.addFace(f[0], f[1], f[2], f[3]); else list.addFace(f[0], f[1], f[2]);
     }
     return mesh;
   }
@@ -107,67 +110,64 @@ export class Craft {
     );
   }
 
-  addMesh(mesh: Mesh, spec?: AttributeSpec): string { return this.file.objects().addMesh(mesh, this.attributes(spec)); }
-  addCurve(curve: InstanceType<Rhino['Curve']>, spec?: AttributeSpec): string { return this.file.objects().addCurve(curve, this.attributes(spec)); }
-  addPolyline(points: number[][], spec?: AttributeSpec): string { return this.addCurve(new this.rhino.PolylineCurve(points), spec); }
-  addPoint(point: RhinoVector3, spec?: AttributeSpec): string { return this.file.objects().addPoint(point, this.attributes(spec)); }
-  addTextDot(text: string, point: RhinoVector3, spec?: AttributeSpec): string { return this.file.objects().addTextDot(text, point, this.attributes(spec)); }
+  addMesh(mesh: Mesh, spec?: AttributeSpec): string { return this.file.objects.addMesh(mesh, this.attributes(spec)); }
+  addCurve(curve: InstanceType<Rhino['Curve']>, spec?: AttributeSpec): string { return this.file.objects.addCurve(curve, this.attributes(spec)); }
+  addPolyline(points: number[][], spec?: AttributeSpec): string { return this.addCurve(this.polyline(points), spec); }
+  addPoint(position: RhinoVector3, spec?: AttributeSpec): string { return this.file.objects.addPoint(point(position), this.attributes(spec)); }
+  addTextDot(text: string, position: RhinoVector3, spec?: AttributeSpec): string { return this.file.objects.addTextDot(text, point(position), this.attributes(spec)); }
 
   addPointCloud(points: number[][], colors?: RhinoColor[], spec?: AttributeSpec): string {
     const cloud = new this.rhino.PointCloud();
-    points.forEach((p, i) => { if (colors) cloud.addPointColor(p, rgba(colors[i])); else cloud.add(p); });
-    return this.file.objects().addPointCloud(cloud, this.attributes(spec));
+    points.forEach((p, i) => { if (colors) cloud.add(point(p), rgba(colors[i])); else cloud.add(point(p)); });
+    return this.file.objects.addPointCloud(cloud, this.attributes(spec));
   }
 
   /** A six-face box Brep with render meshes on the first `meshedFaces` faces. rhino3dm cannot mesh, so each is one quad. */
   addBrep(meshedFaces: number, spec?: AttributeSpec): string {
-    const brep = this.rhino.Brep.createFromBoundingBox(new this.rhino.BoundingBox([0, 0, 0], [1, 2, 3]));
-    const faces = brep.faces();
+    const brep = this.rhino.Brep.createFromBox({ Min: this.rhino.Point3d.origin, Max: point([1, 2, 3]) });
+    const faces = brep.faces;
     for (let i = 0; i < meshedFaces; i++) {
       const quad = this.mesh([[0, 0, i], [1, 0, i], [1, 2, i], [0, 2, i]], [[0, 1, 2, 3]]);
-      // Upstream's .d.ts has the two arguments the wrong way round.
-      (faces.get(i) as unknown as { setMesh(mesh: Mesh, type: unknown): boolean }).setMesh(quad, this.rhino.MeshType.Render);
+      faces.get(i).setMesh(this.rhino.MeshType.Render, quad);
     }
-    return this.file.objects().addBrep(brep, this.attributes(spec));
+    return this.file.objects.addBrep(brep, this.attributes(spec));
   }
 
   addExtrusion(withMesh: boolean, spec?: AttributeSpec): string {
-    const extrusion = this.rhino.Extrusion.createCylinderExtrusion(new this.rhino.Cylinder(new this.rhino.Circle(1), 2), true, true);
+    const extrusion = this.rhino.Extrusion.createCylinderExtrusion({ BasePlane: this.rhino.Plane.worldXY, Radius: 1, Height1: 0, Height2: 2 }, true, true);
     if (withMesh) extrusion.setMesh(this.box([0, 0, 0], [1, 1, 2]), this.rhino.MeshType.Render);
-    return this.file.objects().addExtrusion(extrusion, this.attributes(spec));
+    return this.file.objects.addExtrusion(extrusion, this.attributes(spec));
   }
 
-  transform(rowMajor: number[]): Transform {
-    const Transform = this.rhino.Transform as unknown as new (diagonal: number) => Transform;
-    const t = new Transform(1) as unknown as Record<string, number>;
-    for (let row = 0; row < 4; row++) for (let col = 0; col < 4; col++) t[`m${row}${col}`] = rowMajor[row * 4 + col];
-    return t as unknown as Transform;
+  polyline(points: number[][]) {
+    return new this.rhino.PolylineCurve(points.map(point));
   }
 
-  /** A text dot as block member geometry. Upstream's .d.ts omits the constructor arguments. */
-  textDot(text: string, point: RhinoVector3): Geometry {
-    return new (this.rhino.TextDot as unknown as new (text: string, point: number[]) => Geometry)(text, point);
+  textDot(text: string, position: RhinoVector3): Geometry {
+    return new this.rhino.TextDot(text, point(position));
   }
 
-  /** A reference to a block, as block member geometry or for `addInstance`. */
-  reference(block: string, rowMajor: number[] = IDENTITY): Geometry {
-    const InstanceReference = this.rhino.InstanceReference as unknown as new (id: string, transform: Transform) => Geometry;
-    return new InstanceReference(block, this.transform(rowMajor));
+  reference(block: string, rowMajor: number[] = IDENTITY) {
+    return new this.rhino.InstanceReferenceGeometry(block, transform(rowMajor));
   }
 
   /** Define a block from geometry; returns its id. Member attributes default to "by parent" colour. */
   block(name: string, members: Geometry[], specs: AttributeSpec[] = []): string {
-    const table = this.file.instanceDefinitions();
+    const table = this.file.instanceDefinitions;
     const attributes = members.map((_, i) => this.attributes(specs[i] ?? { colorSource: 'ColorFromParent' }));
-    const index = table.add(name, '', '', '', [0, 0, 0], members, attributes);
+    const index = table.add(name, '', '', '', this.rhino.Point3d.origin, members, attributes);
     return table.get(index).id;
   }
 
   addInstance(block: string, rowMajor: number[] = IDENTITY, spec?: AttributeSpec): string {
-    return this.file.objects().addInstanceObject(this.reference(block, rowMajor) as InstanceType<Rhino['InstanceReference']>, this.attributes(spec));
+    return this.file.objects.addInstanceObject(this.reference(block, rowMajor), this.attributes(spec));
   }
 
-  bytes(): Uint8Array { return this.file.toByteArray(); }
+  bytes(): Uint8Array {
+    const options = new this.rhino.File3dmWriteOptions();
+    options.version = 8;
+    return this.file.toByteArray(options);
+  }
 }
 
 /**
@@ -281,10 +281,9 @@ export function nonFiniteCoordinates(result: RhinoImport): string[] {
 
 /** The ids of the objects openNURBS wrote as block members, in object table order. */
 export function blockMemberIds(c: Craft): string[] {
-  const table = c.file.objects(), ids: string[] = [];
-  for (let i = 0; i < table.count; i++) {
-    const attributes = table.get(i).attributes();
-    if (attributes.isInstanceDefinitionObject) ids.push(attributes.id);
+  const table = c.file.objects, ids: string[] = [];
+  for (const { attributes } of table) {
+    if (attributes.isInstanceDefinitionObject) ids.push(attributes.objectId);
   }
   return ids;
 }

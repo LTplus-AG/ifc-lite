@@ -18,9 +18,12 @@ pub use sources::surfaces;
 #[path = "normals_check.rs"]
 mod check;
 pub use check::{Surface, Check, angle, check_mesh};
-fn norm(v: [f64; 3]) -> f64 { dot(v,v).sqrt() }
-fn scale(v: [f64; 3], s: f64) -> [f64; 3] { v.map(|x| x*s) }
-fn add(a: [f64; 3], b: [f64; 3]) -> [f64; 3] { std::array::from_fn(|i| a[i]+b[i]) }
+use check::{add, norm, scale};
+#[cfg(test)]
+#[path = "normals_tests.rs"]
+mod tests;
+
+use super::prism::sweepable;
 
 fn extrusion(source: &AnalyticExtrusion, world: &[f64;16]) -> Option<Vec<Surface>> {
     if source.status != AnalyticStatus::Complete {return None;}
@@ -32,8 +35,10 @@ fn extrusion(source: &AnalyticExtrusion, world: &[f64;16]) -> Option<Vec<Surface
     let depth = source.depth?;
     let origin = transform(&frame,[0.;3]);
     let normal = unit(cross(vector(&frame,[1.,0.,0.]),vector(&frame,[0.,1.,0.])))?;
-    let sweep_sign = dot(normal,direction).signum();
-    if sweep_sign == 0. || !depth.is_finite() || depth <= 0. {return None;}
+    // A direction in the profile plane (or NaN) sweeps no solid; it has no cap side.
+    let along = dot(normal,direction);
+    if !along.is_finite() || along == 0. || !depth.is_finite() || depth <= 0. {return None;}
+    let sweep_sign = along.signum();
     let normal = scale(normal,sweep_sign);
     let mut result = vec![Surface::Plane {origin,normal:scale(normal,-1.)},
         Surface::Plane {origin:add(origin,scale(direction,depth)),normal}];
@@ -42,6 +47,7 @@ fn extrusion(source: &AnalyticExtrusion, world: &[f64;16]) -> Option<Vec<Surface
         if area == 0. || !area.is_finite() { return None; }
         let sign = sweep_sign * area.signum() * if boundary.kind == ProfileLoopKind::Outer {1.} else {-1.};
         for edge in &boundary.segments {
+            if !sweepable(edge) {return None;}
             result.push(match *edge {
                 AnalyticCurveSegment::Line {start,end} => Surface::Plane {
                     origin:transform(&frame,start),
@@ -53,27 +59,29 @@ fn extrusion(source: &AnalyticExtrusion, world: &[f64;16]) -> Option<Vec<Surface
             });
         }
     }
-    Some(result)
+    finite(result)
+}
+/// Finite sources can still overflow (a 1e308 placement plus a 1e308 depth); an infinite
+/// or NaN surface is no source normal.
+fn finite(surfaces: Vec<Surface>) -> Option<Vec<Surface>> {
+    surfaces.iter().all(Surface::is_finite).then_some(surfaces)
 }
 fn disk(segments: &[AnalyticCurveSegment], radius: f64, inner: Option<f64>) -> Option<Vec<Surface>> {
+    if !radius.is_finite() || radius <= 0. || inner.is_some_and(|r| !r.is_finite() || r <= 0. || r >= radius)
+        || !segments.iter().all(sweepable) {return None;}
     let mut result = Vec::new();
     for segment in segments {
         result.push(Surface::Disk { directrix:segment.clone(),radius,sign:1. });
         if let Some(radius) = inner { result.push(Surface::Disk {directrix:segment.clone(),radius,sign:-1.}); }
     }
-    for (segment,end) in [(segments.first()?,false),(segments.last()?,true)] {
-        let (origin,tangent) = match *segment {
-            AnalyticCurveSegment::Line {start,end:b} => (if end {b} else {start},unit(sub(b,start))?),
-            AnalyticCurveSegment::Arc {center,normal,x_axis,radius,start_angle,sweep_angle} => {
-                let a = start_angle + if end {sweep_angle} else {0.};
-                let y = cross(normal,x_axis);
-                (add(center,scale(add(scale(x_axis,a.cos()),scale(y,a.sin())),radius)),
-                    scale(add(scale(x_axis,-a.sin()),scale(y,a.cos())),sweep_angle.signum()))
-            }
-        };
-        result.push(Surface::Plane {origin,normal:scale(tangent,if end {1.} else {-1.})});
+    // The canonical endpoint frame: it refuses an overflowing end angle and a tangent
+    // that an invalid arc frame leaves zero, either of which once made a NaN or zero cap.
+    let first = segments.first()?.endpoint_frame()?;
+    let last = segments.last()?.endpoint_frame()?;
+    for (point, tangent, outward) in [(first.start, first.start_tangent?, -1.), (last.end, last.end_tangent?, 1.)] {
+        result.push(Surface::Plane {origin:add(point.origin,point.offset),normal:scale(tangent,outward)});
     }
-    Some(result)
+    finite(result)
 }
 
 pub fn check(product: &ShapeOnlyProduct, source: &[Surface]) -> Result<Check,String> {

@@ -84,7 +84,7 @@ export class GaussianSplatLayer implements GaussianSplatApi {
     const local = ops.decomposeSimilarity(input.placement.matrix);
     const backend = await this.slot.backendFor(requireDevice(this.host.device()));
     checkpoint();
-    if (!backend.upstreamReverseZ) throw new GaussianSplatError('upstream-capability-missing', 'Installed @luma.gl/splats lacks reverse-Z or camera-distance ordering (luma.gl #3619, KHR_gaussian_splatting).');
+    if (!backend.upstreamReverseZ) throw new GaussianSplatError('upstream-capability-missing', 'Installed @luma.gl/engine/splats lacks reverse-Z or camera-distance ordering (luma.gl #3619, KHR_gaussian_splatting).');
     return this.queue.run(async () => {
       checkpoint();
       const { modelIndex } = input, slot = this.nextSlot++;

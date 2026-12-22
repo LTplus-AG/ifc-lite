@@ -39,18 +39,16 @@ import {
   type GeoreferencingUpdateInput,
 } from './types.js';
 
-type Attrs = Record<string, unknown>;
-
 const UPDATE_KEYS = ['ProjectedCRS', 'MapConversion', 'rotationDegrees'] as const;
 
-function attributesOf(state: object | null, fields: readonly string[]): Attrs | null {
+function attributesOf<T extends object>(state: Partial<T> | null, fields: readonly (keyof T)[]): Partial<T> | null {
   if (!state) return null;
-  const src = state as Attrs;
-  return Object.fromEntries(fields.filter((f) => src[f] !== undefined).map((f) => [f, src[f]]));
+  const src = state;
+  return Object.fromEntries(fields.filter((f) => src[f] !== undefined).map((f) => [f, src[f]])) as Partial<T>;
 }
 
-function given(obj: Attrs): string[] {
-  return Object.keys(obj).filter((k) => obj[k] !== undefined);
+function given<T extends object>(obj: T): (keyof T & string)[] {
+  return (Object.keys(obj) as (keyof T & string)[]).filter((k) => obj[k] !== undefined);
 }
 
 export function planUpdate(input: GeoreferencingUpdateInput, ctx: PlanContext): GeorefWritePlan {
@@ -59,9 +57,9 @@ export function planUpdate(input: GeoreferencingUpdateInput, ctx: PlanContext): 
   rejectUnknownKeys(input, UPDATE_KEYS, '');
   rejectUnknownKeys(input.ProjectedCRS, CRS_FIELDS, 'ProjectedCRS');
   rejectUnknownKeys(input.MapConversion, MC_FIELDS, 'MapConversion');
-  const crsIn = { ...input.ProjectedCRS } as Attrs;
+  const crsIn: Partial<GeorefProjectedCRSAttributes> = { ...input.ProjectedCRS };
   if (restatesUnnamedEPSet(cur, crsIn.Name)) delete crsIn.Name;
-  const mcIn = (input.MapConversion ?? {}) as Attrs;
+  const mcIn: Partial<GeorefMapConversionAttributes> = (input.MapConversion ?? {});
   if (given(crsIn).length + given(mcIn).length === 0 && input.rotationDegrees === undefined) {
     throw new GeoreferencingError('MISSING_INPUT', 'update was given nothing to change: pass ProjectedCRS and/or MapConversion attributes, or rotationDegrees.');
   }
@@ -99,9 +97,9 @@ export function planUpdate(input: GeoreferencingUpdateInput, ctx: PlanContext): 
   }
 
   // ---- ProjectedCRS ----
-  const crsChanges: Attrs = {};
+  const crsChanges: Partial<GeorefProjectedCRSAttributes> = {};
   for (const f of given(crsIn)) crsChanges[f] = f === 'MapUnit' ? requireMapUnit(crsIn[f]) : requireText(crsIn[f], `ProjectedCRS.${f}`);
-  const curCrs = attributesOf(cur.ProjectedCRS, CRS_FIELDS);
+  const curCrs = attributesOf<GeorefProjectedCRSAttributes>(cur.ProjectedCRS, CRS_FIELDS);
   if (given(crsChanges).length > 0 && cur.ProjectedCRS?.wellKnownText) {
     throw new GeoreferencingError(
       'CONTRADICTION',
@@ -119,20 +117,20 @@ export function planUpdate(input: GeoreferencingUpdateInput, ctx: PlanContext): 
       );
     }
   }
-  const mergedCrs = curCrs || given(crsChanges).length > 0 ? { ...curCrs, ...crsChanges } as unknown as GeorefProjectedCRSAttributes : null;
+  const mergedCrs = curCrs || given(crsChanges).length > 0 ? { ...curCrs, ...crsChanges } as GeorefProjectedCRSAttributes : null;
 
   // ---- MapConversion ----
-  const mcChanges: Attrs = {};
+  const mcChanges: Partial<GeorefMapConversionAttributes> = {};
   for (const f of ['Eastings', 'Northings', 'OrthogonalHeight'] as const) {
     if (mcIn[f] !== undefined) mcChanges[f] = requireNumber(mcIn[f], `MapConversion.${f}`);
   }
   if (mcIn.Scale !== undefined) mcChanges.Scale = requireNumber(mcIn.Scale, 'MapConversion.Scale', { positive: true });
   if (mcIn.XAxisAbscissa !== undefined || mcIn.XAxisOrdinate !== undefined || input.rotationDegrees !== undefined) {
-    const rotation = resolveRotation(mcIn as Partial<GeorefMapConversionAttributes>, input.rotationDegrees);
+    const rotation = resolveRotation(mcIn, input.rotationDegrees);
     mcChanges.XAxisAbscissa = rotation.XAxisAbscissa;
     mcChanges.XAxisOrdinate = rotation.XAxisOrdinate;
   }
-  const curMc = attributesOf(cur.MapConversion, MC_FIELDS);
+  const curMc = attributesOf<GeorefMapConversionAttributes>(cur.MapConversion, MC_FIELDS);
   if (mcIn.FactorX !== undefined || mcIn.FactorY !== undefined || mcIn.FactorZ !== undefined) {
     if (cur.MapConversion?.type === 'IfcMapConversion' && cur.MapConversion.expressId !== undefined) {
       throw new GeoreferencingError(
@@ -142,7 +140,7 @@ export function planUpdate(input: GeoreferencingUpdateInput, ctx: PlanContext): 
       );
     }
     const factors = resolveFactors(
-      { FactorX: (mcIn.FactorX === undefined ? curMc?.FactorX : mcIn.FactorX) as number, FactorY: (mcIn.FactorY === undefined ? curMc?.FactorY : mcIn.FactorY) as number, FactorZ: (mcIn.FactorZ === undefined ? curMc?.FactorZ : mcIn.FactorZ) as number },
+      { FactorX: (mcIn.FactorX === undefined ? curMc?.FactorX : mcIn.FactorX), FactorY: (mcIn.FactorY === undefined ? curMc?.FactorY : mcIn.FactorY), FactorZ: (mcIn.FactorZ === undefined ? curMc?.FactorZ : mcIn.FactorZ) },
       ctx.facts.fileSchema,
       ctx.facts.supportsScaled && storage === 'entities',
     );
@@ -157,10 +155,10 @@ export function planUpdate(input: GeoreferencingUpdateInput, ctx: PlanContext): 
     ], 'A new IfcMapConversion');
     requireAnchor(ctx.facts, storage);
   }
-  const mergedMc = curMc || creatingMc ? { ...curMc, ...mcChanges } as unknown as GeorefMapConversionAttributes : null;
+  const mergedMc = curMc || creatingMc ? { ...curMc, ...mcChanges } as GeorefMapConversionAttributes : null;
   // Keep the reader’s defaults for omitted ePSet offsets. An absent entity offset still needs an explicit value.
   if (mergedMc && !creatingMc) {
-    const absent = ['Eastings', 'Northings', 'OrthogonalHeight'].filter((f) => typeof (mergedMc as unknown as Attrs)[f] !== 'number');
+    const absent = (['Eastings', 'Northings', 'OrthogonalHeight'] as const).filter((f) => typeof mergedMc[f] !== 'number');
     if (absent.length > 0) throw new GeoreferencingError('MISSING_INPUT', `The IfcMapConversion has no ${absent.join(', ')} (unset in the file); update would keep a value it does not know. Pass ${absent.map((f) => `MapConversion.${f}`).join(', ')}.`, absent.map((f) => `MapConversion.${f}`));
   }
   if (
@@ -194,7 +192,7 @@ export function planUpdate(input: GeoreferencingUpdateInput, ctx: PlanContext): 
 
   if (storage === 'propertySets') {
     const ops: PropertySetOp[] = [];
-    const write = (location: typeof ctx.facts.ePSetMapConversion, canonical: string, changes: Attrs, fields: readonly string[]) => {
+    const write = <T extends object>(location: typeof ctx.facts.ePSetMapConversion, canonical: string, changes: T, fields: readonly (keyof T & string)[]) => {
       if (given(changes).length === 0) return;
       const hostId = location?.hostId ?? requireAnchor(ctx.facts, storage);
       const pset = location?.name ?? canonical;
@@ -219,7 +217,7 @@ export function planUpdate(input: GeoreferencingUpdateInput, ctx: PlanContext): 
   if (sessionCreated) {
     return { ...base, georefMutations: withSourceCrs(toExporterMutations(mergedCrs, mergedMc), ctx.facts), propertySetOps: [] };
   }
-  const changes = toExporterMutations(crsChanges as Partial<GeorefProjectedCRSAttributes>, (creatingMc ? mergedMc : mcChanges) as Partial<GeorefMapConversionAttributes>);
+  const changes = toExporterMutations(crsChanges, (creatingMc ? mergedMc : mcChanges));
   const prior = ctx.pending ?? {};
   const georefMutations = {
     ...(prior.projectedCRS || changes.projectedCRS ? { projectedCRS: { ...prior.projectedCRS, ...changes.projectedCRS } } : {}),

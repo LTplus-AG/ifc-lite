@@ -152,6 +152,7 @@
     "typedoc": "^0.28.20",
     "typescript": "^6.0.3",
     "typescript-7": "npm:typescript@7.0.2",
+    "wgsl_reflect": "1.6.0",
     "yaml": "^2.9.1"
   },
   "engines": {
@@ -208,12 +209,12 @@
       "@swc/core@1.15.8": "patches/@swc__core@1.15.8.patch",
       "@radix-ui/react-popover@1.1.23": "patches/@radix-ui__react-popover@1.1.23.patch",
       "typedoc@0.28.20": "patches/typedoc@0.28.20.patch",
-      "@luma.gl/splats@9.4.2": "patches/@luma.gl__splats@9.4.2.patch",
       "@meimu/mutracer@0.4.0": "patches/@meimu__mutracer@0.4.0.patch",
       "@a2ui/web_core@0.18.0": "patches/@a2ui__web_core@0.18.0.patch",
       "@a2ui/agent@0.4.0": "patches/@a2ui__agent@0.4.0.patch",
       "@a2ui/react@0.17.1": "patches/@a2ui__react@0.17.1.patch",
-      "typescript@7.0.2": "patches/typescript@7.0.2.patch"
+      "typescript@7.0.2": "patches/typescript@7.0.2.patch",
+      "@luma.gl/engine@10.0.6": "patches/@luma.gl__engine@10.0.6.patch"
     }
   }
 }

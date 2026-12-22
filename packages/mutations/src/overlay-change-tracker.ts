@@ -4,12 +4,45 @@ import { cooperativeOverlay } from './cooperative-overlay-access.js';
 
 type Listener = (id: number | null) => void;
 const listeners = new WeakMap<object, Set<Listener>>();
+const batches = new WeakMap<object, Set<number | null>>();
 const origins = new WeakMap<MutablePropertyView, { view: MutablePropertyView; revision: number }>();
 
 /** @internal Notify only invalidation; subscribers must read after the write. */
 export function overlayChanged(view: object, id: number | null = null): void {
+  const held = batches.get(view);
+  if (held) { held.add(id); return; }
   const bucket = listeners.get(view);
-  if (bucket) for (const listener of bucket) listener(id);
+  if (!bucket) return;
+  // Listeners added by a callback wait for the next write; removed ones are skipped.
+  for (const listener of [...bucket]) if (bucket.has(listener)) listener(id);
+}
+/** @internal Run a multi-step edit and notify once per changed id after it is whole. */
+export function batchOverlayChanges<T>(view: object, action: () => T): T {
+  if (batches.has(view)) return action();
+  const held = new Set<number | null>();
+  batches.set(view, held);
+  try { return action(); }
+  finally {
+    batches.delete(view);
+    for (const id of held) overlayChanged(view, id);
+  }
+}
+/**
+ * Calls `listener` after each effective write to `view`, including skip-history
+ * and remote writes, which advance `getMutationRevision()` without any store
+ * notification. The listener is told nothing about the write: read what you
+ * need afterwards. It may fire several times for one restoration. A listener
+ * that throws is reported to the console and never interrupts the write or the
+ * other listeners. Returns the unsubscribe.
+ */
+export function subscribeOverlayChanges(view: object, listener: () => void): () => void {
+  const subscriber: Listener = () => {
+    try { listener(); } catch (error) { console.error('[ifc-lite] overlay change listener threw', error); }
+  };
+  let bucket = listeners.get(view);
+  if (!bucket) listeners.set(view, bucket = new Set());
+  bucket.add(subscriber);
+  return () => { bucket.delete(subscriber); };
 }
 /** @internal Detached drafts may borrow a matching parent's read inventory. */
 export function registerOverlayOrigin(draft: MutablePropertyView, view: MutablePropertyView): void {

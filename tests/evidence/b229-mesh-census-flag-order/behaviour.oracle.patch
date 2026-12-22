@@ -1,0 +1,11 @@
+--- a/rust/processing/examples/mesh_census/cli.rs
++++ b/rust/processing/examples/mesh_census/cli.rs
+@@ -30,7 +30,7 @@ pub(super) fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Cli,
+     let mut args = args.into_iter();
+     while let Some(arg) = args.next() {
+         match arg.as_str() {
+-            "--no-voids" if cli.models.is_empty() && cli.ids.is_none() => cli.no_voids = true,
++            "--no-voids" => cli.no_voids = true,
+             "--ids" => {
+                 let list = args.next().ok_or("--ids needs a comma-separated list of express ids")?;
+                 let ids = list

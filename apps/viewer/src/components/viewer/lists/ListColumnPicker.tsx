@@ -24,6 +24,8 @@ export interface ColumnPickerProps {
   discovered: DiscoveredColumns;
   /** Every currently-defined zone set (issue #1810) — one quick-add chip per set. */
   zoneSets: ZoneSet[];
+  /** Classification systems in the loaded models (#14403) — one quick-add chip per system. */
+  classificationSystems?: readonly string[];
   selectedIds: Set<string>;
   materialId: ReturnType<typeof createMaterialIdResolver>;
   onAdd: (col: ColumnDefinition) => void;
@@ -35,6 +37,7 @@ export function ColumnPicker({
   layerColumns,
   discovered,
   zoneSets,
+  classificationSystems,
   selectedIds,
   materialId,
   onAdd,
@@ -60,7 +63,10 @@ export function ColumnPicker({
   );
 
   const lenses = useViewerStore((st) => st.savedLenses);
-  const dynamicColumns = useMemo(() => dynamicListColumns(zoneSets, lenses), [zoneSets, lenses]);
+  const dynamicColumns = useMemo(
+    () => dynamicListColumns(zoneSets, lenses, classificationSystems),
+    [zoneSets, lenses, classificationSystems],
+  );
 
   return (
     <div className="space-y-2">

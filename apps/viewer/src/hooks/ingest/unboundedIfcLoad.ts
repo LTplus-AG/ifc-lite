@@ -6,7 +6,8 @@ import type { CoordinateInfo, GeometryResult } from '@ifc-lite/geometry';
 import { totalYupOffset } from '@ifc-lite/geometry/world-frame';
 import { toast } from '../../components/ui/toast.js';
 import { resolve } from '../../i18n/registry.js';
-import { UnboundedSessionCoordinator } from '../../lib/unbounded/unbounded-coordinator.js';
+import { getGlobalRenderer, isGlobalRendererConfigured, subscribeGlobalRenderer } from '../../lib/renderer-ref.js';
+import { UnboundedPreAdmissionError, UnboundedSessionCoordinator } from '../../lib/unbounded/unbounded-coordinator.js';
 import { useViewerStore } from '../../store/index.js';
 import { waitRendererReady } from '../sceneSnapshotLoad.js';
 import { RENDERER_START_MS, webGPUUnavailable } from '../useWebGPU.js';
@@ -23,6 +24,8 @@ interface StreamingLoad {
   onError: LoadFailureReporter;
   /** Ends the loading UI for a load refused before the session starts. */
   settle: () => void;
+  /** When true (optional < 2 GiB streaming), pre-admission capability failures return `'fallback'` so standard admission runs. */
+  fallbackAllowed?: boolean;
 }
 
 type Point = readonly [number, number, number];
@@ -52,23 +55,46 @@ export function streamingCoordinates(min: Point, max: Point, frame: StreamingFra
 
 /** The loader owns cancellation until publication. From that point the
  * model owns the session, including cold indexing and warm revalidation. */
-export async function loadUnboundedIfc(args: StreamingLoad): Promise<void> {
+export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' | 'fallback'> {
   const { file, modelId, signal, isCurrent } = args;
   // The load mounts the viewport, so the renderer may still be starting here.
   const renderer = await waitRendererReady(() => !isCurrent() || signal.aborted, RENDERER_START_MS);
-  if (!isCurrent() || signal.aborted) return;
+  if (!isCurrent() || signal.aborted) return 'handled';
   if (!renderer) {
+    if (args.fallbackAllowed) {
+      console.warn('[useIfc] WebGPU renderer unavailable for optional local streaming; falling back to standard loader.');
+      return 'fallback';
+    }
     // Without WebGPU a retry fails the same way, so it gets no Retry.
     if (webGPUUnavailable()) args.onError(resolve('unboundedStreaming.error.webgpu'), 'unbounded_webgpu_unavailable', null);
     else args.onError(resolve('unboundedStreaming.error.rendererUnavailable'), 'unbounded_renderer_unavailable');
     args.settle();
-    return;
+    return 'handled';
   }
-  const session = new UnboundedSessionCoordinator(file, renderer);
   let unsubscribe: (() => void) | undefined;
+  let admitted = false;
   let published = false;
   let warned = false;
   const owns = () => useViewerStore.getState().models.get(modelId)?.isUnboundedStreaming === true;
+  const session = new UnboundedSessionCoordinator(
+    file,
+    renderer,
+    (sessionSignal) => waitRendererReady(() => sessionSignal.aborted || (!published && (!isCurrent() || signal.aborted)), RENDERER_START_MS),
+    (onRendererChanged) => {
+      const read = () => {
+        const current = getGlobalRenderer();
+        return current && current.getGPUDevice() && current.getPipeline() && isGlobalRendererConfigured(current) ? current : null;
+      };
+      const unsub = subscribeGlobalRenderer(() => onRendererChanged(read()));
+      try {
+        onRendererChanged(read());
+      } catch (error) {
+        unsub();
+        throw error;
+      }
+      return unsub;
+    },
+  );
   const dispose = () => {
     unsubscribe?.();
     signal.removeEventListener('abort', dispose);
@@ -78,7 +104,8 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<void> {
   try {
     await session.start({
       onAdmitted() {
-        if (!isCurrent()) return dispose();
+        if (!isCurrent() || signal.aborted) return dispose();
+        admitted = true;
         args.begin();
         if (!owns()) return dispose();
         unsubscribe = useViewerStore.subscribe(() => { if (!owns()) dispose(); });
@@ -87,11 +114,12 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<void> {
         if (!published && isCurrent()) useViewerStore.getState().setProgress({ phase, percent });
       },
       onReady({ dataStore, boundsMinYup, boundsMaxYup, rtcZup, needsShift, warmHit, hasPreview }) {
-        if (!isCurrent() || !owns()) return dispose();
+        if ((!published && (!isCurrent() || signal.aborted)) || !owns()) return dispose();
+        const activeRenderer = session.getRenderer();
         const state = useViewerStore.getState();
         const coordinateInfo = streamingCoordinates(boundsMinYup, boundsMaxYup, streamingFrame(rtcZup, needsShift));
         const geometryResult: GeometryResult = {
-          meshes: [], coordinateInfo, totalVertices: 0, totalTriangles: renderer.getExternalTileLayer()?.getTriangleCount() ?? 0,
+          meshes: [], coordinateInfo, totalVertices: 0, totalTriangles: activeRenderer.getExternalTileLayer()?.getTriangleCount() ?? 0,
         };
         state.setIfcDataStore(dataStore);
         state.setGeometryResult(geometryResult);
@@ -102,8 +130,8 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<void> {
           loadState: 'complete', geometryLoadState: 'streaming', metadataLoadState: 'bootstrapping',
           interactiveReady: hasPreview, cacheState: warmHit ? 'hit' : 'none',
         });
-        renderer.getCamera().fitToBounds(xyz(boundsMinYup), xyz(boundsMaxYup));
-        renderer.requestRender();
+        activeRenderer.getCamera().fitToBounds(xyz(boundsMinYup), xyz(boundsMaxYup));
+        activeRenderer.requestRender();
         if (!published) {
           published = true;
           signal.removeEventListener('abort', dispose);
@@ -112,6 +140,7 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<void> {
       },
       onIndexComplete({ boundsMinYup, boundsMaxYup, oversizedIdCount, truncatedRecordCount }) {
         if (!owns()) return dispose();
+        const activeRenderer = session.getRenderer();
         const state = useViewerStore.getState();
         const current = state.models.get(modelId);
         if (current?.geometryResult) {
@@ -121,13 +150,13 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<void> {
           state.updateCoordinateInfo(coordinateInfo);
           state.updateModel(modelId, { geometryResult, metadataLoadState: 'lazy',
             interactiveReady: true, geometryLoadState: 'interactive' });
-          if (!current.interactiveReady) renderer.getCamera().fitToBounds(xyz(boundsMinYup), xyz(boundsMaxYup));
+          if (!current.interactiveReady) activeRenderer.getCamera().fitToBounds(xyz(boundsMinYup), xyz(boundsMaxYup));
         }
         if (oversizedIdCount || truncatedRecordCount) {
           toast.info('Partial IFC index. ' + oversizedIdCount + ' oversized IDs and ' +
             truncatedRecordCount + ' records with incomplete data.');
         }
-        renderer.requestRender();
+        activeRenderer.requestRender();
       },
       onWarning(error) {
         if (!owns()) return;
@@ -143,8 +172,13 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<void> {
         dispose();
       },
     });
+    return 'handled';
   } catch (error) {
     dispose();
+    if (!admitted && args.fallbackAllowed && error instanceof UnboundedPreAdmissionError) {
+      console.warn('[useIfc] Local streaming prerequisites unavailable before admission; falling back to standard loader:', error.message);
+      return 'fallback';
+    }
     throw error;
   }
 }

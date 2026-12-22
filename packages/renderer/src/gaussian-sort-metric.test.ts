@@ -11,7 +11,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { CommandEncoder, Device } from '@luma.gl/core';
-import { SplatRenderer, sortSplatReferences, type SplatRendererProps, type SplatSortReference } from '@luma.gl/splats';
+import { SplatRenderer, sortSplatReferences, type SplatRendererProps, type SplatSortReference } from '@luma.gl/engine/splats';
 import { MathUtils } from './math.js';
 // Namespace import: the adapter's metric is what the viewer draws with, so the tests use exactly it.
 import * as lumaBackend from './gaussian/gaussian-luma-backend.js';

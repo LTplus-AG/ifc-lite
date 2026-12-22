@@ -1,0 +1,9 @@
+--- a/rust/processing/examples/bench/operand.rs
++++ b/rust/processing/examples/bench/operand.rs
+@@ -6,5 +6,5 @@
+ /// is never a value. A path starting with a dash can use a ./ prefix.
+ pub(super) fn parse(value: String) -> Result<String, String> {
+-    if value.starts_with("--") {
++    if value.starts_with('-') {
+         return Err(format!("expected an argument, got flag {value:?}"));
+     }

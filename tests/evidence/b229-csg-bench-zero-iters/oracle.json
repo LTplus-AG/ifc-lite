@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "csg_scaling_bench accepted CSG_BENCH_ITERS=0 and reported u128::MAX as the best wall time. (#14048)",
+  "key": "rust/processing/examples/csg_scaling_bench/sweep.rs",
+  "mutation": "tests/evidence/b229-csg-bench-zero-iters/behaviour.oracle.patch",
+  "test": "rust/processing/tests/csg_scaling_bench_sweep.rs"
+}

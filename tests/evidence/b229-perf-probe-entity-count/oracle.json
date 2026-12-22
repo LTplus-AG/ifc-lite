@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "perf_probe counted entities by distinct id when warm and by record when cold. (#14048)",
+  "key": "rust/processing/examples/perf_probe/probe.rs",
+  "mutation": "tests/evidence/b229-perf-probe-entity-count/behaviour.oracle.patch",
+  "test": "rust/processing/tests/perf_probe_measurement.rs"
+}

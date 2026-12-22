@@ -433,39 +433,71 @@ test('#13830 9: require all eight exact registry identities and seven provenance
     return row?.name === '@ifc-lite/ifcx' ? { ...row, dist: { integrity } } : row;
   }));
   const receipt = { prerequisites, evidence: { plan: [] } };
-  await verifyPublished(receipt, '', record);
-  await assert.rejects(verifyPublished(receipt, '', url => ({ ...record(url), dist: { integrity: 'other' } })));
+  const latest = new Map(cohort.map(r => ['https://registry.npmjs.org/-/package/' + r.name.replace('/', '%2f') + '/dist-tags', { latest: r.version }]));
+  const live = url => latest.get(url) ?? record(url);
+  await verifyPublished(receipt, '', live);
+  await assert.rejects(verifyPublished(receipt, '', url => latest.has(url)
+    ? { latest: '0.0.0' } : record(url)), /latest drift/);
+  await assert.rejects(verifyPublished(receipt, '', url => ({ ...live(url), dist: { integrity: 'other' } })));
 });
 
-test('#13830 10: no expansion after approval, including withdrawn protected/manual rows', async t => {
-  const { path, request, receipt, writes, publish, state, registry } = packs(t, 'continue');
-  const opts = { ...env, RECOVERY_EIGHT: digest(JSON.stringify(receipt.prerequisites)) };
-  let current = state;
-  const services = { check: () => receipt.binding, permit: () => () => {}, open: () => receipt,
-    inspect: () => current, read: registry, invoke: (tool, args) => { assert.equal(tool, 'pnpm'); publish(args); } };
+test('#13830 after 50874252583 continuation verifies npm without launching a writer', async t => {
+  const { path, request, receipt } = packs(t, 'continue');
+  const opts = { ...env, RECOVERY_EIGHT: digest(JSON.stringify(receipt.prerequisites)), RUNNER_TEMP: join(path, '..') };
+  const services = { check: () => receipt.binding, permit: () => () => {}, writer: assert.fail,
+    inspect: assert.fail, invoke: assert.fail, crateWriter: assert.fail, tagWriter: assert.fail };
+  await assert.rejects(recover('npm', opts, request, services), /missing pinned npm evidence/);
   for (const row of [cohort[0], cohort.at(-1), { ...remaining[0], tag: 'nightly' }]) {
-    current = { ...state, plan: { version: 1, plan: [...rest.plan, [row]] } };
-    await assert.rejects(recover('npm', opts, request, services));
-    assert.throws(() => selectPlan('continue', current.plan));
+    assert.throws(() => selectPlan('continue', { version: 1, plan: [...rest.plan, [row]] }));
   }
   assert.throws(() => selectPlan('continue', { version: 1, plan: rest.plan.slice(1) }));
   for (const stage of ['crates', 'tags', 'review']) await assert.rejects(recover(stage, env, inputs, { check: () => binding, permit: () => assert.fail() }));
-  current = state;
-  await assert.rejects(recover('npm', opts, request, { ...services, permit: () => { throw Error('unauthorized'); } }));
-  await assert.rejects(recover('npm', opts, request, { ...services, open: () => openReceipt('/absent', receipt.binding, request) }));
-  assert.deepEqual(writes, []);
-  const execution = { ...opts, RUNNER_TEMP: join(path, '..') };
-  await assert.rejects(recover('npm', execution, request, {
-    ...services, read: async url => ({ ...await registry(url), name: cohort[0].name }),
-  }), /registry mismatch/);
-  assert.deepEqual(writes, [rest.plan[0].map(row => row.name)]);
-  writes.length = 0;
-  await recover('npm', execution, request, { ...services, invoke(tool, args) {
-    current = { ...state, plan };
-    services.invoke(tool, args);
-  } });
-  assert.deepEqual(writes.flat(), remaining.map(row => row.name));
-  assert.equal(writes.flat().length, 41);
+  const { publishedCrates, lastCrates } = await import('./lib/recovery-artifacts.mjs');
+  const events = [];
+  const read = url => {
+    const name = url.split('/').at(-2);
+    events.push(name);
+    const checksum = publishedCrates[name];
+    return checksum ? { version: { crate: name, num: train.cargo, yanked: false, checksum } } : null;
+  };
+  const checked = { ...services, open: (dir, b, i, final) => { assert.equal(final, true); return receipt; },
+    verify: () => events.push('npm'), tags: () => events.push('tags'), read };
+  await assert.rejects(recover('npm', opts, request, { ...checked, permit: () => { throw Error('unauthorized'); } }), /unauthorized/);
+  await recover('npm', opts, request, checked);
+  assert.deepEqual(events, ['npm', 'tags', ...train.cratesInOrder]);
+  for (const drift of [null, { yanked: true }, { checksum: 'different' }]) {
+    await assert.rejects(recover('crates', opts, request, { ...checked, read: url => {
+      const data = read(url);
+      return drift ? { version: { ...data.version, ...drift } } : null;
+    } }), /crate drift|strictly equal/);
+  }
+  await assert.rejects(recover('crates', opts, request, { ...checked, read: url => read(url) ?? {} }), /unexpected crate/);
+  await assert.rejects(recover('tags', opts, request, checked), /strictly equal/);
+  assert.deepEqual(lastCrates, ['ifc-lite-ifcx-kernel', 'ifc-lite-wasm', 'ifc-lite-geometry-runtime']);
+});
+
+test('#13830 Cargo receives a non-cacheable credential only for the approved kernel upload', async () => {
+  const registry = { 'index-url': 'https://github.com/rust-lang/crates.io-index', name: 'crates-io' };
+  const approved = { v: 1, kind: 'get', operation: 'publish', registry, name: 'ifc-lite-ifcx-kernel',
+    vers: '35.1.0', cksum: '59920793e3669522ff993ad43864a01cb6642718673431b2afc51e3b4581a627' };
+  const rejected = [{ name: 'other' }, { vers: '35.0.0' }, { cksum: '0'.repeat(64) },
+    { cksum: undefined }, { operation: 'yank' }, { kind: 'login' }, { v: 2 },
+    { registry: { 'index-url': 'https://invalid.example/' } }];
+  const requests = [{ operation: 'read' }, ...rejected, {}].map(delta => JSON.stringify({ ...approved, ...delta }));
+  // Cargo puts --cargo-plugin BEFORE any configured arguments (#13830).
+  const { kernelProviderConfig } = await import('./release-recovery.mjs');
+  const [program, ...args] = JSON.parse(kernelProviderConfig());
+  const runProvider = token => execFileSync(program, ['--cargo-plugin', ...args], {
+    input: requests.join('\n') + '\n', encoding: 'utf8', env: { PATH: process.env.PATH, RECOVERY_KERNEL_TOKEN: token },
+  }).trim().split('\n').map(line => JSON.parse(line));
+  const [hello, probe, ...results] = runProvider('test-only');
+  assert.deepEqual(hello, { v: [1] });
+  assert.equal(probe.Ok.cache, 'never');
+  assert.notEqual(probe.Ok.token, 'test-only');
+  assert.deepEqual(results.pop(), { Ok: { kind: 'get', cache: 'never', operation_independent: false, token: 'test-only' } });
+  assert.equal(results.length, rejected.length);
+  for (const result of results) assert.equal(result.Err.kind, 'other');
+  assert.equal(runProvider('').at(-1).Err.kind, 'other');
 });
 
 test('#13830 11: fail-closed crate precheck, expiry and exact crate order', async () => {
@@ -482,7 +514,7 @@ test('#13830 11: fail-closed crate precheck, expiry and exact crate order', asyn
   await assert.rejects(crates(token, guard, () => ({}), publish, offline));
   assert.deepEqual(writes, []);
   await crates(token, guard, () => null, publish, offline);
-  assert.deepEqual(writes, train.cratesInOrder);
+  assert.deepEqual(writes, ['ifc-lite-ifcx-kernel', 'ifc-lite-wasm', 'ifc-lite-geometry-runtime']);
 });
 
 test('#13830 11: no tag on failed verification or existing ref, exact sidecar and version targets', async () => {
@@ -601,6 +633,11 @@ test('#13830 candidate CI follows the reviewed push even when a newer tip is gre
 test('#13830 one approval binds execution SHA, reviewed candidate, scope, receipt and expiry', () => {
   const a = { ...binding, executionHead: tree, run: '42', review: '41', artifact: '33',
     receipt: inputs.receipt, expires: 400000, scope: 'four-only' };
+  const continuation = { ...binding, phase: 'continue' };
+  const next = { ...a, phase: 'continue', scope: 'final-three-crates+tags+releases' };
+  verifyWindow(continuation, inputs, '42', tree, next, 200010);
+  assert.throws(() => verifyWindow(continuation, inputs, '42', tree,
+    { ...next, scope: 'remaining-npm+crates+tags+releases' }, 200010));
   const check = delta => verifyWindow(binding, inputs, '42', tree, { ...a, ...delta }, 200010);
   check();
   for (const delta of [{ scope: 'seven-only' }, { executionHead: head }, { packageHead: head },

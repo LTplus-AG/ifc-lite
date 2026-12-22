@@ -1,0 +1,11 @@
+--- a/rust/processing/examples/perf_probe/cli.rs
++++ b/rust/processing/examples/perf_probe/cli.rs
+@@ -81,7 +81,7 @@ pub(super) fn parse(args: impl IntoIterator<Item = String>, suite: &[&str]) -> R
+                 o.cache_mode = Some(result_cache::parse_mode(&value("--result-cache-mode", args.next())?)?);
+             }
+             "--expect-cache" => o.expect_cache = Some(value("--expect-cache", args.next())?),
+-            other if other.starts_with("--") => return Err(format!("unknown flag: {other}")),
++            other if other.starts_with('-') => return Err(format!("unknown flag: {other}")),
+             other => o.fixtures.push(Fixture { path: other.to_string(), explicit: true }),
+         }
+     }

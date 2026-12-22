@@ -91,7 +91,7 @@ import { classifyLoadError, errorCaptureProps, type LoadErrorKind } from '../lib
 import { formatLoadError } from '../lib/load-error-message.js';
 import { beginResumableLoad, noteStaleDeploymentLoadFailure } from '@/lib/reload-resume'; import { captureReplacedScene, planReplacedSceneRestore } from './ingest/primaryReplacement.js';
 import { surfaceStaleDeployment } from '../lib/stale-deployment.js';
-import { wantsLocalStreaming } from './ingest/unboundedEligibility.js';
+import { localStreamingMode } from './ingest/unboundedEligibility.js';
 import { hasUnboundedStreamingModel, UNBOUNDED_FEDERATION_REFUSAL_MESSAGE } from '../store/unboundedStreaming.js';
 
 function hydrateMutations(): void {
@@ -256,11 +256,11 @@ export function useIfcLoader() {
     const totalStartTime = performance.now();
     const trace = loadTracer.startLoad(modelId, { journey: target.kind === 'federated' ? 'J4' : 'J1', modelKind: target.kind }, totalStartTime); // #6956
     publishLoadTrace(modelId, trace); // #6979: streaming upload, finalize, BVH and search spans land on this load
-    const streaming = wantsLocalStreaming({
+    const streamingMode = localStreamingMode({
       file, primary: target.kind === 'primary', exact: geometryKernel.kind === 'exact',
-      merging: useViewerStore.getState().mergeLayers, overlays: !!options?.ifcxOverlays,
+      merging: useViewerStore.getState().mergeLayers, overlays: !!options?.ifcxOverlays, allowOptional: !options?.disableOptionalStreaming,
     });
-    const earlyScout = streaming ? null : beginEarlyGeometryScout(file, target.kind, geometryKernel.kind, options?.isResourceRetry === true);
+    const earlyScout = streamingMode !== 'off' ? null : beginEarlyGeometryScout(file, target.kind, geometryKernel.kind, options?.isResourceRetry === true);
     let firstAppendGeometryBatchMs: number | null = null, firstVisibleGeometryMs: number | null = null;
 
     // Records the tier the WASM tessellation path actually ran at, for the
@@ -503,21 +503,18 @@ export function useIfcLoader() {
         if (!skipPickStart) runPickStart({ file, target, kernel: geometryKernel, retry: options?.isResourceRetry === true || options?.tierOverride !== undefined, isCurrent });
         initializeModel();
       };
-      if (streaming) {
+      if (streamingMode !== 'off') {
         const head = await file.slice(0, FORMAT_HEAD_BYTES).arrayBuffer();
         if (isStale()) return;
         if (!headIsZip(head) && detectFormat(head) === 'ifc') {
           const { loadUnboundedIfc } = await import('./ingest/unboundedIfcLoad.js');
           if (isStale()) return;
-          await loadUnboundedIfc({
+          const outcome = await loadUnboundedIfc({
             file, modelId, signal: metadataAbort.signal, isCurrent, onError: showLoadError, settle: () => settleLoadUi(),
-            begin: () => initializeModel('unbounded'),
-            publish: () => {
-              activity.published = true; trace.finish({ loadPath: 'wasm' });
-              settleLoadUi(LOAD_COMPLETE);
-            },
+            fallbackAllowed: streamingMode === 'optional', begin: () => initializeModel('unbounded'),
+            publish: () => { activity.published = true; trace.finish({ loadPath: 'wasm' }); settleLoadUi(LOAD_COMPLETE); },
           });
-          return;
+          if (outcome === 'handled') return;
         }
       }
       // Try OPFS first. Replacing an open model shares the ordinary fallback's preflight decision.

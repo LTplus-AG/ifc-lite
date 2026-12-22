@@ -15,7 +15,7 @@ import { PropertyValueType, QuantityType } from '@ifc-lite/data';
 import { validatePropertyDataType } from '@ifc-lite/export';
 import { extractGeoreferencingOnDemand } from '@ifc-lite/parser';
 import { georefCompletion, type GeorefCompletion } from '@/lib/geo/complete-position.js';
-import { followMapUnit } from '@/lib/geo/map-unit-change.js';
+import { followMapUnit, stateMapUnit } from '@/lib/geo/map-unit-change.js';
 import { isFilledGeorefValue, noteGeorefEdit } from './georef-edit-notes.js';
 import { pruneStashByModel } from './mutation-mesh-stash.js';
 import { mirroredSession, propertyBefore, rememberPublishedEdit } from './mutation-room-history.js';
@@ -71,6 +71,8 @@ export const createDataActions = (set: MutationSet, get: MutationGet): DataActio
           keepPlace: options?.keepPlace === true,
           scaleFilled: isFilledGeorefValue(state.undoStacks.get(modelId), 'georef.mapConversion.scale', modelMuts.mapConversion?.scale),
         }));
+      } else {
+        fill(stateMapUnit(dataStore, modelMuts, pending, fields.map((f) => f.field)));
       }
       fill(georefCompletion(dataStore, pending, state.mutationViews.get(modelId)));
       newGeorefMuts.set(modelId, pending);

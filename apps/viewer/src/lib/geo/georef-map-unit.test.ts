@@ -171,3 +171,57 @@ for (const [unit, scale] of [['mm', 0.001], ['ft', 0.3048]] as const) {
     });
   });
 }
+
+const NO_UNIT_CRS = "#70=IFCPROJECTEDCRS('EPSG:2056',$,$,$,$,$,$);";
+for (const [unit, scale] of [['mm', 0.001], ['ft', 0.3048]] as const) {
+  it(`placing a ${unit} model on a CRS without MapUnit states metres and the Scale, in one undo step`, async () => {
+    const store = await parse(model({ unit, georef: NO_UNIT_CRS }));
+    await withModels({ m: store }, async () => {
+      edit('mapConversion', { eastings: 2600000, northings: 1200000, orthogonalHeight: 400, xAxisAbscissa: Math.cos(Math.PI / 6), xAxisOrdinate: 0.5 });
+      near(viewerPosition(store, pending()), HERE, 'viewer');
+      const text = await exportText('m', store);
+      near(ifcDefinitionPosition(text), HERE, 'by the IFC definition');
+      const reopened = await parse(text);
+      near(viewerPosition(reopened), HERE, 'reopened');
+      const { projectedCRS, mapConversion } = extractGeoreferencingOnDemand(reopened) ?? {};
+      assert.deepEqual([projectedCRS?.mapUnit, mapConversion?.scale], ['METRE', scale]);
+      useViewerStore.getState().undo('m');
+      assert.equal(pending(), undefined);
+    });
+  });
+}
+
+for (const scale of ['$', '1.', '0.001']) {
+  it(`moving one coordinate of a conversion without MapUnit (Scale ${scale}) keeps the place the viewer shows`, async () => {
+    const store = await parse(model({ unit: 'mm', georef: native(null, scale) }));
+    await withModels({ m: store }, async () => {
+      near(viewerPosition(store), HERE, 'before');
+      edit('mapConversion', { eastings: 2600500 });
+      const moved = placed(2600500, 1200000, 400, 30);
+      near(viewerPosition(store, pending()), moved, 'viewer');
+      const text = await exportText('m', store);
+      near(ifcDefinitionPosition(text), moved, 'by the IFC definition');
+      near(viewerPosition(await parse(text)), moved, 'reopened');
+      assert.match(text, /IFCMAPCONVERSION\(#20,#70,2600500\.,1200000\.,400\.,/, 'the other numbers are the same');
+      useViewerStore.getState().undo('m');
+      assert.equal(pending(), undefined);
+    });
+  });
+}
+
+it('an edit that does not move the model adds no unit, nor does a file whose unit is clear or unreadable', async () => {
+  const unitAfter = async (source: string, act: () => void) => {
+    const store = await parse(source);
+    let unit: string | undefined;
+    await withModels({ m: store }, async () => { assert.equal(pending(), undefined); act(); unit = pending()?.projectedCRS?.mapUnit; });
+    return unit;
+  };
+  const existing = model({ unit: 'mm', georef: native(null, '$') });
+  assert.equal(await unitAfter(existing, () => edit('projectedCRS', { verticalDatum: 'EPSG:5728' })), undefined, 'height reference');
+  assert.equal(await unitAfter(existing, () => edit('mapConversion', { xAxisAbscissa: 1, xAxisOrdinate: 0 })), undefined, 'rotation');
+  const move = () => edit('mapConversion', { eastings: 1 });
+  assert.equal(await unitAfter(model({ unit: 'm', georef: native(null, '$') }), move), undefined, 'a metre project already means metres');
+  assert.equal(await unitAfter(model({ unit: 'mm', georef: native('mm', '1.') }), move), undefined, 'a stated unit');
+  const unreadable = model({ unit: 'mm', georef: native('m', '1.').replace(UNITS.m, "#69=IFCCONTEXTDEPENDENTUNIT($,.LENGTHUNIT.,'ROD');") });
+  assert.equal(await unitAfter(unreadable, move), undefined, 'a unit the reader does not know');
+});

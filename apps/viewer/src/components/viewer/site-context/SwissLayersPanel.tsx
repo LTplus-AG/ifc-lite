@@ -70,6 +70,9 @@ function defaultSwissAttribution(kind: SiteContextLayerKind) {
   return SWISS_CONTEXT_CATALOG.datasets.find(dataset => dataset.layers.includes(kind))?.attribution;
 }
 
+/** Load stays available while an attempt still prepares, so an earlier one can fail after a later one has loaded. */
+let latestAttempt = 0;
+
 export function SwissLayersPanel({
   modelId,
   anchor,
@@ -97,6 +100,7 @@ export function SwissLayersPanel({
   const choose = useViewerStore((s) => s.setSwissContextChoice);
 
   const start = () => {
+    const attempt = ++latestAttempt;
     useViewerStore.getState().setSiteContextError(null, null);
     void runForCurrentSiteContextAnchor(
       modelId,
@@ -117,7 +121,7 @@ export function SwissLayersPanel({
         ),
     ).catch((failure: unknown) => {
       console.warn('[site-context] load failed:', failure);
-      useViewerStore.getState().setSiteContextError(null, failure instanceof Error ? failure.message : String(failure));
+      if (attempt === latestAttempt) useViewerStore.getState().setSiteContextError(null, failure instanceof Error ? failure.message : String(failure));
     });
   };
 

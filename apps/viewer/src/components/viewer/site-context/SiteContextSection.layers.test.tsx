@@ -329,6 +329,27 @@ test('the Swiss section keeps its settings and a failed load when it is mounted 
   assert.equal(again.querySelector('[role="alert"]')?.textContent, 'offline');
 });
 
+test('a Swiss attempt that fails late does not put an error over a newer one that loaded', async () => {
+  proj4.defs('EPSG:2056', '+proj=somerc +lat_0=46.95240555555556 +lon_0=7.439583333333333 +k_0=1 +x_0=2600000 +y_0=1200000 +ellps=bessel +units=m +no_defs');
+  const zurich = georeferencedModel('zurich', 'EPSG:2056', 2683100, 1247900, 410, 'LN02');
+  useViewerStore.setState({ models: new Map([[zurich.id, zurich]]) });
+  let attempts = 0, loads = 0;
+  let failFirst: (error: Error) => void = () => undefined;
+  const root = render(<SiteContextSection modelId={zurich.id} editable loadContext={() => {
+    attempts += 1;
+    return attempts === 1 ? new Promise((_, reject) => { failFirst = reject; }) : Promise.resolve({ loadSiteContext: async () => { loads += 1; } });
+  }} />);
+  await waitFor(() => Boolean(buttonByText(root, 'Load site context')), 'the Swiss section is ready');
+  click(buttonByText(root, 'Load site context')!);
+  await waitFor(() => attempts === 1, 'the first attempt prepares');
+  click(buttonByText(root, 'Load site context')!);
+  await waitFor(() => loads === 1, 'the second attempt loaded');
+  await act(async () => { failFirst(new Error('offline')); });
+  await settle();
+  assert.equal(useViewerStore.getState().siteContextError, null);
+  assert.equal(root.querySelector('[role="alert"]'), null);
+});
+
 test('SiteContextSection preserves Flat 2D plan-only option and keeps existing buildings layer on terrain outage', async () => {
   proj4.defs('EPSG:32654', '+proj=utm +zone=54 +datum=WGS84 +units=m +no_defs');
   const tokyo = georeferencedModel('tokyo', 'EPSG:32654', 388_000, 3_950_000, 12, 'EPSG:3855');

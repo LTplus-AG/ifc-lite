@@ -31,10 +31,11 @@ export function beginGeorefEdit(modelId: string, t: ReturnType<typeof useTransla
 
 export function isVerticalDatumTarget(modelId: string, siteContextModels = useViewerStore.getState().siteContextModels): boolean {
   const state = useViewerStore.getState();
-  const referenceModelId = findReferenceSpatialModel(state)?.modelId;
+  // Loaded surroundings have a height reference of their own; they must not stand in for the project's.
+  const hosts = new Map([...state.models].filter(([id]) => !siteContextModels.has(id)));
+  const referenceModelId = findReferenceSpatialModel({ ...state, models: hosts })?.modelId;
   if (referenceModelId) return referenceModelId === modelId;
-  const hostIds = [...state.models.keys()].filter((id) => !siteContextModels.has(id));
-  return hostIds.length === 1 && hostIds[0] === modelId;
+  return hosts.size === 1 && hosts.has(modelId);
 }
 
 export function saveGeorefField(

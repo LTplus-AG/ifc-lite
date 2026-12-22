@@ -18,12 +18,14 @@ import { isSurfaceCommandAvailable } from '@/components/viewer/surface-command-f
 import { SURFACE_COMMANDS } from '@/components/viewer/surface-command-registry';
 import { useViewerStore } from '@/store';
 import { openFloodCheck, openGeorefSection, openSiteContext, openSiteWorkspace } from '@/lib/site-context/site-context-command';
-import { getSiteWorkspaceRequest, requestSiteWorkspace } from '@/lib/site-workspace/navigation';
+import { getSiteWorkspaceRequest, requestSiteWorkspace, surfacePlacementWorkspace } from '@/lib/site-workspace/navigation';
 import { isVerticalDatumTarget } from '@/components/viewer/properties/georef-authoring';
 import { startVisualPlacement } from '@/components/viewer/properties/VisualPlacement';
 import { CesiumPlacementGizmo } from '@/components/viewer/placement/CesiumPlacementGizmo';
 import { GeoreferenceTab } from '@/components/viewer/placement/GeoreferenceTab';
 import { clearWorldwideContextPlanCache } from '@/lib/site-context/worldwide-context-plan';
+import { siteContextSpatialReference } from '@/lib/site-context/site-context-model';
+import { renderPanelBody } from '@/lib/panels/renderPanelBody';
 import { EnvironmentPanel } from '@/components/viewer/EnvironmentPanel';
 import { MapDisplayPanel } from './MapDisplayPanel';
 import { SiteWorkspacePanel } from './SiteWorkspacePanel';
@@ -59,6 +61,53 @@ describe('Site workspace navigation', () => {
     const peer = fixtureModel('peer.ifc', { idOffset: 1_000_000 });
     useViewerStore.setState({ ...fixtureModels(host, peer), siteContextModels: new Map() });
     assert.equal(isVerticalDatumTarget(host.id), false, 'an unanchored federation cannot mutate one model by guess');
+  });
+
+  it('still lets the sole host declare its datum while loaded surroundings have one of their own', () => {
+    const host = fixtureModel('paris.ifc');
+    const coordinateInfo: CoordinateInfo = {
+      originShift: { x: 0, y: 0, z: 0 }, hasLargeCoordinates: false,
+      originalBounds: { min: { x: 0, y: 0, z: 0 }, max: { x: 9, y: 9, z: 9 } }, shiftedBounds: { min: { x: 0, y: 0, z: 0 }, max: { x: 9, y: 9, z: 9 } },
+    };
+    const surroundings = {
+      ...fixtureModel('terrain.glb', { idOffset: 1_000_000 }),
+      geometryResult: { meshes: [], totalVertices: 0, totalTriangles: 0, coordinateInfo },
+      spatialReference: siteContextSpatialReference({ origin: [653210, 6862010, 35], crs: 'EPSG:2154', verticalCrs: 'EPSG:5720' }, 'terrain', false),
+    };
+    useViewerStore.setState({ ...fixtureModels(host, surroundings), siteContextModels: new Map() });
+    assert.equal(isVerticalDatumTarget(surroundings.id), true, 'the surroundings carry a complete height reference');
+
+    const info = { kind: 'terrain' as const, attribution: [], issues: [], complete: true, origin: [653210, 6862010, 35] as [number, number, number] };
+    useViewerStore.setState({ siteContextModels: new Map([[surroundings.id, info]]) });
+    assert.equal(isVerticalDatumTarget(host.id), true);
+    assert.equal(isVerticalDatumTarget(surroundings.id), false);
+  });
+
+  it('uncovers a docked Site panel when placement starts with the sidebar folded away, and leaves a floating one alone', () => {
+    const store = useViewerStore.getState;
+    store().openPanelInHome('site', 'programmatic');
+    store().setSidebarMode('collapsed');
+    surfacePlacementWorkspace(store(), 'paris.ifc');
+    assert.equal(store().sidebarMode, 'expanded');
+    assert.equal(store().sidebarActivePanel, 'site');
+    assert.equal(getSiteWorkspaceRequest().tab, 'placement');
+
+    act(() => store().setRightPanelCollapsed(true));
+    surfacePlacementWorkspace(store(), 'paris.ifc');
+    assert.equal(store().rightPanelCollapsed, false, 'the sheet of a phone opens too');
+
+    store().setPanelPoppedOut('site', true);
+    store().setSidebarMode('collapsed');
+    surfacePlacementWorkspace(store(), 'paris.ifc');
+    assert.equal(store().sidebarMode, 'collapsed', 'a Site panel in its own window is visible already');
+    assert.ok(store().poppedOutIds.includes('site'));
+  });
+
+  it('waits for the editing code, like the standalone Placement panel', async () => {
+    const ui = render(<>{renderPanelBody('site', () => undefined)}</>);
+    assert.ok(ui.querySelector('output[aria-live="polite"]'), 'the panel says that it is loading');
+    assert.equal(ui.querySelector('[role="tab"]'), null, 'nothing can be edited yet');
+    await waitFor(() => Boolean(ui.querySelector('#site-workspace-tab-placement')), 'the panel follows');
   });
 
   it('keeps the chosen host model active and routes existing georeference/context entry points into the right tab', async () => {

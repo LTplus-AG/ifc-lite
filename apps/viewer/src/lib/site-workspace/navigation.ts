@@ -46,11 +46,16 @@ export function isSiteWorkspaceOpen(state: {
     || state.poppedOutIds.includes('site');
 }
 
-/** Surface placement inside Site → Placement when Site is open, else open the standalone Placement panel. */
+/** Surface placement inside Site → Placement when Site is open, else open the standalone Placement panel. A docked Site is uncovered if the sidebar is folded away. */
 export function surfacePlacementWorkspace(
-  state: Parameters<typeof isSiteWorkspaceOpen>[0] & { openPanelInHome: (id: 'placement', source: 'programmatic') => void },
+  state: Parameters<typeof isSiteWorkspaceOpen>[0] & { sidebarMode: string; rightPanelCollapsed: boolean; openPanelInHome: (id: 'placement' | 'site', source: 'programmatic') => void },
   modelId: string,
 ): void {
-  if (isSiteWorkspaceOpen(state)) requestSiteWorkspace('placement', modelId);
-  else state.openPanelInHome('placement', 'programmatic');
+  if (!isSiteWorkspaceOpen(state)) {
+    state.openPanelInHome('placement', 'programmatic');
+    return;
+  }
+  requestSiteWorkspace('placement', modelId);
+  const inOwnWindow = state.poppedOutIds.includes('site') || state.floatingPanels.some((p) => p.id === 'site');
+  if (!inOwnWindow && (state.sidebarMode !== 'expanded' || state.rightPanelCollapsed)) state.openPanelInHome('site', 'programmatic');
 }

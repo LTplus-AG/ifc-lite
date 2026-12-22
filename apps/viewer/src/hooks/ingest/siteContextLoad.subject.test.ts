@@ -10,6 +10,7 @@
 
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
+import proj4 from 'proj4';
 import { NOOP_LOAD_TRACE } from '@ifc-lite/load-trace';
 import { contextSnapshotFromFootprintIntermediate, encodeContextSnapshotGlb } from '@ifc-lite/site-context';
 import { federationRegistry } from '@ifc-lite/renderer/core';
@@ -26,6 +27,7 @@ type Outline = Array<[east: number, north: number]>;
 
 const initial = useViewerStore.getState();
 const CRS = 'EPSG:32632';
+const UTM32 = '+proj=utm +zone=32 +datum=WGS84 +units=m +no_defs';
 // Metres to degrees at 47° N, near the zone's central meridian so grid and true north agree.
 const LON = 1 / (111_320 * Math.cos(47 * Math.PI / 180));
 const LAT = 1 / 111_170;
@@ -39,15 +41,16 @@ const turned = (outline: Outline, degrees: number): Outline => {
   return outline.map(([x, y]) => [x * c - y * s, x * s + y * c]);
 };
 
-/** A source building over `outline`, in metres from 9° E 47° N. */
+/** A source building over `outline`, in metres from 9° E 47° N. As in the real source, each has an origin of its own. */
 function footprint(id: string, outline: Outline, links: { parent?: string | string[]; children?: string[] } = {}) {
+  const [[east, north]] = outline;
   const fan = outline.slice(2).flatMap((_, i) => [0, i + 1, i + 2]);
   return {
     id, object_type: links.parent ? 'BuildingPart' : 'Building', parents: links.parent ? [links.parent].flat() : [], children: links.children ?? [],
     attributes: { source_wkb_hex: '010300000000000000', source_height: 12, source_min_height: null },
-    origin: [9, 47, 0],
+    origin: [9 + east * LON, 47 + north * LAT, 0],
     mesh: {
-      positions: outline.flatMap(([x, y]) => [x * LON, y * LAT, 0]), normals: outline.flatMap(() => [0, 0, 1]), indices: fan,
+      positions: outline.flatMap(([x, y]) => [(x - east) * LON, (y - north) * LAT, 0]), normals: outline.flatMap(() => [0, 0, 1]), indices: fan,
       parts: [{ name: 'GroundSurface', first_index: 0, index_count: fan.length, geometry_index: 0, surface_index: 0, boundary_path: [0], lod: '0', semantic: null }],
     },
   };
@@ -81,7 +84,7 @@ async function loadAround(
       trusted_placement: false, attribution: '© Test source', license: 'Test declared terms', release: 'test-release',
     },
   }, { id: 'test', name: 'Test footprints' }, CRS);
-  const [east, north] = snapshot.layers[0].features[0].origin;
+  const [east, north] = proj4('EPSG:4326', UTM32, [9, 47]);
   // What 3D massing does with a building whose parts are drawn instead of it.
   for (const feature of snapshot.layers[0].features) if (feature.sourceObjectId === options.drawnByParts) feature.mesh = null;
   for (const feature of snapshot.layers[0].features) feature.origin[2] += options.raised?.[feature.sourceObjectId ?? ''] ?? 0;

@@ -175,13 +175,15 @@ export function WorldwideContextSection({ modelId, addModel, removeModel, onConf
               const credits = new Map([...shown, ...next]
                 .map(credit => [`${credit.datasetId}:${credit.text}`, credit]));
               const unconfirmed = planned && planned.dataset.coverage.confidence !== 'verified' && ` · ${t('siteContext.worldwide.coverageUnconfirmed')}`;
-              const unplacedIssue = kind === 'buildings' && choice?.dataset.adapterId === FOOTPRINT_PREVIEW_ADAPTER_ID && result?.status !== 'error'
+              // The footprints are the planned source, or stand in for a detailed one that failed.
+              const footprints = [choice, choice?.fallback].find(layer => layer?.dataset.adapterId === FOOTPRINT_PREVIEW_ADAPTER_ID);
+              const unplacedIssue = kind === 'buildings' && footprints && result?.status !== 'error'
                 ? result?.issues.find(issue => issue.code === FOOTPRINT_SOURCE_HEIGHTS_EMPTY)
                 : undefined;
               const loadFootprintsAs = (mode: FootprintMassingMode) => {
-                if (!choice) return;
+                if (!footprints) return;
                 choose({ massing: mode });
-                void loadWorldwideContext(modelId, plan, radius, [choice], mode, addModel, removeModel, false);
+                void loadWorldwideContext(modelId, plan, radius, [footprints], mode, addModel, removeModel, false);
               };
               return (
                 <div key={kind} className="min-w-0 space-y-1">

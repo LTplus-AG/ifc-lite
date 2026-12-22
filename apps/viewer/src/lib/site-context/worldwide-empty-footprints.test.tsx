@@ -44,7 +44,7 @@ const COORD_INFO: CoordinateInfo = {
   hasLargeCoordinates: false,
 };
 
-function parisNoVDatumModel(id = 'paris-anchor'): FederatedModel {
+function parisNoVDatumModel(id = 'paris-anchor', verticalDatum?: string): FederatedModel {
   const base = fixtureModel(id);
   return {
     ...base,
@@ -53,7 +53,7 @@ function parisNoVDatumModel(id = 'paris-anchor'): FederatedModel {
     spatialReference: spatialReferenceFromIfc({
       coordinateInfo: COORD_INFO,
       lengthUnitScale: 1,
-      projectedCRS: { id: 3, name: 'EPSG:2154', mapUnitScale: 1 },
+      projectedCRS: { id: 3, name: 'EPSG:2154', mapUnitScale: 1, ...(verticalDatum ? { verticalDatum } : {}) },
       mapConversion: {
         id: 1, sourceCRS: 2, targetCRS: 3,
         eastings: 653210, northings: 6862010, orthogonalHeight: 35,
@@ -466,4 +466,22 @@ test('WorldwideContextSection displays inline 0/119 reason and explicit Estimate
   assert.equal(root.querySelector('[data-testid="worldwide-footprints-unplaced-notice"]'), null);
   assert.equal(root.querySelector('[role="alert"]')?.textContent, resolve('siteContext.worldwide.loadFailed'));
   assert.match(root.querySelector('fieldset:not([role="radiogroup"])')?.textContent ?? '', /Corrupt CityJSON payload/, 'the reason is listed under Issues');
+});
+
+test('the recovery buttons also appear when the footprints stood in for a detailed source, and load the footprints', async () => {
+  proj4.defs('EPSG:2154', '+proj=lcc +lat_0=46.5 +lon_0=3 +lat_1=49 +lat_2=44 +x_0=700000 +y_0=6600000 +ellps=GRS80 +units=m');
+  const anchor = parisNoVDatumModel('paris-anchor', 'EPSG:5720');
+  useViewerStore.setState({
+    models: new Map([[anchor.id, anchor]]),
+    siteContextCategories: { buildings: { status: 'idle', attribution: [], issues: [{ code: FOOTPRINT_SOURCE_HEIGHTS_EMPTY, severity: 'warning', message: '119 footprints were omitted.' }] } },
+  });
+  const requests: Array<Record<string, unknown>> = [];
+  const root = render(<WorldwideContextSection modelId={anchor.id} removeModel={() => {}}
+    addModel={async (file) => { requests.push(JSON.parse(await file.text())); return null; }} />);
+  await waitFor(() => (root.textContent ?? '').includes(resolve('siteContext.source.buildingsMeasured')), 'the detailed source is planned');
+  const button = root.querySelector('[data-testid="worldwide-try-estimated-3d"]');
+  assert.ok(button, 'the way out is offered');
+  click(button);
+  await waitFor(() => requests.length === 1, 'the buildings are requested');
+  assert.equal(requests[0].massing, 'estimated', 'the footprints are loaded, not the detailed source that failed');
 });

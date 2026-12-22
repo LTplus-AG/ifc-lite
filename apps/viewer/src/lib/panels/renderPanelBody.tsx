@@ -13,7 +13,7 @@
 
 import {
   loadBcfPanel, loadValidationPanel, loadLensPanel, loadGanttPanel, loadListPanel, loadExtensionsPanel,
-  loadRenderPanel, loadRoomPanel, loadChangesPanel, loadChangeSetPanel, loadPlacementPanel, loadModelInspectorPanel,
+  loadRenderPanel, loadRoomPanel, loadChangesPanel, loadChangeSetPanel, loadPlacementPanel, loadSitePanel, loadModelInspectorPanel,
   loadZonesPanel, loadCostPanel, loadMeasurementsPanel,
 } from './deferred-panel-modules';
 import { DeferredPanel } from './DeferredPanel';
@@ -37,7 +37,6 @@ const ClashPanel = lazyChunk(() => Promise.all([
 const LoadReportPanel = lazyChunk(() => import('@/components/viewer/LoadReportPanel').then((m) => ({ default: m.LoadReportPanel })));
 const SolarAnalysisPanel = lazyChunk(() => import('@/components/viewer/solar-analysis/SolarAnalysisPanel'));
 const EnvironmentPanel = lazyChunk(() => import('@/components/viewer/EnvironmentPanel').then((m) => ({ default: m.EnvironmentPanel })));
-const SiteWorkspacePanel = lazyChunk(() => import('@/components/viewer/site-workspace/SiteWorkspacePanel').then((m) => ({ default: m.SiteWorkspacePanel })));
 import { PanelModelGate } from '@/components/viewer/PanelModelGate';
 import { isPanelAvailable } from './availability';
 import { TOUR_ANCHORS, tourAnchor } from '@/lib/tours/anchors';
@@ -237,7 +236,7 @@ function panelBody(id: WorkspacePanelId, onClose: () => void): ReactNode {
     case 'render': return <DeferredPanel id="render" load={loadRenderPanel} onClose={stopRenderThen(onClose)} />;
     case 'solarAnalysis': return <ChunkErrorBoundary key="solarAnalysis" label="Solar analysis"><Suspense fallback={null}><SolarAnalysisPanel onClose={onClose} /></Suspense></ChunkErrorBoundary>;
     case 'environment': return <ChunkErrorBoundary key="environment" label="Environment panel"><Suspense fallback={null}><EnvironmentPanel onClose={onClose} /></Suspense></ChunkErrorBoundary>;
-    case 'site': return <ChunkErrorBoundary key="site" label="Site panel"><Suspense fallback={null}><SiteWorkspacePanel onClose={onClose} /></Suspense></ChunkErrorBoundary>;
+    case 'site': return <DeferredPanel id="site" onClose={onClose} load={loadSitePanel} />;
     case 'drawing': return <DrawingPanelBody />;
     case 'presentation': return <PresentationPanelBody />;
     case 'pointclouds': return <PointCloudPanelBody onClose={onClose} />;

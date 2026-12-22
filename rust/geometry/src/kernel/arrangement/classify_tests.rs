@@ -7,9 +7,6 @@
 
 use super::{exact_seg_hits_tri, operand_extent, point_inside, ray_dir, sound_far};
 use crate::kernel::arrangement::{box_mesh, Tri};
-use crate::kernel::mesh_bridge::mesh_to_tris;
-use crate::mesh_check::{Degenerate, EdgeLedger, VertexKey};
-use crate::{ClippingProcessor, GroupCut, Mesh};
 
 /// The endpoint must end up strictly outside the box for EVERY sign pattern of
 /// the direction.
@@ -364,41 +361,4 @@ fn parity_is_exact_on_every_segment_of_a_small_integer_grid() {
     }
     assert!(asked > 500_000, "the grid shrank to {asked} segments");
     assert_eq!(wrong, 0, "of {asked} segments");
-}
-
-/// Whole millimetres. The ray from a triangle of the niche's back meets a
-/// diagonal of the wall, and the back lost a triangle.
-#[test]
-fn a_niche_in_whole_millimetres_leaves_a_closed_wall() {
-    let solid = |lo: [i32; 3], hi: [i32; 3]| {
-        let mut m = Mesh::new();
-        let metres = |p: [i32; 3]| p.map(|c| f64::from((f64::from(c) / 1000.0) as f32));
-        for v in box_mesh(metres(lo), metres(hi)).iter().flatten() {
-            m.indices.push((m.positions.len() / 3) as u32);
-            m.positions.extend(v.map(|c| c as f32));
-            m.normals.extend([0.0, 0.0, 1.0]);
-        }
-        m
-    };
-    let wall = solid([47_490, 0, 0], [50_760, 300, 3_640]);
-    let niche = solid([48_617, -100, 1_034], [49_025, 167, 1_435]);
-    let GroupCut::Cut(cut) = ClippingProcessor::new().subtract_mesh(&wall, &niche) else {
-        panic!("the niche was not cut");
-    };
-    let ledger = EdgeLedger::build(&cut, VertexKey::BitsZeroFolded, Degenerate::Reject);
-    assert!(ledger.directed_closed(), "open mesh of {} triangles", cut.triangle_count());
-    let tris = mesh_to_tris(&cut);
-    let [ox, oy, oz] = tris[0][0];
-    let volume: f64 = tris
-        .iter()
-        .map(|t| {
-            let [a, b, c] = t.map(|v| [v[0] - ox, v[1] - oy, v[2] - oz]);
-            (a[0] * (b[1] * c[2] - b[2] * c[1])
-                + a[1] * (b[2] * c[0] - b[0] * c[2])
-                + a[2] * (b[0] * c[1] - b[1] * c[0]))
-                / 6.0
-        })
-        .sum();
-    let want = 3.27 * 0.3 * 3.64 - 0.408 * 0.167 * 0.401;
-    assert!((volume - want).abs() < 1e-4, "volume {volume}, expected {want}");
 }

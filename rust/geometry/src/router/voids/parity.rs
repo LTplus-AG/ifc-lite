@@ -75,21 +75,28 @@ fn ray_triangle_hit(
 /// one: it grows as the determinant shrinks. Below `det_eps` the quotients are
 /// noise and the exact test decides alone.
 ///
-/// The float test ignores a hit up to 1e-9 ahead of the origin; the exact test, on
-/// purpose, does not. On a sliver that distance is itself rounding, so a cutoff could
-/// drop a real crossing. An origin that close is on the surface: either answer is right.
+/// The distance to the hit is a length, not a share, and has its own bound. Its numerator is
+/// `(c-a) . ((origin-a) x (b-a))`, and all its roundings together stay below 48 units of
+/// 2^-53, or 5.4e-15, times the lengths of the three. Below 1e-14 times that product,
+/// the exact test decides whether the hit is ahead of the origin or behind it.
 pub(crate) fn ray_crosses_triangle(origin: V3, dir: V3, t: &[V3; 3], det_eps: f64) -> bool {
     const SLACK: f64 = 1e-9;
     let [a, b, c] = *t;
     // The exact test takes the line through `far`, which is rounded. Both must see one line.
     let far = v3::add(origin, dir);
     let dir = v3::sub(far, origin);
-    let det = v3::dot(v3::sub(b, a), v3::cross(dir, v3::sub(c, a))).abs();
+    let (e1, e2) = (v3::sub(b, a), v3::sub(c, a));
+    let det = v3::dot(e1, v3::cross(dir, e2)).abs();
     if det >= det_eps {
         let slack = SLACK.max(SLACK / det);
         match ray_triangle_hit(origin, dir, a, b, c, det_eps, slack) {
             None => return false,
-            Some((dist, edge)) if edge > slack => return dist > 1e-9,
+            Some((dist, edge)) if edge > slack => {
+                let size = v3::norm(e1) * v3::norm(e2) * v3::norm(v3::sub(origin, a));
+                if dist.abs() * det > 1e-14 * size {
+                    return dist > 0.0;
+                }
+            }
             Some(_) => {}
         }
     }

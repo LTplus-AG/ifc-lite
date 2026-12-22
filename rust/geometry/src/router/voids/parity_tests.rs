@@ -299,3 +299,25 @@ fn a_far_ray_through_an_edge_crosses_the_surface_once() {
         assert_eq!(crossings(&tris, origin, PARITY_RAY_DIR, 1e-9), 1, "{i}: {origin:?}");
     }
 }
+
+/// Close to the origin the float distance of a hit inside a sliver can have the wrong
+/// sign. The first hit is 9e-7 m ahead on a triangle 7.6 m long and 3 nm high, and the
+/// float puts it 3e-7 m behind. The second is 2e-7 m behind, and it puts it 5e-6 m ahead:
+/// more than the slack at the edges, which is no bound for a distance.
+#[test]
+fn the_side_of_a_close_hit_on_a_sliver_is_exact() {
+    let ahead = [
+        [4.776126646294198, 7.34176144774557, 5.538679196280926],
+        [-0.038417335138720164, 5.121748117118036, 0.8436825292104667],
+        [-0.3753147823146281, 4.96640280814587, 0.5151503942628071],
+    ];
+    let origin = [0.6788844676881644, 5.45249966051862, 1.5431734736571188];
+    assert_eq!(crossings(&[ahead], origin, PARITY_RAY_DIR, 1e-9), 1);
+    let behind = [
+        [5608.020950317383, -1078.0990142822266, 29273.41014099121],
+        [5831.835357666016, -883.8987579345703, 29429.88555908203],
+        [5771.498458862305, -936.2521514892578, 29387.702209472656],
+    ];
+    let origin = [5795.576276617356, -915.3601960951993, 29404.53573945984];
+    assert_eq!(crossings(&[behind], origin, PARITY_RAY_DIR, 1e-9), 0);
+}

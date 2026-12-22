@@ -89,8 +89,12 @@ export function createClashFocus(options: {
     const colors = buildClashPairColors(a ? clash.a.ref : null, b ? clash.b.ref : null);
     state.setClashHighlightColors(colors);
     let contactDrawn = false;
-    const elA = a && (elementsByIdentity.current.get(elementIdentity(clash.a)) ?? resolveClashElementOnDemand(clash.a));
-    const elB = b && (elementsByIdentity.current.get(elementIdentity(clash.b)) ?? resolveClashElementOnDemand(clash.b));
+    // The pair as shown now comes first: the copies a main-thread run keeps stay
+    // where detection found them when the storeys are exploded or stacked since.
+    const shapeOf = (ref: ClashElementRef) =>
+      resolveClashElementOnDemand(ref) ?? elementsByIdentity.current.get(elementIdentity(ref));
+    const elA = a && shapeOf(clash.a);
+    const elB = b && shapeOf(clash.b);
     if (elA && elB) {
       try {
         const clusters = contactClusters(

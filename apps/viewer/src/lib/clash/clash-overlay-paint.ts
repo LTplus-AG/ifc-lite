@@ -10,16 +10,16 @@ import { clashPaintOverLens } from '@/lib/clash/ghost-color-overrides';
  * the visibility is set: a ghosted element must not get its lens colour, which
  * would draw it solid.
  *
- * Many places switch an X-ray off, and none of them repaints. So while this
- * paint is the current one, a changed X-ray paints again and brings back the
- * lens colours held back here. It stops once anything else paints or the clash
- * is no longer in focus.
+ * Many places switch an X-ray on or off, and none of them repaints. So while
+ * this paint is the current one, a changed X-ray paints again: it holds back the
+ * lens colours of what is faded now and brings back the others. It stops once
+ * anything else paints or the clash is no longer in focus.
  */
 export function paintClashOverLens(clash: ReadonlyMap<number, [number, number, number, number]>): void {
   const state = useViewerStore.getState();
   const ghosted = state.ghostExceptEntities;
   state.setPendingColorUpdates(clashPaintOverLens(state.lensAppliedColors, ghosted, clash));
-  if (ghosted === null || !state.lensAppliedColors?.size) return; // nothing was held back
+  if (!state.lensAppliedColors?.size) return; // only lens colours depend on the X-ray
   const painted = useViewerStore.getState().colorPresentationRevision;
   const stop = useViewerStore.subscribe((now) => {
     if (now.colorPresentationRevision !== painted || now.clashHighlightColors !== clash) stop();

@@ -443,8 +443,9 @@ describe('clash focus keeps the chosen mode when the overlap solid arrives (#138
     });
   }
 
-  for (const mode of ['stacked', 'exploded'] as const) {
-    it(`the solid and the contact lines sit at the pair with the storeys ${mode}`, async (t) => {
+  // Detected in Stacked. A worker run keeps no copies of the pair; a main-thread run does, at the old height.
+  for (const [mode, copies] of [['stacked', false], ['exploded', false], ['stacked', true], ['exploded', true]] as const) {
+    it(`the solid and the contact lines sit at the pair with the storeys ${mode}${copies ? ', after a main-thread run' : ''}`, async (t) => {
       if (!ensureWasm(t)) return;
       const clash = await seed({ body: STOREY_BODY, origin: [0, 0.25, 0] });
       const container = document.createElement('div');
@@ -454,7 +455,8 @@ describe('clash focus keeps the chosen mode when the overlap solid arrives (#138
         await act(async () => { useViewerStore.setState({ levelDisplayMode: mode, explodedGap: 4 }); });
         // A storey filter on top of Exploded goes; Exploded itself hides nothing and stays.
         await act(async () => { useViewerStore.setState({ selectedStoreys: new Set([GROUND]) }); });
-        clashElementCache.current = new Map(); // as after a worker run: the pair is read from the shown meshes
+        if (!copies) clashElementCache.current = new Map();
+        assert.equal(clashElementCache.current.size > 0, copies, 'setup: copies kept from detection');
         const lifted = mode === 'exploded' ? 1 : 0; // the upper storey goes from 3 m to 4 m
         const { before, after } = await focus(clash, 'highlight');
         assert.deepEqual(pairHeights(clash), [lifted + 0.25, lifted + 1.25], 'the pair is where it was before the click');
@@ -530,6 +532,22 @@ describe('clash focus keeps the chosen mode when the overlap solid arrives (#138
       assert.equal(s().pendingColorUpdates?.size, 0);
     });
   }
+
+  it('an X-ray switched on after the focus holds back the lens colours of what it fades', async (t) => {
+    if (!ensureWasm(t)) return;
+    const clash = await seed();
+    await applyWallLens();
+    const { after } = await focus(clash, 'highlight');
+    const lensColour = after.pendingColorUpdates?.get(WALL_C);
+    assert.ok(lensColour, 'setup: wall C carries its lens colour');
+    const s = useViewerStore.getState;
+    s().setGhostExceptEntities(new Set(pairOf(clash)));
+    assertNoGhostedElementIsPainted(clash);
+    assertPairKeepsItsColours(clash);
+    s().clearGhost();
+    assert.deepEqual(s().pendingColorUpdates?.get(WALL_C), lensColour, 'X-ray off: the lens colour is back');
+    assertPairKeepsItsColours(clash);
+  });
 
   it('switching to Highlight after Isolate releases the clash isolation it installed', async (t) => {
     if (!ensureWasm(t)) return;

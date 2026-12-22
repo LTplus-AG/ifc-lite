@@ -89,6 +89,7 @@ export function buildMergeSetup(
       firstModelOffset,
     ),
     keptContexts: [],
+    movedStoreys: [],
     applications: new Map(),
     minted: new MintedRecords(nextAvailableId),
     firstProjectIds: access.findEntitiesByType(firstModel.dataStore, 'IFCPROJECT'),
@@ -298,10 +299,11 @@ export function planMergedModel(
       sharedRemap, skipEntityIds, offset,
     );
     if (folded) setup.keptContexts.push(...kept.map(id => id + offset));
-    unifySpatialEntities(
+    const moved = unifySpatialEntities(
       model.dataStore, setup.spatialLookup, setup.firstModelOffset, metres,
       sharedRemap, skipEntityIds, setup, access,
     );
+    for (const [id, text] of moved) if (!visibility || visibility.included.has(id)) setup.movedStoreys.push(text);
   }
 
   if (!isFirstModel) {

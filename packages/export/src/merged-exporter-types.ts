@@ -43,6 +43,8 @@ export interface MergeSetup {
   firstModelContext: PrimaryContextState;
   applications: WrittenApplications;
   keptContexts: number[];
+  /** The later storeys that joined one at another height, for the warning. */
+  movedStoreys: string[];
   minted: MintedRecords;
   firstProjectIds: number[];
   spatialLookup: SpatialLookup;

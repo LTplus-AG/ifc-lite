@@ -32,6 +32,7 @@ import {
   mintUniqueGuid, readLeadingGuid, replaceGlobalId, reservedGuids,
 } from './merged-guid.js';
 import { applyRelMemberStrip, applyRetypes } from './merged-inverse-claims.js';
+import { movedStoreysWarning } from './merged-storey-match.js';
 import type { MergeExportResult, MergeModelInput, MergeSetup, ModelMergePlan, ModelMode } from './merged-exporter-types.js';
 
 /** Source schemas the IFC4 length registry does not fully cover (see #1475 review). */
@@ -197,6 +198,7 @@ export function finishMergedEntityLines(
   const pruned = upgradePruning.finish(allEntityLines, setup.parentClaims, guidToFinalId);
   const retyped = applyRetypes(allEntityLines, setup.parentClaims.retyped);
   for (const warning of [
+    ...movedStoreysWarning(setup.movedStoreys),
     ...pruned,
     ...sharedShapes.finish(allEntityLines),
     ...guidToFinalId.warnings(allEntityLines, setup.modelOffsets, retyped),

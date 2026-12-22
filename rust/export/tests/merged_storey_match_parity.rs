@@ -23,6 +23,8 @@ struct Case {
     options: CaseOptions,
     models: Vec<Model>,
     matches: BTreeMap<String, Option<String>>,
+    #[serde(default)]
+    moved: Vec<String>,
 }
 
 #[derive(Deserialize, Default)]
@@ -169,7 +171,7 @@ fn merged_storey_match_parity_vectors() {
             schema: Some(schema.to_string()),
             ..MergedOptions::default()
         };
-        let (out, _) = export_merged_models(&models, &opts);
+        let (out, stats) = export_merged_models(&models, &opts);
         let (homes, storeys) = storey_of_walls(&out);
         let (first, later) = (case.models[0].all_storeys(), case.models[1].all_storeys());
         let home_of = |s: &Storey| homes[&guid(&format!("w{}", s.key))];
@@ -185,6 +187,15 @@ fn merged_storey_match_parity_vectors() {
         let own: Vec<u32> = first.iter().chain(apart).map(|s| home_of(s)).collect();
         if storeys != own.len() || own.iter().collect::<HashSet<_>>().len() != own.len() {
             failures.push(format!("{}: {storeys} storeys written, walls of their own in {own:?}", case.name));
+        }
+        let expected = (!case.moved.is_empty()).then(|| format!(
+            "{} storey(s) were merged into a storey of the first model at another height, and their elements are now listed there: {}.",
+            case.moved.len(),
+            case.moved.join("; ")
+        ));
+        let warnings: Vec<&String> = stats.warnings.iter().filter(|w| w.contains("at another height")).collect();
+        if warnings != expected.iter().collect::<Vec<_>>() {
+            failures.push(format!("{}: warns {warnings:?}, not {expected:?}", case.name));
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));

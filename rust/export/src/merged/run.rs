@@ -83,6 +83,7 @@ pub(super) struct MergeRun<'r> {
     kept_apart: KeptApart, // #12648
     applications: application::WrittenApplications, // UR1/UR2: one per identifier, name, version
     dropped_shapes: HashSet<u32>, // #12738
+    moved_storeys: Vec<String>,
     /// Highest final EXPRESS id occupied so far (0 before any model claims an id).
     offset: u32,
     /// True once any model claimed an id (distinguishing `#0` from empty).
@@ -111,6 +112,7 @@ impl<'r> MergeRun<'r> {
             kept_apart: KeptApart::default(),
             applications: application::WrittenApplications::new(),
             dropped_shapes: HashSet::new(),
+            moved_storeys: Vec::new(),
             offset: 0,
             placed_any: false,
             slot_fill: Ifc2x3SlotFill::new(None),
@@ -180,6 +182,7 @@ impl<'r> MergeRun<'r> {
             included: &included,
             selected: model.included.as_deref(),
         });
+        self.moved_storeys.append(&mut plan.moved_storeys);
         application::unify_applications(&index, &included, offset, &mut plan, &mut self.applications);
 
         self.parents.separate_ids.extend(plan.kept_apart.iter().map(|id| id.saturating_add(offset)));
@@ -236,6 +239,7 @@ impl<'r> MergeRun<'r> {
         mut self, schema: &str, header: String, mut stats: MergedStats,
         mut body: super::output::Body<'_>, out: super::output::Destination<'_>,
     ) -> std::io::Result<MergedStats> {
+        stats.warnings.extend(super::storey_match::moved_storeys_warning(&self.moved_storeys));
         warnings::push_merge_warnings(&mut stats, self.refused_refs_total, self.unrepresented_types_kept, schema);
         // The origin index and GUID comparisons are finished. Release them
         // before allocating the ownership graph or the conversion buffer.

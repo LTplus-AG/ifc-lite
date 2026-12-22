@@ -60,9 +60,14 @@ pub fn nth_attr(line: &str, n: usize) -> Option<&str> {
 /// The `Name` (attribute 2) of a rooted entity, lowercased for matching. Returns
 /// `None` when the attribute is null (`$`) or not a quoted string.
 pub fn entity_name(line: &str) -> Option<String> {
+    written_name(line).map(|name| name.to_lowercase())
+}
+
+/// The `Name` as [`entity_name`] reads it, before it is lowercased.
+fn written_name(line: &str) -> Option<String> {
     // The decoded literal (core's one funnel), so `Caf\X2\00E9\X0\` matches
     // `Café` in the other model; `$`, `*` and non-strings are none.
-    StepRecord::parse(line.as_bytes())?.string_at(slot::IfcRoot::NAME.index()).map(|name| name.to_lowercase())
+    StepRecord::parse(line.as_bytes())?.string_at(slot::IfcRoot::NAME.index()).map(|name| name.into_owned())
 }
 
 /// The `Elevation` (attribute 9) of an `IfcBuildingStorey`, if numeric.
@@ -106,10 +111,12 @@ fn read_storeys(index: &ModelIndex, visible: impl Fn(u32) -> bool, metres_per_un
     };
     let rows = storeys.into_iter().filter_map(|id| {
         let line = index.line_str(id)?;
+        let label = written_name(&line).filter(|name| !name.is_empty());
         Some(StoreyRow {
             id,
             guid: extract_global_id_fast("IFCBUILDINGSTOREY", line.as_bytes()),
-            name: entity_name(&line).filter(|name| !name.is_empty()),
+            name: label.as_ref().map(|label| label.to_lowercase()),
+            label,
             metres: storey_elevation(&line).map(|elevation| elevation * metres_per_unit),
             building: building_above(id),
         })
@@ -206,7 +213,8 @@ impl SpatialLookup {
 
     /// Match `later`'s `IfcSite` / `IfcBuilding` / `IfcBuildingStorey` onto the
     /// first model's, recording each match in `shared_remap` (local id →
-    /// first-model id) and `skip` (the local line is not emitted).
+    /// first-model id) and `skip` (the local line is not emitted). Returns the
+    /// storeys that joined one at another height, as [`match_storeys`] does.
     pub(super) fn unify(
         &self,
         later: &ModelIndex,
@@ -215,7 +223,7 @@ impl SpatialLookup {
         site_strategy: ContainerMergeStrategy,
         building_strategy: ContainerMergeStrategy,
         storey_strategy: StoreyMergeStrategy,
-    ) {
+    ) -> Vec<(u32, String)> {
         let sites = self.sites.match_all(later, "IFCSITE", later.site_count, site_strategy);
         let mut buildings = HashMap::new();
         let mut facility_of = HashMap::new();
@@ -228,10 +236,11 @@ impl SpatialLookup {
         }
         let rows = read_storeys(later, |_| true, self.metres_per_unit);
         let storeys = match_storeys(&self.storeys, &rows, storey_strategy, |id| facility_of.get(&id).copied());
-        for (id, first) in sites.into_iter().chain(storeys).chain(buildings) {
+        for (id, first) in sites.into_iter().chain(storeys.pairs).chain(buildings) {
             shared_remap.insert(id, first);
             skip.insert(id);
         }
+        storeys.moved
     }
 }
 

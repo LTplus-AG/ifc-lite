@@ -114,13 +114,17 @@ function readStoreys(dataStore: IfcDataStore, access: SpatialStoreAccess, metres
 
   return {
     buildings: buildings.length,
-    rows: storeys.map(id => ({
-      id,
-      guid: globalIdOfToken(access.extractStepAttribute(id, dataStore, 0)),
-      name: extractEntityName(id, dataStore, access.extractStepAttribute)?.toLowerCase() || null,
-      metres: extractStoreyMetres(id, dataStore, access.extractStepAttribute, metresPerUnit),
-      building: buildingAbove(id),
-    })),
+    rows: storeys.map(id => {
+      const label = extractEntityName(id, dataStore, access.extractStepAttribute) || null;
+      return {
+        id,
+        guid: globalIdOfToken(access.extractStepAttribute(id, dataStore, 0)),
+        name: label && label.toLowerCase(),
+        label,
+        metres: extractStoreyMetres(id, dataStore, access.extractStepAttribute, metresPerUnit),
+        building: buildingAbove(id),
+      };
+    }),
   };
 }
 
@@ -195,6 +199,7 @@ function matchRootContainers(
  * Match a subsequent model's spatial entities (Site, Building, Storey) to the
  * first model's equivalents; matched entities are remapped and skipped.
  * `metresPerUnit` is the length unit `dataStore`'s elevations are written in.
+ * Returns the storeys that joined one at another height, as `matchStoreys` does.
  */
 export function unifySpatialEntities(
   dataStore: IfcDataStore,
@@ -205,14 +210,14 @@ export function unifySpatialEntities(
   skipEntityIds: Set<number>,
   mergeModes: Pick<MergeSetup, 'mergeSites' | 'mergeBuildings' | 'mergeStoreys'>,
   access: SpatialStoreAccess,
-): void {
+): Map<number, string> {
   const rootMatches = (typeUpper: string, first: RootContainerLookup, mode: 'single' | 'by-name' | undefined) =>
     matchRootContainers(access.findEntitiesByType(dataStore, typeUpper), dataStore, first, mode, access.extractStepAttribute);
   const sites = rootMatches('IFCSITE', lookup.sites, mergeModes.mergeSites);
   const facilities = new Map([...lookup.facilities].map(([type, first]) => [type, rootMatches(type, first, mergeModes.mergeBuildings)]));
   const buildings = facilities.get('IFCBUILDING')!;
   const facilityOf = new Map([...facilities.values()].flatMap(matches => [...matches]));
-  const storeys = matchStoreys(
+  const { matches: storeys, moved } = matchStoreys(
     lookup.storeys, readStoreys(dataStore, access, metresPerUnit),
     mergeModes.mergeStoreys ?? 'by-name-then-elevation', id => facilityOf.get(id),
   );
@@ -222,4 +227,5 @@ export function unifySpatialEntities(
       skipEntityIds.add(id);
     }
   }
+  return moved;
 }

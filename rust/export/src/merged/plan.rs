@@ -234,6 +234,8 @@ pub(super) struct ModelPlan {
     pub(super) verified_types: HashSet<u32>,
     /// Shared containers unified onto an earlier record with the same GlobalId whose own attributes differed (#12661).
     pub(super) container_diffs: Vec<(String, String)>,
+    /// What a warning says of each later storey that joined one at another height.
+    pub(super) moved_storeys: Vec<String>,
 }
 
 impl ModelPlan {
@@ -307,7 +309,7 @@ pub(super) fn build_plan(
         }
         // Unify spatial containers. Aggregations they make redundant are
         // stripped at emit time, on the final line (`single_parents`, #5727).
-        ctx.spatial_lookup.unify(
+        let moved = ctx.spatial_lookup.unify(
             index,
             &mut plan.shared_remap,
             &mut plan.skip,
@@ -315,6 +317,7 @@ pub(super) fn build_plan(
             ctx.merge_buildings,
             ctx.merge_storeys,
         );
+        plan.moved_storeys = moved.into_iter().filter(|(id, _)| ctx.included.contains(id)).map(|(_, text)| text).collect();
     }
 
     // Reconcile GlobalIds for every model — including the first, whose two rooted

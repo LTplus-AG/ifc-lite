@@ -979,6 +979,16 @@ names are matched before any elevation is looked at. By elevation, two storeys
 are one when each is the other's single nearest and they are at most 0.5 m
 apart, whatever the model's length unit; two equally near storeys match neither.
 
+By default, elevations overrule names in a building whose names are shifted: the
+later model has "Level 0" to "Level 2" where the first has "Level 1" to
+"Level 3". That is, a later storey without a namesake stands where the first
+model has a storey that another later storey, at another height, shares the name
+of, and elevations match at least as many storeys of the building as names do.
+
+`stats.warnings` lists the storeys that joined one at another height: any
+difference for storeys of different names, more than 0.5 m for storeys of one
+name. `'by-name'` does not compare heights and does not warn.
+
 #### Dropping empty containers
 
 Matching decides which containers *are the same*; it says nothing about the ones

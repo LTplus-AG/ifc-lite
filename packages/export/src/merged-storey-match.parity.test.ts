@@ -25,6 +25,7 @@ interface Case {
   options?: Pick<MergeExportOptions, 'mergeBuildings' | 'mergeStoreys'>;
   models: [Model, Model];
   matches: Record<string, string | null>;
+  moved?: string[];
 }
 
 // NOT guarded by existsSync: a missing fixture means the pin is not enforced.
@@ -64,12 +65,12 @@ function render(model: Model, tag: string, schema: string): string {
 }
 
 /** Merge the models; the record of the storey each wall ends up in, by the wall's GlobalId, and how many storeys are written. */
-async function storeyOfWalls(models: Model[], schema: NonNullable<Case['schema']>, options: Partial<MergeExportOptions>): Promise<{ homes: Map<string, string>; storeys: number }> {
+async function storeyOfWalls(models: Model[], schema: NonNullable<Case['schema']>, options: Partial<MergeExportOptions>): Promise<{ homes: Map<string, string>; storeys: number; warnings: string[] }> {
   const inputs: MergeModelInput[] = await Promise.all(models.map(async (model, i) => {
     const bytes = new TextEncoder().encode(render(model, `m${i}`, schema));
     return { id: `m${i}`, name: `m${i}`, dataStore: await new IfcParser().parseColumnar(bytes.buffer as ArrayBuffer) };
   }));
-  const { content } = new MergedExporter(inputs).export({ schema, ...options });
+  const { content, stats } = new MergedExporter(inputs).export({ schema, ...options });
   const guids = new Map<string, string>();
   const homes = new Map<string, string>();
   const containments: Array<readonly string[]> = [];
@@ -84,15 +85,15 @@ async function storeyOfWalls(models: Model[], schema: NonNullable<Case['schema']
   for (const slots of containments) {
     for (const wall of slots[4].slice(1, -1).split(',')) homes.set(guids.get(wall)!, slots[5]);
   }
-  return { homes, storeys };
+  return { homes, storeys, warnings: stats.warnings };
 }
 
 async function expectMatches(
-  models: [Model, Model], options: Partial<MergeExportOptions>, matches: Case['matches'], schema: NonNullable<Case['schema']> = 'IFC4',
+  models: [Model, Model], options: Partial<MergeExportOptions>, matches: Case['matches'], schema: NonNullable<Case['schema']> = 'IFC4', moved: string[] = [],
 ): Promise<void> {
   const [first, later] = models.map(storeysOf);
   expect(Object.keys(matches).sort(), 'every later storey has an expectation').toEqual(later.map(s => s.key).sort());
-  const { homes, storeys } = await storeyOfWalls(models, schema, options);
+  const { homes, storeys, warnings } = await storeyOfWalls(models, schema, options);
   const homeOf = (s: { key: string }) => homes.get(guid(`w${s.key}`));
   // Each first-model storey and each unmatched later one is a storey of its own.
   const own = [...first, ...later.filter(s => matches[s.key] === null)];
@@ -100,17 +101,19 @@ async function expectMatches(
   expect(storeys, 'storeys written').toBe(own.length);
   const ends = Object.fromEntries(later.map(s => [s.key, first.find(f => homeOf(f) === homeOf(s))?.key ?? null]));
   expect(ends).toEqual(matches);
+  const listed = moved.length ? [`${moved.length} storey(s) were merged into a storey of the first model at another height, and their elements are now listed there: ${moved.join('; ')}.`] : [];
+  expect(warnings.filter(w => w.includes('at another height'))).toEqual(listed);
 }
 
 describe('merged storey-matching parity vectors', () => {
   it('has cases', () => expect(cases.length).toBeGreaterThan(0));
-  for (const c of cases) it(c.name, () => expectMatches(c.models, c.options ?? {}, c.matches, c.schema));
+  for (const c of cases) it(c.name, () => expectMatches(c.models, c.options ?? {}, c.matches, c.schema, c.moved));
 
   // Not a vector: the Rust merge federates a model in another unit.
   it('normalize compares heights in metres across units', () => expectMatches([
     { unit: '$', buildings: [{ key: 'A', name: 'H', storeys: [{ key: 'Aeg', name: 'EG', elevation: '450.' }, { key: 'Aog', name: '1.OG', elevation: '453.' }] }] },
     { unit: '.MILLI.', buildings: [{ key: 'P', name: 'H', storeys: [{ key: 'Pl1', name: 'Level 1', elevation: '453300.' }] }] },
-  ], { unitReconciliation: 'normalize' }, { Pl1: 'Aog' }));
+  ], { unitReconciliation: 'normalize' }, { Pl1: 'Aog' }, 'IFC4', ['"Level 1" (453.3 m) into "1.OG" (453 m)']));
 
   // Not a vector: only this side read `1.E400` as Infinity, within 1 % of which every height lies (Rust: #7678).
   it('a first-model storey at 1.E400 takes no storey by height', () => expectMatches([

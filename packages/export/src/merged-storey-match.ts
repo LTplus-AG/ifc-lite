@@ -16,6 +16,11 @@
  *    storeys. An IFC4X3 facility counts as a building.
  * 3. Names go first, for every storey, before any height is looked at. Where a
  *    building repeats a name, the pairs closest in height go first.
+ *    Unless the names are shifted: a later storey without a namesake stands
+ *    where a storey is that a namesake at another height claims, and heights
+ *    place at least as many storeys of the building as names do ("Level 0" to
+ *    "Level 2" against "Level 1" to "Level 3"). There, a name only counts where
+ *    the heights do not contradict it.
  * 4. Of the rest, two storeys are one when each is the other's single nearest,
  *    at most {@link STOREY_TOLERANCE_METRES} apart. "Nearest" looks at matched
  *    storeys too, so a storey never falls through to the next floor. A tie
@@ -33,6 +38,8 @@ export interface StoreyRow {
   guid: string | null;
   /** Lowercased; an empty Name is none. */
   name: string | null;
+  /** The Name as written, for warnings. */
+  label: string | null;
   metres: number | null;
   /** The nearest building or facility above it, else the model's only one. */
   building: number | null;
@@ -44,6 +51,13 @@ export interface ModelStoreys {
   buildings: number;
 }
 
+export interface StoreyMatches {
+  /** Later id to first id. */
+  matches: Map<number, number>;
+  /** By later id, what a warning says of a storey that joined one at another height. */
+  moved: Map<number, string>;
+}
+
 export type StoreyMode = 'by-name' | 'by-elevation' | 'by-name-then-elevation';
 
 const heightGap = (a: StoreyRow, b: StoreyRow): number =>
@@ -51,6 +65,8 @@ const heightGap = (a: StoreyRow, b: StoreyRow): number =>
 
 const sameHeight = (a: StoreyRow, b: StoreyRow): boolean => heightGap(a, b) <= STOREY_TOLERANCE_METRES + HEIGHT_NOISE_METRES;
 const sameName = (a: StoreyRow, b: StoreyRow): boolean => a.name !== null && a.name === b.name;
+
+const describe = (row: StoreyRow): string => `${row.label ? `"${row.label}"` : 'unnamed'} (${Math.round(row.metres! * 1000) / 1000} m)`;
 
 /** `items` by GlobalId. A GlobalId on two of them says nothing about which is meant, so it is left out. */
 export function byUniqueGuid<T>(items: Iterable<T>, guidOf: (item: T) => string | null): Map<string, T> {
@@ -85,8 +101,26 @@ function singleNearest(row: StoreyRow, among: StoreyRow[], comparable: (other: S
   return gap <= STOREY_TOLERANCE_METRES + HEIGHT_NOISE_METRES && runnerUp - gap > HEIGHT_NOISE_METRES ? nearest : undefined;
 }
 
+interface NamePair { a: StoreyRow; b: StoreyRow; gap: number }
+
 /**
- * Match `later`'s storeys to `first`'s, each at most once: later id to first id.
+ * The name pairs to give up because their building's names are shifted (rule 3).
+ * `standing` pairs every later storey with the first model's storey it stands at.
+ */
+function shiftedNames(named: NamePair[], standing: Array<Omit<NamePair, 'gap'>>, matches: Map<number, number>): NamePair[] {
+  const known = named.filter(({ gap }) => gap !== Infinity);
+  const clashing = known.filter(({ a, b }) => !sameHeight(a, b));
+  return [...new Set(clashing.map(({ b }) => b.building))].flatMap(building => {
+    const inBuilding = ({ b }: { b: StoreyRow }) => b.building === building;
+    const clashes = clashing.filter(inBuilding);
+    const stands = standing.filter(inBuilding);
+    const displaced = stands.some(({ a, b }) => !matches.has(a.id) && clashes.some(clash => clash.b === b));
+    return displaced && stands.length >= known.filter(inBuilding).length ? clashes : [];
+  });
+}
+
+/**
+ * Match `later`'s storeys to `first`'s, each at most once.
  * `buildingOf` is the first model's building a later one was matched to.
  */
 export function matchStoreys(
@@ -94,7 +128,7 @@ export function matchStoreys(
   later: ModelStoreys,
   mode: StoreyMode,
   buildingOf: (laterBuilding: number) => number | undefined,
-): Map<number, number> {
+): StoreyMatches {
   const matches = new Map<number, number>();
   const taken = new Set<number>();
   const free = (a: StoreyRow, b: StoreyRow) => !matches.has(a.id) && !taken.has(b.id);
@@ -128,8 +162,15 @@ export function matchStoreys(
     if (!isAnother) join(a, b);
   }
 
+  const [byGuid, takenByGuid] = [new Set(matches.keys()), new Set(taken)];
+  /** The first model's storey that `a` stands at: each is the other's single nearest. */
+  const standsAt = (a: StoreyRow): StoreyRow | undefined => {
+    const b = singleNearest(a, first.rows, other => sameBuilding(a, other));
+    return b && singleNearest(b, later.rows, other => sameBuilding(other, b)) === a ? b : undefined;
+  };
+
   if (mode !== 'by-elevation') {
-    const pairs: Array<{ a: StoreyRow; b: StoreyRow; gap: number }> = [];
+    const pairs: NamePair[] = [];
     for (const a of later.rows) {
       for (const b of (a.name !== null && byName.get(a.name)) || []) {
         if (free(a, b) && sameBuilding(a, b)) pairs.push({ a, b, gap: heightGap(a, b) });
@@ -137,15 +178,48 @@ export function matchStoreys(
     }
     // Two unknown heights are both Infinity, whose difference is NaN.
     pairs.sort((p, q) => (p.gap === q.gap ? 0 : p.gap - q.gap));
-    for (const { a, b } of pairs) if (free(a, b)) join(a, b);
+    const named = pairs.filter(({ a, b }) => {
+      const joins = free(a, b);
+      if (joins) join(a, b);
+      return joins;
+    });
+    if (mode !== 'by-name') {
+      const standing = later.rows.flatMap(a => {
+        const b = byGuid.has(a.id) ? undefined : standsAt(a);
+        return b && !takenByGuid.has(b.id) ? [{ a, b }] : [];
+      });
+      for (const { a, b } of shiftedNames(named, standing, matches)) {
+        matches.delete(a.id);
+        taken.delete(b.id);
+      }
+    }
   }
 
   if (mode !== 'by-name') {
     for (const a of later.rows) {
-      if (matches.has(a.id)) continue;
-      const b = singleNearest(a, first.rows, other => sameBuilding(a, other));
-      if (b && free(a, b) && singleNearest(b, later.rows, other => sameBuilding(other, b)) === a) join(a, b);
+      const b = matches.has(a.id) ? undefined : standsAt(a);
+      if (b && free(a, b)) join(a, b);
     }
   }
-  return matches;
+
+  // A repeated GlobalId says which storey is meant, and `by-name` rules heights out.
+  const moved = new Map<number, string>();
+  const firstById = new Map(first.rows.map(b => [b.id, b]));
+  for (const a of mode === 'by-name' ? [] : later.rows) {
+    const b = byGuid.has(a.id) ? undefined : firstById.get(matches.get(a.id) ?? -1);
+    if (!b || heightGap(a, b) === Infinity) continue;
+    if (sameName(a, b) ? !sameHeight(a, b) : heightGap(a, b) > HEIGHT_NOISE_METRES) moved.set(a.id, `${describe(a)} into ${describe(b)}`);
+  }
+  return { matches, moved };
+}
+
+/** The most storeys {@link movedStoreysWarning} names. */
+const NAMED_IN_WARNING = 10;
+
+/** The warning for all {@link StoreyMatches.moved} of a merge, if any. */
+export function movedStoreysWarning(moved: readonly string[]): string[] {
+  if (moved.length === 0) return [];
+  const more = moved.length > NAMED_IN_WARNING ? `; and ${moved.length - NAMED_IN_WARNING} more` : '';
+  return [`${moved.length} storey(s) were merged into a storey of the first model at another height, and their elements ` +
+    `are now listed there: ${moved.slice(0, NAMED_IN_WARNING).join('; ')}${more}.`];
 }

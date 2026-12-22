@@ -55,7 +55,7 @@ const modelMerge: Tool = {
   name: 'model_merge',
   title: 'Merge models',
   description:
-    'Merge, federate or combine two or more loaded models into one IFC file. Sites, buildings and storeys are unified by name and elevation unless overridden; models in a different length unit, or with values in a different plane angle, area or volume unit, become separate projects unless `unit_reconciliation` says otherwise.',
+    'Merge, federate or combine two or more loaded models into one IFC file. Sites, buildings and storeys are unified by name and elevation unless overridden; models with lengths, angles, areas or volumes in another unit become separate projects unless `unit_reconciliation` says otherwise.',
   scope: 'export',
   annotations: FILE_WRITE_ANNOTATIONS,
   inputSchema: {

@@ -138,7 +138,7 @@ describe('buildGeometryCacheKey', () => {
     assert.strictEqual(await getCached(buildGeometryCacheKey(4096, 'feed', false, 18)), null);
 
     const opfs = buildOpfsOptionsKey({ mergeLayers: false, skipSmallCuts: false, tessellationTier: undefined, compact: false });
-    assert.ok(!opfs.split('|').includes('g6'), `the OPFS snapshot key still names revision 6: ${opfs}`);
+    assert.deepStrictEqual(opfs.split('|').filter((part) => /^g\d+$/.test(part)), ['g7'], opfs);
   });
 
   it('produces distinct keys per tier so different densities cache separately', () => {

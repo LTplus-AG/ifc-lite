@@ -31,6 +31,13 @@ const PREFIX: Record<string, number> = { $: 1, '.MILLI.': 1e-3, '.CENTI.': 1e-2,
 const unit = (v: Point): Point => { const n = Math.hypot(...v); return [v[0] / n, v[1] / n, v[2] / n]; };
 const cross = (a: Point, b: Point): Point => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 
+/** The Scale of the file's one map conversion as the text spells it: `0.001`, `1.`, `$`. */
+export function rawMapConversionScale(text: string): string {
+  const found = [...records(text).values()].filter((record) => /^IFCMAPCONVERSION(SCALED)?$/.test(record.type));
+  if (found.length !== 1) throw new Error(`expected one map conversion, found ${found.length}`);
+  return found[0].args[7];
+}
+
 /** Eastings, Northings and height in metres of the origin of the first `productType` record. */
 export function ifcDefinitionPosition(text: string, productType = 'IFCBUILDINGELEMENTPROXY'): Point {
   const all = records(text);

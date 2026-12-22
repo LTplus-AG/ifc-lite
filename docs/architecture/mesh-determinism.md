@@ -92,9 +92,10 @@ also comes with the re-pin below.
   harness equalizes it by forcing the flag ON on every target via
   `ifc_lite_geometry::local_frame_set_enabled_override(Some(true))`, so the
   pinned bytes are the local-frame output (per-element f64 `origin` +
-  element-local f32 positions). Native default output (absolute f32 coords)
-  is a different, internally deterministic encoding of the same geometry and
-  is NOT what the manifest pins.
+  element-local f32 positions). Native default output (absolute f32 coords,
+  local-frame only for meshes 1 km or more from the frame origin) is a
+  different, internally deterministic encoding of the same geometry and is NOT
+  what the manifest pins.
 - `OpeningFilterMode::Default`, default streaming options, no env overrides
   (`IFC_LITE_RECT_FAST`, `IFC_LITE_DISABLE_DEGENERATE_BACKSTOP` etc. unset).
 

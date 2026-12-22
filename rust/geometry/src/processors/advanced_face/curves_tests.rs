@@ -661,3 +661,97 @@ fn a_knot_span_cut_by_a_trim_is_not_a_short_one() {
         assert!(worst < within, "{worst} off the curve, {} points", forward.len());
     }
 }
+
+/// A rational quarter circle of radius 3 about the origin, from (3, 0) to
+/// (0, 3), its weights times `scale`, over the knot range [0, `range`].
+fn quarter_arc(scale: f64, range: f64) -> String {
+    weighted_arc([scale, std::f64::consts::FRAC_1_SQRT_2 * scale, scale], range)
+}
+
+fn weighted_arc([a, b, c]: [f64; 3], range: f64) -> String {
+    format!(
+        "#1=IFCCARTESIANPOINT((3.,0.,0.));\n#2=IFCCARTESIANPOINT((3.,3.,0.));\n#3=IFCCARTESIANPOINT((0.,3.,0.));\n\
+#10=IFCRATIONALBSPLINECURVEWITHKNOTS(2,(#1,#2,#3),.CIRCULAR_ARC.,.F.,.F.,(3,3),(0.,{range:.17E}),\
+.UNSPECIFIED.,({a:.17E},{b:.17E},{c:.17E}));\n"
+    )
+}
+
+/// #14225: a NURBS is unchanged when every weight is scaled by one factor.
+/// Weights near f64::MAX overflowed the weighted sums to NaN. A power of two
+/// scales exactly, so those samples keep their bits.
+#[test]
+fn scaled_weights_draw_the_same_arc_14225() {
+    let plain = sample_knot_curve(&quarter_arc(1.0, 1.0));
+    assert!(plain.len() > 4);
+    for scale in [2f64.powi(1023), 2f64.powi(-1000), 1e307, f64::MAX, 1e-307] {
+        let points = sample_knot_curve(&quarter_arc(scale, 1.0));
+        assert_eq!(points.len(), plain.len(), "scale {scale:e}: {points:?}");
+        for (p, q) in points.iter().zip(&plain) {
+            assert!((p - q).norm() < 1e-13, "scale {scale:e}: {p:?} is not {q:?}");
+        }
+        if scale.to_bits().trailing_zeros() >= 52 {
+            assert_eq!(points, plain, "a power-of-two scale is exact");
+        }
+    }
+}
+
+/// #14225: scaling must not round a weight to 0, which left the curve's end,
+/// where that weight stands alone, with no denominator.
+#[test]
+fn a_vanishing_weight_ratio_keeps_its_end_point_14225() {
+    let points = sample_knot_curve(&weighted_arc([1e308, 1e308, 1e-308], 1.0));
+    let end = points.last().expect("the curve samples");
+    assert!((end - Point3::new(0.0, 3.0, 0.0)).norm() < 1e-9, "{points:?}");
+    assert!(points.iter().all(|p| p.coords.norm().is_finite()), "{points:?}");
+}
+
+/// #14262: every basis was 0 inside a knot span under 1e-10, so a curve whose
+/// whole range is that short collapsed to the origin.
+#[test]
+fn a_knot_range_under_the_old_denominator_floor_samples_the_arc_14262() {
+    let plain = sample_knot_curve(&quarter_arc(1.0, 1.0));
+    for range in [1e-9, 1e-11, 2f64.powi(-40), 1e-200] {
+        let points = sample_knot_curve(&quarter_arc(1.0, range));
+        assert_eq!(points.len(), plain.len(), "range {range:e}: {points:?}");
+        for (p, q) in points.iter().zip(&plain) {
+            assert!((p - q).norm() < 1e-11, "range {range:e}: {p:?} is not {q:?}");
+        }
+    }
+}
+
+/// #14262: knots a fixed 1e-10 apart counted as one, so a polygon on a
+/// shorter range had no corner knots to sample.
+#[test]
+fn a_tiny_knot_range_keeps_its_corners_14262() {
+    let polygon = |s: f64| {
+        sample_knot_curve(&format!(
+            "#1=IFCCARTESIANPOINT((1.,2.,0.));\n#2=IFCCARTESIANPOINT((1.2,1.8,0.));\n\
+#3=IFCCARTESIANPOINT((1.1,1.1,0.));\n#4=IFCCARTESIANPOINT((1.8,1.2,0.));\n#5=IFCCARTESIANPOINT((2.,1.,0.));\n\
+#10=IFCBSPLINECURVEWITHKNOTS(1,(#1,#2,#3,#4,#5),.UNSPECIFIED.,.F.,.F.,(2,1,1,1,2),(0.,{:.17E},{:.17E},{:.17E},{s:.17E}));\n",
+            0.2 * s, 0.21 * s, 0.22 * s
+        ))
+    };
+    for range in [1.0, 1e-9, 1e-12] {
+        let points = polygon(range);
+        for (x, y) in [(1.0, 2.0), (1.2, 1.8), (1.1, 1.1), (1.8, 1.2), (2.0, 1.0)] {
+            let corner = Point3::new(x, y, 0.0);
+            assert!(points.iter().any(|p| (p - corner).norm() < 1e-9), "range {range:e} lost {corner:?}: {points:?}");
+        }
+    }
+}
+
+/// #14262: a trim to half of a tiny knot range is still half the curve; the
+/// fixed minimum span read it as empty and sampled the whole curve.
+#[test]
+fn a_trim_on_a_tiny_knot_range_is_kept_14262() {
+    let range = 1e-12;
+    let content = quarter_arc(1.0, range);
+    let mut decoder = EntityDecoder::new(&content);
+    let curve = decoder.decode_by_id(10).unwrap();
+    let start = Point3::new(3.0, 0.0, 0.0);
+    let trim = Some((0.0, range / 2.0));
+    let points = sample_bspline_edge_curve_range(&curve, &start, true, trim, &mut decoder, TessellationQuality::Medium).unwrap();
+    assert!(points.len() > 2, "{points:?}");
+    // The arc's middle parameter is its 45 degree point.
+    assert!(points.iter().all(|p| p.y <= p.x + 1e-9), "a sample left the trim: {points:?}");
+}

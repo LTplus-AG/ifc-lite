@@ -169,31 +169,31 @@ const PARITY_DIR_A: Vector3<f64> =
 /// Shares no plane with [`PARITY_DIR_A`] and no axis with those same facets.
 const PARITY_DIR_B: Vector3<f64> = Vector3::new(-0.412_889_7, 0.734_115_3, -0.538_662_1);
 
+/// Which way the shell around `point` is wound: `1` when its faces point away
+/// from the point, `-1` when they point at it. `None` when `mesh` does not
+/// enclose the point in exactly one layer, or when two independent rays
+/// disagree (see [`point_inside_mesh_agreed`], which this implies).
+pub(in crate::router::voids) fn enclosing_winding_agreed(mesh: &Mesh, point: Point3<f64>) -> Option<i32> {
+    let along = |dir: Vector3<f64>| -> i32 {
+        crossings(mesh, point, dir)
+            .map(|[a, b, c]| if (b - a).cross(&(c - a)).dot(&dir) > 0.0 { 1 } else { -1 })
+            .sum()
+    };
+    let winding = along(PARITY_DIR_A);
+    (winding.abs() == 1 && along(PARITY_DIR_B) == winding).then_some(winding)
+}
+
 fn parity_along(mesh: &Mesh, point: Point3<f64>, dir: Vector3<f64>) -> bool {
-    let mut crossings = 0usize;
-    for tri in mesh.indices.chunks_exact(3) {
-        let (Some(a), Some(b), Some(c)) = (
-            mesh_point(mesh, tri[0]),
-            mesh_point(mesh, tri[1]),
-            mesh_point(mesh, tri[2]),
-        ) else {
-            continue;
-        };
-        if let Some(t) = ray_triangle_param(
-            point.into(),
-            dir.into(),
-            a.into(),
-            b.into(),
-            c.into(),
-            1e-9,
-            1e-9,
-        ) {
-            if t > 1e-9 {
-                crossings += 1;
-            }
-        }
-    }
-    crossings % 2 == 1
+    crossings(mesh, point, dir).count() % 2 == 1
+}
+
+/// The triangles of `mesh` the ray from `point` along `dir` passes through.
+fn crossings(mesh: &Mesh, point: Point3<f64>, dir: Vector3<f64>) -> impl Iterator<Item = [Point3<f64>; 3]> + '_ {
+    mesh.indices.chunks_exact(3).filter_map(move |tri| {
+        let [a, b, c] = [mesh_point(mesh, tri[0])?, mesh_point(mesh, tri[1])?, mesh_point(mesh, tri[2])?];
+        let t = ray_triangle_param(point.into(), dir.into(), a.into(), b.into(), c.into(), 1e-9, 1e-9)?;
+        (t > 1e-9).then_some([a, b, c])
+    })
 }
 
 /// Forward-ray crossing parity: `true` when `point` lies inside the closed

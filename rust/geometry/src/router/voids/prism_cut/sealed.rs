@@ -21,7 +21,7 @@
 
 use super::super::admission::min_opening_volume;
 use super::super::aligned_bodies::shell;
-use super::super::geom::point_inside_mesh_agreed;
+use super::super::geom::enclosing_winding_agreed;
 use super::super::{translate_cutter_mesh, CutterKind, VoidContext};
 use super::detect::opening_aabb_obb;
 use super::frame::{obb_overlaps, PrismFrame};
@@ -29,6 +29,7 @@ use super::kit::{add, cross, dot, normalize, scale, sub, V3};
 use super::opening_prism::prepare_prism;
 use super::tjunction_close::close_dropped_slivers;
 use crate::mesh_check::{closed_enough_to_emit, EdgeLedger};
+use crate::mesh_orient::affords_cavities;
 use crate::{GeometryRouter, Mesh, Point3, TessellationQuality, Vector3};
 
 /// Clearance under which two surfaces count as touching: the batch pad. Far
@@ -50,10 +51,13 @@ struct Solid {
     centre: Point3<f64>,
     /// A clean vertical prism, sealed as far as the checks so far can tell.
     sealed: bool,
+    /// Which way the host's shell around it is wound, once it is sealed.
+    around: i32,
 }
 
-/// The cavities taken out of a cut, to be added to its result.
-pub(in crate::router::voids) struct SealedCavities(Vec<Solid>);
+/// The cavities taken out of a cut, to be added to its result, and the contact
+/// margin their stored coordinates need.
+pub(in crate::router::voids) struct SealedCavities(Vec<Solid>, f64);
 
 /// What [`split`] found in a host.
 pub(in crate::router::voids) struct Split {
@@ -83,13 +87,28 @@ pub(in crate::router::voids) fn split(
     if !ctx.merged_openings.iter().zip(&shells).any(enclosed) || !closed_enough_to_emit(host) {
         return None;
     }
+    // The final winding pass tells a cavity from a solid only up to a size,
+    // which also bounds the comparisons below. Past it the stages cut them all.
+    let candidates: usize = ctx
+        .merged_openings
+        .iter()
+        .zip(&shells)
+        .filter(|(opening, _)| is_vertical(opening))
+        .map(|(_, shells)| shells.iter().filter(|shell| within_bounds(shell, host)).count())
+        .sum();
+    if !affords_cavities(candidates, shells.iter().map(Vec::len).sum(), host.triangle_count()) {
+        return None;
+    }
     let mut solids: Vec<Solid> = Vec::new();
     for (op, (opening, shells)) in ctx.merged_openings.iter().zip(shells).enumerate() {
         solids_of(op, opening, shells, host, quality, &mut solids);
     }
-    let (triangles, margin) = (triangles_of(host), contact_margin(host));
+    let stored = ctx.merged_openings.iter().filter_map(|o| o.cutter().mesh());
+    let (triangles, margin) = (triangles_of(host), stored.fold(contact_margin(host), |m, o| m.max(contact_margin(o))));
     for solid in solids.iter_mut().filter(|s| s.sealed) {
-        solid.sealed = lies_inside(solid, host, &triangles, margin);
+        let around = lies_inside(solid, host, &triangles, margin);
+        solid.sealed = around.is_some();
+        solid.around = around.unwrap_or(0);
     }
     unseal_touching(&mut solids, margin);
     if !solids.iter().any(|s| s.sealed) {
@@ -113,27 +132,37 @@ pub(in crate::router::voids) fn split(
     }
     solids.retain(|s| s.sealed);
     let rest = VoidContext { merged_openings: openings.clone(), openings, param: None, bool2d: None };
-    Some(Split { cavities: SealedCavities(solids), rest, closed_host: close_dropped_slivers(host) })
+    Some(Split { cavities: SealedCavities(solids, margin), rest, closed_host: close_dropped_slivers(host) })
 }
 
 impl SealedCavities {
     /// Add the cavities to `cut`, the host after its other openings. The cut
     /// can reach a cavity where a stage extended an opening past its authored
-    /// end; those cavities come back as openings to cut from the result.
+    /// end; those cavities come back as openings to cut from the result, and
+    /// so do all of them when the cut left too many triangles to tell them by.
     pub(in crate::router::voids) fn rejoin(self, mut cut: Mesh, host_was_cut: bool) -> (Mesh, Option<VoidContext>) {
         let mut reached = Vec::new();
         let mut cavities = Mesh::new();
         let triangles = if host_was_cut { triangles_of(&cut) } else { Vec::new() };
-        let margin = contact_margin(&cut);
-        for solid in self.0 {
-            let same_frame = solid.mesh.origin == cut.origin;
-            if host_was_cut && !(same_frame && lies_inside(&solid, &cut, &triangles, margin)) {
-                reached.push(mesh_opening(solid.mesh, solid.depth));
+        let Self(solids, margin) = self;
+        let margin = margin.max(contact_margin(&cut));
+        let affordable = affords_cavities(solids.len(), solids.len(), cut.triangle_count());
+        for solid in solids {
+            // The kernel may have turned the cut host, so it is asked again.
+            let around = if !host_was_cut {
+                Some(solid.around)
+            } else if affordable && solid.mesh.origin == cut.origin {
+                lies_inside(&solid, &cut, &triangles, margin)
             } else {
-                cavities.merge(&turned_inward(solid.mesh));
+                None
+            };
+            match around {
+                Some(around) => cavities.merge(&turned_against(solid.mesh, around)),
+                None => reached.push(mesh_opening(solid.mesh, solid.depth)),
             }
         }
         cut.merge(&cavities);
+        cut.plane_tags = None;
         let reached = (!reached.is_empty()).then(|| VoidContext {
             merged_openings: reached.clone(),
             openings: reached,
@@ -144,11 +173,11 @@ impl SealedCavities {
     }
 }
 
-/// [`CONTACT_MARGIN`], or four f32 steps at the host's largest coordinate. Two
+/// [`CONTACT_MARGIN`], or four f32 steps at the mesh's largest coordinate. Two
 /// surfaces authored in contact can be stored one step apart, which is 2 mm at
 /// 20 km from the origin.
-fn contact_margin(host: &Mesh) -> f64 {
-    let (lo, hi) = host.bounds();
+fn contact_margin(stored: &Mesh) -> f64 {
+    let (lo, hi) = stored.bounds();
     let reach = lo.iter().chain(hi.iter()).fold(0.0_f64, |far, &c| far.max(f64::from(c).abs()));
     CONTACT_MARGIN.max(4.0 * reach * f64::from(f32::EPSILON))
 }
@@ -202,6 +231,7 @@ fn solids_of(
                 pf.lift(u, v, (pf.planes[0] + pf.planes[1]) * 0.5).into()
             }),
             sealed: prism.is_some() && is_vertical(opening) && within_bounds(&mesh, host) && is_one_shell(&mesh),
+            around: 0,
             mesh,
         });
     }
@@ -231,12 +261,16 @@ fn within_bounds(solid: &Mesh, host: &Mesh) -> bool {
     (0..3).all(|k| lo[k] > min[k] && hi[k] < max[k])
 }
 
-/// Whether the solid is in the host's material with no host face near it.
+/// Which way the host's shell around the solid is wound, when the solid is in
+/// the host's material with no host face near it.
 /// With no face near, one point speaks for the whole solid. Where the two rays
 /// from it disagree, the solid is not taken as inside and stays with the stages.
-fn lies_inside(solid: &Solid, host: &Mesh, triangles: &[[V3; 3]], margin: f64) -> bool {
-    solid.bounds.as_ref().is_some_and(|b| !triangles.iter().any(|t| near_box(t, b, margin)))
-        && point_inside_mesh_agreed(host, solid.centre) == Some(true)
+fn lies_inside(solid: &Solid, host: &Mesh, triangles: &[[V3; 3]], margin: f64) -> Option<i32> {
+    let bounds = solid.bounds.as_ref()?;
+    if triangles.iter().any(|t| near_box(t, bounds, margin)) {
+        return None;
+    }
+    enclosing_winding_agreed(host, solid.centre)
 }
 
 /// Unseal every solid that touches another one, sealed or not.
@@ -332,10 +366,11 @@ fn triangles_of(mesh: &Mesh) -> Vec<[V3; 3]> {
     mesh.indices.chunks_exact(3).map(|t| [at(t[0]), at(t[1]), at(t[2])]).collect()
 }
 
-/// The surface of the cavity a solid leaves: its own, facing the other way.
-fn turned_inward(mut solid: Mesh) -> Mesh {
+/// The surface of the cavity a solid leaves: its own, wound against the shell
+/// around it. The winding pass takes one wound the same way for a solid.
+fn turned_against(mut solid: Mesh, around: i32) -> Mesh {
     // `prepare_prism` accepts a solid of either winding.
-    if crate::mesh_check::signed_volume(&solid) > 0.0 {
+    if crate::mesh_check::signed_volume(&solid) * f64::from(around) > 0.0 {
         solid.indices.chunks_exact_mut(3).for_each(|t| t.swap(1, 2));
         solid.normals.iter_mut().for_each(|n| *n = -*n);
     }

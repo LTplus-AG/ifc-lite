@@ -222,7 +222,7 @@ pub(super) use frame_rotate::{
 };
 pub(crate) use opening_frame::{bounds_are_the_box, infer_opening_frame, is_rectangular_box_mesh};
 pub(super) use parity::{
-    opening_engulfs_host_solid, opening_redundant_with_host, point_inside_mesh,
+    enclosing_winding_agreed, opening_engulfs_host_solid, opening_redundant_with_host, point_inside_mesh,
     point_inside_mesh_agreed,
 };
 

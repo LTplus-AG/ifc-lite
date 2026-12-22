@@ -456,7 +456,7 @@ test('WorldwideContextSection displays inline 0/119 reason and explicit Estimate
     siteContextCategories: {
       terrain: { status: 'done', attribution: [], issues: [] },
       buildings: {
-        status: 'error',
+        status: 'error', requestedFor: anchor.id,
         attribution: [],
         issues: [{ code: 'site-context-load-failed', severity: 'error', message: 'Corrupt CityJSON payload' }],
       },

@@ -139,6 +139,16 @@ describe('Site workspace navigation', () => {
     assert.equal(useViewerStore.getState().cesiumDataSource, other === 'osmMap' ? 'osm-map' : 'osm-buildings');
   });
 
+  it('says that the base map needs the 3D World, and offers to turn it on', () => {
+    useViewerStore.setState({ cesiumAvailable: true, cesiumEnabled: false });
+    const ui = render(<MapDisplayPanel />);
+    const hint = resolve('siteContext.world3d.baseMapHint');
+    assert.equal(ui.textContent?.includes(hint), true, 'the hint is shown');
+    click(ui.querySelector('button[aria-pressed="false"]')!);
+    assert.equal(useViewerStore.getState().cesiumEnabled, true);
+    assert.equal(ui.textContent?.includes(hint), false);
+  });
+
   it('allows declaring a vertical datum in Layers tab immediately after assigning a mutation-only CRS on a formerly ungeoreferenced IFC', async () => {
     proj4.defs('EPSG:2154', '+proj=lcc +lat_0=46.5 +lon_0=3 +lat_1=49 +lat_2=44 +x_0=700000 +y_0=6600000 +ellps=GRS80 +units=m');
     const bounds = { min: { x: 0, y: 0, z: 0 }, max: { x: 20, y: 12, z: 20 } };
@@ -174,6 +184,7 @@ describe('Site workspace navigation', () => {
       { field: 'xAxisOrdinate', value: 0 },
       { field: 'scale', value: 1 },
     ]);
+    act(() => useViewerStore.getState().exitModelWorkspace());
 
     const ui = render(<SiteWorkspacePanel onClose={() => undefined} />);
     click(ui.querySelector<HTMLButtonElement>('#site-workspace-tab-layers')!);
@@ -186,6 +197,8 @@ describe('Site workspace navigation', () => {
     click(declareBtn);
     await settle();
     assert.equal(useViewerStore.getState().georefMutations.get(host.id)?.projectedCRS?.verticalDatum, 'EPSG:5720');
+    const { editEnabled, workspaceMode } = useViewerStore.getState();
+    assert.deepEqual({ editEnabled, workspaceMode }, { editEnabled: false, workspaceMode: 'view' }, 'a declaration does not start modelling');
   });
 
   it('Location puts the ground floor, not the basement, on the terrain', () => {

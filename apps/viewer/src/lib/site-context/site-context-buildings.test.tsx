@@ -76,6 +76,24 @@ test('each building is drawn as a roof mesh and a wall mesh of one entity, with 
   assert.equal(siteContextModelName('buildings'), 'Site context · Buildings');
 });
 
+test('source data reads as properties: members by name, lists as text, no record id as a name', () => {
+  const layer = buildingsLayer(null);
+  Object.assign(layer.features[0], {
+    name: 'e1c66433-fa2d-41e3-aa96-6e00f10ec797',
+    attributes: { FootprintPreview: { Parents: ['a', 'b'], Children: [], Attributes: { source_coordinates: { origin: [1, 2] }, source: { height: 12, source_wkb_hex: '0103', sources: [{ dataset: 'OpenStreetMap' }] } } } },
+    provenance: { format: 'FootprintPreview', surfaces: { columns: ['name'], rows: [['roof']] } },
+  });
+  const { dataStore } = siteContextViewerModel(DOC, layer, new ArrayBuffer(0), 0);
+  const values = Object.fromEntries(dataStore.properties.getForEntity(1).flatMap((pset) => pset.properties.map((p) => [`${pset.name}/${p.name}`, p.value])));
+  assert.deepEqual(values, {
+    'IfcLite_SiteContext/Id': layer.features[0].id,
+    'FootprintPreview/Parents': 'a, b', 'FootprintPreview/source.height': 12, 'FootprintPreview/source.sources.1.dataset': 'OpenStreetMap',
+    'IfcLite_SiteContextProvenance/format': 'FootprintPreview',
+  });
+  assert.equal(dataStore.entities.getName(1), '');
+  assert.equal(dataStore.entities.getName(2), 'Gebäude 101');
+});
+
 test('the building the core marks as the model\'s own is found, and none is when nothing matched', () => {
   assert.deepEqual(subjectOf(buildingsLayer(1)), { expressIds: [2], name: 'Gebäude 101', method: 'footprint', overlap: 0.83 });
   assert.equal(subjectOf(buildingsLayer(null)), null, 'no match: nothing to hide');

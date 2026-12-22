@@ -554,6 +554,21 @@ test('a long list of issues is cut after ten, and says how many are left', async
     [...messages.slice(0, 10), resolve('siteContext.card.issuesMore').replace('{count}', '3')]);
 });
 
+test('surroundings that have to end at 180° longitude are marked as incomplete', async () => {
+  // Taveuni, Fiji: 50 m west of the meridian.
+  const { root, loader } = await openReady(await projectAt({ crs: 'EPSG:32760', east: 819_736, north: 8_140_149, height: 30 }));
+  loader.issues = [{ code: 'own', severity: 'info', message: 'Heights are estimated' }];
+  await loadAll(root);
+  const issues = issuesListed(root);
+  assert.equal(issues.length, 2);
+  for (const listed of issues) {
+    assert.match(listed[0] ?? '', /end at 180° longitude.*may be missing/);
+    assert.equal(listed[1], 'Heights are estimated');
+  }
+  assert.deepEqual(Object.values(state().siteContextCategories).map(category => category?.status), ['partial', 'partial']);
+  assert.deepEqual([...state().siteContextModels.values()].map(model => model.complete), [false, false]);
+});
+
 // ---- The project is moved ---------------------------------------------------
 
 test('moving the project after a load takes the surroundings away, and they can be loaded again', async () => {

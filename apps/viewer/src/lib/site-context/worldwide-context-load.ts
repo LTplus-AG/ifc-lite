@@ -12,10 +12,16 @@ import { captureSiteContextAnchorInputs } from './site-context-anchor';
 import { useViewerStore } from '@/store';
 import type { SiteContextRadius } from '@/store/slices/siteContextSlice';
 import type { FootprintMassingMode } from '@/hooks/ingest/regionalContextClient';
+import { endsAtLimit } from './request-boxes';
 import { boundsAroundWgs84, buildWorldwideLayerFile, type WorldwideContextPlanResult, type WorldwideLayer } from './worldwide-context-plan';
 
 /** Issue code recorded inline when source-heights mode omits 0/N footprints without triggering a global model failure. */
 export const FOOTPRINT_SOURCE_HEIGHTS_EMPTY = 'footprint-source-heights-empty';
+
+const RADIUS_CUT = {
+  code: 'site-context-radius-cut', severity: 'warning' as const,
+  message: 'The surroundings end at 180° longitude, 84° north or 80° south, so part of the chosen radius may be missing.',
+};
 
 export async function loadWorldwideContext(
   modelId: string,
@@ -128,12 +134,16 @@ export async function loadWorldwideContext(
             continue categories;
           }
           if (added && store().siteContextCategories[layer.kind]?.modelId === added) {
-            if (failures.length) {
-              const issues = [{ code: 'site-context-fallback', severity: 'warning' as const, message: failures.join(' ') },
-                ...store().siteContextCategories[layer.kind]?.issues ?? []];
-              store().setSiteContextCategory(run, layer.kind, { issues });
+            const isCut = choice.bounds === plan.bounds && endsAtLimit(plan.bounds);
+            if (failures.length || isCut) {
+              const issues = [
+                ...(failures.length ? [{ code: 'site-context-fallback', severity: 'warning' as const, message: failures.join(' ') }] : []),
+                ...(isCut ? [RADIUS_CUT] : []),
+                ...store().siteContextCategories[layer.kind]?.issues ?? [],
+              ];
+              store().setSiteContextCategory(run, layer.kind, { issues, ...(isCut ? { status: 'partial' as const } : {}) });
               // A cancelled load restores the category from here.
-              store().updateSiteContextModel(added, { issues });
+              store().updateSiteContextModel(added, { issues, ...(isCut ? { complete: false } : {}) });
             }
             continue categories;
           }

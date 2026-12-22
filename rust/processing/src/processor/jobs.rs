@@ -312,12 +312,13 @@ fn mesh_job<'c>(
 }
 
 /// Remove the meshes no `f32` vertex buffer holds, each with its style.
-/// Returns whether there were any.
+/// Returns whether there were any. A vertex stands at `origin + position`: a
+/// mesh with its own origin has small positions wherever it is.
 fn drop_non_finite(meshes: &mut Vec<crate::MeshData>, styles: &mut Vec<crate::element::StyleSource>) -> bool {
-    let finite: Vec<bool> = meshes
-        .iter()
-        .map(|m| m.origin.iter().all(|v| v.is_finite()) && m.positions.iter().all(|v| v.is_finite()))
-        .collect();
+    let in_range = |m: &crate::MeshData| {
+        m.positions.chunks(3).all(|p| p.iter().zip(m.origin).all(|(&p, o)| ((o + f64::from(p)) as f32).is_finite()))
+    };
+    let finite: Vec<bool> = meshes.iter().map(in_range).collect();
     let (mut mesh, mut style) = (finite.iter(), finite.iter());
     meshes.retain(|_| mesh.next() == Some(&true));
     styles.retain(|_| style.next() == Some(&true));

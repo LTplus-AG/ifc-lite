@@ -51,6 +51,21 @@ describe('rows of a created set in a change file (#13382)', () => {
     expect(warn).toHaveBeenCalledWith('[applyMutations] Skipped 3 malformed row(s) of created set "Set"');
   });
 
+  it('leaves out a row whose type is none the model knows', () => {
+    const properties = importSet('CREATE_PROPERTY_SET', [
+      { name: 'Unknown', value: 'x', type: 99 }, { name: 'Text', value: 'x', type: 'Label' },
+      { name: 'First', value: 'x', type: PropertyValueType.String }, { name: 'None', value: 'x', type: null },
+    ]).getForEntity(7)[0].properties;
+    expect(properties.map(({ name }) => name)).toEqual(['First', 'None']);
+
+    const quantities = importSet('CREATE_QUANTITY', [
+      { name: 'Unknown', value: 1, quantityType: 99 }, { name: 'Half', value: 1, quantityType: 1.5 },
+      { name: 'First', value: 1, quantityType: QuantityType.Length }, { name: 'None', value: 1 },
+    ]).getQuantitiesForEntity(7)[0].quantities;
+    expect(quantities.map(({ name, type }) => [name, type])).toEqual([['First', QuantityType.Length], ['None', QuantityType.Count]]);
+    expect(warn.mock.calls).toEqual(Array(2).fill(['[applyMutations] Skipped 2 malformed row(s) of created set "Set"']));
+  });
+
   it('replays an exported history unchanged, empty sets and rows without a value included', () => {
     const source = new MutablePropertyView(null, 'model');
     source.createPropertySet(7, 'Full', [{ name: 'Load', value: 2.5, type: PropertyValueType.Real, unit: 'kN', dataType: 'IfcReal' }]);

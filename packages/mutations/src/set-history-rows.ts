@@ -10,7 +10,7 @@
  * field by field.
  */
 
-import { QuantityType, type PropertyValueType } from '@ifc-lite/data';
+import { PropertyValueType, QuantityType } from '@ifc-lite/data';
 import type { PropertyValue } from './types.js';
 
 export type PropertyRow = { name: string; value: PropertyValue; type?: PropertyValueType; unit?: string; dataType?: string };
@@ -27,11 +27,12 @@ export function propertyRows(value: readonly unknown[], setName: string): Proper
   return readRows(value, setName, (row, name) => {
     // JSON drops an undefined value; the row still names a property.
     const content = row.value ?? null;
-    if (!isPropertyValue(content)) return undefined;
+    const type = row.type ?? undefined;
+    if (!isPropertyValue(content) || !(type === undefined || isMember(PropertyValueType, type))) return undefined;
     return {
       name,
       value: content,
-      ...(typeof row.type === 'number' && { type: row.type }),
+      ...(type !== undefined && { type }),
       ...(typeof row.unit === 'string' && { unit: row.unit }),
       ...(typeof row.dataType === 'string' && { dataType: row.dataType }),
     };
@@ -41,12 +42,13 @@ export function propertyRows(value: readonly unknown[], setName: string): Proper
 /** The quantity rows of a recorded set. A malformed row is left out with a warning. */
 export function quantityRows(value: readonly unknown[], setName: string): QuantityRow[] {
   return readRows(value, setName, (row, name) => {
-    if (typeof row.value !== 'number') return undefined;
+    // Same default as the replay of a single quantity edit.
+    const quantityType = row.quantityType ?? QuantityType.Count;
+    if (typeof row.value !== 'number' || !isMember(QuantityType, quantityType)) return undefined;
     return {
       name,
       value: row.value,
-      // Same default as the replay of a single quantity edit.
-      quantityType: typeof row.quantityType === 'number' ? row.quantityType : QuantityType.Count,
+      quantityType,
       ...(typeof row.unit === 'string' && { unit: row.unit }),
     };
   });
@@ -62,6 +64,11 @@ function readRows<T>(rows: readonly unknown[], setName: string, read: (row: Reco
     console.warn(`[applyMutations] Skipped ${rows.length - result.length} malformed row(s) of created set "${setName}"`);
   }
   return result;
+}
+
+/** Whether a type number from a file is one of a numeric enum's members. */
+function isMember(members: Record<number, string>, value: unknown): value is number {
+  return typeof value === 'number' && typeof members[value] === 'string';
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

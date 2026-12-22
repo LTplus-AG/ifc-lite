@@ -94,6 +94,28 @@ fn test_parse_entity() {
     assert_eq!(args.len(), 8);
 }
 
+/// #13610: a record may not ask for more attributes than any entity has. The
+/// widest one allowed still parses, and the refusal names the record and why.
+#[test]
+fn a_record_wider_than_256_attributes_is_refused_by_name_13610() {
+    let record = |width: usize| format!("/* c */ #7 = IFCWALL({});", vec!["$"; width].join(","));
+    assert_eq!(parse_entity(&record(256)).unwrap().2.len(), 256);
+    let refusal = parse_entity(&record(257)).unwrap_err().to_string();
+    assert_eq!(refusal, "Entity #7 holds more than 256 attributes, the most one STEP record may hold; refused");
+}
+
+/// #13610: real files are wide in lists, not attributes. A bound near a million
+/// values would drop this 300,000-triangle face set.
+#[test]
+fn a_face_set_of_300_000_triangles_still_parses_13610() {
+    let record = format!("#1=IFCTRIANGULATEDFACESET(#2,$,.T.,({}),$);", vec!["(1,2,3)"; 300_000].join(","));
+    let (_, _, attributes) = parse_entity(&record).unwrap();
+    assert_eq!(attributes.len(), 5);
+    let Token::List(rows) = &attributes[3] else { panic!("CoordIndex is a list") };
+    assert_eq!(rows.len(), 300_000);
+    assert_eq!(rows[299_999], Token::List(vec![Token::Integer(1), Token::Integer(2), Token::Integer(3)]));
+}
+
 #[test]
 fn test_parse_entity_with_nested_list() {
     // First test: simple list (should work)
@@ -246,7 +268,7 @@ fn comment_free_entity_decodes_unchanged() {
 /// including a CRLF line wrap - not just adjacent as in `IFCBOOLEAN(.T.)`.
 #[test]
 fn test_typed_value_tolerates_crlf_before_paren() {
-    let result = typed_value_at_depth(b"IFCPOSITIVELENGTHMEASURE\r\n(1.);", 0);
+    let result = typed_value_at_depth(b"IFCPOSITIVELENGTHMEASURE\r\n(1.);", 0, &RecordBudget::default());
     assert!(result.is_ok(), "Failed to parse: {:?}", result);
     let (rest, token) = result.unwrap();
     assert_eq!(rest, b";");

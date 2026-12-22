@@ -1,0 +1,8 @@
+---
+"@ifc-lite/ifcx": minor
+"@ifc-lite/viewer": patch
+---
+
+The derived record of a parametric occurrence is checked when an IFCX file is read. A record of language `ifcx-param/1.0` with a wrong or unknown member is reported as `invalid` with code `invalidStamp`, and one that lacks a member as `unverified`. Its stored ports are compared with their digest, also when the file does not hold the definition: a fault is reported as `invalid` with code `portShape` or `portDigest`, beside the status of the occurrence, and does not stop an evaluation. `ParamDiagnostic` has a new optional `pointer` that names the member at fault.
+
+Files baked with ifcx-param 0.4.0 store ports without a digest. They still open with the same geometry, and report `portDigest` until they are baked again. The viewer writes these reports to the console only.

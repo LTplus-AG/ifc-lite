@@ -63,8 +63,10 @@ export interface IfcxParamEvaluationOptions {
 const NOTIFIED = new Set<ParamDiagnostic['status']>(['failed', 'pending', 'stale', 'invalid']);
 /** A bake that matches its stamps and was not evaluated: the normal state of a current file. */
 const isMatching = ({ status, code }: ParamDiagnostic) => status === 'unverified' && code === undefined;
+/** A fault in the stored ports is logged only: the viewer shows nothing that uses them. */
+const PORT_FAULTS = new Set(['portShape', 'portDigest']);
 const isNotified = ({ status, code }: ParamDiagnostic) =>
-  NOTIFIED.has(status) || ((status === 'unverified' || status === 'unresolved') && code !== undefined);
+  (NOTIFIED.has(status) && !PORT_FAULTS.has(code ?? '')) || ((status === 'unverified' || status === 'unresolved') && code !== undefined);
 const LISTED = 20;
 const CANCELLED = { status: 'pending', message: 'Evaluation was cancelled' } as const;
 

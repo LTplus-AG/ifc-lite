@@ -242,6 +242,10 @@ describe('#13035 viewer diagnostics for parametric IFCX', () => {
         onParamDiagnostic({ path: 'p', status: 'unresolved', code: 'limitMesh', message: 'unchecked' });
       });
       assert.deepEqual([log.mock.calls.length, warn.mock.calls.length, info.mock.calls.length], [1, 7, 6]);
+      await withIfcxParamEvaluation(async ({ onParamDiagnostic }) => {
+        onParamDiagnostic({ path: 'p', status: 'invalid', code: 'portDigest', pointer: '/portsDigest', message: 'ports' });
+      });
+      assert.deepEqual([log.mock.calls.length, warn.mock.calls.length, info.mock.calls.length], [1, 8, 6], 'ports are logged');
       log.mock.restore();
 
       // Replaced while the evaluator chunk was loading: no request reaches the worker.

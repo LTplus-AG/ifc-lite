@@ -58,7 +58,8 @@ export interface Evaluator {
 export interface ParamDiagnostic {
   path: string;
   /**
-   * The instance status this reader computed, at most one per occurrence. An occurrence the
+   * The instance status this reader computed. An occurrence has at most one, and besides it at most one
+   * with code `portShape` or `portDigest`, which concerns its stored ports only. An occurrence the
    * evaluator refreshed is current and has none. `unverified` was not evaluated here: its
    * stamps and digests match, or, when `code` is set, a check could not finish. With code
    * `outputDigest` it was evaluated, and the result differs from the stored geometry. `unresolved`
@@ -67,4 +68,6 @@ export interface ParamDiagnostic {
   status: 'stale' | 'unresolved' | 'invalid' | 'failed' | 'pending' | 'unverified';
   message: string;
   code?: string;
+  /** JSON Pointer of the member at fault within the derived record. */
+  pointer?: string;
 }

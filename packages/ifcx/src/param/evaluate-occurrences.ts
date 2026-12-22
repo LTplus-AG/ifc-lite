@@ -10,6 +10,7 @@ import { checkBakedNodes, hasBakedChildren, matchesStoredOutputs } from './baked
 import { carrier, compareStamp, matchesProfile, ownKeys, type BakeProfile } from './carrier.js';
 import { CarrierError, hashInputs, PARAM_DERIVED, PARAM_REF, paramRecord } from './inputs-hash.js';
 import { jcsCanonicalString } from './jcs.js';
+import { checkDerivedRecord, checkPorts, type DerivedFault } from './derived-record.js';
 import { applyEvaluatedMeshes, matchesRecordedOutputs, readEvaluationResult } from './evaluated-meshes.js';
 import { typeNodes } from './type-node.js';
 import { embeddedDefinitionReader, type EmbeddedDefinition, type EmbeddedDefinitionReader } from './embedded-definitions.js';
@@ -17,6 +18,7 @@ import { embeddedDefinitionReader, type EmbeddedDefinition, type EmbeddedDefinit
 const PROFILE = 'ifcxparam::bakeProfile';
 const DEFAULT_PROFILE = ['Body'];
 const DIGEST = /^sha256-[0-9a-f]{64}$/;
+const LANGUAGE = 'ifcx-param/1.0';
 
 /** Codes of a check that could not finish, so nothing is known to be wrong. */
 const UNFINISHED = new Set(['unverified', 'limitMesh']);
@@ -112,6 +114,14 @@ function* staleOccurrences(
       onParamDiagnostic?.({ path, status: code && UNFINISHED.has(code) ? 'unverified' : 'invalid',
         message: errorMessage(error), ...(code ? { code } : {}) });
     };
+    const stamp = paramRecord(node.attributes.get(PARAM_DERIVED));
+    const fault = ({ code, pointer }: DerivedFault, message: string) =>
+      onParamDiagnostic?.({ path, status: 'invalid', code, pointer, message: `${message} at ${pointer}` });
+    // The stored ports stand beside the stored geometry: a fault in them changes nothing about its status.
+    if (expressId !== undefined && stamp && (stamp.language === undefined || stamp.language === LANGUAGE)) {
+      const ports = checkPorts(stamp);
+      if (ports) fault(ports, 'The stored ports cannot be used: invalid derived record');
+    }
     // A known mismatch comes first: whatever else is wrong, this geometry is not what its stamps say.
     // A classless node has no express id, but a tampered bake still has to be reported.
     if (bake.error?.code === 'outputDigest') {
@@ -125,7 +135,6 @@ function* staleOccurrences(
       continue;
     }
     // A null opinion can remove the inherited pin. Validate ownership even if the stamp also lacks a hash.
-    const stamp = paramRecord(node.attributes.get(PARAM_DERIVED));
     let projected: ReturnType<typeof carrier>;
     try {
       projected = carrier(node, composed);
@@ -136,6 +145,12 @@ function* staleOccurrences(
     const pin = paramRecord(node.attributes.get(PARAM_REF));
     if (typeof pin?.digest !== 'string' || !DIGEST.test(pin.digest) || typeof pin.definition !== 'string') {
       onParamDiagnostic?.({ path, status: 'invalid', message: 'Invalid parametric definition pin' });
+      continue;
+    }
+    // A record without a language is checked as far as this reader uses it.
+    const malformed = stamp?.language === LANGUAGE ? checkDerivedRecord(stamp) : undefined;
+    if (malformed) {
+      fault(malformed, 'Invalid derived record');
       continue;
     }
     const embedded = getDefinition(pin.digest);

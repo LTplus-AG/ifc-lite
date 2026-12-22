@@ -605,9 +605,9 @@ an incomplete request. An explicitly unsupported stamp language reports
 `unverified` and prevents evaluation. In both cases the reader keeps the
 stored geometry.
 
-Each occurrence reports at most one status. An occurrence whose stamps and
-digests match its inputs reports `unverified` without a code, because matching
-stamps do not show that the geometry follows from the inputs. With a code, a
+Each occurrence reports at most one status, and at most one fault of its stored
+ports beside it. An occurrence whose stamps and digests match its inputs reports
+`unverified` without a code, because matching stamps do not show that the geometry follows from the inputs. With a code, a
 check could not finish: `unverified` for the cases above, or `limitMesh` for a
 baked mesh of more than 1,000,000 points (50,000,000 in one file). An occurrence
 the evaluator refreshed is current and reports nothing. If the evaluator finds
@@ -616,6 +616,20 @@ occurrence reports `unverified` with code `outputDigest`. A bake whose digests d
 not match is `invalid`, also when the file does not hold its definition or
 another check could not finish. Baked geometry without a derived record is
 checked against its own marker, and is `invalid` on a node with a pin.
+
+A derived record of language `ifcx-param/1.0` may only hold the members the
+language gives it, each with its kind of value. Any other record is `invalid`
+with code `invalidStamp`, and `pointer` names the member at fault. The stored
+geometry stays. A record that lacks a member can still be evaluated; without an
+evaluation it is `unverified`.
+
+The connection points in a record, its `ports`, are checked against the record's
+`portsDigest`, also when the definition is not in the file. A port with a wrong or
+missing member reports `portShape`, and ports whose digest differs or is missing
+report `portDigest`. Such an occurrence is reported twice, once for its ports and
+once for its status, because a fault in the ports changes neither the geometry nor
+its evaluation. Do not connect objects by the ports of such a record. The digest
+finds accidental edits only: it does not show who wrote the record.
 
 The parse result exposes these reports in `paramDiagnostics`. When a stored
 bake fails its output digest check, the reader puts its meshes in

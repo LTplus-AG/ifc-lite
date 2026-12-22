@@ -8,6 +8,9 @@
 use ifc_lite_core::parser::is_step_space;
 
 const FILE_END: &[u8] = b"END-ISO-10303-21";
+/// The line that ends the HEADER and the DATA keyword after it. The last byte
+/// is a `(` where the section has parameters.
+const DATA_START: &[u8] = b"\nENDSEC;DATA;";
 
 #[derive(Default, PartialEq)]
 enum Keyword {
@@ -19,6 +22,16 @@ enum Keyword {
     Other,
 }
 
+/// Where the look-ahead for [`DATA_START`] is in a comment between its tokens.
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Gap {
+    #[default]
+    None,
+    Slash,
+    Comment,
+    Star,
+}
+
 #[derive(Default)]
 pub(super) struct SectionTracker {
     tok: [u8; FILE_END.len()],
@@ -26,6 +39,8 @@ pub(super) struct SectionTracker {
     overflow: bool,
     keyword: Keyword,
     paren_depth: u32,
+    data_start: u8,
+    data_gap: Gap,
     saw_data_closed: bool,
     saw_terminator: bool,
     pub file_complete: bool,
@@ -43,12 +58,63 @@ impl SectionTracker {
     #[inline(never)]
     pub fn on_quote_start(&mut self) {
         self.file_complete = false;
+        self.expect_data(false);
         if self.paren_depth == 0 {
             self.keyword = Keyword::Other;
             self.tok_len = 0;
             self.overflow = false;
         }
     }
+
+    /// Look for the start of DATA from here, `at_line_start` or not.
+    #[inline(never)]
+    pub fn expect_data(&mut self, at_line_start: bool) {
+        self.data_start = u8::from(at_line_start);
+        self.data_gap = Gap::None;
+    }
+
+    /// Read the text of a HEADER string. Returns the offset of the next quote,
+    /// or that of the `;` or `(` after DATA and `true`: a string that reaches
+    /// DATA never closed. `'the Smiths'',` reads as a doubled quote and runs on.
+    #[inline(never)]
+    pub fn read_header_string(&mut self, text: &[u8]) -> Option<(usize, bool)> {
+        for (i, &b) in text.iter().enumerate() {
+            let at = usize::from(self.data_start);
+            let between_tokens = matches!(at, 7 | 8 | 12);
+            // Behind the ENDSEC a comment is one, and a quote in it is text.
+            let gap = match (self.data_gap, b) {
+                (Gap::Slash, b'*') => Gap::Comment,
+                (Gap::Comment | Gap::Star, b'*') => Gap::Star,
+                (Gap::Star, b'/') => { self.data_gap = Gap::None; continue; }
+                (Gap::Comment | Gap::Star, _) => Gap::Comment,
+                (Gap::None, b'/') if between_tokens => Gap::Slash,
+                _ => Gap::None,
+            };
+            if gap != Gap::None { self.data_gap = gap; continue; }
+            let at = match b {
+                // A `/` that opened no comment ends the look-ahead.
+                _ if self.data_gap == Gap::Slash => 0,
+                b'E' | b'e' if at == 8 => 1, // another ENDSEC
+                _ => at,
+            };
+            self.data_gap = Gap::None;
+            let line_break = matches!(b, b'\n' | b'\r');
+            if at + 1 == DATA_START.len() && matches!(b, b';' | b'(') {
+                self.reset();
+                self.keyword = Keyword::Data;
+                return Some((i, true));
+            }
+            if DATA_START[at] == b.to_ascii_uppercase() || (at == 0 && line_break) {
+                self.data_start = at as u8 + 1;
+            } else if !(is_step_space(b) && (at == 1 || between_tokens)) {
+                self.data_start = u8::from(line_break);
+            }
+            if b == b'\'' { return Some((i, false)); }
+        }
+        None
+    }
+
+    pub fn in_parens(&self) -> bool { self.paren_depth > 0 }
 
     #[inline(never)]
     pub fn finalize_token(&mut self) {

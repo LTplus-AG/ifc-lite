@@ -211,7 +211,8 @@ function scanTailUnitRecords(
   });
   // A PAGE operand mistaken for an opening quote can balance the closing
   // quote at EOF, leaving records from inside the literal in the first pass.
-  if (!st.endedInQuote && !st.unquotedPageOperand) {
+  const misread = st.endedInQuote || st.unquotedPageOperand;
+  if (!misread && st.strayQuotes === 0) {
     for (const [k, v] of firstPass) out.set(k, v);
     return;
   }
@@ -223,7 +224,11 @@ function scanTailUnitRecords(
     initialAtRecordBoundary: false,
     onRecord: (rec) => { retry.set(rec.expressId, rec); },
   });
-  for (const [k, v] of (st2.endedInQuote ? firstPass : retry)) out.set(k, v);
+  // A damaged tail can have stray quotes in both passes. The misread one has
+  // more, or as many and takes records for text.
+  const fewer = st.strayQuotes - st2.strayQuotes || retry.size - firstPass.size;
+  const useRetry = !st2.endedInQuote && (misread || fewer > 0);
+  for (const [k, v] of (useRetry ? retry : firstPass)) out.set(k, v);
 }
 
 /** Fast lexical unit-scale detection from head+tail STEP slices (handles Revit head & IfcOpenShell tail). */

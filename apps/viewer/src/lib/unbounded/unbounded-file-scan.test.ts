@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 import { EntityBlockIndex } from './entity-block-index.js';
-import { findStepRecordInBlock, readStepPreamble, scanStepRecordsBytesWithState, splitStepArgs } from './step-record-decode.js';
+import { findStepRecordInBlock, findStepRecordsInBlock, readStepPreamble, scanStepRecordsBytesWithState, splitStepArgs } from './step-record-decode.js';
 import { detectUnitsFromHeadTail } from './step-unit-decode.js';
 import { scanTransfers } from './unbounded-scan-protocol.js';
 import { verifyFileStripeHashes } from './unbounded-stripe-hash.js';
@@ -104,6 +104,67 @@ describe('STEP window protocol (#13165)', () => {
     }
   });
 
+  it('finds DATA and the schema behind an apostrophe that is not doubled', () => {
+    const schema = "\nFILE_SCHEMA(('IFC2X3'));";
+    const strings: [string, string][] = [
+      ["FILE_NAME('Bob's.ifc','2020-01-01',(''),(''),'','','');" + schema, 'IFC2X3'],
+      ["FILE_NAME('Rock 'n' roll; DATA;','',(''),(''),'','','');" + schema, 'IFC2X3'],
+      ["FILE_NAME('C:/*/Bob's.ifc','',(''),(''),'','','');" + schema, 'IFC2X3'],
+      ["FILE_NAME('Bob' /* it's */ s.ifc','',(''),(''),'','','');" + schema, 'IFC2X3'],
+      ["FILE_NAME('a','',(''),(''),'','','');" + schema + "\nENDSEC;\nANCHOR;\n<a>='x';\n<b>='y';", 'IFC2X3'],
+      // A string that never closes hides what follows it, up to DATA.
+      [schema + "FILE_NAME('the Smiths'','',(''),(''),'','','');", 'IFC2X3'],
+      [schema + "FILE_NAME('Bob's.ifc);", 'IFC2X3'],
+      ["FILE_NAME('a.ifc);" + schema, 'IFC4'],
+      ["FILE_SCHEMA(('IFC2X3'", 'IFC4'],
+    ];
+    for (const [text, schemaName] of strings) {
+      for (const data of ['\nENDSEC;\nDATA;', "\r\n ENDSEC ;/* it's 'data', */ data /**/ ;", "\nENDSEC;\nDATA('it',('IFC4'));"]) {
+        const preamble = 'ISO-10303-21;\nHEADER;\n' + text + data;
+        const file = enc.encode(preamble + "\n#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);\n#2=IFCWALL(', ','a');\n" + end);
+        assert.deepEqual(readStepPreamble(file), enc.encode(preamble), text + data);
+        const units = detectUnitsFromHeadTail(file, new Uint8Array());
+        assert.deepEqual([units.schema, units.lengthScale], [schemaName, 0.001], text + data);
+      }
+    }
+    assert.throws(() => readStepPreamble(enc.encode("HEADER;\nFILE_NAME('Bob's.ifc);\nENDSEC;\n/* DATA;")), /DATA/);
+  });
+
+  it('reads every record of a block that the scanner indexes behind a damaged one', () => {
+    const wall = (id: number, name: string) => `#${id}=IFCWALL('g${id}',$,'${name}',$);\n`;
+    const found = (block: string, targets = [1, 2, 3, 4, 5]) => {
+      const records = [...findStepRecordsInBlock(enc.encode(block), new Set(targets)).values()];
+      for (const rec of records) assert.ok(block.startsWith('#' + rec.expressId, rec.localOffset));
+      return records.map(rec => rec.expressId);
+    };
+    for (const name of ["it's", "rock 'n' roll", "it's (big", "it's /* big", "it's; big", "it's\n#9\nbig", "it'\n#8 s", "it' /* \n#4=IFCWALL('4'); */ s"]) {
+      const block = wall(1, 'a') + wall(2, name) + wall(3, 'c') + wall(4, 'd') + wall(5, 'e');
+      assert.deepEqual(found(block), [1, 3, 4, 5], name);
+      assert.deepEqual(found(block, [5]), [5], name + ', not asked for');
+    }
+    for (const bad of ["#2=IFC'WALL('b');", "#2=IFCWALL'b');", "#2='IFCWALL('b');", "#2'=IFCWALL('b');", "'", "it's"]) {
+      assert.deepEqual(found(wall(1, 'a') + bad + '\n' + wall(3, 'c') + wall(4, 'd')), [1, 3, 4], bad);
+    }
+    // The apostrophe reads as a doubled quote, so the string ends at the next one.
+    const points = '#6=IFCCARTESIANPOINT((0.,0.));\n#7=IFCCARTESIANPOINT((0.,0.));\n';
+    assert.deepEqual(found(wall(1, "Smiths'") + points + wall(2, 'b') + wall(3, 'c'), [1, 2, 3, 6, 7]), [3]);
+    // Declarations that need no line of their own, and a '' that a writer wrapped.
+    assert.deepEqual(found("#1=IFCWALL('it's');#2 =IFCWALL('b');#3/*c*/=IFCWALL('it'\r\n's' /* ' */,$);"), [2, 3]);
+  });
+
+  it('reads the units of a damaged tail, wherever the tail starts', () => {
+    const unit = '#43=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);\n';
+    const record = "#41=IFCWALL('a; #42=IFCSIUNIT(*,.LENGTHUNIT.,.DECA.,.METRE.); ','b');\n";
+    const damaged = "#44=IFCWALL('it's');\n";
+    for (const tail of [record + unit, record + damaged + unit, record + unit + damaged, record + damaged + unit + damaged]) {
+      const bytes = enc.encode(tail + "#45=IFCWALL('c','d');\n" + end);
+      for (let split = 3; split < record.length; split++) {
+        const units = detectUnitsFromHeadTail(enc.encode(header), bytes.subarray(split), bytes.subarray(split - 3, split));
+        assert.equal(units.lengthScale, 0.001, `${tail} from ${split}`);
+      }
+    }
+  });
+
   it('transfers aliased columns exactly once without detaching unrelated buffers', () => {
     const ids = Uint32Array.of(1, 42);
     const other = Uint32Array.of(18);
@@ -158,6 +219,24 @@ describe('File to OPFS scan batches (#13165)', { skip }, () => {
     const blocks = EntityBlockIndex.fromSerialized(result.blocks);
     const wall = enc.encode(header + model.slice(0, model.indexOf('#20=IFCWALL'))).length;
     assert.ok(blocks.findSpansForId(20).some(s => s.start <= wall && wall < s.start + s.byteLength));
+  });
+
+  it('opens a file with an apostrophe that is not doubled in the header and in a record', async () => {
+    const { scoutFile, scanFile } = await loadScanner();
+    const preamble = header.replace("'2;1'", "'Bob's.ifc'");
+    const file = new File([preamble, model, "\n#22=IFCWALL('it's',$,$,$,$,#3,#8,$);\n#23=IFCWALL($,$,'last',$,$,#3,#8,$);\n", end], 'bob.ifc');
+    const scout = await scoutFile(file);
+    assert.deepEqual(scout.preamble, enc.encode(preamble));
+    assert.deepEqual(scout.firstProductIds, Uint32Array.of(20, 23));
+    const scan = scanFile(file, scout);
+    let step = await scan.next();
+    while (!step.done) step = await scan.next();
+    assert.equal(step.value.totalEntities, 15);
+    assert.equal(step.value.truncatedRecordCount, 1);
+    const [span] = EntityBlockIndex.fromSerialized(step.value.blocks).findSpansForId(23);
+    assert.ok(span);
+    const block = new Uint8Array(await file.slice(span.start, span.start + span.byteLength).arrayBuffer());
+    assert.equal(findStepRecordInBlock(block, 23)?.upperType, 'IFCWALL');
   });
 
   it('splits a refused placement over the read window and keeps oversized record IDs separate', async () => {

@@ -823,6 +823,20 @@ objects and their type assignments retain the duct classification. An
 occurrence-only `PredefinedType` has no corresponding slot on the IFC2X3 base
 and is dropped; the converter does not synthesize a type object.
 
+When downgrading IFC4X3 to IFC4 or IFC2X3, concrete facilities (`IfcBridge`,
+`IfcRoad`, `IfcRailway`, `IfcMarineFacility`) map to `IfcBuilding`, and
+facility parts (`IfcFacilityPart`, `IfcFacilityPartCommon`, `IfcBridgePart`,
+`IfcRoadPart`, `IfcRailwayPart`, `IfcMarinePart`) map to `IfcBuildingStorey`.
+Shared attributes from `GlobalId` through `CompositionType` — including any
+existing `ObjectType`, placement, representation and relationship endpoints —
+survive by name, while target-only elevation and address slots are written `$`
+(with IFC2X3 required-slot fills still applying to an unset `OwnerHistory` or
+`CompositionType`). Facility-only `PredefinedType` and `UsageType` attributes
+have no slot on `IfcBuilding` or `IfcBuildingStorey`; when populated they are
+omitted rather than copied into an elevation slot, do not overwrite
+`ObjectType`, and are reported through export warnings, Rust
+`attribute_values_dropped` statistics, and `analyzeConversionLoss`.
+
 #### Which schema identifier is written
 
 A re-export that does not change schema keeps the source file's own
@@ -833,8 +847,34 @@ which it declares as **`IFC4X3_ADD2`** (ISO 16739-1:2024). ifc-lite writes the
 IFC4X3_ADD2 attribute layouts, and IfcOpenShell (and so the buildingSMART
 Validation Service) resolves a bare `IFC4X3` token to a later development schema
 whose layouts differ, so the bare token would fail validation. The `schema`
-option still takes `'IFC4X3'`; only the header token differs. ifc-lite reads
-both identifiers as IFC4X3. The Rust exporter (CLI, wasm) follows the same rule.
+option still takes `'IFC4X3'` (standard `_ADD`/`_TC`/`_RC` revisions such as
+`'IFC4X3_ADD2'` are also accepted); only the header token differs. ifc-lite reads
+both identifiers as IFC4X3.
+
+Typed options accept common revision literals such as `IFC4_ADD2_TC1` and
+`IFC4X3_RC10`. For dynamic targets, longer digit sequences or additional
+revision suffixes, pass the `normalized` value returned by
+`validateStepTargetSchema` from `@ifc-lite/data`. Each suffix requires
+`ADD`, `TC` or `RC` followed by one or more ASCII digits.
+
+STEP writers validate the target before writing output. Omit the target to
+retain the source file's exact `FILE_SCHEMA` on a STEP round trip.
+
+- TypeScript and the SDK throw for unsupported or blank explicit targets.
+  The CLI reports an error and exits without writing the output file.
+- The WASM entry points `exportStep` and `exportMerged` use the empty string
+  (`''`) to request implicit schema selection. Unsupported nonempty targets throw.
+- Rust writers returning `io::Result` report `InvalidInput`.
+  `export_step_json` returns an error string in `Err`.
+  `export_merged` returns an empty string on refusal. `export_merged_models`
+  and `export_merged_with_stats` return empty output with details in
+  `stats.warnings`.
+
+For native IFCX, `exportIfcxToStep` creates an IFC4 header and accepts a
+revision such as `{ schema: 'IFC4_ADD2_TC1' }`. When converting a mix of
+native and STEP-backed documents, use `nativeSchema` with `schema` omitted
+to select the native IFC4 revision while preserving existing STEP headers.
+Supplying both options raises an error before the document is read.
 
 ### Visible-Only Export
 
@@ -880,10 +920,12 @@ await saveFile('merged.ifc', result.content);
 ```
 
 Use Rust’s `ifc_lite_export::try_export_merged` to handle merge failures with
-`std::io::Result<String>`. If an IFC2X3 downgrade leaves an
-`IfcPropertyBoundedValue` without either bound, the error identifies the record
-and `WR22`. The string-returning `export_merged` logs the refusal to stderr
-and returns an empty string.
+`std::io::Result<String>`. Unsupported explicit `opts.schema` targets fail with
+`InvalidInput` before output (`None` preserves the first model's exact
+`FILE_SCHEMA`). If an IFC2X3 downgrade leaves an `IfcPropertyBoundedValue`
+without either bound, the error identifies the record and `WR22` (`InvalidData`).
+The string-returning `export_merged` logs the refusal to stderr and returns an
+empty string.
 
 #### Mixed length units
 

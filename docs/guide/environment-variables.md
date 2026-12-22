@@ -129,6 +129,7 @@ Each `0` switch turns off one fast path, and its cases go to the general path in
 | Variable | Effect |
 |---|---|
 | `IFC_LITE_REQUIRE_FIXTURES` | `1` makes Rust tests fail when a catalogued fixture is missing instead of skipping. `0` or empty skips. Any other value fails. CI sets `1`. |
+| `IFC_LITE_ALLOW_MISSING_CONTEXT_WASM` | `1` lets the CLI's site-context tests skip when the tiles3d context WASM was not built. Otherwise a missing file fails them. CI sets `1` only in the advisory package-test job, whose build has no `wasm-pack`. |
 | `IFCLITE_TRIANGULATION_ALT` | Any value switches triangulation to the second ear-clipper. It has an effect only when the `ifc-lite-geometry` crate is built with the test-only `triangulation-alt` feature. |
 
 ## Covered in other guides

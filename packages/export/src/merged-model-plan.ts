@@ -33,6 +33,8 @@ import type {
 } from './merged-exporter-types.js';
 import { buildSpatialLookup, unifySpatialEntities } from './merged-spatial-unify.js';
 
+import { validateStepTargetSchema } from '@ifc-lite/data';
+
 function canUnifyConvertedType(type: string, from: IfcSchemaVersion, to: IfcSchemaVersion): boolean {
   const { targetType, kind } = classifyEntityTypeConversion(type, from, to);
   return kind !== 'blocked' && kind !== 'proxied' && canUnifyByGlobalId(type, targetType);
@@ -59,6 +61,7 @@ export function buildMergeSetup(
   models: MergeModelInput[],
   access: MergeStoreAccess,
 ): MergeSetup {
+  const targetFamily = validateStepTargetSchema(options.schema)?.family ?? 'IFC4';
   let nextAvailableId = 1;
   const modelOffsets = new Map<string, number>();
   for (const model of models) {
@@ -90,7 +93,7 @@ export function buildMergeSetup(
     minted: new MintedRecords(nextAvailableId),
     firstProjectIds: access.findEntitiesByType(firstModel.dataStore, 'IFCPROJECT'),
     spatialLookup: buildSpatialLookup(firstModel.dataStore, access),
-    parentClaims: new InverseClaims(options.schema || 'IFC4'),
+    parentClaims: new InverseClaims(targetFamily),
     primaryScale,
     primaryUnits,
     assumeShared: options.unitReconciliation === 'assume-shared',
@@ -100,7 +103,7 @@ export function buildMergeSetup(
     mergeStoreys: options.mergeStoreys,
     origins: buildModelOrigins(
       models,
-      options.schema || 'IFC4',
+      targetFamily,
       m => resolveUnitScale(m),
       primaryScale,
       primaryUnits,
@@ -193,7 +196,8 @@ export function planMergedContainerDrops(
   access: MergeStoreAccess,
 ): { byModel: Map<string, Set<number>>; count: number } | null {
   if (!options.dropEmptyContainers) return null;
-  const claims = new InverseClaims(options.schema || 'IFC4', isStructureRelation);
+  const targetFamily = validateStepTargetSchema(options.schema)?.family ?? 'IFC4';
+  const claims = new InverseClaims(targetFamily, isStructureRelation);
   const guids = new PlannerGuids(scale => unitScalesEqual(scale, setup.primaryScale), isSpatialContainerType);
   const sharedShapes = new SharedProductShapes(models);
   const primaryContext = { ...setup.firstModelContext };
@@ -221,7 +225,7 @@ export function planMergedContainerDrops(
     const claimParents = () => {
       const typeOf = (id: number) => entities.get(id)!.type.toUpperCase();
       const from = (model.dataStore.schemaVersion as IfcSchemaVersion) || 'IFC4';
-      const to = options.schema || 'IFC4';
+      const to = targetFamily;
       const unified = guids.plan({
         guids: readLocalGuids(inSourceOrder(entities), source),
         typeOf,

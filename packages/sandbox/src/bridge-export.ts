@@ -6,7 +6,7 @@
  * Bridge schema — bim.export namespace methods.
  */
 
-import type { EntityRef } from '@ifc-lite/sdk';
+import type { EntityRef, ExportStepOptions } from '@ifc-lite/sdk';
 import type { NamespaceSchema } from './bridge-schema.js';
 
 export function buildExportNamespace(): NamespaceSchema {
@@ -52,17 +52,12 @@ export function buildExportNamespace(): NamespaceSchema {
         // becoming an empty list, which `export.ifc` refuses (#4738).
         args: ['entityRefs?', 'dump'],
         paramNames: ['entities', 'options'],
-        tsParamTypes: ['BimEntity[] | undefined', '{ schema?: "IFC2X3" | "IFC4" | "IFC4X3"; filename?: string; includeMutations?: boolean; visibleOnly?: boolean } | undefined'],
+        tsParamTypes: ['BimEntity[] | undefined', 'BimExport.ExportStepOptions | undefined'],
         tsReturn: 'string | Uint8Array',
         call: (sdk, args) => {
           return sdk.export.ifc(
             args[0] as EntityRef[] | undefined,
-            args[1] as {
-              schema?: 'IFC2X3' | 'IFC4' | 'IFC4X3';
-              filename?: string;
-              includeMutations?: boolean;
-              visibleOnly?: boolean;
-            },
+            args[1] as ExportStepOptions | undefined,
           );
         },
         returns: 'value',

@@ -94,6 +94,21 @@ function overlayRelationsOf(store: IfcDataStore, view: MutablePropertyView): Ove
 }
 
 /**
+ * Everything in the session that can change which entity holds which: the
+ * folded edges, the parsed rows they replace, deletions, and the class of a
+ * created or retyped entity. Equal keys mean equal spatial structure (#14428).
+ */
+export function spatialEditKey(store: IfcDataStore, view: MutablePropertyView): string {
+  const { aggregates, containment, supersededSourceIds } = overlayRelationsOf(store, view);
+  return JSON.stringify([
+    [...aggregates.forward], [...aggregates.inverse], [...containment.forward], [...containment.inverse],
+    [...supersededSourceIds], [...view.getTombstones()],
+    [...view.getTypeMutations()].map(([id, { newType }]) => [id, newType]),
+    Array.from(view.readNewEntityKinds(), ({ expressId, type }) => [expressId, type]),
+  ]);
+}
+
+/**
  * The model's `IfcRelAggregates` graph as edited: live unmeshed descendants are
  * retained, missing and deleted endpoints excluded, and an aggregate written
  * this session counts. The parsed graph never receives authored edges, so a

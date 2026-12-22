@@ -194,7 +194,7 @@ export async function resolveSiteContextAnchor(modelId: string): Promise<SiteCon
   if (!egid) {
     const ring = modelFootprint(model, rendered);
     const lv95 = ring ? await Promise.all(ring.map(([e, n]) => toLv95(crs, e, n))) : [];
-    footprint = lv95.length === 4 && lv95.every((p) => p !== null) ? lv95 as Array<{ x: number; y: number }> : null;
+    footprint = lv95.length >= 3 && lv95.every((p) => p !== null) ? lv95 as Array<{ x: number; y: number }> : null;
   }
   if (!siteContextAnchorInputsCurrent(inputs)) return { ok: false, reason: 'stale' };
   return {

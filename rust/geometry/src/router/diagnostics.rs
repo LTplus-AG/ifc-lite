@@ -149,7 +149,9 @@ pub struct WorstHost {
 /// - 4: total_unsupported_items / unsupported_items_by_type also count openings whose id does not decode or whose body fails/meshes empty (ROUTER-37, #8385).
 /// - 5: work-budget refusals carry budget, demand and product/source identity separately from unsupported items.
 /// - 6: silent_no_ops uses measured area and volume instead of equal triangle counts (#10510).
-pub const GEOMETRY_DIAGNOSTICS_SCHEMA_VERSION: u32 = MEASURED_CUT_SCHEMA_VERSION;
+/// - 7: total_csg_failures / failures_by_reason count a failed boolean item once for every
+///   product that uses it, also without a mesh or from the item cache (#4083, #14192, #14193).
+pub const GEOMETRY_DIAGNOSTICS_SCHEMA_VERSION: u32 = 7;
 
 const LEGACY_CUT_SCHEMA_VERSION: u32 = 5;
 const MEASURED_CUT_SCHEMA_VERSION: u32 = 6;

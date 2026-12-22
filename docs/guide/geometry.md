@@ -1161,6 +1161,10 @@ that source, so that count can vary with thread timing. A failed boolean inside
 an `IfcCsgSolid` is not tracked per item, so one product can report it more than
 once when its meshing is retried.
 
+These counts start with geometry diagnostics schema 7 and pipeline diagnostics
+schema 3. Earlier versions could miss failures, so their totals are not
+comparable. Merging batches of both versions adds the totals.
+
 In a custom Rust product driver, call
 `GeometryRouter::discard_retried_csg_failures` before repeating a strategy.
 It drops the reports the next attempt records again, and keeps the item reports

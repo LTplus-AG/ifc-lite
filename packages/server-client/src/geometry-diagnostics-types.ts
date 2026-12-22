@@ -39,7 +39,7 @@
 export interface GeometryDiagnostics {
   /**
    * Contract version handshake (mirrors Rust
-   * `GEOMETRY_DIAGNOSTICS_SCHEMA_VERSION`, currently 6). Bumped on field
+   * `GEOMETRY_DIAGNOSTICS_SCHEMA_VERSION`, currently 7). Bumped on field
    * renames/removals and count-semantics changes; also on an additive field
    * whose absence a consumer must tell apart from a real zero. A purely
    * additive optional field that no consumer gates on does not bump.
@@ -50,6 +50,9 @@ export interface GeometryDiagnostics {
    * - 5: work-budget refusals carry budget, demand and product/source identity
    *   separately from unsupported items.
    * - 6: `silentNoOps` measures area and volume instead of triangle counts.
+   * - 7: `totalCsgFailures` / `failuresByReason` count a failed boolean item
+   *   once for every product that uses it, also without a mesh or from the
+   *   item cache.
    *
    * REQUIRED, not optional: the Rust field is a plain `u32` serialized
    * unconditionally, so every producer since #1514 writes the key. A value of

@@ -144,7 +144,7 @@ source and unfinished stash, preserving diagnostics and user settings. See the
 [content lifetime contract](../../docs/api/wasm.md#content-installation-and-cleanup).
 
 
-`getPipelineDiagnostics()` returns a plain `schemaVersion: 2` report with
+`getPipelineDiagnostics()` returns a plain `schemaVersion: 3` report with
 measured `silentNoOps` and `refusedInputElements` (attempted jobs, including retries) and
 `refusedPrepassRecords` (distinct semantic refusal IDs per API/worker).
 Syntax-invalid type drops are excluded there and counted instead, per distinct

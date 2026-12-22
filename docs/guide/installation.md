@@ -269,7 +269,7 @@ pnpm fixtures tests/models/ara3d/AC20-FZK-Haus.ifc
 
 ### Prerequisites
 
-- **Node.js** 22.13+ or 24.x (`engines` in `package.json`)
+- **Node.js** 22.x from 22.22.3, or 24.x from 24.11.1 (`engines` in `package.json`)
 - **pnpm** 10 (pinned via `packageManager: pnpm@10.8.1`; `corepack enable` picks it up)
 - **Rust** toolchain (the pinned nightly in `rust-toolchain.toml`, installed automatically by `rustup`) - only for WASM builds (and your own desktop builds, if any)
 

@@ -62,3 +62,23 @@ test('Height-grid seam WASM bridges compatible border cells and refuses mismatch
   const refused = api.buildHeightGridSeamBytes(bytes({ side: 'east-west', key_a: key, key_b: { ...key, vertical_crs: 'EPSG:5728' }, max_spacing_m: 15, grid_a: gridA, grid_b: gridB }));
   assert.equal(refused, undefined);
 }));
+
+test('3DBAG WASM admits a one-cell display roof while the generic decoder stays strict', async t => withEngine(t, api => {
+  const input = bytes({
+    type: 'CityJSON',
+    version: '2.0',
+    metadata: { referenceSystem: 'https://www.opengis.net/def/crs/EPSG/0/7415' },
+    transform: { scale: [0.001, 0.001, 0.001], translate: [120600, 487100, -1] },
+    vertices: [[0, 0, 0], [10000, 0, 0], [10000, 10000, 1], [0, 10000, 0]],
+    CityObjects: {
+      part: { type: 'BuildingPart', geometry: [{ type: 'Solid', lod: '2.2', boundaries: [[[[0, 1, 2, 3]]]] }] },
+    },
+  });
+  const bag = JSON.parse(api.parseThreeDBagCityJsonBytes(input));
+  const strict = JSON.parse(api.parseCityJsonBytes(input));
+  assert.equal(bag.complete, true);
+  assert.equal(bag.features[0].mesh.indices.length, 6);
+  assert.ok(bag.diagnostics.some(diagnostic => diagnostic.code === 'surface_quantization_accepted'));
+  assert.equal(strict.complete, false);
+  assert.equal(strict.features[0].mesh.indices.length, 0);
+}));

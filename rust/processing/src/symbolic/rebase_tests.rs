@@ -54,6 +54,27 @@ fn a_raw_ifc_frame_is_not_rebased() {
     assert!((rebase.elevation(2.75) - 2.75).abs() < 1e-6);
 }
 
+/// The site tier removes the site's rotation as well as its translation, from
+/// points and from directions. A quarter turn makes a transposed rotation the
+/// opposite turn, so it cannot pass for the right one.
+#[test]
+fn a_site_frame_removes_the_site_rotation() {
+    // Local X runs along IFC +Y, local Y along IFC -X; the site is at (100, 200, 10).
+    #[rustfmt::skip]
+    let placement = [
+        0.0, 1.0, 0.0, 0.0,
+        -1.0, 0.0, 0.0, 0.0,
+        0.0, 0.0, 1.0, 0.0,
+        100.0, 200.0, 10.0, 1.0,
+    ];
+    let rebase = RenderFrameRebase::from_frame(MeshFrame::SiteLocal { placement });
+    // Site-local (4, 1, 2).
+    assert_eq!(rebase.plan(99.0, 204.0), (4.0, -1.0));
+    assert_eq!(rebase.elevation(12.0), 2.0);
+    assert_eq!(rebase.plan_direction(0.0, 1.0), (1.0, 0.0));
+    assert_eq!(rebase.plan_direction(-1.0, 0.0), (0.0, -1.0));
+}
+
 /// #4665: the placement-bounds fallback anchors on the bbox centre, which can
 /// be inside 10 km while a corner is past it. The meshes subtract that anchor,
 /// so the overlay must too; a second threshold test on the anchor here left
@@ -88,6 +109,14 @@ fn plan_does_not_emit_negative_zero_for_a_zero_northing() {
     assert!(
         !y.is_sign_negative(),
         "a zero northing produced -0.0; the pinned symbolic goldens distinguish it",
+    );
+
+    // The same for a direction: a horizontal text baseline.
+    let (_, dir_y) = identity.plan_direction(1.0, 0.0);
+    assert_eq!(dir_y, 0.0);
+    assert!(
+        !dir_y.is_sign_negative(),
+        "a horizontal direction produced -0.0"
     );
 
     // The normalisation must not disturb a genuine negative, which is the

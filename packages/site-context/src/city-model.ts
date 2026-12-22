@@ -5,7 +5,7 @@
 import { resolveTransformOperation } from '@ifc-lite/geo';
 import type { SiteContextAttribution } from './attribution.js';
 import type { ContextUsePolicy, ContextSnapshot, ContextSnapshotFeature, ContextSnapshotLayer } from './snapshot-types.js';
-import type { JsonValue } from './types.js';
+import type { JsonValue, SiteContextIssue } from './types.js';
 import { SiteContextFormatError } from './glb-validation.js';
 import { validateContextSnapshot, validateSnapshotProjection } from './snapshot-validate.js';
 
@@ -14,7 +14,8 @@ export interface CityModelData {
   version: string;
   metadata: { [key: string]: JsonValue };
   complete: boolean;
-  diagnostics: Array<{ code: string; object_id: string | null; message: string }>;
+  /** For CityGML at most 1,000 per file. A last entry `diagnostics_not_listed` then has the number of the others in `count`. */
+  diagnostics: Array<{ code: string; object_id: string | null; message: string; count?: number }>;
   features: Array<{
     id: string; object_type: string; parents: string[]; children: string[];
     attributes: JsonValue; origin: [number, number, number];
@@ -80,6 +81,28 @@ function displayParts(parts: CityModelData['features'][number]['mesh']['parts'])
     else ranges.push({ name, firstIndex: part.first_index, indexCount: part.index_count });
   }
   return ranges;
+}
+
+/** Notes on geometry that is in the model. A crowded area has hundreds, so each kind is one line for all objects. */
+const DECODER_NOTES: Record<string, (count: number) => string> = {
+  surface_quantization_accepted: count => `${count} surfaces are slightly bent by the rounding of their coordinates and were kept.`,
+  parent_footprint_suppressed: count => `${count} ground outlines were left out because the building has detailed surfaces.`,
+};
+
+/** One issue per remark that needs a look, then one per kind of routine note, then the number of remarks left out. */
+export function decoderIssues(diagnostics: CityModelData['diagnostics'], limit = Infinity): SiteContextIssue[] {
+  const issues: SiteContextIssue[] = [];
+  const notes = new Map<string, number>();
+  let unlisted = 0;
+  for (const { code, object_id: id, message, count } of diagnostics) {
+    if (code === 'diagnostics_not_listed') unlisted += count ?? 1;
+    else if (Object.hasOwn(DECODER_NOTES, code)) notes.set(code, (notes.get(code) ?? 0) + 1);
+    else if (issues.length >= limit) unlisted++;
+    else issues.push({ code, severity: 'warning', message: `${id ? `${id}: ` : ''}${message}` });
+  }
+  for (const [code, count] of notes) issues.push({ code, severity: 'info', message: DECODER_NOTES[code](count), count });
+  if (unlisted) issues.push({ code: 'diagnostics_not_listed', severity: 'warning', message: `${unlisted} further decoder remarks are not listed.`, count: unlisted });
+  return issues;
 }
 
 /**
@@ -153,7 +176,7 @@ export async function contextSnapshotFromCityModel(
     if (!source.rights || Object.values(source.rights).includes('unknown')) {
       layer.issues.push({ code: 'source-terms-unknown', severity: 'warning', message: 'The source declaration does not establish all usage rights. Check the original source terms.' });
     }
-    for (const issue of model.diagnostics) layer.issues.push({ code: issue.code, severity: 'warning', message: `${issue.object_id ? `${issue.object_id}: ` : ''}${issue.message}` });
+    layer.issues.push(...decoderIssues(model.diagnostics));
   }
   validateContextSnapshot(snapshot);
   await validateSnapshotProjection(snapshot);

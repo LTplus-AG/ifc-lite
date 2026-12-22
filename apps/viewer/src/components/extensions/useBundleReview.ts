@@ -17,8 +17,8 @@ export function useBundleReview(host: ExtensionHostService) {
   const authored = useViewerStore(state => state.pendingAuthoredBundle);
   const [pending, updatePending] = useState<Review | null>(null);
   const pendingRef = useRef<Review | null>(null);
-  const fileRun = useAsyncRun();
-  const authoredRun = useAsyncRun({ key: authored });
+  const { busy: fileBusy, start: startFileRun } = useAsyncRun();
+  const { busy: authoredBusy, start: startAuthoredRun, reset: resetAuthoredRun } = useAsyncRun({ key: authored });
   const setPending = useCallback((review: Review | null) => {
     pendingRef.current = review;
     updatePending(review);
@@ -40,8 +40,8 @@ export function useBundleReview(host: ExtensionHostService) {
       toast.error(t('extensionsFlavors.extensionsPanel.toast.expectedBundle', { filename: file.name }));
       return;
     }
-    authoredRun.reset();
-    await fileRun.start(async ({ isCurrent }) => {
+    resetAuthoredRun();
+    await startFileRun(async ({ isCurrent }) => {
       try {
         const bytes = new Uint8Array(await file.arrayBuffer());
         if (!isCurrent()) return;
@@ -52,11 +52,11 @@ export function useBundleReview(host: ExtensionHostService) {
         { error: error instanceof Error ? error.message : String(error) }));
       }
     });
-  }, [preview, authoredRun.reset, fileRun.start, t]);
+  }, [preview, resetAuthoredRun, startFileRun, t]);
   const handleApprove = useCallback(async (grants: string[]) => {
     const review = pendingRef.current;
     if (!review) return;
-    await fileRun.start(async ({ isCurrent }) => {
+    await startFileRun(async ({ isCurrent }) => {
       try {
         const status = await host.installFromBytes(review.bytes, grants);
         if (!isCurrent()) return;
@@ -77,10 +77,10 @@ export function useBundleReview(host: ExtensionHostService) {
         }
       }
     });
-  }, [host, fileRun.start, setPending, t]);
+  }, [host, startFileRun, setPending, t]);
   useEffect(() => {
-    if (!authored || pending || fileRun.busy || authoredRun.busy) return;
-    void authoredRun.start(async ({ isCurrent }) => {
+    if (!authored || pending || fileBusy || authoredBusy) return;
+    void startAuthoredRun(async ({ isCurrent }) => {
       try {
         await preview(authored, isCurrent);
         if (isCurrent()) useViewerStore.getState().setPendingAuthoredBundle(null);
@@ -93,7 +93,7 @@ export function useBundleReview(host: ExtensionHostService) {
         }
       }
     });
-  }, [authored, pending, fileRun.busy, authoredRun.busy, preview, authoredRun.start, t]);
+  }, [authored, pending, fileBusy, authoredBusy, preview, startAuthoredRun, t]);
   // Authored previews remain interruptible by a file; file preview/install owns the controls.
-  return { pending, setPending, handleFiles, handleApprove, busy: fileRun.busy };
+  return { pending, setPending, handleFiles, handleApprove, busy: fileBusy };
 }

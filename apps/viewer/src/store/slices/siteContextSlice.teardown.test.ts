@@ -10,6 +10,7 @@
 import { it } from 'node:test';
 import assert from 'node:assert/strict';
 import { viewerTeardownRegistry } from '../teardown-registry.js';
+import { useViewerStore } from '../index.js';
 import type { SiteContextModelInfo, SiteContextSlice } from './siteContextSlice.js';
 
 function contribution() {
@@ -47,4 +48,29 @@ it('all-models-cleared leaves no category reported loaded', () => {
   const patch = contribution().teardown({ kind: 'all-models-cleared' }, loaded());
   assert.deepEqual(patch.siteContextCategories, {});
   assert.equal(patch.siteContextModels?.size, 0);
+});
+
+it('session-reset resets siteContextVisualStyle back to architectural-clay', () => {
+  const patch = contribution().teardown(
+    { kind: 'session-reset' },
+    { ...loaded(), siteContextVisualStyle: 'shadow-study' },
+  );
+  assert.equal(patch.siteContextVisualStyle, 'architectural-clay');
+
+  useViewerStore.getState().setSiteContextVisualStyle('shadow-study');
+  assert.equal(useViewerStore.getState().siteContextVisualStyle, 'shadow-study');
+  useViewerStore.getState().resetViewerState();
+  assert.equal(useViewerStore.getState().siteContextVisualStyle, 'architectural-clay');
+});
+
+it('all-models-cleared resets siteContextVisualStyle back to architectural-clay', () => {
+  const patch = contribution().teardown(
+    { kind: 'all-models-cleared' },
+    { ...loaded(), siteContextVisualStyle: 'shadow-study' },
+  );
+  assert.equal(patch.siteContextVisualStyle, 'architectural-clay');
+
+  useViewerStore.getState().setSiteContextVisualStyle('shadow-study');
+  useViewerStore.getState().clearAllModels();
+  assert.equal(useViewerStore.getState().siteContextVisualStyle, 'architectural-clay');
 });

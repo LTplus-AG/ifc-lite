@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Footprint preview service refuses oversized geographic bounds beyond 0.25 degrees per axis.",
+  "key": "apps/server/src/context/footprint_service.rs",
+  "mutation": "tests/evidence/context-footprint-service-bounds/behaviour.oracle.patch",
+  "test": "apps/server/src/context/footprint_service_tests.rs"
+}

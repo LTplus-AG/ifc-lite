@@ -10,7 +10,8 @@
  * is testable end to end against the real LandXML mesh builder.
  */
 
-import type { CoordinateInfo, MeshData } from '@ifc-lite/geometry';
+import { localViewerToProjected, type CoordinateInfo, type MeshData, type ModelSpatialReference } from '@ifc-lite/geometry';
+import { totalYupOffset } from '@/lib/geo/coordinate-frame.js';
 import { drapeUv, uvCovered, type DrapeProjection } from '@/lib/terrain-imagery/drape-projection.js';
 import type { Parsed } from '@/lib/terrain-imagery/georaster.js';
 import type { LandXmlTinDocument, LandXmlTinSurface } from './landXmlSemantics.js';
@@ -115,4 +116,73 @@ export function planTerrainDrape(source: TerrainDrapeSource, projection: DrapePr
     return { ok: false, reason: 'The image covers no vertex of this terrain: it lies elsewhere in the same CRS.' };
   }
   return { ok: true, value: { terrainCrs: crs.value, meshes, totalVertices: seen.size, coveredVertices: covered } };
+}
+
+/** The horizontal CRS of a georeferenced site-context terrain model, or a refusal. */
+export function siteContextTerrainCrs(spatialReference?: ModelSpatialReference): Parsed<string> {
+  const id = spatialReference?.horizontal?.id;
+  if (id) return { ok: true, value: id };
+  return {
+    ok: false,
+    reason: 'The terrain declares no horizontal EPSG coordinate system, so imagery cannot be placed on it.',
+  };
+}
+
+/** Plan a drape over any georeferenced terrain mesh set (e.g. worldwide site-context DEM). */
+export function planProjectedTerrainDrape(
+  source: {
+    spatialReference?: ModelSpatialReference;
+    meshes: readonly MeshData[];
+    coordinateInfo: CoordinateInfo;
+    preAlignment?: TerrainDrapeSource['preAlignment'];
+  },
+  projection: DrapeProjection,
+): Parsed<TerrainDrapePlan> {
+  const crs = siteContextTerrainCrs(source.spatialReference);
+  if (!crs.ok) return crs;
+  if (crs.value.toUpperCase() !== projection.crs.toUpperCase()) {
+    return { ok: false, reason: `The projection is expressed in ${projection.crs}, the terrain in ${crs.value}.` };
+  }
+  const ref = source.spatialReference!;
+  const coordInfo = source.preAlignment?.coordinateInfo ?? source.coordinateInfo;
+  const yupOffset = totalYupOffset(coordInfo);
+  const anyHasUvs = source.meshes.some((mesh) => mesh.uvs !== undefined);
+  const meshes: TerrainDrapeMesh[] = [];
+  let totalVertices = 0;
+  let coveredVertices = 0;
+
+  for (let index = 0; index < source.meshes.length; index += 1) {
+    const mesh = source.meshes[index]!;
+    // Skip terrain skirt meshes (roughness 0.97 or UV-less when the terrain carries UVs).
+    if (mesh.material?.roughness === 0.97 || (anyHasUvs && !mesh.uvs)) continue;
+    const positions = source.preAlignment?.positions[index] ?? mesh.positions;
+    const origin = source.preAlignment ? source.preAlignment.origins[index] : mesh.origin;
+    const ox = origin ? origin[0] : 0;
+    const oy = origin ? origin[1] : 0;
+    const oz = origin ? origin[2] : 0;
+    const vertexCount = Math.floor(positions.length / 3);
+    if (vertexCount === 0) continue;
+    const uvs = new Float64Array(vertexCount * 2);
+    for (let v = 0; v < vertexCount; v += 1) {
+      const projected = localViewerToProjected(
+        ref,
+        [ox + positions[v * 3]!, oy + positions[v * 3 + 1]!, oz + positions[v * 3 + 2]!],
+        yupOffset,
+      );
+      if (!projected) {
+        return { ok: false, reason: 'Could not project terrain vertices back into the declared CRS.' };
+      }
+      const [u, vCoord] = drapeUv(projection, projected[0], projected[1]);
+      uvs[v * 2] = u;
+      uvs[v * 2 + 1] = vCoord;
+      totalVertices += 1;
+      if (uvCovered(u, vCoord)) coveredVertices += 1;
+    }
+    meshes.push({ index, uvs });
+  }
+  if (meshes.length === 0) return { ok: false, reason: 'The terrain model has no surface meshes to drape.' };
+  if (coveredVertices === 0) {
+    return { ok: false, reason: 'The image covers no vertex of this terrain: it lies elsewhere in the same CRS.' };
+  }
+  return { ok: true, value: { terrainCrs: crs.value, meshes, totalVertices, coveredVertices } };
 }

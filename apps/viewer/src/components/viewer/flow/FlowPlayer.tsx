@@ -14,8 +14,9 @@
  * this panel) and are restored the next time this graph opens in Player.
  */
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useViewerStore } from '@/store';
+import { useChanged } from '@/hooks/useChanged';
 import { downloadBlob } from '@/lib/export/download';
 import { FlowAutomationEditor } from './FlowAutomationEditor';
 import { Play } from 'lucide-react';
@@ -65,19 +66,17 @@ export function FlowPlayer({ doc, registry, lastRun, lastError, onDocChange }: F
   // Restore per-graph values when the open graph changes; a different
   // graph id must never inherit another graph's last-used values. Fields
   // with nothing stored pre-fill from their declared defaults.
-  const previousGraph = useRef(doc.id);
-  useEffect(() => {
-    if (previousGraph.current !== doc.id) {
-      previousGraph.current = doc.id;
-      setValues(initialPlayerValues(fields, loadPlayerValues(doc.id)));
-    } else {
-      setValues((previous) => {
-        const next = initialPlayerValues(fields, previous);
-        for (const field of fields) if (field.input.kind === 'files') next[field.key] = previous[field.key];
-        return next;
-      });
-    }
-  }, [doc.id, fields]);
+  const graphChanged = useChanged([doc.id]);
+  const fieldsChanged = useChanged([fields]);
+  if (graphChanged) {
+    setValues(initialPlayerValues(fields, loadPlayerValues(doc.id)));
+  } else if (fieldsChanged) {
+    setValues((previous) => {
+      const next = initialPlayerValues(fields, previous);
+      for (const field of fields) if (field.input.kind === 'files') next[field.key] = previous[field.key];
+      return next;
+    });
+  }
 
   const selectedFilenames = fields.flatMap((field) => {
     if (field.input.kind !== 'files' || doc.nodes.find((node) => node.id === field.input.nodeId)?.type !== 'session.loadModels') return [];

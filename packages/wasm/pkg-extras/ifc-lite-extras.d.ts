@@ -835,6 +835,10 @@ export class IfcAPI {
      */
     parseLandXmlTinBytes(data: Uint8Array | number[]): LandXmlTinDocumentJs;
     /**
+     * Decode one normalized 3DBAG CityJSON page for display using its declared source grid.
+     */
+    parseThreeDBagCityJsonBytes(bytes: Uint8Array | number[]): string;
+    /**
      * Create a calibrated image annotation through canonical native geometry.
      * Input is AnnotationPlaneRequest; output UTF-8 AnnotationPlanePlan JSON.
      * Does not mutate the IFC snapshot or decode the host-owned image.
@@ -1108,6 +1112,9 @@ export class SpacePlateHandle {
      * closing vertex). `source` `-1` marks a user-drawn room. Winding is
      * normalised to CCW; returns the new room patch. The room is its own
      * connected component — it does not merge into existing topology.
+     * Throws when `coords` has odd length, and `TooManyVertices` when it has
+     * more than 16384 vertices (the same ceiling as the constructor's wall
+     * segments).
      */
     addFace(coords: Float64Array | number[], source: number): any;
     /**
@@ -1163,7 +1170,8 @@ export class SpacePlateHandle {
     gapBoundary(face: number, factor: number): Float64Array;
     /**
      * Remove a shared wall, unioning the two rooms it separated. Returns the
-     * surviving room.
+     * surviving room. Throws `TooManyVertices` when that room would have more
+     * than 16384 corners.
      */
     mergeFaces(edge: number): any;
     /**
@@ -1206,7 +1214,8 @@ export class SpacePlateHandle {
      * enclosing wall (room ↔ exterior) → rejected (`BordersExterior`). This is
      * the "remove this wall and tidy up" affordance for the orphan cruft the
      * non-destructive wall arrangement leaves behind. Returns the rooms it
-     * changed (empty if the edge bounded no room).
+     * changed (empty if the edge bounded no room). Throws `TooManyVertices`
+     * when the union would have more than 16384 corners.
      */
     removeEdge(edge: number): any;
     /**
@@ -1226,7 +1235,8 @@ export class SpacePlateHandle {
      * Insert a new vertex at `(x, y)` on edge `edge`, subdividing it (no new
      * face). Returns the new vertex id — use it as a `splitFace` endpoint to
      * cut between points that weren't existing corners. Project `(x, y)` onto
-     * the edge to keep areas unchanged.
+     * the edge to keep areas unchanged. Throws `TooManyVertices` when a room
+     * would get more than 16384 corners.
      */
     splitEdge(edge: number, x: number, y: number): number;
     /**
@@ -1553,6 +1563,7 @@ export interface InitOutput {
     readonly ifcapi_parseLandXmlSourceBytes: (a: number, b: number, c: number, d: number) => void;
     readonly ifcapi_parseLandXmlSourceBytesWithOptions: (a: number, b: number, c: number, d: number, e: any) => void;
     readonly ifcapi_parseLandXmlTinBytes: (a: number, b: number, c: number, d: number) => void;
+    readonly ifcapi_parseThreeDBagCityJsonBytes: (a: number, b: number, c: number, d: number) => void;
     readonly ifcapi_planAnnotationPlane: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly ifcapi_planAppearance: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly ifcapi_planCapturedMesh: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
@@ -1595,21 +1606,21 @@ export interface InitOutput {
     readonly scanoutlinejs_shapeCount: (a: number) => number;
     readonly scanoutlinejs_shapeOffsets: (a: number) => any;
     readonly scanoutlinejs_worldCoords: (a: number) => any;
-    readonly simplifiedmeshes_cavitiesDropped: (a: number, b: number) => void;
-    readonly simplifiedmeshes_elementIds: (a: number, b: number) => void;
-    readonly simplifiedmeshes_indexCounts: (a: number, b: number) => void;
-    readonly simplifiedmeshes_levels: (a: number, b: number) => void;
-    readonly simplifiedmeshes_localIndices: (a: number, b: number) => void;
-    readonly simplifiedmeshes_localPositions: (a: number, b: number) => void;
-    readonly simplifiedmeshes_renderIndices: (a: number, b: number) => void;
-    readonly simplifiedmeshes_renderNormals: (a: number, b: number) => void;
-    readonly simplifiedmeshes_renderOrigins: (a: number, b: number) => void;
-    readonly simplifiedmeshes_renderPositions: (a: number, b: number) => void;
-    readonly simplifiedmeshes_skippedIds: (a: number, b: number) => void;
+    readonly simplifiedmeshes_cavitiesDropped: (a: number) => any;
+    readonly simplifiedmeshes_elementIds: (a: number) => any;
+    readonly simplifiedmeshes_indexCounts: (a: number) => any;
+    readonly simplifiedmeshes_levels: (a: number) => any;
+    readonly simplifiedmeshes_localIndices: (a: number) => any;
+    readonly simplifiedmeshes_localPositions: (a: number) => any;
+    readonly simplifiedmeshes_renderIndices: (a: number) => any;
+    readonly simplifiedmeshes_renderNormals: (a: number) => any;
+    readonly simplifiedmeshes_renderOrigins: (a: number) => any;
+    readonly simplifiedmeshes_renderPositions: (a: number) => any;
+    readonly simplifiedmeshes_skippedIds: (a: number) => any;
     readonly simplifiedmeshes_skippedReasons: (a: number, b: number) => void;
-    readonly simplifiedmeshes_trisAfter: (a: number, b: number) => void;
-    readonly simplifiedmeshes_trisBefore: (a: number, b: number) => void;
-    readonly simplifiedmeshes_vertexCounts: (a: number, b: number) => void;
+    readonly simplifiedmeshes_trisAfter: (a: number) => any;
+    readonly simplifiedmeshes_trisBefore: (a: number) => any;
+    readonly simplifiedmeshes_vertexCounts: (a: number) => any;
     readonly spaceplatehandle_addFace: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly spaceplatehandle_boundingElements: (a: number, b: number, c: number) => void;
     readonly spaceplatehandle_dissolveVertex: (a: number, b: number, c: number) => void;

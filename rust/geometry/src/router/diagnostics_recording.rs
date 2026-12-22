@@ -219,13 +219,6 @@ impl GeometryRouter {
             .collect::<rustc_hash::FxHashSet<_>>().len()
     }
 
-    /// Total CSG failures, INCLUDING the unattributed bucket (real failures,
-    /// unknown owner). Peeks, like [`Self::csg_failure_product_count`].
-    pub fn csg_failure_total(&self) -> usize {
-        self.csg_failures.borrow().values().chain(self.stopped_csg_failures.borrow().values())
-            .map(|v| v.len()).sum()
-    }
-
     /// Internal: mark a host product as fully consumed by its openings, so
     /// the element pipeline does NOT fall back to the un-cut host when the void
     /// subtraction yields an empty mesh. See [`Self::host_consumed_by_void`].

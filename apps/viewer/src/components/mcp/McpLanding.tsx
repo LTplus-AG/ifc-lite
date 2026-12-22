@@ -32,6 +32,7 @@ import {
   Sun,
   Terminal,
 } from 'lucide-react';
+import { PlainButton } from '@/components/ui/plain-button';
 import { useTranslation } from '@/i18n';
 import { styleInterpolatedValues } from '@/i18n/richInterpolate';
 import { formatLocaleCount } from '@/components/viewer/lists/formatLocaleCount';
@@ -165,14 +166,14 @@ function Hero(): ReactNode {
                   aria-hidden
                 />
               </a>
-              <button
+              <PlainButton
                 onClick={() => scrollToAnchor('install')}
                 className="inline-flex items-center gap-2 px-6 py-4 text-sm font-medium tracking-tight transition-colors hover:bg-stage-light/5 sm:text-base"
                 style={{ border: `1px solid ${stageWash('var(--stage-paper)', 64)}`, color: 'var(--stage-paper)', borderRadius: 6 }}
               >
                 <Terminal size={14} />
                 {t('mcp.mcpLanding.installCta')}
-              </button>
+              </PlainButton>
             </div>
             <div className="mt-12 flex flex-wrap items-center gap-x-10 gap-y-4">
               <Stat>{statMessage(t, locale, 'mcp.mcpLanding.statTypedTools', stats.total)}</Stat>
@@ -213,14 +214,14 @@ function Stat({ children, sublabel }: { children: ReactNode; sublabel?: string }
 
 function FloatingScrollHint(): ReactNode {
   const { t } = useTranslation(); return (
-    <button
+    <PlainButton
       onClick={() => scrollToAnchor('install')}
       className="absolute bottom-6 left-1/2 z-10 hidden -translate-x-1/2 flex-col items-center gap-2 md:flex"
       style={{ color: 'var(--stage-paper-dim)' }}
     >
       <ArrowDown size={14} className="animate-bounce" />
       <span style={{ ...mono }} className="text-2xs uppercase tracking-stage-caps-20">{t('mcp.mcpLanding.scrollHint')}</span>
-    </button>
+    </PlainButton>
   );
 }
 

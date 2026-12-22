@@ -15,6 +15,7 @@
 //! [`produce_element_meshes_owned_styled`]: super::produce_element_meshes_owned_styled
 
 use super::{MeshData, ProducedElementMeshes, RawInstanceOccurrence};
+use ifc_lite_geometry::ItemFailures;
 
 /// Where a produced mesh's colour came from: what an authored finish
 /// (roughness, metallic) is joined by. A mesh takes the finish of the styled
@@ -59,6 +60,30 @@ pub(crate) struct ProducedOccurrence {
     pub(crate) style: StyleSource,
 }
 
+/// The failures of one product's boolean items, still shared with the other
+/// products that use them.
+#[derive(Default)]
+pub(crate) struct FailedItems {
+    pub(crate) product_id: u32,
+    pub(crate) items: Vec<ItemFailures>,
+}
+
+impl FailedItems {
+    /// Move them into `rest` as records of the product.
+    pub(crate) fn record_in(&mut self, rest: &mut ProducedElementMeshes) {
+        let (id, items) = (self.product_id, std::mem::take(&mut self.items));
+        if items.is_empty() {
+            return;
+        }
+        let records = rest.csg_failures.entry(id).or_default();
+        for item in &items {
+            for record in item.records() {
+                records.push(record.clone().with_product_id(id));
+            }
+        }
+    }
+}
+
 /// One element's production with each mesh and occurrence still paired with
 /// its colour's source. `rest` holds every other output field; its `meshes`
 /// and `instance_occurrences` are empty until [`Self::into_produced`].
@@ -66,13 +91,15 @@ pub(crate) struct StyledProduction {
     pub(crate) meshes: Vec<ProducedMesh>,
     pub(crate) occurrences: Vec<ProducedOccurrence>,
     pub(crate) rest: ProducedElementMeshes,
+    /// In no other field until [`Self::split`] records them in `rest`.
+    pub(crate) failed_items: FailedItems,
 }
 
 impl StyledProduction {
     pub(crate) fn unstyled(produced: ProducedElementMeshes) -> Self {
         let ProducedElementMeshes { meshes, instance_occurrences, .. } = &produced;
         debug_assert!(meshes.is_empty() && instance_occurrences.is_empty(), "only an empty output has no sources");
-        Self { meshes: Vec::new(), occurrences: Vec::new(), rest: produced }
+        Self { meshes: Vec::new(), occurrences: Vec::new(), rest: produced, failed_items: FailedItems::default() }
     }
 
     /// The public output: the meshes and occurrences in order, sources dropped.
@@ -83,7 +110,8 @@ impl StyledProduction {
     /// The public output and the sources, one per mesh and one per occurrence,
     /// in the same order.
     pub(crate) fn split(self) -> (ProducedElementMeshes, Vec<StyleSource>, Vec<StyleSource>) {
-        let Self { meshes, occurrences, mut rest } = self;
+        let Self { meshes, occurrences, mut rest, mut failed_items } = self;
+        failed_items.record_in(&mut rest);
         let (meshes, mesh_styles) = meshes.into_iter().map(|m| (m.mesh, m.style)).unzip();
         let (occurrences, occurrence_styles) = occurrences.into_iter().map(|o| (o.occurrence, o.style)).unzip();
         rest.meshes = meshes;
@@ -104,6 +132,13 @@ pub struct StyledElementMeshes {
 impl StyledElementMeshes {
     pub(crate) fn new(production: StyledProduction) -> Self {
         Self { production }
+    }
+
+    /// Take the failures of the product's boolean items, for a caller that
+    /// counts them with `ItemFailureCounts::add` instead of holding a copy per
+    /// product. [`Self::into_parts`] then leaves them out of `csg_failures`.
+    pub fn take_failed_items(&mut self) -> Vec<ItemFailures> {
+        std::mem::take(&mut self.production.failed_items.items)
     }
 
     /// The output, with one source per mesh (`meshes[i]` ↔ `mesh_styles[i]`)

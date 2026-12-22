@@ -22,9 +22,10 @@ export function buildMergedHeader(
   options: MergeExportOptions,
   schema: IfcSchemaVersion,
   modelCount: number,
+  schemaToken: string = fileSchemaIdentifier(schema),
 ): string {
   return generateHeader({
-    schema: fileSchemaIdentifier(schema),
+    schema: schemaToken,
     description: options.description || `Merged export of ${modelCount} models from ifc-lite`,
     author: options.author || '',
     organization: options.organization || '',

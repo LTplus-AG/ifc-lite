@@ -18,7 +18,7 @@
  */
 
 import { trackExportCompleted } from '@/lib/analytics';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { X, EyeOff, Palette, Plus, Download, Upload, SwatchBook } from 'lucide-react';
 import { currentNativeLensRuleId, discoverNativeLensData, isolateNativeLensRule, releaseNativeLensRuleIsolation, switchNativeLens } from '@/lib/lens/native-controls';
 import { Button } from '@/components/ui/button';
@@ -74,13 +74,6 @@ export function LensPanel({ onClose }: LensPanelProps) {
   // Track which categories are currently being discovered (prevent double-fire)
   const discoveringRef = useRef(new Set<string>());
 
-  // Reset discovery flags when discoveredLensData changes (e.g. new model loaded)
-  useEffect(() => {
-    if (!discoveredLensData) {
-      discoveringRef.current.clear();
-    }
-  }, [discoveredLensData]);
-
   /** Trigger lazy discovery for expensive data categories (psets, quantities, etc.) */
   const handleRequestDiscovery = useCallback((categories: { properties?: boolean; quantities?: boolean; classifications?: boolean; materials?: boolean }) => {
     // Skip categories already discovered or in-flight
@@ -109,6 +102,9 @@ export function LensPanel({ onClose }: LensPanelProps) {
 
     // Run discovery async to not block the UI
     setTimeout(() => {
+      // No longer waiting. From here the store says what is discovered, and an
+      // edit or a new model resets it, so the same category can be asked again.
+      for (const category of Object.keys(toDiscover)) discoveringRef.current.delete(category);
       const { models, ifcDataStore } = useViewerStore.getState();
       if (models.size === 0 && !ifcDataStore) return;
       discoverNativeLensData(toDiscover);

@@ -44,8 +44,10 @@ pub fn ray_hits_triangle(
     v1: [f32; 3],
     v2: [f32; 3],
 ) -> Option<f32> {
-    let edge1 = [v1[0] - v0[0], v1[1] - v0[1], v1[2] - v0[2]];
-    let edge2 = [v2[0] - v0[0], v2[1] - v0[1], v2[2] - v0[2]];
+    let relative = |point: [f32; 3]| -> [f32; 3] {
+        std::array::from_fn(|axis| point[axis] - v0[axis])
+    };
+    let [edge1, edge2, s] = [v1, v2, ray_origin].map(relative);
     let h = [
         ray_dir[1] * edge2[2] - ray_dir[2] * edge2[1],
         ray_dir[2] * edge2[0] - ray_dir[0] * edge2[2],
@@ -56,11 +58,6 @@ pub fn ray_hits_triangle(
         return None;
     }
     let f = 1.0 / a;
-    let s = [
-        ray_origin[0] - v0[0],
-        ray_origin[1] - v0[1],
-        ray_origin[2] - v0[2],
-    ];
     let u = f * (s[0] * h[0] + s[1] * h[1] + s[2] * h[2]);
     if !(0.0..=1.0).contains(&u) {
         return None;

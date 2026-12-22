@@ -45,6 +45,15 @@ describe('precision-grids datum-shift table (#1357)', () => {
     assert.equal(PRECISION_GRIDS['2065'], undefined);
   });
 
+  it('names whose work every grid is, under which licence', () => {
+    for (const [code, { filename, attribution }] of Object.entries(PRECISION_GRIDS)) {
+      assert.match(attribution.text, new RegExp(`^Datum grid ${filename}, derived from work by .+`), `EPSG:${code}`);
+      assert.ok(attribution.licence && attribution.termsUrl.startsWith('https://'), `EPSG:${code}`);
+    }
+    assert.match(PRECISION_GRIDS['28992'].attribution.text, /NSGI/);
+    assert.equal(PRECISION_GRIDS['28992'].attribution.licence, 'CC BY 4.0');
+  });
+
   it('keeps compatible horizontal grids (e.g. NL RD)', () => {
     assert.ok(PRECISION_GRIDS['28992'], 'NL RD should keep its precision grid');
     assert.equal(PRECISION_GRIDS['5513'], undefined, 'JTSK03 → JTSK is not S-JTSK → WGS84');
@@ -204,7 +213,8 @@ describe('precision grids validate source datums before registration (#7052)', (
     const warnings: string[] = [];
     let requests = 0;
     const previousLoaders = configureCrsLoaders({ gridFile: projCdnGridLoader() });
-    globalThis.fetch = async () => {
+    globalThis.fetch = async (_input, init) => {
+      assert.equal(init?.referrerPolicy, 'no-referrer');
       requests++;
       return new Response(grid, { status: 200 });
     };

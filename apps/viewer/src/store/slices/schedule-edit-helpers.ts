@@ -270,7 +270,7 @@ export function resolveWorkScheduleFilter(
 
 /** Pick the only model when running single-model; null otherwise. */
 export function resolveSingleModelId(
-  state: { models?: Map<string, unknown> },
+  state: { models?: ReadonlyMap<string, unknown> },
 ): string | null {
   const models = state.models;
   if (!models || models.size !== 1) return null;

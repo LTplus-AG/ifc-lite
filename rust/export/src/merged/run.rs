@@ -12,7 +12,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use super::guid::{GuidMinter, GuidRecord, KeptApart, Origin};
 use super::plan::{build_plan, model_salt, ModelIndex, PlanCtx};
 use super::spatial::SpatialLookup;
-use super::units::{resolve_model_modes, ModelUnitMode};
+use super::units::{resolve_model_modes, ModelUnitMode, UnitNotes};
 use super::{application, empty, first_model, orphan_shape, plan, single_parents, units, warnings};
 use super::{MergedModel, MergedOptions, MergedStats, UnitReconciliation};
 use crate::schema_detect::detect_schema;
@@ -32,7 +32,6 @@ pub(super) struct MergeSetup<'s, 'a> {
     canonical_project: Option<u32>,
     first_infra: HashMap<&'static str, u32>,
     spatial_lookup: SpatialLookup,
-    primary_scale: f64,
     modes: Vec<ModelUnitMode>,
     origins: Vec<Origin<'a>>,
     pub(super) drop_plan: Option<empty::DropPlan>,
@@ -41,17 +40,17 @@ pub(super) struct MergeSetup<'s, 'a> {
 impl<'s, 'a> MergeSetup<'s, 'a> {
     /// `models` must not be empty: the first one anchors the merge.
     pub(super) fn new(models: &'s [MergedModel<'a>], opts: &'s MergedOptions, schema: &'s str) -> Self {
-        let first_model::FirstModelFacts { canonical_project, first_infra, spatial_lookup } =
-            first_model::FirstModelFacts::build(&models[0]);
         let primary_scale = units::primary_scale(models);
+        let first_model::FirstModelFacts { canonical_project, first_infra, spatial_lookup } =
+            first_model::FirstModelFacts::build(&models[0], primary_scale);
 
         // Unit verdicts for every model, resolved once: the empty-container pre-pass
         // has to know which models unify before anything is written, and the emit
         // loop must reach the same verdict — so both read this one answer.
         let modes = resolve_model_modes(models, opts.unit_reconciliation, primary_scale);
         let origins = Origin::all(models, &modes, crate::schema_convert::canon(schema), opts.unit_reconciliation == UnitReconciliation::Normalize); // #12648, #12720
-        let drop_plan = empty::plan_drops(models, opts, &spatial_lookup, &modes, &origins);
-        Self { models, opts, schema, canonical_project, first_infra, spatial_lookup, primary_scale, modes, origins, drop_plan }
+        let drop_plan = empty::plan_drops_for_schema(models, opts, schema, &spatial_lookup, &modes, &origins);
+        Self { models, opts, schema, canonical_project, first_infra, spatial_lookup, modes, origins, drop_plan }
     }
 }
 
@@ -64,6 +63,8 @@ pub(super) struct MergeRun<'r> {
     /// for why this is a diagnostic about the source file, not a completeness
     /// gap in the merge (#3752).
     refused_refs_total: usize,
+    /// The units the merge warns about.
+    unit_notes: UnitNotes,
     upgrade: warnings::MergedUpgrade,
     upgrade_omissions: HashSet<u32>,
     /// #5116: a non-rooted type with no representation in the target schema
@@ -83,6 +84,7 @@ pub(super) struct MergeRun<'r> {
     kept_apart: KeptApart, // #12648
     applications: application::WrittenApplications, // UR1/UR2: one per identifier, name, version
     dropped_shapes: HashSet<u32>, // #12738
+    moved_storeys: Vec<String>,
     /// Highest final EXPRESS id occupied so far (0 before any model claims an id).
     offset: u32,
     /// True once any model claimed an id (distinguishing `#0` from empty).
@@ -102,6 +104,7 @@ impl<'r> MergeRun<'r> {
         checks.typed_properties.enabled = true;
         Self {
             refused_refs_total: 0,
+            unit_notes: UnitNotes::default(),
             upgrade: warnings::MergedUpgrade::default(),
             upgrade_omissions: HashSet::new(),
             unrepresented_types_kept: BTreeSet::new(),
@@ -111,6 +114,7 @@ impl<'r> MergeRun<'r> {
             kept_apart: KeptApart::default(),
             applications: application::WrittenApplications::new(),
             dropped_shapes: HashSet::new(),
+            moved_storeys: Vec::new(),
             offset: 0,
             placed_any: false,
             slot_fill: Ifc2x3SlotFill::new(None),
@@ -150,8 +154,9 @@ impl<'r> MergeRun<'r> {
         // Unit mode. Counted here, not where the verdicts are resolved, so an
         // id-space break above still reports only the models actually merged.
         let mode = &setup.modes[i];
-        let (compatible, effective_scale) = (mode.compatible, mode.scale);
+        let compatible = mode.compatible;
         stats.federated_model_count += usize::from(mode.federated);
+        self.unit_notes.note(mode);
         stats.unit_rescale_required |= mode.rescale_required;
 
         // Empty spatial containers this model must not write (#3643). The plan
@@ -172,7 +177,6 @@ impl<'r> MergeRun<'r> {
             merge_sites: opts.merge_sites,
             merge_buildings: opts.merge_buildings,
             merge_storeys: opts.merge_storeys,
-            primary_scale: setup.primary_scale,
             guid_to_final: &self.guid_to_final,
             schemas: (crate::schema_convert::canon(&source_schema), crate::schema_convert::canon(schema)),
             origin: &setup.origins[i],
@@ -180,6 +184,7 @@ impl<'r> MergeRun<'r> {
             included: &included,
             selected: model.included.as_deref(),
         });
+        self.moved_storeys.append(&mut plan.moved_storeys);
         application::unify_applications(&index, &included, offset, &mut plan, &mut self.applications);
 
         self.parents.separate_ids.extend(plan.kept_apart.iter().map(|id| id.saturating_add(offset)));
@@ -203,7 +208,6 @@ impl<'r> MergeRun<'r> {
             offset,
             is_first,
             compatible,
-            effective_scale,
             index: &index,
             plan: &plan,
             writes,
@@ -236,7 +240,8 @@ impl<'r> MergeRun<'r> {
         mut self, schema: &str, header: String, mut stats: MergedStats,
         mut body: super::output::Body<'_>, out: super::output::Destination<'_>,
     ) -> std::io::Result<MergedStats> {
-        warnings::push_merge_warnings(&mut stats, self.refused_refs_total, self.unrepresented_types_kept, schema);
+        stats.warnings.extend(super::storey_match::moved_storeys_warning(&self.moved_storeys));
+        warnings::push_merge_warnings(&mut stats, &self.unit_notes, self.refused_refs_total, self.unrepresented_types_kept, schema);
         // The origin index and GUID comparisons are finished. Release them
         // before allocating the ownership graph or the conversion buffer.
         drop(self.guid_to_final);

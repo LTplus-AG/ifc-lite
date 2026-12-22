@@ -159,9 +159,8 @@ fn a_record_before_the_header_does_not_hide_its_schema() {
 
 /// The same with the record before the header named `DATA`: the scanner does
 /// not take such a record for the marker (`a_record_named_data_is_not_the_marker`),
-/// so the schema reader must not end the header at it either.
+/// so the schema reader must not end the header at it either (#14168).
 #[test]
-#[ignore = "defect #14168: header.rs schema_values_before_section ends the header window at the first DATA( keyword anywhere, so a #7=DATA('x'); record before ISO-10303-21; makes declared_schemas return []"]
 fn a_record_named_data_before_the_header_does_not_hide_its_schema() {
     let file = "#7=DATA('x');\nISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n";
     assert_eq!(declared_schemas(file.as_bytes()), vec!["IFC4".to_owned()]);

@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { describe, it } from 'node:test';
+import { describe, it, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { Renderer } from './index.js';
 import type { MeshData } from '@ifc-lite/geometry';
@@ -12,6 +12,10 @@ import { OpaqueVisibilityPass } from './opaque-visibility-pass.js';
 import { MESH_UNIFORM_BYTES, MESH_UNIFORM_OFFSET } from './mesh-rte-uniforms.js';
 import { highlightKeepsFragment, MESH_FLAG_HIGHLIGHTED_ENTITIES, MESH_FLAG_ONE_ENTITY } from './entity-highlight-table.js';
 import { sectionExclusions } from './section-exclusions.js';
+
+// The stub pipeline cannot build the draw stream, which starts once a scene held for `settleMs`: stop the clock,
+// so that a slow machine draws the same frames as a fast one.
+mock.method(performance, 'now', () => 0);
 
 /**
  * #10264 S3: the selection and hover highlight of entities held by colour
@@ -429,5 +433,32 @@ describe('hover outline from colour batches (#10264 S3)', () => {
     assert.equal(hoverDraws.length, 1, 'the one batch holding entity 6');
     assert.ok(batches.get(hoverDraws[0]!.vertexBuffer)!.expressIds.includes(6));
     assert.equal(h.stats.buffers.filter((b) => (b.usage & (GPUBufferUsage.VERTEX | GPUBufferUsage.INDEX)) !== 0).length, before, 'no hover copies');
+  });
+
+  it('keeps the batch it outlines from on the GPU while that batch is out of view (#13378)', () => {
+    const residentAfter = (options: RenderOptions) => {
+      const h = makeHarness();
+      load(h, model(range(1, 2)));
+      const batch = h.scene.getBatchedMeshes().find((b) => b.expressIds.includes(2))!;
+      batch.bounds = { min: [1e5, 1e5, 1e5], max: [1e5 + 1, 1e5 + 1, 1e5 + 1] };
+      assert.ok(!h.render().some((d) => d.vertexBuffer === batch.vertexBuffer as unknown as FakeBuffer), 'precondition: the main pass does not draw it');
+      h.scene.setGpuResidencyBudget(1); // everything is over budget
+      for (let i = 0; i < 100; i++) h.render(options);
+      return batch.gpuResident !== false;
+    };
+    assert.equal(residentAfter({}), false, 'a batch nothing draws is evicted');
+    assert.equal(residentAfter({ hoverOutline: { id: 2 } }), true);
+  });
+
+  it('frees the copies it outlined from once nothing is hovered (#13378)', () => {
+    const h = makeHarness();
+    load(h, [...model(range(1, 4)), piece(5, 0, { uvs: new Float32Array([0, 0, 1, 0, 0, 1]),
+      texture: { width: 1, height: 1, rgba: new Uint8Array([255, 255, 255, 255]), repeatS: false, repeatT: false } })]);
+    const before = h.stats.buffers.length;
+    h.render({ hoverOutline: { id: 5 } });
+    const copies = h.stats.buffers.slice(before).filter((b) => (b.usage & (GPUBufferUsage.VERTEX | GPUBufferUsage.INDEX)) !== 0);
+    assert.deepEqual(copies.map((b) => b.destroyed), [0, 0], 'a textured entity is outlined from a vertex and an index copy');
+    h.render();
+    assert.deepEqual(copies.map((b) => b.destroyed), [1, 1]);
   });
 });

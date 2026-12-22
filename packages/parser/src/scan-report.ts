@@ -4,6 +4,7 @@
 
 import { MAX_EXPRESS_ID } from './express-id.js';
 import type { EntityScanPath } from './entity-scanner.js';
+import { readHeader } from './step-header-quotes.js';
 
 export type ScanCompleteness = 'complete' | 'incomplete' | 'unknown';
 export interface ScanDiagnostic {
@@ -85,6 +86,15 @@ export function reportScanDiagnostics(scanPath: EntityScanPath, oversizedIdCount
     onDiagnostic?.(message);
   }
 
+}
+
+/** Say that a TypeScript scan read a damaged header by its lenient rule (step-header-quotes.ts). */
+export function reportDamagedHeader(bytes: Uint8Array, onDiagnostic?: (message: string) => void): void {
+  if (readHeader(bytes) !== 'damaged') return;
+  const message = 'scan: the file header is damaged (an apostrophe that is not doubled, or a closing quote or ' +
+    'parenthesis missing); where it ends was estimated, so entities may be missing';
+  console.warn(`[IfcParser] ${message}`);
+  onDiagnostic?.(message);
 }
 
 /** Refusal counts are non-negative safe integers, including across host boundaries. */

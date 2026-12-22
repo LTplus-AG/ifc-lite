@@ -150,10 +150,10 @@ function resolveModelContextWcs(dataStore: IfcDataStore, lengthUnitScale: number
 /** Relative tolerance for comparing two length unit scale factors. */
 const UNIT_SCALE_TOLERANCE = 1e-6;
 
-/** True when two length unit scales are equal within {@link UNIT_SCALE_TOLERANCE}. */
-export function unitScalesEqual(a: number, b: number): boolean {
+/** True when two unit scales are equal within a relative tolerance, for length units {@link UNIT_SCALE_TOLERANCE}. */
+export function unitScalesEqual(a: number, b: number, tolerance = UNIT_SCALE_TOLERANCE): boolean {
   const max = Math.max(Math.abs(a), Math.abs(b));
-  return a === b || max === 0 || Math.abs(a - b) <= max * UNIT_SCALE_TOLERANCE;
+  return a === b || max === 0 || Math.abs(a - b) <= max * tolerance;
 }
 
 /**

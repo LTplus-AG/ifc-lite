@@ -235,11 +235,12 @@ pub(super) fn weld_mesh(mesh: &MeshDataJs, window: [i64; 3], step: f64, s: &mut 
             // The f64 `origin + position` is the frame coordinate, and it is rounded to its absolute
             // lattice node BEFORE the window is subtracted (in integers): a point shared by meshes with
             // different origins or windows lands on one node.
-            let node = round_half_up((o[axis] + p[axis] as f64) * inv) as i64 - window[axis];
+            // Checked: a saturated `as i64` minus a negative window overflows (see `cell_window`).
+            let node = (round_half_up((o[axis] + p[axis] as f64) * inv) as i64).checked_sub(window[axis]);
             // Defensive: `cell_window` admitted the bounds through this same expression.
-            if !(0..=Q_MAX).contains(&node) {
+            let Some(node) = node.filter(|n| (0..=Q_MAX).contains(n)) else {
                 return Err(Refusal::Extent);
-            }
+            };
             q[axis] = node as u16;
         }
         let key = q[0] as u64 | (q[1] as u64) << 16 | (q[2] as u64) << 32;

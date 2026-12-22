@@ -11,6 +11,8 @@ export function certify_geodetic_controls(input_json: string): string;
 
 export function clip_context_terrain(json: string): string;
 
+export function compute_context_earthworks(input_json: string): string;
+
 /**
  * Small standalone wasm boundary: one JSON description, packed views, and checked [offset,length] spans.
  */
@@ -31,6 +33,7 @@ export interface InitOutput {
     readonly analyze_context_shadows: (a: number, b: number, c: number) => void;
     readonly certify_geodetic_controls: (a: number, b: number, c: number) => void;
     readonly clip_context_terrain: (a: number, b: number, c: number) => void;
+    readonly compute_context_earthworks: (a: number, b: number, c: number) => void;
     readonly decode_context_metadata: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
     readonly evaluate_geoid_grid_points: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
     readonly extrude_context_massing: (a: number, b: number, c: number) => void;

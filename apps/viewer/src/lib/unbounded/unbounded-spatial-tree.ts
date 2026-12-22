@@ -36,7 +36,7 @@ const SPATIAL_TREE_FLAG_TRUNCATED = 1;
 export interface UnboundedSpatialNodeRecord {
   expressId: number;
   kind: number;
-  elevation: number; // NaN when absent
+  elevation: number; // In file length units, also in spatial_tree.bin. NaN when absent.
   name: string;
   parentId: number; // 0 when root
   containedCount: number;
@@ -223,8 +223,14 @@ export function deserializeSpatialTree(buf: ArrayBuffer): UnboundedSpatialTreeDa
   return (flags & SPATIAL_TREE_FLAG_TRUNCATED) !== 0 ? { nodes, truncated: true } : { nodes };
 }
 
+/**
+ * Every hierarchy consumer reads storey elevations in metres. This is the only
+ * place that applies `lengthScale` (metres per file unit): cold scans and saved
+ * trees both arrive here with the file's own values.
+ */
 export function buildSpatialHierarchyFacade(
   data: UnboundedSpatialTreeData,
+  lengthScale: number,
   fallbackProjectName = 'Model',
 ): UnboundedSpatialHierarchyFacade {
   const nodeMap = new Map<number, SpatialNode>();
@@ -240,11 +246,12 @@ export function buildSpatialHierarchyFacade(
   let project: SpatialNode | null = null;
   for (const rec of data.nodes) {
     const type = KIND_TO_IFC_TYPE[rec.kind] ?? IfcTypeEnum.IfcBuildingStorey;
+    const elevation = rec.elevation * lengthScale;
     const node: SpatialNode = {
       expressId: rec.expressId,
       type,
       name: rec.name || KIND_DEFAULT_NAME[rec.kind] || `Entity #${rec.expressId}`,
-      ...(Number.isFinite(rec.elevation) ? { elevation: rec.elevation } : {}),
+      ...(Number.isFinite(elevation) ? { elevation } : {}),
       children: [],
       elements: [],
     };
@@ -255,7 +262,7 @@ export function buildSpatialHierarchyFacade(
     else if (rec.kind === SPATIAL_BUILDING) byBuilding.set(rec.expressId, []);
     else if (rec.kind === SPATIAL_STOREY) {
       byStorey.set(rec.expressId, []);
-      if (Number.isFinite(rec.elevation)) storeyElevations.set(rec.expressId, rec.elevation);
+      if (Number.isFinite(elevation)) storeyElevations.set(rec.expressId, elevation);
     }
   }
 

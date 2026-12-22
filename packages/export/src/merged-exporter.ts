@@ -11,7 +11,7 @@
  */
 
 import type { IfcDataStore, IfcSourceBytes } from '@ifc-lite/parser';
-import { asSourceBytes } from '@ifc-lite/parser';
+import { asSourceBytes, parseSourceHeader } from '@ifc-lite/parser';
 import { buildMergedHeader, mergedEnums } from './merged-header.js';
 import { collectReferencedEntityIds, getVisibleEntityIds } from './reference-collector.js';
 import { collectStyleEntities } from './style-closure.js';
@@ -27,8 +27,9 @@ import { getCompleteEntityIndex, type CompleteEntityIndex } from './entity-itera
 import { bakeMutatedModels, needsBake } from './merged-bake.js';
 import { armMergedModel } from './schema-converter-material-referent.js';
 import { SharedProductShapes } from './merged-shared-shape.js';
+import { UnitWarnings } from './merged-unit-verdict.js';
 import { MergedGuids } from './merged-content-guids.js';
-import { yieldForPaint } from '@ifc-lite/data';
+import { fileSchemaIdentifier, validateStepTargetSchema, yieldForPaint } from '@ifc-lite/data';
 import { parseStepAttributeToken } from './merged-spatial-unify.js';
 import {
   buildMergeStats, collectNormalizeCaveats, finishMergedEntityLines, renderMergedEntity,
@@ -73,10 +74,26 @@ export class MergedExporter {
     this.models = models;
   }
 
+  private resolveTargetSchema(options: MergeExportOptions): { schema: IfcSchemaVersion; token: string; options: MergeExportOptions } {
+    const explicit = validateStepTargetSchema(options.schema);
+    if (explicit) {
+      return {
+        schema: explicit.family,
+        token: explicit.token,
+        options: options.schema === explicit.family ? options : { ...options, schema: explicit.family },
+      };
+    }
+    const first = this.models[0]?.dataStore;
+    const schema = (first?.schemaVersion as IfcSchemaVersion) || 'IFC4';
+    const firstHeader = first?.sourceHeader ?? (first?.source && first.source.byteLength > 0 ? parseSourceHeader(first.source) : undefined);
+    const token = firstHeader?.schemaIdentifiers?.[0] || fileSchemaIdentifier(schema);
+    return { schema, token, options: { ...options, schema } };
+  }
+
   export(options: MergeExportOptions): MergeExportResult {
-    const onProgress = options.onProgress;
-    const schema = (options.schema || 'IFC4') as IfcSchemaVersion;
-    const header = buildMergedHeader(options, schema, this.models.length);
+    const { schema, token, options: resolvedOptions } = this.resolveTargetSchema(options);
+    const onProgress = resolvedOptions.onProgress;
+    const header = buildMergedHeader(resolvedOptions, schema, this.models.length, token);
 
     if (this.models.some(needsBake)) {
       throw new Error(
@@ -86,15 +103,15 @@ export class MergedExporter {
     }
     const models = withUsableSource(this.models);
     const access = this.storeAccess();
-    const setup = buildMergeSetup(options, models, access);
-    const containerDrops = planMergedContainerDrops(options, models, setup, access);
+    const setup = buildMergeSetup(resolvedOptions, models, access);
+    const containerDrops = planMergedContainerDrops(resolvedOptions, models, setup, access);
 
     const allEntityLines: string[] = [];
     const upgradePruning = new MergedUpgradePruning(schema);
     const guidToFinalId = new MergedGuids();
     const sharedShapes = new SharedProductShapes(models);
     let isFirstModel = true;
-    let federatedModelCount = 0;
+    const unitWarnings = new UnitWarnings();
     let normalizedModelCount = 0;
     const normalizeWarnings = new Set<string>();
     const [slotFill, ifc4Slots, enums] = [new Ifc2x3SlotFill(), new Ifc4SlotCheck(), mergedEnums(schema)];
@@ -108,7 +125,7 @@ export class MergedExporter {
       const completeIndex = getCompleteEntityIndex(model.dataStore);
       const visibility = this.computeIncludedEntityIds(model, options, completeIndex, source);
       const mode = resolveModelMode(model, isFirstModel, setup, visibility?.included);
-      if (!isFirstModel && !mode.compatible) federatedModelCount++;
+      if (!isFirstModel) unitWarnings.note(mode);
       if (mode.normalized) {
         normalizedModelCount++;
         collectNormalizeCaveats(model, this.models, normalizeWarnings, mode.georef);
@@ -164,7 +181,7 @@ export class MergedExporter {
       content,
       stats: buildMergeStats(
         this.models.length, allEntityLines.length, content.byteLength,
-        federatedModelCount, normalizedModelCount, normalizeWarnings, containerDrops?.count ?? 0,
+        unitWarnings, normalizedModelCount, normalizeWarnings, containerDrops?.count ?? 0,
       ),
     };
   }
@@ -178,7 +195,7 @@ export class MergedExporter {
       content,
       stats: buildMergeStats(
         this.models.length, doc.allEntityLines.length, content.byteLength,
-        doc.federatedModelCount, doc.normalizedModelCount, doc.normalizeWarnings, doc.droppedContainerCount,
+        doc.unitWarnings, doc.normalizedModelCount, doc.normalizeWarnings, doc.droppedContainerCount,
       ),
     };
   }
@@ -192,7 +209,7 @@ export class MergedExporter {
       content,
       stats: buildMergeStats(
         this.models.length, doc.allEntityLines.length, content.size,
-        doc.federatedModelCount, doc.normalizedModelCount, doc.normalizeWarnings, doc.droppedContainerCount,
+        doc.unitWarnings, doc.normalizedModelCount, doc.normalizeWarnings, doc.droppedContainerCount,
       ),
     };
   }
@@ -200,20 +217,20 @@ export class MergedExporter {
   private async collectMergedDocument(options: MergeExportOptions): Promise<{
     header: string;
     allEntityLines: string[];
-    federatedModelCount: number;
+    unitWarnings: UnitWarnings;
     normalizedModelCount: number;
     normalizeWarnings: Set<string>;
     droppedContainerCount: number;
     totalEntities: number;
   }> {
-    const onProgress = options.onProgress;
-    const schema = (options.schema || 'IFC4') as IfcSchemaVersion;
-    const header = buildMergedHeader(options, schema, this.models.length);
+    const { schema, token, options: resolvedOptions } = this.resolveTargetSchema(options);
+    const onProgress = resolvedOptions.onProgress;
+    const header = buildMergedHeader(resolvedOptions, schema, this.models.length, token);
     const baked = await bakeMutatedModels(this.models, schema);
     const models = withUsableSource(baked.models);
     const access = this.storeAccess();
-    const setup = buildMergeSetup(options, models, access);
-    const containerDrops = planMergedContainerDrops(options, models, setup, access);
+    const setup = buildMergeSetup(resolvedOptions, models, access);
+    const containerDrops = planMergedContainerDrops(resolvedOptions, models, setup, access);
 
     const allEntityLines: string[] = [];
     const upgradePruning = new MergedUpgradePruning(schema);
@@ -225,7 +242,7 @@ export class MergedExporter {
 
     let isFirstModel = true;
     let entitiesProcessed = 0;
-    let federatedModelCount = 0;
+    const unitWarnings = new UnitWarnings();
     let normalizedModelCount = 0;
     const normalizeWarnings = new Set<string>(baked.warnings);
     const YIELD_INTERVAL = 2000;
@@ -250,7 +267,7 @@ export class MergedExporter {
       const completeIndex = getCompleteEntityIndex(model.dataStore);
       const visibility = this.computeIncludedEntityIds(model, options, completeIndex, source);
       const mode = resolveModelMode(model, isFirstModel, setup, visibility?.included);
-      if (!isFirstModel && !mode.compatible) federatedModelCount++;
+      if (!isFirstModel) unitWarnings.note(mode);
       if (mode.normalized) {
         normalizedModelCount++;
         collectNormalizeCaveats(model, this.models, normalizeWarnings, mode.georef);
@@ -318,7 +335,7 @@ export class MergedExporter {
     return {
       header,
       allEntityLines: placeObjectsForSchema(schema, allEntityLines),
-      federatedModelCount,
+      unitWarnings,
       normalizedModelCount,
       normalizeWarnings,
       droppedContainerCount: containerDrops?.count ?? 0,

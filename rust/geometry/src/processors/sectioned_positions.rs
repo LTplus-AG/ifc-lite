@@ -17,7 +17,7 @@ use ifc_lite_core::slot::{IfcAxis2PlacementLinear, IfcDistanceExpression, IfcPoi
 use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcType};
 use nalgebra::Vector3;
 
-use crate::{alignment_arc_length::ArcLengthMap, Error, Result};
+use crate::{alignment_arc_length::ArcLengthMap, curve_source::admit_f32_range, Error, Result};
 
 /// Structured IFC4x1 `IfcDistanceExpression`. We carry every attribute
 /// because the offsets matter even when they're zero — they're the
@@ -66,7 +66,7 @@ impl PositionAlongDirectrix {
         directrix: &DecodedEntity,
     ) -> Result<Self> {
         if entity.ifc_type != IfcType::IfcAxis2PlacementLinear {
-            return Self::parse_distance_expression(entity);
+            return Self::parse_distance_expression(entity, decoder);
         }
         let location_id = entity
             .ref_at(IfcAxis2PlacementLinear::LOCATION)
@@ -110,7 +110,7 @@ impl PositionAlongDirectrix {
             IfcAxis2PlacementLinear::REF_DIRECTION.index(),
             decoder,
         )?;
-        Ok(Self {
+        Self {
             distance_along,
             offset_lateral: -location
                 .real_at(IfcPointByDistanceExpression::OFFSET_LATERAL)
@@ -128,10 +128,31 @@ impl PositionAlongDirectrix {
             axis,
             ref_direction,
             linear: true,
-        })
+        }
+        .admit(location.id, decoder)
     }
 
-    fn parse_distance_expression(entity: &DecodedEntity) -> Result<Self> {
+    /// Refuse and count the position when a station or offset is beyond the
+    /// f32 range of a mesh (`1.E39`); `record` is the record that holds it.
+    fn admit(self, record: u32, decoder: &EntityDecoder) -> Result<Self> {
+        let Self {
+            distance_along,
+            offset_lateral,
+            offset_vertical,
+            offset_longitudinal,
+            ..
+        } = self;
+        admit_f32_range([
+            distance_along,
+            offset_lateral,
+            offset_vertical,
+            offset_longitudinal,
+        ])
+        .map_err(|_| decoder.refuse_record(record))?;
+        Ok(self)
+    }
+
+    fn parse_distance_expression(entity: &DecodedEntity, decoder: &EntityDecoder) -> Result<Self> {
         // `parse` sends every record that is not an `IfcAxis2PlacementLinear`
         // here without checking for `IfcDistanceExpression`. A record of
         // another type with this field shape is still read (tolerated), so
@@ -154,7 +175,7 @@ impl PositionAlongDirectrix {
         let along_horizontal = entity
             .logical_at(IfcDistanceExpression::ALONG_HORIZONTAL.index())
             .unwrap_or(true);
-        Ok(Self {
+        Self {
             distance_along,
             offset_lateral,
             offset_vertical,
@@ -163,7 +184,8 @@ impl PositionAlongDirectrix {
             axis: None,
             ref_direction: None,
             linear: false,
-        })
+        }
+        .admit(entity.id, decoder)
     }
 
     /// Convert `distance_along` to a horizontal-projection station so

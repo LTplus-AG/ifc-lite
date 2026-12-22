@@ -6,7 +6,7 @@
 
 use super::jobs::SplitDecoder;
 use super::types::{DocumentAssociation, EntityJob};
-use ifc_lite_core::{slot, EntityDecoder, SchemaVersion};
+use ifc_lite_core::{slot, EntityDecoder, IfcType, SchemaVersion};
 use rayon::prelude::*;
 use std::sync::Arc;
 
@@ -17,53 +17,53 @@ const DOCUMENT_INFO_LOCATION: usize = match slot::IfcDocumentInformation::LOCATI
     None => panic!("IfcDocumentInformation.Location exists in IFC4"),
 };
 
-/// Resolve an `IfcDocumentReference` / `IfcDocumentInformation` into
-/// `(identification, name, location, description)`.
-fn resolve_document(
-    decoder: &mut EntityDecoder,
-    id: u32,
-) -> (
-    Option<String>,
-    Option<String>,
-    Option<String>,
-    Option<String>,
-) {
+/// `(identification, name, location, description)` of one association target.
+type Resolved = (Option<String>, Option<String>, Option<String>, Option<String>);
+
+/// Resolve an `IfcDocumentReference` / `IfcDocumentInformation`, mirroring
+/// `documentRecord` (`packages/parser/src/document-resolver.ts`). Any other
+/// target type is a broken association and resolves to nothing, rather than
+/// reading an unrelated entity's slots as reference fields.
+fn resolve_document(decoder: &mut EntityDecoder, id: u32, ifc2x3: bool) -> Resolved {
     let Ok(entity) = decoder.decode_by_id(id) else {
         return (None, None, None, None);
     };
-    let ty = entity.ifc_type.as_str().to_ascii_uppercase();
+    let text = |index: usize| entity.get_string(index).map(str::to_string);
 
-    if ty == "IFCDOCUMENTINFORMATION" {
+    match entity.ifc_type {
         // Identification(0), Name(1), Description(2), Location(3).
-        return (
-            entity.get_string(slot::IfcDocumentInformation::IDENTIFICATION.index()).map(|s| s.to_string()),
-            entity.get_string(slot::IfcDocumentInformation::NAME.index()).map(|s| s.to_string()),
-            entity.get_string(DOCUMENT_INFO_LOCATION).map(|s| s.to_string()),
-            entity.get_string(slot::IfcDocumentInformation::DESCRIPTION.index()).map(|s| s.to_string()),
-        );
+        IfcType::IfcDocumentInformation => {
+            return (
+                text(slot::IfcDocumentInformation::IDENTIFICATION.index()),
+                text(slot::IfcDocumentInformation::NAME.index()),
+                text(DOCUMENT_INFO_LOCATION),
+                text(slot::IfcDocumentInformation::DESCRIPTION.index()),
+            );
+        }
+        IfcType::IfcDocumentReference => {}
+        _ => return (None, None, None, None),
     }
 
-    // IfcDocumentReference: Location(0), Identification(1), Name(2),
-    // Description(3), ReferencedDocument(4).
-    let mut location = entity.get_string(slot::IfcDocumentReference::LOCATION.index()).map(|s| s.to_string());
-    let mut identification = entity.get_string(slot::IfcDocumentReference::IDENTIFICATION.index()).map(|s| s.to_string());
-    let mut name = entity.get_string(slot::IfcDocumentReference::NAME.index()).map(|s| s.to_string());
-    let mut description = entity.get_string(slot::IfcDocumentReference::DESCRIPTION.index()).map(|s| s.to_string());
+    // IfcDocumentReference: Location(0), Identification(1), Name(2), then in
+    // IFC4+ only Description(3), ReferencedDocument(4). IFC2X3 declares the
+    // first three alone, so slots 3-4 are not read there.
+    let mut location = text(slot::IfcDocumentReference::LOCATION.index());
+    let mut identification = text(slot::IfcDocumentReference::IDENTIFICATION.index());
+    let mut name = text(slot::IfcDocumentReference::NAME.index());
+    if ifc2x3 {
+        return (identification, name, location, None);
+    }
+    let mut description = text(slot::IfcDocumentReference::DESCRIPTION.index());
 
     // Backfill missing fields from the referenced IfcDocumentInformation.
     if let Some(info_id) = entity.get_ref(slot::IfcDocumentReference::REFERENCED_DOCUMENT.index()) {
         if let Ok(info) = decoder.decode_by_id(info_id) {
-            if info
-                .ifc_type
-                .as_str()
-                .eq_ignore_ascii_case("IFCDOCUMENTINFORMATION")
-            {
-                identification = identification
-                    .or_else(|| info.get_string(slot::IfcDocumentInformation::IDENTIFICATION.index()).map(|s| s.to_string()));
-                name = name.or_else(|| info.get_string(slot::IfcDocumentInformation::NAME.index()).map(|s| s.to_string()));
-                description = description
-                    .or_else(|| info.get_string(slot::IfcDocumentInformation::DESCRIPTION.index()).map(|s| s.to_string()));
-                location = location.or_else(|| info.get_string(DOCUMENT_INFO_LOCATION).map(|s| s.to_string()));
+            if info.ifc_type == IfcType::IfcDocumentInformation {
+                let info_text = |index: usize| info.get_string(index).map(str::to_string);
+                identification = identification.or_else(|| info_text(slot::IfcDocumentInformation::IDENTIFICATION.index()));
+                name = name.or_else(|| info_text(slot::IfcDocumentInformation::NAME.index()));
+                description = description.or_else(|| info_text(slot::IfcDocumentInformation::DESCRIPTION.index()));
+                location = location.or_else(|| info_text(DOCUMENT_INFO_LOCATION));
             }
         }
     }
@@ -78,6 +78,8 @@ pub(super) fn extract_documents(
     entity_index: &Arc<ifc_lite_core::EntityIndex>,
 ) -> Vec<DocumentAssociation> {
     tracing::debug!(count = rel_jobs.len(), "Extracting documents");
+    let ifc2x3 = ifc_lite_core::parser::header::first_declared_schema(content, SchemaVersion::from_file_schema)
+        == Some(SchemaVersion::Ifc2x3);
 
     rel_jobs
         .par_iter()
@@ -94,7 +96,7 @@ pub(super) fn extract_documents(
                     return Vec::new();
                 };
                 let (identification, name, location, description) =
-                    resolve_document(decoder, doc_id);
+                    resolve_document(decoder, doc_id, ifc2x3);
 
                 related
                     .into_iter()

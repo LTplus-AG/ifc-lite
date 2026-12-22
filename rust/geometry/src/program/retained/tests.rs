@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
 //! #7955: actual source constructions and the common linear protocol.
+#![cfg(any(
+    not(target_arch = "wasm32"),
+    feature = "wasm_source_capture",
+    feature = "retained-runtime"
+))]
 use super::*;
 use ifc_lite_core::SourceBundle;
 const SOURCE: &str = "ISO-10303-21;HEADER;FILE_SCHEMA(('IFC4X1'));ENDSEC;DATA;

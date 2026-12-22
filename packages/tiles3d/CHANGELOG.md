@@ -1,5 +1,11 @@
 # @ifc-lite/tiles3d
 
+## 0.3.0
+
+### Minor Changes
+
+- [#14364](https://github.com/LTplus-AG/ifc-lite/pull/14364) [`31aa0c0`](https://github.com/LTplus-AG/ifc-lite/commit/31aa0c03fa890c2442b9e38c00899a01813b7dbc) Thanks [@louistrue](https://github.com/louistrue)! - Add 3D Tiles 1.1 implicit tiling (`QUADTREE`/`OCTREE` binary and JSON subtrees), isolated Rust/WASM structural metadata decoding and context runtime bridges (coverage, terrain clipping, corridor planning, massing, solar shadows, geoid/control certification), and bounded `TilesetCameraSession` traversal with persistent source identities.
+
 ## 0.2.1
 
 ### Patch Changes

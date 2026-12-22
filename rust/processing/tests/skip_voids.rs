@@ -1,15 +1,12 @@
 // SPDX-License-Identifier: MPL-2.0
 //! #8875 / discussion #8586: gross hosts retain authored cuts and filling meshes.
-use ifc_lite_processing::{process, ProcessingRequest, ProcessingResult};
+#[path = "common/host_volume.rs"]
+mod host_volume;
+use host_volume::volume;
+use ifc_lite_processing::{process, ProcessingRequest};
 use ifc_lite_testkit::mesh::signed_volume;
 
 const IFC: &str = include_str!("fixtures/issue_2019_wall_two_overlapping_openings.ifc");
-
-fn volume(result: &ProcessingResult, id: u32) -> f64 {
-    let meshes: Vec<_> = result.meshes.iter().filter(|m| m.express_id == id).collect();
-    assert!(!meshes.is_empty(), "missing #{id}");
-    meshes.iter().map(|m| signed_volume(&m.positions, &m.indices)).sum::<f64>().abs()
-}
 
 #[test]
 fn issue_8875_gross_hosts_preserve_fillings_and_restore_net() {

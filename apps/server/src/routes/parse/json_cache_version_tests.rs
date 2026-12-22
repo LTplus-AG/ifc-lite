@@ -4,10 +4,21 @@
 
 //! `POST /api/v1/parse` answers a warm cache from the stored response BEFORE
 //! any processing runs (`json.rs`), so a change to what the response's meshes
-//! carry must retire the entries written before it (#13749).
+//! carry must retire the entries written before it (#13749). The Parquet
+//! routes do the same with their geometry entries (#14048).
 
-use super::json_tests::{parse_full_json, test_state};
+use super::cache_keys::{
+    data_model_cache_key, json_response_cache_key, parquet_geometry_key, parquet_metadata_key,
+    parquet_optimized_cache_key, parquet_optimized_metadata_cache_key, request_cache_key,
+    symbolic_cache_key,
+};
+use super::json_tests::{multipart_body, parse_full_json, test_state};
+use crate::services::{DataModelEntities, ParquetLayout};
+use crate::{build_router, AppState};
+use axum::body::{to_bytes, Body};
+use axum::http::{header, Request, StatusCode};
 use serde_json::Value;
+use tower::ServiceExt;
 
 /// One extruded `IfcSpace` with a property set holding a 10..30 bounded range
 /// (upper bound first, as the schema orders it) and a reference to a material.
@@ -101,5 +112,151 @@ async fn issue_13749_a_response_cached_before_the_property_fix_is_not_replayed()
     assert_eq!(
         served["stats"]["from_cache"], false,
         "a v8 entry was replayed"
+    );
+}
+
+/// #14116, #14195, #14198 and the fixes released with them changed meshes, so a
+/// response cached before them must be processed again. The old key is written
+/// out: it must not follow the constant.
+#[tokio::test]
+async fn issue_14048_a_response_cached_before_the_geometry_fixes_is_not_replayed() {
+    let (_, live) = parse_full_json(&test_state("14048-json-live").await, SPACE_FIXTURE).await;
+    let key = live["cache_key"].as_str().expect("cache_key").to_owned();
+    let mut stale = live.clone();
+    stale["meshes"][0]["positions"][0] = Value::from(1234.5_f64);
+    let stale_bytes = serde_json::to_vec(&stale).unwrap();
+
+    // Control: the planted response is one the route replays under its current key.
+    let state = test_state("14048-json-control").await;
+    state
+        .cache
+        .set_bytes(&json_response_cache_key(&key), &stale_bytes)
+        .await
+        .unwrap();
+    let (_, replayed) = parse_full_json(&state, SPACE_FIXTURE).await;
+    assert_eq!(
+        replayed["stats"]["from_cache"], true,
+        "the control must be a replay"
+    );
+    assert_eq!(replayed["meshes"], stale["meshes"]);
+
+    let state = test_state("14048-json-stale").await;
+    state
+        .cache
+        .set_bytes(&format!("{key}-json-v9"), &stale_bytes)
+        .await
+        .unwrap();
+    let (_, served) = parse_full_json(&state, SPACE_FIXTURE).await;
+    assert_eq!(
+        served["stats"]["from_cache"], false,
+        "a v9 entry was replayed"
+    );
+    assert_eq!(served["meshes"], live["meshes"], "a v9 entry was replayed");
+}
+
+/// Bytes no serializer writes, so a response holding them came from the cache.
+const PLANTED_BODY: &[u8] = b"PLANTED-BODY-NOT-PARQUET";
+
+/// Upload `SPACE_FIXTURE` to `uri`; whether the body was the planted one, and
+/// what the metadata header says about the cache.
+async fn post_parquet(state: &AppState, uri: &str) -> (bool, Value) {
+    let (content_type, body) = multipart_body(SPACE_FIXTURE.as_bytes());
+    let request = Request::builder()
+        .method("POST")
+        .uri(uri)
+        .header(header::CONTENT_TYPE, content_type)
+        .body(Body::from(body))
+        .unwrap();
+    let response = build_router(state.clone()).oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK, "{uri}");
+    let metadata: Value =
+        serde_json::from_slice(response.headers()["X-IFC-Metadata"].as_bytes()).unwrap();
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    (
+        &body[..] == PLANTED_BODY,
+        metadata["stats"]["from_cache"].clone(),
+    )
+}
+
+/// The Parquet half of #14048. A replay needs four entries, so each case plants
+/// ONE under its previous key and the other three under their current keys: a
+/// miss can then only come from the entry under test. The control plants all
+/// four under current keys and must replay. The old keys are written out. The
+/// old symbols are v5, which lacks indexed-curve grid axes (#14117), the old data
+/// model is v10, whose spatial child lists can repeat an element (#14060).
+#[tokio::test]
+async fn issue_14048_parquet_entries_cached_before_the_geometry_fixes_are_not_replayed() {
+    let key = request_cache_key(
+        SPACE_FIXTURE.as_bytes(),
+        &Default::default(),
+        Default::default(),
+    );
+    let data_model = data_model_cache_key(&key, DataModelEntities::All);
+    let symbols = symbolic_cache_key(&key);
+    let (flat_header, optimized_header) = (
+        parquet_metadata_key(&key),
+        parquet_optimized_metadata_cache_key(&key),
+    );
+    let routes = [
+        (
+            "flat",
+            "/api/v1/parse/parquet",
+            [
+                parquet_geometry_key(&key, ParquetLayout::Flat),
+                flat_header.clone(),
+            ],
+            ["-parquet-v8", "-parquet-metadata-v6"],
+        ),
+        (
+            "shared",
+            "/api/v1/parse/parquet?parquet_layout=shared-shapes",
+            [
+                parquet_geometry_key(&key, ParquetLayout::SharedShapes),
+                flat_header,
+            ],
+            ["-parquet-v9", "-parquet-metadata-v6"],
+        ),
+        (
+            "optimized",
+            "/api/v1/parse/parquet/optimized",
+            [parquet_optimized_cache_key(&key), optimized_header],
+            ["-parquet-optimized-v3", "-parquet-optimized-metadata-v4"],
+        ),
+    ];
+
+    // Collected, not asserted one by one, so one run names every key that is wrong.
+    let mut wrong = Vec::new();
+    for (route, uri, [body, header], [old_body, old_header]) in &routes {
+        let (old_body, old_header) = (format!("{key}{old_body}"), format!("{key}{old_header}"));
+        let old_symbols = format!("{key}-symbolic-v5");
+        let old_model = format!("{key}-datamodel-v10");
+        for (case, body, header, symbols, model, replays) in [
+            ("control", body, header, &symbols, &data_model, true),
+            ("old body", &old_body, header, &symbols, &data_model, false),
+            ("old header", body, &old_header, &symbols, &data_model, false),
+            ("old symbols", body, header, &old_symbols, &data_model, false),
+            ("old data model", body, header, &symbols, &old_model, false),
+        ] {
+            let state = test_state(&format!("14048-{route}-{}", case.replace(' ', "-"))).await;
+            for (entry, value) in [
+                (body, PLANTED_BODY),
+                (header, br#"{"stats":{"from_cache":false}}"#.as_slice()),
+                (symbols, b"{}".as_slice()),
+                (model, b"DATA-MODEL".as_slice()),
+            ] {
+                state.cache.set_bytes(entry, value).await.unwrap();
+            }
+            let (planted, from_cache) = post_parquet(&state, uri).await;
+            if planted != replays || from_cache != replays {
+                wrong.push(format!(
+                    "{route}, {case}: planted body {planted}, from_cache {from_cache}"
+                ));
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "wrong cache answers:\n{}",
+        wrong.join("\n")
     );
 }

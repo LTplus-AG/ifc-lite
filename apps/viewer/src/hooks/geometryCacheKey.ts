@@ -23,7 +23,12 @@ import { OPFS_SNAPSHOT_FORMAT_VERSION } from '../services/opfs-cache/opfs-format
 // #7584: IFC4x3 sectioned solids place profile +X left of travel (asymmetric
 // profiles such as pavement courses were mirrored), read gradient-curve
 // stations as horizontal distance, and are wound outward.
-export const GEOMETRY_OUTPUT_REVISION = 6;
+// 7: #14116 (survey-scale wall winding, collapsed lofted loops), #14195 (advanced-face
+// bounds, B-spline trims), #14198 (concave annotation fills), the colours of materials
+// assigned only to a type in sharded loads (#14048) and the other geometry fixes released
+// with them changed meshes that revision-6 entries still hold. The tile store for very
+// large files checks this revision in its manifest.
+export const GEOMETRY_OUTPUT_REVISION = 7;
 
 /**
  * Bump when the compact encoder changes which meshes it encodes or how, without changing the cache format: a

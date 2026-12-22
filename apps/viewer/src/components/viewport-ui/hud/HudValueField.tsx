@@ -4,6 +4,7 @@
 
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type Ref } from 'react';
 import { cn } from '@/lib/utils';
+import { Input } from '@/components/ui/input';
 import { capturePointer, releasePointer } from '@/lib/pointer-capture';
 import { useMountFocus } from '@/hooks/useMountFocus';
 
@@ -274,7 +275,7 @@ export function HudValueField({
 
   if (editing) {
     return (
-      <input
+      <Input
         ref={focusInputRef}
         disabled={disabled}
         type="text"
@@ -285,7 +286,7 @@ export function HudValueField({
         onBlur={commitDraft}
         aria-label={aria['aria-label']}
         className={cn(
-          'w-16 rounded-sm border border-border bg-background px-1 py-0.5 text-xs tabular-nums outline-none focus:ring-1 focus:ring-ring',
+          'inline-block h-auto w-16 rounded-sm border-border bg-background px-1 py-0.5 text-xs tabular-nums',
           className,
         )}
       />

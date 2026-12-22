@@ -53,7 +53,7 @@ export function useAppearanceAssignments(base: AppearancePanelViewProps, enabled
   const [review, setReview] = useState<Review[] | null>(null);
   const [bindings, setBindings] = useState(new Map<string, { modelId: string; sourceId: string }>());
   const [version, setVersion] = useState(0);
-  const busy = applyRun.busy;
+  const { busy, reset: resetApplyRun } = applyRun;
   const releasePreviewResources = useCallback(() => {
     const current = draft.current; draft.current = null;
     if (current) try { current.preview.session?.cancel(); } finally { appearanceAssets.releaseOwner(current.owner); }
@@ -100,6 +100,7 @@ export function useAppearanceAssignments(base: AppearancePanelViewProps, enabled
       }
       signal.throwIfAborted(); setVersion(v => v + 1); setStatus('idle'); setNotice(translatedMessage('appearance.assignments.status.reviewedRestored'));
     });
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- opening the workspace resumes remembered reviews once; `rows` changes on every edit, and `run` would then abort the preview in flight
   }, [enabled]);
   const [seenEnabled, setSeenEnabled] = useState<boolean | null>(null);
   if (seenEnabled !== enabled) {
@@ -108,7 +109,7 @@ export function useAppearanceAssignments(base: AppearancePanelViewProps, enabled
       setOriginal(false); setStatus('idle'); setNotice(translatedMessage('appearance.assignments.status.cancelled'));
     }
   }
-  useEffect(() => { if (!enabled) { applyRun.reset(); releasePreviewResources(); } }, [enabled, applyRun.reset, releasePreviewResources]);
+  useEffect(() => { if (!enabled) { resetApplyRun(); releasePreviewResources(); } }, [enabled, resetApplyRun, releasePreviewResources]);
   const assignmentWatch = [models, revision, sources, room, applyRun.busy] as const;
   const [seenAssignmentWatch, setSeenAssignmentWatch] = useState<typeof assignmentWatch | null>(null);
   const assignmentWatchChanged = seenAssignmentWatch === null
@@ -150,9 +151,9 @@ export function useAppearanceAssignments(base: AppearancePanelViewProps, enabled
     const kind = pendingRelease.current;
     if (!kind) return;
     pendingRelease.current = null;
-    if (kind === 'room') applyRun.reset();
+    if (kind === 'room') resetApplyRun();
     releasePreviewResources();
-  }, [models, revision, sources, room, applyRun.busy, applyRun.reset, releasePreviewResources]);
+  }, [models, revision, sources, room, busy, resetApplyRun, releasePreviewResources]);
 
   function save(next: AppearanceAssignment[]) {
     if (next.length) resolveAppearanceAssignments(next);

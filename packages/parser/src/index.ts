@@ -84,7 +84,7 @@ export { ColumnarParser, type IfcDataStore, type EntityByIdIndex, extractPropert
 export { OccurrenceQuantityReadError } from './occurrence-quantity-read-error.js';
 export { extractMaterialVolumes, type MaterialVolumeShare, type MaterialVolumeAssociation, type ElementMaterialVolumes } from './material-volumes.js';
 export type { MaterialPropertiesView } from './on-demand-extractors.js';
-export type { IfcStoreBase, IfcSourceHeader, SpatialHierarchy, EntityTable } from '@ifc-lite/data';
+export type { EntityTable, IfcSourceHeader, IfcStoreBase, SpatialHierarchy } from '@ifc-lite/data';
 export { parseSourceHeader } from './source-header.js';
 export { detectSchemaVersion, schemaFromIdentifier } from './schema-family.js';
 export type { ExtractedProperty } from './property-value-parser.js';
@@ -126,6 +126,7 @@ export { extractMaterials, getMaterialForElement, getMaterialNameForElement, typ
 export { materialAssignmentsAvailable } from './material-overlay.js';
 export { extractGeoreferenceCandidates, type GeoreferenceCandidates } from './georef-candidates.js';
 export { isUnrepresentableNumericValue } from './attribute-helpers.js';
+export { relatingValue } from './relation-members.js';
 export { GEOREF_PSET_NAMES, georefPsetKey, georefPsetsInUse, isCountedValue, readEPSetMapConversion, type GeorefPsetKey } from './georef-epset.js';
 export { inferMapUnitScaleFromLabel } from './map-unit-label.js'; // the readers' MapUnit label table, for the exporter that writes one
 export { extractGeoreferenceCandidatesOnDemand } from './on-demand-georeferencing.js';

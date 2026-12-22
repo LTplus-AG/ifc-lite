@@ -230,7 +230,7 @@ canvas.addEventListener('click', (e) => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ action: 'picked', expressId: pickedId, ifcType: info.ifcType }),
-    }).catch(() => {});
+    }).catch(() => { /* swallow-ok: only tells the CLI about the pick; the pick itself is already shown */ });
   } else {
     document.getElementById('pick-info').style.display = 'none';
   }

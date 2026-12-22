@@ -41,11 +41,12 @@ pub struct MeshDataJs {
     positions: Vec<f32>,
     normals: Vec<f32>,
     indices: Vec<u32>,
-    /// Apparent rendering colour: IfcSurfaceStyleRendering.DiffuseColour
-    /// when authored, otherwise the SurfaceColour.
+    /// Apparent rendering colour: IfcSurfaceStyleRendering.SurfaceColour,
+    /// modulated by DiffuseColour only when that is a normalised ratio factor
+    /// (see `rendering_colours` in ifc-lite-processing, #859/#871).
     color: [f32; 4], // RGBA
-    /// SurfaceColour, populated only when the file authored a distinct
-    /// DiffuseColour (so the two would differ). Consumed by the GLB
+    /// The distinct DiffuseColour (an `IfcColourRgb`), populated only when the
+    /// file authored one (so the two would differ). Consumed by the GLB
     /// exporter's "Shading" colour-source option; renderers ignore it.
     shading_color: Option<[f32; 4]>,
     /// IFC-authored metallic/roughness (#5582, see the getters below).
@@ -190,7 +191,7 @@ impl MeshDataJs {
         }
     }
 
-    /// Attach an optional SurfaceColour for the GLB exporter's "Shading"
+    /// Attach an optional distinct DiffuseColour for the GLB exporter's "Shading"
     /// colour source. Callers that have a `geometry_shading_styles` entry
     /// for the mesh's source geometry id should invoke this after `new`.
     pub fn set_shading_color(&mut self, shading: Option<[f32; 4]>) {

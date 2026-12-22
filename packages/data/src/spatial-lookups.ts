@@ -5,7 +5,7 @@ import type { SpatialNode } from './types.js';
 
 /** Live lookup closures shared by parsed, worker-hydrated and server hierarchies. */
 export function spatialLookups(project: SpatialNode, bySpace: ReadonlyMap<number, number[]>,
-  elementToContainer?: ReadonlyMap<number, number>) {
+  elementToContainer?: Pick<ReadonlyMap<number, number>, 'get'>) {
   return {
     getContainingSpace(elementId: number): number | null {
       if (elementToContainer) {

@@ -4,7 +4,7 @@
 
 /** Shared recipe presentation and native step execution for the Assistant and Ideas panels. */
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { useDialogs } from '@/components/ui/confirm-dialog';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { useViewerStore } from '@/store';
@@ -44,16 +44,18 @@ export function useStepLabel(): (step: RecipeStep) => string {
   };
 }
 
+const hasBcfServer = () => loadBcfServerConfig() !== null;
+
 /** Live host availability: store changes and BCF connection changes both re-read it. */
 export function useHostSnapshot(): HostSnapshot {
   const state = useViewerStore(s => s);
-  const [bcfServer, setBcfServer] = useState(() => loadBcfServerConfig() !== null);
+  const bcfServer = useSyncExternalStore(subscribeBcfServer, hasBcfServer);
   const [revision, setRevision] = useState(0);
   useEffect(() => {
     const stops = ADAPTERS.flatMap(adapter => adapter.subscribe ? [adapter.subscribe(() => setRevision(value => value + 1))] : []);
     return () => stops.forEach(stop => stop());
   }, []);
-  useEffect(() => subscribeBcfServer(() => setBcfServer(loadBcfServerConfig() !== null)), []);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- the adapters keep their evidence outside the viewer store; revision counts their changes
   return useMemo(() => readHostSnapshot(state, bcfServer), [state, bcfServer, revision]);
 }
 

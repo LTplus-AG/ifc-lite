@@ -34,8 +34,9 @@ pub(super) fn drain_and_log_csg_diagnostics(
     // every element so failures can't bleed between elements). Merged with
     // whatever still sits on the router (non-canonical paths).
     collected_failures: rustc_hash::FxHashMap<u32, Vec<ifc_lite_geometry::BoolFailure>>,
+    failed_items: &ifc_lite_geometry::ItemFailureCounts,
 ) -> ifc_lite_geometry::GeometryDiagnostics {
-    let diagnostics = drain_diagnostics(router, collected_failures);
+    let diagnostics = drain_diagnostics(router, collected_failures, failed_items);
     for (level, line) in console_summary(&diagnostics) {
         match level {
             Level::Info => info(&line),
@@ -50,6 +51,7 @@ pub(super) fn drain_and_log_csg_diagnostics(
 fn drain_diagnostics(
     router: &ifc_lite_geometry::GeometryRouter,
     collected_failures: rustc_hash::FxHashMap<u32, Vec<ifc_lite_geometry::BoolFailure>>,
+    failed_items: &ifc_lite_geometry::ItemFailureCounts,
 ) -> ifc_lite_geometry::GeometryDiagnostics {
     let (drain, no_ops) = ifc_lite_processing::execution::RouterDrain::take_with_rectangular_no_ops(router);
     let mut csg_failures = router.take_csg_failures();
@@ -66,5 +68,6 @@ fn drain_diagnostics(
         &router.take_unsupported_items(),
         router.take_budget_refusal_report(),
     )
+    .with_item_failures(failed_items, &csg_failures)
     .with_measured_silent_no_ops(no_ops)
 }

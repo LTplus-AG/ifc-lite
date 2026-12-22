@@ -135,3 +135,26 @@ fn the_join_checks_its_stop_per_styled_item_and_gives_up_when_raised() {
     assert_eq!(joined.finishes, ModelFinishes::from_content(content).finishes);
     assert!(ModelFinishes::from_spans_until(&spans.styled_items, decoder(), ask(true)).is_none());
 }
+
+// #14203: unlike the model index, a caller-supplied map may still contain a
+// colour-only style. Both ways of selecting the style must ignore that entry,
+// but a measured zero in either channel is still an authored finish.
+#[test]
+fn borrowed_finish_joins_preserve_zero_and_reject_absence_14203() {
+    let mut decoder = EntityDecoder::with_index(MAPPED.as_bytes(), EntityIndex::default());
+    let color = [0.5, 0.4, 0.3, 1.0];
+    for (metallic, roughness, present) in [
+        (None, None, false),
+        (Some(0.), None, true),
+        (None, Some(0.), true),
+        (Some(1.), Some(0.25), true),
+    ] {
+        let finish = SpecularMaterial { metallic, roughness };
+        let mut finishes = FxHashMap::default();
+        finishes.insert(30, finish);
+        let mut join = MeshFinishJoin::new(&finishes, |id| (id == 30).then_some(color));
+        let expected = present.then_some(finish);
+        assert_eq!(join.finish_for_source(StyleSource::Style(30)), expected);
+        assert_eq!(join.finish(10, Some(30), color, &mut decoder), expected);
+    }
+}

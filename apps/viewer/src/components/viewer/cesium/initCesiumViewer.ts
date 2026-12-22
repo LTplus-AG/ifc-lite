@@ -18,6 +18,7 @@ import {
 import { tilesetLoadErrorMessage } from '@/lib/geo/custom-3dtiles';
 import type { CesiumDataSource } from '@/store/slices/cesiumSlice';
 import type { CesiumViewerLifetime } from './cesium-viewer-lifetime';
+import { createOsmBaseMap, onScreenCredit } from './base-map-credit';
 
 export interface SetupCesiumDataSourceParams {
   Cesium: typeof import('cesium');
@@ -33,6 +34,12 @@ export interface SetupCesiumDataSourceParams {
   onBasemapErrorListener: (remove: () => void) => void;
 }
 
+/** Where the attribution line and its popup go when something covers Cesium's own container. */
+export interface CreditHosts {
+  line: HTMLElement;
+  popup: HTMLElement;
+}
+
 /**
  * Configure the Cesium ion token (when set) and construct the Viewer instance
  * configured for transparent WebGPU compositing.
@@ -41,6 +48,7 @@ export function createCesiumViewer(
   Cesium: typeof import('cesium'),
   container: HTMLElement,
   ionToken: string,
+  credits?: CreditHosts,
 ): InstanceType<typeof import('cesium').Viewer> {
   // Configure Cesium ion token if provided
   if (ionToken) Cesium.Ion.defaultAccessToken = ionToken;
@@ -57,8 +65,8 @@ export function createCesiumViewer(
     timeline: false,
     navigationHelpButton: false,
     navigationInstructionsInitiallyVisible: false,
-    // Cesium ion ToS requires visible attribution — use a small container
-    // at bottom of the overlay rather than hiding credits entirely.
+    // Cesium ion and the map providers require visible attribution whose links work.
+    ...(credits && { creditContainer: credits.line, creditViewport: credits.popup }),
     msaaSamples: 1,
     requestRenderMode: true,
     maximumRenderTimeChange: Infinity,
@@ -68,7 +76,7 @@ export function createCesiumViewer(
 
 /**
  * Disable Cesium's built-in camera controls, enable terrain depth testing,
- * move attribution to top-left, and apply transparent compositing defaults.
+ * and apply transparent compositing defaults.
  */
 export function configureCesiumScene(
   Cesium: typeof import('cesium'),
@@ -89,16 +97,6 @@ export function configureCesiumScene(
   // Enable depth testing so the model (and other objects) get clipped
   // by terrain — prevents seeing underground portions.
   scene.globe.depthTestAgainstTerrain = true;
-
-  // Move credit/logo from bottom-left to top-left to avoid overlap
-  // with other UI elements.
-  const bottomContainer = viewer.bottomContainer as HTMLElement;
-  if (bottomContainer) {
-    bottomContainer.style.top = '0';
-    bottomContainer.style.bottom = 'auto';
-    bottomContainer.style.left = '0';
-    bottomContainer.style.right = 'auto';
-  }
 
   // Disable skybox/atmosphere/fog for transparent compositing.
   // (The Environment panel's Sky toggle re-enables atmosphere/sun/fog
@@ -140,18 +138,7 @@ export async function setupCesiumDataSource({
     scene.globe.show = true;
     scene.globe.shadows = Cesium.ShadowMode.RECEIVE_ONLY;
     try {
-      // maximumLevel 19 = OSM's deepest tile zoom; conforms to the
-      // OpenStreetMap tile usage policy and avoids 404s past z19.
-      // Pass an explicit `credit`: Cesium's default OSM credit is the
-      // outdated "MapQuest … CC-BY-SA" string, but the OSMF tile policy
-      // requires a visible "© OpenStreetMap contributors" attribution
-      // linking to the copyright page. Cesium renders credit HTML, so the
-      // anchor is clickable in the on-canvas attribution.
-      const osm = new Cesium.OpenStreetMapImageryProvider({
-        maximumLevel: 19,
-        credit:
-          '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors',
-      });
+      const osm = createOsmBaseMap(Cesium);
       if (!isCancelled()) viewer.imageryLayers.addImageryProvider(osm);
     } catch (e) { console.warn('[CesiumOverlay] OSM base map unavailable:', e); }
   } else if (dataSource === 'custom') {
@@ -165,9 +152,11 @@ export async function setupCesiumDataSource({
       onBasemapWarning(t('cesiumGeo.overlay.noCustomBasemapWarning'));
     } else {
       try {
-        const provider = new Cesium.UrlTemplateImageryProvider(
-          toUrlTemplateProviderOptions(customBasemap),
-        );
+        const options = toUrlTemplateProviderOptions(customBasemap);
+        const provider = new Cesium.UrlTemplateImageryProvider({
+          ...options,
+          credit: onScreenCredit(Cesium, options.credit),
+        });
         // The failure this catches is the one that otherwise looks like
         // nothing: a server without `Access-Control-Allow-Origin` never
         // produces a response, so Cesium reports a RequestErrorEvent with

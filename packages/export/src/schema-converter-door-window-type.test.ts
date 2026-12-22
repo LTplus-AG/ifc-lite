@@ -16,10 +16,11 @@
  * (added+deleted, not modified).
  *
  * The fix (`IFC4_TO_IFC2X3`'s two new entries, `BY_NAME_ATTR_REMAP_TYPES` in
- * `schema-converter-attr-remap.ts`) is scoped to exactly these two types:
- * `schema-converter.test.ts`'s IFCBRIDGE→IFCBUILDING case pins that any
- * OTHER rename whose lists aren't a strict positional prefix must still
- * pass its attributes through untouched.
+ * `schema-converter-attr-remap.ts`) is scoped to the reviewed allowlist (plus
+ * facility/facility-part targets reconciled by name); unrelated renames whose
+ * lists aren't a strict positional prefix (e.g. `IFCCHIMNEY` →
+ * `IFCBUILDINGELEMENTPROXY`, matching Rust `schema_convert_tests.rs`) still
+ * pass through positionally for enum reconciliation rather than by-name remap.
  */
 import { describe, it, expect } from 'vitest';
 import { convertStepLine } from './schema-converter.js';
@@ -100,10 +101,10 @@ describe('convertStepLine maps IfcDoorType/IfcWindowType to their IFC2X3 IfcDoor
     );
   });
 
-  it('a different IFC4→IFC2X3 rename with mismatched attribute names (IFCBRIDGE→IFCBUILDING) is left untouched (control: the by-name remap is NOT applied outside the allowlist)', () => {
-    const line = "#10=IFCBRIDGE('guid',$,'Bridge 1',$,$,$,$,$);";
-    const result = convertStepLine(line, 'IFC4X3', 'IFC4');
-    expect(result).toBe("#10=IFCBUILDING('guid',$,'Bridge 1',$,$,$,$,$);");
+  it('an unrelated IFC4→IFC2X3 rename outside the allowlist (IFCCHIMNEY→IFCBUILDINGELEMENTPROXY) stays positional (control: by-name remap is NOT applied outside the allowlist)', () => {
+    const line = "#5=IFCCHIMNEY('g',$,'C1',$,$,#6,#7,'tag',.USERDEFINED.);";
+    const result = convertStepLine(line, 'IFC4', 'IFC2X3');
+    expect(result).toBe("#5=IFCBUILDINGELEMENTPROXY('g',$,'C1',$,$,#6,#7,'tag',.USERDEFINED.);");
   });
 });
 

@@ -1,5 +1,18 @@
 # @ifc-lite/drawing-2d
 
+## 6.2.0
+
+### Minor Changes
+
+- [#14197](https://github.com/LTplus-AG/ifc-lite/pull/14197) [`d122ee2`](https://github.com/LTplus-AG/ifc-lite/commit/d122ee2e960a87d9b0f2d5dd0e0af1444e64be3a) Thanks [@louistrue](https://github.com/louistrue)! - Add 2D site sections for terrain, neighbouring building cuts and silhouettes, and cadastral parcel crossings, with SVG export.
+
+### Patch Changes
+
+- [#14421](https://github.com/LTplus-AG/ifc-lite/pull/14421) [`1df8c9d`](https://github.com/LTplus-AG/ifc-lite/commit/1df8c9d6c78aeaf483d122c4586518af4b7a965a) Thanks [@louistrue](https://github.com/louistrue)! - Site sections draw a neighbouring building's silhouette as its real outline in the depth band instead of its bounding rectangle, so gables, hipped and stepped roofs keep their shape. Triangulation diagonals and edges hidden inside the building are left out, and a building reaching past the band, or with parts in front of the plane, shows only what lies inside the band.
+- Updated dependencies [[`5bafd86`](https://github.com/LTplus-AG/ifc-lite/commit/5bafd861c669af1582ccc421a694cadb7678756c), [`4b0e220`](https://github.com/LTplus-AG/ifc-lite/commit/4b0e2204bb47299d49e4cdff5e4c158ed28bba7f), [`4ddc911`](https://github.com/LTplus-AG/ifc-lite/commit/4ddc9118ffdebbce924002dd89466b3c20e1836a), [`b1a6c05`](https://github.com/LTplus-AG/ifc-lite/commit/b1a6c05c1c7a48311bf8fd9a3c75d9a283e9c669), [`38a75ea`](https://github.com/LTplus-AG/ifc-lite/commit/38a75ea47106df8a532815b4e49ed6bd15831f6d), [`f09906a`](https://github.com/LTplus-AG/ifc-lite/commit/f09906a093a610b154fdef157c17bb5ad8a42b59), [`52c36b6`](https://github.com/LTplus-AG/ifc-lite/commit/52c36b6ed3864244d463837f57652c86958041d2), [`93ef908`](https://github.com/LTplus-AG/ifc-lite/commit/93ef908ca5484e8f7788f1c33b6e84a0d4475498), [`18bded3`](https://github.com/LTplus-AG/ifc-lite/commit/18bded39c271d6d39ed986be95ba06a098b9c4ab), [`344cbe0`](https://github.com/LTplus-AG/ifc-lite/commit/344cbe0b1d8367af4de8cab7562d20d3ed952933), [`b4ba0fe`](https://github.com/LTplus-AG/ifc-lite/commit/b4ba0fe113ed629f55646795e7c7360ad3de5356), [`82000b1`](https://github.com/LTplus-AG/ifc-lite/commit/82000b159d84657af4af53111fc3c773b01803bf), [`2ef7bf9`](https://github.com/LTplus-AG/ifc-lite/commit/2ef7bf911fe350d6500d1c633910534d35bd4a1d), [`7061662`](https://github.com/LTplus-AG/ifc-lite/commit/70616625f8e6fe2a3a824f8b0ba1e9eb7d469c3c), [`9bc3a06`](https://github.com/LTplus-AG/ifc-lite/commit/9bc3a06314ab20360515881d8a86748af77ad70c), [`4091ebb`](https://github.com/LTplus-AG/ifc-lite/commit/4091ebb49cbb6709fb9a4d082747cff54d974c82), [`f48af71`](https://github.com/LTplus-AG/ifc-lite/commit/f48af71d9eb80019c59c0724640e219dbef67af4)]:
+  - @ifc-lite/geometry@11.3.0
+  - @ifc-lite/data@7.4.0
+
 ## 6.1.1
 
 ### Patch Changes

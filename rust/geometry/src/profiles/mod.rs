@@ -20,7 +20,7 @@ pub(crate) mod indexed_3d;
 mod outline;
 mod placement;
 mod regions;
-pub(crate) use regions::{check_sweep_vertices, region_points, sweeps_new_rings};
+pub(crate) use regions::{check_sweep_vertices, is_walk_refusal, region_points, sweeps_new_rings};
 mod shapes;
 mod simplify;
 mod steel_shapes;

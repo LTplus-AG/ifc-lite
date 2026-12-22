@@ -203,7 +203,7 @@ function CandidateReview({
           // snapshotData is a Uint8Array (not JSON); the data-URL `snapshot`
           // field carries the image across the wire instead.
           const { snapshotData: _drop, ...serializable } = vp as BCFViewpoint & { snapshotData?: Uint8Array };
-          viewpoint = serializable as unknown as Record<string, unknown>;
+          viewpoint = serializable;
         }
         // The section unmounted, or a newer action withdrew this staged comment, while the viewpoint was captured.
         if (!isCurrent() || withdrawals.current !== staging) return;

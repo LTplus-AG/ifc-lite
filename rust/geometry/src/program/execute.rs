@@ -20,7 +20,7 @@ pub(super) fn construct(plan: OwnedConstructor) -> Result<Mesh> {
         Constructor::AdvancedBrep(plan) => plan.evaluate(),
         Constructor::BSplineSurface(plan) => plan.evaluate(),
         Constructor::SurfaceModel(plan) => plan.evaluate(),
-        Constructor::Alignment(plan) => Ok(plan.evaluate()),
+        Constructor::Alignment(plan) => plan.evaluate(),
         Constructor::Edge(plan) => Ok(plan.evaluate()),
         Constructor::FaceSurface(plan) => plan.evaluate(),
         Constructor::LinearExtrusionSurface(plan) => Ok(plan.evaluate()),

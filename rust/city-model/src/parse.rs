@@ -2,6 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
+use crate::bag::{self, SourcePrecision};
 use crate::limits::{check, preflight, Budget};
 use crate::tessellate::append_surface;
 use crate::{CityError, CityFeature, CityMesh, CityMeshPart, CityModel, ParseOptions};
@@ -76,7 +77,20 @@ fn chosen_lod(geometries: &[Value], options: &ParseOptions) -> Option<String> {
 /// Input admission is all-or-error for resource budgets. Unsupported geometry
 /// and refused surfaces produce explicit diagnostics and `complete = false`.
 /// No CRS or vertical datum is inferred: metadata is retained verbatim.
+///
+/// Every problem is listed, unlike in CityGML: callers look up in the list which
+/// objects have a refused surface.
 pub fn parse_cityjson(bytes: &[u8], options: &ParseOptions) -> Result<CityModel, CityError> {
+    parse(bytes, options, false)
+}
+
+/// Admit a trusted 3DBAG CityJSON page in RD New + NAP (EPSG:7415).
+/// The caller must establish provider provenance before selecting this path.
+pub fn parse_3dbag_cityjson(bytes: &[u8], options: &ParseOptions) -> Result<CityModel, CityError> {
+    parse(bytes, options, true)
+}
+
+fn parse(bytes: &[u8], options: &ParseOptions, is_3dbag: bool) -> Result<CityModel, CityError> {
     preflight(bytes, &options.limits)?;
     let root: Value = serde_json::from_slice(bytes).map_err(|e| invalid(&e.to_string()))?;
     if root["type"] != "CityJSON" {
@@ -101,8 +115,16 @@ pub fn parse_cityjson(bytes: &[u8], options: &ParseOptions) -> Result<CityModel,
     } else {
         ([1.0; 3], [0.0; 3])
     };
+    let precision = if is_3dbag {
+        Some(SourcePrecision::from_page(&root, scale)?)
+    } else {
+        None
+    };
     let mut vertices = Vec::with_capacity(raw.len());
     for vertex in raw {
+        if is_3dbag {
+            bag::check_grid_vertex(vertex)?;
+        }
         let p = triple(vertex)?;
         let transformed = std::array::from_fn(|k| p[k] * scale[k] + translate[k]);
         if transformed.iter().any(|v| !v.is_finite()) {
@@ -182,36 +204,52 @@ pub fn parse_cityjson(bytes: &[u8], options: &ParseOptions) -> Result<CityModel,
         let mut origin = None;
         if let Some(geometries) = geometries {
             let selected = chosen_lod(geometries, options);
-            let mut found = false;
+            let (mut found, mut without) = (false, 0);
             for (index, geometry) in geometries.iter().enumerate() {
-                if lod(&geometry["lod"]) != selected {
+                let own = lod(&geometry["lod"]);
+                // A GeometryInstance has no LoD to compare. It is refused below.
+                if own != selected && geometry["type"] != "GeometryInstance" {
+                    without += usize::from(own.is_none());
                     continue;
                 }
-                found = true;
+                found |= own == selected;
                 process_geometry(
                     geometry,
                     index,
                     id,
                     &vertices,
+                    precision,
                     &mut origin,
                     &mut feature.mesh,
                     &mut budget,
                     &mut out,
                 )?;
             }
-            if !found && !geometries.is_empty() {
-                budget.diagnose(
-                    &mut out,
-                    Some(id),
-                    "missing_lod",
-                    format!("Requested LoD {:?} is unavailable", selected),
-                )?;
+            if let Some(message) = missing_lod(&selected, found || geometries.is_empty(), without) {
+                budget.diagnose(&mut out, Some(id), "missing_lod", message)?;
             }
         }
         feature.origin = origin.unwrap_or([0.0; 3]);
         out.features.push(feature);
     }
+    if is_3dbag {
+        bag::suppress_parent_footprints(objects, &mut budget, &mut out)?;
+    }
     Ok(out)
+}
+
+/// What an object lacks at the selected LoD, in one message. `without` counts its
+/// geometries left out because they have no LoD, which `preferred_lod` cannot ask for.
+fn missing_lod(selected: &Option<String>, found: bool, without: usize) -> Option<String> {
+    let left_out = format!("Geometries without a LoD left out: {without}");
+    match (found, without) {
+        (true, 0) => None,
+        (true, _) => Some(left_out),
+        (false, 0) => Some(format!("Requested LoD {selected:?} is unavailable")),
+        (false, _) => Some(format!(
+            "Requested LoD {selected:?} is unavailable. {left_out}"
+        )),
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -220,6 +258,7 @@ fn process_geometry(
     geometry_index: usize,
     id: &str,
     vertices: &[[f64; 3]],
+    precision: Option<SourcePrecision>,
     origin: &mut Option<[f64; 3]>,
     mesh: &mut CityMesh,
     budget: &mut Budget<'_>,
@@ -259,8 +298,12 @@ fn process_geometry(
         budget.surface()?;
         let semantic = semantic(geometry, &path)?;
         let first_index = mesh.indices.len();
-        match append_surface(node, vertices, origin, mesh, budget) {
-            Ok(index_count) => {
+        match append_surface(node, vertices, origin, mesh, budget, precision) {
+            Ok(surface) => {
+                if let Some(band) = surface.accepted_band {
+                    let message = format!("Geometry {geometry_index} surface {ordinal}: {band}");
+                    budget.note(out, Some(id), "surface_quantization_accepted", message)?;
+                }
                 if let Some(value) = semantic {
                     budget.metadata(value)?;
                 }
@@ -270,7 +313,7 @@ fn process_geometry(
                 mesh.parts.push(CityMeshPart {
                     name: name.into(),
                     first_index,
-                    index_count,
+                    index_count: surface.index_count,
                     geometry_index,
                     surface_index: ordinal,
                     boundary_path: path,

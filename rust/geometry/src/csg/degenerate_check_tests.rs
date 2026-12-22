@@ -57,3 +57,30 @@ fn one_f32_step_at_a_far_offset_is_not_a_wrong_piece() {
     let overshoot = boxed([0.0, 5_000_000.0, 0.0], [1000.0, 5_000_022.0, 1000.0]);
     assert!(degenerate(&host, &overshoot));
 }
+
+/// #14284. One representable step is the inclusive allowance for a boundary
+/// round trip. Two steps on a thin wall are outside even at a large offset.
+#[test]
+fn one_step_at_either_end_of_a_far_wall_is_the_limit_14284() {
+    for lo in [2_600_000.0_f32, -2_600_001.0] {
+        let hi = lo + 1.0;
+        let host = boxed([lo, 0., 0.], [hi, 3., 4.]);
+        for (distance, wrong_piece) in [(0.25, false), (0.5, true)] {
+            for (min, max) in [(lo - distance, hi), (lo, hi + distance)] {
+                let piece = boxed([min, 0., 0.], [max, 3., 4.]);
+                assert_eq!(degenerate(&host, &piece), wrong_piece, "{lo}: [{min}, {max}]");
+            }
+        }
+    }
+}
+
+/// #14284. At a power of two the outer faces of a wall may have different
+/// spacing. A larger step on one face must not cover two on the other.
+#[test]
+fn rounding_uses_the_outward_spacing_of_each_face_14284() {
+    let high = 2_097_152.0;
+    let low = high - 1.;
+    let host = boxed([low, 0., 0.], [high, 3., 4.]);
+    assert!(!degenerate(&host, &boxed([low - 0.125, 0., 0.], [high + 0.25, 3., 4.])));
+    assert!(degenerate(&host, &boxed([low - 0.25, 0., 0.], [high, 3., 4.])));
+}

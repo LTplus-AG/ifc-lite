@@ -8,7 +8,9 @@
 //! Feature parity with the JS `MergedExporter` (issue #2951):
 //! - **Project / infrastructure unification** — later models' `IfcProject` and
 //!   the first `IfcUnitAssignment` / representation contexts are dropped and
-//!   their references redirected to the first model's (compatible models only).
+//!   their references redirected to the first model's. Only a compatible model's:
+//!   one with the first model's length unit, and without values in another plane
+//!   angle, area or volume unit ([`units`]).
 //! - **Spatial unification** — `IfcSite` / `IfcBuilding` / `IfcBuildingStorey`
 //!   are matched onto the first model's by name / elevation ([`spatial`]).
 //! - **GlobalId reconciliation** — a rooted entity that duplicates a prior
@@ -19,12 +21,16 @@
 //! - **Visibility filtering** — a per-model `included` allowlist is honored via
 //!   the forward-reference closure ([`plan::resolve_included`]).
 //!
+//! Values in any other unit (mass, force, currency, ...) are never converted; a
+//! warning names the units that differ.
+//!
 //! Genuine cross-unit rescaling (`unitReconciliation: 'normalize'`) is deferred:
-//! a model whose length unit is incompatible with the first is **federated**
+//! a model whose units are incompatible with the first is **federated**
 //! (kept as its own project, never mis-scaled) and [`MergedStats::unit_rescale_required`]
 //! is set so the caller can gate that case to the JS path.
 
 mod application;
+mod declared_units;
 mod empty;
 mod entry_points;
 mod first_model;
@@ -40,7 +46,9 @@ mod plan;
 mod run;
 mod single_parents;
 mod spatial;
+mod storey_match;
 mod type_sets;
+mod unit_values;
 mod units;
 mod warnings;
 

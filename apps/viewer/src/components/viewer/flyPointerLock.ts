@@ -88,7 +88,7 @@ export function createFlyPointerLock(onLost?: () => void): FlyPointerLock {
     arm(element) {
       session++;
       unlisten();
-      target = element ? (element as unknown as LockableElement) : null;
+      target = element;
       requested = false;
       heldLock = false;
       const doc = target?.ownerDocument;

@@ -434,4 +434,31 @@ describe('hover outline from colour batches (#10264 S3)', () => {
     assert.ok(batches.get(hoverDraws[0]!.vertexBuffer)!.expressIds.includes(6));
     assert.equal(h.stats.buffers.filter((b) => (b.usage & (GPUBufferUsage.VERTEX | GPUBufferUsage.INDEX)) !== 0).length, before, 'no hover copies');
   });
+
+  it('keeps the batch it outlines from on the GPU while that batch is out of view (#13378)', () => {
+    const residentAfter = (options: RenderOptions) => {
+      const h = makeHarness();
+      load(h, model(range(1, 2)));
+      const batch = h.scene.getBatchedMeshes().find((b) => b.expressIds.includes(2))!;
+      batch.bounds = { min: [1e5, 1e5, 1e5], max: [1e5 + 1, 1e5 + 1, 1e5 + 1] };
+      assert.ok(!h.render().some((d) => d.vertexBuffer === batch.vertexBuffer as unknown as FakeBuffer), 'precondition: the main pass does not draw it');
+      h.scene.setGpuResidencyBudget(1); // everything is over budget
+      for (let i = 0; i < 100; i++) h.render(options);
+      return batch.gpuResident !== false;
+    };
+    assert.equal(residentAfter({}), false, 'a batch nothing draws is evicted');
+    assert.equal(residentAfter({ hoverOutline: { id: 2 } }), true);
+  });
+
+  it('frees the copies it outlined from once nothing is hovered (#13378)', () => {
+    const h = makeHarness();
+    load(h, [...model(range(1, 4)), piece(5, 0, { uvs: new Float32Array([0, 0, 1, 0, 0, 1]),
+      texture: { width: 1, height: 1, rgba: new Uint8Array([255, 255, 255, 255]), repeatS: false, repeatT: false } })]);
+    const before = h.stats.buffers.length;
+    h.render({ hoverOutline: { id: 5 } });
+    const copies = h.stats.buffers.slice(before).filter((b) => (b.usage & (GPUBufferUsage.VERTEX | GPUBufferUsage.INDEX)) !== 0);
+    assert.deepEqual(copies.map((b) => b.destroyed), [0, 0], 'a textured entity is outlined from a vertex and an index copy');
+    h.render();
+    assert.deepEqual(copies.map((b) => b.destroyed), [1, 1]);
+  });
 });

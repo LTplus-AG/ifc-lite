@@ -11,6 +11,7 @@ use super::super::geom::{
 use super::super::hygiene;
 use super::{Cut, VoidContext};
 use crate::math::aabb::Aabb3;
+use crate::math::winding::rewind_if_mirrored;
 use crate::program::openings::execute::Execution;
 use crate::{Mesh, Point3};
 
@@ -132,6 +133,9 @@ impl Execution {
         // precise — so the self-check sees exactly what downstream will keep.
         let mut out = rotate_mesh_from_frame(&merged, &host.r, &host.center);
         hygiene::clean_void_output(&mut out);
+        // The cellular cut is outward in F. F's third axis is the sweep, so F is
+        // left-handed for a downward sweep or a mirrored map (not for both).
+        rewind_if_mirrored(&mut out.indices, &host.r.to_homogeneous());
 
         // Self-check: never emit a non-watertight cut; defer to the exact kernel.
         if !crate::exact_topology::strict_closed_mesh(&out) {

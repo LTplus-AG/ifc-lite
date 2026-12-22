@@ -4,9 +4,12 @@ Owned CityJSON 1.1/2.0 parsing and tessellation shared by native and wasm caller
 `parse_cityjson(bytes, &ParseOptions::default())` returns serializable `CityModel`.
 
 Each source CityObject survives with its exact ID, type, parents, children and
-attributes. Highest numeric LoD is selected per object; `preferred_lod` selects an
-exact alternative. MultiSurface, CompositeSurface, Solid, MultiSolid and
-CompositeSolid boundaries use the IFC geometry crate's production polygon
+attributes. Its other members, such as `address` and `geographicalExtent`, are not
+read, and `complete` says nothing about them. Highest numeric LoD is selected per
+object; `preferred_lod` selects an exact alternative. A geometry without a LoD is
+used only if no geometry of the object has one and none is preferred; otherwise it
+is left out, and one `missing_lod` diagnostic per object gives their number.
+MultiSurface, CompositeSurface, Solid, MultiSolid and CompositeSolid boundaries use the IFC geometry crate's production polygon
 triangulator with holes, dominant-plane projection and independent area coverage
 validation. Solid shells are rendered as authored surfaces; this is not a solid
 validity or watertightness certification.
@@ -72,6 +75,44 @@ It checks every emitted vertex against an independently transformed source ring.
 The fixture is research-only and not redistributed; without it the test prints
 an explicit skip message. Synthetic invariant tests always run.
 
+## 3DBAG display meshes
+
+Use `parse_3dbag_cityjson(bytes: &[u8], options: &ParseOptions) -> Result<CityModel, CityError>`
+after establishing 3DBAG provenance. Pass one normalized CityJSON page at a time,
+with the page's original transform and EPSG:7415 declaration. When flattening
+3DBAG's feature collection, reindex each feature's boundaries against that
+page's merged vertex array. `ParseOptions::default()` selects the highest
+available LoD per object, including LoD 2.2 parts and LoD 0 parent footprints.
+For native replay use `inspect_cityjson --3dbag page.city.json`.
+
+Source coordinates are easting, northing and NAP height in metres. Add each
+feature's f64 origin to its local XYZ positions in f64 and apply the consumer's
+placement and axis mapping once. Use exact source IDs for identity and
+`geometry_index`, `surface_index` and `boundary_path` for face provenance.
+
+The provider path requires integer grid coordinates and a positive transform
+scale no coarser than 1 mm per axis. It tests the signed distance range over
+the exterior and all holes against the grid cell width projected onto the
+exterior's Newell normal, with a 1 nm allowance for floating-point roundoff.
+This bound applies even to long faces. It uses the existing area check and, for
+faces outside the strict tolerance, requires preserved ring edges and valid
+triangle winding after f32 conversion. Vertices stay at their source positions.
+The grid bound is a conservative test with a fixed normal and cannot determine
+whether an individual deviation came from rounding. CityJSON and CityGML
+entry points keep the strict relative tolerance.
+
+- `surface_quantization_accepted` identifies each face admitted outside the strict
+  tolerance and records its measured band and limit in metres.
+- `surface_refused` identifies each omitted face and sets `complete = false`.
+- `parent_footprint_suppressed` identifies a retained Building record whose LoD 0
+  footprint mesh was removed because a reciprocally linked BuildingPart had
+  drawable solid geometry. A parent keeps its footprint when no linked part
+  draws a solid. A part with some refused faces still makes the page incomplete.
+
+These meshes are for display. Page admission does not establish acquisition
+completeness, shell closure, or suitability for quantitative shadows. Preserve
+diagnostics and the page's incomplete status when moving the data downstream.
+
 ## CityGML building subset
 
 `parse_citygml(bytes, options)` returns the same owned `CityModel`. The native
@@ -90,6 +131,17 @@ generic attribute that repeats another property's name, `sourceId` or `sourceNod
 is stored as `generic:<name>`;
 object hierarchy and polygon/source identities remain available.
 
+Each source attribute is a record with its `value`. If a name repeats, the record
+holds the last value, and its `earlierValues` lists the records before it in
+document order. A `genericAttributeSet` is a record with `type`, its members in
+`attributes` and no `value`; sets can hold sets. Generic attributes without a name or
+a value are left out with an `attribute_refused` diagnostic that gives their number,
+including the members of a set without a name.
+
+Structured properties, such as addresses and external references, and the attributes
+of boundary surfaces, doors, windows, rooms and installations are not read. They have
+no diagnostic, and `complete` says nothing about them.
+
 Metadata includes `format: "CityGML"`, raw `referenceSystem`, `axisLabels`,
 `uomLabels` and all explicit coordinate declarations with source XML node indices.
 Dimensions inherit through ancestors, with a CityModel envelope fallback; without
@@ -103,7 +155,12 @@ DTDs, custom entities, remote XLink fetching and duplicate gml:id are refused.
 This is a building-focused subset, not general CityGML conformance. Non-building
 city objects (including relief TINs), ADE, appearance, OrientableSurface, implicit
 geometry, curved geometry, unsupported GML elements and unsupported reference
-targets produce explicit incomplete diagnostics. LinearRing references and old
+targets produce explicit incomplete diagnostics. Unsupported city objects in
+`cityObjectMember`, `gml:featureMember` and `gml:featureMembers` are counted per
+type, one diagnostic each, listed before unresolved members. A member that links to
+a building of the same file is resolved. At most 1,000 problems are listed; a last
+`diagnostics_not_listed` diagnostic gives the number of any others, in its message
+and in JSON also as `count`. LinearRing references and old
 `gml:coordinates` representations are refused. Solid validity and watertightness
 are not certified. A configurable XML node limit supplements byte, depth, event,
 reference, source-vertex, polygon, metadata and output budgets.
@@ -128,8 +185,9 @@ before serde allocation and calls that same primitive. `HeightGrid` contains
 and raw `metadata`. Metadata is retained verbatim; the caller supplies its source,
 CRS, vertical datum and operation provenance. There is no vertical conversion.
 
-A fixed cell diagonal generates only triangles whose three source samples are
-valid. No-data samples are never interpolated, inserted in the output or bridged
+Every cell is split along the same diagonal, except where one end of it has no
+data: the other diagonal then draws the three samples that are left. Only triangles
+whose three source samples are valid are generated. No-data samples are never interpolated, inserted in the output or bridged
 by filling. Missing samples produce an explicit diagnostic and `complete=false`.
 All-missing grids produce an explicit empty mesh. Coordinate positions determine
 positive-Z winding for either raster row/column sign, but the whole grid must turn

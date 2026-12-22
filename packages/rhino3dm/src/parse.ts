@@ -44,6 +44,13 @@ export function readRhinoScene(scene: EncodedRhinoScene): { manifest: RhinoScene
   check(m.format === 'ifc-lite.rhino-scene', 'format (expected ifc-lite.rhino-scene)');
   check(m.version === 1, 'version (only 1 is supported)');
   check(scene.blob instanceof Uint8Array, 'blob must be Uint8Array');
+  const blob = alignedRhinoBlob(scene.blob);
+  assertManifest(m, blob);
+  return { manifest: m, blob };
+}
+
+/** Everything after the version: fields, references between them, and the blob sections they name. */
+function assertManifest(m: Record<string, unknown>, blob: Uint8Array): asserts m is Record<string, unknown> & RhinoSceneManifest {
   const s = record(m.settings, 'settings');
   check(typeof s.unitSystem === 'string' && ['Millimeters', 'Centimeters', 'Meters', 'Feet', 'Inches'].includes(s.unitSystem), 'unitSystem');
   for (const k of ['metersPerUnit', 'absoluteTolerance', 'angleToleranceDegrees']) { num(s[k], k); check(s[k] > 0, k); }
@@ -67,13 +74,12 @@ export function readRhinoScene(scene: EncodedRhinoScene): { manifest: RhinoScene
   });
   materials.forEach(v => { const a = record(v, 'material'); str(a.name, 'material.name'); vector(a.diffuse, 3, 'diffuse', true); num(a.transparency, 'transparency'); check(a.transparency >= 0 && a.transparency <= 1, 'transparency'); });
   groups.forEach(v => str(record(v, 'group').name, 'group.name'));
-  const blob = alignedRhinoBlob(scene.blob);
   function buffer(v: unknown, width: number, p: string) {
     const b = record(v, p);
     check(typeof b.offset === 'number' && Number.isSafeInteger(b.offset) && b.offset >= 0, `${p}.offset`);
     check(typeof b.count === 'number' && Number.isSafeInteger(b.count) && b.count >= 0, `${p}.count`);
     check(b.offset % width === 0, `${p} misaligned offset (requires ${width} bytes)`);
-    check(b.count <= Math.floor((scene.blob.byteLength - b.offset) / width), `${p} buffer out of range`);
+    check(b.count <= Math.floor((blob.byteLength - b.offset) / width), `${p} buffer out of range`);
     check(b.count % 3 === 0, `${p}.count must be a multiple of 3`);
     return { offset: b.offset, count: b.count };
   }
@@ -99,5 +105,4 @@ export function readRhinoScene(scene: EncodedRhinoScene): { manifest: RhinoScene
     array(o.groups, 'object.groups').forEach(i => index(i, groups.length, 'object.group'));
     strings(o.userStrings, 'object.userStrings');
   });
-  return { manifest: m as unknown as RhinoSceneManifest, blob };
 }

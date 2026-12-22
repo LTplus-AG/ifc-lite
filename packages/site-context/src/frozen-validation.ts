@@ -5,7 +5,7 @@
 import { readContextGlb } from './glb-decode.js';
 import { CHUNK_BIN, CHUNK_JSON, EXTRAS_KEY, GLB_MAGIC, type GltfContainerJson } from './glb-format.js';
 import { SiteContextFormatError } from './glb-validation.js';
-import { jsonObject, object, requireCondition as check } from './snapshot-validation-data.js';
+import { glbMetadataBudget, jsonObject, object, requireCondition as check } from './snapshot-validation-data.js';
 
 export const MAX_FROZEN_BYTES = 128 * 1024 * 1024;
 export const MAX_MANIFEST_BYTES = 1024 * 1024;
@@ -74,7 +74,9 @@ export function assertFrozenContainer(bytes: Uint8Array): void {
   }
   readContextGlb(bytes, value => {
     const json = object(value, 'frozen GLB');
-    jsonObject(json, 'frozen GLB', { remaining: 16_000_000 });
+    // Charges the whole glTF, also its nodes, meshes, accessors and buffer views. A unit is at
+    // least one byte of the JSON, so MAX_JSON_BYTES is reached first.
+    jsonObject(json, 'frozen GLB', { ...glbMetadataBudget([{ features: json.nodes }]), of: 'frozen GLB JSON' });
     for (const key of ['images', 'textures', 'samplers', 'extensionsUsed']) {
       const values = json[key];
       check(values === undefined || (Array.isArray(values) && values.length === 0), 'frozen snapshots do not support images, textures or optional glTF extensions');
@@ -103,7 +105,7 @@ export function assertFrozenContainer(bytes: Uint8Array): void {
 
 /** A conservative serialized-size bound avoids allocating an oversized manifest string. */
 export function assertManifestBudget(value: unknown): void {
-  jsonObject(value, 'frozen manifest', { remaining: 1_000_000 });
+  jsonObject(value, 'frozen manifest', { remaining: 1_000_000, of: 'frozen manifest' });
   const stack: unknown[] = [value]; let remaining = MAX_MANIFEST_BYTES;
   while (stack.length) {
     const item = stack.pop();

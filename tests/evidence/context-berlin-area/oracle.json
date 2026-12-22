@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Berlin LoD2 must preserve a courtyard member within the AOI while excluding other buildings from the same official tile.",
+  "key": "packages/site-context/src/providers/berlin/lod2.ts",
+  "mutation": "tests/evidence/context-berlin-area/aois.oracle.patch",
+  "test": "packages/site-context/test/berlin.test.ts"
+}

@@ -9,6 +9,7 @@
  * probes, and full overlay clearing.
  */
 
+import type { DetachedSets } from './detached-sets.js';
 import type { PropertySet, QuantitySet } from '@ifc-lite/data';
 import type { EntityNeighbours } from './entity-order.js';
 import { purgeEntityHistory } from './indexed-mutation-history.js';
@@ -30,6 +31,7 @@ export interface EntityOverlayStateRefs {
   propertyKeysByEntity: Map<number, Set<string>>;
   quantityKeysByEntity: Map<number, Set<string>>;
   attributeKeysByEntity: Map<number, Set<string>>;
+  detachedSets: DetachedSets;
   deletedPsets: Set<string>;
   deletedQsets: Set<string>;
   newPsets: Map<number, Map<string, PropertySet>>;
@@ -157,6 +159,7 @@ function stashAndPurgeEntityOverlay(ctx: EntityOverlayStateRefs, expressId: numb
     typeMutation: null,
     newPsets: null,
     newQsets: null,
+    detachedSets: ctx.detachedSets.get(expressId),
     deletedPsetKeys: [],
     deletedQsetKeys: [],
     historyEntries: [],
@@ -199,6 +202,7 @@ function stashAndPurgeEntityOverlay(ctx: EntityOverlayStateRefs, expressId: numb
     ctx.newQsets.delete(expressId);
   }
 
+  ctx.detachedSets.delete(expressId);
   const psetPrefix = `${expressId}:`;
   for (const key of Array.from(ctx.deletedPsets)) {
     if (!key.startsWith(psetPrefix)) continue;
@@ -245,6 +249,7 @@ function unstashEntityOverlay(ctx: EntityOverlayStateRefs, expressId: number): v
   for (const [key, mutation] of stash.attributeEntries) ctx.setAttributeMutation(expressId, key, mutation);
   if (stash.positionalAttrs) ctx.positionalAttrMutations.set(expressId, stash.positionalAttrs);
   if (stash.typeMutation) ctx.typeMutations.set(expressId, stash.typeMutation);
+  if (stash.detachedSets) ctx.detachedSets.set(expressId, stash.detachedSets);
   if (stash.newPsets) ctx.newPsets.set(expressId, stash.newPsets);
   if (stash.newQsets) ctx.newQsets.set(expressId, stash.newQsets);
   for (const key of stash.deletedPsetKeys) ctx.deletedPsets.add(key);
@@ -261,6 +266,7 @@ export function hasEntityOverlayChanges(ctx: EntityOverlayStateRefs, entityId: n
   if (ctx.quantityKeysByEntity.has(entityId)) return true;
   if (ctx.positionalAttrMutations.has(entityId)) return true;
   if (ctx.typeMutations.has(entityId)) return true;
+  if (ctx.detachedSets.has(entityId)) return true;
   if (ctx.newPsets.has(entityId)) return true;
   if (ctx.newQsets.has(entityId)) return true;
   if (ctx.newEntities.has(entityId)) return true;
@@ -290,6 +296,7 @@ export function clearAllOverlayState(ctx: EntityOverlayStateRefs): void {
   ctx.quantityKeysByEntity.clear();
   ctx.attributeMutations.clear();
   ctx.attributeKeysByEntity.clear();
+  ctx.detachedSets.clear();
   ctx.deletedPsets.clear();
   ctx.deletedQsets.clear();
   ctx.newPsets.clear();

@@ -53,7 +53,7 @@ function peerOpacity(peer: PresenceState, now: number): number {
 
 export function PeerPresenceLayer() {
   const { t } = useTranslation();
-  const peers = useViewerStore((s) => s.collabPeers) as unknown as PeerPresence[];
+  const peers = useViewerStore((s) => s.collabPeers) as PeerPresence[];
   const sessionActive = useViewerStore((s) => s.collabSession !== null);
 
   // Only peers carrying a world cursor are drawable.

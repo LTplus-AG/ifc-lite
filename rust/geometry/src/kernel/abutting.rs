@@ -213,9 +213,10 @@ fn merge_group(members: &[&[Tri]]) -> Option<Vec<Tri>> {
         });
         return None;
     }
-    // `strict_closed` is the crate's exact directed-edge incidence: every
-    // geometric edge used once forward and once back, signed zero folded.
-    if !conforming || !crate::exact_topology::strict_closed(merged.iter().copied()) {
+    // The crate's exact directed-edge incidence, signed zero folded: every
+    // geometric edge used as often forward as back. Twice each way is a valid
+    // union too: where two members touch only along an edge, it has four faces.
+    if !conforming || !crate::exact_topology::closed_touching_edges(merged.iter().copied()) {
         #[cfg(feature = "opening-perf-trace")]
         crate::opening_perf_trace::record(|c| {
             c.abutting_refusals = c.abutting_refusals.saturating_add(1);

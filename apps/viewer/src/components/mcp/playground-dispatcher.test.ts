@@ -118,6 +118,10 @@ describe('meshForClash WASM disposal (#1959 P0 leak)', () => {
   });
 });
 
+/** Express ids of the records in the STEP bytes handed to the mesher. */
+const recordIds = (bytes: Uint8Array): number[] =>
+  [...new TextDecoder().decode(bytes).matchAll(/^#(\d+)\s*=/gm)].map((match) => Number(match[1]));
+
 it('clash meshes the effective entity set after playground edits (#5249)', async () => {
   const model = await schemaOnlyModel('0aBcDeFgHiJkLmNoPqRsTA');
   const created = await dispatch(model, 'entity_create', {
@@ -130,9 +134,9 @@ it('clash meshes the effective entity set after playground edits (#5249)', async
 
   const observed: Array<{ source: boolean; created: boolean }> = [];
   const initMock = mock.method(GeometryProcessor.prototype, 'init', async () => undefined);
-  const processMock = mock.method(GeometryProcessor.prototype, 'process', async (_bytes: Uint8Array, index?: Map<number, unknown>) => {
-    assert.ok(index);
-    observed.push({ source: index.has(1), created: index.has(newId) });
+  const processMock = mock.method(GeometryProcessor.prototype, 'process', async (bytes: Uint8Array) => {
+    const ids = recordIds(bytes);
+    observed.push({ source: ids.includes(1), created: ids.includes(newId) });
     return { meshes: [] } as unknown as GeometryResult;
   });
   const disposeMock = mock.method(GeometryProcessor.prototype, 'dispose', () => undefined);
@@ -159,9 +163,8 @@ it('clash re-meshes after a later playground edit (#5249)', async () => {
   };
   const seen: number[][] = [];
   const initMock = mock.method(GeometryProcessor.prototype, 'init', async () => undefined);
-  const processMock = mock.method(GeometryProcessor.prototype, 'process', async (_bytes: Uint8Array, index?: Map<number, unknown>) => {
-    assert.ok(index);
-    seen.push([...index.keys()]);
+  const processMock = mock.method(GeometryProcessor.prototype, 'process', async (bytes: Uint8Array) => {
+    seen.push(recordIds(bytes));
     return { meshes: [triangle] } as unknown as GeometryResult;
   });
   const disposeMock = mock.method(GeometryProcessor.prototype, 'dispose', () => undefined);
@@ -178,6 +181,7 @@ it('clash re-meshes after a later playground edit (#5249)', async () => {
     assert.equal((await dispatch(model, 'clash_check', {})).isError, false);
     const secondId = (second.structured as { expressId: number }).expressId;
     assert.equal(processMock.mock.callCount(), 2, 'a later edit must bypass earlier clash meshes');
+    assert.equal(seen[0].includes((first.structured as { expressId: number }).expressId), true);
     assert.equal(seen[0].includes(secondId), false);
     assert.equal(seen[1].includes(secondId), true);
   } finally {

@@ -264,7 +264,7 @@ fn directionless_exact_cut_preserves_air() {
 proptest! {
     #![proptest_config(super::config())]
 
-    // #11217, #11284, #11316, #10752, #10736, #10381, #10345:
+    // #11217, #11284, #11316, #10752, #10381:
     // a flush recess against a core/finish interface removes only its overlap
     // with the finish strip and leaves both shells closed across wall rotations.
     #[test]
@@ -396,7 +396,7 @@ proptest! {
         prop_assert!(vol.is_finite() && (vol - expected).abs() <= 1.0e-3, "got {vol}, expected {expected}");
     }
 
-    // #10318, #10734, #10268: a recess stopping 0.5..35 mm short of the far face
+    // #10318, #10268: a recess stopping 0.5..35 mm short of the far face
     // (including the sub-1 mm and sub-4 mm regimes fixed in #10318) preserves the
     // thin backing skin and remains closed.
     #[test]

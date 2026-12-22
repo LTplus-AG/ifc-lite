@@ -6,34 +6,19 @@
  * Scene graph and mesh management
  */
 
-import { unionEntityWorldBounds } from './released-entity-bounds.js';
-import {
-  createBatchedMeshInScene, finishEphemeralStreamingInScene, isGeometryDataReleasedInScene,
-  releaseGeometryDataInScene, updateMeshColorsInScene, type SceneReleaseAndColorsBridge,
-} from './scene-release-and-colors.js';
 import type { SceneCompact } from './scene-compact.js';
 import { createCompactPages } from './compact-page-deps.js';
-import { materializeCompactMeshes } from '@ifc-lite/geometry/compact';
 import type { SceneCaptureCallback, SceneCaptureDrop, SceneSnapshot } from './scene-snapshot.js';
-import { createSceneAppearancePreview, rebindSceneAppearanceAccess, type SceneAppearanceAccess } from './scene-appearance-preview.js';
-import { AppearanceBuckets } from './scene-appearance-buckets.js';
-import { prepareSceneAuthoredOwner } from './scene-authored-owner.js';
 export type { TexturedMesh } from './textured-drawable.js';
 import { splitMeshForStreaming } from './scene-stream-split.js';
-import type { BatchedMesh, Vec3, PickClipState } from './types.js';
+import type { Vec3, PickClipState } from './types.js';
 import type { MeshData } from '@ifc-lite/geometry';
 import type { RenderPipeline } from './pipeline.js';
 import type { BoundingBox, RaycastHit } from './scene-raycaster.js';
 import type { RectangleRteFrame } from './scene-rect-select.js';
 import { raycastScene, selectSceneRect } from './scene-selection.js';
-import { destroyGpuResources } from './scene-geometry.js';
-import { TopologyMemo } from './scene-precision.js';
-import { filterRefusedMeshes } from './renderable-coordinates.js';
 import { getMeshDataFromScene, getMeshDataPiecesFromScene, iterateMeshDataInScene, type SceneMeshDataRegistryBridge } from './scene-meshdata-registry.js';
-import { markOffLattice } from './scene-bucket-routing.js';
 import { clearFlatGeometryForRebuildIn, clearFlatGeometryIn, type SceneClearFlatBridge } from './scene-clear-flat.js';
-import type { BatchQuantization } from './scene-derived-batches.js';
-import { forgetEmptyModelFrames, rebuildSceneBatches } from './scene-batch-rebuild.js';
 import { claimFinalize, finalizeStreamingAsync as finalizeStreamingAsyncIn, finalizeStreamingInner } from './scene-finalize.js';
 import {
   createStreamingFragmentsInScene, flushPendingInScene, getAllMeshDataExpressIdsInScene,
@@ -42,8 +27,8 @@ import {
 } from './scene-queue-and-bounds.js';
 import type { LoadTrace } from '@ifc-lite/load-trace';
 import { discardSceneGpuResourcesForRecovery, prepareSceneDeviceRecovery, restoreSceneGpuResourcesAfterRecovery, type SceneDeviceRecoveryPreparation } from './scene-device-recovery.js';
-import { freeSceneCodec, sceneCodecDevices } from './scene-core.js';
-import { SceneEntityLayer } from './scene-entity-layer.js';
+import { freeSceneCodec } from './scene-core.js';
+import { SceneBatchLayer } from './scene-batch-layer.js';
 
 /**
  * One GPU-uploaded instanced template: unique geometry (slot-0 vertex + index
@@ -72,67 +57,7 @@ export type SceneInternalHostMember =
   | 'splitMeshForStreaming' | 'streamWork' | 'streamedBucketKeys' | 'streamingFragments' | 'subsetResidency'
   | 'texturedDevice' | 'texturedMeshes' | 'texturedSources' | 'triangleCounts' | 'unionInstancedWorldAabb'
   | 'writeInstanceFlags';
-export class Scene extends SceneEntityLayer {
-  private appearanceAccess(device: GPUDevice, pipeline: RenderPipeline): SceneAppearanceAccess {
-    return {
-      meshes: () => this.texturedMeshes, data: this.meshDataMap,
-      instances: {
-        has: id => this.instancedEntityMap.has(id),
-        acquire: owner => this.retainInstancedOccurrence(owner.expressId, owner.modelIndex),
-        pieces: id => this.getInstancedMeshDataPieces(id), remove: id => { this.removeInstancedEntity(id); },
-        capacity: id => {
-          const occurrences = this.instancedEntityMap.get(id) ?? [];
-          return { parts: occurrences.length,
-            vertices: occurrences.reduce((sum, entry) => sum + (this.instancedTemplateCpu[entry.templateIndex]?.positions.length ?? 0) / 3, 0),
-            corners: occurrences.reduce((sum, entry) => sum + (this.instancedTemplateCpu[entry.templateIndex]?.indices.length ?? 0), 0) };
-        },
-      },
-      source: part => this.modelTranslations.sourceFromPlaced(part),
-      // Appearance work is on bucket geometry: pages go back to buckets before any edit is judged ready.
-      ready: (owner) => { this.compact?.demote(owner && { ids: [owner.expressId] }); return !this.geometryReleased && !this.finalizeInProgress && !this.pendingBatchKeys.size && !this.streamingFragments.length; },
-      buckets: {
-        buckets: this.buckets, reverse: () => this.meshDataBucket,
-        create: (parts, key) => this.createBatchedMesh(parts, parts[0].color, device, pipeline, key),
-        release: batch => { this.dropPartialCacheForBatch(batch); this.lastDrawnFrame.delete(batch.id); destroyGpuResources(batch); },
-        changed: key => this.markBucketDirty(key),
-        refresh: () => { this.batchedMeshes = [...this.buckets.values()].flatMap(b => b.batchedMesh ? [b.batchedMesh] : []); this.bumpPickGeometryRevision(); },
-      },
-      adopt: part => this.modelTranslations.placeMesh(this.modelTranslations.sourceFromPlaced(part)),
-      upload: part => this.createTexturedMesh(part, device, pipeline),
-      release: mesh => {
-        mesh.vertexBuffer.destroy(); mesh.indexBuffer.destroy(); mesh.uniformBuffer.destroy();
-        this.releaseTexturedMeshTexture(mesh);
-      },
-      invalidate: id => {
-        this.boundingBoxes.delete(id); this.evictHighlightMeshes(id);
-        if (!this.instanceSuppression.has(id)) this.recomputeInstancedBounds(id);
-      },
-    };
-  }
-
-  bindAppearanceAccess(device: GPUDevice, pipeline: RenderPipeline): SceneAppearanceAccess { return this.appearanceAccessState = rebindSceneAppearanceAccess(this.appearanceAccessState, this.appearanceAccess(device, pipeline)); }
-  private sharedAppearanceBuckets(access: SceneAppearanceAccess) {
-    return this.appearanceBuckets ??= new AppearanceBuckets(access.buckets, id => this.meshDataMap.get(id));
-  }
-  appearancePreview(device: GPUDevice, pipeline: RenderPipeline) {
-    const access = this.bindAppearanceAccess(device, pipeline);
-    return this.appearanceController ??= createSceneAppearancePreview(access, this.sharedAppearanceBuckets(access));
-  }
-  placeAppearanceSource(mesh: MeshData): MeshData { return this.modelTranslations.placeMesh(mesh); }
-  appearanceSourceMesh(mesh: MeshData): MeshData { return this.modelTranslations.sourceFromPlaced(mesh); }
-
-  /** Stage one new IFC owner with all its coloured or textured geometry parts. */
-  prepareAuthoredOwner(parts: readonly MeshData[], device: GPUDevice, pipeline: RenderPipeline) {
-    const access = this.bindAppearanceAccess(device, pipeline), generation = this.authoredGeneration;
-    return this.authoredPreparations.track(prepareSceneAuthoredOwner(access, this.sharedAppearanceBuckets(access), parts, () => {
-      if (generation !== this.authoredGeneration) throw new Error('The scene changed while preparing the object.');
-    }));
-  }
-  /** Compatibility entry point for an image-backed single-part owner. */
-  prepareTexturedOwner(mesh: MeshData, device: GPUDevice, pipeline: RenderPipeline) {
-    if (!Scene.hasRenderableTexture(mesh)) throw new Error('A new textured owner requires an image and UVs.');
-    return this.prepareAuthoredOwner([mesh], device, pipeline);
-  }
+export class Scene extends SceneBatchLayer {
   compactPages(): SceneCompact | null { return (this.compact ??= createCompactPages(this)); } // also scene-snapshot-lifecycle.ts's host
   private static readonly STREAMING_FRAGMENT_MAX_INDICES = 180_000;
   private static readonly STREAMING_FRAGMENT_MAX_VERTEX_BYTES = 8 * 1024 * 1024;
@@ -172,133 +97,9 @@ export class Scene extends SceneEntityLayer {
     return getMeshDataPiecesFromScene(this, Scene.meshDataRegistryBridge, expressId, modelIndex, itemId);
   }
 
-  /**
-   * STREAMING OPTIMIZATION: During streaming, creates lightweight "fragment"
-   * batches from ONLY the new meshes instead of re-merging all accumulated
-   * data. This reduces streaming from O(N²) to O(N). Call finalizeStreaming()
-   * when streaming completes to merge the streamed buckets (only those, #5358).
-   */
-  appendToBatches(meshDataArray: MeshData[], device: GPUDevice, pipeline: RenderPipeline, isStreaming: boolean = false, sourceCounted: boolean = false): void {
-    // Only `queueMeshes` admits a compact mesh to a page: one appended directly is an ordinary f32 mesh here.
-    meshDataArray = materializeCompactMeshes(materializeCompactMeshes(meshDataArray).map((mesh) => this.modelTranslations.placeMesh(mesh))); // a placed copy made while the mesh was paged is compact too
-    // One verdict per (mesh, frame) for the whole append: bucket routing and
-    // the batch build ask the same question about the same placed mesh.
-    const topology = isStreaming && !this.ephemeralStreamingMode ? this.streamWork.streamTopology() : new TopologyMemo(); // ephemeral keeps no geometry alive
-    // Skip undrawable origins before changing scene state (#12668).
-    if (meshDataArray.length > 0) {
-      meshDataArray = filterRefusedMeshes(meshDataArray, (mesh) => this.refusesBucketPath(mesh));
-      if (meshDataArray.length === 0) return;
-    }
-    if (this.appearanceController) for (const part of meshDataArray) this.appearanceController.cancelFor(part.expressId);
-    // Cache max buffer size on first call
-    if (this.cachedMaxBufferSize === 0) {
-      this.cachedMaxBufferSize = this.getMaxBufferSize(device);
-    }
-
-    const retainStreamingGeometry = !(isStreaming && this.ephemeralStreamingMode);
-
-    // #961: divert meshes carrying an IFC surface texture to the dedicated
-    // textured pipeline. They have no single colour, so they must be kept out
-    // of BOTH the colour buckets AND the streaming-fragment path below —
-    // otherwise a flat-colour copy would be drawn over the texture. Still
-    // register them in meshDataMap (addMeshData) so CPU picking/bbox/frame work.
-    let renderable = meshDataArray;
-    if (meshDataArray.some((m) => Scene.hasRenderableTexture(m))) {
-      renderable = [];
-      for (const meshData of meshDataArray) {
-        if (Scene.hasRenderableTexture(meshData)) {
-          this.createTexturedMesh(meshData, device, pipeline);
-          this.addMeshData(meshData);
-        } else {
-          renderable.push(meshData);
-        }
-      }
-    }
-
-    // Also while the pipeline probe is pending: the probe resolves when it resolves, and a mesh routed before it
-    // must land in the bucket it would have joined after it (requantizeEarlyBatches rebuilds those buckets).
-    if (this.quantizedBatchesEnabled || this.quantizedBatchesPending) markOffLattice(renderable, (mesh) => {
-      const base = this.bucketBaseKey(mesh), joining = this.buckets.get(this.activeBucketKey.get(base) ?? base);
-      const frame = joining?.frameOrigin ?? joining?.batchedMesh?.origin ?? this.bucketFrame(mesh, topology);
-      return frame && { base, frame };
-    }, this.offLattice);
-    // Route each mesh into a size-aware bucket for its color (and, with
-    // spatial chunking on, its grid cell)
-    for (const meshData of renderable) {
-      const baseKey = this.bucketBaseKey(meshData);
-      const bucketKey = this.resolveActiveBucket(baseKey, meshData, topology);
-      const resolvedBucket = this.buckets.get(bucketKey);
-      if (resolvedBucket) this.meshDataBucket.set(meshData, resolvedBucket);
-
-      if (retainStreamingGeometry || !isStreaming) {
-        // Accumulate mesh data in the bucket when we need later rebatching or
-        // CPU-side lookups. Huge-file mode intentionally skips this to keep JS
-        // memory bounded while fragments render directly from GPU batches.
-        let bucket = this.buckets.get(bucketKey);
-        if (!bucket) {
-          bucket = { key: bucketKey, meshData: [], batchedMesh: null, vertexBytes: 0 };
-          this.buckets.set(bucketKey, bucket);
-        } else if (isStreaming) this.fragmentPieces.recordBuilt(bucket); // its batch draws on without this mesh (#9270)
-        bucket.meshData.push(meshData);
-
-        // Track reverse mapping for O(1) bucket lookup in updateMeshColors
-        this.meshDataBucket.set(meshData, bucket);
-
-        // Also store individual mesh data for visibility filtering
-        this.addMeshData(meshData);
-
-        // Non-streaming rebuilds now; streamed buckets wait for finalize.
-        if (isStreaming) {
-          this.compact?.noteBucketWrite(meshData, baseKey);
-          this.streamedBucketKeys.add(bucketKey);
-        }
-        else this.pendingBatchKeys.add(bucketKey);
-      }
-    }
-
-    if (isStreaming) {
-      // STREAMING: Create small fragment batches from ONLY the new meshes.
-      // Avoids the O(N²) cost of re-merging all accumulated data every batch.
-      // finalizeStreaming() destroys fragments and merges the streamed buckets.
-      // `renderable` excludes textured meshes (drawn via the textured pipeline).
-      // Past the fragment budget a retained mesh only joins its bucket and is
-      // first drawn by finalize; ephemeral mode keeps no bucket, so it always draws.
-      if (!retainStreamingGeometry || this.streamingFragmentIndexBudget > 0) {
-        this.createStreamingFragments(renderable, device, pipeline);
-        for (const mesh of renderable) this.streamingFragmentIndexBudget -= mesh.indices.length;
-      }
-      if (!retainStreamingGeometry) { unionEntityWorldBounds(this.boundingBoxes, meshDataArray); this.modelTranslations.unionReleasedEntityBounds(meshDataArray); } // after its fragments: a throw leaves no bounds
-      if (!sourceCounted) { this.triangleCounts.noteSources(meshDataArray); this.geometryChanges.changed(); }
-      return;
-    }
-
-    // NON-STREAMING: Rebuild full batches immediately
-    this.rebuildPendingBatches(device, pipeline);
-    if (!sourceCounted) { this.triangleCounts.noteSources(meshDataArray); this.geometryChanges.changed(); }
-  }
-
-  /** Rebuild pending buckets after streaming or a geometry mutation. */
-  rebuildPendingBatches(device: GPUDevice, pipeline: RenderPipeline): void {
-    if (this.pendingBatchKeys.size > 0) this.rebuildAndPublishBatches(device, pipeline);
-  }
-
-  /** Rebuild what is pending (possibly nothing), then publish every bucket's batch (#9154). */
-  rebuildAndPublishBatches(device: GPUDevice, pipeline: RenderPipeline): void {
-    rebuildSceneBatches({ pendingKeys: this.pendingBatchKeys, buckets: this.buckets, // clears pendingKeys
-      create: (meshes, color, target, renderPipeline, key) => this.createBatchedMesh(meshes, color, target, renderPipeline, key),
-      dropPartial: batch => this.dropPartialCacheForBatch(batch),
-    }, device, pipeline);
-    this.batchedMeshes = [...this.buckets.values()].flatMap(bucket => bucket.batchedMesh ? [bucket.batchedMesh] : []);
-    forgetEmptyModelFrames(this.buckets, this.sharedFrameOrigins, this.compact?.pagedModels());
-  }
-
   // Each helper accepts only its own narrow view of these private Scene operations.
-  private static readonly bridge: SceneReleaseAndColorsBridge & SceneClearFlatBridge = {
-    markBucketDirty: (s, key) => { s.markBucketDirty(key); },
-    setStreamingFragmentIndexBudget: (s, value) => { s.streamingFragmentIndexBudget = value; },
+  private static readonly bridge: SceneClearFlatBridge = {
     freeCodec: (s) => { freeSceneCodec(s); },
-    setCodecDevice: (s, device) => { sceneCodecDevices.set(s, device); },
-    sharedFrame: (s, modelIndex, meshes) => s.sharedFrame(modelIndex, meshes),
     bumpColorOverrideGeneration: (s) => { s.colorOverrideGeneration++; },
     entityColorTable: (s) => s.entityColorTable,
     resetStreamingFragmentIndexBudget: (s) => { s.streamingFragmentIndexBudget = Number.POSITIVE_INFINITY; },
@@ -324,11 +125,6 @@ export class Scene extends SceneEntityLayer {
     gpuBatches: (s) => s.gpuBatches,
     maxIndicesPerAppend: () => Scene.STREAMING_FRAGMENT_MAX_INDICES,
   };
-
-  /** True if the mesh queue has pending work. */
-  hasQueuedMeshes(): boolean {
-    return this.compact?.hasQueued === true || this.meshQueueReadIndex < this.meshQueue.length;
-  }
 
   /** True while GPU fragments or retained streamed buckets await finalization.
    * Recovery retires old-device fragments without retiring their CPU owner. */
@@ -392,7 +188,7 @@ export class Scene extends SceneEntityLayer {
    * Fragments are grouped by color and added to batchedMeshes for immediate
    * rendering, but tracked separately for cleanup in finalizeStreaming().
    */
-  private createStreamingFragments(meshDataArray: MeshData[], device: GPUDevice, pipeline: RenderPipeline): void {
+  protected createStreamingFragments(meshDataArray: MeshData[], device: GPUDevice, pipeline: RenderPipeline): void {
     createStreamingFragmentsInScene(this, Scene.queueAndBoundsBridge, meshDataArray, device, pipeline);
   }
 
@@ -445,67 +241,6 @@ export class Scene extends SceneEntityLayer {
     trace?: LoadTrace,
   ): Promise<void> {
     return finalizeStreamingAsyncIn(this, device, pipeline, () => freeSceneCodec(this, device), budgetMs, trace);
-  }
-
-  finishEphemeralStreaming(): void {
-    finishEphemeralStreamingInScene(this, Scene.bridge);
-  }
-
-  /**
-   * Release JS-side mesh geometry data (positions, normals, indices) after
-   * GPU batches have been built. This frees the ~1.9GB of typed arrays that
-   * duplicate data already resident in GPU vertex/index buffers.
-   *
-   * After calling this method:
-   *  - Bounding boxes are precomputed and cached for all entities
-   *  - meshDataMap and bucket meshData arrays are cleared (typed arrays become GC-eligible)
-   *  - Color updates (updateMeshColors) are no longer available
-   *  - Partial batch creation is no longer available; color overrides still
-   *    work through the GPU-resident per-entity table
-   *  - CPU raycasting falls back to bounding-box-only (no triangle intersection)
-   *  - Selection highlighting must use GPU picking instead of CPU mesh reconstruction
-   *
-   * Call this after finalizeStreaming() when all color updates have been applied.
-   */
-  releaseGeometryData(): void {
-    releaseGeometryDataInScene(this);
-  }
-
-  /**
-   * Whether JS geometry data has been released (GPU-resident mode).
-   */
-  isGeometryDataReleased(): boolean {
-    return isGeometryDataReleasedInScene(this);
-  }
-
-  /**
-   * Update colors for existing meshes and rebuild affected batches
-   * Call this when deferred color parsing completes
-   *
-   * OPTIMIZATION: Uses meshDataBucket reverse-map for O(1) batch lookup
-   * instead of O(N) indexOf scan per mesh. Critical for bulk IDS validation updates.
-   */
-  updateMeshColors(
-    updates: Map<number, [number, number, number, number]>,
-    device: GPUDevice,
-    pipeline: RenderPipeline
-  ): void {
-    updateMeshColorsInScene(this, Scene.bridge, updates, device, pipeline);
-  }
-
-  /**
-   * Upload `meshes` as one GPU batch. `bucketKey` marks it as that bucket's live batch.
-   * Without it the batch is derived, and its `colorKey` is `ownerKey` (the bucket a
-   * streaming fragment's pieces live in, with model/cell/id-page/`#N`) or else the bare
-   * colour key (overlay / partial batches).
-   * @param quantization - Overrides the bucket policy for derived batches that inherit their source (#4832).
-   */
-  createBatchedMesh(
-    meshes: MeshData[], color: [number, number, number, number],
-    device: GPUDevice, pipeline: RenderPipeline, bucketKey?: string,
-    quantization?: BatchQuantization, frameOrigin?: [number, number, number], ownerKey?: string,
-  ): BatchedMesh {
-    return createBatchedMeshInScene(this, Scene.bridge, meshes, color, device, pipeline, bucketKey, quantization, frameOrigin, ownerKey);
   }
 
   // Finished-scene snapshot (scene-snapshot-lifecycle.ts).

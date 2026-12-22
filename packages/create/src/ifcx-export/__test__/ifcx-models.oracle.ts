@@ -68,7 +68,8 @@ export function baked({ data, ...file }: IfcxFile): IfcxFile {
     const type = target ? byPath.get(target) : undefined;
     return type ? [{ entry, type }] : [];
   });
-  for (const { type } of occurrences) type.attributes = { [REF]: { definition: 'example.org/thing@1.0.0', digest: `sha256-${'0'.repeat(64)}` }, ...type.attributes };
+  const pin = { definition: 'example.org/thing@1.0.0', digest: `sha256-${'0'.repeat(64)}` };
+  for (const { type } of occurrences) type.attributes = { [REF]: pin, ...type.attributes };
   const added = new Map<string, IfcxNode>();
   for (const { entry, type } of occurrences) {
     const outputDigest: Record<string, string> = {};
@@ -88,7 +89,7 @@ export function baked({ data, ...file }: IfcxFile): IfcxFile {
     const inputs = Object.fromEntries([REF, 'ifcxparam::row'].flatMap(key => (type.attributes?.[key] ? [[key, type.attributes[key]]] : [])));
     entry.attributes = { ...attributes, 'ifcxparam::derived': {
       language: 'ifcx-param/1.0', inputsHash: digestOf({ v: 'ifcx-param-inputs/1', attributes: inputs }), outputDigest,
-      dependencies: { definition: (type.attributes?.[REF] as { digest: string }).digest, uses: {}, packages: {} },
+      dependencies: { definition: pin.digest, uses: {}, packages: {} },
     } };
   }
   return { ...file, data: [...nodes, ...added.values()] };
@@ -115,11 +116,13 @@ export async function readBack(content: string): Promise<ReadModel> {
   const store = await new IfcParser().parseColumnar(bytes.buffer as ArrayBuffer, { disableWorkerScan: true });
   const extractor = new EntityExtractor(store.source);
   const get = (id: unknown): ReadEntity => {
+    // @raw-entity-enumeration-ok a test reads back a file it has just written, which has no edits
     const entry = typeof id === 'number' ? store.entityIndex.byId.get(id) : undefined;
     const entity = entry && extractor.extractEntity(entry);
     if (!entity) throw new Error(`no entity #${String(id)}`);
     return { id: entity.expressId, type: entity.type.toUpperCase(), attributes: entity.attributes };
   };
+  // @raw-entity-enumeration-ok a test reads back a file it has just written, which has no edits
   return { get, of: type => (store.entityIndex.byType.get(type.toUpperCase()) ?? []).map(get) };
 }
 

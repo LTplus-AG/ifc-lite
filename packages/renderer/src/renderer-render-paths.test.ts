@@ -1217,6 +1217,81 @@ describe('renderFrame hands its targets and results from step to step (#13378)',
         h.renderer.destroy();
     });
 
+    it('leaves the MSAA resolve to the splat pass, which continues the main pass\'s targets', () => {
+        const draw = (msaa: boolean) => {
+            const h = makeHarness();
+            if (msaa) withMsaa(h);
+            seedBatches(h);
+            const layer = h.renderer['gaussianLayer'];
+            const encoded: { colorView: unknown; resolveTarget?: unknown; sampleCount: number }[] = [];
+            mock.method(layer, 'frameReady', () => true);
+            mock.method(layer, 'glassRecorder', () => null);
+            mock.method(layer, 'encode', (frame: typeof encoded[number]) => { encoded.push(frame); });
+            h.render();
+            assert.equal(h.renderer.getDiagnostics().lastError, '');
+            const { view, resolveTarget, storeOp } = mainColour(h);
+            assert.deepEqual([resolveTarget, storeOp], [undefined, 'store'], 'the main pass keeps its samples');
+            assert.equal(encoded.length, 1);
+            assert.equal(encoded[0].colorView, view);
+            const result = { view, canvas: h.stats.canvasViews[0], ...encoded[0] };
+            h.renderer.destroy();
+            return result;
+        };
+        const multi = draw(true);
+        assert.equal(multi.view, MSAA_VIEW);
+        assert.equal(multi.resolveTarget, multi.canvas);
+        assert.equal(multi.sampleCount, 4);
+        const single = draw(false);
+        assert.equal(single.view, single.canvas);
+        assert.equal(single.resolveTarget, undefined);
+    });
+
+    it('culls the instances again for the colour view, unless an orthographic frame did and drew no shadows since', () => {
+        const h = makeHarness();
+        seedBatches(h);
+        h.renderer.setModelBounds(UNIT_BOUNDS);
+        const culls: string[] = [];
+        // The frame's pool: records who culls it, and answers every other call with nothing to draw.
+        const pool = new Proxy({} as Record<string | symbol, unknown>, { get: (_target, key) => key === 'cull'
+            ? (_encoder: unknown, _params: unknown, _timestamps: unknown, view?: unknown) => { culls.push(view === undefined ? 'colour' : 'shadow'); } : () => undefined });
+        const scene = sceneOf(h);
+        mock.method(scene, 'getInstancedTemplates', () => [{ poolGroup: 0 }]);
+        mock.method(scene, 'getGpuInstancePool', () => pool);
+        mock.method(scene, 'setGpuPoolHover', () => {});
+        const frame = (mode: 'perspective' | 'orthographic', enabled: boolean) => {
+            h.renderer.getCamera().setProjectionMode(mode);
+            culls.length = 0;
+            h.render({ sunShadows: { enabled } });
+            assert.equal(h.renderer.getDiagnostics().lastError, '');
+            return [...culls];
+        };
+        assert.deepEqual(frame('perspective', false), ['colour']);
+        assert.deepEqual(frame('orthographic', false), ['colour'], 'the cull ahead of the frame still holds');
+        assert.deepEqual(frame('orthographic', true), ['colour', 'shadow', 'colour'], 'the shadow view replaced it');
+        h.renderer.destroy();
+    });
+
+    it('draws no points, reference images or overlays while a pipeline is parked', () => {
+        const h = makeHarness();
+        h.renderer.addPointClouds([{ expressId: 42, chunk: {
+            pointCount: 1, positions: new Float32Array([0, 0, 0]),
+            bbox: { min: [0, 0, 0], max: [0, 0, 0] },
+        } }]);
+        const drawn: string[] = [];
+        mock.method(h.renderer['pointCloudRenderer']!, 'draw', () => { drawn.push('points'); return true; });
+        mock.method(h.renderer['referenceImages'], 'draw', () => { drawn.push('images'); });
+        mock.method(h.renderer['overlays'], 'draw', () => { drawn.push('overlays'); });
+        const fields = h.renderer as unknown as Record<string, unknown>;
+        fields.parkedPipeline = { destroy() {} };
+        h.render();
+        assert.equal(h.stats.submissions, 1);
+        assert.deepEqual(drawn, []);
+        fields.parkedPipeline = null;
+        h.render();
+        assert.deepEqual(drawn, ['points', 'images', 'overlays']);
+        h.renderer.destroy();
+    });
+
     it('describes the captured frame in a diagnostic capture', async () => {
         const h = makeHarness();
         withMsaa(h);

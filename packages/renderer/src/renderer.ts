@@ -1333,7 +1333,7 @@ export class Renderer {
             endMainPass(this._frameEncodeHost, frameInput, framePasses, opened, counters);
 
             const selectionOutline = resolveFrameOutline(this._frameEncodeHost, frameInput, framePasses, selectedMeshesForMask);
-            encodeFramePost(this._frameEncodeHost, frameInput, framePasses, opened.environment, selectionOutline, drewPoints, counters);
+            encodeFramePost(this._frameEncodeHost, frameInput, framePasses, opened, selectionOutline, drewPoints, counters);
 
             recordCaptureDiagnostics(this._frameEncodeHost, frameInput, framePasses, opened);
             colorReadback = colorCapture && encodeRendererColorFrameCapture(device, encoder, colorCapture);

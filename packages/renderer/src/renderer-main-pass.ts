@@ -32,8 +32,6 @@ export type RendererMainPassHost = SkyPassInput['state'] & {
     readonly canvas: HTMLCanvasElement;
     readonly camera: Camera;
     readonly scene: Pick<Scene, 'getEntityColorTable'>;
-    /** Non-null here: `renderFrame` returns before this without a pipeline. */
-    readonly pipeline: RenderPipeline | null;
     readonly pixelRatio: number;
     readonly rasterResolve: Pick<RasterResolve, 'clearColor'> | null;
     readonly gaussianLayer: Pick<GaussianSplatLayer, 'frameReady' | 'glassRecorder' | 'encode'>;
@@ -71,11 +69,11 @@ export function openMainPass(
         encoder, sceneColorView, sceneFormat, objectIdView, msaaView, needsObjectIdPass,
         instancePool, colourCull, orthoPre, shadowsThisFrame, rendererPipeline,
     } = passes;
-    const useMSAA = msaaView !== null && host.pipeline!.getSampleCount() > 1;
+    const useMSAA = msaaView !== null && rendererPipeline.getSampleCount() > 1;
     const colorView = useMSAA ? msaaView : sceneColorView;
 
     const splatFrame = host.gaussianLayer.frameReady(); // #8564: the Gaussian pass after this one loads colour and resolves MSAA
-    const glass = splatFrame ? host.gaussianLayer.glassRecorder(host.pipeline!.visibility) : null; // holds transparent IFC for the nearest-glass split
+    const glass = splatFrame ? host.gaussianLayer.glassRecorder(rendererPipeline.visibility) : null; // holds transparent IFC for the nearest-glass split
     if (instancePool && colourCull && (!orthoPre || shadowsThisFrame)) instancePool.cull(encoder, colourCull, renderPassTimestampWrites(encoder, 'instance-cull')); // (again, after the shadow view)
     const resolvesScene = useMSAA && !splatFrame && !host.externalTileLayer;
     const colorAttachments: GPURenderPassColorAttachment[] = [
@@ -83,11 +81,11 @@ export function openMainPass(
         { view: objectIdView, loadOp: 'clear', clearValue: { r: 0, g: 0, b: 0, a: 0 }, storeOp: needsObjectIdPass ? 'store' : 'discard' },
     ];
 
-    const pass = host.pipeline!.visibility.begin(encoder, {
+    const pass = rendererPipeline.visibility.begin(encoder, {
         timestampWrites: renderPassTimestampWrites(encoder, 'main'),
         colorAttachments,
         depthStencilAttachment: {
-            view: host.pipeline!.getDepthTextureView(),
+            view: rendererPipeline.getDepthTextureView(),
             depthClearValue: 0.0,  // Reverse-Z: clear to 0.0 (far plane)
             depthLoadOp: 'clear',
             depthStoreOp: 'store',
@@ -106,7 +104,7 @@ export function openMainPass(
     // on conformant WebGPU implementations (see the rebind after the
     // sky block).
     const environment = resolveEnvironment(options.environment);
-    host.pipeline!.updateEnvironment(options.environment, relativeToEyeFrame.getCameraWorld());
+    rendererPipeline.updateEnvironment(options.environment, relativeToEyeFrame.getCameraWorld());
 
     // Procedural sky background — replaces the flat clear colour.
     // Drawn before any geometry at the reverse-Z far plane with depth
@@ -127,7 +125,7 @@ export function openMainPass(
 
     // #8564: a splat frame holds every draw from its first transparent one to the pass end for the nearest-glass split, in order.
     const external = host.externalTileLayer;
-    const main = new MainPassState(pass, host.pipeline!.getPipeline(), glass, external?.supportsStageSplit ? (current, bound, splitDepth) => {
+    const main = new MainPassState(pass, rendererPipeline.getPipeline(), glass, external?.supportsStageSplit ? (current, bound, splitDepth) => {
         const r = spliceExternalOpaqueBeforeTransparent(current, external, device, encoder, colorView, colorAttachments, bound, rendererPipeline, sceneFormat, host.canvas, host.camera, relativeToEyeFrame, host.activePickClip(), options, splitDepth);
         counters.drawCalls += r.drawCalls; return r.pass;
     } : null);
@@ -142,8 +140,8 @@ export function openMainPass(
     // only presets that enable the sky — blanked the model on those
     // drivers. Binding while the main pipeline is current keeps it
     // valid for every main-family draw that follows.
-    host.pipeline!.setEntityColorTableBuffer(host.scene.getEntityColorTable().getBuffer());
-    pass.setBindGroup(1, host.pipeline!.getEnvironmentBindGroup());
+    rendererPipeline.setEntityColorTableBuffer(host.scene.getEntityColorTable().getBuffer());
+    pass.setBindGroup(1, rendererPipeline.getEnvironmentBindGroup());
     bindSectionExclusions(pass, device, 2);
 
     return { main, colorView, useMSAA, splatFrame, environment };
@@ -208,13 +206,13 @@ export function endMainPass(
     opened: OpenedMainPass, counters: FrameDrawCounters,
 ): void {
     const { options, device, relativeToEyeFrame } = input;
-    const { encoder, sceneColorView, sceneFormat, objectIdView, needsObjectIdPass } = passes;
+    const { encoder, sceneColorView, sceneFormat, objectIdView, needsObjectIdPass, rendererPipeline } = passes;
     const { main, colorView, useMSAA, splatFrame } = opened;
     const { glass } = main;
 
     if (glass && main.pass !== main.mainPass) { main.pass = main.mainPass; glass.end(main.mainPass); }
     main.pass.end();
-    if (host.externalTileLayer) counters.drawCalls += encodeExternalTileLayer(host.externalTileLayer, device, encoder, colorView, useMSAA && !splatFrame ? sceneColorView : undefined, host.pipeline!, sceneFormat, host.canvas, host.camera, relativeToEyeFrame, host.activePickClip(), options, main.extOpaqueDone ? 'transparent' : 'all', main.extOpaqueDone && host.externalTileLayer.supportsTransparentDepthSplit && main.extSplitNdcZ !== undefined ? { minNdcZ: main.extSplitNdcZ } : undefined).drawCalls;
-    if (splatFrame) host.gaussianLayer.encode({ encoder, colorView, resolveTarget: useMSAA ? sceneColorView : undefined, depthView: host.pipeline!.getDepthTextureView(), depthFormat: host.pipeline!.getDepthFormat(), colorFormat: sceneFormat, sampleCount: host.pipeline!.getSampleCount(), width: host.canvas.width, height: host.canvas.height, frame: relativeToEyeFrame, clip: { sectionPlane: host.activePickSection, extraPlanes: host.activePickExtraPlanes, clipBox: host.activePickClipBox },
-        recorder: glass, objectIdView, objectIdStore: needsObjectIdPass ? 'store' : 'discard', visibility: host.pipeline!.visibility, initialBindGroups: [[1, host.pipeline!.getEnvironmentBindGroup()], [2, emptyBindGroup(device)], [3, sectionExclusions(device).bindGroup]] });
+    if (host.externalTileLayer) counters.drawCalls += encodeExternalTileLayer(host.externalTileLayer, device, encoder, colorView, useMSAA && !splatFrame ? sceneColorView : undefined, rendererPipeline, sceneFormat, host.canvas, host.camera, relativeToEyeFrame, host.activePickClip(), options, main.extOpaqueDone ? 'transparent' : 'all', main.extOpaqueDone && host.externalTileLayer.supportsTransparentDepthSplit && main.extSplitNdcZ !== undefined ? { minNdcZ: main.extSplitNdcZ } : undefined).drawCalls;
+    if (splatFrame) host.gaussianLayer.encode({ encoder, colorView, resolveTarget: useMSAA ? sceneColorView : undefined, depthView: rendererPipeline.getDepthTextureView(), depthFormat: rendererPipeline.getDepthFormat(), colorFormat: sceneFormat, sampleCount: rendererPipeline.getSampleCount(), width: host.canvas.width, height: host.canvas.height, frame: relativeToEyeFrame, clip: { sectionPlane: host.activePickSection, extraPlanes: host.activePickExtraPlanes, clipBox: host.activePickClipBox },
+        recorder: glass, objectIdView, objectIdStore: needsObjectIdPass ? 'store' : 'discard', visibility: rendererPipeline.visibility, initialBindGroups: [[1, rendererPipeline.getEnvironmentBindGroup()], [2, emptyBindGroup(device)], [3, sectionExclusions(device).bindGroup]] });
 }

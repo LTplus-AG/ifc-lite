@@ -116,8 +116,12 @@ fn issue_14136_a_cluster_too_large_to_align_is_left_to_the_exact_path() {
 }
 
 /// The pass with a recessed second opening, so the prisms must be fused, and
-/// `left` escalations of the element budget still to spend.
+/// `left` escalations of the element budget still to spend. Holds the lock: it
+/// spends enough to raise the process-wide element peak that other tests read.
 fn recessed_prepass_with(left: u64) -> (Vec<bool>, u64, usize) {
+    let _lock = budget::GLOBAL_CAP_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let profile = budget::TestProfile::new();
     profile.set_cap(Some(1_000_000));
     profile.set_element_cap(Some(100_000));

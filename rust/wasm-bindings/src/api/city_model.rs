@@ -60,6 +60,14 @@ impl IfcAPI {
             .map_err(|error| JsValue::from_str(&error.to_string()))?;
         serialize_city_model(&document)
     }
+
+    /// Decode one normalized 3DBAG CityJSON page for display using its declared source grid.
+    #[wasm_bindgen(js_name = parseThreeDBagCityJsonBytes)]
+    pub fn parse_three_d_bag_city_json_bytes(&self, bytes: &[u8]) -> Result<String, JsValue> {
+        let document = ifc_lite_city_model::parse_3dbag_cityjson(bytes, &Default::default())
+            .map_err(|error| JsValue::from_str(&error.to_string()))?;
+        serialize_city_model(&document)
+    }
 }
 
 fn serialize_city_model(document: &ifc_lite_city_model::CityModel) -> Result<String, JsValue> {

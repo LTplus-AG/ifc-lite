@@ -30,7 +30,7 @@
  * surface on `!isNativeLazySelection`.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { Copy, Move as MoveIcon, RotateCw, Slice as KnifeIcon, Trash2, ChevronDown, ChevronUp } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
@@ -106,24 +106,20 @@ export function GeometryEditCard({ modelId, entityId, entityLabel }: GeometryEdi
   // Track which entity the inputs were last seeded for so we don't
   // clobber an in-progress edit when the user types into X then the
   // mutationVersion bumps from an unrelated mutation.
-  const seededForRef = useRef<string>('');
   // The rounded text each input was seeded with: an axis the user left
   // untouched applies its exact coordinate, so "Apply XYZ" after editing
   // only X doesn't also snap Y and Z to the nearest millimetre.
-  const seededTextRef = useRef<string[]>([]);
-
-  useEffect(() => {
-    const key = `${modelId}:${entityId}:${coordinates?.join(',') ?? 'none'}`;
-    if (seededForRef.current === key) return;
-    seededForRef.current = key;
+  const [seeded, setSeeded] = useState<{ key: string; text: string[] }>({ key: '', text: [] });
+  const seedKey = `${modelId}:${entityId}:${coordinates?.join(',') ?? 'none'}`;
+  if (seeded.key !== seedKey) {
     const text = coordinates ? coordinates.map(formatMetres) : ['', '', ''];
-    seededTextRef.current = text;
+    setSeeded({ key: seedKey, text });
     setX(text[0]); setY(text[1]); setZ(text[2]);
-  }, [modelId, entityId, coordinates]);
+  }
 
   const applyAbsolute = useCallback(() => {
     const parsed = [x, y, z].map((text, axis) =>
-      coordinates && text === seededTextRef.current[axis] ? coordinates[axis] : parseFloat(text),
+      coordinates && text === seeded.text[axis] ? coordinates[axis] : parseFloat(text),
     ) as [number, number, number];
     if (parsed.some((n) => !Number.isFinite(n))) {
       toast.error(t('geometryExport.editCard.enterNumericError'));
@@ -135,7 +131,7 @@ export function GeometryEditCard({ modelId, entityId, entityLabel }: GeometryEdi
       return;
     }
     toast.success(t('geometryExport.editCard.movedSuccess', { coordinates: parsed.map(formatMetres).join(', ') }));
-  }, [modelId, entityId, coordinates, x, y, z, setEntityPosition, t]);
+  }, [modelId, entityId, coordinates, seeded, x, y, z, setEntityPosition, t]);
 
   const nudge = useCallback(
     (axis: 0 | 1 | 2, sign: 1 | -1) => {

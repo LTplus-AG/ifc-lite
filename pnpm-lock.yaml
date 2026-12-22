@@ -2965,6 +2965,9 @@ importers:
 
   packages/site-context:
     dependencies:
+      '@ifc-lite/data':
+        specifier: workspace:^
+        version: link:../data
       '@ifc-lite/geo':
         specifier: workspace:^
         version: link:../geo
@@ -2977,9 +2980,15 @@ importers:
       '@ifc-lite/tiles3d':
         specifier: workspace:^
         version: link:../tiles3d
+      earcut:
+        specifier: ^3.2.4
+        version: 3.2.5
       fzstd:
         specifier: 0.1.1
         version: 0.1.1
+      geotiff:
+        specifier: ^3.0.5
+        version: 3.0.5
       hyparquet:
         specifier: 1.35.2
         version: 1.35.2
@@ -7778,9 +7787,6 @@ packages:
   pako@1.0.11:
     resolution: {integrity: sha512-4hLB8Py4zZce5s4yd9XzopqwVv/yGNhV1Bl8NTmCq1763HeK2+EwVTv+leGeL13Dnh2wfbqowVPXCIO0z4taYw==}
 
-  pako@2.1.0:
-    resolution: {integrity: sha512-w+eufiZ1WuJYgPXbV/PO3NCMEc3xqylkKHzp8bxp1uW4qaSNQUkwmLLEc3kKsfz8lpV1F8Ht3U1Cm+9Srog2ug==}
-
   pako@2.2.0:
     resolution: {integrity: sha512-zJq6RP/5q+TO2OpFV3FHzlPnFjmkb7Nc99a5SNjJE+uu/PkpChs+NIZSSzbBoD+6kjiISXjfYdwj1ZRQ81dz/w==}
 
@@ -12539,7 +12545,7 @@ snapshots:
     dependencies:
       '@petamoriken/float16': 3.9.3
       lerc: 3.0.0
-      pako: 2.1.0
+      pako: 2.2.0
       parse-headers: 2.0.6
       quick-lru: 6.1.2
       web-worker: 1.5.0
@@ -13551,8 +13557,6 @@ snapshots:
       repeat-string: 1.6.1
 
   pako@1.0.11: {}
-
-  pako@2.1.0: {}
 
   pako@2.2.0: {}
 

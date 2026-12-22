@@ -1,6 +1,6 @@
 {
   "name": "@ifc-lite/site-context",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Bounded site-context snapshots, provider planning, provenance and offline replay, with Swiss context and qualified regional import adapters",
   "type": "module",
   "sideEffects": false,
@@ -21,11 +21,14 @@
     "smoke:live": "node scripts/live-smoke.mjs"
   },
   "dependencies": {
+    "@ifc-lite/data": "workspace:^",
     "@ifc-lite/geo": "workspace:^",
     "@ifc-lite/geodata-ch": "workspace:^",
     "@ifc-lite/solar": "workspace:^",
     "@ifc-lite/tiles3d": "workspace:^",
+    "earcut": "^3.2.4",
     "fzstd": "0.1.1",
+    "geotiff": "^3.0.5",
     "hyparquet": "1.35.2"
   },
   "devDependencies": {

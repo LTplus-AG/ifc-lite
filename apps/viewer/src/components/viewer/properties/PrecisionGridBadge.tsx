@@ -22,6 +22,7 @@ import {
   hasFailedPrecisionGrid,
   hasLoadedPrecisionGrid,
 } from '@ifc-lite/geo/proj4';
+import { useChanged } from '@/hooks/useChanged';
 import { useTranslation } from '@/i18n';
 
 interface PrecisionGridBadgeProps {
@@ -36,16 +37,19 @@ function extractEpsgCode(crsName: string | undefined): string | null {
 
 type BadgeState = 'loading' | 'loaded' | 'failed';
 
+function readBadgeState(code: string | null): BadgeState {
+  if (!code || !PRECISION_GRIDS[code]) return 'loading';
+  if (hasLoadedPrecisionGrid(code)) return 'loaded';
+  return hasFailedPrecisionGrid(code) ? 'failed' : 'loading';
+}
+
 export function PrecisionGridBadge({ crsName }: PrecisionGridBadgeProps) {
   const { t } = useTranslation();
   const code = extractEpsgCode(crsName);
   const spec = code ? PRECISION_GRIDS[code] : undefined;
-  const [state, setState] = useState<BadgeState>(() => {
-    if (!spec) return 'loading';
-    if (hasLoadedPrecisionGrid(code!)) return 'loaded';
-    if (hasFailedPrecisionGrid(code!)) return 'failed';
-    return 'loading';
-  });
+  const [state, setState] = useState<BadgeState>(() => readBadgeState(code));
+  // Another CRS has its own grid: never carry the previous grid's result over.
+  if (useChanged([code])) setState(readBadgeState(code));
 
   useEffect(() => {
     if (!spec || state !== 'loading') return;

@@ -6,7 +6,7 @@ import { CATALOG, paramsFor } from './data';
 import type { CatalogTool } from './types';
 
 /** Anthropic-compatible JSON schema for a single tool's input. */
-export interface AnthropicInputSchema {
+export type AnthropicInputSchema = {
   type: 'object';
   properties: Record<string, {
     type?: string;
@@ -16,7 +16,7 @@ export interface AnthropicInputSchema {
     maximum?: number;
   }>;
   required?: string[];
-}
+};
 
 export interface AnthropicToolDef {
   name: string;

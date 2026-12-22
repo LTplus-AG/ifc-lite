@@ -158,8 +158,10 @@ export function propagateOpeningVisibility(
       if (authored && index && typeof index.effectiveAttributeRef === 'function') {
         relatingElementId = index.effectiveAttributeRef(relId, hostAttr);
         relatedFeatureId = index.effectiveAttributeRef(relId, featureAttr);
-        listedHosts = index.effectiveAttributeListRefs?.(relId, hostAttr) ?? [];
-        listedFeatures = index.effectiveAttributeListRefs?.(relId, featureAttr) ?? [];
+        if (relatingElementId === undefined || relatedFeatureId === undefined) {
+          listedHosts = index.effectiveAttributeListRefs?.(relId, hostAttr) ?? [];
+          listedFeatures = index.effectiveAttributeListRefs?.(relId, featureAttr) ?? [];
+        }
       } else if (authored) {
         // Fallback for a create-only test double that only answers `refsOf`.
         if (authored.length >= 2) {
@@ -188,8 +190,10 @@ export function propagateOpeningVisibility(
         if (index && typeof index.effectiveAttributeRef === 'function' && index.hasSourceMutation?.(relId)) {
           relatingElementId = index.effectiveAttributeRef(relId, hostAttr, relatingElementId);
           relatedFeatureId = index.effectiveAttributeRef(relId, featureAttr, relatedFeatureId);
-          listedHosts = index.effectiveAttributeListRefs?.(relId, hostAttr, listedHosts) ?? listedHosts;
-          listedFeatures = index.effectiveAttributeListRefs?.(relId, featureAttr, listedFeatures) ?? listedFeatures;
+          if (relatingElementId === undefined || relatedFeatureId === undefined) {
+            listedHosts = index.effectiveAttributeListRefs?.(relId, hostAttr, listedHosts) ?? listedHosts;
+            listedFeatures = index.effectiveAttributeListRefs?.(relId, featureAttr, listedFeatures) ?? listedFeatures;
+          }
         }
       }
 

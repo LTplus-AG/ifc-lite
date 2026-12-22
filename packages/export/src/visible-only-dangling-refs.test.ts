@@ -1139,6 +1139,9 @@ describe('host-feature relations holding a list', () => {
   it('hides an opening when any wall in the list is hidden', () => {
     for (const hosts of [['#3', '#4'], ['#4', '#3']]) for (const hidden of [3, 4]) {
       expect(shown([], [add(hosts, '#5')], [hidden])).toEqual([hidden === 3 ? 4 : 3, 6, 7]);
+      // A wall left out of an isolation counts as hidden, even for an isolated opening.
+      const kept = hidden === 3 ? 4 : 3;
+      expect(shown([], [add(hosts, '#5')], [], [kept, 5])).toEqual([kept]);
     }
   });
 

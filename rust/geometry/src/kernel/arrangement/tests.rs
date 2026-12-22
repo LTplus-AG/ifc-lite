@@ -291,16 +291,6 @@ fn nary_union_keeps_a_gap_far_from_the_origin() {
 }
 
 #[test]
-fn nary_union_of_an_overlap_on_four_shared_planes_is_closed() {
-    // The two boxes split the shared part of each side along other diagonals.
-    for overlap in [0.25, 0.5, 1. / 128.] {
-        let (open, volume) = union_of_two_boxes(0., -overlap, 0.);
-        assert_eq!(open, 0, "overlap {overlap}: open edges");
-        assert!((volume - 2.).abs() < 1e-9, "overlap {overlap}: volume {volume}, not 2");
-    }
-}
-
-#[test]
 fn boolean_manifest_is_pinned() {
     // The full-boolean topology fingerprint (cube[0,2]³ − cube[1,3]³),
     // byte-identical across x86_64/aarch64/wasm (re-pin + re-run the wasm

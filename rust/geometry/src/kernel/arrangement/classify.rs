@@ -129,7 +129,6 @@ fn drop_axis_of(n: [f64; 3]) -> DropAxis {
 #[path = "classify_surface.rs"]
 mod surface;
 use surface::{surface_normal_near_a, near_on_surface_normal, BoundaryCentroid, on_surface_normal};
-pub(super) use surface::on_surface_tri;
 use super::super::near_band::{NearBand, near_band_from_extent};
 
 /// Is the OTHER operand's solid present just off `c` along `±dir`?

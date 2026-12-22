@@ -2,15 +2,14 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-use super::super::broadphase::{tris_aabb, Aabb};
+use super::super::broadphase::tris_aabb;
 use super::super::interner::{Interner, Vid};
 use super::super::near_band::NearBand;
 use super::super::rational::point_of;
 use super::classify::{
-    boolean_vids, boolean_vids_components, cross3, dot3, on_surface_tri, rotate_min_first, sub_f64,
-    to_f64_pt, BComponents,
+    boolean_vids, boolean_vids_components, cross3, dot3, rotate_min_first, sub_f64, to_f64_pt,
+    BComponents,
 };
-use super::coincident::coincident_planes;
 use super::ray_parity::{operand_extent, point_inside, ray_dir};
 use super::{arrange, arrange_many, Arrangement, BoolOp, Tri};
 use num_traits::ToPrimitive;
@@ -94,10 +93,7 @@ pub fn union_all(meshes: &[&[Tri]]) -> (Vec<Tri>, bool) {
                     !ray_may_hit_aabb(outer, exts[m], aabbs[m])
                         || !point_inside(outer, meshes[m], exts[m], aabbs[m])
                 });
-            // Two meshes can split the face they share along different
-            // diagonals. The Vid key below then differs, although the surface
-            // is the same: the earlier mesh keeps it.
-            let mut keep_this = on_boundary && !(0..k).any(|m| on_co_oriented_face(c, n, meshes[m], &aabbs[m]));
+            let mut keep_this = on_boundary;
             if keep_this {
                 let key = rotate_min_first(tri);
                 match owner.get(&key) {
@@ -148,13 +144,6 @@ fn ray_may_hit_aabb(p: [f64; 3], far_l: f64, (lo, hi): ([f64; 3], [f64; 3])) -> 
         if t0 > t1 { return false; }
     }
     true
-}
-
-/// Does `c` lie exactly on a face of `tris` that is turned the same way as `n`?
-/// A rounded centroid is only sure to stay on an axis-aligned plane.
-fn on_co_oriented_face(c: [f64; 3], n: [f64; 3], tris: &[Tri], (lo, hi): &Aabb) -> bool {
-    (0..3).all(|i| c[i] >= lo[i] && c[i] <= hi[i])
-        && tris.iter().any(|t| on_surface_tri(c, t).is_some_and(|m| coincident_planes(n, m) && dot3(n, m) > 0.0))
 }
 
 /// Step `step·n̂` off `c` along the unit-normalised `dir`. Deterministic FMA-free

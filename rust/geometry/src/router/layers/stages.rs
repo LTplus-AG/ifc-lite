@@ -6,7 +6,7 @@
 //! then slicing. Each stage owns its parameters and geometry; source services
 //! are touched only where a stage takes the decoder.
 use super::stack::{merge_thin_layers, VisualLayer};
-use super::{planes, slice, source};
+use super::{planes, slice, source, winding};
 use crate::material_layer_index::{LayerAxis, LayerBuildup};
 use crate::{GeometryRouter, Mesh, SubMeshCollection};
 use ifc_lite_core::{DecodedEntity, EntityDecoder};
@@ -164,10 +164,11 @@ pub(crate) struct ReadyLayerSlice {
 
 impl ReadyLayerSlice {
     pub(crate) fn execute(mut self) -> LayerSliceResult {
-        // Which layer a face on an interface bounds is read from its winding. A
-        // closed face set that doesn't say it is closed keeps the authored one
-        // until the per-element pass, which can't orient the open slabs any more.
-        if slice::touches_interface(&self.host, &self.planes, 3) {
+        // A brep, face set or surface model can still be wound inward here, wholly
+        // or in part. The per-element pass that turns it leaves open surfaces such
+        // as the slabs alone, so it has to happen before the cut. A face on an
+        // interface always gets the full pass: its winding says which layer it bounds.
+        if slice::touches_interface(&self.host, &self.planes, 3) || !winding::reads_outward(&self.host) {
             crate::orient_mesh_outward(&mut self.host);
         }
         let collection = slice::slice_mesh_into_layers(&self.host, &self.layers, &self.planes);

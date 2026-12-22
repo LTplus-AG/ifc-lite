@@ -208,11 +208,12 @@ mod geom;
 #[path = "membrane_passes.rs"]
 mod passes;
 
-/// Past this many opposite-facing pairs, summed over the buckets that need
-/// sampling, triangles that do not repeat an opposite one (to `KEY_CELLS`)
-/// are not sampled (they stay, a closed double layer). Identical glued caps of
-/// any size are matched without it. What sampling leaves of it bounds the
-/// outline probes; a region whose probes would pass it stays.
+/// Most pairs of opposite-facing triangles that are sampled, summed over the
+/// buckets where some triangle does not repeat an opposite one (to
+/// `KEY_CELLS`). Past it nothing is sampled, and those buckets keep all their
+/// caps, a closed double layer. A bucket of repeated triangles alone needs no
+/// sampling, whatever its size. What sampling leaves of it bounds the outline
+/// probes, which keep a whole bucket in the same way.
 const PAIR_BUDGET: usize = 1 << 20;
 
 /// Which cap triangles are membrane. A triangle is COVERED when it repeats an
@@ -297,7 +298,11 @@ fn membrane_tris(
             region.rounding += 0.5 * seams.slack() * c.perimeter();
         }
     }
-    let keep = overhanging(&seams, &roots, &verdict, PAIR_BUDGET.saturating_sub(pairs));
+    let (budget, spent) = match PAIR_BUDGET.checked_sub(pairs) {
+        Some(left) => (left, FxHashSet::default()),
+        None => (0, mixed),
+    };
+    let keep = overhanging(&seams, &roots, &verdict, budget, spent);
     roots
         .iter()
         .map(|&root| verdict[root].goes() && !keep[root])

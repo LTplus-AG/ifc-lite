@@ -985,6 +985,34 @@ fn remove_internal_membrane_keeps_a_seam_shifted_by_more_than_rounding() {
     }
 }
 
+/// Two glued 320-gons one f32 step apart: every outline edge differs, so every
+/// one is probed. That is within the pair budget and the whole seam goes. Each
+/// probe used to be charged three times, which ran out of budget partway and
+/// left some or all of the seam.
+#[test]
+fn remove_internal_membrane_probes_the_whole_outline_of_a_fine_polygon() {
+    for c in [137.0, 400.0, 900.0] {
+        for (fan, triangles) in [(false, 636), (true, 638)] {
+            let outline = ring(c, 0.5, 320);
+            let (left, seam) = seam_left(&outline, &one_step_apart(&outline), 0.05, fan);
+            assert_eq!((left, seam), (0, triangles), "at {c}, centre fan {fan}");
+        }
+    }
+}
+
+/// Seams of outlines one f32 step apart that are too fine for the pair budget:
+/// it runs out before the sampling (1100-gons) or partway through the outline
+/// probes (520-gons). Nothing further is decided then, so the triangles decided
+/// so far stay too: no seam is left in part.
+#[test]
+fn remove_internal_membrane_keeps_a_seam_whole_when_its_budget_runs_out() {
+    for (n, c) in [(1100, 1.0), (520, 137.0)] {
+        let outline = ring(c, 0.5, n);
+        let (left, seam) = seam_left(&outline, &one_step_apart(&outline), 0.05, false);
+        assert_eq!((left, seam), (2 * (n - 2), 2 * (n - 2)), "{n}-gons at {c}");
+    }
+}
+
 /// Four 600-gon prisms stacked, each seam a centre fan against a corner fan:
 /// each seam is under the pair budget alone, but together they pass it. The
 /// budget is per mesh, so sampling stops and the seams stay as closed double

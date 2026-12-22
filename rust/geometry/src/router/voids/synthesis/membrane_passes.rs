@@ -6,7 +6,7 @@
 //! covered by opposite ones, and which regions overhang their other facing.
 use super::geom::{edge_probes, lateral_inset, project, samples, Region, Seams};
 use crate::union_find::UnionFind;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 /// Which caps are covered: `matched` (they repeat an opposite one), or every
 /// sample across them lies on an opposite cap, or within the slack of one that
@@ -53,13 +53,16 @@ pub(super) fn cover(seams: &Seams, matched: &[bool], regions: &mut UnionFind) ->
 
 /// Which regions, by root, stay because their two facings have different
 /// outlines. Asked of sampled regions about to go (repeated pairs alone have
-/// the same outline on both facings). `budget` bounds the probes in cap
-/// triangles looked at; a region that would pass it stays.
+/// the same outline on both facings). `budget` bounds the probes: an edge costs
+/// one pair with every cap of its bucket. A bucket where it runs out joins the
+/// `spent` ones, where sampling already passed the budget. Every region of those
+/// stays: removing only the regions decided so far would leave part of a seam.
 pub(super) fn overhanging(
     seams: &Seams,
     roots: &[usize],
     verdict: &[Region],
     mut budget: usize,
+    mut spent: FxHashSet<i64>,
 ) -> Vec<bool> {
     let outlined = |r: &Region| r.sampled && r.goes();
     // Each facing's outline is its edges used once (corner keys to
@@ -89,8 +92,9 @@ pub(super) fn overhanging(
         let inset = lateral_inset(&c.corners, seams.tol);
         let once = |facing: usize, e: usize| edges.get(&(root, facing, c.edge(e))) == Some(&1);
         for e in (0..3).filter(|&e| once(c.facing, e) && !once(1 - c.facing, e)) {
-            let Some(left) = budget.checked_sub(3 * (side[0].len() + side[1].len())) else {
+            let Some(left) = budget.checked_sub(side[0].len() + side[1].len()) else {
                 keep[root] = true;
+                spent.insert(c.bucket);
                 break;
             };
             budget = left;
@@ -113,6 +117,11 @@ pub(super) fn overhanging(
                     keep[roots[o]] = true;
                 }
             }
+        }
+    }
+    if !spent.is_empty() {
+        for (c, &root) in seams.caps.iter().zip(roots) {
+            keep[root] |= spent.contains(&c.bucket);
         }
     }
     keep

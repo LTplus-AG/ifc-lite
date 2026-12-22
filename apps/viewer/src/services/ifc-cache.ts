@@ -38,6 +38,8 @@ export interface CacheResult {
   fullSourceHash?: string;
   /** The source's `IfcSourceBytes.contentKey` at write, so a hit need not re-hash the source on the main thread. */
   sourceContentKey?: string;
+  /** Stored without another model's offset (#14592); absent on entries from before that was recorded. */
+  ownFrame?: boolean;
   /** When this entry was written; a scene snapshot only attaches to the same write. */
   createdAt?: number;
   sceneSnapshot?: Blob;
@@ -50,6 +52,8 @@ export interface CacheEntryMeta {
   fullSourceHash?: string;
   /** The source's `IfcSourceBytes.contentKey` at write, so a hit need not re-hash the source on the main thread. */
   sourceContentKey?: string;
+  /** Stored without another model's offset (#14592); absent on entries from before that was recorded. */
+  ownFrame?: boolean;
 }
 
 /**
@@ -74,6 +78,7 @@ export async function getCached(key: string): Promise<CacheResult | null> {
             lastModified: entry.lastModified,
             fullSourceHash: entry.fullSourceHash,
             sourceContentKey: entry.sourceContentKey,
+            ownFrame: entry.ownFrame,
             createdAt: entry.createdAt,
             sceneSnapshot: entry.sceneSnapshot,
             sceneSnapshotKey: entry.sceneSnapshotKey,
@@ -157,6 +162,7 @@ export async function setCached(
         lastModified: meta?.lastModified,
         fullSourceHash: meta?.fullSourceHash,
         sourceContentKey: meta?.sourceContentKey,
+        ownFrame: meta?.ownFrame,
       };
 
       tx.oncomplete = () => done(true);

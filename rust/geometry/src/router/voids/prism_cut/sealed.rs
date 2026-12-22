@@ -1,0 +1,328 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! Sealed cavities: solids of vertical openings that lie wholly inside the
+//! host and touch neither its faces nor another opening, such as the void
+//! formers cast into a slab (#14136).
+//!
+//! Nothing of the host's surface is cut, so subtracting one adds exactly the
+//! solid's own surface, turned inward. Sent through the cut stages instead,
+//! every one is subtracted from a host that has grown by those before it,
+//! until the element's incidence budget ends and the rest stay uncut.
+//!
+//! Every distance is measured along the solids' own edges. The world axes say
+//! nothing about a grid that is turned in plan: its bounding boxes overlap
+//! where the solids are apart.
+//!
+//! Only vertical openings qualify. In a wall, an opening that ends short of
+//! both faces is read as a window authored too short and is extended through
+//! (`synthesis::extend`); that rule keeps every horizontal opening.
+
+use super::super::admission::min_opening_volume;
+use super::super::aligned_bodies::shell;
+use super::super::geom::point_inside_mesh_agreed;
+use super::super::{translate_cutter_mesh, CutterKind, VoidContext};
+use super::detect::opening_aabb_obb;
+use super::frame::{obb_overlaps, PrismFrame};
+use super::kit::{add, cross, dot, normalize, scale, sub, V3};
+use super::opening_prism::prepare_prism;
+use super::tjunction_close::close_dropped_slivers;
+use crate::mesh_check::{closed_enough_to_emit, EdgeLedger};
+use crate::{GeometryRouter, Mesh, Point3, TessellationQuality, Vector3};
+
+/// Clearance under which two surfaces count as touching: the batch pad.
+const CONTACT_MARGIN: f64 = 1.0e-3;
+
+/// |z| of a unit depth direction from which an opening counts as vertical.
+const VERTICAL_COS: f64 = 0.999;
+
+/// An oriented box: orthonormal axes and the interval along each.
+type Obb = ([V3; 3], V3, V3);
+
+/// One solid of an opening, in the host's local frame.
+struct Solid {
+    op: usize,
+    mesh: Mesh,
+    depth: Option<Vector3<f64>>,
+    bounds: Option<Obb>,
+    centre: Point3<f64>,
+    /// A clean vertical prism, sealed as far as the checks so far can tell.
+    sealed: bool,
+}
+
+/// The cavities taken out of a cut, to be added to its result.
+pub(in crate::router::voids) struct SealedCavities(Vec<Solid>);
+
+/// What [`split`] found in a host.
+pub(in crate::router::voids) struct Split {
+    pub(in crate::router::voids) cavities: SealedCavities,
+    /// The openings that still need cutting.
+    pub(in crate::router::voids) rest: VoidContext,
+    /// The host with its seams closed, when it had any. A cavity is told from
+    /// a solid only inside a closed container.
+    pub(in crate::router::voids) closed_host: Option<Mesh>,
+}
+
+/// Separate the sealed cavities of `ctx` from the openings that still need
+/// cutting. `None` when there are none.
+pub(in crate::router::voids) fn split(
+    host: &Mesh,
+    ctx: &VoidContext,
+    quality: TessellationQuality,
+) -> Option<Split> {
+    if !super::enabled() || !ctx.merged_openings.iter().any(is_vertical) || !indices_in_range(host) {
+        return None;
+    }
+    // Most openings go through, and end here before any prism is looked for.
+    let shells: Vec<Vec<Mesh>> = ctx.merged_openings.iter().map(|o| shells_of(o, host.origin)).collect();
+    let enclosed = |(opening, shells): (&CutterKind, &Vec<Mesh>)| {
+        is_vertical(opening) && shells.iter().any(|shell| within_bounds(shell, host))
+    };
+    if !ctx.merged_openings.iter().zip(&shells).any(enclosed) || !closed_enough_to_emit(host) {
+        return None;
+    }
+    let mut solids: Vec<Solid> = Vec::new();
+    for (op, (opening, shells)) in ctx.merged_openings.iter().zip(shells).enumerate() {
+        solids_of(op, opening, shells, host, quality, &mut solids);
+    }
+    let triangles = triangles_of(host);
+    for solid in solids.iter_mut().filter(|s| s.sealed) {
+        solid.sealed = lies_inside(solid, host, &triangles);
+    }
+    unseal_touching(&mut solids);
+    if !solids.iter().any(|s| s.sealed) {
+        return None;
+    }
+
+    // An opening none of whose solids is sealed goes on unchanged; one with
+    // some sealed solids goes on with the others.
+    let mut openings = Vec::new();
+    for (op, opening) in ctx.merged_openings.iter().enumerate() {
+        let of_op = || solids.iter().filter(|s| s.op == op);
+        if !of_op().any(|s| s.sealed) {
+            openings.push(opening.clone());
+            continue;
+        }
+        let mut rest = Mesh::new();
+        of_op().filter(|s| !s.sealed).for_each(|s| rest.merge(&s.mesh));
+        if !rest.is_empty() {
+            openings.push(mesh_opening(rest, opening.cutter().depth()));
+        }
+    }
+    solids.retain(|s| s.sealed);
+    let rest = VoidContext { merged_openings: openings.clone(), openings, param: None, bool2d: None };
+    Some(Split { cavities: SealedCavities(solids), rest, closed_host: close_dropped_slivers(host) })
+}
+
+impl SealedCavities {
+    /// Add the cavities to `cut`, the host after its other openings. The cut
+    /// can reach a cavity where a stage extended an opening past its authored
+    /// end; those cavities come back as openings to cut from the result.
+    pub(in crate::router::voids) fn rejoin(self, mut cut: Mesh, host_was_cut: bool) -> (Mesh, Option<VoidContext>) {
+        let mut reached = Vec::new();
+        let mut cavities = Mesh::new();
+        let triangles = if host_was_cut { triangles_of(&cut) } else { Vec::new() };
+        for solid in self.0 {
+            let same_frame = solid.mesh.origin == cut.origin;
+            if host_was_cut && !(same_frame && lies_inside(&solid, &cut, &triangles)) {
+                reached.push(mesh_opening(solid.mesh, solid.depth));
+            } else {
+                cavities.merge(&turned_inward(solid.mesh));
+            }
+        }
+        cut.merge(&cavities);
+        let reached = (!reached.is_empty()).then(|| VoidContext {
+            merged_openings: reached.clone(),
+            openings: reached,
+            param: None,
+            bool2d: None,
+        });
+        (cut, reached)
+    }
+}
+
+fn is_vertical(opening: &CutterKind) -> bool {
+    opening.cutter().depth().is_some_and(|d| d.z.abs() >= VERTICAL_COS)
+}
+
+/// The closed shells of `opening` in the host's local frame, or its whole mesh
+/// when it does not come apart into closed shells.
+fn shells_of(opening: &CutterKind, origin: V3) -> Vec<Mesh> {
+    let mut mesh = match opening {
+        CutterKind::Rectangular(min, max, _) => {
+            let local = |p: &Point3<f64>| Point3::new(p.x - origin[0], p.y - origin[1], p.z - origin[2]);
+            GeometryRouter::make_box_mesh(local(min), local(max))
+        }
+        CutterKind::DiagonalRectangular(mesh, _) | CutterKind::NonRectangular(mesh, ..) => {
+            translate_cutter_mesh(mesh, origin)
+        }
+    };
+    mesh.origin = origin;
+    match EdgeLedger::closed_shell_ranges(&mesh) {
+        Some(ranges) => ranges.into_iter().map(|range| shell(&mesh, &mesh.indices[range])).collect(),
+        None => vec![mesh],
+    }
+}
+
+/// Append the solids of one opening. A shell that is no prism stays unsealed
+/// and keeps its neighbours clear of its world-axis bounds.
+fn solids_of(
+    op: usize,
+    opening: &CutterKind,
+    shells: Vec<Mesh>,
+    host: &Mesh,
+    quality: TessellationQuality,
+    out: &mut Vec<Solid>,
+) {
+    let depth = opening.cutter().depth();
+    let first = out.len();
+    let mut volume = 0.0;
+    for mesh in shells {
+        let as_opening = mesh_opening(mesh.clone(), depth);
+        let prism = prepare_prism(&as_opening, host);
+        volume += prism.as_ref().map_or(0.0, PrismFrame::volume);
+        out.push(Solid {
+            op,
+            depth,
+            bounds: prism.as_ref().map(edge_obb).or_else(|| opening_aabb_obb(&as_opening, host.origin)),
+            centre: prism.as_ref().map_or(Point3::origin(), |pf| {
+                let [u, v] = pf.slab_interior[0];
+                pf.lift(u, v, (pf.planes[0] + pf.planes[1]) * 0.5).into()
+            }),
+            sealed: prism.is_some() && is_vertical(opening) && within_bounds(&mesh, host),
+            mesh,
+        });
+    }
+    // The exact path skips a whole opening below this volume.
+    if volume < min_opening_volume(quality) {
+        out[first..].iter_mut().for_each(|s| s.sealed = false);
+    }
+}
+
+fn mesh_opening(mesh: Mesh, depth: Option<Vector3<f64>>) -> CutterKind {
+    let (lo, hi) = mesh.bounds();
+    let o = Vector3::from(mesh.origin);
+    CutterKind::NonRectangular(mesh, lo.cast::<f64>() + o, hi.cast::<f64>() + o, depth)
+}
+
+/// Whether the solid's box lies strictly inside the host's: cheap, and false
+/// for every opening that goes through.
+fn within_bounds(solid: &Mesh, host: &Mesh) -> bool {
+    let ((lo, hi), (min, max)) = (solid.bounds(), host.bounds());
+    (0..3).all(|k| lo[k] > min[k] && hi[k] < max[k])
+}
+
+/// Whether the solid is in the host's material with no host face near it.
+/// With no face near, one point speaks for the whole solid.
+fn lies_inside(solid: &Solid, host: &Mesh, triangles: &[[V3; 3]]) -> bool {
+    solid.bounds.as_ref().is_some_and(|b| !triangles.iter().any(|t| near_box(t, b)))
+        && point_inside_mesh_agreed(host, solid.centre) == Some(true)
+}
+
+/// Unseal every solid that touches another one, sealed or not.
+fn unseal_touching(solids: &mut [Solid]) {
+    let spheres: Vec<Option<(V3, f64)>> = solids.iter().map(|s| s.bounds.as_ref().map(sphere)).collect();
+    let mut touching = vec![false; solids.len()];
+    for i in 0..solids.len() {
+        for j in i + 1..solids.len() {
+            if !solids[i].sealed && !solids[j].sealed {
+                continue;
+            }
+            let (Some(a), Some(b)) = (&solids[i].bounds, &solids[j].bounds) else { continue };
+            let (Some((ca, ra)), Some((cb, rb))) = (spheres[i], spheres[j]) else { continue };
+            let (d, reach) = (sub(ca, cb), ra + rb + CONTACT_MARGIN);
+            if dot(d, d) <= reach * reach && obb_overlaps(a, b, CONTACT_MARGIN) {
+                touching[i] = true;
+                touching[j] = true;
+            }
+        }
+    }
+    for (solid, touching) in solids.iter_mut().zip(touching) {
+        solid.sealed &= !touching;
+    }
+}
+
+/// Centre and radius of the box's circumscribed sphere.
+fn sphere((axes, lo, hi): &Obb) -> (V3, f64) {
+    let along = |k: usize| scale(axes[k], (lo[k] + hi[k]) * 0.5);
+    let half: V3 = std::array::from_fn(|k| (hi[k] - lo[k]) * 0.5);
+    (add(add(along(0), along(1)), along(2)), dot(half, half).sqrt())
+}
+
+/// The box of a prism along its longest profile edge: exact for a rectangular
+/// profile at any turn about the depth axis.
+fn edge_obb(pf: &PrismFrame) -> Obb {
+    let edges = pf.profiles.iter().flat_map(|ring| {
+        ring.iter().zip(ring.iter().cycle().skip(1)).map(|(a, b)| [b[0] - a[0], b[1] - a[1]])
+    });
+    let length = |e: &[f64; 2]| e[0] * e[0] + e[1] * e[1];
+    let longest = edges.max_by(|a, b| length(a).total_cmp(&length(b)));
+    let Some(along) = longest.and_then(|e| normalize(add(scale(pf.u, e[0]), scale(pf.v, e[1])))) else {
+        return pf.obb();
+    };
+    let axes = [along, cross(pf.d, along), pf.d];
+    let mut lo = [f64::INFINITY, f64::INFINITY, pf.d0()];
+    let mut hi = [f64::NEG_INFINITY, f64::NEG_INFINITY, pf.d1()];
+    for &[u, v] in pf.profiles.iter().flatten() {
+        let p = pf.lift(u, v, pf.d0());
+        for k in 0..2 {
+            lo[k] = lo[k].min(dot(p, axes[k]));
+            hi[k] = hi[k].max(dot(p, axes[k]));
+        }
+    }
+    (axes, lo, hi)
+}
+
+/// Whether `t` comes within [`CONTACT_MARGIN`] of the box. A triangle without
+/// a plane has no box of its own and counts as near.
+fn near_box(t: &[V3; 3], solid: &Obb) -> bool {
+    let (axes, lo, hi) = solid;
+    let (tlo, thi) = extent(t, axes);
+    if (0..3).any(|k| tlo[k] > hi[k] + CONTACT_MARGIN || thi[k] < lo[k] - CONTACT_MARGIN) {
+        return false;
+    }
+    let edge = sub(t[1], t[0]);
+    let (Some(e), Some(n)) = (normalize(edge), normalize(cross(edge, sub(t[2], t[0])))) else {
+        return true;
+    };
+    let axes = [e, cross(n, e), n];
+    let (tlo, thi) = extent(t, &axes);
+    obb_overlaps(solid, &(axes, tlo, thi), CONTACT_MARGIN)
+}
+
+fn extent(t: &[V3; 3], axes: &[V3; 3]) -> (V3, V3) {
+    let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+    for p in t {
+        for k in 0..3 {
+            let w = dot(*p, axes[k]);
+            lo[k] = lo[k].min(w);
+            hi[k] = hi[k].max(w);
+        }
+    }
+    (lo, hi)
+}
+
+fn indices_in_range(mesh: &Mesh) -> bool {
+    let vertices = mesh.positions.len() / 3;
+    mesh.indices.iter().all(|&i| (i as usize) < vertices)
+}
+
+fn triangles_of(mesh: &Mesh) -> Vec<[V3; 3]> {
+    let at = |i: u32| std::array::from_fn(|k| f64::from(mesh.positions[i as usize * 3 + k]));
+    mesh.indices.chunks_exact(3).map(|t| [at(t[0]), at(t[1]), at(t[2])]).collect()
+}
+
+/// The surface of the cavity a solid leaves: its own, facing the other way.
+fn turned_inward(mut solid: Mesh) -> Mesh {
+    // `prepare_prism` accepts a solid of either winding.
+    if crate::mesh_check::signed_volume(&solid) > 0.0 {
+        solid.indices.chunks_exact_mut(3).for_each(|t| t.swap(1, 2));
+        solid.normals.iter_mut().for_each(|n| *n = -*n);
+    }
+    solid
+}
+
+#[cfg(test)]
+#[path = "sealed_tests.rs"]
+mod tests;

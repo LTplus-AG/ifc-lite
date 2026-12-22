@@ -10,6 +10,7 @@
 //! two neighbours it guards give different observable results, so swapping or
 //! dropping one turns it red:
 //!
+//! - sealed cavities taken out before any stage;
 //! - Partition before ParamRect on the untouched core of a two-body wall;
 //! - ParamRect before Bool2d (both fixtures eligible on one host);
 //! - malformed recut before the flap clip;
@@ -113,6 +114,24 @@ fn plate_with_both_fast_paths() -> (Mesh, VoidContext) {
         residual: None,
     });
     (host, ctx)
+}
+
+/// Sealed cavities are taken out before any stage: the exact tail would read
+/// the enclosed box as an opening authored too short and extend it
+/// through the slab.
+#[test]
+fn sealed_cavities_are_taken_out_before_the_stages() {
+    let host = box_mesh([-2.0, -2.0, -0.4], [2.0, 2.0, 0.0]);
+    let rect = |x: f64, z0: f64, z1: f64| {
+        CutterKind::Rectangular(Point3::new(x, -0.25, z0), Point3::new(x + 0.5, 0.25, z1), Some(Vector3::z()))
+    };
+    let ctx = context(vec![rect(-1.0, -0.3, -0.088), rect(0.5, -0.5, 0.1)]);
+    let removed = |out: &Mesh| 4.0 * 4.0 * 0.4 - mesh_signed_volume(out).abs();
+    let staged = GeometryRouter::new().cut_in_frame(host.clone(), &ctx, 1, world_host_bounds(&host), false);
+    assert!((removed(&staged) - 0.25 * 0.8).abs() < 1e-3, "alone, the stages must cut the enclosed box through");
+    let out = GeometryRouter::new().apply_void_context(host, &ctx, 1);
+    assert!(crate::exact_topology::strict_closed_mesh(&out));
+    assert!((removed(&out) - 0.25 * (0.212 + 0.4)).abs() < 1e-3, "removed {}", removed(&out));
 }
 
 /// ParamRect is tried before Bool2d: on a host both can cut, the parametric

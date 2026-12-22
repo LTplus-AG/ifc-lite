@@ -1,0 +1,140 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! Openings that lie wholly inside the host (#14136). Every expected volume
+//! is the authored box arithmetic, not a reading of another cut.
+
+use super::super::tests::{axis_frame, ctx_of, framed_box_mesh, mesh_volume, rot_z_frame, watertight};
+use crate::router::voids::{CutterKind, VoidContext};
+use crate::router::GeometryRouter;
+use crate::{Mesh, Vector3};
+
+const FORMER: f64 = 0.5 * 0.5 * 0.212;
+
+fn opening(mesh: Mesh, depth: Vector3<f64>) -> CutterKind {
+    let (lo, hi) = mesh.bounds();
+    CutterKind::NonRectangular(mesh, lo.cast(), hi.cast(), Some(depth))
+}
+
+fn vertical(mesh: Mesh) -> CutterKind {
+    opening(mesh, Vector3::z())
+}
+
+fn slab(half: f64, frame: [[f64; 3]; 3]) -> Mesh {
+    framed_box_mesh([0.0, 0.0, -0.2], frame, [half, half, 0.2])
+}
+
+/// A 400 mm slab turned by `degrees` in plan, with rows of 500 x 500 x 212 mm
+/// void formers on a 700 mm grid. One opening carries one row as one mesh,
+/// the way the model in #14136 is classified: turned in plan, the formers'
+/// world bounding boxes overlap, although the formers are 200 mm apart.
+fn slab_with_formers(n: usize, degrees: f64) -> (Mesh, VoidContext) {
+    let frame = rot_z_frame(degrees.to_radians());
+    let at = |i: usize| 0.7 * i as f64 - 0.35 * (n - 1) as f64;
+    let row = |r: usize| {
+        let mut mesh = Mesh::new();
+        for c in 0..n {
+            let [x, y] = [0, 1].map(|k| frame[0][k] * at(c) + frame[1][k] * at(r));
+            mesh.merge(&framed_box_mesh([x, y, -0.194], frame, [0.25, 0.25, 0.106]));
+        }
+        vertical(mesh)
+    };
+    (slab(0.35 * n as f64 + 0.3, frame), ctx_of((0..n).map(row).collect()))
+}
+
+/// Before the fix the turned grid of 12 came back open, with most formers
+/// missing.
+#[test]
+fn every_void_former_in_a_slab_is_cut_at_any_turn_14136() {
+    const N: usize = 12;
+    for degrees in [0.0, 48.0] {
+        let router = GeometryRouter::new();
+        let (host, ctx) = slab_with_formers(N, degrees);
+        let cut = router.apply_void_context(host.clone(), &ctx, 1);
+        assert!(router.take_csg_failures().is_empty(), "{degrees}: every cut succeeds");
+        assert!(watertight(&cut), "{degrees}: the slab stays closed");
+        assert_eq!(cut.triangle_count(), 12 + 12 * N * N, "{degrees}: six faces per former");
+        let removed = mesh_volume(&host) - mesh_volume(&cut);
+        let expected = (N * N) as f64 * FORMER;
+        assert!((removed - expected).abs() < 1.0e-4 * expected, "{degrees}: removed {removed}, expected {expected}");
+    }
+}
+
+/// One opening with an enclosed solid and one that goes through: the first
+/// becomes a cavity, the second is still cut by the stages.
+#[test]
+fn an_opening_is_split_where_only_some_solids_are_enclosed() {
+    let router = GeometryRouter::new();
+    let host = slab(2.0, axis_frame());
+    let mut solids = framed_box_mesh([-1.0, 0.0, -0.194], axis_frame(), [0.25, 0.25, 0.106]);
+    solids.merge(&framed_box_mesh([1.0, 0.0, -0.2], axis_frame(), [0.25, 0.25, 0.4]));
+    let cut = router.apply_void_context(host.clone(), &ctx_of(vec![vertical(solids)]), 1);
+    assert!(watertight(&cut));
+    let removed = mesh_volume(&host) - mesh_volume(&cut);
+    assert!((removed - (FORMER + 0.25 * 0.4)).abs() < 1.0e-4, "removed {removed}");
+}
+
+/// The top face of `host` keeps an outline edge that the side face splits at a
+/// point 5 um off the line, as the boolean-operand hygiene leaves it.
+fn with_dropped_sliver(mut host: Mesh, outward: [f64; 3]) -> Mesh {
+    let at = |m: &Mesh, i: u32| -> [f64; 3] { std::array::from_fn(|k| f64::from(m.positions[i as usize * 3 + k])) };
+    let is_side_top = |t: &[u32]| {
+        let normal: f64 = (0..3).map(|k| f64::from(host.normals[t[0] as usize * 3 + k]) * outward[k]).sum();
+        let top = |i: u32| at(&host, i)[2].abs() < 1.0e-6;
+        normal > 0.9 && t.iter().filter(|&&i| top(i)).count() == 2
+    };
+    let t = host.indices.chunks_exact(3).position(is_side_top).expect("a side triangle on the top edge");
+    let mut tri = [0, 1, 2].map(|k| host.indices[t * 3 + k]);
+    while at(&host, tri[2])[2].abs() < 1.0e-6 {
+        tri.rotate_left(1);
+    }
+    let [a, b, c] = tri;
+    let (pa, pb) = (at(&host, a), at(&host, b));
+    let mid: [f64; 3] = std::array::from_fn(|k| pa[k] * 0.7 + pb[k] * 0.3 + 5.0e-6 * outward[k]);
+    let m = (host.positions.len() / 3) as u32;
+    host.add_vertex(mid.into(), outward.into());
+    host.indices[t * 3..t * 3 + 3].copy_from_slice(&[a, m, c]);
+    host.add_triangle(m, b, c);
+    host
+}
+
+/// The reporter's slab has such seams once it is turned in plan. Left open,
+/// the element's cavities were wound outward and their volume added.
+#[test]
+fn cavities_join_a_closed_host_where_hygiene_dropped_a_sliver_14136() {
+    let router = GeometryRouter::new();
+    let frame = rot_z_frame(48.0_f64.to_radians());
+    let (host, ctx) = slab_with_formers(3, 48.0);
+    let host = with_dropped_sliver(host, frame[0]);
+    assert!(!watertight(&host), "premise: the seam is open");
+    let mut cut = router.apply_void_context(host.clone(), &ctx, 1);
+    assert!(watertight(&cut), "the seam is closed");
+    crate::mesh_orient::orient_mesh_outward(&mut cut);
+    let removed = mesh_volume(&host) - mesh_volume(&cut);
+    assert!((removed - 9.0 * FORMER).abs() < 1.0e-3 * FORMER, "removed {removed}");
+}
+
+fn splits(host: &Mesh, openings: Vec<CutterKind>) -> bool {
+    super::split(host, &ctx_of(openings), Default::default()).is_some()
+}
+
+/// What is not certainly a separate cavity is left to the stages.
+#[test]
+fn contact_free_air_and_walls_are_left_to_the_stages() {
+    let host = slab(2.0, axis_frame());
+    let at = |x: f64, z: f64| framed_box_mesh([x, 0.0, z], axis_frame(), [0.25, 0.25, 0.1]);
+    assert!(splits(&host, vec![vertical(at(0.0, -0.2))]), "the control is sealed");
+    assert!(!splits(&host, vec![vertical(at(0.0, -0.1005))]), "0.5 mm of cover");
+    assert!(!splits(&host, vec![vertical(at(0.0, -0.2)), vertical(at(0.5004, -0.2))]), "0.4 mm apart");
+
+    // Inside the bounds of an L-shaped slab, but in the notch.
+    let mut notched = framed_box_mesh([-1.0, 0.0, -0.2], axis_frame(), [1.0, 2.0, 0.2]);
+    notched.merge(&framed_box_mesh([1.5, -1.5, -0.2], axis_frame(), [0.5, 0.5, 0.2]));
+    assert!(!splits(&notched, vec![vertical(at(1.0, -0.2))]), "free air");
+
+    // A window authored short of both wall faces is extended through instead.
+    let wall = framed_box_mesh([0.0; 3], axis_frame(), [2.0, 0.15, 1.5]);
+    let window = framed_box_mesh([0.0; 3], axis_frame(), [0.5, 0.1, 0.5]);
+    assert!(!splits(&wall, vec![opening(window, Vector3::y())]), "a horizontal opening");
+}

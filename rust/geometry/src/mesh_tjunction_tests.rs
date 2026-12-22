@@ -103,3 +103,35 @@ fn a_kept_corner_counts_in_the_folded_pass_14343() {
     let whole = cleaned(&[([0, 1, 2], false), ([0, 1, 3], true)]);
     assert_eq!(whole, (mesh.positions.clone(), walls_and_across.clone(), vec![0, 1, 2, 3, 4]));
 }
+
+/// A kept corner on a folded edge cannot be split there itself. The grid-based
+/// cleanup drops it and splits the two triangles across; so must this one.
+#[test]
+fn a_kept_corner_refuses_no_split_of_its_neighbours_14343() {
+    let mut mesh = Mesh::new();
+    for p in [
+        [0.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [0.5, 0.0, 0.0],
+        [0.02, 0.0, 4e-6],
+        [0.5, 0.0, 1.0],
+        [0.0, -0.0, 0.0],
+        [1.0, -0.0, 0.0],
+        [0.5, -2.0, 0.0],
+        [0.5, -1.0, 0.0],
+    ] {
+        mesh.positions.extend(p);
+        mesh.normals.extend([0.0, 0.0, 1.0]);
+    }
+    let walls_and_across = [0, 3, 4, 3, 2, 4, 2, 1, 4, 6, 5, 7, 6, 5, 8];
+    let cleaned = |corner: &[u32], slivers: &[([u32; 3], bool)]| {
+        let (mut mesh, mut kept) = (mesh.clone(), [&walls_and_across, corner].concat());
+        split_across_dropped_slivers(&mut mesh, &mut kept, slivers, SNAP_GRID, Repair::Source, &mut None, 8);
+        kept
+    };
+    let dropped = cleaned(&[], &[([0, 1, 2], false), ([0, 1, 3], false)]);
+    assert!(dropped.len() > walls_and_across.len() + 6, "control: both are split");
+    let kept = cleaned(&[0, 1, 3], &[([0, 1, 2], false), ([0, 1, 3], true)]);
+    assert_eq!(kept.len(), walls_and_across.len() + 6 + 3, "both are split, the corner is not");
+    assert!(kept.ends_with(&[0, 1, 3]));
+}

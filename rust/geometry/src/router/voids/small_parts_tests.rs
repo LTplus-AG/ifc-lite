@@ -209,6 +209,30 @@ fn only_the_small_part_leaves_the_host_14427() {
     );
 }
 
+/// A part gets the source cleanup before placement: its face across an edge
+/// with a flat triangle on it is split there, and the flat triangle goes.
+#[test]
+fn a_kept_part_is_cleaned_as_source_geometry_14427() {
+    let mut host = fan([3., 0.2, 0.5]);
+    let base = host.vertex_count() as u32 - 1;
+    // The edge from the middle of the fan up to `base + 1`, `base + 2` halfway.
+    for p in [[0., 0., 2.], [0., 0., 1.], [2., 0., 2.], [0., 2., 1.]] {
+        host.add_vertex(Point3::from(p.map(|c| c * 0.0005)), Vector3::z());
+    }
+    let [top, half, whole, split] = [1, 2, 3, 4].map(|k| base + k);
+    for [a, b, c] in [[0, top, whole], [0, half, top], [0, split, half], [half, split, top]] {
+        host.add_triangle(a, b, c);
+    }
+    let flat = |mesh: &Mesh| {
+        let faces = mesh.indices.chunks_exact(3).filter_map(|t| corners(mesh, t));
+        faces.filter(|[a, b, c]| (b - a).cross(&(c - a)).norm() == 0.).count()
+    };
+    assert_eq!((flat(&host), host.triangle_count()), (1, 260));
+    clean_host(&mut host);
+    let aside = set_aside(&mut host, &wedge()).expect("out of reach");
+    assert_eq!((flat(&aside), aside.triangle_count()), (0, 260));
+}
+
 #[test]
 fn a_host_with_a_boolean_item_keeps_its_operand_cleanup_14427() {
     use crate::router::processing::SourceHygiene;

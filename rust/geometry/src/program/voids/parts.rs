@@ -11,7 +11,11 @@ pub(super) struct Parts {
     hosts: Hosts,
     /// What was set aside from each part not kept yet, in part order.
     aside: std::vec::IntoIter<Option<Mesh>>,
+    rejoined: Rejoined,
 }
+
+/// Per mesh of the output, the index its rejoined small parts start at.
+pub(super) type Rejoined = Vec<Option<usize>>;
 
 /// The cut host geometry: merged frame parts are cut in place; voided
 /// sub-meshes are collected anew, keeping only non-empty ones.
@@ -43,18 +47,24 @@ impl Parts {
         Ok(Self {
             hosts,
             aside: aside.into_iter(),
+            rejoined: Vec::new(),
         })
     }
 }
 
 /// Keep a cleaned part, with what was set aside from it behind it.
 pub(super) fn keep_cut(parts: &mut Parts, id: u32, mut mesh: Mesh) {
-    if let Some(aside) = parts.aside.next().flatten() {
+    let aside = parts.aside.next().flatten();
+    let from = aside.as_ref().map(|_| mesh.indices.len());
+    if let Some(aside) = aside {
         if mesh.indices.is_empty() {
             mesh = aside;
         } else {
             mesh.merge(&aside);
         }
+    }
+    if matches!(parts.hosts, Hosts::Merged { .. }) || !mesh.is_empty() {
+        parts.rejoined.push(from);
     }
     match &mut parts.hosts {
         Hosts::Merged { parts, next } => {
@@ -82,9 +92,10 @@ pub(super) fn take_part(parts: &mut Parts) -> Option<(u32, Mesh)> {
     }
 }
 
-pub(super) fn parts_output(parts: Parts) -> ProductOutput {
-    match parts.hosts {
+pub(super) fn parts_output(parts: Parts) -> (ProductOutput, Rejoined) {
+    let output = match parts.hosts {
         Hosts::Merged { parts, .. } => ProductOutput::Parts(parts),
         Hosts::Styled(queue) => ProductOutput::Styled(queue.into_done()),
-    }
+    };
+    (output, parts.rejoined)
 }

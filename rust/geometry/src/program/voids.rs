@@ -25,7 +25,7 @@ use ifc_lite_core::{DecodedEntity, EntityDecoder};
 
 mod frame;
 mod parts;
-use parts::{keep_cut, parts_output, take_part, Parts};
+use parts::{keep_cut, parts_output, take_part, Parts, Rejoined};
 
 enum Cutting {
     /// Cut the current part by the context.
@@ -44,6 +44,8 @@ enum Phase<'a> {
     /// `id` is the current part's geometry id (styled only).
     /// The context is boxed with the control: it would otherwise size every program.
     Cuts { context: Box<VoidContext>, parts: Parts, id: u32, step: Cutting },
+    /// Every part is cut; [`VoidControl::place`] completes it.
+    Placing(ProductOutput, Rejoined),
     Complete(Result<ProductOutput>),
     Taken,
 }
@@ -104,7 +106,7 @@ impl<'a> VoidControl<'a> {
             Phase::Openings { poll: Some(_), .. } => Some(ProgramStage::Source),
             Phase::Cuts { step: Cutting::Cut(_) | Cutting::Clean(_), .. } => Some(ProgramStage::Numerical),
             Phase::Complete(_) => None,
-            Phase::Openings { poll: None, .. } | Phase::Cuts { .. } | Phase::Taken => {
+            Phase::Openings { poll: None, .. } | Phase::Cuts { .. } | Phase::Placing(..) | Phase::Taken => {
                 return Err(ProgramError::Outstanding)
             }
         })
@@ -137,7 +139,7 @@ impl<'a> VoidControl<'a> {
                 }
                 Cutting::Taken => Err(ProgramError::StaleRequest),
             },
-            Phase::Complete(_) | Phase::Taken => Err(ProgramError::StaleRequest),
+            Phase::Placing(..) | Phase::Complete(_) | Phase::Taken => Err(ProgramError::StaleRequest),
         }
     }
 
@@ -271,12 +273,12 @@ impl<'a> VoidControl<'a> {
                 keep_cut(&mut parts, part_id, cut);
                 match take_part(&mut parts) {
                     Some((next_id, next)) => (part_id, mesh) = (next_id, next),
-                    None => break Phase::Complete(Ok(parts_output(parts))),
+                    None => break placing(parts),
                 }
             };
         }
         match &self.phase {
-            Phase::Complete(_) => Ok(()),
+            Phase::Placing(..) | Phase::Complete(_) => Ok(()),
             _ => Err(ProgramError::Outstanding),
         }
     }
@@ -357,6 +359,11 @@ fn next_cut<'a>(context: Box<VoidContext>, mut parts: Parts, id: u32, mesh: Mesh
 fn advance<'a>(context: Box<VoidContext>, mut parts: Parts) -> Phase<'a> {
     match take_part(&mut parts) {
         Some((id, mesh)) => Phase::Cuts { context, parts, id, step: Cutting::Cut(mesh) },
-        None => Phase::Complete(Ok(parts_output(parts))),
+        None => placing(parts),
     }
+}
+
+fn placing<'a>(parts: Parts) -> Phase<'a> {
+    let (output, rejoined) = parts_output(parts);
+    Phase::Placing(output, rejoined)
 }

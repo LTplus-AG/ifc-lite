@@ -9,8 +9,9 @@
 //! an authored part whose edges are shorter than that, for the sake of a cut
 //! that never comes near it. [`clean_host`] therefore leaves a part alone when
 //! operand cleanup would erase it, and [`set_aside`] takes the unreached small
-//! parts out before the cut, with the source cleanup an element without
-//! openings gets. The caller puts them back behind the cut host.
+//! parts out before the cut. They get what an element without openings gets:
+//! source cleanup before placement, and corners settled after each rounding.
+//! The caller puts them back behind the cut host.
 //!
 //! A part is a set of triangles connected through shared vertex positions. A
 //! host with no such part keeps its buffers, and so its cut, bit for bit.
@@ -33,8 +34,10 @@ const MERGEABLE_EDGE: f64 = 1.75e-4;
 /// area. Rounding slivers on an ordinary body stay orders of magnitude below.
 const ERASED_AREA: f64 = 1.0e-3;
 
-/// Operand cleanup for a host about to be cut, keeping the parts it would
-/// erase as authored. [`set_aside`] settles those once the openings are known.
+/// Operand cleanup for a host about to be cut. The parts it would erase get
+/// source cleanup instead, here in the object frame: placed far out, f32
+/// flattens faces that are whole as authored. [`set_aside`] decides on those
+/// parts once the openings are known.
 /// Only for a host without boolean items (`SourceHygiene::apply_by_origin`).
 pub(crate) fn clean_host(mesh: &mut Mesh) {
     let kept = if mesh.needs_degenerate_cleanup() {
@@ -43,11 +46,20 @@ pub(crate) fn clean_host(mesh: &mut Mesh) {
         Vec::new()
     };
     mesh.clean_degenerate_exact_indexed();
-    kept.into_iter().for_each(|part| mesh.indices.extend(part));
+    for part in kept {
+        let source = shell(mesh, &part);
+        let mut cleaned = source.clone();
+        cleaned.clean_source_surface(&[]);
+        if (&cleaned.positions, &cleaned.indices) == (&source.positions, &source.indices) {
+            mesh.indices.extend(part);
+        } else {
+            mesh.merge(&cleaned);
+        }
+    }
 }
 
-/// Take the small parts no opening reaches out of `mesh`, cleaned as source
-/// geometry. A reached part that [`clean_host`] kept gets its operand cleanup
+/// Take the small parts no opening reaches out of `mesh`, their corners
+/// settled after placement. A reached part that [`clean_host`] kept gets its operand cleanup
 /// here instead, and stays to be cut.
 pub(crate) fn set_aside(mesh: &mut Mesh, context: &VoidContext) -> Option<Mesh> {
     if !mesh
@@ -71,9 +83,7 @@ pub(crate) fn set_aside(mesh: &mut Mesh, context: &VoidContext) -> Option<Mesh> 
     for part in &unreached {
         // One at a time: whether a needle is sealed is judged on its own part.
         let mut part = shell(mesh, part);
-        if part.clean_source_surface(&[]) {
-            part.settle_corners(); // the host is placed already
-        }
+        part.settle_corners(); // the host is placed already
         if aside.is_empty() {
             aside = part;
         } else {
@@ -91,6 +101,16 @@ pub(crate) fn set_aside(mesh: &mut Mesh, context: &VoidContext) -> Option<Mesh> 
         *mesh = shell(mesh, &mesh.indices);
     }
     (!aside.indices.is_empty()).then_some(aside)
+}
+
+/// Settle the corners of the parts put back into `mesh` from index `from` on:
+/// placing the finished cut rounded them once more.
+pub(crate) fn settle_aside(mesh: &mut Mesh, from: usize) {
+    let aside = mesh.indices.split_off(from.min(mesh.indices.len()));
+    let mut indices = std::mem::replace(&mut mesh.indices, aside);
+    mesh.settle_corners();
+    indices.append(&mut mesh.indices);
+    mesh.indices = indices;
 }
 
 /// Remove the parts `wanted` selects and return their indices, by first

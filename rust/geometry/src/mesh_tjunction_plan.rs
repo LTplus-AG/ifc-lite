@@ -138,7 +138,8 @@ impl Plan {
 
     /// Kept corners are left out of a split, but `tri` must not be split where
     /// the grid-based cleanup, which counts every apex, refuses to: a neighbour
-    /// would open that is closed without them. Its refusals count here too.
+    /// would open that is closed without them. Its refusals count here too,
+    /// except those of a kept corner itself, which that cleanup drops.
     pub(super) fn start_triangle(&mut self, mesh: &Mesh, tri: [u32; 3], h_eps: f64) {
         if !self.corners {
             return;
@@ -146,7 +147,8 @@ impl Plan {
         let splits = if self.fold { &self.folded } else { &self.spelled };
         let GridWalk { split, refused } = grid_split_sides(splits, tri.map(|i| key_of(mesh, i, self.fold)), h_eps);
         self.only = Some(split);
-        if self.fold {
+        let [a, b, c] = tri.map(|i| pos_of(mesh, i));
+        if self.fold && height(a, b, c).is_some_and(|h| h >= h_eps) {
             self.refused.extend(refused);
         }
     }

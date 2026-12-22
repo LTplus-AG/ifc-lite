@@ -5,6 +5,7 @@
 use super::{hosts_complete, Phase, VoidControl};
 use crate::program::product::{ProductControl, ProductOutput};
 use crate::router::processing::SourceHygiene;
+use crate::router::voids::small_parts::settle_aside;
 use crate::{GeometryRouter, Result};
 use ifc_lite_core::{DecodedEntity, EntityDecoder};
 
@@ -39,22 +40,40 @@ impl<'a> VoidControl<'a> {
         hosts_complete(self.host, ids, hosts)
     }
 
-    /// Place a completed cut into the caller's frame, once.
+    /// Place a completed cut into the caller's frame, once. The small parts
+    /// that rejoined it were rounded again, so their corners settle here.
     pub(super) fn place(&mut self, router: &GeometryRouter) {
-        let Phase::Complete(Ok(output)) = &mut self.phase else {
-            return;
-        };
-        let Some(at) = self.frame.take_placement() else {
-            return;
-        };
-        match output {
-            ProductOutput::Parts(parts) => {
-                parts.iter_mut().for_each(|part| router.place_root_frame_cut(part, &at))
+        let (mut output, rejoined) = match std::mem::replace(&mut self.phase, Phase::Taken) {
+            Phase::Placing(output, rejoined) => (output, rejoined),
+            Phase::Complete(Ok(output)) => (output, Vec::new()),
+            phase => {
+                self.phase = phase;
+                return;
             }
-            ProductOutput::Styled(subs) => {
-                subs.subs_mut(0).for_each(|sub| router.place_root_frame_cut_sub(sub, &at))
+        };
+        if let Some(at) = self.frame.take_placement() {
+            let from = rejoined.iter().copied().chain(std::iter::repeat(None));
+            match &mut output {
+                ProductOutput::Parts(parts) => {
+                    for (part, from) in parts.iter_mut().zip(from) {
+                        router.place_root_frame_cut(part, &at);
+                        from.into_iter().for_each(|from| settle_aside(part, from));
+                    }
+                }
+                ProductOutput::Styled(subs) => {
+                    for (sub, from) in subs.subs_mut(0).zip(from) {
+                        router.place_root_frame_cut_sub(sub, &at);
+                        from.into_iter().for_each(|from| settle_aside(&mut sub.mesh, from));
+                    }
+                }
+                ProductOutput::Retained(..) => {}
             }
-            ProductOutput::Retained(..) => {}
         }
+        // Moving this cut onto a copy would round those parts again, unsettled.
+        #[cfg(not(target_arch = "wasm32"))]
+        if rejoined.iter().any(Option::is_some) {
+            router.observe_cut_part(self.host.id, || false);
+        }
+        self.phase = Phase::Complete(Ok(output));
     }
 }

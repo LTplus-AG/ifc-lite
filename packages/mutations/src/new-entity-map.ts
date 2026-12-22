@@ -6,7 +6,6 @@ import { ReferenceSlotIndex, referenceSlot } from './reference-slot-index.js';
 import type { NewEntity } from './types.js';
 import { observeEntityAttributes, withoutEntityExposure } from './entity-read-barrier.js';
 import { restoreEntityOrder } from './restore-entity-order.js';
-import { literalText } from './overlay-reference-candidates.js';
 
 // Every `declare`d field of NewEntityMap. A field missing here is enumerable,
 // and Safari then fails to clone the map (see the constructor).
@@ -91,7 +90,7 @@ export class NewEntityMap extends Map<number, NewEntity> {
     const references = new Set<number>(), visited = new Set<unknown[]>(), pending: unknown[] = [withoutEntityExposure(() => entity.attributes)];
     let read = 0;
     for (; pending.length; read++) {
-      const value = literalText(pending.pop());
+      const value = pending.pop();
       if (Array.isArray(value) && !visited.has(value)) { visited.add(value); for (const child of value) pending.push(child); }
       // Native relationship readers also accept parsed numeric endpoints.
       // Keep coordinates/measures out of these buckets; relationship readers

@@ -8,6 +8,7 @@ import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
 import { entityTypeMutation, guardedMetadataRecord, hasViewAttributeValue, isEditedRecord, viewNewEntity, type MetadataReadView } from './effective-metadata-record.js';
 import { inversePropertyRelationships, propertyReference, type PropertyReadView } from './current-property-record.js';
 import { getInheritanceChain, normalizeIfcTypeName } from './ifc-schema.js';
+import { namesMember, relationMembers } from './relation-members.js';
 import { selectionRelationshipEditIds } from './selection-relationship-edits.js';
 import {
   CurrentQuantityRefusal,
@@ -251,13 +252,13 @@ export function createTypeAssignmentResolver(
       if (error instanceof CurrentQuantityRefusal) return EXHAUSTED_RESOLVER;
       throw error;
     }
-    if (!record || record.type.toUpperCase() !== TYPE_REL || !Array.isArray(record.attributes[4])) continue;
-    const rawMembers = record.attributes[4];
+    if (!record || record.type.toUpperCase() !== TYPE_REL) continue;
+    const members = relationMembers(view, id, record);
+    if (!members) continue;
     const target = assignmentTarget(view, id, record.attributes[5]);
     if (target === undefined) continue;
     const edited = hasEditedAssignment(view, id);
-    for (const value of rawMembers) {
-      const ref = propertyReference(value);
+    for (const ref of members) {
       if (ref !== null && !firstBySubject.has(ref) && (edited || isRecorded(id, ref))) firstBySubject.set(ref, target);
     }
   }
@@ -280,8 +281,9 @@ export interface LocalTypeWork {
   creationOrder?: ReadonlyMap<number, number>;
 }
 
-/** The limit is roughly what `createTypeAssignmentResolver` would read of the type rows.
- * It leaves out what the view walks, because one local read walks that as well. */
+/** The limit is roughly what `createTypeAssignmentResolver` would read. The reference count
+ * also covers property relationships, so many of those keep reads local for longer. What the
+ * view walks is left out, because one local read walks that as well. */
 export function newLocalTypeWork(store: IfcDataStore, view: MetadataReadView): LocalTypeWork {
   // @raw-entity-enumeration-ok a size estimate; no row is read from this bucket
   let rows = store.entityIndex.byType.get(TYPE_REL)?.length ?? 0;
@@ -356,10 +358,10 @@ export function localPropertyTypeId(
     if (view.isDeleted(id) || !(recorded.has(id) || hasEditedAssignment(view, id))) continue;
     try {
       const row = guardedMetadataRecord(store, id, view, undefined, budget.chargeReadableMembers);
-      const members = Array.isArray(row?.attributes[4]) ? row.attributes[4] : [];
-      work.spent += ROW_WORK + members.length;
+      const members = row?.attributes[4];
+      work.spent += ROW_WORK + (Array.isArray(members) ? members.length : 0);
       if (row?.type.toUpperCase() !== TYPE_REL) continue;
-      if (members.some(value => propertyReference(value) === subject)) {
+      if (namesMember(view, id, row, subject)) {
         const target = assignmentTarget(view, id, row.attributes[5]);
         if (target !== undefined) return target;
       }

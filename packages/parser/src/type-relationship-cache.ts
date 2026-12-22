@@ -129,7 +129,7 @@ export function createTypeRelationshipCache<R extends TypeRelationshipsLike>(
       // again after each edit, so build it only once local reads would cost as much. A view
       // that cannot name its edited rows needs the index to find them.
       const work = entry.localWork ??= newLocalTypeWork(store, view);
-      const walk = entry.typeAssignment ? 0 : lookupWork(view);
+      const walk = entry.typeAssignment || entry.globalRefusal === 'resource-limit' ? 0 : lookupWork(view);
       if (entry.globalRefusal !== 'resource-limit'
         && (entry.typeAssignment || !view.getAttributeOverrideEntityIds || work.spent + walk > work.limit)) {
         const indexed = lenientTypeId(store, view, entry, entityId);

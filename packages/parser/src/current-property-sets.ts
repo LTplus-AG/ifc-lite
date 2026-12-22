@@ -7,6 +7,7 @@ import { EntityExtractor } from './entity-extractor.js';
 import type { MetadataReadView } from './effective-metadata-record.js';
 import { extractPsetsFromIds, type TypePropertyInfo } from './on-demand-extractors.js';
 import { propertyDefinitionRefsOfValue } from './property-definition-refs.js';
+import { namesMember } from './relation-members.js';
 import { inversePropertyRelationships, propertyRecord, propertyReference, type PropertyReadView } from './current-property-record.js';
 import { appendSetsFromSecondSource, setIdentityKey } from './property-set-merge.js';
 import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
@@ -31,8 +32,7 @@ function relations(store: IfcDataStore, view: PropertyReadView, subject: number,
     return left === right ? a - b : left - right;
   }).filter(id => {
     const row = propertyRecord(store, id, view);
-    return row?.type.toUpperCase() === type && Array.isArray(row.attributes[4])
-      && row.attributes[4].some(value => propertyReference(value) === subject);
+    return row?.type.toUpperCase() === type && namesMember(view, id, row, subject);
   });
 }
 

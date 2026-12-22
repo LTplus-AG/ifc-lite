@@ -4,7 +4,7 @@
 
 import type { EffectiveEntityOverlay, IfcAttributeValue } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
-import { resolveEffectiveEntityRecord, type EffectiveEntityRecord, type MaterializationGuard } from './effective-entity-record.js';
+import { convertedValues, resolveEffectiveEntityRecord, type EffectiveEntityRecord, type MaterializationGuard } from './effective-entity-record.js';
 import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
 import { normalizeIfcTypeName } from './ifc-schema.js';
 import { createSchemaEntityNameSnapshot, type SchemaEntityNameSnapshot } from './schema-entity-name.js';
@@ -156,6 +156,13 @@ function checkCachedAggregates(attributes: readonly unknown[], guard: Materializ
   }
 }
 
+/** `positionalMetadataValue`, noting a `{ typed }` that turned into a list. */
+function relationshipValue(value: unknown): unknown {
+  const read = positionalMetadataValue(value);
+  if (read !== value && Array.isArray(read)) convertedValues.set(read, new Set(read.keys()));
+  return read;
+}
+
 /** sourceRecord is the immutable source snapshot already decoded during
  * coverage accounting; applying the view must not fetch those bytes twice. */
 export function effectiveMetadataRecord(
@@ -198,11 +205,13 @@ export function guardedMetadataRecord(
   const created = view && viewNewEntity(view, expressId);
   // Source-empty stores cannot reveal source attributes through a stale accessor closure.
   // Named/positional edits may still supply a known field on an otherwise unreadable row.
-  const base = created ? { ...created, attributes: created.attributes.map(positionalMetadataValue) } : (sourceRecord ?? (store.source?.length ? store.getEntity(expressId) : {
+  const row = created || (sourceRecord ?? (store.source?.length ? store.getEntity(expressId) : {
     type: sourceFreeMetadataType(store, expressId), attributes: [],
   }));
-  if (!base) return null;
+  if (!row) return null;
   const retype = view ? entityTypeMutation(view, expressId) : undefined;
+  const readValue = /^IFCREL/i.test(retype ?? row.type) ? relationshipValue : positionalMetadataValue;
+  const base = created ? { ...created, attributes: created.attributes.map(readValue) } : row;
   let complete = true;
   const guard: MaterializationGuard | undefined = beforeMaterialize && ((attributes) => {
     const check = beforeMaterialize(attributes);
@@ -215,7 +224,7 @@ export function guardedMetadataRecord(
   const result = resolveEffectiveEntityRecord(base, {
     retype,
     named: view?.getAttributeMutationsForEntity(expressId).map(row => [row.name, namedMetadataValue(row.value, retype ?? base.type, row.name, store.schemaVersion)] as const) ?? [],
-    positional: [...(view?.getPositionalMutationsForEntity(expressId) ?? [])].map(([index, value]) => [index, positionalMetadataValue(value)] as const),
+    positional: [...(view?.getPositionalMutationsForEntity(expressId) ?? [])].map(([index, value]) => [index, readValue(value)] as const),
   }, store.schemaVersion, memo?.names, guard);
   const normalized = { ...result, type: normalizeIfcTypeName(result.type) };
   // A row with a skipped aggregate is one caller's view, not the shared record.

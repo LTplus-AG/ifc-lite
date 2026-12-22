@@ -5,7 +5,8 @@
 // edit decoded all type rows. An element's own rows and the index must give the same type.
 import { expect, it, vi } from 'vitest';
 import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
-import { IfcParser, extractTypePropertiesOnDemand } from './index.js';
+import type { IfcAttributeValue } from '@ifc-lite/data';
+import { IfcParser, extractPropertiesOnDemand, extractTypePropertiesOnDemand } from './index.js';
 import { resolveCurrentTypeId, resolveCurrentTypeIdForProperties } from './current-type-relationships.js';
 
 const WALLS = 200;
@@ -99,15 +100,6 @@ const recovery: Array<[string, string[], number, Edit]> = [
   ['a row the parser could not link', unlinked, 1, () => {}],
   ['the same row after a rename', unlinked, 1, editor => { editor.setAttribute(9000, 'Name', 'Renamed'); }],
   ['the same row after an edit to its members', unlinked, 2, editor => { editor.setPositionalAttribute(9000, 4, ['#1000']); }],
-  ['an added row whose member is a literal', [], 2, editor => {
-    editor.removeEntity(5000);
-    editor.addEntity('IfcRelDefinesByType', [guid(9), null, null, null, [{ literal: '#1000' }], '#2']);
-  }],
-  ['an added row whose member was edited to a literal', [], 2, editor => {
-    editor.removeEntity(5000);
-    const { expressId } = editor.addEntity('IfcRelDefinesByType', [guid(9), null, null, null, ['#1001'], '#2']);
-    editor.setPositionalAttribute(expressId, 4, [{ literal: '#1000' }]);
-  }],
   ['an added row restored after a later one', [], 1, (editor, view) => {
     editor.removeEntity(5000);
     const add = (type: string) => editor.addEntity('IfcRelDefinesByType', [guid(9), null, null, null, ['#1000'], type]).expressId;
@@ -127,6 +119,57 @@ it.each(recovery)('gives a wall the same type before and after indexing: %s', as
   for (let i = 1; i < WALLS; i++) late.typeOf(i);
   expect(early.typeOf(0)).toBe(expected);
   expect(late.typeOf(0)).toBe(expected);
+});
+
+// The file writes these as quoted text or typed values, so they name no wall. The last
+// value says whether an edit replaces a real reference.
+const wrapped: Array<[string, IfcAttributeValue, boolean]> = [
+  ['quoted text', [{ literal: '#1000' }], false],
+  ['quoted text set by an edit', [{ literal: '#1000' }], true],
+  ['a typed number', { typed: { type: 'IfcInteger', value: 1000 } }, false],
+  ['a typed number set by an edit', { typed: { type: 'IfcInteger', value: 1000 } }, true],
+  ['a typed number without the IFC prefix', { typed: { type: 'Integer', value: 1000 } }, false],
+  ['a typed text', { typed: { type: 'IfcLabel', value: '#1000' } }, false],
+];
+it.each(wrapped)('does not apply a relationship to a wall that it names only as %s', async (_name, members, edit) => {
+  for (const readable of [false, true]) for (const reads of [0, WALLS]) {
+    const { store, view, editor, typeOf } = await open();
+    if (readable) editor.removeEntity(4);
+    editor.removeEntity(5000);
+    for (const [type, target] of [['IfcRelDefinesByType', '#2'], ['IfcRelDefinesByProperties', '#3']]) {
+      const { expressId } = editor.addEntity(type, [guid(9), null, null, null, edit ? ['#1000'] : members, target]);
+      if (edit) editor.setPositionalAttribute(expressId, 4, members);
+    }
+    for (let i = 1; i < reads; i++) typeOf(i);
+    for (const when of ['before', 'after']) {
+      const state = `${when} another edit, ${reads} reads, ${readable ? 'no' : 'one'} unreadable row`;
+      expect(typeOf(0), state).toBeNull();
+      expect(resolveCurrentTypeId(store, wall(0), view), state).toBeNull();
+      expect(extractPropertiesOnDemand(store, wall(0), view), state).toEqual([]);
+      editor.setAttribute(wall(9), 'Name', 'Renamed');
+    }
+  }
+});
+
+it.each([["'#0' and leading zeros", '#0', '#01000'], ['a number beyond the id range', '#99999999999999999999', '#1000']])('reads %s as the saved file does', async (_name, first, second) => {
+  for (const reads of [0, WALLS]) {
+    const { store, view, editor, typeOf } = await open();
+    editor.removeEntity(5000);
+    editor.addEntity('IfcRelDefinesByType', [guid(9), null, null, null, [first], '#2']);
+    editor.addEntity('IfcRelDefinesByType', [guid(9), null, null, null, [second], '#1']);
+    editor.addEntity('IfcRelDefinesByProperties', [guid(9), null, null, null, [second], '#3']);
+    for (let i = 1; i < reads; i++) typeOf(i);
+    expect(typeOf(0)).toBe(1);
+    expect(extractPropertiesOnDemand(store, wall(0), view).map(set => set.name)).toEqual(['P']);
+  }
+});
+
+it('does not read quoted text in the file as a reference after an edit to the same row', async () => {
+  const { view, editor, typeOf } = await open([assignment(9000, "('#1000')", '#2')]);
+  editor.removeEntity(5000);
+  expect(typeOf(0)).toBeNull();
+  view.setPositionalAttribute(9000, 5, '#1');
+  expect(typeOf(0)).toBeNull();
 });
 
 it('gives the type the file gives first when the type rows are listed by id', async () => {

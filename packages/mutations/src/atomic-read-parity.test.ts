@@ -78,21 +78,6 @@ it('#9411 reference candidates include numeric references before and inside a sp
   for (const id of [300, 400]) expect(view.getAttributeOverrideReferenceCandidates(id)).toEqual([rel.expressId]);
 });
 
-it('#14468 reference candidates include literal references before and inside a sparse draft', () => {
-  const view = new MutablePropertyView(null, 'literal-ref');
-  const rel = view.createEntity('IfcRelDefinesByType', ['rel', null, null, null, [{ literal: '#100' }], { literal: '#200' }]);
-  const check = (draft: MutablePropertyView) => {
-    for (const id of [100, 200]) expect([...draft.getNewEntitiesReferencing(id)].map(row => row.expressId)).toEqual([rel.expressId]);
-  };
-  check(view);
-  view.runAtomic(draft => {
-    check(draft);
-    draft.setPositionalAttribute(rel.expressId, 4, [{ literal: '#300' }]);
-    expect(draft.getAttributeOverrideEntityIds(['IfcRelDefinesByType'], 300)).toEqual([rel.expressId]);
-  });
-  expect(view.getAttributeOverrideReferenceCandidates(300)).toEqual([rel.expressId]);
-});
-
 it('#14468 reports what a reference lookup reads, before and inside a sparse draft', () => {
   const view = new MutablePropertyView(null, 'lookup-size');
   const rows = [1, 2, 3].map(i => view.createEntity('IfcCartesianPoint', [[i, 0, 0]]));

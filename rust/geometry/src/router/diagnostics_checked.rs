@@ -3,16 +3,44 @@
 use super::GeometryRouter;
 use super::diagnostics::{ItemFailures, ProductFailures, UNATTRIBUTED_PRODUCT_ID};
 use crate::BoolFailure;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::{Cell, RefCell};
+
+/// One report per item, in the order the walks reach them. The drain sorts them
+/// once.
+#[derive(Default)]
+pub(super) struct ItemReports {
+    items: FxHashSet<u32>,
+    list: Vec<(u32, ItemFailures)>,
+}
+
+impl ItemReports {
+    /// `false`, and nothing kept, when `item` has a report already.
+    pub(super) fn add(&mut self, item: u32, reports: ItemFailures) -> bool {
+        let new = self.items.insert(item);
+        if new {
+            self.list.push((item, reports));
+        }
+        new
+    }
+
+    /// In item id order, so every platform drains them alike.
+    fn into_ordered(self) -> Vec<ItemFailures> {
+        // Packed (id, place), as the column index sorts its ids: the engine
+        // already holds this sort.
+        let mut order: Vec<u64> =
+            (0u64..).zip(&self.list).map(|(at, &(item, _))| (u64::from(item) << 32) | at).collect();
+        order.sort_unstable();
+        order.iter().map(|&key| self.list[key as u32 as usize].1.clone()).collect()
+    }
+}
 
 #[derive(Default)]
 pub(super) struct CsgScopeState {
-    /// The current product's failures of its boolean items, one report per item,
-    /// in item id order (so every platform drains them alike). A strategy retry
+    /// The current product's failures of its boolean items. A strategy retry
     /// meets the same items again and adds nothing, so only a final drain
     /// takes these (#14192).
-    pub(super) item_reports: RefCell<Vec<(u32, ItemFailures)>>,
+    pub(super) item_reports: RefCell<ItemReports>,
     /// Records dropped because the product already holds the item's report.
     /// Only its change is read (`cut_cache::admission`).
     pub(super) repeated: Cell<u64>,
@@ -130,7 +158,7 @@ impl GeometryRouter {
         let stopped = self.stopped_csg_failures.borrow();
         let items = self.csg_scope.item_reports.borrow();
         let logged: usize = current.values().chain(stopped.values()).map(Vec::len).sum();
-        logged + items.iter().map(|(_, item)| item.total()).sum::<u64>() as usize
+        logged + items.list.iter().map(|(_, item)| item.total()).sum::<u64>() as usize
     }
 
     /// Add the item reports to `target`. The router does not know their product.
@@ -140,7 +168,7 @@ impl GeometryRouter {
 
     /// Take the item reports in item id order.
     fn take_item_failures(&self) -> Vec<ItemFailures> {
-        self.csg_scope.item_reports.take().into_iter().map(|(_, item)| item).collect()
+        self.csg_scope.item_reports.take().into_ordered()
     }
 
     fn park_recorded_csg_failures(&self) {
@@ -283,7 +311,7 @@ struct ProductReports<'a> {
     parent: Option<FxHashMap<u32, Vec<BoolFailure>>>,
     depth: u32,
     parent_drained: bool,
-    parent_items: Option<Vec<(u32, ItemFailures)>>,
+    parent_items: Option<ItemReports>,
 }
 impl Drop for ProductReports<'_> {
     fn drop(&mut self) {

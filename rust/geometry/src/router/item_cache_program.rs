@@ -87,13 +87,10 @@ impl GeometryRouter {
     /// must not enter the cut cache.
     pub(crate) fn report_item(&self, item: u32, reports: Option<ItemFailures>) {
         let Some(reports) = reports else { return };
-        let mut held = self.csg_scope.item_reports.borrow_mut();
-        match held.binary_search_by_key(&item, |(id, _)| *id) {
-            Err(at) => held.insert(at, (item, reports)),
-            Ok(_) => {
-                let repeated = &self.csg_scope.repeated;
-                repeated.set(repeated.get() + reports.total());
-            }
+        let total = reports.total();
+        if !self.csg_scope.item_reports.borrow_mut().add(item, reports) {
+            let repeated = &self.csg_scope.repeated;
+            repeated.set(repeated.get() + total);
         }
     }
 }

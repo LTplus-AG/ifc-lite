@@ -63,6 +63,24 @@ describe('param_* tools over MCP', () => {
     expect(bare.warnings).toHaveLength(1);
   });
 
+  it('flexes with a row of the definition, and leaves a row of a catalog package unresolved without a bundle', async () => {
+    const width = (q: string) => ({ q, u: 'mm' });
+    const doc = JSON.parse(basin) as Record<string, unknown>;
+    doc.tables = { sizes: { columns: { width: { role: 'input' } }, rows: { W700: { width: width('700') } } } };
+    const flex = async (args: Record<string, unknown>) => {
+      const r = await session.call('param_flex', { doc, ...args });
+      expect(r.isError).toBeFalsy();
+      return structured(r);
+    };
+    expect(await flex({ row: 'W700' })).toMatchObject({ ok: true, properties: { 'bsi::ifc::prop::Width': 0.7 } });
+    expect(await flex({ row: 'W1' })).toMatchObject({ ok: false, diagnostics: [{ diagnostic: { code: 'rowUnknown' } }] });
+    expect(await flex({ row: 'W700', values: { width: width('600') } })).toMatchObject({ ok: false, diagnostics: [{ diagnostic: { code: 'rowNoMatch' } }] });
+    // Its own table names a catalog package.
+    expect(await flex({ doc: basin, row: 'B700' })).toMatchObject({ ok: false, diagnostics: [{ diagnostic: { code: 'unresolved' } }] });
+    const pack = { form: 'source', kind: 'package', id: 'example.org/x', version: '1.0.0', for: BASIN, columns: {}, rows: {} };
+    expect(structured(await session.call('param_check', { doc: pack }))).toMatchObject({ ok: false, diagnostics: [{ diagnostic: { code: 'unresolved', path: '#/for' } }] });
+  });
+
   it('refuses a patch that does not apply, naming the operation', async () => {
     const r = await session.call('param_edit', { doc: basin, ops: [{ op: 'remove', path: '/nope' }] });
     expect(r.isError).toBe(true);

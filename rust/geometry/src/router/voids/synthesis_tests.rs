@@ -670,6 +670,71 @@ fn remove_internal_membrane_keeps_a_slightly_turned_cap_on_a_deep_cutter() {
     assert_eq!(out.indices, cutter.indices, "a turned cap is not a membrane");
 }
 
+/// A round 100 mm opening of two solids glued at z = 0, one outline a 36-gon
+/// and the other the same outline with its coordinates rounded to 6 decimals,
+/// as a polyline would write it. The two caps differ by a few f32 steps, which
+/// their thin triangles do not take within the 1e-4 area rule, so part of the
+/// seam was kept, a closed double layer inside the opening.
+#[test]
+fn remove_internal_membrane_removes_a_seam_whose_outlines_are_rounded_apart() {
+    let ring = |c: f64, written: fn(f64) -> f64| -> Vec<(f64, f64)> {
+        let at = |a: f64| (c + written(0.05 * a.cos()), c + written(0.05 * a.sin()));
+        (0..36)
+            .map(|i| at(std::f64::consts::TAU * i as f64 / 36.0))
+            .collect()
+    };
+    for c in [
+        0.0,
+        0.3,
+        1.0,
+        1.137123456789,
+        2.234567890123,
+        10.0,
+        43.3,
+        137.3,
+    ] {
+        let mut cutter = prism(&ring(c, |x| x), -0.2, 0.0, [false, false]);
+        cutter.merge(&prism(
+            &ring(c, |x| (x * 1.0e6).round() / 1.0e6),
+            0.0,
+            0.2,
+            [false, false],
+        ));
+        assert_eq!(
+            caps_at(&cutter, 0.0),
+            68,
+            "premise: 34 cap triangles per prism at z = 0 (centre {c})"
+        );
+        let out = GeometryRouter::remove_internal_membrane(&cutter, Vector3::new(0.0, 0.0, 1.0));
+        assert_eq!(
+            caps_at(&out, 0.0),
+            0,
+            "the whole membrane goes (centre {c})"
+        );
+    }
+}
+
+/// Two unit squares glued at z = 0, two corners of the upper one a single f32
+/// step lower in x. The probe near the end of the shared diagonal lands on the
+/// square's edge, where that step decided which cap holds it: the whole seam
+/// was read as an overhang and kept.
+#[test]
+fn remove_internal_membrane_removes_a_seam_one_f32_step_apart() {
+    let step = (10.0_f32 - f32::from_bits(10.0_f32.to_bits() - 1)) as f64;
+    let lower: Vec<(f64, f64)> = SQUARE.iter().map(|&(x, y)| (x + 10.0, y + 10.0)).collect();
+    let mut upper = lower.clone();
+    upper[0].0 -= step;
+    upper[1].0 -= step;
+    let mut cutter = prism(&lower, -0.2, 0.0, [false, false]);
+    cutter.merge(&prism(&upper, 0.0, 0.2, [false, false]));
+    assert_ne!(
+        cutter.positions[12], cutter.positions[24],
+        "premise: the outlines differ"
+    );
+    let out = GeometryRouter::remove_internal_membrane(&cutter, Vector3::new(0.0, 0.0, 1.0));
+    assert_eq!(caps_at(&out, 0.0), 0, "the whole membrane goes");
+}
+
 /// Four 600-gon prisms stacked, each seam a centre fan against a corner fan:
 /// each seam is under the pair budget alone, but together they pass it. The
 /// budget is per mesh, so sampling stops and the seams stay as closed double

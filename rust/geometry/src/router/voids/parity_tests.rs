@@ -323,18 +323,19 @@ fn the_side_of_a_close_hit_on_a_sliver_is_exact() {
     assert_eq!(crossings(&[behind], origin, PARITY_RAY_DIR, 1e-9), 0);
 }
 
-/// The determinant of this sliver rounds to zero, and so does one coordinate of the
-/// hit: there is no quotient to compare. The exact side sees the crossing.
+/// The determinant of this sliver rounds to zero, and so does the numerator of the first
+/// coordinate: 0 / 0 would be read as a miss. The exact side sees the crossing.
 #[test]
 fn a_sliver_with_a_determinant_of_zero_is_crossed_without_a_floor() {
     let sliver = [
-        [-2.628280129402513, -0.6788895471191958, 1.3434414061960116],
-        [-3.082731002498334, -0.3375802266233769, 2.2950046012727707],
-        [-3.562652070597487, 0.022858147119195094, 3.2998991938039888],
+        [0.2570208096732358, 3.554615722936142, 3.7894299443307826],
+        [0.6066784686025681, 3.695562750805438, 4.3639194349633055],
+        [0.8871916078296775, 3.8086376177293104, 4.824804092727606],
     ];
+    let origin = [0.08149419049150264, 2.6122831840477154, 2.944028033482951];
     let dir = [0.3015113, 0.5573281, 0.7738901];
     for det_eps in [1e-9, 0.0] {
-        assert_eq!(crossings(&[sliver], [-4.0, -2.0, 0.0], dir, det_eps), 1, "floor {det_eps}");
+        assert_eq!(crossings(&[sliver], origin, dir, det_eps), 1, "floor {det_eps}");
     }
 }
 

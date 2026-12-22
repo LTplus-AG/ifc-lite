@@ -30,7 +30,7 @@ pub(super) fn symbolic_point_in_tri_proj(c: &ImplicitPoint, t: &Tri, n: [f64; 3]
 }
 
 /// Per-triangle exact coincident-face test (see [`on_surface_normal`]).
-fn on_surface_tri(c: [f64; 3], t: &Tri) -> Option<[f64; 3]> {
+pub(in crate::kernel::arrangement) fn on_surface_tri(c: [f64; 3], t: &Tri) -> Option<[f64; 3]> {
     if orient3d_explicit(t[0], t[1], t[2], c) != Sign::Zero {
         return None; // c not on t's plane
     }

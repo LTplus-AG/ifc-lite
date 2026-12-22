@@ -224,3 +224,25 @@ fn end_swept_area_budget_refusal_refuses_the_solid() {
     assert!(end_regions.is_none());
     assert!((volume(&plan.evaluate().unwrap()) - 48.).abs() < 1e-9);
 }
+
+/// Both ends draw on one 4096-area budget, so two composites of 2100 areas
+/// each, either of which fits alone, refuse the solid together.
+#[test]
+fn both_ends_share_one_composite_budget() {
+    let areas = |id: u32, child: u32, count: usize| {
+        let children = vec![format!("#{child}"); count].join(",");
+        format!("#{id}=IFCCOMPOSITEPROFILEDEF(.AREA.,$,({children}),$);\n")
+    };
+    let source = |count: usize| {
+        SOURCE.replace("(#1,#5,#3,3.,#2)", "(#20,#5,#3,3.,#21)")
+            + "\n"
+            + &areas(20, 1, count)
+            + &areas(21, 2, count)
+    };
+    let error = lower(&source(2100)).unwrap_err();
+    assert!(error.to_string().contains("Composite profile exceeds 4096 regions"), "{error}");
+    let TaperedExtrusionPlan::Regions { start_regions, end_regions, .. } = lower(&source(2000)).unwrap() else {
+        panic!("regions")
+    };
+    assert_eq!((start_regions.len(), end_regions.map(|end| end.len())), (2000, Some(2000)));
+}

@@ -377,10 +377,12 @@ fn a_box_with_a_cut_off_corner_is_not_filled_up() {
     let window = context(vec![rect([0.5, -0.1, 0.5], [1.2, 0.35, 1.5])], None);
     let cut = router.apply_void_context(host, &window, ID);
     assert_eq!(router.take_rect_fast_stats().fired, 0);
-    // That gate refuses every open cut, also of a host that was open before.
-    if cfg!(feature = "csg_topology_gate") {
-        return;
-    }
+    // That gate refuses every open cut, also of a host that was open before. The refusal is
+    // recorded, but the box cut that would replace it leaves 46 open edges (#14533).
+    let refused = router.take_csg_failures().get(&ID).is_some_and(|failures| {
+        failures.iter().any(|f| f.reason == crate::BoolFailureReason::OpenTopologyRejected)
+    });
+    assert_eq!(refused, cfg!(feature = "csg_topology_gate"));
     assert_eq!(open(&cut), 3);
     let volume = crate::mesh_check::signed_volume(&cut);
     assert!((volume - 2.325).abs() < 1e-3, "{volume} m3");

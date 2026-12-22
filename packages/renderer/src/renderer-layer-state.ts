@@ -7,8 +7,9 @@
  * First of the layers `Renderer` is built from (#13378); each extends the one before.
  * No layer above this one has a field: this constructor runs before theirs would be set.
  *
- * A member another layer uses is `protected` and marked `@internal`, which keeps it out of
- * the published declarations (`stripInternal`).
+ * A member another layer uses is `protected` and carries the internal tag, which keeps it out of
+ * the published declarations (`stripInternal`). Never write that tag in this header: the compiler
+ * reads a header as the first import's comment and would drop that import from the declarations.
  */
 
 import type { RendererPickingHost } from './renderer-live-hdr-and-picking.js';
@@ -183,7 +184,7 @@ export abstract class RendererState {
      * Without it a caller parked across the teardown waits forever, because
      * nothing after `destroy()` will ever reach `markReady()` — the host's
      * remount builds a NEW Renderer rather than re-initialising this one. The
-     * private `teardown()` deliberately does NOT set it: the teardown
+     * internal `teardown()` deliberately does NOT set it: the teardown
      * `initOnce()` runs on the previous init's objects is part of an init that
      * IS going to publish readiness, and its waiters must survive to be flushed.
      */

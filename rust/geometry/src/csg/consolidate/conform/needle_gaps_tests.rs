@@ -2,8 +2,16 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
+//! #NEEDLE: a dropped needle whose neighbours keep all three edges left a gap.
+
 use super::*;
-use crate::csg::consolidate::{conform::count_open_boundary_edges_at, tri_is_needle};
+use crate::csg::consolidate::{
+    conform::{count_open_boundary_edges_at, dropped_needles, emit_plans},
+    plan::append_baseline_plan,
+    plane_merge::PlaneTri,
+    plans::ConsolidationUse,
+    tri_is_needle,
+};
 use crate::csg::ClippingProcessor;
 use crate::kernel::{arrangement::box_mesh, mesh_bridge::tris_to_mesh};
 use crate::mesh_check::{is_watertight, signed_volume, strictly_paired_at};
@@ -68,26 +76,82 @@ fn a_needle_no_neighbour_waits_for_stays_out() {
     assert_eq!(output.indices, before);
 }
 
-/// #1007: the flap over an opening. Its neighbours meet along one long edge, so
-/// it stays out. It also stays out where a neighbour has all three corners: its
-/// two rim vertices are 6.6 um apart at 14 m, one point as far as f32 goes.
+/// The #1007 flap sat alone on its plane, so it is no candidate at all: the plane
+/// never becomes a region, and only regions report what they drop. Two needles on
+/// one plane do report.
 #[test]
-fn issue_1007_the_flap_over_the_opening_stays_out() {
-    let [p, q, far] = [
-        [4.672253608703613, -1.0, 12.385885238647461],
-        [4.672259330749512, -1.0, 12.385882377624512],
-        [1.047027587890625, -5.0, 14.07635498046875],
-    ];
-    let (inner, outer) = ([3.0, 2.0, 12.0], [2.0, -6.0, 12.5]);
+fn issue_1007_a_needle_alone_on_its_plane_is_never_a_candidate() {
+    let dropped = |tris: &[[[f64; 3]; 3]]| {
+        let tris: Vec<PlaneTri> = tris
+            .iter()
+            .map(|t| {
+                let v = t.map(Point3::from);
+                PlaneTri { v, normal: (v[1] - v[0]).cross(&(v[2] - v[0])).normalize(), tag: None }
+            })
+            .collect();
+        let mut plans = Vec::new();
+        append_baseline_plan(&tris, false, &mut 0, 1.0, &mut plans, ConsolidationUse::ClosedOutput);
+        let (output, complete) = emit_plans(&mut plans, false);
+        assert!(complete);
+        (output.triangle_count(), dropped_needles(&plans).len())
+    };
+
+    let [p, q, far] = FLAP;
+    assert_eq!(dropped(&[[p, far, q]]), (0, 0), "dropped, and not reported");
+
+    // A strip 0.449 x 4500 mm.
+    let [a, b, c, d] = [[0.0, 0.0], [0.449, 0.0], [0.449, 4500.0], [0.0, 4500.0]].map(|[y, z]| [0.0, y, z]);
+    assert_eq!(dropped(&[[a, b, c], [a, c, d]]), (0, 2), "a region reports its needles");
+}
+
+/// The #1007 flap: two rim vertices 5.7 um apart in x, and the far corner.
+const FLAP: [[f64; 3]; 3] = [
+    [4.672253608703613, -1.0, 12.385885238647461],
+    [4.672259330749512, -1.0, 12.385882377624512],
+    [1.047027587890625, -5.0, 14.07635498046875],
+];
+
+/// How many triangles the #1007 needle adds between the given faces, after a move
+/// by `by`. The faces are over `p`, `q`, `far` and two corners `inner`, `outer`.
+fn added_by_the_1007_needle(by: [f64; 3], faces: fn([[f64; 3]; 5]) -> [[[f64; 3]; 3]; 3]) -> usize {
+    let moved = |c: [f64; 3]| [c[0] + by[0], c[1] + by[1], c[2] + by[2]];
+    let [p, q, far] = FLAP.map(moved);
+    let (inner, outer) = (moved([3.0, 2.0, 12.0]), moved([2.0, -6.0, 12.5]));
     let flap = needle([p, far, q]);
     assert!(tri_is_needle(&flap.0));
-    for output in [
-        [[far, p, inner], [p, far, outer], [inner, p, outer]],
-        [[far, p, inner], [q, far, outer], [p, q, inner]],
-    ] {
-        let mut output = mesh(&output);
-        close_needle_gaps(&mut output, std::slice::from_ref(&flap));
-        assert_eq!(output.triangle_count(), 3);
+    let mut output = mesh(&faces([p, q, far, inner, outer]));
+    close_needle_gaps(&mut output, &[flap]);
+    output.triangle_count() - 3
+}
+
+/// Where the model has it, and moved so that no coordinate of the needle is over
+/// 2.1 m. There `reach` is 1 um and the two rim vertices are two corners; at 14 m it
+/// is 6.7 um and they are one.
+const AS_MODELLED: [f64; 3] = [0.0; 3];
+const NEAR_THE_ORIGIN: [f64; 3] = [-3.0, 3.0, -12.0];
+
+/// Two faces that meet along a long edge of the #1007 needle need no third one
+/// there, however far the model is from the origin.
+#[test]
+fn issue_1007_a_needle_on_an_edge_two_faces_share_stays_out() {
+    for by in [AS_MODELLED, NEAR_THE_ORIGIN] {
+        let added = added_by_the_1007_needle(by, |[p, _, far, inner, outer]| {
+            [[far, p, inner], [p, far, outer], [inner, p, outer]]
+        });
+        assert_eq!(added, 0, "moved by {by:?}");
+    }
+}
+
+/// With a face on each of its edges the same needle is no flap: its neighbours lie
+/// along both long sides, and without it the mesh has a gap 6 um wide. Known limit:
+/// at 14 m its two rim vertices count as one, so that gap stays.
+#[test]
+fn issue_1007_the_same_needle_closes_a_gap_where_its_corners_are_apart() {
+    for (by, expected) in [(AS_MODELLED, 0), (NEAR_THE_ORIGIN, 1)] {
+        let added = added_by_the_1007_needle(by, |[p, q, far, inner, outer]| {
+            [[far, p, inner], [q, far, outer], [p, q, inner]]
+        });
+        assert_eq!(added, expected, "moved by {by:?}");
     }
 }
 
@@ -132,15 +196,16 @@ fn other_dropped_needles_do_not_keep_the_right_one_out() {
     }
 }
 
-/// Two faces of a sheet without thickness close each other. They were never part
-/// of the mesh's surface, so they stay out.
+/// Two faces of a sheet without thickness close each other: every edge is used
+/// once each way, and none of them by the mesh, which has the corners but no edge
+/// between two of them. They were never part of its surface, so they stay out.
 #[test]
 fn needles_that_only_close_each_other_stay_out() {
-    let mut output = mesh(&[[A, C, D], [C, A, D]]);
+    let mut output = mesh(&[[A, D, E], [B, E, D], [C, D, E]]);
 
     close_needle_gaps(&mut output, &[needle([A, C, B]), needle([A, B, C])]);
 
-    assert_eq!(output.triangle_count(), 2);
+    assert_eq!(output.triangle_count(), 3);
 }
 
 /// One plane tag per triangle, or none (`Mesh::plane_tags`).

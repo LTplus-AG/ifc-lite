@@ -1156,8 +1156,8 @@ identical ones, each report it, also when the later ones reuse the first one's
 mesh from the item cache. `productsWithFailures` counts each of these products.
 Failures caused by the per-product CSG budget can still vary between runs,
 because a product that reuses a mesh spends none of its budget on it.
-`worstHosts` lists only products with failed openings, so a product can count in
-`productsWithFailures` and be missing there.
+`worstHosts` lists at most 16 products, and only those with failed openings, so a
+product can count in `productsWithFailures` and be missing there.
 
 Some cases differ. A product placed from an `IfcMappedItem` whose source mesh, or
 instanced template, came from another product does not repeat the failures inside

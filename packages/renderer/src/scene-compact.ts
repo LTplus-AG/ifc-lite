@@ -24,7 +24,7 @@ import { chosenMembers, forgetRegistrations, normalize, pageMode, pageRefusal, t
 import { registerPlacedMesh } from './scene-meshdata-registry.js';
 import { CompactUploadQueue } from './compact-upload-queue.js';
 import { settlePages, type PageLodBuild } from './compact-lod.js';
-import { cutMoves, decodedToBuckets, MOVE_CHUNK_INDICES, SettleMoves, type MoveChunk } from './compact-moves.js';
+import { appendPaged, cutMoves, decodedToBuckets, MOVE_CHUNK_INDICES, SettleMoves, type MoveChunk } from './compact-moves.js';
 import { forgetGroups } from './compact-groups.js';
 import { pageFrame } from './compact-frames.js';
 import type { CompactSnapshotSource } from './scene-snapshot-compact-pages.js';
@@ -90,8 +90,9 @@ export class SceneCompact {
     return rest;
   }
 
-  /** Work for the next `drain`: queued meshes, or a demotion asked for mid-frame. */
-  get hasQueued(): boolean { return this.queue.length > 0 || this.demotionPages.size > 0 || this.lod !== null || this.retired !== null || !!this.trimAfterDrain; }
+  /** Work for the next `drain`: queued meshes, or a demotion asked for mid-frame. The viewer finalizes a stream only once this is false. */
+  get hasQueued(): boolean { return this.queue.length > 0 || this.demotionPages.size > 0 || this.lod !== null || this.owesRebuild || !!this.trimAfterDrain; }
+  private get owesRebuild(): boolean { return this.retired !== null && !this.store.untrimmed && !this.streaming; } // a stream's pages wait for its own trim, so its finalize must not wait for them
 
   /** Move `page`'s meshes (only those) to buckets at the next `drain`: a need found while a frame is drawn
    *  (a page that would have to be split into sub-batches), when the batch list must not change under it. */
@@ -115,8 +116,7 @@ export class SceneCompact {
     this.trimAfterDrain = 'restore'; this.took = true;
     return true;
   }
-  get stats(): CompactStoreStats { return this.store.stats; }
-  get size(): number { return this.store.size; }
+  get stats(): CompactStoreStats { return this.store.stats; } get size(): number { return this.store.size; }
   snapshotSource(): CompactSnapshotSource | null { return this.store.size === 0 ? null : { pages: this.store.pageList(), slotOf: (m) => this.store.slotOf(m) }; }
   get meshCount(): number { return this.members.size; } get paged(): Iterable<MeshData> { return this.members.keys(); } took = false;
 
@@ -139,7 +139,7 @@ export class SceneCompact {
   /** Upload the queued meshes (or run a requested demotion, or a slice of the pages' LOD build). Returns whether anything changed. */
   drain(device: GPUDevice, pipeline: RenderPipeline, budgetMs = 8, deadline = Infinity): boolean {
     this.gpu = { device, pipeline };
-    if (this.retired && !this.store.untrimmed && this.queue.length === 0 && !this.streaming) this.trim(device, this.retired); // not before the stream's own trim
+    if (this.owesRebuild && this.queue.length === 0) this.trim(device, this.retired!);
     let demoted = this.lod !== null; // a slice of the LOD build (compact-lod.ts), half the budget: uploads get the rest
     if (this.lod?.step(budgetMs / 2)) { const { written } = this.lod; this.lod = null; if (written.length > 0) this.retired = this.retired === 'all' ? 'all' : new Set([...(this.retired ?? []), ...written]); }
     // A time-sliced finalize owns the batch list until it swaps: the demotion waits for it.
@@ -346,7 +346,7 @@ export class SceneCompact {
     const placed = appended.map((piece) => scene.modelTranslations.placeMesh(piece));
     if (streaming) for (const piece of placed) this.editPieces.add(piece);
     let failure: unknown, failed = false;
-    try { scene.appendToBatches(appended, this.gpu!.device, this.gpu!.pipeline, streaming, true); } catch (error) { failure = error; failed = true; }
+    try { appendPaged(scene, appended, this.gpu!, streaming); } catch (error) { failure = error; failed = true; }
     // The append skips none of these (`demoteChosen` judged their placed copies by its rule; a piece keeps its source's origin) and builds GPU batches last.
     // If it threw before registering them they are in no bucket: the pages still draw them, so pages and registrations stay.
     if (failed && !placed.every((piece) => scene.meshDataMap.get(piece.expressId)?.includes(piece))) {

@@ -111,3 +111,17 @@ export function decodedToBuckets(
     scene.meshQueue.push(...pieces);
   }
 }
+
+/**
+ * Append meshes that are leaving their pages. Those draw them now, so while a stream is under way each needs a
+ * fragment even when the first-paint budget of a cached load is spent: a mesh past it is first drawn by the
+ * finalize, and would be missing from every frame until then. The budget itself is left as it was.
+ */
+export function appendPaged(
+  scene: SceneCompactHost, meshes: MeshData[], gpu: { device: GPUDevice; pipeline: RenderPipeline }, streaming: boolean,
+): void {
+  const budget = scene.streamingFragmentIndexBudget;
+  scene.streamingFragmentIndexBudget = Number.POSITIVE_INFINITY;
+  try { scene.appendToBatches(meshes, gpu.device, gpu.pipeline, streaming, true); }
+  finally { scene.streamingFragmentIndexBudget = budget; }
+}

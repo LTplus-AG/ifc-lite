@@ -41,6 +41,19 @@ export function unpackIdPairs({ keys, values }: PackedIdPairs): Map<number, numb
   return map;
 }
 
+/** The map `pairs` stand for, built by the first call, which also lets go of the columns. */
+export function unpackIdPairsOnce(pairs: PackedIdPairs): () => Map<number, number> {
+  let packed: PackedIdPairs | undefined = pairs;
+  let map = new Map<number, number>();
+  return () => {
+    if (packed) {
+      map = unpackIdPairs(packed);
+      packed = undefined;
+    }
+    return map;
+  };
+}
+
 /**
  * Give `target[key]` its value on first read. Reading, copying (`{ ...target }`)
  * and cloning all see the built value, and an assignment replaces it, so the

@@ -448,7 +448,7 @@ export class Scene {
   // ones a finalize re-groups and rebuilds (#5358).
   streamedBucketKeys: Set<string> = new Set();
   /** Indices the transient streaming-fragment pass may still draw; see limitStreamingFragments. */
-  private streamingFragmentIndexBudget = Number.POSITIVE_INFINITY;
+  streamingFragmentIndexBudget = Number.POSITIVE_INFINITY; // read by compact-moves.ts
   /** Topology verdicts and fragment runs of the current stream (finalize assembles from them). */
   readonly streamWork = new StreamAssembly();
 

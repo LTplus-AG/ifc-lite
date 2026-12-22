@@ -35,7 +35,6 @@ export type {
   Edge,
   RelationshipInfo,
 } from './relationship-graph.js';
-export type { RelationshipEdgeRows } from './relationship-edge-rows.js';
 export { edgeSurvives, flattenRelationshipEdges, binarySearchU32 } from './relationship-graph-helpers.js';
 export type { FlattenedRelationshipEdge } from './relationship-graph-helpers.js';
 export { RelationshipType, relationshipTypeName } from './relationship-type.js';

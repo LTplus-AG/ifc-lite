@@ -36,42 +36,32 @@ Lessons:
 ## Compact uploads and the first finalize slice
 
 A fixed mesh cap prolonged the queue drain. Timing every small arrival also
-added render turns on Eiffel V2. Instead, check elapsed placement time during
-large bursts, keep the unconsumed suffix in place, and register the same placed
-shell for picking. Share the frame with flat uploads and count page settlement
-and regrouping against the first asynchronous rebuild slice.
+added render turns on the largest model. Instead, check elapsed placement time
+during bursts above the flat upload limit, keep the unconsumed suffix in place,
+and register the same placed shell for picking. Smaller arrivals stay whole.
+Share the frame with flat uploads and count page settlement and regrouping
+against the first asynchronous rebuild slice.
 
-Across two alternating local Ardia comparisons with their respective main builds,
-O-S1 showed the clearest reduction in the longest callback gap. Eiffel V2 was
-mixed and Snowdon was close to even. Settlement varied in both directions,
-including a long wait for O-S1 to advance past the initial preview on the
-rebased candidate. A shorter callback gap does not prove visible progress.
-Check visible changes separately from timing, and verify the settled camera
-and geometry before attributing a faster run to the renderer.
+A shorter callback gap does not prove visible progress. Check visible changes
+separately from timing, and verify the settled camera and geometry before
+attributing a faster run to the renderer.
 
 ## Moving settled compact groups in slices
 
 When a stream ends, compact groups whose bucket stays f32, or already holds f32
 meshes, move from pages to buckets. Done in one task this was the longest pause
-of the load. Move them in chunks of about 6,144 indices, each leaving its page
-and joining its bucket in the same task, and re-group once all have moved. An
-entity's meshes in one group stay in one chunk: the lattice check judges them
-together.
+of the load. Move them in small chunks, each leaving its page and joining its
+bucket in the same task, and re-group once all have moved. An entity's meshes in
+one group stay in one chunk: the lattice check judges them together.
 
-Four alternating local loads per side, one build with slicing on or off, headless
-Chrome on Apple Metal 3. Median longest frame gap around the settle, full range
-in brackets:
+This shortens the pause and leaves the settle time where it was. Larger chunks
+cost the same in total and overrun the frame budget by more.
 
-| Model | One task | Sliced |
-|---|---:|---:|
-| Eiffel V2 | 183 ms [175-195] | 65 ms [62-66] |
-| O-S1 | 162 ms [157-165] | 92 ms [74-99] |
-
-Time to settle did not improve: medians were 93 and 46 ms later, inside the
-spread of the runs. Chunks of 12,288 and 24,576 indices cost the same in total but
-ran past the 8 ms budget by more (13-21 ms slices against 10-17 ms). The gap left
-on Eiffel V2 comes about half a second later, when the parser's result is
-deserialized on the main thread and the panels render from it.
+Slicing makes every state between two chunks visible, so check what a frame
+draws there and what else can arrive there. Two defects passed the timing runs:
+a cached load that had spent its first-paint budget stopped drawing the moved
+meshes until the swap, and pages owed a rebuild kept the viewer waiting for a
+drain that waited for the next finalize.
 
 ## Parser lookups as typed columns (#14404)
 
@@ -79,47 +69,21 @@ The parser worker hands the viewer two stores per load, one when the spatial
 tree is ready and the finished one. Both carried whole-model lookups as `Map`s
 or arrays of pairs: relationship offsets and counts, element to storey, element
 to container, and the on-demand property maps. Structured clone rebuilds those
-entry by entry on the main thread. On Eiffel V2 (1.4 M records) that work, and
-the panel renders it triggers, ran in tasks of 110-130 ms in the second after
-the geometry had settled.
+entry by entry on the main thread, in the second after a large model settles.
 
 The lookups now cross as transferred typed columns. Relationship rows are read
 from the columns. Each remaining lookup becomes its plain `Map` when something
-first reads it. The viewer's annotation cache key hashed a printed line per
-element while a panel rendered; it now sums a numeric hash per pair.
-
-Five alternating pairs of local builds, headless Chrome on Apple Metal. Median
-[range] in ms; "after" counts from the end-of-stream settle.
-
-| Model | Worst frame gap after | Long-task time after | Settled |
-|---|---|---|---|
-| Eiffel V2 | 134 [128-141] → 86 [77-94] | 523 [459-552] → 331 [315-341] | 2,315 [2,252-2,429] → 2,180 [2,116-2,230] |
-| O-S1 | 94 [92-101] → 86 [77-90] | 221 [220-237] → 198 [185-260] | 2,646 [2,472-2,752] → 2,610 [2,552-2,655] |
-| Snowdon | 37 [34-39] → 38 [35-39] | none | 868 [810-872] → 854 [810-873] |
-
-The settled 3D view matched pixel for pixel on all three. Only the Eiffel V2
-settle time moved beyond the spread.
-
-The whole branch (sliced compact settle, shared frame budget, typed lookups)
-against the main revision it was merged with (05d3576770), same method, same
-WASM files, counted from the first draw:
-
-| Model | Worst frame gap | Long-task time | Settled |
-|---|---|---|---|
-| Eiffel V2 | 213 [204-216] → 87 [84-89] | 817 [781-826] → 356 [350-364] | 2,528 [2,515-2,611] → 2,351 [2,324-2,509] |
-| O-S1 | 265 [245-294] → 109 [94-124] | 771 [727-872] → 546 [472-633] | 3,168 [2,918-3,211] → 2,877 [2,792-3,130] |
-| Snowdon | 93 [92-159] → 85 [74-135] | 64 [0-112] → 52 [0-53] | 981 [902-1,012] → 941 [923-987] |
-
-Snowdon did not change beyond the spread. The machine was busy with other
-builds (load average 14-17), so compare the columns, not the absolute times.
-Five rounds suggested a later first draw on every model; ten more on Snowdon
-gave 215 [198-242] and 213 [201-266].
+first reads it, and the columns are let go. The viewer's annotation cache key
+hashed a printed line per element while a panel rendered; it now sums a numeric
+hash per pair. The gain grows with the number of records: clear on the largest
+model, small on a mid-size one, none on a small one. The measurements are in the
+pull request (#14456).
 
 **Lesson:** what `postMessage` costs the receiver follows the number of entries,
 not bytes. Replacing a `Map` or an array of pairs with two transferred arrays
 removes the work, where slicing the hydration would only have moved it. An
 earlier attempt that sent the unchanged hierarchy once instead of twice cut
-unpack time by 6 ms and left the worst gap alone, because a larger pause hid it.
+unpack time a little and left the worst gap alone, because a larger pause hid it.
 
 ## Thin wall containment after translation (#14414)
 

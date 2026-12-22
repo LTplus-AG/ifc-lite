@@ -46,6 +46,11 @@ const ON_DEMAND_MAPS = [
   ['document', 'onDemandDocumentMap'],
 ] as const;
 
+/** A function of its own: a closure made inside `hydrate` would keep the whole payload until every map has been read. */
+function deferIdListMap(store: IfcDataStore, field: typeof ON_DEMAND_MAPS[number][1], packed: Parameters<typeof unpackIdListMap>[0]): void {
+  defineOnFirstRead(store, field, () => unpackIdListMap(packed));
+}
+
 /** One instance per parse request, never a federation/global cache. */
 export class WorkerIndexReceiver {
   private seed?: PackedIndex | ColumnsByTypeIndex;
@@ -64,7 +69,7 @@ export class WorkerIndexReceiver {
       for (const [name, field] of ON_DEMAND_MAPS) {
         const packed = payload.packedOnDemand?.[name];
         if (!packed) continue;
-        if (payload.plainOnDemand) defineOnFirstRead(store, field, () => unpackIdListMap(packed));
+        if (payload.plainOnDemand) deferIdListMap(store, field, packed);
         else store[field] = new LazyPackedIdListMap(packed);
       }
       return store;

@@ -17,7 +17,7 @@ import {
   type SpatialHierarchy,
   type SpatialNode,
 } from '@ifc-lite/data';
-import { defineOnFirstRead, packIdPairs, unpackIdPairs, type PackedIdPairs } from './packed-id-pairs.js';
+import { defineOnFirstRead, packIdPairs, unpackIdPairsOnce, type PackedIdPairs } from './packed-id-pairs.js';
 
 interface SerializedSpatialNode {
   expressId: number;
@@ -112,12 +112,12 @@ export function spatialHierarchyFromColumns(columns: SpatialHierarchyColumns): S
   const storeyElevations = new Map<number, number>(columns.storeyElevations);
   const storeyHeights = new Map<number, number>(columns.storeyHeights);
   const elementToStorey = new Map<number, number>(columns.elementToStorey);
-  const { packedElementToStorey, packedElementToContainer } = columns;
-  let container = columns.elementToContainer
+  // No closure below may name `columns` or a packed field: the hierarchy keeps them, and the columns with them.
+  const packedStorey = columns.packedElementToStorey && unpackIdPairsOnce(columns.packedElementToStorey);
+  const packedContainer = columns.packedElementToContainer && unpackIdPairsOnce(columns.packedElementToContainer);
+  const container = columns.elementToContainer
     ? new Map<number, number>(columns.elementToContainer)
     : undefined;
-  const elementToContainer = (): Map<number, number> | undefined =>
-    (container ??= packedElementToContainer && unpackIdPairs(packedElementToContainer));
   const ambiguousStorey = columns.ambiguousStorey ? new Set<number>(columns.ambiguousStorey) : undefined; // #4311
   const reachableSpatialNodes = columns.reachableSpatialNodes ? new Set<number>(columns.reachableSpatialNodes) : undefined; // #4314
 
@@ -144,11 +144,11 @@ export function spatialHierarchyFromColumns(columns: SpatialHierarchyColumns): S
       // worker boundary.
       return findStoreyByElevation(storeyElevations, z);
     },
-    ...spatialLookups(project, bySpace, packedElementToContainer
-      ? { get: (elementId) => elementToContainer()?.get(elementId) }
+    ...spatialLookups(project, bySpace, packedContainer
+      ? { get: (elementId) => packedContainer().get(elementId) }
       : container),
   };
-  if (packedElementToStorey) defineOnFirstRead(hierarchy, 'elementToStorey', () => unpackIdPairs(packedElementToStorey));
-  if (packedElementToContainer) defineOnFirstRead(hierarchy, 'elementToContainer', elementToContainer);
+  if (packedStorey) defineOnFirstRead(hierarchy, 'elementToStorey', packedStorey);
+  if (packedContainer) defineOnFirstRead(hierarchy, 'elementToContainer', packedContainer);
   return hierarchy;
 }

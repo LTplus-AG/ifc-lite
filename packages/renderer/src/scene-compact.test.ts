@@ -1814,6 +1814,19 @@ describe('a stream end that moves many compact meshes to buckets', () => {
     assert.ok(pages(scene)[0].lodParts);
   });
 
+  it('keeps drawing every mesh when a cached load has spent its first-paint budget', async () => {
+    const gpu = fakeGpu(), scene = await streamed(gpu), before = drawn(scene);
+    scene.limitStreamingFragments(0); // what the flat uploads of a cache reload leave of it
+    let turns = 0;
+    await inTurns(scene.finalizeStreamingAsync(gpu.device, gpu.pipeline, 0), () => {
+      assert.deepEqual(drawn(scene), before);
+      turns++;
+    });
+    assert.ok(turns >= 4, `the meshes moved in ${turns} turns`);
+    flushAll(scene, gpu);
+    assert.deepEqual(scene.getCompactStats()?.decodes, { exact: 1501, shared: 1500 });
+  });
+
   it('never parts an entity\'s meshes of one bucket, which the lattice check judges together', async () => {
     const gpu = fakeGpu(), scene = await streamed(gpu, true), onPages = new Set<number>(), left = new Set<number>();
     await inTurns(scene.finalizeStreamingAsync(gpu.device, gpu.pipeline, 0), () => {
@@ -1839,6 +1852,34 @@ describe('a stream end that moves many compact meshes to buckets', () => {
     for (const id of [1499, 4499, 5001]) assert.ok(!meshes.includes(id));
     assert.ok(entitiesOf(buckets(scene)).includes(5002));
     assert.equal(scene.getEntityBoundingBox(5002)!.min.z, 5);
+    assert.ok(pages(scene).every((page) => page.lodParts), 'the pages left get their LOD parts');
+  });
+
+  it('drains a second model that uploads between two turns, so the finalize it needs can start', async () => {
+    const gpu = fakeGpu(), scene = await streamed(gpu);
+    const late = compactBatch(grid(7000, 64, 6, BLUE)).map((mesh) => ({ ...mesh, modelIndex: 1 }));
+    await inTurns(scene.finalizeStreamingAsync(gpu.device, gpu.pipeline, 0), (turn) => {
+      if (turn !== 1) return;
+      scene.queueMeshes(late);
+      scene.flushPending(gpu.device, gpu.pipeline);
+    });
+    flushAll(scene, gpu); // the viewer finalizes the second model once this has ended
+    settle(scene, gpu);
+    const { meshes } = drawn(scene);
+    assert.equal(meshes.length, 1501 + 1501 + 40 + 64);
+    assert.equal(new Set(meshes).size, meshes.length, 'each once');
+    assert.ok(pages(scene).every((page) => page.lodParts), 'every page has its LOD parts');
+  });
+
+  it('drains after a recolour of a paged mesh while its stream still runs', async () => {
+    const gpu = fakeGpu(), scene = await streamed(gpu);
+    scene.updateMeshColors(new Map([[5001, RED]]), gpu.device, gpu.pipeline);
+    flushAll(scene, gpu);
+    settle(scene, gpu);
+    const { meshes } = drawn(scene);
+    assert.equal(meshes.length, 1501 + 1501 + 40);
+    assert.equal(new Set(meshes).size, meshes.length, 'each once');
+    assert.ok(entitiesOf(buckets(scene)).includes(5001));
     assert.ok(pages(scene).every((page) => page.lodParts), 'the pages left get their LOD parts');
   });
 

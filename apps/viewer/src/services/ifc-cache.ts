@@ -214,10 +214,11 @@ export async function hasCached(key: string): Promise<boolean> {
 }
 
 /**
- * Delete a cache entry
+ * Delete a cache entry; with `write`, only if it is still the one from that write
  */
-export async function deleteCached(key: string): Promise<void> {
+export async function deleteCached(key: string, write?: SceneSnapshotWrite): Promise<void> {
   try {
+    if (write) { await updateEntryOfWrite(key, write, () => 'delete'); return; }
     const tx = await beginTransaction('readwrite');
     return await new Promise((resolve, reject) => {
       const store = tx.objectStore(STORE_NAME);
@@ -287,8 +288,8 @@ export async function getCacheStats(): Promise<{
   }
 }
 
-/** Rewrite the record if it is still the one from `write`, in one transaction. Resolves whether it was. */
-async function updateEntryOfWrite(key: string, write: SceneSnapshotWrite, update: (entry: CacheEntry) => CacheEntry | null): Promise<boolean> {
+/** Rewrite or delete the record if it is still the one from `write`, in one transaction. Resolves whether it was. */
+async function updateEntryOfWrite(key: string, write: SceneSnapshotWrite, update: (entry: CacheEntry) => CacheEntry | 'delete' | null): Promise<boolean> {
   const tx = await beginTransaction('readwrite');
   return new Promise<boolean>((resolve, reject) => {
     let stored = false;
@@ -299,7 +300,7 @@ async function updateEntryOfWrite(key: string, write: SceneSnapshotWrite, update
       if (!entry || entry.createdAt !== write.createdAt || entry.fullSourceHash !== write.fullSourceHash) return;
       const next = update(entry);
       if (!next) return;
-      store.put(next);
+      if (next === 'delete') store.delete(key); else store.put(next);
       stored = true;
     };
     tx.oncomplete = () => resolve(stored);

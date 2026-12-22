@@ -10,81 +10,15 @@ use super::diagnostics;
 use super::pass::{cancelled, PassContext, Passed};
 use super::phase_marks::{mark, Clock, Mark};
 use super::resolve::Times;
-use super::{csg_summary, instancing, ProcessingRequest, ProcessingResult, ProcessingSink};
+use super::{instancing, ProcessingRequest, ProcessingResult, ProcessingSink};
 use crate::style::ModelFinishes;
 use crate::types::mesh::MeshData;
 use crate::types::response::{CoordinateInfo, ModelMetadata, ProcessingStats};
-use rustc_hash::FxHashMap;
-use std::collections::HashMap;
 use std::time::Duration;
 
 #[path = "finalize_dispose.rs"]
 mod dispose;
 use dispose::{extract_and_dispose, DisposeBag, FinalizedFacts};
-
-/// The per-reason CSG warning: how many cuts failed, how many were accepted
-/// open-topology results rather than dropped cuts.
-fn warn_csg_failures(
-    csg_failures: &FxHashMap<u32, Vec<ifc_lite_geometry::BoolFailure>>,
-    total_csg_failures: usize,
-    products_with_failures: u64,
-) {
-    if total_csg_failures == 0 {
-        return;
-    }
-    let mut by_reason: HashMap<&'static str, usize> = HashMap::new();
-    for fails in csg_failures.values() {
-        for f in fails {
-            *by_reason.entry(f.reason.label()).or_insert(0) += 1;
-        }
-    }
-    // #4067: `KernelError` (the sole production emitter is
-    // `topology_diagnostic.rs`) records an ACCEPTED open-topology result -- the
-    // returned mesh is unchanged -- not a dropped cut. Partition the count
-    // before it's consumed into `breakdown` below.
-    let open_topology_accepted = *by_reason.get("KernelError").unwrap_or(&0);
-    let dropped = total_csg_failures - open_topology_accepted;
-    let mut breakdown: Vec<(&'static str, usize)> = by_reason.into_iter().collect();
-    breakdown.sort_by(|a, b| b.1.cmp(&a.1));
-    let breakdown = breakdown
-        .iter()
-        .map(|(reason, count)| format!("{reason}={count}"))
-        .collect::<Vec<_>>()
-        .join(" ");
-    tracing::warn!(target: "ifc_lite_processing::processor",
-        total_csg_failures,
-        products_with_failures,
-        dropped,
-        open_topology_accepted,
-        %breakdown,
-        "{}",
-        csg_summary::csg_summary_message(dropped, open_topology_accepted)
-    );
-}
-
-/// Recover the collector and count its attributed failures before reporting.
-struct CsgFailures {
-    failures: FxHashMap<u32, Vec<ifc_lite_geometry::BoolFailure>>,
-    total: usize,
-    products: u64,
-}
-
-impl CsgFailures {
-    fn collect(
-        collector: std::sync::Mutex<FxHashMap<u32, Vec<ifc_lite_geometry::BoolFailure>>>,
-    ) -> Self {
-        let failures = collector
-            .into_inner()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let total = failures.values().map(Vec::len).sum();
-        let products = ifc_lite_geometry::count_attributed_products(&failures);
-        Self {
-            failures,
-            total,
-            products,
-        }
-    }
-}
 
 /// Count recovered meshes and announce the final batches at cancellation boundaries.
 fn emit_final_batches(
@@ -178,11 +112,8 @@ pub(super) fn finish(
         instancing_plan, indexed_colour_split_ids, ..
     } = ctx;
 
-    let CsgFailures {
-        failures: csg_failures,
-        total: total_csg_failures,
-        products: products_with_failures,
-    } = CsgFailures::collect(diag.csg_failures);
+    let csg_failures = diag.csg_failures.into_inner().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let (total_csg_failures, products_with_failures) = (csg_failures.total(), csg_failures.products());
     let backstop_dropped = diag.backstop.into_inner();
     let refused_prepass_records =
         diagnostics::distinct_refusals(&decoder, deferred_style_refusals, &facts.unit_scales);
@@ -191,7 +122,7 @@ pub(super) fn finish(
     let point_cache_hits = diag.point_cache_hits.into_inner();
     let point_cache_misses = diag.point_cache_misses.into_inner();
     let faceted_brep_time_ms = diag.faceted_brep_ns.into_inner() / 1_000_000;
-    warn_csg_failures(&csg_failures, total_csg_failures, products_with_failures);
+    csg_failures.warn();
 
     let geometry_diagnostics =
         tracing::debug_span!(target: "ifc_lite_processing::processor", "collate_diagnostics")

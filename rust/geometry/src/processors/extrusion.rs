@@ -73,6 +73,24 @@ pub(crate) fn extrusion_local_transform<S: GeomScalar>(
         } else {
             None
         }
+    } else if local_direction.z.value() < 0.0 {
+        // Oblique and downward. The plain shear below would have
+        // det = dz < 0: a reflection, so every triangle the mesher winds
+        // outward would come out wound inward (negative signed volume), and
+        // the mesher never flips winding. Sweep the same solid the other way
+        // instead, as the Z-aligned branch does: from the far cap (the
+        // profile moved by depth * d) back along -d to the profile plane.
+        // That is the shear by -d (det = -dz > 0) then a translation by
+        // depth * d, so (x, y, 0) -> (x + dx*depth, y + dy*depth, dz*depth)
+        // and (x, y, depth) -> (x, y, 0).
+        #[rustfmt::skip]
+        let m = Matrix4::new(
+            one,  zero, -local_direction.x, depth * local_direction.x,
+            zero, one,  -local_direction.y, depth * local_direction.y,
+            zero, zero, -local_direction.z, depth * local_direction.z,
+            zero, zero, zero,               one,
+        );
+        Some(m)
     } else {
         // Local direction is NOT along Z - use SHEAR matrix (not rotation!)
         // A shear preserves the profile plane orientation while redirecting extrusion.

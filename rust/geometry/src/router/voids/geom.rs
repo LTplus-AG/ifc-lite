@@ -222,9 +222,12 @@ pub(super) use frame_rotate::{
 };
 pub(crate) use opening_frame::{bounds_are_the_box, infer_opening_frame, is_rectangular_box_mesh};
 pub(super) use parity::{
-    enclosing_winding_agreed, opening_engulfs_host_solid, opening_redundant_with_host, point_inside_mesh,
-    point_inside_mesh_agreed,
+    enclosing_winding_agreed, opening_engulfs_host_solid, opening_redundant_with_host,
+    point_inside_mesh_agreed, point_outside_mesh_agreed,
 };
+// The shard sweep now asks two rays; tests still probe with one.
+#[cfg(test)]
+pub(super) use parity::point_inside_mesh;
 
 #[path = "frame_project.rs"]
 mod frame_project;

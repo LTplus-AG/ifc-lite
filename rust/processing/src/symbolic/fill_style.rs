@@ -7,7 +7,7 @@
 //! IFC references: `IfcFillAreaStyle` (`FillStyles` is a set of
 //! `IfcFillStyleSelect`), `IfcFillAreaStyleHatching` (`HatchLineAppearance`,
 //! `StartOfNextHatchLine`, `HatchLineAngle` in `PLANEANGLEUNIT`),
-//! `IfcDraughtingPreDefinedColour` (eight named colours).
+//! `IfcDraughtingPreDefinedColour` (read by `colour_rgba`).
 
 use super::primitives::SymbolicFillStyle;
 use super::rebase::RenderFrameRebase;

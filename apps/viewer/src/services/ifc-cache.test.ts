@@ -466,6 +466,16 @@ describe('putSceneSnapshot', () => {
     assert.ok(await bytesEqual(hit.buffer, patterned(1 * KB, 1)), 'the entry itself is unchanged');
   });
 
+  it('deletes only the entry from the write it was given', async () => {
+    const first = (await setCached('k', patterned(1 * KB, 1), 'k.ifc', 1 * KB))!;
+    await delay(2);
+    const second = (await setCached('k', patterned(1 * KB, 2), 'k.ifc', 1 * KB))!;
+    await deleteCached('k', first);
+    assert.ok(await bytesEqual((await getCached('k'))!.buffer, patterned(1 * KB, 2)), 'the newer copy stays');
+    await deleteCached('k', second);
+    assert.equal(await getCached('k'), null);
+  });
+
   it('leaves a replaced or purged entry alone, and a rewrite drops the old snapshot', async () => {
     await setCached('k', patterned(1 * KB, 1), 'k.ifc', 1 * KB);
     const first = (await getCached('k'))!.createdAt!;

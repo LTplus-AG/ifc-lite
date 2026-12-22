@@ -53,9 +53,10 @@ impl GeometryRouter {
     /// per-product `worst_hosts` detail and are excluded from
     /// `products_with_failures` (see [`super::count_attributed_products`]);
     /// they do count towards the failure totals and the reason breakdown.
-    /// Real per-product attribution would mean threading the owning product id
-    /// down to every `processor.process` call site; that is a follow-up, not a
-    /// reason to keep dropping the records.
+    /// The failures of a boolean ITEM do not come through here: they are taken
+    /// per item, and [`Self::finish_product_failures`] hands them to the caller
+    /// that knows the product. The rest (a boolean inside an `IfcCsgSolid`) would
+    /// need the product id at every `processor.process` call site.
     ///
     /// `register` stores ONE `Rc` per custom processor under each supported IFC type
     /// (`IfcBooleanResult` and `IfcBooleanClippingResult` share an instance),

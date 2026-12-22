@@ -152,3 +152,36 @@ fn contact_is_on_within_the_flush_band_and_band_beyond_it() {
     let far_frame = CutterFrame::new(&far_cutter, Vector3::z()).unwrap();
     assert_eq!(contact(&far_frame, facet(1000.0, [1.0003; 3]), 1.0, flush_band(&far_frame)), Contact::On);
 }
+
+/// The flush band is read where the cutter's coordinates are largest. On a
+/// frame turned 45 degrees about +z, the frame box's `lo` and `hi` corners both
+/// sit ~707 m out, while the corner mixing `lo` across with `hi` along the
+/// depth sits ~1414 m out: reading two corners halved the band there.
+#[test]
+fn flush_band_is_read_at_the_farthest_corner_of_a_turned_frame() {
+    let s = std::f64::consts::FRAC_1_SQRT_2;
+    let depth = Vector3::new(s, s, 0.0);
+    // Probe the frame's axes, then lay a box out on them.
+    let probe = GeometryRouter::make_box_mesh(Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 1.0, 1.0));
+    let axes = CutterFrame::new(&probe, depth).unwrap().frame;
+    let at = |u: f64, v: f64, d: f64| Point3::from(axes.cross_a * u + axes.cross_b * v + axes.depth * d);
+    let corners = [(-1000.0, 0.0, 0.0), (0.0, 1.0, 1000.0)];
+    let mut cutter = Mesh::new();
+    let n = Vector3::new(0.0, 0.0, 1.0);
+    let mut farthest = 0.0_f64;
+    for i in 0..8 {
+        let pick = |k: usize, lo: f64, hi: f64| if i >> k & 1 == 0 { lo } else { hi };
+        let [lo, hi] = corners;
+        let p = at(pick(0, lo.0, hi.0), pick(1, lo.1, hi.1), pick(2, lo.2, hi.2));
+        farthest = farthest.max(p.coords.amax());
+        cutter.add_vertex(p, n);
+    }
+    for t in [[0, 1, 2], [1, 3, 2], [4, 6, 5], [5, 6, 7]] {
+        cutter.add_triangle(t[0], t[1], t[2]);
+    }
+    let frame = CutterFrame::new(&cutter, depth).unwrap();
+    assert!(farthest > 1400.0, "premise: a mixed corner is {farthest} m out");
+    let expected = flush_band_at(farthest);
+    let band = flush_band(&frame);
+    assert!((band - expected).abs() <= 1.0e-3 * expected, "flush band {band}, expected {expected}");
+}

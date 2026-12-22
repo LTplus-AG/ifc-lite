@@ -355,9 +355,8 @@ describe('OPFS meta.bin, lazy strings, and CSR entity index codecs', () => {
     const store = makeTestStore();
     const box = { min: [1, 2, 3] as [number, number, number], max: [4, 5, 6] as [number, number, number] };
     const instanced = { instancedGeometryHashes: new Map([[7, 11n]]), instancedGeometryAabbs: new Map([[7, box], [9, box]]) };
-    const decoded = decodeOpfsMeta(encodeOpfsMeta(store, emptyGeometry, { analysis: { meshes: [], instanced }, spatialDigest: '00ff' }), store.source, () => {});
+    const decoded = decodeOpfsMeta(encodeOpfsMeta(store, emptyGeometry, { analysis: { meshes: [], instanced } }), store.source, () => {});
     assert.ok(decoded?.analysis);
-    assert.equal(decoded.spatialDigest, '00ff');
     const restored = restoreInstancedEvidence(decoded.analysis.instanced);
     assert.equal(typeof Object.getOwnPropertyDescriptor(restored, 'instancedGeometryAabbs')?.get, 'function', 'a reopen allocates no box per occurrence up front');
     assert.deepEqual(restored.instancedGeometryAabbs, instanced.instancedGeometryAabbs);

@@ -24,8 +24,10 @@ import {
   type OpfsManifestEntry,
 } from './opfs-format.js';
 import { readOpfsSnapshotFiles } from './opfs-store.js';
-import { decodeOpfsSource, encodeOpfsSource, storeReadableAtReopen } from './opfs-source-codec.js';
+import * as sourceCodec from './opfs-source-codec.js';
 import { decodeOpfsGpuSnapshot, encodeOpfsGpuSnapshot } from './opfs-gpu-codec.js';
+
+const { decodeOpfsSource, encodeOpfsSource } = sourceCodec;
 
 function makeManifestEntry(key: string, totalBytes: number, lastAccessedAt: number): OpfsManifestEntry {
   return {
@@ -116,7 +118,7 @@ describe('OPFS source.bin and gpu.bin codecs', () => {
     const raw = new TextEncoder().encode(Array.from({ length: 400 }, (_, i) => `#${i}=IFCWALL('wall ${i}');`).join('\n'));
     const { contentKey, ...compressed } = compressSource(raw, 1024);
     const transfer = { kind: 'blocked' as const, contentKey, ...compressed };
-    const stored = storeReadableAtReopen(transfer, [{ byteOffset: 1000, byteLength: 100 }, { byteOffset: raw.length - 5, byteLength: 5 }, { byteOffset: raw.length, byteLength: 9 }],
+    const stored = sourceCodec.storeReadableAtReopen(transfer, [{ byteOffset: 1000, byteLength: 100 }, { byteOffset: raw.length - 5, byteLength: 5 }, { byteOffset: raw.length, byteLength: 9 }],
       (start, end) => raw.subarray(start, end));
     assert.deepEqual([...stored.storedMask].flatMap((mode, i) => mode === 1 ? [i] : []), [0, 1, stored.storedMask.length - 1]);
     assert.ok(!transfer.storedMask.includes(1), 'the live transfer is not modified');
@@ -124,7 +126,7 @@ describe('OPFS source.bin and gpu.bin codecs', () => {
     assert.ok(decoded);
     assert.deepEqual(decoded.materialize(), raw);
     assert.equal(decoded.contentKey, contentKey);
-    assert.equal(storeReadableAtReopen(stored, [{ byteOffset: 0, byteLength: 1 }], () => assert.fail('already verbatim')), stored);
+    assert.equal(sourceCodec.storeReadableAtReopen(stored, [{ byteOffset: 0, byteLength: 1 }], () => assert.fail('already verbatim')), stored);
   });
 
   it('round-trips gpu.bin with compact pages, LOD1, and instanced shards zero-copy', async () => {

@@ -232,7 +232,7 @@ export function useIfcLoader() {
 
     const { retryOperation: retryThisLoad = () => { void loadModel(source, target, { ...options, replacedScene: undefined, supersessionExempt: undefined, freedBefore: undefined }); } } = options ?? {}; // a Retry records the scene open then, and is a load the user started
     const showLoadError = loadFailureReporter(file, activity, retryThisLoad, options?.onLoadError);
-    const localAdmission = file && createLocalIfcLoadAdmission(file, { isCurrent, signal: metadataAbort.signal, onCancel: () => { activity.cancelled = true; primarySession?.settle(false); settleLoadUi(); },
+    const localAdmission = file && createLocalIfcLoadAdmission(file, { isCurrent, signal: metadataAbort.signal, onCancel: () => { activity.cancelled = true; if (initialized) updateModel(modelId, { loadState: 'error', loadError: 'declined' }); primarySession?.settle(false); settleLoadUi(); }, // a row begun before the prompt is discarded like a failed one
       onFailure: error => {
         const candidate = useViewerStore.getState().models.get(modelId);
         if (!initialized && candidate?.sourceFile === file && candidate.loadState === 'pending' && !candidate.geometryResult) updateModel(modelId, { sourceReadRefused: true });
@@ -376,8 +376,8 @@ export function useIfcLoader() {
         releaseCanceller.commit(); currentSession = ++loadSessionRef.current; sessionOwner.value = currentSession; primaryCommitted = true;
         clearDirectSnapshotOwner(); // release the old GPU scene only after admitting the replacement
       };
-      const initializeModel = (mode?: 'unbounded') => {
-        if (initialized) return;
+      const initializeModel = (mode?: 'unbounded' | 'snapshot') => {
+        if (initialized) { if (mode !== 'snapshot') primarySession?.settle(true); return; }
         commitPrimarySession();
         initialized = true;
         // Reset all viewer state before loading new file — PRIMARY ONLY. A
@@ -394,7 +394,7 @@ export function useIfcLoader() {
           resetGpuParametricForPrimaryLoad(prevScene);
           if (useViewerStore.getState().layerStack.length > 0) useViewerStore.getState().clearLayerStack();
         }
-        primarySession?.settle(true);
+        if (mode !== 'snapshot') primarySession?.settle(true); // a snapshot's adds wait until its ids are registered, or its load falls back
         shardGeneration = instancedShardSupplyToken(modelId); gpuParamGen = gpuParametricGeneration(); gpuParamModelGen = gpuParametricModelGeneration(modelId);
 
         // Reset memory accounting so per-load summaries don't accumulate across files.
@@ -501,6 +501,7 @@ export function useIfcLoader() {
         useViewerStore.getState().setLoadingFileName(file.name);
         loadedBufferByteLength = source.byteLength;
         loadStage = 'server-fetch';
+        if (initialized) primarySession?.settle(true); // a withdrawn snapshot already reset the viewer
         return handleServerLoadAttempt(() => loadFromServer(file, source, () => isStale(), metadataAbort.signal, modelId, initialized ? undefined : initializeModel), isStale, completeServerLoad);
       };
       localAdmission.setServer(async parsedBytes => !serverAttempted && target.kind === 'primary' && !useViewerStore.getState().mergeLayers && serverUploadsEnabled() && geometryKernel.serverEnabled
@@ -508,7 +509,7 @@ export function useIfcLoader() {
       const beginLoad = (skipPickStart = false) => { // normal admission or a decoded snapshot may start the primary
         commitPrimarySession(); // supersede old work before the new pick starter installs its own watchers
         if (!skipPickStart) runPickStart({ file, target, kernel: geometryKernel, retry: options?.isResourceRetry === true || options?.tierOverride !== undefined, isCurrent });
-        initializeModel();
+        initializeModel(skipPickStart ? 'snapshot' : undefined);
       };
       if (streamingMode !== 'off') {
         const head = await file.slice(0, FORMAT_HEAD_BYTES).arrayBuffer();
@@ -537,6 +538,7 @@ export function useIfcLoader() {
             beginLoad: (skip = false) => { try { beginLoad(skip); } catch (e) { opfsBeginThrew = true; opfsBeginErr = e; throw e; } },
             setProgress, setGeometryResult, updateModel, finalizeModel, settleLoadUi, revalidateServedCacheHit, watchLoadSupersession,
           });
+          if (opfsOutcome === 'served') primarySession?.settle(true);
           if (opfsOutcome === 'served' || opfsOutcome === 'stale') { if (opfsOutcome === 'stale' && !isStale()) { activity.cancelled = true; settleLoadUi(); } return; }
         } catch (err) { if (opfsBeginThrew) throw opfsBeginErr; console.warn('[OPFS Cache] fast reopen unavailable; falling back to cold parse:', err); }
         if (opfsBeginThrew) throw opfsBeginErr;

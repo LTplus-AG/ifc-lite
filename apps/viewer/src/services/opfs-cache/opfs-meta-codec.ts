@@ -93,8 +93,6 @@ export interface OpfsMetaExtras {
   georefFacts?: GeorefFacts | null;
   symbolicFlat?: FlatSymbolic;
   symbolicFlatComplete?: true;
-  /** `sourceSpatialDigest` of the encoded hierarchy. */
-  spatialDigest?: string;
 }
 
 interface MetaTable {
@@ -114,7 +112,6 @@ interface MetaTable {
   meshedExpressIds?: PayloadRef;
   symbolicFlat?: SerializedFlatSymbolic;
   symbolicFlatComplete?: true;
-  spatialDigest?: string;
   stringsOffsets: PayloadRef;
   stringsData: PayloadRef;
   entities: {
@@ -241,7 +238,6 @@ export function encodeOpfsMeta(store: IfcDataStore, geometry: OpfsGeometrySummar
     ...(meshedExpressIds ? { meshedExpressIds } : {}),
     ...(extras?.analysis ? { analysis: packAnalysisEvidence(extras.analysis.meshes, extras.analysis.instanced, packer, geometry.coordinateInfo) } : {}),
     ...(symbolicFlat ? { symbolicFlat, ...(extras?.symbolicFlatComplete ? { symbolicFlatComplete: true } : {}) } : {}),
-    ...(extras?.spatialDigest ? { spatialDigest: extras.spatialDigest } : {}),
     stringsOffsets,
     stringsData,
     entities,
@@ -261,7 +257,6 @@ export interface DecodedOpfsMeta {
   georefFacts?: GeorefFacts | null;
   symbolicFlat?: FlatSymbolic;
   symbolicFlatComplete?: true;
-  spatialDigest?: string;
 }
 
 /**
@@ -383,6 +378,5 @@ export function decodeOpfsMeta(
     hasGeorefFacts: table.hasGeorefFacts === true,
     ...(table.hasGeorefFacts ? { georefFacts: table.georefFacts ?? null } : {}),
     ...(symbolicFlat ? { symbolicFlat, ...(table.symbolicFlatComplete === true ? { symbolicFlatComplete: true } : {}) } : {}),
-    ...(typeof table.spatialDigest === 'string' ? { spatialDigest: table.spatialDigest } : {}),
   };
 }

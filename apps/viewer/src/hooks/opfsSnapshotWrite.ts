@@ -38,10 +38,9 @@ import { getWholeSourceForWorker, parseSymbolicFlatWithOutcome } from '../lib/ov
 import type { FlatSymbolic } from '../lib/overlay-parse/symbolic-flat.js';
 import { hasSymbolicOwners } from './symbolic-parse-source-key.js';
 import { flatParseCompletion, markFlatParse } from './symbolic-parse-outcomes.js';
-import { sourceFlatKey, sourceSpatialDigest } from './symbolic-parse-cache-keys.js';
+import { sourceFlatKey } from './symbolic-parse-cache-keys.js';
 import { peekSourceFlat, seedSourceFlat } from './symbolic-source-flat-cache.js';
 import { getGlobalRenderer } from '../lib/renderer-ref.js';
-import { useViewerStore } from '../store/index.js';
 import { SNAPSHOT_CAPTURE_MAX_BYTES } from './coldSceneCapture.js';
 import type { CapturedScene, SnapshotWriteOutcome } from './sceneSnapshotWrite.js';
 import { buildOpfsOptionsKey } from './geometryCacheKey.js';
@@ -250,7 +249,6 @@ export async function writeOpfsColdSnapshot(params: WriteOpfsColdSnapshotParams)
         analysis: { meshes: allMeshes, instanced: instancedEvidence },
         ...(georefFacts !== undefined ? { georefFacts } : {}),
         ...(symbolicFlat ? { symbolicFlat, symbolicFlatComplete: true as const } : {}),
-        spatialDigest: sourceSpatialDigest(dataStore, useViewerStore.getState().mutationVersion),
       },
     );
 

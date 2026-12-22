@@ -292,7 +292,7 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
       if (document.visibilityState !== 'hidden') await firstVisible.then(yieldToTask);
       sections = await decodeMetadata();
       if (!isStale() && !supplyMoved() && (!sections || needsWorldView(sections))) {
-        await cleanupOnMiss(!sections);
+        await cleanupOnMiss(true); // corrupt, or an entry that wrongly says it has no World View: kept, it would draw and withdraw on every open
         return 'miss';
       }
     }

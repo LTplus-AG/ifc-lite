@@ -74,8 +74,6 @@ let SPATIAL_SNAPSHOTS = new WeakMap<IfcDataStore, {
   view: MutablePropertyView | undefined;
   snapshot: SpatialBucketSnapshot;
 }>();
-/** Digests a reopened snapshot stored for its hierarchy, valid until the first edit (`mutationVersion`). */
-let SEEDED_DIGESTS = new WeakMap<IfcDataStore, { mutationVersion: number; digest: string }>();
 let VIEW_IDS = new WeakMap<MutablePropertyView, number>();
 let nextViewId = 1;
 
@@ -123,9 +121,7 @@ export function spatialBucketSnapshotFor(
   const viewId = view
     ? (VIEW_IDS.get(view) ?? (VIEW_IDS.set(view, nextViewId), nextViewId++))
     : 0;
-  const seeded = view ? undefined : SEEDED_DIGESTS.get(store);
-  const digest = seeded?.mutationVersion === mutationVersion ? seeded.digest : spatialBucketKey(elementToStorey, storeyElevations);
-  const key = `${digest}|overlay:${viewId}:${viewId ? mutationVersion : 0}`;
+  const key = `${spatialBucketKey(elementToStorey, storeyElevations)}|overlay:${viewId}:${viewId ? mutationVersion : 0}`;
   const snapshot = { elementToStorey, storeyElevations, deletedOwners, key };
   SPATIAL_SNAPSHOTS.set(store, {
     elementToStoreyRef, storeyElevationsRef, mutationVersion, view, snapshot,
@@ -133,19 +129,8 @@ export function spatialBucketSnapshotFor(
   return snapshot;
 }
 
-/** The unedited hierarchy's `spatialBucketKey`, from its memoised snapshot. */
-export function sourceSpatialDigest(store: IfcDataStore, mutationVersion: number): string {
-  return spatialBucketSnapshotFor(store, mutationVersion).key.split('|')[0];
-}
-
-/** Seed `store`'s `sourceSpatialDigest`: digesting every contained element would otherwise run in the render that publishes it. */
-export function seedSourceSpatialDigest(store: IfcDataStore, mutationVersion: number, digest: string): void {
-  SEEDED_DIGESTS.set(store, { mutationVersion, digest });
-}
-
 export function resetSpatialBucketSnapshotsForTests(): void {
   SPATIAL_SNAPSHOTS = new WeakMap();
-  SEEDED_DIGESTS = new WeakMap();
   VIEW_IDS = new WeakMap();
   nextViewId = 1;
 }

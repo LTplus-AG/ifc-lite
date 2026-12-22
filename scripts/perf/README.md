@@ -237,15 +237,16 @@ Lessons:
 hold a world view now draws from `gpu.bin` alone; metadata decodes after the first frame, and an entry
 that then fails validation withdraws the scene and loads normally. The instance pool engages before the
 first stored shard instead of after its threshold (no second upload), the source fingerprint reads its
-windows concurrently, and the snapshot stores the hierarchy digest and the storeys' own source blocks,
-which the publishing render used to derive. Settled pixels, picks, hierarchy and property samples were
+windows concurrently, and the snapshot stores the storeys' own source blocks verbatim, which the
+publishing render used to inflate one by one. Settled pixels, picks, hierarchy and property samples were
 identical in every run. The full click-to-selection time gained less than the first frame did, and on
 the smallest model it did not gain at all: work moved behind the first frame still runs before a click
 is answered. Judge a reopen by click-to-selection, not by the first frame or a pick probe.
 
-- A reopen runs its hot functions once, cold. A digest rewrite that was three times faster in a warm
-  microbenchmark saved nothing in the browser; storing its result did. Remove or store the work rather
-  than tune the loop, and measure in a fresh page.
+- A reopen runs its hot functions once, cold. A rewrite of the annotation key's printed digest that was
+  three times faster in a warm microbenchmark saved nothing in the browser. Summing a number per pair
+  instead (#14404, "Parser lookups as typed columns") removed the printing and the sort, so the key is
+  computed at reopen and not stored: it stays private to the session and can change without a format bump.
 - A lazy field is built by the first object spread that copies it. `captureSettledGeometry` copies
   property descriptors for that reason.
 - Remaining on the instance-heavy model: the per-template columns, bounds and geometry hashes that

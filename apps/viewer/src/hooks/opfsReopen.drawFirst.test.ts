@@ -185,15 +185,15 @@ it('#12980 the stored scene of an empty viewer draws before its metadata, which 
     assert.deepEqual(disk.purged, [key]);
   });
 
-  await t.test('a World View model whose entry claims otherwise is withdrawn, and the entry kept', async () => {
+  await t.test('a World View model whose entry claims otherwise is withdrawn, and the entry purged', async () => {
     reset();
-    const { file } = await storeModel(false, "#7=IFCPROJECTEDCRS('EPSG:2056',$,$,$,$,$,$);\n");
+    const { file, key } = await storeModel(false, "#7=IFCPROJECTEDCRS('EPSG:2056',$,$,$,$,$,$);\n");
     const release = holdMetadata();
     const reopening = reopen(file, neverPublished);
     await releaseAfter('drawn', release);
     assert.equal(await reopening, 'miss');
     assert.deepEqual(events, ['begin', 'drawn', 'metadata', 'cleared']);
-    assert.deepEqual(disk.purged, []);
+    assert.deepEqual(disk.purged, [key], 'kept, it would draw and withdraw again on every open');
   });
 
   await t.test('an entry without the World View record validates its metadata before it resets or draws', async t => {

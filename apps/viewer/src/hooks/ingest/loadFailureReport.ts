@@ -67,7 +67,8 @@ export async function settleKernelRefusal(
  * A primary load of `file` registers a placeholder model before it knows the
  * file is loadable. When the load fails having published nothing (no geometry,
  * no data store, no instanced shards), that row is a phantom: an "IFC Model"
- * with 0 entities. Drop it; the error card already carries the refusal. Kept:
+ * with 0 entities. Drop it; the error card already carries the refusal, and a
+ * size prompt the user declined needs none (`loadError: 'declined'`). Kept:
  * a stale-deployment failure (reload-resume reopens it), a cancel (callers
  * read `loadError: 'cancelled'` to tell it from a failure) and a processed
  * model, which has no `sourceFile` and whose host start view reads the record.

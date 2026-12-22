@@ -230,7 +230,7 @@ fn mesh_job<'c>(
     let entity = match crate::execution::decode_job(&mut decoder, span, crate::execution::SchedulerPolicy::PerJob) {
         Ok(entity) => entity,
         Err(_) => {
-            ctx.diag.note_refused_input(&decoder);
+            ctx.diag.note_refused_input(decoder.refused_records() > 0);
             return Vec::new();
         }
     };
@@ -282,12 +282,13 @@ fn mesh_job<'c>(
     };
     // `into_parts` gives one source per mesh, in order; they are paired again
     // below once the diagnostics have read the plain output.
-    let (produced, mesh_styles, occurrence_styles) = produced.into_parts();
+    let (mut produced, mut mesh_styles, occurrence_styles) = produced.into_parts();
+    let dropped = ctx.drop_non_finite && drop_non_finite(&mut produced.meshes, &mut mesh_styles);
 
     // The warm cache is moved back to the worker by `WorkerCacheGuard::drop`, on
     // every exit path.
     ctx.diag
-        .drain_job(job.id, &local_router, &decoder, &produced);
+        .drain_job(job.id, &local_router, dropped || decoder.refused_records() > 0, &produced);
 
     ctx.diag.note_point_cache(
         job.id,
@@ -308,6 +309,19 @@ fn mesh_job<'c>(
     }
 
     produced.meshes.into_iter().zip(mesh_styles).map(|(mesh, style)| crate::element::ProducedMesh { mesh, style }).collect()
+}
+
+/// Remove the meshes no `f32` vertex buffer holds, each with its style.
+/// Returns whether there were any.
+fn drop_non_finite(meshes: &mut Vec<crate::MeshData>, styles: &mut Vec<crate::element::StyleSource>) -> bool {
+    let finite: Vec<bool> = meshes
+        .iter()
+        .map(|m| m.origin.iter().all(|v| v.is_finite()) && m.positions.iter().all(|v| v.is_finite()))
+        .collect();
+    let (mut mesh, mut style) = (finite.iter(), finite.iter());
+    meshes.retain(|_| mesh.next() == Some(&true));
+    styles.retain(|_| style.next() == Some(&true));
+    finite.contains(&false)
 }
 
 pub(super) fn build_color_updates_for_jobs(

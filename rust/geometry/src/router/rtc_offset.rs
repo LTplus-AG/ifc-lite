@@ -19,10 +19,20 @@ impl GeometryRouter {
     /// Compute median-based RTC offset from sampled translations.
     /// Returns `(0,0,0)` if the median is within
     /// [`LARGE_COORD_THRESHOLD_METERS`](crate::LARGE_COORD_THRESHOLD_METERS) of the origin.
+    ///
+    /// A translation too far out for an `f32` is no real place. It votes only
+    /// when every sample is like that; otherwise an offset out there would put
+    /// the elements at real places out of range.
     pub(super) fn rtc_offset_from_translations(translations: &[(f64, f64, f64)]) -> (f64, f64, f64) {
-        let mut x: Vec<f64> = translations.iter().map(|(x, _, _)| *x).collect();
-        let mut y: Vec<f64> = translations.iter().map(|(_, y, _)| *y).collect();
-        let mut z: Vec<f64> = translations.iter().map(|(_, _, z)| *z).collect();
+        let in_range = |v: f64| v.abs() <= f64::from(f32::MAX);
+        let mut votes: Vec<(f64, f64, f64)> =
+            translations.iter().copied().filter(|&(x, y, z)| in_range(x) && in_range(y) && in_range(z)).collect();
+        if votes.is_empty() {
+            votes = translations.to_vec();
+        }
+        let mut x: Vec<f64> = votes.iter().map(|(x, _, _)| *x).collect();
+        let mut y: Vec<f64> = votes.iter().map(|(_, y, _)| *y).collect();
+        let mut z: Vec<f64> = votes.iter().map(|(_, _, z)| *z).collect();
 
         // Every sample is finite (`sample_element_translation` returns `None`
         // otherwise); the NaN-last order keeps the sort total regardless (#7674).

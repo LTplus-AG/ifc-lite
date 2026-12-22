@@ -558,7 +558,7 @@ proptest! {
         prop_assert!((area - expected_area).abs() <= 0.01, "backing skin lost: area {area} vs {expected_area}");
     }
 
-    // #10381, #10734: a thin faceted wall with one rectangular through-opening
+    // #10381: a thin faceted wall with one rectangular through-opening
     // keeps clean minimal box-with-hole triangulation instead of exploding under
     // post-cut longest-edge sliver bisection.
     #[test]
@@ -650,9 +650,6 @@ proptest! {
         prop_assert!(closed_or_hairline(&mesh), "three-body split wall is open");
         let expected = WALL_LEN * WALL_H * (core + finish) - RECESS * RECESS * finish;
         let vol = mesh_volume(&mesh);
-        prop_assert!(
-            vol >= expected - 1.0e-3 && vol <= expected + 2.0e-3,
-            "got {vol}, expected {expected}"
-        );
+        prop_assert!((vol - expected).abs() <= 5.0e-4, "got {vol}, expected {expected}");
     }
 }

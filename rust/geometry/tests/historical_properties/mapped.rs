@@ -4,6 +4,14 @@ use ifc_lite_core::EntityDecoder;
 use ifc_lite_geometry::{placement::resolve_chain, Point3};
 use proptest::prelude::*;
 
+/// Bounds with the mesh's own origin added. Local on purpose: `replay.mjs`
+/// builds `common.rs` at commits whose `Mesh` has no `origin`.
+fn placed_bounds(mesh: &ifc_lite_geometry::Mesh) -> ([f64; 3], [f64; 3]) {
+    let ((lo, hi), o) = (mesh.bounds(), mesh.origin);
+    let place = |p: [f32; 3]| std::array::from_fn(|axis| f64::from(p[axis]) + o[axis]);
+    (place([lo.x, lo.y, lo.z]), place([hi.x, hi.y, hi.z]))
+}
+
 proptest! {
     #![proptest_config(super::config())]
 
@@ -150,10 +158,11 @@ proptest! {
         use ifc_lite_geometry::GeometryRouter;
         let base = f64::from(base_km) * 1000.0;
         let span = f64::from(span_cm) * 0.01;
-        let (corner, axes, tx, rtc, expected_x, expected_y) = if rotating {
-            (base, "#42,#43", 0.0, (0.0, base, 0.0), 10.0, span)
+        // `low` and `high`: the face's corners once mapped, less the rebase.
+        let (corner, axes, tx, rtc, low, high) = if rotating {
+            (base, "#42,#43", 0.0, (0.0, base, 0.0), [-10.0, 0.0], [0.0, span])
         } else {
-            (base * 2.0, "$,$", -base, (base, 0.0, 0.0), span, 10.0)
+            (base * 2.0, "$,$", -base, (base, 0.0, 0.0), [0.0, 0.0], [span, 10.0])
         };
         let far = corner + span;
         let file = super::step_file(
@@ -179,9 +188,11 @@ proptest! {
         let router = GeometryRouter::with_scale_and_rtc(1.0, rtc);
         let mesh = router.process_element(&member, &mut decoder).map_err(|e| TestCaseError::fail(e.to_string()))?;
         prop_assert!(!mesh.is_empty());
-        let (lo, hi) = mesh.bounds();
-        prop_assert!((f64::from(hi.x - lo.x) - expected_x).abs() <= 1.0e-3, "x span {} vs {expected_x}", hi.x - lo.x);
-        prop_assert!((f64::from(hi.y - lo.y) - expected_y).abs() <= 1.0e-3, "y span {} vs {expected_y}", hi.y - lo.y);
+        let (lo, hi) = placed_bounds(&mesh);
+        for axis in 0..2 {
+            prop_assert!((lo[axis] - low[axis]).abs() <= 1.0e-3, "axis {axis} starts at {} not {}", lo[axis], low[axis]);
+            prop_assert!((hi[axis] - high[axis]).abs() <= 1.0e-3, "axis {axis} ends at {} not {}", hi[axis], high[axis]);
+        }
     }
 
 }

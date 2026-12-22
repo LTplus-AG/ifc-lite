@@ -21,6 +21,14 @@ fn signed_xy(mesh: &Mesh, t: &[u32]) -> f64 {
     ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])) * 0.5
 }
 
+/// Bounds with the mesh's own origin added. Local on purpose: `replay.mjs`
+/// builds `common.rs` at commits whose `Mesh` has no `origin`.
+fn placed_bounds(mesh: &ifc_lite_geometry::Mesh) -> ([f64; 3], [f64; 3]) {
+    let ((lo, hi), o) = (mesh.bounds(), mesh.origin);
+    let place = |p: [f32; 3]| std::array::from_fn(|axis| f64::from(p[axis]) + o[axis]);
+    (place([lo.x, lo.y, lo.z]), place([hi.x, hi.y, hi.z]))
+}
+
 proptest! {
     #![proptest_config(super::config())]
 
@@ -494,10 +502,12 @@ proptest! {
         let router = GeometryRouter::with_scale_and_rtc(1.0, (rx, ry, 0.0));
         let mesh = router.process_element(&product, &mut decoder).map_err(|e| TestCaseError::fail(e.to_string()))?;
         prop_assert!(!mesh.is_empty());
-        let (lo, hi) = mesh.bounds();
-        prop_assert!((f64::from(hi.x - lo.x) - dx).abs() <= 1.0e-4, "dx {} vs {dx}", hi.x - lo.x);
-        prop_assert!((f64::from(hi.y - lo.y) - dy).abs() <= 1.0e-4, "dy {} vs {dy}", hi.y - lo.y);
-        prop_assert!((f64::from(hi.z - lo.z) - dz).abs() <= 1.0e-4, "dz {} vs {dz}", hi.z - lo.z);
+        let (lo, hi) = placed_bounds(&mesh);
+        for (axis, size) in [dx, dy, dz].into_iter().enumerate() {
+            let start = corners[0][axis];
+            prop_assert!((lo[axis] - start).abs() <= 1.0e-4, "axis {axis} starts at {} not {start}", lo[axis]);
+            prop_assert!((hi[axis] - lo[axis] - size).abs() <= 1.0e-4, "axis {axis} spans {} not {size}", hi[axis] - lo[axis]);
+        }
         prop_assert!((mesh_volume(&mesh) - dx * dy * dz).abs() <= 1.0e-7, "vol {} vs {}", mesh_volume(&mesh), dx * dy * dz);
     }
 }

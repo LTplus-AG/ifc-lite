@@ -132,7 +132,7 @@ test('worldwide context can hide a duplicate building without restoring other hi
   });
   const current = useViewerStore.getState();
   assert.equal(readPushPullTarget(current, buildings.id, 1), null);
-  assert.ok(!useViewerStore.getState().mutationViews.has(buildings.id));
+  assert.ok(!useViewerStore.getState().mutationViews.has(buildings.id), 'the context model has no edits');
   const duplicate = state.toGlobalId(buildings.id, 1);
   // The real federated renderer stores global mesh IDs, while the inspector
   // receives the model-local EXPRESS id.
@@ -173,10 +173,10 @@ test('worldwide context can hide a duplicate building without restoring other hi
   const settings = render(<SiteContextCard model={buildings} />);
   const restore = () => [...settings.querySelectorAll('button')].find(button => button.textContent === 'Restore hidden context buildings (1)');
   const button = restore();
-  assert.ok(button);
+  assert.ok(button, 'hidden buildings can be restored');
   click(button);
   assert.deepEqual(useViewerStore.getState().hiddenEntities, new Set([hiddenSubject]));
-  assert.equal(restore(), undefined);
+  assert.equal(restore() === undefined, true, 'nothing is left to restore');
 });
 
 test('worldwide context building hide/restore also supports IfcBuildingElementProxy (3DBAG / CityGML / England)', (t) => {
@@ -220,7 +220,7 @@ test('worldwide context building hide/restore also supports IfcBuildingElementPr
 
   const settings = render(<SiteContextCard model={buildings} />);
   const restoreBtn = [...settings.querySelectorAll('button')].find(button => button.textContent === 'Restore hidden context buildings (1)');
-  assert.ok(restoreBtn);
+  assert.ok(restoreBtn, 'hidden buildings can be restored');
   click(restoreBtn);
   assert.equal(useViewerStore.getState().hiddenEntities.size, 0);
 });

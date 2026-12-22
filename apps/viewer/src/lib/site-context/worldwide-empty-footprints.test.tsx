@@ -419,10 +419,10 @@ test('WorldwideContextSection displays inline 0/119 reason and explicit Estimate
     'inline unplaced-footprints notice renders after async plan settles',
   );
   const notice = root.querySelector('[data-testid="worldwide-footprints-unplaced-notice"]');
-  assert.ok(notice);
+  assert.ok(notice, 'the notice is shown');
   assert.match(notice.textContent ?? '', /119 footprints lacked a usable ground sample or height/);
-  assert.ok(root.querySelector('[data-testid="worldwide-try-estimated-3d"]'));
-  assert.ok(root.querySelector('[data-testid="worldwide-try-flat-2d"]'));
+  assert.ok(root.querySelector('[data-testid="worldwide-try-estimated-3d"]'), 'Estimated 3D is offered');
+  assert.ok(root.querySelector('[data-testid="worldwide-try-flat-2d"]'), 'Flat 2D is offered');
   assert.equal(invokedMassings.length, 0, 'rendering the notice must never auto-load or silently estimate');
 
   // Explicit user click on Load Flat 2D
@@ -463,7 +463,7 @@ test('WorldwideContextSection displays inline 0/119 reason and explicit Estimate
     },
   });
   await settle();
-  assert.equal(root.querySelector('[data-testid="worldwide-footprints-unplaced-notice"]'), null);
+  assert.equal(root.querySelector('[data-testid="worldwide-footprints-unplaced-notice"]') === null, true, 'the notice is not shown');
   assert.equal(root.querySelector('[role="alert"]')?.textContent, resolve('siteContext.worldwide.loadFailed'));
   assert.match(root.querySelector('fieldset:not([role="radiogroup"])')?.textContent ?? '', /Corrupt CityJSON payload/, 'the reason is listed under Issues');
 });

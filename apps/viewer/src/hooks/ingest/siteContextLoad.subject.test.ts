@@ -198,7 +198,7 @@ for (const drawnByParts of [undefined, 'tower']) {
       footprint('shaft', turned(box(5, 5, 10, 10), 30), { parent: 'tower' }),
     ], { drawnByParts });
     assert.deepEqual(hidden, ['tower', 'podium', 'shaft']);
-    assert.ok(!info.issues.some((issue) => issue.code === 'context-subject-ambiguous'));
+    assert.ok(!info.issues.some((issue) => issue.code === 'context-subject-ambiguous'), 'the match is not ambiguous');
   });
 }
 
@@ -274,7 +274,7 @@ test('a project that is the part two buildings share hides that part only', asyn
     footprint('link', box(20, 0, 20, 12), { parent: ['west', 'east'] }),
   ]);
   assert.deepEqual(hidden, ['link']);
-  assert.ok(!info.issues.some((issue) => issue.code === 'context-subject-ambiguous'));
+  assert.ok(!info.issues.some((issue) => issue.code === 'context-subject-ambiguous'), 'the match is not ambiguous');
 });
 
 test('the card names the house of a terrace, not its part the source lists first', async () => {
@@ -316,7 +316,7 @@ test('two buildings that both match hide nothing and say so', async () => {
   const { info, hidden } = await loadAround(HOUSE, [footprint('a', HOUSE), footprint('b', box(0, 0, 20, 28))]);
   assert.equal(info.hiddenSubject, undefined);
   assert.deepEqual(hidden, []);
-  assert.ok(info.issues.some((issue) => issue.code === 'context-subject-ambiguous' && issue.severity === 'warning'));
+  assert.ok(info.issues.some((issue) => issue.code === 'context-subject-ambiguous' && issue.severity === 'warning'), 'the ambiguous match is reported');
 });
 
 test('a context file that was not loaded for a project hides nothing', async () => {

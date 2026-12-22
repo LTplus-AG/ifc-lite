@@ -180,7 +180,7 @@ function turnedRectangle(degrees: number): FederatedModel {
 test('a building along the model axes is looked for by the same four corners as before (#14151)', async () => {
   seed(rectangle());
   const anchor = await resolveSiteContextAnchor('m');
-  assert.ok(anchor.ok && anchor.subject?.footprint);
+  assert.ok(anchor.ok && anchor.subject?.footprint, 'the anchor carries a footprint');
   const corners = anchor.subject.footprint[0].map(({ x, y }) => [Math.round(x - 2_600_000), Math.round(y - 1_200_000)].join());
   assert.deepEqual(new Set(corners), new Set(['-4,-1', '4,-1', '4,1', '-4,1']));
   assert.equal(corners.length, 4);
@@ -189,7 +189,7 @@ test('a building along the model axes is looked for by the same four corners as 
 test('a building turned against the model axes is looked for by its own outline, not by the box around it (#14151)', async () => {
   seed(turnedRectangle(30));
   const anchor = await resolveSiteContextAnchor('m');
-  assert.ok(anchor.ok && anchor.subject?.footprint);
+  assert.ok(anchor.ok && anchor.subject?.footprint, 'the anchor carries a footprint');
   const [ring] = anchor.subject.footprint;
   const area = Math.abs(ring.reduce((sum, p, i) => {
     const q = ring[(i + 1) % ring.length];

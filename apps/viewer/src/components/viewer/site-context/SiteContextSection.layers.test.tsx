@@ -82,21 +82,21 @@ test('SiteContextSection shows regional coverage before placement', async () => 
   await settle();
 
   const refusal = root.querySelector('[data-testid="site-context-refusal"]');
-  assert.ok(refusal);
+  assert.ok(refusal, 'the refusal is shown');
   assert.equal(refusal.getAttribute('data-reason'), 'not-georeferenced');
 
   const coverage = root.querySelector('[data-testid="regional-coverage-summary"]');
   assert.ok(coverage, 'regional coverage must be visible before placement');
-  assert.ok(coverage.hasAttribute('open'));
-  assert.ok(coverage.querySelector('[data-region="amsterdam"]'));
-  assert.ok(coverage.querySelector('[data-region="london"]'));
-  assert.ok(coverage.querySelector('[data-region="paris"]'));
-  assert.ok(coverage.querySelector('[data-region="switzerland"]'));
-  assert.ok(coverage.querySelector('[data-region="global"]'));
+  assert.ok(coverage.hasAttribute('open'), 'the coverage list is open');
+  assert.ok(coverage.querySelector('[data-region="amsterdam"]'), 'amsterdam is listed');
+  assert.ok(coverage.querySelector('[data-region="london"]'), 'london is listed');
+  assert.ok(coverage.querySelector('[data-region="paris"]'), 'paris is listed');
+  assert.ok(coverage.querySelector('[data-region="switzerland"]'), 'switzerland is listed');
+  assert.ok(coverage.querySelector('[data-region="global"]'), 'global is listed');
   const text = coverage.textContent ?? '';
-  assert.ok(text.includes('EPSG:28992 / EPSG:5709'));
-  assert.ok(text.includes('EPSG:27700 / EPSG:5701'));
-  assert.ok(text.includes('EPSG:2154 / EPSG:5720'));
+  assert.ok(text.includes('EPSG:28992 / EPSG:5709'), 'shows EPSG:28992 / EPSG:5709');
+  assert.ok(text.includes('EPSG:27700 / EPSG:5701'), 'shows EPSG:27700 / EPSG:5701');
+  assert.ok(text.includes('EPSG:2154 / EPSG:5720'), 'shows EPSG:2154 / EPSG:5720');
 });
 
 test('SiteContextSection does not call a model that is only streamed, or still loading, not georeferenced', async () => {
@@ -106,7 +106,7 @@ test('SiteContextSection does not call a model that is only streamed, or still l
     const root = render(<SiteContextSection modelId={model.id} editable />);
     await settle();
     assert.equal(root.querySelector('[data-testid="site-context-waiting"]')?.getAttribute('data-reason'), reason);
-    assert.equal(root.querySelector('[data-testid="site-context-refusal"]'), null);
+    assert.equal(root.querySelector('[data-testid="site-context-refusal"]') === null, true, 'the position is not refused');
   }
 });
 
@@ -122,7 +122,7 @@ test('SiteContextSection offers another try when the position cannot be worked o
     === resolve('siteContext.worldwide.locationFailed');
   const tryAgain = () => {
     const retry = buttonByText(root, resolve('siteContext.worldwide.retry'));
-    assert.ok(retry);
+    assert.ok(retry, 'another try is offered');
     click(retry);
     assert.equal(root.querySelector('[data-testid="site-context-waiting"]')?.getAttribute('data-reason'), 'loading');
   };
@@ -136,7 +136,7 @@ test('SiteContextSection offers another try when the position cannot be worked o
   definition = '+proj=utm +zone=18 +datum=WGS84 +units=m +no_defs';
   tryAgain();
   await waitFor(() => root.querySelector('[data-testid="worldwide-context-section"]') !== null, 'the worldwide layers are offered');
-  assert.equal(root.querySelector('[data-testid="site-context-refusal"]'), null);
+  assert.equal(root.querySelector('[data-testid="site-context-refusal"]') === null, true, 'the position is not refused');
 });
 
 test('SiteContextSection preserves modelId, editable and onConfirmVerticalDatum for Paris worldwide flow', async () => {
@@ -156,7 +156,7 @@ test('SiteContextSection preserves modelId, editable and onConfirmVerticalDatum 
   );
   await settle();
 
-  assert.ok(root.querySelector('[data-testid="site-context-section"]'));
+  assert.ok(root.querySelector('[data-testid="site-context-section"]'), 'the section is shown');
   const confirmBtn = buttonByText(root, 'Declare EPSG:5720');
   assert.ok(confirmBtn, 'offers matching vertical datum declaration when verticalCrs is missing');
   click(confirmBtn);
@@ -195,19 +195,19 @@ test('SiteContextSection preserves modelId, editable and onConfirmVerticalDatum 
   await settle();
 
   const text = root.textContent ?? '';
-  assert.ok(text.includes('Missing 2 edge samples'));
-  assert.ok(text.includes('IGN – RGE ALTI®'));
+  assert.ok(text.includes('Missing 2 edge samples'), 'shows Missing 2 edge samples');
+  assert.ok(text.includes('IGN – RGE ALTI®'), 'shows IGN – RGE ALTI®');
 
   // Cancel aborts the active site-context request.
   const cancelBtn = buttonByText(root, 'Cancel');
-  assert.ok(cancelBtn);
+  assert.ok(cancelBtn, 'the load can be cancelled');
   click(cancelBtn);
   assert.equal(abortController.signal.aborted, true);
 
   // Per-layer visibility toggle updates the loaded terrain model in store.
   const showTerrain = [...root.querySelectorAll('label')].find(el => el.textContent?.includes('Show Terrain'));
   const checkbox = showTerrain?.querySelector<HTMLInputElement>('input[type="checkbox"]');
-  assert.ok(checkbox);
+  assert.ok(checkbox, 'the terrain can be hidden');
   assert.equal(checkbox.checked, true);
   click(checkbox);
   assert.equal(useViewerStore.getState().models.get(terrainModel.id)?.visible, false);
@@ -266,22 +266,22 @@ test('SiteContextSection retains Swiss capabilities, per-layer visibility, parti
   );
   await settle();
 
-  assert.ok(root.querySelector('[data-testid="swiss-context-section"]'));
+  assert.ok(root.querySelector('[data-testid="swiss-context-section"]'), 'the Swiss section is shown');
   const text = root.textContent ?? '';
-  assert.ok(text.includes('EPSG:2056 / EPSG:5728'));
-  assert.ok(text.includes('Cantonal parcel terms unverified'));
-  assert.ok(text.includes('© Canton of the loaded parcels'));
+  assert.ok(text.includes('EPSG:2056 / EPSG:5728'), 'shows EPSG:2056 / EPSG:5728');
+  assert.ok(text.includes('Cantonal parcel terms unverified'), 'shows Cantonal parcel terms unverified');
+  assert.ok(text.includes('© Canton of the loaded parcels'), 'shows © Canton of the loaded parcels');
 
   // Cancel button aborts running Swiss request.
   const cancelBtn = buttonByText(root, 'Cancel');
-  assert.ok(cancelBtn);
+  assert.ok(cancelBtn, 'the load can be cancelled');
   click(cancelBtn);
   assert.equal(abortController.signal.aborted, true);
 
   // Per-layer visibility toggle updates loaded Swiss parcel model.
   const showParcel = [...root.querySelectorAll('label')].find(el => el.textContent?.includes('Show Parcel'));
   const checkbox = showParcel?.querySelector<HTMLInputElement>('input[type="checkbox"]');
-  assert.ok(checkbox);
+  assert.ok(checkbox, 'the parcels can be hidden');
   click(checkbox);
   assert.equal(useViewerStore.getState().models.get(parcelModel.id)?.visible, false);
 
@@ -289,7 +289,7 @@ test('SiteContextSection retains Swiss capabilities, per-layer visibility, parti
   act(() => useViewerStore.setState({ siteContextAbort: null }));
   await waitFor(() => Boolean(buttonByText(root, 'Load site context')), 'Swiss load button available');
   const loadBtn = buttonByText(root, 'Load site context');
-  assert.ok(loadBtn);
+  assert.ok(loadBtn, 'a load can be started');
   click(loadBtn);
   await waitFor(() => loaderInvoked, 'canonical Swiss loadContext invoked');
   assert.equal(loaderInvoked, true);
@@ -299,7 +299,7 @@ test('SiteContextSection retains Swiss capabilities, per-layer visibility, parti
   cleanup();
   const blocked = render(<SiteContextSection modelId={zurich.id} editable />);
   await settle();
-  assert.equal(blocked.querySelector('[data-testid="site-context-section"]'), null);
+  assert.equal(blocked.querySelector('[data-testid="site-context-section"]') === null, true, 'the section is not shown');
 });
 
 test('the Swiss section keeps its settings and a failed load when it is mounted again', async () => {
@@ -347,7 +347,7 @@ test('a Swiss attempt that fails late does not put an error over a newer one tha
   await act(async () => { failFirst(new Error('offline')); });
   await settle();
   assert.equal(useViewerStore.getState().siteContextError, null);
-  assert.equal(root.querySelector('[role="alert"]'), null);
+  assert.equal(root.querySelector('[role="alert"]') === null, true, 'no error is shown');
 });
 
 test('SiteContextSection preserves Flat 2D plan-only option and keeps existing buildings layer on terrain outage', async () => {
@@ -380,16 +380,16 @@ test('SiteContextSection preserves Flat 2D plan-only option and keeps existing b
   const radioFor = (value: string) => root.querySelector<HTMLInputElement>(`input[type="radio"][value="${value}"]`);
   await waitFor(() => Boolean(radioFor('planar')), 'Flat 2D plan-only massing control rendered');
   const planarRadio = radioFor('planar');
-  assert.ok(planarRadio);
-  assert.ok(radioFor('source-heights'));
-  assert.ok(radioFor('estimated'));
+  assert.ok(planarRadio, 'Flat 2D is offered');
+  assert.ok(radioFor('source-heights'), 'source heights are offered');
+  assert.ok(radioFor('estimated'), 'estimated heights are offered');
   const text = root.textContent ?? '';
-  assert.ok(text.includes('Source heights'));
-  assert.ok(text.includes('Estimated 3D'));
-  assert.ok(text.includes('Flat 2D'));
-  assert.ok(text.includes('3D building placement suppressed'));
-  assert.ok(text.includes('Mapterhorn'));
-  assert.ok(text.includes('ODbL-1.0'));
+  assert.ok(text.includes('Source heights'), 'shows Source heights');
+  assert.ok(text.includes('Estimated 3D'), 'shows Estimated 3D');
+  assert.ok(text.includes('Flat 2D'), 'shows Flat 2D');
+  assert.ok(text.includes('3D building placement suppressed'), 'shows 3D building placement suppressed');
+  assert.ok(text.includes('Mapterhorn'), 'shows Mapterhorn');
+  assert.ok(text.includes('ODbL-1.0'), 'shows ODbL-1.0');
   click(planarRadio);
   assert.equal(planarRadio.checked, true);
 
@@ -441,17 +441,17 @@ test('real IFC with no vertical datum offers approximate visual-only preview fir
   // Must not invent or edit vertical datum on the real IFC model.
   assert.equal(useViewerStore.getState().models.get(realModel.id)?.spatialReference?.vertical, undefined);
   const realText = root.textContent ?? '';
-  assert.ok(realText.includes('Mapterhorn'));
-  assert.ok(realText.includes('ODbL-1.0'));
+  assert.ok(realText.includes('Mapterhorn'), 'shows Mapterhorn');
+  assert.ok(realText.includes('ODbL-1.0'), 'shows ODbL-1.0');
   assert.ok(root.querySelector('input[type="radio"][value="planar"]'), 'Flat 2D plan-only option available');
-  assert.ok(buttonByText(root, 'Declare EPSG:3855'));
+  assert.ok(buttonByText(root, 'Declare EPSG:3855'), 'the height reference can be declared');
 
   // Disabling third-party consent immediately blocks surface rendering.
   act(() => resetFeaturesForTest({ default: 'all', disable: ['privacy.third-party'] }));
   cleanup();
   const deniedRoot = render(<SiteContextSection modelId={realModel.id} editable />);
   await settle();
-  assert.equal(deniedRoot.querySelector('[data-testid="site-context-section"]'), null);
+  assert.equal(deniedRoot.querySelector('[data-testid="site-context-section"]') === null, true, 'the section is not shown');
   cleanup();
   resetFeaturesForTest();
   clearWorldwideContextPlanCache();
@@ -463,7 +463,7 @@ test('real IFC with no vertical datum offers approximate visual-only preview fir
   };
   useViewerStore.setState({ models: new Map([[parisNoDatum.id, parisNoDatum]]) });
   const oldDeclaration = worldwideAnchorDeclaration(parisNoDatum.id);
-  assert.ok(oldDeclaration);
+  assert.ok(oldDeclaration, 'the anchor has a declaration');
   const approxTerrainModel = { ...fixtureModel('approx-terrain'), visible: true };
   useViewerStore.setState({
     models: new Map([
@@ -504,13 +504,13 @@ test('real IFC with no vertical datum offers approximate visual-only preview fir
   // Before declaring IGN69: NO measured IGN layers are planned in the layer selector (only approximate global preview).
   const layerRows = () => [...parisRoot.querySelectorAll('[data-testid="worldwide-context-section"] fieldset:not([role="radiogroup"]) > div')]
     .filter(row => !row.querySelector('[data-testid="site-plan-sources"]')).map(row => row.textContent).join(' ');
-  assert.ok(layerRows().includes('Mapterhorn'));
-  assert.ok(!layerRows().includes('IGN – RGE ALTI®'));
-  assert.ok(!layerRows().includes('IGN – BD TOPO®'));
+  assert.ok(layerRows().includes('Mapterhorn'), 'shows Mapterhorn');
+  assert.ok(!layerRows().includes('IGN – RGE ALTI®'), 'does not show IGN – RGE ALTI®');
+  assert.ok(!layerRows().includes('IGN – BD TOPO®'), 'does not show IGN – BD TOPO®');
 
   // Switch to surveyed mode by clicking Declare EPSG:5720.
   const declareBtn = buttonByText(parisRoot, 'Declare EPSG:5720');
-  assert.ok(declareBtn);
+  assert.ok(declareBtn, 'the surveyed height reference can be declared');
   click(declareBtn);
   await settle();
 
@@ -519,9 +519,9 @@ test('real IFC with no vertical datum offers approximate visual-only preview fir
     'declaring EPSG:5720 switches planned layers to surveyed IGN France',
   );
   assert.equal((parisRoot.textContent ?? '').includes(resolve('siteContext.worldwide.caveat')), false, 'the approximate caveat clears with the declared height reference');
-  assert.ok(layerRows().includes('IGN – RGE ALTI®'));
-  assert.ok(layerRows().includes('IGN – BD TOPO®'));
-  assert.ok(layerRows().includes(resolve('siteContext.source.terrainMeasured')));
+  assert.ok(layerRows().includes('IGN – RGE ALTI®'), 'shows IGN – RGE ALTI®');
+  assert.ok(layerRows().includes('IGN – BD TOPO®'), 'shows IGN – BD TOPO®');
+  assert.ok(layerRows().includes(resolve('siteContext.source.terrainMeasured')), 'the measured terrain is planned');
   // Approximate context layer loaded under the old undefined datum is evicted automatically.
   await waitFor(
     () => !useViewerStore.getState().models.has(approxTerrainModel.id),

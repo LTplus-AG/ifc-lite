@@ -100,13 +100,13 @@ describe('Site workspace navigation', () => {
     store().setSidebarMode('collapsed');
     surfacePlacementWorkspace(store(), 'paris.ifc');
     assert.equal(store().sidebarMode, 'collapsed', 'a Site panel in its own window is visible already');
-    assert.ok(store().poppedOutIds.includes('site'));
+    assert.ok(store().poppedOutIds.includes('site'), 'the Site panel is in its own window');
   });
 
   it('waits for the editing code, like the standalone Placement panel', async () => {
     const ui = render(<>{renderPanelBody('site', () => undefined)}</>);
     assert.ok(ui.querySelector('output[aria-live="polite"]'), 'the panel says that it is loading');
-    assert.equal(ui.querySelector('[role="tab"]'), null, 'nothing can be edited yet');
+    assert.equal(ui.querySelector('[role="tab"]') === null, true, 'nothing can be edited yet');
     await waitFor(() => Boolean(ui.querySelector('#site-workspace-tab-placement')), 'the panel follows');
   });
 
@@ -130,7 +130,7 @@ describe('Site workspace navigation', () => {
     assert.equal(ui.querySelector('[role="tab"][id="site-workspace-tab-layers"]')?.getAttribute('aria-selected'), 'true');
 
     const mapTab = ui.querySelector<HTMLButtonElement>('[role="tab"][id="site-workspace-tab-map"]');
-    assert.ok(mapTab);
+    assert.ok(mapTab, 'the map tab is offered');
     click(mapTab);
     assert.equal(mapTab.getAttribute('aria-selected'), 'true');
     const before = useViewerStore.getState().cesiumDataSource;
@@ -291,7 +291,7 @@ describe('Site workspace navigation', () => {
       await waitFor(() => Boolean(terrain()), `${name}: planned again for the new radius`);
       click(terrain()!);
       open('location');
-      assert.equal(radius(), null);
+      assert.equal(radius() === null, true, 'the layer settings are not on this tab');
       open('layers');
       await waitFor(() => Boolean(radius() && terrain()), `${name}: the settings are shown again`);
       assert.deepEqual([radius()?.checked, terrain()?.checked], [true, false], name);
@@ -303,7 +303,7 @@ describe('Site workspace navigation', () => {
     useViewerStore.setState({ cesiumEnabled: true, cesiumAvailable: true });
     const ui = render(<EnvironmentPanel />);
     const shortcut = [...ui.querySelectorAll('button')].find(b => b.textContent === 'Base map');
-    assert.ok(shortcut);
+    assert.ok(shortcut, 'the shortcut to the Site panel is shown');
     click(shortcut);
     await waitFor(() => useViewerStore.getState().sidebarActivePanel === 'site', 'Site opens');
     assert.equal(getSiteWorkspaceRequest().tab, 'map');
@@ -379,7 +379,7 @@ describe('Site workspace navigation', () => {
 
     // Direct MapDisplayPanel render returns empty when third-party is off.
     const directMap = render(<MapDisplayPanel />);
-    assert.equal(directMap.querySelector(`[aria-label="${resolve('viewportLighting.sunSkyPanel.cesium.baseMapAria')}"]`), null, 'MapDisplayPanel must not render network controls offline');
+    assert.equal(directMap.querySelector(`[aria-label="${resolve('viewportLighting.sunSkyPanel.cesium.baseMapAria')}"]`) === null, true, 'MapDisplayPanel must not render network controls offline');
     cleanup();
 
     // Direct tab requests to map/layers and direct command calls cannot bypass into remote tabs.
@@ -405,7 +405,7 @@ describe('Site workspace navigation', () => {
 
       act(() => requestSiteWorkspace('map', host.id));
       assert.equal(locationTab?.getAttribute('aria-selected'), 'true', 'direct map tab request falls back to Location offline');
-      assert.equal(ui.querySelector(`[aria-label="${resolve('viewportLighting.sunSkyPanel.cesium.baseMapAria')}"]`), null, 'no base map selector mounted offline');
+      assert.equal(ui.querySelector(`[aria-label="${resolve('viewportLighting.sunSkyPanel.cesium.baseMapAria')}"]`) === null, true, 'no base map selector mounted offline');
 
       act(() => requestSiteWorkspace('layers', host.id));
       assert.equal(locationTab?.getAttribute('aria-selected'), 'true', 'direct layers tab request falls back to Location offline');
@@ -516,6 +516,6 @@ describe('Site workspace navigation', () => {
 
     // Single visible model hides the multi-model notice.
     act(() => useViewerStore.setState({ ...fixtureModels(primary) }));
-    assert.equal(ui.querySelector('[data-testid="georef-multimodel-target-notice"]'), null);
+    assert.equal(ui.querySelector('[data-testid="georef-multimodel-target-notice"]') === null, true, 'no notice about the target model');
   });
 });

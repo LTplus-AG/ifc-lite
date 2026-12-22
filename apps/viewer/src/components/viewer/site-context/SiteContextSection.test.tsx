@@ -9,7 +9,7 @@ import type { CoordinateInfo, ModelSpatialReference } from '@ifc-lite/geometry';
 import type { FederatedModel } from '@/store';
 import { useViewerStore } from '@/store';
 import { fixtureModel } from '@/test/store-fixture';
-import { cleanup, click, render, settle } from '@/test/render.js';
+import { cleanup, click, render, settle, waitFor } from '@/test/render.js';
 import { resetFeaturesForTest } from '@/lib/features';
 import { en } from '@/i18n/en';
 import { spatialReferenceFromIfc } from '@/lib/geo/ifc-spatial-reference';
@@ -56,10 +56,8 @@ it('offers an explicit LN02 declaration when height is unknown and calls the sup
 
   let confirmed = 0;
   const ui = render(<SiteContextSection modelId="scan" editable onConfirmVerticalDatum={() => { confirmed++; }} />);
-  await settle();
-
-  const declareButton = [...ui.querySelectorAll('button')].find((button) => button.textContent?.trim() === en['siteContext.refusal.declareLn02']);
-  assert.ok(declareButton, 'height-unknown refusal offers the explicit declaration');
-  click(declareButton);
+  const declareButton = () => [...ui.querySelectorAll('button')].find((button) => button.textContent?.trim() === en['siteContext.refusal.declareLn02']);
+  await waitFor(() => Boolean(declareButton()), 'height-unknown refusal offers the explicit declaration');
+  click(declareButton()!);
   assert.equal(confirmed, 1, 'the declaration uses the supplied projectedCRS edit callback');
 });

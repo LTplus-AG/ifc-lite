@@ -4,5 +4,5 @@
   "why": "Reading Trim2 for both endpoints loses the first authored Cartesian point of a clockwise ellipse (#13373).",
   "key": "rust/geometry/src/trimmed_curve/selectors.rs",
   "mutation": "tests/evidence/cleanup-p01-trimmed/trim-order.oracle.patch",
-  "test": "rust/geometry/src/profiles/conic_axis_tests.rs"
+  "test": "rust/geometry/tests/issue_953_trimmed_curve_cartesian.rs"
 }

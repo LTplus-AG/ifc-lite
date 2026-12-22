@@ -106,7 +106,7 @@ export async function diagnoseGeometryCommand(args: string[]): Promise<void> {
         '\n\n' +
         '(No worst-failing host record matches --product/--type — the list holds only the ' +
         'top hosts with failed openings. A product that is not in it can still have ' +
-        'other boolean failures, which the counts above include.)\n',
+        'boolean failures, which the counts above include.)\n',
     );
     return;
   }

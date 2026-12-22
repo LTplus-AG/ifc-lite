@@ -24,7 +24,10 @@ fn left(host: &Mesh, openings: &[(Mesh, P)], at: &Placement) -> usize {
         .collect();
     let count = openings.len();
     let host = placed(host, at.degrees, at.host_origin, [0.0; 3]);
-    idle(&host, &ctx_of(openings)).map_or(count, |idle| idle.iter().filter(|&&idle| !idle).count())
+    let ctx = ctx_of(openings);
+    let left = idle(&host, &ctx).map_or(count, |idle| idle.iter().filter(|&&idle| !idle).count());
+    assert_eq!(all_idle(&host, &ctx), left == 0, "{}", at.name);
+    left
 }
 
 #[track_caller]

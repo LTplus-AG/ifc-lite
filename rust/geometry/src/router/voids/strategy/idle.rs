@@ -5,14 +5,14 @@
 //! Idle openings (stage A, after Bool2d): a host whose openings have nothing
 //! left to remove is finished as it is (#964, #14136).
 
-use super::super::prism_cut::idle::idle;
+use super::super::prism_cut::idle::all_idle;
 use super::super::prism_cut::tjunction_close::close_dropped_slivers;
 use super::{world_host_bounds, Cut, VoidContext};
 use crate::program::openings::execute::Execution;
 use crate::Mesh;
 
 pub(super) fn try_cut(execution: &Execution, host: &Mesh, ctx: &VoidContext, element_id: u32) -> Option<Cut> {
-    if !idle(host, ctx)?.iter().all(|&idle| idle) {
+    if !all_idle(host, ctx) {
         return None;
     }
     let triangles = host.triangle_count();

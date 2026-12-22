@@ -45,7 +45,7 @@ const MAX_EDGES: usize = 512;
 
 /// Which openings of `ctx` have nothing to remove from `host`. `None` when all
 /// of them have.
-pub(in crate::router::voids) fn idle(host: &Mesh, ctx: &VoidContext) -> Option<Vec<bool>> {
+pub(super) fn idle(host: &Mesh, ctx: &VoidContext) -> Option<Vec<bool>> {
     if !super::enabled() || !indices_in_range(host) {
         return None;
     }
@@ -55,6 +55,16 @@ pub(in crate::router::voids) fn idle(host: &Mesh, ctx: &VoidContext) -> Option<V
         return None;
     }
     Some(idle)
+}
+
+/// Whether there are openings and all of them are [`idle`]. Ends at the first
+/// one that is not: most hosts have one.
+pub(in crate::router::voids) fn all_idle(host: &Mesh, ctx: &VoidContext) -> bool {
+    super::enabled()
+        && indices_in_range(host)
+        && !ctx.openings.is_empty()
+        && ctx.openings.iter().all(|opening| is_idle(opening, host))
+        && closed_enough_to_emit(host)
 }
 
 fn is_idle(opening: &CutterKind, host: &Mesh) -> bool {

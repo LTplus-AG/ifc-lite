@@ -155,7 +155,7 @@ impl BSplineCurve {
 /// control points, or an unusable knot vector. `Err(Refused)` is a control
 /// point that does not resolve; it was skipped, shifting every later point
 /// against the knots.
-fn parse_bspline_curve(
+pub(super) fn parse_bspline_curve(
     curve: &DecodedEntity,
     decoder: &mut EntityDecoder,
 ) -> Result<Option<BSplineCurve>, Refused> {
@@ -260,14 +260,23 @@ pub(super) fn sample_bspline_curve_polyline(
     let Some(parsed) = parse_bspline_curve(curve, decoder)? else {
         return Ok(Vec::new());
     };
+    Ok(sample_whole(&parsed, decoder, quality))
+}
+
+/// A decoded curve sampled over its whole domain, both endpoints included.
+pub(super) fn sample_whole(
+    parsed: &BSplineCurve,
+    decoder: &mut EntityDecoder,
+    quality: TessellationQuality,
+) -> Vec<Point3<f64>> {
     let (t_min, t_max) = parsed.domain();
     let tolerance = quality.chord_tolerance(decoder.length_unit_scale());
-    let mut points = sample_between(&parsed, &parsed.at(t_min), true, None, quality, tolerance);
+    let mut points = sample_between(parsed, &parsed.at(t_min), true, None, quality, tolerance);
     let end = parsed.at(t_max);
     if points.last().is_none_or(|last| (last - end).norm_squared() >= tol::SAMPLE_END_COINCIDENT_SQ) {
         points.push(end);
     }
-    Ok(points)
+    points
 }
 
 /// `start` plus the interior samples of `parsed` over its domain, or over

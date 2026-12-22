@@ -47,7 +47,7 @@ impl ProfileProcessor {
                 depth, MAX_CURVE_DEPTH
             )));
         }
-        self.spend_curve_node()?;
+        self.spend_curve_nodes(1)?;
         match curve.ifc_type {
             IfcType::IfcPolyline => self.process_polyline(curve, decoder),
             IfcType::IfcIndexedPolyCurve => self.process_indexed_polycurve(curve, decoder),
@@ -91,7 +91,7 @@ impl ProfileProcessor {
                 depth, MAX_CURVE_DEPTH
             )));
         }
-        self.spend_curve_node()?;
+        self.spend_curve_nodes(1)?;
         match curve.ifc_type {
             IfcType::IfcPolyline => self.process_polyline_3d(curve, decoder),
             IfcType::IfcCompositeCurve => {

@@ -71,7 +71,7 @@ impl ProfileProcessor {
             TessellationQuality::High | TessellationQuality::Highest => TessellationQuality::Medium,
             coarser => coarser,
         };
-        Ok(crate::processors::sample_bspline_profile_curve(curve, decoder, quality)?
+        Ok(crate::processors::sample_bspline_profile_curve(curve, decoder, quality, |visits| self.spend_curve_nodes(visits))?
             .into_iter()
             .map(|p| Point2::new(p.x, p.y))
             .collect())

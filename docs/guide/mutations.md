@@ -66,11 +66,18 @@ The operation reads effective values, including earlier edits. It creates a miss
 
 Pass the source set's `globalId` from `view.getForEntity(entityId)` or
 `view.getQuantitiesForEntity(entityId)` to remove only that instance from the
-selected element. Omitting the option removes all sets of that name.
+selected element. Omitting the option removes all sets of that name. The view
+built in the quick start reads no quantities, so install a quantity extractor
+before reading quantity set GlobalIds.
 
 ```typescript
+import { extractQuantitiesOnDemand } from '@ifc-lite/parser';
+
+view.setQuantityExtractor(id => extractQuantitiesOnDemand(store, id));
+const qto = view.getQuantitiesForEntity(entityId).find(set => set.name === 'Qto_WallBaseQuantities');
+
 view.deletePropertySet(entityId, 'Pset_WallCommon', { globalId: '1HHHHHHHHHHHHHHHHHHHHH' });
-view.deleteQuantitySet(entityId, 'Qto_WallBaseQuantities', { globalId: '1LLLLLLLLLLLLLLLLLLLLL' });
+view.deleteQuantitySet(entityId, 'Qto_WallBaseQuantities', { globalId: qto!.globalId });
 ```
 
 The kind, name and GlobalId must all match. When the extractor lists the

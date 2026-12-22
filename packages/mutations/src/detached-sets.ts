@@ -1,6 +1,7 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+import { PARAMETER_VALUES_SET, refuseDerivedParameterValues } from './parameter-values-set.js';
 import { generateMutationId, type Mutation, type SetOverlaySnapshot } from './types.js';
 
 type Kind = SetOverlaySnapshot['kind'];
@@ -147,6 +148,8 @@ export function detachSet(
   const source = kind === 'property' ? ctx.sourcePropertySets(entityId) : ctx.sourceQuantitySets(entityId);
   const matches = source.filter(set => set.name === name && set.globalId === globalId);
   if (kind === 'property') {
+    // The derived set is named by its GlobalId; an ordinary namesake stays selectable. Covers replay too.
+    if (globalId === PARAMETER_VALUES_SET) refuseDerivedParameterValues(name, 'detach', source);
     // An unset predefined record may only be known to the name lookup.
     if (!matches.length || matches.some(set => 'predefined' in set && set.predefined)) ctx.refusePredefinedSet(entityId, name, 'detach');
   }

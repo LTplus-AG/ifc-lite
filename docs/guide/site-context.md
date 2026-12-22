@@ -303,7 +303,9 @@ both parts for the whole earthworks. A level site at 100 m with a 10 m square pa
 corner may run on much farther than along the edges. Where a slope never meets the
 ground, or another pad is in its way, the ground stands vertical instead:
 `vertical_batter_length_m` is how much of the edge that is, and
-`vertical_batter_corners` at how many outer corners. Neither number counts places
+`vertical_batter_corners` at how many outer corners. An edge that two pads share gets
+no slope, and the length leaves it out: any step there is the difference between the
+two levels in the request. Neither number counts places
 where the pad has its own slope, but the slope of a deeper pad (cut) or a higher pad
 (fill) cuts it off right at the edge or corner. The ground can stand vertical there
 although both are 0.

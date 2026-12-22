@@ -64,7 +64,8 @@ returns cut and fill volumes, the graded surface and LandXML.
 - A batter ends where it first meets the ground along its slope. Its toe turns at
   every terrain edge that it crosses. Where the slope never meets the ground, the
   pad's edge stands vertical and `vertical_batter_length_m` reports how much of
-  the outline that is. `vertical_batter_corners` counts the outer corners with no
+  the outline that is. An edge that two pads share gets no batter and is not part of
+  that length, also with a step between them. `vertical_batter_corners` counts the outer corners with no
   slope of their own and a step beside them, down or up to the ground or another
   pad's slope. Neither counts a place where the slope of a deeper pad (cut) or a
   higher pad (fill) cuts off the pad's own slope right at the edge or corner.

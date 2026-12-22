@@ -4,13 +4,13 @@
 
 mod regions;
 
-use super::halfspace_section_weld::{snap_to_section, weld_section};
+use super::halfspace_section_weld::{snap_to_section, weld_clipped_section};
 use crate::math::tol;
 use crate::mesh_check::EdgeLedger;
 use crate::{Mesh, Point3, Vector3};
 
 // Test-only seam for the `filled == attempted` accounting
-// (`cap_half_space_clip`, below): forces `triangulate_polygon_with_holes_refined_bounded`
+// (`cap_clipped_section`, below): forces `triangulate_polygon_with_holes_refined_bounded`
 // to fail for one specific OUTER ring index, so a "partial cap" (some outer
 // regions triangulate, one CDT-fails) is reproducible without needing to
 // construct real degenerate geometry that trips earcutr/CDT internals — the
@@ -26,7 +26,7 @@ thread_local! {
 }
 
 /// Set which outer-ring index (0-based, in processing order) should fail
-/// triangulation on the NEXT `cap_half_space_clip` call. `None` disables it.
+/// triangulation on the NEXT `cap_clipped_section` call. `None` disables it.
 /// Test-only; see [`FORCE_CDT_FAIL_ON_RING`].
 #[cfg(test)]
 pub(crate) fn force_cdt_fail_on_ring_for_test(ring: Option<usize>) {
@@ -51,7 +51,7 @@ pub(crate) fn disabled() -> bool {
 ///
 /// A watertight host clipped by a plane has exactly one open boundary — the
 /// section, lying on the cut plane. We weld coincident vertices on a grid of
-/// 1e-5 of the mesh diagonal ([`weld_section`]), chain the on-plane boundary
+/// 1e-5 of the mesh diagonal ([`weld_clipped_section`]), chain the on-plane boundary
 /// half-edges into loops, classify them into outer rings and holes by
 /// even-odd nesting, triangulate each region with the kernel's CDT, and
 /// append the result wound to face `-clip_normal` (away from the kept
@@ -59,6 +59,13 @@ pub(crate) fn disabled() -> bool {
 /// vertices onto the weld ([`snap_to_section`]). A failed walk or triangulation
 /// leaves any successful regions in place, but the section stays unsnapped
 /// and the verdict is false.
+///
+/// `clip_eps` is the epsilon the clip classified with
+/// ([`crate::csg::ClippingProcessor::clip_mesh_with_eps`]), taken on the HOST:
+/// the clip keeps a vertex up to that far behind the plane, so the section can
+/// run through it. A host edge that touches the plane can sit there: an
+/// extrusion rounds its depth to f32 before it is placed. A cap that looks
+/// less far loses the ring at that edge and leaves the cut open (#14118).
 ///
 /// Returns whether the cut was actually closed. This MUST be measured, never
 /// seeded: the #2171 TS clipper set `capped: true` up front and relied on the
@@ -70,10 +77,11 @@ pub(crate) fn disabled() -> bool {
 /// `false` from having never called this, not inherit a seeded `true`.
 #[must_use = "capped must be measured (this bool), never seeded — a discarded \
               result is exactly the #2171 bug where a caller assumed `true`"]
-pub(crate) fn cap_half_space_clip(
+pub(crate) fn cap_clipped_section(
     mesh: &mut Mesh,
     plane_point: Point3<f64>,
     clip_normal: Vector3<f64>,
+    clip_eps: f64,
 ) -> bool {
     // Escape hatch: revert to the pre-fix (uncapped) plane clip without a
     // rebuild, should the section cap ever misbehave on an unforeseen host.
@@ -109,7 +117,7 @@ pub(crate) fn cap_half_space_clip(
     // feature) snaps the ULP-twins into one bucket so the loop closes.
     // Single-plane callers (opening cuts) have no such twins, so genuinely
     // distinct corners stay in distinct buckets.
-    let (pos, on_plane, welded) = weld_section(mesh, plane_point, n, weld_eps);
+    let (pos, on_plane, welded) = weld_clipped_section(mesh, plane_point, n, weld_eps, clip_eps);
 
     let Some(boundary) = section_loops(&mesh.indices, &welded, &on_plane) else {
         return false;
@@ -122,6 +130,20 @@ pub(crate) fn cap_half_space_clip(
         snap_to_section(mesh, plane_point, n, (&pos, &on_plane, &welded));
     }
     capped
+}
+
+/// [`cap_clipped_section`] on a mesh with no larger host: the epsilon is the
+/// one a clip of `mesh` itself uses.
+#[cfg(test)]
+pub(crate) fn cap_half_space_clip(
+    mesh: &mut Mesh,
+    plane_point: Point3<f64>,
+    clip_normal: Vector3<f64>,
+) -> bool {
+    let plane = crate::csg::Plane::new(plane_point, clip_normal);
+    crate::csg::ClippingProcessor::new()
+        .clip_mesh_with_eps(mesh, &plane)
+        .is_ok_and(|(_, clip_eps)| cap_clipped_section(mesh, plane_point, clip_normal, clip_eps))
 }
 
 /// The bounding-box diagonal of `mesh`, whose positions are all finite.

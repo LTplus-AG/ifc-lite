@@ -25,19 +25,21 @@ fn point(c: &[f32; 3]) -> Point3<f64> {
 /// unless it is off the plane ([`lies_on_plane`]) and a later one in the cell
 /// is on it: then that one does, so neither the cap nor the welded section
 /// is built at a corner that only lies near the plane. Likewise a vertex
-/// within the clip tolerance of the plane takes over a cell whose first vertex is
+/// within `clip_eps` of the plane takes over a cell whose first vertex is
 /// not, so the cell's on-plane verdict does not depend on vertex order.
-pub(super) fn weld_section(
+///
+/// The two lengths are independent. A wide mesh needs a wide cell to join
+/// coincident section vertices, but that does not make an unrelated boundary
+/// a cut: only a vertex the clip could have kept as on the plane, `clip_eps`,
+/// belongs to the section.
+pub(super) fn weld_clipped_section(
     mesh: &Mesh,
     plane_point: Point3<f64>,
     n: Vector3<f64>,
     weld_eps: f64,
+    clip_eps: f64,
 ) -> (Vec<Point3<f64>>, Vec<bool>, Vec<u32>) {
     use std::collections::HashMap;
-    // A wide mesh needs a wide cell to join coincident section vertices,
-    // but that does not make an unrelated boundary a cut. Limit proximity
-    // to the clipper's absolute floor, independently of the weld spacing.
-    let near_eps = weld_eps.min(1.0e-6);
     let vcount = mesh.positions.len() / 3;
     let quant = |c: f32| -> i64 { (c as f64 / weld_eps).round() as i64 };
     let mut weld: HashMap<(i64, i64, i64), u32> = HashMap::new();
@@ -54,7 +56,7 @@ pub(super) fn weld_section(
                 if let (Some(exact), Some(on), Some(at)) = cell {
                     if !*exact && lies_on_plane(p, plane_point, n) {
                         (*exact, *on, *at) = (true, true, p);
-                    } else if !*exact && !*on && (p - plane_point).dot(&n).abs() <= near_eps {
+                    } else if !*exact && !*on && (p - plane_point).dot(&n).abs() <= clip_eps {
                         // Whether a cell is on the plane must not hang on
                         // which of its vertices came first: a near one
                         // after a far one stands for the cell, as the
@@ -70,7 +72,7 @@ pub(super) fn weld_section(
                 // whether it comes first or later: that rounding can exceed
                 // `weld_eps`, and a later one already sets the cell on it.
                 let on = lies_on_plane(p, plane_point, n);
-                on_plane.push(on || (p - plane_point).dot(&n).abs() <= near_eps);
+                on_plane.push(on || (p - plane_point).dot(&n).abs() <= clip_eps);
                 exact.push(on);
                 pos.push(p);
                 weld.insert(key, id);
@@ -80,6 +82,17 @@ pub(super) fn weld_section(
         welded.push(id);
     }
     (pos, on_plane, welded)
+}
+
+/// [`weld_clipped_section`] with one length for both.
+#[cfg(test)]
+pub(super) fn weld_section(
+    mesh: &Mesh,
+    plane_point: Point3<f64>,
+    n: Vector3<f64>,
+    eps: f64,
+) -> (Vec<Point3<f64>>, Vec<bool>, Vec<u32>) {
+    weld_clipped_section(mesh, plane_point, n, eps, eps)
 }
 
 /// Move every mesh vertex that lies on the cut plane ([`lies_on_plane`]) in

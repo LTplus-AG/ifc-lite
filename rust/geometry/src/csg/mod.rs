@@ -440,8 +440,16 @@ impl ClippingProcessor {
     /// [`plane_eps`] for why it must scale with coordinate magnitude, why the
     /// magnitude is tracked per axis rather than maxed over all three, and why
     /// `near_band_from_extent` is deliberately not reused.
-    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub fn clip_mesh(&self, mesh: &Mesh, plane: &Plane) -> Result<Mesh> {
+        self.clip_mesh_with_eps(mesh, plane)
+            .map(|(clipped, _)| clipped)
+    }
+
+    /// [`Self::clip_mesh`], also returning the epsilon it classified with: a
+    /// kept vertex lies up to that far behind `plane`, so whoever looks for
+    /// the section on the result has to look that far too.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub(crate) fn clip_mesh_with_eps(&self, mesh: &Mesh, plane: &Plane) -> Result<(Mesh, f64)> {
         record_csg_op(3, mesh.triangle_count(), 0);
         let mut result = Mesh::new();
 
@@ -499,7 +507,7 @@ impl ClippingProcessor {
             }
         }
 
-        Ok(result)
+        Ok((result, eps))
     }
 }
 

@@ -34,7 +34,7 @@ const SITE: Point = [2_600_000, 1_200_000, 400];
 const NEIGHBOUR: Point = [2_600_500, 1_199_700, 410]; // the same site: 500 m east, 300 m south, 10 m up
 const LOCAL: Point = [20, 30, 0];
 
-interface Scene { at: Point; kind: Kind; /** Meshed against this offset, whatever the loader asks for. */ foreign?: Point; /** Before the kernel knows the frame. */ frame?: Deferred<void>; /** Before the last event. */ end?: Deferred<void>; opened: Deferred<void>; meshed: Deferred<void> }
+interface Scene { at: Point; kind: Kind; /** Meshed against this offset, whatever the loader asks for. */ foreign?: Point; /** Metres east of the wall to a second one, in the same shard. */ long?: number; /** Before the kernel knows the frame. */ frame?: Deferred<void>; /** Before the last event. */ end?: Deferred<void>; opened: Deferred<void>; meshed: Deferred<void> }
 const scenes = new Map<string, Scene>();
 const state = () => useViewerStore.getState();
 
@@ -75,7 +75,8 @@ async function* kernel(this: GeometryProcessor, bytes: Uint8Array, options?: { s
     yield { type: 'batch', meshes: [{ expressId: 1, ...triangle, origin: [p.x, p.y, p.z], color: [1, 1, 1, 1] }], coordinateInfo, totalSoFar: 1 };
   } else {
     const shard = encodeInstancedShard([{ ...triangle, origin: [0, 0, 0] }],
-      [{ templateIndex: 0, entityId: 1, color: [1, 1, 1, 1], transform: [1, 0, 0, local[0], 0, 1, 0, local[1], 0, 0, 1, local[2], 0, 0, 0, 1] }]);
+      [{ templateIndex: 0, entityId: 1, color: [1, 1, 1, 1], transform: [1, 0, 0, local[0], 0, 1, 0, local[1], 0, 0, 1, local[2], 0, 0, 0, 1] },
+        ...(model.long ? [{ templateIndex: 0, entityId: 3, color: [1, 1, 1, 1] as [number, number, number, number], transform: [1, 0, 0, local[0] + model.long, 0, 1, 0, local[1], 0, 0, 1, local[2], 0, 0, 0, 1] }] : [])]);
     // A model without any flat mesh is never stored, so it has one as well.
     yield { type: 'batch', meshes: [{ expressId: 2, ...triangle, origin: [p.x, p.y, p.z], color: [1, 1, 1, 1] }], instancedShards: [shard], coordinateInfo, totalSoFar: 2 };
   }
@@ -132,7 +133,8 @@ function assertPlaced(first: Point, second: Point): void {
   assert.deepEqual([...state().models.keys()].sort(), [ADDED, PRIMARY].sort());
   const a = rendered(PRIMARY), b = rendered(ADDED);
   const world = ifcToViewerAxes({ x: second[0] - first[0], y: second[1] - first[1], z: second[2] - first[2] });
-  assert.deepEqual(b.map((v, axis) => Math.round((v - a[axis]) * 100) / 100 + 0), [world.x + 0, world.y + 0, world.z + 0], 'metres from the primary to the added model');
+  const apart = b.map((v, axis) => v - a[axis]);
+  assert.ok([world.x, world.y, world.z].every((v, axis) => Math.abs(apart[axis] - v) < 0.001), `${apart} m from the primary to the added model, not ${[world.x, world.y, world.z]}`);
 }
 
 /** Fails, rather than hanging the file, when a load never ends. */
@@ -193,11 +195,11 @@ async function rewriteEntries(change: (entry: Record<string, unknown>) => void):
   } finally { db.close(); }
 }
 const entries = () => rewriteEntries(() => undefined);
-/** The background write of this test's file has landed, by the present viewer. */
-async function saved(): Promise<void> {
-  for (let own = false; !own;) {
+/** The background write of this test's file has landed, meshed against its own offset or another model's. */
+async function saved(own = true): Promise<void> {
+  for (let landed = false; !landed;) {
     await new Promise((done) => setTimeout(done, 10));
-    await rewriteEntries((entry) => { own = entry.ownFrame === true; });
+    await rewriteEntries((entry) => { landed = entry.ownFrame === own; });
   }
 }
 
@@ -219,7 +221,7 @@ for (const kind of ['flat', 'instanced'] as const) for (const [size, at] of [['t
   }
 }
 
-it('an instanced model meshed against another model\'s offset is not stored', async () => {
+it('an instanced model meshed far from another model\'s offset is not stored', async () => {
   scene('primary', SITE, 'instanced');
   const name = `added-${test}`, added = scene(name, LOCAL, 'instanced'), file = await cacheable(name);
   await act(async () => { await ends(openPrimary()); await ends(add(file)); upload(); await giveTime(); });
@@ -333,5 +335,68 @@ for (const [what, stop, left] of [
     });
     assert.deepEqual([...state().models.keys()], left());
     assert.equal(state().loading, false);
+  });
+}
+
+/** East of the primary, just inside and just outside the 10 km the stored positions stay fine enough for. */
+const INSIDE: Point = [SITE[0] + 9_990.1234, SITE[1] - 300.4567, 410.789];
+const OUTSIDE: Point = [SITE[0] + 10_010.1234, SITE[1] - 300.4567, 410.789];
+
+it('stored while added just inside the limit, the model opens alone from the cache within 1 mm', async () => {
+  scene('primary', SITE, 'instanced');
+  const name = `added-${test}`, added = scene(name, INSIDE, 'instanced'), file = await cacheable(name);
+  await act(async () => { await ends(openPrimary()); await ends(add(file)); upload(); await ends(saved(false)); });
+  added.opened = deferred();
+  await act(async () => { await ends(toolbar.loadFile(file, { kind: 'primary', modelId: `alone-${test}` })); });
+  assert.equal(added.opened.settled(), false);
+  assert.equal(state().models.get(`alone-${test}`)?.loadPath, 'cache');
+  const offset = state().models.get(`alone-${test}`)!.geometryResult!.coordinateInfo.wasmRtcOffset!;
+  const at = rendered(`alone-${test}`), wanted = ifcToViewerAxes({ x: INSIDE[0] - offset.x, y: INSIDE[1] - offset.y, z: INSIDE[2] - offset.z });
+  const off = Math.max(Math.abs(at[0] - wanted.x), Math.abs(at[1] - wanted.y), Math.abs(at[2] - wanted.z));
+  assert.ok(off < 0.001, `${off} m off`);
+});
+
+it('added just outside the limit, the model is not stored', async () => {
+  scene('primary', SITE, 'instanced');
+  const name = `added-${test}`; scene(name, OUTSIDE, 'instanced');
+  const file = await cacheable(name);
+  await act(async () => { await ends(openPrimary()); await ends(add(file)); upload(); await giveTime(); });
+  assert.equal(await entries(), 0);
+});
+
+for (const [where, at, served] of [['inside', INSIDE, true], ['outside', OUTSIDE, false]] as const) {
+  it(`a cached model that ends up just ${where} the limit is ${served ? 'moved' : 'meshed again'}, and its copy stays as it was`, async () => {
+    const name = `added-${test}`, added = scene(name, at, 'instanced'), file = await cacheable(name);
+    await store(file);
+    let before: unknown, after: unknown;
+    await rewriteEntries((entry) => { before = [entry.createdAt, entry.ownFrame]; });
+    added.opened = deferred();
+    scene('primary', SITE, 'instanced');
+    await act(async () => { await ends(openPrimary()); await ends(add(file)); upload(); await giveTime(); });
+    assert.equal(state().models.get(ADDED)?.loadPath, served ? 'cache' : 'wasm');
+    assert.equal(added.opened.settled(), !served);
+    assertPlaced(SITE, at);
+    await rewriteEntries((entry) => { after = [entry.createdAt, entry.ownFrame]; });
+    assert.deepEqual(after, before, 'never written back');
+  });
+}
+
+for (const old of [false, true]) {
+  it(`a model longer than the limit, stored at its own offset${old ? ' by an older version, is meshed again once and then' : ','} opens from the cache`, async () => {
+    const name = `added-${test}`, added = scene(name, SITE, 'instanced'), file = await cacheable(name);
+    added.long = 15_000;
+    await store(file);
+    if (old) {
+      await rewriteEntries((entry) => { delete entry.ownFrame; });
+      added.opened = deferred();
+      await act(async () => { await ends(toolbar.loadFile(file, { kind: 'primary', modelId: `again-${test}` })); upload(); await ends(saved()); });
+      assert.equal(added.opened.settled(), true);
+    }
+    for (const time of ['second', 'third']) {
+      added.opened = deferred();
+      await act(async () => { await ends(toolbar.loadFile(file, { kind: 'primary', modelId: `${time}-${test}` })); });
+      assert.equal(state().models.get(`${time}-${test}`)?.loadPath, 'cache');
+      assert.equal(added.opened.settled(), false);
+    }
   });
 }

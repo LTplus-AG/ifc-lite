@@ -326,3 +326,7 @@ fn turned_inward(mut solid: Mesh) -> Mesh {
 #[cfg(test)]
 #[path = "sealed_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "sealed_contact_tests.rs"]
+mod contact_tests;

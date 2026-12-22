@@ -100,10 +100,7 @@ pub(crate) fn request_cache_key(data: &[u8], query: &ParseQuery, quality: Tessel
 /// (none/solid/hatch); v7 entries have no `style` and read back as outlines.
 /// v9 with #13749: space/zone mesh `properties` bounded ranges and references.
 /// v10 with #14116, #14195, #14198 and the fixes released with them: meshes, grid axes (#14117).
-/// v11: openings (#14113, #14125, #14164, #14232, #14451, #14454, #14471, #14496), solid cuts (#14328,
-/// #14450, #14453, #14473, #14475, #14476), swept solids (#14107, #14452, #14461), faces and
-/// B-splines (#14118, #14137, #14225, #14339, #14341), mesh cleanup (#14122), far elements (#14474, #14492),
-/// failure counts (#14495), symbols (#14498), layer faces, colours and coordinate limits (#14048).
+/// v11: the changes listed in #14534: openings, cuts, extrusions, curved faces, failure counts.
 /// Bump again on any change to what `ParseResponse` means on the wire.
 pub(crate) fn json_response_cache_key(cache_key: &str) -> String {
     format!("{cache_key}-json-v11")
@@ -343,8 +340,7 @@ pub(crate) async fn stored_size(cache: &DiskCache, key: &str) -> Result<u64, Api
 /// hundreds of metres from the geometry they annotate.
 /// v5 adds each fill's authored `style` (#12726); v4 entries lack it.
 /// v6 draws grid axes on an `IfcIndexedPolyCurve` (#14117); v5 entries lack those axes.
-/// v7 draws indexed arcs, full-turn trims and closed outlines as authored and reads text colours
-/// as fills do (#14048); v6 entries draw such an arc as straight lines.
+/// v7 is raised with the other keys (#14534). A later change to the symbols raises it again.
 ///
 /// The 2D symbol stream (`IfcAnnotation` + `IfcGrid`) is cached separately
 /// from geometry so binary-transport endpoints (Parquet, optimized Parquet,

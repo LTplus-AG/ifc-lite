@@ -190,7 +190,7 @@ async fn post_parquet(state: &AppState, uri: &str) -> (bool, Value) {
 /// miss can then only come from the entry under test. The control plants all
 /// four under current keys and must replay. The old keys are written out, for
 /// viewer output revisions 6 and 7. Old symbols: v5 lacks indexed-curve grid axes
-/// (#14117), v6 draws indexed arcs as straight lines. Old data models: v10 can
+/// (#14117), v6 is the number of revision 7. Old data models: v10 can
 /// repeat a spatial child (#14060), v11 is the number of revision 7.
 #[tokio::test]
 async fn issue_14048_parquet_entries_cached_before_the_geometry_fixes_are_not_replayed() {

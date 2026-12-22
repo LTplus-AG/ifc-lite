@@ -614,7 +614,7 @@ async fn streaming_zero_batch_sizes_still_complete() {
 /// symbols. v1: no fill provenance (#4459). v2: before the mesh-frame rebase
 /// (#4665). v3: keeps the site translation and rotation the server's meshes
 /// dropped (#4706). v4: fills without their authored `style` (#12726). v5: no
-/// grid axes on indexed curves (#14117). v6: indexed arcs as straight lines (#14048).
+/// grid axes on indexed curves (#14117). v6: raised with the other keys (#14534).
 pub(crate) const RETIRED_SYMBOLIC: [&str; 6] = [
     "-symbolic-v1", "-symbolic-v2", "-symbolic-v3", "-symbolic-v4", "-symbolic-v5", "-symbolic-v6",
 ];

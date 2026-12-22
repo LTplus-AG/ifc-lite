@@ -195,12 +195,17 @@ function isEditedRow(view: MetadataReadView, id: number): boolean {
     || entityTypeMutation(view, id) !== undefined;
 }
 
-/** Members a recovered assignment covers. The parser records no edges for a
- * source list holding a nested list, so an unedited row assigns nothing. Once
- * the row is edited, only the nested member is unusable, like `$`. */
-function assignmentMembers(view: MetadataReadView, id: number, value: unknown): readonly unknown[] | undefined {
-  if (!Array.isArray(value)) return undefined;
-  return value.some(Array.isArray) && !isEditedRow(view, id) ? undefined : value;
+/** Whether the parser linked `subject` to a source row. It records no edges for
+ * a member list it cannot read cleanly. Decoded values cannot show that: `5` and
+ * `#5` both decode to 5, and `*` to null like `$`. So an unedited row assigns only
+ * what its edges say, as in a read without edits; an edited row, what it now holds. */
+function recordedAssignments(store: IfcDataStore): (id: number, subject: number) => boolean {
+  const rowsOf = new Map<number, Set<number>>();
+  return (id, subject) => {
+    let rows = rowsOf.get(subject);
+    if (!rows) rowsOf.set(subject, rows = new Set(inversePropertyRelationships(store, subject, RelationshipType.DefinesByType)));
+    return rows.has(id);
+  };
 }
 
 /**
@@ -250,6 +255,7 @@ export function createTypeAssignmentResolver(
 
   const firstBySubject = new Map<number, number | null>();
   const budget = new RelationshipReadBudget(bounds.maxReferences);
+  const isRecorded = recordedAssignments(store);
   for (const id of ids) {
     let record: ReturnType<typeof effectiveMetadataRecord>;
     try {
@@ -258,14 +264,14 @@ export function createTypeAssignmentResolver(
       if (error instanceof CurrentQuantityRefusal) return EXHAUSTED_RESOLVER;
       throw error;
     }
-    if (!record || record.type.toUpperCase() !== TYPE_REL) continue;
-    const members = assignmentMembers(view, id, record.attributes[4]);
-    if (!members) continue;
+    if (!record || record.type.toUpperCase() !== TYPE_REL || !Array.isArray(record.attributes[4])) continue;
+    const rawMembers = record.attributes[4];
     const target = assignmentTarget(view, id, record.attributes[5]);
     if (target === undefined) continue;
-    for (const value of members) {
+    const edited = isEditedRow(view, id);
+    for (const value of rawMembers) {
       const ref = propertyReference(value);
-      if (ref !== null && !firstBySubject.has(ref)) firstBySubject.set(ref, target);
+      if (ref !== null && !firstBySubject.has(ref) && (edited || isRecorded(id, ref))) firstBySubject.set(ref, target);
     }
   }
 
@@ -285,6 +291,7 @@ export function localPropertyTypeId(
     candidates.add(id);
     if (candidates.size > limit) return null;
   }
+  const recorded = new Set(candidates);
   for (const id of store.selectionRelationshipIndex?.exceptionalSubjects.get(subject) ?? []) {
     if (sourceTypeUpper(store, id) === TYPE_REL) candidates.add(id);
     if (candidates.size > limit) return null;
@@ -317,12 +324,12 @@ export function localPropertyTypeId(
   const compare = candidates.size > 1 ? createTypeRelationshipComparator(store, retypes, authored, created) : undefined;
   const budget = new RelationshipReadBudget(bounds.maxReferences);
   for (const id of [...candidates].sort(compare)) {
-    if (view.isDeleted(id)) continue;
+    if (view.isDeleted(id) || !(recorded.has(id) || isEditedRow(view, id))) continue;
     try {
       const row = effectiveMetadataRecord(store, id, view, undefined, budget.chargeReadableMembers);
       if (row?.type.toUpperCase() !== TYPE_REL) continue;
-      const members = assignmentMembers(view, id, row.attributes[4]);
-      if (members?.some(value => propertyReference(value) === subject)) {
+      const members = row.attributes[4];
+      if (Array.isArray(members) && members.some(value => propertyReference(value) === subject)) {
         const target = assignmentTarget(view, id, row.attributes[5]);
         if (target !== undefined) return target;
       }

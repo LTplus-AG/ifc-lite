@@ -107,8 +107,8 @@ export class RelationshipReadBudget {
     };
   };
 
-  /** Read a deeper aggregate as an empty list. Property recovery can then see
-   * that a member is malformed without losing the row's readable members. */
+  /** Read a deeper aggregate as an empty list, so that property recovery keeps
+   * the row's readable members. */
   readonly chargeReadableMembers = (attributes: readonly unknown[]) => this.charge(attributes);
 
   private charge(attributes: readonly unknown[]): (array: readonly unknown[]) => boolean {

@@ -203,10 +203,12 @@ ENDSEC;END-ISO-10303-21;`;
     assertCurrentTypeId(legacyStore, 1, activeView, 10);
     expect(extractTypePropertiesOnDemand(legacyStore, 1, activeView)).toMatchObject({ typeId: 10, typeName: 'T1' });
   }
+  // Quantities read #15, which this graph lacks. Properties follow the graph, as a read without a view does.
   legacyStore.relationships = partialGraph;
+  expect(extractTypePropertiesOnDemand(legacyStore, 1)).toMatchObject({ typeId: 20, typeName: 'T2' });
   for (const activeView of [view, SOURCE_ONLY_VIEW] as const) {
     assertCurrentTypeId(legacyStore, 1, activeView, 10);
-    expect(extractTypePropertiesOnDemand(legacyStore, 1, activeView)).toMatchObject({ typeId: 10, typeName: 'T1' });
+    expect(extractTypePropertiesOnDemand(legacyStore, 1, activeView)).toMatchObject({ typeId: 20, typeName: 'T2' });
   }
 
   // Toggle store.relationshipsPending in place on a type whose quantity set arrives through index.typeDefinitions.
@@ -1186,7 +1188,8 @@ ENDSEC;END-ISO-10303-21;`;
       }
       const callsFor1 = getEdgesSpy.mock.calls.filter(([id, kind]) => id === 1 && kind === RelationshipType.DefinesByType).length;
       const callsFor3 = getEdgesSpy.mock.calls.filter(([id, kind]) => id === 3 && kind === RelationshipType.DefinesByType).length;
-      expect(callsFor1).toBe(1);
+      // One strict lookup and one for the recorded assignments, both kept across the 25 repeats.
+      expect(callsFor1).toBe(2);
       expect(callsFor3).toBe(1);
     } finally {
       getEdgesSpy.mockRestore();
@@ -1531,11 +1534,10 @@ function readInOrder<T>(store: IfcDataStore, view: MetadataReadView, order: Nest
 }
 
 const EDITED_NESTED_MEMBERS: ReadonlyArray<IfcAttributeValue> = [['#10', []], [[], '#10'], ['#10', ['#11']], [10, []]];
-const SOURCE_NESTED_CASES = [
-  { rows: [typeRow(30, '(#10,())', '#20')], expected: undefined },
-  { rows: [typeRow(30, '(#10,())', '#20'), typeRow(31, '(#10)', '#21')], expected: 21 },
-  { rows: [typeRow(30, '(#10,(#11))', '#20'), typeRow(31, '(#10)', '#21')], expected: 21 },
-];
+// The parser links no element to a source row with one of these lists. `5` and
+// `#5` decode alike, as do `*` and `$`, so only the recorded links tell them apart.
+const UNLINKED_SOURCE_MEMBERS = ['(#10,())', '(#10,(#11))', '(#10,5)', '(5,#10)', '(#10,*)', "(#10,'x')", '(#10,.T.)', "(#10,IFCLABEL('x'))"];
+const LINKED_SOURCE_MEMBERS = ['(#10,$)', '(#10,#99)'];
 
 /** Marks an unrelated row as over the limit, so only the element's own rows are read. */
 function withInventoryOverLimit(store: IfcDataStore): IfcDataStore {
@@ -1563,15 +1565,23 @@ for (const order of NESTED_READ_ORDERS) {
       }
     });
 
-    it(`ignores an unedited source row with a nested member list (${scope} recovery, ${order})`, async () => {
-      for (const { rows, expected } of SOURCE_NESTED_CASES) {
-        const store = prepare(await parseNestedMemberRows([...rows, typeRow(39, '(#11)', '#21')]));
-        const view = new MutablePropertyView(null, 'm');
-        new StoreEditor(store, view).setAttribute(10, 'Name', 'Renamed');
-        const types = readInOrder(store, view, order, () => extractTypePropertiesOnDemand(store, 10, view)?.typeId);
-        expect(types, rows.join(' ')).toEqual([expected, expected]);
-        assertCurrentTypeId(store, 10, view, scope === 'model-wide' ? expected ?? null : undefined);
-        expect(types[0], 'agrees with a read without edits').toBe(extractTypePropertiesOnDemand(store, 10)?.typeId);
+    it(`reads an unedited source row as the parser linked it (${scope} recovery, ${order})`, async () => {
+      for (const members of [...UNLINKED_SOURCE_MEMBERS, ...LINKED_SOURCE_MEMBERS]) {
+        const linked = LINKED_SOURCE_MEMBERS.includes(members);
+        for (const later of [[], [typeRow(31, '(#10)', '#21')]]) {
+          const store = prepare(await parseNestedMemberRows([typeRow(30, members, '#20'), ...later, typeRow(39, '(#11)', '#21')]));
+          const expected = linked ? 20 : later.length > 0 ? 21 : undefined;
+          expect(extractTypePropertiesOnDemand(store, 10)?.typeId, members).toBe(expected);
+          for (const editedWall of [undefined, 10, 11]) {
+            const view = new MutablePropertyView(null, 'm');
+            if (editedWall !== undefined) new StoreEditor(store, view).setAttribute(editedWall, 'Name', 'Renamed');
+            const types = readInOrder(store, view, order, () => extractTypePropertiesOnDemand(store, 10, view)?.typeId);
+            expect(types, `${members} with ${later.length} later rows, edited wall ${editedWall}`).toEqual([expected, expected]);
+            // Quantities take a plain number for an id, and refuse only this wall for `$`.
+            const strict = members.includes('5') ? 20 : members.includes('$') ? undefined : expected ?? null;
+            assertCurrentTypeId(store, 10, view, scope === 'model-wide' ? strict : undefined);
+          }
+        }
       }
     });
   }

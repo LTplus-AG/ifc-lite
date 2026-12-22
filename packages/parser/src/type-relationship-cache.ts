@@ -55,6 +55,14 @@ interface CachedTypeRelationships<R extends TypeRelationshipsLike> extends TypeR
   typeAssignment?: (entityId: number) => number | null | undefined;
 }
 
+/** Quantities accept a member list the parser recorded no edges for when each
+ * value could be an id, such as `(#1,5)`. A read without edits ignores that row,
+ * so properties must not take its type. The index names every such subject. */
+function onlyRecordedRows(store: IfcDataStore, entityId: number): boolean {
+  const index = store.selectionRelationshipIndex;
+  return index !== undefined && index.retryTypeRows.length === 0 && !index.exceptionalSubjects.has(entityId);
+}
+
 /**
  * Revision- and store-graph-scoped cache shared by `currentTypeRelationships`,
  * `resolveCurrentTypeId`, and `readTypeProperties`.
@@ -109,7 +117,7 @@ export function createTypeRelationshipCache<R extends TypeRelationshipsLike>(
       if (view.isDeleted(entityId)) return null;
       const entry = getEntry(store, view);
       let malformed = entry.globalRefusal === 'malformed';
-      if (entry.globalRefusal === 'none') {
+      if (entry.globalRefusal === 'none' && onlyRecordedRows(store, entityId)) {
         try { return entry.relationships.typesOf(entityId)[0] ?? null; } catch (error) {
           if (!isRefusal(error)) throw error;
           malformed = !isResourceLimit(error);

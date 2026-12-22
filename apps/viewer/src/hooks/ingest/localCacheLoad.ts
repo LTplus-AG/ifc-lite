@@ -5,7 +5,7 @@
 /**
  * The `loadFile` cache read: find a servable geometry-cache entry for this
  * source and adopt it, primary or federated. Moved out of `useIfcLoader.ts`
- * (module-size budget); behaviour is unchanged.
+ * (module-size budget).
  *
  * Server is PRIMARY-ONLY; the cache serves both roles (a federated hit
  * registers through finalizeModel like a fresh federated parse).

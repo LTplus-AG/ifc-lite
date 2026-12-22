@@ -5,7 +5,7 @@
 /**
  * The `loadFile` branch for IFCX. IFCX files must be parsed client-side
  * (the server only supports IFC4 STEP). Moved out of `useIfcLoader.ts`
- * (module-size budget); behaviour is unchanged.
+ * (module-size budget).
  */
 
 import { useViewerStore } from '@/store';
@@ -39,9 +39,9 @@ export async function loadIfcxModel(opts: IfcxModelLoadOptions): Promise<void> {
     const onProgress: typeof setProgress = (progress) => { if (isCurrent()) setProgress(progress); };
     const composed = overlays ? await composeIfcxViewerModel([{ buffer: source, name: file.name }, ...overlays], onProgress, isCurrent) : null;
     const result = composed ?? await parseIfcxViewerModel(source, onProgress, { isCurrent });
-    // Stale-guard-after-await sweep: a newer load (or model removal) may
-    // have superseded this one during the parse. IFCX acquires no
-    // renderer/registry resource before this point: write nothing.
+    // Stale-guard-after-await sweep: a newer load or a Cancel may have
+    // superseded this one during the parse (removing the model does not).
+    // IFCX acquires no renderer/registry resource before this point: write nothing.
     if (isStale()) {
       console.warn(`[useIfc] IFCX finalize ABORTED: stale session (${describeSession()}) — result discarded`);
       return;

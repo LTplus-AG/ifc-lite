@@ -42,6 +42,7 @@ use adjacency::EdgeAdjacency;
 #[cfg(test)]
 use adjacency::EdgeInc;
 
+mod thin;
 mod weld;
 #[cfg(test)]
 use weld::WELD_SCALE;
@@ -69,6 +70,8 @@ struct OrientScratch {
     /// component's span, signed volume and authored winding in it (#7755).
     closed_tris: Vec<usize>,
     closed_spans: Vec<nesting::ClosedSpan>,
+    /// Kept authored corners the weld collapses; see [`thin`].
+    thin: Vec<usize>,
 }
 
 thread_local! {
@@ -200,7 +203,7 @@ pub fn orient_mesh_outward_verdict(mesh: &mut Mesh) -> OrientVerdict {
     // splits struct fields) let a read-only closure borrow one buffer while another
     // is mutated.
     let mut scratch = ORIENT_SCRATCH.with(|c| c.borrow_mut().take()).unwrap_or_default();
-    let OrientScratch { vid_of, vpos, corner, edge_tris, flip, visited, comp, stack, closed_tris, closed_spans } = &mut scratch;
+    let OrientScratch { vid_of, vpos, corner, edge_tris, flip, visited, comp, stack, closed_tris, closed_spans, thin } = &mut scratch;
     let (tv, exact_weld) = weld::triangle_vertices(mesh, vertex_count, vid_of, vpos, corner);
 
     // A triangle's welded corners, wound as `flipped` says.
@@ -210,31 +213,26 @@ pub fn orient_mesh_outward_verdict(mesh: &mut Mesh) -> OrientVerdict {
         [vpos[i0 as usize], vpos[i1 as usize], vpos[i2 as usize]]
     };
 
-    // Undirected welded edge -> incident triangles. >2 incident ⇒ non-manifold.
-    edge_tris.reset(ntri, vpos.len());
-    for t in 0..ntri {
-        let v = tv(t);
-        let base = t * 3;
-        if v[0] != v[1] { edge_tris.push(v[0], v[1], base); }
-        if v[1] != v[2] { edge_tris.push(v[1], v[2], base + 1); }
-        if v[2] != v[0] { edge_tris.push(v[2], v[0], base + 2); }
-    }
-
     // `clear()` + `resize(ntri, false)` reproduces the original `vec![false; ntri]`.
     flip.clear();
     flip.resize(ntri, false);
     visited.clear();
     visited.resize(ntri, false);
+
+    // Undirected welded edge -> incident triangles. >2 incident ⇒ non-manifold.
+    edge_tris.reset(ntri, vpos.len());
+    thin::split_off(mesh, tv, thin, visited, |a, b, slot| edge_tris.push(a, b, slot));
+
     closed_tris.clear(); closed_spans.clear();
     let mut any_flip = false;
     // The verdict, folded across components as they are discovered. `all_*`
-    // start TRUE because they are conjunctions over the components; a mesh with
-    // zero components never reaches here (`ntri < 2` bailed above), and a
-    // vacuously closed component or an inexact weld clears them below.
+    // start TRUE because they are conjunctions over the components. A mesh of
+    // thin corners alone has none and claims nothing; a vacuously closed
+    // component or an inexact weld clears them below.
     let mut verdict = OrientVerdict {
         flipped: false,
-        all_closed: true,
-        all_orientable: true,
+        all_closed: thin.len() < ntri,
+        all_orientable: thin.len() < ntri,
         components: 0,
     };
 
@@ -312,6 +310,7 @@ pub fn orient_mesh_outward_verdict(mesh: &mut Mesh) -> OrientVerdict {
 
     // Face every closed component outward; a nested cavity faces inward (#7755).
     nesting::face_closed_components(closed_spans, closed_tris, flip, &corners);
+    thin::follow_closed(mesh, thin, closed_tris, flip);
 
     for t in 0..ntri {
         if flip[t] {

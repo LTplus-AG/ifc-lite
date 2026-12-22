@@ -254,3 +254,22 @@ fn same_sense_false_planar_faces_keep_the_loop_winding() {
     let flipped = cube_signed_volume(&[1, 3, 5]);
     assert!((flipped - 1.0).abs() < 1e-6, "signed volume {flipped}, want +1");
 }
+
+/// A ring keeps its fan from the first corner, a zero-area ear on a straight
+/// side included, unless that ear's third point is almost at the side's end
+/// (#14343). The same faces feed booleans, whose result follows the fan.
+#[test]
+fn issue_14343_only_a_near_end_corner_moves_the_fan_start() {
+    use super::super::helpers::FaceData;
+    use crate::Point3;
+    for (y, indices) in [(20.0, [0, 1, 2, 0, 2, 3, 0, 3, 4]), (0.0007, [1, 2, 3, 1, 3, 4, 1, 4, 0])] {
+        let ring = [(3800.0, 0.0), (3800.0, y), (3800.0, 45.0), (0.0, 45.0), (0.0, 0.0)];
+        // On a tilted face rounding gives the ear an area: the fan stays.
+        let tilted = nalgebra::Rotation3::from_euler_angles(0.3, 0.5, 0.7);
+        for (turn, indices) in [(nalgebra::Rotation3::identity(), indices), (tilted, [0, 1, 2, 0, 2, 3, 0, 3, 4])] {
+            let outer_points = ring.map(|(x, y)| turn * Point3::new(x, y, 145.0)).to_vec();
+            let face = FaceData { outer_points, hole_points: Vec::new() };
+            assert_eq!(FacetedBrepProcessor::triangulate_face(&face, (0., 0., 0.)).indices, indices, "y {y}");
+        }
+    }
+}

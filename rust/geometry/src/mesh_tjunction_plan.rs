@@ -5,17 +5,21 @@
 //! Planning half of the T-junction repair: which long edges of the dropped
 //! slivers are split, and at which apexes.
 
-use super::{pos_of, Mesh, Repair};
+use super::sides::{grid_split_sides, GridWalk};
+use super::{height, pos_of, Mesh, Repair};
 use crate::math::v3;
 use rustc_hash::{FxHashMap, FxHashSet};
 
-type Key = [u32; 3];
+pub(super) type Key = [u32; 3];
+
+/// An undirected edge, its ends in canonical order.
+pub(super) type Side = (Key, Key);
 
 /// The apexes to split at, by long edge.
-type Splits = FxHashMap<(Key, Key), Vec<Apex>>;
+pub(super) type Splits = FxHashMap<Side, Vec<Apex>>;
 
 /// Canonical (sorted) form of an undirected edge.
-fn canon(a: Key, b: Key) -> (Key, Key) {
+pub(super) fn canon(a: Key, b: Key) -> Side {
     if a <= b {
         (a, b)
     } else {
@@ -58,7 +62,11 @@ pub(super) struct Plan {
     on_chain: Vec<bool>,
     /// Which of the two this pass reads.
     fold: bool,
-    refused: Vec<(Key, Key)>,
+    refused: Vec<Side>,
+    /// Whether some apex is a kept corner. Then a triangle is split along
+    /// `only` these sides; see [`Plan::start_triangle`].
+    corners: bool,
+    only: Option<Vec<Side>>,
 }
 
 impl Plan {
@@ -66,7 +74,7 @@ impl Plan {
     pub(super) fn new(
         mesh: &Mesh,
         kept: &[u32],
-        slivers: &[[u32; 3]],
+        slivers: &[([u32; 3], bool)],
         h_eps: f64,
         repair: Repair,
     ) -> Option<Self> {
@@ -94,22 +102,27 @@ impl Plan {
             })
             .collect();
 
-        let spelled = valid_splits(mesh, kept, &on_chain, edges, false);
+        let thin = if repair == Repair::Source { h_eps } else { 0.0 };
+        let spelled = valid_splits(mesh, kept, &on_chain, edges, thin, false);
         let folded = if negative_zero {
             let edges = long_edges(mesh, slivers, h_eps, true);
-            valid_splits(mesh, kept, &on_chain, edges, true)
+            valid_splits(mesh, kept, &on_chain, edges, thin, true)
         } else {
             Splits::default()
         };
-        if spelled.is_empty() && folded.is_empty() {
-            return None;
+        let mut apexes = spelled.values().chain(folded.values()).flatten();
+        if apexes.clone().all(|a| a.kept) {
+            return None; // nothing to split at
         }
+        let corners = apexes.any(|a| a.kept);
         Some(Self {
             spelled,
             folded,
             on_chain,
             fold: false,
             refused: Vec::new(),
+            corners,
+            only: None,
         })
     }
 
@@ -121,6 +134,21 @@ impl Plan {
     pub(super) fn start_folded_pass(&mut self) -> bool {
         self.fold = true;
         !self.folded.is_empty()
+    }
+
+    /// Kept corners are left out of a split, but `tri` must not be split where
+    /// the grid-based cleanup, which counts every apex, refuses to: a neighbour
+    /// would open that is closed without them. Its refusals count here too.
+    pub(super) fn start_triangle(&mut self, mesh: &Mesh, tri: [u32; 3], h_eps: f64) {
+        if !self.corners {
+            return;
+        }
+        let splits = if self.fold { &self.folded } else { &self.spelled };
+        let GridWalk { split, refused } = grid_split_sides(splits, tri.map(|i| key_of(mesh, i, self.fold)), h_eps);
+        self.only = Some(split);
+        if self.fold {
+            self.refused.extend(refused);
+        }
     }
 
     /// Note that a triangle could not be split at the folded edge `u`-`v`. A
@@ -142,14 +170,14 @@ impl Plan {
         any
     }
 
-    /// The apexes to split edge `u`-`v` at in this pass, sorted from its min key
+    /// The dropped apexes to split edge `u`-`v` at in this pass, sorted from its min key
     /// to its max key, and whether `u` is the min key.
     ///
     /// The edges as spelled come first. Two closed solids back to back can
     /// spell their shared edge differently, each with its own apexes; splitting
     /// both at one folded list would open both. The folded edges are for what
     /// that pass leaves whole.
-    pub(super) fn apexes(&self, mesh: &Mesh, u: u32, v: u32) -> Option<(&[Apex], bool)> {
+    pub(super) fn apexes(&self, mesh: &Mesh, u: u32, v: u32) -> Option<(Vec<Apex>, bool)> {
         // A split edge joins two chain vertices; skip keying any other.
         if !self.on_chain(u) || !self.on_chain(v) {
             return None;
@@ -160,8 +188,13 @@ impl Plan {
             &self.spelled
         };
         let (ku, kv) = (key_of(mesh, u, self.fold), key_of(mesh, v, self.fold));
-        let list = splits.get(&canon(ku, kv))?;
-        Some((list.as_slice(), ku <= kv))
+        let side = canon(ku, kv);
+        let list = splits.get(&side)?;
+        if self.only.as_ref().is_some_and(|only| !only.contains(&side)) {
+            return None;
+        }
+        let dropped: Vec<Apex> = list.iter().filter(|a| !a.kept).copied().collect();
+        (!dropped.is_empty()).then_some((dropped, ku <= kv))
     }
 }
 
@@ -178,6 +211,9 @@ pub(super) struct Apex {
     /// Joined to its neighbour on the long edge by an edge the output will
     /// have; only such apexes are split at.
     valid: bool,
+    /// Named by kept authored corners alone, whose own edges stand in for the
+    /// split. It still counts where the grid-based cleanup would refuse one.
+    pub(super) kept: bool,
 }
 
 /// A long edge and the apexes on it, sorted along the edge.
@@ -201,10 +237,10 @@ impl LongEdge {
 /// their crack is sub-grid, and a split there would make a new needle.
 /// Insertion order, never hash order, decides the output. `fold` picks the keys,
 /// see [`key_of`].
-fn long_edges(mesh: &Mesh, slivers: &[[u32; 3]], h_eps: f64, fold: bool) -> Vec<LongEdge> {
+fn long_edges(mesh: &Mesh, slivers: &[([u32; 3], bool)], h_eps: f64, fold: bool) -> Vec<LongEdge> {
     let mut long_edges: Vec<LongEdge> = Vec::new();
     let mut index_of: FxHashMap<(Key, Key), usize> = FxHashMap::default();
-    for tri in slivers {
+    for (tri, corner) in slivers {
         let p = tri.map(|i| pos_of(mesh, i));
         let len = [
             v3::dist(p[0], p[1]),
@@ -242,10 +278,12 @@ fn long_edges(mesh: &Mesh, slivers: &[[u32; 3]], h_eps: f64, fold: bool) -> Vec<
             t,
             source: (lo, hi, m),
             valid: false,
+            kept: *corner,
         };
         let list = &mut long_edges[slot].apexes;
-        if !list.iter().any(|x| x.key == apex.key) {
-            list.push(apex);
+        match list.iter_mut().find(|x| x.key == apex.key) {
+            Some(known) => known.kept &= corner,
+            None => list.push(apex),
         }
     }
     for le in &mut long_edges {
@@ -263,15 +301,29 @@ fn long_edges(mesh: &Mesh, slivers: &[[u32; 3]], h_eps: f64, fold: bool) -> Vec<
 /// ever adds edges, so it terminates. An apex kept triangles merely touch
 /// elsewhere is left alone: splitting A-C there would trade one open edge for
 /// two.
+///
+/// Neither does a kept authored corner, lower than `thin`, prove such an edge:
+/// splitting there pulls a side onto a corner a few micrometres away, which can
+/// lay it along a side the surface already has (#14343).
 fn valid_splits(
     mesh: &Mesh,
     kept: &[u32],
     on_chain: &[bool],
     mut long_edges: Vec<LongEdge>,
+    thin: f64,
     fold: bool,
 ) -> Splits {
     let mut joined: FxHashSet<(Key, Key)> = FxHashSet::default();
     for t in kept.chunks_exact(3) {
+        if t.iter().filter(|&&i| on_chain[i as usize]).count() < 2 {
+            continue; // no edge can lie on a chain
+        }
+        if thin > 0.0 {
+            let [a, b, c] = [t[0], t[1], t[2]].map(|i| pos_of(mesh, i));
+            if height(a, b, c).is_none_or(|h| h < thin) {
+                continue;
+            }
+        }
         for (u, v) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
             if on_chain[u as usize] && on_chain[v as usize] {
                 joined.insert(canon(key_of(mesh, u, fold), key_of(mesh, v, fold)));

@@ -9,23 +9,41 @@
 //! visually lossless. It is not always topologically lossless: when M is a
 //! real vertex of the neighbouring triangles (an extrusion's side walls A-M and
 //! M-C, the next face of a brep), the neighbours end at M while the triangle
-//! across AC ends at A and C, and the surface is open along A-M-C. The repair
+//! across AC starts at A and C, and the surface is open along A-M-C. The repair
 //! splits the kept triangle across AC at M.
 
 use super::Mesh;
-use crate::math::v3;
+use crate::source_corners::{exact_collinear, AuthoredCorners};
+pub(super) use crate::source_corners::{height, pos_of};
 use plan::{Apex, Plan};
+use std::ops::Range;
 
 #[path = "mesh_tjunction_plan.rs"]
 mod plan;
+#[path = "mesh_tjunction_sides.rs"]
+mod sides;
+use sides::{point, too_thin};
 
 /// How often the pass over the folded edges may start again.
 const MAX_REPEAT_PASSES: usize = 8;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Repair { None, Watertight, ExactIndexed }
+pub(super) enum Repair { None, Watertight, Source, ExactIndexed }
 
 impl Mesh {
+    /// Authored surfaces can resolve edges shorter than the boolean snap grid,
+    /// so their real corners stay. Boolean refinement and adoption still use
+    /// the grid-based watertight pass, and so do the triangles at the index
+    /// ranges `cut` (boolean items). Sides are split alike in both. Returns
+    /// whether a corner was kept.
+    pub(crate) fn clean_source_surface(&mut self, cut: &[Range<usize>]) -> bool {
+        self.clean_with_corners(&mut AuthoredCorners::new(cut))
+    }
+
+    pub(crate) fn clean_with_corners(&mut self, corners: &mut AuthoredCorners) -> bool {
+        self.drop_thin(crate::kernel::mesh_bridge::SNAP_GRID, Repair::Source, corners)
+    }
+
     /// Index-only source cleanup, retaining exact collinear boundary subdivisions
     /// only when the neighbouring face shares the original edge indices (#7292).
     /// Positions, normals and parallel vertex buffers are never extended or moved.
@@ -34,13 +52,18 @@ impl Mesh {
     }
 
     pub(super) fn drop_thin_triangles_inner(&mut self, h_eps: f64, repair: Repair) {
+        self.drop_thin(h_eps, repair, &mut AuthoredCorners::default());
+    }
+
+    fn drop_thin(&mut self, h_eps: f64, repair: Repair, corners: &mut AuthoredCorners) -> bool {
         if self.indices.len() < 3 {
-            return;
+            return false;
         }
         let vertex_count = self.positions.len() / 3;
         let mut kept = Vec::with_capacity(self.indices.len());
-        let mut slivers: Vec<[u32; 3]> = Vec::new();
-        for tri in self.indices.chunks_exact(3) {
+        // Every sub-grid triangle, and whether it is a kept authored corner.
+        let mut slivers: Vec<([u32; 3], bool)> = Vec::new();
+        for (t, tri) in self.indices.chunks_exact(3).enumerate() {
             if (tri[0] as usize) >= vertex_count
                 || (tri[1] as usize) >= vertex_count
                 || (tri[2] as usize) >= vertex_count
@@ -52,67 +75,45 @@ impl Mesh {
                 continue; // fully collapsed
             };
             if height < h_eps {
+                let corner = repair == Repair::Source && corners.keep(self, 3 * t, [a, b, c], height);
+                if corner {
+                    kept.extend_from_slice(tri);
+                    corners.from.iter_mut().for_each(|from| from.push(3 * t));
+                }
                 if repair != Repair::ExactIndexed || exact_collinear([a, b, c]) {
-                    slivers.push([tri[0], tri[1], tri[2]]);
+                    slivers.push(([tri[0], tri[1], tri[2]], corner));
                 }
                 continue; // collinear / zero-area sliver
             }
             kept.extend_from_slice(tri);
+            corners.from.iter_mut().for_each(|from| from.push(3 * t));
         }
         // The split below clears the tags on its own path too.
         self.forget_plane_tags_unless(kept.len() == self.indices.len() / 3 * 3);
         if repair != Repair::None && !slivers.is_empty() {
-            split_across_dropped_slivers(
-                self,
-                &mut kept,
-                &slivers,
-                h_eps,
-                repair,
-                MAX_REPEAT_PASSES,
-            );
+            split_across_dropped_slivers(self, &mut kept, &slivers, h_eps, repair, &mut corners.from, MAX_REPEAT_PASSES);
         }
         self.indices = kept;
+        slivers.iter().any(|(_, corner)| *corner)
     }
-}
-
-fn exact_collinear(points: [[f64; 3]; 3]) -> bool {
-    points.iter().flatten().all(|v| v.is_finite())
-        && [(0, 1), (1, 2), (2, 0)].into_iter().all(|(x, y)| {
-            let p = points.map(|p| [p[x], p[y]]);
-            crate::math::geom2d::orientation(p[0], p[1], p[2]) == 0
-        })
-}
-
-pub(super) fn pos_of(mesh: &Mesh, i: u32) -> [f64; 3] {
-    let b = i as usize * 3;
-    [mesh.positions[b] as f64, mesh.positions[b + 1] as f64, mesh.positions[b + 2] as f64]
-}
-
-/// Height of triangle (a, b, c) over its longest edge (= 2·area / longest),
-/// the measure a sliver is judged by. `None` when all three points coincide.
-pub(super) fn height(a: [f64; 3], b: [f64; 3], c: [f64; 3]) -> Option<f64> {
-    let longest = v3::dist(a, b).max(v3::dist(b, c)).max(v3::dist(c, a));
-    if longest <= 0.0 {
-        return None;
-    }
-    Some(v3::norm(v3::tri_normal(a, b, c)) / longest)
 }
 
 /// Split the kept triangles across the long edges of the dropped `slivers`.
-/// `kept` is rewritten in place; an apex copy (when normals differ) is
-/// appended to `mesh`.
+/// `kept` and `from` are rewritten in place; an apex copy (when normals differ)
+/// is appended to `mesh`.
 fn split_across_dropped_slivers(
     mesh: &mut Mesh,
     kept: &mut Vec<u32>,
-    slivers: &[[u32; 3]],
+    slivers: &[([u32; 3], bool)],
     h_eps: f64,
     repair: Repair,
+    from: &mut Option<Vec<usize>>,
     max_repeat_passes: usize,
 ) {
     let Some(mut plan) = Plan::new(mesh, kept, slivers, h_eps, repair) else {
         return;
     };
-    let mut split = emit_all(mesh, &mut plan, kept, h_eps, repair);
+    let mut split = emit_all(mesh, &mut plan, kept, h_eps, repair, from);
     // The folded edges get their own pass over that result, so every triangle
     // still on one is split at the same list. If one of them refuses, the list
     // goes and the pass starts again: splitting only its neighbours would open
@@ -123,10 +124,10 @@ fn split_across_dropped_slivers(
             break;
         }
         let (positions, normals) = (mesh.positions.len(), mesh.normals.len());
-        let mut tris = kept.clone();
-        let folded_split = emit_all(mesh, &mut plan, &mut tris, h_eps, repair);
+        let (mut tris, mut tris_from) = (kept.clone(), from.clone());
+        let folded_split = emit_all(mesh, &mut plan, &mut tris, h_eps, repair, &mut tris_from);
         if !plan.drop_refused() {
-            *kept = tris;
+            (*kept, *from) = (tris, tris_from);
             split |= folded_split;
             break;
         }
@@ -148,16 +149,26 @@ fn emit_all(
     kept: &mut Vec<u32>,
     h_eps: f64,
     repair: Repair,
+    from: &mut Option<Vec<usize>>,
 ) -> bool {
+    let mut starts = Vec::new();
     let mut out: Vec<u32> = Vec::with_capacity(kept.len() + 6);
     let mut split = false;
     for tri in kept.chunks_exact(3) {
+        if from.is_some() {
+            starts.push(out.len() / 3); // where its pieces start
+        }
         let tri = [tri[0], tri[1], tri[2]];
         if tri.iter().filter(|&&i| plan.on_chain(i)).count() < 2 {
             out.extend_from_slice(&tri); // no edge can lie on a long edge
             continue;
         }
+        plan.start_triangle(mesh, tri, h_eps);
         split |= emit(mesh, plan, tri, 0, h_eps, repair, &mut out);
+    }
+    if let Some(from) = from {
+        starts.push(out.len() / 3);
+        *from = from.iter().zip(starts.windows(2)).flat_map(|(&at, w)| std::iter::repeat_n(at, w[1] - w[0])).collect();
     }
     *kept = out;
     split
@@ -196,26 +207,18 @@ fn emit(
             continue;
         }
         let ordered: Vec<Apex> = if forward {
-            list.to_vec()
+            list
         } else {
-            list.iter().rev().copied().collect()
+            list.into_iter().rev().collect()
         };
         let pw = pos_of(mesh, w);
         if repair == Repair::ExactIndexed && !pw.iter().all(|v| v.is_finite()) {
             continue; // invalid geometry keeps the legacy index-only path
         }
         let mut points = vec![pos_of(mesh, u)];
-        points.extend(
-            ordered
-                .iter()
-                .map(|a| a.key.map(|c| f32::from_bits(c) as f64)),
-        );
+        points.extend(ordered.iter().map(|a| point(a.key)));
         points.push(pos_of(mesh, v));
-        if depth == 4
-            || points
-                .windows(2)
-                .any(|s| height(s[0], s[1], pw).is_none_or(|h| h < h_eps))
-        {
+        if depth == 4 || too_thin(&points, pw, h_eps) {
             plan.refuse(mesh, u, v);
             continue;
         }

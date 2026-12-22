@@ -26,11 +26,16 @@ pub(crate) struct StyledPart {
     /// The `IfcMappedItem` ids this sub-mesh was produced under, inner to
     /// outer; empty for a direct item, a layer slice or a material id.
     pub(crate) occurrences: Vec<u32>,
+    /// Whether the mesh is an authored surface, not a boolean item's result
+    /// (`crate::source_origin`); `false` when that is not known.
+    pub(crate) authored: bool,
+    /// Whether source cleanup kept a sub-grid corner that placement can collapse.
+    pub(crate) corners: bool,
 }
 
 impl StyledPart {
     pub(crate) fn direct(sub: SubMesh) -> Self {
-        Self { sub, occurrences: Vec::new() }
+        Self { sub, occurrences: Vec::new(), authored: false, corners: false }
     }
 }
 
@@ -47,15 +52,21 @@ impl StyledParts {
         Self::default()
     }
 
-    /// Add a direct sub-mesh; an empty mesh is dropped, as
-    /// [`SubMeshCollection::add`] drops it.
+    /// [`Self::add_item`] of an unknown origin.
+    #[cfg(test)]
     pub(crate) fn add(&mut self, geometry_id: u32, mesh: Mesh) {
+        self.add_item(geometry_id, mesh, false);
+    }
+
+    /// Add a direct item's sub-mesh and whether it is an authored surface; an
+    /// empty mesh is dropped, as [`SubMeshCollection::add`] drops it.
+    pub(crate) fn add_item(&mut self, geometry_id: u32, mesh: Mesh, authored: bool) {
         if !mesh.is_empty() {
-            self.parts.push(StyledPart::direct(SubMesh::new(geometry_id, mesh)));
+            self.parts.push(StyledPart { authored, ..StyledPart::direct(SubMesh::new(geometry_id, mesh)) });
         }
     }
 
-    /// [`Self::add`] for a textured sub-mesh.
+    /// [`Self::add_item`] for a textured sub-mesh.
     pub(crate) fn add_textured(
         &mut self,
         geometry_id: u32,
@@ -89,10 +100,10 @@ impl StyledParts {
     }
 
     /// A don't-bake occurrence's placeholder: its mesh is intentionally empty
-    /// (the instance metadata is the payload), so it bypasses [`Self::add`]'s
+    /// (the instance metadata is the payload), so it bypasses [`Self::add_item`]'s
     /// empty-mesh drop, and its chain starts at its own occurrence `item_id`.
     pub(crate) fn push_placeholder(&mut self, sub: SubMesh, item_id: u32) {
-        self.parts.push(StyledPart { sub, occurrences: vec![item_id] });
+        self.parts.push(StyledPart { occurrences: vec![item_id], ..StyledPart::direct(sub) });
     }
 
     /// The public collection: each sub-mesh in order, chains dropped.
@@ -132,7 +143,7 @@ impl CutQueue {
     pub(crate) fn keep(&mut self, id: u32, mesh: Mesh) {
         if let Some(part) = self.cutting.take().filter(|_| !mesh.is_empty()) {
             let sub = SubMesh::new(id, mesh);
-            self.done.parts.push(StyledPart { sub, occurrences: part.occurrences });
+            self.done.parts.push(StyledPart { occurrences: part.occurrences, ..StyledPart::direct(sub) });
         }
     }
 

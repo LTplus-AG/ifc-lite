@@ -9,6 +9,7 @@ use self::raw_rebase::RawRebase;
 
 pub(crate) mod raw_rebase;
 use super::GeometryRouter;
+use crate::source_origin::SourceOrigin;
 use crate::{Mesh, Result, SubMeshCollection};
 
 use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcType};
@@ -41,8 +42,8 @@ pub(crate) fn finish_item_mesh(mesh: &mut Mesh, unit_scale: f64, rebase: Option<
 /// Which source hygiene an element's meshes get before placement (#5313).
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SourceHygiene {
-    /// [`Mesh::clean_degenerate_watertight`]: drops slivers without opening a
-    /// T-junction. The default for output meshes.
+    /// Repair T-junctions while preserving distinct short edges in authored
+    /// surfaces. The default for output meshes.
     Watertight,
     /// [`Mesh::clean_degenerate`]: drops slivers, indices only. For meshes that
     /// are about to be boolean operands (void hosts, opening cutters): moving
@@ -61,9 +62,20 @@ impl SourceHygiene {
         if router.preserve_triangle_order.get() { Self::IndexOnly } else { self }
     }
 
+    /// [`Self::apply`] to a mesh merged from items of a recorded origin: under
+    /// `Watertight` a boolean item's triangles keep the grid-based cleanup.
+    /// Returns whether a sub-grid corner was kept: placement can collapse one,
+    /// see [`Mesh::settle_corners`].
+    pub(crate) fn apply_by_origin(self, mesh: &mut Mesh, origin: &SourceOrigin) -> bool {
+        if self == Self::Watertight { return origin.clean(mesh); }
+        self.apply(mesh);
+        false
+    }
+
+    /// `Watertight` here takes the whole mesh as authored.
     pub(crate) fn apply(self, mesh: &mut Mesh) {
         match self {
-            Self::Watertight => mesh.clean_degenerate_watertight(),
+            Self::Watertight => { mesh.clean_source_surface(&[]); }
             Self::IndexOnly => mesh.clean_degenerate(),
             Self::BooleanOperand => mesh.clean_degenerate_exact_indexed(),
         }

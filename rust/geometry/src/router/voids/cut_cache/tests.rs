@@ -392,6 +392,7 @@ fn an_item_reached_through_two_occurrences_is_not_moved() {
     let part = |id: u32, chain: Vec<u32>| StyledPart {
         sub: SubMesh::new(id, triangle([0.0; 3], [[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])),
         occurrences: chain,
+        authored: false, corners: false,
     };
     let map = RigidMap::between(&Matrix4::identity(), &Matrix4::identity(), (0.0, 0.0, 0.0), false).unwrap();
     let ids: FxHashMap<u32, u32> = [(10, 110), (13, 113), (15, 115), (22, 122)].into_iter().collect();

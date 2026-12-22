@@ -198,7 +198,7 @@ pub(super) fn move_styled_parts(parts: &StyledParts, map: &RigidMap, ids: &FxHas
         }
         let occurrences = part.occurrences.iter().map(|id| ids.get(id).copied()).collect::<Option<Vec<_>>>()?;
         let sub = SubMesh::new(*ids.get(&sub.geometry_id)?, move_mesh(&sub.mesh, map)?);
-        moved.push(StyledPart { sub, occurrences });
+        moved.push(StyledPart { occurrences, authored: part.authored, ..StyledPart::direct(sub) });
     }
     Some(StyledParts { parts: moved, ids_are_materials: false })
 }

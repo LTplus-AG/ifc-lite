@@ -42,8 +42,6 @@ impl FacetedBrepProcessor {
         // diagonal (a concave quad's `0-2` split lies outside the ring,
         // #7686 GEOM-3 / PROC-S10).
         if face.hole_points.is_empty() && (3..=8).contains(&n) {
-            let fan =
-                |n: usize| -> Vec<u32> { (1..n as u32 - 1).flat_map(|i| [0, i, i + 1]).collect() };
             let indices = match n {
                 3 => Some(vec![0, 1, 2]),
                 4 => Some(quad_split_3d(&face.outer_points).to_vec()),
@@ -51,7 +49,7 @@ impl FacetedBrepProcessor {
                     &face.outer_points,
                     &calculate_polygon_normal(&face.outer_points),
                 )
-                .then(|| fan(n)),
+                .then(|| Self::convex_fan(&face.outer_points)),
             };
             if let Some(indices) = indices {
                 push_rebased(&mut positions, &face.outer_points, rtc);
@@ -83,6 +81,46 @@ impl FacetedBrepProcessor {
             indices,
             refused: false,
         }
+    }
+
+    // A fan from a corner on a straight side starts with a flat ear. When the
+    // ear's third point is almost at an end of the side, both faces on that
+    // edge can drop it, and the authored corner is lost with no gap left to
+    // repair (#14343). Only then start at the corner whose flattest triangle is
+    // best, so that cleanup keeps or repairs them all: any other ring keeps its
+    // fan, because these faces are boolean operands too. On a small convex ring
+    // (5..=8) the start changes no boundary edge.
+    fn convex_fan(ring: &[Point3<f64>]) -> Vec<u32> {
+        let n = ring.len();
+        // Of ear `i` from corner `r`: height over the shortest side, by which
+        // source cleanup keeps a corner, and shortest over longest side.
+        let shape = |r: usize, i: usize| {
+            let [a, b, c] = [ring[r], ring[(r + i) % n], ring[(r + i + 1) % n]];
+            let sides = [(b - a).norm(), (c - b).norm(), (a - c).norm()];
+            let [least, most] = [f64::min, f64::max].map(|pick| sides.into_iter().fold(sides[0], pick));
+            if least > 0.0 { ((b - a).cross(&(c - a)).norm() / (most * least), least / most) } else { (0.0, 0.0) }
+        };
+        // Exactly flat. Rounding on a tilted face gives the ear some area, but
+        // its size against the grid is not known here, in file units, and a
+        // tolerance also moves fans of corners that cleanup never drops.
+        let near_end = |i| {
+            let (sharpness, ratio) = shape(0, i);
+            sharpness == 0.0 && ratio < crate::triangulation::straight_corners::SLIVER_TOLERANCE
+        };
+        let mut root = 0;
+        if (1..n - 1).any(near_end) {
+            let mut best = 0.0;
+            for r in 0..n {
+                let worst = (1..n - 1).map(|i| shape(r, i).0).fold(f64::INFINITY, f64::min);
+                if worst > best {
+                    (root, best) = (r, worst);
+                }
+            }
+        }
+        (1..n - 1)
+            .flat_map(|i| [root, (root + i) % n, (root + i + 1) % n])
+            .map(|i| i as u32)
+            .collect()
     }
 
     /// Whether every corner of the ring turns the same way about `normal`.

@@ -145,7 +145,10 @@ impl ChildControl {
                 router.finish_mapped_boolean(item, mark);
                 Merging::Item(mesh)
             }
-            Self::Cache(_) => Merging::Styled(item.id, mesh),
+            Self::Cache(_) => {
+                let authored = crate::source_origin::plain_item_authored(&item.ifc_type, router);
+                Merging::Styled(item.id, mesh, authored)
+            }
         }
     }
 
@@ -167,8 +170,9 @@ enum Merging {
     Nested(Vec<Mesh>),
     /// A textured face set with its UVs (#961, #1781).
     Textured(u32, Mesh, Vec<f32>),
-    /// A styled plain item's mesh, kept under its own id.
-    Styled(u32, Mesh),
+    /// A styled plain item's mesh, kept under its own id, and whether it is an
+    /// authored surface (`crate::source_origin`).
+    Styled(u32, Mesh, bool),
 }
 
 enum Placing {

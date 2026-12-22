@@ -401,3 +401,56 @@ fn issue_7292_per_item_opening_omits_cleaned_zero_triangle_items() {
         }
     }
 }
+
+#[test]
+fn source_short_edges_must_span_real_area_14344() {
+    // A tiny triangle and its neighbour, a repeated vertex, an exact
+    // collinear ear and a near-collinear flap on a metre-long edge.
+    for side in [4e-6, 16e-6, 32e-6] {
+        let mut mesh = Mesh::new();
+        mesh.positions = vec![
+            0., 0., 0., side, 0., 0., 0., side, 0., side, side, 0.,
+            side / 2., 0., 0., 1., 0., 0., 0.5, 0.000005, 0.,
+        ];
+        mesh.indices = vec![0, 1, 2, 2, 1, 3, 0, 0, 1, 0, 4, 1, 0, 5, 6];
+        SourceHygiene::Watertight.apply(&mut mesh);
+        assert_eq!(mesh.indices, [0, 1, 2, 2, 1, 3], "side {side}");
+    }
+}
+
+#[test]
+fn a_surface_that_main_leaves_open_keeps_its_corner_14343() {
+    // A-C-M is collinear and A-M is shorter than the grid. Splitting the
+    // neighbour across A-C at M would close this mesh, but the same split
+    // opens or doubles others (source_split_tests), so it is not made. With or
+    // without A-M-E the surface is open; with it, by one side less.
+    let mut mesh = Mesh::new();
+    mesh.positions = vec![
+        0., 0., 0., 1., 0., 0., 0.000012, 0., 0., 0., 1., 0., 0., 0., 1.,
+    ];
+    mesh.indices = vec![0, 1, 2, 1, 0, 3, 0, 2, 4, 2, 1, 4, 3, 0, 4, 3, 4, 1];
+    let mut needle = mesh.clone();
+    needle.positions[6] = 0.000001; // the backstop would drop A-M-E
+    let mut grid = mesh.clone();
+    grid.clean_degenerate_watertight();
+    SourceHygiene::Watertight.apply(&mut needle);
+    assert_eq!(needle.indices, grid.indices);
+    SourceHygiene::Watertight.apply(&mut mesh);
+    assert_eq!(grid.indices, [1, 0, 3, 2, 1, 4, 3, 0, 4, 3, 4, 1]);
+    assert_eq!(mesh.indices, [1, 0, 3, 0, 2, 4, 2, 1, 4, 3, 0, 4, 3, 4, 1]);
+    let open = |ix: &[u32]| {
+        let sides: Vec<_> = ix.chunks_exact(3).flat_map(|t| [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])]).collect();
+        sides.iter().filter(|(a, b)| !sides.contains(&(*b, *a))).count()
+    };
+    assert_eq!((open(&grid.indices), open(&mesh.indices)), (4, 3));
+}
+
+#[test]
+fn unsupported_open_needle_still_drops_14343() {
+    // The same short edge as the sealed box has no opposite use here.
+    let mut mesh = Mesh::new();
+    mesh.positions = vec![0., 0., 0., 3.8, 0., 0., 3.8, 0.0000007, 0., 0., 1., 0.];
+    mesh.indices = vec![0, 1, 2, 0, 3, 1];
+    SourceHygiene::Watertight.apply(&mut mesh);
+    assert_eq!(mesh.indices, [0, 3, 1]);
+}

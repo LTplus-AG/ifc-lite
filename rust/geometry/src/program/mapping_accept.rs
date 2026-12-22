@@ -6,7 +6,7 @@ use super::{
     Action, ChildControl, Event, MappingControl, MappingOutput, MappingValue, Merged, Merging,
     Place, Placeholder, Placing, Reached, Sink, TypeMapRoot, Walk,
 };
-use crate::router::mapped_item::MappedOccurrence;
+use crate::{router::mapped_item::MappedOccurrence, source_origin::plain_item_authored};
 use crate::{Error, GeometryRouter, Result};
 
 type Step = std::result::Result<MappingValue, ProgramError>;
@@ -56,12 +56,12 @@ impl<'a> MappingControl<'a> {
                     Merged::Styled(meshes)
                 }
             }
-            Merging::Styled(id, mut mesh) => {
+            Merging::Styled(id, mut mesh, authored) => {
                 if nested {
                     router.keep_rebase_in_origin(&mut mesh);
                 }
                 let mut meshes = std::mem::take(&mut self.meshes);
-                meshes.add(id, mesh);
+                meshes.add_item(id, mesh, authored);
                 Merged::Styled(meshes)
             }
         }))
@@ -335,7 +335,7 @@ impl<'a> MappingControl<'a> {
             // A styled walk's root plain item is its only item, kept at its
             // own coordinates: its sub-mesh is the walk's whole output.
             Ok(mesh) if self.walk == Walk::Styled && self.levels.is_empty() => {
-                self.meshes.add(item.item().id, mesh);
+                self.meshes.add_item(item.item().id, mesh, plain_item_authored(&item.item().ifc_type, router));
                 self.complete(Ok(Vec::new()));
                 return;
             }

@@ -207,6 +207,7 @@ impl<'a> ProductControl<'a> {
         for item in self.items.by_ref() {
             if self.retained.is_some() { return self.retained_item(item); }
             if is_annotation && item.ifc_type == IfcType::IfcAnnotationFillArea {
+                self.authored = true;
                 return Action::Annotation(item);
             }
             if self.fill_only {
@@ -290,7 +291,7 @@ impl<'a> ProductControl<'a> {
             Body::Sink(Sink::Merged(_)) => Action::Merge(vec![mesh]),
             Body::Sink(Sink::Styled(sub_meshes)) => {
                 if !raw || !mesh.is_empty() {
-                    sub_meshes.add(id, mesh);
+                    sub_meshes.add_item(id, mesh, self.authored);
                 }
                 self.advance()
             }
@@ -304,7 +305,7 @@ impl<'a> ProductControl<'a> {
         -> Action {
         match (result, &mut self.body) {
             (Ok(mesh), Body::Sink(Sink::Styled(sub_meshes))) => {
-                sub_meshes.add(item.id, mesh);
+                sub_meshes.add_item(item.id, mesh, self.authored);
                 self.advance()
             }
             (Ok(_), _) => Action::Complete(Err(protocol("styled accumulator"))),

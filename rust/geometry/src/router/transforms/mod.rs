@@ -149,6 +149,15 @@ impl GeometryRouter {
         self.transform_mesh_world(mesh, &placement.transform);
     }
 
+    /// [`Self::place_mesh`], then settle the sub-grid corners that source cleanup
+    /// kept in `mesh`, if any (`corners`).
+    pub(crate) fn place_cleaned(&self, mesh: &mut Mesh, placement: &ObjectPlacement, corners: bool) {
+        self.place_mesh(mesh, placement);
+        if corners {
+            mesh.settle_corners();
+        }
+    }
+
     /// Place every sub-mesh by a resolved [`ObjectPlacement`]; reads no source.
     /// Placement is a rigid per-instance transform, kept OUT of the dedup cache so
     /// instances of one shared geometry land at their own positions.
@@ -180,6 +189,9 @@ impl GeometryRouter {
         }
         for sub in sub_meshes.subs_mut(0) {
             self.transform_mesh_world(&mut sub.mesh, &placement.transform);
+        }
+        for part in sub_meshes.parts.iter_mut().filter(|part| part.corners) {
+            part.sub.mesh.settle_corners();
         }
     }
 

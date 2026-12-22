@@ -150,6 +150,8 @@ pub mod material_layer_index;
 pub mod math;
 pub mod mesh;
 mod styled_parts;
+mod source_corners;
+mod source_origin;
 // Closure / pairing / volume checks over triangle soups; `pub` only for the shared test oracles.
 #[cfg(feature = "test-support")]
 pub mod mesh_check;
@@ -284,6 +286,8 @@ pub use profile_extractor::{extract_profiles, extract_profiles_with_diagnostics,
 pub use profile_skip::SkippedProfile;
 pub use profiles::ProfileProcessor;
 pub use cdt::take_cdt_recovery_fallbacks;
+#[doc(hidden)]
+pub use source_corners::take_source_corner_fallbacks;
 pub use terrain_cdt::{
     triangulate_terrain_pslg, triangulate_terrain_pslg_with_progress, TerrainCdtError,
     TerrainCdtMesh,

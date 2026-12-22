@@ -40,9 +40,10 @@ fn watertight_limits_the_number_of_repeat_passes_14122() {
         split_across_dropped_slivers(
             &mut mesh,
             &mut kept,
-            &[first_sliver, second_sliver],
+            &[(first_sliver, false), (second_sliver, false)],
             SNAP_GRID,
             Repair::Watertight,
+            &mut None,
             max_repeat_passes,
         );
         (mesh.positions, mesh.normals, kept)
@@ -67,4 +68,38 @@ fn watertight_limits_the_number_of_repeat_passes_14122() {
         unchanged,
         "at the limit the first pass's result stays"
     );
+}
+
+/// Two triangles across one edge, both spelled `-0.0`. Counting a kept corner
+/// near its end, the grid-based cleanup can split only one of them, so it
+/// splits neither. Source cleanup must not split one either.
+#[test]
+fn a_kept_corner_counts_in_the_folded_pass_14343() {
+    let mut mesh = Mesh::new();
+    for p in [
+        [0.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [0.5, 0.0, 0.0],
+        [0.02, 0.0, 0.0],
+        [0.5, 0.0, 1.0],
+        [0.0, -0.0, 0.0],
+        [1.0, -0.0, 0.0],
+        [3.0, -1.5e-4, 0.0],
+        [0.5, -1.0, 0.0],
+    ] {
+        mesh.positions.extend(p);
+        mesh.normals.extend([0.0, 0.0, 1.0]);
+    }
+    let walls_and_across = vec![0, 3, 4, 3, 2, 4, 2, 1, 4, 6, 5, 7, 6, 5, 8];
+    let cleaned = |slivers: &[([u32; 3], bool)]| {
+        let (mut mesh, mut kept) = (mesh.clone(), walls_and_across.clone());
+        let mut from = Some((0..5).collect());
+        split_across_dropped_slivers(&mut mesh, &mut kept, slivers, SNAP_GRID, Repair::Source, &mut from, 8);
+        (mesh.positions, kept, from.unwrap_or_default())
+    };
+    let (_, kept, from) = cleaned(&[([0, 1, 2], false)]);
+    assert_eq!(kept.len(), walls_and_across.len() + 6, "control: both are split");
+    assert_eq!(from, [0, 1, 2, 3, 3, 4, 4], "control: each piece knows its triangle");
+    let whole = cleaned(&[([0, 1, 2], false), ([0, 1, 3], true)]);
+    assert_eq!(whole, (mesh.positions.clone(), walls_and_across.clone(), vec![0, 1, 2, 3, 4]));
 }

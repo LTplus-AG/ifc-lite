@@ -445,6 +445,11 @@ impl ClippingProcessor {
             .map(|(clipped, _)| clipped)
     }
 
+    /// The epsilon [`Self::clip_mesh`] classifies `mesh` against `plane` with.
+    pub(crate) fn clip_eps(&self, mesh: &Mesh, plane: &Plane) -> f64 {
+        plane_eps::PlaneEps::new(mesh, self.epsilon).for_normal(&plane.normal)
+    }
+
     /// [`Self::clip_mesh`], also returning the epsilon it classified with: a
     /// kept vertex lies up to that far behind `plane`, so whoever looks for
     /// the section on the result has to look that far too.
@@ -453,7 +458,7 @@ impl ClippingProcessor {
         record_csg_op(3, mesh.triangle_count(), 0);
         let mut result = Mesh::new();
 
-        let eps = plane_eps::PlaneEps::new(mesh, self.epsilon).for_normal(&plane.normal);
+        let eps = self.clip_eps(mesh, plane);
 
         // Process each triangle
         let vert_count = mesh.positions.len() / 3;

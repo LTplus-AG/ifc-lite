@@ -127,7 +127,7 @@ pub(crate) fn cap_clipped_section(
     let filled = regions::fill(mesh, &pos, &boundary.loops, -n);
     let capped = filled && boundary.complete;
     if capped {
-        snap_to_section(mesh, plane_point, n, (&pos, &on_plane, &welded));
+        snap_to_section(mesh, plane_point, n, clip_eps, (&pos, &on_plane, &welded));
     }
     capped
 }
@@ -141,9 +141,8 @@ pub(crate) fn cap_half_space_clip(
     clip_normal: Vector3<f64>,
 ) -> bool {
     let plane = crate::csg::Plane::new(plane_point, clip_normal);
-    crate::csg::ClippingProcessor::new()
-        .clip_mesh_with_eps(mesh, &plane)
-        .is_ok_and(|(_, clip_eps)| cap_clipped_section(mesh, plane_point, clip_normal, clip_eps))
+    let clip_eps = crate::csg::ClippingProcessor::new().clip_eps(mesh, &plane);
+    cap_clipped_section(mesh, plane_point, clip_normal, clip_eps)
 }
 
 /// The bounding-box diagonal of `mesh`, whose positions are all finite.

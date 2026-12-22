@@ -95,8 +95,9 @@ pub(super) fn weld_section(
     weld_clipped_section(mesh, plane_point, n, eps, eps)
 }
 
-/// Move every mesh vertex that lies on the cut plane ([`lies_on_plane`]) in
-/// an on-plane weld cell onto its weld position.
+/// Move every mesh vertex the section can run through, on the cut plane
+/// ([`lies_on_plane`]) or within `clip_eps` of it, in an on-plane weld cell
+/// onto its weld position.
 ///
 /// The cap is triangulated over the welded section. Left where they were,
 /// two section vertices in one cell stay two vertices of the cut wall and one
@@ -105,16 +106,21 @@ pub(super) fn weld_section(
 /// finely faceted arc wall leaves such pairs 0.11 mm apart, one where each
 /// quad's diagonal crosses the plane (ISSUE_129 #61300, 0.17 mm cells). A
 /// vertex that only shares a cell with the section, such as a corner of a
-/// thin part just above the plane, stays where it is.
+/// thin part just above the plane, stays where it is. The reach has to be the
+/// one [`weld_clipped_section`] admits with: two vertices the clip kept just
+/// behind the plane, in one cell, otherwise leave a slit of no width beside
+/// the cap (#14118).
 pub(super) fn snap_to_section(
     mesh: &mut Mesh,
     plane_point: Point3<f64>,
     n: Vector3<f64>,
+    clip_eps: f64,
     (pos, on_plane, welded): (&[Point3<f64>], &[bool], &[u32]),
 ) {
     for (c, &id) in mesh.positions.as_chunks_mut::<3>().0.iter_mut().zip(welded) {
         let (Some(true), Some(p)) = (on_plane.get(id as usize), pos.get(id as usize)) else { continue };
-        if lies_on_plane(point(c), plane_point, n) {
+        let at = point(c);
+        if lies_on_plane(at, plane_point, n) || (at - plane_point).dot(&n).abs() <= clip_eps {
             *c = [p.x as f32, p.y as f32, p.z as f32];
         }
     }

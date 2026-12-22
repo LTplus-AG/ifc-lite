@@ -148,8 +148,7 @@ fn assert_edge_clip_mesh(mesh: &Mesh, label: &str) {
     assert!((volume / expected - 1.0).abs() < 1e-5, "{label}: volume={volume}, expected={expected}");
 }
 
-/// An `IfcMember` (#30): the prism of rectangle `x` by `y`, `depth` high from
-/// `z0`, less the half-space of the plane through `point` along `normal`.
+/// [`clipped_outline`] of the rectangle `x` by `y`.
 fn clipped_prism(
     x: [&str; 2],
     y: [&str; 2],
@@ -159,14 +158,38 @@ fn clipped_prism(
     normal: &str,
 ) -> String {
     let ([x0, x1], [y0, y1]) = (x, y);
+    clipped_outline(
+        &[[x0, y0], [x1, y0], [x1, y1], [x0, y1]],
+        z0,
+        depth,
+        point,
+        normal,
+    )
+}
+
+/// An `IfcMember` (#30): the prism of `outline`, `depth` high from `z0`, less
+/// the half-space of the plane through `point` along `normal`.
+fn clipped_outline(
+    outline: &[[&str; 2]],
+    z0: &str,
+    depth: &str,
+    point: &str,
+    normal: &str,
+) -> String {
+    let corners: String = (100..)
+        .zip(outline)
+        .map(|(id, [x, y])| format!("#{id}=IFCCARTESIANPOINT(({x},{y}));\n"))
+        .collect();
+    let ring: String = (100..)
+        .zip(outline)
+        .map(|(id, _)| format!("#{id},"))
+        .collect();
     format!(
         "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC2X3'));\nENDSEC;\nDATA;\n\
          #3=IFCCARTESIANPOINT((0.,0.,0.));\n#4=IFCAXIS2PLACEMENT3D(#3,$,$);\n\
          #5=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#4,$);\n\
          #6=IFCGEOMETRICREPRESENTATIONSUBCONTEXT('Body','Model',*,*,*,*,#5,$,.MODEL_VIEW.,$);\n\
-         #10=IFCCARTESIANPOINT(({x0},{y0}));\n#11=IFCCARTESIANPOINT(({x1},{y0}));\n\
-         #12=IFCCARTESIANPOINT(({x1},{y1}));\n#13=IFCCARTESIANPOINT(({x0},{y1}));\n\
-         #14=IFCPOLYLINE((#10,#11,#12,#13,#10));\n#15=IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,'',#14);\n\
+         {corners}#14=IFCPOLYLINE(({ring}#100));\n#15=IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,'',#14);\n\
          #16=IFCDIRECTION((0.,0.,1.));\n#17=IFCCARTESIANPOINT((0.,0.,{z0}));\n\
          #18=IFCAXIS2PLACEMENT3D(#17,$,$);\n#19=IFCEXTRUDEDAREASOLID(#15,#18,#16,{depth});\n\
          #20=IFCCARTESIANPOINT(({point}));\n#21=IFCDIRECTION(({normal}));\n\
@@ -292,4 +315,29 @@ fn a_host_edge_the_clip_kept_behind_the_plane_still_closes_the_section_14118() {
         })
         .collect();
     assert!(failed.is_empty(), "{failed:#?}");
+}
+
+/// #14118: two corners 0.07 mm apart, both kept 0.00035 mm behind the plane,
+/// share one 0.084 mm weld cell. The cap is built on one of them, so the walls
+/// have to move onto that one as well, or a slit of no width stays open beside
+/// the cap.
+#[test]
+fn two_corners_the_clip_kept_in_one_weld_cell_leave_no_slit_14118() {
+    let outline = [
+        ["8000.", "0."],
+        ["0.", "0."],
+        ["0.", "-250."],
+        ["3999.98", "-250."],
+        ["4000.05", "-250."],
+        ["8000.", "-250."],
+    ];
+    let ifc = clipped_outline(&outline, "0.", "2500.", "0.,-250.,2499.9995", "0.,-1.,-1.");
+    let mesh = process_element_only(&ifc, 30).expect("the member should process");
+    assert_eq!(open_boundary_edges_on(&mesh, 0.01), 0);
+    let volume = signed_volume(&mesh);
+    let expected = 8000.0 * (250.0 * 2249.9995 + 31_250.0);
+    assert!(
+        (volume / expected - 1.0).abs() < 1.0e-5,
+        "volume {volume}, expected {expected}"
+    );
 }

@@ -14,6 +14,7 @@ fn spend(n: u64) {
 
 #[test]
 fn a_refund_reopens_a_tripped_element_once() {
+    let _lock = GLOBAL_CAP_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let _scope = enter_element();
     ELEM_CAP.with(|c| c.set(100));
     spend(100);
@@ -42,6 +43,7 @@ fn a_refund_never_exceeds_what_was_spent() {
 
 #[test]
 fn nested_elements_and_polls_keep_their_own_refund() {
+    let _lock = GLOBAL_CAP_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let _outer = enter_element();
     spend(10);
     refund_element(4);

@@ -39,6 +39,9 @@ fn prepass_recording(spend: u64, back: f64) -> (Vec<bool>, u64, usize) {
 
 #[test]
 fn issue_14136_no_union_starts_once_the_element_budget_is_spent() {
+    let _lock = budget::GLOBAL_CAP_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let profile = budget::TestProfile::new();
     profile.set_cap(Some(1_000));
     profile.set_element_cap(Some(100));
@@ -52,6 +55,9 @@ fn issue_14136_no_union_starts_once_the_element_budget_is_spent() {
 
 #[test]
 fn issue_14136_one_tripped_boolean_does_not_end_the_union_pass() {
+    let _lock = budget::GLOBAL_CAP_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let profile = budget::TestProfile::new();
     profile.set_cap(Some(1_000));
     profile.set_element_cap(Some(100_000));

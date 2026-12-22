@@ -11,6 +11,9 @@
  * second, hand-maintained copy. `reference-collector.ts` re-exports
  * `INFRASTRUCTURE_TYPES`, `PRODUCT_TYPES` and `collectDescendantNames` so
  * every existing import path keeps working.
+ *
+ * Also holds `isUnconditionalRootType`, the rule for what a visible-only export
+ * always keeps, for `visible-entity-ids.ts` and `host-feature-visibility.ts`.
  */
 
 import {
@@ -120,4 +123,32 @@ export function collectDescendantNames(
       cursor = parentOf.get(cursor) ?? null;
     }
   }
+}
+
+/**
+ * Spatial structure entity types — always included as roots.
+ * Covers IFC4 and IFC4X3 (bridges, roads, railways, marine facilities).
+ * Derived from all subtypes of IfcSpatialElement in the IFC schema,
+ * excluding IfcSpace (which users can toggle visibility on).
+ */
+const SPATIAL_STRUCTURE_TYPES = new Set([
+  'IFCPROJECT',
+  // IFC4 spatial structure
+  'IFCSITE', 'IFCBUILDING', 'IFCBUILDINGSTOREY',
+  // IFC4X3 spatial structure (subtypes of IfcFacility / IfcSpatialElement)
+  'IFCBRIDGE', 'IFCBRIDGEPART',
+  'IFCFACILITY', 'IFCFACILITYPART', 'IFCFACILITYPARTCOMMON',
+  'IFCMARINEFACILITY', 'IFCMARINEPART',
+  'IFCRAILWAY', 'IFCRAILWAYPART',
+  'IFCROAD', 'IFCROADPART',
+  // Abstract spatial types (rarely instantiated but handle gracefully)
+  'IFCSPATIALELEMENT', 'IFCSPATIALSTRUCTUREELEMENT', 'IFCSPATIALZONE',
+  'IFCEXTERNALSPATIALELEMENT', 'IFCEXTERNALSPATIALSTRUCTUREELEMENT',
+]);
+
+/** Kept in every visible-only export: infrastructure, spatial structure and relationships. */
+export function isUnconditionalRootType(typeUpper: string): boolean {
+  return INFRASTRUCTURE_TYPES.has(typeUpper)
+    || SPATIAL_STRUCTURE_TYPES.has(typeUpper)
+    || typeUpper.startsWith('IFCREL');
 }

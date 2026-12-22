@@ -1,0 +1,223 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * Removed children (#14459).
+ *
+ * A later opinion takes a child away by setting its edge to `null`. The child
+ * then leaves the model with its subtree; it does not become a root. Both
+ * composers note the edges a node loses while they merge its opinions, and
+ * settle on the final composed result:
+ *
+ * - a node goes when nothing in the final result holds it and every edge it
+ *   lost was lost to a `null`, and so does everything only such nodes hold,
+ * - a node displaced by another target on one of its edges always stays, as a
+ *   root if nothing holds it: files that know nothing of each other can use one
+ *   edge name for different children. So does a node that never had a parent,
+ * - a node that is still held, or held somewhere else by now, stays there,
+ * - a node whose former parents all hang below it now is not removed: parent
+ *   and child changed places, and the node is the new root. A former parent
+ *   outside that removed its edge to either of them still removes both.
+ *
+ * `inherits` is not a parent edge. It does keep a type or material definition
+ * that a remaining node uses, since that node still refers to it.
+ */
+
+import { ATTR, type ComposedNode, type IfcClass } from './types.js';
+import { isMaterialEdge, materialDefinitions } from './definitions.js';
+import { isOccurrenceOf, typeNodes } from './param/type-node.js';
+
+/**
+ * The edges each child lost, by holder and edge name: `true` where a `null`
+ * removed the edge, `false` where it points at another node. The last loss of
+ * an edge counts. Whether the holder has the child again is for the end result.
+ */
+export type LostEdges = Map<string, Map<string, Map<string, boolean>>>;
+
+/** Lay stronger child opinions over a node's weaker ones and note every edge a child loses. */
+export function mergeChildren(
+  node: { path: string; children: Record<string, string | null> },
+  stronger: Readonly<Record<string, string | null>>,
+  lost: LostEdges,
+): void {
+  for (const [name, child] of Object.entries(stronger)) {
+    const previous = Object.hasOwn(node.children, name) ? node.children[name] : null;
+    // An edge to the node itself never placed it under anything.
+    if (typeof previous === 'string' && previous !== child && previous !== node.path) {
+      let holders = lost.get(previous);
+      if (!holders) lost.set(previous, holders = new Map());
+      let names = holders.get(node.path);
+      if (!names) holders.set(node.path, names = new Map());
+      names.set(name, child === null);
+    }
+    node.children[name] = child;
+  }
+}
+
+type Next = (path: string) => Iterable<string>;
+
+/** `seen` plus everything reachable from `starts`. A Set also iterates what is added on the way. */
+function reach(starts: Iterable<string>, next: Next): Set<string> {
+  const seen = new Set(starts);
+  for (const path of seen) for (const target of next(path)) seen.add(target);
+  return seen;
+}
+
+/** Depth-first finishing order, iterative and linear in the edges. */
+function finishingOrder(paths: Iterable<string>, next: Next): string[] {
+  const seen = new Set<string>();
+  const order: string[] = [];
+  for (const start of paths) {
+    if (seen.has(start)) continue;
+    seen.add(start);
+    const stack = [{ path: start, targets: next(start)[Symbol.iterator]() }];
+    while (stack.length) {
+      const frame = stack[stack.length - 1];
+      const step = frame.targets.next();
+      if (step.done) {
+        order.push(frame.path);
+        stack.pop();
+      } else if (!seen.has(step.value)) {
+        seen.add(step.value);
+        stack.push({ path: step.value, targets: next(step.value)[Symbol.iterator]() });
+      }
+    }
+  }
+  return order;
+}
+
+/**
+ * The composed nodes in groups that lead to one another over final and former
+ * edges together. Almost every group is a single node; a larger one is a cycle,
+ * or a parent and child that changed places.
+ */
+function* mutualGroups(composed: ReadonlyMap<string, unknown>, below: Next, above: Next): Generator<Set<string>> {
+  const grouped = new Set<string>();
+  for (const path of finishingOrder(composed.keys(), below).reverse()) {
+    if (grouped.has(path)) continue;
+    const group = reach([path], member => [...above(member)].filter(at => composed.has(at) && !grouped.has(at)));
+    for (const member of group) grouped.add(member);
+    yield group;
+  }
+}
+
+type Edges = ReadonlyMap<string, ReadonlySet<string>>;
+const NONE: ReadonlySet<string> = new Set();
+const MAX_SWAP_WORK = 1_048_576;
+
+/**
+ * Whether `top`, which nothing holds any more, is above everything it was once
+ * below. A former parent outside that part still removes it when the edge it
+ * removed led to `top`, directly or through nodes that now hang below `top`.
+ * Any such node leads to `top` and back, so looking inside its group is enough.
+ * Out of `budget`, the answer is yes: a node too many is better than one lost.
+ */
+function isNowOnTop(
+  top: string, group: ReadonlySet<string>, children: Edges, parents: Edges, former: Edges, budget: { work: number },
+): boolean {
+  // Walk the smaller side: many tops can share one node, which then has them all as parents.
+  const common = (targets: ReadonlySet<string> = NONE, scope: ReadonlySet<string>): string[] => {
+    const [few, many] = targets.size < scope.size ? [targets, scope] : [scope, targets];
+    budget.work -= few.size;
+    return budget.work < 0 ? [] : [...few].filter(path => many.has(path));
+  };
+  const under = reach([top], path => common(children.get(path), group));
+  const ledToTop = reach([top], path => [...common(parents.get(path), under), ...common(former.get(path), under)]);
+  for (const path of ledToTop) {
+    if (budget.work < 0) return true;
+    for (const holder of former.get(path) ?? NONE) if (!under.has(holder)) return false;
+  }
+  return true;
+}
+
+/** Whether `node` inherits `target` as a type or as its material. */
+function definitionUse(composed: ReadonlyMap<string, ComposedNode>) {
+  const types = typeNodes(composed);
+  const materials = materialDefinitions(composed);
+  return (node: ComposedNode, edge: string, target: string): boolean => {
+    if (isMaterialEdge(edge) && materials.has(target)) return true;
+    if (!types.has(target)) return false;
+    // A node of a type class (`IfcWallType`) is a type under any edge; `typeNodes` gives it its own class.
+    const own = (composed.get(target)?.attributes.get(ATTR.CLASS) as IfcClass | undefined)?.code;
+    return (own !== undefined && types.get(target) === own) || isOccurrenceOf(node, target);
+  };
+}
+
+/**
+ * Take the removed children out of `composed`, in place. Call it after
+ * `applyTombstones`: a deleted node still takes all it holds with it, whether
+ * or not it was itself below a removed one.
+ */
+export function dropRemovedChildren(composed: Map<string, ComposedNode>, lost: LostEdges): void {
+
+  const byNull = (holders: Map<string, Map<string, boolean>>) => [...holders.values()].some(names => [...names.values()].includes(true));
+  if (![...lost].some(([path, holders]) => composed.has(path) && byNull(holders))) return;
+
+  // By path, not by object: composition leaves stubs with no children where it cuts a cycle.
+  const children = new Map<string, Set<string>>();
+  const parents = new Map<string, Set<string>>();
+  const formerChildren = new Map<string, Set<string>>();
+  const link = (edges: Map<string, Set<string>>, from: string, to: string): void => {
+    const targets = edges.get(from);
+    if (targets) targets.add(to);
+    else edges.set(from, new Set([to]));
+  };
+  for (const node of composed.values()) {
+    for (const child of node.children.values()) {
+      if (child.path === node.path) continue;
+      link(children, node.path, child.path);
+      link(parents, child.path, node.path);
+    }
+  }
+  const formerParents = new Map<string, Set<string>>();
+  const displaced = new Set<string>();
+  for (const [child, holders] of lost) {
+    if (!composed.has(child)) continue;
+    for (const [holder, names] of holders) {
+      // It may hold the child again, or by another name.
+      if (parents.get(child)?.has(holder)) continue;
+      if ([...names.values()].includes(false)) {
+        displaced.add(child);
+        continue;
+      }
+      link(formerParents, child, holder);
+      link(formerChildren, holder, child);
+    }
+  }
+  const from = (edges: Edges): Next => path => edges.get(path) ?? NONE;
+  const childrenOf = from(children);
+  const parentsOf = from(parents);
+  const formerParentsOf = from(formerParents);
+  const formerChildrenOf = from(formerChildren);
+  const above: Next = path => [...parentsOf(path), ...formerParentsOf(path)];
+
+  const budget = { work: MAX_SWAP_WORK };
+  const neverHeld: string[] = [];
+  const onTop: string[] = [];
+  const removed: string[] = [];
+  for (const group of mutualGroups(composed, path => [...childrenOf(path), ...formerChildrenOf(path)], above)) {
+    // A former parent that is gone (deleted) is in no group: it did hold the node from outside.
+    if ([...group].every(path => [...above(path)].every(holder => group.has(holder)))) {
+      for (const path of group) neverHeld.push(path);
+    }
+    for (const path of group) {
+      if (!formerParents.has(path) || parents.has(path) || displaced.has(path)) continue;
+      const stays = group.size > 1 && isNowOnTop(path, group, children, parents, formerParents, budget);
+      (stays ? onTop : removed).push(path);
+    }
+  }
+  if (budget.work < 0) console.warn('[ifcx] Too many nodes changed places with their parents; some removed ones may be kept');
+  const gone = reach(removed, childrenOf);
+  const roots = [...displaced, ...neverHeld.filter(path => !gone.has(path)), ...onTop];
+
+  const usesDefinition = definitionUse(composed);
+  const kept = reach(roots, path => {
+    const node = composed.get(path);
+    const definitions = Object.entries(node?.inherits ?? {})
+      .filter(([edge, target]) => composed.has(target) && usesDefinition(node!, edge, target))
+      .map(([, target]) => target);
+    return [...childrenOf(path), ...definitions];
+  });
+  for (const path of composed.keys()) if (!kept.has(path)) composed.delete(path);
+}

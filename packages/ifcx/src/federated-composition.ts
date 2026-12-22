@@ -10,7 +10,8 @@
  * - Higher layers (lower index) have stronger opinions
  * - Attributes merge with strongest layer winning
  * - Children accumulate across layers
- * - null values remove attributes/children
+ * - null values remove attributes/children; a removed child no edge holds
+ *   any more leaves with its subtree (see removed-children.ts)
  * - Inheritance is resolved across layer boundaries
  */
 
@@ -19,6 +20,7 @@ import { PathIndex, composedPathIndex } from './path-resolver.js';
 import { resolveChildPaths } from './composition-paths.js';
 import { composeInheritance } from './federated-inheritance.js';
 import { applyTombstones } from './tombstones.js';
+import { dropRemovedChildren, mergeChildren, type LostEdges } from './removed-children.js';
 import { recordLayerOpinions } from './opinions.js';
 import { rememberOwn, transferOwn } from './param/carrier.js';
 import { inheritsField } from './definitions.js';
@@ -67,6 +69,7 @@ export function composeFederated(
 
   // Phase 1: Collect and merge all nodes by path
   const preComposed = new Map<string, PreComposedNode>();
+  const lostEdges: LostEdges = new Map();
   const allPaths = layerStack.getAllPaths();
   let pathCount = 0;
   const totalPaths = allPaths.size;
@@ -75,7 +78,7 @@ export function composeFederated(
     // Skip hierarchical paths - they're references, not definitions
     if (path.includes('/')) continue;
 
-    const pre = mergeNodesForPath(path, layers, retainOpinions);
+    const pre = mergeNodesForPath(path, layers, retainOpinions, lostEdges);
     rememberOwn(pre, pre);
     preComposed.set(path, pre);
 
@@ -91,7 +94,7 @@ export function composeFederated(
   // Phase 2: Resolve inheritance, retaining the authored carrier edges on rebuild.
   const { inheritanceResolutions, crossLayerReferences } = composeInheritance(
     preComposed, maxInheritDepth, path => {
-      const pre = mergeNodesForPath(path, layers, retainOpinions);
+      const pre = mergeNodesForPath(path, layers, retainOpinions, lostEdges);
       rememberOwn(pre, pre);
       return pre;
     },
@@ -119,6 +122,8 @@ export function composeFederated(
   // nodes and their subtrees are removed (stronger layers can resurrect
   // with `ifclite::deleted: false`).
   applyTombstones(composed);
+  // A child that only `null` took from its parents goes too, and is no root (#14459).
+  dropRemovedChildren(composed, lostEdges);
 
   // Find roots
   const roots = findRoots(composed);
@@ -140,7 +145,9 @@ export function composeFederated(
  * Merge all nodes for a path across layers.
  * Layers are processed in strength order (strongest first).
  */
-function mergeNodesForPath(path: string, layers: IfcxLayer[], retainOpinions: boolean): PreComposedNode {
+function mergeNodesForPath(
+  path: string, layers: IfcxLayer[], retainOpinions: boolean, lostEdges: LostEdges,
+): PreComposedNode {
   const result: PreComposedNode = {
     path,
     children: {},
@@ -170,7 +177,7 @@ function mergeNodesForPath(path: string, layers: IfcxLayer[], retainOpinions: bo
       // masks from the final output. A later non-null opinion overwrites
       // the mask (resurrect).
       if (node.children) {
-        Object.assign(result.children, node.children);
+        mergeChildren(result, node.children, lostEdges);
       }
 
       // Merge inherits

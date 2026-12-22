@@ -179,6 +179,9 @@ if (isPropertyValue(input)) {
 }
 ```
 
+The type also admits `null` and arrays, but a filter with either as its
+value never matches anything, not even with `!=`.
+
 If your package does not depend on `@ifc-lite/data`, name the type through
 the method instead: `Parameters<EntityQuery['whereProperty']>[3]`.
 
@@ -189,9 +192,13 @@ of passing `undefined`.
 
 The map values are now `PropertySet` from `@ifc-lite/parser`, not `any`.
 Under `strictNullChecks` (part of `strict`), `Map.get` returns
-`PropertySet | undefined`. An unchecked lookup such as
-`iface.getProperties(id).get('Pset_WallCommon').name` compiled in 2.x and
-fails in 3.0 with `TS2532: Object is possibly 'undefined'`.
+`PropertySet | undefined`. Unchecked lookups compiled in 2.x and fail in 3.0.
+The error code depends on how the lookup is written:
+
+- Stored in a variable first, `const pset = iface.getProperties(id).get('Pset_WallCommon'); pset.name`
+  fails with `TS18048: 'pset' is possibly 'undefined'`.
+- Chained, `iface.getProperties(id).get('Pset_WallCommon').name` fails with
+  `TS2532: Object is possibly 'undefined'`.
 
 Check the lookup:
 

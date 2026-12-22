@@ -52,7 +52,8 @@ export class EntityQuery {
    *
    * `value` is a `PropertyValue` from `@ifc-lite/data`: the same type the
    * comparison runs on. A caller holding an `unknown` narrows it first; see
-   * "Migrating from 2.x" in this package's README (#14301).
+   * "Migrating from 2.x" in this package's README (#14301). `null` and arrays
+   * are accepted but never match anything, not even with `!=`.
    */
   whereProperty(psetName: string, propName: string, operator: ComparisonOperator, value: PropertyValue): this {
     this.propertyFilters.push({ pset: psetName, prop: propName, op: operator, value });

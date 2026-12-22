@@ -20,9 +20,10 @@
  *
  * The cases pin the exact diagnostic codes listed in the README's
  * "Migrating from 2.x" section. TS2345 for an `unknown` comparison value and
- * TS2532 for an unchecked `getProperties` lookup are the two breaks #13430 and
- * #13649 hit. Against the 2.x `any` signatures both cases compile cleanly, so
- * this file fails if either signature is widened back.
+ * TS2532 for a chained unchecked `getProperties` lookup are the two breaks
+ * #13430 and #13649 hit. TS18048 is the same break when the lookup is stored in
+ * a variable first. Against the 2.x `any` signatures these cases compile
+ * cleanly, so this file fails if either signature is widened back.
  */
 
 import { existsSync } from 'node:fs';
@@ -112,6 +113,10 @@ void sameType;`,
 
   // --- QueryInterface.getProperties ----------------------------------------
   propsUnchecked: `const name: string = iface.getProperties(1).get('Pset_WallCommon').name;
+void name;`,
+  // The same mistake through a variable, which TypeScript reports by name.
+  propsUncheckedVariable: `const pset = iface.getProperties(1).get('Pset_WallCommon');
+const name: string = pset.name;
 void name;`,
   propsChecked: `const props: Map<string, PropertySet> = iface.getProperties(1);
 const pset = props.get('Pset_WallCommon');
@@ -218,8 +223,12 @@ describe('strict consumers of @ifc-lite/query 3.x (#14301)', () => {
   });
 
   describe('QueryInterface.getProperties returns Map<string, PropertySet>', () => {
-    it('rejects an unchecked lookup with TS2532', () => {
+    it('rejects a chained unchecked lookup with TS2532', () => {
       expect(codes.get('propsUnchecked')).toEqual([2532]);
+    });
+
+    it('rejects an unchecked lookup stored in a variable with TS18048', () => {
+      expect(codes.get('propsUncheckedVariable')).toEqual([18048]);
     });
 
     it('compiles checked, optional-chained and asserted lookups', () => {
@@ -232,8 +241,13 @@ describe('strict consumers of @ifc-lite/query 3.x (#14301)', () => {
     });
 
     it('only breaks consumers that enable strictNullChecks', () => {
-      const loose = compileCases(['propsUnchecked'], { ...STRICT, strict: false, strictNullChecks: false });
+      const loose = compileCases(['propsUnchecked', 'propsUncheckedVariable'], {
+        ...STRICT,
+        strict: false,
+        strictNullChecks: false,
+      });
       expect(loose.get('propsUnchecked')).toEqual([]);
+      expect(loose.get('propsUncheckedVariable')).toEqual([]);
     });
   });
 });

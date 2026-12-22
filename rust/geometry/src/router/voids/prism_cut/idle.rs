@@ -45,7 +45,7 @@ const MAX_EDGES: usize = 512;
 
 /// Which openings of `ctx` have nothing to remove from `host`. `None` when all
 /// of them have.
-pub(super) fn idle(host: &Mesh, ctx: &VoidContext) -> Option<Vec<bool>> {
+pub(in crate::router::voids) fn idle(host: &Mesh, ctx: &VoidContext) -> Option<Vec<bool>> {
     if !super::enabled() || !indices_in_range(host) {
         return None;
     }

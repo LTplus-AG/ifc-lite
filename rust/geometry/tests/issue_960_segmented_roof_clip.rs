@@ -162,6 +162,45 @@ fn segmented_roof_walls_render_without_slivers_or_drops() {
     );
 }
 
+/// Issue #14533: at the file's real scale the openings are cut through, with their
+/// reveals. A box cut without reveal faces keeps two thirds of the opening's volume in
+/// the signed sum and loses the reveal area, but passes the tests of the outer shape.
+#[test]
+fn segmented_roof_walls_openings_are_cut_with_their_reveals_14533() {
+    use ifc_lite_testkit::mesh::{open_edges, signed_volume, Key};
+    let Some(content) = read_fixture() else {
+        return;
+    };
+    let void_index = build_void_index(&content);
+    let entity_index = build_entity_index(&content);
+    // (express_id, m3, m2, most unpaired edges on the 0.1 mm grid)
+    let cases = [
+        (2152u32, 5.9502f64, 41.046f64, 40usize),
+        (4374, 3.2664, 37.544, 0),
+        (4148, 9.4744, 72.406, 0),
+        (2797, 5.7176, 36.761, 0),
+        (5904, 13.9606, 83.695, 0),
+    ];
+    let mut wrong = Vec::new();
+    for (id, volume, area, most_open) in cases {
+        let mut decoder = EntityDecoder::with_index(&content, entity_index.clone());
+        let entity = decoder.decode_by_id(id).expect("decode wall");
+        let mesh = GeometryRouter::with_scale(0.001)
+            .process_element_with_voids(&entity, &mut decoder, &void_index)
+            .expect("cut wall");
+        let got_volume = signed_volume(&mesh.positions, &mesh.indices);
+        let got_area = twice_surface_area(&mesh) / 2.0;
+        let open = open_edges(&mesh.positions, &mesh.indices, Key::Grid(1e-4));
+        if (got_volume - volume).abs() > 2e-3 || (got_area - area).abs() > 5e-3 || open > most_open {
+            wrong.push(format!(
+                "#{id}: {got_volume:.4} m3 (expected {volume}), {got_area:.3} m2 (expected {area}), \
+                 {open} open edges (at most {most_open})"
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "openings filled or without reveals:\n{}", wrong.join("\n"));
+}
+
 /// Six times the boundary-area VECTOR of a triangle soup: `Σ (p1−p0)×(p2−p0)`
 /// over every triangle, in `f64`.
 ///
@@ -298,25 +337,14 @@ fn segmented_roof_walls_boundary_area_vector_is_negligible() {
     let max_hole_fraction = 1e-6_f64;
 
     // The bound holds for every wall with either accept gate, with both and with none. With
-    // BOTH gates on (a CI-only combination no shipping build enables) wall #2152 had a pinned
-    // exception until #14474, for a 63 mm² hole, fraction 1.63e-6. Now it reads 7.2e-9, #4374
-    // 2.9e-17 and the other three exactly 0.
+    // BOTH (a CI-only combination no shipping build enables) wall #2152 had a pinned exception
+    // until #14474, for a 63 mm² hole: a `#635` box cut stood in for each opening cut the
+    // topology gate refused. The walls are in millimetres and the router runs at scale 1.0, so
+    // each has its own origin here (#14474), and refused results are kept where the boxes
+    // leave the wall more open (#14533).
     //
-    // What moved is this test's frame, not how these walls come out in production. The file is
-    // in millimetres and the router runs at scale 1.0, so the 1 km from which #14474 gives a
-    // mesh its own origin is 1 m here, and all five walls have one. At the file's real scale
-    // (0.001) none has, and #14474 changes nothing on them. #2152 with both gates on, with the
-    // number of `[issue-635] AABB fallback used` lines (printed below for this test's scale):
-    //   scale 1.0, before: 38.97 m², 6.57 m³, 2 fallback lines
-    //   scale 1.0, now:    37.69 m², 6.90 m³, 3 fallback lines
-    //   scale 0.001, both: 37.69 m², 6.90 m³, 3 fallback lines
-    // So at scale 1.0 0.34 m³ more stays filled, the size of one window, although the hole
-    // value is smaller.
-    //
-    // Closed does not mean fully cut: without gates the wall has 41.05 m² and 5.95 m³, so with
-    // both gates 0.95 m³ of its openings stays filled, at the real scale before #14474 too.
-    // The topology gate alone also gives 3 fallback lines and 37.69 m² here. This test does
-    // not check any of that.
+    // Closed does not mean fully cut: the volumes and areas at the file's real scale are
+    // checked in `segmented_roof_walls_openings_are_cut_with_their_reveals_14533`.
 
     for (id, gid) in cases {
         let mut decoder = EntityDecoder::with_index(&content, entity_index.clone());
@@ -495,7 +523,7 @@ fn boundary_area_vector_false_negative_on_cancelling_holes() {
 ///
 /// Wall #4374, not #2152: #4374 measures 0 or float noise (2.9e-17) under every gate
 /// combination (see the `AUDIT3980-boundary-area` output above), so the dropped triangle
-/// is all this probe sees. #2152 goes to a fallback when the topology gate is on.
+/// is all this probe sees. How #2152 is cut depends on the accept gates.
 #[test]
 fn dropping_one_triangle_from_the_real_wall_mesh_reddens_the_gate() {
     let Some(content) = read_fixture() else {

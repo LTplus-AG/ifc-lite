@@ -11,8 +11,9 @@ import type { SerializedRingState } from './tile-cache-ring.js';
 
 export const UNBOUNDED_OPFS_ROOT_DIR = 'ifc-lite-unbounded-v1';
 /** Bumped to 2 alongside `TMT2` (`suppressHlod`) and `UTL2` (prototype hash) write-format changes (#13206).
- *  3 adds the `wholes` table: tiles cached before it show parts of an aggregate without the whole's openings (#845). */
-export const UNBOUNDED_MANIFEST_VERSION = 3;
+ *  3 and 4 are taken by other fixes. 5 adds the `wholes` table: tiles cached before it show parts of an aggregate
+ *  without the whole's openings (#845). */
+export const UNBOUNDED_MANIFEST_VERSION = 5;
 
 export interface OpfsDirLike {
   openSync(name: string): Promise<SyncAccessHandleLike>;

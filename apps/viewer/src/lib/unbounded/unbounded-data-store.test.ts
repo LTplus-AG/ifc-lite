@@ -770,7 +770,7 @@ describe('OpfsStorageController cold/warm lifecycle (#13165, #13194)', () => {
     // Warm hit with matching size & lastModified.
     const warm = await ctrl.checkWarm({ key, fileSize, lastModified });
     assert.equal(warm.hit, true);
-    assert.equal(warm.manifest?.version, 3, 'manifest version must be bumped to 3 for the wholes table (#845)');
+    assert.equal(warm.manifest?.version, 5, 'manifest version must be bumped to 5 for the wholes table (#845)');
     assert.ok(warm.spatialTreeBuf, 'SPT2 spatial_tree.bin must round-trip on warm reopen');
     const restoredTree = deserializeSpatialTree(warm.spatialTreeBuf);
     assert.equal(restoredTree?.nodes.length, 2);
@@ -807,8 +807,8 @@ describe('OpfsStorageController cold/warm lifecycle (#13165, #13194)', () => {
     assert.equal((await ctrl.checkWarm({ key, fileSize, lastModified: lastModified + 1 })).hit, false);
     assert.equal((await ctrl.checkWarm({ key, fileSize: fileSize + 1, lastModified })).hit, false);
     const savedManifestBytes = host.dirs.get(key)!.get('manifest.json')!;
-    // v1 has other tile bytes (#13206); v2 tiles show parts of an aggregate without the whole's openings (#845).
-    for (const version of [1, 2]) {
+    // v1 has other tile bytes (#13206); v2 to v4 tiles show parts of an aggregate without the whole's openings (#845).
+    for (const version of [1, 2, 3, 4]) {
       const legacyManifest = { ...JSON.parse(new TextDecoder().decode(savedManifestBytes)), version };
       host.dirs.get(key)!.set('manifest.json', enc.encode(JSON.stringify(legacyManifest)));
       assert.equal((await ctrl.checkWarm({ key, fileSize, lastModified })).hit, false, `v${version} manifest must be a cache miss`);

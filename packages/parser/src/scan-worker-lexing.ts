@@ -45,12 +45,8 @@ export const WORKER_LEXING = `
     return p + 1 < len && buf[p] === 0x2F && buf[p + 1] === 0x2A;
   }
 
-  // Index just past the '*/' closing the comment at p, or -1 when it never
-  // closes. Counts the newlines it crosses so line numbers stay in step.
-  //
-  // Kept behaviourally identical to skipComment/skipTrivia in step-lexing.ts,
-  // which this cannot import: the worker source is a string, so this copy of
-  // the rule has to live here. Comments do not nest, per ISO 10303-21.
+  // Mirrors skipComment in step-lexing.ts: past the '*/' closing the comment at
+  // p, or -1 when it never closes. Counts the newlines it crosses.
   function skipCommentAt(p) {
     var q = p + 2;
     while (q + 1 < len) {
@@ -61,16 +57,8 @@ export const WORKER_LEXING = `
     return -1;
   }
 
-  // Skip whitespace, comments, and any run of the two -- 10303-21 allows a
-  // comment wherever whitespace is allowed, INCLUDING inside a record.
-  // Returns -1 when a comment opens and never closes: everything from there on
-  // is inside it, so there is nothing left to find.
-  //
-  // The whitespace byte set (space, tab, CR, LF, form feed, vertical tab) is
-  // kept byte-for-byte in sync with isSpaceByte in step-lexing.ts and its
-  // three inline twins in tokenizer.ts's scanEntitiesFast -- this file is a
-  // string because a Blob worker cannot import at runtime, not a reason for
-  // the rule itself to drift.
+  // Mirrors skipTrivia in step-lexing.ts: past whitespace and comments, or -1
+  // when a comment never closes. Its whitespace set is isSpaceByte's.
   function skipTriviaAt(p) {
     for (;;) {
       while (p < len) {

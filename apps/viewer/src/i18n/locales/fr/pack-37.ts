@@ -240,6 +240,7 @@ export const pack37Fr = {
   "siteContext.attribution.label": "Données du contexte du site",
   "siteContext.palette.label": "Charger le contexte du site",
   "siteContext.card.subjectHidden": "Le bâtiment du modèle lui-même, {name}, a été trouvé parmi les voisins ({method}) et il est masqué pour que le modèle prenne sa place.",
+  "siteContext.card.subjectHiddenUnnamed": "Le bâtiment du modèle lui-même a été trouvé parmi les voisins ({method}) et il est masqué pour que le modèle prenne sa place.",
   "siteContext.card.subjectMatchEgid": "identifié par son EGID",
   "siteContext.card.subjectMatchFootprint": "son emprise recouvre le modèle à {overlap} %",
   "siteContext.card.showSubject": "Afficher",

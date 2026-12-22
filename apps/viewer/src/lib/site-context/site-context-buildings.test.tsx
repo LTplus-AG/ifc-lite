@@ -101,6 +101,25 @@ test('the hidden subject is listed on the card and can be shown and hidden again
   assert.ok(useViewerStore.getState().hiddenEntities.has(globalId), 'and hidden again');
 });
 
+test('worldwide buildings: the card shows no record id as a name and claims no Swiss heights (#14151)', () => {
+  const layer = buildingsLayer(1);
+  const id = 'e1c66433-fa2d-41e3-aa96-6e00f10ec797';
+  Object.assign(layer.features[1], { name: id, sourceId: 'overture', sourceObjectId: id });
+  const model = fixtureModel('buildings', { idOffset: 1000 });
+  useViewerStore.setState({ ...fixtureModels(model) });
+  const info = { kind: 'buildings' as const, attribution: [], issues: [], complete: true, origin: DOC.origin, heightAssumed: true, hiddenSubject: subjectOf(layer)! };
+  const snapshot = {
+    frame: { crs: 'EPSG:32618', verticalCrs: null, origin: DOC.origin, axes: 'east-north-up' as const, unit: 'metre' as const }, sources: [],
+    coverage: { status: 'unknown' as const, requestedExtent: null, receivedExtent: null, reasons: [] },
+  };
+  act(() => { useViewerStore.getState().registerSiteContextModel('buildings', { ...info, snapshot }); });
+  const host = render(<SiteContextCard model={model} />);
+  assert.match(host.querySelector('[data-testid="site-context-subject"]')?.textContent ?? '', /own building was found among the neighbours \(.*83 %/);
+  assert.doesNotMatch(host.textContent ?? '', /e1c66433|LN02/);
+  act(() => { useViewerStore.getState().registerSiteContextModel('buildings', { ...info, legacySwiss: true }); });
+  assert.match(host.textContent ?? '', /LN02/, 'the Swiss context still says so');
+});
+
 test('swissBUILDINGS3D\'s host is allowed, look-alikes and other hosts are not', () => {
   assert.ok(isAllowedSwisstopoUrl('https://3d.geo.admin.ch/ch.swisstopo.swissbuildings3d.3d/v1/tileset.json'));
   assert.ok(isAllowedSwisstopoUrl('https://data.geo.admin.ch/api/stac/v1/collections'));

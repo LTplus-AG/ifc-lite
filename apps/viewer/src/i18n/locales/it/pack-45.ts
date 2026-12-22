@@ -263,6 +263,7 @@ export const pack45It = {
   "siteContext.attribution.label": "Dati del contesto del sito",
   "siteContext.palette.label": "Carica il contesto del sito",
   "siteContext.card.subjectHidden": "L'edificio del modello stesso, {name}, è stato trovato tra i vicini ({method}) ed è nascosto perché il modello ne prenda il posto.",
+  "siteContext.card.subjectHiddenUnnamed": "L'edificio del modello stesso è stato trovato tra i vicini ({method}) ed è nascosto perché il modello ne prenda il posto.",
   "siteContext.card.subjectMatchEgid": "identificato dal suo EGID",
   "siteContext.card.subjectMatchFootprint": "la sua impronta si sovrappone al modello per il {overlap} %",
   "siteContext.card.showSubject": "Mostra",

@@ -57,7 +57,7 @@ function SubjectNotice({ modelId, subject }: { modelId: string; subject: NonNull
     : subject.method === 'egid' ? t('siteContext.card.subjectMatchEgid') : subject.method;
   return (
     <div className="px-3 py-2 space-y-1" data-testid="site-context-subject">
-      <p className="text-xs">{t('siteContext.card.subjectHidden', { name: subject.name, method })}</p>
+      <p className="text-xs">{subject.unnamed ? t('siteContext.card.subjectHiddenUnnamed', { method }) : t('siteContext.card.subjectHidden', { name: subject.name, method })}</p>
       <Button type="button" size="sm" variant="outline" className="h-6 px-2 text-xs"
         onClick={() => {
           // Routed like every other hide/show channel (#3338), though these ids are the
@@ -184,7 +184,8 @@ export function SiteContextCard({ model }: { model: FederatedModel }) {
           </div>
         )}
         {info.hiddenSubject && <SubjectNotice modelId={model.id} subject={info.hiddenSubject} />}
-        {info.heightAssumed && (
+        {/* Only the Swiss context is in LN02; a snapshot states its own heights above. */}
+        {info.heightAssumed && !info.snapshot && (
           <p className="border-warn-border bg-warn-surface px-3 py-2 text-xs">{t('siteContext.card.heightAssumed')}</p>
         )}
         {info.issues.length > 0 && (

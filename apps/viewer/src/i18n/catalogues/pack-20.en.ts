@@ -230,6 +230,7 @@ export const pack20En = {
   'siteContext.card.issuesMore': '{count} more not shown',
   'siteContext.card.heightAssumed': 'The anchor model states no vertical datum; its heights were taken as LN02 (EPSG:5728) to place this context.',
   "siteContext.card.subjectHidden": "The model's own building, {name}, was found among the neighbours ({method}) and is hidden so the model stands in its place.",
+  "siteContext.card.subjectHiddenUnnamed": "The model's own building was found among the neighbours ({method}) and is hidden so the model stands in its place.",
   "siteContext.card.subjectMatchEgid": "matched by its EGID",
   "siteContext.card.subjectMatchFootprint": "its footprint overlaps the model by {overlap} %",
   "siteContext.card.showSubject": "Show it",

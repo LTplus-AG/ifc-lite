@@ -312,6 +312,7 @@ export const pack44Ru = {
   "siteContext.attribution.label": "Данные окружения участка",
   "siteContext.palette.label": "Загрузить окружение участка",
   "siteContext.card.subjectHidden": "Собственное здание модели, {name}, найдено среди соседних ({method}) и скрыто, чтобы на его месте стояла модель.",
+  "siteContext.card.subjectHiddenUnnamed": "Собственное здание модели найдено среди соседних ({method}) и скрыто, чтобы на его месте стояла модель.",
   "siteContext.card.subjectMatchEgid": "сопоставлено по EGID",
   "siteContext.card.subjectMatchFootprint": "его контур перекрывает модель на {overlap} %",
   "siteContext.card.showSubject": "Показать",

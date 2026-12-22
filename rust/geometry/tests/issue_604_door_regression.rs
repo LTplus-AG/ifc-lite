@@ -217,9 +217,10 @@ fn wall_opening_cut_has_no_coplanar_sliver() {
     // opening element's own representation. We use that AABB to look for
     // sliver triangles that should have been clipped away.
     let opening = decoder.decode_by_id(OPENING_ID).expect("decode opening");
-    let opening_mesh = router
+    let mut opening_mesh = router
         .process_element(&opening, &mut decoder)
         .expect("opening tessellation");
+    fold_origin(&mut opening_mesh);
     assert!(!opening_mesh.positions.is_empty(), "opening mesh empty");
 
     let (omin, omax) = mesh_bbox(&opening_mesh.positions);

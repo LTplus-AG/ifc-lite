@@ -180,9 +180,10 @@ fn an_evaluation_past_its_memory_is_pending() {
 /// The nodes come from a worker message, so another shape is an error and not a panic.
 #[test]
 fn nodes_of_another_shape_are_an_error() {
-    let sample = Sample::new();
+    let mut sample = Sample::new();
     let mut file = sample.open();
-    let digest = "sha256-66938d0185fb373ac2f87b7a40ed76b474c0405c09aaa5facf8e810ba6e5afe4";
+    let digest = sample.node(BASIN_TYPE)["attributes"]["ifcxparam::ref"]["digest"].clone();
+    let digest = digest.as_str().unwrap();
     let mut error = |digest: &str, nodes: &str| {
         let result = file.evaluate_node(digest, "a", nodes, &[]);
         serde_json::to_value(result.err().unwrap()).unwrap()

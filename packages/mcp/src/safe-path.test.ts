@@ -6,13 +6,14 @@ import { execFileSync } from 'node:child_process';
 import { renameSync, symlinkSync } from 'node:fs';
 import { chmod, unlink, lstat, mkdir, mkdtemp, link, readFile, realpath, stat, symlink, writeFile, rm } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join, parse, resolve } from 'node:path';
+import type { FlowCheckpoint } from '@ifc-lite/flow/checkpoint';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resolveSafePath } from './safe-path.js';
 import { DEFAULT_CONFIG, InMemoryModelRegistry, NOOP_PROGRESS, SILENT_LOGGER, type ToolContext } from './context.js';
 import { fullScope } from './auth/scope.js';
 import { writeTransformOutput } from './tools/transform-schema.js';
-import { SafeCheckpointStore } from './safe-write.js';
+import { SafeCheckpointStore, writeOutputFile } from './safe-write.js';
 import { ToolExecutionError } from './errors.js';
 
 interface Stub {
@@ -465,6 +466,135 @@ describe('resolveSafePath', () => {
       const source = join(scratch, 'removed.ifc');
       await expect(resolveSafePath(source, makeCtx([scratch], [source]), 'write'))
         .rejects.toThrow(/overwrite loaded model/);
+    });
+  });
+
+  describe('what a refusal to overwrite a loaded model says', () => {
+    const CODE = 'PERMISSION_DENIED';
+    const HIDDEN = (output: string) => `Refusing to write to ${output}. Choose a different output file.`;
+    let source: string;
+    /** The three ways to name the model's file: its own path, a symbolic link and a hard link. */
+    let targets: string[];
+
+    beforeEach(async () => {
+      await mkdir(join(scratch, 'tower-project'));
+      source = join(scratch, 'tower-project', 'tower.ifc');
+      targets = [source, join(scratch, 'symbolic.csv'), join(scratch, 'hard.csv')];
+      await writeFile(source, 'original model');
+      await symlink(source, targets[1]);
+      await link(source, targets[2]);
+    });
+
+    /** A context whose token may read the models `modelIds`, with `files` loaded by id. */
+    const scoped = (modelIds: string[], files: Record<string, string>) => ({
+      config: { allowedPaths: [scratch] },
+      registry: { list: () => Object.entries(files).map(([id, filePath]) => ({ id, filePath })) },
+      scope: { ...fullScope(), modelIds },
+    });
+    async function refusal(work: Promise<unknown>) {
+      const error = await work.then(() => null, (e: unknown) => e);
+      expect(error).toBeInstanceOf(ToolExecutionError);
+      const { code, message, details, hint } = error as ToolExecutionError;
+      return { code, message, details, hint };
+    }
+
+    it('names the path as the caller gave it when the token may read the model', async () => {
+      for (const target of targets) {
+        expect(await refusal(resolveSafePath(target, scoped(['tower'], { tower: source }), 'write'))).toEqual({
+          code: CODE, details: undefined, hint: undefined,
+          message: `Refusing to overwrite loaded model: '${target}' is its source file. Choose a different output file.`,
+        });
+      }
+    });
+
+    it('mentions no model the token may not read', async () => {
+      for (const target of targets) {
+        expect(await refusal(resolveSafePath(target, scoped(['other'], { tower: source }), 'write')))
+          .toEqual({ code: CODE, message: HIDDEN(`'${target}'`), details: undefined, hint: undefined });
+      }
+    });
+
+    it('gives the reason when one of two models with the file may be read', async () => {
+      const { message } = await refusal(resolveSafePath(source, scoped(['copy'], { tower: source, copy: source }), 'write'));
+      expect(message).toContain('loaded model');
+    });
+
+    it.each(['missing', 'no longer in a directory'])('says the same when the file of the model is %s', async (state) => {
+      const previous = join(scratch, 'previous.csv');
+      await writeFile(previous, 'previous export');
+      await rm(join(scratch, 'tower-project'), { recursive: true });
+      if (state !== 'missing') await writeFile(join(scratch, 'tower-project'), 'a file now');
+      expect(await refusal(resolveSafePath(previous, scoped(['other'], { tower: source }), 'write')))
+        .toEqual({ code: CODE, message: HIDDEN(`'${previous}'`), details: undefined, hint: undefined });
+      const { message } = await refusal(resolveSafePath(previous, scoped(['tower'], { tower: source }), 'write'));
+      expect(message).toContain("Cannot verify loaded model 'tower'");
+      expect(message).not.toContain('tower-project');
+    });
+
+    it('holds for a write to a path that is resolved already, and for a checkpoint store', async () => {
+      const hidden = scoped(['other'], { tower: source });
+      expect((await refusal(writeOutputFile(source, 'x', hidden))).message).toBe(HIDDEN('the output file'));
+      const store = new SafeCheckpointStore(source, { ...toolCtx(scratch), ...hidden } as unknown as ToolContext);
+      expect((await refusal(store.write({} as FlowCheckpoint, null))).message).toBe(HIDDEN('the output file'));
+      expect(await readFile(source, 'utf8')).toBe('original model');
+    });
+  });
+
+  describe('which allowed folders a refusal lists', () => {
+    const outside = join(parse(process.cwd()).root, 'outside-every-root', 'x.csv');
+    const model = (folder: string, name: string) => join(scratch, folder, name);
+    const scoped = (modelIds: string[], files: Record<string, string>, allowedPaths?: string[]) => ({
+      ...toolCtx(scratch),
+      config: { ...DEFAULT_CONFIG, allowedPaths },
+      registry: { list: () => Object.entries(files).map(([id, filePath]) => ({ id, filePath })) },
+      scope: { ...fullScope(), modelIds },
+    }) as unknown as ToolContext;
+    /** The folders listed, after checking that the whole answer to the client spells no other model folder. */
+    async function listed(work: Promise<unknown>, absent: string[]) {
+      const error = await work.then(() => null, (e: unknown) => e);
+      expect(error).toBeInstanceOf(ToolExecutionError);
+      const answer = (error as ToolExecutionError).toToolResult();
+      for (const folder of absent) expect(JSON.stringify(answer)).not.toContain(folder);
+      return (error as ToolExecutionError).details?.roots;
+    }
+    let defaults: string[];
+    beforeEach(async () => {
+      for (const folder of ['tower-project', 'bridge-project']) await mkdir(join(scratch, folder));
+      defaults = [...new Set([resolve(process.cwd()), await realpath(process.cwd()), resolve(tmpdir()), await realpath(tmpdir())])];
+    });
+
+    it.each(['read', 'write'] as const)('leaves out the folder of a hidden model on %s', async (mode) => {
+      const files = { tower: model('tower-project', 'tower.ifc'), bridge: model('bridge-project', 'bridge.ifc') };
+      expect(await listed(resolveSafePath(outside, scoped(['bridge'], files), mode), ['tower-project']))
+        .toEqual([join(scratch, 'bridge-project'), ...defaults]);
+      expect(await listed(resolveSafePath(outside, scoped([], files), mode), []))
+        .toEqual([join(scratch, 'tower-project'), join(scratch, 'bridge-project'), ...defaults]);
+    });
+
+    it('keeps a folder that a readable model shares with a hidden one, whichever was loaded first', async () => {
+      const tower = model('tower-project', 'tower.ifc');
+      const annex = model('tower-project', 'annex.ifc');
+      for (const files of [{ tower, annex }, { annex, tower }]) {
+        expect(await listed(resolveSafePath(outside, scoped(['annex'], files as Record<string, string>), 'write'), []))
+          .toEqual([join(scratch, 'tower-project'), ...defaults]);
+      }
+    });
+
+    it('lists only the default folders to a token that may read none of the models', async () => {
+      const files = { tower: model('tower-project', 'tower.ifc'), bridge: model('bridge-project', 'bridge.ifc') };
+      expect(await listed(resolveSafePath(outside, scoped(['none'], files), 'read'), ['tower-project', 'bridge-project'])).toEqual(defaults);
+    });
+
+    it('lists the folders of --allow to every token', async () => {
+      const files = { tower: model('tower-project', 'tower.ifc') };
+      const allow = [join(scratch, 'tower-project')];
+      expect(await listed(resolveSafePath(outside, scoped(['none'], files, allow), 'read'), [])).toEqual(allow);
+    });
+
+    it('leaves it out for a checkpoint store too, whose folders are fixed', async () => {
+      const files = { tower: model('tower-project', 'tower.ifc') };
+      const store = new SafeCheckpointStore(outside, scoped(['none'], files));
+      expect(await listed(store.write({} as FlowCheckpoint, null), ['tower-project'])).toEqual(defaults);
     });
   });
 

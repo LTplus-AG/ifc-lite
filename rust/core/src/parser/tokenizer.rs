@@ -11,7 +11,6 @@ use nom::{
     bytes::complete::take_while1,
     character::complete::{char, digit1},
     combinator::{map, map_res},
-    multi::separated_list0,
     sequence::{delimited, pair, preceded, tuple},
     IResult,
 };
@@ -20,7 +19,9 @@ use crate::error::{Error, Result};
 use crate::generated::IfcType;
 use crate::step_encoding::step_string_literal_end;
 use super::numeric_literal::{read_step_number, StepNumber};
+use super::tokenizer_budget::{token_list, RecordBudget};
 use crate::express_id::parse_express_id;
+use crate::limits::MAX_STEP_RECORD_ATTRIBUTES;
 
 /// STEP/IFC token.
 ///
@@ -189,11 +190,13 @@ pub(crate) const MAX_NESTING_DEPTH: u32 = 256;
 /// never would be.
 ///
 /// An EMPTY argument list also needs `ws` on both sides of the parens
-/// (`IFCLABEL(\r\n)`), not just before `(`: `separated_list0` matches zero
+/// (`IFCLABEL(\r\n)`), not just before `(`: `token_list` matches zero
 /// items without consuming anything, so with a bare `char(')')` any
 /// whitespace or comment before the `)` left it unconsumed and the whole
 /// typed value failed to parse (#3789).
-fn typed_value_at_depth(input: &[u8], depth: u32) -> IResult<&[u8], Token<'_>> {
+fn typed_value_at_depth<'a>(
+    input: &'a [u8], depth: u32, budget: &RecordBudget,
+) -> IResult<&'a [u8], Token<'a>> {
     map(
         pair(
             // Type name (all caps with optional numbers/underscores)
@@ -201,12 +204,7 @@ fn typed_value_at_depth(input: &[u8], depth: u32) -> IResult<&[u8], Token<'_>> {
             // Arguments
             delimited(
                 pair(ws, char('(')),
-                preceded(
-                    ws,
-                    separated_list0(delimited(ws, char(','), ws), move |i| {
-                        token_at_depth(i, depth)
-                    }),
-                ),
+                preceded(ws, |i| token_list(i, depth, usize::MAX, budget)),
                 pair(ws, char(')')),
             ),
         ),
@@ -225,18 +223,16 @@ fn typed_value_at_depth(input: &[u8], depth: u32) -> IResult<&[u8], Token<'_>> {
 /// consumes to end of input rather than failing this always-succeeds
 /// combinator; the `alt` that follows then has nothing left to match and the
 /// entity fails to parse, which is the existing behaviour for corrupt input.
-fn ws(input: &[u8]) -> IResult<&[u8], ()> {
+pub(super) fn ws(input: &[u8]) -> IResult<&[u8], ()> {
     let end = super::lexical::skip_step_trivia(input, 0).unwrap_or(input.len());
     Ok((&input[end..], ()))
 }
 
 /// Parse a token with optional surrounding whitespace
 /// Optimized ordering: test cheapest patterns first (single-char markers)
-fn token(input: &[u8]) -> IResult<&[u8], Token<'_>> {
-    token_at_depth(input, 0)
-}
-
-fn token_at_depth(input: &[u8], depth: u32) -> IResult<&[u8], Token<'_>> {
+pub(super) fn token_at_depth<'a>(
+    input: &'a [u8], depth: u32, budget: &RecordBudget,
+) -> IResult<&'a [u8], Token<'a>> {
     if depth > MAX_NESTING_DEPTH {
         return Err(nom::Err::Failure(nom::error::Error::new(
             input,
@@ -254,10 +250,10 @@ fn token_at_depth(input: &[u8], depth: u32) -> IResult<&[u8], Token<'_>> {
             enum_value,     // .XXX.
             string_literal, // 'xxx'
             binary_literal, // "0FF"
-            move |i| list_at_depth(i, depth + 1), // (...)
+            move |i| list_at_depth(i, depth + 1, budget), // (...)
             number,
             // IFCPARAMETERVALUE(0.) - most expensive, last
-            move |i| typed_value_at_depth(i, depth + 1),
+            move |i| typed_value_at_depth(i, depth + 1, budget),
         )),
         ws,
     )(input)
@@ -267,21 +263,21 @@ fn token_at_depth(input: &[u8], depth: u32) -> IResult<&[u8], Token<'_>> {
 /// Test-only wrapper for the depth-0 entry into list.
 #[cfg(test)]
 fn list(input: &[u8]) -> IResult<&[u8], Token<'_>> {
-    list_at_depth(input, 0)
+    list_at_depth(input, 0, &RecordBudget::default())
 }
 
 /// An EMPTY list (`( )`, `(\r\n)`, `(/* empty */)`) needs `ws` explicitly
-/// around the empty `separated_list0`: it matches zero items without
+/// around the empty `token_list`: it matches zero items without
 /// consuming anything, so a bare `char(')')` failed to parse past any
 /// whitespace or comment left between the parens (#3789, same shape as
 /// `typed_value_at_depth`'s empty-args fix).
-fn list_at_depth(input: &[u8], depth: u32) -> IResult<&[u8], Token<'_>> {
+fn list_at_depth<'a>(
+    input: &'a [u8], depth: u32, budget: &RecordBudget,
+) -> IResult<&'a [u8], Token<'a>> {
     map(
         delimited(
             pair(char('('), ws),
-            separated_list0(delimited(ws, char(','), ws), move |i| {
-                token_at_depth(i, depth)
-            }),
+            |i| token_list(i, depth, usize::MAX, budget),
             pair(ws, char(')')),
         ),
         Token::List,
@@ -298,6 +294,7 @@ where
     T: AsRef<[u8]> + ?Sized,
 {
     let input = input.as_ref();
+    let budget = RecordBudget::default();
     let result: IResult<&[u8], (u32, &[u8], Vec<Token>)> = tuple((
         // Entity ID: #123
         delimited(
@@ -316,14 +313,14 @@ where
             ),
         ),
         // Arguments: ('guid', 'owner', ...). `ws` around the empty
-        // `separated_list0` handles an EMPTY argument list separated from
+        // `token_list` handles an EMPTY argument list separated from
         // its `)` by whitespace or a comment (`#1=IFCX(\r\n);`), the same
         // shape as `list_at_depth`'s and `typed_value_at_depth`'s fix
-        // (#3789): with zero items `separated_list0` consumes nothing, so
+        // (#3789): with zero items `token_list` consumes nothing, so
         // a bare `char(')')` failed to parse past it.
         delimited(
             pair(char('('), ws),
-            separated_list0(delimited(ws, char(','), ws), token),
+            |i| token_list(i, 0, MAX_STEP_RECORD_ATTRIBUTES, &budget),
             tuple((ws, char(')'), ws, char(';'))),
         ),
     ))(input);
@@ -335,8 +332,17 @@ where
             let ifc_type = IfcType::from_str(type_str);
             Ok((id, ifc_type, args))
         }
-        Err(e) => Err(entity_parse_error(input, e)),
+        Err(e) => Err(record_too_wide(input, &budget).unwrap_or_else(|| entity_parse_error(input, e))),
     }
+}
+
+/// The refusal of a record `budget` stopped, naming the record; `None` when it
+/// stopped nothing and the failure is a syntax error.
+#[cold]
+fn record_too_wide(input: &[u8], budget: &RecordBudget) -> Option<Error> {
+    let limit = budget.refused_limit()?;
+    let (_, id) = preceded(pair(ws, char('#')), express_id)(input).ok()?;
+    Some(Error::RecordTooWide { id, limit })
 }
 
 /// Bytes of the failing input quoted in a parse error.

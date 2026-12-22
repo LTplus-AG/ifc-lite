@@ -136,7 +136,7 @@ fn plan_models(texts: &[String]) -> Vec<HashMap<u32, u32>> {
     let remap = HashMap::new();
     let mut planner = PlannerGuids::new(1.0);
     (0..models.len()).map(|i| planner.plan(&GuidModel {
-        index: &indexes[i], included: &included[i], remap: &remap, first: i == 0, compatible: true,
+        index: &indexes[i], included: &included[i], remap: &remap, apart: &HashSet::new(), first: i == 0, compatible: true,
         base: i as u32 * 100, scale: 1.0, origin: &origins[i], salt: &models[i].id, schemas: ("IFC4", "IFC4"),
     })).collect()
 }

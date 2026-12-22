@@ -105,17 +105,17 @@ function onSegment(p: At, a: Pt, b: Pt): Pt {
   return [a[0] + t * dx, a[1] + t * dy];
 }
 
-/** A cut end: an existing node, else a new node on the wall edge there. */
-function cutNode(h: RoomPlate, p: At, tol: number): { v: number; at: Pt } {
+/** A cut end: an existing node, else a new node on the wall edge there (`added`). */
+function cutNode(h: RoomPlate, p: At, tol: number): { v: number; at: Pt; added: boolean } {
   const v = h.findVertexNear(p[0], p[1], tol);
   if (v !== undefined) {
     const room = (h.snapshot() as Room[]).flatMap((r) => r.outline).find((q) => Math.hypot(q[0] - p[0], q[1] - p[1]) <= tol);
-    return { v, at: room ?? [p[0], p[1]] };
+    return { v, at: room ?? [p[0], p[1]], added: false };
   }
   const e = edgeAt(h, p, tol);
   if (!e) throw new Error('pick the cut ends on the room outline');
   const at = onSegment(p, e.a, e.b);
-  return { v: h.splitEdge(e.edge, at[0], at[1]), at };
+  return { v: h.splitEdge(e.edge, at[0], at[1]), at, added: true };
 }
 
 /**
@@ -135,7 +135,14 @@ export function applyLayoutOp(h: RoomPlate, op: LayoutOp, tol: number): boolean 
     case 'split': {
       // Insert any new node on a wall edge, then cut the room both ends bound.
       const a = cutNode(h, op.a, tol);
-      const b = cutNode(h, op.b, tol);
+      let b: ReturnType<typeof cutNode>;
+      try {
+        b = cutNode(h, op.b, tol);
+      } catch (error) {
+        // No cut without a second end: take back the node the first one added (#14200).
+        if (a.added) h.dissolveVertex(a.v);
+        throw error;
+      }
       if (a.v === b.v) throw new Error('the two cut points are the same');
       const onBoundary = (r: Room, p: Pt) => r.outline.some((q) => same(q, p));
       const room = (h.snapshot() as Room[]).find((r) => onBoundary(r, a.at) && onBoundary(r, b.at));

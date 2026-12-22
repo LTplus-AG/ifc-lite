@@ -1,8 +1,0 @@
-{
-  "SPDX-License-Identifier": "MPL-2.0",
-  "issue": 7955,
-  "why": "Substituting the bottom flange thickness for its width narrows the lower flange in IFC4X1 and IFC4X3 even when the IFC2X3 outline survives (#13373).",
-  "key": "rust/geometry/src/profiles/shapes/i_section.rs",
-  "mutation": "tests/evidence/cleanup-p01-flanges/flange-width.oracle.patch",
-  "test": "rust/geometry/src/profiles/tests.rs"
-}

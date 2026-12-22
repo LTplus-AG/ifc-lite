@@ -103,7 +103,7 @@ impl<'a> ProductControl<'a> {
         let result = result.and_then(|mut value| {
             if let Some(styled) = self.styled {
                 value.present(crate::program::retained::RetainedPresentation::item(id, router,
-                    styled.textures.and_then(|textures| textures.get(&id)))?)?;
+                    styled.textures.and_then(|textures| textures.get(&id))))?;
             }
             let Body::Sink(Sink::Retained(values, _)) = &mut self.body else {
                 return Err(crate::Error::geometry("missing retained accumulator"));

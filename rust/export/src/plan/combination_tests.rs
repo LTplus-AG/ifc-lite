@@ -423,3 +423,312 @@ fn a_patched_projection_or_voidless_opening_goes_and_the_reason_fits() {
         assert!(refusal.reason.contains("removed by this plan"), "{schema}: {}", refusal.reason);
     }
 }
+
+/// Two patches of one object that each write into a set it does not have
+/// yet make one set carrying both, not two sets of one name (#14048).
+#[test]
+fn two_patches_writing_a_new_set_make_one_set() {
+    for schema in SCHEMAS {
+        let (report, after) = run(
+            &wall_with_own_pset(schema),
+            vec![patch(10, vec![prop("Pset_New", "A", "IFCLABEL", "'a'")]), patch(10, vec![prop("Pset_New", "B", "IFCLABEL", "'b'")])],
+        );
+        assert!(report.findings.is_empty(), "{schema}: {:?}", report.findings);
+        let set = &after[&id_of(&after, "'Pset_New'")];
+        let (a, b) = (id_of(&after, "'A'"), id_of(&after, "'B'"));
+        assert!(set.contains(&format!("(#{a},#{b})")), "{schema}: {set}");
+    }
+}
+
+/// Two patches of one object writing the same new property: the later one
+/// wins, in one set with one GlobalId (#14048).
+#[test]
+fn two_patches_writing_one_new_property_keep_the_later_value() {
+    for schema in SCHEMAS {
+        let write = |v: &str| patch(10, vec![prop("Pset_New", "A", "IFCLABEL", v)]);
+        let (report, after) = run(&wall_with_own_pset(schema), vec![write("'first'"), write("'second'")]);
+        assert!(report.findings.is_empty(), "{schema}: {:?}", report.findings);
+        assert!(!after.values().any(|l| l.contains("'first'")), "{schema}: the earlier value is not written");
+        let set = &after[&id_of(&after, "'Pset_New'")];
+        assert!(set.contains(&format!("(#{})", id_of(&after, "'second'"))), "{schema}: {set}");
+    }
+}
+
+/// Two patches of one wall writing into the set it shares make one clone
+/// carrying both, and the wall is detached once (#14048).
+#[test]
+fn two_patches_writing_a_shared_set_make_one_clone() {
+    for schema in SCHEMAS {
+        let content = with_second_member(two_walls_sharing_a_pset(schema));
+        let (report, after) = run(
+            &content,
+            vec![
+                patch(10, vec![prop("Pset_WallCommon", "FireRating", "IFCLABEL", "'2HR'")]),
+                patch(10, vec![prop("Pset_WallCommon", "IsExternal", "IFCBOOLEAN", ".F.")]),
+            ],
+        );
+        assert!(report.findings.is_empty(), "{schema}: {:?}", report.findings);
+        let clones: Vec<&String> = after.iter().filter(|(&id, l)| id > 35 && l.contains("IFCPROPERTYSET(")).map(|(_, l)| l).collect();
+        assert_eq!(clones.len(), 1, "{schema}: {clones:?}");
+        let (fire, external) = (id_of(&after, "'2HR'"), id_of(&after, "IFCBOOLEAN(.F.)"));
+        assert!(clones[0].contains(&format!("(#{fire},#{external})")), "{schema}: {}", clones[0]);
+        assert!(after[&32].contains("(#11)"), "{schema}: {}", after[&32]);
+    }
+}
+
+/// Two patches of one wall folding the same new property into its own set
+/// add one member, the later value (#14048).
+#[test]
+fn two_patches_folding_one_property_add_one_member() {
+    for schema in SCHEMAS {
+        let write = |v: &str| patch(10, vec![prop("Pset_WallCommon", "A", "IFCLABEL", v)]);
+        let (report, after) = run(&wall_with_own_pset(schema), vec![write("'first'"), write("'second'")]);
+        assert!(report.findings.is_empty(), "{schema}: {:?}", report.findings);
+        assert!(!after.values().any(|l| l.contains("'first'")), "{schema}: the earlier value is not written");
+        let a = id_of(&after, "'second'");
+        assert!(after[&31].contains(&format!("(#30,#{a})")), "{schema}: {}", after[&31]);
+    }
+}
+
+/// A later patch whose only writes an earlier patch of the same object
+/// already resolved is not refused as changing nothing (#14048).
+#[test]
+fn a_batched_patch_is_not_refused_as_empty() {
+    let (report, _) = run(
+        &wall_with_own_pset("IFC4"),
+        vec![patch(10, vec![prop("Pset_New", "A", "IFCLABEL", "'a'")]), patch(10, vec![prop("Pset_New", "B", "IFCLABEL", "'b'")])],
+    );
+    assert!(report.refusals.is_empty(), "{:?}", report.refusals);
+    assert_eq!(report.patched, 2, "each patch wrote");
+}
+
+/// Two walls sharing two sets of one name: writing a property of each set
+/// clones both, each with its own GlobalIds (#14048).
+#[test]
+fn two_clones_of_same_named_sets_get_distinct_global_ids() {
+    for schema in SCHEMAS {
+        let source = String::from_utf8(two_walls_sharing_a_pset(schema)).unwrap();
+        let rel = source.lines().find(|l| l.starts_with("#32=")).expect("fixture rel").to_string();
+        let set = source.lines().find(|l| l.starts_with("#31=")).expect("fixture set").to_string();
+        let extra = format!(
+            "#35=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('1HR'),$);\n{}\n{}\n",
+            set.replacen("#31=", "#33=", 1).replace("(#30)", "(#35)").replace(&super::test_fixtures::gid(31), &super::test_fixtures::gid(33)),
+            rel.replacen("#32=", "#34=", 1).replace("#31)", "#33)").replace(&super::test_fixtures::gid(32), &super::test_fixtures::gid(34)),
+        );
+        let content = source.replace("ENDSEC;\nEND-ISO-10303-21;", &format!("{extra}ENDSEC;\nEND-ISO-10303-21;"));
+        let mut first = prop("Pset_WallCommon", "FireRating", "IFCLABEL", "'2HR'");
+        first.target = Some(30);
+        let mut second = prop("Pset_WallCommon", "FireRating", "IFCLABEL", "'3HR'");
+        second.target = Some(35);
+        let (report, after) = run(content.as_bytes(), vec![patch(10, vec![first, second])]);
+        assert!(!report.findings.iter().any(|f| f.message.contains("GlobalId")), "{schema}: {:?}", report.findings);
+        let clones = after.iter().filter(|(&id, l)| id > 35 && l.contains("IFCPROPERTYSET(")).count();
+        assert_eq!(clones, 2, "{schema}");
+    }
+}
+
+/// A write onto a shared set's enumerated value is refused, and the other
+/// write to the same set still lands in the clone (#14048).
+#[test]
+fn a_refused_write_to_a_shared_set_leaves_the_rest_of_the_clone() {
+    for schema in SCHEMAS {
+        let content = String::from_utf8(with_second_member(two_walls_sharing_a_pset(schema)))
+            .unwrap()
+            .replace("#35=IFCPROPERTYSINGLEVALUE('IsExternal',$,IFCBOOLEAN(.T.),$);", "#35=IFCPROPERTYENUMERATEDVALUE('IsExternal',$,(IFCBOOLEAN(.T.)),$);");
+        assert!(content.contains("IFCPROPERTYENUMERATEDVALUE"), "{schema}: fixture");
+        let writes = vec![prop("Pset_WallCommon", "FireRating", "IFCLABEL", "'2HR'"), prop("Pset_WallCommon", "IsExternal", "IFCBOOLEAN", ".F.")];
+        let (report, after) = run(content.as_bytes(), vec![patch(10, writes)]);
+        assert_eq!(report.refusals.len(), 1, "{schema}: {:?}", report.refusals);
+        assert!(report.refusals[0].reason.starts_with("Pset_WallCommon.IsExternal"), "{schema}: {:?}", report.refusals);
+        assert!(report.findings.is_empty(), "{schema}: {:?}", report.findings);
+        let fire = id_of(&after, "'2HR'");
+        let clone = after.iter().find(|(&id, l)| id > 35 && l.contains("IFCPROPERTYSET(")).map(|(_, l)| l).expect("a clone");
+        assert!(clone.contains(&format!("(#{fire},#35)")), "{schema}: {clone}");
+    }
+}
+
+/// Deleting a member of a shared set while patching one of its walls: the
+/// clone does not list the deleted member (#14048).
+#[test]
+fn a_clone_drops_a_member_the_plan_deletes() {
+    for schema in SCHEMAS {
+        let content = with_second_member(two_walls_sharing_a_pset(schema));
+        let (report, after) =
+            run(&content, vec![(ObjectRef::Id(35), Disposition::Delete), patch(10, vec![prop("Pset_WallCommon", "FireRating", "IFCLABEL", "'2HR'")])]);
+        assert!(report.findings.is_empty(), "{schema}: {:?}", report.findings);
+        assert!(!after.contains_key(&35), "{schema}: the deleted member is gone");
+        let fire = id_of(&after, "'2HR'");
+        assert!(after.values().any(|l| l.contains("IFCPROPERTYSET(") && l.contains(&format!("(#{fire})"))), "{schema}: {after:?}");
+    }
+}
+
+/// A copied value does not inherit a unit the plan deletes (#14048).
+#[test]
+fn a_copied_value_drops_a_unit_the_plan_deletes() {
+    for schema in SCHEMAS {
+        let content = String::from_utf8(two_walls_sharing_a_pset(schema))
+            .unwrap()
+            .replace(
+                "#30=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('1HR'),$);",
+                "#30=IFCPROPERTYSINGLEVALUE('Width',$,IFCLENGTHMEASURE(1.),#60);\n#60=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);",
+            );
+        assert!(content.contains("#60=IFCSIUNIT"), "{schema}: fixture");
+        let (report, after) =
+            run(content.as_bytes(), vec![(ObjectRef::Id(60), Disposition::Delete), patch(10, vec![prop("Pset_WallCommon", "Width", "IFCLENGTHMEASURE", "2.")])]);
+        assert!(report.findings.is_empty(), "{schema}: {:?}", report.findings);
+        assert!(!after.values().any(|l| l.contains("#60")), "{schema}: nothing names the deleted unit");
+    }
+}
+
+/// Moving two walls whose old axis placements share one point removes the
+/// point once neither names it (#14048).
+#[test]
+fn moving_two_walls_removes_the_point_their_old_placements_shared() {
+    let move_by = |id: u32, x: f64| {
+        let matrix = [[1.0, 0.0, 0.0, x], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]];
+        (ObjectRef::Id(id), Disposition::Patch(Patch { placement: Some(PlacementPatch { matrix }), ..Default::default() }))
+    };
+    for schema in SCHEMAS {
+        let content = String::from_utf8(two_walls_sharing_a_pset(schema)).unwrap().replace("#24=IFCAXIS2PLACEMENT3D(#25,$,$);", "#24=IFCAXIS2PLACEMENT3D(#22,$,$);");
+        assert!(content.contains("#24=IFCAXIS2PLACEMENT3D(#22,"), "{schema}: fixture");
+        let (report, after) = run(content.as_bytes(), vec![move_by(10, 3.0), move_by(11, 4.0)]);
+        assert!(report.findings.is_empty(), "{schema}: {:?}", report.findings);
+        assert!(!after.contains_key(&21) && !after.contains_key(&24), "{schema}: both old axis placements go");
+        assert!(!after.contains_key(&22), "{schema}: the point they shared goes too");
+
+        // The same when the other wall goes by a delete rather than a move.
+        let (report, after) = run(content.as_bytes(), vec![(ObjectRef::Id(11), Disposition::Delete), move_by(10, 3.0)]);
+        assert!(report.findings.is_empty(), "{schema}: {:?}", report.findings);
+        assert!(!after.contains_key(&22), "{schema}: the point goes with the deleted wall's placement");
+    }
+}
+
+/// A later patch whose every write is refused does not count as patched,
+/// even when an earlier patch's writes to the same object land (#14048).
+#[test]
+fn a_later_wholly_refused_patch_is_not_counted() {
+    let bad = prop("Pset_New", "B", "IFCLENGTHMEASURE", "'not a length'");
+    let (report, after) = run(&wall_with_own_pset("IFC4"), vec![patch(10, vec![prop("Pset_New", "A", "IFCLABEL", "'a'")]), patch(10, vec![bad])]);
+    assert_eq!(report.patched, 1, "{:?}", report.refusals);
+    assert_eq!(report.refusals.len(), 1, "{:?}", report.refusals);
+    assert!(report.refusals[0].reason.starts_with("Pset_New.B"), "{:?}", report.refusals);
+    assert!(after.values().any(|l| l.contains("'a'")));
+}
+
+/// A later invalid write to a property does not displace an earlier valid
+/// one: the valid value lands, the invalid one is refused (#14048).
+#[test]
+fn a_refused_later_write_does_not_displace_an_earlier_one() {
+    for schema in SCHEMAS {
+        let good = prop("Pset_New", "A", "IFCLENGTHMEASURE", "2.");
+        let bad = prop("Pset_New", "A", "IFCLENGTHMEASURE", "'not a length'");
+        for dispositions in [vec![patch(10, vec![good.clone(), bad.clone()])], vec![patch(10, vec![good.clone()]), patch(10, vec![bad.clone()])]] {
+            let (report, after) = run(&wall_with_own_pset(schema), dispositions);
+            assert_eq!(report.refusals.len(), 1, "{schema}: {:?}", report.refusals);
+            assert!(after.values().any(|l| l.contains("IFCLENGTHMEASURE(2.)")), "{schema}: the valid write lands");
+        }
+    }
+}
+
+/// Two moved walls whose placements shared one axis placement: it goes once
+/// neither names it, with its point (#14048).
+#[test]
+fn moving_two_walls_removes_the_axis_placement_they_shared() {
+    let move_by = |id: u32, x: f64| {
+        let matrix = [[1.0, 0.0, 0.0, x], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]];
+        (ObjectRef::Id(id), Disposition::Patch(Patch { placement: Some(PlacementPatch { matrix }), ..Default::default() }))
+    };
+    for schema in SCHEMAS {
+        let content = String::from_utf8(two_walls_sharing_a_pset(schema)).unwrap().replace("#23=IFCLOCALPLACEMENT($,#24);", "#23=IFCLOCALPLACEMENT($,#21);");
+        assert!(content.contains("#23=IFCLOCALPLACEMENT($,#21);"), "{schema}: fixture");
+        let (report, after) = run(content.as_bytes(), vec![move_by(10, 3.0)]);
+        assert!(report.findings.is_empty(), "{schema}: {:?}", report.findings);
+        assert!(after.contains_key(&21) && after.contains_key(&22), "{schema}: the other placement still names #21");
+        let (report, after) = run(content.as_bytes(), vec![move_by(10, 3.0), move_by(11, 4.0)]);
+        assert!(report.findings.is_empty(), "{schema}: {:?}", report.findings);
+        assert!(!after.contains_key(&21) && !after.contains_key(&22), "{schema}: the shared axis placement and its point go");
+    }
+}
+
+/// A write displaced by a later one to the same record shares its fate: when
+/// the later write is refused, so is the earlier, and the patch that made it
+/// is not counted (#14048).
+#[test]
+fn a_displaced_write_is_refused_with_its_displacer() {
+    let enumerated = |schema: &str| {
+        let content = String::from_utf8(wall_with_own_pset(schema))
+            .unwrap()
+            .replace("#30=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('1HR'),$);", "#30=IFCPROPERTYENUMERATEDVALUE('FireRating',$,(IFCLABEL('1HR')),$);");
+        assert!(content.contains("IFCPROPERTYENUMERATEDVALUE"), "{schema}: fixture");
+        content.into_bytes()
+    };
+    let typed = |literal: &str| PropWrite { scope: PropScope::Type, ..prop("Pset_WallCommon", "FireRating", "IFCLABEL", literal) };
+    for schema in SCHEMAS {
+        let (a, b) = (prop("Pset_WallCommon", "FireRating", "IFCLABEL", "'2HR'"), prop("Pset_WallCommon", "FireRating", "IFCLABEL", "'3HR'"));
+        let (ta, tb) = (typed("'2HR'"), typed("'3HR'"));
+        let cases = [
+            // An enumerated value no write replaces.
+            (enumerated(schema), vec![patch(10, vec![a.clone(), b.clone()])]),
+            (enumerated(schema), vec![patch(10, vec![a.clone()]), patch(10, vec![b.clone()])]),
+            // A type-scoped write on a wall with no type.
+            (wall_with_own_pset(schema), vec![patch(10, vec![ta.clone(), tb.clone()])]),
+            (wall_with_own_pset(schema), vec![patch(10, vec![ta.clone()]), patch(10, vec![tb.clone()])]),
+        ];
+        for (content, dispositions) in cases {
+            let (report, after) = run(&content, dispositions);
+            assert_eq!(report.patched, 0, "{schema}: {:?}", report.refusals);
+            assert_eq!(report.refusals.len(), 2, "{schema}: {:?}", report.refusals);
+            assert_eq!(after, entity_lines(&content), "{schema}: nothing changes");
+        }
+    }
+}
+
+/// A later write refused for the kind of record it would replace (a length
+/// written as an area) does not displace an earlier valid one, in a shared
+/// set or one the wall owns, in either order (#14048).
+#[test]
+fn a_write_of_another_kind_does_not_displace_a_valid_one() {
+    use super::test_fixtures::two_walls_sharing_a_quantity_set;
+    let qty = |measure: &str, literal: &str| PropWrite { kind: PsetKind::Quantity, ..prop("Qto_WallBaseQuantities", "Length", measure, literal) };
+    for schema in SCHEMAS {
+        let shared = two_walls_sharing_a_quantity_set(schema);
+        let own = String::from_utf8(shared.clone()).unwrap().replace("(#10,#11),#31);", "(#10),#31);");
+        assert!(own.contains("(#10),#31);"), "{schema}: fixture");
+        let (good, bad) = (qty("IFCLENGTHMEASURE", "7."), qty("IFCAREAMEASURE", "9."));
+        for content in [shared, own.into_bytes()] {
+            for order in [vec![good.clone(), bad.clone()], vec![bad.clone(), good.clone()]] {
+                let batched = vec![patch(10, order.clone())];
+                let apart = order.iter().map(|w| patch(10, vec![w.clone()])).collect();
+                for dispositions in [batched, apart] {
+                    let (report, after) = run(&content, dispositions);
+                    assert_eq!(report.refusals.len(), 1, "{schema}: {:?}", report.refusals);
+                    assert!(report.refusals[0].reason.contains("IFCQUANTITYAREA"), "{schema}: {:?}", report.refusals);
+                    assert_eq!(report.patched, 1, "{schema}: the valid write is counted once");
+                    let lengths: Vec<&String> = after.values().filter(|l| l.contains("IFCQUANTITYLENGTH(")).collect();
+                    assert!(lengths.iter().any(|l| l.contains(",7.")), "{schema}: the valid write lands: {lengths:?}");
+                    assert!(!after.values().any(|l| l.contains("IFCQUANTITYAREA(")), "{schema}: the refused write does not");
+                }
+            }
+        }
+    }
+}
+
+/// A leaf whose only other container the plan deletes is edited in place,
+/// not copied: the copy would leave the old leaf named by nothing in the
+/// output (#14048 review).
+#[test]
+fn a_leaf_whose_other_container_is_deleted_is_edited_in_place() {
+    for schema in SCHEMAS {
+        let content = String::from_utf8(wall_with_own_pset(schema))
+            .unwrap()
+            .replace("ENDSEC;\nEND-ISO-10303-21;", "#60=IFCCOMPLEXPROPERTY('Group',$,'Usage',(#30));\nENDSEC;\nEND-ISO-10303-21;");
+        let (report, after) = run(
+            content.as_bytes(),
+            vec![(ObjectRef::Id(60), Disposition::Delete), patch(10, vec![prop("Pset_WallCommon", "FireRating", "IFCLABEL", "'2HR'")])],
+        );
+        assert!(report.findings.is_empty(), "{schema}: {:?}", report.findings);
+        assert!(!after.contains_key(&60), "{schema}: the complex property goes");
+        assert!(after[&30].contains("IFCLABEL('2HR')"), "{schema}: {}", after[&30]);
+        assert_eq!(after.values().filter(|l| l.contains("'FireRating'")).count(), 1, "{schema}: no copy of the leaf");
+    }
+}

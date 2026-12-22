@@ -14,6 +14,7 @@ import { OpaqueVisibilityPass } from './opaque-visibility-pass.js';
 import { mainShaderSource } from './shaders/main.wgsl.js';
 import type { RenderPipeline } from './pipeline.js';
 import { DEFAULT_GHOST_ALPHA } from './overlay-routing.js';
+import { rteFrustum, sourceFrustumFromRte } from './rte-frustum.js';
 import { rteRelativePositionF32 } from './relative-to-eye.js';
 import { MESH_UNIFORM_BYTES, MESH_UNIFORM_OFFSET } from './mesh-rte-uniforms.js';
 import type { MeshUniformSlot } from './mesh-uniform-arena.js';
@@ -454,6 +455,43 @@ function seedBatches(h: Harness): { grey: BatchedMesh; red: BatchedMesh } {
     return { grey, red };
 }
 
+// The frame-setup helpers see Renderer only through host objects built in renderFrame; these are the members no other test notices.
+it('frame setup writes back to the real renderer and reaches it from its callbacks (#13378)', () => {
+    const h = makeHarness();
+    try {
+        assert.ok(h.renderer.loadGeometry([triangle(1, GREY), triangle(2, RED)]).ok);
+        const fields = h.renderer as unknown as Record<string, unknown>;
+        const merged: unknown[][] = [];
+        fields.createMergedMeshes = (...args: unknown[]) => { merged.push(args); return true; };
+        const woken: string[] = [];
+        const wakes = (name: string, call: () => void) => {
+            h.renderer.consumeRenderRequest();
+            call();
+            if (h.renderer.peekRenderRequest()) woken.push(name);
+        };
+        const pieces = [triangle(1, GREY)], coverage = {};
+        fields._selectionHighlight = {
+            clear() { /* destroy() */ },
+            resolve: (_scene: unknown, _input: unknown, _create: unknown, createMerged: (...args: unknown[]) => boolean, gpu: { onTableReady(): void }) => {
+                assert.equal(createMerged(pieces, coverage), true);
+                wakes('visibility', () => gpu.onTableReady());
+                return [];
+            },
+        };
+        fields._frameVisibility = { write: (...args: unknown[]) => { wakes('passes', args[4] as () => void); return false; } };
+
+        h.render({ hiddenIds: new Set([2]), sectionExcludedIds: new Set([42]), extraSectionPlanes: [{ axis: 'side', position: 50, enabled: true }] });
+
+        assert.deepEqual(merged, [[pieces, coverage]]);
+        assert.deepEqual(woken, ['visibility', 'passes']);
+        assert.equal(fields._lastHadPartialSources, true);
+        assert.deepEqual(fields._sectionExcludedIds, new Set([42]));
+        assert.equal((fields._activePickExtraPlanes as unknown[]).length, 1);
+    } finally {
+        h.renderer.destroy();
+    }
+});
+
 it('resolves reflections before TAA and discards reflected history on disable (#13207)', async () => {
     for (const samples of [1, 4]) {
         const h = makeHarness(true, samples);
@@ -590,6 +628,30 @@ it('#13207 temporal AA jitters, accumulates eight samples, then stops and releas
         assert.equal(h.stats.destroyedTextures.filter(label => label === 'Raster temporal color').length, history, 'disabling TAA destroys the history');
         assert.deepEqual(resolve.jitter(), [0, 0], 'disabled TAA does not jitter');
     } finally {
+        h.renderer.destroy();
+    }
+});
+
+it('init() records its generation, resets the picker, publishes readiness and honours its options (#14129)', async () => {
+    const h = makeHarness(true);
+    const fields = h.renderer as unknown as Record<string, unknown>;
+    const recovery = fields.recovery as { initStartedGeneration: number };
+    const initOnce = (options?: { clearDeviceLost?: boolean; publishReady?: boolean }) =>
+        (fields.initOnce as (generation: number, o?: typeof options) => Promise<void>).call(h.renderer, fields.initGeneration as number, options);
+    const reset = () => Object.assign(fields, { pipeline: null, picker: {}, pickerReady: false, ready: false, deviceLost: true });
+    h.renderer['device'].init = async () => { /* device stub already initialized */ };
+    h.renderer['overlays'].init = () => { /* no browser text atlas */ };
+    try {
+        reset();
+        await h.renderer.init();
+        assert.equal(recovery.initStartedGeneration, fields.initGeneration);
+        assert.deepEqual([fields.picker, fields.pickerReady, fields.deviceLost, h.renderer.isReady()], [null, true, false, true]);
+
+        reset();
+        await initOnce({ clearDeviceLost: false, publishReady: false });
+        assert.deepEqual([fields.deviceLost, fields.ready], [true, false], 'recovery clears and publishes on its own');
+    } finally {
+        fields.picker = null;
         h.renderer.destroy();
     }
 });
@@ -890,6 +952,142 @@ describe('render() error-scope balance', () => {
             warn.mock.restore();
         }
     });
+});
+
+describe('renderFrame wiring into the frame-setup helpers (#14180)', () => {
+    it('begins a diagnostic capture before it sets up the passes, and records them', async () => {
+        const h = makeHarness();
+        seedBatches(h);
+        const pending = h.renderer.captureColorFrame(true);
+        h.render();
+        const frame = await pending;
+        const passes = frame?.metadata?.passes as unknown[] | undefined;
+        assert.ok(passes && passes.length > 0, 'the traced encoder lists the passes of the captured frame');
+    });
+
+    it('starts GPU timing for the frame when it is switched on', () => {
+        const h = makeHarness();
+        const device = h.renderer['device'].getDevice();
+        const featureless = new Proxy(device, { get: (target, prop) => (prop === 'features' ? new Set() : Reflect.get(target, prop)) });
+        (h.renderer['device'] as unknown as Record<string, unknown>).device = featureless;
+        h.renderer.setGpuFrameTiming(true);
+        assert.equal(h.renderer.getGpuFrameTiming().mode, 'disabled');
+        h.render();
+        assert.equal(h.renderer.getGpuFrameTiming().mode, 'unsupported', 'the frame asked this device for timing');
+    });
+
+    it('ghosts instanced geometry at the default alpha unless the caller sets one', () => {
+        const h = makeHarness();
+        const alphas: unknown[] = [];
+        sceneOf(h).setInstancedGhosting = (_except, _selected, alpha) => { alphas.push(alpha); };
+        h.render({ ghostExceptIds: new Set([2]) });
+        h.render({ ghostExceptIds: new Set([2]), ghostAlpha: 0.5 });
+        assert.deepEqual(alphas, [DEFAULT_GHOST_ALPHA, 0.5]);
+    });
+
+    it('logs the section bounds once, on the first frame with a section', (t) => {
+        const h = makeHarness();
+        seedBatches(h);
+        h.renderer.setModelBounds(UNIT_BOUNDS);
+        const info = t.mock.method(console, 'info', () => {});
+        const logged = () => info.mock.calls.filter(({ arguments: [message] }) => String(message).startsWith('[Section]')).length;
+        const sectionPlane = { axis: 'down', position: 50, enabled: true } as const;
+        h.render();
+        assert.equal(logged(), 0);
+        h.render({ sectionPlane });
+        assert.equal(logged(), 1);
+        h.render({ sectionPlane });
+        assert.equal(logged(), 1);
+    });
+
+    it('culls the spatial index in model space and the instance pool relative to the eye', () => {
+        const h = makeHarness();
+        const camera = h.renderer.getCamera();
+        camera.setPosition(5000, 20, 9000);
+        camera.setTarget(5000, 0, 8900);
+        const eyeFrustum = rteFrustum(camera.getRelativeToEyeFrame());
+        const modelFrustum = sourceFrustumFromRte(eyeFrustum, camera.getRelativeToEyeFrame().getCameraWorld());
+        assert.notDeepEqual(eyeFrustum.planes, modelFrustum.planes, 'precondition: the two frames differ');
+
+        const queried: unknown[] = [], culled: unknown[] = [];
+        const pool = { flush() { /* no edits */ }, cull: (_encoder: unknown, view: { planes: unknown }) => { culled.push(view.planes); } };
+        Object.assign(sceneOf(h), { getInstancedTemplates: () => [{ poolGroup: 0 }], getGpuInstancePool: () => pool });
+        const spatialIndex = { queryFrustum: (frustum: { planes: unknown }) => { queried.push(frustum.planes); return []; } };
+        h.render({ enableFrustumCulling: true, spatialIndex: spatialIndex as never });
+
+        assert.deepEqual(queried, [modelFrustum.planes]);
+        assert.deepEqual(culled[0], eyeFrustum.planes);
+    });
+
+    it('renders through the two hosts it built, not through new ones (#14248)', () => {
+        const h = makeHarness();
+        const fields = h.renderer as unknown as Record<string, object>;
+        const reads = { _frameVisibilityHost: 0, _framePassesHost: 0 };
+        for (const name of ['_frameVisibilityHost', '_framePassesHost'] as const) {
+            fields[name] = new Proxy(fields[name], { get(host, member) { reads[name]++; return Reflect.get(host, member); } });
+        }
+        try {
+            h.render();
+            assert.ok(reads._frameVisibilityHost > 0, 'the visibility step reads the cached host');
+            assert.ok(reads._framePassesHost > 0, 'the passes step reads the cached host');
+        } finally {
+            h.renderer.destroy();
+        }
+    });
+
+    it('builds its two hosts once, and every member keeps reading and writing the live renderer (#14207)', () => {
+        const h = makeHarness();
+        const fields = h.renderer as unknown as Record<string, unknown>;
+        // Members whose renderer field has another name; the rest are called the same.
+        const renamed: Record<string, string> = {
+            selection: '_selection', selectionHighlight: '_selectionHighlight', visibilityEpochs: '_visibilityEpochs', markerVisibility: '_markerVisibility',
+            xrayEpochs: '_xrayEpochs', visibilityVersion: '_visibilityVersion', lastColorOverrideGen: '_lastColorOverrideGen', xrayVersion: '_xrayVersion',
+            partialBatchEpoch: '_partialBatchEpoch', lastHadPartialSources: '_lastHadPartialSources', xrayAlpha: '_xrayAlpha', xrayAlphaEpoch: '_xrayAlphaEpoch',
+            frameVisibility: '_frameVisibility', pickClipRevision: '_pickClipRevision', loggedSectionBounds: '_loggedSectionBounds', sectionFrameInput: '_sectionFrameInput',
+            activePickSection: '_activePickSection', sectionExcludedIds: '_sectionExcludedIds', gpuVisibility: '_gpuVisibility',
+            activePickExtraPlanes: '_activePickExtraPlanes', activePickClipBox: '_activePickClipBox',
+        };
+        const hosts = [fields._frameVisibilityHost, fields._framePassesHost] as Record<string, unknown>[];
+        h.render();
+        assert.deepEqual([fields._frameVisibilityHost === hosts[0], fields._framePassesHost === hosts[1]], [true, true]);
+        try {
+            for (const host of hosts) {
+                for (const [member, { get, set, value }] of Object.entries(Object.getOwnPropertyDescriptors(host))) {
+                    assert.ok(get || typeof value === 'function', `${member} was copied when the host was built`);
+                    if (!get) continue;
+                    const field = renamed[member] ?? member;
+                    assert.ok(field in fields, `${field} is a renderer field`);
+                    const original = fields[field], replacement = {}, written = {};
+                    fields[field] = replacement;
+                    assert.equal(host[member], replacement, `${member} reads the live field`);
+                    if (set) { host[member] = written; assert.equal(fields[field], written, `${member} writes the live field`); }
+                    fields[field] = original;
+                }
+            }
+        } finally {
+            h.renderer.destroy();
+        }
+    });
+});
+
+it('a device promise that reports a loss already latched records it as the replacement loss (#14176)', async () => {
+    const h = makeHarness(true);
+    const fields = h.renderer as unknown as Record<string, unknown>;
+    let lose!: (info: { message: string; reason: string }) => void;
+    h.renderer['device'].init = async () => { /* device stub already initialized */ };
+    h.renderer['device'].onDeviceLost = (listener) => { lose = listener; };
+    h.renderer['overlays'].init = () => { /* no browser text atlas */ };
+    try {
+        fields.pipeline = null;
+        await h.renderer.init();
+        // An upload can notice the loss first; the device's own signal then arrives while it is latched.
+        fields.deviceLost = true;
+        const info = { message: 'reset', reason: 'unknown' };
+        lose(info);
+        assert.equal((fields.recovery as { replacementLostInfo: unknown }).replacementLostInfo, info);
+    } finally {
+        h.renderer.destroy();
+    }
 });
 
 describe('captureColorFrame() lifecycle (#5051 strict GPU evidence)', () => {
@@ -3397,7 +3595,7 @@ describe('sun shadow pass (#2670 review)', () => {
         seedBatches(h);
         h.renderer.setModelBounds(UNIT_BOUNDS);
         h.render({ sunShadows: { enabled: true } });
-        assert.ok(h.renderer['shadowsWired']);
+        assert.ok(h.renderer['shadowsWired'], 'precondition: the frame wired its shadow map');
         const next = makeHarness().renderer['pipeline'];
         assert.ok(next);
         h.renderer['activateRasterPipeline'](next);

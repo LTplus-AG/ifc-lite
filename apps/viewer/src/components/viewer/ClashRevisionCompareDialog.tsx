@@ -96,9 +96,9 @@ interface BucketProps {
 }
 
 const TONE_CLASS: Record<BucketProps['tone'], string> = {
-  new: 'text-[#f7768e]',
-  persistent: 'text-[#e0af68]',
-  resolved: 'text-[#9ece6a]',
+  new: 'text-danger',
+  persistent: 'text-warn',
+  resolved: 'text-ok',
   unretested: 'text-muted-foreground',
 };
 
@@ -193,10 +193,10 @@ export function ClashRevisionCompareDialog({ open: openProp, onOpenChange }: Cla
           </IconButton>
         </DialogTrigger>
       )}
-      <DialogContent className="sm:max-w-[480px]">
+      <DialogContent className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
-            <GitCompare className="h-4 w-4 text-[#f7768e]" />
+            <GitCompare className="h-4 w-4" />
             {t('clashTools.revisionCompare.dialogTitle')}
           </DialogTitle>
           <DialogDescription>

@@ -185,6 +185,50 @@ describe('extractGridAxesForStorey: a file grid (#6232 D3)', () => {
   });
 });
 
+describe('indexed polycurve axes, as Revit exports them (#14108)', () => {
+  /** Axis '1' drawn as an IfcIndexedPolyCurve over the given point list. */
+  const indexed = (list: string, segments = '$') => FILE_GRID.replace('#72=IFCPOLYLINE((#70,#71));',
+    `#69=${list};\n#72=IFCINDEXEDPOLYCURVE(#69,${segments},.F.);`);
+  const line = 'IFCCARTESIANPOINTLIST2D(((0.,0.),(0.,8000.)))';
+  /** `count` points along the same segment. */
+  function straightRows(count: number): string {
+    return Array.from({ length: count }, (_, i) => `(0.,${((8000 * i) / (count - 1)).toFixed(3)})`).join(',');
+  }
+
+  it.each([
+    ['2D list', line],
+    ['3D list', 'IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(0.,8000.,0.)))'],
+    ['collinear middle point', 'IFCCARTESIANPOINTLIST2D(((0.,0.),(0.,4000.),(0.,8000.)))'],
+    ['list as long as the cap', `IFCCARTESIANPOINTLIST2D((${straightRows(4096)}))`],
+  ])('reads the same segment as the polyline axis from a %s', async (_label, list) => {
+    const { axes, skippedAxes } = extractGridAxesForStorey(await parse(indexed(list)), 50);
+    expect(skippedAxes).toBe(0);
+    const axis = axes.find((item) => item.AxisTag === '1');
+    expect(axis && [round(axis.a), round(axis.b)]).toEqual([[0.5, 0], [-7.5, 0]]);
+  });
+
+  it.each([
+    ['a bent run', indexed('IFCCARTESIANPOINTLIST2D(((0.,0.),(3000.,4000.),(0.,8000.)))')],
+    ['a segment over part of a straight list',
+      indexed('IFCCARTESIANPOINTLIST2D(((0.,0.),(0.,4000.),(0.,8000.)))', '(IFCLINEINDEX((2,3)))')],
+    ['an arc segment', indexed('IFCCARTESIANPOINTLIST2D(((0.,0.),(3000.,4000.),(0.,8000.)))', '(IFCARCINDEX((1,2,3)))')],
+    ['one point', indexed('IFCCARTESIANPOINTLIST2D(((0.,0.)))')],
+    ['a 3D row without Z', indexed('IFCCARTESIANPOINTLIST3D(((0.,0.),(0.,8000.)))')],
+    ['a 3D row with a null Z', indexed('IFCCARTESIANPOINTLIST3D(((0.,0.,$),(0.,8000.,0.)))')],
+    ['a 3D row with an infinite Z', indexed('IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(0.,8000.,1.E309)))')],
+    ['a 3D middle row with an infinite Z', indexed('IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(0.,4000.,1.E309),(0.,8000.,0.)))')],
+    ['a Z the f32 renderer cannot hold', indexed('IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(0.,8000.,1.E39)))')],
+    ['a 2D row with three values', indexed('IFCCARTESIANPOINTLIST2D(((0.,0.,0.),(0.,8000.,0.)))')],
+    ['more points than the cap', indexed(`IFCCARTESIANPOINTLIST2D((${straightRows(4097)}))`)],
+    ['a polyline with more points than the cap',
+      FILE_GRID.replace('#72=IFCPOLYLINE((#70,#71));', `#72=IFCPOLYLINE((${'#70,'.repeat(4096)}#71));`)],
+  ])('skips and counts %s instead of inventing a snap line', async (_label, text) => {
+    const { axes, skippedAxes } = extractGridAxesForStorey(await parse(text), 50);
+    expect(axes.map((axis) => axis.AxisTag)).toEqual(['A']);
+    expect(skippedAxes).toBe(1);
+  });
+});
+
 describe('trimmed grid lines require a readable typed basis (#6511 / #6232)', () => {
   const malformed = [
     ['missing magnitude', '#76=IFCVECTOR(#75,1.);', '#76=IFCVECTOR(#75,$);'],

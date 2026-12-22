@@ -22,6 +22,7 @@ import { useDialogs } from '@/components/ui/confirm-dialog';
 import { Button } from '@/components/ui/button';
 import { DisclosureSummary, DISCLOSURE_GROUP } from '@/components/ui/disclosure';
 import { toast } from '@/components/ui/toast';
+import { HiddenFileInput } from '@/components/ui/hidden-file-input';
 import { downloadFile } from '@/lib/export/download';
 import { estimateBrowserStorage, storagePersistence } from '@/lib/storage/browser-storage';
 import type { ContentCommitReceipt } from '@/lib/storage/content-library';
@@ -287,7 +288,7 @@ export function ContentStorageNotice({ status, retry, restore }: {
         }}>{t('contentStorage.protect')}</Button>}
       </div>
     </details>
-    <input ref={input} type="file" accept=".json" className="hidden" aria-label={t('contentStorage.import')}
+    <HiddenFileInput ref={input} accept=".json" aria-label={t('contentStorage.import')}
       onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void run(() => importFile(file)); }} />
   </div>;
 }

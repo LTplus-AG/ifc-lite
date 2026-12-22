@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Disable parent hole containment checks in polygon-loop-assembly.ts so nested holes become outer polygons and fail polygon-builder.test.ts (#13375).",
-  "key": "packages/drawing-2d/src/polygon-loop-assembly.ts",
-  "mutation": "tests/evidence/drawing-2d-polygon-loop-assembly/skip-hole-containment.oracle.patch",
-  "test": "packages/drawing-2d/src/polygon-builder.test.ts"
-}

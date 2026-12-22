@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Skip nulling removed ancestor and oursVisible attributes in opsForComponentChange so per-attribute LWW removal semantics fail (#13375).",
-  "key": "packages/merge/src/component-ops.ts",
-  "mutation": "tests/evidence/merge-component-ops/null-removed-attrs.oracle.patch",
-  "test": "packages/merge/src/resurrect.test.ts"
-}

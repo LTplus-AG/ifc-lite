@@ -17,6 +17,7 @@ import { X } from 'lucide-react';
 import { Fragment, type ReactNode } from 'react';
 import type { FilterRule } from '@ifc-lite/rules';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { PlainButton } from '@/components/ui/plain-button';
 import { useTranslation } from '@/i18n';
 
 export function GroupTabsPanel({ groups, activeIndex, onSelect, onRemove, children }: {
@@ -75,16 +76,15 @@ function GroupRemoveActions({ groups, onRemove }: {
   return (
     <div className="order-1 flex flex-wrap items-center gap-1">
       {groups.map((_, i) => (
-        <button
+        <PlainButton
           key={i}
-          type="button"
           aria-label={t('filterGroups.removeGroupAriaLabel', { index: i + 1 })}
           onClick={() => onRemove(i)}
           className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs text-muted-foreground hover:bg-muted hover:text-destructive"
         >
           <span>{t('filterGroups.groupLabel', { index: i + 1 })}</span>
           <X className="h-3 w-3" aria-hidden />
-        </button>
+        </PlainButton>
       ))}
     </div>
   );

@@ -14,7 +14,7 @@ import { hasGeorefEdits, IFC2X3_GEOREF_REFUSAL } from './step-coordinate-options
 import type { IfcDataStore, IfcSourceHeader } from '@ifc-lite/parser';
 import { EntityExtractor, parseSourceHeader } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
-import { fileSchemaIdentifier } from '@ifc-lite/data';
+import { fileSchemaIdentifier, validateStepTargetSchema, type ResolvedStepTargetSchema } from '@ifc-lite/data';
 import { needsConversion, type IfcSchemaVersion } from './schema-converter.js';
 import { getCompleteEntityIndex, getMaxExpressId } from './entity-iteration.js';
 import { createSourceRefReader } from './source-ref-bounds.js';
@@ -97,15 +97,22 @@ export class StepExporter {
    * Export to STEP format
    */
   export(options: StepExportOptions): StepExportResult {
+    const target = validateStepTargetSchema(options.schema);
     if (options.normalizeMapGeometry) {
       throw new Error('Map geometry normalization requires exportAsync().');
     }
-    const prepared = this.preparePass(options);
+    const prepared = this.preparePass(options, target);
     return 'result' in prepared ? prepared.result : assembleExportResult(prepared.pass);
   }
 
-  private preparePass(options: StepExportOptions): { pass: ExportPass } | { result: StepExportResult } {
-    const sourceSave = trySourceSave(this.dataStore, this.mutationView, options);
+  private preparePass(
+    options: StepExportOptions,
+    explicitTarget: ResolvedStepTargetSchema | undefined = validateStepTargetSchema(options.schema),
+  ): { pass: ExportPass } | { result: StepExportResult } {
+    const sourceSchema = (this.dataStore.schemaVersion as IfcSchemaVersion) || 'IFC4';
+    const schema: IfcSchemaVersion = explicitTarget?.family ?? sourceSchema;
+    const normalizedOptions: StepExportOptions = options.schema === schema ? options : { ...options, schema };
+    const sourceSave = trySourceSave(this.dataStore, this.mutationView, normalizedOptions);
     if (sourceSave) return { result: sourceSave };
     const overlayNextId = this.mutationView?.peekNextExpressId?.() ?? 1;
     this.nextExpressId = Math.max(this.findMaxExpressId() + 1, overlayNextId);
@@ -117,9 +124,6 @@ export class StepExporter {
     this.ownerHistory.fallbackRef = undefined;
     this.ownerHistory.byEntity.clear();
 
-    // Determine target schema from options, source schema from data store
-    const schema = options.schema || (this.dataStore.schemaVersion as IfcSchemaVersion) || 'IFC4';
-    const sourceSchema = (this.dataStore.schemaVersion as IfcSchemaVersion) || 'IFC4';
     const converting = needsConversion(sourceSchema, schema);
 
     // Read ONCE, here, and consumed everywhere below instead of re-spelling
@@ -159,7 +163,7 @@ export class StepExporter {
     const schemaToken: string =
       !converting && sourceHeader?.schemaIdentifiers?.[0]
         ? sourceHeader.schemaIdentifiers[0]
-        : fileSchemaIdentifier(schema);
+        : (explicitTarget?.token ?? fileSchemaIdentifier(schema));
 
     // The one construction site for the state this export shares across its
     // seven phases, built in `step-pass-builder.ts` (#2475). `ExportPass` in
@@ -231,7 +235,7 @@ export class StepExporter {
     // and 2c). `pass.rewrittenEntityLines`, this call's output, is flushed
     // just below — after the quantity-set loop inside it, as it always was.
     const generatedSetsStart = pass.entities.length;
-    generatePropertyAndQuantitySetEntities(pass, options, this.propertySetContext());
+    generatePropertyAndQuantitySetEntities(pass, options, this.propertySetContext(), mayNameOmittedRefs, isOmittedFromOutput);
     const generatedSetsEnd = pass.entities.length;
 
     // The rewritten type-object lines, then the new georeferencing entities
@@ -266,13 +270,14 @@ export class StepExporter {
    * UI responsive during large exports. Calls onProgress with live stats.
    */
   async exportAsync(options: StepExportOptions): Promise<StepExportResult> {
+    const target = validateStepTargetSchema(options.schema);
     const totalEntities = getCompleteEntityIndex(this.dataStore).size;
     await reportStepExportProgress(options.onProgress, 'preparing', 0, totalEntities);
     // Sync and async share the mutation-resolved pass. Optional Rust domain
     // planning happens before the shared ledger/header assembly.
     await reportStepExportProgress(options.onProgress, 'entities', 0.1, totalEntities);
 
-    const prepared = this.preparePass(options);
+    const prepared = this.preparePass(options, target);
     if ('pass' in prepared && options.normalizeMapGeometry) {
       await normalizeMapGeometry(prepared.pass, id => { this.nextExpressId = Math.max(this.nextExpressId, id + 1); });
     }
@@ -377,22 +382,11 @@ export class StepExporter {
  * Returns content as a string (may fail for very large files due to V8 string limit).
  * For large files, use StepExporter directly and work with the Uint8Array content.
  */
-export function exportToStep(
-  dataStore: IfcDataStore,
-  options?: Partial<StepExportOptions>
-): string {
-  const exporter = new StepExporter(dataStore);
-  const result = exporter.export({
-    // Default to the SOURCE schema, not a hardcoded 'IFC4'. A hardcoded
-    // default silently schema-CONVERTED every non-IFC4 file passed without an
-    // explicit `schema` (an IFC2X3 or IFC4X3 model re-emitted under a
-    // `FILE_SCHEMA(('IFC4'))` header — mislabeled, and invalid wherever the
-    // source used schema-specific entities). This matches `export()`'s own
-    // `options.schema || dataStore.schemaVersion || 'IFC4'` fallback and the
-    // `?? store.schemaVersion ?? 'IFC4'` every internal caller already spells
-    // out, so wrapper and class agree by construction.
-    schema: (dataStore.schemaVersion as IfcSchemaVersion) || 'IFC4',
+export function exportToStep(dataStore: IfcDataStore, options?: Partial<StepExportOptions>): string {
+  const result = new StepExporter(dataStore).export({
     ...options,
+    // Default to the source schema when omitted; explicit invalid/blank values fail in StepExporter.
+    schema: options?.schema !== undefined ? options.schema : ((dataStore.schemaVersion as IfcSchemaVersion) || 'IFC4'),
   });
   return new TextDecoder().decode(result.content);
 }

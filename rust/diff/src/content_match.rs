@@ -3,6 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! Ordered content tiers: geometry+data, geometry-only, then residue/position.
+use crate::buckets::Buckets;
 use crate::JsString;
 use crate::content_helpers::*;
 use crate::content_types::*;

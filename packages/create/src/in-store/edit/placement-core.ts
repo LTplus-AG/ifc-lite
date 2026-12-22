@@ -20,6 +20,7 @@
  * generic so file size + cognitive scope stay manageable.
  */
 
+import { asExpressIdRef } from './placement-reference.js';
 import { attachedKind } from '../storey/storey-attached.js';
 import { refreshTopAttachmentsInStore } from '../top-attachment-refresh.js';
 import { EntityExtractor, resolveEffectiveEntityRecord, type IfcDataStore } from '@ifc-lite/parser';
@@ -112,22 +113,7 @@ export function readAttributes(
   return attrs;
 }
 
-/**
- * References take two forms in our attribute graph:
- *   - number (the parser normalises `#123` → 123 when reading source)
- *   - string `#123` (overlay entities created via `editor.addEntity`
- *     carry the raw `#X` form straight through)
- * Treat both as valid so the chain walker works for source-buffer
- * AND overlay-only entities — it's the same conceptual reference.
- */
-export function asExpressIdRef(value: unknown): number | null {
-  if (typeof value === 'number' && Number.isFinite(value)) return value;
-  if (typeof value === 'string' && value.startsWith('#')) {
-    const id = parseInt(value.slice(1), 10);
-    return Number.isFinite(id) ? id : null;
-  }
-  return null;
-}
+export { asExpressIdRef };
 
 export function asCoordinateTriple(value: unknown): [number, number, number] | null {
   if (!Array.isArray(value)) return null;

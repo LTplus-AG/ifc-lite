@@ -477,6 +477,14 @@ export class IfcAPI {
     free(): void;
     [Symbol.dispose](): void;
     /**
+     * Build bounded terrain geometry in the shared Rust context mesh representation.
+     */
+    buildHeightGridBytes(bytes: Uint8Array | number[]): string;
+    /**
+     * Build a qualified same-lattice border seam strip between two adjacent height grids.
+     */
+    buildHeightGridSeamBytes(bytes: Uint8Array | number[]): string | undefined;
+    /**
      * Calibrate one raster plane from native-source landmarks and a measured
      * world span. Returns UTF-8 CalibratedPlane JSON. Constant bounded work;
      * does not read IFC, decode image pixels or mutate a model.
@@ -798,6 +806,14 @@ export class IfcAPI {
     inspectLandXmlAlignmentAtDistance(data: Uint8Array | number[], alignment_source_id: string, distance: number): LandXmlAlignmentInspectionJs;
     constructor();
     /**
+     * CityGML uses the same mesh/metadata records and tessellator as CityJSON.
+     */
+    parseCityGmlBytes(bytes: Uint8Array | number[], lod?: string | null): string;
+    /**
+     * The same owned Rust parser used by native tools. No geometry is decoded in JS.
+     */
+    parseCityJsonBytes(bytes: Uint8Array | number[], lod?: string | null): string;
+    /**
      * Parse a source with explicit hostile-input bounds. Passing
      * `cancelled: true` refuses before entering WASM; in-flight browser
      * cancellation is performed by terminating the worker that owns this
@@ -1092,6 +1108,8 @@ export class SpacePlateHandle {
      * closing vertex). `source` `-1` marks a user-drawn room. Winding is
      * normalised to CCW; returns the new room patch. The room is its own
      * connected component — it does not merge into existing topology.
+     * Throws when `coords` has odd length or more than 16384 vertices (the
+     * same ceiling as the constructor's wall segments).
      */
     addFace(coords: Float64Array | number[], source: number): any;
     /**
@@ -1504,6 +1522,8 @@ export interface InitOutput {
     readonly contours2d_shapeCount: (a: number) => number;
     readonly contours2d_shapeOffsets: (a: number) => any;
     readonly difference2d: (a: number, b: number) => number;
+    readonly ifcapi_buildHeightGridBytes: (a: number, b: number, c: number, d: number) => void;
+    readonly ifcapi_buildHeightGridSeamBytes: (a: number, b: number, c: number, d: number) => void;
     readonly ifcapi_calibrateAppearancePlane: (a: number, b: number, c: number, d: number) => void;
     readonly ifcapi_catalogAppearance: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly ifcapi_createLandXmlTinStreamSession: (a: number, b: number, c: number, d: number) => void;
@@ -1530,6 +1550,8 @@ export interface InitOutput {
     readonly ifcapi_inspectLandXmlAlignmentAtDistance: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
     readonly ifcapi_is_ready: (a: number) => number;
     readonly ifcapi_new: () => number;
+    readonly ifcapi_parseCityGmlBytes: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
+    readonly ifcapi_parseCityJsonBytes: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly ifcapi_parseLandXmlSourceBytes: (a: number, b: number, c: number, d: number) => void;
     readonly ifcapi_parseLandXmlSourceBytesWithOptions: (a: number, b: number, c: number, d: number, e: any) => void;
     readonly ifcapi_parseLandXmlTinBytes: (a: number, b: number, c: number, d: number) => void;
@@ -1575,21 +1597,21 @@ export interface InitOutput {
     readonly scanoutlinejs_shapeCount: (a: number) => number;
     readonly scanoutlinejs_shapeOffsets: (a: number) => any;
     readonly scanoutlinejs_worldCoords: (a: number) => any;
-    readonly simplifiedmeshes_cavitiesDropped: (a: number, b: number) => void;
-    readonly simplifiedmeshes_elementIds: (a: number, b: number) => void;
-    readonly simplifiedmeshes_indexCounts: (a: number, b: number) => void;
-    readonly simplifiedmeshes_levels: (a: number, b: number) => void;
-    readonly simplifiedmeshes_localIndices: (a: number, b: number) => void;
-    readonly simplifiedmeshes_localPositions: (a: number, b: number) => void;
-    readonly simplifiedmeshes_renderIndices: (a: number, b: number) => void;
-    readonly simplifiedmeshes_renderNormals: (a: number, b: number) => void;
-    readonly simplifiedmeshes_renderOrigins: (a: number, b: number) => void;
-    readonly simplifiedmeshes_renderPositions: (a: number, b: number) => void;
-    readonly simplifiedmeshes_skippedIds: (a: number, b: number) => void;
+    readonly simplifiedmeshes_cavitiesDropped: (a: number) => any;
+    readonly simplifiedmeshes_elementIds: (a: number) => any;
+    readonly simplifiedmeshes_indexCounts: (a: number) => any;
+    readonly simplifiedmeshes_levels: (a: number) => any;
+    readonly simplifiedmeshes_localIndices: (a: number) => any;
+    readonly simplifiedmeshes_localPositions: (a: number) => any;
+    readonly simplifiedmeshes_renderIndices: (a: number) => any;
+    readonly simplifiedmeshes_renderNormals: (a: number) => any;
+    readonly simplifiedmeshes_renderOrigins: (a: number) => any;
+    readonly simplifiedmeshes_renderPositions: (a: number) => any;
+    readonly simplifiedmeshes_skippedIds: (a: number) => any;
     readonly simplifiedmeshes_skippedReasons: (a: number, b: number) => void;
-    readonly simplifiedmeshes_trisAfter: (a: number, b: number) => void;
-    readonly simplifiedmeshes_trisBefore: (a: number, b: number) => void;
-    readonly simplifiedmeshes_vertexCounts: (a: number, b: number) => void;
+    readonly simplifiedmeshes_trisAfter: (a: number) => any;
+    readonly simplifiedmeshes_trisBefore: (a: number) => any;
+    readonly simplifiedmeshes_vertexCounts: (a: number) => any;
     readonly spaceplatehandle_addFace: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly spaceplatehandle_boundingElements: (a: number, b: number, c: number) => void;
     readonly spaceplatehandle_dissolveVertex: (a: number, b: number, c: number) => void;

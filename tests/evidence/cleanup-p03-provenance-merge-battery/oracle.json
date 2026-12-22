@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Moving the battery's workload generator out of merge-battery.ts must keep the generated base model's documented layout (2 storeys x 12 grid elements, an opening strictly inside every other one); changing how many elements host an opening (here HOST_EVERY 2 -> 3) must fail the layout pin.",
-  "key": "packages/provenance/src/merge-battery-workload.ts",
-  "mutation": "tests/evidence/cleanup-p03-provenance-merge-battery/host-every.oracle.patch",
-  "test": "packages/provenance/test/merge-battery-workload.test.ts"
-}

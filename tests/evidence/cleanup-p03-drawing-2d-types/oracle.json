@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Splitting types.ts must keep every moved type's exact shape as re-exported through types.ts; an added, dropped, renamed or retyped field on a moved type (here OpeningInfo) must fail the shape pins.",
-  "key": "packages/drawing-2d/src/architectural-types.ts",
-  "mutation": "tests/evidence/cleanup-p03-drawing-2d-types/opening-info-shape.oracle.patch",
-  "test": "packages/drawing-2d/src/split-types.test.ts"
-}

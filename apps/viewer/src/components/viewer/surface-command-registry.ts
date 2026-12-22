@@ -11,6 +11,8 @@ import {
 } from 'lucide-react';
 import { resolve as t, resolveEnglish } from '@/i18n/registry';
 import { panelTitleKey } from '@/lib/panels/registry';
+import { setStudyEnabled } from '@/lib/solar-enable';
+import { toggleWorldContext } from '@/lib/geo/toggle-world';
 import { useViewerStore } from '@/store';
 import { goHomeFromStore } from '@/store/homeView';
 import { applyLevelDisplayMode } from '@/store/levelDisplay';
@@ -166,14 +168,16 @@ const FILE_AND_VIEW_SURFACE_COMMANDS = [
     keywords: 'cesium globe earth satellite terrain georeference basemap context site',
     category: 'View', icon: Building2, surfaces: paletteAndRibbon,
     enabled: (state: SurfaceCommandState) => state.cesiumAvailable === true,
-    run: () => {
+    run: toggleWorldContext,
+  },
+  {
+    id: 'view:sun-study', labelKey: 'viewportLighting.sunSkyPanel.sunStudy.title',
+    searchLabel: 'Sun study', keywords: 'sunlight shadows solar date time daylight roof',
+    category: 'View', icon: Sun, surfaces: paletteAndRibbon, enabled: alwaysEnabled,
+    run: ({ surface }: SurfaceCommandContext) => {
       const state = useViewerStore.getState();
-      const wasEnabled = state.cesiumEnabled;
-      state.toggleCesium();
-      if (wasEnabled) {
-        state.setCesiumPlacementEditMode(false);
-        if (state.activeTool === 'cesium-placement') state.setActiveTool('select');
-      }
+      setStudyEnabled(true);
+      state.openWorkspacePanel('environment', surface);
     },
   },
   {

@@ -38,19 +38,26 @@ ENDSEC;
 END-ISO-10303-21;
 "#;
 
+/// Every record the scanner yields, with the exact text of its span. The
+/// pre-fix bug returned the right id over the WRONG bytes (`#1 with axis …
+/// */ … #356= IFCWALL(…)`), so the span is the thing to compare.
+fn scan(content: &str) -> Vec<(u32, String, &str)> {
+    let mut scanner = EntityScanner::new(content);
+    let mut seen = Vec::new();
+    while let Some((id, name, start, end)) = scanner.next_entity() {
+        seen.push((id, name.to_string(), &content[start..end]));
+    }
+    seen
+}
+
 #[test]
 fn scanner_skips_in_comment_hashes() {
-    let mut scanner = EntityScanner::new(FIXTURE_WITH_COMMENTS);
-    let mut seen_ids = Vec::new();
-    while let Some((id, name, _start, _end)) = scanner.next_entity() {
-        seen_ids.push((id, name.to_string()));
-    }
     assert_eq!(
-        seen_ids,
+        scan(FIXTURE_WITH_COMMENTS),
         vec![
-            (1, "IFCPROJECT".to_string()),
-            (2, "IFCWALL".to_string()),
-            (3, "IFCWALL".to_string()),
+            (1, "IFCPROJECT".to_string(), "#1= IFCPROJECT('xxxxxxxxxxxxxxxxxxxxx1',$,'Project',$,$,$,$,$,$);"),
+            (2, "IFCWALL".to_string(), "#2= IFCWALL('xxxxxxxxxxxxxxxxxxxxx2',$,'Wall #1',$,$,$,$,$,.NOTDEFINED.);"),
+            (3, "IFCWALL".to_string(), "#3= IFCWALL('xxxxxxxxxxxxxxxxxxxxx3',$,'Wall #2',$,$,$,$,$,.NOTDEFINED.);"),
         ],
         "scanner picked up bogus entities from inside `/* … */` comments",
     );
@@ -77,16 +84,11 @@ DATA;
 ENDSEC;
 END-ISO-10303-21;
 ";
-    let mut scanner = EntityScanner::new(FIXTURE);
-    let mut seen_ids = Vec::new();
-    while let Some((id, name, _start, _end)) = scanner.next_entity() {
-        seen_ids.push((id, name.to_string()));
-    }
     assert_eq!(
-        seen_ids,
+        scan(FIXTURE),
         vec![
-            (1, "IFCPROJECT".to_string()),
-            (2, "IFCWALL".to_string()),
+            (1, "IFCPROJECT".to_string(), "#1= IFCPROJECT('xxxxxxxxxxxxxxxxxxxxx1',$,'Project',$,$,$,$,$,$);"),
+            (2, "IFCWALL".to_string(), "#2= IFCWALL('xxxxxxxxxxxxxxxxxxxxx2',$,'Wall A',$,$,$,$,$,.NOTDEFINED.);"),
         ],
         "scanner picked up bogus #N= entities from inside a /* … */ \
          comment despite the shape-check guard — the comment-skipping \
@@ -98,7 +100,7 @@ END-ISO-10303-21;
 fn decoder_can_parse_all_walls_after_scanner_fix() {
     let mut scanner = EntityScanner::new(FIXTURE_WITH_COMMENTS);
     let mut decoder = EntityDecoder::new(FIXTURE_WITH_COMMENTS);
-    let mut decoded_walls = 0;
+    let mut walls = Vec::new();
     while let Some((id, name, start, end)) = scanner.next_entity() {
         if name != "IFCWALL" {
             continue;
@@ -107,10 +109,12 @@ fn decoder_can_parse_all_walls_after_scanner_fix() {
             .decode_at_with_id(id, start, end)
             .unwrap_or_else(|e| panic!("decode #{id} failed: {e}"));
         assert_eq!(entity.ifc_type.name(), "IfcWall");
-        decoded_walls += 1;
+        walls.push((id, entity.get_string(2).map(str::to_owned)));
     }
+    // The names hold `#1` and `#2` themselves: a string is not a record.
     assert_eq!(
-        decoded_walls, 2,
+        walls,
+        [(2, Some("Wall #1".to_owned())), (3, Some("Wall #2".to_owned()))],
         "expected to decode both walls; pre-fix every wall failed with a parse error",
     );
 }

@@ -9,21 +9,21 @@ import { fileURLToPath } from 'node:url';
 import { createServer } from 'vite';
 import { chromium } from '@playwright/test';
 import { exactRunsPlugin } from './exact-runs-plugin.mjs';
-import { publishedRendererHash } from '../depth-patch.mjs';
+import { depthConventionRendererHash } from '../depth-patch.mjs';
 const root = fileURLToPath(new URL('..', import.meta.url));
 const output = resolve(process.env.SPLAT_SPIKE_EVIDENCE ?? '/tmp/ifc-splat-8564-native');
 await mkdir(output, { recursive: true });
-const evidence = { issue: 8564, mode: 'SwiftShader correctness only', version: '9.4.2', publishedRendererHash,
+const evidence = { issue: 8564, mode: 'SwiftShader correctness only', version: '10.0.6', publishedRendererHash: depthConventionRendererHash,
   productionReady: false, actualViewerIntegrated: false, runs: [] };
 let browser;
 try {
-  browser = await chromium.launch({ channel: 'chrome', headless: true, args: [
+  browser = await chromium.launch({ headless: true, args: [
     '--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-vulkan=swiftshader', '--use-angle=swiftshader',
     '--disable-vulkan-surface', '--ignore-gpu-blocklist', '--enable-gpu',
   ] });
   for (const exact of [false, true]) {
     const server = await createServer({ root, configFile: false, plugins: [exactRunsPlugin(exact)],
-      optimizeDeps: { noDiscovery: true, include: [] },
+      optimizeDeps: { noDiscovery: true, include: ['@luma.gl/engine > @luma.gl/graph > @math.gl/geometry > cdt2d'] },
       server: { host: '127.0.0.1', port: 0, fs: { allow: [resolve(root, '../..')] } } });
     let page;
     try {

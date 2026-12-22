@@ -6,6 +6,7 @@ import { numberUnlessBlank } from '@ifc-lite/encoding';
 import { withAggregateInheritance } from './condition-inherit.js';
 import { getAttributeValue } from './entity-attributes.js';
 import { getWorldCoordinateValue } from './geometry-column.js';
+import { classificationRefsInSystem } from './classification-system.js';
 import { getPropertyValue, getQuantityValue, getSpatialValue, getZoneValue } from './column-values.js';
 import type { ListDataProvider, CellValue, PropertyCondition } from './types.js';
 
@@ -128,7 +129,7 @@ function matchesMultiValuedCondition(
 ): boolean {
   const candidates = condition.source === 'material'
     ? (provider.getMaterialNames?.(entityId) ?? [])
-    : classificationCandidates(provider.getClassifications?.(entityId) ?? []);
+    : classificationCandidates(classificationRefsInSystem(provider.getClassifications?.(entityId) ?? [], condition.psetName));
 
   if (condition.operator === 'exists') return candidates.length > 0;
   if (candidates.length === 0) return false;

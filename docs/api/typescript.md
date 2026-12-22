@@ -76,7 +76,7 @@ ifc-lite ships its public npm packages under the `@ifc-lite/*` scope, plus the `
 | [`@ifc-lite/rhino3dm`](https://www.npmjs.com/package/@ifc-lite/rhino3dm) | Lazy Rhino 3dm reader and writer: .3dm bytes to plain RhinoImport data, encoded ifc-lite RhinoScene data to .3dm |
 | [`@ifc-lite/rules`](https://www.npmjs.com/package/@ifc-lite/rules) | Filter-rule vocabulary, evaluator and .rules.json information-validation engine for IFC-Lite |
 | [`@ifc-lite/semantic`](https://www.npmjs.com/package/@ifc-lite/semantic) | Portable semantic datasets, profiles, validation and IFC identity resolution |
-| [`@ifc-lite/site-context`](https://www.npmjs.com/package/@ifc-lite/site-context) | Site context as data for Swiss projects: swissALTI3D terrain, the cadastral parcel and neighbouring swissBUILDINGS3D buildings around a georeferenced model, in one EPSG:2056 frame, as a self-describing GLB |
+| [`@ifc-lite/site-context`](https://www.npmjs.com/package/@ifc-lite/site-context) | Bounded site-context snapshots, provider planning, provenance and offline replay, with Swiss context and qualified regional import adapters |
 | [`@ifc-lite/source-autodesk`](https://www.npmjs.com/package/@ifc-lite/source-autodesk) | Autodesk Forma and Data Exchange cloud-source provider for ifc-lite |
 | [`@ifc-lite/source-bimcollab`](https://www.npmjs.com/package/@ifc-lite/source-bimcollab) | BIMcollab Documents file-source provider for ifc-lite |
 | [`@ifc-lite/source-buildagil`](https://www.npmjs.com/package/@ifc-lite/source-buildagil) | buildagil openCDE documents file-source provider for ifc-lite |
@@ -1173,6 +1173,18 @@ Solar position, sunrise/sunset, and 3D sun-path geometry: `sunPosition`, `sunTim
 ## @ifc-lite/tiles3d
 
 Headless OGC 3D Tiles reader: `readTilesetRegion` returns the features of a tileset inside a WGS84 region as float64 meshes (tileset frame / ECEF) with batch table attributes, primitive groups and tile provenance. It handles b3dm and glb content (with Draco), budgets and explicit truncation, and has a `readSwisstopoBuildings` preset. `ecefToGeodetic` / `geodeticToEcef` convert positions.
+
+Explicit-tree content can also decode embedded `EXT_structural_metadata` property
+tables through a separate lazy Rust WASM module and join attribute-based
+`EXT_mesh_features` IDs. Set `metadataIdentityProperty` to a source-declared
+building key (for example, `gml_id`) to group surfaces within a tile content.
+`FeatureMesh.sourceObjectId` retains the building ID; `surfaces` retains each
+property-table row and its triangle ranges. Unsupported metadata or a missing
+runtime artifact leaves geometry available with `complete: false`. External
+schemas, property textures/attributes, ENUM, texture/implicit feature IDs and
+implicit tile traversal remain unsupported. See the
+[package runtime/build notes](https://github.com/LTplus-AG/ifc-lite/tree/main/packages/tiles3d#explicit-tree-structural-metadata)
+for bounded decode limits and the standalone WASM asset configuration.
 
 ## @ifc-lite/sdk
 

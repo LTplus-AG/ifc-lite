@@ -56,11 +56,14 @@ pub(super) fn rejected_keys(source: &[Tri], proposals: &[Proposal<'_>], band: &N
         }).or_insert(candidate);
     }
     if !groups.values().any(Option::is_some) || budget::tripped() { return HashSet::new(); }
-    // Borrow source triangles; retain only original face indices, not a clone.
+    // Borrow source triangles; retain only original face indices, not a clone,
+    // and only for corners that still carry a candidate to certify.
     let mut owners: FxHashMap<Key, Vec<usize>> = FxHashMap::default();
     for (i,t) in source.iter().enumerate() {
         for p in t {
-            let indices = owners.entry(vertex_bits(p)).or_default();
+            let key = vertex_bits(p);
+            if !matches!(groups.get(&key), Some(Some(_))) { continue; }
+            let indices = owners.entry(key).or_default();
             if indices.last()!=Some(&i) { indices.push(i); }
         }
     }

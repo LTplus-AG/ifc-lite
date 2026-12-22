@@ -1,4 +1,44 @@
 {
+  "solarAnalysis.acUnit": {
+    "value": "kWh AC",
+    "reason": "The French solar study retains the international unit notation kWh AC."
+  },
+  "solarAnalysis.metreUnit": {
+    "value": "m",
+    "reason": "The French solar study retains the international unit notation m."
+  },
+  "solarAnalysis.minuteUnit": {
+    "value": "min",
+    "reason": "The French solar study retains the international unit notation min."
+  },
+  "solarAnalysis.reviewEast": {
+    "value": "E",
+    "reason": "The French compass uses E for this cardinal direction."
+  },
+  "solarAnalysis.reviewNorth": {
+    "value": "N",
+    "reason": "The French compass uses N for this cardinal direction."
+  },
+  "solarAnalysis.reviewSouth": {
+    "value": "S",
+    "reason": "The French compass uses S for this cardinal direction."
+  },
+  "solarAnalysis.roof": {
+    "value": "Surface",
+    "reason": "Surface is the standard French label for the measured roof surface."
+  },
+  "solarAnalysis.stationUnit": {
+    "value": "km · UTC",
+    "reason": "The French solar study retains the international unit notation km · UTC."
+  },
+  "properties.studyLocation.latitude": {
+    "value": "Latitude",
+    "reason": "Latitude is the standard French geographical term for this coordinate."
+  },
+  "properties.studyLocation.longitude": {
+    "value": "Longitude",
+    "reason": "Longitude is the standard French geographical term for this coordinate."
+  },
   "ifcrender.perspective": {
     "value": "Perspective",
     "reason": "“Perspective” is the French projection mode paired with Orthographique."
@@ -2314,5 +2354,13 @@
   "lcaPanel.col.impact": {
     "value": "Impact",
     "reason": "\"Impact\" is the same word in this language."
+  },
+  "paramDefinition.messages": {
+    "value": "Messages",
+    "reason": "“Messages” is the same word in French for a list of check results."
+  },
+  "paramDefinition.mode.script": {
+    "value": "Script",
+    "reason": "“Script” is the standard French term for a program written in the editor."
   }
 }

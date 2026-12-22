@@ -174,3 +174,54 @@ fn a_geometry_patch_and_an_add_share_one_synthesized_context() {
         assert!(project.contains(&format!("(#{})", contexts[0])), "{schema}: {project}");
     }
 }
+
+/// With no IfcProject to list it, neither a geometry patch nor an Add may
+/// synthesize a context, and the Add does not inherit one the patch would
+/// have left unowned: both are refused and nothing is written (#14048).
+#[test]
+fn without_a_project_neither_a_patch_nor_an_add_synthesizes_a_context() {
+    for schema in SCHEMAS {
+        let source: String = String::from_utf8(storey_with_typed_wall(schema))
+            .unwrap()
+            .lines()
+            .filter(|l| !["#1=", "#62=", "#100=", "#101=", "#102="].iter().any(|p| l.starts_with(p)))
+            .map(|l| format!("{l}\n"))
+            .collect();
+        let patch = Patch { geometry: Some(GeometryPatch { mesh: tetrahedron(), colour: None }), ..Default::default() };
+        let wall = object(IfcClass::Wall, gid(1), Some(ObjectRef::Id(70)), Representation::Extrusion(block(1.0, 1.0, 1.0)));
+        let (out, report) = run(source.as_bytes(), vec![(ObjectRef::Id(10), Disposition::Patch(patch)), add(wall)]);
+        assert_eq!((report.patched, report.added), (0, 0), "{schema}: {:?}", report.refusals);
+        assert_eq!(report.refusals.len(), 2, "{schema}: {:?}", report.refusals);
+        for refusal in &report.refusals {
+            assert!(refusal.reason.contains("no IfcProject to own a new representation context"), "{schema}: {}", refusal.reason);
+        }
+        assert_eq!(count(&out, "IFCGEOMETRICREPRESENTATIONCONTEXT"), 0, "{schema}: no orphan context");
+    }
+}
+
+/// A project whose `RepresentationContexts` is not a list cannot list a new
+/// context (both list writers leave such a slot as written), so neither a
+/// geometry patch nor an Add synthesizes one there (#14097).
+#[test]
+fn a_project_whose_context_slot_is_not_a_list_gets_no_new_context() {
+    for schema in SCHEMAS {
+        let source: String = String::from_utf8(storey_with_typed_wall(schema))
+            .unwrap()
+            .lines()
+            .filter(|l| !["#100=", "#101=", "#102="].iter().any(|p| l.starts_with(p)))
+            .map(|l| if l.starts_with("#1=") { l.replace("(#100)", "#50") } else { l.to_string() })
+            .map(|l| format!("{l}\n"))
+            .collect();
+        let project = source.lines().find(|l| l.starts_with("#1=")).unwrap().to_string();
+        assert!(project.contains(",#50,"), "{schema}: fixture {project}");
+        let patch = Patch { geometry: Some(GeometryPatch { mesh: tetrahedron(), colour: None }), ..Default::default() };
+        let wall = object(IfcClass::Wall, gid(1), Some(ObjectRef::Id(70)), Representation::Extrusion(block(1.0, 1.0, 1.0)));
+        let (out, report) = run(source.as_bytes(), vec![(ObjectRef::Id(10), Disposition::Patch(patch)), add(wall)]);
+        assert_eq!((report.patched, report.added), (0, 0), "{schema}: {:?}", report.refusals);
+        assert_eq!(report.refusals.len(), 2, "{schema}: {:?}", report.refusals);
+        for refusal in &report.refusals {
+            assert!(refusal.reason.contains("RepresentationContexts is not a list"), "{schema}: {}", refusal.reason);
+        }
+        assert_eq!(count(&out, "IFCGEOMETRICREPRESENTATIONCONTEXT"), 0, "{schema}: no orphan context");
+    }
+}

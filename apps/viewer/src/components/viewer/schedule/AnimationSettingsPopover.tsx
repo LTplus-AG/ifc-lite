@@ -32,6 +32,8 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { Switch } from '@/components/ui/switch';
 import { Label } from '@/components/ui/label';
+import { PlainButton } from '@/components/ui/plain-button';
+import { RangeInput } from '@/components/ui/range-input';
 import { cn } from '@/lib/utils';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
@@ -120,7 +122,7 @@ export function AnimationSettingsPopover({
           <Film className="h-4 w-4" />
         </IconButton>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-[360px] p-3 max-h-[min(80vh,700px)] overflow-y-auto">
+      <DropdownMenuContent align="end" className="w-90 p-3 max-h-[min(80vh,700px)] overflow-y-auto">
         {/* ── Master toggle ────────────────────────────────────────── */}
         <div className="flex items-center justify-between gap-3 pb-2">
           <div className="grid gap-0.5">
@@ -187,10 +189,9 @@ export function AnimationSettingsPopover({
         {!phased && (
           <>
             <DropdownMenuSeparator />
-            <button
-              type="button"
+            <PlainButton row
               onClick={() => applyPhasedPreset()}
-              className="w-full rounded-md border border-primary/40 bg-primary/5 hover:bg-primary/10 transition-colors px-3 py-2 text-left my-1"
+              className="rounded-md border border-primary/40 bg-primary/5 hover:bg-primary/10 px-3 py-2 my-1"
             >
               <div className="flex items-center gap-1.5">
                 <Palette className="h-3.5 w-3.5 text-primary" />
@@ -199,7 +200,7 @@ export function AnimationSettingsPopover({
               <span className="text-2xs text-muted-foreground">
                 {t('schedule.animation.switchToPhasedHint')}
               </span>
-            </button>
+            </PlainButton>
           </>
         )}
 
@@ -301,15 +302,13 @@ export function AnimationSettingsPopover({
                   <Label htmlFor="prep-days" className="text-xs">{t('schedule.animation.lookAheadWindowLabel')}</Label>
                   <span className="text-xs font-mono text-muted-foreground">{t('schedule.animation.lookAheadWindowValue', { count: settings.preparationDays, days: formatLocaleNumber(locale, settings.preparationDays) })}</span>
                 </div>
-                <input
+                <RangeInput
                   id="prep-days"
-                  type="range"
                   min={0}
                   max={14}
                   step={1}
                   value={settings.preparationDays}
                   onChange={(e) => patch({ preparationDays: Number(e.target.value) })}
-                  className="w-full accent-primary"
                 />
               </div>
 
@@ -320,15 +319,13 @@ export function AnimationSettingsPopover({
                     {formatLocaleNumber(locale, settings.paletteIntensity, { style: 'percent', maximumFractionDigits: 0 })}
                   </span>
                 </div>
-                <input
+                <RangeInput
                   id="palette-intensity"
-                  type="range"
                   min={0}
                   max={100}
                   step={5}
                   value={Math.round(settings.paletteIntensity * 100)}
                   onChange={(e) => patch({ paletteIntensity: Number(e.target.value) / 100 })}
-                  className="w-full accent-primary"
                 />
                 <span className="text-2xs text-muted-foreground">
                   {t('schedule.animation.colourIntensityHint')}

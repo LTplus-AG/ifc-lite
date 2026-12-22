@@ -84,7 +84,8 @@ use super::mesh_bridge::SNAP_GRID;
 use super::signed_volume::{signed_volume6_about, volume_reference};
 use crate::union_find::UnionFind;
 use std::borrow::Cow;
-use weld::{face_each_other, weld_facing_planes};
+use std::cell::OnceCell;
+use weld::{face_each_other, weld_facing_planes, Census};
 
 #[path = "abutting_weld.rs"]
 mod weld;
@@ -104,6 +105,11 @@ pub(crate) fn merge_abutting_components(comps: Vec<Vec<Tri>>) -> Vec<Vec<Tri>> {
     // overlaps it, say — must not join it: its overlap would fail the group's
     // volume gate and refuse the merge for every member, including the pair
     // that really does abut.
+    //
+    // Each component's census is read at most once, and only when some AABB
+    // candidate pair needs it, so a disjoint batch still reads none.
+    let census: Vec<OnceCell<Census>> = (0..n).map(|_| OnceCell::new()).collect();
+    let census_of = |i: usize| census[i].get_or_init(|| Census::of(&comps[i]));
     let mut groups = UnionFind::new(n);
     let mut grouped = false;
     for i in 0..n {
@@ -111,7 +117,7 @@ pub(crate) fn merge_abutting_components(comps: Vec<Vec<Tri>>) -> Vec<Vec<Tri>> {
             if !abut_candidates(&aabbs[i], &aabbs[j]) {
                 continue;
             }
-            if face_each_other(&comps[i], &comps[j]) {
+            if face_each_other(census_of(i), census_of(j)) {
                 groups.union(i as u32, j as u32);
                 grouped = true;
             } else {
@@ -128,6 +134,7 @@ pub(crate) fn merge_abutting_components(comps: Vec<Vec<Tri>>) -> Vec<Vec<Tri>> {
     if !grouped {
         return comps;
     }
+    drop(census);
     // Members in ascending component order, keyed by their set's root, so the
     // groups reach `merge_group` in the same order on every target. Hash order
     // would not do: a union that trips its budget must refuse the same group
@@ -231,7 +238,9 @@ fn merge_group(members: &[&[Tri]]) -> Option<Vec<Tri>> {
     let o = volume_reference(&merged);
     let expected: f64 = ops.iter().map(|c| signed_volume6_about(c, &o)).sum();
     let got = signed_volume6_about(&merged, &o);
-    if (got - expected).abs() > 1.0e-9 * expected.abs() {
+    // Written to fail closed: a NaN on either side refuses rather than slipping
+    // past a `>` that is false for NaN (#14048).
+    if !((got - expected).abs() <= 1.0e-9 * expected.abs()) {
         #[cfg(feature = "opening-perf-trace")]
         crate::opening_perf_trace::record(|c| {
             c.abutting_refusals = c.abutting_refusals.saturating_add(1);

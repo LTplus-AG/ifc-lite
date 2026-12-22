@@ -6,6 +6,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useTranslation } from '@/i18n';
 import { useViewerStore } from '@/store';
+import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { DisclosureSummary, DISCLOSURE_GROUP } from '@/components/ui/disclosure';
@@ -64,7 +65,7 @@ export function SavedValidationReports() {
         {report ? (
           <div className="mt-2 flex flex-col gap-2">
             <div className="flex flex-wrap gap-2">
-              <input className="min-w-32 flex-1 rounded border border-input bg-background px-2" aria-label={t('validationPanel.history.name')} key={report.id + report.name} defaultValue={report.name} onBlur={(e) => rename(report.id, e.target.value)} />
+              <Input className="h-7 min-w-32 flex-1 px-2 text-xs" aria-label={t('validationPanel.history.name')} key={report.id + report.name} defaultValue={report.name} onBlur={(e) => rename(report.id, e.target.value)} />
               <Button variant="outline" size="sm" className="h-7 text-xs" onClick={() => remove(report.id)}>{t('validationPanel.history.remove')}</Button>
             </div>
             {reuse && <>

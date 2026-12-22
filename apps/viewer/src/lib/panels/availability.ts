@@ -25,6 +25,7 @@ export const PANEL_FEATURE: Readonly<Record<Exclude<WorkspacePanelId, 'hierarchy
   sources: 'files.sources',
   measurements: 'tools.measure',
   lens: 'view.lens',
+  solarAnalysis: 'check.solar',
   environment: 'view.environment',
   render: 'view.render',
   appearance: 'view.appearance',

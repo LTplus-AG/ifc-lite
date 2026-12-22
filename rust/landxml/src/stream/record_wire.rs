@@ -24,7 +24,14 @@ macro_rules! wire_records {
 
             pub(crate) fn serialize_value(&self) -> Result<Vec<u8>, serde_json::Error> {
                 match self {
-                    $(Self::$variant(value) => serde_json::to_vec(value),)+
+                    $(Self::$variant(value) => super::json::json_bytes(value),)+
+                }
+            }
+
+            /// Length of [`Self::serialize_value`], without allocating it.
+            pub(crate) fn serialized_value_len(&self) -> Result<usize, serde_json::Error> {
+                match self {
+                    $(Self::$variant(value) => super::json::json_len(value),)+
                 }
             }
 

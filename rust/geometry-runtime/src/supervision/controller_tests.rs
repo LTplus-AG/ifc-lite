@@ -56,6 +56,26 @@ fn next_box(controller: &mut Controller, old: u64) -> (BrepHandle, u64) {
     assert!(worker.is_manifold(solid).unwrap());
     (solid, worker.incarnation())
 }
+/// B187 (#14048): like every other protocol breach, an unsupported ABI retires
+/// the process. Protocol evidence only, against a fault peer.
+#[cfg(unix)]
+#[test]
+fn abi_mismatch_retires_the_uninitialized_worker() {
+    let peer = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/abi-mismatch-peer.py");
+    let mut worker = SmlibWorker::spawn_uninitialized(peer).unwrap();
+    let control = worker.process_control();
+    assert!(matches!(
+        worker.initialize(),
+        Err(WorkerError::Protocol("unsupported SMLib ABI"))
+    ));
+    assert!(!worker.is_live(), "ABI mismatch must retire");
+    reaped(&control);
+    assert!(matches!(
+        worker.initialize(),
+        Err(WorkerError::Protocol("worker requires restart"))
+    ));
+}
 #[test]
 fn actual_sdk_failed_send_and_unread_queue_retire_before_next_success() {
     for unread in [false, true] {

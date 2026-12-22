@@ -1,0 +1,36 @@
+diff --git a/index.d.cts b/index.d.cts
+index 05b38c1..0db0fea 100644
+--- a/index.d.cts
++++ b/index.d.cts
+@@ -3,3 +3,3 @@ import react__default, { ComponentType } from 'react';
+ import { ComponentApi, ComponentContext, A2uiMetadata, ComponentNode, SurfaceModel, NodeProps, Signal, ResolveA2uiProps, InferredComponentApiSchemaType, MarkdownRenderer } from '@a2ui/web_core';
+-import { ZodTypeAny } from 'zod';
++import { ZodTypeAny } from 'zod/v3';
+ import { WebComponentImplementation } from '@a2ui/web_core/universal/host';
+diff --git a/index.d.ts b/index.d.ts
+index 05b38c1..0db0fea 100644
+--- a/index.d.ts
++++ b/index.d.ts
+@@ -3,3 +3,3 @@ import react__default, { ComponentType } from 'react';
+ import { ComponentApi, ComponentContext, A2uiMetadata, ComponentNode, SurfaceModel, NodeProps, Signal, ResolveA2uiProps, InferredComponentApiSchemaType, MarkdownRenderer } from '@a2ui/web_core';
+-import { ZodTypeAny } from 'zod';
++import { ZodTypeAny } from 'zod/v3';
+ import { WebComponentImplementation } from '@a2ui/web_core/universal/host';
+diff --git a/v0_9/index.d.cts b/v0_9/index.d.cts
+index 4323aad..aaec41f 100644
+--- a/v0_9/index.d.cts
++++ b/v0_9/index.d.cts
+@@ -3,3 +3,3 @@ import 'react';
+ import '@a2ui/web_core';
+-import 'zod';
++import 'zod/v3';
+ import '@a2ui/web_core/universal/host';
+diff --git a/v0_9/index.d.ts b/v0_9/index.d.ts
+index ec17088..60ce106 100644
+--- a/v0_9/index.d.ts
++++ b/v0_9/index.d.ts
+@@ -3,3 +3,3 @@ import 'react';
+ import '@a2ui/web_core';
+-import 'zod';
++import 'zod/v3';
+ import '@a2ui/web_core/universal/host';

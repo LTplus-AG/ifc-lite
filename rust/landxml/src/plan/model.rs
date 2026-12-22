@@ -210,7 +210,7 @@ pub struct LandXmlPlanSourceBatch {
 }
 
 /// Durable COGO and plan records joined to the canonical LandXML document.
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct LandXmlPlanDocument {
     /// Namespace-selected grammar used to parse this source, independent from
     /// the producer's declared version string.
@@ -230,6 +230,40 @@ pub struct LandXmlPlanDocument {
     /// cache for a source with no COGO points.
     #[serde(skip)]
     pub(crate) reference_index: RefCell<Option<LandXmlPlanReferenceIndex>>,
+}
+
+/// Equality is over the authored records only. `reference_index` is a lazily
+/// filled, serde-skipped cache derived from `cogo_points`, so a serde round
+/// trip or a `&self` lookup must not change whether two documents are equal.
+impl PartialEq for LandXmlPlanDocument {
+    fn eq(&self, other: &Self) -> bool {
+        // Destructure so a new semantic field cannot be silently left out.
+        let Self {
+            schema,
+            version,
+            capability_diagnostics,
+            units,
+            area_unit,
+            area_scale_to_square_meters,
+            cogo_points,
+            monuments,
+            plan_features,
+            parcels,
+            warnings,
+            reference_index: _,
+        } = self;
+        *schema == other.schema
+            && *version == other.version
+            && *capability_diagnostics == other.capability_diagnostics
+            && *units == other.units
+            && *area_unit == other.area_unit
+            && *area_scale_to_square_meters == other.area_scale_to_square_meters
+            && *cogo_points == other.cogo_points
+            && *monuments == other.monuments
+            && *plan_features == other.plan_features
+            && *parcels == other.parcels
+            && *warnings == other.warnings
+    }
 }
 
 impl LandXmlPlanDocument {

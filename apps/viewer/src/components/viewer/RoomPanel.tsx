@@ -258,7 +258,7 @@ export function RoomPanel({ onClose }: RoomPanelProps) {
       <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center">
         <Users className="size-6 text-muted-foreground" aria-hidden />
         <p className="text-sm font-medium">{t('zonesPanel.roomPanel.emptyTitle')}</p>
-        <p className="max-w-[30ch] text-xs text-muted-foreground">
+        <p className="max-w-52 text-xs text-muted-foreground">
           {t('zonesPanel.roomPanel.emptyDescription')}
         </p>
         <Button
@@ -269,7 +269,7 @@ export function RoomPanel({ onClose }: RoomPanelProps) {
           <Share2 className="size-3.5" aria-hidden />
           {t('zonesPanel.roomPanel.createRoomButton')}
         </Button>
-        <p className="max-w-[30ch] text-2xs text-muted-foreground">
+        <p className="max-w-48 text-2xs text-muted-foreground">
           {t('zonesPanel.roomPanel.inviteHint')}
         </p>
       </div>

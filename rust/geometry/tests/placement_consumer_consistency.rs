@@ -16,12 +16,10 @@ fn issue_7779_ellipse_and_rectangle_share_repaired_planar_axes() {
         ("0.,2.E-9", 0.0, 1.0),
         ("3.,4.", 0.6, 0.8),
         ("1.E150,1.E150", std::f64::consts::FRAC_1_SQRT_2, std::f64::consts::FRAC_1_SQRT_2),
-        // Known limitation, not correct geometry: finite (1,1)-scaled ratios
-        // overflow norm(), so build_axis2_matrix treats the direction as
-        // degenerate and takes its -Y fallback (base's raw atan2 gave 45°).
-        // D25 keeps that repair bit-identical; scale-normalising before norm()
-        // is a separate decision, and fixing it must update this row.
-        ("1.E308,1.E308", 0.0, -1.0),
+        // Finite (1,1)-scaled ratios whose norm() overflows: build_axis2_matrix
+        // rescales them before normalising (#14048), so they read as the 45°
+        // they state instead of the -Y degenerate fallback this row pinned.
+        ("1.E308,1.E308", std::f64::consts::FRAC_1_SQRT_2, std::f64::consts::FRAC_1_SQRT_2),
     ] {
         let content = format!(
             "#1=IFCCARTESIANPOINT((10.,20.));\n#2=IFCDIRECTION(({ratios}));\n\
@@ -269,5 +267,30 @@ fn issue_7880_mapped_items_refuse_non_operator_records() {
                 assert_eq!(decoder.refused_record_ids(), vec![7], "both paths and repeat reads count the record once");
             }
         }
+    }
+}
+
+#[test]
+fn mirrored_composite_preserves_region_order_and_repeated_members_13373() {
+    let mut decoder = EntityDecoder::new(
+        "#1=IFCCARTESIANPOINT((3.,0.));
+         #2=IFCAXIS2PLACEMENT2D(#1,$);
+         #3=IFCRECTANGLEPROFILEDEF(.AREA.,$,#2,2.,2.);
+         #4=IFCCARTESIANPOINT((-6.,0.));
+         #5=IFCAXIS2PLACEMENT2D(#4,$);
+         #6=IFCRECTANGLEPROFILEDEF(.AREA.,$,#5,2.,2.);
+         #7=IFCCOMPOSITEPROFILEDEF(.AREA.,$,(#3,#6,#3),$);
+         #8=IFCMIRROREDPROFILEDEF(.AREA.,$,#7,$,$);",
+    );
+    let profile = decoder.decode_by_id(8).unwrap();
+    let regions = ProfileProcessor::new(IfcSchema::new())
+        .process_regions(&profile, &mut decoder, TessellationQuality::Medium)
+        .unwrap();
+    assert_eq!(regions.len(), 3);
+    for (region, center) in regions.iter().zip([-3., 6., -3.]) {
+        assert!(region.holes.is_empty());
+        let xs = region.outer.iter().map(|p| p.x);
+        assert_eq!(xs.clone().fold(f64::INFINITY, f64::min), center - 1.);
+        assert_eq!(xs.fold(f64::NEG_INFINITY, f64::max), center + 1.);
     }
 }

@@ -750,6 +750,14 @@ export class IfcAPI {
      */
     addGlobalKeyPlan(job_ids: Uint32Array | number[], plan_index: Uint32Array | number[]): void;
     /**
+     * Build bounded terrain geometry in the shared Rust context mesh representation.
+     */
+    buildHeightGridBytes(bytes: Uint8Array | number[]): string;
+    /**
+     * Build a qualified same-lattice border seam strip between two adjacent height grids.
+     */
+    buildHeightGridSeamBytes(bytes: Uint8Array | number[]): string | undefined;
+    /**
      * Run the pre-pass ONCE and return serialized results for worker distribution.
      * Takes raw bytes (&[u8]) to avoid TextDecoder overhead.
      */
@@ -1210,6 +1218,14 @@ export class IfcAPI {
      * resolved is omitted (#7779).
      */
     parseAlignmentLines(content: string): Float32Array;
+    /**
+     * CityGML uses the same mesh/metadata records and tessellator as CityJSON.
+     */
+    parseCityGmlBytes(bytes: Uint8Array | number[], lod?: string | null): string;
+    /**
+     * The same owned Rust parser used by native tools. No geometry is decoded in JS.
+     */
+    parseCityJsonBytes(bytes: Uint8Array | number[], lod?: string | null): string;
     /**
      * Parse structured grid axes in the exact frame selected by the mesh pre-pass.
      */
@@ -2149,8 +2165,8 @@ export class MeshDataJs {
     readonly positions: Float32Array;
     readonly roughness: number | undefined;
     /**
-     * Optional SurfaceColour for the "Shading" GLB-export choice — only
-     * present when the file authored a distinct DiffuseColour. JS sees
+     * Optional distinct DiffuseColour for the "Shading" GLB-export choice —
+     * only present when the file authored one as an `IfcColourRgb`. JS sees
      * `undefined` when absent (most files).
      */
     readonly shadingColor: Float32Array | undefined;
@@ -2508,6 +2524,8 @@ export class SpacePlateHandle {
      * closing vertex). `source` `-1` marks a user-drawn room. Winding is
      * normalised to CCW; returns the new room patch. The room is its own
      * connected component — it does not merge into existing topology.
+     * Throws when `coords` has odd length or more than 16384 vertices (the
+     * same ceiling as the constructor's wall segments).
      */
     addFace(coords: Float64Array | number[], source: number): any;
     /**
@@ -3239,6 +3257,8 @@ export interface InitOutput {
     readonly gridaxisjs_start: (a: number) => any;
     readonly gridaxisjs_tag: (a: number, b: number) => void;
     readonly ifcapi_addGlobalKeyPlan: (a: number, b: number, c: number, d: number, e: number) => void;
+    readonly ifcapi_buildHeightGridBytes: (a: number, b: number, c: number, d: number) => void;
+    readonly ifcapi_buildHeightGridSeamBytes: (a: number, b: number, c: number, d: number) => void;
     readonly ifcapi_buildPrePassOnce: (a: number, b: number, c: number) => any;
     readonly ifcapi_buildPrePassStreaming: (a: number, b: number, c: number, d: number, e: any, f: number, g: number, h: number, i: number) => void;
     readonly ifcapi_buildPrePassStreamingSharded: (a: number, b: number, c: number, d: number, e: any, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number, q: number) => void;
@@ -3279,6 +3299,8 @@ export interface InitOutput {
     readonly ifcapi_new: () => number;
     readonly ifcapi_parseAlignmentLines: (a: number, b: number, c: number) => any;
     readonly ifcapi_parseAlignmentLinesInFrame: (a: number, b: number, c: number, d: number, e: any) => void;
+    readonly ifcapi_parseCityGmlBytes: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
+    readonly ifcapi_parseCityJsonBytes: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly ifcapi_parseGridAxes: (a: number, b: number, c: number) => number;
     readonly ifcapi_parseGridAxesInFrame: (a: number, b: number, c: number, d: number, e: any) => void;
     readonly ifcapi_parseGridLines: (a: number, b: number, c: number) => any;
@@ -3454,21 +3476,21 @@ export interface InitOutput {
     readonly scanoutlinejs_shapeOffsets: (a: number) => any;
     readonly scanoutlinejs_worldCoords: (a: number) => any;
     readonly setGeometryProgressCallback: (a: number) => void;
-    readonly simplifiedmeshes_cavitiesDropped: (a: number, b: number) => void;
-    readonly simplifiedmeshes_elementIds: (a: number, b: number) => void;
-    readonly simplifiedmeshes_indexCounts: (a: number, b: number) => void;
-    readonly simplifiedmeshes_levels: (a: number, b: number) => void;
-    readonly simplifiedmeshes_localIndices: (a: number, b: number) => void;
-    readonly simplifiedmeshes_localPositions: (a: number, b: number) => void;
-    readonly simplifiedmeshes_renderIndices: (a: number, b: number) => void;
-    readonly simplifiedmeshes_renderNormals: (a: number, b: number) => void;
-    readonly simplifiedmeshes_renderOrigins: (a: number, b: number) => void;
-    readonly simplifiedmeshes_renderPositions: (a: number, b: number) => void;
-    readonly simplifiedmeshes_skippedIds: (a: number, b: number) => void;
+    readonly simplifiedmeshes_cavitiesDropped: (a: number) => any;
+    readonly simplifiedmeshes_elementIds: (a: number) => any;
+    readonly simplifiedmeshes_indexCounts: (a: number) => any;
+    readonly simplifiedmeshes_levels: (a: number) => any;
+    readonly simplifiedmeshes_localIndices: (a: number) => any;
+    readonly simplifiedmeshes_localPositions: (a: number) => any;
+    readonly simplifiedmeshes_renderIndices: (a: number) => any;
+    readonly simplifiedmeshes_renderNormals: (a: number) => any;
+    readonly simplifiedmeshes_renderOrigins: (a: number) => any;
+    readonly simplifiedmeshes_renderPositions: (a: number) => any;
+    readonly simplifiedmeshes_skippedIds: (a: number) => any;
     readonly simplifiedmeshes_skippedReasons: (a: number, b: number) => void;
-    readonly simplifiedmeshes_trisAfter: (a: number, b: number) => void;
-    readonly simplifiedmeshes_trisBefore: (a: number, b: number) => void;
-    readonly simplifiedmeshes_vertexCounts: (a: number, b: number) => void;
+    readonly simplifiedmeshes_trisAfter: (a: number) => any;
+    readonly simplifiedmeshes_trisBefore: (a: number) => any;
+    readonly simplifiedmeshes_vertexCounts: (a: number) => any;
     readonly spaceplatehandle_addFace: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly spaceplatehandle_boundingElements: (a: number, b: number, c: number) => void;
     readonly spaceplatehandle_dissolveVertex: (a: number, b: number, c: number) => void;

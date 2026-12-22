@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { solarReviewEn } from './catalogues/solar-review.en';
 import type { LazyTranslationKey } from './lazy-catalogues';
 import type { reviewWorkspaceEn } from './catalogues/review-workspace.en';
 import type { TranslationValue } from './types';
@@ -67,6 +68,7 @@ import { pack35En } from './catalogues/pack-35.en';
 import { pack36En } from './catalogues/pack-36.en';
 import { pack37En } from './catalogues/pack-37.en';
 import { miscPanelsBEn } from './catalogues/misc-panels-b.en';
+import { solarAnalysisEn } from './catalogues/solar-analysis.en';
 import { pack38En } from './catalogues/pack-38.en';
 import { pack39En } from './catalogues/pack-39.en';
 import { pack40En } from './catalogues/pack-40.en';
@@ -74,6 +76,7 @@ import { unboundedStreamingEn } from './catalogues/unbounded-streaming.en';
 
 /** English is assembled from feature catalogues so no locale becomes a monolith. */
 export const en = {
+  ...solarReviewEn,
   ...productEditorEn,
   ...pack01En,
   ...pack02En,
@@ -133,6 +136,7 @@ export const en = {
   ...pack37En,
   ...miscPanelsBEn,
   ...pack38En,
+  ...solarAnalysisEn,
   ...pack39En,
   ...pack40En,
   ...unboundedStreamingEn,

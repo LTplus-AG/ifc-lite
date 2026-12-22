@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Drop the rel-express-id ordered insert in rebuildOnDemandMaps (spatialOnDemandMaps.ts), so material associations land in byType encounter order and the cache-rebuilt onDemandMaterialMap disagrees with a fresh parse, failing spatialHierarchy.test.ts.",
-  "key": "apps/viewer/src/utils/spatialOnDemandMaps.ts",
-  "mutation": "tests/evidence/viewer-utils-spatial-on-demand-maps/append-in-encounter-order.oracle.patch",
-  "test": "apps/viewer/src/utils/spatialHierarchy.test.ts"
-}

@@ -270,6 +270,8 @@ export const pack26Ru = {
   "lists.builder.valuePlaceholder.model": "модель / файл",
   "lists.builder.valuePlaceholder.material": "материал",
   "lists.builder.valuePlaceholder.classification": "код или имя",
+  "lists.builder.classificationSystemAriaLabel": "Система классификации",
+  "lists.builder.allClassificationSystems": "Все системы",
   "lists.builder.valuePlaceholder.boolean": "true / false",
   "lists.builder.valuePlaceholder.volume": "объём",
   "lists.builder.valuePlaceholder.zoneBreakdown": "зона: значение, …",

@@ -63,7 +63,7 @@ export interface HierarchyNodeProps extends HierarchyNodeAriaProps {
   nodeHidden: boolean;
   /** Every element of the row is outside the active isolation. */
   outsideIsolation?: boolean;
-  visibilityAction?: HierarchyVisibilityAction;
+  visibilityAction: HierarchyVisibilityAction | null;
   isMultiModel: boolean;
   modelsCount: number;
   searchActive?: boolean;
@@ -87,7 +87,7 @@ export function HierarchyNode({
   isSelected,
   nodeHidden,
   outsideIsolation = false,
-  visibilityAction = nodeHidden ? 'show' : 'hide',
+  visibilityAction,
   isMultiModel,
   modelsCount,
   searchActive = false,
@@ -157,9 +157,8 @@ export function HierarchyNode({
     );
   }
 
-  // The visibility toggle shares the type icon's slot (#5394); spatial
-  // containers in multi-model mode have none.
-  const hasToggle = !(isMultiModel && isSpatialContainer(node.type));
+  // The visibility toggle shares the type icon's slot (#5394).
+  const hasToggle = visibilityAction !== null;
   const iconClass = cn(
     'text-muted-foreground transition-opacity',
     hasToggle && 'group-hover:opacity-0',
@@ -278,7 +277,7 @@ export function HierarchyNode({
         {/* Type icon, with the visibility toggle overlaid in the same 14 px slot
             (#5394). The toggle used to reserve its own slot while invisible;
             now it replaces the icon on row hover, and stays shown while the node
-            is hidden. Spatial containers in multi-model mode have no toggle. */}
+            is hidden. */}
         <span className="relative flex h-3.5 w-3.5 shrink-0 items-center justify-center">
           <Tooltip>
             <TooltipTrigger asChild>

@@ -9,6 +9,8 @@ import { useTranslation } from '@/i18n';
 import { alternativesForUnitType } from '@/lib/units/alternatives';
 import { Popover, PopoverContent, PopoverPortal, PopoverTrigger } from '@/components/ui/popover';
 import { IconButton } from '@/components/ui/icon-button';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Input } from '@/components/ui/input';
 import { isManualProjectionDepth } from '@/lib/drawing/projection-depth';
 
 export function DrawingProjectionSettings({ available }: { available: boolean }) {
@@ -32,15 +34,15 @@ export function DrawingProjectionSettings({ available }: { available: boolean })
     <PopoverPortal><PopoverContent className="space-y-3 text-xs" aria-label={label}>
       <p className="font-medium">{t('section2d.projection.depth')}</p>
       <label className="flex items-center gap-2">
-        <input type="checkbox" checked={depth == null}
-          onChange={e => update({ constructionProjectionDepth: e.target.checked ? null : 3 })} />
+        <Checkbox checked={depth == null}
+          onCheckedChange={checked => update({ constructionProjectionDepth: checked ? null : 3 })} />
         {t('section2d.projection.auto')}
       </label>
       {depth != null && <label className="block space-y-1">
         <span>{t('section2d.projection.distance', { unit: unit.symbol })}</span>
-        <input type="number" min="0" step="any" value={text} aria-invalid={invalid}
+        <Input type="number" min="0" step="any" value={text} aria-invalid={invalid}
           aria-label={t('section2d.projection.distance', { unit: unit.symbol })}
-          className="w-full rounded border bg-background p-2 aria-[invalid=true]:border-destructive"
+          className="bg-background text-xs shadow-none aria-[invalid=true]:border-destructive"
           onChange={e => {
             const value = e.target.value;
             setText(value);

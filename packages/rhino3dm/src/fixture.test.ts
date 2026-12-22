@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { expect, test, vi } from 'vitest';
-import { writeRhino3dm, parseRhinoScene, RhinoSceneError } from './index.js';
+import { readRhino3dm, writeRhino3dm, parseRhinoScene, RhinoSceneError } from './index.js';
 import type { RhinoSceneManifest, EncodedRhinoScene } from './index.js';
 import { dispose, loadRhino, type Rhino } from './runtime.js';
 
@@ -30,11 +30,25 @@ function fixture(): { manifest: RhinoSceneManifest; scene: EncodedRhinoScene } {
 }
 function encoded(m: RhinoSceneManifest, blob = fixture().scene.blob) { return { manifest: JSON.stringify(m), blob }; }
 function objectNamed(f: InstanceType<Rhino['File3dm']>, name: string) {
-  const objects = f.objects();
-  const found = Array.from({ length: objects.count }, (_, i) => objects.get(i)).find(o => o.attributes().name === name);
+  const objects = f.objects;
+  const found = Array.from(objects).find(o => o.attributes.name === name);
   if (!found) throw new Error(`no object named ${name}`);
   return found;
 }
+
+test.each([7, 8] as const)('keeps text after non-BMP characters in archive %i (#14156)', async version => {
+  const { manifest } = fixture();
+  const text = 'Façade 🏗️ 𠮷 – Level 2';
+  manifest.layers[4].name = text;
+  manifest.objects[0].name = text;
+  manifest.objects[0].userStrings.push(['Note', text]);
+  manifest.documentStrings.push(['Title', text]);
+  const { bytes } = await writeRhino3dm(encoded(manifest), { version });
+  const { layers, entities, document } = await readRhino3dm(bytes);
+  expect(layers[4].name).toBe(text);
+  expect(entities.find(entity => entity.name === text)?.userStrings).toContainEqual(['Note', text]);
+  expect(document.strings).toContainEqual(['Title', text]);
+});
 
 test.each([7, 8] as const)('round-trips archive %i and the v1 manifest semantics', async version => {
   const { manifest: m, scene } = fixture();
@@ -48,20 +62,20 @@ test.each([7, 8] as const)('round-trips archive %i and the v1 manifest semantics
   expect(file).toBeTruthy();
   try {
     expect(file.archiveVersion).toBe(version * 10);
-    expect(file.layers().get(4).fullPath).toBe('Project::Site::Building::Level 1::IfcWall');
-    expect(file.layers().get(5).visible).toBe(false); expect(file.layers().get(5).locked).toBe(true);
+    expect(file.layers.get(4).fullPath).toBe('Project::Site::Building::Level 1::IfcWall');
+    expect(file.layers.get(5).isVisible).toBe(false); expect(file.layers.get(5).isLocked).toBe(true);
     // Layer user text survives the write in both archive versions; unstamped layers stay empty.
-    expect(Array.from({ length: 6 }, (_, i) => file.layers().get(i).getUserStrings())).toEqual([[], [], [], STOREY_TEXT, [], []]);
-    expect(file.strings().get(0)).toEqual(['IFC::Schema', 'IFC4']);
-    const material = file.materials().get(0);
+    expect(Array.from({ length: 6 }, (_, i) => file.layers.get(i).getUserStrings())).toEqual([[], [], [], STOREY_TEXT, [], []]);
+    expect([file.strings.getKey(0), file.strings.getValue(0)]).toEqual(['IFC::Schema', 'IFC4']);
+    const material = file.materials.get(0);
     expect(material.name).toBe('Concrete'); expect(material.diffuseColor).toMatchObject({ r: 12, g: 34, b: 56 });
     expect(material.transparency).toBeCloseTo(0.25);
-    expect(file.groups().count).toBe(1); expect(file.groups().get(0).name).toBe('element');
+    expect(file.allGroups.count).toBe(1); expect(file.allGroups.get(0).name).toBe('element');
     // A definition adds one hidden definition object, alongside the mesh and instance.
-    expect(file.objects().count).toBe(3); expect(file.instanceDefinitions().count).toBe(1);
+    expect(file.objects.count).toBe(3); expect(file.instanceDefinitions.count).toBe(1);
     let instances = 0, walls = 0;
-    for (let i = 0; i < file.objects().count; i++) {
-      const obj = file.objects().get(i), a = obj.attributes(), g = obj.geometry();
+    for (const obj of file.objects) {
+      const { attributes: a, geometry: g } = obj;
       if (a.name === 'Wall') {
         walls++;
         expect(a.getUserString('IFC::GlobalId')).toBe('wall-id'); expect(a.getGroupList()).toEqual([0]);
@@ -70,33 +84,33 @@ test.each([7, 8] as const)('round-trips archive %i and the v1 manifest semantics
         expect(a.materialSource).toBe(r.ObjectMaterialSource.MaterialFromObject);
         expect(a.objectColor).toMatchObject({ r: 12, g: 34, b: 56, a: 191 });
         const mesh = g as InstanceType<typeof r.Mesh>;
-        expect(mesh.vertices().point3dAt(0)[0]).toBeCloseTo(2600000.123, 6);
-        expect(mesh.normals().count).toBe(3); expect(mesh.faces().count).toBe(1);
+        expect(mesh.vertices.point3dAt(0).X).toBeCloseTo(2600000.123, 6);
+        expect(mesh.normals.count).toBe(3); expect(mesh.faces.count).toBe(1);
         const bounds = mesh.getBoundingBox(true);
-        try {
-          expect(bounds.min[0]).toBeCloseTo(2600000.123, 6);
-          expect(bounds.max[0]).toBeCloseTo(2600001.123, 6);
-          expect(bounds.min.slice(1)).toEqual([0, 0]); expect(bounds.max.slice(1)).toEqual([1, 0]);
-        } finally { dispose(bounds); }
+        expect(bounds.Min.X).toBeCloseTo(2600000.123, 6);
+        expect(bounds.Max.X).toBeCloseTo(2600001.123, 6);
+        expect([bounds.Min.Y, bounds.Min.Z]).toEqual([0, 0]);
+        expect([bounds.Max.Y, bounds.Max.Z]).toEqual([1, 0]);
       } else if (a.name === 'Occurrence') {
         instances++;
-        const xform = (g as InstanceType<typeof r.InstanceReference>).xform;
-        try { expect(xform.toFloatArray(true)).toEqual(m.objects[1].kind === 'instance' ? m.objects[1].xform : []); }
-        finally { dispose(xform); }
+        expect(g).toBeInstanceOf(r.InstanceReferenceGeometry);
+        const instance = g as InstanceType<typeof r.InstanceReferenceGeometry>;
+        expect(instance.parentIdefId).toBe(file.instanceDefinitions.get(0).id);
+        expect(Object.values(instance.xform)).toEqual(m.objects[1].kind === 'instance' ? m.objects[1].xform : []);
       } else {
         expect(a.colorSource).toBe(r.ObjectColorSource.ColorFromParent);
         expect(a.materialSource).toBe(r.ObjectMaterialSource.MaterialFromParent); expect(a.layerIndex).toBe(0);
       }
     }
     expect([walls, instances]).toEqual([1, 1]);
-    const s = file.settings(); expect(s.modelUnitSystem).toBe(r.UnitSystem.Meters);
+    const s = file.settings; expect(s.modelUnitSystem).toBe(r.UnitSystem.Meters);
     // Non-default values (openNURBS defaults are 0.001 and 1 degree), so an unassigned setting fails.
     expect(s.modelAbsoluteTolerance).toBeCloseTo(0.0002, 9); expect(s.modelAngleToleranceDegrees).toBeCloseTo(5, 9);
-    const e = s.earthAnchorPoint;
+    const e = file.earthAnchorPoint;
     try {
       expect(e.earthBasepointLatitude).toBeCloseTo(47.3769); expect(e.earthBasepointLongitude).toBeCloseTo(8.5417);
-      expect(e.earthBasepointElevation).toBe(408); expect(e.modelBasePoint).toEqual([1, 2, 3]);
-      expect(e.modelNorth).toEqual([0, 1, 0]); expect(e.modelEast).toEqual([1, 0, 0]); expect(e.name).toBe('Site');
+      expect(e.earthBasepointElevation).toBe(408); expect(e.modelBasePoint).toEqual({ X: 1, Y: 2, Z: 3 });
+      expect(e.modelNorth).toEqual({ X: 0, Y: 1, Z: 0 }); expect(e.modelEast).toEqual({ X: 1, Y: 0, Z: 0 }); expect(e.name).toBe('Site');
     } finally { dispose(e); }
     expect(progress).toEqual([[0, 2], [1, 2], [2, 2]]);
   } finally { dispose(file); }
@@ -151,7 +165,7 @@ test.each([
   const blob = view(storage.buffer, scene.blob.length);
   expect(parseRhinoScene({ ...scene, blob }).meshes).toHaveLength(1);
   const r = await loadRhino(), f = r.File3dm.fromByteArray((await writeRhino3dm({ ...scene, blob })).bytes);
-  try { expect(f.objects().count).toBe(3); } finally { dispose(f); }
+  try { expect(f.objects.count).toBe(3); } finally { dispose(f); }
 });
 
 // #9416: validated bytes must be the written bytes, whatever the caller does meanwhile.
@@ -162,8 +176,8 @@ test.each(['during the runtime await', 'from onProgress'] as const)('writes the 
   if (when === 'during the runtime await') corrupt();
   const r = await loadRhino(), f = r.File3dm.fromByteArray((await pending).bytes);
   try {
-    const mesh = objectNamed(f, 'Wall').geometry() as InstanceType<typeof r.Mesh>;
-    expect(mesh.faces().get(0).slice(0, 3)).toEqual([0, 1, 2]);
+    const mesh = objectNamed(f, 'Wall').geometry as InstanceType<typeof r.Mesh>;
+    expect(mesh.faces.get(0)).toMatchObject({ A: 0, B: 1, C: 2 });
   } finally { dispose(f); }
 });
 
@@ -172,13 +186,13 @@ test('cleans up after progress throws and permits subsequent writes', async () =
   const r = await loadRhino();
   for (let i = 0; i < 3; i++) {
     const f = r.File3dm.fromByteArray((await writeRhino3dm(fixture().scene)).bytes);
-    try { expect(f.objects().count).toBe(3); } finally { dispose(f); }
+    try { expect(f.objects.count).toBe(3); } finally { dispose(f); }
   }
 });
 
 test('WASM heap growth check', async context => {
   const rhino = await loadRhino();
-  // 8.35.0 keeps HEAP views and wasmMemory in closure scope; no heap-size API is exported.
+  // 9.3.0-beta.0 keeps HEAP views and wasmMemory in closure scope; no heap-size API is exported.
   const heap = (rhino as unknown as { HEAPU8?: Uint8Array }).HEAPU8;
   if (!heap) { context.skip(); return; }
   const before = heap.byteLength;
@@ -192,8 +206,8 @@ test('writes absent normals and earth anchor with the default archive version', 
   try {
     expect(f.archiveVersion).toBe(80);
     const obj = objectNamed(f, 'Wall');
-    expect((obj.geometry() as InstanceType<typeof r.Mesh>).normals().count).toBe(0);
-    const anchor = f.settings().earthAnchorPoint;
+    expect((obj.geometry as InstanceType<typeof r.Mesh>).normals.count).toBe(0);
+    const anchor = f.earthAnchorPoint;
     try { expect(anchor.earthLocationIsSet()).toBe(false); } finally { dispose(anchor); }
   } finally { dispose(f); }
 });
@@ -202,12 +216,12 @@ test('writes absent normals and earth anchor with the default archive version', 
 test.each([
   ['File3dmLayerTable', 'Project', -1],
   ['File3dmMaterialTable', 'Concrete', undefined],
-  ['File3dmGroupTable', 'element', undefined],
+  ['File3dmGroupTable', 'element', -1],
   ['File3dmInstanceDefinitionTable', 'Block', -1],
 ] as const)('reports failed %s insertion without masking the error', async (table, name, result) => {
   const r = await loadRhino();
-  const prototype = (r as unknown as Record<string, { prototype: { add: (...args: unknown[]) => unknown } }>)[table].prototype;
-  const add = vi.spyOn(prototype, 'add').mockReturnValue(result);
+  const prototype = (r as unknown as Record<string, { prototype: Record<'add' | 'addGroup', (...args: unknown[]) => unknown> }>)[table].prototype;
+  const add = vi.spyOn(prototype, table === 'File3dmGroupTable' ? 'addGroup' : 'add').mockReturnValue(result);
   try {
     await expect(writeRhino3dm(fixture().scene)).rejects.toThrow(new RhinoSceneError(`Failed to add ${table === 'File3dmLayerTable' ? 'layer' : table === 'File3dmMaterialTable' ? 'material' : table === 'File3dmGroupTable' ? 'group' : 'block'} "${name}"`));
   } finally { add.mockRestore(); }
@@ -216,16 +230,16 @@ test('disposing a missing borrowed handle is harmless', () => {
   expect(() => { dispose(null); dispose(undefined); }).not.toThrow();
 });
 
-// rhino3dm 8.35.0 / openNURBS writes Unset into the newer coordinate-system
+// rhino3dm 9.3.0-beta.0 / openNURBS writes Unset into the newer coordinate-system
 // field, overriding the correct legacy MeanSeaLevel value on read:
 // https://github.com/mcneel/opennurbs/blob/8.x/opennurbs_3dm_settings.cpp#L4088-L4091
 // Keep this expected failure until the pinned upstream preserves the value.
 test.fails.each([7, 8] as const)('preserves mean sea level elevation zero in archive %i', async version => {
   const r = await loadRhino();
   const f = r.File3dm.fromByteArray((await writeRhino3dm(fixture().scene, { version })).bytes);
-  const settings = f.settings(), anchor = settings.earthAnchorPoint;
+  const anchor = f.earthAnchorPoint;
   try { expect(anchor.earthBasepointElevationZero).toBe(r.BasepointZero.MeanSeaLevel); }
-  finally { dispose(anchor); dispose(settings); dispose(f); }
+  finally { dispose(anchor); dispose(f); }
 });
 
 test.each(['addMesh', 'addInstanceObject'] as const)('reports failed object insertion via %s', async method => {

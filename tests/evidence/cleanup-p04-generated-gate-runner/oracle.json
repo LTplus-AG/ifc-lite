@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "allDistBuilt must count a committed pkg/ as built, or the @ifc-lite/wasm package (which ships no dist/) makes check-generated skip check:api-surface and check-unused-locals on every fully built tree.",
-  "key": "scripts/lib/generated-gate-runner.mjs",
-  "mutation": "tests/evidence/cleanup-p04-generated-gate-runner/wasm-pkg-counts-as-built.oracle.patch",
-  "test": "scripts/lib/generated-gate-runner.test.mjs"
-}

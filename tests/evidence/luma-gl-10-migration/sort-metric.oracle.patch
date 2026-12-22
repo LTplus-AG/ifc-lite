@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: MPL-2.0
+diff --git b/packages/renderer/src/gaussian/gaussian-luma-backend.ts a/packages/renderer/src/gaussian/gaussian-luma-backend.ts
+index 289ed9d1ce..7700f312d5 100644
+--- b/packages/renderer/src/gaussian/gaussian-luma-backend.ts
++++ a/packages/renderer/src/gaussian/gaussian-luma-backend.ts
+@@ -27,7 +27,7 @@ import type {
+ import { shBasisCount, shWords } from './gaussian-pack.js';
+ 
+ /** KHR_gaussian_splatting defines one sorting method, `cameraDistance`: back to front by distance to the camera. */
+-const SORT_METRIC = 'projected-depth';
++const SORT_METRIC = 'camera-distance';
+ 
+ /**
+  * The spec's `cameraDistance` is defined for its `perspective` projection. An orthographic

@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "isUsingBinding must test the Using bit only: NodeFlags.AwaitUsing is Using | Const, so also accepting it would pass every plain const and the gate would check nothing.",
-  "key": "scripts/lib/wasm-disposal-ast.mjs",
-  "mutation": "tests/evidence/cleanup-p04-wasm-disposal-ast/using-bit-only.oracle.patch",
-  "test": "scripts/lib/wasm-disposal-ast.test.mjs"
-}

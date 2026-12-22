@@ -11,6 +11,7 @@
 
 import { useState } from 'react';
 import { Image as ImageIcon } from 'lucide-react';
+import { Input } from '@/components/ui/input';
 import type { FederatedModel } from '@/store';
 import { useTranslation } from '@/i18n';
 import { formatLocaleNumber } from '@/i18n/intlFormat';
@@ -21,6 +22,7 @@ import type { TileSourceSpec } from '@/lib/terrain-imagery/tile-source';
 import { terrainCrsOf } from '@/hooks/ingest/terrainImageryPlan';
 
 const FIELD ='w-full rounded border border-border bg-card px-2 py-1 text-xs font-mono';
+const INPUT = 'h-auto bg-card px-2 py-1 text-xs font-mono';
 
 function Row({ label, value }: { label: string; value: string }) {
   return (
@@ -71,19 +73,19 @@ function TileSourceForm({ model }: { model: FederatedModel }) {
       <label htmlFor={`${idPrefix}-url`} className="block text-xs text-muted-foreground">
         {kind === 'xyz' ? t('terrainImagery.tiles.template') : t('terrainImagery.tiles.wmsUrl')}
       </label>
-      <input id={`${idPrefix}-url`} className={FIELD} value={url} onChange={(event) => setUrl(event.target.value)}
+      <Input id={`${idPrefix}-url`} className={INPUT} value={url} onChange={(event) => setUrl(event.target.value)}
         placeholder={kind === 'xyz' ? t('terrainImagery.tiles.templatePlaceholder') : t('terrainImagery.tiles.wmsPlaceholder')} />
       {kind === 'xyz' ? (
         <>
           <label htmlFor={`${idPrefix}-zoom`} className="block text-xs text-muted-foreground">{t('terrainImagery.tiles.zoom')}</label>
-          <input id={`${idPrefix}-zoom`} className={FIELD} type="number" min={0} max={24} value={zoom} onChange={(event) => setZoom(event.target.value)} />
+          <Input id={`${idPrefix}-zoom`} className={INPUT} type="number" min={0} max={24} value={zoom} onChange={(event) => setZoom(event.target.value)} />
         </>
       ) : (
         <>
           <label htmlFor={`${idPrefix}-layers`} className="block text-xs text-muted-foreground">{t('terrainImagery.tiles.layers')}</label>
-          <input id={`${idPrefix}-layers`} className={FIELD} value={layers} onChange={(event) => setLayers(event.target.value)} />
+          <Input id={`${idPrefix}-layers`} className={INPUT} value={layers} onChange={(event) => setLayers(event.target.value)} />
           <label htmlFor={`${idPrefix}-resolution`} className="block text-xs text-muted-foreground">{t('terrainImagery.tiles.resolution')}</label>
-          <input id={`${idPrefix}-resolution`} className={FIELD} type="number" min={0} step="any" value={resolution} onChange={(event) => setResolution(event.target.value)} />
+          <Input id={`${idPrefix}-resolution`} className={INPUT} type="number" min={0} step="any" value={resolution} onChange={(event) => setResolution(event.target.value)} />
         </>
       )}
       <Button size="sm" variant="outline" disabled={busy || url.trim() === ''} onClick={() => { void drape(); }}>

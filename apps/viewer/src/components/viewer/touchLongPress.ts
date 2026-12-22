@@ -30,27 +30,36 @@ export function forgetTouchLongPress(canvas: HTMLCanvasElement, e: MouseEvent): 
   if (e.button === 2 || e.ctrlKey) longPresses.get(canvas)?.forget(e.clientX, e.clientY);
 }
 
-export function createTouchLongPress(canvas: HTMLCanvasElement, onHold: (x: number, y: number) => void): {
+export function createTouchLongPress(canvas: HTMLCanvasElement, onHold: (x: number, y: number) => void | (() => void)): {
   /**
    * A finger landed. `hold: false` for a press whose rest is no long press (a
    * command's grab, #9228): `onHold` never fires, yet the touch's own native
    * menu is still suppressed, so it opens no viewer menu under the drag.
    */
   begin: (touch: Touch, options?: { hold?: boolean }) => void;
-  move: (touch: Touch) => boolean;
-  end: () => boolean;
+  /** Both durations start at touchstart and exclude delays in event dispatch (#14277). */
+  move: (touch: Touch, durationMs: number) => boolean;
+  end: (durationMs: number) => boolean;
   cancel: () => void;
   suppressNativeMenu: (event: MouseEvent) => void;
   dispose: () => void;
 } {
   let timer: ReturnType<typeof setTimeout> | null = null;
+  /**
+   * The hold timer ran; the hold is confirmed at the next frame (#14238). A
+   * stalled main thread (the synchronous pivot raycast after `begin`) can let
+   * the timer task run before the finger's first `touchmove`, which the
+   * browser holds back until the next frame. Moves are dispatched before rAF
+   * callbacks (rAF-aligned input, in Chromium), so a drag's move still cancels the hold here.
+   */
+  let confirmFrame: number | null = null;
   let start: (MenuPoint & { id: number }) | null = null;
   let fired = false;
   /** The press may fire `onHold` (`begin`'s `hold`). */
   let holds = true;
   /** A mouse or trackpad menu press near the finger stopped its hold: the menu is the press's (#9223). */
   let muted = false;
-  let startedAt = 0;
+  let retractMenu: (() => void) | void;
   let menuWindow: (MenuPoint & { until: number }) | null = null;
   /** A menu press that came before any long press near it, waiting for its menu or a finger. */
   let pressBefore: { x: number; y: number; time: number } | null = null;
@@ -59,11 +68,27 @@ export function createTouchLongPress(canvas: HTMLCanvasElement, onHold: (x: numb
   const clearTimer = () => {
     if (timer !== null) clearTimeout(timer);
     timer = null;
+    if (confirmFrame !== null) cancelAnimationFrame(confirmFrame);
+    confirmFrame = null;
+  };
+  /** Open the hold's menu: at the frame after the timer, or at a lift that came first. */
+  const fire = () => {
+    clearTimer();
+    if (!start) return;
+    fired = true;
+    menuWindow = { ...start, until: Date.now() + MENU_MS };
+    retractMenu = onHold(start.x, start.y);
+  };
+  const retract = () => {
+    retractMenu?.();
+    menuWindow = null;
+    fired = false;
   };
   const cancel = () => {
     clearTimer();
     start = null;
     fired = false;
+    retractMenu = undefined;
     muted = false;
   };
   const registration = {
@@ -83,7 +108,6 @@ export function createTouchLongPress(canvas: HTMLCanvasElement, onHold: (x: numb
       fired = false;
       holds = hold;
       start = { id: touch.identifier, x: touch.clientX, y: touch.clientY, mouse: false };
-      startedAt = Date.now();
       // A finger landing next to a menu press whose menu has not come yet: that menu is the press's (#9223).
       if (pressBefore && Date.now() - pressBefore.time <= MENU_MS && near(start, pressBefore.x, pressBefore.y)) {
         pressBefore = null;
@@ -93,29 +117,33 @@ export function createTouchLongPress(canvas: HTMLCanvasElement, onHold: (x: numb
       if (!hold) return;
       timer = setTimeout(() => {
         timer = null;
-        if (!start) return;
-        fired = true;
-        menuWindow = { ...start, until: Date.now() + MENU_MS };
-        onHold(start.x, start.y);
+        if (start) confirmFrame = requestAnimationFrame(() => { confirmFrame = null; fire(); });
       }, HOLD_MS);
     },
-    move(touch) {
-      if (!start || touch.identifier !== start.id || fired) return fired;
+    move(touch, durationMs) {
+      if (!start || touch.identifier !== start.id || (fired && durationMs >= HOLD_MS)) return fired;
       if (Math.hypot(touch.clientX - start.x, touch.clientY - start.y) > TAP_SLOP_PX) {
+        // A delayed move that began before the threshold must still reach the orbit.
+        if (fired) retract();
         cancel();
         return false;
       }
       // Keep the camera fixed while the finger stays within tap slop.
       return true;
     },
-    end() {
+    end(durationMs) {
+      // A delayed touchstart can leave the timer pending after a full hold.
+      // A delayed lift can put even a quick tap behind the frame (#14277).
+      const rested = durationMs >= HOLD_MS;
+      if (rested && (timer !== null || confirmFrame !== null)) fire();
+      if (fired && !rested) retract();
       // A muted finger held past the long-press threshold is still a hold: no tool places on its lift (#9223).
       // A press with no hold (a grab) stays the command's press and release, muted or not (#9228).
-      const held = fired || (holds && muted && start !== null && Date.now() - startedAt >= HOLD_MS);
+      const held = rested && (fired || (holds && muted && start !== null));
       // Windows sends a held touch's own menu at the lift, however long the hold, and whether or
       // not a mouse press muted it (#9223): its window runs from the lift.
       if (fired && menuWindow) menuWindow.until = Date.now() + MENU_MS;
-      else if (start && (muted || (!holds && Date.now() - startedAt >= HOLD_MS))) menuWindow = { ...start, until: Date.now() + MENU_MS };
+      else if (start && (muted || (!holds && rested))) menuWindow = { ...start, until: Date.now() + MENU_MS };
       cancel();
       return held;
     },

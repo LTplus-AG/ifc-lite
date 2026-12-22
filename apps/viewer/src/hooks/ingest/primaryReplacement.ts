@@ -170,7 +170,7 @@ function failureUi() {
 export function planReplacedSceneRestore(
   scene: ReplacedScene | undefined,
   end: PrimaryLoadEnd,
-  reopen: (source: ModelSource, target: ReopenTarget, options: ReplacedModel['options'] & Pick<ModelLoadOptions, 'onLoadError' | 'supersessionExempt'>) => Promise<void>,
+  reopen: (source: ModelSource, target: ReopenTarget, options: ReplacedModel['options'] & Pick<ModelLoadOptions, 'onLoadError' | 'supersessionExempt' | 'disableOptionalStreaming'>) => Promise<void>,
 ): (() => Promise<void>) | undefined {
   if (!scene || !shouldRestore(end, useViewerStore.getState().models)) return undefined;
   // From the decision on: a newer primary that replaces the scene (any path) or a user Cancel ends it.
@@ -215,7 +215,10 @@ export function planReplacedSceneRestore(
         // A federated model joins the reopened scene's shared RTC origin, as `useIfcFederation.addModel` does.
         const reopening = reopen(model.source, index === 0 ? { kind: 'primary', modelId: model.id }
           : { kind: 'federated', modelId: model.id, name: model.name, visible: model.visible, collapsed: model.collapsed, loadedAt: model.loadedAt,
-            sharedRtcOffset: chooseSharedRtcOffset(useViewerStore.getState().models.values()) }, { ...model.options, onLoadError: reopenOffers.onLoadError, supersessionExempt: newer.signal });
+            sharedRtcOffset: chooseSharedRtcOffset(useViewerStore.getState().models.values()) }, {
+            ...model.options, ...(index === 0 && scene.length > 1 ? { disableOptionalStreaming: true } : {}),
+            onLoadError: reopenOffers.onLoadError, supersessionExempt: newer.signal,
+          });
         await reopening;
         if (takenOver()) return;
         const state = useViewerStore.getState(), reopened = state.models.get(model.id);

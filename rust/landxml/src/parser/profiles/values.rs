@@ -6,16 +6,7 @@ use super::super::Code;
 use crate::xml::{attr, error, required, Attributes, Result};
 
 pub(super) fn finite_attr(attributes: &Attributes, name: &str, context: &str) -> Result<f64> {
-    required(attributes, name, context)?
-        .parse::<f64>()
-        .ok()
-        .filter(|value| value.is_finite())
-        .ok_or_else(|| {
-            error(
-                Code::InvalidSemantic,
-                format!("{context} has invalid {name}"),
-            )
-        })
+    finite_attr_value(required(attributes, name, context)?, name, context)
 }
 
 pub(super) fn optional_finite_attr(
@@ -24,19 +15,16 @@ pub(super) fn optional_finite_attr(
     context: &str,
 ) -> Result<Option<f64>> {
     attr(attributes, name)
-        .map(|value| {
-            value
-                .parse::<f64>()
-                .ok()
-                .filter(|value| value.is_finite())
-                .ok_or_else(|| {
-                    error(
-                        Code::InvalidSemantic,
-                        format!("{context} has invalid {name}"),
-                    )
-                })
-        })
+        .map(|value| finite_attr_value(value, name, context))
         .transpose()
+}
+
+fn finite_attr_value(value: &str, name: &str, context: &str) -> Result<f64> {
+    value
+        .parse::<f64>()
+        .ok()
+        .filter(|value| value.is_finite())
+        .ok_or_else(|| error(Code::InvalidSemantic, format!("{context} has invalid {name}")))
 }
 
 pub(super) fn station_elevation(text: &str, context: &str) -> Result<(f64, Option<f64>)> {

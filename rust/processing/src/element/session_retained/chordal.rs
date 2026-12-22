@@ -84,7 +84,9 @@ pub(super) fn mesh_volume(positions: &[f64], indices: &[u32]) -> Option<f64> {
         six += a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0])
             + a[2] * (b[0] * c[1] - b[1] * c[0]);
     }
-    Some((six / 6.).abs())
+    // A non-finite corner poisons the sum: report it unmeasurable, not a volume.
+    let volume = (six / 6.).abs();
+    volume.is_finite().then_some(volume)
 }
 
 /// Curved format-1 payloads only: a linear sweep's mesh is its exact solid.

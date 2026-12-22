@@ -22,6 +22,8 @@
  */
 
 import { useRef } from 'react';
+import { Input } from '@/components/ui/input';
+import { PlainButton } from '@/components/ui/plain-button';
 import { useMountFocus } from '@/hooks/useMountFocus';
 import { MapPin, X } from 'lucide-react';
 import { IconButton } from '@/components/ui/icon-button';
@@ -65,12 +67,12 @@ export function LocationMapSearchBar({
         >
           <PopoverAnchor asChild>
             <div ref={anchorRef} className="flex-1 relative">
-              <input
+              <Input
                 value={query}
                 onChange={e => onQueryChange(e.target.value)}
                 aria-label={placeholder}
                 placeholder={placeholder}
-                className="w-full text-2xs px-2 py-1 border border-input bg-card text-foreground outline-none focus:ring-1 focus:ring-ring placeholder:text-muted-foreground/60"
+                className="h-auto bg-card px-2 py-1 text-2xs text-foreground"
                 ref={focusInputRef}
                 onKeyDown={e => { if (e.key === 'Escape') onClose(); }}
               />
@@ -99,19 +101,19 @@ export function LocationMapSearchBar({
                 if (target instanceof Node && anchorRef.current?.contains(target)) e.preventDefault();
               }}
               style={{ width: 'var(--radix-popper-anchor-width)' }}
-              className="max-h-[160px] overflow-y-auto bg-popover border border-border p-0 shadow-lg"
+              className="max-h-40 overflow-y-auto bg-popover border border-border p-0 shadow-lg"
             >
               {results.map((r, i) => (
-                <button
+                <PlainButton row
                   key={i}
                   onClick={() => onSelect(r)}
-                  className="w-full text-left px-2 py-1.5 text-2xs text-muted-foreground hover:bg-accent border-b border-border last:border-0 transition-colors"
+                  className="px-2 py-1.5 text-2xs text-muted-foreground hover:bg-accent border-b border-border last:border-0"
                 >
                   <div className="flex items-start gap-1.5">
                     <MapPin className="h-3 w-3 text-muted-foreground shrink-0 mt-0.5" />
                     <span className="line-clamp-2">{r.display_name}</span>
                   </div>
-                </button>
+                </PlainButton>
               ))}
             </PopoverContent>
           </PopoverPortal>

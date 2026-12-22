@@ -188,17 +188,35 @@ export function evaluateWhere(
   }
 }
 
-async function sendViewerCommand(port: number, cmd: Record<string, unknown>): Promise<void> {
-  await fetch(viewerUrl(port, '/api/command'), {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(cmd),
-  }).catch(() => {});
+/** The viewer results are pushed to; `failed` once a command did not reach it or was refused. */
+type ViewerTarget = { port: number; failed: boolean };
+
+/**
+ * Push one command. The first failure is reported as `view --send` does and stops further
+ * commands; the analysis goes on, because its matches do not depend on the viewer.
+ */
+async function sendViewerCommand(viewer: ViewerTarget, cmd: Record<string, unknown>): Promise<void> {
+  if (viewer.failed) return;
+  let failure: string;
+  try {
+    const resp = await fetch(viewerUrl(viewer.port, '/api/command'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(cmd),
+    });
+    if (resp.ok) return;
+    failure = `Viewer HTTP ${resp.status}: ${resp.statusText}`;
+  } catch (e: unknown) {
+    failure = `Could not connect to viewer at port ${viewer.port}: ${(e as Error).message}`;
+  }
+  viewer.failed = true;
+  process.exitCode = 1;
+  process.stderr.write(`Error: ${failure}\n`);
 }
 
 async function runRule(
   bim: BimContext,
-  viewerPort: number,
+  viewer: ViewerTarget,
   rule: AnalyzeRule,
 ): Promise<MatchResult> {
   // Get all entities of the specified type
@@ -234,7 +252,7 @@ async function runRule(
   // entirely in that case, silently leaving whatever was on screen before
   // instead of reflecting the zero-match result.
   if (rule.isolate) {
-    await sendViewerCommand(viewerPort, {
+    await sendViewerCommand(viewer, {
       action: 'isolateEntities',
       ids: matchedIds,
     });
@@ -263,7 +281,7 @@ async function runRule(
     for (const [bucket, ids] of buckets) {
       const t = (bucket + 0.5) / BUCKET_COUNT;
       const color = interpolateColor(t, palette);
-      await sendViewerCommand(viewerPort, {
+      await sendViewerCommand(viewer, {
         action: 'colorizeEntities',
         ids,
         color,
@@ -271,7 +289,7 @@ async function runRule(
     }
   } else if (matchedIds.length > 0) {
     const color = resolveColor(rule.color);
-    await sendViewerCommand(viewerPort, {
+    await sendViewerCommand(viewer, {
       action: 'colorizeEntities',
       ids: matchedIds,
       color,
@@ -279,7 +297,7 @@ async function runRule(
   }
 
   if (rule.flyto && matchedIds.length > 0) {
-    await sendViewerCommand(viewerPort, {
+    await sendViewerCommand(viewer, {
       action: 'flyto',
       ids: matchedIds,
     });
@@ -351,9 +369,10 @@ export async function analyzeCommand(args: string[]): Promise<void> {
     }];
   }
 
+  const viewer: ViewerTarget = { port: viewerPort, failed: false };
   const results: MatchResult[] = [];
   for (const rule of rules) {
-    const result = await runRule(bim, viewerPort, rule);
+    const result = await runRule(bim, viewer, rule);
     results.push(result);
 
     if (!jsonOutput) {

@@ -297,7 +297,7 @@ export async function executeDrawingCutAndOverlays(params: {
   const { min, max } = geometryResult.coordinateInfo.shiftedBounds;
   completedDrawing = drawingWithGrid(completedDrawing, symbolicLines, {
     axis, position, flipped: sectionPlane.flipped, custom: !!sectionPlane.custom,
-    elevation: { min: min.y, max: max.y }, hiddenIds: combinedHiddenIds, store: symbolicStore,
+    elevation: { min: min.y, max: max.y }, hiddenIds: combinedHiddenIds, store: symbolicStore as IfcDataStore | null,
   });
   if (ifcDataStore && completedDrawing.config.plane.axis !== 'y') {
     const { drawingWithLevelMarkers } = await import('./drawingLevelMarkers.js');

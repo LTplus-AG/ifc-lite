@@ -526,3 +526,48 @@ fn the_prepass_counts_its_candidates_refusals_and_merges() {
     let w = crate::opening_perf_trace::take();
     assert_eq!((w.abutting_no_facing_pair, w.abutting_groups), (0, 0));
 }
+
+/// A box whose `x = 0` corners carry the snap's two spellings of zero: `-0.0`
+/// where `y == 0` (a coordinate that rounded up to zero from below) and `+0.0`
+/// elsewhere, consistently per position as `mesh_to_tris` emits them.
+fn box_with_signed_zero_x0(hi: [f64; 3]) -> Vec<Tri> {
+    let mut tris = lattice_box([0.0; 3], hi);
+    for t in &mut tris {
+        for v in t.iter_mut() {
+            if v[0] == 0.0 && v[1] == 0.0 {
+                v[0] = -0.0;
+            }
+        }
+    }
+    tris
+}
+
+#[test]
+fn a_plane_carrying_both_signed_zeros_is_one_plane_14048() {
+    // #14048: the census keyed planes on raw bits, so the right box's `x = 0`
+    // face, half `-0.0` and half `+0.0`, was not an axis plane at all and the
+    // pair one cell apart never grouped. Folding the zero, it groups, and the
+    // weld moves BOTH spellings: leaving the `-0.0` corners behind would tear
+    // the welded face off its side walls and fail the union's closure gate.
+    let right = box_with_signed_zero_x0([1.0, 0.3, 1.2]);
+    let x0_faces = right
+        .iter()
+        .filter(|t| t.iter().all(|v| v[0] == 0.0))
+        .filter(|t| {
+            let signs: Vec<bool> = t.iter().map(|v| v[0].is_sign_negative()).collect();
+            signs.contains(&true) && signs.contains(&false)
+        })
+        .count();
+    assert!(x0_faces > 0, "the fixture mixes both zeros on one face");
+    let comps = vec![lattice_box([-1.0, 0.0, 0.0], [-SNAP_GRID, 0.3, 1.2]), right];
+    let merged = merge_abutting_components(comps);
+    assert_eq!(merged.len(), 1, "the pair one cell apart across x = 0 merges");
+    assert!(closed(&merged[0]), "both zero spellings moved with the weld");
+    assert_eq!(
+        faces_at_x(&merged[0], 0.0, 2.0 * SNAP_GRID),
+        0,
+        "no face left on the seam"
+    );
+    let v = signed_volume_of(&merged[0]);
+    assert!(near(v, 2.0 * 0.3 * 1.2), "volume {v}: the gap is absorbed");
+}

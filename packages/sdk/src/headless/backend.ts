@@ -35,9 +35,8 @@ import { createHeadlessStoreAdapter } from './headless-backend-store.js';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { configureSourceMutationView } from './mutation-base.js';
 import { MutablePropertyView, StoreEditor, storeHasSourceEntity } from '@ifc-lite/mutations';
-import {
-  extractScheduleOnDemand,
-} from '@ifc-lite/parser';
+import { validateStepTargetSchema } from '@ifc-lite/data';
+import { extractScheduleOnDemand } from '@ifc-lite/parser';
 import { escapeCsvCell, exportToStep, StepExporter, type StepExportOptions } from '@ifc-lite/export';
 import { findPropertyInSets, findQuantityInSets } from '@ifc-lite/query';
 import { createStructuralAdapter } from './headless-backend-structural.js';
@@ -352,7 +351,9 @@ export class HeadlessBackend implements BimBackend {
       },
       ifc: (refs, options): string => {
         const opts = (options ?? {}) as Record<string, unknown>;
-        const schema = (opts.schema as 'IFC2X3' | 'IFC4' | 'IFC4X3') ?? store.schemaVersion ?? 'IFC4';
+        const target = validateStepTargetSchema(opts.schema);
+        const schema = target?.normalized ?? store.schemaVersion ?? 'IFC4';
+        const includeMutations = opts.includeMutations !== false;
         const exportOpts: Partial<StepExportOptions> = { schema, ...(this.options.guidRandom ? { guidRandom: this.options.guidRandom } : {}) };
         // `undefined` is the only "no isolation filter": an empty list is a filter
         // that matched nothing, refused in `ExportNamespace.ifc` (#4738).
@@ -362,11 +363,12 @@ export class HeadlessBackend implements BimBackend {
           exportOpts.isolatedEntityIds = isolatedIds;
           exportOpts.hiddenEntityIds = new Set<number>();
         }
+        if (!includeMutations) return exportToStep(store, { ...exportOpts, applyMutations: false });
         const georefMutations = this.georefSession.exportMutations();
         if (this.mutationView || georefMutations) {
           const exporter = new StepExporter(store, this.mutationView ?? undefined);
           const result = exporter.export({ schema, ...exportOpts, ...(georefMutations ? { georefMutations } : {}) });
-          assertGeorefWritten(result.stats.georeferencingWarnings, schema);
+          assertGeorefWritten(result.stats.georeferencingWarnings, target?.family ?? store.schemaVersion ?? 'IFC4');
           return new TextDecoder().decode(result.content);
         }
         return exportToStep(store, exportOpts);

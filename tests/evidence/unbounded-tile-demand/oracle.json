@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Persisting a sparse tile with missing dependencies silently replaces a full retry with incomplete geometry on warm reopen (#13165).",
-  "key": "apps/viewer/src/lib/unbounded/unbounded-tile-demand.ts",
-  "mutation": "tests/evidence/unbounded-tile-demand/behaviour.oracle.patch",
-  "test": "apps/viewer/src/lib/unbounded/unbounded-tile-demand.test.ts"
-}

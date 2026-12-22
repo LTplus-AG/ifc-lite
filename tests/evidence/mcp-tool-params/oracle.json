@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Skipping PARAM_FALLBACKS lookup in paramsFor drops fallback descriptions and fallback-only parameter rows, failing data.test.ts.",
-  "key": "apps/viewer/src/components/mcp/tool-params.ts",
-  "mutation": "tests/evidence/mcp-tool-params/skip-param-fallback.oracle.patch",
-  "test": "apps/viewer/src/components/mcp/data.test.ts"
-}

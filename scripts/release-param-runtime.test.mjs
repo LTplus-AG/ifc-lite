@@ -14,8 +14,9 @@ import { release, route, validatePlan } from './release-param-runtime.mjs';
 
 const row = (pkg, version) => ({ kind: 'publish', name: '@ifc-lite/' + pkg, version, tag: 'latest', access: 'public' });
 const first = [
-  [row('data', '7.3.0'), row('wasm', '17.1.0'), row('wasm-lifecycle', '0.3.1')],
-  [row('mutations', '5.1.0'), row('pointcloud', '0.16.1')],
+  [row('data', '7.3.1'), row('wasm', '17.1.0'), row('wasm-lifecycle', '0.3.1')],
+  [row('geo', '0.2.2'), row('mutations', '5.1.0')],
+  [row('pointcloud', '0.16.1')],
   [row('ifcx', '5.0.0')],
 ];
 const manual = row('param-runtime', '0.2.0');
@@ -124,10 +125,10 @@ function fixture(t) {
 
 // Exercise the real release-all entry point, including its spawned arguments.
 // The isolated PATH supplies only local command doubles and system tar.
-function writer(s, registryPlan, rejection) {
+function writer(s, registryPlan, rejection, args = []) {
   const { root, dir } = s;
   mkdirSync(join(root, 'scripts/lib'), { recursive: true });
-  for (const file of ['release-all', 'release-param-runtime', 'lib/is-main-entry', 'lib/npm-publish-result']) {
+  for (const file of ['release-all', 'release-param-runtime', 'lib/is-main-entry', 'lib/npm-publish-result', 'lib/release-recovery-fence']) {
     copyFileSync('scripts/' + file + '.mjs', join(root, 'scripts', file + '.mjs'));
   }
   write(join(root, 'registry.json'), registryPlan);
@@ -147,7 +148,7 @@ if [ "$3" = publish ]; then
 fi
 `, { mode: 0o755 });
   write(join(root, 'withdrawn.json'), { version: 1, plan: [others, [manual]] });
-  const invoke = () => execFileSync(process.execPath, ['scripts/release-all.mjs'], {
+  const invoke = () => execFileSync(process.execPath, ['scripts/release-all.mjs', ...args], {
     cwd: root, stdio: 'pipe', env: { ...s.env, PARAM_RUNTIME_DIR: dir, PATH: root + ':/usr/bin:/bin' },
   });
   if (rejection) assert.throws(invoke, rejection);
@@ -194,7 +195,7 @@ for (const [key, value, reason] of [
   });
 }
 
-test('the continuation needs all seven resolved, a clean install and separate fresh approval', t => {
+test('the continuation needs all eight resolved, a clean install and separate fresh approval', t => {
   const s = fixture(t);
   s.plan = { version: 1, plan: [others, [manual]] };
   assert.throws(s.execute, /wrong prerequisite/);
@@ -269,6 +270,15 @@ test('#13830 an unchanged push on the guarded train skips publication, stale app
   assert.deepEqual(s.writes, []);
 });
 
+test('#13830 neither stable writer can bypass the recovery fence', t => {
+  const s = fixture(t);
+  mkdirSync(join(s.root, 'scripts/lib'), { recursive: true });
+  write(join(s.root, 'scripts/lib/param-recovery-train.json'), { root: '17.1.0' });
+  for (const flag of ['--stable-npm', '--stable-crates']) {
+    assert.deepEqual(writer(s, full, /recovery fence holds main/, [flag]), []);
+  }
+});
+
 test('#13830 ordinary releases still run the standard npm and crates steps', t => {
   const s = fixture(t);
   write(join(s.root, 'package.json'), { version: '17.2.0' });
@@ -276,47 +286,18 @@ test('#13830 ordinary releases still run the standard npm and crates steps', t =
   assert.deepEqual(writer(s, full), ['release:npm', 'check:rust-semver', 'release:crates']);
 });
 
-test('ordinary releases and PR refreshes keep their routes, the split release cannot fall through', () => {
+test('the stable workflow consumes a read-only candidate and keeps the recovery writers separate', () => {
   assert.equal(route('17.0.0', ''), 'ordinary');
   assert.equal(route('17.1.0', ''), 'guarded');
   assert.equal(route('17.2.0', 'stale'), 'guarded');
   const workflow = parse(readFileSync('.github/workflows/release.yml', 'utf8'));
   const job = workflow.jobs.release;
+  const candidate = workflow.jobs['stable-candidate'];
+  const recovery = workflow.jobs['recovery-execute'];
+  assert.deepEqual(candidate.permissions, { contents: 'read' });
+  assert.equal(candidate.environment, undefined);
+  assert.deepEqual(job.needs, ['route', 'stable-candidate']);
   assert.equal(job.environment, 'release-publish');
   assert.equal(job.permissions['id-token'], 'write');
-  const step = id => job.steps.find(s => s.id === id);
-  assert.equal(step('bootstrap').env.NPM_CONFIG_PROVENANCE, 'true');
-  const expression = value => '$' + '{{ ' + value + ' }}';
-  assert.equal(step('changesets').env.PARAM_RUNTIME_DIR, expression('steps.bootstrap.outputs.dir'));
-  assert.equal(step('changesets').env.PARAM_RUNTIME_APPROVAL, expression('vars.PARAM_RUNTIME_APPROVAL'));
-  assert.equal(step('changesets').with['publish-script'],
-    expression("needs.route.outputs.mode == 'refresh' && 'node scripts/release-recovery.mjs deny' || steps.bootstrap.outputs.mode == 'continue' && 'node scripts/release-all.mjs' || 'pnpm run release'"));
-  const gates = new Set(['bootstrap', 'crates-auth', 'changesets', 'release-gate']);
-  assert.deepEqual(job.steps.map(s => s.id).filter(id => gates.has(id)), [...gates]);
-  for (const id of ['crates-auth', 'changesets', 'release-gate']) {
-    const enabled = (mode, publish) => {
-      const values = new Map([
-        ['steps.bootstrap.outputs.mode', mode],
-        ['steps.changesets-read.outputs.publish', publish],
-      ]);
-      let condition = step(id).if;
-      if (id === 'release-gate') {
-        const prefix = "needs.route.outputs.mode == 'ordinary' && (";
-        assert.equal(condition.slice(0, prefix.length), prefix);
-        assert.equal(condition.at(-1), ')');
-        condition = condition.slice(prefix.length, -1);
-      }
-      return condition.split(' || ').some(condition => {
-        const [variable, expected] = condition.split(' == ');
-        assert.ok(values.has(variable), 'unsupported condition ' + condition);
-        return "'" + values.get(variable) + "'" === expected;
-      });
-    };
-    assert.equal(enabled('bootstrap', 'true'), false);
-    assert.equal(enabled('noop', 'true'), false);
-    assert.equal(enabled('', 'true'), false);
-    assert.equal(enabled('ordinary', 'true'), true);
-    assert.equal(enabled('continue', 'true'), true);
-    assert.equal(enabled('', 'false'), id !== 'crates-auth');
-  }
+  assert.equal(recovery.if, "needs.route.outputs.mode == 'execute'");
 });

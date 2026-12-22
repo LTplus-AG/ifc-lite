@@ -2,9 +2,10 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { crc32 } from 'node:zlib';
 import { describe, expect, test, vi } from 'vitest';
 import { readRhino3dm, RhinoReadError, writeRhino3dm, type RhinoImportVisibility } from '../index.js';
-import { loadRhino } from '../runtime.js';
+import { loadRhino, point } from '../runtime.js';
 import { craft, entityBounds, hollowArchive } from '../../test-support/craft.js';
 import { MAX_3DM_BYTES, tooLarge3dmMessage } from './size.js';
 
@@ -41,7 +42,19 @@ describe('geometry', () => {
   });
 
   test.each(['None', 'CustomUnits', 'Unset'] as const)('unit system %s reads as metres with a warning', async unit => {
-    const result = await readRhino3dm(await craft(c => { c.units(unit); c.addMesh(c.box([0, 0, 0], [2, 2, 2])); }));
+    const bytes = await craft(c => { c.units(unit === 'Unset' ? 'Meters' : unit); c.addMesh(c.box([0, 0, 0], [2, 2, 2])); });
+    if (unit === 'Unset') {
+      // Rhino 9 rejects Unset on assignment. Patch the archive's units/tolerances
+      // chunk (version followed by the unit enum) to exercise older files.
+      const data = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.length);
+      const header = data.indexOf(Buffer.from([0x31, 0x80, 0, 0x20]));
+      expect(header).toBeGreaterThan(0);
+      const start = header + 12, end = start + Number(data.readBigUInt64LE(header + 4)) - 4;
+      expect(data.readUInt32LE(start + 4)).toBe(4); // Meters
+      data.writeUInt32LE(255, start + 4);
+      data.writeUInt32LE(crc32(data.subarray(start, end)), end);
+    }
+    const result = await readRhino3dm(bytes);
     expect(result.document).toMatchObject({ unitSystem: unit, metersPerUnit: 1 });
     expect(entityBounds(result, 0).max).toEqual([2, 2, 2]);
     expect(result.warnings).toEqual([expect.stringContaining(`unit system is ${unit}`)]);
@@ -80,7 +93,7 @@ describe('geometry', () => {
     const result = await readRhino3dm(await craft(c => {
       c.units('Centimeters');
       c.addPolyline([[far, 0, 0], [far + 100, 0, 0], [far + 100, 200, 0]], { name: 'line' });
-      c.addCurve(c.rhino.NurbsCurve.create(false, 3, [[0, 0, 0], [100, 200, 0], [200, 0, 0], [300, 200, 0]]), { name: 'nurbs' });
+      c.addCurve(c.rhino.NurbsCurve.create(false, 3, [[0, 0, 0], [100, 200, 0], [200, 0, 0], [300, 200, 0]].map(point)), { name: 'nurbs' });
       c.addPointCloud([[far, 100, 200], [far + 150, 100, 200]], [[255, 0, 0, 255], [0, 128, 0, 64]], { name: 'cloud' });
       c.addPointCloud([[0, 0, 0], [100, 0, 0]], undefined, { name: 'plain cloud' });
       c.addTextDot('Hello', [400, 500, 600], { name: 'dot', color: [10, 20, 30, 255] });

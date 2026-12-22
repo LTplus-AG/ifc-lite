@@ -105,6 +105,16 @@ describe('IFC4 -> IFCX -> IFC4 lossless round-trip', () => {
     await expect(validateStepInput(stepResult.content, 'roundtrip.ifc')).resolves.toBeInstanceOf(Uint8Array);
   });
 
+  // #12989. The bridge and sectioned-solid corpus files use intermediate IFC4 releases.
+  it.each(['IFC4X1', 'IFC4X2'])('preserves the exact %s header through IFCX', async (identifier) => {
+    const source = SAMPLE_IFC4.replace("'IFC4'", `'${identifier}'`);
+    const store = await parseStepText(source);
+    const { content } = new Ifc5Exporter(store).export({ preserveStep: true, includeGeometry: false });
+    const result = exportApi.exportIfcxToStep(content);
+    expect(result.targetSchema).toBe('IFC4');
+    expect(new TextDecoder().decode(result.content)).toBe(source);
+  });
+
   it('reconciles IFCX Name/Description edits, null removals, and tombstones without dangling STEP references', async () => {
     expect(typeof exportApi.exportIfcxToStep).toBe('function');
     const store = await parseStepText(SAMPLE_IFC4.replace('(#15,#25));', '(#15,#25) /* storeys */);'));
@@ -266,6 +276,9 @@ describe('IFC4 -> IFCX -> IFC4 lossless round-trip', () => {
     expect(() => new Ifc5Exporter(withExtraSec).export({ preserveStep: true })).toThrow(/Unsupported STEP section/);
 
     const preserved = new Ifc5Exporter(store).export({ preserveStep: true, includeGeometry: false });
+    expect(() => exportApi.exportIfcxToStep(preserved.content, { nativeSchema: 'IFC5' as never })).toThrow(/unsupported target schema/);
+    const restored = exportApi.exportIfcxToStep(preserved.content, { nativeSchema: 'IFC4_ADD2_TC1' });
+    expect(new TextDecoder().decode(restored.content)).toContain("FILE_SCHEMA(('IFC4'));");
     expect(() => exportApi.exportIfcxToStep(preserved.content, { schema: 'IFC2X3' })).toThrow(/IFC4 STEP provenance/);
 
     // Statement injection in chunk, header, and instance

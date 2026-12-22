@@ -9,33 +9,30 @@ import { readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { pendingChangesets } from './pending-changesets.mjs';
 import { CRATES, readWorkspaceVersion } from './crates-io.mjs';
-import { readTarget } from '../release-nightly.mjs';
+import { CI_GATE, CI_WORKFLOW, mainGateVerdict } from '../release-nightly.mjs';
 
 export const repo = 'LTplus-AG/ifc-lite';
 export const workflow = '.github/workflows/release.yml';
 export const digest = bytes => createHash('sha256').update(bytes).digest('hex');
-export const trainHash = '201eea44c6902ccd1685653de66aad3f3609b9ba082a644f3d68c4e8e839beab';
+export const trainHash = 'd4e754f5ca3d4c440c2f0c38965dd761a5fc23d96324d686f2a5209cf8dd0f8a';
 const bytes = readFileSync(new URL('./param-recovery-train.json', import.meta.url));
 assert.equal(digest(bytes), trainHash);
 export const train = JSON.parse(bytes);
 const main = 'refs/heads/main';
-// Pin the original inert landing (#13843) and both intervening viewer changes
-// (#13861, #13885) by commit and tree. A subsequent main advance needs a fresh review.
-const guardHead = '3a7580c576cbfc295da415cfb8db8ed77f463e53';
-const guardTree = '8dacaa17ed16237d87bbc27b7365eed25b950f96';
-const viewerHead = '7c8591a893a4b9b1893153e5b13ffa5a2187f7df';
-const viewerTree = '722b57e98c2caa5e5cc44abb173b6d152a577d6e';
-const recoveryBase = '4d044030d06e8472dca5bcd8e6fafba1c5c03d6a';
-const recoveryBaseTree = 'ef70a579f01d85bcf74757e63b18f5d4208880ab';
-const correctionHead = '3f15cbca0d0706ce0a55f2de73ad7decb65355a0';
-const correctionTree = '4a0c152df47dc8f5ad3b6747a6e03aa928b0466a';
-const pdfHead = '3ec6c2b45ab3625979159b44aa7d230648eed399';
-const pdfTree = 'e872c1742452ef8175aa0d1a284feee5a6fbbf78';
-const streamingHead = 'd9b6e57f2dc76976176c32deeed49352a4009176';
-const streamingTree = 'bfd05b7bd7bc170dca7137c1f55f8d7f8768aca2';
 const maintainer = { login: 'louistrue', id: 78563314 };
-const updates = ['.github/workflows/release.yml', 'RELEASE.md', 'scripts/lib/recovery-authority.mjs',
-  'scripts/release-nightly.test.mjs', 'scripts/release-recovery.test.mjs'];
+// #14045 owns the version and server tag. #14145 owns the package bytes.
+export const packageHead = 'ddb1da6e8c6af63c79574c299dddcd3d74940921';
+export const packageTree = '20f0e2f2485e2ac461904f32669afb3047b4451c';
+const bootstrap = 'c8f04a7af5518dca2251067e6fb6c68187264649';
+const landingBase = 'fd810a175e4b40f3c9e766cdc54f45433bd8bf39';
+const landingTree = '85a44da1ab345db25b860a098bed59f7e07312c2';
+const updates = [
+  workflow,
+  'RELEASE.md',
+  'scripts/lib/recovery-artifacts.mjs',
+  'scripts/lib/recovery-authority.mjs',
+  'scripts/release-recovery.test.mjs',
+];
 export const command = (tool, args, cwd = process.cwd()) => execFileSync(tool, args, {
   cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'], maxBuffer: 16 * 1024 * 1024,
 }).trim();
@@ -62,11 +59,11 @@ export function dispatch(env, inputs) {
   assert.ok(dry_run === 'false' || dry_run === false);
   assert.ok(['bootstrap', 'continue'].includes(phase));
   assert.match(target, shaPattern);
-  assert.equal(target, env.GITHUB_SHA);
+  assert.match(env.GITHUB_SHA, shaPattern);
   assert.equal(env.GITHUB_RUN_ATTEMPT, '1');
   assert.match(env.GITHUB_RUN_ID, id);
   assert.equal(env.GITHUB_WORKFLOW_REF, repo + '/' + workflow + '@' + main);
-  assert.equal(env.GITHUB_WORKFLOW_SHA, target);
+  assert.equal(env.GITHUB_WORKFLOW_SHA, env.GITHUB_SHA);
   assert.equal(env.GITHUB_REF_PROTECTED, 'true');
   if (operation === 'review') assert.ok(!review_run && !artifact_id && !receipt);
   else {
@@ -80,9 +77,8 @@ export function dispatch(env, inputs) {
 
 // Fail closed on an unknown checkout, including on pushes after a version edits
 // its way out of the guard. Retirement requires a reviewed workflow change.
-export function pushRoute(version, pending, containsTrain) {
+export function pushRoute(version, pending) {
   assert.match(version, /^\d+\.\d+\.\d+$/);
-  if (!containsTrain && version !== train.root) return 'ordinary';
   assert.equal(version, train.root, 'retire the recovery fence before another version');
   return pending.length ? 'refresh' : 'inert';
 }
@@ -94,72 +90,108 @@ export function classify(env, inputs) {
   const version = JSON.parse(readFileSync('package.json', 'utf8')).version;
   const before = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, 'utf8')).before;
   assert.match(before, shaPattern);
-  if (before === train.versionCommit || before === streamingHead) projection(env.GITHUB_SHA);
+  if (before === landingBase) {
+    projection(env.GITHUB_SHA, true);
+    assert.equal(version, train.root);
+    return 'inert';
+  }
   assert.equal(git('merge-base', train.versionCommit, 'HEAD'), train.versionCommit);
-  return pushRoute(version, pendingChangesets(process.cwd()), true);
+  return pushRoute(version, pendingChangesets(process.cwd()));
 }
 
-export function checkProjection({ parents, baseTree, guard, viewer, prior, correction, pdf, streaming, changes, summary, pending, dirty, root, cargo, crates }) {
-  assert.equal(baseTree, train.versionTree);
-  assert.deepEqual(guard, [guardHead, guardTree, train.versionCommit], 'unexpected original recovery landing');
-  assert.deepEqual(viewer, [viewerHead, viewerTree, guardHead], 'unexpected #13861 ancestry or tree');
-  assert.deepEqual(prior, [recoveryBase, recoveryBaseTree, viewerHead], 'unexpected #13885 ancestry or tree');
-  assert.deepEqual(correction, [correctionHead, correctionTree, recoveryBase], 'unexpected #13917 landing');
-  assert.deepEqual(pdf, [pdfHead, pdfTree, correctionHead], 'unexpected #13963 fix landing');
-  assert.deepEqual(streaming, [streamingHead, streamingTree, pdfHead], 'unexpected #13884 landing');
-  assert.deepEqual(parents, [streamingHead], 'unexpected landing parent');
+export function checkProjection({ parents, baseTree, versionTree, versionParents, ancestor,
+  changes, summary, frozenAncestor, dirty, root, cargo, crates, landingPush = false }) {
+  assert.equal(baseTree, landingTree);
+  assert.equal(ancestor, train.versionCommit, 'version commit missing from landing base');
+  assert.equal(versionTree, train.versionTree);
+  assert.deepEqual(versionParents, [train.versionParent], 'unexpected #14045 ancestry');
+  assert.deepEqual(parents, [landingBase], 'unexpected landing parent');
   assert.deepEqual(changes, updates.map(path => 'M\t' + path), 'unexpected recovery delta');
   assert.equal(summary, '', 'recovery files must retain their modes');
-  assert.deepEqual(pending, []);
+  assert.equal(frozenAncestor, packageHead);
   assert.equal(dirty, '');
   assert.equal(root, train.root);
   assert.equal(cargo, train.cargo);
-  assert.deepEqual(crates, train.cratesInOrder);
+  // Only the inert push runs from modern main. Recovery must use the frozen ten.
+  const expected = [...train.cratesInOrder];
+  if (landingPush) expected.splice(expected.indexOf('ifc-lite-wasm'), 0, 'ifc-lite-city-model');
+  assert.deepEqual(crates, expected);
 }
 
-function projection(head) {
+function projection(head, landingPush = false) {
   const history = ref => git('show', '-s', '--format=%H %T %P', ref).split(' ');
-  const delta = flag => git('diff', '--no-renames', flag, streamingHead, head, '--');
+  const delta = flag => git('diff', '--no-renames', flag, landingBase, head, '--');
   checkProjection({
     parents: history(head).slice(2),
-    baseTree: git('rev-parse', train.versionCommit + '^{tree}'),
-    guard: history(head + '~6'),
-    viewer: history(head + '~5'),
-    prior: history(head + '~4'),
-    correction: history(head + '~3'),
-    pdf: history(head + '~2'),
-    streaming: history(head + '^'),
+    baseTree: git('rev-parse', landingBase + '^{tree}'),
+    ancestor: git('merge-base', train.versionCommit, landingBase),
+    versionTree: git('rev-parse', train.versionCommit + '^{tree}'),
+    versionParents: history(train.versionCommit).slice(2),
     changes: delta('--name-status').split('\n'),
     summary: delta('--summary'),
-    pending: pendingChangesets(process.cwd()),
+    frozenAncestor: git('merge-base', packageHead, landingBase),
     dirty: git('status', '--porcelain', '--untracked-files=normal'),
     root: JSON.parse(readFileSync('package.json', 'utf8')).version,
-    cargo: readWorkspaceVersion(process.cwd()), crates: CRATES,
+    cargo: readWorkspaceVersion(process.cwd()), crates: CRATES, landingPush,
   });
 }
 
-export function source(env, inputs, checkout = git, inspect = projection, target = readTarget) {
-  const operation = dispatch(env, inputs);
-  assert.ok(operation === 'review' || operation === 'execute');
-  const head = checkout('rev-parse', 'HEAD');
-  const tree = checkout('rev-parse', 'HEAD^{tree}');
-  assert.equal(head, inputs.target);
-  assert.equal(env.RECOVERY_TARGET, [head, tree, trainHash].join(':'), 'unreviewed source');
-  inspect(head);
-  const green = target({ ...env, REPO: repo });
-  assert.equal(green.tip.sha, head, 'main moved from the reviewed head');
-  assert.equal(green.sha, head, 'main gate is not green on this exact head');
-  return { head, tree, train: trainHash, versionCommit: train.versionCommit, phase: inputs.phase };
+function verifyPackageSource(checkout) {
+  assert.equal(checkout('rev-parse', 'HEAD'), packageHead, 'wrong package source');
+  assert.equal(checkout('rev-parse', 'HEAD^{tree}'), packageTree, 'wrong package tree');
 }
 
-export function checkArtifact(binding, inputs, run, artifact) {
+// Review and approval may straddle ordinary merges. The only mutable inputs
+// overlaid on the frozen checkout are these controller files and workflow YAML.
+export function verifyController(head, execution, read = git) {
+  assert.match(head, shaPattern);
+  assert.match(execution, shaPattern);
+  assert.equal(read('merge-base', head, execution), head, 'execution is not a descendant');
+  assert.equal(read('diff', '--no-ext-diff', '--no-renames', '--name-only', head, execution, '--',
+    workflow, '.github/workflows/test-templates.yml', 'scripts/lib/recovery-artifacts.mjs',
+    'scripts/lib/recovery-authority.mjs', 'scripts/release-recovery.mjs',
+    'scripts/lib/param-recovery-train.json'), '', 'release controller changed since review');
+}
+
+function inspectCandidate(head, execution) {
+  // Preserve the reviewed bootstrap delta and frozen ancestry independently
+  // of later merges. RECOVERY_TARGET binds the full new reviewed tree.
+  projection(bootstrap);
+  assert.equal(git('merge-base', bootstrap, head), bootstrap);
+  verifyController(head, execution);
+}
+
+export function candidateGate(head, api = github) {
+  const page = api('actions/workflows/' + CI_WORKFLOW + '/runs?head_sha=' + head + '&event=push&branch=main&per_page=100');
+  assert.equal(page.total_count, page.workflow_runs.length, 'incomplete CI history');
+  return mainGateVerdict(page.workflow_runs, run => {
+    const checks = api('check-suites/' + run.check_suite_id + '/check-runs?filter=latest&check_name=' + encodeURIComponent(CI_GATE));
+    assert.equal(checks.total_count, 1, 'missing or ambiguous CI gate');
+    return checks.check_runs[0];
+  }, run => api('actions/runs/' + run.id));
+}
+
+export function source(env, inputs, checkout = git, inspect = inspectCandidate, target = candidateGate, pending = pendingChangesets) {
+  const operation = dispatch(env, inputs);
+  assert.ok(operation === 'review' || operation === 'execute');
+  verifyPackageSource(checkout);
+  assert.deepEqual(pending(process.cwd()), [], 'changesets in frozen source');
+  const head = inputs.target;
+  const tree = checkout('rev-parse', head + '^{tree}');
+  assert.equal(env.RECOVERY_TARGET, [head, tree, trainHash].join(':'), 'unreviewed source');
+  inspect(head, env.GITHUB_SHA);
+  assert.equal(target(head), 'success', 'reviewed commit is not green');
+  return { head, tree, packageHead, packageTree, train: trainHash, versionCommit: train.versionCommit, phase: inputs.phase };
+}
+
+export function checkArtifact(binding, inputs, run, artifact, compare = verifyController) {
   assert.equal(String(run.id), inputs.review_run);
   assert.equal(run.path, workflow);
   assert.equal(run.repository.full_name, repo);
   assert.equal(run.head_repository.full_name, repo);
   assert.equal(run.head_branch, 'main');
   assert.equal(run.event, 'workflow_dispatch');
-  assert.equal(run.head_sha, binding.head);
+  if (run.head_sha !== binding.head) compare(binding.head, run.head_sha);
   assert.equal(run.run_attempt, 1);
   assert.equal(run.status, 'completed');
   assert.equal(run.conclusion, 'success');
@@ -167,7 +199,7 @@ export function checkArtifact(binding, inputs, run, artifact) {
   assert.equal(artifact.expired, false);
   assert.equal(artifact.name, 'review-' + inputs.review_run + '-' + binding.phase);
   assert.equal(artifact.workflow_run.id, run.id);
-  assert.equal(artifact.workflow_run.head_sha, binding.head);
+  assert.equal(artifact.workflow_run.head_sha, run.head_sha);
 }
 
 export function checkProtection(environment, policies, approvals) {
@@ -200,27 +232,12 @@ function checkMaintainer(user) {
   assert.equal(user.login, maintainer.login);
 }
 
-export function verifyWindow(binding, inputs, run, approval, hold, queue, tip, now) {
-  const unit = { ...binding, run, review: inputs.review_run, artifact: inputs.artifact_id, receipt: inputs.receipt };
-  const scope = binding.phase === 'bootstrap' ? 'six-only' : 'remaining-npm+crates+tags+releases';
+export function verifyWindow(binding, inputs, run, executionHead, approval, now) {
+  assert.match(executionHead, shaPattern);
+  const unit = { ...binding, run, executionHead, review: inputs.review_run, artifact: inputs.artifact_id, receipt: inputs.receipt };
+  const scope = binding.phase === 'bootstrap' ? 'four-only' : 'final-three-crates+tags+releases';
   assert.deepEqual(approval, { ...unit, scope, expires: approval.expires }, 'execution not approved');
-  assert.deepEqual(hold, { ...unit, mainHeld: true, since: hold.since, expires: hold.expires }, 'Central hold mismatch');
-  for (const expires of [approval.expires, hold.expires]) {
-    assert.ok(Number.isSafeInteger(expires) && expires > now, 'expired execution window');
-  }
-  assert.equal(queue.repo, repo);
-  assert.equal(queue.configured, true);
-  assert.equal(queue.baseSha, binding.head);
-  assert.equal(queue.lastTick?.ok, true);
-  assert.ok(now >= queue.lastTick.at && now - queue.lastTick.at < 120000, 'stale queue observation');
-  assert.equal(queue.pause?.safety, null, 'safety pause or unknown state');
-  const manual = queue.pause.manual;
-  assert.equal(manual?.kind, 'manual');
-  assert.equal(manual.source, 'command');
-  assert.ok(Number.isSafeInteger(hold.since) && hold.since > 0 && hold.since <= queue.lastTick.at);
-  assert.equal(manual.since, hold.since, 'Central hold changed');
-  assert.deepEqual(queue.batches, [], 'in-flight or landing batch');
-  assert.equal(tip, binding.head, 'main moved');
+  assert.ok(Number.isSafeInteger(approval.expires) && approval.expires > now, 'expired execution window');
 }
 
 // A breach latches this process closed. The workflow also rejects all reruns.
@@ -240,13 +257,10 @@ export function authorize(env, inputs, binding) {
   checkProtection(github(environment), github(environment + '/deployment-branch-policies'),
     github('actions/runs/' + env.GITHUB_RUN_ID + '/approvals'));
   const approval = JSON.parse(env.RECOVERY_APPROVAL);
-  const hold = JSON.parse(env.RECOVERY_HOLD);
   const guard = windowGuard(() => {
-    const snapshot = JSON.parse(command('curl', ['--fail', '--silent', '--show-error', '--max-time', '15',
-      '-H', 'Cache-Control: no-cache', 'https://queue-bot-prod.louis-6c5.workers.dev/status?format=json']));
-    const tip = github('git/ref/heads/main').object.sha;
-    console.log('Main observation', tip, 'queue tick', snapshot.lastTick?.at);
-    verifyWindow(binding, inputs, env.GITHUB_RUN_ID, approval, hold, snapshot, tip, Date.now());
+    verifyPackageSource(git);
+    assert.equal(git('status', '--porcelain'), '', 'dirty package source');
+    verifyWindow(binding, inputs, env.GITHUB_RUN_ID, env.GITHUB_SHA, approval, Date.now());
   });
   guard();
   return guard;

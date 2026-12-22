@@ -10,8 +10,8 @@
  * snapshot.
  */
 
-import type { IfcxFile, IfcxNode } from '@ifc-lite/ifcx';
-import { IFCLITE_ATTR } from '@ifc-lite/ifcx';
+import type { IfcxFile, IfcxNode, ParamDiagnostic } from '@ifc-lite/ifcx';
+import { IFCLITE_ATTR, storedBakeDiagnostics } from '@ifc-lite/ifcx';
 import * as Y from 'yjs';
 import {
   createEntity,
@@ -39,6 +39,7 @@ import { inflateStructuredAttributes } from './structured-attrs.js';
 import type { ModelSlotRef } from '../doc/model-slot.js';
 import { clearOverlayTombstones, readOverlayTombstones, resurrectionBlocked, writeOverlayTombstone } from './overlay-tombstones.js';
 import { qualifyNode, writeIfcxFileMeta } from './slot-ifcx.js';
+import { snapshotToIfcx } from './to-ifcx.js';
 import { setClassifications, setMaterials, readIfcClass } from './overlay-entity-attrs.js';
 
 export interface SeedOptions {
@@ -250,6 +251,8 @@ function createNodeEntity(doc: Y.Doc, decoded: DecodedNode): void {
 /* ------------------------------------------------------------------ */
 
 export interface OverlayOptions {
+  /** Receives known bake mismatches in the composed document after applying the overlay. */
+  onParamDiagnostic?: (diagnostic: ParamDiagnostic) => void;
   /** Origin tag for the overlay transaction. Defaults to SEED_ORIGIN. */
   origin?: unknown;
 }
@@ -324,6 +327,9 @@ export function applyIfcxOverlay(
     }
   }, opts.origin ?? SEED_ORIGIN);
 
+  if (opts.onParamDiagnostic) {
+    for (const diagnostic of storedBakeDiagnostics([snapshotToIfcx(doc)])) opts.onParamDiagnostic(diagnostic);
+  }
   return file;
 }
 

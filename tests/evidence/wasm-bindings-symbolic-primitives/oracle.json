@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Swap center_x and center_y in SymbolicCircle::new inside symbolic_primitives.rs so symbolic_zero_copy.rs fails (#13382).",
-  "key": "rust/wasm-bindings/src/zero_copy/symbolic_primitives.rs",
-  "mutation": "tests/evidence/wasm-bindings-symbolic-primitives/swap-circle-center.oracle.patch",
-  "test": "rust/wasm-bindings/tests/symbolic_zero_copy.rs"
-}

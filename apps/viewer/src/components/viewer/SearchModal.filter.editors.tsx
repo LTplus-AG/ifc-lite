@@ -26,6 +26,7 @@ import {
   type StringOp,
 } from '@ifc-lite/rules';
 import { ComboInput } from '@/components/ui/combo-input';
+import { PlainButton } from '@/components/ui/plain-button';
 import { useTranslation } from '@/i18n';
 import type { FilterValueSchema } from '@/lib/search/filter-schema';
 import { RULE_KIND_LABEL } from './filter-rule-labels';
@@ -188,14 +189,13 @@ export function RuleRow({ rule, modelOptions, tagOptions, ifcTypeOptions, storey
         />
       )}
 
-      <button
-        type="button"
+      <PlainButton
         onClick={onRemove}
         aria-label={t('searchModal.filterEditors.removeRuleAriaLabel')}
         className="ml-auto rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
       >
         <Trash2 className="h-3 w-3" />
-      </button>
+      </PlainButton>
     </div>
   );
 }

@@ -3,12 +3,32 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 use super::{
-    diagnostic, equation_direction, evaluate_segment, station_mapping, validate_numeric_alignment,
+    diagnostic, equation_direction, evaluate_segment, inverse_endpoint_slack,
+    inverse_internal_station, station_mapping, station_tolerance, validate_numeric_alignment,
     validate_segment, LandXmlAlignment, LandXmlAlignmentProbe, LandXmlAlignmentSegment,
     LandXmlStationMapping, Result, EPSILON,
 };
 
 impl LandXmlAlignment {
+    /// Geometric primitive and station-equation boundaries in declared linear
+    /// units. Uses the canonical length validator and refuses discontinuities;
+    /// consumers must convert units before buffering or partitioning a route.
+    pub fn geometric_boundaries(&self) -> Result<Vec<f64>> {
+        validate_numeric_alignment(self)?;
+        let mut boundaries = vec![0.0];
+        let mut distance = 0.0;
+        for segment in &self.segments {
+            distance += super::geometry::segment_length(segment)?;
+            boundaries.push(distance.min(self.length));
+        }
+        // Subtracting a large station can round an end equation past either end.
+        boundaries.extend(self.station_equations.iter().map(|e| (e.sta_internal - self.sta_start).clamp(0.0, self.length)));
+        boundaries.push(self.length);
+        boundaries.sort_by(f64::total_cmp);
+        boundaries.dedup();
+        Ok(boundaries)
+    }
+
     /// Maps physical distance to displayed station without conflating the two.
     pub fn station_at_distance(&self, distance: f64) -> Result<LandXmlStationMapping> {
         validate_numeric_alignment(self)?;
@@ -45,43 +65,76 @@ impl LandXmlAlignment {
                 "station must be finite",
             ));
         }
-        let mut boundaries = vec![self.sta_start];
-        boundaries.extend(
-            self.station_equations
-                .iter()
-                .map(|equation| equation.sta_internal),
-        );
-        boundaries.push(self.sta_start + self.length);
-        let mut out: Vec<f64> = Vec::new();
-        let mut direction = 1.0;
-        for (index, window) in boundaries.windows(2).enumerate() {
-            let display_start = if index == 0 {
-                self.sta_start
-            } else {
-                self.station_equations[index - 1].sta_ahead
-            };
-            let candidate = window[0] + (station - display_start) / direction;
-            if candidate >= window[0] - EPSILON && candidate <= window[1] + EPSILON {
-                let distance = (candidate - self.sta_start).clamp(0.0, self.length);
-                if out
-                    .last()
-                    .is_none_or(|previous| (distance - *previous).abs() > EPSILON)
-                {
-                    out.push(distance);
-                    if max_matches.is_some_and(|maximum| out.len() > maximum) {
-                        return Err(diagnostic(
-                            &self.source_id,
-                            "LXMLA230",
-                            "station label has too many physical matches for an interactive probe",
-                        ));
+        let end = self.sta_start + self.length;
+        // Hits of spans that really contain the label (up to rounding), and
+        // hits accepted only through the scaled slack. The slack exists for
+        // labels a few 1e-12 x magnitude off a boundary, so its hits are a
+        // fallback used only when no span really contains the label.
+        let (mut exact, mut fallback): (Vec<f64>, Vec<f64>) = (Vec::new(), Vec::new());
+        // Whether the previous span's exact hit sits on its upper equation.
+        let mut previous_at_upper = false;
+        let mut span = Span {
+            lower: self.sta_start,
+            upper: end,
+            display_start: self.sta_start,
+            direction: 1.0,
+        };
+        // One internal-station span per equation plus the trailing span.
+        for equation in self.station_equations.iter().map(Some).chain([None]) {
+            span.upper = equation.map_or(end, |equation| equation.sta_internal);
+            let on_shared_equation = std::mem::take(&mut previous_at_upper);
+            let authored_back = equation.is_some_and(|eq| eq.sta_back == Some(station));
+            // The authored label belongs to the equation itself. Keep a
+            // separate hit earlier on the axis only if the forward mapping
+            // would place it outside this equation's boundary window.
+            if let Some(hit) = span.hit(station, equation.is_some()).filter(|hit| {
+                !authored_back
+                    || span.upper - hit.internal > station_tolerance(span.upper, hit.internal)
+            }) {
+                let distance = (hit.internal - self.sta_start).clamp(0.0, self.length);
+                if !hit.exact {
+                    if fallback.last() != Some(&distance) {
+                        fallback.push(distance);
+                    }
+                } else {
+                    // Two exact hits are one point only when both sit, within
+                    // rounding, on the equation their spans share; hits that
+                    // are merely close (or far from staStart) stay apart.
+                    previous_at_upper = equation.is_some() && hit.at_upper;
+                    if !(on_shared_equation && hit.at_lower) {
+                        exact.push(distance);
+                        self.ensure_probe_cap(exact.len(), max_matches)?;
                     }
                 }
             }
-            if let Some(equation) = self.station_equations.get(index) {
-                direction = equation_direction(equation);
+            if let Some(equation) = equation {
+                if authored_back {
+                    exact.push((equation.sta_internal - self.sta_start).clamp(0.0, self.length));
+                    self.ensure_probe_cap(exact.len(), max_matches)?;
+                    previous_at_upper = true;
+                }
+                span = Span {
+                    lower: equation.sta_internal,
+                    upper: end,
+                    display_start: equation.sta_ahead,
+                    direction: equation_direction(equation),
+                };
             }
         }
+        let out = if exact.is_empty() { fallback } else { exact };
+        self.ensure_probe_cap(out.len(), max_matches)?;
         Ok(out)
+    }
+
+    fn ensure_probe_cap(&self, matches: usize, max_matches: Option<usize>) -> Result<()> {
+        if max_matches.is_some_and(|maximum| matches > maximum) {
+            return Err(diagnostic(
+                &self.source_id,
+                "LXMLA230",
+                "station label has too many physical matches for an interactive probe",
+            ));
+        }
+        Ok(())
     }
 
     /// Evaluates an authored primitive at a physical distance, never a mesh request.
@@ -195,4 +248,67 @@ impl LandXmlAlignment {
             "no primitive covers geometric distance",
         ))
     }
+}
+
+/// One internal-station span between equations and the displayed axis on it.
+struct Span {
+    lower: f64,
+    upper: f64,
+    display_start: f64,
+    direction: f64,
+}
+
+/// Where a displayed label lands inside one span.
+struct SpanHit {
+    /// Internal station, kept inside the span.
+    internal: f64,
+    /// The span really contains the label, up to a few ULPs of rounding.
+    exact: bool,
+    at_lower: bool,
+    at_upper: bool,
+}
+
+impl Span {
+    fn hit(&self, station: f64, bounded_above: bool) -> Option<SpanHit> {
+        let candidate =
+            inverse_internal_station(self.lower, self.display_start, self.direction, station);
+        // `station - display_start` can overflow; an infinite candidate
+        // would also make the scaled slack infinite and pass both tests.
+        if !candidate.is_finite() {
+            return None;
+        }
+        let (from_lower, past_upper) = (candidate - self.lower, candidate - self.upper);
+        // Scaled slack (1.5e-8 ULPs at 1e8 defeat an absolute 1e-9). Each
+        // endpoint scales only with what rounds into it: the label and its
+        // display origin, the candidate and that endpoint, never the far end.
+        let below = inverse_endpoint_slack(station, self.display_start, candidate, self.lower);
+        let above = inverse_endpoint_slack(station, self.display_start, candidate, self.upper);
+        if from_lower < -below || past_upper > above {
+            return None;
+        }
+        // Rounding scale: a few ULPs of the same values, used for containment
+        // and boundary identity so the slack can neither merge two real
+        // matches nor split one.
+        let rounding_lower = ulps([station, self.display_start, self.lower, candidate]);
+        let rounding_upper = ulps([station, self.display_start, self.upper, candidate]);
+        // Keep the hit inside its own span: a label just short of staAhead is
+        // the boundary, not a point before it. `max`/`min`, not `clamp`:
+        // upper may sit below lower by the tolerance. The trailing span's end
+        // is a synthetic sum; the caller's `clamp(0, length)` bounds it.
+        let internal = match bounded_above {
+            true => candidate.max(self.lower).min(self.upper),
+            false => candidate.max(self.lower),
+        };
+        Some(SpanHit {
+            internal,
+            exact: from_lower >= -rounding_lower && past_upper <= rounding_upper,
+            at_lower: from_lower <= rounding_lower,
+            at_upper: -past_upper <= rounding_upper,
+        })
+    }
+}
+
+fn ulps(values: [f64; 4]) -> f64 {
+    let magnitude = values.map(f64::abs).into_iter().fold(0.0, f64::max);
+    8.0 * f64::EPSILON * magnitude
 }

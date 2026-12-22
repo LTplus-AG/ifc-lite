@@ -4,7 +4,7 @@
 
 /** Counts and the facts a consumer prints next to a site context, from the document alone. */
 
-import type { Attribution } from '@ifc-lite/geodata-ch';
+import type { SiteContextAttribution } from './attribution.js';
 import { BUILDING_SET } from './buildings-layer.js';
 import type { JsonValue, SiteContextDocument, SiteContextIssue, SiteContextLayer, SiteContextLayerKind, SiteContextOriginHeight } from './types.js';
 
@@ -14,7 +14,7 @@ export interface SiteContextLayerSummary {
   features: number;
   triangles: number;
   vertices: number;
-  attribution: Attribution[];
+  attribution: SiteContextAttribution[];
   issues: SiteContextIssue[];
 }
 

@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "key": "apps/viewer/src/lib/analytics-noise-loopback.ts",
-  "mutation": "tests/evidence/analytics-noise-loopback/sentence-guard-any-delimiter.oracle.patch",
-  "test": "apps/viewer/src/lib/analytics.test.ts",
-  "why": "A webpack chunk id must end at a ` failed.` sentence before any non-word character, so a comma-joined earlier failure with no loopback provenance is never absorbed into a loopback chunk's id and dropped with it."
-}

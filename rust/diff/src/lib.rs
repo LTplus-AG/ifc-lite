@@ -45,6 +45,7 @@ pub mod key_diff;
 pub mod geometry_compare;
 pub mod mutual_nearest;
 pub mod content_types;
+mod buckets;
 mod content_helpers;
 pub mod content_match;
 pub mod split_evidence;

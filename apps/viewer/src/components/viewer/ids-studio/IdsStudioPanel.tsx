@@ -12,6 +12,8 @@
 import { useEffect, useState, type KeyboardEvent } from 'react';
 import { ChevronDown, ChevronUp, Code2, FileDown, Package, PanelTop, Redo2, Undo2, X } from 'lucide-react';
 import { canRedo, canUndo } from '@ifc-lite/ids-authoring';
+import { Button } from '@/components/ui/button';
+import { PlainButton } from '@/components/ui/plain-button';
 import { useDialogs } from '@/components/ui/confirm-dialog';
 import { IconButton } from '@/components/ui/icon-button';
 import { useTranslation } from '@/i18n';
@@ -20,7 +22,6 @@ import { exportIds, exportIdsz } from '@/lib/ids-studio/export';
 import { checkInitialIdsDraft, closeIdsDraft } from '@/lib/ids-studio/draft-viewer';
 import { downloadFile } from '@/lib/export/download';
 import { tourAnchor, TOUR_ANCHORS } from '@/lib/tours/anchors';
-import { cn } from '@/lib/utils';
 import { DiagnosticsPanel } from './DiagnosticsPanel';
 import { SeverityIcon } from './DiagnosticItem';
 import { RejectionBanner } from './RejectionBanner';
@@ -84,12 +85,12 @@ export function IdsStudioPanel() {
         <IconButton label={t('idsStudio.header.saveIdsz')} className="h-7 w-7" onClick={() => save('idsz')}>
           <Package className="h-3.5 w-3.5" aria-hidden />
         </IconButton>
-        <fieldset className="flex rounded border border-border">
+        <fieldset className="flex rounded-md border border-border p-0.5">
           <legend className="sr-only">{t('idsStudio.header.view')}</legend>
-          <button type="button" aria-pressed={view === 'inspector'} onClick={() => setView('inspector')}
-            className={cn('flex items-center gap-1 px-1.5 py-0.5 text-2xs', view === 'inspector' && 'bg-accent')}><PanelTop className="h-3 w-3" aria-hidden />{t('idsStudio.header.inspector')}</button>
-          <button type="button" aria-pressed={view === 'xml'} onClick={() => setView('xml')}
-            className={cn('flex items-center gap-1 px-1.5 py-0.5 text-2xs', view === 'xml' && 'bg-accent')}><Code2 className="h-3 w-3" aria-hidden />{t('idsStudio.header.xml')}</button>
+          <Button type="button" variant="toggle" size="segment" aria-pressed={view === 'inspector'} onClick={() => setView('inspector')}
+            className="gap-1 [&_svg]:size-3"><PanelTop aria-hidden />{t('idsStudio.header.inspector')}</Button>
+          <Button type="button" variant="toggle" size="segment" aria-pressed={view === 'xml'} onClick={() => setView('xml')}
+            className="gap-1 [&_svg]:size-3"><Code2 aria-hidden />{t('idsStudio.header.xml')}</Button>
         </fieldset>
         <IconButton label={t('idsStudio.header.close')} className="h-7 w-7" onClick={() => void closeIdsDraft(() => confirmDialog({
           description: t('idsStudio.drafts.closeUnsaved'), confirmLabel: t('idsStudio.header.close'), destructive: true,
@@ -100,22 +101,22 @@ export function IdsStudioPanel() {
       <StudioDrafts />
       {saveError && <p role="alert" className="border-b border-border px-2 py-1 text-2xs text-destructive break-words">{t('idsStudio.header.saveFailed', { reason: saveError })}</p>}
       {!ready && <p className="border-b border-border px-2 py-1 text-2xs text-muted-foreground">{t('idsStudio.loadingSchema')}</p>}
-      <div className="min-h-[8rem] flex-[2] border-b border-border"><StudioOutline doc={doc} /></div>
+      <div className="min-h-32 flex-[2] border-b border-border"><StudioOutline doc={doc} /></div>
       <div className="min-h-0 flex-[3] overflow-auto">
         <div className="space-y-2 p-2">
           <RejectionBanner />
-          {view === 'xml' ? <div className="h-[28rem]"><XmlPreview doc={doc} /></div> : <StudioInspector doc={doc} />}
+          {view === 'xml' ? <div className="h-112"><XmlPreview doc={doc} /></div> : <StudioInspector doc={doc} />}
         </div>
       </div>
       <div className="border-t border-border">
-        <button type="button" aria-expanded={diagnosticsOpen} onClick={() => setDiagnosticsOpen((v) => !v)}
-          className="flex w-full items-center gap-2 px-2 py-1 text-left text-2xs font-medium hover:bg-muted">
+        <PlainButton row aria-expanded={diagnosticsOpen} onClick={() => setDiagnosticsOpen((v) => !v)}
+          className="flex items-center gap-2 px-2 py-1 text-2xs font-medium hover:bg-muted">
           <span className="flex-1">{t('idsStudio.diagnostics.heading')}</span>
           <span className="flex items-center gap-0.5"><SeverityIcon severity="error" />{counts.error}</span>
           <span className="flex items-center gap-0.5"><SeverityIcon severity="warning" />{counts.warning}</span>
           <span className="flex items-center gap-0.5"><SeverityIcon severity="info" />{counts.info}</span>
           {diagnosticsOpen ? <ChevronDown className="h-3 w-3" aria-hidden /> : <ChevronUp className="h-3 w-3" aria-hidden />}
-        </button>
+        </PlainButton>
         {diagnosticsOpen && <div className="max-h-48 overflow-auto"><DiagnosticsPanel /></div>}
       </div>
     </div>

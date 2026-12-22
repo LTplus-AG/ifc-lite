@@ -1046,6 +1046,114 @@
       "#51=IFCCARTESIANPOINT((0.25,0.,0.));",
       "#52=IFCAXIS2PLACEMENT3D(#51,$,$);"
      ]
+    },
+    {
+      "why": "#14048 a lift folds through comments in references, lists and numbers",
+      "from": "IFC2X3",
+      "to": "IFC2X3",
+      "records": [
+        "#1=IFCCARTESIANPOINT((0.,0.));",
+        "#2=IFCCARTESIANPOINT((12.,0.));",
+        "#3=IFCCARTESIANPOINT((0.,8.));",
+        "#4=IFCPOLYLINE((#1,#2));",
+        "#5=IFCPOLYLINE((#1,#3));",
+        "#6=IFCGRIDAXIS('A',#4,/*s*/.T.);",
+        "#7=IFCGRIDAXIS('1',#5,.T.);",
+        "#8=IFCCARTESIANPOINT((10.,20.,3.));",
+        "#9=IFCAXIS2PLACEMENT3D(#8,$,$);",
+        "#10=IFCLOCALPLACEMENT($,#9);",
+        "#20=IFCGRID('2$abcdefghijklmnopqrst1',$,$,$,$,#10,$,(#7),(#6),$);",
+        "#30=IFCVIRTUALGRIDINTERSECTION(/*a*/(#7,#6),/*o*/(4.,/*e*/5.));",
+        "#40=IFCGRIDPLACEMENT(/*l*/#30,$);",
+        "#41=IFCCARTESIANPOINT(/*p*/(0.,0.,/*z*/1.5));",
+        "#42=IFCDIRECTION((0.,0.,1.));",
+        "#43=IFCDIRECTION((1.,0.,0.));",
+        "#44=IFCAXIS2PLACEMENT3D(/*o*/#41,/*z*/#42,/*x*/#43);",
+        "#45=IFCLOCALPLACEMENT(/*g*/#40,/*r*/#44);",
+        "#50=IFCCOLUMN('2$abcdefghijklmnopqrst5',$,'C',$,$,/*p*/#45,$,$);"
+      ],
+      "expect": [
+        "#1=IFCCARTESIANPOINT((0.,0.));",
+        "#2=IFCCARTESIANPOINT((12.,0.));",
+        "#3=IFCCARTESIANPOINT((0.,8.));",
+        "#4=IFCPOLYLINE((#1,#2));",
+        "#5=IFCPOLYLINE((#1,#3));",
+        "#6=IFCGRIDAXIS('A',#4,/*s*/.T.);",
+        "#7=IFCGRIDAXIS('1',#5,.T.);",
+        "#8=IFCCARTESIANPOINT((10.,20.,3.));",
+        "#9=IFCAXIS2PLACEMENT3D(#8,$,$);",
+        "#10=IFCLOCALPLACEMENT($,#9);",
+        "#20=IFCGRID('2$abcdefghijklmnopqrst1',$,$,$,$,#10,$,(#7),(#6),$);",
+        "#30=IFCVIRTUALGRIDINTERSECTION(/*a*/(#7,#6),(4.,/*e*/5.,1.5));",
+        "#41=IFCCARTESIANPOINT(/*p*/(0.,0.,/*z*/1.5));",
+        "#42=IFCDIRECTION((0.,0.,1.));",
+        "#43=IFCDIRECTION((1.,0.,0.));",
+        "#44=IFCAXIS2PLACEMENT3D(/*o*/#41,/*z*/#42,/*x*/#43);",
+        "#45=IFCGRIDPLACEMENT(/*l*/#30,$);",
+        "#50=IFCCOLUMN('2$abcdefghijklmnopqrst5',$,'C',$,$,/*p*/#45,$,$);"
+      ]
+    },
+    {
+      "why": "#14048 a commented SameSense .F. turns its axis: the freed placement sits at the crossing it names",
+      "from": "IFC2X3",
+      "to": "IFC2X3",
+      "records": [
+        "#1=IFCCARTESIANPOINT((0.,0.));",
+        "#2=IFCCARTESIANPOINT((12.,0.));",
+        "#3=IFCCARTESIANPOINT((0.,8.));",
+        "#4=IFCPOLYLINE((#1,#2));",
+        "#5=IFCPOLYLINE((#1,#3));",
+        "#6=IFCGRIDAXIS('A',#4,/*s*/.F.);",
+        "#7=IFCGRIDAXIS('1',#5,.T.);",
+        "#8=IFCCARTESIANPOINT((10.,20.,3.));",
+        "#9=IFCAXIS2PLACEMENT3D(#8,$,$);",
+        "#10=IFCLOCALPLACEMENT($,#9);",
+        "#20=IFCGRID('2$abcdefghijklmnopqrst1',$,$,$,$,#10,$,(#7),(#6),$);",
+        "#30=IFCVIRTUALGRIDINTERSECTION((#7,#6),(4.,5.));",
+        "#40=IFCGRIDPLACEMENT(#30,$);",
+        "#41=IFCCARTESIANPOINT((0.,0.,1.5));",
+        "#42=IFCDIRECTION((0.,0.,1.));",
+        "#43=IFCDIRECTION((0.,1.,0.));",
+        "#44=IFCAXIS2PLACEMENT3D(#41,/*z*/#42,#43);",
+        "#45=IFCLOCALPLACEMENT(/*g*/#40,#44);",
+        "#50=IFCCOLUMN('2$abcdefghijklmnopqrst5',$,'C',$,$,#45,$,$);"
+      ],
+      "expect": [
+        "#1=IFCCARTESIANPOINT((0.,0.));",
+        "#2=IFCCARTESIANPOINT((12.,0.));",
+        "#3=IFCCARTESIANPOINT((0.,8.));",
+        "#4=IFCPOLYLINE((#1,#2));",
+        "#5=IFCPOLYLINE((#1,#3));",
+        "#6=IFCGRIDAXIS('A',#4,/*s*/.F.);",
+        "#7=IFCGRIDAXIS('1',#5,.T.);",
+        "#8=IFCCARTESIANPOINT((10.,20.,3.));",
+        "#9=IFCAXIS2PLACEMENT3D(#8,$,$);",
+        "#10=IFCLOCALPLACEMENT($,#9);",
+        "#20=IFCGRID('2$abcdefghijklmnopqrst1',$,$,$,$,#10,$,(#7),(#6),$);",
+        "#41=IFCCARTESIANPOINT((0.,0.,1.5));",
+        "#42=IFCDIRECTION((0.,0.,1.));",
+        "#43=IFCDIRECTION((0.,1.,0.));",
+        "#44=IFCAXIS2PLACEMENT3D(#41,/*z*/#42,#43);",
+        "#45=IFCLOCALPLACEMENT(#10,#52);",
+        "#50=IFCCOLUMN('2$abcdefghijklmnopqrst5',$,'C',$,$,#45,$,$);",
+        "#51=IFCCARTESIANPOINT((-4.,-5.,1.5));",
+        "#52=IFCAXIS2PLACEMENT3D(#51,/*z*/#42,#43);"
+      ]
+    },
+    {
+      "why": "#14048 the owning grid is read through comments in its placement, axis rows and the location",
+      "from": "IFC4",
+      "to": "IFC4X3",
+      "records": [
+        "#20=IFCGRID('2$abcdefghijklmnopqrst1',$,$,$,$,/*p*/#10,$,/*u*/(#1),(#2),$,.NOTDEFINED.);",
+        "#30=IFCVIRTUALGRIDINTERSECTION(/*a*/(/*1*/#1,#2),(0.,0.,0.));",
+        "#40=IFCGRIDPLACEMENT(/*l*/#30,$);"
+      ],
+      "expect": [
+        "#20=IFCGRID('2$abcdefghijklmnopqrst1',$,$,$,$,/*p*/#10,$,/*u*/(#1),(#2),$,.NOTDEFINED.);",
+        "#30=IFCVIRTUALGRIDINTERSECTION(/*a*/(/*1*/#1,#2),(0.,0.,0.));",
+        "#40=IFCGRIDPLACEMENT(#10,/*l*/#30,$);"
+      ]
     }
   ]
 }

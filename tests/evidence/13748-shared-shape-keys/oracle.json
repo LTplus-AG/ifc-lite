@@ -1,8 +1,0 @@
-{
-  "SPDX-License-Identifier": "MPL-2.0",
-  "issue": 7955,
-  "why": "For #13748, bypassing the completed shape cache preserves key values but repeats the shared item fold on every occurrence.",
-  "key": "rust/geometry/src/router/caching/shape_keys.rs",
-  "mutation": "tests/evidence/13748-shared-shape-keys/recompute.oracle.patch",
-  "test": "rust/geometry/src/router/caching/shape_keys_tests.rs"
-}

@@ -78,7 +78,7 @@ export function seemFixturePlugin() {
 export async function startDemoServer({ port = 5181 } = {}) {
   const server = await createServer({
     root: spike, configFile: resolve(spike, 'vite.config.mjs'), logLevel: 'warn', plugins: [seemFixturePlugin()],
-    optimizeDeps: { noDiscovery: true, include: [] },
+    optimizeDeps: { noDiscovery: true, include: ['@luma.gl/engine/splats', '@luma.gl/core/webgpu', '@luma.gl/core'] },
     server: { host: '127.0.0.1', port, strictPort: port !== 0, fs: { allow: [repo] } },
   });
   await server.listen();

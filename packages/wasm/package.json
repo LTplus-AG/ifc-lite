@@ -55,6 +55,10 @@
     "pkg-render-optics/ifc-lite-render-optics.js",
     "pkg-render-optics/ifc-lite-render-optics_bg.wasm",
     "pkg-render-optics/ifc-lite-render-optics.d.ts",
+    "pkg-solar/ifc-lite-solar.js",
+    "pkg-solar/ifc-lite-solar_bg.wasm",
+    "pkg-solar/ifc-lite-solar.d.ts",
+    "pkg-solar/snippets/**",
     "THIRD_PARTY_NOTICES.txt"
   ],
   "main": "./pkg/ifc-lite.js",
@@ -117,6 +121,11 @@
       "types": "./pkg-render-optics/ifc-lite-render-optics.d.ts",
       "import": "./pkg-render-optics/ifc-lite-render-optics.js",
       "default": "./pkg-render-optics/ifc-lite-render-optics.js"
+    },
+    "./solar": {
+      "types": "./pkg-solar/ifc-lite-solar.d.ts",
+      "import": "./pkg-solar/ifc-lite-solar.js",
+      "default": "./pkg-solar/ifc-lite-solar.js"
     }
   },
   "sideEffects": false,

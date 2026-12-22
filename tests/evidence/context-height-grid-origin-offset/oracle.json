@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Height-grid mesher subtracts feature origin before converting positions to f32.",
+  "key": "rust/city-model/src/height_grid.rs",
+  "mutation": "tests/evidence/context-height-grid-origin-offset/behaviour.oracle.patch",
+  "test": "rust/city-model/tests/height_grid.rs"
+}

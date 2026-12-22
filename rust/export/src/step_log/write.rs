@@ -109,8 +109,10 @@ pub fn export_step_with_log(
 /// [`export_step_with_log`]; `fresh_sets` gives every regenerated set a new
 /// GlobalId, as the merge bake needs (`freshEditedSetGlobalIds`, #12616).
 pub(crate) fn bake(content: &[u8], opts: &StepOptions, log: &MutationLog, fresh_sets: bool) -> io::Result<(String, LogExportStats)> {
+    validate_log_options(opts)?;
+    let explicit_schema = crate::file_schema::validate_target_schema(opts.schema.as_deref())?;
     let mut buf = Vec::with_capacity(content.len());
-    let stats = emit(content, opts, log, fresh_sets, &mut buf)?;
+    let stats = emit(content, opts, explicit_schema, log, fresh_sets, &mut buf)?;
     let out = String::from_utf8(buf).expect("the writer emits UTF-8");
     Ok((out, stats))
 }
@@ -125,8 +127,10 @@ pub fn export_step_with_log_to_writer<W: Write>(
     log: &MutationLog,
     w: &mut W,
 ) -> io::Result<LogExportStats> {
+    validate_log_options(opts)?;
+    let explicit_schema = crate::file_schema::validate_target_schema(opts.schema.as_deref())?;
     let mut buffered = io::BufWriter::with_capacity(1 << 20, w);
-    let stats = emit(content, opts, log, false, &mut buffered)?;
+    let stats = emit(content, opts, explicit_schema, log, false, &mut buffered)?;
     buffered.flush()?;
     Ok(stats)
 }
@@ -201,14 +205,21 @@ fn validate_log_options(opts: &StepOptions) -> io::Result<()> {
     Ok(())
 }
 
-fn emit<W: Write>(content: &[u8], opts: &StepOptions, log: &MutationLog, fresh_sets: bool, out: &mut W) -> io::Result<LogExportStats> {
-    validate_log_options(opts)?;
+fn emit<W: Write>(
+    content: &[u8],
+    opts: &StepOptions,
+    explicit_schema: Option<String>,
+    log: &MutationLog,
+    fresh_sets: bool,
+    out: &mut W,
+) -> io::Result<LogExportStats> {
     let mut src = Source::index(content);
     check_created_ids(&src, log)?;
     let family = schema_family(content);
     let source_label = detect_schema(content);
-    let target = opts.schema.clone().unwrap_or_else(|| source_label.clone());
-    let converting = opts.schema.is_some() && crate::schema_convert::needs_conversion(&source_label, &target);
+    let converting = explicit_schema.as_deref()
+        .is_some_and(|target| crate::schema_convert::needs_conversion(&source_label, target));
+    let target = explicit_schema.unwrap_or_else(|| source_label.clone());
 
     src.preserve_latin1 = crate::schema_typed_properties::applies_to_source(content, &source_label, &target);
     let target_is_ifc2x3 = crate::schema_convert::targets_ifc2x3(&target);
@@ -216,7 +227,7 @@ fn emit<W: Write>(content: &[u8], opts: &StepOptions, log: &MutationLog, fresh_s
         return Err(invalid(format!("export_step_with_log: {}", super::georef::IFC2X3_REFUSAL)));
     }
     let wanted = touched(log);
-    let mut base = BaseSets::new(&src, &wanted);
+    let mut base = BaseSets::new(&src, family, &wanted);
     let overlay = replay(&log.mutations, &log.new_entities, &mut base)
         .map_err(|e| invalid(format!("export_step_with_log: {}", e.0)))?;
     let mut pass = Pass::new(&src, family, overlay);

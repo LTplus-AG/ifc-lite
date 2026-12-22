@@ -8,6 +8,7 @@ import { ListChecks, Square } from 'lucide-react';
 import type { ClashResult } from '@ifc-lite/clash';
 import { useTranslation } from '@/i18n';
 import { useViewerStore } from '@/store';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Button } from '@/components/ui/button';
 import { resolveStreamRoute } from '@/lib/llm/byok-guard';
 import { modelCapabilities } from '@/lib/llm/model-capabilities';
@@ -75,7 +76,7 @@ export function ClashClassifyAll({ result, enabled, onResult, limits = CLASSIFY_
       maxRequests: limits.maxRequests, maxTokens: limits.maxOutputTokens.toLocaleString() })}</p>}
     {plan.chunks.length > 0 && !estimate.fits && <p role="alert" className="text-warn">{t('clashClassify.overBudget')}</p>}
     <label className="flex items-start gap-1.5">
-      <input type="checkbox" className="mt-0.5" checked={consent} disabled={running} onChange={event => setConsent(event.target.checked)} />
+      <Checkbox checked={consent} disabled={running} onCheckedChange={setConsent} />
       {t('clashClassify.consent')}
     </label>
     {running ? <Button size="sm" variant="outline" className="h-7" onClick={() => controller.abort()}>

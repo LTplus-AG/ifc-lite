@@ -53,7 +53,12 @@ pub(super) fn face_plane(pf: &PrismFrame, face: Face) -> Option<(V3, f64)> {
 /// return the endpoint EXACTLY (bit-equal), so they intern to the same pooled
 /// vertex instead of a 1-ulp duplicate.
 pub(super) fn cached_crossing(cache: &mut CrossCache, f: u16, m: V3, c: f64, a: V3, b: V3) -> V3 {
-    let (ka, kb) = (bits(a), bits(b));
+    // Fold `-0.0` onto `+0.0` for the key: the same geometric vertex stored
+    // as `-0.0` by one soup triangle and `+0.0` by its neighbour must hit the
+    // same entry in the same canonical order (raw `-0.0` bits sort last).
+    // `x + 0.0` is the identity except `-0.0 + 0.0 == +0.0` (branch-free).
+    let key_bits = |p: V3| bits([p[0] + 0.0, p[1] + 0.0, p[2] + 0.0]);
+    let (ka, kb) = (key_bits(a), key_bits(b));
     let (first, second, key) = if ka <= kb {
         (a, b, (ka, kb, f))
     } else {
@@ -92,8 +97,13 @@ pub(super) fn face_coords(pf: &PrismFrame, face: Face, p: V3) -> V2 {
             let b = prof[(i + 1) % n];
             let e = [b[0] - a[0], b[1] - a[1]];
             let len = (e[0] * e[0] + e[1] * e[1]).sqrt();
-            let ed = [e[0] / len, e[1] / len];
             let q = pf.to2(p);
+            if len < 1.0e-9 {
+                // Degenerate strip (`face_plane` refuses it): no along-edge
+                // axis, so `s` is 0 rather than NaN.
+                return [0.0, dot(p, pf.d)];
+            }
+            let ed = [e[0] / len, e[1] / len];
             [
                 (q[0] - a[0]) * ed[0] + (q[1] - a[1]) * ed[1],
                 dot(p, pf.d),

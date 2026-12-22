@@ -73,8 +73,12 @@ pub struct CopyOnWriteMutation {
 /// Options for STEP export.
 #[derive(Default)]
 pub struct StepOptions {
-    /// FILE_SCHEMA label to write (e.g. `IFC4`). `None` ⇒ preserve the source schema.
-    /// When `Some` and the target differs, entity types/attributes are converted (P2).
+    /// FILE_SCHEMA label to write (e.g. `IFC4`, `IFC4X3`, `IFC4X3_ADD2`, `IFC5`).
+    /// `None` ⇒ preserve the source schema verbatim. When `Some`, the label must
+    /// name a supported target schema family or standard revision; unsupported
+    /// explicit targets fail with [`std::io::ErrorKind::InvalidInput`] before
+    /// any output is written. When the target family differs from the source,
+    /// entity types/attributes are converted (P2).
     pub schema: Option<String>,
     /// Express ids to include. `None` ⇒ the whole model. When set, the forward
     /// reference closure is added so every emitted `#ref` resolves.

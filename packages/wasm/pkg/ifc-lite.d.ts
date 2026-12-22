@@ -864,6 +864,14 @@ export class IfcAPI {
     readonly version: string;
 
     /**
+    * Build bounded terrain geometry in the shared Rust context mesh representation.
+    */
+    buildHeightGridBytes(bytes: Uint8Array | number[]): string;
+    /**
+    * Build a qualified same-lattice border seam strip between two adjacent height grids.
+    */
+    buildHeightGridSeamBytes(bytes: Uint8Array | number[]): string | undefined;
+    /**
     * Calibrate one raster plane from native-source landmarks and a measured
     * world span. Returns UTF-8 CalibratedPlane JSON. Constant bounded work;
     * does not read IFC, decode image pixels or mutate a model.
@@ -1183,6 +1191,14 @@ export class IfcAPI {
     * fabricated. Superelevation blocks preserve their authored bounds.
     */
     inspectLandXmlAlignmentAtDistance(data: Uint8Array | number[], alignment_source_id: string, distance: number): LandXmlAlignmentInspectionJs;
+    /**
+    * CityGML uses the same mesh/metadata records and tessellator as CityJSON.
+    */
+    parseCityGmlBytes(bytes: Uint8Array | number[], lod?: string | null): string;
+    /**
+    * The same owned Rust parser used by native tools. No geometry is decoded in JS.
+    */
+    parseCityJsonBytes(bytes: Uint8Array | number[], lod?: string | null): string;
     /**
     * Parse a source with explicit hostile-input bounds. Passing
     * `cancelled: true` refuses before entering WASM; in-flight browser
@@ -1558,8 +1574,8 @@ export class MeshDataJs {
     readonly positions: Float32Array;
     readonly roughness: number | undefined;
     /**
-     * Optional SurfaceColour for the "Shading" GLB-export choice — only
-     * present when the file authored a distinct DiffuseColour. JS sees
+     * Optional distinct DiffuseColour for the "Shading" GLB-export choice —
+     * only present when the file authored one as an `IfcColourRgb`. JS sees
      * `undefined` when absent (most files).
      */
     readonly shadingColor: Float32Array | undefined;
@@ -2979,6 +2995,8 @@ export class SpacePlateHandle {
      * closing vertex). `source` `-1` marks a user-drawn room. Winding is
      * normalised to CCW; returns the new room patch. The room is its own
      * connected component — it does not merge into existing topology.
+     * Throws when `coords` has odd length or more than 16384 vertices (the
+     * same ceiling as the constructor's wall segments).
      */
     addFace(coords: Float64Array | number[], source: number): any;
     /**

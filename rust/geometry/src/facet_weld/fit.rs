@@ -41,11 +41,11 @@ pub(super) fn project_component(
         acc_off += s * facets[fi].offset * w;
         wsum += w;
     }
-    if wsum <= 0.0 {
+    if !(wsum > 0.0) {
         return;
     }
     let len = (acc_n[0] * acc_n[0] + acc_n[1] * acc_n[1] + acc_n[2] * acc_n[2]).sqrt();
-    if len <= 0.0 {
+    if !len.is_finite() || len <= 0.0 {
         return;
     }
     // Plane: unit normal `pn`, offset `pd` so pn·x = pd (anchor-local —
@@ -78,7 +78,8 @@ pub(super) fn project_component(
                 original[2] - anchor[2],
             ];
             let dist = p[0] * pn[0] + p[1] * pn[1] + p[2] * pn[2] - pd;
-            if dist.abs() > MAX_VERTEX_MOVE {
+            // `!(.. <= ..)` so a NaN distance is refused like a far one.
+            if !(dist.abs() <= MAX_VERTEX_MOVE) {
                 continue; // crease / far vertex — over-weld guard
             }
             let proj = [

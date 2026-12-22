@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
+import type { ProcessParallelOptions } from './geometry-parallel.js';
+import type { DynamicBatchConfig } from './geometry-processor-events.js';
 import type { GeometryWorkerOptions } from './geometry-worker-options.js';
+import type { StallPhaseHandle } from './stall-phase.js';
 import type { TessellationQuality } from './types.js';
 
 export interface GeometryProcessorOptions extends GeometryWorkerOptions {
@@ -52,4 +55,43 @@ export interface GeometryProcessorOptions extends GeometryWorkerOptions {
    */
   deferMainThreadInit?: boolean;
 }
+
+export type ProcessAdaptiveOptions = {
+  sizeThreshold?: number;
+  batchSize?: number | DynamicBatchConfig;
+  entityIndex?: ReadonlyMap<number, unknown>;
+  /** Shared RTC offset from first federated model (IFC Z-up coords).
+   *  Overrides per-model RTC detection for federation alignment. */
+  sharedRtcOffset?: { x: number; y: number; z: number };
+  /** Reuse a SAB already populated by the caller (parser worker, etc.). */
+  existingSab?: SharedArrayBuffer;
+  /** Fresh per-load prepass fingerprint cell; optional optimization only. */
+  sourceFingerprint?: SharedArrayBuffer;
+  /**
+   * Callback fired when the streaming pre-pass exports its entity
+   * index. Enables a peer worker (e.g. parser) to skip its own scan.
+   * Only fires on the parallel-streaming path.
+   */
+  onEntityIndex?: ProcessParallelOptions['onEntityIndex'];
+  /** Optional `File` backing for zero-whole-file-SAB out-of-core streaming (>= 200 MiB). */
+  file?: File;
+  /** Fires once file-backed shard scans finish assembling the shared compressed source. */
+  onBlockedSource?: ProcessParallelOptions['onBlockedSource'];
+  /** Explicit wasm asset URL forwarded to the worker pool.
+   * See `processParallel(...).wasmUrls` for rationale. */
+  wasmUrls?: { wasm?: string };
+  /**
+   * Explicit geometry-worker count for A/B tuning (viewer `?geomWorkers=N`).
+   * Forwarded to the parallel path; clamped to the memory budget there.
+   * Geometry output is unaffected by the count.
+   */
+  workerCountOverride?: number;
+  /** Stops worker processing or closes the fallback stream between batches. */
+  signal?: AbortSignal;
+  /** Opt in to hung-call recovery on the parallel path (#4884). */
+  hungJobTimeoutMs?: number;
+  /** See `ProcessParallelOptions.stallPhaseHandle` (#4902); parallel path only. */
+  stallPhaseHandle?: StallPhaseHandle;
+  trace?: ProcessParallelOptions['trace']; // parallel spans (#6956) and adaptive route markers
+};
 

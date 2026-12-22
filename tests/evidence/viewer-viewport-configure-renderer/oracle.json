@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Omitting markGlobalRendererConfigured in configureInitializedRenderer leaves isGlobalRendererConfigured false after renderer init (#13380).",
-  "key": "apps/viewer/src/components/viewer/viewport/configure-viewport-renderer.ts",
-  "mutation": "tests/evidence/viewer-viewport-configure-renderer/mark-configured.oracle.patch",
-  "test": "apps/viewer/src/components/viewer/Viewport.part1.test.tsx"
-}

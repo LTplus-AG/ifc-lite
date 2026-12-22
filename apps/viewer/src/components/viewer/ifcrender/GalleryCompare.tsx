@@ -5,8 +5,8 @@
 import { useState } from 'react';
 import { useTranslation } from '@/i18n';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import { SegmentedControl } from '@/components/ui/segmented-control';
+import { RangeInput } from '@/components/ui/range-input';
 import { downloadBlob } from '@/lib/export/download';
 import type { RenderRecord } from '@/lib/ifcrender/library';
 import { Picture } from './Controls';
@@ -82,7 +82,7 @@ export function GalleryCompare({ record }: { record: RenderRecord }) {
       </div>
       {mode === 'wipe' && <div style={{ left: `${split}%` }} className="absolute inset-y-0 z-10 border-l-2 border-background shadow" />}
     </div>
-    {mode === 'wipe' && <Input type="range" aria-label={wipe} value={split} className="w-full border-0 p-0 shadow-none"
+    {mode === 'wipe' && <RangeInput className="h-9" aria-label={wipe} value={split}
       onChange={event => setSplit(event.currentTarget.valueAsNumber)} />}
     {mismatch && <output>{t('ifcrender.aspectRatiosDifferUseSide')}</output>}
     {mode === 'wipe' && <p>{t('ifcrender.sourceOnTheLeftCheck')}</p>}

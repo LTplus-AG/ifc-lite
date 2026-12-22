@@ -8,17 +8,15 @@
  * (07-security.md §7.2), plus the draft descriptor workflow.
  */
 
-import { readFileSync } from 'node:fs';
-import { basename } from 'node:path';
-import type { AuthorKind, IfcxFile, ProvenanceBase, ProvenanceCheck } from '@ifc-lite/ifcx';
+import type { AuthorKind, IfcxFile, ParamDiagnostic, ProvenanceBase, ProvenanceCheck } from '@ifc-lite/ifcx';
 import {
   ATTR,
   IFCLITE_ATTR,
-  blake3Digest,
   computeLayerId,
   computeStackHash,
   createProvenanceManifest,
   setProvenance,
+  storedBakeDiagnostics,
 } from '@ifc-lite/ifcx';
 import { extractStackState, type EntityState } from '@ifc-lite/merge';
 import { findCoveringClaim, parseScopeClaims } from '@ifc-lite/extensions';
@@ -27,7 +25,6 @@ import {
   deleteDraft,
   defaultPrincipal, principalFlag,
   loadRefLayers,
-  storeEvidence,
   readDraft,
   readIfcxFile,
   refStackHash,
@@ -37,6 +34,10 @@ import {
   writeDraft,
   type LayerStore,
 } from './layer-store.js';
+
+import { parseCheckEvidence } from './layer-check-evidence.js';
+
+export { parseCheckEvidence } from './layer-check-evidence.js';
 
 const PSET_QTO_RE = /(?:^|::)((?:Pset|Qto)_[A-Za-z0-9_]+)(?:::|$)/;
 const AUTHOR_KINDS: readonly AuthorKind[] = ['human', 'agent', 'hybrid'];
@@ -174,6 +175,7 @@ export interface PublishResult {
   layerId: string;
   file: IfcxFile;
   opCount: number;
+  bakeDiagnostics: ParamDiagnostic[];
   scopeVerified: boolean;
   violations: DerivedScopeOp[];
 }
@@ -206,74 +208,9 @@ export function publishLayer(store: LayerStore, init: PublishInit): PublishResul
   const withManifest = setProvenance(init.delta, manifest);
   const layerId = computeLayerId(withManifest);
   const file: IfcxFile = { ...withManifest, header: { ...withManifest.header, id: layerId } };
+  const bakeDiagnostics = storedBakeDiagnostics([...baseLayers, file]);
   storeLayer(store, file);
-  return { layerId, file, opCount: ops.length, scopeVerified: verified, violations };
-}
-
-// ---------------------------------------------------------------------------
-// check evidence
-// ---------------------------------------------------------------------------
-
-/**
- * Parse `--check <spec.ids>=<report.json>` flags into manifest evidence.
- *
- * The report must be the JSON written by `ifc-lite ids <model> <rules.ids>
- * --json`; pass/fail is derived from its summary — never asserted by the
- * caller — and both files are content-addressed so a registry (or a merge
- * reviewer) can verify the evidence byte-for-byte. In-process IDS
- * execution over the composed IFCX state is L3 roadmap work; until then
- * this is the one honest producer of `manifest.checks`.
- */
-export function parseCheckEvidence(flags: readonly string[], store?: LayerStore): ProvenanceCheck[] {
-  return flags.map((raw) => {
-    const eq = raw.indexOf('=');
-    if (eq <= 0 || eq === raw.length - 1) {
-      throw new Error(`--check expects <spec.ids>=<report.json>, got "${raw}"`);
-    }
-    const specPath = raw.slice(0, eq);
-    const reportPath = raw.slice(eq + 1);
-    const specContent = readFileSync(specPath, 'utf-8');
-    const reportContent = readFileSync(reportPath, 'utf-8');
-    // Keep the evidence bytes, not just their digests: `layer push` uploads
-    // them so reviewers can fetch the report behind a manifest check.
-    if (store) {
-      storeEvidence(store, specContent);
-      storeEvidence(store, reportContent);
-    }
-    return {
-      tool: '@ifc-lite/ids',
-      spec: basename(specPath),
-      specDigest: blake3Digest(specContent),
-      result: checkResultOf(reportContent, reportPath),
-      report: blake3Digest(reportContent),
-    };
-  });
-}
-
-/** Derive pass/fail from an `ifc-lite ids --json` report's summary. */
-function checkResultOf(reportContent: string, label: string): 'pass' | 'fail' {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(reportContent);
-  } catch (err) {
-    throw new Error(
-      `Check report ${label} is not valid JSON: ${err instanceof Error ? err.message : String(err)}`
-    );
-  }
-  const summary = (parsed as { summary?: { failedSpecifications?: unknown; totalSpecifications?: unknown } }).summary;
-  const failed = summary?.failedSpecifications;
-  if (typeof failed !== 'number') {
-    throw new Error(
-      `Check report ${label} has no summary.failedSpecifications — expected the JSON written by \`ifc-lite ids <model> <rules.ids> --json\``
-    );
-  }
-  // A ruleset declaring zero specifications evaluated nothing (#5190):
-  // recording it as a passing check would satisfy a `requiredChecks` policy
-  // with no evidence behind it. `ifc-lite ids --json` exits 1 for it too.
-  if (summary?.totalSpecifications === 0) {
-    throw new Error(`Check report ${label} declares zero specifications — nothing was evaluated, so it is not evidence of a pass`);
-  }
-  return failed === 0 ? 'pass' : 'fail';
+  return { layerId, file, opCount: ops.length, scopeVerified: verified, violations, bakeDiagnostics };
 }
 
 // ---------------------------------------------------------------------------
@@ -340,10 +277,17 @@ export async function layerPublishCommand(args: string[]): Promise<void> {
     }
   }
 
+  for (const diagnostic of result.bakeDiagnostics) {
+    process.stderr.write(`Warning: stored bake digest mismatch at ${JSON.stringify(diagnostic.path)}.\n`);
+  }
+
   if (draft) deleteDraft(store);
 
   if (hasFlag(args, '--json')) {
-    printJson({ id: result.layerId, opCount: result.opCount, scope_verified: result.scopeVerified });
+    printJson({
+      id: result.layerId, opCount: result.opCount, scope_verified: result.scopeVerified,
+      ...(result.bakeDiagnostics.length ? { bakeDiagnostics: result.bakeDiagnostics } : {}),
+    });
   } else {
     process.stdout.write(`${result.layerId}\n`);
     process.stderr.write(`Published ${result.opCount} op(s) to ${store.dir}\n`);

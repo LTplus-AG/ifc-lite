@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Disable the camera-aware normal sign flip in sectionPickHover.ts so an inward-facing raycast normal stays inverted and fails useMouseControls.extracted.test.tsx.",
-  "key": "apps/viewer/src/components/viewer/sectionPickHover.ts",
-  "mutation": "tests/evidence/cleanup-p08-mouse-section-hover/section-normal-flip.oracle.patch",
-  "test": "apps/viewer/src/components/viewer/useMouseControls.extracted.test.tsx"
-}

@@ -69,21 +69,35 @@ pub struct QuantityAnalysis {
 const MAX_JOINED_DIAGNOSTICS: usize = 1_024;
 const JOINED_DIAGNOSTICS_TRUNCATED: &str = "quantity analysis diagnostics exceed work budget";
 
+/// Authored diagnostics arrive already bounded, with their work-budget
+/// refusals kept past their own cap, so they never count toward this one: a
+/// saturated authored list must not hide its refusals or every analytic
+/// diagnostic (#14048).
 #[derive(Default)]
 struct JoinedDiagnostics {
     messages: Vec<String>,
     seen: HashSet<String>,
+    capped: usize,
     truncated: bool,
 }
 
 impl JoinedDiagnostics {
+    fn with_authored(authored: Vec<String>) -> Self {
+        let mut joined = Self::default();
+        for message in authored {
+            if joined.seen.insert(message.clone()) { joined.messages.push(message); }
+        }
+        joined
+    }
+
     fn push(&mut self, message: String) {
         if self.seen.contains(&message) { return; }
-        if self.messages.len() >= MAX_JOINED_DIAGNOSTICS {
+        if self.capped >= MAX_JOINED_DIAGNOSTICS {
             self.truncated = true;
         } else {
             self.seen.insert(message.clone());
             self.messages.push(message);
+            self.capped += 1;
         }
     }
 
@@ -124,8 +138,7 @@ fn source_status(instance: &SweptDiskInstance) -> (&'static str, Option<String>)
 pub fn analyze_quantities(content: &[u8], ids: Option<&HashSet<u32>>) -> QuantityAnalysis {
     let authored = analyze_authored_quantities(content, ids);
     if authored.products.is_empty() {
-        let mut diagnostics = JoinedDiagnostics::default();
-        for message in authored.diagnostics { diagnostics.push(message); }
+        let diagnostics = JoinedDiagnostics::with_authored(authored.diagnostics);
         return QuantityAnalysis { product_count: 0, source_occurrence_count: 0,
             unique_source_count: 0, products: BTreeMap::new(),
             diagnostics: diagnostics.finish() };
@@ -137,9 +150,9 @@ pub fn analyze_quantities(content: &[u8], ids: Option<&HashSet<u32>>) -> Quantit
     let extrusions = analytic.extrusion_definitions;
     let extrusion_sources: BTreeMap<_, _> = extrusions.sources.iter()
         .map(|source| (&source.key, source)).collect();
-    let mut diagnostics = JoinedDiagnostics::default();
-    for message in authored.diagnostics.into_iter().chain(disks.diagnostics)
-        .chain(disk_defs.diagnostics).chain(extrusions.diagnostics) {
+    let mut diagnostics = JoinedDiagnostics::with_authored(authored.diagnostics);
+    for message in disks.diagnostics.into_iter().chain(disk_defs.diagnostics)
+        .chain(extrusions.diagnostics) {
         diagnostics.push(message);
     }
     let mut products = BTreeMap::new();

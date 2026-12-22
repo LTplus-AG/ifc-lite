@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Moving the test-program writer into scripts/lib/typecheck-test-program.mjs must keep the generated tsconfig's extends ./-prefixed; a bare name would make tsc resolve it as a package and fail.",
-  "key": "scripts/lib/typecheck-test-program.mjs",
-  "mutation": "tests/evidence/cleanup-p04-typecheck-test-program/extends-dot-prefix.oracle.patch",
-  "test": "scripts/typecheck-tests.test.mjs"
-}

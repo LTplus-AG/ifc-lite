@@ -5,6 +5,11 @@
 /** Source-owned type groups emitted into the sandbox scripting declarations. */
 export const BIM_DERIVED_TYPE_GROUPS = [
   {
+    title: 'STEP export options', namespace: 'BimExport',
+    sources: ['packages/data/src/file-schema-identifier.ts', 'packages/sdk/src/namespaces/export.ts'],
+    roots: ['ExportStepOptions'],
+  },
+  {
     title: 'Script result surface types', namespace: 'BimUi',
     sources: [
       'packages/sandbox/src/bridge-ui.ts', 'packages/a2ui/src/builders.ts',

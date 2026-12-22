@@ -50,7 +50,7 @@ impl<'s, 'a> MergeSetup<'s, 'a> {
         // loop must reach the same verdict — so both read this one answer.
         let modes = resolve_model_modes(models, opts.unit_reconciliation, primary_scale);
         let origins = Origin::all(models, &modes, crate::schema_convert::canon(schema), opts.unit_reconciliation == UnitReconciliation::Normalize); // #12648, #12720
-        let drop_plan = empty::plan_drops(models, opts, &spatial_lookup, &modes, &origins);
+        let drop_plan = empty::plan_drops_for_schema(models, opts, schema, &spatial_lookup, &modes, &origins);
         Self { models, opts, schema, canonical_project, first_infra, spatial_lookup, primary_scale, modes, origins, drop_plan }
     }
 }

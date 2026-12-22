@@ -109,7 +109,7 @@ pub(super) fn validated_product_shape(
     // tier after an empty one, because failures recorded on the selection and
     // allowance already charged cannot be withdrawn from a refused tier.
     if let Some(shape) = shape {
-        let selected: std::collections::HashSet<_> = shape
+        let selected: rustc_hash::FxHashSet<_> = shape
             .select(element, Select::Meshed)
             .map(|rep| rep.id)
             .collect();

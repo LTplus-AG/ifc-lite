@@ -32,6 +32,7 @@ import { getOrCreateMutationView } from '@/sdk/adapters/mutation-view';
 
 import { useCallback, useId, useMemo, useState } from 'react';
 import { AlertCircle, Check, ListChecks, Wrench } from 'lucide-react';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Spinner } from '@/components/ui/spinner';
 import { useTranslation } from '@/i18n';
 import { Button } from '@/components/ui/button';
@@ -310,10 +311,9 @@ export function IDSCorrectionDialog({
                         key={entity.expressId}
                         className="flex items-center gap-2 px-2 py-1.5 text-sm hover:bg-muted/50 cursor-pointer"
                       >
-                        <input
-                          type="checkbox"
+                        <Checkbox
                           checked={effectiveSelection.has(entity.expressId)}
-                          onChange={() => toggleEntity(entity.expressId)}
+                          onCheckedChange={() => toggleEntity(entity.expressId)}
                         />
                         <span className="flex-1 truncate">
                           {entity.entityName || `#${entity.expressId}`}

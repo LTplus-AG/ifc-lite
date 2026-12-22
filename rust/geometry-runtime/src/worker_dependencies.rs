@@ -9,7 +9,6 @@ use super::{
 use crate::protocol::BooleanOperation;
 use ifc_lite_geometry::document::RetainedRequest;
 use ifc_lite_geometry::math::mat4::compose_frame;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 /// Deepest admitted chain of retained Boolean and affine-copy operations.
@@ -90,10 +89,7 @@ pub struct RetainedBooleanIdentity {
 /// numerical result, not a final product receipt.
 #[derive(Debug)]
 pub struct RetainedDependencyResult {
-    solid: BrepHandle,
-    owner: crate::RuntimeOwner,
-    _lease: Arc<super::objects::ManagedObjectLease>,
-    object_live: Arc<AtomicBool>,
+    lease: Arc<super::objects::ManagedObjectLease>,
     mesh: TessellatedMesh,
     #[cfg(feature = "retained-runtime")]
     identity: RetainedBooleanIdentity,
@@ -107,7 +103,7 @@ impl RetainedDependencyResult {
     #[cfg(feature = "retained-runtime")]
     pub fn operation_identity(&self) -> &RetainedBooleanIdentity { &self.identity }
     pub fn solid(&self) -> BrepHandle {
-        self.solid
+        self.lease.solid()
     }
     /// Sealed from the actual result solid. An empty result is a valid,
     /// independently owned operand of later Booleans, not a failure.
@@ -129,22 +125,16 @@ impl RetainedDependencyResult {
         &self.lineage
     }
     pub fn owner(&self) -> &crate::RuntimeOwner {
-        &self.owner
+        self.lease.owner()
     }
     /// The producing process is live and the solid has not been released.
     pub fn validate_live(&self) -> Result<(), WorkerError> {
-        if self.owner.incarnation() == Some(self.solid.worker)
-            && self.object_live.load(Ordering::Acquire)
-        {
-            Ok(())
-        } else {
-            Err(WorkerError::WrongWorker)
-        }
+        self.lease.validate_live()
     }
     /// Live solid, shared lineage and operation count, for a further operation.
     pub(super) fn parts(&self) -> Result<(BrepHandle, Arc<RetainedLineage>, usize), WorkerError> {
         self.validate_live()?;
-        Ok((self.solid, self.lineage.clone(), self.operations))
+        Ok((self.lease.solid(), self.lineage.clone(), self.operations))
     }
 }
 
@@ -238,10 +228,7 @@ impl SmlibWorker {
             }
         };
         Ok(RetainedDependencyResult {
-            _lease: self.manage_object(solid)?,
-            object_live: self.object_liveness(solid)?,
-            solid,
-            owner: self.retained_owner(),
+            lease: self.manage_object(solid)?,
             mesh,
             #[cfg(feature = "retained-runtime")]
             identity: RetainedBooleanIdentity { operation, left: a, right: b,

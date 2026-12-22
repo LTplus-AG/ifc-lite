@@ -21,6 +21,9 @@ use super::primitives::{
 #[cfg(test)]
 #[path = "execution_tests.rs"]
 pub(super) mod execution_tests;
+#[cfg(test)]
+#[path = "producer_finiteness_tests.rs"]
+mod producer_finiteness_tests;
 
 /// Upper bound on the total number of symbolic primitives one extraction may
 /// emit, across every product in the file.
@@ -114,6 +117,9 @@ pub(super) struct SymbolicAccumulator {
     /// Refused appends, counted for tests. See [`Self::refusals`].
     #[cfg(test)]
     pub(super) refusals: usize,
+    /// Invalid geometry caught here, distinct from capacity refusals (#14201).
+    #[cfg(test)]
+    invalid_appends: usize,
     /// Estimated heap footprint charged so far. See [`MAX_SYMBOLIC_BYTES`].
     bytes: usize,
     /// Byte bound for this extraction, injectable alongside `limit`.
@@ -147,6 +153,8 @@ impl SymbolicAccumulator {
             exhausted: false,
             #[cfg(test)]
             refusals: 0,
+            #[cfg(test)]
+            invalid_appends: 0,
         }
     }
 
@@ -245,6 +253,10 @@ impl SymbolicAccumulator {
         // Execution stops are source-owned, not malformed input or truncation.
         if ifc_lite_geometry::resource::check_current().is_err() {
             return;
+        }
+        #[cfg(test)]
+        if !valid {
+            self.invalid_appends += 1;
         }
         if valid {
             if let Some(reason) = self.exceeded_by(payload) {

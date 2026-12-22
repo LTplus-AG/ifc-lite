@@ -142,3 +142,41 @@ export function buildPreviewData(parsedRows: CsvRow[], csvColumns: CsvColumn[]):
   if (parsedRows.length === 0) return [];
   return parsedRows.slice(0, 5).map((row) => csvColumns.map((col) => row[col.name] || ''));
 }
+
+export function buildReviewTableMapping(
+  title: string,
+  matchColumn: string,
+  reviewKey: TableMapping['identity']['key'],
+  mappings: MappingRow[],
+): TableMapping {
+  // Blank halves refuse as invalid-mapping
+  const columns = mappings
+    .filter((m) => (m.sourceColumn || m.targetProperty) && COLUMN_TYPES[m.valueType])
+    .map((m) => ({
+      column: m.sourceColumn,
+      target: 'property' as const,
+      pset: m.targetPset,
+      name: m.targetProperty,
+      valueType: COLUMN_TYPES[m.valueType]!,
+    }));
+
+  return {
+    version: 1,
+    kind: 'table.mapping',
+    title,
+    identity: { column: matchColumn, key: reviewKey },
+    columns,
+  };
+}
+
+export function deriveConnectorStep(
+  columnCount: number,
+  matchColumn: string,
+  mappingCount: number,
+  hasImportStats: boolean,
+): number {
+  if (hasImportStats) return 3;
+  if (columnCount > 0 && matchColumn && mappingCount > 0) return 2;
+  if (columnCount > 0) return 1;
+  return 0;
+}

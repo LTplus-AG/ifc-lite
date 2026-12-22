@@ -383,8 +383,10 @@ fn pr_8104_lossless_utf16_keys_remain_distinct_through_newtypes() {
     let DocumentValue::Object(entries) = &doc else {
         panic!("expected object")
     };
-    assert_eq!(entries[0].0, JsString::from("2"));
-    assert_eq!(entries[1].0, JsString::from("10"));
+    // Array indices ascending, then the BTreeMap's code-unit order: `\` (5C),
+    // D800, D800 DC00, DC00, FFFD. Rust's scalar order would put U+FFFD before U+10000.
+    let order: Vec<_> = entries.iter().map(|(key, _)| key.clone()).collect();
+    assert_eq!(order, [5, 6, 3, 0, 4, 1, 2].map(|i| keys[i].clone()));
     assert_eq!(from_document::<BTreeMap<JsString, i32>>(doc).unwrap(), map);
     for key in keys {
         let value = One(Newtype(Newtype(key)));
@@ -398,4 +400,28 @@ fn pr_8104_lossless_utf16_keys_remain_distinct_through_newtypes() {
     assert!(from_document::<One<i32>>(doc.clone()).is_err());
     assert!(from_document::<One<bool>>(doc.clone()).is_err());
     assert!(from_document::<One<String>>(doc).is_err());
+}
+
+#[test]
+fn pr_8104_keys_coerced_to_the_same_text_resolve_like_json_parse() {
+    // Distinct typed keys can coerce to one JSON key: 1, "1" and '1' all write "1".
+    #[derive(Serialize)]
+    #[serde(untagged)]
+    enum Coerced { Int(i32), Text(&'static str), Char(char) }
+    struct Entries(Vec<(Coerced, i32)>);
+    impl Serialize for Entries {
+        fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+            s.collect_map(self.0.iter().map(|(key, value)| (key, value)))
+        }
+    }
+    let value = Entries(vec![(Coerced::Text("z"), 0), (Coerced::Int(1), 1), (Coerced::Text("1"), 2),
+        (Coerced::Text("z"), 3), (Coerced::Char('1'), 4), (Coerced::Int(0), 5)]);
+    let json = serde_json::to_string(&value).unwrap();
+    assert_eq!(json, r#"{"z":0,"1":1,"1":2,"z":3,"1":4,"0":5}"#);
+    let parsed = parse_ordered_json(&json).unwrap();
+    assert_eq!(parsed, parse_ordered_json(r#"{"0":5,"1":4,"z":3}"#).unwrap());
+    let doc = to_document(&value).unwrap();
+    assert_eq!(parse_ordered_json(&ifc_lite_diff::sidecar_document::serialize_sidecar(&doc)).unwrap(), parsed);
+    assert_eq!(from_document::<BTreeMap<String, i32>>(doc).unwrap(),
+        serde_json::from_str::<BTreeMap<String, i32>>(&json).unwrap());
 }

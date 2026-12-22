@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Bypass per-entity memoization in cached-accessor.ts so repeated lookups miss the cache and fail validation-scale.test.ts (#13375).",
-  "key": "packages/ids/src/validation/cached-accessor.ts",
-  "mutation": "tests/evidence/ids-cached-accessor/bypass-memo-by-id.oracle.patch",
-  "test": "packages/ids/src/validation/validation-scale.test.ts"
-}

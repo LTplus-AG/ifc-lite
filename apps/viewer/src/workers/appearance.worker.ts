@@ -7,7 +7,7 @@ import type { ScanRegistrationRequest, ScanRegistrationReport } from '../lib/app
 
 import type { MeshTransferRequest, MeshTransferPlan, TransferPointPayload } from '../lib/appearance/scan/transfer-types';
 import init, * as wasmNs from '@ifc-lite/wasm';
-import { ensureWasmExtras } from '@ifc-lite/geometry';
+import { ensureWasmExtras, freeWasmInstanceQuietly } from '@ifc-lite/geometry';
 type IfcAPI = InstanceType<typeof wasmNs.IfcAPI>;
 import { decodePagePlan, decodeAtlasOutput } from '../lib/appearance/page-plan-output.js';
 import type { CapturedMeshPlan, CapturedMeshRequest, AnnotationPlanePlan, AnnotationPlaneRequest, PageAppearancePlan, PageAppearanceRequest, AppearanceCatalog, AppearanceCatalogRequest, AppearancePlan, AppearanceRequest, AppearanceWorkerRequest, AppearanceWorkerResponse } from '../lib/appearance/planner-types.js';
@@ -20,7 +20,7 @@ async function runAppearanceJob<T>(invoke: (api: IfcAPI) => Uint8Array, decode: 
   await Promise.all([init(), ensureWasmExtras()]);
   const api = new wasmNs.IfcAPI();
   try { return decode(invoke(api)); }
-  finally { api.free(); }
+  finally { freeWasmInstanceQuietly(api); }
 }
 export function runPdfFidelity(page: PdfVectorPage): Promise<PreparedPdfVectorPage> {
   return runAppearanceJob(api => api.preparePdfVectorPage(JSON.stringify(page)));

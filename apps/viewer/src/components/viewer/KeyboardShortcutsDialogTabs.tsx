@@ -17,6 +17,7 @@ import { useTranslation } from '@/i18n';
 import { formatLocaleDate } from '@/i18n/intlFormat';
 // Only the constant: the attribution module imports nothing from the SDK.
 import { THREEDCONNEXION_ATTRIBUTION } from '@/lib/spacemouse-driver/attribution';
+import { PlainButton } from '@/components/ui/plain-button';
 
 const GITHUB_URL = 'https://github.com/LTplus-AG/ifc-lite';
 
@@ -44,10 +45,10 @@ export function PrivacyBanner() { // exported for ViewportWelcomeCard.privacy.te
 
   return (
     <div className="pt-2 border-t">
-      <button
+      <PlainButton row
         aria-expanded={expanded}
         onClick={() => setExpanded(!expanded)}
-        className="flex items-center gap-2 w-full rounded-md bg-muted px-2.5 py-1.5 text-left transition-colors hover:bg-accent"
+        className="flex items-center gap-2 rounded-md bg-muted px-2.5 py-1.5 hover:bg-accent"
       >
         <ShieldCheck className="h-3.5 w-3.5 text-foreground shrink-0" />
         <span className="text-xs font-medium">{t('keyboardShortcuts.privacy.banner')}</span>
@@ -56,7 +57,7 @@ export function PrivacyBanner() { // exported for ViewportWelcomeCard.privacy.te
         ) : (
           <ChevronRight className="h-3 w-3 ml-auto shrink-0 text-muted-foreground" />
         )}
-      </button>
+      </PlainButton>
       {expanded && (
         <div className="mt-1.5 ml-1 space-y-1 text-xs text-muted-foreground">
           <p>
@@ -168,10 +169,10 @@ export function AboutTab() {
       {/* Package Versions */}
       {PACKAGE_VERSIONS.length > 0 && (
         <div className="pt-2 border-t">
-          <button
+          <PlainButton
             aria-expanded={showPackages}
             onClick={() => setShowPackages(!showPackages)}
-            className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors"
+            className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"
           >
             {showPackages ? (
               <ChevronDown className="h-3 w-3" />
@@ -180,7 +181,7 @@ export function AboutTab() {
             )}
             <Package className="h-3 w-3" />
             {t('keyboardShortcuts.about.packagesCount', { count: PACKAGE_VERSIONS.length })}
-          </button>
+          </PlainButton>
           {showPackages && (
             <div className="rounded-md border bg-muted/30 p-2 mt-1.5 max-h-48 overflow-y-auto">
               <div className="grid grid-cols-2 gap-x-4 gap-y-0.5">

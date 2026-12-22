@@ -259,6 +259,11 @@ fn named_imperial_project_units_and_positive_length_measure_factors_are_admitted
     let (out, _) = down(&model("IFC4", &with_project_unit(positive_factor))).unwrap();
     assert_eq!(records(&out, "IFCPROPERTYSET").len(), 2);
 
+    // #14314: the two component slots alone do not establish the record type.
+    let wrong_type = positive_factor.replace("IFCMEASUREWITHUNIT", "IFCVECTOR");
+    let error = down(&model("IFC4", &with_project_unit(&wrong_type))).unwrap_err();
+    assert!(error.contains("IFCPROJECTEDCRS"), "{error}");
+
     // Non-positive factor still refuses.
     let zero_factor = positive_factor.replace("0.5", "0.");
     let error = down(&model("IFC4", &with_project_unit(&zero_factor))).unwrap_err();
@@ -331,12 +336,36 @@ fn a_conversion_based_map_unit_is_carried_when_the_readers_scale_matches_its_fac
 }
 
 #[test]
+fn a_map_unit_needs_an_actual_measure_with_unit_14314() {
+    // #14 is the project's millimetre. 304.8 mm is exactly one FOOT.
+    let source = with_unit("FOOT", "304.8").replace("IFCLENGTHMEASURE(304.8),#7", "IFCLENGTHMEASURE(304.8),#14");
+    let (out, _) = down(&model("IFC4", &source)).unwrap();
+    assert_eq!(read(&out).unwrap().map_unit_scale, Some(0.3048));
+
+    let wrong_type = source.replace("IFCMEASUREWITHUNIT", "IFCVECTOR");
+    let error = down(&model("IFC4", &wrong_type)).unwrap_err();
+    assert!(error.contains("IFCPROJECTEDCRS"), "{error}");
+}
+
+#[test]
 fn a_conversion_based_map_unit_with_an_escaped_name_is_read_back_at_its_scale_12564() {
     for name in [r"\X\46OOT", r"\X2\0046\X0\OOT"] {
         let (out, _) = down(&model("IFC4", &with_unit(name, "0.3048"))).unwrap();
         let label = format!("IFCLABEL('{name}')");
         assert!(property(&out, "MapUnit").is_some_and(|line| line.contains(&label)));
         assert_eq!(read(&out).unwrap().map_unit_scale, Some(0.3048));
+    }
+}
+
+/// #14048: a comment in the ConversionFactor's value is trivia, as the readers take it.
+#[test]
+fn a_commented_conversion_factor_is_read_as_the_readers_read_it_14048() {
+    // On one line, and across LF and CRLF, as the TypeScript twin reads it.
+    for eol in ["", "\n", "\r\n"] {
+        let source = with_unit("FOOT", "0.3048").replace("IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.3048)", &format!("IFCMEASUREWITHUNIT(/* ft */IFCLENGTHMEASURE(/* m */{eol}0.3048)"));
+        let (out, _) = down(&model("IFC4", &source)).unwrap();
+        assert!(property(&out, "MapUnit").is_some_and(|l| l.contains("IFCLABEL('FOOT')")), "{eol:?}: {out}");
+        assert_eq!(read(&out).unwrap().map_unit_scale, Some(0.3048), "{eol:?}");
     }
 }
 

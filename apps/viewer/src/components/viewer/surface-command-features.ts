@@ -26,6 +26,7 @@ export const COMMAND_FEATURE: Readonly<Partial<Record<SurfaceCommandId, FeatureI
   'tool:walkFromPoint': 'tools.walk',
 
   // Panel commands without a `panelId` take their panel's feature from PANEL_FEATURE.
+  'view:sun-study': PANEL_FEATURE.environment,
   'view:lighting': PANEL_FEATURE.environment,
   'view:render': 'view.render',
   'vis:save-view': PANEL_FEATURE.presentation,

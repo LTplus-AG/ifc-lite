@@ -12,6 +12,7 @@
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { useTranslation } from '@/i18n';
 import { useAsyncRun } from '@/hooks/useAsyncRun';
+import { PlainButton } from '@/components/ui/plain-button';
 
 const ENGINE = '/retained-engine/';
 const LICENCES = [
@@ -52,10 +53,10 @@ export function RetainedEngineDetails({ fetcher = fetch }: { fetcher?: typeof fe
   };
   return (
     <div className="min-w-0 text-xs">
-      <button type="button" className="inline-flex items-center gap-1 text-sm hover:underline" aria-expanded={open} onClick={toggle}>
+      <PlainButton className="inline-flex items-center gap-1 text-sm hover:underline" aria-expanded={open} onClick={toggle}>
         {open ? <ChevronDown aria-hidden className="h-3.5 w-3.5" /> : <ChevronRight aria-hidden className="h-3.5 w-3.5" />}
         {t('retainedGeometry.panel.engine')}
-      </button>
+      </PlainButton>
       {open && (
         <div className="mt-1 space-y-0.5 pl-5 text-muted-foreground">
           {manifest.busy && <p>{t('retainedGeometry.panel.engineLoading')}</p>}

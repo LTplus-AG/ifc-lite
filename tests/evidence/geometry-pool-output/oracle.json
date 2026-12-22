@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "key": "packages/geometry/src/pool-output.ts",
+  "mutation": "tests/evidence/geometry-pool-output/transfer.oracle.patch",
+  "test": "packages/geometry/src/geometry-parallel-panic-forward.test.ts",
+  "why": "Reporting WASM heap size as mesh bytes corrupts pending worker telemetry before a load failure (#13378)."
+}

@@ -135,15 +135,36 @@ export async function resolveSafePath(
 export async function recheckLoadedFile(loaded: LoadedModel, ctx: PathContext, source: string): Promise<() => boolean> {
   const file = getLoadedSource(loaded);
   if (!file) return () => true;
-  // Empty without a limit, as in `modelAllowed`.
-  const limit = () => {
-    const ids = tokenOf(ctx)?.modelIds;
-    return ids?.length ? JSON.stringify(ids) : '';
-  };
-  const checked = limit();
+  const checked = limitOf(ctx);
   if (checked) ensureWithinRoots(file.path, await buildAllowedRoots(ctx), source);
   await rejectHiddenSource(file.path, ctx, `'${source}'`, file);
-  return () => limit() === checked;
+  return () => limitOf(ctx) === checked;
+}
+
+/** The models the token is limited to. Empty without a limit, as in `modelAllowed`. */
+function limitOf(ctx: PathContext): string {
+  const ids = tokenOf(ctx)?.modelIds;
+  return ids?.length ? JSON.stringify(ids) : '';
+}
+
+/** A file a tool has read. `source` is the path the caller gave. */
+export interface ReadFile { readonly path: string; readonly source: string }
+
+/**
+ * Check files that were read once more, with the token as it is now. As in {@link recheckLoadedFile}, this concerns
+ * only a token with `modelIds`. A tool gets this check through `withSafeReads` (safe-read.ts).
+ */
+export async function recheckReadFiles(files: readonly ReadFile[], ctx: PathContext): Promise<void> {
+  let checked: string;
+  do {
+    checked = limitOf(ctx);
+    if (!checked) return;
+    const roots = await buildAllowedRoots(ctx);
+    for (const { path, source } of files) {
+      ensureWithinRoots(path, roots, source);
+      await rejectHiddenSource(path, ctx, `'${source}'`);
+    }
+  } while (limitOf(ctx) !== checked);
 }
 
 /**

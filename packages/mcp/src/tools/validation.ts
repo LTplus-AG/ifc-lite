@@ -9,7 +9,6 @@
  * model_audit produces a Lighthouse-style health score per category.
  */
 
-import { readFile } from 'node:fs/promises';
 import { parseIDS, validateIDS, createTranslationService, type IDSValidationReport, type SupportedLocale } from '@ifc-lite/ids';
 import { IFC_ENTITY_NAMES, iterateEffectiveEntities } from '@ifc-lite/data';
 import { getInheritanceChainAcrossSchemas } from '@ifc-lite/parser';
@@ -18,7 +17,7 @@ import { EntityNode } from '@ifc-lite/query';
 import type { Tool } from './types.js';
 import { fmtInt, okResult, resolveModel } from './util.js';
 import { ToolErrorCode, ToolExecutionError } from '../errors.js';
-import { resolveSafePath } from '../safe-path.js';
+import { withSafeReads, type ReadText } from '../safe-read.js';
 import type { ToolContext } from '../context.js';
 import { buildIdsAccessor } from './ids-accessor.js';
 import { nativeReviewModel, reviewCaptures, reviewAccess } from './review-captures.js';
@@ -39,9 +38,9 @@ export const idsValidate = {
     },
     additionalProperties: false,
   },
-  async handler(input, ctx) {
+  handler: withSafeReads(async (input: Record<string, unknown>, ctx: ToolContext, read) => {
     const m = resolveModel(ctx, input.model_id as string | undefined);
-    const xml = await loadIdsXml(input, ctx);
+    const xml = await loadIdsXml(input, read.text);
 
     const idsDoc = parseIDS(xml);
     // `m.backend.getMutationView()` is null until the first `bim.mutate.*`
@@ -66,6 +65,7 @@ export const idsValidate = {
         },
       );
 
+      await read.recheck(); // The capture keeps the report.
       if (ctx.signal.aborted) throw new DOMException('Validation aborted', 'AbortError');
       captures.finish(capture, report);
       const summary = summarizeIdsReport(report);
@@ -77,7 +77,7 @@ export const idsValidate = {
       captures.abandon(capture, ctx.signal.aborted ? 'aborted' : 'producer-failed');
       throw error;
     }
-  },
+  }),
 } satisfies Tool;
 
 /**
@@ -89,13 +89,10 @@ export const idsValidate = {
  */
 export async function loadIdsXml(
   input: Record<string, unknown>,
-  ctx: ToolContext,
+  readText: ReadText,
 ): Promise<string> {
   if (typeof input.ids_xml === 'string') return input.ids_xml;
-  if (typeof input.ids_path === 'string') {
-    const abs = await resolveSafePath(input.ids_path, ctx, 'read');
-    return readFile(abs, 'utf-8');
-  }
+  if (typeof input.ids_path === 'string') return readText(input.ids_path);
   throw new ToolExecutionError({
     code: ToolErrorCode.INVALID_INPUT,
     message: 'Provide ids_xml or ids_path.',
@@ -153,8 +150,8 @@ const idsExplain: Tool = {
     },
     additionalProperties: false,
   },
-  async handler(input, ctx) {
-    const xml = await loadIdsXml(input, ctx);
+  handler: withSafeReads(async (input: Record<string, unknown>, ctx: ToolContext, read) => {
+    const xml = await loadIdsXml(input, read.text);
 
     const doc = parseIDS(xml) as { specifications?: Array<{ name?: string; applicability?: unknown; requirements?: unknown[] }> };
     const target = input.spec_name as string | undefined;
@@ -172,7 +169,7 @@ const idsExplain: Tool = {
     }));
     ctx.log.log('debug', 'ids_explain', { count: explanations.length });
     return okResult(`Loaded ${explanations.length} specification(s).`, { specifications: explanations });
-  },
+  }),
 };
 
 const modelAudit: Tool = {

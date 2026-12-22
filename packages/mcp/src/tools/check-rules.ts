@@ -9,24 +9,22 @@
  * allows. No second evaluator, no parity fixture.
  */
 
-import { readFile } from 'node:fs/promises';
 import { parseRuleSetFile, runRuleSet, type EvaluatorModel } from '@ifc-lite/rules';
 import type { Tool } from './types.js';
 import { okResult } from './util.js';
 import { ToolErrorCode, ToolExecutionError } from '../errors.js';
-import { resolveSafePath } from '../safe-path.js';
+import { withSafeReads, type ReadText } from '../safe-read.js';
 import { modelAllowed } from '../auth/scope.js';
 import type { ToolContext } from '../context.js';
 import { nativeReviewModel, reviewCaptures, reviewAccess } from './review-captures.js';
 import { READ_ONLY } from './annotations.js';
 
-async function loadRulesJson(input: Record<string, unknown>, ctx: ToolContext): Promise<unknown> {
+async function loadRulesJson(input: Record<string, unknown>, readText: ReadText): Promise<unknown> {
   let raw: string;
   if (typeof input.rules_json === 'string') {
     raw = input.rules_json;
   } else if (typeof input.rules_path === 'string') {
-    const abs = await resolveSafePath(input.rules_path, ctx, 'read');
-    raw = await readFile(abs, 'utf-8');
+    raw = await readText(input.rules_path);
   } else {
     throw new ToolExecutionError({ code: ToolErrorCode.INVALID_INPUT, message: 'Provide rules_json or rules_path.' });
   }
@@ -49,8 +47,8 @@ const checkRules: Tool = {
     },
     additionalProperties: false,
   },
-  async handler(input, ctx) {
-    const raw = await loadRulesJson(input, ctx);
+  handler: withSafeReads(async (input: Record<string, unknown>, ctx: ToolContext, read) => {
+    const raw = await loadRulesJson(input, read.text);
     const parsed = parseRuleSetFile(raw);
     if (!parsed.ok) {
       throw new ToolExecutionError({ code: ToolErrorCode.PARSE_FAILED, message: `Rule set is invalid: ${parsed.error}` });
@@ -78,6 +76,7 @@ const checkRules: Tool = {
     try {
       if (ctx.signal.aborted) throw new DOMException('Validation aborted', 'AbortError');
       const report = await runRuleSet({ ruleSet: parsed.file, models, signal: ctx.signal });
+      await read.recheck(); // The capture keeps the report.
       if (ctx.signal.aborted) throw new DOMException('Validation aborted', 'AbortError');
       captures.finish(capture, report);
       return okResult(
@@ -88,7 +87,7 @@ const checkRules: Tool = {
       captures.abandon(capture, ctx.signal.aborted ? 'aborted' : 'producer-failed');
       throw error;
     }
-  },
+  }),
 };
 
 export const checkRulesTools: Tool[] = [checkRules];

@@ -34,7 +34,7 @@ import {
 import {
   clearAllOverlayState, computeCreatedExpressIdBounds, deleteEntityOverlay,
   hasEntityOverlayChanges, readAttributeMutationsByEntity, readAttributeMutationsForEntity,
-  unstashEntityOverlay, writeEntityTypeOverlay, writePositionalAttributeOverlay,
+  restoreEntityRecord, writeEntityTypeOverlay, writePositionalAttributeOverlay,
   type EntityOverlayStateRefs,
 } from './entity-overlay-ops.js';
 import { snapshotAttributeValue } from './snapshot-attribute-value.js';
@@ -287,13 +287,11 @@ export class MutablePropertyView extends MutableOverlayState {
   }
   getEntityAlias(overlayId: number): number | null { return this.entityAliases.get(overlayId) ?? null; }
   resolveBaseEntityId(entityId: number): number { return this.entityAliases.get(entityId) ?? entityId; }
+  /** Undo of `deleteEntity` on an added record: it returns to its old position. A record new to this view is appended. */
   restoreNewEntity(entity: NewEntity): void {
     this.withDeferredAllocatorNotification(() => batchOverlayChanges(this, () => {
-      this.newEntities.set(entity.expressId, entity);
-      this.tombstones.delete(entity.expressId);
-      this.forgottenCreatedEntities.delete(entity.expressId);
+      restoreEntityRecord(this.overlayContext(), entity);
       if (entity.expressId > this.nextAllocatedId) this.nextAllocatedId = entity.expressId;
-      unstashEntityOverlay(this.overlayContext(), entity.expressId);
       this.indexAttributeOverride(entity.expressId);
       this.markOverlayChanged(entity.expressId); // listeners run once, after the entity is whole
     }));

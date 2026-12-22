@@ -12,6 +12,7 @@ import { sameOverlayValue } from './overlay-value-equality.js';
 import { captureCompoundInverse, priorKeyOrder, type CompoundInverse } from './compound-inverse.js';
 import type { OverlaySnapshot } from './cooperative-overlay-access.js';
 import type { NewEntity } from './types.js';
+import { EntityOrder, type EntityNeighbours } from './entity-order.js';
 import { restoreEntityOrder } from './restore-entity-order.js';
 import { cloneOverlay } from './clone-overlay.js';
 
@@ -21,6 +22,7 @@ const materializers = new WeakMap<object, () => object>();
 function materializeCollection(value: unknown): unknown {
   // structuredClone reads Map's native slots, bypassing custom iterators.
   if (value instanceof OrderedOverlayMap) return new Map(value);
+  if (value instanceof NewEntityMap) value.settle();
   return (value && typeof value === 'object' ? materializers.get(value)?.() : undefined) ?? value;
 }
 
@@ -41,8 +43,14 @@ function sparseMap<K, V, T extends Map<K, V>>(base: T): { value: T; changes(): C
   const localEntities = baseEntities ? new NewEntityMap() : null;
   let retired = false;
   let keyOrder: KeyOrder<K> | undefined;
-  let ordering: Map<number, number> | undefined;
-  const positionOf = (id: number): number => ordering?.get(id) ?? (base instanceof NewEntityMap
+  // Records this draft put back in place. `order` is complete once it exists;
+  // `ranks` is its numbering, rebuilt by the first ordered read after a move.
+  let order: EntityOrder | undefined, moved = false;
+  let ranks: Map<number, number> | undefined;
+  const ordering = (): Map<number, number> | undefined => !moved ? undefined
+    : ranks ??= new Map(order!.ids().map((id, i) => [id, i]));
+  const gone = new Map<number, EntityNeighbours>();
+  const positionOf = (id: number): number => ordering()?.get(id) ?? (base instanceof NewEntityMap
     ? inserted.has(id as K) ? base.creationOrderEnd() + localEntities!.positionOf(id) : base.positionOf(id) : Infinity);
   let size = base.size;
   const has = (key: K) => inserted.has(key) || (!removed.has(key) && base.has(key));
@@ -62,11 +70,26 @@ function sparseMap<K, V, T extends Map<K, V>>(base: T): { value: T; changes(): C
   }
   function* keys(): MapIterator<K> {
     if (keyOrder) { yield* keyOrder.keys(rawKeys(), has); return; }
-    if (!ordering) { yield* rawKeys(); return; }
-    for (const id of ordering.keys()) if (has(id as K)) yield id as K;
-    for (const key of rawKeys()) if (!ordering.has(key as number)) yield key;
+    const ranked = ordering();
+    if (!ranked) { yield* rawKeys(); return; }
+    for (const id of ranked.keys()) if (has(id as K)) yield id as K;
+    for (const key of rawKeys()) if (!ranked.has(key as number)) yield key;
   }
-  const restoreOrder = (ids: readonly number[]) => { ordering = new Map(ids.map((id, i) => [id, i])); };
+  const restoreOrder = (ids: readonly number[]) => { order = EntityOrder.from(ids); moved = true; ranks = undefined; };
+  const completeOrder = () => order ??= EntityOrder.from(keys() as Iterable<number>);
+  // Without an order of its own the draft follows the links of its base. Each
+  // deleted record keeps its live neighbours, so a run of them is one step.
+  const neighboursOf = (id: number): EntityNeighbours | undefined => {
+    if (order || inserted.has(id as K)) return completeOrder().neighboursOf(id);
+    const links = baseEntities?.neighboursOf(id);
+    if (!links) return undefined;
+    const live = (side: keyof EntityNeighbours): number | null => {
+      let at = links[side];
+      while (at !== null && removed.has(at as K)) at = (gone.get(at) ?? baseEntities!.neighboursOf(at))?.[side] ?? null;
+      return at;
+    };
+    return { previous: live('previous'), next: live('next') ?? (inserted.values().next().value as number | undefined) ?? null };
+  };
   // Read-only borrowers see an unmodified row in place. They never receive a
   // mutable alias (borrows are frozen copies), so the row needs no private copy
   // and no comparison when the transaction finishes.
@@ -98,16 +121,12 @@ function sparseMap<K, V, T extends Map<K, V>>(base: T): { value: T; changes(): C
     if (name === 'restoreBefore' && localEntities) return (before: ReadonlyMap<number, number | null>) => {
       if (before.size) restoreOrder(restoreEntityOrder(keys() as Iterable<number>, before));
     };
-    if (name === 'successorOf' && base instanceof NewEntityMap) return (id: number): number | null => {
-      if (ordering) { const ids = [...keys()]; return ids[ids.indexOf(id as K) + 1] as number ?? null; }
-      if (inserted.has(id as K)) {
-        let found = false;
-        for (const key of inserted) { if (found) return key as number; if (key === id) found = true; }
-        return null;
-      }
-      let next = base.successorOf(id);
-      while (next !== null && !has(next as K)) next = base.successorOf(next);
-      return next ?? (inserted.values().next().value as number | undefined) ?? null;
+    if (name === 'neighboursOf' && localEntities) return neighboursOf;
+    if (name === 'place' && localEntities) return (id: number, former: EntityNeighbours) => {
+      completeOrder().place(id, former);
+      // Publishing re-inserts a row that was deleted and restored here, so it
+      // needs this order even when the record ends up where the draft had it.
+      moved = true; ranks = undefined;
     };
     if (name === 'referenceSlotIds' && localEntities) return function* (type: string, slot: number, target: number | null) {
       const seen = new Set<number>();
@@ -125,15 +144,20 @@ function sparseMap<K, V, T extends Map<K, V>>(base: T): { value: T; changes(): C
     if (name === 'peekValues' && localEntities) return peekValues;
     if (name === 'has') return has;
     if (name === 'set') return (key: K, next: V) => {
-      if (!has(key)) { size++; keyOrder?.append(key); inserted.add(key); }
+      if (!has(key)) {
+        size++; keyOrder?.append(key); inserted.add(key); order?.append(key as number);
+        if (ranks?.has(key as number)) ranks = undefined;
+      }
       reads.set(key, next); localEntities?.set(key as number, next as NewEntity); return value;
     };
     if (name === 'delete') return (key: K) => {
       if (!has(key)) return false;
       keyOrder?.remove(key, rawKeys);
+      if (order) order.remove(key as number);
+      else if (baseEntities && !inserted.has(key)) gone.set(key as number, neighboursOf(key as number)!);
       size--; inserted.delete(key); removed.add(key); reads.delete(key); localEntities?.delete(key as number); return true;
     };
-    if (name === 'clear') return () => { for (const key of keys()) removed.add(key); keyOrder = undefined; inserted.clear(); reads.clear(); localEntities?.clear(); size = 0; };
+    if (name === 'clear') return () => { for (const key of keys()) removed.add(key); keyOrder = undefined; order = ranks = undefined; moved = false; inserted.clear(); reads.clear(); localEntities?.clear(); size = 0; };
     if (name === 'keys') return keys;
     if (name === 'values') return values;
     if (name === 'entries' || name === Symbol.iterator) return entries;
@@ -163,7 +187,7 @@ function sparseMap<K, V, T extends Map<K, V>>(base: T): { value: T; changes(): C
         const local = kind === 'ofType' ? localEntities!.ofType(String(query)) : localEntities!.referencing(Number(query));
         for (const entity of local) if (!seen.has(entity.expressId) && has(entity.expressId as K)) yield entity;
       };
-      yield* ordering ? [...matches()].sort((a, b) => positionOf(a.expressId) - positionOf(b.expressId)) : matches();
+      yield* ordering() ? [...matches()].sort((a, b) => positionOf(a.expressId) - positionOf(b.expressId)) : matches();
     };
     return Reflect.get(_target, name, _target);
   } }) as T;
@@ -180,12 +204,12 @@ function sparseMap<K, V, T extends Map<K, V>>(base: T): { value: T; changes(): C
       if (base.has(key)) before.set(key, structuredClone(old!));
       if (has(key)) after.set(key, structuredClone(next!));
     }
-    const order = ordering ? [...keys()] as number[] : undefined;
-    return { before, after, removed: removed.size > 0, reordered: Boolean(keyOrder || ordering), apply() {
+    const finalOrder = moved ? [...keys()] as number[] : undefined;
+    return { before, after, removed: removed.size > 0, reordered: Boolean(keyOrder || moved), apply() {
       for (const key of removed) base.delete(key);
       for (const [key, next] of after) base.set(key, structuredClone(next));
       if (base instanceof OrderedOverlayMap) keyOrder?.publish(base);
-      if (base instanceof NewEntityMap && order) base.restoreOrder(order);
+      if (base instanceof NewEntityMap && finalOrder) base.restoreOrder(finalOrder);
     } };
   } };
 }
@@ -269,7 +293,7 @@ export function sparseOverlay(original: OverlaySnapshot) {
       const base = original[field];
       const next = after[field];
       if (base instanceof NewEntityMap && next instanceof Map) for (const entry of entries) {
-        if (entry.present && !(next as Map<unknown, unknown>).has(entry.key)) entry.orderBefore = base.successorOf(entry.key as number);
+        if (entry.present && !(next as Map<unknown, unknown>).has(entry.key)) entry.orderBefore = base.neighboursOf(entry.key as number)?.next ?? null;
       }
     }
     const nextHistory = after.mutationHistory;

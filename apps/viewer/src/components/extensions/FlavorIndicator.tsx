@@ -16,6 +16,7 @@
 import { useEffect, useState } from 'react';
 import { Palette } from 'lucide-react';
 import { DEFAULT_FLAVOR_ID, type Flavor } from '@ifc-lite/extensions';
+import { PlainButton } from '@/components/ui/plain-button';
 import { Separator } from '@/components/ui/separator';
 import { useChanged } from '@/hooks/useChanged';
 import { useOptionalExtensionHost, useViewerRuntimePresent } from '@/sdk/extension-host-context';
@@ -70,8 +71,7 @@ export function FlavorIndicator({ onClick }: FlavorIndicatorProps) {
   return (
     <>
       <Separator orientation="vertical" className="h-3.5" />
-      <button
-        type="button"
+      <PlainButton
         onClick={onClick}
         aria-label={t('extensionsFlavors.flavorIndicator.activeAriaLabel', { name })}
         title={
@@ -79,11 +79,11 @@ export function FlavorIndicator({ onClick }: FlavorIndicatorProps) {
             ? t('extensionsFlavors.flavorIndicator.activeTitleWithDescription', { name, description })
             : t('extensionsFlavors.flavorIndicator.activeTitle', { name })
         }
-        className="relative flex items-center gap-1.5 rounded px-1 -mx-1 text-foreground transition-colors hover:text-foreground after:absolute after:inset-x-0 after:-top-1 after:-bottom-1 after:content-[''] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+        className="relative flex items-center gap-1.5 rounded px-1 -mx-1 text-foreground transition-colors hover:text-foreground after:absolute after:inset-x-0 after:-top-1 after:-bottom-1 after:content-['']"
       >
         <Palette className="h-3.5 w-3.5 text-primary" />
         <span className="max-w-36 truncate">{label}</span>
-      </button>
+      </PlainButton>
     </>
   );
 }

@@ -53,18 +53,7 @@ impl SpacePlate {
             return Err(EditError::DegenerateCut);
         }
         // Find the boundary half-edges of `face` leaving va and vb.
-        let mut ha = None;
-        let mut hb = None;
-        for h in self.face_half_edges(face) {
-            let o = self.half_edges[h.0 as usize].origin;
-            if o == va {
-                ha = Some(h);
-            }
-            if o == vb {
-                hb = Some(h);
-            }
-        }
-        let (ha, hb) = match (ha, hb) {
+        let (ha, hb) = match (self.cut_exit(face, va, vb), self.cut_exit(face, vb, va)) {
             (Some(a), Some(b)) => (a, b),
             _ => return Err(EditError::VerticesNotOnFace),
         };
@@ -130,6 +119,36 @@ impl SpacePlate {
         }
 
         Ok(vec![self.face_patch(face), self.face_patch(new_face)])
+    }
+
+    /// The boundary half-edge of `face` leaving `v` that a cut towards `toward`
+    /// starts from. The boundary visits a bridge end twice, once per side of
+    /// the bridge, so `v` can have several; take the visit whose interior
+    /// wedge holds `toward` (#14048), else the last, as before.
+    fn cut_exit(&self, face: FaceId, v: VertexId, toward: VertexId) -> Option<HalfEdgeId> {
+        let p = self.vertex_position(v)?;
+        let angle = |q: [f64; 2]| (q[1] - p[1]).atan2(q[0] - p[0]);
+        let cut = angle(self.vertex_position(toward)?);
+        let ccw = |from: f64, to: f64| (to - from).rem_euclid(std::f64::consts::TAU);
+        let mut last = None;
+        for h in self.face_half_edges(face) {
+            let he = &self.half_edges[h.0 as usize];
+            if he.origin != v {
+                continue;
+            }
+            // Face on the left: its wedge at `v` turns CCW from the outgoing
+            // edge to the reversed incoming one. A spur tip's wedge is full.
+            let out = angle(self.vertex_position(self.dest(h))?);
+            let incoming = self.half_edges[he.prev.0 as usize].origin;
+            let span = ccw(out, angle(self.vertex_position(incoming)?));
+            let span = if span > 0.0 { span } else { std::f64::consts::TAU };
+            let off = ccw(out, cut);
+            if off > 0.0 && off < span {
+                return Some(h);
+            }
+            last = Some(h);
+        }
+        last
     }
 
     /// Insert a new vertex at `(x, y)` on the undirected edge `edge` (and its
@@ -279,9 +298,11 @@ impl SpacePlate {
         if self.half_edges[o1.0 as usize].prev != t2 || self.half_edges[o2.0 as usize].prev != t1 {
             return Err(EditError::VertexNotDissolvable);
         }
-        // Both twins must carry one thickness value, so a mismatch refuses.
+        // Both twins must carry one thickness value, so a mismatch (or an
+        // unordered NaN) refuses.
         let ht = self.half_edges[t1.0 as usize].half_thickness;
-        if (ht - self.half_edges[t2.0 as usize].half_thickness).abs() > EPS {
+        let mismatch = (ht - self.half_edges[t2.0 as usize].half_thickness).abs();
+        if mismatch.is_nan() || mismatch > EPS {
             return Err(EditError::VertexNotDissolvable);
         }
         let fa = self.half_edges[t2.0 as usize].face; // face that saw Y→v→X

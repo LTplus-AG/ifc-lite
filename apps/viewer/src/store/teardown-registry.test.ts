@@ -31,7 +31,7 @@ const PINNED_SESSION_RESET_KEYS: readonly string[] = [
   'groundXrayEnabled', 'groundOpacity', // Discussion #12466 World context session preferences
   'serverPropertiesRuns', // #9538 model-owned optional property polling
   'appearanceReferenceEntry', // #6615 unopened section requests cannot outlive their live model session
-  'siteContextAbort', 'siteContextCategories', 'siteContextError', 'siteContextLastChoice', 'siteContextModels', 'siteContextProgress', 'siteContextRequest', 'siteContextStats', // site context: the fetch and its context models belong to the session
+  'siteContextAbort', 'siteContextCategories', 'siteContextError', 'siteContextLastChoice', 'siteContextModels', 'siteContextProgress', 'siteContextRequest', 'siteContextStats', 'siteContextVisualStyle', // site context: the fetch, its context models, and visual style reset with the session
   'floodCheck', 'floodColoursShown', // flood check: the screening result belongs to the session's checked model
   'lcaOverrides', 'lcaColoursShown', // #13356 LCA: overrides name the assessed models' materials
   'workspaceMode', 'session', // #6232 authoring session: it names one model and storey
@@ -248,7 +248,7 @@ const PINNED_OWNED_KEYS: readonly string[] = [
   'groundXrayEnabled', 'groundOpacity', // Discussion #12466 World context session preferences
   'serverPropertiesRuns', // #9538 model-owned optional property polling
   'appearanceReferenceEntry', // #6615 unopened section requests cannot outlive their live model session
-  'siteContextAbort', 'siteContextCategories', 'siteContextError', 'siteContextLastChoice', 'siteContextModels', 'siteContextProgress', 'siteContextRequest', 'siteContextStats', // site context: the fetch and its context models belong to the session
+  'siteContextAbort', 'siteContextCategories', 'siteContextError', 'siteContextLastChoice', 'siteContextModels', 'siteContextProgress', 'siteContextRequest', 'siteContextStats', 'siteContextVisualStyle', // site context: the fetch, its context models, and visual style reset with the session
   'floodCheck', 'floodColoursShown', // flood check: the screening result belongs to the session's checked model
   'lcaOverrides', 'lcaColoursShown', 'overlayLayers', // #13356 LCA: overrides name the assessed models' materials; the impact layer goes with them
   'workspaceMode', 'session', // #6232 authoring session: it names one model and storey

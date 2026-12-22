@@ -128,6 +128,7 @@ export function parseSidecar(json: string): StudioSidecar {
   if (errors.length) {
     throw new Error(`IDS Studio sidecar is incomplete or invalid: ${errors[0].path} ${errors[0].message}`);
   }
+  // `validateSidecarShape` checked the shape above; the snapshot is deliberately checked only in part.
   return value as unknown as StudioSidecar;
 }
 
@@ -209,8 +210,9 @@ export function attachSidecar(ids: IDSDocument, sidecar: StudioSidecar, options:
     try {
       const { doc, report } = reidentify(fromSnapshot, ids, { newId });
       return { doc, binding: 'reidentified', report, basis: 'snapshot' };
-    } catch {
+    } catch (err) {
       // A snapshot that passed the shape check but not the matcher falls back to fresh ids.
+      console.warn('[ids-authoring] sidecar snapshot could not be matched; using fresh node ids', err);
     }
   }
   return { doc: fromIdsDocument(ids, { docId: sidecar.docId, meta: sidecar.meta, newId }), binding: 'fresh' };

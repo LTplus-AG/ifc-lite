@@ -126,7 +126,7 @@ export interface ModelFinalizerContext {
 }
 
 export function createModelFinalizer(ctx: ModelFinalizerContext): FinalizeModel {
-  const { modelId, fileName, target, file, processedModel, options, trace, activity, isStale, isCurrent, setProgress, registerModelOffset, updateModel, live } = ctx;
+  const { modelId, fileName, target, processedModel, options, trace, activity, isStale, isCurrent, setProgress, registerModelOffset, updateModel, live } = ctx;
   return async (dataStore, geometryResult, schemaVersion, patch, instancedShards = [], gpuParametricBlobs = []) => {
     // A complete model carries its identity (#7022); the pass ran beside the load.
     const sourceContentHash = await trace.span('finalize.identityWait', () => live.placementIdentity);
@@ -216,7 +216,7 @@ export function createModelFinalizer(ctx: ModelFinalizerContext): FinalizeModel 
         schemaVersion,
         loadedAt: target.loadedAt ?? Date.now(),
         fileSize: live.loadedBufferByteLength,
-        ...(processedModel ? { processedModel } : { sourceFile: file }),
+        ...(processedModel ? { processedModel } : { sourceFile: ctx.file }),
         sourceHandle: options?.sourceHandle,
         idOffset,
         maxExpressId,

@@ -92,6 +92,7 @@ export function ClashBcfExportDialog({ open, onOpenChange: setOpen, scope, onSco
     () => (result && clashIds ? summarizeClashes(result.clashes.filter((clash) => clashIds.has(clash.id))) : result?.summary)?.bySeverity,
     [result, clashIds],
   );
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- bcfPreview is stable and reads the clash result from the store, so a new run must recount the topics
   const preview = useMemo(() => bcfPreview(config), [bcfPreview, config, result]);
 
   const toggleSeverity = useCallback((sev: ClashSeverity) => {

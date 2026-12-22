@@ -10,7 +10,7 @@
  *   - instanced transparent override pass issuance
  */
 
-import { describe, it } from 'node:test';
+import { describe, it, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import type { DecodedInstancedShard, MeshData } from '@ifc-lite/geometry';
 import { Renderer } from './index.js';
@@ -23,6 +23,10 @@ import {
 } from './mesh-rte-uniforms.js';
 import type { Scene } from './scene.js';
 import type { Mesh, RenderOptions } from './types.js';
+
+// The stub pipeline cannot build the draw stream, which starts once a scene held for `settleMs`: stop the clock,
+// so that a slow machine draws the same frames as a fast one.
+mock.method(performance, 'now', () => 0);
 
 (globalThis as Record<string, unknown>).GPUBufferUsage ??= {
   MAP_READ: 1,

@@ -11,6 +11,7 @@
 
 import { useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { ChevronDown, ChevronRight, Download, GitBranch, Pencil, Plus, Trash2, Upload, X } from 'lucide-react';
+import { HiddenFileInput } from '@/components/ui/hidden-file-input';
 import { Button } from '@/components/ui/button';
 import { IconButton } from '@/components/ui/icon-button';
 import { confirmDialog, promptDialog } from '@/components/ui/confirm-dialog';
@@ -74,7 +75,7 @@ export function ChangeSetPanel({ onClose }: { onClose?: () => void }) {
         <Button type="button" size="sm" variant="outline" onClick={() => fileInput.current?.click()}>
           <Upload className="h-3 w-3" aria-hidden="true" />{t('changeSets.import')}
         </Button>
-        <input ref={fileInput} type="file" accept=".json,application/json" className="hidden" data-change-set-import onChange={(e) => void importFile(e)} />
+        <HiddenFileInput ref={fileInput} accept=".json,application/json" data-change-set-import onChange={(e) => void importFile(e)} />
       </div>
       <p className="px-3 pt-2 text-2xs text-muted-foreground">
         {rows.length === 0 ? t('changeSets.empty') : activeId === null ? t('changeSets.noActive') : t('changeSets.panel.intro')}

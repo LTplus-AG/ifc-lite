@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "A successful HTTP response cannot bypass the fixed source ETag pin.",
+  "key": "apps/server/src/context/elevation.rs",
+  "mutation": "tests/evidence/context-elevation-pin/behaviour.oracle.patch",
+  "test": "apps/server/src/context/elevation_tests.rs"
+}

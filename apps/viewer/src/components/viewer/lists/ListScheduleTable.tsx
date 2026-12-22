@@ -119,7 +119,7 @@ export function ListScheduleTable({
       if (len > maxLen) maxLen = len;
     }
     return Math.max(90, Math.min(320, maxLen * 7 + 34));
-  }), [scheduleColumns, groupChips.length, scheduleRows, widthOverrides]);
+  }), [scheduleColumns, groupChips, scheduleRows, widthOverrides]);
 
   const scheduleTotalWidth = useMemo(
     () => scheduleColumnWidths.reduce((a, b) => a + b, 0),

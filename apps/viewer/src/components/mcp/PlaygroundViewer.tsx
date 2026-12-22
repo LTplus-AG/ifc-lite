@@ -179,7 +179,7 @@ export const PlaygroundViewer = forwardRef<ViewerController, PlaygroundViewerPro
     // closure, so leaving it out would hand the dispatcher a controller that
     // reports `webglUnavailable: false` forever — the exact loop #2412 fixes,
     // just moved one level down.
-    [meshCount, unavailable],
+    [meshCount, sceneHandleRef, unavailable],
   );
 
   // Load geometry whenever the model changes (and the component is mounted —

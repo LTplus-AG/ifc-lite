@@ -11,7 +11,7 @@
  */
 
 import type { IfcDataStore, IfcSourceBytes } from '@ifc-lite/parser';
-import { asSourceBytes } from '@ifc-lite/parser';
+import { asSourceBytes, parseSourceHeader } from '@ifc-lite/parser';
 import { buildMergedHeader, mergedEnums } from './merged-header.js';
 import { collectReferencedEntityIds, getVisibleEntityIds } from './reference-collector.js';
 import { collectStyleEntities } from './style-closure.js';
@@ -28,7 +28,7 @@ import { bakeMutatedModels, needsBake } from './merged-bake.js';
 import { armMergedModel } from './schema-converter-material-referent.js';
 import { SharedProductShapes } from './merged-shared-shape.js';
 import { MergedGuids } from './merged-content-guids.js';
-import { yieldForPaint } from '@ifc-lite/data';
+import { fileSchemaIdentifier, validateStepTargetSchema, yieldForPaint } from '@ifc-lite/data';
 import { parseStepAttributeToken } from './merged-spatial-unify.js';
 import {
   buildMergeStats, collectNormalizeCaveats, finishMergedEntityLines, renderMergedEntity,
@@ -73,10 +73,26 @@ export class MergedExporter {
     this.models = models;
   }
 
+  private resolveTargetSchema(options: MergeExportOptions): { schema: IfcSchemaVersion; token: string; options: MergeExportOptions } {
+    const explicit = validateStepTargetSchema(options.schema);
+    if (explicit) {
+      return {
+        schema: explicit.family,
+        token: explicit.token,
+        options: options.schema === explicit.family ? options : { ...options, schema: explicit.family },
+      };
+    }
+    const first = this.models[0]?.dataStore;
+    const schema = (first?.schemaVersion as IfcSchemaVersion) || 'IFC4';
+    const firstHeader = first?.sourceHeader ?? (first?.source && first.source.byteLength > 0 ? parseSourceHeader(first.source) : undefined);
+    const token = firstHeader?.schemaIdentifiers?.[0] || fileSchemaIdentifier(schema);
+    return { schema, token, options: { ...options, schema } };
+  }
+
   export(options: MergeExportOptions): MergeExportResult {
-    const onProgress = options.onProgress;
-    const schema = (options.schema || 'IFC4') as IfcSchemaVersion;
-    const header = buildMergedHeader(options, schema, this.models.length);
+    const { schema, token, options: resolvedOptions } = this.resolveTargetSchema(options);
+    const onProgress = resolvedOptions.onProgress;
+    const header = buildMergedHeader(resolvedOptions, schema, this.models.length, token);
 
     if (this.models.some(needsBake)) {
       throw new Error(
@@ -86,8 +102,8 @@ export class MergedExporter {
     }
     const models = withUsableSource(this.models);
     const access = this.storeAccess();
-    const setup = buildMergeSetup(options, models, access);
-    const containerDrops = planMergedContainerDrops(options, models, setup, access);
+    const setup = buildMergeSetup(resolvedOptions, models, access);
+    const containerDrops = planMergedContainerDrops(resolvedOptions, models, setup, access);
 
     const allEntityLines: string[] = [];
     const upgradePruning = new MergedUpgradePruning(schema);
@@ -206,14 +222,14 @@ export class MergedExporter {
     droppedContainerCount: number;
     totalEntities: number;
   }> {
-    const onProgress = options.onProgress;
-    const schema = (options.schema || 'IFC4') as IfcSchemaVersion;
-    const header = buildMergedHeader(options, schema, this.models.length);
+    const { schema, token, options: resolvedOptions } = this.resolveTargetSchema(options);
+    const onProgress = resolvedOptions.onProgress;
+    const header = buildMergedHeader(resolvedOptions, schema, this.models.length, token);
     const baked = await bakeMutatedModels(this.models, schema);
     const models = withUsableSource(baked.models);
     const access = this.storeAccess();
-    const setup = buildMergeSetup(options, models, access);
-    const containerDrops = planMergedContainerDrops(options, models, setup, access);
+    const setup = buildMergeSetup(resolvedOptions, models, access);
+    const containerDrops = planMergedContainerDrops(resolvedOptions, models, setup, access);
 
     const allEntityLines: string[] = [];
     const upgradePruning = new MergedUpgradePruning(schema);

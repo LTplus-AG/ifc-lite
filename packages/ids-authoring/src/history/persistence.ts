@@ -15,10 +15,10 @@
  * longer line up.
  */
 
-import { verifyNodeIndex } from '../document/node-index.js';
 import { STUDIO_SCHEMA_VERSION } from '../document/types.js';
+import { parseStudioDocument } from '../headless/read.js';
 import type { Uuid } from '../uuid.js';
-import type { History, StudioState } from './history.js';
+import type { HistoryEntry, StudioState } from './history.js';
 
 export const PERSISTED_FORMAT = 'ifc-lite.ids-studio.state';
 
@@ -50,23 +50,37 @@ function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
-function isHistory(v: unknown): v is History {
-  return isRecord(v) && Array.isArray(v.past) && Array.isArray(v.future);
+function isOpList(v: unknown): boolean {
+  return Array.isArray(v) && v.every((op) => isRecord(op) && typeof op.kind === 'string' && isRecord(op.payload));
+}
+
+function isHistoryEntry(v: unknown): v is HistoryEntry {
+  return isRecord(v) && typeof v.id === 'string' && typeof v.at === 'string'
+    && isOpList(v.ops) && isOpList(v.expanded) && isOpList(v.inverses);
+}
+
+function parseEntries(entries: unknown, side: 'past' | 'future'): HistoryEntry[] {
+  if (!Array.isArray(entries)) throw new Error('IDS Studio state record is incomplete');
+  return entries.map((entry: unknown, i) => {
+    if (!isHistoryEntry(entry)) throw new Error(`IDS Studio state has an invalid history entry: ${side}[${i}]`);
+    return entry;
+  });
 }
 
 /**
  * Validate an untrusted persisted record and return its state. Throws an
- * `Error` naming the first problem.
+ * `Error` naming the first problem. Undo and redo entries are checked for
+ * their shape; the reducer checks each op when it is replayed.
  */
 export function fromPersisted(value: unknown): StudioState {
   if (!isRecord(value) || value.format !== PERSISTED_FORMAT) throw new Error('not an IDS Studio state record');
   if (value.version !== STUDIO_SCHEMA_VERSION) throw new Error(`unsupported IDS Studio state version ${String(value.version)}`);
   const state = value.state;
-  if (!isRecord(state) || !isRecord(state.doc) || !isHistory(state.history)) throw new Error('IDS Studio state record is incomplete');
-  const restored = state as unknown as StudioState;
-  const problems = verifyNodeIndex(restored.doc);
-  if (problems.length) throw new Error(`IDS Studio state has an inconsistent node index: ${problems[0]}`);
-  return restored;
+  if (!isRecord(state) || !isRecord(state.doc) || !isRecord(state.history)) throw new Error('IDS Studio state record is incomplete');
+  return {
+    doc: parseStudioDocument(state.doc),
+    history: { past: parseEntries(state.history.past, 'past'), future: parseEntries(state.history.future, 'future') },
+  };
 }
 
 /**

@@ -87,7 +87,7 @@ export function parseValue(
         const parsed: unknown = JSON.parse(trimmed);
         if (Array.isArray(parsed)) return parsed as PropertyValue;
       } catch {
-        // Not JSON. Fall through to the shape checks below.
+        // swallow-ok: not JSON; the shape checks below split it or return PARSE_INVALID
       }
       if (trimmed.includes(';')) return trimmed.split(';').map((s) => s.trim());
       if (trimmed.startsWith('[')) return PARSE_INVALID;

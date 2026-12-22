@@ -53,3 +53,38 @@ fn rtc_speculative_point_read_precedes_item_type_admission() {
     );
     assert_eq!(decoder.cache_size(), 3);
 }
+
+#[test]
+fn raw_rtc_probe_follows_the_first_authored_vertex_and_scales_once_13373() {
+    let data = "#1=IFCCARTESIANPOINT((3800000.,1100000.,2500.));
+                #2=IFCCARTESIANPOINT((3801000.,1101000.,3500.));
+                #3=IFCVERTEXPOINT(#1);
+                #4=IFCVERTEXPOINT(#2);
+                #5=IFCEDGE(#3,#4);
+                #6=IFCORIENTEDEDGE(*,*,#5,.T.);
+                #7=IFCEDGELOOP((#6));
+                #8=IFCFACEOUTERBOUND(#7,.T.);
+                #9=IFCFACE((#8));
+                #10=IFCCONNECTEDFACESET((#9));
+                #11=IFCFACEBASEDSURFACEMODEL((#10));
+                #12=IFCOPENSHELL((#9));
+                #13=IFCSHELLBASEDSURFACEMODEL((#12));
+                #14=IFCCARTESIANPOINTLIST3D(((3800000.,1100000.,2500.),(0.,0.,0.)));
+                #15=IFCTRIANGULATEDFACESET(#14,$,.F.,((1,2,1)),$);
+                #16=IFCFACEBASEDSURFACEMODEL(($,#10));
+                #17=IFCCARTESIANPOINTLIST3D(((1.,2.),(3.,4.,5.)));
+                #18=IFCPOLYGONALFACESET(#17,.F.,(),$);";
+    let mut decoder = EntityDecoder::new(data);
+    let router = GeometryRouter::with_scale(0.001);
+    let mut anchor = |id| {
+        let item = decoder.decode_by_id(id).unwrap();
+        router.representation_item_first_vertex_meters(&item, &mut decoder)
+    };
+    for id in [9, 11, 13, 15] {
+        assert_eq!(anchor(id), Some((3800., 1100., 2.5)), "item #{id}");
+    }
+    // A sparse first shell or a short coordinate row gives no evidence.
+    // Skipping ahead to the next member would change the model anchor.
+    assert_eq!(anchor(16), None);
+    assert_eq!(anchor(18), None);
+}

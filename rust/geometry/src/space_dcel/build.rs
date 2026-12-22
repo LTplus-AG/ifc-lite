@@ -7,7 +7,7 @@
 //! standalone room creation (`add_face`).
 
 use super::arrangement::Arrangement;
-use super::geom2d::{is_simple_polygon, polygon_area};
+use super::geom2d::{is_strictly_simple, polygon_area};
 use super::{
     check_finite, BuildOptions, EditError, Face, FaceId, FacePatch, HalfEdge, HalfEdgeId,
     InputSegment, SpacePlate, Vertex, VertexId, EPS,
@@ -238,7 +238,9 @@ impl SpacePlate {
         source_element: Option<u32>,
     ) -> Result<FacePatch, EditError> {
         check_finite(points.as_flattened())?;
-        if points.len() < 3 || !is_simple_polygon(points) {
+        // Strict: a ring touching itself at a point would become a face whose
+        // boundary meets itself, which `add_face` promises to refuse (#14048).
+        if points.len() < 3 || !is_strictly_simple(points) {
             return Err(EditError::InvalidPolygon);
         }
         // Reject consecutive coincident points, including the closing wrap.

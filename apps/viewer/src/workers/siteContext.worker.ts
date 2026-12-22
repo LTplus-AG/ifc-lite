@@ -43,7 +43,7 @@ scope.onmessage = (event) => {
   if (message?.type !== 'build') return;
   const { id, request } = message;
   void loadModules().then(([
-    { createSwissGeodata }, { buildSiteContext, encodeSiteContextGlb, SiteContextCoverageError },
+    { createSwissGeodata }, { buildSwissContextFromPlan, planSwissContextAtSite, encodeSiteContextGlb, SiteContextCoverageError },
     { createSiteContextResponseCache, tilesCacheView }, { swisstopoFetch }, { categoryOrigin },
   ]) => {
     const counting = swisstopoFetch();
@@ -55,30 +55,35 @@ scope.onmessage = (event) => {
     const stats = () => ({ requests: counting.requests, bytes: counting.bytes, cacheHits: cache.hits });
     const subject = request.subject || request.egrid
       ? { subject: { ...request.subject, ...(request.egrid ? { egrid: request.egrid } : {}) } } : {};
-    return buildSiteContext({
-      centre: request.centre,
-      radius: request.radius,
-      layers: request.categories,
-      resolution: 'auto',
-      ...subject,
-      geodata,
-      buildings: {
-        fetch: counting.fetch,
-        cache: tilesCacheView(cache),
-        dracoModuleOptions: { locateFile: () => dracoWasmUrl },
-        ...buildingsReadBudget(request.radius),
-      },
-      onProgress: (progress) => scope.postMessage({ type: 'progress', id, progress }),
-      onLayer: (layer) => {
-        const bytes = encodeSiteContextGlb({
-          crs: 'EPSG:2056', verticalCrs: 'EPSG:5728', origin: categoryOrigin(request.centre, layer), layers: [layer],
-        });
-        scope.postMessage({
-          type: 'category', id, kind: layer.kind, bytes, hasGeometry: hasGeometry(layer),
-          complete: layer.complete, issues: layer.issues, attribution: layer.attribution,
-        }, [bytes.buffer as ArrayBuffer]);
-      },
-    }).then(
+    return planSwissContextAtSite(request.centre, request.radius, request.categories).then((plan) =>
+      buildSwissContextFromPlan(plan, {
+        centre: request.centre,
+        radius: request.radius,
+        layers: request.categories,
+        resolution: 'auto',
+        ...subject,
+        geodata,
+        buildings: {
+          fetch: counting.fetch,
+          cache: tilesCacheView(cache),
+          dracoModuleOptions: { locateFile: () => dracoWasmUrl },
+          ...buildingsReadBudget(request.radius),
+        },
+        onProgress: (progress) => scope.postMessage({ type: 'progress', id, progress }),
+        onLayer: (layer) => {
+          const selected = plan.layers.find(entry => entry.kind === layer.kind);
+          layer.provenance = { ...layer.provenance, catalogRevision: plan.catalogRevision,
+            providerPlan: JSON.stringify(selected) };
+          const bytes = encodeSiteContextGlb({
+            crs: 'EPSG:2056', verticalCrs: 'EPSG:5728', origin: categoryOrigin(request.centre, layer), layers: [layer],
+          });
+          scope.postMessage({
+            type: 'category', id, kind: layer.kind, bytes, hasGeometry: hasGeometry(layer),
+            complete: layer.complete, issues: layer.issues, attribution: layer.attribution,
+          }, [bytes.buffer as ArrayBuffer]);
+        },
+      }),
+    ).then(
       () => scope.postMessage({ type: 'complete', id, stats: stats() }),
       (error: unknown) => {
         console.error('[site-context] build failed:', error);

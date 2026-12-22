@@ -58,7 +58,8 @@ export function useListValueOptions(
       for (const [name] of discoverFilterStoreys(store, view)) names.add(name);
     }
     return [...names].sort();
-  }, [storeViews, mutationVersion]);
+    // `storeViews` is rebuilt on every mutation, as for `classificationSystems` below.
+  }, [storeViews]);
 
   const spatialNames = useMemo<Record<string, string[]>>(() => {
     const byLevel = {

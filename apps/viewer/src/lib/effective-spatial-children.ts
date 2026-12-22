@@ -32,11 +32,15 @@ function parsedParents(root: SpatialNode | undefined): Map<number, number> {
  * parent, IfcRelAggregates wins over IfcRelContainedInSpatialStructure (#1075),
  * and the first declared wins a tie. A parent the parsed tree chose keeps the
  * child for as long as the session still relates them.
+ *
+ * `treeNodes` are containers whatever class they have now: the panel passes the
+ * nodes it already lists, so retyping one does not hide everything below it.
  */
 export function effectiveSpatialChildren(
   store: IfcDataStore,
   view: MutablePropertyView,
   relationships: AggregationRelationships,
+  treeNodes?: ReadonlyMap<number, unknown>,
 ): (containerId: number, parsed: readonly number[]) => number[] {
   let parsedParent: Map<number, number> | undefined;
   const parentOf = (child: number): number | undefined => {
@@ -53,6 +57,7 @@ export function effectiveSpatialChildren(
   const root = store.spatialHierarchy?.project?.expressId;
   const isContainer = (child: number) => {
     if (child === root) return false; // The root stays the root, even retyped.
+    if (treeNodes?.has(child)) return true;
     const type = effectiveContextType(store, view, child);
     return isSpatialStructureTypeName(type) && type !== 'IfcProject';
   };
@@ -95,7 +100,7 @@ export function sessionSpatialStructure(
   const known = structures.get(view);
   if (known?.root === root && known.graph === store.relationships && known.key === key) return known.changed;
   const nodes = parsedNodes();
-  const childrenOf = effectiveSpatialChildren(store, view, relationships);
+  const childrenOf = effectiveSpatialChildren(store, view, relationships, nodes);
   // Each container is placed once, so the result is a tree whatever the edits relate.
   const placed = new Set([root.expressId]);
   const stack = [root.expressId];

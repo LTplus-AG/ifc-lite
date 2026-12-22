@@ -209,6 +209,29 @@ it('a project root retyped to a container stays the root (#14428)', () => {
   assert.strictEqual(project(), store.spatialHierarchy!.project, 'undone');
 });
 
+/** Children and elements per listed container, without comparing the collector. */
+const tree = () => Object.fromEntries(nodesOf(project()).map(node =>
+  [node.expressId, { children: node.children.map(child => child.expressId), elements: node.elements }]));
+
+it('a parsed container retyped to a product keeps its place and contents in the tree (#14428)', () => {
+  const parsed = tree();
+  for (const id of [SITE, BUILDING, ANNEX]) {
+    view.setEntityType(id, 'IfcWall');
+    assert.deepEqual(tree(), parsed, `#${id} retyped`);
+    assert.deepEqual(storeyRows(), [STOREY_1, STOREY_2]);
+    view.removeTypeMutation(id);
+    assert.strictEqual(project(), store.spatialHierarchy!.project, `#${id} undone`);
+  }
+});
+
+it('a parsed container retyped to a product and moved takes its contents along (#14428)', () => {
+  const parsed = tree();
+  view.deleteEntity(REL_BUILDING);
+  aggregate(ANNEX, [BUILDING]);
+  view.setEntityType(BUILDING, 'IfcWall');
+  assert.deepEqual(tree(), { ...parsed, [SITE]: { children: [ANNEX], elements: [] }, [ANNEX]: { children: [BUILDING], elements: [] } });
+});
+
 it('containers that hold themselves or each other are listed at most once (#14428)', () => {
   aggregate(ANNEX, [ANNEX]);
   assert.deepEqual(panel(), PARSED, 'a parsed Building holding itself');
@@ -261,10 +284,12 @@ it('a storey no container holds any more keeps its row among the unified storeys
 it('every kind of structural edit refreshes a structure already worked out (#14428)', () => {
   view.setAttribute(6, 'Name', 'Renamed wall');
   assert.deepEqual(panel(), PARSED);
-  view.setEntityType(ANNEX, 'IfcBuildingElementProxy');
-  assert.deepEqual(panel(), { ...PARSED, [SITE]: [BUILDING] }, 'retyped to a product');
-  view.setEntityType(ANNEX, 'IfcBuilding');
-  assert.deepEqual(panel(), PARSED, 'retyped back');
+  const created = newBuilding();
+  const rel = aggregate(SITE, [created]);
+  assert.deepEqual(panel(), { ...PARSED, [SITE]: [BUILDING, ANNEX, created] }, 'created');
+  view.setEntityType(created, 'IfcBuildingElementProxy');
+  assert.deepEqual(panel(), PARSED, 'retyped to a product');
+  for (const id of [rel, created]) view.deleteEntity(id);
   setStoreys([STOREY_2]);
   assert.deepEqual(panel(), { ...PARSED, [BUILDING]: [STOREY_2] }, 'edited relationship');
   setStoreys([STOREY_1, STOREY_2]);

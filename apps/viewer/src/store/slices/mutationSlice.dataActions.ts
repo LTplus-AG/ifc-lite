@@ -13,8 +13,7 @@ import { getLegacySourceMutationView, isLegacySourceRef, LEGACY_MUTATION_MODEL_I
 import type { Mutation, PropertyValue } from '@ifc-lite/mutations';
 import { PropertyValueType, QuantityType } from '@ifc-lite/data';
 import { validatePropertyDataType } from '@ifc-lite/export';
-import type { MapConversion } from '@ifc-lite/parser';
-import { positionCompletion } from '@/lib/geo/complete-position.js';
+import { georefCompletion } from '@/lib/geo/complete-position.js';
 import { pruneStashByModel } from './mutation-mesh-stash.js';
 import { mirroredSession, propertyBefore, rememberPublishedEdit } from './mutation-room-history.js';
 import { isGeorefMutation, pruneMutationHistory } from './mutation-history-prune.js';
@@ -51,17 +50,15 @@ export const createDataActions = (set: MutationSet, get: MutationGet): DataActio
       for (const entry of fields) {
         entityMuts[entry.field] = entry.value;
       }
-      // An edit that leaves the map position incomplete completes it here, in the same undo step (see complete-position.ts).
+      // An edit that leaves the georeference incomplete completes it here, in the same undo step (see complete-position.ts).
       type Written = { entity: 'projectedCRS' | 'mapConversion'; field: string; value: string | number; oldValue?: string | number };
       const written: Written[] = fields.map((f) => ({ entity, ...f }));
       const pending = { ...modelMuts, [entity]: entityMuts } as GeorefMutationData;
-      const completion = positionCompletion(state.models.get(modelId)?.ifcDataStore, pending, state.mutationViews.get(modelId));
-      const conversionMuts = { ...(entity === 'mapConversion' ? entityMuts : modelMuts.mapConversion) } as Record<string, unknown>;
-      for (const done of completion) {
-        conversionMuts[done.field] = done.value;
-        written.push({ entity: 'mapConversion', field: done.field, value: done.value });
+      for (const done of georefCompletion(state.models.get(modelId)?.ifcDataStore, pending, state.mutationViews.get(modelId))) {
+        pending[done.entity] = { ...pending[done.entity], [done.field]: done.value };
+        written.push(done);
       }
-      newGeorefMuts.set(modelId, { ...modelMuts, [entity]: entityMuts, ...(completion.length ? { mapConversion: conversionMuts as Partial<MapConversion> } : {}) });
+      newGeorefMuts.set(modelId, pending);
 
       // Track undo
       const nextMutations: Mutation[] = written.map(entry => ({

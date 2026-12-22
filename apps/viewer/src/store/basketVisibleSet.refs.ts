@@ -275,10 +275,13 @@ export function storeyContents(store: IfcDataStore, view: MutablePropertyView | 
   return subtree && view?.hasPendingChanges() ? contents : [...new Set([...effectiveSpatialMembers(store, view, storeyId), ...contents])];
 }
 
+/** `withContainers` also lists every container of the subtree, the start included:
+ *  a site's terrain is drawn under the site's own id (#14563). */
 export function collectSpatialSubtreeElementsWithIfcSpace(
   hierarchy: SpatialHierarchy | undefined,
   expressId: number,
-  relationships?: SpatialSubtreeRelationships
+  relationships?: SpatialSubtreeRelationships,
+  withContainers = false,
 ): number[] | null {
   if (!hierarchy?.project) return null;
 
@@ -315,7 +318,7 @@ export function collectSpatialSubtreeElementsWithIfcSpace(
     const [id, node] = stack.pop()!;
     if (visited.has(id)) continue;
     visited.add(id);
-    if (node ? isSpaceLikeSpatialType(node.type) : relationships?.hasOwnGeometry?.(id)) add(id);
+    if (withContainers || (node ? isSpaceLikeSpatialType(node.type) : relationships?.hasOwnGeometry?.(id))) add(id);
     addMembers(id, node?.elements ?? []);
     const parsed = new Map((node?.children ?? []).map(child => [child.expressId, child]));
     for (const child of relationships?.childrenOf?.(id, [...parsed.keys()]) ?? parsed.keys()) {

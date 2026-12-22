@@ -2,17 +2,14 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! #4067 behavioral reproduction: CSG diagnostic counts depend on cache
-//! execution order.
+//! #4067 / #4083: CSG diagnostic counts must not depend on cache execution
+//! order.
 //!
-//! `ItemDedupCache` (the "structural boolean cache" #4067 names) stores only
-//! `(Mesh, Option<u128>)` — see `rust/geometry/src/router/mod.rs`'s
-//! `ItemDedupCache` alias and `router/processing.rs`'s
-//! `process_representation_item` — never the `BoolFailure` diagnostics the
-//! uncached (MISS) build recorded via `record_topology_tear`
-//! (`csg/topology_diagnostic.rs`). A cache HIT for the same structural item
-//! therefore returns byte-identical geometry while silently omitting the
-//! diagnostic the first build recorded.
+//! An `ItemDedupCache` entry (the "structural boolean cache" #4067 names) holds
+//! the `BoolFailure` diagnostics recorded while its mesh was built, for example
+//! by `record_topology_tear` (`csg/topology_diagnostic.rs`). A cache HIT for the
+//! same structural item returns byte-identical geometry and reports the same
+//! failures. It used to report none.
 //!
 //! `WALL_WITH_OPEN_UNION` below is a real, parsed `IfcWall` whose Body item is
 //! `IFCBOOLEANRESULT(.UNION., openFacetedBrep, extrudedBox)`, where
@@ -164,19 +161,11 @@ fn open_union_records_kernel_error_uncached() {
 /// #4067's core mechanism: two structurally-identical builds of the SAME
 /// item, one sharing `ItemDedupCache` with the other. The first (MISS)
 /// records `KernelError`; the second (HIT) returns the byte-identical mesh
-/// but the shared cache carries no diagnostic payload, so `take_csg_failures`
-/// on the second router is empty. Independent (unshared) caches do NOT show
-/// this: both builds MISS and BOTH record — proving the omission is caused
-/// specifically by cache SHARING, not by processing the wall twice.
-// #4083: this reproduces the STILL-OPEN determinism half of #4067 — it fails
-// against current code by design (see the module doc above) and is not a
-// regression this branch introduces or fixes. `#[ignore]`d so `cargo test
-// --workspace` (the default CI "Rust tests" job) stays green; run it
-// explicitly with `cargo test -p ifc-lite-geometry -- --ignored` to see the
-// live reproduction. Remove the attribute once #4083 lands a real fix.
+/// and must report the same. Independent (unshared) caches do NOT hit in
+/// this: both builds MISS and BOTH record, so sharing must not change the
+/// count either.
 #[test]
-#[ignore = "known-bug reproduction for #4083 (open determinism half of #4067); fails by design until #4083 is fixed"]
-fn cache_hit_omits_the_kernel_error_the_cache_miss_recorded() {
+fn a_cache_hit_reports_the_kernel_error_the_cache_miss_recorded() {
     // Control: two INDEPENDENT (unshared) caches — both MISS, both record.
     {
         let mut decoder_a = fresh_decoder(WALL_WITH_OPEN_UNION);
@@ -234,8 +223,7 @@ fn cache_hit_omits_the_kernel_error_the_cache_miss_recorded() {
          (a divergence here would be a correctness bug, not #4067)"
     );
 
-    // THE BUG, asserted as the CORRECT invariant so this fails RED on today's
-    // code: a diagnostic that describes a real, structurally-present
+    // A diagnostic that describes a real, structurally-present
     // open-topology result must not depend on whether this particular caller
     // happened to hit or miss an unrelated mesh cache. `warm_count` (1) is
     // ground truth — the item genuinely tears — so `hit_count` must match it,
@@ -248,38 +236,20 @@ fn cache_hit_omits_the_kernel_error_the_cache_miss_recorded() {
     );
 }
 
-/// #4067's second mechanism: "concurrent misses may compute outside the
-/// mutex and each record the same diagnostic." A `Barrier` forces both
-/// threads to reach `process_element` at the same instant (no elapsed-time
-/// assertion — the race is on ordering, not on wall-clock duration): with an
-/// empty shared cache, both threads' cache lookups can miss before either has
-/// inserted, so BOTH independently run the union and BOTH record
-/// `KernelError` for what is, logically, one operation on one structural
-/// item. Run several iterations and report the observed split honestly
-/// (scheduling races are not guaranteed to reproduce on every run).
-///
-/// Unlike its sibling `cache_hit_omits_the_kernel_error_the_cache_miss_recorded`
-/// (still `#[ignore]`d — that one exercises the still-open OMISSION half of
-/// #4067, a cache HIT never reaching the recording code at all), this test
-/// exercises the DOUBLE-COUNT half that #4083's `item_dedup_cache.rs`
-/// `claim_diagnostic` latch fixes directly: two racing MISSES of the same
-/// key. With the fix in place it is deterministic (25/25 single-counted,
-/// observed locally over multiple runs; the `Barrier` removes the scheduling
-/// window that made the old, unfixed code merely flaky rather than always
-/// wrong) and is run un-ignored so this is the test the #4083 fix is actually
-/// checked against.
+/// #4067's second mechanism: concurrent misses compute outside the mutex, so
+/// both record. Two products of one item report it once each when the second
+/// hits the cache (above), so they must when both miss too. A `Barrier` makes
+/// both threads reach `process_element` at the same instant, with an empty
+/// shared cache (no elapsed-time assertion).
 #[test]
-fn barrier_controlled_concurrent_miss_does_not_double_count() {
+fn barrier_controlled_concurrent_misses_count_once_per_product() {
     const ITERATIONS: usize = 25;
-    let mut double_counted = 0usize;
-    let mut single_counted = 0usize;
-    let mut other = 0usize;
 
     for _ in 0..ITERATIONS {
         let shared: ItemDedupCache = GeometryRouter::new_dedup_cache();
         let barrier = Barrier::new(2);
-        let total = std::thread::scope(|scope| {
-            let counts: Vec<usize> = [(); 2]
+        let counts: Vec<usize> = std::thread::scope(|scope| {
+            [(); 2]
                 .map(|_| {
                     let shared = shared.clone();
                     let barrier = &barrier;
@@ -298,32 +268,8 @@ fn barrier_controlled_concurrent_miss_does_not_double_count() {
                 })
                 .into_iter()
                 .map(|h| h.join().expect("thread panicked"))
-                .collect();
-            counts.iter().sum::<usize>()
+                .collect()
         });
-        match total {
-            2 => double_counted += 1,
-            1 => single_counted += 1,
-            n => {
-                other += 1;
-                eprintln!("issue-4067 repro: unexpected total KernelError count {n} this iteration");
-            }
-        }
+        assert_eq!(counts, [1, 1], "each product reports the torn union once");
     }
-
-    eprintln!(
-        "issue-4067 concurrent-miss repro over {ITERATIONS} iterations: \
-         double-counted={double_counted} single-counted={single_counted} other={other}"
-    );
-    // THE BUG, asserted as the CORRECT invariant so this fails RED on today's
-    // code: one logical union of one structural item must be counted once,
-    // regardless of how many threads raced to compute it. `single_counted`
-    // must equal `ITERATIONS`.
-    assert_eq!(
-        single_counted, ITERATIONS,
-        "#4067: {double_counted}/{ITERATIONS} barrier-synchronized concurrent-miss iterations \
-         double-counted a single logical union (both racing threads missed the empty shared \
-         cache and each independently recorded its own KernelError) — \
-         single_counted={single_counted} other={other}"
-    );
 }

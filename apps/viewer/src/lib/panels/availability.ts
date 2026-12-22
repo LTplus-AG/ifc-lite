@@ -21,7 +21,7 @@ import { isCollabEnabled } from '@/lib/collab/config';
 import { isFeatureEnabled, type FeatureId } from '@/lib/features';
 import type { WorkspacePanelId } from './registry';
 
-export const PANEL_FEATURE: Readonly<Record<Exclude<WorkspacePanelId, 'hierarchy' | 'properties'>, FeatureId>> = {
+export const PANEL_FEATURE: Readonly<Record<Exclude<WorkspacePanelId, 'hierarchy' | 'properties' | 'site'>, FeatureId>> = {
   sources: 'files.sources',
   measurements: 'tools.measure',
   lens: 'view.lens',

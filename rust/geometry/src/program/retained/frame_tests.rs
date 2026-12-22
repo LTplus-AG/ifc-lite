@@ -20,6 +20,30 @@ ENDSEC;END-ISO-10303-21;"
         )
 }
 
+/// A finite placement and a finite mapping that overflow only when they are
+/// combined. A placement holds at most what an f32 can (#14048), but a scale is
+/// not limited: 1e270 * 3e38 is beyond the f64 range.
+fn overflowing_source() -> String {
+    let source = mapping_tests::mapped()
+        .replace(
+            "#113=IFCEXTRUDEDAREASOLID(#14,#5",
+            "#113=IFCEXTRUDEDAREASOLID(#14,#90",
+        )
+        .replace(
+            "OPERATOR3D($,$,#84,1.,$)",
+            "OPERATOR3DNONUNIFORM($,$,#84,1.E270,$,1.,1.)",
+        )
+        .replace(
+            "ENDSEC;END-ISO-10303-21;",
+            "#90=IFCAXIS2PLACEMENT3D(#91,$,$);#91=IFCCARTESIANPOINT((3.E38,0.,0.));
+ENDSEC;END-ISO-10303-21;",
+        );
+    for edit in ["(#14,#90", "#84,1.E270,$,1.,1.)", "#91=IFC"] {
+        assert!(source.contains(edit), "{edit}");
+    }
+    source
+}
+
 fn admission(bytes: &str) -> (Vec<RetainedPlanOperation>, std::result::Result<RetainedProductPlan, RetainedFailure>, u64) {
     let source = SourceBundle::new(bytes.as_bytes().to_vec());
     let mut decoder = source.decoder();
@@ -32,9 +56,8 @@ fn admission(bytes: &str) -> (Vec<RetainedPlanOperation>, std::result::Result<Re
 }
 
 #[test]
-fn finite_extrusion_and_product_translations_overflow_only_at_composition_and_refuse() {
-    let bytes = positioned_source("1.E308", "1.E308");
-    let (operations, result, domain) = admission(&bytes);
+fn finite_extrusion_and_mapping_overflow_only_at_composition_and_refuse() {
+    let (operations, result, domain) = admission(&overflowing_source());
     assert_eq!(
         operations.len(),
         1,
@@ -44,10 +67,10 @@ fn finite_extrusion_and_product_translations_overflow_only_at_composition_and_re
     assert!(value.source_from_evaluation().iter().all(|x| x.is_finite()));
     assert!(value.evaluation_from_source().iter().all(|x| x.is_finite()));
     assert!(value.object_frame().iter().all(|x| x.is_finite()));
-    assert_eq!(value.object_frame()[12], 1e308);
+    assert_eq!(value.object_frame()[12], 3e38);
     assert!(
         result.is_err(),
-        "1e308 + 1e308 must refuse the whole product plan"
+        "1e270 * 3e38 must refuse the whole product plan"
     );
 
     // S2 validates the original traversal domain before frame composition.
@@ -55,15 +78,11 @@ fn finite_extrusion_and_product_translations_overflow_only_at_composition_and_re
     // The same reached value also witnesses transactional placement: failure
     // must not change the slot, frames, lineage, or product-placed flag.
     let mut value = value.try_copy().unwrap();
-    let before = value.try_copy().unwrap();
     let translation = nalgebra::Matrix4::new_translation(&nalgebra::Vector3::new(1e308, 0., 0.));
-    assert!(value
-        .place_in_place(
-            &translation,
-            domain,
-            RetainedPlacementStage::Product { product_id: 10 }
-        )
-        .is_err());
+    let stage = RetainedPlacementStage::Product { product_id: 10 };
+    value.place_in_place(&translation, domain, stage).unwrap();
+    let before = value.try_copy().unwrap();
+    assert!(value.place_in_place(&translation, domain, stage).is_err());
     assert_eq!(
         value, before,
         "failed object-frame composition must leave the value unchanged"
@@ -95,54 +114,6 @@ fn source_frame_overflow_also_preserves_the_last_valid_occurrence() {
     assert_eq!(
         value, before,
         "failed source-frame composition must preserve the placed value"
-    );
-}
-
-fn unit_overflow_source() -> String {
-    positioned_source("2.E305", "0.")
-        .replace("$,.METRE.", ".KILO.,.METRE.")
-        .replace("#90,#15,3.)", "#90,#15,0.003)")
-        .replace("$,$,2.,4.)", "$,$,0.002,0.004)")
-        .replace(
-            "#90=IFCAXIS2PLACEMENT3D(#91,$,$)",
-            "#90=IFCAXIS2PLACEMENT3D(#91,$,#92)",
-        )
-        .replace(
-            "ENDSEC;END-ISO-10303-21;",
-            "#92=IFCDIRECTION((1.,1.,0.));ENDSEC;END-ISO-10303-21;",
-        )
-}
-
-#[test]
-fn source_unit_composition_overflow_refuses_before_admitting_a_construction() {
-    // A 45-degree source rotation keeps each inverse-frame translation at
-    // about 1.414e308, while the unrotated unit-scaled X would be 2e308.
-    // Thus the source lowerer's finite inverse does not imply finite composition.
-    let bytes = unit_overflow_source();
-    // Prove the reached source lowerer succeeds with finite frames; refusal
-    // must be caused by unit composition, not an unrelated source error.
-    let source = SourceBundle::new(bytes.as_bytes().to_vec());
-    let mut decoder = source.decoder();
-    let router = GeometryRouter::with_units(&bytes, &mut decoder);
-    assert_eq!(router.unit_scale(), 1000.);
-    let solid = decoder.decode_by_id(13).unwrap();
-    let recipe = crate::document::RetainedRecipe::Extrusion(crate::document::RetainedExtrusion {
-        source: crate::analytic::with_source_capture(|| {
-            crate::analytic::extract_analytic_extrusion(&solid, &mut decoder)
-        }),
-        length_unit_scale: router.unit_scale(),
-    });
-    let payload = recipe.lower().unwrap();
-    assert!(payload.source_from_evaluation.iter().all(|x| x.is_finite()));
-    assert!(payload.evaluation_from_source.iter().all(|x| x.is_finite()));
-    let (operations, result, _) = admission(&bytes);
-    assert!(
-        result.is_err(),
-        "initial unit composition must refuse the whole plan"
-    );
-    assert!(
-        operations.is_empty(),
-        "non-finite constructions cannot be admitted"
     );
 }
 

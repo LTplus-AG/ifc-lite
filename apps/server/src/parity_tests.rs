@@ -716,6 +716,67 @@ async fn issue_4459_old_json_response_is_reparsed_without_changing_request_ident
     );
 }
 
+/// #14048: the entries stored under the current keys hold the symbols of the
+/// current extractor. The door swing is an arc through three listed points,
+/// sampled to 15; an older entry has straight lines through the listed four.
+#[tokio::test]
+async fn issue_14048_the_current_entries_hold_a_sampled_arc() {
+    use crate::routes::parse::cache_keys::{
+        json_response_cache_key, request_cache_key, symbolic_cache_key,
+    };
+    const DOOR: &str = "\
+#110=IFCCARTESIANPOINTLIST2D(((0.,0.),(0.9,0.),(0.636396103067893,0.636396103067893),(0.,0.9)));
+#111=IFCINDEXEDPOLYCURVE(#110,(IFCLINEINDEX((1,2)),IFCARCINDEX((2,3,4)),IFCLINEINDEX((4,1))),.F.);
+#112=IFCSHAPEREPRESENTATION(#2,'Annotation','Annotation2D',(#111));
+#113=IFCPRODUCTDEFINITIONSHAPE($,$,(#112));
+#114=IFCANNOTATION('AnnoDoor00000000000001',$,'Door',$,$,#40,#113);
+ENDSEC;
+END-ISO-10303-21;
+";
+    let content = FIXTURE.replace("ENDSEC;\nEND-ISO-10303-21;\n", DOOR);
+    assert!(content.contains("#114="), "the door is in the file");
+    let state = test_state("14048-sampled-arc").await;
+    let key = request_cache_key(content.as_bytes(), &Default::default(), Default::default());
+    let response = post_content(&state, "/api/v1/parse", content.as_bytes()).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    // The route stores the symbols, then the response, in a spawned task.
+    let json_key = json_response_cache_key(&key);
+    let mut stored = None;
+    for _ in 0..400 {
+        stored = state.cache.get_bytes(&json_key).await.unwrap();
+        if stored.is_some() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    let body: Value = serde_json::from_slice(&stored.expect("a stored response")).unwrap();
+    let sidecar = state
+        .cache
+        .get_bytes(&symbolic_cache_key(&key))
+        .await
+        .unwrap();
+    let sidecar: Value = serde_json::from_slice(&sidecar.expect("stored symbols")).unwrap();
+    for (entry, symbols) in [("response", &body["symbolic_data"]), ("symbols", &sidecar)] {
+        let lines = symbols["polylines"].as_array().expect("polylines");
+        let door = lines
+            .iter()
+            .find(|line| line["express_id"] == 114)
+            .unwrap_or_else(|| panic!("{entry}: no door in {lines:?}"));
+        let points: Vec<f64> = door["points"]
+            .as_array()
+            .expect("points")
+            .iter()
+            .map(|v| v.as_f64().unwrap())
+            .collect();
+        assert_eq!(points.len(), 2 * 17, "{entry}: the swing is sampled");
+        // Between the leaf and the closing line every point is on the arc.
+        for point in points[2..32].chunks_exact(2) {
+            let radius = point[0].hypot(point[1]);
+            assert!((radius - 0.9).abs() < 1e-5, "{entry}: {point:?}");
+        }
+    }
+}
+
 /// #4706, second half: the JSON route answers a warm `CACHE_DIR` from the
 /// stored response BEFORE any extraction runs (`json.rs`), and that response
 /// carries `symbolic_data` inside it. Bumping the symbolic sidecar alone

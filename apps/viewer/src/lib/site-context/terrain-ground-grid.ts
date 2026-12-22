@@ -5,7 +5,7 @@
 import { localViewerToProjected } from '@ifc-lite/geometry';
 import { totalYupOffset } from '@/lib/geo/coordinate-frame';
 import { useViewerStore } from '@/store';
-import { sampleTerrainGroundGrid, type TerrainGroundGrid } from '@/hooks/ingest/regionalContextClient';
+import { sampleTerrainGroundGrid, type TerrainGroundGrid } from '@/hooks/ingest/terrainGroundGrid';
 import { APPROXIMATE_HEIGHTS } from './site-context-model';
 
 interface ProjectedTriangle {

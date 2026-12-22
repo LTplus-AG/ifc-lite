@@ -184,3 +184,42 @@ fn x2_a_refused_position_makes_the_whole_rectangular_probe_defer() {
     assert_eq!(found.r.column(0).into_owned(), Vector3::new(0.0, 1.0, 0.0));
     assert!(rect(&malformed).is_none(), "an invented +X frame must not reach the cut");
 }
+
+/// #13373. Both analytic cuts must recover the same placed, downward sweep.
+/// The profile and the sweep deliberately use different origins and extents.
+#[test]
+fn downward_opening_uses_the_solid_frame_and_profile_dimensions_13373() {
+    let data = "#1=IFCCARTESIANPOINT((10.,20.,30.));
+                #2=IFCAXIS2PLACEMENT3D(#1,$,$);
+                #3=IFCDIRECTION((0.,0.,-1.));
+                #4=IFCCARTESIANPOINT((1.,-2.));
+                #5=IFCAXIS2PLACEMENT2D(#4,$);
+                #6=IFCRECTANGLEPROFILEDEF(.AREA.,'Offset',#5,4.,6.);
+                #7=IFCEXTRUDEDAREASOLID(#6,#2,#3,8.);
+                #8=IFCEXTRUDEDAREASOLID(#6,#99,#3,8.);";
+    let router = GeometryRouter::new();
+    let mut decoder = EntityDecoder::new(data);
+    let item = decoder.decode_by_id(7).unwrap();
+    let placement = Matrix4::identity();
+    let rect = router
+        .rect_param_from_item(item.clone(), &placement, &mut decoder)
+        .unwrap();
+    let sweep = router
+        .extruded_solid_from_item(item, &placement, &mut decoder)
+        .unwrap();
+    assert_eq!(rect.center, Point3::new(11., 18., 26.));
+    assert_eq!(rect.half, [2., 3., 4.]);
+    assert_eq!(sweep.dir_sign, -1.);
+    assert_eq!(sweep.depth, 8.);
+    let midpoint = Point3::new(1., -2., sweep.dir_sign * sweep.depth / 2.);
+    assert_eq!(sweep.m.transform_point(&midpoint), rect.center);
+
+    // An explicit but dangling placement must defer both cuts.
+    let missing = decoder.decode_by_id(8).unwrap();
+    assert!(router
+        .rect_param_from_item(missing.clone(), &placement, &mut decoder)
+        .is_none());
+    assert!(router
+        .extruded_solid_from_item(missing, &placement, &mut decoder)
+        .is_none());
+}

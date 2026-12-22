@@ -24,6 +24,12 @@ export interface MeshWithBounds {
   expressId: number;
 }
 
+/**
+ * Keeps a ray along the edge of a box, which rounding could put just outside
+ * all the boxes that meet there. Same factor in the clash kernel's Rust BVH.
+ */
+const SLAB_MARGIN = 1 + 2 ** -40;
+
 export class BVH {
   private root: BVHNode | null = null;
   private meshes: MeshWithBounds[] = [];
@@ -337,7 +343,7 @@ export class BVH {
       tmin = Math.max(tmin, t0);
       tmax = Math.min(tmax, t1);
       
-      if (tmax < tmin) {
+      if (tmax * SLAB_MARGIN < tmin) {
         return false;
       }
     }

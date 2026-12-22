@@ -42,7 +42,7 @@ export interface IfcxParamBakedChild {
 }
 "#;
 
-/// Evaluate an ifcx-param 0.4.0 slice definition and bake the requested representations.
+/// Evaluate an ifcx-param 0.5.0 slice definition and bake the requested representations.
 /// `valuesJson` is an object of stored input values. Mesh buffers are owned by JS and
 /// contain flat XYZ coordinates in the occurrence frame and flat triangle indices.
 #[wasm_bindgen(js_name = evaluateIfcxParamSlice, unchecked_return_type = "IfcxParamSliceResult")]
@@ -238,7 +238,7 @@ impl Diagnostic {
                 code: Some("limitOutput"),
                 ..diagnostic
             },
-            BakeError::Rejected { path, .. } => diagnostic.located(None, path),
+            BakeError::Rejected { path, .. } => diagnostic.located(Some("kernelBoolean"), path),
             BakeError::Pending { path } => diagnostic.pending(path),
             _ => diagnostic,
         }
@@ -250,7 +250,8 @@ fn field_path(section: &str, name: &str) -> String {
 }
 
 fn success(evaluation: &Evaluation, bake: &Bake) -> Result<JsValue, JsValue> {
-    let records = jcs::canonical_string(evaluation.records()).map_err(|error| error.to_string())?;
+    let records =
+        jcs::canonical_string(&evaluation.records()).map_err(|error| error.to_string())?;
     parse_records_into(&records)?;
     let records = take_records();
     let children = Array::new();
@@ -266,47 +267,17 @@ fn success(evaluation: &Evaluation, bake: &Bake) -> Result<JsValue, JsValue> {
 }
 
 fn baked_child(name: &str, child: &BakedChild) -> Result<JsValue, JsValue> {
-    let invalid_mesh = || JsValue::from_str("Invalid mesh in ifcx-param bake output");
-    let Some(Value::Object(mesh)) = child.attributes.get("usd::usdgeom::mesh") else {
-        return Err(invalid_mesh());
-    };
-    let (Some(Value::Array(points)), Some(Value::Array(faces))) =
-        (mesh.get("points"), mesh.get("faceVertexIndices"))
-    else {
-        return Err(invalid_mesh());
-    };
-    let mut positions = Vec::with_capacity(3 * points.len());
-    for point in points {
-        let Value::Array(coords) = point else {
-            return Err(invalid_mesh());
-        };
-        let [Value::Number(x), Value::Number(y), Value::Number(z)] = coords.as_slice() else {
-            return Err(invalid_mesh());
-        };
-        positions.extend([*x, *y, *z]);
-    }
-    let mut indices = Vec::with_capacity(faces.len());
-    for index in faces {
-        // The bake writer stores u32 indices as exact f64 values.
-        let Value::Number(index) = index else {
-            return Err(invalid_mesh());
-        };
-        indices.push(*index as u32);
-    }
+    let positions = child.mesh.points.as_flattened();
+    let indices = child.mesh.triangles.as_flattened();
     let mesh = object([
-        ("positions", Float64Array::from(positions.as_slice()).into()),
-        ("indices", Uint32Array::from(indices.as_slice()).into()),
+        ("positions", Float64Array::from(positions).into()),
+        ("indices", Uint32Array::from(indices).into()),
     ])?;
-    let invisible = matches!(
-        child.attributes.get("usd::usdgeom::visibility"),
-        Some(Value::Object(visibility))
-            if matches!(visibility.get("visibility"), Some(Value::String(value)) if value == "invisible")
-    );
     object([
         ("name", name.into()),
         ("path", child.path.as_str().into()),
         ("outputDigest", child.output_digest.as_str().into()),
-        ("invisible", invisible.into()),
+        ("invisible", child.envelope.into()),
         ("mesh", mesh),
     ])
 }

@@ -20,32 +20,33 @@ use super::representation_walk::{
 use super::transform::{
     compose_transforms, resolve_context_transform, resolve_object_placement, ContextWcsPolicy,
 };
-use ifc_lite_core::{keyword_eq, slot, DecodedEntity, EntityDecoder, EntityScanner, IfcType};
+use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
 use rustc_hash::FxHashMap;
 use std::collections::HashMap;
 
-/// Occurrence express id -> `IfcRelDefinesByType.RelatingType` id.
-pub(super) fn build_type_of(content: &[u8], decoder: &mut EntityDecoder) -> FxHashMap<u32, u32> {
-    let mut type_of = FxHashMap::default();
-    let mut scanner = EntityScanner::new(content);
-    while let Some((id, type_name, start, end)) = scanner.next_entity() {
-        if !keyword_eq(type_name, "IFCRELDEFINESBYTYPE") {
-            continue;
-        }
-        let Ok(rel) = decoder.decode_at_with_id(id, start, end) else {
-            continue;
-        };
-        let (Some(type_id), Some(occurrences)) = (
-            rel.ref_at(slot::IfcRelDefinesByType::RELATING_TYPE),
-            rel.ref_list_at(slot::IfcRelDefinesByType::RELATED_OBJECTS),
-        ) else {
-            continue;
-        };
-        for occurrence in occurrences {
-            type_of.entry(occurrence).or_insert(type_id);
-        }
+/// Record one scanned `IfcRelDefinesByType` into the occurrence express id ->
+/// `RelatingType` id map. The scan itself is the extraction's single pre-pass
+/// (`color::build_prepass_indexes`); the first relation naming an occurrence
+/// wins.
+pub(super) fn record_type_assignment(
+    decoder: &mut EntityDecoder,
+    id: u32,
+    start: usize,
+    end: usize,
+    type_of: &mut FxHashMap<u32, u32>,
+) {
+    let Ok(rel) = decoder.decode_at_with_id(id, start, end) else {
+        return;
+    };
+    let (Some(type_id), Some(occurrences)) = (
+        rel.ref_at(slot::IfcRelDefinesByType::RELATING_TYPE),
+        rel.ref_list_at(slot::IfcRelDefinesByType::RELATED_OBJECTS),
+    ) else {
+        return;
+    };
+    for occurrence in occurrences {
+        type_of.entry(occurrence).or_insert(type_id);
     }
-    type_of
 }
 
 /// Draw the symbolic maps of `type_id` for the occurrence `entity`.
@@ -75,6 +76,10 @@ pub(super) fn walk_type_representation_maps(
     };
     let placement = resolve_object_placement(entity, decoder, unit_scale);
     let mut context_wcs_policy: Option<ContextWcsPolicy> = None;
+    // Fill provenance binds a direct fill only to a sole representation
+    // (#4459), the same rule `walk_own_representations` applies to the
+    // occurrence's own `Representations`.
+    let single_representation = maps.len() == 1;
     for rep_map in &maps {
         if out.is_exhausted() {
             break;
@@ -102,8 +107,7 @@ pub(super) fn walk_type_representation_maps(
         emit_shape_representation(
             &shape_rep,
             &base,
-            // Fill provenance binds a direct fill to a sole representation.
-            true,
+            single_representation,
             id,
             ifc_type_name,
             decoder,

@@ -7,6 +7,7 @@
 import { describe, expect, it } from 'vitest';
 import { PropertyTableBuilder, PropertyValueType, QuantityType, StringTable } from '@ifc-lite/data';
 import { MutablePropertyView, PARAMETER_VALUES_SET } from './index.js';
+import { restoreOverlay, snapshotOverlay } from './overlay-snapshot.js';
 
 const REFUSED = /IfcxParam_Values.*read-only/;
 
@@ -25,6 +26,7 @@ describe('the IfcxParam_Values set', () => {
     'deleting a value': v => v.deleteProperty(1, PARAMETER_VALUES_SET, 'length'),
     'replacing the set': v => v.createPropertySet(1, PARAMETER_VALUES_SET, [{ name: 'length', value: 3 }]),
     'deleting the set': v => v.deletePropertySet(1, PARAMETER_VALUES_SET),
+    'detaching the set by GlobalId': v => v.deletePropertySet(1, PARAMETER_VALUES_SET, { globalId: PARAMETER_VALUES_SET }),
     'renaming a value': v => v.renameProperty([1], { psetName: PARAMETER_VALUES_SET, propName: 'length' }, { psetName: PARAMETER_VALUES_SET, propName: 'size' }),
     'renaming the set': v => v.renameProperty([1], { psetName: PARAMETER_VALUES_SET }, { psetName: 'Pset_Other' }),
     'moving a property into the set': v => v.renameProperty([1], { psetName: 'Pset_Own', propName: 'Width' }, { psetName: PARAMETER_VALUES_SET, propName: 'Width' }),
@@ -47,6 +49,73 @@ describe('the IfcxParam_Values set', () => {
     const v = view();
     v.setProperty(2, PARAMETER_VALUES_SET, 'length', 3, PropertyValueType.Real);
     expect(v.getPropertyValue(2, PARAMETER_VALUES_SET, 'length')).toBe(3);
+  });
+
+  it('#13829 still detaches an ordinary namesake on the same object by its GlobalId', () => {
+    const table = new PropertyTableBuilder(new StringTable());
+    for (const psetGlobalId of [PARAMETER_VALUES_SET, 'own-gid']) {
+      table.add({ entityId: 1, psetName: PARAMETER_VALUES_SET, psetGlobalId, propName: 'length', propType: PropertyValueType.Real, value: 2 });
+    }
+    const v = new MutablePropertyView(table.build(), 'm');
+    v.deletePropertySet(1, PARAMETER_VALUES_SET, { globalId: 'own-gid' });
+    expect(v.getBasePropertiesForEntity(1).map(set => set.globalId)).toEqual([PARAMETER_VALUES_SET]);
+  });
+
+  it('#13829 refuses to detach the derived set before the extractor is installed', () => {
+    const v = new MutablePropertyView(null, 'm');
+    expect(() => v.deletePropertySet(1, PARAMETER_VALUES_SET, { globalId: PARAMETER_VALUES_SET })).toThrow(REFUSED);
+    expect(v.hasPendingChanges()).toBe(false);
+  });
+
+  describe('#13829 with a stored detach of the derived set', () => {
+    const derived = { name: PARAMETER_VALUES_SET, globalId: PARAMETER_VALUES_SET };
+    const install = (v: MutablePropertyView, native: object) => v.setOnDemandExtractor(() => [
+      { ...derived, ...native }, { ...derived, globalId: 'own-gid' }, { ...derived, globalId: 'other-gid' },
+    ].map(set => ({ ...set, properties: [{ name: 'length', type: PropertyValueType.Real, value: 2 }] })));
+    /** A journal from before the refusal: detach the derived set, detach a namesake, edit another set. */
+    const journal = (): string => {
+      const v = new MutablePropertyView(null, 'm');
+      v.deletePropertySet(1, PARAMETER_VALUES_SET, { globalId: 'old-gid' });
+      v.deletePropertySet(1, PARAMETER_VALUES_SET, { globalId: 'own-gid' });
+      v.setProperty(1, 'Pset_Own', 'Width', 3, PropertyValueType.Real);
+      return v.exportMutations().replaceAll('old-gid', PARAMETER_VALUES_SET);
+    };
+    const options = { sourceContentHash: 'sha256:' + 'a'.repeat(64) };
+    const loads: Record<string, (native: object) => MutablePropertyView> = {
+      'replayed before the extractor is installed': native => {
+        const v = new MutablePropertyView(null, 'm');
+        v.importMutations(journal());
+        install(v, native);
+        return v;
+      },
+      'replayed after the extractor is installed': native => {
+        const v = new MutablePropertyView(null, 'm');
+        install(v, native);
+        v.importMutations(journal());
+        return v;
+      },
+      'restored from a snapshot': native => {
+        const early = new MutablePropertyView(null, 'm');
+        early.importMutations(journal());
+        const v = new MutablePropertyView(null, 'm');
+        restoreOverlay(v, snapshotOverlay(early, options), options);
+        install(v, native);
+        return v;
+      },
+    };
+    // A native record id selects a set on its own, so cover sets with and without one.
+    for (const [how, load] of Object.entries(loads)) for (const native of [{}, { expressId: 7 }]) {
+      it(`keeps the set visible and read-only when ${how} (${'expressId' in native ? 'with' : 'without'} a record id)`, () => {
+        const v = load(native);
+        expect(v.getForEntity(1).map(set => set.globalId).slice(0, 2)).toEqual([PARAMETER_VALUES_SET, 'other-gid']);
+        expect(v.getPropertyValue(1, 'Pset_Own', 'Width')).toBe(3);
+        const rows = v.getMutationCount();
+        expect(() => v.setProperty(1, PARAMETER_VALUES_SET, 'length', 3, PropertyValueType.Real)).toThrow(REFUSED);
+        expect(v.getMutationCount()).toBe(rows);
+        v.deletePropertySet(1, PARAMETER_VALUES_SET, { globalId: 'other-gid' });
+        expect(v.getForEntity(1).filter(set => set.name === PARAMETER_VALUES_SET).map(set => set.globalId)).toEqual([PARAMETER_VALUES_SET]);
+      });
+    }
   });
 
   it('leaves the other sets of the object editable', () => {

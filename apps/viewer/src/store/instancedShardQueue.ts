@@ -55,7 +55,7 @@ const listeners = new Set<Listener>();
 // Bumped by every full discard (session reset, all models cleared). A load
 // captures it after its own reset; its shards are refused once it is behind.
 let generation = 0;
-const drops = { superseded: 0, ownerless: 0 };
+const drops = { superseded: 0, ownerless: 0, unreadable: 0 };
 
 /** Shards that were refused or dropped instead of uploaded, by reason. */
 export function instancedShardDrops(): Readonly<typeof drops> {
@@ -98,7 +98,8 @@ function modelIdsOf(shards: readonly PendingInstancedShard[]): Set<string> {
  */
 export function enqueueInstancedShards(modelId: string, shards: readonly ArrayBuffer[], fromGeneration: number | InstancedShardSupplyToken): void {
   if (shards.length === 0) return;
-  if (!supplyCurrent(modelId, fromGeneration)) {
+  // Fenced by discards, not by the epoch: a part dropped earlier in this load must not turn its later ones away.
+  if (typeof fromGeneration === 'number' ? fromGeneration !== generation : fromGeneration.generation !== generation || fromGeneration.discards !== discardsOf(modelId)) {
     noteDroppedInstancedShards('superseded', shards.length, [modelId]);
     return;
   }
@@ -153,10 +154,10 @@ export function drainInstancedShards(
  * takes the id next, nor fall back to another model's index).
  */
 export function discardInstancedShards(modelId?: string): void {
-  if (modelId === undefined) { generation++; forgetInstancedShardsBeforeReset(); }
+  if (modelId === undefined) { generation++; forgetInstancedShardsBeforeReset(); unreadableLoads.clear(); }
   // A model-scoped discard ends that model's supply even when nothing was queued: a load
   // still running for it must not feed the next supply (`instancedShardSupplyToken`).
-  else bumpModelEpoch(modelId);
+  else { bumpModelEpoch(modelId); modelDiscards.set(modelId, discardsOf(modelId) + 1); }
   const covers = (shard: PendingInstancedShard) => modelId === undefined || shard.modelId === modelId;
   const dropped = pending.filter(covers);
   // Taken by a running drain but not settled: it is not in `pending`, yet it never reached the scene.
@@ -179,17 +180,33 @@ export interface InstancedShardSupply { readonly modelId: string; readonly gener
 
 /**
  * Per model, within one queue generation: bumped whenever the model's queued shards are
- * dropped or discarded without a full reset. Shards and statements after the bump belong to
- * a new supply of that model, so it can be replaced without resetting every model.
+ * dropped or discarded without a full reset. A statement from before the bump no longer counts,
+ * so the model can be supplied again without resetting every model. That needs a discard first:
+ * after a mere drop, the rest of the same load still arrives at the new epoch.
  */
 const modelEpochs = new Map<string, number>();
 function bumpModelEpoch(modelId: string): void { modelEpochs.set(modelId, (modelEpochs.get(modelId) ?? 0) + 1); }
 export function instancedShardModelEpoch(modelId: string): number { return modelEpochs.get(modelId) ?? 0; }
 
-/** Captured by a producer when its load begins: the queue generation and the model's epoch. */
-export interface InstancedShardSupplyToken { readonly generation: number; readonly epoch: number }
+/** Per model: its own discards alone, which end a running load's right to queue. A dropped shard moves only the epoch. */
+const modelDiscards = new Map<string, number>();
+function discardsOf(modelId: string): number { return modelDiscards.get(modelId) ?? 0; }
+
+/** Loads the user was already told are missing a part, per load. */
+const unreadableLoads = new Set<string>();
+const loadKey = (modelId: string, from: Pick<InstancedShardSupplyToken, 'generation' | 'discards'>) => `${from.generation}/${from.discards}/${modelId}`;
+/** Note that a part of `modelId`'s current load could not be read. True the first time in a load, so the user is told once. */
+export function markInstancedShardsUnreadable(modelId: string): boolean {
+  const key = loadKey(modelId, instancedShardSupplyToken(modelId));
+  if (unreadableLoads.has(key)) return false;
+  unreadableLoads.add(key);
+  return true;
+}
+
+/** Captured by a producer when its load begins: the queue generation, the model's epoch and its discards. */
+export interface InstancedShardSupplyToken { readonly generation: number; readonly epoch: number; readonly discards: number }
 export function instancedShardSupplyToken(modelId: string): InstancedShardSupplyToken {
-  return { generation, epoch: instancedShardModelEpoch(modelId) };
+  return { generation, epoch: instancedShardModelEpoch(modelId), discards: discardsOf(modelId) };
 }
 /** Whether shards captured at `token` still belong to `modelId`'s current supply (a direct upload asks first). */
 export function instancedShardSupplyCurrent(modelId: string, token: InstancedShardSupplyToken): boolean { return supplyCurrent(modelId, token); }

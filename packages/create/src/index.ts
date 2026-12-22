@@ -57,6 +57,11 @@ export type { StationEquationParams } from './ifc-creator-alignment-referents.js
 export type * from './landxml/source-types.js';
 export type * from './landxml/result-types.js';
 
+// IFC4 and IFC4.3 from an IFCX file with ifcx-param data, by the export mapping of ifcx-param.
+export {
+  exportParametricIfcx, type ParametricIfcxExportOptions, type ParametricIfcxExportResult,
+} from './ifcx-export/export-parametric-ifcx.js';
+
 // In-store authoring API, kept separate from create-from-scratch types.
 export * from './in-store/index.js';
 

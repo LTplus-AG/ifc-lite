@@ -42,7 +42,7 @@ export async function* inflateBerlinTile(zip: Uint8Array, name: string | RegExp,
     },
   });
   const reader = input.pipeThrough(new DecompressionStream('deflate-raw')).getReader();
-  const cancel = () => { void reader.cancel().catch(() => undefined); };
+  const cancel = () => { void reader.cancel().catch(() => { /* swallow-ok: the read loop throws the abort reason */ }); };
   signal.addEventListener('abort', cancel, { once: true });
   let expanded = 0;
   let crc = 0xffffffff;
@@ -60,7 +60,7 @@ export async function* inflateBerlinTile(zip: Uint8Array, name: string | RegExp,
     if (expanded !== size || ((crc ^ 0xffffffff) >>> 0) !== u32(14)) throw new Error('Berlin ZIP member failed integrity check');
   } finally {
     signal.removeEventListener('abort', cancel);
-    await reader.cancel().catch(() => undefined);
+    await reader.cancel().catch(() => { /* swallow-ok: cleanup only; an error from the read itself is already on its way */ });
     reader.releaseLock();
   }
 }

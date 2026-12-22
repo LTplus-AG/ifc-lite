@@ -4,26 +4,28 @@
 
 import type { KeyboardEvent, MouseEvent } from 'react';
 import { useTranslation } from '@/i18n';
+import { CHAT_MIN_WIDTH } from './useScriptChatPane';
 
 interface ChatResizeHandleProps {
   width: number;
+  maxWidth: number;
   onWidthChange: (width: number) => void;
   onMouseDown: (event: MouseEvent) => void;
 }
 
-export function ChatResizeHandle({ width, onWidthChange, onMouseDown }: ChatResizeHandleProps) {
+export function ChatResizeHandle({ width, maxWidth, onWidthChange, onMouseDown }: ChatResizeHandleProps) {
   const { t } = useTranslation();
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     let next: number;
     switch (event.key) {
       case 'ArrowLeft': next = width + 20; break;
       case 'ArrowRight': next = width - 20; break;
-      case 'Home': next = 240; break;
-      case 'End': next = 700; break;
+      case 'Home': next = CHAT_MIN_WIDTH; break;
+      case 'End': next = maxWidth; break;
       default: return;
     }
     event.preventDefault();
-    onWidthChange(Math.min(700, Math.max(240, next)));
+    onWidthChange(next);
   };
 
   return (
@@ -36,10 +38,10 @@ export function ChatResizeHandle({ width, onWidthChange, onMouseDown }: ChatResi
       role="separator"
       aria-orientation="vertical"
       aria-label={t('scriptPanel.chat.resizeAriaLabel')}
-      aria-valuemin={240}
-      aria-valuemax={700}
+      aria-valuemin={CHAT_MIN_WIDTH}
+      aria-valuemax={maxWidth}
       aria-valuenow={width}
-      className="shell-splitter-v h-full focus-visible:outline-2 focus-visible:outline-primary"
+      className="shell-splitter-v h-full @max-2xl:hidden focus-visible:outline-2 focus-visible:outline-primary"
     />
   );
 }

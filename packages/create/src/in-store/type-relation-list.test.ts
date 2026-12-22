@@ -111,11 +111,25 @@ it.each([
   const anchor = resolveAuthoringAnchor(s.store, s.view);
   const { typeId } = addElementTypeToStore(s.editor, anchor,
     { Type: 'IfcDoorType', Name: 'Shared', PredefinedType: 'DOOR', OperationType: 'SINGLE_SWING_LEFT' });
+  const pset = s.editor.addEntity('IfcPropertySet', [generateIfcGuid(), null, 'Pset_DoorCommon', null, []]).expressId;
+  const origin = s.editor.addEntity('IfcCartesianPoint', [[0, 0, 0]]).expressId;
+  const placement = s.editor.addEntity('IfcAxis2Placement3D', [`#${origin}`, null, null]).expressId;
+  const shape = s.editor.addEntity('IfcShapeRepresentation', [null, 'Body', 'MappedRepresentation', []]).expressId;
+  const map = s.editor.addEntity('IfcRepresentationMap', [`#${placement}`, `#${shape}`]).expressId;
+  s.editor.setPositionalAttribute(typeId, 5, [`#${pset}`]);
+  s.editor.setPositionalAttribute(typeId, 6, [`#${map}`]);
   assignTypeInStore(s.editor, anchor, typeId, doors, []);
   const { store, view, editor, typesInFile } = await reopenListed(s, write);
   mirrorElementsInStore(store, editor, [wallId], { axis: [[0, 0], [0, 10]] });
+  const text = exportText({ store, view, schema: 'IFC4' });
+  // The new type differs from its original in GlobalId, name and hand, and in nothing else.
+  const [original, mirrored, ...rest] = Array.from(text.matchAll(/=IFCDOORTYPE\('[^']*',(.*)\);/g), match => match[1]);
+  expect(rest).toEqual([]);
+  expect(original).toContain(`'Shared',$,$,(#${pset}),(#${map}),`);
+  expect(original).toContain('.SINGLE_SWING_LEFT.');
+  expect(mirrored).toBe(original.replace("'Shared'", "'Shared (mirrored)'").replace('.SINGLE_SWING_LEFT.', '.SINGLE_SWING_RIGHT.'));
   // References in the new records stay references, or the saved file has no owner and no members.
-  expect(exportText({ store, view, schema: 'IFC4' })).toMatch(/=IFCRELDEFINESBYTYPE\('[^']*',#\d+,\$,\$,\(#\d+,#\d+\),#\d+\);/);
+  expect(text).toMatch(/=IFCRELDEFINESBYTYPE\('[^']*',#\d+,\$,\$,\(#\d+,#\d+\),#\d+\);/);
   const typesOf = await typesInFile();
   expect(typesOf(doors[0])).toHaveLength(1);
   expect(typesOf(doors[0])).not.toEqual([typeId]);
@@ -128,6 +142,11 @@ it.each([
   ['an added row', 'a number', (id: number) => [id], false],
   ['an edited row', 'a reference', (id: number) => [`#${id}`], true],
   ['an added row', 'a reference', (id: number) => [`#${id}`], true],
+  // The export drops the spaces and the parser reads `#020` as 20.
+  ['an edited row', 'a reference with spaces', (id: number) => [` #${id} `], true],
+  ['an added row', 'a reference with spaces', (id: number) => [` #${id} `], true],
+  ['an edited row', 'a reference with a leading zero', (id: number) => [`#0${id}`], true],
+  ['an added row', 'a reference with a leading zero', (id: number) => [`#0${id}`], true],
 ])('shows the same type before and after saving when %s lists %s', async (where, _name, list, linked) => {
   const s = await newStorey('IFC4');
   const [typed, untyped] = [1, 5].map(y => addWallToStore(s.editor, s.anchor, { Start: [2, y, 0], End: [8, y, 0], Thickness: .2, Height: 3 }).wallId);
@@ -140,6 +159,6 @@ it.each([
   else editor.addEntity('IfcRelDefinesByType', [generateIfcGuid(), null, null, null, [`#${wall}`], list(next)]);
   const shown = readRelatedLists(store, 'IfcRelDefinesByType', view).filter(list => list.relatedIds.includes(wall));
   expect(shown.map(list => list.relatingId)).toEqual(linked ? [next] : []);
-  expect(exportText({ store, view, schema: 'IFC4' })).toContain(`,(#${wall}),(${linked ? '#' : ''}${next}));`);
+  expect(exportText({ store, view, schema: 'IFC4' })).toContain(`,(#${wall}),(${String(list(next)[0]).trim()}));`);
   expect((await typesInFile())(wall)).toEqual(linked ? [next] : []);
 });

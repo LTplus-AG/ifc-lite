@@ -53,6 +53,7 @@ export const pack04En = {
   'cesiumGeo.placement.applyButton': 'Set as georeference',
   'cesiumGeo.placement.resetButton': 'Reset',
   'cesiumGeo.placement.toastApplied': 'Georeference placement updated',
+  'cesiumGeo.placement.multiModelScopeNotice': 'Writes IfcMapConversion to {model}. Preview moves all {count} visible models together; other models remain unchanged.',
   // CustomBasemapEditor
   'cesiumGeo.basemap.urlLabel': 'Tile URL template',
   'cesiumGeo.basemap.urlPlaceholder': 'https://example.org/tiles/{z}/{x}/{y}.png',
@@ -75,9 +76,9 @@ export const pack04En = {
   // Shared between CustomBasemapEditor and CustomTilesetEditor
   // CesiumOverlay
   'cesiumGeo.overlay.loadingLabel': 'Loading 3D context...',
-  'cesiumGeo.overlay.noCustomBasemapWarning': 'No custom basemap is configured. Add a tile URL in Environment > Base map.',
+  'cesiumGeo.overlay.noCustomBasemapWarning': 'No custom basemap is configured. Add a tile URL in Site > Base map.',
   'cesiumGeo.overlay.customBasemapUnavailable': 'That tile URL could not be used as a basemap.',
-  'cesiumGeo.overlay.noCustomTilesetWarning': 'No custom 3D Tiles URL is configured. Add one in Environment > Base map.',
+  'cesiumGeo.overlay.noCustomTilesetWarning': 'No custom 3D Tiles URL is configured. Add one in Site > Base map.',
   "cesiumGeo.overlay.osmUnavailable": "OSM Buildings coverage may be incomplete. Neighbouring shadows may be missing.",
   'cesiumGeo.overlay.initFailed': 'Cesium initialization failed',
   // AxisHelper

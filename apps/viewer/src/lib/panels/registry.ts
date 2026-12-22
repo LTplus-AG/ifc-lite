@@ -20,7 +20,7 @@
 // lucide only, never `@/icons`: the store imports this module, so it sits in
 // the viewer-embed bundle too, which has no unplugin-icons resolver for the
 // `~icons/viewer/*` virtual modules (#6315 broke that build).
-import { BarChart3, Bot, Box, CalendarRange, ChartLine, ClipboardCheck, ClipboardPen, Cloud, Coins, Crosshair, DraftingCompass, FileText, FileWarning, GitBranch, GitCompareArrows, History, Info, Leaf, Link2, Layers as LayersIcon, ListChecks, ListTree, MessageSquare, Move3d, Paintbrush, Palette, PencilRuler, Presentation, Puzzle, Ruler, Scan, Sun, SunDim, Table2, Terminal, type LucideIcon, Users, Workflow } from 'lucide-react';
+import { BarChart3, Bot, Box, CalendarRange, ChartLine, ClipboardCheck, ClipboardPen, Cloud, Coins, Crosshair, DraftingCompass, FileText, FileWarning, GitBranch, GitCompareArrows, Globe, History, Info, Leaf, Link2, Layers as LayersIcon, ListChecks, ListTree, MessageSquare, Move3d, Paintbrush, Palette, PencilRuler, Presentation, Puzzle, Ruler, Scan, Sun, SunDim, Table2, Terminal, type LucideIcon, Users, Workflow } from 'lucide-react';
 import type { TranslationKey } from '@/i18n';
 import { RenderPanelIcon } from '@/components/viewer/render-panel-icon';
 
@@ -67,7 +67,8 @@ export type WorkspacePanelId =
   | 'assistant'
   | 'idsStudio'
   | 'influx'
-  | 'lca';
+  | 'lca'
+  | 'site';
 
 /** Shared task grouping for the rail, ribbon panel browser, and palette commands (#5873). */
 export type PanelGroup = 'coordinate' | 'check' | 'quantify' | 'publish' | 'site' | 'author' | 'automate';
@@ -202,6 +203,9 @@ export const WORKSPACE_PANELS: readonly WorkspacePanelDef[] = [
   // no dedicated visibility boolean. APPENDED so the frozen Alt+1..0 mapping
   // stays intact (no Alt shortcut). The gizmos stay scene overlays.
   { id: 'placement', titleKey: 'placementPanel.title', Icon: Move3d, group: 'site', region: 'side' },
+  // One entry point for model location, placement, nearby context and its
+  // display environment. Appended to preserve the shipped Alt+digit mapping.
+  { id: 'site', titleKey: 'ribbon.view.siteGroup', Icon: Globe, group: 'site', region: 'side', prefersWide: true },
   // A filmstrip of saved basket views (#5508). Replaces `BasketPresentationDock`,
   // which drew an always-on "Presentation 0" pill at the viewport's
   // bottom-center even with an empty basket, and opened as its own

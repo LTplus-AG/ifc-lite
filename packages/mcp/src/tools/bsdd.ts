@@ -9,7 +9,8 @@
  */
 
 import type { Tool } from './types.js';
-import { findByGlobalId, okResult, resolveModel } from './util.js';
+import type { LoadedModel, ToolContext } from '../context.js';
+import { findByGlobalId, firstAllowedModel, okResult, resolveModel } from './util.js';
 import { ToolErrorCode, ToolExecutionError } from '../errors.js';
 import { BsddHttpError, type BsddSearchResult, type BsddClassInfo, type BsddClassProperty } from '@ifc-lite/sdk';
 import { READ_ONLY_NETWORK } from './annotations.js';
@@ -39,6 +40,22 @@ function rethrowBsddError(err: unknown, label: string): never {
     });
   }
   throw err;
+}
+
+/**
+ * bSDD is a network resource, and its client hangs off a loaded model's `bim`.
+ * The answer does not depend on the model, so any one the token may read will do.
+ */
+function bsddClient(ctx: ToolContext): LoadedModel['bim']['bsdd'] {
+  const model = firstAllowedModel(ctx);
+  if (!model) {
+    throw new ToolExecutionError({
+      code: ToolErrorCode.MODEL_NOT_FOUND,
+      message: 'Load a model first; bSDD tools share its bim namespace.',
+      hint: 'Run model_load with a small IFC, or add a placeholder file via the CLI.',
+    });
+  }
+  return model.bim.bsdd;
 }
 
 // ── text-summary helpers ─────────────────────────────────────────────────
@@ -138,21 +155,10 @@ const bsddSearch: Tool = {
     additionalProperties: false,
   },
   async handler(input, ctx) {
-    // bSDD is a network resource — pick any loaded model just for the
-    // namespace; if no models are loaded we still need a context that
-    // exposes `bim.bsdd`. Synthesize a stand-in model rather than
-    // failing on agents that ask before loading.
-    const loaded = ctx.registry.list()[0];
-    if (!loaded) {
-      throw new ToolExecutionError({
-        code: ToolErrorCode.MODEL_NOT_FOUND,
-        message: 'Load a model first; bSDD tools share its bim namespace.',
-        hint: 'Run model_load with a small IFC, or add a placeholder file via the CLI.',
-      });
-    }
+    const bsdd = bsddClient(ctx);
     try {
       const query = input.query as string;
-      const results = await loaded.bim.bsdd.search(query);
+      const results = await bsdd.search(query);
       return okResult(summarizeSearchResults(query, results), { query, count: results.length, results });
     } catch (err) {
       rethrowBsddError(err, 'search');
@@ -171,11 +177,10 @@ const bsddClass: Tool = {
     additionalProperties: false,
   },
   async handler(input, ctx) {
-    const loaded = ctx.registry.list()[0];
-    if (!loaded) throw new ToolExecutionError({ code: ToolErrorCode.MODEL_NOT_FOUND, message: 'Load a model first.' });
+    const bsdd = bsddClient(ctx);
     let info;
     try {
-      info = await loaded.bim.bsdd.fetchClassInfo(input.ifc_type as string);
+      info = await bsdd.fetchClassInfo(input.ifc_type as string);
     } catch (err) {
       rethrowBsddError(err, 'class lookup');
     }
@@ -200,11 +205,10 @@ const bsddPropertySets: Tool = {
     additionalProperties: false,
   },
   async handler(input, ctx) {
-    const loaded = ctx.registry.list()[0];
-    if (!loaded) throw new ToolExecutionError({ code: ToolErrorCode.MODEL_NOT_FOUND, message: 'Load a model first.' });
+    const bsdd = bsddClient(ctx);
     try {
       const ifcType = input.ifc_type as string;
-      const psets = await loaded.bim.bsdd.getPropertySets(ifcType);
+      const psets = await bsdd.getPropertySets(ifcType);
       const out = Array.from(psets.entries()).map(([name, props]) => ({ name, properties: props }));
       return okResult(
         summarizePropertySets(ifcType, out),

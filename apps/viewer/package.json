@@ -126,7 +126,7 @@
     "exceljs": "^4.4.0",
     "fflate": "^0.8.3",
     "geotiff": "^3.0.5",
-    "ifcx-param": "0.4.0",
+    "ifcx-param": "0.5.0",
     "jspdf": "^4.2.1",
     "jspdf-autotable": "^5.0.9",
     "lucide-react": "^1.73.0",

@@ -9,7 +9,7 @@ export const sitePlanIt = {
   "siteContext.plan.coverage": "Dettagli della copertura",
   "siteContext.plan.description": "Posizioni in pianta, senza quote misurate né ombre proiettate.",
   "siteContext.plan.label": "{layer} · {count}",
-  "siteContext.plan.load": "Carica la planimetria",
+  "siteContext.plan.load": "Planimetria",
   "siteContext.plan.loadFailed": "Impossibile caricare la planimetria.",
   "siteContext.plan.partial": "{layer} · {count} · Copertura parziale",
   "siteContext.plan.road": "Strade",

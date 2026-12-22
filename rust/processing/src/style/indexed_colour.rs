@@ -176,7 +176,9 @@ pub fn resolve_indexed_colour_map_full(
             let parsed = (|| Some((channel(0)?, channel(1)?, channel(2)?)))();
             authentic &= parsed.is_some_and(|(r, g, b)| [r, g, b].iter().all(|v| (0.0..=1.0).contains(v)));
             let (r, g, b) = parsed?;
-            Some(Rgba::new(r as f32, g as f32, b as f32, opacity))
+            // Displayed at the nearer end of 0..1, as `read_colour_rgb` does.
+            let [r, g, b] = [r, g, b].map(|v| v.clamp(0.0, 1.0) as f32);
+            Some(Rgba::new(r, g, b, opacity))
         })
         .collect();
     if colours.is_empty() {

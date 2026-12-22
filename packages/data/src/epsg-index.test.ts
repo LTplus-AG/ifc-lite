@@ -37,4 +37,19 @@ describe('EPSG index', () => {
     const results = await searchEpsgIndex('new york long island');
     expect(results.some(result => result.code === '2263')).toBe(true);
   });
+
+  it('returns nothing for a word the index does not know', async () => {
+    await expect(searchEpsgIndex('xyzzy')).resolves.toEqual([]);
+  });
+
+  it('returns only entries that contain a word of the query', async () => {
+    const results = await searchEpsgIndex('lv95');
+    expect(results.map(result => result.code)).toContain('2056');
+    expect(results.filter(result => !result.searchText.includes('lv95'))).toEqual([]);
+  });
+
+  it.each(['EPSG:2056', 'epsg 2056', 'epsg: 2056'])('finds the code in "%s" first', async query => {
+    const [first] = await searchEpsgIndex(query);
+    expect(first?.code).toBe('2056');
+  });
 });

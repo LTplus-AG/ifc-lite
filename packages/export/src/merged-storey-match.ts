@@ -7,10 +7,13 @@
  * Twin of `rust/export/src/merged/storey_match.rs`; both are held to
  * `rust/export/tests/fixtures/merged_storey_match_vectors.json`.
  *
- * 1. A storey that repeats a GlobalId is that storey.
+ * 1. A storey that repeats a GlobalId is that storey, if each model has the
+ *    GlobalId on one storey only. It is not when the two agree in neither name
+ *    nor height and another storey of the matched building agrees in both: two
+ *    projects from one template share GlobalIds without sharing storeys.
  * 2. Otherwise it only matches inside its own building: the first model's
- *    building its building was unified with. A building kept apart keeps its
- *    storeys.
+ *    building its building was matched to. A building kept apart keeps its
+ *    storeys. An IFC4X3 facility counts as a building.
  * 3. Names go first, for every storey, before any height is looked at. Where a
  *    building repeats a name, the pairs closest in height go first.
  * 4. Of the rest, two storeys are one when each is the other's single nearest,
@@ -31,13 +34,13 @@ export interface StoreyRow {
   /** Lowercased; an empty Name is none. */
   name: string | null;
   metres: number | null;
-  /** The nearest `IfcBuilding` above it, else the model's only one. */
+  /** The nearest building or facility above it, else the model's only one. */
   building: number | null;
 }
 
 export interface ModelStoreys {
   rows: StoreyRow[];
-  /** How many buildings the model declares. */
+  /** How many buildings and facilities the model declares. */
   buildings: number;
 }
 
@@ -45,6 +48,23 @@ export type StoreyMode = 'by-name' | 'by-elevation' | 'by-name-then-elevation';
 
 const heightGap = (a: StoreyRow, b: StoreyRow): number =>
   a.metres === null || b.metres === null ? Infinity : Math.abs(a.metres - b.metres);
+
+const sameHeight = (a: StoreyRow, b: StoreyRow): boolean => heightGap(a, b) <= STOREY_TOLERANCE_METRES + HEIGHT_NOISE_METRES;
+const sameName = (a: StoreyRow, b: StoreyRow): boolean => a.name !== null && a.name === b.name;
+
+/** `items` by GlobalId. A GlobalId on two of them says nothing about which is meant, so it is left out. */
+export function byUniqueGuid<T>(items: Iterable<T>, guidOf: (item: T) => string | null): Map<string, T> {
+  const found = new Map<string, T>();
+  const repeated = new Set<string>();
+  for (const item of items) {
+    const guid = guidOf(item);
+    if (guid === null) continue;
+    if (found.has(guid)) repeated.add(guid);
+    else found.set(guid, item);
+  }
+  for (const guid of repeated) found.delete(guid);
+  return found;
+}
 
 /** The one storey nearest to `row` and within tolerance, or none when two tie for it. */
 function singleNearest(row: StoreyRow, among: StoreyRow[], comparable: (other: StoreyRow) => boolean): StoreyRow | undefined {
@@ -67,7 +87,7 @@ function singleNearest(row: StoreyRow, among: StoreyRow[], comparable: (other: S
 
 /**
  * Match `later`'s storeys to `first`'s, each at most once: later id to first id.
- * `buildingOf` is the first model's building a later one was unified with.
+ * `buildingOf` is the first model's building a later one was matched to.
  */
 export function matchStoreys(
   first: ModelStoreys,
@@ -90,19 +110,22 @@ export function matchStoreys(
     return without.buildings === 0 && within.buildings === 1;
   };
 
-  const byGuid = new Map<string, StoreyRow>();
   const byName = new Map<string, StoreyRow[]>();
   for (const b of first.rows) {
-    if (b.guid !== null && !byGuid.has(b.guid)) byGuid.set(b.guid, b);
     if (b.name === null) continue;
     const named = byName.get(b.name);
     if (named) named.push(b);
     else byName.set(b.name, [b]);
   }
 
-  for (const a of later.rows) {
-    const b = a.guid === null ? undefined : byGuid.get(a.guid);
-    if (b && free(a, b)) join(a, b);
+  const guidOf = (row: StoreyRow) => row.guid;
+  const firstByGuid = byUniqueGuid(first.rows, guidOf);
+  for (const [guid, a] of byUniqueGuid(later.rows, guidOf)) {
+    const b = firstByGuid.get(guid);
+    if (!b) continue;
+    const isAnother = !sameName(a, b) && !sameHeight(a, b)
+      && first.rows.some(other => sameBuilding(a, other) && sameName(a, other) && sameHeight(a, other));
+    if (!isAnother) join(a, b);
   }
 
   if (mode !== 'by-elevation') {

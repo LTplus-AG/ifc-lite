@@ -3,7 +3,7 @@
 //! `packages/export/src/merged-storey-match.parity.test.ts`; both read
 //! `fixtures/merged_storey_match_vectors.json`, whose `about` documents each field.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use ifc_lite_core::{EntityScanner, StepListItems};
 use ifc_lite_core::parser::{parse_ref, StepRecord};
@@ -18,6 +18,7 @@ struct Fixture {
 #[derive(Deserialize)]
 struct Case {
     name: String,
+    schema: Option<String>,
     #[serde(default)]
     options: CaseOptions,
     models: Vec<Model>,
@@ -41,6 +42,8 @@ struct Model {
 
 #[derive(Deserialize)]
 struct Building {
+    #[serde(rename = "type")]
+    ty: Option<String>,
     key: String,
     guid: Option<String>,
     name: String,
@@ -96,7 +99,7 @@ impl Lines {
     }
 }
 
-fn render(model: &Model, tag: &str) -> String {
+fn render(model: &Model, tag: &str, schema: &str) -> String {
     let mut lines = Lines::default();
     let length = lines.add(format!("IFCSIUNIT(*,.LENGTHUNIT.,{},.METRE.)", model.unit));
     let units = lines.add(format!("IFCUNITASSIGNMENT(({length}))"));
@@ -106,7 +109,10 @@ fn render(model: &Model, tag: &str) -> String {
     let mut buildings = Vec::new();
     for b in &model.buildings {
         let id = guid(b.guid.as_ref().unwrap_or(&b.key));
-        let building = lines.add(format!("IFCBUILDING('{id}',$,'{}',$,$,$,$,$,.ELEMENT.,$,$,$)", b.name));
+        let building = lines.add(match &b.ty {
+            Some(ty) => format!("{ty}('{id}',$,'{}',$,$,$,$,$,.ELEMENT.,$)", b.name),
+            None => format!("IFCBUILDING('{id}',$,'{}',$,$,$,$,$,.ELEMENT.,$,$,$)", b.name),
+        });
         let storeys: Vec<String> = b.storeys.iter().map(|s| lines.storey(s)).collect();
         lines.aggregate(tag, &building, &storeys);
         buildings.push(building);
@@ -115,11 +121,11 @@ fn render(model: &Model, tag: &str) -> String {
     for s in &model.storeys {
         lines.storey(s);
     }
-    ifc_lite_testkit::step_file("IFC4", &lines.0)
+    ifc_lite_testkit::step_file(schema, &lines.0)
 }
 
-/// The GlobalId of the storey each wall is in, by the wall's, and how many storeys are written.
-fn storey_of_walls(out: &str) -> (HashMap<String, String>, usize) {
+/// The record of the storey each wall is in, by the wall's GlobalId, and how many storeys are written.
+fn storey_of_walls(out: &str) -> (HashMap<String, u32>, usize) {
     let (mut guids, mut containments, mut storeys) = (HashMap::new(), Vec::new(), 0);
     let mut scanner = EntityScanner::new(out);
     while let Some((id, keyword, start, end)) = scanner.next_entity() {
@@ -133,7 +139,7 @@ fn storey_of_walls(out: &str) -> (HashMap<String, String>, usize) {
             containments.push((walls, record.ref_at(5).unwrap()));
         }
     }
-    let homes = containments.iter().flat_map(|(walls, storey)| walls.iter().map(|wall| (guids[wall].clone(), guids[storey].clone())));
+    let homes = containments.iter().flat_map(|(walls, storey)| walls.iter().map(|wall| (guids[wall].clone(), *storey)));
     (homes.collect(), storeys)
 }
 
@@ -143,7 +149,8 @@ fn merged_storey_match_parity_vectors() {
     assert!(!fixture.cases.is_empty());
     let mut failures = Vec::new();
     for case in &fixture.cases {
-        let texts: Vec<String> = case.models.iter().enumerate().map(|(i, m)| render(m, &format!("m{i}"))).collect();
+        let schema = case.schema.as_deref().unwrap_or("IFC4");
+        let texts: Vec<String> = case.models.iter().enumerate().map(|(i, m)| render(m, &format!("m{i}"), schema)).collect();
         let models: Vec<MergedModel> =
             texts.iter().enumerate().map(|(i, t)| MergedModel { content: t.as_bytes(), id: format!("m{i}"), included: None }).collect();
         let opts = MergedOptions {
@@ -159,28 +166,25 @@ fn merged_storey_match_parity_vectors() {
                 Some("by-elevation") => StoreyMergeStrategy::ByElevation,
                 Some(other) => panic!("{}: mergeStoreys {other:?}", case.name),
             },
+            schema: Some(schema.to_string()),
             ..MergedOptions::default()
         };
         let (out, _) = export_merged_models(&models, &opts);
         let (homes, storeys) = storey_of_walls(&out);
         let (first, later) = (case.models[0].all_storeys(), case.models[1].all_storeys());
-        let mut expect = |key: &str, home: String| {
-            let got = homes.get(&guid(&format!("w{key}")));
-            if got != Some(&home) {
-                failures.push(format!("{}: the wall of {key} is in {got:?}, not {home}", case.name));
-            }
-        };
-        for s in &first {
-            expect(&s.key, s.global_id());
-        }
+        let home_of = |s: &Storey| homes[&guid(&format!("w{}", s.key))];
         assert_eq!(case.matches.len(), later.len(), "{}: every later storey has an expectation", case.name);
         for s in &later {
-            let home = case.matches[&s.key].as_ref().map(|key| first.iter().find(|f| f.key == *key).expect("a first-model key"));
-            expect(&s.key, home.unwrap_or(s).global_id());
+            let end = first.iter().find(|f| home_of(f) == home_of(s)).map(|f| &f.key);
+            if end != case.matches[&s.key].as_ref() {
+                failures.push(format!("{}: {} is {end:?}, not {:?}", case.name, s.key, case.matches[&s.key]));
+            }
         }
-        let apart = case.matches.values().filter(|m| m.is_none()).count();
-        if storeys != first.len() + apart {
-            failures.push(format!("{}: {storeys} storeys written, not {}", case.name, first.len() + apart));
+        // Each first-model storey and each unmatched later one is a storey of its own.
+        let apart = later.iter().filter(|s| case.matches[&s.key].is_none());
+        let own: Vec<u32> = first.iter().chain(apart).map(|s| home_of(s)).collect();
+        if storeys != own.len() || own.iter().collect::<HashSet<_>>().len() != own.len() {
+            failures.push(format!("{}: {storeys} storeys written, walls of their own in {own:?}", case.name));
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));

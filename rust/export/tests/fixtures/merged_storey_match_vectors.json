@@ -1,8 +1,8 @@
 {
  "about": [
   "Shared cross-language pin for which IfcBuildingStorey of a later model the merged exporters take for which storey of the first (rust/export/src/merged/storey_match.rs, packages/export/src/merged-storey-match.ts).",
-  "Read by rust/export/tests/merged_storey_match_parity.rs and packages/export/src/merged-storey-match.parity.test.ts. Each renders the two `models` to STEP: a project in metres with the SI prefix `unit`, one site, its `buildings` with their `storeys`, the `storeys` no relationship places, and one wall per storey.",
-  "`key` names a container, and its GlobalId is `guid` or else `key`, padded with zeros to 22 characters. `elevation` is the raw STEP token.",
+  "Read by rust/export/tests/merged_storey_match_parity.rs and packages/export/src/merged-storey-match.parity.test.ts. Each renders the two `models` to STEP: a project in metres with the SI prefix `unit`, one site, its `buildings` (IfcBuilding, or the facility `type`) with their `storeys`, the `storeys` no relationship places, and one wall per storey.",
+  "`key` names a container, and its GlobalId is `guid` or else `key`, padded with zeros to 22 characters. `elevation` is the raw STEP token. `schema` is that of the models and the merge, IFC4 when absent.",
   "`matches` gives every storey of the later model the first model's storey its wall must end up in, or null when the storey must be written on its own.",
   "The expectations come from the rule in storey_match.rs, not from either exporter's output."
  ],
@@ -37,10 +37,10 @@
   },
   {
    "name": "repeated_global_id_beats_name_and_height",
-   "why": "The later model renamed and raised the storeys, and swapped the building names, but kept the GlobalIds.",
+   "why": "The later model swapped the building names, raised one storey and renamed the other, but kept the GlobalIds.",
    "models": [
     {"unit": "$", "buildings": [{"key": "A", "name": "Haus A", "storeys": [{"key": "Aeg", "name": "EG", "elevation": "0."}, {"key": "Aog", "name": "1.OG", "elevation": "3."}]}, {"key": "B", "name": "Haus B", "storeys": [{"key": "Beg", "name": "EG", "elevation": "0."}, {"key": "Bog", "name": "1.OG", "elevation": "3."}]}]},
-    {"unit": "$", "buildings": [{"key": "P", "name": "Haus B", "storeys": [{"key": "Peg", "name": "1.OG", "elevation": "3.", "guid": "Aeg"}], "guid": "A"}, {"key": "Q", "name": "Haus A", "storeys": [{"key": "Qeg", "name": "1.OG", "elevation": "3.", "guid": "Beg"}], "guid": "B"}]}
+    {"unit": "$", "buildings": [{"key": "P", "name": "Haus B", "storeys": [{"key": "Peg", "name": "Ground", "elevation": "3.", "guid": "Aeg"}], "guid": "A"}, {"key": "Q", "name": "Haus A", "storeys": [{"key": "Qeg", "name": "1.OG", "elevation": "0.", "guid": "Beg"}], "guid": "B"}]}
    ],
    "matches": {"Peg": "Aeg", "Qeg": "Beg"}
   },
@@ -200,6 +200,100 @@
     {"unit": "$", "buildings": [], "storeys": [{"key": "Peg", "name": "EG", "elevation": "0."}]}
    ],
    "matches": {"Peg": null}
+  },
+  {
+   "name": "global_id_on_two_storeys",
+   "why": "A GlobalId that a model gives to two storeys identifies neither, so names decide.",
+   "models": [
+    {"unit": "$", "buildings": [{"key": "A", "name": "H", "storeys": [{"key": "Aeg", "name": "EG", "elevation": "0.", "guid": "X"}, {"key": "Aog", "name": "1.OG", "elevation": "3.", "guid": "X"}]}]},
+    {"unit": "$", "buildings": [{"key": "P", "name": "H", "storeys": [{"key": "Pog", "name": "1.OG", "elevation": "3.", "guid": "X"}, {"key": "Peg", "name": "EG", "elevation": "0.", "guid": "X"}]}]}
+   ],
+   "matches": {"Pog": "Aog", "Peg": "Aeg"}
+  },
+  {
+   "name": "global_id_on_two_storeys_of_the_first_model",
+   "why": "One use in the later model does not say which of the two it repeats.",
+   "models": [
+    {"unit": "$", "buildings": [{"key": "A", "name": "H", "storeys": [{"key": "Aeg", "name": "EG", "elevation": "0.", "guid": "X"}, {"key": "Aog", "name": "1.OG", "elevation": "3.", "guid": "X"}]}]},
+    {"unit": "$", "buildings": [{"key": "P", "name": "H", "storeys": [{"key": "Pog", "name": "1.OG", "elevation": "3.", "guid": "X"}]}]}
+   ],
+   "matches": {"Pog": "Aog"}
+  },
+  {
+   "name": "global_id_on_two_storeys_of_the_later_model",
+   "why": "The first of the two is not the one that is meant.",
+   "models": [
+    {"unit": "$", "buildings": [{"key": "A", "name": "H", "storeys": [{"key": "Aeg", "name": "EG", "elevation": "0.", "guid": "X"}, {"key": "Aog", "name": "1.OG", "elevation": "3."}]}]},
+    {"unit": "$", "buildings": [{"key": "P", "name": "H", "storeys": [{"key": "Pog", "name": "1.OG", "elevation": "3.", "guid": "X"}, {"key": "Peg", "name": "EG", "elevation": "0.", "guid": "X"}]}]}
+   ],
+   "matches": {"Pog": "Aog", "Peg": "Aeg"}
+  },
+  {
+   "name": "global_id_on_two_buildings",
+   "why": "The same for buildings: Haus B is Haus B.",
+   "models": [
+    {"unit": "$", "buildings": [{"key": "A", "name": "Haus A", "storeys": [{"key": "Aeg", "name": "EG", "elevation": "0."}], "guid": "X"}, {"key": "B", "name": "Haus B", "storeys": [{"key": "Beg", "name": "EG", "elevation": "0."}], "guid": "X"}]},
+    {"unit": "$", "buildings": [{"key": "Q", "name": "Haus B", "storeys": [{"key": "Qeg", "name": "EG", "elevation": "0."}], "guid": "X"}]}
+   ],
+   "matches": {"Qeg": "Beg"}
+  },
+  {
+   "name": "global_ids_shared_through_a_template",
+   "why": "Two projects from one template: the GlobalId names 1.OG here and EG there, and the matched building has an EG at that height.",
+   "models": [
+    {"unit": "$", "buildings": [{"key": "A", "name": "H", "storeys": [{"key": "Aeg", "name": "EG", "elevation": "0."}, {"key": "Aog", "name": "1.OG", "elevation": "3."}], "guid": "A"}]},
+    {"unit": "$", "buildings": [{"key": "P", "name": "H", "storeys": [{"key": "Peg", "name": "EG", "elevation": "0.", "guid": "Aog"}], "guid": "A"}]}
+   ],
+   "matches": {"Peg": "Aeg"}
+  },
+  {
+   "name": "global_ids_swapped_through_a_template",
+   "why": "Both GlobalIds name the other storey.",
+   "models": [
+    {"unit": "$", "buildings": [{"key": "A", "name": "H", "storeys": [{"key": "Aeg", "name": "EG", "elevation": "0."}, {"key": "Aog", "name": "1.OG", "elevation": "3."}]}]},
+    {"unit": "$", "buildings": [{"key": "P", "name": "H", "storeys": [{"key": "Pog", "name": "1.OG", "elevation": "3.", "guid": "Aeg"}, {"key": "Peg", "name": "EG", "elevation": "0.", "guid": "Aog"}]}]}
+   ],
+   "matches": {"Pog": "Aog", "Peg": "Aeg"}
+  },
+  {
+   "name": "buildings_of_one_name_pair_in_order",
+   "why": "Nothing but their order tells the two buildings apart.",
+   "models": [
+    {"unit": "$", "buildings": [{"key": "A", "name": "Haus", "storeys": [{"key": "Aeg", "name": "EG", "elevation": "0."}]}, {"key": "B", "name": "Haus", "storeys": [{"key": "Beg", "name": "EG", "elevation": "10."}]}]},
+    {"unit": "$", "buildings": [{"key": "P", "name": "Haus", "storeys": [{"key": "Peg", "name": "EG", "elevation": "0."}]}, {"key": "Q", "name": "Haus", "storeys": [{"key": "Qeg", "name": "EG", "elevation": "10."}]}]}
+   ],
+   "matches": {"Peg": "Aeg", "Qeg": "Beg"}
+  },
+  {
+   "name": "storey_in_a_facility",
+   "why": "An IFC4X3 facility places its storeys as a building does.",
+   "schema": "IFC4X3",
+   "models": [
+    {"unit": "$", "buildings": [{"type": "IFCMARINEFACILITY", "key": "A", "name": "Quay", "storeys": [{"key": "Ade", "name": "Deck", "elevation": "0."}]}]},
+    {"unit": "$", "buildings": [{"type": "IFCMARINEFACILITY", "key": "P", "name": "Quay", "storeys": [{"key": "Pde", "name": "Deck", "elevation": "0."}]}]}
+   ],
+   "matches": {"Pde": "Ade"}
+  },
+  {
+   "name": "names_repeat_across_facilities",
+   "why": "Only the second bridge comes again: its Deck is not the first one's.",
+   "schema": "IFC4X3",
+   "models": [
+    {"unit": "$", "buildings": [{"type": "IFCBRIDGE", "key": "A", "name": "North", "storeys": [{"key": "Ade", "name": "Deck", "elevation": "0."}]}, {"type": "IFCBRIDGE", "key": "B", "name": "South", "storeys": [{"key": "Bde", "name": "Deck", "elevation": "0."}]}]},
+    {"unit": "$", "buildings": [{"type": "IFCBRIDGE", "key": "Q", "name": "South", "storeys": [{"key": "Qde", "name": "Deck", "elevation": "0."}]}]}
+   ],
+   "matches": {"Qde": "Bde"}
+  },
+  {
+   "name": "facility_and_building_of_one_name",
+   "why": "A road is no building, whatever its name.",
+   "schema": "IFC4X3",
+   "options": {"mergeBuildings": "by-name"},
+   "models": [
+    {"unit": "$", "buildings": [{"key": "A", "name": "Hub", "storeys": [{"key": "Ale", "name": "Level", "elevation": "0."}]}, {"type": "IFCROAD", "key": "B", "name": "Ring", "storeys": [{"key": "Ble", "name": "Level", "elevation": "0."}]}]},
+    {"unit": "$", "buildings": [{"type": "IFCROAD", "key": "Q", "name": "Hub", "storeys": [{"key": "Qle", "name": "Level", "elevation": "0."}]}, {"key": "P", "name": "Ring", "storeys": [{"key": "Ple", "name": "Level", "elevation": "0."}]}]}
+   ],
+   "matches": {"Qle": null, "Ple": null}
   }
  ]
 }

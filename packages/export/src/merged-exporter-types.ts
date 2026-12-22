@@ -21,14 +21,16 @@ import type { ModelStoreys } from './merged-storey-match.js';
 /** Lookup tables for matching spatial entities from the first model. */
 export interface SpatialLookup {
   sites: RootContainerLookup;
-  buildings: RootContainerLookup;
+  /** By type: `IFCBUILDING` and the IFC4X3 facilities. */
+  facilities: ReadonlyMap<string, RootContainerLookup>;
   storeys: ModelStoreys;
 }
 
-/** The first model's sites, or its buildings. */
+/** The first model's containers of one type. */
 export interface RootContainerLookup {
   ids: number[];
-  byName: Map<string, number>;
+  /** Lowercased, in record order. */
+  byName: Map<string, number[]>;
   byGuid: Map<string, number>;
 }
 

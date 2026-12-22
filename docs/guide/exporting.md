@@ -943,8 +943,9 @@ result:
 By default, `IfcSite`/`IfcBuilding` are matched by Name (case-insensitive),
 falling back to unifying a lone instance in each model when no name matches;
 `IfcBuildingStorey` is matched by Name, falling back to Elevation. A container
-that repeats a GlobalId of the first model is always that container. To pin
-down the exact strategy — mirroring IfcOpenShell/BlenderBIM's
+that repeats a GlobalId of the first model is that container, unless either
+model gives the GlobalId to two containers of the type. Containers that repeat a
+Name pair up in file order. To pin down the exact strategy — mirroring IfcOpenShell/BlenderBIM's
 "Merge Projects" recipe — pass:
 
 ```typescript
@@ -969,7 +970,11 @@ single-instance fallback. All three fields are optional; omitting one keeps
 the pre-existing combined heuristic for that container type.
 
 Storeys only match inside their own building: a building that is kept apart
-keeps its storeys, even when the first model has storeys of the same names. All
+keeps its storeys, even when the first model has storeys of the same names. An
+IFC4X3 facility such as `IfcBridge` places its storeys as a building does, but is
+itself only unified by GlobalId. A repeated GlobalId does not decide when the two
+storeys agree in neither name nor height and another storey of the matched
+building agrees in both, as in two projects made from one template. All
 names are matched before any elevation is looked at. By elevation, two storeys
 are one when each is the other's single nearest and they are at most 0.5 m
 apart, whatever the model's length unit; two equally near storeys match neither.

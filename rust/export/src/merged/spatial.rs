@@ -16,7 +16,11 @@ use ifc_lite_core::{slot, StepListItems};
 
 use super::guid::extract_global_id_fast;
 use super::plan::ModelIndex;
-use super::storey_match::{match_storeys, ModelStoreys, StoreyRow};
+use super::storey_match::{by_unique_guid, match_storeys, ModelStoreys, StoreyRow};
+
+/// `IfcFacility` and its subtypes. Only an `IfcBuilding` is unified by name; the
+/// others only place their storeys.
+const FACILITY_TYPES: [&str; 6] = ["IFCBUILDING", "IFCFACILITY", "IFCBRIDGE", "IFCMARINEFACILITY", "IFCRAILWAY", "IFCROAD"];
 
 /// Strategy for matching a later model's `IfcSite` / `IfcBuilding` onto the first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -76,7 +80,7 @@ fn read_storeys(index: &ModelIndex, visible: impl Fn(u32) -> bool, metres_per_un
     for &id in &index.order {
         match index.type_of.get(&id).map_or("", String::as_str) {
             "IFCBUILDINGSTOREY" if visible(id) => storeys.push(id),
-            "IFCBUILDING" => buildings.push(id),
+            ty if FACILITY_TYPES.contains(&ty) => buildings.push(id),
             "IFCRELAGGREGATES" => {
                 let Some(record) = index.line_bytes(id).and_then(StepRecord::parse) else { continue };
                 let Some(parent) = record.ref_at(slot::IfcRelAggregates::RELATING_OBJECT.index()) else { continue };
@@ -92,12 +96,12 @@ fn read_storeys(index: &ModelIndex, visible: impl Fn(u32) -> bool, metres_per_un
         let mut seen = HashSet::from([storey]);
         let mut above = parent_of.get(&storey);
         while let Some(&id) = above.filter(|&&id| seen.insert(id)) {
-            if index.type_of.get(&id).is_some_and(|ty| ty == "IFCBUILDING") {
+            if index.type_of.get(&id).is_some_and(|ty| FACILITY_TYPES.contains(&ty.as_str())) {
                 return Some(id);
             }
             above = parent_of.get(&id);
         }
-        // One building in the model: a storey no aggregation places is in it.
+        // One building or facility in the model: a storey no aggregation places is in it.
         match buildings[..] { [only] => Some(only), _ => None }
     };
     let rows = storeys.into_iter().filter_map(|id| {
@@ -110,63 +114,65 @@ fn read_storeys(index: &ModelIndex, visible: impl Fn(u32) -> bool, metres_per_un
             building: building_above(id),
         })
     });
-    ModelStoreys { rows: rows.collect(), buildings: index.building_count }
+    ModelStoreys { rows: rows.collect(), buildings: buildings.len() }
 }
 
-/// The first model's sites, or its buildings.
+/// The first model's containers of one type.
 #[derive(Default)]
 struct RootContainers {
     ids: Vec<u32>,
-    by_name: HashMap<String, u32>,
+    /// Lowercased, in record order.
+    by_name: HashMap<String, Vec<u32>>,
     by_guid: HashMap<String, u32>,
 }
 
 impl RootContainers {
     fn read(index: &ModelIndex, visible: impl Fn(u32) -> bool, ty: &str) -> Self {
         let mut found = Self::default();
+        let mut guids = Vec::new();
         for id in ids_of(index, ty).filter(|&id| visible(id)) {
             found.ids.push(id);
             let Some(line) = index.line_str(id) else { continue };
             if let Some(name) = entity_name(&line).filter(|name| !name.is_empty()) {
-                found.by_name.insert(name, id); // last wins, as in the JS `Map`
+                found.by_name.entry(name).or_default().push(id);
             }
-            if let Some(guid) = extract_global_id_fast(ty, line.as_bytes()) {
-                found.by_guid.entry(guid).or_insert(id);
-            }
+            guids.push((extract_global_id_fast(ty, line.as_bytes()), id));
         }
+        found.by_guid = by_unique_guid(guids.into_iter());
         found
     }
 
     /// Match a later model's containers of type `ty` to these, each at most
-    /// once: a repeated GlobalId first, then `strategy`. The GlobalId pass of
-    /// the merge would unify such a repeat anyway, but only after its Name had
-    /// claimed another container.
+    /// once: a repeated GlobalId first, if each model has it once, then
+    /// `strategy`. Containers that repeat a Name pair up in record order. The
+    /// GlobalId pass of the merge would unify a repeated GlobalId anyway, but
+    /// only after its Name had claimed another container.
     fn match_all(&self, index: &ModelIndex, ty: &str, count_in_model: usize, strategy: ContainerMergeStrategy) -> HashMap<u32, u32> {
         let (mut matches, mut taken) = (HashMap::new(), HashSet::new());
-        let mut join = |id: u32, candidate: Option<&u32>| {
-            let Some(&candidate) = candidate.filter(|c| !taken.contains(*c)) else { return false };
+        let mut join = |id: u32, candidates: &[u32]| {
+            let Some(&candidate) = candidates.iter().find(|c| !taken.contains(*c)) else { return false };
             taken.insert(candidate);
             matches.insert(id, candidate);
             true
         };
-        let mut rest = Vec::new();
-        for id in ids_of(index, ty) {
-            let guid = index.line_bytes(id).and_then(|line| extract_global_id_fast(ty, line));
-            if !join(id, guid.and_then(|guid| self.by_guid.get(&guid))) {
-                rest.push(id);
+        let guid_of = |id| (index.line_bytes(id).and_then(|line| extract_global_id_fast(ty, line)), id);
+        let mut joined = HashSet::new();
+        for (guid, id) in by_unique_guid(ids_of(index, ty).map(guid_of)) {
+            if self.by_guid.get(&guid).is_some_and(|&first| join(id, &[first])) {
+                joined.insert(id);
             }
         }
-        for id in rest {
+        for id in ids_of(index, ty).filter(|id| !joined.contains(id)) {
             let name = match strategy {
                 ContainerMergeStrategy::Single => None,
                 _ => index.line_str(id).and_then(|line| entity_name(&line)),
             };
-            if join(id, name.and_then(|name| self.by_name.get(&name))) {
+            if join(id, name.and_then(|name| self.by_name.get(&name)).map_or(&[][..], Vec::as_slice)) {
                 continue;
             }
             // The counts include GlobalId matches: `Single` is about models with exactly one.
             if strategy != ContainerMergeStrategy::ByName && count_in_model == 1 && self.ids.len() == 1 {
-                join(id, self.ids.first());
+                join(id, &self.ids);
             }
         }
         matches
@@ -180,7 +186,8 @@ fn ids_of<'i>(index: &'i ModelIndex, ty: &'i str) -> impl Iterator<Item = u32> +
 /// First-model spatial index used to match later models' containers onto it.
 pub(super) struct SpatialLookup {
     sites: RootContainers,
-    buildings: RootContainers,
+    /// By type, as in [`FACILITY_TYPES`].
+    facilities: Vec<RootContainers>,
     storeys: ModelStoreys,
     metres_per_unit: f64,
 }
@@ -191,7 +198,7 @@ impl SpatialLookup {
     pub(super) fn build(index: &ModelIndex, visible: impl Fn(u32) -> bool, metres_per_unit: f64) -> Self {
         Self {
             sites: RootContainers::read(index, &visible, "IFCSITE"),
-            buildings: RootContainers::read(index, &visible, "IFCBUILDING"),
+            facilities: FACILITY_TYPES.iter().map(|ty| RootContainers::read(index, &visible, ty)).collect(),
             storeys: read_storeys(index, &visible, metres_per_unit),
             metres_per_unit,
         }
@@ -210,9 +217,17 @@ impl SpatialLookup {
         storey_strategy: StoreyMergeStrategy,
     ) {
         let sites = self.sites.match_all(later, "IFCSITE", later.site_count, site_strategy);
-        let buildings = self.buildings.match_all(later, "IFCBUILDING", later.building_count, building_strategy);
+        let mut buildings = HashMap::new();
+        let mut facility_of = HashMap::new();
+        for (ty, first) in FACILITY_TYPES.into_iter().zip(&self.facilities) {
+            let matches = first.match_all(later, ty, ids_of(later, ty).count(), building_strategy);
+            facility_of.extend(matches.iter().map(|(&id, &first)| (id, first)));
+            if ty == "IFCBUILDING" {
+                buildings = matches;
+            }
+        }
         let rows = read_storeys(later, |_| true, self.metres_per_unit);
-        let storeys = match_storeys(&self.storeys, &rows, storey_strategy, |id| buildings.get(&id).copied());
+        let storeys = match_storeys(&self.storeys, &rows, storey_strategy, |id| facility_of.get(&id).copied());
         for (id, first) in sites.into_iter().chain(storeys).chain(buildings) {
             shared_remap.insert(id, first);
             skip.insert(id);

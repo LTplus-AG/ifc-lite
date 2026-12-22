@@ -17,10 +17,11 @@ import { MergedExporter, type MergeExportOptions, type MergeModelInput } from '.
 import { readStepSlots } from './step-argument-parser.js';
 
 interface Storey { key: string; guid?: string; name: string; elevation: string }
-interface Building { key: string; guid?: string; name: string; storeys: Storey[] }
+interface Building { type?: string; key: string; guid?: string; name: string; storeys: Storey[] }
 interface Model { unit: string; buildings: Building[]; storeys?: Storey[] }
 interface Case {
   name: string;
+  schema?: MergeExportOptions['schema'];
   options?: Pick<MergeExportOptions, 'mergeBuildings' | 'mergeStoreys'>;
   models: [Model, Model];
   matches: Record<string, string | null>;
@@ -35,7 +36,7 @@ const guid = (key: string) => key.padEnd(22, '0');
 const guidOf = (container: { key: string; guid?: string }) => guid(container.guid ?? container.key);
 const storeysOf = (model: Model) => [...model.buildings.flatMap(b => b.storeys), ...(model.storeys ?? [])];
 
-function render(model: Model, tag: string): string {
+function render(model: Model, tag: string, schema: string): string {
   const lines: string[] = [];
   const add = (record: string) => { lines.push(`#${lines.length + 1}=${record};`); return `#${lines.length}`; };
   const aggregate = (parent: string, children: string[]) => {
@@ -52,21 +53,23 @@ function render(model: Model, tag: string): string {
   const site = add(`IFCSITE('${guid(`${tag}s`)}',$,'Site',$,$,$,$,$,.ELEMENT.,$,$,$,$,$)`);
   aggregate(project, [site]);
   aggregate(site, model.buildings.map(b => {
-    const ref = add(`IFCBUILDING('${guidOf(b)}',$,'${b.name}',$,$,$,$,$,.ELEMENT.,$,$,$)`);
+    const ref = add(b.type
+      ? `${b.type}('${guidOf(b)}',$,'${b.name}',$,$,$,$,$,.ELEMENT.,$)`
+      : `IFCBUILDING('${guidOf(b)}',$,'${b.name}',$,$,$,$,$,.ELEMENT.,$,$,$)`);
     aggregate(ref, b.storeys.map(storey));
     return ref;
   }));
   (model.storeys ?? []).forEach(storey);
-  return `ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('','',(''),(''),'','','');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n${lines.join('\n')}\nENDSEC;\nEND-ISO-10303-21;\n`;
+  return `ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('','',(''),(''),'','','');\nFILE_SCHEMA(('${schema}'));\nENDSEC;\nDATA;\n${lines.join('\n')}\nENDSEC;\nEND-ISO-10303-21;\n`;
 }
 
-/** Merge the models; the GlobalId of the storey each wall ends up in, by the wall's. */
-async function storeyOfWalls(models: Model[], options: Partial<MergeExportOptions>): Promise<{ homes: Map<string, string>; storeys: number }> {
+/** Merge the models; the record of the storey each wall ends up in, by the wall's GlobalId, and how many storeys are written. */
+async function storeyOfWalls(models: Model[], schema: NonNullable<Case['schema']>, options: Partial<MergeExportOptions>): Promise<{ homes: Map<string, string>; storeys: number }> {
   const inputs: MergeModelInput[] = await Promise.all(models.map(async (model, i) => {
-    const bytes = new TextEncoder().encode(render(model, `m${i}`));
+    const bytes = new TextEncoder().encode(render(model, `m${i}`, schema));
     return { id: `m${i}`, name: `m${i}`, dataStore: await new IfcParser().parseColumnar(bytes.buffer as ArrayBuffer) };
   }));
-  const { content } = new MergedExporter(inputs).export({ schema: 'IFC4', ...options });
+  const { content } = new MergedExporter(inputs).export({ schema, ...options });
   const guids = new Map<string, string>();
   const homes = new Map<string, string>();
   const containments: Array<readonly string[]> = [];
@@ -79,30 +82,39 @@ async function storeyOfWalls(models: Model[], options: Partial<MergeExportOption
     if (record.type === 'IFCRELCONTAINEDINSPATIALSTRUCTURE') containments.push(record.slots);
   }
   for (const slots of containments) {
-    for (const wall of slots[4].slice(1, -1).split(',')) homes.set(guids.get(wall)!, guids.get(slots[5])!);
+    for (const wall of slots[4].slice(1, -1).split(',')) homes.set(guids.get(wall)!, slots[5]);
   }
   return { homes, storeys };
 }
 
-async function expectMatches(models: [Model, Model], options: Partial<MergeExportOptions>, matches: Case['matches']): Promise<void> {
+async function expectMatches(
+  models: [Model, Model], options: Partial<MergeExportOptions>, matches: Case['matches'], schema: NonNullable<Case['schema']> = 'IFC4',
+): Promise<void> {
   const [first, later] = models.map(storeysOf);
   expect(Object.keys(matches).sort(), 'every later storey has an expectation').toEqual(later.map(s => s.key).sort());
-  const { homes, storeys } = await storeyOfWalls(models, options);
-  for (const s of first) expect(homes.get(guid(`w${s.key}`)), s.key).toBe(guidOf(s));
-  for (const s of later) {
-    const match = first.find(f => f.key === matches[s.key]);
-    expect(homes.get(guid(`w${s.key}`)), s.key).toBe(guidOf(match ?? s));
-  }
-  expect(storeys, 'storeys written').toBe(first.length + Object.values(matches).filter(m => m === null).length);
+  const { homes, storeys } = await storeyOfWalls(models, schema, options);
+  const homeOf = (s: { key: string }) => homes.get(guid(`w${s.key}`));
+  // Each first-model storey and each unmatched later one is a storey of its own.
+  const own = [...first, ...later.filter(s => matches[s.key] === null)];
+  expect(new Set(own.map(homeOf)).size, 'storeys with a wall of their own').toBe(own.length);
+  expect(storeys, 'storeys written').toBe(own.length);
+  const ends = Object.fromEntries(later.map(s => [s.key, first.find(f => homeOf(f) === homeOf(s))?.key ?? null]));
+  expect(ends).toEqual(matches);
 }
 
 describe('merged storey-matching parity vectors', () => {
   it('has cases', () => expect(cases.length).toBeGreaterThan(0));
-  for (const c of cases) it(c.name, () => expectMatches(c.models, c.options ?? {}, c.matches));
+  for (const c of cases) it(c.name, () => expectMatches(c.models, c.options ?? {}, c.matches, c.schema));
 
   // Not a vector: the Rust merge federates a model in another unit.
   it('normalize compares heights in metres across units', () => expectMatches([
     { unit: '$', buildings: [{ key: 'A', name: 'H', storeys: [{ key: 'Aeg', name: 'EG', elevation: '450.' }, { key: 'Aog', name: '1.OG', elevation: '453.' }] }] },
     { unit: '.MILLI.', buildings: [{ key: 'P', name: 'H', storeys: [{ key: 'Pl1', name: 'Level 1', elevation: '453300.' }] }] },
   ], { unitReconciliation: 'normalize' }, { Pl1: 'Aog' }));
+
+  // Not a vector: only this side read `1.E400` as Infinity, within 1 % of which every height lies (Rust: #7678).
+  it('a first-model storey at 1.E400 takes no storey by height', () => expectMatches([
+    { unit: '$', buildings: [{ key: 'A', name: 'H', storeys: [{ key: 'Ahi', name: 'Huge', elevation: '1.E400' }, { key: 'Aeg', name: 'EG', elevation: '3.' }] }] },
+    { unit: '$', buildings: [{ key: 'P', name: 'H', storeys: [{ key: 'Pl1', name: 'Level 1', elevation: '3.' }, { key: 'Pl9', name: 'Level 9', elevation: '90.' }] }] },
+  ], {}, { Pl1: 'Aeg', Pl9: null }));
 });

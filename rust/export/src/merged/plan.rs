@@ -52,7 +52,6 @@ pub struct ModelIndex<'a> {
     pub first_infra: HashMap<&'static str, u32>,
     /// Count of `IFCSITE` / `IFCBUILDING` (for the single-instance match rule).
     pub site_count: usize,
-    pub building_count: usize,
     /// One entry per record dropped because a later record has the same id.
     pub duplicates: Vec<u32>,
 }
@@ -77,19 +76,18 @@ impl<'a> ModelIndex<'a> {
             }
             type_of.insert(id, type_upper);
         });
-        let (mut projects, mut first_infra, mut site_count, mut building_count) = (Vec::new(), HashMap::new(), 0, 0);
+        let (mut projects, mut first_infra, mut site_count) = (Vec::new(), HashMap::new(), 0);
         for (id, _, t) in counted.into_iter().filter(|&(id, start, _)| records.is_kept(id, start)) {
             match t {
                 "IFCPROJECT" => projects.push(id),
                 "IFCSITE" => site_count += 1,
-                "IFCBUILDING" => building_count += 1,
                 shared => {
                     first_infra.entry(shared).or_insert(id);
                 }
             }
         }
         let RecordIndex { order, spans, duplicates, .. } = records;
-        ModelIndex { content, order, line_of: Rc::new(spans), type_of, projects, first_infra, site_count, building_count, duplicates }
+        ModelIndex { content, order, line_of: Rc::new(spans), type_of, projects, first_infra, site_count, duplicates }
     }
 
     /// The record spans, for [`Origin::share`].

@@ -3,10 +3,13 @@
 //! Twin of `packages/export/src/merged-storey-match.ts`; both are held to
 //! `rust/export/tests/fixtures/merged_storey_match_vectors.json`.
 //!
-//! 1. A storey that repeats a GlobalId is that storey.
+//! 1. A storey that repeats a GlobalId is that storey, if each model has the
+//!    GlobalId on one storey only. It is not when the two agree in neither name
+//!    nor height and another storey of the matched building agrees in both: two
+//!    projects from one template share GlobalIds without sharing storeys.
 //! 2. Otherwise it only matches inside its own building: the first model's
-//!    building its building was unified with. A building kept apart keeps its
-//!    storeys.
+//!    building its building was matched to. A building kept apart keeps its
+//!    storeys. An IFC4X3 facility counts as a building.
 //! 3. Names go first, for every storey, before any height is looked at. Where a
 //!    building repeats a name, the pairs closest in height go first.
 //! 4. Of the rest, two storeys are one when each is the other's single nearest,
@@ -30,19 +33,39 @@ pub(super) struct StoreyRow {
     /// Lowercased; an empty Name is none.
     pub(super) name: Option<String>,
     pub(super) metres: Option<f64>,
-    /// The nearest `IfcBuilding` above it, else the model's only one.
+    /// The nearest building or facility above it, else the model's only one.
     pub(super) building: Option<u32>,
 }
 
 #[derive(Default)]
 pub(super) struct ModelStoreys {
     pub(super) rows: Vec<StoreyRow>,
-    /// How many buildings the model declares.
+    /// How many buildings and facilities the model declares.
     pub(super) buildings: usize,
 }
 
 fn height_gap(a: &StoreyRow, b: &StoreyRow) -> f64 {
     a.metres.zip(b.metres).map_or(f64::INFINITY, |(a, b)| (a - b).abs())
+}
+
+fn same_height(a: &StoreyRow, b: &StoreyRow) -> bool {
+    height_gap(a, b) <= STOREY_TOLERANCE_METRES + HEIGHT_NOISE_METRES
+}
+
+fn same_name(a: &StoreyRow, b: &StoreyRow) -> bool {
+    a.name.is_some() && a.name == b.name
+}
+
+/// Values by GlobalId. A GlobalId given twice says nothing about which value is
+/// meant, so it is left out.
+pub(super) fn by_unique_guid<T>(items: impl Iterator<Item = (Option<String>, T)>) -> HashMap<String, T> {
+    let mut found: HashMap<String, Option<T>> = HashMap::new();
+    for (guid, item) in items {
+        if let Some(guid) = guid {
+            found.entry(guid).and_modify(|seen| *seen = None).or_insert(Some(item));
+        }
+    }
+    found.into_iter().filter_map(|(guid, item)| Some((guid, item?))).collect()
 }
 
 /// The index of the one storey nearest to `row` and within tolerance, or none
@@ -80,7 +103,7 @@ impl Joined {
 }
 
 /// Match `later`'s storeys to `first`'s, each at most once: (later id, first id).
-/// `building_of` is the first model's building a later one was unified with.
+/// `building_of` is the first model's building a later one was matched to.
 pub(super) fn match_storeys(
     first: &ModelStoreys,
     later: &ModelStoreys,
@@ -96,20 +119,23 @@ pub(super) fn match_storeys(
         (Some(_), None) => first.buildings == 0 && later.buildings == 1,
     };
 
-    let mut by_guid: HashMap<&str, usize> = HashMap::new();
     let mut by_name: HashMap<&str, Vec<usize>> = HashMap::new();
     for (i, b) in first.rows.iter().enumerate() {
-        if let Some(guid) = &b.guid {
-            by_guid.entry(guid).or_insert(i);
-        }
         if let Some(name) = &b.name {
             by_name.entry(name).or_default().push(i);
         }
     }
 
-    for (i, a) in later.rows.iter().enumerate() {
-        if let Some(&b) = a.guid.as_deref().and_then(|guid| by_guid.get(guid)) {
-            joined.join(i, b);
+    let by_guid = |rows: &[StoreyRow]| by_unique_guid(rows.iter().enumerate().map(|(i, row)| (row.guid.clone(), i)));
+    let first_by_guid = by_guid(&first.rows);
+    for (guid, i) in by_guid(&later.rows) {
+        let Some(&j) = first_by_guid.get(&guid) else { continue };
+        let (a, b) = (&later.rows[i], &first.rows[j]);
+        let is_another = !same_name(a, b)
+            && !same_height(a, b)
+            && first.rows.iter().any(|other| same_building(a, other) && same_name(a, other) && same_height(a, other));
+        if !is_another {
+            joined.join(i, j);
         }
     }
 

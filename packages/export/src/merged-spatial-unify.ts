@@ -12,9 +12,12 @@ import { decodeIfcString, stepStringLiteralEnd } from '@ifc-lite/encoding';
 import { refList, singleRef } from './merged-empty-containers-refs.js';
 import type { MergeSetup, MergeStoreAccess, RootContainerLookup, SpatialLookup } from './merged-exporter-types.js';
 import { globalIdOfToken } from './merged-guid.js';
-import { matchStoreys, type ModelStoreys } from './merged-storey-match.js';
+import { byUniqueGuid, matchStoreys, type ModelStoreys } from './merged-storey-match.js';
 import { stepArgumentListOpen } from './step-record-frame.js';
 import { parseStepNumber } from './step-slot-grammar.js';
+
+/** `IfcFacility` and its subtypes. Only an `IfcBuilding` is unified by name; the others only place their storeys. */
+const FACILITY_TYPES = ['IFCBUILDING', 'IFCFACILITY', 'IFCBRIDGE', 'IFCMARINEFACILITY', 'IFCRAILWAY', 'IFCROAD'];
 
 type SpatialStoreAccess = Pick<MergeStoreAccess, 'findEntitiesByType' | 'extractStepAttribute'>;
 
@@ -88,7 +91,7 @@ function extractStoreyMetres(
 /** Read a model's storeys as {@link matchStoreys} compares them. */
 function readStoreys(dataStore: IfcDataStore, access: SpatialStoreAccess, metresPerUnit: number): ModelStoreys {
   const storeys = access.findEntitiesByType(dataStore, 'IFCBUILDINGSTOREY');
-  const buildings = access.findEntitiesByType(dataStore, 'IFCBUILDING');
+  const buildings = FACILITY_TYPES.flatMap(type => access.findEntitiesByType(dataStore, type));
   if (storeys.length === 0) return { rows: [], buildings: buildings.length };
 
   const parentOf = new Map<number, number>();
@@ -122,14 +125,16 @@ function readStoreys(dataStore: IfcDataStore, access: SpatialStoreAccess, metres
 }
 
 function readRootContainers(dataStore: IfcDataStore, access: SpatialStoreAccess, typeUpper: string): RootContainerLookup {
-  const lookup: RootContainerLookup = { ids: access.findEntitiesByType(dataStore, typeUpper), byName: new Map(), byGuid: new Map() };
-  for (const id of lookup.ids) {
-    const name = extractEntityName(id, dataStore, access.extractStepAttribute);
-    if (name) lookup.byName.set(name.toLowerCase(), id);
-    const guid = globalIdOfToken(access.extractStepAttribute(id, dataStore, 0));
-    if (guid !== null && !lookup.byGuid.has(guid)) lookup.byGuid.set(guid, id);
+  const ids = access.findEntitiesByType(dataStore, typeUpper);
+  const byName = new Map<string, number[]>();
+  for (const id of ids) {
+    const name = extractEntityName(id, dataStore, access.extractStepAttribute)?.toLowerCase();
+    if (!name) continue;
+    const named = byName.get(name);
+    if (named) named.push(id);
+    else byName.set(name, [id]);
   }
-  return lookup;
+  return { ids, byName, byGuid: byUniqueGuid(ids, id => globalIdOfToken(access.extractStepAttribute(id, dataStore, 0))) };
 }
 
 /**
@@ -143,16 +148,17 @@ export function buildSpatialLookup(
 ): SpatialLookup {
   return {
     sites: readRootContainers(dataStore, access, 'IFCSITE'),
-    buildings: readRootContainers(dataStore, access, 'IFCBUILDING'),
+    facilities: new Map(FACILITY_TYPES.map(type => [type, readRootContainers(dataStore, access, type)])),
     storeys: readStoreys(dataStore, access, metresPerUnit),
   };
 }
 
 /**
- * Match a model's sites, or its buildings, to the first model's, each at most
- * once: a repeated GlobalId first, then `mergeMode`. The GlobalId pass of the
- * merge would unify such a repeat anyway, but only after its Name had claimed
- * another container.
+ * Match a model's containers of one type to the first model's, each at most
+ * once: a repeated GlobalId first, if each model has it once, then `mergeMode`.
+ * Containers that repeat a Name pair up in record order. The GlobalId pass of
+ * the merge would unify a repeated GlobalId anyway, but only after its Name had
+ * claimed another container.
  */
 function matchRootContainers(
   ids: number[],
@@ -163,23 +169,24 @@ function matchRootContainers(
 ): Map<number, number> {
   const matches = new Map<number, number>();
   const taken = new Set<number>();
-  const join = (id: number, candidate: number | undefined): boolean => {
-    if (candidate === undefined || taken.has(candidate)) return false;
+  const join = (id: number, candidates: readonly number[] | undefined): boolean => {
+    const candidate = candidates?.find(c => !taken.has(c));
+    if (candidate === undefined) return false;
     matches.set(id, candidate);
     taken.add(candidate);
     return true;
   };
 
-  for (const id of ids) {
-    const guid = globalIdOfToken(extractStepAttribute(id, dataStore, 0));
-    if (guid !== null) join(id, first.byGuid.get(guid));
+  for (const [guid, id] of byUniqueGuid(ids, id => globalIdOfToken(extractStepAttribute(id, dataStore, 0)))) {
+    const candidate = first.byGuid.get(guid);
+    if (candidate !== undefined) join(id, [candidate]);
   }
   for (const id of ids) {
     if (matches.has(id)) continue;
     const name = mergeMode === 'single' ? null : extractEntityName(id, dataStore, extractStepAttribute);
     if (name && join(id, first.byName.get(name.toLowerCase()))) continue;
     // The counts include GlobalId matches: `single` is about models with exactly one.
-    if (mergeMode !== 'by-name' && ids.length === 1 && first.ids.length === 1) join(id, first.ids[0]);
+    if (mergeMode !== 'by-name' && ids.length === 1 && first.ids.length === 1) join(id, first.ids);
   }
   return matches;
 }
@@ -202,10 +209,12 @@ export function unifySpatialEntities(
   const rootMatches = (typeUpper: string, first: RootContainerLookup, mode: 'single' | 'by-name' | undefined) =>
     matchRootContainers(access.findEntitiesByType(dataStore, typeUpper), dataStore, first, mode, access.extractStepAttribute);
   const sites = rootMatches('IFCSITE', lookup.sites, mergeModes.mergeSites);
-  const buildings = rootMatches('IFCBUILDING', lookup.buildings, mergeModes.mergeBuildings);
+  const facilities = new Map([...lookup.facilities].map(([type, first]) => [type, rootMatches(type, first, mergeModes.mergeBuildings)]));
+  const buildings = facilities.get('IFCBUILDING')!;
+  const facilityOf = new Map([...facilities.values()].flatMap(matches => [...matches]));
   const storeys = matchStoreys(
     lookup.storeys, readStoreys(dataStore, access, metresPerUnit),
-    mergeModes.mergeStoreys ?? 'by-name-then-elevation', id => buildings.get(id),
+    mergeModes.mergeStoreys ?? 'by-name-then-elevation', id => facilityOf.get(id),
   );
   for (const matches of [sites, buildings, storeys]) {
     for (const [id, match] of matches) {

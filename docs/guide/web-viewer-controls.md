@@ -1,6 +1,8 @@
 # Web viewer pointer controls
 
 These controls apply to the first-party web viewer, with one model or a federation of models.
+For [large local IFC files](parsing.md#opening-large-ifc-files-in-the-web-viewer),
+the read-only streaming banner explains which tools are unavailable, including measurement snapping.
 
 | Gesture | Action |
 | --- | --- |
@@ -235,14 +237,27 @@ Cancellation between a placement rotation and a map-conversion rotation is
 only expected when the model's original map alignment is known; it is not a
 general validity requirement.
 
+## API keys
+
+Open **Settings → API keys** to add, replace or remove a key. A check mark beside a provider means a key is saved. Saving a key does not test it or start a request. The key buttons in Render, Chat and Assistant open the corresponding provider directly.
+
+- **Gemini** is for IFCRender. Its key stays in memory in this tab until you remove it, reload or leave the page. Changing it resets consent for paid generation.
+- **Anthropic** and **OpenAI** keys stay in this browser's local storage. You can also manage an Anthropic workspace ID here.
+
 ## IFCRender
 
 1. Open **Render** and use **Local** to set up lighting, materials and the camera. Switching tabs keeps the local renderer mounted.
 2. In **AI Generate**, choose **Capture view** for the viewport. When tracing is active, choose **Use local Render** for a traced still or **Use viewport** for the model view. Remove external imagery and site layers first. For a selection guide, select visible objects and use the viewport.
-3. Check the framing. Move the camera and retake the shot if needed. Describe the scene, adjust lighting or finishes, and optionally add a reference photo. **Review inputs** shows the numbered images and full prompt.
-4. For manual handoff, download the images, copy the brief and open Gemini. Attach the images in order and paste the brief. Save the generated PNG or JPEG and choose **Import generated image** in Render.
-5. To generate directly, choose **Gemini API**, enter a restricted personal key, select a model, resolution and image count, and review the [pricing](https://ai.google.dev/gemini-api/docs/pricing). Confirm permission and costs, then click **Generate**. Each image makes one paid request, in sequence. Cancel or close the panel to stop remaining requests. Google may still bill accepted requests. Check **Results** before retrying.
+3. Check the framing. Move the camera and retake the shot if needed. Describe the scene, adjust lighting or finishes, and optionally add a reference photo. **Review inputs** shows the numbered images and a brief preview. Choose **Show full prompt** to inspect the exact text before sharing.
+4. **Gemini API** is selected by default. Use **Add Gemini API key** to open **Settings → API keys → Gemini**. Save a restricted personal key and close Settings to return to your shot. Select a model, resolution and image count, and review the [pricing](https://ai.google.dev/gemini-api/docs/pricing). Confirm permission and costs, then click **Generate**. Each image makes one paid request, in sequence. Cancel or close the panel to stop remaining requests. Google may still bill accepted requests. Check **Results** before retrying.
+5. To use the app without an API key, select **Gemini app · manual** to show the sharing, copying and import controls. **Copy brief** copies the entire prompt even when the preview is collapsed. Choose **Share images and brief** if available and select Gemini if your device lists it. Check image order and whether the brief arrived before sending. You can also **Open Gemini**, copy and paste each numbered image in order or attach the downloads, then **Copy brief** and paste it. If clipboard access fails, select the text or use the downloaded brief. To bring the result back, focus **Import generated image** and paste, drag a single PNG or JPEG onto it, or choose a saved file.
 6. In **Results**, compare the concept with the source, download a comparison or save the image in this browser. **Refine** includes the previous image and the source. **New variation** starts from the source alone. Reusing or restoring the camera requires the original model session. AI may alter architecture and unselected surfaces, so verify details against the model.
+
+### If Gemini API generation stops
+
+A valid key can still hit a project limit. In [AI Studio](https://aistudio.google.com/rate-limit), select the project that owns the key and check the requested image model, usage, billing and daily limits. App subscriptions and API limits are separate. A 429 alone does not identify the limit. Expand **Model and quota details** to inspect the requested model and recognized quota metrics when available. **Change key** selects the current key for replacement and keeps your shot and brief. You must approve any new request. A wait hint does not guarantee quota will be available. For a daily limit wait for reset. For zero quota check model availability and billing first.
+
+For access errors, verify that the project allows the model and that the key is restricted to the Gemini API. If the outcome is unclear, check **Results** and project usage for a possible charge. Render stops at the first failure, keeps completed images and never retries automatically. Return to **AI Generate** with the panel open to use the same reviewed inputs in the app or approve another request. The count resets to one after submission.
 
 See [privacy](./privacy.md) for what gets shared and stored.
 
@@ -359,6 +374,19 @@ A saved conversation opens read-only, without turning its archived evidence into
 The native Script panel offers **Export saved script** and **Import script file**. Export includes the selected saved script's complete name, code and timestamps in a versioned `.ifc-script.json` file. Save editor changes first to include them. Import appends a new saved copy; it preserves the active editor and any unsaved changes. Open the copy in the script selector and press **Run** separately. Import never executes code or installs an extension.
 
 The reader accepts version 1 portable files and the original single native saved-script JSON record. It refuses unsupported versions, corrupt metadata, code over 100,000 characters and files over 1 MB. Unreadable, partially corrupt or future-version browser libraries are preserved rather than overwritten by import. Export your readable session scripts before repairing damaged storage. If the session library already differs from browser storage, export session scripts and reload before importing; import cannot overwrite another tab with a stale session. A storage refusal keeps the file available for explicit **Retry import into current library**. Changes to saved scripts or browser storage while the file is read revoke that import; retry intentionally appends to the current library without replacing an existing script. Pending reads are cancelled when the panel closes. Existing extension promotion, profile conversion and whole-library backup are separate routes.
+
+### Parametric definitions
+
+The Script panel also edits [ifcx-param](https://github.com/LTplus-AG/ifcx-param)
+definitions. Choose **Parametric definition** at the top of the panel, then open a
+JSON file, or use **Copy from model** to edit a copy of a definition that a loaded
+IFCX model embeds. Errors are underlined in the text, including inside `=`
+expressions, and listed below it; select a message to go to its place. Features
+the evaluator does not support yet are listed as notes.
+
+A definition opened from a file is checked on its own, so a pin to another
+definition is reported as unresolved. Definitions larger than 4 MiB are not
+opened. **Save as file** downloads the text. The loaded model is never changed.
 
 ## Presentation layers
 

@@ -1,6 +1,6 @@
 {
   "name": "@ifc-lite/renderer",
-  "version": "9.2.0",
+  "version": "9.3.0",
   "description": "WebGPU renderer for IFC-Lite",
   "type": "module",
   "sideEffects": [
@@ -42,9 +42,9 @@
     "@ifc-lite/geometry": "workspace:^",
     "@ifc-lite/load-trace": "workspace:^",
     "@ifc-lite/spatial": "workspace:^",
-    "@luma.gl/core": "9.4.2",
-    "@luma.gl/splats": "9.4.2",
-    "@luma.gl/webgpu": "9.4.2"
+    "@luma.gl/core": "10.0.6",
+    "@luma.gl/engine": "10.0.6",
+    "@luma.gl/shaders": "10.0.6"
   },
   "devDependencies": {
     "@webgpu/types": "^0.1.74",

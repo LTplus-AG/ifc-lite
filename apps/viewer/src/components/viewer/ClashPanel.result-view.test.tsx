@@ -180,6 +180,8 @@ describe('Clash panel selection (U02, #6925)', () => {
 describe('Clash BCF archive scope (U02, #6925)', () => {
   it('exports the selected, filtered or all findings, pinned at open', async () => {
     const reviews = new Map([[clashReviewKey(THREE[2]), { status: 'resolved' as const }]]);
+    // Export sits in the folded View and export section once a result exists.
+    useViewerStore.setState({ clashOpenSection: 'filters' });
     const ui = await mount(result(THREE), reviews);
     await act(async () => { useViewerStore.getState().toggleClashStatusFilter('resolved'); }); // 2 shown of 3
     const boxes = [...ui.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')]
@@ -215,6 +217,8 @@ describe('Clash panel on-select focus mode (#13703 follow-up)', () => {
   // That a new mode gets a label is a compile-time check in `clash/focus-mode.ts`;
   // this guards that each mode renders, in the slice order, and selects itself.
   it('offers one button per focus mode in the slice order, and a press selects only that mode', async () => {
+    // The on-select buttons sit in the folded View and export section once a result exists.
+    useViewerStore.setState({ clashOpenSection: 'filters' });
     const ui = await mount(result([clash('c1', 'IfcWall', 'major')]));
     const buttons = () => [...ui.querySelectorAll<HTMLButtonElement>('[data-tour="clash-focus-mode"] button')];
     assert.deepEqual(buttons().map((b) => text(b).trim()), ['Highlight', 'Isolate', 'Ghost'], 'one button per mode, in CLASH_FOCUS_MODES order');

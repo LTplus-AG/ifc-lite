@@ -66,6 +66,7 @@ export const pack18De = {
   "flowAssistant.preflightNative": "{message}",
   "flowAssistant.preflightStale": "Der Graph wurde nach dieser Vorprüfung geändert; erneut prüfen.",
   "flowAssistant.openFlowToRun": "Flow zum Ausführen öffnen",
+  'flowPanel.approveHost': 'Darf dieser Flow nur für diesen Lauf Daten einschließlich Modelldaten über HTTPS an {host} auf jedem Port senden?',
   'flowPanel.title': 'Flow',
   'flowPanel.graphAriaLabel': 'Flow-Graph',
   'flowPanel.noGraphs': 'Noch keine Graphen',

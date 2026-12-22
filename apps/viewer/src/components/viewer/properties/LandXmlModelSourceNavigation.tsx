@@ -3,6 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { useMemo, useState, type ReactNode } from 'react';
+import { Button } from '@/components/ui/button';
+import { LandXmlPager } from './LandXmlPager.js';
 import { useChanged } from '@/hooks/useChanged';
 import { useTranslation } from '@/i18n';
 import {
@@ -109,23 +111,14 @@ function sourceRecordAt(document: LandXmlTinDocument, itemIndex: number): Naviga
   throw new Error(`LandXML semantic navigation index ${itemIndex} is outside the retained records`);
 }
 
-function Pager({ page, pages, setPage }: { page: number; pages: number; setPage(page: number): void }) {
-  const { t } = useTranslation();
-  if (pages <= 1) return null;
-  return <div className="flex items-center justify-between border-t border-border px-3 py-2 text-xs">
-    <button type="button" disabled={page === 0} onClick={() => setPage(page - 1)}>{t('properties.landXmlSource.previous')}</button>
-    <span>{t('properties.landXmlSource.page', { current: page + 1, total: pages })}</span>
-    <button type="button" disabled={page + 1 >= pages} onClick={() => setPage(page + 1)}>{t('properties.landXmlSource.next')}</button>
-  </div>;
-}
-
 function RecordButton({ item, modelId, selected, onSelect }: { item: NavigationRecord; modelId: string; selected: LandXmlSourceRef | null; onSelect(ref: LandXmlSourceRef): void }) {
   const isSelected = selected?.modelId === modelId && selected.sourceId === item.sourceId;
-  return <button type="button" className={`flex w-full items-center gap-3 px-3 py-2 text-left text-xs ${isSelected ? 'bg-primary/10 text-primary' : 'text-muted-foreground'}`}
+  return <Button type="button" variant="ghost" size="sm" aria-current={isSelected || undefined}
+    className={`flex h-auto min-h-8 w-full justify-start rounded-none items-center gap-3 px-3 py-2 text-left text-xs ${isSelected ? 'bg-primary/10 text-primary' : 'text-muted-foreground'}`}
     onClick={() => onSelect({ modelId, sourceId: item.sourceId })}>
     <span className="truncate">{item.label}</span>
-    {item.detail && <span className="ml-auto font-mono text-muted-foreground">{item.detail}</span>}
-  </button>;
+    {item.detail && <span className="ml-auto min-w-0 break-all whitespace-normal font-mono text-muted-foreground">{item.detail}</span>}
+  </Button>;
 }
 
 /** Bounded model-level entry points for retained terrain and review source records. */
@@ -198,29 +191,29 @@ export function LandXmlModelSourceNavigation({ modelId, document, selected, onSe
   return <>
     <NavigationSection title={t('properties.modelMetadata.sourceSurfaceRecords')}>
       {surfaces.map((surface) => <RecordButton key={surface.sourceId} item={{ label: `${surface.kind}: ${surface.name}`, sourceId: surface.sourceId, detail: surface.renderState }} modelId={modelId} selected={selected} onSelect={onSelect} />)}
-      <Pager page={page} pages={pages} setPage={setSurfacePage} />
+      <LandXmlPager page={page} pages={pages} setPage={setSurfacePage} />
     </NavigationSection>
     <NavigationSection title={t('properties.modelMetadata.sourceOverlays')}>
       {overlays.length === 0 ? <div className="px-3 py-2 text-xs text-muted-foreground">{t('properties.modelMetadata.noSourceOverlays')}</div> : overlays.map((overlay) => <RecordButton key={overlay.sourceId} item={overlay} modelId={modelId} selected={selected} onSelect={onSelect} />)}
-      <Pager page={boundedOverlayPage} pages={overlayPages} setPage={setOverlayPage} />
+      <LandXmlPager page={boundedOverlayPage} pages={overlayPages} setPage={setOverlayPage} />
     </NavigationSection>
     {pipeCount > 0 && <NavigationSection title={t('properties.modelMetadata.sourcePipeRecords')}>
       {pipeRecords.map((record) => <RecordButton key={record.sourceId} item={record} modelId={modelId} selected={selected} onSelect={onSelect} />)}
-      <Pager page={boundedPipePage} pages={pipePages} setPage={setPipePage} />
+      <LandXmlPager page={boundedPipePage} pages={pipePages} setPage={setPipePage} />
     </NavigationSection>}
     <NavigationSection title={t('properties.landXmlSource.reviewRecords')}>
       {records.length === 0 ? <div className="px-3 py-2 text-xs text-muted-foreground">{t('properties.landXmlSource.noReviewRecords')}</div> : records.map((record) => <RecordButton key={record.sourceId} item={record} modelId={modelId} selected={selected} onSelect={onSelect} />)}
-      <Pager page={boundedRecordPage} pages={recordPages} setPage={setRecordPage} />
+      <LandXmlPager page={boundedRecordPage} pages={recordPages} setPage={setRecordPage} />
     </NavigationSection>
     {planRecords.total > 0 && <NavigationSection title={t('properties.modelMetadata.sourcePlanRecords')}>
       {planRecords.sourceIds.map((sourceId) => <RecordButton key={sourceId} item={{ label: sourceId, sourceId }} modelId={modelId} selected={selected} onSelect={onSelect} />)}
-      <Pager page={boundedPlanPage} pages={planPages} setPage={setPlanPage} />
+      <LandXmlPager page={boundedPlanPage} pages={planPages} setPage={setPlanPage} />
     </NavigationSection>}
     <NavigationSection title={t('properties.landXmlSource.diagnostics')}>
       {diagnostics.length === 0 ? <div className="px-3 py-2 text-xs text-muted-foreground">{t('properties.landXmlSource.noDiagnostics')}</div> : diagnostics.map((diagnostic, index) => <div key={`${diagnostic.sourceId ??'document'}:${diagnostic.code}:${index}`} className="px-3 py-2 text-xs text-warn">
         <span className="font-mono">{diagnostic.code}</span><span className="mx-1">—</span>{diagnostic.message}
       </div>)}
-      <Pager page={boundedDiagnosticPage} pages={diagnosticPages} setPage={setDiagnosticPage} />
+      <LandXmlPager page={boundedDiagnosticPage} pages={diagnosticPages} setPage={setDiagnosticPage} />
     </NavigationSection>
   </>;
 }

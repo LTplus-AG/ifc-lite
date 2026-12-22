@@ -15,7 +15,7 @@
 
 use crate::config::Config;
 use crate::services::cache::DiskCache;
-use crate::services::process_streaming;
+use crate::services::streaming::test_stream;
 use crate::types::StreamEvent;
 use crate::{build_router, AppState};
 use axum::body::{to_bytes, Body};
@@ -90,7 +90,7 @@ const BOUNDARY: &str = "ifclite900parityboundary";
 
 /// Build a `multipart/form-data` body with a single `file` field, returning the
 /// `(content_type, body_bytes)` pair.
-fn multipart_body(content: &[u8]) -> (String, Vec<u8>) {
+pub(crate) fn multipart_body(content: &[u8]) -> (String, Vec<u8>) {
     let mut body = Vec::new();
     body.extend_from_slice(
         format!(
@@ -120,6 +120,18 @@ pub(crate) async fn test_state(label: &str) -> AppState {
         admission: test_admission(8),
         data_model_in_flight: Arc::new(crate::in_flight::InFlightKeys::default()),
     }
+}
+
+/// Whether every strong reference behind `weak` is gone within `within`.
+pub(crate) async fn released<T>(weak: &std::sync::Weak<T>, within: std::time::Duration) -> bool {
+    let deadline = std::time::Instant::now() + within;
+    while std::time::Instant::now() < deadline {
+        if weak.upgrade().is_none() {
+            return true;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    false
 }
 
 /// Admission sized for tests: `n` CPU slots, no byte budget, tiny queue wait.
@@ -358,13 +370,10 @@ async fn symbolic_endpoint_not_found_for_unknown_key() {
 /// `/parse/parquet-stream`) attaches `symbolic_data` to its `Complete` event.
 #[tokio::test]
 async fn streaming_complete_event_carries_symbolic_data() {
-    let events: Vec<StreamEvent> = process_streaming(
+    let events: Vec<StreamEvent> = test_stream(
         bytes::Bytes::from_static(FIXTURE.as_bytes()),
         100,
         1000,
-        ifc_lite_processing::OpeningFilterMode::Default,
-        ifc_lite_processing::TessellationQuality::default(),
-        None,
         false,
     )
     .collect()
@@ -562,13 +571,10 @@ async fn issue_4706_every_route_ships_symbols_in_its_mesh_frame() {
 
     // The SSE stream carries its symbols on the Complete event beside the same
     // `mesh_coordinate_space`.
-    let events: Vec<StreamEvent> = process_streaming(
+    let events: Vec<StreamEvent> = test_stream(
         bytes::Bytes::from_static(SITE_LOCAL_FIXTURE.as_bytes()),
         100,
         1000,
-        ifc_lite_processing::OpeningFilterMode::Default,
-        ifc_lite_processing::TessellationQuality::default(),
-        None,
         false,
     )
     .collect()
@@ -591,16 +597,7 @@ async fn issue_4706_every_route_ships_symbols_in_its_mesh_frame() {
 async fn streaming_zero_batch_sizes_still_complete() {
     let events = tokio::time::timeout(
         std::time::Duration::from_secs(10),
-        process_streaming(
-            bytes::Bytes::from_static(FIXTURE.as_bytes()),
-            0,
-            0,
-            ifc_lite_processing::OpeningFilterMode::Default,
-            ifc_lite_processing::TessellationQuality::default(),
-            None,
-            false,
-        )
-        .collect::<Vec<_>>(),
+        test_stream(bytes::Bytes::from_static(FIXTURE.as_bytes()), 0, 0, false).collect::<Vec<_>>(),
     )
     .await
     .expect("zero batch sizes must not stall streaming");

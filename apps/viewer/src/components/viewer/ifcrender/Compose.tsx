@@ -28,7 +28,7 @@ export function Compose({ source, brief, patch, options, capture, reference, ref
   const world = useViewerStore(s => s.cesiumEnabled);
   return <div className="space-y-3">
     <div className="min-w-0 space-y-3">
-      {source && <div className="overflow-hidden rounded-md border bg-muted">
+      {source && <div className="overflow-hidden rounded-md bg-muted">
         <Picture blob={source.frame.blob} alt={t('ifcrender.capturedView')} />
       </div>}
       {source && <div className="flex flex-wrap justify-between gap-2 text-xs text-muted-foreground">
@@ -36,7 +36,8 @@ export function Compose({ source, brief, patch, options, capture, reference, ref
         <span>{source.shot.camera.orthographic ? t('ifcrender.orthographic') : t('ifcrender.perspective')}</span>
       </div>}
       {!world && <div className="flex flex-wrap gap-1.5">
-        <Button size="sm" variant={source ? 'outline' : 'default'} className="flex-1 gap-1.5"
+        <Button size="sm" variant={source ? 'outline' : 'default'}
+          className={source ? 'flex-1 gap-1.5' : 'h-10 w-full gap-2'}
           onClick={() => capture(source ? options : { trace: active, selection: false, framing: 'current' })}>
           <Camera className="size-3.5" />
           {source ? t('ifcrender.retake') : active ? t('ifcrender.useLocalRender') : t('ifcrender.capture')}

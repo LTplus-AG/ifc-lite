@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Returning true for destroyed rooms in Room.addConnection allows ghost peer registration, failing unload-reload-race.test.ts (#13375).",
-  "key": "packages/collab-server/src/room.ts",
-  "mutation": "tests/evidence/collab-server-room/break-destroyed-add.oracle.patch",
-  "test": "packages/collab-server/test/unload-reload-race.test.ts"
-}

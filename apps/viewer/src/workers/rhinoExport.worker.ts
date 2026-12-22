@@ -19,6 +19,7 @@
 import rhinoWasmUrl from 'rhino3dm/rhino3dm.wasm?url';
 import type { RhinoExportJobDeps } from '@/lib/export/rhino-export-job';
 import { installRhinoExportWorker } from '@/lib/export/rhino-export-worker-scope';
+import { dedicatedWorkerScope } from './dedicatedWorkerScope.js';
 
 const deps: RhinoExportJobDeps = {
   async buildScene(content, options) {
@@ -37,4 +38,4 @@ const deps: RhinoExportJobDeps = {
   },
 };
 
-installRhinoExportWorker(self as unknown as Worker, deps);
+installRhinoExportWorker(dedicatedWorkerScope(), deps);

@@ -104,7 +104,7 @@ done
 if [ -z "$BASE_REF" ]; then
   # The canonical remote's main, found by URL (#7031). If node or the helper is
   # unavailable the name falls back to origin/main, the default it always was.
-  MAIN_REF="$(node "$ROOT/scripts/lib/canonical-main-ref.mjs" 2>/dev/null || echo origin/main)"
+  MAIN_REF="$(node "$ROOT/scripts/lib/canonical-main-ref.mjs" 2>/dev/null || echo refs/remotes/origin/main)"
   BASE_REF="$(git merge-base HEAD "$MAIN_REF" 2>/dev/null || git rev-parse HEAD~1)"
 fi
 # Honour an inherited CARGO_TARGET_DIR (fleet workers set one): cargo writes

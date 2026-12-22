@@ -14,6 +14,7 @@ import { Button } from '@/components/ui/button';
 import { useDialogs } from '@/components/ui/confirm-dialog';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { toast } from '@/components/ui/toast';
+import { HiddenFileInput } from '@/components/ui/hidden-file-input';
 import { useTranslation } from '@/i18n/useTranslation';
 import { DASHBOARD_FILE_SUFFIX, exportDashboard, importDashboard } from '@/lib/charts/persistence';
 import { freshId } from '@/lib/charts/presets';
@@ -81,11 +82,9 @@ export function DashboardMenu({ dashboard, onUpsert, onDelete, onActivate }: Das
           <DropdownMenuItem onSelect={() => fileInput.current?.click()}><Upload className="h-3.5 w-3.5 mr-2" />{t('dashboardMenu.importFileItem')}</DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
-      <input
+      <HiddenFileInput
         ref={fileInput}
-        type="file"
         accept={`${DASHBOARD_FILE_SUFFIX},.json`}
-        className="hidden"
         data-dashboard-import
         onChange={(e) => {
           void onImportFile(e.target.files?.[0]);

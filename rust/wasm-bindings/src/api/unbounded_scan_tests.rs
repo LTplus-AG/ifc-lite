@@ -1083,6 +1083,53 @@ fn settled_root_recomputes_only_for_replaced_inputs() {
     }
 }
 
+// #14048: a promoted root's point slab is evicted (chunk 2 overfills it, so
+// chunk 3 starts by dropping it). Redefining another input in chunk 3 makes
+// the published matrix stale, and the rebuild needs the evicted point, which
+// will never return. That loss used to be silent: no matrix replaced the
+// superseded one and truncatedRecordCount stayed 0. Redefining the evicted
+// point itself is the control: it supplies the input and the rebuild lands.
+// A lost rebuild stays queued, so the same point arriving later recovers it.
+#[test]
+fn invalidated_root_reports_loss_when_an_evicted_input_cannot_return() {
+    let first = "#10=IFCLOCALPLACEMENT($,#20);#20=IFCAXIS2PLACEMENT3D(#21,#23,#24);\
+        #21=IFCCARTESIANPOINT((1.,0.,0.));#23=IFCDIRECTION((0.,0.,1.));#24=IFCDIRECTION((1.,0.,0.));";
+    let mut flood = String::new();
+    for id in 2000..2000 + 32_769 {
+        flood.push_str(&format!("#{id}=IFCCARTESIANPOINT((0.,0.,0.));"));
+    }
+    for (change, lost) in [
+        ("#24=IFCDIRECTION((0.,1.,0.));", true),
+        ("#20=IFCAXIS2PLACEMENT3D(#21,#23,#24);", true),
+        ("#21=IFCCARTESIANPOINT((7.,0.,0.));", false),
+    ] {
+        let mut scanner = UnboundedStreamScanner::new(true);
+        let promoted = scanner.process_chunk_internal(first.as_bytes(), 0, false);
+        assert_eq!(promoted.col(COL_SHARED_PLACE_IDS), &[10]);
+        let filler = scanner.process_chunk_internal(flood.as_bytes(), first.len() as u64, false);
+        assert_eq!(filler.truncated_record_count, 0);
+        let third = format!("{change}{DIRECT_SHAPE}#30=IFCWALL($,$,$,$,$,#10,#99,$);");
+        let offset = (first.len() + flood.len()) as u64;
+        let out = scanner.process_chunk_internal(third.as_bytes(), offset, !lost);
+        if lost {
+            assert_eq!(out.truncated_record_count, 1, "{change}");
+            assert!(out.col(COL_SHARED_PLACE_IDS).is_empty(), "{change}");
+            assert_eq!(out.col(COL_PROD_UNRESOLVED_PARENT), &[10], "{change}");
+            let fourth = b"#21=IFCCARTESIANPOINT((7.,0.,0.));#31=IFCWALL($,$,$,$,$,#10,#99,$);";
+            let recovered = scanner.process_chunk_internal(fourth, offset + third.len() as u64, true);
+            assert_eq!(recovered.truncated_record_count, 0, "{change}: no second charge");
+            assert_eq!(recovered.col(COL_SHARED_PLACE_IDS), &[10], "{change}");
+            assert_eq!(recovered.col(COL_PROD_UNRESOLVED_PARENT), &[0], "{change}");
+            assert_eq!(recovered.prod_world_xyz[0], 7., "{change}");
+        } else {
+            assert_eq!(out.truncated_record_count, 0, "{change}");
+            assert_eq!(out.col(COL_SHARED_PLACE_IDS), &[10], "{change}");
+            assert_eq!(out.col(COL_PROD_UNRESOLVED_PARENT), &[0], "{change}");
+            assert_eq!(out.prod_world_xyz, [7., 0., 0.], "{change}");
+        }
+    }
+}
+
 // #13169: count actual work, independent of CI hardware and timing.
 #[test]
 fn one_root_per_push_only_visits_new_placements() {
@@ -1420,44 +1467,79 @@ fn member_flag_preserves_all_map_bits_and_product_loss() {
     assert_eq!(out.truncated_record_count, 1);
 }
 
-// #13169 r4899710544: retain the existing classification cap. At capacity
-// a replacement still updates drawability, while a new omission is reported.
+// #14048 (was #13169 r4899710544): faces are skipped-body topology with a
+// budget of their own. A flood of other non-drawables cannot evict one, and
+// a redefinition still updates its drawability. Nothing here is a loss.
 #[test]
-fn member_faces_share_the_classification_budget() {
+fn member_faces_keep_their_own_classification_budget() {
     let mut src = format!("#90=IFCFACE((#70));{FACE_SHAPES}");
-    for id in 1000..17_383 {
+    for id in 1000..1000 + 2 * 16_384 {
         src.push_str(&format!("#{id}=IFCPOLYLINE((#1,#2));"));
     }
     let mut scanner = UnboundedStreamScanner::new(true);
     let first = scanner.process_chunk_internal(src.as_bytes(), 0, false);
     assert_eq!(first.truncated_record_count, 0);
+    let mut offset = src.len() as u64;
+    let faces = scanner.process_chunk_internal(FACE_PRODUCTS.as_bytes(), offset, false);
+    assert_eq!(faces.col(COL_PROD_REP_MAP_IDS), &[500, 0, 500], "the face still draws for the member");
+    assert_eq!(faces.truncated_record_count, 0);
+    offset += FACE_PRODUCTS.len() as u64;
     let next = format!("#91=IFCFACE((#70));#90=IFCOPENSHELL((#70));{FACE_PRODUCTS}");
-    let out = scanner.process_chunk_internal(next.as_bytes(), src.len() as u64, true);
-    assert_eq!(out.truncated_record_count, 1);
+    let out = scanner.process_chunk_internal(next.as_bytes(), offset, true);
+    assert_eq!(out.truncated_record_count, 0);
     assert_eq!(out.col(COL_PROD_REP_MAP_IDS), &[500, 500, 500]);
 }
 
-// #13169: count omitted items separately from later affected products.
+// #14048: B-rep topology (loops, bounds, faces) is written by the million.
+// It used to fill the one classification table, after which every further
+// item counted as a truncated record. It must neither do that nor evict the
+// classification of a body's own direct item.
 #[test]
-fn non_drawable_cap_reports_only_new_omissions_once() {
-    let mut scanner = UnboundedStreamScanner::new(true);
-    let mut fill = String::new();
-    for id in 1000..17_384 {
-        fill.push_str(&format!("#{id}=IFCPOLYLINE((#1,#2));"));
+fn brep_topology_flood_neither_counts_loss_nor_evicts_body_items() {
+    let mut flood = String::from("#90=IFCPOLYLINE((#1,#2));");
+    for id in 1000..1000 + 3 * 16_384 {
+        let record = match id % 3 {
+            0 => "IFCPOLYLOOP((#1,#2,#3))",
+            1 => "IFCFACEOUTERBOUND(#70,.T.)",
+            _ => "IFCFACE((#70))",
+        };
+        flood.push_str(&format!("#{id}={record};"));
     }
-    let full = scanner.process_chunk_internal(fill.as_bytes(), 0, false);
-    assert_eq!(full.truncated_record_count, 0);
-    let next = b"#1000=IFCPOLYLINE((#1,#2));#90=IFCPOLYLINE((#1,#2));";
-    let overflow = scanner.process_chunk_internal(next, fill.len() as u64, false);
-    assert_eq!(overflow.truncated_record_count, 1);
-    let offset = (fill.len() + next.len()) as u64;
-    let affected = scanner.process_chunk_internal(FALLBACK.as_bytes(), offset, false);
+    let mut scanner = UnboundedStreamScanner::new(true);
+    let out = scanner.process_chunk_internal(flood.as_bytes(), 0, false);
+    assert_eq!(out.truncated_record_count, 0);
+    let wall = scanner.process_chunk_internal(FALLBACK.as_bytes(), flood.len() as u64, true);
+    assert_eq!(wall.col(COL_PROD_REP_MAP_IDS), &[500], "the known polyline still yields to the fallback");
+    assert_eq!(wall.truncated_record_count, 0);
+}
+
+// #14048 (was #13169): a full classification table retires its oldest
+// generation instead of refusing every later item. Classifying is never a
+// loss; only a product that references an evicted item reports one.
+#[test]
+fn non_drawable_generations_evict_oldest_and_charge_only_affected_products() {
+    let polylines = |ids: std::ops::Range<u32>| -> String {
+        ids.map(|id| format!("#{id}=IFCPOLYLINE((#1,#2));")).collect()
+    };
+    // #90 plus 16,383 fill one generation; 16,384 more retire it intact.
+    let src = format!("#90=IFCPOLYLINE((#1,#2));{}{}", polylines(1000..17_383), polylines(20_000..36_384));
+    let mut scanner = UnboundedStreamScanner::new(true);
+    let full = scanner.process_chunk_internal(src.as_bytes(), 0, false);
+    assert_eq!(full.truncated_record_count, 0, "classifying never counts a loss");
+    let mut offset = src.len() as u64;
+    let kept = scanner.process_chunk_internal(FALLBACK.as_bytes(), offset, false);
+    assert_eq!(kept.col(COL_PROD_REP_MAP_IDS), &[500], "the retired generation still answers");
+    assert_eq!(kept.truncated_record_count, 0);
+    offset += FALLBACK.len() as u64;
+    // One more drops the generation holding #90.
+    let one = b"#40000=IFCPOLYLINE((#1,#2));";
+    let evicted = scanner.process_chunk_internal(one, offset, false);
+    assert_eq!(evicted.truncated_record_count, 0);
+    assert_eq!(scanner.inner.m(super::wire::M_NON_DRAWABLE).len(), 1, "the live generation restarted");
+    offset += one.len() as u64;
+    let affected = scanner.process_chunk_internal(FALLBACK.as_bytes(), offset, true);
     assert_eq!(affected.col(COL_PROD_REP_MAP_IDS), &[0]);
     assert_eq!(affected.truncated_record_count, 1, "the later wall has an unknown item");
-    let long = format!("#91=IFCPOLYLINE({}(#1,#2));", " ".repeat(17_000));
-    let end = scanner.process_chunk_internal(long.as_bytes(), offset + FALLBACK.len() as u64, true);
-    assert_eq!(end.truncated_record_count, 1, "body and classification overflow belong to one record");
-    assert_eq!(scanner.inner.m(super::wire::M_NON_DRAWABLE).len(), 16_384);
 }
 
 // #13169: omitted spatial rows must not consume pending placement capacity.

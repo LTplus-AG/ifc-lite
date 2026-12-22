@@ -56,6 +56,10 @@ pub enum ParquetStreamEvent {
         #[serde(default, skip_serializing_if = "SymbolicDataWithProvenance::is_empty")]
         symbolic_data: SymbolicDataWithProvenance,
     },
-    /// Error occurred.
-    Error { message: String },
+    /// Error occurred; `code` as on [`crate::types::StreamEvent::Error`].
+    Error {
+        message: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        code: Option<String>,
+    },
 }

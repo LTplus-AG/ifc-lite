@@ -18,6 +18,7 @@ import {
 import { tilesetLoadErrorMessage } from '@/lib/geo/custom-3dtiles';
 import type { CesiumDataSource } from '@/store/slices/cesiumSlice';
 import type { CesiumViewerLifetime } from './cesium-viewer-lifetime';
+import { createOsmBaseMap, onScreenCredit } from './base-map-credit';
 
 export interface SetupCesiumDataSourceParams {
   Cesium: typeof import('cesium');
@@ -140,18 +141,7 @@ export async function setupCesiumDataSource({
     scene.globe.show = true;
     scene.globe.shadows = Cesium.ShadowMode.RECEIVE_ONLY;
     try {
-      // maximumLevel 19 = OSM's deepest tile zoom; conforms to the
-      // OpenStreetMap tile usage policy and avoids 404s past z19.
-      // Pass an explicit `credit`: Cesium's default OSM credit is the
-      // outdated "MapQuest … CC-BY-SA" string, but the OSMF tile policy
-      // requires a visible "© OpenStreetMap contributors" attribution
-      // linking to the copyright page. Cesium renders credit HTML, so the
-      // anchor is clickable in the on-canvas attribution.
-      const osm = new Cesium.OpenStreetMapImageryProvider({
-        maximumLevel: 19,
-        credit:
-          '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors',
-      });
+      const osm = createOsmBaseMap(Cesium);
       if (!isCancelled()) viewer.imageryLayers.addImageryProvider(osm);
     } catch (e) { console.warn('[CesiumOverlay] OSM base map unavailable:', e); }
   } else if (dataSource === 'custom') {
@@ -165,9 +155,11 @@ export async function setupCesiumDataSource({
       onBasemapWarning(t('cesiumGeo.overlay.noCustomBasemapWarning'));
     } else {
       try {
-        const provider = new Cesium.UrlTemplateImageryProvider(
-          toUrlTemplateProviderOptions(customBasemap),
-        );
+        const options = toUrlTemplateProviderOptions(customBasemap);
+        const provider = new Cesium.UrlTemplateImageryProvider({
+          ...options,
+          credit: onScreenCredit(Cesium, options.credit),
+        });
         // The failure this catches is the one that otherwise looks like
         // nothing: a server without `Access-Control-Allow-Origin` never
         // produces a response, so Cesium reports a RequestErrorEvent with

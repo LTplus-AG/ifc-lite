@@ -10,7 +10,7 @@
 
 use super::cache_keys::{data_model_cache_key, request_cache_key, symbolic_cache_key};
 use super::worker_thread_tests::{
-    assert_off_the_worker, await_threads_that_logged, record_event_threads, SYMBOLIC_CACHED,
+    assert_off_the_worker, await_threads_that_logged, record_event_threads, SYMBOLIC_ENCODED,
 };
 use super::ParseQuery;
 use crate::config::Config;
@@ -221,7 +221,7 @@ async fn the_symbolic_sidecar_is_encoded_off_the_async_worker() {
     let response = build_router(state).oneshot(request).await.unwrap();
     assert_eq!(response.status(), StatusCode::OK);
 
-    let threads = await_threads_that_logged(SYMBOLIC_CACHED, &symbolic_cache_key(&cache_key)).await;
+    let threads = await_threads_that_logged(SYMBOLIC_ENCODED, &symbolic_cache_key(&cache_key)).await;
     assert_off_the_worker(&threads, "the symbolic sidecar encode");
 }
 

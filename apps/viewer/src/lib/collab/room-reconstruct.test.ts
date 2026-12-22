@@ -11,8 +11,7 @@
  * `MemoryBlobStore`, the real IFCX importer and the real model/data slices —
  * so the assertions are about what a joiner's store ends up holding: two
  * federated models in disjoint global-id ranges, each with its own geometry
- * and its own texture. `room-two-copies.ac20.test.ts` runs the same sequence
- * over the real AC20-FZK-Haus.ifc fixture.
+ * and its own texture.
  *
  * The two "files" are byte-for-byte the same shape: same GlobalIds, same
  * local express ids, same containment. Only their meshes differ (position and

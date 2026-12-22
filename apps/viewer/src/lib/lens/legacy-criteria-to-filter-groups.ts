@@ -8,7 +8,7 @@
  * explain; it must never become an empty match set without a warning. */
 import { IFC_SUBTYPE_TO_BASE } from '@ifc-lite/lens';
 import { legacyLensOperatorToFilterRule, type FilterGroup, type FilterRule } from '@ifc-lite/rules';
-import { MAX_PERSISTED_V1_COMPOUND_DEPTH, type PersistedV1LensCriteria } from './persisted-v1-criteria.js';
+import { MAX_PERSISTED_V1_COMPOUND_DEPTH } from './persisted-v1-criteria.js';
 
 export type LegacyCriteriaConversion =
   | { status: 'readable'; groups: FilterGroup[] }
@@ -16,6 +16,18 @@ export type LegacyCriteriaConversion =
 
 const MAX_DNF_GROUPS = 32;
 const MAX_RULES_PER_GROUP = 32;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function optionalString(
+  raw: Record<string, unknown>,
+  key: string,
+): { ok: true; value: string | undefined } | { ok: false } {
+  if (!Object.hasOwn(raw, key) || raw[key] === undefined) return { ok: true, value: undefined };
+  return typeof raw[key] === 'string' ? { ok: true, value: raw[key] } : { ok: false };
+}
 
 function unreadable(reason: string): LegacyCriteriaConversion {
   return { status: 'unreadable', reason };
@@ -25,47 +37,62 @@ function leaf(rule: FilterRule): LegacyCriteriaConversion {
   return { status: 'readable', groups: [{ rules: [rule], combinator: 'AND' }] };
 }
 
-function valueOperator(criteria: PersistedV1LensCriteria, value: string | undefined): string {
-  return criteria.operator ?? (value === undefined ? 'exists' : 'equals');
+function valueOperator(operator: string | undefined, value: string | undefined): string {
+  return operator ?? (value === undefined ? 'exists' : 'equals');
 }
 
-function convertLeaf(criteria: PersistedV1LensCriteria): LegacyCriteriaConversion {
-  switch (criteria.type) {
+function convertLeaf(criteria: Record<string, unknown>, type: string): LegacyCriteriaConversion {
+  switch (type) {
     case 'ifcType': {
-      if (!criteria.ifcType) return { status: 'readable', groups: [] };
+      const ifcType = optionalString(criteria, 'ifcType');
+      if (!ifcType.ok) return unreadable('Malformed lens criterion');
+      if (!ifcType.value) return { status: 'readable', groups: [] };
       const subtypes = Object.entries(IFC_SUBTYPE_TO_BASE)
-        .filter(([, base]) => base === criteria.ifcType)
+        .filter(([, base]) => base === ifcType.value)
         .map(([subtype]) => subtype);
-      return leaf({ kind: 'ifcType', op: 'in', values: [criteria.ifcType, ...subtypes] });
+      return leaf({ kind: 'ifcType', op: 'in', values: [ifcType.value, ...subtypes] });
     }
     case 'property': {
-      if (!criteria.propertySet || !criteria.propertyName) return { status: 'readable', groups: [] };
-      if (criteria.operator && criteria.operator !== 'exists' && criteria.propertyValue === undefined) {
+      const propertySet = optionalString(criteria, 'propertySet');
+      const propertyName = optionalString(criteria, 'propertyName');
+      const operator = optionalString(criteria, 'operator');
+      const propertyValue = optionalString(criteria, 'propertyValue');
+      if (!propertySet.ok || !propertyName.ok || !operator.ok || !propertyValue.ok) {
+        return unreadable('Malformed lens criterion');
+      }
+      if (!propertySet.value || !propertyName.value) return { status: 'readable', groups: [] };
+      if (operator.value && operator.value !== 'exists' && propertyValue.value === undefined) {
         return unreadable('Property comparison is missing its saved value');
       }
-      const result = legacyLensOperatorToFilterRule(valueOperator(criteria, criteria.propertyValue), {
-        kind: 'property', setName: criteria.propertySet, setNameKind: 'literal',
-        propertyName: criteria.propertyName, propertyNameKind: 'literal',
-        op: 'eq', value: criteria.propertyValue ?? '',
+      const result = legacyLensOperatorToFilterRule(valueOperator(operator.value, propertyValue.value), {
+        kind: 'property', setName: propertySet.value, setNameKind: 'literal',
+        propertyName: propertyName.value, propertyNameKind: 'literal',
+        op: 'eq', value: propertyValue.value ?? '',
       });
       return result.status === 'readable' ? leaf(result.value) : unreadable(`Unknown lens operator: ${result.operator}`);
     }
     case 'attribute': {
-      if (!criteria.attributeName) return { status: 'readable', groups: [] };
-      if (criteria.operator && criteria.operator !== 'exists' && criteria.attributeValue === undefined) {
+      const attributeName = optionalString(criteria, 'attributeName');
+      const operator = optionalString(criteria, 'operator');
+      const attributeValue = optionalString(criteria, 'attributeValue');
+      if (!attributeName.ok || !operator.ok || !attributeValue.ok) {
+        return unreadable('Malformed lens criterion');
+      }
+      if (!attributeName.value) return { status: 'readable', groups: [] };
+      if (operator.value && operator.value !== 'exists' && attributeValue.value === undefined) {
         return unreadable('Attribute comparison is missing its saved value');
       }
       // GlobalId equality is case-sensitive in both engines. Other GlobalId
       // comparisons and Name cannot use the generic attribute reader; its
       // dedicated Name rule folds case, unlike saved Lens equality.
-      if (criteria.attributeName === 'GlobalId') {
-        return (criteria.operator === undefined || criteria.operator === 'equals') && criteria.attributeValue
-          ? leaf({ kind: 'globalId', op: 'in', values: [criteria.attributeValue] })
+      if (attributeName.value === 'GlobalId') {
+        return (operator.value === undefined || operator.value === 'equals') && attributeValue.value
+          ? leaf({ kind: 'globalId', op: 'in', values: [attributeValue.value] })
           : unreadable('GlobalId comparison has no equivalent filter chip');
       }
-      if (criteria.attributeName === 'Name') {
-        if (criteria.operator === 'contains' && criteria.attributeValue) {
-          return leaf({ kind: 'name', op: 'contains', value: criteria.attributeValue });
+      if (attributeName.value === 'Name') {
+        if (operator.value === 'contains' && attributeValue.value) {
+          return leaf({ kind: 'name', op: 'contains', value: attributeValue.value });
         }
         return unreadable('Name comparison has no exact equivalent filter chip');
       }
@@ -74,37 +101,47 @@ function convertLeaf(criteria: PersistedV1LensCriteria): LegacyCriteriaConversio
       // so converting an unknown name would silently broaden a saved lens.
       // Type is derived from getTypeName, not an IFC attribute; the canonical
       // ifcType chip folds case while saved Lens equality preserves it.
-      if (!['Description', 'ObjectType', 'PredefinedType', 'Tag'].includes(criteria.attributeName)) {
-        return unreadable(`Saved Lens attribute ${criteria.attributeName} has no equivalent filter chip`);
+      if (!['Description', 'ObjectType', 'PredefinedType', 'Tag'].includes(attributeName.value)) {
+        return unreadable(`Saved Lens attribute ${attributeName.value} has no equivalent filter chip`);
       }
       // The old attribute matcher treats an empty source value as absent for
       // every comparison. Generic attribute chips can compare that empty
       // value, notably `ne`, `contains ''`, and `equals ''`.
-      if (criteria.operator === 'ne' ||
-          (criteria.operator !== 'exists' && criteria.attributeValue === '')) {
+      if (operator.value === 'ne' ||
+          (operator.value !== 'exists' && attributeValue.value === '')) {
         return unreadable('Empty attribute comparison has no equivalent filter chip');
       }
-      const result = legacyLensOperatorToFilterRule(valueOperator(criteria, criteria.attributeValue), {
-        kind: 'attribute', name: criteria.attributeName, op: 'eq', value: criteria.attributeValue ?? '',
+      const result = legacyLensOperatorToFilterRule(valueOperator(operator.value, attributeValue.value), {
+        kind: 'attribute', name: attributeName.value, op: 'eq', value: attributeValue.value ?? '',
       });
       return result.status === 'readable' ? leaf(result.value) : unreadable(`Unknown lens operator: ${result.operator}`);
     }
     case 'quantity': {
-      if (!criteria.quantitySet || !criteria.quantityName) return { status: 'readable', groups: [] };
-      const op = criteria.operator;
+      const quantitySet = optionalString(criteria, 'quantitySet');
+      const quantityName = optionalString(criteria, 'quantityName');
+      const operator = optionalString(criteria, 'operator');
+      const quantityValue = optionalString(criteria, 'quantityValue');
+      if (!quantitySet.ok || !quantityName.ok || !operator.ok || !quantityValue.ok) {
+        return unreadable('Malformed lens criterion');
+      }
+      if (!quantitySet.value || !quantityName.value) return { status: 'readable', groups: [] };
+      const op = operator.value;
       if (op !== 'gt' && op !== 'gte' && op !== 'lt' && op !== 'lte') {
         return unreadable(`Quantity ${op ?? 'equals'} cannot be represented by a numeric chip exactly`);
       }
-      const value = Number.parseFloat(criteria.quantityValue ?? '');
+      const value = Number.parseFloat(quantityValue.value ?? '');
       if (!Number.isFinite(value)) return { status: 'readable', groups: [] };
       // The old provider reads type-only QTO values too; `inherit: 'type'`
       // selects that same shared subject-reader path for numeric chips.
-      return leaf({ kind: 'quantity', setName: criteria.quantitySet, setNameKind: 'literal',
-        quantityName: criteria.quantityName, quantityNameKind: 'literal', op, value, inherit: 'type' });
+      return leaf({ kind: 'quantity', setName: quantitySet.value, setNameKind: 'literal',
+        quantityName: quantityName.value, quantityNameKind: 'literal', op, value, inherit: 'type' });
     }
-    case 'group':
-      return leaf({ kind: 'group', op: criteria.groupName ? 'contains' : 'isSet',
-        value: criteria.groupName ?? '' });
+    case 'group': {
+      const groupName = optionalString(criteria, 'groupName');
+      if (!groupName.ok) return unreadable('Malformed lens criterion');
+      return leaf({ kind: 'group', op: groupName.value ? 'contains' : 'isSet',
+        value: groupName.value ?? '' });
+    }
     case 'material':
       // Canonical material chips also match Category. A saved lens matched
       // only material names, so a naive conversion could color extra entities.
@@ -118,13 +155,13 @@ function convertLeaf(criteria: PersistedV1LensCriteria): LegacyCriteriaConversio
       // source fingerprints. The importer must not guess that identity.
       return unreadable('Model rule has no durable source fingerprint');
     default:
-      return unreadable(`Unknown lens criterion: ${String(criteria.type)}`);
+      return unreadable(`Unknown lens criterion: ${type}`);
   }
 }
 
-function convert(criteria: PersistedV1LensCriteria, depth: number): LegacyCriteriaConversion {
-  if (!criteria || typeof criteria !== 'object') return unreadable('Malformed lens criterion');
-  if (criteria.type !== 'and' && criteria.type !== 'or') return convertLeaf(criteria);
+function convert(criteria: unknown, depth: number): LegacyCriteriaConversion {
+  if (!isRecord(criteria) || typeof criteria.type !== 'string') return unreadable('Malformed lens criterion');
+  if (criteria.type !== 'and' && criteria.type !== 'or') return convertLeaf(criteria, criteria.type);
   if (depth >= MAX_PERSISTED_V1_COMPOUND_DEPTH) return unreadable('Lens criteria exceed the supported nesting depth');
   if (!Array.isArray(criteria.conditions) || criteria.conditions.length === 0) {
     return { status: 'readable', groups: [] };
@@ -151,6 +188,6 @@ function convert(criteria: PersistedV1LensCriteria, depth: number): LegacyCriter
   return { status: 'readable', groups: dnf };
 }
 
-export function legacyCriteriaToFilterGroups(criteria: PersistedV1LensCriteria): LegacyCriteriaConversion {
+export function legacyCriteriaToFilterGroups(criteria: unknown): LegacyCriteriaConversion {
   return convert(criteria, 0);
 }

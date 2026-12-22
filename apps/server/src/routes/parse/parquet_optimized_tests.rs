@@ -18,7 +18,7 @@ use super::cache_keys::{
     symbolic_cache_key,
 };
 use super::worker_thread_tests::{
-    assert_off_the_worker, record_event_threads, threads_that_logged, SYMBOLIC_CACHED,
+    assert_off_the_worker, record_event_threads, threads_that_logged, SYMBOLIC_ENCODED,
 };
 use super::ParseQuery;
 use crate::config::Config;
@@ -532,7 +532,7 @@ async fn the_optimized_serialization_runs_off_the_async_worker() {
 
     // The symbolic sidecar is written before the response, and its JSON
     // encode is the same whole-stream work (#4696).
-    let symbolic = threads_that_logged(SYMBOLIC_CACHED, &symbolic_cache_key(&cache_key));
+    let symbolic = threads_that_logged(SYMBOLIC_ENCODED, &symbolic_cache_key(&cache_key));
     assert_off_the_worker(&symbolic, "the symbolic sidecar encode");
 }
 

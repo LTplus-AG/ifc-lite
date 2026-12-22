@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "isUnread must decide by the row's kind when it has one. Matching only the prompt-dropped reason string misses files GitHub refused to send a patch for, so a review that never saw them posts a marker identical to a full review's.",
-  "key": "scripts/review/lib/unreviewable-rows.mjs",
-  "mutation": "tests/evidence/cleanup-p04-review-unreviewable-rows/kind-decides-unread.oracle.patch",
-  "test": "scripts/review/build-review-input.test.mjs"
-}

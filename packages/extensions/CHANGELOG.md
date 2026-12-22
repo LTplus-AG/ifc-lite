@@ -1,5 +1,13 @@
 # @ifc-lite/extensions
 
+## 0.14.1
+
+### Patch Changes
+
+- [#13986](https://github.com/LTplus-AG/ifc-lite/pull/13986) [`de3ba1d`](https://github.com/LTplus-AG/ifc-lite/commit/de3ba1ded61d75c7287d5ecc5fd12a3836ae60af) Thanks [@louistrue](https://github.com/louistrue)! - Match exact network.fetch host grants case-insensitively and accept DNS labels beginning with digits. The viewer requires separate approval for each requested host on each run.
+
+- [#14019](https://github.com/LTplus-AG/ifc-lite/pull/14019) [`01859c9`](https://github.com/LTplus-AG/ifc-lite/commit/01859c993d05d98973e7e6569d935eadcbe915b2) Thanks [@louistrue](https://github.com/louistrue)! - Narrow extension inputs through the existing validators, use the Yjs and proj4 declarations directly, and document how storage and socket cleanup handle failures.
+
 ## 0.14.0
 
 ### Minor Changes

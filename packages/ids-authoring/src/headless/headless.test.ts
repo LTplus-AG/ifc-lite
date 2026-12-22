@@ -30,6 +30,12 @@ const DOORS = `<?xml version="1.0" encoding="UTF-8"?>
 </ids>
 `;
 
+/** The parts of a document's JSON the corruption tests overwrite. */
+interface StudioDocumentJson {
+  ids: { specifications: { requirements: { facet: unknown }[] }[] };
+  nodes: { specs: { applicability: unknown[]; requirements: unknown[] }[] };
+}
+
 describe('readStudioDocument', () => {
   it('gives the same node ids every time the same XML is read', () => {
     const a = readStudioDocument(DOORS);
@@ -83,6 +89,17 @@ describe('parseStudioDocument', () => {
     const doc = JSON.parse(JSON.stringify(readStudioDocument(DOORS)));
     doc.ids.specifications[0].requirements[0].facet = { name: 'x' };
     expect(() => parseStudioDocument(doc)).toThrow(/facet without a type/);
+  });
+
+  // #13382: these reached `verifyNodeIndex` unchecked and surfaced as raw TypeErrors.
+  it.each([
+    ['a facet node without constraints', (d: StudioDocumentJson) => { d.nodes.specs[0].applicability[0] = {}; }, /invalid node index: \$\.nodes\.specs\[0\]\.applicability\[0\]/],
+    ['a null facet node', (d: StudioDocumentJson) => { d.nodes.specs[0].requirements[0] = null; }, /invalid node index: \$\.nodes\.specs\[0\]\.requirements\[0\]/],
+    ['a facet of unknown type', (d: StudioDocumentJson) => { d.ids.specifications[0].requirements[0].facet = { type: 'colour' }; }, /facet of unknown type "colour"/],
+  ])('refuses %s with a named problem', (_label, corrupt, pattern) => {
+    const doc = JSON.parse(JSON.stringify(readStudioDocument(DOORS))) as StudioDocumentJson;
+    corrupt(doc);
+    expect(() => parseStudioDocument(doc)).toThrow(pattern);
   });
 });
 

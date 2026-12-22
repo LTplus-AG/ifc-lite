@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Use first </Comment> instead of lastIndexOf in parseComments so nested comment text truncation fails reader.test.ts (#13375).",
-  "key": "packages/bcf/src/reader-markup.ts",
-  "mutation": "tests/evidence/bcf-reader-markup/comment-closer.oracle.patch",
-  "test": "packages/bcf/src/reader.test.ts"
-}

@@ -7,16 +7,10 @@
 # #7780), re-seeded at 1,223 in 184 on main after F3b, F3c, F4-3 and C2-2; the router and
 # data_model sites migrate inside C2 and C6, the rest in the R PRs.
 19 rust/geometry/src/curve_source.rs
-9 rust/geometry/src/material_layer_index.rs
 5 rust/geometry/src/processors/swept/disk.rs
 3 rust/geometry/src/processors/swept/surface_curve.rs
-14 rust/geometry/src/processors/texture/mod.rs
-10 rust/geometry/src/profiles/curves_2d.rs
+12 rust/geometry/src/processors/texture/mod.rs
 8 rust/geometry/src/profiles/curves_3d.rs
-4 rust/geometry/src/profiles/directrix.rs
-16 rust/geometry/src/profiles/mod.rs
-1 rust/geometry/src/profiles/placement.rs
-2 rust/geometry/src/profiles/regions.rs
 4 rust/geometry/src/router/annotation.rs
 2 rust/geometry/src/router/instancing.rs
 3 rust/geometry/src/router/mapped_item.rs
@@ -25,6 +19,4 @@
 1 rust/geometry/src/router/transforms/mod.rs
 7 rust/geometry/src/router/voids/probe.rs
 5 rust/geometry/src/trimmed_curve.rs
-1 rust/geometry/src/void_index.rs
-4 rust/processing/src/processor/properties.rs
 10 rust/geometry/src/router/voids/probe/rectangular.rs

@@ -1,5 +1,13 @@
 # @ifc-lite/geo
 
+## 0.2.2
+
+### Patch Changes
+
+- [#14019](https://github.com/LTplus-AG/ifc-lite/pull/14019) [`01859c9`](https://github.com/LTplus-AG/ifc-lite/commit/01859c993d05d98973e7e6569d935eadcbe915b2) Thanks [@louistrue](https://github.com/louistrue)! - Narrow extension inputs through the existing validators, use the Yjs and proj4 declarations directly, and document how storage and socket cleanup handle failures.
+- Updated dependencies [[`2565347`](https://github.com/LTplus-AG/ifc-lite/commit/2565347f6097543a7f91f2b6b182a131127c7db1)]:
+  - @ifc-lite/data@7.3.1
+
 ## 0.2.1
 
 ### Patch Changes

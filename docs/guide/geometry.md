@@ -9,6 +9,14 @@ in the processing crate), whether it runs through the browser WASM build, the
 worker pool, or a native host. Every consumer therefore gets identical
 per-element meshes, and fixes to the mesher land once for all paths.
 
+Flat batches can reuse the local mesh of an `IfcMappedItem` source item across
+occurrences. Each occurrence still resolves its own mapping, placement, styles
+and opening cuts. Rust callers sharing an item cache across routers must use a
+fresh cache for each immutable model. `EntityDecoder::cached_unit_scales()`
+returns the length and plane-angle multipliers once both have been resolved or
+seeded. Until then it returns `None` without scanning the project, and the
+mapped leaf cache skips the lookup.
+
 Rust callers can inspect `EntityDecoder::uniform_context_precision()` for a
 restricted source-precision certificate: one project, one owned 3D context,
 complete direct subcontexts and an explicit SI length unit. It verifies all
@@ -389,10 +397,9 @@ for await (const event of geometry.processStreaming(new Uint8Array(buffer))) {
 
 ## Parallel and Adaptive Processing
 
-On multi-core machines with `SharedArrayBuffer` available (a
-cross-origin-isolated page), the processor can fan geometry out to a pool of
-Web Workers, each with its own WASM instance processing a disjoint slice of
-the element list. Batches are yielded as they arrive from any worker:
+On multi-core machines the processor can distribute geometry across Web
+Workers. Each runs its own WASM instance on a disjoint slice of the element
+list. Batches arrive as each worker completes them.
 
 ```typescript
 // Explicit worker-pool streaming
@@ -421,12 +428,126 @@ for await (const event of geometry.processAdaptive(new Uint8Array(buffer))) {
 }
 ```
 
-Use `canRunWorkerPool()` from `@ifc-lite/geometry` to check whether the current
-environment can use the adaptive worker pool.
+Use `canRunWorkerPool()` from `@ifc-lite/geometry` to check worker support.
+Pass the uncompressed source size in bytes to `canRunWorkerPool(byteLength)`
+to include the memory check. Hosts sharing the main engine should serialize
+streaming loads when this returns false.
 
 The worker count is chosen by a cores/memory heuristic; geometry output is
 identical regardless of the count (workers process deterministic, disjoint
 slices).
+
+### Workers without cross-origin isolation
+
+When a page cannot share memory, the pool takes a snapshot of the input byte
+range and sends private copies to the pre-pass and geometry workers. Each
+geometry worker calls `setSourceBytes` on its first batch and reuses that
+source. The caller keeps its buffer. The pool budgets the copies against file
+size and `navigator.deviceMemory` (4 GiB when unavailable), including when
+you request a worker count. If the pre-pass and one geometry worker cannot
+both fit, `planLoadWorkerCount(sizeMiB).count` is zero. In that case
+`processParallel` and the large-file arm of `processAdaptive` use
+`processStreaming` on the main thread without making a pool snapshot.
+The streaming path reuses the input view or reads a `File` in full once.
+Sharded scanning and out-of-core reads require shared memory. Only pool
+loads invoke the entity index callback.
+
+For a host such as a `file://` page, bundle a worker entry containing
+`import '@ifc-lite/geometry/worker'` as a single classic script (IIFE).
+Use the same package versions for the worker and the page. Supply a factory
+that returns a fresh dedicated worker for every call, including replacements.
+The pool owns these workers and terminates them on completion, failure or
+cancellation. The default factory still creates module workers.
+
+```typescript
+import { GeometryProcessor } from '@ifc-lite/geometry';
+
+async function loadOffline(ifc: Uint8Array, workerScript: string, binary: ArrayBuffer) {
+  const url = URL.createObjectURL(new Blob([workerScript], { type: 'text/javascript' }));
+  const processor = new GeometryProcessor({
+    workerFactory: () => new Worker(url),
+    workerWasm: binary,
+  });
+  try {
+    for await (const event of processor.processParallel(ifc)) {
+      if (event.type === 'complete') console.log(event.totalMeshes);
+    }
+  } finally {
+    processor.dispose();
+    URL.revokeObjectURL(url);
+  }
+}
+```
+
+`workerWasm` accepts the matching `ifc-lite_bg.wasm` bytes as an `ArrayBuffer`
+or `Uint8Array`, or a compiled `WebAssembly.Module` if the host can clone it.
+It takes priority over `wasmUrls.wasm` and defaults `deferMainThreadInit` to
+true. The streaming fallback can initialize the main engine from the
+supplied binary offline. If a concurrent default initialization fails, the
+fallback retries with the supplied binary. The small-file arm of `processAdaptive` and other
+main-thread methods use the normal main engine configuration.
+Pass the factory to `canRunWorkerPool(byteLength, factory)` to check adaptive eligibility
+when the host supplies workers without a global `Worker` constructor.
+
+### Sharing one pre-pass with a custom pool
+
+The built-in pool already distributes one streaming pre-pass. For your own
+worker protocol, `buildGeometryPrePass` wraps `IfcAPI.buildPrePassOnce` and
+clears the producer cache before returning or throwing. Its `GeometryPrePass`
+result contains only structured-cloneable values. Send it with the exact
+source bytes, matching engine version and matching settings. Each job is
+three `Uint32` values (express ID, start byte, end byte). Split at triple
+boundaries and send each job once. A transfer list would detach columns
+that the next worker still needs.
+
+```typescript
+import { buildGeometryPrePass } from '@ifc-lite/geometry';
+import { IfcAPI } from '@ifc-lite/wasm';
+
+// Initialize WASM in each realm before creating an IfcAPI.
+function distribute(source: Uint8Array, workers: Worker[]) {
+  const api = new IfcAPI();
+  try {
+    const pre = buildGeometryPrePass(api, source);
+    workers.forEach((worker, index) => {
+      const start = Math.floor(index * pre.totalJobs / workers.length);
+      const end = Math.floor((index + 1) * pre.totalJobs / workers.length);
+      if (end > start) worker.postMessage({
+        source, pre: { ...pre, jobs: pre.jobs.slice(3 * start, 3 * end), totalJobs: end - start },
+      });
+    });
+  } finally {
+    api.free();
+  }
+}
+```
+
+In the receiving worker, install the source once. Keep the unit, rotation,
+RTC, style, material and opening data from the same scan. This example counts
+flat meshes. If you extract individual meshes, free each handle in its own
+`finally` block.
+
+```typescript
+import type { GeometryPrePass } from '@ifc-lite/geometry';
+import { IfcAPI } from '@ifc-lite/wasm';
+
+function meshCount({ source, pre }: { source: Uint8Array; pre: GeometryPrePass }) {
+  const api = new IfcAPI();
+  try {
+    api.setSourceBytes(source);
+    if (pre.styleFinishes) api.setStyleFinishes(pre.styleIds, pre.styleFinishes);
+    const [x, y, z] = pre.rtcOffset ?? [0, 0, 0];
+    const meshes = api.processGeometryBatchFromSource(
+      pre.jobs, pre.unitScale, x, y, z, pre.needsShift,
+      pre.voidKeys, pre.voidCounts, pre.voidValues, pre.styleIds, pre.styleColors,
+      pre.planeAngleToRadians, pre.materialElementIds, pre.materialColorCounts, pre.materialColors,
+    );
+    try { return meshes.length; } finally { meshes.free(); }
+  } finally {
+    try { api.clearPrePassCache(); } finally { api.free(); }
+  }
+}
+```
 
 ### Hung elements and abandoning a stream
 
@@ -474,9 +595,14 @@ for await (const event of geometry.processAdaptive(new Uint8Array(buffer), {
 // Elsewhere, on cancel: controller.abort();
 ```
 
-`GeometryProcessor.processParallel` (`geometry.processParallel(...)`) takes
-positional arguments rather than an options object: pass `signal` and
-`hungJobTimeoutMs` as its last two, after `sourceFingerprint`.
+For `GeometryProcessor.processParallel`, pass `signal` and `hungJobTimeoutMs`
+immediately after `sourceFingerprint`. Both entry points also honor `signal`
+when a load falls back to main-thread streaming. Direct `processStreaming`
+calls take the same optional signal as the fifth argument, after `sharedRtcOffset`.
+Aborting after `start` skips the pre-pass if it hasn't begun. Aborting while
+paused at a batch closes the stream without waiting for another request.
+A batch request already in progress can finish internally, but the stream
+emits no further batches or completion event.
 
 ## Coordinate Handling
 

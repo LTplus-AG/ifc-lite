@@ -26,7 +26,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::guid::{extract_global_id_fast, Origin};
 use super::line_edit::{arg_refs, classify_refs, RefSlot};
-use super::plan::{next_offset, resolve_included, unify_spatial, ModelIndex};
+use super::plan::{place_model, resolve_included, unify_spatial, ModelIndex};
 use super::spatial::{nth_attr, ContainerMergeStrategy, SpatialLookup, StoreyMergeStrategy};
 use super::units::ModelUnitMode;
 use crate::schema_detect::detect_schema;
@@ -145,7 +145,7 @@ fn plan_container_drops(models: &[MergedModel], ctx: &DropCtx) -> DropPlan {
     // are cheap to retain; the byte-indexed models are not, and are dropped as
     // soon as each model's contribution to the graph is recorded.
     let mut per_model_containers: Vec<Vec<(u32, Node)>> = Vec::with_capacity(models.len());
-    let mut offset: u32 = 0;
+    let mut high_water: Option<u32> = None;
     let mut claims = StructureClaims::for_schema(ctx.schema);
     let mut guids = PlannerGuids::new(ctx.primary_scale);
 
@@ -161,9 +161,10 @@ fn plan_container_drops(models: &[MergedModel], ctx: &DropCtx) -> DropPlan {
         // Stop where the emit loop will stop. A model past the EXPRESS-id cut is
         // never written, so counting its content here would keep a container
         // nothing in the output actually fills — and report it as surviving.
-        // Same rule, one home (`plan::next_offset`), so the two cannot disagree.
-        let Some(next) = next_offset(offset, &included) else { break };
-        let base = std::mem::replace(&mut offset, next);
+        // Same rule, one home (`plan::place_model`), so the two cannot disagree.
+        let Some(placement) = place_model(high_water, &included) else { break };
+        high_water = placement.next;
+        let base = placement.base;
         let mode = ctx.modes.get(i);
         let compatible = mode.is_some_and(|m| m.compatible);
         let mut remap: HashMap<u32, u32> = HashMap::new();

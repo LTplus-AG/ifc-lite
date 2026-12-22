@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { Mountain } from 'lucide-react';
+import { PlainButton } from '@/components/ui/plain-button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { TEXT_LINK_CLASS } from '@/components/ui/text-link';
 import { useViewerStore } from '@/store';
@@ -29,7 +30,7 @@ export function TerrainHeightButton({ modelId, editable, onApply }: {
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <button
+        <PlainButton
           onClick={(e) => {
             e.stopPropagation();
             onApply(terrainSaveHeight);
@@ -38,7 +39,7 @@ export function TerrainHeightButton({ modelId, editable, onApply }: {
         >
           <Mountain className="h-2.5 w-2.5" />
           <span>{t('properties.georef.heightMeters', { value: formatLocaleNumber(locale, terrainHeight, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) })}</span>
-        </button>
+        </PlainButton>
       </TooltipTrigger>
       <TooltipContent>
         {terrainSource

@@ -204,8 +204,11 @@ fn scale_binary(mut mantissa: f64, mut exponent: i32) -> f64 {
 
 fn binary_parts(value: f64) -> (f64, i32) {
     let magnitude = value.abs();
-    if magnitude == 0.0 {
-        return (0.0, 0);
+    // Zero, infinity and NaN carry no finite exponent: returning them as the
+    // mantissa keeps IEEE semantics instead of decoding the all-ones exponent
+    // of `Inf`/`NaN` as a finite `2^1024` scale.
+    if magnitude == 0.0 || !magnitude.is_finite() {
+        return (magnitude, 0);
     }
     let bits = magnitude.to_bits();
     let raw_exponent = ((bits >> 52) & 0x7ff) as i32;
@@ -226,6 +229,9 @@ pub(crate) fn circular_rise(
     geometry: &CircularGeometry,
     horizontal_distance: f64,
 ) -> Result<f64, LandXmlProfileEvaluationError> {
+    if !horizontal_distance.is_finite() {
+        return Err(LandXmlProfileEvaluationError::NonFiniteEvaluation);
+    }
     let u = geometry.curvature.signum()
         * scaled_ratio(
             &[horizontal_distance],
@@ -279,9 +285,32 @@ fn signed_scaled_product(left: f64, right: f64) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{circular_geometry, scale_binary, scaled_ratio, CIRCULAR_LENGTH_ROUNDING_CAP,
-        CIRCULAR_LENGTH_ROUNDING_FLOOR,
+    use super::{circular_geometry, circular_rise, scale_binary, scaled_ratio, CircularGeometry,
+        CIRCULAR_LENGTH_ROUNDING_CAP, CIRCULAR_LENGTH_ROUNDING_FLOOR,
     };
+    use crate::LandXmlProfileEvaluationError;
+
+    /// #14048: `Inf`/`NaN` have no finite binary exponent.
+    #[test]
+    fn scaled_ratio_keeps_non_finite_factors_non_finite() {
+        assert_eq!(scaled_ratio(&[f64::INFINITY], &[2.0]), f64::INFINITY);
+        assert!(scaled_ratio(&[f64::NAN], &[2.0]).is_nan());
+        assert_eq!(scaled_ratio(&[3.0], &[f64::INFINITY]), 0.0);
+        let sine = std::f64::consts::FRAC_1_SQRT_2;
+        let geometry = CircularGeometry {
+            radius: f64::MAX * sine,
+            incoming_grade: -1.0,
+            curvature: 1.0,
+            sine_in: -sine,
+            cosine_in: sine,
+            start_tangent: 1.0,
+            end_tangent: 1.0,
+        };
+        assert!(matches!(
+            circular_rise(&geometry, f64::INFINITY),
+            Err(LandXmlProfileEvaluationError::NonFiniteEvaluation)
+        ));
+    }
 
     /// #7754: the vectors `packages/create` reads too, so the two evaluators
     /// share one declared-length policy.

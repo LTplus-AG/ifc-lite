@@ -11,11 +11,46 @@
 //! inherited `PlacementRelTo` in IFC4X2) must ask here instead of hard-coding
 //! an offset, or an IFC2X3/IFC4 file is read one slot out (#6232 F2).
 
-use super::{EntityDecoder, EntityScanner};
+use super::{EntityDecoder, EntityIndexStore, EntityScanner};
 use crate::generated::schema_registry::SchemaVersion;
 use crate::slot::{SchemaSlot, Slot};
 use rustc_hash::FxHashMap;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, OnceLock, Weak};
+
+/// Non-owning identity of the entity index `Arc` whose `IfcSite` placements
+/// were memoized in [`GridAxisIndex`]. Holding a [`Weak`] prevents both
+/// reference cycles (for columnar/dense indexes that own their `GridAxisIndex`)
+/// and address-reuse ABA collisions while the cache entry lives.
+#[derive(Debug)]
+pub(super) enum SitePlacementOwner {
+    Hash(Weak<crate::EntityIndex>),
+    Columnar(Weak<crate::ColumnarEntityIndex>),
+    Dense(Weak<crate::DenseEntityIndex>),
+}
+
+impl SitePlacementOwner {
+    pub(super) fn from_store(store: &EntityIndexStore) -> Self {
+        match store {
+            EntityIndexStore::Hash(a) => Self::Hash(Arc::downgrade(a)),
+            EntityIndexStore::Columnar(a) => Self::Columnar(Arc::downgrade(a)),
+            EntityIndexStore::Dense(a) => Self::Dense(Arc::downgrade(a)),
+        }
+    }
+
+    #[inline]
+    pub(super) fn matches(&self, store: &EntityIndexStore) -> bool {
+        match (self, store) {
+            (Self::Hash(w), EntityIndexStore::Hash(a)) => std::ptr::eq(w.as_ptr(), Arc::as_ptr(a)),
+            (Self::Columnar(w), EntityIndexStore::Columnar(a)) => {
+                std::ptr::eq(w.as_ptr(), Arc::as_ptr(a))
+            }
+            (Self::Dense(w), EntityIndexStore::Dense(a)) => {
+                std::ptr::eq(w.as_ptr(), Arc::as_ptr(a))
+            }
+            _ => false,
+        }
+    }
+}
 
 /// Source-scoped, lazily built `IfcGridAxis` id -> owning `IfcGrid` id map,
 /// and the source's `IfcSite` placement ids
@@ -28,8 +63,8 @@ use std::sync::{Arc, OnceLock};
 /// install it with themselves.
 #[derive(Debug, Default)]
 pub struct GridAxisIndex {
-    axis_owners: OnceLock<FxHashMap<u32, u32>>,
-    pub(super) site_placements: OnceLock<Vec<u32>>,
+    pub(super) axis_owners: OnceLock<(Option<SitePlacementOwner>, FxHashMap<u32, u32>)>,
+    pub(super) site_placements: OnceLock<(SitePlacementOwner, Vec<u32>)>,
 }
 
 impl EntityDecoder<'_> {
@@ -93,11 +128,36 @@ impl EntityDecoder<'_> {
             crate::slot::IfcGrid::V_AXES.index(),
             crate::slot::IfcGrid::W_AXES.index(),
         ];
-        self.grid_axis_index
-            .axis_owners
-            .get_or_init(|| self.build_grid_axis_owners(&GRID_AXIS_SLOTS))
-            .get(&axis_id)
-            .copied()
+        let mut publish = false;
+        if !self.has_injected_overrides() {
+            if let Some((owner, owners)) = self.grid_axis_index.axis_owners.get() {
+                let matches = match owner {
+                    Some(owner) => {
+                        self.entity_index.as_ref().is_some_and(|idx| owner.matches(idx))
+                    }
+                    None => {
+                        self.entity_index.is_none()
+                            || (self.trusted_prepopulated_grid_axis_index
+                                && self.source_bundle.is_some())
+                    }
+                };
+                if matches {
+                    return owners.get(&axis_id).copied();
+                }
+            } else {
+                publish = true;
+            }
+        }
+        let owners = self.build_grid_axis_owners(&GRID_AXIS_SLOTS);
+        let result = owners.get(&axis_id).copied();
+        if publish {
+            let owner = self
+                .entity_index
+                .as_ref()
+                .map(SitePlacementOwner::from_store);
+            let _ = self.grid_axis_index.axis_owners.set((owner, owners));
+        }
+        result
     }
 
     /// Share one source's [`GridAxisIndex`] with this decoder. The index must
@@ -106,28 +166,153 @@ impl EntityDecoder<'_> {
     pub fn set_grid_axis_index(&mut self, index: Arc<GridAxisIndex>) {
         self.execution_owner.changed();
         self.revoke_cache_authority();
+        self.trusted_prepopulated_grid_axis_index = index
+            .axis_owners
+            .get()
+            .is_some_and(|(owner, _)| owner.is_none());
         self.grid_axis_index = index;
     }
 
     fn build_grid_axis_owners(&self, axis_slots: &[usize]) -> FxHashMap<u32, u32> {
         let mut owners = FxHashMap::default();
-        let mut scanner = EntityScanner::new(self.content);
-        while let Some((id, type_name, start, end)) = scanner.next_entity() {
-            // Raw keyword slice; STEP keywords are case-insensitive (#4497).
-            if !type_name.eq_ignore_ascii_case("IFCGRID") {
-                continue;
+        let has_overrides = self.has_injected_overrides();
+        let mut seen_grid_overrides: Vec<u32> = Vec::new();
+        let mut record_grid = |id: u32, grid: &crate::DecodedEntity| {
+            if grid.ifc_type != crate::IfcType::IfcGrid {
+                return;
             }
-            let Ok(grid) = self.decode_at_uncached(start, end) else {
-                continue;
-            };
             for &slot in axis_slots {
                 for axis in grid.get_refs(slot).unwrap_or_default() {
                     owners.entry(axis).or_insert(id);
                 }
             }
+        };
+
+        if let Some(index) = self.entity_index.as_ref() {
+            let mut scanner = EntityScanner::new(self.content);
+            while let Some((id, type_name, start, end)) = scanner.next_entity() {
+                // Raw keyword slice; STEP keywords are case-insensitive (#4497).
+                let is_override = has_overrides && self.is_injected_override(id);
+                if !is_override && !type_name.eq_ignore_ascii_case("IFCGRID") {
+                    continue;
+                }
+                let Some(indexed) = index.lookup(id) else {
+                    continue;
+                };
+                if !span_matches_indexed_record(self.content, indexed, (start, end)) {
+                    continue;
+                }
+                if is_override {
+                    if let Some(entity) = self.cache.get(&id) {
+                        if entity.ifc_type == crate::IfcType::IfcGrid {
+                            seen_grid_overrides.push(id);
+                            record_grid(id, entity);
+                        }
+                    }
+                    continue;
+                }
+                if let Ok(grid) = self.decode_at_uncached(start, end) {
+                    record_grid(id, &grid);
+                }
+            }
+        } else {
+            // `EntityScanner` yields records in strictly increasing `start`
+            // order. `entry_pos` (`FxHashMap<u32, u32>`, sharing `owners`'s
+            // type) tracks each active id's latest slot in `entries`, with
+            // amortized compaction bounding storage (`end == 0` = override).
+            let mut entry_pos: FxHashMap<u32, u32> = FxHashMap::default();
+            let mut entries: Vec<(u32, usize, usize)> = Vec::new();
+            let mut scanner = EntityScanner::new(self.content);
+            while let Some((id, type_name, start, end)) = scanner.next_entity() {
+                let record_end = if has_overrides && self.is_injected_override(id) {
+                    self.cache
+                        .get(&id)
+                        .is_some_and(|e| e.ifc_type == crate::IfcType::IfcGrid)
+                        .then_some(0)
+                } else {
+                    type_name.eq_ignore_ascii_case("IFCGRID").then_some(end)
+                };
+                if let Some(record_end) = record_end {
+                    let pos = u32::try_from(entries.len())
+                        .expect("grid record count exceeds u32::MAX");
+                    entries.push((id, start, record_end));
+                    entry_pos.insert(id, pos);
+                } else if !entry_pos.is_empty() {
+                    entry_pos.remove(&id);
+                }
+                if entries.len() >= 64 && entries.len() >= entry_pos.len().saturating_mul(2) {
+                    let mut write = 0usize;
+                    for read in 0..entries.len() {
+                        let (eid, _, _) = entries[read];
+                        if entry_pos.get(&eid).copied() == Some(read as u32) {
+                            entries[write] = entries[read];
+                            entry_pos.insert(eid, write as u32);
+                            write += 1;
+                        }
+                    }
+                    entries.truncate(write);
+                }
+            }
+            for (pos, (id, start, end)) in entries.into_iter().enumerate() {
+                if entry_pos.get(&id).copied() != Some(pos as u32) {
+                    continue;
+                }
+                if end > 0 {
+                    if let Ok(grid) = self.decode_at_uncached(start, end) {
+                        record_grid(id, &grid);
+                    }
+                } else if let Some(entity) = self.cache.get(&id) {
+                    seen_grid_overrides.push(id);
+                    record_grid(id, entity);
+                }
+            }
+        }
+
+        if let Some(prov) = self.cache_provenance.as_deref() {
+            seen_grid_overrides.sort_unstable();
+            let mut extra: Vec<u32> = Vec::new();
+            for &id in &prov.injected_ids {
+                if seen_grid_overrides.binary_search(&id).is_err()
+                    && self
+                        .cache
+                        .get(&id)
+                        .is_some_and(|e| e.ifc_type == crate::IfcType::IfcGrid)
+                {
+                    extra.push(id);
+                }
+            }
+            extra.sort_unstable();
+            for id in extra {
+                if let Some(entity) = self.cache.get(&id) {
+                    record_grid(id, entity);
+                }
+            }
         }
         owners
     }
+}
+
+/// True when `indexed` names the same single STEP record as `scanned`, allowing
+/// leading or trailing STEP whitespace and `/* ... */` comments (as stored by
+/// `SparseSource::install`) while rejecting distinct duplicate occurrences.
+fn span_matches_indexed_record(
+    content: &[u8],
+    indexed: (usize, usize),
+    scanned: (usize, usize),
+) -> bool {
+    if indexed == scanned {
+        return true;
+    }
+    let (idx_start, idx_end) = indexed;
+    let (start, end) = scanned;
+    idx_start <= start
+        && end <= idx_end
+        && content.get(idx_start..start).is_some_and(is_step_trivia)
+        && content.get(end..idx_end).is_some_and(is_step_trivia)
+}
+
+fn is_step_trivia(bytes: &[u8]) -> bool {
+    crate::parser::skip_step_trivia(bytes, 0) == Some(bytes.len())
 }
 
 #[cfg(test)]

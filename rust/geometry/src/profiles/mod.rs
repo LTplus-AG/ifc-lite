@@ -2,17 +2,18 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! Profile Processors - Handle all IFC profile types
-//!
 //! Dynamic profile processing for parametric, arbitrary, and composite profiles.
 
 use crate::profile::Profile2D;
 use crate::tessellation::TessellationQuality;
-use crate::{math::tol, Error, Point2, Point3, Result};
-use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcSchema, IfcType, ProfileCategory};
+use crate::{Error, Point2, Point3, Result};
+use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcSchema, IfcType, ProfileCategory};
 use std::cell::Cell;
 
+pub(crate) mod asymmetric_i;
+mod curve_walk;
 mod curves_2d;
+pub(crate) use curves_2d::indexed_segment;
 mod curves_3d;
 pub(crate) mod directrix;
 pub(crate) mod indexed_3d;
@@ -203,7 +204,9 @@ impl ProfileProcessor {
             IfcType::IfcCircleHollowProfileDef => self.process_circle_hollow(profile),
             IfcType::IfcRectangleHollowProfileDef => self.process_rectangle_hollow(profile),
             IfcType::IfcIShapeProfileDef => self.process_i_shape(profile),
-            IfcType::IfcAsymmetricIShapeProfileDef => self.process_asymmetric_i_shape(profile, decoder),
+            IfcType::IfcAsymmetricIShapeProfileDef => {
+                self.process_asymmetric_i_shape(profile, decoder)
+            }
             IfcType::IfcLShapeProfileDef => self.process_l_shape(profile),
             IfcType::IfcUShapeProfileDef => self.process_u_shape(profile),
             IfcType::IfcTShapeProfileDef => self.process_t_shape(profile),
@@ -223,7 +226,7 @@ impl ProfileProcessor {
         base_profile.make_outer_ccw();
 
         // Apply Profile Position transform (attribute 2: IfcAxis2Placement2D)
-        if let Some(pos_attr) = profile.get(2) {
+        if let Some(pos_attr) = profile.attr(slot::IfcParameterizedProfileDef::POSITION) {
             if !pos_attr.is_null() {
                 if let Some(pos_entity) = decoder.resolve_ref(pos_attr)? {
                     if pos_entity.ifc_type == IfcType::IfcAxis2Placement2D {
@@ -237,13 +240,6 @@ impl ProfileProcessor {
     }
 
     /// Process IfcDerivedProfileDef / IfcMirroredProfileDef.
-    ///
-    /// IFC4 attributes:
-    ///   0: ProfileType
-    ///   1: ProfileName
-    ///   2: ParentProfile (IfcProfileDef)
-    ///   3: Operator      (IfcCartesianTransformationOperator2D)
-    ///   4: Label
     ///
     /// `IfcMirroredProfileDef` is a subtype that **always** writes `$` for
     /// the Operator attribute — the mirror is implicit about the parent
@@ -280,7 +276,7 @@ impl ProfileProcessor {
         // authoring tools omit it when the derived profile happens to equal
         // its parent; treat null as the identity transform rather than
         // erroring (the parent already came back fully processed).
-        let Some(operator_attr) = profile.get(3) else {
+        let Some(operator_attr) = profile.attr(slot::IfcDerivedProfileDef::OPERATOR) else {
             return Ok(());
         };
         if operator_attr.is_null() {
@@ -302,7 +298,7 @@ impl ProfileProcessor {
     ) -> Result<Profile2D> {
         // Get outer curve (attribute 2)
         let curve_attr = profile
-            .get(2)
+            .attr(slot::IfcArbitraryClosedProfileDef::OUTER_CURVE)
             .ok_or_else(|| Error::geometry("Arbitrary profile missing OuterCurve".to_string()))?;
 
         let curve = decoder
@@ -320,7 +316,9 @@ impl ProfileProcessor {
         // Check if this is IfcArbitraryProfileDefWithVoids (has inner curves)
         if profile.ifc_type == IfcType::IfcArbitraryProfileDefWithVoids {
             // Get inner curves list (attribute 3)
-            if let Some(inner_curves_attr) = profile.get(3) {
+            if let Some(inner_curves_attr) =
+                profile.attr(slot::IfcArbitraryProfileDefWithVoids::INNER_CURVES)
+            {
                 let inner_curves = decoder.resolve_ref_list(inner_curves_attr)?;
                 for inner_curve in inner_curves {
                     let raw_hole = self.process_curve(&inner_curve, decoder)?;
@@ -344,45 +342,6 @@ impl ProfileProcessor {
         self.process_curve_with_depth(curve, decoder, 0)
     }
 
-    /// Process curve with depth tracking to prevent stack overflow
-    fn process_curve_with_depth(
-        &self,
-        curve: &DecodedEntity,
-        decoder: &mut EntityDecoder,
-        depth: u32,
-    ) -> Result<Vec<Point2<f64>>> {
-        if depth > MAX_CURVE_DEPTH {
-            return Err(Error::geometry(format!(
-                "Curve nesting depth {} exceeds limit {}",
-                depth, MAX_CURVE_DEPTH
-            )));
-        }
-        self.spend_curve_node()?;
-        match curve.ifc_type {
-            IfcType::IfcPolyline => self.process_polyline(curve, decoder),
-            IfcType::IfcIndexedPolyCurve => self.process_indexed_polycurve(curve, decoder),
-            IfcType::IfcCompositeCurve => {
-                self.process_composite_curve_with_depth(curve, decoder, depth)
-            }
-            IfcType::IfcTrimmedCurve => {
-                self.process_trimmed_curve_with_depth(curve, decoder, depth)
-            }
-            IfcType::IfcCircle => self.process_circle_curve(curve, decoder),
-            IfcType::IfcEllipse => self.process_ellipse_curve(curve, decoder),
-            // A bare IfcLine projected onto the 2D plane. Rare as a profile curve,
-            // but handling it keeps trimmed-line bases (below) from erroring.
-            IfcType::IfcLine => Ok(self
-                .get_line_points_3d(curve, decoder, 0.0, 1.0)?
-                .into_iter()
-                .map(|p| Point2::new(p.x, p.y))
-                .collect()),
-            _ => Err(Error::geometry(format!(
-                "Unsupported curve type: {}",
-                curve.ifc_type
-            ))),
-        }
-    }
-
     /// Get 3D points from a curve (for swept disk solid, etc.) at the given
     /// tessellation `quality`.
     #[inline]
@@ -395,337 +354,6 @@ impl ProfileProcessor {
         self.active_quality.set(quality);
         self.curve_budget.set(MAX_CURVE_NODES);
         self.get_curve_points_with_depth(curve, decoder, 0)
-    }
-
-    /// Get 3D curve points with depth tracking to prevent stack overflow
-    fn get_curve_points_with_depth(
-        &self,
-        curve: &DecodedEntity,
-        decoder: &mut EntityDecoder,
-        depth: u32,
-    ) -> Result<Vec<Point3<f64>>> {
-        if depth > MAX_CURVE_DEPTH {
-            return Err(Error::geometry(format!(
-                "Curve nesting depth {} exceeds limit {}",
-                depth, MAX_CURVE_DEPTH
-            )));
-        }
-        self.spend_curve_node()?;
-        match curve.ifc_type {
-            IfcType::IfcPolyline => self.process_polyline_3d(curve, decoder),
-            IfcType::IfcCompositeCurve => {
-                self.process_composite_curve_3d_with_depth(curve, decoder, depth)
-            }
-            // IFC4x3 IfcGradientCurve = IfcCompositeCurve subtype that adds a
-            // 2D BaseCurve (attr 2) supplying the horizontal layout + own
-            // segments supplying the vertical (z) profile. Points here are the
-            // horizontal track (BaseCurve, z = 0); consumers that need the
-            // elevation evaluate the profile themselves (`gradient.rs`:
-            // IfcLinearPlacement, `AlignmentCurve::from_gradient_curve`).
-            IfcType::IfcGradientCurve => {
-                if let Some(base_attr) = curve.get(2) {
-                    if !base_attr.is_null() {
-                        if let Some(base) = decoder.resolve_ref(base_attr)? {
-                            return self.get_curve_points_with_depth(&base, decoder, depth + 1);
-                        }
-                    }
-                }
-                // No BaseCurve → fall through to the segments-as-composite path
-                // so we at least produce something rather than erroring.
-                self.process_composite_curve_3d_with_depth(curve, decoder, depth)
-            }
-            IfcType::IfcCircle => self.process_circle_3d(curve, decoder),
-            IfcType::IfcIndexedPolyCurve => {
-                // Native 3D path: handles both IfcCartesianPointList2D (z=0) and
-                // IfcCartesianPointList3D, and fits arc segments in the plane of
-                // their three control points. Falling through to the 2D fallback
-                // would drop the Z coordinate of every 3D point list (issue #631
-                // stirrup case).
-                self.process_indexed_polycurve_3d(curve, decoder)
-            }
-            // A bare IfcLine directrix: P(u) = Pnt + u·V over the unit parameter
-            // range [0, 1]. Swept-disk solids that reference an untrimmed line
-            // rely on the solid's own StartParam/EndParam (applied by the swept
-            // processor) for the real extent.
-            IfcType::IfcLine => self.get_line_points_3d(curve, decoder, 0.0, 1.0),
-            IfcType::IfcTrimmedCurve => {
-                // A trimmed IfcLine has a well-defined 3D parametric form that
-                // must NOT be flattened through the 2D path (z would be dropped,
-                // and the basis IfcLine isn't handled there at all — issue #1164,
-                // where a SweptDiskSolid rebar directrix is an IfcTrimmedCurve
-                // over an IfcLine and produced an empty mesh).
-                if let Some(basis_attr) = curve.get(0) {
-                    if let Some(basis) = decoder.resolve_ref(basis_attr)? {
-                        match basis.ifc_type {
-                            IfcType::IfcLine => {
-                                return self.process_trimmed_line_3d(curve, &basis, decoder);
-                            }
-                            // A trimmed circle/ellipse must be sampled against its
-                            // own 3D placement. The 2D fallback below lifts with
-                            // z=0 and drops any out-of-plane component — rebar
-                            // bend arcs live in the XZ plane, so flattening them
-                            // twisted the swept tube (issue #1348).
-                            IfcType::IfcCircle | IfcType::IfcEllipse => {
-                                return self.process_trimmed_conic_3d(curve, &basis, decoder);
-                            }
-                            _ => {}
-                        }
-                    }
-                }
-                // Other basis curves (splines): get 2D points and lift to 3D.
-                let points_2d = self.process_trimmed_curve_with_depth(curve, decoder, depth)?;
-                Ok(points_2d
-                    .into_iter()
-                    .map(|p| Point3::new(p.x, p.y, 0.0))
-                    .collect())
-            }
-            _ => {
-                // Fallback: try 2D curve and convert to 3D
-                let points_2d = self.process_curve_with_depth(curve, decoder, depth)?;
-                Ok(points_2d
-                    .into_iter()
-                    .map(|p| Point3::new(p.x, p.y, 0.0))
-                    .collect())
-            }
-        }
-    }
-
-    /// Process composite curve into 3D points
-    fn process_composite_curve_3d_with_depth(
-        &self,
-        curve: &DecodedEntity,
-        decoder: &mut EntityDecoder,
-        depth: u32,
-    ) -> Result<Vec<Point3<f64>>> {
-        // IfcCompositeCurve: Segments, SelfIntersect
-        let segments_attr = curve
-            .get(0)
-            .ok_or_else(|| Error::geometry("CompositeCurve missing Segments".to_string()))?;
-
-        let segments = decoder.resolve_ref_list(segments_attr)?;
-        let mut result = Vec::new();
-        // Terminal of the last sparsely sampled IfcCurveSegment (fallback path
-        // below), appended after the loop so a `DistanceAlong` inside the
-        // final segment doesn't clamp to that segment's start (#859).
-        let mut last_curve_segment_terminal: Option<Point3<f64>> = None;
-
-        for segment in segments {
-            // IFC4x3 IfcCurveSegment (0 Transition, 1 Placement, 2 SegmentStart,
-            // 3 SegmentLength, 4 ParentCurve) differs from IFC2x3/IFC4
-            // IfcCompositeCurveSegment. Line / circle / clothoid parents are
-            // sampled densely (`curve_segment.rs`, #5327) so arcs stay arcs;
-            // other parents fall back to one point per segment (its
-            // Placement.Location), which the linear-placement sampler
-            // interpolates between (#859).
-            if segment.ifc_type == IfcType::IfcCurveSegment {
-                if let Some(points) = crate::curve_segment::sample_curve_segment(&segment, decoder)
-                {
-                    for p in points {
-                        if result.last().is_none_or(|last: &Point3<f64>| {
-                            (last - p).norm() > tol::POINT_COINCIDENT_EPS
-                        }) {
-                            result.push(p);
-                        }
-                    }
-                    last_curve_segment_terminal = None;
-                    continue;
-                }
-                if let Some(placement_attr) = segment.get(1) {
-                    if !placement_attr.is_null() {
-                        if let Some(placement) = decoder.resolve_ref(placement_attr)? {
-                            {
-                                let (origin, x_axis) =
-                                    axis2_placement_location_and_x_axis_3d(&placement, decoder)?;
-                                if result.last().is_none_or(|last: &Point3<f64>| {
-                                    (last - origin).norm() > tol::POINT_COINCIDENT_EPS
-                                }) {
-                                    result.push(origin);
-                                }
-                                // Stash the segment's projected terminal in
-                                // case this turns out to be the last segment.
-                                // Read SegmentLength (attr 3); the value may
-                                // be wrapped in an IfcLengthMeasure typed
-                                // record or be a bare REAL.
-                                let segment_length =
-                                    segment.get(3).and_then(|a| a.as_float()).unwrap_or(0.0);
-                                if segment_length > tol::LENGTH_ZERO_EPS {
-                                    last_curve_segment_terminal =
-                                        Some(origin + x_axis * segment_length);
-                                } else {
-                                    last_curve_segment_terminal = None;
-                                }
-                                continue;
-                            }
-                        }
-                    }
-                }
-                // No placement resolved; present unsupported/unreadable frames error above.
-                last_curve_segment_terminal = None;
-                continue;
-            }
-            // Non-IfcCurveSegment branch (IfcCompositeCurveSegment): the
-            // explicit ParentCurve samples below already give us the segment
-            // end, so clear the stashed terminal.
-            last_curve_segment_terminal = None;
-
-            // IfcCompositeCurveSegment: Transition, SameSense, ParentCurve
-            let parent_curve_attr = segment.get(2).ok_or_else(|| {
-                Error::geometry("CompositeCurveSegment missing ParentCurve".to_string())
-            })?;
-
-            let parent_curve = decoder
-                .resolve_ref(parent_curve_attr)?
-                .ok_or_else(|| Error::geometry("Failed to resolve ParentCurve".to_string()))?;
-
-            // Get same_sense for direction
-            let same_sense = segment.get_bool(1).unwrap_or(true);
-
-            let mut segment_points =
-                self.get_curve_points_with_depth(&parent_curve, decoder, depth + 1)?;
-
-            if !same_sense {
-                segment_points.reverse();
-            }
-
-            // Skip first point if we already have points (avoid duplicates)
-            if !result.is_empty() && !segment_points.is_empty() {
-                result.extend(segment_points.into_iter().skip(1));
-            } else {
-                result.extend(segment_points);
-            }
-        }
-
-        // Terminal of a sparsely sampled last segment (exact for straight
-        // segments, tangent approximation for curves) — see above.
-        if let Some(terminal) = last_curve_segment_terminal {
-            if result.last().is_none_or(|last: &Point3<f64>| {
-                (last - terminal).norm() > tol::POINT_COINCIDENT_EPS
-            }) {
-                result.push(terminal);
-            }
-        }
-
-        Ok(result)
-    }
-
-    /// Process trimmed curve
-    /// IfcTrimmedCurve: BasisCurve, Trim1, Trim2, SenseAgreement, MasterRepresentation
-    fn process_trimmed_curve_with_depth(
-        &self,
-        curve: &DecodedEntity,
-        decoder: &mut EntityDecoder,
-        depth: u32,
-    ) -> Result<Vec<Point2<f64>>> {
-        // Get basis curve (attribute 0)
-        let basis_attr = curve
-            .get(0)
-            .ok_or_else(|| Error::geometry("TrimmedCurve missing BasisCurve".to_string()))?;
-
-        let basis_curve = decoder
-            .resolve_ref(basis_attr)?
-            .ok_or_else(|| Error::geometry("Failed to resolve BasisCurve".to_string()))?;
-
-        // MasterRepresentation (attribute 4) selects which trim flavour wins when
-        // both an IfcParameterValue and an IfcCartesianPoint are supplied for the
-        // same Trim*. `.CARTESIAN.` means resolve the bounds from the points;
-        // anything else (`.PARAMETER.`, `.UNSPECIFIED.`, or missing) keeps the
-        // parameter-first behaviour. Either way `extract_trim_select` falls back
-        // to whichever flavour is actually present.
-        let prefer_cartesian = curve
-            .get(4)
-            .and_then(|v| v.as_enum())
-            .map(|m| m == "CARTESIAN")
-            .unwrap_or(false);
-
-        // Get trim parameters
-        let trim1 = curve
-            .get(1)
-            .map(|v| self.extract_trim_select(v, prefer_cartesian, decoder))
-            .transpose()?
-            .flatten();
-        let trim2 = curve
-            .get(2)
-            .map(|v| self.extract_trim_select(v, prefer_cartesian, decoder))
-            .transpose()?
-            .flatten();
-
-        // Get sense agreement (attribute 3) - default true
-        let sense = curve.get_bool(3).unwrap_or(true);
-
-        // Process basis curve based on type
-        match basis_curve.ifc_type {
-            IfcType::IfcCircle | IfcType::IfcEllipse => {
-                self.process_trimmed_conic(&basis_curve, trim1, trim2, sense, decoder)
-            }
-            IfcType::IfcLine => {
-                // Apply the trim parametrically in 3D, then project to 2D. The
-                // generic fallback would call process_curve_with_depth on the raw
-                // line and silently drop Trim1/Trim2 (the unit-length segment).
-                Ok(self
-                    .process_trimmed_line_3d(curve, &basis_curve, decoder)?
-                    .into_iter()
-                    .map(|p| Point2::new(p.x, p.y))
-                    .collect())
-            }
-            _ => {
-                // Fallback: try to process as a regular curve (with depth tracking)
-                self.process_curve_with_depth(&basis_curve, decoder, depth + 1)
-            }
-        }
-    }
-
-    /// Process composite curve into 2D points
-    /// IfcCompositeCurve: Segments (list of IfcCompositeCurveSegment), SelfIntersect
-    fn process_composite_curve_with_depth(
-        &self,
-        curve: &DecodedEntity,
-        decoder: &mut EntityDecoder,
-        depth: u32,
-    ) -> Result<Vec<Point2<f64>>> {
-        // Get segments list (attribute 0)
-        let segments_attr = curve
-            .get(0)
-            .ok_or_else(|| Error::geometry("CompositeCurve missing Segments".to_string()))?;
-
-        let segments = decoder.resolve_ref_list(segments_attr)?;
-
-        let mut all_points = Vec::new();
-
-        for segment in segments {
-            // IfcCompositeCurveSegment: Transition, SameSense, ParentCurve
-            if segment.ifc_type != IfcType::IfcCompositeCurveSegment {
-                continue;
-            }
-
-            // Get ParentCurve (attribute 2)
-            let parent_curve_attr = segment.get(2).ok_or_else(|| {
-                Error::geometry("CompositeCurveSegment missing ParentCurve".to_string())
-            })?;
-
-            let parent_curve = decoder
-                .resolve_ref(parent_curve_attr)?
-                .ok_or_else(|| Error::geometry("Failed to resolve ParentCurve".to_string()))?;
-
-            // Get SameSense (attribute 1) - whether to reverse the curve
-            let same_sense = segment.get_bool(1).unwrap_or(true);
-
-            // Process the parent curve (with depth tracking)
-            let mut segment_points =
-                self.process_curve_with_depth(&parent_curve, decoder, depth + 1)?;
-
-            if !same_sense {
-                segment_points.reverse();
-            }
-
-            // Append to result, avoiding duplicates at connection points
-            for pt in segment_points {
-                if all_points.last() != Some(&pt) {
-                    all_points.push(pt);
-                }
-            }
-        }
-
-        Ok(all_points)
     }
 }
 

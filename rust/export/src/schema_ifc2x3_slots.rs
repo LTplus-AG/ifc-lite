@@ -22,6 +22,7 @@
 
 use crate::generated::ifc2x3_required_slots::{Ifc2x3RequiredSlot, IFC2X3_REQUIRED_SLOTS};
 use crate::schema_owner_history::OwnerHistoryFill;
+use crate::step_record_frame::record_frame;
 use crate::step_slot::{slot_is, split_top_level_args};
 
 /// The IFC2X3 required-slot fills for one export: the owner history to reuse,
@@ -75,34 +76,26 @@ impl Ifc2x3SlotFill {
 
     /// Apply both fills to an already-converted IFC2X3 line `#id=TYPE(attrs);`.
     pub(crate) fn apply(&mut self, line: String) -> String {
-        let line = self.owner_history.apply(line);
         self.fill_required(&line).unwrap_or(line)
     }
 
-    /// Write the recorded fill into every required slot of `line` that holds
-    /// `$`, counting the ones with no fill. `None` when the line is left as it
-    /// is, for any of: it does not parse (the converter already passed it
-    /// through for the same reason), IFC2X3 declares no required slot for its
-    /// type, or its ARITY is not the one IFC2X3 declares.
-    ///
-    /// That last guard is what keeps a fill from landing on the wrong
-    /// attribute. The table's indexes are positions in the IFC2X3 attribute
-    /// list; a record carrying a different number of slots was not reconciled
-    /// to that list (the downgrade only trims and pads the types whose lists
-    /// are prefix-related), so position `i` there need not be attribute `i`
-    /// here. Such a record is left alone AND not counted: nothing about its
-    /// required slots was established.
+    /// OwnerHistory has a fixed inherited position on every IfcRoot subtype.
+    /// Other fills use IFC2X3 attribute positions and require an exact arity
+    /// match, since a downgrade may have left a different layout intact.
     fn fill_required(&mut self, line: &str) -> Option<String> {
-        let open = line.find('(')?;
-        let close = line.rfind(')').filter(|&c| c > open)?;
-        let eq = line.find('=').filter(|&e| e < open)?;
-        let entity_type = line[eq + 1..open].trim().to_ascii_uppercase();
-        let (arity, slots) = required_slots(&entity_type)?;
-        let mut values = split_top_level_args(&line[open + 1..close])?;
-        if values.len() != usize::from(arity) {
+        let frame = record_frame(line)?;
+        let entity_type = frame.head.type_name(line).to_ascii_uppercase();
+        let rooted = crate::rooted_type::is_rooted_type(&entity_type);
+        let row = required_slots(&entity_type);
+        if !rooted && row.is_none() {
             return None;
         }
-        let mut changed = false;
+        let mut values = split_top_level_args(frame.args(line))?;
+        let mut changed = rooted && self.owner_history.fill(&mut values);
+        let slots = match row {
+            Some((arity, slots)) if values.len() == usize::from(arity) => slots,
+            _ => &[],
+        };
         for &(index, _name, fill) in slots {
             let slot = &mut values[usize::from(index)];
             if !slot_is(slot, "$") {
@@ -115,7 +108,7 @@ impl Ifc2x3SlotFill {
             *slot = fill.to_string();
             changed = true;
         }
-        changed.then(|| format!("{}{}{}", &line[..=open], values.join(","), &line[close..]))
+        changed.then(|| frame.with_args(line, &values.join(",")))
     }
 }
 
@@ -126,4 +119,18 @@ pub(crate) fn required_slots(entity_type: &str) -> Option<(u8, &'static [Ifc2x3R
     let index = IFC2X3_REQUIRED_SLOTS.binary_search_by(|row| row.0.cmp(entity_type)).ok()?;
     let (_, arity, slots) = IFC2X3_REQUIRED_SLOTS[index];
     Some((arity, slots))
+}
+
+#[cfg(test)]
+mod tests {
+    /// #14048: a comment before the `=` holding a `(` or `=` used to hide the
+    /// record's type, so a required `$` was neither filled nor counted.
+    #[test]
+    fn a_comment_in_the_head_does_not_hide_a_required_slot_14048() {
+        let mut fill = super::Ifc2x3SlotFill::new(None);
+        let line = "#10/* ( = */=IFCFOOTING('2O2Fr$t4X7Zf8NOew3FLOH',$,'F',$,$,$,$,$,$);".to_string();
+        assert_eq!(fill.fill_required(&line).as_deref(), Some("#10/* ( = */=IFCFOOTING('2O2Fr$t4X7Zf8NOew3FLOH',$,'F',$,$,$,$,$,.NOTDEFINED.);"));
+        assert_eq!(fill.fill_required("#11/* ( */=IFCFOOTING($,$,'F',$,$,$,$,$,.PAD_FOOTING.);"), None, "nothing to fill");
+        assert_eq!(fill.required_slots_unfilled(), 1, "the unset GlobalId is counted");
+    }
 }

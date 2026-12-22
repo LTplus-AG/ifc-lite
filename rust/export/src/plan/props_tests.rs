@@ -413,12 +413,12 @@ fn an_in_place_quantity_write_must_match_the_existing_quantity_kind() {
     let schema = "IFC4";
     let content = wall_with_type_owned_quantity_set(schema);
     let index = FileIndex::complete(&content);
+    let mut ids = IdAllocator::after(index.max_id);
     let area = write("Qto_WallBaseQuantities", "Length", "IFCAREAMEASURE", "3.5", PropScope::Type, PsetKind::Quantity);
-    let target = super::WriteTarget::read(&index, schema, 10);
-    let err = super::in_place_edits(&target, 41, &area).unwrap_err();
+    let err = resolve_prop_write(&index, schema, 10, &area, &mut ids, None).unwrap_err();
     assert!(err.contains("IFCQUANTITYAREA"), "{err}");
     let length = write("Qto_WallBaseQuantities", "Length", "IFCLENGTHMEASURE", "3.5", PropScope::Type, PsetKind::Quantity);
-    assert!(super::in_place_edits(&target, 41, &length).is_ok());
+    assert!(matches!(resolve_prop_write(&index, schema, 10, &length, &mut ids, None), Ok(PropOutcome::InPlace(_))));
 }
 
 /// The other direction: a type-scoped write to a set an occurrence
@@ -608,5 +608,38 @@ fn a_measure_must_exist_in_the_files_schema_8142() {
     // IFC2X3's IfcValue lacks IFC4's later members.
     for later in ["IFCBINARY", "IFCDATE", "IFCDATETIME", "IFCDURATION", "IFCTIME", "IFCNONNEGATIVELENGTHMEASURE"] {
         assert!(one("IFC2X3", later, "5").is_err(), "{later}");
+    }
+}
+
+/// A leaf an unshared set lists is also listed by a container that is not
+/// a set of the write's kind (a complex property, material or profile
+/// properties, a complex quantity): editing it in place would change that
+/// container too, so it is cloned (#14048).
+#[test]
+fn a_leaf_another_kind_of_container_lists_is_cloned_not_edited() {
+    let end = "ENDSEC;\nEND-ISO-10303-21;";
+    let property = |extra: &str| String::from_utf8(wall_with_own_pset("IFC4")).unwrap().replace(end, &format!("{extra}{end}"));
+    let quantity = |extra: &str| {
+        String::from_utf8(two_walls_sharing_a_quantity_set("IFC4")).unwrap().replace("(#10,#11)", "(#10)").replace(end, &format!("{extra}{end}"))
+    };
+    let label = write("Pset_WallCommon", "FireRating", "IFCLABEL", "'2HR'", PropScope::Occurrence, PsetKind::Property);
+    let length = write("Qto_WallBaseQuantities", "Length", "IFCLENGTHMEASURE", "5.", PropScope::Occurrence, PsetKind::Quantity);
+    let cases = [
+        (property("#60=IFCCOMPLEXPROPERTY('Group',$,'Usage',(#30));\n"), &label),
+        (property("#61=IFCMATERIAL('Concrete',$,$);\n#60=IFCMATERIALPROPERTIES('Pset_MaterialCommon',$,(#30),#61);\n"), &label),
+        (property("#61=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,1.,1.);\n#60=IFCPROFILEPROPERTIES('Pset_Profile',$,(#30),#61);\n"), &label),
+        (quantity("#60=IFCPHYSICALCOMPLEXQUANTITY('Layer',$,(#30),'d',$,$);\n"), &length),
+    ];
+    let ifc2x3 = String::from_utf8(wall_with_own_pset("IFC2X3"))
+        .unwrap()
+        .replace(end, &format!("#61=IFCMATERIAL('Concrete');\n#60=IFCEXTENDEDMATERIALPROPERTIES(#61,(#30),$,'Pset_Extended');\n{end}"));
+    let cases = cases.into_iter().map(|(c, w)| ("IFC4", c, w)).chain([("IFC2X3", ifc2x3, &label)]);
+    for (schema, content, w) in cases {
+        let index = FileIndex::complete(content.as_bytes());
+        let mut ids = IdAllocator::after(index.max_id);
+        match resolve_prop_write(&index, schema, 10, w, &mut ids, None).unwrap() {
+            PropOutcome::LeafCopyOnWrite { replace: (set, _, old, _), .. } => assert_eq!((set, old), (31, 30)),
+            other => panic!("a leaf #60 also lists must be cloned, got {other:?}\n{content}"),
+        }
     }
 }

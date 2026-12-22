@@ -66,8 +66,8 @@
 
 import { stepStringLiteralEnd } from '@ifc-lite/encoding';
 import { skipStepComment, withoutComments } from './step-comment-skip.js';
-import { splitStepListBody, unwrapStepListSlot } from './step-argument-parser.js';
-import { slotRef } from './schema-converter-structural-source.js';
+import { unwrapStepListSlot } from './step-argument-parser.js';
+import { ATTACHMENT_RELATIONS, attachmentArguments, parseRelatingRefs, parseRelationMembers } from './step-subset-attachments.js';
 
 /**
  * A selector that cannot be satisfied: `not-found` when it names nothing in the
@@ -150,6 +150,7 @@ export const STRUCTURE_RELATIONS: Record<string, [number, number]> = {
 const SUBSET_RELATIONS: Record<string, [number, number]> = {
   ...STRUCTURE_RELATIONS,
   IFCRELNESTS: STRUCTURE_RELATIONS.IFCRELAGGREGATES,
+  ...ATTACHMENT_RELATIONS,
 };
 
 /**
@@ -168,11 +169,11 @@ const SUBSET_RELATIONS: Record<string, [number, number]> = {
 export const STRUCTURE_RELATION_ATTRS = 6;
 
 /**
- * Decide every spatial or nesting relation against a kept-id set.
+ * Decide every spatial, nesting, or attachment relation against a kept-id set.
  *
  * Pure in both arguments: adding relation ids to `keep` afterwards cannot
  * change any verdict, because a relation of these types references products,
- * spatial containers and an OwnerHistory, never another relation.
+ * spatial containers, definitions/resources, and an OwnerHistory, never another relation.
  */
 export function planSpatialRelations(
   instances: Iterable<StepRecord>,
@@ -182,8 +183,8 @@ export function planSpatialRelations(
   const rewritten = new Map<number, string>();
   const blockedOn: number[][] = [];
   for (const inst of instances) {
+    if (!Object.hasOwn(SUBSET_RELATIONS, inst.type)) continue;
     const slots = SUBSET_RELATIONS[inst.type];
-    if (slots === undefined) continue;
     const line = relationLine(inst, slots, keep, blockedOn);
     if (line === null) continue;
     add.push(inst.id);
@@ -207,27 +208,23 @@ function relationLine(
   // A null is a REJECTED scan, not an empty list: its parts are wherever the
   // scanner happened to be, so reading `args[relatingIdx]` or writing
   // `args[relatedIdx]` by index would land on the wrong attribute (#2470).
-  const args = splitTopLevelArgs(inst.body);
-  if (args === null || args.length !== STRUCTURE_RELATION_ATTRS) return keepWhole(inst, keep);
-
-  // Comments around the member list and its references are trivia.
-  const list = unwrapStepListSlot(args[relatedIdx]);
-  if (list === null) return keepWhole(inst, keep);
-  const members = splitStepListBody(list.body);
-  const memberIds: number[] = [];
-  for (const member of members) {
-    const ref = slotRef(member);
-    // A member that is not a plain object reference is not something this
-    // rewrite understands; fall back rather than guess at it.
-    if (ref === null) return keepWhole(inst, keep);
-    memberIds.push(ref);
+  const attachment = Object.hasOwn(ATTACHMENT_RELATIONS, inst.type);
+  const args = attachment ? attachmentArguments(inst.body) : splitTopLevelArgs(inst.body);
+  if (args === null || args.length !== STRUCTURE_RELATION_ATTRS) {
+    return attachment ? null : keepWhole(inst, keep);
   }
 
-  // The relating parent must be a real, kept reference. The `every reference
-  // outside the member list is kept` loop below would pass VACUOUSLY on a `$` here,
-  // emitting a containment with no parent.
-  const relating = slotRef(args[relatingIdx]);
-  if (relating === null || !keep.has(relating)) return null;
+  // Only spatial relations can fall back to an opaque record. An independently
+  // kept definition does not make a malformed attachment safe to emit.
+  const list = unwrapStepListSlot(args[relatedIdx]);
+  const memberIds = list && parseRelationMembers(list.body);
+  if (!list || !memberIds) return attachment ? null : keepWhole(inst, keep);
+
+  // The relating parent/definition must be real, kept reference(s). The `every
+  // reference outside the member list is kept` loop below would pass VACUOUSLY
+  // on a `$` here, emitting a relation with no target.
+  const relating = parseRelatingRefs(inst.type, args[relatingIdx]);
+  if (relating === null || !relating.every((id) => keep.has(id))) return null;
 
   const kept = memberIds.filter((id) => keep.has(id));
   if (kept.length === 0) return null;

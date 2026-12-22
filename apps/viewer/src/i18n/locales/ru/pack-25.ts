@@ -7,6 +7,7 @@ import type { Catalogue } from '../../registry';
 export const pack25Ru = {
   "layersPanel.checkEvidence.loading": "Получение подтверждающих данных…",
   "layersPanel.checkEvidence.offline": "Подключитесь к серверу совместной работы для получения подтверждающих данных.",
+  "layersPanel.registryUnavailable": "Реестр слоёв недоступен.",
   "layersPanel.checkEvidence.missing": "Подтверждающих данных нет в реестре (хеш по-прежнему можно проверить).",
   "layersPanel.checkEvidence.summary": {
     one: "Спецификаций с ошибками {failed}/{total}, {count} ошибка сущности",

@@ -1,9 +1,0 @@
---- a/packages/export/src/reference-line-filter.ts
-+++ b/packages/export/src/reference-line-filter.ts
-@@ -145,5 +145,5 @@ export function filterHiddenRefsFromRelationshipLine(
-         nextAttrs.push(`${leading}$${trailing}`);
-         continue;
-       }
--      return line;
-+      return null;
-     }

@@ -613,3 +613,108 @@ mod offset_anchor_tests {
         );
     }
 }
+
+fn mesh_of(points: &[[f32; 3]], indices: &[u32]) -> Mesh {
+    Mesh {
+        positions: points.iter().flatten().copied().collect(),
+        indices: indices.to_vec(),
+        ..Default::default()
+    }
+}
+
+fn bits(mesh: &Mesh) -> Vec<u32> {
+    mesh.positions.iter().map(|v| v.to_bits()).collect()
+}
+
+/// #14048. Two facets sharing the finite edge `(0,0,0)-(1,0,0)` whose third corners
+/// are NaN. `tri_normal` passed their NaN length through, so both facets fell
+/// into one NaN-normal bucket: a debug build tripped the finite-offset
+/// assertion, and a release build welded the cluster and overwrote the
+/// FINITE shared corners with NaN (every NaN guard comparison is false).
+#[test]
+fn nan_cornered_facets_leave_their_finite_shared_corners_alone() {
+    let nan = f32::NAN;
+    let mesh = mesh_of(
+        &[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [nan, 1.0, 0.0], [nan, 2.0, 0.0]],
+        &[0, 1, 2, 0, 1, 3],
+    );
+    let out = weld_near_coplanar_facets(&mesh);
+    assert_eq!(bits(&out), bits(&mesh), "a NaN facet must not weld anything");
+}
+
+/// A unit square of two facets whose `(1,1)` corner sits 20 µm off-plane: the
+/// weld pulls it back. The shared `(0,0,0)` corner is the origin.
+fn jittered_square(first: usize) -> Mesh {
+    let quad = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 2.0e-5], [0.0, 1.0, 0.0]];
+    let idx = [0, 1, 2, 0, 2, 3].map(|i| (i + first) as u32);
+    let mut points = vec![[f32::NAN; 3]; first];
+    points.extend_from_slice(&quad);
+    mesh_of(&points, &idx)
+}
+
+/// #14048. A non-finite vertex never shares a dedup cell with a finite one. `NaN as
+/// i64` is 0, so an (even unreferenced) NaN vertex ahead of the origin keyed
+/// into the origin's cell, became that cell's canonical position, and the
+/// origin's facets then dropped out of the weld.
+#[test]
+fn nan_vertex_does_not_alias_into_the_origin_dedup_cell() {
+    let clean = jittered_square(0);
+    let welded = weld_near_coplanar_facets(&clean);
+    assert_ne!(bits(&welded), bits(&clean), "fixture must actually weld");
+
+    let prefixed = jittered_square(1);
+    let out = weld_near_coplanar_facets(&prefixed);
+    assert!(out.positions[0].is_nan(), "the NaN vertex stays as authored");
+    assert_eq!(bits(&out)[3..], bits(&welded)[..], "finite vertices weld as without the NaN");
+}
+
+/// #14048. An unreferenced `-inf` vertex does not poison the local-frame anchor.
+/// It dragged the anchor to `-inf`, every anchored facet went non-finite, and
+/// the finite square beside it stayed unwelded.
+#[test]
+fn unreferenced_infinite_vertex_does_not_poison_the_weld_anchor() {
+    let welded = weld_near_coplanar_facets(&jittered_square(0));
+    let mut mesh = jittered_square(0);
+    mesh.positions.extend_from_slice(&[f32::NEG_INFINITY, 0.0, 0.0]);
+    let out = weld_near_coplanar_facets(&mesh);
+    assert_eq!(bits(&out)[..12], bits(&welded)[..], "the square welds as without the stray vertex");
+    assert_eq!(out.positions[12], f32::NEG_INFINITY, "the stray vertex stays as authored");
+}
+
+/// #14048. The same cell aliasing in the post-cut canonicalization replaced the
+/// origin corner of every rebuilt triangle with NaN.
+#[test]
+fn canonicalization_keeps_the_origin_finite_beside_a_nan_vertex() {
+    let clean = slivered_box(1, 20.0);
+    let want = canonicalize_cut_vertices(&clean, None).expect("slivered box rebuilds");
+
+    let mut prefixed = clean.clone();
+    prefixed.positions.splice(0..0, [f32::NAN; 3]);
+    prefixed.indices.iter_mut().for_each(|i| *i += 1);
+    let got = canonicalize_cut_vertices(&prefixed, None).expect("slivered box rebuilds");
+    assert_eq!(bits(&got), bits(&want));
+}
+
+/// #14048. A NaN-cornered triangle is degenerate (aspect `INFINITY`, the documented
+/// contract). `f64::min`/`max` dropped its two NaN edges and rated it by its
+/// one finite edge as a perfect 1:1 triangle, so both the raw pre-scan and
+/// the canonical scan passed it as well-shaped.
+#[test]
+fn nan_cornered_triangle_counts_as_degenerate_for_canonicalization() {
+    let nan = f32::NAN;
+    let square = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [1.0, 1.0, 0.0]];
+    let well_shaped = mesh_of(&square, &[0, 1, 2, 1, 3, 2]);
+    assert!(canonicalize_cut_vertices(&well_shaped, None).is_none(), "control: nothing to do");
+    let mut points = square.to_vec();
+    points.push([nan, 0.0, 0.0]);
+    let mesh = mesh_of(&points, &[0, 1, 2, 1, 3, 2, 0, 1, 4]);
+    assert!(canonicalize_cut_vertices(&mesh, None).is_some(), "a NaN corner is degenerate");
+
+    // Three infinite corners: every edge is infinite, and `inf / inf` rated
+    // the triangle NaN, which is not above the sliver threshold either.
+    let inf = f32::INFINITY;
+    let mut points = square.to_vec();
+    points.extend([[inf, 0.0, 0.0], [0.0, inf, 0.0], [0.0, 0.0, inf]]);
+    let mesh = mesh_of(&points, &[0, 1, 2, 1, 3, 2, 4, 5, 6]);
+    assert!(canonicalize_cut_vertices(&mesh, None).is_some(), "infinite corners are degenerate");
+}

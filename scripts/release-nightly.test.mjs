@@ -434,6 +434,52 @@ test('CLI vet: a clean plan is written retagged and publishes', async () => {
   assert.deepEqual(vetted.plan, [[entry('@ifc-lite/pub', nightly('1.0.1'), { tag: 'nightly' })]]);
 });
 
+test('CLI vet keeps an allowlisted registry pin independent of a held workspace version', async () => {
+  const ai = '@ifc-lite/ai';
+  const lca = '@ifc-lite/lca';
+  const phases = [
+    { lane: 'registry-pin', dependencies: { [ai]: '0.2.4' }, keep: true },
+    { lane: 'workspace-version', dependencies: { [ai]: '0.2.5' }, keep: false },
+    { lane: 'workspace-protocol', dependencies: { [ai]: 'workspace:^' }, keep: false },
+    { lane: 'registry-range', dependencies: { [ai]: '^0.2.4' }, keep: false },
+  ];
+  for (const { lane, dependencies, keep } of phases) {
+    const w = workspace(lane);
+    for (const [dir, manifest] of [
+      ['ai', { name: ai, version: '0.2.5' }],
+      ['lca', { name: lca, version: nightly('0.3.0'), dependencies }],
+      ['consumer', { name: '@ifc-lite/consumer', version: nightly('1.0.1'), dependencies: { [ai]: '0.2.4' } }],
+    ]) {
+      const packageDir = join(w.root, 'packages', dir);
+      mkdirSync(packageDir, { recursive: true });
+      writeFileSync(join(packageDir, 'package.json'), JSON.stringify(manifest));
+    }
+    const plan = writePlan(w.root, [
+      [entry(ai, '0.2.5')],
+      [entry(lca, nightly('0.3.0')), entry('@ifc-lite/consumer', nightly('1.0.1'))],
+    ]);
+    const out = join(w.root, 'vetted.json');
+    const result = await run(['vet', '--plan', plan, '--held', heldFile(w.root), '--out', out, '--sha', SHA], {
+      env: w.env, cwd: w.root, distTags: async () => ({ latest: '0.2.4' }),
+    });
+    assert.equal(result.code, 0);
+    assert.equal(existsSync(out), keep, lane);
+    if (keep) {
+      const { plan: vetted } = JSON.parse(readFileSync(out, 'utf8'));
+      assert.deepEqual(vetted, [[entry(lca, nightly('0.3.0'), { tag: 'nightly' })]]);
+      const verified = await run(['verify', '--plan', out, '--dir', join(w.root, 'verify')], {
+        env: w.env, cwd: w.root,
+        verify: ({ names }) => {
+          assert.deepEqual(names, [lca]);
+          return new Map([[lca, 'registry pin failed the clean-install smoke']]);
+        },
+      });
+      assert.equal(verified.outputs.publish, 'false');
+      assert.deepEqual(JSON.parse(readFileSync(out, 'utf8')).plan, []);
+    }
+  }
+});
+
 test('CLI vet: a package not on npm yet is left out; nothing left means no publish', async () => {
   const w = workspace('vet-first');
   const out = join(w.root, 'vetted.json');
@@ -506,6 +552,27 @@ const release = workflow('release.yml');
 const nightlyJob = release.jobs.nightly;
 const step = (name) => nightlyJob.steps.find((s) => s.name === name);
 
+test('#13830 denied manual runs fail before checkout instead of skipping the route job', () => {
+  const { route } = release.jobs;
+  assert.equal(route.if, undefined);
+  const [guard, checkout] = route.steps;
+  assert.match(checkout.uses, /^actions\/checkout@/);
+  assert.equal(guard.if, undefined);
+  assert.equal(guard['continue-on-error'], undefined);
+  const run = (env) => spawnSync('bash', ['-eo', 'pipefail', '-c', guard.run], { env, encoding: 'utf8' });
+  const owner = { GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_ACTOR: 'louistrue',
+    GITHUB_ACTOR_ID: '78563314', GITHUB_TRIGGERING_ACTOR: 'louistrue' };
+  for (const key of ['GITHUB_ACTOR', 'GITHUB_ACTOR_ID', 'GITHUB_TRIGGERING_ACTOR']) {
+    for (const value of ['other', '']) {
+      const denied = run({ ...owner, [key]: value });
+      assert.equal(denied.status, 1, key);
+      assert.match(denied.stderr, /::error::/);
+    }
+  }
+  assert.equal(run(owner).status, 0);
+  for (const event of ['push', 'schedule']) assert.equal(run({ GITHUB_EVENT_NAME: event }).status, 0);
+});
+
 test('WIRING: the nightly runs in release.yml, in release-publish, on schedule and dispatch only', () => {
   assert.ok(release.on.schedule?.length === 1, 'one nightly cron');
   assert.equal(release.on.workflow_dispatch.inputs.dry_run.type, 'boolean');
@@ -515,7 +582,7 @@ test('WIRING: the nightly runs in release.yml, in release-publish, on schedule a
   assert.deepEqual(nightlyJob.permissions, { contents: 'read', actions: 'read', checks: 'read', 'id-token': 'write' });
   assert.equal(nightlyJob.if, "needs.route.outputs.mode == 'nightly' && github.ref == 'refs/heads/main'");
   // The stable job and its verifiers stay on push.
-  assert.equal(release.jobs.release.if, "github.event_name == 'push' && (needs.route.outputs.mode == 'ordinary' || needs.route.outputs.mode == 'refresh')");
+  assert.equal(release.jobs.release.if, "github.event_name == 'push' && needs.route.outputs.mode == 'ordinary'");
   for (const job of ['verify-npm-publish', 'verify-crates-publish']) assert.match(release.jobs[job].if, /github\.event_name == 'push'/, job);
 });
 
@@ -588,7 +655,36 @@ test('WIRING: main\'s tip is checked again after the build, right before publish
   assert.match(step('Publish to the nightly dist-tag').if, /steps\.recheck\.outputs\.sha == steps\.target\.outputs\.sha/);
 });
 
-test('WIRING: the nightly does not share the stable concurrency group', () => {
-  // oxlint-disable-next-line no-template-curly-in-string -- literal workflow text, not an interpolation
-  assert.equal(release.concurrency.group, "${{ github.workflow }}-${{ (github.event_name == 'push' || inputs.operation == 'review' || inputs.operation == 'execute') && github.ref || 'nightly' }}");
+test('#13830: push classification cannot fill protected recovery or stable writer capacity', () => {
+  assert.deepEqual(release.concurrency, {
+    // oxlint-disable-next-line no-template-curly-in-string -- literal workflow expression
+    group: "${{ github.event_name == 'push' && format('Release-route-{0}', github.run_id) || (inputs.operation == 'review' || inputs.operation == 'execute') && 'Release-protected-recovery' || 'Release-nightly' }}",
+    queue: 'max',
+  });
+  assert.equal(release.jobs.route.concurrency, undefined);
+  assert.deepEqual(release.jobs.release.concurrency, { group: 'Release-protected-recovery', queue: 'max' });
+  assert.equal(release.jobs['recovery-execute'].concurrency, undefined);
+  assert.equal(release.jobs['recovery-tags'].concurrency, undefined);
+});
+
+test('#13830 a single-job rerun checks the triggering user even when route succeeded earlier', () => {
+  for (const name of ['nightly', 'recovery-review', 'recovery-execute', 'recovery-tags']) {
+    const [guard, checkout] = release.jobs[name].steps;
+    assert.equal(guard.if, undefined);
+    assert.equal(guard['continue-on-error'], undefined);
+    assert.equal(typeof guard.run, 'string', name);
+    assert.match(checkout.uses, /^actions\/checkout@/);
+    const rerun = (actor) => spawnSync('bash', ['-eo', 'pipefail', '-c', guard.run], {
+      env: { GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_RUN_ATTEMPT: '2',
+        GITHUB_ACTOR: 'louistrue', GITHUB_ACTOR_ID: '78563314', GITHUB_TRIGGERING_ACTOR: actor },
+      encoding: 'utf8',
+    });
+    const denied = rerun('other');
+    assert.equal(denied.status, 1, name);
+    assert.match(denied.stderr, /::error::/);
+    // Recovery independently requires attempt 1 in its source check.
+    assert.equal(rerun('louistrue').status, 0, name);
+  }
+  assert.equal(release.jobs['recovery-scaffolds'].if,
+    "github.run_attempt == 1 && inputs.phase == 'continue' && needs.recovery-execute.result == 'success'");
 });

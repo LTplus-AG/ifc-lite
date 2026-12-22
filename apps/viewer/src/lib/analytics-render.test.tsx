@@ -3,6 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import '@/test/setup-dom.js';
+import { useViewerStore } from '@/store';
+import { getPhotorealSettings, updatePhotorealSettings } from './photoreal/photoreal-settings-store.js';
 import { afterEach, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { act, useState } from 'react';
@@ -205,5 +207,33 @@ it('reactivates Live and restores unchanged resolve options after device recover
   } finally {
     cleanup();
     release();
+  }
+});
+
+it('#13846 keeps the Live manual sun until the study or time slider supplies a direction', () => {
+  const settings = getPhotorealSettings();
+  const { solarEnabled, solarSunDirection, envSunTimeEnabled } = useViewerStore.getState();
+  function Probe() {
+    const light = useRasterLighting({current:null}, true, {sunDirection:[0,1,0]});
+    return <span>{JSON.stringify(light.sunDirection)}</span>;
+  }
+  try {
+    updatePhotorealSettings({ sunSource: 'manual', sunElevationDeg: 30 });
+    useViewerStore.setState({ solarEnabled: false, solarSunDirection: null, envSunTimeEnabled: false });
+    const root = render(<Probe />);
+    const manual = root.textContent;
+    assert.notEqual(manual, '[0,1,0]');
+    act(() => useViewerStore.setState({ solarEnabled: true }));
+    assert.equal(root.textContent, manual);
+    act(() => useViewerStore.setState({ envSunTimeEnabled: true }));
+    assert.equal(root.textContent, '[0,1,0]');
+    act(() => useViewerStore.setState({ envSunTimeEnabled: false }));
+    assert.equal(root.textContent, manual);
+    act(() => useViewerStore.setState({ solarSunDirection: [0, 1, 0] }));
+    assert.equal(root.textContent, '[0,1,0]');
+  } finally {
+    cleanup();
+    useViewerStore.setState({ solarEnabled, solarSunDirection, envSunTimeEnabled });
+    updatePhotorealSettings(settings);
   }
 });

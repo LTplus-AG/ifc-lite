@@ -41,3 +41,22 @@ fn get_refs_matches_the_shared_property_definition_vectors() {
         }
     }
 }
+
+/// `get_refs` of attribute 5 for a one-record file holding `attr5` there.
+fn refs_of(attr5: &str) -> Option<Vec<u32>> {
+    let content = format!("DATA;\n#1=IFCRELDEFINESBYPROPERTIES('g',$,$,$,(#50),{attr5});\nENDSEC;\n");
+    let bytes = content.as_bytes();
+    let mut decoder = EntityDecoder::with_index(bytes, build_entity_index(bytes));
+    decoder.decode_by_id(1).expect("the record decodes").get_refs(5)
+}
+
+/// The fixture's rule is that only `IFCPROPERTYSETDEFINITIONSET` is unwrapped
+/// (`IFCOTHERSET((#20))` names none), so a wrapper of another type round ONE
+/// reference names none either. Kept out of the shared vectors because the
+/// TypeScript byte reader reads `[20]` here too.
+#[test]
+#[ignore = "defect #14169: AttributeValue::as_ref_members unwraps a single EntityRef inside ANY typed value, not only IFCPROPERTYSETDEFINITIONSET (attribute_value.rs)"]
+fn another_typed_wrapper_of_one_reference_names_none() {
+    assert_eq!(refs_of("IFCOTHERSET(#20)"), None);
+    assert_eq!(refs_of("IFCLABEL(#20)"), None);
+}

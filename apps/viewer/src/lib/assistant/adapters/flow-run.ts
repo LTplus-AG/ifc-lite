@@ -108,14 +108,19 @@ function* runRows(s: ViewerState, doc: FlowDocument | null) {
   for (const entry of run?.log ?? []) yield logRow(entry);
 }
 
+const pinnedRuns = new WeakMap<readonly unknown[], FlowRunPin>();
+
 /** Identity of the captured run; a rerun, refusal, window or graph change replaces it. */
-const identityOf = (s: ViewerState) => [s.flowLastRun, s.flowLastError, s.flowLastRunWindow, s.flowRunWarnings, s.flowArtifacts, s.flowDoc] as const;
+const identityOf = (s: ViewerState) => {
+  const identity = [s.flowLastRun, s.flowLastError, s.flowLastRunWindow, s.flowRunWarnings, s.flowArtifacts, s.flowDoc] as const;
+  pinnedRuns.set(identity, { run: s.flowLastRun, error: s.flowLastError, window: s.flowLastRunWindow });
+  return identity;
+};
 
 /** The run a `flowRun` snapshot pinned, or null for any other source. */
 export function pinnedFlowRun(snapshot: Pick<EvidenceSnapshot, 'source' | 'sourceIdentity'>): FlowRunPin | null {
   if (snapshot.source !== 'flowRun' || !Array.isArray(snapshot.sourceIdentity)) return null;
-  const [run, error, window] = snapshot.sourceIdentity as unknown as ReturnType<typeof identityOf>;
-  return { run, error, window };
+  return pinnedRuns.get(snapshot.sourceIdentity) ?? null;
 }
 
 const iso = (time: number | undefined): string | null => time === undefined ? null : new Date(time).toISOString();

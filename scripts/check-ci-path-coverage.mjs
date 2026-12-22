@@ -74,13 +74,12 @@ import { unionFilters } from './lib/changes-filters.mjs';
 import { readdirSync, readFileSync, existsSync, statSync } from 'node:fs';
 import { join, dirname, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parse } from 'yaml';
-import { jobBlockers } from './lib/workflow-job-condition.mjs';
 import { createSpelledExactly } from './lib/exact-case-path.mjs';
 import {
-  splitJobs, gatingFilters, deriveInputs, matchesAny, gitignoreToGlobs, workflowPathRegExp,
+  deriveInputs, matchesAny, gitignoreToGlobs, workflowPathRegExp,
 } from './lib/ci-path-coverage.mjs';
-import { blockedMessage, buildMixedVariants, parseWorkflowPrPaths } from './lib/workflow-pr-paths.mjs';
+import { discoverWorkflowGates } from './lib/ci-path-coverage-workflows.mjs';
+import { blockedMessage, buildMixedVariants } from './lib/workflow-pr-paths.mjs';
 
 const rootFlag = process.argv.indexOf('--root');
 const ROOT = rootFlag !== -1 && process.argv[rootFlag + 1]
@@ -91,6 +90,15 @@ const WORKFLOW_DIR = '.github/workflows';
 const FILTER_WORKFLOW = '.github/workflows/test.yml';
 const ALLOWLIST = 'scripts/ci-path-coverage-allowlist.txt';
 const SELF = 'scripts/check-ci-path-coverage.mjs';
+const SELF_COVERAGE_PATHS = [
+  SELF,
+  ALLOWLIST,
+  'scripts/lib/changes-filters.mjs',
+  'scripts/lib/ci-path-coverage.mjs',
+  'scripts/lib/ci-path-coverage-workflows.mjs',
+  'scripts/lib/workflow-job-condition.mjs',
+  'scripts/lib/workflow-pr-paths.mjs',
+];
 
 /**
  * The facts this check exists to hold, asserted by NAME.
@@ -142,142 +150,12 @@ try {
   process.exit(1);
 }
 
-// Check dedicated jobs in their enabled configuration. Ordinary jobs get no opt-in assumptions.
-function optIn(site) {
-  if (site === 'claude-review.yml:review') return "vars.CLAUDE_REVIEW_ENABLED == 'true'";
-  if (site === 'test.yml:viewer-tests-selected') return "vars.CI_PR_VIEWER_SELECT == 'shadow'";
-  if (site === 'test.yml:viewer-e2e-selected') return "vars.CI_PR_E2E_SELECT == 'shadow'";
-  if (['benchmark.yml:benchmark', 'xmatch-fixture.yml:content-matching-fixture'].includes(site)) return "contains(github.event.pull_request.labels.*.name, 'ci:benchmark')";
-  if (/^geometry-platform\.yml:(native-adapter|na-(native|emscripten|wasm|viewer|browser|cli-parity))$/.test(site)) return "contains(github.event.pull_request.labels.*.name, 'ci:native-adapter')";
-}
-
-let workflowFiles;
-try {
-  workflowFiles = readdirSync(abs(WORKFLOW_DIR))
-    .filter((f) => f.endsWith('.yml') || f.endsWith('.yaml'))
-    .sort();
-} catch (err) {
-  console.error(`❌ check-ci-path-coverage: cannot read ${WORKFLOW_DIR} -- ${err.message}`);
-  process.exit(1);
-}
-if (workflowFiles.length === 0) {
-  console.error(`❌ check-ci-path-coverage: no workflow files under ${WORKFLOW_DIR}.`);
-  process.exit(1);
-}
-
-const gates = new Map();
-const exclusionEntries = [];
-const allFilters = new Map();
-const prTriggers = [];
-let jobCount = 0;
-
-const blockerPriority = (r) => (r.excluded?.length ? 3 : !r.names?.length || r.id !== r.site.split(':')[1] ? 2 : 1);
-
-function recordGate(gate, blocker, site, optional) {
-  const prev = gates.get(gate);
-  if (!prev || (prev.optional && !optional)) return gates.set(gate, { blocker, optional, sites: [site] });
-  if (optional && !prev.optional) return;
-  prev.sites.push(site);
-  const prior = prev.blocker;
-  prev.blocker = prior && blocker ? (path, extra, started) => {
-    const first = prior(path, extra, started);
-    if (!first) return null;
-    const next = blocker(path, extra, started);
-    if (!next) return null;
-    return blockerPriority(next) > blockerPriority(first) ? next : first;
-  } : null;
-}
-
-for (const file of workflowFiles) {
-  const rel = `${WORKFLOW_DIR}/${file}`;
-  let text;
-  try {
-    text = readFileSync(abs(rel), 'utf8');
-  } catch (err) {
-    console.error(`❌ check-ci-path-coverage: cannot read ${rel} -- ${err.message}`);
-    process.exit(1);
-  }
-
-  let triggersOnPr, pathsIgnore, prPaths, jobs, matches;
-  const invocations = [];
-  let localExclusions;
-  try {
-    ({ triggersOnPr, paths: prPaths, pathsIgnore } = parseWorkflowPrPaths(text));
-    if (!triggersOnPr) continue; // release/cron-only workflows gate nothing on a PR
-    if (pathsIgnore !== null) throw new Error('on.pull_request.paths-ignore is not supported by this audit (paths: null would credit the ignored paths)');
-    jobs = splitJobs(text).map(job => ({ ...job, optIn: optIn(`${file}:${job.id}`) }));
-    for (const job of jobs) {
-      // Only this literal printf/sort wrapper preserves its arguments as filenames (a shard runner picks a subset).
-      const commands = job.text.replace(/\\\r?\n/g, ' ').replace(
-        /\bnode[ \t]+(?:--test[ \t]+(?:--test-reporter[\w-]*=\S+[ \t]+)*|scripts\/ci-scripts-test-shards\.mjs[ \t]+(?:--(?:test-reporter(?:-destination)?|shard|of)=\S+[ \t]+)*)\$\([ \t]*printf[ \t]+'%s\\n'[ \t]+((?:scripts\/[\w./*-]+\.test\.mjs[ \t]+)+)\|[ \t]*(?:LC_ALL=C[ \t]+)?sort[ \t]+-u[ \t]*\)/g, (_, args) => `node --test ${args}`);
-      const scripts = [];
-      for (const m of commands.matchAll(/\bnode\s+(?:--test\s+(?:--test-reporter[\w-]*=\S+\s+)*)?((?:scripts\/[\w./-]+\.mjs\s*)+)/g)) {
-        for (const script of m[1].trim().split(/\s+/)) scripts.push(script);
-      }
-      if (scripts.length > 0) invocations.push({ job, scripts });
-    }
-    if (invocations.length > 0) {
-      const localFilters = rel === FILTER_WORKFLOW
-        ? filters
-        : jobs.some(j => j.id === 'changes' && /dorny\/paths-filter@/i.test(j.text))
-          ? unionFilters(text)
-          : new Map();
-      allFilters.set(rel, localFilters);
-      const hits = new Map();
-      matches = (path, name) => {
-        const key = name + '\0' + path;
-        if (!hits.has(key)) hits.set(key, matchesAny(path, localFilters.get(name)));
-        return hits.get(key);
-      };
-      localExclusions = new Set();
-      const blockers = jobBlockers(jobs, parse(text).jobs, localFilters, gatingFilters, localExclusions);
-      for (const { job } of invocations) {
-        const blocked = blockers(job.id);
-        if (blocked) job.blocked = blocked;
-      }
-      for (const name of localExclusions) exclusionEntries.push({ workflow: rel, name, globs: localFilters.get(name) });
-    }
-  } catch (err) {
-    console.error(`❌ check-ci-path-coverage: cannot read the triggers of ${rel} -- ${err.message}`);
-    process.exit(1);
-  }
-
-  if (jobs.length === 0) {
-    console.error(`❌ check-ci-path-coverage: ${rel} triggers on PRs but parsed to zero jobs.`);
-    process.exit(1);
-  }
-  jobCount += jobs.length;
-
-  const triggerId = prPaths === null ? null : prTriggers.push(prPaths) - 1;
-  for (const { job, scripts } of invocations) {
-    const site = `${rel}:${job.id}`;
-    const blocker = prPaths === null && !job.blocked ? null : (path, extra, started) => {
-      if (triggerId !== null && !matchesAny(path, prPaths, workflowPathRegExp) && !started.has(triggerId)) {
-        return { site, id: job.id, names: ['on.pull_request.paths'] };
-      }
-      const reason = job.blocked?.(name => extra.has(`${rel}\0${name}`) || matches(path, name));
-      if (!reason) return null;
-      if (!extra.size && reason.id === job.id && reason.names?.length && reason.names.some(n => matches(path, n))) {
-        const excluded = [...localExclusions].filter(n => matches(path, n));
-        return excluded.length ? { site, ...reason, excluded } : { site, id: reason.id, names: null };
-      }
-      return { site, ...reason };
-    };
-    for (const script of scripts) recordGate(script, blocker, site, Boolean(job.optIn));
-  }
-}
-
-if (jobCount === 0) {
-  console.error('❌ check-ci-path-coverage: no PR-triggered jobs found in any workflow.');
-  process.exit(1);
-}
-if (gates.size === 0) {
-  console.error(
-    '❌ check-ci-path-coverage: no `node scripts/*.mjs` gates found in any workflow. ' +
-      'Either the workflows stopped running gate scripts, or the step-parsing regex no longer matches them.',
-  );
-  process.exit(1);
-}
+const { gates, exclusionEntries, allFilters, prTriggers, jobCount } = discoverWorkflowGates({
+  root: ROOT,
+  workflowDir: WORKFLOW_DIR,
+  filterWorkflow: FILTER_WORKFLOW,
+  filters,
+});
 
 // Derive each gate's inputs from its own source.
 const gateInputs = new Map();
@@ -462,11 +340,11 @@ for (const [gate, file] of REQUIRED_COVERAGE) {
 function assertSelfCoverage() {
   const info = gateInputs.get(SELF);
   if (!info) {
-    fail(`${SELF} is not run by any workflow job -- this check cannot check itself.`);
+    fail(`${SELF} is not run by any workflow job. Add a reachable invocation of this check to a PR workflow.`);
     return;
   }
   if (!info.blocker) return;
-  for (const own of [SELF, ALLOWLIST, 'scripts/lib/changes-filters.mjs', 'scripts/lib/ci-path-coverage.mjs', 'scripts/lib/workflow-job-condition.mjs', 'scripts/lib/workflow-pr-paths.mjs']) {
+  for (const own of SELF_COVERAGE_PATHS) {
     const blocked = info.blocker(own);
     if (blocked) fail(`${own} is this check’s own config — ${blockedMessage(own, SELF, info.sites, blocked)}`);
   }
@@ -480,6 +358,8 @@ assertSelfCoverage();
 if (violations.length > 0) {
   const byGate = new Map();
   for (const v of violations) {
+    // The self-coverage diagnostic already gives the specific trigger remedy.
+    if (v.gate === SELF && SELF_COVERAGE_PATHS.includes(v.file)) continue;
     if (!byGate.has(v.gate)) byGate.set(v.gate, { sites: v.sites, files: [] });
     byGate.get(v.gate).files.push(v.file);
   }
@@ -488,7 +368,8 @@ if (violations.length > 0) {
     fail(
       `${gate} (runs in ${sites.join(', ')}) reads ${files.length} file(s) that cannot trigger it:\n` +
         shown.map((f) => `      - ${f}`).join('\n') +
-        (files.length > shown.length ? `\n      ... and ${files.length - shown.length} more` : ''),
+        (files.length > shown.length ? `\n      ... and ${files.length - shown.length} more` : '') +
+        `\n      Widen a filter that reaches the job or record a reasoned exemption in ${ALLOWLIST}.`,
     );
   }
 }
@@ -498,13 +379,6 @@ if (failures.length > 0) {
     `\n❌ check-ci-path-coverage: ${failures.length} gate input(s) outside their own trigger.\n`,
   );
   for (const f of failures) console.error(`  • ${f}`);
-  console.error(
-    '\nA gate that cannot run on the files it guards is not a weak gate, it is an absent one:\n' +
-      'the PR introducing the mistake is exactly the PR the job skips, and a skipped job\n' +
-      "counts as success in the aggregate `test` gate. Fix by adding the path to the CHEAPEST\n" +
-      `filter in ${FILTER_WORKFLOW} that reaches the job, or record a reasoned exemption in\n` +
-      `${ALLOWLIST}.\n`,
-  );
   process.exit(1);
 }
 

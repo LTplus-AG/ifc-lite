@@ -72,8 +72,16 @@ export class RegistryError extends Error {
 }
 
 export class LayerRegistryClient {
+  private static configured?: LayerRegistryClient;
   private readonly base: string;
   private readonly token?: string;
+  private denied = false;
+  private readonly denialListeners = new Set<() => void>();
+
+  readonly subscribeDenial = (listener: () => void) => {
+    this.denialListeners.add(listener);
+    return () => { this.denialListeners.delete(listener); };
+  };
 
   constructor(baseUrl: string, token?: string) {
     this.base = `${baseUrl.replace(/\/$/, '')}/api/v1`;
@@ -83,12 +91,24 @@ export class LayerRegistryClient {
   /** Client bound to the configured collab server, or null when off. */
   static fromCollabConfig(token?: string): LayerRegistryClient | null {
     const ws = collabServerUrl();
-    if (!ws) return null;
-    return new LayerRegistryClient(ws.replace(/^ws/, 'http'), token);
+    if (!ws) {
+      this.configured = undefined;
+      return null;
+    }
+    const url = ws.replace(/^ws/, 'http').replace(/\/$/, '');
+    if (this.configured?.base !== `${url}/api/v1` || this.configured.token !== token) {
+      this.configured = new LayerRegistryClient(url, token);
+    }
+    return this.configured;
   }
 
-  private async request<T>(method: string, path: string, body?: unknown): Promise<T> {
-    const res = await fetch(`${this.base}${path}`, {
+  get authorizationDenied(): boolean {
+    return this.denied;
+  }
+
+  private async fetchRegistry(method: string, path: string, body?: unknown): Promise<Response> {
+    if (this.denied) throw new RegistryError(401, 'Layer registry is unavailable.');
+    const response = await fetch(`${this.base}${path}`, {
       method,
       headers: {
         ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
@@ -96,6 +116,21 @@ export class LayerRegistryClient {
       },
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
     });
+    if (response.status === 401) {
+      // A read-only principal can receive 401 for a write and still read.
+      if (method === 'GET' && !this.denied) {
+        this.denied = true;
+        for (const listener of this.denialListeners) listener();
+      }
+      // Release the response without parsing or displaying an authentication error body.
+      await response.body?.cancel().catch((err) => console.warn('[layer registry] Could not discard refused response', err));
+      throw new RegistryError(401, 'Layer registry is unavailable.');
+    }
+    return response;
+  }
+
+  private async request<T>(method: string, path: string, body?: unknown): Promise<T> {
+    const res = await this.fetchRegistry(method, path, body);
     const text = await res.text();
     let parsed: unknown;
     try {
@@ -186,9 +221,7 @@ export class LayerRegistryClient {
    * Null when the registry has no such report.
    */
   async getReport(digest: string): Promise<string | null> {
-    const res = await fetch(`${this.base}/reports/${encodeURIComponent(digest)}`, {
-      headers: this.token ? { authorization: `Bearer ${this.token}` } : {},
-    });
+    const res = await this.fetchRegistry('GET', `/reports/${encodeURIComponent(digest)}`);
     if (res.status === 404) return null;
     if (!res.ok) throw new RegistryError(res.status, `evidence fetch failed (${res.status})`);
     return res.text();

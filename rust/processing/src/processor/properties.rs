@@ -8,13 +8,13 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::BTreeMap;
 
 #[derive(Debug, Clone)]
-pub(super) struct PropertySetDefinition {
+struct PropertySetDefinition {
     name: Option<String>,
     property_ids: Vec<u32>,
 }
 
 #[derive(Debug, Clone)]
-pub(super) struct RelDefinesByPropertiesLink {
+struct RelDefinesByPropertiesLink {
     property_set_ids: Vec<u32>,
     related_object_ids: Vec<u32>,
 }
@@ -34,12 +34,9 @@ fn is_space_or_zone_type(ifc_type: &IfcType) -> bool {
     )
 }
 
-pub(super) fn collect_property_set_definition(property_set: &DecodedEntity) -> Option<PropertySetDefinition> {
+fn collect_property_set_definition(property_set: &DecodedEntity) -> Option<PropertySetDefinition> {
     let property_ids = property_set
         .get_list(slot::IfcPropertySet::HAS_PROPERTIES.index())
-        // Positional fallback of undetermined origin (no bundled schema puts a
-        // list at IfcPropertySet attr 2); kept as-is, like the rel fallbacks below.
-        .or_else(|| property_set.get_list(2))
         .map(|items| {
             items
                 .iter()
@@ -58,23 +55,18 @@ pub(super) fn collect_property_set_definition(property_set: &DecodedEntity) -> O
     Some(PropertySetDefinition { name, property_ids })
 }
 
-pub(super) fn collect_rel_defines_by_properties_link(
+fn collect_rel_defines_by_properties_link(
     rel_defines: &DecodedEntity,
 ) -> Option<RelDefinesByPropertiesLink> {
     // RelatingPropertyDefinition's IfcPropertySetDefinitionSet alternative is
     // a grouped SET, written inline as `(#20,#22)`; get_ref only recognises a
     // bare ref and silently dropped the whole relationship for that shape.
     // get_refs accepts both, like TS/WASM and #4773's server fix, plus the
-    // typed `IFCPROPERTYSETDEFINITIONSET((…))` (#7681). The `get_refs(3)` /
-    // `get_list(2)` fallbacks predate this fix; their origin is undetermined
-    // (index 3 isn't RelatingPropertyDefinition in any bundled schema, no
-    // fixture exercises them) — preserved conservatively on both branches.
+    // typed `IFCPROPERTYSETDEFINITIONSET((…))` (#7681).
     let property_set_ids = rel_defines
-        .get_refs(slot::IfcRelDefinesByProperties::RELATING_PROPERTY_DEFINITION.index())
-        .or_else(|| rel_defines.get_refs(3))?;
+        .get_refs(slot::IfcRelDefinesByProperties::RELATING_PROPERTY_DEFINITION.index())?;
     let related_object_ids = rel_defines
         .get_list(slot::IfcRelDefinesByProperties::RELATED_OBJECTS.index())
-        .or_else(|| rel_defines.get_list(2))
         .map(|items| {
             items
                 .iter()
@@ -119,14 +111,11 @@ fn attribute_value_to_string(value: &AttributeValue) -> Option<String> {
     }
 }
 
-pub(super) fn extract_property_name_and_value(
+fn extract_property_name_and_value(
     property_entity: &DecodedEntity,
     decoder: &mut EntityDecoder,
 ) -> Option<(String, String)> {
-    let property_name = normalize_ifc_property_name(property_entity.get_string(slot::IfcProperty::NAME.index()))
-        // Positional fallback of undetermined origin: attr 2 is NominalValue,
-        // EnumerationValues, UsageName, ... depending on the subtype. Kept as-is.
-        .or_else(|| normalize_ifc_property_name(property_entity.get_string(2)))?;
+    let property_name = normalize_ifc_property_name(property_entity.get_string(slot::IfcProperty::NAME.index()))?;
     let property_type = property_entity.ifc_type.name();
     let value = match property_type {
         "IfcPropertySingleValue" => property_entity.get(slot::IfcPropertySingleValue::NOMINAL_VALUE.index()).and_then(attribute_value_to_string),
@@ -180,23 +169,11 @@ fn add_space_zone_property(
 }
 
 fn build_space_zone_properties_by_entity(
-    entity_jobs: &[EntityJob],
+    target_space_zone_ids: &FxHashSet<u32>,
     property_values_by_id: &FxHashMap<u32, (String, String)>,
     property_sets_by_id: &FxHashMap<u32, PropertySetDefinition>,
     rel_defines_by_properties: &[RelDefinesByPropertiesLink],
 ) -> FxHashMap<u32, BTreeMap<String, String>> {
-    let mut target_space_zone_ids = FxHashMap::default();
-    for job in entity_jobs
-        .iter()
-        .filter(|job| is_space_or_zone_type(&job.ifc_type))
-    {
-        target_space_zone_ids.insert(job.id, ());
-    }
-
-    if target_space_zone_ids.is_empty() {
-        return FxHashMap::default();
-    }
-
     let mut properties_by_entity: FxHashMap<u32, BTreeMap<String, String>> = FxHashMap::default();
 
     for link in rel_defines_by_properties {
@@ -206,7 +183,7 @@ fn build_space_zone_properties_by_entity(
             };
 
             for related_id in &link.related_object_ids {
-                if !target_space_zone_ids.contains_key(related_id) {
+                if !target_space_zone_ids.contains(related_id) {
                     continue;
                 }
 
@@ -232,14 +209,16 @@ fn build_space_zone_properties_by_entity(
     properties_by_entity
 }
 
-pub(super) fn assign_space_zone_properties(
+/// `space_zone_ids` holds the ids of the space/zone jobs in `entity_jobs`.
+fn assign_space_zone_properties(
     entity_jobs: &mut [EntityJob],
+    space_zone_ids: &FxHashSet<u32>,
     property_values_by_id: &FxHashMap<u32, (String, String)>,
     property_sets_by_id: &FxHashMap<u32, PropertySetDefinition>,
     rel_defines_by_properties: &[RelDefinesByPropertiesLink],
 ) {
     let properties_by_entity = build_space_zone_properties_by_entity(
-        entity_jobs,
+        space_zone_ids,
         property_values_by_id,
         property_sets_by_id,
         rel_defines_by_properties,
@@ -249,7 +228,13 @@ pub(super) fn assign_space_zone_properties(
         return;
     }
 
-    for job in entity_jobs.iter_mut() {
+    // The type check matters on a malformed file that reuses a space's
+    // express id for another product: the scan schedules a job per
+    // occurrence, and only the space/zone one may carry the map (#14048).
+    for job in entity_jobs
+        .iter_mut()
+        .filter(|job| is_space_or_zone_type(&job.ifc_type))
+    {
         if let Some(properties) = properties_by_entity.get(&job.id) {
             job.space_zone_properties = Some(properties.clone());
         }
@@ -266,8 +251,8 @@ pub(super) fn assign_space_zone_properties(
 /// the scan only stashes the `IfcRelDefinesByProperties` spans and defers the
 /// rest to here. We then:
 ///   1. bail entirely when the model has no space/zone job (steel/MEP pays zero);
-///   2. decode the rel-defines in scan order, producing the identical link vector
-///      the eager path built (target filtering stays inside `assign`);
+///   2. decode the rel-defines in scan order, keeping only the links that
+///      relate at least one space/zone (dropping the rest changes no output);
 ///   3. decode ONLY the property sets a space/zone actually references — gated to
 ///      genuine `IfcPropertySet` entities, mirroring the eager scan's exact
 ///      `keyword_eq(type_name, "IFCPROPERTYSET")` branch so a stray ref to a non-pset entity
@@ -328,13 +313,15 @@ pub(super) fn resolve_space_zone_properties_lazy(
         return;
     }
 
-    // Decode every IfcRelDefinesByProperties in scan order → identical link
-    // vector to the former eager scan (filtering to space/zone targets happens
-    // inside `assign_space_zone_properties`).
-    let mut rel_defines_by_properties = Vec::with_capacity(rel_defines_spans.len());
+    // Decode every IfcRelDefinesByProperties in scan order, keeping only the
+    // links that relate a space/zone. Order is preserved, so first-wins keys
+    // resolve exactly as they did over the full link vector.
+    let mut rel_defines_by_properties = Vec::new();
     for &(start, end) in rel_defines_spans {
-        if let Ok(rel_defines) = decoder.decode_at(start, end) {
-            if let Some(link) = collect_rel_defines_by_properties_link(&rel_defines) {
+        if let Ok(rel_defines) = decoder.decode_at_uncached(start, end) { // single-pass scan; never looked up by id later
+            if let Some(link) = collect_rel_defines_by_properties_link(&rel_defines)
+                .filter(|link| link.related_object_ids.iter().any(|id| space_zone_ids.contains(id)))
+            {
                 rel_defines_by_properties.push(link);
             }
         }
@@ -345,13 +332,6 @@ pub(super) fn resolve_space_zone_properties_lazy(
     let mut property_sets_by_id: FxHashMap<u32, PropertySetDefinition> = FxHashMap::default();
     let mut property_values_by_id: FxHashMap<u32, (String, String)> = FxHashMap::default();
     for link in &rel_defines_by_properties {
-        if !link
-            .related_object_ids
-            .iter()
-            .any(|id| space_zone_ids.contains(id))
-        {
-            continue;
-        }
         for &property_set_id in &link.property_set_ids {
             if property_sets_by_id.contains_key(&property_set_id) {
                 continue;
@@ -363,7 +343,7 @@ pub(super) fn resolve_space_zone_properties_lazy(
             // so a link whose RelatingPropertyDefinition resolves to some other
             // entity (a malformed ref, or an `IfcElementQuantity`) must contribute
             // nothing rather than have `collect_property_set_definition` mine a stray
-            // ref-list at attr 4/2 into invented properties.
+            // list in the HasProperties slot into invented properties.
             if property_set.ifc_type != IfcType::IfcPropertySet {
                 continue;
             }
@@ -388,6 +368,7 @@ pub(super) fn resolve_space_zone_properties_lazy(
 
     assign_space_zone_properties(
         entity_jobs,
+        &space_zone_ids,
         &property_values_by_id,
         &property_sets_by_id,
         &rel_defines_by_properties,

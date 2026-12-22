@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "mesh_census treated a misspelt flag as a model path. (#14048)",
+  "key": "rust/processing/examples/mesh_census/cli.rs",
+  "mutation": "tests/evidence/b229-mesh-census-unknown-flag/behaviour.oracle.patch",
+  "test": "rust/processing/tests/mesh_census_cli.rs"
+}

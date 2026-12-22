@@ -9,33 +9,21 @@
  */
 
 import type { LcaMaterial } from './dataset.js';
-import { cleaning, folded, normalized, outsideCharset, qualifiedAlike, withoutImitatedStone } from './clean.js';
+import { TYPE_MARK, carriedParts, cleaning, folded, normalized, outsideCharset, qualifiedAlike, withoutImitatedStone } from './clean.js';
 import { expandSynonyms, headedBy, UNITS, within } from './normalize.js';
+import { CONDUCTIVITY, PASCAL_UNIT, STUECK_SUFFIX, matchesSlabThickness } from './numbers.js';
 import { keysNamed } from './score.js';
-import { BINDER_HEADS, BINDER_STEMS, BINDER_WORDS, BINDERS, DECISIVE_KEYS, FAMILY, MASONRY_CODES, MASONRY_GROUP, NO_ENTRY_FAMILY, PHRASE_FAMILY, QUALIFIERS, SHORT_QUALIFIERS, WORKTOP_PHRASE, WORKTOP_WORD, ID_OR_LEVEL, WRAPPER_WORDS, contradicts, entryForms, formsOf } from './synonyms.js';
-import { tokens } from './words.js';
+import { BINDER_HEADS, BINDER_STEMS, BINDER_WORDS, BINDERS, DECISIVE_KEYS, FAMILY, MASONRY_CODES, MASONRY_GROUP, NO_ENTRY_FAMILY, PHRASE_FAMILY, QUALIFIERS, SHORT_QUALIFIERS, STONE_WORDS, SYNONYMS, WORKTOP_PHRASE, WORKTOP_WORD, ID_OR_LEVEL, WRAPPER_WORDS, conflictingWorktop, contradicts, entryForms, formsOf, isStoneSlabKey, isStoneWorktopCompound } from './synonyms.js';
+import { NEGATION, tokens } from './words.js';
 
 /** Abbreviations that name no material, dotted (`z.B.`, `o.ä.`, `o.ä` at the end): not `P.U. à`, whose `u. a` is a code and a word, nor after a
  * lone letter (`Typ P.U.A.`) (Astra on a28d8566f1, 5442a61500). */
 const ABBREVIATED = /(?<![a-z])(?<!(?<![a-z])[a-z]\W*)(?:(?:z\.\s*b|u\.\s*a|d\.\s*h|i\.\s*a)\.|o\.\s*ae(?:\.|$))/g;
-/** A thermal conductivity unit, letters that spell nothing (`W/mK`, `W/(m·K)`). */
-const CONDUCTIVITY = /(?<!\p{L})w\s*\/\s*\(?\s*m\s*[·.*]?\s*k(?!\p{L})\s*\)?/giu;
 /** French `ép.` (épaisseur), also as `ep` before a length (`ep 3 cm`); a bare `EP`, `EP.` or `EP 25 kg` is a code (Opus on a28d8566f1). */
 const THICKNESS = new RegExp(String.raw`(?<!\p{L})(?:ép\.?|ep\.?(?=\s*\d+(?:[.,]\d+)?\s*(?:${UNITS})(?![\p{L}\d])))`, 'giu');
-/**
- * A type mark as authored: one letter, a dash and a number (`T-01`, `F-02`), or a wall type (`IW 175`, `AW 01`, `TW-3`) (Opus on
- * 715ad158c7). Two other letters before a number may be a material (`PU 20`, `GK 12.5`, `CW 50`); glued ones (`K01`) are no lone letters.
- */
-const TYPE_MARK = /(?<![\p{L}\d.])(?:[A-Z]-\d{1,4}|(?:IW|AW|TW)[- ]?\d{1,4})(?![\p{L}\d])/gu;
 /** An EGGER texture after its décor (`W1000 ST9`): part of the décor (Astra on bf6aa23f95); not a steel grade (`U100 ST37`). */
 const DECOR_TEXTURE = /(\b[WHUF]\d{3,4}\s*)ST(?!(?:33|37|44|52)(?!\d))\d{1,2}(?!\d)/gu;
-/**
- * `St` after a number is Stück where it ends a clause, a word (not a letter: `19 St S 235`) or a dimension with a unit follows (`10 St`, `10 St lackiert`, `10 St 12 mm`,
- * `10 St. 2800 × 2070 mm`); anything else may be a steel grade (`St 37`, `19 St 37-2`, `2 St 37.4`, `2 St 37 x 50`) (Astra on 03964789a0,
- * bf6aa23f95).
- */
-const LENGTH = String.raw`\d+(?:[.,]\d+)?\s*(?:${UNITS})(?![\p{L}\d])`;
-const STUECK = new RegExp(String.raw`(\d\s*)st\.?(?![\p{L}\d])(?=\s*(?:$|[;:,)]|\p{L}{2}|${LENGTH}|\d+(?:[.,]\d+)?\s*[x×]\s*${LENGTH}))`, 'giu');
+const STUECK = new RegExp(String.raw`(\d\s*)${STUECK_SUFFIX}`, 'giu');
 /** Dimensions glued together (`18mmx1220mmx2440mm`): each `x` its own word, as in `18 mm x 1220 mm`. */
 const GLUED_DIMENSION = new RegExp(String.raw`(\d)\s*(${UNITS})?\s*[x×]\s*(?=\d)`, 'giu');
 /**
@@ -100,6 +88,18 @@ const PRIVATIVE = new Set(['free', 'frei', 'less', 'los']);
 /** Whether a key is a family's generic word (`wood`, `holz`), not a product that shares it (`plywood`). */
 export const isFamilyKey = (key: string, families: readonly string[]) => families.some((f) => key === f || FAMILY[key] === f);
 
+const STONE_SLAB_NAMES = new Set(SYNONYMS.naturstein.flatMap(tokens));
+const WORKTOP_STONE_WORDS = new Set([
+  'kalkstein', 'limestone', 'calcaire',
+  'marmor', 'marble', 'marbre', 'marmorplatte', 'marmorplatten',
+  'sandstein', 'hartsandstein', 'sandstone',
+  'schiefer', 'slate', 'ardoise',
+  'basalt', 'basalte',
+  'gneis', 'gneiss',
+  'quarzit', 'quartzite',
+  'travertin', 'travertine',
+]);
+
 /**
  * Whether the authored name leaves its best lexical entry `e` undecided. A unit entry
  * (KBOB's masonry, or what a unit, stone or MDF key names) beside a binder may
@@ -123,6 +123,16 @@ export function undecided(
   if (withoutImitatedStone(name) !== name) return true;
   // `plan de travail` is a worktop only whole: not `Plan de façade`, `Travail du granit`.
   const byPart = parts.map((p) => tokens(p.replace(WORKTOP_PHRASE, WORKTOP_WORD)));
+  const metadata = parts.map((part) => ID_OR_LEVEL.test(folded(part)));
+  const authoredWords = byPart.flatMap((ws, k) => metadata[k] ? [] : ws);
+  const authored = authoredWords.join(' ');
+  if (conflictingWorktop(authoredWords) &&
+    (authoredWords.some((word) => STONE_SLAB_NAMES.has(word) || WORKTOP_STONE_WORDS.has(word) || isStoneWorktopCompound(word)) || authored.replace(STONE_WORDS, '') !== authored)) return true;
+  // A requested slab thickness needs a comparable reference, including when its name supplies no units.
+  const names = [e.material.name.de, e.material.name.fr];
+  const stoneSlab = e.material.unit === 'm2' && (e.nameTokens.some((word) => STONE_SLAB_NAMES.has(word)) ||
+    names.some((name) => expandSynonyms(name).concepts.some(({ key }) => isStoneSlabKey(key))));
+  if (stoneSlab && !matchesSlabThickness(parts, metadata, names)) return true;
   const words = byPart.flat(), partOf = byPart.flatMap((ws, k) => ws.map(() => k));
   const concepts = expandSynonyms(name).concepts;
   const units = concepts.filter((c) => DECISIVE_KEYS.has(c.key));
@@ -135,6 +145,21 @@ export function undecided(
   // Binders matter here for KBOB masonry reached without a decisive key (`Backstein Klebemörtel`); beside a key, QUALIFIERS rejects them anyway.
   // A binder the entry's own name does not qualify alike (`Panneau de fibres … colle UF`) beside a unit the keys or KBOB's masonry name.
   const masonry = e.material.code.startsWith(MASONRY_GROUP);
+  // A completed negation excludes its binder. Later clauses can still name another material.
+  if (masonry) {
+    const [masonryForms] = entryForms(e.material.code, e.nameTokens);
+    const unknown = (w: string) => !QUALIFIERS.has(w) && !e.nameTokens.includes(w) && !masonryForms.has(w);
+    const flatParts = parts.map(folded);
+    const carried = carriedParts(flatParts);
+    let afterNegation = false;
+    if (flatParts.some((flat, k) => {
+      if (afterNegation && !carried[k] && !metadata[k] && byPart[k].some((w) => !WRAPPER_WORDS.has(w) && unknown(w))) return true;
+      const [first] = flat.matchAll(NEGATION);
+      if (!first) return false;
+      afterNegation = true;
+      return tokens(flat.slice(first.index + first[0].length)).some(unknown);
+    })) return true;
+  }
   const unit = masonry || units.some((c) => keysNamed([c], e.nameTokens) > 0);
   // A binder and the `free` after it, in one `:` part, say the units come without it (`mortar-free`, not `Mörtel: frei`).
   const without = new Set(words.flatMap((w, i) => (binder[i] && PRIVATIVE.has(words[i + 1]) && partOf[i] === partOf[i + 1] ? [i, i + 1] : [])));
@@ -159,13 +184,15 @@ export function undecided(
   // `EG:MDF Platte`); anything else may be another material (`Granite slab:Marble`) (Opus on 5442a61500).
   const decidingWords = deciding.flatMap((c) => c.words);
   const keyed = byPart.map((ws) => ws.some((w) => decidingWords.includes(w)));
-  const level = parts.map((p, k) => !keyed[k] && ID_OR_LEVEL.test(folded(p)));
+  const level = metadata.map((isMetadata, k) => isMetadata && !keyed[k]);
   // A part of the pick's own forms is no other material either (`MDF 40 mm:lackiert`).
   const forms = byStem ? entryForms(e.material.code, e.nameTokens) : deciding.map((c) => formsOf(c.key));
   const isForm = (w: string) => forms.some((f) => f.has(w));
   if (byPart.some((ws, k) => !keyed[k] && !level[k] && !ws.every((w) => QUALIFIERS.has(w) || WRAPPER_WORDS.has(w) || isForm(w)))) return true;
   // The micro sign is a unit (`80 µm`); an id or level is no code (`Étage B`).
-  const flat = folded(parts.filter((_, k) => !level[k]).join(' ; ').replace(DECOR_TEXTURE, '$1').replace(STUECK, '$1').replace(TYPE_MARK, ' ').replace(THICKNESS, ' ').replace(CONDUCTIVITY, ' ').replace(/μ/gu, 'u'));
+  const withoutWrappers = parts.filter((_, k) => !level[k]).join(' ; ');
+  const qualifiers = stoneSlab ? withoutWrappers.replace(PASCAL_UNIT, '$1') : withoutWrappers;
+  const flat = folded(qualifiers.replace(DECOR_TEXTURE, '$1').replace(STUECK, '$1').replace(TYPE_MARK, ' ').replace(THICKNESS, ' ').replace(CONDUCTIVITY, ' ').replace(/μ/gu, 'u'));
   if (lonelyLetter(flat)) return true;
   // A two-letter word may be a material code (`PU`, `PE`), not only `mm` or `de`; a negation does not hide it (`ohne Mörtel PU`).
   const ownShort = (t: string) => entryNames.some((n) => new RegExp(`(?<![a-z])${t}(?![a-z])`).test(folded(n)));

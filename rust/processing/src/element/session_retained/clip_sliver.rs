@@ -8,9 +8,6 @@ use super::runtime::ReceiptEvidence;
 use super::*;
 use ifc_lite_geometry::{document::{retained_wire, PrismRole}, program::transactions::relative_frame, BoolOp};
 
-/// The worker realizes at most 128 Booleans per product (geometry-runtime `MAX_OPERATIONS`), so
-/// a published spine is never deeper: this bound scans it whole.
-const MAX_SPINE: usize = 128;
 const IDENTITY: [f64; 16] = [1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1.];
 
 /// Volume of a closed mesh beyond z = 0 in `plane_from_part` coordinates, whose +Z is the
@@ -58,26 +55,24 @@ pub fn within_clip_limit(beyond: f64, part_volume: f64, curved: bool) -> bool {
 /// operator can add material back beyond it, and ends the walk.
 fn spine_planes<R: NumericalReceipt>(root: &RuntimeRealization<R>) -> Vec<(u32, [f64; 16])> {
     let mut planes = Vec::new();
-    let (mut node, mut from_part) = (root, IDENTITY);
-    for _ in 0..MAX_SPINE {
+    let mut from_part = IDENTITY;
+    for node in root.host_spine() {
         let ReceiptEvidence::Boolean { operation, world_from_left, world_from_right, world_from_evaluation, .. } = node.kind.evidence() else { break };
-        let [Some(left), Some(right)] = &node._inputs else { break };
-        let right_is = |role| matches!(right.kind.evidence(), ReceiptEvidence::Construction(c)
-            if matches!(c.request().recipe(), RetainedRecipe::Prism(p) if p.role == role));
+        let [Some(_), Some(right)] = &node._inputs else { break };
         match operation {
             BoolOp::Difference => {
-                if right_is(PrismRole::HalfSpace) {
+                if right.is_prism(PrismRole::HalfSpace) {
                     if let (Ok(frame), ReceiptEvidence::Construction(c)) = (relative_frame(*world_from_right, *world_from_evaluation), right.kind.evidence()) {
                         planes.push((c.request().recipe().solid_id(), retained_wire::multiply(frame, from_part)));
                     }
                 }
             }
-            BoolOp::Intersection if right_is(PrismRole::LayerRegion) => {}
+            BoolOp::Intersection if right.is_prism(PrismRole::LayerRegion) => {}
             _ => break,
         }
+        // The walk continues into the left input, which `host_spine` yields next.
         let Ok(frame) = relative_frame(*world_from_left, *world_from_evaluation) else { break };
         from_part = retained_wire::multiply(frame, from_part);
-        node = &**left;
     }
     planes
 }
@@ -92,17 +87,58 @@ pub(super) fn admit<R: NumericalReceipt>(witness: &witness::RuntimeProductWitnes
             let Some(mesh) = base.kind.mesh() else { continue };
             let planes = spine_planes(base);
             if planes.is_empty() { continue; }
-            let Some(part_volume) = super::chordal::mesh_volume(mesh.positions, mesh.indices) else { continue };
-            let curved = super::publication::host_curved(base);
-            for (entity, plane) in planes {
-                resource::charge(resource::Cost { work: (mesh.indices.len() as u64) / 3, ..Default::default() })
-                    .map_err(RetainedExecutionError::Stopped)?.retain();
-                let Some(beyond) = volume_beyond(mesh.positions, mesh.indices, &plane) else { continue };
-                if !within_clip_limit(beyond, part_volume, curved) {
-                    return Err(RetainedExecutionError::ClipSliver { entity: Some(entity) });
-                }
-            }
+            admit_part(mesh.positions, mesh.indices, &planes, super::publication::host_curved(base))?;
         }
         Ok(())
     })
+}
+
+/// Measure one published part against every clip plane on its host spine. A mesh
+/// the measurement cannot evaluate (non-finite or out-of-bounds corners) is
+/// refused at the plane it was measured for, never admitted as a clean cut.
+fn admit_part(positions: &[f64], indices: &[u32], planes: &[(u32, [f64; 16])], curved: bool)
+    -> Result<(), RetainedExecutionError> {
+    let Some(&(first, _)) = planes.first() else { return Ok(()) };
+    let part_volume = super::chordal::mesh_volume(positions, indices)
+        .ok_or(RetainedExecutionError::ClipSliver { entity: Some(first) })?;
+    for &(entity, plane) in planes {
+        resource::charge(resource::Cost { work: (indices.len() as u64) / 3, ..Default::default() })
+            .map_err(RetainedExecutionError::Stopped)?.retain();
+        let measured = volume_beyond(positions, indices, &plane);
+        if !measured.is_some_and(|beyond| within_clip_limit(beyond, part_volume, curved)) {
+            return Err(RetainedExecutionError::ClipSliver { entity: Some(entity) });
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{admit_part, RetainedExecutionError, IDENTITY};
+
+    /// A unit cube; the plane z' = z - 1 is its top face, so a clean cut leaves nothing beyond.
+    fn cube() -> (Vec<f64>, Vec<u32>, [f64; 16]) {
+        let positions = (0..8).flat_map(|i| [(i & 4) as f64 / 4., (i & 2) as f64 / 2., (i & 1) as f64]).collect();
+        let indices = vec![0, 1, 3, 0, 3, 2, 4, 6, 7, 4, 7, 5, 0, 4, 5, 0, 5, 1, 2, 3, 7, 2, 7, 6, 0, 2, 6, 0, 6, 4, 1, 5, 7, 1, 7, 3];
+        let mut top = IDENTITY;
+        top[14] = -1.;
+        (positions, indices, top)
+    }
+
+    // #14048: an unmeasurable part or plane was skipped, admitting geometry that was never measured.
+    #[test]
+    fn unmeasurable_clip_geometry_refuses_at_its_plane() {
+        let (positions, indices, top) = cube();
+        assert!(admit_part(&positions, &indices, &[(9, top)], false).is_ok());
+        let mut poisoned = positions.clone();
+        poisoned[0] = f64::NAN;
+        assert!(matches!(admit_part(&poisoned, &indices, &[(9, top)], false),
+            Err(RetainedExecutionError::ClipSliver { entity: Some(9) })));
+        let mut unmeasured = top;
+        unmeasured[14] = f64::NAN;
+        assert!(matches!(admit_part(&positions, &indices, &[(9, top), (11, unmeasured)], false),
+            Err(RetainedExecutionError::ClipSliver { entity: Some(11) })));
+        // No plane on the spine: nothing to measure, so nothing refuses.
+        assert!(admit_part(&poisoned, &indices, &[], false).is_ok());
+    }
 }

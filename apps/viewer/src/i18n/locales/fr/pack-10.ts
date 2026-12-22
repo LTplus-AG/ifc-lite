@@ -163,6 +163,7 @@ export const pack10Fr = {
   "commandPalette.paths.retainedReport": "Pastille de géométrie conservée → rapport → produits refusés détails du moteur recharger avec le noyau exact",
   "commandPalette.availability.retainedReport": "Chargez un modèle avec un rapport de géométrie conservée dans une version compatible.",
   "commandPalette.paths.settings.general": "Paramètres Général → thème, aides au survol, fédération IFC, géoréférencement LandXML",
+  "commandPalette.paths.settings.api-keys": "Paramètres → Clés API · Gemini · Anthropic · OpenAI",
   "commandPalette.paths.settings.display": "Paramètres Affichage → préréglage de navigation Par défaut Navisworks Pavé tactile, SpaceMouse, statistiques de performance",
   "commandPalette.paths.settings.performance": "Paramètres Performance → réglages personnalisés des workers, niveau des workers, réinitialiser les réglages ; noyau uniquement dans les versions compatibles",
   "commandPalette.paths.settings.collaboration": "Paramètres Collaboration → nom affiché, enregistrer le nom",

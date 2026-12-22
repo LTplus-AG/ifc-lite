@@ -33,7 +33,7 @@
  *                         This helper only NAMES the ref; whether it resolves
  *                         is each caller's existing business (fall back and
  *                         warn, or fail), and the caller names the ref that
- *                         was wanted so the remedy is `git fetch <remote> main`.
+ *                         was wanted so the remedy is `git fetch <remote> +refs/heads/main:refs/remotes/<remote>/main`.
  *
  * When two remotes point at the canonical repository, `origin` wins if it is
  * one of them (the answer CI gets); otherwise the first listed.

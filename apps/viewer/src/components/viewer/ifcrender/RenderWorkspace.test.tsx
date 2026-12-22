@@ -13,9 +13,11 @@ import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { resetFeaturesForTest } from '@/lib/features';
 import { publishLiveStatus, readLiveStatus } from '@/lib/photoreal/photoreal-state';
 import { useViewerStore } from '@/store';
+import { SettingsDialogHost } from '../settings/SettingsDialog';
+import { openSettings } from '@/lib/settings/open-settings';
 import { RenderPanel } from '../RenderPanel';
 
-afterEach(() => { cleanup(); resetFeaturesForTest(); });
+afterEach(() => { cleanup(); window.dispatchEvent(new window.Event('pagehide')); resetFeaturesForTest(); });
 
 function button(ui: HTMLElement, name: string) {
   const match = [...ui.querySelectorAll('button')].find(node => node.textContent === name);
@@ -99,15 +101,52 @@ function simulateCodec() {
 it('reviews a real viewport capture locally and sends once only after explicit paid consent (#13352)', async t => {
   const h = await captureLifecycle(1);
   const restore = simulateCodec();
+  const shared: ShareData[] = [];
+  const copied: string[] = [];
+  const images: Blob[] = [];
+  let shareAvailable = true;
+  const item = Object.getOwnPropertyDescriptor(globalThis, 'ClipboardItem');
+  class ClipboardImage {
+    constructor(readonly data: Record<string, Promise<Blob>>) {}
+  }
+  Object.defineProperty(globalThis, 'ClipboardItem', { configurable: true, value: ClipboardImage });
+  const original = ['canShare', 'share', 'clipboard'].map(name =>
+    [name, Object.getOwnPropertyDescriptor(navigator, name)] as const);
+  t.after(() => {
+    if (item) Object.defineProperty(globalThis, 'ClipboardItem', item);
+    else Reflect.deleteProperty(globalThis, 'ClipboardItem');
+    for (const [name, descriptor] of original) {
+      if (descriptor) Object.defineProperty(navigator, name, descriptor);
+      else Reflect.deleteProperty(navigator, name);
+    }
+  });
+  Object.defineProperties(navigator, {
+    canShare: { configurable: true, value: (data: ShareData) => shareAvailable && !!data.files?.length },
+    share: { configurable: true, value: async (data: ShareData) => { shared.push(data); } },
+    clipboard: { configurable: true, value: {
+      writeText: async (text: string) => { copied.push(text); },
+      write: async ([image]: ClipboardImage[]) => { images.push(await image.data['image/png']); },
+    } },
+  });
   const sent: Request[] = [];
   t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
     sent.push(new Request(url, init));
+    if (sent.length === 1) return Response.json({ error: {
+      message: 'fake-test-key', details: [
+        { '@type': 'type.googleapis.com/google.rpc.RetryInfo', retryDelay: '79621s' },
+        { '@type': 'type.googleapis.com/google.rpc.QuotaFailure', violations: [
+          { quotaMetric: 'generativelanguage.googleapis.com/generate_content_paid_tier_requests',
+            quotaDimensions: { model: 'fake-test-key' } },
+          { quotaMetric: 'generativelanguage.googleapis.com/generate_content_fake-test-key' },
+        ] },
+      ],
+    } }, { status: 429 });
     const parts = [{ inlineData: { mimeType: 'image/png', data: png } }];
     return Response.json({ candidates: [{ content: { parts } }] });
   });
   try {
     act(() => useViewerStore.setState(fixtureModels(fixtureModel('private-model'))));
-    const ui = render(<RenderPanel />);
+    const ui = render(<><RenderPanel /><SettingsDialogHost /></>);
     h.step();
     mouseDown(button(ui, 'AI Generate'));
     click(button(ui, 'Capture view'));
@@ -119,15 +158,70 @@ it('reviews a real viewport capture locally and sends once only after explicit p
     assert.ok(ui.querySelector('img[alt="Captured view"]'), ui.querySelector('[role=alert]')?.textContent ?? '');
     type(ui.querySelector('textarea')!, 'Warm timber');
     click(button(ui, 'Review inputs'));
-    assert.ok(button(ui, 'Copy brief'));
+    assert.equal(shared.length, 0);
+    assert.equal(copied.length, 0);
+    assert.equal(images.length, 0);
+    // Direct generation is first and selected even before setup. Manual needs no key.
+    const methods = [...ui.querySelectorAll<HTMLInputElement>('[aria-label="Generation method"] input[type=radio]')];
+    assert.deepEqual(methods.map(input => input.value), ['api', 'app']);
+    assert.deepEqual(methods.map(input => input.checked), [true, false]);
+    assert.equal(ui.querySelector('input[type=password]'), null);
+    assert.ok(button(ui, 'Add Gemini API key'));
+    click(methods[1]);
+    const promptToggle = button(ui, 'Show full prompt');
+    const fullPrompt = document.getElementById(promptToggle.getAttribute('aria-controls')!);
+    assert.ok(fullPrompt?.hidden);
+    click(promptToggle);
+    assert.equal(fullPrompt.hidden, false);
+    assert.equal(promptToggle.getAttribute('aria-expanded'), 'true');
+    await act(async () => { click(button(ui, 'Copy image 1')); });
+    assert.equal(images.length, 1);
+    assert.equal(images[0].type, 'image/png');
+    await act(async () => { click(button(ui, 'Copy brief')); });
+    assert.match(copied[0], /Warm timber/);
+    assert.equal(copied[0], fullPrompt.textContent);
+    click(button(ui, 'Collapse prompt'));
+    assert.ok(fullPrompt.hidden);
+    assert.equal(shared.length, 0);
+    await act(async () => { click(button(ui, 'Share images and brief…')); });
+    assert.equal(shared.length, 1);
+    assert.deepEqual(Object.keys(shared[0]).sort(), ['files', 'text']);
+    assert.equal(shared[0].text, copied[0]);
+    assert.deepEqual(shared[0].files?.map(file => file.name), ['IFCRender-1.png']);
+    assert.equal(ui.querySelector('a')?.getAttribute('href'), 'https://gemini.google.com/app');
     assert.match(ui.textContent ?? '', /Warm timber/);
     assert.equal(ui.querySelector('input[type=password]'), null);
-    const file = ui.querySelector<HTMLInputElement>('input[type=file]');
-    assert.ok(file);
     const imported = new File([Uint8Array.from(Buffer.from(png, 'base64'))], 'private-result.png', { type: 'image/png' });
-    Object.defineProperty(file, 'files', { value: [imported] });
+    // #13861: a drop can omit MIME metadata. Only real PNG/JPEG bytes should reach Results.
+    const untyped = new File([Uint8Array.from(Buffer.from(png, 'base64'))], 'untyped.png');
+    assert.equal(untyped.type, '');
+    for (const [kind, file, valid] of [
+      ['paste', imported, true],
+      ['drop', new File(['invalid'], 'broken.png'), false],
+      ['drop', untyped, true],
+    ] as const) {
+      const zone = [...ui.querySelectorAll('button')].find(node => node.textContent?.startsWith('Import generated image'));
+      assert.ok(zone);
+      const event = new window.Event(kind, { bubbles: true, cancelable: true });
+      Object.defineProperty(event, kind === 'paste' ? 'clipboardData' : 'dataTransfer', { value: { files: [file] } });
+      await act(async () => {
+        zone.dispatchEvent(event);
+        await setImmediate();
+      });
+      assert.ok(event.defaultPrevented);
+      if (!valid) {
+        assert.equal(button(ui, 'AI Generate').getAttribute('aria-selected'), 'true');
+        assert.match(ui.querySelector('[role=alert]')?.textContent ?? '', /valid PNG or JPEG/);
+        continue;
+      }
+      assert.equal(button(ui, 'Results').getAttribute('aria-selected'), 'true');
+      mouseDown(button(ui, 'AI Generate'));
+    }
+    const picker = ui.querySelector<HTMLInputElement>('input[type=file]');
+    assert.ok(picker);
+    Object.defineProperty(picker, 'files', { value: [imported] });
     await act(async () => {
-      file.dispatchEvent(new window.Event('change', { bubbles: true }));
+      picker.dispatchEvent(new window.Event('change', { bubbles: true }));
       await setImmediate();
     });
     assert.equal(button(ui, 'Results').getAttribute('aria-selected'), 'true');
@@ -137,18 +231,74 @@ it('reviews a real viewport capture locally and sends once only after explicit p
     const api = [...ui.querySelectorAll('label')].find(label => label.textContent === 'Gemini API');
     assert.ok(api);
     click(api.querySelector('input')!);
-    type(ui.querySelector('input[type=password]')!, 'fake-test-key');
+    const saveKey = (value: string) => {
+      const dialog = document.querySelector<HTMLElement>('[data-settings-dialog]');
+      assert.ok(dialog);
+      assert.deepEqual([...dialog.querySelectorAll('[role=tab][aria-selected=true]')].map(tab => tab.textContent), ['API keys', 'Gemini']);
+      const input = dialog.querySelector<HTMLInputElement>('input[type=password]');
+      assert.ok(input);
+      assert.equal(input.value, '');
+      type(input, value);
+      click(button(dialog, 'Save'));
+      assert.equal(input.value, '');
+      assert.match(dialog.textContent ?? '', /Gemini API key saved/);
+      assert.doesNotMatch(localStorage.getItem('ifc-lite:api-keys:v1') ?? '', /fixture-key|fake-test-key/);
+      click(button(dialog, 'Close'));
+    };
+    click(button(ui, 'Add Gemini API key'));
+    saveKey('fake-test-key');
     const generate = button(ui, 'Generate · 1 paid request');
     assert.ok(generate.disabled);
     const consent = [...ui.querySelectorAll('label')].find(label => label.textContent?.includes('I agree'));
     assert.ok(consent);
     click(consent.querySelector('input')!);
     assert.equal(generate.disabled, false);
+    // A credential change through Settings cannot inherit approval for another project.
+    act(() => openSettings('api-keys'));
+    saveKey('rotated-fixture-key');
+    assert.equal(generate.disabled, true);
+    act(() => openSettings('api-keys'));
+    saveKey('fake-test-key');
+    assert.equal(generate.disabled, true);
+    click(consent.querySelector('input')!);
     assert.equal(sent.length, 0);
     click(generate);
     await act(async () => { await setImmediate(); });
     assert.equal(sent.length, 1);
-    const body = await sent[0].text();
+    assert.match(ui.querySelector('[role=alert]')?.textContent ?? '', /Wait at least 22 hr 8 min/);
+    assert.match(ui.querySelector('[role=alert]')?.textContent ?? '', /gemini-3.1-flash-image · generativelanguage.googleapis.com\/generate_content_paid_tier_requests/);
+    assert.doesNotMatch(ui.textContent ?? '', /fake-test-key/);
+    assert.ok(generate.disabled);
+    click(generate);
+    assert.equal(sent.length, 1);
+    const alert = ui.querySelector('[role=alert]');
+    assert.ok(alert);
+    const details = alert.querySelector('details');
+    assert.ok(details && !details.open);
+    assert.equal(alert.querySelector('a')?.href, 'https://aistudio.google.com/rate-limit');
+    click(button(ui, 'Change key'));
+    saveKey('another-fixture-key');
+    assert.equal(ui.querySelector('[role=alert]'), null);
+    assert.ok(generate.disabled);
+    assert.equal(sent.length, 1);
+    const app = [...ui.querySelectorAll('label')].find(label => label.textContent?.includes('Gemini app'));
+    assert.ok(app);
+    shareAvailable = false;
+    click(app.querySelector('input')!);
+    assert.doesNotMatch(ui.textContent ?? '', /Share images and brief/);
+    assert.ok(button(ui, 'Download 1'));
+    assert.ok(ui.textContent?.includes(copied[0]));
+    assert.equal(shared.length, 1);
+    click(api.querySelector('input')!);
+    const retry = button(ui, 'Generate · 1 paid request');
+    assert.ok(retry.disabled);
+    const agree = [...ui.querySelectorAll('label')].find(label => label.textContent?.includes('I agree'));
+    assert.ok(agree);
+    click(agree.querySelector('input')!);
+    click(retry);
+    await act(async () => { await setImmediate(); });
+    assert.equal(sent.length, 2);
+    const body = await sent[1].text();
     assert.match(body, /Warm timber/);
     assert.doesNotMatch(body, /private-model|fake-test-key/);
     assert.equal(button(ui, 'Results').getAttribute('aria-selected'), 'true');
@@ -158,6 +308,11 @@ it('reviews a real viewport capture locally and sends once only after explicit p
     act(() => useViewerStore.setState(fixtureModels(fixtureModel('other-model'))));
     assert.equal(ui.querySelector('input[type=password]'), null);
     assert.equal(ui.querySelector('textarea')?.value, '');
+    act(() => openSettings('api-keys'));
+    const settings = document.querySelector('[data-settings-dialog]');
+    assert.match(settings?.textContent ?? '', /Gemini API key saved/);
+    act(() => window.dispatchEvent(new window.Event('pagehide')));
+    assert.doesNotMatch(settings?.textContent ?? '', /Gemini API key saved/);
   } finally {
     cleanup();
     restore();

@@ -30,6 +30,22 @@ const FNV_OFFSET_BASIS_64: u64 = 0xcbf2_9ce4_8422_2325;
 /// FNV-1a 64-bit prime.
 const FNV_PRIME_64: u64 = 0x0000_0100_0000_01b3;
 
+pub(crate) trait CodeUnits { fn code_units(&self) -> Units<'_>; }
+/// Borrowed UTF-16 view: stored units, or a scalar string encoded on the fly
+/// so comparing it never allocates.
+pub(crate) enum Units<'a> { Stored(&'a [u16]), Scalar(&'a str) }
+impl CodeUnits for str {
+    fn code_units(&self) -> Units<'_> { Units::Scalar(self) }
+}
+impl CodeUnits for String {
+    fn code_units(&self) -> Units<'_> { Units::Scalar(self) }
+}
+impl CodeUnits for crate::JsString {
+    fn code_units(&self) -> Units<'_> { Units::Stored(self.units()) }
+}
+impl<T: CodeUnits + ?Sized> CodeUnits for &T {
+    fn code_units(&self) -> Units<'_> { (*self).code_units() }
+}
 /// Compare two strings by UTF-16 code unit, the ordering JavaScript's `<` and
 /// `Array.prototype.sort` use.
 ///
@@ -37,21 +53,14 @@ const FNV_PRIME_64: u64 = 0x0000_0100_0000_01b3;
 /// locale-sensitive comparison would make the fingerprint depend on the
 /// machine that computed it, in a hash whose whole purpose is cross-machine
 /// identity; Rust's `Ord` would differ above the BMP.
-pub(crate) trait CodeUnits { fn code_units(&self) -> std::borrow::Cow<'_, [u16]>; }
-impl CodeUnits for str {
-    fn code_units(&self) -> std::borrow::Cow<'_, [u16]> { self.encode_utf16().collect::<Vec<_>>().into() }
-}
-impl CodeUnits for String {
-    fn code_units(&self) -> std::borrow::Cow<'_, [u16]> { self.as_str().code_units() }
-}
-impl CodeUnits for crate::JsString {
-    fn code_units(&self) -> std::borrow::Cow<'_, [u16]> { self.units().into() }
-}
-impl<T: CodeUnits + ?Sized> CodeUnits for &T {
-    fn code_units(&self) -> std::borrow::Cow<'_, [u16]> { (*self).code_units() }
-}
 pub(crate) fn cmp_code_units<A: CodeUnits + ?Sized, B: CodeUnits + ?Sized>(a: &A, b: &B) -> Ordering {
-    a.code_units().cmp(&b.code_units())
+    // Lexicographic over code units in every arm, exactly as slice `Ord`.
+    match (a.code_units(), b.code_units()) {
+        (Units::Stored(a), Units::Stored(b)) => a.cmp(b),
+        (Units::Stored(a), Units::Scalar(b)) => a.iter().copied().cmp(b.encode_utf16()),
+        (Units::Scalar(a), Units::Stored(b)) => a.encode_utf16().cmp(b.iter().copied()),
+        (Units::Scalar(a), Units::Scalar(b)) => a.encode_utf16().cmp(b.encode_utf16()),
+    }
 }
 
 /// 64-bit FNV-1a over the string's UTF-16 code units, rendered as 16 lowercase

@@ -44,6 +44,7 @@ export interface StepResult {
   actions: Action[];
   memory: DoMemory;
   deferred: number[]; // command comment ids left unseen: a later tick reads them again
+  refused: number[]; // accepted command ids refused at execution time (#13786)
 }
 
 type Display = { status: QueueCheckStatus; title: string };
@@ -78,7 +79,7 @@ export function step(world: World): StepResult {
     const slot = inBatch.get(pr.number);
     const frozen = slot && ctx.batchFrozen(slot.batch); // keeps every member, a moved head included (#13704 review)
     if (slot && (frozen || slot.batch.entries.some((e) => e.pr === pr.number && e.headSha === pr.headSha))) {
-      display.set(pr.number, frozen ? frozenDisplay(readiness(pr, ctx.policy), slot.batch.ref) : testingDisplay(ctx, slot.batch, slot.ahead, pr.number));
+      display.set(pr.number, frozen ? frozenDisplay(readiness(pr, ctx.policy, ctx.world.base.sha), slot.batch.ref) : testingDisplay(ctx, slot.batch, slot.ahead, pr.number));
       continue;
     }
     const d = candidate(ctx, pr);
@@ -108,7 +109,7 @@ export function step(world: World): StepResult {
 
   postChecks(ctx, display);
   cleanup(ctx);
-  return { actions: ctx.actions, memory: mem, deferred: ctx.deferred };
+  return { actions: ctx.actions, memory: mem, deferred: ctx.deferred, refused: ctx.refused };
 }
 
 /**
@@ -171,7 +172,7 @@ function candidate(ctx: PlanContext, pr: PrState): Display | 'queued' {
   }
   const note = ctx.notes.get(pr.number);
 
-  const r = readiness(pr, policy);
+  const r = readiness(pr, policy, ctx.world.base.sha);
   // GitHub resets `mergeable` to UNKNOWN for every open PR after each merge on main.
   // Preserve readiness time, admission, and bisect group across that transient recompute;
   // an already-admitted non-ejected PR stays queued (buildBatch rejects genuine conflicts via 409).

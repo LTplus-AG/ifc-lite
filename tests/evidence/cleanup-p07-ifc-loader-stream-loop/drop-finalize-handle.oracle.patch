@@ -1,0 +1,12 @@
+diff --git a/apps/viewer/src/hooks/ingest/geometryStreamLoop.ts b/apps/viewer/src/hooks/ingest/geometryStreamLoop.ts
+--- a/apps/viewer/src/hooks/ingest/geometryStreamLoop.ts
++++ b/apps/viewer/src/hooks/ingest/geometryStreamLoop.ts
+@@ -239,7 +239,7 @@ export async function runGeometryStream(run: GeometryStreamRun, outcome: Geometr
+ 
+         run.triggerOocParserFallback();
+         // Finalize once the data model is ready (parses in parallel).
+-        void run.finalizeStreamed(outcome);
++        outcome.finalizePromise = run.finalizeStreamed(outcome);
+         break;
+       }
+     }

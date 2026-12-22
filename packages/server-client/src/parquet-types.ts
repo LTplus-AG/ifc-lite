@@ -214,6 +214,8 @@ export interface ParquetStreamErrorEvent {
   type: 'error';
   /** Error message */
   message: string;
+  /** The error envelope's `code` (e.g. `PARSE_MEMORY_LIMIT`), when the server sends one */
+  code?: string;
 }
 
 /** Decoded geometry batch from streaming. */

@@ -4,7 +4,8 @@
 
 import { withoutComments } from './step-comment-skip.js';
 import { splitTopLevelStepArguments } from './step-argument-parser.js';
-import { OwnerHistoryFill } from './schema-converter-owner-history.js';
+import { frameArgs, stepRecordFrame, withFrameArgs } from './step-record-frame.js';
+import { isRooted, OwnerHistoryFill } from './schema-converter-owner-history.js';
 import { IFC2X3_REQUIRED_SLOTS, type Ifc2x3RequiredSlot } from './generated/ifc2x3-required-slots.js';
 
 /** Re-exported so an exporter has ONE door to the IFC2X3 slot fills: which
@@ -56,7 +57,29 @@ export class Ifc2x3SlotFill {
 
   /** Apply both fills to an already-converted IFC2X3 line `#id=TYPE(attrs);`. */
   apply(line: string, maxReferenceId?: number): string {
-    return this.fillRequired(this.ownerHistory.apply(line, maxReferenceId), maxReferenceId);
+    const frame = stepRecordFrame(line, { allowMissingSemicolon: true });
+    if (frame === null) return line;
+    const type = line.slice(frame.head.typeStart, frame.head.typeEnd).toUpperCase();
+    const rooted = isRooted(type);
+    const row = BY_TYPE.get(type);
+    if (!rooted && row === undefined) return line;
+    const values = splitTopLevelStepArguments(frameArgs(line, frame), maxReferenceId);
+    if (values === null) return line;
+
+    // OwnerHistory has a fixed inherited position. Other IFC2X3 slots are
+    // reliable only when the downgrade reconciled the record's arity.
+    let changed = rooted && this.ownerHistory.fill(values);
+    const slots = row?.arity === values.length ? row.slots : [];
+    for (const [index, , fill] of slots) {
+      if (withoutComments(values[index]) !== '$') continue;
+      if (fill === null) {
+        this.requiredUnfilled++;
+        continue;
+      }
+      values[index] = fill;
+      changed = true;
+    }
+    return changed ? withFrameArgs(line, frame, values.join(',')) : line;
   }
 
   /** One warning per non-zero counter, in the channel the exporters already
@@ -71,42 +94,5 @@ export class Ifc2x3SlotFill {
       );
     }
     return out;
-  }
-
-  /**
-   * Write the recorded fill into every required slot of `line` that holds `$`,
-   * counting the ones with no fill. The line is returned as it is when it does
-   * not parse (the converter already passed it through for the same reason),
-   * when IFC2X3 declares no required slot for its type, or when its ARITY is
-   * not the one IFC2X3 declares.
-   *
-   * That last guard is what keeps a fill from landing on the wrong attribute.
-   * The table's indexes are positions in the IFC2X3 attribute list; a record
-   * carrying a different number of slots was not reconciled to that list (the
-   * downgrade only trims and pads the types whose attribute-name lists are
-   * prefix-related), so position `i` there need not be attribute `i` here.
-   * Such a record is left alone AND not counted: nothing about its required
-   * slots was established.
-   */
-  private fillRequired(line: string, maxReferenceId?: number): string {
-    const open = line.indexOf('(');
-    const close = line.lastIndexOf(')');
-    const eq = line.indexOf('=');
-    if (eq < 0 || open <= eq || close <= open) return line;
-    const row = BY_TYPE.get(line.slice(eq + 1, open).trim().toUpperCase());
-    if (row === undefined) return line;
-    const values = splitTopLevelStepArguments(line.slice(open + 1, close), maxReferenceId);
-    if (values === null || values.length !== row.arity) return line;
-    let changed = false;
-    for (const [index, , fill] of row.slots) {
-      if (withoutComments(values[index]) !== '$') continue;
-      if (fill === null) {
-        this.requiredUnfilled++;
-        continue;
-      }
-      values[index] = fill;
-      changed = true;
-    }
-    return changed ? `${line.slice(0, open + 1)}${values.join(',')}${line.slice(close)}` : line;
   }
 }

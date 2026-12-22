@@ -415,3 +415,29 @@ fn issue_7779_grid_bad_placement_skips_only_its_grid() {
         assert_eq!(axes[0].end, [10., 0., 0.]);
     }
 }
+
+// #14108: an `IfcIndexedPolyCurve` axis resolves exactly like a polyline axis,
+// through the grid placement and the storey elevation.
+#[test]
+fn issue_14108_indexed_polycurve_axes_resolve_like_polyline_axes() {
+    let content = include_str!("../../../processing/tests/fixtures/issue_14108_indexed_grid.ifc");
+    let axes = extract_grid_axes(content, Some(MeshFrame::RawIfc));
+    let got: Vec<_> = axes.iter().map(|a| (a.tag.as_str(), a.start, a.end)).collect();
+    let expected = [
+        ("A", [1., 3., -2.], [1., 3., -12.]),
+        ("B", [-4., 3., -2.], [-4., 3., -12.]),
+        ("1", [1., 3., -2.], [-4., 3., -2.]),
+        ("2", [1., 3., -12.], [-4., 3., -12.]),
+    ];
+    assert_eq!(got, expected);
+}
+
+// #14108: this API shares the bounded endpoint reader, so the cap holds here too.
+#[test]
+fn issue_14108_an_axis_curve_past_the_point_cap_is_refused() {
+    let content = include_str!("../../../processing/tests/fixtures/issue_14108_indexed_grid.ifc");
+    let list = |count: usize| content.replace("((0.,0.),(10000.,0.))", &format!("({}(10000.,0.))", "(0.,0.),".repeat(count - 1)));
+    let count = |content: &str| extract_grid_axes(content, Some(MeshFrame::RawIfc)).len();
+    assert_eq!(count(&list(4096)), 4);
+    assert_eq!(count(&list(4097)), 3);
+}

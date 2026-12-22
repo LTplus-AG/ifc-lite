@@ -298,6 +298,8 @@ export const pack43It = {
   "shellChrome.floatingPanel.snapBottom": "Aggancia in basso (sovrapposto)",
   "shellChrome.floatingPanel.snapRight": "Aggancia a destra (sovrapposto)",
   "shellChrome.floatingPanel.freeFloat": "Mobile libero",
+  "shellChrome.floatingPanel.maximize": "Ingrandisci",
+  "shellChrome.floatingPanel.restore": "Ripristina",
   "shellChrome.floatingPanel.dockTitle": "Ancora alla barra laterale (riserva spazio)",
   "shellChrome.floatingPanel.dockAriaLabel": "Ancora alla barra laterale (riserva spazio accanto al modello)",
   "shellChrome.panelWindowHost.kindPip": "Picture-in-picture",

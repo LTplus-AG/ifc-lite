@@ -156,3 +156,11 @@ fn the_rescued_orphan_dangling_child_shape_still_fires() {
         "expected the dangling children_ids reference to be reported, got: {violations:?}"
     );
 }
+
+#[test]
+fn repeated_child_is_invalid_even_with_a_reciprocal_parent_3973() {
+    let root = node(1, 0, 0, &[2, 2]);
+    let child = node(2, 1, 1, &[]);
+    let violations = spatial_hierarchy_consistency_violations(&[&root, &child]);
+    assert_eq!(violations, ["node #1 repeats child #2"]);
+}

@@ -10,12 +10,18 @@
  * summary. Network on by default (rate-limited, cached on disk).
  */
 
-import { readFile, writeFile } from 'node:fs/promises';
+import { localModelPath, readModelInput } from '../model-input.js';
+import { guardOutputs } from '../same-file.js';
+import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createSwissGeodata, type FetchLike } from '@ifc-lite/geodata-ch';
 import {
-  buildSiteContext,
+  buildSwissContextFromPlan,
+  planSwissContextAtSite,
   encodeSiteContextGlb,
+  encodeContextSnapshotGlb,
+  contextSnapshotFromSiteContext,
+  SiteContextFormatError,
   SiteContextCoverageError,
   summarizeSiteContext,
   swisstopoOnlyFetch,
@@ -24,54 +30,27 @@ import {
   type SiteContextGeodata,
   type SiteContextLayerKind,
 } from '@ifc-lite/site-context';
-import { loadIfcFile } from '../loader.js';
+import { loadIfcBytes } from '../loader.js';
 import { fatal, printJson } from '../output.js';
 import { defaultCacheDir, diskCache, offlineFetch, offlineTilesFetch, tilesDiskCache } from './site-context-cache.js';
+import { freezeContextFile, verifyFrozenContextFile } from './site-context-frozen.js';
+import { importFootprints } from './site-context-footprints-import.js';
+import { planCorridorCommand } from './site-context-corridor.js';
+import {
+  runCertifyControlsCommand,
+  runSolarShadowCommand,
+} from './site-context-analysis.js';
+import { SITE_CONTEXT_HELP } from './site-context-help.js';
+export { SITE_CONTEXT_HELP };
+import { replayContextCamera } from './site-context-camera-trace.js';
+import { materializeElevation } from './site-context-materialize.js';
+import { importCityModel } from './site-context-import.js';
+import { inspectContextSnapshot, SiteContextInspectionError } from './site-context-inspect.js';
 import { modelFootprint, type ModelFootprint } from './site-context-footprint.js';
 import { SiteContextModelError, siteCentreFromModel, type ModelCentre } from './site-context-model.js';
 
-export const SITE_CONTEXT_HELP = `
-  ifc-lite site-context — terrain, parcel and neighbouring buildings around a Swiss site as one GLB (EPSG:2056 / LN02)
-
-  Usage:
-    ifc-lite site-context <model.ifc> --out context.glb [options]
-    ifc-lite site-context --centre E,N --out context.glb [options]
-    ifc-lite site-context --egrid CH... --out context.glb [options]
-
-  The centre comes from the model's IfcMapConversion (Eastings/Northings), which must be
-  in EPSG:2056 ("CH1903+ / LV95" and other names that resolve to it are accepted). Another
-  CRS @ifc-lite/geo can transform (e.g. LV03) has only its centre point reprojected. The
-  model's rotation and scale are never applied: the context is placed against the model by
-  the viewer. A stated vertical datum other than LN02 is refused. A model without a
-  map conversion is refused; pass --centre E,N instead, or add the map conversion first.
-
-  Options:
-    --radius M          Half the side of the square site in metres (default 150, max 5000)
-    --layers L,...      Any of terrain,parcel,buildings,vegetation (default terrain,parcel)
-    --subject-egid N    The model's own building in the buildings layer, by its EGID
-    --tile-requests N   Request budget of the buildings tile read (default 64; cache hits are free)
-    --resolution R|auto Terrain node spacing in metres (default auto: max(0.5, 2·radius/500))
-    --out F             The GLB to write (required)
-    --json              Print the summary as JSON
-    --cache-dir D       Response cache (default ${'$'}XDG_CACHE_HOME/ifc-lite/geodata)
-    --offline           Use only the cache directory; no network requests
-    --rate R            Requests per second per host (default 5)
-
-  Buildings: whole swissBUILDINGS3D buildings whose footprint touches the site square, each with a
-  roof and a wall part. With a model, the building it stands in is marked "subject" (by
-  --subject-egid, else by overlap with the plan rectangle spanned by the model's element placements);
-  it is kept, not removed.
-
-  Vegetation: VECTOR25 hedges and tree rows as 1 m ribbons draped on the terrain. VECTOR25 records
-  lines without width or species, and its data status is 1998-2006.
-
-  Data: swissALTI3D, swissBUILDINGS3D and VECTOR25 (© swisstopo) and the cantonal cadastral web map
-  (© Cadastral surveying and the cantons; terms unverified: check the canton's terms before
-  redistributing). Show the attribution printed for each layer wherever the context is shown.
-`;
-
 const DEFAULT_RADIUS = 150;
-const VALUE_FLAGS = new Set(['--radius', '--layers', '--resolution', '--out', '--centre', '--egrid', '--cache-dir', '--rate', '--subject-egid', '--tile-requests']);
+const VALUE_FLAGS = new Set(['--radius', '--layers', '--resolution', '--out', '--centre', '--egrid', '--cache-dir', '--rate', '--subject-egid', '--tile-requests', '--format', '--inspect', '--import-city-model', '--import-footprints', '--massing', '--plan-corridor', '--solar-shadow', '--certify-controls', '--target-crs', '--freeze', '--verify-frozen', '--camera-trace', '--tileset-origin', '--materialize-elevation', '--elevation-service']);
 const BOOL_FLAGS = new Set(['--json', '--offline']);
 
 export class SiteContextUsageError extends Error {}
@@ -120,6 +99,20 @@ function parseCentre(raw: string): { x: number; y: number } {
   return { x: parts[0], y: parts[1] };
 }
 
+function assertExclusiveFlags(
+  p: Parsed,
+  allowedValues: readonly string[],
+  usageMsg: string,
+  requiredValues: readonly string[] = [],
+): void {
+  const missingRequired = requiredValues.some((flag) => !p.values.get(flag));
+  const extraValue = [...p.values.keys()].some((flag) => !allowedValues.includes(flag));
+  const extraBool = [...p.booleans].some((flag) => flag !== '--json');
+  if (missingRequired || p.positionals.length > 0 || extraValue || extraBool) {
+    throw new SiteContextUsageError(usageMsg);
+  }
+}
+
 export interface SiteContextDeps {
   /** Injected for tests; default: the Swiss geodata client with the disk cache. */
   geodata?: SiteContextGeodata;
@@ -142,7 +135,7 @@ export async function siteContextCommand(args: string[], deps: SiteContextDeps =
   try {
     await run(args, deps);
   } catch (err) {
-    if (err instanceof SiteContextUsageError || err instanceof SiteContextModelError || err instanceof SiteContextCoverageError) fatal(err.message);
+    if (err instanceof SiteContextUsageError || err instanceof SiteContextModelError || err instanceof SiteContextCoverageError || err instanceof SiteContextFormatError || err instanceof SiteContextInspectionError) fatal(err.message);
     if (err instanceof RangeError) fatal(err.message);
     throw err;
   }
@@ -150,10 +143,95 @@ export async function siteContextCommand(args: string[], deps: SiteContextDeps =
 
 async function run(args: string[], deps: SiteContextDeps): Promise<void> {
   const p = parseArgs(args);
+  const format = p.values.get('--format') ?? '1';
+  if (format !== '1' && format !== '2') throw new SiteContextUsageError('--format must be 1 or 2');
+  const frozen = p.values.get('--freeze');
+  const verifyFrozen = p.values.get('--verify-frozen');
+  if (frozen !== undefined || verifyFrozen !== undefined) {
+    assertExclusiveFlags(
+      p,
+      frozen !== undefined ? ['--freeze', '--out'] : ['--verify-frozen'],
+      '--freeze requires --out NEW_DIRECTORY; --verify-frozen accepts a directory; only --json may accompany either',
+      frozen !== undefined ? ['--out'] : [],
+    );
+    if (frozen !== undefined) await freezeContextFile(frozen, p.values.get('--out')!, p.booleans.has('--json'));
+    else await verifyFrozenContextFile(verifyFrozen!, p.booleans.has('--json'));
+    return;
+  }
+  const materialize = p.values.get('--materialize-elevation');
+  if (materialize !== undefined) {
+    assertExclusiveFlags(
+      p,
+      ['--materialize-elevation', '--elevation-service', '--out'],
+      '--materialize-elevation requires --out NEW_DIRECTORY; only --elevation-service and --json may accompany it',
+      ['--out'],
+    );
+    await materializeElevation(materialize, p.values.get('--out')!, p.values.get('--elevation-service'), p.booleans.has('--json'));
+    return;
+  }
+  if (p.values.has('--elevation-service')) throw new SiteContextUsageError('--elevation-service requires --materialize-elevation');
+  const trace = p.values.get('--camera-trace');
+  if (trace !== undefined) {
+    assertExclusiveFlags(
+      p,
+      ['--camera-trace', '--tileset-origin', '--out'],
+      '--camera-trace requires --tileset-origin ORIGIN and --out report.json; only --json may accompany it',
+      ['--tileset-origin', '--out'],
+    );
+    await replayContextCamera(trace, p.values.get('--out')!, p.values.get('--tileset-origin')!, p.booleans.has('--json'), deps.fetch);
+    return;
+  }
+  if (p.values.has('--tileset-origin')) throw new SiteContextUsageError('--tileset-origin requires --camera-trace');
+  const corridor = p.values.get('--plan-corridor');
+  if (corridor !== undefined) {
+    assertExclusiveFlags(p, ['--plan-corridor', '--out'], '--plan-corridor requires --out plan.json; only --json may accompany it', ['--out']);
+    await planCorridorCommand(corridor, p.values.get('--out')!, p.booleans.has('--json'));
+    return;
+  }
+  const solarShadow = p.values.get('--solar-shadow');
+  if (solarShadow !== undefined) {
+    assertExclusiveFlags(p, ['--solar-shadow', '--out'], '--solar-shadow requires --out report.json; only --json may accompany it', ['--out']);
+    await runSolarShadowCommand(solarShadow, p.values.get('--out')!, p.booleans.has('--json'));
+    return;
+  }
+  const certifyControls = p.values.get('--certify-controls');
+  if (certifyControls !== undefined) {
+    assertExclusiveFlags(p, ['--certify-controls', '--out'], '--certify-controls requires --out receipt.json; only --json may accompany it', ['--out']);
+    await runCertifyControlsCommand(certifyControls, p.values.get('--out')!, p.booleans.has('--json'));
+    return;
+  }
+  const footprints = p.values.get('--import-footprints');
+  if (footprints !== undefined) {
+    const massing = p.values.get('--massing') ?? 'planar';
+    if (massing !== 'planar' && massing !== 'source-heights' && massing !== 'estimated') throw new SiteContextUsageError('--massing must be planar, source-heights or estimated');
+    assertExclusiveFlags(
+      p,
+      ['--import-footprints', '--target-crs', '--massing', '--out'],
+      '--import-footprints requires --target-crs EPSG:N and --out context.glb; only --massing and --json may accompany it',
+      ['--out', '--target-crs'],
+    );
+    await importFootprints(footprints, p.values.get('--target-crs')!, p.values.get('--out')!, p.booleans.has('--json'), massing);
+    return;
+  }
+  if (p.values.has('--massing')) throw new SiteContextUsageError('--massing requires --import-footprints');
+  if (p.values.has('--target-crs')) throw new SiteContextUsageError('--target-crs requires --import-footprints');
+  const cityModel = p.values.get('--import-city-model');
+  if (cityModel !== undefined) {
+    assertExclusiveFlags(p, ['--import-city-model', '--out'], '--import-city-model requires a local source and --out context.glb; only --json may accompany it', ['--out']);
+    await importCityModel(cityModel, p.values.get('--out')!, p.booleans.has('--json'));
+    return;
+  }
+  const inspect = p.values.get('--inspect');
+  if (inspect !== undefined) {
+    assertExclusiveFlags(p, ['--inspect'], '--inspect accepts only a GLB path and optional --json; generation options and model files conflict');
+    await inspectContextSnapshot(inspect, p.booleans.has('--json'));
+    return;
+  }
   const out = p.values.get('--out');
   if (!out) throw new SiteContextUsageError('site-context writes a GLB: pass --out context.glb');
   if (p.positionals.length > 1) throw new SiteContextUsageError('site-context takes at most one model file');
   const file = p.positionals[0];
+  guardOutputs([localModelPath(file)], { '--out': out });
   const centreArg = p.values.get('--centre');
   const egrid = p.values.get('--egrid')?.trim().toUpperCase();
   if ([file, centreArg, egrid].filter(Boolean).length !== 1) {
@@ -187,12 +265,13 @@ async function run(args: string[], deps: SiteContextDeps): Promise<void> {
   let centreSource: 'model' | '--centre' | '--egrid';
   let footprint: ModelFootprint | null = null;
   if (file) {
-    const store = await loadIfcFile(file);
+    const input = await readModelInput(file);
+    const store = await loadIfcBytes(input.bytes, input.label);
     model = await siteCentreFromModel(store);
     centre = model.centre;
     centreSource = 'model';
     if (layers.includes('buildings')) {
-      footprint = await modelFootprint(new Uint8Array(await readFile(file)), model, store.lengthUnitScale ?? 1);
+      footprint = await modelFootprint(input.bytes, model, store.lengthUnitScale ?? 1);
       if (!footprint) model.warnings.push('the model gives no footprint (no placed element, or a corner that could not be converted) to find its own building by');
       else model.warnings.push(...footprint.warnings);
     }
@@ -209,7 +288,8 @@ async function run(args: string[], deps: SiteContextDeps): Promise<void> {
     centreSource = '--egrid';
   }
 
-  const doc = await buildSiteContext({
+  const plan = await planSwissContextAtSite(centre, radius, layers);
+  const doc = await buildSwissContextFromPlan(plan, {
     centre,
     radius,
     layers,
@@ -224,13 +304,14 @@ async function run(args: string[], deps: SiteContextDeps): Promise<void> {
     },
     onProgress: p.booleans.has('--json') ? undefined : (e) => process.stderr.write(`  ${e.message}\n`),
   });
-  const glb = encodeSiteContextGlb(doc);
+  const glb = format === '1' ? encodeSiteContextGlb(doc) : await encodeContextSnapshotGlb(contextSnapshotFromSiteContext(doc));
   await writeFile(out, glb);
   const summary = summarizeSiteContext(doc);
   const terrainProv = doc.layers.find((l) => l.kind === 'terrain')?.features[0]?.provenance;
   const report = {
     ...(file ? { file } : {}),
     output: out,
+    ...(format === '2' ? { formatVersion: 2, viewerSupported: true } : {}),
     bytes: glb.byteLength,
     centre: { ...centre, source: centreSource },
     radius,
@@ -270,6 +351,7 @@ async function run(args: string[], deps: SiteContextDeps): Promise<void> {
   }
   const lines = [
     `site-context: wrote ${out} (${glb.byteLength} bytes, ${report.requests} requests)`,
+    ...(format === '2' ? ['  schema 2 snapshot; viewer import supports schema 1 only; migrated source rights remain unknown'] : []),
     `  origin ${doc.origin.join(', ')}  (EPSG:2056 / EPSG:5728, x east, y north, z up)`,
     ...(doc.originHeight?.terrainHeight === null ? [`  H0 is 0 as a frame offset, not a terrain height: ${doc.originHeight.reason ?? 'no terrain height'}`] : []),
     ...(model ? [`  centre from the model: ${model.crs.name} (${model.crs.matched}); its rotation is not applied`] : []),

@@ -38,6 +38,9 @@ const LETTER = /\p{L}/u;
 // Every reader folds after the abbreviation split, so they all see the same words.
 export const folded = (text: string) => fold(unglued(text));
 
+/** An authored type mark such as `T-01` or `IW 175`. Two other letters may name a material (`PU 20`). */
+export const TYPE_MARK = /(?<![\p{L}\d.])(?:[A-Z]-\d{1,4}|(?:IW|AW|TW)[- ]?\d{1,4})(?![\p{L}\d])/gu;
+
 const MATERIAL_STEMS = ['beton', 'holz', 'stahl', 'gips', 'glas', 'daemm', 'isolier'];
 /** A part with a word or a `;` counts when a negation runs across `:`; marks alone (`#`) do not. */
 export const COUNTS = /[\p{L}\p{N};]/u;
@@ -64,7 +67,7 @@ const dangles = (part: string) => {
 };
 
 /** Which `:` parts (folded) a dangling keyword in the part before negates; mark-only parts in between are skipped. */
-function carriedParts(flat: readonly string[]): boolean[] {
+export function carriedParts(flat: readonly string[]): boolean[] {
   let carries = false;
   return flat.map((p) => {
     const negated = carries;

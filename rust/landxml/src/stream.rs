@@ -6,6 +6,7 @@ mod derived;
 mod event;
 mod feed;
 mod fragments;
+mod json;
 mod lifecycle;
 pub(crate) mod metadata;
 mod output;
@@ -144,14 +145,16 @@ impl LandXmlTinStreamSession {
         let mut events = Vec::new();
         while let Some(queued) = self.queue.front() {
             let size = queued.serialized_bytes;
+            // Return what was already popped before refusing an oversized
+            // event; that event stays queued for a larger drain.
+            if !events.is_empty() && bytes + size > max_bytes {
+                break;
+            }
             if size > max_bytes {
                 return Err(error(
                     Code::LimitExceeded,
                     "stream event exceeds drain budget",
                 ));
-            }
-            if !events.is_empty() && bytes + size > max_bytes {
-                break;
             }
             bytes += size;
             let queued = self.queue.pop_front().expect("front checked");
@@ -171,12 +174,18 @@ impl LandXmlTinStreamSession {
         if self.closed {
             return Err(error(Code::InvalidSemantic, "LandXML stream session is closed"));
         }
+        // Undrained output is recoverable (drain, then retry); other errors
+        // close. Check it before ending the input so an early call leaves the
+        // decoder open and cannot turn into a terminal decode error.
+        let drain_first = || error(Code::LimitExceeded, "stream output must be drained before finalization");
+        if self.output_pending() {
+            return Err(drain_first());
+        }
         let decoded = self.decoder.finish().map(|tail| self.feed_input(tail));
         let decoded = decoded.and_then(|()| self.consume_pending_input());
         self.close_on_error(decoded)?;
-        // Undrained output is recoverable (drain, then retry); other errors close.
         if self.output_pending() || self.pending_start < self.pending_input.len() {
-            return Err(error(Code::LimitExceeded, "stream output must be drained before finalization"));
+            return Err(drain_first());
         }
         let finished = self.finish_document();
         self.close_on_error(finished)

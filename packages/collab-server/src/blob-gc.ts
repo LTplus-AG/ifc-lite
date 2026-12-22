@@ -193,10 +193,17 @@ export async function planBlobGc(opts: PlanBlobGcOptions): Promise<BlobGcPlan> {
   const deleteTmpPaths: string[] = [];
   let kept = 0;
 
+  function statForSweep(file: string) {
+    return fs.promises.stat(file).catch(() => {
+      // swallow-ok: without a reliable age, retain the file for the next sweep.
+      return null;
+    });
+  }
+
   for (const name of names) {
     const full = path.join(opts.blobsDir, name);
     if (TMP_REGEX.test(name)) {
-      const stat = await fs.promises.stat(full).catch(() => null);
+      const stat = await statForSweep(full);
       if (stat && stat.mtimeMs < cutoff) deleteTmpPaths.push(full);
       continue;
     }
@@ -205,7 +212,7 @@ export async function planBlobGc(opts: PlanBlobGcOptions): Promise<BlobGcPlan> {
       kept += 1;
       continue;
     }
-    const stat = await fs.promises.stat(full).catch(() => null);
+    const stat = await statForSweep(full);
     if (!stat || stat.mtimeMs >= cutoff) {
       kept += 1;
       continue;

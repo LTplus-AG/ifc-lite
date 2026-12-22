@@ -23,6 +23,10 @@ use tracing_subscriber::layer::SubscriberExt;
 /// the stream it encoded has been written.
 pub(super) const SYMBOLIC_CACHED: &str = "Symbolic data cached";
 
+/// What a parse job (`jobs::symbolic_json`) logs, under the sidecar's key,
+/// once it has encoded the stream the route then writes as is.
+pub(super) const SYMBOLIC_ENCODED: &str = "Symbolic data encoded";
+
 /// `(message, cache_key, thread)` for every event that carries a `cache_key`.
 type EventThreads = Arc<Mutex<Vec<(String, String, ThreadId)>>>;
 
@@ -116,4 +120,22 @@ pub(super) fn assert_off_the_worker(threads: &[ThreadId], what: &str) {
         !threads.is_empty() && threads.iter().all(|thread| *thread != worker),
         "{what} ran on the async worker (this test's thread, {worker:?}) instead of the blocking pool: {threads:?}"
     );
+}
+
+/// #13750: inspect the actual job sent to each child. A zero thread count
+/// lets Rayon use all cores, even when other workers occupy the other slots.
+#[tokio::test]
+async fn concurrent_parse_jobs_split_the_large_stack_thread_budget() {
+    let mut state = crate::parity_tests::test_state("worker-pool-budget").await;
+    for (threads, slots, expected) in [(8, 1, 8), (11, 3, 3), (8, 8, 1), (2, 5, 1), (0, 1, 1)] {
+        let config = Arc::make_mut(&mut state.config);
+        config.worker_threads = threads;
+        config.max_concurrent_parses = slots;
+        for kind in [super::JobKind::Json, super::JobKind::StreamWithDataModel] {
+            let mut guard = state.admission.acquire(1).await.unwrap();
+            let (job, _) = super::charged_job(&state, &mut guard, kind, None, "model", 1).await.unwrap();
+            assert_eq!(job.worker_threads, expected, "{threads} threads, {slots} slots, {kind:?}");
+            assert!(job.worker_threads * slots <= threads.max(slots));
+        }
+    }
 }

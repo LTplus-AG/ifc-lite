@@ -106,6 +106,13 @@ impl DiskCache {
         &self.cache_dir
     }
 
+    /// Test seam (#13710): hold every cache write until the guard drops, as
+    /// a running garbage collection does.
+    #[cfg(test)]
+    pub(crate) async fn pause_writes_for_tests(&self) -> tokio::sync::OwnedRwLockWriteGuard<()> {
+        Arc::clone(&self.write_gc_lock).write_owned().await
+    }
+
     /// Generate a cache key from file content (SHA256 hash).
     pub fn generate_key(data: &[u8]) -> String {
         let mut hasher = Sha256::new();

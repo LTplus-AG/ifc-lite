@@ -38,10 +38,21 @@ struct Row { id: u32, parts: Vec<Part> }
 #[wasm_bindgen_test(async)]
 async fn retained_browser_m11_t_surface_parity() {
     let native: Vec<Row> = serde_wasm_bindgen::from_value(reference().await.unwrap()).unwrap();
-    assert_eq!(native.len(), 4);
     let bytes = include_bytes!("../../../../tests/fixtures/synthetic-retained/f-t-face-set-presentation.ifc");
-    let mut ids: Vec<u32> = native.iter().map(|row| row.id).collect();
-    ids.sort_unstable();
+    // The authored pairs, each a plain product and its opening-cut twin (#38, #57).
+    const PALETTE: [u32; 2] = [17, 38];
+    const TEXTURE: [u32; 2] = [28, 57];
+    let mut staged: Vec<u32> = native.iter().map(|row| row.id).collect();
+    staged.sort_unstable();
+    let ids = vec![17, 28, 38, 57];
+    assert_eq!(staged, ids, "staged native M11-T rows");
+    for row in &native {
+        let (palette, texture) = (PALETTE.contains(&row.id), TEXTURE.contains(&row.id));
+        assert!(!row.parts.is_empty(), "#{}", row.id);
+        for part in &row.parts {
+            assert_eq!((part.palette.is_some(), part.uv_bits.is_some()), (palette, texture), "#{} surface kind", row.id);
+        }
+    }
     let mut run = crate::api::IfcAPI::new().retained_model(bytes, Some(ids.clone())).await.unwrap();
     for id in ids {
         let actual: Row = serde_wasm_bindgen::from_value(observe(&run.next_outcome()).unwrap()).unwrap();

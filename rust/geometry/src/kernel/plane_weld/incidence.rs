@@ -18,12 +18,8 @@ use crate::kernel::{
     retriangulate::projection_axis,
     ImplicitPoint, Sign,
 };
+use super::separate_incidence::{key, Key};
 use rustc_hash::FxHashMap;
-
-pub(super) fn point_key(point: [f64; 3]) -> [u64; 3] {
-    // Exact predicates identify both signs of zero as the same coordinate.
-    point.map(|value| if value == 0.0 { 0 } else { value.to_bits() })
-}
 
 fn on_plane(point: [f64; 3], plane: &Tri) -> bool {
     orient3d_explicit(point, plane[0], plane[1], plane[2]) == Sign::Zero
@@ -48,12 +44,12 @@ fn positive_overlap(a: &Tri, b: &Tri) -> bool {
 }
 
 pub(super) struct ExactFaceIncidences {
-    planes: FxHashMap<[u64; 3], Vec<usize>>,
+    planes: FxHashMap<Key, Vec<usize>>,
 }
 
 impl ExactFaceIncidences {
     pub(super) fn new(source: &[Tri], host: &[Tri]) -> Self {
-        let mut planes: FxHashMap<[u64; 3], Vec<usize>> = FxHashMap::default();
+        let mut planes: FxHashMap<Key, Vec<usize>> = FxHashMap::default();
         let tree = Bvh::build(host);
         let mut candidates = Vec::new();
         for s in source {
@@ -65,7 +61,7 @@ impl ExactFaceIncidences {
                 let h = &host[hi];
                 if s.iter().all(|&p| on_plane(p, h)) && positive_overlap(h, s) {
                     for point in s {
-                        let faces = planes.entry(point_key(*point)).or_default();
+                        let faces = planes.entry(key(point)).or_default();
                         if !faces.contains(&hi) {
                             faces.push(hi);
                         }
@@ -82,7 +78,7 @@ impl ExactFaceIncidences {
     }
 
     pub(super) fn admits(&self, original: [f64; 3], target: [f64; 3], host: &[Tri]) -> bool {
-        self.planes.get(&point_key(original)).is_none_or(|planes| {
+        self.planes.get(&key(&original)).is_none_or(|planes| {
             planes.iter().all(|&i| on_plane(target, &host[i]))
         })
     }

@@ -42,7 +42,9 @@
  * interpolated into.
  */
 
+import { guardOutputs } from '../same-file.js';
 import { createHash } from 'node:crypto';
+import { resolve } from 'node:path';
 import { readFile, stat, writeFile } from 'node:fs/promises';
 import {
   checkAvailability, declaredInputKeys, describeFlowIO, parseFlowDocument, resolveDeclaredParam, runFlow,
@@ -64,11 +66,11 @@ import {
 import { aiNodes, AI_FEATURE, FLOW_AI_BUDGET } from '@ifc-lite/flow-nodes/ai';
 import { createRootBudget, restoreRootBudget } from '@ifc-lite/ai';
 import { createHeadlessContext } from '../loader.js';
-import { readModelInput } from '../model-input.js';
+import { localModelPath, readModelInput } from '../model-input.js';
 import { createCliAiService } from './flow-ai.js';
 import { flowAiConfig } from '@ifc-lite/ai/chat-completions';
 import { sourceDigestOf } from '@ifc-lite/flow/checkpoint-file';
-import { checkDistinctDestinations, checkPauseDestination, checkpointNodes, claimForResume, failResume, finishResume, PAUSED_FOR_REVIEW, preparePause, reportPause, reviewCommand, savePause, type Resume } from './flow-review.js';
+import { checkDestinationParents, checkPauseDestination, checkpointNodes, claimForResume, failResume, finishResume, PAUSED_FOR_REVIEW, preparePause, reportPause, reviewCommand, savePause, type Resume } from './flow-review.js';
 import { createCliFlowSession } from './flow-host.js';
 import { flowBcfCommand } from './flow-bcf.js';
 import { fatal, getAllFlags, hasFlag, printJson } from '../output.js';
@@ -288,8 +290,17 @@ export async function flowCommand(args: string[]): Promise<void> {
   if (reviewsAhead && nextCheckpoint) {
     try { await checkPauseDestination(nextCheckpoint); } catch (error) { fatal((error as Error).message); }
   }
-  const destinations = [checkpointPath, sub === 'resume' ? nextCheckpoint : undefined, out, hasFlag(args, '--no-tracking') ? undefined : trackingPath].filter((path): path is string => path !== undefined);
-  try { await checkDistinctDestinations(destinations); } catch (error) { fatal((error as Error).message); }
+  // FileTrackingStore resolves its path lexically before following links.
+  const destinations = {
+    '--checkpoint': sub === 'resume' || reviewsAhead ? checkpointPath : undefined,
+    '--next-checkpoint': sub === 'resume' && reviewsAhead ? nextCheckpoint : undefined,
+    '--out': out, '--tracking': hasFlag(args, '--no-tracking') ? undefined : resolve(trackingPath),
+  };
+  guardOutputs([graphPath, localModelPath(modelPath)], destinations);
+  // Even without another pause, resume must reject conflicting journal flags
+  // before consuming approval (#7039). The unused path cannot overwrite inputs.
+  if (sub === 'resume' && !reviewsAhead && nextCheckpoint) guardOutputs([], { ...destinations, '--next-checkpoint': nextCheckpoint });
+  try { await checkDestinationParents(Object.values(destinations)); } catch (error) { fatal((error as Error).message); }
   const secretValues = resolveSecretValues(doc, process.env, hostGrants);
   const redaction = buildRedactionMap(secretValues);
   const runDoc = interpolateSecrets(doc, secretValues);

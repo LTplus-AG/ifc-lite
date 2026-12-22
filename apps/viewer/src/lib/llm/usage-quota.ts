@@ -73,7 +73,7 @@ async function readSnapshot(response: Response): Promise<UsageInfo | null> {
 let lastFailure: string | null = null;
 
 export async function fetchUsageSnapshot(proxyUrl: string): Promise<UsageSnapshotResult> {
-  const isDev = Boolean((import.meta as unknown as { env?: Record<string, unknown> }).env?.DEV);
+  const isDev = Boolean(import.meta.env?.DEV);
   const snapshotUrl = `${proxyUrl}${proxyUrl.includes('?') ? '&' : '?'}usage=1`;
   const appSnapshotUrl = '/api/chat?usage=1';
   const canFallbackToAppProxy = isDev && snapshotUrl !== appSnapshotUrl;

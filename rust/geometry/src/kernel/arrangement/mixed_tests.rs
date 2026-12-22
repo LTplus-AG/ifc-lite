@@ -300,3 +300,27 @@ fn issue_7292_uncertain_finite_implicit_seam_uses_exact_support_and_containment(
     assert_eq!(expected[0].len(),1);assert_eq!(cmp_lex(&actual[0][0],&expected[0][0]),Sign::Zero);
     assert_eq!(cmp_lex(&actual[0][0],&e([x+1.,0.,x+1.])),Sign::Zero);
 }
+
+thread_local! {
+    pub(super) static CACHED_PLANE_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[test]
+fn issue_14233_only_the_propagated_point_needs_a_cached_plane_check() {
+    let _lock = budget::GLOBAL_CAP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _element = budget::enter_element();
+    budget::begin();
+    // The seam is the intersection of z=0 and x=1. Its two endpoints lie
+    // on both planes, so four extra interval checks cannot reject anything.
+    let seam = RawSeg { a: e([1., 0., 0.]), b: e([1., 3., 0.]), cutter: raw() };
+    let mut built = build(&[host()], &[vec![seam]], &[vec![]], &mut Vec::new(), true);
+    let crossing = e([1., 1., 0.]);
+    let mut points = [Vec::new()];
+    CACHED_PLANE_CHECKS.set(0);
+    propagate(&[host()], &mut built, std::slice::from_ref(&crossing), &mut points);
+    assert!(!budget::tripped());
+    assert_eq!(points[0].len(), 1);
+    assert_eq!(cmp_lex(&points[0][0], &crossing), Sign::Zero);
+    // Preserve the filter for the generated candidate, outside validation.
+    assert_eq!(CACHED_PLANE_CHECKS.get(), 1);
+}

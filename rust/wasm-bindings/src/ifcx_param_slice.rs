@@ -4,7 +4,7 @@
 
 use ifc_lite_ifcx_kernel::IfcLiteKernel;
 use ifcx_param::definition::{
-    Bake, BakeError, BakedChild, Definition, Evaluation, Failure, LoadError,
+    Bake, BakeError, BakedChild, Definition, Evaluation, Failure, LoadError, LoadErrors,
 };
 use ifcx_param::jcs::{self, Value};
 use js_sys::{Array, Float64Array, Object, Reflect, Uint32Array};
@@ -42,7 +42,7 @@ export interface IfcxParamBakedChild {
 }
 "#;
 
-/// Evaluate an ifcx-param 0.3.0 slice definition and bake the requested representations.
+/// Evaluate an ifcx-param 0.4.0 slice definition and bake the requested representations.
 /// `valuesJson` is an object of stored input values. Mesh buffers are owned by JS and
 /// contain flat XYZ coordinates in the occurrence frame and flat triangle indices.
 #[wasm_bindgen(js_name = evaluateIfcxParamSlice, unchecked_return_type = "IfcxParamSliceResult")]
@@ -98,6 +98,9 @@ pub(crate) struct Diagnostic {
 /// How many load errors a diagnostic message lists before it counts the rest.
 const LISTED_LOAD_ERRORS: usize = 10;
 
+/// How many load errors of one kind ifcx-param lists.
+const LOAD_LIST_CAP: usize = 1_000;
+
 impl Diagnostic {
     fn new(status: &'static str, message: String) -> Self {
         Self {
@@ -118,7 +121,15 @@ impl Diagnostic {
     /// The first invalid member by field path locates the diagnostic and leads the message; an
     /// unsupported member does so only when nothing is invalid, since it is no error of the
     /// document. The message lists the first [`LISTED_LOAD_ERRORS`] errors and counts the rest.
-    fn load(mut errors: Vec<LoadError>) -> Self {
+    fn load(errors: LoadErrors) -> Self {
+        // The total counts the invalid members, past the 1,000 the list holds too. Unsupported
+        // ones are only known from the list, so a full list of them gives a lower bound.
+        let unsupported = errors
+            .iter()
+            .filter(|e| !matches!(e, LoadError::Invalid { .. }))
+            .count();
+        let found = errors.total() + unsupported;
+        let mut errors: Vec<_> = errors.into_iter().collect();
         let first = errors
             .iter()
             .position(|e| matches!(e, LoadError::Invalid { .. }))
@@ -132,16 +143,45 @@ impl Diagnostic {
             .map(ToString::to_string)
             .collect::<Vec<_>>()
             .join("; ");
-        if errors.len() > LISTED_LOAD_ERRORS {
-            message += &format!("; and {} more", errors.len() - LISTED_LOAD_ERRORS);
+        if found > LISTED_LOAD_ERRORS {
+            let at_least = if unsupported < LOAD_LIST_CAP {
+                ""
+            } else {
+                "at least "
+            };
+            message += &format!("; and {at_least}{} more", found - LISTED_LOAD_ERRORS);
         }
         let diagnostic = Self::new("load-error", message);
         match errors.into_iter().next() {
-            Some(LoadError::Invalid { code, path, .. }) => diagnostic.located(Some(code), path),
-            Some(LoadError::Unsupported { path, .. }) => {
-                diagnostic.located(Some("unsupported"), path)
+            Some(LoadError::Invalid { code, path, .. }) => {
+                diagnostic.located(Some(code), format!("#{path}"))
             }
+            Some(LoadError::Unsupported { path, .. }) => {
+                diagnostic.located(Some("unsupported"), format!("#{path}"))
+            }
+            Some(LoadError::Pending { path }) => diagnostic.pending(format!("#{path}")),
             _ => diagnostic,
+        }
+    }
+
+    /// A watchdog stopped the work: the instance is neither evaluated nor wrong.
+    fn pending(self, path: String) -> Self {
+        Self {
+            status: "pending",
+            ..self
+        }
+        .located(None, path)
+    }
+
+    /// A slot failure sits at the definition's own default when `default` names one, else at the
+    /// instance input `key` whose value holds the candidate. The message names the slot.
+    fn slot(self, code: &'static str, key: Option<String>, default: Option<String>) -> Self {
+        Self {
+            code: Some(code),
+            path: default
+                .map(|path| format!("#{path}"))
+                .or_else(|| key.map(|key| field_path("inputs", &key))),
+            ..self
         }
     }
 
@@ -163,6 +203,29 @@ impl Diagnostic {
                 None => diagnostic,
             },
             Failure::Check(id) => diagnostic.located(None, field_path("checks", &id)),
+            Failure::NestedCheck { site, id } => {
+                diagnostic.located(None, site + &field_path("checks", &id))
+            }
+            Failure::Slot {
+                code, key, path, ..
+            } => Self {
+                status: "load-error",
+                ..diagnostic.slot(code, key, path)
+            },
+            Failure::SlotCycle { key, .. } => diagnostic.slot("slotCycle", key, None),
+            Failure::SlotMember { code, path, .. } => diagnostic.located(Some(code), path),
+            // Load errors only the values in effect reveal (spec/error-codes.md, Resolution).
+            Failure::Load { code, path } => Self {
+                status: "load-error",
+                ..diagnostic
+            }
+            .located(Some(code), path),
+            Failure::Charge { code, key } => diagnostic.slot(code, key, None),
+            Failure::Limit { code } => Self {
+                code: Some(code),
+                ..diagnostic
+            },
+            Failure::Pending { path } => diagnostic.pending(path),
             _ => diagnostic,
         }
     }
@@ -176,11 +239,7 @@ impl Diagnostic {
                 ..diagnostic
             },
             BakeError::Rejected { path, .. } => diagnostic.located(None, path),
-            BakeError::Pending { path } => Self {
-                status: "pending",
-                ..diagnostic
-            }
-            .located(None, path),
+            BakeError::Pending { path } => diagnostic.pending(path),
             _ => diagnostic,
         }
     }
@@ -259,3 +318,7 @@ fn object<const N: usize>(fields: [(&str, JsValue); N]) -> Result<JsValue, JsVal
     }
     Ok(object.into())
 }
+
+#[cfg(test)]
+#[path = "ifcx_param_slice_tests.rs"]
+mod tests;

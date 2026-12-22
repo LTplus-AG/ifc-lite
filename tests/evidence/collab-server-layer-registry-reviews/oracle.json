@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Bypassing the named-reviewers write gate on POST /api/v1/reviews/:id/topics breaks reviewer access-control tests in layer-registry-topics.test.ts.",
-  "key": "packages/collab-server/src/layer-registry-reviews-route.ts",
-  "mutation": "tests/evidence/collab-server-layer-registry-reviews/bypass-reviewer-gate-topics.oracle.patch",
-  "test": "packages/collab-server/test/layer-registry-topics.test.ts"
-}

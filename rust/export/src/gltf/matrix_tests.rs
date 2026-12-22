@@ -445,3 +445,50 @@ fn issue_7772_x2_det_between_1e24_and_1e18_is_singular_in_export_too() {
     ];
     assert!(super::affine_inverse(&m).is_none(), "det 1e-21 is below 1e-18");
 }
+
+/// #14048: `to_col_major_f32` casts without a check, so the assemblers rely on
+/// a bad placement staying visible in the node matrix, where
+/// `schema::non_finite_part` refuses the document. Each entry of the placement
+/// is poisoned in turn: a cast that saturated or zeroed one would ship a
+/// misplaced part as success.
+#[test]
+fn issue_14048_a_placement_outside_f32_stays_visible_in_the_node_matrix() {
+    let node = |m_k: [f64; 16]| {
+        super::occurrence_node_matrix_composed(
+            m_k,
+            &ifc_lite_geometry::math::mat4::IDENTITY,
+            MeshCoordinateSpace::ModelRtc,
+            [155_000.0, 463_000.0, 0.0],
+            None,
+            [1.0, 2.0, 3.0],
+            [4.0, 5.0, 6.0],
+        )
+    };
+    let finite = |m: [f32; 16]| m.iter().all(|v| v.is_finite());
+    let at = |entry: usize, value: f64| {
+        let mut m = ifc_lite_geometry::math::mat4::IDENTITY;
+        m[entry] = value;
+        m
+    };
+    for entry in 0..16 {
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert!(
+                !finite(node(at(entry, bad))),
+                "{bad} at entry {entry} was masked"
+            );
+        }
+    }
+    // Row-major translation column: finite in f64, on either side of `f32::MAX`.
+    for entry in [3, 7, 11] {
+        assert!(
+            finite(node(at(entry, 3.4e38))),
+            "3.4e38 at entry {entry} fits f32"
+        );
+        for far in [3.5e38, -3.5e38] {
+            assert!(
+                !finite(node(at(entry, far))),
+                "{far} at entry {entry} was masked"
+            );
+        }
+    }
+}

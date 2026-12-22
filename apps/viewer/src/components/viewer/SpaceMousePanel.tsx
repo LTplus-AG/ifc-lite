@@ -24,6 +24,8 @@ import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
+import { PlainButton } from '@/components/ui/plain-button';
+import { RangeInput } from '@/components/ui/range-input';
 import { cn } from '@/lib/utils';
 import { AXIS_FULL_SCALE, SENSITIVITY } from '@/lib/spacemouse/constants';
 import type { SpaceMouseDiagnostics } from '@/lib/spacemouse/device';
@@ -200,27 +202,24 @@ function WebHidOptions() {
           <div className="flex flex-col gap-0.5">
             <span className="flex justify-between text-2xs uppercase tracking-wider text-muted-foreground">
               <label htmlFor={sensitivityId}>{t('spaceMousePanel.sensitivityLabel')}</label>
-              <button
-                type="button"
+              <PlainButton
                 onClick={() => setSensitivity(SENSITIVITY.default)}
                 title={t('spaceMousePanel.resetSensitivityTitle')}
                 className={cn(
-                  'tabular-nums transition-colors',
+                  'tabular-nums',
                   sensitivity !== SENSITIVITY.default && 'text-foreground hover:text-primary',
                 )}
               >
                 {t('spaceMousePanel.sensitivityValue', { value: sensitivity.toFixed(1) })}
-              </button>
+              </PlainButton>
             </span>
-            <input
+            <RangeInput
               id={sensitivityId}
-              type="range"
               min={SENSITIVITY.min}
               max={SENSITIVITY.max}
               step={SENSITIVITY.step}
               value={sensitivity}
               onChange={(e) => setSensitivity(Number(e.target.value))}
-              className="w-full accent-primary"
             />
           </div>
 
@@ -230,16 +229,15 @@ function WebHidOptions() {
 
           {connected && getDiagnostics && (
             <div className="flex flex-col gap-1.5 border-t pt-1.5">
-              <button
-                type="button"
+              <PlainButton
                 onClick={() => setDiagOpen(!diagOpen)}
                 aria-expanded={diagOpen}
-                className="flex items-center gap-1 text-2xs uppercase tracking-wider text-muted-foreground transition-colors hover:text-foreground"
+                className="flex items-center gap-1 text-2xs uppercase tracking-wider text-muted-foreground hover:text-foreground"
               >
                 <Activity className="h-3 w-3" />
                 {t('spaceMousePanel.diagnosticsLabel')}
                 {diagOpen ? <ChevronUp className="h-2.5 w-2.5" /> : <ChevronDown className="h-2.5 w-2.5" />}
-              </button>
+              </PlainButton>
 
               {diagOpen && diag && (
                 <>

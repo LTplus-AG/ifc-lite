@@ -2,14 +2,13 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { GoogleError, rejection } from './google-errors.js';
 import { isIfcRenderEnabled } from './availability.js';
 import { prepareImage, type PreparedImage } from './images.js';
 
 // Stable model IDs as published at https://ai.google.dev/gemini-api/docs/image-generation
 const MODELS = { flash: 'gemini-3.1-flash-image', pro: 'gemini-3-pro-image' };
 const MAX_REPLY = 34 * 1024 * 1024; // 24 MiB of image after base64 decoding, plus JSON.
-const UNKNOWN = 'Google did not return a confirmed result. The request may have been billed.';
-
 interface RequestInput {
   images: PreparedImage[];
   prompt: string;
@@ -64,18 +63,9 @@ interface Reply {
   }[];
 }
 
-async function readReply(response: Response): Promise<Reply> {
-  if (!response.ok) {
-    switch (response.status) {
-      case 400: throw new GenerationError('Google rejected the request. Check the key, inputs and settings.');
-      case 401:
-      case 403: throw new GenerationError('Check the Google key and project access.');
-      case 429: throw new GenerationError('Google rate limit or quota reached. Check the project quota.');
-      default: throw new GenerationError(UNKNOWN);
-    }
-  }
+async function readJson(response: Response, limit: number): Promise<unknown> {
   const reader = response.body?.getReader();
-  if (!reader) throw new GenerationError(UNKNOWN);
+  if (!reader) throw new GoogleError('ifcrender.googleErrorUnknown');
   const decoder = new TextDecoder();
   let bytes = 0;
   let json = '';
@@ -83,9 +73,9 @@ async function readReply(response: Response): Promise<Reply> {
     const { done, value } = await reader.read();
     if (done) break;
     bytes += value.byteLength;
-    if (bytes > MAX_REPLY) {
+    if (bytes > limit) {
       await reader.cancel();
-      throw new GenerationError('Google returned an oversized response.');
+      throw new GoogleError('ifcrender.googleErrorInvalid');
     }
     json += decoder.decode(value, { stream: true });
   }
@@ -96,13 +86,13 @@ async function resultImage(reply: Reply): Promise<Blob> {
   const candidate = reply.candidates?.[0];
   if (reply.promptFeedback?.blockReason || ['SAFETY', 'IMAGE_SAFETY', 'PROHIBITED_CONTENT', 'IMAGE_PROHIBITED_CONTENT']
     .includes(candidate?.finishReason ?? '')) {
-    throw new GenerationError('Google blocked this generation. Review the brief and images.');
+    throw new GoogleError('ifcrender.googleErrorBlocked');
   }
   const image = candidate?.content?.parts?.find(part => !part.thought && part.inlineData)?.inlineData;
   if ((candidate?.finishReason && candidate.finishReason !== 'STOP') ||
       !image || typeof image.data !== 'string' || !image.data ||
       (image.mimeType !== 'image/png' && image.mimeType !== 'image/jpeg')) {
-    throw new GenerationError('Google returned no usable image.');
+    throw new GoogleError('ifcrender.googleErrorEmpty');
   }
   try {
     const binary = atob(image.data);
@@ -110,7 +100,7 @@ async function resultImage(reply: Reply): Promise<Blob> {
     for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
     return (await prepareImage(new Blob([bytes], { type: image.mimeType }), 'result')).blob;
   } catch {
-    throw new GenerationError('Google returned an invalid or oversized image.');
+    throw new GoogleError('ifcrender.googleErrorInvalid');
   }
 }
 
@@ -118,9 +108,9 @@ async function resultImage(reply: Reply): Promise<Blob> {
 export async function generateImage(key: string, input: RequestInput, signal: AbortSignal): Promise<Blob> {
   checkAccess(signal);
   const credential = key.trim();
-  if (!/^[!-~]+$/.test(credential)) throw new GenerationError('Enter a valid Google key.');
-  if (input.prompt.includes(credential)) throw new GenerationError('Remove your Google key from the brief.');
-  if (!Object.hasOwn(MODELS, input.model)) throw new GenerationError('Choose a supported image model.');
+  if (!/^[!-~]+$/.test(credential)) throw new GoogleError('ifcrender.googleErrorKey');
+  if (input.prompt.includes(credential)) throw new GoogleError('ifcrender.googleErrorSecret');
+  if (!Object.hasOwn(MODELS, input.model)) throw new GoogleError('ifcrender.googleErrorModel');
   const model = MODELS[input.model];
   let dispatched = false;
   try {
@@ -133,14 +123,22 @@ export async function generateImage(key: string, input: RequestInput, signal: Ab
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': credential },
       body, signal: requestSignal, credentials: 'omit', redirect: 'error', cache: 'no-store', referrerPolicy: 'no-referrer',
     });
-    const reply = await readReply(response);
+    if (!response.ok) {
+      const details = await readJson(response, 64 * 1024).catch(() => {
+        // swallow-ok: malformed, absent or oversized diagnostics use the HTTP status below.
+        return undefined;
+      });
+      throw rejection(response, details, model);
+    }
+    const reply = await readJson(response, MAX_REPLY) as Reply;
     checkAccess(signal);
     const blob = await resultImage(reply);
     checkAccess(signal);
     return blob;
   } catch (error) {
     checkAccess(signal);
-    if (error instanceof GenerationError) throw error;
-    throw new GenerationError(dispatched ? UNKNOWN : 'Could not prepare the Google request.');
+    if (error instanceof GenerationError || error instanceof GoogleError) throw error;
+    if (dispatched) throw new GoogleError('ifcrender.googleErrorUnknown');
+    throw new GenerationError('Could not prepare the Google request.');
   }
 }

@@ -205,6 +205,12 @@ describe('secret availability and key redaction (#5446 review)', () => {
 });
 
 describe('missingExternalGrants: a host grant never widens', () => {
+  it('compares exact DNS targets case-insensitively without mixing scopes (#13715)', () => {
+    const request = grants('network.fetch:API.3DBAG.NL');
+    expect(missingExternalGrants(request, grants('network.fetch:api.3dbag.nl'))).toEqual([]);
+    expect(missingExternalGrants(grants('secret.read:TOKEN'), grants('network.fetch:TOKEN'))).toHaveLength(1);
+  });
+
   it('covers a network request only with the exact same host', () => {
     const requested = grants('network.fetch:api.example.com');
     expect(missingExternalGrants(requested, grants('network.fetch:api.example.com'))).toEqual([]);

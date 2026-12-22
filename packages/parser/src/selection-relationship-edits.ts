@@ -2,7 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import type { IfcDataStore } from './columnar-parser.js';
-import { cacheableReadView } from './effective-metadata-record.js';
+import { cacheableReadView, matchesSourceIndexScope, sourceIndexScope, type SourceIndexScope } from './effective-metadata-record.js';
+import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
 import { selectionRelationshipOverlay } from './selection-relationship-overlay.js';
 
 export interface SelectionEditView {
@@ -16,9 +17,8 @@ export interface SelectionEditView {
   getPositionalMutationsForEntity?(id: number): ReadonlyMap<number, unknown> | null;
   isDeleted?(id: number): boolean;
 }
-interface Edits {
+interface Edits extends SourceIndexScope {
   revision: number | undefined;
-  source: IfcDataStore['source'];
   ids: Set<number>;
   subjects?: Map<number, Map<string, Set<number>>>;
 }
@@ -32,7 +32,7 @@ function editsFor(store: IfcDataStore, view: SelectionEditView): Edits {
     views = models.get(store);
     if (!views) { views = new WeakMap(); models.set(store, views); }
     const old = views.get(cacheableView);
-    if (old?.revision === revision && old.source === store.source) return old;
+    if (old?.revision === revision && matchesSourceIndexScope(old, store)) return old;
   }
   // Never derive property/quantity changes merely to find relationship edits.
   const candidates = view.getAttributeOverrideEntityIds?.() ?? view.getEffectiveChanges?.()
@@ -40,11 +40,11 @@ function editsFor(store: IfcDataStore, view: SelectionEditView): Edits {
   const ids = new Set<number>(), retypes = view.getTypeMutations?.();
   for (const id of new Set([...candidates, ...(retypes?.keys() ?? [])])) {
     // @raw-entity-enumeration-ok classify one edited record without reading its source attributes
-    const source = (store.entityIndex.byId.get(id) ?? store.deferredEntityIndex?.get(id))?.type;
+    const source = getEntityRefFromStore(store, id)?.type;
     const effective = retypes?.get(id)?.newType ?? view.getNewEntity?.(id)?.type ?? source;
     if (source?.toUpperCase().startsWith('IFCREL') || effective?.toUpperCase().startsWith('IFCREL')) ids.add(id);
   }
-  const result: Edits = { revision, source: store.source, ids };
+  const result: Edits = { revision, ...sourceIndexScope(store), ids };
   if (views && cacheableView) views.set(cacheableView, result);
   return result;
 }

@@ -154,12 +154,42 @@ export function interactiveProbe(count) {
   const SCENE_SETTLE_CAP_MS = 15000;
   const trace = globalThis.__IFC_LITE_LOAD_TRACE__;
   const s = globalThis.__ifc_lite_viewer_store__?.getState();
-  if (!trace || !s) return null;
+  if (!s) return null;
   const st = (globalThis.__benchSettle ??= {}); // persistent across polls, so the settle hold is bounded
   const t0 = globalThis.__benchT0;
-  const loads = trace.loads().filter((l) => l.start >= t0 - 50);
   // Times are relative to the input's change event when it was observed (H2), else to the arm.
   const t = st.change ?? t0;
+  const models = [...(s.models?.values?.() ?? [])];
+  const settled = !s.loading && models.length >= count && models.every((m) => m.loadState === 'complete' || m.loadState === undefined);
+  const diagnostics = loads => ({
+    spans: loads.map((l) => l.spans.filter((sp) => sp.end !== null && (sp.end - sp.start > 50 || sp.name === 'streaming.firstVisible'))
+      .map((sp) => ({ name: sp.name, startMs: Math.round(sp.start - t), ms: Math.round(sp.end - sp.start) }))),
+    // Every finished span, compact: [name, thread, startMs, durationMs, milestone, id, parentId], relative to the input event.
+    trace: loads.map((l) => ({ attrs: l.attrs ?? {}, startMs: l.start - t, endMs: l.end === null ? null : l.end - t,
+      spans: l.spans.filter((sp) => sp.end !== null)
+        .map((sp) => [sp.name, sp.thread, +(sp.start - t).toFixed(2), +(sp.end - sp.start).toFixed(2), sp.milestone ? 1 : 0, sp.id, sp.parentId]) })),
+  });
+  // The gigabyte probe times a streaming preview, then independently requires
+  // the OPFS index and hydrated properties. Never report whole-file timings here.
+  if (count === 1 && models.length === 1 && models[0].isUnboundedStreaming) {
+    if (!settled || !models[0].interactiveReady || !Number.isFinite(st.streamPaint) || st.streamPaint < t) return null;
+    const modelId = s.models.keys().next().value;
+    const session = globalThis.__ifc_lite_unbounded__;
+    if (!session || session !== st.streamSession || modelId !== st.streamModelId) return null;
+    // A visible warm preview can still be discarded. Keep its original rAF
+    // time provisional until the same session confirms the stripe hashes.
+    if (!session.isPreviewValidated?.()) return null;
+    session.recordFirstVisible?.(modelId, st.streamPaint);
+    const load = trace?.loads().findLast(l => l.loadId === modelId && l.start >= t0 - 50);
+    const paint = load?.spans.find(sp => sp.name === 'streaming.firstVisible' && sp.milestone)?.end;
+    if (!Number.isFinite(paint) || paint < t || Math.abs(paint - st.streamPaint) > 1e-6) {
+      return { error: 'Missing or stale streaming.firstVisible on the picked model load trace' };
+    }
+    return { firstFrameMs: paint - t, interactiveMs: Math.max(paint, st.at ?? 0) - t,
+      geometryMs: null, propsMs: null, loadPaths: ['streaming'], originAbs: t, ...diagnostics([load]) };
+  }
+  if (!trace) return null;
+  const loads = trace.loads().filter((l) => l.start >= t0 - 50);
   if (loads.length < count) return null;
   const end = (l, name) => l.spans.find((sp) => sp.name === name && sp.end !== null)?.end ?? null;
   // Full geometry = stream complete AND the GPU queue drained and finalized: the
@@ -174,8 +204,6 @@ export function interactiveProbe(count) {
     return Math.max(stream, ...l.spans.filter((sp) => DRAIN.test(sp.name)).map((sp) => sp.end));
   });
   const meta = loads.map((l) => end(l, 'parser.complete') ?? end(l, 'cache.storeReady'));
-  const models = [...(s.models?.values?.() ?? [])];
-  const settled = !s.loading && models.length >= count && models.every((m) => m.loadState === 'complete' || m.loadState === undefined);
   if (geomDone.some((v) => v === null) || meta.some((v) => v === null) || !settled) return null;
   // Wait for the frames after the publish and the settle, so both milestones are real paints.
   // A stalled rAF (hidden page) must not hang the probe: after 2 s the milestone stays null.
@@ -222,12 +250,7 @@ export function interactiveProbe(count) {
     loadPaths: loads.map((l) => l.attrs?.loadPath ?? l.attrs?.path ?? null),
     cacheTiers: loads.map((l) => l.attrs?.cacheTier ?? null),
     cacheHit: loads.map((l) => l.spans.some((sp) => sp.name === 'cache.lookup' && sp.attrs?.hit === true) || l.attrs?.loadPath === 'cache'),
-    spans: loads.map((l) => l.spans.filter((sp) => sp.end !== null && sp.end - sp.start > 50)
-      .map((sp) => ({ name: sp.name, startMs: Math.round(sp.start - t), ms: Math.round(sp.end - sp.start) }))),
-    // Every finished span, compact: [name, thread, startMs, durationMs, milestone, id, parentId], relative to the input event.
-    trace: loads.map((l) => ({ attrs: l.attrs ?? {}, startMs: l.start - t, endMs: l.end === null ? null : l.end - t,
-      spans: l.spans.filter((sp) => sp.end !== null)
-        .map((sp) => [sp.name, sp.thread, +(sp.start - t).toFixed(2), +(sp.end - sp.start).toFixed(2), sp.milestone ? 1 : 0, sp.id, sp.parentId]) })),
+    ...diagnostics(loads),
   };
 }
 

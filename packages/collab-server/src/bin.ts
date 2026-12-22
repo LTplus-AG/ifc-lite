@@ -10,6 +10,7 @@ import { FsBlobStorage } from './blob-route.js';
 import { resolveBlobGcConfig, startBlobGc } from './blob-gc-worker.js';
 import { FsLayerRegistry } from './layer-registry-fs.js';
 import { createAccessControl } from './access-control.js';
+import { makeRegistryOperatorAuthorizer } from './http-authorizers.js';
 
 // `PORT` is the convention most hosts inject (Railway, Render, Fly, …).
 const port = Number(process.env.COLLAB_PORT ?? process.env.PORT ?? 1234);
@@ -30,6 +31,7 @@ const tokenSecret = process.env.COLLAB_TOKEN_SECRET;
 const layerRegistryEnabled = ['1', 'true'].includes(
   (process.env.COLLAB_LAYER_REGISTRY ?? '').toLowerCase(),
 );
+const registryToken = process.env.COLLAB_REGISTRY_TOKEN?.trim();
 // One notification consumer via env (08-review.md §8.7); programmatic
 // deployments pass a full webhook list through startCollabServer instead.
 const registryWebhookUrl = process.env.COLLAB_REGISTRY_WEBHOOK_URL;
@@ -45,6 +47,9 @@ const registryWebhooks = registryWebhookUrl
   : [];
 
 async function main() {
+  if (layerRegistryEnabled && registryToken && registryToken === tokenSecret) {
+    throw new Error('COLLAB_REGISTRY_TOKEN must differ from COLLAB_TOKEN_SECRET');
+  }
   if (!tokenSecret) {
     const loopback = host === '127.0.0.1' || host === '::1' || host === 'localhost';
     // Without a signing secret the server runs fully open (anonymous editor):
@@ -97,6 +102,7 @@ async function main() {
       ? { layerRegistry: { store: new FsLayerRegistry(dataDir), webhooks: registryWebhooks } }
       : {}),
     ...(accessControl ? accessControl.serverOptions : {}),
+    ...(layerRegistryEnabled && registryToken ? { authorizeRegistry: makeRegistryOperatorAuthorizer(registryToken) } : {}),
   });
   const blobGc = startBlobGc({
     dataDir,
@@ -104,11 +110,11 @@ async function main() {
     roomManager: handle.roomManager,
     config: blobGcConfig,
   });
-  const registryLocked = layerRegistryEnabled && accessControl !== null;
+  const registryLocked = layerRegistryEnabled && !registryToken;
   const registryMode = registryLocked ? 'fs (locked)' : layerRegistryEnabled ? 'fs' : 'off';
   if (registryLocked) {
     console.warn(
-      '[collab-server] WARNING: COLLAB_LAYER_REGISTRY is set with COLLAB_TOKEN_SECRET, but room tokens cannot authorize the layer registry. Every /api/v1 request will return 401.',
+      '[collab-server] WARNING: COLLAB_LAYER_REGISTRY is enabled without COLLAB_REGISTRY_TOKEN. Layer registry requests will return 401.',
     );
   }
   console.log(

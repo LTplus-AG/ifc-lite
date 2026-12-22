@@ -102,9 +102,9 @@ export function createLensDataProvider(
   // Lens evaluation reads several fields inside forEachEntity's callback.
   // Carry that exact model-local ref through the callback so a million-row
   // lens does not ask modelSlice to sort the federation for every field read.
-  const current = { entry: null as unknown as ModelEntry, expressId: 0 };
+  let current: { entry: ModelEntry; expressId: number } | null = null;
   let currentGlobalId: number | null = null;
-  const resolve = (globalId: number) => currentGlobalId === globalId
+  const resolve = (globalId: number) => current !== null && currentGlobalId === globalId
     ? current
     : resolveGlobalId(globalId, entries, models.size > 0 ? resolveRef : undefined);
 
@@ -130,8 +130,12 @@ export function createLensDataProvider(
         for (const { expressId } of effectiveRows(entry)) {
           const globalId = toGlobalIdFromModels(models, entry.id, expressId);
           currentGlobalId = globalId;
-          current.entry = entry;
-          current.expressId = expressId;
+          if (current === null) {
+            current = { entry, expressId };
+          } else {
+            current.entry = entry;
+            current.expressId = expressId;
+          }
           callback(globalId, entry.id);
         }
       }

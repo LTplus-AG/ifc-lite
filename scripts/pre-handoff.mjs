@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { execFileSync, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, unlinkSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -154,6 +154,69 @@ export function nonInteractiveGit(root, { timeout = 60000, env = process.env } =
   return (args) => spawnSync('git', args, { cwd: root, encoding: 'utf8', timeout, killSignal: 'SIGKILL', env: gitEnv });
 }
 
+const FETCH_REF_DIR = 'refs/worktree/pre-handoff';
+const FETCH_REF_PREFIX = `${FETCH_REF_DIR}/`;
+const FETCH_REF_PID = /^(\d+)-[0-9a-f]+(?:\.lock)?$/;
+
+function isPidAlive(pid) {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return false;
+  if (pid === process.pid) return true;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error?.code === 'EPERM';
+  }
+}
+
+function isLiveFetchRefEntry(name) {
+  const match = FETCH_REF_PID.exec(name);
+  return match !== null && isPidAlive(Number(match[1]));
+}
+
+/**
+ * Remove leftover per-worktree fetch refs and `.lock` files left behind when
+ * a previous pre-handoff run was killed (SIGKILL/Ctrl-C) before its `finally`
+ * ran. Entries belonging to a still-running PID on this host are left untouched
+ * so concurrent runs in the same worktree do not interfere. Note: PID liveness
+ * only sees the local PID namespace; if a container and host share a worktree,
+ * a concurrent run across namespaces could have its throwaway ref swept and
+ * safely fall back to the local ref with a WARN row.
+ */
+export function sweepStaleFetchRefs(root, git = nonInteractiveGit(root)) {
+  const dirRes = git(['rev-parse', '--git-path', FETCH_REF_DIR]);
+  if (dirRes.status === 0 && dirRes.stdout.trim()) {
+    const refDir = resolve(root, dirRes.stdout.trim());
+    let entries = [];
+    try {
+      entries = readdirSync(refDir, { withFileTypes: true });
+    } catch (error) {
+      if (error?.code !== 'ENOENT') console.warn(`Pre-handoff: could not read ${refDir}: ${error.message}`);
+    }
+    // Remove stale `.lock` files before `git update-ref -d` so a dead run's
+    // lock cannot block deleting its committed ref.
+    for (const entry of entries) {
+      if (!entry.isFile() || !entry.name.endsWith('.lock') || isLiveFetchRefEntry(entry.name)) continue;
+      try {
+        unlinkSync(resolve(refDir, entry.name));
+      } catch (error) {
+        if (error?.code !== 'ENOENT') console.warn(`Pre-handoff: could not remove stale lock ${entry.name}: ${error.message}`);
+      }
+    }
+  }
+  const refsRes = git(['for-each-ref', '--format=%(refname)', FETCH_REF_PREFIX]);
+  if (refsRes.status !== 0) return;
+  for (const refName of refsRes.stdout.split('\n').map((line) => line.trim()).filter(Boolean)) {
+    const leaf = refName.slice(FETCH_REF_PREFIX.length);
+    if (!leaf || isLiveFetchRefEntry(leaf)) continue;
+    const del = git(['update-ref', '-d', refName]);
+    if (del.status !== 0) {
+      const why = del.error?.message ?? (del.stderr?.trim().split('\n')[0] || `exit ${del.status}`);
+      console.warn(`Pre-handoff: could not remove stale ref ${refName}: ${why}`);
+    }
+  }
+}
+
 /**
  * Pin the base to SHAs once. `origin/main` is only as fresh as the checkout's
  * fetch refspec: on fleet mirrors `git fetch origin main` left it stale, and
@@ -161,26 +224,32 @@ export function nonInteractiveGit(root, { timeout = 60000, env = process.env } =
  * set (a false OBSERVED). So main is fetched with an explicit refspec into a
  * throwaway per-worktree ref, read once, and deleted. `--refmap=` keeps the
  * configured refspec out of it: a mirror's `+refs/*:refs/*` would otherwise
- * rewrite local branches, main included.
+ * rewrite local branches, main included. `--no-auto-maintenance` and
+ * `--no-recurse-submodules` keep background/foreground gc and submodule work
+ * from tripping the 60 s fetch timeout.
  * Both refs are fully qualified: a bare `main` fetch source resolves a tag
  * named `main` before the branch, and a bare `origin/main` resolves a local
  * branch named `origin/main` before the remote-tracking ref.
  * The fetch is bounded and asks for no credentials (see nonInteractiveGitEnv),
  * so an unreachable remote falls back to the local ref instead of hanging the
  * handoff; `stale` then carries the reason for the results table.
+ * Note: an explicit `--base origin/main` also triggers this fetch path (exact
+ * match on `'origin/main'`); pass a commit SHA or `refs/remotes/origin/main`
+ * to skip the fetch.
  * Returns the merge base (diff-scoped gates, oracle) and the base tip
  * (silent-revert merges against the tip), or null when either is unresolvable.
  */
 export function resolveFetchedBase(root, ref, git = nonInteractiveGit(root)) {
+  sweepStaleFetchRefs(root, git);
   const sha = (args) => { const r = git(args); return r.status === 0 ? r.stdout.trim() || null : null; };
   const isOriginMain = ref === 'origin/main';
   let tip = null, stale = null;
   if (isOriginMain) {
-    const fetched = `refs/worktree/pre-handoff/${process.pid}-${randomBytes(4).toString('hex')}`;
+    const fetched = `${FETCH_REF_PREFIX}${process.pid}-${randomBytes(4).toString('hex')}`;
     let why = null;
     try {
       const fetch = git(['-c', 'credential.interactive=never', 'fetch', '--quiet', '--no-tags', '--no-write-fetch-head',
-        '--refmap=', 'origin', `+refs/heads/main:${fetched}`]);
+        '--no-auto-maintenance', '--no-recurse-submodules', '--refmap=', 'origin', `+refs/heads/main:${fetched}`]);
       if (fetch.status !== 0) why = fetch.error?.message ?? (fetch.signal ? `killed by ${fetch.signal}` : fetch.stderr?.trim().split('\n')[0] || `exit ${fetch.status}`);
       else tip = sha(['rev-parse', '--verify', '--quiet', `${fetched}^{commit}`]);
       if (!why && !tip) why = 'the fetched ref did not resolve to a commit';

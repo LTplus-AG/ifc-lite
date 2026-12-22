@@ -6,6 +6,8 @@
  * Italian translations for IDS validation (IDS-011)
  */
 
+import { auditIt } from './audit-it.js';
+
 export const it = {
   // ============================================================================
   // Status
@@ -259,4 +261,9 @@ export const it = {
     runValidation: 'Avvia validazione',
     clearResults: 'Cancella risultati',
   },
+
+  // ============================================================================
+  // IDS Document Audit
+  // ============================================================================
+  audit: auditIt,
 };

@@ -19,6 +19,8 @@ import { useTranslation } from '@/i18n';
 import { getPanelDef } from '@/lib/panels/registry';
 import { renderPanelBody } from '@/lib/panels/renderPanelBody';
 import { PortalContainerProvider } from '@/components/ui/portal-container';
+import { IconButton } from '@/components/ui/icon-button';
+import { TooltipProvider } from '@/components/ui/tooltip';
 import {
   subscribePanelWindows,
   getPanelWindowsSnapshot,
@@ -61,9 +63,12 @@ function PanelWindowChrome({ entry }: { entry: PanelWindowEntry }) {
 
   return (
     <PortalContainerProvider container={entry.win.document.body}>
-      <PanelWindowChromeShell title={title} Icon={def?.Icon} kind={entry.kind} onDock={dock} onClose={close}>
-        {renderPanelBody(entry.id, close)}
-      </PanelWindowChromeShell>
+      {/* Radix closes a hoverable tooltip from `pointermove` on the main document, which never sees this window's pointer. */}
+      <TooltipProvider delayDuration={300} disableHoverableContent>
+        <PanelWindowChromeShell title={title} Icon={def?.Icon} kind={entry.kind} onDock={dock} onClose={close}>
+          {renderPanelBody(entry.id, close)}
+        </PanelWindowChromeShell>
+      </TooltipProvider>
     </PortalContainerProvider>
   );
 }
@@ -86,22 +91,20 @@ export function PanelWindowChromeShell({ title, Icon, kind, onDock, onClose, chi
         <span className="text-xs uppercase tracking-wide text-muted-foreground shrink-0">
           {t(kind === 'pip' ? 'shellChrome.panelWindowHost.kindPip' : 'shellChrome.panelWindowHost.kindWindow')}
         </span>
-        <button
-          type="button"
-          title={t('shellChrome.panelWindowHost.dockTitle')}
+        <IconButton
+          size="icon-2xs"
+          label={t('shellChrome.panelWindowHost.dockTitle')}
           onClick={onDock}
-          className="h-6 w-6 inline-flex items-center justify-center rounded hover:bg-muted transition-colors"
         >
           <PinOff className="h-3.5 w-3.5" />
-        </button>
-        <button
-          type="button"
-          title={t('shellChrome.panelWindowHost.closeWindowTitle')}
+        </IconButton>
+        <IconButton
+          size="icon-2xs"
+          label={t('shellChrome.panelWindowHost.closeWindowTitle')}
           onClick={onClose}
-          className="h-6 w-6 inline-flex items-center justify-center rounded hover:bg-muted transition-colors"
         >
           <X className="h-3.5 w-3.5" />
-        </button>
+        </IconButton>
       </div>
       <div className="flex-1 min-h-0 overflow-hidden">{children}</div>
       {/* Decorative hint strip — reinforces that this content is live. */}

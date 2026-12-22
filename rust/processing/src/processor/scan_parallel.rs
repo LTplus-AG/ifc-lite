@@ -34,6 +34,10 @@ pub(super) struct ParallelScanBatch<'a> {
     pub(super) skipped_entities: usize,
     pub(super) index: Option<ProcessingIndex>,
     pub(super) has_texture_maps: bool,
+    /// The stitched refusal count and malformed-stop flag, for the caller
+    /// to report once per load (#3395, #3695).
+    pub(super) refused: usize,
+    pub(super) malformed: bool,
 }
 
 pub(super) fn eligible(content: &[u8], quick: bool) -> bool {
@@ -214,8 +218,6 @@ pub(super) fn scan_shards<'a>(
         return None;
     }
 
-    ifc_lite_core::report_scan_diagnostics(refused, malformed);
-
     let index = need_index.then(|| IndexBuilder::finish_rows(compact_rows));
     let skipped_entities = total_records.saturating_sub(events.len());
     Some(ParallelScanBatch {
@@ -223,5 +225,7 @@ pub(super) fn scan_shards<'a>(
         skipped_entities,
         index,
         has_texture_maps,
+        refused,
+        malformed,
     })
 }

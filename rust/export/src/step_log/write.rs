@@ -216,7 +216,7 @@ fn emit<W: Write>(content: &[u8], opts: &StepOptions, log: &MutationLog, fresh_s
         return Err(invalid(format!("export_step_with_log: {}", super::georef::IFC2X3_REFUSAL)));
     }
     let wanted = touched(log);
-    let mut base = BaseSets::new(&src, &wanted);
+    let mut base = BaseSets::new(&src, family, &wanted);
     let overlay = replay(&log.mutations, &log.new_entities, &mut base)
         .map_err(|e| invalid(format!("export_step_with_log: {}", e.0)))?;
     let mut pass = Pass::new(&src, family, overlay);

@@ -13,15 +13,20 @@ function meta(tileId: number, x: number): UnboundedTileMeta {
   return { tileId, min: [x, 0, 0], max: [x + 2, 2, 2], productCount: 1, sampleProductId: tileId + 200, rgba8: 0 };
 }
 
-function encoded(tileId: number) {
+function encoded(tileId: number, flatTriangles = 0) {
   return encodeTilePayload({
     tileId, originYup: [0, 0, 0], boundsMin: [0, 0, 0], boundsMax: [1, 1, 1],
     productIds: Uint32Array.of(tileId + 200), productColors: Uint32Array.of(0xff123456),
-    opaquePages: [], transparentPages: [], prototypes: [], instancedGroups: [], flatTriangles: 0, instanceCount: 0,
+    opaquePages: [], transparentPages: [], prototypes: [], instancedGroups: [], flatTriangles, instanceCount: 0,
   });
 }
 
-function setup(tiles: UnboundedTileMeta[], read: (id: number) => Promise<ArrayBuffer | null>, missing = 0) {
+function setup(
+  tiles: UnboundedTileMeta[],
+  read: (id: number) => Promise<ArrayBuffer | null>,
+  missing = 0,
+  meshBuffer = (id: number) => encoded(id, 1),
+) {
   const visible = new Set([0]);
   const saved: number[] = [], meshed: number[] = [], warnings: Error[] = [], uploaded: number[] = [];
   const controller = new AbortController();
@@ -42,7 +47,7 @@ function setup(tiles: UnboundedTileMeta[], read: (id: number) => Promise<ArrayBu
       async mesh({ tileId, productIds }) {
         assert.equal(productIds[0], tileId + 200);
         meshed.push(tileId);
-        return { buffer: encoded(tileId), missingDependencies: missing,
+        return { buffer: meshBuffer(tileId), missingDependencies: missing,
           missingProducts: new Uint32Array(), failedProducts: new Uint32Array() };
       },
     },
@@ -107,6 +112,80 @@ describe('streaming demand (#13165)', () => {
     assert.deepEqual(s.warnings, []);
   });
 
+  it('takes a probe tile next without opening a third read slot (#13165)', async () => {
+    const target = meta(4, 1_000_000);
+    const started: number[] = [];
+    const resume: Array<() => void> = [];
+    const s = setup([meta(1, 1), meta(2, 2), meta(3, 3), target], id => {
+      started.push(id);
+      return new Promise(resolve => resume.push(() => resolve(encoded(id))));
+    });
+    try {
+      s.demand.update([0, 0, 0], 800, 0);
+      s.demand.setProbeTile(target);
+      assert.deepEqual(started, [1, 2]);
+      resume[0]!();
+      await setImmediate();
+      assert.deepEqual(started, [1, 2, 4]);
+      s.demand.setProbeTile();
+      resume[2]!();
+      await setImmediate();
+      assert.ok(!s.visible.has(4), 'an abandoned probe result may not upload');
+      assert.deepEqual(started, [1, 2, 4, 3]);
+    } finally {
+      s.controller.abort();
+      for (const unblock of resume) unblock();
+      await setImmediate();
+    }
+  });
+
+  it('queues a product bounds mesh in a normal slot and never uploads it (#13165)', async () => {
+    const resume: Array<() => void> = [];
+    const s = setup([meta(1, 1), meta(2, 2), meta(3, 3)], id =>
+      new Promise(resolve => resume.push(() => resolve(encoded(id)))));
+    try {
+      s.demand.update([0, 0, 0], 800, 0);
+      const pending = s.demand.probeProductBounds(meta(9, 9), 209, s.controller.signal);
+      assert.equal(resume.length, 2);
+      assert.deepEqual(s.meshed, []);
+      resume[0]!();
+      assert.deepEqual(await pending, { min: [0, 0, 0], max: [1, 1, 1] });
+      assert.deepEqual(s.meshed, [9]);
+      assert.ok(!s.uploaded.includes(9));
+      assert.ok(!s.saved.includes(9));
+    } finally {
+      s.controller.abort();
+      for (const unblock of resume) unblock();
+      await setImmediate();
+    }
+  });
+
+  it('requires the exact mapped occurrence for the Campus late pick (#13165)', async () => {
+    const id = 107882594;
+    const tile = meta(id - 200, 0);
+    async function probe(ids: number[], count = ids.length, extraBytes = 0) {
+      const instances = new Uint8Array(ids.length * 56 + extraBytes);
+      const view = new DataView(instances.buffer);
+      ids.forEach((value, i) => view.setUint32(i * 56 + 52, value, true));
+      const s = setup([tile], async () => null, 0, tileId => encodeTilePayload({
+        tileId, originYup: [0, 0, 0], boundsMin: [1, 2, 3], boundsMax: [4, 5, 6],
+        productIds: new Uint32Array(), productColors: new Uint32Array(),
+        opaquePages: [], transparentPages: [], prototypes: [], flatTriangles: 0, instanceCount: count,
+        instancedGroups: [{ repMapId: 118, protoKey: 0, instances }],
+      }));
+      try {
+        return await s.demand.probeProductBounds(tile, id, s.controller.signal);
+      } finally {
+        s.controller.abort();
+      }
+    }
+    assert.deepEqual(await probe([id]), { min: [1, 2, 3], max: [4, 5, 6] });
+    await assert.rejects(probe([id + 1]), /no mesh bounds/);
+    await assert.rejects(probe([id, id + 1]), /no mesh bounds/);
+    await assert.rejects(probe([id], 2), /no mesh bounds/);
+    await assert.rejects(probe([id], 1, 1), /no mesh bounds/);
+  });
+
   it('rejects a wrong-ID cache entry and never persists incomplete geometry', async () => {
     for (const missing of [0, 1]) {
       const s = setup([meta(1, 0)], async () => encoded(2), missing);
@@ -117,5 +196,140 @@ describe('streaming demand (#13165)', () => {
       assert.deepEqual(s.saved, missing ? [] : [1]);
       assert.equal(s.warnings.length, missing);
     }
+  });
+
+  it('preserves HLOD fallback without uploading or evicting preview when an incomplete tile has zero geometry', async () => {
+    const visible = new Set([0]);
+    const meshed: number[] = [], uploaded: number[] = [], warnings: Error[] = [];
+    const controller = new AbortController();
+    const demand = new TileDemand([meta(1, 0)], {
+      signal: controller.signal,
+      cache: {
+        readCachedTile: async () => null,
+        readTileProducts: async () => Uint32Array.of(201),
+        writeCachedTile: async () => true,
+      },
+      layer: {
+        hasTile: id => visible.has(id),
+        evictTile: id => { visible.delete(id); },
+        uploadTile: tile => { visible.add(tile.tileId); return true; },
+      },
+      meshers: {
+        async mesh({ tileId }) {
+          meshed.push(tileId);
+          return {
+            buffer: encoded(tileId, 0),
+            missingDependencies: 0,
+            missingProducts: new Uint32Array(),
+            failedProducts: Uint32Array.of(201),
+          };
+        },
+      },
+      onWarning: err => warnings.push(err),
+      onUpload: tile => { uploaded.push(tile.tileId); },
+    });
+    try {
+      demand.update([1, 1, 1], 800, 0);
+      await setImmediate();
+      assert.deepEqual(meshed, [1]);
+      assert.deepEqual(uploaded, [], 'empty failed tile must not upload to GPU');
+      assert.equal(visible.has(1), false, 'empty failed tile must not become resident and suppress HLOD');
+      assert.equal(visible.has(0), true, 'preview tile 0 must not be evicted by an empty failed tile');
+      assert.equal(warnings.length, 1);
+
+      // Moving the camera later must not spin-retry the permanently empty failed tile.
+      demand.update([2, 1, 1], 800, 200);
+      await setImmediate();
+      assert.deepEqual(meshed, [1], 'failed empty tile must not spin-retry on camera movement');
+    } finally {
+      controller.abort();
+    }
+  });
+
+  it('excludes permanently empty-failed tiles from target selection so they cannot starve healthy tiles beyond capacity', async () => {
+    const n = DEFAULT_MAX_RESIDENT_TILES;
+    // n failed tiles close to origin + 1 healthy tile slightly farther away (would be displaced if failed tiles kept slots).
+    const tiles = Array.from({ length: n }, (_, i) => meta(i + 1, 1));
+    const healthyId = n + 1;
+    tiles.push(meta(healthyId, 50));
+    const visible = new Set([0]);
+    const uploaded: number[] = [];
+    const controller = new AbortController();
+    const demand = new TileDemand(tiles, {
+      signal: controller.signal,
+      cache: {
+        readCachedTile: async () => null,
+        readTileProducts: async id => Uint32Array.of(id + 200),
+        writeCachedTile: async () => true,
+      },
+      layer: {
+        hasTile: id => visible.has(id),
+        evictTile: id => { visible.delete(id); },
+        uploadTile: tile => { visible.add(tile.tileId); return true; },
+      },
+      meshers: {
+        async mesh({ tileId }) {
+          if (tileId !== healthyId) {
+            return {
+              buffer: encoded(tileId, 0),
+              missingDependencies: 0,
+              missingProducts: new Uint32Array(),
+              failedProducts: Uint32Array.of(tileId + 200),
+            };
+          }
+          return {
+            buffer: encoded(tileId, 2),
+            missingDependencies: 0,
+            missingProducts: new Uint32Array(),
+            failedProducts: new Uint32Array(),
+          };
+        },
+      },
+      onWarning: () => {},
+      onUpload: tile => { uploaded.push(tile.tileId); },
+    });
+    try {
+      demand.update([0, 0, 0], 800, 0);
+      // Drain microtask/immediate turns while failed tiles backfill into the healthy tile.
+      for (let i = 0; i < 12 && !visible.has(healthyId); i++) await setImmediate();
+      assert.equal(visible.has(healthyId), true, 'healthy tile beyond capacity must be backfilled once closer tiles permanently fail');
+      assert.deepEqual(uploaded, [healthyId]);
+    } finally {
+      controller.abort();
+    }
+  });
+
+  it('classifies deterministic 32 MiB mesh-budget rejection as permanent, backfills healthy tiles, and keeps transient errors retryable', async () => {
+    const n = DEFAULT_MAX_RESIDENT_TILES, backfilledId = n + 1;
+    const tiles: UnboundedTileMeta[] = [meta(1, 0), ...Array.from({ length: n - 1 }, (_, i) => meta(i + 2, 5)), meta(backfilledId, 50)];
+    const visible = new Set([0]), meshedCounts = new Map<number, number>();
+    let transientFailedOnce = false;
+    const controller = new AbortController();
+    const demand = new TileDemand(tiles, {
+      signal: controller.signal,
+      cache: { readCachedTile: async () => null, readTileProducts: async id => Uint32Array.of(id + 500), writeCachedTile: async () => true },
+      layer: { hasTile: id => visible.has(id), evictTile: id => { visible.delete(id); }, uploadTile: tile => { visible.add(tile.tileId); return true; } },
+      meshers: {
+        async mesh({ tileId }) {
+          meshedCounts.set(tileId, (meshedCounts.get(tileId) ?? 0) + 1);
+          if (tileId === 1) throw new Error('RangeError: IFC tile mesh budget exceeded');
+          if (tileId === 2 && !transientFailedOnce) { transientFailedOnce = true; throw new Error('IFC mesher failed'); }
+          return { buffer: encoded(tileId, 2), missingDependencies: 0, missingProducts: new Uint32Array(), failedProducts: new Uint32Array() };
+        },
+      },
+      onWarning: () => {}, onUpload: () => {},
+    });
+    try {
+      demand.update([0, 0, 0], 800, 0);
+      for (let i = 0; i < 20 && !visible.has(backfilledId); i++) await setImmediate();
+      assert.equal(visible.has(1), false, 'oversized tile must stay unuploaded (HLOD proxy preserved)');
+      assert.equal(visible.has(backfilledId), true, '96th healthy tile must backfill the oversized tile slot');
+      assert.equal(visible.has(2), false, 'transiently failed tile waits for next view update');
+      demand.update([1, 0, 0], 800, 200);
+      for (let i = 0; i < 10 && !visible.has(2); i++) await setImmediate();
+      assert.equal(visible.has(2), true, 'transient failure must remain retryable on camera movement');
+      assert.equal(meshedCounts.get(1), 1, 'oversized mesh-budget tile must not be retried on camera movement');
+      assert.equal(meshedCounts.get(2), 2, 'transiently failed tile must retry once on camera movement');
+    } finally { controller.abort(); }
   });
 });

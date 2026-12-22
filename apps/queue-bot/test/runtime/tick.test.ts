@@ -54,7 +54,7 @@ function scriptMerge(gh: FakeGitHub, opts: { merged?: boolean; mergeStatus?: num
   gh.on('GET', `${API}/git/ref/heads/main`, { status: 200, body: { object: { sha: opts.merged ? MERGED : MAIN } } });
   gh.on('GET', `${API}/pulls/42`, {
     status: 200,
-    body: { number: 42, state: opts.merged ? 'closed' : 'open', merged: !!opts.merged, merge_commit_sha: opts.merged ? MERGED : null, title: 't', body: '', user: { login: 'dev' }, head: { sha: P.headSha }, base: { ref: 'main' } },
+    body: { number: 42, state: opts.merged ? 'closed' : 'open', merged: !!opts.merged, merge_commit_sha: opts.merged ? MERGED : null, title: 't', body: '', user: { login: 'dev' }, head: { sha: P.headSha, ref: P.headRef }, base: { ref: 'main' } },
   });
   gh.on('GET', `${API}/pulls/42/commits`, { status: 200, body: [] });
   gh.on('PUT', `${API}/pulls/42/merge`, opts.mergeStatus ? { status: opts.mergeStatus, body: { message: 'not mergeable' } } : { status: 200, body: { sha: MERGED, merged: true } });
@@ -517,8 +517,12 @@ describe('runTick', () => {
       expect(report.actions.find((a) => a.kind === 'label')).toMatchObject({ status: 'failed' });
       expect(replies).toHaveLength(1);
       expect(replies[0]).not.toContain('released from hold');
-      expect(replies[0]).toContain('`/queue release` did not take effect');
+      expect(replies[0]).toContain('`/queue release` outcome could not be verified');
       expect(replies[0]).toContain('502');
+
+      const rejected = await releaseTick({ status: 422, body: { message: 'Validation Failed' } });
+      expect(rejected.replies[0]).toContain('`/queue release` did not take effect');
+      expect(rejected.replies[0]).toContain('422');
     });
 
     it('a command whose action a pause kept from starting does not claim it started', async () => {

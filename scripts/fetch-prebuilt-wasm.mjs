@@ -47,6 +47,7 @@ const payloads = [
   { exportKey: './ifcx-param', dir: 'pkg-ifcx-param', stem: 'ifc-lite-ifcx-param' },
   { exportKey: './semantic', dir: 'pkg-semantic', stem: 'ifc-lite-semantic' },
   { exportKey: './render-optics', dir: 'pkg-render-optics', stem: 'ifc-lite-render-optics' },
+  { exportKey: './solar', dir: 'pkg-solar', stem: 'ifc-lite-solar' },
 ].filter((payload) => Boolean(wasmPkgJson.exports?.[payload.exportKey])).map((payload) => {
   const output = `packages/wasm/${payload.dir}`;
   return { ...payload, out: join(rootDir, output), destination: { stem: payload.stem, output } };

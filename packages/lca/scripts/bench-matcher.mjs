@@ -3,8 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Score a matcher on test/fixtures/match-benchmark.json against the bundled
- * KBOB edition. Needs `pnpm build` first.
+ * Score a matcher on test/fixtures/match-benchmark.json against its pinned
+ * KBOB edition from lcadata.ch. Requires network access and `pnpm build` first.
  *
  *   node scripts/bench-matcher.mjs                 # lexical only
  *   IFC_LITE_AI_MODEL=... IFC_LITE_AI_API_KEY=... node scripts/bench-matcher.mjs --model
@@ -24,12 +24,11 @@ if (unknown.length > 0) {
 // Imported after the argument check, so a bad argument fails even without a build.
 const { createRootBudget } = await import('@ifc-lite/ai');
 const { chatCompletionsTransport, flowAiConfig } = await import('@ifc-lite/ai/chat-completions');
-const { lexicalMatcher, parseDataset } = await import('../dist/index.js');
+const { lexicalMatcher, lcadataSource } = await import('../dist/index.js');
 const { modelMatcher } = await import('../dist/model-matcher.js');
 const { scoreBenchmark } = await import('../test/fixtures/score-benchmark.mjs');
 
 const read = (path) => JSON.parse(readFileSync(new URL(path, import.meta.url), 'utf8'));
-const kbob = parseDataset(read('../datasets/kbob-2009-1-2022-v9.0.json'));
 const bench = read('../test/fixtures/match-benchmark.json');
 
 function matcherFromArgs() {
@@ -42,6 +41,7 @@ function matcherFromArgs() {
 }
 
 const { label, matcher } = matcherFromArgs();
+const kbob = await lcadataSource({ version: bench.dataset }).load();
 for (const set of ['cases', 'holdout']) {
   // Four at a time: polite to rate limits.
   const r = await scoreBenchmark(matcher, kbob, bench[set], 4);

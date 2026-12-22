@@ -39,20 +39,17 @@ fn core_5_decoder_error_message_is_bounded_not_sized_by_the_record() {
 
 /// CORE-24: the columnar index stores `u32` spans. A native source past 4 GiB
 /// used to wrap them in release builds (only a `debug_assert` stood guard), so
-/// `lookup` returned the span of some other bytes. Whatever the constructor
-/// does with such a span, it must never hand back a different one.
+/// `lookup` returned the span of some other bytes. A `u32` column cannot hold
+/// such a span, so both constructors refuse it. 64-bit only: the span itself
+/// is not a `usize` on a 32-bit target.
+#[cfg(target_pointer_width = "64")]
 #[test]
-fn core_24_columnar_index_never_returns_a_wrapped_span() {
+fn core_24_columnar_index_refuses_a_span_past_4_gib() {
     let start = 5_000_000_000usize;
-    let end = start + 64;
     let mut map: EntityIndex = Default::default();
-    map.insert(7, (start, end));
-    match ColumnarEntityIndex::from_hashmap(&map) {
-        Ok(index) => assert_eq!(index.lookup(7), Some((start, end))),
-        Err(e) => assert!(e.to_string().contains("4 GiB"), "{e}"),
-    }
-    match ColumnarEntityIndex::from_hashmap_consuming(map) {
-        Ok(index) => assert_eq!(index.lookup(7), Some((start, end))),
-        Err(e) => assert!(e.to_string().contains("4 GiB"), "{e}"),
-    }
+    map.insert(7, (start, start + 64));
+    let refused = ColumnarEntityIndex::from_hashmap(&map).err().expect("from_hashmap must refuse");
+    assert!(refused.to_string().contains("4 GiB"), "{refused}");
+    let refused = ColumnarEntityIndex::from_hashmap_consuming(map).err().expect("from_hashmap_consuming must refuse");
+    assert!(refused.to_string().contains("4 GiB"), "{refused}");
 }

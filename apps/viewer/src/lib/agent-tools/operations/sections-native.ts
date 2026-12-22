@@ -2,11 +2,11 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import type { JSONSchemaType } from 'ajv';
-import type { SectionCapStyle } from '@/store/types';
 import { useViewerStore } from '@/store';
 import { isToolAvailable } from '@/lib/features/tools';
-import { viewerOperation, emptySchema, pointSchema } from './contract';
+import { viewerOperation, schemaViewerOperation, emptySchema, pointSchema } from './contract';
 import { disabled, invalidInput, unavailable } from './refusals';
+import { parseSectionCapStylePatch } from './schema-parsers';
 const outputSchema = { type: 'object', properties: { native_json: { type: 'string' } }, required: ['native_json'], additionalProperties: false };
 function snapshot() {
   const s = useViewerStore.getState();
@@ -20,14 +20,14 @@ function change<T>(id: string, description: string, schema: JSONSchemaType<T>, a
   });
 }
 const rgba = { type: 'array', items: { type: 'number', minimum: 0, maximum: 1 }, minItems: 4, maxItems: 4, nullable: true };
-const capSchema = { type: 'object', properties: {
+const capSchema: Record<string, unknown> = { type: 'object', properties: {
   fillColor: rgba, strokeColor: rgba,
   pattern: { type: 'string', enum: ['solid', 'diagonal', 'crossHatch', 'horizontal', 'vertical', 'concrete', 'brick', 'insulation'], nullable: true },
   fillMode: { type: 'string', enum: ['uniform', 'element'], nullable: true },
   spacingPx: { type: 'number', minimum: 2, maximum: 1000, nullable: true },
   angleRad: { type: 'number', nullable: true }, secondaryAngleRad: { type: 'number', nullable: true },
   widthPx: { type: 'number', minimum: 1, maximum: 100, nullable: true },
-}, required: [], additionalProperties: false } as unknown as JSONSchemaType<Partial<SectionCapStyle>>;
+}, required: [], additionalProperties: false };
 export const nativeSectionOperations = [
   viewerOperation({ id: 'section.nativeState', owner: 'viewport', description: 'Read native cardinal/custom/box cuts, named planes, cap appearance, gizmos and pending Undo state. native_json follows the native SectionPlane snapshot.', features: ['tools.section'], effects: ['read'], capability: 'read', implementation: 'native-store', outputSchema }, emptySchema, snapshot),
   change<{ min: [number, number, number]; max: [number, number, number] }>('section.box', 'Install a numerical native section box, replacing the custom-plane mode.', {
@@ -66,9 +66,11 @@ export const nativeSectionOperations = [
       case 'gizmo': if (typeof i.enabled !== 'boolean') throw invalidInput('invalid-value', 'enabled is required.'); s.setSectionPlaneShowGizmo(i.id, i.enabled); break;
     }
   }),
-  change('section.capStyle', 'Patch the native cut-cap appearance through its shared persisted style action. Browser persistence is best effort.', capSchema, i => {
-    if (Object.values(i).some(value => value === null)) throw invalidInput('invalid-value', 'Cap fields cannot be null.');
+  schemaViewerOperation({ id: 'section.capStyle', owner: 'viewport', description: 'Patch the native cut-cap appearance through its shared persisted style action. Browser persistence is best effort. Coordinates are renderer Y-up metres. Uses native section actions and undo ownership.',
+    features: ['tools.section'], effects: ['view'], capability: 'commands-and-edits', implementation: 'native-store', synchronous: true, outputSchema }, capSchema, parseSectionCapStylePatch, i => {
+    if (!isToolAvailable('section')) throw disabled('Section tools are disabled by the host.');
     useViewerStore.getState().setSectionCapStyle(i);
+    return snapshot();
   }),
   change<{ cap: boolean; outlines: boolean }>('section.display', 'Set native cap and outline visibility.', {
     type: 'object', properties: { cap: { type: 'boolean' }, outlines: { type: 'boolean' } }, required: ['cap', 'outlines'], additionalProperties: false,

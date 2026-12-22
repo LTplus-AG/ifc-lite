@@ -19,10 +19,7 @@ export type Millis = number;
 
 export type CheckState = 'success' | 'failure' | 'pending' | 'skipped' | 'missing';
 
-/**
- * GitHub's `mergeable_state`, folded. `blocked` is what every PR reports while the `main` ruleset lets only the
- * queue App update `main`, so readiness treats it like `clean`.
- */
+/** Queue-only rules make GitHub report `blocked` on every PR, so readiness treats it like `clean`. */
 export type Mergeable = 'clean' | 'dirty' | 'unknown' | 'blocked';
 
 /** Ordering rank, highest first: hotfix > release train > high > normal. */
@@ -45,6 +42,7 @@ export interface PrState {
   mergeable: Mergeable;
   /** Check name to state, for the PR head. A check never reported is `missing`. */
   checks: Record<string, CheckState>;
+  releaseFreshnessBase?: string | null;
   checksIncomplete?: boolean; // The GitHub layer could not read every check context on the head: an unread one may be red.
   approvalUnread?: boolean; // A comment after the latest approve-workflows read as null, or an approval without an id: a newer one may block (#13724, #13768).
   unresolvedThreads: number;
@@ -120,9 +118,9 @@ export interface Command {
   grokRun: string | null;
   createdAt: Millis;
   updatedAt?: Millis; // last edit; a decision answer counts when this is before the deadline (#13724)
-  /** PR head sha when the comment was made (GitHub layer, from the timeline). `/queue approve-workflows` needs it:
-   * the approval binds to that head. Null or missing for the control issue or when unknown. */
+  /** PR head sha when the comment was made (GitHub layer; null/missing for control issue or when unknown). */
   prHeadSha?: string | null;
+  holdLabelUnproven?: true; // active hold timestamp could not be verified: acknowledge budget holds only, do not remove label (#13786)
 }
 
 export type Hook =

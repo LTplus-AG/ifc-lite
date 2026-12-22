@@ -77,6 +77,9 @@ export function spatialBucketSnapshotFor(
   // @raw-entity-enumeration-ok immutable source hierarchy snapshot; live viewers supply the effective schedule graph below
   const elementToStoreyRef = store.spatialHierarchy?.elementToStorey;
   const storeyElevationsRef = store.spatialHierarchy?.storeyElevations;
+  // The source-only request and an unedited view read the same hierarchy.
+  // Keep mutationVersion in the key for in-place hierarchy edits.
+  if (!view?.hasPendingChanges()) view = undefined;
   const cached = SPATIAL_SNAPSHOTS.get(store);
   if (cached && cached.elementToStoreyRef === elementToStoreyRef
     && cached.storeyElevationsRef === storeyElevationsRef
@@ -88,7 +91,7 @@ export function spatialBucketSnapshotFor(
   // and newly authored storeys without scanning the graph for every owner.
   let elementToStorey = elementToStoreyRef ? new Map(elementToStoreyRef) : undefined;
   let storeyElevations = storeyElevationsRef ? new Map(storeyElevationsRef) : undefined;
-  if (view?.hasPendingChanges()) {
+  if (view) {
     const groups = effectiveScheduleGroups(store, view, 'IfcBuildingStorey', { includeSpatialNodes: true });
     elementToStorey = new Map();
     storeyElevations = new Map();
@@ -101,8 +104,8 @@ export function spatialBucketSnapshotFor(
       if (elevation !== undefined && Number.isFinite(elevation)) storeyElevations.set(storeyId, elevation);
     }
   }
-  const deletedOwners = view?.hasPendingChanges() ? new Set(view.getTombstones()) : undefined;
-  const viewId = view && view.hasPendingChanges()
+  const deletedOwners = view ? new Set(view.getTombstones()) : undefined;
+  const viewId = view
     ? (VIEW_IDS.get(view) ?? (VIEW_IDS.set(view, nextViewId), nextViewId++))
     : 0;
   const key = `${spatialBucketKey(elementToStorey, storeyElevations)}|overlay:${viewId}:${viewId ? mutationVersion : 0}`;

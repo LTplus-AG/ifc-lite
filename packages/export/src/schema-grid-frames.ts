@@ -21,7 +21,7 @@
  */
 
 import { splitStepListBody, splitTopLevelStepArguments, unwrapStepListSlot } from './step-argument-parser.js';
-import { withoutComments } from './step-comment-skip.js';
+import { refId } from './schema-ifc2x3-records.js';
 
 /** The grid records a placement's frame is read from, in both source layouts. */
 export const GRID_FRAME_TYPES = ['IFCGRID', 'IFCVIRTUALGRIDINTERSECTION'] as const;
@@ -32,10 +32,6 @@ const AXIS_SLOTS = [7, 8, 9];
 /** `(PlacementLocation, PlacementRefDirection)`: the IFC2X3 and IFC4 list. */
 const SOURCE_ARITY = 2;
 
-function refId(token: string | undefined): number | null {
-  const m = /^#\s*(\d+)$/.exec(withoutComments(token ?? ''));
-  return m ? Number(m[1]) : null;
-}
 
 function refIds(value: string | undefined): number[] {
   const list = value === undefined ? null : unwrapStepListSlot(value);

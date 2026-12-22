@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Who names each placement, intersection and styled item's member in an
 //! IFC2X3 DATA section, read a chunk at a time from the held section, so
-//! [`place_each_object_once`](super::place_each_object_once) builds its record
+//! [`place_found`](super::place_found) builds its record
 //! table only for a section it changes.
 
 use std::borrow::Cow;
@@ -19,19 +19,18 @@ pub(crate) struct Users {
     pub(crate) crossings: HashMap<u32, usize>,
     /// Every grid placement, in file order.
     grids: Vec<u32>,
-    /// Whether a styled item names a style directly, and only styles and
-    /// assignments that are written.
-    wraps_styles: bool,
+    /// Only styled items that need a wrapper and the members they name.
+    pub(crate) style_records: HashSet<u32>,
 }
 
 impl Users {
-    /// Whether [`place_each_object_once`](super::place_each_object_once) may
+    /// Whether [`place_found`](super::place_found) may
     /// change anything: a grid placement no product names and nothing names
     /// but local placements relative to it, a placement two products name, or
     /// a styled item that names a style directly, and only styles and
     /// assignments that are written.
     pub(crate) fn has_work(&self) -> bool {
-        self.wraps_styles
+        !self.style_records.is_empty()
             || self.grids.iter().any(|id| !self.others.contains(id) && !self.products.contains_key(id))
             || self.products.values().any(|placed| placed.len() > 1)
     }
@@ -41,7 +40,7 @@ impl Users {
 #[derive(Default)]
 struct Styled {
     members: Vec<u32>,
-    ends: Vec<usize>,
+    ends: Vec<(u32, usize)>,
 }
 
 /// Who names each placement and intersection in the section `chunks` make up,
@@ -51,10 +50,15 @@ pub(crate) fn users<T: AsRef<[u8]>>(chunks: &[T]) -> Users {
     // Read as [`text_of`] reads the joined section: one char per byte
     // throughout when any of it is not UTF-8, which moves every offset after.
     let widen = chunks.iter().any(|chunk| std::str::from_utf8(chunk.as_ref()).is_err());
+    users_from_records(|visit| each_rec(chunks, widen, visit))
+}
+
+/// Same two passes over replayable UTF-8 records in the merged exporter.
+pub(crate) fn users_from_records(mut scan: impl FnMut(&mut dyn FnMut(Rec<'_>))) -> Users {
     let mut found = Users::default();
     let mut placements = HashSet::new();
     let mut styled = Styled::default();
-    each_rec(chunks, widen, |rec| {
+    scan(&mut |rec| {
         if rec.ty == LOCAL || rec.ty == GRID_PLACEMENT {
             placements.insert(rec.id);
             if rec.ty == GRID_PLACEMENT {
@@ -66,7 +70,7 @@ pub(crate) fn users<T: AsRef<[u8]>>(chunks: &[T]) -> Users {
             // A member that is not a reference is a record the pass leaves.
             if let Some(ids) = member_ids(rec.text).and_then(|ids| ids.into_iter().collect::<Option<Vec<u32>>>()) {
                 styled.members.extend(ids);
-                styled.ends.push(styled.members.len());
+                styled.ends.push((rec.id, styled.members.len()));
             }
         }
     });
@@ -76,7 +80,7 @@ pub(crate) fn users<T: AsRef<[u8]>>(chunks: &[T]) -> Users {
     }
     // The last record read for each member's id, as `Records::get` finds it.
     let mut kinds: HashMap<u32, Option<bool>> = HashMap::new();
-    each_rec(chunks, widen, |rec| {
+    scan(&mut |rec| {
         if wanted.contains(&rec.id) {
             kinds.insert(rec.id, member_kind(&rec.ty));
         }
@@ -85,13 +89,16 @@ pub(crate) fn users<T: AsRef<[u8]>>(chunks: &[T]) -> Users {
         }
     });
     let mut start = 0;
-    found.wraps_styles = styled.ends.iter().any(|&end| {
+    for (id, end) in styled.ends {
         let item = &styled.members[start..end];
         start = end;
         let mut kind = item.iter().map(|id| kinds.get(id).copied().flatten());
         let all_written = kind.clone().all(|k| k.is_some());
-        all_written && kind.any(|k| k == Some(true))
-    });
+        if all_written && kind.any(|k| k == Some(true)) {
+            found.style_records.insert(id);
+            found.style_records.extend(item);
+        }
+    }
     found
 }
 

@@ -41,6 +41,8 @@ describe('parseServerArgs - flags become the environment variables the server re
       '--ifc-stream-idle-timeout-secs': 'IFC_STREAM_IDLE_TIMEOUT_SECS',
       '--ifc-max-concurrent-parses': 'IFC_MAX_CONCURRENT_PARSES',
       '--ifc-mem-budget-mb': 'IFC_MEM_BUDGET_MB',
+      '--ifc-parse-mem-factor': 'IFC_PARSE_MEM_FACTOR',
+      '--ifc-parse-mem-min-mb': 'IFC_PARSE_MEM_MIN_MB',
       '--ifc-admission-queue-depth': 'IFC_ADMISSION_QUEUE_DEPTH',
       '--ifc-admission-queue-timeout-secs': 'IFC_ADMISSION_QUEUE_TIMEOUT_SECS',
       '--ifc-mem-shed-pct': 'IFC_MEM_SHED_PCT',

@@ -8,28 +8,18 @@
 
 use ifc_lite_core::{decode_ifc_string, parse_entity, AttributeValue};
 
-/// The from_token funnel must apply the decoder, so a parsed string attribute
-/// surfaces as native UTF-8 (not a literal escape) to every consumer.
-#[test]
-fn parsed_string_attribute_is_decoded() {
-    let line = b"#1=IFCWALL('Br\\X2\\00FC\\X0\\cke',$,$);";
-    let (_id, _ty, tokens) = parse_entity(line).expect("entity parses");
-    match AttributeValue::from_token(&tokens[0]) {
-        AttributeValue::String(s) => assert_eq!(s, "Br\u{FC}cke"),
-        other => panic!("expected decoded String, got {other:?}"),
-    }
-}
-
 /// End-to-end half of the shared contract (#2323): `decode_ifc_string` never
 /// touches quotes, so `''` is only collapsed if the caller un-doubles FIRST.
 /// These vectors pin the composed behaviour, which is what a CSV/JSON/Parquet
 /// consumer actually sees — the two decoders agreeing is not enough on its own.
+/// It is also the `from_token` funnel's pin: a parsed string attribute must
+/// surface as native UTF-8, not a literal escape (`unicode_x2_still_works`).
 #[test]
 fn parsed_string_attribute_matches_shared_literal_vectors() {
     let raw = include_str!("fixtures/ifc_string_vectors.json");
     let doc: serde_json::Value = serde_json::from_str(raw).expect("fixture is valid JSON");
     let cases = doc["literal_cases"].as_array().expect("literal_cases is an array");
-    assert!(!cases.is_empty(), "fixture has at least one literal case");
+    assert!(cases.len() >= 11, "the literal fixture shrank to {} cases", cases.len());
 
     for case in cases {
         let name = case["name"].as_str().unwrap_or("<unnamed>");
@@ -52,7 +42,7 @@ fn rust_decoder_matches_shared_vectors() {
     let raw = include_str!("fixtures/ifc_string_vectors.json");
     let doc: serde_json::Value = serde_json::from_str(raw).expect("fixture is valid JSON");
     let cases = doc["cases"].as_array().expect("cases is an array");
-    assert!(!cases.is_empty(), "fixture has at least one case");
+    assert!(cases.len() >= 25, "the decoder fixture shrank to {} cases", cases.len());
 
     for case in cases {
         let name = case["name"].as_str().unwrap_or("<unnamed>");

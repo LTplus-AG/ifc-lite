@@ -7,12 +7,13 @@ use crate::material_key::MaterialKey;
 
 use super::bounded_plan::{GroupingPlan, Pass1Data, RepBucket};
 use super::bounded_write::{BoundedGlbPlan, StreamedMeshMeta, StreamedWrite};
+use super::chunker::indices_fit_u16;
 use super::element_nodes::SceneNodes;
 use super::material::{make_material, node_extras, push_occurrence_node, Dequant, FlatKey};
 use super::matrix::occurrence_node_matrix_composed;
 use super::nodes::scene_root;
 use super::options::{GltfOptions, GltfStats};
-use super::schema::{assemble_gltf_document, Accessor, Attributes, Buffer, BufferView, Material, Mesh, Node, Primitive};
+use super::schema::{assemble_gltf_document, non_finite_part, Accessor, Attributes, Buffer, BufferView, Material, Mesh, Node, Primitive};
 use super::streaming::glb_container_size;
 use super::texture::GltfTextures;
 
@@ -89,6 +90,9 @@ pub(super) fn assemble_bounded_plan(
         scene_nodes, nodes, tables.meshes, tables.materials, tables.accessors,
         buffer_views, buffers, GltfTextures::default(),
     );
+    // A singleton baked past the f32 range, or an occurrence matrix that
+    // overflows it, would serialize as `null`; the caller refuses it.
+    let non_finite = non_finite_part(&gltf);
     let json = serde_json::to_vec(&gltf).expect("glTF JSON serializes");
 
     // Projected container size in u64 (see `glb_container_size`): this crate also
@@ -99,7 +103,7 @@ pub(super) fn assemble_bounded_plan(
     let retained = pass1.retention.finish(&pass1.metas);
     BoundedGlbPlan {
         metas: pass1.metas, json, pos_len: tables.pos_len, norm_len: tables.norm_len,
-        bin_total, total, stats: tables.stats, retained,
+        bin_total, total, stats: tables.stats, non_finite, retained,
     }
 }
 
@@ -131,7 +135,7 @@ fn push_mesh_accessors(
                 ((n * 32767.0).round() as i16) as f32
             };
             let qv = |v: [f32; 3]| [q1(v[0], 0), q1(v[1], 1), q1(v[2], 2)];
-            let small = meta.nverts <= u16::MAX as u32 + 1;
+            let small = indices_fit_u16(meta.nverts);
             (5122, Some(true), if small { 5123 } else { 5125 }, qv(meta.local_min), qv(meta.local_max))
         }
         None => {
@@ -235,7 +239,7 @@ fn plan_mesh_writes(
             tables.stats.meshes += 1;
             tables.stats.vertices += meta.nverts as usize;
             tables.stats.triangles += meta.nidx as usize / 3;
-            let small = meta.nverts <= u16::MAX as u32 + 1;
+            let small = indices_fit_u16(meta.nverts);
             meta.write = Some(StreamedWrite {
                 pos_off: tables.pos_len, norm_off: tables.norm_len, idx_off: tables.idx_len,
                 vertex_offset, quant: quantize.then_some((q_center, q_half, small)),

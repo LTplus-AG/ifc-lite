@@ -10,7 +10,6 @@
  * `RuleRow` and `RULE_KIND_LABEL`.
  */
 
-import { useMemo } from 'react';
 import { Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -27,13 +26,18 @@ import {
   type StringOp,
 } from '@ifc-lite/rules';
 import { ComboInput } from '@/components/ui/combo-input';
+import { PlainButton } from '@/components/ui/plain-button';
 import { useTranslation } from '@/i18n';
-import { propValueKey, type FilterValueSchema } from '@/lib/search/filter-schema';
+import type { FilterValueSchema } from '@/lib/search/filter-schema';
 import { RULE_KIND_LABEL } from './filter-rule-labels';
 import { GlobalIdEditor, AttributeEditor } from './SearchModal.filter.editors.identity';
 import { ElevationEditor } from './SearchModal.filter.editors.elevation';
 import { ClassificationEditor, GroupEditor, ModelFactEditor } from './SearchModal.filter.editors.membership';
-import { ReadOptionControls } from './SearchModal.filter.editors.readOptions';
+import {
+  PropertyEditor,
+  QuantityEditor,
+  type FilterPsetQtoOptions,
+} from './SearchModal.filter.editors.psetQto';
 import { ModelTagRuleEditor } from './ModelTagRuleEditor';
 import { ListConditionEditor } from './lists/ListConditionEditor';
 import { CustomGroupingRuleEditor } from './CustomGroupingRuleEditor';
@@ -41,8 +45,6 @@ import type { ModelTag } from '@ifc-lite/rules';
 import {
   SET_OPS,
   STRING_OPS,
-  VALUE_OPS,
-  NUMERIC_OPS,
   OpDropdown,
   SetRuleEditor,
 } from './SearchModal.filter.editors.shared';
@@ -58,7 +60,7 @@ export interface RuleRowProps {
   tagOptions: ReadonlyMap<string, ModelTag>;
   ifcTypeOptions: string[];
   storeyOptions: ReadonlyArray<readonly [string, number | null]>;
-  psetQto: { psets: ReadonlyArray<readonly [string, ReadonlyArray<string>]>; qtos: ReadonlyArray<readonly [string, ReadonlyArray<readonly [string, string]>]> } | null;
+  psetQto: FilterPsetQtoOptions | null;
   /** Distinct model values for value suggestions (materials, classifications, property values). */
   valueSchema: FilterValueSchema | null;
   onChange: (next: FilterRule) => void;
@@ -187,14 +189,13 @@ export function RuleRow({ rule, modelOptions, tagOptions, ifcTypeOptions, storey
         />
       )}
 
-      <button
-        type="button"
+      <PlainButton
         onClick={onRemove}
         aria-label={t('searchModal.filterEditors.removeRuleAriaLabel')}
         className="ml-auto rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
       >
         <Trash2 className="h-3 w-3" />
-      </button>
+      </PlainButton>
     </div>
   );
 }
@@ -283,105 +284,6 @@ function NameEditor({
         onChange={(e) => onChange(op, e.target.value)}
         className="h-7 w-56 text-xs font-mono"
       />
-    </>
-  );
-}
-
-interface PropertyEditorProps {
-  rule: Extract<FilterRule, { kind: 'property' }>;
-  psetQto: RuleRowProps['psetQto'];
-  valueSchema: FilterValueSchema | null;
-  onChange: (next: FilterRule) => void;
-}
-
-function PropertyEditor({ rule, psetQto, valueSchema, onChange }: PropertyEditorProps) {
-  const { t } = useTranslation();
-  const psetNames = useMemo(() => (psetQto ? psetQto.psets.map(([n]) => n) : []), [psetQto]);
-  const propNames = useMemo(() => {
-    if (!psetQto) return [];
-    const entry = psetQto.psets.find(([n]) => n === rule.setName);
-    return entry ? Array.from(entry[1]) : [];
-  }, [psetQto, rule.setName]);
-  const valueOptions = useMemo(
-    () => valueSchema?.propertyValues.get(propValueKey(rule.setName, rule.propertyName)) ?? NO_OPTIONS,
-    [valueSchema, rule.setName, rule.propertyName],
-  );
-
-  const valueless = rule.op === 'isSet' || rule.op === 'isNotSet';
-
-  return (
-    <>
-      <ComboInput
-        placeholder={t('searchModal.filterEditors.psetNamePlaceholder')} aria-label={t('searchModal.filterEditors.psetNameInputLabel')}
-        value={rule.setName}
-        options={psetNames}
-        className="h-7 w-52 text-xs font-mono"
-        onChange={(next) => onChange({ ...rule, setName: next, setNameKind: undefined, propertyName: '', propertyNameKind: undefined })}
-      />
-      <span className="text-muted-foreground">.</span>
-      <ComboInput
-        placeholder={t('searchModal.filterEditors.propertyNamePlaceholder')} aria-label={t('searchModal.filterEditors.propertyNameInputLabel')}
-        value={rule.propertyName}
-        options={propNames}
-        className="h-7 w-44 text-xs font-mono"
-        onChange={(next) => onChange({ ...rule, propertyName: next, propertyNameKind: undefined })}
-      />
-      <OpDropdown ops={VALUE_OPS} value={rule.op} onChange={(next) => onChange({ ...rule, op: next })} />
-      {!valueless && (
-        <ComboInput
-          placeholder={t('searchModal.filterEditors.valuePlaceholder')} aria-label={t('searchModal.filterEditors.propertyValueInputLabel')}
-          value={rule.value}
-          options={valueOptions}
-          className="h-7 w-44 text-xs font-mono"
-          onChange={(value) => onChange({ ...rule, value, valueKind: undefined })}
-        />
-      )}
-      <ReadOptionControls rule={rule} onChange={onChange} />
-    </>
-  );
-}
-
-interface QuantityEditorProps {
-  rule: Extract<FilterRule, { kind: 'quantity' }>;
-  psetQto: RuleRowProps['psetQto'];
-  onChange: (next: FilterRule) => void;
-}
-
-function QuantityEditor({ rule, psetQto, onChange }: QuantityEditorProps) {
-  const { t } = useTranslation();
-  const qsetNames = useMemo(() => (psetQto ? psetQto.qtos.map(([n]) => n) : []), [psetQto]);
-  const qtyNames = useMemo(() => {
-    if (!psetQto) return [];
-    const entry = psetQto.qtos.find(([n]) => n === rule.setName);
-    return entry ? entry[1].map(([n]) => n) : [];
-  }, [psetQto, rule.setName]);
-
-  return (
-    <>
-      <ComboInput
-        placeholder={t('searchModal.filterEditors.qsetNamePlaceholder')} aria-label={t('searchModal.filterEditors.qsetNameInputLabel')}
-        value={rule.setName}
-        options={qsetNames}
-        className="h-7 w-56 text-xs font-mono"
-        onChange={(next) => onChange({ ...rule, setName: next, setNameKind: undefined, quantityName: '', quantityNameKind: undefined })}
-      />
-      <span className="text-muted-foreground">.</span>
-      <ComboInput
-        placeholder={t('searchModal.filterEditors.quantityNamePlaceholder')} aria-label={t('searchModal.filterEditors.quantityNameInputLabel')}
-        value={rule.quantityName}
-        options={qtyNames}
-        className="h-7 w-44 text-xs font-mono"
-        onChange={(next) => onChange({ ...rule, quantityName: next, quantityNameKind: undefined })}
-      />
-      <OpDropdown ops={NUMERIC_OPS} value={rule.op} onChange={(next) => onChange({ ...rule, op: next })} />
-      <Input
-        type="number"
-        placeholder={t('searchModal.filterEditors.valuePlaceholder')} aria-label={t('searchModal.filterEditors.quantityValueInputLabel')}
-        value={rule.value}
-        onChange={(e) => onChange({ ...rule, value: Number.parseFloat(e.target.value) || 0 })}
-        className="h-7 w-32 text-xs font-mono"
-      />
-      <ReadOptionControls rule={rule} onChange={onChange} />
     </>
   );
 }

@@ -9,8 +9,9 @@
  * Supports: IFC2X3, IFC4, IFC4X3, IFC5
  */
 
+import { guardOutputs, isSameFile } from '../same-file.js';
 import { writeFile } from 'node:fs/promises';
-import { readModelInput } from '../model-input.js';
+import { localModelPath, readModelInput } from '../model-input.js';
 import { loadIfcBytes } from '../loader.js';
 import { getFlag, hasFlag, fatal, printJson, positionals } from '../output.js';
 import {
@@ -54,10 +55,15 @@ export async function convertCommand(args: string[]): Promise<void> {
 
   const jsonOutput = hasFlag(args, '--json');
   const targetSchemaVersion = targetSchema.toUpperCase() as IfcSchemaVersion;
+  const local = localModelPath(filePath) !== undefined;
+  // Only IFC5 can be a byte-preserving pass-through. Every other target
+  // can reject an alias before reading a potentially large model.
+  if (local && targetSchemaVersion !== 'IFC5') guardOutputs([filePath], { '--out': outPath });
 
   process.stderr.write(`Loading ${filePath}...\n`);
   const input = await readModelInput(filePath);
   const isIfcx = startsWithJsonObject(input.bytes);
+  if (local && targetSchemaVersion === 'IFC5' && !isIfcx) guardOutputs([filePath], { '--out': outPath });
 
   let stepBytes = input.bytes;
   let sourceSchema: IfcSchemaVersion | undefined;
@@ -83,7 +89,9 @@ export async function convertCommand(args: string[]): Promise<void> {
       if (typeof version !== 'string' || !version.toLowerCase().includes('ifcx') || !validNodes) {
         fatal(`Invalid IFCX file ${filePath}: missing header.ifcxVersion or valid data array.`);
       }
-      await writeFile(outPath, input.bytes);
+      // A validated IFCX pass-through already has the requested bytes. Do
+      // not truncate the original, including through another link (#13789).
+      if (!local || !isSameFile(filePath, outPath)) await writeFile(outPath, input.bytes);
       emitResult(outPath, 'IFC5', 'IFC5', input.bytes.byteLength, [], [], jsonOutput);
       return;
     }

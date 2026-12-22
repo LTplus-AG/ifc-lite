@@ -5,6 +5,9 @@
 import { useState } from 'react';
 import { useChanged } from '@/hooks/useChanged';
 import { DEFAULT_RESOURCE_URI_CONFIG, assertResourceUriIdentityConfig, type ResourceUriIdentityConfig, type ProfileDefinition, type ResourceIdentityLink } from '@ifc-lite/semantic';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Textarea } from '@/components/ui/textarea';
 import { useTranslation } from '@/i18n';
 import type { IdentityFields } from '@/lib/semantic/resolver-context';
 export interface SemanticIdentityControlsProps {
@@ -37,13 +40,13 @@ export function SemanticIdentityControls({ strategy, onStrategy, links, onLinks,
         try { const next: ResourceUriIdentityConfig = event.target.value === 'last-path-segment' ? { mode: 'last-path-segment' } : { mode: 'template', template: lastValidTemplate }; assertResourceUriIdentityConfig(next); onUriConfig?.(next); }
         catch (error) { onError(error instanceof Error ? error.message : String(error)); }
       }}><option value="template">{t('semantic.identityUriTemplateMode')}</option><option value="last-path-segment">{t('semantic.identityUriSegmentMode')}</option></select></label>
-      {uriConfig.mode === 'template' && <><label className="block text-xs">{t('semantic.identityUriTemplate')}<input className={control} value={uriDraft} onChange={event => setUriDraft(event.target.value)} /></label>
-        <button className="rounded border p-2 text-sm" onClick={() => { try { const next = { mode: 'template' as const, template: uriDraft }; assertResourceUriIdentityConfig(next); onUriConfig?.(next); } catch (error) { onError(error instanceof Error ? error.message : String(error)); } }}>{t('semantic.identityUriApply')}</button></>}
+      {uriConfig.mode === 'template' && <><label className="block text-xs">{t('semantic.identityUriTemplate')}<Input className="bg-background p-2" value={uriDraft} onChange={event => setUriDraft(event.target.value)} /></label>
+        <Button type="button" variant="outline" size="sm" onClick={() => { try { const next = { mode: 'template' as const, template: uriDraft }; assertResourceUriIdentityConfig(next); onUriConfig?.(next); } catch (error) { onError(error instanceof Error ? error.message : String(error)); } }}>{t('semantic.identityUriApply')}</Button></>}
       <p className="text-xs text-muted-foreground">{t('semantic.identityUriHint')}</p>
     </div>}
     {strategy === 'resource-links' && <div className="space-y-2"><p className="text-xs text-muted-foreground">{t('semantic.identityLinkHint')}</p>
-      <textarea aria-label={t('semantic.identityLinkJson')} className={control} rows={7} value={draft} onChange={event => setDraft(event.target.value)} />
-      <button className="rounded border p-2 text-sm" onClick={apply}>{t('semantic.identityApplyLinks')}</button>
+      <Textarea aria-label={t('semantic.identityLinkJson')} className="bg-background p-2" rows={7} value={draft} onChange={event => setDraft(event.target.value)} />
+      <Button type="button" variant="outline" size="sm" onClick={apply}>{t('semantic.identityApplyLinks')}</Button>
     </div>}
     {strategy === 'profile-fields' && <div className="space-y-2">
       <label className="block text-xs">{t('semantic.identityGuidField')}<select className={control} value={identityFields.GlobalId} onChange={event => onIdentityFields?.({ ...identityFields, GlobalId: event.target.value })}>

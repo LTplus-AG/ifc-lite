@@ -8,7 +8,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkOps } from '@ifc-lite/ids-authoring';
 import { wallFixture } from '@/test/ids-studio-fixture';
-import { setFieldOp } from './ops';
+import { declarePsetOp, setFieldOp } from './ops';
 import { withCandidate, withCustomDeclaration } from './rejection';
 
 describe('gate rejection remedies', () => {
@@ -42,5 +42,34 @@ describe('gate rejection remedies', () => {
     const ops = [setFieldOp(propertyId, 'property.value', { kind: 'oneOf', values: ['a'] })];
     assert.equal(withCandidate(ops, { ok: false, code: 'GATE-VAL-001', path: 'ops[0].payload.value', message: '', candidates: [], opIndex: 0 }, 'x'), null);
     assert.equal(withCandidate(ops, { ok: false, code: 'GATE-VAL-001', path: 'nonsense', message: '', candidates: [], opIndex: 0 }, 'x'), null);
+  });
+
+  it('substitutes plain string payload literals without mutating input ops', () => {
+    const ops = [declarePsetOp('Pset_Reserved')];
+    const fixed = withCandidate(
+      ops,
+      { ok: false, code: 'GATE-CUST-002', path: 'ops[0].payload.decl.name', message: '', candidates: [], opIndex: 0 },
+      'Project_Custom',
+    );
+    assert.ok(fixed);
+    assert.equal(fixed.length, 1);
+    assert.equal(fixed[0].kind, 'meta.custom.declarePset');
+    assert.equal(fixed[0].payload.decl.name, 'Project_Custom');
+    assert.notEqual(fixed[0].opId, ops[0].opId);
+    assert.equal(ops[0].kind, 'meta.custom.declarePset');
+    assert.equal(ops[0].payload.decl.name, 'Pset_Reserved', 'input batch is not mutated');
+  });
+
+  it('declines op envelope fields, prototype segments, and out-of-range op indices', async () => {
+    const { propertyId } = await wallFixture();
+    const ops = [setFieldOp(propertyId, 'property.baseName', { kind: 'equals', value: 'FireRatng' })];
+    const issue = (path: string) => ({ ok: false as const, code: 'GATE-VAL-001' as const, path, message: '', candidates: [], opIndex: 0 });
+    assert.equal(withCandidate(ops, issue('ops[0].kind'), 'spec.remove'), null);
+    assert.equal(withCandidate(ops, issue('ops[0].opId'), '00000000-0000-7000-8000-000000000000'), null);
+    assert.equal(withCandidate(ops, issue('ops[0].payload'), 'x'), null);
+    assert.equal(withCandidate(ops, issue('ops[0].payload.__proto__.toString'), 'x'), null);
+    assert.equal(withCandidate(ops, issue('ops[0].payload.constructor.name'), 'x'), null);
+    assert.equal(withCandidate(ops, issue('ops[0].payload.value.prototype'), 'x'), null);
+    assert.equal(withCandidate(ops, issue('ops[1].payload.value'), 'FireRating'), null);
   });
 });

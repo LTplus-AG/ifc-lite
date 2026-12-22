@@ -52,6 +52,8 @@ fn on_plane(p: &ImplicitPoint, t: &Tri) -> bool {
         &ImplicitPoint::Explicit(t[2])) == Sign::Zero
 }
 fn on_plane_cached(p: &ImplicitPoint, lam: &interval::IvLam, t: &Tri) -> bool {
+    #[cfg(test)]
+    tests::CACHED_PLANE_CHECKS.set(tests::CACHED_PLANE_CHECKS.get() + 1);
     if let Some(s) = interval::indirect_orient3d(&lam.0, lam.1, t[0], t[1], t[2]) {
         return s == Sign::Zero;
     }
@@ -70,6 +72,10 @@ fn validate_one(t: &Tri, s: &Supported) -> Option<Validated> {
     };
     let valid = finite && defined(&c.a, &lambda.0) && defined(&c.b, &lambda.1)
         && projection_axis(t).is_some() && projection_axis(&s.support).is_some()
+        // Not `on_plane_cached`: a valid endpoint IS on the plane, and an
+        // interval filter cannot certify a zero sign, so its tier only added
+        // work before this same `on_plane` (#14233). It pays off where most
+        // points are off the plane (`propagate_prepared`).
         && on_plane(&c.a, t) && on_plane(&c.b, t)
         && on_plane(&c.a, &s.support) && on_plane(&c.b, &s.support)
         && t.iter().any(|p| !on_plane(&ImplicitPoint::Explicit(*p), &s.support));
@@ -264,9 +270,12 @@ pub(super) fn propagate_prepared(tris: &[Tri], built: &mut Built, prepared: &Pre
         // Bounds use the actual seams, including raw-only seams. Carrier AABBs
         // cannot cull these points: finite cop clips can extend beyond them.
         // Unknown endpoint intervals keep all candidates and exact validation.
-        let candidates = broadphase::Candidates::unvalidated(&built.segments[i]);
-        let point_indices = prepared.candidates.overlapping(candidates.bounds());
+        // The seam tree is built only for a carrier some point can reach: a
+        // distant carrier used to build one per call and throw it away (#14048).
+        let boxes = broadphase::Candidates::segment_boxes(&built.segments[i]);
+        let point_indices = prepared.candidates.overlapping(broadphase::Candidates::bounds_of(&boxes));
         if point_indices.is_empty() { continue; }
+        let candidates = broadphase::Candidates::from_point_boxes(boxes);
         let Some((axis,_)) = projection_axis(t) else { continue; };
         let valid = built.validated[i].get_or_insert_with(||
             (0..built.segments[i].len()).map(|_| None).collect());

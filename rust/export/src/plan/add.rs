@@ -29,7 +29,7 @@ use super::attribution::{Histories, Snapshot};
 use super::index::FileIndex;
 use super::placement::fmt;
 use super::props_synth::{defines_by_properties_record, ref_or_unset};
-use super::tessellation::{find_body_context, Emit};
+use super::tessellation::{find_body_context, ContextOwner, Emit};
 use super::types::{ObjectRef, Refusal, ValidationFinding};
 
 use assoc::{associate, Shared, SharedKey};
@@ -114,14 +114,13 @@ impl<'a, 'h> AddState<'a, 'h> {
         let mut requests = Vec::new();
         let mut emit = Emit { schema: self.schema, ids, out: &mut out };
         let built = self.build(&mut emit, obj, &checked, owner.id, &mut requests)?;
-        let new_context = self.owned_context(built.new_context)?;
 
         self.typed.extend(checked.existing_type);
         self.commit(owner, out, built.shared);
         for req in requests {
             self.rels.relate(self.schema, req);
         }
-        if let Some((context, owner)) = new_context {
+        if let Some((context, owner)) = built.new_context {
             self.adopt_context(context, owner);
         }
         let gid = obj.global_id;
@@ -149,6 +148,7 @@ impl<'a, 'h> AddState<'a, 'h> {
         findings: &mut Vec<ValidationFinding>,
     ) -> usize {
         let snapshot = self.history.snapshot();
+        let start = *ids;
         let mut built = Vec::new();
         for &(key, item) in adds {
             // A refused Add gives back the ids it took, so it changes no
@@ -176,6 +176,10 @@ impl<'a, 'h> AddState<'a, 'h> {
                 built.len()
             }
             Err(reason) => {
+                // Every built Add's records are discarded with the batch, so
+                // the ids they took go back too, for the attribute changes
+                // the plan still writes after the Adds.
+                *ids = start;
                 refusals.extend(built.into_iter().map(|key| Refusal {
                     object: key.clone(),
                     reason: format!("relationships for added objects not written: {reason}"),
@@ -336,7 +340,8 @@ struct Built {
     object: u32,
     placement: u32,
     new_type: Option<u32>,
-    new_context: Option<u32>,
+    /// A context this Add synthesized, and the project that lists it.
+    new_context: Option<(u32, ContextOwner)>,
     shared: HashMap<SharedKey, u32>,
     /// The maps of the new type it built, for later occurrences of it.
     type_maps: Vec<MapRef>,

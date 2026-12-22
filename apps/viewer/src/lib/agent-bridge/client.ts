@@ -56,9 +56,29 @@ import { sendUiEventFrame } from './ui-event-frame';
 import { WELCOME_TIMEOUT_CLOSE, statusForClose } from './close-outcome';
 
 
-import { DEFAULT_WELCOME_TIMEOUT_MS, type BridgeClientOptions, type WebSocketConstructor, type WebSocketLike } from './client-options';
+import { DEFAULT_WELCOME_TIMEOUT_MS, type BridgeClientOptions, type WebSocketLike } from './client-options';
 export { DEFAULT_WELCOME_TIMEOUT_MS, type BridgeClientOptions, type WebSocketConstructor, type LocalNetworkPermission, type WebSocketLike } from './client-options';
 const OPEN = 1;
+
+function adaptBrowserWebSocket(raw: WebSocket): WebSocketLike {
+  let onopen: WebSocketLike['onopen'] = null;
+  let onmessage: WebSocketLike['onmessage'] = null;
+  let onclose: WebSocketLike['onclose'] = null;
+  let onerror: WebSocketLike['onerror'] = null;
+  return {
+    get readyState() { return raw.readyState; },
+    get onopen() { return onopen; },
+    set onopen(fn) { onopen = fn; raw.onopen = fn ? (event) => fn(event) : null; },
+    get onmessage() { return onmessage; },
+    set onmessage(fn) { onmessage = fn; raw.onmessage = fn ? (event) => fn(event) : null; },
+    get onclose() { return onclose; },
+    set onclose(fn) { onclose = fn; raw.onclose = fn ? (event) => fn(event) : null; },
+    get onerror() { return onerror; },
+    set onerror(fn) { onerror = fn; raw.onerror = fn ? (event) => fn(event) : null; },
+    send(data: string) { raw.send(data); },
+    close(code?: number, reason?: string) { raw.close(code, reason); },
+  };
+}
 
 function warn(message: string, err?: unknown): void {
   console.warn(`[agent-bridge] ${message}`, ...(err === undefined ? [] : [err]));
@@ -146,8 +166,8 @@ export class BridgeClient {
   connect(): void {
     if (this.ws || this.ended) return;
     this.setStatus({ kind: 'connecting', port: this.opts.port });
-    const Ctor = this.opts.WebSocket ?? (globalThis.WebSocket as unknown as WebSocketConstructor | undefined);
-    if (!Ctor) {
+    const NativeWebSocket = typeof globalThis.WebSocket === 'function' ? globalThis.WebSocket : undefined;
+    if (!this.opts.WebSocket && !NativeWebSocket) {
       this.end({ kind: 'error', code: 'unreachable', port: this.opts.port });
       return;
     }
@@ -155,7 +175,8 @@ export class BridgeClient {
     try {
       // 127.0.0.1, never `localhost`: no resolver involved, and it is the
       // Host the bridge expects.
-      ws = new Ctor(`ws://127.0.0.1:${this.opts.port}/`);
+      const url = `ws://127.0.0.1:${this.opts.port}/`;
+      ws = this.opts.WebSocket ? new this.opts.WebSocket(url) : adaptBrowserWebSocket(new NativeWebSocket!(url));
     } catch (err) {
       // Thrown synchronously when the browser blocks the address outright.
       warn('the browser refused to open the connection', err);

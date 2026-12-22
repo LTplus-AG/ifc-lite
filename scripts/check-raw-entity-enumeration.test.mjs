@@ -4,6 +4,13 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const GATE_CLI = fileURLToPath(new URL('./check-raw-entity-enumeration.mjs', import.meta.url));
 // The changed-test oracle removes newly added production files. Keep this test
 // loadable in that state so a missing detector fails an assertion, not import.
 const detector = await import('./lib/raw-entity-enumeration.mjs').catch(() => null);
@@ -161,4 +168,43 @@ test('#5236 deliberate raw read needs an adjacent reason', () => {
   assert.equal(excessRawAccess([], unmarked).length, 1);
   assert.equal(excessRawAccess(intentional, unmarked).length, 1,
     'an annotated base site cannot lend its slot to a new unmarked read');
+});
+
+test('a tag or branch named origin/main at HEAD cannot hide a new raw enumeration', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'raw-entity-enum-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const hermetic = [
+    '-c', 'user.name=t', '-c', 'user.email=t@example.invalid',
+    '-c', 'commit.gpgsign=false', '-c', 'tag.gpgsign=false', '-c', 'core.hooksPath=/dev/null',
+  ];
+  const git = (...args) => execFileSync('git', [...hermetic, ...args], {
+    cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+  }).trim();
+
+  mkdirSync(join(dir, 'packages/example/src'), { recursive: true });
+  mkdirSync(join(dir, 'apps/viewer/src'), { recursive: true });
+  mkdirSync(join(dir, 'scripts'), { recursive: true });
+  writeFileSync(join(dir, 'packages/example/src/example.ts'), 'export const ok = 1;\n');
+  writeFileSync(join(dir, 'apps/viewer/src/example.ts'), 'export function read(store: any) { return store; }\n');
+  writeFileSync(join(dir, 'scripts/raw-entity-enumeration-reviewed-files.txt'), '# none\n');
+  git('init', '-q', '-b', 'main');
+  git('add', '-A');
+  git('commit', '-qm', 'base');
+  git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+
+  git('checkout', '-q', '-b', 'feature');
+  writeFileSync(
+    join(dir, 'apps/viewer/src/example.ts'),
+    'export function read(store: any) { return store.entityIndex.byType; }\n',
+  );
+  git('add', 'apps/viewer/src/example.ts');
+  git('commit', '-qm', 'add raw read');
+  // An abbreviated `origin/main` resolves to these refs at HEAD, hiding the committed change.
+  git('tag', 'origin/main', 'HEAD');
+  git('branch', 'origin/main', 'HEAD');
+
+  const res = spawnSync(process.execPath, [GATE_CLI, '--root', dir], { encoding: 'utf8' });
+  const out = `${res.stdout}${res.stderr}`;
+  assert.equal(res.status, 1, `expected gate to fail on new raw read:\n${out}`);
+  assert.match(out, /NEW raw entity access: apps\/viewer\/src\/example\.ts\|.*\|entityIndex\.byType\|.* at line 1/);
 });

@@ -15,19 +15,12 @@
 //! `OnceLock`, so a binary can install exactly one, and these cases want to
 //! own it without ordering against that file's.
 
+#[path = "support/report_sink.rs"]
+mod report_sink;
+
 use futures_util::StreamExt;
 use ifc_lite_core::{parse_stream, StreamConfig};
-use std::sync::Mutex;
-
-static REPORTS: Mutex<Vec<String>> = Mutex::new(Vec::new());
-
-fn capture(message: &str) {
-    REPORTS.lock().unwrap().push(message.to_string());
-}
-
-fn drain() -> Vec<String> {
-    std::mem::take(&mut *REPORTS.lock().unwrap())
-}
+use report_sink::{expect_none, expect_one, install, MALFORMED, OVERSIZED};
 
 /// The refused record comes FIRST on purpose: the scanner records the refusal
 /// while looking for the entity behind the stream's SECOND event, so two
@@ -38,6 +31,10 @@ fn drain() -> Vec<String> {
 const OVERSIZED_FIRST: &str = "#4294967297=IFCWALL('b');\n#1=IFCWALL('a');\n#2=IFCDOOR('c');\n";
 /// Same shape, nothing to refuse — `#4294967295` is `u32::MAX` and fits.
 const INTACT: &str = "#4294967295=IFCWALL('b');\n#1=IFCWALL('a');\n#2=IFCDOOR('c');\n";
+/// The recoverable malformed record (#4179), also FIRST: `#1` has no `;`, so
+/// the scanner drops it, resumes at its closing `)` and returns `#2`, with
+/// the drop already recorded by the second poll.
+const MISSING_SEMICOLON_FIRST: &str = "#1=IFCWALL('a')\n#2=IFCWALL('b');\n#3=IFCDOOR('c');\n";
 
 /// Poll `content`'s stream exactly `polls` times and drop it, unread.
 async fn poll_then_drop(content: &str, polls: usize) {
@@ -55,42 +52,25 @@ async fn poll_then_drop(content: &str, polls: usize) {
 /// and run in a fixed order rather than race for it.
 #[tokio::test]
 async fn dropping_the_stream_early_still_reports_what_the_scan_refused() {
-    assert!(
-        ifc_lite_core::set_report_sink(capture),
-        "this test binary must own the sink; another test installed one first"
-    );
+    install();
 
     // ── Started, then one EntityScanned, then drop: no `Completed` ──
     poll_then_drop(OVERSIZED_FIRST, 2).await;
-    let reports = drain();
-    assert_eq!(
-        reports.len(),
-        1,
-        "a dropped stream must still report the refusal, got {reports:?}"
-    );
-    assert!(
-        reports[0].contains("skipped 1 record"),
-        "the report must name how many records went missing: {}",
-        reports[0]
-    );
+    expect_one(OVERSIZED, "a dropped stream must still report the refusal");
+
+    // ── The same early drop after a recoverable malformed record ──
+    poll_then_drop(MISSING_SEMICOLON_FIRST, 2).await;
+    expect_one(MALFORMED, "a dropped stream must still report the dropped record");
 
     // ── The other direction: nothing refused, nothing said ──
     poll_then_drop(INTACT, 2).await;
-    assert_eq!(
-        drain(),
-        Vec::<String>::new(),
-        "an early drop on an intact file must report nothing"
-    );
+    expect_none("an early drop on an intact file");
 
     // ── Dropped before the first poll: the scan never ran ──
     // Guards the `Drop` against reporting on an untouched scanner, which
     // would fire on every abandoned stream in the process.
     poll_then_drop(OVERSIZED_FIRST, 0).await;
-    assert_eq!(
-        drain(),
-        Vec::<String>::new(),
-        "a never-polled stream has scanned nothing to report"
-    );
+    expect_none("a never-polled stream has scanned nothing to report");
 
     // ── Polled to exhaustion, THEN dropped: still exactly one report ──
     // The `Completed` branch and `Drop` both call the same reporter, so this
@@ -98,9 +78,5 @@ async fn dropping_the_stream_early_still_reports_what_the_scan_refused() {
     let mut stream = parse_stream(OVERSIZED_FIRST, StreamConfig::default());
     while stream.next().await.is_some() {}
     drop(stream);
-    assert_eq!(
-        drain().len(),
-        1,
-        "Completed and Drop must not both report the same scan"
-    );
+    expect_one(OVERSIZED, "Completed and Drop must not both report the same scan");
 }

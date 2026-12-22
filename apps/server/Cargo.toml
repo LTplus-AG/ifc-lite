@@ -28,6 +28,7 @@ mimalloc = { workspace = true, optional = true }
 
 # Web framework
 axum = { version = "0.8", features = ["multipart", "tokio"] }
+http-body = "1"
 tower = "0.5"
 tower-http = { version = "0.7", features = ["cors", "trace", "timeout", "compression-gzip", "catch-panic"] }
 
@@ -54,6 +55,12 @@ rayon.workspace = true
 serde.workspace = true
 # #4064: cached JSON must round-trip finite coordinate values exactly.
 serde_json = { workspace = true, features = ["float_roundtrip"] }
+# Typed values between the server and its parse workers: unlike JSON it keeps
+# a NaN or infinite float, which the server forwards rather than fails on.
+ciborium = "0.2"
+
+# `_exit` for a parse worker over its limit (no atexit, no other thread runs on).
+libc = "0.2"
 
 # Streaming
 futures = "0.3"

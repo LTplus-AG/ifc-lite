@@ -30,6 +30,7 @@
  * contract documented in `delivery-report.ts`).
  */
 
+import { guardOutputs } from '../same-file.js';
 import { getFlag, hasFlag, fatal, printJson, writeOutput, positionals } from '../output.js';
 import { readPackageVersion } from '@ifc-lite/data/node';
 import { fileURLToPath } from 'node:url';
@@ -55,6 +56,10 @@ export async function deliveryCommand(args: string[]): Promise<void> {
   const htmlPath = getFlag(args, '--html');
 
   const recipe = await loadDeliveryRecipe(recipePath);
+  guardOutputs(
+    [recipePath, ...recipe.resolvedModels, ...recipe.resolvedIds, ...recipe.resolvedRules],
+    { '--out': outPath, '--html': htmlPath },
+  );
 
   const report = await runDeliveryRecipe(recipe, CLI_VERSION, loadModelForDelivery);
 

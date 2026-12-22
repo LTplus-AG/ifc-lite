@@ -53,6 +53,7 @@ describe('registry routes on a manifest with no author (#12390)', () => {
     const server = await startCollabServer({
       port: 0,
       layerRegistry: true,
+      authorizeRegistry: 'authenticate',
       authenticate: () => ({ userId: 'mallory', role: 'editor' }),
     });
     try {
@@ -69,7 +70,7 @@ describe('registry routes on a manifest with no author (#12390)', () => {
   });
 
   it('validates the manifest as pushed, not as it reads back', async () => {
-    const server = await startCollabServer({ port: 0, layerRegistry: true });
+    const server = await startCollabServer({ port: 0, layerRegistry: true, authorizeRegistry: null });
     try {
       const port = (server.httpServer.address() as { port: number }).port;
       const valid = createProvenanceManifest({ author: { kind: 'human', principal: 'alice' }, intent: 'x', base: null });
@@ -103,7 +104,7 @@ describe('registry routes on a manifest with no author (#12390)', () => {
     ['a whitespace principal', { ...authorless, author: { kind: 'human', principal: ' \t ' } }],
   ])('approves a stored layer with %s, then refuses to merge it onto a protected ref', async (_, manifest) => {
     const legacy = layer(manifest, 'REI90');
-    const server = await startCollabServer({ port: 0, layerRegistry: { store: new RegistryWithLegacyLayer(legacy) } });
+    const server = await startCollabServer({ port: 0, layerRegistry: { store: new RegistryWithLegacyLayer(legacy) }, authorizeRegistry: null });
     try {
       const port = (server.httpServer.address() as { port: number }).port;
       const url = `http://127.0.0.1:${port}/api/v1`;

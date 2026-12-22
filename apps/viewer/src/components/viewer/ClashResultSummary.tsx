@@ -4,19 +4,13 @@
 
 import { Button } from '@/components/ui/button';
 import type { ClashSeverity } from '@ifc-lite/clash';
-import { useTranslation, type TranslationKey } from '@/i18n';
+import { useTranslation } from '@/i18n';
 import { ClashGroupStorage } from './ClashGroupStorage';
+import { SEVERITY, SEVERITY_ORDER } from './clash/severity';
 import { ClashHostSubmitButton } from './clash/ClashHostSubmitButton';
 
 export type ClashResultView = 'pairs' | 'issues' | 'groups';
 
-const ORDER: ClashSeverity[] = ['critical', 'major', 'minor', 'info'];
-const SEVERITY: Record<ClashSeverity, { labelKey: TranslationKey; color: string }> = {
-  critical: { labelKey: 'clashGroups.severity.critical', color: '#f7768e' },
-  major: { labelKey: 'clashGroups.severity.major', color: '#ff9e64' },
-  minor: { labelKey: 'clashGroups.severity.minor', color: '#e0af68' },
-  info: { labelKey: 'clashGroups.severity.info', color: '#7aa2f7' },
-};
 const ZERO_BY_SEVERITY: Record<ClashSeverity, number> = { critical: 0, major: 0, minor: 0, info: 0 };
 
 interface ClashResultSummaryProps {
@@ -60,8 +54,9 @@ export function ClashResultSummary({
       { clashes, shown, issues });
   return (
     <>
+      <div className="mb-1 flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
       {total > 0 && (
-        <div className="mb-1.5 inline-flex overflow-hidden rounded-md border border-border text-2xs" title={t('clashGroups.viewTitle', { distance: clusterEpsilon })}>
+        <div className="inline-flex overflow-hidden rounded-md border border-border text-2xs" title={t('clashGroups.viewTitle', { distance: clusterEpsilon })}>
           {(['pairs', 'issues', 'groups'] as const).filter((view) => !duplicateSetView || view !== 'issues').map((view) => (
             <Button
               key={view}
@@ -77,21 +72,22 @@ export function ClashResultSummary({
           ))}
         </div>
       )}
-      <div className="mb-1.5 flex items-baseline justify-between">
-        <span className="text-2xl font-semibold tabular-nums">{count}</span>
+      <div className="flex items-baseline gap-1.5">
+        <span className="text-lg font-semibold tabular-nums">{count}</span>
         <span className="text-xs text-muted-foreground">{description}</span>
+      </div>
       </div>
       {/* Any result, a clean run too: a host that files runs needs the clean ones as well. */}
       <ClashHostSubmitButton />
       {total > 0 && (
         <>
           <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-muted">
-            {ORDER.map((severity) => bySeverity[severity] > 0 ? (
+            {SEVERITY_ORDER.map((severity) => bySeverity[severity] > 0 ? (
               <div key={severity} style={{ width: `${(bySeverity[severity] / total) * 100}%`, background: SEVERITY[severity].color }} />
             ) : null)}
           </div>
-          <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-0.5 text-2xs">
-            {ORDER.filter((severity) => bySeverity[severity] > 0).map((severity) => (
+          <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-2xs">
+            {SEVERITY_ORDER.filter((severity) => bySeverity[severity] > 0).map((severity) => (
               <span key={severity} className="inline-flex items-center gap-1 text-muted-foreground">
                 <span className="h-2 w-2 rounded-full" style={{ background: SEVERITY[severity].color }} />
                 {t(SEVERITY[severity].labelKey)} {bySeverity[severity]}

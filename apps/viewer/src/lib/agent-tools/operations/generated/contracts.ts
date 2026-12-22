@@ -1252,7 +1252,7 @@ export const operationContracts: readonly OperationContract[] = [
     ["lens.delete", "lens", "Delete a saved native lens with explicit persistence-failure reporting.", ["configuration","view"], s18(), s36()],
   ]),
   ...group("analytics-lca", "analyticsLcaOperations", [
-    ["lca.assess", "lca", "Price the loaded models against the bundled KBOB edition with the current what-if overrides: edition, indicator, totals, per-material impacts and uncalculated shares by reason.", ["read"], s1(), obj({
+    ["lca.assess", "lca", "Price the loaded models against the pinned KBOB edition with the current what-if overrides: edition, indicator, totals, per-material impacts and uncalculated shares by reason.", ["read"], s1(), obj({
       dataset: s28(),
       indicator: str(),
       coloursShown: bool(),

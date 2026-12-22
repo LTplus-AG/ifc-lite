@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { EntityBlockIndex } from './entity-block-index.js';
-import { scoutLookup, sparseReads } from './sparse-tile-closure.js';
+import { installTileClosure, scoutLookup, sparseReads } from './sparse-tile-closure.js';
 
 const MiB = 1024 * 1024;
 const base = 53 * 2 ** 30 + 17;
@@ -45,6 +45,69 @@ describe('sparse tile reads (#13165)', () => {
     assert.throws(() => sparseReads(index, Uint32Array.of(1), budget), /read budget/);
   });
 
+  it('keeps overlapping hits for unordered IDs without changing the input (#13165)', () => {
+    const index = blocks([[1, 2, base, 12], [2, 3, base + MiB, 20]]);
+    for (const batch of [[10, 1], [4, 1], [1, 10, 2, 2]]) {
+      const ids = Uint32Array.from(batch);
+      const expected = [{ start: base, byteLength: 12 }];
+      if (batch.includes(2)) expected.push({ start: base + MiB, byteLength: 20 });
+      const budget = { bytes: batch.includes(2) ? 32 : 12, probes: { remaining: 3 } };
+      assert.deepEqual(sparseReads(index, ids, budget), expected);
+      assert.deepEqual([...ids], batch);
+      assert.equal(budget.bytes, 0);
+    }
+  });
+
+  it('charges only candidate blocks for sparse IDs in a mostly disjoint index (#13884)', () => {
+    const count = 262_144;
+    const index = new EntityBlockIndex(count);
+    const mins = Uint32Array.from({ length: count }, (_, i) => i + 1);
+    const maxes = mins.slice();
+    maxes[0] = 2;
+    index.appendBatch(mins, maxes, Uint32Array.from(mins, id => (id - 1) * 256),
+      new Uint32Array(count), new Uint32Array(count).fill(256));
+    index.finalize();
+    const ids = Uint32Array.from({ length: count / 8 }, (_, i) => i * 8 + 1);
+    const budget = { bytes: 64 * MiB, probes: { remaining: count } };
+    assert.deepEqual(sparseReads(index, ids, budget), Array.from({ length: 16 }, (_, i) => ({
+      start: i * 4 * MiB, byteLength: 4 * MiB - 7 * 256,
+    })));
+    assert.equal(budget.probes.remaining, count - ids.length);
+    assert.equal(budget.bytes, 16 * 7 * 256);
+
+    // A single wide window selects the tree. Its other leaves are still sparse.
+    const mixed = new EntityBlockIndex(count);
+    maxes[0] = 21;
+    mixed.appendBatch(mins, maxes, Uint32Array.from(mins, id => (id - 1) * 256),
+      new Uint32Array(count), new Uint32Array(count).fill(256));
+    mixed.finalize();
+    const fresh = () => ({ bytes: 64 * MiB, probes: { remaining: count } });
+    assert.deepEqual(sparseReads(mixed, ids, fresh()), sparseReads(index, ids, fresh()));
+  });
+
+  it('visits overlapping blocks once for a batch of high express IDs (#13165)', () => {
+    // The Holter fixture has wide ranges followed by thousands of narrower
+    // ranges. A prefix scan for each requested ID exhausts the lookup budget.
+    const rows: [number, number, number, number][] = [[1, 90_000, base, 20]];
+    for (let i = 2; i < 4096; i++) rows.push([i, i, base + 100 * i, 20]);
+    rows.push([70_000, 71_000, base + MiB, 20], [70_100, 70_200, base + MiB + 100_000, 20]);
+    const index = EntityBlockIndex.fromSerialized(blocks(rows).serialize());
+    const ids = Uint32Array.from({ length: 201 }, (_, i) => 70_000 + i);
+    const budget = { bytes: 60, probes: { remaining: 128 } };
+
+    assert.deepEqual(sparseReads(index, ids, budget), [
+      { start: base, byteLength: 20 },
+      { start: base + MiB, byteLength: 20 },
+      { start: base + MiB + 100_000, byteLength: 20 },
+    ]);
+    assert.equal(budget.bytes, 0);
+    assert.deepEqual(index.findSpansForId(70_050), [
+      { start: base + MiB, byteLength: 20 },
+      { start: base, byteLength: 20 },
+    ]);
+    assert.deepEqual(index.findSpansForId(90_001), []);
+  });
+
   it('does not detach the scout index or confuse a material selection with its association', async () => {
     const lookup = scoutLookup({
       typeKeys: Uint32Array.of(24, 11), typeVals: Uint32Array.of(60, 61),
@@ -61,5 +124,128 @@ describe('sparse tile reads (#13165)', () => {
     assert.deepEqual(second.styleVals, Uint32Array.of(31, 32));
     assert.deepEqual(second.matKeys, Uint32Array.of(24));
     assert.deepEqual(second.voidVals, Uint32Array.of(48));
+  });
+
+  it('caches distinct block payloads across closure rounds and delivers exact bytes without re-reading', async () => {
+    const blockBytes = 256 * 1024;
+    // Two distinct blocks separated by a >64 KiB gap so each block reads independently.
+    const gapBytes = 128 * 1024;
+    const blockA = new Uint8Array(blockBytes).fill(0x41);
+    blockA[0] = 0x11; blockA[blockBytes - 1] = 0x22;
+    const blockB = new Uint8Array(blockBytes).fill(0x42);
+    blockB[0] = 0x33; blockB[blockBytes - 1] = 0x44;
+    let slices = 0;
+    const rawBlob = new Blob([blockA, new Uint8Array(gapBytes), blockB]);
+    const file = new Proxy(rawBlob, {
+      get(target, prop, receiver) {
+        if (prop === 'slice') {
+          return (start?: number, end?: number, contentType?: string) => {
+            slices++;
+            return target.slice(start, end, contentType);
+          };
+        }
+        const value = Reflect.get(target, prop, receiver);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+    const blockBStart = blockBytes + gapBytes;
+    const index = blocks([
+      [1, 100, 0, blockBytes],
+      [200, 300, blockBStart, blockBytes],
+    ]);
+    const installed = new Set<number>();
+    const observedPayloads: Array<{ wanted: number[]; head: number; mid: number; tail: number; len: number }> = [];
+    // Round 1: #1 (blockA miss) -> #201 (blockB miss) -> #2 (blockA hit) -> #202 (blockB hit) -> #3 (blockA hit)
+    const deps = new Map<number, number[]>([[1, [201]], [201, [2]], [2, [202]], [202, [3]]]);
+    const api = {
+      sparseExpand(ids: Uint32Array, depth: number) {
+        if (depth === 0) return Uint32Array.from(Array.from(ids).filter(id => !installed.has(id)));
+        const out: number[] = [];
+        for (const id of ids) {
+          for (const d of deps.get(id) ?? []) if (!installed.has(d)) out.push(d);
+        }
+        return Uint32Array.from(out);
+      },
+      sparseInstallFiltered(bytes: Uint8Array, wanted: Uint32Array) {
+        observedPayloads.push({
+          wanted: [...wanted], head: bytes[0]!, mid: bytes[1024]!, tail: bytes[bytes.length - 1]!, len: bytes.length,
+        });
+        for (const id of wanted) installed.add(id);
+      },
+      sparseMarkAbsent() {},
+    };
+    const emptySides = {
+      voidKeys: new Uint32Array(0), voidVals: new Uint32Array(0),
+      styleKeys: new Uint32Array(0), styleVals: new Uint32Array(0),
+      matKeys: new Uint32Array(0), matVals: new Uint32Array(0),
+      typeKeys: new Uint32Array(0), typeVals: new Uint32Array(0),
+    };
+    const res = await installTileClosure(
+      api as never,
+      { file, index, lookup: async () => emptySides },
+      Uint32Array.of(1),
+    );
+    assert.equal(res.missingCount, 0);
+    assert.equal(slices, 2, 'each distinct 256 KiB block must be read from the Blob exactly once across all 5 rounds');
+    assert.deepEqual([...installed].sort((a, b) => a - b), [1, 2, 3, 201, 202]);
+    assert.deepEqual(observedPayloads, [
+      { wanted: [1], head: 0x11, mid: 0x41, tail: 0x22, len: blockBytes },
+      { wanted: [201], head: 0x33, mid: 0x42, tail: 0x44, len: blockBytes },
+      { wanted: [2], head: 0x11, mid: 0x41, tail: 0x22, len: blockBytes },
+      { wanted: [202], head: 0x33, mid: 0x42, tail: 0x44, len: blockBytes },
+      { wanted: [3], head: 0x11, mid: 0x41, tail: 0x22, len: blockBytes },
+    ], 'cached reuse rounds must pass the exact unmodified payload bytes for each block');
+  });
+
+  it('does not charge cached rereads to the 64 MiB read budget across a 24-step chain (#14286)', async () => {
+    // Two adjacent 1.5 MiB blocks hold one dependency chain each. Every round
+    // needs both blocks again, so 24 rounds would charge 72 MiB if repeated.
+    const depth = 24, stride = 64 * 1024, first = 2 ** 31 + 17;
+    const size = depth * stride;
+    const bytes = new Uint8Array(2 * size);
+    const view = new DataView(bytes.buffer);
+    for (let i = 0; i < 2 * depth; i++) view.setUint32(i * stride, first + i);
+    const index = blocks([
+      [first, first + depth - 1, base, size],
+      [first + depth, first + 2 * depth - 1, base + size, size],
+    ]);
+    const reads: number[] = [];
+    class Source extends Blob {
+      override get size() { return base + bytes.length; }
+      override slice(start = 0, end = this.size) {
+        assert.ok(start >= base && end <= this.size);
+        reads.push(end - start);
+        return new Blob([bytes.subarray(start - base, end - base)]);
+      }
+    }
+    const installed = new Set<number>();
+    const api = {
+      sparseExpand(ids: Uint32Array, limit: number) {
+        if (!limit) return ids.filter(id => !installed.has(id));
+        return ids.filter(id => (id - first + 1) % depth !== 0).map(id => id + 1);
+      },
+      sparseInstallFiltered(chunk: Uint8Array, wanted: Uint32Array, lo: number, hi: number) {
+        const pos = hi * 2 ** 32 + lo - base;
+        const records = new DataView(chunk.buffer, chunk.byteOffset, chunk.length);
+        for (let i = 0; i < chunk.length; i += stride) {
+          const id = records.getUint32(i);
+          assert.equal(id, first + (pos + i) / stride);
+          if (wanted.includes(id)) installed.add(id);
+        }
+      },
+      sparseMarkAbsent() { assert.fail('lost a reachable record'); },
+    };
+    const none = new Uint32Array(0);
+    const { missingCount } = await installTileClosure(api as never, {
+      file: new Source(), index,
+      lookup: async () => ({
+        voidKeys: none, voidVals: none, styleKeys: none, styleVals: none,
+        matKeys: none, matVals: none, typeKeys: none, typeVals: none,
+      }),
+    }, Uint32Array.of(first, first + depth));
+    assert.equal(missingCount, 0);
+    assert.equal(installed.size, 2 * depth);
+    assert.equal(reads[0], 2 * size);
+    assert.ok(reads.reduce((sum, n) => sum + n, 0) <= 4 * size);
   });
 });

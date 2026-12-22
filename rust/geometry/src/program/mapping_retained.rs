@@ -201,7 +201,7 @@ impl<'a> MappingControl<'a> {
                 let value = value.and_then(|mut value| {
                     if self.retained.as_ref().is_some_and(|state| state.styled) {
                         value.present(RetainedPresentation::item(id, router,
-                            self.textures.and_then(|textures| textures.get(&id)))?)?;
+                            self.textures.and_then(|textures| textures.get(&id))))?;
                     }
                     let mut values = Vec::new();
                     crate::resource::reserve_headers(&mut values, 1)?.retain();

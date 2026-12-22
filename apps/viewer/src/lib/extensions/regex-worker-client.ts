@@ -42,18 +42,41 @@
  */
 
 export interface RegexWorker {
-  onmessage:
-    | ((
-        event: MessageEvent<
-          | { id: number; matched: boolean }
-          | { id: number; error: string; invalidPattern?: boolean }
-        >,
-      ) => void)
-    | null;
+  onmessage: ((event: MessageEvent<unknown>) => void) | null;
   onerror: ((event: ErrorEvent) => void) | null;
-  onmessageerror: ((event: MessageEvent) => void) | null;
+  onmessageerror: ((event: MessageEvent<unknown>) => void) | null;
   postMessage(message: { id: number; pattern: string; text: string }): void;
   terminate(): void;
+}
+
+type RegexWorkerResponse =
+  | { id: number; matched: boolean }
+  | { id: number; error: string; invalidPattern?: boolean };
+
+function parseRegexWorkerResponse(data: unknown): { id: number; response: RegexWorkerResponse | null } | null {
+  if (typeof data !== 'object' || data === null) return null;
+  const id = Reflect.get(data, 'id');
+  if (typeof id !== 'number') return null;
+  if (Array.isArray(data)) return { id, response: null };
+  const record = data as Record<string, unknown>;
+  if ('error' in record) {
+    if (typeof record.error !== 'string') return { id, response: null };
+    if (record.invalidPattern !== undefined && typeof record.invalidPattern !== 'boolean') {
+      return { id, response: null };
+    }
+    return {
+      id,
+      response: {
+        id,
+        error: record.error,
+        ...(record.invalidPattern !== undefined ? { invalidPattern: record.invalidPattern } : {}),
+      },
+    };
+  }
+  if (typeof record.matched === 'boolean') {
+    return { id, response: { id, matched: record.matched } };
+  }
+  return { id, response: null };
 }
 
 export interface RegexWorkerClient {
@@ -78,7 +101,7 @@ export function createRegexWorkerClient(
     (() =>
       new Worker(new URL('../../workers/manifestRegex.worker.ts', import.meta.url), {
         type: 'module',
-      }) as unknown as RegexWorker);
+      }));
 
   // Lifecycle note (#4505 finding C): `dispose()` used to be a one-way
   // latch — once set, every future `evaluate()` rejected with "disposed"
@@ -145,8 +168,13 @@ export function createRegexWorkerClient(
         }, timeoutMs);
 
         worker.onmessage = (event) => {
-          const response = event.data;
-          if (!response || response.id !== id || settled) return;
+          const parsed = parseRegexWorkerResponse(event.data);
+          if (!parsed || parsed.id !== id || settled) return;
+          const response = parsed.response;
+          if (!response) {
+            finish(new Error('The regex worker returned an invalid response.'));
+            return;
+          }
           if ('error' in response) {
             // Reconstruct the distinction the worker tagged onto the
             // response (see `manifestRegex.worker.ts`): a `SyntaxError`

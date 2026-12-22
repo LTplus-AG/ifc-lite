@@ -58,6 +58,7 @@ Configuration:
   --ifc-stream-idle-timeout-secs, --ifc-max-concurrent-parses,
   --ifc-mem-budget-mb, --ifc-admission-queue-depth,
   --ifc-admission-queue-timeout-secs, --ifc-mem-shed-pct,
+  --ifc-parse-mem-factor, --ifc-parse-mem-min-mb,
   --ifc-metrics-enabled     the IFC_* variable of the same name
 
   IFC_SERVER_API_TOKEN (bearer token) is environment-only: a command line is

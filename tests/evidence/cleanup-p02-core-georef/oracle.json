@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Projected CRS MapUnit decoding must honor IfcConversionBasedUnitWithOffset with zero offset rather than falling back to METRE/1.0.",
-  "key": "rust/core/src/georef/projected_crs.rs",
-  "mutation": "tests/evidence/cleanup-p02-core-georef/map-unit-zero-offset.oracle.patch",
-  "test": "rust/core/src/georef_tests.rs"
-}

@@ -17,8 +17,8 @@ import { createWorkerPhaseTrace, type TraceAttrs, type WorkerPhaseTrace } from '
  */
 export function createParserWorkerTrace(): WorkerPhaseTrace {
   return createWorkerPhaseTrace({
-    post: (message) => (self as unknown as Worker).postMessage(message),
-    endpoint: () => self as unknown as Worker,
+    post: (message) => self.postMessage(message),
+    endpoint: () => self,
   });
 }
 

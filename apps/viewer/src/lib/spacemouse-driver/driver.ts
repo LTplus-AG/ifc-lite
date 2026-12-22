@@ -5,10 +5,24 @@
 import { createNavigationModel } from './model.js';
 import type { DriverCamera, SdkConstructor, SdkInstance, SdkLoader, SpaceMouseDriverOptions } from './types.js';
 
+function isSdkConstructor(value: unknown): value is SdkConstructor {
+  if (typeof value !== 'function') return false;
+  try {
+    Reflect.construct(function () {}, [], value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** Default loader: a dynamic import, so the SDK is only fetched (and its licence only comes into play) on `connect()`. */
 const defaultLoader: SdkLoader = async () => {
-  const mod = (await import('@3dconnexion/3dconnexionjs')) as unknown as { default: SdkConstructor };
-  return mod;
+  const mod: unknown = await import('@3dconnexion/3dconnexionjs');
+  const ctor = typeof mod === 'object' && mod !== null ? Reflect.get(mod, 'default') : undefined;
+  if (!isSdkConstructor(ctor)) {
+    throw new Error('3Dconnexion SDK module has no default constructor');
+  }
+  return { default: ctor };
 };
 
 /**
@@ -83,21 +97,38 @@ export class SpaceMouseDriver {
 
   /** Detaches from the driver and removes the listeners this instance added to the view. `connect()` may be called again. */
   disconnect(): void {
-    try {
-      this.lib?.delete3dmouse();
-      this.lib?.session?.close();
-    } catch (e) {
-      // The connection may already be gone; nothing to recover, but never hide it (no silent catch).
-      console.warn('[spacemouse-driver] disconnect:', e);
-    }
+    const lib = this.lib;
+    this.lib = undefined;
+    if (lib) this.disposeSdk(lib, 'disconnect');
     this.generation++; // cancels a start still awaiting the SDK and silences the old session's callbacks
     this.detach.splice(0).forEach((f) => f());
-    this.lib = undefined;
     this.starting = undefined;
     const was = this.connected;
     this.connected = false;
     this.resolveWaiters(false);
-    if (was) this.onStatus?.();
+    if (was) this.notifyStatus();
+  }
+
+  private notifyStatus(): void {
+    try {
+      this.onStatus?.();
+    } catch (e) {
+      console.warn('[spacemouse-driver] onStatus callback failed:', e);
+    }
+  }
+
+  private disposeSdk(lib: SdkInstance, context: string): void {
+    try {
+      lib.delete3dmouse();
+    } catch (e) {
+      // The connection may already be gone; nothing to recover, but never hide it (no silent catch).
+      console.warn(`[spacemouse-driver] ${context}:`, e);
+    }
+    try {
+      lib.session?.close();
+    } catch (e) {
+      console.warn(`[spacemouse-driver] ${context}:`, e);
+    }
   }
 
   private start(): Promise<void> {
@@ -117,7 +148,19 @@ export class SpaceMouseDriver {
     const { default: Sdk } = await (this.opts.loadSdk ?? defaultLoader)();
     // disconnect() (or a newer start) ran while the SDK was loading: this session is cancelled.
     if (gen !== this.generation) return;
-    const live = () => gen === this.generation;
+    if (!isSdkConstructor(Sdk)) {
+      throw new Error('3Dconnexion SDK module has no default constructor');
+    }
+    let aborted = false;
+    let startupComplete = false;
+    let createdDuringStartup = false;
+    const live = () => !aborted && gen === this.generation;
+    const markConnected = () => {
+      this.connected = true;
+      this.lastError = undefined;
+      this.resolveWaiters(true);
+      this.notifyStatus();
+    };
 
     const canvas = this.cam.canvas;
     if (!(canvas.tabIndex >= 0)) canvas.tabIndex = 0; // the library needs a focusable view
@@ -135,29 +178,52 @@ export class SpaceMouseDriver {
 
     const model = createNavigationModel(this.cam, { onFit: () => this.onFit?.(), pointer: () => this.pointer }) as Record<string, unknown>;
     model.onConnect = () => {
-      if (live()) lib.create3dmouse(canvas, this.opts.appName);
+      if (live() && lib) lib.create3dmouse(canvas, this.opts.appName);
     };
     model.on3dmouseCreated = () => {
       if (!live()) return;
-      this.connected = true;
-      this.lastError = undefined;
-      this.resolveWaiters(true);
-      this.onStatus?.();
+      if (!startupComplete) {
+        createdDuringStartup = true;
+        return;
+      }
+      markConnected();
     };
     model.onDisconnect = (reason: unknown) => {
       if (!live()) return;
+      createdDuringStartup = false;
       const was = this.connected;
       this.connected = false;
       this.lastError = `3Dconnexion driver disconnected (${String(reason ?? '')})`;
       this.resolveWaiters(false);
-      if (was) this.onStatus?.();
+      if (was) this.notifyStatus();
     };
 
     // The SDK reads this flag when its client object is constructed.
     (globalThis as Record<string, unknown>)._3DCONNEXION_DEBUG = !!this.opts.debug;
-    const lib = new Sdk(model);
-    this.lib = lib;
-    lib.connect();
+    let lib: SdkInstance | undefined;
+    try {
+      lib = new Sdk(model);
+      if (gen !== this.generation) {
+        this.disposeSdk(lib, 'cancelled start cleanup');
+        return;
+      }
+      this.lib = lib;
+      lib.connect();
+      startupComplete = true;
+    } catch (error) {
+      aborted = true;
+      const ownedByStart = lib !== undefined && this.lib === lib;
+      const was = gen === this.generation ? this.connected : false;
+      if (gen === this.generation) {
+        this.detach.splice(0).forEach((f) => f());
+        if (ownedByStart) this.lib = undefined;
+        this.connected = false;
+      }
+      if (ownedByStart && lib) this.disposeSdk(lib, 'failed start cleanup');
+      if (was) this.notifyStatus();
+      throw error;
+    }
+    if (createdDuringStartup && live()) markConnected();
   }
 
   private resolveWaiters(ok: boolean): void {

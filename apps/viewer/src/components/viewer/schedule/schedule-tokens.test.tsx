@@ -345,8 +345,7 @@ test('GenerateScheduleDialog, GenerateAdvancedPanel, and HeightStrategyPanel use
 
   const tolSlider = advContainer.querySelector<HTMLInputElement>('#gen-tol');
   assert.ok(tolSlider);
-  assert.match(tolSlider.className, /\bborder-0\b/);
-  assert.match(tolSlider.className, /\bshadow-none\b/);
+  assert.match(tolSlider.className, /\baccent-primary\b/);
 
   const subgroupButtons = Array.from(advContainer.querySelectorAll<HTMLButtonElement>('button[aria-pressed]'));
   assert.equal(subgroupButtons.length, 4);

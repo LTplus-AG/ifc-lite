@@ -2,21 +2,15 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { sectionExclusions, withSectionExclusions } from './section-exclusions.js';
+import { sectionExclusions } from './section-exclusions.js';
 /**
  * WebGPU render pipeline setup
  */
 
 import { WebGPUDevice } from './device.js';
 import { OpaqueVisibilityPass } from './opaque-visibility-pass.js';
-import { rasterSceneShader } from './shaders/color-transfer.wgsl.js';
-import { mainShaderSource } from './shaders/main.wgsl.js';
-import { ghostShaderSource } from './shaders/ghost.wgsl.js';
-import { TEXTURED_HIGHLIGHT_VERTEX_BUFFERS } from './instanced-vertex-layout.js';
-import { rasterDescriptors, texturedDescriptor, type RasterTargets } from './raster-pipeline-descriptors.js';
-import { OpaqueDrawVariants, type OpaqueDrawKind, type OpaqueDrawMode } from './opaque-draw-variants.js';
-import { opaqueFastShaderSource } from './shaders/main-opaque-fast.wgsl.js';
-import { texturedShaderSource } from './shaders/textured.wgsl.js';
+import { RasterPipelineVariants } from './raster-pipeline-variants.js';
+import type { OpaqueDrawVariants, OpaqueDrawKind, OpaqueDrawMode } from './opaque-draw-variants.js';
 import { packClipBox } from './clip-box.js';
 import { MESH_FLAGS_BYTE_OFFSET, MESH_UNIFORM_BYTES, MESH_UNIFORM_FLOATS } from './mesh-rte-uniforms.js';
 import { packMeshMaterial } from './mesh-material.js';
@@ -30,33 +24,11 @@ export class RenderPipeline {
     /** Discard-free / no-object-id twins of the opaque pipelines (opaque-draw-variants.ts). */
     readonly opaqueVariants: OpaqueDrawVariants;
     private device: GPUDevice;
-    private pipeline: GPURenderPipeline;
-    private instancedPipeline!: GPURenderPipeline;  // GPU-instancing: template (slot 0) + per-instance buffer (slot 1)
-    private instancedTransparentPipeline: GPURenderPipeline | null = null;  // instanced pipeline with alpha blend (lens/x-ray/compare overlays); lazily built, null if unbuilt/rejected
-    private makeInstancedTransparentPipeline: (() => GPURenderPipeline) | null = null;  // deferred factory (see constructor)
-    private makeQuantizedPipelineAsync: ((kind: 'opaque' | 'transparent' | 'selection') => Promise<GPURenderPipeline>) | null = null;
-    private quantizedPipelines: Partial<Record<'opaque' | 'transparent' | 'overlay' | 'selection', GPURenderPipeline>> = {};
-    private quantizedSelectionBuilding = false;
-    private makeGhostPipelineAsync: ((quantized: boolean) => Promise<GPURenderPipeline>) | null = null;
-    private readonly ghostPipelines = new Map<boolean, GPURenderPipeline | null>();
-    private instancedTransparentPipelineTried = false;  // built-or-failed once; don't retry a rejecting backend every frame
-    private texturedSelectionPipeline: GPURenderPipeline | null = null;
-    private makeTexturedSelectionPipeline!: () => GPURenderPipeline;
-    private selectionPipeline: GPURenderPipeline | null = null;  // Pipeline for selected meshes (lazy)
-    private makeSelectionPipeline!: () => GPURenderPipeline;
-    private transparentPipeline: GPURenderPipeline | null = null;  // Pipeline for transparent meshes (lazy)
-    private makeTransparentPipeline!: () => GPURenderPipeline;
-    private overlayPipeline: GPURenderPipeline | null = null;  // deprecated equal-depth overlay (#6076); built only if getOverlayPipeline() is called
-    private makeOverlayPipeline!: () => GPURenderPipeline;
-    private texturedPipeline: GPURenderPipeline | null = null;  // Pipeline for textured meshes (#961, lazy)
-    private makeTexturedPipeline!: () => GPURenderPipeline;
-    private texturedBindGroupLayout: GPUBindGroupLayout;  // group(0): uniform + texture + sampler
-    private streamBaseDescriptor!: GPURenderPipelineDescriptor; // opaque base the draw-stream pipelines derive from
+    private readonly variants: RasterPipelineVariants;
     private readonly attachments: PipelineAttachments;
     private readonly environment: PipelineEnvironment;
     private readonly colorFormat: GPUTextureFormat;
     private readonly depthFormat: GPUTextureFormat;
-    private readonly objectIdFormat: GPUTextureFormat;
     private readonly sampleCount: number;
     private uniformBuffer: GPUBuffer;
     private bindGroup: GPUBindGroup;
@@ -73,7 +45,6 @@ export class RenderPipeline {
         this.visibility = new OpaqueVisibilityPass(this.device, this.sampleCount, () => sectionExclusions(this.device).bindGroup);
         this.attachments = new PipelineAttachments(this.device, width, height, this.colorFormat, this.sampleCount);
         this.depthFormat = this.attachments.getDepthFormat();
-        this.objectIdFormat = this.attachments.getObjectIdFormat();
 
         // Per-draw mesh uniform: camera, model, colour, material, section/clip, quant params,
         // the appended RTE frame and overrideParams (MESH_UNIFORM_OFFSET, mesh-rte-uniforms.ts).
@@ -97,108 +68,14 @@ export class RenderPipeline {
         this.selectionColorUniform = this.environment.selectionColorUniform;
         sectionExclusions(this.device).retain();
 
-        const shaderModule = this.device.createShaderModule({
-            code: rasterSceneShader(mainShaderSource, this.colorFormat),
-        });
-
-        const pipelineLayout = this.device.createPipelineLayout({
-            bindGroupLayouts: withSectionExclusions(this.device, [this.bindGroupLayout, this.environment.getBindGroupLayout()]),
-        });
-
-        const targets: RasterTargets = {
+        this.variants = new RasterPipelineVariants(this.device, this.visibility, this.bindGroupLayout, this.environment.getBindGroupLayout(), {
             colorFormat: this.colorFormat,
             depthFormat: this.depthFormat,
-            objectIdFormat: this.objectIdFormat,
+            objectIdFormat: this.attachments.getObjectIdFormat(),
             sampleCount: this.sampleCount,
-        };
-        const {
-            opaque: pipelineDescriptor,
-            selection: selectionPipelineDescriptor,
-            transparent: transparentPipelineDescriptor,
-            overlay: overlayPipelineDescriptor,
-            instancedVertex,
-            quantizedVertex,
-        } = rasterDescriptors(shaderModule, pipelineLayout, targets);
-
-        this.pipeline = this.visibility.create(pipelineDescriptor);
-        this.streamBaseDescriptor = pipelineDescriptor;
-
-        // GPU-instancing pipeline: same fragment/targets/depth/MSAA as the opaque
-        // pipeline, but the instanced vertex stage.
-        this.instancedPipeline = this.visibility.create({ ...pipelineDescriptor, vertex: instancedVertex });
-
-        this.makeSelectionPipeline = () => this.visibility.create(selectionPipelineDescriptor);
-        this.makeTexturedSelectionPipeline = () => this.visibility.create({ ...selectionPipelineDescriptor,
-            vertex: { ...selectionPipelineDescriptor.vertex, buffers: TEXTURED_HIGHLIGHT_VERTEX_BUFFERS } });
-        this.makeTransparentPipeline = () => this.visibility.create(transparentPipelineDescriptor);
-
-        // Transparent instanced pipeline: the transparent descriptor (src-alpha blend,
-        // no depth write) but with the instanced vertex stage. Drives the second
-        // instanced sub-pass that draws occurrences whose per-instance alpha dropped
-        // below the cutoff (lens-ghost / x-ray / compare overlays) — the opaque
-        // instanced pipeline ignores alpha, so without this they'd render solid.
-        //
-        // Created LAZILY on first use (never on a plain load), NOT at init. CI's
-        // SwiftShader-Vulkan WebGPU is fragile: an extra createRenderPipeline at init
-        // drops its error scope and loses the whole device, so the canvas never mounts.
-        // Deferring it keeps init at the minimal pipeline set that backend tolerates;
-        // real WebGPU builds it on demand when an overlay first needs it. A creation
-        // failure leaves it null and the renderer skips the transparent instanced pass.
-        this.makeInstancedTransparentPipeline = () =>
-            this.visibility.create({ ...transparentPipelineDescriptor, vertex: instancedVertex });
-
-        // Equal-depth overlay: unused since colour overrides shade in the base pass (#6076);
-        // built only on request, for the deprecated public getOverlayPipeline().
-        this.makeOverlayPipeline = () => this.visibility.create(overlayPipelineDescriptor);
-
-        // ── Quantized-vertex pipeline variants (issue #1682 phase 6) ──
-        // Same fragment/blend/depth state as their f32 bases, but the
-        // 12-byte lattice-quantized vertex layout + vs_main_quantized.
-        // Created LAZILY on first use for the same SwiftShader-init
-        // fragility reason as the instanced-transparent pipeline above —
-        // a knob-off load never builds them.
-        this.opaqueVariants = new OpaqueDrawVariants(this.device, rasterSceneShader(opaqueFastShaderSource, this.colorFormat), {
-            flat: pipelineDescriptor,
-            quantized: { ...pipelineDescriptor, vertex: quantizedVertex },
-            instanced: { ...pipelineDescriptor, vertex: instancedVertex },
         });
-        this.makeQuantizedPipelineAsync = (kind) => {
-            const base = kind === 'opaque' ? pipelineDescriptor : kind === 'selection' ? selectionPipelineDescriptor : transparentPipelineDescriptor;
-            return this.visibility.createAsync({ ...base, vertex: quantizedVertex });
-        };
-        // X-Ray ghosts: the transparent descriptor with the ghost fragment stage
-        // (ghost.wgsl.ts). Built on first use, like the instanced transparent pipeline.
-        this.makeGhostPipelineAsync = (quantized) => this.visibility.createAsync({
-            ...transparentPipelineDescriptor,
-            ...(quantized && { vertex: quantizedVertex }),
-            fragment: { ...transparentPipelineDescriptor.fragment!, module: this.device.createShaderModule({ code: rasterSceneShader(ghostShaderSource, this.colorFormat) }) },
-        }, rasterSceneShader(ghostShaderSource, this.colorFormat));
+        this.opaqueVariants = this.variants.opaqueVariants;
 
-        // ── Textured pipeline (#961) ──
-        // A separate pipeline for meshes carrying an IFC surface texture. It
-        // adds a UV vertex lane and an albedo texture+sampler at group(0)
-        // bindings 1 & 2; everything else (depth, MSAA, both colour targets incl.
-        // the object-id picking target, flat-normal shading, section clip) mirrors
-        // the main opaque pipeline so picking/section/z-fight behave identically.
-        // Textured meshes are rare (a handful per model), so they draw
-        // per-mesh — the 28-byte hot path for the other ~all meshes is untouched.
-        this.texturedBindGroupLayout = this.device.createBindGroupLayout({
-            label: 'textured-bgl',
-            entries: [
-                {
-                    binding: 0,
-                    visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT,
-                    buffer: { type: 'uniform' },
-                },
-                { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
-                { binding: 2, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'filtering' } },
-            ],
-        });
-        this.makeTexturedPipeline = () => {
-            const texturedModule = this.device.createShaderModule({ label: 'textured-shader', code: rasterSceneShader(texturedShaderSource, this.colorFormat) });
-            const texturedLayout = this.device.createPipelineLayout({ bindGroupLayouts: withSectionExclusions(this.device, [this.texturedBindGroupLayout, this.environment.getBindGroupLayout()]) });
-            return this.visibility.create(texturedDescriptor(texturedModule, texturedLayout, targets), rasterSceneShader(texturedShaderSource, this.colorFormat));
-        };
         // Create bind group using the explicit bind group layout
         this.bindGroup = this.device.createBindGroup({
             layout: this.bindGroupLayout,
@@ -275,30 +152,13 @@ export class RenderPipeline {
     /** Validate BOTH variants before admitting quantized batches. A synchronous
      * createRenderPipeline result is not proof that GPU validation succeeded.
      * #7655: an async completion belongs only to this live device lifetime. */
-    async ensureQuantizedPipelines(): Promise<boolean> {
-        const factory = this.makeQuantizedPipelineAsync;
-        if (this.destroyed || !factory) return false;
-        const kinds = ['opaque', 'transparent'] as const;
-        try {
-            for (const kind of kinds) {
-                if (!this.quantizedPipelines[kind]) {
-                    const pipeline = await factory(kind);
-                    if (this.destroyed) return false;
-                    this.quantizedPipelines[kind] = pipeline;
-                }
-            }
-            return true;
-        } catch (err) {
-            if (this.destroyed) return false;
-            console.warn('[Pipeline] quantized pipeline validation failed; staying on f32 vertices:', err);
-            this.makeQuantizedPipelineAsync = null;
-            return false;
-        }
+    ensureQuantizedPipelines(): Promise<boolean> {
+        return this.variants.ensureQuantizedPipelines();
     }
 
     /** Cache-only reader for the quantized variants (see ensureQuantizedPipelines); `'overlay'` is never built since #6076. */
     getQuantizedPipelineVariant(kind: 'opaque' | 'transparent' | 'overlay'): GPURenderPipeline | null {
-        return this.quantizedPipelines[kind] ?? null;
+        return this.variants.getQuantizedPipelineVariant(kind);
     }
 
     writeRawUniforms(data: Float32Array, extraFlagsX = 0): void {
@@ -326,7 +186,7 @@ export class RenderPipeline {
     }
 
     /** Base opaque descriptor + group(1) layout for the draw-stream pipelines (draw-stream.ts). */
-    getStreamBase(): { descriptor: GPURenderPipelineDescriptor; environmentLayout: GPUBindGroupLayout; colorFormat: GPUTextureFormat; depthFormat: GPUTextureFormat; sampleCount: number } { return { descriptor: this.streamBaseDescriptor, environmentLayout: this.environment.getBindGroupLayout(), colorFormat: this.colorFormat, depthFormat: this.depthFormat, sampleCount: this.sampleCount }; }
+    getStreamBase(): { descriptor: GPURenderPipelineDescriptor; environmentLayout: GPUBindGroupLayout; colorFormat: GPUTextureFormat; depthFormat: GPUTextureFormat; sampleCount: number } { return { descriptor: this.variants.streamBaseDescriptor, environmentLayout: this.environment.getBindGroupLayout(), colorFormat: this.colorFormat, depthFormat: this.depthFormat, sampleCount: this.sampleCount }; }
     /** Lighting-environment bind group — set at group(1) once per render pass. */
     getEnvironmentBindGroup(): GPUBindGroup {
         return this.environment.getBindGroup();
@@ -367,69 +227,35 @@ export class RenderPipeline {
     }
 
     getPipeline(): GPURenderPipeline {
-        return this.pipeline;
+        return this.variants.opaque;
     }
 
     /** An opaque draw of `kind` under this frame's `mode`: its ready twin (opaque-draw-variants.ts), else the base pipeline. */
     opaquePipeline(kind: OpaqueDrawKind, mode: OpaqueDrawMode, allowBuild = true): GPURenderPipeline {
-        const base = kind === 'instanced' ? this.instancedPipeline : kind === 'quantized' ? this.quantizedPipelines.opaque ?? this.pipeline : this.pipeline;
+        const { instanced, opaque } = this.variants;
+        const base = kind === 'instanced' ? instanced : kind === 'quantized' ? this.variants.getQuantizedPipelineVariant('opaque') ?? opaque : opaque;
         return this.opaqueVariants.get(kind, mode, allowBuild) ?? base;
     }
 
     /** GPU-instancing pipeline (template vertex buffer at slot 0 + per-instance buffer at slot 1). */
     getInstancedPipeline(): GPURenderPipeline {
-        return this.instancedPipeline;
+        return this.variants.instanced;
     }
 
     getInstancedTransparentPipeline(): GPURenderPipeline | null {
-        // Lazy build on first request (when an overlay first makes an instanced
-        // occurrence translucent). Kept off the init path so a fragile backend that
-        // can't build it doesn't lose the device at startup. Tried once.
-        if (
-            !this.instancedTransparentPipeline &&
-            !this.instancedTransparentPipelineTried &&
-            this.makeInstancedTransparentPipeline
-        ) {
-            this.instancedTransparentPipelineTried = true;
-            // WebGPU reports pipeline *validation* errors asynchronously via an
-            // error scope, NOT as a synchronous throw — the try/catch alone only
-            // catches device-loss / OOM-style failures. Wrap the build in a
-            // validation scope so a pipeline that fails validation is nulled
-            // instead of being used (broken) for instanced blending. (#1238 review)
-            this.device.pushErrorScope('validation');
-            try {
-                this.instancedTransparentPipeline = this.makeInstancedTransparentPipeline();
-            } catch (err) {
-                console.warn('[RenderPipeline] transparent instanced pipeline unavailable; instanced overlays will not blend:', err);
-                this.instancedTransparentPipeline = null;
-            }
-            this.device.popErrorScope().then((error) => {
-                if (error) {
-                    console.warn('[RenderPipeline] transparent instanced pipeline failed validation; instanced overlays will not blend:', error.message);
-                    this.instancedTransparentPipeline = null;
-                }
-            }).catch(() => { /* swallow-ok: device lost while popping validation scope; pipeline is already unusable */ });
-        }
-        return this.instancedTransparentPipeline;
+        return this.variants.getInstancedTransparentPipeline();
     }
 
-    getTexturedSelectionPipeline(): GPURenderPipeline { return (this.texturedSelectionPipeline ??= this.makeTexturedSelectionPipeline()); }
+    getTexturedSelectionPipeline(): GPURenderPipeline { return this.variants.getTexturedSelectionPipeline(); }
 
-    getSelectionPipeline(): GPURenderPipeline { return (this.selectionPipeline ??= this.makeSelectionPipeline()); }
+    getSelectionPipeline(): GPURenderPipeline { return this.variants.getSelectionPipeline(); }
 
     /** The highlight draw of a colour batch (#10264 S3). The quantized one is built on first ask, outside the admission probe; null until then. */
     getBatchSelectionPipeline(quantized: boolean, onReady?: () => void): GPURenderPipeline | null {
-        if (!quantized) return this.getSelectionPipeline();
-        const factory = this.makeQuantizedPipelineAsync;
-        if (!this.quantizedPipelines.selection && !this.quantizedSelectionBuilding && factory) {
-            this.quantizedSelectionBuilding = true;
-            factory('selection').then((pipeline) => { if (!this.destroyed) { this.quantizedPipelines.selection = pipeline; onReady?.(); } },
-                (err) => console.warn('[Pipeline] quantized selection pipeline build failed; quantized batches keep highlight copies:', err));
-        }
-        return this.quantizedPipelines.selection ?? null;
+        return this.variants.getBatchSelectionPipeline(quantized, onReady);
     }
 
-    getTransparentPipeline(): GPURenderPipeline { return (this.transparentPipeline ??= this.makeTransparentPipeline()); }
+    getTransparentPipeline(): GPURenderPipeline { return this.variants.getTransparentPipeline(); }
 
     /**
      * The X-Ray ghost pipeline, or null until it is built: the first call starts
@@ -437,23 +263,16 @@ export class RenderPipeline {
      * ghosts on the transparent pipeline.
      */
     getGhostPipeline(quantized: boolean, onReady: () => void): GPURenderPipeline | null {
-        if (!this.ghostPipelines.has(quantized)) {
-            this.ghostPipelines.set(quantized, null);
-            this.makeGhostPipelineAsync?.(quantized).then(
-                (pipeline) => { this.ghostPipelines.set(quantized, pipeline); onReady(); },
-                (err) => console.warn('[Pipeline] ghost pipeline build failed; X-Ray ghosts stay on the transparent pipeline:', err),
-            );
-        }
-        return this.ghostPipelines.get(quantized) ?? null;
+        return this.variants.getGhostPipeline(quantized, onReady);
     }
 
     /** @deprecated Unused since #6076 (overrides shade from the entity colour table). TODO(remove-by: next major, #6076) */
     getOverlayPipeline(): GPURenderPipeline {
-        return (this.overlayPipeline ??= this.makeOverlayPipeline());
+        return this.variants.getOverlayPipeline();
     }
 
     /** Textured-mesh pipeline (#961). */
-    getTexturedPipeline(): GPURenderPipeline { return (this.texturedPipeline ??= this.makeTexturedPipeline()); }
+    getTexturedPipeline(): GPURenderPipeline { return this.variants.getTexturedPipeline(); }
 
     /**
      * Create a bind group for a textured mesh (#961): the mesh's own uniform
@@ -465,7 +284,7 @@ export class RenderPipeline {
         sampler: GPUSampler,
     ): GPUBindGroup {
         return this.device.createBindGroup({
-            layout: this.texturedBindGroupLayout,
+            layout: this.variants.texturedBindGroupLayout,
             entries: [
                 { binding: 0, resource: { buffer: uniformBuffer } },
                 { binding: 1, resource: textureView },
@@ -543,11 +362,9 @@ export class RenderPipeline {
      */
     destroy(): void {
         this.visibility.destroy();
-        this.opaqueVariants.destroy();
+        this.variants.destroy();
         if (this.destroyed) return;
         this.destroyed = true;
-        this.makeQuantizedPipelineAsync = null;
-        this.quantizedPipelines = {};
         this.attachments.destroy();
         this.uniformBuffer.destroy();
         this.environment.destroy();

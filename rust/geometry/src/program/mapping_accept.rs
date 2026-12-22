@@ -362,13 +362,12 @@ impl<'a> MappingControl<'a> {
             self.action = Action::Child(item, ChildControl::Item(control));
             return None;
         }
-        let styled = match self.levels.last() {
-            Some(level) => matches!(level.sink, Sink::Styled { .. }),
-            None => self.walk == Walk::Styled,
-        };
+        let styled = self.levels.last().map_or(self.walk == Walk::Styled,
+            |level| matches!(level.sink, Sink::Styled { .. }));
         let member = self.member_item(item.item(), router);
         if styled {
-            let control = super::CacheControl::new(router.rtc_offset()).in_mapped_source().member(member);
+            let share = !self.levels.is_empty() && self.shares_sources();
+            let control = super::CacheControl::new(router.rtc_offset()).in_mapped_source(share).member(member);
             self.action = Action::Child(item, ChildControl::Cache(control));
             return None;
         }

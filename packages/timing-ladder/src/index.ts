@@ -21,8 +21,9 @@
  * `@ifc-lite/encoding`, which `@ifc-lite/ids` already depends on -- would need
  * no new package, but it would put a test-only helper on a published package's
  * surface, and an unused public export is permanent semver liability. This
- * package is `private: true` and is a devDependency of both consumers, so it
- * adds no runtime dependency edge to either.
+ * package is `private: true` and its consumers take it as a devDependency, so
+ * it adds no runtime dependency edge. The encoding copy of the test was later
+ * deleted (#12921), so `@ifc-lite/ids` is now the only consumer.
  *
  * ## Why CPU time and not the wall clock
  *
@@ -61,12 +62,13 @@
  *
  * That does not bite today because the decision does not share a process with
  * anything. Vitest runs each test file in a forked CHILD PROCESS, and the
- * ladder runs on that child's MAIN thread -- probed in both consuming packages
- * (`@ifc-lite/encoding`, `@ifc-lite/ids`): `isMainThread` true, `threadId` 0,
- * and a pid distinct from the runner's. Sibling test files are separate
- * processes, so their CPU is invisible to this counter. Neither package pins
- * `pool` at all; `packages/parser/vitest.config.ts` is the one place in the
- * repo that spells `pool: 'forks'` out.
+ * ladder runs on that child's MAIN thread -- probed in both packages that
+ * consumed it then (`@ifc-lite/encoding`, `@ifc-lite/ids`): `isMainThread`
+ * true, `threadId` 0, and a pid distinct from the runner's. Sibling test files
+ * are separate processes, so their CPU is invisible to this counter.
+ * `@ifc-lite/ids`, the remaining consumer, does not pin `pool` at all;
+ * `packages/parser/vitest.config.ts` is the one place in the repo that spells
+ * `pool: 'forks'` out.
  *
  * The dependency is on the POOL, not on anything in this file. Switching a
  * consuming package to `pool: 'threads'` would put sibling test files in one
@@ -112,7 +114,7 @@ export const BUDGET_MS = 500;
  *
  * It self-adapts to the runner in both directions. A slower machine blows a
  * quadratic implementation at a lower rung; a faster one at a higher rung.
- * Either way some rung fails, so the negative controls in the consuming suites
+ * Either way some rung fails, so the negative controls in the consuming suite
  * need no hardware-tuned number -- the failure that a fixed `regexMs > 50`
  * floor could not survive.
  *

@@ -182,6 +182,81 @@ describe('classifySlots (synthetic)', () => {
     );
   });
 
+  it('rejects a move whose canonical name exists only after normalisation (#13806)', () => {
+    const newer = NEW.replace('Stays :', 'Extra : IfcLabel;\n    Stays :');
+    expect(() => classifySlots(input('Ifc4x3', newer), [input('Ifc2x3', OLD)], {
+      renames: [],
+      moves: [{ name: 'Invented', aliases: ['Stays'], entities: ['IfcThing'] }],
+    }, () => true)).toThrow(/Stays -> Invented matches no entity that declares both names/);
+  });
+
+  it('accepts separate rows with one canonical name but never repeats an alias (#13806)', () => {
+    const latest = NEW.replace('Identification :', 'Current :');
+    const row = (...aliases: string[]) => ({ name: 'Current', aliases, entities: ['IfcRoot'] });
+    const classifyRows = (...renames: ReturnType<typeof row>[]) => classifySlots(
+      input('Ifc4x3', latest), [input('Ifc4', NEW), input('Ifc2x3', OLD)], { renames, moves: [] }, () => true,
+    );
+    const combined = classifyRows(row('Id', 'Identification'));
+    expect(classifyRows(row('Id'), row('Identification'))).toEqual(combined);
+    expect(classifyRows(row('Identification'), row('Id'))).toEqual(combined);
+    expect(() => classifyRows(row('Id'), row('Id'))).toThrow(/Id on IfcRoot is listed by two rows/);
+  });
+
+  it('rejects chains across rename and move scopes, including inherited names (#13806)', () => {
+    const newest = NEW.replace('Identification :', 'Extra : IfcLabel;\n    Current :');
+    expect(() => classifySlots(input('Ifc4x3', newest), [input('Ifc4', NEW), input('Ifc2x3', OLD)], {
+      renames: [{ name: 'Identification', aliases: ['Id'], entities: ['IfcRoot'] }],
+      moves: [{ name: 'Current', aliases: ['Identification'], entities: ['IfcThing'] }],
+    }, () => true)).toThrow(/Identification on IfcThing is listed by two rows/);
+  });
+
+  it('checks each named root and alias and keeps a former subtype’s own spelling (#13806)', () => {
+    const row = { name: 'Identification', aliases: ['Id'], entities: ['IfcRoot'] };
+    expect(() => classify({ renames: [{ ...row, aliases: ['Id', 'Bogus'] }], moves: [] })).toThrow(/Bogus/);
+    expect(() => classify({ renames: [{ ...row, entities: ['IfcRoot', 'IfcGone'] }], moves: [] })).toThrow(/IfcGone/);
+    const reparented = NEW.replace('IfcThing SUBTYPE OF (IfcRoot);', 'IfcThing;\n    Extra : IfcLabel;\n    Id : IfcLabel;');
+    const entities = classifySlots(input('Ifc4x3', reparented), [input('Ifc2x3', OLD)],
+      { renames: [row], moves: [] }, () => true);
+    const child = entities.find((e) => e.name === 'IfcThing');
+    expect(attr(child, 'Identification')).toBeUndefined();
+    expect(attr(child, 'Id')?.bySchema).toEqual([0, ABSENT, ABSENT, ABSENT, 1]);
+  });
+
+  it('accepts a move followed by a same-position rename in one row (#13806)', () => {
+    const middle = NEW.replace('Identification :', 'Extra : IfcLabel;\n    Middle :');
+    const latest = middle.replace('Middle :', 'Current :');
+    const entities = classifySlots(input('Ifc4x3', latest), [input('Ifc4', middle), input('Ifc2x3', OLD)], {
+      renames: [], moves: [{ name: 'Current', aliases: ['Id', 'Middle'], entities: ['IfcRoot'] }],
+    }, () => true);
+    const root = entities.find((e) => e.name === 'IfcRoot');
+    expect(attr(root, 'Current')?.bySchema).toEqual([0, 1, ABSENT, ABSENT, 1]);
+    expect(attr(root, 'Middle')).toBeUndefined();
+  });
+
+  it('keeps unrelated names separate after an inherited rename (#13806)', () => {
+    const latest = NEW.replace('IfcThing SUBTYPE OF (IfcRoot);', 'IfcThing;\n    Extra : IfcLabel;\n    Id : IfcLabel;');
+    const entities = classifySlots(input('Ifc4x3', latest), [input('Ifc4', NEW), input('Ifc2x3', OLD)], {
+      renames: [{ name: 'Identification', aliases: ['Id'], entities: ['IfcRoot'] }], moves: [],
+    }, () => true);
+    const child = entities.find((e) => e.name === 'IfcThing');
+    expect(attr(child, 'Identification')?.bySchema).toEqual([0, 0, ABSENT, ABSENT, ABSENT]);
+    expect(attr(child, 'Id')?.bySchema).toEqual([ABSENT, ABSENT, ABSENT, ABSENT, 1]);
+  });
+
+  it('refuses to widen a published rename to Select (#13806)', () => {
+    const latest = NEW.replace('Identification : IfcLabel', 'Identification : IfcCount');
+    expect(() => classifySlots(input('Ifc4x3', latest), [input('Ifc2x3', OLD)], {
+      renames: [{ name: 'Identification', aliases: ['Id'], entities: ['IfcRoot'], publishedSchemaSlots: true }], moves: [],
+    }, () => true)).toThrow(/published aliases must share the same slot kind/);
+  });
+
+  it.each([OLD, OLD.replace('IfcThing', 'IfcFormer')])('rejects a reused canonical name on a reparented subtype (#13806, case %#)', (old) => {
+    const latest = NEW.replace('IfcThing SUBTYPE OF (IfcRoot);', 'IfcThing;\n    Identification : IfcLabel;');
+    expect(() => classifySlots(input('Ifc4x3', latest), [input('Ifc4', NEW), input('Ifc2x3', old)], {
+      renames: [{ name: 'Identification', aliases: ['Id'], entities: ['IfcRoot'] }], moves: [],
+    }, () => true)).toThrow(/IfcThing also declares Identification outside the rename scope/);
+  });
+
   it('the entity filter keeps entities outside the IfcType universe out', () => {
     const only = classifySlots(input('Ifc4x3', NEW), [], NO_RENAMES, (n) => n === 'IfcNewer');
     expect(only.map((e) => e.name)).toEqual(['IfcNewer']);
@@ -233,6 +308,9 @@ describe('committed schemas', () => {
     const space = entities.get('IfcSpace');
     expect(attr(space, 'PredefinedType')?.bySchema?.[0]).toBe(ABSENT);
     expect(attr(space, 'InteriorOrExteriorSpace')?.bySchema?.slice(1)).toEqual([ABSENT, ABSENT, ABSENT, ABSENT]);
+    const properties = entities.get('IfcProfileProperties');
+    expect(attr(properties, 'Name')?.bySchema).toEqual([ABSENT, 0, 0, 0, 0]);
+    expect(attr(properties, 'ProfileName')?.bySchema).toEqual([0, ABSENT, ABSENT, ABSENT, ABSENT]);
     for (const row of [...table.renames, ...table.moves]) {
       expect(row.aliases).not.toContain('CompositionType');
       expect(row.aliases).not.toContain('InteriorOrExteriorSpace');
@@ -259,17 +337,29 @@ describe('committed schemas', () => {
     });
   });
 
-  it('a plain slot past an older record sits beside older-only names only where IFC4 added it (#13678)', () => {
-    // The #13678 shape: an older release spells the attribute differently at
-    // another position, so the slot is "trailing" there and reads past the
-    // record. Each entity below was checked against the EXPRESS: its
-    // trailing attributes are IFC4 additions, not moved spellings. Its
-    // older-only names are pinned too, so a new one needs the same check, then
-    // a "moves" row or an edit here. Only this trailing shape is covered: a
-    // renamed attribute that moved inside the older record is a schema slot
-    // that reads absent there (IfcApproval.Status was ApprovalStatus at 2).
+  it('resolves the structural axis, IFC2X3 approvals and renamed fields (#13806)', () => {
+    const axis = entities.get('IfcStructuralCurveConnection');
+    expect(attr(axis, 'AxisDirection')).toMatchObject({ index: 8, bySchema: null, kind: 'Ref', publishedAliases: ['AXIS'] });
+    expect(attr(axis, 'Axis')).toBeUndefined();
+    const approval = entities.get('IfcApproval');
+    expect(attr(approval, 'Status')?.bySchema).toEqual([2, 4, 4, 4, 4]);
+    expect(attr(approval, 'Level')?.bySchema).toEqual([3, 5, 5, 5, 5]);
+    expect(attr(approval, 'Qualifier')?.bySchema).toEqual([4, 6, 6, 6, 6]);
+    for (const name of ['ActionRequest', 'Permit', 'ProjectOrder', 'Task', 'ConstructionResource', 'CrewResource']) {
+      expect(attr(entities.get('Ifc' + name), 'Identification')).toMatchObject({ index: 5, bySchema: null });
+    }
+    const profile = entities.get('IfcAsymmetricIShapeProfileDef');
+    expect(attr(profile, 'BottomFlangeWidth')).toMatchObject({ index: 3, bySchema: null });
+    expect(attr(profile, 'BottomFlangeThickness')).toMatchObject({ index: 6, bySchema: null });
+    expect(attr(profile, 'BottomFlangeFilletRadius')).toMatchObject({ index: 7, bySchema: null });
+    expect(attr(entities.get('IfcCostValue'), 'Category')).toMatchObject({ index: 6, bySchema: null });
+  });
+
+  it('pins both older-only names and trailing additions per release (#13678, #13806)', () => {
+    // A new trailing spelling beside an older-only name may be a move. Review
+    // both lists against EXPRESS before accepting changes to these pairs.
     const versions = ['Ifc2x3', 'Ifc4', 'Ifc4x1', 'Ifc4x2', 'Ifc4x3']; // SLOT_SCHEMAS (bySchema order)
-    const flagged: Record<string, string> = {};
+    const flagged: Record<string, [string, string]> = {};
     for (const entity of entities.values()) {
       const home = 31 - Math.clz32(entity.declaredMask!);
       for (const { version, schema } of others) {
@@ -279,27 +369,25 @@ describe('committed schemas', () => {
         // Position in this older schema; ABSENT (255) is never inside a record.
         const at = (a: (typeof entity.attributes)[number]) => a.bySchema?.[i] ?? a.index;
         const olderOnly = entity.attributes.filter((a) => a.bySchema?.[home] === ABSENT && at(a) < length);
-        if (olderOnly.length && entity.attributes.some((a) => at(a) !== ABSENT && at(a) >= length)) {
-          flagged[`${entity.name}@${version}`] = olderOnly.map((a) => a.name).join(', ');
+        const trailing = entity.attributes.filter((a) => at(a) !== ABSENT && at(a) >= length);
+        if (olderOnly.length && trailing.length) {
+          flagged[`${entity.name}@${version}`] = [
+            olderOnly.map((a) => a.name).join(', '),
+            trailing.map((a) => a.name).join(', '),
+          ];
         }
       }
     }
-    // Older-only names beside trailing IFC4 additions (in the comment).
     expect(flagged).toEqual({
-      'IfcActionRequest@Ifc2x3': 'RequestID', // PredefinedType, Status, LongDescription
-      'IfcApproval@Ifc2x3': 'ApprovalDateTime, ApprovalStatus, ApprovalLevel, ApprovalQualifier', // Requesting/GivingApproval
-      'IfcAsymmetricIShapeProfileDef@Ifc2x3': 'OverallWidth, FlangeThickness, FilletRadius, CentreOfGravityInY', // slopes, radii
-      'IfcConstructionEquipmentResource@Ifc2x3': 'ResourceIdentifier, ResourceGroup, ResourceConsumption', // PredefinedType
-      'IfcConstructionProductResource@Ifc2x3': 'ResourceIdentifier, ResourceGroup, ResourceConsumption', // PredefinedType
-      'IfcCostValue@Ifc2x3': 'CostType', // ArithmeticOperator, Components
-      'IfcCrewResource@Ifc2x3': 'ResourceIdentifier, ResourceGroup, ResourceConsumption', // PredefinedType
-      'IfcLaborResource@Ifc2x3': 'ResourceIdentifier, ResourceGroup, ResourceConsumption, SkillSet', // PredefinedType
-      'IfcLibraryInformation@Ifc2x3': 'LibraryReference', // Description
-      'IfcPermit@Ifc2x3': 'PermitID', // PredefinedType, Status, LongDescription
-      'IfcProfileProperties@Ifc2x3': 'ProfileName', // Properties
-      'IfcProjectOrder@Ifc2x3': 'ID', // LongDescription
-      'IfcTask@Ifc2x3': 'TaskId', // TaskTime, PredefinedType
-      'IfcTextureMap@Ifc2x3': 'TextureMaps', // Vertices, MappedTo
+      'IfcApproval@Ifc2x3': ['ApprovalDateTime', 'RequestingApproval, GivingApproval'],
+      'IfcAsymmetricIShapeProfileDef@Ifc2x3': ['CentreOfGravityInY', 'BottomFlangeSlope, TopFlangeEdgeRadius, TopFlangeSlope'],
+      'IfcConstructionEquipmentResource@Ifc2x3': ['ResourceGroup, ResourceConsumption', 'PredefinedType'],
+      'IfcConstructionProductResource@Ifc2x3': ['ResourceGroup, ResourceConsumption', 'PredefinedType'],
+      'IfcCrewResource@Ifc2x3': ['ResourceGroup, ResourceConsumption', 'PredefinedType'],
+      'IfcLaborResource@Ifc2x3': ['ResourceGroup, ResourceConsumption, SkillSet', 'PredefinedType'],
+      'IfcLibraryInformation@Ifc2x3': ['LibraryReference', 'Description'],
+      'IfcProfileProperties@Ifc2x3': ['ProfileName', 'Properties'],
+      'IfcTextureMap@Ifc2x3': ['TextureMaps', 'Vertices, MappedTo'],
     });
   });
 
@@ -319,6 +407,9 @@ describe('committed schemas', () => {
     expect(source).toContain('pub struct IfcLinearPlacement;');
     expect(source).toContain('pub const CARTESIAN_POSITION: SchemaSlot<Ref>');
     expect(source).toContain('pub const UNITS_IN_CONTEXT: Slot<Ref> = Slot::new(8, ids::IFCPROJECT);');
+    expect(source).toContain('pub const AXIS_DIRECTION: SchemaSlot<Ref>');
+    expect(source).toContain('pub const AXIS: SchemaSlot<Ref> = Self::AXIS_DIRECTION;');
+    expect(index).toContain('published_fixed("IfcStructuralCurveConnection", "AxisDirection", IfcStructuralCurveConnection::AXIS_DIRECTION),');
     expect(index).toContain('moving("IfcAlignment", "Axis", IfcAlignment::AXIS),');
     expect(index).toContain('fixed("IfcProject", "UnitsInContext", IfcProject::UNITS_IN_CONTEXT),');
     expect(source).not.toContain('fixed("IfcProject"');
@@ -330,6 +421,9 @@ describe('committed schemas', () => {
     expect(() => parseRenames({})).toThrow(/renames/);
     expect(() => parseRenames({ renames: [{ name: 'A', aliases: [], entities: ['E'] }] })).toThrow(/needs name/);
     expect(() => parseRenames({ renames: [], moves: [{ name: 'A', aliases: ['B'] }] })).toThrow(/moves row 0 needs name/);
+    expect(() => parseRenames({ renames: [
+      { name: 'A', aliases: ['B'], entities: ['E'], publishedSchemaSlots: 'false' },
+    ] })).toThrow(/renames row 0/);
     expect(() => parseRenames({ renames: [], moves: {} })).toThrow(/"moves" must be an array/);
     expect(() => parseRenames({ renames: [], moves: null })).toThrow(/"moves" must be an array/);
     expect(parseRenames({ renames: [] }).moves).toEqual([]);

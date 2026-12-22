@@ -19,10 +19,8 @@
  *
  * Policy-bearing refs cannot be moved by PUT — only the merge endpoint
  * moves them, which is where required checks and approval rules run.
- * Authorization comes from the server's `authorizeRegistry`. Unless an
- * embedder overrides it, the websocket `authenticate` hook is asked about the
- * `__layer_registry__` pseudo-room. Room-link tokens (`createAccessControl`)
- * never authorize the registry.
+ * Authorization comes from the server's `authorizeRegistry`. Traffic is
+ * denied by default. Anonymous access requires an explicit null policy.
  *
  * v1 visibility: any authenticated principal reads ALL layers and refs
  * (team-scoped registry); per-ref/per-layer visibility is the
@@ -62,8 +60,8 @@ export interface LayerRegistryRouteOptions {
   registry: LayerRegistryStore;
   /** Reject layer pushes over this size (default 50 MB). */
   maxBytes?: number;
-  /** When omitted, traffic is anonymous (dev/tests) — matches the blob route. */
-  authorize?: RegistryAuthorizeFn;
+  /** Omission denies access. Null explicitly allows anonymous traffic. */
+  authorize?: RegistryAuthorizeFn | null;
   /** Event consumers (08-review.md §8.7); empty = no emission. */
   webhooks?: readonly RegistryWebhook[];
 }
@@ -174,8 +172,8 @@ export async function handleLayerRegistryRequest(
 
   const method = req.method ?? 'GET';
   let principal: Principal | null = null;
-  if (opts.authorize) {
-    principal = await opts.authorize(extractToken(req), method);
+  if (opts.authorize !== null) {
+    principal = await opts.authorize?.(extractToken(req), method) ?? null;
     if (!principal) return json(res, 401, { error: 'unauthorized' });
   }
   // Both explicit merges and push-triggered auto-merges use synchronous hashes.

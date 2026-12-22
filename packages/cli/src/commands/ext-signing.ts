@@ -34,6 +34,7 @@ import {
   type SerialisedPublicKey,
 } from '@ifc-lite/extensions';
 import { loadBundleFromDirectory } from '@ifc-lite/extensions/node';
+import { guardOutputs } from '../same-file.js';
 import { hasFlag, fatal, positionals } from '../output.js';
 
 /** Flags that take a value: the value is never the bundle or key prefix (`sign --out s.iflx dir`). */
@@ -52,6 +53,7 @@ export async function extKeygenCommand(args: string[]): Promise<void> {
   const publicPath = resolve(`${outPrefix}.public.iflk`);
   const privatePath = resolve(`${outPrefix}.private.iflk`);
 
+  guardOutputs([], { 'public key': publicPath, 'private key': privatePath });
   if (existsSync(publicPath)) fatal(`File already exists: ${publicPath}`);
   if (existsSync(privatePath)) fatal(`File already exists: ${privatePath}`);
 
@@ -87,6 +89,14 @@ export async function extKeygenCommand(args: string[]): Promise<void> {
 // pack
 // ---------------------------------------------------------------------------
 
+// --force can replace an existing archive, never a file that went into it.
+function guardBundleOutput(bundle: Bundle, key: string | undefined, out: string): void {
+  const root = bundle.source?.kind === 'directory' ? bundle.source.origin : undefined;
+  const files = root ? Array.from(bundle.files.keys(), file => resolve(root, file)) : [];
+  if (key) files.push(resolve(key));
+  guardOutputs(files, { '--out': out });
+}
+
 export async function extPackCommand(args: string[]): Promise<void> {
   const dir = positionals(args, EXT_VALUE_FLAGS)[0]
     ?? fatal('Usage: ifc-lite ext pack <bundle-dir> [--out <bundle.iflx>] [--sign --key <private.iflk>]');
@@ -96,6 +106,9 @@ export async function extPackCommand(args: string[]): Promise<void> {
 
   const bundle = await loadOrFatal(dir);
   const outPath = resolve(out ?? `${bundle.manifest.id}-${bundle.manifest.version}.iflx`);
+  // Repacking an archive can strip its signature. Only sign edits in place.
+  guardOutputs([resolve(dir)], { '--out': outPath });
+  guardBundleOutput(bundle, keyPath, outPath);
   if (existsSync(outPath) && !hasFlag(args, '--force')) {
     fatal(`Output already exists: ${outPath} (use --force to overwrite)`);
   }
@@ -130,14 +143,14 @@ export async function extSignCommand(args: string[]): Promise<void> {
   const out = getArg(args, '--out');
 
   const bundle = await loadOrFatal(target);
-  const key = await loadPrivateKey(keyPath);
-  const signature = await signBundle(bundle, key);
-  const bytes = packBundle(bundle, signature);
-
   const outPath = resolve(out ?? `${bundle.manifest.id}-${bundle.manifest.version}.iflx`);
+  guardBundleOutput(bundle, keyPath, outPath);
   if (existsSync(outPath) && !hasFlag(args, '--force')) {
     fatal(`Output already exists: ${outPath} (use --force to overwrite)`);
   }
+  const key = await loadPrivateKey(keyPath);
+  const signature = await signBundle(bundle, key);
+  const bytes = packBundle(bundle, signature);
   await writeFile(outPath, bytes);
   process.stderr.write(`Signed ${bundle.manifest.id}@${bundle.manifest.version} → ${outPath}\n`);
   process.stderr.write(`Fingerprint: ${key.fingerprint}\n`);

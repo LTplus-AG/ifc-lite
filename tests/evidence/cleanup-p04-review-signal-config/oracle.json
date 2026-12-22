@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "A reviewAuthors entry without a login must be refused, or the default stale-review rule silently stops covering a reviewer somebody thought they had configured.",
-  "key": "scripts/lib/review-signal-config.mjs",
-  "mutation": "tests/evidence/cleanup-p04-review-signal-config/review-author-login.oracle.patch",
-  "test": "scripts/check-pr-review-signal.test.mjs"
-}

@@ -13,6 +13,7 @@ import {
   type IfcSchemaVersion,
 } from '@ifc-lite/data';
 import type { IDSEntityFacet, IDSFacet } from '../../types.js';
+import { formatAuditMessage } from '../messages.js';
 import type { IDSAuditIssue } from '../types.js';
 import { auditPredefinedType } from './entity-audit.js';
 
@@ -36,13 +37,14 @@ export async function auditPartOfFacet(
   const candidates = facet.anyRelation ? relations : relation ? [relation] : [];
   const relationLabel = facet.anyRelation ? 'any partOf relation' : facet.relation;
   if (candidates.length === 0) {
+    const detail = { key: 'partOfRelationInvalid', value: probe, version };
     issues.push({
       severity: 'error',
       code: 'E_IFC_PARTOF_RELATION',
-      message: `partOf relation "${probe}" is not valid for ${version}`,
+      message: formatAuditMessage('partOfRelationInvalid', detail),
       path: `${path}.relation`,
       facetType: 'partOf',
-      detail: { value: probe, version },
+      detail,
     });
     return;
   }
@@ -54,13 +56,14 @@ export async function auditPartOfFacet(
     const name = facet.entity.name.value;
     const entity = await findEntity(version, name);
     if (!entity) {
+      const detail = { key: 'partOfEntityUnknown', value: name, version };
       issues.push({
         severity: 'error',
         code: 'E_IFC_PARTOF_ENTITY',
-        message: `partOf entity "${name}" is not a known IFC entity for ${version}`,
+        message: formatAuditMessage('partOfEntityUnknown', detail),
         path: `${path}.entity.name`,
         facetType: 'partOf',
-        detail: { value: name, version },
+        detail,
       });
       return;
     }
@@ -71,18 +74,21 @@ export async function auditPartOfFacet(
     const ownerName = [...new Set(candidates.map((r) => r.owner))].join('" or "');
     const ok = await anySubtypeOf(version, entity.name, candidates.map((r) => r.owner));
     if (!ok) {
+      const key = facet.anyRelation ? 'partOfOwnerInvalidAny' : 'partOfOwnerInvalid';
+      const detail = {
+        key,
+        value: entity.name,
+        required: ownerName,
+        relation: relationLabel,
+        version,
+      };
       issues.push({
         severity: 'error',
         code: 'E_IFC_PARTOF_ENTITY',
-        message: `partOf @entity "${entity.name}" is not a subtype of "${ownerName}" required by ${relationLabel} (${version})`,
+        message: formatAuditMessage(key, detail),
         path: `${path}.entity.name`,
         facetType: 'partOf',
-        detail: {
-          value: entity.name,
-          required: ownerName,
-          relation: relationLabel,
-          version,
-        },
+        detail,
       });
     }
     await auditPredefinedType(facet.entity, entity, version, `${path}.entity.predefinedType`, issues);
@@ -100,18 +106,21 @@ export async function auditPartOfFacet(
     const memberName = [...new Set(candidates.map((r) => r.member))].join('" or "');
     const memberOk = await anySubtypeOf(version, appName, candidates.map((r) => r.member));
     if (!memberOk) {
+      const key = facet.anyRelation ? 'partOfMemberInvalidAny' : 'partOfMemberInvalid';
+      const detail = {
+        key,
+        applicability: appName,
+        required: memberName,
+        relation: relationLabel,
+        version,
+      };
       issues.push({
         severity: 'error',
         code: 'E_IFC_PARTOF_ENTITY',
-        message: `applicability entity "${appName}" cannot be the member of ${relationLabel}; ${relationLabel} requires the member to be a subtype of "${memberName}" (${version})`,
+        message: formatAuditMessage(key, detail),
         path: `${path}.relation`,
         facetType: 'partOf',
-        detail: {
-          applicability: appName,
-          required: memberName,
-          relation: relationLabel,
-          version,
-        },
+        detail,
       });
     }
   }

@@ -15,6 +15,8 @@
 
 import React from 'react';
 import { Label } from '@/components/ui/label';
+import { Checkbox } from '@/components/ui/checkbox';
+import { RangeInput } from '@/components/ui/range-input';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
 import {
@@ -63,11 +65,9 @@ export function ScanSectionPanel({
       <div className="flex-1 overflow-y-auto p-3 space-y-4">
         <label className="flex items-center justify-between gap-2 cursor-pointer">
           <span className="text-xs font-medium">{t('scanSectionPanel.showScanPointsLabel')}</span>
-          <input
-            type="checkbox"
+          <Checkbox
             checked={showScanSection}
-            onChange={(e) => updateDisplayOptions({ showScanSection: e.target.checked })}
-            className="accent-primary"
+            onCheckedChange={(checked) => updateDisplayOptions({ showScanSection: checked })}
           />
         </label>
 
@@ -83,15 +83,13 @@ export function ScanSectionPanel({
               value: formatLength(scanSectionThickness),
             })}
           </Label>
-          <input
+          <RangeInput
             id="scan-section-thickness"
-            type="range"
             min={SCAN_SECTION_THICKNESS_MIN}
             max={SCAN_SECTION_THICKNESS_MAX}
             step={0.01}
             value={scanSectionThickness}
             onChange={(e) => updateDisplayOptions({ scanSectionThickness: Number(e.target.value) })}
-            className="h-1 accent-primary cursor-pointer"
             title={t('scanSectionPanel.thicknessSliderTitle')}
           />
         </div>
@@ -100,25 +98,21 @@ export function ScanSectionPanel({
           <Label htmlFor="scan-section-opacity" className="text-2xs text-muted-foreground">
             {t('scanSectionPanel.dotOpacityLabel', { percent: Math.round(scanSectionOpacity * 100) })}
           </Label>
-          <input
+          <RangeInput
             id="scan-section-opacity"
-            type="range"
             min={0.1}
             max={1}
             step={0.05}
             value={scanSectionOpacity}
             onChange={(e) => updateDisplayOptions({ scanSectionOpacity: Number(e.target.value) })}
-            className="h-1 accent-primary cursor-pointer"
           />
         </div>
 
         <label className="flex items-center justify-between gap-2 cursor-pointer">
           <span className="text-xs">{t('scanSectionPanel.includeInExportLabel')}</span>
-          <input
-            type="checkbox"
+          <Checkbox
             checked={scanSectionIncludeInExport}
-            onChange={(e) => updateDisplayOptions({ scanSectionIncludeInExport: e.target.checked })}
-            className="accent-primary"
+            onCheckedChange={(checked) => updateDisplayOptions({ scanSectionIncludeInExport: checked })}
           />
         </label>
 
@@ -127,11 +121,9 @@ export function ScanSectionPanel({
           title={t('scanSectionPanel.outlineTitle')}
         >
           <span className="text-xs">{t('scanSectionPanel.outlineLabel')}</span>
-          <input
-            type="checkbox"
+          <Checkbox
             checked={scanSectionOutline}
-            onChange={(e) => updateDisplayOptions({ scanSectionOutline: e.target.checked })}
-            className="accent-primary"
+            onCheckedChange={(checked) => updateDisplayOptions({ scanSectionOutline: checked })}
           />
         </label>
 
@@ -140,15 +132,13 @@ export function ScanSectionPanel({
             <Label htmlFor="scan-section-outline-gap" className="text-2xs text-muted-foreground">
               {t('scanSectionPanel.outlineMaxGapLabel', { value: formatLength(scanSectionOutlineMaxGap) })}
             </Label>
-            <input
+            <RangeInput
               id="scan-section-outline-gap"
-              type="range"
               min={SCAN_OUTLINE_MAX_GAP_MIN}
               max={SCAN_OUTLINE_MAX_GAP_MAX}
               step={0.01}
               value={scanSectionOutlineMaxGap}
               onChange={(e) => updateDisplayOptions({ scanSectionOutlineMaxGap: Number(e.target.value) })}
-              className="h-1 accent-primary cursor-pointer"
               title={t('scanSectionPanel.outlineMaxGapTitle')}
             />
           </div>

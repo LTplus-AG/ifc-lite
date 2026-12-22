@@ -12,6 +12,9 @@
  * plane it means.
  */
 
+import { Button } from '@/components/ui/button';
+import { IconButton } from '@/components/ui/icon-button';
+import { sectionAction } from './sectionControls';
 import { useCallback, useMemo } from 'react';
 import { ChevronDown, Eye, EyeOff, FlipHorizontal2, Focus, Layers, Minus, PaintBucket, PencilRuler, Plus, Slice } from 'lucide-react';
 import { useViewerStore } from '@/store';
@@ -40,10 +43,8 @@ import { useAlignmentToolState } from '@/lib/section/alignment-controller';
 
 /** One unbreakable run of controls on the bar. */
 const GROUP = 'flex items-center gap-1';
-/** A one-shot action on the bar (Cap, Fit): muted at rest, the chrome accent on hover/open. */
 /** The `−` / `+` beside the offset. */
-const STEPPER = 'inline-flex h-5 w-5 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground disabled:cursor-not-allowed disabled:opacity-40';
-const ACTION = 'inline-flex items-center gap-1 whitespace-nowrap rounded-sm px-1.5 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground data-[state=open]:bg-accent data-[state=open]:text-accent-foreground';
+const STEPPER = 'h-6 w-6 rounded-sm text-muted-foreground disabled:cursor-not-allowed disabled:opacity-40 [&_svg]:size-3';
 
 /** The Drawing panel counts as open when docked, floating or popped out. */
 function selectDrawingPanelOpen(s: {
@@ -128,15 +129,17 @@ export function SectionActivePlaneRow({ compact = false }: { compact?: boolean }
           <span title={t('sectionTool.box.sizeAria')} className="whitespace-nowrap px-1 text-xs tabular-nums text-muted-foreground" data-testid={boxSizeTestId}>
             {t('sectionTool.box.size', { x: boxSize[0].toFixed(2), y: boxSize[1].toFixed(2), z: boxSize[2].toFixed(2) })}
           </span>
-          <button
+          <Button
+            variant="ghost"
+            size="sm"
             type="button"
             onClick={fitBox}
             title={t(hasSelection ? 'sectionTool.box.fitSelectionTitle' : 'sectionTool.box.fitModelTitle')}
-            className={ACTION}
+            className={sectionAction}
           >
             <Focus aria-hidden className="h-3.5 w-3.5" />
             {t('sectionTool.box.fit')}
-          </button>
+          </Button>
           <SectionZoomMenu compact={compact} />
         </span>
       ) : (
@@ -144,9 +147,9 @@ export function SectionActivePlaneRow({ compact = false }: { compact?: boolean }
       <span className={GROUP}>
       <HudDivider />
       {!compact && <span className="px-0.5 text-2xs uppercase tracking-wide text-muted-foreground">{t('sectionPlanes.offset.label')}</span>}
-      <button type="button" className={STEPPER} onClick={() => nudge(-1)} disabled={alignmentBusy} aria-label={t('sectionPlanes.offset.dec')} title={t('sectionPlanes.offset.dec')}>
+      <IconButton size="icon-xs" className={STEPPER} onClick={() => nudge(-1)} disabled={alignmentBusy} label={t('sectionPlanes.offset.dec')}>
         <Minus aria-hidden className="h-3 w-3" />
-      </button>
+      </IconButton>
       <HudValueField
         disabled={alignmentBusy}
         value={offset.value}
@@ -162,11 +165,11 @@ export function SectionActivePlaneRow({ compact = false }: { compact?: boolean }
         onScrubStart={handleScrubStart}
         onScrubEnd={handleScrubEnd}
         aria-label={t(distance.kind === 'alignment' ? 'alignmentSection.distance' : isCustom ? 'sectionTool.distance.customAria' : 'sectionTool.distance.aria')}
-        className="min-w-[5rem] justify-end"
+        className="min-w-20 justify-end"
       />
-      <button type="button" className={STEPPER} onClick={() => nudge(1)} disabled={alignmentBusy} aria-label={t('sectionPlanes.offset.inc')} title={t('sectionPlanes.offset.inc')}>
+      <IconButton size="icon-xs" className={STEPPER} onClick={() => nudge(1)} disabled={alignmentBusy} label={t('sectionPlanes.offset.inc')}>
         <Plus aria-hidden className="h-3 w-3" />
-      </button>
+      </IconButton>
       {offset.datum !== 'percent' && <span className="whitespace-nowrap text-2xs text-muted-foreground" data-testid={datumTestId}>{t(`sectionPlanes.offset.datum.${offset.datum}`)}</span>}
       <SectionStepMenu />
       {showStoreys && <SectionStoreyMenu targets={distance.storeys} cut={distance.value} onSelect={distance.cutAtStorey} />}
@@ -208,11 +211,11 @@ export function SectionActivePlaneRow({ compact = false }: { compact?: boolean }
         {word('sectionPlanes.fill.label')}
       </HudToggle>
       <HudPopoverTrigger asChild>
-        <button type="button" title={t('sectionTool.cap.title')} className={ACTION}>
+        <Button variant="ghost" size="sm" type="button" title={t('sectionTool.cap.title')} className={sectionAction}>
           <Slice aria-hidden className="h-3.5 w-3.5" />
           {t('sectionTool.cap.label')}
           <ChevronDown aria-hidden className="h-3 w-3 opacity-70" />
-        </button>
+        </Button>
       </HudPopoverTrigger>
       <HudPopoverContent align="center" side="bottom" className="w-64" data-testid="section-cap-popover" aria-label={t('sectionTool.cap.label')}>
         <SectionCapControls />
@@ -276,14 +279,13 @@ function SectionStoreyMenu({ targets, cut, onSelect }: {
   return (
     <HudPopover>
       <HudPopoverTrigger asChild>
-        <button
-          type="button"
-          title={t('sectionTool.storeys.title')}
-          aria-label={t('sectionTool.storeys.title')}
-          className="rounded-sm p-0.5 text-muted-foreground hover:bg-accent hover:text-accent-foreground"
+        <IconButton
+          size="icon-xs"
+          label={t('sectionTool.storeys.title')}
+          className="h-6 w-6 rounded-sm text-muted-foreground [&_svg]:size-3.5"
         >
           <ChevronDown aria-hidden className="h-3.5 w-3.5" />
-        </button>
+        </IconButton>
       </HudPopoverTrigger>
       <HudPopoverContent align="start" className="p-1" data-testid="section-storeys" aria-label={t('sectionTool.storeys.title')}>
         <ul aria-label={t('sectionTool.storeys.aria')} className="max-h-64 overflow-y-auto">
@@ -291,13 +293,15 @@ function SectionStoreyMenu({ targets, cut, onSelect }: {
             const active = Math.abs(cut - storeyCutElevation(storey)) <= STOREY_SNAP_TOLERANCE_M;
             return (
               <li key={`${storey.modelId}:${storey.expressId}`}>
-                <button
+                <Button
+                  variant="ghost"
+                  size="sm"
                   type="button"
                   aria-current={active ? 'true' : undefined}
                   onClick={() => onSelect(storey)}
                   className={cn(
-                    'flex w-full items-center justify-between gap-4 rounded-sm px-2 py-1 text-left text-xs',
-                    active ? 'bg-overlay-accent-soft text-overlay-accent' : 'hover:bg-accent hover:text-accent-foreground',
+                    'h-auto min-h-6 w-full justify-between gap-4 rounded-sm px-2 py-1 text-left font-normal [&_svg]:size-3',
+                    active ? 'bg-overlay-accent-soft text-overlay-accent hover:bg-overlay-accent-soft hover:text-overlay-accent' : 'hover:bg-accent hover:text-accent-foreground',
                   )}
                 >
                   <span className="flex items-center gap-1.5 truncate">
@@ -307,7 +311,7 @@ function SectionStoreyMenu({ targets, cut, onSelect }: {
                   <span className="tabular-nums text-muted-foreground">
                     {t('sectionTool.storeys.elevation', { elevation: storey.displayElevation.toFixed(2) })}
                   </span>
-                </button>
+                </Button>
               </li>
             );
           })}

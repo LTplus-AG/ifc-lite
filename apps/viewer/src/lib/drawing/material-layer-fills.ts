@@ -29,7 +29,11 @@ import { useViewerStore, type ViewerState } from '@/store';
 type Rgb = readonly [number, number, number];
 type LayerPolygon = Pick<DrawingPolygon, 'entityId' | 'modelIndex' | 'color' | 'materialId'>;
 
-const rgb = (hex: string): Rgb => [1, 3, 5].map((at) => Number.parseInt(hex.slice(at, at + 2), 16) / 255) as unknown as Rgb;
+const rgb = (hex: string): Rgb => [
+  Number.parseInt(hex.slice(1, 3), 16) / 255,
+  Number.parseInt(hex.slice(3, 5), 16) / 255,
+  Number.parseInt(hex.slice(5, 7), 16) / 255,
+];
 
 /** What a material's name says it is, and the fill a drawing gives that. First match wins. */
 const NAMED_FILLS: ReadonlyArray<readonly [RegExp, Rgb]> = [

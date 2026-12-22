@@ -20,6 +20,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import { PlainButton } from '@/components/ui/plain-button';
+import { ColorInput } from '@/components/ui/color-input';
 import { useTranslation } from '@/i18n';
 import type { GraphicOverrideRule, GraphicStyle } from '@ifc-lite/drawing-2d';
 
@@ -142,7 +144,7 @@ export function CustomRuleItem({
       <div
         className="group flex items-center gap-2 px-2 py-1.5 bg-muted/30 rounded text-xs hover:bg-muted/50"
       >
-        <button type="button" className="flex flex-1 min-w-0 items-center gap-2 text-left" onClick={onEdit}>
+        <PlainButton className="flex flex-1 min-w-0 items-center gap-2 text-left" onClick={onEdit}>
           <GripVertical className="h-3 w-3 text-muted-foreground" />
           {rule.style.fillColor && (
             <span className="w-4 h-4 rounded border border-foreground/20" style={{ backgroundColor: rule.style.fillColor }} />
@@ -153,7 +155,7 @@ export function CustomRuleItem({
               {ifcTypes.join(', ') || t('drawingUnderlay.settings.clickToEditPlaceholder')}
             </span>
           </span>
-        </button>
+        </PlainButton>
         <IconButton
           label={t(rule.enabled ? 'drawingUnderlay.settings.disableRule' : 'drawingUnderlay.settings.enableRule', { name: rule.name })}
           variant="ghost"
@@ -212,12 +214,10 @@ export function CustomRuleItem({
         <div>
           <Label className="text-xs">{t('drawingUnderlay.settings.fillColorLabel')}</Label>
           <div className="flex gap-1 mt-1">
-            <input
-              type="color"
+            <ColorInput
               aria-label={t('drawingUnderlay.settings.fillColorPickerLabel')}
               value={rule.style.fillColor || '#808080'}
               onChange={(e) => handleStyleChange('fillColor', e.target.value)}
-              className="w-8 h-8 rounded border cursor-pointer"
             />
             <Input
               aria-label={t('drawingUnderlay.settings.fillColorHexLabel')}
@@ -230,12 +230,10 @@ export function CustomRuleItem({
         <div>
           <Label className="text-xs">{t('drawingUnderlay.settings.strokeColorLabel')}</Label>
           <div className="flex gap-1 mt-1">
-            <input
-              type="color"
+            <ColorInput
               aria-label={t('drawingUnderlay.settings.strokeColorPickerLabel')}
               value={rule.style.strokeColor || '#000000'}
               onChange={(e) => handleStyleChange('strokeColor', e.target.value)}
-              className="w-8 h-8 rounded border cursor-pointer"
             />
             <Input
               aria-label={t('drawingUnderlay.settings.strokeColorHexLabel')}

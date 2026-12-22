@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Drop + o[0] in parquet-geometry-tables.ts buildVertexBufferColumns so per-mesh origin X is omitted and fails parquet-geometry.test.ts (#13382).",
-  "key": "packages/export/src/parquet-geometry-tables.ts",
-  "mutation": "tests/evidence/export-parquet-geometry-tables/drop-origin-x-fold.oracle.patch",
-  "test": "packages/export/src/parquet-geometry.test.ts"
-}

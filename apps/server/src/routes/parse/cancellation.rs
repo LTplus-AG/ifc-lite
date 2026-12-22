@@ -10,24 +10,24 @@ use std::sync::{
 /// Signals detached native work when its owning handler is dropped by the
 /// timeout layer or a disconnected client. Successful handlers disarm it only
 /// after the blocking task has returned its admission guard.
-pub(super) struct CancelBlockingParseOnDrop {
+pub(crate) struct CancelBlockingParseOnDrop {
     cancel: Arc<AtomicBool>,
     armed: bool,
 }
 
 impl CancelBlockingParseOnDrop {
-    pub(super) fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             cancel: Arc::new(AtomicBool::new(false)),
             armed: true,
         }
     }
 
-    pub(super) fn token(&self) -> Arc<AtomicBool> {
+    pub(crate) fn token(&self) -> Arc<AtomicBool> {
         Arc::clone(&self.cancel)
     }
 
-    pub(super) fn disarm(&mut self) {
+    pub(crate) fn disarm(&mut self) {
         self.armed = false;
     }
 }
@@ -40,7 +40,7 @@ impl Drop for CancelBlockingParseOnDrop {
     }
 }
 
-pub(super) fn refuse_cancelled(cancel: &AtomicBool) -> Result<(), ApiError> {
+pub(crate) fn refuse_cancelled(cancel: &AtomicBool) -> Result<(), ApiError> {
     if cancel.load(Ordering::Acquire) {
         Err(ApiError::Processing("parse request cancelled".into()))
     } else {

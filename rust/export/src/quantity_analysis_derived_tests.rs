@@ -115,8 +115,11 @@ fn issue_5787_complete_gapped_directrix_keeps_length_and_explains_nominal_refusa
     assert!(source.quantities.iter().all(|quantity| quantity.name != "nominal_volume"));
 }
 
+/// #14048: authored diagnostics arrive bounded, with their refusals kept
+/// past their own cap. Joining them must not cut those refusals or every
+/// analytic diagnostic behind a second cap.
 #[test]
-fn issue_5787_joined_diagnostics_have_one_shared_output_cap() {
+fn issue_14048_saturated_authored_diagnostics_keep_refusals_and_analytic_diagnostics() {
     let source = String::from_utf8(include_bytes!(
         "../../geometry/tests/fixtures/swept_disk_trimmed_line.ifc").to_vec()).unwrap();
     let malformed = (1000..2100).map(|id| format!(
@@ -126,8 +129,16 @@ fn issue_5787_joined_diagnostics_have_one_shared_output_cap() {
         &format!("{malformed}ENDSEC;\nEND-ISO-10303-21;"));
     let view = analyze_quantities(ifc.as_bytes(), Some(&HashSet::from([50])));
     assert_eq!(view.products[&50].source_occurrence_count, 1);
-    assert_eq!(view.diagnostics.len(), MAX_JOINED_DIAGNOSTICS + 1);
-    assert_eq!(view.diagnostics.last().unwrap(), JOINED_DIAGNOSTICS_TRUNCATED);
+    assert_eq!(view.diagnostics.len(), 1_025);
+    assert_eq!(view.diagnostics.last().unwrap(), "authored quantity diagnostics exceed work budget");
+    assert!(view.diagnostics.iter().all(|message| message != JOINED_DIAGNOSTICS_TRUNCATED));
+
+    assert!(ifc.contains("#43=IFCSWEPTDISKSOLID(#42,14.5,"), "fixture moved");
+    let broken = ifc.replace("#43=IFCSWEPTDISKSOLID(#42,14.5,", "#43=IFCSWEPTDISKSOLID(#42,$,");
+    let view = analyze_quantities(broken.as_bytes(), Some(&HashSet::from([50])));
+    assert!(view.diagnostics.iter().any(|message| message.starts_with("product #50, solid #43")),
+        "{:?}", &view.diagnostics[1_020..]);
+    assert!(view.diagnostics.iter().all(|message| message != JOINED_DIAGNOSTICS_TRUNCATED));
 }
 
 #[test]

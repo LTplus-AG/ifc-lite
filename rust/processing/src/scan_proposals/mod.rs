@@ -53,7 +53,7 @@ pub fn propose_scan_elements(
         return Err(format!("Scan proposals accept at most {MAX_PLANES} planes and {MAX_CYLINDERS} cylinders"));
     }
     let transform = Similarity::from_row_major(&options.scan_to_model)?;
-    let detections = frame::to_model(report, &transform);
+    let detections = frame::to_model(report, &transform)?;
     let faces = detections.faces;
     let mut stats = ScanProposalStats::default();
     let (mut vertical, mut horizontal) = (Vec::new(), Vec::new());
@@ -103,9 +103,10 @@ fn number(prefix: &str, mut drafts: Vec<Draft>, out: &mut Vec<ScanElementProposa
     }
 }
 
+/// The origin when the areas do not sum to a positive finite total.
 fn area_weighted_centroid(faces: &[Face]) -> V3 {
     let total: f64 = faces.iter().map(|f| f.area).sum();
-    if total <= 0. {
+    if !(total > 0. && total.is_finite()) {
         return [0.; 3];
     }
     let mut sum = [0.; 3];

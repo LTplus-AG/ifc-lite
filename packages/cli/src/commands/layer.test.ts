@@ -6,7 +6,7 @@ import { initDiff } from '@ifc-lite/diff';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { IFCLITE_ATTR, blake3Digest, computeStackHash, getProvenance } from '@ifc-lite/ifcx';
+import { IFCLITE_ATTR, blake3Digest, computeStackHash, getProvenance, type IfcxFile } from '@ifc-lite/ifcx';
 import { extractStackState } from '@ifc-lite/merge';
 import { getRef, loadLayer, loadRefLayers, type LayerStore } from './layer-store.js';
 import {
@@ -24,6 +24,26 @@ import { CLASS, FIRE, makeDelta, setupMain, tmpStore } from './layer-test-helper
 beforeAll(async () => { await initDiff(); });
 
 describe('publish → ref create → merge fast path', () => {
+  it('#14289 publishes a changed bake and reports its owner', () => {
+    const store = tmpStore();
+    const source = JSON.parse(readFileSync(new URL('../../../../apps/viewer/public/samples/param-slice.ifcx', import.meta.url), 'utf8')) as IfcxFile;
+    const base = publishLayer(store, { delta: source, baseRef: null, intent: 'Import parametric fixture' });
+    expect(base.bakeDiagnostics).toEqual([]);
+    createRef(store, 'main');
+    moveRef(store, 'main', base.layerId);
+    const lever = source.data.find(node => node.path === 'dc58ae99-8394-5794-8306-a2579fbe2abb')!;
+    const body = Object.values(lever.children ?? {}).map(path => source.data.find(node => node.path === path))
+      .find(node => node?.attributes?.['ifcxparam::baked']);
+    expect(body).toBeDefined();
+    const result = publishLayer(store, { baseRef: 'main', intent: 'Change stored shape', delta: makeDelta([
+      { path: body!.path, attributes: { 'usd::usdgeom::mesh': {
+        points: [[0, 0, 0], [5, 0, 0], [0, 1, 0]], faceVertexIndices: [0, 1, 2],
+      } } },
+    ]) });
+    expect(result.bakeDiagnostics.map(({ path, code }) => [path, code])).toEqual([[lever.path, 'outputDigest']]);
+    expect(loadLayer(store, result.layerId).data.some(node => node.path === body!.path)).toBe(true);
+  });
+
   it('fast-forwards a candidate authored against the ref head', () => {
     const store = tmpStore();
     const baseId = setupMain(store);

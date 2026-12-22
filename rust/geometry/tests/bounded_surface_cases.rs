@@ -717,3 +717,75 @@ fn curve_bounded_surface_on_a_long_zigzag_extrusion_keeps_every_profile_corner()
         .collect();
     assert!(missing.is_empty(), "profile corners missing from the mesh: {missing:?}");
 }
+
+#[test]
+fn span_evaluation_requires_more_controls_than_the_degree_on_each_axis() {
+    for (u, v) in [(3, 1), (2, 1), (1, 2), (1, 3), (1, 1)] {
+        let source = format!(
+            "#1=IFCCARTESIANPOINT((0.,0.,0.));#2=IFCCARTESIANPOINT((0.,1.,0.));
+             #3=IFCCARTESIANPOINT((1.,0.,0.));#4=IFCCARTESIANPOINT((1.,1.,1.));
+             #10=IFCBSPLINESURFACEWITHKNOTS({u},{v},((#1,#2),(#3,#4)),.UNSPECIFIED.,.F.,.F.,.F.,({0},{0}),({1},{1}),(0.,1.),(0.,1.),.UNSPECIFIED.);
+             #11=IFCRECTANGULARTRIMMEDSURFACE(#10,0.,0.,1.,1.,.T.,.T.);",
+            u + 1,
+            v + 1
+        );
+        let mut decoder = EntityDecoder::new(&source);
+        let item = decoder.decode_by_id(11).unwrap();
+        let result = GeometryRouter::new().process_representation_item(&item, &mut decoder);
+        if (u, v) == (1, 1) {
+            assert!(!result.unwrap().indices.is_empty());
+        } else {
+            assert!(result.is_err(), "accepted undersized net for degrees ({u}, {v})");
+        }
+    }
+}
+
+#[test]
+fn undersized_bspline_net_preserves_dense_planar_and_inversion_fallback() {
+    for (u, v) in [(3, 1), (2, 1), (1, 2), (1, 3), (1, 1)] {
+        let curved_source = format!(
+            "#1=IFCCARTESIANPOINT((0.,0.,0.));#2=IFCCARTESIANPOINT((0.,1.,0.));
+             #3=IFCCARTESIANPOINT((1.,0.,0.));#4=IFCCARTESIANPOINT((1.,1.,1.));
+             #5=IFCCARTESIANPOINT((0.25,0.25,0.0625));#6=IFCCARTESIANPOINT((0.75,0.25,0.1875));
+             #7=IFCCARTESIANPOINT((0.75,0.75,0.5625));#8=IFCCARTESIANPOINT((0.25,0.75,0.1875));
+             #10=IFCBSPLINESURFACEWITHKNOTS({u},{v},((#1,#2),(#3,#4)),.UNSPECIFIED.,.F.,.F.,.F.,({0},{0}),({1},{1}),(0.,1.),(0.,1.),.UNSPECIFIED.);
+             #21=IFCPOLYLOOP((#5,#6,#7,#8));#22=IFCFACEOUTERBOUND(#21,.T.);
+             #23=IFCADVANCEDFACE((#22),#10,.T.);#24=IFCOPENSHELL((#23));#30=IFCSHELLBASEDSURFACEMODEL((#24));
+             #25=IFCADVANCEDFACE((),#10,.T.);#26=IFCOPENSHELL((#25));#31=IFCSHELLBASEDSURFACEMODEL((#26));",
+            u + 1,
+            v + 1
+        );
+        let mut decoder = EntityDecoder::new(&curved_source);
+        let router = GeometryRouter::new();
+        let dense = router.process_representation_item(&decoder.decode_by_id(10).unwrap(), &mut decoder).unwrap();
+        assert!(!dense.indices.is_empty(), "dense surface empty for degrees ({u}, {v})");
+        let bounded = router.process_representation_item(&decoder.decode_by_id(30).unwrap(), &mut decoder).unwrap();
+        let untrimmed = router.process_representation_item(&decoder.decode_by_id(31).unwrap(), &mut decoder).unwrap();
+        assert!(!bounded.indices.is_empty(), "curved face empty for degrees ({u}, {v})");
+        if (u, v) == (1, 1) {
+            assert!(area(&bounded) < area(&untrimmed) * 0.5, "valid (1, 1) curved face was not trimmed");
+        } else {
+            assert_eq!(bounded.positions, untrimmed.positions, "undersized ({u}, {v}) fallback diverged in positions");
+            assert_eq!(bounded.indices, untrimmed.indices, "undersized ({u}, {v}) fallback diverged in indices");
+        }
+
+        let planar_source = format!(
+            "#1=IFCCARTESIANPOINT((0.,0.,0.));#2=IFCCARTESIANPOINT((0.,1.,0.));
+             #3=IFCCARTESIANPOINT((1.,0.,0.));#4=IFCCARTESIANPOINT((1.,1.,0.));
+             #10=IFCBSPLINESURFACEWITHKNOTS({u},{v},((#1,#2),(#3,#4)),.UNSPECIFIED.,.F.,.F.,.F.,({0},{0}),({1},{1}),(0.,1.),(0.,1.),.UNSPECIFIED.);
+             #21=IFCPOLYLOOP((#1,#3,#2));#22=IFCFACEOUTERBOUND(#21,.T.);
+             #23=IFCADVANCEDFACE((#22),#10,.T.);#24=IFCOPENSHELL((#23));#30=IFCSHELLBASEDSURFACEMODEL((#24));",
+            u + 1,
+            v + 1
+        );
+        let mut planar_decoder = EntityDecoder::new(&planar_source);
+        let planar = router
+            .process_representation_item(&planar_decoder.decode_by_id(30).unwrap(), &mut planar_decoder)
+            .unwrap();
+        assert!(
+            (area(&planar) - 0.5).abs() < 1e-5,
+            "planar B-spline face trim lost for degrees ({u}, {v}): area {}",
+            area(&planar)
+        );
+    }
+}

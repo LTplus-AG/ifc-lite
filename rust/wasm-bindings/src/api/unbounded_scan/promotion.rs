@@ -37,6 +37,10 @@ pub(super) struct Promotions {
     // (axis, point, two directions) per shared slot, even after eviction.
     inputs: FxHashMap<u32, PromotedInputs>,
     dependents: BTreeSet<(u32, u32)>,
+    // Invalidated matrices awaiting a rebuild, with the inputs they were
+    // promoted from. Each was present then, so one missing now was evicted.
+    // At most one entry per shared slot.
+    rebuilds: FxHashMap<u32, [u32; 4]>,
 }
 
 impl UnboundedStreamScannerCore {
@@ -51,22 +55,35 @@ impl UnboundedStreamScannerCore {
         }
     }
 
-    pub(super) fn forget_shared_inputs(&mut self, pid: u32) -> Option<(u32, bool)> {
+    pub(super) fn forget_shared_inputs(&mut self, pid: u32) -> Option<([u32; 4], bool)> {
+        self.promotions.rebuilds.remove(&pid);
         let PromotedInputs { ids, counted } = self.promotions.inputs.remove(&pid)?;
         for id in ids {
             if id != 0 { self.promotions.dependents.remove(&(id, pid)); }
         }
-        Some((ids[0], counted))
+        Some((ids, counted))
+    }
+
+    /// Whether a rebuild waits on an input of its original promotion that a
+    /// slab eviction has since dropped. Only a further redefinition could end
+    /// that wait, and the superseded matrix is already published, so the
+    /// caller reports a loss instead of waiting silently.
+    fn rebuild_input_evicted(&self, pid: u32, input: u32) -> bool {
+        input != 0
+            && self.promotions.rebuilds.get(&pid).is_some_and(|ids| ids.contains(&input))
+            && [M_AXES, M_POINT_SPANS, M_DIR_SPANS].iter().all(|&map| self.m_get(map, input).is_none())
     }
 
     pub(super) fn invalidate_shared_input(&mut self, id: u32, out: &mut ChunkOutput) {
         while let Some(&key) = self.promotions.dependents.range((id, 0)..=(id, u32::MAX)).next() {
             let pid = key.1;
             self.promotions.dependents.remove(&key);
-            let Some((axis, counted)) = self.forget_shared_inputs(pid) else { continue; };
+            let Some((ids, counted)) = self.forget_shared_inputs(pid) else { continue; };
             let Some(slot) = self.m_get(M_SHARED_PLACE, pid) else { continue; };
-            let parent = self.v(V_SHARED_PARENTS)[slot as usize];
+            let parent = self.v(V_SHARED_PARENTS)[(slot & !STALE_SLOT) as usize];
+            let axis = ids[0];
             self.m_put(M_SHARED_PLACE, pid, slot | STALE_SLOT);
+            self.promotions.rebuilds.insert(pid, ids);
             self.queue_placement(pid, 0, out, counted);
             if self.m_get(M_PENDING_PLACE, pid).is_some() && self.m_get(M_PLACEMENTS, pid).is_none() {
                 // The matrix can outlive the local pair. Restore only the
@@ -164,9 +181,18 @@ impl UnboundedStreamScannerCore {
             };
             let counted = self.promotions.counted.contains(&pid);
             if let Err(input) = self.local_affine_for_axis(axis, &mut mat) {
+                if self.rebuild_input_evicted(pid, input) {
+                    // Report now; a later redefinition of that input can
+                    // still land the rebuild, and the omission is deduplicated.
+                    self.promotions.rebuilds.remove(&pid);
+                    if self.record_omitted_shared_placement(pid) && !counted {
+                        out.truncated_record_count += 1;
+                    }
+                }
                 self.queue_placement(pid, if input == 0 { pid } else { input }, out, counted);
                 continue;
             }
+            self.promotions.rebuilds.remove(&pid);
             let res = self.insert_shared_placement(pid, parent, &mat);
             if res == 2 {
                 self.maps[M_OMITTED_SHARED].remove(&pid);

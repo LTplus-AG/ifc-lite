@@ -11,8 +11,8 @@
 
 import { unwrapIfcZipView } from '@ifc-lite/parser';
 import { fatal } from '../output.js';
-import { ModelInputError, openModelInput } from '../model-input.js';
-import { isSameFile } from '../same-file.js';
+import { localModelPath, ModelInputError, openModelInput } from '../model-input.js';
+import { guardOutputs, isSameFile } from '../same-file.js';
 
 /**
  * Refuse to run at all if `--identity-out` names one of the two input models.
@@ -31,9 +31,17 @@ import { isSameFile } from '../same-file.js';
 export function refuseOverwritingAnInput(options: {
   basePath: string;
   headPath: string;
+  identityIn?: string;
+  lineageIn?: string;
+  accept?: string;
   identityOut?: string;
   lineageOut?: string;
 }): void {
+  // Only the corresponding -in file is carried forward. --accept is a
+  // reviewed input to lineage and its claims do not feed --identity-out.
+  guardOutputs([options.identityIn, options.accept], { '--lineage-out': options.lineageOut });
+  guardOutputs([options.lineageIn, options.accept], { '--identity-out': options.identityOut });
+  guardOutputs([], { '--identity-out': options.identityOut, '--lineage-out': options.lineageOut });
   for (const [flag, target] of [
     ['--identity-out', options.identityOut],
     ['--lineage-out', options.lineageOut],
@@ -43,7 +51,7 @@ export function refuseOverwritingAnInput(options: {
       ['base model', options.basePath],
       ['head model', options.headPath],
     ] as const) {
-      if (!isSameFile(target, input)) continue;
+      if (!localModelPath(input) || !isSameFile(target, input)) continue;
       fatal(
         `${flag} ${target} is the ${label} (${input}). ` +
           'Writing there would overwrite the input file.',

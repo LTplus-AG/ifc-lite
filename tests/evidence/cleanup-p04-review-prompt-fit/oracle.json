@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Admitting a file must cost its patch bytes plus the swing from one unreviewable row to a header and roster row. Charging the patch alone undercounts long paths, so a wide long-path diff is declared to fit and the real prompt overruns MAX_PROMPT_BYTES.",
-  "key": "scripts/review/lib/prompt-fit.mjs",
-  "mutation": "tests/evidence/cleanup-p04-review-prompt-fit/kept-file-pays-row-swing.oracle.patch",
-  "test": "scripts/review/build-review-input.test.mjs"
-}

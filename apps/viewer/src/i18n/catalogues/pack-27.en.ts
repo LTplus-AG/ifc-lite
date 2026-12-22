@@ -5,6 +5,7 @@
 import type { TranslationValue } from '../types';
 
 export const pack27En = {
+  'flowPanel.approveHost': 'Allow this Flow to send data, including model data, to {host} over HTTPS on any port for this run only?',
   'flowPanel.title': 'Flow',
   'flowPanel.graphAriaLabel': 'Flow graph',
   'flowPanel.noGraphs': 'No graphs yet',

@@ -5,7 +5,7 @@
 /**
  * BYOK (Bring Your Own Key) API key storage.
  *
- * Stores user-provided API keys for Anthropic and OpenAI in localStorage.
+ * Anthropic and OpenAI use localStorage. Gemini lives only in this page.
  * Keys are sent directly from the browser to the provider APIs — they never
  * pass through our server proxy.
  */
@@ -170,7 +170,32 @@ export function clearProvider(provider: ApiKeyProvider): ApiKeyConfig {
   return updateApiKeys(updates);
 }
 
+// Keep the render credential out of both persistent storage and chat consumers.
+// A new snapshot invalidates consent even when the same key is re-entered.
+let gemini: Readonly<{ key: string }> = { key: '' };
+const geminiListeners = new Set<() => void>();
+export function getGeminiCredential() {
+  return gemini;
+}
+
+export function subscribeGeminiCredential(listener: () => void) {
+  geminiListeners.add(listener);
+  return () => { geminiListeners.delete(listener); };
+}
+
+function forgetGeminiKey() {
+  setGeminiKey('');
+}
+
+export function setGeminiKey(value: string) {
+  gemini = { key: value.trim() };
+  window.removeEventListener('pagehide', forgetGeminiKey);
+  if (gemini.key) window.addEventListener('pagehide', forgetGeminiKey);
+  for (const listener of geminiListeners) listener();
+}
+
 export function clearApiKeys(): ApiKeyConfig {
+  if (gemini.key) forgetGeminiKey();
   localStorage.removeItem(STORAGE_KEY);
   window.dispatchEvent(new Event(CHANGED_EVENT));
   return { ...EMPTY_CONFIG };

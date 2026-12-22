@@ -27,6 +27,9 @@ impl GeometryRouter {
     /// Resolve a mapped target with a caller-supplied source-origin loader.
     /// The loader runs after target parsing, preserving the standard error
     /// precedence, and may reuse a parsed origin for repeated source maps.
+    ///
+    /// Refused with the length unit (#7678), as `resolve_scaled_placement` is:
+    /// the translation would read file units as metres.
     pub fn resolve_scaled_mapped_item_transform_with_origin_loader<F>(
         &self,
         item: &DecodedEntity,
@@ -34,6 +37,7 @@ impl GeometryRouter {
         origin: F,
     ) -> Result<Option<[f64; 16]>>
     where F: FnOnce(&mut EntityDecoder) -> Result<Option<Matrix4<f64>>> {
+        self.admit_placement_scale()?;
         let target = self.mapping_target_transform(item, decoder)?;
         let origin = origin(decoder)?;
         let Some(mut matrix) = Self::compose_mapped_transform(target, origin) else {

@@ -85,9 +85,12 @@ function writeInstanceSlot(
     pool.writeLane(loc.poolIndex, lane, data, loc.originalColor);
     return;
   }
+  const t = state.instancedTemplates[loc.templateIndex];
+  // Pooled templates awaiting async fallback confirmation still hold the 16 B stand-in: update CPU only until committed.
+  const gpuBuffer = t?.poolGroup === undefined ? t?.instanceBuffer : undefined;
   writeInstanceLane(
     device,
-    state.instancedTemplates[loc.templateIndex]?.instanceBuffer,
+    gpuBuffer,
     state.instancedTemplateCpu[loc.templateIndex]?.instanceData,
     loc.byteOffset + lane,
     data,

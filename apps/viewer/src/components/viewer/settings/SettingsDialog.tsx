@@ -8,16 +8,17 @@
  * `openSettings(section?)` (see `lib/settings/open-settings.ts`).
  */
 
-import { useEffect, useState, useSyncExternalStore, type ComponentType } from 'react';
+import { useSyncExternalStore, type ComponentType } from 'react';
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import {
-  EVENT_OPEN_SETTINGS,
+  type KeyProvider,
   SETTINGS_SECTIONS,
-  type OpenSettingsDetail,
   type SettingsSection,
 } from '@/lib/settings/open-settings';
+import { useSettingsDialog } from './useSettingsDialog';
+import { ApiKeysSection } from './ApiKeysSection';
 import { GeneralSection } from './GeneralSection';
 import { DisplaySection } from './DisplaySection';
 import { PerformanceSection } from './PerformanceSection';
@@ -27,16 +28,18 @@ import { FeatureFlagsSection } from './FeatureFlagsSection';
 import { isFeatureEnabled } from '@/lib/features';
 import { isRegistryAvailable } from '@/lib/features/registry';
 
-const SECTIONS: Record<SettingsSection, { label: TranslationKey; Body: ComponentType }> = {
+const SECTIONS: Record<SettingsSection, { label: TranslationKey; Body: ComponentType<{ initialProvider?: KeyProvider }> }> = {
   general: { label: 'settings.sections.general', Body: GeneralSection },
   display: { label: 'settings.sections.display', Body: DisplaySection },
   performance: { label: 'settings.sections.performance', Body: PerformanceSection },
+  'api-keys': { label: 'settings.sections.api-keys', Body: ApiKeysSection },
   privacy: { label: 'settings.sections.privacy', Body: PrivacyPanel },
   collaboration: { label: 'settings.sections.collaboration', Body: CollaborationSection },
   'feature-flags': { label: 'settings.sections.feature-flags', Body: FeatureFlagsSection },
 };
 
 export interface SettingsDialogProps {
+  provider?: KeyProvider;
   open: boolean;
   section: SettingsSection;
   onSectionChange: (section: SettingsSection) => void;
@@ -79,10 +82,11 @@ const TAB_TRIGGER_CLASS = 'min-h-11 shrink-0 justify-start px-3 data-[state=acti
  */
 const DIALOG_CLASS = 'max-w-2xl gap-0 p-0 sm:min-h-[min(calc(20rem+69px),calc(100dvh-2rem))]';
 
-export function SettingsDialog({ open, section, onSectionChange, onOpenChange }: SettingsDialogProps) {
+export function SettingsDialog({ open, section, provider, onSectionChange, onOpenChange }: SettingsDialogProps) {
   const { t } = useTranslation();
   const wide = useSyncExternalStore(subscribeSm, isSmViewport, () => true);
   const sections = SETTINGS_SECTIONS.filter((id) => {
+    if (id === 'api-keys') return isFeatureEnabled('ai.assistant');
     if (id === 'privacy') return isFeatureEnabled('privacy.analytics') || isFeatureEnabled('automate.extensions');
     if (id === 'collaboration') return isFeatureEnabled('collab.sessions');
     if (id === 'feature-flags') return isRegistryAvailable();
@@ -114,7 +118,7 @@ export function SettingsDialog({ open, section, onSectionChange, onOpenChange }:
             return (
               <DialogBody key={id} asChild>
                 <TabsContent value={id} className="mt-0 min-w-0 px-5 pb-5 pt-3 sm:max-h-[60vh] sm:p-0">
-                  <Body />
+                  <Body key={provider} initialProvider={provider} />
                 </TabsContent>
               </DialogBody>
             );
@@ -127,16 +131,6 @@ export function SettingsDialog({ open, section, onSectionChange, onOpenChange }:
 
 /** The mounted instance: opens on `openSettings()`, on the section it names. */
 export function SettingsDialogHost() {
-  const [open, setOpen] = useState(false);
-  const [section, setSection] = useState<SettingsSection>(SETTINGS_SECTIONS[0]);
-  useEffect(() => {
-    const onOpen = (e: Event) => {
-      const requested = (e as CustomEvent<OpenSettingsDetail | undefined>).detail?.section;
-      setSection(requested ?? SETTINGS_SECTIONS[0]);
-      setOpen(true);
-    };
-    window.addEventListener(EVENT_OPEN_SETTINGS, onOpen);
-    return () => window.removeEventListener(EVENT_OPEN_SETTINGS, onOpen);
-  }, []);
-  return <SettingsDialog open={open} section={section} onSectionChange={setSection} onOpenChange={setOpen} />;
+  const props = useSettingsDialog();
+  return <SettingsDialog {...props} />;
 }

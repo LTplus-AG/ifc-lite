@@ -18,6 +18,7 @@ pub(crate) struct LinearExtrusionSurfacePlan {
 pub(super) fn lower(
     entity: &DecodedEntity,
     decoder: &mut EntityDecoder,
+    quality: crate::TessellationQuality,
     rtc_file_units: Option<(f64, f64, f64)>,
 ) -> Result<LinearExtrusionSurfacePlan> {
     let curve_id = entity
@@ -60,7 +61,7 @@ pub(super) fn lower(
     // Fewer than two points is refused, not `Ok(empty)`: an empty mesh is
     // dropped uncounted, where main refused (and counted) the type.
     let curve_points =
-        SurfaceOfLinearExtrusionProcessor::get_profile_curve_points(curve_id, decoder)?;
+        SurfaceOfLinearExtrusionProcessor::sample_profile(curve_id, decoder, quality)?;
     if curve_points.len() < 2 {
         return Err(Error::geometry(format!(
             "SurfaceOfLinearExtrusion SweptCurve has {} point(s)",

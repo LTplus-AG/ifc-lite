@@ -87,7 +87,7 @@ pub fn decode_job(
 ) -> ifc_lite_core::Result<JobEntity> {
     match policy {
         SchedulerPolicy::PerJob => decoder
-            .decode_at(span.start, span.end)
+            .decode_at_uncached(span.start, span.end)
             .map(JobEntity::Owned),
         SchedulerPolicy::PerBatch => decoder
             .decode_and_cache(span.id, span.start, span.end)

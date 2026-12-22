@@ -18,6 +18,7 @@ import {
   DropdownMenuSeparator,
 } from '@/components/ui/dropdown-menu';
 import { cn } from '@/lib/utils';
+import { PlainButton } from '@/components/ui/plain-button';
 import { useTranslation } from '@/i18n/useTranslation';
 
 interface ColumnHeaderMenuProps {
@@ -42,7 +43,7 @@ export function ColumnHeaderMenu({
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <button
+        <PlainButton
           aria-label={t('lists.columnMenu.optionsAriaLabel')}
           onClick={(e) => e.stopPropagation()}
           className={cn(
@@ -53,7 +54,7 @@ export function ColumnHeaderMenu({
           )}
         >
           <MoreVertical className="h-3 w-3" />
-        </button>
+        </PlainButton>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="w-52">
         <DropdownMenuItem className="gap-2 text-xs" onClick={() => onSort('asc')}>

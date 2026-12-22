@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { useState } from 'react';
+import { Textarea } from '@/components/ui/textarea';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { useTranslation } from '@/i18n';
@@ -29,8 +30,8 @@ function Claim({ claim, disabled, onEdit, onRemove }: { claim: CheckedClaim; dis
     </p>
     {editing === null ? <p className="whitespace-pre-wrap break-words">{claim.text}</p> : <>
       <label className="sr-only" htmlFor={inputId}>{t('aiReports.claimText')}</label>
-      <textarea id={inputId} rows={3} maxLength={1200} value={editing} onChange={event => setEditing(event.target.value)}
-        className="w-full resize-y rounded border border-input bg-background p-1.5 text-xs" />
+      <Textarea id={inputId} rows={3} maxLength={1200} value={editing} onChange={event => setEditing(event.target.value)}
+        className="resize-y p-1.5 text-xs" />
     </>}
     <ul className="space-y-0.5 text-2xs text-muted-foreground">
       {claim.results.map((result, index) => <li key={index} className="break-words">

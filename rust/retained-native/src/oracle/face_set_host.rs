@@ -156,11 +156,14 @@ fn convex_cut(set: &ClosedSet) -> Option<(ConvexCut, f64)> {
         let side = |p: &[f64; 3]| dot(face.normal, sub(*p, face.origin));
         let (low, high) = points.iter().fold((0f64, 0f64), |(l, h), p| (l.min(side(p)), h.max(side(p))));
         if low < -WARP_METRES && high > WARP_METRES { return None; }
-        let outward = if high > WARP_METRES { face.normal.map(|v| -v) } else { face.normal };
+        // The solid lies on one side; the deeper side is inward, however thin the cutter.
+        let outward = if high > -low { face.normal.map(|v| -v) } else { face.normal };
         cut.push((outward, dot(outward, face.origin)));
     }
+    // No halfspace is all of space: a cutter whose rows all have no area (or fewer rows than
+    // a tetrahedron) would subtract the whole host, and a solid without volume cuts nothing.
     let volume = set.volume_in(&[])?.abs();
-    Some((cut, volume))
+    (cut.len() >= 4 && volume.is_finite() && volume > 0.).then_some((cut, volume))
 }
 enum Solid { Extrusion(Box<ExtrudedHost>), FaceSet(ClosedSet) }
 
@@ -248,6 +251,38 @@ pub fn expected(bundle: &Arc<SourceBundle>, sources: &AnalyticQuantitySources, h
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The slab [0,1] x [0,1] x [0,t] as Kuhn's six tetrahedra, faces wound out or in.
+    fn slab(t: f64, inward: bool) -> ClosedSet {
+        let corner = |i: usize| [(i & 1) as f64, ((i >> 1) & 1) as f64, ((i >> 2) & 1) as f64 * t];
+        let tets = [[1, 2], [1, 4], [2, 1], [2, 4], [4, 1], [4, 2]].map(|[a, b]| {
+            let mut tet = [corner(0), corner(a), corner(a | b), corner(7)];
+            if signed(&tet) < 0. { tet.swap(1, 2); }
+            tet
+        });
+        let sign = if inward { -1. } else { 1. };
+        let faces = [([0., 0., 0.], [-1., 0., 0.]), ([1., 0., 0.], [1., 0., 0.]), ([0., 0., 0.], [0., -1., 0.]),
+            ([0., 1., 0.], [0., 1., 0.]), ([0., 0., 0.], [0., 0., -1.]), ([0., 0., t], [0., 0., 1.])]
+            .map(|(origin, n): ([f64; 3], [f64; 3])| ConvexFace { origin, normal: n.map(|v| v * sign), holed: false });
+        ClosedSet { tets: tets.into(), faces: faces.into() }
+    }
+
+    #[test]
+    fn a_cutter_without_faces_is_no_cutter() {
+        // Every row of zero area leaves no halfspace: an empty cut is all of space.
+        let set = ClosedSet { faces: Vec::new(), ..slab(1., false) };
+        assert!(convex_cut(&set).is_none());
+    }
+
+    #[test]
+    fn a_thin_inward_cutter_still_faces_out() {
+        for (t, inward) in [(1., false), (1., true), (5e-7, false), (5e-7, true)] {
+            let (cut, volume) = convex_cut(&slab(t, inward)).unwrap();
+            assert!((volume - t).abs() <= 1e-12 * t, "t = {t}: {volume}");
+            let centre = [0.5, 0.5, t / 2.];
+            assert!(cut.iter().all(|(n, c)| dot(*n, centre) <= *c), "t = {t}, inward = {inward}: {cut:?}");
+        }
+    }
 
     /// A tilted triangle has one normal wherever it is placed, georeferenced coordinates included.
     #[test]

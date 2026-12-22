@@ -20,7 +20,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { link, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { extCommand } from './ext.js';
@@ -119,6 +119,53 @@ describe('ifc-lite ext verify', () => {
     // re-raised by the catch-all around verifyBundle, which masks its code.
     return { code: exitCodes[0] ?? 0, stdout, stderr };
   }
+
+  it.each([extPackCommand, extSignCommand])('protects signing keys even with --force (#13789) %s', async (run) => {
+    const src = await scaffold();
+    const key = await keypair('alice');
+    const original = await readFile(key.priv);
+    const out = join(dir, 'signed.iflx');
+    await link(key.priv, out);
+    await expect(run([src, '--key', key.priv, '--out', out, '--force'])).rejects.toThrow(ExitCalled);
+    expect(stderr).toContain('would overwrite the input file');
+    expect(await readFile(key.priv)).toEqual(original);
+  });
+
+  it.each([extPackCommand, extSignCommand])('protects files loaded from a source directory (#13789) %s', async (run) => {
+    const src = await scaffold();
+    const key = await keypair('alice');
+    const manifest = join(src, 'manifest.json');
+    const original = await readFile(manifest);
+    const out = join(dir, 'overwrite.iflx');
+    await link(manifest, out);
+    await expect(run([src, '--key', key.priv, '--out', out, '--force'])).rejects.toThrow(ExitCalled);
+    expect(stderr).toContain('would overwrite the input file');
+    expect(await readFile(manifest)).toEqual(original);
+  });
+
+  it('refuses to strip a signature by packing over the input archive (#13789)', async () => {
+    const src = await scaffold();
+    const key = await keypair('alice');
+    const archive = join(dir, 'signed.iflx');
+    await extPackCommand([src, '--sign', '--key', key.priv, '--out', archive]);
+    const original = await readFile(archive);
+    const linked = join(dir, 'alias.iflx');
+    await link(archive, linked);
+    for (const out of [archive, linked]) {
+      await expect(extPackCommand([archive, '--out', out, '--force'])).rejects.toThrow(ExitCalled);
+      expect(stderr).toContain('would overwrite the input file');
+      expect(await readFile(archive)).toEqual(original);
+    }
+  });
+
+  it('allows explicit in-place signing of a packed bundle (#13789)', async () => {
+    const src = await scaffold();
+    const key = await keypair('alice');
+    const out = join(dir, 'bundle.iflx');
+    await extPackCommand([src, '--out', out]);
+    await extSignCommand([out, '--key', key.priv, '--out', out, '--force']);
+    expect((await verify([out, '--key', key.pub, '--json'])).code).toBe(0);
+  });
 
   it('accepts a bundle signed by the key the caller expects', async () => {
     const src = await scaffold();

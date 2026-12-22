@@ -209,6 +209,7 @@ export { auditRequirementCardinality } from './audit/coherence/cardinality.js';
 export type {
   IDSAuditCode,
   IDSAuditIssue,
+  IDSAuditMessageKey,
   IDSAuditOptions,
   IDSAuditReport,
   IDSAuditSeverity,

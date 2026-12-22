@@ -12,17 +12,25 @@ interface EntityLookup {
   byType: Map<string, number[]> | { get(key: string): number[] | undefined };
 }
 
+interface EntitySourceStore {
+  source: Uint8Array | IfcSourceBytes;
+  entityIndex: EntityLookup;
+  deferredEntityIndex?: EntityByIdIndex;
+}
+
 export class BufferEntitySource {
   private extractor: EntityExtractor;
   private index: EntityLookup;
+  private deferredById?: EntityByIdIndex;
 
-  constructor(source: Uint8Array | IfcSourceBytes, index: EntityLookup) {
+  constructor(source: Uint8Array | IfcSourceBytes, index: EntityLookup, deferredById?: EntityByIdIndex) {
     this.extractor = new EntityExtractor(source);
     this.index = index;
+    this.deferredById = deferredById;
   }
 
   getEntity(expressId: number): IfcEntity | null {
-    const ref = this.index.byId.get(expressId);
+    const ref = this.index.byId.get(expressId) ?? this.deferredById?.get(expressId);
     if (!ref) return null;
     return this.extractor.extractEntity(ref);
   }
@@ -36,4 +44,53 @@ export class BufferEntitySource {
     }
     return result;
   }
+}
+
+interface CachedEntityReader {
+  source: Uint8Array | IfcSourceBytes;
+  index: EntityLookup;
+  deferred: EntityByIdIndex | undefined;
+  reader: BufferEntitySource;
+}
+
+const readers = new WeakMap<EntitySourceStore, CachedEntityReader>();
+
+function isEntitySourceStore(value: unknown): value is EntitySourceStore {
+  if (typeof value !== 'object' || value === null) return false;
+  const candidate = value as Partial<EntitySourceStore>;
+  // @raw-entity-enumeration-ok Check the source index lookup method without reading entities or testing live membership.
+  return candidate.source !== undefined
+    && typeof candidate.entityIndex === 'object'
+    && candidate.entityIndex !== null
+    && typeof candidate.entityIndex.byId?.get === 'function';
+}
+
+function readerFor(store: EntitySourceStore): BufferEntitySource {
+  const { source, entityIndex, deferredEntityIndex } = store;
+  let cached = readers.get(store);
+  if (!cached || cached.source !== source || cached.index !== entityIndex || cached.deferred !== deferredEntityIndex) {
+    cached = {
+      source,
+      index: entityIndex,
+      deferred: deferredEntityIndex,
+      reader: new BufferEntitySource(source, entityIndex, deferredEntityIndex),
+    };
+    readers.set(store, cached);
+  }
+  return cached.reader;
+}
+
+/** A refreshed or shallow-copied store can replace its source or byte indexes independently.
+ * Resolve `this` per store instance and fall back to `getStore()` for detached calls. */
+export function entityAccessors(getStore: () => EntitySourceStore) {
+  const target = (receiver: unknown): EntitySourceStore =>
+    isEntitySourceStore(receiver) ? receiver : getStore();
+  return {
+    getEntity(this: unknown, expressId: number): IfcEntity | null {
+      return readerFor(target(this)).getEntity(expressId);
+    },
+    getEntitiesByType(this: unknown, typeName: string): IfcEntity[] {
+      return readerFor(target(this)).getEntitiesByType(typeName);
+    },
+  };
 }

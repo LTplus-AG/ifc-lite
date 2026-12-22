@@ -69,6 +69,7 @@ export const pack19Ru = {
   "flowAssistant.preflightNative": "{message}",
   "flowAssistant.preflightStale": "Граф изменился после этой предварительной проверки; проверьте его снова.",
   "flowAssistant.openFlowToRun": "Открыть Сценарии для запуска",
+  'flowPanel.approveHost': 'Разрешить этому сценарию отправлять данные, включая данные модели, на {host} по HTTPS через любой порт только для этого запуска?',
   "flowPanel.title": "Сценарии",
   "flowPanel.graphAriaLabel": "Граф сценария",
   "flowPanel.noGraphs": "Пока нет графов",

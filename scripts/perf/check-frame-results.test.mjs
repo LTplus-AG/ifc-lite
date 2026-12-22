@@ -10,12 +10,13 @@ import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createContext, runInContext } from 'node:vm';
 import { CRITERIA } from './frame-ratchet-evidence.mjs';
 
 const { FRAME_FIXTURES, FRAME_SCENARIOS, MAX_ATTEMPTS, requireFrameEvidence } = await tsImport('../../tests/benchmark/frames/frame-evidence.ts', import.meta.url);
-const { drivenFrameRows, FRAME_BUDGET_MS, UPLOAD_BREAKDOWN_METRICS } = await tsImport('../../tests/benchmark/frames/frame-stats.ts', import.meta.url);
+const { drivenFrameRows, uploadTrace, FRAME_BUDGET_MS, UPLOAD_BREAKDOWN_METRICS } = await tsImport('../../tests/benchmark/frames/frame-stats.ts', import.meta.url);
 const { gpuHealthFrom } = await tsImport('../../tests/benchmark/gpu-health.ts', import.meta.url);
-const { installFrameProbe, FRAME_PROBE_GLOBAL } = await tsImport('../../tests/benchmark/frames/frame-probe.ts', import.meta.url);
+const { installFrameProbe, frameProbeInitScript, prepareFramePipelines, FRAME_PROBE_GLOBAL } = await tsImport('../../tests/benchmark/frames/frame-probe.ts', import.meta.url);
 
 function evidence() {
   // Stated invariant: every fixture/scenario contains the full statistics
@@ -38,9 +39,55 @@ test('#6975 admits complete real-reducer rows without claiming any metric repeat
   assert.doesNotThrow(() => requireFrameEvidence(evidence()));
 });
 
+function clearViewportHooks(t) {
+  for (const key of ['__ifc_lite_prepare_frame_pipelines__', '__ifc_lite_render_frame__']) {
+    const saved = Object.getOwnPropertyDescriptor(globalThis, key);
+    t.after(() => {
+      if (saved) Object.defineProperty(globalThis, key, saved);
+      else delete globalThis[key];
+    });
+    delete globalThis[key];
+  }
+}
+
+test('#13694 pipeline preparation polls until mount and rejects an unsuccessful or superseded probe', async (t) => {
+  clearViewportHooks(t);
+  const key = '__ifc_lite_prepare_frame_pipelines__';
+  // Playwright checks the predicate for truthiness before unwrapping promises.
+  assert.equal(prepareFramePipelines(), null);
+  globalThis[key] = async () => false;
+  assert.deepEqual(await prepareFramePipelines(), { ready: false });
+  globalThis[key] = async () => true;
+  const previous = prepareFramePipelines();
+  globalThis[key] = async () => true;
+  assert.deepEqual(await previous, { ready: false });
+  assert.deepEqual(await prepareFramePipelines(), { ready: true });
+});
+
+test('#13694 a mounted viewport without pipeline preparation fails readiness immediately', async (t) => {
+  clearViewportHooks(t);
+  globalThis.__ifc_lite_render_frame__ = () => ({});
+  assert.deepEqual(await prepareFramePipelines(), { ready: false });
+});
+
+test('#13694 both fixtures must have validated quantized pipelines before the measured load', () => {
+  const result = evidence();
+  result.schema = 3;
+  for (const sample of result.samples) sample.quantizedReady = true;
+  assert.doesNotThrow(() => requireFrameEvidence(result));
+  for (const sample of result.samples) {
+    for (const status of [false, undefined, 'true']) {
+      sample.quantizedReady = status;
+      assert.throws(() => requireFrameEvidence(result), /quantized pipeline validation/);
+    }
+    sample.quantizedReady = true;
+  }
+});
+
 test('#7655 diagnostic runs cannot enter the performance ratchet even with healthy complete frames', () => {
   for (const marker of [
     { performanceEligible: false },
+    { uploadTrace: true },
     { instanceDiagnostics: true },
     { performanceEligible: false, instanceDiagnostics: true },
   ]) {
@@ -163,26 +210,46 @@ test('#6975 workflow CLI fails missing and partial evidence and admits full redu
 
 // #13350: a delayed calibration reply can shift every presentation into a
 // skipped slot. Drive the real collector with a deterministic CDP clock.
-async function clockRig(t, replyDelays, present, timestampShift = 0) {
+async function clockRig(t, replyDelays, present, timestampShift = 0, keepOpen = false) {
   const { BeginFrameDriver } = await tsImport('../../tests/benchmark/frames/begin-frame-driver.ts', import.meta.url);
   let now = 1000;
   t.mock.method(process.hrtime, 'bigint', () => BigInt(now * 1e6));
   const records = [];
   let issued = 0;
+  const callbacks = [];
+  const page = createContext({
+    performance: { now: () => now - 900 },
+    window: { addEventListener() {} }, document: { addEventListener() {} },
+    requestAnimationFrame: callback => callbacks.push(callback),
+    GPUCanvasContext: class { getCurrentTexture() {} },
+    GPUQueue: class { writeBuffer() {} submit() {} },
+    GPURenderPassEncoder: class { draw() {} },
+  });
+  if (keepOpen) runInContext(frameProbeInitScript({ workDone: false, traceUploads: true }), page);
+  else page[FRAME_PROBE_GLOBAL] = { take: () => records.splice(0), hasPendingWork: () => false };
   const cdp = {
     async send(method, params) {
       if (method === 'Performance.getMetrics') return { metrics: [] };
       if (method === 'HeadlessExperimental.beginFrame') {
-        records.push({ ts: params.frameTimeTicks - 900 + timestampShift, presents: Number(present(issued++)) });
+        const rendered = present(issued++);
+        const ts = params.frameTimeTicks - 900 + timestampShift;
+        if (keepOpen && rendered !== null) {
+          if (rendered === 'outside-submit') new page.GPUQueue().submit([]);
+          page.requestAnimationFrame(() => {
+            if (rendered === true) new page.GPUCanvasContext().getCurrentTexture();
+            if (rendered === true || rendered === 'upload-only') new page.GPUQueue().writeBuffer({}, 0, new Uint8Array(16));
+            if (rendered === 'draw') new page.GPURenderPassEncoder().draw(3);
+          });
+          callbacks.shift()(ts);
+        } else if (rendered !== null) records.push({ ts, presents: Number(rendered) });
         now += 25; // Three slots between issued frames.
       }
     },
   };
   const driver = await BeginFrameDriver.attach({ newCDPSession: async () => cdp }, {
     async evaluate(fn) {
-      if (!String(fn).includes('performance.now')) return records.splice(0);
-      const sample = now - 900;
-      now += replyDelays.shift() ?? 0;
+      const sample = runInContext(`(${fn})()`, page);
+      if (typeof sample === 'number') now += replyDelays.shift() ?? 0;
       return sample;
     },
   });
@@ -196,6 +263,105 @@ test('#13350 a delayed clock reply cannot hide a real presentation between skipp
   assert.equal(frames.length, 40);
   assert.equal(frames[0].page?.presents, 1);
   assert.ok(frames.every(frame => frame.page !== null));
+});
+
+test('#13694 an idle gap before scene finalization cannot hide a deferred presentation', async (t) => {
+  let finished = false;
+  const driver = await clockRig(t, [1], i => {
+    if (i === 45) finished = true;
+    return i === 0 || i === 45;
+  });
+  await driver.calibrate();
+  const frames = await driver.record({ settleIdleFrames: 30, settleReady: async () => finished, maxFrames: 90 });
+  assert.equal(frames[45].page.presents, 1);
+  assert.equal(frames.length, 80);
+});
+
+test('#13694 only idle frames after finalization count, and a late presentation restarts the window', async (t) => {
+  let issued = 0;
+  const driver = await clockRig(t, [1], i => {
+    issued = i + 1;
+    return i === 0 || i === 65;
+  });
+  await driver.calibrate();
+  const frames = await driver.record({ settleIdleFrames: 30, settleReady: async () => issued >= 50, maxFrames: 100 });
+  assert.equal(frames.length, 100);
+  assert.equal(frames[65].page.presents, 1);
+});
+
+test('#13694 a presentation on the last open frame restarts the full idle window', async (t) => {
+  // Like the browser probe, take() only returns records closed by the next rAF.
+  let issued = 0;
+  const driver = await clockRig(t, [1], i => {
+    issued++;
+    return i === 0 || i === 39;
+  }, 0, true);
+  await driver.calibrate();
+  const frames = await driver.record({ settleIdleFrames: 30, settleReady: async () => issued >= 10, maxFrames: 70 });
+  assert.equal(frames[39].page.presents, 1);
+  assert.equal(frames.length, 70);
+  assert.ok(frames.slice(40).every(frame => frame.page?.presents === 0));
+  assert.equal(issued, 71, 'only the final closing frame is outside the recording');
+});
+
+for (const late of [true, 'upload-only']) {
+  test(`#13694 retain a closing callback with ${late === true ? 'a presentation' : 'only an upload'}`, async (t) => {
+    let issued = 0;
+    const driver = await clockRig(t, [1], i => {
+      issued++;
+      return i === 40 ? late : i === 0;
+    }, 0, true);
+    await driver.calibrate();
+    const frames = await driver.record({ settleIdleFrames: 30, maxFrames: 80 });
+    assert.deepEqual(uploadTrace(frames).writes.map(w => [w.frame, w.bytes]), [[0, 16], [40, 16]]);
+    assert.equal(frames[40].page.presents, Number(late === true));
+    if (late === true) assert.ok(frames.length - 41 >= 30);
+    assert.equal(issued, frames.length + 1);
+  });
+}
+
+for (const [work, metric] of [['outside-submit', 'gpu_submits'], ['draw', 'gpu_draws']]) {
+  test(`#13694 count a closing ${work} without a presentation or an upload`, async (t) => {
+    const driver = await clockRig(t, [1], i => i === 40 ? work : i === 0, 0, true);
+    await driver.calibrate();
+    const frames = await driver.record({ settleIdleFrames: 30, maxFrames: 80 });
+    const rows = drivenFrameRows('F', 'streaming-load', frames);
+    assert.equal(rows.find(row => row.metric === metric).value, 1);
+  });
+}
+
+for (const phase of [0, 1]) {
+  test(`#13694 alternating rAF callbacks (phase ${phase}) can close the idle window`, async (t) => {
+    let issued = 0;
+    const driver = await clockRig(t, [1], i => {
+      issued++;
+      return i % 2 === phase ? i === phase || i === 38 + phase : null;
+    }, 0, true);
+    await driver.calibrate();
+    const frames = await driver.record({ settleIdleFrames: 30, settleReady: async () => issued >= 10, maxFrames: 80 });
+    assert.equal(frames[38 + phase].page?.presents, 1);
+    assert.ok(frames.length - (39 + phase) >= 30);
+    assert.equal(issued, frames.length + 1);
+    for (const [i, frame] of frames.entries()) assert.equal(frame.page === null, i % 2 !== phase);
+  });
+}
+
+test('#13694 waiting for the last callback to close respects the scenario cap', async (t) => {
+  let issued = 0;
+  const driver = await clockRig(t, [1], i => {
+    issued++;
+    return i < 40 ? i === 0 || i === 39 : null;
+  }, 0, true);
+  await driver.calibrate();
+  await assert.rejects(driver.record({ settleIdleFrames: 30, maxFrames: 45 }), /within 45 frames/);
+  assert.equal(issued, 46, 'at most one closing frame may be issued beyond the cap');
+});
+
+test('#13694 a never-finalized load cannot pass on idle frames alone', async (t) => {
+  const driver = await clockRig(t, [1], i => i === 0);
+  await driver.calibrate();
+  await assert.rejects(driver.record({ settleIdleFrames: 30, settleReady: async () => false, maxFrames: 50 }),
+    /within 50 frames/);
 });
 
 test('#13350 an uncertain clock fails before recording misaligned frames', async (t) => {
@@ -248,7 +414,13 @@ test('#13694 the upload breakdown sums per destination across frames and keeps t
   assert.deepEqual([value.gpu_write_calls, value.gpu_write_largest_kib], [4, 4]);
 });
 
-test('#13694 the probe counts the bytes a write copies: TypedArray elements and texture extents', (t) => {
+for (const traceUploads of [false, true]) {
+  test(`#13694 the probe counts TypedArray elements and texture extents with traceUploads=${traceUploads}`, (t) => {
+    checkUploadAccounting(t, traceUploads);
+  });
+}
+
+function checkUploadAccounting(t, traceUploads) {
   const names = ['window', 'document', 'requestAnimationFrame', 'GPUQueue', FRAME_PROBE_GLOBAL];
   const saved = Object.fromEntries(names.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
   t.after(() => {
@@ -265,7 +437,7 @@ test('#13694 the probe counts the bytes a write copies: TypedArray elements and 
     document: { addEventListener() {}, visibilityState: 'visible', hasFocus: () => true },
     requestAnimationFrame: (callback) => callbacks.push(callback),
   });
-  installFrameProbe({ workDone: false });
+  installFrameProbe({ workDone: false, traceUploads });
   const frame = (ts) => { requestAnimationFrame(() => {}); for (const callback of callbacks.splice(0)) callback(ts); };
 
   const queue = new GPUQueue();
@@ -278,9 +450,29 @@ test('#13694 the probe counts the bytes a write copies: TypedArray elements and 
   queue.writeTexture({ texture: { format: 'bc7-rgba-unorm' } }, new Uint8Array(64), {}, [4, 4]); // unknown: bytes passed
   queue.writeTexture({ texture: { format: 'rgba8unorm' } }, new Uint8Array(16384), { bytesPerRow: 256 }, new Uint32Array([64, 64, 1])); // typed-array extent
   frame(1);
+  requestAnimationFrame(() => {
+    for (let i = 0; i < 2; i++) queue.writeBuffer({ usage: 0x80, label: 'dictionary' }, 0, new Uint16Array(8));
+  });
   frame(2);
-  const [record] = globalThis[FRAME_PROBE_GLOBAL].take();
-
+  frame(3);
+  const [record, next] = globalThis[FRAME_PROBE_GLOBAL].take();
   assert.equal(record.outsideWriteBytes, 32 + 48 + 12 + 48, '#13726: the gated count is bytes, like the split');
   assert.deepEqual(record.uploads, { vertex: 0, index: 12, uniform: 48, storage: 32 + 48, other: 0, texture: 4 + 32 + 64 + 16384, writes: 8, largest: 16384 });
-});
+  if (!traceUploads) {
+    assert.equal(record.bufferWrites, undefined);
+    assert.equal(next.bufferWrites, undefined);
+    return;
+  }
+  assert.deepEqual(record.bufferWrites?.map(w => w.bytes), [32, 48, 12, 48]);
+  assert.deepEqual(next.bufferWrites?.map(w => w.bytes), [16, 16]);
+  const trace = uploadTrace([{ page: record }, { page: null }, { page: next }]);
+  assert.equal(trace.writes.length, 6); // writeTexture is outside gpu_write_kib
+  assert.deepEqual(trace.writes.map(w => w.frame), [0, 0, 0, 0, 2, 2]);
+  const site = trace.sites[trace.writes.at(-1).site];
+  assert.equal(site.kind, 'storage');
+  assert.equal(site.label, 'dictionary');
+  assert.ok(site.caller.includes('check-frame-results.test.mjs'));
+  assert.equal(site.writes, 2);
+  assert.equal(site.bytes, 32);
+  assert.throws(() => uploadTrace([{ page: { ...next, bufferWrites: [] } }]), /Incomplete upload trace/);
+}

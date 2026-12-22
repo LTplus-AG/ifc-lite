@@ -3,6 +3,56 @@ use super::*;
 fn bounded(limits: ResourceLimits) -> ExecutionAccount {
     ExecutionAccount::new(ExecutionPolicy::Bounded(limits))
 }
+
+#[test]
+fn live_limit_refusal_preserves_all_prior_usage_and_peak() {
+    let account = bounded(ResourceLimits {
+        live_bytes: Some(8),
+        ..ResourceLimits::default()
+    });
+    account.scope(|| {
+        let prior = charge(Cost {
+            work: 2,
+            live_bytes: 4,
+            ..Cost::default()
+        })
+        .unwrap();
+        let before = Usage {
+            work: 2,
+            live_bytes: 4,
+            peak_live_bytes: 4,
+            ..Usage::default()
+        };
+        let error = charge(Cost {
+            work: 5,
+            copy_bytes: 7,
+            output_bytes: 9,
+            occurrences: 1,
+            live_bytes: 5,
+        })
+        .unwrap_err();
+        assert_eq!(
+            error,
+            ProgramStop::ResourceRefused(ResourceFailure {
+                dimension: Dimension::LiveBytes,
+                requested: 5,
+                remaining: 4,
+                reason: RefusalReason::Limit,
+            })
+        );
+        assert_eq!(account.usage(), before);
+        drop(prior);
+        assert_eq!(
+            account.usage(),
+            Usage {
+                live_bytes: 0,
+                ..before
+            }
+        );
+        assert_eq!(charge(Cost::default()).unwrap_err(), error);
+    });
+}
+
 #[test]
 fn zero_is_zero_and_refusal_is_sticky_without_refunding_prior_work() {
     let account = bounded(ResourceLimits {

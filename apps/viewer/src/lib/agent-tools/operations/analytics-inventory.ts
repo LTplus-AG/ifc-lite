@@ -31,7 +31,7 @@ export const analyticsControlInventory = [
     { control: 'Await native evaluation and apply/clear owned color/hide/isolation output without mounted panel', operations: ['lens.apply', 'lens.clear', 'lens.ruleMembers', 'lens.discover'] },
   ], notes: [], presentationOnly: ['Rule/card expansion, local draft editing before save. Native import/upsert is the persisted configuration workflow.'] },
   { panel: 'lca', controls: [
-    { control: 'Assessment against the bundled KBOB edition: edition, totals, per-material impacts, uncalculated shares by reason', operations: ['lca.assess'] },
+    { control: 'Assessment against the pinned KBOB edition: edition, totals, per-material impacts, uncalculated shares by reason', operations: ['lca.assess'] },
     { control: 'Indicator, what-if overrides with undo/redo/clear, and colour by impact without mounted panel', operations: ['lca.setIndicator', 'lca.setOverride', 'lca.history', 'lca.setColours'] },
   ], notes: [], presentationOnly: ['What-if editor open state and its draft entry and factor before Apply; row selection uses the shared selection operations.'] },
   { panel: 'appearance', controls: [
@@ -45,7 +45,7 @@ export const analyticsControlInventory = [
   ], notes: [], presentationOnly: ['Source thumbnails, canvas hover, scan before/aligned preview and landmark overlays. Browser file/password/relink input boundaries are recorded below.'] },
   { panel: 'environment', controls: [
     { control: 'Preset/exposure/hardness/softness/sky/shadows/angular diameter/resolution/solar time', operations: ['environment.read', 'environment.exposure', 'environment.hardness', 'environment.softness', 'environment.sky', 'environment.shadows', 'environment.sunAngle', 'environment.sunTime', 'environment.sunTimeEnabled', 'environment.configurePreset'] },
-  ], notes: [], nativeUnsupported: [{ control: 'Solar study analysis', reason: 'Current lighting UI has no separate solar-study analysis job; native lighting settings are exposed.' }] },
+  ], notes: ['Interactive sun-study lighting settings are exposed here; full irradiation and PV solar-study analysis lives in the solarAnalysis panel.'] },
   { panel: 'drawing', controls: [
     { control: 'Generation completion/progress/errors, current plane, overrides and markups', operations: ['drawing.state'] },
     { control: 'Native viewer-scoped cut request queue and terminal result; display/IFC/symbolic annotation settings', operations: ['drawing.generate', 'drawing.configureDisplay'] },
@@ -79,4 +79,8 @@ export const analyticsControlBoundaries = [
   { panel: 'drawing', control: 'Browser Print dialog', classification: 'native-user-gesture-boundary', native: 'useDrawingExport.handlePrint; file artifacts are exposed independently' },
   { panel: 'document', control: 'Local image insertion file picker', classification: 'native-input-boundary', native: 'DocumentPanel browser file chooser; existing media is preserved by compact native document edits' },
   { panel: 'measurements', control: 'Pointer hover target/edge-lock/Shift-axis visualization', classification: 'presentation-gesture', native: 'measurementSlice snap/constraint/edgeLock state; explicit numerical geometry and native settings are exposed' },
+  { panel: 'solarAnalysis', control: 'Solar irradiation study, roof/PV layout editing, 3D heatmap overlay and comparison',
+    classification: 'human-observation', native: 'SolarAnalysisPanel runs the browser WebGPU overlay and solar worker session directly.' },
+  { panel: 'solarAnalysis', control: 'Load EPW weather file, load/reuse OSM/terrain surroundings, manage local IndexedDB study library and export CSV/JSON/HTML/PDF reports',
+    classification: 'native-input-or-provider-boundary', native: 'Surroundings, Setup and Library own the browser file chooser, privacy-gated third-party context fetches, IndexedDB study storage and browser report downloads.' },
 ] as const;

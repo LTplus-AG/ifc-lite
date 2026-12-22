@@ -8,6 +8,7 @@
  */
 
 import type { ExternalTileEncodeInput } from '../external-tile-layer.js';
+import { beginUnboundedRenderPass } from './unbounded-attachments.js';
 import { tryPackRteDrawableDelta } from '../relative-to-eye.js';
 import {
   packUnboundedClipUniforms,
@@ -18,6 +19,8 @@ import type { UnboundedGpuPagePool } from './unbounded-gpu-pool.js';
 import type { UnboundedHlodBoxes } from './unbounded-hlod-boxes.js';
 import type { UnboundedPipelines } from './unbounded-pipelines.js';
 import type { ResidentUnboundedTile, SharedPrototypeGpu } from './unbounded-tile-types.js';
+
+export { beginUnboundedRenderPass };
 
 export interface UniformRingState {
   buf: GPUBuffer | null;
@@ -91,24 +94,6 @@ function getOrCreateTileFlatBg(
   tile.flatBindGroup = bg;
   tile.flatBindGroupEpoch = uniformEpoch;
   return bg;
-}
-
-export function beginUnboundedRenderPass(input: ExternalTileEncodeInput): GPURenderPassEncoder {
-  return input.encoder.beginRenderPass({
-    label: 'unbounded-tile-pass',
-    colorAttachments: [{
-      view: input.colorView,
-      ...(input.resolveTarget ? { resolveTarget: input.resolveTarget } : {}),
-      loadOp: 'load',
-      storeOp: input.resolveTarget ? 'discard' : 'store',
-    }],
-    depthStencilAttachment: {
-      view: input.depthView,
-      depthLoadOp: 'load',
-      depthStoreOp: 'store',
-      ...(input.depthFormat.includes('stencil') ? { stencilLoadOp: 'load', stencilStoreOp: 'store' } : {}),
-    },
-  });
 }
 
 function tileCameraDepthKey(

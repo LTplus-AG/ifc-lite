@@ -17,8 +17,10 @@ import { useState } from 'react';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
 import { validateTilesetUrl } from '@/lib/geo/custom-3dtiles';
+import { Input } from '@/components/ui/input';
+import { Button } from '@/components/ui/button';
 
-const FIELD_CLASS = 'w-full bg-muted/40 rounded px-1.5 py-1 border text-foreground text-2xs';
+const FIELD_CLASS = 'h-auto rounded bg-muted/40 px-1.5 text-2xs shadow-none';
 const LABEL_CLASS = 'text-2xs uppercase tracking-wider text-muted-foreground';
 
 export function CustomTilesetEditor() {
@@ -48,7 +50,7 @@ export function CustomTilesetEditor() {
     <div className="flex flex-col gap-1 pt-1 border-t">
       <label className="flex flex-col gap-0.5">
         <span className={LABEL_CLASS}>{t('cesiumGeo.tileset.urlLabel')}</span>
-        <input
+        <Input
           aria-label={t('cesiumGeo.tileset.urlLabel')}
           value={url}
           onChange={(e) => setUrl(e.target.value)}
@@ -65,21 +67,22 @@ export function CustomTilesetEditor() {
       </p>
 
       <div className="flex items-center gap-1">
-        <button
-          type="button"
+        <Button
+          size="sm"
+          className="h-6 px-2 text-2xs font-semibold uppercase"
           onClick={onSave}
-          className="px-2 py-0.5 rounded text-2xs font-semibold uppercase bg-primary text-primary-foreground"
         >
           {t('cesiumGeo.tileset.saveButton')}
-        </button>
+        </Button>
         {stored && (
-          <button
-            type="button"
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-6 px-2 text-2xs uppercase text-muted-foreground"
             onClick={onRemove}
-            className="px-2 py-0.5 rounded text-2xs uppercase text-muted-foreground hover:bg-muted hover:text-foreground"
           >
             {t('common.remove')}
-          </button>
+          </Button>
         )}
       </div>
 

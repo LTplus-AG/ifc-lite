@@ -30,6 +30,33 @@ export function hashPairKey(hashLo: number, hashHi: number): string {
   return `${hashLo >>> 0}:${hashHi >>> 0}`;
 }
 
+/** Resolve prototype local AABB from `payload.localBounds`, falling back to scanning vertices if absent/invalid. */
+function computePrototypeLocalBounds(payload: UnboundedPrototypePayload): [number, number, number, number, number, number] {
+  const lb = payload.localBounds;
+  if (
+    lb.length >= 6
+    && Number.isFinite(lb[0]!) && Number.isFinite(lb[1]!) && Number.isFinite(lb[2]!)
+    && Number.isFinite(lb[3]!) && Number.isFinite(lb[4]!) && Number.isFinite(lb[5]!)
+    && lb[0]! <= lb[3]! && lb[1]! <= lb[4]! && lb[2]! <= lb[5]!
+  ) {
+    return [lb[0]!, lb[1]!, lb[2]!, lb[3]!, lb[4]!, lb[5]!];
+  }
+  let minX = Infinity, minY = Infinity, minZ = Infinity;
+  let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+  const verts = payload.vertices;
+  const count = Math.floor(verts.byteLength / 16);
+  const dv = new DataView(verts.buffer, verts.byteOffset, verts.byteLength);
+  for (let i = 0; i < count; i++) {
+    const off = i * 16;
+    const x = dv.getFloat32(off, true), y = dv.getFloat32(off + 4, true), z = dv.getFloat32(off + 8, true);
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) continue;
+    if (x < minX) minX = x; if (x > maxX) maxX = x;
+    if (y < minY) minY = y; if (y > maxY) maxY = y;
+    if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
+  }
+  return Number.isFinite(minX) ? [minX, minY, minZ, maxX, maxY, maxZ] : [0, 0, 0, 0, 0, 0];
+}
+
 export class UnboundedPrototypeRegistry {
   private readonly pool: UnboundedGpuPagePool;
   readonly map = new Map<number, SharedPrototypeGpu>();
@@ -146,6 +173,7 @@ export class UnboundedPrototypeRegistry {
         ib: plan.ib!,
         indexCount: plan.payload.indices.length,
         triangles: Math.floor(plan.payload.indices.length / 3),
+        localBounds: computePrototypeLocalBounds(plan.payload),
         refCount: pinRefs ? 1 : 0,
         lastUsedFrame: frameCounter,
       });

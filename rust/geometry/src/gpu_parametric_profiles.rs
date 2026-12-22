@@ -180,20 +180,17 @@ fn extract_i_profile(
             GpuParametricKind::IShape
         }
         IfcType::IfcAsymmetricIShapeProfileDef => {
-            use slot::IfcAsymmetricIShapeProfileDef as Shape;
-            // IFC2X3 inherited these two dimensions from IfcIShapeProfileDef.
-            let width = decoder
-                .slot(Shape::BOTTOM_FLANGE_WIDTH)
-                .or_else(|| decoder.slot(Shape::OVERALL_WIDTH))?;
-            let thickness = decoder
-                .slot(Shape::BOTTOM_FLANGE_THICKNESS)
-                .or_else(|| decoder.slot(Shape::FLANGE_THICKNESS))?;
-            let bw = f32_val(profile.real_at(width)?);
-            let d = f32_val(profile.real_at(Shape::OVERALL_DEPTH)?);
-            let tw = f32_val(profile.real_at(Shape::WEB_THICKNESS)?);
-            let bft = f32_val(profile.real_at(thickness)?);
-            let top_w = f32_val(profile.real_at(Shape::TOP_FLANGE_WIDTH)?);
-            let tft = f32_val(profile.real_at(Shape::TOP_FLANGE_THICKNESS).unwrap_or(bft));
+            let section = crate::profiles::asymmetric_i::AsymmetricI::read(profile, decoder).ok()?;
+            // The six-dimension GPU descriptor has no lanes for root fillets.
+            if section.bottom_radius != 0.0 || section.top_radius != 0.0 {
+                return None;
+            }
+            let bw = f32_val(section.bottom_width);
+            let d = f32_val(section.overall_depth);
+            let tw = f32_val(section.web_thickness);
+            let bft = f32_val(section.bottom_flange_thickness);
+            let top_w = f32_val(section.top_width);
+            let tft = f32_val(section.top_flange_thickness);
             if !all_f32_pos(&[bw, d, tw, bft, top_w, tft])
                 || !all_diff_pos_f32(&[bw - tw, top_w - tw, d - (bft + tft)])
             {

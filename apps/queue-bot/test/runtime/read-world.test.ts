@@ -248,9 +248,8 @@ describe('readWorld', () => {
 
   it('binds a comment to the head only after the reader saw the PR at that head', async () => {
     const { gh, client } = harness();
-    const pr = rawPr(5, { comments: { nodes: [comment(3, '/queue approve-workflows', 'maintainer')] } });
+    const pr = rawPr(5, { comments: { nodes: [comment(3, '/queue approve-workflows', 'louistrue')] } });
     scriptRepo(gh, { prs: [pr] });
-    gh.on('GET', `${API}/collaborators/maintainer/permission`, { status: 200, body: { permission: 'admin' } });
     // Last read saw another head: the PR moved to this one since, so the earlier comment was about the old head.
     const moved = await readWorld({ client, repo: REPO, memory: emptyMemory(), now: NOW, cursor: { ...CURSOR, heads: { '5': { sha: 'old', at: CURSOR.since } } } });
     expect(moved.world.commands.map((c) => c.prHeadSha)).toEqual([null]);

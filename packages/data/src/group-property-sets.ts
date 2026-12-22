@@ -4,6 +4,7 @@
 
 import type { StringTable } from './string-table.js';
 import type { PropertySet, PropertyValue } from './property-table.js';
+import { readLiteralUnit } from './literal-unit.js';
 
 /**
  * Group a row-index list into `PropertySet`s keyed on `(psetName, psetGlobalId)`,
@@ -24,6 +25,8 @@ export function groupPropertySetsByInstance(
   propType: Uint8Array,
   strings: StringTable,
   getValue: (idx: number) => PropertyValue,
+  dataType?: Uint32Array,
+  unitId?: Int32Array,
 ): PropertySet[] {
   const psets = new Map<string, PropertySet>();
   for (const idx of rowIndices) {
@@ -34,10 +37,13 @@ export function groupPropertySetsByInstance(
     }
     const pset = psets.get(key)!;
     const propNameStr = strings.get(propName[idx]);
+    const unit = readLiteralUnit(unitId?.[idx], strings);
     pset.properties.push({
+      ...(unit ? { unit } : {}),
       name: propNameStr,
       type: propType[idx],
       value: getValue(idx),
+      ...(dataType?.[idx] ? { dataType: strings.get(dataType[idx]) } : {}),
     });
   }
   return Array.from(psets.values());

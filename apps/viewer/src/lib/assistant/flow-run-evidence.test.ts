@@ -79,6 +79,7 @@ test('#6919 a flowRun snapshot pins its run; another run or refusal replaces the
   const first = state(run(healthy));
   const pinned = identity(first);
   assert.equal(pinnedFlowRun({ source: 'flowRun', sourceIdentity: pinned })?.run, first.flowLastRun);
+  assert.equal(pinnedFlowRun({ source: 'flowRun', sourceIdentity: [first.flowLastRun, null, null] }), null, 'unpinned arrays cannot forge a flowRun pin');
   assert.equal(pinnedFlowRun({ source: 'flow', sourceIdentity: doc }), null, 'graph evidence pins no run');
   assert.equal(sameIdentity(pinned, identity(first)), true);
   assert.equal(sameIdentity(pinned, identity({ ...first, flowLastRun: run(healthy) })), false, 'an identical rerun is a different run');

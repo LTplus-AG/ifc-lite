@@ -2,7 +2,9 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 //! Rust canonicalization with the original live host observations/exceptions.
-use crate::diff_transport::{host_string, string};
+#[path = "diff_normalize_keys.rs"]
+mod keys;
+use crate::diff_transport::{host_string, is_array, string};
 use ifc_lite_diff::JsString;
 use js_sys::Array;
 use wasm_bindgen::prelude::*;
@@ -11,8 +13,6 @@ use wasm_bindgen::prelude::*;
 #[wasm_bindgen(inline_js = r#"
 let out;
 export function diffNormalizeTake() { const value = out; out = undefined; return value; }
-export function diffOwnKeys(value) { out = Object.keys(value); }
-export function diffIsArray(value) { return Array.isArray(value); }
 export function diffAtomJSON(value) { out = JSON.stringify(value) ?? 'null'; }
 // Only host observation/traversal lives here. Rust returns an atom token,
 // null for an array, or sorted object keys, and assembles every composite.
@@ -37,17 +37,12 @@ export function diffObserveTree(value, enter, finishArray, finishObject) {
 extern "C" {
     #[wasm_bindgen(js_name = diffNormalizeTake)]
     fn take() -> JsValue;
-    #[wasm_bindgen(catch, js_name = diffOwnKeys)]
-    fn own_keys_into(value: &JsValue) -> Result<(), JsValue>;
-    #[wasm_bindgen(catch, js_name = diffIsArray)]
-    fn is_array(value: &JsValue) -> Result<bool, JsValue>;
     #[wasm_bindgen(catch, js_name = diffAtomJSON)]
     fn atom_json_into(value: &JsValue) -> Result<(), JsValue>;
     #[wasm_bindgen(catch, js_name = diffObserveTree)]
     fn observe_tree_into(value: &JsValue, enter: &JsValue, finish_array: &JsValue, finish_object: &JsValue)
         -> Result<(), JsValue>;
 }
-fn own_keys(value: &JsValue) -> Result<Array, JsValue> { crate::taken(own_keys_into(value), take) }
 fn atom_json(value: &JsValue) -> Result<JsValue, JsValue> { crate::taken(atom_json_into(value), take) }
 fn observe_tree(value: &JsValue, enter: &JsValue, finish_array: &JsValue, finish_object: &JsValue)
     -> Result<JsValue, JsValue> {
@@ -62,13 +57,7 @@ fn append(result: &mut Vec<u16>, value: JsValue) -> Result<(), JsValue> {
 fn enter_node(value: JsValue) -> Result<JsValue, JsValue> {
     if value.is_null() || !value.is_object() { return atom_json(&value); }
     if is_array(&value)? { return Ok(JsValue::NULL); }
-    let mut keys: Vec<_> = own_keys(&value)?.iter().map(|key| {
-        string(&key).map(|units| (units, key))
-    }).collect::<Result<_, _>>()?;
-    keys.sort_by(|a, b| a.0.units().cmp(b.0.units()));
-    let sorted = Array::new();
-    for (_, key) in keys { sorted.push(&key); }
-    Ok(sorted.into())
+    Ok(keys::sorted_host_keys(&value)?.into())
 }
 fn finish_array(body: JsValue) -> Result<JsValue, JsValue> {
     Ok(host_string(&JsString::surround("[", &string(&body)?, "]")))

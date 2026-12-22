@@ -83,7 +83,10 @@ pub(super) struct MergeRun<'r> {
     kept_apart: KeptApart, // #12648
     applications: application::WrittenApplications, // UR1/UR2: one per identifier, name, version
     dropped_shapes: HashSet<u32>, // #12738
+    /// Highest final EXPRESS id occupied so far (0 before any model claims an id).
     offset: u32,
+    /// True once any model claimed an id (distinguishing `#0` from empty).
+    placed_any: bool,
     slot_fill: Ifc2x3SlotFill,
     checks: ConversionChecks,
     parents: single_parents::ParentClaims, // one rel per single-valued inverse (#5727, #5802, #5774, #5923)
@@ -109,6 +112,7 @@ impl<'r> MergeRun<'r> {
             applications: application::WrittenApplications::new(),
             dropped_shapes: HashSet::new(),
             offset: 0,
+            placed_any: false,
             slot_fill: Ifc2x3SlotFill::new(None),
             checks,
             parents: single_parents::ParentClaims::for_schema(schema),
@@ -121,7 +125,7 @@ impl<'r> MergeRun<'r> {
         &mut self,
         setup: &'r MergeSetup<'_, '_>,
         i: usize,
-        out: &mut String,
+        out: &mut super::output::Body<'r>,
         stats: &mut MergedStats,
     ) -> Result<bool, UnrepresentedEntityError> {
         let (models, schema, opts) = (setup.models, setup.schema, setup.opts);
@@ -132,13 +136,14 @@ impl<'r> MergeRun<'r> {
         let included = plan::resolve_included(&index, &model.included, Some(&mut self.refused_refs_total));
         // Placing this model would push the merged EXPRESS-id space past u32::MAX,
         // so stop here instead: the file emitted so far is valid, and the unmerged
-        // tail is reported for the caller to gate. `plan::next_offset` is the single
+        // tail is reported for the caller to gate. `plan::place_model` is the single
         // home for that bound — the drop pre-pass stops at the same model.
-        let Some(next) = plan::next_offset(self.offset, &included) else {
+        let high_water = self.placed_any.then_some(self.offset);
+        let Some(placement) = plan::place_model(high_water, &included) else {
             warnings::unmerged_tail(stats, i, models.len());
             return Ok(false);
         };
-        let offset = self.offset;
+        let offset = placement.base;
         // A repeated id writes only its last record (EXPORT-MERGE-18, #7683).
         stats.warnings.extend(index.duplicates.iter().map(|&id| format!("Model {i}: {}", crate::step_index::RecordIndex::duplicate_warning(id))));
 
@@ -156,7 +161,9 @@ impl<'r> MergeRun<'r> {
             setup.drop_plan.as_ref().and_then(|p| p.per_model.get(i)).filter(|d| !d.is_empty());
 
         let salt = model_salt(model, i);
-        self.kept_apart.begin_model(offset, &salt);
+        if let Some(first_id) = placement.first_id {
+            self.kept_apart.begin_model(first_id, &salt);
+        }
         let source_schema = detect_schema(model.content);
         let mut plan = build_plan(&index, is_first, compatible, PlanCtx {
             canonical_project: setup.canonical_project,
@@ -189,10 +196,11 @@ impl<'r> MergeRun<'r> {
         }
 
         let converting = index.add_materials(&mut self.checks.materials, &source_schema, schema, &included, &plan, offset);
-        let model_start = out.len();
+        out.begin(offset);
         let writes = Writes { included: &included, plan: &plan };
         let mut pass = ModelPass {
             i,
+            offset,
             is_first,
             compatible,
             effective_scale,
@@ -214,21 +222,48 @@ impl<'r> MergeRun<'r> {
                 self.emit_line(setup, &mut pass, id, out, stats)?;
             }
         }
-        if i + 1 < models.len() { warnings::forget_omitted_guids(&out[model_start..], schema, &self.upgrade.omitted, &mut self.upgrade_omissions, &mut self.guid_to_final, &mut self.emitted_guids, &mut self.parents, &mut self.kept_apart); }
         self.checks.forms.durations.finish_merged_model(model.content, plan.written_projects(&index.projects, &included, offset));
-        self.offset = next;
+        out.end(plan.shared_remap);
+        if i + 1 < models.len() && !self.upgrade.omitted.is_empty() { warnings::forget_omitted_guids(out.last_model(), schema, &self.upgrade.omitted, &mut self.upgrade_omissions, &mut self.guid_to_final, &mut self.emitted_guids, &mut self.parents, &mut self.kept_apart); }
+        self.offset = placement.next.unwrap_or(0);
+        self.placed_any = placement.next.is_some();
         Ok(true)
     }
 
     /// Push the merge warnings and run the deferred passes over the whole
     /// output, once every model is written.
-    pub(super) fn finish(mut self, schema: &str, mut out: String, mut stats: MergedStats, data: usize) -> (String, MergedStats) {
+    pub(super) fn finish(
+        mut self, schema: &str, header: String, mut stats: MergedStats,
+        mut body: super::output::Body<'_>, out: super::output::Destination<'_>,
+    ) -> std::io::Result<MergedStats> {
         warnings::push_merge_warnings(&mut stats, self.refused_refs_total, self.unrepresented_types_kept, schema);
-        let retyped = match warnings::finish_merged_output(&mut out, &mut stats, schema, &self.slot_fill, &mut self.checks, self.parents, &mut self.kept_apart, &self.upgrade, &self.dropped_shapes, self.offset, data) {
-            Ok(retyped) => retyped,
-            Err(error) => return stats.refused(error),
-        };
-        stats.warnings.extend(self.kept_apart.warnings(&out, &retyped)); // on the final records, as TypeScript reads them
-        (out, stats)
+        // The origin index and GUID comparisons are finished. Release them
+        // before allocating the ownership graph or the conversion buffer.
+        drop(self.guid_to_final);
+        drop(self.emitted_guids);
+        body.typed(&mut self.checks, self.offset, &mut stats);
+        stats.warnings.extend(self.slot_fill.warnings());
+        body.temporal(&mut self.checks, &mut stats);
+        // Folding can save a relationship from omission. Retyping must wait
+        // until the surviving owners are known.
+        body.relationships(&self.parents, |text| stats.warnings.extend(self.parents.apply_folds(text, 0)));
+        if crate::schema_convert::targets_ifc2x3(schema) {
+            body.placements(&mut stats);
+        }
+        if let Some(dropped) = body.omissions(schema, &self.upgrade.omitted, &mut stats) {
+            self.parents.release_omitted(&dropped);
+            self.kept_apart.release_omitted(&dropped);
+        }
+        let retyped = body.relationships(&self.parents, |text| self.parents.apply_retypes(text, 0, &mut stats.written));
+        body.varying(&mut self.checks, &self.upgrade.varying, &mut stats)?;
+        stats.written = stats.written.saturating_sub(orphan_shape::prune_body(&mut body, &self.dropped_shapes));
+        stats.warnings.extend(self.checks.warnings());
+        stats.warnings.extend(self.kept_apart.warnings(body.lines(), &retyped));
+        out.publish(header, &body)?;
+        Ok(stats)
     }
 }
+
+#[cfg(test)]
+#[path = "repair_tests.rs"]
+mod repair_tests;

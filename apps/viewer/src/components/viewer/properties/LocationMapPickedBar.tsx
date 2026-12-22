@@ -7,6 +7,8 @@
  */
 
 import { Check, MapPin, Mountain, X } from 'lucide-react';
+import { IconButton } from '@/components/ui/icon-button';
+import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { formatLocaleNumber, useTranslation } from '@/i18n';
 import type { LatLon } from '@/lib/geo/reproject';
@@ -14,6 +16,7 @@ import type { LatLon } from '@/lib/geo/reproject';
 export interface LocationMapPickedBarProps {
   pickedLatLon: LatLon;
   projectedCoords: { easting: number; northing: number } | null;
+  projectionLoading: boolean;
   pickedElevation: number | null;
   elevationLoading: boolean;
   onApply: (() => void) | undefined;
@@ -23,6 +26,7 @@ export interface LocationMapPickedBarProps {
 export function LocationMapPickedBar({
   pickedLatLon,
   projectedCoords,
+  projectionLoading,
   pickedElevation,
   elevationLoading,
   onApply,
@@ -37,13 +41,14 @@ export function LocationMapPickedBar({
         <span className="text-xs font-semibold text-foreground flex-1">
           {t('properties.locationMap.newPosition')}
         </span>
-        <button
+        <IconButton
+          label={t('properties.locationMap.removePinTooltip')}
+          size="icon-2xs"
+          className="text-muted-foreground"
           onClick={onClear}
-          className="p-0.5 text-muted-foreground hover:text-foreground transition-colors"
-          title={t('properties.locationMap.removePinTooltip')}
         >
-          <X className="h-3 w-3" />
-        </button>
+          <X />
+        </IconButton>
       </div>
 
       <div className="grid grid-cols-2 gap-x-3 gap-y-0.5 text-xs font-mono mb-2">
@@ -80,18 +85,24 @@ export function LocationMapPickedBar({
         </div>
       </div>
 
-      {/* Apply button */}
+      {!projectedCoords && (
+        <output className="block text-xs text-muted-foreground">
+          {t(projectionLoading ? 'properties.locationMap.resolvingCoordinates' : 'properties.locationMap.pickProjectionFailed')}
+        </output>
+      )}
       {onApply && projectedCoords && (
-        <button
+        <Button
+          type="button"
+          size="sm"
           onClick={onApply}
           disabled={elevationLoading}
-          className="w-full flex items-center justify-center gap-1.5 px-2 py-1.5 text-xs font-semibold text-overlay-halo bg-overlay-accent hover:bg-overlay-accent/90 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+          className="h-auto min-h-7 w-full gap-1.5 whitespace-normal bg-overlay-accent px-2 py-1.5 font-semibold text-overlay-halo hover:bg-overlay-accent/90 [&_svg]:size-3"
         >
-          <Check className="h-3 w-3" />
+          <Check />
           {pickedElevation !== null
             ? t('properties.locationMap.applyToEastingsNorthingsHeight')
             : t('properties.locationMap.applyToEastingsNorthings')}
-        </button>
+        </Button>
       )}
     </div>
   );

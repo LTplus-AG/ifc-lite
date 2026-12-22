@@ -9,6 +9,7 @@
 
 import { AlertTriangle, ChevronRight, Globe, Info, MapPin } from 'lucide-react';
 import type { MapConversion, ProjectedCRS } from '@ifc-lite/parser';
+import { PlainButton } from '@/components/ui/plain-button';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useTranslation } from '@/i18n';
@@ -109,17 +110,18 @@ export function ProjectedCrsSection({ mergedCRS, open, onToggle, editable, isMut
   const { t } = useTranslation();
   return (
     <div>
-      <button
+      <PlainButton row
         onClick={onToggle}
-        className="flex items-center gap-2 w-full px-3 py-1.5 hover:bg-muted text-left transition-colors border-b border-border"
+        className="flex items-center gap-2 px-3 py-1.5 hover:bg-muted border-b border-border"
+        aria-expanded={open}
       >
         <ChevronRight className={`h-3 w-3 text-muted-foreground shrink-0 transition-transform ${open ? 'rotate-90' : ''}`} />
         <Globe className="h-3 w-3 text-muted-foreground shrink-0" />
         <span className="text-xs font-semibold text-foreground flex-1 text-left">{t('properties.georef.projectedCrsHeading')}</span>
         {!open && mergedCRS.name && (
-          <span className="text-xs font-mono text-muted-foreground truncate max-w-[50%]">{mergedCRS.name}</span>
+          <span className="text-xs font-mono text-muted-foreground truncate max-w-1/2">{mergedCRS.name}</span>
         )}
-      </button>
+      </PlainButton>
       {open && (
         <div className="divide-y divide-border">
           <GeorefRow label="Name" value={mergedCRS.name} editable={editable} isMutated={isMutated('projectedCRS', 'name')} fieldEntity="projectedCRS" fieldName="name" onSave={v => onSave('projectedCRS', 'name', v)} />
@@ -169,9 +171,10 @@ export function MapConversionSection({
   const { t, locale } = useTranslation();
   return (
     <div>
-      <button
+      <PlainButton row
         onClick={onToggle}
-        className="flex items-center gap-2 w-full px-3 py-1.5 hover:bg-muted text-left transition-colors border-b border-border"
+        className="flex items-center gap-2 px-3 py-1.5 hover:bg-muted border-b border-border"
+        aria-expanded={open}
       >
         <ChevronRight className={`h-3 w-3 text-muted-foreground shrink-0 transition-transform ${open ? 'rotate-90' : ''}`} />
         <MapPin className="h-3 w-3 text-muted-foreground shrink-0" />
@@ -197,7 +200,7 @@ export function MapConversionSection({
             {t('properties.georef.eastingNorthingSummary', { easting: formatLocaleNumber(locale, mergedConversion.eastings, { maximumFractionDigits: 0 }), northing: formatLocaleNumber(locale, mergedConversion.northings, { maximumFractionDigits: 0 }) })}
           </span>
         )}
-      </button>
+      </PlainButton>
       {open && (
         <div className="divide-y divide-border">
           <GeorefRow label="Type" value={coordinateOperationTypeLabel(mergedConversion.operation)} />
@@ -213,7 +216,7 @@ export function MapConversionSection({
           {scaleMismatch && (
             <div className={`px-3 py-2 flex items-start gap-1.5 text-xs leading-snug ${
               scaleMismatch.compensated
-                ? 'text-muted-foreground bg-zinc-50/60 dark:bg-zinc-900/40'
+                ? 'text-muted-foreground bg-muted/40'
                 : 'text-warn bg-warn-surface'
             }`}>
               <AlertTriangle className="h-3 w-3 mt-0.5 shrink-0" />

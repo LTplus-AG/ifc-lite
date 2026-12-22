@@ -85,11 +85,8 @@
 # fixed.rs row removed: repeated fixed-width ops collapsed into generic fixed_ops.rs (527 -> 300 <= 400).
 # NEW (#1655): register-resident FixedInt<K> newtype backing the exact predicate cascade; large because it is a drop-in for bnum's I512 and must carry the full num_traits + std::ops trait surface (16 impls) the fixed_impl! macro binds. Its differential fuzz is split into the sibling tests.rs, kept under budget.
      630 rust/geometry/src/kernel/fixed_int/mod.rs
-     700 rust/geometry/src/kernel/predicates.rs
 # -31: extracted the final conformity audit + traversal recovery into kernel/retriangulate_audit.rs and phase-D recovery into retriangulate_recover.rs (issue #098 dense faceted-reveal walls); net down.
               935 rust/geometry/src/kernel/retriangulate.rs
-# new row: adds from_spans (build the index from pre-collected IfcRelAssociatesMaterial spans, no re-walk) + the MaterialLayerFlat wire codec (to_flat/from_flat) + round-trip tests, so the streaming pre-pass ships the index to workers once instead of each worker re-scanning the file (perf/single-scan #563).
-     563 rust/geometry/src/material_layer_index.rs
 # +14: SubMeshCollection gains `ids_are_materials` + `of_materials()` so a material-layer id can never be read as a representation item (#3199).
 # -531: the 535-line `#[cfg(test)] mod tests` moved to the sibling mesh_tests.rs, which the ratchet exempts. Production code is unchanged (#3199 follow-up).
 # +2: `merge` and `clear` clear `welded_in_object_frame`, so the flag means
@@ -98,7 +95,6 @@
 # tessellation, verbatim) to the sphere.rs sibling to make room for the
 # CsgSolid boolean-failure hand-off; 422 -> 348, under the 400 limit. That
 # repays the #2866 loosening this row recorded.
-     496 rust/geometry/src/profiles/curves_2d.rs
 # +1: `mod steel_shapes;` for the shapes.rs split, which removed the 594-line shapes.rs row (net down).
 # +55: #2866 follow-up — MAX_CURVE_DEPTH = 50 WAS the weakest bound in the tree,
 # exactly as suspected. It caps one PATH's length and says nothing about the
@@ -120,41 +116,8 @@
 # The cohort also includes the 4-line `#[cfg(test)] #[path] mod
 # curve_fanout_tests;` registration, so the number accounts for that too; the
 # tests themselves live in the sibling file and are exempt.
-     768 rust/geometry/src/profiles/mod.rs
 # +26: cap the fast-path opening count (O(N^3) DoS guard) + regression test.
      807 rust/geometry/src/rect_fast.rs
-# +1: unify body-rep predicate — added is_direct_body_representation + docs; net removes ~60 lines from processing.rs and ~12 from layers.rs (crate trends down).
-# +65: promote the per-router IfcMappedItem source cache to a model-wide SharedMappedItemCache (type alias + field + new_/enable_ setters + unique-count diagnostic), meshing each source once model-wide (#1623).
-# +38: #1623 Phase 2 don't-bake — MappedInstancePlan type alias + output_instancing_plan field + enable_/getter + `mod instancing` decl.
-# +28: #858 palette guard — indexed_colour_split_ids field + enable_indexed_colour_split_guard setter + is_indexed_colour_split_source accessor (routes an indexed-colour mapped source to the flat per-palette split instead of a colour-collapsing instance placeholder).
-# +42: #1623 Phase 3 batch-local template mode — instancing_batch_local flag + instanced_sources_materialized tracker fields + set_/getter/mark_source_materialized_if_first methods (browser per-batch don't-bake).
-# +1: #1293 dedup rep_identity: build_dedup_extra_enabled/set_build_dedup_extra_override gate + DEDUP_EXTRA_OVERRIDE static; net +1 after the ItemDedupCache doc consolidation.
-# +1: #1781 `mod textured;` — texture channel split OUT of processing.rs (that file drops ~90 lines below its budget; crate trends down).
-# -17: #3821 moved the GeometryProcessor trait to the router/processor.rs
-# sibling, which paid for its new take_bool_failures drain hook and for the
-# sweep that stops set_skip_small_cuts discarding an undrained log; 749 -> 732.
-# +6: #3691. Measured against the row above after rebasing onto it, not against
-# the 749 this PR was first written on. The six are: `mod diagnostics_recording;`
-# and `mod mapped_item;` (2) for the two modules this PR extracts, which take
-# ~570 lines OUT of diagnostics.rs and processing.rs and drop diagnostics.rs off
-# this list entirely; one line from reflowing the `pub use diagnostics::{..}`
-# block around the new `format_unsupported_breakdown` re-export (1); and the
-# dropped-item counter's router state (3) — the `unsupported` RefCell field, its
-# constructor line, and the `forget_sources` call in set_tessellation_quality.
-# The counter's three state pieces (counts, sources already counted, open
-# scopes) are ONE struct in router/diagnostics/unsupported_items.rs rather than
-# three fields here, which is as small as the router side gets. Raised rather
-# than paid for by trimming unrelated doc comments: earlier rounds of this PR
-# did that and it makes an unrelated comment the currency of an unrelated
-# change, leaving no record of either.
-# C2-4 (#7781): the six configuration fields and their constructor
-# defaults move into router/config.rs (`RouterConfig`), and the `with_*`
-# constructors become `from_config` delegates. Current main: 724 -> 706 lines
-# (including formatting of changed hunks); allowance lowered from 727.
-# +3 (#12540): the reference_openings flag (field, doc, default). It stays
-# off RouterConfig, whose pub fields make any addition a breaking change
-# for external struct literals; the setter lives in router/config.rs.
-     703 rust/geometry/src/router/mod.rs
 # +1: reveal-quads comment expanded to 2 lines (dead-symbol reference fix, no code change).
 # C2-5b (#7781): geom.rs is 240 lines after frame/parity extraction; its row is removed.
 # C2-7 (#8263): voids/mod.rs is 268 lines after the void-cut stage split; its row is removed.
@@ -199,30 +162,7 @@
 # C2-5b (#7781): shared ray intersection replaces the inline body; measured 2953 -> 2939.
 # C2-8 (#8263) split it into prism_cut/ modules, each under 400 lines; the
 # facade measures 262, so the row is gone.
-# NEW: #129 coaxial footprint-union for OVERLAPPING opening clusters. One cohesive
-# algorithm: extended-AABB overlap clustering (union-find), coaxial detection, 2.5D
-# depth-slicing with per-slab i_overlay footprint union + watertight re-extrude to
-# disjoint prisms (fed to subtract_mesh_many), and a 3D union_many fallback — plus
-# the mesh-cap footprint projection, orthonormal frame, and feature-gated telemetry.
-# +92 (CodeRabbit #1815): equivalence guards so an approximate union is NEVER consumed
-# as an exact cut — near-exact coaxial gate (1−1e-6) routes tilt to the exact union;
-# per-cutter prism reconciliation (area·depth ≈ |vol|) defers non-prisms; and a
-# removed-volume upper bound (Σ extended-cutter volume) rejects an over-cut before it
-# commits, while a through-cut of a host thicker than the opening is not mistaken for one.
-# +9 (#2616): doc-only comments recording the z_tol coalescing rationale at the
-# depth-guard call sites; no code change.
-     608 rust/geometry/src/router/voids/coaxial_union.rs
-# -47: the exit-cap decision (which cutter caps may be pushed through the host)
-# moved to synthesis/exit_cap.rs, a module under the 400 budget, rather than
-# sitting inline here; 1002 -> 955. The move is NOT verbatim: the occupancy veto
-# that decides jamb from exit (#3219) is new there. An earlier revision added a
-# facing vote and a footprint restriction; both were measured to decline pushes
-# the pre-fix code made, and both were deleted.
-     504 rust/geometry/src/router/voids/synthesis.rs
      782 rust/geometry/src/triangulation.rs
-# -40 (C4-15, #8341): the RelVoids/RelAggregates scans fold through the shared
-# geometry kernel in void_rels.rs; 745 -> 642.
-     642 rust/geometry/src/void_index.rs
 # +48: #1623 Phase 2 don't-bake — ProducedElementMeshes.instance_occurrences + threading it through produce_inner (tuple returns), and emit_sub_meshes converting empty-with-InstanceMeta placeholders into RawInstanceOccurrences.
 # +19: #1781 textured occurrence sub-meshes — emit_sub_meshes attaches UVs+texture (length-guarded) and the non-void path calls the texture-aware router entry.
 # +18: #1891 follow-on — ProducedElementMeshes.geometry_aabb (the world box from the SAME hashing pass) plus the emit-together match that keeps it index-parallel with geometry_hash at the FFI boundary.

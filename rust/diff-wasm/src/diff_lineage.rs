@@ -6,29 +6,17 @@ use ifc_lite_diff::JsString;
 use ifc_lite_diff::lineage::{LineageEntry, LineageRelation};
 #[path = "diff_lineage_observe.rs"]
 mod observe;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use wasm_bindgen::prelude::*;
 
-#[derive(Deserialize, Serialize)]
+#[derive(Serialize)]
 #[serde(rename_all = "lowercase")]
 enum Relation { Identity, Split, Merge, Replaced }
-impl From<Relation> for LineageRelation {
-    fn from(value: Relation) -> Self {
-        match value { Relation::Identity => Self::Identity, Relation::Split => Self::Split,
-            Relation::Merge => Self::Merge, Relation::Replaced => Self::Replaced }
-    }
-}
-#[derive(Deserialize, Serialize)]
+#[derive(Serialize)]
 pub(super) struct Entry {
     base: Vec<JsString>, head: Vec<JsString>, relation: Relation, reason: JsString,
     #[serde(skip_serializing_if = "Option::is_none")]
     shares: Option<Vec<f64>>,
-}
-impl From<Entry> for LineageEntry {
-    fn from(value: Entry) -> Self {
-        Self { base: value.base, head: value.head, relation: value.relation.into(),
-            reason: value.reason, shares: value.shares }
-    }
 }
 impl From<LineageEntry> for Entry {
     fn from(value: LineageEntry) -> Self {

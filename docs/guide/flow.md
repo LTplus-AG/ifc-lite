@@ -495,9 +495,15 @@ beside it opens the full CodeMirror editor (the same `bim.*` completions as the 
 the host independently grants. A `network.fetch:<host>` capability names the exact hostname. A
 wildcard (`network.fetch:*.example.com`, `api.*`, `*`) or hostless
 `network.fetch` request can never be granted, so a graph declaring one cannot
-run under `flow run` or `run_flow`. The viewer still applies the graph's own
-declarations, where a single-label wildcard matches one label (the `*` never
-spans a `.`). The host is matched against
+run in the viewer, CLI or MCP. The Flow panel asks you to approve each
+distinct hostname before execution, including on resume. Approval covers
+this run only and is never saved in the graph. Declining any host stops
+the run. Viewer runs without an interactive approver cannot request network
+access. Only approve hosts you trust with the model data the graph can send.
+
+DNS names are case-insensitive and may contain labels starting with digits
+(such as `api.3dbag.nl`). A grant covers every HTTPS port on that host.
+The existing hostname grant has no port field. The host is matched against
 `new URL(url).hostname`, never the raw
 URL string, so a spoofed suffix (`api.example.com.evil.net`) or a userinfo
 trick (`https://user@api.example.com@evil.net/`, whose real hostname is
@@ -570,7 +576,7 @@ at the point it was substituted into a param.
 Three nodes talk to a BCF API (OpenCDE) server through `@ifc-lite/bcf-api`,
 with every request going through the same gated transport as
 `http.request`: `https:` only, and the `baseUrl` hostname must match a
-declared `network.fetch:<host>` capability.
+declared and independently approved `network.fetch:<host>` capability.
 
 - `bcf.listTopics` lists a project's topics (optional OData `filter`,
   `orderby`, `top`) as a table keyed by `guid`, with columns `title`,

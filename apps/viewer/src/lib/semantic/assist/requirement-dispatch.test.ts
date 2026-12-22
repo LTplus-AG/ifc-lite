@@ -211,7 +211,7 @@ test('#7375 the declared type is the one of every IFC version the IDS draft targ
   assert.equal(qualify([rule], [], ['IFC4']).rows[0].target, 'geometry');
   const { draft } = qualify([silencer('L')], [], ['IFC4']);
   const ids = draft().ids!;
-  const errors = (await auditIdsDraft(buildIdsDraft(ids))).filter(issue => issue.severity === 'error' || issue.code === 'W_IFC_DATATYPE_MISMATCH');
+  const errors = (await auditIdsDraft(buildIdsDraft(ids))).filter(issue => issue.severity === 'error' || issue.code === 'E_IFC_DATATYPE_MISMATCH');
   assert.deepEqual(errors, [], 'the IFC4 draft states the IFC4 type');
 });
 

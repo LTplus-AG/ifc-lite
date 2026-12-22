@@ -157,6 +157,17 @@ fn a_record_before_the_header_does_not_hide_its_schema() {
     assert_eq!(declared_schemas(file.as_bytes()), vec!["IFC4".to_owned()]);
 }
 
+/// The same with the record before the header named `DATA`: the scanner does
+/// not take such a record for the marker (`a_record_named_data_is_not_the_marker`),
+/// so the schema reader must not end the header at it either.
+#[test]
+#[ignore = "defect #14168: header.rs schema_values_before_section ends the header window at the first DATA( keyword anywhere, so a #7=DATA('x'); record before ISO-10303-21; makes declared_schemas return []"]
+fn a_record_named_data_before_the_header_does_not_hide_its_schema() {
+    let file = "#7=DATA('x');\nISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n";
+    assert_eq!(declared_schemas(file.as_bytes()), vec!["IFC4".to_owned()]);
+    assert_eq!(declared_schemas_bounded(file.as_bytes()), vec!["IFC4".to_owned()]);
+}
+
 /// A header with no `DATA` marker statement (a `;` missing after `DATA`, or
 /// no `DATA` at all) has nothing that says where the model data starts: the
 /// scan starts at the top, as for a partial file, and reads the header's

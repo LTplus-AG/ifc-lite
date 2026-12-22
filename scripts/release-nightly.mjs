@@ -51,9 +51,8 @@ import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 
 import { RED_CONCLUSIONS, ghApiWithRetry } from './ci-release-cadence.mjs';
-import { readManifests } from './check-publish-guards.mjs';
 import { isMainEntry } from './lib/is-main-entry.mjs';
-import { NIGHTLY_ALLOW, heldBack, pruneChangesets, staleReason, verifyAllowed } from './lib/nightly-hold.mjs';
+import { NIGHTLY_ALLOW, heldBack, nightlyManifests, pruneChangesets, staleReason, verifyAllowed } from './lib/nightly-hold.mjs';
 import { pendingChangesets } from './lib/pending-changesets.mjs';
 
 /** The repo's composite verdict on a push to main; deploy-nightly.yml gates on the same check. */
@@ -158,10 +157,10 @@ const NIGHTLY_VERSION = /^\d+\.\d+\.\d+-nightly-\d{14}\.g[0-9a-f]{7}$/;
  *
  * @param {{ plan: {kind: string, name: string, version: string, tag?: string}[][], sha: string,
  *   privateNames: Set<string>, tagsOf: (name: string) => Record<string, string>|null,
- *   depsOf: (name: string) => string[], stale?: Set<string> }} input
+ *   depsOf: (name: string) => string[], planDepsOf?: (name: string) => string[], stale?: Set<string> }} input
  * @returns {{ plan: object[][], releases: object[], dropped: string[], problems: string[] }}
  */
-export function vetPlan({ plan, sha, privateNames, tagsOf, depsOf, stale = new Set() }) {
+export function vetPlan({ plan, sha, privateNames, tagsOf, depsOf, planDepsOf = depsOf, stale = new Set() }) {
   const held = heldBack(depsOf, (n) => privateNames.has(n));
   const problems = [];
   const why = new Map();
@@ -178,7 +177,7 @@ export function vetPlan({ plan, sha, privateNames, tagsOf, depsOf, stale = new S
     else if (!isNightlyOf(entry.version, sha)) why.set(entry.name, `${id}: a stable version, left to the stable release`);
     else if (!tagsOf(entry.name)?.latest) why.set(entry.name, `${id}: not on npm yet; its first version is published by hand (RELEASE.md, "Publish Authentication")`);
   }
-  const kept = dropFromPlan(plan, why, depsOf).map((chunk) => chunk.map((e) => (e.kind === 'publish' ? { ...e, tag: NIGHTLY_TAG } : e)));
+  const kept = dropFromPlan(plan, why, planDepsOf).map((chunk) => chunk.map((e) => (e.kind === 'publish' ? { ...e, tag: NIGHTLY_TAG } : e)));
   return { plan: kept, releases: kept.flat().filter((e) => e.kind === 'publish'), dropped: [...why.values()], problems };
 }
 
@@ -208,13 +207,6 @@ export function alreadyPublished({ releases, sha, nightlyOf }) {
 }
 
 // ------------------------------------------------------------------ the CLI
-
-/** Each workspace manifest (with its `dir`), and each package's workspace dependencies. */
-function manifestsOf(cwd) {
-  const manifests = new Map(readManifests(cwd).map((m) => [m.json.name, { ...m.json, dir: join(cwd, dirname(m.path)) }]));
-  const depsOf = (name) => ['dependencies', 'peerDependencies', 'optionalDependencies'].flatMap((k) => Object.keys(manifests.get(name)?.[k] ?? {})).filter((d) => manifests.has(d));
-  return { manifests, depsOf };
-}
 
 const execFileAsync = promisify(execFile);
 /**
@@ -330,7 +322,7 @@ export async function run(argv, { env = process.env, cwd = process.cwd(), target
     const { default: parseChangeset } = await import('@changesets/parse'); // here: `target` and `pending` run before `pnpm install`
     const files = pendingChangesets(cwd);
     const parsed = files.map((file) => ({ file, ...parseChangeset(readFileSync(join(cwd, '.changeset', file), 'utf8')) }));
-    const { manifests, depsOf } = manifestsOf(cwd);
+    const { manifests, depsOf } = nightlyManifests(cwd);
     const { kept, edits, stale } = pruneChangesets(parsed, heldBack(depsOf, (n) => manifests.get(n)?.private === true));
     for (const e of edits) {
       const path = join(cwd, '.changeset', e.file);
@@ -347,11 +339,11 @@ export async function run(argv, { env = process.env, cwd = process.cwd(), target
     const out = argValue(argv, '--out');
     const file = JSON.parse(readFileSync(argValue(argv, '--plan'), 'utf8'));
     if (file?.version !== 1 || !Array.isArray(file.plan)) throw new Error('not a version 1 publish plan');
-    const { manifests, depsOf } = manifestsOf(cwd);
+    const { manifests, depsOf, planDepsOf } = nightlyManifests(cwd);
     const privateNames = new Set([...manifests.values()].filter((m) => m.private === true).map((m) => m.name));
     const tags = await readDistTags(file.plan.flat().filter((e) => e.kind === 'publish').map((e) => e.name), distTags);
     const stale = new Set(JSON.parse(readFileSync(argValue(argv, '--held'), 'utf8')).stale);
-    const { plan, releases, dropped, problems } = vetPlan({ plan: file.plan, sha, privateNames, tagsOf: (name) => tags.get(name), depsOf, stale });
+    const { plan, releases, dropped, problems } = vetPlan({ plan: file.plan, sha, privateNames, tagsOf: (name) => tags.get(name), depsOf, planDepsOf, stale });
     for (const d of dropped) console.log(`::warning title=Left out of the nightly::${d}`);
     const list = releases.map((r) => `${r.name}@${r.version} (${r.tag})`);
     for (const l of list) console.log(`  ${l}`);
@@ -374,7 +366,7 @@ export async function run(argv, { env = process.env, cwd = process.cwd(), target
   } else if (mode === 'verify') {
     const planPath = argValue(argv, '--plan');
     const { plan } = JSON.parse(readFileSync(planPath, 'utf8'));
-    const { manifests, depsOf } = manifestsOf(cwd);
+    const { manifests, depsOf } = nightlyManifests(cwd);
     const names = plan.flat().map((e) => e.name).filter((n) => NIGHTLY_ALLOW.has(n));
     const failed = verify({ names, dirOf: (n) => manifests.get(n).dir, root: cwd, workDir: argValue(argv, '--dir') });
     const why = new Map([...failed].map(([n, error]) => [n, `${n}: its smoke test failed against npm's published dependencies (${error})`]));

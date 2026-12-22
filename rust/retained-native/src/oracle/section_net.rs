@@ -65,12 +65,29 @@ fn deeper(volume_in: &dyn Fn(&[Halfspace]) -> Option<f64>, planes: &mut Vec<Half
 const CHORD_HEIGHT_METRES: f64 = 1e-4;
 const MAX_ARC_CHORDS: usize = 128;
 const MAX_CONVEX_SIDES: usize = 12;
-/// `edges` with each arc replaced by inscribed chords; `scale` is metres per profile unit.
+/// `edges` with each arc replaced by inscribed chords; `scale` is metres per profile unit,
+/// for a similarity frame only. [`polygonised_in`] takes the frame itself.
+// TODO(remove-by: #14110 merges, #14048): bounded_partition moves to `polygonised_in`.
 pub(super) fn polygonised(edges: &[Edge], scale: f64) -> Option<Vec<Edge>> {
+    polygonised_by(edges, |u, v| u[0].hypot(u[1]).max(v[0].hypot(v[1])) * scale)
+}
+/// `edges` with each arc replaced by inscribed chords, the chord height measured in the
+/// world. An arc is the image of a unit circle under its u/v basis and then the profile
+/// frame; its sagitta is at most the largest semi-axis of that ellipse times the unit
+/// circle's, so that axis (the largest singular value) sets the chord count. One axis of
+/// an anisotropic frame would under-tessellate an arc stretched along another.
+pub(super) fn polygonised_in(edges: &[Edge], frame: &[f64; 16]) -> Option<Vec<Edge>> {
+    polygonised_by(edges, |u, v| {
+        let (u, v) = (vector(frame, [u[0], u[1], 0.]), vector(frame, [v[0], v[1], 0.]));
+        let (a, b, c) = (dot(u, u), dot(u, v), dot(v, v));
+        ((a + c) / 2. + ((a - c) / 2.).hypot(b)).sqrt()
+    })
+}
+fn polygonised_by(edges: &[Edge], world_radius: impl Fn([f64; 2], [f64; 2]) -> f64) -> Option<Vec<Edge>> {
     let mut out = Vec::new();
     for edge in edges {
         let Edge::Arc { u, v, sweep, .. } = *edge else { out.push(edge.clone()); continue };
-        let radius = u[0].hypot(u[1]).max(v[0].hypot(v[1])) * scale;
+        let radius = world_radius(u, v);
         if !radius.is_finite() || radius <= 0. { return None; }
         let step = 2. * (1. - (CHORD_HEIGHT_METRES / radius).min(1.)).acos();
         // A tiny radius meets the chord height at once: 16 chords per turn keep its shape,
@@ -87,8 +104,7 @@ pub(super) fn polygonised(edges: &[Edge], scale: f64) -> Option<Vec<Edge>> {
 pub(super) fn extrusion_cutters(host: &ExtrudedHost) -> Option<(Vec<ConvexCut>, bool)> {
     if host.loops.len() != 1 || !host.loops[0].0 { return None; }
     let curved = host.loops[0].1.iter().any(|e| matches!(e, Edge::Arc { .. }));
-    let scale = dot(vector(&host.frame, [1., 0., 0.]), vector(&host.frame, [1., 0., 0.])).sqrt();
-    let edges = polygonised(&host.loops[0].1, scale)?;
+    let edges = polygonised_in(&host.loops[0].1, &host.frame)?;
     // A many-sided convex cutter would pass `section_volume`'s plane limit in any overlap.
     if edges.len() <= MAX_CONVEX_SIDES { if let Some(cut) = convex_prism(host, &edges) { return Some((vec![cut], curved)); } }
     let polygon = ExtrudedHost { loops: vec![(true, edges)], frame: host.frame, direction: host.direction, depth: host.depth, jacobian: host.jacobian };

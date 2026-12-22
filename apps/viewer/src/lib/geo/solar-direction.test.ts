@@ -149,6 +149,8 @@ describe('sunLightingForAltitude', () => {
   it('full sun at midday, none at night', () => {
     assert.ok(sunLightingForAltitude(45).intensityFactor > 0.99);
     assert.strictEqual(sunLightingForAltitude(-20).intensityFactor, 0);
+    assert.strictEqual(sunLightingForAltitude(-0.1).intensityFactor, 0);
+    assert.strictEqual(sunLightingForAltitude(0).intensityFactor, 0);
   });
 
   it('warms toward the horizon', () => {

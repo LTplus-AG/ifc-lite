@@ -22,8 +22,8 @@ import { fileURLToPath } from 'node:url';
 const entry = fileURLToPath(new URL('./index.ts', import.meta.url));
 const preload = createRequire(import.meta.url).resolve('tsx');
 const SAMPLE_ARCH = fileURLToPath(new URL('../../../apps/viewer/public/samples/building-architecture.ifc', import.meta.url));
-// The repo copy of KBOB 9.0; the npm package ships no KBOB data.
-const KBOB = fileURLToPath(new URL('../../lca/datasets/kbob-2009-1-2022-v9.0.json', import.meta.url));
+// Invented factors used through both --dataset and the fake lcadata.ch endpoint (#13682).
+const TEST_EDITION = fileURLToPath(new URL('../test/fixtures/synthetic-lca-edition.json', import.meta.url));
 // Nothing listens on port 9 (discard), so a test that reaches lcadata.ch fails fast instead of using the network.
 const OFFLINE_LCADATA = 'http://127.0.0.1:9';
 
@@ -63,9 +63,9 @@ function runCli(args: string[], cwd?: string, env: Record<string, string> = {}) 
   });
 }
 
-/** `ifc-lite lca` on the repo copy of KBOB 9.0. */
+/** `ifc-lite lca` on the synthetic test edition. */
 function runLca(args: string[], cwd?: string) {
-  return runCli(['lca', '--dataset', KBOB, ...args], cwd);
+  return runCli(['lca', '--dataset', TEST_EDITION, ...args], cwd);
 }
 
 function buildIfc(dataLines: string[], units = '#3,#4'): string {
@@ -125,10 +125,10 @@ describe('ifc-lite lca command (#13585)', () => {
     writeFileSync(
       modelPath,
       buildIfc([
-        // Wall #10: 3 m3 multi-layer wall (2 m3 Hochbaubeton 01.002 + 1 m3 Backstein 02.001)
+        // Wall #10: 3 m3 multi-layer wall (2 m3 Beton Testmischung 01.901 + 1 m3 Backstein Testbrand 02.901)
         "#10=IFCWALL('0Wall00000000000000001',$,'LayeredWall',$,$,$,$,$,$);",
-        "#11=IFCMATERIAL('Hochbaubeton (ohne Bewehrung)',$,$);",
-        "#12=IFCMATERIAL('Backstein',$,$);",
+        "#11=IFCMATERIAL('Beton Testmischung',$,$);",
+        "#12=IFCMATERIAL('Backstein Testbrand',$,$);",
         "#13=IFCMATERIALLAYER(#11,0.2,$,'Core',$,$,$);",
         "#14=IFCMATERIALLAYER(#12,0.1,$,'Finish',$,$,$);",
         "#15=IFCMATERIALLAYERSET((#13,#14),'WallLayers',$);",
@@ -145,8 +145,8 @@ describe('ifc-lite lca command (#13585)', () => {
     const report = JSON.parse(res.stdout);
 
     expect(report.dataset.source).toBe('kbob');
-    expect(report.dataset.version).toBe('2009-1-2022-v9.0');
-    expect(report.dataset.attribution).toContain('KBOB');
+    expect(report.dataset.version).toBe('synthetic-test-1');
+    expect(report.dataset.attribution).toContain('Synthetic LCA fixture');
     expect(report.summary).toEqual({
       physicalElements: 1,
       totalShares: 2,
@@ -157,30 +157,30 @@ describe('ifc-lite lca command (#13585)', () => {
     });
     expect(report.uncalculatedByReason).toEqual([]);
 
-    // 01.002: 2 m3 * 2300 kg/m3 = 4600 kg -> GWP 4600 * 0.101 = 464.6, UBP 4600 * 153 = 703800, PE 4600 * 0.19 = 874
-    // 02.001: 1 m3 * 900 kg/m3  = 900 kg  -> GWP 900 * 0.266  = 239.4, UBP 900 * 371  = 333900, PE 900 * 0.867 = 780.3
-    const concrete = report.materials.find((m: { code: string }) => m.code === '01.002');
-    const brick = report.materials.find((m: { code: string }) => m.code === '02.001');
+    // 01.901: 2 m3 * 2200 kg/m3 = 4400 kg -> GWP 4400 * 0.12 = 528, UBP 4400 * 160 = 704000, PE 4400 * 0.25 = 1100
+    // 02.901: 1 m3 * 1000 kg/m3 = 1000 kg -> GWP 1000 * 0.30 = 300, UBP 1000 * 400 = 400000, PE 1000 * 0.8 = 800
+    const concrete = report.materials.find((m: { code: string }) => m.code === '01.901');
+    const brick = report.materials.find((m: { code: string }) => m.code === '02.901');
     expect(concrete).toBeDefined();
     expect(brick).toBeDefined();
-    expect(concrete.kbobName).toBe('Hochbaubeton (ohne Bewehrung)');
+    expect(concrete.kbobName).toBe('Beton Testmischung');
     expect(concrete.matchSource).toBe('auto');
     expect(concrete.matchScore).toBeGreaterThan(0.5);
-    expect(concrete.quantity).toEqual({ value: 4600, unit: 'kg' });
-    expect(concrete.impacts.gwp.total).toBeCloseTo(464.6, 6);
-    expect(concrete.impacts.gwp.production).toBeCloseTo(408.02, 6);
-    expect(concrete.impacts.gwp.disposal).toBeCloseTo(57.96, 6);
-    expect(concrete.impacts.ubp21.total).toBeCloseTo(703800, 6);
-    expect(concrete.impacts.pe.total).toBeCloseTo(874, 6);
+    expect(concrete.quantity).toEqual({ value: 4400, unit: 'kg' });
+    expect(concrete.impacts.gwp.total).toBeCloseTo(528, 6);
+    expect(concrete.impacts.gwp.production).toBeCloseTo(396, 6);
+    expect(concrete.impacts.gwp.disposal).toBeCloseTo(132, 6);
+    expect(concrete.impacts.ubp21.total).toBeCloseTo(704000, 6);
+    expect(concrete.impacts.pe.total).toBeCloseTo(1100, 6);
 
-    expect(brick.quantity).toEqual({ value: 900, unit: 'kg' });
-    expect(brick.impacts.gwp.total).toBeCloseTo(239.4, 6);
-    expect(brick.impacts.ubp21.total).toBeCloseTo(333900, 6);
-    expect(brick.impacts.pe.total).toBeCloseTo(780.3, 6);
+    expect(brick.quantity).toEqual({ value: 1000, unit: 'kg' });
+    expect(brick.impacts.gwp.total).toBeCloseTo(300, 6);
+    expect(brick.impacts.ubp21.total).toBeCloseTo(400000, 6);
+    expect(brick.impacts.pe.total).toBeCloseTo(800, 6);
 
-    expect(report.totals.gwp.total).toBeCloseTo(704.0, 6);
-    expect(report.totals.ubp21.total).toBeCloseTo(1037700, 6);
-    expect(report.totals.pe.total).toBeCloseTo(1654.3, 6);
+    expect(report.totals.gwp.total).toBeCloseTo(828, 6);
+    expect(report.totals.ubp21.total).toBeCloseTo(1104000, 6);
+    expect(report.totals.pe.total).toBeCloseTo(1900, 6);
 
     // Zero measured volume is a calculated 0, distinct from an uncalculated null quantity
     const zeroPath = join(dir, 'zero-volume.ifc');
@@ -188,7 +188,7 @@ describe('ifc-lite lca command (#13585)', () => {
       zeroPath,
       buildIfc([
         "#10=IFCWALL('0Wall00000000000000001',$,'ZeroWall',$,$,$,$,$,$);",
-        "#11=IFCMATERIAL('Hochbaubeton (ohne Bewehrung)',$,$);",
+        "#11=IFCMATERIAL('Beton Testmischung',$,$);",
         "#12=IFCRELASSOCIATESMATERIAL('0RelMat000000000000001',$,$,$,(#10),#11);",
         "#20=IFCQUANTITYVOLUME('NetVolume',$,$,0.,$);",
         "#21=IFCELEMENTQUANTITY('0Qto000000000000000001',$,'Qto_WallBaseQuantities',$,$,(#20));",
@@ -222,7 +222,7 @@ describe('ifc-lite lca command (#13585)', () => {
         "#13=IFCVIRTUALELEMENT('0Virt00000000000000001',$,'Boundary',$,$,$,$,$);",
         "#14=IFCBUILDINGSTOREY('0Storey000000000000001',$,'Ground',$,$,$,$,$,.ELEMENT.,0.);",
         "#15=IFCWALLTYPE('0WallType0000000000001',$,'WallType',$,$,$,$,$,$,.STANDARD.);",
-        "#20=IFCMATERIAL('Hochbaubeton (ohne Bewehrung)',$,$);",
+        "#20=IFCMATERIAL('Beton Testmischung',$,$);",
         "#21=IFCRELASSOCIATESMATERIAL('0RelMat000000000000001',$,$,$,(#10,#11,#12,#13,#14),#20);",
         "#30=IFCQUANTITYVOLUME('NetVolume',$,$,1.,$);",
         "#31=IFCELEMENTQUANTITY('0Qto000000000000000001',$,'Qto_WallBaseQuantities',$,$,(#30));",
@@ -263,7 +263,7 @@ describe('ifc-lite lca command (#13585)', () => {
         '#2=IFCUNITASSIGNMENT((#3,#7));',
         ...cubicFootUnits,
         "#10=IFCWALL('0Wall00000000000000001',$,'Wall',$,$,$,$,$,$);",
-        "#11=IFCMATERIAL('Hochbaubeton (ohne Bewehrung)',$,$);",
+        "#11=IFCMATERIAL('Beton Testmischung',$,$);",
         "#12=IFCRELASSOCIATESMATERIAL('0RelMat000000000000001',$,$,$,(#10),#11);",
         "#20=IFCQUANTITYVOLUME('NetVolume',$,$,100.,$);",
         "#21=IFCELEMENTQUANTITY('0Qto000000000000000001',$,'Qto_WallBaseQuantities',$,$,(#20));",
@@ -277,9 +277,9 @@ describe('ifc-lite lca command (#13585)', () => {
     const res = runLca([modelPath, '--json'], dir);
     expect(res.status, res.stderr).toBe(0);
     const report = JSON.parse(res.stdout);
-    const expectedKg = 100 * 0.028316846592 * 2300;
+    const expectedKg = 100 * 0.028316846592 * 2200;
     expect(report.materials[0].quantity.value).toBeCloseTo(expectedKg, 4);
-    expect(report.totals.gwp.total).toBeCloseTo(expectedKg * 0.101, 4);
+    expect(report.totals.gwp.total).toBeCloseTo(expectedKg * 0.12, 4);
   }, 60_000);
 
   it('lists uncalculated shares by reason and resolves mass-range with --mass-range', () => {
@@ -288,7 +288,7 @@ describe('ifc-lite lca command (#13585)', () => {
     writeFileSync(
       modelPath,
       buildIfc([
-        // #10: calculated concrete wall (1 m3 -> 2300 kg)
+        // #10: calculated concrete wall (1 m3 -> 2200 kg)
         "#10=IFCWALL('0Wall00000000000000001',$,'ConcreteWall',$,$,$,$,$,$);",
         // #11: matched concrete wall with no volume -> no-quantity
         "#11=IFCWALL('0Wall00000000000000002',$,'NoVolConcreteWall',$,$,$,$,$,$);",
@@ -296,12 +296,12 @@ describe('ifc-lite lca command (#13585)', () => {
         "#12=IFCWALL('0Wall00000000000000003',$,'UnknownMatWall',$,$,$,$,$,$);",
         // #13: no material at all with volume -> unassigned
         "#13=IFCWALL('0Wall00000000000000004',$,'BareWall',$,$,$,$,$,$);",
-        // #14: Steinwolle (10.008, density range 32..160 kg/m3) with 1 m3 -> mass-range unless --mass-range given
+        // #14: Steinwolle Testplatte (10.901, density range 40..120 kg/m3) with 1 m3 -> mass-range unless --mass-range given
         "#14=IFCWALL('0Wall00000000000000005',$,'WoolWall',$,$,$,$,$,$);",
 
-        "#20=IFCMATERIAL('Hochbaubeton (ohne Bewehrung)',$,$);",
+        "#20=IFCMATERIAL('Beton Testmischung',$,$);",
         "#21=IFCMATERIAL('XyzUnobtainium9999',$,$);",
-        "#22=IFCMATERIAL('Steinwolle',$,$);",
+        "#22=IFCMATERIAL('Steinwolle Testplatte',$,$);",
         "#30=IFCRELASSOCIATESMATERIAL('0RelMat000000000000001',$,$,$,(#10,#11),#20);",
         "#31=IFCRELASSOCIATESMATERIAL('0RelMat000000000000002',$,$,$,(#12),#21);",
         "#32=IFCRELASSOCIATESMATERIAL('0RelMat000000000000003',$,$,$,(#14),#22);",
@@ -330,8 +330,8 @@ describe('ifc-lite lca command (#13585)', () => {
       { reason: 'no-quantity', label: 'No volume', count: 1 },
     ]);
 
-    const wool = report.materials.find((m: { materialName: string | null }) => m.materialName === 'Steinwolle');
-    expect(wool.code).toBe('10.008');
+    const wool = report.materials.find((m: { materialName: string | null }) => m.materialName === 'Steinwolle Testplatte');
+    expect(wool.code).toBe('10.901');
     expect(wool.quantity).toBeNull();
     expect(wool.impacts).toBeNull();
     expect(wool.issues).toEqual([{ reason: 'mass-range', label: 'KBOB gives a density range', count: 1 }]);
@@ -343,7 +343,7 @@ describe('ifc-lite lca command (#13585)', () => {
     // Default text output renders dataset, table, totals, partial note, and gap reasons
     const text = runLca([modelPath], dir);
     expect(text.status, text.stderr).toBe(0);
-    expect(text.stdout).toContain('KBOB 2009-1-2022-v9.0');
+    expect(text.stdout).toContain('KBOB synthetic-test-1');
     expect(text.stdout).toContain('Totals:');
     expect(text.stdout).toContain('kg CO2-eq');
     expect(text.stdout).toContain('kWh oil-eq');
@@ -351,7 +351,7 @@ describe('ifc-lite lca command (#13585)', () => {
     expect(text.stdout).toContain('Uncalculated shares by reason:');
     expect(text.stdout).toContain('KBOB gives a density range (mass-range): 1');
 
-    // Re-running with --mass-range mean calculates Steinwolle at (32+160)/2 = 96 kg/m3
+    // Re-running with --mass-range mean calculates Steinwolle Testplatte at (40+120)/2 = 80 kg/m3
     const withMean = runLca([modelPath, '--mass-range=mean', '--json'], dir);
     expect(withMean.status, withMean.stderr).toBe(0);
     const meanReport = JSON.parse(withMean.stdout);
@@ -364,10 +364,10 @@ describe('ifc-lite lca command (#13585)', () => {
       autoMatchedMaterials: 2,
     });
     expect(meanReport.uncalculatedByReason.some((g: { reason: string }) => g.reason === 'mass-range')).toBe(false);
-    const woolMean = meanReport.materials.find((m: { materialName: string | null }) => m.materialName === 'Steinwolle');
-    expect(woolMean.quantity).toEqual({ value: 96, unit: 'kg' });
-    expect(woolMean.impacts.gwp.total).toBeCloseTo(96 * 0.816, 6);
-    expect(meanReport.totals.gwp.total).toBeCloseTo(2300 * 0.101 + 96 * 0.816, 6);
+    const woolMean = meanReport.materials.find((m: { materialName: string | null }) => m.materialName === 'Steinwolle Testplatte');
+    expect(woolMean.quantity).toEqual({ value: 80, unit: 'kg' });
+    expect(woolMean.impacts.gwp.total).toBeCloseTo(80 * 0.75, 6);
+    expect(meanReport.totals.gwp.total).toBeCloseTo(2200 * 0.12 + 80 * 0.75, 6);
   }, 60_000);
 
   it('supports CSV output (--csv / --format csv), custom separator, formula guard, and --out', () => {
@@ -379,7 +379,7 @@ describe('ifc-lite lca command (#13585)', () => {
         "#10=IFCWALL('0Wall00000000000000001',$,'WallA',$,$,$,$,$,$);",
         "#11=IFCWALL('0Wall00000000000000002',$,'WallB',$,$,$,$,$,$);",
         "#12=IFCWALL('0Wall00000000000000003',$,'WallC',$,$,$,$,$,$);",
-        "#20=IFCMATERIAL('Hochbaubeton (ohne Bewehrung)',$,$);",
+        "#20=IFCMATERIAL('Beton Testmischung',$,$);",
         "#21=IFCMATERIAL('=SUM(A1:A2)',$,$);",
         "#22=IFCMATERIAL('Special, \"Mat\";1',$,$);",
         "#30=IFCRELASSOCIATESMATERIAL('0RelMat000000000000001',$,$,$,(#10),#20);",
@@ -413,7 +413,7 @@ describe('ifc-lite lca command (#13585)', () => {
     expect(quotedRow?.[0]).toBe('material');
     expect(quotedRow?.[col.UncalculatedReasons]).toBe('unassigned:1');
     // The automatic match is marked, with its score
-    const concreteRow = parsedRows.find((cols) => cols[col.Code] === '01.002');
+    const concreteRow = parsedRows.find((cols) => cols[col.Code] === '01.901');
     expect(concreteRow?.[col.MatchSource]).toBe('auto');
     expect(Number(concreteRow?.[col.MatchScore])).toBeGreaterThan(0.5);
     const totalRow = parsedRows.find((cols) => cols[0] === 'total');
@@ -428,8 +428,8 @@ describe('ifc-lite lca command (#13585)', () => {
     expect(uncalcRow?.[col.UncalculatedReasons]).toBe('unassigned');
     expect(uncalcRow?.[col.UncalculatedShares]).toBe('2');
     const datasetRow = parsedRows.find((cols) => cols[0] === 'dataset');
-    expect(datasetRow?.[1]).toBe('KBOB 2009-1-2022-v9.0');
-    expect(datasetRow?.[col.KBOBName]).toContain('KBOB/ecobau-Liste 2022, Version 9.0');
+    expect(datasetRow?.[1]).toBe('KBOB synthetic-test-1');
+    expect(datasetRow?.[col.KBOBName]).toContain('Synthetic LCA fixture');
 
     // Custom semicolon separator and --out file write
     const outCsv = join(dir, 'out.csv');
@@ -474,12 +474,12 @@ describe('ifc-lite lca command (#13585)', () => {
       ]),
     );
 
-    // A weak 0.6 match (03.013 Sand) the report must flag: an unreviewed guess, not a known product.
+    // A weak 0.6 match (03.901 Sand) the report must flag: an unreviewed guess, not a known product.
     const auto = runLca([modelPath, '--format=json'], dir);
     expect(auto.status, auto.stderr).toBe(0);
     const autoReport = JSON.parse(auto.stdout);
     const autoMat = autoReport.materials[0];
-    expect(autoMat.code).toBe('03.013');
+    expect(autoMat.code).toBe('03.901');
     expect(autoMat.matchSource).toBe('auto');
     expect(autoMat.matchScore).toBeCloseTo(0.6, 2);
     expect(autoReport.summary.autoMatchedMaterials).toBe(1);
@@ -489,24 +489,24 @@ describe('ifc-lite lca command (#13585)', () => {
     expect(autoText.stdout).toContain('auto 0.60');
     expect(autoText.stdout).toContain('totals use 1 automatic KBOB match(es) nobody has reviewed');
 
-    // --assign replaces it: 1 m3 * 1400 kg/m3 Kalksandstein = 1400 kg -> GWP 1400 * 0.162 = 226.8
-    const assigned = runLca([modelPath, '--json', '--assign=sand_bed_layer=02.002'], dir);
+    // --assign replaces it: 1 m3 * 1500 kg/m3 Kalksandstein Testblock = 1500 kg -> GWP 1500 * 0.2 = 300
+    const assigned = runLca([modelPath, '--json', '--assign=sand_bed_layer=02.902'], dir);
     expect(assigned.status, assigned.stderr).toBe(0);
     const assignedReport = JSON.parse(assigned.stdout);
     expect(assignedReport.materials[0]).toMatchObject({
-      code: '02.002',
-      kbobName: 'Kalksandstein',
+      code: '02.902',
+      kbobName: 'Kalksandstein Testblock',
       matchSource: 'assigned',
       matchScore: null,
-      quantity: { value: 1400, unit: 'kg' },
+      quantity: { value: 1500, unit: 'kg' },
     });
-    expect(assignedReport.totals.gwp.total).toBeCloseTo(226.8, 6);
+    expect(assignedReport.totals.gwp.total).toBeCloseTo(300, 6);
     expect(assignedReport.summary.autoMatchedMaterials).toBe(0);
-    // A spreadsheet shows 02.002 as 2.002; pasted back, it resolves to the same code.
-    const deZeroed = runLca([modelPath, '--json', '--assign', 'sand_bed_layer=2.002'], dir);
+    // A spreadsheet shows 02.902 as 2.902; pasted back, it resolves to the same code.
+    const deZeroed = runLca([modelPath, '--json', '--assign', 'sand_bed_layer=2.902'], dir);
     expect(deZeroed.status, deZeroed.stderr).toBe(0);
-    expect(JSON.parse(deZeroed.stdout).materials[0]).toMatchObject({ code: '02.002', matchSource: 'assigned' });
-    expect(deZeroed.stderr).toContain('read as 02.002 (Kalksandstein)');
+    expect(JSON.parse(deZeroed.stdout).materials[0]).toMatchObject({ code: '02.902', matchSource: 'assigned' });
+    expect(deZeroed.stderr).toContain('read as 02.902 (Kalksandstein Testblock)');
 
     // A stricter --min-score leaves the weak match unassigned, so nothing is calculated.
     const strict = runLca([modelPath, '--json', '--min-score=0.7'], dir);
@@ -518,10 +518,10 @@ describe('ifc-lite lca command (#13585)', () => {
     // --assign refuses a code the edition lacks, a material the model lacks, and two codes for one material.
     for (const [assign, message] of [
       [['sand_bed_layer=99.999'], 'is not in the loaded KBOB'],
-      // Only the text a spreadsheet shows for 02.002 resolves, not every spelling of its value.
-      [['sand_bed_layer=02.0020'], 'is not in the loaded KBOB'],
-      [['granite=02.002'], 'no material named "granite"'],
-      [['sand_bed_layer=02.002', 'sand_bed_layer=03.013'], 'given twice'],
+      // Only the text a spreadsheet shows for 02.902 resolves, not every spelling of its value.
+      [['sand_bed_layer=02.9020'], 'is not in the loaded KBOB'],
+      [['granite=02.902'], 'no material named "granite"'],
+      [['sand_bed_layer=02.902', 'sand_bed_layer=03.901'], 'given twice'],
     ] as const) {
       const bad = runLca([modelPath, '--json', ...assign.flatMap((a) => ['--assign', a])], dir);
       expect(bad.status, message).toBe(1);
@@ -537,13 +537,16 @@ describe('ifc-lite lca command (#13585)', () => {
       modelPath,
       buildIfc([
         "#10=IFCWALL('0Wall00000000000000001',$,'Wall',$,$,$,$,$,$);",
-        "#20=IFCMATERIAL('Hochbaubeton (ohne Bewehrung)',$,$);",
+        "#20=IFCMATERIAL('Beton Testmischung',$,$);",
         "#30=IFCRELASSOCIATESMATERIAL('0RelMat000000000000001',$,$,$,(#10),#20);",
         "#40=IFCQUANTITYVOLUME('NetVolume',$,$,1.,$);",
         "#41=IFCELEMENTQUANTITY('0Qto000000000000000001',$,'Qto_WallBaseQuantities',$,$,(#40));",
         "#42=IFCRELDEFINESBYPROPERTIES('0RelProp00000000000001',$,$,$,(#10),#41);",
       ]),
     );
+    const edition = join(dir, 'synthetic-edition.json');
+    const body = JSON.parse(readFileSync(TEST_EDITION, 'utf8'));
+    writeFileSync(edition, JSON.stringify({ ...body, version: '2009-1-2022-v9.0' }));
     const lcaCache = join(dir, 'cache', 'ifc-lite', 'lca');
     // The default is KBOB 2009/1:2022 v9.0, as #13585 asks: results do not move when KBOB publishes.
     const cached = join(lcaCache, 'kbob-2009-1-2022-v9.0.json');
@@ -561,7 +564,7 @@ describe('ifc-lite lca command (#13585)', () => {
     // A stand-in lcadata.ch in its own process (spawnSync blocks this one) serves the edition once.
     const server = spawn(process.execPath, [
       '-e',
-      `const body = require('fs').readFileSync(${JSON.stringify(KBOB)});
+      `const body = require('fs').readFileSync(${JSON.stringify(edition)});
        // Editions served under another recommendation's key, which a full-key pin (the default included) must refuse.
        const foreign = Object.fromEntries(
          [['/api/kbob/datasets/2009-1-2022-v8.02', '2030-1-2030-v8.02'], ['/other/api/kbob/datasets/2009-1-2022-v9.0', '2030-1-2030-v9.0']]
@@ -584,7 +587,10 @@ describe('ifc-lite lca command (#13585)', () => {
       });
       const fetched = runCli(['lca', modelPath, '--json'], dir, { IFC_LITE_LCADATA_URL: `http://127.0.0.1:${port}` });
       expect(fetched.status, fetched.stderr).toBe(0);
-      expect(JSON.parse(fetched.stdout).dataset.version).toBe('2009-1-2022-v9.0');
+      expect(JSON.parse(fetched.stdout).dataset).toMatchObject({
+        version: '2009-1-2022-v9.0',
+        attribution: 'Synthetic LCA fixture. Codes and factors are invented.',
+      });
       expect(existsSync(cached)).toBe(true);
       const wrongKey = runCli(['lca', modelPath, '--json', '--edition', '2009-1-2022-v8.02'], dir, {
         IFC_LITE_LCADATA_URL: `http://127.0.0.1:${port}`,
@@ -630,9 +636,9 @@ describe('ifc-lite lca command (#13585)', () => {
     // Offline again: the cached edition is used.
     const fromCache = runCli(['lca', modelPath, '--json'], dir);
     expect(fromCache.status, fromCache.stderr).toBe(0);
-    expect(JSON.parse(fromCache.stdout).totals.gwp.total).toBeCloseTo(2300 * 0.101, 6);
+    expect(JSON.parse(fromCache.stdout).totals.gwp.total).toBeCloseTo(2200 * 0.12, 6);
     // `current` is opt-in, cached on its own, and says which edition it is.
-    copyFileSync(KBOB, join(lcaCache, 'kbob-current.json'));
+    copyFileSync(edition, join(lcaCache, 'kbob-current.json'));
     const current = runCli(['lca', modelPath, '--json', '--edition', 'current'], dir);
     expect(current.status, current.stderr).toBe(0);
     expect(current.stderr).toContain('Note: using KBOB 2009-1-2022-v9.0, cached as current on');
@@ -646,7 +652,7 @@ describe('ifc-lite lca command (#13585)', () => {
     const pinned = runCli(['lca', modelPath, '--json', '--edition=2009-1-2022-v9.0'], dir);
     expect(pinned.status, pinned.stderr).toBe(0);
     // A cache file holding another edition is not used for a pin.
-    copyFileSync(KBOB, join(dir, 'cache', 'ifc-lite', 'lca', 'kbob-8.02.json'));
+    copyFileSync(edition, join(dir, 'cache', 'ifc-lite', 'lca', 'kbob-8.02.json'));
     const wrongCache = runCli(['lca', modelPath, '--json', '--edition', '8.02'], dir);
     expect(wrongCache.status).toBe(1);
     expect(wrongCache.stderr).toContain('it holds 2009-1-2022-v9.0, not 8.02');
@@ -669,11 +675,11 @@ describe('ifc-lite lca command (#13585)', () => {
     writeFileSync(badDataset, '{"schema":"other"}');
     // A valid document with no materials would report zero impacts as complete.
     const emptyDataset = join(dir, 'empty.json');
-    writeFileSync(emptyDataset, JSON.stringify({ ...JSON.parse(readFileSync(KBOB, 'utf8')), materials: [] }));
+    writeFileSync(emptyDataset, JSON.stringify({ ...JSON.parse(readFileSync(edition, 'utf8')), materials: [] }));
     for (const [args, message] of [
       [['--dataset', badDataset], `--dataset ${badDataset}`],
       [['--dataset', emptyDataset], 'materials is empty'],
-      [['--dataset', KBOB, '--edition', '9.0'], 'cannot be combined'],
+      [['--dataset', edition, '--edition', '9.0'], 'cannot be combined'],
     ] as const) {
       const bad = runCli(['lca', modelPath, '--json', ...args], dir);
       expect(bad.status, message).toBe(1);
@@ -681,7 +687,7 @@ describe('ifc-lite lca command (#13585)', () => {
     }
 
     // The label takes any v9.0 edition, from its own cache file, which the pinned default never reads.
-    const otherNineJson = JSON.stringify({ ...JSON.parse(readFileSync(KBOB, 'utf8')), version: '2030-1-2030-v9.0' });
+    const otherNineJson = JSON.stringify({ ...JSON.parse(readFileSync(edition, 'utf8')), version: '2030-1-2030-v9.0' });
     writeFileSync(join(lcaCache, 'kbob-9.0.json'), otherNineJson);
     const anyNine = runCli(['lca', modelPath, '--json', '--edition', '9.0'], dir);
     expect(anyNine.status, anyNine.stderr).toBe(0);
@@ -697,7 +703,7 @@ describe('ifc-lite lca command (#13585)', () => {
 
     // --out never overwrites the --dataset file, directly or through a link.
     const factors = join(dir, 'factors.json');
-    copyFileSync(KBOB, factors);
+    copyFileSync(edition, factors);
     const before = readFileSync(factors, 'utf8');
     symlinkSync(factors, join(dir, 'factors-link.csv'));
     for (const out of [factors, join(dir, 'factors-link.csv')]) {
@@ -757,7 +763,7 @@ describe('ifc-lite lca command (#13585)', () => {
     const sample = runLca([SAMPLE_ARCH, '--json'], dir);
     expect(sample.status, sample.stderr).toBe(0);
     const sampleReport = JSON.parse(sample.stdout);
-    expect(sampleReport.dataset.version).toBe('2009-1-2022-v9.0');
+    expect(sampleReport.dataset.version).toBe('synthetic-test-1');
     expect(sampleReport.summary.physicalElements).toBeGreaterThan(0);
     expect(sampleReport.summary.totalShares).toBeGreaterThan(0);
   }, 90_000);

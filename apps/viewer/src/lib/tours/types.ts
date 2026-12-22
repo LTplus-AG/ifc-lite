@@ -210,6 +210,11 @@ export interface UiSnapshot {
   /** Ribbon tour state is restored after a tour without changing preferences. */
   ribbonTab: RibbonTabId;
   ribbonCollapsed: boolean;
+  /** The clash panel's list-only mode, which clash tour steps leave to reveal folded controls. */
+  clashListOnly: boolean;
+  clashListOnlyRevision: number;
+  /** The open section of the clash strip, which clash tour steps change to mount their anchor. */
+  clashOpenSection: string | null;
   /** May be null before the renderer registered camera callbacks. */
   camera: CameraViewpoint | null;
   /** Restore of camera/selection is skipped when this set changed mid-run. */

@@ -51,16 +51,6 @@ pub(crate) struct PipeHandler<'a> {
     pub(super) feature_ordinals: HashMap<LandXmlSourceId, usize>,
 }
 
-/// Record properties are the element's attributes without namespace
-/// declarations, as in the terrain and plan families (#7784 drift 9).
-pub(super) fn properties(attributes: &[(String, String)]) -> LandXmlPipeProperties {
-    attributes
-        .iter()
-        .filter(|(name, _)| !name.starts_with("xmlns"))
-        .cloned()
-        .collect()
-}
-
 pub(super) struct NetworkBuilder {
     pub(super) source_id: LandXmlSourceId,
     pub(super) source_path: String,

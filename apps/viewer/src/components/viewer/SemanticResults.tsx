@@ -3,6 +3,9 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { useMemo, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
+import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import { useChanged } from '@/hooks/useChanged';
 import { type SparqlResults, type BindingMapping, type EntityAddress, type Resolution } from '@ifc-lite/semantic';
 import { useViewerStore } from '@/store';
@@ -17,6 +20,7 @@ interface Props {
   onError: (error: unknown) => void;
 }
 const PAGE_SIZE = 50;
+const actionClass = 'h-auto min-h-8 max-w-full whitespace-normal';
 /** Analytical rows need no domain projection; IFC identity columns are optional. */
 export function SemanticResults({ results, mapping, revisions, scope, onError }: Props) {
   const { t } = useTranslation();
@@ -24,11 +28,14 @@ export function SemanticResults({ results, mapping, revisions, scope, onError }:
   const [page, setPage] = useState(0);
   const [choices, setChoices] = useState<{ row: number; refs: EntityAddress[]; additive: boolean }>();
   if (useChanged([results])) { setPage(0); setChoices(undefined); }
-  // Selection and mutation revisions make diagnostics responsive to deleted/edited models.
-  const models = useViewerStore(state => state.models);
-  const mutationViews = useViewerStore(state => state.mutationViews);
-  const legacyStore = useViewerStore(state => state.ifcDataStore);
-  const mutationVersion = useViewerStore(state => state.mutationVersion);
+  // The query adapter reads all four inputs. In-place edits advance mutationVersion
+  // even when the view map is unchanged. Selection alone must not rescan the model.
+  const entitySource = useViewerStore(useShallow(state => ({
+    models: state.models,
+    ifcDataStore: state.ifcDataStore,
+    mutationViews: state.mutationViews,
+    mutationVersion: state.mutationVersion,
+  })));
   const strategy = useSemanticSession(state => state.strategy);
   const links = useSemanticSession(state => state.links);
   const identityFields = useSemanticSession(state => state.identityFields);
@@ -41,7 +48,10 @@ export function SemanticResults({ results, mapping, revisions, scope, onError }:
   const isSelected = (ref: EntityAddress) => selected.some(item => same(item, ref));
   const start = Math.min(page * PAGE_SIZE, Math.max(0, Math.floor((results.rows.length - 1) / PAGE_SIZE) * PAGE_SIZE));
   const end = Math.min(start + PAGE_SIZE, results.rows.length);
-  const renderedEntities = useMemo(() => liveEntities(), [models, mutationViews, mutationVersion, legacyStore]);
+  const renderedEntities = useMemo(
+    () => entitySource.models.size || entitySource.ifcDataStore ? liveEntities() : [],
+    [entitySource],
+  );
   const settings = useMemo(() => ({ strategy, links, identityFields, uriConfig }), [strategy, links, identityFields, uriConfig]);
   const renderResolver = useMemo(() => createIndexedIdentityResolver({ entities: renderedEntities, revisions, modelScope: scope }, settings), [renderedEntities, revisions, scope, settings]);
   const resolve = (rowIndex: number, resolver = renderResolver): Resolution => {
@@ -86,14 +96,14 @@ export function SemanticResults({ results, mapping, revisions, scope, onError }:
   return <section aria-label={t('semantic.resultsTitle')} className="space-y-2">
     <h3 className="font-medium">{t('semantic.resultsTitle')}</h3>
     <div className="flex flex-wrap gap-2 text-xs">
-      <button disabled={!results.rows.length} onClick={selectAll}>{t('semantic.resultsSelectAll')}</button>
-      <button disabled={!selected.length} onClick={() => { selection.set([]); setChoices(undefined); }}>{t('semantic.resultsClear')}</button>
+      <Button type="button" variant="outline" size="sm" className={actionClass} disabled={!results.rows.length} onClick={selectAll}>{t('semantic.resultsSelectAll')}</Button>
+      <Button type="button" variant="outline" size="sm" className={actionClass} disabled={!selected.length} onClick={() => { selection.set([]); setChoices(undefined); }}>{t('semantic.resultsClear')}</Button>
     </div>
     <p className="text-xs text-muted-foreground">{t('semantic.resultsSelectionHelp')}</p>
-    <div className="flex items-center justify-between gap-2 text-xs">
-      <button disabled={start === 0} onClick={() => { setPage(Math.max(0, Math.floor(start / PAGE_SIZE) - 1)); setChoices(undefined); }}>{t('semantic.resultsPrevious')}</button>
+    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+      <Button type="button" variant="outline" size="sm" className={actionClass} disabled={start === 0} onClick={() => { setPage(Math.max(0, Math.floor(start / PAGE_SIZE) - 1)); setChoices(undefined); }}>{t('semantic.resultsPrevious')}</Button>
       <span>{t('semantic.resultsPage', { start: results.rows.length ? start + 1 : 0, end, count: results.rows.length })}</span>
-      <button disabled={end >= results.rows.length} onClick={() => { setPage(Math.floor(start / PAGE_SIZE) + 1); setChoices(undefined); }}>{t('semantic.resultsNext')}</button>
+      <Button type="button" variant="outline" size="sm" className={actionClass} disabled={end >= results.rows.length} onClick={() => { setPage(Math.floor(start / PAGE_SIZE) + 1); setChoices(undefined); }}>{t('semantic.resultsNext')}</Button>
     </div>
     <div className="overflow-auto"><table className="w-full text-xs"><thead><tr>
       <th className="p-1">{t('semantic.resultsSelection')}</th>
@@ -102,24 +112,24 @@ export function SemanticResults({ results, mapping, revisions, scope, onError }:
     </tr></thead><tbody>{results.rows.slice(start, end).map((row, offset) => {
       const rowIndex = start + offset; const resolution = renderedResolutions[offset];
       return <tr key={rowIndex}>
-        <td className="border-t p-1"><input type="checkbox" aria-label={t('semantic.resultsToggle', { row: rowIndex + 1 })}
+        <td className="border-t p-1"><Checkbox className="h-6 w-6" aria-label={t('semantic.resultsToggle', { row: rowIndex + 1 })}
           disabled={resolution.status !== 'resolved' && resolution.status !== 'ambiguous'} checked={resolution.status === 'resolved' ? isSelected(resolution.ref) : resolution.status === 'ambiguous' && resolution.candidates.some(isSelected)}
-          onChange={() => select(rowIndex, undefined, true)} /></td>
+          onCheckedChange={() => select(rowIndex, undefined, true)} /></td>
         {results.columns.map(column => {
           const term = row[column];
           return <td key={column} className="max-w-64 break-words border-t p-1" title={term?.datatype ?? term?.type}>
             {term ? <>{term.type === 'bnode' ? '_:' : ''}{term.value}{term['xml:lang'] ? ` @${term['xml:lang']}` : ''}{term.datatype ? <small className="block text-muted-foreground">{term.datatype}</small> : null}</> : <span className="text-muted-foreground">{t('semantic.resultsUnbound')}</span>}
           </td>;
         })}
-        <td className="border-t p-1"><button disabled={resolution.status !== 'resolved' && resolution.status !== 'ambiguous'} onClick={event => select(rowIndex, undefined, event.ctrlKey || event.metaKey)} aria-label={t('semantic.resultsSelect')}>
+        <td className="border-t p-1"><Button type="button" variant="ghost" size="sm" className="px-2" disabled={resolution.status !== 'resolved' && resolution.status !== 'ambiguous'} onClick={event => select(rowIndex, undefined, event.ctrlKey || event.metaKey)} aria-label={t('semantic.resultsSelect')}>
           {t(statusKeys[resolution.status])}
-        </button></td>
+        </Button></td>
       </tr>;
     })}</tbody></table></div>
-    {choices && <fieldset className="rounded border p-2"><legend>{t('semantic.resultsCandidates')}</legend>
-      {choices.refs.map(ref => <button key={`${ref.modelId}:${ref.expressId}`} className="block text-xs" aria-pressed={isSelected(ref)} onClick={() => select(choices.row, ref, choices.additive)}>
-        {t('semantic.resultsChoose', { model: useViewerStore.getState().models.get(ref.modelId)?.name ?? ref.modelId, id: ref.expressId })}
-      </button>)}
+    {choices && <fieldset className="min-w-0 rounded border p-2"><legend>{t('semantic.resultsCandidates')}</legend>
+      {choices.refs.map(ref => <Button type="button" variant="toggle" size="sm" key={`${ref.modelId}:${ref.expressId}`} className="block h-auto min-h-8 w-full break-all py-1 text-left whitespace-normal" aria-pressed={isSelected(ref)} onClick={() => select(choices.row, ref, choices.additive)}>
+        {t('semantic.resultsChoose', { model: entitySource.models.get(ref.modelId)?.name ?? ref.modelId, id: ref.expressId })}
+      </Button>)}
     </fieldset>}
   </section>;
 }

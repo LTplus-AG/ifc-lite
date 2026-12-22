@@ -173,7 +173,11 @@ impl<'a> LayerControl<'a> {
                 let State::Host(program, _) = std::mem::replace(&mut self.state, State::Taken) else {
                     return Err(ProgramError::StaleRequest);
                 };
-                self.state = self.host_complete(program, result, router);
+                // As at `accept`: a stop reached by the host overrides its
+                // outcome before any fallback or skip can record it.
+                if !self.stopped() {
+                    self.state = self.host_complete(program, result, router);
+                }
             } else if self.stage()?.is_some() {
                 let reply = self.execute(router, decoder)?;
                 self.accept(reply, router);

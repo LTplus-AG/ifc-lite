@@ -15,11 +15,19 @@ test('charter #6643: neutral dictionary import projects supported fields and kee
   const profiles: ProfileDefinition[] = []; const errors: string[] = [];
   const dictionary = profileToDictionary(DEFAULT_PROFILE, [{ relation: 'https://example.org/relationship', target: 'https://example.org/evidence' }]);
   const serialized = JSON.stringify(dictionary, null, 2);
-  const ui = render(<SemanticProfileControls profile={DEFAULT_PROFILE} onProfile={profile => profiles.push(profile)} onError={error => errors.push(error)} />);
+  // A profile action must never submit the host form (#13381).
+  let submissions = 0;
+  const ui = render(
+    <form onSubmit={event => { event.preventDefault(); submissions++; }}>
+      <SemanticProfileControls profile={DEFAULT_PROFILE} onProfile={profile => profiles.push(profile)} onError={error => errors.push(error)} />
+    </form>,
+  );
   const textarea = ui.querySelector('textarea'); assert.ok(textarea);
   input(textarea, serialized);
   const button = [...ui.querySelectorAll('button')].find(element => element.textContent === 'Use neutral dictionary'); assert.ok(button);
   click(button);
+  assert.equal(submissions, 0);
+  assert.equal(button.type, 'button');
   assert.deepEqual(errors, []);
   // The portable JSON dictionary omits undefined optional members.
   assert.deepEqual(profiles, [JSON.parse(JSON.stringify(DEFAULT_PROFILE))]);

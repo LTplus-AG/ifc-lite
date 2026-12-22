@@ -4,7 +4,7 @@
 
 /**
  * The LCA panel's controls as operations (#13356). They price the loaded
- * models the way the panel does (shares, bundled KBOB edition, lexical
+ * models the way the panel does (shares, pinned KBOB edition, lexical
  * matches, what-if overrides) and work with the panel closed.
  */
 
@@ -13,7 +13,7 @@ import { shallow } from 'zustand/shallow';
 import { applyOverrides, calculate, matchMaterials, type IndicatorKey, type LcaResult } from '@ifc-lite/lca';
 import { useViewerStore, type ViewerState } from '@/store';
 import { collectShares, lcaModelInputs } from '@/lib/lca/collect-shares';
-import { loadBundledDataset } from '@/lib/lca/dataset';
+import { loadLcaDataset } from '@/lib/lca/dataset';
 import { drawnGeometry } from '@/lib/object-count';
 import { impactColours, LCA_OVERLAY_LAYER_ID, lcaOverlayLayer, opaqueDrawnIds } from '@/lib/lca/impact-colours';
 import { issueCounts, PANEL_INDICATORS } from '@/lib/lca/labels';
@@ -36,7 +36,7 @@ async function match(c: ViewerOperationContext) {
   const inputs = lcaModelInputs(before);
   if (!inputs.length) throw unavailable('No model is loaded to assess.');
   const shares = collectShares(inputs, before.mutationVersion);
-  const dataset = await loadBundledDataset();
+  const dataset = await loadLcaDataset(c.signal);
   const { assignments } = await matchMaterials(shares, dataset, { signal: c.signal });
   const matched = { dataset, shares, assignments, inputs: inputsOf(before, inputs) };
   checkpoint(c);
@@ -112,7 +112,7 @@ async function write(c: ViewerOperationContext, change: () => void, matched?: Ma
 }
 
 export const analyticsLcaOperations = [
-  viewerOperation(lca('lca.assess', 'Price the loaded models against the bundled KBOB edition with the current what-if overrides: edition, indicator, totals, per-material impacts and uncalculated shares by reason.', ['read'], outputOf({ ...stateProperties, overrides: { type: 'array' }, materials: { type: 'array' } })),
+  viewerOperation(lca('lca.assess', 'Price the loaded models against the pinned KBOB edition with the current what-if overrides: edition, indicator, totals, per-material impacts and uncalculated shares by reason.', ['read'], outputOf({ ...stateProperties, overrides: { type: 'array' }, materials: { type: 'array' } })),
     emptySchema, async (_, c) => summary(await match(c))),
 
   viewerOperation<{ indicator: Indicator }>(lca('lca.setIndicator', 'Choose the indicator the panel totals and colours by: GWP, UBP or primary energy.', ['configuration']), {

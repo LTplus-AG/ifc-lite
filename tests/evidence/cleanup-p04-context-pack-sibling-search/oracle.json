@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Moving second-site retrieval into scripts/review/lib/sibling-search.mjs must keep ranking a same-basename file in another package first; that twin is how a copied module looks on disk, and without the boost it can fall below the keep cap (#3609).",
-  "key": "scripts/review/lib/sibling-search.mjs",
-  "mutation": "tests/evidence/cleanup-p04-context-pack-sibling-search/same-basename-twin-ranks-first.oracle.patch",
-  "test": "scripts/review/lib/sibling-search.test.mjs"
-}

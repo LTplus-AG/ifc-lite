@@ -577,3 +577,45 @@ fn mirrored_and_contracted_swept_disks_refuse_before_invocation() {
     assert_eq!(affine_product(&mirror,133),(Err("incomplete"),0,true));
 
 }
+
+// #14048: completing an opening body takes the opening phase before it can refuse, so a body
+// that finished with no values refused without naming the opening it belonged to.
+#[test]
+fn a_refused_opening_body_still_names_its_opening() {
+    let text = SOURCE.replace(
+        "ENDSEC;END-ISO-10303-21;",
+        "#30=IFCOPENINGELEMENT('o',$,$,$,$,#19,$,$,$);ENDSEC;END-ISO-10303-21;",
+    );
+    let source = ifc_lite_core::SourceBundle::new(text.as_bytes().to_vec());
+    let mut decoder = source.decoder();
+    let router = GeometryRouter::with_units(&text, &mut decoder);
+    let context = ProductionModel::from_source(source.clone()).snapshot(OwnedMeshProductionData {
+        void_index: Arc::new([(10, vec![30])].into_iter().collect()),
+        ..Default::default()
+    });
+    let entity = decoder.decode_by_id(10).unwrap();
+    let metadata = metadata(10);
+    let job = job(&entity, &metadata);
+    let openings = [decoder.decode_by_id(30).unwrap()];
+    let mut execution = RuntimeProductExecution::<InertReceipt>::begin(
+        &job, &context, &options(), &openings, None, &mut decoder, &router).unwrap();
+    // An opening with no representation admits nothing: its walked body plan has no values.
+    let walked = |decoder: &mut EntityDecoder<'_>| {
+        let mut program = execution.traversal.opening_body(&openings[0]);
+        while let Some(ticket) = program.request().unwrap() {
+            let (reply, _, _storage) = program.admit(ticket, &router, decoder).unwrap();
+            program.accept(reply, &router).unwrap_or_else(|e| panic!("{:?}", e.error));
+        }
+        program
+    };
+    let host = walked(&mut decoder).finish().unwrap();
+    assert_eq!(host.values().len(), 0);
+    let body = walked(&mut decoder);
+    execution.openings = Some(OpeningPhase::Bodies { host, next: 0, cutters: Vec::new() });
+    execution.program = Some(body);
+    let outer = execution.state.protocol.issue(WorkKind::Primary {
+        strategy: super::super::plan::PrimaryStrategy::VoidedSubmeshes, layer_class: 0,
+    });
+    let error = execution.finish_current_program(outer).unwrap_err();
+    assert!(matches!(error, RetainedExecutionError::Opening { opening: 30, .. }), "{error:?}");
+}

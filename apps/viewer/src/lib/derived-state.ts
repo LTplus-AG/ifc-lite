@@ -5,7 +5,7 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 
 type Read = { read: () => unknown; value: string | undefined };
-type Entry = { revision: number; reads: Map<string, Read>; value: unknown };
+type Entry = { revision: number; input: string | undefined; reads: Map<string, Read>; value: unknown };
 const ROOT_TYPES = new Set([
   'IFCBUILDINGSTOREY', 'IFCGRID', 'IFCWALL', 'IFCWALLSTANDARDCASE', 'IFCWALLELEMENTEDCASE',
   'IFCCURTAINWALL', 'IFCVIRTUALELEMENT', 'IFCPLATE', 'IFCMEMBER', 'IFCRAILING',
@@ -34,12 +34,28 @@ function signature(value: unknown): string | undefined {
  * ROOT_TYPES covers the discovery classes of these UI readers. Point reads
  * still track ANY entity class. Retypes and inventory tombstones are conservative.
  * Callers must not mutate returned derived values or the supplied read view.
+ * `input` is for state worked out from the whole overlay: its result is compared
+ * instead of every overlay read behind it, so an unrelated edit still reuses.
  */
 export function derivedState<T>(
   store: IfcDataStore,
   view: MutablePropertyView,
   key: string | object,
   derive: (tracked: MutablePropertyView) => T,
+): T;
+export function derivedState<T, I>(
+  store: IfcDataStore,
+  view: MutablePropertyView,
+  key: string | object,
+  derive: (tracked: MutablePropertyView, input: I) => T,
+  input: () => I,
+): T;
+export function derivedState<T, I>(
+  store: IfcDataStore,
+  view: MutablePropertyView,
+  key: string | object,
+  derive: (tracked: MutablePropertyView, input: I) => T,
+  input?: () => I,
 ): T {
   let views = models.get(store);
   if (!views) models.set(store, views = new WeakMap());
@@ -47,7 +63,10 @@ export function derivedState<T>(
   if (!entries) views.set(view, entries = new Map());
   const revision = view.getMutationRevision();
   const previous = entries.get(key);
-  if (previous && (previous.revision === revision || [...previous.reads.values()].every(read => signature(read.read()) === read.value))) {
+  if (previous?.revision === revision) return previous.value as T;
+  const inputValue = input?.() as I;
+  const inputSignature = signature(inputValue);
+  if (previous && previous.input === inputSignature && [...previous.reads.values()].every(read => signature(read.read()) === read.value)) {
     previous.revision = revision;
     return previous.value as T;
   }
@@ -88,7 +107,7 @@ export function derivedState<T>(
     },
     set() { throw new Error('Derived IFC state is read-only'); },
   });
-  const value = derive(tracked);
-  entries.set(key, { revision, reads, value });
+  const value = derive(tracked, inputValue);
+  entries.set(key, { revision, input: inputSignature, reads, value });
   return value;
 }

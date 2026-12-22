@@ -3,6 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { Button } from '@/components/ui/button';
+import { PlainButton } from '@/components/ui/plain-button';
+import { Textarea } from '@/components/ui/textarea';
 import { useTranslation } from '@/i18n';
 import type { TranslationKey } from '@/i18n';
 import type { MergeConflict } from '@ifc-lite/merge';
@@ -94,13 +96,13 @@ export function LayerMergeConflictRow({
       </div>
       {choice === 'edited' && (
         <div className="flex flex-col gap-0.5 pt-0.5">
-          <textarea
+          <Textarea
             value={editedText}
             onChange={(e) => onEditText(e.target.value)}
             rows={2}
             spellCheck={false}
             aria-label={t('layersPanel.merge.replacementAriaLabel', { path: conflict.path })}
-            className={`w-full resize-y rounded border bg-background px-1.5 py-1 font-mono text-2xs ${editedValid ? '' : 'border-danger-border'}`}
+            className={`min-h-0 resize-y rounded bg-background px-1.5 py-1 font-mono text-2xs shadow-none ${editedValid ? '' : 'border-danger-border'}`}
           />
           {!editedValid && (
             <span className="text-2xs text-danger">{t('layersPanel.merge.replacementInvalid')}</span>
@@ -140,30 +142,28 @@ export function LayerMergeBulkBar({ conflicts, onChooseAll }: LayerMergeBulkBarP
   return (
     <div className="flex flex-wrap items-center gap-1 text-2xs text-muted-foreground">
       <span>{t('layersPanel.merge.bulkLabel')}</span>
-      <button type="button" onClick={() => onChooseAll('ours')} className="rounded border px-1.5 py-px hover:bg-muted/60">
+      <PlainButton onClick={() => onChooseAll('ours')} className="rounded border px-1.5 py-px hover:bg-muted/60">
         {t('layersPanel.merge.allOurs')}
-      </button>
-      <button type="button" onClick={() => onChooseAll('theirs')} className="rounded border px-1.5 py-px hover:bg-muted/60">
+      </PlainButton>
+      <PlainButton onClick={() => onChooseAll('theirs')} className="rounded border px-1.5 py-px hover:bg-muted/60">
         {t('layersPanel.merge.allTheirs')}
-      </button>
+      </PlainButton>
       {bulkGroups.map(([key, count]) => (
         <span key={key} className="inline-flex items-center gap-0.5">
           <span className="truncate font-mono" title={key}>{key.split(':').pop()}</span>
           <span>{t('layersPanel.merge.bulkCount', { count })}</span>
-          <button
-            type="button"
+          <PlainButton
             onClick={() => onChooseAll('ours', (c) => c.componentKey === key)}
             className="rounded border px-1 py-px hover:bg-muted/60"
           >
             {t('layersPanel.merge.oursOption')}
-          </button>
-          <button
-            type="button"
+          </PlainButton>
+          <PlainButton
             onClick={() => onChooseAll('theirs', (c) => c.componentKey === key)}
             className="rounded border px-1 py-px hover:bg-muted/60"
           >
             {t('layersPanel.merge.theirsOption')}
-          </button>
+          </PlainButton>
         </span>
       ))}
     </div>

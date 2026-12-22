@@ -14,9 +14,10 @@
  * is simplified.
  */
 
+import { guardOutputs } from '../same-file.js';
 import { writeFile } from 'node:fs/promises';
 import { getFlag, hasFlag, fatal, printJson, routeConsoleDiagnosticsToStderr, positionals } from '../output.js';
-import { readModelInput } from '../model-input.js';
+import { localModelPath, readModelInput } from '../model-input.js';
 import { DemeshSession } from '@ifc-lite/export';
 
 /** Flags that take a value: the value is never the model path (`--out x.ifc m.ifc`). */
@@ -40,6 +41,7 @@ export async function simplifyCommand(args: string[]): Promise<void> {
     fatal('--level must be an integer 1..5 (1-4 = decimation tiers, 5 = bounding box; default 1)');
   }
   if (!outPath) fatal('--out is required. Specify output file path.');
+  guardOutputs([localModelPath(filePath)], { '--out': outPath });
 
   const source = new Uint8Array((await readModelInput(filePath!)).bytes);
   const session = new DemeshSession(source);

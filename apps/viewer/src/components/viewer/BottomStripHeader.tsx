@@ -21,6 +21,8 @@ import type { BottomPanelId } from '@/lib/panels/bottom-panels';
 import type { BottomStripOrientation } from '@/lib/panels/bottom-strip-persistence';
 import { usePanelDetachDrag } from '@/hooks/usePanelDetachDrag';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { PlainButton } from '@/components/ui/plain-button';
+import { IconButton } from '@/components/ui/icon-button';
 
 const ICON_BUTTON_CLASS =
   'flex h-6 w-6 shrink-0 items-center justify-center rounded text-muted-foreground/60 hover:bg-muted hover:text-foreground';
@@ -99,8 +101,7 @@ export function BottomStripHeader({
                 {Icon && <Icon className="panel-compact-icon h-3 w-3 shrink-0" />}
                 <span className="panel-compact-text whitespace-nowrap">{label}</span>
               </TabsTrigger>
-              <button
-                type="button"
+              <PlainButton
                 onClick={(e) => {
                   e.stopPropagation();
                   onCloseTab(id);
@@ -109,7 +110,7 @@ export function BottomStripHeader({
                 className="shrink-0 rounded p-0.5 opacity-60 hover:bg-accent hover:opacity-100"
               >
                 <X className="h-3 w-3" />
-              </button>
+              </PlainButton>
             </div>
           );
         })}
@@ -120,33 +121,29 @@ export function BottomStripHeader({
       <div className="flex shrink-0 items-center gap-0.5 px-1">
         <DetachGrip id={activePanel} />
         {activePanel === 'drawing' && onToggleOrientation && (
-          <button
-            type="button"
+          <IconButton size="icon-2xs"
             onClick={onToggleOrientation}
-            aria-label={orientation === 'side' ? t('bottomStrip.dockBelow') : t('bottomStrip.dockBeside')}
-            title={orientation === 'side' ? t('bottomStrip.dockBelow') : t('bottomStrip.dockBeside')}
-            className={ICON_BUTTON_CLASS}
+            label={orientation === 'side' ? t('bottomStrip.dockBelow') : t('bottomStrip.dockBeside')}
+            className="text-muted-foreground/60"
           >
             {orientation === 'side' ? <PanelBottom className="h-3.5 w-3.5" /> : <PanelRight className="h-3.5 w-3.5" />}
-          </button>
+          </IconButton>
         )}
-        <button
-          type="button"
+        <IconButton size="icon-2xs"
           onClick={onToggleMaximize}
-          aria-label={isMaximized ? t('bottomStrip.restore') : t('bottomStrip.maximize')}
-          className={ICON_BUTTON_CLASS}
+          label={isMaximized ? t('bottomStrip.restore') : t('bottomStrip.maximize')}
+          className="text-muted-foreground/60"
         >
           {isMaximized ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
-        </button>
-        <button
-          type="button"
+        </IconButton>
+        <IconButton size="icon-2xs"
           onClick={() => onCloseTab(activePanel)}
-          aria-label={t('common.close')}
-          className={ICON_BUTTON_CLASS}
+          label={t('common.close')}
+          className="text-muted-foreground/60"
           data-panel-close=""
         >
           <X className="h-3.5 w-3.5" />
-        </button>
+        </IconButton>
       </div>
     </Tabs>
   );

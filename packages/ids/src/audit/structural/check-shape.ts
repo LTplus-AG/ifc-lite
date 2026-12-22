@@ -7,6 +7,7 @@
  * XSD shape walker (`audit/structural/index.ts`).
  */
 
+import { formatAuditMessage } from '../messages.js';
 import type { IDSAuditIssue } from '../types.js';
 import type { ElementShape } from './shapes.js';
 
@@ -49,15 +50,17 @@ export function checkShape(
     // xml:lang) when the prefix is known.
     if (TOLERATED_GLOBAL_ATTR_PREFIXES.has(prefix)) continue;
     if (!allowedAttrs.has(localName)) {
+      const detail = {
+        key: 'unexpectedAttribute',
+        attribute: rawLocalName,
+        element: el.localName ?? '',
+      } as const;
       issues.push({
         severity: 'error',
         code: 'E_XSD_STRUCTURE',
-        message: `unexpected attribute "${rawLocalName}" on <${el.localName}>`,
+        message: formatAuditMessage('unexpectedAttribute', detail),
         path,
-        detail: {
-          attribute: rawLocalName,
-          element: el.localName ?? '',
-        },
+        detail,
       });
     }
   }
@@ -65,12 +68,17 @@ export function checkShape(
   if (shape.requiredAttrs) {
     for (const req of shape.requiredAttrs) {
       if (!hasAttribute(el, req)) {
+        const detail = {
+          key: 'missingRequiredAttr',
+          attribute: req,
+          element: el.localName ?? '',
+        } as const;
         issues.push({
           severity: 'error',
           code: 'E_XSD_REQUIRED_ATTR',
-          message: `<${el.localName}> is missing required @${req}`,
+          message: formatAuditMessage('missingRequiredAttr', detail),
           path,
-          detail: { attribute: req, element: el.localName ?? '' },
+          detail,
         });
       }
     }
@@ -85,23 +93,33 @@ export function checkShape(
     const isXs = child.namespaceURI === XS_NS;
     if (isXs) {
       if (!allowedXsChildren.has(ln)) {
+        const detail = {
+          key: 'unexpectedXsdChild',
+          child: `xs:${ln}`,
+          parent: el.localName ?? '',
+        } as const;
         issues.push({
           severity: 'error',
           code: 'E_XSD_STRUCTURE',
-          message: `unexpected XSD child <xs:${ln}> in <${el.localName}>`,
+          message: formatAuditMessage('unexpectedXsdChild', detail),
           path,
-          detail: { child: `xs:${ln}`, parent: el.localName ?? '' },
+          detail,
         });
       }
       continue;
     }
     if (!allowedChildren.has(ln)) {
+      const detail = {
+        key: 'unexpectedChild',
+        child: child.localName ?? '',
+        parent: el.localName ?? '',
+      } as const;
       issues.push({
         severity: 'error',
         code: 'E_XSD_STRUCTURE',
-        message: `unexpected child <${child.localName}> in <${el.localName}>`,
+        message: formatAuditMessage('unexpectedChild', detail),
         path,
-        detail: { child: child.localName ?? '', parent: el.localName ?? '' },
+        detail,
       });
     }
   }

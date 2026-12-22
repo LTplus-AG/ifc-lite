@@ -6,10 +6,16 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Copy, GripVertical, X } from 'lucide-react';
 import type { LensRule } from '@ifc-lite/lens';
 import { emptyFilterGroup } from '@ifc-lite/rules';
+import { Button } from '@/components/ui/button';
+import { IconButton } from '@/components/ui/icon-button';
+import { Input } from '@/components/ui/input';
+import { ColorInput } from '@/components/ui/color-input';
 import { useViewerStore } from '@/store';
 import { cn } from '@/lib/utils';
 import { useTranslation } from '@/i18n';
 import { FilterGroupEditor, type FilterGroupEditorState } from './FilterGroupEditor';
+
+const ruleIcon = 'h-6 w-6 shrink-0 rounded-sm [&_svg]:size-3.5';
 
 export interface LensRuleEditorProps {
   rule: LensRule;
@@ -54,7 +60,7 @@ export function LensRuleEditor({
     // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions
     <fieldset
       className={cn(
-        'px-2 py-1.5 space-y-2 border-y-2 border-transparent transition-[border-color,opacity]',
+        'px-2 py-1.5 space-y-2 border-y-2 border-transparent transition',
         isDragOver && (dropEdge === 'bottom' ? 'border-b-primary' : 'border-t-primary'),
         isDragging && 'opacity-40',
       )}
@@ -62,9 +68,9 @@ export function LensRuleEditor({
       onDrop={onDrop ? (event) => { event.preventDefault(); onDrop(index); } : undefined}
     >
       <legend className="sr-only">{rule.name}</legend>
-      <div className="flex items-center gap-1.5">
-        <button
-          type="button"
+      <div className="flex items-center gap-1">
+        <IconButton
+          size="icon-xs"
           disabled={!onMove}
           draggable={!!onMove}
           onDragStart={onMove ? (event) => {
@@ -77,27 +83,25 @@ export function LensRuleEditor({
             if (event.key === 'ArrowUp') { event.preventDefault(); onMove(index, index - 1); }
             else if (event.key === 'ArrowDown') { event.preventDefault(); onMove(index, index + 1); }
           } : undefined}
-          aria-label={onMove ? t('lensPanel.ruleEditor.reorderAriaLabel') : undefined}
-          title={onMove ? t('lensPanel.ruleEditor.reorderTooltip') : undefined}
-          className={cn('flex-shrink-0 -ml-1 rounded-sm', onMove
+          label={t('lensPanel.ruleEditor.reorderAriaLabel')}
+          tooltip={onMove ? t('lensPanel.ruleEditor.reorderTooltip') : undefined}
+          className={cn(ruleIcon, '-ml-1', onMove
             ? 'cursor-grab active:cursor-grabbing text-muted-foreground focus-visible:ring-1 focus-visible:ring-primary'
             : 'invisible')}
         >
-          <GripVertical className="h-3.5 w-3.5" />
-        </button>
-        <input
-          type="color"
+          <GripVertical aria-hidden />
+        </IconButton>
+        <ColorInput
           value={rule.color}
           onChange={(event) => onChange({ color: event.target.value })}
-          aria-label={t('lensPanel.ruleEditor.colorAriaLabel')}
-          className="w-6 h-6 cursor-pointer border-0 p-0 bg-transparent flex-shrink-0 rounded"
+          aria-label={t('lensPanel.ruleEditor.colorAriaLabel')} className="size-6 border-0"
         />
-        <input
+        <Input
           type="text"
           value={rule.name}
           onChange={(event) => onChange({ name: event.target.value })}
           aria-label={t('lensPanel.ruleEditor.nameAriaLabel')}
-          className="flex-1 min-w-0 text-xs px-1.5 py-1 bg-background border border-input rounded-sm"
+          className="h-7 flex-1 min-w-0 text-xs px-1.5 bg-background rounded-sm shadow-none"
         />
         <select
           value={rule.action}
@@ -109,19 +113,19 @@ export function LensRuleEditor({
           <option value="transparent">{t('lensPanel.action.transparent')}</option>
           <option value="hide">{t('common.hide')}</option>
         </select>
-        <button type="button" onClick={onDuplicate} aria-label={t('lensPanel.ruleEditor.duplicateTooltip')} title={t('lensPanel.ruleEditor.duplicateTooltip')}>
-          <Copy className="h-3.5 w-3.5" />
-        </button>
-        <button type="button" onClick={onRemove} aria-label={t('lensPanel.ruleEditor.removeTooltip')} title={t('lensPanel.ruleEditor.removeTooltip')}>
-          <X className="h-3.5 w-3.5" />
-        </button>
+        <IconButton size="icon-xs" className={ruleIcon} onClick={onDuplicate} label={t('lensPanel.ruleEditor.duplicateTooltip')}>
+          <Copy aria-hidden />
+        </IconButton>
+        <IconButton size="icon-xs" className={ruleIcon} onClick={onRemove} label={t('lensPanel.ruleEditor.removeTooltip')}>
+          <X aria-hidden />
+        </IconButton>
       </div>
       {rule.unreadableLegacy ? (
         <div role="alert" className="pl-7 text-xs text-warn">
           <p>{t('lensPanel.ruleEditor.unreadableCondition', { reason: rule.unreadableLegacy.reason })}</p>
-          <button type="button" className="underline" onClick={() => changeGroups(() => ({ groups: [emptyFilterGroup()], activeGroup: 0 }))}>
+          <Button type="button" variant="link" size="sm" className="h-auto min-h-6 whitespace-normal px-0 text-warn underline" onClick={() => changeGroups(() => ({ groups: [emptyFilterGroup()], activeGroup: 0 }))}>
             {t('lensPanel.ruleEditor.replaceCondition')}
-          </button>
+          </Button>
         </div>
       ) : (
         <div className="pl-7">

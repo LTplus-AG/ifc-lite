@@ -168,9 +168,30 @@ teardown by ownership lifetime, so browser-initiated destruction is recovered
 and counted. Historical loss counts that excluded every `destroyed` reason
 can undercount failures; they are not proof of healthy GPU execution.
 
+Before selecting a file the BeginFrame rig waits for the empty viewport to
+validate its opaque and transparent quantized pipelines (#13694). Otherwise a
+fragment can upload as f32 while validation is pending and force a second
+upload when the scene finalizes. Schema 3 records `quantizedReady` per attempt.
+A failed probe fails the run. Normal viewer startup still defers compilation.
+The measurement includes file selection, all geometry uploads and finalization.
+Historical schema 2 artifacts lack this preparation step. Keep them separate
+from schema 3 when comparing cohorts.
+
+To investigate upload variability locally, set `FRAME_UPLOAD_TRACE=1` when
+running `pnpm test:benchmark:frames`. Each streaming load writes a separate
+`*.uploads.json` beside the results. Each write records its frame index, byte
+count and index into `sites`. Compare the site totals by usage, buffer label
+and caller on the same viewer build, alongside the renderer's `finalize`
+counters for assembled and rebuilt batches. Both normal and diagnostic
+recordings start the 30-frame idle window after observing `scene.finalize`.
+Each subsequent presentation restarts the window. Only writes from joined frames count,
+including between-frame writes attributed to the next frame. Stack capture
+changes the workload, so these runs are ineligible for the ratchet.
+
 The `Browser frames (deterministic rig)` workflow has explicit dispatch modes:
 `instance` runs the isolated original/fixed comparison; `diagnostic-frames`
-captures device identities and browser stderr; `qualification-frames` runs
+captures device identities, browser stderr and streaming upload sites.
+`qualification-frames` runs
 five normal FZK/Snowdon cohorts against one build and retains every attempt.
 Diagnostic frame output is rejected by performance admission. The isolated
 probe is `scripts/perf/diagnostics/swiftshader-instance.mts`; it requires the

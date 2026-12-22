@@ -82,6 +82,8 @@ export interface RepoScript {
   halted?: FakeResponse;
   /** Follow-up check-context pages, keyed by the `after` cursor the reader sends. */
   contextPages?: Record<string, RawContexts>;
+  /** Extra response headers on GraphQL world queries (e.g. `date` for clock-skew tests). */
+  graphqlHeaders?: Record<string, string>;
 }
 
 export const MAIN_SHA = sha('main');
@@ -121,7 +123,7 @@ export function scriptRepo(gh: FakeGitHub, s: RepoScript = {}): void {
     };
     for (const [n, pr] of Object.entries(s.extras ?? {})) if (query.includes(`pr${n}:`)) repository[`pr${n}`] = pr;
     if (query.includes('control:')) repository.control = s.control === null ? null : { comments: { nodes: s.control ?? [] } };
-    return { status: 200, body: { data: { rateLimit: { cost: 1, remaining: 4999 }, repository } } };
+    return { status: 200, body: { data: { rateLimit: { cost: 1, remaining: 4999 }, repository } }, ...(s.graphqlHeaders ? { headers: s.graphqlHeaders } : {}) };
   });
   for (const login of s.writers ?? ['louistrue']) gh.on('GET', `${API}/collaborators/${login}/permission`, { status: 200, body: { permission: 'write' } });
   gh.on('GET', `${API}/git/matching-refs/heads/queue/main/`, {

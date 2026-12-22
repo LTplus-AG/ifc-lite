@@ -36,6 +36,8 @@ import { trackExportCompleted } from '@/lib/analytics';
 import { deviationAssetIdentities } from '@/lib/point-cloud/deviation-asset-identity';
 import { Button } from '@/components/ui/button';
 import { TEXT_LINK_CLASS } from '@/components/ui/text-link';
+import { PlainButton } from '@/components/ui/plain-button';
+import { RangeInput } from '@/components/ui/range-input';
 import { DeviationHistogramBars } from './DeviationStatistics';
 import { DeviationResultChrome } from './DeviationResultChrome';
 import { useDeviationStatisticsDerivation } from './useDeviationStatisticsDerivation';
@@ -282,24 +284,23 @@ export function DeviationPanel({ triangleCount }: DeviationPanelProps) {
         <DeviationResultChrome statistics={statistics} distancesPresent={distances !== null}
           tolerance={tolerance} onToleranceChange={setTolerance}
           actions={distances && statistics && (
-            <button type="button" onClick={handleExport}
+            <PlainButton onClick={handleExport}
               disabled={running || exporting}
               className="text-xs px-2 py-1 rounded border border-border text-left hover:bg-accent">
               {exporting ? t('deviationPanel.exportingCsv') : t('deviationPanel.exportCsv')}
-            </button>
+            </PlainButton>
           )}
           filters={<label className="flex items-center gap-2 mt-1">
             <span className="text-2xs text-muted-foreground w-12 shrink-0">
               {t('deviationPanel.sliderValueLabel', { value: (halfRange * 1000).toFixed(halfRange < 0.01 ? 1 : 0) })}
             </span>
-            <input
-              type="range"
+            <RangeInput
               min={1}
               max={1000}
               step={1}
               value={Math.round(halfRange * 1000)}
               onChange={(e) => setHalfRange(Number(e.target.value) / 1000)}
-              className="flex-1 h-1 accent-primary cursor-pointer"
+              className="flex-1"
               title={t('deviationPanel.rangeSliderTitle')}
               aria-label={t('deviationPanel.rangeSliderAriaLabel')}
             />
@@ -319,13 +320,12 @@ export function DeviationPanel({ triangleCount }: DeviationPanelProps) {
           </div>
 
           {colorMode !== 'deviation' && (
-            <button
-              type="button"
+            <PlainButton
               onClick={() => setColorMode('deviation')}
               className={`mt-0.5 text-left text-2xs ${TEXT_LINK_CLASS}`}
             >
               {t('deviationPanel.switchToDeviationButton')}
-            </button>
+            </PlainButton>
           )}
         </DeviationResultChrome>
       )}

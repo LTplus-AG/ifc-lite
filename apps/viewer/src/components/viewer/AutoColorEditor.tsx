@@ -12,6 +12,8 @@ import { SearchableSelect } from './SearchableSelect';
 import { buildAutoColorLensToSave } from './lens-editor-utils';
 import { TYPE_LABEL_KEYS } from './lens-editor-labels';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Input } from '@/components/ui/input';
 import { useTranslation } from '@/i18n';
 import { CapturedScopeControl } from './result/CapturedScopeControl';
 
@@ -104,10 +106,10 @@ export function AutoColorEditor({
   return (
     <div className="border-2 border-primary bg-card rounded-sm">
       <div className="px-3 pt-3 pb-2">
-        <input
-          type="text" value={name} aria-label={t('lensPanel.autoColor.namePlaceholder')}
+        <Input
+          value={name} aria-label={t('lensPanel.autoColor.namePlaceholder')}
           onChange={(e) => setName(e.target.value)} placeholder={t('lensPanel.autoColor.namePlaceholder')}
-          className="w-full px-2 py-1.5 text-xs font-bold uppercase tracking-wider bg-muted border border-input text-foreground rounded-sm placeholder:normal-case placeholder:font-normal placeholder:text-muted-foreground"
+          className="h-auto rounded-sm bg-muted px-2 py-1.5 text-xs font-bold uppercase tracking-wider shadow-none placeholder:font-normal placeholder:normal-case"
           // The newly opened color-rule editor places keyboard focus on its name.
           // eslint-disable-next-line jsx-a11y/no-autofocus
           autoFocus
@@ -185,11 +187,9 @@ export function AutoColorEditor({
         {source === 'classification' && (
           <label className="flex items-center justify-between gap-2 cursor-pointer pt-0.5">
             <span className="text-2xs uppercase tracking-wider text-muted-foreground">{t('lensPanel.autoColor.showUnclassified')}</span>
-            <input
-              type="checkbox"
+            <Checkbox
               checked={includeUnclassified}
-              onChange={(e) => setIncludeUnclassified(e.target.checked)}
-              className="accent-primary"
+              onCheckedChange={setIncludeUnclassified}
             />
           </label>
         )}

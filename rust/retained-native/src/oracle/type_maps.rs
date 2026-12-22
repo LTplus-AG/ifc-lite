@@ -2,7 +2,7 @@
 //! Source-derived orphan type quantities, independent of retained plans and meshes.
 use super::math::{extend_bbox, multiply, transform, IDENTITY};
 use ifc_lite_core::{slot, EntityDecoder, IfcType};
-use ifc_lite_geometry::{analytic::AnalyticCurveSegment, GeometryRouter};
+use ifc_lite_geometry::GeometryRouter;
 use ifc_lite_processing::{extrusion_nominal_quantities, AnalyticQuantitySources};
 
 /// A complete sum over supported extrusion leaves, in absolute IFC world metres.
@@ -80,14 +80,11 @@ pub fn expected_with(mut decoder: EntityDecoder<'_>, sources: &AnalyticQuantityS
                     - m[4] * (m[1] * m[10] - m[9] * m[2]) + m[8] * (m[1] * m[6] - m[5] * m[2]);
                 result.volume += determinant.abs() * quantity.nominal_volume;
                 result.parts += 1;
-                let local_bbox = local_bbox(source);
-                match (&mut result.bbox, local_bbox) {
-                    (Some(bbox), Some(local)) => {
-                        for x in [local[0], local[3]] {
-                            for y in [local[1], local[4]] {
-                                for z in [local[2], local[5]] { extend_bbox(bbox, transform(m, [x, y, z])); }
-                            }
-                        }
+                // The swept polygon's vertices bound it under any affine map; a local box's
+                // corners do not: rotated, they bound the box, not the shape inside it.
+                match (&mut result.bbox, super::quantities::solid_vertices(source)) {
+                    (Some(bbox), Some(vertices)) => {
+                        for p in vertices { extend_bbox(bbox, transform(m, p)); }
                     }
                     _ => result.bbox = None,
                 }
@@ -103,24 +100,6 @@ pub fn expected_with(mut decoder: EntityDecoder<'_>, sources: &AnalyticQuantityS
 
 fn empty_bbox() -> [f64; 6] {
     [f64::INFINITY, f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY]
-}
-fn local_bbox(source: &ifc_lite_geometry::analytic::AnalyticExtrusion) -> Option<[f64; 6]> {
-    let profile = source.profile.as_ref()?;
-    let solid = source.position_matrix.as_ref().unwrap_or(&IDENTITY);
-    let profile_frame = profile.profile_position.as_ref().unwrap_or(&IDENTITY);
-    let axis = source.axis_unit_vector?;
-    let depth = source.depth?;
-    let mut bbox = empty_bbox();
-    for segment in profile.loops.iter().flat_map(|boundary| &boundary.segments) {
-        let AnalyticCurveSegment::Line { start, end } = segment else { return None; };
-        for point in [*start, *end] {
-            let p = transform(profile_frame, point);
-            for height in [0., depth] {
-                extend_bbox(&mut bbox, transform(solid, std::array::from_fn(|i| p[i] + height * axis[i])));
-            }
-        }
-    }
-    Some(bbox)
 }
 fn push_items(map: &ifc_lite_core::DecodedEntity, frame: [f64; 16], path: Vec<u32>,
     decoder: &mut EntityDecoder, stack: &mut Vec<Item>) -> Result<(), String> {

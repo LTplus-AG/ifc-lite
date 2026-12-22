@@ -1,5 +1,11 @@
 # @ifc-lite/lca
 
+## 0.3.1
+
+### Patch Changes
+
+- [#13834](https://github.com/LTplus-AG/ifc-lite/pull/13834) [`fde1d5d`](https://github.com/LTplus-AG/ifc-lite/commit/fde1d5d8767e75b89a90249cc8e39b3eb874381b) Thanks [@louistrue](https://github.com/louistrue)! - Leave lexical LCA matches unassigned when a stone slab measurement conflicts with the dataset thickness, a stone worktop is paired with a roof, ceiling or floor, or a masonry name names another material after a negation.
+
 ## 0.3.0
 
 ### Minor Changes

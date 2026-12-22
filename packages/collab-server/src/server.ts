@@ -71,14 +71,12 @@ export interface StartCollabServerOptions {
    */
   authorizeBlob?: BlobAuthorizeFn | null;
   /**
-   * Registry authorizer override. The default adapts `authenticate` with a
-   * pseudo-room. Room-scoped credential schemes must not relax their resource
-   * binding to satisfy it; supply an independently trusted project-membership
-   * authorizer instead. `createAccessControl` denies registry access by
-   * default because its room-link tokens carry no such membership.
-   * `null` disables auth (anonymous registry).
+   * Registry authorizer. Omission denies access. Pass an independent
+   * authorizer, 'authenticate' to explicitly adapt the websocket hook for
+   * the registry pseudo-room, or null to explicitly allow anonymous access.
+   * Room-link authentication is scoped to individual rooms.
    */
-  authorizeRegistry?: RegistryAuthorizeFn | null;
+  authorizeRegistry?: RegistryAuthorizeFn | 'authenticate' | null;
   /**
    * Require a bearer token (compared against this shared secret) for the
    * `/metrics` diagnostics endpoint, which labels gauges with raw room
@@ -134,10 +132,8 @@ export interface StartCollabServerOptions {
    * 10-registry.md): push/pull content-addressed layers, refs with
    * server-side merge-policy enforcement, and review objects. Off by
    * default. Pass `true` for an in-memory registry, or supply a store.
-   * Authorization derives from `authenticate` exactly like the blob
-   * route: any authenticated principal may read, writes require write
-   * capability, and the principal's userId becomes the acting resolver
-   * for merges and waivers.
+   * Set `authorizeRegistry` independently to grant access. The returned
+   * principal's userId becomes the acting resolver for merges and waivers.
    */
   layerRegistry?: boolean | { store?: LayerRegistryStore; maxBytes?: number; webhooks?: RegistryWebhook[] };
 }
@@ -153,6 +149,8 @@ export interface CollabServerHandle {
 export async function startCollabServer(
   opts: StartCollabServerOptions = {},
 ): Promise<CollabServerHandle> {
+  // Reject invalid intervals before allocating the room manager and its expiry sweep.
+  const keepaliveIntervalMs = resolveKeepaliveMs(opts.keepaliveIntervalMs);
   const persistence = opts.persistence ?? new MemoryPersistence();
   const authenticate = opts.authenticate ?? allowAnonymousEditor;
   const roomManager = new RoomManager({
@@ -173,22 +171,15 @@ export async function startCollabServer(
     opts.authorizeBlob === null
       ? undefined
       : opts.authorizeBlob ?? makeBlobAuthorizer(authenticate);
-  // Registry: opt-in; authorization derives from `authenticate` like the
-  // blob route (anonymous default stays anonymous, real auth gates writes).
+  // Mounting the registry does not grant access to it.
   const layerRegistry: LayerRegistryStore | undefined = opts.layerRegistry
     ? typeof opts.layerRegistry === 'object' && opts.layerRegistry.store
       ? opts.layerRegistry.store
       : new MemoryLayerRegistry()
     : undefined;
-  const authorizeRegistry: RegistryAuthorizeFn | undefined = !layerRegistry
-    ? undefined
-    : opts.authorizeRegistry === null
-      ? undefined
-      : opts.authorizeRegistry ?? makeRegistryAuthorizer(authenticate);
-  // Validate at STARTUP, not per connection: a throw inside the connection
-  // handler is swallowed by its own .catch, so a misconfigured server would
-  // come up healthy and only misbehave once someone connected.
-  const keepaliveIntervalMs = resolveKeepaliveMs(opts.keepaliveIntervalMs);
+  const authorizeRegistry = opts.authorizeRegistry === 'authenticate'
+    ? opts.authenticate && makeRegistryAuthorizer(opts.authenticate)
+    : opts.authorizeRegistry;
   const metricsToken = opts.metricsToken ?? process.env.COLLAB_METRICS_TOKEN;
   const metrics = opts.metrics ?? defaultMetrics;
   const peersGauge = metrics.gauge(
@@ -355,7 +346,7 @@ export async function startCollabServer(
             ws.close(1011, 'connection setup failed');
           }
         } catch {
-          // ignore close errors
+          // swallow-ok: setup failure was logged above and the peer may already be gone.
         }
       });
     });

@@ -1,6 +1,7 @@
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
+use crate::buckets::Buckets;
 use crate::JsString;
 use std::collections::{HashMap, HashSet};
 use crate::model::{DiffEntry, DiffState, EntityFingerprint};
@@ -14,22 +15,19 @@ pub fn detect_split_merge<'a, R>(entries: &[DiffEntry<'a, R>], use_geometry: boo
     settings: SplitSettings, families: Option<&[Vec<JsString>]>) -> Option<Vec<SplitMergeClaim<'a, R>>> {
     if !use_geometry { return None; }
     let resolver = ClassFamilies::new(families);
-    // Vec buckets preserve JavaScript Map insertion order.
-    let mut added: Vec<(JsString, Vec<&EntityFingerprint<R>>)> = vec![];
-    let mut deleted: Vec<(JsString, Vec<&EntityFingerprint<R>>)> = vec![];
+    let mut added = Buckets::default();
+    let mut deleted = Buckets::default();
     for entry in entries {
         let entity = match entry.state { DiffState::Added => entry.head, DiffState::Deleted => entry.base, _ => None };
         let Some(entity) = entity else { continue; };
         if !entity.aabb.as_ref().is_some_and(usable_aabb) { continue; }
         let side = if entry.state == DiffState::Added { &mut added } else { &mut deleted };
-        let family = resolver.family_of(&entity.ifc_type);
-        if let Some((_, bucket)) = side.iter_mut().find(|(key, _)| key == &family) { bucket.push(entity); }
-        else { side.push((family, vec![entity])); }
+        side.push(resolver.family_of(&entity.ifc_type), entity);
     }
     let mut claims = vec![];
     for (wholes, other, kind) in [(&deleted, &added, SplitMergeKind::Split), (&added, &deleted, SplitMergeKind::Merge)] {
-        for (family, wholes) in wholes {
-            let Some((_, pieces)) = other.iter().find(|(key, _)| key == family) else { continue; };
+        for (family, wholes) in &wholes.groups {
+            let Some(pieces) = other.get(family) else { continue; };
             let in_place = in_place(wholes, pieces, kind, settings);
             let taken: HashSet<_> = in_place.iter().flat_map(|c| c.pieces.iter().map(|p| *p as *const _)).collect();
             let remaining: Vec<_> = pieces.iter().copied().filter(|p| !taken.contains(&(*p as *const _))).collect();
@@ -59,13 +57,18 @@ fn tiebreak<R>(claim: &SplitMergeClaim<'_, R>) -> JsString {
         .chain(claim.pieces.iter().map(|p| &p.key)).collect();
     JsString::concat(&parts, "\0")
 }
-pub fn resolve_claim_conflicts<R>(mut claims: Vec<SplitMergeClaim<'_, R>>) -> Vec<SplitMergeClaim<'_, R>> {
-    claims.sort_by(|a, b| compare_rank(&rank(a), &rank(b)).then_with(|| cmp_code_units(&tiebreak(a), &tiebreak(b))));
+pub fn resolve_claim_conflicts<R>(claims: Vec<SplitMergeClaim<'_, R>>) -> Vec<SplitMergeClaim<'_, R>> {
+    // Derive each sort key once. The tiebreak stays one NUL-joined UTF-16
+    // string: comparing its parts as a tuple would reorder keys that contain
+    // NUL. The sort is stable, so equal keys keep their input order.
+    let mut keyed: Vec<_> = claims.into_iter().map(|claim| (rank(&claim), tiebreak(&claim), claim)).collect();
+    keyed.sort_by(|a, b| compare_rank(&a.0, &b.0).then_with(|| cmp_code_units(&a.1, &b.1)));
+    let (ranks, claims): (Vec<_>, Vec<_>) = keyed.into_iter().map(|(rank, _, claim)| (rank, claim)).unzip();
     let mut claimed_by = HashMap::new();
     let mut accepted = HashSet::new();
     let mut contested_at = HashMap::new();
     for (index, candidate) in claims.iter().enumerate() {
-        let rank = rank(candidate);
+        let rank = ranks[index];
         let entities = participants(candidate);
         if entities.iter().any(|e| contested_at.get(e).is_some_and(|at| compare_rank(at, &rank).is_eq())) { continue; }
         let blockers: HashSet<usize> = entities.iter().filter_map(|e| claimed_by.get(e).copied()).filter(|i| accepted.contains(i)).collect();
@@ -75,7 +78,7 @@ pub fn resolve_claim_conflicts<R>(mut claims: Vec<SplitMergeClaim<'_, R>>) -> Ve
             continue;
         }
         for blocker in blockers {
-            let blocked_rank = self::rank(&claims[blocker]);
+            let blocked_rank = ranks[blocker];
             if !compare_rank(&blocked_rank, &rank).is_eq() { continue; }
             accepted.remove(&blocker);
             for entity in participants(&claims[blocker]) {

@@ -207,6 +207,11 @@ test('#9259 real IFC quality evidence survives threshold edits, documentation ca
   await loadModel(page);
   await openPanels(page);
   expect(await run(page, { mode: 'hard', reportTouch: false })).toBeGreaterThan(0);
+  // #13340: Quality gates folds into the section strip once results exist; expand it to inspect cards and edit thresholds.
+  const qualitySection = page.locator('[data-clash-section-strip]').getByRole('button', { name: /^Quality gates/i });
+  await expect(qualitySection).toHaveAttribute('aria-expanded', 'false');
+  await qualitySection.click();
+  await expect(qualitySection).toHaveAttribute('aria-expanded', 'true');
   const gates = page.locator('[data-quality-rule]');
   await expect(gates.first()).toBeVisible();
   // Count physical source entities from loaded geometry, independently of the

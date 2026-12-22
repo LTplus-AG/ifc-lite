@@ -1,6 +1,6 @@
 # Parsing IFC Files
 
-The browser geometry engine requires each IFC source to be smaller than 2 GiB
+The whole-file WebAssembly API requires each IFC source to be smaller than 2 GiB
 (2,147,483,648 bytes). Smaller sources may still exhaust available memory.
 `assertWasmSourceSize(byteLength)` throws `WasmSourceSizeError` at or above
 `WASM_SOURCE_BYTE_LIMIT`; all three are exported by `@ifc-lite/parser`.
@@ -8,8 +8,44 @@ The parser skips whole-source WASM scans at that same boundary. Compact entity
 indexes reject byte offsets or lengths outside the unsigned 32-bit range instead
 of wrapping them. These checks do not raise the browser engine's capacity.
 
+## Opening large IFC files in the web viewer
 
-Complete guide to parsing IFC files with IFClite, covering both IFC4 (STEP) and IFC5 (IFCX) formats.
+With the default **exact geometry engine**, the web viewer automatically
+streams a standalone local STEP `.ifc` file at **500 MiB (524,288,000 bytes)
+or larger** via OPFS and on-demand WebGPU tiles. Between 500 MiB and 2 GiB,
+missing WebGPU/OPFS prerequisites fall back to the standard local admission
+pipeline; at **2 GiB (2,147,483,648 bytes) or larger**, streaming is mandatory
+because the whole-file WASM loader cannot accept files at that size. If you
+selected the experimental retained engine, it refuses files at 2 GiB or larger
+before reading them. Choose **Retry** to reopen the file with the exact engine.
+
+A preview can appear while the viewer indexes
+the rest of the file. Reopening uses a cached index while the viewer checks
+the file for changes. If it detects a change, it rebuilds the index.
+
+Use a regular browser window with WebGPU and allow persistent storage for
+the viewer site. The viewer checks the estimated quota and tests synchronous
+file access in the browser's origin private file system (OPFS) before
+replacing the current model. It also requires the browser to grant persistent
+storage for files at or above the threshold. A browser can deny this even in
+a regular window. If that happens, check site permissions or use the native
+CLI. If space is low, clear unneeded cached models and free disk space.
+Quota estimates cannot guarantee that later writes will succeed.
+
+The **read-only streaming** banner identifies this mode. You can navigate,
+pick elements, inspect properties on demand, hide or isolate elements, and
+use sections or the clip box. Editing, clash detection, model export,
+measurement snapping, and adding federated models are unavailable.
+Open an extracted STEP file directly. Archives, IFCX overlays, and layer
+merges do not use this route.
+
+Files below 500 MiB keep their normal full-edit loading behavior. To force
+streaming on a smaller standalone IFC, add `?perf.unbounded=1` to the viewer
+URL before opening it. To keep a 500 MiB to < 2 GiB file on the full-edit
+loader (for editing, export, clash detection, or federation), add the kill
+switch `?perf.unbounded=0` to the viewer URL. Neither flag changes the
+selected engine or disables automatic streaming at 2 GiB or larger for the
+exact engine.
 
 ## Overview
 
@@ -458,6 +494,30 @@ console.log(`Schema: ${result.schemaVersion}`);  // 'IFC5'
 console.log(`Parse time: ${result.parseTime}ms`);
 ```
 
+A node is read as a type, such as `IfcValveType`, and not as an occurrence when
+its class has a type class in the IFC schema and one of these holds:
+
+- another node of that class inherits it through the matching edge (`valveType`
+  for `IfcValve`),
+- it states `ifcxparam::row` or `ifcxparam::catalog` of its own and no type, as a
+  catalog entry nothing uses yet does.
+
+A node whose class already is a type class is a type too. Types are related to
+their occurrences by `IfcRelDefinesByType` and are not in the spatial tree.
+
+The stored inputs of a parametric object are read as one property set,
+`IfcxParam_Values`, on the type and on each occurrence. The occurrence shows the
+type's values with its own over them. Numbers are SI and carry an IFC measure
+type when the file embeds the pinned definition; a temperature difference has
+none, because IFC's temperature measure is absolute. Other `ifcxparam::` keys
+are not properties. The set is read-only: `MutablePropertyView` and the MCP
+draft layer tools refuse to change it, since a changed input needs the object to
+be evaluated again. If a layer states the same set itself, in any form, the
+stored inputs win. The IFCX exporters (`Ifc5Exporter` with
+`onlyKnownProperties: false`, and `IfcxWriter`) write no parametric data and put
+these values under a `user::` prefix, so their file reopens with an ordinary,
+editable `User IfcxParam_Values` set.
+
 To refresh stale parametric bodies in a browser, pass an evaluator to
 `parseIfcx`, `parseFederatedIfcx`, or `addIfcxOverlay`:
 
@@ -490,8 +550,8 @@ present but is not a JSON object reports `invalidStamp`. With a valid pin,
 an empty stamp (`ifcxparam::derived` set to `{}`) reports `outputDigest` because
 the digest map is missing. A valid stamp with `outputDigest: {}` can describe
 a conditional bake that emitted no children. Required envelopes still apply.
-An inheritance cycle or a truncated inherited input reports pending with code
-`unverified` and keeps the stored geometry without dispatching an evaluator.
+An inheritance cycle or a truncated inherited input reports `unverified` with
+that code and keeps the stored geometry without dispatching an evaluator.
 Two inheritance branches carrying a single ancestor’s input share one
 authored opinion. Separate authors conflict even when their values match.
 A forbidden type override or conflicting inherited
@@ -503,8 +563,8 @@ A baked child's digest covers its authored template reference and its own
 null attribute masks, even though those masks disappear from the visible
 attribute map. If the template
 supplies or masks the mesh, transform, visibility, diffuse color or opacity, the digest
-cannot verify those inherited values. The reader reports pending with
-code `unverified` and keeps the stored geometry without evaluation.
+cannot verify those inherited values. The reader reports `unverified` with that
+code and keeps the stored geometry without evaluation.
 The same applies to inherited USD removal masks and missing or cyclic
 baked templates, even when the child
 owns its mesh. The missing information could affect placement or visibility.
@@ -540,16 +600,40 @@ v1 or unversioned stamps. Evaluators can also express an empty Body or Body part
 and indices stays current on reopen. An empty mesh cannot satisfy a
 required clearance envelope. Non-type edges
 contribute to the stored input hash but cannot supply typed values for
-evaluation. A stale template-only value reports pending instead of dispatching
+evaluation. A stale template-only value reports `stale` instead of dispatching
 an incomplete request. An explicitly unsupported stamp language reports
 `unverified` and prevents evaluation. In both cases the reader keeps the
 stored geometry.
 
-When the input hash matches but the reader cannot fully verify the stored
-bake, it reports pending with code `unverified`. If a profile change triggers
-a successful refresh, the reader uses the refreshed meshes for extraction.
-The diagnostic still refers to the stored bake. Diagnostic silence alone
-cannot authorize a write or certify all transitive dependencies.
+Each occurrence reports at most one status. An occurrence whose stamps and
+digests match its inputs reports `unverified` without a code, because matching
+stamps do not show that the geometry follows from the inputs. With a code, a
+check could not finish: `unverified` for the cases above, or `limitMesh` for a
+baked mesh of more than 1,000,000 points (50,000,000 in one file). An occurrence
+the evaluator refreshed is current and reports nothing. If the evaluator finds
+the same source hash but other geometry, the stored geometry stays and the
+occurrence reports `unverified` with code `outputDigest`. A bake whose digests do
+not match is `invalid`, also when the file does not hold its definition or
+another check could not finish. Baked geometry without a derived record is
+checked against its own marker, and is `invalid` on a node with a pin.
+
+The parse result exposes these reports in `paramDiagnostics`. When a stored
+bake fails its output digest check, the reader puts its meshes in
+`displayOnlyMeshes`. The viewer shows those meshes with a warning. The
+ordinary `meshes` array excludes them, so geometry analysis and model exports
+use only the remaining meshes. A bake reported as `unverified` retains its
+place in the ordinary mesh array. Layer publishing and collaboration layer
+merges keep the original layer and report the affected paths.
+
+Type nodes are not placed objects, so the reader does not draw their geometry.
+A type node is a node with an IFC type class (`IfcValveType`), a node that an
+occurrence inherits through the edge named after its class (`valveType` for
+`IfcValve`), a classless node that another classless node inherits through a
+`*Type` edge, or a node with its own `ifcxparam::row` or `ifcxparam::catalog` and
+no `*Type` edge. An element whose class has no type class in IFC stays an
+element. This holds for files without `ifcxparam::` keys too. Occurrences still
+draw the geometry they inherit, also when only their type lists them. A type node
+that carries a derived record or baked children is `invalid`.
 
 ### IFC5 Features
 

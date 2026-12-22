@@ -6,6 +6,10 @@
  * Relationships display component for IFC element structural relationships.
  */
 
+import { IconButton } from '@/components/ui/icon-button';
+import { PlainButton } from '@/components/ui/plain-button';
+import { TEXT_LINK_CLASS } from '@/components/ui/text-link';
+import { cn } from '@/lib/utils';
 import { CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Link2, Focus, ChevronDown } from 'lucide-react';
 import type { EntityRelationshipsData } from '@ifc-lite/sdk';
@@ -122,18 +126,17 @@ export function RelationshipsCard({ relationships, populationUnavailable = false
                 />
               ))}
               {visibleExactRelations.length < exactRelations.length && (
-                <button
-                  className="mt-1 text-xs text-primary hover:underline"
+                <PlainButton
+                  className={cn(TEXT_LINK_CLASS, 'mt-1 text-xs')}
                   onClick={() => setExactPage({
                     key: exactKey,
                     count: Math.min(visibleExactCount + EXACT_RELATION_PAGE_SIZE, exactRelations.length),
                   })}
-                  type="button"
                 >
                   {t('relationshipCard.showMore', {
                     count: Math.min(EXACT_RELATION_PAGE_SIZE, exactRelations.length - visibleExactCount),
                   })}
-                </button>
+                </PlainButton>
               )}
             </div>
           )}
@@ -148,10 +151,9 @@ function RelationshipEdgeItem({ relation, onSelect }: {
   onSelect?: (id: number) => void;
 }) {
   return (
-    <button
-      className="flex items-center gap-2 text-xs py-0.5 w-full text-left hover:text-primary transition-colors"
+    <PlainButton row
+      className="flex items-center gap-2 text-xs py-0.5 hover:text-primary"
       onClick={() => onSelect?.(relation.entity.id)}
-      type="button"
       title={`#${relation.relationshipId} ${relation.relationshipType}`}
     >
       <span className="font-mono text-muted-foreground text-2xs">
@@ -161,7 +163,7 @@ function RelationshipEdgeItem({ relation, onSelect }: {
         {relation.entity.name || relation.entity.type}
       </span>
       <span className="text-2xs text-muted-foreground ml-auto shrink-0">{relation.relationshipType}</span>
-    </button>
+    </PlainButton>
   );
 }
 
@@ -170,15 +172,14 @@ export function RelItem({ item, onSelect }: {
   onSelect?: (id: number) => void;
 }) {
   return (
-    <button
-      className="flex items-center gap-2 text-xs py-0.5 w-full text-left hover:text-primary transition-colors"
+    <PlainButton row
+      className="flex items-center gap-2 text-xs py-0.5 hover:text-primary"
       onClick={() => onSelect?.(item.id)}
-      type="button"
     >
       <span className="font-mono text-muted-foreground text-2xs">#{item.id}</span>
       <span className="text-foreground truncate">{item.name || item.type}</span>
       <span className="text-2xs text-muted-foreground ml-auto shrink-0">{item.type}</span>
-    </button>
+    </PlainButton>
   );
 }
 
@@ -193,10 +194,9 @@ function GroupItem({ item, onSelect, onIsolateMembers }: {
   const { t } = useTranslation();
   return (
     <div className="flex items-center gap-2 py-0.5 group/rel">
-      <button
-        className="flex items-center gap-2 text-xs flex-1 min-w-0 text-left hover:text-primary transition-colors"
+      <PlainButton
+        className="flex items-center gap-2 text-xs flex-1 min-w-0 text-left hover:text-primary"
         onClick={() => onSelect?.(item.id)}
-        type="button"
         title={t('properties.relationships.showGroupAttributesTooltip')}
       >
         <span className="font-mono text-muted-foreground text-2xs">#{item.id}</span>
@@ -204,16 +204,16 @@ function GroupItem({ item, onSelect, onIsolateMembers }: {
           {item.name || t('properties.relationships.groupFallbackName', { id: item.id })}
         </span>
         {item.type && <span className="text-2xs text-muted-foreground ml-auto shrink-0">{item.type}</span>}
-      </button>
+      </PlainButton>
       {onIsolateMembers && (
-        <button
-          className="shrink-0 p-0.5 text-muted-foreground hover:text-primary transition-colors"
+        <IconButton
+          label={t('properties.relationships.isolateGroupMembersTooltip')}
+          size="icon-2xs"
+          className="shrink-0 text-muted-foreground"
           onClick={() => onIsolateMembers(item.id)}
-          type="button"
-          title={t('properties.relationships.isolateGroupMembersTooltip')}
         >
-          <Focus className="h-3.5 w-3.5" />
-        </button>
+          <Focus />
+        </IconButton>
       )}
     </div>
   );

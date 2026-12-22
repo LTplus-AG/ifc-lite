@@ -7,7 +7,7 @@
  * Handles multi-touch gesture handling (orbit, pinch-zoom, pan, tap-to-select)
  */
 
-import { useEffect, type MutableRefObject, type RefObject } from 'react';
+import { useEffect, useEffectEvent, type MutableRefObject, type RefObject } from 'react';
 import type { Renderer, PickResult } from '@ifc-lite/renderer';
 import type { MeshData } from '@ifc-lite/geometry';
 import type { SectionPlane } from '@/store';
@@ -23,7 +23,7 @@ import { placesOnTap, routeToolTap } from './toolTap.js';
 import { createCommandTouchPress } from './commandTouchPress.js';
 import { applyDragNavigation, dragNavigationFor, type DragNavigation } from './dragNavigation.js';
 import { createDragPanAnchor } from './panSurface.js';
-import { openContextMenuAt } from './contextMenuSelection.js';
+import { openTouchContextMenuAt } from './contextMenuSelection.js';
 import { createTouchLongPress, HOLD_MS } from './touchLongPress.js';
 import { withinTapSlop } from './tapSlop.js';
 import { refuseCaptureHeldPick } from '@/lib/viewport-capture';
@@ -78,10 +78,11 @@ export function useTouchControls(params: UseTouchControlsParams): void {
     activeToolRef,
     isInteractingRef,
     selectedEntityIdRef,
-    handlePickForSelection,
     openContextMenu,
-    getPickOptions,
   } = params;
+  // Viewport recreates both callbacks on render. Keep an in-flight press bound to its listeners.
+  const handlePickForSelection = useEffectEvent(params.handlePickForSelection);
+  const getPickOptions = useEffectEvent(params.getPickOptions);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -108,9 +109,9 @@ export function useTouchControls(params: UseTouchControlsParams): void {
     let disposed = false;
     const command = createCommandTouchPress(canvas, () => activeToolRef.current); // the command tool's press (#9092)
     let pressGrabs = false; // the current press grabs for the command: it has no long press (#9092)
-    const longPress = createTouchLongPress(canvas, (x, y) => { if (touchState.tapStartedHeld) return;
-      void openContextMenuAt({ canvas, renderer, getPickOptions, openContextMenu }, x, y)
-        .catch((error: unknown) => console.warn('[Viewport] Touch context menu pick failed:', error));
+    const longPress = createTouchLongPress(canvas, (x, y) => {
+      if (touchState.tapStartedHeld) return;
+      return openTouchContextMenuAt({ canvas, renderer, getPickOptions, openContextMenu }, x, y);
     });
 
     // Anchor the orbit pivot to the 3D point directly under a finger.
@@ -171,7 +172,7 @@ export function useTouchControls(params: UseTouchControlsParams): void {
           y: touchState.touches[0].clientY,
         };
         // Record tap start for tap-to-select detection
-        touchState.tapStartTime = Date.now();
+        touchState.tapStartTime = e.timeStamp;
         touchState.tapStartPos = { ...touchState.lastCenter }; touchState.tapStartedHeld = isGeometryRestoreHeld(useViewerStore.getState());
         touchState.didMove = false;
         beginMeasurePress(touchState);
@@ -206,7 +207,7 @@ export function useTouchControls(params: UseTouchControlsParams): void {
       touchState.touches = canvasTouches(canvas, e);
 
       if (touchState.touches.length === 1) {
-        if (longPress.move(touchState.touches[0])) return;
+        if (longPress.move(touchState.touches[0], e.timeStamp - touchState.tapStartTime)) return;
         const dx = touchState.touches[0].clientX - touchState.lastCenter.x;
         const dy = touchState.touches[0].clientY - touchState.lastCenter.y;
 
@@ -285,7 +286,8 @@ export function useTouchControls(params: UseTouchControlsParams): void {
       const previousTouchCount = touchState.touches.length;
       const wasMultiTouch = touchState.multiTouch;
       touchState.touches = canvasTouches(canvas, e);
-      const wasLongPress = touchState.touches.length === 0 ? longPress.end() : false;
+      const tapDuration = e.timeStamp - touchState.tapStartTime;
+      const wasLongPress = touchState.touches.length === 0 ? longPress.end(tapDuration) : false;
 
       // Multi-touch → single-touch transition: re-anchor everything to the
       // remaining finger so the next orbit move computes a clean delta from
@@ -312,7 +314,6 @@ export function useTouchControls(params: UseTouchControlsParams): void {
         // One-finger taps that didn't move and are short of a long press,
         // Either <300ms or a point-placement press before long-press (#9092, #9228).
         // A grab has no long press, so it is a press and a release in place however long it rested.
-        const tapDuration = Date.now() - touchState.tapStartTime;
         const tool = activeToolRef.current;
         const tapped = previousTouchCount === 1 && !wasMultiTouch && !wasLongPress && !touchState.didMove
           && (tapDuration < 300 || ((pressGrabs || tapDuration < HOLD_MS) && placesOnTap(viewportHandlerContext(canvas), tool)));
@@ -394,5 +395,6 @@ export function useTouchControls(params: UseTouchControlsParams): void {
       canvas.removeEventListener('contextmenu', longPress.suppressNativeMenu, { capture: true });
       document.removeEventListener('touchmove', preventOverscroll);
     };
-  }, [isInitialized]);
+  }, [isInitialized, canvasRef, rendererRef, touchStateRef, activeToolRef, isInteractingRef,
+    selectedEntityIdRef, openContextMenu]);
 }

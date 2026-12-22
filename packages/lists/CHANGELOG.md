@@ -1,5 +1,13 @@
 # @ifc-lite/lists
 
+## 3.4.2
+
+### Patch Changes
+
+- Updated dependencies [[`2565347`](https://github.com/LTplus-AG/ifc-lite/commit/2565347f6097543a7f91f2b6b182a131127c7db1)]:
+  - @ifc-lite/data@7.3.1
+  - @ifc-lite/rules@0.8.17
+
 ## 3.4.1
 
 ### Patch Changes

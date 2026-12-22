@@ -1284,6 +1284,9 @@ mod processor_registry_tests;
 #[path = "mapped_walks_tests.rs"]
 mod mapped_walks_tests;
 
+#[path = "router_guards_tests.rs"]
+mod router_guards_tests;
+
 /// #4901 review (Macroscope): a capped B-spline curve edge (degree past
 /// `MAX_BSPLINE_DEGREE`) inside a MAPPED source used to leave the
 /// thread-local `CURVE_CAPPED` flag both unreported (the mapped-item walker
@@ -1420,4 +1423,18 @@ fn decoderless_direction_rejects_parsed_nonfinite_ratios_7670() {
         assert!(read(&entity).is_none(), "non-finite ratios must not become a vector: {literal}");
         assert_eq!(decoder.refused_records(), 0, "decoder-less refusal is uncounted");
     }
+}
+
+#[test]
+fn millimetre_router_scales_translation_without_distorting_the_basis_13373() {
+    let router = GeometryRouter::with_scale_and_rtc(0.001, (4000., 9000., 2.));
+    let mut transform = nalgebra::Matrix4::new(
+        0., -1., 0., 1250.,
+        1.,  0., 0., -500.,
+        0.,  0., 1., 2000.,
+        0.,  0., 0.,    1.,
+    );
+    router.scale_transform(&mut transform);
+    let point = transform.transform_point(&crate::Point3::new(2., 3., 1.));
+    assert_eq!(point, crate::Point3::new(-1.75, 1.5, 3.));
 }

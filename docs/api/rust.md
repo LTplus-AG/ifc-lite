@@ -1473,7 +1473,8 @@ pub use ifc5::{export_ifc5, Ifc5Options};
 pub use json::{export_json, JsonOptions};
 pub use jsonld::{export_jsonld, JsonLdOptions};
 pub use kmz::{ifc_angle_to_kml_heading, try_export_kmz_collada_from_meshes, KmzOptions};
-pub use merged::{export_merged, export_merged_with_stats, MergedOptions, MergedStats};
+pub use merged::{export_merged, export_merged_with_stats, export_merged_models,
+                 export_merged_models_to_writer, MergedModel, MergedOptions, MergedStats};
 pub use obj::{export_obj, export_obj_with_stats, ObjOptions, ObjStats};
 pub use step::{export_step, export_step_json, export_step_with_stats,
                export_step_with_diagnostics, export_step_to_writer_with_diagnostics,
@@ -1554,6 +1555,14 @@ is an `InvalidInput` error (the TypeScript replay skips the latter two; a native
 save refuses rather than drop an edit), as is combining a log with `StepOptions::included` or
 with the per-edit vectors. `LogExportStats` reports the new and modified entity
 counts the header states and the warnings the TypeScript exporter would give.
+
+`export_merged_models_to_writer(models, opts, &mut writer)` accepts the same
+`&[MergedModel]` and `&MergedOptions` as `export_merged_models` and returns
+`std::io::Result<MergedStats>`. It buffers writes and flushes before returning.
+Conversion refusals return `InvalidData`. A failed write can leave a prefix in
+the destination. Write to a temporary file and check `unmerged_model_count`
+and `unit_rescale_required` before publishing it.
+
 `export_merged_models_with_logs(models, logs, opts)` is `export_merged_models`
 with a log per model: each edited model is first written through
 `export_step_with_log` in its own schema, as `MergedExporter.exportAsync` bakes

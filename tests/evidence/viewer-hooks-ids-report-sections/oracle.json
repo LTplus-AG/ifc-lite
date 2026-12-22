@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "List passing entities before failing ones in buildEntityRows (idsReportSections.ts) so the ENTITY_ROWS_CAP truncation can hide failures behind passes and fails idsExportService.test.ts.",
-  "key": "apps/viewer/src/hooks/ids/idsReportSections.ts",
-  "mutation": "tests/evidence/viewer-hooks-ids-report-sections/list-passing-entities-first.oracle.patch",
-  "test": "apps/viewer/src/hooks/ids/idsExportService.test.ts"
-}

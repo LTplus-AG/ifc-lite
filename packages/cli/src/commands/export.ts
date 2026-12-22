@@ -10,6 +10,7 @@
  * and schema conversion on export.
  */
 
+import { localModelPath } from '../model-input.js';
 import { writeFile } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { escapeCsvCell, StepExporter } from '@ifc-lite/export';
@@ -27,9 +28,7 @@ import { exportGeoParquet, geoParquetOutPath } from './export-geoparquet.js';
 import type { ComparisonOp } from '@ifc-lite/sdk';
 import type { CliColumnBim, CliEntityLike, CliPropertyItem, CliQuantityItem } from './cli-bim-types.js';
 
-/**
- * Parse a --where filter string into psetName, propName, operator, value.
- */
+/** Parse a --where filter string into psetName, propName, operator, value. */
 export function parseWhereFilter(filter: string): { psetName: string; propName: string; operator: string; value?: string } {
   const dotIdx = filter.indexOf('.');
   if (dotIdx <= 0) {
@@ -163,7 +162,8 @@ export function exportFilePath(args: string[]): string | undefined {
 
 export async function exportCommand(args: string[], internal?: { retainedChild: true }): Promise<void> {
   const filePath = exportFilePath(args);
-  const overInput = filePath && outputOverInput(args, ['--out', '--retained-report'], filePath);
+  const local = localModelPath(filePath);
+  const overInput = local && outputOverInput(args, ['--out', '--retained-report'], local);
   if (overInput) fatal(`${overInput} is the input model; pass a different output path`);
   const format = getFlag(args, '--format') ?? 'csv';
   const rhinoArgs = format === '3dm' ? validateRhinoArgs(args) : undefined;

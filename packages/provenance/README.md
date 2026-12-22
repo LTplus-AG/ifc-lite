@@ -63,6 +63,12 @@ kinds against frozen v0 hashes. The [merge battery](./test/merge-battery.test.ts
 checks the certified merge model. Neither suite needs an application consumer
 or an external IFC fixture.
 
+Verified on `main` on 2026-12-19: no workspace package or app depends on this
+package. Beyond its own suites and that CI job, `rust/git` follows
+`SPEC.md` §3 (departing from it on entity keys), the ifc-git architecture notes
+(`docs/architecture/ifc-git/`) build on it, and revert-oracle evidence under
+`tests/evidence/` is keyed to its source paths.
+
 ## What it does
 
 Pure and store-agnostic (like `@ifc-lite/diff`): it never touches a parser,
@@ -83,8 +89,15 @@ WASM, or a renderer. Callers supply node payloads and an async
 - `footprint.ts` - AABB footprints and the conflict predicate used by the
   merge model.
 - `merge-model.ts` / `merge-battery.ts` / `commutation.ts` - the
-  certified-merge soundness model and its test battery;
-  `merge-battery-workload.ts` holds the battery's seeded workload.
+  certified-merge soundness model and its test battery.
+  `merge-model-hosting.ts` owns hosted-opening containment and void re-cutting.
+  `merge-model-footprint.ts` computes merge-op footprints and states the scope
+  of the soundness argument.
+- `merge-battery-workload.ts` generates the models and operations.
+  `merge-battery-schedules.ts` shares the seeded schedule stream between the
+  baseline battery and `merge-battery-ablation.ts`.
+  `merge-battery-sensitivity.ts` varies scoring and generation semantics across
+  the derived-cut sensitivity grid.
 
 ## Develop
 

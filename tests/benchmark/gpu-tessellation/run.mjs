@@ -26,7 +26,11 @@ if (expectedModels !== undefined && (!Number.isSafeInteger(expectedModels) || ex
   throw new Error('--expect-models must be a positive integer');
 }
 
-const fixtures = ['tests/fixtures/synthetic-retained/f-c-extrusion.ifc'];
+const fixtures = [
+  'tests/fixtures/synthetic-retained/f-c-extrusion.ifc',
+  // A fillet tangent on the vertical axis can silently change volume on Metal.
+  'tests/benchmark/gpu-tessellation/filleted-beam.ifc',
+];
 const corpus = new URL('./corpus-models.txt', import.meta.url);
 const gateFile = values.gate ?? (values.fixtures ? new URL('./fixture-thresholds.json', import.meta.url) : null);
 const thresholds = gateFile ? validateThresholds(JSON.parse(await readFile(gateFile, 'utf8'))) : {};

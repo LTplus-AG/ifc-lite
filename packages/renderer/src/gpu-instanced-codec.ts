@@ -20,6 +20,7 @@
  *    single `GPUCommandEncoder` / `queue.submit()`.
  */
 
+import { stageVertexWords } from './gpu-vertex-staging.js';
 import { computeDispatch2D, hasGpuCompute, INSTANCED_EXPAND_WGSL, packOct16x2 } from './gpu-geometry-codec-shaders.js';
 import { encodeExpandSingleIndexArray, releaseTopologyDict } from './gpu-topology-dict.js';
 
@@ -163,7 +164,8 @@ function dispatchSimple(
   const srcBuf = device.createBuffer({ label: srcLabel, size: Math.max(16, srcData.byteLength), usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
   transient.push(srcBuf);
   device.queue.writeBuffer(paramBuf, 0, new Uint32Array([count, dstOffset, strideX, 0]));
-  device.queue.writeBuffer(srcBuf, 0, srcData);
+  if (srcLabel === 'inst-tpl-16b') stageVertexWords(device, encoder, srcBuf, 0, srcData, transient);
+  else device.queue.writeBuffer(srcBuf, 0, srcData);
 
   const bg = device.createBindGroup({
     layout,

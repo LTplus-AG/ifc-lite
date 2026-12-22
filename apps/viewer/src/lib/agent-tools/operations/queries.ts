@@ -1,11 +1,11 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
-import type { JSONSchemaType } from 'ajv';
 import { mainViewerToolDefinitions } from '../main-viewer-tool-definitions';
 import { mainViewerTool, usableModel } from '../main-viewer-dispatch';
-import { operation, viewerOperation, type OperationContext, type ViewerOperationContext } from './contract';
+import { schemaOperation, schemaViewerOperation, type OperationContext, type ViewerOperationContext } from './contract';
 import { internal } from './refusals';
+import { parseRecordInput } from './schema-parsers';
 
 /** Inputs and implementations come from the native viewer tools, not a second query vocabulary. */
 const queries = [
@@ -27,11 +27,11 @@ export const queryOperations = queries.map(([toolId, id, owner]) => {
   if (!definition || !tool || !definition.readOnly) throw internal(`Missing native read contract: ${toolId}`);
   const { model_id: _target, ...properties } = definition.inputSchema.properties;
   // The canonical tool catalogue is runtime JSON Schema, not generated TypeScript.
-  const schema = { ...definition.inputSchema, properties, required: definition.inputSchema.required?.filter(key => key !== 'model_id') ?? [], additionalProperties: false } as unknown as JSONSchemaType<Record<string, unknown>>;
+  const schema: Record<string, unknown> = { ...definition.inputSchema, properties, required: definition.inputSchema.required?.filter(key => key !== 'model_id') ?? [], additionalProperties: false };
   const metadata = { id, owner, description: definition.description, effects: ['read'] as const, capability: 'read' as const, implementation: 'sdk' as const, outputSchema };
   const wire = (result: Awaited<ReturnType<typeof tool.run>>) => ({ native_json: JSON.stringify(result.structured ?? null), text: result.text });
-  if (tool.needs === 'none') return viewerOperation(metadata, schema, async (input, context: ViewerOperationContext) => wire(await tool.run(context.host, input, context)));
-  return operation(metadata, schema, async (input, context: OperationContext) => wire(
+  if (tool.needs === 'none') return schemaViewerOperation(metadata, schema, parseRecordInput, async (input, context: ViewerOperationContext) => wire(await tool.run(context.host, input, context)));
+  return schemaOperation(metadata, schema, parseRecordInput, async (input, context: OperationContext) => wire(
     // The executor admits any model with a store; a tool that needs STEP source refuses as it does natively (#10669).
     await tool.run(context.host, usableModel(context.model, tool.needs, toolId), input, context)));
 });

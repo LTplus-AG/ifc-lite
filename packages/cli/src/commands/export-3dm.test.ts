@@ -30,8 +30,9 @@ it('exports a real IFC wall to a readable 3dm with IFC identity', async () => {
   const doc = rhino.File3dm.fromByteArray(new Uint8Array(await readFile(out)));
   expect(doc).not.toBeNull();
   try {
-    expect(doc!.objects().count).toBeGreaterThan(0);
-    expect(doc!.objects().get(0).attributes().getUserString('IFC::GlobalId')).toBeTruthy();
+    expect(doc!.objects.count).toBeGreaterThan(0);
+    const [first] = doc!.objects;
+    expect(first.attributes.getUserString('IFC::GlobalId')).toBeTruthy();
   } finally { (doc as unknown as { delete(): void } | null)?.delete(); }
 }, 60000);
 // Import decision D3 (docs/architecture/rhino-3dm-export.md, "Layer user text"): the spatial
@@ -44,7 +45,7 @@ it('stamps the spatial layers of FZK-Haus with their IFC identity', async () => 
   const doc = rhino.File3dm.fromByteArray(new Uint8Array(await readFile(out)));
   expect(doc).not.toBeNull();
   try {
-    const layers = doc!.layers();
+    const layers = doc!.layers;
     const stamped = Object.fromEntries(Array.from({ length: layers.count }, (_, i) => layers.get(i))
       .filter(l => l.userStringCount > 0)
       .map(l => [l.fullPath, Object.fromEntries(l.getUserStrings() as unknown as [string, string][])]));

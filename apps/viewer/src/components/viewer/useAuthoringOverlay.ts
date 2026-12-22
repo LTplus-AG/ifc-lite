@@ -59,7 +59,8 @@ export function useAuthoringOverlay(rendererRef: RefObject<Renderer | null>): {
       if (meshes.length > 0) {
         // Rolled back on a GPU failure, or they would orphan as ghosts.
         const ids = new Set(meshes.map((m) => m.expressId));
-        try { scene.appendToBatches(meshes, device, pipeline, false); idsRef.current.set(channel, ids); }
+        // sourceCounted: a ghost is not model geometry, so it neither joins nor resets the triangle counts (#14111).
+        try { scene.appendToBatches(meshes, device, pipeline, false, true); idsRef.current.set(channel, ids); }
         catch (err) { scene.removeMeshesForEntities(removableOverlayIds(ids)); throw err; }
       }
       if (scene.hasPendingBatches()) scene.rebuildPendingBatches(device, pipeline);

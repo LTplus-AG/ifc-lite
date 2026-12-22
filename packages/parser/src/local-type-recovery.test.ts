@@ -6,7 +6,7 @@
 import { expect, it, vi } from 'vitest';
 import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import { IfcParser, extractTypePropertiesOnDemand } from './index.js';
-import { resolveCurrentTypeId } from './current-type-relationships.js';
+import { resolveCurrentTypeId, resolveCurrentTypeIdForProperties } from './current-type-relationships.js';
 
 const WALLS = 200;
 const guid = (id: number) => String(id).padStart(22, '0');
@@ -59,6 +59,24 @@ it('indexes the model after a few reads when many elements were edited', async (
   expect(read).toBeLessThan(WALLS / 5);
 });
 
+it('indexes the model early when a caller holds the arrays of many added rows', async () => {
+  // Each lookup by reference reads those arrays again, because the caller can change them.
+  const ADDED = 500;
+  const { store, view, editor } = await open();
+  let reads = 0;
+  for (let i = 0; i < ADDED; i++) editor.addEntity('IfcCartesianPoint', [[i, 0, 0]]);
+  for (const { attributes } of view.getNewEntities()) {
+    const point = attributes[0];
+    Object.defineProperty(attributes, 0, { enumerable: true, configurable: true, get() { reads++; return point; } });
+  }
+  editor.setAttribute(wall(9), 'Name', 'Renamed');
+  reads = 0;
+  for (let i = 0; i < WALLS; i++) resolveCurrentTypeIdForProperties(store, wall(i), view);
+  // One walk reads each array a few times. Without the count, dozens of walls cost a walk.
+  expect(reads).toBeGreaterThan(0);
+  expect(reads).toBeLessThan(ADDED * 10);
+});
+
 it('indexes the model once when local reads have cost as much, with the same types before and after', async () => {
   const { editor, reads, typeOf } = await open();
   editor.setAttribute(wall(9), 'Name', 'Renamed');
@@ -81,6 +99,15 @@ const recovery: Array<[string, string[], number, Edit]> = [
   ['a row the parser could not link', unlinked, 1, () => {}],
   ['the same row after a rename', unlinked, 1, editor => { editor.setAttribute(9000, 'Name', 'Renamed'); }],
   ['the same row after an edit to its members', unlinked, 2, editor => { editor.setPositionalAttribute(9000, 4, ['#1000']); }],
+  ['an added row whose member is a literal', [], 2, editor => {
+    editor.removeEntity(5000);
+    editor.addEntity('IfcRelDefinesByType', [guid(9), null, null, null, [{ literal: '#1000' }], '#2']);
+  }],
+  ['an added row whose member was edited to a literal', [], 2, editor => {
+    editor.removeEntity(5000);
+    const { expressId } = editor.addEntity('IfcRelDefinesByType', [guid(9), null, null, null, ['#1001'], '#2']);
+    editor.setPositionalAttribute(expressId, 4, [{ literal: '#1000' }]);
+  }],
   ['an added row restored after a later one', [], 1, (editor, view) => {
     editor.removeEntity(5000);
     const add = (type: string) => editor.addEntity('IfcRelDefinesByType', [guid(9), null, null, null, ['#1000'], type]).expressId;

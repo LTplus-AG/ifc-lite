@@ -208,12 +208,11 @@ function recordedAssignments(store: IfcDataStore): (id: number, subject: number)
 
 /**
  * Revision-scoped eager `IfcRelDefinesByType` assignment index sharing the canonical
- * bucket/byte ordering across all stores and views. Quantities use it for malformed-row
- * recovery when strict coverage is refused (e.g. an unrelated malformed
- * `IfcRelDefinesByProperties` or a lenient `$` member). Properties use it in place of many
- * `localPropertyTypeId` reads, so both must give the same type, row order included.
- * Enforces the row and reference bounds up front and fails closed (`undefined`) before
- * exposing any partial result.
+ * bucket/byte ordering across all stores and views. Quantities use it when strict coverage is
+ * refused for any malformed row (e.g. an unrelated `IfcRelDefinesByProperties` or a lenient `$`
+ * member). Properties use it in place of many `localPropertyTypeId` reads, so both must give
+ * the same type, row order included. Enforces the row and reference bounds up front and fails
+ * closed (`undefined`) before exposing any partial result.
  */
 export function createTypeAssignmentResolver(
   store: IfcDataStore,
@@ -268,7 +267,7 @@ export function createTypeAssignmentResolver(
 
 /** Work is counted in member reads. Decoding a row costs about as much as reading
  * this many members, and finding an element's rows about as much as two rows. Each
- * edited or added row looked at on the way counts as one. */
+ * edited or added row looked at on the way counts as one, on top of `lookupWork`. */
 const ROW_WORK = 24;
 const LOOKUP_WORK = 2 * ROW_WORK;
 
@@ -281,13 +280,19 @@ export interface LocalTypeWork {
   creationOrder?: ReadonlyMap<number, number>;
 }
 
-/** The limit is roughly what `createTypeAssignmentResolver` would read. The reference
- * count also covers property relationships, so this errs towards reading locally. */
+/** The limit is roughly what `createTypeAssignmentResolver` would read of the type rows.
+ * It leaves out what the view walks, because one local read walks that as well. */
 export function newLocalTypeWork(store: IfcDataStore, view: MetadataReadView): LocalTypeWork {
   // @raw-entity-enumeration-ok a size estimate; no row is read from this bucket
   let rows = store.entityIndex.byType.get(TYPE_REL)?.length ?? 0;
   for (const row of view.readNewEntityKinds?.(TYPE_REL) ?? view.getNewEntities()) if (row.type.toUpperCase() === TYPE_REL) rows++;
   return { spent: 0, limit: rows * ROW_WORK + (store.selectionRelationshipIndex?.typeReferences ?? 0) };
+}
+
+/** What the view walks to find any element's added and edited rows, however few it has.
+ * The caller of `localPropertyTypeId` adds it to the work spent. */
+export function lookupWork(view: PropertyReadView): number {
+  return (view.getTypeMutations?.()?.size ?? 0) + (view.getReferenceLookupSize?.() ?? 0);
 }
 
 /** A refused model inventory says nothing about an individual wall's type.
@@ -298,7 +303,7 @@ export function localPropertyTypeId(
   const limit = store.relationshipsPending ? bounds.loadingRowLimit : bounds.maxRelationships;
   const candidates = new Set<number>();
   const retypes = view.getTypeMutations?.();
-  work.spent += LOOKUP_WORK + (retypes?.size ?? 0);
+  work.spent += LOOKUP_WORK;
   const created = new Set<number>();
   for (const id of inversePropertyRelationships(store, subject, RelationshipType.DefinesByType)) {
     candidates.add(id);

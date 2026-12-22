@@ -477,7 +477,7 @@ fn remove_internal_membrane_keeps_the_seam_of_a_doubled_solid() {
 /// directions, crossing at the height of their centroids: on one side of that
 /// line they overlap, on the other they leave a gap. Seen along the axis the
 /// caps repeat each other, with equal areas, one bucket and one outline. Only
-/// the plane check in `CapTri::holds` keeps them.
+/// the plane check in `CapFace::holds` keeps them.
 #[test]
 fn remove_internal_membrane_keeps_caps_that_cross() {
     let (footprint, n) = (

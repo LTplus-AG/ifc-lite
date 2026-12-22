@@ -8,13 +8,23 @@
 use crate::Mesh;
 
 /// A triangle's corners, its (unnormalised) normal and that normal's length.
-/// The caller has checked every index against the positions.
-pub(super) fn tri_geometry(m: &Mesh, tri: &[u32]) -> ([[f64; 3]; 3], [f64; 3], f64) {
-    let p = |i: u32| -> [f64; 3] {
-        let v = &m.positions[i as usize * 3..i as usize * 3 + 3];
-        [v[0] as f64, v[1] as f64, v[2] as f64]
+pub(super) type TriGeometry = ([[f64; 3]; 3], [f64; 3], f64);
+
+/// The [`TriGeometry`] of `tri`, or `None` when an index names no vertex (on
+/// wasm32 the offset itself could wrap onto an unrelated one).
+pub(super) fn tri_geometry(m: &Mesh, tri: &[u32]) -> Option<TriGeometry> {
+    let p = |i: u32| -> Option<[f64; 3]> {
+        let at = (i as usize).checked_mul(3)?;
+        let v = m.positions.get(at..)?.first_chunk::<3>()?;
+        Some([v[0] as f64, v[1] as f64, v[2] as f64])
     };
-    let (a, b, c) = (p(tri[0]), p(tri[1]), p(tri[2]));
+    let corners = [p(tri[0])?, p(tri[1])?, p(tri[2])?];
+    let (n, nl) = normal_of(&corners);
+    Some((corners, n, nl))
+}
+
+/// The (unnormalised) normal of a triangle and its length.
+fn normal_of([a, b, c]: &[[f64; 3]; 3]) -> ([f64; 3], f64) {
     let e1 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
     let e2 = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
     let n = [
@@ -22,27 +32,33 @@ pub(super) fn tri_geometry(m: &Mesh, tri: &[u32]) -> ([[f64; 3]; 3], [f64; 3], f
         e1[2] * e2[0] - e1[0] * e2[2],
         e1[0] * e2[1] - e1[1] * e2[0],
     ];
-    ([a, b, c], n, (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt())
+    (n, (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt())
 }
 
-/// A cap triangle: plane bucket, facing (1 along the axis, 0 against it),
-/// area, unit normal and plane offset, its corners in 3D and laterally, its
-/// lateral box widened by the plane tolerance (a quick miss for the coverage
-/// test), and its corners on a grid of `cell / KEY_CELLS`, in corner order
-/// (`keys`, for its edges) and sorted (`key`: equal for a repeated triangle,
-/// also when the two solids' placements round its corners apart).
+/// A cap triangle: its index in the cutter, plane bucket, facing (1 along the
+/// axis, 0 against it), area, corners, and its corners on a grid of
+/// `cell / KEY_CELLS`, in corner order (`keys`, for its edges) and sorted
+/// (`key`: equal for a repeated triangle, also when the two solids'
+/// placements round its corners apart).
 pub(super) struct CapTri {
+    pub tri: usize,
     pub bucket: i64,
     pub facing: usize,
     pub area: f64,
-    pub normal: [f64; 3],
-    pub offset: f64,
     pub corners: [[f64; 3]; 3],
-    pub lateral: [[f64; 2]; 3],
-    pub bounds: [[f64; 2]; 2],
-    pub inv_area: f64,
     pub keys: [[i64; 3]; 3],
     pub key: [[i64; 3]; 3],
+}
+
+/// What the point-on-cap test reads of a [`CapTri`]: unit normal and plane
+/// offset, its corners laterally, and its lateral box widened by the plane
+/// tolerance (a quick miss). Made only where a bucket is sampled.
+pub(super) struct CapFace {
+    normal: [f64; 3],
+    offset: f64,
+    lateral: [[f64; 2]; 3],
+    bounds: [[f64; 2]; 2],
+    inv_area: f64,
 }
 
 /// A repeated triangle or edge is found by its corners on a grid this many
@@ -51,8 +67,13 @@ pub(super) struct CapTri {
 pub(super) const KEY_CELLS: f64 = 1024.0;
 
 impl CapTri {
-    pub(super) fn new(bucket: i64, facing: usize, (corners, n, nl): ([[f64; 3]; 3], [f64; 3], f64), uv: &[[f64; 3]; 2], cell: f64) -> Self {
-        let normal = n.map(|x| x / nl);
+    pub(super) fn new(
+        tri: usize,
+        bucket: i64,
+        facing: usize,
+        (corners, _, nl): TriGeometry,
+        cell: f64,
+    ) -> Self {
         let quantum = cell / KEY_CELLS;
         // Rounded half away from zero by hand: `f64::round` is a libm call
         // on baseline x86_64, nine per cap. NaN lands on 0, as `round` would.
@@ -63,25 +84,12 @@ impl CapTri {
         let keys = corners.map(|q| q.map(grid));
         let mut key = keys;
         key.sort_unstable();
-        let lateral = corners.map(|q| project(uv, q));
-        let (mut lo, mut hi) = (lateral[0], lateral[0]);
-        for p in &lateral[1..] {
-            for k in 0..2 {
-                lo[k] = if p[k] < lo[k] { p[k] } else { lo[k] };
-                hi[k] = if p[k] > hi[k] { p[k] } else { hi[k] };
-            }
-        }
-        let bounds = [lo.map(|x| x - cell), hi.map(|x| x + cell)];
         CapTri {
+            tri,
             bucket,
             facing,
             area: 0.5 * nl,
-            normal,
-            offset: normal[0] * corners[0][0] + normal[1] * corners[0][1] + normal[2] * corners[0][2],
             corners,
-            inv_area: 1.0 / signed_area(&lateral),
-            lateral,
-            bounds,
             keys,
             key,
         }
@@ -90,7 +98,11 @@ impl CapTri {
     /// Edge `e` (corner `e` to the next) as its two corner keys, ordered.
     pub(super) fn edge(&self, e: usize) -> [[i64; 3]; 2] {
         let (a, b) = (self.keys[e], self.keys[(e + 1) % 3]);
-        if a <= b { [a, b] } else { [b, a] }
+        if a <= b {
+            [a, b]
+        } else {
+            [b, a]
+        }
     }
 
     /// Sum of the edge lengths.
@@ -100,6 +112,30 @@ impl CapTri {
             ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2) + (b[2] - a[2]).powi(2)).sqrt()
         };
         length(q[0], q[1]) + length(q[1], q[2]) + length(q[2], q[0])
+    }
+}
+
+impl CapFace {
+    pub(super) fn new(corners: &[[f64; 3]; 3], uv: &[[f64; 3]; 2], cell: f64) -> Self {
+        let (n, nl) = normal_of(corners);
+        let normal = n.map(|x| x / nl);
+        let lateral = corners.map(|q| project(uv, q));
+        let (mut lo, mut hi) = (lateral[0], lateral[0]);
+        for p in &lateral[1..] {
+            for k in 0..2 {
+                lo[k] = if p[k] < lo[k] { p[k] } else { lo[k] };
+                hi[k] = if p[k] > hi[k] { p[k] } else { hi[k] };
+            }
+        }
+        CapFace {
+            normal,
+            offset: normal[0] * corners[0][0]
+                + normal[1] * corners[0][1]
+                + normal[2] * corners[0][2],
+            inv_area: 1.0 / signed_area(&lateral),
+            lateral,
+            bounds: [lo.map(|x| x - cell), hi.map(|x| x + cell)],
+        }
     }
 
     /// Whether `s` (lateral `at`) is within `tol` of this cap's plane and in
@@ -119,7 +155,7 @@ impl CapTri {
         self.on_plane(s, at, tol) && inside(self, at)
     }
 
-    /// As [`CapTri::holds`], or at most `slack` (no more than `tol`) outside
+    /// As [`CapFace::holds`], or at most `slack` (no more than `tol`) outside
     /// one of the cap's edges.
     pub(super) fn nearly_holds(&self, s: [f64; 3], at: [f64; 2], tol: f64, slack: f64) -> bool {
         let gap = |e: usize| segment_gap(self.lateral[e], self.lateral[(e + 1) % 3], at);
@@ -246,7 +282,7 @@ fn segment_gap(a: [f64; 2], b: [f64; 2], p: [f64; 2]) -> f64 {
 /// Whether `p` lies in the cap's lateral triangle, edges included (a sample on
 /// an edge two triangles share belongs to both). A zero-area triangle has an
 /// infinite or NaN `inv_area` and holds nothing.
-fn inside(c: &CapTri, p: [f64; 2]) -> bool {
+fn inside(c: &CapFace, p: [f64; 2]) -> bool {
     let t = &c.lateral;
     let cross = |a: [f64; 2], b: [f64; 2]| (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
     c.inv_area.is_finite()

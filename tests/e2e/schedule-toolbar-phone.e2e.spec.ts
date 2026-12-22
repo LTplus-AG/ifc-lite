@@ -5,7 +5,8 @@
 /**
  * Every control of the schedule toolbar can be reached on a phone. The bar is
  * wider than the screen; it was clipped there, so ten controls and the end of
- * the date could not be reached: the same kind of fault as #14517.
+ * the date could not be reached: the same kind of fault as #14517. The time
+ * slider sits inside the scrolling bar, so a finger has to work on both.
  */
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { ViewerState } from '../../apps/viewer/src/store';
@@ -62,4 +63,45 @@ test('from the keyboard every toolbar control comes fully into view', async ({ p
     await expect.poll(() => inReach(control), { message: `control ${i + 1} of ${count} is in view` }).toBe(true);
     await page.keyboard.press('Tab');
   }
+});
+
+/** A real finger drag, so the browser itself decides between scrolling and the control. */
+async function swipe(page: Page, from: { x: number; y: number }, dx: number): Promise<void> {
+  const cdp = await page.context().newCDPSession(page);
+  const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', x?: number) =>
+    cdp.send('Input.dispatchTouchEvent', { type, touchPoints: x === undefined ? [] : [{ x, y: from.y }] });
+  await touch('touchStart', from.x);
+  for (let step = 1; step <= 10; step++) await touch('touchMove', from.x + (dx * step) / 10);
+  await touch('touchEnd');
+  await cdp.detach();
+}
+
+test('a finger moves the date on the time slider and scrolls the bar beside it', async ({ page }) => {
+  const bar = await openSchedule(page);
+  await page.evaluate(() => globalThis.__ifc_lite_viewer_store__.getState().setScheduleData({
+    hasSchedule: true, workSchedules: [], sequences: [],
+    tasks: [{
+      expressId: 0, globalId: 'task', name: 'Walls', isMilestone: false, childGlobalIds: [],
+      productExpressIds: [], productGlobalIds: [], controllingScheduleGlobalIds: [],
+      taskTime: { scheduleStart: '2027-01-04T08:00:00', scheduleFinish: '2027-01-24T08:00:00' },
+    }],
+  }));
+  const slider = bar.getByRole('slider', { name: 'Playback position' });
+  await expect(slider).toBeEnabled();
+  const date = slider.locator('xpath=following-sibling::span');
+  // Where the slider starts on screen: it moves only when the bar scrolls.
+  const sliderX = async () => (await slider.boundingBox())!.x;
+  await expect(date).toHaveText('Jan 4, 2027');
+
+  // The handle sits at the left end of the track.
+  const track = (await slider.boundingBox())!;
+  await swipe(page, { x: track.x + 8, y: track.y + track.height / 2 }, 50);
+  await expect(date).toHaveText(/^Jan 1\d, 2027$/);
+  expect(await sliderX()).toBe(track.x);
+
+  const moved = await slider.inputValue();
+  const label = (await date.boundingBox())!;
+  await swipe(page, { x: label.x + label.width / 2, y: label.y + label.height / 2 }, -80);
+  await expect.poll(sliderX).toBeLessThan(track.x - 30);
+  expect(await slider.inputValue()).toBe(moved);
 });

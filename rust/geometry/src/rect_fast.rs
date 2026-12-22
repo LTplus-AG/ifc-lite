@@ -227,7 +227,8 @@ fn aligned_box(mesh: &Mesh) -> Option<AlignedBox> {
 /// does not reuse them. A gap within the tolerance of the closure check, up to about
 /// 0.25 mm, is a seam and not a missing face: the cut is made as if it were shut.
 ///
-/// [`is_damaged_box`] takes the box with a hole: the cut is made on the whole one.
+/// [`is_damaged_box`] takes the box with a hole of any size, as long as the surface
+/// keeps more than half the volume: the cut is made on the whole box.
 fn covers_box_once(mesh: &Mesh, outward: Vec<u32>, min: [f64; 3], max: [f64; 3], tol: f64) -> bool {
     let mut squared = Mesh::new();
     squared.indices = outward;
@@ -249,8 +250,9 @@ fn covers_box_once(mesh: &Mesh, outward: Vec<u32>, min: [f64; 3], max: [f64; 3],
 /// Whether an open surface with about the volume of its box is that box with a hole.
 /// The exact kernel would keep the hole and leave more open edges where an opening
 /// meets it. No edge runs twice the same way: a triangle that is listed twice in place
-/// of a missing one is a broken mesh. A box with the fewest triangles may lack one:
-/// the edges without a partner form loops, so three of them outline a single triangle.
+/// of a missing one is a broken mesh. With fewer triangles than a box needs, exactly
+/// three edges may lack a partner. That is a missing triangle of a plain box, or a corner
+/// of a finer one that lacks its triangle on each of the three faces there.
 fn is_damaged_box(squared: &Mesh) -> bool {
     let edges = EdgeLedger::build(squared, VertexKey::GridDiv(1e-4), Degenerate::SkipTriangle);
     edges.each_direction_once()
@@ -270,13 +272,16 @@ pub fn subtract_rect_openings(
     openings: &[([f64; 3], [f64; 3])],
     stats: &mut RectFastStats,
 ) -> Option<Mesh> {
-    subtract_rect_openings_from_world(host, openings, 0.0, stats)
+    subtract_rect_openings_from_world(host, host, openings, 0.0, stats)
 }
 
-/// [`subtract_rect_openings`] on operands that were turned into the host's frame.
-/// `world_rounding` is how far the `f32` they had in the world moves a face.
+/// [`subtract_rect_openings`] on a `host` the facet weld has put on the kernel's grid
+/// and operands that may have been turned into its frame. `unwelded` is the host the
+/// openings were made for; a face of it can be half a grid step away from the welded
+/// one. `world_rounding` is how far the `f32` they had in the world moves a face.
 pub(crate) fn subtract_rect_openings_from_world(
     host: &Mesh,
+    unwelded: &Mesh,
     openings: &[([f64; 3], [f64; 3])],
     world_rounding: f64,
     stats: &mut RectFastStats,
@@ -317,6 +322,11 @@ pub(crate) fn subtract_rect_openings_from_world(
     let near_eps = (mag * (1.0 / 2_097_152.0)).max(SNAP_GRID);
     // At most two f32 steps at that magnitude: rounding alone moves a face this far.
     let rounding = world_rounding.max(mag * f64::from(f32::EPSILON));
+    // An opening on a face before or after the weld only touches the host.
+    let (umin, umax) = unwelded.bounds();
+    let (umin, umax) = ([umin.x, umin.y, umin.z], [umax.x, umax.y, umax.z]);
+    let inner_min: [f64; 3] = std::array::from_fn(|k| bx.min[k].max(f64::from(umin[k])));
+    let inner_max: [f64; 3] = std::array::from_fn(|k| bx.max[k].min(f64::from(umax[k])));
 
     // Clamp every opening to the host shell (a cutter extended through the wall
     // pokes past) and keep only those that overlap on all 3 axes. An opening
@@ -344,8 +354,8 @@ pub(crate) fn subtract_rect_openings_from_world(
                 overlaps = false;
             }
             misses |= omx[k] <= omn[k]
-                || omx[k] - bx.min[k] <= rounding
-                || bx.max[k] - omn[k] <= rounding;
+                || omx[k] - inner_min[k] <= rounding
+                || inner_max[k] - omn[k] <= rounding;
             // Does the clamped opening reach the host edge-to-edge on this axis?
             if cmn[k] > smin[k] + near_eps || cmx[k] < smax[k] - near_eps {
                 covers_full = false;

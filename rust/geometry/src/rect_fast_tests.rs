@@ -374,7 +374,7 @@ fn an_opening_on_the_host_face_up_to_world_rounding_is_a_no_op() {
     let slot = opening(base, 3.0, 3.0 + 1e-5, 0.5, 2.0);
     let fires = |other, rounding| {
         let mut st = RectFastStats::default();
-        subtract_rect_openings_from_world(&wall(base), &[window, other], rounding, &mut st);
+        subtract_rect_openings_from_world(&wall(base), &wall(base), &[window, other], rounding, &mut st);
         assert_eq!(st.openings_cut, st.fired);
         st.fired == 1
     };
@@ -502,6 +502,53 @@ fn a_box_without_one_triangle_is_cut_as_the_whole_box() {
     let mut off = whole.clone();
     off.positions[0] += 5e-5;
     assert!(fires(&off));
+}
+
+/// A box of eleven triangles is taken only if exactly three edges have no partner. It
+/// lacks one on each of three faces here, and one of the others is in three parts. Three
+/// edges are left open where the missing ones meet at a corner, five or more elsewhere.
+#[test]
+fn a_box_of_eleven_triangles_with_a_larger_hole_defers() {
+    let base = [0.0; 3];
+    let window = opening(base, 1.5, 2.5, 0.5, 2.0);
+    let (mut corners, mut refused) = (0, 0);
+    for lost in (0..12).flat_map(|c| (0..c).flat_map(move |b| (0..b).map(move |a| [a, b, c]))) {
+        if lost[0] / 2 == lost[1] / 2 || lost[1] / 2 == lost[2] / 2 {
+            continue; // two on one face
+        }
+        let mut host = wall(base);
+        for t in lost.into_iter().rev() {
+            host.indices.drain(t * 3..t * 3 + 3);
+        }
+        split_in_three(&mut host, 0);
+        assert_eq!(host.triangle_count(), 11);
+        assert!((signed_volume(&host) / 2.4 - 0.75).abs() < 1e-3, "not refused for its volume");
+        let edges = EdgeLedger::build(&host, VertexKey::GridDiv(1e-4), Degenerate::SkipTriangle);
+        let one_corner = edges.unbalanced().count() == 3;
+        let cut = subtract_rect_openings(&host, &[window], &mut RectFastStats::default());
+        assert_eq!(cut.is_some(), one_corner, "without {lost:?}");
+        *(if one_corner { &mut corners } else { &mut refused }) += 1;
+    }
+    assert!(corners > 0 && refused > 0, "{corners} at a corner, {refused} elsewhere");
+}
+
+/// A surface with holes is the box only while it keeps more than half the volume. Each
+/// face carries a sixth of it, and all of them shrink here.
+#[test]
+fn a_box_with_less_than_half_its_surface_volume_defers() {
+    let base = [0.0; 3];
+    let window = opening(base, 1.5, 2.5, 0.5, 2.0);
+    for (share, taken) in [(0.8f32, true), (0.6, true), (0.4, false), (0.2, false)] {
+        let mut host = wall(base);
+        for face in host.positions.chunks_exact_mut(12) {
+            let across = (0..3).find(|&k| (1..4).any(|v| face[v * 3 + k] != face[k])).expect("a face");
+            (0..4).for_each(|v| face[v * 3 + across] *= share);
+        }
+        let volume = signed_volume(&host) / 2.4;
+        assert!((volume - f64::from(share)).abs() < 1e-3, "{volume}, not {share}");
+        let cut = subtract_rect_openings(&host, &[window], &mut RectFastStats::default());
+        assert_eq!(cut.is_some(), taken, "{share} of the volume");
+    }
 }
 
 /// Put a corner in the middle of triangle `t`.

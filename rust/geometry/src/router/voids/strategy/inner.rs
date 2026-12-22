@@ -75,7 +75,7 @@ impl Execution {
         // wall-frame call comes with `allow_local_frame` off: a turned wall.
         let turned = !allow_local_frame;
         if let Some(fast) =
-            rect_fast::try_cut(self, &result, ctx, element_id, host_bounds_capture, tris_before, turned)
+            rect_fast::try_cut(self, &result, &mesh, ctx, element_id, host_bounds_capture, turned)
         {
             return fast;
         }

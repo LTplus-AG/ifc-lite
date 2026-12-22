@@ -265,6 +265,23 @@ fn an_opening_beside_a_turned_wall_keeps_it_on_the_fast_path() {
     }
 }
 
+/// The facet weld puts the faces of a wall on the kernel's grid, up to 7.6 um away. An
+/// opening on the face the wall had before still only touches it.
+#[test]
+fn an_opening_beside_a_wall_off_the_grid_keeps_it_on_the_fast_path() {
+    for (half, outwards) in [(0.1f64, true), (0.13, true), (0.15, false), (0.12, false)] {
+        let host = GeometryRouter::make_box_mesh(Point3::new(-2.0, -half, 0.0), Point3::new(2.0, half, 3.0));
+        let face = f64::from(host.bounds().1.y);
+        let welded = f64::from(crate::facet_weld::weld_near_coplanar_facets(&host).bounds().1.y);
+        assert!((welded - face).abs() > 2e-6, "{half}: the weld moves the face");
+        assert_eq!(welded > face, outwards, "{half}: {welded}");
+        for beside in [([1.0, face, 1.0], [1.5, 0.3, 2.0]), ([1.0, -0.3, 1.0], [1.5, -face, 2.0])] {
+            let openings = vec![rect([-0.5, -0.3, 1.0], [0.5, 0.3, 2.0]), rect(beside.0, beside.1)];
+            assert_eq!(fast_path(host.clone(), openings), (1, 1), "{half}: beside {beside:?}");
+        }
+    }
+}
+
 /// On the axes the wall's own coordinates show its rounding. An opening that enters
 /// by more is a thin recess and goes to the exact kernel, however far out. The wall is
 /// 0.25 m thick, on the kernel's grid, so the facet weld does not move its faces.

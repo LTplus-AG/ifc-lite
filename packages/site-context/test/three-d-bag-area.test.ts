@@ -14,7 +14,8 @@ const first = 'NL.IMBAG.Pand.0363100012168595';
 const second = 'NL.IMBAG.Pand.0363100012168597';
 
 function feature(id: string) {
-  return { id, type: 'CityJSONFeature', vertices: [[0, 0, 0], [10, 0, 0], [0, 10, 0]], CityObjects: {
+  const x = Number(id.slice(-3));
+  return { id, type: 'CityJSONFeature', vertices: [[x, 0, 0], [x + 10, 0, 0], [x, 10, 0]], CityObjects: {
     [id]: { type: 'Building', children: [id + '-0'], geometry: [{ type: 'MultiSurface', lod: '0', boundaries: [[[0, 1, 2]]] }] },
     [id + '-0']: { type: 'BuildingPart', parents: [id], geometry: [{ type: 'MultiSurface', lod: '2.2', boundaries: [[[0, 1, 2]]] }] },
   } };
@@ -53,6 +54,7 @@ describe('3DBAG area query', () => {
     expect(a.transform.translate).toEqual([120600, 487100, 0]);
     expect(b.transform.translate).toEqual([120699.125, 487199, 3]);
     expect(a.CityObjects[second + '-0'].geometry[0].boundaries).toEqual([[[3, 4, 5]]]);
+    expect(a.vertices).toEqual([[595, 0, 0], [605, 0, 0], [595, 10, 0], [597, 0, 0], [607, 0, 0], [597, 10, 0]]);
     expect(a.CityObjects[second].geometry).toEqual([]);
     expect(a.CityObjects[second].children).toEqual([second + '-0']);
     expect(coverage).toEqual({ status: 'complete', requestedExtent: bounds, receivedExtent: bounds, reasons: [] });

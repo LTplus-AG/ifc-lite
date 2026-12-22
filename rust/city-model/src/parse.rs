@@ -5,7 +5,7 @@
 use crate::bag::{self, SourcePrecision};
 use crate::limits::{check, preflight, Budget};
 use crate::tessellate::append_surface;
-use crate::{CityError, CityFeature, CityMesh, CityMeshPart, CityModel, Diagnostic, ParseOptions};
+use crate::{CityError, CityFeature, CityMesh, CityMeshPart, CityModel, ParseOptions};
 use serde_json::{Map, Value};
 
 fn invalid(message: &str) -> CityError {
@@ -232,7 +232,7 @@ fn parse(bytes: &[u8], options: &ParseOptions, is_3dbag: bool) -> Result<CityMod
         out.features.push(feature);
     }
     if is_3dbag {
-        bag::suppress_parent_footprints(objects, &mut out);
+        bag::suppress_parent_footprints(objects, &mut budget, &mut out)?;
     }
     Ok(out)
 }
@@ -287,12 +287,7 @@ fn process_geometry(
             Ok(surface) => {
                 if let Some(band) = surface.accepted_band {
                     let message = format!("Geometry {geometry_index} surface {ordinal}: {band}");
-                    budget.text(id.len() + message.len())?;
-                    out.diagnostics.push(Diagnostic {
-                        code: "surface_quantization_accepted".into(),
-                        object_id: Some(id.into()),
-                        message,
-                    });
+                    budget.note(out, Some(id), "surface_quantization_accepted", message)?;
                 }
                 if let Some(value) = semantic {
                     budget.metadata(value)?;

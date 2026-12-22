@@ -29,6 +29,7 @@ import { configuredContextServices, contextServiceCapabilities, footprintGroundP
 import { registerSiteContextCleanup } from './session-cleanup';
 import type { TerrainGroundGrid } from '@/hooks/ingest/regionalContextClient';
 import { extractTerrainGroundGrid } from './terrain-ground-grid';
+import { geographicBox, projectedBox, requestCell, type RequestBox } from './request-boxes';
 import { captureSiteContextAnchorInputs, modelPlacement } from './site-context-anchor';
 
 export interface WorldwideContextPlanResult {
@@ -55,7 +56,7 @@ export interface WorldwideLayer {
 const AREA_ADAPTERS: Readonly<Record<string, { provider: string; maxWidth: number }>> = {
   'berlin-lod2': { provider: 'berlin-lod2', maxWidth: 1000 },
   'berlin-dgm1': { provider: 'berlin-dgm1', maxWidth: 1000 },
-  'helsinki-v1': { provider: 'helsinki', maxWidth: 500 },
+  'helsinki-v1': { provider: 'helsinki', maxWidth: 1000 },
   'ign-france-v1': { provider: 'ign-france', maxWidth: 2000 },
   [THREE_D_BAG_AREA_ADAPTER_ID]: { provider: '3dbag-area', maxWidth: 2000 },
 };
@@ -84,32 +85,6 @@ const DEFAULT_CAPABILITIES = ['cityjson-2.0', '3dbag-rd-area', 'citygml-1.0', 'h
 
 /** Worldwide sources whose heights and outlines are approximate, whoever serves them. */
 const isApproximate = (dataset: Dataset) => dataset.adapterId === GLOBAL_ELEVATION_ADAPTER_ID || dataset.adapterId === FOOTPRINT_PREVIEW_ADAPTER_ID;
-
-/** Providers are asked for a box on this grid, so a request never carries the building's exact position. */
-const REQUEST_GRID_METRES = 100;
-
-/** The degree-grid cell around the site, widened by whole steps: the box must depend on the cell alone, or its width gives the position away. */
-function coarseGeographic(lon: number, lat: number, radius: number): WorldwideContextPlanResult['bounds'] {
-  const around = (value: number, step: number, metresPerDegree: number) => {
-    const cell = Math.floor(value / step);
-    const reach = Math.ceil(radius / (step * metresPerDegree));
-    return [cell - reach, cell + 1 + reach].map(edge => Number((edge * step).toFixed(3)));
-  };
-  const [south, north] = around(lat, 0.001, 111_320);
-  const metresPerDegree = 111_320 * Math.cos((Math.max(Math.abs(south), Math.abs(north)) * Math.PI) / 180);
-  const lonStep = [0.001, 0.002, 0.005, 0.01].find(step => step * metresPerDegree >= REQUEST_GRID_METRES) ?? 0.02;
-  const [west, east] = around(lon, lonStep, metresPerDegree);
-  return [Math.max(-180, west), Math.max(-80, south), Math.min(180, east), Math.min(84, north)];
-}
-
-/** The same for a projected box. Where the provider admits no box that wide, it is centred on the cell instead and may miss up to 50 m on a side. */
-function coarseProjected(e: number, n: number, radius: number, maxWidth: number): WorldwideContextPlanResult['bounds'] {
-  const grid = REQUEST_GRID_METRES;
-  // Both shapes start from the same cell: two grids would narrow the position when a site is loaded at two radii.
-  const [x, y] = [e, n].map(value => (Math.floor(value / grid) + 0.5) * grid);
-  const reach = grid + 2 * radius <= maxWidth ? grid / 2 + radius : radius;
-  return [x - reach, y - reach, x + reach, y + reach];
-}
 
 /** Resolve WGS84 site coordinates and run declarative worldwide provider planning. */
 export async function resolveWorldwideContextPlan(
@@ -147,7 +122,8 @@ export async function resolveWorldwideContextPlan(
     }
   }
   if (Math.abs(lon) > 180 || lat < -80 || lat > 84) return null;
-  const geoBounds = coarseGeographic(lon, lat, radiusMetres);
+  const cell = requestCell(lon, lat);
+  const geoBounds = geographicBox(cell, radiusMetres);
   const height = frame.spatialReference.vertical?.id;
   const verticalCrs = height && own.spatialReference.vertical?.id === height ? height : null;
   const capabilities = [...DEFAULT_CAPABILITIES, ...contextServiceCapabilities()];
@@ -176,7 +152,7 @@ export async function resolveWorldwideContextPlan(
       if (!patches.every(patch => patch.choices.some(choice =>
         choice.providerId === dataset.providerId && choice.datasetId === dataset.datasetId))) continue;
       try {
-        const extent = await layerBounds(dataset, crs, projected, geoBounds, radiusMetres);
+        const extent = await layerBounds(dataset, cell, geoBounds, radiusMetres);
         if (!extent) continue;
         layers.push({ kind, dataset, bounds: extent, ...(isApproximate(dataset) ? { approximatePreview: true } : {}) });
         break;
@@ -193,25 +169,14 @@ export async function resolveWorldwideContextPlan(
     : null;
 }
 
-async function layerBounds(
-  dataset: Dataset,
-  crs: string,
-  projected: readonly [number, number, number],
-  wgs84: WorldwideContextPlanResult['bounds'],
-  radius: number,
-): Promise<WorldwideContextPlanResult['bounds'] | null> {
+/** The box to ask `dataset` for, or null where it does not serve one that holds the whole radius. */
+async function layerBounds(dataset: Dataset, cell: RequestBox, wgs84: RequestBox, radius: number): Promise<RequestBox | null> {
   const adapter = AREA_ADAPTERS[dataset.adapterId];
   if (!adapter) return wgs84;
-  const target = dataset.frame.crs;
-  if (!target || dataset.frame.horizontalUnitToMetres !== 1 || radius * 2 > adapter.maxWidth) return null;
-  const sourceProjection = target === crs ? null : await resolveProjectionId(crs);
-  const targetProjection = target === crs ? null : await resolveProjectionId(target);
-  if (target !== crs && (!sourceProjection || !targetProjection)) throw new Error(`No projection from ${crs} to ${target}`);
-  const point = sourceProjection && targetProjection
-    ? proj4(sourceProjection, targetProjection, [projected[0], projected[1]])
-    : projected;
-  const [e, n] = point;
-  return Number.isFinite(e) && Number.isFinite(n) ? coarseProjected(e, n, radius, adapter.maxWidth) : null;
+  const { crs, horizontalUnitToMetres } = dataset.frame;
+  if (!crs || horizontalUnitToMetres !== 1) return null;
+  const [west, south, east, north] = await projectedBox(cell, radius, crs);
+  return Math.max(east - west, north - south) <= adapter.maxWidth ? [west, south, east, north] : null;
 }
 
 export function buildThreeDBagAreaRequestFile(bounds: [number, number, number, number]): File {

@@ -9,10 +9,12 @@ import { WORLDWIDE_CONTEXT_CATALOG } from '@ifc-lite/site-context';
 import { constantDatumGrid, WESTERTOREN } from '@/test/datum-grid';
 import { deferred } from '@/test/race';
 import { writeArrayBuffer } from 'geotiff';
+import proj4 from 'proj4';
 import type { CoordinateInfo } from '@ifc-lite/geometry';
 import { fixtureModel } from '@/test/store-fixture';
 import { useViewerStore } from '@/store';
 import { spatialReferenceFromIfc } from '@/lib/geo/ifc-spatial-reference';
+import { resolveProjectionId } from '@/lib/geo/reproject';
 import { regionalContextRequest } from '@/hooks/ingest/regionalContextDescriptor';
 import { sampleTerrainGroundGrid } from '@/hooks/ingest/regionalContextClient';
 import { siteContextSpatialReference } from '@/lib/site-context/site-context-model';
@@ -24,6 +26,7 @@ import {
   extractTerrainGroundGrid,
 } from './worldwide-context-plan';
 import * as worldwideContextPlan from './worldwide-context-plan';
+import { requestCell } from './request-boxes';
 import { canFreezeContextModel } from './site-context-freeze-export';
 
 type Point = readonly [number, number];
@@ -134,10 +137,10 @@ test('the rotated project centre selects native IGN datasets only with declared 
     useViewerStore.setState({ models: new Map([[base.id, model('IGN69')]]) });
     const planned = await worldwideContextPlan.resolveWorldwideContextPlan(base.id, 100);
     // 20 m along both local axes -> E+4, N+28 in Lambert-93, so the centre is 653214, 6862038.
-    // The 100 m around it is widened outward to the 100 m request grid.
+    // Its grid cell, projected and widened by the radius.
     assert.deepEqual(planned?.layers.map(layer => [layer.kind, layer.dataset.datasetId, layer.bounds]), [
-      ['terrain', 'rge-alti', [653100, 6861900, 653400, 6862200]],
-      ['buildings', 'bd-topo-buildings', [653100, 6861900, 653400, 6862200]],
+      ['terrain', 'rge-alti', [653072, 6861861, 653377, 6862175]],
+      ['buildings', 'bd-topo-buildings', [653072, 6861861, 653377, 6862175]],
     ]);
     assert.equal(planned?.layers.some(layer => layer.approximatePreview), false, 'surveyed IGN layers are not approximate previews');
 
@@ -635,68 +638,42 @@ test('a declared height system without measured terrain nearby gets the approxim
   assert.deepEqual(planned.unavailable, [], 'no detailed source was tried, so none failed');
 });
 
-test('request boxes stay the same when the project moves a few metres, and still hold the whole radius', async t => {
+test('every layer and radius asks for the same boxes wherever the site lies in its grid cell', async t => {
   restoreAfter(t);
-  const cases: { crs: string; datum: string; radius: number; here: Point; nearby: Point; projected: boolean }[] = [
-    { crs: 'EPSG:2154', datum: 'IGN69', radius: 100, here: [653214, 6862038], nearby: [653221, 6862033], projected: true },
-    // On a grid line in both axes.
-    { crs: 'EPSG:2154', datum: 'IGN69', radius: 200, here: [653200, 6862000], nearby: [653207, 6862009], projected: true },
-    { crs: 'EPSG:3879', datum: 'N2000', radius: 200, here: [25496730, 6672940], nearby: [25496722, 6672951], projected: true },
-    { crs: 'EPSG:32618', datum: 'NAVD88', radius: 200, here: [583960, 4507385], nearby: [583967, 4507392], projected: false },
-  ];
-  for (const { crs, datum, radius, here, nearby, projected } of cases) {
-    const planned = await planFor(placedModel('site', crs, here, datum), radius);
-    const moved = await planFor(placedModel('site', crs, nearby, datum), radius);
-    const requests = ({ layers }: typeof planned) => layers.map(layer => [layer.dataset.datasetId, layer.bounds]);
-    assert.notDeepEqual([planned.lon, planned.lat], [moved.lon, moved.lat]);
-    assert.deepEqual(requests(planned), requests(moved), crs);
-    assert.equal(planned.layers.some(layer => layer.dataset.frame.crs === crs), projected, `${crs}: which kind of box this case covers`);
-    for (const layer of planned.layers) {
-      const native = layer.dataset.frame.crs === crs;
-      const [x, y] = native ? here : [planned.lon, planned.lat];
-      const dy = native ? radius : radius / 111_320;
-      const dx = native ? radius : dy / Math.cos((planned.lat * Math.PI) / 180);
-      const [west, south, east, north] = layer.bounds;
-      assert.ok(west <= x - dx && south <= y - dy && east >= x + dx && north >= y + dy, `${crs} ${layer.dataset.datasetId}: ${layer.bounds}`);
-    }
+  // Berlin and Helsinki mix sources in metres with worldwide ones in degrees.
+  for (const [crs, datum, at] of [
+    ['EPSG:25833', 'DHHN2016', [391730, 5819960]], ['EPSG:3879', 'N2000', [25496730, 6672940]],
+    ['EPSG:2154', 'IGN69', [653214, 6862038]], ['EPSG:32618', 'NAVD88', [583960, 4507385]],
+  ] satisfies [string, string, Point][]) {
+    const projection = await resolveProjectionId(crs);
+    assert.ok(projection);
+    const { lon, lat } = await planFor(placedModel('site', crs, at, datum), 100);
+    const [west, south, east, north] = requestCell(lon, lat);
+    const boxes = async (x: number, y: number) => {
+      const [e, n] = proj4('EPSG:4326', projection, [west + x * (east - west), south + y * (north - south)]);
+      const model = placedModel('site', crs, [e, n], datum);
+      const plans: unknown[] = [];
+      for (const radius of [100, 200, 300, 500]) plans.push((await planFor(model, radius)).layers.map(layer => [layer.dataset.datasetId, layer.bounds]));
+      return plans;
+    };
+    const first = await boxes(0.01, 0.01);
+    for (const [x, y] of [[0.01, 0.99], [0.45, 0.55], [0.55, 0.45], [0.99, 0.01], [0.99, 0.99]]) assert.deepEqual(await boxes(x, y), first, `${crs} ${x}/${y}`);
+    assert.notDeepEqual(await boxes(1.01, 0.5), first, 'the next cell has its own boxes');
   }
 });
 
-test('the width of a geographic request box says nothing about where the site lies inside its grid cell', async t => {
+test('a detailed source that cannot serve the whole radius gives way to the approximate one', async t => {
   restoreAfter(t);
-  const boxes = new Map<string, Set<string>>();
-  // Walk diagonally through more than one 0.001° × 0.002° cell of Lower Manhattan.
-  for (let step = 0; step < 60; step += 1) {
-    const { lon, lat, bounds } = await planFor(placedModel('site', 'EPSG:32618', [583960 + step * 3, 4507380 + step * 3], 'NAVD88'), 500);
-    const cell = `${Math.floor(lon / 0.002)}/${Math.floor(lat / 0.001)}`;
-    boxes.set(cell, (boxes.get(cell) ?? new Set()).add(bounds.join()));
+  // Berlin and Helsinki serve up to 1000 m a side. 500 m around the grid cell needs more.
+  const berlin = placedModel('berlin', 'EPSG:25833', [391730, 5819960], 'DHHN2016');
+  assert.deepEqual(summary(await planFor(berlin, 300)), [['terrain', 'berlin-dgm1', false], ['buildings', 'berlin-lod2', false]]);
+  const helsinki = placedModel('helsinki', 'EPSG:3879', [25496730, 6672940], 'N2000');
+  assert.deepEqual(summary(await planFor(helsinki, 300)), [['terrain', 'elevation-model', false], APPROXIMATE_ONLY[1]]);
+  for (const model of [berlin, helsinki]) {
+    const beyond = await planFor(model, 500);
+    assert.deepEqual(summary(beyond), APPROXIMATE_ONLY);
+    assert.deepEqual(beyond.unavailable, [], 'a radius the source does not serve is not a failure');
   }
-  assert.ok(boxes.size > 1, 'the walk crosses a cell border');
-  for (const [cell, seen] of boxes) assert.equal(seen.size, 1, `cell ${cell} has one box: ${[...seen].join(' | ')}`);
-});
-
-test('a source at its size limit gets a box of exactly that size, centred on its grid cell', async t => {
-  restoreAfter(t);
-  // A box holding 500 m around the whole cell would be 1100 m wide; Berlin serves 1000 m.
-  const planned = await planFor(placedModel('berlin', 'EPSG:25833', [391730, 5819960], 'DHHN2016'), 500);
-  assert.deepEqual(planned.layers.map(layer => [layer.kind, layer.dataset.datasetId, layer.bounds]), [
-    ['terrain', 'berlin-dgm1', [391250, 5819450, 392250, 5820450]],
-    ['buildings', 'berlin-lod2', [391250, 5819450, 392250, 5820450]],
-  ]);
-});
-
-test('loading a site at several radii gives away no more than its 100 m cell', async t => {
-  restoreAfter(t);
-  const berlinBoxes = async ([e, n]: Point) => Promise.all([100, 300, 500].map(async radius =>
-    (await planFor(placedModel('berlin', 'EPSG:25833', [e, n], 'DHHN2016'), radius)).layers.map(layer => layer.bounds)));
-  // Both grid lines of the cell, the two sides of its middle, and its far corner.
-  const cell: Point[] = [[391700, 5819900], [391700, 5819960], [391749, 5819949], [391750, 5819950], [391799, 5819999]];
-  const first = await berlinBoxes(cell[0]);
-  const wide = [391400, 5819600, 392100, 5820300];
-  const limit = [391250, 5819450, 392250, 5820450];
-  assert.deepEqual(first.slice(1), [[wide, wide], [limit, limit]]);
-  for (const point of cell) assert.deepEqual(await berlinBoxes(point), first, point.join());
-  assert.notDeepEqual(await berlinBoxes([391800, 5819950]), first, 'the next cell has its own boxes');
 });
 
 test('Copernicus and Overture stay marked as approximate behind an operator service', async t => {
@@ -710,18 +687,6 @@ test('Copernicus and Overture stay marked as approximate behind an operator serv
   // Measured sources still come first.
   assert.deepEqual(summary(await planFor(placedModel('paris', 'EPSG:2154', [653214, 6862038], 'IGN69'), 200)),
     [['terrain', 'rge-alti', false], ['buildings', 'bd-topo-buildings', false]]);
-});
-
-test('Helsinki terrain is planned up to its size limit, and the approximate terrain beyond it', async t => {
-  restoreAfter(t);
-  const model = placedModel('helsinki', 'EPSG:3879', [25496730, 6672940], 'N2000');
-  const within = await planFor(model, 200);
-  assert.deepEqual(within.layers.find(layer => layer.kind === 'terrain')?.bounds, [25496500, 6672700, 25497000, 6673200]);
-  assert.deepEqual(summary(within), [['terrain', 'elevation-model', false], APPROXIMATE_ONLY[1]]);
-
-  const beyond = await planFor(model, 300);
-  assert.deepEqual(summary(beyond), APPROXIMATE_ONLY);
-  assert.deepEqual(beyond.unavailable, [], 'a radius the source does not serve is not a failure');
 });
 
 test('French sources planned in Luxembourg are only a coverage hint', async t => {

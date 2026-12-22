@@ -8,10 +8,12 @@ import { modelPlacement } from './site-context-anchor';
 
 /** A provider request belongs to the project's georeference, independent of renderer RTC rebasing. */
 export function worldwideAnchorDeclaration(modelId: string): string | null {
-  const model = useViewerStore.getState().models.get(modelId);
+  const { models, georefMutations } = useViewerStore.getState();
+  const model = models.get(modelId);
   const ref = model ? modelPlacement(model).own?.spatialReference : null;
   if (!ref?.horizontal?.id) return null;
-  return JSON.stringify([ref.horizontal.id, ref.vertical?.id, ref.localToProjected ?? null, ref.source]);
+  // A model with its own reference keeps it when the user edits the georeference: only the edits tell.
+  return JSON.stringify([ref.horizontal.id, ref.vertical?.id, ref.localToProjected ?? null, ref.source, georefMutations.get(modelId) ?? null]);
 }
 
 let watching = false;

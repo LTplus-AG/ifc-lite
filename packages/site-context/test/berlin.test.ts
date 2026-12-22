@@ -127,6 +127,24 @@ describe('Berlin official city context', () => {
     expect(result.coverage).toMatchObject({ status: 'partial', reasons: [expect.stringContaining('tile 392_5819 omitted')] });
   });
 
+  it('names every tile that supplied buildings, also one that no longer fitted whole', async () => {
+    const tile = (prefix: string, x: number, count: number) =>
+      city(Array.from({ length: count }, (_, i) => member(`${prefix}${i}`, x)).join(''));
+    const fetch: typeof globalThis.fetch = async input => {
+      const path = String(input);
+      if (path.endsWith('0.atom')) return feed('a_lod2', ['LoD2_391_5819', 'LoD2_392_5819', 'LoD2_393_5819']);
+      if (path.endsWith('391_5819.zip')) return new Response(zip('LoD2_33_391_5819_1_BE.xml', tile('a', 391995, 1800)));
+      if (path.endsWith('392_5819.zip')) return new Response(zip('LoD2_33_392_5819_1_BE.xml', tile('b', 392005, 1800)));
+      return new Response(zip('LoD2_33_393_5819_1_BE.xml', tile('c', 392850, 1)));
+    };
+    const result = await fetchBerlinLod2({ bounds: [391990, 5819710, 392900, 5819730], fetch });
+    expect(result.usage).toMatchObject({ tiles: 2, buildings: 3000 });
+    expect(result.source.provenance).toMatchObject({ tiles: ['391_5819', '392_5819'] });
+    expect(result.coverage.reasons).toEqual([
+      expect.stringContaining('tile 392_5819 partly loaded'), expect.stringContaining('tile 393_5819 omitted'),
+    ]);
+  });
+
   it('bounds the work on the buildings of a tile by the time of the whole request', async () => {
     let now = 0;
     vi.spyOn(performance, 'now').mockImplementation(() => now);

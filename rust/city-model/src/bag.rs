@@ -2,7 +2,8 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-use crate::{CityError, CityMesh, CityModel, Diagnostic};
+use crate::limits::Budget;
+use crate::{CityError, CityMesh, CityModel};
 use serde_json::{Map, Value};
 use std::collections::HashSet;
 use std::fmt;
@@ -85,7 +86,11 @@ pub(crate) fn check_grid_vertex(vertex: &Value) -> Result<(), CityError> {
     Ok(())
 }
 
-pub(crate) fn suppress_parent_footprints(objects: &Map<String, Value>, model: &mut CityModel) {
+pub(crate) fn suppress_parent_footprints(
+    objects: &Map<String, Value>,
+    budget: &mut Budget<'_>,
+    model: &mut CityModel,
+) -> Result<(), CityError> {
     let solid_links: HashSet<_> = model
         .features
         .iter()
@@ -104,10 +109,11 @@ pub(crate) fn suppress_parent_footprints(objects: &Map<String, Value>, model: &m
                 .map(|parent| (parent.as_str(), f.id.as_str()))
         })
         .collect();
-    let suppressed: HashSet<_> = model
+    let suppressed: Vec<_> = model
         .features
         .iter()
-        .filter(|feature| {
+        .enumerate()
+        .filter(|(_, feature)| {
             feature.object_type == "Building"
                 && feature
                     .children
@@ -120,18 +126,18 @@ pub(crate) fn suppress_parent_footprints(objects: &Map<String, Value>, model: &m
                             == "MultiSurface"
                 })
         })
-        .map(|f| f.id.clone())
+        .map(|(index, feature)| (index, feature.id.clone()))
         .collect();
-    for feature in &mut model.features {
-        if suppressed.contains(&feature.id) {
-            feature.mesh = CityMesh::default();
-            model.diagnostics.push(Diagnostic {
-                code: "parent_footprint_suppressed".into(),
-                object_id: Some(feature.id.clone()),
-                message: "LoD 0 parent footprint omitted because a linked part has drawable solid geometry".into(),
-            });
-        }
+    for (index, id) in suppressed {
+        budget.note(
+            model,
+            Some(&id),
+            "parent_footprint_suppressed",
+            "LoD 0 parent footprint omitted because a linked part has drawable solid geometry",
+        )?;
+        model.features[index].mesh = CityMesh::default();
     }
+    Ok(())
 }
 
 // A projection can make an original 3D boundary edge appear redundant to the

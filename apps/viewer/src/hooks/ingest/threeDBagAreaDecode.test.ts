@@ -31,11 +31,15 @@ const TRIANGLE: Surface = [[0, 1, 2]];
 /** Vertices 0, 1 and 3 lie on one line, so this surface has no area. */
 const LINE: Surface = [[0, 1, 3]];
 
+/** Each building's own distance east of the page's `translate`, in metres. */
+const EAST: Record<string, number> = { [FIRST]: 0, [SECOND]: 30, [THIRD]: 60 };
+
 /** One building with one part; the vertices are millimetres from the page's `translate`. */
 function building(id: string, surfaces: Surface[] = [TRIANGLE], lod = '2.2') {
+  const x = EAST[id] * 1000;
   return {
     id, type: 'CityJSONFeature',
-    vertices: [[0, 0, 0], [10_000, 0, 0], [0, 10_000, 0], [20_000, 0, 0]],
+    vertices: [[x, 0, 0], [x + 10_000, 0, 0], [x, 10_000, 0], [x + 20_000, 0, 0]],
     CityObjects: {
       [id]: { type: 'Building', children: [`${id}-0`], geometry: [] },
       [`${id}-0`]: { type: 'BuildingPart', parents: [id], geometry: [{ type: 'MultiSurface', lod, boundaries: surfaces }] },
@@ -80,16 +84,16 @@ test('two pages with different frames become one layer in RD New and NAP', { ski
   assert.deepEqual(layer.features.map(feature => feature.id),
     [FIRST, `${FIRST}-0`, SECOND, `${SECOND}-0`, THIRD, `${THIRD}-0`]);
   const drawn = layer.features.filter(feature => feature.mesh);
-  assert.deepEqual(drawn.map(feature => [feature.id, feature.origin]), [
-    [`${FIRST}-0`, [120_600, 487_100, 0]],
-    [`${SECOND}-0`, [120_600, 487_100, 0]],
-    [`${THIRD}-0`, [120_699.125, 487_199, 3]],
-  ]);
-  for (const { mesh } of drawn) {
+  const spans = drawn.map(({ id, origin, mesh }) => {
     assert.ok(mesh);
-    const reach = [0, 1, 2].map(axis => Math.max(...mesh.positions.filter((_, i) => i % 3 === axis)));
-    assert.deepEqual(reach, [10, 10, 0], 'the quantized vertices are read in metres');
-  }
+    const along = [0, 1, 2].map(axis => mesh.positions.filter((_, i) => i % 3 === axis).map(value => origin[axis] + value));
+    return [id, ...along.map(values => [Math.min(...values), Math.max(...values)])];
+  });
+  assert.deepEqual(spans, [
+    [`${FIRST}-0`, [120_600, 120_610], [487_100, 487_110], [0, 0]],
+    [`${SECOND}-0`, [120_630, 120_640], [487_100, 487_110], [0, 0]],
+    [`${THIRD}-0`, [120_759.125, 120_769.125], [487_199, 487_209], [3, 3]],
+  ], 'every building keeps its own quantized vertices, read in metres');
   assert.equal(layer.complete, true);
   assert.deepEqual(layer.coverage, { status: 'complete', requestedExtent: bounds, receivedExtent: bounds, reasons: [] });
   assert.equal(freed.callCount(), 2, 'one decoder handle per page');

@@ -170,3 +170,31 @@ fn requires_a_reciprocal_part_link_to_hide_the_parent() {
         .remove("parents");
     assert!(!object(&bag(&input), "parent").mesh.indices.is_empty());
 }
+
+/// #14487: a source can repeat these notes, so each one is charged in full. Neither makes the model incomplete.
+#[test]
+fn notes_count_towards_the_metadata_limit() {
+    let least = |input: &Value| {
+        let bytes = serde_json::to_vec(input).unwrap();
+        let fits = |&max_output_metadata_bytes: &usize| {
+            let mut options = ParseOptions::default();
+            options.limits.max_output_metadata_bytes = max_output_metadata_bytes;
+            parse_3dbag_cityjson(&bytes, &options).is_ok()
+        };
+        (0..10_000).find(fits).unwrap()
+    };
+    let noted = page(1);
+    let mut shown = page(1);
+    shown["CityObjects"]["parent"]["geometry"][0]["lod"] = json!("1");
+    let model = bag(&noted);
+    assert!(model.complete);
+    for (code, without) in [
+        ("parent_footprint_suppressed", shown),
+        ("surface_quantization_accepted", page(0)),
+    ] {
+        assert!(bag(&without).diagnostics.iter().all(|d| d.code != code));
+        let note = model.diagnostics.iter().find(|d| d.code == code).unwrap();
+        let text = code.len() + note.object_id.as_ref().unwrap().len() + note.message.len();
+        assert_eq!(least(&noted) - least(&without), text, "{code}");
+    }
+}

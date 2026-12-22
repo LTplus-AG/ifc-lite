@@ -156,6 +156,7 @@ export async function fetchBerlinLod2(options: BerlinAreaOptions): Promise<Berli
   }
   const encode = new TextEncoder();
   for (const tile of tiles) {
+    const before = ids.size;
     try {
       const data = await client.get(`${LOD2_ROOT}LoD2_${tile.id}.zip`);
       const { header, members } = await cropTile(data, tile, bounds, signal, checkTime);
@@ -192,7 +193,9 @@ export async function fetchBerlinLod2(options: BerlinAreaOptions): Promise<Berli
       usedTiles.push(tile.id);
     } catch (error) {
       checkTime();
-      reasons.push(`Berlin LoD2 tile ${tile.id} omitted: ${berlinError(error)}`);
+      const partly = ids.size > before;
+      if (partly) usedTiles.push(tile.id);
+      reasons.push(`Berlin LoD2 tile ${tile.id} ${partly ? 'partly loaded' : 'omitted'}: ${berlinError(error)}`);
       if (client.exhausted()) break;
     }
   }

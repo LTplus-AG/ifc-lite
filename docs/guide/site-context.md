@@ -47,8 +47,8 @@ A detailed regional source is used where the model declares the same height syst
 |---|---|---|---|
 | Netherlands | 3DBAG LoD2.2 | worldwide source | NAP (EPSG:5709) |
 | Mainland France | IGN BD TOPO | IGN RGE ALTI | IGN69 (EPSG:5720) |
-| Berlin | LoD2 | DGM1 | DHHN2016 (EPSG:7837) |
-| Helsinki, radius up to 200 m | worldwide source | elevation model 2021 | N2000 (EPSG:3900) |
+| Berlin, radius up to 300 m | LoD2 | DGM1 | DHHN2016 (EPSG:7837) |
+| Helsinki, radius up to 300 m | worldwide source | elevation model 2021 | N2000 (EPSG:3900) |
 
 Everywhere else, and for every model that declares no height system, the panel offers
 the worldwide sources, marked as approximate: Mapterhorn terrain, with Copernicus
@@ -71,9 +71,10 @@ are left out and reported.
 - Changing the model's georeference or closing the model removes the loaded surroundings.
 
 The panel does not send the site's position before you choose **Load site context**.
-Requests then name a box placed on a grid of at least 100 m, so they do not carry the
-building's exact position. A source at its size limit, such as Berlin at 500 m, can
-reach up to 50 m less on one side. The [privacy page](privacy.md#what-flows-over-the-network) names the services. See
+Requests then name a box around the grid cell of at least 100 m that the site lies in,
+the same cell for every source and radius, so they do not carry the building's exact
+position. Where a detailed source does not serve a box that holds the whole radius, such
+as Berlin at 500 m, the panel offers the worldwide source instead. The [privacy page](privacy.md#what-flows-over-the-network) names the services. See
 [Berlin city context](berlin-context.md) for that provider's coverage and height checks.
 
 ### Surface runoff

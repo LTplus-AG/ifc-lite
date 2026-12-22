@@ -1956,7 +1956,7 @@ export class Scene {
             this.deferredInstancedCpuReleaseEpoch = null;
             releaseInstanceVertices(this.instancedTemplateCpu); this.instancePool.releaseCpuGeometry();
           }
-        }).catch(() => undefined); // swallow-ok: pool validation settles boolean; guard against mock rejection
+        }).catch(() => { /* swallow-ok: pool validation settles boolean; guard against mock rejection */ });
       }
       return;
     }

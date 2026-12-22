@@ -3491,7 +3491,12 @@ fn far_apart_instanced_elements_are_refused_in_memory() {
             quantize,
             ..GltfOptions::default()
         };
+        // The first element stands 2 km from the origin. That gives the model an
+        // offset, and with one a far mesh is stored near its own origin: finite,
+        // as the check needs it. The far element itself has no vote.
+        let first = "#40=IFCLOCALPLACEMENT($,#46);\n#46=IFCAXIS2PLACEMENT3D(#47,$,$);\n#47=IFCCARTESIANPOINT((0.,2000.,0.));";
         let in_memory = |ifc: &str| {
+            let ifc = ifc.replace("#40=IFCLOCALPLACEMENT($,#21);", first);
             let index = Arc::new(crate::build_entity_index(ifc.as_bytes()));
             try_export_glb_with_stats_with_index(ifc.as_bytes(), &opts, index)
         };

@@ -18,6 +18,9 @@ const TERRAIN_SAMPLES = 48;
 /** Terrain goes on at least this far (m), inwards or along the facade; a doorstep does not pull the walker over. */
 const TERRAIN_REACH = 5;
 
+/** How far a spot looks for a wall on each side to count as indoors. */
+export const ENCLOSURE_REACH = 60;
+
 interface Floor { y: number; entityId: number }
 
 function floorHitBelow(world: WalkCollisionWorld, x: number, y: number, z: number): Floor | null {
@@ -64,9 +67,23 @@ export function interiorFloorBelow(world: WalkCollisionWorld, x: number, y: numb
   return first;
 }
 
-/** Nothing overhead: the walker with its feet here is outdoors. */
-export function isOpenToSky(world: WalkCollisionWorld, feet: Vec3): boolean {
+function isOpenToSky(world: WalkCollisionWorld, feet: Vec3): boolean {
   return ceilingOver(world, feet.x, feet.y, feet.z) === null;
+}
+
+/**
+ * A walker with its feet here is outdoors: under the open sky, or under a
+ * canopy or carport. Of eight directions a room leaves at most one open,
+ * towards an open door; a shelter outside leaves its whole front open.
+ */
+export function isOutdoorsAt(world: WalkCollisionWorld, feet: Vec3): boolean {
+  if (isOpenToSky(world, feet)) return true;
+  let open = 0;
+  for (let k = 0; k < 8; k++) {
+    const a = (k * Math.PI) / 4;
+    if (!world.raycast(feet.x, feet.y + 1, feet.z, Math.cos(a), 0, Math.sin(a), ENCLOSURE_REACH) && ++open > 1) return true;
+  }
+  return false;
 }
 
 /**
@@ -116,7 +133,8 @@ export function nearestTerrain(world: WalkCollisionWorld, eye: Vec3): Vec3 | nul
   let edge: Vec3 | null = null;
   const seen = new Set<number>();
   for (let i = 0; i < TERRAIN_SAMPLES; i++) {
-    const t = (i + 0.5) / TERRAIN_SAMPLES;
+    // Densest at the edge, so a narrow strip is found on a long model too.
+    const t = ((i + 0.5) / TERRAIN_SAMPLES) ** 2;
     const x = x0 + dx * t, z = z0 + dz * t;
     const surface = floorHitBelow(world, x, top, z);
     if (!surface) continue;

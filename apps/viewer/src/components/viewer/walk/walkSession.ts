@@ -17,7 +17,9 @@ import {
   WalkCharacter, WALK_CROUCH_EYE, WALK_CROUCH_HEIGHT, WALK_STAND_EYE, WALK_STAND_HEIGHT,
 } from './walkCharacter.js';
 import type { WalkCollisionWorld } from './walkCollisionWorld.js';
-import { FLOOR_NORMAL, floorBelow, interiorFloorBelow, isBesideModel, isOpenToSky, nearestTerrain, openGroundAt } from './walkFloors.js';
+import {
+  ENCLOSURE_REACH, FLOOR_NORMAL, floorBelow, interiorFloorBelow, isBesideModel, isOutdoorsAt, nearestTerrain, openGroundAt,
+} from './walkFloors.js';
 import { flyHeading } from '../flyNavigation.js';
 
 export const WALK_TICK = 1 / 120;
@@ -34,8 +36,6 @@ const LINE_OF_SIGHT_SAMPLES = 48;
 const FOOTPRINT_GRID = 16;
 /** Radii (m) searched around a spawn spot whose capsule does not fit. */
 const FIT_RINGS = [0.35, 0.7, 1.2];
-/** How far a spawn spot looks for a wall on each side to count as indoors. */
-const ENCLOSURE_REACH = 60;
 
 /** Entry and exit distances of a ray through a box, or null if it misses. */
 function rayBox(o: Vec3, dx: number, dy: number, dz: number, b: { min: Vec3; max: Vec3 }): [number, number] | null {
@@ -107,7 +107,7 @@ export class WalkSession {
       return 'free';
     }
     const c = this.character;
-    const wasOutdoors = this.placed && isOpenToSky(this.world, { x: c.feetX, y: c.feetY, z: c.feetZ });
+    const wasOutdoors = this.placed && isOutdoorsAt(this.world, { x: c.feetX, y: c.feetY, z: c.feetZ });
     const staysOutdoors = wasOutdoors || eye.y <= b.max.y + WALK_STAND_HEIGHT;
     if (staysOutdoors) {
       const ground = openGroundAt(this.world, eye.x, eye.z);

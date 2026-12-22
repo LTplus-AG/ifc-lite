@@ -358,6 +358,51 @@ fn an_opening_that_only_touches_the_host_is_still_a_no_op() {
     assert_eq!(open_edges(&cut), 0);
 }
 
+/// Off the wall's back face by one f32 step, or by 10 nm across a grid boundary.
+/// Sent to the kernel, the first leaves a groove 30 um deep at 300 m.
+#[test]
+fn an_opening_on_the_host_face_up_to_rounding_is_still_a_no_op() {
+    for at in [0.0f64, 300.0, 900.0] {
+        let base = [at; 3];
+        let straddling = 13_107.5 * SNAP_GRID;
+        let host = box_mesh(base, [at + 4.0, at + if at == 0.0 { straddling } else { 0.2 }, at + 3.0]);
+        let back = host.bounds().1.y;
+        let mut beside = opening(base, 0.2, 1.0, 0.5, 2.0);
+        beside.0[1] = if at == 0.0 { straddling - 1e-8 } else { f64::from(back.next_down()) };
+        let window = opening(base, 1.5, 2.5, 0.5, 2.0);
+        let mut st = RectFastStats::default();
+        let cut = subtract_rect_openings(&host, &[window, beside], &mut st).expect("fires");
+        assert_eq!((st.fired, st.openings_cut), (1, 1), "at {at}");
+        assert_eq!(open_edges(&cut), 0, "at {at}");
+        let alone = subtract_rect_openings(&host, &[window], &mut st).expect("fires");
+        assert_eq!(cut.positions, alone.positions, "at {at}");
+    }
+}
+
+/// The front face has one more corner, half way along its top edge. The top face does
+/// not, so three edges have no partner, but the wall is whole.
+#[test]
+fn a_host_with_an_edge_split_on_one_side_only_is_a_box() {
+    for at in [0.0f64, 300.0] {
+        let base = [at; 3];
+        let mut host = wall(base);
+        let split = (host.positions.len() / 3) as u32;
+        host.positions.extend([at + 2.0, at, at + 3.0].map(|c| c as f32));
+        host.normals.extend([0.0, -1.0, 0.0]);
+        // The front is the third face: corners 8..12, the top edge from 10 to 11.
+        assert_eq!(host.indices[15..18], [8, 10, 11]);
+        host.indices.splice(15..18, [8, 10, split, 8, split, 11]);
+        assert_eq!(open_edges(&host), 2 * 3, "at {at}");
+        let window = opening(base, 1.5, 2.5, 0.5, 2.0);
+        let mut st = RectFastStats::default();
+        let cut = subtract_rect_openings(&host, &[window], &mut st).expect("fires");
+        assert_eq!((st.fired, st.defer_host_not_box), (1, 0), "at {at}");
+        assert_eq!((open_edges(&cut), degenerate(&cut)), (0, 0), "at {at}");
+        let whole = subtract_rect_openings(&wall(base), &[window], &mut st).expect("fires");
+        assert_eq!(cut.positions, whole.positions, "at {at}");
+    }
+}
+
 #[test]
 fn an_open_shell_is_not_a_box() {
     let base = [0.0; 3];

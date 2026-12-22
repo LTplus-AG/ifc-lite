@@ -29,7 +29,7 @@
 //! gate that replaces a hard dependency on the per-element local frame).
 
 use crate::mesh::Mesh;
-use crate::mesh_check::{signed_volume, Degenerate, EdgeLedger, VertexKey};
+use crate::mesh_check::{closed_enough_to_emit, signed_volume, Degenerate, EdgeLedger, VertexKey};
 
 /// The kernel's canonical reconcile grid. Power of two ⇒ the snap is an exact
 /// f64 op ⇒ bit-deterministic native==wasm.
@@ -215,7 +215,8 @@ fn aligned_box(mesh: &Mesh) -> Option<AlignedBox> {
 /// covers that surface once. Corners first move onto the planes they are within
 /// `tol` of. A closed surface there winds `n` times around the inside and has `n`
 /// times the volume of the box, so closed edges and `n = ±1` rule out a missing
-/// triangle, also when another one is listed twice in its place.
+/// triangle, also when another one is listed twice in its place. Two faces may
+/// split the edge they share at different points: the cut does not reuse them.
 fn covers_box_once(mesh: &Mesh, min: [f64; 3], max: [f64; 3], tol: f64) -> bool {
     let mut squared = Mesh::new();
     squared.indices = mesh.indices.clone();
@@ -229,9 +230,8 @@ fn covers_box_once(mesh: &Mesh, min: [f64; 3], max: [f64; 3], tol: f64) -> bool 
             }
         }
     }
-    let edges = EdgeLedger::build(&squared, VertexKey::BitsZeroFolded, Degenerate::SkipTriangle);
     let volume: f64 = (0..3).map(|k| max[k] - min[k]).product();
-    edges.directed_closed() && ((signed_volume(&squared) / volume).abs() - 1.0).abs() < 0.5
+    closed_enough_to_emit(&squared) && ((signed_volume(&squared) / volume).abs() - 1.0).abs() < 0.5
 }
 
 /// Result of the cut: a watertight `Mesh`, or `None` to defer to the exact
@@ -281,12 +281,14 @@ pub fn subtract_rect_openings(
         .map(|k| bx.min[k].abs().max(bx.max[k].abs()))
         .fold(0.0f64, f64::max);
     let near_eps = (mag * (1.0 / 2_097_152.0)).max(SNAP_GRID);
+    // At most two f32 steps at that magnitude: rounding alone moves a face this far.
+    let rounding = mag * f64::from(f32::EPSILON);
 
     // Clamp every opening to the host shell (a cutter extended through the wall
     // pokes past) and keep only those that overlap on all 3 axes. An opening
     // that misses the host is a no-op (the SILENT NO-OP case) — drop it. One that
     // reaches in by no more than `near_eps` is too thin for this grid, but not
-    // nothing: defer.
+    // nothing: defer. Within `rounding` it is one whose face was put on the host's.
     let smin = [snap(bx.min[0]), snap(bx.min[1]), snap(bx.min[2])];
     let smax = [snap(bx.max[0]), snap(bx.max[1]), snap(bx.max[2])];
     let mut clamped: Vec<[[f64; 3]; 2]> = Vec::with_capacity(openings.len());
@@ -299,6 +301,7 @@ pub fn subtract_rect_openings(
         let mut cmn = [0.0; 3];
         let mut cmx = [0.0; 3];
         let mut overlaps = true;
+        let mut touches = false;
         let mut covers_full = true;
         for k in 0..3 {
             cmn[k] = snap(omn[k].max(bx.min[k]));
@@ -306,6 +309,7 @@ pub fn subtract_rect_openings(
             if cmx[k] - cmn[k] <= near_eps {
                 overlaps = false;
             }
+            touches |= omx[k].min(bx.max[k]) - omn[k].max(bx.min[k]) <= rounding;
             // Does the clamped opening reach the host edge-to-edge on this axis?
             if cmn[k] > smin[k] + near_eps || cmx[k] < smax[k] - near_eps {
                 covers_full = false;
@@ -324,7 +328,7 @@ pub fn subtract_rect_openings(
         }
         if overlaps {
             clamped.push([cmn, cmx]);
-        } else if (0..3).all(|k| cmx[k] > cmn[k]) {
+        } else if !touches && (0..3).all(|k| cmx[k] > cmn[k]) {
             stats.defer_near_edge += 1;
             return None;
         }

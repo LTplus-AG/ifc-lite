@@ -10,11 +10,24 @@ import type { EntityRef } from './types.js';
 
 const log = createLogger('EntityExtractor');
 
-/** Whether a record holds too many values to build, reported if so. `open` is
- * the index just past the `(` that opens its attributes in `text`. */
-export function reportTooWide(ref: EntityRef, text: string, open: number): boolean {
+/** Byte offsets of the records already reported, per source. */
+const reportedIn = new WeakMap<object, Set<number>>();
+
+/** The reported records of one source. The readers of a load share the source
+ * and so report a record once. A reader keeps this set, not the source. */
+export function reportedRecords(source: object): Set<number> {
+  let reported = reportedIn.get(source);
+  if (!reported) reportedIn.set(source, reported = new Set());
+  return reported;
+}
+
+/** Whether a record holds too many values to build, reported the first time.
+ * `open` is the index just past the `(` that opens its attributes in `text`. */
+export function reportTooWide(reported: Set<number>, ref: EntityRef, text: string, open: number): boolean {
   const refusal = stepRecordWidthRefusal(text, open);
   if (refusal === undefined) return false;
+  if (reported.has(ref.byteOffset)) return true;
+  reported.add(ref.byteOffset);
   log.error('Failed to extract entity', new Error(`#${ref.expressId}: ${refusal}`), {
     operation: 'extractEntity',
     entityId: ref.expressId,

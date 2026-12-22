@@ -509,7 +509,14 @@ fn a_point_list_record_too_wide_is_refused_14546() {
         assert_eq!(extract_coordinate_list_from_entity(bytes).is_some(), fits);
         assert_eq!(extract_coordinate_list_from_entity_f64(bytes).is_some(), fits);
     }
+    // The decoder draws the line at the same attribute. Its value bound has its
+    // own small-budget tests; 2^24 decoded values would take gigabytes here.
+    for (after, fits) in [(255, true), (256, false)] {
+        let record = attributes(after);
+        assert_eq!(crate::EntityDecoder::new(record.as_bytes()).decode_at(0, record.len()).is_ok(), fits);
+    }
     // A long `TagList` is one attribute.
     let tags = format!("#1=IFCCARTESIANPOINTLIST3D(((1.,2.,3.)),({}));", vec!["'a,b'"; 500].join(","));
     assert!(extract_coordinate_list_from_entity(tags.as_bytes()).is_some());
+    assert!(extract_coordinate_list_from_entity_f64(tags.as_bytes()).is_some());
 }

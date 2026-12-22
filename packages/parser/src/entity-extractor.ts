@@ -10,7 +10,7 @@ import { createLogger, isCompleteStepNumericLiteral } from '@ifc-lite/data';
 import { decodeIfcString, stepStringLiteralEnd } from '@ifc-lite/encoding';
 import { decodedStepArray } from './decoded-step-kind.js';
 import { isIndexableExpressId } from './express-id.js';
-import { reportTooWide } from './record-width.js';
+import { reportedRecords, reportTooWide } from './record-width.js';
 import { entityParameters } from './step-entity-parameters.js';
 import { StepTextScan } from './step-lexing.js';
 import { STEP_TRIVIA } from './step-trivia.js';
@@ -66,6 +66,7 @@ function isBareEnumToken(token: string): boolean {
 
 export class EntityExtractor {
   private source: IfcSourceBytes;
+  private readonly reported: Set<number>;
 
   /**
    * Accepts either a raw buffer or an {@link IfcSourceBytes}. Widening here
@@ -75,6 +76,7 @@ export class EntityExtractor {
    */
   constructor(buffer: Uint8Array | IfcSourceBytes) {
     this.source = asSourceBytes(buffer);
+    this.reported = reportedRecords(buffer);
   }
 
   /**
@@ -112,7 +114,7 @@ export class EntityExtractor {
       // canonical, but this legacy eager adapter re-reads the record and must
       // not reintroduce the file's spelling into EntityIndexBuilder.byType.
       const type = match[2].toUpperCase();
-      if (reportTooWide(ref, entityText, match[0].length)) return null;
+      if (reportTooWide(this.reported, ref, entityText, match[0].length)) return null;
       const paramsText = entityParameters(entityText, match[0].length);
       if (paramsText === undefined) return null;
 
@@ -147,7 +149,7 @@ export class EntityExtractor {
     const text = this.source.decodeUtf8(ref.byteOffset, ref.byteOffset + ref.byteLength);
     const match = text.match(ENTITY_RECORD_RE);
     if (!match || !isIndexableExpressId(Number(match[1]))) return undefined;
-    if (reportTooWide(ref, text, match[0].length)) return undefined;
+    if (reportTooWide(this.reported, ref, text, match[0].length)) return undefined;
     const params = entityParameters(text, match[0].length);
     if (params === undefined) return undefined;
     const tokens = splitTopLevelItems(params, index + 1);

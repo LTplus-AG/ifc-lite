@@ -21,7 +21,7 @@ import {
   skipCommas,
 } from './columnar-parser-attributes.js';
 import { extractPropertyRelFast, extractRelFast } from './columnar-parser-relationships.js';
-import { reportTooWide } from './record-width.js';
+import { reportedRecords, reportTooWide } from './record-width.js';
 import { findArgumentListOpen } from './step-record-boundary.js';
 
 function recordHasComment(record: Uint8Array): boolean {
@@ -95,7 +95,7 @@ export function refuseTooWideAtLoad(source: Uint8Array | IfcSourceBytes, ref: En
   if (byteLength <= MAX_VALUES
     && skipCommas(record, open + 1, byteLength, MAX_SEPARATORS + 1) >= byteLength) return false;
   // Decoded from the list on, so the byte index needs no translation.
-  return reportTooWide(ref, safeUtf8Decode(record, open + 1), 0);
+  return reportTooWide(reportedRecords(source), ref, safeUtf8Decode(record, open + 1), 0);
 }
 
 export interface BlockedRootMetadataResult {

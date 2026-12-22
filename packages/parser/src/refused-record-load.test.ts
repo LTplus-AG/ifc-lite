@@ -53,6 +53,14 @@ describe('a record too wide to build, when a file loads (#14546)', () => {
     expect(store.entityIndex.byId.has(11)).toBe(true);
   });
 
+  // The length unit is read from the id index again, after the check at load.
+  it('is reported once when the same load reads it again', async () => {
+    const refusals = spyOnRefusals();
+    const units = `#2=IFCUNITASSIGNMENT((#3)${pad(260)});\n#3=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);\nENDSEC;\nEND-`;
+    await load(step(0).replace("'P',$,$,$,$,$,$);", "'P',$,$,$,$,$,#2);").replace('ENDSEC;\nEND-', units));
+    expect(refusals()).toEqual([2]);
+  });
+
   it('says nothing about a file of ordinary records', async () => {
     const refusals = spyOnRefusals();
     const store = await load(step(0));

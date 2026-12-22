@@ -87,9 +87,10 @@ pub(crate) fn record_tail_fits(rest: &[u8], tokens: usize) -> bool {
     let Ok((tail, ())) = ws(rest) else { return true };
     let Some(b',') = tail.first() else { return true };
     let max_items = MAX_STEP_RECORD_ATTRIBUTES - 1;
-    if tail.len() <= left {
-        // Too short to pass the value bound: only the attributes need a count.
-        return StepListItems::at(tail, 1).take(max_items + 1).count() <= max_items;
+    // Too short to pass the value bound: only the attributes need a count. Over
+    // it, the tokenizer decides, as it stops at a syntax error.
+    if tail.len() <= left && StepListItems::at(tail, 1).take(max_items + 1).count() <= max_items {
+        return true;
     }
     let budget = RecordBudget::of(left);
     let _ = ws(&tail[1..]).and_then(|(items, ())| token_list(items, 0, max_items, &budget));
@@ -136,5 +137,7 @@ mod tests {
         assert!(record_tail_fits(b", ('a,b', $));", max - 3));
         assert!(!record_tail_fits(b", ('a,b', $));", max - 2));
         assert!(record_tail_fits(b",,;", max - 1), "a syntax error is no width refusal");
+        let malformed = format!(",!{}", attributes(300));
+        assert!(record_tail_fits(malformed.as_bytes(), 1), "nor is one before the attribute bound");
     }
 }

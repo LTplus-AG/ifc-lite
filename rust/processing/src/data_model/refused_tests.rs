@@ -77,6 +77,17 @@ fn a_data_model_names_every_refused_record_in_one_warning_14546() {
     assert_eq!(warnings, [""; 0]);
 }
 
+/// The index keeps the last of two records with one number; the refused one is the first.
+#[test]
+fn a_refused_record_keeps_its_reason_when_its_number_is_used_again_14546() {
+    let again = "#11=IFCWALL('g',$,'Again',$,$,$,$,$,$);\nENDSEC;\nEND-";
+    let file = model(256).replace("ENDSEC;\nEND-", again);
+    let (_, warnings) = refusals_warned(|| extract_data_model(&file));
+    assert_eq!(warnings, [EXPECTED]);
+    let (_, warnings) = refusals_warned(|| build_export_model(file.as_bytes()));
+    assert_eq!(warnings, [EXPECTED]);
+}
+
 #[test]
 fn the_row_stream_names_every_refused_record_in_one_warning_14546() {
     let (rows, warnings) = refusals_warned(|| build_export_model(model(256).as_bytes()));

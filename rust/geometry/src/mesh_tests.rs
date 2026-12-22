@@ -970,6 +970,28 @@ fn a_negative_zero_corner_still_meets_its_long_edge_14048() {
     assert_eq!(mesh.positions[24].to_bits(), (-0.0f32).to_bits(), "the corner keeps its spelling");
 }
 
+/// Here the wall spells the apex `-0.0`. The sliver and its neighbour agree on
+/// the long edge, but nothing joins the apex to it as spelled, so the repair
+/// has to look at the folded edge although the edge as spelled has an entry.
+#[test]
+fn a_negative_zero_apex_is_still_joined_to_its_wall_14122() {
+    let mut mesh = t_vertex_fixture(false);
+    // Vertex 5 is the wall's own copy of M = (0.5, 5e-6, 0).
+    mesh.positions[17] = -0.0;
+    let vertices_before = mesh.positions.len() / 3;
+    mesh.clean_degenerate_watertight();
+    assert_eq!(
+        mesh.indices.len(),
+        3 * 4,
+        "neighbour replaced by two triangles"
+    );
+    assert_eq!(
+        mesh.positions.len() / 3,
+        vertices_before + 1,
+        "one apex copy appended"
+    );
+}
+
 /// Two coincident vertices welded by position: one output vertex whose normal
 /// is the normalized f64 sum of the contributors, up-Z when they cancel, and
 /// none at all when the input normals are absent or incomplete.

@@ -73,13 +73,18 @@ fn issue_7292_boolean_operand_refuses_coordinate_only_other_face_apex() {
     assert_eq!(array_bits(&mesh.positions), positions); assert_eq!(array_bits(&mesh.normals), normals);
 }
 
-/// Two solids back to back share the long edge of a cap ear, and the mirrored
-/// one spells it `-0.0`. Each cap can be split at its own apex, so the pair is
-/// repaired exactly as each solid is on its own.
-#[test]
-fn boolean_operand_repairs_both_faces_on_an_edge_spelled_with_either_zero_14122() {
+/// Two closed solids back to back share the long edge of a cap ear, and the
+/// mirrored one spells it `-0.0`. `mirrored_x` is where its cap point sits on
+/// that edge; the first solid's is at 0.5. Each cap can be split at its own
+/// apex, so the pair must be repaired exactly as each solid is on its own.
+fn assert_pair_is_repaired_like_each_solid_alone(hygiene: SourceHygiene, mirrored_x: f32) {
     let first = collinear_cap_prism(0.0, false);
     let mut mirrored = first.clone();
+    for p in mirrored.positions.chunks_exact_mut(3) {
+        if p[0] == 0.5 && p[1] == 0.0 {
+            p[0] = mirrored_x;
+        }
+    }
     for buffer in [&mut mirrored.positions, &mut mirrored.normals] {
         for v in buffer.chunks_exact_mut(3) {
             v[1] = -v[1];
@@ -98,14 +103,30 @@ fn boolean_operand_repairs_both_faces_on_an_edge_spelled_with_either_zero_14122(
 
     let mut expected = Vec::new();
     for (mut solid, offset) in [(first, 0), (mirrored, offset)] {
-        SourceHygiene::BooleanOperand.apply(&mut solid);
+        hygiene.apply(&mut solid);
         assert!(crate::exact_topology::strict_closed_mesh(&solid), "control: each solid alone is repaired");
         expected.extend(solid.indices.iter().map(|i| i + offset));
     }
     let positions = array_bits(&pair.positions);
-    SourceHygiene::BooleanOperand.apply(&mut pair);
-    assert_eq!(pair.indices, expected);
-    assert_eq!(array_bits(&pair.positions), positions, "index-only: no vertex appended or moved");
+    hygiene.apply(&mut pair);
+    assert_eq!(
+        array_bits(&pair.positions),
+        positions,
+        "no vertex appended or moved"
+    );
+    assert_eq!(pair.indices, expected, "both solids stay closed");
+}
+
+#[test]
+fn boolean_operand_repairs_both_faces_on_an_edge_spelled_with_either_zero_14122() {
+    assert_pair_is_repaired_like_each_solid_alone(SourceHygiene::BooleanOperand, 0.5);
+}
+
+/// The output repair may add vertices, so it could split both solids at both
+/// cap points and open each of them.
+#[test]
+fn watertight_keeps_each_solids_own_apex_on_an_edge_spelled_with_either_zero_14122() {
+    assert_pair_is_repaired_like_each_solid_alone(SourceHygiene::Watertight, 0.25);
 }
 
 #[test]

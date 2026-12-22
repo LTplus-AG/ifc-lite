@@ -14,7 +14,7 @@
 
 use super::Mesh;
 use crate::math::v3;
-use plan::{canon, Apex, Plan};
+use plan::{Apex, Plan};
 
 #[path = "mesh_tjunction_plan.rs"]
 mod plan;
@@ -143,15 +143,9 @@ fn emit(
     if depth < 4 {
         for e in 0..3 {
             let (u, v, w) = (tri[e], tri[(e + 1) % 3], tri[(e + 2) % 3]);
-            // A split edge joins two chain vertices; skip keying any other.
-            if !plan.on_chain(u) || !plan.on_chain(v) {
-                continue;
-            }
-            let (ku, kv) = (plan.keys.of(mesh, u), plan.keys.of(mesh, v));
-            let Some(list) = plan.splits.get(&canon(ku, kv)) else {
+            let Some((list, forward)) = plan.apexes(mesh, u, v) else {
                 continue;
             };
-            let forward = ku <= kv;
             let (lo, hi) = if forward { (u, v) } else { (v, u) };
             // Coordinate-only matches across another face may require a new
             // vertex/normal/UV. Index-only cleanup cannot make that change.
@@ -160,8 +154,11 @@ fn emit(
             {
                 continue;
             }
-            let ordered: Vec<Apex> =
-                if forward { list.clone() } else { list.iter().rev().copied().collect() };
+            let ordered: Vec<Apex> = if forward {
+                list.to_vec()
+            } else {
+                list.iter().rev().copied().collect()
+            };
             let pw = pos_of(mesh, w);
             if repair == Repair::ExactIndexed && !pw.iter().all(|v| v.is_finite()) {
                 continue; // invalid geometry keeps the legacy index-only path

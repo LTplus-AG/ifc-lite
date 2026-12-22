@@ -9,13 +9,13 @@ use super::{pos_of, Mesh, Repair};
 use crate::math::v3;
 use rustc_hash::{FxHashMap, FxHashSet};
 
-pub(super) type Key = [u32; 3];
+type Key = [u32; 3];
 
 /// The apexes to split at, by long edge.
 type Splits = FxHashMap<(Key, Key), Vec<Apex>>;
 
 /// Canonical (sorted) form of an undirected edge.
-pub(super) fn canon(a: Key, b: Key) -> (Key, Key) {
+fn canon(a: Key, b: Key) -> (Key, Key) {
     if a <= b {
         (a, b)
     } else {
@@ -23,60 +23,38 @@ pub(super) fn canon(a: Key, b: Key) -> (Key, Key) {
     }
 }
 
-/// `c`'s bits, with `-0.0` folded to `+0.0`, so a shared corner one face
-/// spells `-0.0` (a negated or mirrored coordinate) still meets its
-/// neighbour's `+0.0` on the long edge. Not folded for `ExactIndexed`: it can
-/// only reuse a face's own apex, and folding would merge the long edges of two
-/// faces into one entry that keeps the first face's apex alone.
-fn key_bits(c: f32, repair: Repair) -> u32 {
-    let bits = c.to_bits();
-    if bits == 0x8000_0000 && repair != Repair::ExactIndexed {
-        0
-    } else {
-        bits
-    }
+/// `key` with every `-0.0` read as `+0.0`. Both spell the same point; a negated
+/// or mirrored coordinate can have either.
+fn folded(key: Key) -> Key {
+    key.map(|bits| if bits == 0x8000_0000 { 0 } else { bits })
 }
 
-/// Vertex `i`'s identity across faces: the [`key_bits`] of its position.
-fn key_of(mesh: &Mesh, i: u32, repair: Repair) -> Key {
+/// Vertex `i`'s identity across faces: its position's bits, [`folded`] or as
+/// they are spelled.
+fn key_of(mesh: &Mesh, i: u32, fold: bool) -> Key {
     let b = i as usize * 3;
-    [
+    let p = [
         mesh.positions[b],
         mesh.positions[b + 1],
         mesh.positions[b + 2],
-    ]
-    .map(|c| key_bits(c, repair))
-}
-
-/// Every source vertex's [`key_of`], taken once in one pass (the split keys
-/// each vertex many times). An appended apex copy is keyed directly.
-pub(super) struct Keys(Vec<u32>, Repair);
-
-impl Keys {
-    fn new(mesh: &Mesh, repair: Repair) -> Self {
-        let whole = mesh.positions.len() / 3 * 3;
-        Self(
-            mesh.positions[..whole]
-                .iter()
-                .map(|&c| key_bits(c, repair))
-                .collect(),
-            repair,
-        )
-    }
-
-    pub(super) fn of(&self, mesh: &Mesh, i: u32) -> Key {
-        let b = i as usize * 3;
-        self.0
-            .get(b..b + 3)
-            .map_or_else(|| key_of(mesh, i, self.1), |k| [k[0], k[1], k[2]])
+    ];
+    let key = p.map(f32::to_bits);
+    if fold {
+        folded(key)
+    } else {
+        key
     }
 }
 
-/// The long edges to split, the vertex keys, and which source vertices lie on
-/// some chain (an appended apex copy is past the end and counts as on one).
+/// The long edges to split, and which source vertices lie on some chain (an
+/// appended apex copy is past the end and counts as on one).
 pub(super) struct Plan {
-    pub(super) splits: Splits,
-    pub(super) keys: Keys,
+    /// By the edge as it is spelled.
+    spelled: Splits,
+    /// By the [`folded`] edge. Left empty when no vertex on a chain has a
+    /// `-0.0`, since both maps would be the same, and for `ExactIndexed`: that
+    /// repair may only reuse a face's own apex, never one from another face.
+    folded: Splits,
     on_chain: Vec<bool>,
 }
 
@@ -89,31 +67,74 @@ impl Plan {
         h_eps: f64,
         repair: Repair,
     ) -> Option<Self> {
-        let long_edges = long_edges(mesh, slivers, h_eps, repair);
-        if long_edges.is_empty() {
+        let edges = long_edges(mesh, slivers, h_eps, false);
+        if edges.is_empty() {
             return None;
         }
         // Only vertices on some chain can take part in a split; mark them once so
         // the rest of the mesh costs one key per vertex, not six per triangle.
-        let keys = Keys::new(mesh, repair);
-        let chain_keys: FxHashSet<Key> = long_edges.iter().flat_map(LongEdge::chain).collect();
+        let read = |key: Key| {
+            if repair == Repair::ExactIndexed {
+                key
+            } else {
+                folded(key)
+            }
+        };
+        let chain_keys: FxHashSet<Key> = edges.iter().flat_map(LongEdge::chain).map(read).collect();
+        let mut negative_zero = false;
         let on_chain: Vec<bool> = (0..mesh.positions.len() as u32 / 3)
-            .map(|i| chain_keys.contains(&keys.of(mesh, i)))
+            .map(|i| {
+                let spelled = key_of(mesh, i, false);
+                let on = chain_keys.contains(&read(spelled));
+                negative_zero |= on && read(spelled) != spelled;
+                on
+            })
             .collect();
 
-        let splits = valid_splits(mesh, kept, &on_chain, long_edges, &keys);
-        if splits.is_empty() {
+        let spelled = valid_splits(mesh, kept, &on_chain, edges, false);
+        let folded = if negative_zero {
+            let edges = long_edges(mesh, slivers, h_eps, true);
+            valid_splits(mesh, kept, &on_chain, edges, true)
+        } else {
+            Splits::default()
+        };
+        if spelled.is_empty() && folded.is_empty() {
             return None;
         }
         Some(Self {
-            splits,
-            keys,
+            spelled,
+            folded,
             on_chain,
         })
     }
 
     pub(super) fn on_chain(&self, i: u32) -> bool {
         self.on_chain.get(i as usize).copied().unwrap_or(true)
+    }
+
+    /// The apexes to split edge `u`-`v` at, sorted from its min key to its max
+    /// key, and whether `u` is the min key.
+    ///
+    /// The edge as spelled comes first. Two closed solids back to back can
+    /// spell their shared edge differently, each with its own apexes; splitting
+    /// both at one folded list would open both. The folded edge is for a face
+    /// whose own spelling has nothing to split at. Triangles that spell the
+    /// edge the same way always get the same list.
+    pub(super) fn apexes(&self, mesh: &Mesh, u: u32, v: u32) -> Option<(&[Apex], bool)> {
+        // A split edge joins two chain vertices; skip keying any other.
+        if !self.on_chain(u) || !self.on_chain(v) {
+            return None;
+        }
+        for (splits, fold) in [(&self.spelled, false), (&self.folded, true)] {
+            if splits.is_empty() {
+                continue;
+            }
+            let (ku, kv) = (key_of(mesh, u, fold), key_of(mesh, v, fold));
+            if let Some(list) = splits.get(&canon(ku, kv)) {
+                return Some((list.as_slice(), ku <= kv));
+            }
+        }
+        None
     }
 }
 
@@ -151,8 +172,9 @@ impl LongEdge {
 /// Each T-vertex sliver names a long edge and an apex strictly inside it.
 /// Coincident-pair needles (apex within `h_eps` of an end) are left alone:
 /// their crack is sub-grid, and a split there would make a new needle.
-/// Insertion order, never hash order, decides the output.
-fn long_edges(mesh: &Mesh, slivers: &[[u32; 3]], h_eps: f64, repair: Repair) -> Vec<LongEdge> {
+/// Insertion order, never hash order, decides the output. `fold` picks the keys,
+/// see [`key_of`].
+fn long_edges(mesh: &Mesh, slivers: &[[u32; 3]], h_eps: f64, fold: bool) -> Vec<LongEdge> {
     let mut long_edges: Vec<LongEdge> = Vec::new();
     let mut index_of: FxHashMap<(Key, Key), usize> = FxHashMap::default();
     for tri in slivers {
@@ -168,7 +190,7 @@ fn long_edges(mesh: &Mesh, slivers: &[[u32; 3]], h_eps: f64, repair: Repair) -> 
         if v3::dist(pa, pm) < h_eps || v3::dist(pc, pm) < h_eps {
             continue;
         }
-        let (ka, kc) = (key_of(mesh, a, repair), key_of(mesh, c, repair));
+        let (ka, kc) = (key_of(mesh, a, fold), key_of(mesh, c, fold));
         let (lo, hi, plo, phi) = if ka <= kc {
             (a, c, pa, pc)
         } else {
@@ -189,7 +211,7 @@ fn long_edges(mesh: &Mesh, slivers: &[[u32; 3]], h_eps: f64, repair: Repair) -> 
             long_edges.len() - 1
         });
         let apex = Apex {
-            key: key_of(mesh, m, repair),
+            key: key_of(mesh, m, fold),
             t,
             source: (lo, hi, m),
             valid: false,
@@ -219,13 +241,13 @@ fn valid_splits(
     kept: &[u32],
     on_chain: &[bool],
     mut long_edges: Vec<LongEdge>,
-    keys: &Keys,
+    fold: bool,
 ) -> Splits {
     let mut joined: FxHashSet<(Key, Key)> = FxHashSet::default();
     for t in kept.chunks_exact(3) {
         for (u, v) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
             if on_chain[u as usize] && on_chain[v as usize] {
-                joined.insert(canon(keys.of(mesh, u), keys.of(mesh, v)));
+                joined.insert(canon(key_of(mesh, u, fold), key_of(mesh, v, fold)));
             }
         }
     }

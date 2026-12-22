@@ -195,7 +195,7 @@ it('#14249 an IFCX branch import that resolves late leaves the newer GLB load al
   assert.equal(state().loading, false);
 });
 
-it('#14229 an IFCX parse superseded while it runs writes no further progress', async () => {
+it('#14229 an IFCX parse cancelled while it runs writes no further progress', async () => {
   let cancelled = false;
   let afterCancel: Array<string | undefined> | undefined;
   // One listener for both steps: one added inside this callback would also see the report that triggered it.
@@ -214,15 +214,15 @@ it('#14229 an IFCX parse superseded while it runs writes no further progress', a
   assertEmptyAndSettled();
 });
 
-it('#14229 a model removed while its outdated cache entry is deleted is not parsed again', async () => {
+// Another modification time fails the source check; the same one passes it, and the entry then fails to decode.
+for (const [entry, mtimeOffset] of [['outdated', 5000], ['unreadable', 0]] as const) it(`#14229 a model removed while its ${entry} cache entry is deleted is not parsed again`, async () => {
   const bytes = new Uint8Array(CACHE_SIZE_THRESHOLD).fill(0x20); // the smallest cache-eligible size
   bytes.set(new TextEncoder().encode("ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\nENDSEC;\nEND-ISO-10303-21;\n"));
   const file = new File([bytes], 'edited.ifc');
   const { mergeLayers, geometryMode } = state();
   const key = buildGeometryCacheKey(bytes.byteLength, computeSourceFingerprint(bytes.buffer).hex, mergeLayers, undefined,
     geometryMode === 'fast', resolveLoadTessellationTier(bytes.byteLength / (1024 * 1024), geometryMode), false);
-  // Another modification time: the source check rejects the entry and deletes it.
-  await setCached(key, new ArrayBuffer(8), file.name, bytes.byteLength, bytes.buffer, { lastModified: file.lastModified + 5000 });
+  await setCached(key, new ArrayBuffer(8), file.name, bytes.byteLength, bytes.buffer, { lastModified: file.lastModified + mtimeOffset });
 
   const realDelete = IDBObjectStore.prototype.delete;
   const deleted: unknown[] = [];
@@ -241,7 +241,7 @@ it('#14229 a model removed while its outdated cache entry is deleted is not pars
 
   await act(async () => { await start(file, 'removed'); });
 
-  assert.deepEqual(deleted, [key], 'the outdated entry was deleted');
+  assert.deepEqual(deleted, [key], 'the unusable entry was deleted');
   assert.equal(await getCached(key), null);
   assert.equal(phases.includes('Starting geometry streaming'), false, 'the removed model went on to a parse');
   assert.equal(streams, 0);

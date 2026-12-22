@@ -63,7 +63,7 @@ export async function loadFromLocalCache(opts: LocalCacheLoadOptions): Promise<b
   } = opts;
   setProgress({ phase: 'Checking cache', percent: 5 });
   const lookupEpoch = instancedShardSupplyToken(modelId).epoch; // before the lookups' awaits: a removal during them supersedes the load
-  // One guard for a hit and a miss: the model's removal since the lookup began (reads, a compact-code wait) supersedes the load. `loadFromCache`
+  // Checked after the lookup and again before a miss leaves the loop: the model's removal since the lookup began (reads, a compact-code wait) supersedes the load. `loadFromCache`
   // checks its own epoch too; the federated read through `isStale`. A compact entry `loadFromCache` rejected (corrupt; deleted) after the source check
   // passed sends the lookup on to the f32 one behind it; a failed source check does not (the file changed: a legacy f32 entry would serve stale geometry).
   const removedSinceLookup = () => instancedShardSupplyToken(modelId).epoch !== lookupEpoch;
@@ -92,7 +92,6 @@ export async function loadFromLocalCache(opts: LocalCacheLoadOptions): Promise<b
       if (!mayServe) {
         console.warn(`[useIfc] cache MISS (source changed / unvalidatable) — reparsing "${file.name}"`);
         await deleteCached(servedKey);
-        if (endedByRemoval()) return true; // removed during the delete: no reparse (#14229)
       } else {
         // Pass the freshly read file buffer as the source fallback: the
         // desktop cache doesn't persist a sourceBuffer, and without one the
@@ -170,6 +169,7 @@ export async function loadFromLocalCache(opts: LocalCacheLoadOptions): Promise<b
         loadRejected = true; // passed the source check, then not adopted: the next servable entry may serve
       }
     }
+    if (endedByRemoval()) return true; // removed while an unusable entry was read or deleted: no reparse (#14229)
     if (!loadRejected || servedKey !== cacheKeyFor(true)) break; // only a compact entry has one behind it
     rejectedKey = servedKey;
   }

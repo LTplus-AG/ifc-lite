@@ -27,6 +27,110 @@ pub(crate) enum CacheAdmission {
     Miss(CacheContext),
 }
 
+/// The failure log and budget sequence before a plain mapped walk meshes one
+/// boolean. That walk bypasses the mesh cache, but its reports still compete
+/// with the styled walk's for one record (#14192).
+pub(crate) struct MappedBooleanMark {
+    before: usize,
+    op_mark: u64,
+}
+
+impl GeometryRouter {
+    /// The mark for an item a plain mapped walk is about to mesh; `None` when
+    /// its reports take no part in the shared claims.
+    pub(crate) fn mapped_boolean_mark(&self, item: &DecodedEntity) -> Option<MappedBooleanMark> {
+        use ifc_lite_core::IfcType;
+        if !matches!(
+            item.ifc_type,
+            IfcType::IfcBooleanResult | IfcType::IfcBooleanClippingResult
+        ) {
+            return None;
+        }
+        // The shared cache has no admission owner, so bounded execution never claims in it.
+        if self.item_dedup_cache.is_none() || crate::resource::is_active() {
+            return None;
+        }
+        let processor = self.processor_for(&item.ifc_type)?;
+        processor.boolean_recorder()?;
+        let op_mark = crate::kernel::budget::op_sequence();
+        Some(MappedBooleanMark {
+            before: processor.bool_failure_count(),
+            op_mark,
+        })
+    }
+
+    /// Settle what a plain mapped walk's boolean recorded since `mark`.
+    ///
+    /// An empty, budget-independent result claims for its item, as on the
+    /// styled walk. Any other result keeps its record per occurrence, unless
+    /// this product already holds a claimed report of the same item: its
+    /// earlier, styled attempt recorded the same loss. Hands the mesh back.
+    pub(crate) fn finish_mapped_boolean(
+        &self,
+        item: &DecodedEntity,
+        mark: Option<MappedBooleanMark>,
+        mesh: Mesh,
+    ) -> Mesh {
+        let Some(MappedBooleanMark { before, op_mark }) = mark else {
+            return mesh;
+        };
+        if mesh.positions.is_empty() && crate::kernel::budget::op_sequence() == op_mark {
+            self.claim_item_reports(item, before, None);
+        } else if self.csg_scope.claimed.borrow().contains_key(&item.id) {
+            self.retract_item_reports(item, before);
+        }
+        mesh
+    }
+
+    /// Keep what `item` recorded since `before` only if this router wins its
+    /// claim and the product does not hold the item's report already. `content`
+    /// is the item's dedup key, or `None` when the empty, budget-independent
+    /// result claims for the item itself (#14149).
+    fn claim_item_reports(&self, item: &DecodedEntity, before: usize, content: Option<u128>) {
+        let Some(cache) = &self.item_dedup_cache else {
+            return;
+        };
+        let Some(processor) = self.processor_for(&item.ifc_type) else {
+            return;
+        };
+        if processor.bool_failure_count() <= before {
+            return;
+        }
+        let (key, owner) = match content {
+            Some(key) => (key, None),
+            None => (self.item_claim_key(), Some(item.id)),
+        };
+        // Claim even when the report is held: racing products must still lose.
+        let won = cache.claim_diagnostic(key, owner);
+        if !won || self.csg_scope.claimed.borrow().contains_key(&item.id) {
+            self.retract_item_reports(item, before);
+        } else if let Some(recorder) = processor.boolean_recorder() {
+            recorder.move_claimed_since(
+                before,
+                self.csg_scope
+                    .claimed
+                    .borrow_mut()
+                    .entry(item.id)
+                    .or_default(),
+            );
+        }
+    }
+
+    /// Drop a repeated record, but count the drop: a cut that lost an operand
+    /// must not enter the cut cache because its report lives elsewhere.
+    fn retract_item_reports(&self, item: &DecodedEntity, before: usize) {
+        let Some(processor) = self.processor_for(&item.ifc_type) else {
+            return;
+        };
+        let recorded = processor.bool_failure_count();
+        if recorded > before {
+            processor.truncate_bool_failures_to(before);
+            let retracted = &self.csg_scope.retracted;
+            retracted.set(retracted.get() + (recorded - before));
+        }
+    }
+}
+
 impl GeometryRouter {
     /// The router's execution owner identity: instance plus configuration
     /// generation, bumped by every setter that changes item geometry. Scoped
@@ -177,10 +281,12 @@ impl GeometryRouter {
         // another (a tripped intersection), and whether a twin trips can
         // itself depend on scheduling (a cache hit spends no budget, a miss
         // does), so a per-item claim there would make totals depend on order
-        // and thread count. Known limit (#14192): a claim can be won by an
-        // attempt whose records are later discarded, so an item instance
-        // shared with a product that meshes nothing still counts 0 or 1 by
-        // schedule.
+        // and thread count.
+        //
+        // A built-in processor's winning records move to the product's claimed
+        // reports. No later attempt can win the same claim, so they must
+        // outlive a strategy retry and reach the product's final drain, even
+        // if it meshes nothing (#14192, #14193).
         //
         // Fixes ONLY the double-count half of #4083: two racing MISSES each
         // computing (and each initially recording) the same tear now collapse
@@ -188,15 +294,9 @@ impl GeometryRouter {
         // reaches publication at all, so it still reports zero diagnostics
         // regardless of what the warm MISS recorded.
         if let Some(before) = failure_mark {
-            if let Some(processor) = self.processor_for(&item.ifc_type) {
-                if processor.bool_failure_count() > before {
-                    let independent = crate::kernel::budget::op_sequence() == op_mark;
-                    let owner = (mesh.positions.is_empty() && independent).then_some(item.id);
-                    if !cache.claim_diagnostic(key, owner) {
-                        processor.truncate_bool_failures_to(before);
-                    }
-                }
-            }
+            let independent_empty =
+                mesh.positions.is_empty() && crate::kernel::budget::op_sequence() == op_mark;
+            self.claim_item_reports(item, before, (!independent_empty).then_some(key));
         }
 
         // Cache the freshly-meshed item under its structural hash. Two exclusions:

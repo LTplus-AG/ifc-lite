@@ -2106,8 +2106,10 @@ scoped: known recorder storage is captured separately before callback drains.
 Each returned callback batch is retained before the next callback runs, so a
 later callback's unwind cannot discard already-drained reports.
 Canonical and resumable publication call `finish_product_csg_failures` only after
-all product work; intermediate retry drains use `take_csg_failures_checked` and
-cannot mark a still-running epoch complete.
+all product work. Before repeating a strategy they call
+`discard_retried_csg_failures`, which drops the reports the next attempt records
+again, keeps the item reports for the final drain, and cannot mark a
+still-running epoch complete.
 
 A completed final drain is provisional until source and execution-owner validation
 succeed. If either rejects publication, canonical and private resumable producers

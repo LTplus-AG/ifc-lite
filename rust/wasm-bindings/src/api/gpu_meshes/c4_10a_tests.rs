@@ -146,6 +146,15 @@ fn run(
     pre: &super::super::prepass_once::PrepassOnceData,
     jobs: &[u32],
 ) -> Vec<super::ElementMeshOutput> {
+    batch(api, content, pre, jobs).0
+}
+
+fn batch(
+    api: &IfcAPI,
+    content: &[u8],
+    pre: &super::super::prepass_once::PrepassOnceData,
+    jobs: &[u32],
+) -> super::super::batch_output::BatchOutput {
     let (x, y, z) = pre.meta.frame.rtc_offset();
     let wire = super::super::batch_wire::BatchWire {
         jobs_flat: jobs,
@@ -164,7 +173,38 @@ fn run(
         material_color_counts: Some(pre.material_color_counts.clone()),
         material_colors_rgba: Some(pre.material_colors.clone()),
     };
-    api.produce_batch(content, &wire, false).0
+    api.produce_batch(content, &wire, false)
+}
+
+/// #14193 on the browser batch route: a wall whose only item fails produces no
+/// mesh and still reports. The second wall shares the item, in the same batch
+/// or in the next one, and the pass counts it once (#14192).
+#[test]
+fn issue_14193_a_wall_without_a_mesh_reports_its_failure_once() {
+    let content = include_str!("../../../../processing/tests/fixtures/c4_0_refusal_parity_7782.ifc")
+        .split_once("#101=").unwrap().0.to_owned()
+        + "#101=IFCEXTRUDEDAREASOLID(#12,#4,#2,1.);\n#104=IFCCOMPOSITECURVE((),$);\n\
+           #105=IFCSECTIONEDSPINE(#104,(#12),(#4));\n#106=IFCBOOLEANRESULT(.DIFFERENCE.,#105,#101);\n\
+           #102=IFCSHAPEREPRESENTATION(#6,'Body','CSG',(#106));\n#103=IFCPRODUCTDEFINITIONSHAPE($,$,(#102));\n\
+           #100=IFCWALL('0000000000000000000100',$,'A',$,$,#5,#103,$,.NOTDEFINED.);\n\
+           #200=IFCWALL('0000000000000000000200',$,'B',$,$,#5,#103,$,.NOTDEFINED.);\nENDSEC;\nEND-ISO-10303-21;";
+    for split in [false, true] {
+        let api = IfcAPI::new();
+        let pre = api.build_prepass_once_data(content.as_bytes());
+        let mut jobs = vec![0; pre.total_jobs() * 3];
+        pre.write_jobs(|i, v| jobs[i as usize] = v);
+        assert_eq!(jobs.len(), 6, "two walls");
+        let mut failures = Vec::new();
+        for chunk in jobs.chunks(if split { 3 } else { 6 }) {
+            let (outputs, diagnostics, _) = batch(&api, content.as_bytes(), &pre, chunk);
+            assert!(
+                outputs.iter().all(|out| out.meshes.is_empty()),
+                "neither wall has geometry"
+            );
+            failures.push(diagnostics.total_csg_failures);
+        }
+        assert_eq!(failures, if split { vec![1, 0] } else { vec![1] });
+    }
 }
 
 #[test]

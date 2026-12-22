@@ -77,6 +77,15 @@ impl BooleanClippingProcessor {
         self.failures.borrow().len()
     }
 
+    /// Move only the winning item's suffix. Earlier unclaimed reports still
+    /// belong to the current attempt and follow the usual retry rules.
+    pub(crate) fn move_claimed_since(&self, mark: usize, claimed: &mut Vec<BoolFailure>) {
+        let mut log = self.failures.borrow_mut();
+        if mark < log.len() {
+            claimed.extend(log.drain(mark..));
+        }
+    }
+
     /// Discard everything recorded since `mark`.
     ///
     /// Only for a SPECULATIVE attempt whose work the caller is about to redo.

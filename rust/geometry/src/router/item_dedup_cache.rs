@@ -50,7 +50,7 @@ pub struct ItemDedupCacheState {
     /// Same immutable model lifetime, separate from structural hash hits and
     /// from the merged source registry used for instance recovery (#13915).
     pub(super) mapped: mapped::MappedLeaves,
-    /// `(item_dedup_key, owner)` claims for which some router sharing this
+    /// `(key, owner)` claims for which some router sharing this
     /// cache has already recorded a CSG diagnostic this pass. See
     /// [`Self::claim_diagnostic`].
     diagnostic_claimed: Mutex<FxHashSet<(u128, Option<u32>)>>,
@@ -62,6 +62,12 @@ impl ItemDedupCacheState {
     /// the SAME pair loses (returns `false`, meaning: discard it — another
     /// racing router already owns this logical operation's diagnostic). Never
     /// unclaims, so this is a per-pass latch, not a ref count.
+    ///
+    /// The winner must keep its record until its product's final drain: a
+    /// strategy retry of the same product loses here too (#14192).
+    ///
+    /// `key` is the item's dedup key, or for an owned claim the mesh settings
+    /// alone (`GeometryRouter::item_claim_key`).
     ///
     /// `owner` is the item's express id for an empty result that no
     /// budget-governed boolean or budget check touched (its

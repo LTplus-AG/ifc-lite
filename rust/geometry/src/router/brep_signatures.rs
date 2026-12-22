@@ -33,6 +33,14 @@ impl GeometryRouter {
         super::content_hash::key_with_params(structural, self.tessellation_quality().to_index(), self.unit_scale(), rtc)
     }
 
+    /// The key an empty boolean result claims under, beside its item id. The id
+    /// already names the content, so this holds only the mesh settings, and the
+    /// model's RTC offset even inside a cut frame: an item met in both frames
+    /// claims once (#14192).
+    pub(super) fn item_claim_key(&self) -> u128 {
+        self.meshed_item_key(0, self.config.rtc_offset)
+    }
+
     /// [`Self::item_dedup_key_in_frame`] at the model RTC offset.
     #[cfg(test)]
     pub(super) fn item_dedup_key(&self, item: &DecodedEntity, decoder: &mut EntityDecoder) -> Option<u128> {

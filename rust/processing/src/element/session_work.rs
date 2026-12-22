@@ -106,7 +106,9 @@ fn voided_parts(
     // runs every processor's hook, so it belongs inside the owner epoch.
     // A terminal hook has already quarantined its reports. Propagate its stop
     // before starting another strategy, even if that strategy would fail too.
-    router.take_csg_failures_checked()?;
+    // A shared item claim is once per pass. A retry would lose its claim,
+    // so its original report must survive even if this product stays empty.
+    router.discard_retried_csg_failures()?;
     Ok(match router.process_element_with_voids_parts(job.entity, decoder, ctx.void_index) {
         Ok(parts) if parts.iter().any(|mesh| !mesh.is_empty()) => PartsOutcome::Geometry(parts),
         // An empty result the router did not mark consumed (no part had

@@ -321,3 +321,40 @@ fn an_uncached_item_run_twice_counts_once() {
     assert_eq!(sequential, 1, "the second run of the same item loses its claim");
     assert_races_match(content, same, UNSUPPORTED, sequential, "raced runs of one item");
 }
+
+/// #14192: the parent owns the only report for #170. A nested product that
+/// sees it again must neither inherit that report nor take it away. An
+/// abandoned parent leaves the report for explicit diagnostics only.
+#[test]
+fn a_nested_drain_cannot_take_a_parents_boolean_claim() {
+    for publish in [true, false] {
+        let content = model(UNSUPPORTED_OPERAND);
+        let index = ifc_lite_core::build_entity_index(content.as_bytes());
+        let mut decoder = EntityDecoder::with_index(content.as_bytes(), index);
+        let mut router = GeometryRouter::with_units(content.as_bytes(), &mut decoder);
+        router.enable_content_dedup_shared(GeometryRouter::new_dedup_cache());
+        let wall = decoder.decode_by_id(10).unwrap();
+        router.with_product_csg_scope(|| {
+            let _ = router.process_element(&wall, &mut decoder);
+            router.with_product_csg_scope(|| {
+                let _ = router.process_element(&wall, &mut decoder);
+                assert!(router.finish_product_csg_failures().unwrap().is_empty());
+            });
+            // Cut-cache admission peeks here without draining the parent.
+            assert_eq!(router.csg_failure_total(), 1);
+            if publish {
+                let reports = router.finish_product_csg_failures().unwrap();
+                assert_eq!(
+                    reports[&ifc_lite_geometry::UNATTRIBUTED_PRODUCT_ID].len(),
+                    1
+                );
+            }
+        });
+        assert!(router.take_csg_failures_checked().unwrap().is_empty());
+        assert_eq!(
+            router.take_csg_failures().values().flatten().count(),
+            usize::from(!publish)
+        );
+        assert!(router.take_csg_failures().is_empty());
+    }
+}

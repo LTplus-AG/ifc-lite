@@ -1147,6 +1147,19 @@ worker across runs; free the session when finished, or terminate the host Worker
 to cancel immediately. Consumers show each product’s final or shape-only presentation state.
 
 
+## Boolean failure counts
+
+A product reports its failed booleans even when it produces no mesh. An
+`IfcBooleanResult` that comes out empty without using the CSG budget, for
+example because its first operand is unsupported, counts once per
+representation item in one processing pass, however many products reference
+the item. In the browser each geometry worker counts separately.
+
+In a custom Rust product driver, call
+`GeometryRouter::discard_retried_csg_failures` before repeating a strategy.
+It drops the reports the next attempt records again, and keeps those already
+claimed in the shared cache for `finish_product_csg_failures`.
+
 ## Pipeline refusal diagnostics
 
 `IfcAPI.getPipelineDiagnostics()` returns a versioned object after a browser

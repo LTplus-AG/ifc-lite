@@ -37,10 +37,12 @@ import { IfcParser } from '@ifc-lite/parser';
 import type { Clash, ClashRule } from '@ifc-lite/clash';
 import type { CoordinateInfo, MeshData } from '@ifc-lite/geometry';
 import type { Renderer } from '@ifc-lite/renderer';
+import type { Lens } from '@ifc-lite/lens';
 import { useViewerStore, type FederatedModel } from '@/store';
 import type { ClashFocusMode } from '@/store/slices/clashSlice';
 import { viewportRenderOptions } from '@/components/viewer/viewport-render-options';
 import type { UseAnimationLoopParams } from '@/components/viewer/useAnimationLoop';
+import { applyNativeLensResult, clearLensOutput, evaluateNativeLens } from '@/lib/lens/native-lens';
 import { useClash } from './useClash.js';
 
 const wasmPath = join(
@@ -111,6 +113,7 @@ async function seed(): Promise<Clash> {
     models: new Map([['A', model]]), activeModelId: 'A', clashResult: null, clashRawResult: null,
     clashSelectedId: null, isolatedEntities: null, ghostExceptEntities: null, hiddenEntities: new Set<number>(),
     lensAppliedColors: null, pendingColorUpdates: null,
+    selectedStoreys: new Set<number>(), levelDisplayMode: 'stacked', classFilter: null,
   });
   const container = document.createElement('div');
   document.body.appendChild(container);
@@ -127,7 +130,11 @@ afterEach(async () => {
   root = null;
   if (current) await act(async () => current.unmount());
   useViewerStore.getState().clearAllModels();
-  useViewerStore.setState({ lensAppliedColors: null, pendingColorUpdates: null });
+  useViewerStore.setState({
+    lensAppliedColors: null, pendingColorUpdates: null, savedLenses: [], activeLensId: null,
+    selectedStoreys: new Set<number>(), levelDisplayMode: 'stacked', classFilter: null,
+    appliedStoreyOffsets: new Map(), pendingMeshTranslations: null, cameraCallbacks: {},
+  });
 });
 
 const LENS_GREEN: [number, number, number, number] = [0, 0.8, 0.2, 1];
@@ -323,11 +330,11 @@ describe('clash focus keeps the chosen mode when the overlap solid arrives (#138
     assertPairKeepsItsColours(clash);
   });
 
-  it('keeps the pair out of the frame selection after a lens is switched off', async (t) => {
+  it('keeps the pair out of the frame selection after something else repaints the scene', async (t) => {
     if (!ensureWasm(t)) return;
     const clash = await seed();
     await focus(clash, 'highlight');
-    // Switching a lens off repaints the scene without the clash paint, so the
+    // Compare and the SDK repaint the scene without the clash paint, so the
     // applied colours no longer match it and the paint stops hiding the selection.
     useViewerStore.setState({ pendingColorUpdates: new Map() });
     const { selectedId, selectedIds } = frameOptions(new Map());
@@ -350,6 +357,85 @@ describe('clash focus keeps the chosen mode when the overlap solid arrives (#138
       assert.equal(alpha?.get(b), 0.35, 'the other member gets the 35% opacity cap');
     });
   }
+
+  for (const mode of ['isolate', 'highlight', 'ghost'] as const) {
+    it(`${mode} shows a pair that a storey or class filter leaves out`, async (t) => {
+      if (!ensureWasm(t)) return;
+      const clash = await seed();
+      const hidden = new Set([99]);
+      useViewerStore.setState({
+        selectedStoreys: new Set([44]), levelDisplayMode: 'solo',
+        classFilter: { ids: new Set([WALL_C]), label: 'IfcSlab' }, hiddenEntities: hidden,
+      });
+      const { before } = await focus(clash, mode);
+      assert.equal(before.selectedStoreys.size, 0, 'the storey filter is off at once');
+      assert.equal(before.levelDisplayMode, 'stacked');
+      assert.equal(before.classFilter, null, 'the class filter is off at once');
+      if (mode === 'highlight') assert.deepEqual(sorted(before.hiddenEntities), [99], 'hidden elements stay hidden');
+    });
+  }
+
+  it('one element of the pair is framed only after the exploded storeys are back in place', async (t) => {
+    if (!ensureWasm(t)) return;
+    const clash = await seed();
+    let framed = 0;
+    useViewerStore.setState({
+      levelDisplayMode: 'exploded', appliedStoreyOffsets: new Map([['A', new Map([[44, 8]])]]),
+      cameraCallbacks: { frameSelection: () => { framed += 1; return true; } },
+    });
+    const frames = async (n: number) => {
+      for (let i = 0; i < n; i++) await act(async () => { await new Promise((r) => requestAnimationFrame(r)); });
+    };
+    await act(async () => { api!.selectElement(clash.a, 'highlight'); });
+    await frames(3);
+    assert.equal(framed, 0, 'the storeys are still lifted');
+    useViewerStore.setState({ appliedStoreyOffsets: new Map() });
+    await frames(5);
+    assert.equal(framed, 1);
+  });
+
+  it('emphasises the pair only while no lens colours lie under it', async (t) => {
+    if (!ensureWasm(t)) return;
+    const clash = await seed();
+    await focus(clash, 'highlight');
+    const applied = () => useViewerStore.getState().pendingColorUpdates;
+    assert.equal(frameOptions(applied()).emphasizeOverrides, true, 'the pair alone is painted flat, so it stands out');
+    applyLens();
+    await focus(clash, 'highlight');
+    assert.deepEqual(applied()?.get(WALL_C), LENS_GREEN, 'setup: the lens colours are painted too');
+    assert.equal(frameOptions(applied()).emphasizeOverrides, false, 'the lens colours keep their shading and opacity');
+  });
+
+  it('a lens that changes or is switched off leaves the pair its colours', async (t) => {
+    if (!ensureWasm(t)) return;
+    const clash = await seed();
+    await focus(clash, 'highlight');
+    const lens: Lens = {
+      id: 'walls', name: 'Walls', rules: [{
+        id: 'walls', name: 'Walls', enabled: true, action: 'colorize', color: '#00CC33',
+        groups: [{ combinator: 'AND', rules: [{ kind: 'ifcType', op: 'in', values: ['IfcWall'] }] }],
+      }],
+    };
+    useViewerStore.setState({ savedLenses: [lens], activeLensId: lens.id });
+    const apply = async () => assert.equal(applyNativeLensResult(lens, await evaluateNativeLens(lens)), true);
+    await apply();
+    assertPairKeepsItsColours(clash);
+    assert.ok(useViewerStore.getState().pendingColorUpdates?.has(WALL_C), 'the rest of the model takes the lens colours');
+    useViewerStore.getState().setGhostExceptEntities(new Set());
+    await apply();
+    assertPairKeepsItsColours(clash);
+    assertNoGhostedElementIsPainted(clash);
+    clearLensOutput();
+    assertPairKeepsItsColours(clash);
+    assert.equal(useViewerStore.getState().pendingColorUpdates?.size, 2, 'only the pair stays painted');
+    // Without a focused clash the lens owns the whole overlay, as before.
+    useViewerStore.getState().clearClashFocus();
+    await apply();
+    const s = useViewerStore.getState();
+    assert.deepEqual(s.pendingColorUpdates, s.lensAppliedColors);
+    clearLensOutput();
+    assert.equal(useViewerStore.getState().pendingColorUpdates?.size, 0);
+  });
 
   it('switching to Highlight after Isolate releases the clash isolation it installed', async (t) => {
     if (!ensureWasm(t)) return;

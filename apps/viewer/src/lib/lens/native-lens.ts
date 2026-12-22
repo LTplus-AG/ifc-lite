@@ -10,6 +10,7 @@ import { evaluateLensGroups } from './evaluate-lens-groups';
 import { customGroupingsFromLenses } from './custom-groupings';
 import { definedModelTagIdsOf, evaluatorModelsFromState } from '../model-tags/evaluator-models';
 import { planLensHiddenSync } from '@/components/viewer/lens-visibility-ownership';
+import { clashPaintOverLens } from '@/lib/clash/ghost-color-overrides';
 export function nativeLensGroupingSource(lens: Lens | null, savedLenses: readonly Lens[]) {
   return lens?.rules.some(rule => rule.groups?.some(group => group.rules.some(rule => rule.kind === 'customGrouping')))
     ? savedLenses : null;
@@ -41,6 +42,13 @@ export function hasCurrentNativeLensResult(state: ReturnType<typeof useViewerSto
   return !!previous && previous.lensId === state.activeLensId && inputsMatch(previous.inputs, state);
 }
 
+/** Replace the overlay with the lens colours, keeping a focused clash's colours on top (#13864). */
+function paintLensColors(lens: Map<number, [number, number, number, number]>): void {
+  const { clashHighlightColors, ghostExceptEntities, setPendingColorUpdates } = useViewerStore.getState();
+  setPendingColorUpdates(clashHighlightColors?.size
+    ? clashPaintOverLens(lens, ghostExceptEntities, clashHighlightColors) : lens);
+}
+
 export function clearLensOutput(): void {
   const state = useViewerStore.getState();
   state.setLensColorMap(new Map());
@@ -49,7 +57,7 @@ export function clearLensOutput(): void {
   state.setLensRuleEntityIds(new Map());
   state.setLensAutoColorLegend([]);
   state.setLensAppliedColors(null);
-  state.setPendingColorUpdates(new Map());
+  paintLensColors(new Map());
 }
 
 export function applyNativeLensResult(activeLens: Lens, evaluation: NativeLensEvaluation): boolean {
@@ -78,7 +86,7 @@ export function applyNativeLensResult(activeLens: Lens, evaluation: NativeLensEv
     // Remember the exact overlay so the compare overlay can restore it on
     // teardown instead of blanking the channel the lens still owns.
       useViewerStore.getState().setLensAppliedColors(colorMap.size > 0 ? colorMap : null);
-      useViewerStore.getState().setPendingColorUpdates(colorMap);
+      paintLensColors(colorMap);
 
       posthog.capture('lens_applied', {
         mode: activeLens.autoColor ? 'auto_color' : 'rules',

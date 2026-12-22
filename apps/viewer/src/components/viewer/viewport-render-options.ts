@@ -113,7 +113,7 @@ let solidPairSelection: { selectedId: number | null; selectedIds: Set<number>; i
  * shows (#13864). The renderer draws selected elements opaque and last, exempt
  * from every fade, so a selected pair would cover the solid. The clash paint
  * usually does this already (`preserveClashPaintInSelection`), but only while
- * the applied colours match, which a lens switched off afterwards breaks. The
+ * the applied colours match, which another painter (compare, SDK) breaks. The
  * store's selection, and with it the Inspector, is left alone. Memoized on the
  * two selection fields, because `base` itself is a new object every frame.
  */
@@ -161,7 +161,9 @@ export function viewportRenderOptions(
       state.elementOpacity,
     ),
     selectedId: visibleSelection.selectedId, selectedIds: visibleSelection.selectedIds,
-    emphasizeOverrides: (clash?.size ?? 0) > 0,
+    // Emphasis draws EVERY override unlit and opaque, so only while the clash
+    // colours are the whole table: a lens under them must keep its own look (#13864).
+    emphasizeOverrides: !!clash?.size && (colors?.size ?? 0) <= clash.size,
     selectedModelIndex: p.selectedModelIndexRef.current,
     clearColor: p.clearColorRef.current,
     visualEnhancement: p.visualEnhancementRef.current,

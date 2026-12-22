@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { clashElementCache } from '@/lib/clash/element-cache';
 import { useViewerStore } from '@/store';
+import { applyLevelDisplayMode } from '@/store/levelDisplay';
 import type { ClashFocusMode } from '@/store/slices/clashSlice';
 import { type Clash, type ClashElement, type ClashElementRef } from '@ifc-lite/clash';
 import { contactClusters } from '@ifc-lite/clash/contact';
@@ -10,8 +11,9 @@ import { buildClashPairColors, CLASH_COLOR_A } from '@/lib/clash/clash-colors';
 import { clashFramingBounds } from '@/lib/clash/clash-framing';
 import { contactLineList } from '@/lib/clash/contact-lines';
 import { computeClashIntersectionSolid } from '@/lib/clash/intersection-solid';
-import { restoreOverridesForGhosting } from '@/lib/clash/ghost-color-overrides';
+import { clashPaintOverLens } from '@/lib/clash/ghost-color-overrides';
 import { focusClashGroup } from '@/lib/clash/group-focus';
+import { scheduleClashFrame } from '@/lib/clash/group-focus-framing';
 import { releaseOwnedClashVisibility } from '@/lib/clash/visibility-ownership';
 import { clashRefModelIsCurrent } from '@/lib/clash/federation-identity';
 import { resolveClashElementOnDemand } from '@/lib/clash/clash-focus-resolve';
@@ -52,6 +54,11 @@ export function createClashFocus(options: {
     return resolved;
   };
   const applyFocusMode = (globalIds: number[], mode: ClashFocusMode): void => {
+    // A storey or class filter hides elements on its own channel, so in every
+    // mode it could leave out the pair the camera frames (#13864).
+    const shown = useViewerStore.getState();
+    if (shown.selectedStoreys.size > 0 || shown.levelDisplayMode !== 'stacked') applyLevelDisplayMode('stacked');
+    if (shown.classFilter !== null) shown.clearClassFilter();
     if (mode === 'isolate') installClashIsolation(new Set(globalIds));
     else if (mode === 'ghost') installClashGhost(new Set(globalIds));
     else {
@@ -69,9 +76,7 @@ export function createClashFocus(options: {
    */
   const paintPair = (colors: ReadonlyMap<number, [number, number, number, number]>): void => {
     const state = useViewerStore.getState();
-    state.setPendingColorUpdates(
-      new Map([...restoreOverridesForGhosting(state.lensAppliedColors, state.ghostExceptEntities), ...colors]),
-    );
+    state.setPendingColorUpdates(clashPaintOverLens(state.lensAppliedColors, state.ghostExceptEntities, colors));
   };
   /** `signal`: a capture that owns this focus; its cancellation drops the pending framing. */
   const focusClashes = (clashes: readonly Clash[], mode: ClashFocusMode = 'highlight', signal?: AbortSignal) =>
@@ -179,8 +184,11 @@ export function createClashFocus(options: {
     state.setClashOverlapBox(null);
     state.setClashContactLines(null);
     state.clearClashSolid();
+    const wasExploded = state.levelDisplayMode === 'exploded';
     applyFocusMode([el.ref], mode);
-    requestAnimationFrame(() => state.cameraCallbacks.frameSelection?.());
+    // Leaving Exploded moves the element back: frame it only once it is there.
+    if (wasExploded) scheduleClashFrame(true, false, () => {});
+    else requestAnimationFrame(() => state.cameraCallbacks.frameSelection?.());
     return true;
   };
   const highlightAll = (): void => {

@@ -195,7 +195,7 @@ export interface ClashSlice {
    *   existing contact marker (box/lines) is shown meanwhile so the user
    *   never sees "nothing" while it resolves.
    * - `solid`: the kernel resolved a solid — `clashSolidMesh` is populated
-   *   and both parents should be ghosted so it reads against them.
+   *   and both parents are drawn see-through so it reads inside them.
    * - `unavailable`: the kernel could not resolve a solid (see
    *   `clashSolidReason` / `clashSolidThicknessM` / `clashSolidRequiredM`) —
    *   the existing contact marker stays the presentation, with a UI label

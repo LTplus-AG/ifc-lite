@@ -10264,6 +10264,7 @@
     "readEPSetMapConversion: function",
     "readPredefinedPropertySet: function",
     "ref: function",
+    "relatingValue: function",
     "resolveAllMaterialDefIds: function",
     "resolveEffectiveEntityRecord: function",
     "resolveEffectiveRelationshipOverlay: function",

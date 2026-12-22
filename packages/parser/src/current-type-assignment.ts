@@ -5,10 +5,11 @@
 import { iterateEffectiveEntities, RelationshipType } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
 import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
+import type { EffectiveEntityRecord } from './effective-entity-record.js';
 import { entityTypeMutation, guardedMetadataRecord, hasViewAttributeValue, isEditedRecord, viewNewEntity, type MetadataReadView } from './effective-metadata-record.js';
-import { inversePropertyRelationships, propertyReference, type PropertyReadView } from './current-property-record.js';
+import { inversePropertyRelationships, type PropertyReadView } from './current-property-record.js';
 import { getInheritanceChain, normalizeIfcTypeName } from './ifc-schema.js';
-import { namesMember, relationMembers } from './relation-members.js';
+import { namesMember, relatingTypeId, relationMembers } from './relation-members.js';
 import { selectionRelationshipEditIds } from './selection-relationship-edits.js';
 import {
   CurrentQuantityRefusal,
@@ -181,8 +182,8 @@ function exceedsIndexedBounds(
 
 // An unassigned source row has no inverse edge. An explicit edit clearing
 // RelatingType, however, must still suppress the previous assignment.
-function assignmentTarget(view: MetadataReadView, id: number, value: unknown): number | null | undefined {
-  const target = propertyReference(value);
+function assignmentTarget(store: IfcDataStore, view: MetadataReadView, id: number, record: EffectiveEntityRecord): number | null | undefined {
+  const target = relatingTypeId(store, view, id, record);
   return target === null && !hasViewAttributeValue(view, id, 5, 'RelatingType') ? undefined : target;
 }
 
@@ -255,7 +256,7 @@ export function createTypeAssignmentResolver(
     if (!record || record.type.toUpperCase() !== TYPE_REL) continue;
     const members = relationMembers(view, id, record);
     if (!members) continue;
-    const target = assignmentTarget(view, id, record.attributes[5]);
+    const target = assignmentTarget(store, view, id, record);
     if (target === undefined) continue;
     const edited = hasEditedAssignment(view, id);
     for (const ref of members) {
@@ -362,7 +363,7 @@ export function localPropertyTypeId(
       work.spent += ROW_WORK + (Array.isArray(members) ? members.length : 0);
       if (row?.type.toUpperCase() !== TYPE_REL) continue;
       if (namesMember(view, id, row, subject)) {
-        const target = assignmentTarget(view, id, row.attributes[5]);
+        const target = assignmentTarget(store, view, id, row);
         if (target !== undefined) return target;
       }
     } catch (error) {

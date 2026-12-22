@@ -195,6 +195,22 @@ describe('computeSourceFingerprintFromBlob', () => {
     assert.notEqual(fpA.hex, fpB.hex);
   });
 
+  it('#12980 requests every window before the first one resolves, and hashes them in window order', async () => {
+    const blob = new Blob([fill(1_000_000, 11)]);
+    const pending: (() => void)[] = [];
+    const held = {
+      size: blob.size,
+      slice: (start: number, end: number) => ({
+        arrayBuffer: () => new Promise<ArrayBuffer>((done) => { pending.push(() => { void blob.slice(start, end).arrayBuffer().then(done); }); }),
+      }),
+    } as unknown as Blob;
+    const hashing = computeSourceFingerprintFromBlob(held);
+    const requested = pending.length;
+    for (let served = 0; served < pending.length; served++) { pending[pending.length - 1 - served]!(); await new Promise((r) => setTimeout(r)); }
+    assert.ok(requested > 1, 'the windows are read concurrently');
+    assert.equal((await hashing).hex, computeSourceFingerprint(fill(1_000_000, 11)).hex, 'completion order does not reach the hash');
+  });
+
   it('accepts a File (the type FederatedModel.sourceFile actually holds)', async () => {
     const buf = fill(10_000, 5);
     const file = new File([buf], 'model.ifc', { type: 'application/octet-stream' });

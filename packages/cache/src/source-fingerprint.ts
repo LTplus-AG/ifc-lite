@@ -137,12 +137,10 @@ export function computeSourceFingerprint(buffer: ArrayBuffer | Uint8Array): Sour
  */
 export async function computeSourceFingerprintFromBlob(blob: Blob): Promise<SourceFingerprint> {
   const len = blob.size;
-  const parts: Uint8Array[] = [lengthPrefix(len)];
-  for (const [start, end] of sampleWindows(len)) {
-    const buf = await blob.slice(start, end).arrayBuffer();
-    parts.push(new Uint8Array(buf));
-  }
-  return hashParts(parts);
+  // Concurrent: a Blob read is a round trip to the browser process, and one per
+  // window in turn holds up every open.
+  const windows = await Promise.all(sampleWindows(len).map(([start, end]) => blob.slice(start, end).arrayBuffer()));
+  return hashParts([lengthPrefix(len), ...windows.map((buf) => new Uint8Array(buf))]);
 }
 
 /**

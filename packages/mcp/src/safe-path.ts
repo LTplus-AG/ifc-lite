@@ -50,8 +50,19 @@ export interface PathContext {
   /** Cancels an in-flight write helper (a tool call's `ctx.signal`). */
   signal?: AbortSignal;
   /** Roots fixed by `pinAllowedRoots`, used as they are in place of `config`: empty allows nothing. */
-  pinnedRoots?: readonly string[];
+  pinnedRoots?: AllowedRoots;
 }
+
+/** The allowed folders, and those of them an error lists. */
+interface AllowedRoots {
+  readonly all: readonly string[];
+  /** `all` without what would tell the caller about a loaded model its token may not read. */
+  readonly listed: readonly string[];
+}
+
+/** Whether a message to the caller may mention `model`. */
+const mayMention = (ctx: PathContext, model: { id?: string }): boolean =>
+  !ctx.scope || modelAllowed(ctx.scope, model.id ?? '');
 
 /**
  * A context whose allowed roots are fixed to the ones in force now. Without
@@ -130,7 +141,7 @@ export async function prepareSafeWritePath(
   // only writes run the loaded-model guard. `raw` is resolved already, so it can
   // be the target of a link the caller named: the refusal does not spell it.
   const { canonical, roots } = await resolveSafePathWithRoots(raw, ctx, 'write', purpose === 'write' ? 'the output file' : null);
-  const candidates = roots
+  const candidates = roots.all
     .filter((root) => isWithinRoot(canonical, root))
     .sort((a, b) => b.length - a.length);
 
@@ -154,7 +165,7 @@ export async function prepareSafeWritePath(
   throw new ToolExecutionError({
     code: ToolErrorCode.PERMISSION_DENIED,
     message: `Cannot retain an existing allowed-root directory for '${canonical}'. Create the allowed directory before writing.`,
-    details: { roots, reason: 'unanchored-root' },
+    details: { roots: roots.listed, reason: 'unanchored-root' },
   });
 }
 
@@ -210,7 +221,7 @@ async function resolveSafePathWithRoots(
   ctx: PathContext,
   mode: PathMode,
   output: string | null,
-): Promise<{ canonical: string; roots: string[] }> {
+): Promise<{ canonical: string; roots: AllowedRoots }> {
   if (typeof raw !== 'string' || raw.length === 0) {
     throw new ToolExecutionError({
       code: ToolErrorCode.INVALID_INPUT,
@@ -253,7 +264,7 @@ async function writePlan(path: string, anchor: string, fileRoot = false): Promis
  */
 async function rejectLoadedModel(target: string, ctx: PathContext, output: string): Promise<void> {
   const targetStat = await statIfPresent(target);
-  const readable = (model: { id?: string }) => !ctx.scope || modelAllowed(ctx.scope, model.id ?? '');
+  const readable = (model: { id?: string }) => mayMention(ctx, model);
   const models = ctx.registry.list();
   // Readable models first: when one of them is a reason to refuse, it is the one given.
   for (const model of [...models.filter(readable), ...models.filter((m) => !readable(m))]) {
@@ -286,23 +297,27 @@ async function rejectLoadedModel(target: string, ctx: PathContext, output: strin
   }
 }
 
-async function buildAllowedRoots(ctx: PathContext): Promise<string[]> {
+async function buildAllowedRoots(ctx: PathContext): Promise<AllowedRoots> {
   if (ctx.pinnedRoots) {
     // Fixed as pinned: resolving them again would follow a link retargeted since.
-    if (ctx.pinnedRoots.length > 0) return [...ctx.pinnedRoots];
+    if (ctx.pinnedRoots.all.length > 0) return ctx.pinnedRoots;
     throw new ToolExecutionError({
       code: ToolErrorCode.PERMISSION_DENIED,
       message: 'Every allowed root was inaccessible when this checkpoint store was created; fix access and retry.',
       details: { reason: 'no-pinned-roots' },
     });
   }
-  const raw = new Set((ctx.config.allowedPaths ?? []).map((p) => resolve(p)));
+  // Each root with whether an error lists it. A folder that a readable model,
+  // the operator or the default names is listed.
+  const raw = new Map<string, boolean>((ctx.config.allowedPaths ?? []).map((p) => [resolve(p), true]));
   if (raw.size === 0) {
     for (const m of ctx.registry.list()) {
-      if (m.filePath) raw.add(dirname(m.filePath));
+      if (!m.filePath) continue;
+      const folder = dirname(m.filePath);
+      raw.set(folder, raw.get(folder) === true || mayMention(ctx, m));
     }
-    raw.add(resolve(process.cwd()));
-    raw.add(resolve(tmpdir()));
+    raw.set(resolve(process.cwd()), true);
+    raw.set(resolve(tmpdir()), true);
   }
   // Include both the configured form and its realpath. The bounds check
   // runs first against the requested path (configured form) and then
@@ -310,16 +325,21 @@ async function buildAllowedRoots(ctx: PathContext): Promise<string[]> {
   // ensures a symlinked root (e.g. --allow /workspace where /workspace is
   // itself a symlink) still accepts files that legitimately live inside.
   const roots = new Set<string>();
-  for (const root of raw) {
+  const listed = new Set<string>();
+  const allow = (root: string, mayList: boolean): void => {
+    roots.add(root);
+    if (mayList) listed.add(root);
+  };
+  for (const [root, mayList] of raw) {
     try {
       const resolved = await realpath(root);
-      roots.add(root);
-      roots.add(resolved);
+      allow(root, mayList);
+      allow(resolved, mayList);
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
       if (code === 'ENOENT' || code === 'ENOTDIR') {
         // The root is absent. Keep its configured path for future writes.
-        roots.add(root);
+        allow(root, mayList);
         continue;
       }
       // Report and exclude an inaccessible root instead of denying targets
@@ -327,23 +347,23 @@ async function buildAllowedRoots(ctx: PathContext): Promise<string[]> {
       console.warn(`[safe-path] Ignoring inaccessible allowed root '${root}':`, error);
     }
   }
-  return [...roots];
+  return { all: [...roots], listed: [...listed] };
 }
 
-function ensureWithinRoots(absolute: string, roots: string[]): void {
-  if (roots.length === 0) {
+function ensureWithinRoots(absolute: string, roots: AllowedRoots): void {
+  if (roots.all.length === 0) {
     throw new ToolExecutionError({
       code: ToolErrorCode.PERMISSION_DENIED,
       message:
         'No allowed roots configured; pass --allow <dir> or load a model first.',
     });
   }
-  const ok = roots.some((root) => isWithinRoot(absolute, root));
+  const ok = roots.all.some((root) => isWithinRoot(absolute, root));
   if (!ok) {
     throw new ToolExecutionError({
       code: ToolErrorCode.PERMISSION_DENIED,
       message: `Path '${absolute}' is outside allowed roots`,
-      details: { roots, reason: 'outside' },
+      details: { roots: roots.listed, reason: 'outside' },
     });
   }
 }

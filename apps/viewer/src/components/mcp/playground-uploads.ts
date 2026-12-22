@@ -14,7 +14,7 @@
  * and makes the chat experience continuous.
  */
 
-import { useEffect, useState } from 'react';
+import { useSyncExternalStore } from 'react';
 
 export interface UploadedFile {
   /** The original filename, used as the lookup key (paths are normalised
@@ -93,10 +93,11 @@ class UploadStore {
 
 export const playgroundUploads = new UploadStore();
 
+const subscribe = (listener: () => void) => playgroundUploads.subscribe(listener);
+const list = () => playgroundUploads.list();
+
 export function usePlaygroundUploads(): UploadedFile[] {
-  const [uploads, setUploads] = useState<UploadedFile[]>(() => playgroundUploads.list());
-  useEffect(() => playgroundUploads.subscribe(() => setUploads(playgroundUploads.list())), []);
-  return uploads;
+  return useSyncExternalStore(subscribe, list, list);
 }
 
 /** Whether we should decode this attachment as text. STEP files (.ifc) and

@@ -59,6 +59,7 @@ impl Mesh {
         if dropped == 0 || kept.is_empty() {
             return 0;
         }
+        self.forget_plane_tags_unless(false);
         // Compact: remap referenced vertices, drop orphans.
         let has_normals = self.normals.len() == self.positions.len();
         let mut remap: Vec<i32> = vec![-1; self.positions.len() / 3];

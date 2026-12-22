@@ -55,12 +55,8 @@ impl Mesh {
             }
             kept.extend_from_slice(tri);
         }
-        if kept.len() != self.indices.len() {
-            // Triangles were dropped, so a tag list 1:1 with the old triangles
-            // no longer is (see `Mesh::plane_tags`; the split below clears it
-            // on its own path too).
-            self.plane_tags = None;
-        }
+        // The split below clears the tags on its own path too.
+        self.forget_plane_tags_unless(kept.len() == self.indices.len() / 3 * 3);
         if repair != Repair::None && !slivers.is_empty() {
             split_across_dropped_slivers(self, &mut kept, &slivers, h_eps, repair);
         }

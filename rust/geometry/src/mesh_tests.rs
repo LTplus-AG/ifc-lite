@@ -909,6 +909,30 @@ fn dropping_a_triangle_forgets_the_plane_tags_14048() {
     assert!(collapsed.plane_tags.is_none(), "drop_degenerate_triangles");
 }
 
+/// The box clip drops triangles too. A clip that keeps them all keeps the tags.
+#[test]
+fn clipping_a_triangle_forgets_the_plane_tags_14122() {
+    let near = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+    let far = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 9.0, 0.0]];
+    for (second, dropped) in [(near, 0), (far, 1)] {
+        let mut mesh = tagged(mesh_from_tris(&[near, second]));
+        assert_eq!(mesh.clip_triangles_to_aabb([0.0; 3], [1.0, 1.0, 0.0], 0.01), dropped);
+        assert_eq!(mesh.plane_tags.is_some(), dropped == 0, "{dropped} dropped");
+    }
+}
+
+/// A trailing index that completes no triangle is not a dropped triangle, so
+/// the tags still describe every triangle there is.
+#[test]
+fn a_stray_index_does_not_forget_the_plane_tags_14122() {
+    let real = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+    let mut mesh = tagged(mesh_from_tris(&[real, real]));
+    mesh.indices.push(0);
+    mesh.drop_thin_triangles(crate::kernel::mesh_bridge::SNAP_GRID);
+    assert_eq!(mesh.indices.len(), 6);
+    assert_eq!(mesh.plane_tags.as_ref().map(Vec::len), Some(2));
+}
+
 /// A position buffer with a stray trailing float: an apex copy appended after
 /// it would get index `len / 3` while its floats start one past `3 * index`,
 /// so the new vertex would straddle the stray float. The split reuses the

@@ -35,7 +35,7 @@ impl Mesh {
 
     /// `plane_tags` are 1:1 with the triangles, so a compaction that dropped
     /// one leaves them describing other triangles (see `Mesh::plane_tags`).
-    fn forget_plane_tags_unless(&mut self, every_triangle_kept: bool) {
+    pub(super) fn forget_plane_tags_unless(&mut self, every_triangle_kept: bool) {
         if !every_triangle_kept {
             self.plane_tags = None;
         }

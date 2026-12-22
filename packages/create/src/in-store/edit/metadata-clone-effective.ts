@@ -2,7 +2,9 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { extractPropertiesOnDemand, extractQuantitiesOnDemand, type IfcDataStore } from '@ifc-lite/parser';
+import type { Property, PropertyValue } from '@ifc-lite/data';
 import { propertyKey, quantityKey, type Mutation, type EffectiveChange, type MutablePropertyView, type StoreEditor } from '@ifc-lite/mutations';
+import { readFileRecord } from '../step-record-attrs.js';
 
 /** #7251: virtual and edited source sets have effective values that raw
  * relationship sharing cannot carry. Use the same overlay API after memberships,
@@ -40,7 +42,8 @@ export function cloneEffectiveMetadata(view: MutablePropertyView, editor: StoreE
   for (const change of changes) if (change.kind === 'property' && change.deleted && change.setName !== undefined && change.name !== undefined) {
     deletedProperties.add(propertyKey(source, change.setName, change.name));
   }
-  const properties = namedMembers(view.getForEntity(source).filter(set => propertyNames.has(set.name)), set => set.properties);
+  const properties = namedMembers(view.getForEntity(source).filter(set => propertyNames.has(set.name)), set => set.properties)
+    .map(set => ({ ...set, members: set.members.map(property => ({ ...property, value: unroundedValue(store, view, source, set.name, property) })) }));
   const quantities = namedMembers(view.getQuantitiesForEntity(source).filter(set => quantityNames.has(set.name)), set => set.quantities).filter(set => set.members.length > 0);
   const writes = targets.length * (properties.reduce((sum, set) => sum + 1 + set.members.length
     + set.members.filter(property => property.dataType !== undefined).length, 0)
@@ -75,6 +78,27 @@ export function cloneEffectiveMetadata(view: MutablePropertyView, editor: StoreE
       existingQuantities.add(set.name);
     }
   }
+}
+
+/** The overlay reads an INTEGER as a double, which rounds it beyond 2^53. The copy
+ * writes the value again, so one this session left alone takes its digits from the
+ * file's record, as the text the writer puts back unchanged. Only an unedited member
+ * still names that record; a renamed one names it through its origin. */
+function unroundedValue(store: IfcDataStore, view: MutablePropertyView, source: number, setName: string, property: Property): PropertyValue {
+  if (typeof property.value !== 'number' || Math.abs(property.value) <= Number.MAX_SAFE_INTEGER) return property.value;
+  const origin = view.getPropertyMutation(source, setName, property.name)?.renamedFrom;
+  const id = origin && !origin.edited ? origin.sourceId : (property as Property & { expressId?: number }).expressId;
+  if (id === undefined) return property.value;
+  let nominal: unknown;
+  try {
+    nominal = readFileRecord(store, view, id)?.attributes[2];
+  } catch {
+    // swallow-ok: a record this reader refuses keeps the value the overlay read, as before
+    return property.value;
+  }
+  const exact = nominal !== null && typeof nominal === 'object' && 'typed' in nominal
+    ? (nominal as { typed: { value: unknown } }).typed.value : undefined;
+  return typeof exact === 'string' && Number(exact) === property.value ? exact : property.value;
 }
 
 /** Named mutations claim the first owning instance of each member. Keep that

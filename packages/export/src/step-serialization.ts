@@ -109,9 +109,9 @@ function coerceLogical(value: string | number | boolean): boolean | null {
 
 /**
  * INTEGER digits a double cannot hold (`'1234567890123456789'`), which a copied
- * record carries as text and which are written as they stand.
+ * record or property carries as text and which are written as they stand.
  */
-function largeIntegerDigits(value: string | number | boolean): string | null {
+export function largeIntegerDigits(value: unknown): string | null {
   return typeof value === 'string' && /^[+-]?\d+$/.test(value) && !Number.isSafeInteger(Number(value)) ? value : null;
 }
 

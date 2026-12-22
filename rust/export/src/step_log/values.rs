@@ -48,8 +48,8 @@ fn coerce_logical(value: &Value) -> Option<bool> {
 }
 
 /// `largeIntegerDigits`: INTEGER digits an `f64` cannot hold, which a copied
-/// record carries as text and which are written as they stand.
-fn large_integer_digits(value: &Value) -> Option<String> {
+/// record or property carries as text and which are written as they stand.
+pub(crate) fn large_integer_digits(value: &Value) -> Option<String> {
     let text = value.as_str()?;
     let digits = text.strip_prefix(['+', '-']).unwrap_or(text);
     let integer = !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit());

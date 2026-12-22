@@ -137,3 +137,22 @@ fn typed_marker_keeps_the_digits_of_a_large_integer() {
     assert_eq!(typed_marker("IfcCountMeasure", &json!("3")).unwrap(), "IFCCOUNTMEASURE(3.)");
     assert_eq!(typed_marker("IfcReal", &json!("3")).unwrap(), "IFCREAL(3.)");
 }
+
+/// The same for a property's value. Twin of the case in
+/// `declared-nominal-value-type.test.ts`.
+#[test]
+fn a_property_keeps_the_digits_of_a_large_integer() {
+    let digits = "1234567890123456789";
+    let negative = format!("-{digits}");
+    for (value, ty, declared, expected) in [
+        (digits, pvt::INTEGER, Some("IFCINTEGER"), format!("IFCINTEGER({digits})")),
+        (digits, pvt::INTEGER, None, format!("IFCINTEGER({digits})")),
+        (digits, pvt::INTEGER, Some("IFCCOUNTMEASURE"), format!("IFCCOUNTMEASURE({digits})")),
+        (digits, pvt::INTEGER, Some("IFCPOSITIVEINTEGER"), format!("IFCPOSITIVEINTEGER({digits})")),
+        (negative.as_str(), pvt::INTEGER, Some("IFCPOSITIVEINTEGER"), format!("IFCINTEGER(-{digits})")),
+        ("5", pvt::INTEGER, Some("IFCINTEGER"), "IFCINTEGER(5)".to_string()),
+        (digits, pvt::STRING, Some("IFCLABEL"), format!("IFCLABEL('{digits}')")),
+    ] {
+        assert_eq!(serialize_nominal_value(&json!(value), ty, declared), expected);
+    }
+}

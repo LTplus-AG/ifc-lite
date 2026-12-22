@@ -9,7 +9,8 @@
 //!
 //! Prints the build's stats as one JSON object on stdout.
 
-use std::fs::File;
+#![forbid(unsafe_code)]
+
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -86,22 +87,11 @@ fn json(stats: &CacheStats) -> String {
 
 fn run(args: Args) -> Result<CacheStats, String> {
     let input = args.input.display();
-    let file = File::open(&args.input).map_err(|error| format!("open {input}: {error}"))?;
-    let length = file.metadata().map_err(|error| format!("stat {input}: {error}"))?.len();
-    // Mapped, not read: the source pages are file-backed and reclaimable
-    // instead of a heap copy. That bounds nothing by itself; what bounds the
-    // geometry the writer holds is the open-chunk set (see `CacheStats`).
-    // An empty file cannot be mapped on every platform, and needs no map.
-    let map = if length == 0 {
-        None
-    } else {
-        // SAFETY: the map is read-only and lives until the build returns. A
-        // concurrent truncation of the input by another process could fault
-        // the read; the same holds for any reader of a file being rewritten.
-        Some(unsafe { memmap2::Mmap::map(&file) }.map_err(|error| format!("map {input}: {error}"))?)
-    };
-    let source: &[u8] = map.as_deref().unwrap_or(&[]);
-    build_cache_to_path(source, &args.output, args.options).map_err(|error| error.to_string())
+    // Read, not mapped: another process may write to a mapped file during the
+    // build, and `&[u8]` promises the parser that its bytes never change. The
+    // price is a heap copy of the input until the build returns.
+    let source = std::fs::read(&args.input).map_err(|error| format!("read {input}: {error}"))?;
+    build_cache_to_path(&source, &args.output, args.options).map_err(|error| error.to_string())
 }
 
 fn main() -> ExitCode {

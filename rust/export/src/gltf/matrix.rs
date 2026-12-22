@@ -145,6 +145,11 @@ pub(super) fn occurrence_node_matrix(
 /// `InstanceMeta`, so a caller that has to keep one record per mesh can keep the
 /// 128-byte product instead of the 424-byte struct. That is what lets the
 /// bounded assembler afford instancing at all.
+///
+/// The result is NOT guaranteed finite: a non-finite `m_k`, or a translation
+/// past `f32::MAX`, comes out as a non-finite entry and is never masked. The
+/// node carries it into the document, where the assembler's
+/// `schema::non_finite_part` check refuses the export (#14048, #14185).
 pub(super) fn occurrence_node_matrix_composed(
     m_k: [f64; 16],
     m_ref_inv: &[f64; 16],

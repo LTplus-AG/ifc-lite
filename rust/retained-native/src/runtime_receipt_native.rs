@@ -23,14 +23,21 @@ impl NumericalReceipt for NativeReceipt {
     type Object = BrepHandle;
     type Domain = NativeDomain;
     type Error = RuntimeFault;
+    /// The largest boxed realization a receipt can own. A source face set holds its
+    /// completion and, once consumed, a whole [`RetainedRealization`] besides.
+    ///
+    /// [`RetainedRealization`]: ifc_lite_geometry_runtime::RetainedRealization
     fn heap_bytes() -> u64 {
-        std::mem::size_of::<ifc_lite_geometry_runtime::RetainedRealization>()
-            .max(std::mem::size_of::<
-                ifc_lite_geometry_runtime::RetainedAffineCopy,
-            >())
-            .max(std::mem::size_of::<
-                ifc_lite_geometry_runtime::RetainedDependencyResult,
-            >()) as u64
+        use ifc_lite_geometry_runtime as runtime;
+        [
+            std::mem::size_of::<runtime::RetainedRealization>(),
+            std::mem::size_of::<runtime::RetainedSourceFaceSet>(),
+            std::mem::size_of::<runtime::RetainedAffineCopy>(),
+            std::mem::size_of::<runtime::RetainedDependencyResult>(),
+        ]
+        .into_iter()
+        .max()
+        .unwrap_or_default() as u64
     }
     fn buffer_bytes(&self) -> Result<u64, RuntimeFault> {
         let capacities = match &self.kind {
@@ -144,6 +151,25 @@ impl NumericalReceipt for NativeReceipt {
                     empty: value.is_empty(),
                 }
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// #14048 (B259): every boxed realization kind fits the per-receipt heap charge.
+    #[test]
+    fn heap_bytes_covers_every_realization_kind() {
+        use ifc_lite_geometry_runtime as runtime;
+        let heap = NativeReceipt::heap_bytes();
+        for (kind, bytes) in [
+            ("construction", std::mem::size_of::<runtime::RetainedRealization>()),
+            ("source face set", std::mem::size_of::<runtime::RetainedSourceFaceSet>()),
+            ("affine", std::mem::size_of::<runtime::RetainedAffineCopy>()),
+            ("boolean", std::mem::size_of::<runtime::RetainedDependencyResult>()),
+        ] {
+            assert!(heap >= bytes as u64, "{kind}: {bytes} bytes > charged {heap}");
         }
     }
 }

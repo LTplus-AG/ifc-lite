@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Reversing the non-finite guard in finish_from_wire inside the extracted prepass/styles_wire.rs module breaks prepass_tests::finish_wire_pair_round_trips_and_treats_non_finite_as_absent, proving the extracted wire codec is exercised by existing main tests.",
-  "key": "rust/processing/src/prepass/styles_wire.rs",
-  "mutation": "tests/evidence/cleanup-p02-processing-modules/finish-wire-non-finite-guard.oracle.patch",
-  "test": "rust/processing/src/prepass_tests.rs"
-}

@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "key": "apps/viewer/src/components/viewer/hierarchy/typeTreeBuilder.ts",
-  "mutation": "tests/evidence/viewer-type-tree-builder/fold-authored-products.oracle.patch",
-  "test": "apps/viewer/src/components/viewer/hierarchy/treeDataBuilder.decomposed.test.ts",
-  "why": "typeTreeBuilder extraction preserves authored product folding into class groups; surgical mutation drops the authoredProducts push so the witness test observes the regression."
-}

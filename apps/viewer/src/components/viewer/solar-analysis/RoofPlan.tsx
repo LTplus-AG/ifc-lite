@@ -4,6 +4,7 @@
 
 import { useCallback } from 'react';
 import { useTranslation } from '@/i18n';
+import { PlainButton } from '@/components/ui/plain-button';
 import { coversPoint } from './roof-coverage';
 import { colour } from '@/lib/solar-analysis/metrics';
 import { patch, useAnalysis } from '@/lib/solar-analysis/session';
@@ -54,7 +55,7 @@ export function RoofPlan({study,face,metric,range,caption}:{study:Study;face:Sur
   },[study,face,metric,range,panels,cell]);
   return <figure className="min-w-0 flex-1">
     <figcaption className="truncate py-1" title={caption}>{caption}</figcaption>
-    <button type="button" className="flex w-full justify-center rounded bg-muted p-1" aria-label={t('solarAnalysis.cell')}
+    <PlainButton className="flex w-full justify-center rounded bg-muted p-1" aria-label={t('solarAnalysis.cell')}
       onKeyDown={e=>{
         const offset=({ArrowLeft:-1,ArrowRight:1,ArrowUp:face.nx,ArrowDown:-face.nx} as Record<string,number>)[e.key];
         if(!offset)return;
@@ -89,6 +90,6 @@ export function RoofPlan({study,face,metric,range,caption}:{study:Study;face:Sur
         if(x>=0 && x<face.nx && face.areas[index]) patch({cell:index, pick:{x:u,y:v}});
       }}>
       <canvas className="h-auto max-h-52 w-auto max-w-full cursor-crosshair" ref={paint}/>
-    </button>
+    </PlainButton>
   </figure>;
 }

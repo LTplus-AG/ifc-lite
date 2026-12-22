@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "key": "packages/renderer/src/shadow-mesh-draws.ts",
-  "mutation": "tests/evidence/renderer-shadow-mesh-draws/rounded-origin.oracle.patch",
-  "test": "packages/renderer/src/shadow-occluders.test.ts",
-  "why": "An individual shadow caster must retain its precise world origin. Using the float32 matrix translation erases the eye-relative offset at national-grid coordinates."
-}

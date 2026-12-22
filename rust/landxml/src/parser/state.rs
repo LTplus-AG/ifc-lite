@@ -8,7 +8,7 @@ use std::{
 };
 
 use crate::{
-    capture::Capture, xml::{Attributes, Budget, Meter}, LandXmlAlignment, LandXmlCancellation,
+    capture::Capture, xml::{Budget, Meter}, LandXmlAlignment, LandXmlCancellation,
     LandXmlCapabilityDiagnostic, LandXmlCoordinateSystem, LandXmlCrossSection,
     LandXmlCrossSectionSurface, LandXmlExtension, LandXmlLimits, LandXmlPoint, LandXmlPolyline,
     LandXmlPreservedOnlyExtension, LandXmlProfile, LandXmlRenderState, LandXmlRoadway,
@@ -184,7 +184,6 @@ pub(super) struct Frame {
     pub(super) overlay_properties: crate::LandXmlProperties,
 }
 
-#[derive(Clone)]
 pub(crate) struct SurfaceBuilder {
     pub(crate) name: String,
     pub(crate) kind: LandXmlSurfaceKind,
@@ -205,15 +204,4 @@ pub(crate) struct SurfaceBuilder {
     pub(crate) definition_count: usize,
     /// Whether the most recently opened `Definition` is `surfType="TIN"`.
     pub(crate) definition_is_tin: bool,
-}
-
-/// Source attributes minus namespace declarations. Only `xmlns` and
-/// `xmlns:*` declare a namespace; an attribute that merely begins with those
-/// letters (`xmlnsTag`) is data and is kept (#14048).
-pub(super) fn retained_properties(attributes: &Attributes) -> crate::LandXmlProperties {
-    attributes
-        .iter()
-        .filter(|(name, _)| name != "xmlns" && !name.starts_with("xmlns:"))
-        .map(|(name, value)| (name.clone(), value.clone()))
-        .collect()
 }

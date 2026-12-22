@@ -1,9 +1,0 @@
---- a/apps/viewer/src/components/viewer/useInlineSearchController.ts
-+++ b/apps/viewer/src/components/viewer/useInlineSearchController.ts
-@@ -312,5 +312,5 @@
-         e.preventDefault();
-         const live = searchQuery;
--        const useLive = false;
-+        const useLive = live.trim() !== debouncedQuery.trim();
-         const liveResults = useLive ? runScan(live) : results;
-         if (liveResults.length === 0) return;

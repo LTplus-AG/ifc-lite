@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! #14048: the comparison harness fails closed on its own inputs (SDK-free).
-use crate::{checks, hand_volumes, layer_report, options, precision, registry};
+use crate::{checks, hand_volumes, layer_report, options, precision, registry, report};
+use ifc_lite_processing::element::retained_runtime::canonical_element_jobs;
 use ifc_lite_retained_native::ShapePart;
 use serde_json::json;
 use std::path::{Path, PathBuf};
@@ -37,6 +38,61 @@ fn a_malformed_manifest_entry_is_an_error_not_a_skipped_model_14048() {
     assert!(options::manifest_models(&json!({"files": [{"path": "b.ifcx"}]}), parent).is_err(), "nothing to compare");
 }
 
+/// #14048 (review): a repeated key silently replaced the first, dropping a fixture.
+#[test]
+fn a_manifest_with_a_repeated_key_is_rejected_14048() {
+    let parent = Path::new("tests/models");
+    for text in [r#"{"files":[{"path":"absent.ifc","path":"valid.ifc"}]}"#, r#"{"files":[{"path":"absent.ifc"}],"files":[{"path":"valid.ifc"}]}"#] {
+        let error = options::parse_manifest(text.as_bytes(), parent).unwrap_err().to_string();
+        assert!(error.contains("Duplicate key"), "{text}: {error}");
+    }
+    let models = options::parse_manifest(br#"{"files":[{"path":"absent.ifc"},{"path":"valid.ifc"}]}"#, parent).unwrap();
+    assert_eq!(models.len(), 2);
+}
+
+/// #14048 (review): a model with no candidates matched its empty outcome set, so a
+/// universe fragment naming `DATA;ENDSEC;` passed `--committed --gate`.
+#[test]
+fn a_model_with_nothing_to_compare_is_a_universe_mismatch_14048() {
+    let project_only = "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n#1=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',$,'P',$,$,$,$,$,$);\nENDSEC;\nEND-ISO-10303-21;\n";
+    let lfs = "version https://git-lfs.github.com/spec/v1\noid sha256:00\nsize 1\n";
+    let inputs: [(&str, &[u8]); 5] = [("data-only", b"DATA;ENDSEC;"), ("empty", b""), ("corrupt", &[0xff, 0xfe, 0x00, 0x13]), ("lfs", lfs.as_bytes()), ("project-only", project_only.as_bytes())];
+    for (name, bytes) in inputs {
+        let candidates = candidates(bytes);
+        assert!(candidates.is_empty(), "{name}");
+        let mut report = report::Report::default();
+        report.check_universe(name, &candidates, &candidates);
+        assert!(report.universe_mismatch.iter().any(|m| m.contains("no canonical product candidates")), "{name}: {:?}", report.universe_mismatch);
+        assert!(report.failure(true, false).is_some(), "{name}: the gate fails");
+    }
+    // A model with candidates and a matching outcome is clean.
+    let real = candidates(include_bytes!("../../../../tests/fixtures/synthetic-retained/f-c-extrusion.ifc"));
+    assert!(!real.is_empty());
+    let mut report = report::Report::default();
+    report.check_universe("f-c-extrusion", &real, &real);
+    assert!(report.universe_mismatch.is_empty(), "{:?}", report.universe_mismatch);
+    assert!(report.failure(true, false).is_none());
+}
+
+fn candidates(bytes: &[u8]) -> std::collections::BTreeSet<u32> {
+    let source = ifc_lite_core::SourceBundle::new(bytes.to_vec());
+    canonical_element_jobs(&source).into_iter().map(|(id, _)| id).collect()
+}
+
+/// #14048 (review): with `IFC_LITE_REQUIRE_FIXTURES=1`, a manifest of only `absent.ifc`
+/// exited 0 (complete, one skipped) and left the failure to a later summary check.
+#[test]
+fn a_required_absent_fixture_fails_the_run_itself_14048() {
+    let mut report = report::Report::default();
+    report.skipped.push("tests/models/absent.ifc: absent; run pnpm fixtures".into());
+    let failure = report.failure(false, true).expect("a manifest run fails");
+    assert!(failure.contains("absent.ifc"), "{failure}");
+    assert!(report.failure(true, false).is_some(), "the gate already failed on it");
+    assert!(report.failure(false, false).is_none(), "an opt-out local corpus run still reports only");
+    report.skipped.clear();
+    assert!(report.failure(true, true).is_none());
+}
+
 #[test]
 fn the_committed_universe_needs_the_repository_root_14048() {
     let elsewhere = Scratch::new("universe");
@@ -58,6 +114,10 @@ fn bless_refuses_coverage_rows_its_own_reader_rejects_14048() {
     let twice = ["m.ifc\t7\tpublished\t".to_owned(), "m.ifc\t7\trefused\tincomplete".to_owned()];
     let error = registry::coverage(&root.0, &twice, true, false, &mut Vec::new()).unwrap_err().to_string();
     assert!(error.contains("duplicate coverage m.ifc:7"), "{error}");
+    // The reader parses ids as integers, so `7` and `07` are one product to it as well.
+    let padded = ["m.ifc\t7\tpublished\t".to_owned(), "m.ifc\t07\tpublished\t".to_owned()];
+    let error = registry::coverage(&root.0, &padded, true, false, &mut Vec::new()).unwrap_err().to_string();
+    assert!(error.contains("duplicate coverage m.ifc:7"), "{error}");
     assert!(!slice.exists(), "nothing unreadable was written");
     // One row per key blesses, and the result reads back as the pinned coverage.
     let once = ["m.ifc\t7\tpublished\t".to_owned()];
@@ -71,11 +131,23 @@ const FIXTURE: &str = "tests/fixtures/synthetic-retained/f-f-halfspaces.ifc";
 
 #[test]
 fn hand_rows_match_however_the_fixture_path_is_spelled_14048() {
-    for spelling in [format!("./{FIXTURE}"), format!("/checkout/{FIXTURE}"), FIXTURE.replace('/', "\\")] {
+    // #14048 (review): `a/./b` and `a//b` skipped the 41 m3 authority for product 1004.
+    let (dot, doubled) = ("tests/fixtures/./synthetic-retained/f-f-halfspaces.ifc", "tests/fixtures//synthetic-retained/f-f-halfspaces.ifc");
+    // #14293: a relative path can still match via the normalized fallback key.
+    // An absolute path with an interior dot requires a normalized suffix match.
+    for spelling in [
+        format!("./{FIXTURE}"),
+        format!("/checkout/{FIXTURE}"),
+        format!("/checkout/{dot}"),
+        FIXTURE.replace('/', "\\"),
+        dot.into(),
+        doubled.into(),
+        "tests/fixtures/x/../synthetic-retained/f-f-halfspaces.ifc".into(),
+    ] {
         let mut hand = hand_volumes::HandVolumes::parse(hand_volumes::REGISTERED).unwrap();
         hand.visit(&spelling);
         assert!(hand.finish().unwrap_err().contains("1004"), "{spelling}: an unconsumed row of a compared fixture is stale");
-        assert!(hand.take(&spelling, 1004).is_some(), "{spelling}");
+        assert_eq!(hand.take(&spelling, 1004), Some(41.), "{spelling}");
         hand.finish().unwrap();
     }
 }

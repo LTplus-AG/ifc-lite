@@ -30,6 +30,7 @@ import {
   CRAFTED_STOREY,
   CRAFTED_VERTEX_VIEWER,
   craftRhino3dm,
+  rhino8Bytes,
   craftRhinoLayerTree,
   craftRhinoHiddenStoreyObject,
   craftRhinoMergedParts,
@@ -117,11 +118,11 @@ describe('rhinoViewerModel, crafted .3dm', () => {
     // World position of vertex i is origin + positions[3i..3i+3]: the first
     // vertex is the origin, so the mm coordinate lands here exactly.
     assert.deepEqual([...(wall.origin ?? [])], [...CRAFTED_VERTEX_VIEWER]);
-    assert.deepEqual([...wall.positions.slice(0, 3)], [0, 0, 0]);
+    assert.deepEqual(Array.from(wall.positions.slice(0, 3)), [0, 0, 0]);
     // 100 mm along Rhino +x and +y: +x and -z in the viewer frame.
-    assert.deepEqual([...wall.positions.slice(3, 9)].map((v) => Math.round(v * 1000)), [100, 0, 0, 100, 0, -100]);
+    assert.deepEqual(Array.from(wall.positions.slice(3, 9)).map((v) => Math.round(v * 1000)), [100, 0, 0, 100, 0, -100]);
     // A Rhino +z face normal points at viewer +y.
-    assert.deepEqual([...wall.normals.slice(0, 3)], [0, 1, 0]);
+    assert.deepEqual(Array.from(wall.normals.slice(0, 3)), [0, 1, 0]);
   });
 
   it('carries each colour source through as the mesh colour', async () => {
@@ -145,14 +146,14 @@ describe('rhinoViewerModel, a point cloud far from the origin', () => {
   it('keeps the reader double origin on the asset, so a national-grid point keeps its millimetres (#10029)', async () => {
     const rhino = await rhino3dm();
     const file = new rhino.File3dm();
-    file.settings().modelUnitSystem = rhino.UnitSystem.Meters;
+    file.settings.modelUnitSystem = rhino.UnitSystem.Meters;
     const cloud = new rhino.PointCloud();
     // One f32 step at 2,600,000 m is 0.25 m, so folding the origin into the
     // positions would move these points by up to 12 cm.
-    cloud.add([2_600_000.123, 1_200_000.456, 400.789]);
-    cloud.add([2_600_001.123, 1_200_000.456, 400.789]);
-    file.objects().add(cloud, new rhino.ObjectAttributes());
-    const { geometryResult } = await payloadOf(file.toByteArray());
+    cloud.add({ X: 2_600_000.123, Y: 1_200_000.456, Z: 400.789 });
+    cloud.add({ X: 2_600_001.123, Y: 1_200_000.456, Z: 400.789 });
+    file.objects.add(cloud, new rhino.ObjectAttributes());
+    const { geometryResult } = await payloadOf(rhino8Bytes(rhino, file));
 
     const asset = geometryResult.pointClouds?.[0];
     assert.ok(asset?.origin, 'the cloud carries an f64 origin');
@@ -195,7 +196,7 @@ describe(`rhinoViewerModel, Rhino 8 authored fixture${samplesAbsent ? ' (skipped
     assert.equal(geometryResult.pointClouds?.[0].chunk.pointCount, 8);
     // No per-point colours in the file, so every point takes the colour the
     // object's layer gives it: the green Points layer.
-    assert.deepEqual([...(geometryResult.pointClouds?.[0].chunk.colors ?? []).slice(0, 3)], [...new Float32Array([0, 127 / 255, 0])]);
+    assert.deepEqual(Array.from((geometryResult.pointClouds?.[0].chunk.colors ?? []).slice(0, 3)), [...new Float32Array([0, 127 / 255, 0])]);
     // The entity flag says what the viewer drew, so the three curve entities
     // do not claim geometry the viewer has not got.
     assert.deepEqual([1, 2, 3, 4, 5].map((id) => dataStore.entities.hasGeometry(id)), [false, false, false, true, true]);

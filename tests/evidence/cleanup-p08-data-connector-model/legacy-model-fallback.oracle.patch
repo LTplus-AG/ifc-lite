@@ -1,9 +1,0 @@
---- a/apps/viewer/src/components/viewer/useDataConnectorModel.ts
-+++ b/apps/viewer/src/components/viewer/useDataConnectorModel.ts
-@@ -56,5 +56,5 @@
-     // If no models in Map but legacy data exists, add a synthetic entry
--    if (false && list.length === 0 && legacyIfcDataStore) {
-+    if (list.length === 0 && legacyIfcDataStore) {
-       list.push({
-         id: '__legacy__',
-         name: 'Current Model',

@@ -76,33 +76,26 @@ impl Ifc2x3SlotFill {
 
     /// Apply both fills to an already-converted IFC2X3 line `#id=TYPE(attrs);`.
     pub(crate) fn apply(&mut self, line: String) -> String {
-        let line = self.owner_history.apply(line);
         self.fill_required(&line).unwrap_or(line)
     }
 
-    /// Write the recorded fill into every required slot of `line` that holds
-    /// `$`, counting the ones with no fill. `None` when the line is left as it
-    /// is, for any of: it does not parse (the converter already passed it
-    /// through for the same reason), IFC2X3 declares no required slot for its
-    /// type, or its ARITY is not the one IFC2X3 declares.
-    ///
-    /// That last guard is what keeps a fill from landing on the wrong
-    /// attribute. The table's indexes are positions in the IFC2X3 attribute
-    /// list; a record carrying a different number of slots was not reconciled
-    /// to that list (the downgrade only trims and pads the types whose lists
-    /// are prefix-related), so position `i` there need not be attribute `i`
-    /// here. Such a record is left alone AND not counted: nothing about its
-    /// required slots was established.
+    /// OwnerHistory has a fixed inherited position on every IfcRoot subtype.
+    /// Other fills use IFC2X3 attribute positions and require an exact arity
+    /// match, since a downgrade may have left a different layout intact.
     fn fill_required(&mut self, line: &str) -> Option<String> {
-        // A comment before the `=` may hold a `(` or `=` (#14048).
         let frame = record_frame(line)?;
         let entity_type = frame.head.type_name(line).to_ascii_uppercase();
-        let (arity, slots) = required_slots(&entity_type)?;
-        let mut values = split_top_level_args(frame.args(line))?;
-        if values.len() != usize::from(arity) {
+        let rooted = crate::rooted_type::is_rooted_type(&entity_type);
+        let row = required_slots(&entity_type);
+        if !rooted && row.is_none() {
             return None;
         }
-        let mut changed = false;
+        let mut values = split_top_level_args(frame.args(line))?;
+        let mut changed = rooted && self.owner_history.fill(&mut values);
+        let slots = match row {
+            Some((arity, slots)) if values.len() == usize::from(arity) => slots,
+            _ => &[],
+        };
         for &(index, _name, fill) in slots {
             let slot = &mut values[usize::from(index)];
             if !slot_is(slot, "$") {

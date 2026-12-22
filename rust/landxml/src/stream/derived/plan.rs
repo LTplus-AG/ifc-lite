@@ -55,7 +55,7 @@ pub(crate) struct PlanDerivedCursor {
 
 impl PlanDerivedCursor {
     pub(crate) fn new(plan: LandXmlPlanDocument) -> Self {
-        let resolver = LandXmlPlanResolverState::new(plan_resolution_work_limit(&plan));
+        let resolver = LandXmlPlanResolver::for_document(&plan).suspend();
         Self {
             plan: Some(plan),
             phase: Phase::SourceBatches,
@@ -243,35 +243,6 @@ impl PlanDerivedCursor {
         }
         None
     }
-}
-
-fn plan_resolution_work_limit(plan: &LandXmlPlanDocument) -> usize {
-    let requests = plan
-        .monuments
-        .len()
-        .saturating_add(
-            plan.plan_features
-                .iter()
-                .map(|feature| feature.geometry.len().saturating_mul(4))
-                .sum::<usize>(),
-        )
-        .saturating_add(
-            plan.parcels
-                .iter()
-                .map(|parcel| {
-                    parcel
-                        .loops
-                        .iter()
-                        .map(|loop_geometry| loop_geometry.len().saturating_mul(4))
-                        .sum::<usize>()
-                })
-                .sum::<usize>(),
-        );
-    plan.cogo_points()
-        .len()
-        .saturating_mul(8)
-        .saturating_add(requests.saturating_mul(8))
-        .saturating_add(1_000)
 }
 
 fn resolve_geometry(

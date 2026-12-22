@@ -26,7 +26,7 @@ function wallFile(id: string): File {
   return new File([creator.toIfc().content, '\n'.repeat(2 * 1024 * 1024)], `${id}.ifc`);
 }
 
-it('#13141: out-of-core workers share the source and cancellation skips the fallback parser', { skip, timeout: 10_000 }, async (t) => {
+it('#13141: file-backed out-of-core avoids whole-file SAB, shares blocked source with parser, and cancellation skips the fallback parser', { skip, timeout: 10_000 }, async (t) => {
   assert.ok(hook);
   const loader = hook;
   t.mock.getter(window.location, 'search', () => '?perf.ooc=1&perf.globalInstancing=0&meshCache=0');
@@ -37,6 +37,9 @@ it('#13141: out-of-core workers share the source and cancellation skips the fall
   const file = blankFile('METRE');
   const fixtureSize = file.size;
   Object.defineProperty(file, 'size', { value: STREAM_SAB_THRESHOLD + 1 });
+  const fileArrayBuffer = t.mock.method(file, 'arrayBuffer', async () => {
+    throw new Error('cancelled fallback must not call file.arrayBuffer()');
+  });
   const allocations: number[] = [];
   const workerParse = t.mock.method(WorkerParser.prototype, 'parseColumnar', async (
     ..._args: Parameters<WorkerParser['parseColumnar']>
@@ -54,7 +57,21 @@ it('#13141: out-of-core workers share the source and cancellation skips the fall
     throw new Error('cancelled source reached the parser');
   });
   const disposed = deferred();
-  const geometryStarted = deferred<SharedArrayBuffer>();
+  const blockedSab = new SharedArrayBuffer(fixtureSize);
+  const idxSab = new SharedArrayBuffer(8);
+  new Uint32Array(idxSab).set([0, fixtureSize]);
+  const maskSab = new SharedArrayBuffer(1);
+  new Uint8Array(maskSab).set([1]);
+  const blockedTransfer = {
+    kind: 'blocked' as const,
+    blocks: new Uint8Array(blockedSab),
+    index: new Uint32Array(idxSab),
+    storedMask: new Uint8Array(maskSab),
+    blockSize: 65536,
+    totalLength: fixtureSize,
+    contentKey: 'sha256:test',
+  };
+  const geometryStarted = deferred<typeof blockedTransfer>();
   const dispose = GeometryProcessor.prototype.dispose;
   let processor: GeometryProcessor | undefined;
   t.mock.method(GeometryProcessor.prototype, 'dispose', function (this: GeometryProcessor) {
@@ -64,12 +81,18 @@ it('#13141: out-of-core workers share the source and cancellation skips the fall
   t.mock.method(GeometryProcessor.prototype, 'processAdaptive', async function* (
     this: GeometryProcessor, ...[source, options]: Parameters<GeometryProcessor['processAdaptive']>
   ): AsyncGenerator<StreamingGeometryEvent> {
-    assert.equal(this.outOfCore, true);
-    assert.equal(options?.file, undefined);
-    assert.ok(source.buffer instanceof SharedArrayBuffer);
-    assert.equal(options?.existingSab, source.buffer);
+    try {
+      assert.equal(this.outOfCore, true);
+      assert.equal(options?.file, file);
+      assert.equal(source.byteLength, 0);
+      assert.equal(options?.existingSab, undefined);
+    } catch (err) {
+      geometryStarted.reject(err);
+      throw err;
+    }
     processor = this;
-    geometryStarted.resolve(source.buffer);
+    options?.onBlockedSource?.(blockedTransfer, 'sha256:test');
+    geometryStarted.resolve(blockedTransfer);
     const origin = { x: 0, y: 0, z: 0 };
     const bounds = { min: origin, max: origin };
     yield { type: 'complete', totalMeshes: 0, coordinateInfo: {
@@ -88,7 +111,7 @@ it('#13141: out-of-core workers share the source and cancellation skips the fall
         ]);
         assert.equal(workerParse.mock.callCount(), 1);
         assert.equal(workerParse.mock.calls[0].arguments[0], source);
-        assert.deepEqual(allocations, [file.size]);
+        assert.deepEqual(allocations, [], 'zero whole-file SAB allocations on file-backed OOC');
       });
       await act(async () => {
         const cancel = selectLoadCanceller(useViewerStore.getState());
@@ -98,6 +121,7 @@ it('#13141: out-of-core workers share the source and cancellation skips the fall
         init.resolve();
         await disposed.promise;
       });
+      assert.equal(fileArrayBuffer.mock.callCount(), 0, 'cancelled load must not read file.arrayBuffer() after init');
       assert.equal(parser.mock.callCount(), 0);
     } finally {
       await act(async () => {
@@ -107,6 +131,93 @@ it('#13141: out-of-core workers share the source and cancellation skips the fall
       });
     }
   });
+});
+
+it('main-thread fallback on File-backed OOC forwards preScannedEntityIndex without materializing the blocked source', { skip, timeout: 10_000 }, async (t) => {
+  assert.ok(hook);
+  const loader = hook;
+  t.mock.getter(window.location, 'search', () => '?perf.ooc=1&perf.globalInstancing=0&meshCache=0');
+  t.mock.getter(navigator, 'hardwareConcurrency', () => 8);
+  const worker = installFakeWorker();
+  t.after(() => worker.restore());
+
+  const file = blankFile('METRE');
+  const rawBytes = new Uint8Array(await file.arrayBuffer());
+  const fixtureSize = rawBytes.byteLength;
+  Object.defineProperty(file, 'size', { value: STREAM_SAB_THRESHOLD + 1 });
+  const fileArrayBuffer = t.mock.method(file, 'arrayBuffer', async () => {
+    throw new Error('blocked fallback must not re-read file.arrayBuffer()');
+  });
+  t.mock.method(WorkerParser.prototype, 'parseColumnar', async () => {
+    throw new Error('parser worker unavailable');
+  });
+  t.mock.method(GeometryProcessor.prototype, 'init', async () => {});
+
+  const blockedSab = new SharedArrayBuffer(fixtureSize);
+  new Uint8Array(blockedSab).set(rawBytes);
+  const idxSab = new SharedArrayBuffer(8);
+  new Uint32Array(idxSab).set([0, fixtureSize]);
+  const maskSab = new SharedArrayBuffer(1);
+  new Uint8Array(maskSab).set([1]);
+  const blockedTransfer = {
+    kind: 'blocked' as const,
+    blocks: new Uint8Array(blockedSab),
+    index: new Uint32Array(idxSab),
+    storedMask: new Uint8Array(maskSab),
+    blockSize: 65536,
+    totalLength: fixtureSize,
+    contentKey: 'sha256:test-fallback',
+  };
+  const preScanned = {
+    ids: Uint32Array.of(1),
+    starts: Uint32Array.of(0),
+    lengths: Uint32Array.of(Math.min(16, fixtureSize)),
+    oversizedIdCount: 2,
+    malformedRecordCount: 1,
+    typeIndices: Uint16Array.of(0),
+    typeStrings: ['IFCPROJECT'],
+  };
+  let observedPreScanned: unknown = undefined;
+  let observedBlockedSource = false;
+  let materializedCalls = 0;
+  const origParse = IfcParser.prototype.parseColumnar;
+  t.mock.method(IfcParser.prototype, 'parseColumnar', async function (
+    this: IfcParser, ...[source, opts]: Parameters<IfcParser['parseColumnar']>
+  ) {
+    observedPreScanned = opts?.preScannedEntityIndex;
+    if (source && typeof source === 'object' && 'materialize' in source) {
+      observedBlockedSource = true;
+      const origMat = (source as { materialize: () => Uint8Array }).materialize;
+      (source as { materialize: () => Uint8Array }).materialize = () => {
+        materializedCalls++;
+        return origMat.call(source);
+      };
+    }
+    return origParse.call(this, source, opts);
+  });
+  t.mock.method(GeometryProcessor.prototype, 'processAdaptive', async function* (
+    this: GeometryProcessor, ...[_source, options]: Parameters<GeometryProcessor['processAdaptive']>
+  ): AsyncGenerator<StreamingGeometryEvent> {
+    options?.onEntityIndex?.(
+      preScanned.ids, preScanned.starts, preScanned.lengths,
+      preScanned.oversizedIdCount, preScanned.malformedRecordCount,
+      preScanned.typeIndices, preScanned.typeStrings,
+    );
+    options?.onBlockedSource?.(blockedTransfer, 'sha256:test-fallback');
+    const origin = { x: 0, y: 0, z: 0 };
+    const bounds = { min: origin, max: origin };
+    yield { type: 'complete', totalMeshes: 0, coordinateInfo: {
+      originalBounds: bounds, shiftedBounds: bounds, originShift: origin, hasLargeCoordinates: false,
+    } };
+  });
+
+  await act(async () => {
+    await loader.loadFile(file, { kind: 'primary' });
+  });
+  assert.equal(fileArrayBuffer.mock.callCount(), 0);
+  assert.equal(observedBlockedSource, true, 'main-thread fallback must receive the blocked byte source');
+  assert.equal(materializedCalls, 0, 'blocked main-thread fallback must not call materialize()');
+  assert.deepEqual(observedPreScanned, preScanned, 'main-thread fallback must receive geometry preScannedEntityIndex');
 });
 
 for (const scenario of ['concurrent federation', 'cancel and replace', 'cancel while waiting'] as const) {

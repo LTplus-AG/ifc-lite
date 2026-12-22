@@ -38,3 +38,22 @@ fn issue_7955_sliver_span_with_noise_converges_absolutely() {
     assert!(integrate(&noise, 0., 1e-14, 1e-13, &mut work).is_some());
     assert!(work > 0);
 }
+
+/// #14048 (B259): a purely linear host has no arc for a moving K-vertex to meet. The comb
+/// below (1000 collinear edges, one plane) once walked every edge for every vertex pair and
+/// ran out of its work budget, refusing a host that has only ~500 events.
+#[test]
+fn issue_14048_linear_host_spends_no_work_on_absent_arcs() {
+    let n = 499;
+    let bottom = (0..n).map(|k| Edge::Line([k as f64, 0.], [(k + 1) as f64, 0.]));
+    let top = (0..n).rev().map(|k| Edge::Line([(k + 1) as f64, 1.], [k as f64, 1.]));
+    let mut edges: Vec<Edge> = bottom.collect();
+    edges.push(Edge::Line([n as f64, 0.], [n as f64, 1.]));
+    edges.extend(top);
+    edges.push(Edge::Line([0., 1.], [0., 0.]));
+    assert_eq!(edges.len(), 1000);
+    let host = ExtrudedHost { loops: vec![(true, edges)], frame: IDENTITY, direction: [0., 0., 1.], depth: 10., jacobian: 1. };
+    // x + t <= 5: its events are where it passes the comb's teeth, t = 5 - x.
+    let breaks = events::breakpoints(&host, &[[1., 0., 1., 5.]]).expect("a linear host's events fit the work budget");
+    assert_eq!(breaks, [0., 1., 2., 3., 4., 5., 10.]);
+}

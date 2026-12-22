@@ -25,7 +25,7 @@ import { forgetAppliedRenderPaths } from '../../utils/hugeGeometryConfig.js';
 import { isGpuTessellationEnabled } from '../../utils/gpuTessellationConfig.js';
 import { hasPendingMeasurementState } from '../../utils/viewportUtils.js';
 import { registerAgentViewportHost } from '@/lib/agent-bridge/viewport-host';
-import { setGlobalCanvasRef, setGlobalRendererRef, clearGlobalRefs } from '@/lib/renderer-ref';
+import { setGlobalCanvasRef, setGlobalRendererRef, markGlobalRendererConfigured, clearGlobalRefs } from '@/lib/renderer-ref';
 import { clearViewportDebugHooks } from '@/lib/viewport-debug-hooks';
 import { useTranslation } from '@/i18n';
 import { SceneOverlayRoot } from '@/components/viewport-ui/scene/SceneOverlayRoot';
@@ -253,6 +253,7 @@ export function Viewport({
       // (#2417) leave a viewer that silently stopped drawing.
       unsubscribeViewportHealth = subscribeViewportHealth(renderer, undefined, () => {
         if (aborted) return;
+        markGlobalRendererConfigured(renderer);
         reportRendererReady();
         setGpuRecoveryEpoch((epoch) => epoch + 1);
       }, () => (aborted ? undefined : captureRendererFailure()), () => !aborted && retirePrewarm());

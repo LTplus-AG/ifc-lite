@@ -19,7 +19,7 @@ export function diffTransportKeys(value) { out = Object.keys(value); }
 "#)]
 extern "C" {
     #[wasm_bindgen(catch, js_name = diffTransportArray)]
-    fn is_array(value: &JsValue) -> Result<bool, JsValue>;
+    pub(crate) fn is_array(value: &JsValue) -> Result<bool, JsValue>;
     #[wasm_bindgen(catch, js_name = diffTransportLength)]
     fn array_length(value: &JsValue) -> Result<u32, JsValue>;
     #[wasm_bindgen(catch, js_name = diffTransportKeys)]
@@ -29,7 +29,7 @@ extern "C" {
     #[wasm_bindgen(js_name = diffTransportTake)]
     fn take() -> JsValue;
 }
-fn object_keys(value: &JsValue) -> Result<js_sys::Array, JsValue> { crate::taken(object_keys_into(value), take) }
+pub(crate) fn object_keys(value: &JsValue) -> Result<js_sys::Array, JsValue> { crate::taken(object_keys_into(value), take) }
 /// `Reflect.get`, as js_sys calls it, without its leaking catch-import return.
 pub(crate) fn reflect_get(value: &JsValue, key: &JsValue) -> Result<JsValue, JsValue> {
     crate::taken(reflect_get_into(value, key), take)

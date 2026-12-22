@@ -148,6 +148,11 @@ impl AlignmentAxis {
         }
         Ok(axis)
     }
+    /// Primitive/profile breakpoints in physical horizontal metres. This uses
+    /// the retained canonical curve, before renderer sampling or conversion.
+    pub fn geometric_boundaries_m(&self) -> Vec<f64> {
+        self.curve.station_breaks().into_iter().map(|s| s * self.unit_scale).collect()
+    }
     pub fn length_m(&self) -> f64 {
         self.curve.horizontal_length() * self.unit_scale
     }

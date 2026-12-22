@@ -113,8 +113,8 @@ fn dual_bvh_collect_matches_per_triangle_query() {
         let bvh_b = TriBvh::build_with_scratch(&boxes_b, &mut scratch);
         let mut dual = Vec::new();
         bvh_a.collect_overlapping_small_tris(&bvh_b, margin, &mut dual);
-        dual.sort_unstable();
-        dual.dedup();
+        // #14308: the narrow phase consumes these IDs directly, in order.
+        // Sorting or deduplicating here would hide extra contact samples.
 
         let mut brute = Vec::new();
         let mut hits = Vec::new();
@@ -131,6 +131,48 @@ fn dual_bvh_collect_matches_per_triangle_query() {
         }
         assert_eq!(dual, brute, "dual-BVH mismatch for offset={offset:?} margin={margin}");
     }
+}
+
+/// #14308: one triangle overlaps two leaf boxes, but only one of those
+/// triangles crosses it. A duplicate visit would count its contact twice.
+#[test]
+fn dual_bvh_visits_each_crossing_once_in_input_order() {
+    use crate::narrow_scan::scan_triangle_pairs;
+    use crate::tri_mesh::{TriMesh, TriMeshScratch};
+
+    fn meshes(points: [[f32; 3]; 6]) -> (TriMesh, TriMesh) {
+        let xyz = points.as_flattened().to_vec();
+        let indices = vec![0, 1, 2, 3, 4, 5];
+        let wide = TriMesh::new(xyz.iter().copied().map(f64::from).collect(), indices.clone());
+        let compact = TriMesh::from_flat_f32(
+            xyz.into(), 0, 18, indices.into(), 0, 6, &mut TriMeshScratch::default(),
+        );
+        (wide, compact)
+    }
+
+    // Put the right triangle first. Spatial traversal visits the left one first.
+    let (small, compact_small) = meshes([
+        [4., 0., 0.], [6., 0., 0.], [4., 2., 0.],
+        [0., 0., 0.], [2., 0., 0.], [0., 2., 0.],
+    ]);
+    // The second leaf spans x=1..5.5, but at z=0 it starts at x=3.25.
+    let (large, compact_large) = meshes([
+        [0.5, -1., -5.], [0.5, 4., -5.], [0.5, 0.5, 5.],
+        [1., 0.5, -5.], [5.5, 0.5, -5.], [5.5, 0.5, 5.],
+    ]);
+    let scan = |a: &TriMesh, b: &TriMesh| {
+        scan_triangle_pairs(a, b, [0.; 3], [0.5, -1., -5.], false, 0., 0.)
+    };
+    let reference = scan(&small, &large);
+    let actual = scan(&compact_small, &compact_large);
+    assert_eq!(reference.contact_n, 2);
+    // Each crossing contributes the midpoint of its two triangle centroids.
+    assert!((reference.contact_sum[0] / 2.0 - 59.0 / 24.0).abs() < 1e-12);
+    assert_eq!(actual.contact_n, reference.contact_n);
+    assert_eq!(actual.contact_sum, reference.contact_sum);
+    let mut ids = Vec::new();
+    assert!(compact_small.collect_overlapping_tris(&compact_large, 0., &mut ids));
+    assert_eq!(ids, [0, 1]);
 }
 
 #[test]

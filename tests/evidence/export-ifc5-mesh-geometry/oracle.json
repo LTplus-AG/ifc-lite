@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Zero out the render-frame world offset in ifc5-mesh-geometry.ts convertIfc5MeshesToUsd so RTC-shifted meshes stay in the viewer render frame instead of IFC world and fail ifc5-exporter.test.ts (#7734, #13382).",
-  "key": "packages/export/src/ifc5-mesh-geometry.ts",
-  "mutation": "tests/evidence/export-ifc5-mesh-geometry/drop-world-offset.oracle.patch",
-  "test": "packages/export/src/ifc5-exporter.test.ts"
-}

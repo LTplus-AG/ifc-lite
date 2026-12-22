@@ -4,7 +4,8 @@
 
 import { EntityExtractor, type IfcDataStore } from '@ifc-lite/parser';
 import { firstProjAxis, type IfcAttributeValue, type IfcEntity } from '@ifc-lite/data';
-import { asExpressIdRef } from '../placement-core.js';
+// Import only the reference reader. The placement editor also pulls attachment writes into startup.
+import { asExpressIdRef } from '../../../../../packages/create/src/in-store/edit/placement-reference.js';
 
 /** One extractor per store, reused across every node read: the extractor is a
  *  stateless reader over `store.source`, and a placement pass touches thousands
@@ -34,7 +35,7 @@ export function attributesOf(store: IfcDataStore, expressId: number): IfcAttribu
   return entityOf(store, expressId)?.attributes ?? null;
 }
 
-/** An entity reference as an express id — `placement-core.ts`'s rule
+/** An entity reference as an express id — the shared placement rule
  *  (`asExpressIdRef`: bare number from the parser, `'#123'` string from the
  *  overlay editor), imported rather than restated, with its `null` mapped to
  *  this module's `undefined`-means-abstain convention. A STEP `$` arrives as

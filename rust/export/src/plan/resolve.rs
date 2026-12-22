@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use crate::step_ids::IdAllocator;
 use super::index::FileIndex;
 use super::add_types::AddItem;
-use super::patch::{apply_patch, PatchOutput};
+use super::patch::{apply_patch, PatchOutput, SoFar};
 use super::removal::RemovalReason;
 use super::types::{Disposition, DroppedRepresentation, ExportPlan, ObjectRef, Refusal, ValidationFinding};
 use super::add::AddState;
@@ -38,6 +38,20 @@ pub(crate) struct Resolution {
 }
 
 pub(crate) fn resolve(index: &FileIndex, schema: &str, plan: &ExportPlan) -> Resolution {
+    // A clone can keep a container the preliminary delete pass released.
+    // Only then can the set of other owners of a leaf grow. Resolve once
+    // more with those owners present before any in-place edit, regardless
+    // of patch order. Copying a scalar leaf cannot introduce a container.
+    let mut restored = HashSet::new();
+    let first = resolve_pass(index, schema, plan, &mut restored);
+    if restored.is_empty() {
+        return first;
+    }
+    drop(first);
+    resolve_pass(index, schema, plan, &mut restored)
+}
+
+fn resolve_pass(index: &FileIndex, schema: &str, plan: &ExportPlan, restored: &mut HashSet<u32>) -> Resolution {
     let mut ids = IdAllocator::after(index.max_id);
     let mut appended: Vec<(u32, String)> = Vec::new();
     let mut findings = Vec::new();
@@ -65,37 +79,32 @@ pub(crate) fn resolve(index: &FileIndex, schema: &str, plan: &ExportPlan) -> Res
     // copy-on-write detach is known yet). It gates the "object is also
     // deleted by this plan" refusal, and is the final answer as well when
     // the patches leave its inputs as they are (see the combined pass below).
-    let gating = delete::resolve_deletes(index, schema, &requested_deletes, &[], &protected, &feature_keepers);
+    let mut gating = delete::resolve_deletes(index, schema, &requested_deletes, &[], &protected, &feature_keepers);
+    for id in restored.iter() {
+        gating.reasons.remove(id);
+    }
     // What the requested deletes alone take, to tell what the patches removed.
     let any_patch = resolved.iter().any(|&(_, d)| matches!(d, Disposition::Patch(_)));
     let gating_removed = any_patch.then(|| gating.removed.clone());
     let (gated_requested, gated_protected) = (requested_deletes.clone(), protected.clone());
-    // Grows beyond `gating.removed`: a patch's placement rewrite (an old,
-    // now-unreferenced axis placement chain) can orphan more records, found
-    // and pruned as that patch is resolved. A patch's copy-on-write detach
-    // does NOT grow this here — it is named, not applied, until the combined
-    // call below.
+    // Placement rewrites prune orphaned records immediately. Detaches wait
+    // for the combined pass below.
     let mut removed: HashSet<u32> = gating.removed.clone();
-    // Every copy-on-write's request to strip itself from an old
-    // relationship's member list: `(relationship, attribute index, this
-    // object)`. Collected across every patch so relationship touched by more
-    // than one detach (or by both a detach and the top-level delete cascade)
-    // gets one combined rewrite instead of two competing ones.
+    // One combined rewrite per relationship, even with several detaches.
+    // Each request is (relationship, attribute index, object).
     let mut detach_requests: Vec<(u32, usize, u32)> = Vec::new();
-    // Every change a write makes to an existing set's member list: a leaf
-    // copy-on-write's repoint and a folded new member. Collected like
-    // `detach_requests` and rendered once below, together with whatever the
-    // delete pass strips from the same list.
+    // Every change a write makes to an existing set's member list (a leaf
+    // copy's repoint, a folded member), rendered once below with whatever
+    // the delete pass strips from the same list.
     let mut list_edits: HashMap<(u32, usize), attrs::ListEdit> = HashMap::new();
-    // Every geometry patch's cut `(product, old shape)`, swept together once
-    // every patch has resolved.
+    // Every geometry patch's cut `(product, old shape)`, swept once all ran.
     let mut geometry_cuts: Vec<(u32, u32)> = Vec::new();
     let mut body_context = geometry::BodyContext::default();
     let mut dropped_representations = Vec::new();
-
     let mut moved: HashSet<u32> = HashSet::new();
     let mut edited: HashSet<(u32, u32)> = HashSet::new();
     let mut reshaped: HashSet<u32> = HashSet::new();
+    let mut so_far = SoFar::new(&resolved);
     for &(id, disposition) in &resolved {
         match disposition {
             Disposition::Preserve | Disposition::Delete | Disposition::Add(_) | Disposition::AddType(_) => {}
@@ -123,6 +132,8 @@ pub(crate) fn resolve(index: &FileIndex, schema: &str, plan: &ExportPlan) -> Res
                     geometry_cuts: &mut geometry_cuts,
                     body_context: &mut body_context,
                     dropped_representations: &mut dropped_representations,
+                    so_far: &mut so_far,
+                    deleted: &gating.reasons,
                 };
                 // Only a patch that wrote something patched its object.
                 if apply_patch(index, schema, id, patch, &mut ids, &mut out) {
@@ -153,6 +164,9 @@ pub(crate) fn resolve(index: &FileIndex, schema: &str, plan: &ExportPlan) -> Res
         gating
     } else {
         let result = delete::resolve_deletes(index, schema, &requested_deletes, &detach_requests, &protected, &feature_keepers);
+        if restored.is_empty() && !edited.is_empty() {
+            restored.extend(gating.removed.difference(&result.removed).copied().filter(|id| gating.reasons.get(id) == Some(&RemovalReason::Released)));
+        }
         // A gating removal the combined pass no longer makes (a member a
         // copy-on-write clone reuses) comes back out of `removed`.
         removed.retain(|id| !gating.removed.contains(id) || result.removed.contains(id));

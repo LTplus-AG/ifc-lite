@@ -63,7 +63,7 @@ export function createContext(
   }] : [];
   const DecimalValue = Decimal.clone({
     precision: invalidOptions ? 34 : requestedPrecision ?? 34,
-    rounding: Decimal.ROUND_HALF_EVEN, maxE: 6144, minE: -6144,
+    rounding: Decimal.ROUND_HALF_EVEN, modulo: Decimal.ROUND_DOWN, maxE: 6144, minE: -6144,
   });
   const values = new Map<number, CostValueInfo>();
   for (const value of extraction.CostValues) if (value.expressId !== undefined) values.set(value.expressId, value);

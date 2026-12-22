@@ -65,9 +65,9 @@ test('long press on an authored element opens its context menu once (#5859)', as
  * A one-finger drag whose first move is held back by a stalled main thread
  * stays a drag (#14238). The page blocks the main thread past HOLD_MS (500 ms)
  * right after touchstart, as a slow synchronous pivot raycast would. The
- * finger's moves are then delivered on the next frame, the way the browser
- * holds back real touchmoves (rAF-aligned input), so the hold timer's task runs
- * first. The orbit must still apply, and no Entity actions menu may open.
+ * finger's moves are delivered on the next frame. This covers the orbit and
+ * menu outcome. touchLongPress.stalled-drag.test.ts forces timer-before-move
+ * ordering, which the browser does not guarantee here.
  */
 test('a drag delayed past the long-press threshold by a main-thread stall still orbits (#14238)', async ({ page }) => {
   await page.addInitScript(() => {

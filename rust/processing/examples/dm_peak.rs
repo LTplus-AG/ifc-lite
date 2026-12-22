@@ -196,50 +196,25 @@ fn report(
     }
 }
 
+#[path = "dm_peak/cli.rs"]
+mod cli;
+
+use cli::{parse_args, Cli, Parsed};
+
 const USAGE: &str =
     "usage: dm_peak <model.ifc> [--entities all|rooted|rooted-postfilter|both] [--json]";
 
 fn main() {
-    let mut path: Option<String> = None;
-    let mut variants = vec!["all".to_string()];
-    let mut json = false;
-    let mut args = std::env::args().skip(1);
-    while let Some(arg) = args.next() {
-        match arg.as_str() {
-            "--entities" => {
-                let value = args.next().unwrap_or_else(|| {
-                    eprintln!("dm_peak: --entities needs all|rooted|both\n{USAGE}");
-                    std::process::exit(2);
-                });
-                variants = match value.as_str() {
-                    "all" => vec!["all".to_string()],
-                    "rooted" => vec!["rooted".to_string()],
-                    "rooted-postfilter" => vec!["rooted-postfilter".to_string()],
-                    // `both` is for a quick look, NOT for a peak measurement:
-                    // two extractions in one process share a high-water mark,
-                    // so `/usr/bin/time` can no longer attribute it.
-                    "both" => vec!["all".to_string(), "rooted".to_string()],
-                    other => {
-                        eprintln!("dm_peak: unknown --entities {other:?}\n{USAGE}");
-                        std::process::exit(2);
-                    }
-                };
-            }
-            "--json" => json = true,
-            "-h" | "--help" => {
-                println!("{USAGE}");
-                return;
-            }
-            other if other.starts_with('-') => {
-                eprintln!("dm_peak: unknown flag {other:?}\n{USAGE}");
-                std::process::exit(2);
-            }
-            other => path = Some(other.to_string()),
+    let Cli { path, variants, json } = match parse_args(std::env::args().skip(1)) {
+        Ok(Parsed::Run(cli)) => cli,
+        Ok(Parsed::Help) => {
+            println!("{USAGE}");
+            return;
         }
-    }
-    let Some(path) = path else {
-        eprintln!("dm_peak: pass one model path\n{USAGE}");
-        std::process::exit(2);
+        Err(message) => {
+            eprintln!("{message}\n{USAGE}");
+            std::process::exit(2);
+        }
     };
     let content = match std::fs::read(&path) {
         Ok(content) => content,
@@ -250,9 +225,9 @@ fn main() {
     };
     let bytes = content.len();
 
-    for variant in &variants {
+    for variant in variants {
         let started = std::time::Instant::now();
-        let DataModelExtraction { model: dm, total_entities, .. } = match variant.as_str() {
+        let DataModelExtraction { model: dm, total_entities, .. } = match variant {
             // The pre-#9582 path: build every row, then drop five in six.
             // `extract_data_model` is exactly the default extraction's
             // `.model`; this keeps the scan count beside it.

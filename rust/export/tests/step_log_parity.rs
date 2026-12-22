@@ -268,15 +268,18 @@ fn generated_quantity_arity_matches_the_declared_schema() {
 fn logs_both_writers_refuse_are_refused_with_the_shared_message() {
     let fx = fixture();
     assert!(!fx.refused_by_both_cases.is_empty(), "the fixture must carry refusedByBothCases");
+    let mut failures = Vec::new();
     for case in &fx.refused_by_both_cases {
         let content = format!("{}\n", fx.sources[&case.source].join("\n"));
         let log = MutationLog::from_json(&case.log.to_string()).expect("log parses");
         let mut out = Vec::new();
-        let err = export_step_with_log_to_writer(content.as_bytes(), &StepOptions::default(), &log, &mut out)
-            .expect_err(&case.name);
-        assert!(out.is_empty(), "{}: nothing is written", case.name);
-        assert!(err.to_string().contains(&case.error), "{}: {err}", case.name);
+        match export_step_with_log_to_writer(content.as_bytes(), &StepOptions::default(), &log, &mut out) {
+            Err(err) if out.is_empty() && err.to_string().contains(&case.error) => {}
+            Err(err) => failures.push(format!("{}: {err} after writing {} bytes", case.name, out.len())),
+            Ok(_) => failures.push(format!("{}: expected refusal, wrote {} bytes", case.name, out.len())),
+        }
     }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 /// #13362 code review round 21 finding 5: deleting a property set and recreating

@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
 use std::{collections::BTreeSet, path::{Path, PathBuf}};
+// Each harness module is also compiled on its own by integration tests, so the
+// shared helper is declared here rather than once at the example root.
+#[allow(clippy::duplicate_mod)]
+#[path = "strict_json.rs"]
+mod strict_json;
 pub struct Options {
     pub worker: PathBuf,
     pub out: PathBuf,
@@ -28,8 +33,7 @@ pub fn options() -> Result<Options, Box<dyn std::error::Error>> {
     }
     modes(committed, manifest.is_some(), gate, bless, std::env::var_os("CI").is_some())?;
     let models: BTreeSet<PathBuf> = if let Some(path) = manifest {
-        let json: serde_json::Value = serde_json::from_slice(&std::fs::read(&path)?)?;
-        manifest_models(&json, path.parent().ok_or("manifest has no parent")?)?
+        parse_manifest(&std::fs::read(&path)?, path.parent().ok_or("manifest has no parent")?)?
     } else {
         committed_models(Path::new("."))?.into_iter().map(PathBuf::from).collect()
     };
@@ -59,6 +63,11 @@ pub fn modes(committed: bool, manifest: bool, gate: bool, bless: bool, ci: bool)
         return Err("--gate needs --committed; judge a --manifest run's summary.json");
     }
     Ok(())
+}
+/// A manifest file's models. A repeated key (a second `path` in one entry, a second
+/// top-level `files`) would silently replace the first, dropping a fixture: reject it.
+pub fn parse_manifest(bytes: &[u8], parent: &Path) -> Result<BTreeSet<PathBuf>, Box<dyn std::error::Error>> {
+    manifest_models(&strict_json::parse(bytes).map_err(|e| format!("malformed manifest: {e}"))?, parent)
 }
 /// The `.ifc` models a fixture manifest lists. An entry without a path is a
 /// malformed manifest, never a model silently left out of the comparison.

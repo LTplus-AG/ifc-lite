@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Moving the coverage audit into scripts/lib/typecheck-tests-audit.mjs must keep looking inside every skipped directory; skipping them unread lets a package with tests but no tsconfig.json pass the audit in silence.",
-  "key": "scripts/lib/typecheck-tests-audit.mjs",
-  "mutation": "tests/evidence/cleanup-p04-typecheck-tests-audit/skipped-dir-stray-tests.oracle.patch",
-  "test": "scripts/typecheck-tests.test.mjs"
-}

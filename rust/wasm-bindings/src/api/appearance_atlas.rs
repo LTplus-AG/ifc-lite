@@ -45,7 +45,7 @@ pub(super) fn encode_atlas(
         #[serde(flatten)]
         extra: &'a T,
     }
-    let metadata = encode_bounded(&Metadata {
+    let metadata = encode_bounded("appearance", &Metadata {
         plan: result.map(|r| &r.plan),
         item_images: result.map_or(&[], |r| r.item_images.as_slice()),
         assets: &assets,

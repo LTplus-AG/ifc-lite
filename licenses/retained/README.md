@@ -72,6 +72,7 @@ Nested Rust standard-library components are enumerated in its preserved COPYRIGH
 | earcut | 0.4.12 | MIT OR Apache-2.0 (elected MIT) | [1](texts/39445b459f86621683f9731fb6a7d070819dc379840e8ef52f62bb1c68942291.txt), [2](texts/cd661c432ea8243974e6fde6fc433ebee3e96525ca8b66321b9d9971674ede60.txt), [3](texts/9ce7460440b92e1e0053e5e70df51bd93446940320c784e389a6fa7276b255e7.txt) |
 | earcutr | 0.5.0 | ISC | [1](texts/ac0e50e523dd0ea36f077c373833f1ae6c7ad130ea5ac6ff23bfa8d3f402145f.txt) |
 | either | 1.15.0 | MIT OR Apache-2.0 (elected MIT) | [1](texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt), [2](texts/7576269ea71f767b99297934c0b2367532690f8c4badc695edf8e04ab6a1e545.txt) |
+| encoding_rs | 0.8.35 | (Apache-2.0 OR MIT) AND BSD-3-Clause (elected MIT AND BSD-3-Clause) | [1](texts/11789f45bb180841cd362a5eee6789c68ddb573a11105e30768c308a6add0190.txt), [2](texts/cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30.txt), [3](texts/3fa4ca83dcc9237839b1bdeb2e6d16bdfb5ec0c5ce42b24694d8bbf0dcbef72c.txt), [4](texts/838118388fe5c2e7f1dbbaeed13e1c7f3ebf88be91319c7c1d77c18e987d1a50.txt) |
 | equivalent | 1.0.2 | Apache-2.0 OR MIT (elected MIT) | [1](texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt), [2](texts/7365cc8878a1d7ce155a58c4ca09c3d7a6be413efa5334a80ea842912b669349.txt) |
 | errno | 0.3.14 | MIT OR Apache-2.0 (elected MIT) | [1](texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt), [2](texts/8764a597675778ddfd4e25f81b08a05dbcf089ac05662df7613fe67f150e3aa2.txt) |
 | fast-float2 | 0.2.4 | MIT OR Apache-2.0 (elected MIT) | [1](texts/2aec41511a0274b6841a1d197ca5f8eecefa5f93faeb6dca48f8f9137398fd93.txt), [2](texts/23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3.txt) |
@@ -266,7 +267,7 @@ Nested Rust standard-library components are enumerated in its preserved COPYRIGH
 | zerocopy | 0.8.48 | BSD-2-Clause OR Apache-2.0 OR MIT (elected MIT) | [1](texts/9d185ac6703c4b0453974c0d85e9eee43e6941009296bb1f5eb0b54e2329e9f3.txt), [2](texts/83c1763356e822adde0a2cae748d938a73fdc263849ccff6b27776dff213bd32.txt), [3](texts/1a2f5c12ddc934d58956aa5dbdd3255fe55fd957633ab7d0d39e4f0daa73f7df.txt) |
 | zeroize_derive | 1.5.0 | Apache-2.0 OR MIT (elected MIT) | [1](texts/cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30.txt), [2](texts/b8c6939380a400f53e11923d50fcc4dd2fa1ba8339fd9d04cda38a0251b6c9b0.txt) |
 | zeroize | 1.9.1 | Apache-2.0 OR MIT (elected MIT) | [1](texts/cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30.txt), [2](texts/8c7516d4b27b1e495be5e38b612298b63de48d05f49cdac94f70f3cd70f8864b.txt) |
-| zip | 9.9.0 | MIT | [1](texts/58545fed1565e42d687aecec6897d35c6d37ccb71479a137c0deb2203e125c79.txt) |
+| zip | 9.10.0 | MIT | [1](texts/58545fed1565e42d687aecec6897d35c6d37ccb71479a137c0deb2203e125c79.txt) |
 | zlib-rs | 0.6.8 | Zlib | [1](texts/e72111c52b7d96ebe25348dee19f0744f444d3c95ae6b1ecb6ccaecc5bce05ba.txt) |
 | zmij | 1.0.21 | MIT | [1](texts/23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3.txt) |
 | zopfli | 0.8.3 | Apache-2.0 | [1](texts/018b1cb87efdf7a04c2fcc13d57ed63f62149113fb207b27ea13430d64f13513.txt) |

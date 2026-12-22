@@ -4,6 +4,8 @@ BIM toolkit for the terminal. The `ifc-lite` command reads, queries, validates, 
 
 ## Install
 
+Upgrade to Node.js 22 or later before installing this version. If you still use Node.js 20, stay on the previous `@ifc-lite/cli@0.53.x` series.
+
 ```bash
 npm install -g @ifc-lite/cli
 ```
@@ -127,7 +129,7 @@ Reports the CLI runtime, resolved versions of its declared first-party dependenc
 - `props` - all properties for a single entity (`--id N`)
 - `export` - export to `csv`, `json`, `ifc`, `obj`, `gltf`, `glb`, `jsonld`, `ifcx`, `usd`, `3dm`, `step`, `hbjson`, `dfjson`, `cityjson`, `cityjsonseq`, or `geoparquet`
 - `ids` - validate a model against buildingSMART IDS rules; `ids audit|lint|fmt|diff|explain` check, format, compare and explain IDS files
-- `validate` - structural validation checks
+- `validate` - structural validation checks; add `--express` for IFC EXPRESS schema validation via `@ifc-lite/validate`
 - `check` - run a `.rules.json` information-validation rule set (same engine as the viewer)
 - `stats` - auto-calculated model KPIs and health check
 - `lca` - life cycle assessment (GWP, UBP, primary energy) against KBOB data fetched from lcadata.ch and cached (`--dataset` for offline use, `--json`, `--csv`, `--mass-range`, `--assign`, `--min-score`, `--out`); automatic KBOB matches are marked `auto` with their score
@@ -153,7 +155,7 @@ Reports the CLI runtime, resolved versions of its declared first-party dependenc
 - `ref` - manage named refs in the layer store
 - `oci push` - publish an IFC file to an OCI registry (see above)
 - `anonymize` - export selected objects + context as an anonymized IFC
-- `schedule` - tabular schedule of one class (csv/json/md/html)
+- `schedule` - tabular element schedule of one class (csv/json/md/html), or `schedule tasks <file.ifc>` for an IFC 4D task schedule report (start/finish dates, dependencies, calendars)
 - `delivery` - repeatable delivery check (structural + IDS + rule sets) from a saved recipe
 - `semantic` - shared semantic profiles, SHACL validation, JSON/SPARQL queries and an HTTPS relay (`ifc-lite semantic <validate|query|assets|serve>`; see `ifc-lite --help`)
 - `flow` - run, resume, review, describe and validate Flow node graphs headlessly; `flow bcf` inspects and reconciles durable BCF writes (see below)

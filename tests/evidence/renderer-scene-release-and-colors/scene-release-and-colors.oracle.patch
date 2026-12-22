@@ -1,8 +1,0 @@
---- a/packages/renderer/src/scene-release-and-colors.ts
-+++ b/packages/renderer/src/scene-release-and-colors.ts
-@@ -250,4 +250,4 @@ export function updateMeshColorsInScene(
-   if (scene.pendingBatchKeys.size > 0) {
--    return;
-+    scene.rebuildPendingBatches(device, pipeline);
-   }
- }

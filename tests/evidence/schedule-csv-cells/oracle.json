@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Folding negative durations into PT0S in parseCsvDuration breaks negative-duration rejection and fails csv.test.ts.",
-  "key": "apps/viewer/src/components/viewer/schedule/import/csv-cells.ts",
-  "mutation": "tests/evidence/schedule-csv-cells/skip-negative-duration-guard.oracle.patch",
-  "test": "apps/viewer/src/components/viewer/schedule/import/csv.test.ts"
-}

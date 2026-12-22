@@ -295,14 +295,16 @@ is the dangerous half.`,
 //
 // `mutationSlice.collab-gate.test.ts` also pins the three property/attribute mirrors.
 const CALL_SITE_FLOOR = {
-  'apps/viewer/src/store/slices/mutationSlice.ts': {
-    mirrorPropertyEdit: 1,
-    mirrorPropertyDelete: 1,
-    mirrorAttributeEdit: 1,
+  'apps/viewer/src/store/slices/mutationSlice.placementActions.ts': {
     mirrorPlacementEdit: 4, // the four moves' `publishMove(state, modelId, …)`, which mirrors and records them (#10810)
     readCollabPlacement: 3,
     collabTranslateEntity: 2,
     collabRotateEntity: 1,
+  },
+  'apps/viewer/src/store/slices/mutationSlice.dataActions.ts': {
+    mirrorPropertyEdit: 1,
+    mirrorPropertyDelete: 1,
+    mirrorAttributeEdit: 1,
   },
   'apps/viewer/src/store/slices/mutationSlice.authoringActions.ts': {
     mirrorEntityRemove: 1,

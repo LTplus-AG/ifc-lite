@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Drop union element parenthesisation in mapExpressTypeToTypeScript inside typescript-type-emitters.ts so LIST OF LOGICAL emits boolean | null[] instead of (boolean | null)[] (#13382).",
-  "key": "packages/codegen/src/typescript-type-emitters.ts",
-  "mutation": "tests/evidence/codegen-typescript-type-emitters/drop-union-parens.oracle.patch",
-  "test": "packages/codegen/test/typescript-generator-mapping.test.ts"
-}

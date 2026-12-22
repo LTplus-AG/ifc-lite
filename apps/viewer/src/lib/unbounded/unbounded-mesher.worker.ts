@@ -12,7 +12,7 @@ import { scanTransfers } from './unbounded-scan-protocol.js';
 import { postWorkerMessage } from './worker-post.js';
 
 let session: { source: TileSource; frame: TileFrame; memory: WebAssembly.Memory } | undefined;
-let pending: ((sides: SideData) => void) | undefined;
+let pending: { resolve: (sides: SideData) => void; reject: (err: Error) => void } | undefined;
 let busy = false;
 
 function send(reply: MeshReply, transfers?: Transferable[]) {
@@ -21,8 +21,8 @@ function send(reply: MeshReply, transfers?: Transferable[]) {
 
 function lookup(ids: Uint32Array): Promise<SideData> {
   // The closure walk still needs the frontier, so never transfer its buffer.
-  return new Promise(resolve => {
-    pending = resolve;
+  return new Promise((resolve, reject) => {
+    pending = { resolve, reject };
     send({ kind: 'lookup', ids });
   });
 }
@@ -30,8 +30,16 @@ function lookup(ids: Uint32Array): Promise<SideData> {
 async function handle(request: MeshRequest): Promise<void> {
   if (request.kind === 'lookupDone') {
     if (!pending) throw new Error('Unexpected IFC side data');
-    pending(request.sides);
+    const p = pending;
     pending = undefined;
+    p.resolve(request.sides);
+    return;
+  }
+  if (request.kind === 'lookupError') {
+    if (!pending) throw new Error('Unexpected IFC side-data error');
+    const p = pending;
+    pending = undefined;
+    p.reject(request.rangeError ? new RangeError(request.message) : new Error(request.message));
     return;
   }
   if (busy) throw new Error('Concurrent IFC mesh request');

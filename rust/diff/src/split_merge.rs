@@ -1,7 +1,8 @@
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
-use crate::{JsHash, JsString};
+use crate::buckets::Buckets;
+use crate::JsString;
 use std::collections::{HashMap, HashSet};
 use crate::model::{DiffEntry, DiffState, EntityFingerprint};
 use crate::split_types::*;
@@ -10,29 +11,6 @@ use crate::class_families::ClassFamilies;
 use crate::geometry_compare::usable_aabb;
 use crate::utf16::cmp_code_units;
 
-/// Family buckets in first-seen order, as a JavaScript Map iterates, with a
-/// hashed index so each entity is filed without scanning every family.
-struct Buckets<'a, R> {
-    buckets: Vec<(JsString, Vec<&'a EntityFingerprint<R>>)>,
-    index: HashMap<JsString, usize, JsHash>,
-}
-impl<R> Default for Buckets<'_, R> {
-    fn default() -> Self { Self { buckets: vec![], index: HashMap::default() } }
-}
-impl<'a, R> Buckets<'a, R> {
-    fn push(&mut self, family: JsString, entity: &'a EntityFingerprint<R>) {
-        match self.index.get(&family) {
-            Some(&at) => self.buckets[at].1.push(entity),
-            None => {
-                self.index.insert(family.clone(), self.buckets.len());
-                self.buckets.push((family, vec![entity]));
-            }
-        }
-    }
-    fn get(&self, family: &JsString) -> Option<&Vec<&'a EntityFingerprint<R>>> {
-        self.index.get(family).map(|&at| &self.buckets[at].1)
-    }
-}
 pub fn detect_split_merge<'a, R>(entries: &[DiffEntry<'a, R>], use_geometry: bool,
     settings: SplitSettings, families: Option<&[Vec<JsString>]>) -> Option<Vec<SplitMergeClaim<'a, R>>> {
     if !use_geometry { return None; }
@@ -48,7 +26,7 @@ pub fn detect_split_merge<'a, R>(entries: &[DiffEntry<'a, R>], use_geometry: boo
     }
     let mut claims = vec![];
     for (wholes, other, kind) in [(&deleted, &added, SplitMergeKind::Split), (&added, &deleted, SplitMergeKind::Merge)] {
-        for (family, wholes) in &wholes.buckets {
+        for (family, wholes) in &wholes.groups {
             let Some(pieces) = other.get(family) else { continue; };
             let in_place = in_place(wholes, pieces, kind, settings);
             let taken: HashSet<_> = in_place.iter().flat_map(|c| c.pieces.iter().map(|p| *p as *const _)).collect();

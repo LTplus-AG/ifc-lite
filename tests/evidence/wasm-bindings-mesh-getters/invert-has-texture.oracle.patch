@@ -1,9 +1,0 @@
---- a/rust/wasm-bindings/src/zero_copy/mesh_getters.rs
-+++ b/rust/wasm-bindings/src/zero_copy/mesh_getters.rs
-@@ -72,5 +72,5 @@ impl MeshDataJs {
-     /// True when this mesh carries a surface texture (#961).
-     #[wasm_bindgen(getter, js_name = hasTexture)]
-     pub fn has_texture(&self) -> bool {
--        self.texture_rgba.is_empty()
-+        !self.texture_rgba.is_empty()
-     }

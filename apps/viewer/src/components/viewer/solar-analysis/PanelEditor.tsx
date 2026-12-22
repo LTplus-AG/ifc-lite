@@ -4,6 +4,7 @@
 
 import { useState, type FormEvent } from 'react';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { activeFace, equivalent, yieldAc } from '@/lib/solar-analysis/metrics';
@@ -194,7 +195,7 @@ export function PanelEditor({ study }: { study: Study }) {
 
       <div className="flex flex-wrap items-center justify-between gap-2">
         <label className="flex items-center gap-1.5">
-          <input type="checkbox" checked={showPanels} onChange={event => patch({ panels: event.target.checked })} />
+          <Checkbox checked={showPanels} onCheckedChange={panels => patch({ panels })} />
           {t('solarAnalysis.panels')}
         </label>
         <output aria-live="polite" className="tabular-nums">

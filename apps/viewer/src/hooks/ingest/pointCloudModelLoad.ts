@@ -10,7 +10,7 @@
  */
 
 import { useViewerStore } from '@/store';
-import { getGlobalRenderer } from '@/lib/renderer-ref';
+import { pointCloudRenderer } from './pointCloudRenderer.js';
 import { identifyLoadedPlacementSource } from '@/lib/model-placement/loaded-source-identity';
 import { captureModelLoaded } from '../../utils/loadTelemetry.js';
 import { LOAD_COMPLETE, type createModelLoadActivity } from '../modelLoadCanceller.js';
@@ -35,42 +35,9 @@ export async function loadPointCloudModel(opts: PointCloudModelLoadOptions): Pro
     file, format, modelId, targetKind, fileSizeMB, totalStartTime, wasHidden, trace, isStale, isCurrent, activity,
     showLoadError, settleLoadUi, setProgress, setError, updateModel, setGeometryResult, setIfcDataStore, finalize,
   } = opts;
-  const renderer = getGlobalRenderer();
-  if (!renderer) {
-    showLoadError('Renderer not initialised — try again after the viewer mounts.', 'renderer_not_ready');
-    updateModel(modelId, { loadState: 'error', loadError: 'renderer-missing' });
-    settleLoadUi();
-    return;
-  }
-  // A point cloud dropped before IFC still waits for async WebGPU initialization.
-  //
-  // The wait REJECTS for two reasons, and they read differently to a
-  // user. `RendererDestroyedError`: the viewport unmounted underneath it
-  // — `Viewport` builds a new Renderer per mount, so the instance
-  // captured above is gone for good and no readiness will ever be
-  // published on it (a layout swap, or a StrictMode remount in dev).
-  // `RendererDeviceLostError`: the GPU device died mid-drop, which the
-  // device-loss toast already reports; the drop still has to stop, since
-  // nothing can be streamed into a dead device. Neither is a
-  // decode/stream failure, so both are handled here rather than by the
-  // outer catch — which would file them as load errors and capture an
-  // exception for something that is not one.
-  try {
-    await renderer.whenReady();
-  } catch (err) {
-    console.warn('[useIfc] renderer was not usable while waiting for readiness:', err);
-    if (isStale()) return;
-    const deviceLost = err instanceof Error && err.name === 'RendererDeviceLostError';
-    showLoadError(deviceLost
-      ? 'The graphics device was lost during the load — reload the page and drop the point cloud again.'
-      : 'Viewer was reinitialised during the load — drop the point cloud again.', deviceLost ? 'renderer_device_lost' : 'renderer_destroyed');
-    updateModel(modelId, {
-      loadState: 'error',
-      loadError: deviceLost ? 'renderer-device-lost' : 'renderer-destroyed',
-    });
-    settleLoadUi();
-    return;
-  }
+  const updatePointCloudError = (loadError: string) => updateModel(modelId, { loadState: 'error', loadError });
+  const renderer = await pointCloudRenderer({ isStale, showLoadError, settleLoadUi, updateModelError: updatePointCloudError });
+  if (!renderer) return;
   setProgress({ phase: `Streaming ${format.toUpperCase()}`, percent: 5 });
   const blob = file;
   const incCount = useViewerStore.getState().incrementPointCloudAssetCount;
@@ -98,7 +65,6 @@ export async function loadPointCloudModel(opts: PointCloudModelLoadOptions): Pro
     useViewerStore.getState().noteLoadCancelled();
     setError(null);
   };
-  const updatePointCloudError = (loadError: string) => updateModel(modelId, { loadState: 'error', loadError });
   let spatialLoad: Awaited<ReturnType<typeof preparePointCloudSpatialLoad>>;
   try {
     spatialLoad = await preparePointCloudSpatialLoad(file, format, sourceUnit, () => isCurrent());

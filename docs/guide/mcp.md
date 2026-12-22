@@ -148,7 +148,7 @@ Tools are grouped by capability. Everything below is registered in the default t
 | Diff | `model_diff`, `quantity_diff` |
 | Export | `export_ifc`, `export_csv`, `export_json`, `export_glb`, `export_obj`, `export_ifcx`, `export_usd`, `export_3dm`, `export_gltf`, `export_jsonld`, `export_cityjson`, `export_cityjsonseq`, `export_hbjson`, `export_dfjson` |
 | Scripting | `script_run` (read-only), `script_run_mutate` (hidden under `--read-only`): JavaScript against the `bim` SDK in the QuickJS sandbox, with time and memory limits. Both tools require `read`. `script_run_mutate` also requires `mutate`, and its `bim.export` and `bim.create` namespaces require `export`. Script code runs on the server's event loop, so other requests wait while it runs |
-| Model transforms | `model_merge`, `model_convert`, `model_extract`, `model_anonymize`, `model_simplify`, `model_lod`: write to `file_path` and leave the loaded model alone. An existing file there is replaced (a loaded model's source never is). `model_merge` and `model_anonymize` refuse a model with unsaved edits |
+| Model transforms | `model_merge`, `model_convert`, `model_extract`, `model_anonymize`, `model_simplify`, `model_lod`: write to `file_path` and leave the loaded model alone. An existing file there is replaced (a loaded model's source never is). `model_merge` and `model_anonymize` refuse a model with unsaved edits. `model_extract` preserves attached materials, property/quantity sets, types, templates, classifications, documents, libraries and approvals (including on kept spatial ancestors and hosted openings/fillers) and can retain identifying data. Use `model_anonymize` and review the result before sharing. |
 | Flow | `describe_flow`, `run_flow`, `propose_flow`, `resume_flow` |
 | Viewer | `viewer_ask`, `viewer_open`, `viewer_close`, `viewer_status`, `viewer_colorize`, `viewer_isolate`, `viewer_hide`, `viewer_show`, `viewer_reset`, `viewer_fly_to`, `viewer_set_section`, `viewer_clear_section`, `viewer_color_by_storey`, `viewer_color_by_property`, `viewer_get_selection`, `viewer_wait_for_selection`, `viewer_describe_selection`, `viewer_select` |
 | Result surfaces | `present_query`, `present_ids_results`, `present_clash_results`; `a2ui_viewer_action` is called by the surface itself, not by the agent |
@@ -290,6 +290,16 @@ For an `IfcSlab` host, `place_opening` accepts `Position: [x, y]` (opening centr
     in an overlay that only reaches disk at `export_ifc` / `model_save`, so the
     read tools fold that overlay in and answer about the model as the session
     has it.
+
+    In a live session, `mutation_undo` restores the previous value, IFC type
+    and unit after a single-property update through `entity_set_property`,
+    `mutation_batch` or `script_run_mutate`. Other pending edits in the same
+    property set still export. After restoring a serialized overlay, the original
+    type can be ambiguous: absent (`$`) and `IFCLOGICAL(.U.)` prior values both
+    record `null` and cannot be distinguished on raw replay across a type change,
+    so `null` prior values remain revertible (writing `$`, or `IFCLOGICAL(.U.)`
+    under `Logical`), while incompatible non-null values are rejected with
+    `INVALID_INPUT` and leave the session unchanged.
 
     That covers existence, attributes, properties, quantities **and
     containment**: `get_entity`, `get_entities_bulk`, `query_entities` (filters

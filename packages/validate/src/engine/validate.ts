@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { withValidationMemo } from '../runtime/access.js';
 import type { Model } from '../runtime/model.js';
 import type { FindingCategory, ValidationFinding, ValidationReport } from './findings.js';
 import { checkHeader } from './header.js';
@@ -20,6 +21,10 @@ export interface ValidateOptions {
 const now = (): number => Date.now();
 
 export function validateModel(m: Model, options: ValidateOptions = {}): ValidationReport {
+  return withValidationMemo(m, () => evaluateModel(m, options));
+}
+
+function evaluateModel(m: Model, options: ValidateOptions): ValidationReport {
   const started = now();
   const wants = (c: FindingCategory) => !options.categories || options.categories.includes(c);
   const findings: ValidationFinding[] = [];

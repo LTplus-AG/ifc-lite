@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "A commented-out filter=lfs line must not count as a rule. Counted, it puts the file in `declaring`, forces a full ls-files and check-attr scan, and makes check-git-lfs print a false 'rule exists but is stale' section naming a rule that is not there (git check-attr itself ignores the comment).",
-  "key": "scripts/lib/git-lfs-usage.mjs",
-  "mutation": "tests/evidence/cleanup-p04-git-lfs-usage/commented-rule-ignored.oracle.patch",
-  "test": "scripts/lib/git-lfs-usage.test.mjs"
-}

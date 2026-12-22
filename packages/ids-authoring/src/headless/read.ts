@@ -13,8 +13,10 @@
 
 import { parseIDS, type IDSDocument } from '@ifc-lite/ids';
 import { fromIdsDocument } from '../document/from-ids.js';
+import { FACET_FIELDS } from '../document/fields.js';
 import { verifyNodeIndex } from '../document/node-index.js';
 import type { StudioDocument } from '../document/types.js';
+import { validateNodeIndexShape } from '../sidecar/sidecar-schema.js';
 import { fingerprintIds } from '../sidecar/sidecar.js';
 import { deriveId, isUuid } from '../uuid.js';
 
@@ -62,15 +64,13 @@ export function parseStudioDocument(value: unknown): StudioDocument {
       throw new Error(`specification ${i} must hold applicability.facets and requirements`);
     }
     const facets = [...spec.applicability.facets, ...spec.requirements.map((r) => (isRecord(r) ? r.facet : r))];
-    if (!facets.every((f) => isRecord(f) && typeof f.type === 'string')) {
-      throw new Error(`specification ${i} holds a facet without a type`);
+    for (const facet of facets) {
+      if (!isRecord(facet) || typeof facet.type !== 'string') throw new Error(`specification ${i} holds a facet without a type`);
+      if (!Object.hasOwn(FACET_FIELDS, facet.type)) throw new Error(`specification ${i} holds a facet of unknown type ${JSON.stringify(facet.type)}`);
     }
   }
-  for (const [i, sn] of nodes.specs.entries()) {
-    if (!isRecord(sn) || !Array.isArray(sn.applicability) || !Array.isArray(sn.requirements)) {
-      throw new Error(`nodes.specs[${i}] must hold applicability and requirements`);
-    }
-  }
+  const [nodeError] = validateNodeIndexShape(nodes);
+  if (nodeError) throw new Error(`invalid node index: ${nodeError.path} ${nodeError.message}`);
   // The checks above establish every field `verifyNodeIndex` reads.
   const doc = value as unknown as StudioDocument;
   const problems = verifyNodeIndex(doc);

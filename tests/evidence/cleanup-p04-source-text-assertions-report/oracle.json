@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "The #13376 check-source-text-assertions split must keep failing and reporting offenders via reportFindings in check-source-text-assertions-identity.test.mjs.",
-  "key": "scripts/lib/source-text-assertions-report.mjs",
-  "mutation": "tests/evidence/cleanup-p04-source-text-assertions-report/skip-offender-failure.oracle.patch",
-  "test": "scripts/check-source-text-assertions-identity.test.mjs"
-}

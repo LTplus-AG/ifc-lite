@@ -8,7 +8,7 @@ import ts from 'typescript';
 import { expect, it } from 'vitest';
 import * as zod from 'zod';
 import * as runtime from '../src/runtime/index.js';
-import { validateDataStore, validateModel, validateStepText } from '../src/index.js';
+import { loadSchema, validateDataStore, validateModel, validateStepText } from '../src/index.js';
 import { keyString, oracleKey, ourKey } from '../parity/normalize.js';
 import { compareFile } from '../parity/compare.js';
 
@@ -1557,4 +1557,47 @@ ENTITY C SUBTYPE OF (A,B); END_ENTITY; END_SCHEMA;`);
   expect(comparison.tp).toEqual([]);
   expect(comparison.fp).toEqual(['positive.abovezero|1|a.x']);
   expect(comparison.fn).toEqual(['positive.abovezero|1|b.x']);
+});
+
+it('does not reuse resolved points across IFC4 validations (#14239)', async () => {
+  const model = runtime.Model.fromStepText(`DATA;
+    #1=IFCCARTESIANPOINT((0.,0.));
+    #2=IFCCARTESIANPOINT((1.,1.));
+    #3=IFCCARTESIANPOINT((1.,1.,1.));
+    #4=IFCPOLYLINE((#1,#3));
+    ENDSEC;`, await loadSchema('IFC4'));
+  const polyline = model.get(4)!;
+  const rules = () => validateModel(model, { categories: ['entity_rule'] }).findings.map(f => f.rule);
+  expect(rules()).toEqual(['IfcPolyline.SameDim']);
+  runtime.setIndex(runtime.attr(polyline, 'POINTS'), 2, model.get(2));
+  expect(rules()).toEqual(['IfcPolyline.SameDim']);
+  polyline.attributes[0] = [new runtime.Ref(1), new runtime.Ref(2)];
+  expect(rules()).toEqual([]);
+  polyline.attributes[0] = [new runtime.Ref(1), new runtime.Ref(3)];
+  expect(rules()).toEqual(['IfcPolyline.SameDim']);
+});
+
+it('resolves an aggregate once per validation and respects transient changes (#14239)', () => {
+  const checks = Array.from({ length: 128 }, (_, i) => `WR${i}: SIZEOF(Items) = 1;`).join(' ');
+  const { schema } = generated(`SCHEMA S; ENTITY Item; END_ENTITY; ENTITY Box; Items : LIST OF Item; WHERE ${checks} END_ENTITY; END_SCHEMA;`);
+  const model = runtime.Model.fromStepText('DATA;#1=ITEM();#2=BOX((#1));ENDSEC;', schema);
+  const box = model.get(2)!;
+  const item = model.get(1)!;
+  let reads = 0;
+  const raw = box.attributes[0];
+  if (!runtime.isAggregate(raw)) throw new Error('Expected a list');
+  const ref = raw[0];
+  Object.defineProperty(raw, 0, { get() { reads++; return ref; } });
+  for (let run = 0; run < 2; run++) {
+    reads = 0;
+    const report = validateModel(model, { categories: ['entity_rule'] });
+    expect(report.stats.entityRuleEvaluations).toBe(128);
+    expect(report.findings).toEqual([]);
+    expect(reads).toBeGreaterThan(0);
+    expect(reads).toBeLessThanOrEqual(2);
+  }
+  const transient = new runtime.EntityInstance(model, 0, box.entity, [[item]], true);
+  expect(runtime.index(runtime.attr(transient, 'ITEMS'), 1)).toBe(item);
+  runtime.setAttr(transient, 'ITEMS', []);
+  expect(runtime.attr(transient, 'ITEMS')).toHaveLength(0);
 });

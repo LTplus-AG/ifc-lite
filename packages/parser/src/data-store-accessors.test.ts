@@ -4,6 +4,7 @@
 
 import { describe, it, expect } from 'vitest';
 import { RelationshipType } from '@ifc-lite/data';
+import type { IfcDataStore } from './columnar-parser.js';
 import { IfcParser } from './ifc-parser.js';
 import { attachDataStoreAccessors, type IfcStoreData } from './data-store-accessors.js';
 
@@ -36,6 +37,109 @@ function defineLazy(target: IfcStoreData, propMap: Map<number, number[]>, qtoMap
 }
 
 describe('attachDataStoreAccessors O(degree) lazy on-demand lookup', () => {
+  it('reads the current bytes and index by id and by type after a store refresh', async () => {
+    const parse = (text: string) => new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer);
+    const store = await parse(SAMPLE_IFC);
+    const renamed = SAMPLE_IFC.replace('Wall-1', 'Wall-X');
+    const updated = await parse(renamed.replaceAll('#10', '#12'));
+    expect(store.getEntity(10)?.attributes[2]).toBe('Wall-1');
+    store.source = (await parse(renamed)).source;
+    expect(store.getEntitiesByType('IfcWall')[0]?.attributes[2]).toBe('Wall-X');
+    store.source = updated.source;
+    store.entityIndex = updated.entityIndex;
+    expect(store.getEntity(10)).toBeNull();
+    expect(store.getEntity(12)?.attributes[2]).toBe('Wall-X');
+    expect(store.getEntitiesByType('IfcWall').map(wall => wall.expressId).sort((a, b) => a - b)).toEqual([11, 12]);
+  });
+
+  it('resolves deferredEntityIndex atoms via getEntity, keeps primary precedence and deferred byType semantics, and refreshes on deferred swaps', async () => {
+    const store = await new IfcParser().parseColumnar(new TextEncoder().encode(SAMPLE_IFC).buffer, {
+      disableWorkerScan: true,
+      deferPropertyAtomIndex: true,
+    });
+    expect(store.entityIndex.byId.has(20)).toBe(false);
+    expect(store.entityIndex.byId.has(30)).toBe(false);
+    expect(store.deferredEntityIndex?.has(20)).toBe(true);
+    expect(store.deferredEntityIndex?.has(30)).toBe(true);
+    expect(store.getEntity(20)?.attributes[0]).toBe('FireRating');
+    expect(store.getEntity(30)?.attributes[0]).toBe('Length');
+    expect(store.getEntitiesByType('IfcPropertySingleValue')).toEqual([]);
+    expect(store.getEntitiesByType('IfcQuantityLength')).toEqual([]);
+
+    const ref20 = store.deferredEntityIndex!.get(20)!;
+    const ref50 = store.deferredEntityIndex!.get(50)!;
+    const origEntityIndex = store.entityIndex;
+    const primaryOverride = new Map(origEntityIndex.byId);
+    primaryOverride.set(20, ref50);
+    store.entityIndex = { ...origEntityIndex, byId: primaryOverride };
+    expect(store.getEntity(20)?.attributes[0]).toBe('Acoustic');
+
+    store.entityIndex = origEntityIndex;
+    expect(store.getEntity(20)?.attributes[0]).toBe('FireRating');
+
+    store.deferredEntityIndex = new Map([[20, ref50]]);
+    expect(store.getEntity(20)?.attributes[0]).toBe('Acoustic');
+
+    delete store.deferredEntityIndex;
+    expect(store.getEntity(20)).toBeNull();
+
+    const { getEntity: _ge, getEntitiesByType: _get, getProperties: _gp, getQuantities: _gq, ...rest } = store;
+    const restored = attachDataStoreAccessors({ ...rest, deferredEntityIndex: new Map([[20, ref20]]) });
+    expect(restored.getEntity(20)?.attributes[0]).toBe('FireRating');
+    restored.deferredEntityIndex = new Map([[20, ref50]]);
+    expect(restored.getEntity(20)?.attributes[0]).toBe('Acoustic');
+  });
+
+  it('isolates shallow-spread store copies (including onSpatialReady) while keeping detached accessors bound', async () => {
+    let partialStore: IfcDataStore | undefined;
+    const parseDeferred = (text: string, onSpatialReady?: (partial: IfcDataStore) => void) =>
+      new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer, {
+        disableWorkerScan: true,
+        deferPropertyAtomIndex: true,
+        onSpatialReady,
+      });
+    const store = await parseDeferred(SAMPLE_IFC, partial => { partialStore = partial; });
+    const altStore = await parseDeferred(SAMPLE_IFC.replace('Wall-1', 'Wall-X'));
+
+    expect(partialStore?.relationshipsPending).toBe(true);
+    expect(partialStore?.getEntity(10)?.attributes[2]).toBe('Wall-1');
+    const remappedPartial = new Map(partialStore!.entityIndex.byId);
+    remappedPartial.set(10, partialStore!.entityIndex.byId.get(11)!);
+    partialStore!.entityIndex = { ...partialStore!.entityIndex, byId: remappedPartial };
+    expect(partialStore!.getEntity(10)?.attributes[2]).toBe('Wall-2');
+    expect(store.getEntity(10)?.attributes[2]).toBe('Wall-1');
+
+    const copy: IfcDataStore = {
+      ...store,
+      source: altStore.source,
+      entityIndex: altStore.entityIndex,
+      deferredEntityIndex: undefined,
+    };
+    expect(copy.getEntity(10)?.attributes[2]).toBe('Wall-X');
+    expect(copy.getEntitiesByType('IfcWall')[0]?.attributes[2]).toBe('Wall-X');
+    expect(copy.getEntity(20)).toBeNull();
+    expect(store.getEntity(10)?.attributes[2]).toBe('Wall-1');
+    expect(store.getEntitiesByType('IfcWall')[0]?.attributes[2]).toBe('Wall-1');
+    expect(store.getEntity(20)?.attributes[0]).toBe('FireRating');
+
+    const copyWithout10 = new Map(copy.entityIndex.byId);
+    copyWithout10.delete(10);
+    copy.entityIndex = { ...copy.entityIndex, byId: copyWithout10 };
+    expect(copy.getEntity(10)).toBeNull();
+    expect(store.getEntity(10)?.attributes[2]).toBe('Wall-1');
+
+    const { getEntity, getEntitiesByType } = store;
+    expect(getEntity(10)?.attributes[2]).toBe('Wall-1');
+    expect(getEntity(20)?.attributes[0]).toBe('FireRating');
+    expect(getEntitiesByType('IfcWall')[0]?.attributes[2]).toBe('Wall-1');
+    store.source = altStore.source;
+    store.entityIndex = altStore.entityIndex;
+    store.deferredEntityIndex = new Map([[20, altStore.deferredEntityIndex!.get(50)!]]);
+    expect(getEntity(10)?.attributes[2]).toBe('Wall-X');
+    expect(getEntity(20)?.attributes[0]).toBe('Acoustic');
+    expect(getEntitiesByType('IfcWall')[0]?.attributes[2]).toBe('Wall-X');
+  });
+
   it('matches fresh and byType-rebuilt maps without materializing, and falls back cleanly', async () => {
     const fresh = await new IfcParser().parseColumnar(new TextEncoder().encode(SAMPLE_IFC).buffer);
     const { getEntity: _ge, getEntitiesByType: _get, getProperties: _gp, getQuantities: _gq, onDemandPropertyMap: _op, onDemandQuantityMap: _oq, ...rest } = fresh;

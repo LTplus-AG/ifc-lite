@@ -1,9 +1,0 @@
---- a/packages/renderer/src/renderer-overlays-and-readiness.ts
-+++ b/packages/renderer/src/renderer-overlays-and-readiness.ts
-@@ -180,5 +180,5 @@
-     host: Pick<RendererReadinessStateHost, 'device' | 'isDeviceLost'>,
- ): GPUDevice | null {
--    if (!host.device.isInitialized()) {
-+    if (!host.device.isInitialized() || host.isDeviceLost()) {
-         return null;
-     }

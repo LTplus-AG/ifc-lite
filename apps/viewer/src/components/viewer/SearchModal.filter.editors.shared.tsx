@@ -16,6 +16,7 @@ import {
   DropdownMenuItem,
 } from '@/components/ui/dropdown-menu';
 import { Button } from '@/components/ui/button';
+import { PlainButton } from '@/components/ui/plain-button';
 import type { SetOp, StringOp, ValueOp, NumericOp, ClassificationOp } from '@ifc-lite/rules';
 import { useTranslation } from '@/i18n';
 import { FILTER_OPERATOR_LABEL_KEYS } from '@/lib/filter-operator-labels';
@@ -119,14 +120,13 @@ export function SetRuleEditor({ values, op, options, onChange }: SetRuleEditorPr
               className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-2xs font-mono"
             >
               {v}
-              <button
-                type="button"
+              <PlainButton
                 aria-label={t('searchModal.filterEditors.removeValueAriaLabel', { value: v })}
                 onClick={() => toggle(v)}
                 className="text-muted-foreground hover:text-foreground"
               >
                 ×
-              </button>
+              </PlainButton>
             </span>
           ))}
         </div>

@@ -128,9 +128,11 @@ function parentPaths(composed: ReadonlyMap<string, ComposedNode>): Map<string, s
 }
 
 /** One `IfcRelAssociatesMaterial` edge: the material's path and the classed node made of it. */
-export function materialAssociations(composed: ReadonlyMap<string, ComposedNode>): { materialPath: string; ownerPath: string }[] {
+export function materialAssociations(
+  composed: ReadonlyMap<string, ComposedNode>,
+  types: ReadonlyMap<string, string> = typeDefinitions(composed),
+): { materialPath: string; ownerPath: string }[] {
   const materials = materialDefinitions(composed);
-  const types = typeDefinitions(composed);
   const parents = parentPaths(composed);
   const out: { materialPath: string; ownerPath: string }[] = [];
   // Several parts of one owner can inherit the same material; the owner is associated with it once.
@@ -156,8 +158,10 @@ export function materialAssociations(composed: ReadonlyMap<string, ComposedNode>
 }
 
 /** One `IfcRelDefinesByType` edge: the type's path and the classed node it types. */
-export function typeAssociations(composed: ReadonlyMap<string, ComposedNode>): { typePath: string; objectPath: string }[] {
-  const types = typeDefinitions(composed);
+export function typeAssociations(
+  composed: ReadonlyMap<string, ComposedNode>,
+  types: ReadonlyMap<string, string> = typeDefinitions(composed),
+): { typePath: string; objectPath: string }[] {
   const out: { typePath: string; objectPath: string }[] = [];
   for (const node of composed.values()) {
     if (!classCode(node)) continue;

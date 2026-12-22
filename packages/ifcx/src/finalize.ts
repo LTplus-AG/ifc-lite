@@ -33,6 +33,8 @@ import type { QuantityTable, RelationshipGraph } from '@ifc-lite/data';
 import type { FederatedCompositionResult } from './federated-composition.js';
 import type { LayerStack } from './layer-stack.js';
 import type { AttributeOpinions } from './opinions.js';
+import { embeddedDefinitionReader } from './param/embedded-definitions.js';
+import type { ParamDiagnostic } from './param/evaluator.js';
 import { evaluateOccurrences } from './param/evaluate-occurrences.js';
 
 /**
@@ -46,33 +48,44 @@ export async function finalizeIfcx(
   options: IfcxParseOptions
 ): Promise<IfcxParseResult> {
   const georeferencing = extractGeoreference(composed);
+  const types = typeDefinitions(composed);
+  const getDefinition = embeddedDefinitionReader(composed);
 
   // Phase 3: Extract entities
   options.onProgress?.({ phase: 'entities', percent: 0 });
   const strings = new StringTable();
-  const { entities, derived, pathToId, idToPath } = extractEntities(composed, strings);
+  const { entities, derived, pathToId, idToPath } = extractEntities(composed, strings, types);
   options.onProgress?.({ phase: 'entities', percent: 100 });
 
   // Phase 4: Extract properties
   options.onProgress?.({ phase: 'properties', percent: 0 });
-  const properties = extractProperties(composed, pathToId, strings);
+  const properties = extractProperties(composed, pathToId, strings, getDefinition);
   options.onProgress?.({ phase: 'properties', percent: 100 });
 
   // Phase 5: Extract geometry
   options.onProgress?.({ phase: 'geometry', percent: 0 });
-  const pending = evaluateOccurrences(composed, pathToId, options);
+  const paramDiagnostics: ParamDiagnostic[] = [];
+  const invalidBakePaths = new Set<string>();
+  const pending = evaluateOccurrences(composed, pathToId, {
+    ...options,
+    onParamDiagnostic: diagnostic => {
+      paramDiagnostics.push(diagnostic);
+      if (diagnostic.status === 'invalid' && diagnostic.code === 'outputDigest') invalidBakePaths.add(diagnostic.path);
+      options.onParamDiagnostic?.(diagnostic);
+    },
+  }, getDefinition);
   const evaluated = pending ? await pending : undefined;
-  const { meshes, pointClouds } = extractImportedScene(composed, pathToId, evaluated);
+  const { meshes, displayOnlyMeshes, pointClouds } = extractImportedScene(composed, pathToId, evaluated, invalidBakePaths);
   options.onProgress?.({ phase: 'geometry', percent: 100 });
 
   // Phase 6: Build hierarchy
   options.onProgress?.({ phase: 'hierarchy', percent: 0 });
-  const spatialHierarchy = buildHierarchy(composed, pathToId);
+  const spatialHierarchy = buildHierarchy(composed, pathToId, types);
   options.onProgress?.({ phase: 'hierarchy', percent: 100 });
 
   // Phase 7: Build relationships
   options.onProgress?.({ phase: 'relationships', percent: 0 });
-  const relationships = buildRelationships(composed, pathToId);
+  const relationships = buildRelationships(composed, pathToId, types);
   options.onProgress?.({ phase: 'relationships', percent: 100 });
 
   // Phase 8: Build quantities (from properties that look like quantities)
@@ -89,6 +102,8 @@ export async function finalizeIfcx(
     spatialHierarchy,
     strings,
     meshes,
+    ...(displayOnlyMeshes.length ? { displayOnlyMeshes } : {}),
+    ...(paramDiagnostics.length > 0 ? { paramDiagnostics } : {}),
     pointClouds,
     pathToId,
     idToPath,
@@ -156,11 +171,11 @@ export async function finalizeFederatedResult(
  */
 function buildRelationships(
   composed: Map<string, ComposedNode>,
-  pathToId: Map<string, number>
+  pathToId: Map<string, number>,
+  types: ReadonlyMap<string, string>,
 ): RelationshipGraph {
   const builder = new RelationshipGraphBuilder();
   let relId = 1;
-  const types = typeDefinitions(composed);
 
   for (const node of composed.values()) {
     const parentId = pathToId.get(node.path);
@@ -194,12 +209,12 @@ function buildRelationships(
 
   // `inherits` as IFC states it: the material a node is made of (IfcRelAssociatesMaterial, material to
   // element) and the type an occurrence takes (IfcRelDefinesByType, type to occurrence).
-  for (const { materialPath, ownerPath } of materialAssociations(composed)) {
+  for (const { materialPath, ownerPath } of materialAssociations(composed, types)) {
     const materialId = pathToId.get(materialPath);
     const ownerId = pathToId.get(ownerPath);
     if (materialId !== undefined && ownerId !== undefined) builder.addEdge(materialId, ownerId, RelationshipType.AssociatesMaterial, relId++);
   }
-  for (const { typePath, objectPath } of typeAssociations(composed)) {
+  for (const { typePath, objectPath } of typeAssociations(composed, types)) {
     const typeId = pathToId.get(typePath);
     const objectId = pathToId.get(objectPath);
     if (typeId !== undefined && objectId !== undefined) builder.addEdge(typeId, objectId, RelationshipType.DefinesByType, relId++);
@@ -311,6 +326,7 @@ function buildQuantities(
         quantityName: propName,
         quantityType: getQuantityType(propName, v5a ? v5a.setName.startsWith('Qto_') : true),
         value: effective as number,
+        ...(isTypedPropertyValue(value) && value.unit ? { unitSymbol: value.unit } : {}),
       });
     }
   }

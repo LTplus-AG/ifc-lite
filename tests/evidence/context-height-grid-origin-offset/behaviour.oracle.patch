@@ -1,0 +1,11 @@
+--- a/rust/city-model/src/height_grid.rs
++++ b/rust/city-model/src/height_grid.rs
+@@ -246,7 +246,7 @@
+             continue;
+         }
+         *target = (mesh.positions.len() / 3) as u32;
+-        mesh.positions.extend(localize(grid.positions[i], [0.0; 3])?.0);
++        mesh.positions.extend(localize(grid.positions[i], origin)?.0);
+         let col = i % grid.width;
+         let row = i / grid.width;
+         mesh.uvs.push((col as f64 / u_denom) as f32);

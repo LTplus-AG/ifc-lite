@@ -280,7 +280,7 @@ export function evaluateBatches(ctx: PlanContext): BatchMemory[] {
         if (inPrefix) prefixInvalid = true;
         continue;
       }
-      const r = readiness(pr, policy);
+      const r = readiness(pr, policy, ctx.world.base.sha);
       // Pending signals (mergeability recomputing after a merge) never eject.
       if (!r.ready && !r.pending) {
         // A PR conflicting with main may also read `mergeable: dirty`; keep `conflict` as the ejection reason.

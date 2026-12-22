@@ -19,8 +19,9 @@ impl IfcAPI {
         content: &[u8],
         decoder: &mut ifc_lite_core::EntityDecoder,
     ) -> std::sync::Arc<rustc_hash::FxHashSet<u32>> {
-        let layers = self.get_or_build_material_layer_index(content, decoder);
         self.content.cached_parts_to_skip.get_or_init(|| {
+            // Only a miss reads the layer slot; a hit is one lock (#14048).
+            let layers = self.get_or_build_material_layer_index(content, decoder);
             // The layer/void driver lives in the geometry crate next to its
             // kernels (#913 Phase 4 / §2.6); this caches its result per content.
             std::sync::Arc::new(ifc_lite_geometry::compute_parts_to_skip_with_index(content, decoder, &layers))

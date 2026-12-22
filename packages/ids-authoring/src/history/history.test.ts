@@ -113,4 +113,17 @@ describe('persistence', () => {
     expect(() => fromPersisted(corrupt)).toThrow(/inconsistent node index/);
     expect(() => fromPersisted({ ...good, version: 99 })).toThrow(/unsupported/);
   });
+
+  // #13382: an empty doc threw a raw TypeError, and the other three were accepted.
+  it('refuses a malformed document or history entry with a named problem', () => {
+    const good = toPersisted(commit(start(), addSpec('Doors')).state);
+    expect(fromPersisted(structuredClone(good))).toEqual(good.state);
+    const withState = (state: unknown) => ({ ...good, state });
+    const { doc, history } = good.state;
+    expect(() => fromPersisted(withState({ doc: {}, history }))).toThrow(/schemaVersion/);
+    expect(() => fromPersisted(withState({ doc: { ...doc, meta: undefined }, history }))).toThrow(/meta must be an object/);
+    expect(() => fromPersisted(withState({ doc, history: { past: [42], future: [] } }))).toThrow(/invalid history entry: past\[0\]/);
+    const { inverses: _inverses, ...noInverses } = history.past[0];
+    expect(() => fromPersisted(withState({ doc, history: { past: [], future: [noInverses] } }))).toThrow(/invalid history entry: future\[0\]/);
+  });
 });

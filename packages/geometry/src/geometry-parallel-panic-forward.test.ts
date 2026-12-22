@@ -83,6 +83,7 @@ function installFakeWorkers(
   panicLocation: string | undefined,
   panicAt: number | undefined,
   message = 'unreachable',
+  reportMemory = false,
 ): void {
   (globalThis as Record<string, unknown>).Worker = vi.fn().mockImplementation(function (
     this: unknown,
@@ -91,6 +92,9 @@ function installFakeWorkers(
     const worker = new FakeWorker((self, msg) => {
       const m = msg as { type?: string };
       if (index === 0 && m.type === 'init') {
+        if (reportMemory) self.onmessage?.({
+          data: { type: 'memory', wasmHeapBytes: 8192, meshBytes: 123 },
+        });
         self.onmessage?.({
           data: {
             type: 'error',
@@ -103,7 +107,7 @@ function installFakeWorkers(
     });
     createdWorkers.push(worker);
     return worker;
-  }) as unknown as typeof Worker;
+  });
 }
 
 function run(panicLocation: string | undefined, panicAt: number | undefined, message?: string) {
@@ -118,6 +122,22 @@ function run(panicLocation: string | undefined, panicAt: number | undefined, mes
 }
 
 describe('processParallel forwards a geometry worker realm panic location', () => {
+  it('delivers pending telemetry before a worker failure and tears down both workers (#13378)', async () => {
+    installFakeWorkers(undefined, undefined, 'unreachable', true);
+    const gen = processParallel(new Uint8Array(16), new CoordinateHandler(), undefined, undefined, {
+      workerCountOverride: 1,
+    });
+    const seen: StreamingGeometryEvent[] = [];
+    const drain = async () => {
+      for await (const event of gen) seen.push(event);
+    };
+    await expect(drain()).rejects.toThrow('Geometry worker error: unreachable');
+    expect(seen.map(event => event.type)).toEqual(['start', 'model-open', 'workerMemory']);
+    expect(seen[2]).toEqual({ type: 'workerMemory', workerIndex: 0, wasmHeapBytes: 8192, meshBytes: 123 });
+    expect(createdWorkers).toHaveLength(2);
+    for (const worker of createdWorkers) expect(worker.terminate).toHaveBeenCalled();
+  });
+
   it('re-plants the worker-forwarded location on globalThis before the load fails', async () => {
     const at = Date.now();
     const gen = run('geometry/src/mesh_weld.rs:412:9', at);

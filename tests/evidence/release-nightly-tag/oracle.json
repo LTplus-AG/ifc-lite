@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Keep each plan entry's own dist-tag in vetPlan instead of retagging it to nightly, so a snapshot would publish to latest; release-nightly.test.mjs must fail.",
-  "key": "scripts/release-nightly.mjs",
-  "mutation": "tests/evidence/release-nightly-tag/keep-plan-tag.oracle.patch",
-  "test": "scripts/release-nightly.test.mjs"
-}

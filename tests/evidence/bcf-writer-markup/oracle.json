@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Bypass resolved snapshotBytes check in writeMarkupFile so malformed data URLs emit dangling Snapshot references and fail dangling-snapshot-reference.test.ts (#13375).",
-  "key": "packages/bcf/src/writer-markup.ts",
-  "mutation": "tests/evidence/bcf-writer-markup/omit-snapshot-guard.oracle.patch",
-  "test": "packages/bcf/src/dangling-snapshot-reference.test.ts"
-}

@@ -402,6 +402,23 @@ describe('direct scene snapshot lifecycle, compact pages, and federated ownershi
     assert.equal(fTarget.adoptSceneSnapshot(await roundTrip((await coldLoad(pair(), gpu)).captured!.snapshot), gpu.device, gpu.pipeline), null);
   });
 
+  it('#14141 retires adopted compact pages when the live upload drains without a finalize', async () => {
+    const gpu = fakeGpu();
+    const { captured } = await coldLoad(load(), gpu);
+    assert.ok(captured);
+    const scene = await newScene();
+    const snapshot = { ...captured.snapshot, compactPages: [samplePage(0, 11), samplePage(0, 12)] };
+    const adoption = scene.adoptSceneSnapshot(await roundTrip(snapshot), gpu.device, gpu.pipeline);
+    assert.ok(adoption);
+    const adopted = pages(scene);
+    assert.deepEqual(ids(adopted), [11, 12]);
+    assert.equal(scene.hydrateSceneSnapshot(adoption, reopened()), true);
+    flushAll(scene, gpu);
+    const live = pages(scene);
+    assert.deepEqual(ids(live), [11, 12], 'each entity is drawn exactly once');
+    assert.ok(live.every((batch) => !adopted.includes(batch)), 'live pages replace the snapshot');
+  });
+
   it('commits a direct snapshot, preserves streamed meshes, notifies geometry observers, and survives federated rebuilds', async () => {
     const gpu = fakeGpu(), target = await newScene(), adoption = target.adoptSceneSnapshot(await roundTrip((await coldLoad(pair(), gpu)).captured!.snapshot), gpu.device, gpu.pipeline);
     assert.ok(adoption && target.isSceneSnapshotHydrating());

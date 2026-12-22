@@ -35,3 +35,16 @@ export {
   type SwissBuildingFeature,
   type SwisstopoBuildingsResult,
 } from './swisstopo.js';
+export { BudgetedFetcher } from './fetcher.js';
+export { TilesetCameraSession, type CameraSessionFeature, type CameraSessionOptions,
+  type CameraSessionSink, type CameraSessionUpdate } from './camera-session.js';
+
+export {
+  resolveContextCoverage,
+  clipContextTerrain,
+  planContextCorridor,
+  extrudeContextMassing,
+  analyzeContextShadows,
+  evaluateGeoidGridPoints,
+  certifyGeodeticControls,
+} from './content/metadata-runtime.js';

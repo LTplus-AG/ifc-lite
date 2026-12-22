@@ -1,0 +1,12 @@
+diff --git a/apps/viewer/src/hooks/ingest/streamedModelFinalize.ts b/apps/viewer/src/hooks/ingest/streamedModelFinalize.ts
+--- a/apps/viewer/src/hooks/ingest/streamedModelFinalize.ts
++++ b/apps/viewer/src/hooks/ingest/streamedModelFinalize.ts
+@@ -207,7 +207,7 @@ export function finalizeStreamedModel(ctx: StreamedFinalizeContext, outcome: Geo
+     console.warn('[useIfc] Skipping spatial index/cache - data model unavailable:', err);
+     const message = formatLoadError(err, file.name, 'geometry_processing');
+     // Content the parser refused (a STEP file with no entity) left nothing to show: say why on the card.
+-    const refused = outcome.contentRefused = false;
++    const refused = outcome.contentRefused = classifyLoadError(err, 'geometry_processing') === 'invalid_input';
+     if (target.kind === 'federated') {
+       // No placeholder model exists for a federated add (it is only
+       // registered on success via finalizeModel→addModel), so

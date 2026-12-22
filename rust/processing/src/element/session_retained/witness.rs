@@ -29,19 +29,6 @@ impl<R: NumericalReceipt> RuntimeProductWitness<R> {
         }
         Ok(())
     }
-    /// Intermediate evidence never grants final-product publication authority.
-    pub fn require_final_product(&self) -> Result<(), RetainedExecutionError> {
-        self.validate()?;
-        Err(RetainedExecutionError::Unsupported(
-            Unsupported::RetainedFinalPublicationRequiresOpeningLayerAppearanceFaceProofs,
-        ))
-    }
-    pub fn plan(&self) -> &RetainedProductPlan {
-        &self.plan
-    }
-    pub fn discharged_count(&self) -> usize {
-        self.ledger.len()
-    }
 }
 impl<R: NumericalReceipt> RuntimeProductExecution<'_, R> {
     pub(super) fn into_witness(

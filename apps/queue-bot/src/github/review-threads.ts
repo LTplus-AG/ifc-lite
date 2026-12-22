@@ -20,7 +20,7 @@ export interface ReviewProgress {
   cursors?: string[];
 }
 type Heads = Record<string, { sha: string; review?: ReviewProgress }>;
-type Schedule = { prior?: Heads; heads: Heads; now: number };
+type Schedule = { baseSha?: string; prior?: Heads; heads: Heads; now: number };
 
 type Connection = RawPr['reviewThreads'];
 type Snapshot = Pick<RawPr, 'headRefOid' | 'reviewThreads'> & Record<`prior${number}`, Connection>;
@@ -68,7 +68,7 @@ function verifyPages(current: Snapshot, cursors: string[], total: number) {
 
 export async function completeReviewThreads(
   client: GitHubClient, repo: RepoRef, eligible: readonly RawPr[], states: PrState[], policy: QueuePolicy,
-  { prior, heads, now }: Schedule,
+  { prior, heads, now, baseSha }: Schedule,
 ): Promise<void> {
   if (!policy.readiness.requireZeroUnresolvedThreads) return;
   const byNumber = new Map(states.map((state) => [state.number, state]));
@@ -78,7 +78,7 @@ export async function completeReviewThreads(
   for (const pr of [...eligible].sort((a, b) => last(a) - last(b))) {
     const first = pr.reviewThreads;
     const state = byNumber.get(pr.number);
-    if (!state || !first.pageInfo.hasNextPage || !readiness({ ...state, reviewThreadsIncomplete: false }, policy).ready) continue;
+    if (!state || !first.pageInfo.hasNextPage || !readiness({ ...state, reviewThreadsIncomplete: false }, policy, baseSha).ready) continue;
     const previous = prior?.[pr.number];
     const cached = previous?.sha === pr.headRefOid && previous.review?.total === first.totalCount
       ? previous.review : undefined;

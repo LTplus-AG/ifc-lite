@@ -27,14 +27,14 @@ import {
 } from '@/lib/geo/custom-basemap';
 import { DEFAULT_GROUND_OPACITY, MIN_GROUND_OPACITY, MAX_GROUND_OPACITY } from '@/lib/geo/ground-xray';
 
+import type { PlacementTransform } from '@/lib/geo/placement-draft';
+import type { PlacementRotationPivot } from '@/lib/geo/placement-rotation';
+
 export type CesiumDataSource = 'google-photorealistic' | 'osm-buildings' | 'osm-map' | 'custom' | 'custom-3dtiles';
 
-export interface CesiumPlacementDraft {
-  eastings: number;
-  northings: number;
-  orthogonalHeight: number;
-  xAxisAbscissa: number;
-  xAxisOrdinate: number;
+export interface CesiumPlacementDraft extends PlacementTransform {
+  rotationPivot?: PlacementRotationPivot;
+  pickingRotationPivot?: boolean;
 }
 
 export interface CesiumSlice {

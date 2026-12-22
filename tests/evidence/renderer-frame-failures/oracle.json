@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "key": "packages/renderer/src/renderer-frame-failures.ts",
-  "mutation": "tests/evidence/renderer-frame-failures/stop-notifying.oracle.patch",
-  "test": "packages/renderer/src/renderer-device-loss-latch.test.ts",
-  "why": "A failing subscriber must not suppress the once-per-session report for the remaining subscribers or change the frame diagnostics."
-}

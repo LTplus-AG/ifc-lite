@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Let isolatedEntityIds override hiddenEntityIds in ifc5-entity-maps.ts buildIfc5VisibleSet so a hidden entity inside an isolated set leaks into output and fails ifc5-exporter.test.ts (#10695, #13382).",
-  "key": "packages/export/src/ifc5-entity-maps.ts",
-  "mutation": "tests/evidence/export-ifc5-entity-maps/isolated-overrides-hidden.oracle.patch",
-  "test": "packages/export/src/ifc5-exporter.test.ts"
-}

@@ -2,6 +2,10 @@ name: Test Templates
 
 on:
   workflow_call:
+    inputs:
+      frozen-recovery:
+        type: boolean
+        default: false
   workflow_dispatch:
   # push:main intentionally dropped — branch-protected PR runs validate
   # the same SHA before merge.
@@ -56,6 +60,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.frozen-recovery && 'ddb1da6e8c6af63c79574c299dddcd3d74940921' || '' }}
           lfs: false
           persist-credentials: false
 

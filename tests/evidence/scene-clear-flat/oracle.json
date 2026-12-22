@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "key": "packages/renderer/src/scene-clear-flat.ts",
-  "mutation": "tests/evidence/scene-clear-flat/preserve-instanced-bounds-on-clear-flat.oracle.patch",
-  "test": "packages/renderer/src/scene-instanced-lifecycle.test.ts",
-  "why": "Flat geometry clear extraction preserves origin/main behavior; surgical mutation omits recomputing surviving instanced bounds on clearFlatGeometry so the witness test observes the regression."
-}

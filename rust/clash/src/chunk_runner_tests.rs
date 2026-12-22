@@ -140,6 +140,42 @@ fn broad_cursor_paging_matches_unpaged_and_enforces_cap_and_same_object() {
     assert_eq!(dropped, 2);
 }
 
+/// #14309: cancellation is checked between pages, including after truncation.
+#[test]
+fn broad_cursor_pages_dropped_candidates_without_changing_the_accepted_prefix() {
+    let boxes = [0., 0., 0., 1., 1., 1.].repeat(4);
+    let group = [0, 1, 2, 3];
+    let cursor = |cap| BroadPhaseCursor::new(&boxes, None, &group, None, 0., cap);
+    let all = cursor(usize::MAX).next_page_packed(7);
+    assert_eq!(&all[..4], &[0, 6, 0, 1]);
+
+    for cap in 0..=6 {
+        for limit in 1..=7 {
+            let mut paged = cursor(cap);
+            let mut pairs = Vec::new();
+            let mut dropped = 0;
+            // Six candidates allow at most six nonempty pages and one final probe.
+            for _ in 0..=6 {
+                let start = (pairs.len() / 2) as u32;
+                assert_eq!(paged.next_page_packed(0), [start, 0, 0, 0]);
+                let page = paged.next_page_packed(limit);
+                assert_eq!(page[0], start);
+                assert_eq!(page.len(), 4 + 2 * page[1] as usize);
+                assert!((page[1] + page[2]) as usize <= limit, "cap={cap}, page={page:?}");
+                pairs.extend_from_slice(&page[4..]);
+                dropped += page[2] as usize;
+                assert_eq!(page[3], u32::from(paged.is_done()));
+                if paged.is_done() { break; }
+                assert!(page[1] + page[2] > 0);
+            }
+            assert!(paged.is_done());
+            assert_eq!(pairs, all[4..4 + 2 * cap]);
+            assert_eq!(dropped, 6 - cap);
+            assert_eq!(paged.next_page_packed(limit), [cap as u32, 0, 0, 1]);
+        }
+    }
+}
+
 #[test]
 fn broad_cursor_from_packed_dedups_overlapping_cross_groups_13222() {
     let aabbs = vec![0.0, 0.0, 0.0, 2.0, 2.0, 2.0, 0.5, 0.5, 0.5, 2.5, 2.5, 2.5];
@@ -160,6 +196,7 @@ fn broad_cursor_from_packed_dedups_overlapping_cross_groups_13222() {
     let mut dropped = 0u32;
     while !c2.is_done() {
         let p = c2.next_page_packed(64);
+        assert!(p[1] + p[2] <= 64);
         accepted += p[1];
         dropped += p[2];
     }

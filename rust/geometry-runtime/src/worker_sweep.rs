@@ -4,7 +4,6 @@ use super::{BrepHandle, MeshLimits, SmlibWorker, WorkerError};
 use ifc_lite_geometry::document::{
     RegionQualification, RetainedCompletion, RetainedRequest, RetainedTessellation,
 };
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 /// Executor-issued binding of one completion to the live solid it describes.
@@ -14,39 +13,30 @@ use std::sync::Arc;
 /// worker's next command, and never retires the process or another object.
 #[derive(Debug)]
 pub struct RetainedRealization {
-    solid: BrepHandle,
     completion: RetainedCompletion,
-    owner: crate::RuntimeOwner,
     lease: Arc<super::objects::ManagedObjectLease>,
-    object_live: Arc<AtomicBool>,
 }
 
 impl RetainedRealization {
     pub fn solid(&self) -> BrepHandle {
-        self.solid
+        self.lease.solid()
     }
     pub fn completion(&self) -> &RetainedCompletion {
         &self.completion
     }
     pub fn owner(&self) -> &crate::RuntimeOwner {
-        &self.owner
+        self.lease.owner()
     }
     /// Explicit standalone host-trusted escape. Consumes the receipt and hands
     /// the solid to the caller, who must [`SmlibWorker::release`] it; the
     /// returned numerical data cannot recreate runtime authority.
     pub fn into_host_trusted_parts(self) -> (BrepHandle, RetainedCompletion) {
         self.lease.disarm();
-        (self.solid, self.completion)
+        (self.lease.solid(), self.completion)
     }
     /// The producing process is live and the solid has not been released.
     pub fn validate_live(&self) -> Result<(), WorkerError> {
-        if self.owner.incarnation() == Some(self.solid.worker)
-            && self.object_live.load(Ordering::Acquire)
-        {
-            Ok(())
-        } else {
-            Err(WorkerError::WrongWorker)
-        }
+        self.lease.validate_live()
     }
 }
 
@@ -179,9 +169,6 @@ impl SmlibWorker {
         };
         Ok(RetainedRealization {
             lease: self.manage_object(solid)?,
-            object_live: self.object_liveness(solid)?,
-            owner: self.retained_owner(),
-            solid,
             completion: RetainedCompletion::new(
                 request,
                 tessellation,

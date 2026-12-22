@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Widen ProviderCapabilities.writeBack to string[] so contract type assertions in types.test.ts fail to type-check.",
-  "key": "packages/plugin-api/src/manifest-types.ts",
-  "mutation": "tests/evidence/plugin-api-manifest-types/widen-writeback-type.oracle.patch",
-  "test": "packages/plugin-api/test/types.test.ts"
-}

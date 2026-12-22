@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "perf_probe truncated a sub-millisecond index scan share to 0%. (#14048)",
+  "key": "rust/processing/examples/perf_probe/summary.rs",
+  "mutation": "tests/evidence/b229-perf-probe-scan-share/behaviour.oracle.patch",
+  "test": "rust/processing/tests/perf_probe_cli.rs"
+}

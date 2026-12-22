@@ -5,6 +5,7 @@
 /** Tile content sniffing and decoding into feature meshes. */
 
 import { decodeUtf8, magicAt } from '../bytes.js';
+import type { MetadataOptions } from './structural-metadata.js';
 import type { ContentBudget } from '../limits.js';
 import type { Mat4 } from '../matrix.js';
 import type { TileProvenance } from '../traverse.js';
@@ -72,11 +73,17 @@ export async function decodeTileContent(
   tileTransform: Mat4,
   loadDraco: DracoLoader,
   budget: ContentBudget,
+  metadataOptions: MetadataOptions = {},
 ): Promise<DecodedContent> {
   const kind = detectContentKind(bytes);
   // External tilesets are detected by content too, but traversal follows them; reaching here is a caller bug.
   if (kind === 'tileset') throw new Error('external tileset content must be traversed, not decoded');
   const warnings: string[] = [];
+  const metadataIssues: string[] = [];
+  const metadataContext = { ...metadataOptions, unsupported: (message: string): void => {
+    if (metadataIssues.length < 64 && !metadataIssues.includes(message)) metadataIssues.push(message);
+    else if (metadataIssues.length === 64) metadataIssues.push('additional metadata diagnostics omitted (64 message budget)');
+  } };
   const warn = (m: string): void => {
     if (!warnings.includes(m)) warnings.push(m);
   };
@@ -87,11 +94,11 @@ export async function decodeTileContent(
     const b3dm = parseB3dm(bytes);
     warnings.push(...b3dm.warnings);
     const features = await buildFeatureMeshes(parseGlb(b3dm.glb), {
-      tile, tileTransform, rtcCenter: b3dm.rtcCenter, attributes: b3dm.row, loadDraco, warn, budget,
+      ...metadataContext, tile, tileTransform, rtcCenter: b3dm.rtcCenter, attributes: b3dm.row, loadDraco, warn, budget,
     });
-    return { kind, features, batchLength: b3dm.batchLength, attributeNames: b3dm.attributeNames, rtcCenter: b3dm.rtcCenter, warnings };
+    return { kind, features, batchLength: b3dm.batchLength, attributeNames: b3dm.attributeNames, rtcCenter: b3dm.rtcCenter, warnings, ...(metadataIssues.length ? { unsupported: metadataIssues.join('; ') } : {}) };
   }
   const gltf = kind === 'glb' ? parseGlb(bytes) : parseGltfJson(bytes);
-  const features = await buildFeatureMeshes(gltf, { tile, tileTransform, loadDraco, warn, budget });
-  return { kind, features, warnings };
+  const features = await buildFeatureMeshes(gltf, { ...metadataContext, tile, tileTransform, loadDraco, warn, budget });
+  return { kind, features, warnings, ...(metadataIssues.length ? { unsupported: metadataIssues.join('; ') } : {}) };
 }

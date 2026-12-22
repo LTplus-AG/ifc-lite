@@ -260,6 +260,7 @@ test('PathIndex guards cyclic child graphs without stack overflow', () => {
     stack.addLayer(minimalFile(nodes), new ArrayBuffer(0), `cyc-${i}`);
     const index = new PathIndex();
     index.buildIndex([...stack.getLayers()]);
+    assert.ok(!index.getStats().hierarchicalTruncated, 'A small cycle must not exhaust the path index budget');
     assert.equal(index.resolvePath('n0'), 'n0');
     const hops = Array.from({ length: cycleLen - 1 }, () => 'next');
     const leafPath = ['n0', ...hops, 'leaf'].join('/');

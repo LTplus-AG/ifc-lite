@@ -130,3 +130,14 @@ fn issue_7955_oracle_flags_invalid_agreement_independently_of_exact_default() {
         assert!(error.contains("AgreementFlag"),"{error}");
     }
 }
+
+/// `NaN.max(0.)` is `0.`: a non-finite vertex must exceed every plane, not sit on it.
+#[test]
+fn issue_7955_plane_excess_never_hides_a_non_finite_point() {
+    let plane=clips::Plane{entity:1,point:[0.;3],normal:[1.,0.,0.]};
+    assert_eq!(plane.excess([2.,0.,0.]),2.);
+    assert_eq!(plane.excess([-2.,0.,0.]),0.);
+    for p in [[f64::NAN,0.,0.],[0.,f64::NAN,0.],[f64::NEG_INFINITY,0.,0.],[f64::INFINITY,0.,0.]] {
+        assert_eq!(plane.excess(p),f64::INFINITY,"{p:?}");
+    }
+}

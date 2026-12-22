@@ -13,10 +13,12 @@
  */
 
 import { mkdtemp, readFile, access } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { afterEach, describe, expect, it, vi, type MockInstance } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { analyzeCommand } from './analyze.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -166,5 +168,93 @@ describe('analyzeCommand flag order', () => {
     ]);
     expect(stderr).toContain(`Loading ${SAMPLE_IFC}...`);
     expect(results[0].rule).toBe('Walls');
+  });
+});
+
+/**
+ * #13382: every viewer request ended in `.catch(() => {})` and its HTTP status
+ * was never read, so a stopped viewer or a refused command looked like a
+ * successful run.
+ */
+describe('analyzeCommand viewer failures (#13382)', () => {
+  let previousExitCode: typeof process.exitCode;
+  let stderr: string;
+
+  beforeEach(() => {
+    previousExitCode = process.exitCode;
+    process.exitCode = 0;
+    stderr = '';
+    vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    vi.spyOn(process.stderr, 'write').mockImplementation((chunk: unknown) => {
+      stderr += String(chunk);
+      return true;
+    });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    process.exitCode = previousExitCode;
+  });
+
+  /** A real HTTP server on a free port, answering every command with `status`. */
+  async function startViewer(status: number): Promise<{ port: number; requests: () => number; close: () => Promise<void> }> {
+    let requests = 0;
+    const server = createServer((req, res) => {
+      requests++;
+      req.resume();
+      res.writeHead(status, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: status === 200 }));
+    });
+    await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve); });
+    return {
+      port: (server.address() as AddressInfo).port,
+      requests: () => requests,
+      close: () => new Promise((resolve, reject) => {
+        server.close((err) => (err ? reject(err) : resolve()));
+        server.closeAllConnections();
+      }),
+    };
+  }
+
+  /** `--isolate` and the colour make two commands for the one matching wall. */
+  async function analyzeWalls(port: number): Promise<Array<{ matched: number }>> {
+    const out = join(await mkdtemp(join(tmpdir(), 'ifc-analyze-viewer-')), 'results.json');
+    await analyzeCommand([SAMPLE_IFC, '--viewer', String(port), '--type', 'IfcWall', '--isolate', '--out', out]);
+    return JSON.parse(await readFile(out, 'utf-8'));
+  }
+
+  it('reports an unreachable viewer once, exits non-zero and still writes the matches', async () => {
+    const viewer = await startViewer(200);
+    await viewer.close();
+    const results = await analyzeWalls(viewer.port);
+    expect(stderr.match(/Could not connect to viewer/g)).toHaveLength(1);
+    expect(stderr).toContain(`Error: Could not connect to viewer at port ${viewer.port}: `);
+    expect(process.exitCode).toBe(1);
+    expect(results[0].matched).toBeGreaterThan(0);
+  });
+
+  it('reports an HTTP error, exits non-zero and sends nothing more', async () => {
+    const viewer = await startViewer(400);
+    try {
+      const results = await analyzeWalls(viewer.port);
+      expect(stderr).toContain('Error: Viewer HTTP 400: Bad Request');
+      expect(process.exitCode).toBe(1);
+      expect(viewer.requests()).toBe(1);
+      expect(results[0].matched).toBeGreaterThan(0);
+    } finally {
+      await viewer.close();
+    }
+  });
+
+  it('stays quiet and exits zero when the viewer accepts every command', async () => {
+    const viewer = await startViewer(200);
+    try {
+      await analyzeWalls(viewer.port);
+      expect(stderr).not.toContain('Error:');
+      expect(process.exitCode).toBe(0);
+      expect(viewer.requests()).toBe(2);
+    } finally {
+      await viewer.close();
+    }
   });
 });

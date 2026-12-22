@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use super::super::{LandXmlGeometryKind, LandXmlPlanGeometry, LandXmlPlanPointLocation};
-use super::state::properties;
+use crate::xml::properties;
 use super::value::{optional_finite, optional_positive, point, points_limited, source_id};
 use super::*;
 

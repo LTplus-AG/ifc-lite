@@ -126,6 +126,15 @@ view.clear();
 
 > **Note:** Undo/redo is handled by the viewer's store (mutationSlice), not directly on MutablePropertyView. In the viewer, use Ctrl+Z / Ctrl+Shift+Z.
 
+Headless hosts that manage their own undo history can pass
+`{ recordPropertyUndo: true }` as the third argument to `createHeadlessMutateAdapter`.
+This lets `undoRecordedMutationOperations` restore a property's previous value,
+IFC type and unit after a `setProperty` call. Recording defaults to off.
+The extra history lives in memory and does not survive serialization (after
+serialization, raw replay cannot distinguish `IFCLOGICAL(.U.)` from an absent
+`$` value across a type change because both record `oldValue: null`).
+The adapter's own `undo()` and `redo()` still return `false`.
+
 Single-quantity edits record `oldQuantityType` and `oldUnit` alongside the old value, so Undo restores the previous quantity class and unit and Redo uses the recorded new metadata. `oldUnit: null` records a previously absent unit. Passing `null` as the unit to `setQuantity` explicitly clears a source unit; omitting it retains the existing source inheritance behavior. Quantity overlays and history use `unitRemoved: true` to distinguish an explicitly removed unit from an older overlay that inherits its source unit. Hosts can replay single-quantity edits through `replayQuantityMutation(view, mutation, 'undo' | 'redo', skipHistory)`; forward `view.applyMutations` uses the same metadata rules. Older history entries did not capture prior metadata: Undo restores their old value while retaining the currently effective class and unit, because a historical type change cannot be reconstructed. Write-only replay targets can omit the optional quantity reader; legacy forward records without a recorded type keep the existing Count fallback. Generated quantity export resolves supported unit names through the same existing unit resolver as properties; unresolved units remain `$`.
 
 Whole-set edits (`createPropertySet`, `deletePropertySet`, `createQuantitySet`, `deleteQuantitySet`, `deleteQuantity`) record the set's overlay rows before and after the edit on the returned mutation's `setOverlay`. A host with its own undo history reverts or re-applies one of them with `view.restoreSetOverlay(mutation.setOverlay.before)` / `(...after)`, which is what the viewer does.
@@ -183,6 +192,38 @@ import { countEffectiveEntityTypes } from '@ifc-lite/data';
 const wallCount = countEffectiveEntityTypes(dataStore, view).get('IFCWALL') ?? 0;
 console.log(wallCount);
 ```
+
+### Reacting to writes
+
+`view.getMutationRevision()` advances on every effective write, but a reader that
+only polls it learns nothing until it is asked again. To be told, subscribe. The
+listener runs after each write to that view, including skip-history and remote
+writes that never touch an application store.
+
+```typescript
+import { MutablePropertyView } from '@ifc-lite/mutations';
+
+const view = new MutablePropertyView(null, 'model-1');
+const stop = view.subscribeOverlayChanges(() => {
+  // Read after the write: the listener is told nothing about what changed.
+  console.log('overlay revision', view.getMutationRevision());
+});
+
+view.setAttribute(42, 'Name', 'Renamed');
+stop(); // later writes no longer call the listener
+```
+
+- **Lifetime.** A subscription lives until its `stop()` is called, and belongs to
+  that view instance. A view that is replaced is a different instance: subscribe
+  to the new one.
+- **Synchronous.** The listener runs inside the write, after the revision has
+  advanced. Read what you need, or schedule the work; do not write to the view
+  from it. An atomic commit or an entity restoration calls
+  it only after the restored entities, indexes and overlay edits are in place,
+  and a throwing listener is logged without interrupting the write.
+- **Repeats.** One write calls the listener once. Restoring an earlier state
+  (undo, redo) can call it several times, once per changed entity, so compare
+  `getMutationRevision()` with the value you last handled before doing work.
 
 ### Change Sets
 

@@ -27,7 +27,7 @@ import {
   compactEntityIndexToColumns,
 } from './compact-entity-index-transport.js';
 import { asSourceBytes, type IfcSourceBytes } from './source-bytes.js';
-import type { IfcDataStore, EntityByIdIndex } from './columnar-parser.js';
+import type { IfcDataStore } from './columnar-parser.js';
 import { attachDataStoreAccessors } from './data-store-accessors.js';
 import { LazyByTypeMap } from './lazy-by-type-map.js';
 import {
@@ -261,7 +261,7 @@ export function fromTransport(
     : undefined;
 
   const entityIndex = {
-    byId: byIdIndex as unknown as EntityByIdIndex,
+    byId: byIdIndex,
     byType,
   };
   const onDemandPropertyMap = new Map(payload.onDemandPropertyMap.map(([k, v]) => [k, [...v]]));
@@ -281,7 +281,7 @@ export function fromTransport(
 
     source: asSourceBytes(source),
     entityIndex,
-    deferredEntityIndex: deferredEntityIndex as unknown as EntityByIdIndex | undefined,
+    deferredEntityIndex: deferredEntityIndex,
 
     strings,
     entities,

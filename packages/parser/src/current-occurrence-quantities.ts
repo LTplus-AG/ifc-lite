@@ -6,7 +6,11 @@ import type { IfcDataStore } from './columnar-parser.js';
 import { hasDanglingDefinedTarget, relatedQuantitySetIds } from './defined-set-order.js';
 import { EntityExtractor } from './entity-extractor.js';
 import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
-import { effectiveMetadataRecord, entityTypeMutation, hasViewAttributeValue, SOURCE_ONLY_VIEW, viewNewEntity, type MetadataReadView } from './effective-metadata-record.js';
+import {
+    effectiveMetadataRecord, entityTypeMutation, hasViewAttributeValue,
+    matchesSourceIndexScope, SOURCE_ONLY_VIEW, sourceIndexScope, viewNewEntity,
+    type MetadataReadView, type SourceIndexScope,
+} from './effective-metadata-record.js';
 import { resolveUnitByRef, type UnitEntityReader } from './project-units.js';
 import {
     MAX_QUANTITY_REFERENCES, SOURCE_CHILD_BUDGET_FAILURE, sourceChildIds, sourceQuantityRead,
@@ -18,9 +22,8 @@ import { nativeChildRefs } from './current-type-quantity-helpers.js';
 import { applyQuantityEdit, createQuantityJournalIndex, deletedQuantitySets, type QuantityJournalView } from './quantity-journal-match.js';
 
 interface ComplexSetValidity { valid: boolean; childRefs: number }
-interface ComplexValidityCache {
+interface ComplexValidityCache extends SourceIndexScope {
     revision: number | undefined;
-    source: IfcDataStore['source'];
     sets: Map<number, ComplexSetValidity>;
 }
 const complexValidityCaches = new WeakMap<IfcDataStore, WeakMap<MetadataReadView | IfcDataStore, ComplexValidityCache>>();
@@ -31,8 +34,8 @@ function complexValidityCache(store: IfcDataStore, view?: MetadataReadView): Com
     const key = view ?? store;
     const revision = view?.getMutationRevision();
     const cached = byView.get(key);
-    if (cached && cached.revision === revision && cached.source === store.source) return cached;
-    const fresh: ComplexValidityCache = { revision, source: store.source, sets: new Map() };
+    if (cached && cached.revision === revision && matchesSourceIndexScope(cached, store)) return cached;
+    const fresh: ComplexValidityCache = { revision, ...sourceIndexScope(store), sets: new Map() };
     if (!view || revision !== undefined) byView.set(key, fresh);
     return fresh;
 }

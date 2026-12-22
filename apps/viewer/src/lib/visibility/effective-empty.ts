@@ -7,42 +7,44 @@ import { isEntityVisible } from '@ifc-lite/renderer/core';
 import type { MeshData, PointCloudAsset } from '@ifc-lite/geometry';
 import type { ViewerState } from '@/store';
 import { toGlobalIdFromModels } from '@/store/globalId';
-import { collectIfcBuildingStoreyElementsWithIfcSpace } from '@/store/basketVisibleSet';
-import type { AggregationRelationships } from '@/utils/aggregation';
+import { collectIfcBuildingStoreyElementsWithIfcSpace, selectedStoreyLocalId, spatialSubtreeRelationships } from '@/store/basketVisibleSet.refs';
+import { getLegacySourceMutationView } from '@/sdk/adapters/model-compat';
 
 /** The renderer's intersection of selected storeys, class filter and isolation. */
 export type VisibilityIsolationState = Pick<ViewerState,
-  'models' | 'ifcDataStore' | 'selectedStoreys' | 'classFilter' | 'isolatedEntities' | 'resolveGlobalIdFromModels'>;
+  'models' | 'mutationViews' | 'ifcDataStore' | 'selectedStoreys' | 'classFilter' | 'isolatedEntities' | 'resolveGlobalIdFromModels'>;
 
 export function computeVisibilityIsolation(state: VisibilityIsolationState): Set<number> | null {
   const { models, ifcDataStore, selectedStoreys, classFilter, isolatedEntities } = state;
   let storeyIsolation: Set<number> | null = null;
   if (selectedStoreys.size > 0) {
     const ids = new Set<number>();
+    let resolvedStorey = false;
     for (const [modelId, model] of models) {
       const hierarchy = model.ifcDataStore?.spatialHierarchy;
       if (!hierarchy) continue;
-      const relationships = model.ifcDataStore?.relationships as AggregationRelationships | undefined;
+      const relationships = spatialSubtreeRelationships(model.ifcDataStore, state.mutationViews.get(modelId));
       for (const storeyId of selectedStoreys) {
-        // Storey selection may contain a local or global id. Resolve a global
-        // id through the store-backed model lookup, including overlay ids.
-        const resolved = state.resolveGlobalIdFromModels(storeyId);
-        const localId = hierarchy.byStorey.has(storeyId)
-          ? storeyId
-          : resolved?.modelId === modelId ? resolved.expressId : -1;
+        const localId = selectedStoreyLocalId(state, modelId, storeyId);
+        if (localId === null) continue;
         const elements = collectIfcBuildingStoreyElementsWithIfcSpace(hierarchy, localId, relationships);
-        for (const id of elements ?? []) ids.add(toGlobalIdFromModels(models, modelId, id));
+        if (!elements) continue;
+        resolvedStorey = true;
+        for (const id of elements) ids.add(toGlobalIdFromModels(models, modelId, id));
       }
     }
     if (models.size === 0 && ifcDataStore?.spatialHierarchy) {
       const hierarchy = ifcDataStore.spatialHierarchy;
-      const relationships = ifcDataStore.relationships as AggregationRelationships | undefined;
+      const relationships = spatialSubtreeRelationships(ifcDataStore, getLegacySourceMutationView(state));
       for (const storeyId of selectedStoreys) {
         const elements = collectIfcBuildingStoreyElementsWithIfcSpace(hierarchy, storeyId, relationships);
-        for (const id of elements ?? []) ids.add(id);
+        if (!elements) continue;
+        resolvedStorey = true;
+        for (const id of elements) ids.add(id);
       }
     }
-    if (ids.size > 0) storeyIsolation = ids;
+    // Moving the last element out of a selected storey must not clear isolation.
+    if (resolvedStorey) storeyIsolation = ids;
   }
 
   const filters = [storeyIsolation, classFilter?.ids ?? null, isolatedEntities]

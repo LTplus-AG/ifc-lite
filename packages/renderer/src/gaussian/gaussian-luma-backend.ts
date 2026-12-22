@@ -17,8 +17,8 @@
  */
 
 import { Buffer, Texture, type Framebuffer, type TextureFormat } from '@luma.gl/core';
-import { WebGPUDevice } from '@luma.gl/webgpu';
-import { SplatRenderer, makeGPUSplatData, type GPUSplatData } from '@luma.gl/splats';
+import { WebGPUDevice } from '@luma.gl/core/webgpu';
+import { SplatRenderer, makeGPUSplatData, type GPUSplatData } from '@luma.gl/engine/splats';
 import { GaussianSplatError } from './gaussian-errors.js';
 import type {
   GaussianBackendFactory, GaussianBackendScene, GaussianDepthInterval, GaussianEncodeCamera, GaussianEncodeTarget,
@@ -45,11 +45,11 @@ export const createLumaGaussianBackend: GaussianBackendFactory = async (raw, ada
     throw new GaussianSplatError('upstream-capability-missing', 'Gaussian rendering needs the WebGPU adapter and its info.');
   }
   // Returning true marks the error handled, so luma does not log it a second time.
-  const device = new WebGPUDevice({ id: 'ifc-lite-gaussian-borrowed', onError: (error) => { onError(error); return true; } }, raw, adapter, info);
-  // The installed renderer must order reverse-Z depth back to front (luma.gl #3619) and
-  // sort by KHR_gaussian_splatting `cameraDistance`, both applied as
-  // patches/@luma.gl__splats@9.4.2.patch. Unpatched builds ignore the props.
-  // The nearest-glass split also needs the depth-interval hook of that patch (#8564).
+  const device = new WebGPUDevice({ id: 'ifc-lite-gaussian-borrowed', ownsHandle: false, onError: (error) => { onError(error); return true; } }, raw, adapter, info, false);
+  // Upstream @luma.gl/engine@10.0.6 includes reverse-Z `depthConvention` (luma.gl #3619) and
+  // the `depthIntervalSamples` hook (#8564); KHR_gaussian_splatting `cameraDistance` sorting
+  // (#12188) and GPU-only/packed columns (#9018) are applied via
+  // patches/@luma.gl__engine@10.0.6.patch. Unpatched builds ignore `sortMetric`.
   const probe = new SplatRenderer(device, { depthConvention: 'reverse', depthIntervalSamples: 4, sortMetric: SORT_METRIC });
   const upstreamReverseZ = probe.props.depthConvention === 'reverse' && probe.props.sortMetric === SORT_METRIC;
   const upstreamDepthInterval = probe.props.depthIntervalSamples === 4;

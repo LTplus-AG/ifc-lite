@@ -807,6 +807,77 @@ fn remove_internal_membrane_removes_a_seam_one_f32_step_apart() {
     assert_eq!(caps_at(&out, 0.0), 0, "the whole membrane goes");
 }
 
+/// A single sheared solid thinner than a bucket cell: a 1 m wide rectangle in a
+/// tilted plane, extruded a few millimetres straight up. Its two end caps lie
+/// that close together, have one outline and
+/// face apart, as a glued seam's two caps do, and all four triangles were
+/// removed. What tells them apart is that the solid lies between them, whichever
+/// way its triangles are wound.
+#[test]
+fn remove_internal_membrane_keeps_the_end_caps_of_a_thin_sheared_solid() {
+    let n = Vector3::new(0.0, 0.0, 1.0);
+    let mut opened = Vec::new();
+    for (degrees, length, depth) in [
+        (25.0_f64, 4.5, 0.005),
+        (25.0, 4.5, 0.002),
+        (25.0, 4.5, 0.0003),
+        (25.0, 1.2, 0.001),
+        (20.0, 8.0, 0.005),
+        (15.0, 8.0, 0.005),
+        (15.0, 4.5, 0.002),
+        (10.0, 6.0, 0.002),
+        (5.0, 8.0, 0.001),
+    ] {
+        let rise = degrees.to_radians().tan();
+        let mut cutter = Mesh::new();
+        for dz in [0.0, depth] {
+            for (x, y) in [(0.0, 0.0), (1.0, 0.0), (1.0, length), (0.0, length)] {
+                cutter.add_vertex(Point3::new(12.0 + x, 7.0 + y, y * rise + dz), n);
+            }
+        }
+        for i in 0..4 {
+            let j = (i + 1) % 4;
+            cutter.add_triangle(i, j, 4 + j);
+            cutter.add_triangle(i, 4 + j, 4 + i);
+        }
+        for t in [[0, 2, 1], [0, 3, 2], [4, 5, 6], [4, 6, 7]] {
+            cutter.add_triangle(t[0], t[1], t[2]);
+        }
+        for (winding, cutter) in [
+            ("outward", cutter.clone()),
+            ("inward", flip_winding(&cutter)),
+        ] {
+            let out = GeometryRouter::remove_internal_membrane(&cutter, n);
+            if out.indices != cutter.indices {
+                opened.push((degrees, length, depth, winding));
+            }
+        }
+    }
+    assert!(opened.is_empty(), "lost their end caps: {opened:?}");
+}
+
+/// Two unit squares glued at z = 0 on a 2 m deep cutter, their caps 2 mm apart.
+/// With a gap between the solids that is still one seam (a bucket cell is 1 cm
+/// here) and goes. When the solids overlap by 2 mm instead, each cap lies inside
+/// the other solid, and both stay. Winding every triangle inward changes
+/// neither.
+#[test]
+fn remove_internal_membrane_allows_a_gap_but_not_an_overlap() {
+    for (upper, left) in [(0.002, 0), (-0.002, 6)] {
+        let mut cutter = prism(&SQUARE, -1.0, 0.0, [false, true]);
+        cutter.merge(&prism(&SQUARE, upper, 1.0, [false, false]));
+        for cutter in [cutter.clone(), flip_winding(&cutter)] {
+            let out =
+                GeometryRouter::remove_internal_membrane(&cutter, Vector3::new(0.0, 0.0, 1.0));
+            assert_eq!(
+                out.triangle_count(),
+                cutter.triangle_count() - 6 + left,
+                "upper solid from z = {upper}"
+            );
+        }
+    }
+}
+
 /// Four 600-gon prisms stacked, each seam a centre fan against a corner fan:
 /// each seam is under the pair budget alone, but together they pass it. The
 /// budget is per mesh, so sampling stops and the seams stay as closed double

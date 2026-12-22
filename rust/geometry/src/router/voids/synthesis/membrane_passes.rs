@@ -24,13 +24,13 @@ pub(super) fn cover(seams: &Seams, matched: &[bool], regions: &mut UnionFind) ->
         let (mut all, mut last) = (true, usize::MAX);
         for s in samples(&c.corners, lateral_inset(&c.corners, seams.tol)) {
             let at = project(seams.uv, s);
-            if last != usize::MAX && seams.holds(last, s, at) {
+            if last != usize::MAX && seams.covers(last, s, at) {
                 continue;
             }
             match side[1 - c.facing]
                 .iter()
                 .copied()
-                .find(|&o| seams.holds(o, s, at))
+                .find(|&o| seams.covers(o, s, at))
             {
                 Some(o) => {
                     regions.union(o as u32, t as u32);

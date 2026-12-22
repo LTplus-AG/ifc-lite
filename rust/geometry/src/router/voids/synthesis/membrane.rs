@@ -63,21 +63,25 @@ impl GeometryRouter {
     /// A cap triangle goes only when it is COVERED: it repeats an
     /// opposite-facing triangle (to `KEY_CELLS`), or every sample across it
     /// (corners included, inset by `lateral_inset`) lies on an opposite-facing
-    /// cap triangle of the same plane. Covering links caps into regions, and a
+    /// cap triangle it can be glued to: up to a bucket cell apart, or overlapping
+    /// by no more than [`Seams::slack`]. Covering links caps into regions, and a
     /// region goes only when all of it is covered, both facings give up the
     /// same area, and its two facings have the same outline: where their
     /// outline edges differ, no opposite cap may reach past one where its own
     /// facing does not (see [`membrane_tris`]). Areas and outlines may differ by
     /// what a few f32 steps move them ([`Seams::slack`]), since the two solids
-    /// can be written, placed or rounded apart. Comparing lateral footprints is not enough.
-    /// Centroid boxes made differently triangulated disks (a centre fan against
-    /// two diagonals) disagree and left half a membrane. Vertex boxes plus equal
-    /// area matched a sheared single solid's TRUE end caps (complementary halves
-    /// on different planes), two stacked prisms on complementary halves of a
-    /// square, congruent caps shifted against each other, two mirrored steps
-    /// whose imbalances cancelled across one bucket, two squares notched on
-    /// opposite edges, whose interior samples all landed on the other side,
-    /// and notches whose opposite corners the two caps fill.
+    /// can be written, placed or rounded apart.
+    ///
+    /// Comparing lateral footprints is not enough. Centroid boxes made
+    /// differently triangulated disks (a centre fan against two diagonals)
+    /// disagree and left half a membrane. Vertex boxes plus equal area matched a
+    /// sheared single solid's TRUE end caps (complementary halves on different
+    /// planes), two stacked prisms on complementary halves of a square, congruent
+    /// caps shifted against each other, two mirrored steps whose imbalances
+    /// cancelled across one bucket, two squares notched on opposite edges, whose
+    /// interior samples all landed on the other side, and notches whose opposite
+    /// corners the two caps fill. A plane test that ignored which side a cap lies
+    /// on matched the true end caps of a sheared solid thinner than a bucket cell.
     ///
     /// `pub(in super::super)` (= `voids`), not `pub(super)`: called from
     /// `prism_cut.rs`, a sibling of `synthesis` under `voids`, not just from
@@ -177,7 +181,6 @@ impl GeometryRouter {
             sides.entry(bk).or_default()[facing].push(caps.len());
             caps.push(CapTri::new(t, bk, facing, geometry, cell));
         }
-        // Same plane means within one bucket cell of it.
         let remove = membrane_tris(opening_mesh, &caps, &sides, &uv, cell);
         if !remove.contains(&true) {
             return opening_mesh.clone();
@@ -213,14 +216,14 @@ mod passes;
 const PAIR_BUDGET: usize = 1 << 20;
 
 /// Which cap triangles are membrane. A triangle is COVERED when it repeats an
-/// opposite-facing triangle of its bucket (to `KEY_CELLS`), or when every sample across
-/// it lies on an opposite-facing triangle of its bucket in the same plane
-/// (within `tol`). Covering links triangles into regions, and a region goes
-/// only when every triangle in it is covered, both facings give up the same
-/// area, and the two facings have the same outline, both up to
-/// [`Seams::slack`], the distance rounding may have moved an outline by. A
-/// stepped cutter's step face stays, and two mirrored steps sharing a bucket
-/// cannot cancel each other's imbalance.
+/// opposite-facing triangle of its bucket (to `KEY_CELLS`), or when every
+/// sample across it lies on an opposite-facing triangle of its bucket that it
+/// can be glued to ([`Seams::covers`]; `tol` is the widest gap). Covering links
+/// triangles into regions, and a region goes only when every triangle in it is
+/// covered, both facings give up the same area, and the two facings have the
+/// same outline, both up to [`Seams::slack`], the distance rounding may have
+/// moved an outline by. A stepped cutter's step face stays, and two mirrored
+/// steps sharing a bucket cannot cancel each other's imbalance.
 fn membrane_tris(
     cutter: &Mesh,
     caps: &[CapTri],
@@ -261,6 +264,7 @@ fn membrane_tris(
         tol,
         cutter,
         rounding: OnceCell::new(),
+        winding: OnceCell::new(),
     };
     let covered = cover(&seams, &matched, &mut regions);
     let roots: Vec<usize> = (0..caps.len())

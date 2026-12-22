@@ -6,6 +6,7 @@
 //! sample and probe points, and the point-on-cap test. Split out to keep
 //! `membrane.rs` under its line budget.
 use crate::math::{v2, v3};
+use crate::mesh_check::signed_volume;
 use crate::Mesh;
 use rustc_hash::FxHashMap;
 use std::cell::OnceCell;
@@ -125,14 +126,21 @@ impl CapFace {
         }
     }
 
-    /// Whether `s` (lateral `at`) is within `tol` of this cap's plane and in
-    /// its lateral box. Most candidates miss the box.
-    fn on_plane(&self, s: [f64; 3], at: [f64; 2], tol: f64) -> bool {
+    /// How far `s` (lateral `at`) lies in front of this cap's plane, negative
+    /// behind it, or `None` outside its lateral box. Most candidates miss the
+    /// box.
+    fn ahead(&self, s: [f64; 3], at: [f64; 2]) -> Option<f64> {
         let [lo, hi] = self.bounds;
         if !(at[0] >= lo[0] && at[0] <= hi[0] && at[1] >= lo[1] && at[1] <= hi[1]) {
-            return false;
+            return None;
         }
-        (v3::dot(self.normal, s) - self.offset).abs() <= tol
+        Some(v3::dot(self.normal, s) - self.offset)
+    }
+
+    /// Whether `s` (lateral `at`) is within `tol` of this cap's plane and in
+    /// its lateral box.
+    fn on_plane(&self, s: [f64; 3], at: [f64; 2], tol: f64) -> bool {
+        self.ahead(s, at).is_some_and(|d| d.abs() <= tol)
     }
 }
 
@@ -148,6 +156,8 @@ pub(super) struct Seams<'a> {
     pub cutter: &'a Mesh,
     /// [`Seams::slack`], which reads every position: only once it is needed.
     pub rounding: OnceCell<f64>,
+    /// [`Seams::outward`], which reads every triangle: only once it is needed.
+    pub winding: OnceCell<bool>,
 }
 
 impl Seams<'_> {
@@ -156,6 +166,32 @@ impl Seams<'_> {
         *self
             .rounding
             .get_or_init(|| rounding_slack(&self.cutter.positions, self.tol))
+    }
+
+    /// Whether the cutter's triangles face out of it. IFC bodies are not
+    /// reliably wound that way.
+    fn outward(&self) -> bool {
+        *self
+            .winding
+            .get_or_init(|| signed_volume(self.cutter) >= 0.0)
+    }
+
+    /// Whether two solids whose caps lie `ahead` of each other ([`CapFace::ahead`])
+    /// can be glued there: they may leave a gap of up to `tol`, but overlap by
+    /// no more than the slack. The two end caps of ONE thin solid look the
+    /// same but for the sign: each lies behind the other, the solid between.
+    fn glued(&self, ahead: f64) -> bool {
+        let apart = ahead.abs();
+        apart <= ROUNDING_MIN
+            || (apart <= self.tol && (apart <= self.slack() || (ahead > 0.0) == self.outward()))
+    }
+
+    /// Whether cap `o` covers the sample `s` (lateral `at`) of an opposite cap:
+    /// `s` is inside it, where the two can be glued.
+    pub(super) fn covers(&self, o: usize, s: [f64; 3], at: [f64; 2]) -> bool {
+        self.faces[o]
+            .as_ref()
+            .is_some_and(|o| o.ahead(s, at).is_some_and(|ahead| self.glued(ahead)) && inside(o, at))
     }
 
     /// Whether `s` (lateral `at`) is on the plane of cap `o` and inside it.
@@ -225,6 +261,10 @@ const LATERAL_INSET_MAX: f64 = 1.0e-3;
 /// How far apart rounding may leave the two solids' copies of one outline, as
 /// a fraction of the largest coordinate: at least eight f32 steps. Unit: dimensionless.
 const ROUNDING_REL: f64 = 8.0 * f32::EPSILON as f64;
+
+/// How far two glued solids may overlap at any distance from the origin.
+/// Below the smallest bucket cell. Unit: model units (m).
+const ROUNDING_MIN: f64 = 1.0e-4;
 
 /// [`ROUNDING_REL`] at the largest coordinate of a cutter's `positions`, at
 /// most a bucket cell.

@@ -38,6 +38,32 @@ export const NORMAL_COORD_THRESHOLD_M = 10000;
  */
 export const MAX_REASONABLE_COORD = 1e7;
 
+/**
+ * How far a vertex may lie from the origin of a model the WASM already moved
+ * there, in metres: 100 km.
+ *
+ * Such a model can hold stray vertices that missed the move and still sit at
+ * their map coordinates. Those lie at least 166 km out (the lowest UTM easting),
+ * while the longest real models, roads and railways, reach some tens of
+ * kilometres. One fixed limit for every batch keeps the box the same in every
+ * batch order (#14443); it used to be 10 km for the first batch only.
+ */
+export const RTC_LOCAL_LIMIT_M = 100_000;
+
+/** A box over some geometry, and whether a vertex was left out of it. */
+export interface BoundsScan {
+    bounds: AABB;
+    dropped: boolean;
+}
+
+/** An AABB holding no point; expanding it by any box gives that box. */
+export function createEmptyBounds(): AABB {
+    return {
+        min: { x: Infinity, y: Infinity, z: Infinity },
+        max: { x: -Infinity, y: -Infinity, z: -Infinity },
+    };
+}
+
 /** True when `bounds` contains at least one finite point. */
 export function hasValidBounds(bounds: AABB): boolean {
     return bounds.min.x !== Infinity && bounds.max.x !== -Infinity;
@@ -61,12 +87,12 @@ export function expandBoundsInPlace(target: AABB, addition: AABB): void {
     target.max.z = Math.max(target.max.z, addition.max.z);
 }
 
-/** True when all six coordinates of `bounds` lie within `NORMAL_COORD_THRESHOLD_M`. */
-export function boundsWithinNormalThreshold(bounds: AABB): boolean {
+/** True when all six coordinates of `bounds` lie within `limit`. */
+export function boundsWithin(bounds: AABB, limit: number): boolean {
     return [
         bounds.min.x, bounds.min.y, bounds.min.z,
         bounds.max.x, bounds.max.y, bounds.max.z,
-    ].every((value) => Math.abs(value) < NORMAL_COORD_THRESHOLD_M);
+    ].every((value) => Math.abs(value) < limit);
 }
 
 /** True when `bounds` centroid distance or extent exceeds `NORMAL_COORD_THRESHOLD_M`. */
@@ -121,7 +147,7 @@ export function buildCoordinateInfo(
 export function scanBounds(
     meshes: MeshData[],
     threshold: number = MAX_REASONABLE_COORD,
-): { bounds: AABB; dropped: boolean } {
+): BoundsScan {
     let minX = Infinity, minY = Infinity, minZ = Infinity;
     let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
     let dropped = false;

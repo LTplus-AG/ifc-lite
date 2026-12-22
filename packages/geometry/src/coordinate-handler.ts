@@ -16,14 +16,17 @@ import type { MeshData } from './types.js';
 import type { AABB, CoordinateInfo, Vec3 } from './coordinate-types.js';
 import { finiteVec3, resolveWasmMetadataFrame, type RtcFrame } from './rtc-frame.js';
 import { inferWasmRtcApplied } from './coordinate-rtc-policy.js';
+import { scanInstancedShard } from './instanced-shard-bounds.js';
 import {
     MAX_REASONABLE_COORD,
     NORMAL_COORD_THRESHOLD_M,
+    RTC_LOCAL_LIMIT_M,
     boundsNeedsShift,
     boundsRequireIncrementalShift,
-    boundsWithinNormalThreshold,
+    boundsWithin,
     buildCoordinateInfo,
     calculateBoundsCentroid,
+    createEmptyBounds,
     createZeroBounds,
     expandBoundsInPlace,
     hasValidBounds,
@@ -31,6 +34,7 @@ import {
     scanBounds,
     shiftBoundsBy,
     shiftPositionsInPlace,
+    type BoundsScan,
 } from './coordinate-bounds.js';
 export type { AABB, CoordinateInfo, Vec3 } from './coordinate-types.js';
 export { NORMAL_COORD_THRESHOLD_M } from './coordinate-bounds.js';
@@ -42,23 +46,24 @@ export class CoordinateHandler {
     private readonly MAX_REASONABLE_COORD = MAX_REASONABLE_COORD;
 
     // For incremental processing
-    private accumulatedBounds: AABB | null = null;
+    // Two boxes over the same geometry: everything but garbage, and only what
+    // lies within RTC_LOCAL_LIMIT_M. Both grow by plain unions, so neither
+    // depends on batch order; `modelBounds` picks one of them (#14443).
+    private allBounds: AABB = createEmptyBounds();
+    private localBounds: AABB = createEmptyBounds();
     private shiftCalculated: boolean = false;
 
-    // Count of batches after the frame decision that held a vertex outside
-    // MAX_REASONABLE_COORD (#5210). The vertex is filtered out, not reported
-    // to the caller, so this is the only signal that the mesher emitted one.
-    // Surfaced on `CoordinateInfo`.
+    // Count of batches that held a vertex outside MAX_REASONABLE_COORD
+    // (#5210). The vertex is filtered out, not reported to the caller, so this
+    // is the only signal that the mesher emitted one. Surfaced on `CoordinateInfo`.
     private boundsRecoveryFallbackCount: number = 0;
 
     // Authoritative pre-pass state. Undefined is reserved for native producers
     // that cannot report their coordinate frame and therefore need inference.
     private wasmRtcApplied: boolean | undefined = undefined;
-    // Set once the first batch settled the frame of a producer whose later
-    // batches need no shift: they are filtered at MAX_REASONABLE_COORD only.
-    private frameValidated: boolean = false;
-    // Active threshold used by both bounds validation and position cleanup.
-    private activeThreshold: number = MAX_REASONABLE_COORD;
+    // The producer cannot report its frame, but its coordinates look (or, on
+    // the trusted native path, are known to be) already local.
+    private localFrameInferred: boolean = false;
 
     // World→render metadata supplied by the WASM pre-pass (issue #945). These
     // are reported on CoordinateInfo so external viewers can map externally-
@@ -77,20 +82,10 @@ export class CoordinateHandler {
     /**
      * Calculate the bounding box over every vertex of all meshes (filtering out corrupted values)
      * @param meshes - Meshes to calculate bounds from
-     * @param maxCoord - Optional max coordinate threshold (default: MAX_REASONABLE_COORD).
-     *   NOTE: Not applied once the frame is validated: a long infrastructure
-     *   model may reach past the first batch's 10 km threshold, so later batches
-     *   drop only garbage, and a batch that held any is counted (#5210).
+     * @param maxCoord - Max coordinate threshold (default: MAX_REASONABLE_COORD)
      */
-    calculateBounds(meshes: MeshData[], maxCoord?: number): AABB {
-        if (this.frameValidated && this.shiftCalculated) return this.scanValidatedBatch(meshes);
-        return scanBounds(meshes, maxCoord ?? this.MAX_REASONABLE_COORD).bounds;
-    }
-
-    private scanValidatedBatch(meshes: MeshData[]): AABB {
-        const { bounds, dropped } = scanBounds(meshes, this.MAX_REASONABLE_COORD);
-        if (dropped) this.boundsRecoveryFallbackCount++;
-        return bounds;
+    calculateBounds(meshes: MeshData[], maxCoord: number = this.MAX_REASONABLE_COORD): AABB {
+        return scanBounds(meshes, maxCoord).bounds;
     }
 
     /** Check if coordinate shift is needed */
@@ -130,12 +125,28 @@ export class CoordinateHandler {
         return this.buildInfo({ x: 0, y: 0, z: 0 }, zero, createZeroBounds(), false);
     }
 
-    private accumulateBatchBounds(batchBounds: AABB): void {
-        if (this.accumulatedBounds === null) {
-            this.accumulatedBounds = batchBounds;
-        } else {
-            expandBoundsInPlace(this.accumulatedBounds, batchBounds);
-        }
+    /** Grow both boxes by one batch and return the batch's own box. */
+    private accumulate(scan: (limit: number) => BoundsScan): AABB {
+        const { bounds, dropped } = scan(this.MAX_REASONABLE_COORD);
+        if (dropped) this.boundsRecoveryFallbackCount++;
+        expandBoundsInPlace(this.allBounds, bounds);
+        // Only a batch that reaches past the limit needs a second pass.
+        const local = !hasValidBounds(bounds) || boundsWithin(bounds, RTC_LOCAL_LIMIT_M)
+            ? bounds
+            : scan(RTC_LOCAL_LIMIT_M).bounds;
+        expandBoundsInPlace(this.localBounds, local);
+        return bounds;
+    }
+
+    /**
+     * The model's box. A model known to be moved to the origin leaves out what
+     * lies beyond RTC_LOCAL_LIMIT_M. An inferred one does too, unless all its
+     * geometry lies out there: then the inference was wrong, not the geometry.
+     */
+    private modelBounds(): AABB {
+        if (this.wasmRtcApplied === true) return this.localBounds;
+        if (this.localFrameInferred && hasValidBounds(this.localBounds)) return this.localBounds;
+        return this.allBounds;
     }
 
     private shiftBatchPositions(meshes: MeshData[], shift: Vec3, threshold?: number): void {
@@ -215,44 +226,39 @@ export class CoordinateHandler {
      * authoritative frame first through `setWasmMetadata`.
      */
     processMeshesIncremental(batch: MeshData[]): void {
-        // Applied WASM RTC uses the stricter post-RTC validation threshold.
-        // Known-not-applied and unknown native coordinates start broad.
-        this.activeThreshold = this.wasmRtcApplied === true
-            ? NORMAL_COORD_THRESHOLD_M
-            : this.MAX_REASONABLE_COORD;
-        this.accumulateBatchBounds(this.calculateBounds(batch, this.activeThreshold));
+        const batchBounds = this.accumulate((limit) => scanBounds(batch, limit));
 
-        // Calculate shift on first batch if needed
-        if (!this.shiftCalculated && this.accumulatedBounds && hasValidBounds(this.accumulatedBounds)) {
-            const centroid = this.calculateCentroid(this.accumulatedBounds);
-            const requiresShift = boundsRequireIncrementalShift(this.accumulatedBounds, centroid);
-            const withinThreshold = boundsWithinNormalThreshold(this.accumulatedBounds);
-            const wasmRtcApplied = this.wasmRtcApplied
-                ?? inferWasmRtcApplied(batch, NORMAL_COORD_THRESHOLD_M);
-
-            if (wasmRtcApplied) {
-                // Recalculate bounds excluding outliers (use stricter threshold)
-                this.accumulatedBounds = this.calculateBounds(batch, NORMAL_COORD_THRESHOLD_M);
-                this.activeThreshold = NORMAL_COORD_THRESHOLD_M;
-            }
-
-            // Check if shift is needed (>10km from origin) AND WASM didn't already apply RTC
-            if (requiresShift && !wasmRtcApplied) {
+        // Decide the shift on the first batch that has usable flat geometry
+        if (!this.shiftCalculated && hasValidBounds(batchBounds)) {
+            const centroid = this.calculateCentroid(batchBounds);
+            this.localFrameInferred = this.wasmRtcApplied === undefined
+                && inferWasmRtcApplied(batch, NORMAL_COORD_THRESHOLD_M);
+            // Shift only when far from the origin AND WASM didn't already apply RTC
+            if (!this.localFrameInferred && this.wasmRtcApplied !== true
+                && boundsRequireIncrementalShift(batchBounds, centroid)) {
                 this.originShift = centroid;
             }
-
-            // Independent of whether RTC was actually needed. Unknown native
-            // producers retain the legacy inference behavior.
-            this.frameValidated = wasmRtcApplied ||
-                (this.wasmRtcApplied === false && !requiresShift && withinThreshold &&
-                    this.originShift.x === 0 && this.originShift.y === 0 && this.originShift.z === 0);
             this.shiftCalculated = true;
         }
 
-        // Apply shift to this batch (only if we determined shift is needed AND WASM didn't already apply)
-        // Use the same threshold for vertex cleanup as was used for bounds calculation
         if (this.originShift.x !== 0 || this.originShift.y !== 0 || this.originShift.z !== 0) {
-            this.shiftBatchPositions(batch, this.originShift, this.activeThreshold);
+            this.shiftBatchPositions(batch, this.originShift);
+        }
+    }
+
+    /**
+     * Grow the model's box by GPU-instanced occurrences. They never become flat
+     * meshes, so without this an element drawn only as instances is missing
+     * from the bounds. They take no part in the shift decision.
+     */
+    processInstancedShards(shards: readonly ArrayBuffer[]): void {
+        for (const shard of shards) {
+            try {
+                this.accumulate((limit) => scanInstancedShard(shard, limit));
+            } catch (err) {
+                // The renderer skips an unreadable shard; it must not cost the batch its flat meshes.
+                console.warn('[CoordinateHandler] unreadable instanced shard left out of the bounds:', err);
+            }
         }
     }
 
@@ -264,23 +270,19 @@ export class CoordinateHandler {
      * need the bounds, so the viewport can fit the camera while streaming.
      */
     processTrustedMeshesIncremental(batch: MeshData[]): void {
-        const batchBounds = this.scanValidatedBatch(batch);
-        if (!hasValidBounds(batchBounds)) {
+        if (!hasValidBounds(this.accumulate((limit) => scanBounds(batch, limit)))) {
             return;
         }
 
-        this.accumulateBatchBounds(batchBounds);
         this.originShift = { x: 0, y: 0, z: 0 };
-        this.frameValidated = true;
+        this.localFrameInferred = true;
         this.shiftCalculated = true;
-        this.activeThreshold = NORMAL_COORD_THRESHOLD_M;
     }
 
     /** Get current coordinate info (for incremental updates) */
     getCurrentCoordinateInfo(): CoordinateInfo | null {
-        if (!this.accumulatedBounds || !hasValidBounds(this.accumulatedBounds)) {
-            return null;
-        }
+        const bounds = this.modelBounds();
+        if (!hasValidBounds(bounds)) return null;
 
         const hasLargeCoordinates =
             this.originShift.x !== 0 ||
@@ -289,8 +291,9 @@ export class CoordinateHandler {
 
         return this.buildInfo(
             this.originShift,
-            this.accumulatedBounds,
-            this.shiftBounds(this.accumulatedBounds, this.originShift),
+            // Copied: the accumulated boxes keep growing after this snapshot
+            { min: { ...bounds.min }, max: { ...bounds.max } },
+            this.shiftBounds(bounds, this.originShift),
             hasLargeCoordinates,
         );
     }
@@ -341,12 +344,12 @@ export class CoordinateHandler {
      * Reset incremental state (for new file)
      */
     reset(): void {
-        this.accumulatedBounds = null;
+        this.allBounds = createEmptyBounds();
+        this.localBounds = createEmptyBounds();
         this.shiftCalculated = false;
         this.originShift = { x: 0, y: 0, z: 0 };
         this.wasmRtcApplied = undefined;
-        this.frameValidated = false;
-        this.activeThreshold = this.MAX_REASONABLE_COORD;
+        this.localFrameInferred = false;
         this.appliedWasmRtcOffset = null;
         this.wasmRtcFrame = undefined;
         this.lengthUnitScale = undefined;

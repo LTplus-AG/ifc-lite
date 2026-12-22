@@ -7,6 +7,9 @@
  * depend on which batch arrives first. Later batches used to sample only the
  * first and last vertex of each mesh: a mesh whose extreme vertex sits in the
  * middle counted in full only when its batch happened to be the first one.
+ *
+ * For a model the WASM moved to the origin, the limit for stray vertices
+ * differed too: 10 km in the first batch, 10,000 km in every later one.
  */
 
 import { describe, it, expect } from 'vitest';
@@ -52,5 +55,53 @@ describe('model bounds in every batch order (#14443)', () => {
     const handler = new CoordinateHandler();
     for (const k of order) handler.processTrustedMeshesIncremental([MODEL[k]()]);
     expect(handler.getFinalCoordinateInfo().shiftedBounds).toEqual(EXPECTED);
+  });
+});
+
+/** A mesh reaching from the origin to `x`, with the extreme vertex in the middle. */
+function reach(expressId: number, x: number): MeshData {
+  return { ...mesh(expressId, 1), positions: new Float32Array([0, 0, 0, x, 1, 0, 1, 0, 1]) };
+}
+
+describe('model already moved to the origin: one limit in every batch (#14443)', () => {
+  const RTC = { x: 2_600_000, y: 1_200_000, z: 0 };
+  const load = (...batches: MeshData[][]) => {
+    const handler = new CoordinateHandler();
+    handler.setWasmMetadata(1, RTC);
+    for (const batch of batches) handler.processMeshesIncremental(batch);
+    return handler.getFinalCoordinateInfo().shiftedBounds;
+  };
+  const building = () => reach(1, 40);
+  // Strays sit where the model was before the move: its map coordinates.
+  const strays = [['UTM, lowest easting', 166_000], ['LV95 northing', 1_200_000], ['LV95 easting', 2_600_000]] as const;
+
+  it.each(strays)('leaves out a stray vertex in the first or a later batch: %s', (_name, x) => {
+    const first = load([reach(2, x)], [building()]);
+    const later = load([building()], [reach(2, x)]);
+    const together = load([building(), reach(2, x)]);
+    expect(first.max.x).toBe(40);
+    expect(later).toEqual(first);
+    expect(together).toEqual(first);
+  });
+
+  it('keeps a 30 km railway whole, whichever end arrives first', () => {
+    const pieces = [() => reach(1, 1_000), () => reach(2, 15_000), () => reach(3, 30_000)];
+    for (const [a, b, c] of ORDERS) {
+      expect(load([pieces[a]()], [pieces[b]()], [pieces[c]()]).max.x).toBe(30_000);
+    }
+  });
+
+  it('keeps the railway and drops the stray when both are present', () => {
+    const pieces = [() => building(), () => reach(2, 30_000), () => reach(3, 2_600_000)];
+    for (const [a, b, c] of ORDERS) {
+      expect(load([pieces[a]()], [pieces[b]()], [pieces[c]()]).max.x).toBe(30_000);
+    }
+  });
+
+  it('keeps every batch of a native model whose element origins are map coordinates', () => {
+    const handler = new CoordinateHandler();
+    for (const e of [500_000, 500_100, 500_050]) handler.processMeshesIncremental([mesh(1, 1, [e, 5_000_000, 0])]);
+    const { min, max } = handler.getFinalCoordinateInfo().originalBounds;
+    expect([min.x, max.x]).toEqual([500_000, 500_101]);
   });
 });

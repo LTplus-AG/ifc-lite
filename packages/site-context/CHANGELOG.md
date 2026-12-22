@@ -1,5 +1,24 @@
 # @ifc-lite/site-context
 
+## 0.3.0
+
+### Minor Changes
+
+- [#14486](https://github.com/LTplus-AG/ifc-lite/pull/14486) [`9c6427d`](https://github.com/LTplus-AG/ifc-lite/commit/9c6427dd344c02a4e045efe956a78f80b7e4ed33) Thanks [@louistrue](https://github.com/louistrue)! - Worldwide building footprints now stand in the right place for models in a national grid that needs a datum grid, such as RD New (EPSG:28992) or the British National Grid (EPSG:27700). Before, they were drawn with an approximate shift: about 170 m off in Amsterdam and 2 m in London. The viewer loads the datum grid, and refuses the layer with a reason when the grid is not available.
+  
+  `contextSnapshotFromFootprintIntermediate`, `createElevationGridSampler` and `readTerrainGround` take an optional CRS engine that can load the grid. Without one they refuse such a target instead of approximating it. `ifc-lite site-context --import-footprints` runs offline and refuses it too; use a UTM zone there.
+
+- [#14364](https://github.com/LTplus-AG/ifc-lite/pull/14364) [`31aa0c0`](https://github.com/LTplus-AG/ifc-lite/commit/31aa0c03fa890c2442b9e38c00899a01813b7dbc) Thanks [@louistrue](https://github.com/louistrue)! - Share the bounded COG transport from `@ifc-lite/geodata-ch` and add schema-2 provider-neutral context snapshots, declarative worldwide provider planning (Swiss, 3DBAG, PLATEAU Japan, Copernicus DEM, footprints), dateline elevation mosaics, rights-gated frozen offline packages, corridor planning, solar shadow analysis, and geodetic control certification in `@ifc-lite/site-context`.
+
+- [#14395](https://github.com/LTplus-AG/ifc-lite/pull/14395) [`63559ab`](https://github.com/LTplus-AG/ifc-lite/commit/63559abdc963bff346ec9a18fcc0542196c9c9f7) Thanks [@louistrue](https://github.com/louistrue)! - Add browser-direct worldwide terrain (`prepareTerrainTileSnapshot`, `readTerrainGround`, Planetary Computer Copernicus GLO-30 catalog fallback) and public Overture GeoParquet footprint (`readOvertureFootprints`) providers with bounded transfers, strict URL/redirect guards, and Esri World Imagery default-off attribution gating in the viewer.
+
+### Patch Changes
+
+- Updated dependencies [[`31aa0c0`](https://github.com/LTplus-AG/ifc-lite/commit/31aa0c03fa890c2442b9e38c00899a01813b7dbc), [`31aa0c0`](https://github.com/LTplus-AG/ifc-lite/commit/31aa0c03fa890c2442b9e38c00899a01813b7dbc), [`d122ee2`](https://github.com/LTplus-AG/ifc-lite/commit/d122ee2e960a87d9b0f2d5dd0e0af1444e64be3a)]:
+  - @ifc-lite/tiles3d@0.3.0
+  - @ifc-lite/geodata-ch@0.4.0
+  - @ifc-lite/geo@0.3.0
+
 ## 0.2.0
 
 ### Minor Changes

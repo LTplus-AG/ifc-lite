@@ -1,6 +1,6 @@
 {
   "name": "@ifc-lite/rhino3dm",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "engines": {
     "node": ">=22.0.0"
   },

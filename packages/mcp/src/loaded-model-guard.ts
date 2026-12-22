@@ -108,9 +108,3 @@ export async function rejectHiddenSource(target: string, ctx: PathContext, shown
     throw new ToolExecutionError({ code: ToolErrorCode.PERMISSION_DENIED, message: `Access to ${shown} is not permitted for this token.` });
   }
 }
-
-/** The same for the file `loaded` was read from, once it is parsed: the token or the file may have changed since the path was checked. */
-export async function rejectHiddenLoad(loaded: ListedModel, ctx: PathContext, shown: string): Promise<void> {
-  const source = getLoadedSource(loaded);
-  if (source) await rejectHiddenSource(source.path, ctx, shown, source);
-}

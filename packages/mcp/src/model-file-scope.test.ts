@@ -163,6 +163,42 @@ describe('without --allow', () => {
   });
 });
 
+describe('without --allow, when the token changes during a load', () => {
+  const narrowTo = (server: { setScope(scope: ReturnType<typeof readOnlyScope>): void }, modelIds: string[]) =>
+    server.setScope({ ...readOnlyScope(), modelIds });
+
+  it('loads nothing from a folder that is no longer allowed', async () => {
+    const narrowed = await client();
+    hooks.parsed = () => narrowTo(narrowed.server, ['bridge']);
+    const path = at('tower', 'annex.ifc');
+    expect(await narrowed.refused('model_load', { file_path: path, model_id: 'bridge' })).toEqual(outside(path));
+    expect(await narrowed.bridgeHolds()).toEqual(['bridge']);
+    expect(registry.list().map((model) => model.id)).toEqual(['tower', 'bridge']);
+  });
+
+  it('loads from a folder that still holds a model the token may read', async () => {
+    await writeFile(at('bridge', 'annex.ifc'), ifcOf('annex'));
+    const narrowed = await client();
+    hooks.parsed = () => narrowTo(narrowed.server, ['bridge']);
+    await narrowed.works('model_load', { file_path: at('bridge', 'annex.ifc'), model_id: 'bridge' });
+    expect(await narrowed.bridgeHolds()).toEqual(['annex']);
+  });
+
+  it('checks once more when the token changes during the check after the parse', async () => {
+    const narrowed = await client(['bridge', 'tower', 'custom']);
+    let checking = false;
+    // It is looked up after `tower`, which has made the folder an allowed one by then.
+    registry.add(Object.defineProperty({ ...registry.get('bridge')!, id: 'custom' }, 'filePath', { get: () => {
+      if (checking) narrowTo(narrowed.server, ['bridge']);
+      return at('bridge', 'custom.ifc');
+    } }));
+    hooks.parsed = () => { checking = true; };
+    const path = at('tower', 'annex.ifc');
+    expect(await narrowed.refused('model_load', { file_path: path, model_id: 'bridge' })).toEqual(outside(path));
+    expect(await narrowed.bridgeHolds()).toEqual(['bridge']);
+  });
+});
+
 describe('with --allow on a folder that holds several models', () => {
   it('opens the file of a hidden model under no id and no other name', async () => {
     const limited = await client(['bridge'], [scratch]);

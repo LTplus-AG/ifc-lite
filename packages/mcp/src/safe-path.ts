@@ -33,6 +33,7 @@ import type { AuthScope } from './auth/scope.js';
 import type { LoadedModel, ServerConfig } from './context.js';
 import { ToolErrorCode, ToolExecutionError } from './errors.js';
 import { mayRead, rejectHiddenSource, rejectLoadedModel, tokenOf } from './loaded-model-guard.js';
+import { getLoadedSource } from './loaded-source.js';
 import { buildSafeWritePlan, type SafeWritePlan } from './safe-write-plan.js';
 import { canonicalise, lstatIfPresent, type PathMode } from './canonical-path.js';
 
@@ -119,6 +120,26 @@ export async function resolveSafePath(
   mode: PathMode,
 ): Promise<string> {
   return (await resolveSafePathWithRoots(raw, ctx, mode, mode, `'${String(raw)}'`)).canonical;
+}
+
+/**
+ * Check the file `loaded` was read from once more after the parse, with the token as it is then: it must be in an
+ * allowed folder, and not be the file of a model the token may not read. The file is the one that was opened, whatever
+ * is at the path now. A model without a local file passes. `source` is the path the caller gave.
+ *
+ * Without `modelIds` no model is hidden, and the folders are not checked again: they can only have changed because a
+ * model was unloaded.
+ *
+ * Gives a test whether the token still has the limit it was checked with. If not, check again.
+ */
+export async function recheckLoadedFile(loaded: LoadedModel, ctx: PathContext, source: string): Promise<() => boolean> {
+  const file = getLoadedSource(loaded);
+  if (!file) return () => true;
+  const limit = () => (tokenOf(ctx)?.modelIds ?? []).join('\n');
+  const checked = limit();
+  if (checked) ensureWithinRoots(file.path, await buildAllowedRoots(ctx), source);
+  await rejectHiddenSource(file.path, ctx, `'${source}'`, file);
+  return () => limit() === checked;
 }
 
 /**

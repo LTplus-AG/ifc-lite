@@ -13,6 +13,7 @@ import { createRequire } from 'node:module';
 import { describe, it } from 'node:test';
 import { EDGE_UNIFORM_BYTES, packEdgeUniforms } from './edge-params.js';
 import { edgeShaderSource } from './shaders/edges.wgsl.js';
+import { ghostShaderSource } from './shaders/ghost.wgsl.js';
 import { mainShaderSource } from './shaders/main.wgsl.js';
 import type { Mat4 } from './types.js';
 
@@ -21,19 +22,20 @@ const { WgslExec, WgslParser } = createRequire(import.meta.url)('wgsl_reflect') 
 
 const SIZE = 12;
 
-interface Surface { id: number; smooth?: boolean; lod1Face?: boolean; selected?: boolean; roughness?: number; depth?: number; override?: boolean }
+interface Surface { id: number; smooth?: boolean; lod1Face?: boolean; selected?: boolean; roughness?: number; depth?: number; override?: boolean; ghost?: boolean }
 
 const TILE_A: Surface = { id: 4001, smooth: true, roughness: 0.94 };
 const TILE_B: Surface = { id: 4002, smooth: true, roughness: 0.94 };
 const WALL: Surface = { id: 77, roughness: 0.9 };
 const SLAB: Surface = { id: 78, roughness: 0.9 };
 
-/** The statements that fill the id attachment, cut from the shipped main shader. */
-function idOutputStatements(): string {
-  const from = mainShaderSource.indexOf('out.objectIdEncoded = encodeId24(input.entityId);');
-  const to = mainShaderSource.indexOf('return out;', from);
-  assert.ok(from > 0 && to > from, 'the main shader still fills the id attachment');
-  return mainShaderSource.slice(from, to);
+/** The statements that fill the id attachment, cut from the shipped main or X-Ray ghost shader. */
+function idOutputStatements(ghost: boolean): string {
+  const [source, output] = ghost ? [ghostShaderSource, 'ghost'] : [mainShaderSource, 'out'];
+  const from = source.indexOf(`${output}.objectIdEncoded = encodeId24(input.entityId);`);
+  const to = source.indexOf(`return ${output};`, from);
+  assert.ok(from > 0 && to > from, 'the shader still fills the id attachment');
+  return source.slice(from, to);
 }
 
 function functionSource(name: string): string {
@@ -43,6 +45,7 @@ function functionSource(name: string): string {
 
 /** The rgba8 texel the main pass stores for a surface. */
 function idTexel(surface: Surface, hdr: boolean): number[] {
+  const output = surface.ghost ? 'ghost' : 'out';
   const code = `
     struct FragmentInput { entityId: u32 }
     struct FragmentOutput { objectIdEncoded: vec4<f32> }
@@ -61,9 +64,9 @@ function idTexel(surface: Surface, hdr: boolean): number[] {
       let isSelected = ${surface.selected ?? false};
       let reflectionRoughness = ${(surface.selected ? 1 : surface.roughness ?? 0.9).toFixed(6)};
       let entityOverride = vec4<f32>(1.0, 0.0, 0.0, ${surface.override ? '1.0' : '-1.0'});
-      var out: FragmentOutput;
-      ${idOutputStatements()}
-      let e = out.objectIdEncoded;
+      var ${output}: FragmentOutput;
+      ${idOutputStatements(surface.ghost ?? false)}
+      let e = ${output}.objectIdEncoded;
       result[0] = e.r; result[1] = e.g; result[2] = e.b; result[3] = e.a;
     }`;
   const result = new Float32Array(4);
@@ -136,6 +139,12 @@ describe('edge pass at the seam between two entities', () => {
 
   it('draws no line between tiles painted by a colour override', () => {
     assert.equal(darkeningAtSeam({ ...TILE_A, override: true }, { ...TILE_B, override: true }, true), 0);
+  });
+
+  it('treats the ghosts of the X-Ray view the same way', () => {
+    assert.equal(darkeningAtSeam({ ...TILE_A, ghost: true }, { ...TILE_B, ghost: true }), 0, 'two ghosted tiles');
+    assert.equal(darkeningAtSeam({ ...TILE_A, ghost: true }, TILE_B), 0, 'a ghosted tile against a solid one');
+    assert.ok(darkeningAtSeam({ ...WALL, ghost: true }, { ...SLAB, ghost: true }) > 0.2, 'two ghosted elements');
   });
 
   it('keeps the line around a selected tile', () => {

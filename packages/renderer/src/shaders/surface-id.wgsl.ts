@@ -43,7 +43,9 @@ export const surfaceIdReadWgsl = `
         }
 
         // Id 0 is no entity (sky, overlays). Two smooth surfaces are tiles of
-        // one: only a real step or crease between them is an edge.
+        // one: the id change is no edge there. The depth and crease tests still
+        // apply, as they do inside a tile: a step under about 1% of the view
+        // distance between parallel faces gets no line in either place.
         fn entitiesDiffer(a: vec4<f32>, b: vec4<f32>) -> bool {
           let idA = decodeId24(a);
           let idB = decodeId24(b);

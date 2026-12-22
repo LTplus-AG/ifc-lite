@@ -4,9 +4,10 @@
 
 use super::outline::trim_polyline;
 use super::ProfileProcessor;
+use crate::curve_source::{trim_bound, CartesianTrimRead, TrimBound};
 use crate::tessellation::scale_segments;
 use crate::{Error, Point3, Result, Vector3};
-use ifc_lite_core::{slot, AttributeValue, DecodedEntity, EntityDecoder, IfcType};
+use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
 use std::f64::consts::PI;
 
 impl ProfileProcessor {
@@ -185,32 +186,26 @@ impl ProfileProcessor {
 
         let trims = crate::trimmed_curve::TrimSelectors::read(trimmed);
         let angle_scale = decoder.plane_angle_to_radians();
-        let start_angle = self
-            .trim_to_angle_3d(
-                trims.first,
+        // The angle of one bound in the conic's local frame: a parameter is an
+        // angle in the file's plane angle unit, a point is projected onto the
+        // placement's axes, which keeps an out-of-plane placement right.
+        let mut angle = |attr| -> Result<Option<f64>> {
+            let bound = trim_bound(
+                attr,
                 trims.cartesian,
-                &center,
-                &x_axis,
-                &y_axis,
-                radius,
-                radius2,
-                angle_scale,
+                CartesianTrimRead::CanonicalLeaf,
                 decoder,
-            )?
-            .unwrap_or(0.0);
-        let mut end_angle = self
-            .trim_to_angle_3d(
-                trims.second,
-                trims.cartesian,
-                &center,
-                &x_axis,
-                &y_axis,
-                radius,
-                radius2,
-                angle_scale,
-                decoder,
-            )?
-            .unwrap_or(2.0 * PI);
+            )?;
+            Ok(bound.map(|bound| match bound {
+                TrimBound::Point(p) => {
+                    let d = Point3::from(p) - center;
+                    (d.dot(&y_axis) / radius2).atan2(d.dot(&x_axis) / radius)
+                }
+                TrimBound::Parameter(v) => v * angle_scale,
+            }))
+        };
+        let start_angle = angle(trims.first)?.unwrap_or(0.0);
+        let mut end_angle = angle(trims.second)?.unwrap_or(2.0 * PI);
 
         // Wrap so a sense-T arc whose end angle dropped below the start (crossed
         // the 0/360° seam) stays the short arc, not its ~360° complement.
@@ -227,59 +222,6 @@ impl ProfileProcessor {
             end_angle,
             decoder,
         ))
-    }
-
-    /// Resolve one bound of an `IfcTrimmingSelect` on a 3D-placed conic to an
-    /// angle in the conic's local frame. `IfcParameterValue` bounds are angles in
-    /// the project's PLANEANGLEUNIT (scaled by `angle_scale`); `IfcCartesianPoint`
-    /// bounds are projected onto the placement's X/Y axes and read off as
-    /// `atan2`. Mirrors `extract_trim_select` + the 2D `to_angle` closure, but
-    /// keeps the full 3D point so out-of-plane placements resolve correctly.
-    #[allow(clippy::too_many_arguments)]
-    fn trim_to_angle_3d(
-        &self,
-        attr: Option<&AttributeValue>,
-        prefer_cartesian: bool,
-        center: &Point3<f64>,
-        x_axis: &Vector3<f64>,
-        y_axis: &Vector3<f64>,
-        radius: f64,
-        radius2: f64,
-        angle_scale: f64,
-        decoder: &mut EntityDecoder,
-    ) -> Result<Option<f64>> {
-        let Some(list) = attr.and_then(|a| a.as_list()) else {
-            return Ok(None);
-        };
-        let mut param: Option<f64> = None;
-        let mut point: Option<Point3<f64>> = None;
-
-        for item in list {
-            if let Some(value) = item.typed_value("IFCPARAMETERVALUE") {
-                param = value.as_float();
-                continue;
-            }
-            // A reference to an IfcCartesianPoint (kept in full 3D).
-            if let Some(id) = item.as_entity_ref() {
-                point = Some(Point3::from(decoder.point3(id)?));
-                continue;
-            }
-            // Bare numeric fallback: a parameter without the IFCPARAMETERVALUE wrapper.
-            if let Some(f) = item.as_float() {
-                param = Some(f);
-            }
-        }
-
-        let use_point = (prefer_cartesian && point.is_some()) || param.is_none();
-        if use_point {
-            if let Some(p) = point {
-                let d = p - center;
-                let lx = d.dot(x_axis);
-                let ly = d.dot(y_axis);
-                return Ok(Some((ly / radius2).atan2(lx / radius)));
-            }
-        }
-        Ok(param.map(|v| v * angle_scale))
     }
 
     /// Process polyline into 3D points

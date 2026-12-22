@@ -184,14 +184,35 @@ pub(crate) fn mesh_line_basis(
     Ok((origin, (orientation * magnitude).into()))
 }
 
-pub(crate) fn trim_point(
+/// One bound of an `IfcTrimmedCurve`, as the file states it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum TrimBound {
+    Point([f64; 3]),
+    /// The basis curve's own parameter: `IfcVector` lengths on a line, the
+    /// file's plane angle unit on a conic, knot values on a B-spline.
+    Parameter(f64),
+}
+
+impl TrimBound {
+    /// The bound as a point of the line `origin + v * t`.
+    pub(crate) fn on_line(self, origin: [f64; 3], v: [f64; 3]) -> [f64; 3] {
+        match self {
+            Self::Point(p) => p,
+            Self::Parameter(t) => std::array::from_fn(|i| origin[i] + v[i] * t),
+        }
+    }
+}
+
+/// Read one `Trim1`/`Trim2` set. It holds a point, a parameter or both; when
+/// both are there `cartesian` (`MasterRepresentation` is `.CARTESIAN.`) picks
+/// the point and anything else the parameter. This is the one place that
+/// chooses, for every spatial sampler and the analytic descriptions.
+pub(crate) fn trim_bound(
     attr: Option<&AttributeValue>,
-    origin: [f64; 3],
-    v: [f64; 3],
     cartesian: bool,
     point_policy: CartesianTrimRead,
     decoder: &mut EntityDecoder,
-) -> Result<Option<[f64; 3]>> {
+) -> Result<Option<TrimBound>> {
     let Some(values) = attr.and_then(AttributeValue::as_list) else {
         return Ok(None);
     };
@@ -206,12 +227,23 @@ pub(crate) fn trim_point(
             param = value.as_float().or(param);
         }
     }
-    let from_param = param.map(|t| std::array::from_fn(|i| origin[i] + v[i] * t));
+    let (point, param) = (point.map(TrimBound::Point), param.map(TrimBound::Parameter));
     Ok(if cartesian {
-        point.or(from_param)
+        point.or(param)
     } else {
-        from_param.or(point)
+        param.or(point)
     })
+}
+
+pub(crate) fn trim_point(
+    attr: Option<&AttributeValue>,
+    origin: [f64; 3],
+    v: [f64; 3],
+    cartesian: bool,
+    point_policy: CartesianTrimRead,
+    decoder: &mut EntityDecoder,
+) -> Result<Option<[f64; 3]>> {
+    Ok(trim_bound(attr, cartesian, point_policy, decoder)?.map(|bound| bound.on_line(origin, v)))
 }
 
 pub(crate) fn circle_basis(
@@ -262,28 +294,13 @@ pub(crate) fn trim_angle(
     point_policy: CartesianTrimRead,
     decoder: &mut EntityDecoder,
 ) -> Result<Option<f64>> {
-    let Some(values) = attr.and_then(AttributeValue::as_list) else {
-        return Ok(None);
-    };
-    let mut param = None;
-    let mut point = None;
-    for value in values {
-        if value.as_entity_ref().is_some() {
-            point = trim_cartesian_point(value, decoder, point_policy)?.or(point);
-        } else if let Some(typed) = value.typed_value("IFCPARAMETERVALUE") {
-            param = typed.as_float();
-        } else if value.as_typed().is_none() && value.as_list().is_none() {
-            param = value.as_float().or(param);
-        }
-    }
-    let from_point = point.map(|p| {
-        let d = Vector3::from(p) - Vector3::from(center);
-        d.dot(&Vector3::from(y)).atan2(d.dot(&Vector3::from(x)))
-    });
-    let from_param = param.map(|v| v * decoder.plane_angle_to_radians());
-    Ok(if cartesian {
-        from_point.or(from_param)
-    } else {
-        from_param.or(from_point)
-    })
+    Ok(
+        trim_bound(attr, cartesian, point_policy, decoder)?.map(|bound| match bound {
+            TrimBound::Point(p) => {
+                let d = Vector3::from(p) - Vector3::from(center);
+                d.dot(&Vector3::from(y)).atan2(d.dot(&Vector3::from(x)))
+            }
+            TrimBound::Parameter(v) => v * decoder.plane_angle_to_radians(),
+        }),
+    )
 }

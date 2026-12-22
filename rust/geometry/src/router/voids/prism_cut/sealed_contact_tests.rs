@@ -189,6 +189,32 @@ fn glued_formers_that_do_not_come_apart_are_no_cavity_14136() {
     expect("glued", &slab(), &[vertical(glued)], 0);
 }
 
+/// One opening of two solids, their triangles in turn: the stream closes only at
+/// the end, like that of one shell.
+#[test]
+fn an_opening_of_two_solids_in_turn_is_no_cavity_14136() {
+    let lines: &[f64] = &[-2.0, -0.5, 0.5, 2.0];
+    let host = cells([lines, lines, &[-0.4, 0.0]], |[x, y, _]| x != 1 || y != 1);
+    let inside = block([1.0, 1.0, -0.3], [1.4, 1.4, -0.1]);
+    for (what, other) in [
+        ("in the hole", block([-0.2, -0.2, -0.3], [0.2, 0.2, -0.1])),
+        ("in the slab as well", block([1.0, -0.2, -0.3], [1.4, 0.2, -0.1])),
+        ("lower", block([1.0, -0.2, -0.35], [1.4, 0.2, -0.15])),
+        ("smaller", block([1.0, -0.2, -0.3], [1.1, 0.0, -0.1])),
+        ("on top, one ring in each layer like a stepped prism", block([1.1, 1.1, -0.1], [1.3, 1.3, -0.05])),
+        ("within the first, like a hole in its plan", block([1.1, 1.1, -0.3], [1.3, 1.3, -0.1])),
+    ] {
+        for (a, b) in [(&inside, &other), (&other, &inside)] {
+            let mut mesh = a.clone();
+            mesh.merge(b);
+            let (first, second) = mesh.indices.split_at(a.indices.len());
+            mesh.indices = first.chunks_exact(3).zip(second.chunks_exact(3)).flat_map(|(s, t)| [s, t].concat()).collect();
+            assert_eq!(EdgeLedger::closed_shell_ranges(&mesh).map(|r| r.len()), Some(1), "premise: {what} reads as one run");
+            expect(what, &host, &[vertical(mesh)], 0);
+        }
+    }
+}
+
 #[test]
 fn a_former_inside_another_is_no_cavity_14136() {
     let outer = block([-0.5, -0.5, -0.35], [0.5, 0.5, -0.05]);

@@ -36,6 +36,7 @@
 
 mod area;
 mod closure;
+mod connected;
 mod hairline;
 mod ledger;
 mod shape;
@@ -53,6 +54,7 @@ pub use closure::{
     ClosureVerdict, EdgeMultiplicityDefects,
 };
 pub(crate) use area::surface_area;
+pub(crate) use connected::edge_connected;
 pub use ledger::{Degenerate, EdgeLedger, Key3, VertexKey};
 pub use shape::triangle_shape;
 #[cfg(feature = "test-support")]

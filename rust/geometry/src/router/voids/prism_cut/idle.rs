@@ -31,9 +31,9 @@ use super::plane2::{pip, seg_cross_param};
 use super::profile::basis_from_depth;
 use super::sealed::{indices_in_range, is_one_shell, shells_of, triangles_of};
 use crate::kernel::mesh_bridge::SNAP_GRID;
-use crate::mesh_check::closed_enough_to_emit;
+use crate::mesh_check::{closed_enough_to_emit, edge_connected};
 use crate::{Mesh, Point3, Vector3};
-use rustc_hash::FxHashMap;
+use rustc_hash::FxHashSet;
 
 /// Where two walls can no longer be told from one because the coordinates are
 /// stored this coarsely, nothing is decided.
@@ -124,21 +124,22 @@ struct Footprint {
 }
 
 impl Footprint {
-    /// `None` when the part more than `margin` inside may be empty or in several
-    /// pieces: a neck no wider than twice the margin, or parts that only share
-    /// a corner.
+    /// `None` when the open sides are not the outline of the face: it is in
+    /// pieces, folds over, or covers a place twice. Also when the part more than
+    /// `margin` inside may be empty or in several pieces: a neck no wider than
+    /// twice the margin, or parts that only share a corner.
     fn new(face: Vec<[V2; 3]>, margin: f64) -> Option<Self> {
-        let mut uses: FxHashMap<[[u64; 2]; 2], usize> = FxHashMap::default();
-        let key = |[a, b]: [V2; 2]| {
-            let [a, b] = [a, b].map(|p| p.map(f64::to_bits));
-            [a.min(b), a.max(b)]
-        };
         let sides = |t: &[V2; 3]| [[t[0], t[1]], [t[1], t[2]], [t[2], t[0]]];
-        face.iter().flat_map(sides).for_each(|side| *uses.entry(key(side)).or_default() += 1);
-        // In the order of the face's triangles: the map is only looked up.
-        let edges: Vec<[V2; 2]> = face.iter().flat_map(sides).filter(|side| uses[&key(*side)] == 1).collect();
-        let area = |t: &[V2; 3]| ((t[1][0] - t[0][0]) * (t[2][1] - t[0][1]) - (t[1][1] - t[0][1]) * (t[2][0] - t[0][0])).abs();
-        let largest = face.iter().max_by(|a, b| area(a).total_cmp(&area(b)))?;
+        let key = |side: [V2; 2]| side.map(|p| p.map(f64::to_bits));
+        let mut used = FxHashSet::default();
+        if !edge_connected(&face) || !face.iter().flat_map(sides).all(|side| used.insert(key(side))) {
+            return None;
+        }
+        // In the order of the face's triangles: the set is only looked up.
+        let edges: Vec<[V2; 2]> = face.iter().flat_map(sides).filter(|&[a, b]| !used.contains(&key([b, a]))).collect();
+        let area = |t: &[V2; 3]| (t[1][0] - t[0][0]) * (t[2][1] - t[0][1]) - (t[1][1] - t[0][1]) * (t[2][0] - t[0][0]);
+        let largest = face.iter().max_by(|a, b| area(a).abs().total_cmp(&area(b).abs()))?;
+        let folds_over = || face.iter().any(|t| area(t) * area(largest).signum() < 0.0);
         let interior = [0, 1].map(|k| (largest[0][k] + largest[1][k] + largest[2][k]) / 3.0);
         let has_neck = || {
             edges.iter().flatten().any(|&p| {
@@ -146,7 +147,15 @@ impl Footprint {
                 at.len() != 2 || off.iter().any(|edge| distance(p, edge) <= 2.0 * margin)
             })
         };
-        let usable = edges.len() <= MAX_EDGES && !has_neck() && edges.iter().all(|edge| distance(interior, edge) > margin);
+        let cross = |[p, q]: &[V2; 2], [a, b]: &[V2; 2]| {
+            ![a, b].iter().any(|c| *c == p || *c == q) && seg_cross_param(*p, *q, *a, *b).is_some()
+        };
+        let crosses_itself = || edges.iter().enumerate().any(|(i, edge)| edges[i + 1..].iter().any(|other| cross(edge, other)));
+        let usable = (3..=MAX_EDGES).contains(&edges.len())
+            && !folds_over()
+            && !has_neck()
+            && !crosses_itself()
+            && edges.iter().all(|edge| distance(interior, edge) > margin);
         usable.then_some(Self { edges, interior, margin })
     }
 

@@ -46,6 +46,8 @@ import type { UseAnimationLoopParams } from '@/components/viewer/useAnimationLoo
 import { applyNativeLensResult, clearLensOutput, evaluateNativeLens } from '@/lib/lens/native-lens';
 import { usePlacementMutationDrain } from '@/components/viewer/usePlacementMutationDrain';
 import { clashElementCache } from '@/lib/clash/element-cache';
+import { MutablePropertyView } from '@ifc-lite/mutations';
+import { setOpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-backing';
 import { releaseCpuMeshBuffers } from '@/lib/geometry-cpu-release';
 import { useLevelDisplayEffect } from './useLevelDisplayEffect.js';
 import { useClash } from './useClash.js';
@@ -539,6 +541,46 @@ describe('clash focus keeps the chosen mode when the overlap solid arrives (#138
         const box = useViewerStore.getState().clashOverlapBox!;
         assert.deepEqual([box.min[1], box.max[1]], [lo, hi], 'the overlap box is at the pair');
       } finally {
+        await act(async () => lift.unmount());
+      }
+    });
+  }
+
+  // A model reopened from the browser cache has no flat meshes in memory, so Exploded does not lift them.
+  for (const [detected, deleted] of [['stacked', false], ['exploded', false], ['stacked', true]] as const) {
+    it(`a model from the browser cache stays where it is shown in Exploded: detected ${detected}${deleted ? ', one element deleted' : ''}`, async (t) => {
+      if (!ensureWasm(t)) return;
+      await seed({ body: STOREY_BODY });
+      const model = useViewerStore.getState().models.get('A')!;
+      const cached = model.geometryResult!.meshes;
+      setOpfsAnalysisBacking(model.ifcDataStore!, {
+        flatEvidence: cached.map((m) => ({ expressId: m.expressId })),
+        readMeshes: async () => cached.map((m) => ({ ...m, positions: m.positions.slice() })),
+      });
+      const lift = createRoot(document.createElement('div'));
+      try {
+        await act(async () => { useViewerStore.setState({ models: new Map([['A', { ...model, geometryResult: { ...model.geometryResult!, meshes: [] } }]]) }); });
+        await act(async () => { lift.render(<StoreyLift />); });
+        await act(async () => { useViewerStore.setState({ levelDisplayMode: detected, explodedGap: 10 }); });
+        await act(async () => { await api!.run([ALL_RULE]); });
+        await act(async () => { useViewerStore.setState({ levelDisplayMode: 'exploded' }); });
+        const state = useViewerStore.getState();
+        assert.ok(state.appliedStoreyOffsets.get('A')!.size > 0, 'setup: the storey has an offset');
+        assert.equal(state.appliedEntityLevelOffsets.size, 0, 'setup: no element was lifted');
+        const clash = state.clashResult!.clashes.find((c) => pairOf(c).join() === '1,2')!;
+        if (deleted) {
+          const view = new MutablePropertyView(model.ifcDataStore!.properties ?? null, 'A');
+          view.deleteEntity(clash.b.ref);
+          await act(async () => { useViewerStore.setState({ mutationViews: new Map([['A', view]]), mutationVersion: state.mutationVersion + 1 }); });
+        }
+        const [min, max] = await framedHeights(clash);
+        assert.ok(min < 0 && max > 1 && Math.abs((min + max) / 2 - 0.5) < 1e-6, `the camera frames ${min} to ${max}, the pair is at 0 to 1`);
+        const { before, after } = await focus(clash, 'highlight');
+        assert.deepEqual(heights(before.clashContactLines!.vertices), [0, 1], 'the contact lines are at the pair');
+        assert.deepEqual(heights(after.clashSolidMesh!.positions), [0, 1], 'the solid is at the pair');
+        assert.ok(Math.abs(after.clashSolidVolumeM3! - 0.5) < 1e-6, `the whole overlap, not ${after.clashSolidVolumeM3} m³`);
+      } finally {
+        useViewerStore.setState({ mutationViews: new Map() });
         await act(async () => lift.unmount());
       }
     });

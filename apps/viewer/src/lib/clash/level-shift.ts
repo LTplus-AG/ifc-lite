@@ -14,6 +14,7 @@
 
 import type { AABB, ClashElementRef } from '@ifc-lite/clash';
 import { currentLevelYForModels } from '@/lib/level-arrival';
+import { hasOpfsFlatEntity } from '@/services/opfs-cache/opfs-analysis-backing';
 import type { ViewerState } from '@/store';
 
 type LevelState = Pick<ViewerState, 'models' | 'appliedEntityLevelOffsets'>;
@@ -43,14 +44,19 @@ export function levelShiftSince(result: object | null, state: ShiftState): (ref:
   return (ref) => (now.get(ref.ref) ?? storeyLift(ref, state)) - (detected.get(ref.ref) ?? 0);
 }
 
-/** An element whose mesh is gone has no applied lift of its own any more: it belongs where its storey is. */
+/**
+ * An element whose mesh is gone has no applied lift of its own any more: it belongs where its storey is.
+ * A model reopened from the browser cache has no flat meshes in memory either, but Exploded never lifts
+ * those elements, so they stay at 0. That holds for a deleted one too: it was not lifted before.
+ */
 function storeyLift(ref: ClashElementRef, state: ShiftState): number {
   if (state.appliedEntityLevelOffsets.get(ref.model)?.geometryRefs.has(ref.ref)) return 0;
   const offsets = state.appliedStoreyOffsets.get(ref.model);
   const local = offsets && state.resolveGlobalIdInModel(ref.model, ref.ref)?.expressId;
-  if (!offsets || local === undefined) return 0;
+  const store = state.models.get(ref.model)?.ifcDataStore;
+  if (!offsets || local === undefined || !store || hasOpfsFlatEntity(store, local)) return 0;
   // @raw-entity-enumeration-ok a deleted element, the usual one without a mesh, is no longer in the live membership
-  const storey = state.models.get(ref.model)?.ifcDataStore?.spatialHierarchy?.elementToStorey.get(local);
+  const storey = store.spatialHierarchy?.elementToStorey.get(local);
   return storey === undefined ? 0 : offsets.get(storey) ?? 0;
 }
 

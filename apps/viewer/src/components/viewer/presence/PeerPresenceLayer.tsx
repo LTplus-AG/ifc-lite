@@ -84,7 +84,7 @@ export function PeerPresenceLayer() {
                 style={{
                   display: 'inline-block',
                   background: color,
-                  color: '#ffffff',
+                  color: 'var(--color-scrim-foreground)',
                   font: '600 11px/1.4 system-ui, sans-serif',
                   padding: '1px 6px',
                   borderRadius: 4,

@@ -249,7 +249,7 @@ finalizePrepassStylesFromSource(
   colourMapSpans: Uint32Array, materialDefSpans: Uint32Array,
   relMaterialSpans: Uint32Array, voidSpans: Uint32Array,
   fillsSpans: Uint32Array, aggregateSpans: Uint32Array,
-  planeAngleToRadians: number,
+  planeAngleToRadians: number, definesByTypeSpans?: Uint32Array,
 ): any;
 ```
 

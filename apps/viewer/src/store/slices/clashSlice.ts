@@ -48,6 +48,7 @@ const CLASH_SOLID_RESET = {
   clashSolidReason: null,
   clashSolidThicknessM: 0,
   clashSolidRequiredM: 0,
+  clashSolidSeeThrough: null,
 } as const satisfies Partial<ClashSlice>;
 
 /**
@@ -180,6 +181,7 @@ export const createClashSlice: StateCreator<ClashSlice, [], [], ClashSlice> = (s
     clashSolidReason: null,
     clashSolidThicknessM: 0,
     clashSolidRequiredM: 0,
+    clashSolidSeeThrough: null,
     clashSolidRequestSeq: 0,
     clashVisibilityOwned: null,
 
@@ -311,8 +313,9 @@ export const createClashSlice: StateCreator<ClashSlice, [], [], ClashSlice> = (s
         clashSolidReason: null,
         clashSolidThicknessM: 0,
         clashSolidRequiredM: 0,
+        clashSolidSeeThrough: null,
       }),
-    setClashSolid: (mesh, volumeM3) =>
+    setClashSolid: (mesh, volumeM3, seeThrough = null) =>
       set({
         clashSolidStatus: 'solid',
         clashSolidMesh: mesh,
@@ -320,6 +323,7 @@ export const createClashSlice: StateCreator<ClashSlice, [], [], ClashSlice> = (s
         clashSolidReason: null,
         clashSolidThicknessM: 0,
         clashSolidRequiredM: 0,
+        clashSolidSeeThrough: seeThrough,
       }),
     setClashSolidUnavailable: (reason, thicknessM, requiredM) =>
       set({
@@ -329,6 +333,7 @@ export const createClashSlice: StateCreator<ClashSlice, [], [], ClashSlice> = (s
         clashSolidReason: reason,
         clashSolidThicknessM: thicknessM,
         clashSolidRequiredM: requiredM,
+        clashSolidSeeThrough: null,
       }),
     clearClashSolid: () =>
       set((s) => ({

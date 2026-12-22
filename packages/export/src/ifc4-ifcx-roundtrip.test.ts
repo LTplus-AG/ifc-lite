@@ -150,6 +150,24 @@ describe('IFC4 -> IFCX -> IFC4 lossless round-trip', () => {
     assertNoDanglingRefs(cascadedText);
   });
 
+  it('leaves out the records of a child removed with a null edge, as for a deleted one (#14459)', async () => {
+    const wall = '3DqaUydM99ehywE4_2hm1u';
+    const { content } = new Ifc5Exporter(await parseStepText(SAMPLE_IFC4)).export({ preserveStep: true, includeGeometry: false });
+    const exportWith = (change: (doc: IfcxFile) => IfcxFile['data']) => {
+      const doc = JSON.parse(content) as IfcxFile;
+      doc.data.push(...change(doc));
+      const { content: step, stats } = exportApi.exportIfcxToStep(doc, { timeStamp: '2026-12-22T00:00:00' });
+      return { text: new TextDecoder().decode(step), deleted: stats.deletedEntityCount };
+    };
+    const removed = exportWith((doc) => doc.data.flatMap(({ path, children }) =>
+      Object.entries(children ?? {}).filter(([, child]) => child === wall).map(([name]) => ({ path, children: { [name]: null } }))));
+    expect(removed.deleted).toBe(1);
+    expect(removed.text).toContain('=IFCBUILDINGSTOREY(');
+    expect(removed.text).not.toContain('=IFCWALL(');
+    assertNoDanglingRefs(removed.text);
+    expect(removed).toEqual(exportWith(() => [{ path: wall, attributes: { [IFCLITE_ATTR.DELETED]: true } }]));
+  });
+
   it('clears optional ParentBoundary references after pruning a relationship (#12989)', async () => {
     const parent = "#29=IFCRELSPACEBOUNDARY1STLEVEL('2mQcscH4zO43fkth_BMjq5',#6,$,$,#28,#17,$,.PHYSICAL.,.INTERNAL.,$);";
     const child = "#30=IFCRELSPACEBOUNDARY1STLEVEL('2mQcscH4zO43fkth_BMjq6',#6,$,$,#28,#27,$,.PHYSICAL.,.INTERNAL.,#29);";

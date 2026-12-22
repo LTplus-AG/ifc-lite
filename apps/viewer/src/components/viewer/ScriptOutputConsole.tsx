@@ -11,7 +11,6 @@
 import { memo, useMemo } from 'react';
 import { AlertCircle, AlertTriangle, ChevronDown, Info } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { ScrollArea } from '@/components/ui/scroll-area';
 import { PlainButton } from '@/components/ui/plain-button';
 import { useTranslation } from '@/i18n';
 import { shortcutLabel } from '@/lib/commands/shortcut-label';
@@ -47,12 +46,24 @@ export function ScriptOutputConsole({
   onFixWithLlm,
 }: ScriptOutputConsoleProps) {
   const { t } = useTranslation();
+  const hasValue = lastResult?.value != null;
+  const hasOutput = Boolean(lastError || lastResult?.logs.length || lastResult?.surfaces || hasValue);
+
+  // Nothing to show takes one row, so the height goes to the code.
+  if (!hasOutput) {
+    return (
+      <div className="flex shrink-0 items-center gap-3 border-t px-2 py-1 text-xs text-muted-foreground" {...tourAnchor(TOUR_ANCHORS.scriptOutput)}>
+        <span className="font-medium">{t('scriptPanel.output.header')}</span>
+        {!lastResult && <span className="min-w-0 truncate">{t('scriptPanel.output.emptyState', { keys: shortcutLabel('script.run') })}</span>}
+      </div>
+    );
+  }
 
   return (
-    <div className="shrink-0 border-t" {...tourAnchor(TOUR_ANCHORS.scriptOutput)}>
+    <div className={cn('flex flex-col border-t', collapsed ? 'shrink-0' : 'min-h-16 max-h-41')} {...tourAnchor(TOUR_ANCHORS.scriptOutput)}>
       {/* Output header */}
       <PlainButton row
-        className="flex items-center gap-1.5 px-2 py-1 hover:bg-muted/50"
+        className="flex shrink-0 items-center gap-1.5 px-2 py-1 hover:bg-muted/50"
         aria-expanded={!collapsed}
         onClick={onToggleCollapsed}
       >
@@ -68,7 +79,7 @@ export function ScriptOutputConsole({
       </PlainButton>
 
       {!collapsed && (
-        <ScrollArea className="h-35">
+        <div className="min-h-0 overflow-y-auto">
           <div className="px-2 pb-2 font-mono text-xs space-y-0.5">
             {/* Error message */}
             {lastError && (
@@ -111,7 +122,7 @@ export function ScriptOutputConsole({
             ))}
 
             {lastResult?.surfaces && <ScriptSurfaces surfaces={lastResult.surfaces} />}
-            {lastResult && lastResult.value !== undefined && lastResult.value !== null && (
+            {lastResult && hasValue && (
               <div className="text-muted-foreground mt-1 pt-1 border-t border-border/50">
                 <span className="opacity-60">{t('scriptPanel.output.returnLabel')} </span>
                 <span className="text-foreground">
@@ -121,15 +132,8 @@ export function ScriptOutputConsole({
                 </span>
               </div>
             )}
-
-            {/* Empty state */}
-            {!lastError && !lastResult && (
-              <div className="text-muted-foreground py-2 text-center">
-                {t('scriptPanel.output.emptyState', { keys: shortcutLabel('script.run') })}
-              </div>
-            )}
           </div>
-        </ScrollArea>
+        </div>
       )}
     </div>
   );

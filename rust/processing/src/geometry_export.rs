@@ -279,8 +279,10 @@ fn color_key(color: [f32; 4]) -> [u32; 4] {
     color.map(|value| if value == 0.0 { 0 } else { value.to_bits() })
 }
 
-/// Merge coincident vertices on a `1/eps` grid and remap faces, dropping any
-/// triangle that collapses to a degenerate after the merge.
+/// Merge coincident vertices on an `eps` grid and remap faces, dropping any
+/// triangle that collapses to a degenerate after the merge. A cell is keyed by
+/// the bits of its f64 index: an integer key saturates about 9e12 m from the
+/// origin at `eps` = 1e-6, where every vertex would share one cell.
 fn weld_positions<const COLORS: bool>(
     verts: &[[f64; 3]],
     faces: &[[u32; 3]],
@@ -288,14 +290,9 @@ fn weld_positions<const COLORS: bool>(
     eps: f64,
 ) -> (Vec<[f64; 3]>, Vec<[u32; 3]>, Vec<u64>) {
     let inv = 1.0 / eps;
-    let key = |v: &[f64; 3]| -> (i64, i64, i64) {
-        (
-            (v[0] * inv).round() as i64,
-            (v[1] * inv).round() as i64,
-            (v[2] * inv).round() as i64,
-        )
-    };
-    let mut map: BTreeMap<(i64, i64, i64), u32> = BTreeMap::new();
+    // `+ 0.0` gives -0.0 the key of 0.0.
+    let key = |v: &[f64; 3]| v.map(|c| ((c * inv).round() + 0.0).to_bits());
+    let mut map: BTreeMap<[u64; 3], u32> = BTreeMap::new();
     let mut out_verts: Vec<[f64; 3]> = Vec::new();
     let mut remap: Vec<u32> = Vec::with_capacity(verts.len());
     for v in verts {

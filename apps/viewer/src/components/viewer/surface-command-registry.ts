@@ -7,7 +7,7 @@
 import {
   ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Building2, ChevronsUpDown,
   Crosshair, FolderOpen, Home, Layers3, Maximize2, Orbit, Save,
-  SquareStack, Sun, Tag, Mountain, Droplets,
+  SquareStack, Sun, Tag, Mountain, Droplets, Globe,
 } from 'lucide-react';
 import { resolve as t, resolveEnglish } from '@/i18n/registry';
 import { panelTitleKey } from '@/lib/panels/registry';
@@ -194,6 +194,12 @@ const FILE_AND_VIEW_SURFACE_COMMANDS = [
     keywords: '3dconnexion space mouse navigator webhid 3d input device controller preferences settings',
     category: 'View', icon: Orbit, surfaces: paletteAndRibbon, enabled: alwaysEnabled,
     run: () => { openSettings('display'); },
+  },
+  {
+    id: 'view:site', labelKey: 'ribbon.view.siteGroup',
+    keywords: 'site location georeference coordinate system placement map context layers environment',
+    category: 'View', icon: Globe, surfaces: paletteAndRibbon, enabled: alwaysEnabled,
+    run: ({ surface }: SurfaceCommandContext) => { void import('@/lib/site-context/site-context-command').then(({ openSiteWorkspace }) => openSiteWorkspace('location', surface)); },
   },
   {
     id: 'view:site-context', labelKey: 'siteContext.palette.label', ribbonLabelKey: 'siteContext.ribbon.label', ribbonTooltipKey: 'siteContext.ribbon.tooltip',

@@ -54,7 +54,7 @@ impl EntityDecoder<'_> {
                 // Cached entry is from another span or an injected override:
                 // decode this explicit span fresh without overwriting `self.cache`.
                 let (parsed_id, ifc_type, tokens) =
-                    Self::parse_at_bytes(self.content, start, end, "decode_at")?;
+                    Self::parse_at_bytes(self.content, &self.refused_records, start, end, "decode_at")?;
                 if parsed_id == id {
                     return Self::admit_tokens(
                         self.strict_reals,
@@ -69,7 +69,7 @@ impl EntityDecoder<'_> {
             }
             Entry::Vacant(slot) => {
                 let (parsed_id, ifc_type, tokens) =
-                    Self::parse_at_bytes(self.content, start, end, "decode_at")?;
+                    Self::parse_at_bytes(self.content, &self.refused_records, start, end, "decode_at")?;
                 if parsed_id == id {
                     let is_canonical = index.lookup(id) == Some((start, end));
                     let (entity, unrepresentable) = Self::admit_tokens(

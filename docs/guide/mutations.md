@@ -62,6 +62,54 @@ Use `view.propertyPathStatus(entityId, from)` to filter owners before a rename. 
 
 The operation reads effective values, including earlier edits. It creates a missing destination set and removes an emptied source. A missing or ambiguous source or an occupied destination aborts the whole selection. STEP export separates selected owners from others sharing the set. For type properties, supply the type object's express ID and an extractor that reads its directly owned sets.
 
+### Detaching one of several same-named sets
+
+Pass the source set's `globalId` from `view.getForEntity(entityId)` or
+`view.getQuantitiesForEntity(entityId)` to remove only that instance from the
+selected element. Omitting the option removes all sets of that name. The view
+built in the quick start reads no quantities, so install a quantity extractor
+before reading quantity set GlobalIds.
+
+```typescript
+import { extractQuantitiesOnDemand } from '@ifc-lite/parser';
+
+view.setQuantityExtractor(id => extractQuantitiesOnDemand(store, id));
+const qto = view.getQuantitiesForEntity(entityId).find(set => set.name === 'Qto_WallBaseQuantities');
+
+view.deletePropertySet(entityId, 'Pset_WallCommon', { globalId: '1HHHHHHHHHHHHHHHHHHHHH' });
+view.deleteQuantitySet(entityId, 'Qto_WallBaseQuantities', { globalId: qto!.globalId });
+```
+
+The kind, name and GlobalId must all match. When the extractor lists the
+element's property sets and none matches, `deletePropertySet` throws before
+recording an edit, so a set that later takes that GlobalId stays attached.
+The extractor omits property sets without properties, so those cannot be
+selected either.
+Quantity extractors omit complex-only sets, so `deleteQuantitySet` records the
+selector and export matches it against the native record. An empty GlobalId
+is rejected.
+A full STEP export keeps the other sets and their GlobalIds. Other elements
+sharing the detached set retain it. The exporter removes an empty relationship
+and drops the set and its members only when unreferenced.
+
+Selective deletions use separate `DETACH_PROPERTY_SET` and `DETACH_QUANTITY_SET`
+journal records. Add both cases to exhaustive `MutationType` handlers before
+upgrading to the release that introduces them. Selectors apply only to source sets. Selecting a locally created
+property set by its generated identifier throws before recording an edit. Upgrade readers before exchanging these journals. Older readers
+cannot replay the operation, but cannot mistake it for a name-wide deletion.
+Undo removes the selector from the replayable mutations while retaining its undo
+history. Predefined property sets remain read-only. So does the derived
+`IfcxParam_Values` set, even before an extractor is installed; a stored detach of
+it still loads but leaves the set visible.
+
+The journal and effective changes expose the selected identifier as
+`setGlobalId`. When the extractor exposes a unique native record, `setExpressId`
+binds the selection to that record in the source model. Editing its Name or
+GlobalId later leaves it detached even if another set takes the old values.
+Readers without native record IDs rely on the selector and cannot follow
+arbitrary identity edits. Use a full STEP export for this operation. Name-based layer
+components cannot express a selective removal, so `changeSetToOps` rejects it.
+
 ### Changing a property's declared IFC type
 
 The fifth argument is the property's `PropertyValueType`. Most of its members
@@ -1188,7 +1236,7 @@ Native Room layout edits also enter ordinary Undo/Redo history when no IFC rooms
 
 For append-only authoring, `view.getMutationCount()` captures the current journal cursor and `view.getMutations(cursor)` reads its appended suffix. This bounds recording overhead by the current call; atomic graph preparation remains a separate cost. Viewer ordinary creation publishes its collaboration graph before adding local Undo history and restores its prepared overlay if publication refuses.
 
-Native Room SDK preparation raises `RoomCommandConflictError` when another Room command owns preparation or the model changes before commit. Callers may retry against current state. Abort signals retain their cancellation reason; no Room commit is published after cancellation.
+Native Room SDK preparation raises `RoomCommandConflictError` when another Room command owns preparation or the model changes before commit. Callers may retry against current state. A `footprint` or `edit` that would give a room more than 16,384 corners rejects with an error whose `name` is `TooManyVertices` and leaves the model unchanged. Abort signals retain their cancellation reason; no Room commit is published after cancellation.
 
 Hosts that use `createRoomCommandBackend` can call its asynchronous
 `prepareRoomCommand(modelId, storeyExpressId, command)` before asking for
@@ -1389,7 +1437,11 @@ authored reference indices; retained or removed references need those indices.
 
 The ordinary entity getters keep their mutable-array contract. Reference
 lookups conservatively recheck a record after its attribute array is exposed,
-including later edits through a retained alias. Pure readers can use
+including later edits through a retained alias. Every lookup rechecks all such
+records, so many lookups can cost more than one scan.
+`view.getReferenceLookupSize()` reports about how many values one
+`getNewEntitiesReferencing` and one `getAttributeOverrideEntityIds` call read
+together. Pure readers can use
 `readNewEntity`, `readNewEntities`, and `readNewEntitiesOfType`. These return
 frozen copies, so a write through a borrowed array throws instead of editing a
 record behind the reference index. Reference-query results are borrows too.

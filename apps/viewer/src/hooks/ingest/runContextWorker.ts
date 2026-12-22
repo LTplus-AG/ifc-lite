@@ -73,7 +73,9 @@ export async function runContextWorker<Request, Reply, Result>(options: ContextW
     try {
       signal.addEventListener('abort', abort, { once: true });
       worker.onmessage = ({ data }) => finish(() => options.readReply(data));
-      worker.onerror = event => fail(new Error(event.message || options.errorMessage));
+      worker.onerror = event => fail(new Error(event.message
+        // No message: the worker's own script did not load (offline, or the app was updated since this page opened).
+        || `${options.errorMessage}: the app could not load the part it needs. Reload the page and try again.`));
       worker.onmessageerror = () => fail(new Error(`${options.errorMessage}: reply could not be decoded`));
       // Construction is injectable and may synchronously abort; don't post into
       // that stale owner or wait for an abort event that has already happened.

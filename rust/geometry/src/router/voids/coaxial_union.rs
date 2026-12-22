@@ -242,7 +242,7 @@ impl Execution {
             if let Some((prisms, multi_slab, contributors, max_removed)) =
                 self.build_coaxial_prisms(result, cands, members, &ref_dir)
             {
-                if self.subtract_prisms(result, &prisms, multi_slab, max_removed, clipper) {
+                if union3d::rolled_back(clipper, || self.subtract_prisms(result, &prisms, multi_slab, max_removed, clipper)) {
                     // Consume ONLY cutters that fed an emitted slab prism; one whose
                     // band below the geometry epsilon spans no slab (removed nothing) and
                     // stays for the exact path rather than being silently dropped.

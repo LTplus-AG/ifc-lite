@@ -14,10 +14,11 @@
  * that is draped.
  */
 
-import { useMemo } from 'react';
+import { Fragment, useMemo } from 'react';
 import { useTranslation } from '@/i18n';
 import { useViewerStore } from '@/store';
 import { visibleSiteContextModels } from '@/store/slices/siteContextSlice';
+import { HudItem } from '@/components/viewport-ui/hud/HudItem';
 
 /** The distinct attribution texts of the visible context models, in first-seen order. */
 export function siteContextAttributionTexts(
@@ -33,6 +34,8 @@ export function siteContextAttributionTexts(
   return texts;
 }
 
+const CC_BY_4 = 'CC BY 4.0';
+
 export function SiteContextAttribution() {
   const { t } = useTranslation();
   const records = useViewerStore((s) => s.siteContextModels);
@@ -41,13 +44,27 @@ export function SiteContextAttribution() {
   if (texts.length === 0) return null;
   // Wraps rather than truncates: attribution is a licence condition, so no source may be cut off
   // behind an ellipsis on a narrow viewport (#10481 review).
+  // The last item of the stack the hints are in, so no hint can cover it.
   return (
-    <p
-      aria-label={t('siteContext.attribution.label')}
-      data-testid="site-context-attribution"
-      className="pointer-events-none absolute bottom-1 right-2 max-w-[60%] whitespace-normal break-words rounded bg-background/70 px-1.5 py-0.5 text-2xs text-foreground/80 backdrop-blur-sm"
-    >
-      {texts.join(' · ')}
-    </p>
+    <HudItem region="bottom-center" order={100}>
+      <p
+        aria-label={t('siteContext.attribution.label')}
+        data-testid="site-context-attribution"
+        className="pointer-events-none whitespace-normal break-words rounded bg-background/70 px-1.5 py-0.5 text-2xs text-foreground/80 backdrop-blur-sm"
+      >
+        {texts.map((entry, index) => (
+          <Fragment key={entry}>
+            {index > 0 && ' · '}
+            {entry.startsWith('© 3DBAG by tudelft3d and 3DGI') ? (
+              <>
+                <a className="pointer-events-auto underline" href="https://docs.3dbag.nl/en/copyright/" target="_blank" rel="noreferrer">{entry}</a>
+                {' · '}
+                <a className="pointer-events-auto underline" href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noreferrer">{CC_BY_4}</a>
+              </>
+            ) : entry}
+          </Fragment>
+        ))}
+      </p>
+    </HudItem>
   );
 }

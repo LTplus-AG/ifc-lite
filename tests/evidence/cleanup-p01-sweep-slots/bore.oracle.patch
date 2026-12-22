@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: MPL-2.0
+diff --git a/rust/geometry/src/processors/swept/disk_parameters.rs b/rust/geometry/src/processors/swept/disk_parameters.rs
+--- a/rust/geometry/src/processors/swept/disk_parameters.rs
++++ b/rust/geometry/src/processors/swept/disk_parameters.rs
+@@ -29,5 +29,5 @@
+         // inside the outer wall bounds an annulus; a non-positive, non-finite,
+         // or at-or-past-`radius` value cannot, and the sweep meshes as a rod.
+         let inner_radius = entity
+-            .real_at(IfcSweptDiskSolid::RADIUS.index())
++            .real_at(IfcSweptDiskSolid::INNER_RADIUS.index())
+             .filter(|&r| r.is_finite() && r > 0.0 && r < radius);

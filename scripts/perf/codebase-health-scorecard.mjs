@@ -134,11 +134,11 @@ function walkTs(dir, out) {
   }
 }
 
-function measureTsModuleSize(root, fullCommit) {
+export function measureTsModuleSize(root, fullCommit) {
   const allowRel = 'scripts/module-size-allowlist.txt';
   const allowPath = join(root, allowRel);
   const allowText = readFileSync(allowPath, 'utf8');
-  const allowlist = parseAllowlist(allowText, allowPath);
+  const allowlist = parseAllowlist(allowText, allowPath, { allowEmpty: true });
   const paths = [];
   for (const dir of TS_SEARCH_DIRS) walkTs(join(root, dir), paths);
   const liveOver = [];
@@ -167,7 +167,7 @@ function measureRustAllowlists(root, fullCommit) {
   const modRel = 'rust/processing/tests/module_size_allowlist.txt';
   const modPath = join(root, modRel);
   const modText = readFileSync(modPath, 'utf8');
-  const modMap = parseAllowlist(modText, modPath);
+  const modMap = parseAllowlist(modText, modPath, { allowEmpty: true });
   const fnRel = 'rust/processing/tests/function_length_allowlist.txt';
   const posRel = 'rust/processing/tests/positional_read_allowlist.txt';
   const fnText = readFileSync(join(root, fnRel), 'utf8');

@@ -7,6 +7,7 @@ import { totalYupOffset } from '@ifc-lite/geometry/world-frame';
 import { toast } from '../../components/ui/toast.js';
 import { resolve } from '../../i18n/registry.js';
 import { getGlobalRenderer, isGlobalRendererConfigured, subscribeGlobalRenderer } from '../../lib/renderer-ref.js';
+import { captureCameraPose } from '../../lib/unbounded/unbounded-layer-binding.js';
 import { UnboundedPreAdmissionError, UnboundedSessionCoordinator } from '../../lib/unbounded/unbounded-coordinator.js';
 import { useViewerStore } from '../../store/index.js';
 import { waitRendererReady } from '../sceneSnapshotLoad.js';
@@ -75,6 +76,14 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' |
   let admitted = false;
   let published = false;
   let warned = false;
+  /** The pose the loader chose. Once it differs, the view belongs to the user. */
+  let fittedPose: string | undefined;
+  const readPose = () => {
+    const pose = captureCameraPose(session.getRenderer());
+    if (!pose) return undefined;
+    // A remount restores orthoSize only in orthographic mode; in perspective it has no effect on the view.
+    return JSON.stringify(pose.projectionMode === 'orthographic' ? pose : { ...pose, orthoSize: undefined });
+  };
   const owns = () => useViewerStore.getState().models.get(modelId)?.isUnboundedStreaming === true;
   const session = new UnboundedSessionCoordinator(
     file,
@@ -131,6 +140,7 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' |
           interactiveReady: hasPreview, cacheState: warmHit ? 'hit' : 'none',
         });
         activeRenderer.getCamera().fitToBounds(xyz(boundsMinYup), xyz(boundsMaxYup));
+        fittedPose = readPose();
         activeRenderer.requestRender();
         if (!published) {
           published = true;
@@ -150,11 +160,15 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' |
           state.updateCoordinateInfo(coordinateInfo);
           state.updateModel(modelId, { geometryResult, metadataLoadState: 'lazy',
             interactiveReady: true, geometryLoadState: 'interactive' });
-          if (!current.interactiveReady) activeRenderer.getCamera().fitToBounds(xyz(boundsMinYup), xyz(boundsMaxYup));
+          // The preview only covers the start of the file. Show the whole model unless the user has moved.
+          // A preview without any size leaves no pose at all: the camera sits on its target.
+          if (!current.interactiveReady || readPose() === fittedPose) {
+            activeRenderer.getCamera().fitToBounds(xyz(boundsMinYup), xyz(boundsMaxYup));
+          }
         }
         if (oversizedIdCount || truncatedRecordCount) {
           toast.info('Partial IFC index. ' + oversizedIdCount + ' oversized IDs and ' +
-            truncatedRecordCount + ' records with incomplete data.');
+            truncatedRecordCount + ' places with missing or incomplete records.');
         }
         activeRenderer.requestRender();
       },

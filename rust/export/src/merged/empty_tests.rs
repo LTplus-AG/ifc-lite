@@ -25,12 +25,7 @@ fn plan_visible(models: &[Visible]) -> DropPlan {
         .map(|(i, (m, included))| MergedModel { content: m.as_bytes(), id: i.to_string(), included: included.clone() })
         .collect();
     let first = ModelIndex::build(inputs[0].content);
-    let order: Vec<u32> = first.order.clone();
-    let lookup = SpatialLookup::build(
-        &order,
-        &|id| first.line_str(id),
-        &|id| first.type_of.get(&id).cloned(),
-    );
+    let lookup = SpatialLookup::build(&first, |_| true, 1.0);
     let opts = MergedOptions { drop_empty_containers: true, ..Default::default() };
     let modes = crate::merged::units::resolve_model_modes(&inputs, opts.unit_reconciliation, 1.0);
     let origins = crate::merged::guid::Origin::all(&inputs, &modes, "IFC4", false);

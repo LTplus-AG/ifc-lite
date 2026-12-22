@@ -19,15 +19,26 @@ pub(super) enum Phase {
 }
 
 impl UnboundedStreamScannerCore {
+    pub(super) fn begin_record(&mut self, start: u64) {
+        self.rec_phase = Phase::Id; self.rec_start = start;
+        self.rec_id = 0; self.rec_id_has_digits = false;
+        self.rec_type_len = 0; self.rec_kind = 0; self.rec_body.clear(); self.rec_body_cap = 0;
+        self.v_clear(super::wire::V_CLIPPED_STRINGS);
+        self.rec_body_truncated = false; self.rec_stream_rel = 0;
+        self.rel_truncated = false; self.rel_guid_boundary = None;
+    }
+
+    pub(super) fn push_id_digit(&mut self, b: u8) {
+        if self.rec_id <= u64::from(u32::MAX) {
+            self.rec_id = self.rec_id * 10 + u64::from(b - b'0');
+        }
+        self.rec_id_has_digits = true;
+    }
+
     #[inline(never)]
     pub(super) fn step_record_header(&mut self, b: u8, next_abs: u64, out: &mut ChunkOutput) {
         match self.rec_phase {
-            Phase::Id if b.is_ascii_digit() => {
-                if self.rec_id <= u64::from(u32::MAX) {
-                    self.rec_id = self.rec_id * 10 + u64::from(b - b'0');
-                }
-                self.rec_id_has_digits = true;
-            }
+            Phase::Id if b.is_ascii_digit() => self.push_id_digit(b),
             Phase::Id | Phase::Equals if self.rec_id_has_digits && b == b'=' => {
                 self.rec_phase = Phase::Type;
             }

@@ -1,5 +1,15 @@
 # @ifc-lite/collab-server
 
+## 0.11.1
+
+### Patch Changes
+
+- Updated dependencies [[`5301ed5`](https://github.com/LTplus-AG/ifc-lite/commit/5301ed559bb6eaf90fc1fa41178f62cddc1701ee), [`52c36b6`](https://github.com/LTplus-AG/ifc-lite/commit/52c36b6ed3864244d463837f57652c86958041d2), [`b4492f3`](https://github.com/LTplus-AG/ifc-lite/commit/b4492f381a94978b819f58e82362807f8fb9788a), [`afb9c14`](https://github.com/LTplus-AG/ifc-lite/commit/afb9c146532c42aa0b8be830def74f3623642773), [`9c7ec9b`](https://github.com/LTplus-AG/ifc-lite/commit/9c7ec9b01590e506c84a940ef5853bfecb8a6125), [`93ef908`](https://github.com/LTplus-AG/ifc-lite/commit/93ef908ca5484e8f7788f1c33b6e84a0d4475498), [`18bded3`](https://github.com/LTplus-AG/ifc-lite/commit/18bded39c271d6d39ed986be95ba06a098b9c4ab)]:
+  - @ifc-lite/diff@0.13.15
+  - @ifc-lite/ifcx@6.0.0
+  - @ifc-lite/collab@0.11.3
+  - @ifc-lite/merge@0.5.4
+
 ## 0.11.0
 
 ### Minor Changes

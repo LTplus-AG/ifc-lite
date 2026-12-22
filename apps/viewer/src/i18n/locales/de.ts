@@ -5,6 +5,7 @@
 import { solarReviewDe } from './de/solar-review';
 import type { Catalogue } from '../registry';
 import { paramDefinitionDe } from './de/param-definition';
+import { siteLayersDe } from './de/site-layers';
 import { productEditorDe } from './de/product-editor';
 import { ifcrenderDe } from './de/ifcrender';
 import { pack01De } from './de/pack-01';
@@ -52,6 +53,7 @@ import { pack39De } from './de/pack-39';
 import { storeyManagerDe } from './de/storey-manager';
 import { lcaPanelDe } from './de/lca-panel';
 import { pack40De } from './de/pack-40';
+import { sitePlanDe } from './de/site-plan';
 import { pack41De } from './de/pack-41';
 import { pack42De } from './de/pack-42';
 import { viewportLightingDe } from './de/viewport-lighting';
@@ -106,9 +108,11 @@ export default {
   ...storeyManagerDe,
   ...lcaPanelDe,
   ...pack40De,
+  ...sitePlanDe,
   ...pack41De,
   ...pack42De,
   ...viewportLightingDe,
   ...pack43De,
   ...paramDefinitionDe,
+  ...siteLayersDe,
 } satisfies Catalogue;

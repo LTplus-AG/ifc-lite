@@ -209,7 +209,8 @@ export function extractPsetsFromIds(
         // otherwise suppress a populated same-identity set from another
         // (symmetric with extractQsetsFromIds).
         if (properties.length > 0) {
-            result.push({ name: psetName, globalId: psetGlobalId, properties });
+            // Keep native identity across Name and GlobalId edits without changing the wire shape.
+            result.push(Object.defineProperty({ name: psetName, globalId: psetGlobalId, properties }, 'expressId', { value: psetId }));
         }
     }
 

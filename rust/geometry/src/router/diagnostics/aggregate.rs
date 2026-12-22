@@ -11,6 +11,11 @@ use super::{
     RectFastSummary, WorstHost, LEGACY_CUT_SCHEMA_VERSION,
 };
 
+/// Most frequent first, then by name.
+pub(super) fn sort_reasons(reasons: &mut [ReasonCount]) {
+    reasons.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.reason.cmp(&b.reason)));
+}
+
 /// Build a v5 [`GeometryDiagnostics`] from drained router data and triangle counts.
 /// Producers with measured cuts attach their count with
 /// [`GeometryDiagnostics::with_measured_silent_no_ops`].
@@ -61,8 +66,7 @@ pub fn aggregate_diagnostics(
         .into_iter()
         .map(|(reason, count)| ReasonCount { reason: reason.to_string(), count })
         .collect();
-    failures_by_reason
-        .sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.reason.cmp(&b.reason)));
+    sort_reasons(&mut failures_by_reason);
 
     let (total_unsupported_items, unsupported_items_by_type) =
         unsupported_items::summarize(unsupported_items);

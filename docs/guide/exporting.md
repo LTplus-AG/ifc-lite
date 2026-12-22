@@ -927,23 +927,53 @@ without either bound, the error identifies the record and `WR22` (`InvalidData`)
 The string-returning `export_merged` logs the refusal to stderr and returns an
 empty string.
 
-#### Mixed length units
+#### Mixed units
 
-When the models use different length units, `unitReconciliation` controls the
-result:
+A merged project has one unit assignment, the first model's. When a later model
+has another length unit, or holds values in another plane angle, area or volume
+unit, `unitReconciliation` controls the result:
 
 | Mode | Behaviour |
 |------|-----------|
-| `'auto'` (default) | Unit-aware: same-unit models are unified; a differing-unit model is **federated** as its own `IfcProject` so its raw coordinates stay correctly scaled. The output then holds more than one `IfcProject` (flagged in `stats.warnings`). |
-| `'normalize'` | Rescales every length-valued datum of a differing-unit model into the first model's unit, then unifies it — the output is **one single-unit `IfcProject`** that opens correctly everywhere. `stats.normalizedModelCount` reports how many models were rescaled. |
+| `'auto'` (default) | Unit-aware: models whose values can be read in the first model's units are unified; a differing-unit model is **federated** as its own `IfcProject`, with its own units, so its numbers keep their meaning. The output then holds more than one `IfcProject` (flagged in `stats.warnings`, with the units that differ), which strict validators reject. |
+| `'normalize'` | Rescales the lengths, areas and volumes of a model in another length unit into the first model's units, then unifies it — the output is **one single-unit `IfcProject`** that opens correctly everywhere. `stats.normalizedModelCount` reports how many models were rescaled. It converts no angles, so a model with values in another plane angle unit is federated as in `'auto'`. Areas and volumes of a model that shares the first model's length unit are merged unconverted, with a warning. |
 | `'assume-shared'` | Forces one project without rescaling. Use only when units are already normalised; mixing real units this way mis-scales geometry. |
+
+An undeclared unit is read as SI: radians, square metres, cubic metres. Conversion
+factors that agree to 0.1 % are the same unit, since files round them (a degree as
+`1.745E-2`). Two declared units without a readable scale are the same when they
+have the same name.
+
+A different plane angle, area or volume unit only counts when the later model
+holds a value in it, since otherwise nothing can be misread. Angles are typed
+angle values, the parameters of trimmed curves other than lines, and angle
+attributes such as those of revolved solids, sloped profiles and alignment
+segments. A curve drawn on a surface other than a plane also counts, since on a
+cylinder one of its coordinates is an angle. Areas and volumes are typed values and quantities. In doubt the unit
+counts as used. The conversion factor of a unit is not a value. When a later
+model is itself a merged file with several projects, each of them has to fit;
+`'normalize'` rescales such a file only if its projects share these units.
+
+Other units (mass, time, force, pressure, power, flow, temperature, currency, ...)
+do not keep a model apart, and **no mode converts their values**: a model in grams
+merged into one in kilograms keeps its numbers. `stats.warnings` names the unit
+types in which the models differ. So does an area or volume unit that `normalize`
+leaves unconverted because the length units agree.
+
+A federated file is only read correctly by software that applies each project's
+own units. ifc-lite's geometry currently reads the whole file in the first
+project's units, so it draws a federated model at the wrong scale, or with the
+wrong arcs and slopes. Load the source files side by side instead, or export
+them in the same units before merging.
 
 #### Spatial matching strategy
 
 By default, `IfcSite`/`IfcBuilding` are matched by Name (case-insensitive),
 falling back to unifying a lone instance in each model when no name matches;
-`IfcBuildingStorey` is matched by Name, falling back to Elevation (±0.5 model
-units). To pin down the exact strategy — mirroring IfcOpenShell/BlenderBIM's
+`IfcBuildingStorey` is matched by Name, falling back to Elevation. A container
+that repeats a GlobalId of the first model is that container, unless either
+model gives the GlobalId to two containers of the type. Containers that repeat a
+Name pair up in file order. To pin down the exact strategy — mirroring IfcOpenShell/BlenderBIM's
 "Merge Projects" recipe — pass:
 
 ```typescript
@@ -966,6 +996,34 @@ const result = exporter.export({
 instance of that container type. `'by-name'` requires a Name match with no
 single-instance fallback. All three fields are optional; omitting one keeps
 the pre-existing combined heuristic for that container type.
+
+Storeys only match inside their own building: a building that is kept apart
+keeps its storeys, even when the first model has storeys of the same names. An
+IFC4X3 facility such as `IfcBridge` places its storeys as a building does, but is
+itself only unified by GlobalId. A repeated GlobalId does not decide when the two
+storeys agree in neither name nor height and another storey of the matched
+building agrees in both, as in two projects made from one template; `'by-name'`
+asks for the names only. A container
+whose GlobalId does not decide, and that matches nothing else, is written on its
+own with a new GlobalId. All names are matched before any elevation is looked at.
+Where a building repeats a name, the storeys closest in elevation pair up first;
+of equally close ones the lower storey, then the one whose GlobalId sorts first.
+By elevation, two storeys
+are one when each is the other's single nearest and they are at most 0.5 m
+apart, whatever the model's length unit; two equally near storeys match neither.
+
+By default, elevations overrule names in a building whose names are shifted: the
+later model has "Level 0" to "Level 2" where the first has "Level 1" to
+"Level 3". That is, elevations match more storeys of the building than names do,
+and a storey without a namesake, in either model, stands where one is whose
+namesake is at another height. Where names match as many storeys as elevations,
+the names decide and the merge warns: names and elevations alone cannot tell a
+shifted name from another height zero.
+
+`stats.warnings` lists the storeys that joined one at another height: any
+difference from 1 mm for storeys of different names, more than 0.5 m for storeys of one
+name. `'by-name'` uses heights only to choose between storeys of one name, and does not
+warn.
 
 #### Dropping empty containers
 
@@ -1007,7 +1065,9 @@ the native (Rust) merge as `MergedOptions::drop_empty_containers`.
 scalar lengths (extrusion depths, profile dimensions, radii, thicknesses, storey
 elevations, `IfcVector.Magnitude`, CSG primitive sizes), `IfcLengthMeasure`
 property values and `IfcQuantityLength`. Areas and volumes are converted by their
-own declared `AREAUNIT`/`VOLUMEUNIT` ratio. Angles, ratios, counts, unit
+own declared `AREAUNIT`/`VOLUMEUNIT` ratio, but only when the length units differ:
+a model in the first model's length unit is unified unscaled, so its areas and
+volumes are misread if only those units differ. Angles, ratios, counts, unit
 definitions and georeferencing offsets are left untouched. Length attributes
 specific to IFC4X3 (alignment / linear referencing) may not be rescaled — a
 `stats.warnings` advisory flags this.
@@ -1121,6 +1181,69 @@ complete current `IfcRelAggregates`, `IfcRelNests`, and
 relationshipType }` records. This replaces the parsed `spatialHierarchy` for
 child links, so containment edits appear in the IFCX file. The writer reports
 an error if it detects an edited spatial relationship without these edges.
+
+### IFCX with parametric products to IFC4 or IFC4.3
+
+`exportParametricIfcx` in `@ifc-lite/create` writes an IFCX file with
+[ifcx-param](https://www.npmjs.com/package/ifcx-param) data as IFC4 ADD2 TC1 or
+IFC4.3 ADD2. It follows the export mapping of ifcx-param and evaluates nothing:
+the geometry is the one the file stores.
+
+```typescript
+import { exportParametricIfcx } from '@ifc-lite/create';
+import type { IfcxFile } from '@ifc-lite/ifcx';
+
+const layer: IfcxFile = JSON.parse(await file.text());
+// The layers of one model, the weakest first.
+const { content, issues } = await exportParametricIfcx([layer], { schema: 'IFC4X3' });
+for (const { effect, path, message } of issues) console.warn(effect, path, message);
+```
+
+- Product types become `IfcSanitaryTerminalType` and the like, linked to their
+  occurrences. Occurrences that show the same geometry share the representation
+  maps of the type. A mirrored occurrence gets its own geometry.
+- Clearance envelopes become a `Clearance` representation with one
+  `IfcShapeAspect` each.
+- A missing site, building or storey is added.
+- Two exports of a model have the same GlobalIds, in both schemas.
+- IFC attributes come from `ifcxparam::ifc` alone, and only those that
+  ifcx-param lists as settable.
+- A class or enumeration value that IFC4.3 deprecates is written as the one its
+  documentation names instead, and reported: `IfcElectricDistributionBoard` as
+  `IfcDistributionBoard`, a cable carrier `TEE` as `JUNCTION`. Without such a
+  replacement the node is dropped when the validation service of buildingSMART
+  refuses the value, and written as it is when only the documentation deprecates it.
+- An `IfcSpace` and a node without a class are not written. What stands below
+  them goes into the storey around them, at the same place.
+
+`issues` names every node that is not in the output (`dropped`), everything a
+written node lost or has as something else (`loss`), and what a reader should
+know about a node that is all there (`notice`). Edges that lead nowhere are in it
+too. It leaves out what says how the file was made and nothing about the
+building: embedded definitions, bake settings, stamps, the formulas of
+`ifcxparam::bind` and `usd::usdgeom::visibility`. Nor does it name a `StandardCase`
+class, which is written as its base: `IfcWallStandardCase` as `IfcWall`.
+
+- An instance is dropped when its values changed after its geometry was stored,
+  and when its class is not that of its type. Its error does not stop the export.
+- When the name of an edge to a type does not fit the class of the occurrence, such as
+  `wallType` on an `IfcValve`, the export still counts the inputs that come through that
+  edge. It can then drop an instance that is current, or write one whose stored geometry
+  is out of date. `issues` names the edge in both cases, so check such an occurrence.
+- A stored mesh that does not match its digest, or whose indices are not
+  triangles of its points, is left out, and the other meshes of the element stay.
+- A type that pins no definition is not written, and its occurrences are written
+  without a type.
+- A mesh without a bake is part of the `Body`, unless its name is that of another
+  representation: `Clearance.service` is a clearance, and a `Void` is reported.
+
+The promise rejects when the file has no `IfcProject`, when IFC does not allow the
+nesting of its spatial nodes, when a spatial node is mirrored or scaled, and when two
+nodes have one GlobalId: a path that is a GlobalId is kept, and can be that of a UUID path.
+
+Properties, catalogue entries, ports, materials, classifications, colours,
+georeferencing and openings are not written yet, and are reported. Unlike
+`exportIfcxToStep`, the output does not embed the IFCX document.
 
 ## OpenUSD (.usda) Export
 

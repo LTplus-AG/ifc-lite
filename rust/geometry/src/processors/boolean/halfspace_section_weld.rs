@@ -8,15 +8,12 @@
 
 use crate::{Mesh, Point3, Vector3};
 
-/// Whether `p` lies on the plane through `plane_point` with unit normal `n`
-/// to the rounding of an f32 point: a few f32 steps of its coordinates along
-/// `n`, so a coordinate tangent to the plane, however large, adds nothing.
-/// The clipper leaves every copy of a section vertex on the plane this way.
+/// A cut vertex is rounded once from f64 to f32. Bound that error by
+/// half a relative f32 step per coordinate, projected onto the normal.
+/// The plane point stays in f64 and contributes no f32 rounding error.
 fn lies_on_plane(p: Point3<f64>, plane_point: Point3<f64>, n: Vector3<f64>) -> bool {
-    let along = n.x.abs() * (p.x.abs() + plane_point.x.abs())
-        + n.y.abs() * (p.y.abs() + plane_point.y.abs())
-        + n.z.abs() * (p.z.abs() + plane_point.z.abs());
-    (p - plane_point).dot(&n).abs() <= 8.0 * f64::from(f32::EPSILON) * along + f64::MIN_POSITIVE
+    let along = n.x.abs() * p.x.abs() + n.y.abs() * p.y.abs() + n.z.abs() * p.z.abs();
+    (p - plane_point).dot(&n).abs() <= 0.5 * f64::from(f32::EPSILON) * along + f64::from(f32::from_bits(1))
 }
 
 fn point(c: &[f32; 3]) -> Point3<f64> {
@@ -27,12 +24,20 @@ fn point(c: &[f32; 3]) -> Point3<f64> {
 /// plane, per mesh vertex id). The first vertex in a cell stands for it,
 /// unless it is off the plane ([`lies_on_plane`]) and a later one in the cell
 /// is on it: then that one does, so neither the cap nor the welded section
-/// is built at a corner that only lies near the plane.
-pub(super) fn weld_section(
+/// is built at a corner that only lies near the plane. Likewise a vertex
+/// within `clip_eps` of the plane takes over a cell whose first vertex is
+/// not, so the cell's on-plane verdict does not depend on vertex order.
+///
+/// The two lengths are independent. A wide mesh needs a wide cell to join
+/// coincident section vertices, but that does not make an unrelated boundary
+/// a cut: only a vertex the clip could have kept as on the plane, `clip_eps`,
+/// belongs to the section.
+pub(super) fn weld_clipped_section(
     mesh: &Mesh,
     plane_point: Point3<f64>,
     n: Vector3<f64>,
     weld_eps: f64,
+    clip_eps: f64,
 ) -> (Vec<Point3<f64>>, Vec<bool>, Vec<u32>) {
     use std::collections::HashMap;
     let vcount = mesh.positions.len() / 3;
@@ -51,14 +56,24 @@ pub(super) fn weld_section(
                 if let (Some(exact), Some(on), Some(at)) = cell {
                     if !*exact && lies_on_plane(p, plane_point, n) {
                         (*exact, *on, *at) = (true, true, p);
+                    } else if !*exact && !*on && (p - plane_point).dot(&n).abs() <= clip_eps {
+                        // Whether a cell is on the plane must not hang on
+                        // which of its vertices came first: a near one
+                        // after a far one stands for the cell, as the
+                        // near one would have had it come first.
+                        (*on, *at) = (true, p);
                     }
                 }
                 id
             }
             None => {
                 let id = pos.len() as u32;
-                on_plane.push((p - plane_point).dot(&n).abs() <= weld_eps);
-                exact.push(lies_on_plane(p, plane_point, n));
+                // A vertex on the plane to f32 rounding admits its cell
+                // whether it comes first or later: that rounding can exceed
+                // `weld_eps`, and a later one already sets the cell on it.
+                let on = lies_on_plane(p, plane_point, n);
+                on_plane.push(on || (p - plane_point).dot(&n).abs() <= clip_eps);
+                exact.push(on);
                 pos.push(p);
                 weld.insert(key, id);
                 id
@@ -69,26 +84,46 @@ pub(super) fn weld_section(
     (pos, on_plane, welded)
 }
 
-/// Move every mesh vertex that lies on the cut plane ([`lies_on_plane`]) in
-/// an on-plane weld cell onto its weld position.
+/// [`weld_clipped_section`] with one length for both.
+#[cfg(test)]
+pub(super) fn weld_section(
+    mesh: &Mesh,
+    plane_point: Point3<f64>,
+    n: Vector3<f64>,
+    eps: f64,
+) -> (Vec<Point3<f64>>, Vec<bool>, Vec<u32>) {
+    weld_clipped_section(mesh, plane_point, n, eps, eps)
+}
+
+/// Move every mesh vertex the section can run through, on the cut plane
+/// ([`lies_on_plane`]) or within `clip_eps` of it, in an on-plane weld cell
+/// onto its weld position.
 ///
 /// The cap is triangulated over the welded section. Left where they were,
 /// two section vertices in one cell stay two vertices of the cut wall and one
 /// of the cap: a T-junction along the section, or a hole the width of the
 /// cell where the two are not in line. A plane 1.6 mm above the base of a
 /// finely faceted arc wall leaves such pairs 0.11 mm apart, one where each
-/// quad's diagonal crosses the plane (ISSUE_129 #61300, 0.17 mm cells). A
-/// vertex that only shares a cell with the section, such as a corner of a
-/// thin part just above the plane, stays where it is.
+/// quad's diagonal crosses the plane (ISSUE_129 #61300, 0.17 mm cells).
+///
+/// `clip_eps` is the reach, measured from the plane, not the distance moved:
+/// a vertex within it can move by up to one weld cell along each axis. Beyond
+/// it a vertex that only shares a cell with the section, such as a corner of a
+/// thin part just above the plane, stays where it is. The reach has to be the
+/// one [`weld_clipped_section`] admits with: two vertices the clip kept just
+/// behind the plane, in one cell, otherwise leave a slit of no width beside
+/// the cap (#14118).
 pub(super) fn snap_to_section(
     mesh: &mut Mesh,
     plane_point: Point3<f64>,
     n: Vector3<f64>,
+    clip_eps: f64,
     (pos, on_plane, welded): (&[Point3<f64>], &[bool], &[u32]),
 ) {
     for (c, &id) in mesh.positions.as_chunks_mut::<3>().0.iter_mut().zip(welded) {
         let (Some(true), Some(p)) = (on_plane.get(id as usize), pos.get(id as usize)) else { continue };
-        if lies_on_plane(point(c), plane_point, n) {
+        let at = point(c);
+        if lies_on_plane(at, plane_point, n) || (at - plane_point).dot(&n).abs() <= clip_eps {
             *c = [p.x as f32, p.y as f32, p.z as f32];
         }
     }

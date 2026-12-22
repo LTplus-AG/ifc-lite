@@ -7,6 +7,14 @@ import type { Property, PropertySet, PropertyValue, QuantitySet } from '@ifc-lit
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { PropertySetContext } from './step-property-set-readers.js';
 
+/** Parser record ids are intentionally non-enumerable and lost on spread. */
+export function copySetIdentity<T extends object>(source: object, copy: T): T {
+  if ('expressId' in source && typeof source.expressId === 'number') {
+    Object.defineProperty(copy, 'expressId', { value: source.expressId });
+  }
+  return copy;
+}
+
 /** Duck-typed metadata adapter for callers passing partial `MutablePropertyView` mocks. */
 export function asMetadataReadView(view: MutablePropertyView | null | undefined): Parameters<typeof extractPropertiesOnDemand>[2] {
   if (!view) return undefined;
@@ -40,7 +48,7 @@ export function overlayPropertyBase(
   };
   const view = asMetadataReadView(ctx.mutationView);
   return {
-    properties: extractPropertiesOnDemand(source, entityId, view).map(set => ({
+    properties: extractPropertiesOnDemand(source, entityId, view).map(set => copySetIdentity(set, {
       name: set.name, globalId: set.globalId ?? '',
       properties: set.properties.map(property => {
         const copy: Property = { ...property, value: property.value as PropertyValue };
@@ -50,7 +58,7 @@ export function overlayPropertyBase(
       }),
       ...(set.predefined ? { predefined: true as const } : {}),
     })),
-    quantities: extractQuantitiesOnDemand(source, entityId).map(set => ({
+    quantities: extractQuantitiesOnDemand(source, entityId).map(set => copySetIdentity(set, {
       // Saved identities belong to the source, not a derived set of this new owner.
       name: set.name, globalId: '', quantities: set.quantities,
     })),

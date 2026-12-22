@@ -298,15 +298,12 @@ export function useScanSectionLayer(params: UseScanSectionLayerParams): UseScanS
   // The worker lives only while the outline is on (it holds a copy of the
   // scan and its own wasm memory), and dies with the panel.
   useEffect(() => {
-    if (outlineEnabled) return undefined;
-    tracerRef.current?.dispose();
-    tracerRef.current = null;
-    return undefined;
+    if (!outlineEnabled) return undefined;
+    return () => {
+      tracerRef.current?.dispose();
+      tracerRef.current = null;
+    };
   }, [outlineEnabled]);
-  useEffect(() => () => {
-    tracerRef.current?.dispose();
-    tracerRef.current = null;
-  }, []);
 
   // Stable result identity: consumers put this object in dependency arrays
   // (`useDrawingExport`'s SVG memos), so a fresh spread per render would

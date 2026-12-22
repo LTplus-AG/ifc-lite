@@ -6,7 +6,7 @@
 //! (PROCESSING-SYM-18) and must still unwrap a presentation-style assignment
 //! authored after the styled item that names it.
 
-use super::build_styled_item_index;
+use super::{build_styled_item_index, resolve_color_via_styles};
 use ifc_lite_core::{build_entity_index, EntityDecoder};
 
 fn index(step: &str) -> std::collections::HashMap<u32, Vec<u32>> {
@@ -37,6 +37,30 @@ fn wrappers_unwrap_in_either_file_order_and_items_keep_file_order() {
     assert_eq!(styled.get(&102), Some(&vec![6]));
     assert_eq!(styled.get(&103), None);
     assert_eq!(styled.len(), 3);
+}
+
+/// Styles are tried in order: one that resolves no colour is passed over, and
+/// the first that resolves one wins.
+#[test]
+fn a_style_without_a_colour_is_passed_over_for_the_next_one() {
+    const STEP: &str = concat!(
+        "#1=IFCSTYLEDITEM(#100,(#10,#20,#30),$);",
+        "#2=IFCSTYLEDITEM(#101,(#10),$);",
+        "#10=IFCTEXTSTYLE('none',$,$,$,.F.);",
+        "#20=IFCTEXTSTYLE('a',#21,$,$,.F.);",
+        "#21=IFCTEXTSTYLEFORDEFINEDFONT(#22,$);",
+        "#22=IFCCOLOURRGB($,0.25,0.5,0.75);",
+        "#30=IFCTEXTSTYLE('b',#31,$,$,.F.);",
+        "#31=IFCTEXTSTYLEFORDEFINEDFONT(#32,$);",
+        "#32=IFCCOLOURRGB($,1.,0.,0.);",
+    );
+    let styled = index(STEP);
+    let content = STEP.as_bytes();
+    let mut decoder = EntityDecoder::with_index(content, build_entity_index(content));
+    let mut color = |item| resolve_color_via_styles(item, &styled, &mut decoder);
+    assert_eq!(color(100), Some([0.25, 0.5, 0.75, 1.0]));
+    assert_eq!(color(101), None, "no style with a colour");
+    assert_eq!(color(102), None, "no styled item");
 }
 
 /// A malformed file that authors `#1` twice resolves each id canonically

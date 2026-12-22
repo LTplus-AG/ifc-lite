@@ -107,6 +107,8 @@ export function SiteContextCard({ model }: { model: FederatedModel }) {
       setDraping(false);
     }
   };
+  // A style without images takes them off the meshes; `terrainImagery` still records what was draped.
+  const showsTerrainImagery = model.geometryResult?.meshes.some((mesh) => mesh.textureRef) ?? false;
   const number = (value: number) => formatLocaleNumber(locale, value, { maximumFractionDigits: 0, useGrouping: false });
   return (
     <section className="border-b border-border" aria-labelledby={`site-context-card-${model.id}`}>
@@ -134,7 +136,7 @@ export function SiteContextCard({ model }: { model: FederatedModel }) {
         {info.imagery && (
           <Row label={t('siteContext.card.imagery')} value={`${info.imagery.attribution.text} · ${t('siteContext.card.imageryGsd', { gsd: formatLocaleNumber(locale, info.imagery.nearGroundSampleDistance ?? info.imagery.groundSampleDistance, { maximumFractionDigits: 2 }) })}${info.imagery.nearGroundSampleDistance ? ` – ${t('siteContext.card.imageryGsd', { gsd: formatLocaleNumber(locale, info.imagery.groundSampleDistance, { maximumFractionDigits: 2 }) })}` : ''}`} />
         )}
-        {!info.imagery && model.terrainImagery && (
+        {!info.imagery && model.terrainImagery && showsTerrainImagery && (
           <Row label={t('siteContext.card.imagery')} value={`${model.terrainImagery.sourceName} · ${t('siteContext.card.imageryGsd', { gsd: formatLocaleNumber(locale, model.terrainImagery.displayedGsd, { maximumFractionDigits: 2 }) })}`} />
         )}
         {info.kind === 'terrain' && info.planBox && !info.imagery && (

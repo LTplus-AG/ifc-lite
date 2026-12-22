@@ -410,6 +410,9 @@
   --z-chrome: 50;
   --z-modal: 60;
   --z-command-palette: 80;
+
+  /* How far the data credits reach up from the viewport's bottom edge. Set while they show. */
+  --viewport-credits-height: 0px;
 }
 
 :root.dark,

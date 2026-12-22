@@ -36,6 +36,27 @@ export function siteContextAttributionTexts(
 
 const CC_BY_4 = 'CC BY 4.0';
 
+/**
+ * Tell the viewport's messages how high the credits reach, so that they stay above them
+ * (`Toaster`): the credits must be readable for as long as the data shows.
+ */
+function keepMessagesAbove(credits: HTMLElement): () => void {
+  const root = document.documentElement;
+  const update = () => {
+    const region = credits.closest('[data-hud-region]');
+    if (!region) return; // Not placed yet; its first size reports again.
+    observer.observe(region, { box: 'border-box' });
+    const height = region.getBoundingClientRect().bottom - credits.getBoundingClientRect().top;
+    root.style.setProperty('--viewport-credits-height', `${Math.ceil(height)}px`);
+  };
+  const observer = new ResizeObserver(update);
+  observer.observe(credits);
+  return () => {
+    observer.disconnect();
+    root.style.removeProperty('--viewport-credits-height');
+  };
+}
+
 export function SiteContextAttribution() {
   const { t } = useTranslation();
   const records = useViewerStore((s) => s.siteContextModels);
@@ -48,6 +69,7 @@ export function SiteContextAttribution() {
   return (
     <HudItem region="bottom-center" order={100}>
       <p
+        ref={keepMessagesAbove}
         aria-label={t('siteContext.attribution.label')}
         data-testid="site-context-attribution"
         className="pointer-events-none whitespace-normal break-words rounded bg-background/70 px-1.5 py-0.5 text-2xs text-foreground/80 backdrop-blur-sm"

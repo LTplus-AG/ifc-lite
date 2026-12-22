@@ -121,8 +121,9 @@ export function Toaster({ variant = 'fixed' }: ToasterProps = {}) {
   const items = useToastItems().filter((item) => !item.dialogId);
   return (
     <div data-toast-anchor className={cn(
-      'bottom-4 right-4 z-(--z-toast) flex flex-col pointer-events-none max-w-sm',
-      variant === 'absolute' ? 'absolute' : 'fixed',
+      'right-4 z-(--z-toast) flex flex-col pointer-events-none max-w-sm',
+      // In the viewport, above the data credits: no message may cover them.
+      variant === 'absolute' ? 'absolute bottom-[calc(var(--viewport-credits-height)+1rem)]' : 'fixed bottom-4',
     )}>
       <ToastMessages items={items} />
     </div>

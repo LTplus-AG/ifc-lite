@@ -40,6 +40,7 @@ import { useIfcServer } from './useIfcServer.js';
 import { handleServerLoadAttempt } from './ingest/serverLoadAttempt.js';
 import { normalizedProcessedModel, type ModelLoadSource } from './ingest/processedModel.js';
 import { runProcessedModelLoad } from './ingest/processedModelLoad.js';
+import { claimDrawnIds } from './ingest/drawnIdClaim.js';
 
 import { isLandXmlFileName } from './ingest/landXmlSniff.js';
 import { drapeIfGeoRaster } from './ingest/drapeIfGeoRaster.js';
@@ -153,7 +154,7 @@ export function useIfcLoader() {
     const { resetViewerState, clearAllModels } = useViewerStore.getState();
     // An unadmitted primary supersedes pending admissions, not the displayed model's hydration.
     const admissionSession = target.kind === 'primary' ? ++admissionSessionRef.current : admissionSessionRef.current;
-    const primarySession = target.kind === 'primary' ? pendingPrimarySession(loadSessionRef.current) : null;
+    const primarySession = target.kind === 'primary' ? pendingPrimarySession(loadSessionRef.current, () => { if (isCurrent()) claimDrawnIds(modelId); }) : null;
     const joiningPrimary = primarySession ? null : pendingPrimarySessionRef.current;
     const sessionOwner = primarySession ?? joiningPrimary ?? { value: loadSessionRef.current };
     if (primarySession) pendingPrimarySessionRef.current = primarySession;

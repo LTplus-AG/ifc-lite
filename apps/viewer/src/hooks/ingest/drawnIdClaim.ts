@@ -1,0 +1,37 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * The id range of a primary that failed after it had drawn something (#14549).
+ *
+ * The finalizer registers a model's range, so a load that ends before it has none. What it drew
+ * stays on screen with raw express ids, and the next model would take the same ones from offset 0.
+ */
+
+import { federationRegistry } from '@ifc-lite/renderer/core';
+import { useViewerStore } from '@/store';
+import { getGpuParametricEntityIds } from '@/store/gpuParametricQueue';
+import { getMaxExpressId } from './viewerModelIngest.js';
+
+/**
+ * Register the ids `modelId` has on screen, unless it owns a range already or drew nothing. Call
+ * before any waiting add may register: only then is the model's offset the 0 it was drawn with.
+ */
+export function claimDrawnIds(modelId: string): void {
+  const { models, registerModelOffset, updateModel } = useViewerStore.getState();
+  const model = models.get(modelId), geometry = model?.geometryResult;
+  if (!model || !geometry || federationRegistry.hasModel(modelId)) return;
+  // Instances have no flat mesh, and without the data model only these maps know their ids.
+  const maxExpressId = Math.max(
+    getMaxExpressId(model.ifcDataStore, geometry.meshes, geometry.pointClouds, geometry.instancedGeometryAabbs),
+    getMaxExpressId(null, [], [], geometry.instancedGeometryHashes),
+    [...getGpuParametricEntityIds(modelId) ?? []].reduce((max, id) => Math.max(max, id), 0),
+  );
+  try {
+    registerModelOffset(modelId, maxExpressId);
+    updateModel(modelId, { maxExpressId });
+  } catch (error) { // an id beyond the registry's limit; the load has already failed and still has to end
+    console.error(`[useIfc] the geometry left by a failed load has no id range:`, error);
+  }
+}

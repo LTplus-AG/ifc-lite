@@ -45,7 +45,7 @@ pub(crate) fn snap(c: f64) -> f64 {
 // split out of this module when #3353 made it a boolean-wide concern rather
 // than a subtraction-only one, and this module was at its size budget.
 use super::plane_weld::{
-    promote_cutter_verts_onto_host_faces, promote_operands_mutually,
+    promote_operand_onto_host_faces, promote_operands_mutually,
     promote_subtract_cutter_onto_host_faces,
 };
 
@@ -189,7 +189,7 @@ pub(crate) fn subtract_with_change(host: &Mesh, cutter: &Mesh, opening: bool) ->
     if super::budget::tripped() { return (Mesh::new(), false, false); }
     let h = orient_outward(mesh_to_tris(host));
     let mut c = mesh_to_tris(cutter);
-    let weld = if opening { promote_subtract_cutter_onto_host_faces } else { promote_cutter_verts_onto_host_faces };
+    let weld = if opening { promote_subtract_cutter_onto_host_faces } else { promote_operand_onto_host_faces };
     weld(&mut c, &h);
     if super::budget::tripped() { return (Mesh::new(), false, false); }
     let c = orient_outward(c);
@@ -241,7 +241,7 @@ pub(crate) fn subtract_many_with_conformity(
         if opening {
             promote_subtract_cutter_onto_host_faces(&mut c, &h);
         } else {
-            promote_cutter_verts_onto_host_faces(&mut c, &h);
+            promote_operand_onto_host_faces(&mut c, &h);
         }
         if super::budget::tripped() { return (BatchSubtract::Nonconforming, false, None); }
         comp_tris.push(orient_outward(c));

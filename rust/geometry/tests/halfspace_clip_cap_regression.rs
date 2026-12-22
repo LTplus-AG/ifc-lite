@@ -178,6 +178,27 @@ fn clipped_prism(
     )
 }
 
+/// The member of [`clipped_prism`] drawn through an `IfcMappedItem`, with the
+/// half-space on the other side of its plane (`AgreementFlag` `.F.`).
+fn mapped_with_the_other_side(ifc: &str) -> String {
+    let mut out = ifc.to_string();
+    for (from, to) in [
+        ("IFCHALFSPACESOLID(#24,.T.)", "IFCHALFSPACESOLID(#24,.F.)"),
+        (
+            "#28=IFCPRODUCTDEFINITIONSHAPE($,$,(#27));",
+            "#28=IFCPRODUCTDEFINITIONSHAPE($,$,(#34));\n\
+             #31=IFCREPRESENTATIONMAP(#4,#27);\n\
+             #32=IFCCARTESIANTRANSFORMATIONOPERATOR3D($,$,#3,1.,$);\n\
+             #33=IFCMAPPEDITEM(#31,#32);\n\
+             #34=IFCSHAPEREPRESENTATION(#6,'Body','MappedRepresentation',(#33));",
+        ),
+    ] {
+        assert_eq!(out.matches(from).count(), 1, "{from}");
+        out = out.replace(from, to);
+    }
+    out
+}
+
 /// #14118: a host edge that touches the clip plane lies beside it by the f32
 /// rounding of the extrusion, or by the author's own. The clip keeps such an
 /// edge when it is behind the plane by less than its epsilon. The section runs
@@ -197,6 +218,20 @@ fn a_host_edge_the_clip_kept_behind_the_plane_still_closes_the_section_14118() {
                 "0.,0.,0.",
                 "0.,-1.,-1.",
             ),
+            0.01,
+            60.0 * (200.0 * 3045.0641 - 12_500.0),
+        ),
+        // The same cut as a mapped member, its plane facing the other way.
+        (
+            "mapped, other side",
+            mapped_with_the_other_side(&clipped_prism(
+                ["-30.", "30."],
+                ["-37.5", "162.5"],
+                "-3045.0641",
+                "3082.5641",
+                "0.,0.,0.",
+                "0.,1.,1.",
+            )),
             0.01,
             60.0 * (200.0 * 3045.0641 - 12_500.0),
         ),

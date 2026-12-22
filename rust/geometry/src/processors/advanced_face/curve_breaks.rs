@@ -155,16 +155,18 @@ fn take_grid_slots(grid: &[f64], mut breaks: Vec<f64>, cap: usize) -> Option<Vec
     if breaks.len() + 1 > cap {
         return None;
     }
-    let (lo, hi) = (grid[0], grid[grid.len() - 1]);
     // A grid of only its two ends (one seed at `Lowest`) has no slot.
     let (mut merged, last) = (grid.to_vec(), grid.len() - 2);
     // `near` never decreases over the sorted breaks, so only the slot the
     // previous break took can be taken already (0 is never a slot).
     let mut taken = 0;
-    let step = (hi - lo) / (grid.len() - 1) as f64;
     for knot in breaks {
-        let near = (((knot - lo) / step).round() as usize).clamp(1, last.max(1));
-        if near <= last && near != taken && (grid[near] - knot).abs() <= step / 2.0 {
+        // The grid has no even step once a sample was left out of it. An end
+        // is no slot, so a break nearer to one than to its neighbour joins.
+        let after = grid.partition_point(|&t| t < knot);
+        let (left, right) = (knot - grid[after - 1], grid[after] - knot);
+        let near = if right < left || (right == left && after <= last) { after } else { after - 1 };
+        if (1..=last).contains(&near) && near != taken {
             merged[near] = knot;
             taken = near;
         } else {

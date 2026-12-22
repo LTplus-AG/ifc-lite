@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { EntityBlockIndex } from './entity-block-index.js';
-import { installTileClosure, isRecoverableClosureLimitError, scoutLookup, sparseReads } from './sparse-tile-closure.js';
+import { installTileClosure, isRecoverableClosureLimitError, findLenders, scoutLookup, sparseReads } from './sparse-tile-closure.js';
 
 const MiB = 1024 * 1024;
 const base = 53 * 2 ** 30 + 17;
@@ -285,6 +285,27 @@ describe('sparse tile reads (#13165)', () => {
       assert.deepEqual(openings, { 10: [1, 2, 3], 11: [2, 3] });
       assert.deepEqual([1, 2, 3].filter(id => !visited.has(id)), [], 'the openings themselves join the tile');
       assert.deepEqual([4, 20, 21, 30].filter(id => visited.has(id)), [], 'a whole is not a geometry root of the tile');
+    });
+
+    it('names the wholes that lend openings, and no others', async () => {
+      const none = new Uint32Array(0), lookup = scoutLookup({
+        wholeKeys: Uint32Array.of(10, 11, 12, 20, 21, 13), wholeVals: Uint32Array.of(20, 21, 22, 30, 30, 13),
+        voidKeys: Uint32Array.of(30, 12, 13), voidVals: Uint32Array.of(1, 2, 3),
+        styleKeys: none, styleVals: none, matKeys: none, matVals: none, typeKeys: none, typeVals: none,
+      });
+      assert.deepEqual([...await findLenders(Uint32Array.of(10, 11, 12, 13), lookup)], [[10, [30]], [11, [30]], [12, []]], 'the only whole of #13 is itself');
+    });
+
+    it('stops asking for wholes when the rows are beyond the budget', async () => {
+      let asked = 0;
+      const none = new Uint32Array(0), rows = new Uint32Array(100_000);
+      const lookup = async (ids: Uint32Array) => {
+        asked++;
+        return { voidKeys: none, voidVals: none, styleKeys: rows, styleVals: rows, matKeys: none, matVals: none,
+          typeKeys: none, typeVals: none, wholeKeys: ids, wholeVals: ids.map(id => id + 1) };
+      };
+      assert.deepEqual([...await findLenders(Uint32Array.of(10), lookup)], [[10, [13]]]);
+      assert.equal(asked, 3);
     });
 
     it('ends on a cycle of wholes', async () => {

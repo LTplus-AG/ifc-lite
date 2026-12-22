@@ -16,12 +16,12 @@ import type { TileFrame } from './unbounded-sparse-tile.js';
 import { buildSpatialHierarchyFacade } from './unbounded-spatial-tree.js';
 import {
   bindTileLayerIndex, buildTileFrame, captureCameraPose, meshPreviewTile, restoreCameraPose,
-  UnboundedPreAdmissionError, uploadPreviewTile,
+  StaleIndexWarning, UnboundedPreAdmissionError, uploadPreviewTile,
   type AttachedSession, type BoundIndexState, type CameraPoseSnapshot, type SessionCallbacks,
 } from './unbounded-layer-binding.js';
 import { decodeWarmIndex, revalidateWarmIndex, streamingFileKey } from './unbounded-warm-index.js';
 
-export { UnboundedPreAdmissionError };
+export { StaleIndexWarning, UnboundedPreAdmissionError };
 
 /** One local IFC file. The loader owns the session, including while the
  * background pass is still producing the searchable spatial index. */
@@ -139,7 +139,7 @@ export class UnboundedSessionCoordinator {
         this.installIndex(frame, result, store, opfs, callbacks, started);
         this.track(revalidateWarmIndex(file, result.stripeHashes, signal, async () => {
           this.detach();
-          callbacks.onWarning(new Error('The local IFC file changed. Rebuilding the streaming index.'));
+          callbacks.onWarning(new StaleIndexWarning());
           await opfs.invalidate(fingerprint);
           signal.throwIfAborted();
           const active = await this.tryResolveLiveRenderer();

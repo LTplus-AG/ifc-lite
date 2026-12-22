@@ -7,7 +7,8 @@ import { totalYupOffset } from '@ifc-lite/geometry/world-frame';
 import { toast } from '../../components/ui/toast.js';
 import { resolve } from '../../i18n/registry.js';
 import { getGlobalRenderer, isGlobalRendererConfigured, subscribeGlobalRenderer } from '../../lib/renderer-ref.js';
-import { UnboundedPreAdmissionError, UnboundedSessionCoordinator } from '../../lib/unbounded/unbounded-coordinator.js';
+import { StaleIndexWarning, UnboundedPreAdmissionError, UnboundedSessionCoordinator } from '../../lib/unbounded/unbounded-coordinator.js';
+import { UncutPartsWarning } from '../../lib/unbounded/unbounded-tile-demand.js';
 import { useViewerStore } from '../../store/index.js';
 import { waitRendererReady } from '../sceneSnapshotLoad.js';
 import { RENDERER_START_MS, webGPUUnavailable } from '../useWebGPU.js';
@@ -75,6 +76,8 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' |
   let admitted = false;
   let published = false;
   let warned = false;
+  const uncutParts = new Set<number>();
+  let dismissUncutNotice: (() => void) | undefined;
   const owns = () => useViewerStore.getState().models.get(modelId)?.isUnboundedStreaming === true;
   const session = new UnboundedSessionCoordinator(
     file,
@@ -97,6 +100,7 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' |
   );
   const dispose = () => {
     unsubscribe?.();
+    dismissUncutNotice?.();
     signal.removeEventListener('abort', dispose);
     session.dispose();
   };
@@ -160,6 +164,23 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' |
       },
       onWarning(error) {
         if (!owns()) return;
+        if (error instanceof UncutPartsWarning) {
+          // A tile can be meshed again, so count parts and not warnings.
+          const before = uncutParts.size;
+          for (const id of error.productIds) uncutParts.add(id);
+          if (uncutParts.size > before) {
+            useViewerStore.getState().updateModel(modelId, { uncutPartCount: uncutParts.size });
+            dismissUncutNotice = toast.notice(resolve('unboundedStreaming.uncutParts', {
+              count: uncutParts.size, countDisplay: String(uncutParts.size),
+            }), 'unbounded-uncut-parts:' + modelId);
+          }
+          return;
+        }
+        if (error instanceof StaleIndexWarning) {
+          uncutParts.clear();
+          useViewerStore.getState().updateModel(modelId, { uncutPartCount: 0 });
+          dismissUncutNotice?.();
+        }
         if (!warned) toast.info(error.message);
         warned = true;
       },

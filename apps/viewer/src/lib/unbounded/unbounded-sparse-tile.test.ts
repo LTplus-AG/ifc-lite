@@ -4,9 +4,9 @@
 
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
-import { describe, it } from 'node:test';
+import { describe, it, mock } from 'node:test';
 import { EntityBlockIndex } from './entity-block-index.js';
-import { scoutLookup } from './sparse-tile-closure.js';
+import { scoutLookup, type SideData } from './sparse-tile-closure.js';
 import { decodeTilePayload, encodeTilePayload } from './tile-codec.js';
 
 // #13165: a material association with a second product must not make that
@@ -37,7 +37,9 @@ const end = 'ENDSEC;END-ISO-10303-21;';
 const wasmPath = new URL('../../../../../packages/wasm/pkg/ifc-lite_bg.wasm', import.meta.url);
 const skip = !existsSync(wasmPath) && 'Run pnpm build:wasm to exercise real sparse tiles';
 
-async function run(records: string, products: Uint32Array, source = geometry) {
+async function run(records: string, products: Uint32Array, source = geometry, uncut: number[] | null = [], more: {
+  change?: (sides: SideData, ids: Uint32Array) => SideData; failed?: number[]; maxBytes?: number;
+} = {}) {
   const wasm = await import('@ifc-lite/wasm');
   wasm.initSync({ module: readFileSync(wasmPath) });
   const { scoutFile } = await import('./unbounded-file-scan.js');
@@ -46,19 +48,22 @@ async function run(records: string, products: Uint32Array, source = geometry) {
   const scout = await scoutFile(file);
   const lookup = scoutLookup(scout);
   const visited = new Set<number>();
+  let lookups = 0;
   const result = await meshSparseTile({
     file, index: EntityBlockIndex.fromSerialized(scout.blocks),
     lookup(ids) {
+      lookups++;
       for (const id of ids) visited.add(id);
-      return lookup(ids);
+      return Promise.resolve(lookup(ids)).then(sides => more.change?.(sides, ids) ?? sides);
     },
-  }, scout, { tileId: 1, productIds: products, originYup: [0, 0, 0] });
+  }, scout, { tileId: 1, productIds: products, originYup: [0, 0, 0] }, more.maxBytes);
   assert.equal(result.missingDependencies, 0);
   assert.equal(result.missingProducts.length, 0);
-  assert.equal(result.failedProducts.length, 0);
+  assert.deepEqual([...result.failedProducts].sort((a, b) => a - b), more.failed ?? []);
   const tile = decodeTilePayload(encodeTilePayload(result.tile));
   assert.ok(tile);
-  return { tile, visited };
+  if (uncut) assert.deepEqual([...tile.uncutProductIds ?? []].sort((a, b) => a - b), uncut);
+  return { tile, visited, lookups };
 }
 
 describe('real scanner to sparse tile (#13165)', { skip }, () => {
@@ -209,6 +214,190 @@ describe('real scanner to sparse tile (#13165)', { skip }, () => {
         const got = volume(tile, layer);
         assert.ok(Math.abs(got - (4 * 3 - 1) * 0.15) < 1e-4, `layer #${layer} has ${got} m³`);
       }
+    });
+
+    /** `count` openings of 0.1 x 1 x 1 m through #host, the first at `x`, one every `step` m, ids from `id` on. */
+    const row = (host: number, id: number, count: number, x: number, step: number) =>
+      Array.from({ length: count }, (_, i) => id + i * 5).map((n, i) =>
+        `#${n}=IFCCARTESIANPOINT((${(x + i * step).toFixed(4)},0.,1.));#${n + 1}=IFCAXIS2PLACEMENT3D(#${n},#2,#3);` +
+        `#${n + 2}=IFCLOCALPLACEMENT(#5,#${n + 1});#${n + 3}=IFCOPENINGELEMENT($,$,$,$,$,#${n + 2},#214,$,$);` +
+        `#${n + 4}=IFCRELVOIDSELEMENT($,$,$,$,#${host},#${n + 3});`).join('');
+    const opening = '#140=IFCOPENINGELEMENT($,$,$,$,$,#206,#210,$,$);' +
+      '#211=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,0.1,1.);#212=IFCEXTRUDEDAREASOLID(#211,#4,#2,1.);' +
+      "#213=IFCSHAPEREPRESENTATION($,'Body','SweptSolid',(#212));#214=IFCPRODUCTDEFINITIONSHAPE($,$,(#213));";
+    const near = (got: number, want: number) => assert.ok(Math.abs(got - want) < 1e-4, `${got} m³, not ${want}`);
+
+    it('cuts a part whose whole has many openings that do not reach it (#14136)', async () => {
+      const { tile } = await run(opening + row(100, 1000, 200, 50, 1), Uint32Array.of(110), geometry + wall);
+      near(volume(tile, 110), 1.65);
+    });
+
+    it('cuts a plain layer with more openings than the unchecked number (#14136)', async () => {
+      const { tile } = await run(
+        opening + row(100, 1000, 7, -1.9, 0.15) + row(100, 1100, 7, 0.9, 0.15), Uint32Array.of(110), geometry + wall,
+      );
+      near(volume(tile, 110), 1.65 - 14 * 0.1 * 0.15);
+    });
+
+    it('leaves a part uncut and lists it when too many openings touch it, but keeps its own (#14136)', async () => {
+      const own = '#141=IFCRELVOIDSELEMENT($,$,$,$,#110,#142);#142=IFCOPENINGELEMENT($,$,$,$,$,#206,#210,$,$);';
+      const { tile } = await run(opening + own + row(100, 1000, 151, -1.95, 0.02), Uint32Array.of(110), geometry + wall, [110]);
+      near(volume(tile, 110), 1.65);
+    });
+
+    /** The material of window #24, and wholes above wall #100 that are beyond a limit. */
+    const glass = '#33=IFCMATERIALLIST((#25));';
+    const chain = Array.from({ length: 80 }, (_, i) =>
+      `#${3000 + i}=IFCRELAGGREGATES($,$,$,$,#${2000 + i},(#${i ? 1999 + i : 100}));`).join('');
+
+    it('draws a part uncut instead of losing it when the openings of its wholes are beyond a budget (#14136)', async () => {
+      const own = '#141=IFCRELVOIDSELEMENT($,$,$,$,#110,#142);#142=IFCOPENINGELEMENT($,$,$,$,$,#206,#210,$,$);';
+      const { tile } = await run(glass + opening + own + chain, Uint32Array.of(24, 110, 120), geometry + wall, [110, 120]);
+      near(volume(tile, 110), 1.65);
+      near(volume(tile, 120), 1.8);
+      assert.ok(volume(tile, 24) > 0, 'a product without wholes is drawn and not listed');
+    });
+
+    /** Opening #140 of the wall as a record that cannot be installed. */
+    const large = `#140=IFCOPENINGELEMENT($,$,'${'x'.repeat(5 * 1024 * 1024)}',$,$,#206,#210,$,$);`;
+
+    it('draws a part uncut when an inherited opening cannot be installed (#14136)', async () => {
+      const { tile } = await run(large, Uint32Array.of(110), geometry + wall, [110]);
+      near(volume(tile, 110), 1.8);
+    });
+
+    /** Parts like #110, each in an assembly of its own below wall #100. */
+    const parts = (count: number) => Array.from({ length: count }, (_, i) => 5000 + i);
+    const nested = (count: number) => parts(count).map(id => `#${id}=IFCBUILDINGELEMENTPART($,$,$,$,$,#5,#203,$,$);` +
+      `#${id + 1000}=IFCRELAGGREGATES($,$,$,$,#100,(#${id + 2000}));#${id + 3000}=IFCRELAGGREGATES($,$,$,$,#${id + 2000},(#${id}));`).join('');
+
+    it('uses what it finds out about a wall for the whole tile (#14136)', async () => {
+      const count = async (n: number) => (await run(large + nested(n), Uint32Array.from(parts(n)), geometry + wall, parts(n))).lookups;
+      const [one, many] = [await count(32), await count(96)];
+      // Two more batches: each finds its lenders and is meshed, without another attempt.
+      assert.ok(many - one <= 30, `${one} lookups for one batch, ${many} for three`);
+    });
+
+    const part = (id: number) => `#${id}=IFCBUILDINGELEMENTPART($,$,$,$,$,#5,#203,$,$);`;
+    const batches = (count: number) => Math.ceil(count / 32);
+    /** Closures needed for `count` parts, of which each is drawn once. */
+    const closures = async (records: string, count: number, uncut: number[] | null, more?: Parameters<typeof run>[4]) => {
+      const { IfcAPI } = await import('@ifc-lite/wasm');
+      const spy = mock.method(IfcAPI.prototype, 'sparseEndTile');
+      try {
+        const { tile } = await run(records, Uint32Array.from(parts(count)), geometry + wall, uncut, more);
+        const failed = new Set(more?.failed);
+        assert.deepEqual([...tile.productIds].sort((a, b) => a - b), parts(count).filter(id => !failed.has(id)));
+        return { closures: spy.mock.callCount(), uncut: tile.uncutProductIds?.length ?? 0 };
+      } finally {
+        spy.mock.restore();
+      }
+    };
+
+    for (const [name, most, records] of [
+      ['A', 40, large + nested(192) + parts(192).map(id => `#${id + 4000}=IFCRELVOIDSELEMENT($,$,$,$,#${id + 2000},#${id + 5000});` +
+        `#${id + 5000}=IFCOPENINGELEMENT($,$,$,$,$,#206,#210,$,$);`).join('')],
+      ['B', 12, opening + Array.from({ length: 300 }, (_, i) =>
+        `#${8000 + i}=IFCRELAGGREGATES($,$,$,$,#${7001 + i},(#${7000 + i}));`).join('') +
+        parts(192).map((id, i) => part(id) + `#${id + 1000}=IFCRELAGGREGATES($,$,$,$,#${7000 + i},(#${id}));`).join('')],
+      ['C', 96, large + parts(192).map(id => part(id) + `#${id + 1000}=IFCRELAGGREGATES($,$,$,$,#${id + 2000},(#${id}));` +
+        `#${id + 4000}=IFCRELVOIDSELEMENT($,$,$,$,#${id + 2000},#140);`).join('')],
+    ] as const) {
+      it(`bounds the attempts for one tile, model ${name} (#14136)`, async () => {
+        const got = await closures(records, 192, parts(192));
+        assert.ok(got.closures <= most + batches(192), `${got.closures} closures`);
+      });
+    }
+
+    const model = (count: number, wholes: number) => opening + parts(count).map((id, i) =>
+      part(id) + `#${id + 1000}=IFCRELAGGREGATES($,$,$,$,#${7000 + i % wholes},(#${id}));`).join('') +
+      Array.from({ length: wholes }, (_, i) => `#${8000 + i}=IFCRELVOIDSELEMENT($,$,$,$,#${7000 + i},#140);`).join('');
+    const change = (sides: SideData, ids: Uint32Array) => {
+      if (ids.filter(id => id >= 7000 && id < 8000).length > 1) throw new RangeError('IFC tile side-data budget exceeded');
+      return sides;
+    };
+
+    it('cuts every part, model D (#14136)', async () => {
+      const got = await closures(model(192, 2), 192, [], { change });
+      assert.ok(got.closures <= 6 + batches(192), `${got.closures} closures`);
+    });
+
+    it('bounds the attempts for one tile, model E (#14136)', async () => {
+      const got = await closures(model(640, 640), 640, null, { change });
+      assert.ok(got.uncut > 0 && got.uncut < 640, `${got.uncut} parts uncut`);
+      assert.ok(got.closures <= 256 + (640 - got.uncut) + 2 * batches(640), `${got.closures} closures`);
+    });
+
+    it('bounds what the wholes add, model F (#14136)', async () => {
+      const own = `#250=IFCPRODUCTDEFINITIONSHAPE('${'x'.repeat(5 * 1024 * 1024)}',$,(#202));`;
+      const count = async (wholes: boolean) => (await closures(own + opening + (wholes ? nested(192) : parts(192).map(part).join(''))
+        .replaceAll('#203', '#250'), 192, [], { failed: parts(192) })).closures;
+      assert.equal(await count(true) - await count(false), 32);
+    });
+
+    /** Bytes of the meshes of a tile. */
+    const size = ({ opaquePages, transparentPages }: Awaited<ReturnType<typeof run>>['tile']) =>
+      [...opaquePages, ...transparentPages].reduce((sum, page) => sum + page.vertices.byteLength + page.indices.byteLength, 0);
+
+    it('draws a batch without the openings of the wall when the cut meshes do not fit into the tile (#14136)', async () => {
+      const ids = Uint32Array.of(110, 120), closed = wall.replace(/#132=.*;/, '');
+      const maxBytes = size((await run(opening, ids, geometry + closed)).tile);
+      const { tile } = await run(opening, ids, geometry + wall, [110, 120], { maxBytes });
+      near(volume(tile, 110), 1.8);
+      await assert.rejects(run(opening, ids, geometry + wall, [], { maxBytes: maxBytes - 1 }), /^RangeError: IFC tile mesh budget exceeded$/);
+    });
+
+    it('draws the tile without the openings of the wall when the cut batches leave no room for the others (#14136)', async () => {
+      const records = opening + nested(40);
+      const maxBytes = size((await run(records, Uint32Array.from(parts(32)), geometry + wall)).tile);
+      const { tile } = await run(records, Uint32Array.from(parts(40)), geometry + wall, parts(40), { maxBytes });
+      assert.equal(tile.productIds.length, 40);
+      near(volume(tile, 5000), 1.8);
+    });
+
+    it('draws a part and does not list it when its whole has no openings (#14136)', async () => {
+      const bare = wall.replace(/#132=.*;/, '');
+      const { tile } = await run('', Uint32Array.of(110, 120), geometry + bare, [], { change: (sides, ids) => ids.includes(100)
+        ? { ...sides, styleKeys: new Uint32Array(300_000).fill(100), styleVals: new Uint32Array(300_000).fill(1) } : sides });
+      near(volume(tile, 110), 1.8);
+      near(volume(tile, 120), 1.8);
+    });
+
+    it('meshes the openings of a wall once per tile for their boxes, and never too many at a time (#14136)', async () => {
+      const { IfcAPI } = await import('@ifc-lite/wasm');
+      const spy = mock.method(IfcAPI.prototype, 'meshUnboundedTileSparse');
+      try {
+        const { tile } = await run(opening + row(100, 10_000, 300, 50, 1) + nested(40), Uint32Array.from(parts(40)), geometry + wall);
+        near(volume(tile, 5000), 1.65);
+        near(volume(tile, 5039), 1.65);
+        const calls = spy.mock.calls.map(call => [...call.arguments[0]]);
+        assert.ok(calls.every(ids => ids.length <= 256));
+        assert.equal(calls.flat().filter(id => id === 140 || id >= 10_000).length, 301);
+      } finally {
+        spy.mock.restore();
+      }
+    });
+
+    it('does not list a part that has no shape (#14136)', async () => {
+      await run(glass + opening + chain, Uint32Array.of(24, 115), geometry + wall);
+    });
+
+    it('finds the box of a part whose map has the same content as another (#14136)', async () => {
+      const mapped = [0, 10].map(k => `#${400 + k}=IFCREPRESENTATIONMAP(#4,#202);` +
+        `#${401 + k}=IFCMAPPEDITEM(#${400 + k},#${402 + k});#${402 + k}=IFCCARTESIANTRANSFORMATIONOPERATOR3D($,$,#1,1.,$);` +
+        `#${403 + k}=IFCSHAPEREPRESENTATION($,'Body','MappedRepresentation',(#${401 + k}));` +
+        `#${404 + k}=IFCPRODUCTDEFINITIONSHAPE($,$,(#${403 + k}));` +
+        `#${405 + k}=IFCBUILDINGELEMENTPART($,$,$,$,$,#5,#${404 + k},$,$);`).join('') +
+        '#430=IFCRELAGGREGATES($,$,$,$,#100,(#405,#415));';
+      // 200 openings of the wall are far away, and only #140 reaches the two parts.
+      const { tile } = await run(opening + row(100, 1000, 200, 50, 1) + mapped, Uint32Array.of(405, 415), geometry + wall);
+      near(volume(tile, 405), 1.65);
+      near(volume(tile, 415), 1.65);
+    });
+
+    it('does not limit the openings of the product itself (#14136)', async () => {
+      const { tile } = await run(opening + row(110, 1000, 151, -1.95, 0.02), Uint32Array.of(110), geometry + wall);
+      near(volume(tile, 110), (4 * 3 - 3.1) * 0.15);
     });
 
     for (const type of ['IFCOPENINGELEMENT', 'IFCOPENINGSTANDARDCASE', 'IFCVOIDINGFEATURE']) {

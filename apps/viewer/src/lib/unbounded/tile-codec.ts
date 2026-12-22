@@ -45,6 +45,8 @@ export interface UnboundedTilePayload {
   instancedGroups: UnboundedInstancedGroupPayload[];
   flatTriangles: number;
   instanceCount: number;
+  /** Parts drawn without the openings of their wholes, because cutting them takes too long (#14136). */
+  uncutProductIds?: Uint32Array;
 }
 
 export interface UnboundedTileMeta {
@@ -140,6 +142,8 @@ export function encodeTilePayload(p: UnboundedTilePayload): ArrayBuffer {
   countPages(p.transparentPages);
   for (const pr of p.prototypes) bytes += 44 + align4(pr.vertices.byteLength) + pr.indices.byteLength;
   for (const ig of p.instancedGroups) bytes += 24 + align4(ig.instances.byteLength);
+  const uncut = p.uncutProductIds;
+  if (uncut?.length) bytes += 4 + uncut.byteLength;
 
   const buf = new ArrayBuffer(bytes);
   const dv = new DataView(buf);
@@ -186,6 +190,11 @@ export function encodeTilePayload(p: UnboundedTilePayload): ArrayBuffer {
     wU32(hasHash ? ig.hashLo! : 0); wU32(hasHash ? ig.hashHi! : 0);
     wU32(ig.instances.byteLength);
     wBytes(ig.instances);
+  }
+  // Optional and last: a tile without uncut parts has the same bytes as before.
+  if (uncut?.length) {
+    wU32(uncut.length);
+    for (const id of uncut) wU32(id);
   }
   return buf;
 }
@@ -277,8 +286,16 @@ export function decodeTilePayload(buf: ArrayBuffer): UnboundedTilePayload | null
         : { repMapId, protoKey, instances },
     );
   }
+  let uncutProductIds: Uint32Array | undefined;
+  if (off < total) {
+    const count = rU32();
+    const bytes = count === null ? null : rBytes(count * 4);
+    if (!bytes) return null;
+    uncutProductIds = new Uint32Array(bytes.buffer);
+  }
   return {
     tileId, originYup, boundsMin, boundsMax, opaquePages, transparentPages,
     productIds, productColors, prototypes, instancedGroups, flatTriangles, instanceCount,
+    ...(uncutProductIds && { uncutProductIds }),
   };
 }

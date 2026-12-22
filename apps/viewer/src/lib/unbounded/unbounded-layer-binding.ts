@@ -25,6 +25,13 @@ export class UnboundedPreAdmissionError extends Error {
   }
 }
 
+/** The file is not the one that was indexed. What was reported about its tiles no longer counts. */
+export class StaleIndexWarning extends Error {
+  constructor() {
+    super('The local IFC file changed. Rebuilding the streaming index.');
+  }
+}
+
 export interface SessionCallbacks {
   /** Only now may the loader replace a displayed model. */
   onAdmitted: () => void;

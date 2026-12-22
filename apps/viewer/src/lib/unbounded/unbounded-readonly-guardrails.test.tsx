@@ -721,6 +721,13 @@ describe('read-only unbounded local IFC streaming guardrails (#13165)', () => {
     assert.match(chip.getAttribute('aria-label') ?? '', /4\.70 GiB/);
     cleanup();
 
+    // The number of parts left uncut stays next to the chip, also when its notice is gone (#14136).
+    assert.equal(document.querySelector('[data-unbounded-uncut-parts]'), null);
+    useViewerStore.getState().updateModel(streamed.id, { uncutPartCount: 3 });
+    render(<><ViewportHud /><UnboundedStreamingBanner /></>);
+    assert.match(document.querySelector('[data-unbounded-uncut-parts]')?.textContent ?? '', /^3 parts are shown without the openings/);
+    cleanup();
+
     seedUnboundedModel(0);
     render(<><ViewportHud /><UnboundedStreamingBanner /></>);
     const unsizedChip = document.querySelector('[data-unbounded-streaming-chip="true"]');

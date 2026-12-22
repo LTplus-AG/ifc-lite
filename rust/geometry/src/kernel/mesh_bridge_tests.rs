@@ -833,10 +833,6 @@ fn lenient_batch_on_an_open_host_reads_both_volumes_about_one_point_4693() {
     );
 }
 
-/// The upper cutter cap is one grid step above the host. The opening guard
-/// must examine a real promotion proposal; ordinary operands must not spend
-/// that opening-only allowance. Both inputs are closed boxes, independently
-/// of the hole-wall fixture whose policy outputs became equal after #7607.
 /// A closed prism over `ring` from z = `bottom` to z = `top(y)`, with the caps
 /// triangulated the way the router triangulates a profile.
 fn prism(ring: &[[f64; 2]], bottom: f64, top: impl Fn(f64) -> f64) -> Mesh {
@@ -889,6 +885,10 @@ fn a_mitre_cut_by_a_slightly_slimmer_section_is_closed() {
     assert!((volume / expected - 1.0).abs() < 1e-5, "volume {volume}, expected {expected}");
 }
 
+/// The upper cutter cap is one grid step above the host. The opening guard
+/// must examine a real promotion proposal; ordinary operands must not spend
+/// that opening-only allowance. Both inputs are closed boxes, independently
+/// of the hole-wall fixture whose policy outputs became equal after #7607.
 fn opening_policy_witness_7024() -> (Mesh, Mesh) {
     use super::super::arrangement::box_mesh;
     (

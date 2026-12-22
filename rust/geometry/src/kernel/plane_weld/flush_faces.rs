@@ -16,6 +16,7 @@
 //! An axis-aligned face needs no lift. Setting one coordinate is exact, and
 //! every triangle that shares a corner follows it, so a closed cutter stays closed.
 
+use super::incidence::ExactFaceIncidences;
 use super::separate_incidence::{key, Key};
 use crate::kernel::{
     arrangement::Tri,
@@ -36,8 +37,11 @@ fn axis_plane(t: &Tri) -> Option<(usize, f64)> {
 ///
 /// The gate is the plane and the band [`super::promotion`] already uses. A face
 /// stays put when it is exactly on a host plane, when one of its corners is a
-/// host vertex (#3353), or when a second cutter face would land on the same
-/// plane, which would flatten the cutter between them.
+/// host vertex (#3353), when a corner would leave another face it shares exactly
+/// with the host, such as a chamfer (#7292), or when faces at two different
+/// coordinates are bound for the same plane. The corner rules then decide alone.
+/// They flatten a cutter thinner than the band, and so does this step when the
+/// cutter's other side is on the plane already.
 pub(super) fn align(cutter: &mut [Tri], host: &[Tri]) -> usize {
     let mut planes: [Vec<f64>; 3] = Default::default();
     for (axis, value) in host.iter().filter_map(axis_plane) {
@@ -63,7 +67,7 @@ pub(super) fn align(cutter: &mut [Tri], host: &[Tri]) -> usize {
     };
     let mut flush: Vec<(usize, usize, f64)> = Vec::new();
     // Per host plane, the one cutter coordinate that may move onto it. `None`
-    // once a second coordinate or a host vertex claims the same plane.
+    // once a second coordinate, a host vertex or a shared host face forbids it.
     let mut sources: FxHashMap<(usize, u64), Option<f64>> = FxHashMap::default();
     let host_vertices = crate::kernel::near_band::exact_vertex_set(host);
     for (i, t) in cutter.iter().enumerate() {
@@ -73,6 +77,22 @@ pub(super) fn align(cutter: &mut [Tri], host: &[Tri]) -> usize {
         let source = sources.entry((axis, plane.to_bits())).or_insert(Some(value));
         if *source != Some(value) || t.iter().any(|p| host_vertices.contains(&vertex_bits(p))) {
             *source = None;
+        }
+    }
+    if flush.is_empty() {
+        return 0;
+    }
+    // One axis at a time is enough: a corner that stays on a shared plane along
+    // each of its axes stays on it along all of them.
+    let shared = ExactFaceIncidences::new(cutter, host);
+    for &(i, axis, plane) in &flush {
+        let leaves_shared_face = |corner: &[f64; 3]| {
+            let mut foot = *corner;
+            foot[axis] = plane;
+            !shared.admits(*corner, foot, host)
+        };
+        if cutter[i].iter().any(leaves_shared_face) {
+            sources.insert((axis, plane.to_bits()), None);
         }
     }
     flush.retain(|&(_, axis, plane)| sources[&(axis, plane.to_bits())].is_some());

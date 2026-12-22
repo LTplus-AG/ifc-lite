@@ -164,7 +164,7 @@ export async function prepareSafeWritePath(
 
   throw new ToolExecutionError({
     code: ToolErrorCode.PERMISSION_DENIED,
-    message: `Cannot retain an existing allowed-root directory for '${canonical}'. Create the allowed directory before writing.`,
+    message: `Cannot retain an existing allowed-root directory for the output file. Create the allowed directory before writing.`,
     details: { roots: roots.listed, reason: 'unanchored-root' },
   });
 }
@@ -231,11 +231,12 @@ async function resolveSafePathWithRoots(
   try {
     const requested = resolve(raw);
     const roots = await buildAllowedRoots(ctx);
-    rejectIfSensitiveHome(requested);
-    ensureWithinRoots(requested, roots);
+    rejectIfSensitiveHome(requested, requested);
+    ensureWithinRoots(requested, roots, requested);
     const canonical = await canonicalise(requested, mode);
-    rejectIfSensitiveHome(canonical);
-    ensureWithinRoots(canonical, roots);
+    // A link leads elsewhere: a refusal names the path given, not where it leads.
+    rejectIfSensitiveHome(canonical, raw);
+    ensureWithinRoots(canonical, roots, raw);
     if (output !== null) await rejectLoadedModel(canonical, ctx, output);
     return { canonical, roots };
   } catch (error) {
@@ -350,7 +351,8 @@ async function buildAllowedRoots(ctx: PathContext): Promise<AllowedRoots> {
   return { all: [...roots], listed: [...listed] };
 }
 
-function ensureWithinRoots(absolute: string, roots: AllowedRoots): void {
+/** `shown` is what a refusal calls the path. */
+function ensureWithinRoots(absolute: string, roots: AllowedRoots, shown: string): void {
   if (roots.all.length === 0) {
     throw new ToolExecutionError({
       code: ToolErrorCode.PERMISSION_DENIED,
@@ -362,7 +364,7 @@ function ensureWithinRoots(absolute: string, roots: AllowedRoots): void {
   if (!ok) {
     throw new ToolExecutionError({
       code: ToolErrorCode.PERMISSION_DENIED,
-      message: `Path '${absolute}' is outside allowed roots`,
+      message: `Path '${shown}' is outside allowed roots`,
       details: { roots: roots.listed, reason: 'outside' },
     });
   }
@@ -373,7 +375,7 @@ function isWithinRoot(absolute: string, root: string): boolean {
   return absolute === root || absolute.startsWith(root.endsWith(sep) ? root : root + sep);
 }
 
-function rejectIfSensitiveHome(absolute: string): void {
+function rejectIfSensitiveHome(absolute: string, shown: string): void {
   const home = resolve(homedir());
   if (absolute !== home && !absolute.startsWith(home + sep)) return;
   const rest = absolute === home ? '' : absolute.slice(home.length + 1);
@@ -382,7 +384,7 @@ function rejectIfSensitiveHome(absolute: string): void {
   if (first && SENSITIVE_HOME_ENTRIES.has(first)) {
     throw new ToolExecutionError({
       code: ToolErrorCode.PERMISSION_DENIED,
-      message: `Refusing to access '${absolute}': sensitive home entry '${first}'`,
+      message: `Refusing to access '${shown}': sensitive home entry '${first}'`,
       details: { reason: 'protected' },
     });
   }

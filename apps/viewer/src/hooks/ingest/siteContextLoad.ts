@@ -174,8 +174,12 @@ export async function loadSiteContextModel(options: SiteContextLoadOptions): Pro
     if (isStale()) return;
     const categoryFile = new File([own], siteContextFileName(plan.here.kind), { type: 'model/gltf-binary' });
     options.onSourcePrepared?.(categoryFile, new Uint8Array(own));
-    if (plan.siblings.length > 0) siblingDecodeLease = reserveTemporaryContextDecode(plan.siblings);
-    lease = reserveContextSnapshot(options.modelId, { layers: [plan.here] }, own.byteLength);
+    // The shared budget is sized for worldwide snapshots. One Swiss 500 m building layer
+    // alone exceeds it, so Swiss documents keep only their radius and per-layer triangle limits (#14395).
+    if (doc.snapshot) {
+      if (plan.siblings.length > 0) siblingDecodeLease = reserveTemporaryContextDecode(plan.siblings);
+      lease = reserveContextSnapshot(options.modelId, { layers: [plan.here] }, own.byteLength);
+    }
     const payload = siteContextViewerModel(
       doc,
       plan.here,
@@ -188,7 +192,7 @@ export async function loadSiteContextModel(options: SiteContextLoadOptions): Pro
       doc.snapshot,
     );
     if (isStale()) return;
-    lease.adopt(payload.geometryResult);
+    lease?.adopt(payload.geometryResult);
     if (options.targetKind === 'primary') options.onPrimary(payload);
     setProgress({ phase: 'Placing site context', percent: 80 });
     await options.finalize(payload.dataStore, payload.geometryResult, 'IFC4', {

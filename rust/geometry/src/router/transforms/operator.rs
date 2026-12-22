@@ -82,7 +82,8 @@ pub(crate) fn parse_transformation_operator(
     // Directions are read under the leaf rule: one that does not read is
     // refused and counted, never a ratio of 0.
     let axis1 = slot::IfcCartesianTransformationOperator::AXIS1.index();
-    let x_axis_raw = bounded_axis(entity, axis1, decoder)?.unwrap_or_else(Vector3::x);
+    let (x_axis_raw, x_lost) =
+        bounded_axis(entity, axis1, decoder)?.unwrap_or((Vector3::x(), false));
 
     let y_ratios = decoder
         .direction3_at(entity, slot::IfcCartesianTransformationOperator::AXIS2.index())?
@@ -100,11 +101,11 @@ pub(crate) fn parse_transformation_operator(
     // Get Axis3 (raw local Z, attribute 4 for 3D), defaulting to +Z. The 2D
     // subtypes have no Axis3 attribute (attr 4 is Scale2 there), so the 2D
     // plane normal is always +Z.
-    let z_axis_raw = if is_2d {
-        Vector3::new(0.0, 0.0, 1.0)
+    let (z_axis_raw, z_lost) = if is_2d {
+        (Vector3::z(), false)
     } else {
         let axis3 = slot::IfcCartesianTransformationOperator3D::AXIS3.index();
-        bounded_axis(entity, axis3, decoder)?.unwrap_or_else(Vector3::z)
+        bounded_axis(entity, axis3, decoder)?.unwrap_or((Vector3::z(), false))
     };
 
     // Orthonormalize (Gram-Schmidt), guarding every normalize so a malformed
@@ -131,7 +132,7 @@ pub(crate) fn parse_transformation_operator(
         None if !is_2d => Some(Vector3::new(0.0, 1.0, 0.0)),
         authored => authored,
     };
-    let y_axis = second_axis(y_arg, &x_axis, &z_axis, &cross_y);
+    let y_axis = second_axis(y_arg, x_lost || z_lost, &x_axis, &z_axis, &cross_y);
 
     // Build transformation matrix. Each axis is scaled by its
     // per-axis factor (Scale / Scale2 / Scale3) so non-uniform
@@ -166,16 +167,29 @@ Ok(transform)
 /// (1e200, -1, 0) against Axis1 = +X is still a mirror. An Axis2 that does not
 /// pass, nearly parallel to the Z-X plane, takes `cross_y`.
 ///
-/// `y_arg` holds the ratios as authored. [`bounded_direction`] would round a
-/// ratio far below the largest to zero, (1e308, -1e-200, 0) for one, and with it
-/// the side. Only the projection squares them, so only it takes the bounded ones.
+/// `y_arg` holds the ratios as authored: at unit length a ratio far below the
+/// largest is zero, as in (1e308, -1e-200, 0), and with it the side would go. But
+/// where Axis1 or Axis3 lost such a ratio on the way to unit length
+/// (`frame_lost_a_ratio`), Axis2 is taken there the same way and loses it too.
+/// Otherwise an Axis2 equal to Axis1 would seem tilted off it.
 fn second_axis(
     y_arg: Option<Vector3<f64>>,
+    frame_lost_a_ratio: bool,
     x_axis: &Vector3<f64>,
     z_axis: &Vector3<f64>,
     cross_y: &Vector3<f64>,
 ) -> Vector3<f64> {
-    let Some(ratios) = y_arg else { return *cross_y };
+    let Some(authored) = y_arg else {
+        return *cross_y;
+    };
+    // The projection squares the ratios, so it needs the bounded ones.
+    let raw = bounded_direction(authored);
+    let ratios = if frame_lost_a_ratio {
+        // Too short for a unit length, it has no ratio that far below its largest.
+        raw.try_normalize(tol::AXIS_MIN_LEN).unwrap_or(authored)
+    } else {
+        authored
+    };
     let (mut along, mut uncertain, mut largest) = (0.0, 0.0, 0.0_f64);
     for (ratio, component) in ratios.iter().zip(cross_y.iter()) {
         let term = ratio * component;
@@ -193,7 +207,6 @@ fn second_axis(
     // A mirror. The projection keeps its frozen output bits where it lies on that
     // line. A short one is mostly rounding, and one made with an Axis1 nearly
     // parallel to Axis3 leans out of it, so those take the line itself.
-    let raw = bounded_direction(ratios);
     let projected = raw - z_axis * raw.dot(z_axis);
     let projected = projected - x_axis * projected.dot(x_axis);
     let projected = projected / projected.norm();
@@ -232,14 +245,24 @@ fn base_axis_2d_x(
     }
 }
 
-/// The direction at attribute `index` of `entity`, through [`bounded_direction`].
+/// The direction at attribute `index` of `entity`, through [`bounded_direction`],
+/// and whether a ratio of it that is not zero becomes zero at unit length.
 fn bounded_axis(
     entity: &DecodedEntity,
     index: usize,
     decoder: &mut EntityDecoder,
-) -> Result<Option<Vector3<f64>>> {
+) -> Result<Option<(Vector3<f64>, bool)>> {
     let ratios = decoder.direction3_at(entity, index)?;
-    Ok(ratios.map(|d| bounded_direction(Vector3::from(d))))
+    Ok(ratios.map(|d| {
+        let authored = Vector3::from(d);
+        let bounded = bounded_direction(authored);
+        let unit = bounded / bounded.norm();
+        let lost = authored
+            .iter()
+            .zip(unit.iter())
+            .any(|(ratio, at_unit)| *ratio != 0.0 && *at_unit == 0.0);
+        (bounded, lost)
+    }))
 }
 
 /// An `IfcDirection` carries only a direction, but its ratios are any finite
@@ -248,12 +271,13 @@ fn bounded_axis(
 /// built from it had a NaN or zero column. Scale such a direction down by an
 /// exact power of two, only far enough to bring its largest ratio to ~2^500:
 /// squares stay finite, and a ratio is rounded only where it is more than ~2^1500
-/// times smaller than the largest. Every later product, sum and normalization
-/// then carries the same bits as the unscaled direction wherever that was finite.
-/// (Dividing by the largest ratio rounded each ratio, and pushing it to ~1 made a
-/// mixed-magnitude direction's small ratios subnormal.) Directions up to ~2^500
-/// are untouched (frozen corpus), and tiny ratios keep the canonical fallback
-/// axis (#7955).
+/// times smaller than the largest. Where none was rounded, every later product,
+/// sum and normalization carries the same bits as the unscaled direction wherever
+/// that was finite. Where one was, it can be zero: [`second_axis`] reads the side
+/// of Axis2 from the authored ratios for that reason. (Dividing by the largest
+/// ratio rounded each ratio, and pushing it to ~1 made a mixed-magnitude
+/// direction's small ratios subnormal.) Directions up to ~2^500 are untouched
+/// (frozen corpus), and tiny ratios keep the canonical fallback axis (#7955).
 #[inline]
 fn bounded_direction(v: Vector3<f64>) -> Vector3<f64> {
     let k = binary_exponent(v.amax()) - 500;
@@ -332,32 +356,7 @@ mod tests {
         assert!(m[(0, 2)].abs() < 1e-12 && m[(1, 2)].abs() < 1e-12, "Z axis: {m:?}");
     }
 
-    // #1985: Axis2 was never read, so a MIRRORING frame (Axis2 anti-parallel to
-    // Axis3 × Axis1) was silently un-mirrored into a right-handed one.
-    #[test]
-    fn operator_honours_a_mirroring_axis2() {
-        let content = "\
-#1=IFCDIRECTION((1.,0.,0.));
-#2=IFCDIRECTION((0.,-1.,0.));
-#3=IFCDIRECTION((0.,0.,1.));
-#4=IFCCARTESIANPOINT((0.,0.,0.));
-#5=IFCCARTESIANTRANSFORMATIONOPERATOR3D(#1,#2,#4,$,#3);
-";
-        let mut decoder = EntityDecoder::new(content);
-        let entity = decoder.decode_by_id(5).unwrap();
-        let m = parse_transformation_operator(&entity, &mut decoder)
-            .expect("mirroring operator should parse");
-        assert!(
-            (m[(1, 1)] + 1.0).abs() < 1e-12,
-            "Y axis must follow the supplied Axis2 (mirror), got {m:?}"
-        );
-        assert!(
-            m.determinant() < 0.0,
-            "a mirroring frame must keep its negative determinant: {m:?}"
-        );
-    }
-
-    // The same frame WITHOUT the mirror (Axis2 agreeing with Axis3 × Axis1) must
+    // A frame WITHOUT a mirror (Axis2 agreeing with Axis3 × Axis1) must
     // stay bit-identical to the plain cross product, so the frozen output corpus
     // is unperturbed by the Axis2 support above. Axis3 = -X keeps the omitted
     // twin right-handed too: its +Y default projects onto Axis3 × Axis1. With

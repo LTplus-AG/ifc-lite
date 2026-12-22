@@ -38,6 +38,31 @@ fn bits(m: &Matrix4<f64>) -> Vec<u64> {
     m.iter().map(|v| v.to_bits()).collect()
 }
 
+// #1985: Axis2 was never read, so a MIRRORING frame (Axis2 anti-parallel to
+// Axis3 × Axis1) was silently un-mirrored into a right-handed one.
+#[test]
+fn operator_honours_a_mirroring_axis2() {
+    let content = "\
+#1=IFCDIRECTION((1.,0.,0.));
+#2=IFCDIRECTION((0.,-1.,0.));
+#3=IFCDIRECTION((0.,0.,1.));
+#4=IFCCARTESIANPOINT((0.,0.,0.));
+#5=IFCCARTESIANTRANSFORMATIONOPERATOR3D(#1,#2,#4,$,#3);
+";
+    let mut decoder = EntityDecoder::new(content);
+    let entity = decoder.decode_by_id(5).unwrap();
+    let m = parse_transformation_operator(&entity, &mut decoder)
+        .expect("mirroring operator should parse");
+    assert!(
+        (m[(1, 1)] + 1.0).abs() < 1e-12,
+        "Y axis must follow the supplied Axis2 (mirror), got {m:?}"
+    );
+    assert!(
+        m.determinant() < 0.0,
+        "a mirroring frame must keep its negative determinant: {m:?}"
+    );
+}
+
 #[test]
 fn omitted_axis2_with_reversed_axis1_is_a_mirror() {
     // D3 = +Z, D1 = -X; +Y is already perpendicular to both, so D2 = +Y.
@@ -449,6 +474,67 @@ fn a_mirror_survives_beside_a_huge_ratio_14257() {
                 );
             }
         }
+    }
+}
+
+// An axis that loses a small ratio at unit length must not make an Axis2 along
+// it, or on the unmirrored side of it, look tilted to the mirrored side: Axis2
+// loses the ratio with it. Each row is a large ratio, the small one beside it in
+// that axis, and the small one in Axis2.
+#[test]
+fn an_axis2_along_an_axis_that_lost_a_ratio_is_no_mirror_14257() {
+    for (large, axis_small, axis2_small) in [
+        ("1.E308", "-1.E-200", "-1.E-200"),
+        ("1.E308", "-1.E-200", "-1.E-201"),
+        ("1.E308", "-1.E-200", "1.E-201"),
+        ("1.E308", "-1.E-160", "-1.E-160"),
+        ("1.E308", "-1.E-160", "-1.E-161"),
+        ("1.E308", "-1.E-17", "-1.E-17"),
+        ("1.E150", "-1.E-200", "-1.E-200"),
+        ("3.", "-5.E-324", "-5.E-324"),
+    ] {
+        for (axis1, axis2, axis3) in [
+            (
+                format!("{large},{axis_small},0."),
+                format!("{large},{axis2_small},0."),
+                "$".to_string(),
+            ),
+            (
+                format!("{large},{axis_small}"),
+                format!("{large},{axis2_small}"),
+                "$".to_string(),
+            ),
+            // Along Axis3 instead: Axis1 = +Y.
+            (
+                "0.,1.,0.".to_string(),
+                format!("{large},0.,{axis2_small}"),
+                format!("{large},0.,{axis_small}"),
+            ),
+        ] {
+            let m = operator_with_axes(&axis1, &axis2, &axis3);
+            let label = format!("{axis1} | {axis2} | {axis3}");
+            assert_orthonormal(&m, &label);
+            assert!(
+                (m.determinant() - 1.0).abs() < 1e-12,
+                "{label}: det {}",
+                m.determinant()
+            );
+        }
+    }
+    // A real mirror beside the same Axis1 stays one.
+    for axis2 in [
+        "0.,-1.,0.",
+        "0.,-1.E-200,0.",
+        "1.E308,-1.E-10,0.",
+        "0.3,-0.7,0.2",
+    ] {
+        let m = operator_with_axes("1.E308,-1.E-200,0.", axis2, "$");
+        assert_orthonormal(&m, axis2);
+        assert!(
+            (m.determinant() + 1.0).abs() < 1e-12,
+            "{axis2}: det {}",
+            m.determinant()
+        );
     }
 }
 

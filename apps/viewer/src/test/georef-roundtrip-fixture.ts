@@ -11,6 +11,7 @@
 
 import assert from 'node:assert/strict';
 import { IfcParser, extractGeoreferencingOnDemand, transformToWorld, type IfcDataStore } from '@ifc-lite/parser';
+import { ifcToViewerAxes } from '@ifc-lite/geometry/world-frame';
 import { exportModelStep } from '@/lib/export/model-step-export';
 import { getEffectiveGeoreference, type GeorefMutationDataLike } from '@/lib/geo/effective-georef';
 import { viewerPointToProjected, hasUsableMapGeoref } from '@/lib/geo/pick-to-geo';
@@ -143,8 +144,8 @@ export function viewerPosition(store: IfcDataStore, mutations?: GeorefMutationDa
   assert.ok(hasUsableMapGeoref(georef), 'the viewer can place the model');
   const local = resolveProductOriginMeters(store, proxyId(store));
   assert.ok(local);
-  // IFC Z-up to viewer Y-up, with the IFC origin at the viewer origin.
-  const p = viewerPointToProjected({ x: local.x, y: local.z, z: -local.y }, georef, { x: 0, y: 0, z: 0 });
+  // The IFC origin is the viewer origin here.
+  const p = viewerPointToProjected(ifcToViewerAxes(local), georef, { x: 0, y: 0, z: 0 });
   const unit = resolveMapUnitToMetreScale(georef.projectedCRS.mapUnitScale, georef.lengthUnitScale);
   return [p.eastings * unit, p.northings * unit, p.height * unit];
 }

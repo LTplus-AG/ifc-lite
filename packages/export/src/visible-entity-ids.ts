@@ -222,10 +222,10 @@ function computeSccs(
  * validated 6-slot STEP records and applies overlay mutations (both authored
  * and source-backed) via `effectiveAttributeRef` (#2347).
  *
- * An edited, created or retyped relation can hold a list where one reference
- * belongs. Such a list still hides a feature when any host it names is hidden,
- * but it never brings one into the export, and it counts for nothing on a
- * feature that a valid relation hosts (#14411).
+ * A malformed or edited relation can hold a list where one reference belongs.
+ * Such a list still hides a feature when any host it names is hidden, but it
+ * never brings one into the export, and it counts for nothing on a feature that
+ * a valid relation hosts (#14411).
  */
 function propagateOpeningVisibility(
   dataStore: IfcDataStore,
@@ -301,8 +301,7 @@ function propagateOpeningVisibility(
           if (slots.length === 6) {
             if (typeof slots[4] === 'number') relatingElementId = slots[4];
             if (typeof slots[5] === 'number') relatedFeatureId = slots[5];
-            // Retyped from a relation whose attributes do hold lists.
-            if (entityRef.type.toUpperCase() !== relType) {
+            if (relatingElementId === undefined || relatedFeatureId === undefined) {
               const lists = extractRelationshipListRefsIndexed(line);
               listedHosts = lists[4];
               listedFeatures = lists[5];

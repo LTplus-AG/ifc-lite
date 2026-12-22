@@ -1099,6 +1099,31 @@ describe('host-feature relations holding a list', () => {
     expect(shown(rows, [change], [], [3])).toEqual([3]);
   });
 
+  const fileLists: Array<[string, string, string, number[]]> = [
+    ['one item in the host slot', '(#3)', '#5', [4, 6, 7]],
+    ['one item in the opening slot', '#3', '(#5)', [4, 6, 7]],
+    ['several items in the host slot', '(#4,#3)', '#5', [4, 6, 7]],
+    ['several items in the opening slot', '#3', '(#6,#5)', [4, 7]],
+    ['a list in both slots', '(#3)', '(#5)', [4, 6, 7]],
+  ];
+  it.each(fileLists)('hides through an unedited file row but never adds: %s', (_name, host, feature, left) => {
+    const rows = [relation('IFCRELVOIDSELEMENT', host, feature)];
+    const renameWall: Edit = editor => { editor.setAttribute(4, 'Name', 'Renamed'); };
+    const renameRow: Edit = editor => { editor.setAttribute(20, 'Name', 'Renamed'); };
+    for (const edits of [[], [renameWall], [renameRow]]) {
+      expect(shown(rows, edits, [3])).toEqual(left);
+      expect(shown(rows, edits, [], [3])).toEqual([3]);
+    }
+  });
+
+  it('keeps an opening whose file row lists its wall when a valid file row hosts it', () => {
+    const valid: [number, string, string] = [21, 'IFCRELVOIDSELEMENT', "#21=IFCRELVOIDSELEMENT('0voidN000000000000000',$,$,$,#4,#5);\n"];
+    for (const list of [relation('IFCRELVOIDSELEMENT', '(#3)', '#5'), relation('IFCRELVOIDSELEMENT', '#3', '(#5)')]) {
+      expect(shown([list, valid], [], [3])).toEqual([4, 5, 6, 7]);
+      expect(shown([list, valid], [], [4])).toEqual([3, 6, 7]);
+    }
+  });
+
   it('hides an opening when any wall in the list is hidden', () => {
     for (const hosts of [['#3', '#4'], ['#4', '#3']]) for (const hidden of [3, 4]) {
       expect(shown([], [add(hosts, '#5')], [hidden])).toEqual([hidden === 3 ? 4 : 3, 6, 7]);

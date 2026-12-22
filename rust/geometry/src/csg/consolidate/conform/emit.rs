@@ -108,20 +108,48 @@ pub(in crate::csg::consolidate) fn emit_plans(
     (output, complete)
 }
 
+/// Origin, u axis, v axis and normal of one plane bucket.
+type Basis = (Point3<f64>, Vector3<f64>, Vector3<f64>, Vector3<f64>);
+
+fn lift((origin, u_axis, v_axis, _): Basis, all_2d: &[nalgebra::Point2<f64>]) -> Vec<Point3<f64>> {
+    all_2d.iter().map(|p| origin + u_axis * p.x + v_axis * p.y).collect()
+}
+
+/// The needles [`emit_region`] dropped from the unconformed regions of `plans`,
+/// each with its face normal, in emission order.
+pub(super) fn dropped_needles(plans: &[PlanBucket]) -> Vec<([Point3<f64>; 3], Vector3<f64>)> {
+    let mut dropped = Vec::new();
+    for plan in plans {
+        let basis = (plan.origin, plan.u_axis, plan.v_axis, plan.normal);
+        for cached in plan.regions.iter().filter_map(|region| region.cached.as_ref()) {
+            let (all_2d, indices) = (&cached.0, &cached.1);
+            let points = lift(basis, all_2d);
+            let mut edge_uses = None;
+            for tri in indices.chunks_exact(3) {
+                let v = [points[tri[0]], points[tri[1]], points[tri[2]]];
+                if tri_is_needle(&v) {
+                    let uses = edge_uses.get_or_insert_with(|| count_edge_uses(indices));
+                    if !shortest_edge_is_interior(tri, &v, uses) {
+                        dropped.push((v, plan.normal));
+                    }
+                }
+            }
+        }
+    }
+    dropped
+}
+
 /// Lift one region's 2D CDT back to 3D and append it. Shared by the fresh and the
 /// cached paths so both emit byte-identically.
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 fn emit_region(
     output: &mut Mesh,
-    basis: (Point3<f64>, Vector3<f64>, Vector3<f64>, Vector3<f64>),
+    basis: Basis,
     all_2d: &[nalgebra::Point2<f64>],
     indices: &[usize],
 ) {
-    let (origin, u_axis, v_axis, normal) = basis;
-    let verts_3d: Vec<Point3<f64>> = all_2d
-        .iter()
-        .map(|p| origin + u_axis * p.x + v_axis * p.y)
-        .collect();
+    let normal = basis.3;
+    let verts_3d = lift(basis, all_2d);
     let base = output.vertex_count() as u32;
     for vp in &verts_3d {
         output.add_vertex(*vp, normal);

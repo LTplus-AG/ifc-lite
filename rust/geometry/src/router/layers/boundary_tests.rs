@@ -130,8 +130,7 @@ fn layer_numerical_slice_owns_unpublished_result_after_source_disposal() {
         router.take_layer_slice_diag().is_empty(),
         "execution does not publish accept-time effects"
     );
-    let (collection, sliced) = reply.publish(&router, 9);
-    assert!(sliced);
+    let collection = reply.publish(&router, 9);
     assert_eq!(collection.sub_meshes.len(), 2);
     assert!(collection.ids_are_materials);
     assert_eq!(

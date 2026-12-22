@@ -184,13 +184,16 @@ impl ReadyLayerSlice {
 /// Unpublished result; the diagnostic is recorded only by `publish`.
 pub(crate) struct LayerSliceResult {
     collection: SubMeshCollection,
-    /// Whether the slabs stand for the host; if not, it keeps its single solid.
     sliced: bool,
 }
 
 impl LayerSliceResult {
-    /// The slabs, and whether they stand for the host.
-    pub(crate) fn publish(self, router: &GeometryRouter, element_id: u32) -> (SubMeshCollection, bool) {
+    /// Whether the slabs stand for the host; if not, it keeps its single solid.
+    pub(crate) fn sliced(&self) -> bool {
+        self.sliced
+    }
+
+    pub(crate) fn publish(self, router: &GeometryRouter, element_id: u32) -> SubMeshCollection {
         router.push_layer_slice_diag(
             element_id,
             if self.sliced {
@@ -199,6 +202,6 @@ impl LayerSliceResult {
                 "skip:cut-produced-<2"
             },
         );
-        (self.collection, self.sliced)
+        self.collection
     }
 }

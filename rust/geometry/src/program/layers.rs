@@ -147,7 +147,10 @@ impl<'a> LayerControl<'a> {
                 Ok(ready) => State::Slice(ready),
                 Err(skip) => self.skip(skip, router),
             },
-            (State::Taken, LayerReply::Sliced(result)) => self.sliced(result.publish(router, self.element.id)),
+            (State::Taken, LayerReply::Sliced(result)) => {
+                let sliced = result.sliced();
+                self.sliced(result.publish(router, self.element.id), sliced)
+            }
             (State::Taken, LayerReply::Cleaned(collection)) => State::Complete(Ok(Some(collection))),
             // Payload validation precedes acceptance; a mismatch cannot reach here.
             (state, _) => state,
@@ -288,7 +291,7 @@ impl<'a> LayerControl<'a> {
         }
     }
 
-    fn sliced(&self, (collection, sliced): (SubMeshCollection, bool)) -> State<'a> {
+    fn sliced(&self, collection: SubMeshCollection, sliced: bool) -> State<'a> {
         let id = self.element.id;
         let count = collection.sub_meshes.len();
         if matches!(self.mode, Mode::Buildup(_)) {

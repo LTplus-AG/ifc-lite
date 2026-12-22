@@ -50,12 +50,15 @@ attributing a faster run to the renderer.
 
 When a stream ends, compact groups whose bucket stays f32, or already holds f32
 meshes, move from pages to buckets. Done in one task this was the longest pause
-of the load. Move them in small chunks, each leaving its page and joining its
-bucket in the same task, and re-group once all have moved. An entity's meshes in
-one group stay in one chunk: the lattice check judges them together.
+of the load. Move them in chunks of about 6,144 triangle indices (`MOVE_CHUNK_INDICES`),
+each leaving its page and joining its bucket in the same task, and re-group once
+all have moved. An entity's meshes in one group stay in one chunk: the lattice
+check judges them together.
 
-This shortens the pause and leaves the settle time where it was. Larger chunks
-cost the same in total and overrun the frame budget by more.
+This shortens the pause and leaves the settle time where it was. A slice ends
+only after a whole chunk, so the chunk size sets how far it can run past the
+frame budget. Chunks two and four times as large cost the same in total and ran
+past it by more. The measurements are in the pull request (#14456).
 
 Slicing makes every state between two chunks visible, so check what a frame
 draws there and what else can arrive there. Two defects passed the timing runs:

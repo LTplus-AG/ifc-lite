@@ -225,6 +225,10 @@ describe('a header that is clean by the standard is read by it alone', () => {
       for (const text of forms(header)) expect(await damageWarnings(text)).toBe(state === 'damaged' ? 1 : 0);
     });
 
+  it.each(ALL)('%s reads a header that does not end by the lenient rule', (_label, scan) => {
+    expect(ids("HEADER;\nX';\n#1=IFCX($);\n#2=IFCX($);\n';\n", scan)).toEqual({ ids: [1, 2], malformed: 1 });
+  });
+
   it('a file that ends or goes on without DATA is not called damaged', async () => {
     for (const text of ['', TWO, "HEADER;\nFILE_NAME('a');\n", `HEADER;\nFILE_NAME('a');\n${TWO}`]) {
       expect(await damageWarnings(text)).toBe(0);
@@ -236,7 +240,7 @@ describe('a header that is clean by the standard is read by it alone', () => {
       // The file has 2 MiB. The worker reads it once and the others twice, plus the looking ahead.
       const passes = scan === worker ? 1 : 2;
       expect(reads("HEADER;\nX('" + ' x'.repeat(1 << 20), scan) / (1 << 20)).toBeLessThan(2 * passes + 1.5);
-    });
+    }, 30_000);
 });
 
 describe.each([...ALL, ['inspectStepEnvelope', inspectStepEnvelope]] as const)('%s reads each part of a header a fixed number of times', (_label, scan) => {

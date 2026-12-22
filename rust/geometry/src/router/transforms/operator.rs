@@ -45,13 +45,9 @@ pub(crate) fn parse_transformation_operator(
 
     // LocalOrigin is mandatory under the leaf rule (#7779 / #7906):
     // missing and unreadable points are refused and counted, never invented.
-    let origin = crate::placement::mesh_point_at(
-        entity,
-        slot::IfcCartesianTransformationOperator::LOCAL_ORIGIN.index(),
-        decoder,
-    )?
-    .ok_or_else(|| decoder.refuse_malformed(entity.id))?;
-    let origin = Point3::from(origin);
+    let origin = crate::placement::mesh_point_at(entity, slot::IfcCartesianTransformationOperator::LOCAL_ORIGIN.index(), decoder)?
+        .map(Point3::from)
+        .ok_or_else(|| decoder.refuse_malformed(entity.id))?;
 
     // Get Scale (attribute 3). For IfcCartesianTransformationOperator3DNonUniform
     // this is Scale1 (X axis only); attrs 5+6 supply per-axis Y and Z scales,

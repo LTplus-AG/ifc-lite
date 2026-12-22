@@ -332,8 +332,11 @@ impl<'a> BComponents<'a> {
         exact.or(near)
     }
 
+    /// Whether every cutter is closed. A merged one may have edges with four faces.
     fn all_closed(&self) -> bool {
-        *self.closed.get_or_init(|| self.comps.iter().all(|c| strict_closed(c)))
+        *self.closed.get_or_init(|| {
+            self.comps.iter().all(|c| crate::exact_topology::closed_touching_edges(c.iter().copied()))
+        })
     }
 
     fn only_opposed(&self, c: [f64; 3], n_own: [f64; 3], own: &Tri, own_exact: [&ImplicitPoint; 3], bands: &[NearBand]) -> bool {

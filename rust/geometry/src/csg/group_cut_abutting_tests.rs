@@ -131,8 +131,7 @@ fn cutters_that_touch_the_host_from_outside_take_nothing_away() {
     }
 }
 
-/// Turned about z, the vertical faces are off-axis and no longer merge, so the
-/// host's side face meets both the cutter outside and the one inside.
+/// The same three turned about z, with their side faces off the axes.
 #[test]
 fn a_flush_cutter_wins_over_one_outside_in_any_order() {
     let (host, cutters) = block_and_touching_cutters();

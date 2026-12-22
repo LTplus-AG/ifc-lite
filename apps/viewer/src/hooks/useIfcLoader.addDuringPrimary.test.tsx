@@ -18,6 +18,11 @@ import { createRoot, type Root } from 'react-dom/client';
 import { resolveEntityRef, useViewerStore } from '@/store';
 import { deferred, type Deferred } from '@/test/race.js';
 import { buildTriangleGlb } from '@/test/triangle-glb.js';
+import { setGlobalRendererRef } from '@/lib/renderer-ref';
+import { gaussianPly, gaussianTestRenderer, installInThreadGaussianWorker } from '@/test/gaussian-loader-harness';
+import { scanTestRenderer } from '@/test/scan-federation';
+import { hasRegisteredPointCloudAlignment, pointCloudExportFrame, registerPointCloudAlignment } from './ingest/pointCloudAlignmentRegistry.js';
+import { getPointCloudScanSample } from './ingest/pointCloudScanCache.js';
 import { useIfcFederation } from './useIfcFederation.js';
 import { useIfcLoader } from './useIfcLoader.js';
 
@@ -235,4 +240,150 @@ it('an added LandXML, which reserves its ids before it streams, does not start b
     });
     assert.equal(parsing(), true, 'it starts once the primary has its ids');
   } finally { stop(); }
+});
+
+/** The decode worker, answering with one chunk of two classified points. Any other worker reports itself unavailable, which its callers handle. */
+class ScanDecoder extends EventTarget {
+  onmessage: ((event: MessageEvent) => void) | null = null;
+  onerror: ((event: Event) => void) | null = null;
+  private served = false;
+  private readonly decodes: boolean;
+  constructor(_url: string | URL, options?: WorkerOptions) { super(); this.decodes = options?.name === 'ifclite-pointcloud-decode'; }
+  terminate(): void { /* nothing runs */ }
+  postMessage({ kind, requestId }: { kind: string; requestId: number }): void {
+    if (!this.decodes) {
+      queueMicrotask(() => { const event = Object.assign(new Event('error'), { message: 'unavailable in node' }); this.onerror?.(event); this.dispatchEvent(event); });
+      return;
+    }
+    const bbox = { min: [0, 0, 0], max: [1, 1, 1] };
+    let reply: object;
+    if (kind === 'open' || kind === 'reopen') {
+      this.served = false;
+      reply = { kind: 'opened', requestId, sourceId: 1, info: { totalPointCount: 2, bbox, hasColor: false, hasClassification: true, hasIntensity: false } };
+    } else if (kind === 'next') {
+      const chunk = this.served ? null : { positions: new Float32Array([0, 0, 0, 1, 1, 1]).buffer, classifications: new Uint8Array([2, 6]).buffer, pointCount: 2, normalState: 'absent', bbox };
+      this.served = true;
+      reply = { kind: 'chunk', requestId, sourceId: 1, chunk };
+    } else return;
+    queueMicrotask(() => {
+      const event = Object.assign(new Event('message'), { data: reply }) as MessageEvent;
+      this.onmessage?.(event);
+      this.dispatchEvent(event);
+    });
+  }
+}
+
+/** Adds a scan that is fully streamed and drawn, but waits for the primary's ids. */
+async function waitingScan() {
+  const { renderer } = scanTestRenderer();
+  renderer.isReady = () => true;
+  renderer.whenReady = async () => {};
+  setGlobalRendererRef({ current: renderer });
+  const primary = await startPrimary();
+  const adding = panel.loadFile(new File(['0 0 0\n1 1 1\n'], 'site.xyz'), { kind: 'federated', modelId: 'scan' });
+  const counted = () => Object.keys(state().pointCloudClassCounts);
+  // The stream's own canceller goes once it is done: from there on only finalize is left.
+  for (let turn = 0; turn < 200 && !(counted().length && !state().activeStreamCanceller); turn++) await new Promise((done) => setTimeout(done, 5));
+  await giveAddsTime('scan');
+  assert.equal(counted().length, 1, `the scan streamed: ${state().error}`);
+  assert.equal(state().models.has('scan'), false, 'and is not registered yet');
+  assert.equal(renderer.getPointCloudAssetCount(), 1);
+  assert.equal(state().pointCloudAssetCount, 1);
+  const handle = { id: Number(counted()[0]) };
+  // As an anchor would have given it, so the panel shows its alignment toggle.
+  registerPointCloudAlignment(handle, { unalignedMatrix: new Float64Array(16), alignedMatrix: new Float64Array(16) } as Parameters<typeof registerPointCloudAlignment>[1]);
+  state().setPointCloudAlignmentAvailable(hasRegisteredPointCloudAlignment());
+  assert.equal(state().pointCloudAlignmentAvailable, true);
+  return { renderer, primary, adding, handle };
+}
+
+function withWorker(scan: () => Promise<void>): () => Promise<void> {
+  return async () => {
+    const saved = Object.getOwnPropertyDescriptor(globalThis, 'Worker');
+    Object.defineProperty(globalThis, 'Worker', { configurable: true, writable: true, value: ScanDecoder });
+    try { await scan(); } finally {
+      setGlobalRendererRef(null);
+      if (saved) Object.defineProperty(globalThis, 'Worker', saved); else Reflect.deleteProperty(globalThis, 'Worker');
+    }
+  };
+}
+
+function assertScanGone(renderer: ReturnType<typeof scanTestRenderer>['renderer'], handle: { id: number }): void {
+  assert.equal(renderer.getPointCloudAssetCount(), 0, 'nothing of it is drawn');
+  assert.equal(state().pointCloudAssetCount, 0, 'nor counted');
+  assert.deepEqual(state().pointCloudClassCounts, {});
+  assert.equal(state().pointCloudAlignmentAvailable, false);
+  assert.throws(() => pointCloudExportFrame(handle.id), /placement is unavailable/);
+  assert.equal(getPointCloudScanSample(handle.id), null, 'its memory is free');
+}
+
+it('cancelling a scan that waits takes it off the screen and leaves the primary alone', withWorker(async () => {
+  await act(async () => {
+    const { renderer, primary, adding, handle } = await waitingScan();
+    state().activeLoadCanceller!();
+    await ends(adding);
+    assertScanGone(renderer, handle);
+    assert.deepEqual([...state().models.keys()], ['primary']);
+    primary.release.resolve();
+    await primary.load;
+  });
+  assertPicks({ primary: PRIMARY_ID });
+  assert.equal(state().models.get('primary')?.loadState, 'complete');
+}));
+
+it('a scan whose registration throws is taken off the screen', withWorker(async () => {
+  const { addModel } = state();
+  try {
+    await act(async () => {
+      const { renderer, primary, adding, handle } = await waitingScan();
+      useViewerStore.setState({ addModel: () => { throw new Error('registry refused it'); } });
+      primary.release.resolve();
+      await ends(Promise.all([primary.load, adding]));
+      assertScanGone(renderer, handle);
+    });
+  } finally { useViewerStore.setState({ addModel }); }
+  assert.match(state().error ?? '', /registry refused it/);
+}));
+
+for (const superseded of [false, true]) {
+  it(`a scan that waited is published${superseded ? ', and stays when its load is cancelled right after' : ''}`, withWorker(async () => {
+    await act(async () => {
+      const { renderer, primary, adding, handle } = await waitingScan();
+      const cancelScan = state().activeLoadCanceller!;
+      const stop = useViewerStore.subscribe((now) => { if (superseded && now.models.has('scan')) { stop(); cancelScan(); } });
+      primary.release.resolve();
+      await ends(Promise.all([primary.load, adding]));
+      stop();
+      assert.equal(state().models.get('scan')?.pointCloudHandleId, handle.id);
+      assert.equal(renderer.getPointCloudAssetCount(), 1);
+      assert.equal(state().pointCloudAssetCount, 1);
+      assert.deepEqual(state().pointCloudClassCounts[handle.id], { 2: 1, 6: 1 });
+      assert.ok(getPointCloudScanSample(handle.id));
+    });
+    const scan = state().models.get('scan')!;
+    const drawn = scan.geometryResult!.pointClouds![0]!.expressId;
+    assert.deepEqual(resolveEntityRef(drawn), { modelId: 'scan', expressId: drawn - scan.idOffset! });
+    assert.deepEqual(resolveEntityRef(meshId('primary')!), { modelId: 'primary', expressId: PRIMARY_ID });
+  }));
+}
+
+it('cancelling a Gaussian capture that waits takes it off the renderer', async () => {
+  const worker = installInThreadGaussianWorker();
+  const { renderer } = gaussianTestRenderer();
+  setGlobalRendererRef({ current: renderer });
+  try {
+    await act(async () => {
+      const primary = await startPrimary();
+      const adding = panel.loadFile(gaussianPly('capture.ply', [[0, 0, 0], [1, 2, 3]]), { kind: 'federated', modelId: 'capture' });
+      for (let turn = 0; turn < 200 && renderer.gaussianSplats.getStats().assets === 0; turn++) await new Promise((done) => setTimeout(done, 5));
+      await giveAddsTime('capture');
+      assert.equal(renderer.gaussianSplats.getStats().assets, 1, `uploaded: ${state().error}`);
+      state().activeLoadCanceller!();
+      await ends(adding);
+      assert.equal(renderer.gaussianSplats.getStats().assets, 0);
+      primary.release.resolve();
+      await primary.load;
+    });
+    assertPicks({ primary: PRIMARY_ID });
+  } finally { setGlobalRendererRef(null); worker.restore(); }
 });

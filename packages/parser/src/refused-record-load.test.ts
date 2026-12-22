@@ -18,14 +18,15 @@ const step = (extra: number) => `ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\
 #13=IFCWALLTYPE('0aBcDeFgHiJkLmNoPqRsT4',$,'Wide type',$,$,$,$,$,$,.SOLIDWALL.${pad(extra)});
 #14=IFCZONE('0aBcDeFgHiJkLmNoPqRsT5',$,'Wide zone',$,$,$${pad(extra)});
 #20=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('x'),$);
+#24=IFCPROPERTYSINGLEVALUE('Wide',$,IFCLABEL('x'),$${pad(extra)});
 #21=IFCPROPERTYSET('0aBcDeFgHiJkLmNoPqRsT6',$,'Wide set',$,(#20)${pad(extra)});
 #22=IFCRELDEFINESBYPROPERTIES('0aBcDeFgHiJkLmNoPqRsT7',$,$,$,(#10),#21${pad(extra)});
 #23=IFCRELAGGREGATES('0aBcDeFgHiJkLmNoPqRsT8',$,$,$,#1,(#10)${pad(extra)});
 ENDSEC;\nEND-ISO-10303-21;\n`;
-const WIDE = [11, 12, 13, 14, 21, 22, 23];
+const WIDE = [11, 12, 13, 14, 24, 21, 22, 23];
 
-const load = (text: string) => new IfcParser().parseColumnar(
-  new TextEncoder().encode(text).buffer as ArrayBuffer, { disableWorkerScan: true });
+const load = (text: string, deferPropertyAtomIndex = false) => new IfcParser().parseColumnar(
+  new TextEncoder().encode(text).buffer as ArrayBuffer, { disableWorkerScan: true, deferPropertyAtomIndex });
 
 /** The ids the load reported as too wide, one per message. */
 function spyOnRefusals(): () => number[] {
@@ -38,9 +39,10 @@ function spyOnRefusals(): () => number[] {
 afterEach(() => vi.restoreAllMocks());
 
 describe('a record too wide to build, when a file loads (#14546)', () => {
-  it('is reported once and is no row of the entity table', async () => {
+  // The viewer sets single properties aside (`deferPropertyAtomIndex`).
+  it.each([false, true])('is reported once and is no row of the entity table (deferred: %s)', async (deferred) => {
     const refusals = spyOnRefusals();
-    const store = await load(step(260));
+    const store = await load(step(260), deferred);
     expect(refusals()).toEqual(WIDE);
     for (const id of WIDE) {
       expect(store.entities.getGlobalId(id), `#${id}`).toBe('');

@@ -4,7 +4,7 @@
 
 import type { EntityRef } from './types.js';
 import type { IfcSourceBytes } from './source-bytes.js';
-import { refuseTooWideAtLoad } from './columnar-source-read.js';
+import { MAX_SEPARATORS, refuseTooWideAtLoad } from './columnar-source-read.js';
 import type { ScannedEntityColumns } from './entity-refs-from-index.js';
 import type { CompactEntityIndex } from './compact-entity-index.js';
 import { compactEntityIndexFromColumns } from './compact-entity-index-transport.js';
@@ -208,6 +208,11 @@ export async function prepareColumnarEntities(
   const censusRelSeenTypes = new Set<string>();
   const censusRelUnindexedTypes = new Set<string>();
 
+  const refAt = (i: number): EntityRef => refs ? refs[i] : {
+    expressId: columns!.expressIds[i], type: columns!.typeStrings[columns!.typeIndices[i]],
+    byteOffset: columns!.byteOffsets[i], byteLength: columns!.byteLengths[i], lineNumber: 0,
+  };
+
   for (let i = 0; i < count; i++) {
     if ((i & 0x3FF) === 0) await yieldIfNeeded();
     const type = refs ? refs[i].type : columns!.typeStrings[columns!.typeIndices[i]];
@@ -266,6 +271,11 @@ export async function prepareColumnarEntities(
       }
     }
     if (atom) {
+      // Only reported: a property is no row, and it stays in the id index. The
+      // length comes first, as a file holds millions and nearly all are short.
+      if (source !== undefined && (refs ? refs[i].byteLength : columns!.byteLengths[i]) > MAX_SEPARATORS) {
+        refuseTooWideAtLoad(source, refAt(i));
+      }
       propertyAtomCount++;
       if (deferPropertyAtomIndex) {
   if (refs) propertyAtomRefs.push(refs[i]);
@@ -275,11 +285,10 @@ export async function prepareColumnarEntities(
     }
     // Helper records still remain in both complete indexes. They do not need
     // a transient EntityRef merely to copy their numeric fields back out.
+    // Nor are they checked for width: a long geometry list is normal here, and
+    // the geometry pass counts what it refuses.
     if (cat === CAT_SKIP) continue;
-    const ref = refs ? refs[i] : {
-      expressId: id, type, byteOffset: columns!.byteOffsets[i],
-      byteLength: columns!.byteLengths[i], lineNumber: 0,
-    };
+    const ref = refAt(i);
     if (source !== undefined && refuseTooWideAtLoad(source, ref)) continue;
     if (cat === CAT_PROPERTY_ENTITY) {
       if (censusTypeKey === 'IFCPROPERTYSET') propertySetIds.add(id);

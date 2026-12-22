@@ -74,7 +74,7 @@ export function extractPropertyRelFastFromSource(
 
 /** Separators in the widest record allowed. A record needs one more byte than
  * this to be too wide, which most records in a file do not have. */
-const MAX_SEPARATORS = 255;
+export const MAX_SEPARATORS = 255;
 /** Bytes a record needs to hold more than 2^24 values. */
 const MAX_VALUES = 2 ** 24;
 
@@ -95,7 +95,7 @@ export function refuseTooWideAtLoad(source: Uint8Array | IfcSourceBytes, ref: En
   if (byteLength <= MAX_VALUES
     && skipCommas(record, open + 1, byteLength, MAX_SEPARATORS + 1) >= byteLength) return false;
   // Decoded from the list on, so the byte index needs no translation.
-  return reportTooWide(ref, new TextDecoder().decode(record.subarray(open + 1)), 0);
+  return reportTooWide(ref, safeUtf8Decode(record, open + 1), 0);
 }
 
 export interface BlockedRootMetadataResult {

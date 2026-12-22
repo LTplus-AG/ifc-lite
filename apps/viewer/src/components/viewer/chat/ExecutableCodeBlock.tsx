@@ -9,8 +9,8 @@
  * Failed executions show a "Fix this" button that feeds the error
  * back to the LLM for automatic repair.
  *
- * Auto-execute: when the chat sets status to 'running' (via auto-execute toggle),
- * a useEffect triggers actual sandbox execution automatically.
+ * Only a click starts a run here: 'running' reports a run, it never requests one.
+ * The auto-execute toggle runs the editor script instead (lib/llm/script-response.ts).
  */
 
 import { memo, useCallback, useState, useEffect, useRef } from 'react';
@@ -52,7 +52,6 @@ export const ExecutableCodeBlock = memo(function ExecutableCodeBlock({
   const [copied, setCopied] = useState(false);
   const [consoleOpen, setConsoleOpen] = useState(true);
   const consoleEndRef = useRef<HTMLDivElement>(null);
-  const autoExecTriggered = useRef(false);
   const copiedResetTimerRef = useRef<number | null>(null);
 
   const handleRun = useCallback(async () => {
@@ -94,19 +93,6 @@ export const ExecutableCodeBlock = memo(function ExecutableCodeBlock({
       });
     }
   }, [execute, block.code, block.index, messageId, setCodeExecResult]);
-
-  // Auto-execute: when the chat auto-execute toggle triggers a 'running' status
-  // before this component has executed, trigger actual execution
-  useEffect(() => {
-    if (result?.status === 'running' && !autoExecTriggered.current) {
-      autoExecTriggered.current = true;
-      void handleRun();
-    }
-    // Reset the flag when result goes back to idle / new result
-    if (result?.status !== 'running') {
-      autoExecTriggered.current = false;
-    }
-  }, [result?.status, handleRun]);
 
   useEffect(() => () => {
     if (copiedResetTimerRef.current !== null) {

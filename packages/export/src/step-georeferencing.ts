@@ -26,7 +26,7 @@ import type { IfcDataStore, EntityExtractor } from '@ifc-lite/parser';
 import type { EffectiveEntityIndex } from './effective-index.js';
 import { escapeStepString, textEdit, toStepReal } from './step-serialization.js';
 import type { ExportPass, StepExportOptions } from './step-exporter.js';
-import { targetCrsOf } from './step-georef-target.js';
+import { linkConversionToCrs, targetCrsOf } from './step-georef-target.js';
 import { reportMapUnitUnsupported, resolveMapUnitReference } from './step-map-unit.js';
 
 /**
@@ -231,8 +231,9 @@ export function applyGeoreferencingMutations(
     pass.newGeorefLines.push(`#${crsId}=IFCPROJECTEDCRS(${name},${desc},${datum},${vDatum},${proj},${zone},${mapUnitRef});`);
     pass.newEntityCount++;
 
-    if (gm.mapConversion) createMapConversion(pass, ctx, crsId, gm.mapConversion, gm.sourceCrs);
-    else if (!existingMcIds?.length && !gm.sourceCrs?.length) throw new Error(`${UNPLANNED_REFUSAL} no position was given for the new IfcProjectedCRS.`);
+    if (existingMcIds.length) linkConversionToCrs(pass, ctx.deltaOnly, existingMcIds[0], targetCrsId, crsId);
+    else if (gm.mapConversion) createMapConversion(pass, ctx, crsId, gm.mapConversion, gm.sourceCrs);
+    else if (!gm.sourceCrs?.length) throw new Error(`${UNPLANNED_REFUSAL} no position was given for the new IfcProjectedCRS.`);
   } else if (gm.mapConversion && !existingMcIds?.length && existingCrsIds?.length) {
     // CRS exists but no MapConversion — create just the conversion
     createMapConversion(pass, ctx, existingCrsIds[0], gm.mapConversion, gm.sourceCrs);

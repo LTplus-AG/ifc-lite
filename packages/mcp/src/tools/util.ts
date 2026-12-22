@@ -38,6 +38,11 @@ export function listAllowedModelIds(ctx: ToolContext): string[] {
   return ctx.registry.list().filter((m) => modelAllowed(ctx.scope, m.id)).map((m) => m.id);
 }
 
+/** The first loaded model the caller's scope permits, for a tool that works the same on any model. */
+export function firstAllowedModel(ctx: ToolContext): LoadedModel | undefined {
+  return ctx.registry.list().find((m) => modelAllowed(ctx.scope, m.id));
+}
+
 export function resolveModel(ctx: ToolContext, modelId?: string): LoadedModel {
   if (ctx.registry.count() === 0) {
     throw new ToolExecutionError({

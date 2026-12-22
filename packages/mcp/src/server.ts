@@ -191,7 +191,7 @@ export class MCPServer implements ProtocolDomain {
    * through to the next.
    *
    * No-ops (returns `null`) when auto-open resolves to `false`/`undefined`,
-   * or when no model is loaded yet. Errors from `ViewerManager.open()`
+   * or when no model the server's scope permits is loaded yet. Errors from `ViewerManager.open()`
    * propagate — callers that already have their own logging/fallback (the
    * CLI does) can catch and report; callers that don't want that risk can
    * check `registry.count()` first.
@@ -199,7 +199,7 @@ export class MCPServer implements ProtocolDomain {
   async maybeAutoOpenViewer(overrides?: { autoOpen?: boolean; port?: number }): Promise<ViewerState | null> {
     const autoOpen = overrides?.autoOpen ?? this.config.autoOpenViewer ?? false;
     if (!autoOpen) return null;
-    const model = this.registry.list()[0];
+    const model = this.registry.list().find((m) => modelAllowed(this.scope, m.id));
     if (!model) return null;
     const port = overrides?.port ?? this.config.viewerPort ?? 0;
     const state = await this.viewer.open(model, port);

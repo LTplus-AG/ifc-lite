@@ -16,7 +16,7 @@ import { useViewerStore } from '@/store';
 import { spatialReferenceFromIfc } from '@/lib/geo/ifc-spatial-reference';
 import { resolveProjectionId } from '@/lib/geo/reproject';
 import { regionalContextRequest } from '@/hooks/ingest/regionalContextDescriptor';
-import { sampleTerrainGroundGrid } from '@/hooks/ingest/regionalContextClient';
+import { sampleTerrainGroundGrid } from '@/hooks/ingest/terrainGroundGrid';
 import { siteContextSpatialReference } from '@/lib/site-context/site-context-model';
 import type { SiteContextModelInfo } from '@/store/slices/siteContextSlice';
 import {

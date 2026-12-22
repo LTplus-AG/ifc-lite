@@ -28,7 +28,7 @@ import { configuredContextServices, contextServiceCapabilities, footprintGroundP
 import { declarableHeightReferences } from './regional-coverage';
 import { registerSiteContextCleanup } from './session-cleanup';
 import { AREA_ADAPTERS, DEFAULT_ADAPTERS, DEFAULT_CAPABILITIES } from './worldwide-adapters';
-import type { TerrainGroundGrid } from '@/hooks/ingest/regionalContextClient';
+import type { TerrainGroundGrid } from '@/hooks/ingest/terrainGroundGrid';
 import type { StreetscapeArea } from './streetscape-plan';
 import { planStreetscapeQueries, streetscapeArea, type StreetscapeQueries } from './streetscape-queries';
 import { extractTerrainGroundGrid } from './terrain-ground-grid';

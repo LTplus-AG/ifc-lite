@@ -22,3 +22,20 @@ export const ALWAYS_RUN = [
   'apps/viewer/src/lib/tours/anchors.contract.test.ts',
   'apps/viewer/src/store/teardown-registry.test.ts',
 ];
+
+/** Areas none of the checks above reads. A path not listed here counts as unknown. */
+const CANNOT_REACH =
+  /^(?:\.changeset|\.github|docs|licenses|rust|scripts|tests)\/|^apps\/(?!viewer\/)|^Cargo\.(?:toml|lock)$|^[^/]+\.md$/;
+
+/**
+ * Whether a PR runs the checks. It does when it reaches a viewer test, touches
+ * the viewer, or changes a file whose reach is unknown (the lockfile, a config,
+ * a new directory). Only a PR known not to affect them skips them: it would pay
+ * the whole install for nothing.
+ *
+ * @param {{ path: string, class: string }[]} rows  `classifyChanges` rows
+ * @param {number} reached  viewer test files the PR reaches
+ */
+export function runsAlwaysList(rows, reached) {
+  return reached > 0 || rows.some((r) => r.path.startsWith('apps/viewer/') || (r.class === 'unmapped' && !CANNOT_REACH.test(r.path)));
+}

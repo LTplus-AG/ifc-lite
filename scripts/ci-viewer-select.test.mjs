@@ -92,9 +92,15 @@ test('an always-run check that the change also reaches runs once', (t) => {
   assert.deepEqual(sel.ran, ['apps/viewer/src/x.test.ts', 'apps/viewer/src/y.test.ts']);
 });
 
-test('the checks also run for a viewer file no test reaches, but not for a PR outside the viewer', (t) => {
-  assert.deepEqual(select(t, { ...checked, changed: 'apps/viewer/index.html', budget: 100 }).ran, [CHECK]);
-  assert.deepEqual(select(t, { ...checked, changed: 'packages/cli/src/a.ts', budget: 100 }).ran, []);
+test('the checks run unless the change is known not to affect them', (t) => {
+  const ran = (changed) => select(t, { ...checked, changed, budget: 100 }).ran;
+  for (const unknown of [
+    'apps/viewer/index.html', 'pnpm-lock.yaml', 'turbo.json', 'package.json', 'packages/cli/package.json',
+    'packages/cli/data/a.json', 'packages/cli/generated/a.ts', 'new-directory/a.txt', 'new-root-file.txt',
+  ]) assert.deepEqual(ran(unknown), [CHECK], unknown);
+  for (const harmless of [
+    'packages/cli/src/a.ts', '.changeset/a.md', 'docs/a.md', 'rust/core/src/lib.rs', 'scripts/a.mjs', 'apps/server/src/a.rs',
+  ]) assert.deepEqual(ran(harmless), [], harmless);
 });
 
 test('an always-run check that no longer exists is an error, not a silent gap', (t) => {

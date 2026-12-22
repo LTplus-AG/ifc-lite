@@ -59,7 +59,7 @@ import { isBatchBranch } from './ci-pr-lane.mjs';
 import { isMainEntry } from './lib/is-main-entry.mjs';
 import { parseManifest, pathHash } from './viewer-test-shards.mjs';
 import { median } from './lib/viewer-test-durations.mjs';
-import { ALWAYS_RUN } from './lib/viewer-select-always.mjs';
+import { ALWAYS_RUN, runsAlwaysList } from './lib/viewer-select-always.mjs';
 import { runSelectedTests } from './lib/viewer-select-run.mjs';
 import {
   affectedTests, buildGraph, createResolver, extensionless, isCodeFile, isViewerTest, packageNode,
@@ -288,9 +288,7 @@ export function computeSelection({ root, changes, budget = BUDGET_SECONDS, alway
   const affected = affectedTests(graph, seeds);
   const gone = always.filter((p) => !tests.includes(p));
   if (gone.length > 0) throw new Error(`ALWAYS_RUN names no viewer test: ${gone.join(', ')}; update the list`);
-  // A PR that neither reaches a viewer test nor touches the viewer cannot break
-  // these checks, and running them would cost it the whole install.
-  const alwaysRan = affected.size > 0 || changes.some((c) => c.path.startsWith(`${VIEWER}/`)) ? always : [];
+  const alwaysRan = runsAlwaysList(rows, affected.size) ? always : [];
   const sample = sampleWithinBudget(affected, repo.durations, budget, alwaysRan);
   return {
     budgetSeconds: budget,
@@ -317,7 +315,7 @@ export function summaryLines(decision, sel) {
     `- changed files: ${sel.changes.length} (${mapped} in the viewer import graph, ${count('deleted')} deletions nothing imports, ${count('unmapped') + count('unreached')} NOT covered: ${count('unmapped')} unmapped, ${count('unreached')} reached by no static import)`,
     `- viewer test files the changes reach: ${sel.selected.length} of ${sel.graph.tests}`,
     `- ${decision.runTests ? 'run' : 'would run'}: ${sel.ran.length} (about ${sel.estimatedSeconds} s of the ${sel.budgetSeconds} s budget)`,
-    `- quick repo-wide checks that always run: ${sel.always.map((p) => `\`${local(p)}\``).join(', ') || 'none (nothing in the viewer changed)'}`,
+    `- quick repo-wide checks that always run: ${sel.always.map((p) => `\`${local(p)}\``).join(', ') || 'none (no changed file can affect them)'}`,
     `- left out by the budget: ${sel.leftOut.length}`,
   );
   // `unreached` belongs here too: "no static import reaches it" is not "no

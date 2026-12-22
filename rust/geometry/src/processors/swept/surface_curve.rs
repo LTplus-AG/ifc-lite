@@ -65,7 +65,7 @@ impl SurfaceCurveSweptAreaSolidProcessor {
         quality: TessellationQuality,
     ) -> Result<Option<SurfaceCurveSweepPlan>> {
         // --- SweptArea -> Profile2D ------------------------------------------------
-        let profile_attr = entity.attr(slot::IfcSweptAreaSolid::SWEPT_AREA).ok_or_else(|| {
+        let profile_attr = entity.attr(slot::IfcSweptAreaSolid::SWEPT_AREA.index()).ok_or_else(|| {
             Error::geometry("SurfaceCurveSweptAreaSolid missing SweptArea".to_string())
         })?;
         let profile_entity = decoder
@@ -83,7 +83,7 @@ impl SurfaceCurveSweptAreaSolidProcessor {
         }
 
         // --- Directrix -> 3D sample points -----------------------------------------
-        let directrix_attr = entity.attr(slot::IfcDirectrixCurveSweptAreaSolid::DIRECTRIX).ok_or_else(|| {
+        let directrix_attr = entity.attr(slot::IfcDirectrixCurveSweptAreaSolid::DIRECTRIX.index()).ok_or_else(|| {
             Error::geometry("SurfaceCurveSweptAreaSolid missing Directrix".to_string())
         })?;
         let directrix = decoder
@@ -126,7 +126,7 @@ impl SurfaceCurveSweptAreaSolidProcessor {
         }
 
         // --- Position: place the whole solid ---------------------------------------
-        let position: Matrix4<f64> = match entity.attr(slot::IfcSweptAreaSolid::POSITION) {
+        let position: Matrix4<f64> = match entity.attr(slot::IfcSweptAreaSolid::POSITION.index()) {
             Some(pos_attr) if !pos_attr.is_null() => match decoder.resolve_ref(pos_attr)? {
                 Some(pos_entity) => Axis2Placement::read_3d(&pos_entity, decoder)?.matrix(),
                 None => Matrix4::identity(),

@@ -14,12 +14,10 @@
  */
 
 import { PropertyValueType, holdsInteger, largeIntegerDigits, type PropertyValue } from '@ifc-lite/data';
+import { PARAM_BAKED, paramRecord } from './param/inputs-hash.js';
 import { ATTR, isTypedPropertyValue, parseV5aKey, type IfcxFile, type TypedPropertyValue } from './types.js';
 
 export const USER_PREFIX = 'user::';
-
-/** Namespaces whose numbers are no property values: carriers, geometry and parametric inputs, which are doubles. */
-const NUMBER_NAMESPACES = ['ifclite::', 'ifcxparam::', 'usd::'];
 
 /** An integer property beyond 2^53 whose exported value is, or will be read as, a rounded number. */
 export interface RoundedInteger {
@@ -48,7 +46,7 @@ export function integerRounding(value: PropertyValue, type: PropertyValueType, b
   return bare && ifcxPropertyValue(value, type) !== value ? { valueLost: false } : null;
 }
 
-/** Whether the file holds a bare JSON value under `key`, not a typed record. */
+/** Whether the file holds a bare JSON value under `key`, not a typed record. Reading and writing share it, so no other key changes its form. */
 function holdsBareValue(key: string): boolean {
   return key.startsWith(ATTR.PROP_PREFIX) || key.startsWith(USER_PREFIX);
 }
@@ -96,16 +94,18 @@ function toNumbers(value: object, marker: string): void {
   }
 }
 
+/** Only for the keys this module writes: a foreign attribute goes back in the form it had, with its number as a double. */
 function keepPropertyDigits(attributes: Record<string, unknown>, marker: string): void {
   const digitsOf = (value: unknown): string | null =>
     typeof value === 'string' && value.startsWith(marker) ? value.slice(marker.length) : null;
   for (const key of Object.keys(attributes)) {
-    if (NUMBER_NAMESPACES.some((prefix) => key.startsWith(prefix))) continue;
+    const holdsBare = holdsBareValue(key);
+    const v5a = holdsBare ? null : parseV5aKey(key);
+    if (!holdsBare && !v5a) continue;
     const value = attributes[key];
-    const v5a = parseV5aKey(key);
     const bare = digitsOf(value);
     // A bare number under a pset-qualified key is a quantity, and quantities are doubles.
-    if (bare !== null && !v5a) attributes[key] = { type: 'IfcInteger', value: bare } satisfies TypedPropertyValue;
+    if (bare !== null && holdsBare) attributes[key] = { type: 'IfcInteger', value: bare } satisfies TypedPropertyValue;
     else if (isTypedPropertyValue(value) && holdsInteger(value.type) && !v5a?.setName.startsWith('Qto_')) {
       value.value = digitsOf(value.value) ?? value.value;
     }
@@ -120,10 +120,11 @@ export function parseIfcxJson(text: string): unknown {
   const document = JSON.parse(marked) as { data?: unknown } | null;
   const holder = { document };
   if (Array.isArray(document?.data)) {
-    for (const node of document.data as Array<{ attributes?: unknown } | null>) {
-      const attributes = node?.attributes;
-      if (attributes && typeof attributes === 'object' && !Array.isArray(attributes)) keepPropertyDigits(attributes as Record<string, unknown>, marker);
-    }
+    const nodes = (document.data as Array<{ path?: unknown; attributes?: unknown } | null>)
+      .map((node) => ({ path: node?.path, attributes: paramRecord(node?.attributes) }));
+    // The stored digest of a baked node covers its attributes as JSON.parse reads them.
+    const baked = new Set(nodes.filter(({ attributes }) => attributes && PARAM_BAKED in attributes).map(({ path }) => path));
+    for (const { path, attributes } of nodes) if (attributes && !baked.has(path)) keepPropertyDigits(attributes, marker);
   }
   toNumbers(holder, marker);
   return holder.document;

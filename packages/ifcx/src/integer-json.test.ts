@@ -31,6 +31,12 @@ describe('parseIfcxJson (#14585)', () => {
     expect(parseIfcxJson(text)).toEqual(JSON.parse(text));
   });
 
+  it('leaves the numbers of a baked node alone, which its stored digest covers', () => {
+    const text = `{"data":[{"path":"b","attributes":{"ifcxparam::baked":{},"bsi::ifc::prop::Tag":${BIG}}},
+      {"path":"b","attributes":{"bsi::ifc::v5a::Pset_A::Tag":{"type":"IfcInteger","value":${BIG}}}}]}`;
+    expect(parseIfcxJson(text)).toEqual(JSON.parse(text));
+  });
+
   it('reads any JSON root and reports invalid JSON as JSON.parse does', () => {
     expect(parseIfcxJson(BIG)).toBe(Number(BIG));
     expect(parseIfcxJson(`[${BIG}]`)).toEqual([Number(BIG)]);
@@ -49,6 +55,15 @@ describe('stringifyIfcx (#14585)', () => {
     expect(text).toContain(`"bsi::ifc::v5a::Pset_A::Tag":{"type":"IfcInteger","value":"${BIG}"}`);
     expect(doc.data[0].attributes).toHaveProperty(['bsi::ifc::prop::Tag'], typed(BIG));
     expect(parseIfcxJson(text)).toEqual(file({ 'bsi::ifc::prop::Tag': typed(BIG), 'user::Plus': typed(BIG), 'bsi::ifc::v5a::Pset_A::Tag': typed(BIG) }));
+  });
+
+  it('gives a foreign attribute back in the form it had (#14585)', () => {
+    const attributes = `"vendor::serial":${BIG},"vendor::typed":{"type":"IfcInteger","value":${BIG}},"vendor::text":{"type":"IfcInteger","value":"${BIG}"},"bsi::ifc::prop::Tag":${BIG}`;
+    const text = `{"data":[{"path":"a","attributes":{${attributes}}}]}`;
+    const rounded = Number(BIG);
+    // The foreign number is a double, as before; only its form is kept.
+    expect(stringifyIfcx(parseIfcxJson(text) as IfcxFile, false)).toBe(
+      `{"data":[{"path":"a","attributes":{"vendor::serial":${rounded},"vendor::typed":{"type":"IfcInteger","value":${rounded}},"vendor::text":{"type":"IfcInteger","value":"${BIG}"},"bsi::ifc::prop::Tag":${BIG}}}]}`);
   });
 
   it('is JSON.stringify for a document without such an integer', () => {

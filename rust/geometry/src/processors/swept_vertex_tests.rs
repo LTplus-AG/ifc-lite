@@ -69,3 +69,23 @@ fn a_boolean_chain_ends_at_its_first_solid_or_at_a_cycle() {
     assert_eq!(base(20), Some(20));
     assert_eq!(base(32), None);
 }
+
+#[test]
+fn a_point_list_answers_with_a_first_row_of_two_or_three_numbers() {
+    let start = |row: &str| {
+        let records = format!(
+            "#1=IFCCARTESIANPOINTLIST3D(({row},(9.,9.,9.)));
+#2=IFCINDEXEDPOLYCURVE(#1,$,.F.);
+#3=IFCSWEPTDISKSOLID(#2,0.1,$,$,$);
+"
+        );
+        let mut decoder = EntityDecoder::new(&records);
+        let disk = decoder.decode_by_id(3).unwrap();
+        first_vertex(&disk, &mut decoder)
+    };
+    assert_eq!(start("(1.,2.,3.)"), Some((1.0, 2.0, 3.0)));
+    assert_eq!(start("(1.,2.)"), Some((1.0, 2.0, 0.0)));
+    for row in ["(1.,2.,'3')", "(1.,2.,$)", "(1.,$,3.)", "(1.)", "(1.,2.,3.,4.)"] {
+        assert_eq!(start(row), None, "{row}");
+    }
+}

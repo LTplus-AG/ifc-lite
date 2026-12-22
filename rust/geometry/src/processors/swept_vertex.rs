@@ -11,7 +11,7 @@
 //! solid's own lowering reads the same records and does.
 
 use crate::placement::build_axis2_matrix;
-use ifc_lite_core::{slot, AttributeValue, DecodedEntity, EntityDecoder, IfcType};
+use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
 use nalgebra::{Matrix4, Point3, Vector3};
 use rustc_hash::FxHashSet;
 
@@ -100,8 +100,14 @@ fn first_point(mut id: u32, decoder: &mut EntityDecoder) -> Option<(f64, f64, f6
             }
             IfcType::IfcCartesianPointList2D | IfcType::IfcCartesianPointList3D => {
                 let first = entity.get_list(slot::IfcCartesianPointList2D::COORD_LIST.index())?.first()?.as_list()?;
-                let at = |k: usize| first.get(k).and_then(AttributeValue::as_float);
-                return Some((at(0)?, at(1)?, at(2).unwrap_or(0.0)));
+                let at = |k: usize| first.get(k)?.as_float();
+                // Two numbers lie at z = 0. Anything but two or three numbers is no point.
+                let z = match first.len() {
+                    2 => 0.0,
+                    3 => at(2)?,
+                    _ => return None,
+                };
+                return Some((at(0)?, at(1)?, z));
             }
             // These name the record that does.
             IfcType::IfcArbitraryClosedProfileDef | IfcType::IfcArbitraryProfileDefWithVoids => {

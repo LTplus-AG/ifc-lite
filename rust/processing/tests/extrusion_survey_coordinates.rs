@@ -168,6 +168,11 @@ impl Cases {
                 self.0.push(format!("{name}: no triangles, expected {volume} m3"));
                 continue;
             };
+            // The comparisons below pass over a NaN.
+            if !got.vertices.iter().flatten().all(|c| c.is_finite()) {
+                self.0.push(format!("{name}: a vertex is not finite"));
+                continue;
+            }
             if (got.volume - volume).abs() > TOLERANCE {
                 self.0.push(format!("{name}: {:.4} m3, expected {volume:.4}", got.volume));
             }

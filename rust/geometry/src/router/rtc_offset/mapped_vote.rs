@@ -29,8 +29,10 @@ impl GeometryRouter {
     /// only, so the walk is a single chain: iterative, bounded by the shared
     /// [`MAX_MAPPED_ITEM_DEPTH`] (the router's mapped-item cap) and a visited
     /// set that ends a cycle early. A chain that breaks, cycles, runs past the
-    /// cap or has an unresolvable transform abstains (`None`), and the element
-    /// falls back to its placement vote exactly as before. A structural
+    /// cap or has an unresolvable transform before any item answered abstains
+    /// (`None`), and the element falls back to its placement vote exactly as
+    /// before. An item that did answer is drawn whatever becomes of the maps
+    /// beside it, so its vertex stays the vote. A structural
     /// member's bare `IfcFace` votes, as on the direct path (#9668).
     pub(super) fn mapped_item_first_vertex(
         &self,
@@ -132,5 +134,21 @@ mod tests {
             );
             assert!(decoder.get_cached(2).is_none());
         }
+    }
+
+    /// The solid beside the broken nested map is drawn, so it votes.
+    #[test]
+    fn a_computed_vertex_votes_beside_a_nested_map_that_breaks() {
+        let model = "#10=IFCMAPPEDITEM(#20,$);\
+            #20=IFCREPRESENTATIONMAP($,#30);\
+            #30=IFCSHAPEREPRESENTATION($,'Body','SolidModel',(#40,#50));\
+            #40=IFCMAPPEDITEM(#60,$);#60=IFCREPRESENTATIONMAP($,#70);\
+            #70=IFCSHAPEREPRESENTATION($,'Body','Brep');\
+            #50=IFCBLOCK(#51,1.,1.,1.);#51=IFCAXIS2PLACEMENT3D(#1,$,$);\
+            #1=IFCCARTESIANPOINT((5000000.,2.,3.));";
+        let mut decoder = EntityDecoder::new(model);
+        let root = decoder.decode_by_id(10).unwrap();
+        let vote = GeometryRouter::new().mapped_item_first_vertex(&root, &root, &mut decoder);
+        assert_eq!(vote, Some(((5000000., 2., 3.), VertexSource::Computed)));
     }
 }

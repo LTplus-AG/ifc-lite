@@ -4,8 +4,8 @@
 
 /**
  * Authored-owner staging, overlay theme repainting, external tile-layer wiring,
- * and GPU teardown helpers extracted from `Renderer` (`renderer.ts`) to keep
- * the main class within its module-size budget.
+ * and GPU teardown helpers that `Renderer` and its base classes
+ * (`renderer-layer-*.ts`) call.
  */
 
 import type { MeshData } from '@ifc-lite/geometry';

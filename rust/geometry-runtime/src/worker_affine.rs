@@ -8,7 +8,6 @@ use super::dependencies::MAX_OPERATIONS;
 use super::{BrepHandle, RetainedDependencyResult, RetainedLineage, RetainedRealization};
 use super::{SmlibWorker, WorkerError};
 use crate::protocol::KernelCommand;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 /// Adapter capability bit of the affine rational copy (opcode 18).
@@ -113,10 +112,7 @@ pub struct AffineCopyIdentity {
 /// it live. No tessellation happens here.
 #[derive(Debug)]
 pub struct RetainedAffineCopy {
-    solid: BrepHandle,
-    owner: crate::RuntimeOwner,
-    _lease: Arc<super::objects::ManagedObjectLease>,
-    object_live: Arc<AtomicBool>,
+    lease: Arc<super::objects::ManagedObjectLease>,
     identity: AffineCopyIdentity,
     lineage: Arc<RetainedLineage>,
     operations: usize,
@@ -124,7 +120,7 @@ pub struct RetainedAffineCopy {
 
 impl RetainedAffineCopy {
     pub fn solid(&self) -> BrepHandle {
-        self.solid
+        self.lease.solid()
     }
     pub fn operation_identity(&self) -> &AffineCopyIdentity {
         &self.identity
@@ -134,21 +130,15 @@ impl RetainedAffineCopy {
         &self.lineage
     }
     pub fn owner(&self) -> &crate::RuntimeOwner {
-        &self.owner
+        self.lease.owner()
     }
     /// The producing process is live and the solid has not been released.
     pub fn validate_live(&self) -> Result<(), WorkerError> {
-        if self.owner.incarnation() == Some(self.solid.worker)
-            && self.object_live.load(Ordering::Acquire)
-        {
-            Ok(())
-        } else {
-            Err(WorkerError::WrongWorker)
-        }
+        self.lease.validate_live()
     }
     pub(super) fn parts(&self) -> Result<Input, WorkerError> {
         self.validate_live()?;
-        Ok((self.solid, self.lineage.clone(), self.operations))
+        Ok((self.lease.solid(), self.lineage.clone(), self.operations))
     }
 }
 
@@ -186,10 +176,7 @@ impl SmlibWorker {
         let certificate = AffineCertificate::decode(&bytes[16..]).map_err(|e| self.poison(e))?;
         let solid = self.handle(bytes[..16].to_vec())?;
         Ok(RetainedAffineCopy {
-            _lease: self.manage_object(solid)?,
-            object_live: self.object_liveness(solid)?,
-            owner: self.retained_owner(),
-            solid,
+            lease: self.manage_object(solid)?,
             identity: AffineCopyIdentity {
                 input: source,
                 column_major,

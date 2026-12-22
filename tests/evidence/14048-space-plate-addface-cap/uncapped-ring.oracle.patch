@@ -1,0 +1,12 @@
+diff --git a/rust/wasm-bindings/src/api/space_plate_ring.rs b/rust/wasm-bindings/src/api/space_plate_ring.rs
+--- a/rust/wasm-bindings/src/api/space_plate_ring.rs
++++ b/rust/wasm-bindings/src/api/space_plate_ring.rs
+@@ -28,7 +28,7 @@
+             "coords length must be even (x, y per vertex)",
+         ));
+     }
+-    if false && coords.len() / 2 > MAX_FACE_VERTICES {
++    if coords.len() / 2 > MAX_FACE_VERTICES {
+         return Err(FaceRingError::Refused(EditError::TooManyVertices));
+     }
+     Ok(coords.chunks_exact(2).map(|c| [c[0], c[1]]).collect())

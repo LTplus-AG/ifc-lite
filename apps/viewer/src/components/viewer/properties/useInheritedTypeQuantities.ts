@@ -27,5 +27,6 @@ export function useInheritedTypeQuantities(own: QuantitySet[], store: IfcDataSto
         : extractTypeQuantitiesOnDemand(source as IfcDataStore, id)?.quantities) as QuantitySet[] | undefined);
     const status: CurrentTypeQuantityResult['status'] = current?.status ?? 'available';
     return { quantities, status, reason: current?.reason ?? null };
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- the mutation view is edited in place, so only its revision tells that a type quantity changed
   }, [own, store, expressId, view, revision, ownCoverage]);
 }

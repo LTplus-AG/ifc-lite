@@ -10,8 +10,9 @@
  */
 
 import { Input } from '@/components/ui/input';
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
+import { useChanged } from '@/hooks/useChanged';
 import { cn } from '@/lib/utils';
 
 export interface PickerOption {
@@ -49,7 +50,7 @@ export function NamePicker({ label, value, options, onPick, placeholder, labelAc
   const [open, setOpen] = useState(false);
   const [highlight, setHighlight] = useState(-1);
   const listRef = useRef<HTMLDivElement>(null);
-  useEffect(() => setQuery(value), [value]);
+  if (useChanged([value])) setQuery(value);
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q || q === value.toLowerCase()) return options;

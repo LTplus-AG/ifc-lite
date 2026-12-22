@@ -43,7 +43,11 @@ export function addMeshDataToScene(
 ): void {
   meshData = scene.modelTranslations.placeMesh(meshData);
   scene.bumpPickGeometryRevision();
-  const map = scene.meshDataMap;
+  registerPlacedMesh(scene.meshDataMap, meshData);
+}
+
+/** Register an already placed piece. The caller invalidates picking once per upload. */
+export function registerPlacedMesh(map: Map<number, MeshData[]>, meshData: MeshData): void {
   // For color-merged batches with per-vertex entityIds, register the mesh
   // under EVERY unique entity so picking/visibility/selection can find it.
   if (meshData.entityIds && meshData.entityIds.length > 0) {

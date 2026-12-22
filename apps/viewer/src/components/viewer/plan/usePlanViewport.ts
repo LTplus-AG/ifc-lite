@@ -85,17 +85,17 @@ export function usePlanViewport(
     framed.current = frameKey;
     framedSize.current = sized;
     setFit(frameRef.current(size.width, size.height));
-  }, [frameKey, ready, size.width, size.height]);
+  }, [frameKey, ready, size.width, size.height, setFit]);
 
   const refit = useCallback(() => {
     moved.current = false;
     if (size.width > 0 && size.height > 0) setFit(frameRef.current(size.width, size.height));
-  }, [size.width, size.height]);
+  }, [size.width, size.height, setFit]);
 
   const panBy = useCallback((dx: number, dy: number) => {
     moved.current = true;
     setFit((f) => (f ? { ...f, offX: f.offX + dx, offY: f.offY + dy } : f));
-  }, []);
+  }, [setFit]);
 
   // Eased wheel zoom about the cursor; non-passive so the page never scrolls instead.
   useEffect(() => {

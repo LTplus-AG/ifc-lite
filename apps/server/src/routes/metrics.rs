@@ -43,6 +43,7 @@ pub async fn metrics(State(state): State<AppState>) -> Response {
             stats.entries, stats.bytes,
         ));
     }
+    body.push_str(&crate::context::ops::global_context_metrics_text());
 
     (
         StatusCode::OK,

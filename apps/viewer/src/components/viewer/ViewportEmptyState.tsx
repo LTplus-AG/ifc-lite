@@ -6,6 +6,8 @@ import { useState, type ChangeEvent, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { Upload, AlertTriangle, ChevronDown, ExternalLink } from 'lucide-react';
 import type { WebGPUStatus } from '@/hooks/useWebGPU';
+import { HiddenFileInput } from '@/components/ui/hidden-file-input';
+import { PlainButton } from '@/components/ui/plain-button';
 import { useTranslation } from '@/i18n';
 import { FILE_ACCEPT } from '@/services/supported-model-files';
 import { isFeatureEnabled } from '@/lib/features';
@@ -44,13 +46,11 @@ export function ViewportEmptyState({
   return (
     <>
       {isFeatureEnabled('files.local') && (
-        <input
+        <HiddenFileInput
           ref={fileInputRef}
-          type="file"
           accept={FILE_ACCEPT}
           multiple
           onChange={onFileSelect}
-          className="hidden"
         />
       )}
 
@@ -105,7 +105,7 @@ export function ViewportEmptyState({
                   </span>
                 </div>
 
-                <button
+                <PlainButton
                   onClick={() => setShowTroubleshooting(!showTroubleshooting)}
                   className="mt-4 flex items-center gap-2 text-xs font-mono uppercase tracking-wide text-foreground hover:text-foreground transition-colors"
                 >
@@ -113,7 +113,7 @@ export function ViewportEmptyState({
                   {showTroubleshooting
                     ? t('viewportLighting.container.emptyState.webgpuBanner.hideTroubleshooting')
                     : t('viewportLighting.container.emptyState.webgpuBanner.showTroubleshooting')}
-                </button>
+                </PlainButton>
 
                 {showTroubleshooting && (
                   <WebGpuTroubleshootingDetails category={webgpu.category} />

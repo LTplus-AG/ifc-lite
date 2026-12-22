@@ -4,6 +4,9 @@
 
 // draco3d ships no types; the reader narrows the decoder module to DracoDecoderModule.
 declare module 'draco3d/draco_decoder_nodejs.js' {
-  const DracoDecoderModule: (options?: Record<string, unknown>) => Promise<unknown>;
-  export default DracoDecoderModule;
+  type DecoderFactory = (options?: Record<string, unknown>) => Promise<unknown>;
+  // CommonJS: native ESM puts `module.exports` on `default`; a bundler may offer only the name.
+  const factory: DecoderFactory | undefined;
+  export default factory;
+  export const DracoDecoderModule: DecoderFactory | undefined;
 }

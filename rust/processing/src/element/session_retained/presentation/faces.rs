@@ -3,7 +3,7 @@
 //! derived by source-surface incidence over the part's own Boolean lineage and
 //! cross-checked against the kernel's revision-local faces; it is never a
 //! `GetFaces` index. Unattributable or ambiguous parts refuse the product.
-use super::face_attribution::{candidates, resolve, Candidates, Choice, Halt, Operand, Support, Unproven};
+use super::face_attribution::{candidates_in, resolve, Choice, Halt, Operand, Support, Unproven};
 use super::face_surfaces::{self, NoFaces};
 use super::{Context, Requirement, ShapeOnlyProduct};
 use super::super::publication::{FaceKey, PartFaces, ShapePart};
@@ -134,17 +134,8 @@ pub(super) fn apply(product: &mut ShapeOnlyProduct, context: &Context<'_>) -> Re
     Ok(vec![Requirement::PersistentFaces])
 }
 
-/// Live bytes of candidate matches accumulated before they are charged.
-const MATCH_CHARGE_CHUNK: usize = 64 * 1024;
 /// Corner normal for a sliver of a planeless authored row: kept unit, never a source plane.
 const NO_PLANE_STAND_IN: [f64; 3] = [0., 0., 1.];
-
-fn hold(held: &mut Storage, resources: &OwnedResourceContext, pending: &mut usize) -> Result<(), RetainedExecutionError> {
-    if *pending == 0 { return Ok(()); }
-    held.charge(resources, resource::Cost { live_bytes: *pending as u64, ..Default::default() })?;
-    *pending = 0;
-    Ok(())
-}
 
 /// Keys one part's triangles and returns its planar fallbacks. Only the published table
 /// and triangle keys are charged to the product's `storage`; the working lists live on
@@ -181,7 +172,6 @@ fn attribute(part: &mut ShapePart, operands: &[Operand], chord: f64, storage: &m
             let mut held = Storage::default();
             let mut lists = Vec::new();
             held.reserve(resources, &mut lists, face.len())?;
-            let mut pending = 0;
             for &t in face {
                 charge(work, 0)?;
                 let corner = |i: u32| -> Option<[f64; 3]> {
@@ -190,13 +180,8 @@ fn attribute(part: &mut ShapePart, operands: &[Operand], chord: f64, storage: &m
                 };
                 let (Some(a), Some(b), Some(c)) = (corner(part.indices[3 * t]), corner(part.indices[3 * t + 1]),
                     corner(part.indices[3 * t + 2])) else { return Err(refuse(Unproven::Unattributed { entity: None })) };
-                let found: Candidates = candidates(operands, &[a, b, c], chord).map_err(halt)?;
-                // Each triangle's matches are charged as they accumulate, a chunk at a time.
-                pending += found.matches.capacity() * std::mem::size_of::<(Choice, bool)>();
-                lists.push(found);
-                if pending >= MATCH_CHARGE_CHUNK { hold(&mut held, resources, &mut pending)?; }
+                lists.push(candidates_in(resources, operands, &[a, b, c], chord).map_err(halt)?);
             }
-            hold(&mut held, resources, &mut pending)?;
             resolve(operands, &lists, chord).map_err(refuse)?
         };
         match operands[key.0].faces[key.1].support {

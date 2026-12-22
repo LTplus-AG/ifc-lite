@@ -1530,3 +1530,54 @@ fn a_probe_whose_ray_meets_a_face_diagonal_is_inside_the_host() {
     let aabbs: Vec<_> = tris.iter().map(PTri::aabb).collect();
     assert!(extension::point_inside(&tris, &aabbs, [649.0, 17.0, 2007.0].map(|c| c / 1024.0)));
 }
+
+/// #13373. An off-centre rebate makes the two depths and both width and
+/// height matter. Reversing the depth axis must not change the step area.
+#[test]
+fn asymmetric_rebate_exposes_only_the_difference_of_adjacent_profiles_13373() {
+    let router = GeometryRouter::new();
+    let host = wall([0.; 3], axis_frame());
+    let outer = ([-0.75, -0.5], [0.75, 0.5]);
+    let inner = ([-0.25, -0.25], [0.5, 0.25]);
+    for sign in [1., -1.] {
+        let step = sign * 0.05;
+        let mut cutter = stepped_cutter(outer, inner, -0.25, 0.05, 0.25);
+        if sign < 0. {
+            // The fixture builder winds the rebate toward +Y. Rotate the
+            // complete solid by half a turn to preserve outward winding.
+            for p in cutter.positions.chunks_exact_mut(3).chain(cutter.normals.chunks_exact_mut(3)) {
+                p[0] = -p[0];
+                p[1] = -p[1];
+            }
+        }
+        assert!(watertight(&cutter));
+        let (lo, hi) = cutter.bounds();
+        let ctx = ctx_of(vec![CutterKind::NonRectangular(
+            cutter,
+            lo.cast(),
+            hi.cast(),
+            Some(Vector3::new(0., sign, 0.)),
+        )]);
+        let (cut, residual) = router.try_prism_cut(&host, &ctx)
+            .unwrap_or_else(|| panic!("step at {step} deferred: {:?}", take_prism_defers()));
+        assert!(residual.is_none());
+        assert!(watertight(&cut));
+        let removed = mesh_volume(&host) - mesh_volume(&cut);
+        assert!((removed - (1.5 * 0.20 + 0.375 * 0.10)).abs() < 2e-5);
+
+        // The reveal at the shared plane has area 1.5 − 0.375. Signed area
+        // distinguishes missing triangles from a reversed reveal.
+        let mut area = 0.;
+        for tri in cut.indices.chunks_exact(3) {
+            let point = |i: u32| {
+                let xyz = &cut.positions[3 * i as usize..];
+                Point3::new(xyz[0] as f64, xyz[1] as f64, xyz[2] as f64)
+            };
+            let (a, b, c) = (point(tri[0]), point(tri[1]), point(tri[2]));
+            if [a, b, c].iter().all(|p| (p.y - step).abs() < 1e-6) {
+                area += (b - a).cross(&(c - a)).y * 0.5;
+            }
+        }
+        assert!((area + sign * 1.125).abs() < 2e-5, "{area}");
+    }
+}

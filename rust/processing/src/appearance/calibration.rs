@@ -41,8 +41,11 @@ fn length(v: [f64; 3]) -> f64 { v[0].hypot(v[1]).hypot(v[2]) }
 // Checking only distinct corners misses partial coordinate collapse, while a
 // tolerance based on the longest edge hides distortion of narrow rectangles.
 fn preserves_vector(start: [f64; 3], end: [f64; 3], intended: [f64; 3]) -> bool {
+    preserves_within(start, end, intended, length(intended))
+}
+fn preserves_within(start: [f64; 3], end: [f64; 3], intended: [f64; 3], scale: f64) -> bool {
     let error = length(std::array::from_fn(|i| (end[i] - start[i]) - intended[i]));
-    error.is_finite() && error <= length(intended) * 1e-6
+    error.is_finite() && error <= scale * 1e-6
 }
 fn unit(v: [f64; 3]) -> Result<[f64; 3], String> {
     let len = length(v);
@@ -110,7 +113,12 @@ pub fn calibrate_appearance_plane(request: &PlaneCalibrationRequest) -> Result<C
     let corners = [top_left, top_right, bottom_right, bottom_left];
     if !corners.iter().flatten().all(|v| v.is_finite())
         || !width.is_finite() || !height.is_finite() || width <= 0. || height <= 0.
-        || !preserves_vector(r.world_anchor, top_left, top_offset)
+        // The anchor offset shifts the whole raster, so bound its rounding by
+        // the raster's narrower side too: an offset far below one ulp of a
+        // georeferenced anchor is not a precision failure, just as a zero
+        // offset is not.
+        || !preserves_within(r.world_anchor, top_left, top_offset,
+            length(top_offset).max(width.min(height)))
         || !preserves_vector(top_left, top_right, axis_u.map(|v| v * width))
         || !preserves_vector(bottom_left, bottom_right, axis_u.map(|v| v * width))
         || !preserves_vector(bottom_left, top_left, axis_v.map(|v| v * height))

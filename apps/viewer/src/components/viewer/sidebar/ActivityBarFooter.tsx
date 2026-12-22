@@ -4,6 +4,7 @@
 
 import type { ReactNode } from 'react';
 import { SlidersHorizontal, PanelRightClose, PanelRightOpen, EllipsisVertical, RotateCcw, Eye, SquareArrowOutUpRight, MonitorUp } from 'lucide-react';
+import { PlainButton } from '@/components/ui/plain-button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { cn } from '@/lib/utils';
@@ -39,13 +40,12 @@ export function ActivityBarFooter(props: ActivityBarFooterProps) {
         <Tooltip>
           <TooltipTrigger asChild>
             <DropdownMenuTrigger asChild>
-              <button
-                type="button"
+              <PlainButton
                 aria-label={t('shellChrome.activityBar.sidebarOptions')}
                 className="h-9 w-9 inline-flex items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
               >
                 <EllipsisVertical className="h-4 w-4" />
-              </button>
+              </PlainButton>
             </DropdownMenuTrigger>
           </TooltipTrigger>
           <TooltipContent side="left">{t('shellChrome.activityBar.sidebarOptions')}</TooltipContent>
@@ -85,12 +85,11 @@ function FooterButton({ label, active, onClick, children }: { label: string; act
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <button
-          type="button" aria-label={label} aria-pressed={active} onClick={onClick}
+        <PlainButton aria-label={label} aria-pressed={active} onClick={onClick}
           className={cn('h-9 w-9 inline-flex items-center justify-center rounded-md transition-colors', active ? 'bg-primary/15 text-primary' : 'text-muted-foreground hover:bg-muted hover:text-foreground')}
         >
           {children}
-        </button>
+        </PlainButton>
       </TooltipTrigger>
       <TooltipContent side="left">{label}</TooltipContent>
     </Tooltip>

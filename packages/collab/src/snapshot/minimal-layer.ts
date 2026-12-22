@@ -31,12 +31,16 @@
  *     removal semantics);
  *   - removed attributes emit `null` values (the convention the merge
  *     engine and `bakeLayers` resolve).
+ *
+ * A child edge that changed more than once since the baseline takes more than
+ * one node, so that the layer removes the same children the doc did (#14465).
  */
 
 import type { IfcxFile, IfcxNode } from '@ifc-lite/ifcx';
 import { IFCLITE_ATTR } from '@ifc-lite/ifcx';
 import * as Y from 'yjs';
 import { createCollabDoc, entitiesMap } from '../doc/schema.js';
+import { childHistoryMap, childRecords, edgeOpinions, goneHolders, readChildHistory, wasRemoved, type EdgePast } from '../doc/child-history.js';
 import { entityToJSON } from '../doc/entity.js';
 import { snapshotToIfcx, type SnapshotOptions } from './to-ifcx.js';
 import { flattenStructuredBranches, geometryRecordLookup } from './structured-attrs.js';
@@ -86,6 +90,17 @@ export function extractMinimalLayer(
     const beforeGeometryFor = geometryRecordLookup(before);
 
     const diffNodes: IfcxNode[] = [];
+    const fullDiff = includeUpdatedValues && includeDeletions;
+    const notesBefore = childHistoryMap(before);
+    const notes = childHistoryMap(doc);
+    // Without removals or changed values, edges have no past to state.
+    const history = readChildHistory(doc, key => fullDiff && notes.get(key) !== notesBefore.get(key));
+    const pushNode = (node: IfcxNode, edges: Array<[string, Array<string | null>]>): void => {
+      const [children, ...later] = childRecords(edges);
+      if (children) node.children = children;
+      if (node.attributes || node.children || node.inherits || !beforeEnts.has(node.path)) diffNodes.push(node);
+      for (const record of later) diffNodes.push({ path: node.path, children: record });
+    };
 
     liveEnts.forEach((entUntyped, path) => {
       const liveJson = entityToJSON(entUntyped as Y.Map<unknown>);
@@ -99,16 +114,14 @@ export function extractMinimalLayer(
         // Entity is new — emit it whole (sans empty branches).
         const node: IfcxNode = { path };
         if (Object.keys(liveAttrs).length > 0) node.attributes = liveAttrs;
-        if (Object.keys(liveJson.children).length > 0) node.children = { ...liveJson.children };
         if (Object.keys(liveJson.inherits).length > 0) node.inherits = { ...liveJson.inherits };
-        diffNodes.push(node);
+        pushNode(node, childEdges(path, liveJson.children, {}, history.get(path)));
         return;
       }
 
       const beforeJson = entityToJSON(beforeUntyped as Y.Map<unknown>);
       const beforeAttrs = flattenStructuredBranches(beforeJson, { geometryRecordFor: beforeGeometryFor });
       const node: IfcxNode = { path };
-      let dirty = false;
 
       // Attributes: include keys that are new OR (when configured)
       // whose value changed; removed keys emit null.
@@ -130,25 +143,6 @@ export function extractMinimalLayer(
       }
       if (Object.keys(addedAttrs).length > 0) {
         node.attributes = addedAttrs;
-        dirty = true;
-      }
-
-      // Children: same rule; removed roles emit null (IFCX removal).
-      const addedChildren: Record<string, string | null> = {};
-      for (const [role, child] of Object.entries(liveJson.children)) {
-        const wasInBaseline = role in beforeJson.children;
-        if (!wasInBaseline || (includeUpdatedValues && beforeJson.children[role] !== child)) {
-          addedChildren[role] = child;
-        }
-      }
-      if (includeDeletions) {
-        for (const role of Object.keys(beforeJson.children)) {
-          if (!(role in liveJson.children)) addedChildren[role] = null;
-        }
-      }
-      if (Object.keys(addedChildren).length > 0) {
-        node.children = addedChildren;
-        dirty = true;
       }
 
       // Inherits: same rule.
@@ -166,20 +160,32 @@ export function extractMinimalLayer(
       }
       if (Object.keys(addedInherits).length > 0) {
         node.inherits = addedInherits;
-        dirty = true;
       }
 
-      if (dirty) diffNodes.push(node);
+      // Children: same rule; removed roles emit null (IFCX removal).
+      const removed = (role: string, child: string): boolean => !fullDiff || wasRemoved(doc, path, role, child);
+      pushNode(node, childEdges(path, liveJson.children, beforeJson.children, history.get(path), removed)
+        .filter(([role]) => (role in liveJson.children
+          ? includeUpdatedValues || !(role in beforeJson.children)
+          : includeDeletions)));
     });
 
     // Entities deleted since the baseline: tombstone opinions that shadow
     // the entity (and its subtree) when the stack composes.
     if (includeDeletions) {
-      beforeEnts.forEach((_entUntyped, path) => {
-        if (!liveEnts.has(path)) {
-          diffNodes.push({ path, attributes: { [IFCLITE_ATTR.DELETED]: true } });
-        }
-      });
+      const gone = goneHolders(doc, history, readChildHistory(doc));
+      for (const path of new Set([...beforeEnts.keys(), ...gone.keys()])) {
+        if (liveEnts.has(path)) continue;
+        const node: IfcxNode = { path, attributes: { [IFCLITE_ATTR.DELETED]: true } };
+        const beforeEnt = beforeEnts.get(path);
+        const had = beforeEnt ? entityToJSON(beforeEnt).children : {};
+        // The tombstone takes the children along that the baseline has there. An
+        // edge that was gone before the deletion says so; one that was not, does not.
+        const past = new Map([...(beforeEnt ? history : gone).get(path) ?? []].filter(([role, { lost }]) =>
+          !(Object.hasOwn(had, role) && lost.size === 1 && lost.get(had[role]) === false)));
+        const lostHere = Object.fromEntries(Object.entries(had).filter(([role]) => past.has(role)));
+        pushNode(node, childEdges(path, {}, lostHere, past, (role, child) => wasRemoved(doc, path, role, child)));
+      }
     }
 
     return {
@@ -190,6 +196,29 @@ export function extractMinimalLayer(
     // Deterministic cleanup even when extraction throws.
     before.destroy();
   }
+}
+
+/** The opinions, by role, that turn the children of `path` from `before` into `live`. */
+function childEdges(
+  path: string,
+  live: Readonly<Record<string, string>>,
+  before: Readonly<Record<string, string>>,
+  past: ReadonlyMap<string, EdgePast> = new Map(),
+  removed: (role: string, child: string) => boolean = () => false,
+): Array<[string, Array<string | null>]> {
+  const at = (children: Readonly<Record<string, string>>, role: string) =>
+    (Object.hasOwn(children, role) ? children[role] : undefined);
+  const edges: Array<[string, Array<string | null>]> = [];
+  for (const role of new Set([...Object.keys(live), ...Object.keys(before), ...past.keys()])) {
+    const current = at(live, role);
+    const start = at(before, role);
+    const edge = past.get(role) ?? { lost: new Map<string, boolean>(), nulled: false };
+    // The baseline's child may have the same note now, or none after an undo.
+    if (start !== undefined && start !== current) edge.lost.set(start, removed(role, start));
+    const opinions = edgeOpinions(path, edge, current, start);
+    if (opinions.length > 1 || opinions[0] !== start) edges.push([role, opinions]);
+  }
+  return edges;
 }
 
 /**

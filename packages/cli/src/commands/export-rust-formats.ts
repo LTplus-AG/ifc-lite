@@ -11,6 +11,7 @@
  */
 
 import { writeFile } from 'node:fs/promises';
+import { validateStepTargetSchema, type ResolvedStepTargetSchema } from '@ifc-lite/data';
 import { GeometryProcessor, isNoRenderGeometryError } from '@ifc-lite/geometry';
 import {
   countGlbMeshes,
@@ -24,6 +25,20 @@ import { getFlag, hasFlag, fatal, writeOutput } from '../output.js';
 import { logger } from '../logger.js';
 import { formatGeometryReport, NO_DIAGNOSTICS_LINE } from '../geometry-report.js';
 import type { IfcDataStore } from '@ifc-lite/parser';
+
+/** Validate an explicit `--schema` flag for STEP/IFC export before reading or writing. */
+export function resolveExportSchemaFlag(args: string[]): ResolvedStepTargetSchema | undefined {
+  if (!hasFlag(args, '--schema')) return undefined;
+  const raw = getFlag(args, '--schema');
+  if (raw === undefined) {
+    fatal('--schema requires a value: expected IFC2X3, IFC4, IFC4X3 (or IFC4X3_ADD2), or IFC5');
+  }
+  try {
+    return validateStepTargetSchema(raw);
+  } catch (err) {
+    fatal(err instanceof Error ? err.message : String(err));
+  }
+}
 
 /**
  * Resolve the raw IFC bytes (the parsed store source, never a second read) plus a
@@ -136,7 +151,7 @@ export async function exportRustFormat(
       await writeOutput(out, outPath);
     } else if (format === 'step') {
       // Rust faithful re-serialization (+ reference-closed subset when filtered).
-      const schema = getFlag(args, '--schema') ?? '';
+      const schema = resolveExportSchemaFlag(args)?.normalized ?? '';
       // `isolated` is empty-but-active only when a filter matched nothing
       // (rejected above); an inactive filter must pass `undefined` to
       // exportStep, not an empty Uint32Array — the wasm boundary now treats an

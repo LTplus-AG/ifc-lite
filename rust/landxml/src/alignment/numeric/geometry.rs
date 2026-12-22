@@ -315,7 +315,7 @@ fn normalize(value: (f64, f64), id: &LandXmlSourceId) -> Result<(f64, f64)> {
     }
     Ok((value.0 / length, value.1 / length))
 }
-fn distance_between(left: LandXmlPlanPoint, right: LandXmlPlanPoint) -> f64 {
+pub(super) fn distance_between(left: LandXmlPlanPoint, right: LandXmlPlanPoint) -> f64 {
     (right.northing - left.northing).hypot(right.easting - left.easting)
 }
 fn valid_length(id: &LandXmlSourceId, value: f64) -> Result<f64> {

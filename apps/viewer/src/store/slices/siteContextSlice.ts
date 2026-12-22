@@ -22,7 +22,10 @@
 
 import type { StateCreator } from 'zustand';
 import type { Attribution } from '@ifc-lite/geodata-ch';
-import type { SiteContextIssue, SiteContextLayerKind, SiteContextProgress } from '@ifc-lite/site-context';
+import type { ContextSnapshot, GeodeticPlacementReceipt, SiteContextIssue, SiteContextLayerKind, SiteContextProgress } from '@ifc-lite/site-context';
+import type { FootprintMassingMode } from '@/hooks/ingest/regionalContextClient';
+import type { OwnedStreetscapePlan, StreetscapeFailure } from '@/lib/site-context/streetscape-plan';
+import type { ContextVisualStyle } from '@/lib/site-context/context-lookdev';
 import { defineSliceTeardown } from '../teardown.js';
 
 export type SiteContextRadius = 100 | 200 | 300 | 500;
@@ -50,13 +53,23 @@ export interface SiteContextCategoryState {
 export interface SiteContextRequest {
   /** The georeferenced model the context was fetched around. */
   anchorModelId: string;
-  /** EPSG:2056, easting first. */
-  centre: { x: number; y: number };
+  /** Easting/longitude first. Legacy Swiss requests use EPSG:2056. */
+  centre: { x: number; y: number; crs?: string };
   radius: SiteContextRadius;
   categories: SiteContextLayerKind[];
   imagery: boolean;
   startedAt: number;
 }
+
+/** What the worldwide section offers to load. Kept here because that section is mounted again whenever the set of models changes. */
+export interface WorldwideContextChoice {
+  radius: SiteContextRadius;
+  kinds: readonly ('terrain' | 'buildings')[];
+  massing: FootprintMassingMode;
+  /** Whether the 2D site plan is loaded too. */
+  sitePlan: boolean;
+}
+const WORLDWIDE_CHOICE: WorldwideContextChoice = { radius: 100, kinds: ['terrain', 'buildings'], massing: 'estimated', sitePlan: true };
 
 /** What the live run cost, for the panel and the record. */
 export interface SiteContextRunStats {
@@ -66,13 +79,28 @@ export interface SiteContextRunStats {
   elapsedMs: number;
 }
 
+/** Where a layer loaded from the worldwide section belongs, and what kind of source it came from. */
+export interface WorldwideAnchor {
+  modelId: string;
+  declaration: string;
+  radius: SiteContextRadius;
+  /** The approximate worldwide source, rather than a measured one. */
+  approximate: boolean;
+  /** Set when the planned source failed and this one was loaded instead. */
+  standsIn?: boolean;
+}
+
 /** What a loaded site-context model must show wherever it is shown. */
 export interface SiteContextModelInfo {
+  /** Explicit surface/vertical-operation identity; absence never authorizes masking. */
+  terrainReplacement?: { compatibilityKey: string; sourceId: string };
   kind: SiteContextLayerKind;
   attribution: Attribution[];
   issues: SiteContextIssue[];
   complete: boolean;
-  /** Frame origin [E, N, H], EPSG:2056 / EPSG:5728. */
+  /** Revision-2 declarations, retained independently of geometry completeness. */
+  snapshot?: { frame: ContextSnapshot['frame']; sources: ContextSnapshot['sources']; coverage: ContextSnapshot['layers'][number]['coverage'] };
+  /** Frame origin [E, N, H]; legacy documents use EPSG:2056 / EPSG:5728. */
   origin: [number, number, number];
   /** Terrain only: the plan box `[minE, minN, maxE, maxN]` (EPSG:2056) the meshes' UVs span, for the aerial drape. */
   planBox?: [number, number, number, number];
@@ -87,6 +115,12 @@ export interface SiteContextModelInfo {
   imagery?: { attribution: Attribution; groundSampleDistance: number; /** The sharper drape on the chunks around the model. */ nearGroundSampleDistance?: number };
   /** Set while the overland flow hazard map (BAFU) is draped on this (terrain) model, over the imagery or alone. */
   hazard?: { attribution: Attribution; groundSampleDistance: number; nearGroundSampleDistance?: number };
+  /** Independent survey/control geodetic placement receipt, when supplied. */
+  placementReceipt?: GeodeticPlacementReceipt;
+  /** True only for legacy Swiss (v1) site-context documents implicitly framed in EPSG:2056 / EPSG:5728. */
+  legacySwiss?: boolean;
+  /** Retire a live-derived layer when its project's declared location changes. */
+  worldwideAnchor?: WorldwideAnchor;
 }
 
 /** What the user last asked for, kept after the run ends so the section can offer it again. */
@@ -108,6 +142,7 @@ export interface SiteContextSlice {
   /** The running request; `null` when no run is in progress. */
   siteContextRequest: SiteContextRequest | null;
   siteContextLastChoice: SiteContextChoice | null;
+  worldwideContextChoice: WorldwideContextChoice;
   siteContextCategories: Partial<Record<SiteContextLayerKind, SiteContextCategoryState>>;
   siteContextProgress: SiteContextProgress | null;
   siteContextAbort: AbortController | null;
@@ -115,6 +150,9 @@ export interface SiteContextSlice {
   /** Request-level failures (coverage, network) that belong to no category. */
   siteContextError: string | null;
   siteContextModels: Map<string, SiteContextModelInfo>;
+  siteContextVisualStyle: ContextVisualStyle;
+  siteStreetscapePlan: OwnedStreetscapePlan | null;
+  siteStreetscapeError: StreetscapeFailure | null;
 
   /** Start a request: every requested category is `fetching`, others are left out. Replaces (and aborts) a running one. */
   beginSiteContextRequest: (request: SiteContextRequest, abort: AbortController) => void;
@@ -133,6 +171,11 @@ export interface SiteContextSlice {
   recordArrivedSiteContextCategory: (kind: SiteContextLayerKind, patch: Partial<SiteContextCategoryState>) => void;
   registerSiteContextModel: (modelId: string, info: SiteContextModelInfo) => void;
   updateSiteContextModel: (modelId: string, patch: Partial<SiteContextModelInfo>) => void;
+  setStreetscapePlan: (run: AbortController, plan: OwnedStreetscapePlan) => void;
+  /** The plan asked for could not be loaded. An earlier one of the same project does not stay beside the error; another project's does. */
+  failStreetscapePlan: (run: AbortController, failure: StreetscapeFailure) => void;
+  setSiteContextVisualStyle: (style: ContextVisualStyle) => void;
+  setWorldwideContextChoice: (patch: Partial<WorldwideContextChoice>) => void;
 }
 
 /** Map a finished category to its status: loaded and complete, loaded but incomplete, or nothing. */
@@ -155,10 +198,18 @@ function settleFetching(
   return next;
 }
 
-/** A run that ends without finishing: what was in flight returns to idle, finished categories stay. */
-function cancelledRun(state: Pick<SiteContextSlice, 'siteContextCategories'>): Partial<SiteContextSlice> {
+/** Restore the status and source details of any displayed category that survived cancellation. */
+function cancelledRun(state: Pick<SiteContextSlice, 'siteContextCategories' | 'siteContextModels'>): Partial<SiteContextSlice> {
+  const categories = settleFetching(state.siteContextCategories, 'idle');
+  for (const [kind, category] of Object.entries(state.siteContextCategories) as Array<[SiteContextLayerKind, SiteContextCategoryState]>) {
+    if (category.status !== 'fetching' || !category.modelId) continue;
+    const displayed = state.siteContextModels.get(category.modelId);
+    if (displayed) categories[kind] = {
+      ...category, status: categoryStatusOf(true, displayed.complete), issues: displayed.issues, attribution: displayed.attribution,
+    };
+  }
   return {
-    siteContextCategories: settleFetching(state.siteContextCategories, 'idle'),
+    siteContextCategories: categories,
     siteContextRequest: null,
     siteContextProgress: null,
     siteContextAbort: null,
@@ -168,12 +219,16 @@ function cancelledRun(state: Pick<SiteContextSlice, 'siteContextCategories'>): P
 export const createSiteContextSlice: StateCreator<SiteContextSlice, [], [], SiteContextSlice> = (set, get) => ({
   siteContextRequest: null,
   siteContextLastChoice: null,
+  worldwideContextChoice: WORLDWIDE_CHOICE,
   siteContextCategories: {},
   siteContextProgress: null,
   siteContextAbort: null,
   siteContextStats: null,
   siteContextError: null,
   siteContextModels: new Map(),
+  siteContextVisualStyle: 'architectural-clay',
+  siteStreetscapePlan: null,
+  siteStreetscapeError: null,
 
   beginSiteContextRequest: (request, abort) => {
     get().siteContextAbort?.abort();
@@ -187,12 +242,15 @@ export const createSiteContextSlice: StateCreator<SiteContextSlice, [], [], Site
     }
     set({
       siteContextRequest: request,
-      siteContextLastChoice: { radius: request.radius, categories: request.categories, imagery: request.imagery },
+      // The Swiss section offers this again; a worldwide load knows neither parcels nor imagery.
+      siteContextLastChoice: request.centre.crs === 'EPSG:4326' ? get().siteContextLastChoice
+        : { radius: request.radius, categories: request.categories, imagery: request.imagery },
       siteContextCategories: categories,
       siteContextProgress: null,
       siteContextAbort: abort,
       siteContextStats: null,
       siteContextError: null,
+      siteStreetscapeError: null,
     });
   },
 
@@ -244,6 +302,15 @@ export const createSiteContextSlice: StateCreator<SiteContextSlice, [], [], Site
     models.set(modelId, { ...current, ...patch });
     return { siteContextModels: models };
   }),
+
+  setStreetscapePlan: (run, plan) => set(state => state.siteContextAbort === run ? { siteStreetscapePlan: plan } : {}),
+
+  failStreetscapePlan: (run, failure) => set(state => state.siteContextAbort === run
+    ? { siteStreetscapePlan: state.siteStreetscapePlan?.modelId === failure.modelId ? null : state.siteStreetscapePlan, siteStreetscapeError: failure } : {}),
+
+  setSiteContextVisualStyle: (style) => set({ siteContextVisualStyle: style }),
+
+  setWorldwideContextChoice: (patch) => set((state) => ({ worldwideContextChoice: { ...state.worldwideContextChoice, ...patch } })),
 });
 
 /**
@@ -254,19 +321,24 @@ export const createSiteContextSlice: StateCreator<SiteContextSlice, [], [], Site
 export const siteContextTeardown = defineSliceTeardown(
   'siteContextSlice',
   [
-    'siteContextRequest', 'siteContextLastChoice', 'siteContextCategories', 'siteContextProgress', 'siteContextAbort',
-    'siteContextStats', 'siteContextError', 'siteContextModels',
+    'siteContextRequest', 'siteContextLastChoice', 'worldwideContextChoice', 'siteContextCategories', 'siteContextProgress', 'siteContextAbort',
+    'siteContextStats', 'siteContextError', 'siteContextModels', 'siteContextVisualStyle', 'siteStreetscapePlan',
+    'siteStreetscapeError',
   ],
   {
     'session-reset': () => ({
       siteContextRequest: null,
       siteContextLastChoice: null,
+      worldwideContextChoice: WORLDWIDE_CHOICE,
       siteContextCategories: {},
       siteContextProgress: null,
       siteContextAbort: null,
       siteContextStats: null,
       siteContextError: null,
       siteContextModels: new Map(),
+      siteContextVisualStyle: 'architectural-clay',
+      siteStreetscapePlan: null,
+      siteStreetscapeError: null,
     }),
     'model-removed': (scope, state) => {
       const categories = state.siteContextCategories ?? {};
@@ -274,7 +346,9 @@ export const siteContextTeardown = defineSliceTeardown(
       // Removing the model a run fetches around ends that run: the handle is dropped (a teardown
       // may not act), the run sees it is no longer current and aborts itself (site-context-fetch).
       const endsRun = state.siteContextRequest?.anchorModelId === scope.modelId;
-      if (!state.siteContextModels?.has(scope.modelId) && stale.length === 0 && !endsRun) return {};
+      const dropsPlan = state.siteStreetscapePlan?.modelId === scope.modelId;
+      const dropsPlanError = state.siteStreetscapeError?.modelId === scope.modelId;
+      if (!state.siteContextModels?.has(scope.modelId) && stale.length === 0 && !endsRun && !dropsPlan && !dropsPlanError) return {};
       const models = new Map(state.siteContextModels);
       models.delete(scope.modelId);
       // A category that loaded as the removed model is no longer loaded: back to idle (#10481 review).
@@ -284,11 +358,14 @@ export const siteContextTeardown = defineSliceTeardown(
       return {
         siteContextModels: models,
         siteContextCategories: next,
+        ...(dropsPlan ? { siteStreetscapePlan: null } : {}),
+        ...(dropsPlanError ? { siteStreetscapeError: null } : {}),
         ...(endsRun ? { siteContextRequest: null, siteContextProgress: null, siteContextAbort: null } : {}),
       };
     },
     'all-models-cleared': () => ({
-      siteContextModels: new Map(), siteContextCategories: {}, siteContextRequest: null, siteContextProgress: null, siteContextAbort: null,
+      siteContextModels: new Map(), siteContextCategories: {}, siteStreetscapePlan: null, siteStreetscapeError: null, siteContextRequest: null, siteContextProgress: null, siteContextAbort: null,
+      siteContextVisualStyle: 'architectural-clay',
     }),
   },
 );

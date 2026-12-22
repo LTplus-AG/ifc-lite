@@ -286,7 +286,7 @@ export class IfcAPI {
     /**
      * Finalize prepass styles against the installed source and entity index.
      */
-    finalizePrepassStylesFromSource(orphan_ids: Uint32Array | number[], orphan_colors: Float32Array | number[], geom_ids: Uint32Array | number[], geom_colors: Float32Array | number[], colour_map_spans: Uint32Array | number[], material_def_spans: Uint32Array | number[], rel_material_spans: Uint32Array | number[], void_spans: Uint32Array | number[], fills_spans: Uint32Array | number[], aggregate_spans: Uint32Array | number[], plane_angle_to_radians: number): any;
+    finalizePrepassStylesFromSource(orphan_ids: Uint32Array | number[], orphan_colors: Float32Array | number[], geom_ids: Uint32Array | number[], geom_colors: Float32Array | number[], colour_map_spans: Uint32Array | number[], material_def_spans: Uint32Array | number[], rel_material_spans: Uint32Array | number[], void_spans: Uint32Array | number[], fills_spans: Uint32Array | number[], aggregate_spans: Uint32Array | number[], plane_angle_to_radians: number, defines_by_type_spans?: Uint32Array | number[] | null): any;
     /**
      * Sharded pre-pass: merge the shard-resolved styled-item columns with the
      * SUPPORT spans (extracted host-side from the shard classes) and run the
@@ -298,8 +298,11 @@ export class IfcAPI {
      * before either column is read. The payload's `styleFinishes` come from
      * the geometry finishes a preceding `setPrepassGeometryFinishes` stashed
      * (consumed here); without that call they are all NaN.
+     * `definesByTypeSpans` lists the `IfcRelDefinesByType` records: an
+     * occurrence without a material of its own takes its type's from them.
+     * Without the argument no occurrence gets its type's material.
      */
-    finalizePrepassStyles(data: Uint8Array | number[], orphan_ids: Uint32Array | number[], orphan_colors: Float32Array | number[], geom_ids: Uint32Array | number[], geom_colors: Float32Array | number[], colour_map_spans: Uint32Array | number[], material_def_spans: Uint32Array | number[], rel_material_spans: Uint32Array | number[], void_spans: Uint32Array | number[], fills_spans: Uint32Array | number[], aggregate_spans: Uint32Array | number[], plane_angle_to_radians: number): any;
+    finalizePrepassStyles(data: Uint8Array | number[], orphan_ids: Uint32Array | number[], orphan_colors: Float32Array | number[], geom_ids: Uint32Array | number[], geom_colors: Float32Array | number[], colour_map_spans: Uint32Array | number[], material_def_spans: Uint32Array | number[], rel_material_spans: Uint32Array | number[], void_spans: Uint32Array | number[], fills_spans: Uint32Array | number[], aggregate_spans: Uint32Array | number[], plane_angle_to_radians: number, defines_by_type_spans?: Uint32Array | number[] | null): any;
     /**
      * Get WASM memory for zero-copy access
      */
@@ -1221,6 +1224,10 @@ export class IfcAPI {
     */
     parseLandXmlTinBytes(data: Uint8Array | number[]): LandXmlTinDocumentJs;
     /**
+    * Decode one normalized 3DBAG CityJSON page for display using its declared source grid.
+    */
+    parseThreeDBagCityJsonBytes(bytes: Uint8Array | number[]): string;
+    /**
     * Create a calibrated image annotation through canonical native geometry.
     * Input is AnnotationPlaneRequest; output UTF-8 AnnotationPlanePlan JSON.
     * Does not mutate the IFC snapshot or decode the host-owned image.
@@ -1574,8 +1581,8 @@ export class MeshDataJs {
     readonly positions: Float32Array;
     readonly roughness: number | undefined;
     /**
-     * Optional SurfaceColour for the "Shading" GLB-export choice — only
-     * present when the file authored a distinct DiffuseColour. JS sees
+     * Optional distinct DiffuseColour for the "Shading" GLB-export choice —
+     * only present when the file authored one as an `IfcColourRgb`. JS sees
      * `undefined` when absent (most files).
      */
     readonly shadingColor: Float32Array | undefined;
@@ -2060,8 +2067,8 @@ export interface InitOutput {
     readonly ifcapi_buildPrePassStreamingWithSourceFingerprint: (a: number, b: number, c: number, d: number, e: any, f: number, g: number, h: number, i: number) => void;
     readonly ifcapi_clearPrePassCache: (a: number) => void;
     readonly ifcapi_extractProfiles: (a: number, b: number, c: number, d: number) => number;
-    readonly ifcapi_finalizePrepassStyles: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number, q: number, r: number, s: number, t: number, u: number, v: number, w: number, x: number, y: number) => void;
-    readonly ifcapi_finalizePrepassStylesFromSource: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number, q: number, r: number, s: number, t: number, u: number, v: number, w: number) => void;
+    readonly ifcapi_finalizePrepassStyles: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number, q: number, r: number, s: number, t: number, u: number, v: number, w: number, x: number, y: number, z: number, a1: number) => void;
+    readonly ifcapi_finalizePrepassStylesFromSource: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number, q: number, r: number, s: number, t: number, u: number, v: number, w: number, x: number, y: number) => void;
     readonly ifcapi_getMemory: (a: number) => any;
     readonly ifcapi_getPipelineDiagnostics: (a: number) => any;
     readonly ifcapi_is_ready: (a: number) => number;
@@ -2995,6 +3002,9 @@ export class SpacePlateHandle {
      * closing vertex). `source` `-1` marks a user-drawn room. Winding is
      * normalised to CCW; returns the new room patch. The room is its own
      * connected component — it does not merge into existing topology.
+     * Throws when `coords` has odd length, and `TooManyVertices` when it has
+     * more than 16384 vertices (the same ceiling as the constructor's wall
+     * segments).
      */
     addFace(coords: Float64Array | number[], source: number): any;
     /**
@@ -3050,7 +3060,8 @@ export class SpacePlateHandle {
     gapBoundary(face: number, factor: number): Float64Array;
     /**
      * Remove a shared wall, unioning the two rooms it separated. Returns the
-     * surviving room.
+     * surviving room. Throws `TooManyVertices` when that room would have more
+     * than 16384 corners.
      */
     mergeFaces(edge: number): any;
     /**
@@ -3093,7 +3104,8 @@ export class SpacePlateHandle {
      * enclosing wall (room ↔ exterior) → rejected (`BordersExterior`). This is
      * the "remove this wall and tidy up" affordance for the orphan cruft the
      * non-destructive wall arrangement leaves behind. Returns the rooms it
-     * changed (empty if the edge bounded no room).
+     * changed (empty if the edge bounded no room). Throws `TooManyVertices`
+     * when the union would have more than 16384 corners.
      */
     removeEdge(edge: number): any;
     /**
@@ -3113,7 +3125,8 @@ export class SpacePlateHandle {
      * Insert a new vertex at `(x, y)` on edge `edge`, subdividing it (no new
      * face). Returns the new vertex id — use it as a `splitFace` endpoint to
      * cut between points that weren't existing corners. Project `(x, y)` onto
-     * the edge to keep areas unchanged.
+     * the edge to keep areas unchanged. Throws `TooManyVertices` when a room
+     * would get more than 16384 corners.
      */
     splitEdge(edge: number, x: number, y: number): number;
     /**

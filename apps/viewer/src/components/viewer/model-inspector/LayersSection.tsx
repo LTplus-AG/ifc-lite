@@ -214,14 +214,14 @@ function LayerRowEditor({ n, row: r, materials, onChange, onRemove }: {
           : <span aria-hidden className="w-7 shrink-0" />}
       </div>
       {r.material === NEW && (
-        <div><Input
+        <div><div className="ml-21 mr-8"><Input
           value={r.newName}
           placeholder={t('modelInspector.layers.newMaterialName')}
           aria-label={t('modelInspector.layers.newMaterialName')}
           onChange={(event) => onChange({ newName: event.target.value })}
           onKeyDown={stop}
-          className="ml-[5.25rem] h-7 w-[calc(100%-7.25rem)] text-xs"
-        /><MaterialColourField value={r.colour} onChange={colour => onChange({ colour })} /></div>
+          className="h-7 text-xs"
+        /></div><MaterialColourField value={r.colour} onChange={colour => onChange({ colour })} /></div>
       )}
     </li>
   );

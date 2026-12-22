@@ -191,7 +191,7 @@ export function ExportChangesReviewDialog({
           {t('exportChangesReviewDialog.emptyStateMessage')}
         </p>
       ) : (
-        <div className="max-h-[60vh] overflow-y-auto pr-1 space-y-4 py-2">
+        <div className="max-h-dialog-body overflow-y-auto pr-1 space-y-4 py-2">
           {groups.map((group) => (
             <div key={group.modelId}>
               <div className="text-xs font-semibold text-foreground mb-1.5 truncate" title={group.modelName}>

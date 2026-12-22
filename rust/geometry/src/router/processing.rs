@@ -240,6 +240,10 @@ impl GeometryRouter {
         }
         mesh.validate_indices();
         self.scale_mesh(&mut mesh);
+        // A georeferenced ribbon comes back about an anchor in `origin`, in
+        // file units like its positions (`IfcAlignmentProcessor::process`).
+        let scale = self.unit_scale();
+        mesh.origin = mesh.origin.map(|o| o * scale);
         Some(mesh)
     }
 

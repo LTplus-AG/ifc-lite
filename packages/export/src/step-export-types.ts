@@ -22,7 +22,7 @@
 import type { RetypedAssignmentFilter } from './step-retype-type-link.js';
 import type { StyleFlatten } from './schema-style-flatten.js';
 import type { IfcAttributeValue, IfcSourceHeader } from '@ifc-lite/parser';
-import type { PropertySet, QuantitySet } from '@ifc-lite/data';
+import type { PropertySet, QuantitySet, StepTargetIdentifier } from '@ifc-lite/data';
 import type { RandomSource } from '@ifc-lite/encoding';
 import type { IfcSchemaVersion } from './schema-converter.js';
 import type { ModificationLedger, SourceLineDelivery } from './delta-modification-ledger.js';
@@ -41,7 +41,7 @@ import type { SourceSetText } from './step-property-set-source-text.js';
 
 export interface StepExportOptions extends StepCoordinateNormalizationOptions, StepGeoreferencingOptions, KeptSetGlobalIdOptions {
   /** IFC schema version for the output file (any version, will convert if needed) */
-  schema: 'IFC2X3' | 'IFC4' | 'IFC4X3' | 'IFC5';
+  schema: StepTargetIdentifier;
   /** Keep source bytes when unchanged or editing one private property (`'prefer'` keeps `description`/`application` only on fallback). */
   preserveSource?: boolean | 'prefer';
   description?: string;

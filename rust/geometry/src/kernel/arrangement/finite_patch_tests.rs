@@ -22,8 +22,12 @@ fn actual_29degree_source_pair_covers_whole_near_cell_7292_5635() {
         [10.364990234375,-0.8939971923828125,0.040008544921875],
         [10.364990234375,0.9810028076171875,0.0399932861328125]]];
     let band=NearBand::from_operands(&[own],&others);let c=center(&own);let n=normal(&own);let exact=own.map(e);
-    assert!(near_shared_surface_tri(c,&own,exact.each_ref(),&others[1],&band).is_none(),"one finite triangle cannot cover this crossing cell");
-    assert!(near_shared_patch(c,n,&own,exact.each_ref(),&others,1,&band,&OnceCell::new()).is_some(),"the exact finite pair must cover the entire cell");
+    let single = OnceCell::new();
+    assert!(near_shared_patch(c,n,&own,exact.each_ref(),&others[1..],0,&band,&single).is_none(),"one finite triangle cannot cover this crossing cell");
+    assert!(single.get().is_none(), "a lone face has no adjacency to index (#14203)");
+    let pair = OnceCell::new();
+    assert!(near_shared_patch(c,n,&own,exact.each_ref(),&others,1,&band,&pair).is_some(),"the exact finite pair must cover the entire cell");
+    assert!(pair.get().is_some(), "the crossing cell needs the neighbor across the shared edge");
     let mut outside=own;outside[0][1] = -1.;let p=outside.map(e);
     assert!(near_shared_patch(center(&outside),normal(&outside),&outside,p.each_ref(),&others,1,&band,&OnceCell::new()).is_none(),"finite union cannot extend beyond the real outside boundary");
     let mut nonmanifold=others.to_vec();nonmanifold.push(others[0]);
@@ -58,7 +62,7 @@ fn finite_patch_keeps_symbolic_outer_boundary_all_axes_and_windings_7292() {
             [[3.,1.,0.],[0.,0.,0.],[2.,-1.,0.]].map(perm)];
         if reverse { for t in &mut other { t.swap(1,2); } }
         let band=NearBand::from_operands(&[own],&other);let c=center(&own);let n=normal(&own);
-        assert!(near_shared_surface_tri(c,&own,exact.each_ref(),&other[0],&band).is_none());
+        assert!(near_shared_patch(c,n,&own,exact.each_ref(),&other[..1],0,&band,&OnceCell::new()).is_none());
         assert!(near_shared_patch(c,n,&own,exact.each_ref(),&other,0,&band,&OnceCell::new()).is_some(),"the real implicit outer boundary must be retained");
         let material=own.map(e);
         assert!(near_shared_patch(c,n,&own,material.each_ref(),&other,0,&band,&OnceCell::new()).is_none(),"rounded7/3 is outside the finite quad and cannot replace its source LPI");

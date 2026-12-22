@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "loadFile's WASM ifc_model_loaded capture, split out of useIfcLoader.ts (#13379), must still carry the stream's geometry diagnostics (#2388)",
+  "key": "apps/viewer/src/hooks/ingest/wasmLoadTelemetry.ts",
+  "mutation": "tests/evidence/cleanup-p07-ifc-loader-wasm-telemetry/drop-load-diagnostics.oracle.patch",
+  "test": "apps/viewer/src/hooks/useIfcLoader.wasmTelemetry.test.tsx"
+}

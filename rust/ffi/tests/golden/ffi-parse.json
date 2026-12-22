@@ -3,15 +3,15 @@
   "repin": "IFC_LITE_REPIN_GOLDEN=1 cargo test -p ifc-lite-ffi ffi_parse_buffers_match_their_pins",
   "cases": {
     "AC20-FZK-Haus": {
-      "fnv1a64": "2610d2dd538b03b2",
+      "fnv1a64": "e0ea4bca5c45d107",
       "bytes": 2007135
     },
     "BIMcollab_STR_IFC2X3": {
-      "fnv1a64": "3430a862d62183df",
+      "fnv1a64": "6b207fcf03be5aea",
       "bytes": 633841
     },
     "IfcOpenHouse_IFC4": {
-      "fnv1a64": "68e75c39272734d4",
+      "fnv1a64": "456f42b815692295",
       "bytes": 162203
     },
     "glossy-synthetic": {

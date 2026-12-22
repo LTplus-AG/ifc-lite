@@ -51,6 +51,7 @@ function sparseMap<K, V, T extends Map<K, V>>(base: T): { value: T; changes(): C
     if (!reads.has(key)) {
       const row = withoutEntityExposure(() => structuredClone(base.get(key)!));
       reads.set(key, row);
+      // `localEntities` exists only when the base is a `NewEntityMap`, a link TypeScript cannot make to the generic `V`.
       localEntities?.set(key as number, row as unknown as NewEntity);
     }
     return reads.get(key);
@@ -90,6 +91,8 @@ function sparseMap<K, V, T extends Map<K, V>>(base: T): { value: T; changes(): C
       (keyOrder ??= new KeyOrder()).place(key, before, rawKeys);
     };
     if (name === 'positionOf' && localEntities) return positionOf;
+    // `referencing` below refreshes the private rows twice.
+    if (name === 'refreshSize' && base instanceof NewEntityMap) return () => base.refreshSize() + 2 * localEntities!.refreshSize();
     if (name === 'creationOrderEnd' && base instanceof NewEntityMap) return () => base.creationOrderEnd() + localEntities!.creationOrderEnd();
     if (name === 'restoreOrder' && localEntities) return restoreOrder;
     if (name === 'restoreBefore' && localEntities) return (before: ReadonlyMap<number, number | null>) => {

@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Durable server context cache evicts cold owned entries when capacity is reached.",
+  "key": "apps/server/src/context/durable.rs",
+  "mutation": "tests/evidence/context-durable-cache-eviction/behaviour.oracle.patch",
+  "test": "apps/server/src/context/durable_tests.rs"
+}

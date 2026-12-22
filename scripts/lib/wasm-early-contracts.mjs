@@ -20,6 +20,7 @@ import { runCompactEncodeContracts } from './wasm-compact-contracts.mjs';
 import { runCompactSceneContracts } from './wasm-compact-scene-contracts.mjs';
 import { runOutOfCoreContracts } from './wasm-out-of-core-contracts.mjs';
 import { runIfcxParamSliceContracts } from './wasm-ifcx-param-slice-contracts.mjs';
+import { runShardedTypeMaterialContracts } from './wasm-sharded-type-material-contract.mjs';
 
 /** These suites have their own inputs and run even when the column fixture is absent. */
 export function runEarlyContracts({ IfcAPI, api, test, skip, root }) {
@@ -43,4 +44,5 @@ export function runEarlyContracts({ IfcAPI, api, test, skip, root }) {
   runCompactSceneContracts(IfcAPI, test, skip, root);
   runOutOfCoreContracts(IfcAPI, test, skip, root);
   runIfcxParamSliceContracts(test, skip);
+  runShardedTypeMaterialContracts(IfcAPI, test, skip); // #14048
 }

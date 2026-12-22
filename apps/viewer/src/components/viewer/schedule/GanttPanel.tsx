@@ -120,7 +120,11 @@ export function GanttPanel() {
       if (!keepPending) setScheduleData(null);
     } else if (!keepPending) {
       if (shouldApplyExtractedSchedule(extracted.extraction, hasPendingSchedule)) {
-        setScheduleData(extracted.extraction);
+        // Publishing resets playback, selection and expanded rows: skip it when an unrelated edit left the schedule as is.
+        const unchanged = state.scheduleData !== null && !state.scheduleIsEdited
+          && (state.scheduleSourceModelId ?? '__legacy__') === modelId
+          && JSON.stringify(state.scheduleData) === JSON.stringify(extracted.extraction);
+        if (!unchanged) setScheduleData(extracted.extraction);
       } else if (!hasPendingSchedule) {
         setScheduleData(null);
       }

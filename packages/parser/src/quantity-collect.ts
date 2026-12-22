@@ -395,5 +395,5 @@ export function readQuantitySetRecord(
     const quantities = collectQuantitiesFromRefs(store, extractor, qsetAttrs[QUANTITIES_SLOT], readEntity, resolveCurrentUnit, { visitComplex, context: members });
 
     if (quantities.length === 0) return null;
-    return { name: qsetName, globalId: qsetGlobalId, quantities };
+    return Object.defineProperty({ name: qsetName, globalId: qsetGlobalId, quantities }, 'expressId', { value: qsetEntity.expressId });
 }

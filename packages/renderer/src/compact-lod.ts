@@ -42,6 +42,7 @@ import type { CompactGeometryStore, CompactPage } from './compact-store.js';
 import type { LodPart } from './lod-parts.js';
 import type { SceneCompactHost } from './scene-compact-host.js';
 import { bucketKeyOf, collectGroups, type StreamWrites, type Group } from './compact-groups.js';
+import type { MoveReason } from './compact-moves.js';
 import { lod1Vertices } from './compact-lod-vertices.js';
 
 /** Position xyz (page frame), u32 entity lane, then the authored normal xyz. */
@@ -60,13 +61,13 @@ export interface PageLod {
 
 /**
  * The pages were trimmed at the end of a stream (or changed by an edit, `retired`): hand the meshes of every group whose bucket batch would
- * stay exact f32, or whose bucket holds f32 meshes too, to `toBuckets` now (they join the stream's finalize), and return the build of the pages'
+ * stay exact f32, or whose bucket holds f32 meshes too, to `toBuckets` (they join the stream's finalize, compact-moves.ts), and return the build of the pages'
  * parts when bucket batches build LOD1 (null otherwise). The caller runs it a slice at a time and drops it
  * when the pages change under it.
  */
 export function settlePages(
   store: CompactGeometryStore, host: SceneCompactHost, device: GPUDevice, deps: CompactPageDeps,
-  toBuckets: (meshes: MeshData[], reason: 'exact' | 'shared') => void,
+  toBuckets: (groups: MeshData[][], reason: MoveReason) => void,
   /** An edit-time build, for meshes that left their pages: only the pages holding their groups are built again
    *  ('all': every page), and no group moves to its bucket (an edit of one element does not decode its group). */
   retired?: ReadonlySet<MeshData> | 'all',
@@ -79,11 +80,8 @@ export function settlePages(
   // A retired mesh no build saw (no cached key): every page is built again.
   const only = keys && !keys.has(undefined) ? keys : undefined;
   if (!retired) for (const reason of ['exact', 'shared'] as const) {
-    const meshes: MeshData[] = [];
-    for (const group of groups.values()) {
-      if (group.move === reason) for (const mesh of group.members) meshes.push(mesh);
-    }
-    if (meshes.length > 0) toBuckets(meshes, reason);
+    const moving = [...groups.values()].filter((group) => group.move === reason && group.members.length > 0);
+    if (moving.length > 0) toBuckets(moving.map((group) => group.members), reason);
   }
   store.stats.settleMs += performance.now() - t0;
   if (judgeOnly || !host.lodBuildsEnabled) return null;

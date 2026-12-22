@@ -42,6 +42,14 @@ impl ProcessingIndex {
         decoder
     }
 
+    pub(super) fn lookup(&self, id: u32) -> Option<(usize, usize)> {
+        match self {
+            Self::Hash(index) => index.get(&id).copied(),
+            Self::Columnar(index) => index.lookup(id),
+            Self::Dense(index) => index.lookup(id),
+        }
+    }
+
     /// Every indexed span, in no particular order: for each id, the last
     /// record declaring it (#7682).
     pub(super) fn for_each_span(&self, mut f: impl FnMut((usize, usize))) {

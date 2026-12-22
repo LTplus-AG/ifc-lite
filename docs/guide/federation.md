@@ -491,7 +491,7 @@ containers.
 |------|--------|---------|--------|
 | `--out <file>` | path | required | Output file path |
 | `--schema` | `IFC2X3` / `IFC4` / `IFC4X3` | `IFC4` | Output schema version |
-| `--unit-reconciliation` | `auto` / `normalize` / `assume-shared` | `auto` | How to handle models whose length unit differs from the first file. `auto` federates them as separate projects; `normalize` rescales them into the first file's unit; `assume-shared` forces one project without rescaling |
+| `--unit-reconciliation` | `auto` / `normalize` / `assume-shared` | `auto` | How to handle models whose length unit differs from the first file, or that hold values in another plane angle, area or volume unit. `auto` federates them as separate projects; `normalize` rescales models with another length unit into the first file's units and converts no angles; `assume-shared` forces one project without rescaling. Other units, such as mass or currency, are never converted; a warning names those that differ |
 | `--merge-sites` | `single` / `by-name` | combined heuristic | How `IfcSite` records are matched across models |
 | `--merge-buildings` | `single` / `by-name` | combined heuristic | How `IfcBuilding` records are matched |
 | `--merge-storeys` | `by-name` / `by-elevation` / `by-name-then-elevation` | combined heuristic | How `IfcBuildingStorey` records are matched |
@@ -547,6 +547,13 @@ open a stack by dropping several `.ifcx` files together or by choosing
 **Open .ifcx files** in the empty **Layer stack** panel. Use **Add model** to
 append overlays to a loaded IFCX stack. The panel lists the strongest layer
 first. A loaded non-IFCX model cannot accept IFCX overlays.
+
+A layer removes a child by setting its edge to `null`. The child leaves the model
+with everything only it holds. To move a child, also add an edge to it from its
+new parent, in the same layer or any other. A child that takes its former parent
+below it becomes the new root. Pointing an edge at another node does not remove
+the old child: it stays in the model, as a root if nothing else holds it, even
+when another parent removes it with `null`.
 
 See the [IFC5 Parsing Guide](parsing.md) for more details on IFCX format support.
 

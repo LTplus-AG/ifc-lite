@@ -4,6 +4,8 @@
 
 import type { ReactNode } from 'react';
 import { CLASH_REVIEW_STATUSES, type Clash, type ClashReviewStatus } from '@ifc-lite/clash';
+import { PlainButton } from '@/components/ui/plain-button';
+import { Checkbox } from '@/components/ui/checkbox';
 import type { ClashFocusMode } from '@/hooks/useClash';
 import type { ClashSlice } from '@/store/slices/clashSlice';
 import { Button } from '@/components/ui/button';
@@ -13,7 +15,7 @@ import { formatClashSolidVolumeM3 } from '@/lib/clash/clash-solid-volume-format'
 import { useTranslation } from '@/i18n';
 import { ClashExportActions } from './ClashExportActions';
 import { FOCUS_MODE_BUTTONS } from './focus-mode';
-import { REVIEW_STATUS } from './ClashResultRows';
+import { REVIEW_STATUS, reviewStatusTint } from './ClashResultRows';
 
 export interface ClashFiltersSectionProps {
   /** Group-by and sort-by controls rendered at the top of the View & export section. */
@@ -73,16 +75,15 @@ export function ClashFiltersSection({
           as one control cluster (#1468). */}
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-muted-foreground">
         <label className="inline-flex items-center gap-1.5 cursor-pointer" title={t('clashPanel.hideTouchingTooltip')}>
-          <input type="checkbox" checked={hideTouching} onChange={(e) => onSetHideTouching(e.target.checked)} className="accent-[#f7768e]" />
+          <Checkbox checked={hideTouching} onCheckedChange={onSetHideTouching} className="size-3.5" />
           {t('clashPanel.hideTouchingLabel')}{touchingCount > 0 ? ` (${touchingCount})` : ''}
         </label>
         <span className="h-3.5 w-px bg-border" aria-hidden="true" />
         {CLASH_REVIEW_STATUSES.map((s) => {
           const on = statusFilter.has(s);
           return (
-            <button
+            <PlainButton
               key={s}
-              type="button"
               onClick={() => onToggleStatusFilter(s)}
               aria-pressed={on}
               title={t('clashPanel.statusFilterTooltip', { action: t(on ? 'common.hide' : 'common.show'), status: t(REVIEW_STATUS[s].labelKey).toLowerCase() })}
@@ -90,12 +91,12 @@ export function ClashFiltersSection({
                 'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-2xs transition-colors',
                 on ? 'border-transparent text-foreground' : 'border-border opacity-60 hover:opacity-100',
               )}
-              style={on ? { background: `${REVIEW_STATUS[s].color}1f`, borderColor: `${REVIEW_STATUS[s].color}66` } : undefined}
+              style={on ? { background: reviewStatusTint(s, 12), borderColor: reviewStatusTint(s, 40) } : undefined}
             >
               <span className="h-1.5 w-1.5 rounded-full" style={{ background: REVIEW_STATUS[s].color }} />
               {t(REVIEW_STATUS[s].labelKey)}
               <span className="tabular-nums opacity-70">{reviewCounts[s]}</span>
-            </button>
+            </PlainButton>
           );
         })}
       </div>

@@ -54,7 +54,7 @@ export function configureCrsLoaders(loaders: CrsLoaders): CrsLoaders {
   return replaceDefaultEngineState(loaders);
 }
 
-type FetchLike = (input: string, init?: { signal?: AbortSignal }) => Promise<Response>;
+type FetchLike = (input: string, init?: { signal?: AbortSignal; referrerPolicy?: 'no-referrer' }) => Promise<Response>;
 
 /** The host's `fetch`, looked up per call so a later replacement is honoured. */
 const globalFetch: FetchLike = (input, init) => globalThis.fetch(input, init);
@@ -99,7 +99,7 @@ export function projCdnGridLoader(options: ProjCdnGridLoaderOptions = {}): GridF
     // occasional CDN hiccup can hang a fetch indefinitely without a signal.
     // Falling back to +towgs84 after the timeout is far better than a
     // perpetual "loading grid" badge.
-    const response = await fetchImpl(`${baseUrl}/${filename}`, { signal: AbortSignal.timeout(timeoutMs) });
+    const response = await fetchImpl(`${baseUrl}/${filename}`, { signal: AbortSignal.timeout(timeoutMs), referrerPolicy: 'no-referrer' });
     if (!response.ok) {
       reportCrsDiagnostic(`[precision-grid] ${filename}: fetch failed (HTTP ${response.status})`);
       return null;

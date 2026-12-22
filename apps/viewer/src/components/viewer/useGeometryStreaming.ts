@@ -113,8 +113,8 @@ export function useGeometryStreaming(params: UseGeometryStreamingParams): void {
       // Same-load array changes retain the drain; explicit replacement rebuilds the Scene.
       pending.geometry = geometry;
     }
-  }, [geometry, geometryReplacementVersion, isStreaming, rendererRef.current, isInitialized, gpuRecoveryEpoch]);
-  useEffect(() => { const off = registerFinalizePending(() => pendingFinalizeRef.current !== null || (prevIsStreamingRef.current && Boolean(rendererRef.current?.getGPUDevice()))); return () => { off(); pendingFinalizeRef.current = null; }; }, []); // a seen stream is not settled until it is finalized
+  }, [geometry, geometryReplacementVersion, isStreaming, rendererRef, isInitialized, gpuRecoveryEpoch]); // a new renderer first resets isInitialized
+  useEffect(() => { const off = registerFinalizePending(() => pendingFinalizeRef.current !== null || (prevIsStreamingRef.current && Boolean(rendererRef.current?.getGPUDevice()))); return () => { off(); pendingFinalizeRef.current = null; }; }, [rendererRef]); // a seen stream is not settled until it is finalized
   const lastContentVersionRef = useRef(geometryContentVersion ?? 0);
   const lastPrimaryLoadEpochRef = useRef(getPrimaryLoadEpoch());
   const prevModelCountRef = useRef(modelCount);
@@ -289,7 +289,7 @@ export function useGeometryStreaming(params: UseGeometryStreamingParams): void {
 
     extractAndUploadStreamingMeshes({
       renderer, scene, device, geometry, currentLength, unchangedLength,
-      isStreaming, isIncremental, isNewFile, currentLevelY,
+      isStreaming, isIncremental, isNewFile, currentLevelY, modelIdToIndex,
       lastGeometryLengthRef, processedMeshIdsRef, ensureQueuePump,
     });
 
@@ -300,6 +300,7 @@ export function useGeometryStreaming(params: UseGeometryStreamingParams): void {
     });
 
     renderer.requestRender();
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- `ensureQueuePump` is a new function on every render, so following the rule would run this on every render.
   }, [geometryKernel, geometry, geometryVersion, geometryReplacementVersion, geometryContentVersion, appearanceSourceGeometry, coordinateInfo, isInitialized, gpuRecoveryEpoch, isStreaming, modelCount, rendererRef.current]);
 
   useEffect(() => {
@@ -338,6 +339,7 @@ export function useGeometryStreaming(params: UseGeometryStreamingParams): void {
       return cancelFinalize;
     }
     prevIsStreamingRef.current = isStreaming;
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- A new appearance source must not cancel a finalize that is already running; the refs never change.
   }, [geometryKernel, isStreaming, isInitialized, gpuRecoveryEpoch, finalizeWake, geometry, geometryReplacementVersion, releaseGeometryAfterFinalize, onGeometryReleased, wakeAfterFailure]);
 
   // ─── Mesh color updates (style/material deferred colors) ─────────────
@@ -354,7 +356,7 @@ export function useGeometryStreaming(params: UseGeometryStreamingParams): void {
       renderer.requestRender();
       clearPendingMeshColorUpdates();
     }
-  }, [pendingMeshColorUpdates, isInitialized, gpuRecoveryEpoch, clearPendingMeshColorUpdates]);
+  }, [pendingMeshColorUpdates, isInitialized, gpuRecoveryEpoch, clearPendingMeshColorUpdates, rendererRef]);
 
   // ─── GPU-instancing shards ───────────────────────────────────────────
   // Decoded, re-homed onto each model's express-id space (#1912) and uploaded

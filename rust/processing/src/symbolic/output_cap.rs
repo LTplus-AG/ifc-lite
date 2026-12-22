@@ -18,6 +18,9 @@ use super::primitives::{
     SymbolicText,
 };
 
+#[path = "output_cap_room.rs"]
+mod room;
+
 #[cfg(test)]
 #[path = "execution_tests.rs"]
 pub(super) mod execution_tests;
@@ -285,10 +288,11 @@ impl SymbolicAccumulator {
     }
 
     /// Append a polyline unless the extraction has hit its cap.
-    pub(super) fn push_polyline(&mut self, polyline: SymbolicPolyline) {
+    pub(super) fn push_polyline(&mut self, mut polyline: SymbolicPolyline) {
         let payload =
             polyline.points.len() + polyline.ifc_type.len() + polyline.representation.len();
         self.try_push(payload, all_finite(&polyline.points), |data| {
+            polyline.points.shrink_to_fit(); // Only what was charged for.
             data.polylines.push(polyline)
         });
     }
@@ -328,7 +332,11 @@ impl SymbolicAccumulator {
         self.push_fill_with_provenance(fill, None);
     }
 
-    pub(super) fn push_fill_with_provenance(&mut self, fill: SymbolicFillArea, item: Option<u32>) {
+    pub(super) fn push_fill_with_provenance(
+        &mut self,
+        mut fill: SymbolicFillArea,
+        item: Option<u32>,
+    ) {
         let before = self.data.fills.len();
         let payload = std::mem::size_of::<Option<u32>>()
             + fill.points.len()
@@ -336,6 +344,7 @@ impl SymbolicAccumulator {
             + fill.ifc_type.len()
             + fill.representation.len();
         self.try_push(payload, all_finite(&fill.points), |data| {
+            fill.points.shrink_to_fit(); // As for a polyline.
             data.fills.push(fill)
         });
         if self.data.fills.len() > before {

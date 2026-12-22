@@ -102,7 +102,7 @@ export function LayerDraftSection() {
     } finally {
       setBusy(false);
     }
-  }, [intent, author, addIfcxOverlays]);
+  }, [intent, author, addIfcxOverlays, t]);
 
   const publishSession = useCallback(async () => {
     const state = useViewerStore.getState();
@@ -129,7 +129,7 @@ export function LayerDraftSection() {
     } finally {
       setBusy(false);
     }
-  }, [intent, author, addIfcxOverlays]);
+  }, [intent, author, addIfcxOverlays, t]);
 
   if (stackSize === 0) return null;
 

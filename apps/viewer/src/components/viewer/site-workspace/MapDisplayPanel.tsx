@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { useSyncExternalStore } from 'react';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import type { CesiumDataSource } from '@/store/slices/cesiumSlice';
 import type { TranslationKey } from '@/i18n';
 import { useTranslation } from '@/i18n';
@@ -33,18 +34,21 @@ export function MapDisplayPanel() {
 
   return (
     <div className="flex flex-col gap-2 p-3 text-xs">
-      <label className="flex flex-col gap-1">
+      <div className="flex flex-col gap-1">
         <span className="text-2xs uppercase tracking-wider text-muted-foreground">{t('viewportLighting.sunSkyPanel.cesium.baseMapLabel')}</span>
-        <select
-          aria-label={t('viewportLighting.sunSkyPanel.cesium.baseMapAria')}
-          value={source}
-          onChange={(event) => setSource(event.target.value as CesiumDataSource)}
-          title={t(SOURCES.find((item) => item.value === source)?.hintKey ?? SOURCES[0].hintKey)}
-          className="w-full rounded border bg-muted/40 px-2 py-1.5 text-foreground"
-        >
-          {SOURCES.map((item) => <option key={item.value} value={item.value}>{t(item.labelKey)}</option>)}
-        </select>
-      </label>
+        <Select value={source} onValueChange={(value) => setSource(value as CesiumDataSource)}>
+          <SelectTrigger
+            aria-label={t('viewportLighting.sunSkyPanel.cesium.baseMapAria')}
+            title={t(SOURCES.find((item) => item.value === source)?.hintKey ?? SOURCES[0].hintKey)}
+            className="h-7 text-xs"
+          >
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {SOURCES.map((item) => <SelectItem key={item.value} value={item.value}>{t(item.labelKey)}</SelectItem>)}
+          </SelectContent>
+        </Select>
+      </div>
       <GroundXrayControls source={source} />
       {source === 'custom' && <CustomBasemapEditor />}
       {source === 'custom-3dtiles' && <CustomTilesetEditor />}

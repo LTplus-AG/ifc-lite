@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { act } from 'react';
 import proj4 from 'proj4';
 import type { CoordinateInfo } from '@ifc-lite/geometry';
-import { click, cleanup, render, settle, type, waitFor } from '@/test/render';
+import { advance, click, cleanup, render, settle, type, waitFor } from '@/test/render';
 import { resolve } from '@/i18n/registry';
 import { spatialReferenceFromIfc } from '@/lib/geo/ifc-spatial-reference';
 import { markMapWebglUnsupported, resetMapWebglSupportForTests } from '@/lib/geo/map-webgl-support';
@@ -38,6 +38,18 @@ afterEach(() => {
   useViewerStore.setState(initialState, true);
 });
 
+/** Picks an option of a dropdown the way a user does: open it, then click the option. */
+async function choose(ui: HTMLElement, label: string, option: string): Promise<void> {
+  const trigger = ui.querySelector(`[role="combobox"][aria-label="${label}"]`);
+  assert.ok(trigger, `${label} is offered`);
+  click(trigger);
+  await advance(0);
+  const item = [...document.querySelectorAll('[role="option"]')].find(node => node.textContent === option);
+  assert.ok(item, option);
+  click(item);
+  await advance(0);
+}
+
 describe('Site workspace navigation', () => {
   it('allows datum confirmation for a sole host with unknown vertical placement and blocks ambiguous federations', () => {
     const host = fixtureModel('paris.ifc');
@@ -49,18 +61,13 @@ describe('Site workspace navigation', () => {
     assert.equal(isVerticalDatumTarget(host.id), false, 'an unanchored federation cannot mutate one model by guess');
   });
 
-  it('keeps the chosen host model active and routes existing georeference/context entry points into the right tab', () => {
+  it('keeps the chosen host model active and routes existing georeference/context entry points into the right tab', async () => {
     const first = fixtureModel('eiffel.ifc');
     const second = fixtureModel('corpus.ifc', { idOffset: 1_000_000 });
     useViewerStore.setState({ ...fixtureModels(first, second), activeModelId: first.id, selectedModelId: first.id });
 
     const ui = render(<SiteWorkspacePanel onClose={() => undefined} />);
-    const hostModel = ui.querySelector<HTMLSelectElement>('select[aria-label="Model"]');
-    assert.ok(hostModel, 'the host model is selectable in a federation');
-    act(() => {
-      hostModel.value = second.id;
-      hostModel.dispatchEvent(new Event('change', { bubbles: true }));
-    });
+    await choose(ui, 'Model', second.name);
     assert.equal(useViewerStore.getState().activeModelId, second.id);
     assert.equal(useViewerStore.getState().selectedModelId, second.id);
 
@@ -77,6 +84,10 @@ describe('Site workspace navigation', () => {
     assert.ok(mapTab);
     click(mapTab);
     assert.equal(mapTab.getAttribute('aria-selected'), 'true');
+    const before = useViewerStore.getState().cesiumDataSource;
+    const other = before === 'osm-buildings' ? 'osmMap' as const : 'osmBuildings' as const;
+    await choose(ui, resolve('viewportLighting.sunSkyPanel.cesium.baseMapAria'), resolve(`viewportLighting.sunSkyPanel.cesium.contextSources.${other}.label`));
+    assert.equal(useViewerStore.getState().cesiumDataSource, other === 'osmMap' ? 'osm-map' : 'osm-buildings');
   });
 
   it('allows declaring a vertical datum in Layers tab immediately after assigning a mutation-only CRS on a formerly ungeoreferenced IFC', async () => {
@@ -193,8 +204,7 @@ describe('Site workspace navigation', () => {
       const applyLabel = resolve('properties.locationMap.applyToEastingsNorthingsHeight');
       await waitFor(() => button(applyLabel)?.disabled === false, 'the place can be applied to the first model');
 
-      const hostModel = ui.querySelector<HTMLSelectElement>('select[aria-label="Model"]')!;
-      act(() => { hostModel.value = second.id; hostModel.dispatchEvent(new Event('change', { bubbles: true })); });
+      await choose(ui, 'Model', second.name);
       await settle();
       assert.equal(Boolean(button(applyLabel)), false, 'nothing is left to apply to the second model');
       assert.equal(useViewerStore.getState().georefMutations.get(second.id)?.mapConversion?.eastings, 500000);
@@ -320,7 +330,7 @@ describe('Site workspace navigation', () => {
 
     // Direct MapDisplayPanel render returns empty when third-party is off.
     const directMap = render(<MapDisplayPanel />);
-    assert.equal(directMap.querySelector('select[aria-label="Base map"]'), null, 'MapDisplayPanel must not render network controls offline');
+    assert.equal(directMap.querySelector(`[aria-label="${resolve('viewportLighting.sunSkyPanel.cesium.baseMapAria')}"]`), null, 'MapDisplayPanel must not render network controls offline');
     cleanup();
 
     // Direct tab requests to map/layers and direct command calls cannot bypass into remote tabs.
@@ -346,7 +356,7 @@ describe('Site workspace navigation', () => {
 
       act(() => requestSiteWorkspace('map', host.id));
       assert.equal(locationTab?.getAttribute('aria-selected'), 'true', 'direct map tab request falls back to Location offline');
-      assert.equal(ui.querySelector('select[aria-label="Base map"]'), null, 'no base map selector mounted offline');
+      assert.equal(ui.querySelector(`[aria-label="${resolve('viewportLighting.sunSkyPanel.cesium.baseMapAria')}"]`), null, 'no base map selector mounted offline');
 
       act(() => requestSiteWorkspace('layers', host.id));
       assert.equal(locationTab?.getAttribute('aria-selected'), 'true', 'direct layers tab request falls back to Location offline');

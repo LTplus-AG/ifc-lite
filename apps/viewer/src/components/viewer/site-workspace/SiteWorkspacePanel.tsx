@@ -7,6 +7,8 @@ import { Globe, Layers3, Map as MapIcon, Move3d, Sun, X } from 'lucide-react';
 import type { TranslationKey } from '@/i18n';
 import { extractGeoreferencingOnDemand } from '@ifc-lite/parser';
 import { IconButton } from '@/components/ui/icon-button';
+import { PlainButton } from '@/components/ui/plain-button';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useTranslation } from '@/i18n';
 import { useViewerStore } from '@/store';
 import { isFeatureEnabled, subscribeFeatureSelection } from '@/lib/features';
@@ -141,14 +143,12 @@ export function SiteWorkspacePanel({ onClose }: { onClose: () => void }) {
           <div className="mb-2 flex items-center gap-2 px-1 text-xs text-muted-foreground">
             <span>{t('properties.modelMetadata.unknownModel')}</span>
             {hostModels.length > 1 ? (
-              <select
-                aria-label={t('properties.modelMetadata.unknownModel')}
-                className="min-w-0 flex-1 rounded border bg-muted/40 px-2 py-1 text-foreground"
-                value={hostModelId}
-                onChange={(event) => selectHost(event.target.value)}
-              >
-                {hostModels.map((model) => <option key={model.id} value={model.id}>{model.name}</option>)}
-              </select>
+              <Select value={hostModelId} onValueChange={selectHost}>
+                <SelectTrigger aria-label={t('properties.modelMetadata.unknownModel')} className="h-7 min-w-0 flex-1 text-xs text-foreground"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  {hostModels.map((model) => <SelectItem key={model.id} value={model.id}>{model.name}</SelectItem>)}
+                </SelectContent>
+              </Select>
             ) : <span className="truncate font-medium text-foreground">{models.get(hostModelId)?.name}</span>}
           </div>
         )}
@@ -156,10 +156,9 @@ export function SiteWorkspacePanel({ onClose }: { onClose: () => void }) {
           {TABS.map(({ id, labelKey, Icon }) => {
             const available = isTabAvailable(id);
             return (
-              <button
+              <PlainButton
                 key={id}
                 ref={(el) => { tabRefs.current[id] = el; }}
-                type="button"
                 role="tab"
                 id={`site-workspace-tab-${id}`}
                 tabIndex={tab === id ? 0 : -1}
@@ -168,10 +167,10 @@ export function SiteWorkspacePanel({ onClose }: { onClose: () => void }) {
                 disabled={!available}
                 onClick={() => { if (available) setTabSelection({ revision: request.revision, tab: id }); }}
                 onKeyDown={(event) => handleTabKeyDown(event, id)}
-                className="inline-flex shrink-0 items-center gap-1 rounded px-2 py-1 text-xs text-muted-foreground hover:bg-muted aria-selected:bg-muted aria-selected:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
+                className="inline-flex shrink-0 items-center gap-1 rounded px-2 py-1 text-xs text-muted-foreground hover:bg-muted aria-selected:bg-muted aria-selected:text-foreground disabled:opacity-50"
               >
                 <Icon className="h-3.5 w-3.5" />{t(labelKey)}
-              </button>
+              </PlainButton>
             );
           })}
         </div>

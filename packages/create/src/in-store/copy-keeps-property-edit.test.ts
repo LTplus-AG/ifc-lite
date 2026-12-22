@@ -6,7 +6,7 @@ import { beforeAll, expect, it } from 'vitest';
 import { PropertyValueType, QuantityType } from '@ifc-lite/data';
 import { StepExporter } from '@ifc-lite/export';
 import { MutablePropertyView, StoreEditor, recordCompoundMutation, undoRecordedMutationOperations } from '@ifc-lite/mutations';
-import { IfcParser, extractPropertiesOnDemand } from '@ifc-lite/parser';
+import { IfcParser, extractPredefinedPropertySetNames, extractPropertiesOnDemand } from '@ifc-lite/parser';
 import { readFile } from 'node:fs/promises';
 import { configureAuthoredQuantityReader } from './configure-authored-quantities.js';
 import { copyBatchInStore } from './copy-batch.js';
@@ -23,6 +23,7 @@ async function open(bytes: Uint8Array) {
   const store = await new IfcParser().parseColumnar(new Uint8Array(bytes).buffer, { disableWorkerScan: true });
   const view = new MutablePropertyView(null, 'm');
   view.setOnDemandExtractor((id, current = view, occurrence = id) => extractPropertiesOnDemand(store, id, current, occurrence));
+  view.setPredefinedSetNames((id, occurrence, current = view) => extractPredefinedPropertySetNames(store, id, current, occurrence));
   configureAuthoredQuantityReader(store, view);
   const save = () => new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true }).content;
   return { store, view, save };
@@ -173,4 +174,22 @@ it('only a copy that differs from the shared set gets a set of its own, and undo
   expect(setCount(file)).toBe(edited);
   expect(inFile(file, added)).toEqual({});
   expect(inFile(file, neighbour)).toMatchObject({ [SET]: BASE[SET] });
+});
+
+it.each(Object.keys(COPIES))('%s: an edited set is copied beside a predefined set of the same name', async by => {
+  const before = await open(saved), editor = new StoreEditor(before.store, before.view);
+  // The depth of the lining, then twelve empty attributes.
+  const { expressId } = editor.addEntity('IfcDoorLiningProperties', ['0000000000000000000A04', null, SET, null, .1, ...Array<null>(12).fill(null)]);
+  editor.addEntity('IfcRelDefinesByProperties', ['0000000000000000000B04', null, null, null, [`#${wall}`], `#${expressId}`]);
+  const s = await open(before.save()), plain = inSession(s, wall);
+  const linings = (file: Uint8Array) => new TextDecoder().decode(file).match(/^#\d+=IFCDOORLININGPROPERTIES\(.*$/gm);
+  s.view.setProperty(wall, SET, 'Note', 'after', PropertyValueType.Label);
+  const added = COPIES[by](s, wall), file = s.save();
+  for (const session of [s, await open(file)]) for (const id of [added, wall]) {
+    expect(inSession(session, id)).toEqual({ ...plain, [SET]: { ...plain[SET], Note: 'after' } });
+    expect(extractPredefinedPropertySetNames(session.store, id, session.view)).toEqual([SET]);
+  }
+  expect(linings(file)).toEqual(linings(before.save()));
+  // A set of that name still can't be made as a whole.
+  expect(() => s.view.createPropertySet(added, SET, [])).toThrow(/predefined property set/);
 });

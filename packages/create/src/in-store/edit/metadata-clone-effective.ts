@@ -143,7 +143,9 @@ function carrySharedPropertyEdits(view: MutablePropertyView, source: number, tar
   const edits = view.getPropertyMutationsForSet(source, set.name);
   if (!edits.length || view.getPropertyMutationsForSet(target, set.name).length > 0
     || !readsSameSet(set.name, view.getForEntity(source), view.getForEntity(target))) return;
-  const mutation = view.createPropertySet(target, set.name, set.members);
+  // The target may also share a predefined set of this name. The edits only touch
+  // the ordinary one, so the set is not refused as a whole.
+  const mutation = view.createPropertySet(target, set.name, set.members, true);
   const after = mutation.setOverlay?.after;
   if (after?.kind !== 'property') throw new Error('Property set creation must journal its set overlay');
   after.created = null;

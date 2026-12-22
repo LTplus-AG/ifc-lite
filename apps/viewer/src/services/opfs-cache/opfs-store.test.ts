@@ -5,6 +5,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { encodeInstancedShard } from '@ifc-lite/geometry';
+import { compressSource } from '@ifc-lite/parser';
 import { encodeSceneSnapshot, type SceneSnapshot } from '@ifc-lite/renderer';
 import { QUOTA_HEADROOM_BYTES } from '../ifc-cache.js';
 import type { OpfsWorkerCall, OpfsWorkerRequest, OpfsWorkerResponse } from './opfs-io.worker.js';
@@ -23,7 +24,7 @@ import {
   type OpfsManifestEntry,
 } from './opfs-format.js';
 import { readOpfsSnapshotFiles } from './opfs-store.js';
-import { decodeOpfsSource, encodeOpfsSource } from './opfs-source-codec.js';
+import { decodeOpfsSource, encodeOpfsSource, storeReadableAtReopen } from './opfs-source-codec.js';
 import { decodeOpfsGpuSnapshot, encodeOpfsGpuSnapshot } from './opfs-gpu-codec.js';
 
 function makeManifestEntry(key: string, totalBytes: number, lastAccessedAt: number): OpfsManifestEntry {
@@ -109,6 +110,21 @@ describe('OPFS source.bin and gpu.bin codecs', () => {
     new Uint8Array(corrupt)[corrupt.byteLength - 1] ^= 0x01;
     assert.equal(decodeOpfsSource(corrupt, true), null);
     assert.equal(unpackFramedSection(corrupt, SRC_MAGIC, OPFS_SNAPSHOT_FORMAT_VERSION, true), null);
+  });
+
+  it('#12980 stores the blocks a reopen reads first verbatim and leaves the source unchanged', () => {
+    const raw = new TextEncoder().encode(Array.from({ length: 400 }, (_, i) => `#${i}=IFCWALL('wall ${i}');`).join('\n'));
+    const { contentKey, ...compressed } = compressSource(raw, 1024);
+    const transfer = { kind: 'blocked' as const, contentKey, ...compressed };
+    const stored = storeReadableAtReopen(transfer, [{ byteOffset: 1000, byteLength: 100 }, { byteOffset: raw.length - 5, byteLength: 5 }, { byteOffset: raw.length, byteLength: 9 }],
+      (start, end) => raw.subarray(start, end));
+    assert.deepEqual([...stored.storedMask].flatMap((mode, i) => mode === 1 ? [i] : []), [0, 1, stored.storedMask.length - 1]);
+    assert.ok(!transfer.storedMask.includes(1), 'the live transfer is not modified');
+    const decoded = decodeOpfsSource(encodeOpfsSource(stored));
+    assert.ok(decoded);
+    assert.deepEqual(decoded.materialize(), raw);
+    assert.equal(decoded.contentKey, contentKey);
+    assert.equal(storeReadableAtReopen(stored, [{ byteOffset: 0, byteLength: 1 }], () => assert.fail('already verbatim')), stored);
   });
 
   it('round-trips gpu.bin with compact pages, LOD1, and instanced shards zero-copy', async () => {

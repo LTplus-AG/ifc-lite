@@ -225,10 +225,11 @@ function evidenceMaps({ ids, hashes, hashPresent, measurements }: Columns): Evid
  * built when it is first read: a reopen publishes a model whose panels count
  * from the seeded meshed ids, so it need not allocate a box per occurrence
  * before it is interactive. The accessors are own and enumerable, so a copied
- * result carries the built maps; assigning one replaces it.
+ * result carries the built maps; assigning one replaces it on that object only,
+ * so an edit of the live result never reaches a snapshot that shares it.
  */
 export function restoreInstancedEvidence({ maps }: AnalysisEvidence['instanced']): InstancedEvidence {
-  const lazily = <T>(build: () => Map<number, T>): PropertyDescriptor => {
+  const lazily = <T>(key: keyof InstancedEvidence, build: () => Map<number, T>): PropertyDescriptor => {
     let value: Map<number, T> | undefined;
     let built = false;
     return {
@@ -241,12 +242,14 @@ export function restoreInstancedEvidence({ maps }: AnalysisEvidence['instanced']
         }
         return value;
       },
-      set: (next: Map<number, T> | undefined) => { value = next; built = true; },
+      set(this: InstancedEvidence, next: Map<number, T> | undefined) {
+        Object.defineProperty(this, key, { enumerable: true, configurable: true, writable: true, value: next });
+      },
     };
   };
   return Object.defineProperties({}, {
-    instancedGeometryHashes: lazily(maps.instancedGeometryHashes),
-    instancedGeometryAabbs: lazily(maps.instancedGeometryAabbs),
-    instancedGeometryVolumes: lazily(maps.instancedGeometryVolumes),
+    instancedGeometryHashes: lazily('instancedGeometryHashes', maps.instancedGeometryHashes),
+    instancedGeometryAabbs: lazily('instancedGeometryAabbs', maps.instancedGeometryAabbs),
+    instancedGeometryVolumes: lazily('instancedGeometryVolumes', maps.instancedGeometryVolumes),
   });
 }

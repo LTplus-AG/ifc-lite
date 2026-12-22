@@ -11,10 +11,11 @@
 import type { GeometryResult } from '@ifc-lite/geometry';
 import type { IfcDataStore, IfcStoreData } from '@ifc-lite/parser';
 import type { LoadTrace } from '@ifc-lite/load-trace';
+import { useViewerStore } from '../store/index.js';
 import { importOptionalChunk } from '../lib/chunk-version-skew.js';
 import { seedSharedMeshedIds } from '../lib/object-count.js';
 import { overlayRtcContextForFrame } from '../lib/overlay-parse/rtc-context.js';
-import { sourceFlatKey } from './symbolic-parse-cache-keys.js';
+import { seedSourceSpatialDigest, sourceFlatKey } from './symbolic-parse-cache-keys.js';
 import { seedSourceFlat } from './symbolic-source-flat-cache.js';
 import { markFlatParse } from './symbolic-parse-outcomes.js';
 import { ensureParseFor } from './symbolic-parse-cache.js';
@@ -61,10 +62,12 @@ export function opfsGeometryResult({ geometry, meshedExpressIds, analysis }: Opf
 }
 
 /**
- * Seed the restored store's symbolic flat before readers can see it and start a
- * worker parse. Returns what to run once the store is published.
+ * Seed the restored store's symbolic flat and storey digest before readers can
+ * see it, digest its hierarchy and start a worker parse. Returns what to run
+ * once the store is published.
  */
-export function seedOpfsSymbolicFlat({ dataStore, geometry, symbolicFlat, symbolicFlatComplete }: OpfsSections): () => void {
+export function seedOpfsSymbolicFlat({ dataStore, geometry, symbolicFlat, symbolicFlatComplete, spatialDigest }: OpfsSections): () => void {
+  if (spatialDigest) seedSourceSpatialDigest(dataStore, useViewerStore.getState().mutationVersion, spatialDigest);
   const key = symbolicFlat && sourceFlatKey(dataStore, overlayRtcContextForFrame(geometry.coordinateInfo.wasmRtcFrame));
   if (!symbolicFlat || !key) return () => {};
   if (symbolicFlatComplete) markFlatParse(symbolicFlat, { kind: 'success' });

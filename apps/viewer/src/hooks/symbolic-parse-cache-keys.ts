@@ -8,53 +8,35 @@ import { createElementFieldReader } from '@/lib/charts/element-field-reader';
 import { effectiveScheduleGroups } from '@/lib/effective-spatial-groups';
 import type { OverlayRtcContext } from '../lib/overlay-parse/rtc-context.js';
 
-const isUint32 = (value: number): boolean => value >>> 0 === value;
-
 /** Stable value key for the live lookups used by buildParseResult's buckets. */
 export function spatialBucketKey(
   elementToStorey: ReadonlyMap<number, number> | undefined,
   storeyElevations: ReadonlyMap<number, number> | undefined,
 ): string {
   // Keep cache keys bounded even for large models. This mirrors the source's
-  // contentKey contract: a stable 64-bit digest of every lookup pair. Digits
-  // are fed without building a string per pair: this runs over every contained
-  // element in the render that publishes a model.
-  let high = 0xcbf29ce4 | 0;
-  let low = 0x84222325 | 0;
-  const feedCode = (code: number): void => {
-    low ^= code;
-    // FNV prime = 2^40 + 435: a 16-bit-split product, carried into the upper word.
-    const lowProduct = (low & 0xffff) * 435;
-    const midProduct = (low >>> 16) * 435 + (lowProduct >>> 16);
-    high = (Math.imul(high, 435) + Math.imul(low, 256) + (midProduct >>> 16)) | 0;
-    low = (midProduct << 16) | (lowProduct & 0xffff);
-  };
+  // contentKey contract: a stable 64-bit digest of every lookup pair.
+  let high = 0xcbf29ce4;
+  let low = 0x84222325;
   const feed = (value: string): void => {
-    for (let i = 0; i < value.length; i++) feedCode(value.charCodeAt(i));
-  };
-  /** `feed(String(value))`, digit by digit for the express ids that make up nearly every pair. */
-  const feedNumber = (value: number): void => {
-    if (!isUint32(value)) { feed(`${value}`); return; }
-    let unit = 1;
-    while (value / unit >= 10) unit *= 10;
-    for (; unit >= 1; unit /= 10) feedCode(48 + Math.floor(value / unit) % 10);
+    for (let i = 0; i < value.length; i++) {
+      low = (low ^ value.charCodeAt(i)) >>> 0;
+      // FNV prime = 2^40 + 435. The low-word product is exact in a
+      // JS number (at most 41 bits); carry into the upper word explicitly.
+      const product = low * 435;
+      high = (Math.imul(high, 435) + Math.imul(low, 256) + Math.floor(product / 0x100000000)) >>> 0;
+      low = product >>> 0;
+    }
   };
   const pairs = (map: ReadonlyMap<number, number> | undefined): void => {
     if (!map) { feed('-;'); return; }
     // Sort so equivalent maps produce the same key independent of insertion
     // order. Delimiters make the two maps and numeric pairs unambiguous.
-    const keys = [...map.keys()];
-    for (const id of keys.every(isUint32) ? Uint32Array.from(keys).sort() : keys.sort((a, b) => a - b)) {
-      feedNumber(id);
-      feedCode(58); // ':'
-      feedNumber(map.get(id)!);
-      feedCode(44); // ','
-    }
+    for (const [id, value] of [...map].sort(([a], [b]) => a - b)) feed(`${id}:${value},`);
     feed(';');
   };
   pairs(elementToStorey);
   pairs(storeyElevations);
-  return (high >>> 0).toString(16).padStart(8, '0') + (low >>> 0).toString(16).padStart(8, '0');
+  return high.toString(16).padStart(8, '0') + low.toString(16).padStart(8, '0');
 }
 
 export function sourceFlatKey(
@@ -79,6 +61,8 @@ let SPATIAL_SNAPSHOTS = new WeakMap<IfcDataStore, {
   view: MutablePropertyView | undefined;
   snapshot: SpatialBucketSnapshot;
 }>();
+/** Digests a reopened snapshot stored for its hierarchy, valid until the first edit (`mutationVersion`). */
+let SEEDED_DIGESTS = new WeakMap<IfcDataStore, { mutationVersion: number; digest: string }>();
 let VIEW_IDS = new WeakMap<MutablePropertyView, number>();
 let nextViewId = 1;
 
@@ -126,7 +110,9 @@ export function spatialBucketSnapshotFor(
   const viewId = view
     ? (VIEW_IDS.get(view) ?? (VIEW_IDS.set(view, nextViewId), nextViewId++))
     : 0;
-  const key = `${spatialBucketKey(elementToStorey, storeyElevations)}|overlay:${viewId}:${viewId ? mutationVersion : 0}`;
+  const seeded = view ? undefined : SEEDED_DIGESTS.get(store);
+  const digest = seeded?.mutationVersion === mutationVersion ? seeded.digest : spatialBucketKey(elementToStorey, storeyElevations);
+  const key = `${digest}|overlay:${viewId}:${viewId ? mutationVersion : 0}`;
   const snapshot = { elementToStorey, storeyElevations, deletedOwners, key };
   SPATIAL_SNAPSHOTS.set(store, {
     elementToStoreyRef, storeyElevationsRef, mutationVersion, view, snapshot,
@@ -134,8 +120,19 @@ export function spatialBucketSnapshotFor(
   return snapshot;
 }
 
+/** The unedited hierarchy's `spatialBucketKey`, from its memoised snapshot. */
+export function sourceSpatialDigest(store: IfcDataStore, mutationVersion: number): string {
+  return spatialBucketSnapshotFor(store, mutationVersion).key.split('|')[0];
+}
+
+/** Seed `store`'s `sourceSpatialDigest`: digesting every contained element would otherwise run in the render that publishes it. */
+export function seedSourceSpatialDigest(store: IfcDataStore, mutationVersion: number, digest: string): void {
+  SEEDED_DIGESTS.set(store, { mutationVersion, digest });
+}
+
 export function resetSpatialBucketSnapshotsForTests(): void {
   SPATIAL_SNAPSHOTS = new WeakMap();
+  SEEDED_DIGESTS = new WeakMap();
   VIEW_IDS = new WeakMap();
   nextViewId = 1;
 }

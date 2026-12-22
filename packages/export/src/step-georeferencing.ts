@@ -26,7 +26,7 @@ import type { IfcDataStore, EntityExtractor } from '@ifc-lite/parser';
 import type { EffectiveEntityIndex } from './effective-index.js';
 import { escapeStepString, textEdit, toStepReal } from './step-serialization.js';
 import type { ExportPass, StepExportOptions } from './step-exporter.js';
-import { linkConversionToCrs, targetCrsOf } from './step-georef-target.js';
+import { linkConversionToCrs, refuseCrsBesideAnotherTarget, targetCrsOf, UNPLANNED_REFUSAL } from './step-georef-target.js';
 import { reportMapUnitUnsupported, resolveMapUnitReference } from './step-map-unit.js';
 
 /**
@@ -119,6 +119,7 @@ export function applyGeoreferencingMutations(
   // A CRS edit is about the CRS the conversion targets, which is the one the reader reports; else the file's first.
   const targetCrsId = existingMcIds.length ? targetCrsOf(pass.effective, ctx, existingMcIds[0]) : undefined;
   const editedCrsId = targetCrsId !== undefined && existingCrsIds?.includes(targetCrsId) ? targetCrsId : existingCrsIds?.[0];
+  if (gm.projectedCRS && !existingCrsIds?.length) refuseCrsBesideAnotherTarget(pass, targetCrsId);
 
   // Modify existing IfcProjectedCRS
   if (gm.projectedCRS && editedCrsId !== undefined) {
@@ -231,7 +232,7 @@ export function applyGeoreferencingMutations(
     pass.newGeorefLines.push(`#${crsId}=IFCPROJECTEDCRS(${name},${desc},${datum},${vDatum},${proj},${zone},${mapUnitRef});`);
     pass.newEntityCount++;
 
-    if (existingMcIds.length) linkConversionToCrs(pass, ctx.deltaOnly, existingMcIds[0], targetCrsId, crsId);
+    if (existingMcIds.length) linkConversionToCrs(pass, ctx.deltaOnly, existingMcIds[0], crsId);
     else if (gm.mapConversion) createMapConversion(pass, ctx, crsId, gm.mapConversion, gm.sourceCrs);
     else if (!gm.sourceCrs?.length) throw new Error(`${UNPLANNED_REFUSAL} no position was given for the new IfcProjectedCRS.`);
   } else if (gm.mapConversion && !existingMcIds?.length && existingCrsIds?.length) {
@@ -336,7 +337,6 @@ function mapConversionLine(id: number, contextId: number, crsId: number, mc: Map
     : `#${id}=IFCMAPCONVERSION(${head});`;
 }
 
-const UNPLANNED_REFUSAL = 'Georeferencing was not exported:';
 const MAP_CONVERSION_INCOMPLETE_WARNING = 'Cannot create IfcMapConversion from a partial edit: Eastings, Northings and OrthogonalHeight are all required.';
 
 function reportGeorefWarning(warnings: string[], message: string): void {

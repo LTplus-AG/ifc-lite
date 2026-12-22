@@ -1,0 +1,86 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * Edits of a file whose IfcMapConversion targets an IfcGeographicCRS. A CRS
+ * edit there would need an IfcProjectedCRS that nothing references, so the
+ * export is refused; an edit that needs none is written as usual.
+ */
+
+import { describe, expect, it } from 'vitest';
+import { IfcParser, extractGeoreferencingOnDemand } from '@ifc-lite/parser';
+import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
+import { isGeorefRefusal } from './step-coordinate-options.js';
+import { StepExporter, type StepExportOptions } from './step-exporter.js';
+import { MergedExporter } from './merged-exporter.js';
+
+const SOURCE = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('','',(''),(''),'','','');
+FILE_SCHEMA(('IFC4X3_ADD2'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('0Proj00000000000000001',$,'Project',$,$,$,$,(#20),#30);
+#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
+#20=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#21,$);
+#21=IFCAXIS2PLACEMENT3D(#22,$,$);
+#22=IFCCARTESIANPOINT((0.,0.,0.));
+#30=IFCUNITASSIGNMENT((#2));
+#70=IFCGEOGRAPHICCRS('EPSG:4326','WGS 84','WGS84',$,$,$);
+#72=IFCMAPCONVERSION(#20,#70,8.54,47.37,400.,1.,0.,1.);
+ENDSEC;
+END-ISO-10303-21;
+`;
+const REFUSAL = "Georeferencing was not exported: Cannot create IfcProjectedCRS: the file's IfcMapConversion targets another coordinate reference system (such as an IfcGeographicCRS), which this export cannot edit or replace. Nothing was written.";
+
+type GeorefMutations = NonNullable<StepExportOptions['georefMutations']>;
+const parse = (text: string) => new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer as ArrayBuffer, { disableWorkerScan: true });
+
+async function exported(georefMutations: GeorefMutations, prepare?: (editor: StoreEditor) => void, options: Partial<StepExportOptions> = {}): Promise<string> {
+  const store = await parse(SOURCE);
+  const view = new MutablePropertyView(null, 'model');
+  prepare?.(new StoreEditor(store, view));
+  return new TextDecoder().decode(new StepExporter(store, view).export({ schema: 'IFC4X3', georefMutations, ...options }).content);
+}
+
+describe('a map conversion onto an IfcGeographicCRS', () => {
+  const position = { eastings: 2600000, northings: 1200000, orthogonalHeight: 400 };
+  for (const [name, edit, options] of [
+    ['a new CRS and position', { projectedCRS: { name: 'EPSG:2056', mapUnit: 'METRE' }, mapConversion: position }],
+    ['a height reference alone', { projectedCRS: { verticalDatum: 'EPSG:5728' } }],
+    ['a planned edit', { projectedCRS: { name: 'EPSG:2056' }, mapConversion: position, sourceCrs: [20] }],
+    ['a delta export', { projectedCRS: { name: 'EPSG:2056' } }, { deltaOnly: true }],
+  ] as Array<[string, GeorefMutations, Partial<StepExportOptions>?]>) {
+    it(`refuses the export: ${name}`, async () => {
+      const error = await exported(edit, undefined, options).then((text) => `wrote ${/#\d+=IFCPROJECTEDCRS.*/.exec(text)?.[0]}`, (e: unknown) => e);
+      expect(error).toBeInstanceOf(Error);
+      expect((error as Error).message).toBe(REFUSAL);
+      expect(isGeorefRefusal(error)).toBe(true);
+    });
+  }
+
+  it('still writes a position edit, which needs no IfcProjectedCRS', async () => {
+    const text = await exported({ mapConversion: { eastings: 8.55 } });
+    expect(text).toMatch(/#72=IFCMAPCONVERSION\(#20,#70,8\.55,47\.37,400\.,/);
+    expect(text).not.toContain('IFCPROJECTEDCRS');
+  });
+
+  it('writes the CRS edit once the geographic CRS is deleted: the conversion takes the new one', async () => {
+    const text = await exported({ projectedCRS: { name: 'EPSG:2056', mapUnit: 'METRE' }, mapConversion: position }, (editor) => {
+      expect(editor.removeEntity(70)).toBe(true);
+    });
+    const georef = extractGeoreferencingOnDemand(await parse(text));
+    expect(georef?.projectedCRS?.name).toBe('EPSG:2056');
+    expect(georef?.mapConversion).toMatchObject({ ...position, targetCRS: georef?.projectedCRS?.id });
+  });
+
+  it('a merged export leaves the edit out and says why', async () => {
+    const store = await parse(SOURCE);
+    const result = await new MergedExporter([{ id: 'a', name: 'a.ifc', dataStore: store, georefMutations: { projectedCRS: { name: 'EPSG:2056' }, mapConversion: position } }])
+      .exportAsync({ schema: 'IFC4X3' });
+    expect(result.stats.warnings?.some((warning) => warning.includes(REFUSAL))).toBe(true);
+    expect(new TextDecoder().decode(result.content)).not.toContain('EPSG:2056');
+  });
+});

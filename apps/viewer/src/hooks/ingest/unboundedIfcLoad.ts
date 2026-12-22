@@ -80,7 +80,9 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' |
   let fittedPose: string | undefined;
   const readPose = () => {
     const pose = captureCameraPose(session.getRenderer());
-    return pose ? JSON.stringify(pose) : undefined;
+    if (!pose) return undefined;
+    // A remount restores orthoSize only in orthographic mode; in perspective it has no effect on the view.
+    return JSON.stringify(pose.projectionMode === 'orthographic' ? pose : { ...pose, orthoSize: undefined });
   };
   const owns = () => useViewerStore.getState().models.get(modelId)?.isUnboundedStreaming === true;
   const session = new UnboundedSessionCoordinator(

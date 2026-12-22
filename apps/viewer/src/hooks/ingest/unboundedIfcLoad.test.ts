@@ -693,7 +693,7 @@ it('preserves complete previews and custom camera poses across remounts during f
       opaquePages: [], transparentPages: [], prototypes: [], instancedGroups: [], flatTriangles: 1, instanceCount: 0,
     });
 
-    const runScenario = async (mode: 'preview-untouched' | 'preview-without-size' | 'preview-finalize-remount' | 'no-preview-unmounted-at-complete' | 'initial-attach-race') => {
+    const runScenario = async (mode: 'preview-untouched' | 'preview-without-size' | 'preview-remount-untouched' | 'preview-finalize-remount' | 'no-preview-unmounted-at-complete' | 'initial-attach-race') => {
       let releaseFinalize!: () => void;
       const finalizeGate = new Promise<void>((resolve) => { releaseFinalize = resolve; });
       let finalizeReached!: () => void;
@@ -714,6 +714,8 @@ it('preserves complete previews and custom camera poses across remounts during f
       }, { callbackBeforeInstall: mode === 'initial-attach-race' });
       const r3 = makeStubRenderer(device3);
       const r4 = makeStubRenderer(device4);
+      // Left over from an earlier orthographic view. A replacement renderer does not get it in perspective.
+      if (mode === 'preview-remount-untouched') r1.renderer.getCamera().setOrthoSize(99);
 
       Object.defineProperty(navigator, 'storage', {
         configurable: true,
@@ -837,6 +839,25 @@ it('preserves complete previews and custom camera poses across remounts during f
           assert.deepEqual(r1.cameraPose().target, { x: 5, y: 5, z: 5 }, 'the whole model comes into view after the full scan');
           return;
         }
+        if (mode === 'preview-remount-untouched') {
+          releaseScan();
+          await onFinalizeReached;
+          r1.unmount();
+          setGlobalRendererRef(null);
+          setGlobalRendererRef({ current: r2.renderer });
+          assert.deepEqual(r2.cameraPose().target, { x: 2.5, y: 2.5, z: 2.5 }, 'the replacement renderer takes over the preview view');
+          releaseFinalize();
+          await new Promise<void>((resolve, reject) => {
+            const timer = setTimeout(() => reject(new Error('timed out waiting for index completion after an untouched remount')), 2000);
+            const unsub = useViewerStore.subscribe((s) => {
+              if (s.models.get('remount-model')?.geometryLoadState === 'interactive') { clearTimeout(timer); unsub(); resolve(); }
+            });
+          });
+          await Promise.resolve();
+          assert.deepEqual(errors, []);
+          assert.deepEqual(r2.cameraPose().target, { x: 5, y: 5, z: 5 }, 'an unused orthographic size must not count as a user move');
+          return;
+        }
         if (mode === 'preview-finalize-remount') {
           assert.equal(layer1?.hasTile?.(0), true, 'initial layer must carry tile 0 preview');
           r1.renderer.getCamera().setPosition(42, 18, 99);
@@ -910,6 +931,7 @@ it('preserves complete previews and custom camera poses across remounts during f
 
     await runScenario('preview-untouched');
     await runScenario('preview-without-size');
+    await runScenario('preview-remount-untouched');
     await runScenario('preview-finalize-remount');
     await runScenario('no-preview-unmounted-at-complete');
     await runScenario('initial-attach-race');

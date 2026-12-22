@@ -106,11 +106,11 @@ fn place_probe_parts(parts: Vec<Mesh>, mut probe: ProbePlacement) -> OpeningRepl
             continue;
         };
         if probe.meshes {
-            // Keep ordinary opening cutters in the world/RTC frame. A large
-            // mapped origin, or a cutter far from the RTC origin (#6478), would
-            // lose its fractional translation when the world point is cast to
-            // f32; the void context folds each cutter's origin into the host
-            // frame before cutting.
+            // Keep ordinary opening cutters in the world/RTC frame, in the
+            // browser build too. A large mapped origin, or a cutter 1 km or more
+            // from the frame origin (#6478), would lose its fractional
+            // translation when the world point is cast to f32; the void context
+            // folds each cutter's origin into the host frame before cutting.
             let framed = probe.frame.needs_local_frame(&mesh, &probe.placement);
             probe.frame.transform_mesh_world_framed(&mut mesh, &probe.placement, framed);
             probe.placed.push(mesh);

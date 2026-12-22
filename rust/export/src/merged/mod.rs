@@ -40,6 +40,7 @@ mod plan;
 mod run;
 mod single_parents;
 mod spatial;
+mod storey_match;
 mod type_sets;
 mod units;
 mod warnings;

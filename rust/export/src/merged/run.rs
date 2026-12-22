@@ -41,9 +41,9 @@ pub(super) struct MergeSetup<'s, 'a> {
 impl<'s, 'a> MergeSetup<'s, 'a> {
     /// `models` must not be empty: the first one anchors the merge.
     pub(super) fn new(models: &'s [MergedModel<'a>], opts: &'s MergedOptions, schema: &'s str) -> Self {
-        let first_model::FirstModelFacts { canonical_project, first_infra, spatial_lookup } =
-            first_model::FirstModelFacts::build(&models[0]);
         let primary_scale = units::primary_scale(models);
+        let first_model::FirstModelFacts { canonical_project, first_infra, spatial_lookup } =
+            first_model::FirstModelFacts::build(&models[0], primary_scale);
 
         // Unit verdicts for every model, resolved once: the empty-container pre-pass
         // has to know which models unify before anything is written, and the emit

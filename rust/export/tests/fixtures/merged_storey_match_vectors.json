@@ -1,0 +1,205 @@
+{
+ "about": [
+  "Shared cross-language pin for which IfcBuildingStorey of a later model the merged exporters take for which storey of the first (rust/export/src/merged/storey_match.rs, packages/export/src/merged-storey-match.ts).",
+  "Read by rust/export/tests/merged_storey_match_parity.rs and packages/export/src/merged-storey-match.parity.test.ts. Each renders the two `models` to STEP: a project in metres with the SI prefix `unit`, one site, its `buildings` with their `storeys`, the `storeys` no relationship places, and one wall per storey.",
+  "`key` names a container, and its GlobalId is `guid` or else `key`, padded with zeros to 22 characters. `elevation` is the raw STEP token.",
+  "`matches` gives every storey of the later model the first model's storey its wall must end up in, or null when the storey must be written on its own.",
+  "The expectations come from the rule in storey_match.rs, not from either exporter's output."
+ ],
+ "cases": [
+  {
+   "name": "names_repeat_across_buildings",
+   "why": "Both buildings have an EG and a 1.OG, and each stays in its own.",
+   "models": [
+    {"unit": "$", "buildings": [{"key": "A", "name": "Haus A", "storeys": [{"key": "Aeg", "name": "EG", "elevation": "0."}, {"key": "Aog", "name": "1.OG", "elevation": "3."}]}, {"key": "B", "name": "Haus B", "storeys": [{"key": "Beg", "name": "EG", "elevation": "0."}, {"key": "Bog", "name": "1.OG", "elevation": "3."}]}]},
+    {"unit": "$", "buildings": [{"key": "P", "name": "Haus A", "storeys": [{"key": "Peg", "name": "EG", "elevation": "0."}, {"key": "Pog", "name": "1.OG", "elevation": "3."}]}, {"key": "Q", "name": "Haus B", "storeys": [{"key": "Qeg", "name": "EG", "elevation": "0."}, {"key": "Qog", "name": "1.OG", "elevation": "3."}]}]}
+   ],
+   "matches": {"Peg": "Aeg", "Pog": "Aog", "Qeg": "Beg", "Qog": "Bog"}
+  },
+  {
+   "name": "later_model_has_one_of_two_buildings",
+   "why": "Only Haus A comes again: nothing of it belongs in Haus B.",
+   "models": [
+    {"unit": "$", "buildings": [{"key": "A", "name": "Haus A", "storeys": [{"key": "Aeg", "name": "EG", "elevation": "0."}, {"key": "Aog", "name": "1.OG", "elevation": "3."}]}, {"key": "B", "name": "Haus B", "storeys": [{"key": "Beg", "name": "EG", "elevation": "0."}, {"key": "Bog", "name": "1.OG", "elevation": "3."}]}]},
+    {"unit": "$", "buildings": [{"key": "P", "name": "Haus A", "storeys": [{"key": "Peg", "name": "EG", "elevation": "0."}, {"key": "Pfl", "name": "Level 1", "elevation": "3."}]}]}
+   ],
+   "matches": {"Peg": "Aeg", "Pfl": "Aog"}
+  },
+  {
+   "name": "building_kept_apart_keeps_its_storeys",
+   "why": "by-name keeps Haus B a building of its own, so its EG is not Haus A's.",
+   "options": {"mergeBuildings": "by-name"},
+   "models": [
+    {"unit": "$", "buildings": [{"key": "A", "name": "Haus A", "storeys": [{"key": "Aeg", "name": "EG", "elevation": "0."}]}]},
+    {"unit": "$", "buildings": [{"key": "Q", "name": "Haus B", "storeys": [{"key": "Qeg", "name": "EG", "elevation": "0."}]}]}
+   ],
+   "matches": {"Qeg": null}
+  },
+  {
+   "name": "repeated_global_id_beats_name_and_height",
+   "why": "The later model renamed and raised the storeys, and swapped the building names, but kept the GlobalIds.",
+   "models": [
+    {"unit": "$", "buildings": [{"key": "A", "name": "Haus A", "storeys": [{"key": "Aeg", "name": "EG", "elevation": "0."}, {"key": "Aog", "name": "1.OG", "elevation": "3."}]}, {"key": "B", "name": "Haus B", "storeys": [{"key": "Beg", "name": "EG", "elevation": "0."}, {"key": "Bog", "name": "1.OG", "elevation": "3."}]}]},
+    {"unit": "$", "buildings": [{"key": "P", "name": "Haus B", "storeys": [{"key": "Peg", "name": "1.OG", "elevation": "3.", "guid": "Aeg"}], "guid": "A"}, {"key": "Q", "name": "Haus A", "storeys": [{"key": "Qeg", "name": "1.OG", "elevation": "3.", "guid": "Beg"}], "guid": "B"}]}
+   ],
+   "matches": {"Peg": "Aeg", "Qeg": "Beg"}
+  },
+  {
+   "name": "lone_instance_rule_counts_global_id_matches",
+   "why": "After A is matched by GlobalId one building is left on each side, but neither model has exactly one: C is not B.",
+   "options": {"mergeBuildings": "single"},
+   "models": [
+    {"unit": "$", "buildings": [{"key": "A", "name": "Haus A", "storeys": [{"key": "Aeg", "name": "EG", "elevation": "0."}, {"key": "Aog", "name": "1.OG", "elevation": "3."}]}, {"key": "B", "name": "Haus B", "storeys": [{"key": "Beg", "name": "EG", "elevation": "0."}, {"key": "Bog", "name": "1.OG", "elevation": "3."}]}]},
+    {"unit": "$", "buildings": [{"key": "P", "name": "Haus A", "storeys": [{"key": "Peg", "name": "EG", "elevation": "0."}], "guid": "A"}, {"key": "C", "name": "Haus C", "storeys": [{"key": "Ceg", "name": "EG", "elevation": "0."}]}]}
+   ],
+   "matches": {"Peg": "Aeg", "Ceg": null}
+  },
+  {
+   "name": "all_names_before_any_height",
+   "why": "Podest is written first and is within 0.5 m of Ground, but Ground is there by name.",
+   "models": [
+    {"unit": "$", "buildings": [{"key": "A", "name": "H", "storeys": [{"key": "Agr", "name": "Ground", "elevation": "0."}, {"key": "Ame", "name": "Mezzanine", "elevation": "0.4"}]}]},
+    {"unit": "$", "buildings": [{"key": "P", "name": "H", "storeys": [{"key": "Ppo", "name": "Podest", "elevation": "0.4"}, {"key": "Pgr", "name": "Ground", "elevation": "0."}]}]}
+   ],
+   "matches": {"Ppo": "Ame", "Pgr": "Agr"}
+  },
+  {
+   "name": "nearest_storey_at_absolute_heights",
+   "why": "At 450 m a relative tolerance spans more than a floor.",
+   "models": [
+    {"unit": "$", "buildings": [{"key": "A", "name": "H", "storeys": [{"key": "Aeg", "name": "EG", "elevation": "450."}, {"key": "Aog", "name": "1.OG", "elevation": "453."}, {"key": "Adg", "name": "2.OG", "elevation": "456."}]}]},
+    {"unit": "$", "buildings": [{"key": "P", "name": "H", "storeys": [{"key": "Pl1", "name": "Level 1", "elevation": "453."}, {"key": "Pl2", "name": "Level 2", "elevation": "456."}]}]}
+   ],
+   "matches": {"Pl1": "Aog", "Pl2": "Adg"}
+  },
+  {
+   "name": "nearest_storey_at_absolute_heights_in_millimetres",
+   "why": "The same building in millimetres gives the same answer.",
+   "models": [
+    {"unit": ".MILLI.", "buildings": [{"key": "A", "name": "H", "storeys": [{"key": "Aeg", "name": "EG", "elevation": "450000."}, {"key": "Aog", "name": "1.OG", "elevation": "453000."}, {"key": "Adg", "name": "2.OG", "elevation": "456000."}]}]},
+    {"unit": ".MILLI.", "buildings": [{"key": "P", "name": "H", "storeys": [{"key": "Pl1", "name": "Level 1", "elevation": "453000."}, {"key": "Pl2", "name": "Level 2", "elevation": "456000."}]}]}
+   ],
+   "matches": {"Pl1": "Aog", "Pl2": "Adg"}
+  },
+  {
+   "name": "tolerance_is_a_length_in_metres",
+   "why": "0.5 m apart is one storey, 0.6 m is not.",
+   "models": [
+    {"unit": "$", "buildings": [{"key": "A", "name": "H", "storeys": [{"key": "Aeg", "name": "EG", "elevation": "3."}, {"key": "Aog", "name": "1.OG", "elevation": "6."}]}]},
+    {"unit": "$", "buildings": [{"key": "P", "name": "H", "storeys": [{"key": "Pl1", "name": "Level 1", "elevation": "3.5"}, {"key": "Pl2", "name": "Level 2", "elevation": "6.6"}]}]}
+   ],
+   "matches": {"Pl1": "Aeg", "Pl2": null}
+  },
+  {
+   "name": "tolerance_is_a_length_in_millimetres",
+   "why": "The same lengths: 0.5 is not half a millimetre here.",
+   "models": [
+    {"unit": ".MILLI.", "buildings": [{"key": "A", "name": "H", "storeys": [{"key": "Aeg", "name": "EG", "elevation": "3000."}, {"key": "Aog", "name": "1.OG", "elevation": "6000."}]}]},
+    {"unit": ".MILLI.", "buildings": [{"key": "P", "name": "H", "storeys": [{"key": "Pl1", "name": "Level 1", "elevation": "3500."}, {"key": "Pl2", "name": "Level 2", "elevation": "6600."}]}]}
+   ],
+   "matches": {"Pl1": "Aeg", "Pl2": null}
+  },
+  {
+   "name": "a_tie_matches_nothing",
+   "why": "Two storeys at one height: neither is the nearest.",
+   "models": [
+    {"unit": "$", "buildings": [{"key": "A", "name": "H", "storeys": [{"key": "Aeg", "name": "EG", "elevation": "0."}, {"key": "Aho", "name": "Hof", "elevation": "0."}]}]},
+    {"unit": "$", "buildings": [{"key": "P", "name": "H", "storeys": [{"key": "Pgr", "name": "Ground", "elevation": "0."}]}]}
+   ],
+   "matches": {"Pgr": null}
+  },
+  {
+   "name": "nearest_is_mutual",
+   "why": "Both later storeys are nearest to EG, and EG is nearest to only one of them.",
+   "models": [
+    {"unit": "$", "buildings": [{"key": "A", "name": "H", "storeys": [{"key": "Aeg", "name": "EG", "elevation": "0."}]}]},
+    {"unit": "$", "buildings": [{"key": "P", "name": "H", "storeys": [{"key": "Psp", "name": "Split", "elevation": "0.3"}, {"key": "Pgr", "name": "Ground", "elevation": "0.1"}]}]}
+   ],
+   "matches": {"Psp": null, "Pgr": "Aeg"}
+  },
+  {
+   "name": "never_falls_through_to_the_next_storey",
+   "why": "Podest's nearest storey is taken by name; the one below it is not a second choice.",
+   "models": [
+    {"unit": "$", "buildings": [{"key": "A", "name": "H", "storeys": [{"key": "Agr", "name": "Ground", "elevation": "0."}, {"key": "Ame", "name": "Mezzanine", "elevation": "0.4"}]}]},
+    {"unit": "$", "buildings": [{"key": "P", "name": "H", "storeys": [{"key": "Ppo", "name": "Podest", "elevation": "0.3"}, {"key": "Pme", "name": "Mezzanine", "elevation": "0.4"}]}]}
+   ],
+   "matches": {"Ppo": null, "Pme": "Ame"}
+  },
+  {
+   "name": "repeated_name_in_one_building_goes_by_height",
+   "why": "Closest pairs first, whatever the record order.",
+   "models": [
+    {"unit": "$", "buildings": [{"key": "A", "name": "H", "storeys": [{"key": "Alo", "name": "Level", "elevation": "0."}, {"key": "Ahi", "name": "Level", "elevation": "3."}]}]},
+    {"unit": "$", "buildings": [{"key": "P", "name": "H", "storeys": [{"key": "Phi", "name": "Level", "elevation": "2.9"}, {"key": "Plo", "name": "Level", "elevation": "0.1"}]}]}
+   ],
+   "matches": {"Phi": "Ahi", "Plo": "Alo"}
+  },
+  {
+   "name": "by_name_ignores_height",
+   "why": "No elevation fallback.",
+   "options": {"mergeStoreys": "by-name"},
+   "models": [
+    {"unit": "$", "buildings": [{"key": "A", "name": "H", "storeys": [{"key": "Aeg", "name": "EG", "elevation": "0."}, {"key": "Aog", "name": "1.OG", "elevation": "3."}]}]},
+    {"unit": "$", "buildings": [{"key": "P", "name": "H", "storeys": [{"key": "Pgr", "name": "Ground", "elevation": "0."}, {"key": "Pog", "name": "1.og", "elevation": "9."}]}]}
+   ],
+   "matches": {"Pgr": null, "Pog": "Aog"}
+  },
+  {
+   "name": "by_elevation_ignores_name",
+   "why": "The names are swapped.",
+   "options": {"mergeStoreys": "by-elevation"},
+   "models": [
+    {"unit": "$", "buildings": [{"key": "A", "name": "H", "storeys": [{"key": "Aeg", "name": "EG", "elevation": "0."}, {"key": "Aog", "name": "1.OG", "elevation": "3."}]}]},
+    {"unit": "$", "buildings": [{"key": "P", "name": "H", "storeys": [{"key": "Peg", "name": "EG", "elevation": "3."}, {"key": "Pog", "name": "1.OG", "elevation": "0."}]}]}
+   ],
+   "matches": {"Peg": "Aog", "Pog": "Aeg"}
+  },
+  {
+   "name": "unreadable_elevation_matches_nothing",
+   "why": "1.E400 overflows and a typed value is not what Elevation holds (#7678): none is a height, in either model.",
+   "models": [
+    {"unit": "$", "buildings": [{"key": "A", "name": "H", "storeys": [{"key": "Aeg", "name": "EG", "elevation": "3."}, {"key": "Ahi", "name": "Huge", "elevation": "1.E400"}]}]},
+    {"unit": "$", "buildings": [{"key": "P", "name": "H", "storeys": [{"key": "Phu", "name": "Big", "elevation": "1.E400"}, {"key": "Pty", "name": "Typed", "elevation": "IFCLENGTHMEASURE(3.)"}, {"key": "Pno", "name": "None", "elevation": "$"}]}]}
+   ],
+   "matches": {"Phu": null, "Pty": null, "Pno": null}
+  },
+  {
+   "name": "empty_name_is_no_name",
+   "why": "'' in both models does not make two storeys one.",
+   "options": {"mergeStoreys": "by-name"},
+   "models": [
+    {"unit": "$", "buildings": [{"key": "A", "name": "H", "storeys": [{"key": "Aeg", "name": "", "elevation": "0."}]}]},
+    {"unit": "$", "buildings": [{"key": "P", "name": "H", "storeys": [{"key": "Peg", "name": "", "elevation": "0."}]}]}
+   ],
+   "matches": {"Peg": null}
+  },
+  {
+   "name": "storey_outside_a_lone_building",
+   "why": "No aggregation places the later storey; both models have one building, so it is in that one.",
+   "models": [
+    {"unit": "$", "buildings": [{"key": "A", "name": "H", "storeys": [{"key": "Aeg", "name": "EG", "elevation": "0."}]}]},
+    {"unit": "$", "buildings": [{"key": "P", "name": "H", "storeys": []}], "storeys": [{"key": "Peg", "name": "EG", "elevation": "0."}]}
+   ],
+   "matches": {"Peg": "Aeg"}
+  },
+  {
+   "name": "model_without_buildings",
+   "why": "One building in the first model is the only choice; with two there is no telling which.",
+   "models": [
+    {"unit": "$", "buildings": [{"key": "A", "name": "H", "storeys": [{"key": "Aeg", "name": "EG", "elevation": "0."}]}]},
+    {"unit": "$", "buildings": [], "storeys": [{"key": "Peg", "name": "EG", "elevation": "0."}]}
+   ],
+   "matches": {"Peg": "Aeg"}
+  },
+  {
+   "name": "model_without_buildings_against_two",
+   "why": "See model_without_buildings.",
+   "models": [
+    {"unit": "$", "buildings": [{"key": "A", "name": "Haus A", "storeys": [{"key": "Aeg", "name": "EG", "elevation": "0."}, {"key": "Aog", "name": "1.OG", "elevation": "3."}]}, {"key": "B", "name": "Haus B", "storeys": [{"key": "Beg", "name": "EG", "elevation": "0."}, {"key": "Bog", "name": "1.OG", "elevation": "3."}]}]},
+    {"unit": "$", "buildings": [], "storeys": [{"key": "Peg", "name": "EG", "elevation": "0."}]}
+   ],
+   "matches": {"Peg": null}
+  }
+ ]
+}

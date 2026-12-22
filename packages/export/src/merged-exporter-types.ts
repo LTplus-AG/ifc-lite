@@ -16,15 +16,20 @@ import type { MintedRecords, GeorefNormalizePlan } from './merged-georef-normali
 import type { WrittenApplications } from './merged-application.js';
 import type { ModelOrigin } from './merged-content-guids.js';
 import type { InverseClaims } from './merged-inverse-claims.js';
+import type { ModelStoreys } from './merged-storey-match.js';
 
 /** Lookup tables for matching spatial entities from the first model. */
 export interface SpatialLookup {
-  sitesByName: Map<string, number>;
-  buildingsByName: Map<string, number>;
-  storeysByName: Map<string, number>;
-  storeysByElevation: Array<{ expressId: number; elevation: number }>;
-  siteIds: number[];
-  buildingIds: number[];
+  sites: RootContainerLookup;
+  buildings: RootContainerLookup;
+  storeys: ModelStoreys;
+}
+
+/** The first model's sites, or its buildings. */
+export interface RootContainerLookup {
+  ids: number[];
+  byName: Map<string, number>;
+  byGuid: Map<string, number>;
 }
 
 /** Shared, model-independent state computed once per merge. */

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Per-model indexing and plan helpers for the merged exporter. Ports the parts
 //! of `merged-exporter.ts` that operate on one model at a time: line indexing,
-//! the visibility forward-reference closure, `#`-reference rewriting, spatial
-//! and spatial unification.
+//! the visibility forward-reference closure, `#`-reference rewriting, and the
+//! plan of what unifies.
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -211,51 +211,6 @@ pub(super) fn place_model(high_water: Option<u32>, included: &HashSet<u32>) -> O
     Some(ModelPlacement { base, first_id: Some(if has_zero { base } else { base + 1 }), next: Some(next) })
 }
 
-/// Match this model's `IfcSite` / `IfcBuilding` / `IfcBuildingStorey` onto the
-/// first model's (via `lookup`), recording each match in `shared_remap` (local
-/// id → first-model id) and `skip` (the local line is not emitted).
-#[allow(clippy::too_many_arguments)]
-pub fn unify_spatial(
-    lookup: &SpatialLookup,
-    index: &ModelIndex,
-    shared_remap: &mut HashMap<u32, u32>,
-    skip: &mut HashSet<u32>,
-    site_strategy: ContainerMergeStrategy,
-    building_strategy: ContainerMergeStrategy,
-    storey_strategy: StoreyMergeStrategy,
-    elevation_factor: f64,
-) {
-    let mut matched_sites: HashSet<u32> = HashSet::new();
-    let mut matched_buildings: HashSet<u32> = HashSet::new();
-    let mut matched_storeys: HashSet<u32> = HashSet::new();
-    for &id in &index.order {
-        let Some(ty) = index.type_of.get(&id) else { continue };
-        let Some(line) = index.line_str(id) else { continue };
-        let matched = match ty.as_str() {
-            "IFCSITE" => lookup
-                .match_site(&line, index.site_count, &matched_sites, site_strategy)
-                .inspect(|&m| {
-                    matched_sites.insert(m);
-                }),
-            "IFCBUILDING" => lookup
-                .match_building(&line, index.building_count, &matched_buildings, building_strategy)
-                .inspect(|&m| {
-                    matched_buildings.insert(m);
-                }),
-            "IFCBUILDINGSTOREY" => lookup
-                .match_storey(&line, &matched_storeys, storey_strategy, elevation_factor)
-                .inspect(|&m| {
-                    matched_storeys.insert(m);
-                }),
-            _ => None,
-        };
-        if let Some(m) = matched {
-            shared_remap.insert(id, m);
-            skip.insert(id);
-        }
-    }
-}
-
 /// Parse a `(#a,#b,...)` list of references into ids, skipping an item that is
 /// not exactly one reference. Items are core's `StepListItems`, so a comment is
 /// trivia (`#5 /* c */` is `5`).
@@ -354,15 +309,13 @@ pub(super) fn build_plan(
         }
         // Unify spatial containers. Aggregations they make redundant are
         // stripped at emit time, on the final line (`single_parents`, #5727).
-        unify_spatial(
-            ctx.spatial_lookup,
+        ctx.spatial_lookup.unify(
             index,
             &mut plan.shared_remap,
             &mut plan.skip,
             ctx.merge_sites,
             ctx.merge_buildings,
             ctx.merge_storeys,
-            1.0,
         );
     }
 

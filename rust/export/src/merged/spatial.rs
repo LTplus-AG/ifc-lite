@@ -1,18 +1,22 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Spatial-structure unification for merged export. Ports `buildSpatialLookup`,
-//! `unifySpatialEntities` and `matchRootContainer` from `merged-exporter.ts`:
-//! match a later model's `IfcSite` / `IfcBuilding` / `IfcBuildingStorey` onto the
-//! first model's so the federation shares one spatial tree instead of stacking N
-//! disjoint ones.
+//! Spatial-structure unification for merged export: match a later model's
+//! `IfcSite` / `IfcBuilding` / `IfcBuildingStorey` onto the first model's so the
+//! federation shares one spatial tree instead of stacking N disjoint ones.
+//! Twin of `packages/export/src/merged-spatial-unify.ts`.
 //!
-//! Matching is by lowercased `Name` (attribute 2) and — for storeys — a fallback
-//! on `Elevation` (attribute 9) within a tolerance. All extraction is text-level
-//! against the raw STEP line, mirroring the JS which also has no schema table.
+//! A repeated GlobalId (attribute 0) decides first, then sites and buildings go
+//! by lowercased `Name` (attribute 2) and storeys by [`super::storey_match`].
+//! All extraction is text-level against the raw STEP line, mirroring the JS
+//! which also has no schema table.
 
-use ifc_lite_core::parser::StepRecord;
-use ifc_lite_core::slot;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
+use ifc_lite_core::parser::{parse_ref, StepRecord};
+use ifc_lite_core::{slot, StepListItems};
+
+use super::guid::extract_global_id_fast;
+use super::plan::ModelIndex;
+use super::storey_match::{match_storeys, ModelStoreys, StoreyRow};
 
 /// Strategy for matching a later model's `IfcSite` / `IfcBuilding` onto the first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -31,22 +35,11 @@ pub enum ContainerMergeStrategy {
 pub enum StoreyMergeStrategy {
     /// Match by lowercased `Name` only.
     ByName,
-    /// Match by `Elevation` only (within tolerance).
+    /// Match by `Elevation` only (single nearest, within tolerance).
     ByElevation,
     /// Name first, elevation fallback (JS default).
     #[default]
     ByNameThenElevation,
-}
-
-/// First-model spatial index used to match later models' containers onto it.
-#[derive(Default)]
-pub struct SpatialLookup {
-    sites_by_name: HashMap<String, u32>,
-    buildings_by_name: HashMap<String, u32>,
-    storeys_by_name: HashMap<String, u32>,
-    storeys_by_elevation: Vec<(u32, f64)>,
-    site_ids: Vec<u32>,
-    building_ids: Vec<u32>,
 }
 
 /// Extract the trimmed content of the 0-based top-level attribute `n` of a STEP
@@ -75,135 +68,155 @@ pub fn storey_elevation(line: &str) -> Option<f64> {
     StepRecord::parse(line.as_bytes())?.real_at(slot::IfcBuildingStorey::ELEVATION.index())
 }
 
-impl SpatialLookup {
-    /// Build the first-model spatial index from `entities` (id → raw line text).
-    /// `order` gives the scan order so name-map "last wins" matches the JS `Map`.
-    pub fn build(order: &[u32], line_of: &dyn Fn(u32) -> Option<String>, type_of: &dyn Fn(u32) -> Option<String>) -> Self {
-        let mut lookup = SpatialLookup::default();
-        for &id in order {
-            let Some(type_upper) = type_of(id) else { continue };
-            match type_upper.as_str() {
-                "IFCSITE" => {
-                    lookup.site_ids.push(id);
-                    if let Some(line) = line_of(id) {
-                        if let Some(name) = entity_name(&line) {
-                            lookup.sites_by_name.insert(name, id);
-                        }
-                    }
-                }
-                "IFCBUILDING" => {
-                    lookup.building_ids.push(id);
-                    if let Some(line) = line_of(id) {
-                        if let Some(name) = entity_name(&line) {
-                            lookup.buildings_by_name.insert(name, id);
-                        }
-                    }
-                }
-                "IFCBUILDINGSTOREY" => {
-                    if let Some(line) = line_of(id) {
-                        if let Some(name) = entity_name(&line) {
-                            lookup.storeys_by_name.insert(name, id);
-                        }
-                        if let Some(elev) = storey_elevation(&line) {
-                            lookup.storeys_by_elevation.push((id, elev));
-                        }
-                    }
-                }
-                _ => {}
-            }
-        }
-        lookup
-    }
-
-    /// Match a later model's site/building `line` onto a first-model container.
-    /// `first_ids` / `by_name` select the site-or-building index. `count_in_model`
-    /// is how many of this type the later model has (for the single-instance
-    /// rule). `matched` records first-model ids already claimed this model.
-    fn match_container(
-        &self,
-        line: &str,
-        first_ids: &[u32],
-        by_name: &HashMap<String, u32>,
-        count_in_model: usize,
-        matched: &std::collections::HashSet<u32>,
-        strategy: ContainerMergeStrategy,
-    ) -> Option<u32> {
-        let by_name_match = || -> Option<u32> {
-            let name = entity_name(line)?;
-            let candidate = *by_name.get(&name)?;
-            (!matched.contains(&candidate)).then_some(candidate)
-        };
-        let by_single = || -> Option<u32> {
-            if count_in_model == 1 && first_ids.len() == 1 {
-                let candidate = first_ids[0];
-                return (!matched.contains(&candidate)).then_some(candidate);
-            }
-            None
-        };
-        match strategy {
-            ContainerMergeStrategy::Single => by_single(),
-            ContainerMergeStrategy::ByName => by_name_match(),
-            ContainerMergeStrategy::NameThenSingle => by_name_match().or_else(by_single),
-        }
-    }
-
-    /// Match a later model's site `line`; see [`Self::match_container`].
-    pub fn match_site(
-        &self,
-        line: &str,
-        count_in_model: usize,
-        matched: &std::collections::HashSet<u32>,
-        strategy: ContainerMergeStrategy,
-    ) -> Option<u32> {
-        self.match_container(line, &self.site_ids, &self.sites_by_name, count_in_model, matched, strategy)
-    }
-
-    /// Match a later model's building `line`; see [`Self::match_container`].
-    pub fn match_building(
-        &self,
-        line: &str,
-        count_in_model: usize,
-        matched: &std::collections::HashSet<u32>,
-        strategy: ContainerMergeStrategy,
-    ) -> Option<u32> {
-        self.match_container(line, &self.building_ids, &self.buildings_by_name, count_in_model, matched, strategy)
-    }
-
-    /// Match a later model's storey `line` onto a first-model storey. Name first
-    /// (unless `ByElevation`), then an elevation fallback (unless `ByName`) with
-    /// tolerance `max(0.5, |elevation|·0.01)` in first-model units;
-    /// `elevation_factor` rescales the later model's elevation into the primary
-    /// unit under normalization (1.0 otherwise).
-    pub fn match_storey(
-        &self,
-        line: &str,
-        matched: &std::collections::HashSet<u32>,
-        strategy: StoreyMergeStrategy,
-        elevation_factor: f64,
-    ) -> Option<u32> {
-        if strategy != StoreyMergeStrategy::ByElevation {
-            if let Some(name) = entity_name(line) {
-                if let Some(&candidate) = self.storeys_by_name.get(&name) {
-                    if !matched.contains(&candidate) {
-                        return Some(candidate);
-                    }
+/// Read a model's storeys as [`match_storeys`] compares them, those `visible`
+/// only. The aggregations above them count whether visible or not: they say
+/// which building a storey is in, not what is written.
+fn read_storeys(index: &ModelIndex, visible: impl Fn(u32) -> bool, metres_per_unit: f64) -> ModelStoreys {
+    let (mut storeys, mut buildings, mut parent_of) = (Vec::new(), Vec::new(), HashMap::new());
+    for &id in &index.order {
+        match index.type_of.get(&id).map_or("", String::as_str) {
+            "IFCBUILDINGSTOREY" if visible(id) => storeys.push(id),
+            "IFCBUILDING" => buildings.push(id),
+            "IFCRELAGGREGATES" => {
+                let Some(record) = index.line_bytes(id).and_then(StepRecord::parse) else { continue };
+                let Some(parent) = record.ref_at(slot::IfcRelAggregates::RELATING_OBJECT.index()) else { continue };
+                let children = record.attr(slot::IfcRelAggregates::RELATED_OBJECTS.index()).and_then(StepListItems::of_list);
+                for child in children.into_iter().flatten().filter_map(parse_ref) {
+                    parent_of.entry(child).or_insert(parent);
                 }
             }
+            _ => {}
         }
-        if strategy == StoreyMergeStrategy::ByName {
-            return None;
-        }
-        let elevation = storey_elevation(line)? * elevation_factor;
-        for &(id, entry_elev) in &self.storeys_by_elevation {
-            if matched.contains(&id) {
-                continue;
-            }
-            let tolerance = 0.5f64.max(entry_elev.abs() * 0.01);
-            if (elevation - entry_elev).abs() <= tolerance {
+    }
+    let building_above = |storey: u32| {
+        let mut seen = HashSet::from([storey]);
+        let mut above = parent_of.get(&storey);
+        while let Some(&id) = above.filter(|&&id| seen.insert(id)) {
+            if index.type_of.get(&id).is_some_and(|ty| ty == "IFCBUILDING") {
                 return Some(id);
             }
+            above = parent_of.get(&id);
         }
-        None
+        // One building in the model: a storey no aggregation places is in it.
+        match buildings[..] { [only] => Some(only), _ => None }
+    };
+    let rows = storeys.into_iter().filter_map(|id| {
+        let line = index.line_str(id)?;
+        Some(StoreyRow {
+            id,
+            guid: extract_global_id_fast("IFCBUILDINGSTOREY", line.as_bytes()),
+            name: entity_name(&line).filter(|name| !name.is_empty()),
+            metres: storey_elevation(&line).map(|elevation| elevation * metres_per_unit),
+            building: building_above(id),
+        })
+    });
+    ModelStoreys { rows: rows.collect(), buildings: index.building_count }
+}
+
+/// The first model's sites, or its buildings.
+#[derive(Default)]
+struct RootContainers {
+    ids: Vec<u32>,
+    by_name: HashMap<String, u32>,
+    by_guid: HashMap<String, u32>,
+}
+
+impl RootContainers {
+    fn read(index: &ModelIndex, visible: impl Fn(u32) -> bool, ty: &str) -> Self {
+        let mut found = Self::default();
+        for id in ids_of(index, ty).filter(|&id| visible(id)) {
+            found.ids.push(id);
+            let Some(line) = index.line_str(id) else { continue };
+            if let Some(name) = entity_name(&line).filter(|name| !name.is_empty()) {
+                found.by_name.insert(name, id); // last wins, as in the JS `Map`
+            }
+            if let Some(guid) = extract_global_id_fast(ty, line.as_bytes()) {
+                found.by_guid.entry(guid).or_insert(id);
+            }
+        }
+        found
+    }
+
+    /// Match a later model's containers of type `ty` to these, each at most
+    /// once: a repeated GlobalId first, then `strategy`. The GlobalId pass of
+    /// the merge would unify such a repeat anyway, but only after its Name had
+    /// claimed another container.
+    fn match_all(&self, index: &ModelIndex, ty: &str, count_in_model: usize, strategy: ContainerMergeStrategy) -> HashMap<u32, u32> {
+        let (mut matches, mut taken) = (HashMap::new(), HashSet::new());
+        let mut join = |id: u32, candidate: Option<&u32>| {
+            let Some(&candidate) = candidate.filter(|c| !taken.contains(*c)) else { return false };
+            taken.insert(candidate);
+            matches.insert(id, candidate);
+            true
+        };
+        let mut rest = Vec::new();
+        for id in ids_of(index, ty) {
+            let guid = index.line_bytes(id).and_then(|line| extract_global_id_fast(ty, line));
+            if !join(id, guid.and_then(|guid| self.by_guid.get(&guid))) {
+                rest.push(id);
+            }
+        }
+        for id in rest {
+            let name = match strategy {
+                ContainerMergeStrategy::Single => None,
+                _ => index.line_str(id).and_then(|line| entity_name(&line)),
+            };
+            if join(id, name.and_then(|name| self.by_name.get(&name))) {
+                continue;
+            }
+            // The counts include GlobalId matches: `Single` is about models with exactly one.
+            if strategy != ContainerMergeStrategy::ByName && count_in_model == 1 && self.ids.len() == 1 {
+                join(id, self.ids.first());
+            }
+        }
+        matches
+    }
+}
+
+fn ids_of<'i>(index: &'i ModelIndex, ty: &'i str) -> impl Iterator<Item = u32> + 'i {
+    index.order.iter().copied().filter(move |id| index.type_of.get(id).is_some_and(|t| t == ty))
+}
+
+/// First-model spatial index used to match later models' containers onto it.
+pub(super) struct SpatialLookup {
+    sites: RootContainers,
+    buildings: RootContainers,
+    storeys: ModelStoreys,
+    metres_per_unit: f64,
+}
+
+impl SpatialLookup {
+    /// Index the first model's `visible` containers. `metres_per_unit` is its
+    /// length unit, which every model that unifies with it shares.
+    pub(super) fn build(index: &ModelIndex, visible: impl Fn(u32) -> bool, metres_per_unit: f64) -> Self {
+        Self {
+            sites: RootContainers::read(index, &visible, "IFCSITE"),
+            buildings: RootContainers::read(index, &visible, "IFCBUILDING"),
+            storeys: read_storeys(index, &visible, metres_per_unit),
+            metres_per_unit,
+        }
+    }
+
+    /// Match `later`'s `IfcSite` / `IfcBuilding` / `IfcBuildingStorey` onto the
+    /// first model's, recording each match in `shared_remap` (local id →
+    /// first-model id) and `skip` (the local line is not emitted).
+    pub(super) fn unify(
+        &self,
+        later: &ModelIndex,
+        shared_remap: &mut HashMap<u32, u32>,
+        skip: &mut HashSet<u32>,
+        site_strategy: ContainerMergeStrategy,
+        building_strategy: ContainerMergeStrategy,
+        storey_strategy: StoreyMergeStrategy,
+    ) {
+        let sites = self.sites.match_all(later, "IFCSITE", later.site_count, site_strategy);
+        let buildings = self.buildings.match_all(later, "IFCBUILDING", later.building_count, building_strategy);
+        let rows = read_storeys(later, |_| true, self.metres_per_unit);
+        let storeys = match_storeys(&self.storeys, &rows, storey_strategy, |id| buildings.get(&id).copied());
+        for (id, first) in sites.into_iter().chain(storeys).chain(buildings) {
+            shared_remap.insert(id, first);
+            skip.insert(id);
+        }
     }
 }
 
@@ -222,7 +235,6 @@ mod spatial_tests {
     }
 
     use super::*;
-    use std::collections::HashSet;
 
     #[test]
     fn nth_attr_handles_strings_and_nested_lists() {
@@ -257,52 +269,31 @@ mod spatial_tests {
         assert_eq!(entity_name(null_name), None);
     }
 
-    #[test]
-    fn storey_matches_by_name_then_elevation() {
-        let first_storey = "#10=IFCBUILDINGSTOREY('g',$,'Level 1',$,$,#1,$,$,.ELEMENT.,0.);";
-        let lookup = SpatialLookup {
-            storeys_by_name: HashMap::from([("level 1".to_string(), 10u32)]),
-            storeys_by_elevation: vec![(10, 0.0), (11, 3000.0)],
-            ..Default::default()
+    /// Site or building matching, end to end through the index: `first` and
+    /// `later` are the sites' (GlobalId, Name) pairs.
+    fn match_sites(first: &[(&str, &str)], later: &[(&str, &str)], strategy: ContainerMergeStrategy) -> Vec<Option<u32>> {
+        let file = |sites: &[(&str, &str)]| {
+            let lines = sites.iter().enumerate().map(|(i, (guid, name))| format!("#{}=IFCSITE('{guid:0<22}',$,{name},$,$,$,$,$,$);", i + 1));
+            ifc_lite_testkit::step_file("IFC4", &lines.collect::<Vec<_>>())
         };
-        let matched = HashSet::new();
-        // Name hit.
-        let by_name_line = "#20=IFCBUILDINGSTOREY('g2',$,'Level 1',$,$,#2,$,$,.ELEMENT.,5.);";
-        assert_eq!(
-            lookup.match_storey(by_name_line, &matched, StoreyMergeStrategy::ByNameThenElevation, 1.0),
-            Some(10)
-        );
-        // No name hit, elevation within tolerance of the 3000 storey.
-        let by_elev_line = "#21=IFCBUILDINGSTOREY('g3',$,'Second',$,$,#3,$,$,.ELEMENT.,3000.2);";
-        assert_eq!(
-            lookup.match_storey(by_elev_line, &matched, StoreyMergeStrategy::ByNameThenElevation, 1.0),
-            Some(11)
-        );
-        // by-name only → no elevation fallback.
-        assert_eq!(
-            lookup.match_storey(by_elev_line, &matched, StoreyMergeStrategy::ByName, 1.0),
-            None
-        );
-        let _ = first_storey;
+        let (first, texts) = (file(first), file(later));
+        let lookup = SpatialLookup::build(&ModelIndex::build(first.as_bytes()), |_| true, 1.0);
+        let index = ModelIndex::build(texts.as_bytes());
+        let matches = lookup.sites.match_all(&index, "IFCSITE", index.site_count, strategy);
+        (1..=later.len() as u32).map(|id| matches.get(&id).copied()).collect()
     }
 
     #[test]
-    fn site_matches_single_and_by_name() {
-        let lookup = SpatialLookup {
-            site_ids: vec![7],
-            sites_by_name: HashMap::from([("terrain".to_string(), 7u32)]),
-            ..Default::default()
-        };
-        let matched = HashSet::new();
-        let named = "#30=IFCSITE('g',$,'Terrain',$,$,$,$,$,$);";
-        assert_eq!(lookup.match_site(named, 1, &matched, ContainerMergeStrategy::ByName), Some(7));
-        let unnamed = "#30=IFCSITE('g',$,$,$,$,$,$,$,$);";
-        // No name → single fallback (default) still matches the lone site.
-        assert_eq!(
-            lookup.match_site(unnamed, 1, &matched, ContainerMergeStrategy::NameThenSingle),
-            Some(7)
-        );
-        // Single strategy with two sites in this model → no match.
-        assert_eq!(lookup.match_site(unnamed, 2, &matched, ContainerMergeStrategy::Single), None);
+    fn site_matches_by_global_id_then_name_then_single() {
+        use ContainerMergeStrategy::{ByName, NameThenSingle, Single};
+        let terrain = [("a", "'Terrain'")];
+        assert_eq!(match_sites(&terrain, &[("x", "'TERRAIN'")], ByName), [Some(1)]);
+        assert_eq!(match_sites(&terrain, &[("x", "$")], NameThenSingle), [Some(1)]);
+        assert_eq!(match_sites(&terrain, &[("x", "$")], ByName), [None]);
+        assert_eq!(match_sites(&terrain, &[("x", "$"), ("y", "$")], Single), [None, None]);
+        // The repeated GlobalId keeps its site though a Name asks for it first.
+        assert_eq!(match_sites(&terrain, &[("x", "'Terrain'"), ("a", "'Moved'")], NameThenSingle), [None, Some(1)]);
+        // One site is left on each side, but neither model has exactly one.
+        assert_eq!(match_sites(&[("a", "'A'"), ("b", "'B'")], &[("a", "'A'"), ("c", "'C'")], NameThenSingle), [Some(1), None]);
     }
 }

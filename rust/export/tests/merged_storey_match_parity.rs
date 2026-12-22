@@ -1,0 +1,187 @@
+// SPDX-License-Identifier: MPL-2.0
+//! Rust half of the merged storey-matching parity pin. The TypeScript half is
+//! `packages/export/src/merged-storey-match.parity.test.ts`; both read
+//! `fixtures/merged_storey_match_vectors.json`, whose `about` documents each field.
+
+use std::collections::{BTreeMap, HashMap};
+
+use ifc_lite_core::{EntityScanner, StepListItems};
+use ifc_lite_core::parser::{parse_ref, StepRecord};
+use ifc_lite_export::{export_merged_models, ContainerMergeStrategy, MergedModel, MergedOptions, StoreyMergeStrategy};
+use serde::Deserialize;
+
+#[derive(Deserialize)]
+struct Fixture {
+    cases: Vec<Case>,
+}
+
+#[derive(Deserialize)]
+struct Case {
+    name: String,
+    #[serde(default)]
+    options: CaseOptions,
+    models: Vec<Model>,
+    matches: BTreeMap<String, Option<String>>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CaseOptions {
+    merge_buildings: Option<String>,
+    merge_storeys: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Model {
+    unit: String,
+    buildings: Vec<Building>,
+    #[serde(default)]
+    storeys: Vec<Storey>,
+}
+
+#[derive(Deserialize)]
+struct Building {
+    key: String,
+    guid: Option<String>,
+    name: String,
+    storeys: Vec<Storey>,
+}
+
+#[derive(Deserialize)]
+struct Storey {
+    key: String,
+    guid: Option<String>,
+    name: String,
+    elevation: String,
+}
+
+impl Storey {
+    fn global_id(&self) -> String {
+        guid(self.guid.as_ref().unwrap_or(&self.key))
+    }
+}
+
+impl Model {
+    fn all_storeys(&self) -> Vec<&Storey> {
+        self.buildings.iter().flat_map(|b| &b.storeys).chain(&self.storeys).collect()
+    }
+}
+
+fn guid(key: &str) -> String {
+    format!("{key:0<22}")
+}
+
+#[derive(Default)]
+struct Lines(Vec<String>);
+
+impl Lines {
+    fn add(&mut self, record: String) -> String {
+        let id = format!("#{}", self.0.len() + 1);
+        self.0.push(format!("{id}={record};"));
+        id
+    }
+
+    fn aggregate(&mut self, tag: &str, parent: &str, children: &[String]) {
+        if !children.is_empty() {
+            let id = guid(&format!("{tag}r{}", self.0.len()));
+            self.add(format!("IFCRELAGGREGATES('{id}',$,$,$,{parent},({}))", children.join(",")));
+        }
+    }
+
+    fn storey(&mut self, s: &Storey) -> String {
+        let id = self.add(format!("IFCBUILDINGSTOREY('{}',$,'{}',$,$,$,$,$,.ELEMENT.,{})", s.global_id(), s.name, s.elevation));
+        let wall = self.add(format!("IFCWALL('{}',$,'W',$,$,$,$,$,$)", guid(&format!("w{}", s.key))));
+        self.add(format!("IFCRELCONTAINEDINSPATIALSTRUCTURE('{}',$,$,$,({wall}),{id})", guid(&format!("c{}", s.key))));
+        id
+    }
+}
+
+fn render(model: &Model, tag: &str) -> String {
+    let mut lines = Lines::default();
+    let length = lines.add(format!("IFCSIUNIT(*,.LENGTHUNIT.,{},.METRE.)", model.unit));
+    let units = lines.add(format!("IFCUNITASSIGNMENT(({length}))"));
+    let project = lines.add(format!("IFCPROJECT('{}',$,'P',$,$,$,$,$,{units})", guid(&format!("{tag}p"))));
+    let site = lines.add(format!("IFCSITE('{}',$,'Site',$,$,$,$,$,.ELEMENT.,$,$,$,$,$)", guid(&format!("{tag}s"))));
+    lines.aggregate(tag, &project, std::slice::from_ref(&site));
+    let mut buildings = Vec::new();
+    for b in &model.buildings {
+        let id = guid(b.guid.as_ref().unwrap_or(&b.key));
+        let building = lines.add(format!("IFCBUILDING('{id}',$,'{}',$,$,$,$,$,.ELEMENT.,$,$,$)", b.name));
+        let storeys: Vec<String> = b.storeys.iter().map(|s| lines.storey(s)).collect();
+        lines.aggregate(tag, &building, &storeys);
+        buildings.push(building);
+    }
+    lines.aggregate(tag, &site, &buildings);
+    for s in &model.storeys {
+        lines.storey(s);
+    }
+    ifc_lite_testkit::step_file("IFC4", &lines.0)
+}
+
+/// The GlobalId of the storey each wall is in, by the wall's, and how many storeys are written.
+fn storey_of_walls(out: &str) -> (HashMap<String, String>, usize) {
+    let (mut guids, mut containments, mut storeys) = (HashMap::new(), Vec::new(), 0);
+    let mut scanner = EntityScanner::new(out);
+    while let Some((id, keyword, start, end)) = scanner.next_entity() {
+        let record = StepRecord::parse(&out.as_bytes()[start..end]).expect("a readable record");
+        if let Some(guid) = record.string_at(0) {
+            guids.insert(id, guid.into_owned());
+        }
+        storeys += usize::from(keyword == "IFCBUILDINGSTOREY");
+        if keyword == "IFCRELCONTAINEDINSPATIALSTRUCTURE" {
+            let walls: Vec<u32> = StepListItems::of_list(record.attr(4).unwrap()).unwrap().filter_map(parse_ref).collect();
+            containments.push((walls, record.ref_at(5).unwrap()));
+        }
+    }
+    let homes = containments.iter().flat_map(|(walls, storey)| walls.iter().map(|wall| (guids[wall].clone(), guids[storey].clone())));
+    (homes.collect(), storeys)
+}
+
+#[test]
+fn merged_storey_match_parity_vectors() {
+    let fixture: Fixture = serde_json::from_str(include_str!("fixtures/merged_storey_match_vectors.json")).unwrap();
+    assert!(!fixture.cases.is_empty());
+    let mut failures = Vec::new();
+    for case in &fixture.cases {
+        let texts: Vec<String> = case.models.iter().enumerate().map(|(i, m)| render(m, &format!("m{i}"))).collect();
+        let models: Vec<MergedModel> =
+            texts.iter().enumerate().map(|(i, t)| MergedModel { content: t.as_bytes(), id: format!("m{i}"), included: None }).collect();
+        let opts = MergedOptions {
+            merge_buildings: match case.options.merge_buildings.as_deref() {
+                None => ContainerMergeStrategy::default(),
+                Some("single") => ContainerMergeStrategy::Single,
+                Some("by-name") => ContainerMergeStrategy::ByName,
+                Some(other) => panic!("{}: mergeBuildings {other:?}", case.name),
+            },
+            merge_storeys: match case.options.merge_storeys.as_deref() {
+                None => StoreyMergeStrategy::default(),
+                Some("by-name") => StoreyMergeStrategy::ByName,
+                Some("by-elevation") => StoreyMergeStrategy::ByElevation,
+                Some(other) => panic!("{}: mergeStoreys {other:?}", case.name),
+            },
+            ..MergedOptions::default()
+        };
+        let (out, _) = export_merged_models(&models, &opts);
+        let (homes, storeys) = storey_of_walls(&out);
+        let (first, later) = (case.models[0].all_storeys(), case.models[1].all_storeys());
+        let mut expect = |key: &str, home: String| {
+            let got = homes.get(&guid(&format!("w{key}")));
+            if got != Some(&home) {
+                failures.push(format!("{}: the wall of {key} is in {got:?}, not {home}", case.name));
+            }
+        };
+        for s in &first {
+            expect(&s.key, s.global_id());
+        }
+        assert_eq!(case.matches.len(), later.len(), "{}: every later storey has an expectation", case.name);
+        for s in &later {
+            let home = case.matches[&s.key].as_ref().map(|key| first.iter().find(|f| f.key == *key).expect("a first-model key"));
+            expect(&s.key, home.unwrap_or(s).global_id());
+        }
+        let apart = case.matches.values().filter(|m| m.is_none()).count();
+        if storeys != first.len() + apart {
+            failures.push(format!("{}: {storeys} storeys written, not {}", case.name, first.len() + apart));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

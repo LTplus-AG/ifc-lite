@@ -26,7 +26,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::guid::{extract_global_id_fast, Origin};
 use super::line_edit::{arg_refs, classify_refs, RefSlot};
-use super::plan::{place_model, resolve_included, unify_spatial, ModelIndex};
+use super::plan::{place_model, resolve_included, ModelIndex};
 use super::spatial::{nth_attr, ContainerMergeStrategy, SpatialLookup, StoreyMergeStrategy};
 use super::units::ModelUnitMode;
 use crate::schema_detect::detect_schema;
@@ -157,15 +157,13 @@ fn plan_container_drops(models: &[MergedModel], ctx: &DropCtx) -> DropPlan {
         let mut remap: HashMap<u32, u32> = HashMap::new();
         if i > 0 && compatible {
             let mut skip: HashSet<u32> = HashSet::new();
-            unify_spatial(
-                ctx.spatial_lookup,
+            ctx.spatial_lookup.unify(
                 &index,
                 &mut remap,
                 &mut skip,
                 ctx.merge_sites,
                 ctx.merge_buildings,
                 ctx.merge_storeys,
-                1.0,
             );
         }
 

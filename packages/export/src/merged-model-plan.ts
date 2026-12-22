@@ -92,7 +92,7 @@ export function buildMergeSetup(
     applications: new Map(),
     minted: new MintedRecords(nextAvailableId),
     firstProjectIds: access.findEntitiesByType(firstModel.dataStore, 'IFCPROJECT'),
-    spatialLookup: buildSpatialLookup(firstModel.dataStore, access),
+    spatialLookup: buildSpatialLookup(firstModel.dataStore, access, primaryScale),
     parentClaims: new InverseClaims(targetFamily),
     primaryScale,
     primaryUnits,
@@ -206,6 +206,7 @@ export function planMergedContainerDrops(
     if (!source || source.length === 0) return EMPTY_MODEL_VIEW;
     const entities = getCompleteEntityIndex(model.dataStore);
     const mode = resolveModelMode(model, index === 0, setup);
+    const metres = mode.lengthFactor * mode.effectiveScale;
     const sharedRemap = new Map<number, number>();
     const infraRemap = new Map<number, number>();
     if (index > 0 && mode.compatible) {
@@ -216,12 +217,11 @@ export function planMergedContainerDrops(
         infraRemap, new Set(), offset,
       );
       unifySpatialEntities(
-        model.dataStore, setup.spatialLookup, setup.firstModelOffset, mode.lengthFactor,
+        model.dataStore, setup.spatialLookup, setup.firstModelOffset, metres,
         sharedRemap, new Set(), setup, access,
       );
     }
     const visibility = access.computeIncludedEntityIds(model, options, entities, source);
-    const metres = mode.lengthFactor * mode.effectiveScale;
     const claimParents = () => {
       const typeOf = (id: number) => entities.get(id)!.type.toUpperCase();
       const from = (model.dataStore.schemaVersion as IfcSchemaVersion) || 'IFC4';
@@ -269,7 +269,8 @@ export function planMergedModel(
   visibility?: TypeSetVisibility | null,
   modelIndex = 0,
 ): ModelMergePlan {
-  const { compatible, lengthFactor } = mode;
+  const { compatible } = mode;
+  const metres = mode.lengthFactor * mode.effectiveScale;
   const source = model.dataStore.source!;
   const sharedRemap = new Map<number, number>();
   const skipEntityIds = new Set<number>();
@@ -298,14 +299,13 @@ export function planMergedModel(
     );
     if (folded) setup.keptContexts.push(...kept.map(id => id + offset));
     unifySpatialEntities(
-      model.dataStore, setup.spatialLookup, setup.firstModelOffset, lengthFactor,
+      model.dataStore, setup.spatialLookup, setup.firstModelOffset, metres,
       sharedRemap, skipEntityIds, setup, access,
     );
   }
 
   if (!isFirstModel) {
     const seenLocal = new Set<string>();
-    const metres = mode.lengthFactor * mode.effectiveScale;
     for (const [id, guid] of localGuids) {
       if (skipEntityIds.has(id) || (visibility && !visibility.included.has(id))) continue;
       const firstLocal = !seenLocal.has(guid);

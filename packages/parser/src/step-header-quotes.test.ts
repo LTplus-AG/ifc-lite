@@ -8,7 +8,6 @@ import { MAX_EXPRESS_ID } from './express-id.js';
 import { WORKER_CODE } from './scan-worker-source.js';
 import type { ScannedEntityRef } from './scan-entities-balanced.js';
 import { inspectStepEnvelope } from './step-envelope.js';
-import { readHeader } from './step-header-quotes.js';
 import { StepTokenizer } from './tokenizer.js';
 
 interface Scan { records: { offset: number; length: number; line: number }[]; malformed: number }
@@ -177,6 +176,15 @@ describe('an unescaped apostrophe in the header loses no record', () => {
 const TWO = "#1=IFCWALL('a');\n#2=IFCWALL($);\n";
 const EDITION_3 = "FILE_SCHEMA(('IFC4'));\nENDSEC;\nANCHOR;\n<a>='x';\n";
 
+/** How often a scan of `text` reports the header as damaged. */
+async function damageWarnings(text: string): Promise<number> {
+  let count = 0;
+  await scanIfcEntities(new TextEncoder().encode(text).buffer, {
+    onDiagnostic: (message) => { if (message.includes('the file header is damaged')) count++; },
+  });
+  return count;
+}
+
 describe('a header that is clean by the standard is read by it alone', () => {
   // The Rust scan (`scanEntitiesFastBytes`) finds #1 and #2 in each of them.
   const CLEAN = [
@@ -214,26 +222,21 @@ describe('a header that is clean by the standard is read by it alone', () => {
 
   it.each([...CLEAN.map((c) => [...c, 'clean'] as const), ...DAMAGED.map((c) => [...c, 'damaged'] as const)])(
     'warns only when the header is damaged: %s', async (_name, header, state) => {
-      for (const text of forms(header)) {
-        const bytes = new TextEncoder().encode(text);
-        expect(readHeader(bytes)).toBe(state);
-        const messages: string[] = [];
-        await scanIfcEntities(bytes.buffer, { onDiagnostic: (message) => messages.push(message) });
-        expect(messages.filter((m) => m.includes('the file header is damaged'))).toHaveLength(state === 'damaged' ? 1 : 0);
-      }
+      for (const text of forms(header)) expect(await damageWarnings(text)).toBe(state === 'damaged' ? 1 : 0);
     });
 
-  it('a file that ends or goes on without DATA is not called damaged', () => {
+  it('a file that ends or goes on without DATA is not called damaged', async () => {
     for (const text of ['', TWO, "HEADER;\nFILE_NAME('a');\n", `HEADER;\nFILE_NAME('a');\n${TWO}`]) {
-      expect(readHeader(new TextEncoder().encode(text))).toBe('open');
+      expect(await damageWarnings(text)).toBe(0);
     }
   });
 
-  it('reads no more than the start of a file whose header does not end', () => {
-    for (const text of ["HEADER;\nX('", 'HEADER;\n/*', 'HEADER;\n']) {
-      expect(reads(text + ' x'.repeat(1 << 20), readHeader)).toBeLessThan(6 << 20);
-    }
-  });
+  it.each([...ALL, ['inspectStepEnvelope', inspectStepEnvelope]] as const)(
+    '%s looks no further ahead than 1 MiB for the end of a header', (_label, scan) => {
+      // The file has 2 MiB. The worker reads it once and the others twice, plus the looking ahead.
+      const passes = scan === worker ? 1 : 2;
+      expect(reads("HEADER;\nX('" + ' x'.repeat(1 << 20), scan) / (1 << 20)).toBeLessThan(2 * passes + 1.5);
+    });
 });
 
 describe.each([...ALL, ['inspectStepEnvelope', inspectStepEnvelope]] as const)('%s reads each part of a header a fixed number of times', (_label, scan) => {

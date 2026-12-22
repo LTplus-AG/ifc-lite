@@ -5,10 +5,8 @@
 //! Void (opening) subtraction for one host against its classified openings
 //! ([`VoidContext`]), as an ordered chain of statically dispatched stages:
 //!
-//! - Sealed cavities (`prism_cut::sealed`) are taken out before stage A and
-//!   rejoined after stage D.
 //! - A, whole-host strategies on the host as it arrived, first acceptance
-//!   wins: Partition, ParamRect, Bool2d, Prism (`strategy::HOST_STAGES`). A residual a
+//!   wins: Partition, ParamRect, Bool2d, Sealed, Prism (`strategy::HOST_STAGES`). A residual a
 //!   strategy leaves is cut by recursion on its result.
 //! - The origin/frame step: the host's world bounds are captured and host and
 //!   cutters are moved into one origin-0 frame.

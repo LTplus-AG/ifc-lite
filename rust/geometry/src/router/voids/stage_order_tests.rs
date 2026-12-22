@@ -10,7 +10,8 @@
 //! two neighbours it guards give different observable results, so swapping or
 //! dropping one turns it red:
 //!
-//! - sealed cavities taken out before any stage;
+//! - ParamRect before Sealed on a host with a plan for its openings;
+//! - Sealed before Prism and the frame-local cut;
 //! - Partition before ParamRect on the untouched core of a two-body wall;
 //! - ParamRect before Bool2d (both fixtures eligible on one host);
 //! - malformed recut before the flap clip;
@@ -116,11 +117,11 @@ fn plate_with_both_fast_paths() -> (Mesh, VoidContext) {
     (host, ctx)
 }
 
-/// Sealed cavities are taken out before any stage: the exact tail would read
-/// the enclosed box as an opening authored too short and extend it
+/// Sealed cavities are taken out before the cut in the host's frame, which
+/// would read the enclosed box as an opening authored too short and extend it
 /// through the slab.
 #[test]
-fn sealed_cavities_are_taken_out_before_the_stages() {
+fn sealed_cavities_are_taken_out_before_the_host_frame_cut() {
     let host = box_mesh([-2.0, -2.0, -0.4], [2.0, 2.0, 0.0]);
     let rect = |x: f64, z0: f64, z1: f64| {
         CutterKind::Rectangular(Point3::new(x, -0.25, z0), Point3::new(x + 0.5, 0.25, z1), Some(Vector3::z()))
@@ -132,6 +133,26 @@ fn sealed_cavities_are_taken_out_before_the_stages() {
     let out = GeometryRouter::new().apply_void_context(host, &ctx, 1);
     assert!(crate::exact_topology::strict_closed_mesh(&out));
     assert!((removed(&out) - 0.25 * (0.212 + 0.4)).abs() < 1e-3, "removed {}", removed(&out));
+}
+
+/// A plan captured for all the openings is used before any is taken out as a
+/// cavity: the parametric cut is the only stage that records rect_fast stats.
+#[test]
+fn a_planned_cut_is_tried_before_sealed_cavities_14136() {
+    crate::rect_fast::param_set_enabled_override(Some(true));
+    let _reset = ResetOnDrop(|| crate::rect_fast::param_set_enabled_override(None));
+    let (host, mut ctx) = plate_with_both_fast_paths();
+    let enclosed = CutterKind::Rectangular(Point3::new(3.0, 1.0, 0.05), Point3::new(3.5, 1.5, 0.15), Some(Vector3::z()));
+    ctx.openings.push(enclosed.clone());
+    ctx.merged_openings.push(enclosed);
+    let taken = |ctx: &VoidContext| {
+        let router = GeometryRouter::new();
+        router.apply_void_context(host.clone(), ctx, 1);
+        router.take_rect_fast_stats().fired
+    };
+    assert_eq!(taken(&ctx), 1, "the parametric stage must cut first");
+    (ctx.param, ctx.bool2d) = (None, None);
+    assert!(prism_cut::sealed::split(&host, &ctx, Default::default()).is_some(), "the fixture has a cavity");
 }
 
 /// ParamRect is tried before Bool2d: on a host both can cut, the parametric

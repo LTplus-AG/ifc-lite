@@ -62,8 +62,8 @@
 //! Layout: `detect` (with `frame`, `profile`) finds the prism, `extension`
 //! pushes flush caps and edges, `cut` subtracts it (`face`, `decompose`),
 //! `caps` and `cap_cdt` build the reveal, `checks` holds the self-checks and
-//! `driver` runs `try_prism_cut`. `sealed` takes out the solids that touch no
-//! host face, before any stage. `kit`, `plane2` and `ptri` are the shared f64
+//! `driver` runs `try_prism_cut`. `sealed` finds the openings that touch no
+//! host face, for the Sealed stage. `kit`, `plane2` and `ptri` are the shared f64
 //! vocabulary.
 
 #[cfg(test)]

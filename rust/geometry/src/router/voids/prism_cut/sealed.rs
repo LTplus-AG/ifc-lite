@@ -11,6 +11,10 @@
 //! every one is subtracted from a host that has grown by those before it,
 //! until the element's incidence budget ends and the rest stay uncut.
 //!
+//! An opening is taken out whole or not at all, and the others are grouped as
+//! they are for a host without it. `strategy::sealed` gives up the whole
+//! attempt when the finished cut is not certain to hold the cavities.
+//!
 //! Every distance is measured along the solids' own edges. The world axes say
 //! nothing about a grid that is turned in plan: its bounding boxes overlap
 //! where the solids are apart.
@@ -21,15 +25,15 @@
 
 use super::super::admission::min_opening_volume;
 use super::super::aligned_bodies::shell;
-use super::super::geom::enclosing_winding_agreed;
-use super::super::{translate_cutter_mesh, CutterKind, VoidContext};
+use super::super::geom::{enclosing_winding_agreed, topology_defect_count};
+use super::super::{translate_cutter_mesh, CutterKind, VoidContext, MIXED_ROUTE_DEFECT_FLOOR};
 use super::detect::opening_aabb_obb;
 use super::frame::{obb_overlaps, PrismFrame};
 use super::kit::{add, cross, dot, normalize, scale, sub, V3};
 use super::opening_prism::prepare_prism;
 use super::tjunction_close::close_dropped_slivers;
 use crate::mesh_check::{closed_enough_to_emit, EdgeLedger};
-use crate::mesh_orient::affords_cavities;
+use crate::mesh_orient::{affords_cavities, orient_mesh_outward_verdict};
 use crate::{GeometryRouter, Mesh, Point3, TessellationQuality, Vector3};
 
 /// Clearance under which two surfaces count as touching: the batch pad. Far
@@ -46,7 +50,6 @@ type Obb = ([V3; 3], V3, V3);
 struct Solid {
     op: usize,
     mesh: Mesh,
-    depth: Option<Vector3<f64>>,
     bounds: Option<Obb>,
     centre: Point3<f64>,
     /// A clean vertical prism, sealed as far as the checks so far can tell.
@@ -69,41 +72,37 @@ pub(in crate::router::voids) struct Split {
     pub(in crate::router::voids) closed_host: Option<Mesh>,
 }
 
-/// Separate the sealed cavities of `ctx` from the openings that still need
-/// cutting. `None` when there are none.
+/// Separate the openings of `ctx` that are sealed cavities from those that
+/// still need cutting. `None` when there are none.
 pub(in crate::router::voids) fn split(
     host: &Mesh,
     ctx: &VoidContext,
     quality: TessellationQuality,
 ) -> Option<Split> {
-    if !super::enabled() || !ctx.merged_openings.iter().any(is_vertical) || !indices_in_range(host) {
+    // As authored: the merged set can hold one box for several openings.
+    let openings = &ctx.openings;
+    if !super::enabled() || !openings.iter().any(is_vertical) || !indices_in_range(host) {
         return None;
     }
     // Most openings go through, and end here before any prism is looked for.
-    let shells: Vec<Vec<Mesh>> = ctx.merged_openings.iter().map(|o| shells_of(o, host.origin)).collect();
-    let enclosed = |(opening, shells): (&CutterKind, &Vec<Mesh>)| {
-        is_vertical(opening) && shells.iter().any(|shell| within_bounds(shell, host))
+    let shells: Vec<Vec<Mesh>> = openings.iter().map(|o| shells_of(o, host.origin)).collect();
+    let enclosed = |(opening, shells): &(&CutterKind, &Vec<Mesh>)| {
+        is_vertical(opening) && !shells.is_empty() && shells.iter().all(|shell| within_bounds(shell, host))
     };
-    if !ctx.merged_openings.iter().zip(&shells).any(enclosed) || !closed_enough_to_emit(host) {
-        return None;
-    }
     // The final winding pass tells a cavity from a solid only up to a size,
     // which also bounds the comparisons below. Past it the stages cut them all.
-    let candidates: usize = ctx
-        .merged_openings
-        .iter()
-        .zip(&shells)
-        .filter(|(opening, _)| is_vertical(opening))
-        .map(|(_, shells)| shells.iter().filter(|shell| within_bounds(shell, host)).count())
-        .sum();
-    if !affords_cavities(candidates, shells.iter().map(Vec::len).sum(), host.triangle_count()) {
+    let candidates: usize = openings.iter().zip(&shells).filter(enclosed).map(|(_, shells)| shells.len()).sum();
+    if candidates == 0
+        || !closed_enough_to_emit(host)
+        || !affords_cavities(candidates, shells.iter().map(Vec::len).sum(), host.triangle_count())
+    {
         return None;
     }
     let mut solids: Vec<Solid> = Vec::new();
-    for (op, (opening, shells)) in ctx.merged_openings.iter().zip(shells).enumerate() {
+    for (op, (opening, shells)) in openings.iter().zip(shells).enumerate() {
         solids_of(op, opening, shells, host, quality, &mut solids);
     }
-    let stored = ctx.merged_openings.iter().filter_map(|o| o.cutter().mesh());
+    let stored = openings.iter().filter_map(|o| o.cutter().mesh());
     let (triangles, margin) = (triangles_of(host), stored.fold(contact_margin(host), |m, o| m.max(contact_margin(o))));
     for solid in solids.iter_mut().filter(|s| s.sealed) {
         let around = lies_inside(solid, host, &triangles, margin);
@@ -111,65 +110,63 @@ pub(in crate::router::voids) fn split(
         solid.around = around.unwrap_or(0);
     }
     unseal_touching(&mut solids, margin);
-    if !solids.iter().any(|s| s.sealed) {
+
+    let mut sealed = vec![false; openings.len()];
+    solids.iter().for_each(|s| sealed[s.op] = true);
+    solids.iter().for_each(|s| sealed[s.op] &= s.sealed);
+    if !sealed.contains(&true) {
         return None;
     }
-
-    // An opening none of whose solids is sealed goes on unchanged; one with
-    // some sealed solids goes on with the others.
-    let mut openings = Vec::new();
-    for (op, opening) in ctx.merged_openings.iter().enumerate() {
-        let of_op = || solids.iter().filter(|s| s.op == op);
-        if !of_op().any(|s| s.sealed) {
-            openings.push(opening.clone());
-            continue;
-        }
-        let mut rest = Mesh::new();
-        of_op().filter(|s| !s.sealed).for_each(|s| rest.merge(&s.mesh));
-        if !rest.is_empty() {
-            openings.push(mesh_opening(rest, opening.cutter().depth()));
-        }
-    }
-    solids.retain(|s| s.sealed);
-    let rest = VoidContext { merged_openings: openings.clone(), openings, param: None, bool2d: None };
+    solids.retain(|s| sealed[s.op]);
+    let rest: Vec<CutterKind> =
+        openings.iter().zip(&sealed).filter(|(_, sealed)| !**sealed).map(|(opening, _)| opening.clone()).collect();
+    let rest = VoidContext {
+        merged_openings: GeometryRouter::merge_rectangular_openings(&rest),
+        openings: rest,
+        param: None,
+        bool2d: None,
+    };
     Some(Split { cavities: SealedCavities(solids, margin), rest, closed_host: close_dropped_slivers(host) })
 }
 
 impl SealedCavities {
-    /// Add the cavities to `cut`, the host after its other openings. The cut
-    /// can reach a cavity where a stage extended an opening past its authored
-    /// end; those cavities come back as openings to cut from the result, and
-    /// so do all of them when the cut left too many triangles to tell them by.
-    pub(in crate::router::voids) fn rejoin(self, mut cut: Mesh, host_was_cut: bool) -> (Mesh, Option<VoidContext>) {
-        let mut reached = Vec::new();
-        let mut cavities = Mesh::new();
-        let triangles = if host_was_cut { triangles_of(&cut) } else { Vec::new() };
-        let Self(solids, margin) = self;
-        let margin = margin.max(contact_margin(&cut));
-        let affordable = affords_cavities(solids.len(), solids.len(), cut.triangle_count());
-        for solid in solids {
-            // The kernel may have turned the cut host, so it is asked again.
-            let around = if !host_was_cut {
-                Some(solid.around)
-            } else if affordable && solid.mesh.origin == cut.origin {
-                lies_inside(&solid, &cut, &triangles, margin)
-            } else {
-                None
-            };
-            match around {
-                Some(around) => cavities.merge(&turned_against(solid.mesh, around)),
-                None => reached.push(mesh_opening(solid.mesh, solid.depth)),
+    /// Add the cavities to `cut`, the host after its other openings. `None`
+    /// when they are not certain to be cavities of that result: it is open, it
+    /// has too many triangles to tell them by, or a stage extended an opening
+    /// past its authored end and reached one.
+    ///
+    /// With `a_cut_failed`, a few open seams pass, as many as `staged` allows a
+    /// planar cut's residual. That opening fails among all of them as well, and
+    /// the seams it leaves are no reason to cut the enclosed ones too.
+    pub(in crate::router::voids) fn rejoin(self, mut cut: Mesh, host_was_cut: bool, a_cut_failed: bool) -> Option<Mesh> {
+        let Self(mut solids, margin) = self;
+        // Closed as the final winding pass sees it: it knows no cavity of an
+        // open shell.
+        let verdict = orient_mesh_outward_verdict(&mut cut.clone());
+        let closed = verdict.all_closed && verdict.all_orientable;
+        let few_seams = a_cut_failed && topology_defect_count(&cut) <= MIXED_ROUTE_DEFECT_FLOOR;
+        if !(closed || few_seams) {
+            return None;
+        }
+        if host_was_cut {
+            if !affords_cavities(solids.len(), solids.len(), cut.triangle_count()) {
+                return None;
+            }
+            let (triangles, margin) = (triangles_of(&cut), margin.max(contact_margin(&cut)));
+            for solid in &mut solids {
+                // The kernel may have turned the cut host, so it is asked again.
+                let same_frame = solid.mesh.origin == cut.origin;
+                solid.around = same_frame.then(|| lies_inside(solid, &cut, &triangles, margin))??;
             }
         }
-        cut.merge(&cavities);
+        for solid in solids {
+            cut.merge(&turned_against(solid.mesh, solid.around));
+        }
+        // No longer the shape its representation gives without openings, which
+        // is what these two describe.
+        cut.instance_meta = None;
         cut.plane_tags = None;
-        let reached = (!reached.is_empty()).then(|| VoidContext {
-            merged_openings: reached.clone(),
-            openings: reached,
-            param: None,
-            bool2d: None,
-        });
-        (cut, reached)
+        Some(cut)
     }
 }
 
@@ -224,7 +221,6 @@ fn solids_of(
         volume += prism.as_ref().map_or(0.0, PrismFrame::volume);
         out.push(Solid {
             op,
-            depth,
             bounds: prism.as_ref().map(edge_obb).or_else(|| opening_aabb_obb(&as_opening, host.origin)),
             centre: prism.as_ref().map_or(Point3::origin(), |pf| {
                 let [u, v] = pf.slab_interior[0];

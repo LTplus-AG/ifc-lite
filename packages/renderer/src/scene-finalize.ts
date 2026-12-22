@@ -29,6 +29,26 @@ export type FinalizeScene = Pick<Scene,
   | 'limitStreamingFragments'
 >;
 
+/** Finalizes under way per scene. */
+const underWay = new WeakMap<object, number>();
+
+/**
+ * Raise `scene.finalizeInProgress`; the returned function takes this claim back, once. Two finalizes can overlap
+ * (a second model ends while the first still settles), and the flag stays up until the last one ends.
+ */
+export function claimFinalize(scene: Pick<Scene, 'finalizeInProgress'>): () => void {
+  underWay.set(scene, (underWay.get(scene) ?? 0) + 1);
+  scene.finalizeInProgress = true;
+  let held = true;
+  return () => {
+    if (!held) return;
+    held = false;
+    const left = underWay.get(scene)! - 1;
+    underWay.set(scene, left);
+    scene.finalizeInProgress = left > 0;
+  };
+}
+
 function regroupStreamed(scene: FinalizeScene): FinalizeRegroup {
   return regroupStreamedBuckets<PrecisionBucket>({
     buckets: scene.buckets,
@@ -127,12 +147,11 @@ export function finalizeStreamingAsync(
   // The settle's moves to buckets come first, a slice per task: the re-group below reads the buckets they
   // fill. Until then the pages and fragments draw every mesh, and nothing has been detached: there is
   // nothing to roll back, and the moves contain their own failures.
-  const owner = !scene.finalizeInProgress;
-  scene.finalizeInProgress = true;
+  const release = claimFinalize(scene);
   const moveSlice = (sliceStart: number): Promise<void> => {
     const left = budgetMs - (performance.now() - sliceStart);
     if ((left > 0 || budgetMs <= 0) && compact.stepMoves(left)) {
-      if (owner) scene.finalizeInProgress = false; // the rebuild claims it again, in this task
+      release(); // the rebuild claims it again, in this task
       return rebuild(sliceStart);
     }
     return yieldToTask().then(() => moveSlice(performance.now()));
@@ -150,7 +169,7 @@ function rebuildStreamed(
   // Mark the rebuild as in-flight: the preamble empties streamingFragments
   // synchronously, so settle-sensitive consumers need this flag until the
   // time-sliced rebuild swaps the new batch array in.
-  scene.finalizeInProgress = true;
+  const release = claimFinalize(scene);
 
   const oldFragments = scene.streamingFragments;
   perfTally('render.finalize', oldFragments.length, 'fragments'); // #6957
@@ -167,8 +186,8 @@ function rebuildStreamed(
   // each chunked continuation — must therefore run under its own try/catch
   // that explicitly calls `reject`, mirroring finalizeStreamingInner's
   // try/finally contract: restore oldFragments/oldBatches and the bucket
-  // map, free only what this attempt created, and always clear
-  // finalizeInProgress.
+  // map, free only what this attempt created, and always release
+  // its claim on finalizeInProgress.
   return new Promise<void>((resolve, reject) => {
     // Every batch this attempt creates, paired with the bucket that now owns
     // it and the value it displaced. processChunk publishes each batch into
@@ -203,7 +222,7 @@ function rebuildStreamed(
       regroup?.rollback();
       scene.streamingFragments = [...oldFragments, ...scene.streamingFragments]; // + any streamed in meanwhile
       scene.batchedMeshes = oldBatches;
-      scene.finalizeInProgress = false;
+      release();
       scene.streamWork.endFinalize(assembling); freeCodec();
     }
 
@@ -254,7 +273,7 @@ function rebuildStreamed(
         retireFinalizedBatches(scene, retired); scene.bumpPickGeometryRevision();
         scene.fragmentPieces.retainOnly(scene.batchedMeshes); // a batch built here may already have a record
         perfCount('render.finalize.batches', createdOwned.length);
-        scene.finalizeInProgress = false;
+        release();
         scene.limitStreamingFragments(Number.POSITIVE_INFINITY);
         scene.streamWork.endFinalize(assembling); freeCodec();
         scene.snapshots.completeCapture(claimed, trace, span);

@@ -1898,6 +1898,25 @@ describe('a stream end that moves many compact meshes to buckets', () => {
     assert.equal(scene.isFinalizeInProgress(), false);
   });
 
+  it('stays in progress while a finalize that began between two turns still rebuilds', async () => {
+    const gpu = fakeGpu(), scene = await streamed(gpu), create = gpu.device.createBuffer, seen: boolean[] = [];
+    let second: Promise<void> | undefined;
+    await inTurns(scene.finalizeStreamingAsync(gpu.device, gpu.pipeline, 0), (turn) => {
+      if (turn !== 1) return;
+      gpu.device.createBuffer = (descriptor) => { seen.push(scene.isFinalizeInProgress()); return create(descriptor); };
+      second = scene.finalizeStreamingAsync(gpu.device, gpu.pipeline, 0);
+    });
+    await second;
+    gpu.device.createBuffer = create;
+    assert.ok(seen.length > 0);
+    assert.ok(seen.every(Boolean), 'every batch of the second is built with the flag up');
+    assert.equal(scene.isFinalizeInProgress(), false);
+    flushAll(scene, gpu);
+    const { meshes } = drawn(scene);
+    assert.equal(meshes.length, 1501 + 1501 + 40);
+    assert.equal(new Set(meshes).size, meshes.length, 'each once');
+  });
+
   it('drops the moves left when the scene is cleared between two turns', async () => {
     const gpu = fakeGpu(), scene = await streamed(gpu);
     await inTurns(scene.finalizeStreamingAsync(gpu.device, gpu.pipeline, 0), (turn) => { if (turn === 1) scene.clear(); });

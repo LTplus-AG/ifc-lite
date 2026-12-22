@@ -15,7 +15,7 @@
  */
 
 import type { MeshData } from '@ifc-lite/geometry';
-import { perfTally, type LoadTrace } from '@ifc-lite/load-trace';
+import type { LoadTrace } from '@ifc-lite/load-trace';
 import type { RenderPipeline } from './pipeline.js';
 import type { BatchedMesh, Mesh } from './types.js';
 import type { BoundingBox } from './scene-raycaster.js';

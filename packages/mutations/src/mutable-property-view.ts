@@ -13,7 +13,7 @@ import { resolvePropertyPath } from './rename-property.js';
 import { runSparseAtomic } from './sparse-atomic.js';
 import { readEntitySnapshot } from './entity-read-barrier.js';
 import { registerCooperativeOverlay } from './cooperative-overlay-access.js';
-import { PropertyValueType, QuantityType, type PropertyTable, type PropertySet, type Property, type QuantitySet } from '@ifc-lite/data';
+import { PropertyValueType, QuantityType, type PropertyTable, type PropertySet, type QuantitySet } from '@ifc-lite/data';
 import { normalizeExtractedSets, predefinedSetRefusal, type PropertyExtractor, type QuantityExtractor, type QuantityBaseRevision } from './base-property-sets.js';
 import { PARAMETER_VALUES_SET, refuseDerivedParameterValues } from './parameter-values-set.js';
 import { encodeNonFiniteNumbers, decodeNonFiniteNumbers } from './nonfinite-json.js';
@@ -177,9 +177,8 @@ export class MutablePropertyView extends MutableOverlayState {
     properties: Array<{ name: string; value: PropertyValue; type?: PropertyValueType; unit?: string; dataType?: string }>,
   ): Mutation { return createPropertySetOverlay(this.overlayContext(), entityId, psetName, properties); }
   deletePropertySet(entityId: number, psetName: string, options?: { globalId?: string }): Mutation {
-    const ctx = this.overlayContext();
-    return options === undefined ? deletePropertySetOverlay(ctx, entityId, psetName)
-      : detachSet(ctx, entityId, 'property', psetName, options.globalId);
+    return options === undefined ? deletePropertySetOverlay(this.overlayContext(), entityId, psetName)
+      : detachSet(this.overlayContext(), entityId, 'property', psetName, options.globalId);
   }
   private getBaseQuantitiesForEntity(entityId: number): QuantitySet[] {
     const baseId = this.resolveBaseEntityId(entityId);
@@ -197,9 +196,8 @@ export class MutablePropertyView extends MutableOverlayState {
   }
   deleteQuantity(entityId: number, qsetName: string, quantName: string, skipHistory: boolean = false): Mutation | null { return deleteQuantityOverlay(this.overlayContext(), entityId, qsetName, quantName, skipHistory); }
   deleteQuantitySet(entityId: number, qsetName: string, options?: { globalId?: string }): Mutation {
-    const ctx = this.overlayContext();
-    return options === undefined ? deleteQuantitySetOverlayOp(ctx, entityId, qsetName)
-      : detachSet(ctx, entityId, 'quantity', qsetName, options.globalId);
+    return options === undefined ? deleteQuantitySetOverlayOp(this.overlayContext(), entityId, qsetName)
+      : detachSet(this.overlayContext(), entityId, 'quantity', qsetName, options.globalId);
   }
   removeQuantityMutation(entityId: number, qsetName: string, quantName?: string): void { removeQuantityMutationOverlay(this.overlayContext(), entityId, qsetName, quantName); }
   // --- Attributes, Positional & Retype ---

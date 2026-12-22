@@ -11,6 +11,7 @@ import { loadCesium } from '../cesium/cesium-module';
 import { CesiumViewerLifetime } from '../cesium/cesium-viewer-lifetime';
 import { createCesiumViewer } from '../cesium/initCesiumViewer';
 import { addDataSourceLayer } from '../cesium/addDataSourceLayer';
+import { createOsmBaseMap } from '../cesium/base-map-credit';
 import { buildCesiumModelMatrix, loadCesiumModel, type CesiumModelGlbCache } from '../cesium/cesium-model-load';
 import type { CesiumModelPrimitive } from '../cesium/cesium-model-renderable';
 import { PLACEMENT_CITIES } from './PlacementCities';
@@ -35,10 +36,7 @@ export async function openPlacementGlobe(host: HTMLElement, project: GlobeProjec
     controls.minimumZoomDistance = 4;
     controls.enableCollisionDetection = true;
     scene.globe.depthTestAgainstTerrain = true;
-    const imagery = new C.OpenStreetMapImageryProvider({
-      maximumLevel: 19,
-      credit: '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors',
-    });
+    const imagery = createOsmBaseMap(C);
     viewer.imageryLayers.addImageryProvider(imagery);
     const { area, coordinateInfo, city } = project;
     const bounds = coordinateInfo?.originalBounds;

@@ -631,8 +631,8 @@ importers:
         specifier: ^4.0.0
         version: 4.0.1
       rhino3dm:
-        specifier: 8.35.0
-        version: 8.35.0
+        specifier: 9.3.0-beta.0
+        version: 9.3.0-beta.0
       saxes:
         specifier: ^5.0.1
         version: 5.0.1
@@ -1451,8 +1451,8 @@ importers:
         specifier: ^0.9.0
         version: 0.9.0
       rhino3dm:
-        specifier: 8.35.0
-        version: 8.35.0
+        specifier: 9.3.0-beta.0
+        version: 9.3.0-beta.0
       typescript:
         specifier: ^6.0.3
         version: 6.0.3
@@ -2704,8 +2704,8 @@ importers:
         specifier: workspace:^
         version: link:../encoding
       rhino3dm:
-        specifier: 8.35.0
-        version: 8.35.0
+        specifier: 9.3.0-beta.0
+        version: 9.3.0-beta.0
     devDependencies:
       '@ifc-lite/wasm':
         specifier: workspace:^
@@ -8143,8 +8143,9 @@ packages:
     resolution: {integrity: sha512-9aZLIrhRaD97sgVhtJOW6ckOEh6/GnvQtdVNfdZ6s67+3/XwLS9lBcQYzEEhYVeUowN7pRzMLsyGhK2i/xvWbw==}
     engines: {node: '>= 0.8.15'}
 
-  rhino3dm@8.35.0:
-    resolution: {integrity: sha512-YcMDgOT7m132Zd/Nw1AAMFkrtpx2SD30V7Mq3P7jfab6ItURXCOdS8dHe+bMGiNQPRJuYEX+Nvos6c9T1xJ6tA==}
+  rhino3dm@9.3.0-beta.0:
+    resolution: {integrity: sha512-ff+Y+i/8t2YFoGFxkMjucT7pg3S332a8NwENsogu6fYjUKdOvRgDOXPXUCVUMSRkwFVeucHdvs4hYqcYL6HtLg==}
+    engines: {node: '>=22'}
 
   robust-in-sphere@1.2.1:
     resolution: {integrity: sha512-3zJdcMIOP1gdwux93MKTS0RiMYEGwQBoE5R1IW/9ZQmGeZzP7f7i4+xdcK8ujJvF/dEOS1WPuI9IB1WNFbj3Cg==}
@@ -13940,7 +13941,7 @@ snapshots:
   rgbcolor@1.0.1:
     optional: true
 
-  rhino3dm@8.35.0: {}
+  rhino3dm@9.3.0-beta.0: {}
 
   robust-in-sphere@1.2.1:
     dependencies:

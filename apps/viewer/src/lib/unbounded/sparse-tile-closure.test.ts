@@ -196,4 +196,56 @@ describe('sparse tile reads (#13165)', () => {
       { wanted: [3], head: 0x11, mid: 0x41, tail: 0x22, len: blockBytes },
     ], 'cached reuse rounds must pass the exact unmodified payload bytes for each block');
   });
+
+  it('does not charge cached rereads to the 64 MiB read budget across a 24-step chain (#14286)', async () => {
+    // Two adjacent 1.5 MiB blocks hold one dependency chain each. Every round
+    // needs both blocks again, so 24 rounds would charge 72 MiB if repeated.
+    const depth = 24, stride = 64 * 1024, first = 2 ** 31 + 17;
+    const size = depth * stride;
+    const bytes = new Uint8Array(2 * size);
+    const view = new DataView(bytes.buffer);
+    for (let i = 0; i < 2 * depth; i++) view.setUint32(i * stride, first + i);
+    const index = blocks([
+      [first, first + depth - 1, base, size],
+      [first + depth, first + 2 * depth - 1, base + size, size],
+    ]);
+    const reads: number[] = [];
+    class Source extends Blob {
+      override get size() { return base + bytes.length; }
+      override slice(start = 0, end = this.size) {
+        assert.ok(start >= base && end <= this.size);
+        reads.push(end - start);
+        return new Blob([bytes.subarray(start - base, end - base)]);
+      }
+    }
+    const installed = new Set<number>();
+    const api = {
+      sparseExpand(ids: Uint32Array, limit: number) {
+        if (!limit) return ids.filter(id => !installed.has(id));
+        return ids.filter(id => (id - first + 1) % depth !== 0).map(id => id + 1);
+      },
+      sparseInstallFiltered(chunk: Uint8Array, wanted: Uint32Array, lo: number, hi: number) {
+        const pos = hi * 2 ** 32 + lo - base;
+        const records = new DataView(chunk.buffer, chunk.byteOffset, chunk.length);
+        for (let i = 0; i < chunk.length; i += stride) {
+          const id = records.getUint32(i);
+          assert.equal(id, first + (pos + i) / stride);
+          if (wanted.includes(id)) installed.add(id);
+        }
+      },
+      sparseMarkAbsent() { assert.fail('lost a reachable record'); },
+    };
+    const none = new Uint32Array(0);
+    const { missingCount } = await installTileClosure(api as never, {
+      file: new Source(), index,
+      lookup: async () => ({
+        voidKeys: none, voidVals: none, styleKeys: none, styleVals: none,
+        matKeys: none, matVals: none, typeKeys: none, typeVals: none,
+      }),
+    }, Uint32Array.of(first, first + depth));
+    assert.equal(missingCount, 0);
+    assert.equal(installed.size, 2 * depth);
+    assert.equal(reads[0], 2 * size);
+    assert.ok(reads.reduce((sum, n) => sum + n, 0) <= 4 * size);
+  });
 });

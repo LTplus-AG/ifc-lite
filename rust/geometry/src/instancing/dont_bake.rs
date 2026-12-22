@@ -53,7 +53,8 @@ pub fn instance_rel_row_major_f32(
 /// materialized (an orphan; effectively unreachable for the eligible single-solid
 /// type-instanced set, but kept so geometry is NEVER silently lost). The affine part
 /// transforms positions; the inverse-transpose of the linear part transforms normals
-/// (renormalized). Geometrically equal to the baked flat occurrence (same triangles);
+/// (renormalized); a mirroring transform also reverses the triangle order, as the
+/// flat mapped path does. Geometrically equal to the baked flat occurrence (same triangles);
 /// the registry source is pre-weld, so vertices are unwelded — that changes only the
 /// vertex count, not the rendered surface. Source positions are relative to the
 /// source's f64 `origin`, which a raw national-grid item keeps (#7690).
@@ -78,5 +79,7 @@ pub fn bake_source_at_world(
     }
     let mut normals = source.normals[..source.normals.len() / 3 * 3].to_vec();
     crate::math::normals::transform_normals_in_place(&mut normals, &m);
-    (positions, normals, source.indices.clone())
+    let mut indices = source.indices.clone();
+    crate::math::winding::rewind_if_mirrored(&mut indices, &m);
+    (positions, normals, indices)
 }

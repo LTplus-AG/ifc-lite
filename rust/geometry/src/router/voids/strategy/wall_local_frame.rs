@@ -84,8 +84,11 @@ impl Execution {
             })
         }) {
             let triangles = mesh.triangle_count();
+            // The boxes this stage would have cut are the frame's: the world
+            // context holds no `Rectangular` cutter by construction (see
+            // `wall_frame_axes`), so it always counted none.
             self.record_host_cut_effect(
-                element_id, triangles, triangles, ctx.rect_opening_count(), host_world_bounds,
+                element_id, triangles, triangles, local_ctx.rect_opening_count(), host_world_bounds,
             );
             return Some(mesh.clone());
         }

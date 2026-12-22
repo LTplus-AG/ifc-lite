@@ -63,7 +63,8 @@
 //!   `IfcPresentationStyleAssignment` so downstream resolvers don't
 //!   need to know about it.
 //! - Text colour walks `IfcTextStyle.TextCharacterAppearance` →
-//!   `IfcTextStyleForDefinedFont.Colour` → `IfcColourRgb`.
+//!   `IfcTextStyleForDefinedFont.Colour` → `IfcColourRgb` or
+//!   `IfcDraughtingPreDefinedColour`.
 //! - Fill colour walks `IfcFillAreaStyle.FillStyles` → first
 //!   `IfcColourRgb`; hatching / tile fills are recognised but use a
 //!   default fill colour.
@@ -108,7 +109,7 @@ pub use primitives::{
     SymbolicText,
 };
 
-use color::build_styled_item_index;
+use color::build_prepass_indexes;
 use grid::extract_grid;
 use representation_walk::walk_own_representations;
 use transform::resolve_object_placement;
@@ -219,10 +220,9 @@ fn extract_symbolic_data_into_frame<T>(
     // item colour lookup is O(1) later. See `resolve_color_via_styles()`
     // for the chain (deprecated IfcPresentationStyleAssignment unwrap +
     // IfcFillAreaStyle → IfcColourRgb).
-    let styled_items = build_styled_item_index(content, &mut decoder);
-
-    // Occurrence -> type, for the type-level symbol fallback (#8233).
-    let type_of = type_symbols::build_type_of(content, &mut decoder);
+    // The same scan maps occurrence -> type, for the type-level symbol
+    // fallback (#8233).
+    let (styled_items, type_of) = build_prepass_indexes(content, &mut decoder);
 
     let mut scanner = EntityScanner::new(content);
 

@@ -44,9 +44,10 @@ fn site_and_wall(x: &str) -> String {
     )
 }
 
-fn chosen_frame(x: &str) -> CutFrame {
+/// The frame chosen for a site at `x` file units of `unit` metres.
+fn chosen_frame(x: &str, unit: f64) -> CutFrame {
     let source = site_and_wall(x);
-    let router = GeometryRouter::new();
+    let router = GeometryRouter::with_scale(unit);
     let mut decoder = EntityDecoder::new(&source);
     let wall = decoder.decode_by_id(10).unwrap();
     let mut frame = CutFrame::Unchosen;
@@ -55,11 +56,20 @@ fn chosen_frame(x: &str) -> CutFrame {
 }
 
 /// A finite root whose inverse overflows: the frame is left through that
-/// inverse (an opening with no placement), so it must not be chosen.
+/// inverse (an opening with no placement), so it must not be chosen. A
+/// placement that large is refused when it is read, so the length unit takes
+/// the root to 1.5e308 m; the same placement in metres is chosen.
 #[test]
 fn issue_14048_root_frame_with_a_non_finite_inverse_is_not_chosen() {
-    assert!(matches!(chosen_frame("1000."), CutFrame::Root { .. }), "control: a moving site root is chosen");
-    assert!(matches!(chosen_frame("1.5E308"), CutFrame::Outer));
+    assert!(
+        matches!(chosen_frame("1000.", 1.0), CutFrame::Root { .. }),
+        "control: a moving site root is chosen"
+    );
+    assert!(
+        matches!(chosen_frame("3.E38", 1.0), CutFrame::Root { .. }),
+        "control: the placement is admitted"
+    );
+    assert!(matches!(chosen_frame("3.E38", 5e269), CutFrame::Outer));
 }
 
 fn textured_part() -> (Mesh, Vec<f32>, TextureAttachment) {

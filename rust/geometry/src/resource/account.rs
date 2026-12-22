@@ -244,9 +244,49 @@ impl Reservation {
         #[cfg(feature = "retained-runtime")]
         if let Some(allowance) = self.allowance.take() { allowance.retain(); }
     }
+
+    /// Combine storage from the same active account and allowance chain.
+    /// Validate on descent and transfer on return so a mismatch refunds only
+    /// the incoming permit, leaving the recipient intact.
+    // Only the retained program combines reservations. Its driver is absent
+    // from compatibility builds outside source-capture tests.
+    #[cfg_attr(
+        not(any(
+            feature = "retained-runtime",
+            all(
+                test,
+                any(not(target_arch = "wasm32"), feature = "wasm_source_capture")
+            )
+        )),
+        allow(dead_code)
+    )]
+    pub(crate) fn try_absorb(&mut self, mut other: Self) -> crate::Result<()> {
+        let mismatch = || crate::Error::geometry("mismatched storage reservation owners");
+        match (&self.account.0, &other.account.0) {
+            (None, None) => return Ok(()),
+            (Some(left), Some(right)) if Arc::ptr_eq(left, right) => {}
+            _ => return Err(mismatch()),
+        }
+        let total = self
+            .bytes
+            .checked_add(other.bytes)
+            .ok_or_else(super::overflow)?;
+        #[cfg(feature = "retained-runtime")]
+        match (&mut self.allowance, other.allowance.take()) {
+            (Some(left), Some(right)) => left.try_absorb(*right)?,
+            (None, None) => {}
+            _ => return Err(mismatch()),
+        }
+        self.bytes = total;
+        other.bytes = 0;
+        Ok(())
+    }
 }
 impl Drop for Reservation {
     fn drop(&mut self) {
+        if self.bytes == 0 {
+            return;
+        }
         if let Some(inner) = &self.account.0 {
             let mut state = inner.state.lock().unwrap_or_else(|e| e.into_inner());
             state.usage.live_bytes = state.usage.live_bytes.saturating_sub(self.bytes);

@@ -103,6 +103,12 @@ fn run_with_timeout(step: String, start_id: u32, secs: u64) -> SymbolicData {
     value
 }
 
+/// The bound that dropped content. An empty result alone does not show that a
+/// walk reached the guard: an item type the walk ignores is just as empty.
+fn stopped_by(out: &SymbolicData) -> Option<SymbolicTruncationReason> {
+    out.truncated.as_ref().map(|t| t.reason)
+}
+
 fn wrap(body: &str) -> String {
     format!("ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\n{body}ENDSEC;\nEND-ISO-10303-21;\n")
 }
@@ -112,6 +118,7 @@ fn wrap(body: &str) -> String {
 fn cyclic_geometric_curve_set_terminates() {
     let out = run(&wrap("#10=IFCGEOMETRICCURVESET((#10));\n"), 10);
     assert!(out.polylines.is_empty(), "a self-referential set must emit nothing, not recurse forever");
+    assert_eq!(stopped_by(&out), Some(SymbolicTruncationReason::ItemCycle));
 }
 
 /// Cycle edge 2: the IfcMappedItem chain (same shape as #2863).
@@ -122,6 +129,7 @@ fn cyclic_mapped_item_terminates() {
         30,
     );
     assert!(out.polylines.is_empty(), "a cyclic representation map must emit nothing");
+    assert_eq!(stopped_by(&out), Some(SymbolicTruncationReason::ItemCycle));
 }
 
 /// Cycle edge 3: IfcCompositeCurve.Segments -> ParentCurve back to the curve.
@@ -132,6 +140,7 @@ fn cyclic_composite_curve_terminates() {
         60,
     );
     assert!(out.polylines.is_empty(), "a self-referential composite curve must emit nothing");
+    assert_eq!(stopped_by(&out), Some(SymbolicTruncationReason::ItemCycle));
 }
 
 /// A depth cap bounds a path's LENGTH, not its BREADTH. `k` items that each
@@ -203,6 +212,7 @@ fn depth_cap_stops_a_chain_longer_than_the_cap() {
         out.polylines.is_empty(),
         "a 60-hop chain must be cut off by MAX_ITEM_DEPTH=32 before reaching its leaf"
     );
+    assert_eq!(stopped_by(&out), Some(SymbolicTruncationReason::ItemDepth));
 }
 
 /// Geometry emitted TWICE: two mapped items sharing one representation, so the
@@ -305,6 +315,7 @@ fn a_long_acyclic_chain_does_not_abort() {
         out.polylines.is_empty(),
         "a 200k-hop acyclic chain must be cut off by MAX_ITEM_DEPTH, not walked"
     );
+    assert_eq!(stopped_by(&out), Some(SymbolicTruncationReason::ItemDepth));
 }
 
 /// The P2 interaction Codex found on the colour resolvers: a GLOBAL visited

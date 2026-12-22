@@ -4,12 +4,13 @@
 
 import { ReferenceSlotIndex, referenceSlot } from './reference-slot-index.js';
 import type { NewEntity } from './types.js';
+import { EntityOrder, type EntityNeighbours } from './entity-order.js';
 import { observeEntityAttributes, withoutEntityExposure } from './entity-read-barrier.js';
 import { restoreEntityOrder } from './restore-entity-order.js';
 
 // Every `declare`d field of NewEntityMap. A field missing here is enumerable,
 // and Safari then fails to clone the map (see the constructor).
-const INDEX_FIELDS = ['positions', 'tailId', 'nextPosition', 'byReference', 'referencesById', 'byType',
+const INDEX_FIELDS = ['order', 'displaced', 'byReference', 'referencesById', 'byType',
   'exposed', 'exposureCallback', 'weakSelf', 'slots', 'exposureListeners'] as const;
 
 /**
@@ -27,9 +28,9 @@ export class NewEntityMap extends Map<number, NewEntity> {
   // Lazy, and `declare`d so no runtime field is emitted: `Map`'s constructor
   // calls `set` before subclass fields initialise, and an emitted field would
   // then reset whatever `super(entries)` had indexed. List each in INDEX_FIELDS.
-  declare private positions?: Map<number, { position: number; previous: number | null; next: number | null }>;
-  declare private tailId?: number;
-  declare private nextPosition?: number;
+  declare private order?: EntityOrder;
+  /** The native entries and the buckets still lack the order that `order` holds. */
+  declare private displaced?: boolean;
   declare private byReference?: Map<number, Set<number>>;
   declare private referencesById?: Map<number, Set<number>>;
   declare private byType?: Map<string, Map<number, NewEntity>>;
@@ -52,12 +53,7 @@ export class NewEntityMap extends Map<number, NewEntity> {
   }
 
   override set(expressId: number, entity: NewEntity): this {
-    this.positions ??= new Map();
-    if (!this.positions.has(expressId)) {
-      this.positions.set(expressId, { position: this.nextPosition = (this.nextPosition ?? 0) + 1, previous: this.tailId ?? null, next: null });
-      if (this.tailId !== undefined) this.positions.get(this.tailId)!.next = expressId;
-      this.tailId = expressId;
-    }
+    (this.order ??= new EntityOrder()).append(expressId);
     const previous = super.get(expressId);
     if (previous && previous.type.toUpperCase() !== entity.type.toUpperCase()) this.unindex(previous);
     super.set(expressId, entity);
@@ -114,14 +110,8 @@ export class NewEntityMap extends Map<number, NewEntity> {
   }
 
   override delete(expressId: number): boolean {
-    const position = this.positions?.get(expressId);
-    if (position) {
-      if (position.previous !== null) this.positions!.get(position.previous)!.next = position.next;
-      if (position.next !== null) this.positions!.get(position.next)!.previous = position.previous;
-      else this.tailId = position.previous ?? undefined;
-    }
+    this.order?.remove(expressId);
     this.slots?.delete(expressId);
-    this.positions?.delete(expressId);
     this.exposed?.delete(expressId);
     this.unindexReferences(expressId);
     const previous = super.get(expressId);
@@ -131,8 +121,8 @@ export class NewEntityMap extends Map<number, NewEntity> {
 
   override clear(): void {
     this.slots?.clear();
-    this.positions?.clear();
-    this.tailId = undefined;
+    this.order = undefined;
+    this.displaced = false;
     this.byType?.clear();
     this.byReference?.clear();
     this.referencesById?.clear();
@@ -148,14 +138,25 @@ export class NewEntityMap extends Map<number, NewEntity> {
     return entities instanceof NewEntityMap ? entities : new NewEntityMap(entities);
   }
 
+  // Every ordered read first applies the order that `place` left pending.
+  override keys() { this.settle(); return super.keys(); }
+  override values() { this.settle(); return super.values(); }
+  override entries() { this.settle(); return super.entries(); }
+  override [Symbol.iterator]() { return this.entries(); }
+  override forEach(callback: (value: NewEntity, key: number, map: Map<number, NewEntity>) => void, self?: unknown): void {
+    this.settle();
+    super.forEach(callback, self);
+  }
+
   /** Read-only access for borrowers. A transaction draft overrides these to
    * read unmodified rows from its base instead of copying them privately. */
   peek(id: number): NewEntity | undefined { return super.get(id); }
-  peekValues(): IterableIterator<NewEntity> { return super.values(); }
+  peekValues(): IterableIterator<NewEntity> { this.settle(); return super.values(); }
   peekOfType(type: string): IterableIterator<NewEntity> { return this.ofType(type); }
   peekReferencing(id: number): IterableIterator<NewEntity> { return this.referencing(id); }
 
   referenceSlotIds(type: string, slot: number, target: number | null): Iterable<number> {
+    this.settle();
     this.refreshReferences();
     type = type.toUpperCase();
     const bucket = this.byType?.get(type);
@@ -172,13 +173,28 @@ export class NewEntityMap extends Map<number, NewEntity> {
 
   /** Created entities authored as `type` (case-insensitive), in creation order. */
   ofType(type: string): IterableIterator<NewEntity> {
+    this.settle();
     return (this.byType?.get(type.toUpperCase()) ?? new Map<number, NewEntity>()).values();
   }
 
   /** Insertion order for sparse inverse capture; new keys sort after old keys. */
-  creationOrderEnd(): number { return this.nextPosition ?? 0; }
-  positionOf(id: number): number { return this.positions?.get(id)?.position ?? Infinity; }
-  successorOf(id: number): number | null { return this.positions?.get(id)?.next ?? null; }
+  creationOrderEnd(): number { this.settle(); return this.order?.end ?? 0; }
+  positionOf(id: number): number { this.settle(); return this.order?.positionOf(id) ?? Infinity; }
+  neighboursOf(id: number): EntityNeighbours | undefined { return this.order?.neighboursOf(id); }
+  /** The last record in creation order; null when there is none. */
+  lastId(): number | null { return this.order?.last ?? null; }
+
+  /** Put a restored record back between its former neighbours. The other
+   * records are visited once, by the next ordered read, however many records
+   * an undo restores before it (#14449). */
+  place(id: number, former: EntityNeighbours): void {
+    if (this.order?.place(id, former)) this.displaced = true;
+  }
+
+  /** Apply pending places. Native copies (`structuredClone`) need this first. */
+  settle(): void {
+    if (this.displaced) this.restoreOrder(this.order!.ids());
+  }
 
   /** Undo may restore a forgotten record before survivors. Only that explicit
    * operation rebuilds ordering; ordinary authoring remains incremental. */
@@ -189,12 +205,11 @@ export class NewEntityMap extends Map<number, NewEntity> {
     const types = new Map<number, string>();
     for (const [type, bucket] of this.byType ?? []) for (const id of bucket.keys()) types.set(id, type);
     const byType = new Map<string, Map<number, NewEntity>>(), byReference = new Map<number, Set<number>>();
-    const positions: NonNullable<typeof this.positions> = new Map(), rows: Array<[number, NewEntity]> = [];
-    for (const [i, id] of ids.entries()) {
+    const rows: Array<[number, NewEntity]> = [];
+    for (const id of ids) {
       const row = this.get(id), type = types.get(id);
       if (!row || type === undefined) throw new Error('Created entity order changed before undo');
       rows.push([id, row]);
-      positions.set(id, { position: i + 1, previous: ids[i - 1] ?? null, next: ids[i + 1] ?? null });
       let bucket = byType.get(type);
       if (!bucket) byType.set(type, bucket = new Map());
       bucket.set(id, row);
@@ -207,8 +222,10 @@ export class NewEntityMap extends Map<number, NewEntity> {
     // Prepare metadata before publication; never reparse unrelated attributes.
     super.clear();
     for (const [id, row] of rows) super.set(id, row);
-    this.positions = positions; this.tailId = ids.at(-1); this.nextPosition = ids.length;
+    this.order = EntityOrder.from(ids);
+    this.displaced = false;
     this.byType = byType; this.byReference = byReference;
+    this.slots = undefined; // Rebuilt from the reordered buckets on demand.
   }
 
   referencesId(entityId: number, targetId: number): boolean { return this.referencesById?.get(entityId)?.has(targetId) ?? false; }
@@ -236,6 +253,7 @@ export class NewEntityMap extends Map<number, NewEntity> {
 
   /** Authored reference candidates; effective readers apply queued slot edits. */
   *referencing(id: number): IterableIterator<NewEntity> {
+    this.settle();
     this.refreshReferences();
     for (const entityId of this.byReference?.get(id) ?? []) {
       const entity = this.get(entityId);

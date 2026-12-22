@@ -9,6 +9,9 @@ use crate::{
 use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcSchema, IfcType};
 
 use crate::router::GeometryProcessor;
+#[path = "disk_parameters.rs"]
+mod parameters;
+use parameters::DiskParameters;
 #[path = "disk_plan.rs"]
 mod plan;
 #[path = "disk_mesh.rs"]
@@ -225,41 +228,8 @@ impl SweptDiskSolidProcessor {
         &self, entity: &DecodedEntity, decoder: &mut EntityDecoder,
         quality: TessellationQuality,
     ) -> Result<Option<SweptDiskPlan>> {
-        // IfcSweptDiskSolid attributes:
-        // 0: Directrix (IfcCurve) - the path to sweep along
-        // 1: Radius (IfcPositiveLengthMeasure) - outer radius
-        // 2: InnerRadius (optional) - inner radius for hollow tubes
-        // 3: StartParam (optional)
-        // 4: EndParam (optional)
-
-        let directrix_attr = entity
-            .get(0)
-            .ok_or_else(|| Error::geometry("SweptDiskSolid missing Directrix".to_string()))?;
-
-        let radius = entity
-            .get_float(1)
-            .ok_or_else(|| Error::geometry("SweptDiskSolid missing Radius".to_string()))?;
-
-        // InnerRadius (optional): a hollow tube's bore. Only a bore strictly
-        // inside the outer wall bounds an annulus; a non-positive, non-finite,
-        // or at-or-past-`radius` value cannot, and the sweep meshes as a rod.
-        let inner_radius = entity
-            .get_float(2)
-            .filter(|&r| r.is_finite() && r > 0.0 && r < radius);
-
-        // StartParam / EndParam (optional IfcParameterValue), in the directrix's
-        // own IFC parametrisation. Without honoring these, files that intend e.g.
-        // only the first leg to be swept render every segment — the common rebar
-        // case where a 2 m bar reads as 12 m with hooks unfolded.
-        let start_param = entity.get_float(3);
-        let end_param = entity.get_float(4);
-
-        let directrix = decoder
-            .resolve_ref(directrix_attr)?
-            .ok_or_else(|| Error::geometry("Failed to resolve Directrix".to_string()))?;
-        let (start_param, end_param) = crate::sweep_range::effective_range(
-            directrix.ifc_type.clone(), start_param, end_param, decoder,
-        );
+        let DiskParameters { directrix, radius, inner_radius, start_param, end_param } =
+            DiskParameters::read(entity, decoder)?;
         // Swept-disk bounds are an IfcParameterValue, never a length. An
         // indexed poly curve is sampled whole, keeping its arc tangents so
         // only real corners are mitred.

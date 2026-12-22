@@ -16,6 +16,7 @@ import { meshTriangleCount, meshVertexCount } from '@ifc-lite/geometry/compact';
 import type { LoadTrace } from '@ifc-lite/load-trace';
 import { type ViewerState, useViewerStore } from '@/store';
 import { completeInstancedShardSupply } from '@/store/instancedShardQueue';
+import { instancedShardsReadable } from '@/lib/instanced-shards-readable';
 import { whenSceneSettled } from '@/lib/scene-settled';
 import { classifyLoadError } from '../../lib/load-errors.js';
 import { formatLoadError } from '../../lib/load-error-message.js';
@@ -118,6 +119,9 @@ export function finalizeStreamedModel(ctx: StreamedFinalizeContext, outcome: Geo
       // validation hash (#7022: no second pass in the write).
       lastModified: file.lastModified, fullSourceHash: ctx.placementIdentity(),
     }));
+    // A load with a part that cannot be read is not stored: the next open would miss it again. Asked of the bytes the
+    // write would store, not of the drain: a model removed or reset first may never have had its parts decoded.
+    const partsReadable = () => instancedShardsReadable(allInstancedShards);
     if (target.kind === 'federated') {
       // Build the model's geometryResult from the accumulated meshes —
       // federated never streamed into the active slot — and hand it to
@@ -149,7 +153,7 @@ export function finalizeStreamedModel(ctx: StreamedFinalizeContext, outcome: Geo
         loadState: 'complete', loadPath: 'wasm', tessellationTier: loadTessellationTier, skipSmallCuts: skipSmallCutsAtLoad,
       }, allInstancedShards, allGpuParametricBlobs));
       // Background, like the primary write; compaction waits so the write keeps the raw length.
-      if (cacheMeshes && !isStale()) void whenSceneSettled(isCurrent).then((settled) => settled ? writeCache(cacheMeshes) : undefined).finally(() => compactSourceAfterLoad(dataStore));
+      if (cacheMeshes && !isStale()) void whenSceneSettled(isCurrent).then((settled) => settled && partsReadable() ? writeCache(cacheMeshes) : undefined).finally(() => compactSourceAfterLoad(dataStore));
       else compactSourceAfterLoad(dataStore);
       return;
     }
@@ -165,7 +169,7 @@ export function finalizeStreamedModel(ctx: StreamedFinalizeContext, outcome: Geo
       }, allInstancedShards));
       if (isStale()) return; // finalize awaited the identity pass (#7022)
 
-      if ((opfsCacheable || cacheable) && await whenSceneSettled(isCurrent)) {
+      if ((opfsCacheable || cacheable) && await whenSceneSettled(isCurrent) && partsReadable()) {
         applyColorUpdatesToMeshes(allMeshes, cumulativeColorUpdates);
         let opfsWritten = false;
         const opfsCapturedScene = ctx.opfsCapturedScene();

@@ -46,8 +46,15 @@ export interface SiteContextCategoryState {
   modelId?: string;
   /** The model the loaded category was fetched around: one site context per scene, shown in every section. */
   anchorModelId?: string;
+  /** The model the last attempt was for. A failed attempt leaves `anchorModelId` with the layer still in the scene. */
+  requestedFor?: string;
   issues: SiteContextIssue[];
   attribution: Attribution[];
+}
+
+/** The record a model's panel shows: a failed attempt belongs only to the model it was made for. */
+export function siteContextCategoryFor(record: SiteContextCategoryState | undefined, modelId: string): SiteContextCategoryState | undefined {
+  return record?.status === 'error' && record.requestedFor !== modelId ? undefined : record;
 }
 
 export interface SiteContextRequest {
@@ -108,7 +115,7 @@ export interface SiteContextModelInfo {
    * Buildings only: the model's own building as found among the neighbours,
    * hidden at load so the model stands in its place (model-local express ids).
    */
-  hiddenSubject?: { expressIds: number[]; name: string; method: string; overlap?: number };
+  hiddenSubject?: { expressIds: number[]; name: string; /** The source gives no name: `name` is its record id. */ unnamed?: boolean; method: string; overlap?: number };
   /** The anchor states no vertical datum, so its heights were taken as LN02 (owner's rule). */
   heightAssumed?: boolean;
   /** Set once aerial imagery is draped on this (terrain) model. */
@@ -123,12 +130,13 @@ export interface SiteContextModelInfo {
   worldwideAnchor?: WorldwideAnchor;
 }
 
-/** What the user last asked for, kept after the run ends so the section can offer it again. */
-export interface SiteContextChoice {
+/** What the Swiss section offers to load, kept here for the same reason as `WorldwideContextChoice`. */
+export interface SwissContextChoice {
   radius: SiteContextRadius;
-  categories: SiteContextLayerKind[];
+  categories: readonly SiteContextLayerKind[];
   imagery: boolean;
 }
+const SWISS_CHOICE: SwissContextChoice = { radius: 200, categories: ['terrain', 'parcel', 'buildings'], imagery: true };
 
 /**
  * Run state belongs to one run. `siteContextAbort` is the run's identity: a
@@ -141,7 +149,7 @@ export interface SiteContextChoice {
 export interface SiteContextSlice {
   /** The running request; `null` when no run is in progress. */
   siteContextRequest: SiteContextRequest | null;
-  siteContextLastChoice: SiteContextChoice | null;
+  swissContextChoice: SwissContextChoice;
   worldwideContextChoice: WorldwideContextChoice;
   siteContextCategories: Partial<Record<SiteContextLayerKind, SiteContextCategoryState>>;
   siteContextProgress: SiteContextProgress | null;
@@ -149,6 +157,8 @@ export interface SiteContextSlice {
   siteContextStats: SiteContextRunStats | null;
   /** Request-level failures (coverage, network) that belong to no category. */
   siteContextError: string | null;
+  /** The model the last run was for: its error and figures belong to that model's panel only. */
+  siteContextRunModelId: string | null;
   siteContextModels: Map<string, SiteContextModelInfo>;
   siteContextVisualStyle: ContextVisualStyle;
   siteStreetscapePlan: OwnedStreetscapePlan | null;
@@ -166,7 +176,8 @@ export interface SiteContextSlice {
   abortSiteContextRequest: () => void;
   /** A run that saw its own abort settles, if it is still the current one; never touches a newer run. */
   settleAbortedSiteContextRun: (run: AbortController) => void;
-  setSiteContextError: (run: AbortController, message: string | null) => void;
+  /** `run` is null for a load that failed before its run began. */
+  setSiteContextError: (run: AbortController | null, modelId: string, message: string | null) => void;
   /** A site-context model arrived outside any fetch run (a dropped site-context GLB): its category points at it. */
   recordArrivedSiteContextCategory: (kind: SiteContextLayerKind, patch: Partial<SiteContextCategoryState>) => void;
   registerSiteContextModel: (modelId: string, info: SiteContextModelInfo) => void;
@@ -175,6 +186,7 @@ export interface SiteContextSlice {
   /** The plan asked for could not be loaded. An earlier one of the same project does not stay beside the error; another project's does. */
   failStreetscapePlan: (run: AbortController, failure: StreetscapeFailure) => void;
   setSiteContextVisualStyle: (style: ContextVisualStyle) => void;
+  setSwissContextChoice: (patch: Partial<SwissContextChoice>) => void;
   setWorldwideContextChoice: (patch: Partial<WorldwideContextChoice>) => void;
 }
 
@@ -218,13 +230,14 @@ function cancelledRun(state: Pick<SiteContextSlice, 'siteContextCategories' | 's
 
 export const createSiteContextSlice: StateCreator<SiteContextSlice, [], [], SiteContextSlice> = (set, get) => ({
   siteContextRequest: null,
-  siteContextLastChoice: null,
+  swissContextChoice: SWISS_CHOICE,
   worldwideContextChoice: WORLDWIDE_CHOICE,
   siteContextCategories: {},
   siteContextProgress: null,
   siteContextAbort: null,
   siteContextStats: null,
   siteContextError: null,
+  siteContextRunModelId: null,
   siteContextModels: new Map(),
   siteContextVisualStyle: 'architectural-clay',
   siteStreetscapePlan: null,
@@ -238,18 +251,16 @@ export const createSiteContextSlice: StateCreator<SiteContextSlice, [], [], Site
     const categories: SiteContextSlice['siteContextCategories'] = settleFetching(get().siteContextCategories, 'idle');
     for (const kind of request.categories) {
       const loaded = get().siteContextCategories[kind];
-      categories[kind] = { status: 'fetching', issues: [], attribution: [], ...(loaded?.modelId ? { modelId: loaded.modelId, anchorModelId: loaded.anchorModelId } : {}) };
+      categories[kind] = { status: 'fetching', requestedFor: request.anchorModelId, issues: [], attribution: [], ...(loaded?.modelId ? { modelId: loaded.modelId, anchorModelId: loaded.anchorModelId } : {}) };
     }
     set({
       siteContextRequest: request,
-      // The Swiss section offers this again; a worldwide load knows neither parcels nor imagery.
-      siteContextLastChoice: request.centre.crs === 'EPSG:4326' ? get().siteContextLastChoice
-        : { radius: request.radius, categories: request.categories, imagery: request.imagery },
       siteContextCategories: categories,
       siteContextProgress: null,
       siteContextAbort: abort,
       siteContextStats: null,
       siteContextError: null,
+      siteContextRunModelId: request.anchorModelId,
       siteStreetscapeError: null,
     });
   },
@@ -261,7 +272,8 @@ export const createSiteContextSlice: StateCreator<SiteContextSlice, [], [], Site
   setSiteContextCategory: (run, kind, patch) => set((state) => {
     if (state.siteContextAbort !== run) return {};
     const current = state.siteContextCategories[kind] ?? { status: 'idle', issues: [], attribution: [] };
-    return { siteContextCategories: { ...state.siteContextCategories, [kind]: { ...current, ...patch } } };
+    // Removing the layer's old model during the run resets its record, so the owner is stated again here.
+    return { siteContextCategories: { ...state.siteContextCategories, [kind]: { ...current, requestedFor: state.siteContextRequest?.anchorModelId, ...patch } } };
   }),
 
   finishSiteContextRequest: (run, stats, reason) => set((state) => (state.siteContextAbort !== run ? {} : {
@@ -282,7 +294,12 @@ export const createSiteContextSlice: StateCreator<SiteContextSlice, [], [], Site
 
   settleAbortedSiteContextRun: (run) => set((state) => (state.siteContextAbort === run ? cancelledRun(state) : {})),
 
-  setSiteContextError: (run, message) => set((state) => (state.siteContextAbort === run ? { siteContextError: message } : {})),
+  setSiteContextError: (run, modelId, message) => set((state) => (state.siteContextAbort === run ? {
+    siteContextError: message,
+    siteContextRunModelId: modelId,
+    // The figures of another model's run do not become this one's.
+    ...(state.siteContextRunModelId === modelId ? {} : { siteContextStats: null }),
+  } : {})),
 
   recordArrivedSiteContextCategory: (kind, patch) => set((state) => {
     const current = state.siteContextCategories[kind] ?? { status: 'idle', issues: [], attribution: [] };
@@ -310,6 +327,8 @@ export const createSiteContextSlice: StateCreator<SiteContextSlice, [], [], Site
 
   setSiteContextVisualStyle: (style) => set({ siteContextVisualStyle: style }),
 
+  setSwissContextChoice: (patch) => set((state) => ({ swissContextChoice: { ...state.swissContextChoice, ...patch } })),
+
   setWorldwideContextChoice: (patch) => set((state) => ({ worldwideContextChoice: { ...state.worldwideContextChoice, ...patch } })),
 });
 
@@ -321,20 +340,21 @@ export const createSiteContextSlice: StateCreator<SiteContextSlice, [], [], Site
 export const siteContextTeardown = defineSliceTeardown(
   'siteContextSlice',
   [
-    'siteContextRequest', 'siteContextLastChoice', 'worldwideContextChoice', 'siteContextCategories', 'siteContextProgress', 'siteContextAbort',
-    'siteContextStats', 'siteContextError', 'siteContextModels', 'siteContextVisualStyle', 'siteStreetscapePlan',
+    'siteContextRequest', 'swissContextChoice', 'worldwideContextChoice', 'siteContextCategories', 'siteContextProgress', 'siteContextAbort',
+    'siteContextStats', 'siteContextError', 'siteContextRunModelId', 'siteContextModels', 'siteContextVisualStyle', 'siteStreetscapePlan',
     'siteStreetscapeError',
   ],
   {
     'session-reset': () => ({
       siteContextRequest: null,
-      siteContextLastChoice: null,
+      swissContextChoice: SWISS_CHOICE,
       worldwideContextChoice: WORLDWIDE_CHOICE,
       siteContextCategories: {},
       siteContextProgress: null,
       siteContextAbort: null,
       siteContextStats: null,
       siteContextError: null,
+      siteContextRunModelId: null,
       siteContextModels: new Map(),
       siteContextVisualStyle: 'architectural-clay',
       siteStreetscapePlan: null,
